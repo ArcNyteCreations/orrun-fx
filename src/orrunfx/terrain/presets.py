@@ -140,7 +140,7 @@ _add("red_canyon", "Red rock canyon", "Tall sandstone walls in steps down to a w
       _cliffs("sandstone", 18.0, 44.0), _ravines(40.0, 2.0), _mat(_RED, grass=0.3, rock_slope=34.0), _colour("red rock"), _rocks(9.0, 0.35, 0.4, 2.5, "scree")], (38.45, -109.78))
 _add("monument_buttes", "Monument buttes", "Lone sandstone buttes and spires over red sand.", _NORMAL,
      {**_BEDS, "years": 5.0e4, "beds": 150.0, "cliff": 86.0, "talus": 27.0},
-     [_shape("mesas", (0.0, 0.0), 4600.0, 300.0, cover=0.4, edge=0.0)],
+     [_shape("mesas", (0.0, 0.0), 4600.0, 300.0, cover=0.4, edge=0.01)],
      [_cliffs("sandstone", 14.0, 46.0), _p("dunes", 1.6, 55.0, stretch=(1.0, 2.0)), _mat(_RED, grass=0.15, rock_slope=32.0, dry=True), _colour("red sand"), _rocks(10.0, 0.25, 0.3, 1.8)], (36.98, -110.09))
 _add("salt_flat", "Salt flat", "A dead-level pan of cracked crust with bare ranges at its edge.", _NORMAL,
      {**_FLAT, **_DRY, "base_relief": 1.0, "uplift": 0.0, "years": 4.0e5, "steps": 40, "gravel": 0.8, "talus": 34.0, "erodibility": 0.8},
