@@ -50,5 +50,5 @@ Wrinkles for people made in the app and for bodies without the maps; displacemen
 - W3 Drawn with one skin all the way in, a ball differs from the same ball baked with that skin's pictures by less than 5 % of
   what the skin changes; with none in it is the same picture as before, bit for bit.
 - W4 On Sella and Kestrel (Obelisk only): a frown, a raised brow, a smile and a shut eye each show their creases, no edge of a
-  region shows, and the resting face is unchanged. Our own regions against Character Creator's: correlation at least 0.8 for most rules.
+  region shows, and the resting face is unchanged. Our own regions against Character Creator's: correlation at least 0.8 for at least 45 of 47 rules.
 - W5 Cost on the 4090: at most 10 % more time a frame and 700 MB more memory for a 4K head.

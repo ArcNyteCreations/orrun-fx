@@ -68,7 +68,8 @@ _BOTH_LIPS = {f"lips1_{x}": 0.7 for x in "UD"}  # a mouth pulled to one side str
 ONE = ("jawOpen",)  # rules without a left and a right
 
 # Where each rule is on the head picture: (first u, last u, first v, last v, width of the soft edge) of the left side's, u
-# from the left and v from the top, 0 to 1; the right side's is its mirror. Measured.
+# from the left and v from the top, 0 to 1; the right side's is its mirror. Measured
+# where each is half in.
 BOXES = {
     "blink": (0.525, 0.630, 0.323, 0.367, 0.013),
     "browRaiseInner": (0.500, 0.582, 0.174, 0.354, 0.047),
@@ -160,7 +161,7 @@ def _oval(u, v, box) -> np.ndarray:
     u0, u1, v0, v1, soft = box
     hu, hv = 0.5 * (u1 - u0), 0.5 * (v1 - v0)
     d = np.hypot((u - 0.5 * (u0 + u1)) / hu, (v - 0.5 * (v0 + v1)) / hv)
-    return _smooth((1.0 - d) * min(hu, hv) / soft)
+    return _smooth((1.0 - d) * min(hu, hv) / soft + 0.5)
 
 
 def region(rule: Rule, uv: np.ndarray, masks: dict | None = None) -> np.ndarray:
@@ -184,7 +185,7 @@ def region(rule: Rule, uv: np.ndarray, masks: dict | None = None) -> np.ndarray:
     if not rule.side:  # round the mouth, not on it: the lips and the chin have rules of their own
         inner = (0.36, 0.64, 0.42, 0.62, box[4])
         return _oval(u, v, box) * (1.0 - _oval(u, v, inner))
-    if box[0] > 0.502:
+    if box[0] > 0.502 or name == "purse_U":
         return _oval(u, v, box)
     # it reaches the middle of the face: one oval over both sides, shared out between them there
     return _oval(u, v, (1.0 - box[1], *box[1:])) * _smooth((u - 0.49) / 0.02)

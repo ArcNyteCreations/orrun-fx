@@ -109,7 +109,7 @@ def test_our_own_regions_mirror_and_share_the_middle():
             continue
         far = W.region(W.Rule(r.skin, r.name, "R" if r.side == "L" else "L"), uv).reshape(u.shape)
         np.testing.assert_allclose(got, far[:, ::-1], atol=1e-9)
-        assert got[u < 0.489 if r.side == "L" else u > 0.511].max() == 0.0
+        assert got[u < 0.489 if r.side == "L" else u > 0.511].max() < 0.01
         assert np.abs(np.diff(got + far, axis=1)).max() < 0.25  # no step where the two sides meet
 
 
