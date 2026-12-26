@@ -25,7 +25,7 @@ EXACT = {
     "chunks with NaN and a box", "lod_select tables", "pack_splats limits", "cache file bytes", "brick edits",
 }
 # Written to agree within rounding only (docs/NATIVE_CORE.md): solvers, eigenvectors, a hierarchy's own order.
-ROUNDED = {"splat_levels", "sdf_eval", "SdfProgram", "tile_lsq", "MeshBvh", "winding_inside", "cliff_cut", "ground_heights",
+ROUNDED = {"splat_levels", "sdf_eval", "SdfProgram", "tile_lsq", "winding_inside", "cliff_cut", "ground_heights",
            "splat_levels shapes"}
 # The others have the same bits on one machine, but their inputs use sines, whose last bit depends on the machine.
 
@@ -54,8 +54,46 @@ def _agree(got: np.ndarray, want: np.ndarray, name: str) -> None:
 @pytest.mark.parametrize("name", [*sorted(N.CALLS), *N.MORE])
 def test_the_core_gives_the_saved_answers(name, monkeypatch):
     monkeypatch.setattr(native, "CONCAT_MIN_BYTES", 0)  # the compiled concat at any size
+    if name == "MeshBvh":
+        return _same_hits(N.answers(name), _reference()[name])
     for got, want in zip(N.answers(name), _reference()[name], strict=True):
         _agree(got, want, name)
+
+
+def _same_hits(got: list[np.ndarray], want: list[np.ndarray]) -> None:
+    """(distance, triangle, barycentrics) of mesh queries: the same places. On an edge or a corner every triangle that shares it
+    is right, and which one is named hangs on the last bit of a sine."""
+    V, T = N.lumpy_ball()
+
+    def place(face, bary):
+        return np.einsum("mk,mkc->mc", bary, V[T[np.maximum(face, 0)]]) * (face >= 0)[:, None]
+
+    for i in range(0, len(want), 3):
+        (d, f, b), (d0, f0, b0) = got[i : i + 3], want[i : i + 3]
+        for g, w in ((d, d0), (f, f0), (b, b0)):
+            assert g.shape == w.shape and g.dtype == w.dtype
+        np.testing.assert_allclose(d, d0, rtol=1e-9, atol=1e-9)
+        assert np.array_equal(f < 0, f0 < 0)
+        np.testing.assert_allclose(place(f, b), place(f0, b0), atol=1e-9)
+        same = f == f0
+        np.testing.assert_allclose(b[same], b0[same], atol=1e-7)
+        assert (b0[~same].min(1) < 1e-9).all() and (b[~same].min(1) < 1e-9).all(), "another triangle, and not at its edge"
+
+
+def test_a_place_on_an_edge_may_be_of_either_triangle():
+    want = _reference()["MeshBvh"]
+    _d, f, b = want[:3]
+    _V, T = N.lumpy_ball()
+    i = int(np.flatnonzero((np.sort(b, 1)[:, 0] < 1e-12) & (np.sort(b, 1)[:, 1] > 0.05))[0])  # nearest to the middle of an edge
+    edge = T[f[i]][b[i] > 1e-12]
+    other = next(t for t in np.flatnonzero(np.isin(T, edge).sum(1) == 2) if t != f[i])
+    share = dict(zip(edge, b[i][b[i] > 1e-12], strict=True))
+    got = [w.copy() for w in want]
+    got[1][i], got[2][i] = other, [share.get(v, 0.0) for v in T[other]]
+    _same_hits(got, want)
+    got[2][i] = np.roll(got[2][i], 1)  # another place
+    with pytest.raises(AssertionError):
+        _same_hits(got, want)
 
 
 def _kernels() -> set[str]:
