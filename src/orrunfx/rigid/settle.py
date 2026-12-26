@@ -40,7 +40,7 @@ _ROUND = [np.array(w, float) * r for r, k in ((1.2, (1, 3)), (2.2, (1,))) for w 
 LOOK = 15  # frames between two looks at whether they lie still
 SLOW = 0.01  # of its size: what lies still has moved less than this since the last look, and
 CREEP = 0.002  # [m] less than this
-CALM = 1.0  # [s] from then on slow things lose speed quickly
+CALM = ((1.0, 0.9), (3.0, 0.7), (5.0, 0.4))  # [s] from then on slow things keep only this share of their speed in a frame
 TOUCH = 1e-4  # [m] gaps smaller than this are none
 OVERLAP = 1e-4
 DEEP = 0.03  # of its size: what is deeper inside something than this is raised out of it before the fall
@@ -546,7 +546,7 @@ def fall(things: list[Thing], statics: list, *, gravity: float = 9.81, density: 
     corners = [np.array(np.meshgrid(*zip(p.min(0), p.max(0), strict=True))).reshape(3, -1).T for p in at0]
     creep = np.array([min(CREEP, SLOW * float(np.ptp(p, axis=0).max())) for p in at0])
     last = np.stack([c @ t.M[:3, :3].T + t.M[:3, 3] for c, t in zip(corners, things, strict=True)])
-    f, calm = 0, False
+    f, calm = 0, 0
     try:
         for f in range(1, frames + 1):  # noqa: B007 - read after the loop
             core.step(STEP / substeps, substeps)
@@ -564,9 +564,9 @@ def fall(things: list[Thing], statics: list, *, gravity: float = 9.81, density: 
                 last = now
                 if still:
                     break
-            if not calm and f * STEP > CALM:  # a round thing would roll for ever: real ones are not perfectly round
-                calm = True
-                whole.calm(0.9 ** (1.0 / substeps))
+            if calm < len(CALM) and f * STEP > CALM[calm][0]:  # a round thing would roll for ever: real ones are not perfectly round
+                whole.calm(CALM[calm][1] ** (1.0 / substeps))  # (and a wedged one would rattle)
+                calm += 1
         return poses()[0], still, f * STEP, path
     finally:
         core.close()
