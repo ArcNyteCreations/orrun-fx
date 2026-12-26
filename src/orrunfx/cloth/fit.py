@@ -214,10 +214,11 @@ def _straight_hand(path: np.ndarray, wrist: float, points: np.ndarray, H: float)
     off = points - end[1:4]
     t = off @ d
     hand = off[(t > 0.01 * H) & (t < 0.06 * H) & (np.linalg.norm(off - t[:, None] * d, axis=1) < 0.055 * H)]
-    if len(hand):  # straight on, through the middle of the hand
-        d = 0.5 * (hand.min(axis=0) + hand.max(axis=0))
-        d /= np.linalg.norm(d)
-        t = off @ d
+    if not len(hand):  # a figure whose arms end at the wrist
+        return path
+    d = 0.5 * (hand.min(axis=0) + hand.max(axis=0))  # straight on, through the middle of the hand
+    d /= np.linalg.norm(d)
+    t = off @ d
     out = np.linalg.norm(off - t[:, None] * d, axis=1)
     step = 0.006 * H
     rows = []

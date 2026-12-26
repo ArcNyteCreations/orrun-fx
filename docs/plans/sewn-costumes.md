@@ -124,4 +124,18 @@ What happens to the lacks: they are gaps against Blender and stay open after thi
 - **Solidify's Material Offset, Crease and groups** for cloth: linings of another colour come closest to being wanted, so that is the first to add.
 
 ## Results
-Filled in as steps finish.
+Measured with `python -m orrunfx.cloth.costume_gate` on an RTX 4090 and an RTX 4080. Stretch is the 99th percentile; "shows" is covered skin seen through the cloth.
+
+| Costume | On | Widest seam | Stretch | Shows, posed | State |
+| --- | --- | --- | --- | --- | --- |
+| Tunic with long sleeves | woman | 1.9 mm | 4.5 % | under 1 cm2, also through a walk | good; the walk's first frame lies 5.8 mm off the kept shape (limit 1 mm) |
+| Tunic with long sleeves | elder of 75 | 1.7 mm | 4.0 % | under 4 cm2 | good |
+| Hooded cloak over a tunic | elder of 75 | 2.7 mm | 3.4 % | 35 cm2 at the neck | OPEN |
+| Shirt, tabard and belt | woman | 2.2 mm | 5.4 % (the shirt) | under 4 cm2 | good |
+| Shirt and trousers | woman | under 4 mm | 5.8 % (the trousers) | under 4 cm2 | a little over the stretch limit |
+| Shirt, gambeson, belt and wool coat | woman | 10 mm in the quilt | 7.5 % at the armpits | under 4 cm2 | poses; over the stretch limit |
+
+Found on the way:
+- **Sleeves** stood 6 to 8 cm open: a cuff cut narrower than the arm it starts on can't be pulled over it. Cuffs are now cut to the arm and the sleeve starts pushed up it.
+- **A garment laid over a draped one** could start nearer to itself than it is thick (two sides of an armpit pushed out into each other), which no solver starts from.
+  Every start is now checked point over face and edge over edge, and parted.
