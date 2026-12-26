@@ -16,6 +16,8 @@ HANDS = 0.78  # at rest the arms stand out from the body: this far out along the
 THIN = 0.035  # [m] parts thinner than this keep their shape
 ROUNDS = 2
 EVEN = 12  # rounds of evening out the direction
+FLESH = 6.0e5  # [Pa/m] how hard soft flesh pushes back: 18 kPa over 3 cm
+SKIN = (1.0, 50.0)  # density [kg/m2] and stretch stiffness [N/m / that] of the skin over it
 SLOPE = 0.35  # how steeply the drawn-back skin rises to the skin around it: a steep dent would catch cloth itself
 
 
@@ -62,17 +64,48 @@ def _give(x: np.ndarray, n: np.ndarray, tris: np.ndarray, room: float, thin: np.
     return _cast(_look, x, n, tris, wp.array(thin[tris].any(1).astype(np.int32), dtype=wp.int32, device="cpu"), room, DEEPEST)
 
 
+def _crossed(x: np.ndarray, tris: np.ndarray, near: np.ndarray) -> np.ndarray:
+    """The points of triangles that cut through another triangle, one of the two touching ``near`` (V,)."""
+    from scipy.spatial import cKDTree
+
+    x = np.asarray(x, np.float32).astype(float)
+    mid = x[tris].mean(1)
+    size = np.linalg.norm(x[tris] - mid[:, None], axis=2).max(1)
+    some = np.flatnonzero(near[tris].any(1))
+    hit = np.zeros(len(x), bool)
+    if not len(some):
+        return hit
+    lists = cKDTree(mid).query_ball_point(mid[some], size[some] + np.percentile(size, 99.9))
+    i, j = np.repeat(some, [len(q) for q in lists]), np.concatenate([np.asarray(q, int) for q in lists])
+    ok = ~(tris[i][:, :, None] == tris[j][:, None, :]).any((1, 2))
+    i, j = i[ok], j[ok]
+    cut = np.zeros(len(i), bool)
+    for one, two in ((i, j), (j, i)):
+        a, b, c = (x[tris[two, k]] for k in range(3))
+        n = np.cross(b - a, c - a)
+        for k in range(3):
+            p, q = x[tris[one, k]], x[tris[one, (k + 1) % 3]]
+            dp, dq = ((p - a) * n).sum(1), ((q - a) * n).sum(1)
+            over = dp * dq <= 0
+            h = p + (q - p) * (dp / np.where(dp == dq, 1.0, dp - dq))[:, None]
+            tol = -1e-3 * (n * n).sum(1)  # as near as touching counts
+            cut |= over & np.all([(np.cross(w - v, h - v) * n).sum(1) >= tol for v, w in ((a, b), (b, c), (c, a))], axis=0)
+    hit[tris[np.concatenate([i[cut], j[cut]])].ravel()] = True
+    return hit
+
+
 def room_for(garments) -> float:
     """The room these garments need in a fold: cloth of coarse triangles can't bend into a tight gap."""
     return max([ROOM, *(0.7 * float(g.resolution) for g in garments)])
 
 
-def parted(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray, room: float = ROOM) -> tuple[np.ndarray, np.ndarray]:
+def parted(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray, room: float = ROOM) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """``frames`` (K, V, 3) with the skin drawn back wherever it closes on other skin that stood clear of it at ``rest``
     (V, 3), which the cloth was laid around. A frame where nothing closes comes back as it was.
 
     Also returns the triangles to collide with: right in the crease the skins can't be parted without turning inside out, and
-    cloth between them would still be caught, so that little patch, always out of sight, is left open."""
+    cloth between them would still be caught, so that little patch, always out of sight, is left open. And the points (V,) that are
+    drawn back at some time: there the solver lets the flesh give (``FLESH``), so a bunched sleeve can push for more."""
     from scipy.sparse import coo_matrix
 
     tris = np.asarray(tris, int)
@@ -103,7 +136,7 @@ def parted(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray, room: float =
         return d
 
     out = np.array(frames, float)
-    caught = np.zeros(len(rest))
+    caught, moved = np.zeros(len(rest)), np.zeros(len(rest))
     for x in out:
         n, given = _normals(x, tris), np.zeros(len(x))
         way = n  # drawn back along the lie of the skin, not of each wrinkle in the crease
@@ -117,9 +150,13 @@ def parted(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray, room: float =
             d = np.minimum(eased(np.minimum(d, np.maximum(most - given, 0.0))), np.maximum(most - given, 0.0))
             x -= way * d[:, None]
             given += d
+        moved = np.maximum(moved, given)
         if given.any():
             caught = np.maximum(caught, _give(x, _normals(x, tris), tris, room, thin) - base)
     shut = (caught > 0.3 * room).astype(float)
     for _ in range(2):
         shut = np.maximum(shut, near @ shut > 0)
-    return out.astype(np.asarray(frames).dtype), tris[shut[tris].max(1) == 0]
+    kept = tris[shut[tris].max(1) == 0]
+    soft = moved > 0.1 * room
+    soft &= ~_crossed(out[0], kept, soft)  # skin that already cuts through skin where the run starts can't be let go
+    return out.astype(np.asarray(frames).dtype), kept, soft

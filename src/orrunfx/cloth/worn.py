@@ -35,7 +35,7 @@ SETTLE = 0.6  # seconds the sewn outfit hangs on the resting body before it is k
 MOVE = 1.2  # seconds the body takes from rest to the first pose
 MEET = 0.25  # the last part of the move, in which the body meets the shot's first frame exactly
 SETTLED = 0.03  # [m/s] cloth slower than this (its 95th percentile) hangs still
-DRAWN = ("solidify", "solid_thickness", "solid_offset", "solid_rim", "subdivisions", "render_stitches", "quilt", "bindings")  # of a garment: how renders draw it
+DRAWN = ("solidify", "solid_thickness", "solid_offset", "solid_rim", "subdivisions", "render_stitches", "quilt", "bindings", "rings")  # of a garment: how renders draw it
 MOST_SETTLE = 1.5  # seconds to wait for that at most
 SAME_POSE = 0.05  # degrees
 
@@ -422,9 +422,10 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
             _alone(c, [PoseKey(0.0, {}), PoseKey(MOVE, {j: (v[0], v[1], v[2]) for j, v in pose.items()})]), fps, device, after=MEET)
         goal = _skin_now(c, fps, device)
         w = np.clip((times - MOVE) / max(times[-1] - MOVE, 1e-6), 0.0, 1.0)[:, None, None]
-        frames, tris = parted(frames * (1.0 - w) + goal[None] * w, tris, rest_frames[0],
-                        room_for([g for g in scene.garments if g.name in r["pieces"]]))
+        frames, tris, gives = parted(frames * (1.0 - w) + goal[None] * w, tris, rest_frames[0],
+                               room_for([g for g in scene.garments if g.name in r["pieces"]]))
         s = _stage(scene, r, (times, frames, tris, mu), rest)
+        s.body_gives = {c.name: gives}
         start, gaps = _run(s, times[-1] + SETTLE + MOST_SETTLE,
                            lambda a: tell(half + a * (1.0 - half), "moving into the first pose"), times[-1] + SETTLE)
     return {"key": key, "rest": rest, "pose": pose, "start": start, "gaps": {k: round(v, 5) for k, v in gaps.items()}}

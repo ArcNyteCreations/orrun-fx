@@ -416,15 +416,24 @@ def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
     k = math.sin(lean)
     r_top = 0.15 * sc
     # the lowest it can start and still clear everything under it: the body with its arms, and every layer so far
-    reach = [(prof.z, prof.r)]
+    reach, coif = [(prof.z, prof.r)], None
     if skin is not None:
         reach.append((skin[:, 2], np.hypot(skin[:, 0] - f.cx, skin[:, 1] - f.cy)))
     for g in out.garments:
         from .pattern import build_garment
 
         x = build_garment(g.panels, g.seams, g.resolution).positions
-        reach.append((x[:, 2], np.hypot(x[:, 0] - f.cx, x[:, 1] - f.cy)))
+        r = np.hypot(x[:, 0] - f.cx, x[:, 1] - f.cy)
+        if any(q.name == "neckband" for q in g.panels):  # a coif: this goes round its hood, over its shoulders
+            head = np.array([q.name != "cloak" for q in g.panels])[build_garment(g.panels, g.seams, g.resolution).vertex_panel]
+            r_top, coif = max(r_top, float(r[head].max()) + 0.02), (x[:, 2], r)
+        else:
+            reach.append((x[:, 2], r))
     z_top = f.z_shoulder + 0.03
+    if coif is not None:
+        z, r = coif
+        out_ = r > r_top - 0.02
+        z_top = max(z_top, float(np.max(z[out_] + (r[out_] + 0.02 - r_top) / math.tan(lean), initial=z_top)))
     for z, r in reach:
         near = (z < f.z_shoulder + 0.05 * sc) & (r > 0)
         if near.any():
@@ -440,7 +449,7 @@ def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
     body = O._wrap_panel("cloak", hem + top, mat, f, False, k * rho_b, rho_b, slant, z_top)
     panels, seams = [body], []
     # the neckband: as long as the neck, the cloak's top gathered into it
-    neck = 2 * math.pi * (f.neck_base() or 0.06) * 0.95 + 0.05
+    neck = 2 * math.pi * (f.neck_base() or 0.06) * 0.95 + (0.05 if coif is None else 0.10)
     tall, step = 0.03 * sc, neck / m
     band = [(-neck / 2 + i * step, 0.0) for i in range(m + 1)] + [(neck / 2 - i * step, tall) for i in range(m + 1)]
     r_band = max(r_top, neck / (2 * math.pi * 0.93))

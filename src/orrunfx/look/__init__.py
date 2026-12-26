@@ -615,6 +615,8 @@ LIBRARY: dict[str, Material] = {
             "leather", (0.30, 0.18, 0.11), 0.45, coat_weight=0.2, coat_roughness=0.3
         ),
         _metal("steel", (0.56, 0.57, 0.58), 0.3),
+        _metal("mail", (0.56, 0.57, 0.58), 0.35),
+        _metal("mail_light", (0.80, 0.81, 0.82), 0.35),
         _metal("sheet_steel", (0.62, 0.64, 0.68), 0.3),
         _metal("spring_steel", (0.55, 0.56, 0.58), 0.18),  # ground and polished, as a blade
         _metal("aluminium", (0.91, 0.92, 0.92), 0.25),

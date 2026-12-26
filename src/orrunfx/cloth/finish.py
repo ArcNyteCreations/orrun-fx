@@ -23,7 +23,8 @@ from types import SimpleNamespace
 import numpy as np
 from scipy import sparse
 
-from . import trimmings
+from . import mail, trimmings
+from .materials import sheet as sheet_of
 from .hero import boundary_edges, half_thickness, hero_shell, vertex_normals
 
 MOST_SUBDIVISIONS = 4
@@ -204,12 +205,13 @@ class Drawn:
     threads: list  # [(points, triangles, linear rgb)]
     fasteners: list  # [(points, triangles, linear rgb)]
     trims: list = field(default_factory=list)  # bound edges and zippers: [(name, points, triangles, material)]
+    rings: list = field(default_factory=list)  # mail: [(name, one ring's points, its triangles, metal, (k, 3, 4) one matrix for each ring)]
 
 
 def _look_free(g) -> dict:
     """What the finishing depends on: the pattern, not how thick it is drawn."""
     return {**asdict(g), "name": "", "solid_thickness": 0.0, "solid_offset": 0.0, "solidify": True, "solid_rim": True, "render_stitches": True,
-            "quilt": None, "bindings": [], "closures": []}  # fmt: skip
+            "quilt": None, "bindings": [], "closures": [], "rings": None}  # fmt: skip
 
 
 def finished(g, x: np.ndarray) -> Drawn:
@@ -235,9 +237,36 @@ def finished(g, x: np.ndarray) -> Drawn:
         metal = [(v, t, fp.style.color) for (v, t), fp in zip(tr.meshes(p), tr.fasteners, strict=True)]
     up, sewn, extra = _tailored(g, f.mesh, p, key, levels)
     thread += sewn
+    if any(sheet_of(q.material).lock for q in g.panels):  # linked rings: the sheet that carried them isn't drawn
+        none = np.zeros((0, 3), np.int64)
+        return Drawn(p, none, np.zeros(0, np.int64), f.mesh.rest, thread, metal, extra, _rings(g, x, key))
     if not g.solidify:
         return Drawn(p, f.mesh.triangles, f.mesh.tri_panel, f.mesh.rest, thread, metal, extra)
     return Drawn(*solid(g, f.mesh, p, up), thread, metal, extra)
+
+
+@lru_cache(maxsize=16)
+def _places(key: str, panel: int, inner: float, wire: float):
+    mesh = _cached(key, 0, True).mesh
+    tris = np.asarray(mesh.triangles)[np.asarray(mesh.tri_panel) == panel]
+    return tris, mail.places(mesh.rest, tris, inner, wire)
+
+
+def _rings(g, x: np.ndarray, key: str) -> list:
+    """Every ring of a mail garment on this frame. They ride the cloth's own points: subdividing slides the finer ones about in
+    the sheet a little, which no fabric shows but rings do."""
+    f = _cached(key, 0, True)
+    mesh, p = f.mesh, f.points(x)
+    size = g.rings or {}
+    inner, wire = float(size.get("inner", mail.INNER)), float(size.get("wire", mail.WIRE))
+    one = mail.ring(inner, wire)
+    n = vertex_normals(p, mesh.triangles)
+    out = []
+    for i, q in enumerate(g.panels):
+        tris, pl = _places(key, i, inner, wire)
+        if len(pl.tri):
+            out.append((f"{q.name}.rings", *one, q.material, mail.rings(pl, p, tris, mesh.rest, n, inner, wire)))
+    return out
 
 
 @lru_cache(maxsize=8)

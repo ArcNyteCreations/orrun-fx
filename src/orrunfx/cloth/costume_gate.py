@@ -34,6 +34,7 @@ COSTUMES = {
     "box_skirt": "a wool skirt with box pleats",
     "cloak": "a linen tunic and an ankle length hooded wool cloak with a brass clasp",
     "layers": "a linen shirt, a quilted canvas gambeson, a leather belt with a brass buckle and an open wool coat",
+    "mail": "a quilted canvas gambeson, a mail hauberk, a leather belt with a brass buckle and a mail coif",
 }
 # what a fit must reach
 WIDEST_SEAM, DEEPEST, STRETCHED = 0.012, 0.005, 0.05  # [m], [m], share at the 99th percentile
@@ -53,18 +54,32 @@ def depth(points: np.ndarray, body: np.ndarray, tris: np.ndarray) -> np.ndarray:
     return out
 
 
-def measure(garments, shapes: dict, gaps: dict, body: np.ndarray, tris: np.ndarray) -> dict:
+def measure(garments, shapes: dict, gaps: dict, body: np.ndarray, tris: np.ndarray, gives: np.ndarray | None = None) -> dict:
+    """``gives``: the skin that was let go where the pose closes on itself (skin_folds.parted). Cloth held there lies between
+    two skins, out of sight, and is counted apart (``fold_mm``)."""
+    from scipy.spatial import cKDTree
+
+    from . import materials
     from .pattern import build_garment
     from .worn import _points
 
     out = {}
+    fold = np.ones(len(body), bool)
+    fold[np.unique(tris)] = False
+    if gives is not None:
+        fold |= gives
+    near = cKDTree(body)
     for g in garments:
         gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
         x, t, rest = _points(shapes[g.name]), np.asarray(gm.triangles), np.asarray(gm.rest)
+        opens = np.array([(f.open_weft, f.open_warp) for f in (materials.sheet(p.material) for p in g.panels)])
+        rest = rest * opens[np.asarray(gm.vertex_panel)]  # mail is stretched only once its rings are open
+        deep, held = depth(x, body, tris), fold[near.query(x)[1]]
         e = np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1), axis=0)
         long = np.linalg.norm(rest[e[:, 0]] - rest[e[:, 1]], axis=1)
         stretch = np.linalg.norm(x[e[:, 0]] - x[e[:, 1]], axis=1) / np.maximum(long, 1e-9) - 1.0
-        out[g.name] = {"points": len(x), "gap_mm": round(1e3 * gaps.get(g.name, 0.0), 2), "deep_mm": round(1e3 * float(depth(x, body, tris).max()), 2),
+        out[g.name] = {"points": len(x), "gap_mm": round(1e3 * gaps.get(g.name, 0.0), 2), "deep_mm": round(1e3 * float(deep[~held].max(initial=-1.0)), 2),
+                       "fold_mm": round(1e3 * float(deep[held].max(initial=0.0)), 2),
                        "stretch": [round(100 * float(q), 2) for q in np.percentile(stretch, [50, 99, 100])]}  # fmt: skip
     return out
 
@@ -99,7 +114,7 @@ def one(costume: str, who: str, out: Path, resolution: float) -> dict:
         shapes, gaps = run(s, *a)
         c = s.characters[0]
         _, frames, tris, _ = s.body_frames[c.name]
-        stages.append({"pieces": measure(s.garments, shapes, gaps, frames[-1], tris), "seconds": round(time.time() - t, 1)})
+        stages.append({"pieces": measure(s.garments, shapes, gaps, frames[-1], tris, getattr(s, "body_gives", {}).get(c.name)), "seconds": round(time.time() - t, 1)})
         print(costume, who, "at rest" if len(stages) == 1 else "posed", json.dumps(stages[-1]), flush=True)
         return shapes, gaps
 

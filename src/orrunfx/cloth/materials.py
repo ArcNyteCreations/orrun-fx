@@ -51,6 +51,23 @@ class SheetMaterial:
     # how thick the cloth looks in a hero render [m] (cloth.hero's shell); 0 = ``thickness``. Render only:
     # the shell stays within thickness / 2 + the garment's contact_offset, and collision keeps ``thickness``
     render_thickness: float = 0.0
+    # cloth that gives freely and then locks, as linked rings do (cloth/mail.py): it opens to ``open_weft`` and
+    # ``open_warp`` times the size it was cut, closes up with hardly any force, and ``lock`` is the most it stretches past
+    # that. 0 is ordinary cloth. ZOZO only.
+    lock: float = 0.0
+    open_weft: float = 1.0
+    open_warp: float = 1.0
+
+
+def _mail(name: str, metal: str, density: float) -> SheetMaterial:
+    from . import mail
+
+    u, v = mail.states(round(mail.INNER / mail.WIRE, 3)).opens
+    return SheetMaterial(name, round(mail.weight(density=density), 1), 0.5, 1.0e-5, poisson=0.2, friction=0.3,
+                         thickness=0.004, look=metal, lock=LOCKS, open_weft=round(u / (1 + LOCKS), 3), open_warp=round(max(v / (1 + LOCKS), 1.0), 3))  # fmt: skip
+
+
+LOCKS = 0.05
 
 
 @dataclass(frozen=True)
@@ -75,6 +92,8 @@ SHEETS: dict[str, SheetMaterial] = {
         SheetMaterial("nylon_webbing", 0.60, 2.0e5, 2.0e-4, friction=0.4, thickness=0.003, look="nylon_webbing"),
         SheetMaterial("leather", 1.20, 1.0e5, 5.0e-4, damping=2.0e-2, friction=0.6, thickness=0.003, look="leather"),
         SheetMaterial("rubber", 1.50, 2.0e4, 1.0e-5, damping=5.0e-2, friction=0.9, thickness=0.003, look="rubber"),
+        _mail("mail", "steel", 7850.0),
+        _mail("mail_light", "aluminium", 2700.0),
     ]
 }
 

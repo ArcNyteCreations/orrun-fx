@@ -1,2 +1,2 @@
 --who woman
---who man,child,elder --only tunic,layers,cloak
+--who man,child,elder --only tunic,layers,cloak,mail

@@ -566,6 +566,8 @@ class ClothSolver:
             flat[lo:hi] = place(gm.rest[lo:hi], p.position, p.rotation, 0.0)
             ranges[p.name] = (lo, hi)
         fabrics = [mats.of_panel(p) for p in g.panels]
+        if any(f.lock for f in fabrics):
+            raise ValueError(f"garment {g.name!r}: mail is simulated by ZOZO; set the scene's cloth backend to zozo")
         tri_mat = [fabrics[i] for i in gm.tri_panel]
         edges = {g.panels[i].name: gm.panel_edges[i] for i in range(len(g.panels))}
         start = self._add_sheet(b, g.name, "garment", gm.rest, flat, gm.positions, gm.triangles, tri_mat, ranges, edges,

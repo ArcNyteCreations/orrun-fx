@@ -57,6 +57,11 @@ GARMENTS: dict[str, tuple[str, dict]] = {
     "cape": ("cape", {"length": "hip"}),
     "mantle": ("cape", {"length": "hip"}),
     "cloak": ("cape", {"length": "knee"}),
+    "hauberk": ("top", {"length": "knee", "material": "mail"}),
+    "haubergeon": ("top", {"length": "thigh", "sleeves": "elbow", "material": "mail"}),
+    "byrnie": ("top", {"length": "hip", "sleeves": "short", "material": "mail"}),
+    "chausses": ("pants", {"material": "mail"}),
+    "coif": ("cape", {"name": "coif", "length": "shoulder", "material": "mail", "around": True, "hood": True}),
     "belt": ("belt", {}),
     "girdle": ("belt", {}),
     "sash": ("belt", {"material": "silk", "buckle": None}),
@@ -71,6 +76,7 @@ SHEET_WORDS = {
     "cotton": "cotton", "linen": "linen", "wool": "wool", "woolen": "wool", "woollen": "wool", "felt": "wool",
     "silk": "silk", "satin": "silk", "silken": "silk", "denim": "denim", "leather": "leather", "canvas": "canvas",
     "nylon": "cryosuit_shell", "spandex": "spandex", "lycra": "spandex", "rubber": "rubber", "webbing": "nylon_webbing",
+    "chainmail": "mail", "mail": "mail", "maille": "mail", "ringmail": "mail",
 }  # fmt: skip
 RIGID_WORDS = {
     "brass": "brass", "gold": "brass", "golden": "brass", "bronze": "brass", "steel": "steel", "iron": "steel",
@@ -117,6 +123,7 @@ def _words(text: str) -> list[str]:
     t = re.sub(r"high[- ]waist(ed)?", "highwaisted", t)
     t = re.sub(r"low[- ]rise", "lowrise", t)
     t = re.sub(r"[-/]", " ", t)
+    t = re.sub(r"\b(chain|ring) ?(mail|maille)\b", "mail", t)
     return re.findall(r"[a-z]+", t)
 
 
@@ -201,6 +208,10 @@ def parse_outfit(text: str, name: str = "character") -> tuple[Outfit, dict]:
 
     for words in _clauses(text):
         head = next((w for w in words if w in GARMENTS), None)
+        if head is None and (last() is None or len(set(words) - STOP) == 1):  # "in chainmail": the shirt of it
+            m = next((i for i, w in enumerate(words) if SHEET_WORDS.get(w) == "mail"), None)
+            if m is not None:
+                head = words[m] = "hauberk"
         item = next((w for w in words if w in ITEMS), None)
         sleeve_clause = any(w.startswith("sleeve") for w in words) or "sleeveless" in words
         neck_clause = any(w in ("neck", "neckline", "necked", "vneck") for w in words)
@@ -213,6 +224,10 @@ def parse_outfit(text: str, name: str = "character") -> tuple[Outfit, dict]:
                 defaults = {**defaults, "name": head}
                 if alike[0].name is None:
                     alike[0].name = first_top
+            elif kind == "cape" and len(alike) == 1 and "coif" in (head, alike[0].name):  # a coif under a cloak
+                defaults = {**defaults, "name": head, "around": True}
+                alike[0].around = True
+                alike[0].name = alike[0].name or "cloak"
             elif alike:
                 notes.append(f"a second {kind} ({head}) was left out: " + (f"up to {MOST_TOPS} different tops go together" if kind == "top" else f"one {kind} per outfit"))
                 ignored.append(head)

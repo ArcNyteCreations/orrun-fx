@@ -590,13 +590,16 @@ def _sheets(b: _Builder) -> None:
 
 
 def _cloth(b: _Builder) -> None:
+    from ..cloth.materials import sheet
+
     cloth = getattr(b.shot.snap, "cloth", None) or {}
     for name, c in cloth.items():
         if name in b.shot.hidden or c.get("of") in b.shot.hidden:
             continue
         tris = np.asarray(c["triangles"], np.int64)
         g = next((g for g in b.shot.scene.garments if g.name == name), None) if c.get("kind") == "garment" else None
-        if g is not None and (g.solidify or g.subdivisions or g.render_stitches) and _finished_cloth(b, name, g, c):
+        is_mail = g is not None and any(sheet(p.material).lock for p in g.panels)
+        if g is not None and (g.solidify or g.subdivisions or g.render_stitches or is_mail) and _finished_cloth(b, name, g, c):
             continue
         for panel, fabric, ids in c["panels"]:
             ids = np.asarray(ids, np.int64)
@@ -630,6 +633,9 @@ def _finished_cloth(b: _Builder, name: str, g, c: dict) -> bool:
         b.mesh(f"{name}.fastener{j}", pts, tris, b.material("plastic", colour=rgb))
     for nm, pts, tris, material in d.trims:
         b.mesh(f"{name}.{nm}", pts, tris, b.material(material))
+    for nm, pts, tris, metal, at in d.rings:
+        own = b.object_material(name, metal)
+        b.mesh(f"{name}.{nm}", pts, tris, b.material(metal) if own is None else own, copies=at)
     return True
 
 

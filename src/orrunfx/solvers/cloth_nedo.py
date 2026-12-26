@@ -136,6 +136,8 @@ def scene_refusal(scene: Scene, solver: str = "cloth") -> str | None:
     sheets = [_sheet(p.material) and mats.of_panel(p) for x in garments for p in x.panels] + [_sheet(x.material) for x in straps]
     sheets = [m for m in sheets if m is not None]
     for m in sheets:
+        if m.lock:
+            return f"{m.name} is linked rings, which need ZOZO"
         if m.stretch > SOFT_STRETCH_MAX or m.bend > SOFT_BEND_MAX:
             return (f"{m.name} is too stiff for NeDO (stretch {m.stretch:g} N/m, bend {m.bend:g} N m; NeDO takes up "
                     f"to {SOFT_STRETCH_MAX:g} and {SOFT_BEND_MAX:g})")

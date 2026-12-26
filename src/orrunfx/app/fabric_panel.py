@@ -133,14 +133,27 @@ def finish_panel(win, name: str) -> PropPanel:
     tape.setAccessibleName("Binding")
     tape.setToolTip("A tape folded over every open edge")
     tape.addItem("None", "none")
-    for m in M.SHEETS:
+    for m in (m for m, f in M.SHEETS.items() if not f.lock):
         tape.addItem(m.replace("_", " ").capitalize(), m)
     tape.setCurrentIndex(max(tape.findData(now["material"]), 0) if now else 0)
     tape.activated.connect(lambda _i: win.send("set_garment_trim", garment=name, binding=tape.currentData()))
     wide = number("Binding width", now["width"] * 1000 if now else 12.0, 4.0, 40.0, 0, 1, "How far the tape reaches onto the cloth",
                   lambda v: {"binding_width": v / 1000}, " mm", "set_garment_trim")  # fmt: skip
     wide.setEnabled(now is not None)
-    for row, (word, w) in enumerate((("Quilting", quilt), ("Binding", tape), ("Binding width", wide)), 6):
+    rows = [("Quilting", quilt), ("Binding", tape), ("Binding width", wide)]
+    if any(M.sheet(p.material).lock for p in g.panels):  # chainmail: rings instead of a sheet
+        from ..cloth import mail
+
+        size = {"inner": mail.INNER, "wire": mail.WIRE, **(g.rings or {})}
+        hole = number("Ring size", size["inner"] * 1000, 3.0, 60.0, 1, 0.5, "The hole of one ring, across. 4 to 12 times its wire",
+                      lambda v: {"ring_inner": v / 1000}, " mm", "set_garment_trim")  # fmt: skip
+        wire = number("Ring wire", size["wire"] * 1000, 0.3, 10.0, 2, 0.1, "How thick the wire of a ring is",
+                      lambda v: {"ring_wire": v / 1000}, " mm", "set_garment_trim")  # fmt: skip
+        rows = [("Ring size", hole), ("Ring wire", wire), *rows[1:]]
+        for w in (solid, thick, offset, rim, stitches):
+            w.setEnabled(False)
+            w.setToolTip("Chainmail is drawn as its rings")
+    for row, (word, w) in enumerate(rows, 6):
         lab = QLabel(word)
         lab.setObjectName("fieldLabel")
         grid.addWidget(lab, row, 0)

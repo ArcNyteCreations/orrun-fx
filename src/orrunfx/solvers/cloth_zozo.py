@@ -157,7 +157,31 @@ def _frontend():
         sys.path.insert(0, root)
     import frontend
 
+    _let_mail_rest(frontend)
     return frontend
+
+
+def _let_mail_rest(frontend) -> None:
+    """ZOZO refuses a strain limit on cloth whose rest shape is keyed, because a rest shape that shrinks would leave the cloth
+    past its limit. Mail's rest shape has one key and never moves, so that reason does not hold: let just that case through."""
+    from frontend._scene_ import Scene
+
+    if hasattr(Scene, "_orrunfx_rest_check"):
+        return
+    check = Scene._orrunfx_rest_check = Scene._check_rest_vert_anim
+
+    def still_rest(name, obj):
+        keys = getattr(obj, "_rest_vert_anim", None)
+        limit = obj.param.get("strain-limit") if keys is not None and len(keys) == 1 and "strain-limit" in obj.param.key_list() else 0.0
+        if not limit:
+            return check(name, obj)
+        obj.param.set("strain-limit", 0.0)
+        try:
+            return check(name, obj)
+        finally:
+            obj.param.set("strain-limit", limit)
+
+    Scene._check_rest_vert_anim = staticmethod(still_rest)
 
 
 def box_mesh(half_extents) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -497,17 +521,19 @@ class ZozoClothSolver:
         self.hardware = [replace(h, **self.starts[h.name]) if h.name in self.starts else h for h in self.hardware]
         # mesh bodies (character proxies): read once, posed at every time code of their shot
         self.bodies = {m.name: body_frames(m) for m in scene.mesh_colliders if m.solver == self.name}
+        self.gives: dict[str, np.ndarray] = {}  # which of a body's points are soft flesh (skin_folds.parted)
         if "character" in sources:  # characters' simulated skin, the whole shot ahead (rule character -> cloth)
             from .character import character_frames
 
             given = getattr(scene, "body_frames", {})  # a fitting's own body (cloth/worn.py)
+            self.gives.update(getattr(scene, "body_gives", {}))
             for c in scene.characters:
                 times, frames, tris, mu = given[c.name] if c.name in given else character_frames(c, self.fps, device)
                 if c.name not in given and (on := {n for r in scene.outfits if r["character"] == c.name and r["fit"] for n in r["pieces"]}):
                     from ..cloth.worn import resting  # the same room in the folds as the outfit was fitted with
                     from .skin_folds import parted, room_for
 
-                    frames, tris = parted(frames, tris, resting(c, self.fps, device), room_for([g for g in scene.garments if g.name in on]))
+                    frames, tris, self.gives[c.name] = parted(frames, tris, resting(c, self.fps, device), room_for([g for g in scene.garments if g.name in on]))
                 self.bodies[c.name] = (times, frames, _solid(frames, tris), mu)
         self.objects: dict[str, dict] = {}
         self.order: list[tuple[str, int]] = []  # (object name, vertex count) in ZOZO order
@@ -551,10 +577,21 @@ class ZozoClothSolver:
             app.asset.add.tri(name, frames[0], tris)
             o = zs.add(name)
             o.param.set("friction", mu)
-            pin = o.pin()  # pinned all over: a body that does not move is built as a static mesh
+            soft = self.gives.get(name)
+            if len(times) > 1 and soft is not None and soft.any():
+                from .skin_folds import FLESH, SKIN
+
+                hard, give = np.flatnonzero(~soft), np.flatnonzero(soft)
+                area = np.linalg.norm(np.cross(frames[0][tris[:, 1]] - frames[0][tris[:, 0]], frames[0][tris[:, 2]] - frames[0][tris[:, 0]]), axis=1)
+                hold = FLESH * np.maximum(np.bincount(tris.ravel(), np.repeat(area / 6.0, 3), len(soft)), 1.0e-6)[give]
+                o.param.set("density", SKIN[0]).set("young-mod", SKIN[1]).set("bend", 0.0)
+                pins = [(o.pin(hard.tolist()), hard), (o.pin(give.tolist()).pull(float(hold.mean())).pull_per_vertex(hold), give)]
+            else:
+                pins = [(o.pin(), slice(None))]  # pinned all over: a body that does not move is built as a static mesh
             if len(times) > 1:
                 for ta, tb, x in zip(times[:-1], times[1:], frames[1:], strict=True):
-                    pin.move_to(x, float(ta), float(tb))
+                    for pin, ids in pins:
+                        pin.move_to(x[ids], float(ta), float(tb))
             self._zobj[name] = o
             self.objects[name] = {"kind": "collider", "start": n_total, "count": len(frames[0]), "local": frames[0],
                                   "triangles": tris, "friction": mu}  # fmt: skip
@@ -828,6 +865,10 @@ class ZozoClothSolver:
                 for (_, mask), v in zip(panels, col, strict=True):
                     w[mask] = (v - lo) / (hi - lo)
                 o.set_param_spatial(key, w, hi)
+        if any(f.lock for f in fabrics):
+            if not all(f.lock == fabrics[0].lock for f in fabrics):
+                raise ValueError("mail and cloth can't share one garment: cut the mail as a piece of its own")
+            o.param.set("strain-limit", float(fabrics[0].lock))
         o.param.set("contact-gap", min(1.0e-3, 0.25 * h))
 
     def _stacked_garments(self, garments: list[Garment]) -> dict:
@@ -869,6 +910,9 @@ class ZozoClothSolver:
             raise ValueError(f"garment {g.name!r}: shrink {shrink.tolist()} is outside 0.3 to 1.5")
         shrinks = bool(np.any(shrink != 1.0))
         fabrics = [mats.of_panel(p) for p in g.panels]
+        mail = any(f.lock for f in fabrics)
+        if mail and (shrinks or g.pressure):
+            raise ValueError(f"garment {g.name!r}: mail has no shrink or pressure")
         needs_uv = shrinks or any(f.bend_weft_scale != f.bend_warp_scale for f in fabrics)
         if g.pressure:
             if g.pressure < 0:
@@ -913,6 +957,11 @@ class ZozoClothSolver:
             flat = np.concatenate([
                 place(gm.rest[offs[i]:offs[i + 1]] * shrink, p.position, p.rotation, 0.0) for i, p in enumerate(g.panels)
             ])  # fmt: skip
+        if mail:  # it rests opened as far as its rings let it, and closes from there almost freely
+            flat = np.concatenate([place(gm.rest[offs[i]:offs[i + 1]] * (f.open_weft, f.open_warp), p.position, p.rotation, 0.0)
+                                   for i, (p, f) in enumerate(zip(g.panels, fabrics, strict=True))])  # fmt: skip
+            cut = flat
+            self._laid.add(g.name)
         self._rest[g.name] = (cut, flat)
         if any(getattr(p, "rings", None) or getattr(p, "spine", None) or getattr(p, "path", None) for p in g.panels):
             self._laid.add(g.name)

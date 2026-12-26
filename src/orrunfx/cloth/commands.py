@@ -241,10 +241,13 @@ class PatternCommands:
         return {"garment": garment, "solidify": g.solidify, "thickness": g.solid_thickness, "offset": g.solid_offset, "rim": g.solid_rim,
                 "subdivisions": g.subdivisions, "stitches": g.render_stitches}  # fmt: skip
 
-    def set_garment_trim(self, garment: str, quilting: float | None = None, binding: str | None = None, binding_width: float | None = None) -> dict:
+    def set_garment_trim(self, garment: str, quilting: float | None = None, binding: str | None = None, binding_width: float | None = None,
+                         ring_inner: float | None = None, ring_wire: float | None = None) -> dict:
         """What a tailor adds to a garment, drawn in final renders: ``quilting`` = the width of its stitched channels in metres
         (0.015 to 0.1; 0 takes it out), ``binding`` = the material of a tape folded over every open edge ("none" takes it off)
-        and ``binding_width`` in metres (0.004 to 0.04). One undo step."""
+        and ``binding_width`` in metres (0.004 to 0.04). On chainmail, ``ring_inner`` = the hole of a ring and ``ring_wire`` = how
+        thick its wire is, in metres (the hole 4 to 12 times the wire). One undo step."""
+        from . import mail
         from . import materials as mats
         from .tailor import free_edges
 
@@ -253,10 +256,27 @@ class PatternCommands:
             raise _err(f"no garment named {garment!r}; garments: {[g.name for g in self.scene.garments]}")
         if quilting is not None and (isinstance(quilting, bool) or not isinstance(quilting, int | float) or not (quilting == 0 or 0.015 <= quilting <= 0.1)):
             raise _err(f"quilting is a channel width from 0.015 to 0.1 m, or 0 for none, got {quilting!r}")
-        if binding is not None and binding != "none" and binding not in mats.SHEETS:
-            raise _err(f"binding is a sheet material or none, got {binding!r}; choose from {sorted(mats.SHEETS)}")
+        if binding is not None and binding != "none" and (binding not in mats.SHEETS or mats.SHEETS[binding].lock):
+            raise _err(f"binding is a sheet material or none, got {binding!r}; choose from {sorted(k for k, m in mats.SHEETS.items() if not m.lock)}")
         if binding_width is not None and (isinstance(binding_width, bool) or not isinstance(binding_width, int | float) or not 0.004 <= binding_width <= 0.04):
             raise _err(f"binding_width is a number from 0.004 to 0.04 m, got {binding_width!r}")
+        linked = any(mats.sheet(p.material).lock for p in g.panels)
+        size = {"inner": mail.INNER, "wire": mail.WIRE, **(g.rings or {})}
+        rings = copy.deepcopy(g.rings)
+        if ring_inner is not None or ring_wire is not None:
+            if not linked:
+                raise _err(f"{garment!r} is not chainmail: ring sizes are for the fabrics mail and mail_light")
+            for k, v in (("inner", ring_inner), ("wire", ring_wire)):
+                if v is not None:
+                    if isinstance(v, bool) or not isinstance(v, int | float) or not 0.0003 <= v <= 0.1:
+                        raise _err(f"ring_{k} is a size in metres, got {v!r}")
+                    size[k] = float(v)
+            if not mail.SLIMMEST <= round(size["inner"] / size["wire"], 6) <= mail.WIDEST or size["inner"] < 0.003:
+                raise _err(f"a ring's hole is at least 3 mm and {mail.SLIMMEST:g} to {mail.WIDEST:g} times its wire, "
+                           f"got {size['inner'] * 1000:.1f} mm on {size['wire'] * 1000:.1f} mm wire")  # fmt: skip
+            rings = size
+        if quilting and linked:
+            raise _err("chainmail can't be quilted")
         quilt, bound = copy.deepcopy(g.quilt), copy.deepcopy(g.bindings)
         if quilting is not None:
             quilt = {**(quilt or {"pattern": "channels"}), "spacing": float(quilting)} if quilting else None
@@ -266,13 +286,13 @@ class PatternCommands:
             wide = float(binding_width or (bound[0]["width"] if bound else 0.012))
             made = binding or bound[0]["material"]
             bound = [{"panel": p, "edge": e, "width": wide, "material": made} for p, e in free_edges(g)]
-        if quilt != g.quilt or bound != g.bindings:
+        if quilt != g.quilt or bound != g.bindings or rings != g.rings:
             self._checkpoint(f"trim of {garment}")
             if quilt and not g.quilt:
                 g.subdivisions = max(g.subdivisions, 3)  # fine enough to show the channels
-            g.quilt, g.bindings = quilt, bound
+            g.quilt, g.bindings, g.rings = quilt, bound, rings
         return {"garment": garment, "quilting": g.quilt["spacing"] if g.quilt else 0.0, "binding": g.bindings[0]["material"] if g.bindings else "none",
-                "binding_width": g.bindings[0]["width"] if g.bindings else 0.0, "subdivisions": g.subdivisions}  # fmt: skip
+                "binding_width": g.bindings[0]["width"] if g.bindings else 0.0, "subdivisions": g.subdivisions, "rings": size if linked else None}  # fmt: skip
 
     def list_closures(self, garment: str) -> list[dict]:
         """The buttons and zippers of a garment that can open and close in the shot: name, kind, and when they do."""

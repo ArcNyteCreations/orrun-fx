@@ -33,7 +33,7 @@ from .pattern import _row_extent, ring_length, arrange, default_edge_counts, eul
 GAP = 0.004  # between mannequin parts (colliders must not overlap)
 PANTS_MAX_RES = 0.04  # metres: trousers are meshed at least this finely
 LAYER_GAP = 0.018  # radial clearance between a garment's start pose and what is under it
-LENGTHS = ("waist", "hip", "thigh", "knee", "calf", "ankle")
+LENGTHS = ("shoulder", "waist", "hip", "thigh", "knee", "calf", "ankle")
 SLEEVES = ("none", "short", "elbow", "long")
 NECKLINES = ("round", "v", "boat")
 FITS = {"fitted": 0.06, "regular": 0.10, "loose": 0.16}
@@ -173,7 +173,7 @@ def outfit_schema() -> dict:
         "properties": {
             "kind": {"enum": list(GARMENT_KINDS)},
             "material": {"enum": [*sheets, None], "description": "sheet material; default per kind"},
-            "length": {"enum": list(LENGTHS), "description": "hem level; trousers: thigh (shorts) to ankle"},
+            "length": {"enum": list(LENGTHS), "description": "hem level; shoulder: capes that go around (a coif); trousers: thigh (shorts) to ankle"},
             "sleeves": {"enum": list(SLEEVES), "description": "tops"},
             "neckline": {"enum": list(NECKLINES), "description": "tops"},
             "fit": {"enum": list(FITS), "description": "ease around the body: tops, skirts, trousers"},
@@ -272,7 +272,7 @@ def _construction(p: Piece) -> None:
             raise OutfitError(f"{what}: {k} is a whole number from {lo} to {hi}")
     if not (p.quilt == 0 or 0.015 <= p.quilt <= 0.1):
         raise OutfitError(f"{what}: quilting channels are 0.015 to 0.1 m wide (0 = none)")
-    if p.binding is not None and p.binding not in mats.SHEETS:
+    if p.binding is not None and (p.binding not in mats.SHEETS or mats.SHEETS[p.binding].lock):
         raise OutfitError(f"{what}: unknown binding material {p.binding!r}; choose from {sorted(mats.SHEETS)}")
     if p.button_style is not None and p.button_style not in button_styles():
         raise OutfitError(f"{what}: unknown button style {p.button_style!r}; choose from {button_styles()}")
@@ -316,11 +316,15 @@ def validate(o: Outfit) -> None:
         if p.kind != "top" and (p.hood and not (p.kind == "cape" and p.around) or p.collar != "none"):
             raise OutfitError(f"{p.kind}: hoods and collars go on tops, and a hood on a cloak that goes around")
         _construction(p)
+        if p.length == "shoulder" and not (p.kind == "cape" and p.around):
+            raise OutfitError(f"{p.kind}: shoulder length is for a coif or a cape that goes around")
         if p.flare is not None and not 0.0 <= p.flare <= 0.6:
             raise OutfitError(f"{p.kind}: flare must be between 0 and 0.6")
         m = p.material or DEFAULT_SHEET[p.kind]
         if m not in mats.SHEETS:
             raise OutfitError(f"{p.kind}: unknown sheet material {m!r}; choose from {sorted(mats.SHEETS)}")
+        if mats.SHEETS[m].lock and (p.kind == "belt" or p.quilt or p.pleats != "none"):
+            raise OutfitError(f"{p.kind}: mail can't be a belt, quilted or pleated")
         if p.kind == "belt" and p.buckle is not None and p.buckle not in mats.RIGIDS:
             raise OutfitError(f"belt buckle: unknown rigid material {p.buckle!r}; choose from {sorted(mats.RIGIDS)}")
         if p.items and p.kind != "belt":
@@ -334,6 +338,8 @@ def validate(o: Outfit) -> None:
             if im not in mats.RIGIDS:
                 raise OutfitError(f"{it.kind}: unknown rigid material {im!r}; choose from {sorted(mats.RIGIDS)}")
     for k in GARMENT_KINDS:
+        if k == "cape" and kinds.count(k) == 2 and all(p.around for p in o.pieces if p.kind == "cape"):
+            continue  # a coif under a cloak
         if kinds.count(k) > (MOST_TOPS if k == "top" else 1):
             raise OutfitError(f"at most {MOST_TOPS} tops in one outfit" if k == "top" else f"one {k} per outfit")
     called = [p.name or p.kind for p in o.pieces]
@@ -375,6 +381,7 @@ class Frame:
 
     def hem_z(self, length: str) -> float:
         return {
+            "shoulder": self.z_shoulder - 0.35 * (self.z_shoulder - self.z_waist),
             "waist": self.z_waist - 0.02,
             "hip": self.z_crotch + 0.02,
             "thigh": 0.5 * (self.z_crotch + self.z_knee),
@@ -1112,6 +1119,25 @@ def _girdle(f: Frame, out: Built, z_lo: float, z_hi: float) -> Callable:
     return radius
 
 
+def _under_sleeves(out: Built, f: Frame, girdle: Callable, z_hi: float) -> float:
+    """How far a belt must start below its place to pass under the sleeves (a child's arms are close to the waist)."""
+    from .pattern import build_garment
+
+    low = z_hi
+    for g in out.garments:
+        gm = build_garment(g.panels, g.seams, g.resolution)
+        sleeve = np.array([q.name.startswith(("sleeve", "cuff")) for q in g.panels])[gm.tri_panel]
+        t = gm.positions[gm.triangles[sleeve]]
+        if not len(t):
+            continue
+        w = np.array([(i, j, 6 - i - j) for i in range(7) for j in range(7 - i)]) / 6.0
+        x = np.einsum("wk,tkc->twc", w, t).reshape(-1, 3)
+        r = np.hypot(x[:, 0] - f.cx, x[:, 1] - f.cy)
+        inside = r < girdle(np.arctan2(x[:, 0] - f.cx, f.cy - x[:, 1])) + LAYER_GAP
+        low = min(low, float(x[inside, 2].min(initial=np.inf)) - LAYER_GAP)
+    return min(z_hi - low, 0.08)
+
+
 def _belt(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     """A belt round the hips. With a buckle the band is threaded through it, as a real belt is.
 
@@ -1130,6 +1156,10 @@ def _belt(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     R = float(np.max(np.interp(zz, prof.z, prof.r))) + LAYER_GAP
     girdle = _girdle(f, out, z_lo, z_hi) if f.arm_path("l") is not None else None
     if girdle is not None:
+        drop = _under_sleeves(out, f, girdle, z_hi)
+        if drop > 0:
+            zc, z_lo, z_hi = zc - drop, z_lo - drop, z_hi - drop
+            girdle = _girdle(f, out, z_lo, z_hi)
         R = float(girdle(0.0))
     # cinch to the waist plus room for what lies between (the top gathers into folds under it)
     target = 4 * (f.waist[0] + f.waist[1]) + 0.25
@@ -1276,11 +1306,14 @@ def build(o: Outfit, f: Frame | None = None) -> tuple[list[AnimatedBox], Built]:
         if over and p is max((q for q in o.pieces if q.kind != "cape"), key=lambda q: ORDER[q.kind]):
             tailor.belted(f, prof, out)
             tailor.tops(o, over, f, prof, out, under)
-    for p in o.pieces:
-        if p.kind == "cape" and p.around:
+    for p in sorted((p for p in o.pieces if p.kind == "cape"), key=lambda p: p.length != "shoulder"):  # a coif goes under a cloak
+        if p.around:
             tailor.cloak(o, p, f, prof, out, f.skin)
-        elif p.kind == "cape":
+        else:
             _cape(o, p, f, prof, out, f"{o.name}_torso")
+    for g in out.garments:
+        if any(mats.SHEETS[q.material].lock for q in g.panels):
+            g.contact_offset = max(g.contact_offset, 0.003)  # rings stand out of the sheet
     for i, g in enumerate(out.garments if made else ()):  # the solver keeps them in this order
         g.layer = i
     return boxes, out
