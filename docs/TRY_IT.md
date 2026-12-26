@@ -6,12 +6,12 @@ tell us about them (last section).
 ## 1. Install
 
 1. Open the [Releases page](https://github.com/ArcNyteCreations/orrun-fx/releases) and download
-   `orrunfx-<version>-setup.exe` from the newest **test-...** pre-release (check it against `SHA256SUMS.txt`:
-   `certutil -hashfile orrunfx-...-setup.exe SHA256`).
+   `orrastra-<version>-setup.exe` from the newest **test-...** pre-release (check it against `SHA256SUMS.txt`:
+   `certutil -hashfile orrastra-...-setup.exe SHA256`).
 2. Run it. Windows SmartScreen says "Windows protected your PC" because the build is not code-signed yet:
    **More info > Run anyway**. It installs per user, no admin prompt.
 3. The last page opens the **Components** window: let it download what it lists (progress bar per tool), then close it.
-4. Start **orrun-fx** from the Start menu. `Help > About` shows the version (every build says 0.1.0-rc.1; tell builds apart by the pre-release name on the Releases page). **Help > Check for Updates...** looks
+4. Start **Orrastra** from the Start menu. `Help > About` shows the version (every build says 0.1.0-rc.1; tell builds apart by the pre-release name on the Releases page). **Help > Check for Updates...** looks
    for a newer one.
 
 The installer ships the compiled Rust core that Edit and Sculpt need. An NVIDIA GPU is best; without one the app
@@ -73,7 +73,7 @@ Look for: wrong hinge axes, rams that jump, the pose not matching after Physical
 ## 6. Connect an AI
 
 The installed app ships a console `orrunfx-mcp.exe` beside `orrunfx.exe` (default install:
-`%LOCALAPPDATA%\Programs\orrun-fx`). The full, current guide is **[CONNECT_AI.md](CONNECT_AI.md)**: Claude Desktop,
+`%LOCALAPPDATA%\Programs\Orrastra`). The full, current guide is **[CONNECT_AI.md](CONNECT_AI.md)**: Claude Desktop,
 Claude Code, Hermes (with the literal `config.yaml` block), a local model with no API key, pause and undo, and
 troubleshooting. Use code mode (`--code-mode`): the AI gets four tools (`search_api`, `api_docs`, `run_script`, `undo`)
 and each script is one undo step. Check the install with `orrunfx-mcp.exe --code-mode`; start the app first, then ask for
@@ -83,6 +83,7 @@ a part, for example "model a 1.2 m block with a 24 cm port and a filleted rim".
 
 - Open an issue at <https://github.com/ArcNyteCreations/orrun-fx/issues> with the label **test-build**.
 - Give: the pre-release name you installed (Releases page), what you did, what you expected, what happened, and a
-  screenshot. Attach `orrunfx.log` (and any `sim-crash-*.log`) from `%LOCALAPPDATA%\orrun-fx` and its `logs` folder if the app crashed or hung.
+  screenshot. Attach `orrunfx.log` (and any `sim-crash-*.log`) from `%LOCALAPPDATA%\Orrastra` and its `logs` folder if the app crashed or hung.
+  (An install updated from Orrun FX keeps both in `%LOCALAPPDATA%\orrun-fx`, and the app in `Programs\orrun-fx`.)
   If the window froze, also attach `stall.log` from that `logs` folder: when the window stops answering for 20 s
   the app writes there what it was stuck on.

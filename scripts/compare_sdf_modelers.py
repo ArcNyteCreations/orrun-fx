@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The same modelling jobs in Orrun FX and in Blender's signed-distance-field grid nodes (OpenVDB), measured against
+"""The same modelling jobs in Orrastra and in Blender's signed-distance-field grid nodes (OpenVDB), measured against
 exact answers. The numbers in docs/SDF_MODELER_COMPARISON.md come from this script's JSON.
 
     python scripts/compare_sdf_modelers.py --bpy /path/to/a/python/with/bpy [--out result.json]
@@ -101,7 +101,7 @@ def score(job, q, f) -> dict:
     return out
 
 
-# -- Orrun FX -----------------------------------------------------------------------------------------------------
+# -- Orrastra -----------------------------------------------------------------------------------------------------
 def ours(qs: dict) -> dict:
     from orrunfx.core.commands import Engine
     from orrunfx.unified import bricks as B
@@ -180,7 +180,7 @@ def blender(qs: dict) -> dict:
         info.inputs["Object"].default_value = ob
         g = tree.nodes.new("GeometryNodeMeshToSDFGrid")
         g.inputs["Voxel Size"].default_value = H
-        g.inputs["Band Width"].default_value = 8  # as wide as Orrun FX's bricks keep
+        g.inputs["Band Width"].default_value = 8  # as wide as Orrastra's bricks keep
         tree.links.new(info.outputs["Geometry"], g.inputs["Mesh"])
         return g.outputs[0]
 

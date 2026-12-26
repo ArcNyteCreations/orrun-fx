@@ -1,9 +1,9 @@
 # Rendering
 
-**Status, 17 December 2026:** final frames come from Orrun Render (film mode) inside the app. Blender is no longer
+**Status, 17 December 2026:** final frames come from Orrastra Render (film mode) inside the app. Blender is no longer
 needed for a final; it keeps compositing (it reads our multilayer EXRs) and Cycles stays a reference renderer in CI.
 
-## Final renders in the app (Orrun Render)
+## Final renders in the app (Orrastra Render)
 
 Cameras, lenses, 3D, the anime look, which rays see an object, and every other render setting: [CAMERAS.md](CAMERAS.md).
 
@@ -92,7 +92,7 @@ together, so they leave no seams. Code: `render/tiles.py`.
 
 ## Rendering in Blender (compositing and reference)
 
-To render in Cycles instead (or build a .blend to composite in), export a cache from orrun-fx (the `export_cache`
+To render in Cycles instead (or build a .blend to composite in), export a cache from Orrastra (the `export_cache`
 command, or the File menu), then render it in Blender Cycles:
 
     orrunfx-blender shot.usda --frames 1-48 --samples 256 --res 1920x1080

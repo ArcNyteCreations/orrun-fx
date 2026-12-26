@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Final render commands: render settings and ``render_final`` (Orrun Render's film mode, headless; docs/RENDERING.md).
+"""Final render commands: render settings and ``render_final`` (Orrastra Render's film mode, headless; docs/RENDERING.md).
 
 ``render_final`` renders what the engine holds (built and stepped, or the start state) through
 ``orrunfx.render.orrun``: every object as what it is (fields from their bricks, sim meshes, the liquid's surface, smoke
@@ -252,7 +252,7 @@ class RenderCommands:
         return self.get_render_settings()
 
     def render_final(self, frames: str = "", output: str = "", spp: int = 0, width: int = 0, height: int = 0, camera: str = "") -> dict:
-        """Render the scene with Orrun Render's film mode (the final render; no Blender needed): what the engine holds
+        """Render the scene with Orrastra Render's film mode (the final render; no Blender needed): what the engine holds
         now, or with ``frames`` ("1-48", "12", "1-48x2") the simulation stepped to each frame and rendered. Writes
         ``output`` (default the settings' output; ``#`` = frame number): an .exr gets Blender's multilayer passes and a
         .png display picture beside it; .jpg, .tif, .webp, .avif, .dpx, .cin and .jp2 are pictures, .mp4, .mov, .mkv and .webm
@@ -280,7 +280,7 @@ class RenderCommands:
         from .commands import CommandError
 
         if find_spec("orrunrender") is None:
-            raise CommandError("final renders need Orrun Render (the orrunrender package), which is not installed here")
+            raise CommandError("final renders need Orrastra Render (the orrunrender package), which is not installed here")
         from ..render import orrun as O
 
         with O.one_card(), closing(O.Kept()) as kept:
@@ -473,7 +473,7 @@ class RenderCommands:
             answers.append({"image": last.get("video") or last["png"], "exr": last.get("exr"), "width": sizes[t][0], "height": sizes[t][1],
                             "frames": [r["frame"] for r in rows[t]], "seconds": round(sum(r["seconds"] for r in rows[t]), 2),
                             "denoised": last["denoised"], "notes": sorted({str(x) for r in rows[t] for x in _notes(r)}),
-                            "caption": f"Orrun Render film, {settings.spp} spp, frame {last['frame']}" + (f" ({n} frames)" if n > 1 else ""),
+                            "caption": f"Orrastra Render film, {settings.spp} spp, frame {last['frame']}" + (f" ({n} frames)" if n > 1 else ""),
                             **({"failed": failed[t]} if failed[t] else {})})  # fmt: skip
         return answers
 

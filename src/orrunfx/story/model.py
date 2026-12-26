@@ -96,7 +96,7 @@ class Story:
         if isinstance(v, bool) or not isinstance(v, int) or v < 1:
             raise StoryError("the story file doesn't say its version")
         if v > FORMAT_VERSION:
-            raise StoryError(f"the story was saved by a newer Orrun FX (story version {v}, this one reads up to {FORMAT_VERSION})")
+            raise StoryError(f"the story was saved by a newer Orrastra (story version {v}, this one reads up to {FORMAT_VERSION})")
         data = {k: copy.deepcopy(x) for k, x in data.items() if k != "format"}
         while v < FORMAT_VERSION:
             data = MIGRATIONS[v](data)

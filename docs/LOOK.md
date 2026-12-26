@@ -1,6 +1,6 @@
 # One look for every renderer (`orrunfx.look`)
 
-The Lit viewport, the Cycles export and Orrun Render read the same materials, lights, world and colour
+The Lit viewport, the Cycles export and Orrastra Render read the same materials, lights, world and colour
 settings, so a scene looks the same in each. That is the fix for the EEVEE-versus-Cycles gap: one set of
 numbers, not three renderers each with its own idea of the scene.
 
@@ -22,7 +22,7 @@ and `--look my_look.json` takes any saved look (`Look.to_json`).
 Colours are linear in the working space. `display_rgb()` gives the sRGB-encoded value the Lit shaders take.
 
 **Matching.** App CI compares Lit with Cycles. The renderer's own bench (renderer-bench) compares Lit with
-Orrun Render on its bench scenes (FLIP ≤ 0.10 Cornell and colour chart, ≤ 0.15 hybrid and skin; report-only for
+Orrastra Render on its bench scenes (FLIP ≤ 0.10 Cornell and colour chart, ≤ 0.15 hybrid and skin; report-only for
 the first week), because the app must not import the experimental renderer until it is promoted. Where Lit
 cannot match (deep subsurface scattering, caustics) the viewport says so rather than showing a different look.
 

@@ -15,7 +15,7 @@ UsdPhysics joints become joints, with their standard ``physics:breakForce`` / ``
   ``PhysicsPrismaticJoint`` (slider), ``PhysicsSphericalJoint`` (ball). ``physics:body0``/``body1`` name the
   parts (a missing body is the world); the joint sits at ``physics:localPos0`` in body0's frame.
 
-Y-up stages are turned Z-up and ``metersPerUnit`` is applied, as everywhere else in Orrun FX.
+Y-up stages are turned Z-up and ``metersPerUnit`` is applied, as everywhere else in Orrastra.
 """
 
 from __future__ import annotations

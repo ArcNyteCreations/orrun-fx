@@ -173,12 +173,12 @@ or another simulator.
 - **Several edge passes per substep** stiffen XPBD edges a little beyond their nominal
   hertz. Graph-coloured Gauss-Seidel would remove that; not needed yet.
 
-## Orrun FX
+## Orrastra
 
-`FleshSolver` has Orrun FX's solver-adapter shape (`name`, `substeps`, `build`,
+`FleshSolver` has Orrastra's solver-adapter shape (`name`, `substeps`, `build`,
 `step(dt)`, `reset`, `stats`) and takes anchors and field rows through
-`set_targets`, so an Orrun FX adapter can wrap it without changes here. It imports
-nothing from Orrun FX. On CUDA one frame of substeps is captured as a graph and replayed.
+`set_targets`, so an Orrastra adapter can wrap it without changes here. It imports
+nothing from Orrastra. On CUDA one frame of substeps is captured as a graph and replayed.
 
 ## GPU tuning
 
@@ -206,4 +206,4 @@ runs the gate on a sheet seeded over the stub arm (1.4k particles; passes).
 Edge passes default to `edge_iterations=0`, which picks 4 to 32 from the median edge length:
 sliding has to cross more edges on denser skin.
 
-The next step for bodies (simulated muscles, any skeleton, animation in Orrun FX): [anatomical-rig.md](anatomical-rig.md).
+The next step for bodies (simulated muscles, any skeleton, animation in Orrastra): [anatomical-rig.md](anatomical-rig.md).

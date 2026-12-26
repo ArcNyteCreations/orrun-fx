@@ -2,7 +2,7 @@
 """C2: a character's detail recipe, generated from its traits and anatomy (docs/characters/C2.md).
 
 Skin relief finer than a store's cell is not stored as shape. Each skin store carries five recipe tile channels
-and two lists in its meta, which Orrun Render turns into a displacement where a ray meets the skin
+and two lists in its meta, which Orrastra Render turns into a displacement where a ray meets the skin
 (``orrunrender.recipe``, the CPU reference; the format is docs/UNIFIED_FIELD.md "Skin and detail-recipe tile
 channels"). Everything is a function of the rest position, so detail never swims when the body is posed.
 

@@ -240,14 +240,14 @@ def _positive(text: str) -> float:
 def parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="orrunfx-shot", description="Render and exchange shots without opening the app.")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    scene_help = "a scene saved by Orrun FX (" + ", ".join(SCENES) + ")"
+    scene_help = "a scene saved by Orrastra (" + ", ".join(SCENES) + ")"
 
     p = sub.add_parser("info", help="what a scene, or a USD, Alembic, glTF or FBX file, holds")
     p.add_argument("file")
     p.add_argument("--fps", type=_positive, default=None, help="frames a second to read the file at (default: its own)")
     p.set_defaults(run=_info)
 
-    p = sub.add_parser("render", help="render frames of a scene with Orrun Render's film mode")
+    p = sub.add_parser("render", help="render frames of a scene with Orrastra Render's film mode")
     p.add_argument("scene", help=scene_help)
     p.add_argument("--frames", type=_frames, required=True, help='"12", "1-240", "1-240x2" (every 2nd) or "3,4,8"')
     p.add_argument("--chunk", type=_chunk, default=None, help="only this part of the frames, e.g. 3/8. A machine that "

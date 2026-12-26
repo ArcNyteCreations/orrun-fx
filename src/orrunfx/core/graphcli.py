@@ -178,7 +178,7 @@ def main(argv: list[str] | None = None) -> int:
     sub = ap.add_subparsers(dest="cmd", required=True)
     for name in ("cook", "profile"):
         p = sub.add_parser(name)
-        p.add_argument("scene", help="a scene file saved by Orrun FX (.orrun / .json)")
+        p.add_argument("scene", help="a scene file saved by Orrastra (.orrun / .json)")
         p.add_argument("--node", action="append", default=[], help="node to cook (repeat; default: the Output)")
         p.add_argument("--workers", type=int, default=None, help="threads (default ORRUNFX_GRAPH_WORKERS or up to 8)")
         if name == "cook":

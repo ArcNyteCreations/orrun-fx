@@ -94,7 +94,7 @@ def config():
     for ours, disp in DISPLAYS.items():
         cs = O.ColorSpace(referenceSpace=O.REFERENCE_SPACE_SCENE, name=f"AgX {ours}")
         cs.setFamily("Display")
-        cs.setDescription("AgX (Troy Sobotka), Orrun's default view: orrunrender/display.py")
+        cs.setDescription("AgX (Troy Sobotka), Orrastra's default view: orrunrender/display.py")
         cs.setTransform(_agx_transform(O, ours), O.COLORSPACE_DIR_FROM_REFERENCE)
         c.addColorSpace(cs)
         c.addDisplayView(disp, "AgX", f"AgX {ours}")

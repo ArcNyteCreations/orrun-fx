@@ -1,4 +1,4 @@
-"""Render an Orrun Render Scene in Blender Cycles, through the ``bpy`` module (``pip install bpy``).
+"""Render an Orrastra Render Scene in Blender Cycles, through the ``bpy`` module (``pip install bpy``).
 
 The scene is rebuilt one to one: the same triangles, Lambertian albedo, two-sided emission (an Emission
 shader with strength 1 gives the same radiance as our ``emission``), constant world colour, pinhole

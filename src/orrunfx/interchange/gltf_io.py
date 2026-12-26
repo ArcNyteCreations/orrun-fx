@@ -32,7 +32,7 @@ MAX_FRAMES = 100_000
 class _Out:
     def __init__(self) -> None:
         self.blob = bytearray()
-        self.g: dict = {"asset": {"version": "2.0", "generator": "Orrun FX"}, "bufferViews": [], "accessors": []}
+        self.g: dict = {"asset": {"version": "2.0", "generator": "Orrastra"}, "bufferViews": [], "accessors": []}
 
     def view(self, data: bytes, target: int = 0) -> int:
         self.blob += b"\0" * (-len(self.blob) % 4)
@@ -294,7 +294,7 @@ def _loose(o: _Out, n: Node, i: int, notes: list[str]) -> None:
 
 # -- reading --------------------------------------------------------------------------------------------------------
 def read(path: str | Path, fps: float | None = None, clip: str | None = None) -> Doc:
-    """A .gltf or .glb as a Doc, its animation sampled once a frame. ``fps`` None uses the rate Orrun FX wrote in the
+    """A .gltf or .glb as a Doc, its animation sampled once a frame. ``fps`` None uses the rate Orrastra wrote in the
     file, else 24. ``clip`` None plays every clip together (tools write one for each object); where two move the same
     thing the first is used."""
     path = Path(path)

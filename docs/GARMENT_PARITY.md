@@ -1,18 +1,18 @@
 # Garment feature checklist: Marvelous Designer
 
-This maps what Marvelous Designer (MD) does for garments to the Orrun FX roadmap, so nothing important is missed. It is the garment companion to [FEATURE_PARITY.md](FEATURE_PARITY.md). It was built from MD's **public user guide, help-centre articles and release notes only** (links at the end). Every feature is built in our own code, with our own UI and our own assets. No MD assets, presets, file internals or interface designs are copied.
+This maps what Marvelous Designer (MD) does for garments to the Orrastra roadmap, so nothing important is missed. It is the garment companion to [FEATURE_PARITY.md](FEATURE_PARITY.md). It was built from MD's **public user guide, help-centre articles and release notes only** (links at the end). Every feature is built in our own code, with our own UI and our own assets. No MD assets, presets, file internals or interface designs are copied.
 
 Marks are the same as in FEATURE_PARITY.md: **Built** (already in the code), **Covered** (in the roadmap), **Add** (new, added here with its phase), **Better** (we plan to beat MD, and say how), **Blender** (use Blender), **Skip**.
 
 Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 
-**Where we start ahead.** MD is a garment tool with its own solver, and its garments end up as caches. In Orrun FX garments live in the same scene as rigid destruction, fluids, smoke and wind, so cloth on a crashing pod, wet cloth and cloth in smoke just work through the coupler. Every action is an MCP command, so an agent can drive the whole garment workflow. Hardware has real physical properties. The open questions are 2D pattern editing and the UI.
+**Where we start ahead.** MD is a garment tool with its own solver, and its garments end up as caches. In Orrastra garments live in the same scene as rigid destruction, fluids, smoke and wind, so cloth on a crashing pod, wet cloth and cloth in smoke just work through the coupler. Every action is an MCP command, so an agent can drive the whole garment workflow. Hardware has real physical properties. The open questions are 2D pattern editing and the UI.
 
 ---
 
 ## 1. Pattern drafting (2D)
 
-| MD feature | What it does | Orrun FX | Phase |
+| MD feature | What it does | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Polygon, rectangle and circle pattern tools | Draw panels as outlines | **Built**: any polygon outline (`Panel.outline`), and Rectangle, Ellipse and Polygon tools in the 2D pattern window (Cloth workspace; `add_panel`) | 2 (UI) |
 | Curves (Bézier / smooth curve points) on pattern edges | Curved necklines, armholes | **Built**: `Panel.curves` makes any outline edge a cubic Bézier; its points are spaced evenly along the curve, so it sews to straight or curved edges like any other. **Built**: curve editing in the 2D pattern window (Curve tool and handles; `bend_edge`, `set_edge_curve`) | 2 |
@@ -29,7 +29,7 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 
 ## 2. Sewing
 
-| MD feature | What it does | Orrun FX | Phase |
+| MD feature | What it does | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Segment and free sewing | Join two edges, or any lengths of edges | **Built**: `Seam` between outline edges, with matching vertex counts. **Add**: free sewing between any edge ranges | 2 |
 | M:N sewing | One edge to several (gathers, yokes) | **Built** for gathers: a `Seam` between edges of different lengths spreads the longer edge evenly along the shorter one, so it gathers (a ruffle twice as wide gathers into its band on ZOZO, `tests/cloth/test_gathers.py`). **Add**: one edge to several edges | 2 |
@@ -40,7 +40,7 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 
 ## 3. Arrangement and setup
 
-| MD feature | What it does | Orrun FX | Phase |
+| MD feature | What it does | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Arrangement points and bounding volumes | Snap panels around the body before sewing | **Built** in part: `Panel.position / rotation / wrap_radius / cone_apex` roll panels onto cylinders or cones around the body, `Panel.rings` lays a panel's rows around the body's parts (trouser legs around each leg, the crotch under the body), and outfits place every piece in layers, clear of the one under it. **Better than MD**: a panel can start laid around several body parts at once, with the solver given the flat pattern as its rest shape. **Add**: arrangement slots attached to the avatar's bones | 2 |
 | Sewing simulation | Seams pull panels together | **Built**: sewing phase with gravity and friction off, damping and steady seam closing. **Better**: deterministic, frame-accurate, scriptable | 2 |
@@ -51,12 +51,12 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 
 ## 4. Fabric and physical properties
 
-| MD feature | What it does | Orrun FX | Phase |
+| MD feature | What it does | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Fabric presets (cotton, denim, silk, leather and more) | Starting points for common fabrics | **Built**: material library with SI units per area, `list_materials`; a fabric per panel in one garment on both backends (ZOZO maps stretch, bending, grain bending, weight, friction and buckling per panel) | 2 |
 | Stretch weft / warp, shear | Anisotropic in-plane stiffness | **Add**: anisotropic membrane (separate weft, warp and shear), with grain direction per panel. Newton's Style3D solver supports this; VBD needs an anisotropic energy | 2 |
 | Bending weft / warp / bias | Anisotropic bending | **Built** for weft and warp on ZOZO: `SheetMaterial.bend_weft_scale / bend_warp_scale` (the pattern's u is the weft); a flap droops less along its stiff grain, and the same both ways when even (`tests/cloth/test_grain.py`). **Add**: bias, and a grain angle per panel | 2 |
-| Buckling ratio and buckling stiffness | Softer bending once fabric starts to fold, for fine wrinkles | **Built** (ZOZO, Orrun FX's own build): `SheetMaterial.buckle_ratio` and `buckle_curvature`; past that curvature a fold bends on at that share of the stiffness (a strip buckled from the start sags exactly like one that much softer). **Add**: calibrated defaults per fabric | 2 |
+| Buckling ratio and buckling stiffness | Softer bending once fabric starts to fold, for fine wrinkles | **Built** (ZOZO, Orrastra's own build): `SheetMaterial.buckle_ratio` and `buckle_curvature`; past that curvature a fold bends on at that share of the stiffness (a strip buckled from the start sags exactly like one that much softer). **Add**: calibrated defaults per fabric | 2 |
 | Internal damping, density, friction, thickness | Motion and contact feel | **Built**: damping, areal density, friction, thickness per material | 2 |
 | Shrinkage weft / warp, keyframable (2025.2) | Shrink or grow fabric, often animated | **Built** per garment: `shrink_weft` / `shrink_warp`, applied while sewing on ZOZO (a belt cinches a tunic). **Add**: per panel and keyframed over the shot | 2 |
 | Pressure (inflation) | Puffer jackets, pillows | **Built** on ZOZO: `Garment.pressure` in pascals pushes every face away from the garment's middle; a 30 cm pillow at 30 Pa plumps up with its fabric unstretched and seams shut (`tests/cloth/test_pressure.py`). **Add**: per-baffle pressure for quilted jackets | 2 |
@@ -67,7 +67,7 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 
 ## 5. Trims, hardware and details
 
-| MD feature | What it does | Orrun FX | Phase |
+| MD feature | What it does | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Buttons, buttonholes | Rigid trims on cloth | **Built**: rigid hardware attached to cloth with real mass, and snaps (`Snap`: two points that join at a set time or when they meet, hold, and let go on cue, which MD's buttons cannot do mid-shot). **Add**: buttons that pass through buttonholes (hole edge as a loop constraint) | 2 |
 | Zippers, two-way zippers, custom zipper teeth (2025.0, 2026.0) | Closing garments | **Add**: zipper as a row of tacks that close in order (animatable), with optional teeth geometry | 2 to 3 |
@@ -80,7 +80,7 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 
 ## 6. Avatars and characters
 
-| MD feature | What it does | Orrun FX | Phase |
+| MD feature | What it does | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Avatar import (OBJ, FBX, Alembic, glTF, VRM, MetaHuman DNA) | Bodies to dress | **Covered**: mocap and character input (FBX, USD, Alembic, BVH) in phase 2. **Add**: mesh colliders with SDFs; currently boxes only | 2 |
 | Auto rigging, partial rigging, IK, AI pose generator | Pose the avatar | **Blender** for rigging and posing; we read the animated result | – |
@@ -90,7 +90,7 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 
 ## 7. Simulation
 
-| MD feature | What it does | Orrun FX | Phase |
+| MD feature | What it does | Orrastra | Phase |
 | --- | --- | --- | --- |
 | CPU and GPU simulation, fitting suit, complete mode | Speed versus accuracy modes | **Built**: Warp CPU and RTX paths. **Add**: quality presets (draft, production, hero) that set substeps, iterations and resolution | 2 |
 | Self collision, cloth-to-cloth layers | No passing through | **Built**: ZOZO (intersection-free, the default) and VBD self-contact as an option; per-garment contact offset (`Garment.contact_offset`). **Add**: VBD self-contact on by default on GPU | 2 |
@@ -102,7 +102,7 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 
 ## 8. Output
 
-| MD feature | What it does | Orrun FX | Phase |
+| MD feature | What it does | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Export OBJ, FBX, Alembic, USD / USDZ, glTF | Hand garments to other tools | **Covered**: USD and Alembic caches. **Add**: cloth meshes in the USD cache (next) | 2 |
 | Retopology, quad mesh (2025.0, 2026.0) | Clean topology for animation and games | **Add**: quad remesh of the pattern (structured quads per panel, since patterns are flat) | 3 |
@@ -117,7 +117,7 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 
 MD has no way to turn words or a picture into a garment. We add one, approved by Tora in December 2026.
 
-| Feature | What it does | Orrun FX | Phase |
+| Feature | What it does | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Text to outfit | "Kestrel's worn leather jacket with a high collar" becomes flat sewing patterns, seams and a fabric choice | **Built** (first milestone): `dress` / `plan_outfit` turn a sentence into an outfit spec and the spec into measurement-driven sewing patterns (in the spirit of GarmentCode), sewn in layers onto a box mannequin, checked by the outfit gate. Reports what it could not use. Trousers, hoods and stand collars are in; `plan_outfit` returns the spec's JSON Schema (rise, sleeve fit, collar, hood among its fields), the parametric-spec approach that leads the 2026 text-and-image-to-pattern results (a vision-language model fills a spec, a program drafts the patterns). **Add**: jackets with open fronts, hood on a cape | 2 |
 | Image to outfit | A concept painting or photo becomes patterns | **Built** through agents: an agent that can see (Claude) writes the outfit spec from the picture. **Add**: image-to-pattern models such as ChatGarment (Apache 2.0 code; model weights' licence to check) and AIpparel (licence to check), run locally on the 4090 | 2 |

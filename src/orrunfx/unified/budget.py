@@ -212,7 +212,7 @@ def measure(obj: str = "hard", resolution: int = 512, fine: bool = False, instan
 
 def write_golden(folder: str | Path, resolution: int = 48, count: int = 4000, seed: int = 0,
                  points: np.ndarray | None = None) -> Path:
-    """A small golden brick store for other readers (Orrun Render's FR3): the hard object at ``resolution`` with
+    """A small golden brick store for other readers (Orrastra Render's FR3): the hard object at ``resolution`` with
     sharp edges, colour (BC7), roughmetal (BC5), occlusion (BC4) and normal (BC5) tiles, a smooth subtract layer,
     and an assembly placing it twice (once rotated). Writes ``assembly/`` (the object is its ``refs/00``) and
     ``expected.npz``: query points near the surface and what this reader returns there (``distance_object``

@@ -181,7 +181,7 @@ EXPORT = {  # File > Export (app/export.py)
     "scene_tip": "The shot over the play range for another tool: baked frames, the displayed node, characters, "
                  "materials and the render camera with its movement. glTF and FBX get characters on a moving skeleton",
     "cache": "Cache (USD)…",
-    "cache_tip": "The baked frames as one USD file for Blender, Houdini or Orrun Render: rigid bodies, fluid, "
+    "cache_tip": "The baked frames as one USD file for Blender, Houdini or Orrastra Render: rigid bodies, fluid, "
                  "characters' skin and cloth, animated",
     "cache_hero": "Cache for Close-ups (USD)…",
     "cache_hero_tip": "The baked frames with each garment's thick shell (hems, seam ridges, pattern UVs) and fabric "
@@ -194,7 +194,7 @@ EXPORT = {  # File > Export (app/export.py)
                    "folder for Blender (orrunfx-blender), Houdini or any renderer. Written by the bake, so the "
                    "scene here is not stepped",
     "hair": "Hair (USD)…",
-    "hair_tip": "The selected hair node's fibres as USD curves for Orrun Render; a simulated groom writes the play range",
+    "hair_tip": "The selected hair node's fibres as USD curves for Orrastra Render; a simulated groom writes the play range",
     "textured": "Textured Mesh (glTF, USD, MaterialX)…",
     "textured_tip": "The displayed field as clean quads with UVs and its surface textures baked to maps (colour, "
                     "roughness/metal, normal, emission, opacity, coat, height): one glTF, a USD file and an OpenPBR "

@@ -140,7 +140,7 @@ Posed fit on the densified skin (gsplat, 48 captures): albedo error 0.009 mean, 
 ## Film look: deferred shading, shadows, SSS (PR 33, 12 December 2026)
 
 > **Removed 2026-12-21.** This splat-era renderer (`appearance/film.py`, `scripts/hero_e2e.py`, the
-> `char-gpu-hero` workflow) is gone: film renders go through Orrun Render's path tracer
+> `char-gpu-hero` workflow) is gone: film renders go through Orrastra Render's path tracer
 > (`orrunrender.slang.FilmRenderer`). Its screen-space SSS smeared dark at outlines and old checkouts kept
 > picking it up. The section below is history.
 

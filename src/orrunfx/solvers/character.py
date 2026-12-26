@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Character solver: anatomical characters (``orrunfx.character.core``) inside an Orrun FX simulation.
+"""Character solver: anatomical characters (``orrunfx.character.core``) inside an Orrastra simulation.
 
 Each character owns a :class:`orrunfx.character.core.flesh.solver.FleshSolver`: the anatomy field (bones, muscles,
 fat), the skin sheet sliding over it and any rigid implants. The skeleton follows the character's pose

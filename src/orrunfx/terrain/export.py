@@ -135,7 +135,7 @@ def write_obj(path, R: dict) -> Path:
     ny, nx = R["height"].shape
     uv = np.stack(np.meshgrid(np.linspace(0, 1, nx), np.linspace(0, 1, ny)), -1).reshape(-1, 2)
     with path.open("w") as f:
-        f.write("# Orrun FX terrain (Z up, metres)\n")
+        f.write("# Orrastra terrain (Z up, metres)\n")
         np.savetxt(f, P, fmt="v %.6f %.6f %.6f")
         np.savetxt(f, uv, fmt="vt %.6f %.6f")
         np.savetxt(f, np.repeat(Q + 1, 2, axis=1), fmt="f %d/%d %d/%d %d/%d %d/%d")

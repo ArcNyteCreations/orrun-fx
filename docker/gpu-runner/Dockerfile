@@ -1,11 +1,11 @@
 # syntax=docker/dockerfile:1
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Prebuilt RunPod image for Orrun FX GPU jobs.
+# Prebuilt RunPod image for Orrastra GPU jobs.
 #
 #   --target orrunfx    ghcr.io/arcnytecreations/orrun-fx-gpu-runner   sims, renders, the app's GPU tests
 #
 # A pod goes from "started" to "running the job" in a minute or two instead of installing
-# everything at boot. The image holds only third-party, open-source software; Orrun FX itself is checked out by each job.
+# everything at boot. The image holds only third-party, open-source software; Orrastra itself is checked out by each job.
 # Built and pushed by .github/workflows/gpu-image.yml.
 
 ARG CUDA_VERSION=12.8.1
@@ -47,7 +47,7 @@ RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install -q -U pip setuptools 
 
 WORKDIR /
 
-# ---- orrunfx: Orrun FX's runtime and dev dependencies
+# ---- orrunfx: Orrastra's runtime and dev dependencies
 FROM base AS orrunfx
 COPY pyproject.toml /tmp/req/orrunfx.toml
 RUN /opt/venv/bin/python - <<'PY' > /tmp/req/req.txt

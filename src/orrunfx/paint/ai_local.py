@@ -2,7 +2,7 @@
 
 SDXL base 1.0 + the depth ControlNet + the fp16-fixed VAE make one picture of the object from one view's
 depth map. ``orrunfx.paint.ai`` calls it once a view and projects the pictures back as a paint folder. This
-file imports nothing from orrunfx: the app's Python has no PyTorch, the component's Python has no Orrun FX.
+file imports nothing from orrunfx: the app's Python has no PyTorch, the component's Python has no Orrastra.
 
     python -I ai_local.py --depth view0_depth.png --prompt "rusty iron" --seed 1 --out view0.png
 """

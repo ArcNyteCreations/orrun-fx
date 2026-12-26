@@ -1,6 +1,6 @@
 # Slang FR1 port (experimental)
 
-Orrun Render's FR1 path tracer core in Slang, beside the Warp renderer (which is unchanged): field walk over the
+Orrastra Render's FR1 path tracer core in Slang, beside the Warp renderer (which is unchanged): field walk over the
 shared brick page table (docs/BRICK_LAYOUT.md), FR3 sharp-edge records and smooth normals, FR2 tiles (all four
 filters), padded Owen-Sobol + PCG sampler, sun + sky with MIS, Principled BSDF v2, 3 bounces + RR, accumulation.
 One source compiles for Vulkan (SPIR-V, inline ray query) and D3D12 (DXIL); Metal is the same source later.

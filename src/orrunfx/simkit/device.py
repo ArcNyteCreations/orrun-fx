@@ -8,6 +8,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from ..folders import app_dir
+
 SHADERS = Path(__file__).resolve().parent / "shaders"
 
 
@@ -19,7 +21,7 @@ def include_paths() -> list:
     spec = importlib.util.find_spec("orrunrender")
     if spec is not None and spec.submodule_search_locations:
         out.append(Path(next(iter(spec.submodule_search_locations))) / "slang")
-    else:  # a source checkout without Orrun Render installed (CI test shards): the renderer's own folder
+    else:  # a source checkout without Orrastra Render installed (CI test shards): the renderer's own folder
         src = SHADERS.parents[3] / "experimental" / "orrun-render" / "src" / "orrunrender" / "slang"
         if src.is_dir():
             out.append(src)
@@ -47,7 +49,7 @@ def cache_dir() -> Path:
         v = version("slangpy")
     except Exception:  # noqa: BLE001 - a frozen app without its metadata
         v = "unknown"
-    return base / "orrun-fx" / "simkit-shaders" / v
+    return app_dir(base) / "simkit-shaders" / v
 
 
 MODULES = {  # every replay kernel of the kit, compiled by warm()

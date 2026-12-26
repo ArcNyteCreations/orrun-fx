@@ -1,6 +1,6 @@
 """Benchmark scenes (see the design page, "What better than Cycles means").
 
-Each function returns a Scene that both Orrun Render and Cycles render. R1 adds:
+Each function returns a Scene that both Orrastra Render and Cycles render. R1 adds:
 - ``cornell``  B1: the Cornell box, meshes only (target 2: agree with Cycles where both are right).
 - ``furnace``  white furnace: a grey sphere (mesh or splat surfels) in a uniform white environment.
   A convex Lambertian object there must look exactly ``albedo * environment`` (target 1).
@@ -269,7 +269,7 @@ def hybrid(width: int = 128, height: int = 128, max_bounces: int = 8, opacity: f
     n = xs.size
     # every disc at its own depth (1 mm steps): Cycles counts exactly coplanar, overlapping transparent
     # faces only once (measured: a 5x5 overlapping sheet let through 0.43 of the light instead of 0.08),
-    # while Orrun Render counts every one; real splat sheets are never exactly coplanar
+    # while Orrastra Render counts every one; real splat sheets are never exactly coplanar
     depth = np.random.default_rng(7).permutation(n) - n // 2
     pos = np.column_stack([xs.ravel(), -0.5 + 0.001 * depth, zs.ravel()])
     rot = np.tile(quat_from_axis_angle((1, 0, 0), math.pi / 2), (n, 1))  # disc normal along -Y (faces the camera)

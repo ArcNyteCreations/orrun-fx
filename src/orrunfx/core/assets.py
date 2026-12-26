@@ -26,6 +26,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from ..folders import app_dir
 from . import nodegraph as G
 
 PREFIX = "asset."
@@ -66,8 +67,8 @@ def library_dir() -> Path:
     if env:
         return Path(env)
     if sys.platform == "win32":
-        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "orrun-fx" / "assets"
-    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "orrun-fx" / "assets"
+        return app_dir(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / "assets"
+    return app_dir(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / "assets"
 
 
 def digest(defn: dict) -> str:
@@ -185,10 +186,10 @@ def _promotions(graph: G.Graph, sel: list[str], promote) -> list[dict]:
 def check(defn: Any) -> dict:
     """Check a definition from a file, a scene or an agent. Raises AssetError with the reason."""
     if not isinstance(defn, dict) or defn.get("format") != FORMAT:
-        raise AssetError("not an Orrun FX asset")
+        raise AssetError("not an Orrastra asset")
     if not isinstance(defn.get("format_version"), int) or defn["format_version"] > FORMAT_VERSION:
         raise AssetError(f"asset format {defn.get('format_version')!r} is newer than this build reads "
-                         f"({FORMAT_VERSION}); update Orrun FX")
+                         f"({FORMAT_VERSION}); update Orrastra")
     t = defn.get("type")
     if not is_asset(t) or type_name(t) != t:
         raise AssetError(f"asset type {t!r} must look like asset.name")

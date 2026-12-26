@@ -12,13 +12,13 @@ from pathlib import Path
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "orrunfx"
 # module -> app modules it still imports (2026-12-13); fix by moving them out of app, then drop the line
-# Promoted (owner 2026-12-15, decision card): the Vulkan viewport draws Rendered with Orrun Render's Slang path
+# Promoted (owner 2026-12-15, decision card): the Vulkan viewport draws Rendered with Orrastra Render's Slang path
 # tracer and shares its device. Only these app modules may import it; the rest of src stays isolated.
 # render_check: the self-test's picture through that same renderer (render_picture), so the no-GPU installer CI
 # proves Rendered's path on the bundled lavapipe (rc.1).
 PROMOTED = {"orrunfx.app.vk.rendered", "orrunfx.app.vk.surface", "orrunfx.app.vk.render_check"}
 # PRE_RELEASE 2.7 "Promotion" (the owner's rc.1 list: Cycles is no longer needed for a final): the final render path,
-# headless too (MCP render_final, render pods), reads scenes into Orrun Render here.
+# headless too (MCP render_final, render pods), reads scenes into Orrastra Render here.
 PROMOTED |= {"orrunfx.render.orrun", "orrunfx.render.effects"}  # (effects: the part of orrun.py that reads effect nodes)
 PROMOTED |= {"orrunfx.render.look_code", "orrunfx.render.look_scene"}  # (the part of orrun.py that reads materials made of nodes)
 # The camera's lens and film, which rays see an object, and the picture after the render: parts of orrun.py too.
@@ -81,4 +81,4 @@ def test_engine_code_never_imports_the_app():
 def test_nothing_imports_the_isolated_renderer():
     bad = [mod for p, mod in _modules()
            if mod not in PROMOTED and any(t.split(".")[0] == "orrunrender" for t in _imports(p, mod))]
-    assert not bad, f"Orrun Render stays isolated until the owner promotes it (TRACKS.md): {bad}"
+    assert not bad, f"Orrastra Render stays isolated until the owner promotes it (TRACKS.md): {bad}"

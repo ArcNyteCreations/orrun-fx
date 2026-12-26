@@ -1,6 +1,6 @@
 """The one hotkey map for the whole app (docs/DESIGN_SYSTEM.md, "Hotkeys").
 
-Every shortcut in Orrun FX is listed here, live or planned, with the editor it works in and what Blender and
+Every shortcut in Orrastra is listed here, live or planned, with the editor it works in and what Blender and
 Houdini use for the same job. Threads that add an editor add its keys here first; tests/app/test_keymap.py
 fails on a clash, on a live MainWindow shortcut missing from this table, and on a planned key taken by
 something else. Plain data: no Qt, so docs and tests read it without a display.

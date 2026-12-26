@@ -92,7 +92,7 @@ def test_a_deprecated_tool_says_what_replaces_it(monkeypatch):
     from orrunfx.mcp.server import create_server
 
     tools = {t.name: t for t in asyncio.run(create_server(groups=["scene"]).list_tools())}
-    assert tools["list_presets"].description.startswith("DEPRECATED since orrun-fx 0.2.0")
+    assert tools["list_presets"].description.startswith("DEPRECATED since Orrastra 0.2.0")
     assert not tools["describe_presets"].description.startswith("DEPRECATED")
 
 

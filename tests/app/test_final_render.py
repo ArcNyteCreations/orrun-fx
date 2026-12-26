@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Render > Render Image / Render Animation / Render Settings: final renders with Orrun Render (film mode) from the
+"""Render > Render Image / Render Animation / Render Settings: final renders with Orrastra Render (film mode) from the
 app, in a worker process, to an EXR with passes plus a display PNG (PRE_RELEASE 2.7: no Cycles needed for a final)."""
 
 import os

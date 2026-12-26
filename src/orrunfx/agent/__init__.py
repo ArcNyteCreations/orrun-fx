@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The agent skill: a guide for any AI agent driving orrun-fx, shipped with the app.
+"""The agent skill: a guide for any AI agent driving Orrastra, shipped with the app.
 
 The same text is served by the MCP server (resource ``orrunfx://skill``), installed as a
 Claude or Hermes skill (``orrunfx-skill install``), and kept current: the reference half is
@@ -15,9 +15,10 @@ from importlib import resources
 from .. import __version__
 from ..character.commands import CHAR_GROUPS
 
-NAME = "orrun-fx"
-DESCRIPTION = ("Drive the orrun-fx simulation engine through its MCP tools: build scenes from nodes, couple "
-               "rigid bodies and fluids, run frames and read results. Use when working with orrun-fx scenes, "
+NAME = "orrastra"
+OLD_NAME = "orrun-fx"  # the skill's name until 2026-12-26
+DESCRIPTION = ("Drive the Orrastra simulation engine through its MCP tools: build scenes from nodes, couple "
+               "rigid bodies and fluids, run frames and read results. Use when working with Orrastra scenes, "
                "nodes or simulations.")
 
 # Tool groups for clients that want to load fewer tools at once (small context windows). This is a loading
@@ -186,7 +187,7 @@ def reference() -> str:
 
     from ..core.api import API_VERSION, DEPRECATED, deprecation_note
 
-    out = ["# Reference", "", f"Generated from orrun-fx {__version__}, command API {API_VERSION}.", ""]
+    out = ["# Reference", "", f"Generated from Orrastra {__version__}, command API {API_VERSION}.", ""]
     if DEPRECATED:
         out += ["## Deprecated tools", "", "Still work, but stop using them; each is removed in the version named.", ""]
         out += [f"- `{n}`: {deprecation_note(n).strip()}" for n in sorted(DEPRECATED)] + [""]
@@ -236,8 +237,8 @@ def code_guide() -> str:
 def code_skill_md() -> str:
     """The code-mode skill (orrunfx-mcp --code-mode): how to search the API and write scripts, with recipes.
     No generated reference: search_api and api_docs serve it on demand."""
-    head = (f"---\nname: {NAME}-code-mode\ndescription: Drive orrun-fx by writing Python scripts against its command "
-            "API (search_api, api_docs, run_script). Use when the orrun-fx MCP server runs in code mode.\n---\n\n")
+    head = (f"---\nname: {NAME}-code-mode\ndescription: Drive Orrastra by writing Python scripts against its command "
+            "API (search_api, api_docs, run_script). Use when the Orrastra MCP server runs in code mode.\n---\n\n")
     return head + code_guide().rstrip() + "\n"
 
 

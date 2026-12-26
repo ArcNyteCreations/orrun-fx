@@ -25,7 +25,9 @@ SCENES = ROOT / "tests" / "data" / "scenes"
 
 def _prefs(home: Path, appearance: str) -> None:
     """A fresh prefs file: Stage preset, the chosen appearance (the shots never read the user's own prefs)."""
-    d = home / "orrun-fx"
+    from orrunfx.folders import app_dir
+
+    d = app_dir(home)
     d.mkdir(parents=True, exist_ok=True)
     (d / "prefs.json").write_text(json.dumps({"orrunfx_prefs": 1, "version": 1, "values": {
         "theme.preset": "stage", "theme.appearance": appearance}}))

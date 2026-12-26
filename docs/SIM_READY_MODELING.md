@@ -1,8 +1,8 @@
 # Sim-ready modeling
 
-How to model houses, mechanisms and props so Orrun FX can break, bend, crumple and tear them later without anyone redoing setup per shot. Each part carries what it is made of, how thick it is and how it is joined to its neighbours, and that travels with the model as USD.
+How to model houses, mechanisms and props so Orrastra can break, bend, crumple and tear them later without anyone redoing setup per shot. Each part carries what it is made of, how thick it is and how it is joined to its neighbours, and that travels with the model as USD.
 
-This guide is the target for the **sim-ready modeling** item in [ROADMAP.md](ROADMAP.md) (phase 2, next to destruction). Tagging happens **inside Orrun FX**: field modeling phase F3 gives every part a real material ([FIELD_MODELING.md](FIELD_MODELING.md)), and meshes from other tools get the same tags in Orrun FX after import or carry them in USD (layout below). The Blender add-on this guide once planned is dropped (Tora, 12 December 2026: Blender keeps compositing only). The modeling rules below apply to any mesh, whatever made it; Blender steps are given for meshes that still come from Blender.
+This guide is the target for the **sim-ready modeling** item in [ROADMAP.md](ROADMAP.md) (phase 2, next to destruction). Tagging happens **inside Orrastra**: field modeling phase F3 gives every part a real material ([FIELD_MODELING.md](FIELD_MODELING.md)), and meshes from other tools get the same tags in Orrastra after import or carry them in USD (layout below). The Blender add-on this guide once planned is dropped (Tora, 12 December 2026: Blender keeps compositing only). The modeling rules below apply to any mesh, whatever made it; Blender steps are given for meshes that still come from Blender.
 
 ## Should parts be modeled with real thickness?
 
@@ -18,7 +18,7 @@ Houdini works the same way: its metal destruction material "is designed primaril
 
 **Rule of thumb:** if the part is thinner than about 1/20 of its next smallest size, or if it should bend rather than snap, make it a shell. Otherwise make it a solid.
 
-**For looks, you still get thickness on shells.** Orrun FX keeps the mid-surface for the sim and gives the render mesh its thickness (a field Shell or an offset); the sim result is transferred back onto the render mesh. In Blender, keep a Solidify modifier on shell parts and never apply it, so the mid-surface survives export.
+**For looks, you still get thickness on shells.** Orrastra keeps the mid-surface for the sim and gives the render mesh its thickness (a field Shell or an offset); the sim result is transferred back onto the render mesh. In Blender, keep a Solidify modifier on shell parts and never apply it, so the mid-surface survives export.
 
 ### Two thicknesses, not one
 
@@ -61,7 +61,7 @@ Starting points, to be checked against reference for the shot.
 
 ## What each part carries
 
-Every part points to a **physical material preset** from the Orrun FX library (`src/orrunfx/cloth/materials.py` today, growing into a structural library) and can override any value.
+Every part points to a **physical material preset** from the Orrastra library (`src/orrunfx/cloth/materials.py` today, growing into a structural library) and can override any value.
 
 | Field | Meaning | Example |
 | --- | --- | --- |
@@ -106,16 +106,16 @@ The model exports as USD with standard physics schemas, plus a small `orrun:` na
 - **Parts:** each part is a `Mesh` with `PhysicsCollisionAPI` (and `PhysicsRigidBodyAPI` if it moves), plus `orrun:form` and `primvars:orrun:thickness` (constant or per point).
 - **Joints:** `PhysicsFixedJoint` for welded, bolted, glued and nailed (the kind goes in `orrun:jointKind`, fasteners in `orrun:fastenerCount` or `orrun:fastenerSpacing`), `PhysicsRevoluteJoint` for hinges, `PhysicsPrismaticJoint` for sliders. Break strength uses the standard `physics:breakForce` and `physics:breakTorque`, with `orrun:breakForcePerMetre` for weld seams.
 
-Orrun FX reads these on import: solids go to the fracture and rigid-body path, shells to the shell and cloth path, joints become constraints, and presets come from the library by name (the file's own values win where they are set).
+Orrastra reads these on import: solids go to the fracture and rigid-body path, shells to the shell and cloth path, joints become constraints, and presets come from the library by name (the file's own values win where they are set).
 
-## Tagging in Orrun FX (planned, field modeling F3)
+## Tagging in Orrastra (planned, field modeling F3)
 
-A Material panel and Physical Part node in Orrun FX:
+A Material panel and Physical Part node in Orrastra:
 
-1. Select parts, pick a preset from the Orrun FX library (with a search box), and set form, thickness and behaviour. Defaults come from the preset, so most parts need one click.
+1. Select parts, pick a preset from the Orrastra library (with a search box), and set form, thickness and behaviour. Defaults come from the preset, so most parts need one click.
 2. Select two parts and add a joint (weld, bolt, hinge, ...) with its strength; hinges and sliders get an axis gizmo.
 3. A **check** button flags common problems: unapplied scale, solids that are not watertight, shells with Solidify applied, overlapping parts, parts with no preset, joints whose parts don't touch.
 4. A colour overlay shows presets and joints in the viewport.
-5. Export writes the USD above; import reads it back, so tags made in Orrun FX or any UsdPhysics-aware tool travel both ways.
+5. Export writes the USD above; import reads it back, so tags made in Orrastra or any UsdPhysics-aware tool travel both ways.
 
-Field parts keep their tags through booleans and remodeling, because every face knows which field node made it (the `shape` attribute). Presets come from the Orrun FX library, so there is one meaning of `sheet_steel` everywhere.
+Field parts keep their tags through booleans and remodeling, because every face knows which field node made it (the `shape` attribute). Presets come from the Orrastra library, so there is one meaning of `sheet_steel` everywhere.

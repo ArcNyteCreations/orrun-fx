@@ -1,6 +1,6 @@
-Orrun FX: additional permission under GNU GPL version 3 section 7
+Orrastra (formerly Orrun FX): additional permission under GNU GPL version 3 section 7
 
-Orrun FX is free software: you can redistribute it and/or modify it under the terms of the GNU General
+Orrastra is free software: you can redistribute it and/or modify it under the terms of the GNU General
 Public License as published by the Free Software Foundation, either version 3 of the License, or (at your
 option) any later version (LICENSE), with the following additional permission.
 
@@ -13,9 +13,9 @@ Program grant you additional permission to convey the resulting work. Correspond
 non-source form of such a combination shall not include the source code for the parts of those NVIDIA
 libraries used as well as that of the covered work.
 
-This permission covers the code whose copyright the Orrun FX contributors hold. It does not change the
-licence of third-party code shipped with Orrun FX: GPL-only libraries (pedalboard, Praat) are run in a
+This permission covers the code whose copyright the Orrastra contributors hold. It does not change the
+licence of third-party code shipped with Orrastra: GPL-only libraries (pedalboard, Praat) are run in a
 separate process that never loads those NVIDIA libraries (docs/LICENSING.md).
 
-If you modify Orrun FX, you may extend this exception to your version, but you are not obliged to do so.
+If you modify Orrastra, you may extend this exception to your version, but you are not obliged to do so.
 If you do not wish to do so, delete this exception statement from your version.

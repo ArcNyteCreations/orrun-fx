@@ -1,4 +1,4 @@
-# Orrun FX's own ZOZO contact solver build (Tora's decision 2026-12-12: keep our own ZOZO).
+# Orrastra's own ZOZO contact solver build (Tora's decision 2026-12-12: keep our own ZOZO).
 #
 # Upstream ZOZO (st-tech/ppf-contact-solver, Apache-2.0) at a pinned commit, plus every patch in
 # packaging/zozo/ (buckling: softer bending once cloth folds). It is built with upstream's own
@@ -12,7 +12,7 @@
 #
 # Runs when the patches or this workflow change on main, or by hand. A tag that already exists is
 # not rebuilt.
-name: ZOZO release (Orrun FX build)
+name: ZOZO release (Orrastra build)
 
 on:
   workflow_dispatch:
@@ -199,12 +199,12 @@ jobs:
           set -euo pipefail
           ls -lh assets
           {
-            echo "ZOZO contact solver, Orrun FX build."
+            echo "ZOZO contact solver, Orrastra build."
             echo
             echo "Upstream st-tech/ppf-contact-solver (Apache-2.0) at ${ZOZO_COMMIT}, with these patches from packaging/zozo:"
             for p in packaging/zozo/*.patch; do echo "- $(basename "$p")"; done
             echo
-            echo "Installed by Orrun FX's setup (component \"zozo\") and by python -m orrunfx.solvers.cloth_zozo install."
+            echo "Installed by Orrastra's setup (component \"zozo\") and by python -m orrunfx.solvers.cloth_zozo install."
           } > notes.md
-          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --title "ZOZO (Orrun FX build) $TAG" \
+          gh release create "$TAG" assets/* --repo "$GITHUB_REPOSITORY" --title "ZOZO (Orrastra build) $TAG" \
             --notes-file notes.md --target "$GITHUB_SHA"

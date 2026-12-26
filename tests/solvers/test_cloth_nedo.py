@@ -412,7 +412,7 @@ def test_named_nedo_with_a_buckle_runs_vbd_and_health_says_why(fake_worker):
 
 
 def test_worker_file_runs_without_orrunfx():
-    """The worker runs in NeDO's environment, where Orrun FX is not installed: it imports only the standard
+    """The worker runs in NeDO's environment, where Orrastra is not installed: it imports only the standard
     library and numpy at the top."""
     code = (f"import runpy, sys; sys.modules['orrunfx'] = None; "
             f"m = runpy.run_path({str(N.WORKER)!r}, run_name='check'); print(sorted(k for k in m if k.isupper()))")

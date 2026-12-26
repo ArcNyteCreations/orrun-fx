@@ -1,12 +1,12 @@
 # Components: the outside tools and models
 
-Orrun FX and InsideOut lean on free tools other people make: a cloth solver, an acoustics library, image
+Orrastra and InsideOut lean on free tools other people make: a cloth solver, an acoustics library, image
 models. Nobody should have to hunt for them. They are listed once, in
 [`src/orrunfx/components/components.toml`](../src/orrunfx/components/components.toml), and everything
 else reads that list:
 
 - **The installer** ships the small ones whose licences allow it (`bundle = true`) inside `setup.exe`.
-- **The setup window** fetches the rest. It opens by itself the first time orrun-fx starts with a
+- **The setup window** fetches the rest. It opens by itself the first time Orrastra starts with a
   required tool missing, from **Help > Components…** at any time, and from the installer's last page
   ("Download the cloth solver and other tools now"). Each tool gets its own progress bar with percent,
   speed and time left, and the footer shows the total. Up to three download at once.
@@ -18,20 +18,20 @@ else reads that list:
 
 | id | What it is | Used by | Licence | How it arrives | Size |
 | --- | --- | --- | --- | --- | --- |
-| `steam-audio` | Steam Audio 4.8.1 (Valve): set acoustics | Orrun FX sound | Apache-2.0 | inside the installer (this platform's library only, about 53 MB) | 181 MB download |
-| `zozo` | ZOZO contact solver (st-tech), Orrun FX's own build: the hero cloth solver, plus buckling (`packaging/zozo/*.patch`) | Orrun FX cloth | Apache-2.0 | setup downloads it (the `zozo-...` release of this repo that components.toml pins, with its sha256 per file; built by `zozo-release.yml`, and a PR bumps `tag`, `version` and `asset_sha256` after a new build) | large; it carries its own Python and CUDA runtime |
-| `nedo` | NeDO (NVIDIA's learned cloth optimizer, pinned commit with its weights), in its own Python 3.13 environment with PyTorch (cu128) and Triton (triton-windows on Windows) | Orrun FX cloth: fast previews of soft garments (`solvers/cloth_nedo.py`; VBD takes over for the rest) | Apache-2.0 | optional download (Windows, Linux); runs as a subprocess, so the app carries no PyTorch | about 4 GB with PyTorch |
+| `steam-audio` | Steam Audio 4.8.1 (Valve): set acoustics | Orrastra sound | Apache-2.0 | inside the installer (this platform's library only, about 53 MB) | 181 MB download |
+| `zozo` | ZOZO contact solver (st-tech), Orrastra's own build: the hero cloth solver, plus buckling (`packaging/zozo/*.patch`) | Orrastra cloth | Apache-2.0 | setup downloads it (the `zozo-...` release of this repo that components.toml pins, with its sha256 per file; built by `zozo-release.yml`, and a PR bumps `tag`, `version` and `asset_sha256` after a new build) | large; it carries its own Python and CUDA runtime |
+| `nedo` | NeDO (NVIDIA's learned cloth optimizer, pinned commit with its weights), in its own Python 3.13 environment with PyTorch (cu128) and Triton (triton-windows on Windows) | Orrastra cloth: fast previews of soft garments (`solvers/cloth_nedo.py`; VBD takes over for the rest) | Apache-2.0 | optional download (Windows, Linux); runs as a subprocess, so the app carries no PyTorch | about 4 GB with PyTorch |
 | `blender` | Blender 5.3.1 (official build from blender.org) | compositing, reference renders (Cycles) in tests, the InsideOut add-on | GPL-3.0-or-later | a Blender you already have is found and used (shown as "found on this PC"); otherwise an optional download (Windows, Linux) | about 400 MB |
-| `uv` | uv (Astral): makes the audio tools' private Python environments | Orrun FX film audio | MIT or Apache-2.0 | inside the installer | about 25 MB |
-| `qwen3-tts` | Qwen3-TTS 1.7B VoiceDesign + Base (pinned revisions), in its own environment | Orrun FX: what characters say (`character_say`, docs/PEOPLE.md), background voices | Apache-2.0 | optional download | about 12 GB with PyTorch |
-| `photo-models` | SAM 2.1 (base plus) and Depth Anything V2 Small as ONNX files, run with ONNX Runtime on the processor. Only the Small depth model: the larger ones may not be used commercially | Orrun FX: Match Photo (docs/PHOTO.md) | Apache-2.0 | optional download | 427 MB |
-| `audio2face` | NVIDIA Audio2Face-3D v3.0: the network and the face it was made on, run with ONNX Runtime on the processor | Orrun FX: lip sync (`character_say`, docs/PEOPLE.md) | NVIDIA Open Model License (commercial use allowed; use rules: you tick "I accept") | optional download | 741 MB |
-| `humaneness-vc` | LAION Humaneness Voice Converter (0.3B), in its own Python 3.13 environment | Orrun FX film audio (the default voice converter) | CC-BY-4.0 (credit LAION), Chatterbox parts MIT | **hidden for now** (paused with film audio, B12): `orrunfx-components install humaneness-vc` still works; otherwise an optional download | about 5 GB with PyTorch |
-| `meanvc` | MeanVC voice conversion (pinned commit) with its checkpoints | Orrun FX film audio (optional, for non-English lines) | Apache-2.0 | **hidden for now** (paused with film audio, B12): `orrunfx-components install meanvc` still works; otherwise an optional download; one file (`wavlm_large_finetune.pth`) you fetch from Google Drive and add with "Add file…" | about 6 GB with PyTorch |
-| `stable-audio-3-sfx` | Stable Audio 3 Small SFX, in its own environment | Orrun FX film audio (foley) | Stability AI Community License (free under US$1M revenue; you tick "I accept") | **hidden for now** (paused with film audio, B12): `orrunfx-components install stable-audio-3-sfx` still works; otherwise an optional download; gated, so it needs a Hugging Face token from an account that accepted the licence | about 8 GB with PyTorch |
-| `paint-ai-sdxl` | SDXL base 1.0 + depth ControlNet + fp16-fixed VAE, in its own Python 3.12 environment | Orrun FX Paint: AI texture with the local backend (`paint/ai_local.py`). Not needed for a hosted API or your own ComfyUI server | CreativeML Open RAIL++-M (use rules: you tick "I accept"); VAE fix MIT | optional download only, never forced | about 13 GB with PyTorch |
-| `font-rajdhani` | Rajdhani typeface (Medium, SemiBold, Bold; Indian Type Foundry), pinned google/fonts commit | Orrun FX labels, buttons and headings (the Gamma look) | OFL-1.1 | inside the installer; without it the app falls back to a system font | 1.2 MB |
-| `font-jetbrains-mono` | JetBrains Mono variable typeface, pinned google/fonts commit | Orrun FX numbers and readouts | OFL-1.1 | inside the installer; without it the app falls back to a system monospace font | 0.2 MB |
+| `uv` | uv (Astral): makes the audio tools' private Python environments | Orrastra film audio | MIT or Apache-2.0 | inside the installer | about 25 MB |
+| `qwen3-tts` | Qwen3-TTS 1.7B VoiceDesign + Base (pinned revisions), in its own environment | Orrastra: what characters say (`character_say`, docs/PEOPLE.md), background voices | Apache-2.0 | optional download | about 12 GB with PyTorch |
+| `photo-models` | SAM 2.1 (base plus) and Depth Anything V2 Small as ONNX files, run with ONNX Runtime on the processor. Only the Small depth model: the larger ones may not be used commercially | Orrastra: Match Photo (docs/PHOTO.md) | Apache-2.0 | optional download | 427 MB |
+| `audio2face` | NVIDIA Audio2Face-3D v3.0: the network and the face it was made on, run with ONNX Runtime on the processor | Orrastra: lip sync (`character_say`, docs/PEOPLE.md) | NVIDIA Open Model License (commercial use allowed; use rules: you tick "I accept") | optional download | 741 MB |
+| `humaneness-vc` | LAION Humaneness Voice Converter (0.3B), in its own Python 3.13 environment | Orrastra film audio (the default voice converter) | CC-BY-4.0 (credit LAION), Chatterbox parts MIT | **hidden for now** (paused with film audio, B12): `orrunfx-components install humaneness-vc` still works; otherwise an optional download | about 5 GB with PyTorch |
+| `meanvc` | MeanVC voice conversion (pinned commit) with its checkpoints | Orrastra film audio (optional, for non-English lines) | Apache-2.0 | **hidden for now** (paused with film audio, B12): `orrunfx-components install meanvc` still works; otherwise an optional download; one file (`wavlm_large_finetune.pth`) you fetch from Google Drive and add with "Add file…" | about 6 GB with PyTorch |
+| `stable-audio-3-sfx` | Stable Audio 3 Small SFX, in its own environment | Orrastra film audio (foley) | Stability AI Community License (free under US$1M revenue; you tick "I accept") | **hidden for now** (paused with film audio, B12): `orrunfx-components install stable-audio-3-sfx` still works; otherwise an optional download; gated, so it needs a Hugging Face token from an account that accepted the licence | about 8 GB with PyTorch |
+| `paint-ai-sdxl` | SDXL base 1.0 + depth ControlNet + fp16-fixed VAE, in its own Python 3.12 environment | Orrastra Paint: AI texture with the local backend (`paint/ai_local.py`). Not needed for a hosted API or your own ComfyUI server | CreativeML Open RAIL++-M (use rules: you tick "I accept"); VAE fix MIT | optional download only, never forced | about 13 GB with PyTorch |
+| `font-rajdhani` | Rajdhani typeface (Medium, SemiBold, Bold; Indian Type Foundry), pinned google/fonts commit | Orrastra labels, buttons and headings (the Gamma look) | OFL-1.1 | inside the installer; without it the app falls back to a system font | 1.2 MB |
+| `font-jetbrains-mono` | JetBrains Mono variable typeface, pinned google/fonts commit | Orrastra numbers and readouts | OFL-1.1 | inside the installer; without it the app falls back to a system monospace font | 0.2 MB |
 | `mesa-lavapipe` | Mesa 26.3.1 lavapipe for Windows (pal1000/mesa-dist-win): software Vulkan, `vulkan_lvp.dll` + `lvp_icd.x86_64.json` | the Slang renderer and the GPU sims (`orrunfx.simkit`) on PCs without a Vulkan driver; the loader adds it after the hardware drivers (`ORRUNFX_LAVAPIPE_ICD`, `orrunrender.slang.backend`) | MIT | inside the installer (Windows) | 66 MB download (shared with `mesa-llvmpipe`), about 56 MB installed |
 | `vulkan-loader` | Vulkan-Loader 1.4.336 for Windows, `vulkan-1.dll` (Silk.NET's NuGet build; Khronos publishes no Windows binaries) | `mesa-lavapipe` on PCs with no graphics driver at all, which also lack the loader every GPU driver installs; loaded only when Windows has none (`orrunfx.core.vulkan_backend`) | Apache-2.0 | inside the installer (Windows) | 1.4 MB download, 0.7 MB installed |
 | `oidn` | Intel Open Image Denoise 2.5.1 (RenderKit/oidn release): `OpenImageDenoise` + core, CPU, CUDA and HIP devices, oneTBB | film mode's denoiser (`orrunrender.oidn`, `FilmRenderer.denoised`): a clean picture from a few dozen samples a pixel, guided by the first hit's albedo and normal (`ORRUNFX_OIDN_DIR`) | Apache-2.0 | inside the installer (Windows); a download on Linux | 57 MB download (Windows), 67 MB (Linux); about 70 MB installed |
@@ -59,14 +59,14 @@ fallback. It goes into `orrunfx.exe` with the renderer. The installer CI (`windo
 proves the fallback in the built app: the self-test's `simkit`, `render` (a picture through `render_picture`,
 `app/vk/render_check.py`) and `window` (the Vulkan viewport is picked) checks must run on the bundled lavapipe.
 
-Compiled into Orrun FX's own core, so not in the list: the Rust crates of the compiled core
+Compiled into Orrastra's own core, so not in the list: the Rust crates of the compiled core
 (`native/orrunfx-core`: PyO3, rayon, crc32fast, serde_json and sha2, MIT or Apache-2.0; rust-numpy, BSD-2-Clause; zstd, MIT, with the zstd C library, BSD-3-Clause; ufbx, MIT or Unlicense, which reads FBX files). They are built into
 the small `orrunfx-core` wheel and frozen into `orrunfx.exe`; nothing is downloaded at run time. Building it
 needs a Rust toolchain (rustup) and maturin; the app does not run without the wheel
 ([NATIVE_CORE.md](NATIVE_CORE.md)).
 
 Only for training, so not in the list: PyTorch (BSD-3-Clause), which `orrunfx-drape train` uses to train
-Orrun Drape, our own drape network (`pip install -e .[train]`, see [NEURAL_CLOTH.md](NEURAL_CLOTH.md)). The app
+Orrastra Drape, our own drape network (`pip install -e .[train]`, see [NEURAL_CLOTH.md](NEURAL_CLOTH.md)). The app
 runs the trained network with numpy, so users never download PyTorch for it. The weights are ours; they get
 an entry here (shipped inside the installer) in the change that first ships them.
 
@@ -74,7 +74,7 @@ Not yet in the list, because no code uses them yet: the other models in the film
 plan. Each gets an entry in the same change that starts using it.
 
 **Python tools** (`source = "python-tool"`): the audio tools pin clashing PyTorch versions, so each gets
-its own environment made by `uv` under the components folder, and Orrun FX runs it as a subprocess
+its own environment made by `uv` under the components folder, and Orrastra runs it as a subprocess
 through the variable in `env` (`ORRUNFX_TTS_PYTHON`, `ORRUNFX_MEANVC_PYTHON`, `ORRUNFX_SA3_PYTHON`).
 Their Hugging Face models are fetched ahead of time, file by file with sha256 checks, into the shared
 cache (`HF_HOME`, default `components/huggingface`), so the first use needs no network. Files nobody may
@@ -87,7 +87,7 @@ installs one and the app still uses one that is installed. For 0.1 three film-au
 (their Hugging Face requirements are not pinned yet, backlog B12).
 
 ComfyUI and the SDXL painting set (RealVisXL, ControlNet Union, IP-Adapter Plus, CLIP ViT-H) were dropped
-before 0.1 (owner decision): the AI character painter will run its chosen model inside Orrun FX
+before 0.1 (owner decision): the AI character painter will run its chosen model inside Orrastra
 ([handoff/ROADMAP_FULL.md](handoff/ROADMAP_FULL.md) 2.13) and gets its entry when that code lands.
 
 **Free paint materials** are content, not a component: the Library's Materials (also Paint > Free Materials) reads the public lists of
@@ -97,13 +97,13 @@ Poly Haven and ambientCG (both CC0) and downloads a material's maps only when so
 
 **Ready-made models** (Library > Models: furniture, household things, tools, food, building parts) are content too: CC0 models from Poly
 Haven and Grab3D (animals and monsters), listed with every file's address, size and sha256 in `src/orrunfx/library/props.json`. One is downloaded when it is first placed, into
-`orrun-fx/models` in the app data folder (`ORRUNFX_PROPS_DIR` overrides). The code is `orrunfx.library.props`.
+`orrastra/models` in the app data folder (`ORRUNFX_PROPS_DIR` overrides). The code is `orrunfx.library.props`.
 
 ## Where things go
 
 | What | Where |
 | --- | --- |
-| Downloads | `%LOCALAPPDATA%\orrun-fx\components` on Windows, `~/.local/share/orrun-fx/components` on Linux (`ORRUNFX_COMPONENTS_HOME` overrides) |
+| Downloads | `%LOCALAPPDATA%\Orrastra\components` on Windows, `~/.local/share/orrastra/components` on Linux (`ORRUNFX_COMPONENTS_HOME` overrides) |
 | Shipped by the installer | `components` beside `orrunfx.exe` (read only) |
 | Settings | `settings.json` in the downloads folder |
 
@@ -133,7 +133,7 @@ its folder; a bundled copy or one you installed yourself (Blender) is never touc
 
 "Check for updates" in the setup window (and `orrunfx-components updates [--install]`) compares each tool
 setup downloaded with what it would fetch now: the newest release for tools that follow releases
-(uv), or the version the list pins (it changes when Orrun FX itself updates). Tools with a newer
+(uv), or the version the list pins (it changes when Orrastra itself updates). Tools with a newer
 version get ticked with "update: old → new"; downloading them swaps the new version in and keeps what
 `preserve` names (such as models you added). Tools inside the installer update with the installer, and a copy you
 installed yourself (Blender) is never touched. With no network the check just finds nothing.

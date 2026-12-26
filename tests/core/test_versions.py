@@ -27,10 +27,10 @@ def test_newer_or_foreign_files_are_refused_clearly(tmp_path):
     e = Engine()
     newer = {"format": {"name": "orrun-scene", "version": F.FORMAT_VERSION + 1, "app": "9.0"}}
     (tmp_path / "n.orrun").write_text(json.dumps(newer))
-    with pytest.raises(CommandError, match="Update Orrun FX"):
+    with pytest.raises(CommandError, match="Update Orrastra"):
         e.load_scene(str(tmp_path / "n.orrun"))
     (tmp_path / "x.orrun").write_text(json.dumps({"format": {"name": "something-else", "version": 1}}))
-    with pytest.raises(CommandError, match="not an Orrun FX scene"):
+    with pytest.raises(CommandError, match="not an Orrastra scene"):
         e.load_scene(str(tmp_path / "x.orrun"))
     (tmp_path / "b.orrun").write_text(json.dumps({"format": {"name": "orrun-scene", "version": "1"}}))
     with pytest.raises(CommandError, match="whole number"):
@@ -97,7 +97,7 @@ def test_a_node_from_a_newer_build_is_refused(scale_v2, tmp_path):
     data = {"graph": {"nodes": {"s": {"type": name, "version": 7, "params": {"amount": 1.0}, "pos": [0, 0]}},
                       "links": []}}
     (tmp_path / "s.orrun").write_text(json.dumps(data))
-    with pytest.raises(CommandError, match="newer Orrun FX"):
+    with pytest.raises(CommandError, match="newer Orrastra"):
         Engine().load_scene(str(tmp_path / "s.orrun"))
 
 

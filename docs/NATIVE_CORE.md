@@ -1,6 +1,6 @@
 # Compiled core (Rust)
 
-Orrun FX stays a Python app: Qt (PySide6) for the UI, Warp kernels for the GPU and the sims, Python for
+Orrastra stays a Python app: Qt (PySide6) for the UI, Warp kernels for the GPU and the sims, Python for
 scripting, nodes, agents and MCP. The compiled core is a small Rust library beside it, for the CPU loops that
 Python and numpy do badly. It lives in `native/orrunfx-core` and is imported as `orrunfx_core`. Python code
 never imports it directly: it goes through `orrunfx.core.native`.
@@ -157,7 +157,7 @@ frame cache file (`src/orrunfx/core/framecache.py`, Rust side `native/orrunfx-co
 
 **Solver checkpoints** (`src/orrunfx/core/checkpoint.py`) go into the same file: while recording to a file,
 the whole sim state is saved with a frame at most every `CHECKPOINT_SECONDS` (30 s). A checkpoint walks the
-scheduler, coupler and every solver (and the Orrun FX, and Newton objects they hold) and keeps every
+scheduler, coupler and every solver (and the Orrastra, and Newton objects they hold) and keeps every
 Warp array, numpy array and plain number by its attribute path, so solvers need no checkpoint code. Arrays
 that did not change since the last checkpoint are not written again. `Engine.recover` builds the sim, cooks
 one frame and writes the last checkpoint back: the run carries on **bit for bit** as if it never stopped
@@ -348,7 +348,7 @@ then 2 or 3 planes as an octahedral normal and an offset; UNIFIED_FIELD.md "Shar
 `stream.open_lod` refuses it (no `level_nodes`); read it with `bricks.open_store`. Nothing in it is Rust yet: the
 reference reader is numpy (2 to 3 us a distance read, 4 to 7 us a tile read on 4 CPUs), and a compiled or GPU
 reader belongs with the views from bricks (U2, numpy on threads today: 2.4-2.7 us a splat, 2.1 us a particle,
-whose level-0 reads are the first place a compiled reader would pay) and Orrun Render (U4), under the same 1.5x
+whose level-0 reads are the first place a compiled reader would pay) and Orrastra Render (U4), under the same 1.5x
 gate as every kernel.
 
 ### Splat levels

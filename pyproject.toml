@@ -35,7 +35,7 @@ dependencies = [
 dev = ["pytest", "pytest-cov", "jsonschema", "pyyaml", "hypothesis>=6.100", "psutil", "pytest-xdist>=3.6", "pytest-timeout>=2.3", "pytest-rerunfailures>=14"]
 cloud = ["boto3"]
 # what the ZOZO contact solver's Python frontend imports (the solver itself: see docs/CLOTH.md)
-# (its mesh helpers want tetgen / triangle too; Orrun FX builds its own meshes, so they are left out)
+# (its mesh helpers want tetgen / triangle too; Orrastra builds its own meshes, so they are left out)
 usd = ["usd-core"]  # kept so `pip install orrunfx[usd]` still works; usd-core is a core dependency now
 # training the drape network (orrunfx-drape train); the app runs the trained network with numpy only
 train = ["torch>=2.4"]
@@ -101,7 +101,7 @@ ignore = [
 [tool.ty.analysis]
 # OpenUSD's Python modules are C++ bindings without complete stubs: every `Sdf.Layer` would be a false
 # "missing-attribute". Treat them as untyped.
-# SlangPy is the same (nanobind bindings, no stubs), and Orrun Render (experimental/orrun-render) is not installed
+# SlangPy is the same (nanobind bindings, no stubs), and Orrastra Render (experimental/orrun-render) is not installed
 # in the static-check job: the Vulkan viewport's calls into both are checked by its GPU tests instead.
 replace-imports-with-any = ["pxr", "pxr.**", "slangpy", "slangpy.**", "orrunrender", "orrunrender.**", "OpenEXR"]
 
@@ -111,7 +111,7 @@ replace-imports-with-any = ["pxr", "pxr.**", "slangpy", "slangpy.**", "orrunrend
 invalid-type-form = "ignore"
 
 [tool.uv.workspace]
-# experimental/orrun-render: Orrun Render (the Slang/Vulkan renderer, orrunrender.slang), which the
+# experimental/orrun-render: Orrastra Render (the Slang/Vulkan renderer, orrunrender.slang), which the
 # Vulkan viewport and render_picture use; frozen into orrunfx.exe when installed (packaging/orrunfx.spec).
 members = ["experimental/orrun-render"]
 

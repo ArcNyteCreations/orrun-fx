@@ -245,7 +245,7 @@ def build(cage: dict, field=None, mirror: str = "none", tol: float = 1e-4, radia
 # -- export -------------------------------------------------------------------------------------------------------
 def write_obj(path, V: np.ndarray, F: list) -> Path:
     path = Path(path)
-    lines = ["# Orrun FX retopo cage"] + [f"v {x:.6f} {y:.6f} {z:.6f}" for x, y, z in V]
+    lines = ["# Orrastra retopo cage"] + [f"v {x:.6f} {y:.6f} {z:.6f}" for x, y, z in V]
     lines += ["f " + " ".join(str(i + 1) for i in f) for f in F]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
     return path
@@ -261,7 +261,7 @@ def write_gltf(path, V: np.ndarray, F: list) -> Path:
     idx = np.asarray(tris, np.uint32).reshape(-1)
     blob = pos.tobytes() + idx.tobytes()
     doc = {
-        "asset": {"version": "2.0", "generator": "Orrun FX retopo"},
+        "asset": {"version": "2.0", "generator": "Orrastra retopo"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
         "nodes": [{"mesh": 0, "name": path.stem}],

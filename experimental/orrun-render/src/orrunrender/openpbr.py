@@ -1,4 +1,4 @@
-"""OpenPBR Surface 1.1 (Academy Software Foundation) as Orrun Render's material schema.
+"""OpenPBR Surface 1.1 (Academy Software Foundation) as Orrastra Render's material schema.
 
 OpenPBR is the industry's shared surface model (MaterialX ``open_pbr_surface``, Substance 3D 12.1, Houdini, Arnold,
 Blender's exporters). The schema (``OpenPBR``, MaterialX reading and writing) lives in

@@ -1,6 +1,6 @@
 # Releases and channels
 
-How Orrun FX gets a version, how a release is cut, and which releases the app tells you about. The wider promises
+How Orrastra gets a version, how a release is cut, and which releases the app tells you about. The wider promises
 (old scenes always open, LTS) are in [UPGRADE_PATH.md](UPGRADE_PATH.md).
 
 ## One version, everywhere
@@ -11,8 +11,8 @@ The version lives in one place: `__version__` in `src/orrunfx/__init__.py`, writ
 | Where | What it says |
 | --- | --- |
 | `pyproject.toml` | `dynamic = ["version"]`, read from `__init__.py` by Hatch (wheel metadata spells it the PEP 440 way, `0.1.0rc1`, which is the same version) |
-| `orrunfx.exe --version`, the self-test report, Help > About | `orrun-fx 0.1.0-rc.1` |
-| Installer | `orrunfx-0.1.0-rc.1-setup.exe`; Windows file properties show `0.1.0.<run>` (four numbers) and the text version |
+| `orrunfx.exe --version`, the self-test report, Help > About | `Orrastra 0.1.0-rc.1` |
+| Installer | `orrastra-0.1.0-rc.1-setup.exe`; Windows file properties show `0.1.0.<run>` (four numbers) and the text version |
 | Scene files | `"format": {"app": "0.1.0-rc.1", ...}`: the app that wrote the file (the format number is separate, [SCENE_FORMAT.md](SCENE_FORMAT.md)) |
 | Release tag | `v0.1.0-rc.1` |
 
@@ -66,9 +66,9 @@ Pushing the tag is the decision to release; nobody and no agent pushes a `v*` ta
    on the tagged commit (`python -m orrunfx.cloud.full_runs check`; a missing one is started on the tag and the job
    fails until it is green, then re-run the job), then checks the files against `SHA256SUMS.txt`, writes the notes and
    publishes the GitHub release with:
-   - `orrunfx-<version>-setup.exe`
+   - `orrastra-<version>-setup.exe`
    - `orrunfx-sbom.cdx.json` (what the app froze in, CycloneDX)
-   - `orrunfx-<version>-setup.exe.provenance.sigstore.json` and `.sbom.sigstore.json` (the attestations)
+   - `orrastra-<version>-setup.exe.provenance.sigstore.json` and `.sbom.sigstore.json` (the attestations)
    - `SHA256SUMS.txt`
 5. Check the release page. A bad release is fixed with a new version (`-rc.2`), never by moving a tag.
 

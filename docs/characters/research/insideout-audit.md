@@ -2,7 +2,7 @@
 
 Status: 12 December 2026. Read-only audit of [ToraEch/InsideOut](https://github.com/ToraEch/InsideOut) at `main` 3055d5e (13 commits, about 11,000 lines of Python). Nothing was written to InsideOut and nothing here depends on it.
 
-Context: Tora is freezing the InsideOut Blender add-on and moving character generation into Orrun FX, built on this repo's `splatchar` core (PR 30 go/no-go: GO for the anatomy field, skin and fat sim and implants; NOT YET for splats as the final look). This page says what in InsideOut is worth carrying into that work, what to keep only as an idea, and what to drop.
+Context: Tora is freezing the InsideOut Blender add-on and moving character generation into Orrastra, built on this repo's `splatchar` core (PR 30 go/no-go: GO for the anatomy field, skin and fat sim and implants; NOT YET for splats as the final look). This page says what in InsideOut is worth carrying into that work, what to keep only as an idea, and what to drop.
 
 Both repos are GPL-3.0-or-later, so InsideOut code can be copied in with a note naming its source file and commit. Its third-party data stays under its own licence (see the last section).
 
@@ -28,8 +28,8 @@ Ordered by how much each closes a known gap in our pipeline.
 | 8 | **Procedural micro-detail**: pores by region (large on nose and cheeks, none on lips) and the furrow network of real skin, in millimetres | `insideout/core/microdetail.py` (take the faster version on `claude/fit-hands-1797042800`) | Our painter only has a noise bump for pores (`paint/smart.py`). Real micro-normal detail is what breaks up the "glassy, wet" highlights from the hero test | Per-splat normal perturbation or a micro-normal channel in the splat material |
 | 9 | **AI model licence gate**: fail-closed allow-list, per-file licence notes, sidecar JSON per output (workflow, models, seed, prompt, licence) | `insideout/core/licenses.py`, `insideout/film_tools/nb_gen/licenses.json`, `nb_gen/core.py` (`_log_licence`) | Our hero run names the SD 1.5 licence only in a comment (`scripts/hero_e2e.py`); nothing checks it. The table is already researched (SDXL route cleared for commercial work; Qwen-Image 2.1 research-only) | `splatchar/appearance/` before any generated image becomes a shipped albedo |
 | 10 | **ComfyUI client**: dependency-free, graphs checked against `/object_info` so a renamed node fails early, resumable jobs, GPU lock, `free()` before renders | `insideout/film_tools/nb_gen/comfy.py`, `nb_gen/flows.py` | Lets an agent drive image generation through MCP with clear errors. Needs one change: it only talks to `127.0.0.1`; point it at a RunPod ComfyUI instead | A RunPod image job behind an MCP command |
-| 11 | **Measurements**: volume to mass, BMI, age in years, height | `insideout/core/measure.py` | We only fill `height_cm`; the package already reserves `insideout:measure:*` for Orrun FX's pattern maker. The field body gives volume directly | `package.py` measurements on publish |
-| 12 | **Test layers**: golden bodies, Hypothesis property tests, seeded monkey sessions, crash tests with clear errors, time-budget crowds, install self-test on Linux and Windows | `docs/TESTING.md`, `tests/property/`, `tests/blender/test_monkey.py`, `tests/blender/test_crash.py`, `tools/package_selftest.py`, `.github/workflows/nightly.yml` | We have no Windows run, and "gsplat untested on Windows" is a merge blocker for Orrun FX. The self-test pattern and monkey seeds port straight to MCP commands | Our CI, especially a Windows job for the renderer |
+| 11 | **Measurements**: volume to mass, BMI, age in years, height | `insideout/core/measure.py` | We only fill `height_cm`; the package already reserves `insideout:measure:*` for Orrastra's pattern maker. The field body gives volume directly | `package.py` measurements on publish |
+| 12 | **Test layers**: golden bodies, Hypothesis property tests, seeded monkey sessions, crash tests with clear errors, time-budget crowds, install self-test on Linux and Windows | `docs/TESTING.md`, `tests/property/`, `tests/blender/test_monkey.py`, `tests/blender/test_crash.py`, `tools/package_selftest.py`, `.github/workflows/nightly.yml` | We have no Windows run, and "gsplat untested on Windows" is a merge blocker for Orrastra. The self-test pattern and monkey seeds port straight to MCP commands | Our CI, especially a Windows job for the renderer |
 
 ## Keep the idea, not the code
 
@@ -51,7 +51,7 @@ Ordered by how much each closes a known gap in our pipeline.
 | CC4 film lookdev, groom and texture scripts as code | `insideout/film_tools/nb_lookdev.py`, `nb_groom.py`, `texture_pass.py`, `insideout/wrap/film.py`, `tests/blender/cc4_fixture.py` | Need Character Creator 4 imports (paid, proprietary) and Cycles node trees. Keep only the ideas above |
 | Anny base as the body | `insideout/core/anny_eval.py`, `insideout/base/builder.py`, `tools/bake_anny_base.py`, `docs/ANNY_BASE.md` | MHR is our body (dense LODs, single-image fitting). Revisit only if Anny is kept as a slider front end |
 | Anny slider fit | `insideout/core/body_fit.py` (`fit_sliders`) | Anny-specific Gauss-Newton; `fit_detail` is just #5 |
-| Blender UI, workspace, props, prefs, extension packaging | `insideout/ui/`, `insideout/props.py`, `insideout/prefs.py`, `insideout/blender_manifest.toml`, `tools/build_extension.py`, `tools/ui_screenshots.py` | Character generation moves to Orrun FX. Our own Blender add-ons (painter) already have their own packaging |
+| Blender UI, workspace, props, prefs, extension packaging | `insideout/ui/`, `insideout/props.py`, `insideout/prefs.py`, `insideout/blender_manifest.toml`, `tools/build_extension.py`, `tools/ui_screenshots.py` | Character generation moves to Orrastra. Our own Blender add-ons (painter) already have their own packaging |
 | Planned tabs | `insideout/core/roadmap.py` | Placeholders only |
 | Its plain-text USD writer | `insideout/core/usd_package.py` | Already ported: our `package.py` follows its layout, versioning and fingerprint rules but writes with usd-core, which we need for `ParticleField`. Its `udim_files` and texture-copy helpers are the one piece left to take when the mesh export gets textures |
 | Hard-coded local paths | `nb_gen` (`127.0.0.1:8188`, `NB_AI/gpu.lock`) | Tied to Tora's PC, which Tora rarely has. Replaced by RunPod |
@@ -72,4 +72,4 @@ Ordered by how much each closes a known gap in our pipeline.
 1. Skin model (#2, #3) and micro-detail (#8): directly attack the "glassy, wet skin" finding, no new dependencies.
 2. Consistent AI views (#1) with the licence gate (#9) and a RunPod ComfyUI (#10): attacks the blotchy colour.
 3. Face (#4, #5, #6): the largest missing piece for a hero character.
-4. Correctives (#7), measurements (#11) and a Windows test job (#12) as part of the Orrun FX merge.
+4. Correctives (#7), measurements (#11) and a Windows test job (#12) as part of the Orrastra merge.
