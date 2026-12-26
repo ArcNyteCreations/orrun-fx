@@ -80,7 +80,8 @@ def test_the_data_is_small():
 
 @pytest.mark.parametrize("who", list(PEOPLE))
 @pytest.mark.parametrize("name", ["wave", "pick_up", "kick", "walk", "jog", "run", "hug", "sit_down"])
-def test_motions_fit_everyone(package, who, name):
+def test_motions_fit_everyone(package, monkeypatch, who, name):
+    monkeypatch.setattr(M, "ROOM_TRIES", 0)  # as captured; test_arms_stay_out_of_a_broad_body has the turning out
     lim = rig_limits(package(who))
     b = M.body(lim)
     a, fps = M.carry(b, name)
@@ -96,6 +97,27 @@ def test_motions_fit_everyone(package, who, name):
     for n in ("upper", "fore"):  # the arms go where the captured person's did
         off = np.degrees(np.arccos(np.clip((getattr(got, n) * getattr(a, n)).sum(-1), -1, 1)))
         assert np.median(off) < (15.0 if name == "hug" else 8.0), n  # (shoulders turn in less than a hug asks)
+
+
+@pytest.mark.parametrize("name", ["walk", "run"])
+def test_arms_stay_out_of_a_broad_body(package, monkeypatch, name):
+    """The captured person was slimmer: their arms would swing through this body's chest and hips."""
+    lim = rig_limits(package("old"))
+    b = M.body(lim)
+    a, fps = M.carry(b, name)
+    a = M.plant(a, fps)
+
+    def fitted():
+        Q = M.fit(b, a, fps)[0]
+        assert np.asarray(lim.allowed(Q)).all()
+        t = lim.world(Q)[1][:, [b.ix[f"{s}_{j}"] for s in "lr" for j in ("wrist", "lowarm")]]
+        return b.room.turns(Q, whole=True)[1].max(), np.linalg.norm(np.diff(t, 2, axis=0), axis=-1).max()
+
+    deep, jump = fitted()
+    monkeypatch.setattr(M, "ROOM_TRIES", 0)
+    was, before = fitted()
+    assert was > 0.02 and deep < 0.4 * was
+    assert jump < max(1.5 * before, 0.015) + 1e-6
 
 
 @pytest.mark.parametrize("name", ["stand", "guard", "sit"])

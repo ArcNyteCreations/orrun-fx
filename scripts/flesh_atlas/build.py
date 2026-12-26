@@ -12,9 +12,9 @@ import numpy as np
 import trimesh
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path[:0] = [str(ROOT / "packages/splatchar/src"), str(ROOT / "src"), str(Path(__file__).resolve().parent)]
-import splatchar.bodyrig as rig  # noqa: E402
-import splatchar.bodyrig.fit as rig_fit  # noqa: E402
+sys.path[:0] = [str(ROOT / "src"), str(Path(__file__).resolve().parent)]
+import orrunfx.character.core.bodyrig as rig  # noqa: E402
+import orrunfx.character.core.bodyrig.fit as rig_fit  # noqa: E402
 from atlas_skin import closed_skin  # noqa: E402
 from bp3d import load  # noqa: E402
 from extra import on_twin_bones  # noqa: E402

@@ -16,7 +16,7 @@ from orrunfx.flesh.skin import Bind, Relax
 
 @pytest.fixture(scope="module")
 def body():
-    from splatchar.bodyrig.template import template
+    from orrunfx.character.core.bodyrig.template import template
 
     return atlas(), template()
 
@@ -328,7 +328,7 @@ def test_fitted_arm_bones_stay_out_of_each_other(body, side, bent, size):
 def woman():
     from pathlib import Path
 
-    from splatchar.bodyrig import rig_mesh
+    from orrunfx.character.core.bodyrig import rig_mesh
 
     d = np.load(Path(__file__).resolve().parents[1] / "data" / "bodies" / "makehuman.npz")
     return rig_mesh(d["woman_points"].astype(float), d["faces"]), d["woman_points"].astype(float), d["faces"]
@@ -447,7 +447,7 @@ def test_a_bad_bone_fit_leaves_the_measured_joints(woman, monkeypatch):
 
 def test_forearms_of_a_body_made_with_straight_arms(woman):
     """A straight arm says little about how it is turned: its bones once came out the wrong way round, 19 mm out of the skin."""
-    from splatchar.bodyrig import rig_mesh
+    from orrunfx.character.core.bodyrig import rig_mesh
 
     from orrunfx.flesh.check import turned
     from orrunfx.flesh.fit import arm_joints

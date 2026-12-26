@@ -8,7 +8,6 @@ import numpy as np
 import pytest
 
 pytest.importorskip("slangpy")
-pytest.importorskip("splatchar")
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orrunfx_gltf import CHECK, write_prop  # noqa: E402

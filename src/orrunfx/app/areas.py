@@ -181,7 +181,8 @@ class Areas:
 
     def join(self, keep: int, gone: int) -> bool:
         """``keep`` takes ``gone``'s room."""
-        if keep == gone or not self.can_close(gone) or self.leaf(keep) is None:
+        k, g = self.leaf(keep), self.leaf(gone)
+        if k is None or g is None or k is g or not self.can_close(gone):
             return False
         if not any(self.beside(keep, s) == gone for s in SIDES):
             return False
@@ -191,7 +192,6 @@ class Areas:
         if self._parent(keep) is up:
             return self.close(gone)
         # side by side on screen but not cut from the same area: the kept one moves in, and its old room closes
-        k, g = self.leaf(keep), self.leaf(gone)
         k.id, g.id, k.kind, g.kind, k.look, g.look = g.id, k.id, g.kind, k.kind, g.look, k.look
         return self.close(gone)
 

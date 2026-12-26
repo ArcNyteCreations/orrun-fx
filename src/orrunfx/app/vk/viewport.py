@@ -175,7 +175,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._film_pass = None
         self._gas_vol_pass = None
         self.weather_view.device_lost()
-        self._rendered = None  # rendered.RenderedView while a view is in Rendered (Orrun Render's path tracing)
+        self._rendered = None  # rendered.RenderedView while a view is in Rendered (Orrastra Render's path tracing)
         for v in self.view_list:
             v._rendered = None
         self._raster = None
@@ -484,7 +484,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         R, cam = self.raster, self.camera
         if self.show_grid and not self.shows_sea():
             R.grid(cam.target, max(4.0, cam.distance * 4), _rgb("vp.grid"), _rgb("vp.grid.major"),
-                   max(1.5, cam.distance * 1.2), cam.side(), cam.basis()[0] * cam.distance * (cam.DEEP - 5.0),
+                   max(1.5, cam.distance * 1.2), cam.facing_axis(), cam.basis()[0] * cam.distance * (cam.DEEP - 5.0),
                    10.0 ** math.floor(math.log10(max(cam.distance, 1e-4) * 0.08)) if cam.ortho else 0.1)
 
     def _paint_overlays(self, vp, eye, w, h):

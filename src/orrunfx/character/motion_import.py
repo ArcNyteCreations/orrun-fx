@@ -3,7 +3,7 @@
 
 ``motion_limbs`` reads a BVH file or a USD file's skeletal animation (a UsdSkel Skeleton with its SkelAnimation)
 and answers both skeletons' limbs and the automatic mapping (what the Pose Lens's mapping editor shows).
-``motion_keys`` retargets the file onto the character's control rig (``splatchar.rig.retarget``: limbs to limbs,
+``motion_keys`` retargets the file onto the character's control rig (``orrunfx.character.core.rig.retarget``: limbs to limbs,
 planted feet kept, every pose inside the body's limits, tails and spare limbs swinging after the body) and returns
 scene keys, one per scene frame, each with the whole body's ``root`` (format 5). Both are pure (no scene, no undo)
 so the app can run the slow part on a worker thread; results are kept by file version and settings, so the
@@ -50,7 +50,7 @@ def kind_of(path: str) -> str:
 
 
 def _read(path: str):
-    from splatchar.rig.bvh import read_bvh
+    from .core.rig.bvh import read_bvh
 
     p = os.fspath(path)
     if not os.path.isfile(p):
@@ -190,7 +190,7 @@ def _up_of(clip) -> str:
 
 def _unit_of(clip, up: str) -> float:
     """The file unit (metres per unit) that makes the rest pelvis about a human hip height above the feet."""
-    from splatchar.rig.bvh import Y_UP
+    from .core.rig.bvh import Y_UP
 
     M = Y_UP if up == "y" else np.eye(3)
     rest = clip.rest() @ M.T
@@ -225,7 +225,7 @@ def _motion_info(path: str, unit, up, prim: str = ""):
 
 def _usd_motion(clip: UsdClip, unit, up):
     """``_motion_info`` of a USD clip: the stage's own unit and up axis for "auto" when it states them."""
-    from splatchar.rig.bvh import Y_UP, Motion
+    from .core.rig.bvh import Y_UP, Motion
 
     if up == "auto":
         up = clip.up if clip.up in ("y", "z") else _up_of(clip)
@@ -249,8 +249,8 @@ def motion_limbs(lim, path: str, unit: float | str = "auto", up: str = "auto", p
     """The file's limbs and the character's, the automatic mapping (target limb -> [source limb, phase]; source
     "follow" for a limb that swings after the body) and the character's tails (they always follow through).
     A USD file also answers its animated skeletons and the one read."""
-    from splatchar.rig import retarget as RT
-    from splatchar.rig.follow import tails_of
+    from .core.rig import retarget as RT
+    from .core.rig.follow import tails_of
 
     motion, u, up, skel, skels = _motion_info(path, unit, up, prim)
     src = RT.limbs_of(motion.names, motion.parents, motion.rest)
@@ -267,7 +267,7 @@ def motion_limbs(lim, path: str, unit: float | str = "auto", up: str = "auto", p
 
 def resample(motion, fps: float):
     """The motion at ``fps`` (linear between the file's frames): one key per scene frame."""
-    from splatchar.rig.bvh import Motion
+    from .core.rig.bvh import Motion
 
     if abs(motion.fps - fps) <= 1e-4 * fps:  # the same rate (a BVH's frame time is written to a few digits)
         return motion if motion.fps == fps else Motion(list(motion.names), np.asarray(motion.parents), motion.rest,
@@ -295,11 +295,11 @@ def _norm_mapping(mapping) -> dict | None:
 
 def _check_mapping(lim, motion, mapping: dict) -> None:
     """Target limbs and source limbs must exist, and a leg follows a leg, an arm an arm."""
-    from splatchar.rig import retarget as RT
+    from .core.rig import retarget as RT
 
     src = {lb.key: lb.kind for lb in RT.limbs_of(motion.names, motion.parents, motion.rest)}
     tgt = {lb.key: lb.kind for lb in RT.limbs_of(list(lim.sk.joints), lim.parents, lim.world(np.zeros((1, lim.D)))[1][0])}
-    from splatchar.rig.follow import FOLLOW
+    from .core.rig.follow import FOLLOW
 
     for t, (s, phase) in mapping.items():
         if t not in tgt:
@@ -342,7 +342,7 @@ def motion_keys(lim, package: str, path: str, fps: float, unit: float | str = "a
     automatic; a limb mapped to nothing stays as the rig leaves it, one mapped to "follow" swings after the body).
     ``follow`` 0..1: how loosely tails and "follow" limbs swing after the body (0: they ride along). ``whole``:
     every key names every joint (per-joint keys, blend "channels")."""
-    from splatchar.rig import retarget as RT
+    from .core.rig import retarget as RT
 
     mapping = _norm_mapping(mapping)
     every = max(1, int(every))

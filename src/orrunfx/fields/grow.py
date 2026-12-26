@@ -317,7 +317,7 @@ class GrowResult:
 def grow(f: FieldModel, growths: list[Growth], climate: Climate, t: float, cell: float = 0.002,
          name: str = "grow") -> GrowResult:
     """``f`` with every growth as it stands at shot time ``t``."""
-    from splatchar.model.band import SPAN, BandStore
+    from .core.band import SPAN, BandStore
 
     from ..destruction.materials import STRUCTURAL, structural
 

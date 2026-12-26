@@ -40,7 +40,7 @@ _AHEAD = (Role.AcceptRole, Role.YesRole, Role.ApplyRole)
 
 def dress(box: QDialogButtonBox) -> None:
     """One filled button, the first that goes ahead; those that throw something away are red."""
-    main = next((b for b in box.buttons() if b.property("role") == "danger" and b.isDefault()), None)
+    main = next((b for b in box.buttons() if b.property("role") == "danger" and b.property("default")), None)
     for b in box.buttons():
         role = box.buttonRole(b)
         if b.property("role") is None:

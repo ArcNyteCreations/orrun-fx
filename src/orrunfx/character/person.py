@@ -542,7 +542,7 @@ def _cloth_image(colour, size: int = 64) -> np.ndarray:
 def look_of(mesh: Dressed, spec: Spec, colour: np.ndarray, size: int = 2048):
     """The person's materials as a body file's would be read (``look_read.FileLook``), for ``body_look.bake``. ``colour``:
     the fine body's own (n, 3) sRGB, which the live view shows; renders get their skin from ``person_skin.wear``."""
-    from splatchar.paint.texels import rasterize_uv
+    from ..paint.core.texels import rasterize_uv
 
     from .look_read import FileLook, Material
 
@@ -588,8 +588,8 @@ def build(name: str, spec: Spec, out_root: Path, look: bool = True, log=None) ->
     import zlib
     from dataclasses import asdict
 
-    from splatchar.bodyrig.weights import strongest
-    from splatchar.package import publish
+    from .core.bodyrig.weights import strongest
+    from .core.package import publish
 
     from . import body_look, face, person_skin
     from .import_body import build_character

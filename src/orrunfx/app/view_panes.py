@@ -8,7 +8,7 @@ Another view's values wait on its ``ViewPane``; ``as_pane`` puts them in place w
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, cast
 
@@ -125,7 +125,7 @@ class ViewPanes:
         return True
 
     @contextmanager
-    def as_pane(self, v: ViewPane) -> Iterator[None]:
+    def as_pane(self, v: ViewPane) -> Generator[None]:
         """Inside, the viewport is view ``v``: to draw it, or to bring it up to date."""
         was, guest = self.view_now, self._guest
         if v is was:

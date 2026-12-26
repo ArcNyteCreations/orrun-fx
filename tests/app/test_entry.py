@@ -12,11 +12,12 @@ pytest.importorskip("PySide6")
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app import __main__ as M  # noqa: E402
 from orrunfx.app.__main__ import main, parse  # noqa: E402
+from orrunfx.folders import app_dir  # noqa: E402
 
 
 def test_version(capsys):
     assert main(["--version"]) == 0
-    assert capsys.readouterr().out.startswith("orrun-fx ")
+    assert capsys.readouterr().out.startswith("Orrastra ")
 
 
 def test_parse_scene_argument():
@@ -96,7 +97,7 @@ def test_windowed_exe_without_streams_logs_to_a_file(tmp_path, monkeypatch):
     print("hello from the app")
     sys.stdout.flush()
     assert sys.stdout is sys.stderr
-    assert "hello from the app" in (tmp_path / "orrun-fx" / "orrunfx.log").read_text(encoding="utf-8")
+    assert "hello from the app" in (app_dir(tmp_path) / "orrunfx.log").read_text(encoding="utf-8")
 
 
 def test_without_the_compiled_core_the_app_says_so_and_closes(monkeypatch, capsys):

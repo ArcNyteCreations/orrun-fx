@@ -85,7 +85,7 @@ def test_paint_follows_a_moved_turned_and_resized_part(vk):
     e.set_node_param("place", "translate", [0.05, 0.0, 0.01])
     e.set_node_param("place", "rotate", [0.0, 0.0, 30.0])
     P1, hit1 = _painted(e, paint)
-    from splatchar.model import sdf
+    from orrunfx.fields.core import sdf
 
     Rz = sdf.rotation_matrix([0.0, 0.0, 30.0])
     want = P0[hit0] @ Rz.T + [0.05, 0.0, 0.01]

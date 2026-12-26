@@ -11,13 +11,13 @@ built and its views are made from it (U2 below); the Field Views node is the onl
 ## U0: the baseline (built)
 
 `python -m orrunfx.unified.baseline` (`src/orrunfx/unified/baseline.py`) takes one reference field model and
-turns it into every element kind Orrun FX has today, with today's own code, then records bytes per element (in
+turns it into every element kind Orrastra has today, with today's own code, then records bytes per element (in
 memory and on disk) and the time of each conversion. Nothing in the app uses it.
 
 - **Reference objects.** `hard`: a 1 x 0.6 x 0.4 m box with a chamfered 12 cm bore (hard surface). `smooth`:
   two balls blended together (organic). Each is meshed at 256 and 512 cells along its longest side.
 - **What is made.** Quads from the narrow-band mesher (`fields/mesh.py`), split into triangles; one splat per
-  triangle (bound with splatchar `bind`, packed into `SplatStore`);
+  triangle (bound with the character core's `bind`, packed into `SplatStore`);
   1M particles filling the object (a `Geometry` wire with P, v, Cd, pscale, age, id, and a point stream folder);
   20,000 straight 16-point fibres on its surface (`hair.Strands`, `fibre_gaussians`, the store's hair block);
   gas voxels 4 mesh cells wide over its inside (`gas.TileGrid` with every solver field, and a VDB file).
@@ -37,7 +37,7 @@ memory and on disk) and the time of each conversion. Nothing in the app uses it.
 | quads | Geometry wire (P, N float64; int64 topology) | memory | 643,306 quads | 89.0 | 2,021 |
 | triangles | Geometry wire (P float64; int64 topology) | memory | 1,286,307 triangles | 45.0 | 2,043 |
 | triangles | meshstream folder (all LOD levels) | disk | 1,286,307 triangles | 55.8 | 2,532 |
-| splats | splatchar SplatSet (bound, float64) | memory | 1,286,307 splats | 184 | 8,355 |
+| splats | SplatSet (bound, float64) | memory | 1,286,307 splats | 184 | 8,355 |
 | splats | SplatStore (f32 positions) | memory | 1,286,307 splats | 32.0 | 1,453 |
 | splats | SplatStore (q16 positions) | memory | 1,286,307 splats | 26.0 | 1,181 |
 | splats | orrunfx.stream/1 splat folder (all LOD levels) | disk | 1,286,307 splats | 112 | 5,095 |
@@ -62,7 +62,7 @@ per voxel depend on how full the tiles are.
 | quads | triangles | 1,286,612 | 0.562 | 437 |
 | quads | Geometry wire | 643,306 | 0.017 | 26.7 |
 | triangles | meshstream folder | 1,286,307 | 2.028 | 1,576 |
-| triangles | bound splats (splatchar SplatSet) | 1,286,307 | 5.181 | 4,028 |
+| triangles | bound splats (SplatSet) | 1,286,307 | 5.181 | 4,028 |
 | bound splats | world splats (pose) | 1,286,307 | 8.276 | 6,434 |
 | world splats | SplatStore f32 | 1,286,307 | 0.305 | 237 |
 | world splats | SplatStore q16 | 1,286,307 | 0.303 | 235 |
@@ -97,7 +97,7 @@ fewer quads per brick than smooth ones.
 
 - **A static surface brick, every channel, at rest in memory: at most 1.5 KB on average (3 B per voxel).** That
   is under the compact splat store on the worst object measured (hard surface, 1,662 B a brick), so the field
-  is never bigger than the smallest form Orrun FX keeps today, and it is 10x under today's total of the forms it
+  is never bigger than the smallest form Orrastra keeps today, and it is 10x under today's total of the forms it
   replaces (about 15 KB a brick on the hard object).
 - **On disk, streamed with all LOD levels: at most 3.5 KB a brick**, the meshstream folder's cost; the splat
   stream folder (7.2 KB) is the limit not to exceed.
@@ -384,8 +384,8 @@ channel (`L{l}.colour.bc7`, `L{l}.normal.bc5`, ...) and one file per custom chan
 (sorted cell ids, brick index * 512 + z * 64 + y * 8 + x) and `L0.edge_planes.u8` (10 bytes a cell) where the
 store has sharp edges (meta `level_edges`, `edges`); edit layers in
 `layers/NN-name/`, referenced stores in `refs/NN/`, `instances.f32` and `instances.ref.u32`. Raw little-endian, so
-numpy maps it and a renderer uploads it without importing Orrun FX (docs/NATIVE_CORE.md "Brick stores"). Readers
-refuse a newer `version` or a layer op they don't know. A small golden store for other readers (Orrun Render's
+numpy maps it and a renderer uploads it without importing Orrastra (docs/NATIVE_CORE.md "Brick stores"). Readers
+refuse a newer `version` or a layer op they don't know. A small golden store for other readers (Orrastra Render's
 U1 reader) is in `tests/data/unified/golden-bricks/`: the hard object at 48 cells with edge cells, all four tile
 channels, a smooth subtract layer and an assembly of two instances, plus `expected.npz` (query points and what
 this reader returns there). `python -m orrunfx.unified.budget --golden <folder>` writes it again; a test checks
@@ -403,7 +403,7 @@ material, `sample_sdf(nearest=True)`, and the views' cut between body and hero) 
 Plain instances never blend. Cover boxes are checked: lo < hi, band 0 .. half the smallest side.
 Characters keep the band small (1 cm) and the boxes tight: a ray in the band evaluates both stores. (2) The
 **`bc6h`** (BC6H_UF16, 16 bytes a block) and **`f16`** (three half floats a texel, 96 bytes a block) tile codecs
-hold physical values (encoding `skin`), not 0..255: Orrun Render's skin tiles `skin_epi` = (melanin, eumelanin,
+hold physical values (encoding `skin`), not 0..255: Orrastra Render's skin tiles `skin_epi` = (melanin, eumelanin,
 epidermis mm) and `skin_derm` = (blood, oxygenation, scatter).
 
 ### Measured against U0's targets
@@ -509,7 +509,7 @@ tree over 30M surface samples) and the least-squares bakes.
 ### Not in U1
 
 - Views from bricks (splats, quads, particles, strands) and their 6 us a splat budget: U2 (built, below). Solvers writing
-  back (motion on moving bricks, damage and melt as layers): U3. Orrun Render reading the store: U4 (its thread
+  back (motion on moving bricks, damage and melt as layers): U3. Orrastra Render reading the store: U4 (its thread
   builds against this format now).
 - A compiled or GPU reader and writer (the reference is numpy), a full BC7 encoder, adaptive tile size inside
   the store format (it is measured, not stored), an exact mesh distance for imports (the import uses the nearest
@@ -519,7 +519,7 @@ tree over 30M surface samples) and the least-squares bakes.
 
 ## U2: views from bricks (built)
 
-`src/orrunfx/unified/views.py` makes every element kind Orrun FX uses from a brick store, on demand and thrown
+`src/orrunfx/unified/views.py` makes every element kind Orrastra uses from a brick store, on demand and thrown
 away after: the store is the object, the views are how other code sees it. `python -m orrunfx.unified.views
 --object hard --resolution 512` measures them on U0's objects (raw JSON: `docs/unified/u2/*.json`). The graph's
 **Field Views** node (`core/brick_nodes.py`) samples a field into a store (once per field and resolution) and hands
@@ -573,7 +573,7 @@ on one view as geometry.
 - **The U0 target is met**: under 6 us a splat on these 4 CPUs (2.4 to 2.7 us). Per object the gain is larger:
   U0's chain made one splat per triangle (1.29M) through quads, triangles and the SplatStore in 7.9 s (hard) and
   4.0 s (smooth); the view covers the same surface with one splat per cell in 1.75 s and 1.52 s (4.5x and 2.6x
-  faster). Posing went from 6.4 us a splat (splatchar's bound pose) to 0.3 us, and a static object skips it.
+  faster). Posing went from 6.4 us a splat (its bound pose) to 0.3 us, and a static object skips it.
 - Quads from bricks are 2.4 us against 10.9 (hard) and 4.8 us (smooth) for the field mesher on the source: the
   store has already paid for the distance. Particles cost more than U0's rejection fill of the analytic field
   (1.3 us): the reference reader's level-0 reads (2 to 3 us a point, numpy) are the cost, so this is where a
@@ -657,7 +657,7 @@ the meaning of a texel are new. A reader that doesn't know a channel's `encoding
 
 ## U2: views from bricks (built)
 
-`src/orrunfx/unified/views.py` makes every element kind Orrun FX uses from a brick store, on demand and thrown
+`src/orrunfx/unified/views.py` makes every element kind Orrastra uses from a brick store, on demand and thrown
 away after: the store is the object, the views are how other code sees it. `python -m orrunfx.unified.views
 --object hard --resolution 512` measures them on U0's objects (raw JSON: `docs/unified/u2/*.json`). The graph's
 **Field Views** node (`core/brick_nodes.py`) samples a field into a store (once per field and resolution) and hands
@@ -711,7 +711,7 @@ on one view as geometry.
 - **The U0 target is met**: under 6 us a splat on these 4 CPUs (2.4 to 2.7 us). Per object the gain is larger:
   U0's chain made one splat per triangle (1.29M) through quads, triangles and the SplatStore in 7.9 s (hard) and
   4.0 s (smooth); the view covers the same surface with one splat per cell in 1.75 s and 1.52 s (4.5x and 2.6x
-  faster). Posing went from 6.4 us a splat (splatchar's bound pose) to 0.3 us, and a static object skips it.
+  faster). Posing went from 6.4 us a splat (its bound pose) to 0.3 us, and a static object skips it.
 - Quads from bricks are 2.4 us against 10.9 (hard) and 4.8 us (smooth) for the field mesher on the source: the
   store has already paid for the distance. Particles cost more than U0's rejection fill of the analytic field
   (1.3 us): the reference reader's level-0 reads (2 to 3 us a point, numpy) are the cost, so this is where a

@@ -5,8 +5,8 @@
 """
 import sys, numpy as np
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdSkel
-from splatchar.rig.bvh import Y_UP, read_bvh
-from splatchar.skeleton import joint_paths
+from orrunfx.character.core.rig.bvh import Y_UP, read_bvh
+from orrunfx.character.core.skeleton import joint_paths
 clip = read_bvh(open(sys.argv[1]).read())
 R, t = clip.world()
 M = Y_UP.T

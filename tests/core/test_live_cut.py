@@ -7,7 +7,7 @@ import json
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar.model.gesture")
+pytest.importorskip("orrunfx.fields.core.gesture")
 
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.core.nodegraph import Graph

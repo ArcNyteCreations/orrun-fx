@@ -61,6 +61,7 @@ class AttachCommands:
     _cable_holders: Any
     _let_cables_go: Any
     show_object: Any
+    place_object: Any
     _map_proxies: Any
     field: Any
     geometry: Any

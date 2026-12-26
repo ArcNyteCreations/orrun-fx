@@ -222,7 +222,7 @@ class FieldEditCommands:
         in a mesh field, not a cage. ``scale`` turns the file's units into metres. One undo step."""
         import os
 
-        from splatchar.model import cage_edit as CE
+        from .core import cage_edit as CE
 
         if not isinstance(path, str) or not path.lower().endswith(".obj"):
             raise _err("path must be an .obj file")

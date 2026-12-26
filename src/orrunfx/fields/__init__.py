@@ -2,7 +2,7 @@
 """Field (signed distance) modeling for hard-surface parts in the node graph (docs/FIELD_MODELING.md).
 
 The field maths, booleans with fillet and chamfer seams, grooves, shells and the dense meshers live in the
-character core's field modeler (``splatchar.model``: recipe, sdf, contour, gpu). This package puts it on the
+character core's field modeler (``orrunfx.fields.core``: recipe, sdf, contour, gpu). This package puts it on the
 node graph:
 
 - ``model.FieldModel``: what a ``field`` wire carries, an immutable recipe tree whose node ids are the graph's

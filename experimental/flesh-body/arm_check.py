@@ -21,7 +21,7 @@ def straightened(p, faces):
     """A body with its elbows straightened, as many are made: the free ones all bend theirs by 35 degrees or more."""
     from orrunfx.flesh.check import turned
     from orrunfx.flesh.solver import skinned
-    from splatchar.bodyrig import rig_mesh
+    from orrunfx.character.core.bodyrig import rig_mesh
 
     r = rig_mesh(p, faces)
     names, W, w = list(r.joints), r.bind.copy(), np.zeros((len(p), len(r.joints)))
@@ -75,7 +75,7 @@ def main() -> None:
     moves = sys.argv[1] if len(sys.argv) > 1 else "elbow,lying,side,front,down,squat,back"
 
     def call(who, moves=""):
-        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "packages/splatchar/src")])}
+        env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
         return subprocess.Popen([sys.executable, __file__, who, moves], env=env)
 
     who = ("woman-straight", "woman", "heavy")

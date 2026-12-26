@@ -89,7 +89,7 @@ figcaption {{ text-align:center; color:var(--mut); }}
 #result {{ font-size:17px; }} code {{ background:#1d2126; padding:2px 6px; border-radius:4px; }}
 </style></head><body>
 <header><h1>FR7 blind A/B</h1>
-<p>Each shot is the same scene from Orrun Render and from a reference renderer (Cycles or Mitsuba 3), in a shuffled
+<p>Each shot is the same scene from Orrastra Render and from a reference renderer (Cycles or Mitsuba 3), in a shuffled
 order. Pick the one that looks more real. Which side was which shows once every shot has an answer.</p></header>
 {''.join(cards)}
 <footer><p id="result">Answered <span id="n">0</span> of {len(ps)}.</p>
@@ -115,7 +115,7 @@ function render() {{
   }});
   const pass = ours >= {WIN_SHARE} * N;
   document.getElementById("result").textContent =
-    `Orrun preferred in ${{ours}} of ${{N}} shots, the reference in ${{theirs}}, can't tell ${{tie}}. ` +
+    `Orrastra preferred in ${{ours}} of ${{N}} shots, the reference in ${{theirs}}, can't tell ${{tie}}. ` +
     `Bar: at least 2 of 3 shots (${{Math.ceil({WIN_SHARE} * N)}} of ${{N}}): ${{pass ? "PASS" : "not yet"}}.`;
   document.getElementById("line").textContent =
     `FR7 A/B seed ${{SEED}}: ours ${{ours}}, reference ${{theirs}}, tie ${{tie}} of ${{N}} (` + JSON.stringify(picks) + ")";

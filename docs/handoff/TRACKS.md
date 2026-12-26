@@ -72,7 +72,7 @@ branch with a track's title before starting the same work (one writer per area).
 ### Characters on bricks (priority 4) - plan https://claude.ai/artifact/2HPx6Gji7bPRBf5MeNPWx4
 - C0 PR 307 merged -> C1 stores + skin channels (melanin stored, Lab derived; BC6H tiles, dE < 0.5) -> C2 detail
   recipe + baked finger -> C3 shell posing (FR9) -> C4 strand hair (FR8) -> C5 live blood -> C6 finger gate (FR7).
-- Code today: `packages/splatchar` (`pip install -e packages/splatchar`), `docs/characters/`. Splat S3/S4 and Poly
+- Code today: `src/orrunfx/character/core`, `docs/characters/`. Splat S3/S4 and Poly
   P2-P4 are dropped; characters ship mesh output in rc.1, then move to bricks.
 
 ### Stage UI and Gamma - `docs/UI_DESIGN.md`, `docs/WORKSPACES.md`, notes `notes/stage-ui*.md`

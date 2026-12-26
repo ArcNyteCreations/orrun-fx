@@ -5,7 +5,7 @@
     python packaging/release/notices.py --table          # markdown table of the environment, for the docs
 
 Finds what ships: the Python distributions whose modules PyInstaller froze into ``--frozen`` (without it,
-the installed requirements of orrunfx[zozo] and splatchar, followed recursively), the Rust crates linked into the compiled core
+the installed requirements of orrunfx[zozo], followed recursively), the Rust crates linked into the compiled core
 (``cargo metadata``, normal dependencies only), the components the installer bundles (components.toml
 ``bundle = true``) and the extras in packaging/release/licences.toml (CPython, PyInstaller's bootloader,
 Qt). Each one's licence is checked against that file's policy and its licence texts are collected.
@@ -32,7 +32,7 @@ ROOT = HERE.parents[1]
 POLICY = HERE / "licences.toml"
 TEXTS = HERE / "licence-texts"
 COMPONENTS = ROOT / "src" / "orrunfx" / "components" / "components.toml"
-OUR_OWN = ("orrunfx", "splatchar", "orrunfx-core", "orrunrender")  # our GPL code (LICENSE.txt beside the notices), not third party
+OUR_OWN = ("orrunfx", "orrunfx-core", "orrunrender")  # our GPL code (LICENSE.txt beside the notices), not third party
 _LICENCE_FILE = re.compile(r"^(LICEN[CS]E|COPYING|NOTICE|THIRDPARTY|THIRD_PARTY|OFL|AUTHORS)", re.I)
 
 # licence strings seen in metadata that are not SPDX, and what they mean
@@ -209,7 +209,7 @@ def frozen_modules(frozen: Path) -> set[str]:
     return names
 
 
-def app_closure(roots: tuple[tuple[str, tuple[str, ...]], ...] = (("orrunfx", ("zozo",)), ("splatchar", ()))) -> set[str]:
+def app_closure(roots: tuple[tuple[str, tuple[str, ...]], ...] = (("orrunfx", ("zozo",)),)) -> set[str]:
     """Names of the installed distributions the app depends on (its requirements, with the extras the
     installer build installs, followed recursively). Without a frozen app, this is what would ship."""
     from packaging.requirements import Requirement
@@ -348,9 +348,9 @@ def audit(items: list[Item], pol: dict) -> list[str]:
 def render(items: list[Item], app_version: str) -> str:
     rule = "=" * 100
     head = [
-        f"Orrun FX {app_version}: third-party notices",
+        f"Orrastra {app_version}: third-party notices",
         "",
-        "Orrun FX is free software under the GNU General Public License, version 3 or later (LICENSE.txt in this",
+        "Orrastra is free software under the GNU General Public License, version 3 or later (LICENSE.txt in this",
         "folder), with an additional permission to combine it with NVIDIA's CUDA libraries",
         "(LICENSE-CUDA-EXCEPTION.txt). Its source code, and how to get the source of the GPL and LGPL parts below, is described in",
         "docs/LICENSING.md at https://github.com/ArcNyteCreations/orrun-fx (the release's tag holds the exact source).",

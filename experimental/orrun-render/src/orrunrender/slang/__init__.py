@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Orrun Render on Slang: the path tracer core on hardware ray tracing (Vulkan ships; the same shaders compile
+"""Orrastra Render on Slang: the path tracer core on hardware ray tracing (Vulkan ships; the same shaders compile
 for D3D12, and lavapipe is the software fallback). The Warp renderer it was ported from is retired (its pictures are
 frozen in tests/data/warp_ref). ``render_picture`` is the one off-screen call for thumbnails, playblast, the glass stage and
 agent screenshots. ``FilmRenderer`` is the film path (meshes, lamps, emissive lights, subsurface and skin, relief,

@@ -504,7 +504,7 @@ def _terrain_to_field(ctx, inputs, p):
         raise GraphError(f"node {ctx.node_id!r}: {p['size']} m at {cell} m is over 8192 cells across; "
                          "raise Near detail or build a smaller tile")
     box = (cx - half, cy - half, cx + half, cy + half)
-    from splatchar.model.recipe import EXTERNALS
+    from ..fields.core.recipe import EXTERNALS
 
     from ..fields.model import FieldModel
 
@@ -571,7 +571,7 @@ def _terrain_to_field_2(ctx, inputs, p):
     whose stones are geometry near the camera. Wire Follow Camera into Focus to keep the finest ground under a moving
     camera, and rocks into Rocks to place them where Terrain Scatter says. Plants and things wired to its Terrain output
     stand on this ground, bumps and all. Polygons only on export."""
-    from splatchar.model.recipe import EXTERNALS
+    from ..fields.core.recipe import EXTERNALS
 
     from ..fields.model import FieldModel
     from ..terrain import ground as TG
@@ -623,7 +623,7 @@ def _ground_parts(t, box, p, focus, rocks) -> tuple:
 def rock_stores(f) -> list:
     """The models a field gives Terrain Scatter to place: each different rock of a Rock node that makes several, else the
     field itself as bricks."""
-    from splatchar.model.recipe import EXTERNALS
+    from ..fields.core.recipe import EXTERNALS
 
     from .field_nodes import view_bricks
     from .import_nodes import store_of

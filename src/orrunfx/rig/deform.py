@@ -32,7 +32,7 @@ def flat(f: FieldModel) -> FieldModel:
     nodes = f._nodes
     if not any(n["kind"] in OPS and {"rotate", "scale"} & set(n.get("transform") or {}) for n in nodes.values()):
         return f
-    from splatchar.model.recipe import SHAPES, children_of
+    from ..fields.core.recipe import SHAPES, children_of
 
     uses: dict[str, int] = {}
     for n in nodes.values():
@@ -111,7 +111,7 @@ def posed(f: FieldModel, rig: dict, pose: K.Pose, node_id: str, extra: dict | No
         nodes[k] = n
         kids.append(k)
     root = {"kind": "union", "children": kids}
-    from splatchar.model.recipe import RecipeError, check_node
+    from ..fields.core.recipe import RecipeError, check_node
 
     try:
         check_node(node_id, root, nodes)
@@ -126,7 +126,7 @@ def posed(f: FieldModel, rig: dict, pose: K.Pose, node_id: str, extra: dict | No
 def _soft(f: FieldModel, rig: dict, pose: K.Pose, nodes: dict) -> list:
     """Wrap each soft part of ``nodes`` (in place) in a skin node posed by ``pose``; answers the stores (held until
     the posed field holds them). Nothing changes at rest."""
-    from splatchar.model.skin import SkinStore
+    from ..fields.core.skin import SkinStore
 
     from . import weights as W
 
@@ -162,7 +162,7 @@ def _soft(f: FieldModel, rig: dict, pose: K.Pose, nodes: dict) -> list:
 
 
 def _skin_nodes(f: FieldModel) -> dict:
-    from splatchar.model import skin as SK
+    from ..fields.core import skin as SK
 
     return {n["child"]: SK.get(n["skin"]) for n in f.recipe().nodes.values() if n["kind"] == "skin"}
 
@@ -189,7 +189,7 @@ def posed_points(f: FieldModel, wt, pts) -> np.ndarray:
     if not stores:
         return pts.copy()
     st = next(iter(stores.values()))
-    from splatchar.model.skin import SkinStore
+    from ..fields.core.skin import SkinStore
 
     whole = SkinStore(wt.grid, st.M_grid, st.mode)  # no part mask: the whole map, in the grid's frame
     return whole.deform(pts)
@@ -197,7 +197,7 @@ def posed_points(f: FieldModel, wt, pts) -> np.ndarray:
 
 def soft_info(f: FieldModel) -> dict:
     """How approximate a posed field's soft parts are: ``{"parts", "lipschitz", "folded"}`` ({} with none)."""
-    from splatchar.model import skin as SK
+    from ..fields.core import skin as SK
 
     parts, lip, folded = [], 1.0, False
     for k, n in f.recipe().nodes.items():

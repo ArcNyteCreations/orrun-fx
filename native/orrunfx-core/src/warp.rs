@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 //! Deforms, curve sweeps, weld beads and NURBS surfaces for field programs (sdf.rs): the numpy code of
-//! splatchar.model `deform`, `sweep`, `weld` and `nurbs`, point by point. Everything worked out once per node (frames,
+//! orrunfx.fields.core `deform`, `sweep`, `weld` and `nurbs`, point by point. Everything worked out once per node (frames,
 //! samples, slopes) comes ready from Python (orrunfx/unified/sdf_native.py), so the two can only differ in the
 //! arithmetic per point; tests/unified/test_native_warps.py holds them to 1e-9.
 
@@ -804,7 +804,7 @@ impl Weld {
     }
 }
 
-// -- band corrections (splatchar.model.band) -------------------------------------------------------------------------
+// -- band corrections (orrunfx.fields.core.band) -------------------------------------------------------------------------
 
 const TILE: usize = 8;
 
@@ -908,7 +908,7 @@ impl Band {
         })
     }
 
-    /// The child's distance d at p joined with the tiles' (splatchar's ``band.join``).
+    /// The child's distance d at p joined with the tiles' (the field core's ``band.join``).
     pub fn apply(&self, d: f64, p: V3) -> f64 {
         let mut s = self.sample(p);
         if let (Some(v), Some(e)) = (s, self.ends.as_ref().and_then(|e| e.sample(p))) {

@@ -11,7 +11,7 @@ import time
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar.model.gesture")
+pytest.importorskip("orrunfx.fields.core.gesture")
 
 from orrunfx.core.commands import Engine
 

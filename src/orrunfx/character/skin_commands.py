@@ -444,7 +444,7 @@ class SkinCommands:
         except ValueError as e:
             raise _err(str(e)) from None
         if shape and who["shape"]:
-            from splatchar.grown.creator import solve
+            from .core.grown.creator import solve
 
             self._creator_publish(name, solve(self._genome(name), who["shape"])["genome"], f"shape {name}")
         self._one_step(before, f"people of {name}")

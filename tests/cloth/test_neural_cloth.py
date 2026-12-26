@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Orrun Drape (cloth/neural): graph, body points, features, numpy network, training, data samples."""
+"""Orrastra Drape (cloth/neural): graph, body points, features, numpy network, training, data samples."""
 
 import json
 

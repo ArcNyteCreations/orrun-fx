@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Skeleton schema gates (docs/plans/rig-foundation.md): layering, M1 attachments follow joints, M3 limits through the
-new Euler/DOF path, M5/G5 imported body, M6 round trip and rename, M7 subtle layers. References are splatchar's own
+new Euler/DOF path, M5/G5 imported body, M6 round trip and rename, M7 subtle layers. References are the character core's own
 code (the existing behaviour)."""
 
 from __future__ import annotations
@@ -18,12 +18,11 @@ from orrunfx.skeleton import rotation as R
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "orrunfx"
 
-splatchar = pytest.importorskip("splatchar")
 
 
 @pytest.fixture(scope="module")
 def ch():
-    from splatchar.full_body import zanatomy_body
+    from orrunfx.character.core.full_body import zanatomy_body
 
     return zanatomy_body(ligaments=True)
 
@@ -35,14 +34,14 @@ def sk(ch):
 
 @pytest.fixture(scope="module")
 def mhr_body(sk):
-    from splatchar.full_body import mhr_neutral
+    from orrunfx.character.core.full_body import mhr_neutral
 
     _, body, _ = mhr_neutral()
     faces = np.asarray(body.face_indices).reshape(-1, 3)
     return B.BodyMesh(body.points, faces, body.joint_indices, body.joint_weights, list(sk.names))
 
 
-def test_core_modules_never_import_splatchar():
+def test_core_modules_never_import_the_character_core():
     """Layering: the skeleton and animation core stay numpy-only (plan D1)."""
     for pkg in ("skeleton", "anim"):
         for f in sorted((SRC / pkg).glob("*.py")):
@@ -50,7 +49,7 @@ def test_core_modules_never_import_splatchar():
             for n in ast.walk(tree):
                 names = [a.name for a in n.names] if isinstance(n, ast.Import) else \
                     [n.module or ""] if isinstance(n, ast.ImportFrom) else []  # fmt: skip
-                assert not any(x.split(".")[0] == "splatchar" for x in names), f"{f.name} imports splatchar"
+                assert not any("character.core" in x for x in names), f"{f.name} imports the character core"
 
 
 def anatomical(sk, joint, dof, deg):
@@ -95,10 +94,10 @@ def test_adapter_carries_every_bone_muscle_ligament_and_organ(ch, sk):
     assert sk.partner("l_uparm") == "r_uparm"
 
 
-def test_m1_attachments_follow_joints_like_splatchar(ch, sk):
+def test_m1_attachments_follow_joints_like_the_character_core(ch, sk):
     """M1: world points of every bone chain, muscle origin/via/insertion, ligament and organ equal the rigid joint
-    transform of the stored offset, and splatchar's own posed results, over 20 poses incl. the owner's set."""
-    from splatchar.muscles import path_points, pose_world
+    transform of the stored offset, and the character core's own posed results, over 20 poses incl. the owner's set."""
+    from orrunfx.character.core.muscles import path_points, pose_world
 
     poses = [*owner_poses(sk).values(), *random_poses(sk, 16)]
     assert len(poses) == 20
@@ -124,10 +123,10 @@ def test_m1_attachments_follow_joints_like_splatchar(ch, sk):
 
 
 def test_m3_limits_projection_matches_through_new_euler_dof_path(ch, sk):
-    """M3: splatchar's DOF<->Euler conversions and JointLimits.project give the same results when fed through the
-    schema's own conversion (no splatchar in the path but the projection itself)."""
-    from splatchar.rig import control
-    from splatchar.rig.limits import JointLimits
+    """M3: the character core's DOF<->Euler conversions and JointLimits.project give the same results when fed through the
+    schema's own conversion (no character core in the path but the projection itself)."""
+    from orrunfx.character.core.rig import control
+    from orrunfx.character.core.rig.limits import JointLimits
 
     lim = JointLimits(ch, ligaments=ch.ligaments)
     rng = np.random.default_rng(3)
@@ -163,7 +162,7 @@ def test_euler_matrix_round_trip_and_convention():
     rng = np.random.default_rng(0)
     E = rng.uniform([-179, -89, -179], [179, 89, 179], (200, 3))
     assert np.abs(R.euler_of_matrix(R.euler_matrix(E)) - E).max() < 1e-9
-    from splatchar.skinning import euler_xyz
+    from orrunfx.character.core.skinning import euler_xyz
 
     for e in E[:20]:
         assert np.abs(R.euler_matrix(e) - euler_xyz(e)).max() < 1e-12

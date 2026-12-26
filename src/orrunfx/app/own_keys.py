@@ -66,7 +66,7 @@ class OwnKeys(QObject):
             e.setAccepted(to is not None)  # the editor's, not a window shortcut's; a key it gave up is the window's again
             return True
         if to is not None:
-            c = QKeySequence(to)[0]
+            c = QKeySequence(to)[0]  # ty: ignore[not-subscriptable]  (PySide6 has it, its type stubs do not)
             text = chr(c.key().value).lower() if 32 < c.key().value < 127 and not c.keyboardModifiers() else ""
             self._sending = True
             try:

@@ -59,7 +59,7 @@ with VBD's code (`UnifiedClothSolver` extends `cloth_vbd.ClothSolver`).
 Pick one for the whole scene with `set_settings(cloth_backend=...)` over MCP, `Scene.settings.cloth_backend`, or
 `python -m orrunfx.cloth.gate --backend zozo`.
 
-**Orrun FX's own ZOZO build.** Orrun FX ships ZOZO with its own patches (`packaging/zozo/*.patch`), which add
+**Orrastra's own ZOZO build.** Orrastra ships ZOZO with its own patches (`packaging/zozo/*.patch`), which add
 buckling (Marvelous Designer's buckling ratio) to shell bending: `SheetMaterial.buckle_ratio` (share of the
 bending stiffness kept, 1 = off) and `buckle_curvature` (1/m, past which a fold softens). The force is exact; the
 Hessian is scaled by the same secant ratio, so it stays PSD and Newton converges to the buckled shape. Upstream
@@ -77,7 +77,7 @@ admin rights needed). From source (Linux, or any OS for the CPU backend): clone 
 `pip install -e ".[zozo]"` for the Python packages its frontend imports, and set `ORRUNFX_ZOZO_ROOT` to the ZOZO
 folder (and `CARGO_TARGET_DIR` to the build, for a source build). CI builds the CPU backend from a pinned commit and
 runs the ZOZO tests (`-m zozo`). A packaged release carries a `.ppf-selfcontained` marker that makes ZOZO refuse
-every write outside its own folder, for the whole Python process; Orrun FX deletes it when it installs or loads ZOZO,
+every write outside its own folder, for the whole Python process; Orrastra deletes it when it installs or loads ZOZO,
 so caches and renders can go anywhere.
 
 ## NeDO: fast previews of soft garments
@@ -119,7 +119,7 @@ stitches, and its bending rest shape is the flat pattern. Sewing runs without gr
 and strap ends are held on hardware with ties (exact, no stiffness). Keyframed colliders and anything riveted to them
 follow pin scripts sampled from their keys. Materials map as `density` = areal density, `young-mod` = stretch /
 density with the StVK membrane, and `bend` = 1.2e5 x D / density (calibrated against the elastica). ZOZO runs as a
-separate process held between frames; Orrun FX advances it one frame at a time and reads the vertices back.
+separate process held between frames; Orrastra advances it one frame at a time and reads the vertices back.
 
 ## What works
 
@@ -556,7 +556,7 @@ Edge numbers matter: inserting or deleting a corner renumbers the edges after it
 pins ("panel:edge"), tacks and snaps all follow. A point reference "panel:edge:k" keeps its k (the k-th meshed point
 along the edge), so after a split it may move along the cloth; the command warns when that happens.
 
-## Instant preview: Orrun Drape
+## Instant preview: Orrastra Drape
 
 Our own small drape network, trained on our ZOZO sims, previews a garment in well under a second;
 ZOZO still makes the final cloth. See [NEURAL_CLOTH.md](NEURAL_CLOTH.md).

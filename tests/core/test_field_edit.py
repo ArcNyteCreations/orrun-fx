@@ -391,7 +391,7 @@ def test_field_knife_cuts_a_region_whose_cap_pushes_insets_and_bevels():
 
 def test_a_knife_region_survives_the_far_face_growing_and_the_cage_distance_is_exact():
     from orrunfx.core.commands import Engine
-    from splatchar.model.cage import Cage, MeshField, closest_point_triangle
+    from orrunfx.fields.core.cage import Cage, MeshField, closest_point_triangle
 
     e = Engine()
     e.create_node("field_box", "crate", {"size": [0.4, 0.3, 0.3], "center": [0, 0, 0.15]})

@@ -336,7 +336,7 @@ def trunk_field(node: str, r: Recipe, sk: Skeleton, cell: float):
     """The thick wood as a field model, and the radius under which wood is left to the mesh."""
     import hashlib
 
-    from splatchar.model.recipe import EXTERNALS
+    from ..fields.core.recipe import EXTERNALS
 
     from ..fields.model import FieldModel
     from ..plants.wood import bake

@@ -304,7 +304,7 @@ class ComponentsDialog(DLG.GlassDialog):
     def __init__(self, parent=None, manifest: Manifest | None = None, first_run: bool = False):
         super().__init__(parent)
         self.setObjectName("components")
-        self.setWindowTitle("Finish Setting Up orrun-fx" if first_run else "Components")
+        self.setWindowTitle("Finish Setting Up Orrastra" if first_run else "Components")
         self.setStyleSheet(STYLE)
         self.resize(880, 680)
         self.manifest = manifest or load()
@@ -315,7 +315,7 @@ class ComponentsDialog(DLG.GlassDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 20, 24, 16)
         outer.setSpacing(8)
-        sub = QLabel("These free tools and models plug into orrun-fx and InsideOut. Pick what you want and "
+        sub = QLabel("These free tools and models plug into Orrastra and InsideOut. Pick what you want and "
                      "setup fetches it, checks it and puts it in place. Each one keeps its own licence.")
         sub.setObjectName("sub")
         sub.setWordWrap(True)

@@ -66,7 +66,7 @@ def rendered_views(out: Path, px: int = 512, cell: float = 0.0005, device: str =
             org, dd = C2.rays(view, px)
             t, n = C2.trace(bs, xf, org, dd, device=device)
             close.append(grown_bench.label_image(np.clip(C2.shade(t, n, view, px), 0, 1) ** (1 / 2.2), name))
-    from splatchar.preview import write_png
+    from orrunfx.character.core.preview import write_png
 
     write_png(out / "rest_views.png", np.concatenate(row, 1))
     write_png(out / "rest_closeup.png", np.concatenate(close, 1))

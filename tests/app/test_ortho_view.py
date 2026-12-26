@@ -94,11 +94,11 @@ def test_side_views_are_orthographic_until_the_view_is_turned(app, win):
     w.set_view("persp")
     assert not v.camera.ortho
     QTest.keyClick(w, Qt.Key.Key_1, Qt.KeyboardModifier.KeypadModifier)
-    assert v.camera.ortho and v.camera.side() == 1
+    assert v.camera.ortho and v.camera.facing_axis() == 1
     w._stage_sync()
     assert w.area_layouts.word() == "Front"
     w._look_along("z", 1)
-    assert v.camera.ortho and v.camera.side() == 2 and v.camera.basis()[0][2] == pytest.approx(-1.0)
+    assert v.camera.ortho and v.camera.facing_axis() == 2 and v.camera.basis()[0][2] == pytest.approx(-1.0)
     v.nav_drag("orbit", 30, -10)
     assert not v.camera.ortho
     QTest.keyClick(w, Qt.Key.Key_5, Qt.KeyboardModifier.KeypadModifier)
@@ -141,7 +141,7 @@ def test_a_saved_view_and_a_layout_keep_it(app, win):
     assert v.camera.ortho
     look = v.look_of(v.view_now)
     again = v._born(9, None, look)
-    assert again.camera.ortho and again.camera.side() == 1
+    assert again.camera.ortho and again.camera.facing_axis() == 1
 
 
 def ndc(M, p):
@@ -206,6 +206,6 @@ def test_quad_views_sides_are_orthographic(app, win):
     w.set_view("persp")
     w.area_layouts.toggle_quad()
     go(app, w)
-    assert sorted((q.camera.side() for q in v.each_view() if q.camera.ortho)) == [0, 1, 2]
+    assert sorted((q.camera.facing_axis() for q in v.each_view() if q.camera.ortho)) == [0, 1, 2]
     w.area_layouts.toggle_quad()
     assert not v.camera.ortho

@@ -14,7 +14,7 @@ Every `.orrun` file starts with its format:
 - Loading runs every migration step from the file's version up to the current one (`scene/fileformat.py`,
   `MIGRATIONS`). Files saved before versions existed are format 0. `load_scene` reports the steps it ran
   under `upgraded`; the file on disk is only rewritten when you save.
-- A file from a newer build is refused with "update Orrun FX", never half read.
+- A file from a newer build is refused with "update Orrastra", never half read.
 - **Changing the format:** bump `FORMAT_VERSION`, add `MIGRATIONS[old] = (what, step)` where `step` turns a
   version `old` dict into version `old + 1` (plain data; do not call app code that may change later). No test opens
   files of older versions (owner 2026-12-25), so a mistake in a step shows only when someone opens such a file.
@@ -82,7 +82,7 @@ version's code even after a newer one ships, so an old shot looks the same when 
   runs each version's `upgrade` in turn, keeps keyframes and expressions on parameters that still exist, and is
   one undo step. Agents use `upgrade_node(node)`; `get_node` and `describe_graph` give `version` and
   `latest_version`, and `load_scene` lists `outdated_nodes`.
-- A node whose version is newer than this build knows is refused with "update Orrun FX".
+- A node whose version is newer than this build knows is refused with "update Orrastra".
 - Small additions that keep behaviour (a new parameter whose default changes nothing) do not need a new
   version: list the parameter in `ADDED_PARAMS` in `core/nodegraph.py` so old files fill in the default.
 - `tests/core/test_node_contract.py` holds every shipped node type and version to its record in

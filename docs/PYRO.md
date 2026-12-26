@@ -1,6 +1,6 @@
 # Smoke and fire (gas solver)
 
-Orrun FX simulates smoke, fire and other gases on a **sparse GPU grid**. It is built as a general gas engine,
+Orrastra simulates smoke, fire and other gases on a **sparse GPU grid**. It is built as a general gas engine,
 not a smoke-only tool: clouds, storms, lightning-lit air, nebulae and spells reuse the same grid and building
 blocks.
 

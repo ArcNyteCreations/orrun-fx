@@ -415,7 +415,7 @@ class PaintMode(DrawMode):
 
     def lays_down(self) -> tuple[list | None, dict]:
         """(colour, channels) the Path and Fill tools lay down: what is lit in the box."""
-        from splatchar.paint.colors import srgb_to_acescg
+        from ..paint.core.colors import srgb_to_acescg
 
         ch: dict = {k: round(float(getattr(self, k)), 3) for k in ("roughness", "metal", "height") if k in self.channels}
         if "emission" in self.channels:
@@ -814,7 +814,7 @@ def _srgb_chip(chip) -> QColor | None:
     none."""
     if chip is None:
         return None
-    from splatchar.paint.colors import acescg_to_srgb
+    from ..paint.core.colors import acescg_to_srgb
 
     try:
         v = [float(x) for x in (chip if isinstance(chip, (list, tuple)) else [chip] * 3)][:3]

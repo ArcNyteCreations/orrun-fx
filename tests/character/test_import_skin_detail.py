@@ -291,9 +291,9 @@ def test_the_json_beside_an_fbx_is_read(tmp_path, monkeypatch, ext):
     X.write(d, tmp_path / f"girl.{ext}")
     got = {}
     monkeypatch.setattr(I, "upright", lambda v, f, up, h: (v, {}))
-    monkeypatch.setattr("splatchar.bodyrig.inside_out", lambda p, f: False)
+    monkeypatch.setattr("orrunfx.character.core.bodyrig.inside_out", lambda p, f: False)
     monkeypatch.setattr(I, "build_character", lambda *a, **k: (None, {}))
-    monkeypatch.setattr("splatchar.package.publish", lambda *a, **k: type("P", (), {"path": tmp_path / "p.usda"}))
+    monkeypatch.setattr("orrunfx.character.core.package.publish", lambda *a, **k: type("P", (), {"path": tmp_path / "p.usda"}))
     monkeypatch.setattr(BL, "bake", lambda pkg, p, f, look, mm: got.update(look=look))
     report = I.import_package(tmp_path / f"girl.{ext}", "girl", tmp_path)[1]
     assert report["look"] is None, report

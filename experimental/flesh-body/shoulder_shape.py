@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The left shoulder's shape with the arms raised to the side and forward, with the collarbones still and rising with the
-arms (splatchar.rig.collar), on three bodies. slang-render cmd=experimental/flesh-body/shoulder_shape.py app=true target=moonhome"""
+arms (orrunfx.character.core.rig.collar), on three bodies. slang-render cmd=experimental/flesh-body/shoulder_shape.py app=true target=moonhome"""
 
 import base64
 import json
@@ -19,7 +19,7 @@ def one(tag: str, who: str) -> None:
     from orrunfx.flesh.model import TissueSettings
     from orrunfx.flesh.setup import prepare
     from orrunfx.flesh.solver import TissueSolver
-    from splatchar.rig import collar
+    from orrunfx.character.core.rig import collar
 
     collar.ON = tag == "rises"
     d = np.load(arm_check.BODIES)
@@ -45,7 +45,7 @@ def one(tag: str, who: str) -> None:
 def main() -> None:
     if len(sys.argv) > 2:
         return one(*sys.argv[1:])
-    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(arm_check.ROOT / "src"), str(arm_check.ROOT / "packages/splatchar/src")])}
+    env = {**os.environ, "PYTHONPATH": str(arm_check.ROOT / "src")}
     bad = 0
     for who in ("woman-straight", "woman", "heavy"):
         bad = max(bad, *(p.wait() for p in [subprocess.Popen([sys.executable, __file__, tag, who], env=env) for tag in ("still", "rises")]))

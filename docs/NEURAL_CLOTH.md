@@ -1,7 +1,7 @@
-# Orrun Drape: our own fast neural cloth
+# Orrastra Drape: our own fast neural cloth
 
 ZOZO makes film-quality cloth, but sewing and settling a garment takes it from tens of seconds to minutes.
-Orrun Drape is a small neural network that shows the same garment draped in well under a second, so the
+Orrastra Drape is a small neural network that shows the same garment draped in well under a second, so the
 pattern window can preview every edit at once. ZOZO still makes the final cloth.
 
 It is ours from end to end:
@@ -11,7 +11,7 @@ It is ours from end to end:
   dataset, no outside model, no licence to track.
 - **Small.** About 0.3 to 1.3 MB of weights, depending on the size picked when training.
 - **No PyTorch in the app.** PyTorch trains the network (on the 4090 or a pod). The app runs it with
-  numpy, which Orrun FX already ships.
+  numpy, which Orrastra already ships.
 
 Code: `src/orrunfx/cloth/neural/`. Tests: `tests/cloth/test_neural_cloth.py`.
 

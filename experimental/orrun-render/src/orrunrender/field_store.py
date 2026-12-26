@@ -2,8 +2,8 @@
 
 The U1 store (``orrunfx.unified.bricks``, contract in ``docs/handoff/notes/renderer-field.md``) writes one object as
 raw little-endian arrays plus ``meta.json``. :func:`open_store` maps them into the renderer's own forms
-(:class:`field.BrickSet` per store, :class:`field_tiles.TileChannel` per tile channel) without importing Orrun FX,
-so a scene can be rendered from a store on a machine that only has Orrun Render.
+(:class:`field.BrickSet` per store, :class:`field_tiles.TileChannel` per tile channel) without importing Orrastra,
+so a scene can be rendered from a store on a machine that only has Orrastra Render.
 
 What a store holds and how it is read:
 
@@ -243,7 +243,7 @@ class Store:
                 out[own] = dv
             else:
                 if any(ly.enabled and ly.op not in SHAPE_OPS for ly in self.layers):
-                    raise ValueError(f"store {self.name!r} has paint layers: resolve() it with Orrun FX first")
+                    raise ValueError(f"store {self.name!r} has paint layers: resolve() it with Orrastra first")
                 out[own] = read_tiles(self.bricks, name, p[own], n[own], level)
         heroes = self.heroes()
         below = who
@@ -282,7 +282,7 @@ class Store:
         refs = [r.flatten() for r in self.refs]
         live = [ly for ly in self.layers if ly.enabled]
         if any(ly.op not in SHAPE_OPS for ly in live):
-            raise ValueError(f"store {self.name!r} has paint layers: resolve() it with Orrun FX first")
+            raise ValueError(f"store {self.name!r} has paint layers: resolve() it with Orrastra first")
         if self.bricks is None or not live:
             return Store(self.name, self.bricks, self.meta, [], refs, self.inst_ref, self.inst_xf, self.folder,
                          self.inst_priority, self.inst_cover, self.inst_band)

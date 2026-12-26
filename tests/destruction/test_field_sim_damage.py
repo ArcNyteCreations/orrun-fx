@@ -11,7 +11,7 @@ import pytest
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.fields.sim_damage import DENT_SHAPE, dent_size
 
-pytest.importorskip("splatchar.model")
+pytest.importorskip("orrunfx.fields.core")
 
 
 def _part(e: Engine, material: str, size, center) -> None:

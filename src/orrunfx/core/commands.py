@@ -1036,9 +1036,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         animated_box (half_extents, keys: [{time, position, rotation}]);
         mesh_collider (source: a USD file, prim, start, position, friction; or points and triangles) - see
         import_character for InsideOut characters;
-        character (package: the root USD layer of a character package from the char_* commands; keys:
+        character (package: the root USD layer of a character package from new_character or import_body; keys:
         [{time, pose: {joint: [x, y, z] degrees}}] to animate the skeleton, none = rest pose; tier hero |
-        background | crowd | far; flesh: solver settings to override, see char_flesh_settings; position;
+        background | crowd | far; flesh: solver settings to override; position;
         output mesh | surfels, the final look) -
         bones, muscles, fat and sliding skin, read back with char_skin and cached by export_cache;
         snap (a, a_where, b, b_where: two points that join, e.g. a garment's "panel:edge:k" or a strap's
@@ -3660,7 +3660,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                "gas_frames": len(self._baked_gas_frames()), "resim_from": kept or 0}
         if had and kept is None:
             out["resim_reason"] = ("the edit changes frame 0, or the cache holds no checkpoint before the first frame "
-                                   "it changes (ZOZO and NeDO cloth keep their state outside Orrun FX and write none)")
+                                   "it changes (ZOZO and NeDO cloth keep their state outside Orrastra and write none)")
         if code == 0 and "done" in last:
             return {"status": "done", **out}
         if self._bake_cancelled:
@@ -3809,7 +3809,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         except (OSError, ValueError, RecursionError) as e:
             raise CommandError(f"cannot read the autosave {p}: {e}") from None
         if not isinstance(data, dict) or data.get("orrunfx_autosave") != 1:
-            raise CommandError(f"{p.name} is not an orrun-fx autosave")
+            raise CommandError(f"{p.name} is not an Orrastra autosave")
         scene = _check(scene_from_data, data.get("scene"))
         engine = cls(scene)
         engine._gens.update(engine._load_bricks(scene, p))
@@ -4183,10 +4183,6 @@ def _check_materials(obj) -> None:
 
         body_frames(obj)  # reads the USD now, so a bad file or prim is reported here, not at build
     elif isinstance(obj, Character):
-        from ..character import available
-
-        if not available():
-            raise ValueError("characters need the character core: pip install ./packages/splatchar")
         V.check_character(obj)
         from ..solvers.character import check_character
 

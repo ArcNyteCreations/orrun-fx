@@ -4,7 +4,6 @@
 import numpy as np
 import pytest
 
-pytest.importorskip("splatchar")
 pytest.importorskip("PySide6.QtGui")
 
 from orrunfx.core.commands import CommandError, Engine  # noqa: E402
@@ -150,7 +149,7 @@ def test_an_open_mesh_is_viewed_as_a_shell_without_phantom_sheets(tmp_path, cach
 
 def test_a_closed_mesh_keeps_its_inside(tmp_path, cache):
     """The checker box is closed: no shell, so its view is a solid box (the centre inside)."""
-    from splatchar.model.recipe import EXTERNALS
+    from orrunfx.fields.core.recipe import EXTERNALS
 
     from orrunfx.core.field_nodes import view_bricks
 

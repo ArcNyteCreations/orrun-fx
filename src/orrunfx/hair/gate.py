@@ -93,7 +93,7 @@ def creature_sdf(x: np.ndarray) -> np.ndarray:
 
 
 def creature_mesh(voxel: float = 0.015):
-    from splatchar.model.contour import (
+    from ..fields.core.contour import (
         contour,  # the field modeller's mesher (no second engine)
     )
 

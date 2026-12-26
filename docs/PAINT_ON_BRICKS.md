@@ -38,7 +38,7 @@ Every control is a command, one undo step, the same thing an agent sends.
 | Commands (`paint_*`, 23) | `paint/commands.py` |
 | Paint mode and its box | `app/paint_mode.py`, `app/paint_panel.py` |
 
-The layer model is splatchar's (`packages/splatchar/src/splatchar/paint`): same masks, blend modes and smart
+The layer model is the paint core's (`src/orrunfx/paint/core`): same masks, blend modes and smart
 materials, so a stack written for a character package paints a field too. Albedo is linear ACEScg; tiles store
 sRGB colour (BC7), roughness + metal (BC5), normals (BC5), `aniso` (f16), `emission` (f16, linear) and
 `openpbr_mask` (f16: opacity, coat weight, height in mm). The last three are written only where they differ from

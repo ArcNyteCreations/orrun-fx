@@ -9,7 +9,7 @@ from orrunfx.app.context_menus import MOST
 from orrunfx.app.loose_objects import LOOSE_ROW, near
 from orrunfx.core import attach as AT
 from test_object_ops import add, app, settle, w  # noqa: F401 - the fixtures too
-from test_quick_menus import no_menu_left, right_click, rows, shown  # noqa: F401
+from test_quick_menus import letters, no_menu_left, right_click, rows, shown  # noqa: F401
 from test_several_objects import two
 
 

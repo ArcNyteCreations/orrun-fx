@@ -57,15 +57,11 @@ def install() -> None:
             if importlib.util.find_spec(m) is None]
     if WITH_CYCLES and importlib.util.find_spec("bpy") is None:
         need.append("bpy")
-    if importlib.util.find_spec("splatchar") is None:
-        need += ["-e", str(ROOT / "packages" / "splatchar")]
     if need:
         subprocess.run([sys.executable, "-m", "pip", "install", "-q", *need], check=True)
         importlib.invalidate_caches()
-    for sub in ("src", ""):  # an editable install's .pth is read only at start-up: put the package on the path now
-        p = ROOT / "packages" / "splatchar" / sub
-        if (p / "splatchar").is_dir() and str(p) not in sys.path:
-            sys.path.insert(0, str(p))
+    if str(ROOT / "src") not in sys.path:  # orrunfx's character core
+        sys.path.insert(0, str(ROOT / "src"))
 
 
 def head_mesh() -> tuple[np.ndarray, np.ndarray]:
@@ -96,7 +92,7 @@ def head_mesh() -> tuple[np.ndarray, np.ndarray]:
 
 
 def body_mesh() -> tuple[np.ndarray, np.ndarray]:
-    from splatchar.family import Family, human_species  # noqa: PLC0415
+    from orrunfx.character.core.family import Family, human_species  # noqa: PLC0415
 
     fam = Family(human_species())
     fam.add_founder("a", melanin=0.05)

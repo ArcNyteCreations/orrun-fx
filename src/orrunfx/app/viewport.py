@@ -112,7 +112,7 @@ class OrbitCamera:
         """Pixels a metre is at the target, in a view ``h`` pixels high."""
         return 0.5 * h / (math.tan(0.5 * self.angle) * self.distance)
 
-    def side(self) -> int | None:
+    def facing_axis(self) -> int | None:
         """The axis an orthographic view looks straight along (0 X, 1 Y, 2 Z)."""
         f = np.abs(self.basis()[0])
         return int(f.argmax()) if self.ortho and f.max() > 1.0 - 1e-6 else None
@@ -470,14 +470,14 @@ class ViewportControls(ViewPanes):
             self._stream_poll = None
         return "pending" if pending else "done"
 
-    # Rendered is Orrun Render's: only once it has registered (view_modes.register_renderer, gate R8)
+    # Rendered is Orrastra Render's: only once it has registered (view_modes.register_renderer, gate R8)
     SHADINGS = ("wire", "solid", "xray", "heatmap", "color", "debug", "lit", "rendered")
 
     def set_shading(self, mode: str) -> None:
         if mode not in self.SHADINGS:
             raise ValueError(f"unknown shading {mode!r}")
         if mode == "rendered" and VM.renderer() is None:
-            raise ValueError("Rendered needs Orrun Render, which is not part of the app yet")
+            raise ValueError("Rendered needs Orrastra Render, which is not part of the app yet")
         if mode == "lit" and getattr(self, "ready", False) and self.film is None:
             mode = "solid"  # no float render targets on this GPU
         was, renderer = self.shading, VM.renderer()
@@ -897,7 +897,7 @@ class ViewportControls(ViewPanes):
 
     def floor_seen(self) -> bool:
         """Whether the view draws the floor: not from under it, where it would hide the whole scene (Front view, framed high)."""
-        if getattr(self.camera, "ortho", False) and self.camera.side() in (0, 1):
+        if getattr(self.camera, "ortho", False) and self.camera.facing_axis() in (0, 1):
             return False  # edge on
         return self.shows_floor() and float(self.camera.eye()[2]) > self.ground_height()
 

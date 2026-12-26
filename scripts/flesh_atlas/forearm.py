@@ -18,8 +18,8 @@ from scipy.interpolate import RegularGridInterpolator
 from scipy.optimize import minimize
 from scipy.spatial import KDTree
 from scipy.spatial.transform import Rotation
-from splatchar.bodyrig.register import bone_sizes
-from splatchar.bodyrig.template import template
+from orrunfx.character.core.bodyrig.register import bone_sizes
+from orrunfx.character.core.bodyrig.template import template
 
 from orrunfx.flesh.geom import inside, sample
 from orrunfx.flesh.shapes import ARM

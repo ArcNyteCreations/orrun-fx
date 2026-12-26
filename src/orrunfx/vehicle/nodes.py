@@ -205,7 +205,7 @@ def _own_names(units: list[Unit]) -> list[Unit]:
 
 
 def _named(f: FieldModel, name: dict[str, str]) -> FieldModel:
-    from splatchar.model.recipe import children_of
+    from ..fields.core.recipe import children_of
 
     nodes = {}
     for k, n in f.nodes.items():

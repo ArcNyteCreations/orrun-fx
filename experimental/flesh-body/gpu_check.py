@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-ENV = {**os.environ, "PYTHONPATH": os.pathsep.join([str(ROOT / "src"), str(ROOT / "packages/splatchar/src")])}
+ENV = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
 OUT = ROOT / "slang-out"
 OUT.mkdir(exist_ok=True)
 

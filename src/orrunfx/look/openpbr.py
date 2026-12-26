@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""OpenPBR Surface 1.1 (Academy Software Foundation): Orrun FX's material schema (owner's choice, 2026-12-17).
+"""OpenPBR Surface 1.1 (Academy Software Foundation): Orrastra's material schema (owner's choice, 2026-12-17).
 
 OpenPBR is the industry's shared surface model (MaterialX ``open_pbr_surface``, Substance 3D, Houdini, Arnold,
 Blender's exporters). This module holds its inputs with the specification's names and defaults (``OpenPBR``) and
-reads and writes MaterialX documents (``read_mtlx``, ``write_mtlx``) with constant inputs or image textures. Orrun
+reads and writes MaterialX documents (``read_mtlx``, ``write_mtlx``) with constant inputs or image textures. Orrastra
 Render maps it onto its material (``orrunrender.openpbr.to_material``); texture export writes it
 (``unified.texture_export``).
 

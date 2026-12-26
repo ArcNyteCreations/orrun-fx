@@ -11,7 +11,7 @@ with UVs, every tile channel read at the covered texels) written the way each ta
 | blender | ``<name>_BaseColor``, ``_Roughness``, ``_Metallic``, ``_Normal``, ``_Alpha``, ``_Emission``, ``_Height``, ``_Coat`` (Cycles' Principled inputs) | OpenGL | OBJ + USD |
 
 ``exr``: the linear maps (roughness, metal, height in mm, emission, coat; base colour as linear Rec.709) are written
-as half-float EXR (splatchar's writer, no outside library); 8-bit PNG otherwise (colour sRGB). ``udim`` k: the atlas
+as half-float EXR (the paint core's writer, no outside library); 8-bit PNG otherwise (colour sRGB). ``udim`` k: the atlas
 is baked k x k times larger and cut into tiles ``<map>.1001.png`` ... (u across, v up: 1001 + i + 10 j), the
 mesh's UVs scaled by k (OBJ and USD carry them; glTF has no UDIM). A PNG height map is 16-bit, 0..1 standing for
 the range in ``<name>.scales.json`` (also the result's ``scales``), as is the largest emission a PNG was divided by.
@@ -69,7 +69,7 @@ def _srgb_to_linear(x: np.ndarray) -> np.ndarray:
 def _write(folder: Path, stem: str, arr, exr: bool, linear: bool, udim: int, size: int, written: list) -> str:
     """One map (h, w, c) or (h, w): PNG (uint8, or uint16 for a grey float) or EXR (half), as one image or UDIM
     tiles. Returns the file name (with ``<UDIM>`` for tiles)."""
-    from splatchar.paint.exr import write_exr
+    from .core.exr import write_exr
 
     from ..unified.texture_export import save_png
 
@@ -105,7 +105,7 @@ def _write(folder: Path, stem: str, arr, exr: bool, linear: bool, udim: int, siz
 def _obj(path: Path, em, udim: int, mtl: str | None = None) -> None:
     """The quads as OBJ: v, vt (v up; scaled by udim), vn, faces."""
     uv = np.stack([em.UV[:, 0], 1.0 - em.UV[:, 1]], 1) * udim
-    lines = ["# Orrun FX paint export"]
+    lines = ["# Orrastra paint export"]
     if mtl:
         lines += [f"mtllib {mtl}", "usemtl painted"]
     lines += [f"v {p[0]:.6f} {p[1]:.6f} {p[2]:.6f}" for p in em.P]
