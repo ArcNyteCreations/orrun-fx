@@ -4292,7 +4292,7 @@ class MainWindow(QMainWindow):
                                             "the CPU, slower"))
             else:
                 out.append(SS.Check("warn", "No Vulkan graphics. You can carry on with a simpler viewport; update the "
-                                            "graphics driver for pictures"))
+                                            "graphics driver for pictures and simulations"))
         except Exception:  # noqa: BLE001 - no SlangPy
             out.append(SS.Check("warn", "Could not check the graphics"))
         try:
