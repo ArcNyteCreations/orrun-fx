@@ -1,1 +1,1 @@
---who woman --only layers --minutes 50
+--who woman --only cloak --minutes 40
