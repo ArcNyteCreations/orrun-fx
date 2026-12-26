@@ -31,6 +31,12 @@ CONSTRAINT_TIPS = {
     "lag": "Follows its own keys, parent and path late and softly",
     "spring": "Swings past where it goes and settles, as a hanging lantern does",
 }
+JOINT_TIPS = {
+    "hinge": ("Hinge", "Turns where the two meet: a door, a lid, a wheel"),
+    "slider": ("Slider", "Slides along a line: a drawer, a sliding door"),
+    "piston": ("Piston", "Slides along a line and turns about it"),
+    "ball": ("Ball", "Leans and turns any way: a tow bar, a lamp's neck"),
+}
 PIVOT_WORDS = {"middle": "Bounding Box Center", "own": "Individual Origins", "active": "Active Element"}
 GROUPED = (("children", "Immediate Children"), ("all_children", "Children"), ("parent", "Parent"),
            ("siblings", "Siblings"), ("group", "Group"), ("kind", "Type"))
@@ -284,6 +290,12 @@ class Picks:
         self.done_word = f"{CN.LABELS[type_]}: {self._names(kids)}" + (f" to {self._word(to)}" if to and type_ in CN.TRACKS else f" on {self._word(to)}" if to else "")
         w._graph_edit("add_constraint", objects=kids, type=type_, target=to, part=part, frame=float(w.slider.value()))
 
+    def joint(self, kids: list[str], to: str, moves: str) -> None:
+        w = self.win
+        self.done_word = f"{JOINT_TIPS[moves][0]}: {self._names(kids)} on {self._word(to)}"
+        for k in kids:
+            w._graph_edit("joint_objects", object=k, to=to, moves=moves, frame=float(w.slider.value()))
+
     def fill_constraints(self, m: QMenu, kids: list[str] | None = None) -> None:
         """Add Constraint: each kind with what it can aim at. With several picked, the active one is the target."""
         m.clear()
@@ -311,6 +323,16 @@ class Picks:
                 sub.addAction("Add a Curve First (Add > Curve)" if t == "follow_path" else "No Other Object").setEnabled(False)
             if t == "locked_track" or t == "follow_path":
                 m.addSeparator()
+        m.addSeparator()
+        joint = m.addMenu("Joint")
+        joint.setToolTipsVisible(True)
+        for k in any_[:60]:
+            sub = joint.addMenu(f"To {self._word(k)}")
+            sub.setToolTipsVisible(True)
+            for moves, (word, tip) in JOINT_TIPS.items():
+                sub.addAction(word, lambda k=k, moves=moves: self.joint(kids, k, moves)).setToolTip(tip)
+        if not any_:
+            joint.addAction("No Other Object").setEnabled(False)
         held = [k for k in kids if CN.rows(self.graph, k)]
         m.addSeparator()
         m.addAction("Clear Constraints", lambda: [self.win._graph_edit("remove_constraint", object=k) for k in held]).setEnabled(bool(held))

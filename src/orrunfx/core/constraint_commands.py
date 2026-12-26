@@ -12,7 +12,7 @@ from . import constraints as CN
 from . import scene_objects as SO
 from . import validate as V
 
-CONSTRAINT_COMMANDS = ("add_constraint", "set_constraint", "remove_constraint", "object_constraints")
+CONSTRAINT_COMMANDS = ("add_constraint", "joint_objects", "set_constraint", "remove_constraint", "object_constraints")
 CONSTRAINT_READS = ("object_constraints",)
 CHEST = ("c_spine3", "spine3", "spine_03", "chest", "upperchest", "spine2", "spine_02", "neck", "c_neck", "head")
 
@@ -38,12 +38,14 @@ class ConstraintCommands:
     _shape: Any
     _write_channel: Any
     object_box: Any
+    attach_object: Any
 
     def add_constraint(self, objects: Any, type: str, target: str = "", part: str = "", values: dict | None = None, frame: float = 0.0) -> dict:
         """Make objects aim at, travel along or trail behind something; keyed moves of what they follow are followed on every frame.
         ``type``: track_to (aims an axis at the target, stays upright), damped_track (the shortest turn to it), locked_track (turns only
         about one axis, as a turret), follow_path (along the curve that ``target`` is made from, in ``frames`` frames from ``frame``
-        on), lag (follows its own keys, parent or path late and softly) or spring (swings past them and settles). ``target`` is any
+        on), lag (follows its own keys, parent or path late and softly), spring (swings past them and settles) or joint (joint_objects sets
+        one up). ``target`` is any
         object or character; ``part`` one joint of a character ("c_head"; none: its chest), or 1 or 3 points of a mesh. ``values`` are more
         settings (object_constraints lists them). Lamps and cameras aim along their view; other things along -Y, their front.
         One undo step."""
@@ -77,9 +79,64 @@ class ConstraintCommands:
             self._put_stages(CN.LABELS[type], {k: {CN.KEY: v} for k, v in new.items()}, on)
         return {"added": [{"object": k, "id": id_} for k, id_ in zip(kids, made, strict=True)]}
 
+    def joint_objects(self, object: str, to: str, moves: str = "hinge", point: list | None = None, axis: list | None = None,
+                      limits: list | None = None, limits_2: list | None = None, part: str = "", frame: float = 0.0) -> dict:  # fmt: skip
+        """Joint an object onto another one: it goes along with ``to`` (as attach_object; ``part`` a character's joint) and moves on it as
+        ``moves`` says: hinge (turns about ``axis``: a door, a lid, a wheel), slider (along it: a drawer), piston (along it and about it) or
+        ball (any way: a hip, a tow bar). ``point`` [x, y, z] is where the joint is and ``axis`` which way, in the scene as it stands at
+        ``frame``; left out, it is where the two meet, along the longest side of that. ``limits`` [lower, upper] in degrees, metres for a
+        slider or piston; ``limits_2`` a piston's turn, or a ball's lean ([0, most]). Move it with set_constraint(object, id, {"value": 45},
+        frame): value is the turn or the way along, value_2 a piston's turn, and value_2 and value_3 a ball's lean to either side. An
+        object has one joint: another replaces it. To let the simulation move jointed parts, use add_joint. One undo step."""
+        from .commands import CommandError, _check
+
+        _check(V.check_number, frame, "frame", -1e6, 1e6)
+        kinds = CN.FIELDS["joint"]["moves"][0]
+        if moves not in kinds:
+            raise CommandError(f"moves is one of {', '.join(kinds)}; got {moves!r}")
+        for word, v, n in (("point", point, 3), ("axis", axis, 3), ("limits", limits, 2), ("limits_2", limits_2, 2)):
+            if v is not None and (not isinstance(v, (list, tuple)) or len(v) != n):
+                raise CommandError(f"{word} is a list of {n} numbers")
+            for x in v or ():
+                _check(V.check_number, x, word, -1e6, 1e6)
+        key, _ = self._child(object)
+        on = to if to in self.scene.object_names() else self._child(to)[0]
+        if point is None or axis is None:
+            a, b = self.object_box(key, frame), self.object_box(on, frame)
+            lo, hi = np.maximum(a[0], b[0]), np.minimum(a[1], b[1])
+            at = 0.5 * (lo + hi)
+            long = np.abs(hi - lo) if (hi > lo).any() else a[1] - a[0]
+            point = [float(x) for x in at] if point is None else point
+            axis = np.eye(3)[int(np.argmax(long))].tolist() if axis is None else axis
+        if not np.linalg.norm(axis) > 1e-6:
+            raise CommandError("axis can't be all 0")
+        have = [c for c in CN.rows(self.scene.graph, key) if c["type"] != "joint"]
+        gone = [c["id"] for c in CN.rows(self.scene.graph, key) if c["type"] == "joint"]
+        with self._as_one(f"joint {self._name(key)} to {self._name(on)}"):
+            if gone:
+                self._put_stages("constraint", {key: {CN.KEY: have or None}})
+                for id_ in gone:
+                    self._forget_keys(key, id_)
+            now = AT.parent_at(self.scene.graph, key, frame)
+            if now is None or now.parent != on or now.part != part:
+                self.attach_object([key], on, part=part, frame=frame)
+            F = np.linalg.inv(self._places(frame).hung(key))
+            c = {"type": "joint", "id": CN.fresh_id(have, "joint"), "moves": moves, "anchor": [round(float(x), 6) for x in F[:3, :3] @ point + F[:3, 3]],
+                 "axis": [round(float(x), 6) for x in CN._unit(F[:3, :3] @ np.asarray(axis, float))]}  # fmt: skip
+            if limits is not None or limits_2 is not None:
+                c |= {"limited": True, "lower": -CN.BIG, "upper": CN.BIG}
+            if limits is not None:
+                c |= {"lower": float(limits[0]), "upper": float(limits[1])}
+            if limits_2 is not None:
+                c |= {"lower_2": float(limits_2[0]), "upper_2": float(limits_2[1])}
+            rows = [self._checked(c), *have]  # first, so that what aims or trails does so from where the joint has it
+            self._can_follow(key, "", rows)
+            self._put_stages("joint", {key: {CN.KEY: rows}}, on)
+        return {"object": key, "to": on, "id": c["id"], "point": [float(x) for x in point], "axis": [float(x) for x in axis]}
+
     def set_constraint(self, object: str, constraint: str, values: dict | None = None, frame: float | None = None, index: int | None = None) -> dict:
         """Change settings of one constraint (its id, from object_constraints). With ``frame``, the numbers in ``values`` are keyed there;
-        influence, offset and offset_factor can be keyed. ``index`` moves it to that place in the order they work in (0: first).
+        influence, offset, offset_factor and a joint's value, value_2 and value_3 can be keyed. ``index`` moves it to that place in the order they work in (0: first).
         Returns object_constraints(object). One undo step."""
         from .commands import CommandError, _check
 
@@ -175,7 +232,8 @@ class ConstraintCommands:
 
         if "target" not in CN.FIELDS[type]:
             if target or part:
-                raise CommandError(f"{type} takes no target: it trails the object's own keys, parent and earlier constraints")
+                raise CommandError(f"{type} takes no target: it " + ("moves the object on what it is attached to; joint_objects does both" if type == "joint"
+                                                                          else "trails the object's own keys, parent and earlier constraints"))
             return "", ""
         if not isinstance(target, str) or not target:
             raise CommandError(f"{type} needs a target: " + ("an object made from a curve (curve_new)" if type == "follow_path" else "any object or character"))

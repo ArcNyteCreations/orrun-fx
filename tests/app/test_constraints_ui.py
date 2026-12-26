@@ -121,3 +121,41 @@ def test_a_lamp_in_the_lighting_card(app, w):
     p.reload()
     box = [x for x in p.findChildren(PropPanel) if x.accessibleName() == "Constraints"][-1]
     assert any(c.text() == "Track To" and c.isChecked() for c in box.findChildren(QCheckBox))
+
+
+def test_a_hinge_from_the_menu_is_dragged_by_its_ring(app, w):
+    from orrunfx.app.handles_view import Drag
+
+    a, b = two(app, w)
+    w.ops.set_picked([a, b])
+    settle(app, w)
+    m = QMenu()
+    w.ops.fill_constraints(m)
+    item(m, "Joint", f"To {w.ops._word(b)}", "Hinge").trigger()
+    settle(app, w)
+    assert w.engine.object_attachment(a)["to"] == b
+    w.ops.set_picked([a])
+    settle(app, w)
+    named(w, "Limits", QCheckBox).click()
+    settle(app, w)
+    assert named(w, "To", QDoubleSpinBox).value() == 90.0
+    joint = lambda: w.engine.object_constraints(a)["constraints"][0]["values"]  # noqa: E731
+    w._refresh_handles()
+    g = next(g for g in w.viewport.handles if getattr(g, "object_joint", False))
+    cam, h = w.viewport.camera, w.viewport.height()
+    ring = next(s for s in g.shapes(cam, h) if s.part == "value").lines
+    eye = cam.eye()
+    ray = lambda p: (eye, (p - eye) / np.linalg.norm(p - eye))  # noqa: E731
+    at = lambda p: cam.project(p[None], w.viewport.width(), h)[0][0]  # noqa: E731
+    drag = Drag(g, "value", cam, h, ray(ring[0]), at(ring[0]))
+    args = drag.args(ray(ring[20]), at(ring[20]))
+    w._on_handle(g, "value", args, False)
+    w._on_handle(g, "value", args, True)
+    settle(app, w)
+    assert abs(joint()["value"]) == 0.0 or 40 < joint()["value"] < 75
+    w._on_handle(g, "value", {"by": 200.0}, True)
+    settle(app, w)
+    assert joint()["value"] == 90.0
+    named(w, "Joint", QComboBox).setCurrentIndex(1)
+    settle(app, w)
+    assert joint()["moves"] == "slider" and named(w, "Along", QDoubleSpinBox) is not None

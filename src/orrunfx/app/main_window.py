@@ -9060,6 +9060,11 @@ class MainWindow(QMainWindow):
                         gizmos = [HV.Gizmo(node, t, H.describe(H.spec(t, active), p))]
                 except (G.GraphError, H.HandleError, KeyError, ValueError) as e:
                     self._log("error", f"handles: {e}", {})
+        if not rig and not self._brushing():  # its joint on what it hangs on, whatever tool is in hand
+            from . import object_joint
+
+            if (joint := object_joint.gizmo(self, (self.ops.meant() or [None])[-1])) is not None:
+                gizmos = [*gizmos, joint]
         gizmos = rig or gizmos
         lamp = self._light_gizmo()  # the Light verb: the lamp picked in the Lighting card
         if lamp is not None:
@@ -9555,6 +9560,10 @@ class MainWindow(QMainWindow):
             return self.rig.on_drag(gizmo, part, args, final)
         if getattr(gizmo, "creature", False):
             return self.creature_window.on_drag(part, args, final)
+        if getattr(gizmo, "object_joint", False):
+            from . import object_joint
+
+            return object_joint.on_drag(self, gizmo, part, args, final)
         if getattr(gizmo, "light", False):
             return self._on_light_handle(gizmo, part, args, final)
         frame = float(self.slider.value())

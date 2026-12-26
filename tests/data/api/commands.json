@@ -1979,6 +1979,17 @@
    "frame": "optional",
    "objects": "required"
   },
+  "joint_objects": {
+   "axis": "optional",
+   "frame": "optional",
+   "limits": "optional",
+   "limits_2": "optional",
+   "moves": "optional",
+   "object": "required",
+   "part": "optional",
+   "point": "optional",
+   "to": "required"
+  },
   "key_object": {
    "frame": "required",
    "object": "required",
@@ -3066,6 +3077,11 @@
   "rig_mode": {
    "mode": "required",
    "node": "required"
+  },
+  "rig_parent": {
+   "node": "required",
+   "parts": "required",
+   "to": "required"
   },
   "rig_part_add": {
    "forward": "optional",

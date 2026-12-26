@@ -1223,7 +1223,8 @@ def add_constraint(objects: Any, type: str, target: str = '', part: str = '', va
     Make objects aim at, travel along or trail behind something; keyed moves of what they follow are followed on every frame.
     ``type``: track_to (aims an axis at the target, stays upright), damped_track (the shortest turn to it), locked_track (turns only
     about one axis, as a turret), follow_path (along the curve that ``target`` is made from, in ``frames`` frames from ``frame``
-    on), lag (follows its own keys, parent or path late and softly) or spring (swings past them and settles). ``target`` is any
+    on), lag (follows its own keys, parent or path late and softly), spring (swings past them and settles) or joint (joint_objects sets
+    one up). ``target`` is any
     object or character; ``part`` one joint of a character ("c_head"; none: its chest), or 1 or 3 points of a mesh. ``values`` are more
     settings (object_constraints lists them). Lamps and cameras aim along their view; other things along -Y, their front.
     One undo step.
@@ -1234,7 +1235,7 @@ def add_constraint(objects: Any, type: str, target: str = '', part: str = '', va
 def set_constraint(object: str, constraint: str, values: dict | None = None, frame: float | None = None, index: int | None = None) -> dict:
     """
     Change settings of one constraint (its id, from object_constraints). With ``frame``, the numbers in ``values`` are keyed there;
-    influence, offset and offset_factor can be keyed. ``index`` moves it to that place in the order they work in (0: first).
+    influence, offset, offset_factor and a joint's value, value_2 and value_3 can be keyed. ``index`` moves it to that place in the order they work in (0: first).
     Returns object_constraints(object). One undo step.
 
     [group: objects; changes the scene (undoable)]
@@ -1254,6 +1255,22 @@ def object_constraints(object: str) -> dict:
     keys], problem: why it does nothing, or ""}]}.
 
     [group: objects; reads only]
+    """
+
+
+# --- other -----------------------------------------------------------------------------------------------
+
+def joint_objects(object: str, to: str, moves: str = 'hinge', point: list | None = None, axis: list | None = None, limits: list | None = None, limits_2: list | None = None, part: str = '', frame: float = 0.0) -> dict:
+    """
+    Joint an object onto another one: it goes along with ``to`` (as attach_object; ``part`` a character's joint) and moves on it as
+    ``moves`` says: hinge (turns about ``axis``: a door, a lid, a wheel), slider (along it: a drawer), piston (along it and about it) or
+    ball (any way: a hip, a tow bar). ``point`` [x, y, z] is where the joint is and ``axis`` which way, in the scene as it stands at
+    ``frame``; left out, it is where the two meet, along the longest side of that. ``limits`` [lower, upper] in degrees, metres for a
+    slider or piston; ``limits_2`` a piston's turn, or a ball's lean ([0, most]). Move it with set_constraint(object, id, {"value": 45},
+    frame): value is the turn or the way along, value_2 a piston's turn, and value_2 and value_3 a ball's lean to either side. An
+    object has one joint: another replaces it. To let the simulation move jointed parts, use add_joint. One undo step.
+
+    [group: other; changes the scene (undoable)]
     """
 
 
@@ -2939,6 +2956,15 @@ def rig_body(node: str, body: str, parts: list, density: float | None = None) ->
     """
     Make ``body`` the group of owner shapes ``parts`` (Edit mode Part names): they move together. A part
     in another body leaves it; an empty list removes the body (and the joints that use it).
+
+    [group: rig; changes the scene (undoable)]
+    """
+
+def rig_parent(node: str, parts: list, to: str) -> dict:
+    """
+    Parent ``parts`` to ``to`` (a part, body or bone): they go where it goes, and stay where they are now. A body
+    that already has a joint keeps it and turns on ``to`` instead; one with none is fixed to it. ``to`` "world" lets go:
+    what was only fixed is free again. One undo step.
 
     [group: rig; changes the scene (undoable)]
     """
