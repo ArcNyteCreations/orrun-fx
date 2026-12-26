@@ -139,7 +139,7 @@ def join(scene, character: str, garment: str) -> dict:
 
 def room_worn(scene, character: str) -> float | None:
     """The arm room what a person wears now needs [m]; None when they wear nothing sewn."""
-    from ..character.arm_room import needed
+    from ..character.clothed_arms import needed
 
     on = {n for r in scene.outfits if r["character"] == character for n in r["pieces"]}
     return needed([g for g in scene.garments if g.name in on]) if on else None

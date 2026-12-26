@@ -101,13 +101,13 @@ def tops(o: O.Outfit, pieces: list[O.Piece], f: O.Frame, prof: O.Profile, out: O
         b = O.block(o, p, f, *_padding(o, p, out))
         own = 0.0
         if p.sleeves != "none":
-            reach = max(f.arm_reach(s, 0.05, 0.05 + b.sleeve + b.cap_h) for s in ("l", "r"))
-            own = max(reach + 0.02, b.wc / (2 * math.pi * 0.9), under + O.LAYER_GAP if under else 0.0)
+            own = max(*(O.lay_sleeve(p, f, b, s)[1] for s in ("l", "r")), under + O.LAYER_GAP if under else 0.0)
             if p.cuffs == "turned":
                 own += PLY
         gap = 2 * max(own, under) + 0.02 if max(own, under) else 0.0
         _one(o, p, f, b, prof, out, gap, under)
-        under = max(under, own)
+        # a person's clothes go on one after the other: what the next goes over has been sewn to the arm by then
+        under = max(under, b.wc / (2 * math.pi) + 0.006 if own and getattr(f, "wearer", None) is not None else own)
     return under
 
 
@@ -178,11 +178,10 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         seams.append(Seam(pn, e["shoulder"], "back", B[f"shoulder_{back_of[s]}"]))
     # -- sleeves and cuffs
     if p.sleeves != "none" and p.sides != "open":
-        room = max(0.0, under + O.LAYER_GAP - max(f.arm_reach(s, 0.05, 0.05 + b.sleeve + b.cap_h) for s in ("l", "r")) - 0.02) if under else 0.0
         if p.cuffs == "band":
             b.wrist = b.wc  # gathered into the band
         holes = {s: ((pn, e["arm"]), ("back", B[f"arm_{back_of[s]}"])) for s, (pn, e) in sides.items()}
-        laid = O._sleeves(p, f, b, mat, holes, panels, seams, room=room)
+        laid = O._sleeves(p, f, b, mat, holes, panels, seams, least=under + O.LAYER_GAP if under else 0.0)
         if p.cuffs != "none":
             _cuffs(p, f, b, mat, laid, panels, seams, o.body.height / 1.75)
     O._orient(panels, seams)

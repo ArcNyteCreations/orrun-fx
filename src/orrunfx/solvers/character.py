@@ -117,13 +117,13 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
 
 def worn_pose(c: Character, euler: dict, made=None) -> dict:
     """The pose ``euler`` as the character can take it in what they wear: with the arms clear of the breastplate (``made``: the
-    armor, when it is at hand), and of the body as sewn clothes need it (character/arm_room.py)."""
+    armor, when it is at hand), and of the body as sewn clothes need it (character/clothed_arms.py)."""
     if c.armor:
         from ..character.armory import with_room as beside_plates
 
         euler = beside_plates(c.package, c.armor, c.outfit, load_character(c), euler, made)
     if c.arm_room:
-        from ..character.arm_room import with_room
+        from ..character.clothed_arms import with_room
 
         euler = with_room(c.package, load_character(c), euler, c.arm_room)
     return euler

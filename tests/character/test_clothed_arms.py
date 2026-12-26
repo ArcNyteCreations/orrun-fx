@@ -1,9 +1,9 @@
-"""Arm room (character/arm_room.py): a dressed person's arms are held clear of their body."""
+"""Arm room (character/clothed_arms.py): a dressed person's arms are held clear of their body."""
 
 import numpy as np
 import pytest
 
-from orrunfx.character import arm_room
+from orrunfx.character import clothed_arms as arm_room
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.solvers.character import load_character, pose_at, worn_pose, worn_pose_at
 

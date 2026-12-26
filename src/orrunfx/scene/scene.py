@@ -744,7 +744,7 @@ class Character:
     outfit: dict[str, Any] = field(default_factory=dict)
     # format 51 (docs/plans/plate-armor.md): the plate armor worn over it, as choices (character.armor.settings_of); {}: none
     armor: dict[str, Any] = field(default_factory=dict)
-    # format 53 (docs/plans/sewn-costumes.md): how far [m] the arms are held clear of the body (character/arm_room.py); 0: as animated
+    # format 53 (docs/plans/sewn-costumes.md): how far [m] the arms are held clear of the body (character/clothed_arms.py); 0: as animated
     arm_room: float = 0.0
     fps: float = 24.0
 

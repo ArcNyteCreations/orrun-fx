@@ -748,21 +748,30 @@ def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     prof.add(z_of, r_of, np.linspace(0.0, h, 60))
 
 
-def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, seams: list, t0: float = 0.09, room: float = 0.0) -> dict:
-    """Both sleeves, sewn into ``holes`` (side: the front's and the back's (panel, edge)). ``t0``: a sleeve starts this far down
-    the arm, clear of the body, and the seams pull it up; ``room``: how much wider than bare its tube starts, over sleeves
-    under it. Returns each side's (tube radius, height along the arm of its hem)."""
+def lay_sleeve(p: Piece, f: Frame, b: Block, side: str) -> tuple[float, float]:
+    """How far down the arm a sleeve starts, clear of the body (the seams pull it up), and how wide its tube starts: a bent arm fits
+    in, and the hand. On a real arm a long sleeve stays as close as it can: the wider the tube, the wider its seam stands open, and an
+    opening wider than the hand closes behind it."""
+    j, d = f.joints[side], f.arm_dir[side]
+    long = b.sleeve + b.cap_h
+    t0, clear = (0.035, 0.008) if p.sleeves == "long" and f.arm_path(side) is not None else (0.09, 0.02)
+    if p.sleeves == "short":  # its hem starts above the belt line, so a belt can start inside it
+        hem_low = j[2] + d[2] * (t0 + long) - b.wc / (2 * math.pi) * math.sqrt(max(1 - d[2] ** 2, 0.0))
+        t0 = max(0.03, t0 - max(0.0, f.z_hip + 0.07 - hem_low) / max(-d[2], 0.2))
+    below = CUFF + 0.01 if p.cuffs == "band" else 0.0  # the cuff starts past the hem, as wide as the sleeve
+    return t0, max(f.arm_reach(side, t0, t0 + long + below) + clear, b.wc / (2 * math.pi * 0.9))
+
+
+def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, seams: list, least: float = 0.0) -> dict:
+    """Both sleeves, sewn into ``holes`` (side: the front's and the back's (panel, edge)). ``least``: how wide the tubes start at least,
+    over sleeves under them. Returns each side's (tube radius, height along the arm of its hem)."""
     wc, cap_h, wrist, length = b.wc, b.cap_h, b.wrist, b.sleeve
     q = [(-wrist / 2, 0.0), (wrist / 2, 0.0), (wc / 2, length), (0.0, length + cap_h), (-wc / 2, length)]
     laid = {}
     for side in ("l", "r"):
         j, d = f.joints[side], f.arm_dir[side]
-        # a short sleeve's hem starts above the belt line, so a belt can start inside it
-        hem_low = j[2] + d[2] * (t0 + length + cap_h) - wc / (2 * math.pi) * math.sqrt(max(1 - d[2] ** 2, 0.0))
-        t_side = max(0.03, t0 - max(0.0, f.z_hip + 0.07 - hem_low) / max(-d[2], 0.2)) if p.sleeves == "short" else t0
-        # the sleeve starts as a tube around the arm's line, wide enough for a bent arm too
-        below = CUFF + 0.01 if p.cuffs == "band" else 0.0  # the cuff starts past the hem, as wide as the sleeve
-        r_s = max(f.arm_reach(side, t_side, t_side + length + cap_h + below) + 0.02 + room, wc / (2 * math.pi * 0.9))
+        t_side, r_s = lay_sleeve(p, f, b, side)
+        r_s = max(r_s, least)
         n = np.array([-d[2], 0.0, d[0]]) if d[0] > 0 else np.array([d[2], 0.0, -d[0]])
         n = (n if n[2] > 0 else -n) / np.linalg.norm(n)  # up and out
         yv = -d

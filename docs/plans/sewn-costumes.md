@@ -55,7 +55,7 @@ Arc's knight picture (2026-12-25, 6:33 PM Pacific, sent to the armor thread). Th
 - **Buttons that open.** Tried in the solver for the first time, a front held by its buttons froze the whole coat: a shut snap's two triangles collided with each other.
   And letting go rounded its strength to zero, which the solver refuses. Both cured, with a test that opens a coat.
 - **Arm room.** The walk puts the right hand 7 cm through the hip, dressed or not. Cloth between the two had nowhere to go, and 60 cm2 of skin showed.
-  Arms now swing out by what the clothes need, 13 to 16 degrees at most in the walk, set by the clothes and changeable (`character/arm_room.py`).
+  Arms now swing out by what the clothes need, 13 to 16 degrees at most in the walk, set by the clothes and changeable (`character/clothed_arms.py`).
 - **Interfacing.** The first coat's front stood up in a ridge that hid its buttons. Tailors stiffen that strip and the collar from inside; so do we now.
 - **Pleats** rest folded in bending only. Their size is the flat cloth's: a fold that opens towards the hem had squeezed 160 triangles flat.
 - **Old scenes and the numpy fallback** are not tested (Arc, 2026-12-25): "we dont need to test old scenes, and we need to stop testing the fallback".
