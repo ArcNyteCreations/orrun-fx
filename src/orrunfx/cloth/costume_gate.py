@@ -38,7 +38,7 @@ COSTUMES = {
     "knight": "a quilted canvas gambeson, a mail hauberk to the thigh, a wool tabard to the knee, a leather belt, a long ragged wool cloak with a steel clasp, a wool scarf",
 }
 # what a fit must reach
-WIDEST_SEAM, DEEPEST, STRETCHED = 0.012, 0.005, 0.05  # [m], [m], share at the 99th percentile
+WIDEST_SEAM, DEEPEST, STRETCHED = 0.012, 0.005, 0.05  # (seam: past the cloth's own thickness, as padded edges lie side by side) [m], [m], share at the 99th percentile
 STRETCHED_BELT = 0.10
 SHOWS = 4e-4  # [m2] covered skin seen through the cloth, on average from thirteen sides: a patch of 2 by 2 cm
 
@@ -80,7 +80,7 @@ def measure(garments, shapes: dict, gaps: dict, body: np.ndarray, tris: np.ndarr
         e = np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1), axis=0)
         long = np.linalg.norm(rest[e[:, 0]] - rest[e[:, 1]], axis=1)
         stretch = np.linalg.norm(x[e[:, 0]] - x[e[:, 1]], axis=1) / np.maximum(long, 1e-9) - 1.0
-        out[g.name] = {"points": len(x), "gap_mm": round(1e3 * gaps.get(g.name, 0.0), 2), "deep_mm": round(1e3 * float(deep[~held].max(initial=-1.0)), 2),
+        out[g.name] = {"points": len(x), "gap_mm": round(1e3 * gaps.get(g.name, 0.0), 2), "thick_mm": round(2e3 * g.contact_offset, 2), "deep_mm": round(1e3 * float(deep[~held].max(initial=-1.0)), 2),
                        "fold_mm": round(1e3 * float(deep[held].max(initial=0.0)), 2),
                        "stretch": [round(100 * float(q), 2) for q in np.percentile(stretch, [50, 99, 100])]}  # fmt: skip
         names = np.array([p.name for p in g.panels])[np.asarray(gm.vertex_panel)]
@@ -133,12 +133,12 @@ def showing(tuck, skin: np.ndarray, cloth: np.ndarray, cloth_tris: np.ndarray, p
 
 def verdict(name: str, m: dict) -> list[str]:
     most = STRETCHED_BELT if name.endswith("belt") else STRETCHED
-    return [w for w, bad in ((f"seam {m['gap_mm']} mm open", m["gap_mm"] > 1e3 * WIDEST_SEAM), (f"{m['deep_mm']} mm in the skin", m["deep_mm"] > 1e3 * DEEPEST),
+    return [w for w, bad in ((f"seam {m['gap_mm']} mm open", m["gap_mm"] - m["thick_mm"] > 1e3 * WIDEST_SEAM), (f"{m['deep_mm']} mm in the skin", m["deep_mm"] > 1e3 * DEEPEST),
                              (f"stretched {m['stretch'][1]} %", m["stretch"][1] > 100 * most)) if bad]  # fmt: skip
 
 
 def played(e, who: str, frames: int, every: int = 6) -> dict:
-    """The shot itself, stepped: how far the first frame is from the kept shape, and the deepest and widest of the rest."""
+    """The shot itself, stepped: how much further than the body the cloth is from the kept shape after a frame, and the deepest and widest of the rest."""
     from .tuck import drawn, of_outfit
     from .worn import starts
 
@@ -162,6 +162,8 @@ def played(e, who: str, frames: int, every: int = 6) -> dict:
                 first = max(first, float(np.percentile(np.linalg.norm(x - kept[g.name], axis=1), 99)))  # (a free hem still swings a little)
             deep[g.name] = max(deep.get(g.name, -1.0), float(depth(x, body, tris).max()))
             gap[g.name] = max(gap.get(g.name, 0.0), float(cloth.seam_gap(g.name)))
+    skin = e.sim.solvers["cloth"].bodies[who][1]  # a shot that starts on the move takes the cloth along
+    first = max(0.0, first - float(np.linalg.norm(skin[min(1, len(skin) - 1)] - skin[0], axis=1).max()))
     return {"frames": frames, "first_mm": round(1e3 * first, 2), "shows_cm2": shows, "deep_mm": {n: round(1e3 * v, 2) for n, v in deep.items()},
             "gap_mm": {n: round(1e3 * v, 2) for n, v in gap.items()}}  # fmt: skip
 
@@ -222,7 +224,7 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
             faults.append(f"{motion}: {max(shot['shows_cm2'])} cm2 of covered skin shows")
         if shot["first_mm"] > 1.0:
             faults.append(f"{motion}: the first frame is {shot['first_mm']} mm from the kept shape")
-        faults += [f"{motion} {n}: seam {v} mm open" for n, v in shot["gap_mm"].items() if v > 1e3 * WIDEST_SEAM]
+        faults += [f"{motion} {n}: seam {v} mm open" for n, v in shot["gap_mm"].items() if v - stages[-1]["pieces"][n]["thick_mm"] > 1e3 * WIDEST_SEAM]
     return {"costume": costume, "who": who, "motion": motion, "shot": shot, "ignored": said.get("ignored", []), "stages": stages, "shows_cm2": round(1e4 * shows, 1), "faults": faults}
 
 

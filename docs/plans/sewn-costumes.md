@@ -61,7 +61,7 @@ clothes at rest for cutting plates clear of them; `armory.colliders(character, t
 ## Checks
 | Check | Limit |
 | --- | --- |
-| Seams shut after fitting, on a woman, a man, a child of 9 and an elder of 75 | widest gap under 12 mm |
+| Seams shut after fitting, on a woman, a man, a child of 9 and an elder of 75 | widest gap under 12 mm, past the thickness of padded cloth |
 | Cloth inside the body at rest | no point deeper than 5 mm |
 | Covered skin that shows through the cloth, posed and through a walk and a sit | under 4 cm2 from an average side |
 | Fabric stretch, 99th percentile | under 5 % (belt 10 %) |
