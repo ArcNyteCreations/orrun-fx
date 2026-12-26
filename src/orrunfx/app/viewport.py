@@ -824,12 +824,12 @@ class ViewportControls(ViewPanes):
         """A pinned bench frame leaves the shot less than the window: back the camera off so what was just framed
         fits the shot's shorter side (``frame_room()`` -> (w, h) px the shot keeps; set by the Stage)."""
         room = getattr(self, "frame_room", None)
-        if room is None or not self.whole():
+        if self.whole() and room is None:
             return
-        w, h = room()
+        w, h = room() if self.whole() else self.view_rect()[2:]  # (an area narrower than it is high fits its width)
         side = min(int(w), int(h))
-        if 0 < side < self.height():
-            self.camera.distance *= self.height() / side
+        if 0 < side < self.view_height():
+            self.camera.distance *= self.view_height() / side
 
     def shows_floor(self) -> bool:
         """Whether the lighting's solid floor is on (the Render page's Floor, the overlays menu)."""

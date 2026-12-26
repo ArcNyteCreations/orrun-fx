@@ -245,6 +245,7 @@ class AreaLayouts:
             cam.set_view(how)
         if box is not None:
             cam.frame(*box)
+            v._fit_room()
 
     def _close_box(self, box):
         """The head of the person worked on, else the middle of what is picked."""

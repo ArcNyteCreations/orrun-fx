@@ -8858,9 +8858,16 @@ class MainWindow(QMainWindow):
         # top centre, in the row of the view's own controls (Blender's header); a narrow view gives it the next row
         left, right = st.hud_left.geometry().right() + 12, st.hud_right.x() - 12
         y = st.hud_y() + (st.hud_left.height() - bar.height()) // 2
-        x = max(left, st.shot_rect().center().x() - bar.width() // 2)
+        area = st.split.main_rect()
+        room = st.shot_rect() if area is None else area
+        if area is not None:
+            y += area.top() + 3 - st.hud_y()
+        x = max(left, room.center().x() - bar.width() // 2)
         if x + bar.width() > right:
-            x, y = max(st.left_x(), st.shot_rect().center().x() - bar.width() // 2), y + st.hud_left.height() + 2
+            low = max(st.left_x(), room.left() + 6)
+            x, y = max(low, room.center().x() - bar.width() // 2), y + st.hud_left.height() + 2
+            if area is not None and x + bar.width() > st.axis_ball.x():  # a narrow area: a row of its own under the view's text
+                x, y = low, st.view_text.geometry().bottom() + 4
         bar.move(x, y)
 
     def handle_target(self, graph: dict | None = None) -> str | None:

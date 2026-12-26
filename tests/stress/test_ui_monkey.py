@@ -3335,6 +3335,7 @@ def test_split_areas_mixed_with_everyday_steps(app, window, errors, seed):
 
     r = random.Random(seed)
     w = window
+    w.set_shading("solid")  # quick to draw
     for i in range(50):
         k = r.random()
         if k < 0.55:
