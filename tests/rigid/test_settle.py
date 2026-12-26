@@ -81,3 +81,48 @@ def test_an_empty_shape_is_refused(bad):
     P, T = boxes(((0, 0, 0), (0.05, 0.05, 0.05)))
     with pytest.raises((S.SettleError, ValueError)):
         S.settle([S.Thing("cube", S.MeshShape(P * bad, T))], [], plane=0.0)
+
+
+def test_solids_that_drift_go_back_to_their_places_with_the_same_momentum_and_spin():
+    from scipy.spatial.transform import Rotation
+
+    from orrunfx.rigid.core import Part, RigidCore
+
+    rng = np.random.default_rng(3)
+    hulls = [h for lo, hi in (((0, 0, 0), (0.3, 0.04, 0.03)), ((0.3, -0.05, -0.02), (0.36, 0.09, 0.05)), ((0.1, 0.04, 0.0), (0.13, 0.08, 0.03)))
+             for h in S.solids(S.MeshShape(*boxes((lo, hi))))]  # fmt: skip
+    hulls += S.solids(S.MeshShape(*boxes(((0, 0, 0), (0.1, 0.1, 0.1)))))
+    bodies = [Part(h, h.com + [40.0, -30.0, 5.0]) for h in hulls]
+    n = len(hulls) - 1
+    core = RigidCore(bodies, [])
+    try:
+        turn = Rotation.from_rotvec([0.7, -1.1, 2.0])
+        off = Rotation.from_rotvec(rng.normal(0, 0.02, (n + 1, 3)))
+        x = turn.apply([h.com for h in hulls]) + rng.normal(0, 1e-3, (n + 1, 3)) + [40.0, -30.0, 5.0]
+        q, v = (off * turn).as_quat(), rng.normal(0, 1.0, (n + 1, 6))
+        for name, a in (("x", x), ("lo", x - x.astype(np.float32)), ("q", q), ("v", v)):
+            core.write(name, a)
+        whole = S.Whole(core, bodies, [list(range(n)), [n]], np.zeros(n + 1))
+        rec = core.rp.record()
+        whole.record(rec, core.info.device_address, 1e-3, 0)
+        rec.end()
+        rec.submit()
+        rows = lambda k, w: S._rows(core, k, w)[: n + 1].astype(float)  # noqa: E731
+        X, Q, V = rows("x", 3) + rows("lo", 3), Rotation.from_quat(rows("q", 4)), rows("v", 6)
+    finally:
+        core.close()
+    m = np.array([h.volume for h in hulls])[:n]
+
+    def kept(x, R, v):
+        c = m @ x[:n] / m.sum()
+        world = np.einsum("nij,njk,nlk->nil", R[:n], [h.inertia for h in hulls[:n]], R[:n])
+        return c, m @ v[:n, :3], (np.cross(x[:n] - c, m[:, None] * v[:n, :3]) + np.einsum("nij,nj->ni", world, v[:n, 3:])).sum(0)
+
+    for now, was in zip(kept(X, Q.as_matrix(), V), kept(x, (off * turn).as_matrix(), v), strict=True):
+        np.testing.assert_allclose(now, was, rtol=2e-3, atol=1e-7)
+    for i in range(1, n):  # a whole again
+        np.testing.assert_allclose(Q[0].inv().apply(X[i] - X[0]), hulls[i].com - hulls[0].com, atol=1e-6)
+        np.testing.assert_allclose(V[i, 3:], V[0, 3:])
+    assert (Q[0] * turn.inv()).magnitude() < 0.03
+    np.testing.assert_allclose(X[n], x[n], atol=1e-6)  # what is one solid is left alone
+    np.testing.assert_allclose(V[n], v[n], atol=1e-6)

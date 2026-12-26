@@ -8,12 +8,14 @@ overlaps on the real surfaces."""
 from __future__ import annotations
 
 import math
+import struct
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 
+from ..simkit.prims import Kernels, buffer
 from .core import Part, Plane, RigidCore
 from .field_parts import GRID, _hull, _surface, convex_parts
 from .hull import Hull
@@ -366,61 +368,38 @@ def _rows(core, name: str, wide: int) -> np.ndarray:
     return a[: len(a) // wide * wide].reshape(-1, wide)
 
 
-class _Whole:
-    """Things of several solids, made stiff: after each step the solids of one go back to their places in it, with the momentum
-    and the spin they have together. The holds alone let a heavy and a light solid work against each other until the thing jumps."""
+class Whole:
+    """Things of several solids, made stiff on the GPU after each substep (simkit/shaders/rigid_whole.slang)."""
 
-    def __init__(self, bodies: list[Part], groups: list[list[int]]):
-        from scipy.spatial.transform import Rotation
+    SOLID = 20  # numbers a solid, as in the shader
 
-        self.R = Rotation
-        self.n = len(bodies)
-        self.of = np.repeat(np.arange(len(groups)), [len(g) for g in groups])
-        self.many = np.array([len(g) > 1 for g in groups])
-        self.m = np.array([b.hull.volume * b.density for b in bodies])
-        self.I = np.stack([b.hull.inertia * b.density for b in bodies])
+    def __init__(self, core: RigidCore, bodies: list[Part], groups: list[list[int]], rim: np.ndarray):
+        of = np.repeat(np.arange(len(groups)), [len(g) for g in groups])
+        m = np.array([b.hull.volume * b.density for b in bodies])
+        own = np.stack([b.hull.inertia * b.density for b in bodies])
         x = np.array([b.hull.com for b in bodies])
-        self.mass = np.bincount(self.of, self.m)
-        self.x0 = x - self._mean(x)[self.of]  # each solid's place in its thing
-        self.any = bool(self.many.any())
+        mass = np.bincount(of, m)
+        middle = np.stack([np.bincount(of, m * x[:, k]) for k in range(3)], 1) / mass[:, None]
+        turn = 0.5 * np.trace(own, axis1=1, axis2=2)[:, None, None] * np.eye(3) - own  # how much a solid's own turn counts: its spread
+        rows = np.zeros((len(bodies), self.SOLID))
+        upper = np.triu_indices(3)
+        share = mass[of]
+        rows[:, 0], rows[:, 1:4], rows[:, 16] = m / share, x - middle[of], rim
+        rows[:, 4:10], rows[:, 10:16] = own[:, *upper] / share[:, None], turn[:, *upper] / share[:, None]
+        first = np.concatenate([[0], np.cumsum([len(g) for g in groups])]).astype(np.int32)
+        self.count = len(groups)
+        self.b = [buffer(core.dev, 0, a) for a in (first, rows, np.ones(4, np.float32))]
+        raw = struct.pack("<3Qi4x", *[b.device_address for b in self.b], self.count)
+        self.info = buffer(core.dev, 0, np.frombuffer(raw, np.uint8))
+        self.kernel = Kernels.get(core.rp, "rigid_whole.slang", ("rb_whole",))["rb_whole"]
 
-    def _sum(self, v: np.ndarray) -> np.ndarray:
-        out = np.zeros((len(self.mass), *v.shape[1:]))
-        np.add.at(out, self.of, v)
-        return out
+    def record(self, rec, address: int, h: float, par: int) -> None:
+        at = self.info.device_address
+        rec.dispatch(self.kernel, self.count, struct.pack("<Qf3I", address, h, par, at & 0xFFFFFFFF, at >> 32))
 
-    def _mean(self, v: np.ndarray) -> np.ndarray:
-        return self._sum(v * self.m[:, None]) / self.mass[:, None]
-
-    def __call__(self, core: RigidCore) -> None:
-        n, on = self.n, self.many[self.of]
-        X, L, Q, V = _rows(core, "x", 3), _rows(core, "lo", 3), _rows(core, "q", 4), _rows(core, "v", 6)
-        x, v, w = X[:n].astype(float) + L[:n], V[:n, :3].astype(float), V[:n, 3:].astype(float)
-        R = self.R.from_quat(Q[:n].astype(float)).as_matrix()
-        c = self._mean(x)
-        r = x - c[self.of]
-        # the turn that fits both where the solids are and how each is turned, heavier ones first
-        A = self._sum(self.m[:, None, None] * np.einsum("ni,nj->nij", r, self.x0) + np.einsum("nij,njk->nik", R, self._weight()))
-        U, _s, Vt = np.linalg.svd(A)
-        U[:, :, 2] *= np.sign(np.linalg.det(U @ Vt))[:, None]
-        T = U @ Vt
-        r = np.einsum("nij,nj->ni", T[self.of], self.x0)
-        vc = self._mean(v)
-        world = np.einsum("nij,njk,nlk->nil", R, self.I, R)
-        spin = self._sum(np.cross(r, self.m[:, None] * v) + np.einsum("nij,nj->ni", world, w))
-        inertia = self._sum(world + self.m[:, None, None] * ((r * r).sum(1)[:, None, None] * np.eye(3) - np.einsum("ni,nj->nij", r, r)))
-        om = np.linalg.solve(inertia, spin[:, :, None])[:, :, 0][self.of]
-        x = c[self.of] + r
-        hi = x.astype(np.float32)
-        X[:n][on], L[:n][on] = hi[on], (x - hi)[on]
-        Q[:n][on] = self.R.from_matrix(T[self.of]).as_quat()[on]
-        V[:n, :3][on], V[:n, 3:][on] = (vc[self.of] + np.cross(om, r))[on], om[on]
-        for name, a in (("x", X), ("lo", L), ("q", Q), ("v", V)):
-            core.write(name, a)
-
-    def _weight(self) -> np.ndarray:
-        """How much each solid's own turn counts: its spread about its middle, along each axis."""
-        return 0.5 * np.trace(self.I, axis1=1, axis2=2)[:, None, None] * np.eye(3) - self.I
+    def calm(self, keep: float) -> None:
+        """From now on slow things keep only this share of their speed in a substep."""
+        self.b[2].copy_from_numpy(np.full(4, keep, np.float32))
 
 
 def fall(things: list[Thing], statics: list, *, gravity: float = 9.81, density: float = 1000.0, friction: float = 0.5, bounce: float = 0.0,
@@ -439,12 +418,14 @@ def fall(things: list[Thing], statics: list, *, gravity: float = 9.81, density: 
             bodies.append(Part(h, t.M[:3, :3] @ h.com + t.M[:3, 3], rotation=q, density=density, friction=friction, bounce=bounce, damping=damping))
         groups.append(ids)
     table, skip = _held(bodies, groups)
-    core = RigidCore(bodies, statics, table, skip, gravity=(0.0, 0.0, -gravity), iterations=iterations)
-    whole = _Whole(bodies, groups)
+    core = RigidCore(bodies, statics, table, skip, gravity=(0.0, 0.0, -gravity), iterations=2 * iterations)  # (of so many solids to a thing; fewer leave overlaps)
     n = len(bodies)
     local = [b.hull.verts for b in bodies]
     at0 = [np.concatenate([local[i] + bodies[i].hull.com for i in ids]) for ids in groups]
     rim = np.array([max(np.linalg.norm(local[i], axis=1).max() for i in ids) for ids in groups])[np.repeat(np.arange(len(groups)), [len(g) for g in groups])]
+
+    core.whole = whole = Whole(core, bodies, groups, rim)
+    core.break_rounds = 1  # (the holds never let go, so there is nothing to solve again)
 
     def poses() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         x = (_rows(core, "x", 3)[:n] + _rows(core, "lo", 3)[:n]).astype(float)
@@ -459,13 +440,10 @@ def fall(things: list[Thing], statics: list, *, gravity: float = 9.81, density: 
     corners = [np.array(np.meshgrid(*zip(p.min(0), p.max(0), strict=True))).reshape(3, -1).T for p in at0]
     creep = np.array([min(CREEP, SLOW * float(np.ptp(p, axis=0).max())) for p in at0])
     last = np.stack([c @ t.M[:3, :3].T + t.M[:3, 3] for c, t in zip(corners, things, strict=True)])
-    f = 0
+    f, calm = 0, False
     try:
         for f in range(1, frames + 1):  # noqa: B007 - read after the loop
-            for _ in range(substeps if whole.any else 1):
-                core.step(STEP / substeps, 1 if whole.any else substeps)
-                if whole.any:
-                    whole(core)
+            core.step(STEP / substeps, substeps)
             core.end_frame()
             if keep_path:
                 path.append(poses()[0])
@@ -480,12 +458,9 @@ def fall(things: list[Thing], statics: list, *, gravity: float = 9.81, density: 
                 last = now
                 if still:
                     break
-            if f * STEP > CALM:  # a round thing would roll for ever: real ones are not perfectly round
-                u = _rows(core, "v", 6)
-                slow = np.linalg.norm(u[:n, :3], axis=1) + rim * np.linalg.norm(u[:n, 3:], axis=1) < 0.5
-                if slow.any():
-                    u[:n][slow] *= 0.9
-                    core.write("v", u)
+            if not calm and f * STEP > CALM:  # a round thing would roll for ever: real ones are not perfectly round
+                calm = True
+                whole.calm(0.9 ** (1.0 / substeps))
         return poses()[0], still, f * STEP, path
     finally:
         core.close()

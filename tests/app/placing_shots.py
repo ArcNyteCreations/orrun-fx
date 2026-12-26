@@ -59,7 +59,8 @@ def bench(e, _out):
     for i, k in enumerate(tools):  # roughly over the table, some over others
         x, y = (i % 5 - 2) / 5.0 * wide * 0.85, (-0.18 if i < 5 else 0.2) * deep
         keys.append(prop(e, k, (c[0] + x, c[1] + y, top + 0.05 + 0.03 * (i % 3)), 37.0 * i))
-    print("tools", e.settle_objects(keys), flush=True)
+    t = time.perf_counter()
+    print("tools", e.settle_objects(keys), f"{time.perf_counter() - t:.0f} s", flush=True)
     small = [prop(e, k, (3.0 + 0.3 * i, 0, 0)) for i, k in enumerate(("food_apple_01", "wooden_spoon", "lemon"))]
     print("clutter", e.drop_copies(small, count=9, at=[float(c[0]), float(c[1]), top + 0.2], spread=0.3 * float(min(wide, deep)), seed=5), flush=True)
     away(e, *small)
@@ -103,7 +104,7 @@ def refs(e, out):
     return [0.0, 0.0, 0.9], 4.6, 302.0, 12.0
 
 
-SCENES = {"basket": basket, "bench": bench, "street": street, "refs": refs}
+SCENES = {"refs": refs, "basket": basket, "bench": bench, "street": street}
 
 
 def shoot(name: str, out: Path) -> None:
@@ -112,6 +113,11 @@ def shoot(name: str, out: Path) -> None:
     app = QApplication.instance() or QApplication([])
     from orrunfx.app.main_window import MainWindow
 
+    start = time.perf_counter()
+
+    def told(what: str) -> None:
+        print(f"  {name} {time.perf_counter() - start:.0f} s: {what}", flush=True)
+
     def pump(sec: float) -> None:
         end = time.perf_counter() + sec
         while time.perf_counter() < end:
@@ -119,11 +125,12 @@ def shoot(name: str, out: Path) -> None:
             time.sleep(0.001)
 
     def quiet(w) -> None:
-        end = time.perf_counter() + 600.0
+        end = time.perf_counter() + 180.0
         pump(0.5)
         while (w.busy or w.pending or w.geo_jobs._busy) and time.perf_counter() < end:
             pump(0.2)
         pump(0.5)
+        told("quiet" if time.perf_counter() < end else f"still busy: {w.busy} {w.pending} {w.geo_jobs._busy}")
 
     w = MainWindow(layout="stage")
     w.resize(1600, 900)
@@ -134,6 +141,7 @@ def shoot(name: str, out: Path) -> None:
         if name != "refs":
             w.engine.set_render_settings(floor=True)
         look, far, yaw, pitch = SCENES[name](w.engine, out)
+        told("made")
         if name != "refs":
             w.engine.apply_light_preset("golden_hour" if name == "street" else "partly_cloudy")
         w._refresh_scene()
@@ -144,13 +152,14 @@ def shoot(name: str, out: Path) -> None:
         quiet(w)
         vp = w.viewport
         if name != "refs" and LOOK == "rendered":
-            end = time.perf_counter() + 600.0
+            end = time.perf_counter() + 300.0
             while (getattr(vp._rendered, "sv", None) is None or vp._rendered.preparing) and time.perf_counter() < end:
                 vp.request_frame()  # (its programs are made the first time)
                 pump(0.2)
             for _ in range(240):
                 vp.request_frame()
                 app.processEvents()
+            told("rendered")
         pump(1.0)
         for tag, img in (("view", vp.render_to_image(chrome=False)), ("window", w.grab().toImage())):
             img.save(str(out / f"{name}_{tag}.png"))
