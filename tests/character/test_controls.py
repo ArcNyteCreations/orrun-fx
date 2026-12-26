@@ -19,7 +19,7 @@ def package(tmp_path_factory):
 @pytest.fixture
 def ann(package):
     e = Engine()
-    e.create_object("character", "Ann", package=package, tier="far", output="mesh")
+    e.create_object("character", "Ann", package=package, tier="far")
     return e
 
 
@@ -219,7 +219,7 @@ def test_the_rigs_setup_is_checked_and_saved(ann, tmp_path):
 
 def test_the_simulated_bones_follow_every_control(ann):
     """The simulation reads the same matrices: a hand, a foot roll and a lean all move the bones it is driven by."""
-    from orrunfx.character.core.flesh.pose import world_from_spec
+    from orrunfx.character.core.skinning import world_from_spec
     from orrunfx.solvers.character import load_character, worn_pose_at
 
     c = ann.scene.characters[0]

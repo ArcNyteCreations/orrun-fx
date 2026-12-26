@@ -16,18 +16,11 @@ import os
 import numpy as np
 
 from ...weather.falling import view_cone
-from .geometry import look_at
+from .geometry import look_at, ortho
 from .raster import State, film_block_defaults, vk_proj
 
 # viewport-only settings (linear light, before AgX); the widget's film_look holds msaa / shadow / supersample
 SUPERSAMPLE_MAX_PX = 2560 * 1440
-
-
-def ortho(l: float, r: float, b: float, t: float, n: float, f: float) -> np.ndarray:
-    m = np.eye(4)
-    m[0, 0], m[1, 1], m[2, 2] = 2 / (r - l), 2 / (t - b), -2 / (f - n)
-    m[0, 3], m[1, 3], m[2, 3] = -(r + l) / (r - l), -(t + b) / (t - b), -(f + n) / (f - n)
-    return m
 
 
 def shadow_offset(radius: float, shadow_n: int) -> float:
@@ -145,7 +138,7 @@ class FilmPass:
             self.shadow_n = shadow_n
 
     # -- the frame ----------------------------------------------------------------------------------------------
-    def render(self, enc, vp, x0: int, w: int, h: int, what) -> None:
+    def render(self, enc, vp, x0: int, w: int, h: int) -> None:
         """Draw Lit for the view at (x0, 0, w, h) of the frame (the widget's targets, which the raster pass is
         drawing into: it is ended here and begun again, loading what is there)."""
         import slangpy as spy
@@ -188,7 +181,7 @@ class FilmPass:
             "inv_proj": spy.float4x4(np.linalg.inv(vk_p).astype(np.float32)),
             "zenith": f4(*zen, 0), "horizon": f4(*hor, 0), "ground": f4(*gnd, 0),
             "key_dir": f4(*L, 0), "key_col": f4(*self.key_col(), 0),
-            "ground_centre": f4(float(eye[0]), float(eye[1]), float(view_widget.ground_height()),
+            "ground_centre": f4(*(float(v) for v in (cam.target if cam.ortho else eye)[:2]), float(view_widget.ground_height()),
                                 max(6.0, cam.distance * 6)),
             "ground_albedo": f4(*floor.base_color, 1.0 if view_widget.show_grid else 0.0),
             "proj_xy": f4(float(proj[0, 0]), float(proj[1, 1]), 1.0 / W, 1.0 / H),
@@ -208,8 +201,7 @@ class FilmPass:
             # 1. shadow map: everything that casts
             R.begin_targets(enc, [], self.t["shadow"])
             R.set_camera(light_view, light_proj, centre + L * radius * 2.0, L)
-            view_widget._film_draw(prog="depth", state=State(bias=2.0), what=tuple(x for x in what if x == "mesh"),
-                                   shadow_dir=-L)
+            view_widget._film_draw(prog="depth", state=State(bias=2.0), shadow_dir=-L)
             grains = view_widget.grain_points()
             for gpts, gradius, _ in grains:
                 R.spheres(gpts, None, gradius, (0, 0, 0), (0, 0, 0), (0, 0, 1), prog="sphere_shadow",
@@ -229,7 +221,7 @@ class FilmPass:
                 tank_model[:3, :3] = np.diag((hi - lo) / 2)
                 tank_model[:3, 3] = (lo + hi) / 2
                 self._glass(tank_model, "front", 0.6)
-            view_widget._film_draw(prog="lit", state=State(normals=False), what=what, look=self.look)
+            view_widget._film_draw(prog="lit", state=State(normals=False), look=self.look)
             for gpts, gradius, rgb in grains:  # rough (0.9) in the rng slot: sphere_lit_fs reads extra.z
                 R.spheres(gpts, None, gradius, rgb, rgb, (0, 0, 1), rng=(0.9, 1.0), prog="sphere_lit",
                           state=State(normals=False))

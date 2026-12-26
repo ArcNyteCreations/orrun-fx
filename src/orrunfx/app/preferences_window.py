@@ -128,23 +128,27 @@ class Row(QObject):
             w.toggled.connect(self._put)
             return w
         if k in ("int", "float"):
-            w = QSpinBox() if k == "int" else QDoubleSpinBox()
             lo, hi = -1e9 if s.lo is None else s.lo, 1e9 if s.hi is None else s.hi
-            w.setRange(*((int(lo), int(hi)) if k == "int" else (lo, hi)))
-            if k == "float":
+            if k == "int":
+                w = QSpinBox()
+                w.setRange(int(lo), int(hi))
+                w.setSingleStep(int(s.step or 1))
+            else:
                 step = s.step or 0.1
+                w = QDoubleSpinBox()
+                w.setRange(lo, hi)
                 w.setDecimals(0 if step >= 1 and float(s.default).is_integer() and s.unit != "°" else 1 if step >= 0.1 else 2 if step >= 0.01 else 3)
-            w.setSingleStep(s.step or 1)
+                w.setSingleStep(s.step or 1)
             w.setSuffix(f" {s.unit}" if s.unit and s.unit not in "°×" else s.unit)
             w.setKeyboardTracking(False)
             w.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
             w.setAlignment(Qt.AlignmentFlag.AlignRight)
             w.valueChanged.connect(self._put)
         elif k == "choice":
-            w = QComboBox()
+            box = w = QComboBox()
             for o in s.options():
-                w.addItem(N.choice(s.key, o), o)
-            w.activated.connect(lambda i: self._put(w.itemData(i)))
+                box.addItem(N.choice(s.key, o), o)
+            box.activated.connect(lambda i: self._put(box.itemData(i)))
         else:
             self.edit = QLineEdit()
             self.edit.editingFinished.connect(lambda: self._put(self.edit.text()))
@@ -195,12 +199,12 @@ class Colours(QWidget):
         self.page, self.prefs = page, page.prefs
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        self.find = QLineEdit()
-        self.find.setPlaceholderText("Find a colour")
-        self.find.setMaximumWidth(420)
-        self.find.setClearButtonEnabled(True)
-        self.find.textChanged.connect(self._filter)
-        lay.addWidget(self.find)
+        self.finder = QLineEdit()
+        self.finder.setPlaceholderText("Find a colour")
+        self.finder.setMaximumWidth(420)
+        self.finder.setClearButtonEnabled(True)
+        self.finder.textChanged.connect(self._filter)
+        lay.addWidget(self.finder)
         self.rows: dict[str, tuple[QWidget, Swatch, QToolButton]] = {}
         self.heads: dict[str, QLabel] = {}
         keys = [k for k, v in T.FACTORY.items() if isinstance(v, str) and P._HEX.match(v)]
@@ -334,11 +338,11 @@ class Keymap(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         top = QHBoxLayout()
-        self.find = QLineEdit()
-        self.find.setPlaceholderText("Find by name or by key, such as Ctrl+D")
-        self.find.setClearButtonEnabled(True)
-        self.find.textChanged.connect(self._filter)
-        top.addWidget(self.find, 1)
+        self.finder = QLineEdit()
+        self.finder.setPlaceholderText("Find by name or by key, such as Ctrl+D")
+        self.finder.setClearButtonEnabled(True)
+        self.finder.textChanged.connect(self._filter)
+        top.addWidget(self.finder, 1)
         self.change = QPushButton("Change Key…")
         self.change.clicked.connect(lambda: self.ask(self.tree.currentItem()))
         self.reset = QPushButton("Reset Key")
@@ -401,9 +405,10 @@ class Keymap(QWidget):
         words = text.lower().split()
         for i in range(self.tree.topLevelItemCount()):
             head = self.tree.topLevelItem(i)
+            if head is None:
+                continue
             some = False
-            for j in range(head.childCount()):
-                it = head.child(j)
+            for it in filter(None, (head.child(j) for j in range(head.childCount()))):
                 hay = f"{it.text(0)} {it.text(1)}".lower()
                 on = all(w in hay for w in words)
                 it.setHidden(not on)
@@ -453,11 +458,11 @@ class PreferencesWindow(DLG.GlassDialog):
         body = QHBoxLayout()
         body.setSpacing(12)
         left = QVBoxLayout()
-        self.find = QLineEdit()
-        self.find.setPlaceholderText("Search all settings")
-        self.find.setClearButtonEnabled(True)
-        self.find.setFixedWidth(210)
-        self.find.textChanged.connect(lambda _t: self.fill())
+        self.finder = QLineEdit()
+        self.finder.setPlaceholderText("Search all settings")
+        self.finder.setClearButtonEnabled(True)
+        self.finder.setFixedWidth(210)
+        self.finder.textChanged.connect(lambda _t: self.fill())
         self.list = QListWidget()
         self.list.setObjectName("prefSections")
         self.list.setFixedWidth(210)
@@ -466,15 +471,15 @@ class PreferencesWindow(DLG.GlassDialog):
             self.list.item(self.list.count() - 1).setSizeHint(QSize(0, 32))
         self.list.setCurrentRow(0)
         self.list.currentRowChanged.connect(self._picked)
-        self.list.itemClicked.connect(lambda _it: self.find.clear())
-        left.addWidget(self.find)
+        self.list.itemClicked.connect(lambda _it: self.finder.clear())
+        left.addWidget(self.finder)
         left.addWidget(self.list, 1)
         body.addLayout(left)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        body.addWidget(self.scroll, 1)
+        self.scroller = QScrollArea()
+        self.scroller.setWidgetResizable(True)
+        self.scroller.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroller.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        body.addWidget(self.scroller, 1)
         lay.addLayout(body, 1)
         self.said = QLabel()
         self.said.setObjectName("prefSaid")
@@ -507,17 +512,17 @@ class PreferencesWindow(DLG.GlassDialog):
     # -- what shows -----------------------------------------------------------------------------------
     def _picked(self, i: int) -> None:
         self.section = P.SECTIONS[max(0, i)]
-        if self.find.text():
-            self.find.clear()  # fills
+        if self.finder.text():
+            self.finder.clear()  # fills
         else:
             self.fill()
 
     def open_section(self, name: str) -> None:
-        self.find.clear()
+        self.finder.clear()
         self.list.setCurrentRow(P.SECTIONS.index(name))
 
     def fill(self) -> None:
-        text = self.find.text().strip()
+        text = self.finder.text().strip()
         found = self.prefs.search(text) if text else self.prefs.section(self.section)
         for r in self.rows.values():
             r.deleteLater()
@@ -589,11 +594,11 @@ class PreferencesWindow(DLG.GlassDialog):
             lay.addWidget(QLabel("No setting matches. Try another word, such as zoom, undo or colour."))
         if not isinstance(self.extra, Keymap):
             lay.addStretch(1)
-        self.scroll.setWidget(page)
+        self.scroller.setWidget(page)
         self._foot()
 
     def _foot(self) -> None:
-        text = self.find.text().strip()
+        text = self.finder.text().strip()
         self.buttons["section"].setVisible(not text)
         self.buttons["section"].setEnabled(any(self.prefs.settings[k].section == self.section for k in self.prefs.values))
         self.buttons["factory"].setEnabled(bool(self.prefs.values))

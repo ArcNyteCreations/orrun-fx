@@ -16,7 +16,7 @@ PAINT_COMMANDS = ("paint_layers", "paint_describe", "paint_shelf", "paint_add_la
                   "paint_remove_mask", "paint_smart_material", "paint_save_smart", "paint_stroke", "paint_erase",
                   "paint_path", "paint_set_path", "paint_fill_region", "paint_duplicate_layer",
                   "paint_project_image", "paint_fill_image", "paint_text", "paint_material_folder", "paint_detail",
-                  "paint_to_nodes", "paint_add_filter", "paint_show", "paint_library_search",
+                  "paint_add_filter", "paint_show", "paint_library_search",
                   "paint_library_add", "paint_export", "paint_ai_views", "paint_ai_texture")  # fmt: skip
 PAINT_READS = ("paint_layers", "paint_describe", "paint_shelf", "paint_export", "paint_ai_views",
                "paint_library_search")  # fmt: skip
@@ -196,10 +196,7 @@ class PaintCommands:
 
                 h = gr.add_node("field_paint", gr.unique_id(f"{node}_paint", numbered=False), {})
                 _insert_after(gr, node, h, "field")
-            if gr.nodes[h].get("version", 1) < 2:  # an older scene's: its layers stay data until paint_to_nodes
-                gr.set_param(h, "stack", json.dumps(stack, separators=(",", ":")))
-            else:
-                write(gr, h, stack)
+            write(gr, h, stack)
             out["node"] = h
 
         self._edit(label, change)
@@ -901,16 +898,12 @@ class PaintCommands:
         host = self._paint_host(node)
         if host is None:
             raise _err(f"{node!r} has no paint yet (add a layer first)")
-        if self.scene.graph["nodes"][host].get("version", 1) < 2:
-            raise _err("this paint is from an older scene: turn it into nodes first (paint_to_nodes)")
         of = ""
         if show != "picture":
             if layer is None:
                 raise _err("say which layer to show")
             items, i = _get(self._paint_stack(host), layer)
-            of = items[i].get("node", "")
-            if not of:
-                raise _err("that layer is still data from an older scene: turn it into nodes first (paint_to_nodes)")
+            of = items[i]["node"]
 
         def change(gr):
             gr.set_param(host, "show", show)
@@ -1030,26 +1023,6 @@ class PaintCommands:
         layer["name"] = got["name"]
         layer["meta"] = {"library": {k: got[k] for k in ("source", "id", "res", "licence")}}
         return self.paint_add_layer(node, layer, index, folder)
-
-    def paint_to_nodes(self, node: str) -> dict:
-        """Turn the paint of an older scene (its layers kept as data in Field Paint) into nodes: a node for every
-        layer, folder, mask and texture, with the same look. New paint is nodes from the start. One undo step."""
-        from .graph import read, write
-
-        host = self._paint_host(node)
-        if host is None:
-            raise _err(f"{node!r} has no paint yet (add a layer first)")
-        stack = read(self.scene.graph, host)
-        made: list = []
-
-        def change(gr):
-            before = set(gr.nodes)
-            gr.upgrade_node(host)
-            write(gr, host, stack)
-            made.extend(sorted(set(gr.nodes) - before))
-
-        self._edit("paint as nodes", change)
-        return {"node": host, "layers": len(stack), "nodes": made}
 
     def paint_detail(self, node: str, detail: int) -> dict:
         """Texels a tile side the paint is laid down at: 0 the surface's own (8 on a new field), 8, 16 or 32 (4x

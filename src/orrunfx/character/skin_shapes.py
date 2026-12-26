@@ -78,7 +78,7 @@ def amount(c, name: str, t: float) -> float:
 
 
 def rest_moves(c, n: int, t: float) -> np.ndarray | None:
-    """(n, 3) how far the shapes move each skin point of the body at rest; None when none shows."""
+    """(n, 3) how far the shapes and the bendy bones move each skin point of the body at rest; None when none shows."""
     out = None
     for name, kept in (c.rig.get(KEY) or {}).items():
         if kept["points"] == n and abs(w := amount(c, name, t)) > 1e-6:
@@ -97,10 +97,16 @@ def turns(ch, world) -> np.ndarray:
 
 def moves(c, ch, world, t: float) -> np.ndarray | None:
     """(n, 3) how far the shapes move each skin point of the body posed at ``world``; None when they don't."""
+    from .bone_settings import bent
+
+    bend = bent(c, ch, world, t)
     if not (c.rig or {}).get(KEY) or ch.body.joint_indices is None:
-        return None
+        return bend
     d = rest_moves(c, len(ch.body.points), t)
-    return None if d is None else np.einsum("nab,nb->na", turns(ch, world), d)
+    if d is None:
+        return bend
+    d = np.einsum("nab,nb->na", turns(ch, world), d)
+    return d if bend is None else d + bend
 
 
 def on_skin(c, ch, world, t: float) -> np.ndarray | None:

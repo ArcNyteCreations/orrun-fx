@@ -127,23 +127,19 @@ def auto_domain(scene: Scene) -> MpmDomain:
     return MpmDomain("__mpm_domain", tuple(lo), tuple(hi))
 
 
-def tank_boxes(scene: Scene, mu: float, dx: float = 0.0, sealed: bool = True, corners: bool = True) -> np.ndarray:
+def tank_boxes(scene: Scene, mu: float, dx: float = 0.0) -> np.ndarray:
     """The tank's floor and walls as static box records (feel nothing). ``dx``: the grid's cell. A wall that lies on a
     plane of grid nodes must hold those nodes, or the material stands a cell deep in it (rounding decided), and the
     walls reach down beside the floor, or that sunken layer creeps out under them and falls away: sand drained out of
-    a tank with its floor at 0. ``sealed`` False: as they stood for files saved before format 24, whose sand must lie
-    as it was saved. ``corners`` False: likewise for files before format 34; their walls along x end at the corners, and
-    a grain there was pushed out past the end."""
+    a tank with its floor at 0. The walls along x run on past the corners, or a grain there is pushed out past the end."""
     if scene.tank is None:
         return np.zeros((0, 24), np.float32)
     lo, hi = np.array(scene.tank.lo, float), np.array(scene.tank.hi, float)
-    if sealed:
-        lo, hi = lo + 1e-3 * dx, hi - 1e-3 * dx
+    lo, hi = lo + 1e-3 * dx, hi - 1e-3 * dx
     c, h = (lo + hi) / 2, (hi - lo) / 2
     floor = (c[0], c[1], lo[2] - WALL), (h[0] + 2 * WALL, h[1] + 2 * WALL, WALL)
-    if sealed:
-        c[2], h[2] = c[2] - WALL, h[2] + WALL  # the walls stand beside the floor's 2 WALL, not on it
-    end = h[0] + 2 * WALL if corners else h[0]
+    c[2], h[2] = c[2] - WALL, h[2] + WALL  # the walls stand beside the floor's 2 WALL, not on it
+    end = h[0] + 2 * WALL
     walls = [floor,
              ((lo[0] - WALL, c[1], c[2]), (WALL, h[1] + 2 * WALL, h[2])),
              ((hi[0] + WALL, c[1], c[2]), (WALL, h[1] + 2 * WALL, h[2])),
@@ -189,7 +185,7 @@ class MpmSolver:
         self.device = device
         self.scene = scene
         self._wind: Any = None  # the scene's force objects (coupling.forces.ForceField)
-        self.in_fluids = bool(getattr(scene.settings, "sims_together", False))  # format 24+: couples to water and air
+        self.in_fluids = True  # couples to water and air
         self._listener = None
         self.bodies: list[MpmBody] = [b for b in scene.mpm_bodies if b.solver == self.name]
         doms = [d for d in scene.mpm_domains if d.solver == self.name]
@@ -222,7 +218,7 @@ class MpmSolver:
             slot = len(recs)
             recs.append(M.record(m, spacing ** 3, closes=v is not None))
             waves.append(M.wave_speed(m))
-            hard.append(m.kind in M.SNOW_KINDS)
+            hard.append(m.kind == "cam_clay")
             mats.append(m)
             xs.append(x)
             vs.append(v if v is not None else np.broadcast_to(np.asarray(b.velocity, np.float64), x.shape))
@@ -244,8 +240,7 @@ class MpmSolver:
                             gravity=scene.settings.gravity, ground=ground, ground_mu=mu, wall_mu=mu,
                             kill_z=float(dom.kill_below), max_blocks=int(dom.max_blocks),
                             late=np.concatenate(late) if self._pours else None)
-        self.static_boxes = tank_boxes(scene, mu, dx, sealed=self.in_fluids,
-                                       corners=bool(getattr(scene.settings, "tight_beds", False)))
+        self.static_boxes = tank_boxes(scene, mu, dx)
         self._t = SimpleNamespace(boxes={}, fields=None, meshes={}, surface=None, dt=0.0, pushed=None)
         self._box_src: list = []  # whose box each one is (None: the tank's)
         self.reset()
@@ -470,7 +465,8 @@ class MpmSolver:
                 t.surface_makers[b.name] = ParticleSurface(self.c, d.lo, d.hi, 0.5 * self.c.dx, first=a, count=e - a,
                                                            radius=m.skin_radius or (GRAINED_SURFACE if grained else
                                                            SNOW_SURFACE if m.kind == "cam_clay" else None),
-                                                           kernel=m.skin_kernel or None)
+                                                           kernel=m.skin_kernel or None,
+                                                           flakes=m.kind == "cam_clay" and b.name in self._pours)
         if getattr(t, "surface_key", None) != self.frame_calls:
             for name, (a, e) in self.ranges.items():
                 t.surface_makers[name].n = e - a  # (a pour's that are there)

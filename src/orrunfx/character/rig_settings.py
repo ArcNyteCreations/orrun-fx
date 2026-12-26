@@ -16,6 +16,8 @@
 ``look``    {joint: {"shape", "size", "colour"}}: how a control is drawn
 ``weights`` the skin shares painted over the body's own, and ``weight_locks`` [joint, ...] the bones no tool changes (weights.py)
 ``drivers`` what moves what (drivers.py) and ``skin_shapes`` the shapes added to the skin (skin_shapes.py)
+``bones``   {joint: {...}}: what a bone takes from the one it hangs on, whether it moves skin, and bendy bones (bone_settings.py)
+``curves``  {name: {...}}: tails, tentacles and backs bent by a few points (bone_curves.py)
 ``creature`` {joint: [x, y, z]}: joints of a creature moved since its skin was worked out (creature_commands.py)
 ``breath``  how it breathes on top of any pose (character/breath.py)
 
@@ -40,7 +42,7 @@ OBJECT = "object:"
 AIM = 1.0  # forearms (shins) from the elbow (knee) to its aim
 SHAPES = ("body", "ring", "box", "dot", "diamond", "cross", "arrow")
 KEYS = ("locks", "order", "limbs", "groups", "hidden", "solo", "look", "breath", "constraints", "ik", "tracks", "shapes",
-        "weights", "weight_locks", "drivers", "skin_shapes", "creature")
+        "weights", "weight_locks", "drivers", "skin_shapes", "creature", "bones", "curves")
 MOST = 256
 
 
@@ -206,6 +208,14 @@ def checked(v: Any) -> dict:
         from .skin_shapes import checked as shaped
 
         out["skin_shapes"] = shaped(v["skin_shapes"])
+    if v.get("bones"):
+        from .bone_settings import checked as bones
+
+        out["bones"] = bones(_dict("rig bones", v["bones"]))
+    if v.get("curves"):
+        from .bone_curves import checked as curves
+
+        out["curves"] = curves(_dict("rig curves", v["curves"]))
     if v.get("creature"):
         out["creature"] = {str(j): [float(x) for x in p] for j, p in _dict("rig creature", v["creature"]).items()}
         if any(len(p) != 3 for p in out["creature"].values()):

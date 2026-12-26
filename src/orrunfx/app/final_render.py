@@ -45,16 +45,21 @@ def view_camera(viewport, size: tuple[int, int] | None = None) -> O.ShotCamera:
     """The free view's camera. ``size``: for a picture of that size, which takes the part of the view the panels leave
     (``viewport.view_picture``): the same lens, its picture slid to there, so nothing in it leans or moves."""
     cam = viewport.free_camera if hasattr(viewport.camera, "pose") else viewport.camera  # (a camera's own view is wider than its picture)
-    out = O.ShotCamera(tuple(float(v) for v in cam.eye()), tuple(float(v) for v in cam.target), (0.0, 0.0, 1.0),
+    out = O.ShotCamera(tuple(float(v) for v in cam.eye()), tuple(float(v) for v in cam.target), tuple(float(v) for v in cam.basis()[2]),
                        float(cam.fov))
+    wide = 1.0 / cam.wide(1.0) if cam.ortho else 0.0  # metres the whole view is high
+    if wide:
+        out.lens = {"kind": "orthographic", "ortho_scale": wide * (size[0] / size[1] if size else 1.0)}
     if size is None or not hasattr(viewport, "view_picture"):
         return out
     x, y, w, h = viewport.view_picture(size[0] / size[1])
     W, H = (float(v) for v in viewport.view_rect()[2:])
     out.fov = 2.0 * math.atan(h / H * math.tan(0.5 * out.fov))
+    if wide:
+        out.lens["ortho_scale"] = wide * w / H
     sx, sy = (x + 0.5 * w - 0.5 * W) / w, (0.5 * H - y - 0.5 * h) / w  # in picture widths
     if max(abs(sx), abs(sy)) > 1e-4:
-        out.lens = {"shift_x": round(sx, 5), "shift_y": round(sy, 5)}
+        out.lens |= {"shift_x": round(sx, 5), "shift_y": round(sy, 5)}
     return out
 
 
@@ -562,6 +567,7 @@ class RenderSettingsDialog(DLG.GlassDialog):
         page = QWidget()
         form = QFormLayout(page)
         form.setSizeConstraint(QFormLayout.SizeConstraint.SetNoConstraint)  # as narrow as the card it is in
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)  # large text: the field goes under its name
         self.tabs.addTab(_scrolled(page), "Main")
         self.width_box = self._spin(rs.width, 16, 16384)
         self.height_box = self._spin(rs.height, 16, 16384)

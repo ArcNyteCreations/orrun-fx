@@ -83,8 +83,6 @@ def test_splats_cover_the_surface_and_face_out(smooth):
     g /= np.linalg.norm(g, axis=1, keepdims=True)
     ang = np.degrees(np.arccos(np.clip((g * sp.N).sum(1), -1, 1)))
     assert np.percentile(ang, 99) < 2.0
-    ss = sp.store()
-    assert len(ss) == len(sp)
 
 
 def test_splat_colour_comes_from_the_tiles():

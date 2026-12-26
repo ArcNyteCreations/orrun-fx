@@ -124,7 +124,7 @@ class Link:
             "anim.auto_cook": lambda v: window.autocook_btn.setChecked(v),
             "keymap.overrides": self._keymap,
             "nav.orbit_speed": self._nav, "nav.pan_speed": self._nav, "nav.zoom_speed": self._nav,
-            "nav.invert_zoom": self._nav, "nav.zoom_to_mouse": self._nav, "nav.auto_depth": self._nav, "nav.alt_orbit": self._nav,
+            "nav.invert_zoom": self._nav, "nav.zoom_to_mouse": self._nav, "nav.auto_depth": self._nav, "nav.auto_perspective": self._nav, "nav.alt_orbit": self._nav,
             "nav.orbit_selection": self._nav, "nav.smooth_view": self._nav, "nav.zoom_axis": self._nav,
             "nav.emulate_numpad": lambda v: None,  # read on each key press
             "components.home": lambda v: None,  # before_app: the components are found at start
@@ -202,8 +202,6 @@ class Link:
                 self.w.setStyleSheet(T.stylesheet())
             self.w.show_mouse_hints(getattr(self.w, "hint_area", "viewport"))
             self.w.viewport.update()
-            if hasattr(self.w.viewport, "update_compare_labels"):
-                self.w.viewport.update_compare_labels()  # their colours live in the labels' HTML
 
     def _unhook_scheme(self, *_):
         if self._scheme_hook is not None:
@@ -331,7 +329,7 @@ class Link:
         g = self.prefs.get
         self.w.viewport.nav.update(orbit=g("nav.orbit_speed"), pan=g("nav.pan_speed"), zoom=g("nav.zoom_speed"),
                                    invert_zoom=g("nav.invert_zoom"), zoom_to_mouse=g("nav.zoom_to_mouse"),
-                                   auto_depth=g("nav.auto_depth"), alt_orbit=g("nav.alt_orbit"),
+                                   auto_depth=g("nav.auto_depth"), auto_perspective=g("nav.auto_perspective"), alt_orbit=g("nav.alt_orbit"),
                                    orbit_selection=g("nav.orbit_selection"), zoom_axis=g("nav.zoom_axis"))
         self.w.viewport.glide_ms = 0 if os.environ.get("QT_QPA_PLATFORM") == "offscreen" else g("nav.smooth_view")
 

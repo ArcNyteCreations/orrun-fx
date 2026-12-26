@@ -11,6 +11,8 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout,
 
 from ..character import constraints as CO
 from ..character import controls as CT
+from ..character.bone_curves import MOST, line_through
+from ..rig import bendy as BB
 from ..rig import bone_constraints as BC
 from .widgets import icon_button
 
@@ -384,4 +386,150 @@ class _Key(QObject):
         self.button.clicked.connect(lambda _=False: one.send(values={s: one.now(s)}, frame=one.frame()))
 
 
-__all__ = ["MENU", "fill_add", "section"]
+BENDY = {  # setting: (what the panel calls it, tip, step)
+    "ease_in": ("Curve in", "How far the curve holds the way it starts; 1 is usual", 0.1), "ease_out": ("Curve out", "How far it holds the way it ends", 0.1),
+    "roll_in": ("Twist in", "Degrees its start is twisted", 5.0), "roll_out": ("Twist out", "Degrees its end is twisted", 5.0),
+    "curve_in_x": ("Bow in X", "Metres its first half is pushed aside", 0.01), "curve_in_z": ("Bow in Z", "Metres its first half is pushed forward or back", 0.01),
+    "curve_out_x": ("Bow out X", "Metres its second half is pushed aside", 0.01), "curve_out_z": ("Bow out Z", "Metres its second half is pushed forward or back", 0.01),
+}  # fmt: skip
+SIZES = {"full": "All of it", "fix_shear": "All, never skewed", "aligned": "Along its own axes", "average": "Evenly", "none": "None"}
+
+
+class Made(QWidget):
+    """What the picked bone is made of, and the run of bones it bends in: folded away until it is wanted."""
+
+    def __init__(self, win, joint: str):
+        super().__init__()
+        self.win, self.joint, self.name = win, joint, win.rig.name
+        got = win.engine.bone_settings(self.name, joint, self.frame())
+        self.v, self.keyed = got["values"], got["keyed"]
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(4)
+        self.lay = lay
+        turn = QCheckBox("Turns with the bone before")
+        turn.setToolTip("Off: it keeps facing the way it does while the bone it hangs on turns")
+        self.add(turn, "rotation")
+        skin = QCheckBox("Moves the skin")
+        skin.setToolTip("Off: the skin there goes with the bones beside it")
+        self.add(skin, "deform")
+        for b, k in ((turn, "rotation"), (skin, "deform")):
+            b.setChecked(self.v[k])
+            b.clicked.connect(lambda x, k=k: self.set(k, bool(x)))
+        size = QComboBox()
+        for k, w in SIZES.items():
+            size.addItem(w, k)
+        size.setCurrentIndex(size.findData(self.v["scale"]))
+        size.activated.connect(lambda _i: self.set("scale", size.currentData()))
+        self.row("Takes size", "How much of the size of the bone before it takes", size, "scale")
+        self.row("Bendy", "In how many pieces its skin bends; 1: it stays straight", self.box("segments", 1.0, 0), "segments")
+        if self.v["segments"] > 1:
+            for k, (word_, tip, step) in BENDY.items():
+                key = icon_button("keyframe_hlt", "Key it at this frame")
+                key.setObjectName(f"bone_made_{k}_key")
+                key.setAccessibleName(f"Key {word_}")
+                key.clicked.connect(lambda _=False, k=k: self.send(k, self.v[k], key=True))
+                self.row(word_, tip, self.box(k, step, 3 if k.startswith("curve") else 1 if k.startswith("roll") else 2), k, key)
+        self.curve()
+
+    def frame(self) -> float:
+        return float(self.win.slider.value())
+
+    def add(self, w: QWidget, k: str) -> None:
+        w.setObjectName(f"bone_made_{k}")
+        self.lay.addWidget(w)
+
+    def row(self, text: str, tip: str, w: QWidget, k: str, *more: QWidget) -> None:
+        line = QHBoxLayout()
+        line.setContentsMargins(8, 0, 0, 0)
+        line.setSpacing(6)
+        lab = QLabel(text)
+        lab.setMinimumWidth(84)
+        line.addWidget(lab)
+        w.setObjectName(f"bone_made_{k}")
+        w.setAccessibleName(text)
+        for x in (lab, w):
+            x.setToolTip(tip)
+        line.addWidget(w, 1)
+        for x in more:
+            line.addWidget(x)
+        self.lay.addLayout(line)
+
+    def box(self, k: str, step: float, decimals: int) -> QDoubleSpinBox:
+        _d, lo, hi = BB.SETTINGS[k]
+        b = QDoubleSpinBox()
+        b.setRange(lo, hi)
+        b.setDecimals(decimals)
+        b.setSingleStep(step)
+        b.setValue(float(self.v[k]))
+        b.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+        was = b.value()
+        b.editingFinished.connect(lambda: self.set(k, int(b.value()) if k == "segments" else b.value()) if abs(b.value() - was) > 1e-9 else None)
+        return b
+
+    def set(self, k: str, v) -> None:
+        if v != self.v[k]:
+            self.send(k, v, key=k in self.keyed)
+
+    def send(self, k: str, v, key: bool) -> None:
+        self.win._graph_edit("set_bone", name=self.name, joint=self.joint, values={k: v}, **({"frame": self.frame()} if key else {}))
+
+    # -- the run of bones it is in ------------------------------------------------------------------------------------
+    def curve(self) -> None:
+        lim = self.win.rig.lim
+        mine = next((x for x in self.win.engine.list_bone_curves(self.name)["curves"] if self.joint in x["joints"]), None)
+        if mine is None:
+            if sum(i in {int(j) for j in lim._dof_joint} for i in line_through(lim, self.joint)) < 2:
+                return
+            b = QPushButton("Bend along a curve")
+            b.setObjectName("bone_curve_add")
+            b.setToolTip("A few points to drag bend this whole run of bones: a tail, a tentacle, a neck or a back")
+            b.clicked.connect(lambda: self.win._graph_edit("add_bone_curve", name=self.name, joint=self.joint))
+            self.lay.addWidget(b)
+            return
+
+        def again(**what) -> None:
+            now = {"points": len(mine["points"]), "stretch": mine["stretch"], **what}
+            self.win._graph_edit("add_bone_curve", name=self.name, joint=mine["joints"][0], to=mine["joints"][-1], id=mine["id"], **now)
+
+        n = QDoubleSpinBox()
+        n.setDecimals(0)
+        n.setRange(1, MOST)
+        n.setValue(len(mine["points"]))
+        n.editingFinished.connect(lambda: again(points=int(n.value())) if int(n.value()) != len(mine["points"]) else None)
+        off = _tool("×", "Take the curve off; the bones go back to their pose", lambda: self.win._graph_edit("remove_bone_curve", name=self.name, curve=mine["id"]))
+        off.setObjectName("bone_curve_remove")
+        self.row("Curve points", "How many points bend this run of bones; drag them in the view", n, "curve_points", off)
+        long = QCheckBox("Stretches to the last point")
+        long.setToolTip("Off: the bones keep their lengths")
+        long.setChecked(mine["stretch"])
+        long.clicked.connect(lambda x: again(stretch=bool(x)))
+        self.add(long, "curve_stretch")
+
+
+def made(win, joint: str, lay: QVBoxLayout) -> None:
+    """The fold "Bone" of the picked joint."""
+    b = QToolButton()
+    b.setObjectName("bone_made")
+    b.setText("Bone")
+    b.setToolTip("What it takes from the bone before, whether it moves skin, bendy bones, and bending along a curve")
+    b.setCheckable(True)
+    b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+    lay.addWidget(b)
+    held = QVBoxLayout()
+    lay.addLayout(held)
+
+    def show(yes: bool) -> None:
+        win.__dict__["_open_bone_made"] = yes  # stays open while the page is built again
+        b.setArrowType(Qt.ArrowType.DownArrow if yes else Qt.ArrowType.RightArrow)
+        if yes and not held.count():
+            held.addWidget(Made(win, joint))
+        elif held.count():
+            held.itemAt(0).widget().setVisible(yes)
+
+    b.setChecked(bool(win.__dict__.get("_open_bone_made")))
+    show(b.isChecked())
+    b.toggled.connect(show)
+
+
+__all__ = ["MENU", "fill_add", "made", "section"]

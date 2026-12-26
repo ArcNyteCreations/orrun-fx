@@ -308,7 +308,8 @@ def test_shift_and_a_panels_button_open_it_beside_the_open_one(wide, app, monkey
     _toggle(w, app, "Graph", True)
     monkeypatch.setattr(SW.QGuiApplication, "keyboardModifiers", staticmethod(lambda: Qt.ShiftModifier))
     st.drawer_buttons["Timeline"].click()
-    monkeypatch.undo()
+    # said, not left to Qt: a Shift+key that another test sent stays "held" in Qt until the next event
+    monkeypatch.setattr(SW.QGuiApplication, "keyboardModifiers", staticmethod(lambda: Qt.NoModifier))
     assert {"Graph", "Timeline"} <= set(w.stage_open)
     st.drawer_buttons["Timeline"].click()
     assert "Timeline" not in w.stage_open and "Graph" in w.stage_open

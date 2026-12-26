@@ -70,12 +70,12 @@ def test_every_setting_has_a_field_that_changes_it_and_a_way_back(app, w, page, 
 
 
 def test_search_finds_a_setting_of_any_section(app, w, page):
-    page.find.setText("smooth view")
+    page.finder.setText("smooth view")
     assert "nav.smooth_view" in page.rows
-    page.find.setText("no such thing at all")
+    page.finder.setText("no such thing at all")
     assert not page.rows
     page.open_section("save")
-    assert "save.prompt" in page.rows and not page.find.text()
+    assert "save.prompt" in page.rows and not page.finder.text()
 
 
 def test_a_section_and_all_settings_go_back(app, w, page):

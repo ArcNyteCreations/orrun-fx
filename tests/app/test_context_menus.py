@@ -9,7 +9,7 @@ from orrunfx.app.context_menus import MOST
 from orrunfx.app.loose_objects import LOOSE_ROW, near
 from orrunfx.core import attach as AT
 from test_object_ops import add, app, settle, w  # noqa: F401 - the fixtures too
-from test_quick_menus import no_menu_left, right_click, rows, shown  # noqa: F401
+from test_quick_menus import letters, no_menu_left, right_click, rows, shown  # noqa: F401
 from test_several_objects import two
 
 
@@ -162,7 +162,7 @@ def test_the_node_editor_answers_a_right_click(app, w):
 
 
 def test_nearest_line_wins_and_a_far_click_takes_none(w):
-    pane = (0, 0, 400, 300, "", w.viewport.camera)
+    pane = (0, 0, 400, 300, w.viewport.camera)
     t = np.asarray(w.viewport.camera.target, float)
     a, b = np.array([t, t + (0, 0, 0.5)]), np.array([t + (0.5, 0, 0), t + (0.5, 0, 0.5)])
     xy, _z = w.viewport.camera.project(a, 400, 300)

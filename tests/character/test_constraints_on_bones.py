@@ -18,13 +18,13 @@ def body(tmp_path_factory):
 @pytest.fixture
 def e(body):
     e = Engine()
-    e.create_object("character", "Ann", package=body, tier="far", output="mesh", position=[0.5, 0.0, 0.0])
+    e.create_object("character", "Ann", package=body, tier="far", position=[0.5, 0.0, 0.0])
     return e
 
 
 def at(e, joint, f=0.0, who="Ann"):
     """A joint's matrix in the scene."""
-    from orrunfx.character.core.flesh.pose import world_from_spec
+    from orrunfx.character.core.skinning import world_from_spec
 
     c = e._find(who)
     ch, t = load_character(c), f / c.fps
@@ -135,7 +135,7 @@ def test_apply_keys_what_it_made(e):
 
 
 def test_two_people_and_a_saved_scene(e, body, tmp_path):
-    e.create_object("character", "Bo", package=body, tier="far", output="mesh", position=[0.0, -0.5, 0.0])
+    e.create_object("character", "Bo", package=body, tier="far", position=[0.0, -0.5, 0.0])
     e.add_bone_constraint("Ann", "r_wrist", "copy_location", "Bo", "l_wrist")
     assert np.allclose(at(e, "r_wrist")[:3, 3], at(e, "l_wrist", who="Bo")[:3, 3], atol=1e-6)
     with pytest.raises(CommandError, match="both follow"):

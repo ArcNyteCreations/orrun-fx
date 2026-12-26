@@ -62,8 +62,7 @@ founders), and members keep their exact family bodies. `reroll` redraws one memb
 family siblings are redrawn through `family_set_member`. `promote` moves a member to hero and drops
 its output overrides.
 
-`live.reshape` applies identity coefficients to a loaded package character in memory, carrying the
-skin sheet along. Orrastra calls it, so sliders change a scene character live without republishing.
+`live.reshape` applies identity coefficients to a loaded package character in memory. Orrastra calls it, so sliders change a scene character live without republishing.
 
 ## Commands
 

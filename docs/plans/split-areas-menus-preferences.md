@@ -60,6 +60,12 @@ with its own header and type picker; drag a corner to split or join, drag a bord
 Ctrl+Space fills the window with one; each workspace has its own default areas and keeps the person's. One view widget draws all the
 views as panes (never one GPU view per area), and every mode works in the pane under the mouse.
 
+## 5. Orthographic views
+
+Blender's front, side and top views have no perspective; ours had. Added 2026-12-26: Numpad 5, Auto Perspective (on, as in Blender), Quad
+View's sides, saved views, and renders of the free view. Done when a clicked point, the drawn picture, the sculpt gestures and a render
+agree on where a point is (`tests/app/test_ortho_view.py`).
+
 ## Out of scope
 
 Muscle and bone tools (thread "Build the full control rig"), new editors, layouts saved by older versions.

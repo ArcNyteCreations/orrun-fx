@@ -105,6 +105,7 @@ A recovered scene opens as `Recovered <date>.orrun` through File > Open.
 | Keymap | Changed Keys | `keymap.overrides` | {} |  | live |
 | Navigation | Orbit Speed | `nav.orbit_speed` | 1.0 | 0.1–5 × | live |
 | Navigation | Pan Speed | `nav.pan_speed` | 1.0 | 0.1–5 × | live |
+| Navigation | Auto Perspective | `nav.auto_perspective` | True |  | live |
 | Navigation | Auto Depth | `nav.auto_depth` | True |  | live |
 | Navigation | Orbit Around Selection | `nav.orbit_selection` | False |  | live |
 | Navigation | Smooth View | `nav.smooth_view` | 200 | 0–1000 ms | live |
@@ -145,7 +146,7 @@ so a new setting needs no code there. Add-ons & Components opens the setup windo
 
 | Blender | Why not here |
 |---|---|
-| Orbit Method: Trackball; Auto Perspective | the view has no roll and no orthographic view yet |
+| Orbit Method: Trackball | the view has no roll |
 | Zoom Style (Scale, Continue) | Dolly only |
 | Open Menus on Mouse Over, menu delay | menus open on a click |
 | Status bar statistics | the view's own overlay and the Render page show them |

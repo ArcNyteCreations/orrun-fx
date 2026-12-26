@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""An owner's pose at any time from the store: the one call characters, cloth, motion blur, live flesh and the app
+"""An owner's pose at any time from the store: the one call characters, cloth, motion blur, live skin and the app
 use (plan D5).
 
 Channel targets of a skeleton owner (``<owner>/<target>``):

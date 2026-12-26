@@ -457,7 +457,7 @@ def _resting(c, side: str, t: float) -> bool:
 
 def _hold_hands(ch, before: dict, out: dict, sides, put) -> None:
     """Hands on knees stay on the knees while the shoulders rise: each arm bends as much as it must."""
-    from .core.flesh.pose import world_from_spec
+    from .core.skinning import world_from_spec
     from .core.skinning import euler_xyz
 
     sk, have = ch.skeleton, {j: i for i, j in enumerate(ch.skeleton.joints)}

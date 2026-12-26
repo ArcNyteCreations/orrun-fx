@@ -32,7 +32,7 @@ def package(tmp_path_factory):
 def h(app, package):
     e = Engine()
     e.new_scene()
-    e.create_object("character", "Ann", package=package, tier="far", output="mesh")
+    e.create_object("character", "Ann", package=package, tier="far")
     win = MainWindow(engine=e, end_frame=240)
     win.autocook_btn.setChecked(False)
     win.show()

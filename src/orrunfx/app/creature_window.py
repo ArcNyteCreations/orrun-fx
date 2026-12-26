@@ -384,7 +384,7 @@ class CreatureWindow(DLG.GlassDialog):
             p = (np.asarray(b.points, float) + np.asarray(c.position, float)).astype(np.float32)
             self._rest = (at, {"points": p, "triangles": f.astype(np.uint32)}, CV.file_look(c.package, f))
         v = self.win.viewport
-        v.live_characters = {self.name: {"mesh": self._rest[1], "surfels": None, "source": "pose", "hair": None, "outfit": None, "look": self._rest[2]}}
+        v.live_characters = {self.name: {"mesh": self._rest[1], "source": "pose", "hair": None, "outfit": None, "look": self._rest[2]}}
         v.update()
 
     def gizmos(self) -> list:

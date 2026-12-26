@@ -20,9 +20,6 @@ def _good() -> dict:
         "hero": {"props": {"SciFiHelmet": {"views": {"wide": dict(view)}}}, "scene": {"vram_gb": 3.2}},
         "finger_skin": {"fair": {"regions": {"lit": {"flip": 0.02, "de": 0.4}, "silhouette": {"flip": 0.025, "de": 0.9}}}},
         "finger_hair": {"renderer": "film", "flip_hair": 0.05, "noise_flip_hair": 0.04},
-        "finger_grown": {"vellus": {"pass": True},
-                         "photo": {s: {"pass": True, "best": {"out": {}}}
-                                   for s in ("back_of_hand", "fingertip_pad", "skin_closeup")}},
     }
 
 
@@ -39,10 +36,6 @@ def test_gate_passes_a_good_report():
     (lambda r: r["finger_hair"].update(flip_hair=0.2), "finger hair"),
     (lambda r: r["finger_hair"].update(renderer="fr1_core"), "film mode can't render strands"),
     (lambda r: r.pop("finger_skin"), "finger skin: no result"),
-    (lambda r: r.pop("finger_grown"), "finger grown: no result"),
-    (lambda r: r["finger_grown"]["photo"].update(fingertip_pad={"pass": False, "best": {"out": {"slope": {}}}}),
-     "finger grown fingertip_pad"),
-    (lambda r: r["finger_grown"]["vellus"].update({"pass": False}), "finger grown vellus"),
     (lambda r: r["hero"]["props"].update(Corset={"error": "boom"}), "hero Corset: boom"),
 ])
 def test_gate_names_what_broke(break_it, says):
@@ -137,5 +130,5 @@ def test_child_part_failure_is_a_row(tmp_path):
 
 def test_child_over_budget_is_killed(tmp_path):
     t0 = time.perf_counter()
-    row = fr7.run_child(tmp_path, "finger_grown", quick=True, budget=0.05, log=lambda s: None)
+    row = fr7.run_child(tmp_path, "finger_hair", quick=True, budget=0.05, log=lambda s: None)
     assert row["error"].startswith("timeout") and time.perf_counter() - t0 < 30

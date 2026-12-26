@@ -12,7 +12,7 @@ One reference skeleton (MHR's 127 joints carrying Z-Anatomy's bones, ``full_body
 2. **Segment scales**: every joint carries the bone it owns; that bone scales along its axis by its segment's
    measure over the reference's, and across by a skeletal breadth (limbs: bimalleolar breadth; trunk: chest and
    pelvis breadths; head, jaw and feet along the world axes). The hand takes the grown hand's length and breadth
-   (``grown.hand.hand_params``), so the rig hand and the P1 hand agree.
+   (``grown.hand.hand_params``), from the same survey.
 3. **Joints**: each child joint's rest offset from its parent is scaled by the parent's scale, so joints follow
    the scaled bones, and the feet are put back on the ground. Rotations are unchanged: the grown skeleton is the
    reference skeleton with longer or shorter, wider or narrower bones, never a different pose.

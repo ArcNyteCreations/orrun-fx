@@ -42,6 +42,12 @@ class DriverCommands:
         def _shape(self, name: str) -> tuple[str, str]: ...
         def geometry(self, node: str, output: str | None = None, frame: float = 0.0, graph: dict | None = None) -> Any: ...
 
+    @staticmethod
+    def _curve_point(c, what: str) -> bool:
+        id, point, axis = (*what.rsplit(".", 2), "", "")[:3]
+        one = c.rig.get("curves", {}).get(id)
+        return one is not None and axis in ("x", "y", "z") and point.isdigit() and 1 <= int(point) <= one["points"]
+
     # -- drivers ------------------------------------------------------------------------------------------------------
     def list_drivers(self, name: str, frame: float = 0.0) -> dict[str, Any]:
         """The drivers of character ``name``, in the order they work: each as ``add_driver`` takes it, with what it ``reads_now`` and
@@ -59,8 +65,9 @@ class DriverCommands:
     def add_driver(self, name: str, to: str, reads: list, map: list | None = None, how: str = "sum", expression: str = "",
                    mix: str = "replace") -> dict[str, Any]:  # fmt: skip
         """Let one thing move another on character ``name``, on every frame. ``to``, what it moves: "shape:<skin shape>", "face:jawOpen",
-        "breath:effort", "ik:l_arm", "stretch:l_arm", "constraint:<id>.influence", "muscle:<name>", "turn:<joint>.<degree of freedom>"
-        (list_controls names them), or a setting of a shape in the scene, "object:box1.size.z". ``reads`` is a list of what it goes by:
+        "breath:effort", "ik:l_arm", "stretch:l_arm", "constraint:<id>.influence", "muscle:<name>", "curve:<curve>.<point>.<x, y or z>",
+        "bendy:<joint>.<setting>", "turn:<joint>.<degree of freedom>" (list_controls names them), or a setting of a shape in the scene,
+        "object:box1.size.z". ``reads`` is a list of what it goes by:
         {"kind": "turn", "joint", "dof"} (degrees); {"kind": "place", "of", "axis": x, y or z, "space": "world" or "body"} (metres);
         {"kind": "distance" or "angle", "of", "to"}; {"kind": "channel", "channel": "face:jawOpen"}; {"kind": "frame"}. ``of`` and ``to`` are
         joints, "object:<name>" or "object:<character>|<joint>". ``how`` several become one number: sum, average, min, max, or "expression" with
@@ -133,6 +140,7 @@ class DriverCommands:
         """Why a driver does nothing, or ""."""
         from ..rig import bone_constraints as BC
         from . import constraints as CO
+        from .bone_settings import BB, bendy
         from .breath import DIALS
         from .face import find
         from .rig_settings import limbs
@@ -155,6 +163,12 @@ class DriverCommands:
             own, _, setting = what.rpartition(".")
             if setting not in BC.KEYED or not any(x["id"] == own for _j, x in CO.every(c.rig)):
                 return f"no bone constraint setting {what!r}: <id>.{', '.join(BC.KEYED)}"
+        elif kind == "curve" and not self._curve_point(c, what):
+            return f"{c.name} has no curve point {what!r}: <curve>.<point>.<x, y or z> (list_bone_curves)"
+        elif kind == "bendy":
+            joint, _, setting = what.rpartition(".")
+            if joint not in bendy(c.rig) or setting not in BB.KEYED:
+                return f"no bendy bone setting {what!r}: <joint>.{', '.join(BB.KEYED)}, of a bone with segments (set_bone)"
         elif kind == "muscle" and what not in self._muscle_names(c):
             return f"{c.name} has no muscle {what!r}"
         elif kind == "object" and (why := self._object_setting(what)):
@@ -272,7 +286,7 @@ class DriverCommands:
     @staticmethod
     def _body_at(c, ch, t: float) -> tuple[np.ndarray, np.ndarray]:
         """(the bones, the skin that follows them) at ``t`` seconds, from where the character stands."""
-        from ..character.core.flesh.pose import world_from_spec
+        from ..character.core.skinning import world_from_spec
         from ..character.core.skinning import lbs
         from ..solvers.character import root_at, root_matrix, worn_pose_at
 

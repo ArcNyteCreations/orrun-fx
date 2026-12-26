@@ -150,7 +150,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | Armature: bones, bone collections, display, inverse kinematics | Partial | Rig mode has bones, chains, mirror, IK and FK. Bone collections and display options Missing. Home: Rig bench, Data tray. |
 | Armature: pose library | Partial | `char_rig_save_pose` and `char_rig_apply_pose` for characters. |
 | Lattice | Have | Field Lattice Deform (Bezier FFD of a field, docs/FIELD_MODELING.md "Deforms"). |
-| Point cloud | Partial | Geometry points and splats. Splat workspace exists (`WORKSPACES.md`). |
+| Point cloud | Partial | Geometry points and splats. Splats are import and export only. |
 | Curves (hair) | Have | Hair, fur and groom (`HAIR.md`). Home: Groom bench. |
 | Speaker | Different | Sound engine (`AUDIO.md`, `SOUND.md`) with sound materials. |
 | Grease Pencil | Undecided | 2D drawing in 3D. No sign of it in the repo. |
@@ -366,6 +366,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Overlays (grid, floor, outlines, statistics, face orientation, normals) | Partial | Overlay toggles in the view legs. Normals and face orientation Missing. |
 | Gizmo toggles | Partial | |
 | Clipping region, view-through camera, camera to view | Partial | Camera in the bottom arm. Details Unverified. |
+| Orthographic views, auto perspective, numpad 5 | Have | Front, side, top and free views (docs/UI_DESIGN.md "Split areas"). |
 | Quad view | Have | Ctrl+Alt+Q: top, front, right and your own view (docs/UI_DESIGN.md "Split areas"). |
 
 ### 4.3 Edit-mode tools (against Blender's mesh edit toolbar)

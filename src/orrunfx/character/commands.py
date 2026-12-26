@@ -47,7 +47,7 @@ class CharacterCommands:
         st = solver.stats()["characters"][name]
         out = {"name": name, "frame": st["frame"], "time": st["frame"] / solver.fps, "points": len(pts), "particles": st["particles"],
                "bounds": [pts.min(0).tolist(), pts.max(0).tolist()], "max_slide_m": st["max_slide_m"],
-               "triangles": st["triangles"], "surfels": st["surfels"]}  # fmt: skip
+               "triangles": st["triangles"]}  # fmt: skip
         if points:
             out["points"] = pts.round(6).tolist()
         return out
@@ -168,12 +168,7 @@ class CharacterCommands:
             raise CommandError(f"{len(inside)} keys already sit between {new[0]['time']:g} and {new[-1]['time']:g} s; "
                                "pass replace true or another start")  # fmt: skip
         kept = [k for k in keys if not (a <= k["time"] <= b)]
-        blend = None
-        if c.blend == "euler":  # an older shot: its other keys would play differently in the limits blend
-            if kept:
-                raise CommandError(f"{name!r} blends Euler angles (an older shot): set its blend to 'limits' first")
-            blend = "limits"  # nothing else to change: imported motion plays inside the limits
-        n = self._rig_keys_edit(name, [*kept, *[dict(k) for k in new]], blend=blend)
+        n = self._rig_keys_edit(name, [*kept, *[dict(k) for k in new]])
         # here, on the worker: the Dope Sheet's room per key and the solver's pose per key are then ready
         _warm_key_reach(lim, [k["pose"] for k in new])
         return {"name": name, "start": float(start), "end": new[-1]["time"], "keys": n, "imported": len(new),
@@ -402,8 +397,6 @@ class CharacterCommands:
         from ..core.commands import CommandError
 
         blend = self._find(name).blend
-        if blend == "euler":
-            raise CommandError(f"{name!r} blends Euler angles (an older shot): set its blend to 'limits' first")
         js = {str(j) for j in joints}
         if not js:
             raise CommandError("joints: name at least one joint")
@@ -486,7 +479,7 @@ class CharacterCommands:
                             interpolation: str = "smooth") -> dict[str, Any]:
         """Key muscle ``muscle`` of character ``name`` at ``time`` (s) to activation ``value`` (0 relaxed .. 1
         fully on; a clench by hand), replacing a key there. With activation "motion" the keyed value holds and
-        the other muscles make up the difference. One undo step."""
+        the other muscles make up the difference. It shows on simulated flesh only (flesh_setup). One undo step."""
         from ..core import animation as A
         from ..core.commands import CommandError
 

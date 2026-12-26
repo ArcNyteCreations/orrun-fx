@@ -309,7 +309,7 @@ class Drawer(GlassFrame):
             old.setParent(None)
         self.body = w
         if w is not None:
-            w.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            w.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
             self.body_lay.addWidget(w)
             w.show()
         return old
@@ -406,7 +406,8 @@ class Drawer(GlassFrame):
     def share_row(self, x0: int, x1: int, free: int) -> None:
         """Pinned: this row is the frame's tab row too. Its tabs stand from ``x0`` to ``x1`` and take their own clicks; the
         last ``free`` px are the frame's menu."""
-        kind = self.head.itemAt(0).widget()
+        first = self.head.itemAt(0)
+        kind = first.widget() if first is not None else None
         kind_w = kind.sizeHint().width() if kind is not None and kind is not self.tab_gap else 0
         self.head.setContentsMargins(max(0, x0 - kind_w - _n("space.2") - self.head.spacing()), 0, free, 0)
         self.tab_gap.setFixedSize(max(1, x1 - x0), TAB_H)
@@ -1570,7 +1571,8 @@ class StageChrome(QObject):
         """Pin the frame (or the open floating panels, when nothing is pinned yet) to an edge."""
         b = self.bench
         if not b.groups:
-            names = [n for n in getattr(self, "open", []) if n in self.drawers and n != "Map"]
+            # (a sidebar page stays in the sidebar: a frame holds drawers only)
+            names = [n for n in getattr(self, "open", []) if isinstance(self.drawers.get(n), Drawer) and n != "Map"]
             if not names:
                 return
             b.groups, b.active, b.splits = [names], [names[0]], []

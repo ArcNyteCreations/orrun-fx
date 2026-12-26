@@ -18,7 +18,7 @@ from typing import Any
 from . import params as P
 
 SOLVERS = ("rigid", "liquid", "cloth", "anim", "gas", "character", "metal", "hair", "field", "weather", "force")
-CHARACTER_TIERS = ("hero", "background", "crowd", "far", "tissue")  # FleshSettings.preset levels; tissue = orrunfx.flesh
+CHARACTER_TIERS = ("hero", "background", "crowd", "far", "tissue")  # how fine the skin is drawn; tissue = simulated flesh
 CLOTH_BACKENDS = ("auto", "vbd", "zozo", "nedo")
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 MAX_NAME = 128
@@ -282,10 +282,6 @@ def validate_scene(scene, known: set | None = None) -> None:
         from ..scene.compose import check_block
 
         check_block(scene.compose)  # ComposeError is a ValueError
-    for k, v in scene.node_layout.items():
-        if not isinstance(k, str):
-            raise ValueError("node ids are text")
-        check_vec(v, f"position of node {k!r}", 2)
 
 
 MAX_BRICK_FRAMES = 100_000
@@ -419,11 +415,12 @@ def check_character(c) -> None:
     if not isinstance(c.package, str) or not c.package.strip():
         raise ValueError(f"character {c.name!r} needs a package: the path of its root USD layer")
     check_choice(c.tier, CHARACTER_TIERS, "character tier")
-    check_choice(c.output, ("mesh", "surfels"), "character output")
     if c.solver != "character":
         raise ValueError(f"character {c.name!r} is solved by the character solver")
     if not isinstance(c.flesh, dict):
         raise ValueError(f"character {c.name!r}: flesh holds solver settings by name")
+    if c.flesh and c.tier != "tissue":
+        raise ValueError(f"character {c.name!r} has no simulated flesh to set: use flesh_setup first")
     from ..character.hairdo import settings_of
 
     from ..character.armor import settings_of as armor_of

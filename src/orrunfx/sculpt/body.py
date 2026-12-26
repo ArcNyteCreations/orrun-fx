@@ -34,6 +34,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from .gens import BAND
+
 
 TISSUES = ("bone", "muscle", "fat", "skin", "detail")
 TISSUE_WORDS = {"bone": "Bone", "muscle": "Muscle", "fat": "Fat", "skin": "Skin", "detail": "Detail"}
@@ -427,7 +429,18 @@ class BodyLayer:
             sel = np.nonzero(((p >= lo - 1e-9) & (p <= hi + 1e-9)).all(1))[0]
             qs = p[sel]
         for k, w in ws.items():
-            out[sel] += w * self.grids[k].sample(qs, None if child is None else child[sel])
+            g = self.grids[k]
+            if child is None or q is not None:
+                out[sel] += w * g.sample(qs, None if child is None else child[sel])
+                continue
+            # The layer measured its distances on the body as it was. On a body that has moved, what the strokes added is
+            # what counts, or a flexed muscle under them would go back to its old shape. Only past the band, where a page
+            # can't tell how far the old surface is, does the layer's own distance take over.
+            add, c = g.sample(qs), child[sel]
+            if g.tall() is not None:
+                t = np.clip(2.0 * np.abs(c) / (BAND * g.cell) - 1.0, 0.0, 1.0)
+                add = add + t * (g.sample(qs, c) - add)
+            out[sel] += w * add
         return out
 
 

@@ -178,7 +178,7 @@ def test_a_shape_that_holds_the_jaw_is_not_opened_twice(made):
 
 def test_the_commands_run_on_an_imported_body(body):
     e = Engine()
-    e.create_object("character", "Figure", package=body[0], tier="far", output="mesh")
+    e.create_object("character", "Figure", package=body[0], tier="far")
     e.character_look_at("Figure", [0.6, -3.0, 1.9], frame=10, seconds=0.5)
     e.face_blink("Figure", at=[30])
     e.face_expression("Figure", "smile", frame=20)

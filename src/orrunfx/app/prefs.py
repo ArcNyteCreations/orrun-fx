@@ -191,6 +191,7 @@ SETTINGS: tuple[Setting, ...] = (
     # -- navigation --------------------------------------------------------------------------------------------
     S("nav.orbit_speed", "navigation", "float", 1.0, 0.1, 5.0, 0.05, "×", group="orbit"),
     S("nav.pan_speed", "navigation", "float", 1.0, 0.1, 5.0, 0.05, "×", group="orbit"),
+    S("nav.auto_perspective", "navigation", "bool", True, group="orbit"),
     S("nav.auto_depth", "navigation", "bool", True, group="orbit"),
     S("nav.orbit_selection", "navigation", "bool", False, group="orbit"),
     S("nav.smooth_view", "navigation", "int", 200, 0, 1000, 10, "ms", group="orbit"),

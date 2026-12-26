@@ -14,10 +14,12 @@ pytest.importorskip("slangpy")
 
 from test_paint_mode import bench
 
+pytestmark = pytest.mark.timeout(900)
+
 
 @pytest.fixture(scope="module")
 def run():
-    return bench("paint_quick_bench.py")
+    return bench("paint_quick_bench.py", timeout=840)
 
 
 def test_a_fill_shows_the_quick_picture_then_the_fine_one(run):

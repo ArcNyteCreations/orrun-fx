@@ -9,7 +9,7 @@ pytest.importorskip("pxr")
 from orrunfx.character import breath as B  # noqa: E402
 from orrunfx.character import face as F  # noqa: E402
 from orrunfx.character import person as P  # noqa: E402
-from orrunfx.character.core.flesh.pose import world_from_spec  # noqa: E402
+from orrunfx.character.core.skinning import world_from_spec  # noqa: E402
 from orrunfx.core.commands import CommandError, Engine  # noqa: E402
 from orrunfx.flesh.setup import triangles  # noqa: E402
 from orrunfx.solvers.character import load_character, worn_pose_at  # noqa: E402
@@ -24,7 +24,7 @@ def package(tmp_path_factory):
 def ann(package):
     e = Engine()
     e.new_scene()
-    e.create_object("character", "Ann", package=package, tier="far", output="mesh")
+    e.create_object("character", "Ann", package=package, tier="far")
     return e
 
 

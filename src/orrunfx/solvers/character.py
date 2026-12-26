@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Character solver: anatomical characters (``orrunfx.character.core``) inside an Orrastra simulation.
 
-Each character owns a :class:`orrunfx.character.core.flesh.solver.FleshSolver`: the anatomy field (bones, muscles,
-fat), the skin sheet sliding over it and any rigid implants. The skeleton follows the character's pose
-keys; the solver runs one flesh frame per scene frame, at the scene's frame rate, with the flesh
-solver's own substeps (fat jiggle and skin slide are stiff, and they never couple back).
+The skeleton follows the character's pose keys, and the skin follows the skeleton
+(:class:`orrunfx.character.core.skinning.PlainSkin`). A character whose flesh is set up (tier ``tissue``) has simulated
+muscle, fat and skin instead (:class:`orrunfx.flesh.solver.TissueSolver`, docs/FLESH.md), with the solver's own substeps.
+Either way it runs one frame per scene frame, at the scene's frame rate.
 
 It is a time-driven solver (``substeps = 0``): the scheduler calls :meth:`advance_to` and the
 character catches up to that time. Other solvers do not push it (one way, like keyframed colliders).
@@ -50,7 +50,7 @@ def root_at(c: Character, t: float) -> tuple[float, float, float, float] | None:
 
 def base_root_at(c: Character, t: float) -> tuple[float, float, float, float] | None:
     """``root_at`` from the keys alone, without live in-betweens and layers."""
-    if getattr(c, "blend", "euler") == "curves":
+    if c.blend == "curves":
         got = _curves(c, t).root
         return None if got is None else (float(got[0]), float(got[1]), float(got[2]), float(got[3]))
     pts = [(k.time, k.root) for k in c.keys if getattr(k, "root", None) is not None]
@@ -79,7 +79,7 @@ def root_matrix(root) -> np.ndarray:
 
 def place_points(points: np.ndarray, position, root) -> np.ndarray:
     """Points posed at the character's ``position`` (no root) moved rigidly by ``root``: the Pose tool's live
-    flesh and the playblast take the body there without simulating the travel."""
+    skin and the playblast take the body there without simulating the travel."""
     if root is None:
         return points
     m = root_matrix(root)
@@ -87,20 +87,34 @@ def place_points(points: np.ndarray, position, root) -> np.ndarray:
     return ((np.asarray(points, float) - p) @ m[:3, :3].T + m[:3, 3] + p).astype(np.asarray(points).dtype)
 
 
+def posed_skin(c: Character, euler: dict) -> tuple[np.ndarray, np.ndarray]:
+    """(points at the character's position, triangles) of its skin in the pose ``euler``, carried by the skeleton alone:
+    what the Pose tool and the playblast show at once. Simulated flesh and the keys' root are left out."""
+    from ..character.core.skinning import PlainSkin, world_from_spec
+    from ..scene.usd_character import triangulate
+
+    ch = load_character(c)
+    skin = PlainSkin(ch)
+    skin.set_pose(world_from_spec(ch, euler))
+    skin.step_frame()
+    return skin.points() + np.asarray(c.position, float), triangulate(ch.body.face_counts, ch.body.face_indices)
+
+
 def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None) -> tuple[np.ndarray, tuple | None]:
-    """What the live flesh leaves out: (``points`` placed in the scene, with the face of time ``t`` on them; the hair, brows and lashes as
+    """What ``posed_skin`` leaves out: (``points`` placed in the scene, with the face of time ``t`` on them; the hair, brows and lashes as
     viewport segments or None). The hair rides the head and does not swing: nothing is simulated.
     ``root``: where the Pose tool has the body (None: where its keys do)."""
-    from ..character.core.flesh.pose import world_from_spec
+    from ..character.core.skinning import world_from_spec
 
     from ..character import hairdo
     from ..character.armory import under_helm
     from ..character import breath
+    from ..character.bone_settings import bendy
     from ..character.face import find, moves_at, turned
     from ..character.skin_shapes import on_skin
 
     face = find(c.package)
-    if face is None and not breath.settings(c) and not c.rig.get("skin_shapes"):
+    if face is None and not breath.settings(c) and not c.rig.get("skin_shapes") and not bendy(c.rig):
         return points, None
     ch = load_character(c)
     world, root = world_from_spec(ch, euler), root_at(c, t) if root is None else root
@@ -146,7 +160,7 @@ def live_outfit(c: Character, t: float, euler: dict, root=None) -> tuple[dict, n
     """The outfit and the armor in a pose shown live: (their pieces as the viewports' cloth, the skin points hidden under
     them), or None. ``euler``: as it is drawn (``worn_pose``).
     ``root`` as in ``live_head``."""
-    from ..character.core.flesh.pose import world_from_spec
+    from ..character.core.skinning import world_from_spec
 
     from ..character import armory, wardrobe
 
@@ -191,11 +205,6 @@ def first_boxes(scene: Scene, origin) -> np.ndarray:
     return q[np.sort(np.argsort(np.linalg.norm(q[:, :3], axis=1), kind="stable")[:MOST_BOXES])]
 
 
-def rig_flesh(tier: str, flesh: dict) -> dict:
-    """The settings the Pose tool's quick skin takes from a character: none from simulated flesh, whose names it does not know."""
-    return {} if tier == "tissue" else dict(flesh)
-
-
 def character_store(c: Character) -> dict:
     """The character's channels as an animation store (owner = its name, frames at ``c.fps``)."""
     return {"channels": {f"{c.name}/{p}": ch for p, ch in (c.channels or {}).items()}, "layers": []}
@@ -217,7 +226,7 @@ def character_pose(c: Character, t: float, lim=None, skel=None, velocity: bool =
 
     fps = float(getattr(c, "fps", 24.0))
     post = None
-    if getattr(c, "blend", "euler") != "curves" or getattr(c, "live", None) or getattr(c, "layers", None) or getattr(c, "rig", None):
+    if c.blend != "curves" or getattr(c, "live", None) or getattr(c, "layers", None) or getattr(c, "rig", None):
         def post(p):
             p.rotations = {j: np.asarray(v, float) for j, v in pose_at(c, p.t / fps, lim).items()}
             r = root_at(c, p.t / fps)
@@ -235,8 +244,7 @@ def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     on their own; the joints' degrees of freedom blended this way are projected inside the limits together.
     ``blend == "limits"`` (scene format 3) blends the joints' own degrees of freedom and brings an
     in-between that leaves the body's anatomical limits back inside (:meth:`JointLimits.project`); joints
-    the rig gives no degrees of freedom blend their Euler angles. ``"euler"`` (older scenes) blends each
-    Euler angle on its own, and keyed times give the key exactly. ``lim``: the package's joint limits,
+    the rig gives no degrees of freedom blend their Euler angles. ``lim``: the package's joint limits,
     when the caller has them. Live in-betweens and layers (format 28) are included."""
     from ..character.travel import ever_led
 
@@ -249,12 +257,12 @@ def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
 
 def base_pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     """``pose_at`` from the keys alone, without live in-betweens and layers."""
-    if getattr(c, "blend", "euler") == "curves":
+    if c.blend == "curves":
         return {j: v.copy() for j, v in _curves(c, t).rotations.items()}
     if not c.keys:
         return {}
     keys = c.keys
-    if getattr(c, "blend", "euler") == "channels":
+    if c.blend == "channels":
         return _channels_at(c, t, lim)
     if t <= keys[0].time:
         return _blend(c, keys[0], keys[0], 0.0, lim)
@@ -272,8 +280,6 @@ def _blend(c: Character, a, b, w: float, lim) -> dict[str, np.ndarray]:
         va = np.asarray(a.pose.get(j, (0.0, 0.0, 0.0)), float)
         vb = np.asarray(b.pose.get(j, (0.0, 0.0, 0.0)), float)
         out[j] = (1.0 - w) * va + w * vb
-    if getattr(c, "blend", "euler") != "limits":
-        return out
     if lim is None:
         lim = rig_limits(c.package, c.limits)
         if lim is None:  # no package to read limits from: Euler blend
@@ -465,7 +471,7 @@ def motion_signature(c: Character, fps: float) -> tuple:
     path = os.path.abspath(c.package)
     return ((path, os.path.getmtime(path)),
             tuple((k.time, tuple(sorted((j, tuple(v)) for j, v in k.pose.items()))) for k in c.keys),
-            repr(sorted((c.muscles or {}).items())), float(fps), c.limits, getattr(c, "blend", "euler"),
+            repr(sorted((c.muscles or {}).items())), float(fps), c.limits, c.blend,
             repr(sorted((getattr(c, "channels", None) or {}).items())),
             repr([getattr(c, n, None) or [] for n in ("layers", "contacts", "live", "rig")]))  # fmt: skip
 
@@ -542,7 +548,7 @@ def load_character(c: Character):
     from ..character import weights
 
     ch, rig = _package(c), getattr(c, "rig", None) or {}
-    if not weights.fits(ch, rig):
+    if not weights.fits(ch, rig) and not weights.still(rig):
         return ch
     key = (id(ch), weights.stamp(rig))
     out = _PAINTED.get(key)
@@ -591,77 +597,39 @@ def check_character(c: Character) -> dict:
         unknown = sorted(set(k.pose) - joints)
         if unknown:
             raise ValueError(f"character {c.name!r}: no joints named {unknown[:5]} in {ch.name}")
-    from ..character.core.flesh.solver import FleshSettings
+    if c.tier == "tissue":
+        from ..flesh.model import TissueSettings
+        from ..flesh.setup import refusal
 
-    try:
-        if c.tier == "tissue":
-            from ..flesh.model import TissueSettings
-            from ..flesh.setup import refusal
-
+        try:
             TissueSettings.of(c.flesh)
-            why = refusal(ch, c.package)
-            if why:
-                raise ValueError(f"character {c.name!r} can't have simulated muscle and skin: {why}")
-        else:
-            FleshSettings.preset(c.tier, **c.flesh)
-    except TypeError as e:
-        raise ValueError(f"character {c.name!r}: unknown flesh setting ({e})") from None
-    return {"character": ch.name, "joints": len(joints), "skin_points": _skin_count(ch),
-            "muscles": len(ch.muscles), "sheet": ch.sheet is not None}  # fmt: skip
-
-
-def _skin_count(ch) -> int:
-    return len(ch.sheet.rest) if getattr(ch, "sheet", None) is not None else len(ch.body.points)
+        except TypeError as e:
+            raise ValueError(f"character {c.name!r}: unknown flesh setting ({e})") from None
+        why = refusal(ch, c.package)
+        if why:
+            raise ValueError(f"character {c.name!r} can't have simulated muscle and skin: {why}")
+    return {"character": ch.name, "joints": len(joints), "skin_points": len(ch.body.points),
+            "muscles": len(ch.muscles)}  # fmt: skip
 
 
 @dataclass
 class _Run:
     obj: Character
     ch: Any  # the character core's Character
-    flesh: Any  # and its FleshSolver
+    flesh: Any  # its skin: PlainSkin, or TissueSolver when its flesh is simulated
     frame: int = 0
     offset: np.ndarray = field(default_factory=lambda: np.zeros(3))
     world: np.ndarray | None = None  # this frame's joint world matrices
-    world_before: np.ndarray | None = None  # the frame before's
     triangles: Any = None  # (T, 3) body mesh triangles, set by build
-    near: np.ndarray | None = None  # (V, K) sheet particles that carry each body vertex (sheet skins only)
-    near_w: np.ndarray | None = None  # (V, K) their weights
-    splat_order: np.ndarray | None = None  # Z-order of the posed splats (splat_store), found once
     face: Any = None  # character.face.Face of a package that has one
     face_now: np.ndarray | None = None  # this frame's moves of its points, on top of the skinned skeleton (world axes)
-    face_before: np.ndarray | None = None  # the frame before's
     swell_now: np.ndarray | None = None  # what this frame's breath (where the flesh isn't simulated) and shapes do to the skin (character/skin_shapes.py)
-    swell_before: np.ndarray | None = None  # the frame before's
     hair: Any = None  # character.hairdo.Mover of a person
     outfit: Any = None  # character.wardrobe.Outfit it wears
     outfit_error: str = ""  # why it can't
     armor: Any = None  # character.armory.Armor it wears
     armor_error: str = ""  # why it can't
     outfit_near: list | None = None  # per piece: the skin points next to it and their shares
-
-
-SHEET_NEIGHBOURS = 4
-
-
-def _rest_splat_points(ch, s) -> np.ndarray:
-    """Where a character's splats sit in its rest pose (float32), for their Z-order: a SplatSet's binding
-    point on its rest triangle, or a sheet splat's rest centroid plus its rest offset."""
-    if hasattr(s, "triangle"):
-        p = np.einsum("nk,nki->ni", np.asarray(s.barycentric, float), np.asarray(ch.body.points, float)[s.triangle])
-    else:
-        rest = np.asarray(ch.sheet.rest, float)
-        p = np.einsum("nk,nki->ni", np.asarray(s.weights, float), rest[s.particles]) + np.asarray(s.rest_delta, float)
-    return np.ascontiguousarray(p, np.float32)
-
-
-def _carry_by_sheet(run: _Run) -> None:
-    """For a skin-sheet character: which sheet particles move each body-mesh vertex, and how much."""
-    from scipy.spatial import cKDTree
-
-    rest = np.asarray(run.ch.sheet.rest, float)
-    d, i = cKDTree(rest).query(np.asarray(run.ch.body.points, float), k=SHEET_NEIGHBOURS)
-    w = 1.0 / np.maximum(d, 1e-5)
-    run.near, run.near_w = i, w / w.sum(axis=1, keepdims=True)
 
 
 # contact of rigid boxes on the skin: each box is felt at 26 points (corners, edge middles, face centres)
@@ -741,19 +709,16 @@ class CharacterSolver:
         self.mesh: wp.Mesh | None = None
         self._boxes: dict[str, BoxColliders] = {}
         self._out: dict[str, ForceBatch] = {}
-        self.pressed: dict = {}  # character -> coupling.flesh.SkinFlesh, for those cloth meets substep by substep
         self._activity_reset()
 
     def build(self, scene: Scene, device: str) -> None:
-        from ..character.core.flesh.solver import FleshSettings, FleshSolver
-
+        from ..character.core.skinning import PlainSkin
         from ..character.face import find as find_face
 
         self.fps = float(scene.settings.fps)
         self._solid: list = []
         self.device = device
         self.runs = []
-        self.pressed = {}
         for c in scene.characters:
             ch = load_character(c)
             if c.tier == "tissue":  # real muscle, fat and skin (docs/plans/flesh-sim.md)
@@ -766,15 +731,11 @@ class CharacterSolver:
                 sol = TissueSolver(prepare(ch, c.package, own), ch, self.fps, -float(at[2]) if own.floor else None,
                                    first_boxes(scene, at), scene.settings.gravity)
             else:
-                settings = FleshSettings.preset(c.tier, **{**c.flesh, "fps": self.fps})
-                sol = FleshSolver(settings)
-                sol.build(ch, device, sheet=getattr(ch, "sheet", None))
+                sol = PlainSkin(ch, self.fps)
             run = _Run(c, ch, sol, offset=np.asarray(c.position, float), face=find_face(c.package))
             from ..scene.usd_character import triangulate
 
             run.triangles = triangulate(ch.body.face_counts, ch.body.face_indices)
-            if getattr(ch, "sheet", None) is not None:
-                _carry_by_sheet(run)
             self._pose(run, 0.0)
             sol.step_frame()  # frame 0: settles on the first pose with no jump
             self._grow_hair(run, scene.settings.gravity)
@@ -850,12 +811,12 @@ class CharacterSolver:
 
     # -- cloth on simulated flesh (coupling/body.py) -----------------------------------------------------------------
     def flesh_ahead(self, t: float) -> dict:
-        """name -> (skin at time ``t``, skin one frame later, triangles) of every tissue character. The later frame is run
-        now, so cloth can follow the skin through the frame; everyone else sees it when the frame ends (advance_to)."""
+        """name -> (skin at time ``t``, skin one frame later, triangles) of every character whose skin moves
+        (``skin_moves``). The later frame is run now, so cloth can follow the skin through the frame; everyone else sees it when the frame ends (advance_to)."""
         at = math.floor(t * self.fps + FPS_TOLERANCE)
         out = {}
         for run in self.runs:
-            if run.obj.tier != "tissue":
+            if not skin_moves(run.obj):
                 continue
             name, now = run.obj.name, self.skin_mesh(run.obj.name)[0].copy()
             if run.frame <= at and name not in self.frozen and name not in self._behind:
@@ -863,7 +824,9 @@ class CharacterSolver:
                     run.frame += 1
                     self._pose(run, run.frame / self.fps)
                     run.flesh.step_frame()
-                self._ran_ahead = True
+                    if run.hair is not None:
+                        run.hair.step(run.world[self._head(run)])
+                self._ran_ahead = at + 1
             elif run.frame > at and name in self._skin_was:  # asked again for the same frame
                 now = self._skin_was[name]
             self._skin_was[name] = now
@@ -888,8 +851,11 @@ class CharacterSolver:
             run.flesh.set_boxes(np.concatenate([q, half], 1)[near], near)
 
     def press_flesh(self, contact) -> None:
-        """What cloth pressed on a character's skin (coupling.body.BodyContact): felt from its next frame on."""
-        self._run(contact.name).flesh.press(contact)
+        """What cloth pressed on a character's skin (coupling.body.BodyContact): simulated flesh feels it from its next
+        frame on, plain skin does not give."""
+        run = self._run(contact.name)
+        if run.obj.tier == "tissue":
+            run.flesh.press(contact)
 
     def _grow_hair(self, run: _Run, gravity) -> None:
         from ..character import hairdo
@@ -974,37 +940,33 @@ class CharacterSolver:
         return self._run(name).armor_error
 
     @staticmethod
-    def _with_face(run: _Run, points: np.ndarray, part: float = 1.0) -> np.ndarray:
-        """The skin with this frame's breath and face on it (``part`` of the way from the last frame's)."""
-        swells = [(d, k) for d, k in ((run.swell_now, part), (run.swell_before, 1.0 - part)) if d is not None and k > 0.0]
-        if not swells and run.face_now is None and (part >= 1.0 or run.face_before is None):
+    def _with_face(run: _Run, points: np.ndarray) -> np.ndarray:
+        """The skin with this frame's breath, shapes and face on it."""
+        if run.swell_now is None and run.face_now is None:
             return points
         out = np.array(points)
-        for d, k in swells:
-            out += (k * d).astype(out.dtype)
-        for move, k in ((run.face_now, part), (run.face_before, 1.0 - part)):
-            if move is not None and k > 0.0:
-                out[run.face.ids] += (k * move).astype(out.dtype)
+        if run.swell_now is not None:
+            out += run.swell_now.astype(out.dtype)
+        if run.face_now is not None:
+            out[run.face.ids] += run.face_now.astype(out.dtype)
         return out
 
     def _pose(self, run: _Run, t: float) -> None:
-        from ..character.core.flesh.pose import world_from_spec
+        from ..character.core.skinning import world_from_spec
 
         from ..character import breath, skin_shapes
         from ..character.face import moves_at, turned
 
         world = world_from_spec(run.ch, worn_pose_at(run.obj, t, run.armor))
         root = root_at(run.obj, t)
-        run.world_before = run.world
         run.world = world if root is None else np.einsum("ab,jbc->jac", root_matrix(root), world)
-        run.swell_before = run.swell_now
         if run.obj.tier == "tissue":  # the simulated trunk swells from within
             run.flesh.set_breath(breath.amounts(run.obj, run.ch, t))
             run.swell_now = skin_shapes.moves(run.obj, run.ch, run.world, t)
         else:
             run.swell_now = skin_shapes.on_skin(run.obj, run.ch, run.world, t)
         run.flesh.set_pose(run.world, activation_at(run.obj, t, self.fps) or None)
-        run.face_before, run.face_now = run.face_now, None
+        run.face_now = None
         if run.face is not None and (moves := moves_at(run.obj, run.face, run.ch, t)) is not None:
             run.face_now = turned(run.face, moves, run.ch.body, run.ch.skeleton, run.world)
         if run.obj.tier == "tissue":
@@ -1014,21 +976,12 @@ class CharacterSolver:
         """Run flesh frames until each character has reached time ``t`` (whole frames, at the scene's fps)."""
         target = math.floor(t * self.fps + FPS_TOLERANCE)
         self._target = target
-        moved, self._ran_ahead = self._ran_ahead, False
+        moved = 0 < self._ran_ahead <= target  # not before the frame that was run ahead is really here
+        if moved:
+            self._ran_ahead = 0
         for run in self.runs:
             if run.obj.name in self.frozen or run.obj.name in self._behind:
                 continue  # dormant off screen, or catching up between frames (catch_up)
-            live = self.pressed.get(run.obj.name)
-            if live is not None:
-                goal = math.floor(t * self.fps * live.substeps + FPS_TOLERANCE)
-                while run.frame * live.substeps + live.sub < goal:
-                    live.step()
-                    if live.sub == 0:
-                        run.frame = live.frame
-                        if run.hair is not None:
-                            run.hair.step(run.world[self._head(run)])
-                        moved = True
-                continue
             while run.frame < target:
                 run.frame += 1
                 self._pose(run, run.frame / self.fps)
@@ -1038,34 +991,6 @@ class CharacterSolver:
                 moved = True
         if moved:
             self._refit()
-
-    # -- cloth on the skin (coupling/flesh.py) ----------------------------------------------------------
-    def press_skins(self) -> list:
-        """Every character's flesh as a partner for tight cloth. From now on it steps by its own substeps, so the
-        cloth meets the skin on its way through a frame and the skin feels the cloth within it."""
-        from ..coupling.flesh import SkinFlesh
-
-        for run in self.runs:
-            if run.obj.tier == "tissue" or run.obj.name in self.pressed or run.flesh.settings.mode != "sim":
-                continue
-            self.pressed[run.obj.name] = SkinFlesh(
-                run.obj.name, run.flesh, lambda t, r=run: (self._skin_between(r, t), r.triangles),
-                lambda f, r=run: self._pose(r, f / self.fps), self.fps,
-                None if run.near is None else (run.near, run.near_w))
-        return list(self.pressed.values())
-
-    def _skin_between(self, run: _Run, t: float) -> np.ndarray:
-        """The skin mesh ``t`` of the way from the last frame's rig to this one's."""
-        if run.near is None:
-            return self._with_face(run, run.flesh.points() + run.offset, t)
-        f = run.flesh
-        a0, a1 = f.anchor0.numpy().astype(float), f.anchor1.numpy().astype(float)
-        moved = f.points() - f.origin - ((1.0 - t) * a0 + t * a1)
-        base = self._skinned_body(run, run.world)
-        if t < 1.0 and run.world_before is not None:
-            base = (1.0 - t) * self._skinned_body(run, run.world_before) + t * base
-        out = base + np.einsum("vk,vkc->vc", run.near_w, moved[run.near]) + run.offset
-        return self._with_face(run, out, t)
 
     @staticmethod
     def _skinned_body(run: _Run, world) -> np.ndarray:
@@ -1082,7 +1007,7 @@ class CharacterSolver:
     # -- activity regions (core/activity.py) ------------------------------------------------------------
     def _activity_reset(self) -> None:
         self.frozen: set[str] = set()  # characters dormant off screen: their flesh is not run, its frame waits
-        self._ran_ahead = False  # flesh_ahead has run a frame the others have not seen yet
+        self._ran_ahead = 0  # the frame flesh_ahead has run that the others have not seen yet
         self._skin_was: dict[str, np.ndarray] = {}
         self._behind: set[str] = set()  # relevant again under catch_up, still running the frames they missed
         self._policy = "freeze"
@@ -1132,17 +1057,9 @@ class CharacterSolver:
                 run.flesh.step_frame()
                 if run.hair is not None:
                     run.hair.start(run.world[self._head(run)])
-                self._press_again(run)
                 moved = True
         if moved:
             self._refit()
-
-    def _press_again(self, run: _Run) -> None:
-        """A whole frame ran outside ``SkinFlesh``: it carries on from there, with nothing pressing."""
-        if self.pressed.pop(run.obj.name, None) is not None:
-            self.press_skins()
-            live = self.pressed[run.obj.name]
-            live.frame = live.aimed = run.frame
 
     def catch_up(self, budget: float) -> float:
         """Run up to ``budget`` seconds of missed frames for characters relevant again (catch_up)."""
@@ -1158,7 +1075,6 @@ class CharacterSolver:
                 if run.hair is not None:
                     run.hair.step(run.world[self._head(run)])
                 self.catch_up_frames += 1
-                self._press_again(run)
                 moved = True
             if run.frame >= self._target:
                 self._behind.discard(run.obj.name)
@@ -1175,19 +1091,9 @@ class CharacterSolver:
             run.flesh.step_frame()
             if run.hair is not None:
                 run.hair.start(run.world[self._head(run)])
-        if self.pressed:
-            self.pressed.clear()
-            self.press_skins()
         self._build_mesh()
 
     # -- results -----------------------------------------------------------------------------------
-    def skin(self, name: str) -> tuple[np.ndarray, np.ndarray]:
-        """Posed skin points and normals (P, 3) of one character, world space, metres."""
-        run = self._run(name)
-        if run.near is None:
-            return self._with_face(run, run.flesh.points() + run.offset), run.flesh.normals()
-        return run.flesh.points() + run.offset, run.flesh.normals()
-
     def joints(self, name: str) -> np.ndarray:
         """This frame's joint world matrices (J, 4, 4) of one character, column vectors, world metres
         (the character's position included): what the skeleton holds, for caches and the USD bake."""
@@ -1202,87 +1108,16 @@ class CharacterSolver:
         return np.asarray(run.ch.body.face_counts), np.asarray(run.ch.body.face_indices)
 
     def skin_mesh(self, name: str) -> tuple[np.ndarray, np.ndarray]:
-        """The simulated skin as a triangle mesh: points (V, 3) world metres and triangles (T, 3), on the body
-        mesh's topology. Colliders, caches and the viewport read the skin through this.
-
-        With a body-mesh skin the points are the simulated particles. With a skin sheet (meshless) the body
-        mesh is skinned and each vertex moved by the slide, sag and jiggle of its nearest sheet particles
-        (their offset from the skinned anchors). The Poly track's mesh carried by the sheet replaces that."""
+        """The posed skin as a triangle mesh: points (V, 3) world metres and triangles (T, 3), on the body mesh's
+        topology. Colliders, caches and the viewport read the skin through this."""
         run = self._run(name)
-        if run.near is None:
-            return self._with_face(run, run.flesh.points() + run.offset), run.triangles
-        base = self._skinned_body(run, run.world)
-        moved = run.flesh.points() - run.flesh.anchors()
-        out = base + np.einsum("vk,vkc->vc", run.near_w, moved[run.near]) + run.offset
-        return self._with_face(run, out), run.triangles
-
-    def surfels(self, name: str) -> dict[str, np.ndarray]:
-        """The character's skin surfels posed on its simulated skin: ``centres`` (N, 3) world metres,
-        ``normals`` (N, 3), ``radii`` (N, 2) metres along the disc's two axes, ``albedo`` (N, 3) linear,
-        ``opacity`` (N,). Empty arrays when the package has no splats. What draws them reads
-        ``splat_store`` instead (32 bytes a splat)."""
-        posed = self._posed_splats(name)
-        if posed is None:
-            z = np.zeros((0, 3))
-            return {"centres": z, "normals": z, "radii": np.zeros((0, 2)), "albedo": z, "opacity": np.zeros(0)}
-        from ..character.core.splats import quat_to_matrix
-
-        pos, quat, scale, s = posed
-        return {"centres": pos, "normals": quat_to_matrix(quat)[:, :, 2], "radii": scale[:, :2],
-                "albedo": np.asarray(s.albedo, float), "opacity": np.asarray(s.opacity, float)}  # fmt: skip
-
-    def splat_store(self, name: str, positions: str = "f32"):
-        """The posed splats as a compact ``core.splatstore.SplatStore`` (docs/NATIVE_CORE.md "Compact splats"),
-        or None when the package has no splats. The viewport, the frame cache and the renderer's file read
-        this. Rows keep one Z-order, that of the rest pose: the same in every frame and after a resume, so row i
-        is the same splat all through a cache (a skin barely reorders as it moves, and sorting every frame
-        would cost more than packing)."""
-        posed = self._posed_splats(name)
-        if posed is None:
-            return None
-        from ..core import native
-        from ..core.splatstore import SplatStore
-
-        pos, quat, scale, s = posed
-        run = self._run(name)
-        if run.splat_order is None or len(run.splat_order) != len(pos):
-            run.splat_order = native.morton_order(_rest_splat_points(run.ch, s))
-        o = run.splat_order
-        extra = getattr(s, "extra", None) or {}
-        kind = np.asarray(extra["kind"])[o] if "kind" in extra else None
-        store = SplatStore.pack(pos[o], scale[o], quat[o], np.asarray(s.albedo)[o], np.asarray(s.opacity)[o],
-                                kind=kind, positions=positions, sort=False)
-        for b in store.blocks():  # order maps each stored splat back to the SplatSet's row
-            b.order = o[b.order]
-        return store
-
-    def _posed_splats(self, name: str):
-        """(positions with the character's offset, wxyz rotations, scales, the SplatSet), or None."""
-        run = self._run(name)
-        s = run.ch.splats
-        if s is None or len(s) == 0:
-            return None
-        from ..character.core.splats import SplatSet, pose
-
-        pts = run.flesh.points()
-        if isinstance(s, SplatSet):
-            pos, quat, scale = pose(run.ch.body.points, pts, s)[:3]
-        else:
-            from ..character.core.sheet import pose_sheet_splats
-
-            pos, quat, scale, _ = pose_sheet_splats(run.ch.sheet, pts, run.flesh.normals(), s)
-        return pos + run.offset, quat, scale, s
+        return self._with_face(run, run.flesh.points() + run.offset), run.triangles
 
     def _run(self, name: str) -> _Run:
         run = next((r for r in self.runs if r.obj.name == name), None)
         if run is None:
             raise KeyError(name)
         return run
-
-    def state_arrays(self) -> list:
-        """Tissue runs keep their state on the sims' Vulkan device and check it themselves (TissueSolver._read)."""
-        runs = [r for r in self.runs if r.obj.tier != "tissue"]
-        return [r.flesh.x for r in runs] + [r.flesh.v for r in runs]
 
     def close(self) -> None:
         for r in self.runs:
@@ -1294,14 +1129,9 @@ class CharacterSolver:
         for r in self.runs:
             s = r.flesh.stats()
             tris = len(r.triangles)
-            out[r.obj.name] = {"frame": r.frame, "tier": r.obj.tier, "output": r.obj.output,
+            out[r.obj.name] = {"frame": r.frame, "tier": r.obj.tier,
                                "particles": s["particles"], "triangles": tris,
-                               "surfels": len(r.ch.splats) if r.ch.splats is not None else 0,
                                "max_slide_m": s["max_slide_m"], "kinetic_energy": s["kinetic_energy"]}  # fmt: skip
-            live = self.pressed.get(r.obj.name)
-            if live is not None:
-                out[r.obj.name]["cloth_force_n"] = [float(a) for a in live.force]
-                out[r.obj.name]["cloth_pressure_capped"] = live.capped
         return {"characters": out, "frozen": sorted(self.frozen), "catching_up": sorted(self._behind)}
 
 
@@ -1317,7 +1147,7 @@ def moves_until(c: Character) -> float:
 
     last = max(c.keys[-1].time if len(c.keys) > 1 else 0.0, moved_until(c))
     for p, ch in c.channels.items():
-        if p.startswith(("face:", "shape:")) and len(channel_parts(ch)[0]) > 1:
+        if p.startswith(("face:", "shape:", "curve:", "bendy:")) and len(channel_parts(ch)[0]) > 1:
             last = max(last, max(frame(k) for k in channel_parts(ch)[0]) / float(c.fps))
     for ly in getattr(c, "layers", None) or []:
         for ch in () if ly.get("mute") else ly["channels"].values():
@@ -1328,6 +1158,19 @@ def moves_until(c: Character) -> float:
 
 
 BREATHED = 20.0  # [s]
+
+
+def skin_moves(c: Character) -> bool:
+    """Whether the skin changes during the shot: simulated flesh always may, plain skin with its keys, or with a
+    channel that goes on without them (a noise modifier, a cycle)."""
+    from ..anim.curve import channel_parts
+
+    if c.tier == "tissue" or moves_until(c) > 0.0:
+        return True
+    chans = list(c.channels.values())
+    for ly in getattr(c, "layers", None) or []:
+        chans += [] if ly.get("mute") else ly["channels"].values()
+    return any(mods or how != "hold" for _ks, how, mods in map(channel_parts, chans))
 
 
 def character_frames(c: Character, fps: float, device: str, after: float = 1.0):

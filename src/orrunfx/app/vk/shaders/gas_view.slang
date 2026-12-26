@@ -378,6 +378,11 @@ void gas_march(uint3 tid : SV_DispatchThreadID) {
     float4 far4 = mul(V.inv_view_proj, float4(ndc, 1.0, 1.0));
     float3 eye = V.eye.xyz;
     float3 dir = normalize(far4.xyz / far4.w - eye);
+    if (V.eye.w > 0.0) {  // orthographic: parallel rays, each from its own place
+        float4 near4 = mul(V.inv_view_proj, float4(ndc, 0.0, 1.0));
+        eye = near4.xyz / near4.w;
+        dir = normalize(far4.xyz / far4.w - eye);
+    }
     float vs = V.org.w;
     // everything in voxel coordinates from here: q = (world - org) / vs
     float3 o = (eye - V.org.xyz) / vs;

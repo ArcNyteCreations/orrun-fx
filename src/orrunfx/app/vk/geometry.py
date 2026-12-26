@@ -28,6 +28,14 @@ def perspective(fov: float, aspect: float, near: float, far: float) -> np.ndarra
     m[3, 2] = -1.0
     return m
 
+
+def ortho(l: float, r: float, b: float, t: float, n: float, f: float) -> np.ndarray:
+    m = np.eye(4)
+    m[0, 0], m[1, 1], m[2, 2] = 2 / (r - l), 2 / (t - b), -2 / (f - n)
+    m[0, 3], m[1, 3], m[2, 3] = -(r + l) / (r - l), -(t + b) / (t - b), -(f + n) / (f - n)
+    return m
+
+
 def cube():
     v, n = [], []
     for axis in range(3):

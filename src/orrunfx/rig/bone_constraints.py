@@ -360,6 +360,7 @@ class Bones:
     )  # bone -> [(axis in its own frame, least, most degrees from rest)], or it turns any way
     stiffness: dict[int, float] = field(default_factory=dict)
     ik_stretch: dict[int, float] = field(default_factory=dict)
+    takes: dict[int, tuple[bool, str]] = field(default_factory=dict)  # bone -> (turns with its parent, which of its sizes it takes): TAKES
 
     def __post_init__(self):
         self.at = {n: i for i, n in enumerate(self.names)}
@@ -457,6 +458,48 @@ def looks_at(c: dict) -> list[tuple[str, str]]:
     return out + [(t.get("target", ""), t.get("bone", "")) for t in c.get("targets") or ()]
 
 
+TAKES = ("full", "fix_shear", "aligned", "average", "none")  # which of its parent's sizes a bone takes, as Blender names them
+
+
+def taken(parent: np.ndarray, rest: np.ndarray, reach: np.ndarray, turns: bool, size: str) -> tuple[np.ndarray, np.ndarray]:
+    """(what a bone turns and grows on, sizes along its own axes put on at the end) where it does not take all its parent has."""
+    volume = abs(float(np.linalg.det(parent)))
+    if size in ("full", "fix_shear") and turns:
+        base = parent
+    else:
+        base = axes_of(squared(parent)) if turns else rest
+        if size in ("full", "fix_shear"):
+            base = base * _whole(sizes(parent), volume)
+        elif size == "average":
+            base = base * np.cbrt(volume)
+    base = base @ reach
+    if size == "fix_shear":
+        base = squared(base)
+    if size != "aligned":
+        return base, np.ones(3)
+    return base, sizes(squared(parent)) if turns else _whole(sizes(parent), volume)
+
+
+def _whole(long: np.ndarray, volume: float) -> np.ndarray:
+    """Sizes that give the volume a sheared thing has."""
+    return long * np.cbrt(volume / max(float(np.prod(long)), 1e-12))
+
+
+def squared(M: np.ndarray) -> np.ndarray:
+    """``M`` without shear: Y keeps its direction, X and Z are turned as little as makes them square to it and each other; the volume stays."""
+    long = np.maximum(sizes(M), 1e-12)
+    x, y, z = (M / long).T
+    x, z = x - y * (x @ y), z - y * (z @ y)
+    a, b = np.linalg.norm(x), np.linalg.norm(z)
+    x, z = x / a, z / b
+    fits = math.sqrt(abs(float(np.linalg.det(M))) / max(float(np.prod(long)) * a * b, 1e-12))
+    long = long * [a * fits, 1.0, b * fits]
+    a, b = x + z, x - z  # as far from the one as from the other
+    a, b = a / np.linalg.norm(a), b / np.linalg.norm(b)
+    x, z = (a + b) / math.sqrt(2), (a - b) / math.sqrt(2)
+    return np.stack([x, y, z], 1) * long
+
+
 class Pose:
     """One pose of a skeleton: ``local`` (N, 4, 4) is each bone's own pose on its rest; ``matrix`` holds the bones in the skeleton's space."""
 
@@ -475,13 +518,21 @@ class Pose:
         for i in order_of(bones, cons, own) if order is None else order:
             self._place(i)
 
+    def _stand(self, i: int) -> None:
+        """Bone ``i`` as it is posed, on its parent as that is now."""
+        p, takes = self.b.parents[i], self.b.takes.get(i)
+        self.held[i] = self._hold(i)
+        self.matrix[i] = self.held[i] @ self.local[i]
+        if p >= 0 and takes is not None and takes != (True, "full"):
+            self.held[i][:3, :3], after = taken(self.matrix[p][:3, :3], self.b.rest[p][:3, :3], self.reach[i][:3, :3], *takes)
+            self.matrix[i][:3, :3] = self.held[i][:3, :3] @ self.local[i][:3, :3] * after
+
     def _hold(self, i: int) -> np.ndarray:
         p = self.b.parents[i]
         return self.reach[i] if p < 0 else self.matrix[p] @ self.reach[i]
 
     def _place(self, i: int) -> None:
-        self.held[i] = self._hold(i)
-        self.matrix[i] = self.held[i] @ self.local[i]
+        self._stand(i)
         self.done[i] = True
         for c in self.cons.get(i, ()):
             if c.get("mute"):
@@ -507,8 +558,7 @@ class Pose:
             if i is None:
                 return None
             if not self.done[i]:  # a bone further down the same chain: as it is posed
-                self.held[i] = self._hold(i)
-                self.matrix[i] = self.held[i] @ self.local[i]
+                self._stand(i)
             return Thing(
                 self.space @ self.matrix[i],
                 float(self.b.lengths[i]),

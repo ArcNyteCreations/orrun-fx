@@ -22,7 +22,7 @@ def package(tmp_path_factory):
 def e(package):
     e = Engine()
     e.new_scene()
-    e.create_object("character", "Ann", package=package, tier="far", output="mesh")
+    e.create_object("character", "Ann", package=package, tier="far")
     return e
 
 
@@ -135,7 +135,7 @@ def test_the_paint_is_saved_and_leaves_the_flesh_as_set_up(e):
 
 
 def test_the_painted_skin_moves_with_its_new_bone(e):
-    from orrunfx.character.core.flesh.pose import world_from_spec
+    from orrunfx.character.core.skinning import world_from_spec
     from orrunfx.character.core.skinning import lbs
 
     _ch, net, _w = state(e)

@@ -23,7 +23,7 @@ def package(tmp_path_factory):
 def e(package):
     e = Engine()
     e.new_scene()
-    e.create_object("character", "Ann", package=package, tier="far", output="mesh", position=[0.5, 0.0, 0.0])
+    e.create_object("character", "Ann", package=package, tier="far", position=[0.5, 0.0, 0.0])
     e.pose_joint("Ann", "l_lowarm", {"flexion": 0.0}, frame=0)
     e.pose_joint("Ann", "l_lowarm", {"flexion": 90.0}, frame=24)
     return e
@@ -60,7 +60,7 @@ def test_a_bent_elbow_shows_a_shape_of_the_skin(e):
 
 def test_the_drawn_skin_has_the_shape(e):
     from orrunfx.solvers.character import live_head
-    from orrunfx.character.core.flesh.pose import world_from_spec
+    from orrunfx.character.core.skinning import world_from_spec
 
     c = e._find("Ann")
     ch = load_character(c)

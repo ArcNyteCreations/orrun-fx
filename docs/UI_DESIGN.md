@@ -85,6 +85,10 @@ round of bots and judges on the whole app, and replaces the sideways words, the 
     it for even halves, right-click it for Split, Join and Swap. The Window menu has the same, Toggle Quad View (Ctrl+Alt+Q) and Reset Areas.
   - Every view has a camera, a shading and a camera to look through of its own. **The view under the mouse is the live one**: tools, keys and
     menus work in it, and it has the lighter outline. A tool that holds the mouse stays in its view until it is done.
+  - **Orthographic views** (`OrbitCamera.ortho`): front, side and top views have no perspective, and turning the view brings it back
+    (Preferences > Navigation > Auto Perspective). Numpad 5 switches by hand. In a front or side view the grid faces you, behind everything.
+    `project`, `ray` and the drawn picture are exactly parallel; use them, or `wide()` for pixels a metre. `eye()` and `fov` then
+    give a far eye with a narrow lens, for what only needs a place to look from; `lens_view()` is the same view with perspective.
   - The first view wears the full header. The others have a short one: picker, which view it is, four shadings, axis ball.
   - Ctrl+Space fills the room with the area under the mouse, and again brings all back. With one view it folds the panels away.
   - One view alone fills the window under the glass, and is lifted for an open panel. With several, each has its own room and none is lifted.
@@ -464,7 +468,7 @@ Studied from public documentation, December 2026. Images are linked, not copied,
 | In-viewport tool and display strips | Rails on the viewport's left (Persp, Front, Side, Top, Frame) and right (Grid, Tank, Points, Bodies). Move, pin and cut tools join the left rail with the tools that need them; drawn icons replace the text labels later | **Done** (milestone 2) |
 | Selected-node quick bar | Key parameters of the selection shown in a bar over the viewport | With the node editor |
 | Parameters above the network | Node editor along the bottom (Blender's Geometry Nodes workspace), parameters in the right column | **Done** (milestone 4) |
-| Saved desktops and workspaces | **Workspace tabs** in the header (Layout, Poly, Splat, Cloth, FX, Review), each a saved dock layout, kept between sessions. Poly and Splat are the two character workflows ([WORKSPACES.md](WORKSPACES.md)). Cloth is greyed out until cloth draws in the viewport | **Done** (milestone 2, Poly and Splat in W1) |
+| Saved desktops and workspaces | **Workspace tabs** in the header (Layout, Character, Poly, Groom, Cloth, Animate, FX, Review), each a saved dock layout, kept between sessions. See [WORKSPACES.md](WORKSPACES.md) | **Done** (milestone 2) |
 | Pane tabs, maximize, pin | Every dock gets tabs, a maximize button and a pin to the selected object | Milestone 3 |
 | Cook controls | **Auto-cook toggle** in the timeline; cook progress with Cancel (Esc), keeping the frames already cooked | **Done** (milestone 2) |
 | Flags and badges | Node flags (output, bypass, freeze) and state badges (cooking, cached, error) in our token colours | With the node editor |

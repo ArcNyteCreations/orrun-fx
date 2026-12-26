@@ -35,7 +35,7 @@ EXPOSURE = 0.33  # mean linear green of a crop (the photos' skin crops average L
 
 @dataclass(frozen=True)
 class Optics:
-    """The film material's skin surface (fr7_grown.render_shots: Principled roughness 0.5, IOR 1.44, coat 0.25 at
+    """The film material's skin surface (Principled roughness 0.5, IOR 1.44, coat 0.25 at
     roughness 0.3) and the light model of the patch."""
 
     roughness: float = 0.5
@@ -48,9 +48,13 @@ class Optics:
 
 
 def _founder_skin():
-    from orrunfx.character import grown_bench, skin_maps as SM
+    from orrunfx.character import skin_maps as SM
+    from orrunfx.character.core.family import Family, human_species
+    from orrunfx.character.skin_surface import source_from_family
 
-    return SM.member_base(grown_bench.founder())
+    fam = Family(human_species())
+    fam.add_founder("a", melanin=0.05)
+    return SM.member_base(source_from_family(fam, "a"))
 
 
 def skin_values(kind: RF.Kind, size_mm: float, seed: int = 7, old: float = 0.0, look: dict | None = None,
@@ -192,9 +196,9 @@ def chroma_split(img: np.ndarray, scales=CHROMA_SCALES) -> dict[int, tuple[float
 
 
 def photo_chroma(photo: np.ndarray, roi: tuple, side: int) -> dict:
-    """``chroma_split`` of the 3 x 3 skin crops ``side`` px wide inside ``roi`` (fr7_grown.ROI): per scale and
+    """``chroma_split`` of the 3 x 3 skin crops ``side`` px wide inside ``roi`` (photo_stats.ROI): per scale and
     channel ("rg16", "bg16", ...) the crops' mean, min and max."""
-    from . import fr7_grown as F
+    from . import photo_stats as F
 
     h, w = photo.shape[:2]
     sub = photo[int(roi[1] * h): int(roi[3] * h), int(roi[0] * w): int(roi[2] * w)]

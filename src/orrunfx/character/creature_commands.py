@@ -78,7 +78,7 @@ class CreatureCommands:
             except (ValueError, OSError) as e:
                 raise _err(f"{source}: {e}") from None
         where = list(position) if position is not None else at.tolist() if there else [0.0, 0.0, 0.0]
-        self.create_object("character", name, package=package, tier=tier, output="mesh", position=where)
+        self.create_object("character", name, package=package, tier=tier, position=where)
         self._creator_label(f"creature {name}")
         return {"name": name, "package": package, "template": template, "joints": len(plan.joints) - 1, "points": len(p), "notes": notes}
 
@@ -180,7 +180,7 @@ class CreatureCommands:
                 raise _err(f"{source}: {e}") from None
         if off > 0.002:
             notes.append(f"the file also slides or stretches single bones, which a body here does not do: up to {1000 * off:.0f} mm away from the file")
-        self.create_object("character", name, package=package, tier=tier, output="mesh", position=list(position or [0.0, 0.0, 0.0]))
+        self.create_object("character", name, package=package, tier=tier, position=list(position or [0.0, 0.0, 0.0]))
         before = self._undo[:-1]
         if clips and motion != "none":
             self.play_own_motion(name, motion or next(iter(clips)))

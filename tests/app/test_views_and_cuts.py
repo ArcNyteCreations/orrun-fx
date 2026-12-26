@@ -37,7 +37,7 @@ def settle(app, w):
 
 def test_every_end_of_the_axis_ball_turns_the_view(app, win):
     ball = next(
-        b for b in win.viewport.findChildren(object) if getattr(b, "on_axis", None) is not None)  # fmt: skip
+        b for b in win.viewport.findChildren(object) if hasattr(b, "ends"))  # fmt: skip
     seen = set()
     for name, sign in [(n, s) for n, s, *_ in ball.ends()]:
         win.set_view("persp")
@@ -57,7 +57,9 @@ def test_the_floor_never_hides_the_scene_from_under_it(win):
     settle(QApplication.instance(), win)
     v.camera.target[2] = 1.0
     v.set_view("front")
-    assert v.shows_floor() and v.floor_seen()
+    assert v.shows_floor() and not v.floor_seen()  # edge on
+    v.toggle_ortho()
+    assert v.floor_seen()
     v.camera.target[2] = -0.2  # framed above an open panel: the eye is under the floor
     assert v.shows_floor() and not v.floor_seen()
 

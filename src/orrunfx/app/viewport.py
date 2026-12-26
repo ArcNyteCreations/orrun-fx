@@ -11,6 +11,7 @@ F frames the scene.
 
 from __future__ import annotations
 
+import copy
 import math
 import time
 from contextlib import contextmanager
@@ -19,7 +20,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 from PySide6.QtCore import QEasingCurve, QEvent, QLineF, QObject, QPointF, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QMouseEvent, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QLabel, QWidget
+from PySide6.QtWidgets import QWidget
 
 from . import character_view as CV
 from ..core.character_view import shown_triangles
@@ -49,7 +50,7 @@ ORBIT_STEP = 0.008  # radians per pixel of mouse at orbit speed 1
 PAN_STEP = 0.0015  # camera distances per pixel at pan speed 1
 ZOOM_STEP = 0.9  # distance factor per wheel notch at zoom speed 1
 NAV = {"orbit": 1.0, "pan": 1.0, "zoom": 1.0, "invert_zoom": False, "zoom_to_mouse": True, "auto_depth": True, "alt_orbit": True,
-       "orbit_selection": False, "zoom_axis": "vertical"}
+       "orbit_selection": False, "auto_perspective": True, "zoom_axis": "vertical"}
 DRAG_START = 5  # px the mouse moves with a button held before it is a drag (Preferences > Editing > Drag Threshold)
 HANDLE_FINE = 0.1  # with Shift held, a handle drag follows a tenth of the mouse movement
 
@@ -76,20 +77,70 @@ class OrbitCamera:
         self.yaw = math.radians(58.0)  # front-left three-quarter view
         self.pitch = math.radians(24.0)
         self.distance = 2.5
-        self.fov = math.radians(40.0)
+        self.angle = math.radians(40.0)
+
+    # Orthographic: ``project``, ``ray`` and the drawn picture are exactly parallel. What asks only for a place and an angle
+    # (highlights, how fine a tree is drawn) gets an eye FAR_EYE times further off with a lens as much narrower, which
+    # sees the same picture at the target.
+    FAR_EYE = 250.0
+    DEEP = 50.0  # view distances the picture reaches before and behind the target
+    ortho = False
+    on_axis = False  # a front, side or top view that Auto Perspective made orthographic
+    before = False  # what it was before that
+
+    @property
+    def fov(self) -> float:
+        return 2.0 * math.atan(math.tan(0.5 * self.angle) / self.FAR_EYE) if self.ortho else self.angle
+
+    @fov.setter
+    def fov(self, v: float) -> None:
+        self.angle = v
+
+    def back(self) -> float:
+        """How far off the eye is."""
+        return self.distance * (self.FAR_EYE if self.ortho else 1.0)
+
+    def lens_view(self) -> OrbitCamera:
+        """This view through a lens: itself, or what an orthographic view turns into."""
+        if not self.ortho:
+            return self
+        out = copy.copy(self)
+        out.ortho = False
+        return out
+
+    def wide(self, h: float) -> float:
+        """Pixels a metre is at the target, in a view ``h`` pixels high."""
+        return 0.5 * h / (math.tan(0.5 * self.angle) * self.distance)
+
+    def facing_axis(self) -> int | None:
+        """The axis an orthographic view looks straight along (0 X, 1 Y, 2 Z)."""
+        f = np.abs(self.basis()[0])
+        return int(f.argmax()) if self.ortho and f.max() > 1.0 - 1e-6 else None
+
+    def to_axis(self, auto: bool) -> None:
+        """It was turned to a front, side or top view: orthographic, with Auto Perspective on."""
+        if auto:
+            if not self.on_axis:
+                self.before = self.ortho
+            self.ortho = self.on_axis = True
+
+    def off_axis(self) -> None:
+        """It is turned away again."""
+        if self.on_axis:
+            self.ortho, self.on_axis = self.before, False
 
     def _key(self) -> tuple:
         return (self.yaw, self.pitch, self.distance, *np.asarray(self.target, float).tolist())
 
     def eye(self) -> np.ndarray:
-        key = self._key()
+        key = (self.ortho, *self._key())
         memo = self.__dict__.get("_eye")
         if memo is not None and memo[0] == key:
             return memo[1].copy()
         cp = math.cos(self.pitch)
         # view direction: positive pitch looks down at the scene from above
         d = np.array([cp * math.cos(self.yaw), cp * math.sin(self.yaw), -math.sin(self.pitch)])
-        e = self.target - d * self.distance
+        e = self.target - d * self.back()
         self._eye = (key, e.copy())
         return e
 
@@ -99,10 +150,9 @@ class OrbitCamera:
         memo = self.__dict__.get("_basis")
         if memo is not None and memo[0] == key:
             return tuple(v.copy() for v in memo[1])
-        f = self.target - self.eye()
-        f /= np.linalg.norm(f)
-        r = np.cross(f, [0.0, 0.0, 1.0])
-        r /= np.linalg.norm(r)
+        cy, sy, cp, sp = math.cos(self.yaw), math.sin(self.yaw), math.cos(self.pitch), math.sin(self.pitch)
+        f = np.array([cp * cy, cp * sy, -sp])
+        r = np.array([sy, -cy, 0.0])  # level, straight down too
         u = np.cross(r, f)
         self._basis = (key, (f.copy(), r.copy(), u.copy()))
         return f, r, u
@@ -112,6 +162,9 @@ class OrbitCamera:
         f, r, u = self.basis()
         rel = np.atleast_2d(p) - self.eye()
         z = rel @ f
+        if self.ortho:
+            k = self.wide(h)
+            return np.stack([w * 0.5 + (rel @ r) * k, h * 0.5 - (rel @ u) * k], 1), z
         zc = np.maximum(z, 1e-4)
         s = 0.5 * h / math.tan(0.5 * self.fov)
         sx = w * 0.5 + (rel @ r) / zc * s
@@ -122,7 +175,7 @@ class OrbitCamera:
         "persp": (58.0, 24.0),
         "front": (90.0, 0.0),  # looking along +Y
         "side": (180.0, 0.0),  # looking along -X
-        "top": (90.0, 85.9),  # just under the pitch limit
+        "top": (90.0, 90.0),
     }
 
     def pose_now(self) -> tuple:
@@ -143,6 +196,9 @@ class OrbitCamera:
     def ray(self, x: float, y: float, w: int, h: int):
         """Camera ray through a pixel: (origin, unit direction). Inverse of project()."""
         f, r, u = self.basis()
+        if self.ortho:
+            k = self.wide(h)
+            return self.target - f * self.distance * self.DEEP + ((x - w * 0.5) * r + (h * 0.5 - y) * u) / k, f
         s = 0.5 * h / math.tan(0.5 * self.fov)
         d = f + ((x - w * 0.5) / s) * r + ((h * 0.5 - y) / s) * u
         return self.eye(), d / np.linalg.norm(d)
@@ -151,17 +207,19 @@ class OrbitCamera:
         """Keep the picture, and turn, slide and zoom by point ``p``'s distance from now on (Blender's Auto Depth)."""
         e, (f, _r, _u) = self.eye(), self.basis()
         depth = float((np.asarray(p, float) - e) @ f)
-        if np.isfinite(depth) and depth > 1e-4:
+        if self.ortho:
+            if np.isfinite(depth):  # its distance is how much it shows: that stays
+                self.target = e + f * depth
+        elif np.isfinite(depth) and depth > 1e-4:
             self.target, self.distance = e + f * depth, depth
 
     def turn_about(self, p, yaw: float, pitch: float) -> None:
         """Turn to ``yaw`` and ``pitch`` round point ``p``, which stays where it is on the screen."""
-        rel, was = np.asarray(p, float) - self.eye(), self.basis()
+        rel, was = np.asarray(p, float) - self.target, self.basis()
         at = [float(rel @ v) for v in was]
         self.yaw, self.pitch = yaw, pitch
         now = self.basis()
-        eye = np.asarray(p, float) - sum(a * v for a, v in zip(at, now, strict=True))
-        self.target = eye + now[0] * self.distance
+        self.target = np.asarray(p, float) - sum(a * v for a, v in zip(at, now, strict=True))
 
     MIN_FRAME_RADIUS = 0.05  # framing a single point (zero-size bounds) still leaves the camera 5 cm of room
 
@@ -172,7 +230,7 @@ class OrbitCamera:
             return False  # nothing sensible to frame: keep the view
         self.target = (lo + hi) / 2
         radius = max(float(np.linalg.norm(hi - lo)) / 2, self.MIN_FRAME_RADIUS)
-        self.distance = radius / math.sin(0.5 * self.fov) * 1.05  # never 0: pan and zoom divide by it
+        self.distance = radius / math.sin(0.5 * self.angle) * 1.05  # never 0: pan and zoom divide by it
         return True
 
 
@@ -324,8 +382,6 @@ class ViewportControls(ViewPanes):
         # arrangement points shown on the body (cloth.arrange): a click on one puts the selected panel there
         self.arrange_points: list[dict] = []
         self.on_arrange = None  # on_arrange(point name)
-        self.character_show = "mesh"  # mesh, surfels or compare (two views side by side, one camera)
-        self._compare_labels: list[QLabel] = []
         # how the scene is shaded (Z pie, header buttons): lit (film look), solid (fast studio light) or debug
         self.shading = "lit"
         self.film = None
@@ -572,7 +628,7 @@ class ViewportControls(ViewPanes):
 
     def view_aim(self, ratio: float) -> dict:
         """{eye, target, fov (degrees)} of a camera that sees what a render of the free view takes: turned to its middle."""
-        cam = self.free_camera if self.looking_through() else self.camera
+        cam = (self.free_camera if self.looking_through() else self.camera).lens_view()
         _x, _y, W, H = self.view_rect()
         x, y, w, h = self.view_picture(ratio)
         eye, d = cam.ray(x + 0.5 * w, y + 0.5 * h, W, H)
@@ -583,16 +639,14 @@ class ViewportControls(ViewPanes):
 
     # -- views: one, or two side by side in Compare ------------------------------------------
     def panes(self) -> list[tuple]:
-        """(x, y, width, height, what it draws, camera) of the live view, or of Compare's two halves of it."""
-        _x, y, _w, h = self.view_rect()
+        """(x, y, width, height, camera) of the live view."""
         if self.looking_through():
             self.camera.inset = self.picture_room()
-        return [(x0, y, w, h, what, self.camera) for x0, w, what in self.views()]
+        return [(*self.view_rect(), self.camera)]
 
     def pane_at(self, pos) -> tuple:
-        """The live view, or the half of it in Compare a point is in: (x, y, width, height, what, camera)."""
-        panes = self.panes()
-        return panes[0] if len(panes) == 1 or pos.x() < panes[0][0] + panes[0][2] else panes[-1]
+        """The live view, the one the mouse is over: (x, y, width, height, camera)."""
+        return self.panes()[0]
 
     # -- the scene's cameras (app/shot_view.py) ---------------------------------------------------------------------------
     def looking_through(self) -> bool:
@@ -696,10 +750,10 @@ class ViewportControls(ViewPanes):
 
         panes = self.panes()
         ink = QColor(TOKENS["vp.label"])
-        for x, y, w, h, _what, cam in panes:
+        for x, y, w, h, cam in panes:
             if hasattr(cam, "pose"):
                 paint_frame(p, cam, w, h, x, y)
-        x, y, w, h, _what, cam = panes[0]
+        x, y, w, h, cam = panes[0]
         ratio = self.picture_ratio() if self.picture_ratio is not None and len(panes) == 1 and not self.looking_through() else None
         if ratio:
             a, b, fw, fh = self.view_picture(ratio)
@@ -710,29 +764,17 @@ class ViewportControls(ViewPanes):
                 p.setPen(ink)
                 p.drawText(QRectF(x + float(xy[0][0]) + 8, y + float(xy[0][1]) - 18, 220, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop, name)
 
-    def views(self) -> list[tuple[int, int, tuple[str, ...]]]:
-        """(x, width, what it draws) for the live view, or for Compare's two halves of it."""
+    def view_span(self) -> tuple[int, int]:
+        """(left edge, width) of the live view."""
         x, _y, w, _h = self.view_rect()
-        parts = CV.shows(self.character_show)
-        if len(parts) == 1:
-            return [(x, w, parts[0])]
-        half = w // 2
-        return [(x, half, parts[0]), (x + half, w - half, parts[1])]
-
-    def view_at(self, x: float) -> tuple[int, int]:
-        """(left edge, width) of the view under pixel column x."""
-        for x0, vw, _ in self.views():
-            if x < x0 + vw:
-                return x0, vw
-        x0, vw, _ = self.views()[-1]
-        return x0, vw
+        return x, w
 
     def characters(self) -> dict:
         snap = self.snapshot
         chars = snap.characters if snap is not None and getattr(snap, "characters", None) else {}
-        live = getattr(self, "live_characters", None)  # the Pose tool's live flesh replaces the cooked frame
-        if live:  # only the mesh: a cooked entry keeps its surfels
-            chars = {**chars, **{n: {"look": c.get("look"), **chars.get(n, {"surfels": None}), "mesh": c["mesh"], "source": c["source"]}
+        live = getattr(self, "live_characters", None)  # the Pose tool's live skin replaces the cooked frame
+        if live:
+            chars = {**chars, **{n: {"look": c.get("look"), **chars.get(n, {}), "mesh": c["mesh"], "source": c["source"]}
                                  for n, c in live.items()}}
             for n, c in live.items():
                 if c.get("outfit") and c["outfit"][1] is not None:  # the skin under the clothes isn't drawn
@@ -747,49 +789,6 @@ class ViewportControls(ViewPanes):
         cooked = (getattr(snap, "hair", None) if snap is not None else None) or {}
         hair = {**cooked, **{n: c["hair"] for n, c in live.items() if "hair" in c}}
         return [h for n, h in hair.items() if h is not None and n not in self.unseen]
-
-    def update_compare_labels(self) -> None:
-        """Labels over each half in Compare: which output it shows, or why it is empty."""
-        views = self.views()
-        compare = len(views) > 1
-        if compare and not self._compare_labels:
-            for _ in range(2):
-                lab = QLabel(self)
-                lab.setObjectName("compareLabel")
-                lab.setAttribute(Qt.WA_TransparentForMouseEvents)
-                self._compare_labels.append(lab)
-            self._compare_divider = QWidget(self)
-            self._compare_divider.setStyleSheet(f"background: {TOKENS['bg.app']};")
-            self._compare_divider.setAttribute(Qt.WA_TransparentForMouseEvents)
-        for lab in self._compare_labels:
-            lab.setVisible(compare)
-        if hasattr(self, "_compare_divider"):
-            self._compare_divider.setVisible(compare)
-        if not compare:
-            return
-        texts = self.compare_texts(views)
-        for lab, (x0, vw, _), (token, title, sub) in zip(self._compare_labels, views, texts, strict=True):
-            lab.setText(f"<span style='color:{TOKENS[token]}; font-weight:600'>{title}</span>"
-                        f"<br><span style='color:{TOKENS['vp.label']}'>{sub}</span>")
-            lab.adjustSize()
-            lab.move(x0 + 12, self.view_rect()[1] + 10)
-            lab.raise_()
-        self._compare_divider.setGeometry(views[1][0] - 1, self.view_rect()[1], 2, self.view_height())
-        self._compare_divider.raise_()
-
-    def compare_texts(self, views) -> list[tuple[str, str, str]]:
-        """(colour token, title, detail) over each half in Compare: which output it shows, or why it is empty."""
-        chars = self.characters()
-        texts = []
-        for _x0, _vw, what in views:
-            if "mesh" in what:
-                n = sum(len(c["mesh"]["triangles"]) for c in chars.values() if c.get("mesh"))
-                texts.append(("vp.poly", "POLY  ·  posed mesh", f"{n:,} triangles" if n else "no mesh yet"))
-            else:
-                n = sum(len(c["surfels"]) for c in chars.values() if c.get("surfels"))
-                texts.append(("vp.splat", "SPLAT  ·  posed surfels",
-                              f"{n:,} surfels" if n else "no surfels yet: a dim mesh stands in until the character core makes them"))
-        return texts
 
     def character_bounds(self):
         return CV.bounds(self.characters())
@@ -840,6 +839,8 @@ class ViewportControls(ViewPanes):
 
     def floor_seen(self) -> bool:
         """Whether the view draws the floor: not from under it, where it would hide the whole scene (Front view, framed high)."""
+        if getattr(self.camera, "ortho", False) and self.camera.facing_axis() in (0, 1):
+            return False  # edge on
         return self.shows_floor() and float(self.camera.eye()[2]) > self.ground_height()
 
     def ground_height(self) -> float:
@@ -898,7 +899,19 @@ class ViewportControls(ViewPanes):
             self.leave_camera()
         with self.glide():
             self.camera.set_view(name)
+            if name == "persp":
+                self.camera.ortho = self.camera.on_axis = False
+            else:
+                self.camera.to_axis(self.nav["auto_perspective"])
             self.frame_all()
+
+    def toggle_ortho(self) -> None:
+        """Between perspective and orthographic (Blender's Numpad 5)."""
+        if self.looking_through():
+            self.leave_camera()
+        self.settle()
+        self.camera.ortho, self.camera.on_axis = not self.camera.ortho, False
+        self.update()
 
     def set_view_lift(self, px: float | tuple[float, float], animate: bool = False) -> None:
         """Lift the shot by ``px`` screen pixels (0: back where it was) by panning the camera along its up axis.
@@ -910,7 +923,7 @@ class ViewportControls(ViewPanes):
         self.settle()
         cam = self.free_camera if self.looking_through() else self.camera  # a shot's camera stays: its frame makes room instead
         h = max(1, self.height())
-        s = 0.5 * h / math.tan(0.5 * cam.fov)  # px per unit of view-plane offset at depth 1 (as in project())
+        s = 0.5 * h / math.tan(0.5 * cam.angle)  # px per unit of view-plane offset at depth 1 (as in project())
         _, r, u = cam.basis()
         # a pinned bench frame (Stage with benches) moves the subject sideways and up into what the shot keeps:
         # px may be (dx, dy), screen px to move the subject by (y down); a plain number lifts it by that many px
@@ -973,7 +986,7 @@ class ViewportControls(ViewPanes):
         self.update()
 
     def _ray(self, pos):
-        x0, y0, vw, vh, _what, cam = self.pane_at(pos)  # in Compare each half is its own view of the same camera
+        x0, y0, vw, vh, cam = self.pane_at(pos)
         return cam.ray(pos.x() - x0, pos.y() - y0, max(1, vw), max(1, vh))
 
     def follow_handles(self) -> None:
@@ -1000,7 +1013,7 @@ class ViewportControls(ViewPanes):
         if not self.handles:
             return None
         self.follow_handles()
-        x0, y0, vw, vh, _what, cam = self.pane_at(pos)
+        x0, y0, vw, vh, cam = self.pane_at(pos)
         return HV.pick(self.handles, cam, max(1, vw), max(1, vh), pos.x() - x0, pos.y() - y0)
 
     def cancel_handle_drag(self) -> bool:
@@ -1045,7 +1058,7 @@ class ViewportControls(ViewPanes):
         if not self.nav["auto_depth"] or self.looking_through() or not isinstance(self.camera, OrbitCamera):
             return
         at = self.surface_at(pos)
-        if at is not None and np.linalg.norm(np.asarray(at) - self.camera.eye()) < self.FAR * self.camera.distance:
+        if at is not None and np.linalg.norm(np.asarray(at) - self.camera.lens_view().eye()) < self.FAR * self.camera.distance:
             self.camera.aim_at(at)
             self._pivot = np.asarray(at, float)
 
@@ -1121,6 +1134,7 @@ class ViewportControls(ViewPanes):
         if kind == "orbit":
             k = ORBIT_STEP * self.nav["orbit"]
             yaw, pitch = camera.yaw - dx * k, min(1.5, max(-1.5, camera.pitch + dy * k))  # under the floor too, as in Blender
+            camera.off_axis()
             about = self.orbit_about() if self.nav["orbit_selection"] and self.orbit_about is not None else None
             about = self._pivot if about is None else about
             if about is not None and camera is self.camera:
@@ -1133,7 +1147,7 @@ class ViewportControls(ViewPanes):
             _, r, u = camera.basis()
             k = camera.distance * PAN_STEP * self.nav["pan"]
             if self._pivot is not None and camera is self.camera:  # what was grabbed goes with the mouse
-                k = camera.distance * 2.0 * math.tan(0.5 * camera.fov) / max(1, self.view_height()) * self.nav["pan"]
+                k = camera.distance * 2.0 * math.tan(0.5 * camera.angle) / max(1, self.view_height()) * self.nav["pan"]
             camera.target = camera.target + (-dx * r + dy * u) * k
 
     def zoom_wheel(self, e) -> None:
@@ -1155,7 +1169,7 @@ class ViewportControls(ViewPanes):
             self._pivot = None
             o, d = self._ray(e.position())
             f = self.camera.basis()[0]
-            depth = self.camera.distance / max(float(d @ f), 1e-3)
+            depth = float((self.camera.target - o) @ f) / max(float(d @ f), 1e-3)
             p = o + d * depth
             self.camera.target = p + (self.camera.target - p) * factor
         self.camera.distance *= factor
@@ -1188,10 +1202,10 @@ class ViewportControls(ViewPanes):
             self.on_spot(*self.thing_at(e.position()))
             return
         if e.button() == Qt.LeftButton and e.modifiers() & Qt.AltModifier and e.modifiers() & Qt.ControlModifier and self.on_focus_pick \
-                and hasattr(self.pane_at(e.position())[5], "pose"):
+                and hasattr(self.pane_at(e.position())[4], "pose"):
             at = self.surface_at(e.position())
             if at is not None:
-                self.on_focus_pick(at, self.pane_at(e.position())[5])
+                self.on_focus_pick(at, self.pane_at(e.position())[4])
             return
         if e.button() == Qt.LeftButton and not alt:
             hit = self._handle_at(e.position())
@@ -1201,7 +1215,7 @@ class ViewportControls(ViewPanes):
                 g, part = hit
                 g.hot = part
                 pane = self.pane_at(e.position())
-                drag = HV.Drag(g, part, pane[5], max(1, pane[3]), self._ray(e.position()),
+                drag = HV.Drag(g, part, pane[4], max(1, pane[3]), self._ray(e.position()),
                                (e.position().x(), e.position().y()))
                 self._handle_drag = (drag, None, e.position(), e.position())
                 self.setFocus()  # so Esc reaches us
@@ -1589,11 +1603,9 @@ class ViewportControls(ViewPanes):
         self.extend = choosing and bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         self._box_press = QPointF(e.position()) if self.tool == "select" and self.on_box is not None else None
         if choosing and not self.extend and self.on_pick_loose is not None and (key := self.loose_at(e.position())) is not None:
-            self._keep_anchor(None, o, d)
             self.on_pick_loose(key)
             return
         if choosing and self.on_pick_node is not None and (empty := self.empty_at(e.position())) is not None:
-            self._keep_anchor(None, o, d)
             self.on_pick_node(self.shape_node(empty) or empty)
             if self.tool != "select" and not self.extend and self.on_drag_object is not None:
                 self.on_drag_object(self.tool)
@@ -1602,7 +1614,6 @@ class ViewportControls(ViewPanes):
         if self.tool == "select" and self.on_pick and self.characters() and (who := self.person_at(e.position())) is not None and who not in skip:
             self.on_pick(who)
             return
-        self._keep_anchor(name, o, d)
         if choosing and self.on_pick_node is not None:
             from .picking import object_boxes, ray_obb
 
@@ -1711,7 +1722,8 @@ class ViewportControls(ViewPanes):
         fd = self.field_drag
         x0, y0 = fd["press"]
         dx, dy = e.position().x() - x0, e.position().y() - y0
-        unit = fd["dist"] * 2.0 * math.tan(0.5 * self.camera.fov) / max(1, self.view_height())
+        cam = self.camera
+        unit = (cam.distance if cam.ortho else fd["dist"]) * 2.0 * math.tan(0.5 * cam.angle) / max(1, self.view_height())
         fine = 0.1 if e.modifiers() & Qt.ShiftModifier else 1.0
         fd["cursor"] = (e.position().x(), e.position().y())
         if fd["kind"] == "panel":  # a panel line: the stroke's rays, one every few pixels
@@ -2008,7 +2020,7 @@ class ViewportControls(ViewPanes):
     def empty_at(self, pos) -> str | None:
         """The empty whose mark is within a few pixels of a screen point."""
         best, name = 9.0, None
-        x0, _y, w, h, _what, cam = self.pane_at(pos)
+        x0, _y, w, h, cam = self.pane_at(pos)
         at = np.array([pos.x() - x0, pos.y() - _y])
         for k, M, size, show in self.empties:
             if k in MK.locked(self.scene) or not isinstance(show, str) and show.image is not None and not show.seen(M, cam):
@@ -2033,45 +2045,9 @@ class ViewportControls(ViewPanes):
         pts = self.object_corners(name)
         if pts is None:
             return None
-        x0, w, _ = self.views()[0]
+        x0, w = self.view_span()
         r = screen_rect(self.camera, pts, w, self.view_height(), x0)
         return None if r is None else r.translated(0.0, self.view_rect()[1])
-
-    def _keep_anchor(self, name, o, d) -> None:
-        """Remember where the click met the object, as an
-        offset from the middle of its box so it rides along when the object moves."""
-        self._anchor = None
-        if name is None:
-            return
-        pts = self.object_corners(name)
-        if pts is None:
-            return
-        from .picking import object_boxes, ray_obb
-
-        t = next((ray_obb(o, d, c, R, h) for n, c, R, h in object_boxes(self.scene, self.snapshot, self.unseen)
-                  if n == name), None)
-        if t is None or not np.isfinite(t):
-            return
-        hit = np.asarray(o, float) + float(t) * np.asarray(d, float)
-        self._anchor = (name, hit - pts.mean(0))
-
-    def object_anchor(self, name: str):
-        """The anchor ring's spot on screen (QPointF): the clicked surface point, else the middle of the object's
-        box (its pivot stand-in); None when it is not in view."""
-        from PySide6.QtCore import QPointF
-
-        pts = self.object_corners(name)
-        if pts is None:
-            return None
-        at = pts.mean(0)
-        held = getattr(self, "_anchor", None)
-        if held is not None and held[0] == name:
-            at = at + held[1]
-        x0, w, _ = self.views()[0]
-        xy, z = self.camera.project(np.asarray([at], float), max(1, w), self.view_height())
-        if len(z) == 0 or z[0] <= 0.01 or not np.isfinite(xy).all():
-            return None
-        return QPointF(x0 + float(xy[0][0]), self.view_rect()[1] + float(xy[0][1]))
 
     def frame_object(self, *names: str) -> bool:
         """Frame one object or several (Frame Selected); False when none has a shape in this frame."""
@@ -2153,12 +2129,10 @@ class Viewport(ViewportControls, QWidget):
 
     def set_snapshot(self, snap) -> None:
         self.snapshot = snap
-        self.update_compare_labels()
         self.update()
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
-        self.update_compare_labels()
 
     # -- drawing --------------------------------------------------------------------------
     def paintEvent(self, _):
@@ -2173,29 +2147,28 @@ class Viewport(ViewportControls, QWidget):
         self.painted()
 
     def _paint_view(self, p) -> None:
-        _x, y0, _w, h = self.view_rect()
-        for x0, w, what in self.views():
-            p.save()
-            p.setClipRect(x0, y0, w, h)
-            p.translate(x0, y0)
-            g = QLinearGradient(0, 0, 0, h)
-            g.setColorAt(0, QColor(TOKENS["vp.top"]))
-            g.setColorAt(1, QColor(TOKENS["vp.bottom"]))
-            p.fillRect(0, 0, w, h, g)
-            if self.show_grid:
-                self._draw_grid(p, w, h)
-            tank = self.show_tank and self.scene is not None and self.scene.tank is not None
-            if tank:
-                self._draw_tank(p, w, h, back=True)
-            self._draw_contents(p, w, h, what)
-            if tank:
-                self._draw_tank(p, w, h, back=False)
-            self._draw_overlay(p, w, h)
-            for pts, tone, alpha, *_ in [*self.camera_lines(), *self.object_marks()]:
-                c = QColor(TOKENS[tone])
-                c.setAlphaF(alpha)
-                self._segments(p, np.asarray(pts), w, h, c, 1.0)
-            p.restore()
+        x0, y0, w, h = self.view_rect()
+        p.save()
+        p.setClipRect(x0, y0, w, h)
+        p.translate(x0, y0)
+        g = QLinearGradient(0, 0, 0, h)
+        g.setColorAt(0, QColor(TOKENS["vp.top"]))
+        g.setColorAt(1, QColor(TOKENS["vp.bottom"]))
+        p.fillRect(0, 0, w, h, g)
+        if self.show_grid:
+            self._draw_grid(p, w, h)
+        tank = self.show_tank and self.scene is not None and self.scene.tank is not None
+        if tank:
+            self._draw_tank(p, w, h, back=True)
+        self._draw_contents(p, w, h)
+        if tank:
+            self._draw_tank(p, w, h, back=False)
+        self._draw_overlay(p, w, h)
+        for pts, tone, alpha, *_ in [*self.camera_lines(), *self.object_marks()]:
+            c = QColor(TOKENS[tone])
+            c.setAlphaF(alpha)
+            self._segments(p, np.asarray(pts), w, h, c, 1.0)
+        p.restore()
 
     def _segments(self, p, pts: np.ndarray, w, h, colour: QColor, width: float) -> None:
         """Line pairs, projected and drawn ``width`` logical pixels wide (Qt scales by the pixel ratio)."""
@@ -2354,7 +2327,7 @@ class Viewport(ViewportControls, QWidget):
             p.setPen(QPen(col, 1.2))
             self._line(p, corners[a], corners[b], w, h)
 
-    def _draw_contents(self, p, w, h, what=("mesh",)):
+    def _draw_contents(self, p, w, h):
         items: list[tuple[float, int, Any]] = []  # (depth, kind, payload) drawn back to front
         snap = self.snapshot
         mode = self.shading
@@ -2382,9 +2355,8 @@ class Viewport(ViewportControls, QWidget):
                 hi = self.cloth_highlight == (name, panel) or (name == self.selected and not panel)
                 for t in ids[visible[ids]]:
                     items.append((depth[t], 5, (xy[tris[t]], shade[t], rgb, hi)))
-        for name, c in self.characters().items():  # characters: triangles (kind 2) or surfels (kind 3)
-            ghost = "surfels" in what and not c.get("surfels")  # no surfels yet: a dim mesh stands in
-            if ("mesh" in what or ghost) and c.get("mesh"):
+        for name, c in self.characters().items():  # characters: triangles (kind 2)
+            if c.get("mesh"):
                 pts3 = c["mesh"]["points"]
                 tris = c["mesh"]["triangles"]
                 xy, z = self.camera.project(pts3, w, h)
@@ -2396,19 +2368,11 @@ class Viewport(ViewportControls, QWidget):
                     facing[:] = True
                 front = facing & (z[tris] > 0.01).all(1)
                 nn = n[front] / np.maximum(np.linalg.norm(n[front], axis=1, keepdims=True), 1e-12)
-                shade = self.solid_shade(nn, 0.35, 1.0) * (0.5 if ghost else 1.0)
+                shade = self.solid_shade(nn, 0.35, 1.0)
                 depth = (centre[front] - eye) @ fwd
                 rgb = self.mode_colour("character", name)
                 for t, s_, d in zip(tris[front], shade, depth, strict=True):
                     items.append((d, 2, (xy[t], s_, name == self.selected, rgb)))
-            if "surfels" in what and c.get("surfels"):
-                sf = CV.surfel_arrays(c["surfels"])
-                xy, z = self.camera.project(sf["centres"], w, h)
-                lit = self.solid_shade(sf["normals"], 0.45, 1.0)
-                flat = self.mode_colour("character", name)
-                albedo = np.broadcast_to(np.array(flat), sf["albedo"].shape) if flat else sf["albedo"]
-                for i in range(len(xy)):
-                    items.append((z[i], 3, (xy[i], z[i], float(sf["radii"][i]), albedo[i] * lit[i])))
         fluid_hidden = self.scene is not None and any(b.name in self.undrawn for b in self.scene.liquid_bodies)
         dots, dot_size = VM.water_dots(snap, self.heat_quantity if mode == "heatmap" else "")
         if self.show_particles and not fluid_hidden and len(dots):
@@ -2507,17 +2471,6 @@ class Viewport(ViewportControls, QWidget):
                     p.setPen(QPen(QColor(TOKENS["active"]) if sel and kind == 2 else col, 0.6))
                 p.drawPolygon(face)
                 p.setPen(Qt.NoPen)
-            elif kind == 3:  # a surfel, as a round splat facing the camera
-                xy, z, radius3, rgb = payload
-                if z <= 0.01:
-                    continue
-                r = max(0.8, radius3 * s / z)
-                if mode == "wire":
-                    p.setBrush(wire_col)
-                    r = max(0.8, r * VM.WIRE_POINT)
-                else:
-                    p.setBrush(QColor.fromRgbF(*np.clip(rgb[:3], 0, 1), 0.9 * alpha))
-                p.drawEllipse(QPointF(*xy), r, r)
             elif kind == 4:  # smoke and fire: grey puffs, warming to flame orange
                 xy, z, dens, heat, k = payload
                 if z <= 0.01:

@@ -77,8 +77,9 @@ def _surface_rule(r: CouplingRule, src, dst) -> bool:
 
 
 def _skin_rule(src, dst) -> bool:
-    """Characters whose skin the cloth meets within the frame (coupling/body.py), pushed back when the rule is lagged."""
-    return hasattr(src, "press_skins") and bool(getattr(dst, "live_skins", None))
+    """Characters and cloth settle it between themselves: the cloth takes the skin when it is built, or frame by frame
+    where the skin moves, and presses on simulated flesh (solvers/cloth_unified.py ``press_on``)."""
+    return hasattr(src, "press_flesh") and hasattr(dst, "takes_live")
 
 
 def _total(vectors) -> float:
@@ -111,9 +112,6 @@ class Coupler:
                     raise TypeError(f"{r.source} -> {r.target}: no velocity field to share")
                 continue
             if _skin_rule(src, dst):
-                for flesh in src.press_skins():
-                    if flesh.name in dst.live_skins:
-                        dst.set_body_surface(flesh.body_surface())
                 continue
             if _surface_rule(r, src, dst):
                 continue  # a mesh surface (cloth garments) the target keeps clear of (hair under a hood)
@@ -187,9 +185,6 @@ class Coupler:
                         src.set_volume_collider(r.target, name, pts, vel)
                 continue
             if _skin_rule(src, dst):
-                for flesh in src.pressed.values():
-                    if flesh.name in dst.live_skins:
-                        dst.set_body_surface(flesh.body_surface(max(self.time - flesh.time, 0.0)))
                 continue
             cols = self.solvers[r.source].colliders()
             if cols is not None:
@@ -207,10 +202,6 @@ class Coupler:
                 continue
             src, dst = self.solvers[r.source], self.solvers[r.target]
             if _skin_rule(src, dst):
-                if r.mode is CouplingMode.LAGGED:
-                    for flesh in src.pressed.values():
-                        if flesh.name in dst.live_skins:
-                            flesh.apply_contact(dst.body_contact(flesh.name))
                 continue
             if r.mode is CouplingMode.LAGGED and _surface_rule(r, src, dst):
                 self._push_back(r, src, dst)

@@ -8,7 +8,7 @@ Another view's values wait on its ``ViewPane``; ``as_pane`` puts them in place w
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, cast
 
@@ -125,7 +125,7 @@ class ViewPanes:
         return True
 
     @contextmanager
-    def as_pane(self, v: ViewPane) -> Iterator[None]:
+    def as_pane(self, v: ViewPane) -> Generator[None]:
         """Inside, the viewport is view ``v``: to draw it, or to bring it up to date."""
         was, guest = self.view_now, self._guest
         if v is was:
@@ -195,7 +195,7 @@ class ViewPanes:
         with self.as_pane(v):
             c = self.free_camera if hasattr(self.camera, "pose") else self.camera
             return {"target": [round(float(x), 5) for x in c.target], "distance": float(c.distance), "yaw": float(c.yaw),
-                    "pitch": float(c.pitch), "shading": self.shading, "through": self.through}
+                    "pitch": float(c.pitch), "ortho": bool(c.ortho), "axis": bool(c.on_axis), "shading": self.shading, "through": self.through}
 
     def _born(self, id_: int, rect, look: dict) -> ViewPane:
         """A new view: a copy of the live one, or as ``look`` says."""
@@ -211,6 +211,7 @@ class ViewPanes:
                     d = float(look["distance"])
                     if t.shape == (3,) and np.all(np.isfinite(t)) and np.isfinite(d) and d > 0:
                         c.target, c.distance, c.yaw, c.pitch = t, d, float(look["yaw"]), float(look["pitch"])
+                        c.ortho, c.on_axis, c.before = bool(look.get("ortho")), bool(look.get("axis")), False
                 v.through = look.get("through")
             except (TypeError, ValueError, KeyError):
                 pass

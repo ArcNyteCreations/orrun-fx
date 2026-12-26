@@ -6,7 +6,7 @@ become one number (sum, average, min, max or an ``expression``), ``map``: [[read
 with what is keyed there (replace, add or multiply), ``mute``}.
 
 What it moves is a channel of the character ("face:jawOpen", "shape:<name>", "breath:effort", "ik:l_arm", "stretch:l_arm",
-"constraint:<id>.influence", "muscle:<name>"), "turn:<joint>.<degree of freedom>", or a setting of a thing in the scene,
+"constraint:<id>.influence", "muscle:<name>", "curve:<id>.<point>.<axis>", "bendy:<joint>.<setting>"), "turn:<joint>.<degree of freedom>", or a setting of a thing in the scene,
 "object:<name>.<setting>", which is kept as keys on it and brought up to date with every edit (``bake``).
 What it reads: ``turn`` of a joint, ``place`` of a joint or an object along an axis, ``distance`` or ``angle`` between two, ``channel`` of the
 character, ``frame``. It reads the pose as it would be without any driver, so nothing can go round in a circle; a channel that an earlier
@@ -25,7 +25,7 @@ import numpy as np
 KEY = "drivers"
 TURN = "turn:"
 OBJECT = "object:"
-CHANNELS = ("face:", "shape:", "breath:", "ik:", "stretch:", "constraint:", "muscle:")
+CHANNELS = ("face:", "shape:", "breath:", "ik:", "stretch:", "constraint:", "muscle:", "curve:", "bendy:")
 HOWS = ("sum", "average", "min", "max", "expression")
 MIXES = ("replace", "add", "multiply")
 READS = {"turn": ("joint", "dof"), "place": ("of", "axis", "space"), "distance": ("of", "to"), "angle": ("of", "to"), "channel": ("channel",),

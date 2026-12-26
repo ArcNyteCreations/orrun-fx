@@ -61,7 +61,7 @@ def _need(ctx, inputs, name="field") -> FieldModel:
     return f
 
 
-def _shape(name, label, params, defaults, make, doc, summary="", **version):
+def _shape(name, label, params, defaults, make, doc, summary=""):
     """Register a shape node: its own sizes plus a centre and rotation."""
     params = {**params, "center": _CENTER, "rotation": _ROT}
     defaults = {**defaults, "center": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0)}
@@ -74,28 +74,13 @@ def _shape(name, label, params, defaults, make, doc, summary="", **version):
         return _build(ctx, rn)
 
     cook.__doc__ = doc
-    node(name, label, "field", "field", outputs=[FIELD_OUT], params=params, defaults=defaults, summary=summary, **version)(cook)
+    node(name, label, "field", "field", outputs=[FIELD_OUT], params=params, defaults=defaults, summary=summary)(cook)
 
 
 # -- shapes ---------------------------------------------------------------------------------------
-_shape("field_box", "Field Box",
-       {"size": ParamSpec("Size", "m", 1e-5, 10_000.0, 0.01, 4.0, 0.01, 4, vector=True, help="Full width, depth, height"),
-        "corner_radius": _len("Corner radius", "Rounds every edge and corner (0 keeps them sharp)", 0.0, (0.0, 0.2))},
-       {"size": (1.0, 1.0, 1.0), "corner_radius": 0.0},
-       lambda p: {"kind": "box", "size": [float(v) for v in p["size"]], "round": float(p["corner_radius"])},
-       "A box with exact sharp or rounded edges.",
-       summary="A {size} box[, edges rounded {corner_radius}]")  # fmt: skip
 _shape("field_sphere", "Field Sphere", {"radius": _len("Radius", "Radius of the ball")}, {"radius": 0.5},
        lambda p: {"kind": "sphere", "radius": float(p["radius"])}, "A ball.",
        summary="A ball of radius {radius}")
-_shape("field_cylinder", "Field Cylinder",
-       {"radius": _len("Radius", "Radius of the round side"), "height": _len("Height", "Length along its axis (local Z)"),
-        "edge_radius": _len("Edge radius", "Rounds the two rims (0 keeps them sharp)", 0.0, (0.0, 0.2))},
-       {"radius": 0.25, "height": 1.0, "edge_radius": 0.0},
-       lambda p: {"kind": "cylinder", "radius": float(p["radius"]), "height": float(p["height"]),
-                  "round": float(p["edge_radius"])},
-       "A capped cylinder along local Z; rotate it to bore along another axis.",
-       summary="A cylinder of radius {radius}, {height} long")  # fmt: skip
 _shape("field_cone", "Field Cone",
        {"bottom_radius": _len("Bottom radius", "Radius at the bottom (local -Z)", 0.0),
         "top_radius": _len("Top radius", "Radius at the top (0 for a point)", 0.0),
@@ -140,8 +125,7 @@ _shape("field_box", "Field Box",
        lambda p: {"kind": "box", "size": [float(v) for v in p["size"]], "round": float(p["corner_radius"]),
                   **({"flat": True} if p["corner_style"] == "flat" else {})},
        "A box with exact sharp, rounded or flat-bevelled edges.",
-       summary="A {size} box[, edges {corner_style} {corner_radius}]", version=2,
-       upgrade=lambda p: {**p, "corner_style": "round"})  # fmt: skip
+       summary="A {size} box[, edges {corner_style} {corner_radius}]")  # fmt: skip
 _shape("field_cylinder", "Field Cylinder",
        {"radius": _len("Radius", "Radius of the round side"), "height": _len("Height", "Length along its axis (local Z)"),
         "edge_radius": _len("Edge radius", "Rounds or bevels the two rims (0 keeps them sharp)", 0.0, (0.0, 0.2)),
@@ -150,8 +134,7 @@ _shape("field_cylinder", "Field Cylinder",
        lambda p: {"kind": "cylinder", "radius": float(p["radius"]), "height": float(p["height"]),
                   "round": float(p["edge_radius"]), **({"flat": True} if p["edge_style"] == "flat" else {})},
        "A capped cylinder along local Z with sharp, rounded or flat-bevelled rims; rotate it to bore along another axis.",
-       summary="A cylinder of radius {radius}, {height} long", version=2,
-       upgrade=lambda p: {**p, "edge_style": "round"})  # fmt: skip
+       summary="A cylinder of radius {radius}, {height} long")  # fmt: skip
 
 
 # -- operations -----------------------------------------------------------------------------------
@@ -366,24 +349,8 @@ def outline_points(text: str) -> np.ndarray:
     return pts
 
 
-@node("field_outline", "Field Outline", "field", "field", outputs=[FIELD_OUT],
-      params={"shape": ParamSpec("Shape", choices=("box", "circle", "ngon", "lasso"),
-                                 help="box: a rectangle; circle; ngon: a regular polygon; lasso: any drawn outline"),
-              "size": ParamSpec("Size", "m", 1e-5, 10_000.0, 0.005, 2.0, 0.001, 4, vector=True,
-                                help="Width (local X) and height (local Y) of the box; the circle's and n-gon's "
-                                     "diameter is the width. Z is the thickness, centred on the drawing plane"),
-              "sides": ParamSpec("Sides", "", 3, 256, 3, 16, 1, 0, integer=True, help="Corners of the n-gon"),
-              "points": ParamSpec("Outline", text=True, max_len=200_000,
-                                  help="Lasso only: the drawn outline as [[u, v], ...] in metres, in local X and Y"),
-              "corner_radius": _len("Corner radius", "Rounds the slab's edges", 0.0, (0.0, 0.05)),
-              "center": _CENTER, "rotation": _ROT},
-      defaults={"shape": "box", "size": (0.1, 0.1, 0.02), "sides": 6, "points": "", "corner_radius": 0.0,
-                "center": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0)},
-      summary="A {shape} outline, {size}")  # fmt: skip
-def _outline(ctx, inputs, p):
-    """A slab from an outline drawn on a plane (the draw-cut tool's shape, F4b): a box, circle, n-gon or any
-    lasso, drawn in local X and Y and as thick as Z, centred on its plane. Cut, join or inset it with the
-    usual field nodes."""
+def _slab(ctx, p):
+    """A plain slab from the outline: no corners, floor bevel, wall, copies or mirror."""
     w, h, t = (float(v) for v in p["size"])
     rr = float(p["corner_radius"])
     shape = p["shape"]
@@ -408,13 +375,7 @@ def _outline(ctx, inputs, p):
     return _build(ctx, rn)
 
 
-def _outline_v1_to_v2(p: dict) -> dict:
-    from ..fields.cutter import DEFAULTS
-
-    return {**DEFAULTS, "corner": 0.0, **p}
-
-
-@node("field_outline", "Field Outline", "field", "field", outputs=[FIELD_OUT], version=2, upgrade=_outline_v1_to_v2,
+@node("field_outline", "Field Outline", "field", "field", outputs=[FIELD_OUT],
       params={"shape": ParamSpec("Shape", choices=("box", "circle", "ngon", "lasso"),
                                  help="box: a rectangle; circle; ngon: a regular polygon; lasso: any drawn outline"),
               "size": ParamSpec("Size", "m", 1e-5, 10_000.0, 0.005, 2.0, 0.001, 4, vector=True,
@@ -451,14 +412,14 @@ def _outline_v1_to_v2(p: dict) -> dict:
                 "copies": "none", "count": 3, "step": (0.05, 0.0, 0.0), "ring_at": (0.0, 0.0, 0.0), "mirror": "none",
                 "mirror_at": (0.0, 0.0, 0.0), "proud": 0.0, "center": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0)},
       summary="A {shape} cutter, {size}[, corners {corner}][, floor bevel {cap}][, wall {wall}]")  # fmt: skip
-def _outline_v2(ctx, inputs, p):
+def _outline(ctx, inputs, p):
     """A whole cutter drawn on a plane (the live cutter's node): a box, circle, n-gon or any lasso as thick as Z, with
     round or flat corners, a floor bevel, a wall, copies in a row or a ring, and a mirror. Cut, join or inset it with
     the usual field nodes."""
     from ..fields import cutter as CT
 
     if CT.plain(p):
-        return _outline(ctx, inputs, p)
+        return _slab(ctx, p)
     try:
         rn, parts = CT.recipe(p, ctx.node_id, outline_points)
     except (ValueError, TypeError) as e:

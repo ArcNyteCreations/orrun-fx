@@ -33,7 +33,7 @@ def make(e, who: str) -> str:
         return who
     kept = KEEP / f"{who}.txt"
     if kept.exists():
-        e.create_object("character", who, package=kept.read_text(), tier="far", output="mesh")
+        e.create_object("character", who, package=kept.read_text(), tier="far")
         return kept.read_text()
     if who == "grown":
         e.new_character(who, people="", sex=0.0)

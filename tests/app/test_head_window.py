@@ -36,7 +36,7 @@ def h(app, package, tmp_path, monkeypatch):
     monkeypatch.setattr("orrunfx.core.setting_commands.presets_dir", lambda: tmp_path)
     e = Engine()
     e.new_scene()
-    e.create_object("character", "Ann", package=package, tier="far", output="mesh")
+    e.create_object("character", "Ann", package=package, tier="far")
     win = MainWindow(engine=e, end_frame=48)
     win.autocook_btn.setChecked(False)
     win.show()

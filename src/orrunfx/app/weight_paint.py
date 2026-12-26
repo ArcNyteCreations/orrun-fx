@@ -104,7 +104,7 @@ class WeightPaint(QObject):
         """The body as the controls have it, coloured by the picked bone."""
         if self._stroke is not None:
             return
-        from ..character.core.flesh.pose import world_from_spec
+        from ..character.core.skinning import world_from_spec
         from ..solvers.character import live_outfit, load_character, worn_pose
         from .rig_controls import control_euler
 
@@ -155,7 +155,7 @@ class WeightPaint(QObject):
             self._rgb[at] = W.colours(self.w[at][:, self.net.section(self.joint)].sum(1))
         one = self.net.one
         mesh = {"points": self._pts[one].astype(np.float32), "triangles": self.net.faces.astype(np.uint32), "rgb": self._rgb[one]}
-        view.live_characters = {self.name: {"mesh": mesh, "surfels": None, "source": "pose", "hair": None, "outfit": self._outfit}}
+        view.live_characters = {self.name: {"mesh": mesh, "source": "pose", "hair": None, "outfit": self._outfit}}
         view.update()
 
     # ---------------------------------------------------------------- the mouse

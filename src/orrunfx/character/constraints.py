@@ -16,7 +16,7 @@ from collections import OrderedDict
 import numpy as np
 
 from ..rig import bone_constraints as BC
-from .core.flesh.pose import WORLD
+from .core.skinning import WORLD
 
 KEY = "constraints"
 CHANNEL = "constraint:"
@@ -40,6 +40,10 @@ def channel(id: str, setting: str) -> str:
 
 def works(c) -> bool:
     """Whether anything here changes this character's pose."""
+    from .bone_settings import takes
+
+    if c.rig.get("curves") or takes(c.rig):
+        return True
     return any(not x.get("mute") for _j, x in every(c.rig)) or any(one.get("stretch", 1.0) > 1.0 for one in (c.rig.get("limbs") or {}).values())
 
 
@@ -66,11 +70,14 @@ def fresh_id(rig: dict, kind: str) -> str:
 # -- the skeleton, with Blender's axes -------------------------------------------------------------------------------------------
 def bones_of(lim, rig: dict | None = None) -> BC.Bones:
     """The skeleton as constraints see it. ``rig["ik"]``: {joint: {"stiffness", "stretch", "limits"}} of its bones."""
-    ik = (rig or {}).get("ik") or {}
-    key = (hashlib.sha1(np.asarray(lim.bind).tobytes()).hexdigest(), tuple(lim.sk.joints), repr(sorted(ik.items())), id(type(lim)))
+    from .bone_settings import takes
+
+    ik, own = (rig or {}).get("ik") or {}, takes(rig)
+    key = (hashlib.sha1(np.asarray(lim.bind).tobytes()).hexdigest(), tuple(lim.sk.joints), repr(sorted(ik.items())), repr(sorted(own.items())), id(type(lim)))
     got = _BONES.pop(key, None)
     if got is None:
         got = _bones(lim, ik)
+        got.takes = {got.at[j]: x for j, x in own.items() if j in got.at}
     _BONES[key] = got
     while len(_BONES) > KEPT:
         _BONES.popitem(last=False)
@@ -140,7 +147,7 @@ def held(c, ch, pose: dict, t: float, root=None) -> dict:
     if not works(c):
         return pose
     from ..solvers.character import rig_limits
-    from .core.flesh.pose import world_from_spec
+    from .core.skinning import world_from_spec
 
     lim = rig_limits(c.package, c.limits)
     if lim is None or list(lim.sk.joints) != list(ch.skeleton.joints):
@@ -155,13 +162,15 @@ def held(c, ch, pose: dict, t: float, root=None) -> dict:
 def constrained(c, lim, world: np.ndarray, t: float, root=None) -> np.ndarray:
     """(J, 4, 4) matrices of the joints, in the skeleton's space, with the constraints on them."""
     from ..solvers.character import root_at, root_matrix
+    from . import bone_curves
 
     f, M = t * float(c.fps), root_matrix(root_at(c, t) if root is None else root)
     M[:3, 3] += np.asarray(c.position, float)
     world = stretched(c, lim, np.asarray(world, float), f, M)
     B = bones_of(lim, c.rig)
+    world = bone_curves.bent(c, lim, world, f, B)
     cons = {B.at[j]: cs for j, cs in rows(c.rig).items() if j in B.at and any(not x.get("mute") for x in cs)}
-    if not cons:
+    if not cons and not B.takes:
         return world
     to = np.linalg.inv(np.asarray(lim.bind, float)) @ B.rest  # from a joint's own axes to its bone's
     was = world @ to

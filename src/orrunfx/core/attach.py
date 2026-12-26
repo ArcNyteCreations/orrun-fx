@@ -473,7 +473,7 @@ def _character(c, joint: str, t: float) -> np.ndarray:
         except (ImportError, OSError, ValueError, KeyError):
             i = None  # its package is not there: the whole body
         if i is not None and c.rig and (c.rig.get("breath") or CO.works(c)):  # what is held goes with the breath and the constraints
-            from ..character.core.flesh.pose import world_from_spec
+            from ..character.core.skinning import world_from_spec
             from ..solvers.character import load_character, worn_pose_at
 
             return rigid(at) @ np.asarray(root_matrix(root_at(c, t)), float) @ world_from_spec(load_character(c), worn_pose_at(c, t))[i]

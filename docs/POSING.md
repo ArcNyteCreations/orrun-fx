@@ -52,6 +52,23 @@ Spline IK, Damped, Locked and plain Track To, Stretch To, Clamp To, Child Of, Ar
 Not built: Blender's Geometry Attribute constraint, and those for camera tracking (Camera Solver, Follow Track, Object Solver) and Alembic
 caches (Transform Cache).
 
+## What a bone is made of
+
+*Bone*, under the constraints on the Pose page, unfolds what the picked bone takes and gives (`bone_settings`, `set_bone`):
+
+- **Turns with the bone before** (Blender: Inherit Rotation). Off: it goes along but keeps facing the way it does, like a head that stays level.
+- **Takes size** (Inherit Scale): all of the size of the bone before, all without skew, along its own axes, evenly, or none.
+- **Moves the skin** (Deform). Off: the skin there goes with the bones beside it.
+- **Bendy**: in how many pieces its skin bends (Bendy Bones). Over 1 it follows a smooth curve from the bone before to the one after, and can be
+  bowed, twisted and eased; the diamonds key those numbers. A drawn-out cartoon arm, a soft spine or a rubber hose needs no extra bones.
+
+## Tails, tentacles and backs
+
+Pick any bone of a tail, tentacle, neck or back, then *Bone > Bend along a curve*. A few points appear on it: drag one and the whole run bends
+smoothly, on top of the pose it has. Letting go keys the point at this frame. The bones keep their lengths, so a tail doesn't grow, unless
+*Stretches to the last point* is on. By command: `add_bone_curve`, `pull_bone_curve`, `list_bone_curves`, `remove_bone_curve`. To lie along a
+curve object of the scene instead, use the Spline IK constraint.
+
 ## Skin weights
 
 **Skin Weights** on the Pose page (also under *Rig* in the right-click menu of a body being posed, and in the command search) shows which skin

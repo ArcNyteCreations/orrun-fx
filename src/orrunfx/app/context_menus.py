@@ -81,7 +81,7 @@ class ContextMenus:
             else:
                 m.addAction(it)
 
-    def sub(self, m: QMenu, word: str, art: str | None, fill: Callable[[QMenu], None]) -> QMenu:
+    def sub(self, m: QMenu, word: str, art: str | None, fill: Callable[[QMenu], object]) -> QMenu:
         s = QMenu(word, m)
         s.setToolTipsVisible(True)
         if art:

@@ -20,6 +20,8 @@ from functools import lru_cache
 
 import numpy as np
 
+from .bone_settings import still, without
+
 KEY, LOCKS = "weights", "weight_locks"
 MOST = 8  # bones a point follows
 SMALL = 1e-4  # a share below this is none
@@ -112,7 +114,15 @@ def fits(ch, rig: dict) -> bool:
 
 
 def painted(ch, rig: dict):
-    """The character with its painted shares; ``as_made`` on it is the one it came as. ``ch`` itself when nothing is painted."""
+    """The character with its painted shares, and none for bones that move no skin; ``as_made`` on it is the one it came as. ``ch`` itself
+    when nothing is changed."""
+    off = [j for j in still(rig) if j in ch.skeleton.joints] if ch.body.joint_indices is not None else []
+    if off:
+        made = painted(ch, {KEY: rig[KEY]} if rig.get(KEY) else {})
+        ji, w = slim(without(ch, dense(made.body, len(ch.skeleton.joints)), off))
+        out = dataclasses.replace(ch, body=dataclasses.replace(ch.body, joint_indices=ji, joint_weights=w))
+        out.as_made = ch
+        return out
     if not fits(ch, rig):
         return ch
     at, ji, w = unpacked(rig[KEY])
@@ -130,7 +140,8 @@ def painted(ch, rig: dict):
 
 
 def stamp(rig: dict) -> str:
-    return hashlib.sha1(rig[KEY]["data"].encode()).hexdigest() if rig.get(KEY) else ""
+    paint = hashlib.sha1(rig[KEY]["data"].encode()).hexdigest() if rig.get(KEY) else ""
+    return " ".join((paint, *still(rig)))
 
 
 # -- the skin as a net -------------------------------------------------------------------------------------------------

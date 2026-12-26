@@ -634,6 +634,7 @@ class PosePage(QWidget):
             self.lay.addWidget(_head("Constraints"))
             bone_panel.section(self.win, joint, self.lay)
             self._in_chain(joint)
+            bone_panel.made(self.win, joint, self.lay)
 
     def _in_chain(self, joint: str) -> None:
         """How this bone gives way in an Inverse Kinematics constraint's chain, while there is one."""

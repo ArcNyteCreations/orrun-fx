@@ -11,7 +11,7 @@ pytest.importorskip("PySide6")
 pytest.importorskip("pxr")
 from PySide6.QtCore import QPoint, Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QLabel, QPushButton, QSlider, QWidget  # noqa: E402
+from PySide6.QtWidgets import QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QLabel, QPushButton, QSlider, QToolButton, QWidget  # noqa: E402
 
 from orrunfx.app.main_window import MainWindow  # noqa: E402
 from orrunfx.app.rig_controls import FREE  # noqa: E402
@@ -36,7 +36,7 @@ def package(tmp_path_factory):
 def w(app, package):
     e = Engine()
     e.new_scene()
-    e.create_object("character", "Ann", package=package, tier="far", output="mesh")
+    e.create_object("character", "Ann", package=package, tier="far")
     win = MainWindow(engine=e, end_frame=48)
     win.autocook_btn.setChecked(False)
     win.resize(1500, 950)
@@ -525,3 +525,32 @@ def test_an_arm_may_stretch_when_asked(w, app):
     assert abs(far() / was - 1.5) < 1e-3
     w.pose_page.findChild(QCheckBox, "rig_stretch").click()
     settle(w, app, lambda: abs(far() / was - 1.0) < 1e-3)
+
+
+def test_a_bendy_bone_and_a_back_bent_by_its_points(w, app):
+    r = w.rig
+    r.pick("c_spine2")
+    w.pose_page.reload()
+    w.pose_page.findChild(QToolButton, "bone_made").click()
+    n = w.pose_page.findChild(QDoubleSpinBox, "bone_made_segments")
+    n.setValue(6)
+    n.editingFinished.emit()
+    settle(w, app, lambda: ann(w).rig.get("bones") == {"c_spine2": {"segments": 6}})
+    bow = w.pose_page.findChild(QDoubleSpinBox, "bone_made_curve_in_x")
+    bow.setValue(0.02)
+    bow.editingFinished.emit()
+    settle(w, app, lambda: ann(w).rig["bones"]["c_spine2"].get("curve_in_x") == 0.02)
+    w.pose_page.findChild(QToolButton, "bone_made_curve_in_x_key").click()
+    settle(w, app, lambda: "bendy:c_spine2.curve_in_x" in ann(w).channels)
+    w.pose_page.findChild(QPushButton, "bone_curve_add").click()
+    settle(w, app, lambda: len(ann(w).rig.get("curves", {})) == 1 and r.curves)
+    (id, parts), was = next(iter(r.curves.items())), r.positions["c_spine2"].copy()
+    assert len(parts) == 3 and {parts[1]} <= {s.part for s in r.gizmos()[0].shapes(w.viewport.camera, 900)}
+    at = r.extra[parts[1]].copy()
+    r.on_drag(None, parts[1], {"to": (at + [0.04, 0, 0]).tolist()}, False)
+    r.on_drag(None, parts[1], {"to": (at + [0.08, 0, 0]).tolist()}, True)
+    settle(w, app, lambda: f"curve:{id}.2.x" in ann(w).channels and np.linalg.norm(r.positions["c_spine2"] - was) > 0.01)
+    assert np.allclose(r.extra[parts[1]], at + [0.08, 0, 0], atol=1e-3)
+    w.pose_page.findChild(QToolButton, "bone_curve_remove").click()
+    settle(w, app, lambda: not ann(w).rig.get("curves") and not r.curves)
+    assert np.allclose(r.positions["c_spine2"], was, atol=1e-5)

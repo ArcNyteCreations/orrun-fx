@@ -43,7 +43,6 @@
  },
  "baseline": [
   "character_panel:empty_btn",
-  "character_panel:final_buttons",
   "character_panel:import_btn",
   "create_panel:member_promote_btn",
   "create_panel:new_btn",
