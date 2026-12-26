@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
+    QAbstractButton,
     QApplication,
     QFrame,
     QHBoxLayout,
@@ -126,6 +127,7 @@ class CommandPalette(QFrame):
         self.entries = self._all = entries
         self._shown: list[Entry] = []
         self._came_from: QWidget | None = None
+        self.home: QWidget | None = None  # who gets the keys when nothing that types or listens had them: the view
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
@@ -188,7 +190,9 @@ class CommandPalette(QFrame):
         """Close it and give the keys back to what had them (Qt would hand them to the next button)."""
         self.hide()
         back, self._came_from = self._came_from, None
-        if back is not None and isValid(back) and back.isVisible():
+        if back is None or not isValid(back) or not back.isVisible() or isinstance(back, QAbstractButton):
+            back = self.home
+        if back is not None:
             back.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def refresh(self, text: str | None = None) -> None:

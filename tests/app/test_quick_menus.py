@@ -93,6 +93,16 @@ def test_a_letter_in_the_add_menu_searches_all_of_it(app, w):
     assert [o["name"] for o in w.engine.list_objects()["objects"]] == ["Cone"]
 
 
+def test_escape_in_the_search_gives_the_view_the_keys(app, w):
+    w.activateWindow()
+    w.quick_add.open_search("w")
+    assert not [e.category for e in w.palette.entries() if any(c.isdigit() for c in e.category)], "no counts beside the names"
+    w.palette._came_from = None  # nothing had them
+    QTest.keyClick(w.palette.input, Qt.Key_Escape)
+    app.processEvents()
+    assert not w.palette.isVisible() and w.focusWidget() is w.viewport
+
+
 def test_the_search_reaches_a_submenu_that_is_open(app, w):
     w.add_menu.popup(w.mapToGlobal(QPoint(300, 200)))
     w.add_shape_menu.popup(w.mapToGlobal(QPoint(400, 200)))

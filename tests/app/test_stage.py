@@ -360,7 +360,7 @@ def test_round5_fixes(stage, app):
         QTest.qWait(50)
     assert "Lens" in w.stage_open, "an add shows the new object's settings"
     w._stage_sync()
-    assert st._note == "" and st.selection_text == w.selected
+    assert st._note == "" and st.selection_text == w.ops.label(w.selected) == "Box"
 
 
 def test_the_view_text_names_a_selected_node_and_an_add_on_its_way(stage):

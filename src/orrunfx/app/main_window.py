@@ -868,6 +868,7 @@ class MainWindow(QMainWindow):
         lay.addWidget(self._build_timeline())
         self.setCentralWidget(central)
         self.palette = CommandPalette(self.overlay_parent(), self.palette_entries)
+        self.palette.home = self.viewport
         from .edit_mode import EditMode
 
         self.edit_mode = EditMode(self)  # Edit mode on fields (Tab): selection, tools and the Field Edit op list
@@ -4767,7 +4768,7 @@ class MainWindow(QMainWindow):
         if self.start_screen is not None and self.start_screen.isVisible():
             self.start_screen.close_screen()
         elif self.palette.isVisible():
-            self.palette.hide()
+            self.palette.put_away()
         elif self.cooking is not None or getattr(self, "_baking", None) is not None:
             self.cancel_cook()
         elif vp.tool == "groom":  # Esc with nothing in progress puts the brush down: back to Select

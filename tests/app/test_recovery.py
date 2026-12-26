@@ -427,7 +427,8 @@ def test_the_autosave_says_which_file_it_is_of(tmp_path):
 def test_a_first_save_is_in_the_autosave_too(tmp_path):
     folder = tmp_path / "auto"
     folder.mkdir()
-    e, _p = _crashed_session(folder)
+    e, p = _crashed_session(folder)
+    e.autosave_path = p
     e.save_scene(str(tmp_path / "castle.orrun"))
     assert R.leftovers(folder)[0].newer_file() == tmp_path / "castle.orrun"
 

@@ -36,7 +36,7 @@ def leaves(menu: QMenu, under: str = "") -> Iterator[tuple[QAction, str]]:
             yield a, under
         elif a.isEnabled():
             sub.aboutToShow.emit()
-            name = a.text().split("\t")[0]
+            name = re.split(r"\t| {3}", a.text())[0]  # without the count some rows end with
             yield from leaves(sub, f"{under} › {name}" if under else name)
 
 
