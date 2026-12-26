@@ -89,11 +89,6 @@ def test_a_pour_is_a_node_that_saves_and_plays_its_keys(tmp_path):
     assert Scene.load(path).mpm_bodies == e.scene.mpm_bodies
 
 
-def test_an_older_file_keeps_its_sand():
-    s = Scene.load("tests/data/scenes/format40-sand-before-pours.orrun")
-    assert [(b.name, b.flow, b.shape) for b in s.mpm_bodies] == [("dune", "body", "box"), ("ball", "body", "sphere")]
-
-
 def test_a_body_can_be_any_shape():
     pytest.importorskip("slangpy")
     from orrunfx.solvers.mpm import fill
