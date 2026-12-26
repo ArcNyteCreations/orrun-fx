@@ -8,8 +8,7 @@ would be silently not undoable.
 
 ## Generations
 
-A **generation** (`orrunfx_core.BrickGen`, numpy twin `orrunfx.unified.gen.BrickGen`, same bits; `gen.new_gen`
-picks one) is one immutable version of a store's shape:
+A **generation** (`orrunfx_core.BrickGen`, made by `gen.new_gen`) is one immutable version of a store's shape:
 
 - the store's grid (origin, cell, band, levels, dense top `top0`/`top`, lipschitz, edge angle);
 - per level, a **page table**: the sorted list of chunks, a chunk holding the bricks whose Morton key shares
@@ -17,7 +16,7 @@ picks one) is one immutable version of a store's shape:
 - a page is the brick's 512 u8 distances, then at level 0 its sharp-edge records (u16 local cell + the 10 plane
   bytes of `L0.edge_planes`).
 
-Pages and chunks are immutable and ref-counted (`Arc` in Rust, plain references in the twin). An edit **forks
+Pages and chunks are immutable and ref-counted (`Arc`). An edit **forks
 the page table**: the new generation copies the chunk list (pointers), rebuilds only the chunks that hold a brick
 it changed, and inside them shares every page it did not change. Nothing is written in place, so a generation can
 be held by the undo stack, a save in progress and the GPU uploader at once.
@@ -86,8 +85,7 @@ A save after a stroke writes the chunks the stroke changed and one manifest (32 
 25 chunks, 10 ms), then removes stores neither the file nor its kept older versions use. Loading checks every
 chunk against its name and the store against its hash: a missing or damaged store refuses the scene with the
 object's name and the reason. The autosave writes its stores beside the recovery file on its writer thread, and
-`Engine.recover` reads them back. Older files have no brick objects (migration 8 -> 9);
-`tests/data/scenes/format8-field-views.orrun` keeps one opening.
+`Engine.recover` reads them back. Older files have no brick objects (migration 8 -> 9).
 
 ## Tests
 

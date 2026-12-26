@@ -2,7 +2,6 @@
 """Hair H6a: fibres that move on their own. Raising (piloerection) and curling change the rest shape, and the
 Fibre Solver (version 2) gets the fibres there by physics; ribbon normals turn with the fibres."""
 
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,7 +11,6 @@ from orrunfx.hair import KINDS, Strands
 from orrunfx.hair.actuate import curl_fibres, elevation, raise_fibres, turning
 from orrunfx.hair.nodes import _SIM_CACHE
 
-OLD = Path(__file__).resolve().parents[1] / "data" / "scenes" / "format2-hair-sim-v1.orrun"
 
 
 def _engine(kind, count, sim):
@@ -112,15 +110,3 @@ def test_animated_raise_keeps_the_simulation_going():
         solvers.add(id(_SIM_CACHE["sim"].solver))
     assert len(solvers) == 1  # one simulation all the way, not restarted per frame
     assert np.all(np.diff(el) > 0)
-
-
-def test_old_fibre_solver_keeps_version_one():
-    e = Engine()
-    out = e.load_scene(str(OLD))
-    assert out["outdated_nodes"] == ["sim"]
-    g = Strands.from_geometry(e.geometry("sim", frame=3))
-    g0 = Strands.from_geometry(e.geometry("groom"))
-    assert np.array_equal(g.normal, g0.normal)  # version 1 never turned normals
-    e.upgrade_node("sim")
-    node = e.get_node("sim")
-    assert node["version"] == 4 and node["params"]["sleep"] is True and node["params"]["raise"] == 0.0 and node["params"]["curl"] == 0.0

@@ -22,7 +22,7 @@ def _env(monkeypatch):
 @pytest.fixture
 def e():
     eng = Engine()
-    eng.load_scene(f"{SCENES}/format1-houdini-core.orrun")
+    eng.load_scene(f"{SCENES}/grid-and-spheres.orrun")
     return eng
 
 

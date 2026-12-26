@@ -82,7 +82,7 @@ if importlib.util.find_spec("orrunrender") is not None:
 kernels = os.path.join(here, "build", "kernels")
 if os.path.isfile(os.path.join(kernels, "manifest.json")):
     datas += [(kernels, "kernels")]
-# The compiled core (native/orrunfx-core): a small Rust extension; without it the app uses numpy twins.
+# The compiled core (native/orrunfx-core): a small Rust extension; the app does not run without it.
 if importlib.util.find_spec("orrunfx_core") is not None:
     d, b, h = collect_all("orrunfx_core")
     datas += d

@@ -35,6 +35,11 @@ BAKE_CELL: ContextVar[float | None] = ContextVar("bake_cell", default=None)
 it read it (an open imported mesh is a shell some cells thick, so every bake sees it)."""
 
 
+def _core():
+    """The compiled core, new enough to read today's field programs (an older one has the kernels but not every kind)."""
+    return native.core("FIELD_PROGRAM")
+
+
 def _recipe(model):
     return model.recipe() if hasattr(model, "recipe") else model
 
@@ -348,7 +353,7 @@ def compiled(model):
     program = compile_model(model, meshes)
     if program is None:
         return None
-    prog = native.core("SdfProgram").SdfProgram(program, meshes or None)
+    prog = _core().SdfProgram(program, meshes or None)
     return lambda p: prog.eval(np.ascontiguousarray(np.asarray(p, np.float64).reshape(-1, 3)))
 
 
@@ -384,7 +389,7 @@ def distance(model, program: str | None = None, meshes: list | None = None):
         meshes = []
         program = compile_model(model, meshes)
     if program is not None:
-        core = native.core("sdf_eval")
+        core = _core()
 
         def run(p):
             return core.sdf_eval(program, np.ascontiguousarray(np.asarray(p, np.float64).reshape(-1, 3)), meshes or None)

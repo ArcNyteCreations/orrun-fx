@@ -248,18 +248,6 @@ def test_joining_one_cutter_leaves_the_others_in_its_boolean_alone():
     assert at(f, [-0.125, -0.075, 0.019])[0] > 0 and at(f, [0.075, 0.075, 0.029])[0] < 0
 
 
-def test_a_version_one_cutter_can_be_changed():
-    e = engine()
-    out = e.field_draw_cut("plate", [0, 0, 1.0], DOWN, "box", [[-0.02, -0.01, TOP], [0.04, 0.03, TOP]], 0.01)
-    n = e.scene.graph["nodes"][out["outline"]]
-    n["version"] = 1
-    n["params"] = {k: n["params"][k] for k in ("shape", "size", "sides", "points", "corner_radius", "center", "rotation")}
-    n["params"]["corner_radius"] = 0.0
-    out = e.field_cut_edit(out["outline"], depth=0.02, style={"corner": 0.005})
-    f = e.field(e.scene.graph["display"])
-    assert at(f, [0.01, 0.01, 0.001])[0] > 0 and at(f, [0.01, 0.01, -0.001])[0] < 0
-
-
 def test_round_corners_never_open_a_thin_neck():
     h = [[-3, -3], [-1, -3], [-1, -0.2], [1, -0.2], [1, -3], [3, -3], [3, 3], [1, 3], [1, 0.2], [-1, 0.2], [-1, 3], [-3, 3]]
     p = {"shape": "lasso", "points": json.dumps([[0.01 * a, 0.01 * b] for a, b in h]), "size": [0.06, 0.06, 0.02], "corner": 0.02}
@@ -288,35 +276,6 @@ def test_a_floor_bevel_never_closes_the_pocket():
     assert "Floor flat 2.0" in cut.text()
     f = e.field(confirm(e, cut)["boolean"])
     assert at(f, [0, 0, 0.0005])[0] > 0
-
-
-@pytest.mark.parametrize("kind, size, style", [("field_box", "corner_radius", "corner_style"),
-                                               ("field_cylinder", "edge_radius", "edge_style")])
-def test_older_nodes_upgrade_to_the_same_shape(kind, size, style):
-    e = Engine()
-    e.create_node(kind, "n", {size: 0.02})
-    n = e.scene.graph["nodes"]["n"]
-    n["version"] = 1
-    del n["params"][style]
-    p = np.random.default_rng(1).uniform(-0.6, 0.6, (500, 3))
-    was = e.field("n").distance(p)
-    e.upgrade_node("n")
-    assert e.get_node("n")["params"][style] == "round"
-    np.testing.assert_array_equal(e.field("n").distance(p), was)
-
-
-def test_a_bevel_from_an_older_scene_switches_to_flat():
-    e = engine()
-    e.set_node_param("plate", "corner_radius", 0.01)
-    n = e.scene.graph["nodes"]["plate"]
-    n["version"] = 1
-    del n["params"]["corner_style"]
-    s = 0.01 * (1 - np.sqrt(0.5))
-    o, d = _ray([0.2 - s, 0, TOP - s], [1, 0, 1])
-    e.field_bevel_edit("plate", o, d, style="switch")
-    assert e.get_node("plate")["params"]["corner_style"] == "flat"
-    e.undo()
-    assert e.scene.graph["nodes"]["plate"]["version"] == 1
 
 
 def _styled_pocket(e, **more):
@@ -363,17 +322,6 @@ def test_one_corner_radius_rounds_a_styled_cutter_too(shape, pts):
     # the same sizes set by hand on the node, as the Lens does
     e.create_node("field_outline", "o", {"shape": "box", "size": [0.1, 0.1, 0.02], "corner_radius": 0.01, "turn": 45.0})
     assert at(e.field("o"), [0, 0.0705, 0])[0] > 1e-3
-
-
-def test_a_filter_from_an_older_scene_switches_to_flat():
-    e = engine()
-    n = e.field_bevel_all("plate", 0.006, "round")["node"]
-    e.set_node_param(n, "cell", 0.003)
-    e.scene.graph["nodes"][n]["version"] = 1
-    s = 0.006 * (1 - np.sqrt(0.5))
-    o, d = _ray([0.2 - s, 0, TOP - s], [1, 0, 1])
-    e.field_bevel_edit(n, o, d, style="switch")
-    assert e.get_node(n)["params"]["filter"] == "chamfer"
 
 
 def test_edit_bevel_on_a_keyed_width():

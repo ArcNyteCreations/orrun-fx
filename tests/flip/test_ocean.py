@@ -173,24 +173,6 @@ def test_the_drawn_sea_follows_the_water_in_it():
     assert out[gone].max() < -5 * dx + 1e-6  # nothing is left out but the middle
 
 
-def test_a_sea_from_before_keeps_its_box(vulkan):
-    """Format 24 (saved by the version before this one): the box is the piece simulated, on the old solve."""
-    from pathlib import Path
-
-    from orrunfx.core.commands import Engine
-    from orrunfx.flip.ocean import OceanTank
-
-    e = Engine()
-    e.load_scene(str(Path(__file__).parents[1] / "data" / "scenes" / "format24-open-sea.orrun"))
-    assert e.scene.settings.open_water is False and e.scene.ground_height() == 0.0
-    b = e.scene.liquid_bodies[0]
-    assert (b.ocean_chop, b.most_steps) == (0.0, 0)  # its waves as round as they were, its steps not held back
-    e.step(2)
-    tank = e.sim.solvers["liquid"].c.ocean
-    assert tank.ocean.as_saved  # (its sums in the old order)
-    assert type(tank) is OceanTank and tuple(tank.hi) == (1, 1, 0)
-
-
 def test_an_ocean_resumes_bit_for_bit(vulkan):
     from orrunfx.core import checkpoint
     from orrunfx.core.simulation import Simulation

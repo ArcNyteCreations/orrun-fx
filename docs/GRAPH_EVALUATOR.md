@@ -116,8 +116,7 @@ rows (4 `ChunkTable` chunks, so spans line up with chunks) and the spans run on 
   1.05 GB extra before, 0.35-0.41 GB now (0.24 GB of that is the output itself).
 - **Where it is used:** Attribute Randomize, Group Create (bounding box on points/vertices, random), Attribute
   Create (masked fill), `Geometry.delete` / Blast (parallel compress: per-span counts, then each span copies its
-  kept rows to its offset, `rows.compress`), and the numpy twins of `transform_points` / `unit_rows` when the Rust
-  core is missing (the Rust versions are already rayon-parallel).
+  kept rows to its offset, `rows.compress`). `transform_points` / `unit_rows` run in the compiled core, which is parallel already.
 - **Settings.** `ORRUNFX_ROW_WORKERS` (default one per CPU, at most 32; 1 = calling thread only, still span by
   span). Jobs under `MIN_ROWS` (2 spans) run in one piece. A span never starts spans (nested `run` is inline), and
   the row pool is separate from the branch pool, so a branch waiting on its spans cannot deadlock it. Errors: the

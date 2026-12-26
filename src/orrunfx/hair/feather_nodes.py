@@ -22,6 +22,7 @@ from ..core.nodegraph import GraphError, Socket, node
 from ..core.params import ParamSpec
 from ..core.values import attr
 from . import feather as F
+from . import feather_card as FC
 from . import feather_layers as FL
 from . import feather_wing as W
 from .kinds import KINDS
@@ -203,7 +204,7 @@ def _feather_trace(ctx, inputs, p):
         name = p["name"].strip() or re.sub(r"\W+", "_", Path(p["image"].strip()).stem)[:31].strip("_") or "traced"
         name = _name(ctx, name if not name[0].isdigit() else "f_" + name[:29], "traced")
         t = type_from_picture(name, px, _spec(n, p), n["length"], float(p["threshold"]), p["turn_round"], p["middle"], p["shadow"],
-                              (n["shaft"] * 1e-3, n["shaft"] * 0.12e-3), n["cup"])  # fmt: skip
+                              (n["shaft"] * 1e-3, n["shaft"] * 0.12e-3), n["cup"], keep=True)  # fmt: skip
     except (pictures.PictureError, TraceError) as e:
         raise _fail(ctx, e) from None
     return {"type": F.to_geometry([t])}
@@ -801,25 +802,35 @@ def barbules() -> tuple:
     return here, tone
 
 
-def feather_look(rough: float, through: float, shine: float) -> str:
-    """How feathers take light, as a look of nodes that can be opened and changed: a Principled BSDF in the barbs' colours, light through,
-    and nothing between the side fibres."""
-    here, tone = barbules()
-    c = attr("Cd", 3, "colour") * tone
+def feather_look(rough: float, through: float, shine: float, picture: tuple | None = None, comb: bool = False) -> str:
+    """How feathers take light, as a look of nodes that can be opened and changed: a Principled BSDF in the feather's colours, and light
+    through. ``picture``: colours and alpha from that picture at ``uv``; ``comb``: barbs as :func:`barbules` draws them."""
     white = V.const((1.0, 1.0, 1.0))
+    here, c = None, attr("Cd", 3, "colour")
+    if picture is not None:
+        px = V.image(picture, attr("uv", 2), 1)
+        here, c = px[3], V.to(px, 3) * c
+    elif comb:
+        here, tone = barbules()
+        c = c * tone
     has = {"base": c, "roughness": V.const(rough), "ior": V.const(1.54), "spec_level": V.const(0.4), "sheen_w": V.const(shine),
            "sheen_rough": V.const(0.3)}  # fmt: skip
     lobes = [looks.Lobe(white, has)]
     if through > 0:
         lobes.append(looks.Lobe(white, {"base": c * through}, "translucent"))
+    if here is None:
+        return looks.dump(looks.Shader(lobes), name="Feather")
     return looks.dump(looks.Shader([b.times(here) for b in lobes], through=white * (1.0 - here)), name="Feather")
 
 
 @node("feather_strands", "Feather Strands", "hair", "hair", inputs=[Socket("feathers", GEO), Socket("types", GEO, multi=True), Socket("body", GEO)],
       outputs=[Socket("geometry", GEO)],
-      params={"make": ParamSpec("Make", choices=("ribbons", "curves", "sheets"), help="ribbons: every barb as a thin flat strip, for the view and "
+      params={"make": ParamSpec("Make", choices=("texture", "ribbons", "curves", "sheets"), help="texture: each feather is a bent sheet with "
+                                "a detailed picture of its colours and an alpha channel for the gaps; ribbons: every barb as a thin flat strip, for the view and "
                                 "renders; curves: every barb as a line with a width, for other nodes and programs; sheets: one plain surface "
                                 "for each feather"),
+              "texture_size": ParamSpec("Texture size", "px", 128, 4096, 512, 3072, 128, 0, integer=True, help="Pixels along each feather's picture. A "
+                                "traced feather uses its photo as it is"),
               "shown": ParamSpec("Shown in view", "", 0.02, 1.0, 0.05, 1.0, 0.05, 2, help="Share of the barbs made for the view, each wider to cover the "
                                  "same; the final render makes them all"),
               "points": ParamSpec("Barb points", "", 0, 32, 0, 16, 1, 0, integer=True, help="On each barb; 0 uses the type's (fewer in the view)"),
@@ -839,8 +850,8 @@ def feather_look(rough: float, through: float, shine: float) -> str:
               "translucency": ParamSpec("Translucency", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="How much light comes through"),
               "sheen": ParamSpec("Sheen", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="Soft light at grazing angles"),
               "seed": _seed("Another seed, other splits and ruffles")},
-      defaults={"make": "ribbons", "shown": 0.2, "points": 0, "fill": 1.0, "tilt": 0.25, "splits": 0.6, "split_size": 0.35, "split_depth": 0.6,
-                "ruffle": 0.15, "ruffle_up": 0.1, "fluff": 1.0, "gaps": 0.5, "barbules": 20.0, "colour_variation": 0.12, "roughness": 0.55, "translucency": 0.35, "sheen": 0.15,
+      defaults={"make": "texture", "texture_size": 1536, "shown": 0.2, "points": 0, "fill": 1.0, "tilt": 0.25, "splits": 1.6, "split_size": 0.35, "split_depth": 0.6,
+                "ruffle": 0.15, "ruffle_up": 0.1, "fluff": 1.0, "gaps": 0.35, "barbules": 20.0, "colour_variation": 0.12, "roughness": 0.55, "translucency": 0.35, "sheen": 0.15,
                 "seed": 0},
       summary="Barbs as {make}")  # fmt: skip
 def _feather_strands(ctx, inputs, p):
@@ -870,6 +881,8 @@ def _feather_strands(ctx, inputs, p):
     radius = np.einsum("st,tk->sk", w, np.stack([_read_even(t.shaft_radius[None, :, None], STATIONS)[0, :, 0] for t in types]))
     radius = radius * (L / np.maximum(w @ [t.length for t in types], 1e-9))[:, None]
     shaft_cd = np.einsum("st,tkc->skc", w, np.stack([_read_even(t.shaft_cd[None], STATIONS)[0] for t in types])) * shade[:, None, None]
+    if p["make"] == "texture":
+        return {"geometry": _with_body(ctx, body, _textured(ctx, types, w, flip, P, N, L, cup, shade, radius, shaft_cd, ids, how, p))}
     if p["make"] == "sheets":
         return {"geometry": _with_body(ctx, body, _dressed(_sheets(types, w, flip, P, N, L, cup, shade), p))}
     B = max(4, round(max(t.count for t in types) * how.shown))
@@ -908,11 +921,70 @@ def _with_body(ctx, body: Geometry | None, g: Geometry) -> Geometry:
         raise _fail(ctx, e) from None
 
 
+def _textured(ctx, types, w, flip, P, N, L, cup, shade, radius, shaft_cd, ids, how, p) -> Geometry:
+    """Each feather as a bent sheet that wears its type's picture, and its shaft. A feather between two types wears the stronger one's."""
+    from ..core import pictures
+    from ..core.look_nodes import put
+
+    card = FC.Card(rows=int(p["texture_size"]), splits=how.splits, split_size=how.split_size / 0.35, split_depth=how.split_depth, gaps=how.gaps,
+                   seed=how.seed)  # fmt: skip
+    rough, through, shine = (float(p[k]) for k in ("roughness", "translucency", "sheen"))
+    K, C = (33, 6) if ctx.final else (17, 4)
+    pick, parts = w.argmax(1), []
+    for k, t in enumerate(types):
+        me = np.flatnonzero(pick == k)
+        if not len(me):
+            continue
+        try:
+            s = FC.sheet(t, card)
+            src = pictures.source("image", s.path, "colour")
+        except (OSError, pictures.PictureError) as e:
+            raise _fail(ctx, f"the picture of {t.name!r} can't be kept: {e}") from None
+        kind = np.minimum((F._hash(how.seed + 41, ids[me]) * s.kinds).astype(int), s.kinds - 1)
+        v = np.linspace(0.0, 1.0, K)
+        read = np.stack([np.stack([np.interp(v, np.linspace(0, 1, r.shape[1]), e) for e in r]) for r in s.reach])  # (kinds, 2, K)
+        f = np.linspace(0.0, 1.0, C + 1)
+        x = np.concatenate([-read[:, 0][..., None] * f[:0:-1], read[:, 1][..., None] * f], -1)[kind]  # (m, K, 2 C + 1)
+        n = 2 * C + 1
+        uv = np.stack([(kind[:, None, None] + 0.5 + 0.5 * x / s.half) / s.kinds, np.broadcast_to(v[None, :, None], x.shape)], -1)
+        x = np.where(flip[me][:, None, None], -x, x)
+        u = np.broadcast_to((s.low + (s.high - s.low) * v)[None, :, None], x.shape)
+        # the rim is never quite flat: it waves up and down along the vane
+        wave = np.stack([F._wave(how.seed + 2, ids[me], np.arange(2), v, q)[..., None] for q in (6.0, 15.0)])
+        side = np.where(np.arange(n) < C, 0, 1)
+        off = (0.7 * wave[0] + 0.3 * wave[1])[..., 0][:, side].transpose(0, 2, 1) * how.ruffle_up * 0.35 * x * x / max(s.half, 1e-6)
+        W = F.on_shaft(P[me], N[me], np.stack([u, x], -1).reshape(len(me), -1, 2), cup[me], off.reshape(len(me), -1)).reshape(len(me), K, n, 3)
+        nrm = np.cross(np.gradient(W, axis=2), np.gradient(W, axis=1))
+        up = _at_u(F.squared(N[me], F.tangents(P[me])), u)
+        size = np.linalg.norm(nrm, axis=-1, keepdims=True)
+        nrm = np.where((nrm * up).sum(-1, keepdims=True) < 0, -nrm, nrm)
+        nrm = F.unit(np.where(size > 1e-14, nrm / np.maximum(size, 1e-30), up))
+        i, j = np.meshgrid(np.arange(K - 1), np.arange(n - 1), indexing="ij")
+        quads = np.stack([i * n + j, i * n + j + 1, (i + 1) * n + j + 1, (i + 1) * n + j], -1).reshape(-1, 4)
+        faces = quads[None] + (np.arange(len(me)) * K * n)[:, None, None]
+        faces = np.where(flip[me][:, None, None], faces[..., ::-1], faces).reshape(-1, 4)
+        tone = np.broadcast_to(shade[me][:, None, None, None], (len(me), K, n, 3))
+        g = _mesh(W.reshape(-1, 3), faces, N=nrm.reshape(-1, 3), Cd=tone.reshape(-1, 3), sheet=np.stack([u, x], -1).reshape(-1, 2), uv=uv.reshape(-1, 2))
+        parts.append(put(g, feather_look(rough, through, shine, src)))
+        sides = 6 if ctx.final else 4
+        tube, tq = F.shaft_tubes(P[me], N[me], radius[me], sides)
+        m = tube.shape[1] * sides
+        mid = F.unit(tube - P[me][:, :, None])
+        st = np.broadcast_to(np.stack([np.linspace(0, 1, tube.shape[1]), np.zeros(tube.shape[1])], -1)[None, :, None], (*tube.shape[:3], 2))
+        cd = np.broadcast_to(np.clip(shaft_cd[me], 0, 1)[:, :, None], tube.shape)
+        g = _mesh(tube.reshape(-1, 3), (tq[None] + (np.arange(len(me)) * m)[:, None, None]).reshape(-1, 4), N=mid.reshape(-1, 3),
+                  Cd=cd.reshape(-1, 3), sheet=st.reshape(-1, 2), uv=np.zeros((len(me) * m, 2)))  # fmt: skip
+        parts.append(put(g, feather_look(rough, through, shine)))
+    out = _joined(parts)
+    out.set_attrib("prim", "ready_made", np.ones(out.count("prim"), bool))
+    return out
+
+
 def _dressed(g: Geometry, p: dict) -> Geometry:
     from ..core.look_nodes import put
 
     g.set_attrib("prim", "ready_made", np.ones(g.count("prim"), bool))  # (the view draws no wires over barbs: app/geo_overlay.py)
-    return put(g, feather_look(float(p["roughness"]), float(p["translucency"]), float(p["sheen"])))
+    return put(g, feather_look(float(p["roughness"]), float(p["translucency"]), float(p["sheen"]), comb=p["make"] == "ribbons"))
 
 
 def _mesh(P, quads, **points) -> Geometry:

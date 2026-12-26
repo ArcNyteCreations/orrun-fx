@@ -132,8 +132,8 @@ def test_every_setting_refuses_what_it_is_not():
             e.set_settings(**{key: bad})
 
 
-def test_every_part_of_an_old_file_refuses_what_it_is_not():
-    """A migration step meets a number, text or an object where a list belongs: the file is refused or read, no crash."""
+def test_every_part_of_a_file_refuses_what_it_is_not():
+    """A reader meets a number, text or an object where a list belongs: the file is refused or read, no crash."""
     good = json.loads(GOOD)
     assert "format" not in good  # (so every migration step runs)
     for key in good:

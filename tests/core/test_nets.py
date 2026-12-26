@@ -228,7 +228,7 @@ def test_boxes_and_notes_follow_subnets():
     """N2's boxes and notes carry a ``net``: a box whose nodes all go into a subnet goes with them, unpacking
     brings boxes and notes back out (shifted like the nodes), and deleting the subnet drops what was inside."""
     e = Engine()
-    e.load_scene("tests/data/scenes/format7-boxes-notes.orrun")  # an old format-7 file: boxes and notes, no nets
+    e.load_scene("tests/data/scenes/boxes-notes.orrun")
     assert e.scene.graph["boxes"] and e.scene.graph["notes"]
     e.set_network_box(title="Pair", nodes=["spots", "stones"])
     net = e.create_subnet(nodes=["spots", "stones"], label="S")["net"]
@@ -247,7 +247,7 @@ def test_boxes_and_notes_follow_subnets():
 def test_network_box_with_malformed_nodes_says_so(nodes):
     """Fuzz (PR 562 CI): a list inside nodes crashed set_box with an unhashable-type error."""
     e = Engine()
-    e.load_scene("tests/data/scenes/format7-boxes-notes.orrun")
+    e.load_scene("tests/data/scenes/boxes-notes.orrun")
     with pytest.raises(CommandError) as got:
         e.set_network_box(title="Bad", nodes=nodes)
     assert "internal error" not in str(got.value)

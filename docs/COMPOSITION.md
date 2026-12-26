@@ -129,10 +129,7 @@ after rc.1, once the town bench measures the need; [BRICK_LAYOUT.md](BRICK_LAYOU
 
 ## Old files
 
-Files before format 13 have no `compose` block: each is one flat layer and opens as it did
-(`tests/data/scenes/format12-render-and-bricks.orrun`). `format13-shot-layers.orrun` stacks that file as a
-sublayer and references `format13-prop-crate.orrun` with a moving placement and overrides, so every later build
-keeps opening a layered shot. Migrations from now on also run on layer files, which are
+Files before format 13 have no `compose` block: each is one flat layer and opens as it did. Migrations from now on also run on layer files, which are
 sparse: a step must only touch keys that are there.
 
 ## What's next (not in this phase)

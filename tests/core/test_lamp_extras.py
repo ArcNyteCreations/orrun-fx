@@ -110,14 +110,6 @@ def test_blockers(e):
     assert e.get_lighting()["blockers"][0]["name"] == "blocker1"
 
 
-def test_older_scenes_keep_their_shadows():
-    from orrunfx.scene.fileformat import _v44_to_v45
-
-    d = _v44_to_v45({"lighting": {"lights": [{"name": "a", "cast_shadow": False}, {"name": "b"}]}})
-    assert d["lighting"]["lights"] == [{"name": "a", "cast_shadow": True}, {"name": "b"}]
-    assert _v44_to_v45({}) == {} and _v44_to_v45({"lighting": None}) == {"lighting": None}
-
-
 def test_a_saved_scene_keeps_them(e, tmp_path):
     e.set_light("lamp1", pattern="blinds", gel=[1, 0, 0])
     e.add_blocker("sphere", lights=["lamp1"])

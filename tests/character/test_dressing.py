@@ -258,13 +258,6 @@ def test_growing_up_keeps_the_rest(scene, monkeypatch, tmp_path):
     assert _who(scene, "Kid").package == before
 
 
-def test_older_scenes_open_undressed():
-    e = Engine()
-    assert e.load_scene(str(Path(__file__).parents[1] / "data" / "scenes" / "format38-character-before-outfits.orrun"))["upgraded"]
-    c = _who(e, "hero")
-    assert c.outfit == {} and H.settings_of(c.hairstyle)["style"] == "bob"
-
-
 def test_clothes_come_along_in_a_live_pose(people):
     """What the Pose tool and the playblast draw is what the cooked frame draws."""
     from orrunfx.solvers.character import live_outfit, pose_at

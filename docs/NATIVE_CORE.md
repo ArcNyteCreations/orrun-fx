@@ -63,7 +63,7 @@ maturin build --release --locked -m native/orrunfx-core/Cargo.toml -o dist-nativ
 ```
 
 You need a Rust toolchain from rustup (stable). The PC runners need it once, or they can install the wheel
-that the `Compiled core / windows-latest` job uploads. The Windows app build (`windows-app.yml`) builds and
+of release `core-wheel-<tree hash>`. The Windows app build (`windows-app.yml`) builds and
 installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1 MB). The installed app's
 `--self-test` report says which kernels run (`checks.native_core.compiled`).
 

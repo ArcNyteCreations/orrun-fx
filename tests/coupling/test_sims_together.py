@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Sims in one scene act on each other with no wiring (docs/COUPLING_SIMS.md), and scenes saved before they did keep
-their old results."""
+"""Sims in one scene act on each other with no wiring (docs/COUPLING_SIMS.md)."""
 
 from pathlib import Path
 
@@ -16,8 +15,7 @@ def load(together: bool):
     from orrunfx.core.commands import Engine
 
     e = Engine()
-    e.load_scene(str(SCENES / "format20-sand-and-water.orrun"))
-    assert e.scene.settings.sims_together is False  # an older file: as saved
+    e.load_scene(str(SCENES / "sand-and-water.orrun"))
     e.scene.settings.sims_together = together
     return e
 
@@ -38,37 +36,6 @@ def test_sand_and_water_meet_only_in_new_scenes(vulkan):
     # the water slows the falling sand (2.45 m/s without it) and holds it up
     assert sand.read("v")[:, 2].mean() < -2.0 < -1.2 < wet.read("v")[:, 2].mean()
     assert wet.read("x")[:, 2].mean() > sand.read("x")[:, 2].mean() + 0.05
-
-
-def test_a_shot_from_before_opens_on_the_one_rigid_solver(vulkan):
-    """Format 23 (water, a crate and air, saved by the version before this one): the water
-    is plain, and air and water pass through each other."""
-    from orrunfx.core.commands import Engine
-
-    e = Engine()
-    e.load_scene(str(SCENES / "format23-water-crate-air.orrun"))
-    st, water = e.scene.settings, e.scene.liquid_bodies[0]
-    assert st.sims_together is False and not hasattr(st, "rigid_engine")
-    assert st.hair_engine == "warp"
-    assert (water.viscosity, water.tension, water.foam, water.ocean_wind) == (0, 0, 0, 0)
-    e.step(2)
-    assert type(e.sim.solvers["rigid"]).__name__ == "SlangRigidSolver"
-    assert e.sim.solvers["liquid"].foam is None and e.sim.solvers["liquid"].c.ocean is None
-    assert not getattr(e.sim.solvers["gas"], "mixes", False)
-
-
-def test_sand_in_an_old_shot_lies_as_it_was_saved(vulkan):
-    """The tank's walls are sealed for the sand of new scenes only. The numbers are those of the version before format
-    22 (its positions after 12 frames were the same bit for bit when this was written)."""
-    e = load(False)
-    e.step(12)
-    x, w = (e.sim.solvers[k].c.read("x") for k in ("mpm", "liquid"))
-    # Rounding decides which side of the leaking wall a grain lands on, so the sand has two answers: the software
-    # driver's and an NVIDIA card's (the same twice on a 4080).
-    sand = (([0.30166, 0.18454, -0.00472], [0.16438, 0.14911, 0.01294]),
-            ([0.30155, 0.19948, -0.00353], [0.16353, 0.14026, 0.01151]))
-    assert any(np.allclose(x.mean(0), m, atol=1e-3) and np.allclose(x.std(0), s, atol=1e-3) for m, s in sand)
-    assert np.allclose(w.mean(0), [0.30131, 0.19975, 0.11842], atol=1e-3)
 
 
 def test_a_resumed_run_equals_a_straight_one(vulkan):

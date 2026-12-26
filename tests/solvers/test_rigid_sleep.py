@@ -106,15 +106,6 @@ def test_reset_wakes_everything():
     assert not (a.solvers["rigid"].model.body_flags.numpy() & 2).any()
 
 
-def test_old_scene_files_load_with_sleep_off():
-    from orrunfx.scene import fileformat as F
-
-    old = {"format": {"name": "orrun-scene", "version": 1}, "settings": {"fps": 24.0}}
-    new, done = F.migrate(old)
-    assert new["settings"]["sleep"] is False and done
-    assert Settings().sleep is True
-
-
 @pytest.mark.serial
 def test_a_settled_pile_costs_far_less_asleep():
     """Speed gate (docs/SPARSE_SOLVERS.md): 72 boxes settled on the floor, 12 frames, sleeping vs awake."""

@@ -115,7 +115,7 @@ def test_pull_requests_get_a_quick_windows_check():
     assert data["jobs"]["windows-result"]["name"] == "windows-latest / Python 3.13"
     assert data["jobs"]["linux-result"]["name"] == "ubuntu-latest / Python 3.13"
     tests = [st for st in win["steps"] if "pytest" in st.get("run", "")]
-    assert len(tests) == 2  # parallel, then the timing-sensitive ones alone
+    assert len(tests) == 3  # parallel, then the timing-sensitive ones alone (the queue: only the compiled core's)
     for st in tests:
         assert st["env"]["QUICK"] == "${{ github.event_name == 'pull_request' && 'not slow and ' || '' }}"
         assert '-m "${QUICK}' in st["run"]

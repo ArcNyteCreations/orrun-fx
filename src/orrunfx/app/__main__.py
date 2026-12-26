@@ -551,6 +551,7 @@ def compiled_core_works() -> bool:
 
     try:
         native.core("transform_points")
+        native.core("FIELD_PROGRAM")  # an older core lacks it, and could not read today's fields
         return True
     except native.NativeCoreMissing as e:
         from PySide6.QtWidgets import QMessageBox

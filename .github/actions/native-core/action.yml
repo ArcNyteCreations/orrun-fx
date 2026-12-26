@@ -1,10 +1,10 @@
-# The compiled core for GPU and render jobs (docs/plans/native-core-in-ci.md). Without it orrunfx.core.native runs
+# The compiled core for every job that runs the app (docs/plans/native-core-in-ci.md). Without it orrunfx.core.native runs
 # the numpy twins, 2-30x slower and mostly one core (the real-head scan import took 10-30 minutes that way).
 # Run it right after the step that installs the app and sets VPY. It installs orrunfx_core into $VPY and sets
 # ORRUNFX_REQUIRE_NATIVE=1 so a missing core fails the job instead of falling back.
-# Where from: first the prebuilt wheel of release core-wheel-<tree hash of native/orrunfx-core> (built on a hosted
-# Windows runner by core-wheel-windows.yml; the Obelisk PC has no Rust and nobody installs it by hand), else
-# built here with Rust (Linux pods, MoonHome). A job that wants the twins on purpose does not use this action.
+# Where from: first the prebuilt wheel of release core-wheel-<tree hash of native/orrunfx-core> (built for
+# Windows and Linux by core-wheel-windows.yml; the Obelisk PC has no Rust and nobody installs it by hand), else
+# built here with Rust.
 name: Compiled core
 description: Install orrunfx_core into $VPY (prebuilt wheel, else build) and require it for the rest of the job
 runs:
@@ -23,10 +23,11 @@ runs:
         pipi() { if "$VPY" -m pip --version >/dev/null 2>&1; then "$VPY" -m pip install -q "$@"; else uv pip install -q --python "$VPY" "$@"; fi; }
         rm -rf dist-native && mkdir dist-native
         tag="core-wheel-$(git rev-parse HEAD:native/orrunfx-core)"
-        # only Windows publishes wheels today; elsewhere the next step builds
-        if [ "$RUNNER_OS" = "Windows" ] && "$VPY" -I "$FETCH_PY" "$tag" win_amd64 "$GITHUB_REPOSITORY" dist-native; then
-          pipi --no-index --find-links dist-native --force-reinstall --no-deps orrunfx-core
-          "$VPY" -I -c "import orrunfx_core as c; print('compiled core (prebuilt)', getattr(c, '__version__', '?'))"
+        case "$RUNNER_OS" in Windows) key=win_amd64 ;; Linux) key=manylinux ;; *) key=none ;; esac
+        # no wheel yet, or one this machine is too old for (glibc): the next step builds it
+        if "$VPY" -I "$FETCH_PY" "$tag" "$key" "$GITHUB_REPOSITORY" dist-native \
+            && pipi --no-index --find-links dist-native --force-reinstall --no-deps orrunfx-core \
+            && "$VPY" -I -c "import orrunfx_core as c; print('compiled core (prebuilt)', getattr(c, '__version__', '?'))"; then
           echo "ok=true" >> "$GITHUB_OUTPUT"
         else
           echo "ok=false" >> "$GITHUB_OUTPUT"

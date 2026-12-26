@@ -230,7 +230,7 @@ H4 Cycles render (FLIP and colour difference), with Gaussian count and memory re
 ### H6: creatures
 
 **H6a, fibres that move on their own (built).** Fibre Solver **version 2** (`hair_sim`; old scenes keep
-version 1 until upgraded, `tests/data/scenes/format2-hair-sim-v1.orrun`) adds three animatable parameters.
+version 1 until upgraded) adds three animatable parameters.
 Each one changes the fibres' **rest shape** (`hair/actuate.py`, `FibreSolver.set_rest`), so the fibres get
 there by physics and are never placed: a raised quill still swings when the body jolts, and a soft tendril
 still sags in air.

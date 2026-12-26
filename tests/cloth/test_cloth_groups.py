@@ -3,15 +3,12 @@
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
 
 import numpy as np
 import pytest
 
 from orrunfx.cloth import groups as G
 from orrunfx.core.commands import CommandError, Engine
-from orrunfx.scene import fileformat as F
 from orrunfx.scene.scene import Attachment, Garment, Hardware, Keyframe, Panel, RigidBox, Scene, Settings, Strap
 from orrunfx.solvers.cloth_groups import ClothGroups
 
@@ -111,29 +108,6 @@ def test_old_scene_keeps_the_scene_wide_setting_exactly():
     s = scene(tunic("a", 0.0), tunic("c", 5.0), cloth_groups=False, cloth_backend="vbd")
     p = G.plan(s)
     assert p.legacy and len(p.groups) == 1 and p.backends == ["vbd"]
-
-
-def test_format16_file_migrates_with_groups_off_and_new_scene_has_them_on():
-    path = Path(__file__).parent.parent / "data" / "scenes" / "format16-cloth-scene-wide.orrun"
-    new, done = F.migrate(json.loads(path.read_text()))
-    assert new["settings"]["cloth_groups"] is False and len(done) == F.FORMAT_VERSION - 16
-    assert Scene().settings.cloth_groups is True
-    assert sorted(F.MIGRATIONS) == list(range(F.FORMAT_VERSION))
-
-
-def test_format18_file_keeps_vbd_and_new_scene_takes_unified():
-    path = Path(__file__).parent.parent / "data" / "scenes" / "format18-cloth-groups.orrun"
-    new, done = F.migrate(json.loads(path.read_text()))
-    assert new["settings"]["cloth_unified"] is False and new["settings"]["cloth_groups"] is True and len(done) == F.FORMAT_VERSION - 18
-    assert Scene().settings.cloth_unified is True
-
-
-def test_format26_buckle_on_a_strap_keeps_vbd_and_new_scene_takes_unified():
-    path = Path(__file__).parent.parent / "data" / "scenes" / "format26-buckle-on-strap.orrun"
-    new, done = F.migrate(json.loads(path.read_text()))
-    assert new["settings"]["cloth_unified_hung"] is False and new["settings"]["cloth_unified"] is True
-    assert len(done) == F.FORMAT_VERSION - 26
-    assert Scene().settings.cloth_unified_hung is True
 
 
 def test_commands_report_the_plan_and_check_pins():

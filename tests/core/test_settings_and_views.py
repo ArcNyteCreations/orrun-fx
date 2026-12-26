@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Defaults, presets of the user's own and saved views (docs/plans/everyday-interface.md, B1, B3 and C2)."""
 
-import json
 
 import pytest
 
@@ -146,11 +145,3 @@ def test_saved_views_stay_with_the_scene(e, tmp_path):
             e.save_view("Bad", **{"target": [0, 0, 0], "distance": 1.0, "yaw": 0.0, "pitch": 0.0, **bad})
     with pytest.raises(CommandError, match="two saved views"):
         e.rename_view("Door", "Roof")
-
-
-def test_an_older_scene_opens_without_views():
-    from orrunfx.scene.fileformat import FORMAT_VERSION, migrate
-
-    out, done = migrate({"format": {"name": "orrun-scene", "version": 40}})
-    assert out["views"] == [] and out["format"]["version"] == FORMAT_VERSION and any("saved views" in d for d in done)
-    json.dumps(out)

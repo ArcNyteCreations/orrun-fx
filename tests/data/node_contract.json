@@ -1982,8 +1982,8 @@
    "colour_variation": 0.12,
    "fill": 1.0,
    "fluff": 1.0,
-   "gaps": 0.5,
-   "make": "ribbons",
+   "gaps": 0.35,
+   "make": "texture",
    "points": 0,
    "roughness": 0.55,
    "ruffle": 0.15,
@@ -1993,7 +1993,8 @@
    "shown": 0.2,
    "split_depth": 0.6,
    "split_size": 0.35,
-   "splits": 0.6,
+   "splits": 1.6,
+   "texture_size": 1536,
    "tilt": 0.25,
    "translucency": 0.35
   }
@@ -8572,6 +8573,30 @@
    "density": 1.0,
    "seed": 0,
    "size": 0.05
+  }
+ },
+ "suspension@1": {
+  "inputs": [
+   "field"
+  ],
+  "outputs": [
+   "field"
+  ],
+  "params": {
+   "arms": "",
+   "axle": "all",
+   "axle_parts": "",
+   "damping": 0.35,
+   "links": "",
+   "points": "",
+   "rods": "",
+   "shocks": "",
+   "springs": "",
+   "stiffness": 0.0,
+   "travel": 0.0,
+   "type": "auto",
+   "upper_arms": "",
+   "uprights": ""
   }
  },
  "tank@1": {

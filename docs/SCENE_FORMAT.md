@@ -16,9 +16,8 @@ Every `.orrun` file starts with its format:
   under `upgraded`; the file on disk is only rewritten when you save.
 - A file from a newer build is refused with "update Orrun FX", never half read.
 - **Changing the format:** bump `FORMAT_VERSION`, add `MIGRATIONS[old] = (what, step)` where `step` turns a
-  version `old` dict into version `old + 1` (plain data; do not call app code that may change later), and save
-  a file of the old version into `tests/data/scenes/`. `tests/core/test_versions.py` opens and builds every
-  file there on every PR, forever.
+  version `old` dict into version `old + 1` (plain data; do not call app code that may change later). No test opens
+  files of older versions (owner 2026-12-25), so a mistake in a step shows only when someone opens such a file.
 
 | Format | Change |
 | --- | --- |
@@ -97,4 +96,4 @@ version's code even after a newer one ships, so an old shot looks the same when 
   domains changed in place, not as a new version. Their `lo`/`hi` now mark where the sim starts, and only sides
   set closed are walls; smoke, sand, mud and snow spread past the rest. New parameters `pad` and `max_tiles` (gas),
   and `kill_below` and `max_blocks` (MPM), are in `ADDED_PARAMS`. Old files open, but their sims are open from then on.
-  `tests/data/scenes/format19-open-smoke-and-sand.orrun` holds the new behaviour (plan docs/plans/sims-cache-boxless.md).
+  `tests/data/scenes/open-smoke-and-sand.orrun` holds the new behaviour (plan docs/plans/sims-cache-boxless.md).

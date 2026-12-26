@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Paint as nodes (docs/plans/painter-2.md, gates N1 to N3): every layer, folder, mask, generator and texture is a node,
-the paint commands edit those nodes, and an older scene's layer data paints as it did and turns into nodes."""
+and the paint commands edit those nodes."""
 
 import copy
 import json
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -14,19 +13,13 @@ from orrunfx.core.nodegraph import NODE_TYPES
 from orrunfx.paint import graph as PG
 from orrunfx.paint.smart import builtin_names, material_layers
 
-SCENE = Path(__file__).resolve().parents[1] / "data" / "scenes" / "format21-field-paint-v1.orrun"
 EMPTY = {"enabled": True, "opacity": 1.0, "painted": {}, "alpha": {}, "masks": [], "meta": {}, "blend": {}, "values": None,
          "op": "multiply", "lo": 0.0, "hi": 1.0, "contrast": 0.0, "invert": False, "frames": "", "layers": [], "strokes": []}
 
 
-def _engine(old=False):
+def _engine():
     e = Engine()
     e.create_node("field_box", "crate", {"size": [0.1, 0.08, 0.06]})
-    if old:  # the same edits kept as data, as version 1 did
-        n = e.paint_add_layer("crate", {"name": "first", "channels": {"roughness": {"value": 0.5}}})["node"]
-        e.paint_remove_layer("crate", 0)
-        g = e.scene.graph["nodes"][n]
-        g["version"] = 1
     return e
 
 
@@ -130,35 +123,6 @@ def _step(r, stack_len):
     if k == 12:
         return "paint_duplicate_layer", (i,)
     return "paint_set_mask", (i, 0, {"opacity": 0.5, "invert": True})
-
-
-@pytest.mark.parametrize("seed", range(6))
-def test_n2_random_edits_say_the_same_as_nodes_and_as_data(seed):
-    """Every command does to the nodes what it does to the layer data; undo and redo bring the nodes back."""
-    r = np.random.default_rng(seed)
-    a, b = _engine(), _engine(old=True)
-    for _ in range(30):
-        n = len(a.paint_layers("crate")["layers"])
-        name, args = _step(r, n)
-        errs = []
-        for e in (a, b):
-            try:
-                getattr(e, name)("crate", *copy.deepcopy(args))
-                errs.append(None)
-            except CommandError as x:
-                errs.append(str(x))
-        assert errs[0] == errs[1]
-        _same(a.paint_layers("crate")["layers"], b.paint_layers("crate")["layers"])
-        if errs[0] is None and r.random() < 0.3:
-            now = json.dumps(a.scene.graph, sort_keys=True)
-            a.undo()
-            a.redo()
-            assert json.dumps(a.scene.graph, sort_keys=True) == now
-    host = a.paint_layers("crate")["node"]
-    paint = {k for k, x in a.scene.graph["nodes"].items() if NODE_TYPES[x["type"]].category == "paint"}
-    assert paint == _upstream(a, host)  # nothing left behind
-    nets = {a.scene.graph["nodes"][k]["net"] for k in paint}
-    assert len(nets) <= 1  # one subnet holds them
 
 
 def test_n2_an_edit_of_a_node_shows_in_the_layers_and_stays_through_other_edits():
@@ -280,29 +244,6 @@ def _texels(e, node):
     return {k: np.asarray(v).copy() for k, v in st.levels[0].tiles.items()}
 
 
-def test_n1_n3_an_old_scene_paints_as_it_did_and_its_nodes_paint_the_same_texels(vk):
-    from orrunfx.paint import node as PN
-
-    e = Engine()
-    e.load_scene(str(SCENE))
-    assert e.scene.graph["nodes"]["crate_paint"].get("version", 1) == 1
-    e.set_node_param("crate_paint", "resolution", 64)
-    want = _texels(e, "crate_paint")
-    stack = e.paint_layers("crate")["layers"]
-    made = e.paint_to_nodes("crate")
-    assert made["layers"] == len(stack) and len(made["nodes"]) > len(stack)
-    _same(e.paint_layers("crate")["layers"], stack)
-    PN._DONE.clear()
-    got = _texels(e, "crate_paint")
-    assert got.keys() == want.keys() and "colour" in want
-    assert all(np.array_equal(got[k], want[k]) for k in want)
-    e.undo()
-    assert e.scene.graph["nodes"]["crate_paint"].get("version", 1) == 1
-    assert not made["nodes"][0] in e.scene.graph["nodes"]
-
-
-
-
 @pytest.fixture(scope="module")
 def samples(vk):
     from orrunfx.paint.surface import BrickSamples, ensure_layout
@@ -338,21 +279,6 @@ def _noise(p, scale, seed=0, octaves=4):
     from splatchar.paint.noise import fbm
 
     return fbm(p, scale, octaves, 0.5, seed)
-
-
-def test_n3_an_old_scene_paints_what_it_did_before_paint_was_nodes(vk):
-    """Texels written by the code that shipped the version 1 painter (main at 03d17515 and after), 4096 of them."""
-    from orrunfx.core.import_nodes import textured_parts
-    from orrunfx.paint.surface import BrickSamples
-
-    e = Engine()
-    e.load_scene(str(SCENE))
-    e.set_node_param("crate_paint", "resolution", 64)
-    s = BrickSamples([(textured_parts(e.field("crate_paint"))[0][0], np.eye(3, 4))])
-    with np.load(SCENE.with_suffix(".texels.npz")) as was:
-        assert len(s) == int(was["n"])
-        for k in ("albedo", "roughness"):
-            assert np.abs(s.base()[k][was["pick"]] - was[k]).max() < 0.004, k
 
 
 def test_n1_texture_nodes_match_their_numpy_reference(samples):

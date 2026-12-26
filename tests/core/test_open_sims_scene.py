@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The saved scene for sims without a box (tests/data/scenes/format19-open-smoke-and-sand.orrun,
+"""The saved scene for sims without a box (tests/data/scenes/open-smoke-and-sand.orrun,
 docs/plans/sims-cache-boxless.md): a warm puff and a sand pile whose domains' corners are no walls. The smoke rises
 past the gas domain's top, the sand runs out past the MPM domain's sides, and nothing stops either."""
 
@@ -12,7 +12,7 @@ import pytest
 
 from orrunfx.core.commands import Engine
 
-SCENE = Path(__file__).parent.parent / "data" / "scenes" / "format19-open-smoke-and-sand.orrun"
+SCENE = Path(__file__).parent.parent / "data" / "scenes" / "open-smoke-and-sand.orrun"
 
 
 @pytest.fixture

@@ -36,7 +36,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("out")
     ap.add_argument("--scale", type=float, default=2.0)
     ap.add_argument("--only", default="", help="comma-separated shot names")
-    ap.add_argument("--scene", default="format1-houdini-core.orrun")
+    ap.add_argument("--scene", default="grid-and-spheres.orrun")
     a = ap.parse_args(argv)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         menu.hide()
 
     # the node editor in full view on a real network (title-only cards, neutral wires, flags only when on)
-    net = SCENES / "format6-node-network.orrun"
+    net = SCENES / "node-network.orrun"
     if net.exists() and (not only or "07-graph-full" in only):
         win.open_path(str(net))
         settle(2.0)

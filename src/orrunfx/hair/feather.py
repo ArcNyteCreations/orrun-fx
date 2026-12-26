@@ -44,6 +44,7 @@ class FeatherType:
     cd: np.ndarray  # (2, B, M, 3)
     loose: np.ndarray  # (2, B): 0 hooked to its neighbours, 1 down
     cup: float = 0.0  # how far the vane curves down to its edges: z = -cup x^2 (shares of the length)
+    picture: str = ""  # a file with its colours and alpha, laid out as feather_card.frame says (a traced feather's photo)
 
     @property
     def count(self) -> int:
@@ -232,7 +233,7 @@ def even_line(P: np.ndarray, n: int) -> np.ndarray:
 # -- a type on a wire --------------------------------------------------------------------------------------------------------
 def to_geometry(types: list[FeatherType]) -> Geometry:
     """Types as curves you can look at: the shaft, then every barb. Several lie side by side."""
-    pts, size, cols, wid, sheet, part, name, length, cup, loose = ([] for _ in range(10))
+    pts, size, cols, wid, sheet, part, name, length, cup, loose, picture = ([] for _ in range(11))
     left = 0.0
     for k, t in enumerate(types):
         B, M = t.barbs.shape[1:3]
@@ -254,6 +255,7 @@ def to_geometry(types: list[FeatherType]) -> Geometry:
         name.append(np.full(1 + 2 * B, t.name, object))
         length.append(np.full(1 + 2 * B, t.length))
         cup.append(np.full(1 + 2 * B, t.cup))
+        picture.append(np.full(1 + 2 * B, t.picture, object))
         loose.append(np.concatenate([[0.0], t.loose.ravel()]))
     g = Geometry.from_points(np.concatenate(pts))
     size = np.concatenate(size)
@@ -264,6 +266,8 @@ def to_geometry(types: list[FeatherType]) -> Geometry:
     g.set_attrib("point", "width", np.concatenate(wid))
     g.set_attrib("point", "sheet", np.concatenate(sheet))
     g.set_attrib("prim", "feather_type", np.concatenate(name), type="string")
+    if any(t.picture for t in types):
+        g.set_attrib("prim", "picture", np.concatenate(picture), type="string")
     g.set_attrib("prim", "part", np.concatenate(part), type="int")
     for k, a in (("feather_length", length), ("cup", cup), ("loose", loose)):
         g.set_attrib("prim", k, np.concatenate(a))
@@ -301,7 +305,8 @@ def from_geometry(g: Geometry) -> list[FeatherType]:
         out.append(FeatherType(name, length, line, width[sh], cd[sh], np.asarray(g.read("point", "sheet"), float)[both],
                                cd[both], np.stack([np.asarray(g.read("prim", "loose"), float)[L],
                                                    np.asarray(g.read("prim", "loose"), float)[R]]),
-                               float(g.read("prim", "cup")[shaft[0]])))
+                               float(g.read("prim", "cup")[shaft[0]]),
+                               str(np.asarray(g.read("prim", "picture"), object)[shaft[0]]) if g.has_attrib("prim", "picture") else ""))
     return out
 
 

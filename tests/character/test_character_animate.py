@@ -187,20 +187,3 @@ def test_in_betweens_stay_inside_the_limits(engine):
     c = e.scene.find("hero")
     assert any(not lim.allowed(control.dofs_of(lim, {j: list(v) for j, v in pose_at(c, float(t)).items()}))
                for t in np.linspace(0.5, 1.0, 11))
-
-
-def test_older_scenes_keep_euler_blending(engine, tmp_path):
-    """A format 2 scene loads with blend "euler", so it plays as it was saved; new characters get "limits"."""
-    import json
-    from pathlib import Path
-
-    old = Path(__file__).parent.parent / "data" / "scenes" / "format2-character-euler-blend.orrun"
-    e = Engine()
-    e.load_scene(str(old))
-    assert e.scene.find("hero").blend == "euler"
-    assert engine.scene.find("hero").blend == "limits"
-    with pytest.raises((CommandError, ValueError)):
-        engine.set_param("hero", "blend", "slerp")
-    p = tmp_path / "s.orrun"
-    e.save_scene(str(p))
-    assert json.loads(p.read_text())["characters"][0]["blend"] == "euler"
