@@ -436,7 +436,7 @@ class _Snap:
     see Graph.fork, and a restored or loaded scene gets its own copy), so steps share the nodes they did not
     change and taking one does not grow with the graph."""
 
-    __slots__ = ("brick_bytes", "brick_open", "check", "gens", "graph", "graph_bytes", "rest")
+    __slots__ = ("brick_bytes", "brick_open", "check", "gens", "graph", "graph_bytes", "rest", "step")
 
     def __init__(self, rest: bytes, graph: dict | None, check: str | None, gens: tuple = ()):
         self.rest, self.graph, self.check = rest, graph, check
@@ -444,6 +444,7 @@ class _Snap:
         # the brick generations the scene's brick objects use (immutable, shared page by page with the other
         # steps; docs/BRICK_EDITS.md), and the bytes of pages no neighbouring step holds (Engine._trim_undo)
         self.gens = gens
+        self.step = object()  # which edit left this scene: undo and redo hand it on, so coming back to a scene is seen
         self.brick_bytes = 0
         self.brick_open = True
 
@@ -585,6 +586,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         self._gens: dict = {}  # content hash -> brick generation the live scene or an undo step uses
         self.scene_path: Path | None = None  # the file last loaded or saved: relative layer paths start there
         self.autosave_path: Path | None = None
+        self.saved_step: object | None = None  # undo_top() when the scene was last written
         self._autosaved_at = 0.0
         self.autosave_seconds = AUTOSAVE_SIM_SECONDS  # while simulating, at most this often (Preferences)
         self.undo_limit = UNDO_LIMIT  # steps Undo keeps (Preferences > System)
@@ -606,8 +608,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         return snap
 
     def undo_top(self):
-        """The newest undo step (an opaque token), or None: equal tokens mean the scene has not changed."""
-        return self._undo[-1] if self._undo else None
+        """The newest undo step (an opaque token), or None: the same token means the scene has not changed, or that undo and
+        redo came back to it."""
+        return self._undo[-1][1].step if self._undo else None
 
     def _checkpoint(self, label: str) -> None:
         self._undo.append((f"{self.actor}: {label}" if self.actor else label,
@@ -856,6 +859,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             raise CommandError("nothing to undo")
         label, data = self._undo.pop()
         now = self._snap()
+        now.step = data.step
         self._redo.append((label, now))
         changed = self._restore(data, now)
         return {"undone": label, "resimulate": changed, "scene": self.describe_scene()}
@@ -867,6 +871,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             raise CommandError("nothing to redo")
         label, data = self._redo.pop()
         now = self._snap()
+        now.step = data.step
         self._undo.append((label, now))
         changed = self._restore(data, now)
         return {"redone": label, "resimulate": changed, "scene": self.describe_scene()}
@@ -3308,6 +3313,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             else:
                 self.scene.save(p)
             self.scene_path = p
+            self.saved_step = self.undo_top()  # an edit may run before the app hears of this
+            if self.autosave_path is not None:  # after a crash the copy names this file, which is as new as the copy
+                self._write_autosave(saved_at=p.stat().st_mtime)
             if keep is not None:  # only once the file that names the stores is on disk
                 from ..unified import genstore
 
@@ -3879,13 +3887,14 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         if self.autosave_path is not None:
             self._write_autosave()
 
-    def _write_autosave(self) -> None:
+    def _write_autosave(self, saved_at: float | None = None) -> None:
         from .. import __version__
         from ..scene import fileformat
 
         # the scene carries its format header like a saved file, so recovering it never re-runs migrations
         # meant for older files (a headerless scene reads as format 0)
-        doc = {"orrunfx_autosave": 1, "saved_at": time.time(), "frame": self.frame_now(),
+        doc = {"orrunfx_autosave": 1, "saved_at": time.time() if saved_at is None else saved_at, "frame": self.frame_now(),
+               "scene_path": str(self.scene_path) if self.scene_path else None,
                "scene": {"format": fileformat.header(__version__), **self.scene.to_dict()}}
         gens = _scene_gens(self.scene, self._gens)
         if gens or self._autosave_had_bricks:  # brick stores go beside the recovery file, on the writer thread

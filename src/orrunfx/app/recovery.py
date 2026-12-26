@@ -77,19 +77,32 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+def when(t: float) -> str:
+    return time.strftime("%a %d %b, %H:%M", time.localtime(t))
+
+
 @dataclass
 class Leftover:
     path: Path
     saved_at: float
     frame: int
     objects: int
+    scene_file: Path | None = None  # the user's own file it was open from, None when it had none
 
     def describe(self) -> str:
-        when = time.strftime("%a %d %b, %H:%M", time.localtime(self.saved_at))
         things = f"{self.objects} object{'s' if self.objects != 1 else ''}"
-        return f"saved {when}, {things}" + (
+        of = f"{self.scene_file.name}, " if self.scene_file is not None else ""
+        return f"{of}saved {when(self.saved_at)}, {things}" + (
             f", cooked to frame {self.frame}" if self.frame else ""
         )
+
+    def newer_file(self) -> Path | None:
+        """The scene's own file when it was saved after this copy was made: it then holds everything the copy does."""
+        try:
+            f = self.scene_file
+            return f if f is not None and f.stat().st_mtime >= self.saved_at else None
+        except OSError:
+            return None
 
 
 def _shapes(graph) -> tuple[int, int]:
@@ -145,12 +158,24 @@ def leftovers(folder: Path | None = None) -> list[Leftover]:
         if not objects and not nodes and not scene.get("lighting"):
             continue  # nothing was made: asking to recover an empty scene is only in the way
         frame = data.get("frame") if isinstance(data.get("frame"), int) else 0
+        of = data.get("scene_path")
+        file = Path(of) if isinstance(of, str) and of else None
+        if file is not None and file.parent == folder:
+            file = None  # a recovered copy, not a file the user named
         out.append(
             Leftover(
-                p, float(data.get("saved_at") or p.stat().st_mtime), frame, objects
+                p, float(data.get("saved_at") or p.stat().st_mtime), frame, objects, file
             )
         )
     return sorted(out, key=lambda x: -x.saved_at)
+
+
+def set_aside(left: Leftover) -> None:
+    """Keep an autosave as a file that is not asked about again."""
+    try:
+        left.path.replace(left.path.with_name(left.path.stem.replace("session-", "old-") + ".json"))
+    except OSError:
+        pass  # another program holds it: it is asked about again next time
 
 
 def write_recovered(left: Leftover) -> Path:

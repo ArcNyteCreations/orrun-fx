@@ -63,8 +63,32 @@ def drop(data: dict, keys: Iterable[str]) -> None:
         _write(data, {k: v for k, v in records(data).items() if k not in gone})
 
 
+# the names the app gives what the menus simulate (box1, sand_pour2), and the word for each on screen where it is another
+_ADDED = {k: k.replace("_", " ").title() for k in (
+    "box", "cloth", "wall", "water", "ocean", "river", "weather", "sand", "powder_snow", "packed_snow", "mud", "jelly", "campfire", "candle",
+    "dust", "explosion", "smoke", "spell", "steam", "thruster", "torch", "wreckage", "wind", "fan", "whirlwind", "whirlpool", "magnet",
+    "turbulence", "push", "drag", "spring", "bend", "tap", "hose", "shower", "burst", "drain", "pump")}
+_ADDED |= {"plate": "Metal Sheet", "mpm_domain": "Domain", "groom_strokes": "Groom Strokes", "sand_pour": "Sand Pour", "powder_snow_pour": "Snow Pour",
+           "mud_pour": "Mud Pour"}
+
+
+def _added_name(data: dict | None, key: str) -> str | None:
+    """Words for an id a menu made up (box2: "Box 2"; field_box1_water1, from the shape Crate: "Crate Water"), None for any other.
+    A name an object was given already gets a number: two things never read the same."""
+    m = re.fullmatch(r"(?:(field_[a-z_]+\d+)_)?([a-z][a-z_]*?)(\d+)", key)
+    word = _ADDED.get(m.group(2)) if m is not None else None
+    if m is None or word is None:
+        return None
+    rec = records(data)
+    if m.group(1) in rec:
+        word = f"{label(data, m.group(1))} {word}"
+    taken, n = {r.get("label") for k, r in rec.items() if k != key}, int(m.group(3))
+    name = word if n == 1 else f"{word} {n}"
+    return name if name not in taken else next(s for i in range(1, len(taken) + 2) if (s := f"{name}.{i:03d}") not in taken)
+
+
 def label(data: dict | None, key: str) -> str:
-    return records(data).get(key, {}).get("label") or key
+    return records(data).get(key, {}).get("label") or _added_name(data, key) or key
 
 
 # what the app adds to an id for the steps it makes itself (after a number anything counts: field_box1_cut_place)
@@ -91,7 +115,7 @@ def node_name(data: dict | None, node: str) -> str:
     n = ((data or {}).get("nodes") or {}).get(node)
     made = _made_name(node)
     if n is None or made is None:
-        return node
+        return _added_name(data, node) or node
     number = "" if made.group(3) or made.group(2) in ("", "1") else f" {made.group(2)}"  # two of a kind stay two names
     return type_for(n).label.removeprefix("Field ") + number
 
@@ -105,6 +129,25 @@ def shown_name(data: dict | None, key: str) -> str:
         return node_name(data, key)
     whole = records(data)[owner].get("label") or node_name(data, owner)
     return whole if key in (owner, end_of(data, owner)) else f"{whole} · {node_name(data, key)}"
+
+
+def in_words(data: dict | None, text: str) -> str:
+    """``text`` with the ids in it as the names on screen: "delete field_box1_cut" reads "delete Crate". File names, paths and names
+    somebody typed stay."""
+    from .nodegraph import NODE_TYPES
+
+    nodes = (data or {}).get("nodes") or {}
+
+    def word(m: re.Match) -> str:
+        t = m[0]
+        if t in nodes or t in records(data):
+            return shown_name(data, t)
+        if (added := _added_name(data, t)) is not None:  # deleted, or not made yet
+            return added
+        made = _made_name(t)
+        return t if made is None else NODE_TYPES[made.group(1)].label.removeprefix("Field ")
+
+    return re.sub(r"(?<![\w./\\-])[A-Za-z]\w*[\d_]\w*(?![\w/\\-]|\.\w)", word, text)
 
 
 def look(data: dict | None, name: str | None) -> dict:

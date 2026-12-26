@@ -51,7 +51,10 @@ STEADY = ParamSpec("Steady", "px", 0, 200, 0, 60, 1, 0)
 COPIES = ParamSpec("Copies", "", 1, 64, 1, 16, 1, 0)
 KIND_WORDS = {"fill": "Fill", "paint": "Paint", "folder": "Folder", "filter": "Filter"}
 FILTER_WORDS = {"blur": "Blur", "sharpen": "Sharpen", "warp": "Warp", "levels": "Levels", "hue": "Hue and Saturation"}
-DETAIL_WORDS = {0: "Detail: Field's own", -1: "Detail: Auto", 8: "Detail: 8", 16: "Detail: 16", 32: "Detail: 32"}
+DETAIL_WORDS = {0: "Detail: Same as Shape", -1: "Detail: Auto", 8: "Detail: Low", 16: "Detail: Medium", 32: "Detail: High"}
+DETAIL_TIPS = {0: "As fine as the shape's surface already is (low on a new shape)", -1: "Fine enough for the smallest brush stroke in it",
+               8: "8 texels a tile: big soft marks, least memory", 16: "16 texels a tile: 4 times the memory of Low",
+               32: "32 texels a tile: small sharp marks, 16 times the memory of Low"}
 MAX_ROWS = 100  # layers listed in the box
 MIN_ROWS_H = 66  # px of the layer list always in sight
 EXPORT_DIR = Path.home() / "Orrun FX" / "exports"
@@ -242,11 +245,12 @@ class PaintPanel(GlassFrame):
         lay.addLayout(row)
         row = QHBoxLayout()
         row.setSpacing(2)
-        self.detail_btn = StageButton("", "Texel detail of this object's paint: finer for small marks (more memory)")
+        self.detail_btn = StageButton("", "How fine this object's paint is: finer for small marks, at more memory")
         self.detail_btn.setObjectName("paintDetailMenu")
         dm = QMenu(self)
         for k, word in DETAIL_WORDS.items():
-            dm.addAction(word.split(": ")[1], lambda k=k: mode.send("paint_detail", detail=k))
+            dm.addAction(word.split(": ")[1], lambda k=k: mode.send("paint_detail", detail=k)).setToolTip(DETAIL_TIPS[k])
+        dm.setToolTipsVisible(True)
         self.detail_btn.setMenu(dm)
         self.export_btn = StageButton("Export", "Bake and write the painted object for another app")
         self.export_btn.setObjectName("paintExportMenu")

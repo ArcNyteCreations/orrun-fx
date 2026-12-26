@@ -20,7 +20,7 @@ from . import validate as V
 
 ATTACH_COMMANDS = ("attach_object", "detach_object", "object_attachment", "character_joints", "add_empty",
                    "group_objects", "ungroup_objects", "set_group", "remove_group", "list_groups", "find_objects",
-                   "transform_objects", "duplicate_objects", "remove_objects", "show_objects", "key_objects")
+                   "transform_objects", "duplicate_objects", "remove_objects", "show_objects", "key_objects", "clear_transforms")
 ATTACH_READS = ("object_attachment", "character_joints", "list_groups", "find_objects")
 PIVOTS = ("middle", "own", "active")
 FIND = ("all", "children", "all_children", "siblings", "parent", "group", "kind", "name")
@@ -816,6 +816,18 @@ class AttachCommands:
             for k in keys:
                 self.key_object(k, frame, what)
         return {"keyed": keys, "frame": float(frame)}
+
+    def clear_transforms(self, objects: list, what: str, frame: float | None = None) -> dict:
+        """Set the location or rotation of several shapes back to 0, or their scale to 1: ``what`` is location, rotation or
+        scale. Keyed ones are keyed at ``frame``. One undo step."""
+        from .commands import CommandError
+
+        rest = {"location": [0.0, 0.0, 0.0], "rotation": [0.0, 0.0, 0.0], "scale": 1.0}
+        if what not in rest:
+            raise CommandError("what is location, rotation or scale")
+        keys = self._several(objects)
+        with self._as_one(f"clear {what} of {len(keys)} object{'' if len(keys) == 1 else 's'}"):
+            return {"objects": [self.place_object(k, frame=frame, **{what: rest[what]}) for k in keys]}
 
 
 def _nums(M: np.ndarray) -> list[float]:

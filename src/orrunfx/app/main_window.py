@@ -115,6 +115,8 @@ from ..flip.tap_presets import TAP_PRESETS
 from ..scene.scene import RIVER_FLOWS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
+from . import object_marks as MK
+from .quick_menus import QuickMenu
 from . import fabric_panel, look_panel, rig_lens
 from . import start_screen as SS
 from . import workspaces as WS
@@ -582,6 +584,9 @@ class ScrubSpinBox(QDoubleSpinBox):
     def event(self, e):
         """A key no number holds, pressed with the mouse over the view or another editor, is that editor's: what was typed is
         taken first. Shift+D after a typed value did nothing until Return (bots, 2026-12-24)."""
+        if e.type() == QEvent.Type.ShortcutOverride and not self.half_typed and (e.matches(QKeySequence.StandardKey.Undo) or e.matches(QKeySequence.StandardKey.Redo)):
+            e.ignore()  # nothing half typed to take back here: Ctrl+Z is the scene's
+            return False
         if e.type() == QEvent.Type.ShortcutOverride and self._not_a_number(e):
             from .widgets import EditorFocus
 
@@ -1172,12 +1177,28 @@ class MainWindow(QMainWindow):
         self.placing = PlacingUI(self)
         self.add_image_menu, self.add_cable_menu = self.placing.add_menus(A)
         self.act_settle, self.act_drop_copies, self.act_hang = self.placing.object_actions(A)
-        self.add_menu = menu("Add", [self.add_shape_menu, self.add_light_menu, self.act_add_person, self.act_add_empty, self.add_image_menu, self.add_cable_menu, self.act_add_camera, self.act_library, None, self.act_add_box, self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu,
-                                     self.act_add_cloth, self.act_add_sheet,
-                                     self.act_add_wall,
-                                     self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu, self.add_force_menu, self.add_effect_menu, self.add_feather_menu, self.add_window_menu, None, self.add_node_menu, None,
-                                     self.act_import_scene, self.act_import_character, self.act_import_prop, self.act_import_scan, self.act_match_points,
-                                     self.act_marker])
+        def sub(word, art, items, tip=""):
+            m = QMenu(word)
+            m.setIcon(icon(art))
+            m.setToolTipsVisible(True)
+            m.menuAction().setToolTip(tip or word)
+            for it in items:
+                m.addMenu(it) if isinstance(it, QMenu) else m.addAction(it)
+            return m
+
+        # one screen of rows, the everyday ones first; a letter typed here searches all of it (quick_menus)
+        self.add_physics_menu = sub("Physics", "mod_physics", [self.act_add_box, self.act_add_cloth, self.act_add_sheet, self.act_add_wall],
+                                    "Things that fall, drape, bend and break")
+        self.add_water_menu = sub("Water", "mod_fluidsim", [self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu],
+                                  "Water, an ocean, a river, taps and drains")
+        self.add_import_menu = sub("Import", "import", [self.act_import_scene, self.act_import_character, self.act_import_prop, self.act_import_scan,
+                                                        self.act_match_points], "Files from other tools")
+        self.act_search_add = A("Search…", lambda: self.quick_add.open_search(), None, "viewzoom", tip="Find what to add by its name. Typing a letter in this menu does the same")
+        self.add_menu = menu("Add", [self.add_shape_menu, self.add_light_menu, self.act_add_camera, self.act_add_person, self.act_add_empty,
+                                     self.add_image_menu, self.add_cable_menu, self.act_library, None,
+                                     self.add_physics_menu, self.add_water_menu, self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu,
+                                     self.add_force_menu, self.add_effect_menu, self.add_feather_menu, self.add_window_menu, None,
+                                     self.add_node_menu, self.add_import_menu, self.act_marker, None, self.act_search_add])
         self.add_menu.aboutToShow.connect(lambda: QTimer.singleShot(0, self.add_menu, lambda: _light_first(self.add_menu)))
         self.act_move = A("Move", lambda: self.set_tool("move"), None, "empty_arrows", tip="Move tool  (G)")
         self.act_delete = A("Delete", self.delete_selected, None, "trash", tip="Delete the selection  (X)")
@@ -1204,14 +1225,23 @@ class MainWindow(QMainWindow):
         self.detach_menu = filled("Clear Parent", "unlinked", self.ops.fill_detach)
         self.constraint_menu = filled("Constraints", "radiobut_on", self.ops.fill_constraints)
         self.group_menu = filled("Group", "object_group", self.ops.fill_group)
-        self.pivot_menu = filled("Several Turn About", "orientation", self.ops.fill_pivot)
+        self.pivot_menu = filled("Transform Pivot Point", "orientation", self.ops.fill_pivot)
         self.cut_menu, self.join_menu, self.overlap_menu = (
             self._combine_menu(*m) for m in (("Cut Hole With", "cut", "The picked shape loses what is inside another one"),
                                              ("Join With", "join", "The picked shape and another one become one shape"),
                                              ("Keep Overlap With", "overlap", "Only what is in both shapes stays")))
         self.act_join_shapes = A("Join", lambda: self.ops.join(), None, None, tip="The picked shapes become one object  (Ctrl+J)")
-        self.object_menu = menu("Object", [self.act_move, self.act_turn, self.act_scale, self.pivot_menu, None, self.act_duplicate, self.act_rename, self.act_key, self.act_travel,
-                                           self.act_delete, None, self.attach_menu, self.detach_menu, self.constraint_menu, self.group_menu, None, self.act_settle, self.act_drop_copies, self.act_hang, None, self.act_join_shapes, self.cut_menu, self.join_menu, self.overlap_menu, None, self.act_hide, self.act_show_all, None, self.act_props])
+        self.attach_menu.menuAction().setToolTip("The picked objects move with another one  (Ctrl+P)")
+        self.detach_menu.menuAction().setToolTip("They stop moving with it  (Alt+P)")
+        self.group_menu.menuAction().setToolTip("Put them in a group  (Ctrl+G)")
+        self.act_clear_location = A("Location", lambda: self.clear_transform("location"), None, None, tip="Back to 0, 0, 0  (Alt+G)")
+        self.act_clear_rotation = A("Rotation", lambda: self.clear_transform("rotation"), None, None, tip="Back to no rotation  (Alt+R)")
+        self.act_clear_scale = A("Scale", lambda: self.clear_transform("scale"), None, None, tip="Back to 1  (Alt+S)")
+        self.clear_menu = sub("Clear", "loop_back", [self.act_clear_location, self.act_clear_rotation, self.act_clear_scale],
+                              "Set its location, rotation or scale back")
+        self.act_hide_others = A("Hide Others", self.hide_others, None, "hide_off", tip="Hide everything that is not selected  (Shift+H)")
+        self.object_menu = menu("Object", [self.act_move, self.act_turn, self.act_scale, self.clear_menu, self.pivot_menu, None, self.act_duplicate, self.act_rename, self.act_key, self.act_travel,
+                                           self.act_delete, None, self.attach_menu, self.detach_menu, self.constraint_menu, self.group_menu, None, self.act_settle, self.act_drop_copies, self.act_hang, None, self.act_join_shapes, self.cut_menu, self.join_menu, self.overlap_menu, None, self.act_hide, self.act_hide_others, self.act_show_all, None, self.act_props])
         self.act_select_tool = A("Select Tool", lambda: self.set_tool("select"), None, "select_set",
                                  tip="Select tool  (W)")
         self.act_select_none = A("Select None", self.deselect, "Alt+A", "x")
@@ -1222,11 +1252,29 @@ class MainWindow(QMainWindow):
         self.act_select_all = A("Select All", self.ops.pick_all, None, "select_set", tip="Every object shown in the view  (A)")
         self.act_select_invert = A("Invert Selection", self.ops.invert, None, "select_set", tip="What is not selected, in place of what is")
         self.act_select_box = A("Box Select", lambda: self.ops.box.begin(), None, "select_set", tip="Drag a box round what to select  (B)")
-        self.grouped_menu = filled("What Goes With It", "object_group", self.ops.fill_grouped)
+        self.grouped_menu = filled("Select Grouped", "object_group", self.ops.fill_grouped)
+        self.grouped_menu.menuAction().setToolTip("Pick what belongs with the picked object  (Shift+G)")
         self.select_menu = menu("Select", [self.act_select_tool, self.act_select_box, self.act_select_all, self.act_select_none, self.act_select_invert,
                                            self.grouped_menu, None, self.act_select_next,
                                            self.act_select_prev, None, self.select_objects_menu])
         self.view_menu = menu("View", [])
+        self.view_actions = {key: A(f"{word} View", run, keys, art) for key, word, keys, art, run in (
+            ("persp", "Perspective", None, "view_perspective", lambda: self.set_view("persp")),
+            ("front", "Front", "Num+1", "axis_front", lambda: self.set_view("front")),
+            ("back", "Back", "Ctrl+Num+1", "axis_front", lambda: self._look_along("y", 1)),
+            ("side", "Right", "Num+3", "axis_side", lambda: self.set_view("side")),
+            ("left", "Left", "Ctrl+Num+3", "axis_side", lambda: self._look_along("x", -1)),
+            ("top", "Top", "Num+7", "axis_top", lambda: self.set_view("top")),
+            ("bottom", "Bottom", "Ctrl+Num+7", "axis_top", lambda: self._look_along("z", -1)))}
+        self.act_frame_selected = A("Frame Selected", self.frame_selected, "Num+.", "zoom_all", tip="Bring what is selected into view  (F)")
+        self.act_local_view = A("Local View", self.toggle_local_view, "Num+/", "hide_off", tip="Only what is selected, and back  (Numpad /)")
+        # with Num Lock off the number pad sends End, Page Down, Home and Delete: still the view keys, never Delete
+        for a, off in ((self.view_actions["front"], "Num+End"), (self.view_actions["back"], "Ctrl+Num+End"),
+                       (self.view_actions["side"], "Num+PgDown"), (self.view_actions["left"], "Ctrl+Num+PgDown"),
+                       (self.view_actions["top"], "Num+Home"), (self.view_actions["bottom"], "Ctrl+Num+Home"), (self.act_frame_selected, "Num+Del")):
+            A(a.text(), a.trigger, off)
+        search = lambda rows, hint, text, at: self.palette.open(lambda: rows, hint, text, self._palette_place(at))  # noqa: E731
+        self.quick_add, self.quick_object, self.quick_select = (QuickMenu(m, search) for m in (self.add_menu, self.object_menu, self.select_menu))
         self.view_menu.aboutToShow.connect(self._fill_view_menu)
         self.act_autocook = A("Auto-cook", lambda on: self.autocook_btn.setChecked(on), None, "file_refresh",
                               checkable=True, checked=True, tip="Re-simulate after each edit")
@@ -1357,7 +1405,7 @@ class MainWindow(QMainWindow):
         m.clear()
         names = self.engine.scene.object_names()
         for n in names:
-            a = m.addAction(n, lambda n=n: self.select(n))
+            a = m.addAction(self.ops.label(n), lambda n=n: self.select(n))
             a.setCheckable(True)
             a.setChecked(n == self.selected)
         if not names:
@@ -1366,9 +1414,9 @@ class MainWindow(QMainWindow):
     def _fill_view_menu(self) -> None:
         m = self.view_menu
         m.clear()
-        for key, icon_name, label in VIEWS:
-            m.addAction(icon(icon_name), f"{label} View", lambda k=key: self.set_view(k))
-        m.addAction(icon("zoom_all"), "Frame All", self.frame_all).setShortcut(QKeySequence("F"))
+        m.addActions(list(self.view_actions.values()))
+        m.addSeparator()
+        m.addActions([self.act_frame, self.act_frame_selected, self.act_local_view])
         m.addSeparator()
         self.saved_views.fill(m.addMenu("Saved Views"))
         cams = m.addMenu(icon("view_camera"), "Cameras")
@@ -2668,6 +2716,7 @@ class MainWindow(QMainWindow):
         # G: the distance stays on screen for the whole move (judges, round 10: a short notice was missed)
         self.viewport.on_view_key = self._view_key
         self.viewport.on_box = self._start_box
+        self.viewport.on_context = self._view_context
         self.viewport.picked_objects = self.ops.several
         self.viewport.shape_node = self.ops.end
         self.viewport.on_grab_move = self._grab_moved
@@ -2965,6 +3014,74 @@ class MainWindow(QMainWindow):
         else:
             self.deselect()
         self._refresh_empties()
+
+    def _view_context(self, at) -> None:
+        """A right click in the view: the Object menu for what is under the mouse (picked first when it was not), or for what is
+        picked already; with nothing there and nothing picked, the Add menu."""
+        if self.edit_mode.mode != "object" or self.rig.name or self._brushing() or self.viewport.tool not in ("select", "move", "rotate", "scale"):
+            return
+        v, g = self.viewport, self.engine.scene.graph
+        hit = v.pickable_at(at)
+        if hit is not None:
+            key, inside = self.ops.key_of(hit) or hit, SO.parents(g)
+            while key in inside:
+                key = inside[key]
+            if key not in self.ops.several() and key not in MK.locked(self.engine.scene):
+                v.pick_at(at)
+        (self.object_menu if self.ops.several() else self.add_menu).popup(v.mapToGlobal(at.toPoint()))
+
+    def _palette_place(self, at):
+        """The search box opens where the menu was; None (the top middle) when that is outside the window."""
+        return at if self.rect().contains(self.mapFromGlobal(at)) else None
+
+    def clear_transform(self, what: str) -> None:
+        """Alt+G, Alt+R, Alt+S: the picked shapes' location, rotation or scale back to where they began."""
+        if self.ops.picked(f"clear its {what}") is None:
+            return
+        shapes = [k for k in self.ops.several() if k not in self.engine.scene.object_names()]
+        if not shapes:
+            self.notice(f"{self.ops.label(self.ops.several()[-1])} is moved by the simulation, so there is no {what} to clear", 5000)
+            return
+        self._graph_edit("clear_transforms", objects=shapes, what=what, frame=float(self.slider.value()))
+
+    def frame_selected(self) -> None:
+        """What is picked fills the view; everything when nothing is."""
+        keys = self.ops.several()
+        if not keys or not self.viewport.frame_object(*keys):
+            self.frame_all()
+
+    def hide_others(self) -> list[str]:
+        """Shift+H: hide what is not selected. Returns what it hid."""
+        keep = set(self.ops.several())
+        if not keep:
+            self.notice("Select what should stay in view first", 3000)
+            return []
+        rest = [k for k in self.ops.seen() if k not in keep]
+        if rest:
+            self._show_several(rest, False)
+            self.notice(f"Hid {len(rest)} other object{'' if len(rest) == 1 else 's'}. Alt+H shows everything", 4000)
+        return rest
+
+    def toggle_local_view(self) -> None:
+        """Numpad /: only what is selected, and back. It is the view's own: the scene, its undo steps and its file stay as they are."""
+        keep, v = set(self.ops.several()), self.viewport
+        if v.away:
+            self._local_view(frozenset())
+            self.notice("Local View is off", 3000)
+        elif not keep:
+            self.notice("Select what to look at first", 3000)
+        else:
+            self._local_view(frozenset(o["id"] for o in self.engine.list_objects()["objects"] if o["id"] not in keep and not o["inside"]))
+            self.frame_selected()
+            if v.away:
+                self.notice("Local View: only what is selected. Numpad / goes back", 4000)
+
+    def _local_view(self, away: frozenset) -> None:
+        self.viewport.away = away
+        self._refresh_flags()
+        self._refresh_empties()
+        self._refresh_handles()
+        self._stage_sync()
 
     def _start_box(self, at) -> None:
         """A drag began in the Select tool: a box, unless a mode has the mouse."""
@@ -3862,7 +3979,15 @@ class MainWindow(QMainWindow):
             else:
                 self._refused = None
 
+    def in_words(self, text: str) -> str:
+        """A line for the user: objects and nodes by the names they have on screen, never by ids like field_box1_cut."""
+        return SO.in_words(getattr(self.engine.scene, "graph", None), text)
+
+    def step_words(self, step) -> str:
+        return self.in_words(plain_step(step))
+
     def notice(self, text: str, ms: int = 5000) -> None:
+        text = self.in_words(text)
         self.notice_label.setText(text + "   ")
         self._notice_timer.start(ms)
         if getattr(self, "stage", None) is not None:  # Stage has no status bar: the hint line says it
@@ -3888,10 +4013,12 @@ class MainWindow(QMainWindow):
         every other keyword is the command's own argument (coupling commands take source=)."""
         if self.pending == 0 or (getattr(self, "_paused_busy", False) and command != "step"):
             # a new burst of work (or new work queued behind a paused frame): the status names it and times it
-            self._work = (work_word(command, args), time.monotonic())
+            self._work = (self.in_words(work_word(command, args)), time.monotonic())
             self._paused_busy = False
         if command in ("new_scene", "load_scene") and self.pending == 0 and not any(self.engine.get_history().values()):
             self._first_scene = True  # the untouched startup scene: undoing back to it is not a step (_undo_floor)
+        if command in ("new_scene", "load_scene"):
+            self.viewport.away = frozenset()  # Local View was of the other scene
         self.pending += 1
         self._note_edit(command)
         self._log(origin, command, args)
@@ -3903,7 +4030,7 @@ class MainWindow(QMainWindow):
     def send_args(self, command: str, args: dict, origin: str = "UI") -> None:
         """``send`` for commands with an argument that clashes with send's own keywords (``origin``)."""
         if self.pending == 0:
-            self._work = (work_word(command, args), time.monotonic())
+            self._work = (self.in_words(work_word(command, args)), time.monotonic())
         self.pending += 1
         self._note_edit(command)
         self._log(origin, command, args)
@@ -4020,7 +4147,7 @@ class MainWindow(QMainWindow):
             self.cancel_cook()
             self._clear_cache()
         if self.pending == 0:
-            self._work = ("Agent: " + work_word(name, args).lower(), time.monotonic())
+            self._work = ("Agent: " + self.in_words(work_word(name, args)).lower(), time.monotonic())
         self.pending += 1
         self._log("agent", name, args)
         self.agentCommand.emit(name, args, reply)
@@ -4243,7 +4370,8 @@ class MainWindow(QMainWindow):
         self.send("save_scene", path=path)
         self.scene_path = path
         self.scene_label.setText(Path(path).stem)
-        self.notice(f"Saved {Path(path).name}", 4000)
+        self._saving = True
+        self._stage_sync()
 
     def save_scene(self) -> bool:
         path, _ = QFileDialog.getSaveFileName(self, "Save Scene As",
@@ -4452,7 +4580,7 @@ class MainWindow(QMainWindow):
             return None
         m = self._history_menu = QMenu(self)
         for i, step in enumerate(steps):
-            m.addAction(f"Undo {plain_step(step)}", lambda n=i + 1: [self.undo() for _ in range(n)])
+            m.addAction(f"Undo {self.step_words(step)}", lambda n=i + 1: [self.undo() for _ in range(n)])
         m.popup(QCursor.pos())
         return m
 
@@ -4504,7 +4632,7 @@ class MainWindow(QMainWindow):
             if n:
                 self.notice(f"Nothing more to {verb}: {n} step{'s' * (n != 1)} already waiting")
             return
-        label = plain_step(stack[-1 - n] if verb == "undo" else stack[n])  # redo lists its next step first
+        label = self.step_words(stack[-1 - n] if verb == "undo" else stack[n])  # redo lists its next step first
         waiting = self.busy
         queued[verb] += 1
         self.stop()
@@ -4531,7 +4659,7 @@ class MainWindow(QMainWindow):
         for btn, act, stack, verb, keys in ((self.undo_btn, self.act_undo, h["undo"], "Undo", "Ctrl+Z"),
                                             (self.redo_btn, self.act_redo, h["redo"], "Redo", "Ctrl+Shift+Z")):
             btn.setEnabled(bool(stack))
-            nxt = (stack[-1] if verb == "Undo" else stack[0]) if stack else ""  # redo lists its next step first
+            nxt = self.step_words(stack[-1] if verb == "Undo" else stack[0]) if stack else ""  # redo lists its next step first
             btn.setToolTip(f"{verb} {nxt}  ({keys})" if stack else f"Nothing to {verb.lower()}")
             act.setText(f"{verb} {nxt}" if stack else verb)
             sb = getattr(getattr(self, "stage", None), f"{verb.lower()}_btn", None)
@@ -5476,7 +5604,7 @@ class MainWindow(QMainWindow):
 
     def open_palette(self) -> None:
         if self.palette.isVisible():  # Ctrl+K toggles (focus may sit outside the palette's field)
-            self.palette.hide()
+            self.palette.put_away()
             return
         self.palette.open()
 
@@ -5493,8 +5621,8 @@ class MainWindow(QMainWindow):
             Entry("Jump to end", "Action", self.jump_end, "Shift →"),
             Entry("Jump to last simulated frame", "Action", self.jump_cooked),
             Entry("Reset simulation", "Action", self.reset, "Shift+Home"),
-            Entry(f"Undo {h['undo'][-1]}" if h["undo"] else "Undo", "Action", self.undo, "Ctrl+Z", enabled=bool(h["undo"])),
-            Entry(f"Redo {h['redo'][0]}" if h["redo"] else "Redo", "Action", self.redo, "Ctrl+Shift+Z",
+            Entry(f"Undo {self.step_words(h['undo'][-1])}" if h["undo"] else "Undo", "Action", self.undo, "Ctrl+Z", enabled=bool(h["undo"])),
+            Entry(f"Redo {self.step_words(h['redo'][0])}" if h["redo"] else "Redo", "Action", self.redo, "Ctrl+Shift+Z",
                   enabled=bool(h["redo"])),
             Entry(f"Turn auto-cook {'off' if self.auto_cook else 'on'}", "Action", self.autocook_btn.toggle),
             Entry(f"Cook to frame {self.slider.range_out}", "Action", lambda: self.cook_to(self.slider.range_out)),
@@ -5503,7 +5631,8 @@ class MainWindow(QMainWindow):
             Entry("Open scene…", "File", self.open_scene, "Ctrl+O"),
             Entry("Save scene as…", "File", self.save_scene, "Ctrl+Shift+S"),
             *self._export_entries(),
-            Entry("Frame everything", "View", self.frame_all, "F"),
+            Entry("Frame everything", "View", self.frame_all, "Home"),
+            Entry("Frame selected", "View", self.frame_selected, "F"),
             Entry("Select tool", "Tool", lambda: self.set_tool("select"), "W"),
             *[Entry(f"Add {word.lower()}", "Shape", lambda k=k: self.add_shape(k), hint=tip) for k, word, _i, tip, _p, _u in self.SHAPES],
             Entry("Duplicate object", "Object", self.ops.duplicate, "Shift+D"),
@@ -6132,7 +6261,8 @@ class MainWindow(QMainWindow):
         if name in ("create_object", "create_pyro", "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model"):
             self._warm = True  # a solver has been built once: later adds are quick
         if name in ("save_scene", "load_scene", "new_scene"):
-            self._saved_top = self._undo_top()  # the file matches the scene as of this step
+            # the file matches the scene as of this step
+            self._saved_top = self.engine.saved_step if name == "save_scene" else self._undo_top()
         if name in ("load_scene", "new_scene"):
             self._history_queued = {"undo": 0, "redo": 0}  # another history: nothing waits on the old one
             baked = (result.get("baked") if isinstance(result, dict) else None) or {}
@@ -6240,7 +6370,7 @@ class MainWindow(QMainWindow):
                     self._scene_changed(self.slider.value())
                 else:  # an agent steps the scene itself; re-cooking here would move frames under it
                     self._clear_cache()
-            self.notice(f"{'Undid' if name == 'undo' else 'Redid'} {plain_step(label)}")
+            self.notice(f"{'Undid' if name == 'undo' else 'Redid'} {self.step_words(label)}")
         if name in PATTERN_COMMANDS and name not in ("auto_sew", "trace_pattern") and isinstance(result, dict) \
                 and result.get("warnings"):
             self.notice("  ·  ".join(result["warnings"]), 8000)
@@ -6257,7 +6387,9 @@ class MainWindow(QMainWindow):
                 name == "auto_sew" and isinstance(result, dict) and not result.get("added")):
             self._clear_cache()  # the old frames show the old pattern; the 3D view shows the new start until simulated
         if name == "save_scene":
-            self.notice(f"Saved {result['saved']}")
+            self._saving = False
+            self._stage_sync()
+            self.notice(f"Saved {Path(result['saved']).name}", 4000)
             if self._close_when_saved:
                 self._close_when_saved = False
                 QTimer.singleShot(0, self, self.close)
@@ -6526,7 +6658,7 @@ class MainWindow(QMainWindow):
         if message.startswith("set_character_sliders:") and self._slider_sends:
             self._slider_sends.pop(0)
         if message.startswith("save_scene:"):
-            self._close_when_saved = False  # nothing was written: the window stays open
+            self._close_when_saved = self._saving = False  # nothing was written: the window stays open
         if message.startswith("bake:"):
             self._bake_finished(None)
             self.notice(f"The bake could not run: {message[5:].strip()}", 12000)
@@ -6690,6 +6822,7 @@ class MainWindow(QMainWindow):
                                  else PRESETS[self.preset].label if self.preset in PRESETS
                                  else "recovered (unsaved)" if self.recovered_from else "untitled")
         self.viewport.hidden &= set(scene.object_names())
+        self.viewport.away &= {o["id"] for o in self.engine.list_objects()["objects"]} if self.viewport.away else frozenset()
         typing = self._name_being_typed()
         self.outliner.blockSignals(True)
         self.outliner.clear()
@@ -7210,15 +7343,20 @@ class MainWindow(QMainWindow):
             self._log("error", f"empties: {e}", {})
         v.update()
 
-    def _hide_several(self, keys: list[str]) -> None:
+    def _show_several(self, keys: list[str], on: bool) -> None:
         names = self.engine.scene.object_names()
         shapes = [k for k in keys if k not in names]
-        on = not any(self.ops.shown(k) if k in shapes else k not in self.viewport.hidden for k in keys)
         if shapes:
             self.send("show_objects", objects=shapes, view=on)
         for k in keys:
             if k in names:
                 self.set_hidden(k, not on)
+
+    def _hide_several(self, keys: list[str]) -> None:
+        names = self.engine.scene.object_names()
+        shapes = [k for k in keys if k not in names]
+        on = not any(self.ops.shown(k) if k in shapes else k not in self.viewport.hidden for k in keys)
+        self._show_several(keys, on)
         self.notice(f"{'Showing' if on else 'Hid'} {len(keys)} objects" + ("" if on else ". Alt+H shows everything"), 4000)
 
     def toggle_selected_hidden(self) -> None:
@@ -7240,7 +7378,10 @@ class MainWindow(QMainWindow):
 
     def show_all(self) -> None:
         names = list(self.viewport.hidden)
-        for name in names:
+        if self.viewport.away:
+            names += sorted(self.viewport.away)
+            self._local_view(frozenset())
+        for name in list(self.viewport.hidden):
             self.set_hidden(name, False)
         off = [k for k, r in SO.records(self.engine.scene.graph).items() if r.get("node") and not r.get("view", True)]
         off += sorted(gone(self.engine.scene, view=True))
@@ -8432,6 +8573,7 @@ class MainWindow(QMainWindow):
         g = engine.scene.graph  # one snapshot: edits publish a new scene object
         field_view = self._field_view_args()
         mesh_fields = self._fields_need_mesh()
+        away = self.viewport.away  # Local View
 
         jobs = self.geo_jobs
 
@@ -8474,9 +8616,9 @@ class MainWindow(QMainWindow):
                 return (mesh(node) if mesh_fields or not is_field else None), live, err
 
             disp = status["display"]
-            seen = disp is not None and SO.display_shown(g)
+            seen = disp is not None and SO.display_shown(g) and (SO.of_node(g, disp) or disp) not in away
             display, live, err = shown(disp, field_view) if seen else (None, None, None)
-            others = [shown(k, {}) for k in SO.shown(g)]  # the scene's other objects
+            others = [shown(k, {}) for k in SO.shown(g) if SO.of_node(g, k) not in away]  # the scene's other objects
             templates, template_fields = [], []
             for k, n in g["nodes"].items():
                 if n.get("flags", {}).get("template") and k != disp:
@@ -10424,6 +10566,12 @@ class MainWindow(QMainWindow):
             self.ops.start("scale")
         elif e.key() == Qt.Key.Key_I and plain:
             self.ops.key()
+        elif e.key() == Qt.Key.Key_F and plain:
+            self.frame_selected()
+        elif e.modifiers() == Qt.KeyboardModifier.AltModifier and e.key() in (Qt.Key.Key_G, Qt.Key.Key_R, Qt.Key.Key_S):
+            self.clear_transform({Qt.Key.Key_G: "location", Qt.Key.Key_R: "rotation"}.get(e.key(), "scale"))
+        elif e.key() == Qt.Key.Key_H and e.modifiers() == Qt.KeyboardModifier.ShiftModifier:
+            self.hide_others()
         elif e.key() == Qt.Key.Key_D and e.modifiers() == Qt.KeyboardModifier.ShiftModifier:
             self.ops.duplicate()
         elif e.key() == Qt.Key.Key_F2 and plain:
@@ -11006,12 +11154,13 @@ class MainWindow(QMainWindow):
         """Copy what the frame shows from the window's own state (one source: nothing is kept twice)."""
         if self.stage is None:
             return
-        saved = bool(self.scene_path) and self._undo_top() is self._saved_top
+        saved = "saving…" if self._saving else "not saved" if self.unsaved() else "saved" if self.scene_path else ""  # "": a new scene
         cached = self.last_cooked if self.frames and self.last_cooked > 0 else None
         self.stage.set_scene(self.scene_label.text(), saved, cached, getattr(self, "_baked_frames", 0))
         fov = getattr(getattr(self.viewport, "camera", None), "fov", None)  # vertical, on 36 x 24 film
         name = str(getattr(self.viewport.camera, "name", "") or "") if self.viewport.looking_through() else ""
-        lens = f"{self._view_word()} {round(12.0 / math.tan(fov / 2))}mm" if fov else "Perspective"
+        local = " (Local)" if self.viewport.away else ""
+        lens = f"{self._view_word()}{local} {round(12.0 / math.tan(fov / 2))}mm" if fov else "Perspective"
         self.stage.set_camera((name if len(name) < 25 else name[:23] + "…") or lens)
         self._outline()
         picked = self.selected or self.selected_node  # an object, or a node (a field surface picks its node)
@@ -11094,7 +11243,14 @@ class MainWindow(QMainWindow):
 
     def _look_along(self, axis: str, sign: int) -> None:
         """A click on the axis ball: look at the scene from that end of the axis, as in Blender."""
+        if self.viewport.looking_through():
+            self.viewport.leave_camera()
         cam, axis = self.viewport.camera, axis.lower()
+        views = self.view_buttons["persp"].group()  # none of its buttons is this view
+        views.setExclusive(False)
+        for b in self.view_buttons.values():
+            b.setChecked(False)
+        views.setExclusive(True)
         if axis == "z":
             cam.yaw, cam.pitch = math.radians(90.0), math.radians(85.9) * sign
         else:
@@ -11123,6 +11279,7 @@ class MainWindow(QMainWindow):
 
     ask_to_save = False  # the app turns it on (app/__main__.py); a test's window closes without a question
     _close_when_saved = False
+    _saving = False  # Ctrl+S was pressed and the file is not written yet
     _edit_waiting = False  # an edit was sent and the queue has not emptied since
 
     def unsaved(self) -> bool:
@@ -11238,9 +11395,17 @@ class MainWindow(QMainWindow):
         if not found:
             return "none"
         left = found[0]
-        text = (f"Orrun FX closed unexpectedly last time. An autosave of the scene was kept ({left.describe()}).\n\n"
-                "Recover it? It opens as an unsaved scene; the copy stays in the autosave folder.")
-        choice = ask(text) if ask is not None else self._ask_recovery(text)
+        text = f"Orrun FX closed unexpectedly last time. An autosave of the scene was kept ({left.describe()}).\n\n"
+        newer = left.newer_file()
+        if newer is not None:
+            text += (f"{newer.name} was saved after that ({R.when(newer.stat().st_mtime)}), so the autosave is OLDER than your file. "
+                     f"Open {newer.name} instead, or recover the older autosave as an unsaved scene?")
+        else:
+            text += "Recover it? It opens as an unsaved scene; the copy stays in the autosave folder."
+        choice = ask(text) if ask is not None else self._ask_recovery(text, newer)
+        if choice == "open" and newer is not None:
+            R.set_aside(left)
+            self.open_path(str(newer))
         if choice == "recover":
             try:
                 path = R.write_recovered(left)
@@ -11265,8 +11430,9 @@ class MainWindow(QMainWindow):
                         + (" Bake carries on from the last checkpoint." if baked else ""), 8000)
         elif choice == "discard":
             R.discard(left)
+        QTimer.singleShot(0, self.viewport, self.viewport.setFocus)  # keys go to the view after the question, not to the list's search
         for older in found[1:]:  # only the newest is offered; older crashes are kept as files, not asked about
-            older.path.rename(older.path.with_name(older.path.stem.replace("session-", "old-") + ".json"))
+            R.set_aside(older)
         return choice
 
     def recovery_at_start(self, scene_given: bool, folder=None, ask=None) -> str:
@@ -11283,14 +11449,17 @@ class MainWindow(QMainWindow):
                         "the app without a file to recover it.", 12000)
         return "kept" if found else "none"
 
-    def _ask_recovery(self, text: str) -> str:
+    def _ask_recovery(self, text: str, newer: Path | None = None) -> str:
         box = QMessageBox(QMessageBox.Question, "Recover Scene", text, parent=self)
-        rec = box.addButton("Recover", QMessageBox.AcceptRole)
+        file = box.addButton(f"Open {newer.name}", QMessageBox.AcceptRole) if newer is not None else None
+        rec = box.addButton("Recover Older Autosave" if file is not None else "Recover", QMessageBox.AcceptRole)
         dis = box.addButton("Discard", QMessageBox.DestructiveRole)
         box.addButton("Decide Later", QMessageBox.RejectRole)
-        box.setDefaultButton(rec)
+        box.setDefaultButton(file or rec)
         box.setWindowFlag(Qt.WindowStaysOnTopHint)  # it holds the window until answered: never behind another app
         box.exec()
+        if file is not None and box.clickedButton() is file:
+            return "open"
         return "recover" if box.clickedButton() is rec else "discard" if box.clickedButton() is dis else "later"
 
 

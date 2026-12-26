@@ -6,9 +6,10 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from PySide6.QtCore import QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPoint, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -18,6 +19,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+from shiboken6 import isValid
 
 from .theme import TOKENS
 
@@ -123,6 +125,7 @@ class CommandPalette(QFrame):
         self.backdrop = None  # Stage: the blurred shot this box is frosted over (glass.Backdrop)
         self.entries = self._all = entries
         self._shown: list[Entry] = []
+        self._came_from: QWidget | None = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(6)
@@ -158,18 +161,35 @@ class CommandPalette(QFrame):
         paint_glass(p, QRectF(self.rect()), "drawer", True, None, True, self.backdrop.region(self))
         p.end()
 
-    def open(self, entries: Callable[[], list[Entry]] | None = None, hint: str = "") -> None:
-        """Show it, empty. ``entries``: search only these this time (the node editor's Find Node)."""
+    def open(self, entries: Callable[[], list[Entry]] | None = None, hint: str = "", text: str = "", at: QPoint | None = None) -> None:
+        """Show it, empty or with the letters typed so far. ``entries``: search only these this time (the node editor's
+        Find Node, a menu's own rows). ``at``: where on the screen, else the top middle."""
         self.entries = entries or self._all
         self.input.setPlaceholderText(hint or self.HINT)
+        if not self.isVisible():
+            self._came_from = QApplication.focusWidget()
         p = self.parentWidget()
         w = min(560, p.width() - 40)
-        self.setGeometry((p.width() - w) // 2, 64, w, 380)
-        self.input.clear()
-        self.refresh("")
+        x, y = (p.width() - w) // 2, 64
+        if at is not None:
+            w = min(420, w)
+            here = p.mapFromGlobal(at)
+            x, y = max(0, min(here.x(), p.width() - w)), max(0, min(here.y(), p.height() - 380))
+        self.setGeometry(x, y, w, 380)
+        self.input.blockSignals(True)
+        self.input.setText(text)
+        self.input.blockSignals(False)
+        self.refresh(text)
         self.show()
         self.raise_()
         self.input.setFocus()
+
+    def put_away(self) -> None:
+        """Close it and give the keys back to what had them (Qt would hand them to the next button)."""
+        self.hide()
+        back, self._came_from = self._came_from, None
+        if back is not None and isValid(back) and back.isVisible():
+            back.setFocus(Qt.FocusReason.OtherFocusReason)
 
     def refresh(self, text: str | None = None) -> None:
         text = self.input.text() if text is None else text
@@ -204,7 +224,7 @@ class CommandPalette(QFrame):
         row = self.list.currentRow()
         if 0 <= row < len(self._shown) and self._shown[row].enabled:
             e = self._shown[row]
-            self.hide()
+            self.put_away()
             e.run()
             self.ran.emit(e.title)
 
@@ -220,6 +240,6 @@ class CommandPalette(QFrame):
                 self.run_current()
                 return True
             if k == Qt.Key_Escape or (k == Qt.Key_K and ev.modifiers() & Qt.ControlModifier):
-                self.hide()  # Ctrl+K closes it again, like every command palette (judges r12)
+                self.put_away()  # Ctrl+K closes it again, like every command palette (judges r12)
                 return True
         return super().eventFilter(obj, ev)

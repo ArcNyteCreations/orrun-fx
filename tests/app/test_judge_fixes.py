@@ -61,7 +61,7 @@ def test_ctrl_s_asks_once_then_saves_in_place(window, tmp_path, monkeypatch):
     window.act_save_quick.trigger()
     assert asked == [1]  # the second Ctrl+S saves without a dialog
     assert sent == [("save_scene", {"path": target})] * 2
-    assert window.scene_label.text() == "shot" and "Saved shot.orrun" in window.notice_label.text()
+    assert window.scene_label.text() == "shot" and window.stage.saved_label.accessibleName() == "saving…"
     window.new_scene()
     assert window.scene_path is None
 

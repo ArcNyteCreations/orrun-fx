@@ -15,8 +15,8 @@ with every Blender setting for this beside ours.
 | Children, parent, siblings, same group, same kind | Shift+G |
 
 The object picked last is the active one: the sidebar shows its settings, and the others are attached to it. Move, rotate, scale, duplicate,
-delete, hide and key (G, R, S, Shift+D, X, H, I) work on all of them, each as one undo step. Object > Several Turn About sets the point:
-their shared middle, each one's own middle, or the active object.
+delete, hide and key (G, R, S, Shift+D, X, H, I) work on all of them, each as one undo step. Object > Transform Pivot Point sets the point:
+Bounding Box Center (their shared middle), Individual Origins (each one's own middle), or Active Element (the active object).
 
 ## Attach
 

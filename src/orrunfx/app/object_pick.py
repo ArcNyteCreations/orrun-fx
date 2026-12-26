@@ -31,7 +31,7 @@ CONSTRAINT_TIPS = {
     "lag": "Follows its own keys, parent and path late and softly",
     "spring": "Swings past where it goes and settles, as a hanging lantern does",
 }
-PIVOT_WORDS = {"middle": "Shared Middle", "own": "Each One's Own Middle", "active": "The Active Object"}
+PIVOT_WORDS = {"middle": "Bounding Box Center", "own": "Individual Origins", "active": "Active Element"}
 GROUPED = (("children", "Immediate Children"), ("all_children", "Children"), ("parent", "Parent"),
            ("siblings", "Siblings"), ("group", "Group"), ("kind", "Type"))
 COMMON = ("hand", "head", "forearm", "chest", "spine", "hips", "pelvis", "foot")  # the joints things are most often put on

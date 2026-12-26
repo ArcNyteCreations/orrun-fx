@@ -1,5 +1,5 @@
 {
- "api": "1.45",
+ "api": "1.46",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1501,6 +1501,11 @@
    "node": "required"
   },
   "clear_node_cache": {},
+  "clear_transforms": {
+   "frame": "optional",
+   "objects": "required",
+   "what": "required"
+  },
   "cloth_plan": {
    "preview": "optional"
   },

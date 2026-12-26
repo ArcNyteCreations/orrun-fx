@@ -390,3 +390,50 @@ def test_a_scene_with_nothing_in_it_is_not_offered_and_shapes_are_counted(tmp_pa
                     "m": {"type": "field_to_mesh"}, "ball": {"type": "field_sphere"}},
          [{"from": "a", "to": "cut"}, {"from": "b", "to": "cut"}, {"from": "cut", "to": "m"}])
     assert [x.objects for x in R.leftovers(tmp_path)] == [2]
+
+
+def test_a_newer_file_is_offered_before_the_older_autosave(app, tmp_path):
+    from orrunfx.app.main_window import MainWindow
+    from orrunfx_testing import wait_until
+
+    folder = tmp_path / "auto"
+    folder.mkdir()
+    e, p = _crashed_session(folder)
+    file = tmp_path / "castle.orrun"
+    e.save_scene(str(file))
+    data = json.loads(p.read_text("utf-8"))
+    p.write_text(json.dumps({**data, "scene_path": str(file)}), "utf-8")
+    left = R.leftovers(folder)[0]
+    os.utime(file, (left.saved_at - 60, left.saved_at - 60))
+    assert left.newer_file() is None and "castle.orrun" in left.describe()
+    os.utime(file, (left.saved_at + 60, left.saved_at + 60))
+    w = MainWindow(settings=None)
+    asked = []
+    assert w.offer_recovery(folder, ask=lambda t: asked.append(t) or "open") == "open"
+    assert "OLDER" in asked[0] and "castle.orrun" in asked[0]
+    wait_until(lambda: not w.pending, 60, pump=app.processEvents, what="the file never opened")
+    assert w.scene_path == str(file) and not R.leftovers(folder) and list(folder.glob("old-*.json"))
+    w.close()
+
+
+def test_the_autosave_says_which_file_it_is_of(tmp_path):
+    e = Engine()
+    e.new_scene(preset="cloth_gate")
+    e.save_scene(str(tmp_path / "a.orrun"))
+    e.enable_autosave(tmp_path / "s.json")
+    assert json.loads((tmp_path / "s.json").read_text("utf-8"))["scene_path"] == str(tmp_path / "a.orrun")
+
+
+def test_a_first_save_is_in_the_autosave_too(tmp_path):
+    folder = tmp_path / "auto"
+    folder.mkdir()
+    e, _p = _crashed_session(folder)
+    e.save_scene(str(tmp_path / "castle.orrun"))
+    assert R.leftovers(folder)[0].newer_file() == tmp_path / "castle.orrun"
+
+
+def test_setting_an_autosave_aside_twice_is_fine(tmp_path):
+    for _ in range(2):
+        _crashed_session(tmp_path)
+        R.set_aside(R.leftovers(tmp_path)[0])
+    assert not R.leftovers(tmp_path)

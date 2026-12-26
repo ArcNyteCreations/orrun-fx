@@ -679,7 +679,7 @@ class StageChrome(QObject):
             w.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self._cached: int | None = None
         self.set_camera("persp")
-        self.set_scene("Untitled", saved=True)
+        self.set_scene("Untitled", saved="")
         self.set_status("cooked", "Ready", 0, 0)
         host.installEventFilter(self)
         self.place()
@@ -1113,15 +1113,16 @@ class StageChrome(QObject):
         """The sidebar's open page, or None while the sidebar is hidden."""
         return next((n for n in self.open if DRAWERS[n][0] == "side"), None)
 
-    def set_scene(self, name: str, saved: bool, cached: int | None = None, baked: int = 0) -> None:
+    def set_scene(self, name: str, saved: str, cached: int | None = None, baked: int = 0) -> None:
         if self.scene_label.toolTip() != name:
             self._scene_name = name
             self.scene_label.setText(name)
             self.scene_label.setToolTip(name)
-        c, glyph = state_mark("cooked" if saved else "stale")
-        self._saved = (f"<span style='color:{c}'>{glyph}</span>", "saved" if saved else "not saved")
+        # ``saved``: "saved", "saving…", "not saved", or "" for a new scene with nothing in it to lose
+        c, glyph = state_mark("cooked" if saved == "saved" else "stale")
+        self._saved = (f"<span style='color:{c}'>{glyph}</span>" if saved else "", saved)
         self._saved_face()
-        self.saved_label.setToolTip("Ctrl+S saves" if not saved else "Everything is saved")
+        self.saved_label.setToolTip({"saved": "Everything is saved", "saving…": "Writing the file"}.get(saved, "Ctrl+S saves"))
         self.saved_label.setAccessibleName(self._saved[1])
         # a bake writes its frames to the cache file, not to the frames cooked here: name both, never one number
         # for two things ("cached to 1" next to "21 frames safe", judges r12)
@@ -1141,7 +1142,11 @@ class StageChrome(QObject):
 
     def _saved_face(self) -> None:
         mark, word = self._saved
-        text = mark if self._saved_short else f"{mark} {word}"
+        text = mark if self._saved_short or not word else f"{mark} {word}"
+        # as wide as its longest words, so the tabs beside it never move as it changes
+        wide = 16 if self._saved_short else self.saved_label.fontMetrics().horizontalAdvance("◇ not saved") + 12
+        if self.saved_label.width() != wide or self.saved_label.minimumWidth() != wide:
+            self.saved_label.setFixedWidth(wide)
         if self.saved_label.text() != text:
             self.saved_label.setText(text)
 

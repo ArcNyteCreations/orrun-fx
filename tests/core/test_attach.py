@@ -681,3 +681,18 @@ def test_from_the_library_it_still_hangs(tmp_path):
     was = mid(new, nb)
     new.transform_object(na, move=[0, 1, 0])
     assert np.allclose(mid(new, nb) - was, [0, 1, 0], atol=2e-3)
+
+
+def test_clear_transforms_is_one_step_and_says_what_it_takes():
+    e = Engine()
+    e.new_scene()
+    keys = [e.add_shape(k)["id"] for k in ("field_box", "field_sphere")]
+    was = [e.object_place(k, 0.0) for k in keys]
+    e.transform_objects(keys, move=[1.0, 2.0, 0.0], turn=[0.0, 0.0, 40.0])
+    moved = [e.object_place(k, 0.0) for k in keys]
+    e.clear_transforms(keys, "rotation")
+    assert all(np.allclose(e.object_place(k, 0.0)["rotation"], 0) for k in keys)
+    e.undo()
+    assert [e.object_place(k, 0.0) for k in keys] == moved != was
+    with pytest.raises(CommandError, match="location, rotation or scale"):
+        e.clear_transforms(keys, "colour")

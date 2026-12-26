@@ -49,6 +49,10 @@ MM = 1000.0
 NOT_LENGTHS = ("rotate", "scale", "spin", "slide", "cslide", "crease")  # tools whose typed number has another unit
 
 
+def _n(n: int, word: str) -> str:
+    return f"{n} {word}{'' if n == 1 else 's'}"
+
+
 def _col(key: str, alpha: float | None = None) -> QColor:
     from .stage.glass import colour
 
@@ -1943,9 +1947,9 @@ class EditMode(QObject):
 
             rep = (ED.report_of(f) if f is not None else None) or []
             red = sum(1 for r_ in rep if r_["status"] in ("red", "blocked"))
-            extra = f"   ·   {len(rep)} edits" + (f", {red} need repair" if red else "")
-        text = (f"EDIT · {self.select_mode.upper()}   {c['corner']} corners · {c['edge']} edges · {c['face']} faces · "
-                f"{c['part']} parts   ·   {len(self.selection)} selected{extra}"
+            extra = f"   ·   {_n(len(rep), 'edit')}" + (f", {red} need{'s' if red == 1 else ''} repair" if red else "")
+        text = (f"EDIT · {self.select_mode.upper()}   {_n(c['corner'], 'corner')} · {_n(c['edge'], 'edge')} · {_n(c['face'], 'face')} · "
+                f"{_n(c['part'], 'part')}   ·   {len(self.selection)} selected{extra}"
                 + ("   ·   X-RAY" if self.xray else ""))  # fmt: skip
         st = getattr(self.win, "stage", None)
         x = (st.left_x() if st is not None else 12)

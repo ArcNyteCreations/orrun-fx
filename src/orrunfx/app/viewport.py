@@ -16,8 +16,8 @@ import time
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
-from PySide6.QtCore import QLineF, QObject, QPointF, QRectF, Qt
-from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QPainter, QPen, QPolygonF
+from PySide6.QtCore import QEvent, QLineF, QObject, QPointF, QRectF, Qt
+from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QMouseEvent, QPainter, QPen, QPolygonF
 from PySide6.QtWidgets import QLabel, QWidget
 
 from . import character_view as CV
@@ -280,6 +280,8 @@ class ViewportControls:
         self.picked_objects = lambda: ()  # every picked object, the active one last
         self.shape_node = lambda key: None  # the last node of an object made of nodes
         self.extend = False  # Shift was held on the last pick: it adds to what is picked
+        self.on_context = None  # (place) a right click that was not a drag
+        self._menu_press: QPointF | None = None
         self.on_box = None  # (press place) a drag began in the Select tool
         self._box_press = None
         self.on_grab_move = None  # (name, offset) while G moves an object: the window shows the distance
@@ -294,6 +296,7 @@ class ViewportControls:
         self.on_flesh = None  # (origin, direction) -> bool: the Flesh panel took a click on what lies under the skin
         self.recorded: dict = {}  # the cooked frames (MainWindow.frames), for motion paths
         self.hidden: set[str] = set()  # object names hidden from the outliner's eye toggle
+        self.away: frozenset[str] = frozenset()  # what Local View (Numpad /) leaves out: the view's own, never the scene's
         self.cloth_highlight: tuple[str, str] | None = None  # (garment, panel) picked in the pattern window
         self.nav = dict(NAV)  # Preferences > Navigation (speeds are factors of the defaults)
         # arrangement points shown on the body (cloth.arrange): a click on one puts the selected panel there
@@ -629,8 +632,8 @@ class ViewportControls:
 
     @property
     def unseen(self) -> frozenset:
-        """Objects that are not shown: the outliner's eye, and "In viewport" switched off in the Lens."""
-        return frozenset(self.hidden) | MK.hidden(self.scene)
+        """Objects that are not shown: the outliner's eye, and "In viewport" switched off in the Lens, and what Local View leaves out."""
+        return frozenset(self.hidden) | self.away | MK.hidden(self.scene)
 
     @property
     def undrawn(self) -> frozenset:
@@ -1150,13 +1153,19 @@ class ViewportControls:
             mode = "pan" if mods & Qt.ShiftModifier else "zoom" if mods & Qt.KeyboardModifier.ControlModifier else "orbit"
         else:
             mode = "pan"
+        busy = self._tool_drag is not None or e.buttons() & (Qt.MouseButton.LeftButton | Qt.MouseButton.MiddleButton)
+        self._menu_press = QPointF(e.position()) if e.button() == Qt.MouseButton.RightButton and not busy else None
         self._nav_from(e.position())
         self._drag = (mode, e.position())
 
     def mouseReleaseEvent(self, e):
         self._drag = self._box_press = self._pivot = None
+        asked, self._menu_press = self._menu_press, None
         if self._locked is not None:
             self._move_shot(lambda c: None, final=True)
+        if asked is not None and e.button() == Qt.MouseButton.RightButton and self.on_context is not None:
+            self.on_context(asked)
+            return
         if self.cloth_drag is not None or self.cloth_stroke is not None:
             if e.button() != Qt.LeftButton:
                 return
@@ -1216,6 +1225,10 @@ class ViewportControls:
                 self.on_move(name, [float(v) for v in offset])
 
     def mouseMoveEvent(self, e):
+        if self._menu_press is not None:
+            if (e.position() - self._menu_press).manhattanLength() <= 4:
+                return  # still a click: nothing moves
+            self._menu_press = None  # a right drag pans
         if self._box_press is not None and self.on_box is not None:
             if not e.buttons() & Qt.MouseButton.LeftButton:
                 self._box_press = None
@@ -1343,8 +1356,9 @@ class ViewportControls:
             hits.append(float((np.asarray(g, float) - o) @ d))
         return None if not hits else [float(x) for x in np.asarray(o, float) + min(hits) * d]
 
-    def _things(self, pos) -> list[tuple[float, str | None, bool]]:
-        """(distance, the object's name in the scene, is a person) of all a ray under a screen point meets; no name: the ground."""
+    def _things(self, pos, forces_too: bool = False) -> list[tuple[float, str | None, bool]]:
+        """(distance, the object's name in the scene, is a person) of all a ray under a screen point meets; no name: the ground.
+        ``forces_too``: the boxes of wind, fans and magnets as well, which a click picks."""
         from ..core.scene_objects import of_node
         from .field_store import pick as pick_field
         from .picking import object_boxes, ray_obb, ray_plane_z, ray_triangle_hit
@@ -1357,7 +1371,7 @@ class ViewportControls:
         forces = {f.name for f in getattr(self.scene, "forces", ())}  # drawn, but nothing lies on them
         out: list[tuple[float, str | None, bool]] = []
         for n, c, R, h in object_boxes(self.scene, self.snapshot, self.unseen):
-            if n not in forces and (t := ray_obb(o, d, c, R, h)) is not None:
+            if (forces_too or n not in forces) and (t := ray_obb(o, d, c, R, h)) is not None:
                 out.append((float(t), n, False))
         for live in self.shown_fields():
             node, t = pick_field(live, o, d)
@@ -1384,6 +1398,11 @@ class ViewportControls:
         o, d = self._ray(pos)
         d = np.asarray(d, float) / np.linalg.norm(d)
         return [float(x) for x in np.asarray(o, float) + near[0] * d], near[1]
+
+    def pickable_at(self, pos) -> str | None:
+        """The object a click at a screen point is on, forces and empties too."""
+        near = min(self._things(pos, forces_too=True), key=lambda x: x[0], default=None)
+        return self.empty_at(pos) or (near[1] if near is not None else None)
 
     def person_at(self, pos) -> str | None:
         """The person under a screen point, when nothing is in front of them."""
@@ -1436,6 +1455,15 @@ class ViewportControls:
             if miss < best:
                 best, name = miss, pt["name"]
         return name
+
+    def pick_at(self, pos) -> None:
+        """Pick what is under a point, as a plain click with the Select tool does."""
+        tool, box, self.tool, self.on_box = self.tool, self.on_box, "select", None
+        try:
+            self._tool_press(QMouseEvent(QEvent.Type.MouseButtonPress, pos, cast(QWidget, self).mapToGlobal(pos), Qt.MouseButton.LeftButton,
+                                         Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+        finally:
+            self.tool, self.on_box = tool, box
 
     def _tool_press(self, e):
         from .picking import pick, ray_plane_z
@@ -1811,7 +1839,7 @@ class ViewportControls:
         rides = rides_on(scene, self.snapshot, [])
         frame = float(getattr(self.snapshot, "frame", 0) or 0)
         return [(pts, ("select" if n == self.selected else "geo.points", 1.0 if on else 0.35))
-                for n, on, pts in (*FV.lines(scene, frame, rides, self.hidden), *TV.lines(scene, frame, rides, self.hidden))]
+                for n, on, pts in (*FV.lines(scene, frame, rides, self.hidden | self.away), *TV.lines(scene, frame, rides, self.hidden | self.away))]
 
     def cloth_preview(self) -> np.ndarray:
         """What a cloth tool is doing, as line pairs: the drag from the grabbed point to the mouse, a Pinch
@@ -1973,11 +2001,12 @@ class ViewportControls:
             return None
         return QPointF(x0 + float(xy[0][0]), float(xy[0][1]))
 
-    def frame_object(self, name: str) -> bool:
-        """Frame one object (Frame Selected); False when it has no shape in this frame."""
-        pts = self.object_corners(name)
-        if pts is None:
+    def frame_object(self, *names: str) -> bool:
+        """Frame one object or several (Frame Selected); False when none has a shape in this frame."""
+        got = [p for n in names if (p := self.object_corners(n)) is not None]
+        if not got:
             return False
+        pts = np.concatenate(got)
         if self.camera.frame(pts.min(0), pts.max(0)):
             self._framed()
         cast(QWidget, self).update()

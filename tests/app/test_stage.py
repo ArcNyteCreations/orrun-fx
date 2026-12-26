@@ -8,6 +8,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 
 from orrunfx.app import theme as T
 from orrunfx_testing import wait_until  # noqa: E402
+from orrunfx.app.quick_menus import leaves
 from orrunfx.app.main_window import MainWindow, layout_from
 from orrunfx.app.stage.components import STATES, StageButton
 from orrunfx.app.stage.glass import chamfer_path, colour
@@ -133,7 +134,7 @@ def test_the_status_is_whole_somewhere(stage):
 def test_add_menu_and_messages_in_stage(stage, app):
     w = stage
     assert w.add_menu in [b.menu() for b in w.stage.view_menus.values()], "Add is a menu in the view, as in Blender"
-    words = [a.text() for a in w.add_menu.actions()]
+    words = [a.text() for a, _under in leaves(w.add_menu)] + [a.text() for a in w.add_menu.actions()]
     assert {"Rigid Box", "Water", "Metal Sheet", "Breakable Wall", "Smoke and Fire"} <= set(words)
     w.set_tool("add")  # Shift+A: Stage has no status bar, the hint line says what the tool wants
     assert w.stage.hint.isVisible() and "box" in w.stage.hint_label.text()
@@ -217,12 +218,26 @@ def test_frame_parts_never_move_when_the_selection_changes(stage, app):
 def test_saved_state_comes_from_the_scene(stage, app, tmp_path):
     w = stage
     w._stage_sync()
-    assert w.stage.saved_label.accessibleName() == "not saved"
+    was = w.stage.saved_label.accessibleName()
+    assert was == ("not saved" if w.unsaved() else ""), "a new scene has nothing to lose"
     w._save_to(str(tmp_path / "shot.orrun"))
     QTest.qWait(500)
     app.processEvents()
     w._stage_sync()
     assert w.stage.saved_label.accessibleName() == "saved"
+    word = lambda: (w._stage_sync(), w.stage.saved_label.accessibleName())[1]  # noqa: E731
+    w.engine.set_settings(gravity=[0.0, 0.0, -1.0])
+    assert word() == "not saved"
+    w.engine.undo()
+    assert word() == "saved", "undone back to what the file holds"
+    w.engine.redo()
+    assert word() == "not saved"
+    w.engine.save_scene(w.scene_path)
+    w._saved_top = w.engine.saved_step
+    w.engine.undo()
+    assert word() == "not saved"
+    w.engine.redo()
+    assert word() == "saved"
 
 
 def test_stage_button_and_chamfer(app):  # a QWidget needs the QApplication (first test on an xdist worker)
@@ -453,10 +468,19 @@ def test_past_the_cache_the_status_says_not_cooked(stage):
 
 def test_the_title_pill_keeps_its_width_while_frames_cook(stage):
     w = stage
-    w.stage.set_scene("untitled", False, None)
+    w.stage.set_scene("untitled", "not saved", None)
     a = (w.stage.main_l.width(), w.stage.view_l.width())
-    w.stage.set_scene("untitled", False, 120)
+    w.stage.set_scene("untitled", "not saved", 120)
     assert (w.stage.main_l.width(), w.stage.view_l.width()) == a
+
+
+def test_the_tabs_stay_put_as_the_saved_word_changes(stage, app):
+    tab, at = stage.stage.tab_buttons["Modeling"], set()
+    for word in ("", "not saved", "saving…", "saved"):
+        stage.stage.set_scene("untitled", word, None)
+        app.processEvents()
+        at.add(tab.x())
+    assert len(at) == 1
 
 
 def test_lens_fields_show_focus(stage):

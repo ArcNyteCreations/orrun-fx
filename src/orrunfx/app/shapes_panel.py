@@ -64,7 +64,7 @@ class ShapeList(QListWidget):
         hide.setCheckable(True)
         hide.setChecked(hidden)
         hide.setIcon(icon("hide_on" if hidden else "hide_off"))
-        hide.setToolTip(f"Hide {r['name']} in the viewport (view only: the scene keeps it)")
+        hide.setToolTip(f"Hide {lab.text()} in the viewport (view only: the scene keeps it)")
         hide.toggled.connect(lambda on, n=r["name"]: self._hide(n, on))
         lay.addWidget(hide)
         so = QToolButton()
@@ -72,7 +72,7 @@ class ShapeList(QListWidget):
         so.setCheckable(True)
         so.setChecked(solo)
         so.setText("Solo")
-        so.setToolTip(f"Show only {r['name']} in the viewport (view only)")
+        so.setToolTip(f"Show only {lab.text()} in the viewport (view only)")
         so.toggled.connect(lambda on, n=r["name"]: self._solo(n, on))
         lay.addWidget(so)
         return w

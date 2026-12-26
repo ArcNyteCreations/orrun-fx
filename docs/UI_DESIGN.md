@@ -200,6 +200,10 @@ key `text.key` #B6C6CF (the label before a value), tertiary `text.tertiary` #9BB
   re-judge's "cyan while focused").
 - **The step ladder** (`app/ladder.py`). Hold the mouse still on a number: a column of steps (100 to 0.0001) opens. Move up
   or down to pick one, then sideways to change the number by it. A drag that starts at once scrubs; a click types.
+- **Menus** (`app/quick_menus.py`). A right click in the view (Object mode, no drag) opens the Object menu for what is under the mouse, or
+  the Add menu on nothing. A letter typed in the Add, Object or Select menu searches everything in it. A row whose tip ends with a key of
+  the keymap, "(Shift+D)", shows that key while the menu is open. The Add menu stays one screen: a new kind goes into a submenu.
+- **Names**. Text for the user goes through `MainWindow.notice` or `in_words`, which turn ids (`field_box1_cut`) into the names on screen.
 - **Defaults** (`app/setting_fields.py`). A white bar in front of a setting's name says it is changed. Right-click has Reset
   to Default Value, Reset All to Default Values, Copy and Paste; over a field, Backspace, Ctrl+C and Ctrl+V do the same. A
   panel that makes its own number fields calls `win.setting_fields.track_spin`. Reset All and presets leave alone where a
