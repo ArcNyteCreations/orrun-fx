@@ -18,6 +18,7 @@ DEEP = 0.04  # [m] skin is drawn back by this much at most: more brings it out t
 SHARE = 0.6  # and at most this share of the body's thickness there
 EVEN, ROUNDS = 6, 2
 GRAZES = 0.012  # [m] skin that would give more than this is looked at twice
+ASLANT = 3.0  # cloth met beneath a point is over it if it lies no nearer to other skin than this part of the way
 REACH = 0.4  # [m] cloth this far out over the skin still covers it
 
 
@@ -69,20 +70,17 @@ def comes_through(skin: np.ndarray, tris: np.ndarray, cloth: np.ndarray, cloth_t
     return out.numpy()
 
 
-def _beneath(rest: np.ndarray, x: np.ndarray, n: np.ndarray, d: np.ndarray) -> np.ndarray:
-    """``d`` without what no cloth over the point asks for: a sleeve that lies in the far side of a wrist is deep beneath the skin of
-    this side, and yet right under that skin there, which gives way to it."""
+def _beneath(x: np.ndarray, tris: np.ndarray, n: np.ndarray, d: np.ndarray) -> np.ndarray:
+    """``d`` without what no cloth over the point asks for. Straight beneath a cheek there is a scarf too, under the jaw, and beneath
+    one side of a wrist the sleeve on its other side: such cloth lies outside the body, or just under other skin, which gives way to it."""
     deep = np.flatnonzero(d > GRAZES)
     if not len(deep):
         return d
-    from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
+    from .costume_gate import depth
 
-    at = x[deep] - n[deep] * (d[deep] - UNDER)[:, None]
-    far, i = cKDTree(x).query(at, k=12)
-    own = np.linalg.norm(rest[i] - rest[deep][:, None], axis=2) < 1.5 * DEEP  # the same limb, not what the pose closed on it across a crease
-    far = np.where(own | ((n[i] * n[deep][:, None]).sum(2) > -0.5), far, np.inf)
+    far = d[deep] - UNDER
     out = d.copy()
-    out[deep[far.min(1) < 0.5 * (d[deep] - UNDER)]] = 0.0
+    out[deep[far > ASLANT * depth(x[deep] - n[deep] * far[:, None], x, tris) + 0.5 * GRAZES]] = 0.0
     return out
 
 
@@ -96,6 +94,7 @@ class Tuck:
         n = S._normals(rest, self.tris)
         self.under = np.flatnonzero(_hits(rest, n, np.zeros(len(rest)), REACH, cloth, cloth_tris) >= 0.0)
         seen = S.outermost(rest, self.tris)
+        self.seen = seen
         thick = S._cast(S._through, rest, n, seen)
         self.over = S.layers(rest, self.tris, S.LAYER)  # base clothes and the skin in them go together
         for a, b in (self.over.T, self.over[:, ::-1].T):
@@ -122,7 +121,7 @@ class Tuck:
             d, room = np.zeros(len(x)), np.maximum(self.most - given, 0.0)
             t = _hits(out[k], n[k], room[k], UNDER, cloth, cloth_tris)
             d[k] = np.where(t >= 0.0, room[k] + UNDER - t, 0.0)
-            d = _beneath(self.rest, out, n, d)
+            d = _beneath(out, self.seen, n, d)
             if float(np.max(d)) < 2e-4:
                 break
             d = np.minimum(self.ease(d), room + UNDER)

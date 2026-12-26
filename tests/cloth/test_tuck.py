@@ -88,12 +88,19 @@ def test_the_gate_sees_skin_that_shows(body, cloth, tuck):
     assert 0.025 < showing(tuck, body[0], tight, cloth[1], pixel=0.004) < 0.05  # (less its outer parts: hands, on a person)
 
 
-def test_cloth_in_the_far_side_of_a_thin_limb_does_not_pull_this_side_in():
-    """Rays from one side of a wrist reach the sleeve that lies in its other side: that side gives way, not this one."""
+def test_only_cloth_over_a_point_pulls_it_in():
+    """Rays from one side of a wrist reach the sleeve that lies in its other side, or cloth beyond it: that side gives way, not this one."""
     a, z = np.meshgrid(np.linspace(0, 2 * np.pi, 40, endpoint=False), np.linspace(0, 0.3, 31))
     x = np.column_stack([0.02 * np.cos(a).ravel(), 0.02 * np.sin(a).ravel(), z.ravel()])
     n = np.column_stack([np.cos(a).ravel(), np.sin(a).ravel(), 0 * a.ravel()])
-    front = n[:, 0] > 0.95
-    far = T._beneath(x, x, n, np.where(front, 0.036 + T.UNDER, 0.0))  # met 4 mm under the back
-    near = T._beneath(x, x, n, np.where(front, 0.014 + T.UNDER, 0.0))  # met 14 mm under this side
-    assert not far.any() and np.array_equal(near > 0, front)
+    k = np.arange(30)[:, None] * 40 + np.arange(40)
+    right = np.arange(30)[:, None] * 40 + (np.arange(40) + 1) % 40
+    tris = np.concatenate([np.stack([k, right, right + 40], -1).reshape(-1, 3), np.stack([k, right + 40, k + 40], -1).reshape(-1, 3)])
+    front = (n[:, 0] > 0.95) & (abs(x[:, 2] - 0.15) < 0.1)
+
+    def kept(deep):
+        return T._beneath(x, tris, n, np.where(front, deep + T.UNDER, 0.0)) > 0
+
+    assert not kept(0.036).any()  # met 4 mm under the back
+    assert not kept(0.055).any()  # met behind the back: a scarf beneath the jaw
+    assert np.array_equal(kept(0.014), front)  # met 14 mm under this side
