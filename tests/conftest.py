@@ -138,7 +138,8 @@ _ONE_WORKER_MODULES = {"test_cloth_gate.py", "test_fluid_tank_gate.py", "test_po
                        "test_rig_ui.py", "test_rig_mocap_ui.py", "test_armor.py"}
 # The same, where only the tests that use this module fixture need its worker; the module's other slow tests run beside
 # them (test_body_look's two own bakes waited for its shared one: 21 minutes on one worker, 2026-12-25).
-_ONE_WORKER_FIXTURES = {"test_body_look.py": "baked", "test_person_skin.py": "baked", "test_import_skin_detail.py": "baked"}
+_ONE_WORKER_FIXTURES = {"test_body_look.py": "baked", "test_person_skin.py": "baked", "test_import_skin_detail.py": "baked",
+                        "test_dressing.py": "people"}
 
 # Slow tests that run only on the CPU (device="cpu"). The CPU CI jobs run them on every PR; the GPU job
 # deselects them (-m "not cpu_heavy") so its time goes to tests that touch CUDA.
