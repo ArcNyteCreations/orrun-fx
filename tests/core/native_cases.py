@@ -227,10 +227,8 @@ def _apron():
     return bricks.apron(_store())
 
 
-def _mesh_query():
-    from orrunfx.unified.meshquery import MeshQuery
-
-    # a closed lumpy ball (no two triangles equally near the random points, so both pick the same triangle)
+def lumpy_ball():
+    """(points, triangles) of a closed ball for the mesh queries."""
     u, v = np.meshgrid(np.linspace(0, 2 * np.pi, 24, endpoint=False), np.linspace(0.1, np.pi - 0.1, 12))
     r = 1.0 + 0.1 * np.sin(3 * u) * np.cos(2 * v)
     V = np.stack([r * np.sin(v) * np.cos(u), r * np.sin(v) * np.sin(u), r * np.cos(v)], -1).reshape(-1, 3)
@@ -241,7 +239,13 @@ def _mesh_query():
             a, b, c, d = i * 24 + j, i * 24 + (j + 1) % 24, (i + 1) * 24 + j, (i + 1) * 24 + (j + 1) % 24
             T += [[a, c, b], [b, c, d]]
     T += [[288, j, (j + 1) % 24] for j in range(24)] + [[289, 264 + (j + 1) % 24, 264 + j] for j in range(24)]
-    mq = MeshQuery(V, np.array(T))
+    return V, np.array(T)
+
+
+def _mesh_query():
+    from orrunfx.unified.meshquery import MeshQuery
+
+    mq = MeshQuery(*lumpy_ball())
     p = np.random.default_rng(5).uniform(-1.5, 1.5, (200, 3))
     d = np.random.default_rng(6).normal(size=(200, 3))
     return list(mq.query(p)) + list(mq.ray(p, d, 5.0))
