@@ -460,7 +460,7 @@ def test_golden_store_for_other_readers(tmp_path):
     assert len(obj.levels[0].edge_cell) > 0 and obj.layers[0].op == "subtract"
     for name in ("colour", "roughmetal", "occlusion", "normal"):
         np.testing.assert_allclose(obj.sample(name, q, want["normal_field"]), want[f"tile_{name}"], atol=1e-4)
-    fresh = np.load(budget.write_golden(tmp_path / "g") / "expected.npz")
+    fresh = np.load(budget.write_golden(tmp_path / "g", points=q) / "expected.npz")
     for k in want.files:
         tol = 1.5 if k.startswith("tile_") else 1e-5
         np.testing.assert_allclose(fresh[k], want[k], atol=tol, err_msg=k)

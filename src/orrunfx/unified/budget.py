@@ -210,13 +210,15 @@ def measure(obj: str = "hard", resolution: int = 512, fine: bool = False, instan
     return out
 
 
-def write_golden(folder: str | Path, resolution: int = 48, count: int = 4000, seed: int = 0) -> Path:
+def write_golden(folder: str | Path, resolution: int = 48, count: int = 4000, seed: int = 0,
+                 points: np.ndarray | None = None) -> Path:
     """A small golden brick store for other readers (Orrun Render's FR3): the hard object at ``resolution`` with
     sharp edges, colour (BC7), roughmetal (BC5), occlusion (BC4) and normal (BC5) tiles, a smooth subtract layer,
     and an assembly placing it twice (once rotated). Writes ``assembly/`` (the object is its ``refs/00``) and
     ``expected.npz``: query points near the surface and what this reader returns there (``distance_object``
     without layers, ``distance_layered``, ``distance_assembly``, each tile channel at the object's points with
-    the field normal)."""
+    the field normal). ``points`` asks at these instead: a mesh that differs in its last digits on another processor
+    can have one surface sample more or less, and then every random pick is a different one."""
     folder = Path(folder)
     model = reference_field("hard")
     lo, hi = (np.asarray(b, np.float64) for b in model.bounds())
@@ -230,7 +232,8 @@ def write_golden(folder: str | Path, resolution: int = 48, count: int = 4000, se
         st.bake_tiles(B.TileChannel(name, codec, 8, enc, (255.0,) * 3 if name == "occlusion" else
                                     (128.0, 128.0, 255.0) if name == "normal" else (128.0,) * 3), p, f, vals)
     rng = np.random.default_rng(seed)
-    q = p[rng.choice(len(p), count, replace=False)] + rng.normal(scale=0.5 * cell, size=(count, 3))
+    q = points if points is not None else (p[rng.choice(len(p), count, replace=False)]
+                                           + rng.normal(scale=0.5 * cell, size=(count, 3)))
     out = {"points": q, "distance_object": st.sample_sdf(q)}
     n = st.normal(q)
     out["normal_field"] = n

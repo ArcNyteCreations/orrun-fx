@@ -63,6 +63,16 @@ def read_map(path: Path | None, seed: Path = SEED) -> dict:
     return {"version": 1, "tests": tests}
 
 
+def at_least(durations: dict, floor: dict) -> dict:
+    """``durations`` with no test under its time in ``floor``. Windows' own map holds next to nothing for tests that
+    were skipped there when it was made (the graphics ones, until its machines had a Vulkan driver, 2026-12-25)."""
+    tests = dict(durations["tests"])
+    for n, t in floor["tests"].items():
+        own = tests.get(n, {})
+        tests[n] = {w: max(own.get(w, 0.0), t.get(w, 0.0)) for w in PHASES}
+    return {"version": 1, "tests": tests}
+
+
 def build(inputs: Path, base: dict | None = None) -> dict:
     """Merge the per-worker files ({nodeid: {"setup": s, "call": s, "teardown": s}}) into one map; the larger time wins. A test
     this run did not time keeps its time from ``base`` (the map before), so a cancelled run never empties the map."""
