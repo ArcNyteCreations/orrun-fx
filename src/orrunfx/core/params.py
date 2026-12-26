@@ -598,7 +598,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                            "such as a candle's, need more to show beside other lights"),
         "combustion": ParamSpec("Burning", choices=("oxygen", "simple"),
                                 help="oxygen: fuel burns only where it meets air, as real fire does, with soot that "
-                                     "glows by its temperature; simple: fuel burns wherever it is hot (older shots)"),
+                                     "glows by its temperature; simple: fuel burns wherever it is hot"),
         "air": ParamSpec("Air motion", choices=("fast", "full"),
                          help="fast: the air moves on voxels twice the size, smoke and fire keep theirs, so a step costs "
                               "far less, but fans and jets only a few voxels wide push too weakly; full: the air is "
@@ -606,9 +606,6 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "subgrid": ParamSpec("Subgrid turbulence", choices=("deardorff", "none"),
                              help="deardorff: heat and smoke mix into the air as in real turbulent plumes; "
                                   "none: only the grid mixes (hot columns rise without spreading)"),
-        "advection": ParamSpec("Advection", choices=("conservative", "maccormack"),
-                               help="conservative: smoke, heat and fuel keep their mass as they move; maccormack: "
-                                    "the sharper backtrace of older shots, which loses smoke where it piles up"),
         "time_scale": ParamSpec("Time scale", "×", 0.01, 100.0, 0.1, 4.0, 0.05, 2,
                                 help="Speed of the smoke and fire: 0.5 is slow motion, 2 twice as fast"),
         "min_steps": ParamSpec("Min steps", "per frame", 1, 64, 1, 16, 1, 0, integer=True,
@@ -784,18 +781,6 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                       help="Rounds in each of those steps: more holds tall stacks and long chains of joints "
                                            "stiffer, and is slower. 0 = automatic"),
     },
-}
-
-# MPM Body version 1: "snow" is Stomakhin et al. 2013's snow (kept for scenes made with it)
-MPM_POUR = ("model", "rotation", "flow", "on", "start", "lasts", "litres", "speed", "push_out", "inherit", "spread", "uneven")  # version 2 only
-MPM_BODY_V1 = {
-    **{k: v for k, v in SPECS["mpm_body"].items() if k not in MPM_POUR},
-    "shape": ParamSpec("Shape", choices=("box", "sphere"), help="Fill the box, or the ball inside it"),
-    "material": ParamSpec("Material", choices=("sand", "snow", "mud", "jelly"),
-                          help="sand: dry grains that pile and pour; snow: packs, holds prints, breaks in "
-                               "clumps; mud: flows once pushed past its yield stress; jelly: springs back"),
-    "hardening": ParamSpec("Hardening", "", 0.0, 30.0, 0.0, 20.0, 0.5, 1,
-                           help="Snow: how much stiffer it gets as it packs; 0: 10"),
 }
 
 

@@ -212,7 +212,6 @@ def test_transform_geometry_turns_the_normals_of_corners_and_faces():
     ball.set_attrib("vertex", "N", n[ball.vertex_prim()])
     ball.set_group("point", "top", P[:, 2] > 0)
     t = node_type("transform_geometry")
-    assert t.version == 2
     for group in ("", "top"):
         p = {**t.defaults, "rotate": (70.0, -20.0, 130.0), "scale": (1.0, 2.0, 0.5), "group": group}
         out = t.cook(Ctx("t"), {"geometry": ball}, p)["geometry"]
@@ -221,5 +220,3 @@ def test_transform_geometry_turns_the_normals_of_corners_and_faces():
         want = faces(out)
         np.testing.assert_allclose(np.asarray(out.read("prim", "N"))[moved], want[moved], atol=1e-6)
         np.testing.assert_allclose(np.asarray(out.read("prim", "N"))[~moved], n[~moved], atol=1e-6)
-    old = node_type("transform_geometry", 1).cook(Ctx("t"), {"geometry": ball}, p)["geometry"]
-    np.testing.assert_allclose(np.asarray(old.read("prim", "N")), n)  # as shipped

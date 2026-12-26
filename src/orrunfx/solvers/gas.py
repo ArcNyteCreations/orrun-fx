@@ -20,7 +20,7 @@ from scipy.spatial.transform import Rotation
 from ..gas.combustion import flame_decay
 from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch
 from ..gas.coupling import GasField
-from ..gas.settings import ADVECTION, SIDES, VELOCITY_ADVECTION, Channel, GasSettings, Source, burning_channels
+from ..gas.settings import SIDES, VELOCITY_ADVECTION, Channel, GasSettings, Source, burning_channels
 from ..gas.shape import capsules, extent, of_source, trail
 from ..gas.settings import BOX, CAPSULES, GRID, SPHERE
 from ..coupling.forces import _rotate as _euler
@@ -72,8 +72,6 @@ class GasDomainSolver:
         self.domain = dom
         self.device = device
         self.fps = scene.settings.fps
-        if dom.advection not in ADVECTION:
-            raise ValueError(f"gas domain {dom.name!r}: advection must be one of {', '.join(ADVECTION)}")
         closed = 0
         for side in dom.closed:
             if side not in SIDES:
@@ -83,7 +81,7 @@ class GasDomainSolver:
                          gravity=tuple(c * dom.gravity_scale for c in scene.settings.gravity), ambient=dom.ambient, buoyancy=dom.buoyancy,
                          smoke_weight=dom.smoke_weight, vorticity=dom.vorticity,
                          flame_vorticity=dom.flame_vorticity, wind=tuple(dom.wind),
-                         scalar_advection=dom.advection, seed=scene.settings.seed, subgrid=dom.subgrid,
+                         scalar_advection="conservative", seed=scene.settings.seed, subgrid=dom.subgrid,
                          velocity_advection=dom.velocity_advection, pad=dom.pad, max_tiles=dom.max_tiles)
         if dom.velocity_advection not in VELOCITY_ADVECTION:
             raise ValueError(f"gas domain {dom.name!r}: velocity_advection must be one of "
@@ -143,19 +141,15 @@ class GasDomainSolver:
         if dom.turbulence > 0.0:
             self.gas.forces.append(vk.VkTurbulence(
                 strength=dom.turbulence, size=dom.turbulence_size, seed=scene.settings.seed))
-        # unified cloth pushes the air back (format 20+, settings.cloth_unified): its drag impulses go in here
-        self.cloth_push = None
-        if getattr(scene.settings, "cloth_unified", False):
-            from ..gas.coupling import PointImpulses
+        # unified cloth pushes the air back: its drag impulses go in here
+        from ..gas.coupling import PointImpulses
 
-            self.cloth_push = PointImpulses()
-            self.gas.forces.append(self.cloth_push)
+        self.cloth_push = PointImpulses()
+        self.gas.forces.append(self.cloth_push)
         self.dust = None  # gas.dust.CrackDust when things that break give it dust
         self.blow = None  # gas.blow.Blow when the scene has force objects
         self.mixture = None  # gas.mixture.Mixture when water or MPM material shares the gas's cells
-        # format 24+: smoke and air meet water and MPM material, both ways
-        self.together = bool(getattr(scene.settings, "sims_together", False))
-        self.mixes = self.together
+        self.mixes = True  # smoke and air meet water and MPM material, both ways
         self.reset()
 
     def set_dust(self, rigid) -> None:
@@ -210,8 +204,7 @@ class GasDomainSolver:
 
     def set_air_impulses(self, source: str, points, impulses) -> None:
         """Cloth ``source`` pushed the air: impulses [N s] at points, put in at the next gas step (lagged)."""
-        if self.cloth_push is not None:
-            self.cloth_push.add(points, impulses)
+        self.cloth_push.add(points, impulses)
 
     def _sources(self, frame: int) -> list[Source]:
         out = []
@@ -700,10 +693,10 @@ class GasDomainSolver:
 
 
 def default_rules(solvers: dict, rules: list, named: bool = False) -> list[dict]:
-    """Coupling the scene gets for its gas unless it names its own (files of format 24 and newer): bodies stir the
+    """Coupling the scene gets for its gas unless it names its own: bodies stir the
     smoke and feel it, cloth blows in it and pushes it. ``rules``: those there already, ``named``: the scene itself
     says what goes into its gas."""
-    if not getattr(solvers.get("gas"), "together", False):
+    if solvers.get("gas") is None:
         return []
     have = {(r.source, r.target) for r in rules}
     out = []

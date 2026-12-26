@@ -162,12 +162,7 @@ class CharacterCommands:
             raise CommandError(f"{len(inside)} keys already sit between {new[0]['time']:g} and {new[-1]['time']:g} s; "
                                "pass replace true or another start")  # fmt: skip
         kept = [k for k in keys if not (a <= k["time"] <= b)]
-        blend = None
-        if c.blend == "euler":  # an older shot: its other keys would play differently in the limits blend
-            if kept:
-                raise CommandError(f"{name!r} blends Euler angles (an older shot): set its blend to 'limits' first")
-            blend = "limits"  # nothing else to change: imported motion plays inside the limits
-        n = self._rig_keys_edit(name, [*kept, *[dict(k) for k in new]], blend=blend)
+        n = self._rig_keys_edit(name, [*kept, *[dict(k) for k in new]])
         # here, on the worker: the Dope Sheet's room per key and the solver's pose per key are then ready
         _warm_key_reach(lim, [k["pose"] for k in new])
         return {"name": name, "start": float(start), "end": new[-1]["time"], "keys": n, "imported": len(new),
@@ -396,8 +391,6 @@ class CharacterCommands:
         from ..core.commands import CommandError
 
         blend = self._find(name).blend
-        if blend == "euler":
-            raise CommandError(f"{name!r} blends Euler angles (an older shot): set its blend to 'limits' first")
         js = {str(j) for j in joints}
         if not js:
             raise CommandError("joints: name at least one joint")

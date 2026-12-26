@@ -46,9 +46,8 @@ def test_point_impulses_put_their_momentum_into_the_air():
     np.testing.assert_allclose(_momentum(gs), before, atol=1e-12)
 
 
-def _falling_strap(two_way: bool):
+def _falling_strap():
     sc = Scene(settings=Settings(device="cpu"))
-    sc.settings.cloth_unified = two_way
     sc.add(GasDomain("air", lo=(-0.6, -0.6, 0.0), hi=(0.6, 0.6, 1.2), voxel_size=0.1, wind=(0.0, 0.0, 0.0)))
     sc.add(Strap("flag", start=(-0.3, 0.0, 0.9), end=(0.3, 0.0, 0.9), width=0.3, material="cotton", resolution=0.05))
     sc.attachments.append(Attachment("flag", "start", "world"))
@@ -61,12 +60,9 @@ def test_a_swinging_sheet_pushes_the_air_down():
 
     if not cloth_unified.available()[0]:
         pytest.skip(cloth_unified.available()[1])
-    sim = _falling_strap(True)
+    sim = _falling_strap()
     assert type(sim.solvers["cloth"]).__name__ == "UnifiedClothSolver"
     sim.step(6)
     gs = sim.solvers["gas"].gas
     pw = _momentum(gs)[2]
     assert pw < -1e-5, pw  # the sheet swung down and dragged air with it
-    old = _falling_strap(False)  # a file from before format 20: the cloth feels the air, the air not the cloth
-    old.step(6)
-    assert abs(_momentum(old.solvers["gas"].gas)[2]) < 1e-9

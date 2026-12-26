@@ -35,7 +35,7 @@ class ClothGroups:
                 part.build(sub, device)
             except (ValueError, TypeError, NotImplementedError) as exc:
                 # "auto" gave these groups the unified solver and its build found something it can't take yet (a
-                # collider kind, a body mesh): VBD takes them, as before format 20. A pin keeps the error.
+                # collider kind, a body mesh): VBD takes them. A pin keeps the error.
                 if b != "unified" or any(g.pinned == "unified" for g in self.plan.groups):
                     raise
                 from .cloth_vbd import ClothSolver

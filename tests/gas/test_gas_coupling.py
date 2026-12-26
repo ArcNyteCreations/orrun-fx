@@ -123,7 +123,6 @@ def test_cloth_blows_in_the_gas_wind(unified):
         pytest.skip(cloth_unified.available()[1])
     def run(rule):
         sc = Scene(settings=Settings(device="cpu"))
-        sc.settings.cloth_unified = unified  # VBD for files from before format 20, the unified solver after
         sc.add(GasDomain("air", lo=(-0.6, -0.6, 0.0), hi=(0.6, 0.6, 1.2), voxel_size=0.1, wind=(4.0, 4.0, 0.0)))
         sc.add(Strap("flag", start=(0.0, 0.0, 0.9), end=(0.0, 0.0, 0.6), width=0.1, material="cotton",
                      resolution=0.025))
@@ -131,8 +130,8 @@ def test_cloth_blows_in_the_gas_wind(unified):
         if rule:
             sc.coupling = [{"source": "gas", "target": "cloth", "mode": "field"}]
         else:
-            sc.settings.sims_together = False  # else cloth feels the scene's gas without a rule
-        sim = Simulation(sc, cloth_backend="auto")
+            sc.sim_scene = {"off": ["cloth_air"]}  # else cloth feels the scene's gas without a rule
+        sim = Simulation(sc, cloth_backend="auto" if unified else "vbd")
         assert type(sim.solvers["cloth"]).__name__ == ("UnifiedClothSolver" if unified else "ClothSolver")
         sim.step(10)
         x = sim.solvers["cloth"].state_0.particle_q.numpy()

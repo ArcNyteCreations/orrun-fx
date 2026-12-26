@@ -308,7 +308,7 @@ def test_a_wind_leans_a_fire_that_burns_with_oxygen(vulkan):
     """Its flames are on voxels half the size of the air's: the wind acts on the air, and they follow."""
     def lean(*forces):
         s = scene(*forces, gas_domains=[GasDomain("air", lo=(-0.5, -0.5, 0), hi=(0.5, 0.5, 1), voxel_size=0.025, air="fast",
-                                                  advection="conservative", subgrid="deardorff", combustion="oxygen")],
+                                                  subgrid="deardorff", combustion="oxygen")],
                   gas_sources=[GasSource("bed", center=(0, 0, 0.05), size=(0.1, 0.1, 0.025), shape="box", temperature=900.0,
                                          fire_power=20.0)])
         g = run(s, 8).solvers["gas"].gas.cg
@@ -331,7 +331,6 @@ def test_grains_in_a_mixed_gas_feel_the_wind_once(vulkan):
     """Loose grains that share the cells of a gas: its air or the force itself carries them, never both."""
     def speed(gas):
         s = fan_and_puff(gravity=False, mpm_bodies=[MpmBody("grit", lo=(0.3, -0.05, 0.45), hi=(0.4, 0.05, 0.55))])
-        s.settings.sims_together = True
         if not gas:
             s.gas_domains, s.gas_sources = [], []
         sim = Simulation(s)

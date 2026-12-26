@@ -720,16 +720,6 @@ def test_deleting_one_limb_of_a_pose_eases_between_its_other_keys(engine):
     assert e.char_rig_pose("hero", 0.5)["pose"]["upperarm.R"]["flex"] == pytest.approx(20.0, abs=1.0)
 
 
-def test_part_of_a_pose_in_an_older_shot_is_refused(engine):
-    e = engine
-    e.char_rig_key("hero", 0.0, {"upperarm.L": {"flex": 10.0}})
-    e.char_rig_key("hero", 0.5, {"upperarm.L": {"flex": 10.0}, "upperarm.R": {"flex": 40.0}})
-    hero(e).blend = "euler"
-    right = {t: ks for t, ks in hero(e).channels.items() if t.startswith("upperarm.R.")}
-    with pytest.raises(CommandError, match="older shot"):
-        e.anim_edit_keys({f"hero/{t}": [[18, k[1], k[2]] for k in ks] for t, ks in right.items()})
-
-
 def test_a_key_after_a_live_span_dirties_the_span(engine):
     from orrunfx.core.simcache import _list_frame
 

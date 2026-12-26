@@ -16,8 +16,7 @@ from .brushes import Stroke, StrokeError
 from .layer import TARGETS
 
 SCULPT_COMMANDS = ("sculpt_stroke", "sculpt_layers", "sculpt_layer_add", "sculpt_layer_set", "sculpt_body",
-                   "sculpt_op", "sculpt_marks", "sculpt_trim", "sculpt_extract", "sculpt_health",
-                   "sculpt_remeasure")
+                   "sculpt_op", "sculpt_marks", "sculpt_trim", "sculpt_extract", "sculpt_health")
 SCULPT_READS = ("sculpt_layers", "sculpt_body", "sculpt_marks", "sculpt_health")
 REGION_MAX = 60_000  # balls in an extract or slice region
 LAYER_SETTINGS = ("opacity", "tissue", "driver", "cell", "name")
@@ -204,7 +203,7 @@ class SculptCommands:
         """Whether the distances round a field's surface are true ones, which trims, bevels, offsets, collisions and
         the view all rely on: {"within": the share of points within 3 cells of the surface where the field changes
         by 0.8 to 1.2 metres a metre, "steepest": its 99th percentile within a cell of the surface (1 is perfect),
-        "healthy": bool, "old_strokes": strokes from before new strokes re-measured theirs, "cell": m}. For a Sculpt
+        "healthy": bool, "cell": m}. For a Sculpt
         Layer it looks where the layer's strokes are, for another field node everywhere on its surface."""
         from . import health as H
 
@@ -212,40 +211,18 @@ class SculptCommands:
         f = self.field(node)
         if f is None:
             raise _err(f"{node!r} does not output a field")
-        box, old, cell, bend = None, 0, 0.0, None
+        box, cell, bend = None, 0.0, None
         if n["type"] == "sculpt_layer":
             p, under = n["params"], self._upstream(node)
             low = self.field(under) if under else None
             if low is not None and json.loads(p.get("strokes") or "[]"):
-                spec, _key, cell, state = self._stroke_state(node, low, self._body_of(low), p, p.get("frames", ""),
+                _spec, _key, cell, state = self._stroke_state(node, low, self._body_of(low), p, p.get("frames", ""),
                                                              p["strokes"], self._onto(node))  # fmt: skip
-                old = sum(isinstance(s, Stroke) and s.brush != "mask" and not s.remeasure for s in spec.strokes)
                 bs = [g.bounds() for g in state.grids().values() if g.bounds() is not None]
                 if bs and self._body_of(low) is None:  # a body's layer keeps its rest frames: look everywhere
                     box = np.min([b[0] for b in bs], 0), np.max([b[1] for b in bs], 0)
                     bend = low.distance
-        return {**H.measure(f, cell, box, bend, max(1000, min(int(samples), 200_000))), "old_strokes": old}
-
-    def sculpt_remeasure(self, layer: str) -> dict:
-        """Bring a Sculpt Layer from before 2026-12-22 up to date (one undo step): its strokes replay leaving true
-        distances behind, which can move what later strokes did by a fraction of a cell."""
-        n = self._node(layer)
-        if n["type"] != "sculpt_layer":
-            raise _err(f"{layer!r} is not a Sculpt Layer node")
-        strokes = json.loads(n["params"].get("strokes") or "[]")
-        old = [d for d in strokes if "op" not in d and d.get("brush") != "mask" and not d.get("remeasure")]
-        if old:
-            for d in old:
-                d["remeasure"] = True
-                if d.get("brush") == "snake_hook":
-                    d["old_pull"] = True  # it keeps the shape it was made with
-
-            def change(g):
-                g.set_param(layer, "strokes", json.dumps(strokes, separators=(",", ":")))
-                g.set_param(layer, "gens", "")
-
-            self._edit("Re-measure the sculpt layer", change)
-        return {"layer": layer, "strokes": len(old)}
+        return H.measure(f, cell, box, bend, max(1000, min(int(samples), 200_000)))
 
     def sculpt_marks(self, node: str, limit: int = 20000) -> dict:
         """Where a Sculpt Layer's mask and face sets are, for the view to draw: up to ``limit`` points on the
@@ -526,10 +503,6 @@ class SculptCommands:
                 if t == (target or node) or self.field(t) is None:
                     raise _err(f"cannot project onto {t!r}: pick another node that outputs a field")
         strokes = json.loads(p.get("strokes") or "[]")
-        # New strokes leave true distances behind (Stroke.remeasure). A layer from before that keeps adding its
-        # strokes the way it always did, so it looks as it was saved; sculpt_remeasure brings it up to date.
-        st.remeasure = st.remeasure or all(d.get("remeasure") for d in strokes if "op" not in d and
-                                           d.get("brush") != "mask")
         data = st.to_dict()
         frames_text = p.get("frames", "")
         if body is not None:

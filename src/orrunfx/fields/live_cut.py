@@ -337,8 +337,6 @@ class LiveCut:
         p = self.params()
         if self.cutter is None:
             return insert(g, self.node, p, self.mode, self.depth, self.inset_width)
-        if g.nodes[self.cutter].get("version", 1) < 2:  # from an older scene: it takes the new node's settings
-            g.upgrade_node(self.cutter)
         for k, v in p.items():
             g.set_param(self.cutter, k, v)
         n = g.nodes.get(self.node)

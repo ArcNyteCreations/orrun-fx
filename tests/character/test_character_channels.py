@@ -95,12 +95,8 @@ def test_a_limb_is_retimed_on_its_own_in_one_undo_step(engine):
     assert e.get_object("hero")["keys"] == [] or all(not set(k["pose"]) & set(ARM) for k in e.get_object("hero")["keys"])
 
 
-def test_per_joint_edits_refuse_euler_blending_and_bad_times(engine):
+def test_per_joint_edits_refuse_bad_times(engine):
     e = engine
-    e.set_param("hero", "blend", "euler")
-    with pytest.raises(CommandError, match="Euler"):
-        e.char_rig_move_key("hero", 1.0, 1.5, joints=["lowerarm.L"])
-    e.set_param("hero", "blend", "limits")
     with pytest.raises(CommandError):
         e.char_rig_move_keys("hero", [0.7], 0.1, joints=["lowerarm.L"])  # no key there
     with pytest.raises(CommandError):

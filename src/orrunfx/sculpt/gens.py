@@ -56,7 +56,7 @@ def empty_gen(cell: float, near, band: float = BAND) -> object:
 class Correction:
     """One keyed grid of a layer: work - base, read trilinearly on the layer's lattice (0 where they agree).
 
-    A ``measured`` layer's work holds true distances to the moved surface (every stroke of it has ``remeasure``), so
+    A ``measured`` layer's work holds true distances to the moved surface (every stroke ends re-measured), so
     given the field under it (``child``) ``sample`` answers the change to that work's own distance instead of adding
     the two pages' difference to a distance measured from the old surface."""
 
@@ -249,7 +249,7 @@ def replay(lg: LayerGens, key, st: Stroke, base_fn, gate: Lazy | None = None, to
         return
     core = _core()
     if st.brush != "mask":
-        lg.measured = st.remeasure and lg.measured is not False
+        lg.measured = True
     params = st.to_dict()
     params.pop("dabs", None)
     maps = copies(st)
@@ -270,18 +270,17 @@ def replay(lg: LayerGens, key, st: Stroke, base_fn, gate: Lazy | None = None, to
             if len(pts) > 1:
                 _dab(s, lg, key, st, base_fn, gate, pts[0], float(st.dabs[-1, 3]), pts[-1] - pts[0])
         else:
-            # the hand's own moves (an older stroke's: sculpt.rs)
-            pull = st.brush == "snake_hook" and st.remeasure and not st.old_pull
+            pull = st.brush == "snake_hook"  # the hand's own moves
             for j, (p, pr) in enumerate(zip(pts, st.dabs[:, 3], strict=True)):
                 _dab(s, lg, key, st, base_fn, gate, p, float(pr), p - pts[j - 1] if pull and j else None, target)
                 if on_dab is not None:
                     w, lg.base, dirty = s.commit()
                     lg.works[key] = w
                     on_dab(w, dirty)
-        if st.remeasure and st.brush != "mask":
+        if st.brush != "mask":
             _remeasure(s, base_fn)
         w, lg.base, dirty = s.commit()
-        if on_dab is not None and st.remeasure:
+        if on_dab is not None:
             on_dab(w, dirty)
         if st.brush != "mask":
             lg.works[key] = w

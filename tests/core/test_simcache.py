@@ -400,7 +400,7 @@ def _animated(blend: str, frames=(0, 12, 24, 36, 48, 60)) -> Scene:
     return s
 
 
-@pytest.mark.parametrize("blend", ["channels", "limits", "euler", "curves"])
+@pytest.mark.parametrize("blend", ["channels", "limits", "curves"])
 def test_a_rig_key_edit_keeps_the_frames_its_curves_do_not_touch(blend):
     """The frame the rig's channels give (anim/store.py) is safe and useful: before it the pose, root and muscles are the
     same at every sub-frame time, and for late edits it is not frame 0."""

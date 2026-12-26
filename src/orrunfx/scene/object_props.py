@@ -8,7 +8,7 @@ hand-built and nothing is left without a home. ``blender`` names the RNA propert
 docs/BLENDER_OBJECT_PROPS.md (the inventory diff) honest.
 
 Storage: ``graph["props"][object name] = {key: value}``, only values that differ from the default (absent = the
-default), so scenes saved before format 17 load unchanged and a scene that changes nothing stores nothing. Custom
+default), so a scene that changes nothing stores nothing. Custom
 properties live under the ``custom`` key as {name: number | text}. What
 acts on each is named in ``effect``: renders (render/object_settings.py), the viewport, or nothing yet ("stored").
 """

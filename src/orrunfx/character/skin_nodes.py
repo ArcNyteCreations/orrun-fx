@@ -55,7 +55,7 @@ PART = {"part": (_pick("Part", R.PARTS, "Where on the body; wire a value into Ma
         "amount": (_n("Amount", 0.0, 1.0, help="Fades the whole node in and out"), 1.0)}  # fmt: skip
 
 
-def skin_node(name: str, label: str, settings: dict, wired=(), layer: str = "", first=False, summary="", version=1, upgrade=None):
+def skin_node(name: str, label: str, settings: dict, wired=(), layer: str = "", first=False, summary=""):
     """Register a skin node. ``settings``: name -> (spec, default). ``wired``: numbers a value wire may give. ``layer``: the
     kind of layer it adds (it then has a part, an amount and a mask); otherwise the function gives back the changed skin."""
     settings = {**(PART if layer else {}), **settings}
@@ -78,7 +78,7 @@ def skin_node(name: str, label: str, settings: dict, wired=(), layer: str = "", 
 
         cook.__doc__ = fn.__doc__
         node(name, label, "skin", "geometry", inputs=sockets, outputs=[SKIN_OUT], params={k: s for k, (s, _d) in settings.items()},
-             defaults={k: d for k, (_s, d) in settings.items()}, summary=summary, version=version, upgrade=upgrade)(cook)  # fmt: skip
+             defaults={k: d for k, (_s, d) in settings.items()}, summary=summary)(cook)  # fmt: skip
         return fn
 
     return register
@@ -246,9 +246,7 @@ _DEFINITION = _n("Definition", 0.0, 3.0, (0.0, 2.0), help="How much close-up det
 
 
 @skin_node("skin_surface", "Skin Surface", {"definition": (_DEFINITION, 1.0), **_SURFACE}, wired=("definition", *_SURFACE_WIRED),
-           summary="Definition {definition}, roughness {roughness}", version=2,
-           upgrade=lambda p: {**p, "definition": 0.0})  # fmt: skip
-@skin_node("skin_surface", "Skin Surface", _SURFACE, wired=_SURFACE_WIRED, summary="Roughness {roughness}")
+           summary="Definition {definition}, roughness {roughness}")  # fmt: skip
 def _surface(ctx, skin, p):
     """The surface of the whole skin, with the settings Blender's Principled BSDF has for it."""
     return replace(skin, surface={**skin.surface, **p})

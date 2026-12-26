@@ -57,8 +57,6 @@ def channel_parts(ch) -> tuple[list, str, list]:
     for m in mods:
         if not isinstance(m, dict) or m.get("type") not in MODIFIERS:
             raise CurveError(f"a modifier is a dict with type one of {', '.join(MODIFIERS)}; got {m!r}")
-    if any(m["type"] == "cycles" and M.old(m) for m in mods):
-        ex = "cycle" if ex not in ("cycle", "cycle_offset", "bounce") else ex
     return ks, ex, mods
 
 
@@ -72,7 +70,7 @@ def check_channel(ch) -> dict | list:
             out["extrapolation"] = ch["extrapolation"]
         if mods:
             try:
-                out["modifiers"] = [dict(m) if M.old(m) else M.check(m) for m in mods]
+                out["modifiers"] = [M.check(m) for m in mods]
             except M.ModifierError as e:
                 raise CurveError(str(e)) from None
         return out
@@ -450,9 +448,9 @@ def sample(ch, t: float):
     if not ks:
         raise CurveError("a channel without keyframes has no keyed value")
     t = float(t)
-    if all(M.old(m) for m in mods):
-        return _as_ever(lambda t: _keyed(ks, ex, t), mods, t)
-    cycles = next((m for m in mods if m["type"] == "cycles" and not M.old(m) and not m.get("mute")), None)
+    if not mods:
+        return _clean(*_keyed(ks, ex, t))
+    cycles = next((m for m in mods if m["type"] == "cycles" and not m.get("mute")), None)
     start = K.frame(ks[0]) if ex == "hold" and cycles is None else min(K.frame(ks[0]), 0.0)
     fn = (lambda t: _keyed(ks, ex, t)) if cycles is None else (lambda t: _cycled(ks, ex, cycles, t))
     key = (repr(ks), ex, repr(cycles)) if any(m["type"] in ("lag", "spring") for m in mods) else None
@@ -462,60 +460,11 @@ def sample(ch, t: float):
 def modified(fn, mods: list[dict], start: float, key=None):
     """``fn`` (a time -> value, rate) with modifiers on it, as a function of the same kind. ``start`` is where it begins, for what
     looks back; ``key`` stands for ``fn`` where the same key always means the same values (None: nothing is kept)."""
-    i = 0
-    while i < len(mods):
-        j = i
-        while j < len(mods) and M.old(mods[j]):
-            j += 1
-        if j > i:  # these go together the way they did before there were others
-            fn = _run(fn, mods[i:j])
-        else:
-            j = i + 1
-            fn = M.chain(fn, mods[i:j], start, None if key is None else (key, repr(mods[:i])), _noise)
-        i = j
-    return fn
-
-
-def _run(fn, mods):
-    return lambda t: _as_ever(fn, mods, t)
+    return M.chain(fn, mods, start, key, _noise)
 
 
 def _clean(v, d):
     return (v, d) if isinstance(v, np.ndarray) and v.ndim else (float(v), float(d))
-
-
-def _as_ever(fn, mods, t: float):
-    """The modifiers there were before scene format 41, exactly as they were worked out then."""
-    stepped = [m for m in mods if m["type"] == "stepped"]
-    for m in stepped:
-        step = float(m.get("step", 2.0))
-        off = float(m.get("offset", 0.0))
-        if step <= 0:
-            raise CurveError("a stepped modifier's step must be > 0 frames")
-        t = off + math.floor((t - off) / step + 1e-9) * step
-    v, d = fn(t)
-    if stepped:
-        d = 0.0 * d
-    for m in mods:
-        if m["type"] == "noise":
-            s = float(m.get("strength", 1.0))
-            sc = max(float(m.get("scale", 1.0)), 1e-9)
-            x = t / sc + float(m.get("phase", 0.0))
-            n, dn = _noise(x, int(m.get("seed", 0)))
-            v = v + s * n
-            if not stepped:
-                d = d + s * dn / sc
-        elif m["type"] == "limits":
-            lo = m.get("min", -math.inf)
-            hi = m.get("max", math.inf)
-            clipped = np.clip(v, lo, hi)
-            d = np.where(clipped != v, 0.0, d) if isinstance(v, np.ndarray) else (0.0 if clipped != v else d)
-            v = float(clipped) if isinstance(clipped, float) or np.ndim(clipped) == 0 else clipped
-    if isinstance(v, np.ndarray) and v.ndim == 0:
-        v, d = float(v), float(d)
-    elif not isinstance(v, np.ndarray):
-        v, d = float(v), float(d)
-    return v, d
 
 
 def value_at(ch, t: float):

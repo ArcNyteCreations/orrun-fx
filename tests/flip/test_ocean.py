@@ -67,7 +67,7 @@ def test_the_waves_settings_do_what_they_say():
 
 def test_the_water_under_the_waves_moves_with_them():
     """The velocity at the surface is how fast the surface rises; under it, the flow keeps its volume and dies out."""
-    from orrunfx.flip.ocean import OceanTank, Ocean
+    from orrunfx.flip.ocean import Ocean, sampler
 
     o = Ocean(wind=10, fetch=20_000, depth=12, seed=1)
     p = np.array([[3.0, 4.0], [17.0, -8.0], [-31.0, 2.0]])
@@ -80,48 +80,8 @@ def test_the_water_under_the_waves_moves_with_them():
     # what the shader reads (tables, linear between their cells) against every wave summed
     rng = np.random.default_rng(0)
     x = np.column_stack([rng.uniform(-20, 20, (200, 2)), rng.uniform(-6, 0.5, 200)])
-    got, want = OceanTank.sampler(o, 2.0, 8.0)(x), o.velocity_at(x, 2.0)
+    got, want = sampler(o, 2.0, 8.0)(x), o.velocity_at(x, 2.0)
     assert np.sqrt(((got - want) ** 2).mean()) < 0.1 * np.sqrt((want**2).mean())
-
-
-def test_a_tank_moves_as_the_sea_round_it(vulkan):
-    """A 10 m tank in 23 m waves half as high as its water: its middle, which only the water carries, follows the
-    sea's surface; and water flowing in and out keeps its level (nothing is lost for want of particles)."""
-    from orrunfx.flip.core import FlipCore
-    from orrunfx.flip.ocean import Ocean, OceanTank, seed_tank
-
-    dx, side, deep = 0.3125, 10.0, 2.5
-    o = Ocean(wind=12, fetch=20_000, shortest=16 * dx, seed=2)
-    lo, hi = (0, 0, -deep), (side, side, 0)
-    x, v, wet = seed_tank(o, lo, hi, dx)
-    c = FlipCore(dx, x, v)
-    tank = OceanTank(c, o, lo, hi, wet)
-    n = round(side / dx)
-    g = (np.arange(n) + 0.5) * dx
-    xy = np.stack(np.meshgrid(g, g, indexing="ij"), -1).reshape(-1, 2)
-
-    def surface():
-        cells, phi = c.read_phi()
-        ctr = c.cell_centre(cells)
-        i = np.floor(ctr / dx + 1e-6).astype(int)
-        m = (i[:, 0] >= 0) & (i[:, 0] < n) & (i[:, 1] >= 0) & (i[:, 1] < n) & (ctr[:, 2] > -deep)
-        h = np.zeros((n, n))
-        np.add.at(h, (i[m, 0], i[m, 1]), np.minimum(phi[m], 1.0) * dx)
-        return h - deep
-
-    off, err, sea = [], [], []
-    mid = slice(n // 4, 3 * n // 4)
-    for _ in range(72):
-        c.run(1 / 24)
-        a, b = surface()[mid, mid], o.height_at(xy, tank.time).reshape(n, n)[mid, mid]
-        off.append(a.mean() - b.mean())
-        err.append(((a - a.mean() - b + b.mean()) ** 2).mean())
-        sea.append(b.ravel())
-    off = np.array(off)
-    assert tank.missing == 0
-    # the phase field reads a random packing's level a little low, always the same: what counts is that it stays
-    assert np.abs(off - off[:12].mean()).max() < 0.08 * o.wave_height(), off
-    assert math.sqrt(np.mean(err)) < 0.05 * o.wave_height(), math.sqrt(np.mean(err)) / o.wave_height()
 
 
 def test_an_ocean_in_a_scene(vulkan):
@@ -176,10 +136,10 @@ def test_the_drawn_sea_follows_the_water_in_it():
 def test_an_ocean_resumes_bit_for_bit(vulkan):
     from orrunfx.core import checkpoint
     from orrunfx.core.simulation import Simulation
-    from orrunfx.scene.scene import LiquidBody, Scene, Settings
+    from orrunfx.scene.scene import LiquidBody, Scene
 
     def sim():
-        return Simulation(Scene(settings=Settings(open_water=False), liquid_bodies=[LiquidBody("bay", lo=(-1, -1, -1), hi=(1, 1, 0), cell=0.125, foam=1.0,
+        return Simulation(Scene(liquid_bodies=[LiquidBody("bay", lo=(-1, -1, -1), hi=(1, 1, 0), cell=0.125, foam=1.0,
                                                           ocean_wind=6.0, ocean_fetch=1.0)]))
 
     a = sim()

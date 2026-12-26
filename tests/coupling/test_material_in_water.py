@@ -208,5 +208,4 @@ def test_sand_stays_in_the_tanks_corners():
     e.create_object("mpm_body", "sand", lo=[0, 0, 0], hi=[0.4, 0.4, 0.1])
     e.create_object("liquid_body", "water", lo=[0, 0, 0.1], hi=[0.4, 0.4, 0.3], cell=0.05)
     e.step(1)
-    assert e.sim.solvers["liquid"].core.fill_pores
     assert holds(e.sim.solvers["mpm"].static_boxes, np.array(e.scene.tank.hi))

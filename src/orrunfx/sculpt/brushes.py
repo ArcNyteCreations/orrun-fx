@@ -109,9 +109,6 @@ class Stroke:
     tile_count: int = 1  # tiling symmetry: copies of the stroke, each ``tile_offset`` further on
     tile_offset: tuple = (0.0, 0.0, 0.0)
     face_set: int = 0  # the mask brush paints this face set instead of the mask (invert clears it)
-    remeasure: bool = False  # give the field its true distances back after the stroke (every stroke made since
-    # 2026-12-22; one saved without it replays as it always did)
-    old_pull: bool = False  # a Snake Hook stroke from before then, re-measured later: it pulls as it was made
 
     @staticmethod
     def from_dict(d: dict) -> Stroke:
@@ -150,16 +147,14 @@ class Stroke:
                       float(np.clip(float(d.get("angle", 60.0)), 1.0, 179.0)),
                       max(1, min(int(d.get("tile_count", 1)), 64)),
                       _vec3(d.get("tile_offset", (0.0, 0.0, 0.0)), "tile_offset"),
-                      max(0, min(int(d.get("face_set", 0)), 255)), bool(d.get("remeasure", False)),
-                      bool(d.get("old_pull", False)))
+                      max(0, min(int(d.get("face_set", 0)), 255)))
 
     def to_dict(self) -> dict:
         out = {"brush": self.brush, "radius": round(self.radius, 7), "strength": round(self.strength, 4),
                "dabs": [[round(float(v), 6) for v in row[:3]] + [round(float(row[3]), 3)] for row in self.dabs]}
         defaults = Stroke(self.brush, self.radius)
         for k in ("invert", "falloff", "curve", "symmetry", "radial", "radial_axis", "origin", "stamp", "stamp_scale",
-                  "height", "shape", "cavity", "pressure_radius", "angle", "tile_count", "tile_offset", "face_set",
-                  "remeasure", "old_pull"):
+                  "height", "shape", "cavity", "pressure_radius", "angle", "tile_count", "tile_offset", "face_set"):
             v = getattr(self, k)
             if v != getattr(defaults, k):
                 out[k] = list(v) if isinstance(v, tuple) else v

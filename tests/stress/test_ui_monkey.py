@@ -1818,22 +1818,6 @@ def a_metal_sheet(r, w):
         w.add_object("metal_sheet")
 
 
-def a_upgrade(r, w):
-    """Press Upgrade on a node of an older version, when the scene has one (old scenes from the corpus)."""
-    from PySide6.QtWidgets import QToolButton
-
-    old = [k for k, n in w.engine.scene.graph["nodes"].items()
-           if n.get("version", 1) < G.NODE_TYPES[n["type"]].version]
-    if not old:
-        return
-    k = r.choice(old)
-    w._on_graph_node(k)
-    for b in w.params.findChildren(QToolButton):
-        if b.objectName() == "upgradeButton" and b.isVisible():
-            b.click()
-            break
-
-
 def a_assets(r, w):
     """Package a few nodes as an asset, add it, unpack it, as a TD tidying a network would."""
     from orrunfx.core import assets as AS
@@ -2306,7 +2290,7 @@ def a_paint_mode(r, w):
             f.committed.emit(r.uniform(f.spec.min, min(f.spec.max, 2)))
         else:
             btns = [*box.tool_buttons.values(), *box.chan_buttons.values(), *box.mirror_buttons.values(), box.tip_btn,
-                    box.fill_btn, box.back_btn, box.nodes_btn, box.see_btn,
+                    box.fill_btn, box.back_btn, box.see_btn,
                     *box.rows.findChildren(QToolButton)]
             shown = [b for b in btns if b.isVisible() and b.isEnabled()]
             if shown:
@@ -3036,7 +3020,7 @@ ACTIONS = [
     (a_edit_param, 6), (a_add_node, 5), (a_wire, 6), (a_delete_in_editor, 4), (a_drag_node, 3),
     (a_drag_socket, 4), (a_node_param, 5), (a_timeline, 8), (a_window, 4), (a_panels, 6), (a_scene, 1),
     (a_pattern, 3),
-    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_upgrade, 1), (a_assets, 3),
+    (a_agent, 4), (a_spreadsheet, 4), (a_geometry_chain, 3), (a_animate, 5), (a_flags, 4), (a_handles, 4), (a_pose, 3), (a_dope, 2), (a_metal_sheet, 1), (a_assets, 3),
     (a_pyro, 1), (a_mpm, 1), (a_water, 1), (a_ocean, 1), (a_river, 1), (a_weather, 1), (a_force, 1), (a_tap, 1), (a_effect, 1), (a_feathers, 1), (a_scene_window, 2), (a_stage_bits, 3), (a_menu_action, 4), (a_node_look, 3), (a_network_edit, 3), (a_networks, 3), (a_zones, 2), (a_sim_parts, 2), (a_edit_mode, 4), (a_rig_mode, 3),
     (a_sculpt_mode, 3), (a_draw_modes, 3), (a_land_draw, 3), (a_scene_map, 3), (a_benches, 3), (a_scene_dope, 2), (a_lens_trays, 2),
 ]  # fmt: skip

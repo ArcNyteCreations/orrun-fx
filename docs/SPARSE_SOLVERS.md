@@ -74,7 +74,7 @@ Gate (CPU, 4 still curtains): 894 ms a frame before, 0.2 ms asleep.
 
 ## Hair sleeping
 
-`hair/solver.py`, Fibre Solver node version 3 (versions 1 and 2 never sleep, so old scenes replay as saved).
+`hair/solver.py`, the Fibre Solver node's "Sleep when still".
 Sleep is per fibre, inside the one-thread-per-fibre kernel: a fibre whose points have all moved slower
 than 1 mm/s for 0.5 s stops and returns at once on later substeps. It wakes when its root moves or turns,
 when the body moves, or when gravity, the wind or the air drag changes. Sleepers also wake when the gas wind at any of their points changes by more than 5 cm/s (checked in the

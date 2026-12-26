@@ -26,7 +26,7 @@ import numpy as np
 
 from . import gas_nodes as GN
 from .geometry import Geometry, GeometryError
-from .nodegraph import GraphError, Socket, node
+from .nodegraph import GraphError, Socket, describe, node
 from .params import ParamSpec
 
 GEO_IN = Socket("geometry", "geometry")
@@ -250,7 +250,7 @@ def _force_fan(ctx, inputs, p):
     return {"geometry": apply_force(_in(inputs, ctx), ctx, p, accel)}
 
 
-@node(
+@describe(
     "force_point",
     "Point Force",
     "particles",
@@ -286,7 +286,7 @@ def _force_point(ctx, inputs, p):
     return {"geometry": apply_force(_in(inputs, ctx), ctx, p, accel)}
 
 
-@node(
+@describe(
     "force_vortex",
     "Vortex",
     "particles",
@@ -356,7 +356,7 @@ def _force_vortex(ctx, inputs, p):
     return {"geometry": apply_force(_in(inputs, ctx), ctx, p, accel)}
 
 
-@node(
+@describe(
     "force_drag",
     "Drag",
     "particles",
@@ -430,7 +430,7 @@ def _surface_samples(src: Geometry, n: int, rng) -> tuple[np.ndarray, np.ndarray
     return P[pick], nrm
 
 
-@node(
+@describe(
     "particle_source",
     "Particle Source",
     "particles",
@@ -748,7 +748,7 @@ def _particle_collide(ctx, inputs, p):
     return {"geometry": g}
 
 
-@node(
+@describe(
     "particle_kill",
     "Particle Kill",
     "particles",

@@ -49,7 +49,6 @@ class HairSolver:
         from ..hair.solver import FibreParams, FibreSolver
 
         self.device = device
-        self.together = bool(getattr(scene.settings, "sims_together", False))
         self.fps = scene.settings.fps
         self.gravity = tuple(scene.settings.gravity)
         self.objects = [h for h in scene.hair if h.solver == self.name]
@@ -323,10 +322,10 @@ class HairSolver:
 
 
 def default_rules(solvers: dict, rules: list) -> list[dict]:
-    """Coupling the scene's hair gets unless it names its own (files of format 24 and newer): smoke and wind blow it,
+    """Coupling the scene's hair gets unless it names its own: smoke and wind blow it,
     water wets and carries it, and cloth lies on it and is held up by it."""
     hair = solvers.get("hair")
-    if hair is None or not getattr(hair, "together", False) or any(r.target == "hair" for r in rules):
+    if hair is None or any(r.target == "hair" for r in rules):
         return []
     out = [{"source": k, "target": "hair", "mode": "field"} for k in ("gas",) if k in solvers]
     if "liquid" in solvers:

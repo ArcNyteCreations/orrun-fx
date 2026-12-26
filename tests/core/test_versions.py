@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Scene format versions and node type versions (docs/SCENE_FORMAT.md): a file says which version wrote it, and a
-node keeps the behaviour of the version it was made with until it is upgraded."""
+"""Scene format versions (docs/SCENE_FORMAT.md): a file says which version wrote it, and only this build's are opened.
+Versions of the nodes a person makes (assets): one keeps the behaviour it was made with until it is upgraded."""
 
 import json
 
@@ -23,12 +23,15 @@ def test_saved_scenes_carry_the_format_version(tmp_path):
     assert e.describe_scene()["format_version"] == F.FORMAT_VERSION
 
 
-def test_newer_or_foreign_files_are_refused_clearly(tmp_path):
+def test_files_of_other_builds_and_foreign_ones_are_refused_clearly(tmp_path):
     e = Engine()
     newer = {"format": {"name": "orrun-scene", "version": F.FORMAT_VERSION + 1, "app": "9.0"}}
     (tmp_path / "n.orrun").write_text(json.dumps(newer))
     with pytest.raises(CommandError, match="Update Orrun FX"):
         e.load_scene(str(tmp_path / "n.orrun"))
+    (tmp_path / "o.orrun").write_text(json.dumps({"format": {"name": "orrun-scene", "version": F.FORMAT_VERSION - 1}}))
+    with pytest.raises(CommandError, match="earlier build"):
+        e.load_scene(str(tmp_path / "o.orrun"))
     (tmp_path / "x.orrun").write_text(json.dumps({"format": {"name": "something-else", "version": 1}}))
     with pytest.raises(CommandError, match="not an Orrun FX scene"):
         e.load_scene(str(tmp_path / "x.orrun"))
@@ -97,7 +100,7 @@ def test_a_node_from_a_newer_build_is_refused(scale_v2, tmp_path):
     data = {"graph": {"nodes": {"s": {"type": name, "version": 7, "params": {"amount": 1.0}, "pos": [0, 0]}},
                       "links": []}}
     (tmp_path / "s.orrun").write_text(json.dumps(data))
-    with pytest.raises(CommandError, match="newer Orrun FX"):
+    with pytest.raises(CommandError, match="another version of Orrun FX"):
         Engine().load_scene(str(tmp_path / "s.orrun"))
 
 

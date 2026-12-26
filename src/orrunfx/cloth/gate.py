@@ -95,7 +95,7 @@ def check(engine, stats, track) -> list[tuple[str, bool, str]]:
         weights[h.name] = cloth.hardware_mass(h.name) * 9.81
     tr, tl_ = float(last[:, 4].mean()), float(last[:, 5].mean())
     wr, wl = weights["buckle_right"], weights["buckle_left"]
-    # On VBD (old files, no Vulkan) stiff leather is under-converged, so the strain-based tension
+    # On VBD stiff leather is under-converged, so the strain-based tension
     # over-reads the absolute load (see docs/CLOTH.md); the gate checks the two-way effect:
     # the heavy buckle loads its strap clearly more than the light one.
     out.append(("heavy brass buckle loads its strap more than the light plastic one", tr > tl_ + 0.5 * (wr - wl),

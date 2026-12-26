@@ -133,7 +133,7 @@ class Simulation:
 
     def _build_auto_unified(self, s, scene: Scene, substeps: int):
         """Build the unified cloth "auto" picked; if its build finds something it can't take yet (a collider kind,
-        a body mesh), VBD takes the scene, as in files before format 20."""
+        a body mesh), VBD takes the scene."""
         try:
             s.build(scene, self.device)
             return s

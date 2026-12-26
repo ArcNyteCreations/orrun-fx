@@ -5,7 +5,7 @@ its name says, and none does anything at its default."""
 import numpy as np
 import pytest
 
-from orrunfx.core.nodegraph import ADDED_PARAMS, NODE_TYPES
+from orrunfx.core.nodegraph import NODE_TYPES
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import GasDomain, GasSource, Scene, Settings
 
@@ -84,7 +84,7 @@ def test_a_remove_source_takes_the_gas_away():
 def test_a_remove_source_takes_burning_gas_and_its_mass():
     fire = GasSource("f", center=(0, 0, 0.2), size=(0.2, 0.2, 0.1), shape="box", temperature=900.0, fire_power=60.0, density=0.0)
     lid = GasSource("lid", center=(0, 0, 0.2), size=(0.6, 0.6, 0.6), shape="box", mode="remove", start=8)
-    s = _run(10, [fire, GasSource(**vars(lid))], combustion="oxygen", advection="conservative")
+    s = _run(10, [fire, GasSource(**vars(lid))], combustion="oxygen")
     assert s.oxygen and s.gas.by_mass
     g = s._cells
     p = g.origin + (g.voxel_coords() + 0.5) * g.dx - np.array([0, 0, 0.2])
@@ -136,12 +136,9 @@ def test_the_look_settings_reach_every_way_the_gas_is_drawn():
                                       "smoke_opacity": 1.0, "smoke_scatter": 0.3, "flame_tint": [1.0] * 3}
 
 
-def test_nodes_saved_before_these_settings_open_with_neutral_ones():
-    new = set(ADDED_PARAMS["gas_domain"]) | set(ADDED_PARAMS["gas_source"])
-    assert {"time_scale", "smoke_color", "push_out", "flame_vorticity"} <= new
+def test_a_new_node_has_the_scene_objects_own_defaults():
     for kind, obj in (("gas_domain", GasDomain("d")), ("gas_source", GasSource("s"))):
-        versions = NODE_TYPES[kind]
-        for t in (versions.values() if isinstance(versions, dict) else [versions]):
-            for p in ADDED_PARAMS[kind]:
-                if p in t.defaults:
-                    assert t.defaults[p] == getattr(obj, p)
+        t = NODE_TYPES[kind]
+        for p in ("time_scale", "smoke_color", "flame_vorticity", "push_out", "ride_push", "heat_release"):
+            if p in t.defaults:
+                assert t.defaults[p] == getattr(obj, p)

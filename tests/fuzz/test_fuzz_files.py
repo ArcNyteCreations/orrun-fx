@@ -99,19 +99,18 @@ def test_hand_edited_json(data):
     b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [100,100,100], "spacing": 0.005}]}',
     b'{"coupling": [{"source": "rigid", "target": "rigid", "mode": "lagged"}]}',
     b'{"markers": [{"frame": -1, "name": "", "note": ""}]}',
-    b'{"node_layout": {"output": [1e999, 0]}}',
     # hand-edited fluid emit rows (issues 301, 310): text, null, short rows, NaN, a dict
     b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "spacing": 0.1, "emit": "abc"}]}',
     b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "spacing": 0.1, "emit": null}]}',
     b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "spacing": 0.1, "emit": [[0, 0, 0]]}]}',
     b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "spacing": 0.1, "emit": [[0,0,0,0,NaN]]}]}',
     b'{"fluids": [{"name": "w", "lo": [0,0,0], "hi": [1,1,1], "spacing": 0.1, "emit": {"t": 0}}]}',
-    # an old file (no format) whose characters are not a list: the migration steps must not trip on it
+    # characters that are not a list
     b'{"characters": 1}', b'{"characters": "abc"}', b'{"characters": {"a": 1}}',
     # settings.sleep is true or false (issue 266)
     b'{"settings": {"sleep": Infinity}}', b'{"settings": {"sleep": "yes"}}', b'{"settings": {"sleep": 1}}',
-    b'{"settings": {"cloth_unified": Infinity}}', b'{"settings": {"sims_together": NaN}}',
-    # an old file whose gas_domains is not a list (found at ORRUNFX_FUZZ_SCALE=100): migration 6 skips it
+    b'{"settings": {"repeatable": Infinity}}', b'{"settings": {"repeatable": NaN}}',
+    # gas_domains that is not a list (found at ORRUNFX_FUZZ_SCALE=100)
     b'{"gas_domains": true}', b'{"gas_domains": 1}', b'{"gas_domains": "abc"}', b'{"gas_domains": {"a": 1}}',
 ])  # fmt: skip
 def test_hostile_files(raw):
@@ -126,7 +125,7 @@ def test_every_setting_refuses_what_it_is_not():
             d["settings"][key] = bad
             _load_bytes(json.dumps(d).encode())
     e = Engine()
-    for key, bad in (("sims_together", 1), ("cloth_unified", "yes"), ("cloth_unified_hung", 1), ("tight_beds", 1)):
+    for key, bad in (("repeatable", 1), ("sleep", "yes")):
         with pytest.raises(CommandError):
             e.set_settings(**{key: bad})
 
@@ -134,7 +133,7 @@ def test_every_setting_refuses_what_it_is_not():
 def test_every_part_of_a_file_refuses_what_it_is_not():
     """A reader meets a number, text or an object where a list belongs: the file is refused or read, no crash."""
     good = json.loads(GOOD)
-    assert "format" not in good  # (so every migration step runs)
+    assert "format" not in good  # (a hand-written file)
     for key in good:
         for bad in (1, "x", {"a": 1}, [1]):
             _load_bytes(json.dumps({**good, key: bad}).encode())

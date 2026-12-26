@@ -16,9 +16,9 @@ def ctx(frame=1):
     return SimpleNamespace(node_id="n", frame=frame, fps=24.0, dt=1 / 24, step=1 / 24, time=frame / 24)
 
 
-def cook(name, g=None, version=None, frame=1, inputs=None, out="geometry", **p):
-    t = N.NODE_VERSIONS[name][version] if version else N.NODE_TYPES[name]
-    return t.cook(ctx(frame), {"geometry": g, **(inputs or {})}, {**t.defaults, **p})[out]
+def cook(name, g=None, plain=False, frame=1, inputs=None, out="geometry", **p):
+    t = N.NODE_TYPES[name]
+    return (N.DESCRIBED[name][2] if plain else t.cook)(ctx(frame), {"geometry": g, **(inputs or {})}, {**t.defaults, **p})[out]
 
 
 def cloud(n=3000, seed=0):
@@ -110,10 +110,9 @@ def test_changing_an_attribute_between_nodes_is_seen(where):
 
 @pytest.mark.parametrize("name, p", [("force_drag", {}), ("force_point", {"radius": 2.0}), ("force_point", {}), ("force_vortex", {}),
                                      ("force_vortex", {"group": "half"}), ("particle_step", {"drag": 0.3})])  # fmt: skip
-def test_new_versions_do_what_the_old_ones_did(where, name, p):
+def test_point_code_does_what_the_gas_voxels_way_does(where, name, p):
     g = cloud()
-    v = max(N.NODE_VERSIONS[name])
-    a, b = cook(name, g, version=v - 1, **p), cook(name, g, version=v, **p)
+    a, b = cook(name, g, plain=True, **p), cook(name, g, **p)
     for k in ("P", "v", "age"):
         assert np.allclose(a.read("point", k), b.read("point", k), atol=2e-6), k
 
@@ -121,7 +120,7 @@ def test_new_versions_do_what_the_old_ones_did(where, name, p):
 def test_kill_keeps_the_same_points(where):
     g = cloud()
     p = {"outside": True, "size": (3.0, 3.0, 3.0)}
-    a, b = cook("particle_kill", g, version=1, **p), cook("particle_kill", g, version=2, **p)
+    a, b = cook("particle_kill", g, plain=True, **p), cook("particle_kill", g, **p)
     assert 0 < a.count("point") < 3000
     assert np.array_equal(a.read("point", "id"), b.read("point", "id"))
     assert np.array_equal(a._read_group("point", "half"), b._read_group("point", "half"))

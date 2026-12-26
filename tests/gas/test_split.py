@@ -120,7 +120,7 @@ def test_a_fire_carries_on_from_a_checkpoint_as_if_never_stopped():
     def make():
         sc = Scene(settings=Settings(device="cpu"))
         sc.add(GasDomain("air", lo=(-0.4, -0.4, 0), hi=(0.4, 0.4, 4), voxel_size=0.05, air="fast",
-                         advection="conservative", subgrid="deardorff", combustion="oxygen"))
+                         subgrid="deardorff", combustion="oxygen"))
         sc.add(GasSource("f", center=(0, 0, 2.85), size=(0.1, 0.1, 0.05), shape="box", temperature=900.0,
                          fire_power=20.0))
         return Simulation(sc)

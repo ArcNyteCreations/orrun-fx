@@ -17,7 +17,7 @@ import numpy as np
 
 from ..core import nets as N
 from ..core import paint_layer_nodes as L
-from ..core.nodegraph import Ctx, GraphError, type_for
+from ..core.nodegraph import Ctx, type_for
 
 NODE = "node"
 COL, ROW = 260.0, 62.0  # editor units between new nodes
@@ -110,11 +110,7 @@ def upstream(data: dict, host: str) -> set[str]:
 
 def read(data: dict, host: str) -> list:
     """The layers of Field Paint ``host`` in graph ``data``, bottom first (a fresh copy)."""
-    n = data["nodes"][host]
-    under = json.loads(n["params"].get("stack") or "[]")
-    if n.get("version", 1) < 2:
-        return under
-    return [*under, *json.loads(json.dumps(_Reader(data).at(host, "layers") or ()))]
+    return json.loads(json.dumps(_Reader(data).at(host, "layers") or ()))
 
 
 # -- data -> a node's settings ---------------------------------------------------------------------------------------------
@@ -527,9 +523,7 @@ def _dump(v) -> str:
 
 
 def write(g, host: str, stack: list) -> None:
-    """Make the nodes wired into Field Paint ``host`` (version 2) of Graph ``g`` give ``stack``."""
-    if g.nodes[host].get("version", 1) < 2:
-        raise GraphError(f"{host!r} keeps its layers as data (version 1); turn them into nodes first")
+    """Make the nodes wired into Field Paint ``host`` of Graph ``g`` give ``stack``."""
     if _changes_others(g, host, stack):
         stack = _own_copies(g, host, stack)
     _write(g, host, stack)
@@ -587,8 +581,6 @@ def _write(g, host: str, stack: list) -> None:
         w.at = [-COL, 0.0]
     top = w.layers(stack)
     w.finish(top)
-    if g.nodes[host]["params"].get("stack") not in ("", "[]"):
-        g.set_param(host, "stack", "[]")
 
 
 def shown(layers: list, show: str, node: str) -> list:

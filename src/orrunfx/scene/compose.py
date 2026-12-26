@@ -27,7 +27,7 @@ from typing import Any
 
 DELETE = "$delete"
 SEP = ":"  # a referenced thing's name is "<reference>:<its name in the referenced file>"
-COMPOSED = ("graph", "bricks", "settings", "render", "markers", "sounds", "node_layout")
+COMPOSED = ("graph", "bricks", "settings", "render", "markers", "sounds")
 MAX_DEPTH = 32  # layers and references nested deeper than this are refused (a cycle is refused at once)
 MAX_LAYER_BYTES = 256 * 2**20
 SHARED_TYPES = frozenset({"rigid_solver", "gas_solver", "hair_solver", "mpm_solver", "liquid_solver", "force_solver",
@@ -156,13 +156,13 @@ def _read(path: Path) -> dict:
 
 
 def normalize(data: dict, where: str = "scene") -> tuple[dict, dict | None]:
-    """A scene dict brought to the current format, as (its composed parts, its ``compose`` block). A layer without
+    """A scene dict as (its composed parts, its ``compose`` block). A layer without
     a node graph gets the graph that cooks to its objects, so every layer composes on the graph."""
     from . import fileformat
     from .scene import Scene
 
     try:
-        data, _ = fileformat.migrate(data)
+        data = fileformat.check(data)
     except ValueError as e:
         raise ComposeError(f"{where}: {e}") from None
     block = data.get("compose")
@@ -328,8 +328,7 @@ def _namespace(parts: dict, ref: str) -> dict:
             out_g[key] = [{**copy.deepcopy(b), "id": f"{ref}{SEP}{b['id']}",
                            **({"nodes": [rn(x) for x in b["nodes"]]} if "nodes" in b else {})} for b in g[key]]
     return {"graph": out_g,
-            "bricks": [{**copy.deepcopy(b), "name": f"{ref}{SEP}{b['name']}"} for b in parts.get("bricks", [])],
-            "node_layout": {rn(k): v for k, v in (parts.get("node_layout") or {}).items()}}
+            "bricks": [{**copy.deepcopy(b), "name": f"{ref}{SEP}{b['name']}"} for b in parts.get("bricks", [])]}
 
 
 def _place(parts: dict, r: dict) -> dict:
@@ -420,7 +419,7 @@ def _brick_hashes(parts: dict) -> list[str]:
 
 
 def _empty() -> dict:
-    return {"graph": {"nodes": {}, "links": []}, "bricks": [], "node_layout": {}}
+    return {"graph": {"nodes": {}, "links": []}, "bricks": []}
 
 
 def _compose_file(path: Path, stack: tuple, comp: Composition) -> dict:
@@ -526,9 +525,6 @@ def split_orphans(merged: dict) -> tuple[dict, dict]:
     if len(okb) != len(bricks):
         orphans["bricks"] = [b for b in bricks if b not in okb]
         flat["bricks"] = okb
-    layout = flat.get("node_layout") or {}
-    for k in [k for k in layout if k not in nodes and k not in nets]:
-        orphans.setdefault("node_layout", {})[k] = layout.pop(k)
     return flat, orphans
 
 

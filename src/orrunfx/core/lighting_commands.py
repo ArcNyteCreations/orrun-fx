@@ -48,7 +48,7 @@ MOON_LIMITS = {"azimuth": (-3600.0, 3600.0), "elevation": (-90.0, 90.0), "size":
 
 
 def scene_look(scene):
-    """The shot's Look: its lighting, or the viewport studio when it has none (older files)."""
+    """The shot's Look: its lighting, or the viewport studio when it has none."""
     from ..look import look_from_dict, studio_look
 
     d = getattr(scene, "lighting", None)

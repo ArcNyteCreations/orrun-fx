@@ -969,8 +969,6 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             _check(V.check_device, values["device"])
         if "repeatable" in values and not isinstance(values["repeatable"], bool):
             raise CommandError("repeatable is true (bit-identical re-runs) or false (fast)")
-        if "cloth_groups" in values and not isinstance(values["cloth_groups"], bool):
-            raise CommandError("cloth_groups is true (a solver per contact group) or false (one solver for the scene)")
         if "cloth_backend" in values and values["cloth_backend"] not in ("auto", "vbd", "zozo", "nedo"):
             raise CommandError(f"cloth_backend must be auto, vbd, zozo or nedo, got {values['cloth_backend']!r}")
         _check(V.check_engine_settings, values)
@@ -2513,7 +2511,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             raise CommandError("workers must be a whole number from 1 to 256")
         if not isinstance(top, int) or not 1 <= top <= 1000:
             raise CommandError("top must be a whole number from 1 to 1000")
-        graph = self.scene.graph or G.graph_from_scene(self.scene)  # an old scene cooks from the graph it implies
+        graph = self.scene.graph or G.graph_from_scene(self.scene)  # a scene built in code cooks from the graph it implies
         if node is not None and node not in graph["nodes"]:
             raise CommandError(f"no node {node!r}; nodes are {sorted(graph['nodes'])}")
         try:
@@ -2594,8 +2592,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
 
     @_guarded(mutates=True)
     def upgrade_node(self, node: str) -> dict:
-        """Move a node to the newest version of its type. Nodes keep the version they were made with, so
-        an old scene behaves as it did; get_node shows version and latest_version. One undo step."""
+        """Move an asset a person made (a node saved from a subnet) to its newest version. A copy keeps the version it was
+        made with until then; get_node shows version and latest_version. One undo step."""
         got: list = []
         self._edit(f"upgrade {node}", lambda g: got.extend(g.upgrade_node(node)))
         return {"node": node, "from_version": got[0], "version": got[1], "params": self.get_node(node)["params"]}
@@ -3268,7 +3266,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         from ..cloth.groups import plan, plan_text
 
         p = plan(self.scene, None, preview)
-        return {"legacy": p.legacy, "text": plan_text(p), "notes": p.notes, "handover": p.handover,
+        return {"text": plan_text(p), "notes": p.notes, "handover": p.handover,
                 "groups": [{"name": g.name, "items": g.items, "tier": g.tier, "backend": g.backend,
                             "label": g.label, "reason": g.reason, "pinned": g.pinned} for g in p.groups]}
 
@@ -3327,11 +3325,10 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             raise CommandError(f"could not read {p}: {e.strerror or e}") from None
         except (ValueError, RecursionError) as e:  # bad UTF-8, bad JSON, absurd nesting
             raise CommandError(f"{p.name} is not a valid scene file: {str(e)[:200]}") from None
-        notes: list[str] = []
         comp = None
         if isinstance(data, dict) and data.get("compose"):  # a layer: compose its arcs into one flat scene
-            data, comp = self._compose_file(data, p, notes)
-        scene = _check(scene_from_data, data, notes)
+            data, comp = self._compose_file(data, p)
+        scene = _check(scene_from_data, data)
         gens = self._load_bricks(scene, p, comp.store_folders if comp else None)
         if self.before_open is not None:
             self.before_open()
@@ -3349,7 +3346,6 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             out["baked"] = self.after_open()
         if comp is not None:
             out["layers"] = list(comp.layers)
-        out["upgraded"] = notes  # format migrations run on this file ([] when it was already current)
         g = G.Graph(scene.graph) if scene.graph else None
         out["outdated_nodes"] = [k for k, n in g.nodes.items()
                                  if n.get("version", 1) < G.NODE_TYPES[n["type"]].version] if g else []
@@ -3357,16 +3353,14 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             out["broken"] = dict(self._report["broken"])
         return out
 
-    def _compose_file(self, data: dict, p: Path, notes: list) -> tuple[dict, Any]:
+    def _compose_file(self, data: dict, p: Path) -> tuple[dict, Any]:
         """A layer file's data composed with its sublayers and references: the flat scene dict the app works on
         (its ``compose`` block with absolute paths, marked flat) and the composition."""
         from ..scene import compose as C
         from ..scene import fileformat
 
         try:
-            data, done = fileformat.migrate(data)
-            notes.extend(done)
-            comp = C.compose(data, p)
+            comp = C.compose(fileformat.check(data), p)
             block = C.absolute_block(data["compose"], p.parent)
         except C.ComposeError as e:
             raise CommandError(f"{p.name}: {e}") from None
@@ -3882,8 +3876,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         from .. import __version__
         from ..scene import fileformat
 
-        # the scene carries its format header like a saved file, so recovering it never re-runs migrations
-        # meant for older files (a headerless scene reads as format 0)
+        # the scene carries its format header like a saved file, so another build doesn't take it for its own
         doc = {"orrunfx_autosave": 1, "saved_at": time.time(), "frame": self.frame_now(),
                "scene": {"format": fileformat.header(__version__), **self.scene.to_dict()}}
         gens = _scene_gens(self.scene, self._gens)
@@ -4125,16 +4118,12 @@ def _path(path: Any) -> Path:
     return Path(path)
 
 
-def scene_from_data(data: Any, notes: list | None = None) -> Scene:
-    """Build a Scene from untrusted JSON data (a file, an agent), migrating an older scene format first
-    (scene/fileformat.py). Raises ValueError with the reason; ``notes`` collects the migration steps."""
+def scene_from_data(data: Any) -> Scene:
+    """Build a Scene from untrusted JSON data (a file, an agent). Raises ValueError with the reason, also for a scene of
+    another format (scene/fileformat.py)."""
     from ..scene import fileformat
 
-    if not isinstance(data, dict):
-        raise ValueError("a scene file holds a JSON object")
-    data, done = fileformat.migrate(data)
-    if notes is not None:
-        notes.extend(done)
+    data = fileformat.check(data)
     try:
         scene = Scene.from_dict(data)
     except (TypeError, KeyError, AttributeError, ValueError) as e:

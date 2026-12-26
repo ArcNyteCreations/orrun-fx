@@ -228,7 +228,7 @@ class SculptPanel(GlassFrame):
         self.health_btn = StageButton("", "Field health: whether the distances round this layer's strokes are true "
                                       "ones, which trims, bevels and collisions rely on")  # fmt: skip
         self.health_btn.setObjectName("sculptHealth")
-        self.health_btn.clicked.connect(mode.health_click)
+        self.health_btn.clicked.connect(mode.check_health)
         lay.addWidget(self.health_btn)
         # corrective
         self.corr = QWidget(self)

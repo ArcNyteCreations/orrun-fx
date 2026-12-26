@@ -79,20 +79,14 @@ def scene_refusal(scene: Scene, solver: str = "cloth") -> str | None:
 
 def auto_refusal(scene: Scene, solver: str = "cloth") -> str | None:
     """Why "auto" keeps this scene's cloth off the unified solver though the solver can run it (None = it may take
-    it): a file from before format 29 keeps VBD where a free piece hangs on cloth, as saved; so does a group with a
-    modeled piece (a mesh ring), whose own surface its cloth points would push against."""
+    it): a group with a modeled piece (a mesh ring), whose own surface its cloth points would push against."""
     refusal = scene_refusal(scene, solver)
     if refusal is not None:
         return refusal
     hung = {h.name for h in scene.hardware if h.solver == solver and not h.fixed}
-    if getattr(scene.settings, "cloth_unified_hung", True):
-        modeled = [h.name for h in scene.hardware if h.solver == solver and h.shape == "mesh"]
-        if modeled and any(a.target in hung for a in scene.attachments):
-            return f"free hardware hanging on cloth with a modeled piece ({modeled[0]!r}) in its group (comes later)"
-        return None
-    for a in scene.attachments:
-        if a.target in hung:
-            return f"free hardware {a.target!r} hanging on {a.object} (a file from before format 29 keeps VBD)"
+    modeled = [h.name for h in scene.hardware if h.solver == solver and h.shape == "mesh"]
+    if modeled and any(a.target in hung for a in scene.attachments):
+        return f"free hardware hanging on cloth with a modeled piece ({modeled[0]!r}) in its group (comes later)"
     return None
 
 

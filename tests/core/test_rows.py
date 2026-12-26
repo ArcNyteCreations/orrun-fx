@@ -199,9 +199,9 @@ def test_segment_reduce_into_spans_same_bits():
         assert out.tobytes() == ref.tobytes()
 
 
-def test_scatter_v2_does_not_depend_on_threads_or_spans(small_spans):
+def test_scatter_does_not_depend_on_threads_or_spans(small_spans):
     g = _big_geo()
-    nt = G.node_type("scatter", 2)
+    nt = G.NODE_TYPES["scatter"]
     p = dict(nt.defaults, count=200_000, seed=4, group="some")
     small_spans.setenv("ORRUNFX_ROW_WORKERS", "1")
     small_spans.setattr(rows, "MIN_ROWS", 10**9)

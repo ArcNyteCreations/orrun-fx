@@ -167,7 +167,6 @@ def _twisty(e):
 def test_in_betweens_stay_inside_the_limits(engine):
     """Format 3: in-betweens blend the joints' degrees of freedom and come back inside the body's limits
     (old Euler blending left them on a third of random key pairs); keyed frames are the keys themselves."""
-    from orrunfx.solvers.character import pose_at
 
     e = engine
     lim, qa, qb = _twisty(e)
@@ -179,10 +178,9 @@ def test_in_betweens_stay_inside_the_limits(engine):
         q = lim.vector(e.char_rig_pose("hero", float(t))["pose"])
         assert lim.allowed(q), t
     assert np.allclose(lim.vector(e.char_rig_pose("hero", 1.0)["pose"]), qb, atol=1e-4)
-    # the same keys blended the old way leave the limits somewhere along the way
-    e.set_param("hero", "blend", "euler")
+    # the same keys' Euler angles blended one by one leave the limits somewhere along the way
     from orrunfx.character.core.rig import control
 
-    c = e.scene.find("hero")
-    assert any(not lim.allowed(control.dofs_of(lim, {j: list(v) for j, v in pose_at(c, float(t)).items()}))
-               for t in np.linspace(0.5, 1.0, 11))
+    a, b = (next(k.pose for k in c.keys if k.time == t) for t in (0.5, 1.0))
+    mid = lambda w: {j: ((1 - w) * np.array(a.get(j, (0, 0, 0))) + w * np.array(b.get(j, (0, 0, 0)))).tolist() for j in {*a, *b}}  # noqa: E731
+    assert any(not lim.allowed(control.dofs_of(lim, mid(w))) for w in np.linspace(0.0, 1.0, 11))

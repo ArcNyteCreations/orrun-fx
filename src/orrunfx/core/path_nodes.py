@@ -221,17 +221,6 @@ def _loose(pts: dict) -> Geometry:
     return out
 
 
-@node("curve_tube", "Curve Tube", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
-      params={"radius": ParamSpec("Radius", "m", 0.0, 1e6, 0.0, 0.5, 0.001, 4, help="Of the tube (times pscale where the points have one)"),
-              "sides": ParamSpec("Sides", "", 3, 256, 3, 32, 1, 0, integer=True, help="Round it"),
-              "twist": ParamSpec("Twist", "°", -1e6, 1e6, -360.0, 360.0, 1.0, 1, help="From one end to the other")},
-      defaults={"radius": 0.02, "sides": 12, "twist": 0.0},
-      summary="Tubes {radius} thick")  # fmt: skip
-def _curve_tube(ctx, inputs, p):
-    """A surface round each curve: cables, vines, or a beam's outer shell for Energy Surface."""
-    return _tube(ctx, inputs, p)
-
-
 def _tube(ctx, inputs, p, shape: np.ndarray | None = None, ring_closed: bool = True, sides: bool = False):
     """``shape``: the outline to carry along instead of a circle, (m, 2) across and up. ``sides``: follow the curves' N."""
     if _none(inputs):
@@ -299,8 +288,12 @@ def _tube(ctx, inputs, p, shape: np.ndarray | None = None, ring_closed: bool = T
 
 
 @node("curve_tube", "Curve Tube", "attribute", "attribute", inputs=[GEO_IN, Socket("outline", "geometry")], outputs=[GEO_OUT],
-      params=NODE_TYPES["curve_tube"].params, defaults=NODE_TYPES["curve_tube"].defaults, version=2, upgrade=dict)  # fmt: skip
-def _curve_tube_v2(ctx, inputs, p):
+      params={"radius": ParamSpec("Radius", "m", 0.0, 1e6, 0.0, 0.5, 0.001, 4, help="Of the tube (times pscale where the points have one)"),
+              "sides": ParamSpec("Sides", "", 3, 256, 3, 32, 1, 0, integer=True, help="Round it"),
+              "twist": ParamSpec("Twist", "°", -1e6, 1e6, -360.0, 360.0, 1.0, 1, help="From one end to the other")},
+      defaults={"radius": 0.02, "sides": 12, "twist": 0.0},
+      summary="Tubes {radius} thick")  # fmt: skip
+def _curve_tube(ctx, inputs, p):
     """A surface round each curve: cables, vines, or a beam's outer shell for Energy Surface. Wire a flat curve into outline to carry
     that shape along instead of a circle (rails, gutters, ribbons); Curve Sides says which way it lies."""
     shape, ring = None, True

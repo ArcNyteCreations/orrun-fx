@@ -42,30 +42,13 @@ class Settings:
     device: str | None = None  # None = best available ("cuda:0" on RTX, else "cpu")
     # cloth solver: "zozo" (ZOZO contact solver, the hero backend), "vbd" (Newton VBD, fast, two-way with
     # rigid bodies) or "auto" (ZOZO when it is installed and the scene suits it, else VBD)
+    # Per contact group (cloth/groups.py): a pin on an item or this scene-wide setting forces a tier, "auto" picks.
     cloth_backend: str = "auto"
-    # cloth solver per contact group (cloth/groups.py): a pin on an item or this scene-wide setting forces a tier,
-    # "auto" picks per group. False in files saved before format 18: the scene-wide setting alone decides, as saved.
-    cloth_groups: bool = True
-    # the unified Slang cloth solver (solvers/cloth_unified.py) takes the groups "auto" gives the Fast tier (VBD).
-    # False in files saved before format 20: those groups stay on VBD, as saved.
-    cloth_unified: bool = True
-    # with it: also groups where a free piece of hardware hangs on the cloth (a buckle at a strap's end). False in
-    # files saved before format 29: those stay on VBD, as saved.
-    cloth_unified_hung: bool = True
-    # sand, snow, mud, jelly, water, smoke and fire act on each other wherever they meet (docs/COUPLING_SIMS.md).
-    # False in files saved before format 24: there they pass through each other, as saved.
-    sims_together: bool = True
-    # the sea's full water places itself round what is in it (flip/patches.py), and water takes the faster pressure solve.
-    # False in files saved before format 32: there the Water's box is the piece of sea simulated, as saved.
-    open_water: bool = True
-    # sand cannot creep out at a tank's corners, and an empty cell inside wet sand is not taken for air (it kicked the
-    # bed). False in files saved before format 34: there the sand lies as it was saved.
-    tight_beds: bool = True
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False
     # sleep: still parts stop costing time (rigid islands, cloth, hair, sheets) and wake on contact or force
-    # (docs/SPARSE_SOLVERS.md). Off in files saved before format 2, so old shots replay as they were.
+    # (docs/SPARSE_SOLVERS.md).
     sleep: bool = True
     # rigid bodies: the least steps a frame (more are taken where a shot needs them) and rounds a step; 0: chosen for it
     rigid_substeps: int = 0
@@ -204,7 +187,7 @@ class Breakable:
     solver: str = "rigid"
     sound_material: str = "auto"
     inside: str = ""  # rings or layers (JSON): {"kind", "origin", "axis", "spacing"}
-    # film-quality breaking (docs/DESTRUCTION.md), all off by default so older files break as they did
+    # film-quality breaking (docs/DESTRUCTION.md), all off by default
     shards: float = 0.0  # shards per square metre of crack; above 0 they replace the chunks of ``debris``
     dust_cloud: float = 0.0  # dust each crack gives to the air as smoke does (x the material's own amount)
     breaks: int = 0  # how many times a piece may break again where it is hit hard enough
@@ -649,12 +632,11 @@ class Character:
     or import_body). ``keys`` animate the skeleton (none: it stands in its rest pose); the
     skin follows it. ``tier`` "hero", "background", "crowd" or "far" is how fine the skin is drawn; "tissue" gives the
     character simulated muscle, fat and skin (docs/FLESH.md), with ``flesh`` its settings. ``position`` moves the whole character. One way: other objects do not push it.
-    ``blend`` is how poses go between keys: "limits" (format 3 on: every key is a whole pose, a joint a key
+    ``blend`` is how poses go between keys: "limits" (every key is a whole pose, a joint a key
     leaves out is at rest; in the joints' degrees of freedom, kept inside the body's limits), "channels"
-    (format 4 on: each joint goes between the keys that name it, so one limb's keys can be retimed on their
+    (each joint goes between the keys that name it, so one limb's keys can be retimed on their
     own; a "limits" character turns into one losslessly, every key naming every joint, the first time a
-    limb's keys are edited alone), or "euler" (each Euler angle on its own, scenes before format 3; an
-    in-between can leave the limits).
+    limb's keys are edited alone), or "curves" (each channel on its own curve).
     ``muscles`` are hand-keyed muscle channels: ``{muscle: [[time s, activation 0..1, interpolation], ...]}``
     (core/animation.py keys, in seconds). ``activation`` is where the muscles' effort comes from: "keys"
     (only the keyed channels, the rest relaxed) or "motion" (anatomical rig A3 works it out from the motion,
@@ -667,8 +649,8 @@ class Character:
     tier: str = "hero"
     flesh: dict[str, Any] = field(default_factory=dict)
     position: Vec3 = (0.0, 0.0, 0.0)
-    # in-betweens: "limits" (whole poses: a joint a key leaves out is at rest), "channels" (per joint, format 4: a
-    # character turns to it, losslessly, the first time one limb's keys are edited on their own) or "euler"
+    # in-betweens: "limits" (whole poses: a joint a key leaves out is at rest), "channels" (per joint: a
+    # character turns to it, losslessly, the first time one limb's keys are edited on their own) or "curves"
     blend: str = "limits"
     muscles: dict[str, list[list]] = field(default_factory=dict)  # hand-keyed activation channels (seconds)
     activation: str = "keys"  # "keys" (only the keyed channels) or "motion" (A3 from the motion, keys kept)
@@ -759,7 +741,7 @@ class Character:
         object.__setattr__(self, "muscles", muscles)
 
 
-POSE_BLENDS = ("channels", "limits", "euler", "curves")  # curves (format 21): each channel on its own curve
+POSE_BLENDS = ("channels", "limits", "curves")  # curves: each channel on its own curve
 ACTIVATION_SOURCES = ("keys", "motion")
 
 CLOTH_KINDS = ("garments", "straps", "hardware", "animated_boxes", "mesh_colliders", "snaps")
@@ -812,9 +794,6 @@ class GasDomain:
     turbulence: float = 0.0
     turbulence_size: float = 0.25
     drag: float = 1.0  # how hard the gas pushes bodies coupled two-way to it (1 = real air drag)
-    # how smoke, heat and fuel are carried: "conservative" keeps their mass exactly (finite volume);
-    # "maccormack" is the backtrace scenes before format 6 used (it loses mass where gas speeds up or piles up)
-    advection: str = "conservative"
     # light of a free colour (docs/EFFECTS.md): {strength, source, colour, colour2}; empty = only the fire's own
     glow: dict = field(default_factory=dict)
     # subgrid turbulence: "deardorff" mixes heat and smoke into the air the way real turbulent plumes do (eddy
@@ -1012,8 +991,7 @@ class LiquidBody:
     over 90 it beads. ``foam`` scales how much foam, bubbles and fine spray the water makes where it breaks (0 none,
     1 a rough sea's share), which then last about ``foam_life`` seconds. ``ocean_wind`` [m/s] over 0 makes it a
     wind-blown sea (flip/ocean.py): the box's top is still water's level, and full water places itself round the things
-    in it (flip/patches.py), ``ocean_reach`` [m] round each (0: by its size). In files saved before format 32
-    (``settings.open_water`` off) the box is the piece simulated. The wind blew over ``ocean_fetch`` [km] towards ``ocean_direction`` [degrees from +x],
+    in it (flip/patches.py), ``ocean_reach`` [m] round each (0: by its size). The wind blew over ``ocean_fetch`` [km] towards ``ocean_direction`` [degrees from +x],
     the sea is ``ocean_depth`` [m] deep (0: deeper than its waves reach), and ``ocean_extent`` [m] of it is drawn round
     the box, with ``whitecaps`` (1: as much of it as such a wind covers). The waves' shape: ``ocean_height`` scales them,
     ``ocean_chop`` sharpens their crests (1 as at sea, 0 round), waves under ``ocean_shortest`` [m] are left out (0: only
@@ -1394,8 +1372,6 @@ class Scene:
     sounds: list[dict[str, Any]] = field(default_factory=list)
     # Saved views (core/view_commands.py): {"name", "target" [m], "distance" [m], "yaw", "pitch", "fov" (radians)}
     views: list[dict[str, Any]] = field(default_factory=list)
-    # Node editor layout: node id -> [x, y]. View-only; it never changes the simulation.
-    node_layout: dict[str, list[float]] = field(default_factory=dict)
     # Brick objects (docs/BRICK_EDITS.md): {"name", "store": "sha256:<hex>"}; the stores are saved next to the
     # scene file by content hash (unified/genstore.py), never inline.
     bricks: list[dict[str, str]] = field(default_factory=list)
@@ -1415,7 +1391,7 @@ class Scene:
     # When present it is the source of truth: tank, objects and coupling above are its cooked result.
     graph: dict[str, Any] | None = None
     # The scene's own animation store (format 21, docs/plans/rig-foundation.md): animation layers over any owner's
-    # channels and channels of owners that keep none themselves, frames at settings.fps. None: nothing (older files).
+    # channels and channels of owners that keep none themselves, frames at settings.fps. None: nothing.
     # Every owner's channels are read together through orrunfx.scene.anim_store.scene_store.
     anim: dict[str, Any] | None = None
 
@@ -1476,13 +1452,12 @@ class Scene:
 
     def ground_height(self) -> float:
         """Where the ground lies when there is no tank [m]: 0, but in open sea its bed (far down when that is deep)."""
-        if self.settings.open_water:
-            river = [b.ground for b in self.liquid_bodies if b.flow in RIVER_FLOWS]
-            if river and not any(river):  # (one part with ground holds the river, as it does its water)
-                return -NO_BED
-            for b in self.liquid_bodies:
-                if b.ocean_wind > 0:
-                    return float(b.hi[2]) - (float(b.ocean_depth) if b.ocean_depth > 0 else NO_BED)
+        river = [b.ground for b in self.liquid_bodies if b.flow in RIVER_FLOWS]
+        if river and not any(river):  # (one part with ground holds the river, as it does its water)
+            return -NO_BED
+        for b in self.liquid_bodies:
+            if b.ocean_wind > 0:
+                return float(b.hi[2]) - (float(b.ocean_depth) if b.ocean_depth > 0 else NO_BED)
         return 0.0
 
     # -- serialization ----------------------------------------------------
@@ -1533,7 +1508,6 @@ class Scene:
             markers=[dict(m) for m in data.get("markers", [])],
             sounds=[dict(x) for x in data.get("sounds") or []],
             views=[dict(v) if isinstance(v, dict) else v for v in data.get("views", [])],
-            node_layout={k: list(v) for k, v in data.get("node_layout", {}).items()},
             bricks=[dict(b) if isinstance(b, dict) else b for b in data.get("bricks", [])],
             render=render_settings_from_dict(data.get("render") or {}),
             matches=json.loads(json.dumps(data["matches"])) if data.get("matches") else [],
@@ -1545,7 +1519,7 @@ class Scene:
 
     def save(self, path: str | Path) -> None:
         """Write the scene as JSON, atomically: a crash or kill mid-save leaves the previous file intact.
-        The file starts with its format version (scene/fileformat.py), so later builds can migrate it."""
+        The file starts with its format version (scene/fileformat.py), so another build can tell it is not its own."""
         from .. import __version__
         from . import fileformat
 
@@ -1565,8 +1539,7 @@ class Scene:
     def load(cls, path: str | Path) -> Scene:
         from . import fileformat
 
-        data, _ = fileformat.migrate(json.loads(Path(path).read_text(encoding="utf-8")))
-        return cls.from_dict(data)
+        return cls.from_dict(fileformat.check(json.loads(Path(path).read_text(encoding="utf-8"))))
 
 
 def _anim_store(d) -> dict | None:

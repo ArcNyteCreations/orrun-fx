@@ -48,9 +48,6 @@ FIELDS: dict[str, dict[str, tuple]] = {
     "stepped": {"step": ("number", 2.0, 1e-3, BIG), "offset": ("number", 0.0, -BIG, BIG)},
 }  # fmt: skip
 TYPES = tuple(sorted(FIELDS))
-# what modifiers could be before scene format 41: a run of these alone is worked out the way it always was (curve.py)
-_OLD = {"noise": {"type", "strength", "scale", "phase", "seed"}, "stepped": {"type", "step", "offset"}, "limits": {"type", "min", "max"},
-        "cycles": {"type"}}  # fmt: skip
 QUARTER = 4  # spring steps a frame
 FORGOTTEN = 21.0  # a spring's start counts for exp(-this) of itself
 MOST_POINTS = 1000
@@ -61,10 +58,6 @@ _lock = threading.Lock()
 
 class ModifierError(ValueError):
     """A modifier that cannot work; the message says why."""
-
-
-def old(m: dict) -> bool:
-    return set(m) <= _OLD.get(m.get("type", ""), set())
 
 
 def of(m: dict, name: str):
@@ -362,7 +355,7 @@ def reach(mods: list[dict]) -> tuple[float, float]:
             back, on = back + n, on + n
         elif m["type"] in ("lag", "spring"):
             on = math.inf
-        elif m["type"] == "stepped" and not old(m):
+        elif m["type"] == "stepped":
             on += float(of(m, "step"))
         elif m["type"] == "cycles" or (m["type"] == "limits" and (m.get("min_frame") is not None or m.get("max_frame") is not None)):
             back = on = math.inf

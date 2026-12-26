@@ -146,13 +146,3 @@ def test_pose_edits_keep_the_walk_root_track(packages):
     c = e.scene.find("hero")
     after = [root_at(c, float(t)) for t in times]
     assert np.allclose(before, after, atol=1e-5)
-
-
-def test_older_euler_shots_are_not_changed_behind_the_animator(packages):
-    e = engine(packages["biped"])
-    e.char_rig_key("hero", 0.0, {"upperarm.L": {"flex": 30.0}})
-    e.set_param("hero", "blend", "euler")
-    with pytest.raises(CommandError):  # other keys would blend differently
-        e.char_rig_import_bvh("hero", WALK, start=1.0)
-    e.char_rig_import_bvh("hero", WALK, start=0.0)  # the clip replaces every key: nothing else changes
-    assert e.scene.find("hero").blend == "limits"

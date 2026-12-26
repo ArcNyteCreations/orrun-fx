@@ -51,7 +51,7 @@ SUBMIT = 4  # most substeps in one submit
 RHO_AIR = 1.2  # kg/m^3: spray drag
 CD_DROP = 0.47  # drag coefficient of a droplet
 STATE = (("x", 3), ("v", 3), ("C", 9), ("flag", 1))
-INFO_FMT = "<36Q10iQ26fQifQ2iQQi4x"
+INFO_FMT = "<36Q10iQ26fQifQ2iQQ"
 VIS, TEN = 25, 6  # flip.slang: floats per cell for viscosity and surface tension
 SACC, SFL, SMAT = 14, 19, 4  # flip.slang: per cell and per material of the MPM material in the water
 WATER_VISCOSITY = 1.0e-3  # Pa s, 20 C: the drag on grains
@@ -134,12 +134,10 @@ class FlipCore:
         self.n_tris = self.n_verts = 0
         self.n_sheet = 0
         self.sheet_scale = 1.0
-        self.sheet_by_mass = True  # cloth's push spreads by the water there; False: scenes before format 24
         self.sed = None  # MPM material in the water: (MpmCore, solid share, 1 / grain size, porous) per material
         self.n_sed = 0
-        self.fill_pores = True  # no false air pockets in a wet bed (scene.settings.tight_beds)
         self._sed_solid = False
-        self.ocean = None  # open water round this one: flip/ocean.py's OceanTank or flip/patches.py's Patches
+        self.ocean = None  # open water round this one: flip/patches.py's Patches
         self.taps = None  # water coming in and going out (flip/taps.py)
         self.heat = None  # liquid that cools and hardens (flip/heat.py)
         self.least_rate = 0.0  # substeps a second at least
@@ -262,9 +260,9 @@ class FlipCore:
                           self.sheet_scale, self.viscosity / self.density, self.tension / self.density,
                           math.cos(wall), math.sin(wall),
                           self._addr(b.get("ocean_info")), 1 if self.ocean is not None else 0, self.still_drag,
-                          self._addr(b.get("mg_info")), int(self.sheet_by_mass),
-                          len(self.taps.flows) if self.taps is not None else 0, self._addr(b.get("tap_info")),
-                          self._addr(b.get("heat_info")), 1 if self.heat is not None else 0)
+                          self._addr(b.get("mg_info")),
+                          len(self.taps.flows) if self.taps is not None else 0, 1 if self.heat is not None else 0,
+                          self._addr(b.get("tap_info")), self._addr(b.get("heat_info")))
         if "info" not in b:
             b["info"] = buffer(self.dev, 512)
         b["info"].copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -616,7 +614,7 @@ class FlipCore:
                 self.heat.record_flow(rec, h)
             if self.n_sed:
                 self._cells(rec, "fls_faces", h, C_GRID)
-                for off in (0, 1, 2) if self.fill_pores else ():
+                for off in (0, 1, 2):
                     self._cells(rec, "fls_fill", h, C_GRID, off)
             if self.tension > 0:
                 for off in self.ten_passes:

@@ -489,13 +489,6 @@ def test_building_again_keeps_a_follow_camera_of_your_own():
     assert sum(n["type"] == "follow_camera" for n in e.scene.graph["nodes"].values()) == 1
 
 
-def test_every_node_with_a_newer_version_can_be_upgraded():
-    for name, versions in G.NODE_VERSIONS.items():
-        for v, t in versions.items():
-            if t.upgrade is not None and v - 1 in versions:
-                assert set(t.upgrade(dict(versions[v - 1].defaults))) == set(t.params), f"{name} {v}"
-
-
 def test_a_zoom_alone_keeps_its_keys():
     """A lens change with the camera still is part of the way, so the ground gets finer for it."""
     t = np.arange(21.0)

@@ -17,7 +17,7 @@ from orrunfx.flip.core import FlipCore
 from orrunfx.flip.ocean import Ocean
 from orrunfx.flip.patches import Patches, Sea
 side, dx, how, mg = float(sys.argv[1]), float(sys.argv[2]), sys.argv[3], sys.argv[4] == "grids"
-o = Ocean(wind=11, fetch=8000, shortest=8 * dx, seed=2, as_saved=sys.argv[4] == "before")  # (before: the older tables too)
+o = Ocean(wind=11, fetch=8000, shortest=8 * dx, seed=2)
 none = np.zeros((0, 3), np.float32)
 c = FlipCore(dx, none, none, origin=(0, 0, 0), multigrid=mg)
 p = Patches(c, Sea(o, 0.0), reach=side / 2)
@@ -54,7 +54,7 @@ def times() -> None:
     from orrunfx.coupling.together_profile_gpu import COUNT
 
     for args in ((12, 0.25, "time", "grids"), (12, 0.25, "time", "plain"), (25, 0.25, "time", "grids"),
-                 (50, 0.25, "time", "plain"), (50, 0.25, "time", "grids"), (50, 0.25, "time", "before"), (50, 0.25, "kernels", "grids"),
+                 (50, 0.25, "time", "plain"), (50, 0.25, "time", "grids"), (50, 0.25, "kernels", "grids"),
                  (50, 0.25, "host", "grids"), (25, 0.125, "time", "plain"), (25, 0.125, "time", "grids")):
         try:
             out = gate.run(COUNT + SEA, *args)

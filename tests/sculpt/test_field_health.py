@@ -4,6 +4,7 @@ where they should (part B) and the Project brush reaches its target (part C)."""
 
 from __future__ import annotations
 
+import contextlib
 import json
 import platform
 import sys
@@ -16,6 +17,7 @@ from orrunfx_testing import check_speed
 from scipy.spatial import cKDTree
 
 from orrunfx.core.commands import CommandError, Engine
+from orrunfx.sculpt import gens
 from orrunfx.sculpt import health as H
 from orrunfx.sculpt import layer as LY
 from orrunfx.sculpt.brushes import BRUSHES
@@ -26,7 +28,15 @@ ON_BUMPS = ("relax", "edge", "fillet", "rotate", "twist")
 
 
 def _stroke(brush, **kw):
-    return {"brush": brush, "radius": 0.03, "strength": 1.0, "dabs": T._arc(), "remeasure": True, **kw}
+    return {"brush": brush, "radius": 0.03, "strength": 1.0, "dabs": T._arc(), **kw}
+
+
+@contextlib.contextmanager
+def _as_the_dabs_left_it():
+    """Strokes without the re-measure at their end, to compare with."""
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(gens, "_remeasure", lambda s, base_fn: None)
+        yield
 
 
 def _surface(f, lo, hi, n):
@@ -62,19 +72,11 @@ def test_five_strokes_leave_true_distances(brush):
     assert np.percentile(slope, 99) <= H.GOOD_STEEP, f"{brush}: slope {np.percentile(slope, 99):.2f}"
 
 
-@pytest.mark.parametrize("brush", ["clay", "clay_strips", "grab", "multiplane_scrape"])
-def test_the_old_way_did_not(brush):
-    """What the re-measure is for: without it the same strokes fail the check above."""
-    f = T._run(T._ball, [_stroke(brush, remeasure=False)] * 5).field(None, T._ball)
-    p = _changed(f, T._ball)
-    slope, _turn = H.gradient(f, p[np.abs(f(p)) < C], C)
-    assert np.percentile(slope, 99) > 1.8
-
-
 @pytest.mark.parametrize("brush", ["draw", "clay", "clay_strips", "crease", "pinch", "smooth", "inflate", "grab"])
 def test_remeasuring_keeps_the_stroke_where_it_was(brush):
     f = T._run(T._ball, [_stroke(brush)]).field(None, T._ball)
-    old = T._run(T._ball, [_stroke(brush, remeasure=False)]).field(None, T._ball)
+    with _as_the_dabs_left_it():
+        old = T._run(T._ball, [_stroke(brush)]).field(None, T._ball)
     p = _surface(old, (-0.04, -0.04, 0.06), (0.04, 0.04, 0.13), 60_000)
     p = p[np.abs(old(p) - T._ball(p)) > 0.02 * C]
     assert np.percentile(np.abs(f(p)), 99) <= 0.1 * C
@@ -97,7 +99,7 @@ def test_a_snake_hook_does_not_grow_rounding():
 
     def run(nudge):
         dabs = [[x + nudge, y + nudge, z + nudge, pr] for x, y, z, pr in T._arc()]
-        d = {"brush": "snake_hook", "radius": 0.03, "strength": 0.8, "dabs": dabs, "symmetry": "y", "remeasure": True}
+        d = {"brush": "snake_hook", "radius": 0.03, "strength": 0.8, "dabs": dabs, "symmetry": "y"}
         return T._run(T._bumpy, [d, d]).field(None, T._bumpy)(p)
 
     assert np.abs(run(0.0) - run(1e-15)).max() < 0.01 * C
@@ -105,7 +107,7 @@ def test_a_snake_hook_does_not_grow_rounding():
 
 def test_a_tall_build_up_is_all_there():
     """A pull far past the 8 cells a page holds: the bounds reach its tip and the field finds it from outside."""
-    pull = {"brush": "snake_hook", "radius": 0.03, "strength": 1.0, "remeasure": True,
+    pull = {"brush": "snake_hook", "radius": 0.03, "strength": 1.0,
             "dabs": [[0.0, 0.0, T.R + 0.004 * i, 1.0] for i in range(26)]}  # fmt: skip
     lg = T._run(T._ball, [pull])
     f = lg.field(None, T._ball)
@@ -124,20 +126,21 @@ def test_remeasure_costs_less_than_the_stroke():
 
     d = {"brush": "clay", "radius": 0.1, "strength": 1.0, "dabs": T._arc(60, 0.05)}  # 25 cells: a usual brush
 
-    def run(**kw):
+    def run():
         t = time.perf_counter()
-        T._run(T._ball, [{**d, **kw}])
+        T._run(T._ball, [d])
         return time.perf_counter() - t
 
     run()
-    plain = min(run() for _ in range(3))
-    both = min(run(remeasure=True) for _ in range(3))
+    with _as_the_dabs_left_it():
+        plain = min(run() for _ in range(3))
+    both = min(run() for _ in range(3))
     check_speed(both < 2.0 * plain, f"a stroke took {plain:.2f} s, re-measured {both:.2f} s")
 
 
 @pytest.mark.parametrize("n", [3, 6, 8])
 def test_radial_copies_are_the_same_stroke_turned(n):
-    d = {"brush": "draw", "radius": 0.02, "strength": 1.0, "radial": n, "radial_axis": "z", "remeasure": True,
+    d = {"brush": "draw", "radius": 0.02, "strength": 1.0, "radial": n, "radial_axis": "z",
          "dabs": [[0.07, y, float(np.sqrt(T.R**2 - 0.07**2 - y * y)), 1.0] for y in np.linspace(-0.01, 0.01, 5)]}
     f = T._run(T._ball, [d], near=(0.0, 0.0, 0.0)).field(None, T._ball)
     p = np.random.default_rng(0).normal(size=(4000, 3))
@@ -158,32 +161,18 @@ def _engine():
     return e
 
 
-def test_new_strokes_are_healthy_and_old_layers_stay_as_saved():
+def test_strokes_are_healthy():
     e = _engine()
     d = {"brush": "clay", "radius": 0.03, "strength": 1.0, "dabs": T._arc()}
     layer = e.sculpt_stroke("ball", d)["layer"]
     for _ in range(3):
         e.sculpt_stroke(layer, d)
-    p = e.scene.graph["nodes"][layer]["params"]
-    assert all(s["remeasure"] for s in json.loads(p["strokes"]))
     h = e.sculpt_health(layer, 3000)
-    assert h["healthy"] and h["old_strokes"] == 0, h
-    old = [{k: v for k, v in s.items() if k != "remeasure"} for s in json.loads(p["strokes"])]
-    e.set_node_param(layer, "strokes", json.dumps(old))
-    e.sculpt_stroke(layer, d)
-    strokes = json.loads(e.scene.graph["nodes"][layer]["params"]["strokes"])
-    assert not any(s.get("remeasure") for s in strokes)  # one way per layer
-    h = e.sculpt_health(layer, 3000)
-    assert h["old_strokes"] == 5 and not h["healthy"], h
-    assert e.sculpt_remeasure(layer)["strokes"] == 5
-    h = e.sculpt_health(layer, 3000)
-    assert h["healthy"] and h["old_strokes"] == 0, h
-    e.undo()
-    assert e.sculpt_health(layer, 1000)["old_strokes"] == 5
+    assert h["healthy"], h
 
 
 def test_a_partial_erase_leaves_true_distances():
-    clay, erase = _stroke("clay"), {"brush": "erase", "radius": 0.04, "dabs": T._arc(), "remeasure": True}
+    clay, erase = _stroke("clay"), {"brush": "erase", "radius": 0.04, "dabs": T._arc()}
     for s in (0.15, 0.3, 0.6):
         f = T._run(T._ball, [clay, clay, {**erase, "strength": s}]).field(None, T._ball)
         p = _changed(f, T._ball)
@@ -200,7 +189,9 @@ def _block(p):
 def test_along_a_sharp_edge(brush):
     """True distances there too. The edge itself moves by part of a cell: a grid holds no edge sharper than one."""
     s = _stroke(brush, dabs=[[0.06, y, 0.1, 1.0] for y in np.linspace(-0.03, 0.03, 13)])
-    was, now = (T._run(_block, [{**s, "remeasure": r}]).field(None, _block) for r in (False, True))
+    with _as_the_dabs_left_it():
+        was = T._run(_block, [s]).field(None, _block)
+    now = T._run(_block, [s]).field(None, _block)
     lo, hi = [0.02, -0.05, 0.05], [0.12, 0.05, 0.16]
     a, b = _surface(was, lo, hi, 400_000), cKDTree(_surface(now, lo, hi, 400_000))
     a = a[(np.abs(a[:, 1]) < 0.045) & (a[:, 0] > 0.03) & (a[:, 2] > 0.06)]
@@ -217,22 +208,6 @@ def test_a_trim_stays_healthy():
     n = e.sculpt_trim("ball", "box", [[-0.1, -1], [1, 1]], top, "cut")["boolean"]
     h = e.sculpt_health(n, 4000)
     assert h["healthy"] and h["steepest"] <= 1.05, h
-
-
-def test_an_old_snake_hook_keeps_its_shape_when_measured_again():
-    e = _engine()
-    dabs = [[0.0, 0.0, 0.1 + 0.004 * i, 1.0] for i in range(8)]
-    layer = e.sculpt_stroke("ball", {"brush": "clay", "radius": 0.02, "strength": 0.1, "dabs": T._arc(3)})["layer"]
-    e.set_node_param(layer, "strokes", json.dumps([{"brush": "snake_hook", "radius": 0.03, "strength": 1.0,
-                                                    "dabs": dabs}]))  # fmt: skip
-
-    def top():
-        z = np.linspace(0.05, 0.16, 5001)
-        return z[e.field(layer).distance(np.c_[np.zeros((5001, 2)), z]) < 0].max()
-
-    was = top()
-    e.sculpt_remeasure(layer)
-    assert abs(top() - was) < 0.5 * e.sculpt_health(layer, 1000)["cell"]
 
 
 def test_a_deleted_project_target_is_said():

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Flux-form (conservative) scalar advection, gas_domain / pyro_preset version 2: smoke keeps its mass, leaves
+"""Flux-form (conservative) scalar advection: smoke keeps its mass, leaves
 only through open sides, stays non-negative and bounded."""
 
 from __future__ import annotations
@@ -69,9 +69,3 @@ def test_a_new_domain_solves_its_air_in_full_and_the_ready_made_fires_take_the_f
     assert [d.air for d in _cook("gas_domain", {}).gas_domains] == ["full"]
     for fire in ("campfire", "torch", "candle", "wreckage_fire"):
         assert [d.air for d in _cook("pyro_preset", {"preset": fire}).gas_domains] == ["fast"], fire
-
-
-def test_nodes_are_conservative():
-    for kind, params in (("gas_domain", {"lo": (0, 0, 0), "hi": (0.8, 0.8, 0.8)}),
-                         ("pyro_preset", {"preset": "torch", "scale": 0.5})):
-        assert [d.advection for d in _cook(kind, params).gas_domains] == ["conservative"], kind

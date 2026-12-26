@@ -518,9 +518,6 @@ class AnimTools:
             c = self._find(owner)
             chans, how = dict(c.channels), blend or c.blend
             rest = [k.time * c.fps for k in c.keys if not k.pose and k.root is None]
-            if c.blend == "euler" and _breaks_poses(chans, rest, new):
-                raise _err(f"{owner} has an older shot's in-betweens (blend 'euler'), where part of a pose key cannot be "
-                           "edited alone: edit whole poses, or set its blend to 'limits' first")  # fmt: skip
             if c.blend == "limits" and (blend or _breaks_poses(chans, rest, new)):
                 keys = [{"time": k.time, "pose": {j: list(v) for j, v in k.pose.items()},
                          **({} if k.root is None else {"root": list(k.root)})} for k in c.keys]  # fmt: skip

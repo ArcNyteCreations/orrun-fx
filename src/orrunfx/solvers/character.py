@@ -50,7 +50,7 @@ def root_at(c: Character, t: float) -> tuple[float, float, float, float] | None:
 
 def base_root_at(c: Character, t: float) -> tuple[float, float, float, float] | None:
     """``root_at`` from the keys alone, without live in-betweens and layers."""
-    if getattr(c, "blend", "euler") == "curves":
+    if c.blend == "curves":
         got = _curves(c, t).root
         return None if got is None else (float(got[0]), float(got[1]), float(got[2]), float(got[3]))
     pts = [(k.time, k.root) for k in c.keys if getattr(k, "root", None) is not None]
@@ -201,7 +201,7 @@ def character_pose(c: Character, t: float, lim=None, skel=None, velocity: bool =
 
     fps = float(getattr(c, "fps", 24.0))
     post = None
-    if getattr(c, "blend", "euler") != "curves" or getattr(c, "live", None) or getattr(c, "layers", None):
+    if c.blend != "curves" or getattr(c, "live", None) or getattr(c, "layers", None):
         def post(p):
             p.rotations = {j: np.asarray(v, float) for j, v in pose_at(c, p.t / fps, lim).items()}
             r = root_at(c, p.t / fps)
@@ -219,8 +219,7 @@ def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     on their own; the joints' degrees of freedom blended this way are projected inside the limits together.
     ``blend == "limits"`` (scene format 3) blends the joints' own degrees of freedom and brings an
     in-between that leaves the body's anatomical limits back inside (:meth:`JointLimits.project`); joints
-    the rig gives no degrees of freedom blend their Euler angles. ``"euler"`` (older scenes) blends each
-    Euler angle on its own, and keyed times give the key exactly. ``lim``: the package's joint limits,
+    the rig gives no degrees of freedom blend their Euler angles. ``lim``: the package's joint limits,
     when the caller has them. Live in-betweens and layers (format 28) are included."""
     if not (getattr(c, "live", None) or getattr(c, "layers", None)):
         return base_pose_at(c, t, lim)
@@ -231,12 +230,12 @@ def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
 
 def base_pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     """``pose_at`` from the keys alone, without live in-betweens and layers."""
-    if getattr(c, "blend", "euler") == "curves":
+    if c.blend == "curves":
         return {j: v.copy() for j, v in _curves(c, t).rotations.items()}
     if not c.keys:
         return {}
     keys = c.keys
-    if getattr(c, "blend", "euler") == "channels":
+    if c.blend == "channels":
         return _channels_at(c, t, lim)
     if t <= keys[0].time:
         return _blend(c, keys[0], keys[0], 0.0, lim)
@@ -254,8 +253,6 @@ def _blend(c: Character, a, b, w: float, lim) -> dict[str, np.ndarray]:
         va = np.asarray(a.pose.get(j, (0.0, 0.0, 0.0)), float)
         vb = np.asarray(b.pose.get(j, (0.0, 0.0, 0.0)), float)
         out[j] = (1.0 - w) * va + w * vb
-    if getattr(c, "blend", "euler") != "limits":
-        return out
     if lim is None:
         lim = rig_limits(c.package)
         if lim is None:  # no package to read limits from: Euler blend
@@ -443,7 +440,7 @@ def motion_signature(c: Character, fps: float) -> tuple:
     path = os.path.abspath(c.package)
     return ((path, os.path.getmtime(path)),
             tuple((k.time, tuple(sorted((j, tuple(v)) for j, v in k.pose.items()))) for k in c.keys),
-            repr(sorted((c.muscles or {}).items())), float(fps), getattr(c, "blend", "euler"),
+            repr(sorted((c.muscles or {}).items())), float(fps), c.blend,
             repr(sorted((getattr(c, "channels", None) or {}).items())),
             repr([getattr(c, n, None) or [] for n in ("layers", "contacts", "live")]))  # fmt: skip
 

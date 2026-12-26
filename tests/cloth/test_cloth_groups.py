@@ -64,9 +64,6 @@ def test_unified_takes_the_groups_auto_gave_vbd_in_new_files_only():
     p = G.plan(s, available=on)
     assert p.group_of("a").backend == "unified" and p.group_of("c").backend == "zozo"  # hero stays ZOZO for now
     assert "Auto -> Unified" in G.plan_text(p)
-    s.settings.cloth_unified = False  # a file from before format 20
-    assert G.plan(s, available=on).group_of("a").backend == "vbd"
-    s.settings.cloth_unified = True
     s.hardware.append(Hardware(name="buckle", position=(0.2, 0.3, 1.05), half_extents=(0.02, 0.02, 0.02)))
     p = G.plan(s, available=on)
     assert p.group_of("a").backend == "unified" == p.group_of("buckle").backend  # rigid pieces ride in it too
@@ -76,8 +73,6 @@ def test_unified_takes_the_groups_auto_gave_vbd_in_new_files_only():
     s.straps.append(Strap("strap", (0.2, 0.3, 1.3), (0.2, 0.3, 1.08), width=0.02, across=(1, 0, 0)))
     s.attachments += [Attachment("strap", "start", "world"), Attachment("strap", "end", "buckle")]
     assert G.plan(s, available=on).group_of("buckle").backend == "unified"  # a free piece hanging on cloth
-    s.settings.cloth_unified_hung = False  # a file from before format 29
-    assert G.plan(s, available=on).group_of("buckle").backend == "vbd"
 
 
 def test_pin_conflict_in_one_group_follows_the_first_and_says_so():
@@ -104,12 +99,6 @@ def test_heavier_group_is_solved_first_and_handed_over_to_the_lighter_one():
     assert p.backends == ["zozo", "vbd"] and p.handover == [("group 1", "group 2")]
 
 
-def test_old_scene_keeps_the_scene_wide_setting_exactly():
-    s = scene(tunic("a", 0.0), tunic("c", 5.0), cloth_groups=False, cloth_backend="vbd")
-    p = G.plan(s)
-    assert p.legacy and len(p.groups) == 1 and p.backends == ["vbd"]
-
-
 def test_commands_report_the_plan_and_check_pins():
     e = Engine()
     e.scene = scene(tunic("a", 0.0), tunic("c", 5.0))
@@ -118,8 +107,6 @@ def test_commands_report_the_plan_and_check_pins():
     e.set_param("a", "pin", "vbd")
     out = e.cloth_plan()
     assert [g["pinned"] for g in out["groups"]] == ["vbd", ""] and "Fast (pinned)" in out["text"]
-    with pytest.raises(CommandError):
-        e.set_settings(cloth_groups="yes")
 
 
 class Fake:

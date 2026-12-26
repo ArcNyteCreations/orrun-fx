@@ -9,7 +9,6 @@ nodegraph.py, so cooking stays cached, repeatable and driveable by an agent.
 from __future__ import annotations
 
 import math
-from dataclasses import replace
 
 import numpy as np
 
@@ -17,7 +16,7 @@ from ..scene.scene import RigidBox
 from . import native, rows, spill
 from . import params as P
 from .geometry import CLASSES, MAX_SPILL_ELEMENTS, Geometry, GeometryError, _check_size, pattern_mask
-from .nodegraph import NODE_VERSIONS, Bundle, GraphError, Socket, node
+from .nodegraph import Bundle, GraphError, Socket, node
 from .params import ParamSpec
 
 GEO_IN = Socket("geometry", "geometry")
@@ -163,19 +162,6 @@ def _line(ctx, inputs, p):
       outputs=[GEO_OUT],
       summary="One point for each object")
 def _objects_to_points(ctx, inputs, p):
-    """One point per rigid box on the wire, with its settings as attributes (name, kind, density, v,
-    scale = half size), so attribute and group nodes can read and change them. Copy to Points turns them back
-    into objects."""
-    b: Bundle | None = inputs["objects"]
-    if b is None:
-        raise GraphError(f"node {ctx.node_id!r}: nothing is wired into 'objects'")
-    return {"geometry": bundle_to_geometry(replace(b, liquid_bodies=()))}
-
-
-@node("objects_to_points", "Objects to Points", "geometry", "geometry", inputs=[Socket("objects", "objects")],
-      outputs=[GEO_OUT], version=2, upgrade=dict,
-      summary="One point for each object")
-def _objects_to_points_v2(ctx, inputs, p):
     """One point per rigid box or body of water on the wire, with its settings as attributes (name, kind, density, v,
     scale = half size), so attribute and group nodes can read and change them. Copy to Points turns them back
     into objects."""
@@ -580,48 +566,23 @@ def _blast(ctx, inputs, p):
                 "pivot": (0.0, 0.0, 0.0), "group": ""},
       summary="Moves by {translate:pos}, turns {rotate:pos}, scales {scale}")  # fmt: skip
 def _transform_geometry(ctx, inputs, p):
-    """Move, rotate and scale points (all, or a point group). N and v turn with them."""
-    g = _need(inputs, ctx).copy()
+    """Move, rotate and scale points (all, or a point group). N and v turn with them, on points, corners and faces."""
+    whole = _need(inputs, ctx)
+    g = whole.copy()
     m = g.select("point", p["group"])
     R = _rotation(p["rotate"])
     scale = np.asarray(p["scale"], dtype=np.float64)
-    # the compiled core when installed (core/native.py); a mask that selects everything is dropped there
+    # the compiled core (core/native.py); a mask that selects everything is dropped there
     g.attribs["point"]["P"] = native.transform_points(g.P, R @ np.diag(scale), p["pivot"], p["translate"], m)
-    for vec in ("v", "N"):
-        if g.has_attrib("point", vec) and g.read("point", vec).shape[1:] == (3,):
-            if vec == "v":
-                g.attribs["point"][vec] = native.transform_points(g.read("point", vec), R, mask=m)
-                continue
-            # version 1 rotates normals, then divides by the scale (n' = S^-1 R n), then unit length. Exact
-            # for uniform scale; the correct R S^-1 n for non-uniform scale needs a node version 2
-            # (docs/SCENE_FORMAT.md: a shipped node never changes in place)
-            inv = np.where(scale == 0, 0.0, 1.0 / np.where(scale == 0, 1.0, scale))
-            a = native.transform_points(g.read("point", vec), np.diag(inv) @ R, mask=m)
-            g.attribs["point"][vec] = native.unit_rows(a, m)
     if g.refs:
         from . import instances
 
         M = instances.matrices(g)
         M[:, :3, :3] = R @ np.diag(scale) @ M[:, :3, :3]
         g = instances.place(g, M, m)
-    return {"geometry": g}
-
-
-_TRANSFORM = NODE_VERSIONS["transform_geometry"][1]
-
-
-@node("transform_geometry", "Transform Geometry", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT], version=2,
-      upgrade=dict, params=_TRANSFORM.params, defaults=_TRANSFORM.defaults)  # (the same settings; version 1 leaves the normals of corners and faces as they were)
-def _transform_geometry_v2(ctx, inputs, p):
-    """Move, rotate and scale points (all, or a point group). N and v turn with them, on points, corners and faces."""
-    whole = _need(inputs, ctx)
-    g = _transform_geometry(ctx, inputs, p)["geometry"]
-    m = whole.select("point", p["group"])
-    R = _rotation(p["rotate"])
-    scale = np.asarray(p["scale"], dtype=np.float64)
     away = R @ np.diag(np.where(scale == 0, 0.0, 1.0 / np.where(scale == 0, 1.0, scale)))
     for cls in ("point", "vertex", "prim"):
-        has = [k for k in ("v", "N") if (cls, k) != ("point", "v") and whole.has_attrib(cls, k) and whole.read(cls, k).shape[1:] == (3,)]
+        has = [k for k in ("v", "N") if whole.has_attrib(cls, k) and whole.read(cls, k).shape[1:] == (3,)]
         if not has:
             continue
         moved = m if cls == "point" else m[whole.vertex_point]
@@ -654,52 +615,12 @@ def _merge_geometry(ctx, inputs, p):
 
 
 @node("scatter", "Scatter", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
-      params={"count": ParamSpec("Count", "", 0, MAX_SCATTER, 0, 10_000, 1, 0, integer=True, help="Points to make"),
+      params={"count": ParamSpec("Count", "", 0, MAX_SPILL_ELEMENTS, 0, 10_000, 1, 0, integer=True, help="Points to make"),
               "seed": _SEED, "group": ParamSpec("Prim group", text=True, max_len=512,
                                                 help="Only scatter on these faces; empty for all")},
       defaults={"count": 100, "seed": 0, "group": ""},
       summary="{count} points scattered over the surface[, only on group {group}]")
 def _scatter(ctx, inputs, p):
-    """Random points on the faces, evenly spread by area. Each point records the face it came from
-    (sourceprim) and the face's normal (N)."""
-    g = _need(inputs, ctx)
-    tris, owner = g.triangles()
-    keep = g.select("prim", p["group"])[owner] if len(owner) else np.zeros(0, dtype=bool)
-    tris, owner = tris[keep], owner[keep]
-    n = _int(p["count"])
-    if not len(tris):
-        if n:
-            raise GraphError(f"node {ctx.node_id!r}: nothing to scatter on (no closed faces in the input)")
-        return {"geometry": Geometry()}
-    a, b, c = g.P[tris[:, 0]], g.P[tris[:, 1]], g.P[tris[:, 2]]
-    cross = np.cross(b - a, c - a)
-    area = np.linalg.norm(cross, axis=1) / 2
-    if area.sum() <= 0:
-        raise GraphError(f"node {ctx.node_id!r}: the faces have no area")
-    rng = np.random.Generator(np.random.PCG64(p["seed"]))
-    pick = rng.choice(len(tris), size=n, p=area / area.sum())
-    r1, r2 = rng.random(n), rng.random(n)
-    s = np.sqrt(r1)
-    w = np.stack([1 - s, s * (1 - r2), s * r2], axis=1)
-    pts = w[:, :1] * a[pick] + w[:, 1:2] * b[pick] + w[:, 2:] * c[pick]
-    out = Geometry.from_points(pts)
-    ln = np.linalg.norm(cross[pick], axis=1, keepdims=True)
-    out.set_attrib("point", "N", cross[pick] / np.where(ln > 0, ln, 1))
-    out.set_attrib("point", "sourceprim", owner[pick].astype(np.int64), type="int")
-    return {"geometry": out}
-
-
-def _upgrade_scatter_v1(p: dict) -> dict:
-    return dict(p)  # same parameters; version 2 draws different (but as evenly spread) random points
-
-
-@node("scatter", "Scatter", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT], version=2,
-      upgrade=_upgrade_scatter_v1,
-      params={"count": ParamSpec("Count", "", 0, MAX_SPILL_ELEMENTS, 0, 10_000, 1, 0, integer=True, help="Points to make"),
-              "seed": _SEED, "group": ParamSpec("Prim group", text=True, max_len=512,
-                                                help="Only scatter on these faces; empty for all")},
-      defaults={"count": 100, "seed": 0, "group": ""})
-def _scatter_v2(ctx, inputs, p):
     """Random points on the faces, evenly spread by area. Each point records the face it came from
     (sourceprim) and the face's normal (N). Makes billions of points across threads; an output bigger than
     RAM goes to disk. The points depend only on the seed and the faces, never on the thread count."""

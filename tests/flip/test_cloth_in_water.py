@@ -30,7 +30,7 @@ def test_the_water_takes_exactly_the_impulse_the_cloth_hands_it(vulkan):
     c.set_sheet(np.zeros((0, 3)), np.zeros((0, 3)))
 
 
-def _drop(two_way: bool):
+def _drop():
     from orrunfx.core.commands import Engine
     from orrunfx.scene.scene import Strap
 
@@ -39,8 +39,6 @@ def _drop(two_way: bool):
     e.create_object("liquid_body", "water", lo=[0.0, 0.0, 0.0], hi=[0.4, 0.4, 0.2], cell=0.02)
     e.scene.straps.append(Strap("sheet", (0.1, 0.2, 0.25), (0.3, 0.2, 0.25), width=0.2, across=(0, 1, 0),
                                 resolution=0.02, material="cotton"))  # fmt: skip
-    if not two_way:
-        e.scene.settings.cloth_unified = False  # a file from before format 20: cloth passes through water
     e.step(12)
     sim = e.sim
     return sim.solvers["cloth"].positions("sheet"), sim.solvers["liquid"].velocities()
@@ -48,8 +46,6 @@ def _drop(two_way: bool):
 
 def test_a_cotton_sheet_dropped_on_water_lands_on_it_and_leaves_it_calm(vulkan):
     pytest.importorskip("newton")
-    p, v = _drop(True)
+    p, v = _drop()
     assert 0.17 < p[:, 2].mean() < 0.21  # on the surface (0.2 m, within about a cell)
     assert np.abs(v).mean() < 0.02  # a 6 g sheet barely stirs 32 kg of water
-    p_old, _ = _drop(False)
-    assert p_old[:, 2].mean() < 0.05  # without the rule (older files) it falls through to the floor

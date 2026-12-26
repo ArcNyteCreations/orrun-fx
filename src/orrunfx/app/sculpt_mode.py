@@ -527,17 +527,7 @@ class SculptMode(QObject):
         h = self.health
         if not h or h.get("layer") != self.layer:
             return "Check Health"
-        if h["old_strokes"]:
-            return f"Re-measure {h['old_strokes']} Old Strokes"
         return f"Health: {'Good' if h['healthy'] else 'Stretched'} ({h['within'] * 100:.0f}%)"
-
-    def health_click(self) -> None:
-        h = self.health
-        if h and h.get("layer") == self.layer and h["old_strokes"]:
-            self.health = None
-            self.win.send_args("sculpt_remeasure", {"layer": self.layer})
-        else:
-            self.check_health()
 
     # -- gestures, masks and parts ----------------------------------------------------------------------------
     def load_marks(self) -> None:

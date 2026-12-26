@@ -32,7 +32,6 @@ import random
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, fields, replace
-from functools import partial
 from typing import Any
 
 from ..anim import curve as _C
@@ -49,39 +48,7 @@ from .geometry import GeometryError
 from .params import ParamSpec
 
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
-# parameters added after graphs were first saved: a file without them gets the default
-_HEAT_PARAMS = ("material", "temperature", "ambient", "convection", "emissivity", "contact")
 _MOTION = ("friction", "bounce", "spin", "move_damping", "turn_damping", "asleep")
-ADDED_OLD = {("terrain_to_field", "crags"): 0.0, ("terrain_to_field", "stones"): 0.0}  # what a file without the parameter gets where that is not the default: it looks as it did
-ADDED_PARAMS = {"terrain_to_field": ("crags", "crags_size", "stones"), "field_transform": ("pivot",), "rigid_box": ("sound_material", "rotation", *_MOTION),
-                "hair_roots": ("even",),
-                "hair_sim": ("hair_friction", "hair_volume", "hair_squash"), "hair_object": ("represents", "dry_time", "fur"),
-                "field_melt": ("liquid_until",), "breakable": ("inside", "shards", "dust_cloud", "breaks", "max_pieces", "bend", "rebar", "rebar_size",
-                                                             "active_from", "spots", "cracks", "fissure", *_MOTION), "sculpt_layer": ("gens",),
-                "gas_source": ("heat_release", "inflow_turbulence", "fire_power", "push_out", "ride_push", "model", "rotation", "grow", "skin", "speed",
-                               "spread", "substeps", "trails", "trail_speed", "trail_spread", "trail_size", "trail_time", "trail_least"),
-                # no box (Dec 21): every domain is open, old ones too (owner: nothing made needs the box kept)
-                "liquid_body": ("viscosity", "tension", "contact_angle", "foam", "foam_life", "ocean_wind",
-                                "ocean_fetch", "ocean_direction", "ocean_depth", "ocean_extent", "ocean_reach", "whitecaps", "ocean_height",
-                                "ocean_chop", "ocean_shortest", "ocean_alignment", "ocean_against", "ocean_peak", "foam_speed",
-                                "foam_rise", "foam_most", "foam_spray", "foam_bubbles", "step_cells", "most_steps",
-                                "surface_radius", "surface_smooth", "surface_detail", "flow", "flow_rate",
-                                "roughness", "map_cell", "on", "model", "rotation", "attach_to", "litres", "speed",
-                                "push_out", "inherit", "spread", "grow", "skin", "least_steps", "velocity", *_HEAT_PARAMS),
-                "liquid_points": _HEAT_PARAMS,
-                "gas_domain": ("pad", "max_tiles", "flame_brightness", "time_scale", "min_steps", "gravity_scale",
-                               "flame_vorticity", "smoke_color", "smoke_opacity", "smoke_scatter", "flame_tint"),
-                "pyro_preset": ("aim", "blast", "blast_spread", "trails"),
-                "mpm_domain": ("kill_below", "max_blocks"),
-                "mpm_body": P.MPM_POUR,
-                "scan_skin_import": ("parts", "normal_map", "recipe"), "field_boolean": ("steps",),
-                "field_quad_remesh": ("seams",), "field_spline": ("order", "knots", "knot_vector"),
-                "field_retopo": ("radial", "radial_axis"),
-                "text_shape": ("marks", "slant", "thicker", "edge", "edge_steps", "bold_font", "italic_font", "both_font", "small", "line_at", "line_thick"),
-                "energy_surface": ("tinted",),
-                "instance_on_points": ("random_turn", "random_size", "seed", "point_size", "face"),
-                "field_paint": ("detail",), "terrain_strata": ("vary",)}  # added with a default that keeps old
-# files behaving as before (docs/SCENE_FORMAT.md); a change of behaviour needs a new node version instead
 TAP_KEYS = ("on", "lo", "hi", "rotation", "velocity", "litres", "speed", "push_out", "inherit", "spread")  # what a tap or drain plays
 SWITCHES = (("liquid_body", "on"), ("force", "on"), ("mpm_body", "on"))  # on/off settings that take keyframes: 0 or 1, held until the next key
 SOLVER_KINDS = ("rigid", "liquid", "gas", "hair", "mpm")
@@ -179,7 +146,7 @@ class NodeType:
     makes: str | None = None  # "rigid_box" | "liquid_body": the node makes one object named after its id
     solver: str | None = None  # "rigid" | "liquid" for solver nodes
     time_dependent: bool = False  # its result changes with the frame even with no keys (a simulation node)
-    version: int = 1  # a behaviour change ships as a new version; old scenes keep the old one (docs/SCENE_FORMAT.md)
+    version: int = 1  # a person's own asset may have several (core/assets.py); the app's nodes have one
     upgrade: Callable | None = None  # params of version - 1 -> params of this version
     summary: str = ""  # the sentence on the node, from its settings (core/node_story.py): display only
     timed: Callable | None = None  # params -> whether keys kept inside the params change it by frame (Field Edit)
@@ -213,11 +180,11 @@ NODE_TYPES: dict[str, NodeType] = {}  # name -> the newest version (what new nod
 RUN_COOKS: dict[str, Callable] = {}
 RUN_DEPS: dict[str, Callable] = {}
 KEY_EXTRA: dict[str, Callable] = {}  # name -> extra(run, node_id) -> text hashed into its content key
-NODE_VERSIONS: dict[str, dict[int, NodeType]] = {}  # name -> every version still shipped, so old scenes cook
+NODE_VERSIONS: dict[str, dict[int, NodeType]] = {}  # name -> its versions; only a person's own assets have more than one (core/assets.py)
 
 
 def node_type(type_name: str, version: int | None = None) -> NodeType:
-    """A node type by name and version (newest when version is None or missing from an old file)."""
+    """A node type by name and version (newest when version is None)."""
     if type_name not in NODE_VERSIONS:
         raise GraphError(f"unknown node type {type_name!r}; choose from {sorted(NODE_TYPES)}")
     if version is None:
@@ -226,14 +193,14 @@ def node_type(type_name: str, version: int | None = None) -> NodeType:
     if got is None:
         newest = NODE_TYPES[type_name].version
         if isinstance(version, int) and not isinstance(version, bool) and version > newest:
-            raise GraphError(f"{NODE_TYPES[type_name].label} version {version} comes from a newer Orrun FX "
-                             f"(this build has up to version {newest}); update Orrun FX to open it")
+            raise GraphError(f"{NODE_TYPES[type_name].label} version {version} was saved by another version of Orrun FX "
+                             f"(this one has version {newest}); it can't be opened here")
         raise GraphError(f"{type_name!r} has no version {version!r}; versions are {sorted(NODE_VERSIONS[type_name])}")
     return got
 
 
 def type_for(n: dict) -> NodeType:
-    """The type of a node as stored in a graph (a node saved before versions existed is version 1)."""
+    """The type of a node as stored in a graph (without a version it is version 1)."""
     return node_type(n["type"], n.get("version", 1))
 
 
@@ -268,8 +235,8 @@ def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(
     """Register a node type. The function is ``cook(ctx, inputs, params) -> {output name: value}``.
 
     ``inputs[name]`` is the upstream value, ``None`` when nothing is wired in, or a list for a multi input.
-    To change how a shipped node behaves, register the same name again with ``version`` one higher and an
-    ``upgrade(params) -> params`` from the previous version; never edit the old one (docs/SCENE_FORMAT.md).
+    Change a node in place: there is one of each until the first release (docs/SCENE_FORMAT.md). ``version`` and
+    ``upgrade(params) -> params`` (from the previous version) are for the assets a person makes, which may change.
     ``summary`` is the sentence the node shows, written from its settings (template rules in core/node_story.py);
     a new version keeps the previous version's sentence unless it gives its own.
     """
@@ -295,6 +262,20 @@ def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(
         return fn
 
     return register
+
+
+DESCRIBED: dict[str, tuple] = {}  # name -> (label, category, class), the rest of node()'s arguments, the function
+
+
+def describe(name: str, *args, **kw):
+    """Keep a node's sockets and settings for core/point_nodes.py, which registers it as point code; the function under
+    this is its way for gas voxels."""
+
+    def keep(fn):
+        DESCRIBED[name] = args, {**kw, "help": kw.get("help") or (fn.__doc__ or "").strip()}, fn
+        return fn
+
+    return keep
 
 
 OBJ_IN = Socket("objects", "objects")
@@ -412,11 +393,14 @@ def breakable_params(b: Breakable) -> dict:
     }  # fmt: skip
 
 
+# cracks throw shards, and a piece that is hit hard breaks again there (docs/DESTRUCTION.md). The dust cloud stays off:
+# it brings a gas simulation with it, which costs more than all the rest
 @node("breakable", "Breakable", "source", "geometry", outputs=[OBJ_OUT], makes="breakable",
-      params=P.SPECS["breakable"], defaults=_BREAKABLE_DEFAULTS,
-      summary="A {half_extents*2} {material} solid that breaks into ~{pieces} pieces")
+      params=P.SPECS["breakable"], defaults=_BREAKABLE_DEFAULTS | {"shards": 400.0, "breaks": 1},
+      summary="A {half_extents*2} {material} solid that breaks into ~{pieces} pieces, and again where it is hit")
 def _breakable(ctx, inputs, p):
-    """A solid that breaks: cut into pieces in its material's pattern, glued until forces break the glue."""
+    """A solid that breaks: cut into pieces in its material's pattern, glued until forces break the glue. Cracks throw
+    shards; Dust cloud adds dust that hangs in the air; a piece hit hard enough breaks again round the hit."""
     from ..destruction.build import check
 
     b = breakable_from_params(ctx.node_id, p)
@@ -425,17 +409,6 @@ def _breakable(ctx, inputs, p):
     except ValueError as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
     return {"objects": Bundle(breakables=(b,), makers=((ctx.node_id, ctx.node_id),))}
-
-
-# version 2: cracks throw shards, and a piece that is hit hard breaks again there (docs/DESTRUCTION.md). The dust cloud
-# stays off: it brings a gas simulation with it, which costs more than all the rest
-@node("breakable", "Breakable", "source", "geometry", outputs=[OBJ_OUT], makes="breakable", version=2, upgrade=dict,
-      params=P.SPECS["breakable"], defaults=_BREAKABLE_DEFAULTS | {"shards": 400.0, "breaks": 1},
-      summary="A {half_extents*2} {material} solid that breaks into ~{pieces} pieces, and again where it is hit")
-def _breakable_v2(ctx, inputs, p):
-    """A solid that breaks: cut into pieces in its material's pattern, glued until forces break the glue. Cracks throw
-    shards; Dust cloud adds dust that hangs in the air; a piece hit hard enough breaks again round the hit."""
-    return _breakable(ctx, inputs, p)
 
 
 @node("tank", "Tank", "source", "attribute", outputs=[OBJ_OUT],
@@ -578,17 +551,11 @@ def _randomize(ctx, inputs, p):
       params={"density": P.SPECS["rigid_box"]["density"]}, defaults={"density": 1000.0},
       summary="Every object weighs {density}")
 def _set_density(ctx, inputs, p):
-    """Give every solid object on the wire the same density."""
-    return {"objects": _need(inputs, "objects", ctx).map(box=lambda b: replace(b, density=p["density"]),
-                                                         breakable=lambda b: replace(b, density=p["density"]))}
-
-
-@node("set_density", "Set Density", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
-      params={"density": P.SPECS["rigid_box"]["density"]}, defaults={"density": 1000.0}, version=2, upgrade=dict,
-      summary="Every object weighs {density}")
-def _set_density_v2(ctx, inputs, p):
     """Give every object on the wire the same density, water too."""
-    return {"objects": _set_density(ctx, inputs, p)["objects"].map(liquid=lambda b: replace(b, density=p["density"]))}
+    def weigh(b):
+        return replace(b, density=p["density"])
+
+    return {"objects": _need(inputs, "objects", ctx).map(box=weigh, breakable=weigh, liquid=weigh)}
 
 
 _FRACTURE_PARAMS = ("pieces", "style", "seed", "impact", "impact_focus", "detail")
@@ -687,8 +654,9 @@ def _sound_material(ctx, inputs, p):
 _SIDES = {"ground": ("-z",), "open": (), "walls": ("-x", "+x", "-y", "+y", "-z")}
 # Measured flame temperatures of fires are 1300-1500 K (McCaffrey 1979; the 2200 K before is a premixed flame's)
 SOOT_PRESETS = {"wreckage_fire": "soot", "thruster": "soot", "explosion": "soot"}  # fuel-rich: black smoke
-FLAME_RISE = 1200.0  # K above ambient, new nodes from Gas Domain v3 / Pyro Preset v3
-_DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items() if k not in ("advection", "subgrid", "look", "combustion", "air")},  # v1
+FLAME_RISE = 1200.0  # K above ambient, for the presets that burn fuel wherever it is hot
+AIR_FLAME_RISE = 2250.0  # K above ambient: fuel and air in perfect proportion, before the soot radiates
+_DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items()},
                   "sides": ParamSpec("Closed sides", choices=tuple(_SIDES),
                                      help="ground: solid floor, open elsewhere; open: gas leaves on every side; "
                                           "walls: floor and four walls, open top")}
@@ -697,59 +665,21 @@ _DOMAIN_DEFAULTS = {f: getattr(GasDomain("x"), f) for f in _DOMAIN_PARAMS if f !
 
 def _gas_domain_from(name: str, p: dict) -> GasDomain:
     vals = {k: v for k, v in p.items() if k != "sides"}
-    vals.setdefault("advection", "maccormack")  # version 1 nodes have no advection parameter
     return GasDomain(name, closed=_SIDES[p["sides"]], **vals)
 
 
-@node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain",
-      params=_DOMAIN_PARAMS, defaults={**_DOMAIN_DEFAULTS, "sides": "ground"},
+@node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain", params=_DOMAIN_PARAMS,
+      defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "subgrid": "deardorff",
+                "max_temperature": AIR_FLAME_RISE, "look": "smoke", "combustion": "oxygen", "air": "full", "expansion": 1.0,
+                "soot": 0.2, "cooling": 0.2},
       summary="A smoke box from {lo:pos} to {hi:pos}, {voxel_size} voxels")
 def _gas_domain(ctx, inputs, p):
-    """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory)."""
+    """The air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Fuel burns where it meets
+    air and stops when the air runs out, and the soot glows by its real temperature. Runs on the sims' Vulkan device, any
+    GPU."""
     _check_box(ctx, p["lo"], p["hi"])
     d = _gas_domain_from(ctx.node_id, p)
     return {"objects": Bundle(gas_domains=(d,), makers=((ctx.node_id, ctx.node_id),))}
-
-
-@node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain", version=2,
-      upgrade=lambda p: {**p, "advection": "conservative"},
-      params={**_DOMAIN_PARAMS, "advection": P.SPECS["gas_domain"]["advection"]},
-      defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative"})
-def _gas_domain_v2(ctx, inputs, p):
-    """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Smoke, heat
-    and fuel keep their mass as they move (version 1 lost up to a third of a rising plume)."""
-    return _gas_domain(ctx, inputs, p)
-
-
-@node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain", version=3,
-      upgrade=lambda p: {**p, "subgrid": "deardorff", "look": "soot"},
-      params={**_DOMAIN_PARAMS, "advection": P.SPECS["gas_domain"]["advection"],
-              "subgrid": P.SPECS["gas_domain"]["subgrid"], "look": P.SPECS["gas_domain"]["look"]},
-      defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative", "subgrid": "deardorff",
-                "max_temperature": FLAME_RISE, "look": "smoke"})
-def _gas_domain_v3(ctx, inputs, p):
-    """A box of air the gas solver fills with smoke, heat and fire (only busy parts cost memory). With
-    Deardorff subgrid turbulence, so
-    hot plumes mix and spread as measured ones do (version 2's rose as unmixed columns)."""
-    return _gas_domain(ctx, inputs, p)
-
-
-AIR_FLAME_RISE = 2250.0  # K above ambient: fuel and air in perfect proportion, before the soot radiates (Gas Domain v4)
-
-
-@node("gas_domain", "Gas Domain", "source", "geometry", outputs=[OBJ_OUT], makes="gas_domain", version=4,
-      upgrade=lambda p: {**p, "combustion": "simple", "air": "full"},
-      params={**_DOMAIN_PARAMS, "advection": P.SPECS["gas_domain"]["advection"],
-              "subgrid": P.SPECS["gas_domain"]["subgrid"], "look": P.SPECS["gas_domain"]["look"],
-              "combustion": P.SPECS["gas_domain"]["combustion"], "air": P.SPECS["gas_domain"]["air"]},
-      defaults={**_DOMAIN_DEFAULTS, "sides": "ground", "advection": "conservative", "subgrid": "deardorff",
-                "max_temperature": AIR_FLAME_RISE, "look": "smoke", "combustion": "oxygen", "air": "full", "expansion": 1.0,
-                "soot": 0.2, "cooling": 0.2})
-def _gas_domain_v4(ctx, inputs, p):
-    """The air the gas solver fills with smoke, heat and fire (only busy parts cost memory). Fuel burns where it meets
-    air and stops when the air runs out, and the soot glows by its real temperature (version 3 burned fuel anywhere it
-    was hot). Runs on the sims' Vulkan device, any GPU."""
-    return _gas_domain(ctx, inputs, p)
 
 
 _SOURCE_DEFAULTS = {f: getattr(GasSource("x"), f) for f in P.SPECS["gas_source"]}
@@ -784,63 +714,7 @@ _PYRO_PARAMS = {"preset": ParamSpec("Preset", choices=_pyro_choices(),
 _PYRO_DEFAULTS = {"preset": "campfire", "position": (0.0, 0.0, 0.0), "scale": 1.0, "detail": 1.0, "attach_to": ""}
 
 
-@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
-      defaults=_PYRO_DEFAULTS,
-      summary="A {preset} at {position:pos}, {scale}× size")
-def _pyro_preset(ctx, inputs, p, advection: str = "maccormack", subgrid: str = "none",
-                 max_temperature: float | None = None, look: str = "soot", build=None):
-    """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
-    Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
-    Gas Source nodes."""
-    from ..gas import presets
-
-    dom, sources = (build or presets.build)(p["preset"], ctx.node_id, p["position"], p["scale"], p["detail"])
-    dom = replace(dom, advection=advection, subgrid=subgrid,
-                  max_temperature=dom.max_temperature if max_temperature is None else max_temperature,
-                  look=SOOT_PRESETS.get(p["preset"], look))
-    if p["attach_to"]:
-        sources = [replace(s, attach_to=p["attach_to"], center=tuple(c - o for c, o in zip(s.center, p["position"],
-                                                                                            strict=True)))
-                   for s in sources]
-    makers = ((dom.name, ctx.node_id), *((s.name, ctx.node_id) for s in sources))
-    return {"objects": Bundle(gas_domains=(dom,), gas_sources=tuple(sources), makers=makers)}
-
-
-@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
-      defaults=_PYRO_DEFAULTS, version=2, upgrade=dict)
-def _pyro_preset_v2(ctx, inputs, p):
-    """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
-    Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
-    Gas Source nodes. Smoke, heat and fuel keep their mass as they move (version 1 lost some as it rose)."""
-    return _pyro_preset(ctx, inputs, p, advection="conservative")
-
-
-@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
-      defaults=_PYRO_DEFAULTS, version=3, upgrade=dict)
-def _pyro_preset_v3(ctx, inputs, p):
-    """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
-    Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
-    Gas Source nodes. With Deardorff subgrid
-    turbulence, so smoke mixes into the air as it rises."""
-    return _pyro_preset(ctx, inputs, p, advection="conservative", subgrid="deardorff",
-                        max_temperature=FLAME_RISE, look="smoke")
-
-
-@node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params=_PYRO_PARAMS,
-      defaults=_PYRO_DEFAULTS, version=4, upgrade=dict)
-def _pyro_preset_v4(ctx, inputs, p):
-    """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
-    Wire it into a Gas Solver; tweak it by changing the preset's values or replacing it with Gas Domain and
-    Gas Source nodes. Small flames (candle, torch, any fire scaled down) glow as brightly as large ones; in
-    version 3 they were too thin to see in a render."""
-    from ..gas.presets import flame_brightness
-
-    out = _pyro_preset_v3(ctx, inputs, p)["objects"]
-    b = flame_brightness(p["preset"], p["scale"])
-    return {"objects": replace(out, gas_domains=tuple(replace(d, flame_brightness=b) for d in out.gas_domains))}
-
-
-# What a ready-made effect lets its user change without taking it apart (Pyro Preset v5). 1 and white leave the preset as made.
+# What a ready-made effect lets its user change without taking it apart (Pyro Preset). 1 and white leave the preset as made.
 _PYRO_TWEAKS = {"smoke": ParamSpec("Smoke", "×", 0.0, 100.0, 0.0, 4.0, 0.05, 2,
                                    help="How much smoke: 0 none, 2 twice the preset's. A candle smokes above 1"),
                 "strength": ParamSpec("Fire strength", "×", 0.0, 100.0, 0.1, 4.0, 0.05, 2,
@@ -866,23 +740,27 @@ _PYRO_TWEAKS_OFF = {"smoke": 1.0, "strength": 1.0, "turbulence": 1.0, "speed": 1
 
 
 @node("pyro_preset", "Pyro Preset", "source", "geometry", outputs=[OBJ_OUT], params={**_PYRO_PARAMS, **_PYRO_TWEAKS, **_PYRO_AIM},
-      defaults={**_PYRO_DEFAULTS, **_PYRO_TWEAKS_OFF, **_PYRO_AIM_OFF}, version=5,
-      upgrade=lambda p: {**p, **_PYRO_TWEAKS_OFF, **_PYRO_AIM_OFF})
-def _pyro_preset_v5(ctx, inputs, p):
+      defaults={**_PYRO_DEFAULTS, **_PYRO_TWEAKS_OFF, **_PYRO_AIM_OFF}, summary="A {preset} at {position:pos}, {scale}× size")
+def _pyro_preset(ctx, inputs, p):
     """A ready-made smoke or fire setup: a gas domain named after the node and its sources (node.fire...).
     Wire it into a Gas Solver; change its smoke, strength, turbulence, speed, wind, colours and brightness here, or
     replace it with Gas Domain and Gas Source nodes for the rest. Campfire, torch, candle and wreckage fire burn with
-    the oxygen they meet and glow as hot soot does (version 4 burned fuel wherever it was hot)."""
-    from ..gas.presets import REAL_FIRES, adjust, aimed, build
+    the oxygen they meet and glow as hot soot does."""
+    from ..gas.presets import REAL_FIRES, adjust, aimed, build, flame_brightness
 
-    if p["preset"] not in REAL_FIRES:
-        out = _pyro_preset_v4(ctx, inputs, p)["objects"]
-    else:
-        out = _pyro_preset(ctx, inputs, p, advection="conservative", subgrid="deardorff",
-                           max_temperature=AIR_FLAME_RISE, look="smoke", build=partial(build, real=True))["objects"]
-    dom, sources = adjust(out.gas_domains[0], out.gas_sources, **{k: p[k] for k in _PYRO_TWEAKS})
+    real = p["preset"] in REAL_FIRES
+    dom, sources = build(p["preset"], ctx.node_id, p["position"], p["scale"], p["detail"], **({"real": True} if real else {}))
+    dom = replace(dom, subgrid="deardorff", max_temperature=AIR_FLAME_RISE if real else FLAME_RISE,
+                  look=SOOT_PRESETS.get(p["preset"], "smoke"))
+    if not real:
+        dom = replace(dom, flame_brightness=flame_brightness(p["preset"], p["scale"]))  # small flames show as well as large ones
+    if p["attach_to"]:
+        sources = [replace(s, attach_to=p["attach_to"], center=tuple(c - o for c, o in zip(s.center, p["position"], strict=True)))
+                   for s in sources]
+    dom, sources = adjust(dom, tuple(sources), **{k: p[k] for k in _PYRO_TWEAKS})
+    makers = ((dom.name, ctx.node_id), *((s.name, ctx.node_id) for s in sources))
     sources = aimed(sources, p["aim"], p["blast"], p["blast_spread"], p["trails"], p["scale"])
-    return {"objects": replace(out, gas_domains=(dom,), gas_sources=sources)}
+    return {"objects": Bundle(gas_domains=(dom,), gas_sources=tuple(sources), makers=makers)}
 
 
 # -- MPM: sand, snow, mud (docs/MPM.md) -----------------------------------------------------------
@@ -901,33 +779,15 @@ def _mpm_domain(ctx, inputs, p):
 
 
 @node("mpm_body", "MPM Body", "source", "geometry", outputs=[OBJ_OUT], makes="mpm_body",
-      params=P.MPM_BODY_V1, defaults={k: _MPM_BODY_DEFAULTS[k] for k in P.MPM_BODY_V1},
-      summary="A {shape} of {material}")
+      params=P.SPECS["mpm_body"], defaults=_MPM_BODY_DEFAULTS,
+      summary="[A {shape} of {material}{?flow==body}][{material} pours out of a {shape}{?flow==inflow}]")
 def _mpm_body(ctx, inputs, p):
-    """A body of sand, snow, mud or jelly filling a box (or the ball inside it), named after the node. Every
-    value left at 0 comes from the material."""
+    """A body of sand, powder snow, packed snow, mud or jelly filling a box, a ball, a cylinder or any field model, or
+    (Flow inflow) pouring steadily out of it; named after the node. Every value left at 0 comes from the material. Snow is cohesive Cam-Clay (docs/MPM.md "Snow"):
+    powder that boots sink into and that puffs apart, packed snow that holds prints and breaks in clumps."""
     _check_box(ctx, p["lo"], p["hi"])
     b = MpmBody(ctx.node_id, **p)
     return {"objects": Bundle(mpm_bodies=(b,), makers=((ctx.node_id, ctx.node_id),))}
-
-
-def _mpm_body_v1_to_v2(p: dict) -> dict:
-    """Version 1's snow (Stomakhin 2013) becomes packed snow (Cam-Clay); its hardening meant something else."""
-    new = {k: _MPM_BODY_DEFAULTS[k] for k in P.MPM_POUR}
-    if p.get("material") != "snow":
-        return {**new, **p}
-    return {**new, **p, "material": "packed_snow", "hardening": 0.0}
-
-
-@node("mpm_body", "MPM Body", "source", "geometry", outputs=[OBJ_OUT], makes="mpm_body", version=2,
-      upgrade=_mpm_body_v1_to_v2, params=P.SPECS["mpm_body"], defaults=_MPM_BODY_DEFAULTS,
-      summary="[A {shape} of {material}{?flow==body}][{material} pours out of a {shape}{?flow==inflow}]")
-def _mpm_body_v2(ctx, inputs, p):
-    """A body of sand, powder snow, packed snow, mud or jelly filling a box, a ball, a cylinder or any field model, or
-    (Flow inflow) pouring steadily out of it; named after the node. Every value left at 0 comes from the material. Snow is cohesive Cam-Clay (docs/MPM.md "Snow"):
-    powder that boots sink into and that puffs apart, packed snow that holds prints and breaks in clumps
-    (version 1's snow was Stomakhin et al. 2013's)."""
-    return _mpm_body(ctx, inputs, p)
 
 
 # -- liquids: water on the FLIP solver (docs/LIQUID.md) ------------------------------------------
@@ -1701,9 +1561,8 @@ class Graph:
                 t = type_for(n)
             except GraphError as e:
                 raise GraphError(f"node {k!r}: {e}") from None
-            for p in ADDED_PARAMS.get(n["type"], ()):
-                if p in t.defaults:  # an older version of the node may not have it
-                    n.setdefault("params", {}).setdefault(p, _plain(ADDED_OLD.get((n["type"], p), t.defaults[p])))
+            for p, v in t.defaults.items():  # a graph written by hand or by an agent may leave settings out
+                n.setdefault("params", {}).setdefault(p, _plain(v))
             if set(n.get("params", {})) != set(t.params):
                 raise GraphError(f"node {k!r}: parameters {sorted(n.get('params', {}))} do not match {sorted(t.params)}")
             for p, v in n["params"].items():
@@ -2352,7 +2211,7 @@ def _plain(v):
 
 
 # ---------------------------------------------------------------------------------------------
-# scenes without a graph (presets, old files)
+# scenes without a graph (presets)
 # ---------------------------------------------------------------------------------------------
 def graph_from_scene(scene: Scene) -> dict:
     """The simplest graph that cooks to this scene: one source node per object, a solver per kind."""
@@ -2380,13 +2239,7 @@ def graph_from_scene(scene: Scene) -> dict:
     for d in getattr(scene, "mpm_domains", []):
         g.add_node("mpm_domain", d.name, {f: getattr(d, f) for f in P.SPECS["mpm_domain"]}, [0.0, 0.0])
     for b in getattr(scene, "mpm_bodies", []):
-        vals = {f: getattr(b, f) for f in P.SPECS["mpm_body"]}
-        if b.material == "snow":  # the first snow (Stomakhin 2013) lives on in MPM Body version 1
-            nid = g.add_node("mpm_body", b.name, {**vals, "material": "sand"}, [0.0, 0.0])
-            g.nodes[nid]["version"] = 1
-            g.nodes[nid]["params"]["material"] = "snow"
-        else:
-            g.add_node("mpm_body", b.name, vals, [0.0, 0.0])
+        g.add_node("mpm_body", b.name, {f: getattr(b, f) for f in P.SPECS["mpm_body"]}, [0.0, 0.0])
     waters = [b for b in scene.liquid_bodies if b.flow != "drops"]  # (drops come from other nodes' points)
     for b in waters:
         g.add_node("liquid_body", b.name, {f: getattr(b, f) for f in P.SPECS["liquid_body"]}, [0.0, 0.0])
@@ -2423,11 +2276,6 @@ def graph_from_scene(scene: Scene) -> dict:
         if r["source"] in solver and r["target"] in solver:
             g.connect(solver[r["source"]], "coupled out", solver[r["target"]], "coupled in", r["mode"])
     auto_layout(g)
-    old = {"collider:tank": tank, "output": "output", **{f"solver:{k}": v for k, v in solver.items()}}
-    for k, v in scene.node_layout.items():  # layouts saved before the graph existed
-        k = old.get(k) or (k[4:] if k.startswith("obj:") else k)
-        if k in g.nodes:
-            g.nodes[k]["pos"] = [float(v[0]), float(v[1])]
     return g.data
 
 

@@ -282,10 +282,6 @@ def validate_scene(scene, known: set | None = None) -> None:
         from ..scene.compose import check_block
 
         check_block(scene.compose)  # ComposeError is a ValueError
-    for k, v in scene.node_layout.items():
-        if not isinstance(k, str):
-            raise ValueError("node ids are text")
-        check_vec(v, f"position of node {k!r}", 2)
 
 
 MAX_BRICK_FRAMES = 100_000

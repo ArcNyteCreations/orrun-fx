@@ -161,9 +161,7 @@ def write_recovered(left: Leftover) -> Path:
     data = json.loads(left.path.read_text("utf-8"))
     stamp = time.strftime("%Y-%m-%d %H-%M-%S", time.localtime(left.saved_at))
     out = left.path.parent / f"Recovered {stamp}.orrun"
-    scene, _ = fileformat.migrate(
-        data["scene"]
-    )  # older autosaves had no format header: they read as format 0
+    scene = fileformat.check(data["scene"])
     Scene.from_dict(scene).save(out)  # with the format header, as save_scene writes it
     left.path.unlink(missing_ok=True)
     old = sorted(

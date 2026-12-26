@@ -101,8 +101,8 @@ def test_scenes_save_stores_by_hash_beside_the_file(engine, tmp_path):
     assert len(list(folder.glob("*.json"))) == 1
     assert len(list((folder / "chunks").iterdir())) < 2 * n
     other = Engine()
-    out = other.load_scene(str(p))
-    assert out["upgraded"] == [] and other.list_bricks() == engine.list_bricks()
+    other.load_scene(str(p))
+    assert other.list_bricks() == engine.list_bricks()
     assert other.brick_gen("rock").hash() == _store(engine)
     next((folder / "chunks").iterdir()).unlink()
     with pytest.raises(CommandError, match="rock"):

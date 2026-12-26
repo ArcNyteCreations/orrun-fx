@@ -56,7 +56,6 @@ class Group:
 @dataclass
 class ClothPlan:
     groups: list[Group]
-    legacy: bool = False  # scene saved before format 18: the scene-wide setting decides, one solver
     handover: list[tuple[str, str]] = field(default_factory=list)  # (first group, group that sees it as a collider)
     notes: list[str] = field(default_factory=list)  # unsupported picks, with the nearest option
 
@@ -270,9 +269,7 @@ def _nedo_ok(scene, g: Group, preview: bool) -> bool:
 
 
 def _unified_ok(scene, g: Group) -> bool:
-    """The unified solver may take this group: the scene is format 20+ and the solver takes everything in it."""
-    if not getattr(scene.settings, "cloth_unified", False):
-        return False
+    """The unified solver takes everything in this group."""
     from ..solvers import cloth_unified
 
     return cloth_unified.auto_refusal(restrict(scene, g)) is None
@@ -297,15 +294,6 @@ def plan(scene, requested: str | None = None, preview: bool = False, available=N
     ``available``: ``{"zozo": bool, ...}`` of the solvers that can run here (tests; default asks the solvers)."""
     s = scene.settings
     asked = requested or s.cloth_backend
-    if not getattr(s, "cloth_groups", True):
-        from ..core.simulation import resolve_cloth_backend
-
-        be = resolve_cloth_backend(scene, requested, preview)
-        g = Group(name="cloth", garments=[x.name for x in scene.garments], straps=[x.name for x in scene.straps],
-                  hardware=[x.name for x in scene.hardware], backend=be,
-                  pinned="" if asked == "auto" else asked,
-                  reason="scene-wide setting (older file)" if asked != "auto" else "picked for the whole scene")
-        return ClothPlan([g], legacy=True)
     avail = available if available is not None else _availability()
     groups = contact_groups(scene)
     notes: list[str] = []

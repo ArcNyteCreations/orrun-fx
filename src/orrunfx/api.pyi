@@ -530,8 +530,8 @@ def move_handle(node: str, handle: str, part: str, to: list[float] | None = None
 
 def upgrade_node(node: str) -> dict:
     """
-    Move a node to the newest version of its type. Nodes keep the version they were made with, so
-    an old scene behaves as it did; get_node shows version and latest_version. One undo step.
+    Move an asset a person made (a node saved from a subnet) to its newest version. A copy keeps the version it was
+    made with until then; get_node shows version and latest_version. One undo step.
 
     [group: nodes; changes the scene (undoable)]
     """
@@ -2774,18 +2774,10 @@ def sculpt_health(node: str, samples: int = 20000) -> dict:
     Whether the distances round a field's surface are true ones, which trims, bevels, offsets, collisions and
     the view all rely on: {"within": the share of points within 3 cells of the surface where the field changes
     by 0.8 to 1.2 metres a metre, "steepest": its 99th percentile within a cell of the surface (1 is perfect),
-    "healthy": bool, "old_strokes": strokes from before new strokes re-measured theirs, "cell": m}. For a Sculpt
+    "healthy": bool, "cell": m}. For a Sculpt
     Layer it looks where the layer's strokes are, for another field node everywhere on its surface.
 
     [group: sculpt; reads only]
-    """
-
-def sculpt_remeasure(layer: str) -> dict:
-    """
-    Bring a Sculpt Layer from before 2026-12-22 up to date (one undo step): its strokes replay leaving true
-    distances behind, which can move what later strokes did by a fraction of a cell.
-
-    [group: sculpt; changes the scene (undoable)]
     """
 
 
@@ -4062,14 +4054,6 @@ def paint_detail(node: str, detail: int) -> dict:
     """
     Texels a tile side the paint is laid down at: 0 the surface's own (8 on a new field), 8, 16 or 32 (4x
     and 16x the texels and memory of 8), -1 picks from the finest brush stroke. One undo step.
-
-    [group: paint; changes the scene (undoable)]
-    """
-
-def paint_to_nodes(node: str) -> dict:
-    """
-    Turn the paint of an older scene (its layers kept as data in Field Paint) into nodes: a node for every
-    layer, folder, mask and texture, with the same look. New paint is nodes from the start. One undo step.
 
     [group: paint; changes the scene (undoable)]
     """

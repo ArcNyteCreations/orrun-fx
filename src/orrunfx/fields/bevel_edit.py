@@ -134,11 +134,7 @@ def at_frame(graph: dict, node: str, frame: float, fps: float) -> dict:
 
 
 def write(g, node: str, new: dict, frame: float = 0.0, fps: float = 24.0) -> None:
-    """Set what ``values`` answered on the graph ``g`` (a ``Graph``): a keyed width gets a key at ``frame``, and a node
-    from an older scene, which could only be round, takes its new version first."""
-    known = g.type_of(node).params
-    if any(k not in known or (known[k].choices and v not in known[k].choices) for k, v in new.items()):
-        g.upgrade_node(node)
+    """Set what ``values`` answered on the graph ``g`` (a ``Graph``): a keyed width gets a key at ``frame``."""
     g.set_values_at(node, new, frame, fps)
 
 

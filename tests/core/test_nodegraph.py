@@ -52,15 +52,7 @@ def test_infrastructure_nodes_step_aside_for_object_names():
     assert g["nodes"]["tank"]["type"] == "rigid_box" and g["nodes"]["tank1"]["type"] == "tank"
 
 
-def test_old_layouts_carry_over():
-    s = PRESETS["fluid_tank_gate"].build(spacing=0.1)
-    s.node_layout = {"obj:heavy": [5, 6], "solver:rigid": [7, 8], "collider:tank": [9, 10], "output": [11, 12]}
-    n = G.graph_from_scene(s)["nodes"]
-    assert (n["heavy"]["pos"], n["rigid_solver"]["pos"], n["tank"]["pos"], n["output"]["pos"]) == (
-        [5.0, 6.0], [7.0, 8.0], [9.0, 10.0], [11.0, 12.0])  # fmt: skip
 
-
-# -- editing rules ------------------------------------------------------------------------------
 def test_wires_are_type_checked():
     g = G.Graph()
     g.add_node("rigid_box", "a")

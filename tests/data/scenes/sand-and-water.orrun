@@ -1,444 +1,461 @@
 {
-  "format": {
-    "name": "orrun-scene",
-    "version": 46,
-    "app": "0.1.0-rc.1"
-  },
-  "settings": {
-    "fps": 24.0,
-    "gravity": [
-      0.0,
-      0.0,
-      -9.81
-    ],
-    "seed": 0,
-    "device": null,
-    "cloth_backend": "auto",
-    "cloth_groups": true,
-    "cloth_unified": true,
-    "cloth_unified_hung": false,
-    "sims_together": false,
-    "rigid_engine": "newton",
-    "hair_engine": "warp",
-    "open_water": false,
-    "tight_beds": false,
-    "repeatable": false,
-    "sleep": true,
-    "rigid_substeps": 0,
-    "rigid_iterations": 0
-  },
-  "tank": {
-    "lo": [
+ "settings": {
+  "fps": 24.0,
+  "gravity": [
+   0.0,
+   0.0,
+   -9.81
+  ],
+  "seed": 0,
+  "device": null,
+  "cloth_backend": "auto",
+  "repeatable": false,
+  "sleep": true,
+  "rigid_substeps": 0,
+  "rigid_iterations": 0
+ },
+ "tank": {
+  "lo": [
+   0.0,
+   0.0,
+   0.0
+  ],
+  "hi": [
+   0.6,
+   0.4,
+   0.6
+  ]
+ },
+ "rigid_boxes": [],
+ "breakables": [],
+ "metal_sheets": [],
+ "garments": [],
+ "straps": [],
+ "hardware": [],
+ "animated_boxes": [],
+ "mesh_colliders": [],
+ "field_colliders": [],
+ "snaps": [],
+ "gas_domains": [],
+ "gas_sources": [],
+ "mpm_domains": [],
+ "mpm_bodies": [
+  {
+   "name": "sand",
+   "material": "sand",
+   "shape": "box",
+   "lo": [
+    0.2,
+    0.1,
+    0.35
+   ],
+   "hi": [
+    0.4,
+    0.3,
+    0.5
+   ],
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "density": 0.0,
+   "stiffness": 0.0,
+   "poisson": 0.0,
+   "friction_angle": 0.0,
+   "yield_stress": 0.0,
+   "viscosity": 0.0,
+   "flow_index": 0.0,
+   "hardening": 0.0,
+   "seed": 0,
+   "solver": "mpm",
+   "model": "",
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "flow": "body",
+   "on": true,
+   "start": 0.0,
+   "lasts": 5.0,
+   "litres": 0.0,
+   "speed": 0.0,
+   "push_out": 0.0,
+   "inherit": 1.0,
+   "spread": 0.0,
+   "uneven": 0.0,
+   "anim": {}
+  }
+ ],
+ "liquid_bodies": [
+  {
+   "name": "water",
+   "shape": "box",
+   "lo": [
+    0,
+    0,
+    0
+   ],
+   "hi": [
+    0.6,
+    0.4,
+    0.24
+   ],
+   "velocity": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "cell": 0.05,
+   "density": 1000.0,
+   "flip": 0.9,
+   "ground": true,
+   "kill_height": -100.0,
+   "seed": 0,
+   "solver": "liquid",
+   "viscosity": 0.0,
+   "tension": 0.0,
+   "contact_angle": 90.0,
+   "foam": 0.0,
+   "foam_life": 3.0,
+   "ocean_wind": 0.0,
+   "ocean_fetch": 50.0,
+   "ocean_direction": 0.0,
+   "ocean_depth": 0.0,
+   "ocean_extent": 50.0,
+   "ocean_reach": 0.0,
+   "whitecaps": 1.0,
+   "ocean_height": 1.0,
+   "ocean_chop": 0.0,
+   "ocean_shortest": 0.0,
+   "ocean_alignment": 1.0,
+   "ocean_against": 1.0,
+   "ocean_peak": 3.3,
+   "foam_speed": 0.6,
+   "foam_rise": 0.25,
+   "foam_most": 200000,
+   "foam_spray": true,
+   "foam_bubbles": true,
+   "step_cells": 1.0,
+   "most_steps": 0,
+   "surface_radius": 1.2,
+   "surface_smooth": 0.9,
+   "surface_detail": 1.0,
+   "flow": "body",
+   "flow_rate": 1.0,
+   "roughness": 0.035,
+   "map_cell": 0.0,
+   "on": true,
+   "model": "",
+   "rotation": [
+    0.0,
+    0.0,
+    0.0
+   ],
+   "attach_to": "",
+   "litres": 0.0,
+   "speed": 0.0,
+   "push_out": 0.0,
+   "inherit": 1.0,
+   "spread": 0.0,
+   "grow": 0.0,
+   "skin": false,
+   "least_steps": 0,
+   "anim": {},
+   "drops": [],
+   "material": "none",
+   "temperature": 0.0,
+   "ambient": 293.15,
+   "convection": 10.0,
+   "emissivity": 0.3,
+   "contact": 2000.0
+  }
+ ],
+ "weathers": [],
+ "forces": [],
+ "characters": [],
+ "hair": [],
+ "attachments": [],
+ "joints": [],
+ "coupling": [],
+ "sim_scene": null,
+ "markers": [],
+ "sounds": [],
+ "views": [],
+ "node_layout": {},
+ "bricks": [],
+ "render": {
+  "width": 1920,
+  "height": 1080,
+  "spp": 256,
+  "denoise": true,
+  "spectral": false,
+  "max_bounces": 8,
+  "seed": 0,
+  "output": "renders/shot_####.exr",
+  "active_camera": "",
+  "camera": null,
+  "motion_blur": false,
+  "shutter": 0.5,
+  "view": "AgX",
+  "display": "sRGB",
+  "noise_threshold": 0.0,
+  "min_samples": 0,
+  "time_limit": 0.0,
+  "clamp_direct": 0.0,
+  "clamp_indirect": 0.0,
+  "glare": 0.0,
+  "glare_size": 0.03,
+  "glare_streaks": 0,
+  "glare_angle": 0.0,
+  "options": {},
+  "viewing": {}
+ },
+ "lighting": null,
+ "matches": [],
+ "compose": null,
+ "graph": {
+  "nodes": {
+   "rigid_solver": {
+    "type": "rigid_solver",
+    "version": 1,
+    "params": {},
+    "pos": [
+     260.0,
+     0.0
+    ]
+   },
+   "output": {
+    "type": "output",
+    "version": 1,
+    "params": {},
+    "pos": [
+     520.0,
+     0.0
+    ]
+   },
+   "tank": {
+    "type": "tank",
+    "version": 1,
+    "params": {
+     "lo": [
       0.0,
       0.0,
       0.0
-    ],
-    "hi": [
+     ],
+     "hi": [
       0.6,
       0.4,
       0.6
-    ]
-  },
-  "rigid_boxes": [],
-  "breakables": [],
-  "metal_sheets": [],
-  "fluids": [],
-  "garments": [],
-  "straps": [],
-  "hardware": [],
-  "animated_boxes": [],
-  "mesh_colliders": [],
-  "field_colliders": [],
-  "snaps": [],
-  "gas_domains": [],
-  "gas_sources": [],
-  "mpm_domains": [],
-  "mpm_bodies": [
-    {
-      "name": "sand",
-      "material": "sand",
-      "shape": "box",
-      "lo": [
-        0.2,
-        0.1,
-        0.35
-      ],
-      "hi": [
-        0.4,
-        0.3,
-        0.5
-      ],
-      "velocity": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "density": 0.0,
-      "stiffness": 0.0,
-      "poisson": 0.0,
-      "friction_angle": 0.0,
-      "yield_stress": 0.0,
-      "viscosity": 0.0,
-      "flow_index": 0.0,
-      "hardening": 0.0,
-      "seed": 0,
-      "solver": "mpm"
-    }
-  ],
-  "liquid_bodies": [
-    {
-      "name": "water",
-      "shape": "box",
-      "lo": [
-        0,
-        0,
-        0
-      ],
-      "hi": [
-        0.6,
-        0.4,
-        0.24
-      ],
-      "velocity": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "cell": 0.05,
-      "density": 1000.0,
-      "flip": 0.9,
-      "ground": true,
-      "kill_height": -100.0,
-      "seed": 0,
-      "solver": "liquid",
-      "viscosity": 0.0,
-      "tension": 0.0,
-      "contact_angle": 90.0,
-      "foam": 0.0,
-      "foam_life": 3.0,
-      "ocean_wind": 0.0,
-      "ocean_fetch": 50.0,
-      "ocean_direction": 0.0,
-      "ocean_depth": 0.0,
-      "ocean_extent": 50.0,
-      "ocean_reach": 0.0,
-      "whitecaps": 1.0,
-      "ocean_height": 1.0,
-      "ocean_chop": 0.0,
-      "ocean_shortest": 0.0,
-      "ocean_alignment": 1.0,
-      "ocean_against": 1.0,
-      "ocean_peak": 3.3,
-      "foam_speed": 0.6,
-      "foam_rise": 0.25,
-      "foam_most": 200000,
-      "foam_spray": true,
-      "foam_bubbles": true,
-      "step_cells": 1.0,
-      "most_steps": 0,
-      "surface_radius": 1.2,
-      "surface_smooth": 0.9,
-      "surface_detail": 1.0,
-      "flow": "body",
-      "flow_rate": 1.0,
-      "roughness": 0.035,
-      "map_cell": 0.0,
-      "on": true,
-      "model": "",
-      "rotation": [
-        0.0,
-        0.0,
-        0.0
-      ],
-      "attach_to": "",
-      "litres": 0.0,
-      "speed": 0.0,
-      "push_out": 0.0,
-      "inherit": 1.0,
-      "spread": 0.0,
-      "grow": 0.0,
-      "skin": false,
-      "least_steps": 0,
-      "anim": {}
-    }
-  ],
-  "weathers": [],
-  "forces": [],
-  "characters": [],
-  "hair": [],
-  "attachments": [],
-  "joints": [],
-  "coupling": [],
-  "sim_scene": null,
-  "markers": [],
-  "sounds": [],
-  "views": [],
-  "node_layout": {},
-  "bricks": [],
-  "render": {
-    "width": 1920,
-    "height": 1080,
-    "spp": 256,
-    "denoise": true,
-    "spectral": false,
-    "max_bounces": 8,
-    "seed": 0,
-    "output": "renders/shot_####.exr",
-    "active_camera": "",
-    "camera": null,
-    "motion_blur": false,
-    "shutter": 0.5,
-    "view": "AgX",
-    "display": "sRGB",
-    "noise_threshold": 0.0,
-    "min_samples": 0,
-    "time_limit": 0.0,
-    "clamp_direct": 0.0,
-    "clamp_indirect": 0.0,
-    "glare": 0.0,
-    "glare_size": 0.03,
-    "glare_streaks": 0,
-    "glare_angle": 0.0,
-    "options": {},
-    "viewing": {}
-  },
-  "lighting": null,
-  "matches": [],
-  "compose": null,
-  "graph": {
-    "nodes": {
-      "rigid_solver": {
-        "type": "rigid_solver",
-        "version": 1,
-        "params": {},
-        "pos": [
-          260.0,
-          0.0
-        ]
-      },
-      "output": {
-        "type": "output",
-        "version": 1,
-        "params": {},
-        "pos": [
-          520.0,
-          0.0
-        ]
-      },
-      "fluid_solver": {
-        "type": "fluid_solver",
-        "version": 1,
-        "params": {},
-        "pos": [
-          260.0,
-          110.0
-        ]
-      },
-      "tank": {
-        "type": "tank",
-        "version": 1,
-        "params": {
-          "lo": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "hi": [
-            0.6,
-            0.4,
-            0.6
-          ]
-        },
-        "pos": [
-          0.0,
-          0.0
-        ]
-      },
-      "water": {
-        "type": "liquid_body",
-        "version": 1,
-        "params": {
-          "shape": "box",
-          "lo": [
-            0,
-            0,
-            0
-          ],
-          "hi": [
-            0.6,
-            0.4,
-            0.24
-          ],
-          "velocity": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "cell": 0.05,
-          "density": 1000.0,
-          "flip": 0.9,
-          "ground": true,
-          "kill_height": -100.0,
-          "seed": 0,
-          "ocean_chop": 0.0,
-          "most_steps": 0,
-          "viscosity": 0.0,
-          "tension": 0.0,
-          "contact_angle": 90.0,
-          "foam": 0.0,
-          "foam_life": 3.0,
-          "ocean_wind": 0.0,
-          "ocean_fetch": 50.0,
-          "ocean_direction": 0.0,
-          "ocean_depth": 0.0,
-          "ocean_extent": 50.0,
-          "ocean_reach": 0.0,
-          "whitecaps": 1.0,
-          "ocean_height": 1.0,
-          "ocean_shortest": 0.0,
-          "ocean_alignment": 1.0,
-          "ocean_against": 1.0,
-          "ocean_peak": 3.3,
-          "foam_speed": 0.6,
-          "foam_rise": 0.25,
-          "foam_most": 200000,
-          "foam_spray": true,
-          "foam_bubbles": true,
-          "step_cells": 1.0,
-          "surface_radius": 1.2,
-          "surface_smooth": 0.9,
-          "surface_detail": 1.0,
-          "flow": "body",
-          "flow_rate": 1.0,
-          "roughness": 0.035,
-          "map_cell": 0.0,
-          "on": true,
-          "model": "",
-          "rotation": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "attach_to": "",
-          "litres": 0.0,
-          "speed": 0.0,
-          "push_out": 0.0,
-          "inherit": 1.0,
-          "spread": 0.0,
-          "grow": 0.0,
-          "skin": false,
-          "least_steps": 0
-        },
-        "pos": [
-          0.0,
-          62.0
-        ]
-      },
-      "liquid_solver": {
-        "type": "liquid_solver",
-        "version": 1,
-        "params": {},
-        "pos": [
-          260.0,
-          220.0
-        ]
-      },
-      "sand": {
-        "type": "mpm_body",
-        "version": 2,
-        "params": {
-          "material": "sand",
-          "shape": "box",
-          "lo": [
-            0.2,
-            0.1,
-            0.35
-          ],
-          "hi": [
-            0.4,
-            0.3,
-            0.5
-          ],
-          "velocity": [
-            0.0,
-            0.0,
-            0.0
-          ],
-          "density": 0.0,
-          "stiffness": 0.0,
-          "poisson": 0.0,
-          "friction_angle": 0.0,
-          "yield_stress": 0.0,
-          "viscosity": 0.0,
-          "flow_index": 0.0,
-          "hardening": 0.0,
-          "seed": 0
-        },
-        "pos": [
-          0.0,
-          124.0
-        ]
-      },
-      "mpm_solver": {
-        "type": "mpm_solver",
-        "version": 1,
-        "params": {},
-        "pos": [
-          260.0,
-          330.0
-        ]
-      }
+     ]
     },
-    "links": [
-      {
-        "from": "rigid_solver",
-        "out": "state",
-        "to": "output",
-        "in": "solvers"
-      },
-      {
-        "from": "fluid_solver",
-        "out": "state",
-        "to": "output",
-        "in": "solvers"
-      },
-      {
-        "from": "tank",
-        "out": "objects",
-        "to": "rigid_solver",
-        "in": "objects"
-      },
-      {
-        "from": "tank",
-        "out": "objects",
-        "to": "fluid_solver",
-        "in": "objects"
-      },
-      {
-        "from": "liquid_solver",
-        "out": "state",
-        "to": "output",
-        "in": "solvers"
-      },
-      {
-        "from": "water",
-        "out": "objects",
-        "to": "liquid_solver",
-        "in": "objects"
-      },
-      {
-        "from": "mpm_solver",
-        "out": "state",
-        "to": "output",
-        "in": "solvers"
-      },
-      {
-        "from": "sand",
-        "out": "objects",
-        "to": "mpm_solver",
-        "in": "objects"
-      }
+    "pos": [
+     0.0,
+     0.0
     ]
+   },
+   "water": {
+    "type": "liquid_body",
+    "version": 1,
+    "params": {
+     "shape": "box",
+     "lo": [
+      0,
+      0,
+      0
+     ],
+     "hi": [
+      0.6,
+      0.4,
+      0.24
+     ],
+     "velocity": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "cell": 0.05,
+     "density": 1000.0,
+     "flip": 0.9,
+     "ground": true,
+     "kill_height": -100.0,
+     "seed": 0,
+     "ocean_chop": 0.0,
+     "most_steps": 0,
+     "viscosity": 0.0,
+     "tension": 0.0,
+     "contact_angle": 90.0,
+     "foam": 0.0,
+     "foam_life": 3.0,
+     "ocean_wind": 0.0,
+     "ocean_fetch": 50.0,
+     "ocean_direction": 0.0,
+     "ocean_depth": 0.0,
+     "ocean_extent": 50.0,
+     "ocean_reach": 0.0,
+     "whitecaps": 1.0,
+     "ocean_height": 1.0,
+     "ocean_shortest": 0.0,
+     "ocean_alignment": 1.0,
+     "ocean_against": 1.0,
+     "ocean_peak": 3.3,
+     "foam_speed": 0.6,
+     "foam_rise": 0.25,
+     "foam_most": 200000,
+     "foam_spray": true,
+     "foam_bubbles": true,
+     "step_cells": 1.0,
+     "surface_radius": 1.2,
+     "surface_smooth": 0.9,
+     "surface_detail": 1.0,
+     "flow": "body",
+     "flow_rate": 1.0,
+     "roughness": 0.035,
+     "map_cell": 0.0,
+     "on": true,
+     "model": "",
+     "rotation": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "attach_to": "",
+     "litres": 0.0,
+     "speed": 0.0,
+     "push_out": 0.0,
+     "inherit": 1.0,
+     "spread": 0.0,
+     "grow": 0.0,
+     "skin": false,
+     "least_steps": 0,
+     "material": "none",
+     "temperature": 0.0,
+     "ambient": 293.15,
+     "convection": 10.0,
+     "emissivity": 0.3,
+     "contact": 2000.0
+    },
+    "pos": [
+     0.0,
+     62.0
+    ]
+   },
+   "liquid_solver": {
+    "type": "liquid_solver",
+    "version": 1,
+    "params": {},
+    "pos": [
+     260.0,
+     220.0
+    ]
+   },
+   "sand": {
+    "type": "mpm_body",
+    "version": 1,
+    "params": {
+     "material": "sand",
+     "shape": "box",
+     "lo": [
+      0.2,
+      0.1,
+      0.35
+     ],
+     "hi": [
+      0.4,
+      0.3,
+      0.5
+     ],
+     "velocity": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "density": 0.0,
+     "stiffness": 0.0,
+     "poisson": 0.0,
+     "friction_angle": 0.0,
+     "yield_stress": 0.0,
+     "viscosity": 0.0,
+     "flow_index": 0.0,
+     "hardening": 0.0,
+     "seed": 0,
+     "model": "",
+     "rotation": [
+      0.0,
+      0.0,
+      0.0
+     ],
+     "flow": "body",
+     "on": true,
+     "start": 0.0,
+     "lasts": 5.0,
+     "litres": 0.0,
+     "speed": 0.0,
+     "push_out": 0.0,
+     "inherit": 1.0,
+     "spread": 0.0,
+     "uneven": 0.0
+    },
+    "pos": [
+     0.0,
+     124.0
+    ]
+   },
+   "mpm_solver": {
+    "type": "mpm_solver",
+    "version": 1,
+    "params": {},
+    "pos": [
+     260.0,
+     330.0
+    ]
+   }
   },
-  "anim": null
+  "links": [
+   {
+    "from": "rigid_solver",
+    "out": "state",
+    "to": "output",
+    "in": "solvers"
+   },
+   {
+    "from": "liquid_solver",
+    "out": "state",
+    "to": "output",
+    "in": "solvers"
+   },
+   {
+    "from": "tank",
+    "out": "objects",
+    "to": "rigid_solver",
+    "in": "objects"
+   },
+   {
+    "from": "tank",
+    "out": "objects",
+    "to": "liquid_solver",
+    "in": "objects"
+   },
+   {
+    "from": "water",
+    "out": "objects",
+    "to": "liquid_solver",
+    "in": "objects"
+   },
+   {
+    "from": "mpm_solver",
+    "out": "state",
+    "to": "output",
+    "in": "solvers"
+   },
+   {
+    "from": "sand",
+    "out": "objects",
+    "to": "mpm_solver",
+    "in": "objects"
+   }
+  ]
+ },
+ "anim": null
 }

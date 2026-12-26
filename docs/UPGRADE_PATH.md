@@ -17,6 +17,8 @@ How Orrun FX keeps up as the technology under it changes, without breaking artis
 
 ## Promises to artists
 
+**These start with the first release.** Until then nobody uses the app, so nothing is held for old saves: nodes and the scene format change in place, and older scenes are refused ([SCENE_FORMAT.md](SCENE_FORMAT.md), owner 2026-12-26).
+
 These are the rules that let people trust a 1.0.
 
 1. **Old scenes always open.** Every `.orrun` scene, character package and cache carries a format version. Each release ships migration steps from every earlier version. Not tested in CI (owner 2026-12-25). Done: `.orrun` files carry a format version with migrations ([SCENE_FORMAT.md](SCENE_FORMAT.md)).
