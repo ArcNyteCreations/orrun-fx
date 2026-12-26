@@ -948,11 +948,12 @@ class LiquidSolver:
 
     def surface_flows(self) -> dict:
         """How fast each of ``surface_stores``' surfaces goes (core/flow_cells.py), by the same names: motion blur."""
-        from ..core.flow_cells import cells_of
+        from ..core.flow_cells import SAMPLES, cells_of
 
         if not self.c.n or not self.bodies:
             return {}
-        x, v, f = self.c.read("x"), self.c.read("v"), self.c.read("flag")
+        k = max(1, -(-self.c.n // SAMPLES))  # before the copies below, so millions of particles cost little
+        x, v, f = (self.c.read(q)[::k] for q in ("x", "v", "flag"))
         name, cell = self.bodies[0].name, 2.0 * float(self.c.dx)
         out = {name: cells_of(x[f == 0], v[f == 0], cell), name + SPRAY: cells_of(x[f == 1], v[f == 1], cell)}
         if self.foam is not None and self.foam.n:
