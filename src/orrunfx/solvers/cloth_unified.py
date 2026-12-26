@@ -413,7 +413,7 @@ class UnifiedClothSolver(ClothScene):
         from ..cloth.hardware import nearest_on_piece
         from ..solid.model import quat_matrix
 
-        self.snaps, self._snap_ends = SnapSet([sn for sn in scene.snaps if sn.solver == self.name], max(SNAP_GAP, 2.0 * float(m.radius))), []
+        self.snaps, self._snap_ends = SnapSet([sn for sn in scene.snaps if sn.solver == self.name], SNAP_GAP), []
         self._seam_springs = len(m.spring)
         self._snap_damping = np.zeros(len(self.snaps.snaps))
         for sn in self.snaps.snaps:
@@ -442,6 +442,8 @@ class UnifiedClothSolver(ClothScene):
             light = min([w for w in (float(m.mass[a]), float(m.mass[b])) if w > 0.0], default=0.0)
             self._snap_damping[len(self._snap_ends)] = 2.0 * float(np.sqrt(sn.stiffness * light))  # critical
             self._snap_ends.append((a, m.add_spring(a, b, 0.0)))
+            if m.radii is not None:  # cloth this thick holds the halves that far apart
+                self.snaps.touch = max(self.snaps.touch, float(m.radii[a] + m.radii[b]))
 
     @property
     def _piece_index_of(self) -> dict[str, int]:

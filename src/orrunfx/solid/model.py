@@ -80,6 +80,7 @@ class SolidModel:
     self_contact: bool = True
     contact_rest: np.ndarray | None = None  # places rest_min measures between, when they are not x (folded surfaces)
     radius: float = 0.001  # contact offset per side [m]
+    radii: np.ndarray | None = None  # each vertex's own, none above `radius`; None: all have that
     mu: float = 0.5
     gravity: tuple = (0.0, 0.0, -9.81)
     drag: np.ndarray | None = None  # per vertex linear air drag [N s/m]; None = none
@@ -411,7 +412,8 @@ def from_newton(nm, bend_scale: float | None = None, leave_out=(), buckling=None
         m.spring_p = np.stack([host(nm.spring_rest_length), host(nm.spring_stiffness), host(nm.spring_damping),
                                np.zeros(len(sp))], 1).astype(np.float32)
     if n:
-        m.radius = float(np.max(host(nm.particle_radius)))
+        m.radii = host(nm.particle_radius).astype(np.float32)
+        m.radius = float(m.radii.max())
     # colliders
     shapes, shape_ids, skipped = [], [], []
     pts, tris, body_meshes, grids, fric = [], [], [], [], []
@@ -496,7 +498,8 @@ def from_scene(nm, buckling=None):
         m.spring = np.array(nm.spring_indices, np.int32)
         m.spring_p = np.concatenate([nm.spring_rest_length[:, None], nm.spring_law, np.zeros((nm.spring_count, 1))], 1).astype(np.float32)
     if len(x):
-        m.radius = float(np.max(nm.particle_radius))
+        m.radii = np.asarray(nm.particle_radius, np.float32)
+        m.radius = float(m.radii.max())
     shapes, shape_ids, pts, tris, body_meshes, grids, fric = [], [], [], [], [], [], []
     for i, kind in enumerate(nm.shape_kind):
         body, mu = int(nm.shape_body[i]), float(nm.shape_mu[i])

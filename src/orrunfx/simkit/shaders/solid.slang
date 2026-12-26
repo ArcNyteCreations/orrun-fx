@@ -97,6 +97,7 @@ struct Solid
     int64_t* react_fx; // 6 per shape, fixed point accumulators
     int64_t* cmesh_imp; // 3 per collider-mesh vertex: impulse the solid gave the body there (fixed point)
     float* stat;       // 8 floats of diagnostics (max stretch etc., host reads)
+    float* rad;        // per vertex: contact distance on its side (half its cloth's thickness and what it keeps besides) [m]
     float* drag;       // per vertex: linear drag [N s/m] towards the air (the coupled grid's velocity, else still air)
     float* air;        // 8 per vertex: the air's velocity there, how much of `drag` is a sheet's in that air (a sheet slices
                        // through air edge-on, so only a tenth of that part acts along it), what sd_air gives back [N], pad
@@ -147,7 +148,7 @@ struct Solid
     float oy;
     float oz;
     float grid_dx;     // 0 = no coupling grid
-    float radius;      // contact distance (offset): half the cloth thickness, both sides
+    float radius;      // the largest contact distance in `rad`, for the searches
     float query;       // extra detection distance beyond radius
     float contact_k;   // contact stiffness [N/m]
     float contact_kd;  // contact damping
@@ -603,7 +604,7 @@ void part_contact(Solid* s, int v, float3 x, float3 dx, inout float3 f, inout fl
         float* sh = s.part + SHAPE * k;
         float3 n;
         float d = part_sdf(s, sh, x, n);
-        if (d < s.radius) contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu, f, H);
+        if (d < s.rad[v]) contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, s.rad[v], sh[17] >= 0.0 ? sh[17] : s.mu, f, H);
     }
 }
 
@@ -615,7 +616,7 @@ float part_contact_energy(Solid* s, int v, float3 x, float3 dx, float3 moved, fl
         float* sh = s.part + SHAPE * k;
         float3 n;
         float d = part_sdf(s, sh, x, n);
-        if (d < s.radius) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * h, moved, s.radius, (sh[17] >= 0.0 ? sh[17] : s.mu) * s.fric[v]);
+        if (d < s.rad[v]) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * h, moved, s.rad[v], (sh[17] >= 0.0 ? sh[17] : s.mu) * s.fric[v]);
     }
     return e;
 }
@@ -724,7 +725,7 @@ bool on_piece(Solid* s, int v, float* sh)
 
 void shape_contact(Solid* s, int v, float3 x, float3 dx, float* sh, inout float3 f, inout float3x3 H)
 {
-    float r = s.radius;
+    float r = s.rad[v];
     float mu = sh[17] >= 0.0 ? sh[17] : s.mu;
     float3 n;
     float d = shape_sdf(s, sh, x, n);
@@ -739,6 +740,7 @@ void shape_contact(Solid* s, int v, float3 x, float3 dx, float* sh, inout float3
         float3 xu = ld(s.x, u), dxu = xu - ld(s.xs, u);
         float3 nu;
         float dus = shape_sdf(s, sh, xu, nu);
+        r = 0.5 * (s.rad[v] + s.rad[u]);
         for (int i = 0; i < EDGE_SAMPLES; i++)
         {
             float t = edge_t(i);
@@ -762,7 +764,7 @@ void shape_contact(Solid* s, int v, float3 x, float3 dx, float* sh, inout float3
 // the same contact's energy, each edge point counted once (by the edge's lower vertex)
 float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float* sh, float h)
 {
-    float r = s.radius;
+    float r = s.rad[v];
     float mu = (sh[17] >= 0.0 ? sh[17] : s.mu) * s.fric[v];
     float3 n;
     float e = 0.0;
@@ -779,6 +781,7 @@ float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float
         float3 xu = ld(X, u), dxu = xu - ld(s.xs, u), went = xu - ld(s.nx0, u);
         float3 nu;
         float dus = shape_sdf(s, sh, xu, nu);
+        r = 0.5 * (s.rad[v] + s.rad[u]);
         for (int i = 0; i < EDGE_SAMPLES; i++)
         {
             float t = edge_t(i);
@@ -799,7 +802,7 @@ float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float
 static const float PUSH_BLUR = 1.0e-6;  // m of depth
 void colliders(Solid* s, int v, float3 x, bool first, inout float3 f, inout float3x3 H)
 {
-    float r = s.radius;
+    float r = s.rad[v];
     float3 others = f;
     g_apart = s.planes != 0;
     g_fn = 0.0;
@@ -851,7 +854,7 @@ void vt_contact(Solid* s, int p, int t, int o, inout float3 f, inout float3x3 H)
     float3 cp = w0 * xa + w1 * xb + w2 * xc;
     float3 dd = xp - cp;
     float d = length(dd);
-    float r = 2.0 * s.radius;
+    float r = s.rad[p] + s.rad[a];
     if (d >= r || d < 1e-12) return;
     float3 n = dd / d;
     float3 dup = xp - ld(s.xs, p);
@@ -874,7 +877,7 @@ void ee_contact(Solid* s, int e1, int e2, int o, inout float3 f, inout float3x3 
     float3 p1 = xa + sa * (xb - xa), p2 = xc + tc * (xd - xc);
     float3 dd = p1 - p2;
     float d = length(dd);
-    float r = 2.0 * s.radius;
+    float r = s.rad[a] + s.rad[c];
     if (d >= r || d < 1e-12) return;
     float3 n = dd / d;
     float wv = o == 0 ? 1.0 - sa : sa;
@@ -931,7 +934,7 @@ void sd_begin(uint3 tid: SV_DispatchThreadID)
         bool clear = true;
         float3 n;
         for (int k = 0; k < s.n_shape; k++)
-            if (on_piece(s, v, s.shape + SHAPE * k) && shape_sdf(s, s.shape + SHAPE * k, x, n) < s.radius) clear = false;
+            if (on_piece(s, v, s.shape + SHAPE * k) && shape_sdf(s, s.shape + SHAPE * k, x, n) < s.rad[v]) clear = false;
         if (clear) s.pin_of[v] = -1;
     }
     if (s.carry != 0)  // bounds are kept round the carried place, so flesh on a fast bone is not held back
@@ -993,7 +996,7 @@ float3 part_give(Solid* s, int v)
     float3 nv = skin_normal(s, s.xs, v);
     if (dot(nv, nv) < 0.5) return 0.0;
     float3 x = ld(s.xs, v), mv = ld(s.xc1, v), give = 0.0;
-    float best = PART_REACH, gap = 2.0 * s.radius;
+    float best = PART_REACH;
     BvhQuery q = bvh_query_aabb(s.smesh.bvh, x - PART_REACH, x + PART_REACH);
     int t;
     while (q.next(t))
@@ -1011,7 +1014,7 @@ float3 part_give(Solid* s, int v)
         if (dot(n, nv) > -PART_FACING || dot(n, nt) < PART_FACING * length(nt)) continue;
         best = d;
         float3 mt = w.x * ld(s.xc1, a) + w.y * ld(s.xc1, b) + w.z * ld(s.xc1, c);
-        give = 0.5 * max(min(d, gap) - (d + dot(mv - mt, n)), 0.0) * n;
+        give = 0.5 * max(min(d, s.rad[v] + s.rad[a]) - (d + dot(mv - mt, n)), 0.0) * n;
     }
     return give;
 }
@@ -1265,7 +1268,7 @@ void sd_detect(uint3 tid: SV_DispatchThreadID)
             float follow = length(cv) * pc.h;
             // along the surface it may slide further than towards it: a step as short as what the inside of the contact
             // still finds, should the body bend up in its way
-            float reach = s.planes != 0 ? max(d, 2.0 * s.radius / max(s.gamma, 1e-3)) : max(d, s.radius);
+            float reach = s.planes != 0 ? max(d, 2.0 * s.radius / max(s.gamma, 1e-3)) : max(d, s.rad[v]);
             best = min(best, reach + follow / max(s.gamma, 1e-3));
             if (d > 1e-12)
             {
@@ -1624,9 +1627,9 @@ void sd_end(uint3 tid: SV_DispatchThreadID)
 // depth (k r, x2): a vertex squeezed between that body and something fixed (a crate landing on cloth on the floor)
 // sits deep in the barrier, and handing that barrier force to a lagged rigid solver would fling the body. The cloth
 // itself still feels the full barrier; the body's own contacts (its solver's floor) carry the rest of the load.
-float3 react_cap(Solid* s, float3 f)
+float3 react_cap(Solid* s, int v, float3 f)
 {
-    float fm = 2.0 * s.contact_k * s.radius;
+    float fm = 2.0 * s.contact_k * s.rad[v];
     float l = length(f);
     return l > fm ? f * (fm / l) : f;
 }
@@ -1663,7 +1666,7 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
     int ia = 0, ib = 0, ic = 0;
     if (s.n_cmesh > 0)
     {
-        float r = s.radius;
+        float r = s.rad[v];
         hit = mesh_query_point_sign_normal(*s.cmesh, x, r + s.query);
         if (hit.hit)
         {
@@ -1706,7 +1709,7 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
         float3x3 H = eye3(0.0);
         shape_contact(s, v, x, dx, sh, f, H);
         if (length(f) <= 0.0) continue;
-        f = react_cap(s, feff * (length(f) / tot));
+        f = react_cap(s, v, feff * (length(f) / tot));
         float3 c = float3(sh[1], sh[2], sh[3]);
         float3 tq = cross(x - c, -f);
         Atomic<int64_t>* a = (Atomic<int64_t>*)(s.react_fx + 6 * k);
@@ -1939,7 +1942,7 @@ float3 Ap_vt(Solid* s, int p, int t, int o)
     float w0 = bc.x, w1 = bc.y, w2 = 1.0 - bc.x - bc.y;
     float3 dd = xp - (w0 * xa + w1 * xb + w2 * xc);
     float d = length(dd);
-    float r = 2.0 * s.radius;
+    float r = s.rad[p] + s.rad[a];
     if (d >= r || d < 1e-12) return float3(0.0);
     float wts[4] = { -w0, -w1, -w2, 1.0 };
     int ids[4] = { a, b, c, p };
@@ -1953,7 +1956,7 @@ float3 Ap_ee(Solid* s, int e1, int e2, int o)
     float3 st3 = closest_point_edge_edge(xa, xb, xc, xd, 1e-12);
     float3 dd = (xa + st3.x * (xb - xa)) - (xc + st3.y * (xd - xc));
     float d = length(dd);
-    float r = 2.0 * s.radius;
+    float r = s.rad[a] + s.rad[c];
     if (d >= r || d < 1e-12) return float3(0.0);
     float wts[4] = { 1.0 - st3.x, st3.x, -(1.0 - st3.y), -st3.y };
     int ids[4] = { a, b, c, d2 };
@@ -2415,7 +2418,7 @@ float vertex_energy(Solid* s, int v, float* X)
                 float sd = dl;
                 if (hit.sign < 0.0) { n = -n; sd = -dl; }
                 float3 cv = u * ld(s.cmesh_vel, a) + w * ld(s.cmesh_vel, b) + (1.0 - u - w) * ld(s.cmesh_vel, cc);
-                if (sd < s.radius) e += pair_energy(s, max(sd, 1e-7), n, dx - cv * h, x - ld(s.nx0, v), s.radius, body_mu(s, a) * s.fric[v]);
+                if (sd < s.rad[v]) e += pair_energy(s, max(sd, 1e-7), n, dx - cv * h, x - ld(s.nx0, v), s.rad[v], body_mu(s, a) * s.fric[v]);
             }
         }
     }
@@ -2506,7 +2509,6 @@ float vertex_energy(Solid* s, int v, float* X)
     }
     if (s_self(s) != 0)
     {
-        float r = 2.0 * s.radius;
         for (int j = 0; j < s.vt_n[v]; j++)
         {
             int t = s.vt[s.lists * v + j];
@@ -2516,6 +2518,7 @@ float vertex_energy(Solid* s, int v, float* X)
             float w0 = bc.x, w1 = bc.y, w2 = 1.0 - bc.x - bc.y;
             float3 dd = x - (w0 * xa + w1 * xb + w2 * xc);
             float d = length(dd);
+            float r = s.rad[v] + s.rad[a];
             if (d >= r || d < 1e-12) continue;
             float3 du = (x - ld(s.xs, v)) - (w0 * (xa - ld(s.xs, a)) + w1 * (xb - ld(s.xs, b)) + w2 * (xc - ld(s.xs, c)));
             float3 moved = (x - ld(s.nx0, v)) - (w0 * (xa - ld(s.nx0, a)) + w1 * (xb - ld(s.nx0, b)) + w2 * (xc - ld(s.nx0, c)));
@@ -2534,6 +2537,7 @@ float vertex_energy(Solid* s, int v, float* X)
                 float3 st3 = closest_point_edge_edge(xa, xb, xc, xd, 1e-12);
                 float3 dd = (xa + st3.x * (xb - xa)) - (xc + st3.y * (xd - xc));
                 float d = length(dd);
+                float r = s.rad[a] + s.rad[c];
                 if (d >= r || d < 1e-12) continue;
                 float3 du1 = (1.0 - st3.x) * (xa - ld(s.xs, a)) + st3.x * (xb - ld(s.xs, b));
                 float3 du2 = (1.0 - st3.y) * (xc - ld(s.xs, c)) + st3.y * (xd - ld(s.xs, d2));

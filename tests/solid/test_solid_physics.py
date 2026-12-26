@@ -148,33 +148,48 @@ def test_a_strap_let_go_swings_as_the_settled_solve_does(core_cls):
     assert swing(30, 0) < 0.9 * settled
 
 
-@pytest.mark.parametrize("how", ["pulled", "thrown"])
-def test_a_sheet_goes_no_further_than_it_has_looked(how):
-    """Two sheets 8 mm apart, more than either looks for the other while it rests: one is pulled across by stiff springs from the first
-    step on, or thrown at the other. They must meet."""
-    x, t = grid_cloth(9, 9, 0.2, 0.2)
-    m = SolidModel()
-    m.radius = 1e-3
-    low = m.add_cloth(x, t, 0.2, 500.0, 500.0, 1e-5)
-    top = m.add_cloth(x[:, [0, 1, 2]] * (0.9, 0.9, 1.0) + (0.013, 0.007, 0.008), t, 0.2, 500.0, 500.0, 1e-5)
+def test_a_sheet_goes_no_further_than_it_has_looked(core_cls):
+    """A small patch held still under the middle of one large triangle, 8 mm away: further than the triangle's corners look while
+    they rest. Stiff springs pull the sheet 3 cm down from the first step on: it catches on the patch, and does not land below it."""
+    m = SolidModel(np.zeros((0, 3)), np.zeros(0))
     m.gravity = (0.0, 0.0, 0.0)
-    n = len(x)
-    rim = np.flatnonzero((np.abs(x[:, 0] - 0.1) > 0.099) | (np.abs(x[:, 1] - 0.1) > 0.099))
-    for i in rim:
-        m.add_pin(low + int(i))
-    if how == "pulled":
-        for i in range(n):
-            m.add_pin(top + i, target=m.x[top + i] - (0.0, 0.0, 0.05), k=200.0)
-    core = SolidCore(m)
-    try:
-        core.mode, core.slide = "newton", True
-        if how == "thrown":
-            v = np.zeros((m.n, 3), np.float32)
-            v[top:] = (0.0, 0.0, -6.0)
-            core.write_state(None, v)
-        for _ in range(12):
-            core.step(1 / 24 / 24, 1)
-            now = core.positions()
-            assert crossings(now, np.concatenate([t, t + n])) == 0
-    finally:
-        core.close()
+    patch, t = grid_cloth(3, 3, 0.02, 0.02, origin=(0.04, 0.02, 0.0))
+    sheet, big = grid_cloth(3, 3, 0.2, 0.2, origin=(0.0, 0.0, 0.008))
+    m.add_cloth(patch, t, 0.2, 500.0, 500.0, 1e-5)
+    top = m.add_cloth(sheet, big, 0.2, 5000.0, 5000.0, 1e-5)
+    for v in range(top):
+        m.add_pin(v)
+    for v in range(len(sheet)):
+        m.add_pin(top + v, target=m.x[top + v] - (0.0, 0.0, 0.03), k=2000.0)
+    c = core_cls(m)
+    c.mode, c.slide = "newton", True
+    for _ in range(3):
+        c.step(1 / 576, 1)
+    p = c.positions()
+    c.close()
+    assert crossings(p, np.concatenate([t, big + top])) == 0
+    over = []  # how high the sheet is where it passes over the patch's middle
+    for a, b, d in p[top:][big]:
+        w = np.linalg.solve(np.column_stack([a[:2] - d[:2], b[:2] - d[:2]]), p[:top, :2].mean(0) - d[:2])
+        if w.min() >= 0.0 and w.sum() <= 1.0:
+            over.append(w[0] * a[2] + w[1] * b[2] + (1.0 - w.sum()) * d[2])
+    assert over and min(over) > 0.0
+
+
+def test_each_cloth_rests_at_its_own_thickness(core_cls):
+    """A thin sheet and a thick one side by side on the floor: neither takes the other's distance."""
+    m = SolidModel(np.zeros((0, 3)), np.zeros(0))
+    for at in (0.0, 0.3):
+        x, t = grid_cloth(6, 6, 0.1, 0.1, origin=(at, 0.0, 0.006))
+        m.add_cloth(x, t, 0.3, 500.0, 0.0, 1e-5)
+    thin = np.arange(m.n) < m.n // 2
+    m.radii = np.where(thin, 0.0005, 0.004).astype(np.float32)
+    m.radius = 0.004
+    m.shapes = np.stack([shape_record(S_PLANE)])
+    c = core_cls(m)
+    for _ in range(24):
+        c.step(1 / 24, 8)
+    z = c.positions()[:, 2]
+    c.close()
+    assert 0.0 < z[thin].min() and z[thin].max() < 0.0005
+    assert 0.002 < z[~thin].min() and z[~thin].max() < 0.004

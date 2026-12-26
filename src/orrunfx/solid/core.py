@@ -40,7 +40,7 @@ FIELDS = (
     ("fric", "p"), ("body_h", "p"), ("body_way", "p"), ("smesh", "p"), ("edge", "p"),
     ("vedge_ptr", "p"), ("vedge", "p"), ("vt_n", "p"), ("vt", "p"), ("tv_n", "p"), ("tv", "p"), ("ee_n", "p"),
     ("ee", "p"), ("bound_key", "p"), ("bound", "p"), ("grid_v", "p"), ("grid_imp", "p"), ("react_fx", "p"),
-    ("cmesh_imp", "p"), ("stat", "p"), ("drag", "p"), ("air", "p"), ("nr", "p"), ("nz", "p"), ("np", "p"),
+    ("cmesh_imp", "p"), ("stat", "p"), ("rad", "p"), ("drag", "p"), ("air", "p"), ("nr", "p"), ("nz", "p"), ("np", "p"),
     ("nap", "p"), ("ndx", "p"), ("minv", "p"), ("partial", "p"), ("scal", "p"), ("nx0", "p"), ("tri_h", "p"),
     ("react_v", "p"), ("part", "p"), ("bricks", "p"), ("ride", "p"), ("rb", "p"),
     ("co_vi", "p"), ("co_vw", "p"), ("co_ptr", "p"), ("co_list", "p"), ("co_inv", "p"), ("co_r", "p"), ("co_z", "p"), ("co_c", "p"),
@@ -245,6 +245,7 @@ class SolidCore:
         self._buf("nx0", np.zeros((n, 3)), np.float32)
         self._buf("tri_h", np.zeros(21 * max(len(m.tri), 1)), np.float32)
         self._buf("react_v", np.zeros(4 * max(n, 1)), np.float32)
+        self._buf("rad", np.full(n, m.radius) if m.radii is None else m.radii, np.float32)
         self._buf("drag", m.drag if m.drag is not None else np.zeros(n), np.float32)
         self._buf("air", np.zeros((n, 8)), np.float32)
         self._buf("sub", np.zeros(4 * 64), np.float32)
