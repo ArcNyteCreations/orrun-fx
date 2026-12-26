@@ -654,7 +654,6 @@ class GasDomainSolver:
     def _drift(self, tiles: np.ndarray) -> np.ndarray:
         """How fast the drawn leaves' gas goes [m/s of the shot]: (n, 4, 4, 4, 3), a value every other voxel (motion blur)."""
         from ..gas.tiles import tile_keys
-        from ..gas.vdb import _centred
 
         g = self.gas.grid
         want, have = tile_keys(tiles // 2 if self.split else tiles), tile_keys(g.active_tiles())
@@ -663,7 +662,7 @@ class GasDomainSolver:
         order = np.argsort(have, kind="stable")
         rows = order[np.minimum(np.searchsorted(have[order], want), len(have) - 1)]
         used, at = np.unique(rows, return_inverse=True)  # (only what is drawn is copied)
-        uvw = g.centre_velocity(used) if hasattr(g, "centre_velocity") else [_centred(g, c, a)[used] for a, c in enumerate("uvw")]
+        uvw = g.centre_velocity(used)
         if self.split:  # the air's voxels are twice as wide: an eighth of its leaf is one of the smoke's
             cells = np.stack(np.meshgrid(*[np.arange(4)] * 3, indexing="ij"), -1)[None] + (tiles % 2 * 4)[:, None, None, None]
             out = np.stack([c[at[:, None, None, None], cells[..., 0], cells[..., 1], cells[..., 2]] for c in uvw], -1)
