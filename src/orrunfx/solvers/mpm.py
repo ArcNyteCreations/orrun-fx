@@ -473,7 +473,8 @@ class MpmSolver:
                 t.surface_makers[b.name] = ParticleSurface(self.c, d.lo, d.hi, 0.5 * self.c.dx, first=a, count=e - a,
                                                            radius=m.skin_radius or (GRAINED_SURFACE if grained else
                                                            SNOW_SURFACE if m.kind == "cam_clay" else None),
-                                                           kernel=m.skin_kernel or None)
+                                                           kernel=m.skin_kernel or None,
+                                                           flakes=m.kind == "cam_clay" and b.name in self._pours)
         if getattr(t, "surface_key", None) != self.frame_calls:
             for name, (a, e) in self.ranges.items():
                 t.surface_makers[name].n = e - a  # (a pour's that are there)

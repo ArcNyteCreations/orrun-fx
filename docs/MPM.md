@@ -149,6 +149,8 @@ Each material is drawn as what it is (owner, 2026-12-16: sand is grains, not a s
   `grains_broken` draws them only where it broke (cohesion below 0.15 and dilated 3 %). Powder's skin smooths
   over 4 particle spacings (3 until the pocket gate showed 4.8 % pits) (`skin_kernel`): at the default 2 a settled heap's top was 8.5 % round pits
   (`tests/mpm/snow_pits_gpu.py`, 4090).
+  Poured snow that came apart as it fell (from half its density down to a quarter) is drawn as separate flakes and clumps of mixed
+  size, not smoothed over: the 4-spacing skin drew a thin sheet of falling snow as a web of strands (`surf_aniso`, `flakes`).
 - `orrunfx.look.snow_day_look()`: a 0.53 deg sun 35 deg up, a blue sky giving about a sixth of the sun's light on
   flat snow, snow bounce from the ground; sunlit snow sits near 0.85 on screen, shade 0.45-0.55 and blue.
   `viewport.set_look(look)` lights Lit with it; the shot script uses it for snow.

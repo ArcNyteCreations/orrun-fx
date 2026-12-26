@@ -113,3 +113,29 @@ def test_a_level_built_in_parts_is_the_same_surface(monkeypatch):
     assert max(len(lv) for lv in whole.levels) > 3 * 37
     for a, b in zip(whole.levels, parts.levels, strict=True):
         assert np.array_equal(a.coord, b.coord) and np.array_equal(a.sdf, b.sdf)
+
+
+def test_snow_that_came_apart_is_flakes_not_a_web():
+    """Falling snow at an eighth of its density draws as separate flakes, each near its particle; snow that lies close is unchanged."""
+    from orrunfx.mpm.surface import ParticleSurface, _Points
+    from orrunfx.simkit.prims import buffer
+
+    dev, sp = _device(), 0.01
+    rng = np.random.default_rng(3)
+    x = (np.stack(np.meshgrid(*[np.arange(12)] * 3, indexing="ij"), -1).reshape(-1, 3) + rng.uniform(-0.3, 0.3, (12**3, 3))) * 2 * sp
+    x[:, 1] *= 0.15  # a thin sheet
+    p = np.stack([rng.uniform(0.03, 0.19, 4000), np.full(4000, x[:, 1].mean()), rng.uniform(0.03, 0.19, 4000)], 1)
+    phi = {}
+    for apart in (0.0, 2.08):
+        c = _Points(x, dev)
+        c.bufs["plast"] = buffer(dev, 8 * len(x))
+        c.bufs["plast"].copy_from_numpy(np.tile(np.float32([0.0, -apart]), len(x)).view(np.uint8).ravel())
+        for flakes in (False, True):
+            s = ParticleSurface(c, x.min(0) - 0.1, x.max(0) + 0.1, sp, kernel=4.0, radius=0.6, flakes=flakes)
+            s.build_grid()
+            phi[apart, flakes] = s.distance(p)
+            if apart and flakes:
+                assert s.distance(x).max() < 0.0  # every flake is there
+    np.testing.assert_allclose(phi[0.0, True], phi[0.0, False], atol=1e-6)
+    solid = {k: float((v < 0).mean()) for k, v in phi.items()}
+    assert solid[2.08, True] < 0.6 * solid[2.08, False], solid
