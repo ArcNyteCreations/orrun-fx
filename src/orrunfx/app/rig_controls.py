@@ -31,6 +31,10 @@ from .names import (
 
 RING_PX = 7.0  # ring radius on screen, logical pixels
 BOX_PX = 12.0
+DOT_PX = 7.0
+ROUND_PX = 62.0  # the turn rings of the picked joint
+TURN = "turn:"  # parts of the turn rings: "turn:joint:degree of freedom"
+FREE = "turn:free"
 NEAR = 0.35  # margin below which a control turns amber (orrunfx.character.core.rig.control.WARN)
 LIMIT = 0.05  # and red
 
@@ -50,9 +54,9 @@ def token_for(margin: float) -> str:
 
 
 def nice(joint: str) -> str:
-    from ..character.core.rig.control import _nice
+    from ..character.controls import label
 
-    return _nice(joint)
+    return label(joint)
 
 
 DRAG_ITERS = 6  # IK steps per mouse move while dragging
@@ -104,26 +108,12 @@ class RigGizmo:
         for (tok, width), segs in bones.items():
             out.append(HV.Shape("", tok, lines=np.array(segs), width=width, alpha=0.75))
         for j in ctl.controls:
-            if j not in pos:
-                continue
-            m = room.get(ctl.turns.get(j, j), 1.0)
-            tok = token_for(m)
-            px = HV.world_per_px(camera, pos[j], h)
-            if j in held:  # pinned: filled, inside its ring or box
+            if j in pos:
+                out += self._control(j, held, camera, h)
+        for j in held - set(ctl.controls):  # what holds without a control of its own: the sole of a foot
+            if j in pos:
                 out.append(HV.Shape("", "rig.pin", dots=np.array([pos[j]]), dot=BOX_PX * 0.55))
-            if j in ctl.ends:
-                if m <= LIMIT:  # solid at the limit
-                    out.append(HV.Shape(j, tok, dots=np.array([pos[j]]), dot=BOX_PX))
-                else:
-                    s = BOX_PX * 0.5 * px
-                    _, u, w = camera.basis()
-                    c = np.asarray(pos[j], float)
-                    sq = [c + s * (a * u + b * w) for a, b in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
-                    out.append(HV.Shape(j, tok, lines=np.array([sq[0], sq[1], sq[1], sq[2], sq[2], sq[3], sq[3], sq[0]]),
-                                        width=2.0))  # fmt: skip
-            else:
-                out.append(HV.Shape(j, tok, lines=HV.circle(np.asarray(pos[j], float), f, RING_PX * px, 24),
-                                    width=4.0 if m <= LIMIT else 2.0))  # fmt: skip
+        out += self._rings(camera, h)
         if self.hot in pos and ctl.dragging:  # the reach cone: a faint ring of how far the limb can go
             up = ctl.turns.get(self.hot)
             if up in pos:
@@ -135,7 +125,92 @@ class RigGizmo:
                 s.token, s.alpha = "handle.hot", 1.0
         return out
 
+    def _control(self, j: str, held, camera, h: int) -> list[HV.Shape]:
+        """One control: its shape says what it is (a wide ring carries the body, a ring goes round a limb, a box ends one), its
+        colour how much room the joint has left, or the colour the animator gave it."""
+        ctl, c = self.ctl, np.asarray(self.ctl.positions[j], float)
+        look, own = ctl.look.get(j, {}), ctl.info.get(j)
+        m = ctl.room.get(ctl.turns.get(j, j), 1.0)
+        full = m <= LIMIT
+        tok = look.get("colour") if look.get("colour") and m >= NEAR else token_for(m)
+        px = HV.world_per_px(camera, c, h)
+        kind = look.get("shape") or (own.shape if own else "ring")
+        big = float(look.get("size", 1.0))
+        f, u, w = camera.basis()
+        out = []
+        if j in held:  # pinned: filled, inside its ring or box
+            out.append(HV.Shape("", "rig.pin", dots=np.array([c]), dot=BOX_PX * 0.55))
+        width = 4.0 if full else 2.0
+        if kind == "body":  # flat round the body, as large as it is
+            r = max((own.size if own else 0.15) * big, RING_PX * px)
+            out.append(HV.Shape(j, tok, lines=HV.circle(c, ctl.along.get(j, np.array([0.0, 0.0, 1.0])), r, 48), width=width))
+        elif kind == "ring":
+            r = max((own.size if own else 0.0) * big, RING_PX * px) if j in ctl.along else RING_PX * px * big
+            out.append(HV.Shape(j, tok, lines=HV.circle(c, ctl.along.get(j, f), r, 32), width=width))
+        elif kind == "dot":
+            out.append(HV.Shape(j, tok, dots=np.array([c]), dot=(DOT_PX + (2 if full else 0)) * big))
+        else:
+            s = BOX_PX * 0.5 * px * big
+            if kind == "box" and full:  # solid at the limit
+                out.append(HV.Shape(j, tok, dots=np.array([c]), dot=BOX_PX * big))
+            else:
+                flat = {"box": ((-1, -1), (1, -1), (1, 1), (-1, 1), (-1, -1)), "diamond": ((0, -1.3), (1.3, 0), (0, 1.3), (-1.3, 0), (0, -1.3)),
+                        "arrow": ((0, -1.3), (0, 1.3), (-0.8, 0.4), (0, 1.3), (0.8, 0.4))}.get(kind)  # fmt: skip
+                pairs = list(zip(flat[:-1], flat[1:], strict=True)) if flat else [((-1.2, 0), (1.2, 0)), ((0, -1.2), (0, 1.2))]
+                out.append(HV.Shape(j, tok, lines=np.array([c + s * (a * u + b * w) for ab in pairs for a, b in ab]), width=width))
+        return out
+
+    # -- turn rings -----------------------------------------------------------------------------------------------
+    def _rings(self, camera, h: int) -> list[HV.Shape]:
+        """A ring for each way the picked joint turns: strong as far as it can go, faint past that, with a tick where it is; and
+        one more round them all that turns it freely, as the mouse goes round it on the screen."""
+        ctl, out = self.ctl, []
+        rings = ctl.rings()
+        if not rings:
+            return out
+        o = ctl.positions[ctl.part]
+        r = ROUND_PX * HV.world_per_px(camera, o, h)
+        for i, g in enumerate(rings):
+            tok = HV.AXIS_TOKENS[i % 3]
+            if g["locked"]:
+                tok = "rig.room"
+            arc = lambda a, b, n: _arc(o, g["axis"], g["zero"], r * (1.0 + 0.06 * i), np.radians(a), np.radians(b), n)  # noqa: B023, E731
+            lo, hi = np.clip([g["low"] - g["angle"], g["high"] - g["angle"]], -180.0, 180.0)
+            part = "" if g["locked"] else g["part"]
+            out.append(HV.Shape(part, tok, lines=arc(-180.0, 180.0, 64), width=1.0, alpha=0.3))
+            if hi > lo:
+                out.append(HV.Shape(part, tok, lines=arc(lo, hi, 48), width=3.0, alpha=0.45 if g["locked"] else 1.0))
+            tick = arc(0.0, 0.1, 1)[:1]
+            out.append(HV.Shape(part, tok, dots=tick, dot=8.0))
+        if len(rings) > 1 and not any(g["locked"] for g in rings):
+            f, _, _ = camera.basis()
+            out.append(HV.Shape(FREE, "handle.center", lines=HV.circle(o, f, r * 1.32), width=1.0, alpha=0.6))
+        return out
+
+    def part_desc(self, part: str) -> dict:
+        """What the mouse holds on to when ``part`` is dragged."""
+        ctl = self.ctl
+        if not part.startswith(TURN):
+            return self.desc
+        o = np.asarray(ctl.positions[ctl.part], float).tolist()
+        if part == FREE:
+            f, _, _ = self.camera.basis()
+            return {"kind": "rotate", "name": self.name, "origin": o, "axes": {part: f.tolist()}, "angles": {part: 0.0}}
+        g = next(g for g in ctl.rings() if g["part"] == part)
+        return {"kind": "rotate", "name": self.name, "origin": o, "axes": {part: g["axis"].tolist()}, "angles": {part: g["angle"]}}
+
+    @property
+    def camera(self):
+        return self.ctl.w.viewport.camera
+
     pick = HV.Gizmo.pick
+
+
+def _arc(o, axis, zero, r: float, a: float, b: float, n: int) -> np.ndarray:
+    """A piece of a circle round ``axis`` as line segments, from ``a`` to ``b`` radians on from the direction ``zero``."""
+    t = np.linspace(a, b, n + 1)[:, None]
+    p = o + r * (np.cos(t) * zero + np.sin(t) * np.cross(axis, zero))
+    return np.stack([p[:-1], p[1:]], 1).reshape(-1, 3)
 
 
 class RigControls:
@@ -157,10 +232,16 @@ class RigControls:
         self.margin: dict[str, float] = {}
         self.controls: list[str] = []
         self.ends: set[str] = set()
+        self.info: dict = {}  # control -> controls.Control: its name, group, shape and size
+        self.look: dict[str, dict] = {}  # how the animator dressed some of them
+        self.along: dict[str, np.ndarray] = {}  # which way the bone of each control runs, for the rings round limbs
+        self.locks: list[int] = []  # degrees of freedom no control turns
+        self.quiet: set[str] = set()  # groups whose controls are hidden
         self.turns: dict[str, str] = {}  # control -> the joint above it that turns for it
         self.bones: list[tuple[str, str]] = []
         self.dragging = False
         self._start: dict[str, np.ndarray] = {}
+        self._rings_now: tuple[str, list[dict]] | None = None
         self.onion = False
         self.onion_count = 1  # keys each side
         self.ghosts: list[tuple[str, dict[str, np.ndarray]]] = []  # (token, joint positions) per neighbour key
@@ -279,22 +360,28 @@ class RigControls:
         self.lim = lim = _rig_limits(self.package, obj["limits"])
         pose = self.w.engine.char_rig_pose(name, self.time())
         self.q = control.dofs_of(lim, pose["euler"])
-        has = {int(j) for j in lim._dof_joint}
-        sk = lim.sk
-        self.controls, self.ends, self.turns, self.bones = [], set(), {}, []
-        for j in range(lim.J):
-            p = int(lim.parents[j])
-            if p >= 0 and p in has:
-                self.controls.append(sk.joints[j])
-                self.turns[sk.joints[j]] = sk.joints[p]
-                self.bones.append((sk.joints[j], sk.joints[p]))
-                # a limb end: nothing below it turns
-                below = [c for c in range(lim.J) if lim.parents[c] == j and c in has]
-                if j not in has or not below:
-                    self.ends.add(sk.joints[j])
+        from ..character import controls as CT
+        from ..character.rig_settings import locked_at
+
+        rig = obj.get("rig") or {}
+        self.look, self.locks, self.quiet = rig.get("look", {}), locked_at(rig, lim), set(rig.get("hidden", ()))
+        every = CT.controls(lim)
+        own = {j: g for g, js in rig.get("groups", {}).items() for j in js if g in self.quiet}  # a group of the animator's own
+        self.info = {c.joint: c for c in every}
+        self.controls = [c.joint for c in every if c.group not in self.quiet and c.joint not in own]
+        self.ends = {c.joint for c in every if c.shape == "box"}
+        self.turns = {c.joint: self._turner(lim, c.joint, c.turns) for c in every}
+        self.bones = []
+        for c in every:  # from each control to the nearest one above it
+            up = int(lim.parents[lim.sk.index(c.joint)])
+            while up >= 0 and lim.sk.joints[up] not in self.info:
+                up = int(lim.parents[up])
+            if up >= 0 and c.group not in self.quiet:
+                self.bones.append((c.joint, lim.sk.joints[up]))
         self.hips = _hips(lim) if self.whole else None
-        if self.hips and self.hips not in self.controls:
+        if self.hips and self.hips not in self.controls and "Body" not in self.quiet:
             self.controls.insert(0, self.hips)
+        if self.hips:
             self.turns[self.hips] = self.hips
         from ..character.anim_tools import held_joints
 
@@ -305,6 +392,15 @@ class RigControls:
         self.ghosts = self._ghosts(obj) if self.onion else []
         self._update()
         self._ask_ghost()
+
+    @staticmethod
+    def _turner(lim, joint: str, own: str) -> str:
+        """The joint that turns when ``joint`` is dragged: the nearest one above it that can."""
+        has = {int(j) for j in lim._dof_joint}
+        up = int(lim.parents[lim.sk.index(joint)])
+        while up >= 0 and up not in has:
+            up = int(lim.parents[up])
+        return lim.sk.joints[up] if up >= 0 else own
 
     def _root4_at(self, t: float) -> np.ndarray:
         from ..solvers.character import root_at
@@ -360,17 +456,34 @@ class RigControls:
         from ..character.core.rig import control
 
         lim = self.lim
-        _, t = lim.world(np.asarray(self.q, float)[None])
-        parents = set(self.turns.values())
+        R, t = lim.world(np.stack([np.asarray(self.q, float), np.zeros(lim.D)]))
         t = self._place(t[0])
-        self.positions = {n: t[i] for i, n in enumerate(lim.sk.joints) if n in self.turns or
-                          n in parents}  # fmt: skip
+        self.positions = {n: t[i] for i, n in enumerate(lim.sk.joints)}
+        up = {c: p for c, p in self.bones}
+        below: dict[str, str] = {}
+        for c, p in self.bones:
+            below.setdefault(p, c)
+        self.along = {}
+        for j in self.info:  # a ring stands square to the bone below it; at a limb's end, to the one above
+            a, b = (j, below[j]) if j in below else (up.get(j), j)
+            if a in self.positions and b in self.positions:
+                d = self.positions[b] - self.positions[a]
+                if np.linalg.norm(d) > 1e-6:
+                    self.along[j] = d / np.linalg.norm(d)
+        for j, c in self.info.items():
+            if c.shape == "body":  # flat round the body as it stands at rest, and carried along by its joint
+                i = lim.sk.index(j)
+                self.along[j] = self.root[:3, :3] @ R[0, i] @ R[1, i].T @ np.array([0.0, 0.0, 1.0])
+        self._rings_now = None
         r = control.reach(lim, self.q)
         # room left counts only what the pose used up: a joint no tighter than at rest shows full room
         self.margin = {j: v["margin"] for j, v in r.items()}  # the true room left, for the hint line
         rest = self.rest_room
         self.room = {j: (1.0 if v["margin"] >= rest.get(j, 0.0) - 0.02 else v["margin"]) for j, v in r.items()}
         self.why = {j: v["why"] for j, v in r.items()}
+        page = getattr(self.w, "pose_page", None)
+        if page is not None and page.isVisible():
+            page.follow()
         self._show_flesh()
 
     # ---------------------------------------------------------------- live flesh
@@ -445,14 +558,17 @@ class RigControls:
         return {j for j in self._standing if self.pins.get(j, True)} | {j for j, on in self.pins.items() if on}
 
     def click(self, joint: str) -> None:
-        """A click on a joint: pin it where it is, or let it go (a toe stands for its foot)."""
+        """A click on a joint picks it: its turn rings and its card show. A click on the picked one pins it where it is, or lets
+        it go (a toe stands for its foot)."""
         from ..character.motion import feet
 
         if self.lim is None:
             return
+        if joint != self.part:
+            self.pick(joint)
+            return
         ids = self.lim.sk.joints
         joint = next((f.joint for f in feet(self.lim) if joint in [ids[i] for i in f.ids]), joint)
-        self.part, self.joint = joint, self.turns.get(joint, joint)
         if self.whole and joint in self.positions:
             on = joint not in self.held()
             if on == (joint in self._standing):
@@ -460,7 +576,7 @@ class RigControls:
             else:
                 self.pins[joint] = on
             self.w.notice(f"{nice(joint)} {'pinned' if on else 'let go'}", 3000)
-        self.w._fill_props()
+        self._card()
         self.w.viewport.update()
 
     def pick(self, joint: str) -> None:
@@ -468,16 +584,139 @@ class RigControls:
         if self.lim is None or joint not in self.lim.sk.joints:
             return
         self.part, self.joint = joint, self.turns.get(joint, joint)
-        self.w._fill_props()
+        self._card()
         self.w._refresh_handles()
         self.w.viewport.update()
+
+    def _card(self) -> None:
+        """The Pose page shows the picked joint."""
+        page = getattr(self.w, "pose_page", None)
+        if page is not None:
+            page.reload()
 
     def clear_pins(self) -> None:
         self.pins = {}
         self.w.viewport.update()
 
+    # ---------------------------------------------------------------- turning
+    def rings(self) -> list[dict]:
+        """A row per way the picked joint turns: its ``part``, ``axis`` and ``zero`` (where the bone points across it) in the scene,
+        ``angle``, how far it goes (``low``, ``high``) and whether it is ``locked``."""
+        from ..character import controls as CT
+
+        j = self.part
+        if self.lim is None or j not in self.controls or j not in self.positions or self.tweening:
+            return []
+        if self._rings_now is not None and self._rings_now[0] == j:
+            return self._rings_now[1]
+        lim, out = self.lim, []
+        turns = self.info[j].turns if j in self.info else j
+        card = CT.on_card(lim, turns)
+        if card:
+            ways = CT.axes(lim, self.q, [k for k, _j, _d in card]) @ self.root[:3, :3].T
+            bone = self.along.get(turns, np.array([0.0, 0.0, -1.0]))
+            for (k, joint, d), a in zip(card, ways, strict=True):
+                z = bone - a * (bone @ a)
+                if np.linalg.norm(z) < 0.3:  # the turn is about the bone itself: any side will do
+                    z = HV.H.ring_basis(a)[0]
+                out.append({"part": f"{TURN}{joint}:{d}", "k": k, "joint": joint, "dof": d, "axis": a, "zero": z / np.linalg.norm(z),
+                            "angle": float(self.q[k]), "low": float(lim.range_lo[k]), "high": float(lim.range_hi[k]), "locked": k in self.locks})  # fmt: skip
+        self._rings_now = (j, out)
+        return out
+
+    def _turn(self, part: str, args: dict, final: bool) -> None:
+        """A turn ring is dragged: the picked joint turns by itself; hands and feet that hold stay where they are."""
+        from ..character import controls as CT
+
+        lim = self.lim
+        assert lim is not None and self.part is not None
+        if not self.dragging or (part != FREE and part not in self._ring0):  # (a drag that was dropped half way starts anew)
+            self.dragging = True
+            self._q0, self._r0 = np.asarray(self.q, float).copy(), self.root4.copy()
+            self._ring0 = {g["part"]: g for g in self.rings()}
+            self._round = 0.0
+            f, _, _ = self.w.viewport.camera.basis()
+            self._ring_view = f
+            self._pull = None
+        by = float(args.get("by", 0.0))
+        self._round += (by - self._round + 180.0) % 360.0 - 180.0  # past half a turn it goes on, not back
+        q = self._q0.copy()
+        if part == FREE:
+            R = CT.about(self.root[:3, :3].T @ self._ring_view, self._round)
+            q = CT.turn_free(lim, q, next(iter(self._ring0.values()))["joint"], R)
+        else:
+            q[self._ring0[part]["k"]] += self._round
+        joint = self.info[self.part].turns if self.part in self.info else self.part
+        q = self._keep_held(q, joint)
+        if not lim.allowed(q):
+            q = np.asarray(lim.project(q), float).reshape(-1)
+        self.q = q
+        self._update()
+        rows = " · ".join(f"{CT.turn_words(g['joint'], g['dof'])[0]} {self.q[g['k']]:.0f}°" for g in self.rings())
+        self.w.notice(f"{CT.label(joint)} · {rows}", 4000)
+        if final:
+            self.dragging = False
+            self.key()
+        self.w.viewport.update()
+
+    # the Pose page's sliders: show while held, key when let go
+    def edit(self, change, joint: str | None = None) -> None:
+        """Show the pose ``change(q)`` makes of the one the edit began with; ``joint``: the one turned, so what holds stays put."""
+        if self.lim is None:
+            return
+        if not self.dragging:
+            self.dragging, self._pull = True, None
+            self._q0, self._r0 = np.asarray(self.q, float).copy(), self.root4.copy()
+        q = np.asarray(change(self._q0.copy()), float)
+        if joint is not None:
+            q = self._keep_held(q, joint)
+        if not self.lim.allowed(q):
+            q = np.asarray(self.lim.project(q), float).reshape(-1)
+        self.q = q
+        self._update()
+        self.w.viewport.update()
+
+    def end_edit(self) -> None:
+        if self.dragging:
+            self.dragging = False
+            self.key()
+
+    def _keep_held(self, q, joint: str) -> np.ndarray:
+        """``q`` with the hands and feet that hold put back where they were and facing as they did, when what turned is the body
+        they hang from. A turned knee or elbow moves its own foot or hand: that is what was asked for."""
+        from ..character.rig_settings import limbs
+        from ..character.travel import reach
+
+        lim = self.lim
+        ends = {}  # what holds -> the joints of its limb, the hand or foot last
+        for j in self.held():
+            limb = next((js for js in limbs(lim).values() if j == js[-1] or _below(lim, j, js[-1])), None)
+            if limb is None:
+                has = {int(k) for k in lim._dof_joint}
+                own = [lim.sk.joints[i] for i in _ups(lim, lim.sk.index(j)) if i in has][:2]
+                limb = (*reversed(own), j)
+            if joint not in limb and _below(lim, limb[0], joint):
+                ends[limb[-1]] = limb
+        if not ends:
+            return q
+        R, t = lim.world(self._q0[None])
+        for j, limb in ends.items():
+            i = lim.sk.index(j)
+            q = reach(lim, q, limb, t[0, i], R[0, i])
+        return q
+
     def on_drag(self, gizmo, part: str, args: dict, final: bool) -> None:
         from ..character.core.rig import control
+        from ..character.core.rig.freedom import locked
+
+        if part.startswith(TURN):
+            if self.lim is None or self.part is None:
+                return
+            if args.get("click"):  # its rings lie over the joint in hand: a click there is a click on it
+                self.click(self.part)
+            else:
+                self._turn(part, args, final)
+            return
 
         if part not in self.positions or self.lim is None:
             return
@@ -489,6 +728,7 @@ class RigControls:
             self.dragging = True
             self._start = {k: np.asarray(v, float).copy() for k, v in self.positions.items()}
             self._q0, self._r0 = np.asarray(self.q, float).copy(), self.root4.copy()
+            self._free = locked(self.lim, self.q, self.locks)
             self._pull = self._begin_pull(part) if self.whole else None
         to = np.asarray(args["to"], float) if "to" in args else self._start[part] + np.asarray(args.get("by", (0.0,) * 3), float)
         # mid-drag a few warm-started steps per mouse move keep the redraw quick (each move starts where the
@@ -504,7 +744,7 @@ class RigControls:
         else:
             chain = 2 if part in self.ends else 1
             goal = control.Goal(part, tuple(self._unplace(to)), chain=chain)
-            self.q = control.solve(self.lim, [goal], self.q, iters=iters, starts=0).q
+            self.q = control.solve(self._free, [goal], self.q, iters=iters, starts=0).q
         self._update()
         self.w.notice(self.hint(part), 4000)
         if final:
@@ -517,7 +757,7 @@ class RigControls:
 
         assert self.lim is not None
         pins = [FB.pin_here(self.lim, self.q, j) for j in sorted(self.held() - {part}, key=self.lim.sk.index)]
-        return FB.Drag(self.lim, self.q, part, pins, firm=set(self.pins))
+        return FB.Drag(self._free, self.q, part, pins, firm=set(self.pins))
 
     def cancel(self) -> None:
         if self.dragging and getattr(self, "_q0", None) is not None:
@@ -945,9 +1185,16 @@ class RigControls:
         return [(nice(j), m, self.why.get(j, "")) for j, m in rows if m < NEAR]
 
 
+def _below(lim, joint: str, above: str) -> bool:
+    i, top = int(lim.parents[lim.sk.index(joint)]), lim.sk.index(above)
+    while i >= 0 and i != top:
+        i = int(lim.parents[i])
+    return i == top
+
+
 def _hips(lim) -> str | None:
     """The joint that carries the whole body: the lowest one every turning joint hangs from."""
-    chains = [set(_ups(lim, j)) for j in {int(j) for j in lim._dof_joint}]
+    chains = [{j, *_ups(lim, j)} for j in {int(j) for j in lim._dof_joint}]
     shared = set.intersection(*chains) if chains else set()
     return lim.sk.joints[max(shared, key=lambda j: len(_ups(lim, j)))] if shared else None
 

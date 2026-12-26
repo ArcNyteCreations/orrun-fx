@@ -30,7 +30,8 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent, QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtGui import QColor  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDockWidget, QMenu, QPushButton, QToolButton  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication, QComboBox, QDockWidget, QDoubleSpinBox, QMenu, QPushButton, QSlider, QToolButton)  # fmt: skip
 
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
@@ -1593,7 +1594,7 @@ def a_pose(r, w):
     if g is None:
         return
     op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "flip", "cancel", "pin", "tween", "live", "bake",
-                   "hold", "ghost", "accept", "switch"])
+                   "hold", "ghost", "accept", "switch", "turn", "page", "page", "page"])
     parts = [p for p in w.rig.controls if p in w.rig.positions]
     if op in ("drag", "look") and parts:
         part = r.choice(parts if op == "drag" else [p for p in parts if p not in w.rig.ends] or parts)
@@ -1602,6 +1603,37 @@ def a_pose(r, w):
             w._on_handle(g, part, {"by": [r.uniform(-0.4, 0.4) for _ in range(3)]}, i == 3)
         if w.rig.dragging:
             w._on_handle(g, part, {"by": [0.0, 0.0, 0.0]}, r.random() < 0.7) if r.random() < 0.5 else w._cancel_handle(g)
+    elif op == "turn" and parts:  # the rings of a picked joint, about its axes, the view or freely
+        w.rig.pick(r.choice(parts))
+        rings = sorted({s.part for s in g.shapes(w.viewport.camera, w.viewport.height()) if s.part.startswith("turn:")})
+        if rings:
+            g.hot = part = r.choice(rings)
+            for i in range(r.randint(1, 3)):
+                w._on_handle(g, part, {"by": r.uniform(-90, 90)}, i == 2)
+            if w.rig.dragging:
+                w._cancel_handle(g)
+    elif op == "page" and parts:  # anything on the Pose page, for a joint, a hand or a foot
+        page = w.pose_page
+        w.rig.pick(r.choice(parts))
+        page.reload()
+        if r.random() < 0.05:
+            page.on_btn.click()
+            return
+        seen = [c for kind in (QPushButton, QSlider, QComboBox, QDoubleSpinBox) for c in page.findChildren(kind)
+                if c.objectName().startswith("rig_") and c.isEnabled()]
+        c = r.choice(seen) if seen else None
+        if isinstance(c, QPushButton):
+            c.click()
+        elif isinstance(c, QComboBox):
+            c.setCurrentIndex(r.randrange(c.count()))
+            c.activated.emit(c.currentIndex())
+        elif isinstance(c, QSlider):
+            c.setSliderDown(True)
+            c.setValue(r.randint(c.minimum(), c.maximum()))
+            c.setSliderDown(False)
+        elif c is not None:
+            c.setValue(r.uniform(-90, 90))
+            c.editingFinished.emit()
     elif op == "cancel":
         w._cancel_handle(g)
     elif op == "pin" and parts:  # click a joint: pin it, or let it go

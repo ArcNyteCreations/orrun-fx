@@ -112,6 +112,8 @@ def test_dragging_a_hand_down_brings_the_body_and_leaves_the_feet(app, window):
 
 def test_a_click_pins_a_joint_and_a_second_lets_it_go(app, window):
     w = window
+    QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, at(w, "hand.R"))  # the first click picks it
+    assert w.rig.part == "hand.R" and "hand.R" not in w.rig.held()
     QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, at(w, "hand.R"))
     assert "hand.R" in w.rig.held() and not hero(w).keys and w.viewport._handle_drag is None
     before = w.rig.positions["hand.R"].copy()
@@ -121,8 +123,11 @@ def test_a_click_pins_a_joint_and_a_second_lets_it_go(app, window):
     w._on_handle(g, "hand.L", {"by": [0.0, -0.2, 0.1]}, False)
     assert np.linalg.norm(w.rig.positions["hand.R"] - before) < 3e-3
     w._cancel_handle(g)
+    QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, at(w, "hand.R"))  # the left hand was in use: pick this one again
+    assert w.rig.part == "hand.R" and "hand.R" in w.rig.held()
     QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, at(w, "hand.R"))
     assert "hand.R" not in w.rig.held()
+    QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, at(w, "foot.L"))
     QTest.mouseClick(w.viewport, Qt.LeftButton, Qt.NoModifier, at(w, "foot.L"))  # a standing foot is let go
     assert "foot.L" not in w.rig.held() and w.rig.pins == {"foot.L": False}
     refill(w)
@@ -224,11 +229,11 @@ def test_ghost_says_what_is_off_and_accept_puts_it_on_a_layer(app, window):
 
 
 def test_a_held_slider_never_leaves_the_pose_stuck(app, window):
-    """The card can be built anew, or the tool put away, while the slider is down: the body still follows the playhead."""
+    """The drag can be called off, or the tool put away, while the slider is down: the body still follows the playhead."""
     w = window
     w.engine.pose_key("hero", 0)
     w.engine.pose_key("hero", 24, pose={"upperarm.L": {"flex": 60.0}})
-    for let_go in (lambda: refill(w), w.rig.cancel, lambda: (w.rig.set_on(False), w.rig.set_on(True))):
+    for let_go in (w.rig.cancel, lambda: (w.rig.set_on(False), w.rig.set_on(True))):
         w.slider.setValue(12)
         wait(app, lambda: not w.busy)
         refill(w)
@@ -236,7 +241,11 @@ def test_a_held_slider_never_leaves_the_pose_stuck(app, window):
         s.setSliderDown(True)
         s.setValue(90)
         assert w.rig.tweening
+        w._fill_props()  # the row stays put under a slider that is held
+        assert w.rig.tweening and find(w, QSlider, "tween") is s
         let_go()
+        s.blockSignals(True)
+        s.setSliderDown(False)
         assert not w.rig.tweening
         w.slider.setValue(24)
         w._refresh_handles()

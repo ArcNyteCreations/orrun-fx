@@ -210,6 +210,7 @@ def ray_plane(ro, rd, p0, n) -> np.ndarray | None:
 
 
 SNAP_STEP = 0.1  # Ctrl while dragging: positions and sizes snap to 0.1 m (the viewport grid's fine lines)
+EDGE_ON = 0.17  # a ring this square to the line of sight has no plane to drag on
 SNAP_ANGLE = 5.0  # ... and rotations to 5 degree steps
 SNAP_SCALE = 0.1  # ... and scale factors to steps of 0.1
 
@@ -226,7 +227,7 @@ class Drag:
 
     def __init__(self, gizmo: Gizmo, part: str, camera, h: int, ray, mouse):
         self.g, self.part, self.camera = gizmo, part, camera
-        self.desc0 = dict(gizmo.desc)
+        self.desc0 = dict(gizmo.part_desc(part) if hasattr(gizmo, "part_desc") else gizmo.desc)
         self.h = h
         self.mouse0 = np.array([mouse[0], mouse[1]], float)
         self.unit = gizmo.unit(camera, h)
@@ -252,7 +253,8 @@ class Drag:
         if k == "length":
             return "line", np.asarray(d["tip"], float), np.asarray(d["axis"], float)
         if k == "rotate":
-            return "plane", o, np.asarray(d["axes"][p], float)
+            ax = np.asarray(d["axes"][p], float)
+            return "plane", o, f if abs(ax @ f) < EDGE_ON else ax
         if k == "vector":
             return "plane", np.asarray(d["tip"], float), f
         return "plane", o, f  # centres, radius dots: in the plane facing the camera
@@ -284,8 +286,14 @@ class Drag:
             ax = np.asarray(d["axes"][p], float)
             a0, a1 = H.ring_angle(ax, o, self.start), H.ring_angle(ax, o, hit)
             delta = (a1 - a0 + 180.0) % 360.0 - 180.0
+            f, right, up = self.camera.basis()
+            if abs(ax @ f) < EDGE_ON:  # a ring seen from its edge: the mouse moves its near side along
+                way = np.cross(ax, -f)
+                dx, dy = mouse[0] - self.mouse0[0], mouse[1] - self.mouse0[1]
+                radius = 0.85 * SIZE if "radius" not in d else float(d["radius"]) / world_per_px(self.camera, o, self.h)
+                delta = math.degrees((dx * (way @ right) - dy * (way @ up)) / max(radius, 1.0))
             if snapping:  # snap the resulting angle, not the change, so it lands on 0, 5, 10...
-                r0 = float(d["angles"][H.AXES.index(p)])
+                r0 = float(d["angles"][p] if isinstance(d["angles"], dict) else d["angles"][H.AXES.index(p)])
                 delta = snap(r0 + delta, SNAP_ANGLE) - r0
             return {"by": float(delta)}
         if k == "scale":

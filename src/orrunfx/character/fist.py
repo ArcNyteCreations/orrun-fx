@@ -14,14 +14,14 @@ import numpy as np
 
 FINGERS = ("index", "middle", "ring", "pinky")
 FOLD = {
-    "1": 92.0,
+    "1": 105.0,
     "2": 112.0,
     "3": 85.0,
 }  # a finger rolled up as far as it goes, so nothing is left to hold inside; the knuckle gives when the palm is in the way
 PRESS = 0.003  # [m] how deep flesh presses into flesh where it touches: a clenched fist has no gaps
 DIG = 0.006  # [m] and the fingertips into the palm, which is the softest
 SIDE = 0.001  # [m] and one finger into the next
-TOGETHER = np.linspace(0.0, -10.0, 9)  # [degrees] how far a finger may lean to the middle one to touch it
+TOGETHER = np.linspace(0.0, -25.0, 26)  # [degrees] how far a finger may lean to the middle one to touch it
 THUMB = (
     ("1", "flexion"),
     ("1", "abduction"),
@@ -161,10 +161,14 @@ def _beside(h: Hand, q, f: str, other: str) -> np.ndarray:
     P = h.posed(q)[0][0]
     their = np.isin(h.part, [f"{other}{i}" for i in "23"])
     skin = Skin(P[their], h.normals(P)[their])
-    mine = np.flatnonzero(h.part == f"{f}2")  # the front of the fist, where a gap would show
+    # the front of the fist, and its lower half: two fingers that touch only at their middle joints leave a gap under them
+    mine = np.flatnonzero(h.part == f"{f}2")
+    j2, j3 = (h.posed(q)[2][0, h.lim.sk.index(f"{h.side}_{f}{k}")] for k in "23")
+    mine = mine[(P[mine] - j2) @ (j3 - j2) > 0.45 * ((j3 - j2) @ (j3 - j2))]
     Q = np.repeat(q[None], len(TOGETHER), 0)
     Q[:, k] = np.clip(TOGETHER, h.lim.box_lo[k], None)
-    off = np.array([np.partition(skin.off(x), 8)[8] for x in h.posed(Q, mine)[0]])
+    few = max(2, len(mine) // 10)
+    off = np.array([np.partition(skin.off(x), few)[few] for x in h.posed(Q, mine)[0]])
     return Q[int(np.argmin(np.abs(off + SIDE)))]
 
 

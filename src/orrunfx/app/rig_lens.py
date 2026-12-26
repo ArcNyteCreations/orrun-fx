@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Pose section of the Lens (A6, A7): shown while a character is selected.
+"""The animation tools at the foot of the Pose page (pose_page.py), and the way there from an object's settings.
 
-The Pose tool toggle (controls on the body), Key pose, Rest pose, Mirror and Flip; Whole body and Fill in-betweens (how a
+Whole body and Fill in-betweens (how a
 drag and a key behave); the In-between slider, filling, baking and holding a joint; the Physics ghost with what it says
 at this frame and Accept; Onion skins (how many keys each side) and Live flesh; Playblast; the muscles of the joint picked last (key an activation by hand, effort from
 the motion); motion capture (read a BVH file, map its limbs onto this body, import keys); the body's pose library (save, apply with a blend slider, remove; other bodies' poses cross over); and the joints nearest their limits, each with its cause
@@ -29,31 +29,24 @@ from .widgets import PropPanel
 FOLLOW = "follow"  # orrunfx.character.core.rig.follow.FOLLOW: a limb that swings after the body
 
 
-def fill(window, name: str, obj: dict) -> None:
-    """Add the Pose section for ``name`` if it is a character (one call from MainWindow._fill_props)."""
+def link(window, obj: dict) -> None:
+    """A way to the Pose page from the settings of a character (one call from MainWindow._fill_props)."""
     if obj.get("kind") != "character":
         return
-    rig = window.rig
     panel = PropPanel("Pose")
-    top, second = _row(panel), _row(panel)  # the Lens is narrow: a third button on the first row cut words short
-    tool = QPushButton(NAMES["tool"])
-    tool.setCheckable(True)
-    tool.setChecked(rig.on)
-    tool.setToolTip(NAMES["tool_tip"])
-    tool.toggled.connect(rig.set_on)
-    top.addWidget(tool)
-    for key, act, into in (("key", rig.key, top), ("reset", rig.reset, second), ("mirror", rig.mirror, second),
-                           ("flip", rig.flip, second)):  # fmt: skip
-        b = QPushButton(NAMES[key])
-        b.setObjectName(f"rig_{key}")
-        b.setToolTip(NAMES[f"{key}_tip"])
-        b.setEnabled(rig.on)
-        b.clicked.connect(lambda _=False, act=act: act())
-        tool.toggled.connect(b.setEnabled)
-        into.addWidget(b)
-    top.addStretch(1)
-    second.addStretch(1)
-    _body(panel, rig, tool)
+    b = QPushButton("Pose this character")
+    b.setObjectName("rig_open")
+    b.setToolTip("The Pose page: controls on the body, joints, hands and feet by numbers, in-betweens and the pose library")
+    b.clicked.connect(lambda _=False: window.pose_character(window.selected))
+    panel.body_layout.addWidget(b)
+    window.params_layout.addWidget(panel)
+
+
+def fill(window, name: str, obj: dict, into) -> None:
+    """Add the animation tools for character ``name`` to the layout ``into``."""
+    rig = window.rig
+    panel = PropPanel("Motion")
+    _body(panel, rig)
     looks, more = _row(panel), _row(panel)  # onion skins and live flesh; how many onion keys
     for key, state, act in (("onion", rig.onion, rig.set_onion), ("flesh", rig.flesh_on, rig.set_flesh)):
         b = QPushButton(NAMES[key])
@@ -63,7 +56,6 @@ def fill(window, name: str, obj: dict) -> None:
         b.setToolTip(NAMES[f"{key}_tip"])
         b.setEnabled(rig.on)
         b.toggled.connect(act)
-        tool.toggled.connect(b.setEnabled)
         looks.addWidget(b)
     count = QSpinBox()
     count.setObjectName("rig_onion_count")
@@ -74,7 +66,6 @@ def fill(window, name: str, obj: dict) -> None:
     count.setToolTip(NAMES["onion_count_tip"])
     count.setEnabled(rig.on)
     count.valueChanged.connect(rig.set_onion_count)
-    tool.toggled.connect(count.setEnabled)
     said = QLabel(NAMES["onion_count"])
     said.setToolTip(NAMES["onion_count_tip"])
     more.addWidget(said)
@@ -100,11 +91,12 @@ def fill(window, name: str, obj: dict) -> None:
         text = "\n".join(f"{j}: {max(0, round(100 * m))}% room{' · ' + why if why else ''}" for j, m, why in rows)
         note = QLabel(text or "Every joint has room to move.")
     else:
-        note = QLabel("Turn on Pose to drag joints, hands and feet on the body.")
+        note = QLabel("")
     note.setObjectName("faint")
     note.setWordWrap(True)
     panel.body_layout.addWidget(note)
-    window.params_layout.addWidget(panel)
+    note.setVisible(bool(note.text()))
+    into.addWidget(panel)
 
 
 def _row(panel: PropPanel) -> QHBoxLayout:
@@ -129,11 +121,10 @@ def _button(key: str, act, on: bool | None = None) -> QPushButton:
     return b
 
 
-def _body(panel: PropPanel, rig, tool: QPushButton) -> None:
+def _body(panel: PropPanel, rig) -> None:
     """How a drag behaves: the whole body or one limb, and whether keying fills the frames round the key."""
     for b in (_button("whole", rig.set_whole, rig.whole), _button("live", rig.set_live, rig.live)):
         b.setEnabled(rig.on)
-        tool.toggled.connect(b.setEnabled)
         lay = _row(panel)
         lay.addWidget(b)
         lay.addStretch(1)

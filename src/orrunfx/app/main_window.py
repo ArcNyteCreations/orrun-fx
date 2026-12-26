@@ -319,7 +319,7 @@ PANELS = {
                   ("Rebar", ("rebar", "rebar_size")), ("Debris", ("shards", "dust_cloud", "debris", "dust")),
                   ("Sound", ("sound_material",))),
     "mesh_collider": (("Transform", ("position",)), ("Collision", ("friction", "hold"))),
-    "character": (("Transform", ("position",)),),  # its pose keys live in the Pose section (rig_lens)
+    "character": (("Transform", ("position",)),),  # its pose keys live in the Pose section (pose_page)
     "metal_sheet": (("Transform", ("position", "rotation", "size")),
                     ("Metal", ("material", "thickness", "resolution", "velocity")),
                     ("Welds", ("welded", "weld_strength")), ("Tearing", ("tear", "tear_size")), ("Sound", ("sound_material",))),
@@ -1788,6 +1788,13 @@ class MainWindow(QMainWindow):
         self.cameras_dock = self._dock("Cameras", "view_camera", self.cameras_panel, Qt.DockWidgetArea.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.cameras_dock)
         self.cameras_dock.hide()
+        # posing: the controls on a character's body by map, slider and number (docs/RIG_MODE.md)
+        from .pose_page import PosePage
+
+        self.pose_page = PosePage(self)
+        self.pose_dock = self._dock("Pose", "pose_hlt", self.pose_page, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.tabifyDockWidget(self.outliner_dock, self.pose_dock)
+        self.pose_dock.hide()
         # flesh: the Flesh verb's set-up, layers, sliders and test poses (docs/plans/flesh-sim.md)
         from .flesh_panel import FleshPanel
 
@@ -6417,7 +6424,8 @@ class MainWindow(QMainWindow):
         self.rig.set_on(True)
         if joint is not None:
             self.rig.pick(joint)
-        self._set_drawer("Lens", True)
+        self._set_drawer("Pose", True)
+        self.pose_page.reload()
 
     def show_person_tab(self, tab: int) -> None:
         """The Person page at one of its tabs, for whoever is there (nobody yet: who to make)."""
@@ -7692,6 +7700,7 @@ class MainWindow(QMainWindow):
             bar.setValue(at)
             self._give_field_back(room, held)
         self._props_about = about
+        self.pose_page.reload()
 
     _FIELDS = (QAbstractSpinBox, QLineEdit, QComboBox)
 
@@ -8316,7 +8325,7 @@ class MainWindow(QMainWindow):
                 self._look_section(name, kind)
         if kind in ("rigid_box", "breakable"):
             self._fill_joints(name)
-        rig_lens.fill(self, name, obj)  # Pose section for a character
+        rig_lens.link(self, obj)  # the way to the Pose page
         live = PropPanel("Live")
         self.live_label = QLabel("–")
         self.live_label.setObjectName("mono")
@@ -10227,6 +10236,7 @@ class MainWindow(QMainWindow):
                 "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None),
                 "Cameras": getattr(self, "cameras_dock", None),
                 "Muscles": getattr(self, "flesh_dock", None),
+                "Pose": getattr(self, "pose_dock", None),
                 "Person": getattr(self, "person_dock", None),
                 "Library": getattr(self, "library_dock", None)}.get(name)
 
@@ -10303,6 +10313,7 @@ class MainWindow(QMainWindow):
             self.graph_full_btn.clicked.connect(lambda _=False: self.toggle_graph_full())
             self.stage.drawers["Graph"].add_header_button(self.graph_full_btn)
             self.stage.on_tool = self._leg_tool
+            self.stage.has_person = lambda: self.pose_page._thing()[0] is not None
             for part in (self.transport_row, self.frame_label, *self.range_labels, self.in_spin, self.out_spin):
                 part.hide()  # the bottom arm under the Timeline has these, always
             self.shelf.hide()  # its tools are the icons of the tool column (View > Shelf tears it off as a window)
@@ -10634,6 +10645,9 @@ class MainWindow(QMainWindow):
         # a verb opens its bench: its panels, and its page in the sidebar
         if getattr(self, "_bench_verb", None) != name:
             self.stage_open = self._switch_bench(verb)
+        if name == "Pose" and not self.rig.on:  # posing starts with the controls on the body
+            self.rig.set_on(True)
+            self.pose_page.reload()
         self._stage_apply()
         # say what the verb changed, so nothing vanishes unseen (judges 12-13, Vael: Render closed the Lens
         # and switched the shading with no word)

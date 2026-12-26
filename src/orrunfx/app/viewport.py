@@ -2197,7 +2197,7 @@ class Viewport(ViewportControls, QWidget):
             if g.node in self.unseen:  # H hides an object's handles with it
                 continue
             for s in g.shapes(self.camera, h):
-                c = QColor(TOKENS[s.token])
+                c = QColor(TOKENS.get(s.token, s.token))
                 c.setAlphaF(s.alpha)
                 if len(s.lines):
                     self._segments(p, s.lines, w, h, c, s.width)

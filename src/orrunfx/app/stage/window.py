@@ -69,6 +69,8 @@ VERBS: tuple[Verb, ...] = (
          group="Simulation"),
     Verb("Rig", "Layout", "Rig mode: hinges, pistons and gears on the parts; drag to pose, I to key, P for physical",
          group="Rigging", mode="rig"),
+    Verb("Pose", "Layout", "Pose a character: controls on the body, every joint in plain words, hands, feet and limits",
+         ("Pose",), "Rigging"),
     Verb("Muscles", "Layout", "Give a character real muscle, fat and skin: set up, look under the skin, test the hard "
                             "poses, bake", ("Muscles",), "Rigging"),
     Verb("Animate", "Animate", "Pose characters on the body and edit their keys in the Dope Sheet (Timeline)",
@@ -106,6 +108,7 @@ DRAWERS = {
     "Lighting": ("side", "The shot's light: presets, lamps, sky or HDRI, sweep and exposure"),
     "Cameras": ("side", "The shot's cameras: ready shots, lenses, rigs, shake, cuts, takes, guides and the views beside this one"),
     "Person": ("side", "People: their body, age, clothes, hair, moves, poses, face and lines"),
+    "Pose": ("side", "The selected character's joints, hands and feet, by map, slider or number"),
     "Muscles": ("side", "Simulated muscle, fat and skin of the selected character: set-up, layers, feel and test poses"),
 }
 
@@ -152,7 +155,7 @@ PAD = 6  # px from the L's outline to its controls: the rim (3 px) and a little 
 VERB_ICONS = {"Model": "mesh_cube", "Sculpt": "sculptmode_hlt", "Dress": "mod_cloth", "Groom": "outliner_data_curve",
               "Rig": "armature_data", "Animate": "keyframe_hlt", "Simulate": "physics", "Paint": "tpaint_hlt",
               "Light": "radiobut_on", "Render": "render_animation", "Terrain": "mesh_grid", "Layout": "outliner",
-              "Muscles": "mod_simpledeform"}
+              "Muscles": "mod_simpledeform", "Pose": "pose_hlt"}
 
 
 def _divider() -> QWidget:
@@ -627,6 +630,7 @@ class StageChrome(QObject):
         self.on_scrub: Callable[[int], None] | None = None  # the ruler moved the playhead
         self.on_view_mode: Callable[[str], None] | None = None  # a view-mode button, top right of the view
         self.on_mode: Callable[[str], None] | None = None  # the mode menu
+        self.has_person: Callable[[], bool] = lambda: False  # a character is selected
         self.on_tool: Callable[[str], None] | None = None  # an icon on the tool column
         self.on_range: Callable[[int, int], None] | None = None  # Start or End was typed
         self.on_transport: Callable[[str], None] | None = None  # start, prev, next, end
@@ -971,7 +975,8 @@ class StageChrome(QObject):
     def _tab(self, group: str) -> None:
         """A workspace tab: the kind of work last done there, else its first one."""
         lead = TAB_LEAD.get(group) or next(v.name for v in VERBS if v.group == group)
-        self.on_verb(self._last_verb.get(group, lead))
+        verb = self._last_verb.get(group, lead)
+        self.on_verb("Pose" if verb == "Rig" and self.has_person() else verb)  # Rig mode is for hinges between solid parts
         self._light_tab()  # a refused switch keeps the old light
 
     def _more_tabs_menu(self) -> None:

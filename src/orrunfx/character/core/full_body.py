@@ -76,8 +76,9 @@ def _mirror_axis(a: np.ndarray) -> np.ndarray:
     return np.array([a[0], -a[1], -a[2]])
 
 
-# which way each finger spreads (1: to the thumb's side), and how far in and out, degrees
-SPREAD = {"index": (1.0, (-10, 20)), "middle": (1.0, (-10, 10)), "ring": (-1.0, (-10, 15)), "pinky": (-1.0, (-10, 35))}
+# which way each finger spreads (1: to the thumb's side), and how far in and out, degrees; the hand rests with its fingers fanned
+# (the little one by some 14 degrees), so they come in further than from straight
+SPREAD = {"index": (1.0, (-20, 20)), "middle": (1.0, (-10, 10)), "ring": (-1.0, (-20, 15)), "pinky": (-1.0, (-25, 35))}
 
 THUMB_PAD = np.radians(65)  # how far the thumb's pad is turned from the way the palm faces, toward the fingers: from MHR's own nail and pad
 
@@ -137,7 +138,8 @@ def _left_dofs(pos: dict[str, np.ndarray]) -> dict[str, tuple[str, list[tuple[st
         "ball": ("toe", [("flexion", np.cross(toe, -UP), -50, 35, 0)]),
     }
     for f in ("index", "middle", "ring", "pinky"):
-        for k, (lo, hi) in zip("123", ((-25, 92), (0, 112), (0, 85)), strict=True):
+        # the knuckles fold to 90 by themselves and past 100 when the fist is clenched
+        for k, (lo, hi) in zip("123", ((-25, 105), (0, 112), (0, 85)), strict=True):
             nxt = {"1": "2", "2": "3", "3": "_null"}[k]
             seg = _unit(p[f"{f}{nxt}"] - p[f"{f}{k}"])
             dofs = [("flexion", np.cross(seg, palm), lo, hi, 0)]
