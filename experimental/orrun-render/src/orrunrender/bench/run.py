@@ -1,9 +1,9 @@
-"""Benchmark Orrun Render against Cycles on the same scenes.
+"""Benchmark Orrastra Render against Cycles on the same scenes.
 
     orrunrender-bench --scenes cornell hybrid --res 256 --ref-spp 4096 --seconds 10 --out bench/
 
 For each scene it renders:
-1. a converged Cycles image and a converged Orrun Render image (``--ref-spp`` each), and reports how far
+1. a converged Cycles image and a converged Orrastra Render image (``--ref-spp`` each), and reports how far
    apart they are (mean FLIP, overall brightness and per-channel ratio): target 2;
 2. both renderers for the same short wall time (``--seconds``), each scored by relMSE against the
    reference, the mean of the two converged images (their noise is independent, so the mean is twice as
@@ -15,7 +15,7 @@ The furnace scenes are scored against their exact answer: target 1.
 
 Spectral (R2), against Mitsuba 3's spectral renderer as ground truth (target 7):
 - the colour chart under daylight (D65) and under tungsten (a 2856 K blackbody): mean and worst
-  CIEDE2000 over the 24 patches for Orrun Render's spectral mode, its RGB mode and Cycles (both RGB);
+  CIEDE2000 over the 24 patches for Orrastra Render's spectral mode, its RGB mode and Cycles (both RGB);
 - the Cornell box in spectral mode: FLIP and brightness against Mitsuba.
 
 Subsurface (R3): the B4 skin scene (a head-sized sphere and a thin ear lit from behind) goes through the same
@@ -43,7 +43,7 @@ from . import scenes as S
 
 
 def Renderer(scene, device=None, spectral: bool = False) -> FilmRenderer:  # noqa: N802  (the bench's one renderer)
-    """Orrun Render (Slang film mode). ``device`` is unused: the renderer takes the process's render device."""
+    """Orrastra Render (Slang film mode). ``device`` is unused: the renderer takes the process's render device."""
     return FilmRenderer(scene, spectral=spectral)
 
 
@@ -196,7 +196,7 @@ def skin_cases(spp: int, mitsuba_spp: int, device: str | None) -> list[dict]:
 
 
 def report_md(report: dict) -> str:
-    lines = ["# Orrun Render vs Cycles", "", f"Machine: {report['machine']}", ""]
+    lines = ["# Orrastra Render vs Cycles", "", f"Machine: {report['machine']}", ""]
     lines += ["| Scene | FLIP (target <= 0.03) | Brightness diff | Ours spp/s | Cycles spp/s | Equal-time noise, ours / Cycles (target <= 0.67) |",
               "| --- | --- | --- | --- | --- | --- |"]
     for r in report["compare"]:
@@ -206,7 +206,7 @@ def report_md(report: dict) -> str:
                      f"{r['cycles_spp_per_s']:.1f} | {nr} |")
     if report.get("spectral"):
         lines += ["", "Spectral, against Mitsuba 3 (CIEDE2000 over the 24 chart patches, mean / worst; target mean <= 1):", "",
-                  "| Scene | Orrun spectral | Orrun RGB | Cycles (RGB) |", "| --- | --- | --- | --- |"]
+                  "| Scene | Orrastra spectral | Orrastra RGB | Cycles (RGB) |", "| --- | --- | --- | --- |"]
         for r in report["spectral"]:
             if r["scene"].startswith("chart"):
                 cyc = f"{r['cycles_mean_de']:.2f} / {r['cycles_max_de']:.2f}" if "cycles_mean_de" in r else "not run"
@@ -218,7 +218,7 @@ def report_md(report: dict) -> str:
     if report.get("skin"):
         lines += ["", "Biophysical skin (N1): flat skin under a white sky, our spectral walk against Mitsuba 3 volpath "
                   "on the same melanin/blood model (CIEDE2000; target <= 1):", "",
-                  "| Skin | Orrun spectral | Orrun RGB preview | Orrun s | Mitsuba s |", "| --- | --- | --- | --- | --- |"]
+                  "| Skin | Orrastra spectral | Orrastra RGB preview | Orrastra s | Mitsuba s |", "| --- | --- | --- | --- | --- |"]
         for r in report["skin"]:
             lines.append(f"| {r['scene']} | {r['de']:.2f} {'pass' if r['pass'] else 'FAIL'} | {r['rgb_preview_de']:.2f} | "
                          f"{r['orrun_seconds']:.1f} | {r['mitsuba_seconds']:.1f} |")

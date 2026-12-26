@@ -7,7 +7,7 @@ after each launch, so the CPU waits for the GPU about a thousand times a frame: 
 the gate scene ran 4.2x faster in fast mode (and on the CPU the two modes are the same speed).
 
 So: fast while working, repeatable for caches, renders and tests. ``Settings.repeatable`` chooses;
-``use()`` applies it to Warp's global default and to every orrun-fx solver module before solvers build.
+``use()`` applies it to Warp's global default and to every Orrastra solver module before solvers build.
 """
 
 from __future__ import annotations

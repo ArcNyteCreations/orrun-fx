@@ -1,4 +1,6 @@
-# orrun-fx
+# Orrastra
+
+*Formerly Orrun FX. The code, commands and repository keep the names `orrunfx` and `orrun-fx`; scenes are still `.orrun` files.*
 
 An original, open-source, node-based simulation and VFX engine for film work, with its own Slang/Vulkan renderer. Simulations still run on NVIDIA Warp and Newton today and are moving to Slang compute ([plan](docs/plans/repo-cleanup.md)).
 
@@ -6,7 +8,7 @@ An original, open-source, node-based simulation and VFX engine for film work, wi
 
 ## What it is
 
-orrun-fx is a GPU simulation engine with a node graph on top. Artists build effects as graphs of nodes; AI agents build and run the same graphs through an MCP API. Cloth, rigid bodies, destruction, smoke, fire, liquids and storms all run in **one shared scene** and interact through a common coupling layer.
+Orrastra is a GPU simulation engine with a node graph on top. Artists build effects as graphs of nodes; AI agents build and run the same graphs through an MCP API. Cloth, rigid bodies, destruction, smoke, fire, liquids and storms all run in **one shared scene** and interact through a common coupling layer.
 
 The first target shot is a **cryo pod crashing on the planet Orrun**: a rigid hull tearing through terrain, debris, a pilot's cryosuit and straps, then fire, smoke, lightning and a storm.
 
@@ -23,15 +25,15 @@ Better than Houdini for simulation and better than Marvelous Designer for garmen
 | Engine | Python + Slang/Vulkan for rendering; sims on [NVIDIA Warp](https://github.com/NVIDIA/warp) + [Newton](https://github.com/newton-physics/newton) until the move to Slang compute, shipped as its own library (`orrunfx`) |
 | Agent API | MCP server over the same command API the UI uses |
 | Front end | Standalone Qt 6 app (PySide6) with our own node editor and GPU viewport, built to studio standard from day one. Not a Blender add-on or fork |
-| Rendering | Orrun Render (own Slang/Vulkan path tracer, film and viewport); USD + VDB export for Blender compositing; Blender code may be reused under the GPL |
+| Rendering | Orrastra Render (own Slang/Vulkan path tracer, film and viewport); USD + VDB export for Blender compositing; Blender code may be reused under the GPL |
 | Formats | OpenUSD scenes, OpenVDB / NanoVDB volumes, Alembic and OpenEXR caches |
 | License | GPL-3.0-or-later |
 
 ## Clean-room policy
 
-orrun-fx is an original work. It is built from published papers, public documentation and permissively or GPL-compatibly licensed open-source code. **No Houdini code, binaries, decompiled or reverse-engineered material** may be used or referenced in this repository.
+Orrastra is an original work. It is built from published papers, public documentation and permissively or GPL-compatibly licensed open-source code. **No Houdini code, binaries, decompiled or reverse-engineered material** may be used or referenced in this repository.
 
-![orrun-fx app, first window](docs/screenshots/app-blender-look.png)
+![Orrastra app, first window](docs/screenshots/app-blender-look.png)
 
 ## Documents
 
@@ -84,11 +86,11 @@ Every PR runs unit, UI and fast extreme tests (fuzzing, property tests, physics 
 
 ## Credits
 
-The interface look and icons come from [Blender](https://www.blender.org)'s default theme and icon set (GPL-2.0-or-later, Blender Authors); see `src/orrunfx/app/icons/blender/README.md`. orrun-fx is not affiliated with or endorsed by the Blender Foundation.
+The interface look and icons come from [Blender](https://www.blender.org)'s default theme and icon set (GPL-2.0-or-later, Blender Authors); see `src/orrunfx/app/icons/blender/README.md`. Orrastra is not affiliated with or endorsed by the Blender Foundation.
 
 ## License
 
-Copyright (C) 2026 the orrun-fx contributors.
+Copyright (C) 2026 the Orrastra contributors.
 
 This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
 

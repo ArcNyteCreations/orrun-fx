@@ -25,4 +25,4 @@ def deprecation_note(name: str) -> str:
     d = DEPRECATED.get(name)
     if not d:
         return ""
-    return (f"DEPRECATED since orrun-fx {d['since']}, removed in {d['removed_in']}: use {d['use']} instead. ")
+    return (f"DEPRECATED since Orrastra {d['since']}, removed in {d['removed_in']}: use {d['use']} instead. ")

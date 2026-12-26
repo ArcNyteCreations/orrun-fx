@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Character solver: anatomical characters (``orrunfx.character.core``) inside an Orrun FX simulation.
+"""Character solver: anatomical characters (``orrunfx.character.core``) inside an Orrastra simulation.
 
 The skeleton follows the character's pose keys, and the skin follows the skeleton
 (:class:`orrunfx.character.core.skinning.PlainSkin`). A character whose flesh is set up (tier ``tissue``) has simulated

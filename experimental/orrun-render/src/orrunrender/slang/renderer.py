@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The FR1 path tracer core of Orrun Render in Slang, driven through SlangPy: one source (pt.slang, field.slang,
+"""The FR1 path tracer core of Orrastra Render in Slang, driven through SlangPy: one source (pt.slang, field.slang,
 principled.slang) for Vulkan and D3D12. ``SlangRenderer(scene, api).render(spp, seed)`` renders
 scenes of field instances (and FR8 strands, FR9 posed bodies) under a sun and a constant sky, with the same sample
 streams as the retired Warp renderer, whose frozen pictures the tests compare against.
@@ -100,7 +100,7 @@ def worker_env(**more: str) -> dict[str, str]:
 
 
 def graph_libs() -> list:
-    """Where the textures and functions of looks made of nodes are (Orrun FX's texlib.slang, pointlib.slang)."""
+    """Where the textures and functions of looks made of nodes are (Orrastra's texlib.slang, pointlib.slang)."""
     import importlib.util
 
     spec = importlib.util.find_spec("orrunfx")

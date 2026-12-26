@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""orrunfx.render.orrun: an Orrun FX shot read as an orrunrender Scene (final renders, PRE_RELEASE 2.7), and the
+"""orrunfx.render.orrun: an Orrastra shot read as an orrunrender Scene (final renders, PRE_RELEASE 2.7), and the
 render settings / render_final commands."""
 
 from pathlib import Path

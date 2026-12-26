@@ -4,7 +4,7 @@
 Scenes come from a Blender export (``orrunfx.audio.blender``, written by a script that runs inside Blender),
 from USD carrying the sim-ready physics material binding, or are built in code (``box``). Units are metres,
 Z is up. Every triangle carries a free-form *label* (the part's preset, else its material or object name);
-labels are resolved to acoustic materials here, so the Blender side needs no Orrun FX code.
+labels are resolved to acoustic materials here, so the Blender side needs no Orrastra code.
 """
 
 from __future__ import annotations

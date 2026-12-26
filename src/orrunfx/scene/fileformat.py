@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The version of the ``.orrun`` scene format.
 
-Every saved scene carries ``"format": {"name": "orrun-scene", "version": N, "app": "<Orrun FX version>"}``. Until the
+Every saved scene carries ``"format": {"name": "orrun-scene", "version": N, "app": "<Orrastra version>"}``. Until the
 first release a build opens only the scenes of its own version (owner 2026-12-26): one from an earlier or a newer build
 is refused with a clear message instead of being half read.
 
@@ -31,14 +31,14 @@ def check(data: dict) -> dict:
     if f is None:
         return data
     if not isinstance(f, dict) or f.get("name") != FORMAT_NAME:
-        raise FormatError(f"not an Orrun FX scene (format {f!r})")
+        raise FormatError(f"not an Orrastra scene (format {f!r})")
     v = f.get("version")
     if not isinstance(v, int) or isinstance(v, bool) or v < 0:
         raise FormatError(f"scene format version must be a whole number, got {v!r}")
     if v > FORMAT_VERSION:
-        raise FormatError(f"this scene was saved by Orrun FX {f.get('app', 'a newer build')} (scene format {v}); this build opens "
-                          f"format {FORMAT_VERSION}. Update Orrun FX to open it")
+        raise FormatError(f"this scene was saved by Orrastra {f.get('app', 'a newer build')} (scene format {v}); this build opens "
+                          f"format {FORMAT_VERSION}. Update Orrastra to open it")
     if v < FORMAT_VERSION:
-        raise FormatError(f"this scene was saved by an earlier build of Orrun FX (scene format {v}); this build opens only format "
+        raise FormatError(f"this scene was saved by an earlier build of Orrastra (scene format {v}); this build opens only format "
                           f"{FORMAT_VERSION}. Scenes don't carry over between builds until the first release")
     return data

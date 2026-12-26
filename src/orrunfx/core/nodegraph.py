@@ -193,7 +193,7 @@ def node_type(type_name: str, version: int | None = None) -> NodeType:
     if got is None:
         newest = NODE_TYPES[type_name].version
         if isinstance(version, int) and not isinstance(version, bool) and version > newest:
-            raise GraphError(f"{NODE_TYPES[type_name].label} version {version} was saved by another version of Orrun FX "
+            raise GraphError(f"{NODE_TYPES[type_name].label} version {version} was saved by another version of Orrastra "
                              f"(this one has version {newest}); it can't be opened here")
         raise GraphError(f"{type_name!r} has no version {version!r}; versions are {sorted(NODE_VERSIONS[type_name])}")
     return got

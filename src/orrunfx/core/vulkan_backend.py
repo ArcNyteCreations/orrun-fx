@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Which GPU the Slang renderer and the sims' GPU kit (orrunfx.simkit) run on, one rule for both (moved here
-from orrunrender.slang.backend, which re-exports it, so Orrun FX never imports the isolated renderer): a hardware
+from orrunrender.slang.backend, which re-exports it, so Orrastra never imports the isolated renderer): a hardware
 Vulkan adapter, else Mesa lavapipe (Vulkan on the CPU, the
 shipped software fallback: same shaders, same pictures, slower), else none (the app then keeps its software
 viewport).
@@ -48,7 +48,7 @@ def add_lavapipe_driver(env=os.environ) -> bool:
     return True
 
 
-ELEVATED = "running as administrator: Vulkan ignores the bundled lavapipe then (start Orrun FX without admin rights)"
+ELEVATED = "running as administrator: Vulkan ignores the bundled lavapipe then (start Orrastra without admin rights)"
 
 
 def is_elevated() -> bool:

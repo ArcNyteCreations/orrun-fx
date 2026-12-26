@@ -36,7 +36,7 @@ Status: draft, 12 December 2026 (v0.2 adds field-riding skin: the skin sheet; v0
 | --- | --- | --- |
 | `/<Name>` | `SkelRoot`, kind `component` | `splatchar:format = "splatchar.package/1"`, `splatchar:formatVersion`, `splatchar:version`, `splatchar:source`, `splatchar:restPose = "A-pose"`, `splatchar:bodyModel` (`mhr`, `anny`, `stub`, `custom`), `splatchar:bodyPlan` (`human` or `creature`, optional, default `human`), `insideout:measure:*` (height_cm, mass_kg, ...) |
 | `/<Name>/Geo/Body` | `Mesh` | Rest-pose points, any polygon faces, right-handed, no subdivision. `primvars:st` only if UDIM sources are used. `primvars:splatchar:fatThickness` (float, vertex, metres) from the anatomy layer |
-| `/<Name>/Geo/Body_Proxy` | `Mesh`, inherits `Body` | `purpose = "proxy"`, `insideout:collider = true`, `insideout:proxyOf = "Body"`. Orrun FX collides cloth with it |
+| `/<Name>/Geo/Body_Proxy` | `Mesh`, inherits `Body` | `purpose = "proxy"`, `insideout:collider = true`, `insideout:proxyOf = "Body"`. Orrastra collides cloth with it |
 | `/<Name>/Skel` | `Skeleton` | Joints as slash paths of sanitised names, parents first; world-space `bindTransforms`; parent-relative `restTransforms`; `insideout:jointNames` keeps the original names (`upperarm01.L`) |
 | `/<Name>/Geo/Body` (rig layer) | `SkelBindingAPI` | `skel:skeleton`, identity `geomBindTransform`, `jointIndices` and `jointWeights` with up to 8 influences per point, summing to 1 |
 | `/<Name>/Anatomy/Muscles/<muscle>` | `Scope` | See Muscles below |
@@ -133,4 +133,4 @@ Packages from before 26 December 2026 may hold `/<Name>/Geo/SkinSheet`, a `Point
 ## Not in v0.2 yet
 
 - `looks.usda` with appearance sources (UDIM textures, painted rest-space fields, AI-made views).
-- Animation layers and simulation caches (fat and skin results), and their hand-off to Orrun FX.
+- Animation layers and simulation caches (fat and skin results), and their hand-off to Orrastra.

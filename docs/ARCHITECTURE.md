@@ -77,7 +77,7 @@ The MCP tools mirror the command API one-to-one. Initial set:
 One standalone desktop app, `orrunfx.app`, built on Qt 6 (PySide6). It is a client of the command API like any agent, so the UI can never do something an agent can't. The UI is a first-class goal, not an afterthought: see [UI_DESIGN.md](UI_DESIGN.md).
 
 - Own node editor on Qt's graphics scene, moving to GPU drawing for large graphs.
-- Viewport: Slang on Vulkan in a native child window of the Qt shell (`app/vk/`: SlangPy render pipelines for every view mode, the brick field traced directly, Lit, Rendered = Orrun Render's real-time path tracing). The Stage's glass and the Qt widgets over the view are drawn in the same frame (`vk/chrome.py`, `vk/glass.py`), view labels with GPU text (`vk/text.py`). No GPU: Mesa lavapipe runs the same code. The QPainter view (`app/viewport.py`) remains only as the last fallback (`ORRUNFX_VIEWPORT=vulkan|software`); the OpenGL viewport was removed 2026-12-21. Notes: docs/handoff/notes/vulkan-viewport.md.
+- Viewport: Slang on Vulkan in a native child window of the Qt shell (`app/vk/`: SlangPy render pipelines for every view mode, the brick field traced directly, Lit, Rendered = Orrastra Render's real-time path tracing). The Stage's glass and the Qt widgets over the view are drawn in the same frame (`vk/chrome.py`, `vk/glass.py`), view labels with GPU text (`vk/text.py`). No GPU: Mesa lavapipe runs the same code. The QPainter view (`app/viewport.py`) remains only as the last fallback (`ORRUNFX_VIEWPORT=vulkan|software`); the OpenGL viewport was removed 2026-12-21. Notes: docs/handoff/notes/vulkan-viewport.md.
 - OpenColorIO 2.5 with ACES so the viewport matches final renders.
 - Blender is not a front end. It stays a render and export target, and Blender code may be borrowed piece by piece under the GPL.
 - Gaffer (BSD-3) is a reference for node-graph and pipeline design, not a host.
@@ -88,14 +88,14 @@ The direction for geometry is one adaptive field per object (shape, matter, ligh
 8 x 8 x 8-cell bricks, read and written by the modeler, the solvers and the renderer, with splats, quads,
 particles and strands as views made from it ([UNIFIED_FIELD.md](UNIFIED_FIELD.md)). U1, the brick store, is
 built (`orrunfx.unified.bricks`: distance with sharp-edge cells, surface tiles, custom channels, edit layers, instances, levels of
-detail, an `orrunfx.stream/1` folder Orrun Render reads with numpy alone), and its views are built
+detail, an `orrunfx.stream/1` folder Orrastra Render reads with numpy alone), and its views are built
 (`orrunfx.unified.views`, U2: splats, quads, particles and strands made from the bricks on demand; posing and
 instances move a view after it is made; the Field Views node). The solvers don't use it yet: solvers writing back
 (U3) and the renderer reading it (U4) come next.
 
 ## Rendering
 
-*Today:* final frames come from Orrun Render (Slang/Vulkan, film and viewport) as multilayer EXR with Blender pass names; Blender is used only for compositing, and Cycles stays a reference renderer in tests ([RENDERING.md](RENDERING.md)).
+*Today:* final frames come from Orrastra Render (Slang/Vulkan, film and viewport) as multilayer EXR with Blender pass names; Blender is used only for compositing, and Cycles stays a reference renderer in tests ([RENDERING.md](RENDERING.md)).
 
 ## Language split
 

@@ -376,7 +376,7 @@ def main(folder: Path) -> None:
     by["wave"].update(ankle=by["stand"]["ankle"], source=f"{by['wave']['source']} over {by['stand']['source']}")
     clips["hug"] = hug(clips["stand"])
     about["motions"].append({**about["motions"][0], "name": "hug", "group": "hands", "seconds": round((len(clips["hug"]) - 1) / FPS, 3), "loop": False,
-                             "about": "Arms round someone standing in front, held, and let go", "source": "Orrun FX over Neutral_ID"})  # fmt: skip
+                             "about": "Arms round someone standing in front, held, and let go", "source": "Orrastra over Neutral_ID"})  # fmt: skip
     for name, (src, text) in GAITS.items():
         print(name)
         whole = points(files[src])

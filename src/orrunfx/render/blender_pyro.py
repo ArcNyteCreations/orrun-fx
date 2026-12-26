@@ -227,7 +227,7 @@ def use_gpu(device: str) -> str:
             scn.cycles.device = "GPU"
             return kind
     if device == "GPU":
-        print("orrun-fx: no GPU found for Cycles, rendering on the CPU", file=sys.stderr)
+        print("Orrastra: no GPU found for Cycles, rendering on the CPU", file=sys.stderr)
     return "CPU"
 
 
@@ -284,7 +284,7 @@ def render(a: argparse.Namespace, info: dict) -> list[str]:
         scn.render.filepath = path
         bpy.ops.render.render(write_still=True)
         written.append(path)
-        print(f"orrun-fx: frame {f} -> {path}", flush=True)
+        print(f"Orrastra: frame {f} -> {path}", flush=True)
     return written
 
 
@@ -293,7 +293,7 @@ def main(argv: list[str] | None = None) -> int:
         argv = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     a = args(argv)
     info = build(a)
-    print(f"orrun-fx: smoke and fire, {len(info['frames'])} frame(s), Cycles on {info['device']}", flush=True)
+    print(f"Orrastra: smoke and fire, {len(info['frames'])} frame(s), Cycles on {info['device']}", flush=True)
     if not a.no_render:
         render(a, info)
     return 0

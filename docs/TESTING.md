@@ -246,7 +246,7 @@ it in a small PR of its own.
 
 ## Extreme tests
 
-"A buggy tool is a bad tool." Besides the unit, UI and gate tests, Orrun FX has
+"A buggy tool is a bad tool." Besides the unit, UI and gate tests, Orrastra has
 eight kinds of extreme tests. The fast versions run on every pull request
 (Windows and Linux); the heavy versions run every night on the RTX 4090.
 
@@ -356,7 +356,7 @@ pytest tests/golden --update-goldens
   (a sim process, geometry on its own thread) run in tests marked `shipped_defaults`, tests/crash and the UI
   monkey test.
   The app turns autosave on for every session (`app/recovery.py`: one
-  `session-<pid>.json` in `%LOCALAPPDATA%\orrun-fx\autosave`, deleted on a clean
+  `session-<pid>.json` in `%LOCALAPPDATA%\Orrastra\autosave`, deleted on a clean
   exit together with the session's baked frames, unless a saved scene
   uses them (kept as `kept-*` in the same folder and brought back when it is opened); `ORRUNFX_AUTOSAVE=0` turns it off) and, after a crash, offers the newest
   leftover back on launch (`tests/app/test_recovery.py`). The autosave's scene carries

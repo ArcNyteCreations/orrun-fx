@@ -7,10 +7,10 @@ These SVG icons are copied unchanged from Blender's source tree,
 
 - Copyright: Blender Authors (icon design by the Blender UI team and community).
 - License: GNU GPL, version 2 or (at your option) any later version
-  (SPDX: `GPL-2.0-or-later`), as for the rest of Blender's source. orrun-fx is
+  (SPDX: `GPL-2.0-or-later`), as for the rest of Blender's source. Orrastra is
   `GPL-3.0-or-later`, so using them under GPL version 3 is allowed.
-- orrun-fx tints them at run time (`orrunfx/app/icons.py`); the files are not modified.
+- Orrastra tints them at run time (`orrunfx/app/icons.py`); the files are not modified.
 
 "Blender" and the Blender logo are trademarks of the Blender Foundation.
-orrun-fx is not affiliated with or endorsed by the Blender Foundation, and does
+Orrastra is not affiliated with or endorsed by the Blender Foundation, and does
 not use the Blender name or logo for its own branding.

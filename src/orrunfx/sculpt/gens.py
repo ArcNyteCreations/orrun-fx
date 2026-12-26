@@ -38,7 +38,7 @@ def _core():
 
     core = native._core
     if core is None or not hasattr(core, "SculptStroke"):
-        raise StrokeError("sculpting needs the compiled core (native/orrunfx-core); reinstall Orrun FX")
+        raise StrokeError("sculpting needs the compiled core (native/orrunfx-core); reinstall Orrastra")
     return core
 
 

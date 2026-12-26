@@ -23,7 +23,7 @@ def test_groups_cover_every_command_once():
 def test_skill_file_is_valid_and_complete():
     md = skill_md()
     head = re.match(r"---\nname: (.+)\ndescription: (.+)\n---\n", md)
-    assert head and head.group(1) == "orrun-fx" and len(DESCRIPTION) < 1024 and "<" not in DESCRIPTION
+    assert head and head.group(1) == "orrastra" and len(DESCRIPTION) < 1024 and "<" not in DESCRIPTION
     ref = reference()
     for c in COMMANDS:
         assert f"`{c}(" in ref, f"{c} missing from the reference"
@@ -120,13 +120,18 @@ def test_tool_groups_load_a_subset():
 
 
 def test_install_and_config(tmp_path, capsys):
+    for name, text in (("a", "---\nname: orrun-fx\ndescription: ours\n---\n"), ("b", "somebody's own notes")):
+        old = tmp_path / name / "orrun-fx"  # where versions called Orrun FX put it
+        old.mkdir(parents=True)
+        (old / "SKILL.md").write_text(text, encoding="utf-8")
     assert skill_cli(["install", "--dir", str(tmp_path / "a"), "--dir", str(tmp_path / "b")]) == 0
     for d in "ab":
-        assert (tmp_path / d / "orrun-fx" / "SKILL.md").read_text(encoding="utf-8") == skill_md()
+        assert (tmp_path / d / "orrastra" / "SKILL.md").read_text(encoding="utf-8") == skill_md()
+    assert not (tmp_path / "a" / "orrun-fx").exists() and (tmp_path / "b" / "orrun-fx" / "SKILL.md").exists()  # only ours goes
     capsys.readouterr()
     skill_cli(["mcp-config"])
     cfg = json.loads(capsys.readouterr().out)
-    assert "orrun-fx" in cfg["mcpServers"]
+    assert "orrastra" in cfg["mcpServers"]
     skill_cli(["print"])
     assert capsys.readouterr().out == skill_md()
 
@@ -146,5 +151,5 @@ def test_hermes_config_is_yaml_for_mcp_servers(capsys):
     skill_cli(["mcp-config", "--hermes"])
     out = capsys.readouterr().out
     lines = out.splitlines()
-    assert lines[0] == "mcp_servers:" and lines[1] == "  orrun-fx:" and lines[2].startswith("    command: ")
+    assert lines[0] == "mcp_servers:" and lines[1] == "  orrastra:" and lines[2].startswith("    command: ")
     assert "\\" not in lines[2] and "timeout: 600" in out

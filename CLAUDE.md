@@ -1,7 +1,10 @@
 # Notes for contributors and coding agents
 
+- **The app is called Orrastra** (formerly Orrun FX). Use that name in everything people see. Code names stay: `orrunfx`,
+  `orrunrender`, `ORRUNFX_*`, `.orrun`, "orrun:" labels in files, the repo. Orrun alone is the story world. Folders in the
+  user's profile come from `orrunfx/folders.py`, never a written-out name.
 - **Outside tools and models are listed in `src/orrunfx/components/components.toml`.** When a change makes
-  Orrun FX download, install or depend on something outside this repo (a solver, a native library, an AI
+  Orrastra download, install or depend on something outside this repo (a solver, a native library, an AI
   model, a release asset), add or update its entry in the same change, plus its row in
   `docs/COMPONENTS.md`. The installer, the setup window (per-tool progress bars) and
   `orrunfx-components` all read that list. `pytest tests/components` fails when a module downloads

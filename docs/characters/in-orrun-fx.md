@@ -1,4 +1,4 @@
-# Characters inside Orrun FX
+# Characters inside Orrastra
 
 How the character core (`src/orrunfx/character/core`) plugs into the app, its scene, its solvers and its MCP
 server. Phases M0, M2 and M3 of [the merge plan](orrun-fx-merge-plan.md).

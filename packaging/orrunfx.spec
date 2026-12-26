@@ -51,7 +51,7 @@ binaries += b
 hidden += h
 # Simulated muscle, fat and skin (flesh/): the bones and muscles it fits into a character, with their licence notice
 datas += collect_data_files("orrunfx", includes=["flesh/data/*.npz", "flesh/data/NOTICE.md"])
-# Orrun Render (experimental/orrun-render) and SlangPy: the Slang renderer and viewport. orrunrender ships as
+# Orrastra Render (experimental/orrun-render) and SlangPy: the Slang renderer and viewport. orrunrender ships as
 # .py (its Warp kernels compile from source) with its data tables and the .slang shaders next to
 # orrunrender/slang/renderer.py; slangpy brings the Slang compiler and its own Slang modules. Slang looks for
 # its glslang helper next to the app's libraries, not inside slangpy/, so that one is copied up as well.

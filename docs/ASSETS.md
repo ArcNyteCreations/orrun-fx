@@ -13,7 +13,7 @@ The [Library](LIBRARY.md) lists node assets beside everything else you can reuse
 - Parameters you changed from their defaults (or keyed) are **promoted**: they show on the asset node, keep
   their keyframes and expressions, and drive the nodes inside. Everything else is frozen inside.
 - The asset appears under **Assets** in the Add menu, and is saved to the asset library
-  (`%LOCALAPPDATA%\orrun-fx\assets` on Windows, `~/.local/share/orrun-fx/assets` on Linux, or
+  (`%LOCALAPPDATA%\Orrastra\assets` on Windows, `~/.local/share/orrastra/assets` on Linux, or
   `ORRUNFX_ASSET_DIR`) as `<name>-v<version>.orrunasset`.
 - **Unpack Asset** puts the inner nodes back, with the asset node's values on them. Edit, then package again
   under the same name: that saves **version 2**. Asset nodes made from version 1 keep version 1 (an amber `v1`

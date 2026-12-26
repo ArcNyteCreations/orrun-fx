@@ -3,7 +3,7 @@
 
 Writes ``c2.json`` (default ``docs/characters/c2/``) and pictures, for a family founder's left index fingertip:
 
-* ``procedural_vs_baked``: the fingertip at the hero cell (0.25 mm) with its detail recipe, traced by Orrun Render's
+* ``procedural_vs_baked``: the fingertip at the hero cell (0.25 mm) with its detail recipe, traced by Orrastra Render's
   GPU march (Slang) with relief made at hit time, against the same surface baked into a 0.05 mm
   store (the plan's reference: the procedural store's distance minus the recipe height, sampled finely), both
   shaded the same way: mean FLIP, per view;
@@ -56,7 +56,7 @@ def fingertip_store(src, rs, xf, box, cell: float = S.CELLS["hero"]) -> B.BrickS
 
 
 def to_render(st: B.BrickStore, folder: Path):
-    """The U1 store as Orrun Render reads it (saved, then opened by its reader)."""
+    """The U1 store as Orrastra Render reads it (saved, then opened by its reader)."""
     from orrunrender import field_store
 
     B.save(st, folder)

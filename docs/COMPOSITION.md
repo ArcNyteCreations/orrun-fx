@@ -90,10 +90,10 @@ the autosave and `describe_scene` hold the composed result); saving writes paths
 
 ## USD mapping
 
-`export_usd_layers(folder)` writes each Orrun layer file as one `.usda` with the same arcs, and the result composes
+`export_usd_layers(folder)` writes each Orrastra layer file as one `.usda` with the same arcs, and the result composes
 in any USD tool the way the scene composes here (checked with OpenUSD in `tests/core/test_composition.py`).
 
-| Orrun | USD |
+| Orrastra | USD |
 |---|---|
 | layer file | layer (`.usda`), `defaultPrim` `/World`, Z up, metres, `timeCodesPerSecond` = scene fps |
 | `sublayers` | `subLayers`, same order (strongest first) |
@@ -106,8 +106,8 @@ in any USD tool the way the scene composes here (checked with OpenUSD in `tests/
 | brick object, `frames` | prim with `asset orrun:store` (the store's manifest), timeSamples for a sequence |
 | unloaded payload | open the stage with `LoadNone` |
 
-The mapping is for interchange and for reading Orrun shots in USD tools. Not yet: UsdVol/NanoVDB export of brick
-stores as SDF volumes, reading USD layers back as Orrun layers, and Orrun's merging of shared solver nodes (in USD
+The mapping is for interchange and for reading Orrastra shots in USD tools. Not yet: UsdVol/NanoVDB export of brick
+stores as SDF volumes, reading USD layers back as Orrastra layers, and Orrastra's merging of shared solver nodes (in USD
 each reference keeps its own copy).
 
 ## Out-of-core hooks

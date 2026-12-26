@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Final renders with Orrun Render: a scene as the viewport shows it, read into an ``orrunrender`` Scene.
+"""Final renders with Orrastra Render: a scene as the viewport shows it, read into an ``orrunrender`` Scene.
 
-:class:`Shot` is one frame of what there is to render, as plain data (no Qt): the Orrun FX scene, a ``Snapshot`` of
+:class:`Shot` is one frame of what there is to render, as plain data (no Qt): the Orrastra scene, a ``Snapshot`` of
 the frame (``core/snapshot.py``: rigid transforms, cloth, characters, sheets, fluid points, MPM surfaces, hair), the
 Look, the camera, what is hidden, the displayed fields and geometry, and the frame's baked smoke (a VDB). The Vulkan
 viewport makes one from what it shows (Rendered and Render Image); ``shot_from_engine`` makes one headless from the
