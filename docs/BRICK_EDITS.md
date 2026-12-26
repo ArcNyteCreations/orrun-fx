@@ -91,9 +91,9 @@ object's name and the reason. The autosave writes its stores beside the recovery
 
 ## Tests
 
-`tests/unified/test_brick_gen.py` (shapes against analytic CSG, sculpt height, sharing, hashes, the chunk store,
-compiled against twin on seven edits), `tests/core/test_brick_objects.py` (undo and redo, refusals, undo memory,
-save and load, older versions, crash recovery, format 8), `tests/core/test_native_twins.py` (`BrickGen`).
+`tests/unified/test_brick_gen.py` (shapes against analytic CSG, sculpt height, sharing, hashes, the chunk store,), `tests/core/test_brick_objects.py` (undo and redo, refusals, undo memory,
+save and load, older versions, crash recovery, format 8), `tests/core/test_native_reference.py` (saved
+hashes of seven edits on two shapes).
 
 ## Cost (agent hours)
 

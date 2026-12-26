@@ -42,11 +42,13 @@ def unmorton(k: np.ndarray) -> np.ndarray:
 
 
 # -- brushes ------------------------------------------------------------------------------------------------------
-def check_brush(brush: dict) -> dict:
-    """A brush with plain float fields; refuses unknown kinds and bad sizes."""
+def check_brush(brush: dict, op: str = "union") -> dict:
+    """A brush for edit ``op`` with plain float fields; refuses unknown kinds and bad sizes."""
     k = brush.get("kind")
     if k not in BRUSHES:
         raise ValueError(f"brush kind must be one of {BRUSHES}, got {k!r}")
+    if op == "offset" and k == "box":  # the core would read the box as a capsule
+        raise ValueError("a sculpt dab (offset) needs a sphere or capsule brush")
     out: dict = {"kind": k}
     for f in {"sphere": ("centre",), "box": ("centre", "half"), "capsule": ("a", "b")}[k]:
         v = [float(x) for x in brush[f]]

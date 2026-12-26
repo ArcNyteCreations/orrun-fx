@@ -1,14 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Print the kernel table of docs/NATIVE_CORE.md: each kernel compiled (all threads and one thread) against its
-numpy twin, with the machine and its load, so the numbers in the doc can be reproduced instead of hand-copied.
+"""Time every kernel of the compiled core, on all threads and on one, with the machine and its load
+(docs/NATIVE_CORE.md "Kernels").
 
     python native/orrunfx-core/bench/kernels.py               # every kernel, the doc's sizes
     python native/orrunfx-core/bench/kernels.py -k morton     # kernels whose name contains "morton"
-    python native/orrunfx-core/bench/kernels.py --gate 1.5    # exit 1 if a kernel is under 1.5x its twin
 
-A new kernel adds its case to CASES and must pass ``--gate 1.5`` (the phase 1 rule) before it lands. The single
-thread column runs in a child process with RAYON_NUM_THREADS=1 (rayon reads it once, at its first use).
-Needs the compiled core: ``maturin develop --release -m native/orrunfx-core/Cargo.toml``.
+A new kernel adds its case to CASES. The single thread column runs in a child process with RAYON_NUM_THREADS=1 (rayon
+reads it once, at its first use). Needs the compiled core: ``maturin develop --release -m native/orrunfx-core/Cargo.toml``.
 """
 
 from __future__ import annotations
@@ -64,29 +62,28 @@ def _cases(scale: float):
     at = {"scale": sc, "rot": rot, "color": alb, "opacity": opa, "material": np.zeros(n1, np.int32),
           "shell": np.zeros(n1, np.uint8)}
     return {
-        "transform_points": lambda u: native.transform_points(p, m, (1, 2, 3), (0, 0, 1), use_native=u),
-        "unit_rows": lambda u: native.unit_rows(p.copy(), use_native=u),
-        "any_out_of_range": lambda u: native.any_out_of_range(verts, n1, use_native=u),
-        "segment_first": lambda u: native.segment_first(owner, n1, use_native=u),
-        "segment_reduce sum": lambda u: native.segment_reduce(vals, owner, n1, "sum", use_native=u),
-        "segment_reduce min (shuffled)": lambda u: native.segment_reduce(vals, perm, n1, "min", use_native=u),
-        "segment_reduce_into sum": lambda u: native.segment_reduce_into(np.zeros((n1, 3)), vals, owner, "sum",
-                                                                       use_native=u),
-        "chunk_bounds (4M)": lambda u: native.chunk_bounds(p4, 64, use_native=u),
-        "morton_order (4M)": lambda u: native.morton_order(p4, lo, hi, use_native=u),
-        "morton_codes (4M)": lambda u: native.morton_codes(p4, lo, hi, use_native=u),
-        "lod_cluster (4M)": lambda u: native.lod_cluster(p4[order], rad, first, use_native=u),
-        "pack_splats": lambda u: native.pack_splats(sc, rot, alb, opa, use_native=u),
-        "unpack_splats": lambda u: native.unpack_splats(rec, use_native=u),
-        "quantize_chunks": lambda u: native.quantize_chunks(p1, clo, chi, n1, use_native=u),
-        "dequantize_chunks": lambda u: native.dequantize_chunks(q, clo, chi, n1, use_native=u),
-        "concat_bytes (4 x 1M x 3)": lambda u: native.concat(parts, use_native=u),
-        "concat_offset_i64 (4 x 1M)": lambda u: native.concat_offset(ip, [0, 1, 2, 3], use_native=u),
-        "unique_pairs (6M)": lambda u: native.unique_pairs(a, b, use_native=u),
-        "splat_levels": lambda u: lod.splat_levels(pl, p1, at, use_native=u),
-        "lod_select (152K chunks, budget 200K)": lambda u: native.lod_select(err, nodes, blo, blo + 10.0, eye, 1000.0,
-                                                                             1.0, 200_000, use_native=u),
-        "mesh_levels (2M triangles)": lambda u: native.mesh_levels(*mesh, use_native=u),
+        "transform_points": lambda: native.transform_points(p, m, (1, 2, 3), (0, 0, 1)),
+        "unit_rows": lambda: native.unit_rows(p.copy()),
+        "any_out_of_range": lambda: native.any_out_of_range(verts, n1),
+        "segment_first": lambda: native.segment_first(owner, n1),
+        "segment_reduce sum": lambda: native.segment_reduce(vals, owner, n1, "sum"),
+        "segment_reduce min (shuffled)": lambda: native.segment_reduce(vals, perm, n1, "min"),
+        "segment_reduce_into sum": lambda: native.segment_reduce_into(np.zeros((n1, 3)), vals, owner, "sum"),
+        "chunk_bounds (4M)": lambda: native.chunk_bounds(p4, 64),
+        "morton_order (4M)": lambda: native.morton_order(p4, lo, hi),
+        "morton_codes (4M)": lambda: native.morton_codes(p4, lo, hi),
+        "lod_cluster (4M)": lambda: native.lod_cluster(p4[order], rad, first),
+        "pack_splats": lambda: native.pack_splats(sc, rot, alb, opa),
+        "unpack_splats": lambda: native.unpack_splats(rec),
+        "quantize_chunks": lambda: native.quantize_chunks(p1, clo, chi, n1),
+        "dequantize_chunks": lambda: native.dequantize_chunks(q, clo, chi, n1),
+        "concat_bytes (4 x 1M x 3)": lambda: native.concat(parts),
+        "concat_offset_i64 (4 x 1M)": lambda: native.concat_offset(ip, [0, 1, 2, 3]),
+        "unique_pairs (6M)": lambda: native.unique_pairs(a, b),
+        "splat_levels": lambda: lod.splat_levels(pl, p1, at),
+        "lod_select (152K chunks, budget 200K)": lambda: native.lod_select(err, nodes, blo, blo + 10.0, eye, 1000.0,
+                                                                             1.0, 200_000),
+        "mesh_levels (2M triangles)": lambda: native.mesh_levels(*mesh),
         **_brick_cases(scale),
         **_solid_cases(scale),
     }
@@ -113,9 +110,9 @@ def _brick_cases(scale: float) -> dict:
         prog = S.compile_model(m)
         return m, cell, prog, B.BrickStore.from_field(m, cell, edges=None)
 
-    def edges(u):
+    def edges():
         m, _cell, prog, st = hard()
-        return B.find_edges(st, S.distance(m, prog), B.EDGE_ANGLE, program=prog, use_native=u)
+        return B.find_edges(st, S.distance(m, prog), B.EDGE_ANGLE, program=prog)
 
     @cache
     def samples():
@@ -169,11 +166,11 @@ def _brick_cases(scale: float) -> dict:
         return L.coord.astype(np.int64)[g.integers(0, len(L.coord), max(int(1_000_000 * scale), 64))] + \
             g.integers(-1, 2, (max(int(1_000_000 * scale), 64), 3))
 
-    def dabs(u):  # a 16-dab sculpt stroke across the object, each dab a new generation
+    def dabs():  # a 16-dab sculpt stroke across the object, each dab a new generation
         from orrunfx.unified import gen as GN
 
         st = hard()[3]
-        g = GN.new_gen(st, use_native=u)
+        g = GN.new_gen(st)
         lo, hi = st.bounds()
         for t in np.linspace(0.2, 0.8, 16):
             c = lo + (hi - lo) * np.array([t, 0.5, 1.0])
@@ -182,18 +179,17 @@ def _brick_cases(scale: float) -> dict:
 
     return {
         "brick_gen + 16 sculpt dabs (hard object, 256 cells)": dabs,
-        "brick_build (hard object, 256 cells)": lambda u: B.BrickStore.from_field(hard()[0], hard()[1], edges=None, use_native=u),
+        "brick_build (hard object, 256 cells)": lambda: B.BrickStore.from_field(hard()[0], hard()[1], edges=None),
         "brick_edges (hard object, 256 cells)": edges,
-        "tile_lsq (1M samples, 30 steps)": lambda u: Q.lsq(*samples()[:4], 30, 0.02, samples()[4], use_native=u),
-        "tile_raster (1M grid points)": lambda u: Q.raster([grid_part()], spacing, np.zeros(3), where=True,
-                                                           use_native=u),
-        "tile_fit_prep (1M samples, 8x8 tiles)": lambda u: Q.Tiles(0.05, 8).fit(*fit_samples(), iters=0, use_native=u),
-        "tile_dilate (16k 8x8 tiles, 85% empty)": lambda u: C._dilate(*holes(), use_native=u),
-        "bc7_encode (1M texels)": lambda u: BC.bc7_encode(blocks(), use_native=u),
-        "bc4_encode (1M texels)": lambda u: BC.bc4_encode(blocks()[..., 0], use_native=u),
-        "bc7_decode (1M texels)": lambda u: BC.bc7_decode(bc7_data(), use_native=u),
-        "bc4_decode (1M texels)": lambda u: BC.bc4_decode(bc4_data(), use_native=u),
-        "brick_rows (1M finds, hard object, 256 cells)": lambda u: hard()[3].levels[0].find(finds(), use_native=u),
+        "tile_lsq (1M samples, 30 steps)": lambda: Q.lsq(*samples()[:4], 30, 0.02, samples()[4]),
+        "tile_raster (1M grid points)": lambda: Q.raster([grid_part()], spacing, np.zeros(3), where=True),
+        "tile_fit_prep (1M samples, 8x8 tiles)": lambda: Q.Tiles(0.05, 8).fit(*fit_samples(), iters=0),
+        "tile_dilate (16k 8x8 tiles, 85% empty)": lambda: C._dilate(*holes()),
+        "bc7_encode (1M texels)": lambda: BC.bc7_encode(blocks()),
+        "bc4_encode (1M texels)": lambda: BC.bc4_encode(blocks()[..., 0]),
+        "bc7_decode (1M texels)": lambda: BC.bc7_decode(bc7_data()),
+        "bc4_decode (1M texels)": lambda: BC.bc4_decode(bc4_data()),
+        "brick_rows (1M finds, hard object, 256 cells)": lambda: hard()[3].levels[0].find(finds()),
     }
 
 
@@ -227,9 +223,9 @@ def _solid_cases(scale: float) -> dict:
     Q = QM._unit(QM._tangent(g.normal(size=v.shape), N))
     S = np.full(len(v), 0.05)
 
-    def sweeps(u):
+    def sweeps():
         O = v.copy()
-        QM._pos_sweeps(lv, graph, Q, O, S, 10, use_native=u)
+        QM._pos_sweeps(lv, graph, Q, O, S, 10)
         return O
 
     from orrunfx.paint.fills import _triplanar
@@ -249,8 +245,8 @@ def _solid_cases(scale: float) -> dict:
     near[:, 2] += ground.height(near[:, 0], near[:, 1])
     far = skin.near(near)[0]
 
-    def cliff(u):
-        return cl.carve(near, far, np.ones(len(near)), skin, 0.25, use_native=u)
+    def cliff():
+        return cl.carve(near, far, np.ones(len(near)), skin, 0.25)
 
     rx, ry = np.random.default_rng(3).uniform(-3000, 3000, (2, max(int(1_000_000 * scale), 50)))
     tex = np.random.default_rng(0).random((2048, 2048, 4))
@@ -259,14 +255,14 @@ def _solid_cases(scale: float) -> dict:
     places = np.stack([np.repeat(at, 1000), np.tile(at, 1000), np.zeros(1_000_000)], 1)
     mix = np.tile([0.1, 0.2, 0.7], (1_000_000, 1))
     return {
-        "winding_inside (500 points, 40k triangles)": lambda u: fracture.winding_inside(pts, v, f, use_native=u),
-        "voxel_fill (40^3 cells, 40k triangles)": lambda u: tetmesh.inside_cells(v, f, lo, h, grid, use_native=u),
+        "winding_inside (500 points, 40k triangles)": lambda: fracture.winding_inside(pts, v, f),
+        "voxel_fill (40^3 cells, 40k triangles)": lambda: tetmesh.inside_cells(v, f, lo, h, grid),
         "quad_positions (20k vertices, 10 sweeps)": sweeps,
-        "rock_waves (1M points, 4 octaves)": lambda u: noise._waves(rock, waves, use_native=u),
-        "ground_heights (1M points, 2048 and 1024 px levels)": lambda u: laid._laid(*levels, 0.4, rx / 5, ry / 5, 3, use_native=u),
-        "phasor_sums (1M points)": lambda u: phasor._sums(rx, ry, 0.6, 0.8, 0.1, 120.0, 1, 7000, use_native=u),
+        "rock_waves (1M points, 4 octaves)": lambda: noise._waves(rock, waves),
+        "ground_heights (1M points, 2048 and 1024 px levels)": lambda: laid._laid(*levels, 0.4, rx / 5, ry / 5, 3),
+        "phasor_sums (1M points)": lambda: phasor._sums(rx, ry, 0.6, 0.8, 0.1, 120.0, 1, 7000),
         "cliff_cut (200k points near a wall)": cliff,
-        "triplanar_read (1M texels, a 2048 px image)": lambda u: _triplanar(tex, places, mix, use_native=u),
+        "triplanar_read (1M texels, a 2048 px image)": lambda: _triplanar(tex, places, mix),
     }
 
 
@@ -298,15 +294,9 @@ def _best(fn, repeat: int) -> float:
     return best
 
 
-def _measure(names: list[str], scale: float, repeat: int, twin: bool) -> dict:
+def _measure(names: list[str], scale: float, repeat: int) -> dict:
     cases = _cases(scale)
-    out = {}
-    for name in names:
-        fn = cases[name]
-        out[name] = {"rust": _best(lambda fn=fn: fn(True), repeat)}
-        if twin:
-            out[name]["twin"] = _best(lambda fn=fn: fn(False), repeat)
-    return out
+    return {name: _best(cases[name], repeat) for name in names}
 
 
 def main(argv=None) -> int:
@@ -314,8 +304,7 @@ def main(argv=None) -> int:
     ap.add_argument("-k", default="", help="only kernels whose name contains this")
     ap.add_argument("--scale", type=float, default=1.0, help="size factor (1 = the doc's 1M / 4M elements)")
     ap.add_argument("--repeat", type=int, default=5, help="best of this many runs")
-    ap.add_argument("--gate", type=float, default=0.0, help="exit 1 if a kernel is under this many x its twin")
-    ap.add_argument("--rust-only-json", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--json", action="store_true", help=argparse.SUPPRESS)
     args = ap.parse_args(argv)
 
     from orrunfx.core import native
@@ -324,12 +313,12 @@ def main(argv=None) -> int:
         print("orrunfx_core is not installed: maturin develop --release -m native/orrunfx-core/Cargo.toml")
         return 2
     names = [n for n in _cases(min(args.scale, 1e-3)) if args.k in n]
-    if args.rust_only_json:  # the single-thread child
-        print(json.dumps(_measure(names, args.scale, args.repeat, twin=False)))
+    if args.json:  # the single-thread child
+        print(json.dumps(_measure(names, args.scale, args.repeat)))
         return 0
-    res = _measure(names, args.scale, args.repeat, twin=True)
+    res = _measure(names, args.scale, args.repeat)
     env = dict(os.environ, RAYON_NUM_THREADS="1")
-    child = subprocess.run([sys.executable, __file__, "--rust-only-json", "-k", args.k, "--scale", str(args.scale),
+    child = subprocess.run([sys.executable, __file__, "--json", "-k", args.k, "--scale", str(args.scale),
                             "--repeat", str(args.repeat)], env=env, capture_output=True, text=True, check=True)
     one = json.loads(child.stdout.strip().splitlines()[-1])
 
@@ -337,17 +326,9 @@ def main(argv=None) -> int:
     print(f"orrunfx_core {native.version()} | {platform.platform()} | {platform.processor() or platform.machine()} | "
           f"{os.cpu_count()} CPUs | load {load:.2f} | Python {platform.python_version()} | numpy {np.__version__} | "
           f"scale {args.scale:g}, best of {args.repeat}\n")
-    print("| Kernel | Rust | Rust, 1 thread | numpy twin | twin / Rust |\n| --- | ---: | ---: | ---: | ---: |")
-    slow = []
-    for name, r in res.items():
-        x = r["twin"] / r["rust"]
-        print(f"| `{name}` | {r['rust'] * 1e3:.1f} ms | {one[name]['rust'] * 1e3:.1f} ms | {r['twin'] * 1e3:.1f} ms "
-              f"| {x:.1f}x |")
-        if args.gate and x < args.gate:
-            slow.append(f"{name} {x:.2f}x")
-    if slow:
-        print(f"\nunder the {args.gate}x gate: {', '.join(slow)}")
-        return 1
+    print("| Kernel | Rust | Rust, 1 thread |\n| --- | ---: | ---: |")
+    for name, s in res.items():
+        print(f"| `{name}` | {s * 1e3:.1f} ms | {one[name] * 1e3:.1f} ms |")
     return 0
 
 

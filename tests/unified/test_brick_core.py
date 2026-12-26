@@ -79,10 +79,9 @@ def test_field_program_agrees_with_the_recipe(n):
     np.testing.assert_allclose(got, want, rtol=0, atol=1e-12)
 
 
-def test_unsupported_nodes_fall_back_to_the_recipe():
+def test_a_cage_needs_the_mesh_list():
     r = _recipe({"c": {"kind": "cage", "cage": {"verts": [[0, 0, 0]], "faces": []}}}, "c")
     assert S.compile_model(r) is None
-    assert S.distance(r) == r.distance
 
 
 @pytest.mark.parametrize("obj,res", [("hard", 64), ("hard", 160), ("smooth", 96)])

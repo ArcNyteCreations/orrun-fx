@@ -70,6 +70,40 @@ def pseudonormals(V: np.ndarray, T: np.ndarray):
     return fn, en, vn
 
 
+def _closest(p, a, b, c):
+    """Ericson's closest point on triangles (a, b, c) to points p (all (k, 3)), and the feature code."""
+    ab, ac, ap = b - a, c - a, p - a
+    d1, d2 = _dot(ab, ap), _dot(ac, ap)
+    bp = p - b
+    d3, d4 = _dot(ab, bp), _dot(ac, bp)
+    cp = p - c
+    d5, d6 = _dot(ab, cp), _dot(ac, cp)
+    vc = d1 * d4 - d3 * d2
+    vb = d5 * d2 - d1 * d6
+    va = d3 * d6 - d5 * d4
+    with np.errstate(divide="ignore", invalid="ignore"):
+        denom = 1.0 / ((va + vb) + vc)
+        out = (a + ab * (vb * denom)[:, None]) + ac * (vc * denom)[:, None]
+        feat = np.zeros(len(p), np.uint8)
+        done = np.zeros(len(p), bool)
+
+        def take(cond, q, f):
+            nonlocal done
+            s = cond & ~done
+            out[s] = q[s]
+            feat[s] = f
+            done |= s
+
+        take((d1 <= 0) & (d2 <= 0), a, 4)
+        take((d3 >= 0) & (d4 <= d3), b, 5)
+        take((vc <= 0) & (d1 >= 0) & (d3 <= 0), a + ab * (d1 / (d1 - d3))[:, None], 1)
+        take((d6 >= 0) & (d5 <= d6), c, 6)
+        take((vb <= 0) & (d2 >= 0) & (d6 <= 0), a + ac * (d2 / (d2 - d6))[:, None], 3)
+        w = (d4 - d3) / ((d4 - d3) + (d5 - d6))
+        take((va <= 0) & ((d4 - d3) >= 0) & ((d5 - d6) >= 0), b + (c - b) * w[:, None], 2)
+    return out, feat
+
+
 def distance(points: np.ndarray, tris: np.ndarray):
     """``distance(p) -> (m,)`` for a mesh (welded here). Returns (distance function, welded points, welded triangles)."""
     V, T = weld(points, tris)

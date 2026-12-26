@@ -33,9 +33,10 @@ Full rules in [NATIVE_CORE.md](NATIVE_CORE.md); the ones agents break:
 
 - Python reaches Rust only through `orrunfx/core/native.py` (cache classes: `core/framecache.py`). Never
   `import orrunfx_core` elsewhere.
-- Twin first: write and test the numpy twin, then the kernel. Add the kernel to `native.TWINS`, the stub
-  `native/orrunfx-core/orrunfx_core.pyi` and a case in `native/orrunfx-core/bench/kernels.py` (it must pass
-  `--gate 1.5`). Decide through `native.wants(name, use_native)`, so an older wheel falls back.
+- The compiled core is the only version of its loops: no numpy copy. Check a new kernel against a formula or a second
+  method, then add its call and saved answer (`tests/core/native_cases.py`), the stub
+  `native/orrunfx-core/orrunfx_core.pyi` and a case in `native/orrunfx-core/bench/kernels.py`. Call it through
+  `native.core("<kernel>")`.
 - Every `#[pyfunction]` body is `guard("name", || { ... })`. Check every size a caller or a file gives before
   allocating (`count`, `filled`, `try_reserve`): out of memory in Rust is an abort, not an error.
 - `py.detach` borrows numpy buffers with the GIL released: never pass one another thread is writing; copy first.

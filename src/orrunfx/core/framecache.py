@@ -16,12 +16,57 @@ released. docs/NATIVE_CORE.md, "Frame cache", has the layout.
 from __future__ import annotations
 
 import json
+import os
+import struct
+import zlib
 
 import numpy as np
 
 from . import native
 
+MAGIC = b"ORC1"
+KIND_ARRAY, KIND_COMMIT, KIND_META = 1, 2, 3
+_FIXED = struct.Struct("<4sB3xIQ")  # magic, kind, pad, header_len, payload_len
+MAX_HEADER = 1 << 20
 CHUNK_ROWS = 65536
+
+
+def _scan(f) -> tuple[list[tuple[int, dict, int, int, int]], int]:
+    """(kind, header, payload offset, payload length, end) of every good record, and the end of the last
+    commit."""
+    f.seek(0, os.SEEK_END)
+    size = f.tell()
+    f.seek(0)
+    at, out, keep = 0, [], 0
+    while at + _FIXED.size <= size:
+        fixed = f.read(_FIXED.size)
+        if len(fixed) < _FIXED.size:
+            break
+        magic, kind, hlen, plen = _FIXED.unpack(fixed)
+        end = at + _FIXED.size + hlen + plen + 4
+        if magic != MAGIC or kind not in (1, 2, 3) or hlen > MAX_HEADER or end > size:
+            break
+        head = f.read(hlen)
+        crc = zlib.crc32(head, zlib.crc32(fixed[4:]))
+        left = plen
+        while left:
+            piece = f.read(min(left, 1 << 20))
+            if not piece:
+                break
+            crc = zlib.crc32(piece, crc)
+            left -= len(piece)
+        tail = f.read(4)
+        if left or len(tail) < 4 or struct.unpack("<I", tail)[0] != crc:
+            break
+        try:
+            h = json.loads(head)
+        except ValueError:
+            break
+        out.append((kind, h, at + _FIXED.size + hlen, plen, end))
+        if kind == KIND_COMMIT:
+            keep = end
+        at = end
+    return out, keep
 
 
 # -- numpy arrays in and out ------------------------------------------------------------------------------

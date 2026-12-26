@@ -36,8 +36,7 @@ version or scene format change, because no result changes.
   the surface.
 - Retopology of the gate parts gives the same vertices, faces and UVs, bit for bit.
 - Each row above meets its target on the 4-core cloud machine, both sides measured on that machine.
-- New kernels follow `docs/NATIVE_CORE.md`: `guard`, checked sizes, `TWINS`, stub, a `bench/kernels.py` case at
-  `--gate 1.5`, fmt and clippy clean, bad input is a `ValueError`.
+- New kernels follow `docs/NATIVE_CORE.md`: `guard`, checked sizes, stub, a `bench/kernels.py` case, fmt and clippy clean, bad input is a `ValueError`.
 - Bad input keeps its old errors (a ZOZO vertex that is not found, an Expand that reaches too far).
 - The tests of the touched modules pass; new tests compare each step with the plain loop it replaced.
 
