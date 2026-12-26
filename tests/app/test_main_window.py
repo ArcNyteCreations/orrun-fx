@@ -372,7 +372,7 @@ def test_pyro_preset_from_the_window(app, window):
     app.processEvents()
     fields = [w for w in window.params.findChildren(QLineEdit)
               if w.isVisibleTo(window.params) and w.objectName() not in ("qt_spinbox_lineedit", "lensFilter")]
-    assert [f.text() for f in fields] == ["", ""]  # the preset's own, and what the source got from it
+    assert [f.text() for f in fields] == [""] * 3  # what it rides on (the preset's own, and what the source got from it), and the model it could fill
     window._edit(source, "attach_to", None, "ghost")  # names nothing: refused, not raised
     wait(app, lambda: not window.busy)
     assert window.engine.get_param(source, "attach_to") == ""
