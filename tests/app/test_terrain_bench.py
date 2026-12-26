@@ -164,6 +164,9 @@ def test_settings_show_the_land_and_change_it(app, win):
 def test_cancel_stops_the_work_and_the_next_change_starts_it_again(app, win):
     win._stage_verb("Terrain")
     _settle(app)
+    win.geo_jobs.sync = False  # worked out beside the window, as in the app
+    failed = []
+    win.worker.failed.connect(failed.append)
     panel = win.terrain_panel
     g = panel.gallery
     g.itemClicked.emit(g.item(0))  # at full size
@@ -175,6 +178,7 @@ def test_cancel_stops_the_work_and_the_next_change_starts_it_again(app, win):
     wait_until(lambda: panel.cancel_btn.isVisible(), 60, pump=app.processEvents)
     panel.cancel_btn.click()
     wait_until(lambda: win.geo_jobs.idle, 60, pump=app.processEvents)
+    assert not [m for m in failed if "scene is empty" not in m]  # (an empty scene has nothing to simulate)
 
 
 def test_with_a_terrain_the_card_draws_it_and_build_bakes_a_tile(app, win):
