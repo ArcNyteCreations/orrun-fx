@@ -24,8 +24,10 @@ from ..rig.physical import qmat
 from ..rig.solve import min_rot
 from . import drive as D
 from . import ground as GR
+from . import linkage as L
 from . import model as M
 from . import parts as P
+from . import undercarriage as UC
 
 FIELD_IN = Socket("field", "field")
 FIELD_OUT = Socket("field", "field")
@@ -68,6 +70,10 @@ def _place(label, help="") -> ParamSpec:
     return ParamSpec(label, "m", soft_min=-5.0, soft_max=5.0, step=0.01, vector=True, help=help)
 
 
+def _parts(label, help="") -> ParamSpec:
+    return ParamSpec(label, text=True, max_len=20_000, help=f"{help}. Part names with commas between (empty: found by name; none: there are none)")
+
+
 VEHICLE = {
     "wheels": (ParamSpec("Wheels", text=True, max_len=200_000, help="The parts that are wheels, as data (empty: parts called wheel or tire, or round shapes standing on the ground)"), ""),
     "forward": (_pick("Forward", ("auto", "+X", "-X", "+Y", "-Y"), "The way it drives. Auto: square to its axles; for a model that stands at an angle, the end nearest the axis chosen"), "auto"),
@@ -102,6 +108,51 @@ VEHICLE = {
 }  # fmt: skip
 
 
+SUSPENSION = {
+    "type": (_pick("Type", L.TYPES, "What carries the wheels. Auto: from the parts there are. Fixed: the axle sits fast on the body, as on a farm cart. "
+                   "Pivot axle: it rocks round one pin, as a wagon's or a tractor's front axle. Arm: a trailing arm or a swing axle"), "auto"),
+    "axle": (_pick("Axle", ("all", "front", "rear", "1", "2", "3", "4", "5", "6"), "Which axle this is for, counted from the front. One node can do all; add another for an axle that is built differently"), "all"),
+    "axle_parts": (_parts("Axle Parts", "The beam both wheels sit on, and what is fast on it"), ""),
+    "arms": (_parts("Arms", "Lower or only arms"), ""),
+    "upper_arms": (_parts("Upper Arms", "The upper ones of a double wishbone"), ""),
+    "uprights": (_parts("Uprights", "What goes with a wheel and steers, but doesn't roll: knuckles, brakes"), ""),
+    "springs": (_parts("Springs", "Coils get shorter; a leaf spring, that lies flat, bends"), ""),
+    "shocks": (_parts("Shocks", "Shock absorbers, struts and forks: their upper half when the lower one is under Rods"), ""),
+    "rods": (_parts("Rods", "The lower halves that slide into the shocks"), ""),
+    "links": (_parts("Links", "Rods and shafts that keep their length: tie rods, drive shafts, Panhard rods"), ""),
+    "points": (ParamSpec("Points", text=True, max_len=200_000, help="Where parts are joined, as data, for those found wrong: {part: [[x, y, z] on the body, [x, y, z] at the wheel]}"), ""),
+    "stiffness": (_num("Stiffness", "N/m", soft=(0.0, 200000.0), step=100.0, dec=0, help="Of each spring itself; its leverage decides what the wheel feels (0: from the weight on it)"), 0.0),
+    "damping": (_num("Damping", hi=5.0, help="Of the shocks, or of the springs when there are none: 0 swings on, 1 comes back without swinging"), 0.35),
+    "travel": (_num("Travel", "m", soft=(0.0, 0.5), help="How far a wheel can go up or down (0: from its size and its arms)"), 0.0),
+}  # fmt: skip
+
+
+def suspension_of(f: FieldModel | None) -> list[L.Spec]:
+    """What the Suspension nodes before a Vehicle say, the first one first."""
+    return [] if f is None else f.cached("suspension", list)
+
+
+@node("suspension", "Suspension", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={k: v[0] for k, v in SUSPENSION.items()}, defaults={k: v[1] for k, v in SUSPENSION.items()},
+      summary="{type}, {axle}")  # fmt: skip
+def _suspension(ctx, inputs, p):
+    """Lets a vehicle's own axles, arms, springs and shocks carry its wheels. Put it before the Vehicle node. Parts are found by
+    name (axle, arm, spring, shock, rod, link) where none are named here. The spring pushes where it is mounted and gets shorter, the
+    shock slides, and the wheel moves and tips as the arms make it."""
+    f = inputs.get("field")
+    if f is None:
+        raise GraphError(f"node {ctx.node_id!r}: nothing is wired into 'field'")
+    try:
+        parts = {"axle": UC.names(p["axle_parts"]), **{r: UC.names(p[r]) for r in L.ROLES if r != "axle"}}
+        spec = L.Spec(ctx.node_id, p["type"], p["axle"], parts, UC.points_of(p["points"]), float(p["stiffness"]), float(p["damping"]), float(p["travel"]))
+    except M.VehicleError as e:
+        raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+    out = FieldModel(f.nodes, f.root, f.tags)
+    before = suspension_of(f)
+    out.cached("suspension", lambda: [*before, spec])
+    return {"field": out}
+
+
 @node("vehicle", "Vehicle", "field", "field", inputs=[FIELD_IN, Socket("trailer", "field")], outputs=[FIELD_OUT],
       params={k: v[0] for k, v in VEHICLE.items()}, defaults={k: v[1] for k, v in VEHICLE.items()},
       summary="Wheels with {steering} steering and {drive} drive")  # fmt: skip
@@ -119,8 +170,13 @@ def _vehicle(ctx, inputs, p):
         if not wheels:
             raise M.VehicleError("no wheels found: call the parts wheel or tire, or name them in Wheels")
         bar = tuple(x.strip() for x in p["drawbar_parts"].split(",") if x.strip())
-        shape, wheels = P.measure(f, wheels, p["forward"], bar)
-        v = M.build(ctx.node_id, shape, wheels, p, M.coupling_load(behind[0].v) if behind else 0.0)
+        specs = suspension_of(f)
+        lost = set(ctx.above("field", "suspension", "vehicle") if ctx.above else ()) - {sp.name for sp in specs}
+        if lost:
+            raise M.VehicleError(f"{sorted(lost)[0]!r} doesn't reach it: put Suspension nodes right before the Vehicle, with nothing between")
+        shape, wheels = P.measure(f, wheels, p["forward"], bar + UC.carried(f, wheels, specs, bar))
+        links = UC.rig(f, shape, wheels, specs) if specs else None
+        v = M.build(ctx.node_id, shape, wheels, p, M.coupling_load(behind[0].v) if behind else 0.0, links)
         units = [Unit(v, f), *behind]
         if len(units) > 1:
             units = _own_names(units)
@@ -168,7 +224,7 @@ def _named(f: FieldModel, name: dict[str, str]) -> FieldModel:
 
 def _renamed(v: M.Vehicle, name: dict[str, str]) -> M.Vehicle:
     ws = [replace(w, part=name[w.part], tire=name.get(w.tire, w.tire), more=[name[x] for x in w.more]) for w in v.wheels]
-    return replace(v, wheels=ws, bar=tuple(name[b] for b in v.bar))
+    return replace(v, wheels=ws, bar=tuple(name[b] for b in v.bar), links=v.links.renamed(name) if v.links is not None else None)
 
 
 def _at_rest(units: list[Unit], node_id: str) -> FieldModel:
@@ -378,15 +434,28 @@ def pose_unit(u: Unit, v: M.Vehicle, s: D.Snap, name: str, bulge: float) -> Fiel
     moves: dict[str, tuple[np.ndarray, np.ndarray]] = {}
     tires: dict[str, dict] = {}
     k = np.array([-math.sin(v.caster), 0.0, math.cos(v.caster)])
+    hubs, tip = v.hub + s.u[:, None] * np.array([0.0, 0.0, 1.0]), None
+    gives: dict[str, dict] = {}
+    if v.links is not None:
+        hubs, tip = v.links.state(s.u)[:2]
+        for part, q in v.links.drawn(s.u, s.steer, lambda _i, a: _about(k, a)).items():
+            Q, t = q["move"]
+            moves[part] = (R @ Q @ F.T, s.x + R @ (t - v.com))
+            if "stretch" in q:
+                at, way, factor = q["stretch"]
+                gives[part] = {"stretch": (F @ at, F @ way, factor)}
+            elif "bend" in q:
+                mid, way, half, rise = q["bend"]
+                gives[part] = {"bend": (F @ mid, F @ way, half, F[:, 2], rise)}
     for i, w in enumerate(v.wheels):
         lean = v.camber * float(np.sign(v.hub[i, 1]))
         off = math.radians(v.wobble)
-        W = _about(k, float(s.steer[i])) @ _about([1.0, 0.0, 0.0], -lean)
+        W = (np.eye(3) if tip is None else tip[i]) @ _about(k, float(s.steer[i])) @ _about([1.0, 0.0, 0.0], -lean)
         spin = _about([0.0, 1.0, 0.0], float(s.turn[i]) + 2.4 * i * (off != 0.0)) @ _about([1.0, 0.0, 0.0], off)
         if off:
             spin = spin @ _about([0.0, 1.0, 0.0], -2.4 * i)
         Q = R @ W @ spin @ F.T
-        mid = s.x + R @ (v.hub[i] + np.array([0.0, 0.0, float(s.u[i])]))
+        mid = s.x + R @ hubs[i]
         t = mid - Q @ (F @ v.shape.hub[i])
         for part in (w.part, *w.more):
             moves[part] = (Q, t)
@@ -406,7 +475,7 @@ def pose_unit(u: Unit, v: M.Vehicle, s: D.Snap, name: str, bulge: float) -> Fiel
         t = s.x + R @ v.pivot - Q @ (F @ (v.com + v.pivot))
         for part in v.bar:
             moves[part] = (Q, t)
-    return P.posed(u.field, name, (B, b), moves, tires)
+    return P.posed(u.field, name, (B, b), moves, tires, gives)
 
 
 def _owner(f: FieldModel, w: M.Wheel) -> str:

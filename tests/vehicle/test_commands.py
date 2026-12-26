@@ -153,3 +153,61 @@ def test_a_part_hangs_on_a_body_of_the_same_name_and_renames_in_one_go():
     assert by[names["j"]]["parent"] == "arm" and by[names["j"]]["child"] == names["arm"] != "arm"
     assert by[names["j2"]]["parent"] == names["arm"] and by["d"]["expr"] == f'ch("{names["j"]}") * 0.5'
     assert PT._refs(by["d"]) == {names["j"], names["j2"]}
+
+
+def test_a_sample_drives_and_its_suspension_can_be_changed_in_one_step():
+    e = Engine()
+    before = json.dumps(e.scene.graph, sort_keys=True)
+    r = e.vehicle_sample("double wishbone")
+    rep = [e.vehicle_report(r["drive"], f)["vehicles"][0] for f in (1, 30, 60)]
+    assert rep[2]["place"][0] - rep[0]["place"][0] == pytest.approx(59 / 24 * 3.0, abs=0.3)
+    assert max(abs(u) for x in rep for u in x["up"]) > 0.01  # its springs work over the humps
+    was = json.dumps(e.scene.graph, sort_keys=True)
+    got = e.vehicle_suspension(r["vehicle"], axle="rear", settings={"stiffness": 9000.0})
+    assert [a["type"] for a in got["axles"]] == ["double wishbone"] * 4 and got["suspension"] != r["suspension"]
+    assert sorted(s["stiffness"] == 9000.0 for a in got["axles"] for s in a["springs"]) == [False, False, True, True]
+    again = e.vehicle_suspension(r["drive"], axle="rear", settings={"stiffness": 7000.0})
+    assert again["suspension"] == got["suspension"]
+    e.undo()
+    e.undo()
+    assert json.dumps(e.scene.graph, sort_keys=True) == was
+    with pytest.raises(CommandError, match="solid axle|side|axle"):
+        e.vehicle_suspension(r["vehicle"], parts={"shoes": []})
+    with pytest.raises(CommandError, match="no part"):
+        e.vehicle_suspension(r["vehicle"], parts={"arms": ["nope"]})
+    assert json.dumps(e.scene.graph, sort_keys=True) == was
+    e.undo()
+    assert json.dumps(e.scene.graph, sort_keys=True) == before
+
+
+@pytest.mark.parametrize("kind", ["solid axle", "leaf springs", "trailing arm", "strut", "motorcycle", "wagon"])
+def test_every_sample_cooks_and_drives(kind):
+    e = Engine()
+    r = e.vehicle_sample(kind)
+    a, b = (e.vehicle_report(r["drive"], f) for f in (1, 25))
+    assert b["metres"] - a["metres"] == pytest.approx(3.0, rel=0.05) and not b["vehicles"][0]["body_on_ground"]
+
+
+def test_a_suspension_keeps_what_was_set_before():
+    e = Engine()
+    v = e.vehicle_sample("double wishbone", drive=False)["vehicle"]
+    e.vehicle_suspension(v, type="straight")
+    assert {a["type"] for a in e.vehicle_suspension(v, settings={"stiffness": 9000.0})["axles"]} == {"straight"}
+    e = Engine()
+    r = e.vehicle_sample("double wishbone", drive=False)
+    v = r["vehicle"]
+    e.set_node_param(r["suspension"], "axle", "front")
+    e.vehicle_suspension(v, axle="rear", settings={"stiffness": 9000.0})
+    got = e.vehicle_suspension(v)  # one for all goes before them
+    assert got["suspension"] != r["suspension"] and sum(s["stiffness"] == 9000.0 for a in got["axles"] for s in a["springs"]) == 2
+
+
+def test_a_suspension_that_does_not_reach_its_vehicle_says_so():
+    e = Engine()
+    r = e.vehicle_sample("strut", drive=False)
+    e.disconnect(r["suspension"], "field", r["vehicle"], "field")
+    e.create_node("field_transform", "moved", {})
+    e.connect(r["suspension"], "field", "moved", "field")
+    e.connect("moved", "field", r["vehicle"], "field")
+    with pytest.raises(CommandError, match="right before the Vehicle"):
+        e._cooks(r["vehicle"])

@@ -3107,6 +3107,28 @@ def vehicle_wheels(node: str, wheels: list | None = None) -> dict:
     [group: vehicles; changes the scene (undoable)]
     """
 
+def vehicle_suspension(node: str, type: str | None = None, axle: str = 'all', parts: dict | None = None, points: dict | None = None, settings: dict | None = None) -> dict:
+    """
+    Let a vehicle's own axles, arms, springs and shocks carry its wheels: puts a Suspension node before Vehicle ``node``, or
+    changes the one that speaks of the same ``axle`` ("all", "front", "rear", or "1" to "6" from the front). ``type``: "auto" (from
+    the parts; what a new one is), "fixed" (axle fast on the body), "straight", "solid axle", "pivot axle" (rocks round one pin, as a wagon's front one),
+    "arm" (trailing arm or swing axle), "double wishbone", "strut" or "fork". ``parts``: {role: [part names]} with roles axle, arms,
+    upper_arms, uprights, springs (a flat one is a leaf spring), shocks, rods (their sliding halves) and links; a role left out is found
+    by such names, ["none"] says there are none. ``points``: {part: [[x, y, z] on the body, [x, y, z] at the wheel]} for ends found wrong. ``settings``: {stiffness of
+    each spring [N/m], damping, travel [m]}. Returns the axles with the type, wheels, moving parts and springs of each. One undo step.
+
+    [group: vehicles; changes the scene (undoable)]
+    """
+
+def vehicle_sample(kind: str = 'solid axle', drive: bool = True) -> dict:
+    """
+    Add a plain rolling frame, only boxes, rods and coils, to see one kind of real suspension at work: "solid axle", "leaf springs",
+    "trailing arm", "double wishbone", "strut", "motorcycle" or "wagon" (hard wheels, no springs, a front axle that rocks). With
+    ``drive`` it goes over a strip with humps by turns left and right. Returns {model, vehicle, suspension, drive, ground}.
+
+    [group: vehicles; changes the scene (undoable)]
+    """
+
 def vehicle_hitch(node: str, trailer: str = '', hitch: list | None = None, coupling: list | None = None) -> dict:
     """
     Hitch vehicle ``trailer`` behind vehicle ``node`` (no trailer: unhitch). A trailer may pull another. A Drive node

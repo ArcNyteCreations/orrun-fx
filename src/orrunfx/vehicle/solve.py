@@ -135,6 +135,7 @@ class Car:
         self.touch = 0.0  # N the body itself rests with
         self.R = qmat(self.s.q)
         self.sides = np.array([-0.4, 0.4])
+        self.J = self.W = np.zeros((0, 0, 3))  # how the linkage moves and turns each wheel (linkage.py)
 
     def fastest(self) -> float:
         """1/s: the quickest any part of it swings."""
@@ -155,11 +156,15 @@ class Car:
     def axles(self) -> tuple[np.ndarray, np.ndarray]:
         """(wheel middles in the body's frame, the way each axle points, to the left)."""
         v, s = self.v, self.s
-        hub = v.hub + s.u[:, None] * UP
+        if v.links is not None:
+            hub, tip, self.J, self.W = v.links.state(s.u)
+        else:
+            hub, tip = v.hub + s.u[:, None] * UP, None
         lean = v.camber * np.sign(v.hub[:, 1])  # + tips the tops outward
         ax = np.stack([np.zeros(len(lean)), np.cos(lean), -np.sin(lean)], 1)
         k = np.array([-math.sin(v.caster), 0.0, math.cos(v.caster)])
-        return hub, turned(k, s.steer, ax)
+        ax = turned(k, s.steer, ax)
+        return hub, ax if tip is None else (tip @ ax[:, :, None])[:, :, 0]
 
     # -- one small step ---------------------------------------------------------------------------------------
     def forces(self, h: float, o: Order, ground) -> None:
@@ -201,7 +206,16 @@ class Car:
         N_dir = np.where(flat[:, None], nrm, N_dir)
         c = np.where(on[:, None], c, hub + down * v.radius[:, None])
 
-        sv = s.v + cross(np.broadcast_to(s.w, (n, 3)), hub - s.x) + s.ud[:, None] * up
+        sv = s.v + cross(np.broadcast_to(s.w, (n, 3)), hub - s.x)
+        if v.links is None:
+            goes = s.ud[:, None] * up
+            sv = sv + goes
+        else:  # with the wheel's middle, and with the tire's foot as the wheel tips
+            foot = (c - hub) @ R
+            rolls = np.einsum("ijk,ik->ij", self.W, ax_b)  # (a wheel rolls free of its arm: turning about its axle moves no tire)
+            way = self.J + cross(self.W - rolls[:, :, None] * ax_b[:, None, :], np.broadcast_to(foot[:, None, :], self.W.shape))
+            sv = sv + np.einsum("ijk,j->ik", self.J, s.ud) @ R.T
+            goes = np.einsum("ijk,j->ik", way, s.ud) @ R.T
         press = np.maximum(press, 0.0)
         stiff = v.tire_spring * (1.0 + 8.0 * np.clip(press / (0.35 * v.radius) - 1.0, 0.0, 1.0))
         load = np.where(on, np.maximum(stiff * press - v.tire_damper * (sv * N_dir).sum(1), 0.0), 0.0)
@@ -214,10 +228,10 @@ class Car:
         tf = cross(ax, N_dir)
         tf /= np.maximum(np.linalg.norm(tf, axis=1, keepdims=True), 1e-9)
         tl = cross(N_dir, tf)
-        cv = s.v + cross(np.broadcast_to(s.w, (n, 3)), c - s.x) + s.ud[:, None] * up
+        cv = s.v + cross(np.broadcast_to(s.w, (n, 3)), c - s.x) + goes
         along, across = (cv * tf).sum(1), (cv * tl).sum(1)
         ground_f = load[:, None] * N_dir
-        d_spin = np.zeros(n)
+        d_spin, held = np.zeros(n), np.zeros(n)
         if o.lead is not None:
             need = np.array([*(v.total * o.lead.push), 0.0]) - np.array([1.0, 1.0, 0.0]) * ground_f.sum(0)
             if load.sum() > 0:
@@ -229,6 +243,7 @@ class Car:
             ground_f = ground_f + Fx[:, None] * tf + Fy[:, None] * tl
             d_spin = v.spin_inertia * (new_spin - s.spin)
             s.spin = new_spin
+            held = d_spin / h + (v.radius - 0.4 * press) * Fx  # N m motor and brake turn it with, and turn its arm back with
 
         # legs
         vert = ground_f @ up
@@ -239,9 +254,20 @@ class Car:
                 if len(a) > 1:
                     roll[a] = v.anti_roll * k[a] * (s.u[a] - s.u[a].mean())
         stop = np.where(np.abs(s.u) > v.travel, 2.0 * v.tire_spring * (s.u - np.sign(s.u) * v.travel), 0.0)
-        S = v.load + k * s.u + roll + stop
-        damp = v.damper + np.where(stop != 0.0, 0.5 * np.sqrt(v.tire_spring * v.wheel_mass), 0.0)
-        S_all = S + damp * s.ud
+        hold = np.where(stop != 0.0, 0.5 * np.sqrt(v.tire_spring * v.wheel_mass), 0.0)
+        slow = None
+        if v.links is None:
+            S = v.load + k * s.u + roll + stop
+            damp = v.damper + hold
+            S_all = S + damp * s.ud
+            gives = vert
+        else:
+            S, slow = v.links.push(s.u)
+            S = S + roll + stop
+            slow = slow + np.diag(hold)
+            damp = hold
+            gives = np.einsum("ijk,ik->j", way, ground_f @ R) - held @ rolls  # N along the way the wheel can go; the arms take the rest
+            S_all = S + slow @ s.ud + vert - gives
         cross_f = ground_f - vert[:, None] * up
         F, T = cross_f.sum(0), cross(c - s.x, cross_f).sum(0)
         T = T + cross(c - hub, vert[:, None] * up).sum(0) + cross(hub - s.x, S_all[:, None] * up).sum(0)
@@ -256,7 +282,11 @@ class Car:
         acc = F / v.total + up * (lift / v.mass) - G * UP
         # wheels: against their legs, as seen from the body
         body_up = acc @ up + cross(self._spin_up(T), hub - s.x) @ up
-        s.ud = (s.ud + h * ((vert - S) / v.wheel_mass - G * up[2] - body_up)) / (1.0 + h * damp / v.wheel_mass)
+        ud = s.ud + h * ((gives - S) / v.wheel_mass - G * up[2] - body_up)
+        if slow is None or v.links is None:
+            s.ud = ud / (1.0 + h * damp / v.wheel_mass)
+        else:
+            s.ud = v.links.tie(np.linalg.solve(np.eye(n) + h * slow / v.wheel_mass[:, None], ud))
         s.v = s.v + h * acc
         s.w = s.w + h * self._spin_up(T)
 

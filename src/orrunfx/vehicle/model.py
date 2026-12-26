@@ -7,8 +7,12 @@ import json
 import math
 from dataclasses import dataclass, field
 from functools import cached_property
+from typing import TYPE_CHECKING
 
 import numpy as np
+
+if TYPE_CHECKING:
+    from .linkage import Linkage
 
 G = 9.81
 AUTO_DENSITY = 200.0  # kg per m3 of the filled shape: a car's or a cart's mass over its outline
@@ -151,6 +155,7 @@ class Vehicle:
     hitch: np.ndarray  # where it pulls what comes behind
     bar: tuple[str, ...] = ()
     hull: np.ndarray = field(default_factory=lambda: np.zeros((0, 3)))
+    links: Linkage | None = None  # axles, arms and springs that carry the wheels (None: each straight up on its own spring)
 
     @property
     def total(self) -> float:
@@ -248,7 +253,7 @@ def _which(kind: str, hub: np.ndarray, own: list) -> np.ndarray:
     return np.array([got[i] if v is None else float(v) for i, v in enumerate(own)], np.float64)
 
 
-def _axles(hub: np.ndarray, radius: np.ndarray) -> list[list[int]]:
+def axles_of(hub: np.ndarray, radius: np.ndarray) -> list[list[int]]:
     order = np.argsort(-hub[:, 0], kind="stable")
     out: list[list[int]] = []
     for i in order:
@@ -283,7 +288,7 @@ def standing_loads(hub: np.ndarray, weight: float, extra: list[tuple[np.ndarray,
     return wheels, float(f[-1]) if held is not None else 0.0
 
 
-def build(name: str, shape: Shape, wheels: list[Wheel], p: dict, pulls: float = 0.0) -> Vehicle:
+def build(name: str, shape: Shape, wheels: list[Wheel], p: dict, pulls: float = 0.0, links: Linkage | None = None) -> Vehicle:
     """The vehicle of ``shape`` with a Vehicle node's settings ``p``. ``pulls``: N the vehicle behind rests on its hitch."""
     n = len(wheels)
     if not n:
@@ -325,6 +330,9 @@ def build(name: str, shape: Shape, wheels: list[Wheel], p: dict, pulls: float = 
     balance = {"auto": single, "on": True, "off": False}[p["balance"]]
     load, _rest = standing_loads(hub, mass * G, [(back, pulls)] if pulls else [], None if stands else front)
     sprung = np.array([bool(p["suspension"]) if w.sprung is None else w.sprung for w in wheels])
+    if links is not None:
+        for g in links.groups:
+            sprung[g.wheels] = g.kind not in ("fixed", "pivot axle")
     hard = np.array([p["wheel_type"] == "hard" if w.hard is None else w.hard for w in wheels])
     k = load / (np.where(sprung, SAG, STIFF_SAG) * shape.radius)
     k = np.where(sprung, float(p["stiffness"]), k) if p["stiffness"] > 0 else k
@@ -339,15 +347,28 @@ def build(name: str, shape: Shape, wheels: list[Wheel], p: dict, pulls: float = 
     I = I + mass * (d @ d * np.eye(3) - np.outer(d, d))
     spin = 0.7 * wm * shape.radius**2
     I[2, 2] += float((wm * (hub[:, 0] ** 2 + hub[:, 1] ** 2)).sum())
+    c = 2.0 * damping * np.sqrt(k * lm)
+    caster = math.radians(float(p["caster"]))
+    if links is not None:
+        links.com = com
+        links.load(load, k, c, lm)
+        k = np.maximum(links.stiffest(), 1e-9)
+        travel = np.where(links.of >= 0, links.travel, travel)
+        links.fit(travel)
+        from .linkage import Straight
+
+        fork = next((g.way.way for g in links.groups if g.kind == "fork" and isinstance(g.way, Straight) and steer[g.wheels[0]] != 0), None)
+        if fork is not None and caster == 0.0:  # it turns about its own line
+            caster = math.atan(-float(fork[0]))
     return Vehicle(
         name, shape, wheels, mass, com, I, hub, shape.radius.copy(), shape.width.copy(), wm, spin, load, k,
-        2.0 * damping * np.sqrt(k * lm), travel, float(p["anti_roll"]), kt,
+        c, travel, float(p["anti_roll"]), kt,
         2.0 * 0.5 * (1.0 - float(p["tire_bounce"])) * np.sqrt(kt * wm) + 0.05 * (1.0 - float(p["tire_bounce"])) * np.sqrt(kt * lm), hard, sprung,
         float(p["grip"]), float(p["rolling_resistance"]), steer, drive, brake, hand, math.radians(float(p["max_steering"])),
-        float(p["ackermann"]), math.radians(float(p["camber"])), math.radians(float(p["caster"])), float(p["wobble"]),
-        p["differential"], float(p["pull"]), float(p["braking"]), float(p["top_speed"]), _axles(hub, shape.radius), balance,
+        float(p["ackermann"]), math.radians(float(p["camber"])), caster, float(p["wobble"]),
+        p["differential"], float(p["pull"]), float(p["braking"]), float(p["top_speed"]), axles_of(hub, shape.radius), balance,
         drawbar, front, pivot, back, tuple(x.strip() for x in str(p["drawbar_parts"]).split(",") if x.strip()),
-        shape.hull - com)  # fmt: skip
+        shape.hull - com, links)  # fmt: skip
 
 
 def coupling_load(v: Vehicle) -> float:

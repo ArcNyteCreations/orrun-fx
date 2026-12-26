@@ -105,6 +105,7 @@ from ..character.skin_commands import SKIN_EDITS, SKIN_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..rig.part_commands import RIG_PART_COMMANDS
 from ..vehicle.commands import VEHICLE_COMMANDS, VEHICLE_READS
+from ..vehicle.samples import KINDS as SUSPENSION_SAMPLES
 from ..fields.tools import FIELD_TOOLS as FIELD_TOOL_ROWS
 from ..gas.presets import PYRO_PRESETS
 from ..weather.presets import WEATHER_PRESETS
@@ -1223,6 +1224,14 @@ class MainWindow(QMainWindow):
         self.act_vehicle = A("Make Vehicle", self.make_vehicle, None, "mod_physics",
                              tip="Finds the wheels of the selected model and drives it along a curve you can bend, from the frame "
                                  "on screen. Springs, steering, grip and hitch are then settings of its Vehicle and Drive nodes")
+        self.act_suspension = A("Add Suspension", self.add_suspension, None, "mod_physics",
+                                tip="The selected vehicle's own axles, arms, springs and shocks carry its wheels. Parts are found by those "
+                                    "names; its Suspension settings say which type it is and name them by hand")
+        self.suspension_menu = QMenu("Suspension Samples")
+        self.suspension_menu.setToolTipsVisible(True)
+        for kind in SUSPENSION_SAMPLES:
+            a = self.suspension_menu.addAction(kind.title(), lambda _=False, k=kind: self.send_args("vehicle_sample", {"kind": k}))
+            a.setToolTip("A plain frame of boxes, rods and coils that drives over humps, to see how it works")
         self.act_field_hardware = A("Make Cloth Hardware from Field", self.field_to_hardware, None, "mod_physics",
                                     tip="Turn the selected field node into a hardware piece garments can carry (a "
                                         "buckle, a clasp): a closed mesh placed at the middle of its back")
@@ -1242,7 +1251,8 @@ class MainWindow(QMainWindow):
                                                *self.sync_actions.values(), self.act_play_audio, self.act_audio_scrub, self.act_add_sound, None,
                                                self.act_field_physical, self.act_field_hardware,
                                                self.act_field_collider, self.act_field_water, self.act_field_pour,
-                                               self.act_field_drain, None, self.act_vehicle, self.act_fissure, self.act_join])
+                                               self.act_field_drain, None, self.act_vehicle, self.act_suspension, self.suspension_menu,
+                                               self.act_fissure, self.act_join])
         self.act_render_image = A("Render Image", self.render_image, "F12", "render_still",
                                   tip="Final render of the frame on screen with Orrun Render (film mode) to EXR + PNG, "
                                       "with the Render Settings  (F12)")
@@ -5930,6 +5940,16 @@ class MainWindow(QMainWindow):
             return
         self.send_args("vehicle_add", {"node": node, "start": float(self.slider.value())})
 
+    def add_suspension(self) -> None:
+        """Simulate > Add Suspension, on the selected vehicle."""
+        g = self.engine.scene.graph or {"nodes": {}}
+        got = self.ops.current()
+        node = self.ops.end(got[0]) if got is not None and got[1] else self.selected_node
+        if (g["nodes"].get(node) or {}).get("type") not in ("vehicle", "vehicle_drive"):
+            self.notice("Select a vehicle first (Simulate > Make Vehicle makes one)")
+            return
+        self.send_args("vehicle_suspension", {"node": node})
+
     def field_to_collider(self) -> None:
         """Simulate > Use Field As Collider, on the selected field node (FS4)."""
         node = self.selected_node or self.selected
@@ -6129,6 +6149,15 @@ class MainWindow(QMainWindow):
             self.node_view.select_node(result["drive"])
             self._on_graph_node(result["drive"])
             self.notice(f"Found {len(result['wheels'])} wheels. Press play: it follows its path, which you can bend in Curve mode", 8000)
+        if name == "vehicle_suspension" and isinstance(result, dict):
+            self._on_graph_node(self.selected_node)
+            kinds = sorted({a["type"] for a in result["axles"]})
+            self.notice(f"Its wheels are on: {', '.join(kinds)}" + (". It found no axle, arm or spring by name: name its parts in the Suspension "
+                        "settings" if kinds == ["straight"] else ""), 8000)
+        if name == "vehicle_sample" and isinstance(result, dict):
+            self.node_view.select_node(result.get("drive", result["vehicle"]))
+            self._on_graph_node(result.get("drive", result["vehicle"]))
+            self.notice("Press play: it drives over humps. Its Suspension settings are at the side" if "drive" in result else "Its Suspension settings are at the side", 8000)
         if name == "create_fissure" and isinstance(result, dict):
             self._scene_changed(self.slider.value())
             self.notice(f"Made {result['node']}: bend its path ({result['curve']}) in Curve mode; its settings are on the "
@@ -7946,6 +7975,14 @@ class MainWindow(QMainWindow):
             panel = PropPanel(self.ops.label(at) if socket == "trailer" else t.label)
             self._rows(panel, node["type"], NODE_OWNER + at, self._values_now(at, node["params"]), list(t.params), t.params)
             self.params_layout.addWidget(panel)
+            up = at
+            while (up := next((k["from"] for k in links if k["to"] == up and k["in"] == "field"), None)) is not None:
+                n = self.engine.get_node(up)
+                if n["type"] != "suspension":
+                    break
+                panel = PropPanel(G.type_for(n).label)
+                self._rows(panel, n["type"], NODE_OWNER + up, self._values_now(up, n["params"]), list(G.type_for(n).params), G.type_for(n).params)
+                self.params_layout.addWidget(panel)
             socket = "trailer"
 
     def _fill_sizes(self, end: str, base: str) -> None:

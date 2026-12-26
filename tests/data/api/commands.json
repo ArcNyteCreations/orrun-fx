@@ -4144,6 +4144,18 @@
    "node": "required",
    "step": "optional"
   },
+  "vehicle_sample": {
+   "drive": "optional",
+   "kind": "optional"
+  },
+  "vehicle_suspension": {
+   "axle": "optional",
+   "node": "required",
+   "parts": "optional",
+   "points": "optional",
+   "settings": "optional",
+   "type": "optional"
+  },
   "vehicle_wheels": {
    "node": "required",
    "wheels": "optional"
