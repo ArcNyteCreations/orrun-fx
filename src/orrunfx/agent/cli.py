@@ -120,6 +120,7 @@ def main(argv: list[str] | None = None) -> int:
             print(claude_code_command(a.code_mode))
         else:
             print(json.dumps(mcp_config(a.code_mode), indent=2))
+        print(f"(take out an older {OLD_NAME!r} entry, or the tools load twice)", file=sys.stderr)
     else:
         t = targets()
         dirs = a.dir or [t[k] for k in (a.only or AGENTS)]

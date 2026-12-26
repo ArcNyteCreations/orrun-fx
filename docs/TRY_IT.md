@@ -84,5 +84,6 @@ a part, for example "model a 1.2 m block with a 24 cm port and a filleted rim".
 - Open an issue at <https://github.com/ArcNyteCreations/orrun-fx/issues> with the label **test-build**.
 - Give: the pre-release name you installed (Releases page), what you did, what you expected, what happened, and a
   screenshot. Attach `orrunfx.log` (and any `sim-crash-*.log`) from `%LOCALAPPDATA%\Orrastra` and its `logs` folder if the app crashed or hung.
+  (An install updated from Orrun FX keeps both in `%LOCALAPPDATA%\orrun-fx`, and the app in `Programs\orrun-fx`.)
   If the window froze, also attach `stall.log` from that `logs` folder: when the window stops answering for 20 s
   the app writes there what it was stuck on.

@@ -141,7 +141,8 @@ class AgentPanel(QWidget):
         lay.addWidget(self.allow)
         row = QHBoxLayout()
         self.copy_claude = QPushButton("Copy Claude setup")
-        self.copy_claude.setToolTip("Copies the `claude mcp add orrastra -- ...` command for Claude Code")
+        self.copy_claude.setToolTip("Copies the `claude mcp add orrastra -- ...` command for Claude Code. If you connected it "
+                                    "when the app was called Orrun FX, run `claude mcp remove orrun-fx` too")
         self.copy_claude.clicked.connect(self.copy_claude_setup)
         self.copy_hermes = QPushButton("Copy Hermes setup")
         self.copy_hermes.setToolTip("Copies the mcp_servers block for Hermes' config.yaml")

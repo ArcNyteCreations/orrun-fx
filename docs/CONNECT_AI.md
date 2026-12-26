@@ -22,6 +22,10 @@ Or use these paths:
 | The installed app, "all users" install | `C:\Program Files\Orrastra\orrunfx-mcp.exe` |
 | A Python install (`pip install`) | `orrunfx-mcp` |
 
+**Updated from Orrun FX** (the app's name until 26 December 2026)? The app stays in its old folder: write `orrun-fx`
+where these paths say `Orrastra`. Take out the old entry when you add the new one, or your AI starts the app's tools
+twice: `claude mcp remove orrun-fx`, or delete the `orrun-fx` block from the config file.
+
 `orrunfx-skill mcp-config --code-mode` prints the Claude Desktop block for your machine, `--claude-code` the
 Claude Code line, `--hermes` the Hermes block.
 

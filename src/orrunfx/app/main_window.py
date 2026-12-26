@@ -1419,7 +1419,7 @@ class MainWindow(QMainWindow):
         h = QHBoxLayout(bar)
         h.setContentsMargins(8, 4, 8, 0)
         h.setSpacing(2)
-        logo = QLabel("orrun<span style='color:%s'>·</span>fx" % TOKENS["active"])
+        logo = QLabel("Orrastra")
         logo.setObjectName("title")
         h.addWidget(logo)
         h.addSpacing(10)

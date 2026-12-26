@@ -442,7 +442,8 @@ pub fn fbx_scene<'py>(
         out.set_item("start", if animated { (t0 * rate).round() } else { 0.0 })?;
         out.set_item("frames", frames)?;
         let materials = PyList::empty(py);
-        let ours = ["Orrastra", "Orrun FX"].iter().any(|n| scene.metadata.creator.starts_with(n)); // the app's name, and its old one;
+        let creator = &scene.metadata.creator;
+        let ours = creator.starts_with("Orrastra") || creator.starts_with("Orrun FX"); // our name, and the old one
         for m in scene.materials.iter() {
             materials.append(material_dict(py, m, ours)?)?;
         }

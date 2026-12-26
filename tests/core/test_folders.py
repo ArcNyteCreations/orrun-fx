@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The app's folders after its new name (orrunfx/folders.py): new installs use it, an updated one keeps its files."""
+import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -40,6 +42,33 @@ def test_an_updated_install_keeps_its_old_folder(base):
     (base / "orrun-fx").mkdir()
     (base / folders.folder_name()).mkdir()  # Qt may make this one for its own caches: the person's files are in the old one
     assert _all() == {k: base / "orrun-fx" / k for k in _all()}
+
+
+def test_an_older_version_run_later_does_not_hide_the_new_folder(base):
+    new = base / folders.folder_name()
+    (new / "library").mkdir(parents=True)
+    (base / "orrun-fx" / "logs").mkdir(parents=True)
+    assert _all() == {k: new / k for k in _all()}
+
+
+def test_window_layouts_carry_over(tmp_path):
+    from PySide6.QtCore import QSettings
+
+    QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope, str(tmp_path))
+    if sys.platform != "linux":
+        pytest.skip("the registry can't be pointed at a test folder")
+    try:
+        assert folders.qt_settings().organizationName() == "orrastra"
+        old = QSettings("orrun-fx", "orrun-fx")
+        old.setValue("recent", "a.orrun")
+        old.sync()
+        assert folders.qt_settings().value("recent") == "a.orrun"
+        new = QSettings("orrastra", "orrastra")
+        new.setValue("recent", "b.orrun")
+        new.sync()
+        assert folders.qt_settings().value("recent") == "b.orrun"
+    finally:
+        QSettings.setPath(QSettings.NativeFormat, QSettings.UserScope, os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config"))
 
 
 def test_exports_stay_where_they_were_but_a_source_checkout_is_not_ours(tmp_path, monkeypatch):

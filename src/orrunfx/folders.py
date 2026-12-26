@@ -2,8 +2,9 @@
 """The app's own folders, by name. The app was called Orrun FX until 2026-12-26; its folders were ``orrun-fx``.
 
 A new install uses the new name. Where the old folder exists it stays in use (nothing is moved), so settings, the
-library, downloaded tools and saved characters are still there after an update. The old one wins even when both
-exist, because other code (Qt keeps caches under the app's name) may make the new one at any time.
+library, downloaded tools and saved characters are still there after an update. Once the new folder holds files of
+ours it is the one, even if an older version run later makes an ``orrun-fx`` again. Being there is not enough: Qt
+keeps caches under the app's name and may make the new folder at any time.
 """
 from __future__ import annotations
 
@@ -12,6 +13,9 @@ from pathlib import Path
 
 APP = "Orrastra"
 OLD = "orrun-fx"
+# what this app writes in its folders
+OURS = ("prefs.json", "live.json", "orrunfx.log", "logs", "autosave", "components", "library", "models", "assets",
+        "characters", "nodes", "bakes", "spill", "simkit-shaders")
 
 
 def folder_name() -> str:
@@ -21,8 +25,8 @@ def folder_name() -> str:
 
 def app_dir(base: str | Path) -> Path:
     """This app's folder in one of the user's data, settings or cache folders."""
-    old = Path(base) / OLD
-    return old if old.is_dir() else Path(base) / folder_name()
+    old, new = Path(base) / OLD, Path(base) / folder_name()
+    return old if old.is_dir() and not any((new / n).exists() for n in OURS) else new
 
 
 def home_dir(name: str, old: str) -> Path:
@@ -34,9 +38,10 @@ def home_dir(name: str, old: str) -> Path:
 
 
 def qt_settings():
-    """Window layouts, recent scenes and the like (the registry on Windows): the old ones while they hold anything."""
+    """Window layouts, recent scenes and the like (the registry on Windows): the old ones if only they hold any."""
     from PySide6.QtCore import QSettings
 
-    old = QSettings(OLD, OLD)
-    old.setFallbacksEnabled(False)  # only its own values, not the system's
-    return old if old.allKeys() else QSettings(folder_name(), folder_name())
+    old, new = QSettings(OLD, OLD), QSettings(folder_name(), folder_name())
+    for s in (old, new):
+        s.setFallbacksEnabled(False)  # only its own values, not the system's
+    return old if old.allKeys() and not new.allKeys() else new
