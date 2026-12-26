@@ -56,6 +56,9 @@ jobs:
             mesa-vulkan-drivers libvulkan1  # lavapipe: the Slang renderer's software fallback (tests/test_slang.py)
           python -m pip install -q -U pip
           python -m pip install -q -e ".[dev,bench]"
+          echo "VPY=$(command -v python)" >> "$GITHUB_ENV"
+      - name: Compiled core (the page table, paint and hair helpers of src/orrunfx run on it)
+        uses: ./.github/actions/native-core
       - name: Open Image Denoise (the oidn component; film mode's denoiser test)
         env:
           PYTHONPATH: ${{ github.workspace }}/src
