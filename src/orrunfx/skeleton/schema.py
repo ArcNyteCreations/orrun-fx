@@ -21,6 +21,7 @@ Numpy only: this module must not import splatchar (tests/core/test_skeleton_laye
 from __future__ import annotations
 
 import copy
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -197,6 +198,7 @@ class Skeleton:
                  name: str = "skeleton", source: str = ""):  # fmt: skip
         self.name = name
         self.source = source
+        self.settle: Callable | None = None  # (skeleton, turns) -> turns: joints that follow others by themselves
         self.joints = list(joints)
         self.attachments = list(attachments or [])
         self.constraints = list(constraints or [])
@@ -351,6 +353,9 @@ class Skeleton:
     def world(self, local: np.ndarray) -> np.ndarray:
         """(J, 4, 4) world matrices from parent-relative ones (stable joint order)."""
         local = np.asarray(local, np.float64)
+        if self.settle is not None:
+            local = local.copy()
+            local[:, :3, :3] = self.settle(self, local[:, :3, :3])
         out = np.empty_like(local)
         for i, j in enumerate(self.joints):
             out[i] = local[i] if j.parent < 0 else out[j.parent] @ local[i]

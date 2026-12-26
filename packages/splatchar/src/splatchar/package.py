@@ -213,6 +213,8 @@ def _write_rig(ch: Character, path: Path):
     skel.CreateBindTransformsAttr(_matrices(sk.bind))
     skel.CreateRestTransformsAttr(_matrices(sk.rest_local()))
     _custom(skel.GetPrim(), f"{C.IO}:jointNames", Sdf.ValueTypeNames.StringArray, Vt.StringArray(sk.joints))
+    if sk.collar:
+        _custom(skel.GetPrim(), f"{C.IO}:collar", Sdf.ValueTypeNames.Double, float(sk.collar))
     st.OverridePrim(f"/{ch.root}/{C.GEO}")
     body = st.OverridePrim(f"/{ch.root}/{C.GEO}/{C.BODY}")
     api = UsdSkel.BindingAPI.Apply(body)
@@ -712,7 +714,8 @@ def _skeleton_from_stage(stage: Usd.Stage) -> tuple[Skeleton, list[str]]:
     index = {p: i for i, p in enumerate(paths)}
     parents = [index.get(p.rpartition("/")[0], -1) if "/" in p else -1 for p in paths]
     bind = np.array([np.array(m, np.float64).T for m in skel.GetBindTransformsAttr().Get()])
-    return Skeleton(names, parents, bind), paths
+    collar = prim.GetAttribute(f"{C.IO}:collar")
+    return Skeleton(names, parents, bind, float(collar.Get()) if collar else 0.0), paths
 
 
 def read_character(path: str | Path | Usd.Stage) -> Character:

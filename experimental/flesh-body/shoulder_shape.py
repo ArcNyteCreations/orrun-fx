@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The left shoulder's shape with the arms raised to the side, three ways: as on main before the elbow fix (the
-flesh lifts the shoulder, the rig does not), now with the rig's collarbones still, and now with them raised by hand.
-slang-render cmd=experimental/flesh-body/shoulder_shape.py app=true target=obelisk gpu=4090"""
+"""The left shoulder's shape with the arms raised to the side and forward, with the collarbones still and rising with the
+arms (splatchar.rig.collar), on three bodies. slang-render cmd=experimental/flesh-body/shoulder_shape.py app=true target=moonhome"""
 
 import base64
 import json
@@ -9,14 +8,9 @@ import os
 import subprocess
 import sys
 import zlib
-from pathlib import Path
 
+import arm_check
 import numpy as np
-
-ROOT = Path(__file__).resolve().parents[2]
-OUT = ROOT / "slang-out"
-BEFORE = "02497a8"
-COLLAR = 14  # [degrees] of the 106 the arm is raised by
 
 
 def one(tag: str, who: str) -> None:
@@ -25,14 +19,15 @@ def one(tag: str, who: str) -> None:
     from orrunfx.flesh.model import TissueSettings
     from orrunfx.flesh.setup import prepare
     from orrunfx.flesh.solver import TissueSolver
+    from splatchar.rig import collar
 
-    check.MOVES["raised"] = ("Arms and collarbones raised", (("l_clavicle", (0, -1, 0), COLLAR), ("r_clavicle", (0, 1, 0), COLLAR),
-                                                             ("l_uparm", (0, -1, 0), 106 - COLLAR), ("r_uparm", (0, 1, 0), 106 - COLLAR)))
-    d = np.load(ROOT / "tests/data/bodies/makehuman.npz")
-    ch, _ = build_character("body", d[f"{who}_points"].astype(float), d["faces"])
-    s = TissueSolver(prepare(ch, str(OUT / "flesh-keep" / tag / who / "body.usda"), TissueSettings(substeps=24)), ch)
+    collar.ON = tag == "rises"
+    d = np.load(arm_check.BODIES)
+    p = d[f"{who.split('-')[0]}_points"].astype(float)
+    ch, _ = build_character("body", arm_check.straightened(p, d["faces"]) if "-" in who else p, d["faces"])
+    s = TissueSolver(prepare(ch, str(arm_check.OUT / "flesh-keep" / tag / who / "body.usda"), TissueSettings(substeps=24)), ch)
     names = list(ch.skeleton.joints)
-    for m in ("side",) if tag == "before" else ("side", "raised"):
+    for m in ("side", "front"):
         print("SHAPE", tag, who, json.dumps(check.run(s, m)), flush=True)
         J, vol = s.model.J(s.nodes) / s.model.wanted, s.model.m.tet_p[:, 9].astype(float)
         size, now = (np.bincount(s.model.muscle + 1, k, len(s.model.names) + 1)[1:] for k in (vol, vol * J))
@@ -50,16 +45,11 @@ def one(tag: str, who: str) -> None:
 def main() -> None:
     if len(sys.argv) > 2:
         return one(*sys.argv[1:])
-    old = OUT / "before"
-    subprocess.run(["git", "fetch", "origin", "main"], cwd=ROOT, check=True)
-    subprocess.run(["git", "worktree", "add", "--detach", str(old), BEFORE], cwd=ROOT, check=True)
-    jobs = []
-    for tag, tree in (("before", old), ("now", ROOT)):
-        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(tree / "src"), str(tree / "packages/splatchar/src")])}
-        jobs += [subprocess.Popen([sys.executable, __file__, tag, who], env=env) for who in ("woman", "heavy")]
-    bad = [p.wait() for p in jobs]
-    subprocess.run(["git", "worktree", "remove", "--force", str(old)], cwd=ROOT)
-    sys.exit(max(bad))
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(arm_check.ROOT / "src"), str(arm_check.ROOT / "packages/splatchar/src")])}
+    bad = 0
+    for who in ("woman-straight", "woman", "heavy"):
+        bad = max(bad, *(p.wait() for p in [subprocess.Popen([sys.executable, __file__, tag, who], env=env) for tag in ("still", "rises")]))
+    sys.exit(bad)
 
 
 if __name__ == "__main__":

@@ -35,6 +35,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from ..muscles import bone_segments, round_cone_sdf
+from .collar import arms, raised
 
 FIBRE_MAX = 1.65  # belly length ratio at full stretch (automuscle grows muscles within 0.55-1.65)
 BONE_TOL = 0.0005  # metres a bone may sit deeper in its neighbour than at rest
@@ -299,9 +300,13 @@ class JointLimits:
         return (q[None], True) if q.ndim == 1 else (q, False)
 
     def world(self, Q: np.ndarray, joints=None) -> tuple[np.ndarray, np.ndarray]:
-        """Batched forward kinematics: rotations (N, J, 3, 3) and positions (N, J, 3). With ``joints``
-        (indices) only those and their ancestors are filled in (the rest stay zero): an IK step needs
-        just the chain from the root to its goals."""
+        """Batched forward kinematics: rotations (N, J, 3, 3) and positions (N, J, 3), with the collarbones raised as
+        the character is shown (``rig.collar``). With ``joints`` (indices) only those and their ancestors are
+        filled in (the rest stay zero): an IK step needs just the chain from the root to its goals."""
+        return self._world(Q, joints, True)
+
+    def _world(self, Q: np.ndarray, joints=None, collar: bool = False) -> tuple[np.ndarray, np.ndarray]:
+        """``world``; without ``collar`` as posed, which the limits are measured on."""
         N = len(Q)
         if joints is None:
             order, dofs = range(self.J), range(self.D)
@@ -313,6 +318,8 @@ class JointLimits:
             j = self._dof_joint[k]
             if np.any(rad[:, k]):
                 R_loc[:, j] = R_loc[:, j] @ _rodrigues(self._dof_axis[k], rad[:, k])
+        if collar:
+            R_loc = raised(self.sk, R_loc)
         t_loc = self.rest_local[:, :3, 3]
         R = np.empty_like(R_loc) if joints is None else np.zeros_like(R_loc)
         t = np.empty((N, self.J, 3)) if joints is None else np.zeros((N, self.J, 3))
@@ -336,6 +343,9 @@ class JointLimits:
                 while j >= 0 and j not in need:
                     need.add(j)
                     j = int(self.parents[j])
+            for a in arms(self.sk):  # where a collarbone is depends on its arm
+                if a.c in need:
+                    need.add(a.u)
             order = sorted(need)  # parents come before children
             if len(memo) > 64:
                 memo.clear()
@@ -345,7 +355,7 @@ class JointLimits:
     def _lengths(self, P: _Paths, Q: np.ndarray, W=None) -> np.ndarray:
         if not len(P.names):
             return np.zeros((len(Q), 0))
-        R, t = W if W is not None else self.world(Q)
+        R, t = W if W is not None else self._world(Q)
         # offsets are in the joint's bind frame: world = W_j @ inv(bind_j) @ bind_j @ o = W_j @ o_local
         # where o_local = o (joint-local, like muscles). Positions per path point:
         pts = []
@@ -360,7 +370,7 @@ class JointLimits:
         """(N, pairs * samples) how deep each moving-bone sample sits in its parent's bones."""
         if not self._bones:
             return np.zeros((len(Q), 0))
-        R, t = W if W is not None else self.world(Q)
+        R, t = W if W is not None else self._world(Q)
         cols = []
         for j, p, samples, radii, rows in self._bones:
             # samples in the parent's frame: inv(W_p) W_j s
@@ -501,7 +511,7 @@ class JointLimits:
         out = []
         for s in range(0, len(Q), CHUNK):
             q = Q[s : s + CHUNK]
-            W = self.world(q)
+            W = self._world(q)
             cols = []
             if len(self.lig.names):
                 cols.append(self._lengths(self.lig, q, W) / self.lig.limit_len)
