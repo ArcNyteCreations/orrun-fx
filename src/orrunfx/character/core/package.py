@@ -32,6 +32,7 @@ from pathlib import Path
 import numpy as np
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdSkel, UsdVol, Vt
 
+from ...core.limits import index32
 from . import conventions as C
 from .anatomy import BODY_PLANS, Dof, FatLayer, JointSpec, Ligament, Muscle, Organ, frustum_volume
 from .sheet import SheetSplats, SkinSheet
@@ -154,8 +155,8 @@ def _write_geo(ch: Character, path: Path):
     mesh = UsdGeom.Mesh.Define(st, f"/{ch.root}/{C.GEO}/{C.BODY}")
     pts = np.asarray(b.points, np.float32)
     mesh.CreatePointsAttr(Vt.Vec3fArray.FromNumpy(pts))
-    mesh.CreateFaceVertexCountsAttr(Vt.IntArray.FromNumpy(np.asarray(b.face_counts, np.int32)))
-    mesh.CreateFaceVertexIndicesAttr(Vt.IntArray.FromNumpy(np.asarray(b.face_indices, np.int32)))
+    mesh.CreateFaceVertexCountsAttr(Vt.IntArray.FromNumpy(index32(b.face_counts, "face counts")))
+    mesh.CreateFaceVertexIndicesAttr(Vt.IntArray.FromNumpy(index32(b.face_indices, "face indices")))
     mesh.CreateExtentAttr(Vt.Vec3fArray([Gf.Vec3f(*pts.min(0).tolist()), Gf.Vec3f(*pts.max(0).tolist())]))
     mesh.CreateSubdivisionSchemeAttr(UsdGeom.Tokens.none)
     mesh.CreateOrientationAttr(UsdGeom.Tokens.rightHanded)
@@ -226,7 +227,7 @@ def _write_rig(ch: Character, path: Path):
         if k > C.MAX_INFLUENCES:
             raise ValueError(f"{k} influences per point, at most {C.MAX_INFLUENCES}")
         api.CreateJointIndicesPrimvar(False, k).Set(
-            Vt.IntArray.FromNumpy(np.asarray(b.joint_indices, np.int32).ravel())
+            Vt.IntArray.FromNumpy(index32(b.joint_indices, "joint indices", ravel=True))
         )
         api.CreateJointWeightsPrimvar(False, k).Set(
             Vt.FloatArray.FromNumpy(np.asarray(b.joint_weights, np.float32).ravel())
@@ -241,7 +242,7 @@ def _write_rig(ch: Character, path: Path):
         if k > C.MAX_INFLUENCES:
             raise ValueError(f"{k} influences per sheet particle, at most {C.MAX_INFLUENCES}")
         sapi.CreateJointIndicesPrimvar(False, k).Set(
-            Vt.IntArray.FromNumpy(np.asarray(sh.joint_indices, np.int32).ravel())
+            Vt.IntArray.FromNumpy(index32(sh.joint_indices, "joint indices", ravel=True))
         )
         sapi.CreateJointWeightsPrimvar(False, k).Set(
             Vt.FloatArray.FromNumpy(np.asarray(sh.joint_weights, np.float32).ravel())
@@ -467,7 +468,7 @@ def _write_splat_prim(st: Usd.Stage, ch: Character, s: SplatSet | SheetSplats, n
         prim.CreateRelationship(f"{C.NS}:bind:sheet").SetTargets([Sdf.Path(f"/{ch.root}/{C.GEO}/{C.SKIN_SHEET}")])
         return
     _custom(prim, C.BIND_MODE, V.Token, C.BIND_MODE_TRIANGLE)
-    _pv(prim, C.BIND_TRIANGLE, V.Int3Array, Vt.Vec3iArray.FromNumpy(s.triangle.astype(np.int32)))
+    _pv(prim, C.BIND_TRIANGLE, V.Int3Array, Vt.Vec3iArray.FromNumpy(index32(s.triangle, "splat triangles")))
     _pv(prim, C.BIND_BARY, V.Float3Array, Vt.Vec3fArray.FromNumpy(s.barycentric.astype(np.float32)))
     _pv(prim, C.BIND_OFFSET, V.FloatArray, Vt.FloatArray.FromNumpy(s.offset.astype(np.float32)))
     _pv(prim, C.BIND_ORIENT, V.QuatfArray, _wxyz_to_vt(s.local_orientation))

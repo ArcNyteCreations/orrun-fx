@@ -425,15 +425,10 @@ def dilate(img: np.ndarray, covered: np.ndarray, passes: int) -> np.ndarray:
 
 
 def _write_png(path, img: np.ndarray, bits: int = 8):
-    from PIL import Image
+    from ...terrain.images import write_png
 
-    path = Path(path)
-    path.parent.mkdir(parents=True, exist_ok=True)
     v = np.clip(np.asarray(img, np.float64), 0, 1)
     if bits == 8 or v.ndim == 3:
-        # Pillow has no 16-bit RGB PNG: colour maps are 8-bit, scalar maps 16-bit grey
-        a = (v * 255 + 0.5).astype(np.uint8)
-        Image.fromarray(a, "RGB" if a.ndim == 3 else "L").save(path)
-    else:
-        Image.fromarray((v * 65535 + 0.5).astype(np.uint16)).save(path)
-    return path
+        # colour maps are 8-bit, scalar maps 16-bit grey
+        return write_png(path, (v * 255 + 0.5).astype(np.uint8))
+    return write_png(path, (v * 65535 + 0.5).astype(np.uint16))
