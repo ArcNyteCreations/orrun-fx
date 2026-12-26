@@ -405,7 +405,7 @@ class Frame:
     # trouser rows go from lying under the body (the crotch extension) to around the hips between these
     # heights about the crotch: quickly on the box mannequin, whose pelvis box ends at the crotch; more
     # gently on a real body (a quick turn folds the extension over itself)
-    crotch_blend = (-0.005, 0.002)
+    crotch_blends = ((-0.005, 0.002),)
 
     def waist_quarter(self, o: float, sx: float, sy: float, z: float) -> np.ndarray:
         """A quarter of the waist's outline at height z, pushed out by o, about the body axis: from the
@@ -759,7 +759,8 @@ def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, 
         hem_low = j[2] + d[2] * (t0 + length + cap_h) - wc / (2 * math.pi) * math.sqrt(max(1 - d[2] ** 2, 0.0))
         t_side = max(0.03, t0 - max(0.0, f.z_hip + 0.07 - hem_low) / max(-d[2], 0.2)) if p.sleeves == "short" else t0
         # the sleeve starts as a tube around the arm's line, wide enough for a bent arm too
-        r_s = max(f.arm_reach(side, t_side, t_side + length + cap_h) + 0.02 + room, wc / (2 * math.pi * 0.9))
+        below = CUFF + 0.01 if p.cuffs == "band" else 0.0  # the cuff starts past the hem, as wide as the sleeve
+        r_s = max(f.arm_reach(side, t_side, t_side + length + cap_h + below) + 0.02 + room, wc / (2 * math.pi * 0.9))
         n = np.array([-d[2], 0.0, d[0]]) if d[0] > 0 else np.array([d[2], 0.0, -d[0]])
         n = (n if n[2] > 0 else -n) / np.linalg.norm(n)  # up and out
         yv = -d
@@ -956,6 +957,14 @@ def _waistband(g: Garment, edges: list[tuple[str, int]], box: str, f: Frame, out
             out.attachments.append(Attachment(g.name, f"{pn}:{e}:{i}", box, slide_to=tuple(round(v, 5) for v in target)))
 
 
+def _through_itself(g: Garment) -> bool:
+    from ..solvers.skin_folds import folded_over
+    from .pattern import build_garment
+
+    m = build_garment(g.panels, g.seams, g.resolution)
+    return bool(folded_over(m.positions, np.asarray(m.triangles), np.ones(len(m.positions), bool)).any())
+
+
 def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: str) -> None:
     """Trousers: a front and a back panel per leg, rolled around the body before sewing.
 
@@ -1013,7 +1022,8 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
     # the seat ring, just under the hips, starts (or ends) with the crotch extension laid from under
     # the middle of the body out to the front or back
     lead = {("front", "l"): (0.97, 0.0), ("back", "l"): (0.0, 0.97), ("front", "r"): (0.0, 0.97), ("back", "r"): (0.97, 0.0)}
-    panels = []
+    panels: list[Panel] = []
+    laid: list[tuple] = []
     for leg, sx in (("l", 1.0), ("r", -1.0)):
         for side, front in (("front", True), ("back", False)):
             # front panels: u is world x; back panels: u is -x
@@ -1033,13 +1043,12 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
             while ring_length((*seat_ring[:3], d, *seat_ring[4:])) < widest_row and d < 4 * hb:
                 d *= 1.02
             seat_ring = (*seat_ring[:3], d, *seat_ring[4:])
-            lo_b, hi_b = f.crotch_blend
             # down the leg the rows follow the leg, which on a real body leans out towards the feet
             lower = []
             for vv in np.linspace(0.0, L - drop - 0.07, 5) if L - drop - 0.07 > 0.05 else []:
                 lx, ly, a, b = f.leg_at(z_hem + vv)
                 lower.append((float(vv), f.cx + sx * lx, ly, a * 2**0.25 + 0.008, b * 2**0.25 + 0.012, *legs[side, leg]))
-            pn.rings = [*lower, (L - drop - 0.035, *leg_ring), (L - drop, *seat_ring), (L + lo_b, *seat_ring), (L + hi_b, *hip_ring)]
+            laid.append((pn, [*lower, (L - drop - 0.035, *leg_ring), (L - drop, *seat_ring)], seat_ring, hip_ring))
             panels.append(pn)
     seams = []
     for leg in ("l", "r"):
@@ -1052,6 +1061,11 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
     # the cloth between the legs has to fold through the gap between the thighs: coarser triangles than
     # this lock up there while the waistband draws in
     g = Garment(f"{o.name}_pants", panels, seams, resolution=min(o.resolution, PANTS_MAX_RES), sew_time=0.8)
+    for lo_b, hi_b in f.crotch_blends:  # the first that doesn't lay the cloth through itself (it depends on how the mesh's rows fall)
+        for pn, rings, seat_ring, hip_ring in laid:
+            pn.rings = [*rings, (L + lo_b, *seat_ring), (L + hi_b, *hip_ring)]
+        if len(f.crotch_blends) == 1 or not _through_itself(g):
+            break
     out.garments.append(g)
     _waistband(g, [(pn.name, E["waist"]) for pn in panels], waist_box, f, out)
     prof.add(lambda vv: z_hem + np.asarray(vv), lambda vv: np.full(np.shape(vv), R), v)

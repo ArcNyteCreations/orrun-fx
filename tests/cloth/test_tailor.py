@@ -33,7 +33,7 @@ PIECES = {
 @pytest.fixture(scope="module")
 def people(tmp_path_factory):
     at = tmp_path_factory.mktemp("tailor")
-    return {n: P.build(n, P.Spec(age=a, sex=s), at, look=False)[0] for n, a, s in (("Ann", 30, "female"), ("Bo", 9, "male"))}
+    return {n: P.build(n, P.Spec(age=a, sex=s), at, look=False)[0] for n, a, s in (("Ann", 30, "female"), ("Bo", 9, "male"), ("Cal", 40, "male"))}
 
 
 def engine_with(people, *who):
@@ -445,3 +445,18 @@ def test_a_pleated_waist_is_drawn_to_its_own_side_and_its_folds_stay_apart(peopl
         for share in (0.0, 0.25, 0.5, 0.75, 1.0):
             assert _clearance(start + share * (goal - start)) > 0.0015  # the solver keeps cloth 1 mm apart
         assert (np.linalg.norm(np.diff(goal, axis=0), axis=1) / cut).max() < 1.03
+
+
+@pytest.mark.parametrize("piece", [{"kind": "pants"}, {**TOP, "cuffs": "band"}, TOP])
+def test_a_grown_mans_clothes_start_clear_of_themselves_and_his_hands(people, piece):
+    from orrunfx.cloth.layers import closest_on_triangles
+    from orrunfx.solvers.skin_folds import folded_over, mittens
+
+    e = engine_with(people, "Cal")
+    e.dress(outfit={"name": "o", "pieces": [piece]}, character="Cal")
+    m = build(e.scene.garments[0])
+    assert not folded_over(m.positions, np.asarray(m.triangles), np.ones(len(m.positions), bool)).any()
+    skin, tris = W.at_rest(W.person(e.scene, e.scene.outfits[-1]))
+    skin = mittens(skin[None], tris, skin)[0][0]
+    hands = skin[np.abs(skin[:, 0]) > 0.8 * np.abs(skin[:, 0]).max()]
+    assert np.linalg.norm(hands - closest_on_triangles(hands, m.positions, np.asarray(m.triangles)), axis=1).min() > 0.004

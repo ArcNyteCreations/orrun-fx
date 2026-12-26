@@ -448,7 +448,7 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
 
     class MeshFrame(Frame):
         layout_only = ("head",)
-        crotch_blend = (-0.035, 0.0)
+        crotch_blends = ((-0.035, 0.0), (-0.035, 0.03), (-0.02, 0.005), (-0.005, 0.002))
 
         def waist_quarter(self, o, sx, sy, z):  # the body's own cut (its hull, so a navel is bridged)
             lp = torso_loop(z)
