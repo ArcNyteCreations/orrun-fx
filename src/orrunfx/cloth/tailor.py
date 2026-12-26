@@ -25,6 +25,7 @@ AJAR = 0.012  # an open front's edges start this far either side of it
 COLLAR = 5.0  # how many times stiffer than its fabric a collar is, as it is sewn double with interfacing between
 EASE = 1.08  # how much more than the waist a pleated skirt is cut: the outer folds run round a wider circle than the waist
 PLY = 0.0035  # from one ply of a pleat to the next at the waist [m]
+GATHER = 1.25  # a sleeve's hem over the cuff it is gathered into
 PLIES = (PLY, 0.004, 0.0045, 0.003)  # the one that keeps the plies furthest apart is used
 
 
@@ -178,12 +179,14 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         seams.append(Seam(pn, e["shoulder"], "back", B[f"shoulder_{back_of[s]}"]))
     # -- sleeves and cuffs
     if p.sleeves != "none" and p.sides != "open":
+        band = 0.0
         if p.cuffs == "band":
-            b.wrist = b.wc  # gathered into the band
+            band = _band(p, f, b)
+            b.wrist = min(b.wc, GATHER * band)  # gathered into the band, no more than it can fold: past that it stretches the band
         holes = {s: ((pn, e["arm"]), ("back", B[f"arm_{back_of[s]}"])) for s, (pn, e) in sides.items()}
         laid = O._sleeves(p, f, b, mat, holes, panels, seams, least=under + O.LAYER_GAP if under else 0.0)
         if p.cuffs != "none":
-            _cuffs(p, f, b, mat, laid, panels, seams, o.body.height / 1.75)
+            _cuffs(p, f, b, mat, laid, panels, seams, b.scale, band)
     O._orient(panels, seams)
     # -- what closes the front
     if opened and p.closure in ("buttons", "zipper"):
@@ -287,9 +290,20 @@ def _girth(f, path, t0: float, t1: float) -> float:
     return most
 
 
-def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float) -> None:
+def _band(p, f, b) -> float:
+    """How far round a band cuff is: both arms' wrists go in, and the arm where the cuff starts, with room to move."""
+    tall, most = O.CUFF * b.scale, 0.0
+    for side in ("l", "r"):
+        path = f.arm_path(side)
+        t0, push, _ = O.lay_sleeve(p, f, b, side)
+        hem = t0 + push * (b.sleeve + b.cap_h)
+        wrist = 2 * math.pi * float(path[np.argmin(np.abs(path[:, 0] - f.arm_len)), 4]) if path is not None else 8 * f.arm_r * 0.8
+        most = max(most, wrist, _girth(f, path, hem, hem + tall + 0.02))
+    return most + 0.05
+
+
+def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band: float) -> None:
     tall = O.CUFF * sc
-    arm = max(_girth(f, f.arm_path(side), hem, hem + tall + 0.02) for side, (_, hem) in laid.items()) if p.cuffs == "band" else 0.0
     for side, (r, hem) in laid.items():
         sleeve = next(q for q in panels if q.name == f"sleeve_{side}")
         path = f.arm_path(side)
@@ -303,9 +317,7 @@ def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float) -> No
             panels.append(cuff)
             seams.append(Seam(cuff.name, 0, sleeve.name, 0, reverse=False))
         else:  # a band the sleeve is gathered into
-            wrist = 2 * math.pi * float(path[np.argmin(np.abs(path[:, 0] - f.arm_len)), 4]) if path is not None else 8 * f.arm_r * 0.8
-            w = max(wrist, arm) + 0.035
-            q = [(-w / 2, 0.0), (w / 2, 0.0), (w / 2, tall), (-w / 2, tall)]
+            q = [(-band / 2, 0.0), (band / 2, 0.0), (band / 2, tall), (-band / 2, tall)]
             d = f.arm_dir[side]
             cuff = Panel(f"cuff_{side}", q, position=_v3(np.asarray(sleeve.position, float) + d * (tall + 0.008)), rotation=sleeve.rotation,
                          wrap_radius=r, material=mat, stiffness=4.0)  # fmt: skip
