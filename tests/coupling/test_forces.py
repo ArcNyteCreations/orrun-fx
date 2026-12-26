@@ -142,12 +142,10 @@ def test_forces_that_are_off_change_nothing(vulkan):
 
 
 # -- 4, 5: rigid bodies --------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("engine", ["slang", "newton"])
-def test_a_box_in_the_wind_speeds_up_by_its_drag(engine, vulkan):
+def test_a_box_in_the_wind_speeds_up_by_its_drag(vulkan):
     """dv/dt = k (U - v)^2 has v = U - U / (1 + k U t)."""
     half, rho, U, t = 0.1, 20.0, 15.0, 1.0
     s = scene(wind(U), gravity=False, rigid_boxes=[RigidBox("b", (0, 0, 1.0), (half,) * 3, density=rho)])
-    s.settings.rigid_engine = engine
     sim = Simulation(s)
     x = []
     for _ in range(25):

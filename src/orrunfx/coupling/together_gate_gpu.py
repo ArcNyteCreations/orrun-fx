@@ -4,7 +4,7 @@ process of its own (the first sim in a process can run slow while the GPU's cloc
 
 - P1: water alone and sand alone, this branch against origin/main (at most 1.03x); sand in water, how much of a frame
   the exchange between them takes (under 25 %).
-- R3: falling boxes and a head of hair, the Slang solvers against the Warp ones (at most 1.25x).
+- R3: a head of hair, the Slang solver against the Warp one (at most 1.25x).
 - L4: Kleefsman et al.'s dam break against a box, pressures at P1 and P3 at two cell sizes.
 - L5: a tank in open sea for 20 s: its level and its middle against the sea's.
 
@@ -138,7 +138,6 @@ RIGID = r"""
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import RigidBox, Scene, Settings, Tank
 sc = Scene(settings=Settings(fps=24.0, sleep=False), tank=Tank((-1, -1, 0), (1, 1, 6)))
-sc.settings.rigid_engine = sys.argv[1]
 rng = np.random.default_rng(0)
 for k in range(512):
     i, j, h = k % 8, k // 8 % 8, k // 64
@@ -261,7 +260,6 @@ def main() -> int:
              f"the whole scene together {on['ms']:.0f} ms a frame, water steps {on['substeps'][1]}, apart {off['ms']:.0f}, {off['substeps'][1]}")
     except Exception as e:  # noqa: BLE001
         gate("P1 exchange", False, f"{type(e).__name__}: {e}")
-    versus("R3 rigid", lambda: run(RIGID, "slang"), lambda: run(RIGID, "newton"), 1.25)
     versus("R3 hair", lambda: run(HAIR, "slang"), lambda: run(HAIR, "warp"), 1.25)
     for dx in (0.0275, 0.0183333):
         try:

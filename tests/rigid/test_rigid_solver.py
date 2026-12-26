@@ -5,7 +5,9 @@ import warp as wp
 
 from orrunfx.coupling.interfaces import ForceBatch
 from orrunfx.scene.scene import RigidBox, Scene, Settings, Tank
-from orrunfx.solvers.rigid_newton import NewtonRigidSolver
+from orrunfx.solvers.rigid_slang import SlangRigidSolver
+
+pytestmark = pytest.mark.usefixtures("vulkan")  # the rigid solver runs on the sims' Vulkan device
 
 DT = 1 / 24 / 48
 
@@ -14,7 +16,7 @@ def make(tank=True, **box):
     s = Scene(settings=Settings(device="cpu"), tank=Tank((0, 0, 0), (1, 1, 1)) if tank else None)
     s.rigid_boxes.append(RigidBox("crate", box.get("position", (0.5, 0.5, 0.5)), (0.1, 0.1, 0.1),
                                   density=box.get("density", 1000.0), velocity=box.get("velocity", (0, 0, 0))))  # fmt: skip
-    r = NewtonRigidSolver(substeps=48)
+    r = SlangRigidSolver(substeps=48)
     r.build(s, "cpu")
     return r
 
@@ -95,7 +97,7 @@ def test_a_welded_box_moves_as_one_with_its_parent():
 
 def test_box_pairs_match_every_pair_check():
     """The sweep-and-prune overlap pairs (B44) are exactly the old every-pair check's, touching boxes excluded."""
-    from orrunfx.solvers.rigid_newton import _box_pairs
+    from orrunfx.rigid.build import box_pairs as _box_pairs
 
     rng = np.random.default_rng(3)
     for n in (0, 1, 2, 30, 300):
@@ -112,7 +114,7 @@ def test_box_pairs_scale_with_pieces_not_pairs():
 
     from orrunfx_testing import assert_fast
 
-    from orrunfx.solvers.rigid_newton import _box_pairs
+    from orrunfx.rigid.build import box_pairs as _box_pairs
 
     n = 20_000  # 200M pairs for the old check; a row of pieces each touching only its neighbours
     lo = np.zeros((n, 3))

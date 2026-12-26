@@ -10,7 +10,7 @@ import pytest
 
 from orrunfx import look as L
 from orrunfx.cloth import materials as cloth_materials
-from orrunfx.destruction import crumple, debris
+from orrunfx.destruction import crumple, materials
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -59,7 +59,7 @@ def test_json_round_trip_and_unknown_fields_are_ignored(tmp_path):
 
 
 def test_every_physical_material_the_solvers_name_has_a_look():
-    names = set(cloth_materials.SHEETS) | set(cloth_materials.RIGIDS) | set(debris.DUST) | set(crumple.SHEETS)
+    names = set(cloth_materials.SHEETS) | set(cloth_materials.RIGIDS) | set(materials.DUST) | set(crumple.SHEETS)
     missing = sorted(n for n in names if n not in L.LIBRARY)
     assert not missing, f"add these to orrunfx.look.LIBRARY: {missing}"
 

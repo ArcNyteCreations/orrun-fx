@@ -127,11 +127,22 @@ def self_test(report_path: str) -> int:
         assert float(out[0, 0]) == 2.0
         return {"compiled": native.available(), "version": native.version()}
 
-    def simulate():
+    def tank(device: str):
+        """The starter tank; the water alone where no Vulkan driver works (its crate needs one)."""
         from ..core.commands import Engine
+        from ..simkit.device import sim_device
 
         e = Engine()
-        e.new_scene(preset="fluid_tank_gate", spacing=0.1, device="cpu")
+        e.new_scene(preset="fluid_tank_gate", spacing=0.1, device=device)
+        try:
+            sim_device()
+        except Exception:  # no usable GPU driver, whatever it says
+            for b in list(e.scene.rigid_boxes):
+                e.remove_object(b.name)
+        return e
+
+    def simulate():
+        e = tank("cpu")
         # the clean-machine test plays a starter scene for longer (ORRUNFX_SELFTEST_FRAMES=60)
         stats = e.step(max(1, int(os.environ.get("ORRUNFX_SELFTEST_FRAMES", "2"))))
         return {"frame": stats["frame"], "objects": len(e.scene.object_names())}
@@ -182,12 +193,9 @@ def self_test(report_path: str) -> int:
         """The same two frames on the GPU, when there is one (the CPU check above always runs)."""
         import warp as wp
 
-        from ..core.commands import Engine
-
         if not wp.is_cuda_available():
             return {"skipped": "no CUDA device"}
-        e = Engine()
-        e.new_scene(preset="fluid_tank_gate", spacing=0.1, device="cuda:0")
+        e = tank("cuda:0")
         stats = e.step(2)
         return {"frame": stats["frame"], "device": str(e.sim.device)}
 

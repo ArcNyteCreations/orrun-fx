@@ -169,8 +169,7 @@ def test_the_solvers_import_neither_newton_nor_warp_kernels():
     """R2: a machine with Vulkan needs no Newton for rigid bodies and compiles no Warp kernel for rigid or hair."""
     code = ("import sys, orrunfx.rigid.core, orrunfx.rigid.debris, orrunfx.rigid.sleep, orrunfx.solvers.rigid_slang\n"
             "import orrunfx.hair.solver_slang\n"
-            "bad = [m for m in sys.modules if m == 'newton' or m.startswith('newton.') or m in ('orrunfx.solvers.rigid_newton',"
-            " 'orrunfx.hair.solver_warp')]\n"
+            "bad = [m for m in sys.modules if m == 'newton' or m.startswith('newton.') or m == 'orrunfx.hair.solver_warp']\n"
             "print(bad)\nsys.exit(bool(bad))")
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
     assert r.returncode == 0, r.stdout + r.stderr[-800:]

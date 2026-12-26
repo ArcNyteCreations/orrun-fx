@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Sleeping rigid islands (solvers/rigid_sleep.py, docs/SPARSE_SOLVERS.md)."""
+"""Sleeping rigid islands (rigid/sleep.py, docs/SPARSE_SOLVERS.md)."""
 
 import numpy as np
 import pytest
@@ -7,6 +7,8 @@ import warp as wp
 
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import Breakable, RigidBox, Scene, Settings, Tank
+
+pytestmark = pytest.mark.usefixtures("vulkan")  # the rigid solver runs on the sims' Vulkan device
 
 
 def pile(sleep: bool, n: int = 3, drop: RigidBox | None = None) -> Scene:
@@ -95,20 +97,6 @@ def test_glued_wall_sleeps_whole_and_breaks_when_hit():
     assert sim.stats()["rigid"]["breakables"]["wall"]["broken"] > 0
 
 
-def test_frame_graph_replay_matches_direct_steps():
-    """Sleeping decisions sit between frames, so recorded frames replay them exactly (Newton's solver: a Warp graph)."""
-    scene = pile(True)
-    scene.settings.rigid_engine = "newton"
-    a = Simulation(scene)
-    b = Simulation(scene)
-    b.scheduler.graphs = False
-    a.step(30)
-    b.step(30)
-    assert a.scheduler.graph_frames > 0
-    np.testing.assert_array_equal(a.solvers["rigid"].body_transforms(), b.solvers["rigid"].body_transforms())
-    np.testing.assert_array_equal(a.solvers["rigid"].sleep.asleep.numpy(), b.solvers["rigid"].sleep.asleep.numpy())
-
-
 def test_reset_wakes_everything():
     a = Simulation(pile(True, n=2))
     a.step(30)
@@ -149,7 +137,6 @@ def test_a_sleeping_pile_takes_no_steps_until_something_pushes_it(vulkan):
     from orrunfx.coupling.interfaces import ForceBatch
 
     s = pile(True, n=2)
-    assert s.settings.rigid_engine == "slang"
     a = Simulation(s)
     a.step(40)
     r = a.solvers["rigid"]

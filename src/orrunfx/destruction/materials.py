@@ -168,7 +168,7 @@ def library() -> dict:
     return {k: asdict(v) for k, v in STRUCTURAL.items()}
 
 
-# what a breaking bond throws out (destruction/debris.py)
+# what a breaking bond throws out (rigid/debris.py)
 CHUNKS_PER_BREAK = 3
 DUST_PER_BREAK = 24
 # how dusty each material breaks, against concrete: glass shatters clean, plaster is all dust

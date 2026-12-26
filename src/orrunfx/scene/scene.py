@@ -55,9 +55,6 @@ class Settings:
     # sand, snow, mud, jelly, water, smoke and fire act on each other wherever they meet (docs/COUPLING_SIMS.md).
     # False in files saved before format 24: there they pass through each other, as saved.
     sims_together: bool = True
-    # rigid bodies and breakables: "slang" (solvers/rigid_slang.py, the sims' own GPU device) or "newton" (Newton's
-    # XPBD on Warp). "newton" in files saved before format 24, whose shots were made with it.
-    rigid_engine: str = "slang"
     # Hair Objects' fibres: "slang" or "warp", the same method on either (hair/solver.py). "warp" in files saved
     # before format 24. A machine without a Vulkan device for the sims always takes "warp".
     hair_engine: str = "slang"

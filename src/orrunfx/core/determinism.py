@@ -20,19 +20,15 @@ import warp as wp
 # options are fixed per module, so each is set; tests/core/test_determinism.py fails when one is missing (#365:
 # the hair's were, so even repeatable runs of hair under cloth varied on CUDA).
 SOLVER_MODULES = (
-    "orrunfx.solvers.rigid_newton",
     "orrunfx.solvers.sph_fluid",
     "orrunfx.solvers.cloth_vbd",
     "orrunfx.solvers.character",
     "orrunfx.coupling.coupler",
     "orrunfx.gas.coupling",
-    "orrunfx.destruction.glue",
-    "orrunfx.destruction.debris",
     "orrunfx.destruction.crumple",
     "orrunfx.hair.contact",
     "orrunfx.hair.cloth_contact",
     "orrunfx.hair.fur",
-    "orrunfx.audio.events",
     "orrunfx.audio.modal.bubbles",
     "orrunfx.audio.modal.crumple",
     "orrunfx.audio.modal.synth",

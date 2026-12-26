@@ -20,11 +20,11 @@ Modeling for it: [SIM_READY_MODELING.md](SIM_READY_MODELING.md).
 
 **The rigid solver** (`rigid/`, `simkit/shaders/rigid.slang`) is augmented vertex block descent (Giles, Diaz and Yuksel
 2025), written from the paper: each body solves its own 6x6 system against its contacts, bonds and joints, colour by
-colour, and the forces that hold (multipliers) carry over from step to step. Results repeat bit for bit. Files saved
-before format 24, and machines without a Vulkan device, use Newton with the glue solve after it, as described under
-"Newton" below (`settings.rigid_engine`: `slang` or `newton`). Loose bodies whose masses are within 10x of each other get
+colour, and the forces that hold (multipliers) carry over from step to step. Results repeat bit for bit. It
+needs a Vulkan device (a graphics driver, or the software one in the Components window). Files saved before format 47 with
+the old Newton engine open on this solver, so simulating such a shot again can move its pieces differently. Loose bodies whose masses are within 10x of each other get
 4 iterations a substep, and 12 substeps a frame instead of 24 while no other sim is in the shot; all others get 8 and 24: a
-heavy body on a light one needs them. 512 loose boxes take 7.7 ms a frame on a 4080, against 5.6 for Newton.
+heavy body on a light one needs them. 512 loose boxes take 7.7 ms a frame on a 4080.
 
 ### 1. Material fracture (`destruction/fracture.py`)
 
@@ -53,7 +53,7 @@ before they break. Broken faces are flagged, so renders give them the material's
 **Collision proxies:** each piece collides as the convex hull of its flat-cut shape, pulled in by 2 mm
 (`padding`) so glued neighbours do not touch. Renders use the detailed pieces.
 
-### 2. Breakable glue (`destruction/glue.py`)
+### 2. Breakable glue (`destruction/bonds.py`, `rigid/bonds.py`)
 
 Touching pieces are glued at their shared facet; pieces resting on the ground or the tank floor are glued
 to it (`anchored`). Each bond locks position and rotation, solved together with the contacts. Bodies are split into
@@ -96,20 +96,6 @@ A bond never pushes harder than it can hold: inside the solve its impulse is cap
 that reaches the cap breaks. Without the cap the substep in which a bond fails would still apply the full,
 too-large force and fling its pieces.
 
-**Newton (`rigid_engine: newton`).** There a bond is an XPBD constraint (Müller et al. 2020) solved right after
-Newton's own rigid step, and its force is `lambda / dt^2`.
-
-**Energy.** Newton's XPBD averages contact corrections over each body's contacts (Jacobi). With few iterations
-that hands energy and momentum to small pieces squeezed between a heavy body and their glued neighbours: a
-concrete wall of 60 pieces hit by a 210 kg block at 9 m/s gained 30 % energy at 8 iterations. Scenes with
-breakables therefore run the rigid solver at 32 iterations (`BREAKABLE_ITERATIONS`); the same hit then ends
-with no more energy than it started with (anchored wall: 8.5 kJ before, at most 8.6 kJ after, falling as pieces
-settle). Unglued boxes in the same hit gain about 7 %, a limit of Newton's contacts that D5 checks again on
-the GPU.
-
-Measured on the CPU (`tests/destruction`): a 1.2 x 0.2 x 1 m concrete wall in 25 pieces stands still under
-its own weight; a 210 kg steel block at 2, 4, 8 and 16 m/s breaks 4, 11, 18 and 48 of its 91 bonds.
-
 ### 3. Constraint networks (`destruction/joints.py`, D2)
 
 A joint says how two parts are held together and how hard they are to pull apart, as in
@@ -150,7 +136,7 @@ fixed; `orrun:fastenerCount`, `orrun:fastenerSpacing`, `orrun:breakForcePerMetre
 (`orrun:form` shell, `orrun:behaviour` ductile) are listed as skipped until the crumple solver (D4). Y-up and
 `metersPerUnit` are handled.
 
-### 4. Debris, dust and sound (`destruction/debris.py`, `destruction/sound.py`, D3)
+### 4. Debris, dust and sound (`rigid/debris.py`, `destruction/sound.py`, D3)
 
 Every glue break throws out small chunks (grit, shards, splinters: too small to be rigid bodies) and dust, from
 the break, with the broken pieces' velocity there plus a burst that grows with how hard the bond was loaded.
@@ -317,7 +303,6 @@ Known gaps:
 - `active_from` holds a solid still until its frame; it cannot take over from keyframes with their speed.
 - Cracks cannot be seeded from painted strokes, particles or child points: `spots` and `impact` place the finer pieces.
 - Joints from USD come without their limits.
-- These settings do nothing in scenes from before format 24, which keep the Newton solver.
 
 ## Phases
 

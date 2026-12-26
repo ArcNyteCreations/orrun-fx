@@ -121,10 +121,8 @@
  "src/orrunfx/coupling/scheduler.py": 1,
  "src/orrunfx/destruction/build.py": 3,
  "src/orrunfx/destruction/crumple.py": 58,
- "src/orrunfx/destruction/debris.py": 20,
  "src/orrunfx/destruction/fracture.py": 2,
  "src/orrunfx/destruction/gate.py": 1,
- "src/orrunfx/destruction/glue.py": 34,
  "src/orrunfx/destruction/sound.py": 9,
  "src/orrunfx/destruction/usd_import.py": 30,
  "src/orrunfx/fields/collider.py": 7,
@@ -182,7 +180,5 @@
  "src/orrunfx/solvers/gas.py": 27,
  "src/orrunfx/solvers/hair.py": 1,
  "src/orrunfx/solvers/metal_shell.py": 8,
- "src/orrunfx/solvers/rigid_newton.py": 69,
- "src/orrunfx/solvers/rigid_sleep.py": 8,
  "src/orrunfx/solvers/sph_fluid.py": 69
 }

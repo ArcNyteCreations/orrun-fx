@@ -19,12 +19,11 @@ def test_setting_reaches_every_solver(repeatable):
     e = Engine()
     e.new_scene(preset="fluid_tank_gate", spacing=0.1, device="cpu")
     e.set_settings(repeatable=repeatable)
-    e.scene.settings.rigid_engine = "newton"  # the Warp solver; the Slang one repeats either way
+    e.scene.rigid_boxes.clear()  # the water alone: the rigid solver is no Warp module and repeats either way
     e.step(1)
     want = wp.DeterministicMode.RUN_TO_RUN if repeatable else wp.DeterministicMode.NOT_GUARANTEED
     assert determinism.is_repeatable() is repeatable and wp.config.deterministic == want
-    for name in ("orrunfx.solvers.rigid_newton", "orrunfx.solvers.sph_fluid"):
-        assert module_mode(name) == want, name
+    assert module_mode("orrunfx.solvers.sph_fluid") == want
 
 
 # Modules whose atomics are exact in any order (integer counts); everything else with atomic_add/atomic_sub must

@@ -99,19 +99,19 @@ first fibre sleeps.
 
 ## Rigid sleeping
 
-`solvers/rigid_sleep.py`. A body is quiet when its speed is under 2 cm/s and 0.1 rad/s at the end of a
+`rigid/sleep.py`. A body is quiet when its speed is under 2 cm/s and 0.1 rad/s at the end of a
 frame and it moved less than that over the frame. Islands are built once a frame from the last contacts,
 unbroken glue bonds, joints and what already sleeps together (connected components). An island where every
-body has been quiet for 0.5 s falls asleep: flagged kinematic, velocity zero. Newton then gives it infinite
-mass in contacts, does not integrate it, and its broad phase (`include_static_kinematic_pairs=False`) drops
-every sleeper-sleeper and sleeper-ground pair, which is where a pile's cost was.
+body has been quiet for 0.5 s falls asleep: flagged as still, velocity zero. The solver then gives it infinite
+mass in contacts, does not move it, and drops every sleeper-sleeper and sleeper-ground pair, which is where a
+pile's cost was.
 
 Wake, every substep on the device: an awake body in contact with a sleeper wakes the sleeper's whole
 island before the solve; a coupled force (water, cloth) that differs from the one it fell asleep under by
 more than a tenth of its weight wakes it too. Glue between two sleepers is not solved and keeps its last
 force reading, so a hanging sign's bolts still report its weight.
 
-| Settled pile, CPU | Awake | Asleep |
+| Settled pile, CPU (measured on the old Newton engine) | Awake | Asleep |
 | --- | ---: | ---: |
 | 128 boxes in two layers, ms a frame | 34.8 | 3.7 |
 | 36 boxes (the `serial` speed test), ms a frame | 8.0 | 1.3 |
@@ -121,8 +121,7 @@ gate (rigid, SPH, gas) runs on the 4090 with every merge to main; its pass 1 tim
 
 Tests (`tests/solvers/test_rigid_sleep.py`): identical while nothing sleeps; a pile sleeps and rests where
 it would awake (2 mm); a dropped box wakes the pile and lands on it (5 mm of the awake run); a coupled force
-wakes a sleeper; a glued wall sleeps whole and still breaks when a slug lands on it; frame graphs replay
-sleeping exactly; reset wakes everything; old files load with sleep off.
+wakes a sleeper; a glued wall sleeps whole and still breaks when a slug lands on it; reset wakes everything; old files load with sleep off.
 
 ## Gas tile index
 

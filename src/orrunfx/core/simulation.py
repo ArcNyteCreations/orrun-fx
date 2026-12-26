@@ -107,25 +107,17 @@ def _cloth_solver(backend: str, substeps: int):
     return ClothSolver(substeps=substeps, backend=backend)
 
 
-def _rigid_solver(scene, substeps: int):
-    """The rigid solver the scene asks for. Without a Vulkan device for the sims, Newton takes the bodies."""
-    engine = getattr(scene.settings, "rigid_engine", "newton")
-    if engine not in ("slang", "newton"):
-        raise ValueError(f"settings.rigid_engine must be 'slang' or 'newton', not {engine!r}")
-    if engine == "slang":
-        from ..simkit.device import sim_device
+def _rigid_solver(substeps: int):
+    """The rigid solver (rigid bodies and breakables). It runs on the sims' Vulkan device and needs one."""
+    from ..simkit.device import sim_device
+    from ..solvers.rigid_slang import SlangRigidSolver
 
-        try:
-            sim_device()
-        except Exception as exc:  # noqa: BLE001 - no usable GPU driver, whatever it says
-            log.warning("no Vulkan device for the rigid solver (%s); Newton takes the bodies", str(exc))  # its text: a log that keeps the error keeps the whole old solver
-        else:
-            from ..solvers.rigid_slang import SlangRigidSolver
-
-            return SlangRigidSolver(substeps=substeps)
-    from ..solvers.rigid_newton import NewtonRigidSolver
-
-    return NewtonRigidSolver(substeps=substeps)
+    try:
+        sim_device()
+    except Exception as exc:  # no usable GPU driver, whatever it says
+        raise RuntimeError(f"Rigid bodies and breakables need a Vulkan graphics driver, and none works here ({exc}). "
+                           "Update the graphics driver, or install 'Mesa software Vulkan' in the Components window.") from None
+    return SlangRigidSolver(substeps=substeps)
 
 
 class Simulation:
@@ -186,7 +178,7 @@ class Simulation:
                 # boxes under ~2 cm need the fluid's full step and handover rate, or lagged contact
                 # forces can spin them up (found by the extreme-settings test)
                 rs = max(rs, substeps)
-            solvers["rigid"] = _rigid_solver(scene, rs)
+            solvers["rigid"] = _rigid_solver(rs)
         if scene.fluids:
             solvers["fluid"] = SPHFluidSolver(substeps=substeps)
         if scene.garments or scene.straps or scene.hardware:

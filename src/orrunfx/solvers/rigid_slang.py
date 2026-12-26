@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Rigid bodies and breakables on the sims' own GPU device (orrunfx/rigid, Slang on Vulkan): the solver new scenes use.
+"""Rigid bodies and breakables on the sims' own GPU device (orrunfx/rigid, Slang on Vulkan).
 
-The same bodies, bonds, sleep, debris and reports as ``rigid_newton.NewtonRigidSolver``, which older scenes keep
-(``settings.rigid_engine``). Bodies are ordered: rigid boxes first, then the pieces of each breakable in turn.
+Bodies are ordered: rigid boxes first, then the pieces of each breakable in turn.
 Warp arrays appear only where coupled solvers expect them (``colliders``).
 """
 
@@ -151,7 +150,7 @@ class SlangRigidSolver:
                 mid = 0.5 * (np.array(o.position, float) + np.array(boxes[j].position, float))
                 bonds.append(Bond(i, j, mid, np.array([0.0, 0.0, 1.0]), group="weld"))
                 skip.append((i, j, -1))
-        # the longest step: as the Newton solver's, half that where bonds can break (a blow has to travel through the
+        # the longest step: half where bonds can break (a blow has to travel through the
         # pieces before the next bond is tested, or too few bonds break)
         from ..rigid.breaker import BONDS_PER_BODY, Breaker, room_of
 
@@ -698,7 +697,7 @@ class SlangRigidSolver:
                 batch = ForceBatch(batch.force, batch.torque, wp.array(np.concatenate([batch.added_mass.numpy(), more[:, 0]]), dtype=float, device="cpu"))
         if batch.added_mass is not None:
             # lagged forces on a body much lighter than the fluid it displaces overshoot: give it the inertia of the
-            # fluid it drags along (see rigid_newton._stabilized_wrench); every equilibrium stays where it was
+            # fluid it drags along ; every equilibrium stays where it was
             m, ma = self.core.mass, batch.added_mass.numpy().astype(np.float64)
             w = np.where(ma > 0, m / (m + np.maximum(ma, 0.0)), 1.0)[:, None]
             f = w * f - (1.0 - w) * m[:, None] * np.asarray(self._gravity)

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Static colliders every Newton-based solver adds to its own model: the tank, or a ground plane."""
+"""Static colliders the Newton-based cloth adds to its model: the tank, or a ground plane."""
 
 from __future__ import annotations
 
