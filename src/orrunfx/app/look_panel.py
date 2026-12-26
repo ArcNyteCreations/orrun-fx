@@ -113,12 +113,14 @@ def panel(win, key: str, default: str | None) -> PropPanel:
 
 def _own_rgb(win, key: str, default: str | None) -> tuple:
     """The colour it is rendered in while nobody chose one."""
-    from .cloth_view import shade_rgb
     from .theme import TOKENS
 
     cloth = next((g for g in win.engine.scene.garments if g.name == key and g.panels), None)
     if cloth is not None:
-        return tuple(float(c) for c in shade_rgb(cloth.panels[0].material))
+        from ..cloth.materials import sheet
+
+        fabric = cloth.panels[0].material
+        return tuple(float(c) ** (1 / 2.2) for c in win.viewport.render_look().material(sheet(fabric).look or fabric).base_color)
     if default is not None:
         return tuple(float(c) ** (1 / 2.2) for c in win.viewport.render_look().material(default).base_color)
     c = QColor(TOKENS["geo.display"])

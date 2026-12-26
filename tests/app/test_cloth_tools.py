@@ -339,3 +339,18 @@ def test_pattern_bar_never_cuts_its_fields():
     bar.reflow()
     assert bar.split == 0 and not bar.two_rows
     w.close()
+
+
+def test_material_views_show_a_fabric_in_the_colour_it_renders_in(window):
+    from orrunfx.core.cloth_view import shade_rgb
+    from orrunfx.look import LIBRARY
+
+    v, was = window.viewport, window.viewport.shading
+    try:
+        v.shading = "solid"
+        assert v.fabric_rgb("wool") == shade_rgb("wool")
+        v.shading = "lit"
+        assert np.allclose(np.power(v.fabric_rgb("wool"), 2.2), LIBRARY["wool"].base_color)
+        assert np.allclose(np.power(v.fabric_rgb("mail"), 2.2), LIBRARY["steel"].base_color)
+    finally:
+        v.shading = was

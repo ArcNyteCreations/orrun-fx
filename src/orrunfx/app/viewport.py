@@ -402,6 +402,15 @@ class ViewportControls:
             return VM.nodata_colour()
         return None
 
+    def fabric_rgb(self, fabric: str) -> tuple:
+        """A fabric's colour (sRGB): the one it is rendered in where the view shows materials, and its label colour, the same as in the
+        pattern window, where it does not."""
+        from ..cloth.materials import SHEETS
+
+        if self.shading in ("lit", "rendered") and fabric in SHEETS:
+            return tuple(float(c) ** (1 / 2.2) for c in self.render_look().material(SHEETS[fabric].look or fabric).base_color)
+        return ClothV.shade_rgb(fabric)
+
     def object_rgb(self, name: str | None, default: tuple) -> tuple:
         """An object's colour (sRGB) as its look says, for every mode that shows objects in their own colours."""
         from ..core import scene_objects as SO
@@ -2180,7 +2189,7 @@ class Viewport(ViewportControls, QWidget):
             visible = (z[tris] > 0.01).all(1)
             flat = self.mode_colour("cloth", name)
             for panel, fabric, ids in c["panels"]:
-                rgb = flat or self.object_rgb(name, (c.get("colours") or {}).get(panel) or ClothV.shade_rgb(fabric))
+                rgb = flat or self.object_rgb(name, (c.get("colours") or {}).get(panel) or self.fabric_rgb(fabric))
                 hi = self.cloth_highlight == (name, panel) or (name == self.selected and not panel)
                 for t in ids[visible[ids]]:
                     items.append((depth[t], 5, (xy[tris[t]], shade[t], rgb, hi)))

@@ -757,6 +757,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self.raster.mesh(m["points"], nrm, m["triangles"], base=_rgb(token), veil=GHOST_VEIL, state=st)
 
     def _draw_cloth(self):
+        from ...cloth.materials import SHEETS
         from ...look import LIBRARY  # noqa: F401 - Lit's fabric sheen reads it (film pass)
 
         away = self.undrawn
@@ -773,14 +774,14 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 tris = np.ascontiguousarray(c["triangles"][ids], np.uint32)
                 if not tris.size:
                     continue
-                base = self.object_rgb(name, (c.get("colours") or {}).get(panel) or ClothV.shade_rgb(fabric))
+                base = self.object_rgb(name, (c.get("colours") or {}).get(panel) or self.fabric_rgb(fabric))
                 if self.cloth_highlight == (name, panel) or (name == self.selected and not panel):
                     base = tuple(0.72 * b + 0.28 * a for b, a in zip(base, _rgb("active"), strict=True))
                     rgb = self._colour(base, "cloth", name, selected=True)
                 else:
                     rgb = self._colour(base, "cloth", name)
                 self._mesh(pts, nrm, tris, base=rgb, state=st, thermal=("cloth:" + name, pts),
-                           **(self._film_look(name) or self._film_material(fabric, "cotton")))
+                           **(self._film_look(name) or self._film_material(getattr(SHEETS.get(fabric), "look", "") or fabric, "cotton")))
             for fpts, ftris, frgb in c.get("fasteners", ()):
                 if not len(ftris):
                     continue
