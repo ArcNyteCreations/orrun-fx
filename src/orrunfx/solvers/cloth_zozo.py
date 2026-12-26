@@ -960,6 +960,8 @@ class ZozoClothSolver:
         if g.pressure:
             o.param.set("pressure", PRESSURE_SCALE * float(g.pressure))
         o.set_bend_rest_vert(flat)  # panels rest flat, as cut
+        if any(gm.panel_folds):  # only bending rests folded: a fold whose angle changes along its line would squeeze the cloth's own size
+            flat = np.concatenate([place(gm.rest[offs[i]:offs[i + 1]], p.position, p.rotation, 0.0) for i, p in enumerate(g.panels)])
         cut = flat
         if shrinks:
             o.param.set("shrink-x", 1.0).set("shrink-y", 1.0)

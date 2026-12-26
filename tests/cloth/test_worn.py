@@ -114,12 +114,14 @@ def test_fitting_keeps_the_drape_and_follows_the_pose(engine, sewn, monkeypatch)
     r = engine.fit_outfit("Ann")
     assert r["status"] == "done" and r["posed"] and len(sewn) == 2
     assert engine.list_worn()[0]["state"] == "fitted"
-    # the second stage ends on the very skin the shot starts with
-    times, frames, _, _ = sewn[1].body_frames["Ann"]
+    # the second stage ends on the skin the shot starts with, given way for the cloth as in the shot
     from orrunfx.solvers.character import character_frames
+    from orrunfx.solvers.skin_folds import parted, room_for
 
-    shot = character_frames(engine.scene.characters[0], 24.0, "cpu")[1][0] - engine.scene.characters[0].position
-    assert np.abs(frames[-1] - shot).max() < 1e-5 and np.abs(frames[0] - shot).max() > 0.05
+    c, (_, frames, _, _) = engine.scene.characters[0], sewn[1].body_frames["Ann"]
+    _, shot, tris, _ = character_frames(c, 24.0, "cpu")
+    shot = parted(shot[:1], tris, W.resting(c, 24.0, "cpu"), room_for(engine.scene.garments))[0][0] - c.position
+    assert np.linalg.norm(frames[-1] - shot, axis=1).max() < 1e-3 and np.abs(frames[0] - shot).max() > 0.05
     # another first pose: only the move is done again
     engine.set_param("Ann", "keys", [PoseKey(0.0, {"l_uparm": (0.0, 20.0, 0.0)}), PoseKey(1.0, {})])
     assert engine.list_worn()[0]["state"] == "pose"
@@ -247,3 +249,20 @@ def test_a_garments_finish_is_drawn_only_and_undone(engine):
             engine.set_cloth_finish(g, **bad)
     with pytest.raises(CommandError, match="no garment"):
         engine.set_cloth_finish("nobody")
+
+
+def test_layers_go_on_one_at_a_time(engine, still):
+    engine.dress("a linen shirt, wool trousers, a leather belt with a brass buckle and a wool cape", character="Ann", resolution=0.05)
+    r = engine.scene.outfits[0]
+    steps = W.dressing(engine.scene, r)
+    assert steps[-1] == set(r["pieces"]) and [len(b - a) for a, b in zip([set(), *steps], steps)][:2] == [1, 1]
+    assert [next(iter(b - a)).split("_")[-1] for a, b in zip([set(), *steps], steps)][:2] == ["pants", "top"]  # from the skin out
+    belt = next(s for s in steps if "Ann_outfit_belt" in s)
+    assert {h.name for h in engine.scene.hardware} <= belt  # the buckle goes on with its belt
+    with pytest.raises(W.NotFitted):
+        W.starts(engine.scene)  # several layers are not sewn in the shot
+    engine.fit_outfit("Ann")
+    assert [{g.name for g in s.garments} for s in still] == [{n for n in s if not n.endswith("buckle")} for s in steps]
+    for s, before in zip(still[1:], steps, strict=False):  # what is on already starts as it hung
+        assert set(W.starts(s)) == before
+    assert W.state(engine.scene, r) == "fitted" and set(r["fit"]["rest"]) == set(r["pieces"])

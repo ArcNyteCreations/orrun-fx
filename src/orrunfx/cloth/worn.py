@@ -234,7 +234,7 @@ def state(scene, r: dict) -> str:
 
 def starts(scene) -> dict[str, dict]:
     """How each piece worn by a person starts the shot: ``{piece: {"points"} or {"position", "rotation"}}`` in world
-    metres. A person at rest whose outfit was never fitted is sewn in the shot itself, so nothing is given for them."""
+    metres. A person at rest in one garment that was never fitted is sewn in the shot itself, so nothing is given for them."""
     from ..cloth.pattern import euler_from_matrix, euler_matrix
     from ..solvers.character import root_at, root_matrix
 
@@ -249,8 +249,8 @@ def starts(scene) -> dict[str, dict]:
             shapes = r["fit"]["start"]
         elif s == "pose" and not pose:
             shapes = r["fit"]["rest"]
-        elif not pose and np.allclose(c.position, r["at"], atol=1e-6) and root_at(c, 0.0) is None:
-            continue
+        elif not pose and np.allclose(c.position, r["at"], atol=1e-6) and root_at(c, 0.0) is None and len(dressing(scene, r)) < 2:
+            continue  # sewn in the shot itself; several layers go on one after the other, so they need fitting
         else:
             raise NotFitted(f"{r['name']!r} is not fitted to how {c.name!r} starts the shot yet: run Fit Outfit")
         root = root_matrix(root_at(c, 0.0))
@@ -315,11 +315,23 @@ class Stopped(Exception):
     pass
 
 
-def _stage(scene, r: dict, body, starts_in: dict | None):
-    """A scene with only this outfit and its person, standing at the origin."""
+def dressing(scene, r: dict) -> list[set[str]]:
+    """What a person has on after each step of getting dressed: one garment more each time, from the skin out. Buckles and what hangs from a
+    belt go on with it. Sewn all at once, the layers would start in each other's way."""
+    cloth = [g.name for g in scene.garments if g.name in r["pieces"]]
+    rest = set(r["pieces"]) - set(cloth)
+    at = next((n for n in cloth if n.endswith("_belt")), cloth[-1] if cloth else "")
+    steps: list[set[str]] = []
+    for n in cloth:
+        steps.append({n, *(steps[-1] if steps else ()), *(rest if n == at else ())})
+    return steps or [rest]
+
+
+def _stage(scene, r: dict, body, starts_in: dict | None, on: set[str] | None = None):
+    """A scene with only this outfit and its person, standing at the origin. ``on``: only these pieces of it."""
     from ..scene.scene import Scene
 
-    pieces = set(r["pieces"])
+    pieces = set(r["pieces"]) if on is None else on
     s: Any = Scene()
     s.settings = copy.deepcopy(scene.settings)
     s.settings.cloth_backend = "zozo"
@@ -333,9 +345,9 @@ def _stage(scene, r: dict, body, starts_in: dict | None):
     if np.any(off):  # the patterns lie around the person where they stood
         shift(s.garments, s.straps, s.hardware, pieces, -off)
     s.attachments = [copy.deepcopy(a) for a in scene.attachments if a.object in pieces]
-    s.snaps = [copy.deepcopy(n) for n in scene.snaps if (n.a in pieces or n.b in pieces) and n.name not in timed]
+    s.snaps = [copy.deepcopy(n) for n in scene.snaps if (n.a in pieces or n.b in pieces) and not ({n.a, n.b} & (set(r["pieces"]) - pieces)) and n.name not in timed]
     s.coupling = [{"source": "character", "target": "cloth", "mode": "one_way"}]
-    rec = {**r, "at": [0.0, 0.0, 0.0], "fit": {}}
+    rec = {**r, "at": [0.0, 0.0, 0.0], "pieces": [n for n in r["pieces"] if n in pieces], "fit": {}}
     s.outfits = [rec]
     if starts_in is not None:
         rec["fit"] = {"key": key_of(s, rec), "rest": starts_in, "pose": {}, "start": starts_in}
@@ -424,9 +436,13 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
     else:
         gloved, gloved_tris, _ = mittens(rest_frames[:1], tris, rest_frames[0])
         still = (np.zeros(1), gloved, gloved_tris, SKIN_FRICTION)
-        s = _stage(scene, r, still, None)
-        sew = max((g.sew_time for g in s.garments), default=0.0)
-        rest, gaps = _run(s, sew + SETTLE + MOST_SETTLE, lambda a: tell(a * half, "sewing it on"), sew + SETTLE)
+        rest, steps = {}, dressing(scene, r)
+        for k, on in enumerate(steps):
+            s = _stage(scene, r, still, rest or None, on)
+            sew = max((g.sew_time for g in s.garments if g.name not in rest), default=0.0)
+            last = k + 1 == len(steps)
+            rest, gaps = _run(s, sew + SETTLE + (MOST_SETTLE if last else 0.0),
+                              lambda a, k=k: tell((k + a) / len(steps) * half, "sewing it on"), sew + SETTLE if last else None)  # fmt: skip
     start = rest
     if pose:
         times, frames, tris, mu = character_frames(

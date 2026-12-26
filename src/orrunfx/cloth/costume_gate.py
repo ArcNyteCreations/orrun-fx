@@ -143,8 +143,8 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
         shapes, gaps = run(s, *a)
         c = s.characters[0]
         _, frames, tris, _ = s.body_frames[c.name]
-        stages.append({"pieces": measure(s.garments, shapes, gaps, frames[-1], tris, getattr(s, "body_gives", {}).get(c.name)), "seconds": round(time.time() - t, 1)})
-        print(costume, who, "at rest" if len(stages) == 1 else "posed", json.dumps(stages[-1]), flush=True)
+        stages.append({"when": "posed" if len(frames) > 1 else "at rest", "pieces": measure(s.garments, shapes, gaps, frames[-1], tris, getattr(s, "body_gives", {}).get(c.name)), "seconds": round(time.time() - t, 1)})
+        print(costume, who, stages[-1]["when"], json.dumps(stages[-1]), flush=True)
         return shapes, gaps
 
     setattr(worn, "_run", kept)  # noqa: B010
@@ -153,7 +153,8 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
     finally:
         worn._run = run
         e.save_scene(str(out / f"{costume}-{who}{motion and '-' + motion}.orrun"))
-    faults = [f"{('at rest', 'posed')[i]} {n}: {w}" for i, s in enumerate(stages) for n, m in s["pieces"].items() for w in verdict(n, m)]
+    done = {s["when"]: s for s in stages}  # the last of each: before it the outer layers are not on yet
+    faults = [f"{when} {n}: {w}" for when, s in done.items() for n, m in s["pieces"].items() for w in verdict(n, m)]
     shot = None
     if motion:
         t = time.time()

@@ -36,6 +36,11 @@ Arc's knight picture (2026-12-25, 6:33 PM Pacific, sent to the armor thread). Th
 - **The fitting body.** Four things stopped the solver when the arms came down, each cured in `solvers/skin_folds.py`: skin closing on the sleeve in the
   armpit (drawn back), skin that could not give (held by springs there), cloth caught between
   fingers and thigh (hands meet cloth as mittens; the skin hidden under base clothes is left out), and the body cutting through itself on the way (held there).
+- **Skin that gives.** The skin under a hem gives as one with the hem's own thickness, a hip gives to a hand from any side, and how far skin gives changes
+  by at most 5 mm a frame: a 23 mm jump in the armpit stopped the solver.
+- **One garment at a time.** The first run of nine costumes refused every layered outfit: sewn all at once, shirt, trousers and sleeves start through each other.
+  Fit Outfit now sews from the skin out, each garment over the ones that already hang. An outfit of several layers is therefore always fitted, never sewn in the shot.
+- **Pleats** rest folded in bending only. Their size is the flat cloth's: a fold that opens towards the hem had squeezed 160 triangles flat.
 - **Old scenes and the numpy fallback** are not tested (Arc, 2026-12-25): "we dont need to test old scenes, and we need to stop testing the fallback".
 - **Stopping a fitting** is a button in the app, not a command for agents: their calls wait in line behind the fitting.
 

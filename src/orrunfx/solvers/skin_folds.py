@@ -358,7 +358,7 @@ def parted(
 
     out = np.array(frames, float)
     ways, gave = np.zeros(out.shape, np.float32), np.zeros(out.shape[:2], np.float32)
-    for x, w, g in zip(out.copy(), ways, gave, strict=True):
+    for k, x in enumerate(out.copy()):
         n, given = _normals(x, tris), np.zeros(len(x))
         way = n  # drawn back along the lie of the skin, not of each wrinkle in the crease
         for _ in range(EVEN):
@@ -371,7 +371,7 @@ def parted(
             d = np.minimum(eased(np.minimum(d, np.maximum(most - given, 0.0))), np.maximum(most - given, 0.0))
             x -= way * d[:, None]
             given += d
-        w[:], g[:] = way, given
+        ways[k], gave[k] = way, given
     gave = _steady(gave)
     out -= ways * gave[:, :, None]
     caught, moved = np.zeros(len(rest)), gave.max(0)

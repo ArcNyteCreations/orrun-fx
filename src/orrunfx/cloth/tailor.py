@@ -127,7 +127,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         left, fn = _front(b, p, u0, b.depth_f, v_low if p.closure in ("buttons", "zipper") else None, 1.0)
         right, _ = _front(b, p, u0, b.depth_f, v_low if p.closure in ("buttons", "zipper") else None, -1.0)
         F = O._edges(fn)
-        over = PLY if p.closure == "buttons" else 0.0
+        over = PLY + (0.008 if p.quilt else 0.0) if p.closure == "buttons" else 0.0  # quilted plies are thick
         panels.append(O._wrap_panel("front_l", left, mat, f, True, R + over, b.apex, b.h, b.z_top))
         panels.append(O._wrap_panel("front_r", right, mat, f, True, R, b.apex, b.h, b.z_top))
         if p.closure == "buttons":  # a line of mesh points down the middle of both plies, for the buttons to go through
