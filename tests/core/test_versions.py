@@ -32,7 +32,9 @@ OUTDATED = {"format21-field-paint-v1.orrun": ["crate", "crate_paint"],
             "format25-before-effects-particles.orrun": ["particle_source", "force_vortex", "force_point", "force_drag",
                                                         "particle_step", "particle_kill"],
             "format28-terrain-v1.orrun": ["shape", "noise", "field"],  # before the scanned ground
-            "format38-skin-surface-v1.orrun": ["surface"]}  # before Definition
+            "format38-skin-surface-v1.orrun": ["surface"],  # before Definition
+            # from before a moved model's corner normals turned with it
+            "format1-houdini-core.orrun": ["t"], "format6-node-network.orrun": ["t"]}
 
 
 # -- the scene file format ---------------------------------------------------------------------------
