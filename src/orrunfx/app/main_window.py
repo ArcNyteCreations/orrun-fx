@@ -8399,10 +8399,10 @@ class MainWindow(QMainWindow):
         obj = self.engine.get_object(name)
         kind, solver = obj["kind"], obj["solver"]
         if kind == "mesh_collider" and obj.get("source"):
-            self._title_row("outliner_ob_armature", "text", name, "character")
+            self._title_row("outliner_ob_armature", "text", self.ops.label(name), "character")
         else:
             self._title_row(SOLVER_ICON.get(solver, "mesh_cube"), f"solver.{solver}" if solver in SOLVER_ICON
-                            else "text", name, kind.replace("_", " "))  # fmt: skip
+                            else "text", self.ops.label(name), kind.replace("_", " "))  # fmt: skip
         maker = self.engine.describe_graph().get("makers", {}).get(name, name)
         preset = self._pyro_preset_of(name)
         if preset:  # a ready-made fire or smoke: its own controls, live; what they come to is shown below them

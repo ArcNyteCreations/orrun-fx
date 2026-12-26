@@ -8,7 +8,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from orrunfx.app.main_window import MainWindow
 from orrunfx.core import scene_objects as SO
@@ -58,6 +58,9 @@ def test_no_inner_name_anywhere_in_the_window():
         rest(app, w)
         w.add_shape("field_sphere")
         rest(app, w)
+        w.add_object("rigid_box")
+        rest(app, w)
+        assert "Box" in [x.text() for x in w.findChildren(QLabel, "title")] and not list(inner_names(w))
         ball = w.ops.current()[0]
         w.send("combine_objects", object=box, other=ball, how="cut")
         rest(app, w)
