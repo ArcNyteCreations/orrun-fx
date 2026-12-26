@@ -20,7 +20,7 @@ from __future__ import annotations
 import io
 import math
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -437,7 +437,7 @@ class LiquidSolver:
         if t.last_sheet is not None:
             out |= {f"last_sheet/{i}": v for i, v in enumerate(t.last_sheet)}
         file = io.BytesIO()
-        np.savez(file, **{k: np.asarray(v) for k, v in out.items()})
+        cast(Any, np.savez)(file, **{k: np.asarray(v) for k, v in out.items()})
         self.ckpt = np.frombuffer(file.getvalue(), np.uint8).copy()
 
     def after_restore(self) -> None:
@@ -451,7 +451,7 @@ class LiquidSolver:
         t.dt, t.surface_key, t.last_forces = float(got["dt"]), None, {}
         t.boxes = {s: tuple(got[f"box/{s}/{i}"] for i in range(2)) for s in {k.split("/")[1] for k in got if k.startswith("box/")}}
         for s in (k[6:] for k in got if k.startswith("force/")):
-            f, tq = (wp.array(got[f"{kind}/{s}"], dtype=wp.vec3, device=self.device) for kind in ("force", "torque"))
+            f, tq = (cast(Any, wp.array)(got[f"{kind}/{s}"], dtype=wp.vec3, device=self.device) for kind in ("force", "torque"))
             t.last_forces[s] = ForceBatch(f, tq)
         t.pushed, t.sheet_j = True if "pushed" in got else None, got.get("sheet_j")
         if "last_sheet/0" in got:
