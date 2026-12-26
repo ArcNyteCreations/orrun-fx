@@ -57,6 +57,7 @@ OPTIONS: dict[str, Option] = {
     "stereo_plane": Option("Cameras", yes("3D: depth point plane"), False, "Convergence Plane"),
     "stereo_volume": Option("Cameras", yes("3D: what both eyes see"), False, "Convergence Volume"),
     "eye": Option("Cameras", pick("3D: look with", ("middle", "left", "right", "red cyan glasses")), "middle", "Stereo 3D eye"),
+    "lamps": Option("Lamps", yes("Show lamps", "Draws every lamp where it stands; a click picks it"), True, "Extras"),
     # -- views
     "panes": Option("Views", pick("Views", PANES), "one view", "Split area"),
     "pane_1": Option("Views", words("First camera", "A camera's name; empty takes the next one"), "", ""),

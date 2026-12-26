@@ -20,6 +20,16 @@ def no_menu_left(w):
         m.close()
 
 
+def rows(w):
+    """The words of the open right-click menu, its title and lines left out."""
+    assert w.menus.menu.isVisible()
+    return [a.text().split("\t")[0] for a in w.menus.menu.actions() if a.text() and a.isVisible()]
+
+
+def shown(w):
+    return [w.menus.menu.title(), *rows(w)]
+
+
 def right_click(app, w, p):
     QTest.mouseClick(w.viewport, Qt.RightButton, Qt.NoModifier, p)
     settle(app, w)
@@ -29,23 +39,23 @@ def test_a_right_click_picks_what_is_there_and_opens_the_object_menu(app, w):
     a, b = two(app, w)
     w.ops.set_picked([b])
     right_click(app, w, at(w, middle(w, a)))
-    assert w.ops.several() == [a] and w.object_menu.isVisible()
-    w.object_menu.close()
+    assert w.ops.several() == [a] and shown(w)[0] == w.ops.label(a)
+    w.menus.menu.close()
     w.ops.set_picked([a, b])
     right_click(app, w, at(w, middle(w, a)))
     assert w.ops.several() == [a, b], "several stay picked when one of them is clicked"
 
 
-def test_a_right_click_on_nothing_keeps_the_pick_or_adds(app, w):
+def test_a_right_click_on_nothing_adds_and_keeps_the_pick(app, w):
     a, _b = two(app, w)
     empty = QPoint(w.viewport.width() // 2, 60)
     w.ops.set_picked([a])
     right_click(app, w, empty)
-    assert w.object_menu.isVisible() and w.ops.several() == [a]
-    w.object_menu.close()
+    assert rows(w)[:2] == ["Add", f"Selected: {w.ops.label(a)}"] and w.ops.several() == [a]
+    w.menus.menu.close()
     w.deselect()
     right_click(app, w, empty)
-    assert w.add_menu.isVisible()
+    assert rows(w)[0] == "Add" and not any(r.startswith("Selected") for r in rows(w))
 
 
 def test_a_right_click_on_a_force_is_about_the_force(app, w):
@@ -56,7 +66,7 @@ def test_a_right_click_on_a_force_is_about_the_force(app, w):
     settle(app, w)
     w.ops.set_picked([a])
     right_click(app, w, at(w, w.viewport.object_corners("wind1").mean(0)))
-    assert w.ops.several() == ["wind1"] and w.object_menu.isVisible()
+    assert w.ops.several() == ["wind1"] and shown(w)[0] == w.ops.label("wind1") and "Edit Mode" not in rows(w)
 
 
 def test_a_right_click_during_a_drag_opens_nothing(app, w):

@@ -447,7 +447,11 @@ class EditMode(QObject):
             self._stack()
             self.view.setFocus()
             self.refresh()
-            self.win.notice(f"Edit mode · {self.select_mode} select (1 2 3 4) · Tab back to Object mode", 4000)
+            if self._shown:
+                self.win.notice(f"Edit mode · {self.select_mode} select (1 2 3 4) · Tab back to Object mode", 4000)
+            else:
+                self.win.notice("Nothing to pick here yet: Edit mode can't pick the faces of a turned, scaled, mirrored or repeated shape. "
+                                "Clear its rotation and scale first (Alt+R, Alt+S in Object mode)", 8000)
         else:
             if self.overlay is not None:
                 self.overlay.hide()

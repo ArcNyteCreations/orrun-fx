@@ -274,6 +274,9 @@ class ViewportControls:
         self.on_view_key = None  # (key event) -> True when the window acted on it (keymap context "viewport")
         self.on_drag_object = None  # (tool) the Move, Rotate or Scale tool was pressed on the picked object
         self.ghosts: dict[str, tuple] = {}  # several objects following the mouse: name -> (offset, turn, scale)
+        self.lamp_marks: list[tuple] = []  # (key, line pairs, on) of the lamps drawn: app/loose_objects.py
+        self.loose_at = None  # (place) -> the lamp or camera there
+        self.on_pick_loose = None  # (key) one of them was clicked
         self.empties: list[tuple] = []  # (object, 4x4 place, size, how it is drawn): app/object_pick.py
         self.carried = np.zeros(3)  # how far what the picked object hangs on has taken it: its handles go along
         self.ties = np.zeros((0, 3), np.float32)  # line pairs between what is picked and what it hangs on
@@ -653,10 +656,12 @@ class ViewportControls:
         return [*own, *MK.marks(self.scene, self.snapshot, out, self.shading == "wire"), *paths.lines(self.scene, self.recorded, now, out)]
 
     def camera_lines(self) -> list[tuple]:
-        """[(line pairs, colour, alpha)] of the cameras drawn in the scene, without the one looked through."""
+        """[(line pairs, colour, alpha)] of the lamps and cameras drawn in the scene, without the one looked through."""
         from . import shot_view as SV
 
         g, out = self.view_options, []
+        if g and g.get("lamps") and not self.plain:
+            out += [(pts, "state.warning" if on else "text.disabled", 0.7 if on else 0.4) for _k, pts, on in self.lamp_marks]
         if not self.shot_cameras or not g:
             return out
         here = getattr(self.camera, "node", None)
@@ -1401,6 +1406,8 @@ class ViewportControls:
 
     def pickable_at(self, pos) -> str | None:
         """The object a click at a screen point is on, forces and empties too."""
+        if self.loose_at is not None and (key := self.loose_at(pos)) is not None:
+            return key
         near = min(self._things(pos, forces_too=True), key=lambda x: x[0], default=None)
         return self.empty_at(pos) or (near[1] if near is not None else None)
 
@@ -1524,6 +1531,10 @@ class ViewportControls:
         skip = self.unseen | MK.locked(self.scene)
         self.extend = choosing and bool(e.modifiers() & Qt.KeyboardModifier.ShiftModifier)
         self._box_press = QPointF(e.position()) if self.tool == "select" and self.on_box is not None else None
+        if choosing and not self.extend and self.on_pick_loose is not None and (key := self.loose_at(e.position())) is not None:
+            self._keep_anchor(None, o, d)
+            self.on_pick_loose(key)
+            return
         if choosing and self.on_pick_node is not None and (empty := self.empty_at(e.position())) is not None:
             self._keep_anchor(None, o, d)
             self.on_pick_node(self.shape_node(empty) or empty)

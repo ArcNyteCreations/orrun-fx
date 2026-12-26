@@ -113,7 +113,6 @@ from ..flip.tap_presets import TAP_PRESETS
 from ..scene.scene import RIVER_FLOWS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
-from . import object_marks as MK
 from .quick_menus import QuickMenu
 from . import fabric_panel, look_panel, rig_lens
 from . import start_screen as SS
@@ -175,6 +174,8 @@ from .ladder import LadderDrag
 from .setting_fields import SettingFields
 from .worker import SimWorker, Snapshot
 from .stage import dialogs as DLG
+from .loose_objects import LOOSE_ROW, LooseObjects, is_lamp
+from .context_menus import ContextMenus
 
 if TYPE_CHECKING:
     from .render_view import RenderView
@@ -779,6 +780,8 @@ class MainWindow(QMainWindow):
         self._baking = None  # {"end", "done"} while a bake runs
         self._shading_before_review = None  # the shading the Render verb replaced with the film look
         self.selected: str | None = None
+        self.loose = LooseObjects(self)  # lamps and cameras: clicked, listed, renamed and deleted like objects
+        self.menus = ContextMenus(self)  # every right-click menu of the view, the list and the nodes
         self.ops = ObjectOps(self)  # G, R, S, Shift+D, I and the list, on whole objects
         self.rig = RigControls(self)  # the Pose tool: controls on the selected character's body
         self.preset_spacing = preset_spacing
@@ -1273,8 +1276,7 @@ class MainWindow(QMainWindow):
                        (self.view_actions["side"], "Num+PgDown"), (self.view_actions["left"], "Ctrl+Num+PgDown"),
                        (self.view_actions["top"], "Num+Home"), (self.view_actions["bottom"], "Ctrl+Num+Home"), (self.act_frame_selected, "Num+Del")):
             A(a.text(), a.trigger, off)
-        search = lambda rows, hint, text, at: self.palette.open(lambda: rows, hint, text, self._palette_place(at))  # noqa: E731
-        self.quick_add, self.quick_object, self.quick_select = (QuickMenu(m, search) for m in (self.add_menu, self.object_menu, self.select_menu))
+        self.quick_add, self.quick_object, self.quick_select = (QuickMenu(m, self._menu_search) for m in (self.add_menu, self.object_menu, self.select_menu))
         self.view_menu.aboutToShow.connect(self._fill_view_menu)
         self.act_autocook = A("Auto-cook", lambda on: self.autocook_btn.setChecked(on), None, "file_refresh",
                               checkable=True, checked=True, tip="Re-simulate after each edit")
@@ -1865,6 +1867,7 @@ class MainWindow(QMainWindow):
         self.node_view.nodeSelected.connect(self._on_graph_node)
         self.node_view.linkAdded.connect(self.add_link)
         self.node_view.addRequested.connect(self.add_node)
+        self.node_view.on_context = lambda at: self.menus.nodes(self.node_view, at)
         self.node_view.flagToggled.connect(self.toggle_flag)
         self.node_view.assetRequested.connect(self.package_asset)
         self.node_view.unpackRequested.connect(lambda k: self._graph_edit("explode_asset", node=k))
@@ -2715,7 +2718,8 @@ class MainWindow(QMainWindow):
         # G: the distance stays on screen for the whole move (judges, round 10: a short notice was missed)
         self.viewport.on_view_key = self._view_key
         self.viewport.on_box = self._start_box
-        self.viewport.on_context = self._view_context
+        self.viewport.on_context = self.menus.view
+        self.viewport.loose_at, self.viewport.on_pick_loose = self.loose.at, self.loose.pick
         self.viewport.picked_objects = self.ops.several
         self.viewport.shape_node = self.ops.end
         self.viewport.on_grab_move = self._grab_moved
@@ -3014,20 +3018,9 @@ class MainWindow(QMainWindow):
             self.deselect()
         self._refresh_empties()
 
-    def _view_context(self, at) -> None:
-        """A right click in the view: the Object menu for what is under the mouse (picked first when it was not), or for what is
-        picked already; with nothing there and nothing picked, the Add menu."""
-        if self.edit_mode.mode != "object" or self.rig.name or self._brushing() or self.viewport.tool not in ("select", "move", "rotate", "scale"):
-            return
-        v, g = self.viewport, self.engine.scene.graph
-        hit = v.pickable_at(at)
-        if hit is not None:
-            key, inside = self.ops.key_of(hit) or hit, SO.parents(g)
-            while key in inside:
-                key = inside[key]
-            if key not in self.ops.several() and key not in MK.locked(self.engine.scene):
-                v.pick_at(at)
-        (self.object_menu if self.ops.several() else self.add_menu).popup(v.mapToGlobal(at.toPoint()))
+    def _menu_search(self, rows, hint: str, text: str, at) -> None:
+        """A letter typed in an open menu: the search box over all of the menu's rows."""
+        self.palette.open(lambda: rows, hint, text, self._palette_place(at))
 
     def _palette_place(self, at):
         """The search box opens where the menu was; None (the top middle) when that is outside the window."""
@@ -3045,8 +3038,12 @@ class MainWindow(QMainWindow):
 
     def frame_selected(self) -> None:
         """What is picked fills the view; everything when nothing is."""
-        keys = self.ops.several()
-        if not keys or not self.viewport.frame_object(*keys):
+        keys, key = self.ops.several(), self.loose.picked()
+        if key is not None and (at := self.loose.place(key)) is not None:
+            if self.viewport.camera.frame(at - 1.0, at + 1.0):
+                self.viewport._framed()
+            self.viewport.update()
+        elif not keys or not self.viewport.frame_object(*keys):
             self.frame_all()
 
     def hide_others(self) -> list[str]:
@@ -3089,6 +3086,7 @@ class MainWindow(QMainWindow):
 
     def deselect(self) -> None:
         self.node_view.select_object(None)
+        self.loose.let_go()
         self.selected = self.selected_node = None
         self.viewport.selected = None
         self.viewport.update()
@@ -3472,6 +3470,8 @@ class MainWindow(QMainWindow):
                 self.shelf.set_tab(self.SHELF_TAB[ws])
 
     def _on_graph_node(self, node_id) -> None:
+        if node_id:
+            self.loose.let_go()
         if node_id in ((self.engine.scene.graph or {}).get("nets") or {}):  # a subnet: its Lens (N3)
             self.selected_node = node_id
             self.selected = None
@@ -3699,6 +3699,9 @@ class MainWindow(QMainWindow):
         link = self.node_view.selected_link()
         if link is not None:
             self._graph_edit("disconnect", source=link["from"], output=link["out"], target=link["to"], input=link["in"])
+            return
+        if (key := self.loose.picked()) is not None and not self._in_nodes():
+            self.loose.delete(key)
             return
         got = self.ops.current()
         many = self.ops.several()
@@ -6322,6 +6325,7 @@ class MainWindow(QMainWindow):
                 self.lighting_panel.reload()
             if lit or name in ("undo", "redo", "new_scene", "load_scene"):
                 self._refresh_handles()  # the picked lamp's handle where the lamp now is
+                self._lamps_changed()
                 self.viewport.update()  # Lit and Rendered follow the scene's lighting
                 self._show_light()
         if getattr(self, "camera_view", None) is not None and changes_scene(name) or name in (*CAMERA_COMMANDS, *PHOTO_COMMANDS, "add_marker", "remove_marker", "set_render_settings"):
@@ -6916,6 +6920,8 @@ class MainWindow(QMainWindow):
             empty.setFlags(Qt.ItemFlag.NoItemFlags)
             empty.setForeground(0, QColor(TOKENS["text.dim"]))
             self.outliner.addTopLevelItem(empty)
+        self.loose.shake()
+        self.loose.rows()
         self._hang_rows(scene)
         self._mark_rows()
         self._type_on(typing)
@@ -6986,6 +6992,10 @@ class MainWindow(QMainWindow):
         item.setToolTip(2, "In the final render. Click to leave it out" if on else "Not in the final render. Click to put it in")
 
     def _on_outliner_click(self, item: QTreeWidgetItem, column: int) -> None:
+        loose = item.data(0, LOOSE_ROW)
+        if loose and is_lamp(loose) and column == 1:
+            self.send("set_light", name=self.loose.name(loose), enabled=not (self.loose.lamp(loose) or {}).get("enabled", True))
+            return
         name = item.data(0, Qt.UserRole)
         if name and column == 1:
             if name in self.viewport.unseen and name not in self.viewport.hidden:  # switched off in its Visibility settings
@@ -7174,6 +7184,10 @@ class MainWindow(QMainWindow):
 
     def rename_selected(self) -> None:
         """F2: type a new name in the picked object's row."""
+        if (key := self.loose.picked()) is not None:
+            if (it := self.loose.row(key)) is not None:
+                self._rename_row(it)
+            return
         got = self.ops.picked("rename it")
         if got is None:
             return
@@ -7189,17 +7203,15 @@ class MainWindow(QMainWindow):
     def _row_menu(self, at) -> None:
         """A right click on a row: the row is picked, and what can be done with it."""
         it = self.outliner.itemAt(at)
-        if it is not None and it.data(0, GROUP_ROW):
-            self.ops.popup(lambda m: self._fill_group_row(m, it.data(0, GROUP_ROW)))
-            return
+        where = self.outliner.viewport().mapToGlobal(at)
         if it is None:  # the empty part of the list
-            self.ops.popup(self.ops.fill_group)
-            return
-        if not self._row_key(it):
-            return
-        if not it.isSelected():
-            self.outliner.setCurrentItem(it)
-        self.object_menu.popup(self.outliner.viewport().mapToGlobal(at))
+            self.menus.list_nothing(where)
+        elif it.data(0, GROUP_ROW):
+            self.menus.list_group(it.data(0, GROUP_ROW), where)
+        elif self._row_key(it):
+            if not it.isSelected():
+                self.outliner.setCurrentItem(it)
+            self.menus.picked(where)
 
     def _fill_group_row(self, m: QMenu, name: str) -> None:
         r = GR.records(self.engine.scene.graph).get(name, {})
@@ -7281,9 +7293,10 @@ class MainWindow(QMainWindow):
             text = it.text(0)
             was = self.outliner.blockSignals(True)
             it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            it.setText(0, self.ops.label(key))  # until the engine has it: a taken name gets a number
+            loose = self.loose.there(key)
+            it.setText(0, self.loose.name(key) if loose else self.ops.label(key))  # until the engine has it: a taken name gets a number
             self.outliner.blockSignals(was)
-            self.ops.rename(key, text)
+            (self.loose if loose else self.ops).rename(key, text)
 
     def _follow_pick(self) -> None:
         """The picked object stays picked when an edit or an undo gives its chain another last step."""
@@ -7333,10 +7346,26 @@ class MainWindow(QMainWindow):
         v.look_frame = float(self.slider.value())
         try:
             v.empties, v.ties = self.ops.empties(), self.ops.ties()
+            v.lamp_marks = self.loose.marks()
         except (CommandError, G.GraphError, KeyError, ValueError) as e:
-            v.empties, v.ties = [], v.ties[:0]
+            v.empties, v.lamp_marks, v.ties = [], [], v.ties[:0]
             self._log("error", f"empties: {e}", {})
         v.update()
+
+    def _lamps_changed(self) -> None:
+        """After an edit of the lighting: the list when it says something else now, and the lamps drawn in the view."""
+        shown = {it.data(0, LOOSE_ROW): it.text(0) for it in self._list_rows() if is_lamp(it.data(0, LOOSE_ROW) or "")}
+        now = {AT.LIGHT + li["name"]: li["name"] for li in self.loose.lamps()}
+        if shown != now:
+            self._refresh_scene()
+            return
+        for key in now:
+            if (it := self.loose.row(key)) is not None:
+                on = bool((self.loose.lamp(key) or {}).get("enabled", True))
+                self._set_eye(it, on)
+                it.setToolTip(1, "Switch this lamp off" if on else "Switch this lamp on")
+        self.loose.shake()
+        self._refresh_empties()
 
     def _show_several(self, keys: list[str], on: bool) -> None:
         names = self.engine.scene.object_names()
@@ -7355,6 +7384,12 @@ class MainWindow(QMainWindow):
         self.notice(f"{'Showing' if on else 'Hid'} {len(keys)} objects" + ("" if on else ". Alt+H shows everything"), 4000)
 
     def toggle_selected_hidden(self) -> None:
+        key = self.loose.picked()
+        if key is not None and is_lamp(key):
+            on = not (self.loose.lamp(key) or {}).get("enabled", True)
+            self.send("set_light", name=self.loose.name(key), enabled=on)
+            self.notice(f"{self.loose.name(key)} is {'on' if on else 'off'}", 3000)
+            return
         got = self.ops.current()
         many = self.ops.several()
         if len(many) > 1:
@@ -7732,7 +7767,7 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _row_key(it) -> str | None:
         """The object a row of the list stands for."""
-        return it.data(0, SHAPE_ROW) or it.data(0, MEMBER_ROW) or it.data(0, Qt.UserRole)
+        return it.data(0, SHAPE_ROW) or it.data(0, MEMBER_ROW) or it.data(0, LOOSE_ROW) or it.data(0, Qt.UserRole)
 
     def _on_select(self) -> None:
         keys = []
@@ -7745,6 +7780,9 @@ class MainWindow(QMainWindow):
         last = self._row_key(now) if now is not None else None
         if last and not now.isSelected():  # Ctrl+click took it out (it may have another row, in a group)
             keys = [k for k in keys if k != last]
+        if (one := last or (keys[-1] if keys else None)) is not None and self.loose.there(one):  # a lamp or a camera is picked alone
+            self.loose.pick(one)
+            return
         if keys or self.ops.several():
             self.ops.set_picked(keys, last)
 
@@ -7752,6 +7790,7 @@ class MainWindow(QMainWindow):
         if name not in self.engine.scene.object_names():  # a stale row or node: a queued command removed it
             self.deselect()
             return
+        self.loose.let_go()
         self.selected = name
         self.selected_node = None
         self.viewport.selected = name
@@ -9283,9 +9322,10 @@ class MainWindow(QMainWindow):
     def _light_gizmo(self):
         """The lamp the Lighting card has picked, as a stage handle, while the Light verb is lit; else None."""
         p = getattr(self, "lighting_panel", None)
-        if p is None or getattr(self, "_bench_verb", None) != "Light":
+        light = getattr(self, "_bench_verb", None) == "Light"
+        if p is None or not light and not is_lamp(self.loose.picked() or ""):
             return None
-        if p.tabs.currentWidget() is p.night_tab:  # the Night page: the picked moon
+        if light and p.tabs.currentWidget() is p.night_tab:  # the Night page: the picked moon
             from .night_handles import MoonGizmo
 
             moon = p.night_tab.moon()
