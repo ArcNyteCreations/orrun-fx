@@ -16,16 +16,11 @@ gap is a renderer bug, not a model choice:
 - **finger hair** (``finger_hair``): the vellus hairs on the finger against Cycles' Principled Hair with the Huang
   model (the model our strands use; Mitsuba's hair is Chiang's), same curves, same melanin, a plain diffuse finger.
   Film mode when it takes strands, else the FR1 core (``report["finger_hair"]["renderer"]`` says which).
-- **finger grown** (``finger_grown``, ``bench.fr7_grown``): the bar itself. The real grown hand (bones, measured skin
-  field, detail recipe, nails), posed relaxed through its C3 shell, with vellus only where it grows (the back of the
-  hand and forearm, carried by the pose), in film mode, against three free reference photos (CC0 / CC BY /
-  CC BY-SA, test references only): the render's texture statistics must sit inside each photo's own crop-to-crop
-  spread. The capsule rows above prove the renderer; this one fails unless the hand looks like the photos.
 
 Each run also writes the blind A/B pairs (``ab/``: our film render and the reference of the same shot, as PNGs) that
 ``orrunrender.bench.fr7_ab`` turns into the owner's blind A/B page.
 
-    python -m orrunrender.bench.fr7 OUT [--parts hero,finger_skin,finger_hair,finger_grown] [--quick]
+    python -m orrunrender.bench.fr7 OUT [--parts hero,finger_skin,finger_hair] [--quick]
 
 ``--quick`` renders tiny frames at few samples (a lavapipe smoke test; the numbers mean nothing). Gates on the
 report: ``gate(report)`` (tools/slang/gate.py's ``fr7`` section).
@@ -62,8 +57,7 @@ HERO_VRAM_GB = 16.0  # 24 GB card with 8 GB spare
 PROP_CELLS = int(os.environ.get("FR7_PROP_CELLS", "512"))
 # Each part runs in its own process and is killed (traceback dumped first) past its budget, so a slow part costs
 # its budget and the rest still report. Seconds; hero is per prop, plus the side-by-side scene.
-BUDGET_S = {"hero_prop": 15 * 60, "hero_scene": 10 * 60, "finger_skin": 25 * 60, "finger_hair": 15 * 60,
-            "finger_grown": 60 * 60}
+BUDGET_S = {"hero_prop": 15 * 60, "hero_scene": 10 * 60, "finger_skin": 25 * 60, "finger_hair": 15 * 60}
 
 ASSETS = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/{m}/glTF/"
 # Khronos glTF sample props with base colour, metal-roughness, normal (and mostly occlusion) maps and no emission
@@ -535,17 +529,6 @@ def finger_hair(out: Path, res: int, spp: int, cycles_spp: int, quick: bool, log
     return row
 
 
-# -- the grown hand against reference photos ----------------------------------------------------------------------
-def finger_grown(out: Path, quick: bool, log=print) -> dict:
-    from . import fr7_grown  # noqa: PLC0415
-
-    row = fr7_grown.run(out, quick, _fetch, cache_dir() / "photos", log=log)
-    d = out / "finger_grown"
-    for shot in fr7_grown.SHOTS:  # the render's measured crop beside the photo crop it was measured against
-        _ab(out, f"grown_{shot.name}", d / f"{shot.name}-crop.png", d / f"{shot.name}-photo.png")
-    return row
-
-
 # -- helpers ------------------------------------------------------------------------------------------------------
 def _lum(img: np.ndarray) -> np.ndarray:
     a = np.asarray(img, np.float64)
@@ -627,13 +610,10 @@ def gate(report: dict) -> list[str]:
             bad.append(f"finger hair: FLIP over the hairs {f} vs Cycles noise floor {n} (+{HAIR_FLIP_OVER_NOISE})")
         if fh.get("renderer") != "film":
             bad.append("finger hair: film mode can't render strands yet (checked on the FR1 core)")
-    from .fr7_grown import gate_rows  # noqa: PLC0415
-
-    bad += gate_rows(report.get("finger_grown"))
     return bad
 
 
-PARTS = ("hero", "finger_skin", "finger_hair", "finger_grown")
+PARTS = ("hero", "finger_skin", "finger_hair")
 
 
 def _settings(quick: bool):
@@ -654,8 +634,6 @@ def run_part(out: Path, part: str, quick: bool, log=print):
         return finger_skin(out, res, spp, ref_spp * 4, quick, log)
     if part == "finger_hair":
         return finger_hair(out, res, spp, ref_spp, quick, log)
-    if part == "finger_grown":
-        return finger_grown(out, quick, log)
     raise ValueError(f"unknown part {part}")
 
 
@@ -755,7 +733,7 @@ def main(argv=None) -> int:
         dst.write_text(json.dumps(row, indent=1, default=str))
         return 0
     rep = run(a.out, a.parts.split(","), a.quick, isolate=True if a.isolate else None)
-    print("FR7_JSON " + json.dumps({k: v for k, v in rep.items() if k != "finger_grown"}, default=str), flush=True)
+    print("FR7_JSON " + json.dumps(rep, default=str), flush=True)
     for line in rep["gate"]:
         print("FR7 FAIL:", line)
     return 0

@@ -12,7 +12,7 @@ from ..look import LIBRARY
 
 FACES = 1_000_000  # about the most triangles one breakable's broken faces are drawn in
 FINEST = 0.004  # m, shortest edge worth drawing there
-DUST_VOXEL = 0.03  # m, of the grid old scenes' dust points are drawn through
+DUST_VOXEL = 0.03  # m, of the grid dust points are drawn through
 DUST_MASS = 0.02  # density times volume [m^3] a dust point carries when new, at its breakable's dust setting
 
 

@@ -45,7 +45,7 @@ import numpy as np
 
 from . import nodegraph as G
 from .geometry import Geometry, GeometryError
-from .nodegraph import Bundle, GraphError, Socket, node
+from .nodegraph import Bundle, GraphError, Socket, describe, node
 from .params import ParamSpec
 
 ZONE = "zone"  # the wire type that pairs a zone's start with its end
@@ -638,7 +638,7 @@ def _sim_end(ctx, inputs, p):
     raise GraphError(f"node {ctx.node_id!r}: a Simulation End cooks its zone; this should not run")
 
 
-@node("particle_step", "Step Particles", "simulation", "geometry", inputs=[GEO_IN], outputs=[GEO_OUT],
+@describe("particle_step", "Step Particles", "simulation", "geometry", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={"gravity": ParamSpec("Gravity", "m/s²", -100.0, 100.0, -20.0, 20.0, 0.1, vector=True,
                                    help="Acceleration added to every point's velocity"),
               "drag": ParamSpec("Drag", "1/s", 0.0, 100.0, 0.0, 5.0, 0.01, 3,
@@ -757,7 +757,6 @@ def write_frame(folder: str, bake_id: str, frame: int, out: dict) -> int:
 
 
 def read_frame(folder: str, bake_id: str, frame: int, node_id: str = "bake") -> dict:
-    from ..scene.fileformat import _v51_to_v52
     from ..scene.scene import GasDomain, GasSource, HairObject, RigidBox, Scene, Tank
     from .nodecache import BadFile, read_file
 
@@ -768,8 +767,6 @@ def read_frame(folder: str, bake_id: str, frame: int, node_id: str = "bake") -> 
     except (OSError, BadFile, KeyError, ValueError) as e:
         raise GraphError(f"node {node_id!r}: frame {frame} of its bake is not on disk any more ({e}); "
                          f"bake again or delete the bake") from None
-    if d.get("fluids"):  # baked before the Water took over from the old particle fluid
-        d = _v51_to_v52(d)
     s = Scene.from_dict({k: d.get(k, []) for k in ("rigid_boxes", "breakables", "gas_domains",
                                                    "gas_sources", "hair", "mpm_domains", "mpm_bodies",
                                                    "liquid_bodies", "weathers", "forces")})

@@ -50,8 +50,6 @@ def pairs_in(scene) -> dict[str, bool]:
     be asked before anything is simulated."""
     here = present(scene)
     off = set((getattr(scene, "sim_scene", None) or {}).get("off", ()))
-    if not getattr(scene.settings, "sims_together", False):  # an older file: what met only through these passed by
-        off |= {"sand_water", "sand_air", "water_air", "solids_air", "cloth_air", "hair_water", "hair_air", "hair_cloth"}
     return {k: k not in off for k, (a, b) in PAIRS.items() if here & set(a) and here & set(b)}
 
 

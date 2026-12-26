@@ -23,12 +23,11 @@ binding system.
   from release `core-wheel-<git tree hash of native/orrunfx-core>` (`pip install` the `.whl`); elsewhere build it with
   `maturin develop` (below). The Windows installer carries it, and its build fails without it.
 - **Python reaches a kernel only through `native.core("<kernel>")`**, in a wrapper that checks and shapes the input.
-  Numpy code stays where the core can't do the job: small concatenations (as quick in numpy), splat levels of
-  float64 or non-RGB inputs, fields the core has no program for (a sculpted layer), arbitrary Python distances.
+  Numpy code stays where the core can't do the job: small concatenations (as quick in numpy), fields the core has no program for (a sculpted layer), arbitrary Python distances.
 - **Every kernel has saved answers.** `tests/data/native/reference.npz` holds what the numpy copies answered before
   they were removed, on the calls of `tests/core/native_cases.py`; `tests/core/test_native_reference.py` compares, and
   checks that the wheel, the type stub `native/orrunfx-core/orrunfx_core.pyi`, the app and the calls name the same
-  kernels. Most answers are the same bits. `splat_levels`, field programs (`sdf_eval`), `tile_lsq`, mesh queries and
+  kernels. Most answers are the same bits. Field programs (`sdf_eval`), `tile_lsq`, mesh queries and
   `cliff_cut` agree within rounding, because the order of their sums differed.
 - **A new kernel** comes with a check against a formula or a second method, a call in `native_cases.py` with its
   answer saved from the checked version, the stub entry, and a case in `native/orrunfx-core/bench/kernels.py`. It must
@@ -104,13 +103,10 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `morton_order` (4M points) | sorting particles so index chunks are compact in space | 344 vs 1147 ms |
 | `morton_codes` (4M points) | LOD octree cells | 273 vs 672 ms |
 | `lod_cluster` (4M points, one level) | LOD nodes: mean and bounding sphere per cell | 108 vs 383 ms |
-| `pack_splats` / `unpack_splats` (1M splats) | compact splat records (`core/splatstore.py`) | 33 vs 223 ms / 11 vs 119 ms |
-| `quantize_chunks` / `dequantize_chunks` (1M points) | 16-bit positions per chunk box | 3.9 vs 50 ms / 2.0 vs 28 ms |
 | `concat_bytes` / `concat_offset_i64` (4 x 1M x 3 float64; used from 32 MB, below it numpy is as quick) | `Geometry.merge` | 6 vs 25 ms |
 | `lod_select` (one camera, budget 200k; 10B-element tables) | `PointLOD.select`, `MeshLOD.select` | points (152,588 chunks) 6 vs 380 ms; meshes (610,352 chunks) 14 vs 3,020 ms |
 | `mesh_levels` (2M triangles, one bucket) | `meshstream.bucket_levels` vertex clustering | 0.28 vs 2.7 s (whole bucket 1.2 vs 3.4 s) |
 | `unique_pairs` (6M edges of a 2M-triangle mesh) | viewport wires (`geo_overlay.prim_edges`) | prim_edges 0.6 vs 4.7 s |
-| `splat_levels` (1M splats, all levels) | `lod.splat_levels` (SplatLOD) | 0.17 vs 2.8 s |
 | `brick_build` (hard object, 256 cells) | `BrickStore.from_field` / `from_distance` | 117 vs 643 ms |
 | `brick_edges` (hard object, 256 cells) | `bricks.find_edges` (twin sampling through `sdf_eval`) | 406 vs 1281 ms |
 | `tile_lsq` (1M samples, 30 CG steps) | `colour_quality.Tiles.fit` (`BrickStore.bake_tiles`) | 0.94 vs 4.0 s |
@@ -133,8 +129,7 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 
 Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
 the compiled times again, with a single-thread column and the machine and its load (the numpy times are from before the
-copies were removed; its first run, Dec 13: `pack_splats`
-35 ms, against the 33 ms above and 89 ms seen by a judge on a loaded machine). The promote numbers use a quad
+copies were removed; its first run was on Dec 13). The promote numbers use a quad
 mesh's vertex-to-point owners (sum) or shuffled owners (min).
 
 ## Frame cache (`.orc`)
@@ -212,7 +207,7 @@ Solvers and caches keep every particle.
 
 ## Level of detail
 
-`src/orrunfx/core/lod.py` builds LOD for point and splat sets (4M points in 1.8 s). Points are sorted in
+`src/orrunfx/core/lod.py` builds LOD for point sets (4M points in 1.8 s). Points are sorted in
 Z-order and cut into chunks. Each coarser level groups the points of an octree cell, never across a chunk,
 taking the next cell size that at least halves the nodes, until each chunk is one node. A node is its points'
 mean, with the smallest sphere about it that holds every point's own sphere (radius = the node's error,
@@ -224,14 +219,6 @@ the bound (binary search) until it fits. `select_views` splits one budget over s
 (hero ~70%), and `visible` comes from `ChunkTable.set_views`. `Selection.gather()` returns the points and
 radii to draw. **Simulation never reads LOD**: solvers keep every point. LOD only picks what is drawn and
 streamed, so culling never starves a sim.
-
-`SplatLOD` adds what the renderer draws for a coarse node, weighted by opacity x footprint area: mean colour
-(band 0 only), a moment-matched Gaussian (the children's covariances plus the spread of their centres, stored
-as scale + wxyz rotation), opacity that keeps coverage, `1 - prod(1 - a_i A_i / A_node)`, and material and
-shell by weighted majority. Hair fibres (surfel kind 3) get their own LOD and never merge with surface splats.
-`quantize(selection)` packs positions per chunk as uint16 against the chunk's float32 box
-(`q = round((p - lo) / max(hi - lo, 1e-9) * 65535)`, decoded `lo + q (hi - lo) / 65535`) and radii as uint16
-of `r / max(hi - lo)`; `dequantize` is the reference decoder. 400k splats build in about 3 s.
 
 ### Streamed results (out of core)
 
@@ -351,25 +338,6 @@ reader belongs with the views from bricks (U2, numpy on threads today: 2.4-2.7 u
 whose level-0 reads are the first place a compiled reader would pay) and Orrastra Render (U4), under the same 1.5x
 gate as every kernel.
 
-### Splat levels
-
-`lod.splat_levels` runs in the compiled core (`splatlod.rs`) when every float input is float32 or float16 and the
-albedo is (n, 3) (`lod.native_splat_levels`: what `SplatLOD` and the stream pass; other inputs go through
-numpy, and the stream sizes its workers for numpy's RAM then). It reads the splats once, through the LOD
-order, for the finest coarse level; each coarser level is a union of finer nodes (Morton prefixes), so its
-weight, centre, albedo and covariance come from its children (parallel-axis rule: C = sum W_c (C_c + d_c
-d_c^T) / W with d_c the child's centre minus the node's). A level that is not such a union reads the leaves.
-Coverage opacity and the majority material/shell depend on the node's own area and weights, so they read three
-slim per-leaf arrays (a x area, material, shell: 24 B a splat) once per level. Nodes run in parallel with the
-GIL released; nothing is (n, 3, 3).
-
-It is not bit for bit the numpy path: sums run in another order and the 3x3 eigen solve is Jacobi, not LAPACK. The
-tolerance (tests/core/test_native_reference.py): centre and albedo within 1e-6 relative, opacity within 1e-6,
-scales within 1e-5 of the node's largest, the Gaussian (R diag(s^2) R^T) within 1e-5 of the largest variance
-(axes may differ in sign, or anywhere in a plane of equal scales: the same Gaussian), material and shell
-exact (ties go to the smaller value in both); NaN opacity or shape stays NaN, as in the twin. On random sets the float32 outputs came out equal to the twin's
-except the axes' last bits.
-
 ### Select at 10 billion
 
 `lod_select` (Rust) picks the level per chunk with the same binary search over the error bound as the numpy
@@ -398,57 +366,6 @@ cut into chunks of 65,536 elements (`CHUNK`), so no Warp array nears its 2^31 li
 
 The sparse-solver work (docs/SPARSE_SOLVERS.md) maps its sleep flags onto chunk state and its view-driven
 activation onto chunk relevance.
-
-## Compact splats
-
-A `SplatSet` keeps each splat in float64: binding, rotation, scales, opacity, albedo, roughness,
-specular and a normal, 184 bytes. Ten billion of those would be 1.8 TB. `core/splatstore.py` keeps world-space
-splats in 32 bytes (float32 positions) or 26 bytes (16-bit positions in the chunk's box), 5.75x to 7x less:
-
-| Field | Encoding | Bytes |
-| --- | --- | ---: |
-| position | float32, or uint16 steps of the chunk's box (`lod.quantize`'s encoding) | 12 / 6 |
-| rotation | smallest three: 2-bit index of the largest component, 3 x 10 bits | 4 |
-| scale | float16 of log(sigma); a zero (a surfel's normal axis) stays exactly 0 | 6 |
-| albedo | float16, linear ACEScg | 6 |
-| material | uint16 (`look/` index) | 2 |
-| opacity | uint8 of 0..1 | 1 |
-| flags | shell (bits 0-1), kind (bits 2-4) | 1 |
-
-`SplatStore.pack(...)` sorts each block in Z-order (`morton_order`) into CHUNK-row chunks, the same chunks as
-`lod.SplatLOD` level 0, so its 16-bit positions are bit for bit what `lod.quantize` gives the renderer. Hair
-fibres (kind 3) are a block of their own, with the renderer's five hair parameters as float16 beside them.
-Positions are never float16. `from_splatset(splats, rest, posed)` poses a SplatSet with its own `pose`
-and packs the result; the SplatSet and its binding format are not changed. `store.lod()` builds a SplatLOD from
-the packed splats. Sims never read the store.
-
-The round-trip gate (`tests/core/test_splatstore.py`): rotation within 0.3 degrees (worst case about 0.28),
-scale within 0.4 % for sigma from 0.12 um to 3 km (0.8 % below), albedo within 1 part in 2048, opacity within 1/510,
-positions exact (float32) or within half a step of the chunk box (2.3 um for a 30 cm chunk, 15 um for a
-2 m one; skin's mean free path is about 300 um). A plain splat image of the packed splats stays within 0.5 % of the original, and a SplatLOD
-built from them keeps the same tree (float32 positions), coverage within 2 % and mean colour within 0.002.
-
-The kernels round float16 by hand (to nearest, ties to even, straight from float64, like numpy's cast), and
-decoding a log scale reads a table of exp for all 65536 half values that numpy builds, so the twins give the
-same bits without comparing two `exp` implementations. Packing still takes a `log` on each side; the two can
-differ in the last bit of a float64, which changes the float16 only when it lands within that bit of a halfway
-point (about one scale in 2^40).
-
-### Who reads the store
-
-- **Character solver:** `CharacterSolver.splat_store(name)` packs the posed skin splats (float32 positions).
-  The Z-order is found once, at the first pose, and kept: a skin hardly reorders as it moves, and sorting every
-  frame would cost more than packing. Each block's `order` maps a stored splat back to its SplatSet row.
-  `surfels(name)` (float arrays) stays for scripts and MCP.
-- **Viewport:** `character_view.gather` hands the store on in `Snapshot.characters[name]["surfels"]`. The GL
-  viewport uploads each block's 20-byte records and positions as they are, and the surfel shader decodes them:
-  smallest-three rotation, float16 log scales and albedo (GL reads half floats), 16-bit positions through a
-  buffer texture of chunk boxes. A splat is drawn as an ellipse on its two axes, one sigma across. The
-  QPainter fallback decodes on the CPU (`character_view.surfel_arrays`). A live sim in another process sends
-  the store over shared memory like any other array.
-- **Frame cache:** `CacheRecorder.record` writes each character's store as `splats/<name>/<block>.<array>`
-  (records as (n, 20) uint8). `cache.read_splats(path, frame, name)` reads one back as a SplatStore, without
-  the character core.
 
 ## Copy-on-write geometry
 

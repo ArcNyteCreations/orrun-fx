@@ -126,13 +126,11 @@ scene do not replay strokes. When anything upstream changes, the key no longer m
 ### Field health
 
 **Strokes leave a true distance.** A brush moves the surface but leaves the numbers around it stretched or squeezed, and
-later offsets, blends and strokes then read wrong distances. Every new stroke therefore ends by measuring the vertices it
-changed again from the surface it made (`"remeasure": true` in the stroke; `SculptStroke.remeasure`: closest-point
+later offsets, blends and strokes then read wrong distances. Every stroke therefore ends by measuring the vertices it
+changed again from the surface it made (`SculptStroke.remeasure`: closest-point
 marching out from the surface). A smooth surface stays put (a tenth of a cell); a sharp edge can move by about half a cell,
-because a grid holds no edge sharper than one. Strokes saved before replay exactly as they did; the
-command `sculpt_remeasure(layer)` turns it on for a whole layer (its Snake Hook strokes keep the pull they were made with). The box's **Health** button (`sculpt_health`) samples the
-field and says how true its distances are. One brush also changed with it: Snake Hook now follows the hand when pulled
-outward; before, it could pull the surface inward (old strokes keep their old result).
+because a grid holds no edge sharper than one. The box's **Health** button (`sculpt_health`) samples the
+field and says how true its distances are. Snake Hook follows the hand when pulled outward.
 
 **Live preview.** While a stroke is drawn, the view shows it every 90 ms: the layer replays only the stroke so far
 (the state before it is remembered) off the UI thread, and the field's quick bricks are drawn. The last preview
@@ -143,7 +141,7 @@ level 0) that changed since the last preview (`Engine._sculpt_dirty`, `sculpt_ch
 ## For agents
 
 Group `sculpt` (docs/AGENTS.md): `sculpt_stroke`, `sculpt_layers`, `sculpt_layer_add`, `sculpt_layer_set`,
-`sculpt_health`, `sculpt_remeasure`, `sculpt_body`, `sculpt_op`, `sculpt_marks`, `sculpt_trim`, `sculpt_extract`. A stroke's dabs are world points on the surface as the body is now; the command maps them to rest.
+`sculpt_health`, `sculpt_body`, `sculpt_op`, `sculpt_marks`, `sculpt_trim`, `sculpt_extract`. A stroke's dabs are world points on the surface as the body is now; the command maps them to rest.
 
 ## Speed
 

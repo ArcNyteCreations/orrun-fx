@@ -4,13 +4,13 @@ docs/plans/data-fitted-hand-d1.md, scope 3. The shipped relief (``orrunfx.charac
 ``orrunrender.recipe`` heights, the same functions the renderer is tested against) is made on a flat patch of skin
 and shaded with a plain directional light, and its luminance crop is measured with the look gate's statistics
 (``bench.look_gate``: octave band shares, spectrum slope, orientation coherence). The photos' crops give the
-target: their crop-to-crop spread, the FR7 envelope (``fr7_grown.envelope``).
+target: their crop-to-crop spread, the photo envelope (``photo_stats.envelope``).
 
 The photos have no scale bar and unknown light, so:
 
 - statistics are shapes and ratios (band shares, slope, coherence), not absolute depth: absolute depth stays
   with the literature values (ridge height, skin Ra);
-- the photo's scale is a nuisance: a set of scales is swept (``fr7_grown.SWEEP``) and each candidate is scored at
+- the photo's scale is a nuisance: a set of scales is swept (``photo_stats.SWEEP``) and each candidate is scored at
   its best scale; the fingertip photo is scaled by its ridges;
 - light: one directional light at 40 degrees elevation; its azimuth is a nuisance too (eight tried, the best
   kept), since band shares and coherence depend on where the light comes from.
@@ -26,7 +26,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from . import look_gate as LG
-from .fr7_grown import ROI
+from .photo_stats import ROI
 
 PX = 256  # patch side, pixels (the look gate resamples crops to its SIZE)
 LIGHT_ELEVATION = 40.0
@@ -53,7 +53,7 @@ KINDS = {
     "fingertip": Kind("fingertip", {"hand": 1.0, "fingertip": 1.0, "palm": 1.0}, 6.0, ridges=True),
 }
 PHOTO_OF = {"back_of_hand": "light_skin_hair", "skin_closeup": "skin_closeup", "fingertip": "fingertips"}
-# the in-focus skin of each photo (shares of its width and height): ROI, the FR7 gate's one copy (fr7_grown.ROI)
+# the in-focus skin of each photo (shares of its width and height): ROI, from photo_stats
 
 
 def _weights(kind: Kind, m: int) -> dict:
@@ -184,8 +184,8 @@ def photo_targets(photo: np.ndarray, kind: Kind, roi: tuple | None = None) -> di
     """Per photo scale (``SWEEP``, or the ridge scale for friction skin): the crop envelope of ``STATS`` (centre,
     half width) over a 3 x 3 grid of crops inside ``roi`` (shares of the photo; default all of it) whose side shows
     ``kind.frame_mm`` at that scale. Nominal scale: the frame is a fifth of the photo's short side (a hand-held
-    macro shows ~3 cm of hand); the fingertip photo's is fixed by its ridge period (``fr7_grown.ridge_period_px``)."""
-    from . import fr7_grown as F
+    macro shows ~3 cm of hand); the fingertip photo's is fixed by its ridge period (``photo_stats.ridge_period_px``)."""
+    from . import photo_stats as F
 
     short = min(photo.shape[:2])
     if roi is not None:
@@ -208,7 +208,7 @@ def photo_targets(photo: np.ndarray, kind: Kind, roi: tuple | None = None) -> di
         for k in STATS:
             v = np.array([r[k] for r in rows])
             lo, hi = float(v.min()), float(v.max())
-            pad = max(F.MARGIN * (hi - lo), F._floor(k))
+            pad = max(F.MARGIN * (hi - lo), F.floor(k))
             env[k] = (0.5 * (lo + hi), 0.5 * (hi - lo) + pad)
         out[key] = {"side_px": float(side), "crops": len(crops), "envelope": env}
     return out
@@ -226,7 +226,7 @@ DRIFT = 0.15  # seed and photo-copy (thumbnail vs original) spread allowed above
 
 
 def targets_of(photos: dict[str, np.ndarray]) -> dict[str, dict]:
-    """Every kind's ``photo_targets`` from its photo (``photos``: ``fr7_grown.PHOTOS`` names -> uint8 arrays)."""
+    """Every kind's ``photo_targets`` from its photo (``photos``: ``photo_stats.PHOTOS`` names -> uint8 arrays)."""
     return {k: photo_targets(photos[name], KINDS[k], ROI[name]) for k, name in PHOTO_OF.items()}
 
 

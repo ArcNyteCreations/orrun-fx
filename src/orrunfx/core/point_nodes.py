@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Point nodes that run as point code (docs/EFFECTS.md): Point Code, Point Noise, Point Math, Point Remap, Turbulence,
-Particle Streaks, and version 2 of Step Particles, Particle Source, Particle Kill, Point Force, Vortex and Drag. A chain of
+Particle Streaks, and Step Particles, Particle Source, Particle Kill, Point Force, Vortex and Drag. A chain of
 them becomes one GPU kernel (``core/gpupoints.py``); without a graphics card the same code runs in NumPy."""
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from . import gas_nodes as GN
 from . import gpupoints as GP
 from . import particle_nodes as PN
 from .geometry import Geometry, GeometryError
-from .nodegraph import NODE_VERSIONS, GraphError, Socket, node
+from .nodegraph import DESCRIBED, GraphError, Socket, node
 from .params import ParamSpec
 from .pointprog import MAX_TEXT, ProgramError
 
@@ -183,25 +183,23 @@ def _force_turbulence(ctx, inputs, p):
                             **{k: p[k] for k in ("strength", "size", "grip", "octaves", "speed", "drift", "seed")})}
 
 
-# -- version 2 of shipped nodes: the same, as point code ---------------------------------------------------------
-def _again(name: str):
-    """Register the next version of ``name`` with the same sockets, settings and help."""
-    v = max(NODE_VERSIONS[name])
-    t = NODE_VERSIONS[name][v]
-    return node(name, t.label, t.category, t.cls, inputs=t.inputs, outputs=t.outputs, params=t.params, defaults=t.defaults, help=t.help,
-                time_dependent=t.time_dependent, version=v + 1, upgrade=dict)
+# -- the particle nodes, as point code (gas voxels take the functions they are described with) --------------------
+def _described(name: str):
+    """Register ``name`` as core/nodegraph.py ``describe`` holds it: its sockets, settings and help."""
+    args, kw, _fn = DESCRIBED[name]
+    return node(name, *args, **kw)
 
 
-@_again("particle_step")
+@_described("particle_step")
 def _particle_step(ctx, inputs, p):
     g = _need(ctx, inputs)
     if GN.has_gas(g):
-        return NODE_VERSIONS["particle_step"][1].cook(ctx, inputs, p)
+        return DESCRIBED["particle_step"][2](ctx, inputs, p)
     age = "\n@age += dt" if g.has_attrib("point", "age") else ""
     return {"geometry": run(ctx, g, "@v = (@v + $gravity * dt) * exp(-$drag * dt)\n@P += @v * dt" + age, gravity=p["gravity"], drag=p["drag"])}
 
 
-@_again("force_drag")
+@_described("force_drag")
 def _force_drag(ctx, inputs, p):
     g = _need(ctx, inputs)
     if GN.has_gas(g):
@@ -212,7 +210,7 @@ def _force_drag(ctx, inputs, p):
 _FALL = "f = where($radius > 0, (1 - min(d / $radius, 1) ** 2) ** 2, 1)\n"
 
 
-@_again("force_point")
+@_described("force_point")
 def _force_point(ctx, inputs, p):
     g = _need(ctx, inputs)
     if GN.has_gas(g):
@@ -221,7 +219,7 @@ def _force_point(ctx, inputs, p):
     return {"geometry": run(ctx, g, code, p["group"], **{k: p[k] for k in ("position", "strength", "radius")})}
 
 
-@_again("force_vortex")
+@_described("force_vortex")
 def _force_vortex(ctx, inputs, p):
     g = _need(ctx, inputs)
     if GN.has_gas(g):
@@ -262,7 +260,7 @@ def _many(ctx, g: Geometry, n: int, p) -> Geometry:
     return new
 
 
-@_again("particle_source")
+@_described("particle_source")
 def _particle_source(ctx, inputs, p):
     g = inputs.get("geometry")
     em = inputs.get("emitter")
@@ -289,7 +287,7 @@ def _particle_source(ctx, inputs, p):
     return {"geometry": out}
 
 
-@_again("particle_kill")
+@_described("particle_kill")
 def _particle_kill(ctx, inputs, p):
     g = _need(ctx, inputs)
     if not g.count("point"):

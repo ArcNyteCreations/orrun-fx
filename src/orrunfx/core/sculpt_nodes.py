@@ -31,7 +31,7 @@ def template(name: str):
     if name == "arm":
         from ..character.core.stub import stub_arm
 
-        return stub_arm("SculptArm", splats=False)
+        return stub_arm("SculptArm")
     if name == "full_body":
         from ..character.core.full_body import zanatomy_body
 

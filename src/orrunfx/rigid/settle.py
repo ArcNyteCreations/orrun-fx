@@ -59,7 +59,6 @@ class MeshShape:
     thickness; and land (an open sheet that looks up) is solid below."""
 
     def __init__(self, P: np.ndarray, T: np.ndarray):
-        from ..core import native
         from ..unified.meshquery import MeshQuery
         from ..unified.meshsdf import weld
 
@@ -67,7 +66,7 @@ class MeshShape:
         if not len(self.T):
             raise SettleError("it has no faces")
         # thousands of small questions: a trip to the graphics card for each would take minutes
-        self.mesh = MeshQuery(self.P, self.T, engine_="core" if native.wants("MeshBvh") else None)
+        self.mesh = MeshQuery(self.P, self.T, engine_="core")
         used = self.P[np.unique(self.T)]
         self.lo, self.hi = used.min(0), used.max(0)
         self.size = float((self.hi - self.lo).max())

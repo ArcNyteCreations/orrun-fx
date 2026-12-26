@@ -8,8 +8,7 @@ round (2026-12-16): its own hardening modulus fitted to Abele & Gow's compaction
 1975: 0.1 g/cm^3 snow reaches 0.3 at 1 bar and 0.5 at 10 bar; 0.2 reaches 0.4 at 1 bar; loading rate has no
 significant effect), Scapozza's (2004) Young's modulus against density, E = 0.1873 MPa exp(0.0149 rho), as a
 stiffening with compaction (capped: cost), cohesion lost to dilation and grown back while snow is pressed (a
-stylised sintering), and a starting state with cohesion. The old snow (Stomakhin et al. 2013, ``snow``) stays
-for scenes made with it.
+stylised sintering), and a starting state with cohesion.
 
 Every number an artist sets is a physical one (pascals, degrees, pascal-seconds), so a preset can be checked
 against the lab: the sand's friction angle against its angle of repose and column collapse runout, the mud's
@@ -23,8 +22,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-KINDS = {"jelly": 0, "snow": 1, "sand": 2, "mud": 3, "cam_clay": 4}
-SNOW_KINDS = ("snow", "cam_clay")  # stiffen as they pack (the explicit step reads the stiffest back)
+KINDS = {"jelly": 0, "sand": 2, "mud": 3, "cam_clay": 4}
 MAT = 16
 
 
@@ -35,8 +33,6 @@ class Material:
     stiffness: float  # Young's modulus [Pa]
     poisson: float
     friction_angle: float = 0.0  # sand: internal friction [degrees]
-    compression: float = 0.0  # snow: critical compression (theta_c) before it packs
-    stretch: float = 0.0  # snow: critical stretch (theta_s) before it breaks
     hardening: float = 0.0  # snow: how much stiffer packed snow gets (xi)
     max_hardening: float = 1.0  # snow: most its stiffness may grow (x)
     min_hardening: float = 1.0  # snow: least (broken snow, x)
@@ -80,10 +76,6 @@ PRESETS: dict[str, Material] = {
     # mineral grains; matte; drawn as grains
     "sand": Material("sand", 1600.0, 3.5e5, 0.3, friction_angle=32.0, colour=(0.78, 0.67, 0.49),
                      colour2=(0.58, 0.48, 0.34), roughness=0.95, grains=16),
-    # wet packing snow: Stomakhin et al. 2013's reference values (the first snow; scenes made with it keep it)
-    "snow": Material("snow", 400.0, 1.4e5, 0.2, compression=2.5e-2, stretch=7.5e-3, hardening=10.0,
-                     max_hardening=20.0, min_hardening=0.1, colour=(0.90, 0.92, 0.95), colour2=(0.78, 0.83, 0.92),
-                     roughness=0.6),
     # fresh cold powder (docs/MPM.md "Snow"): 100 kg/m^3 (new snow 50-120); E from Scapozza 2004 at 100 kg/m^3;
     # 33 degrees and tension beta p0 = 0.45 kPa with 7 cm strength patches (snow look round 3, Gus: at 30 degrees
     # and 0.3 kPa a dropped block settled into a 17 degree sand-like heap; now 37 degrees, footprint 1.9x; still
@@ -163,9 +155,7 @@ def record(m: Material, particle_volume: float, closes: bool = False) -> np.ndar
     r = np.zeros(MAT, np.float32)
     r[0], r[1], r[2] = KINDS[m.kind], mu, lam
     r[3], r[4] = m.density * particle_volume, particle_volume
-    if m.kind == "snow":
-        r[8], r[9], r[10], r[11], r[12] = m.compression, m.stretch, m.hardening, m.max_hardening, m.min_hardening
-    elif m.kind == "sand":
+    if m.kind == "sand":
         s = math.sin(math.radians(m.friction_angle))
         r[8] = math.sqrt(2.0 / 3.0) * 2.0 * s / (3.0 - s)  # Drucker-Prager cone matched to Mohr-Coulomb (Klar 2016)
     elif m.kind == "mud":
@@ -238,8 +228,8 @@ def poured_starts(m: Material, starts: np.ndarray, dense: np.ndarray) -> np.ndar
 
 
 def plastic_start(m: Material) -> tuple[float, float]:
-    """A particle's plastic state at rest: snow J_p = 1, sand's volume correction 0, Cam-Clay snow (ln J_p,
+    """A particle's plastic state at rest: sand's volume correction 0, Cam-Clay snow (ln J_p,
     cohesion 1: whole)."""
     if m.kind == "cam_clay":
         return (cam_clay_start(m), 1.0)
-    return (1.0, 0.0) if m.kind == "snow" else (0.0, 0.0)
+    return (0.0, 0.0)
