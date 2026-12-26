@@ -536,7 +536,7 @@ is built for shaders: the Graph gets shader nodes as another node group.
 | Missing area | Home | Notes |
 | --- | --- | --- |
 | Universal transform, locks, delta | Transform tray | Needs one pose per object, a core change. |
-| Parenting, collections | Relations tray, Find groups | Format change: a scene-format migration plus an old file in `tests/data/scenes/`. |
+| Parenting, collections | Relations tray, Find groups | Format change: a scene-format migration. |
 | Visibility and ray flags | Visibility tray | Needs Orrun Render support. Pass to Cycles via USD. |
 | Viewport display per object | Viewport display tray | Wire, X-ray and colour view modes come first. |
 | Motion paths | Motion paths tray | Drawn in the shot as cyan data. |
@@ -619,7 +619,7 @@ Reading the counts:
 
 - Check the 9 Unverified rows in the running app and update this page.
 - Pick the universal object (gap 1) as the first UI build: it unblocks the first five trays and needs a format
-  migration, so it should come with an old scene in `tests/data/scenes/` (`SCENE_FORMAT.md`).
+  migration (`SCENE_FORMAT.md`).
 - Keep this page in step with `FEATURE_PARITY.md`. If a row here is Have and that page says Add, fix whichever is wrong.
 - Mockups of the trays should go through the judges before any code, as for the other Stage panels.
 

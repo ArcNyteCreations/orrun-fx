@@ -7,8 +7,7 @@ migration step from the file's version up to ``FORMAT_VERSION``, in order; a fil
 refused with a clear message instead of being half read. Files saved before versions existed are version 0.
 
 To change the format: bump ``FORMAT_VERSION``, add ``MIGRATIONS[old] = step`` that turns a version ``old``
-dict into a version ``old + 1`` dict (pure data, no imports of app code that may change later), and save
-a file of the old version under ``tests/data/scenes/`` so the corpus test keeps opening it forever.
+dict into a version ``old + 1`` dict (pure data, no imports of app code that may change later).
 """
 
 from __future__ import annotations

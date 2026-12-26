@@ -38,25 +38,24 @@ binding system.
   missing that one kernel.
 - **Tests work without the build; the app does not.** `native.available()` is false when the wheel is missing, and
   `ORRUNFX_NATIVE=0` forces the twins. A Windows venv gets the prebuilt wheel from release
-  `core-wheel-<git tree hash of native/orrunfx-core>` (`pip install` the `.whl`). The main CI jobs run without the wheel, so the twins stay tested; the
-  `Compiled core` jobs build it on Linux and Windows and set `ORRUNFX_REQUIRE_NATIVE=1`. Until wheels are
+  `core-wheel-<git tree hash of native/orrunfx-core>` (`pip install` the `.whl`). Every CI job that runs the app's tests installs
+  the wheel and sets `ORRUNFX_REQUIRE_NATIVE=1` (owner 2026-12-25: no testing of the fallback). Until wheels are
   published for every platform (B50: abi3 wheels for manylinux and macOS arm64), source and pip installs run
   the twins, 2 to 30x slower for LOD and splat work, and without stdlib zstd (Python 3.13) the frame cache
   writes raw. So no feature may require the core, except the ones under "Compiled only"; build it with
   `maturin develop` (below) for full speed.
-- **CI and render jobs require the core.** GPU, look, render and character jobs build it with
-  `.github/actions/native-core` right after their install step (it downloads the prebuilt Windows wheel that
+- **CI and render jobs require the core.** The test jobs and the GPU, look, render and character jobs get it from
+  `.github/actions/native-core` right after their install step (it downloads the prebuilt wheel that
   `core-wheel-windows.yml` publishes per core source tree, else builds; the Obelisk PC has no Rust), which also sets `ORRUNFX_REQUIRE_NATIVE=1`: with
   that flag a missing wheel is an `ImportError`, not a silent numpy fallback (a head scan ran 10-20 minutes that
   way). `ORRUNFX_NATIVE=0` is the explicit opt-out. `tests/cloud/test_native_core_required.py` fails a workflow that
-  installs the app without the action unless it is on its `TWINS_ON_PURPOSE` list (test shards, UI jobs). Heavy loops
+  installs the app without the action unless it is on its `TWINS_ON_PURPOSE` list . Heavy loops
   that still have no kernel: docs/audit/NATIVE_AUDIT.md.
 - **Compiled only** (owner decision 2026-12-15): Sculpt mode's brushes (`SculptStroke`, `sculpt_correction`,
   `sculpt_correction_stats`, `sculpt_changed`; docs/SCULPT_MODE.md "On bricks") have no numpy twin. They are
   listed in `native.COMPILED_ONLY`; without the core the mode says so and does not open, the commands refuse
   with a readable error. The same goes for `fbx_scene` (ufbx, the FBX reader; docs/INTERCHANGE.md): every other format
-  works without the core. Without it `tests/sculpt`, `tests/app/test_sculpt_mode.py` and the FBX tests skip (the `Compiled core` job
-  runs them).
+  works without the core. Without it `tests/sculpt`, `tests/app/test_sculpt_mode.py` and the FBX tests skip.
 - **A kernel earns its place with a number.** It must be at least 1.5x faster than its numpy twin on
   1M elements (`test_phase1_gate_native_beats_numpy`; the limit fails only nightly, like every speed limit).
   If plain numpy is as fast, keep only numpy. A new kernel adds its case to `native/orrunfx-core/bench/kernels.py`
@@ -85,7 +84,7 @@ maturin build --release --locked -m native/orrunfx-core/Cargo.toml -o dist-nativ
 ```
 
 You need a Rust toolchain from rustup (stable). The PC runners need it once, or they can install the wheel
-that the `Compiled core / windows-latest` job uploads. The Windows app build (`windows-app.yml`) builds and
+of release `core-wheel-<tree hash>`. The Windows app build (`windows-app.yml`) builds and
 installs the wheel before PyInstaller, and `orrunfx.spec` freezes it in (about 1 MB). The installed app's
 `--self-test` report says which kernels run (`checks.native_core.compiled`).
 

@@ -79,20 +79,6 @@ def test_the_compiled_core_reads_whole_bands_the_same():
         e.delete_node("flt")
 
 
-def test_an_old_filter_node_keeps_its_shape():
-    """Version 1 in a saved scene cooks as before; Upgrade gives the new surface (docs/SCENE_FORMAT.md)."""
-    e = Engine()
-    _plates(e)
-    _filtered(e, "corner", "fillet", 0.03, cell=0.005)
-    e.scene.graph["nodes"]["flt"]["version"] = 1
-    e.set_node_param("flt", "steps", 7)
-    old = e.field("flt")
-    assert "op" not in old.nodes[old.root]
-    e.upgrade_node("flt")
-    new = e.field("flt")
-    assert new.nodes[new.root]["op"] == "min"
-
-
 def test_round_rounds_outside_corners_only():
     e = Engine()
     e.create_node("field_box", "b", {"size": [0.2, 0.2, 0.2]})

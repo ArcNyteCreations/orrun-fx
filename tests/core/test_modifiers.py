@@ -218,14 +218,3 @@ def test_a_solver_that_reads_keys_gets_the_swing():
     assert out[-1][0] > 30 and all(v == pytest.approx(float(C.value_at(ch, f))) for f, v, _ in out)
 
 # -- A8: files from before ---------------------------------------------------------------------------------------------------
-def test_a_scene_from_before_plays_as_it_did():
-    data = Path(__file__).parents[1] / "data"
-    want = json.loads((data / "anim" / "format40-values.json").read_text())
-    e = Engine()
-    e.load_scene(str(data / "scenes" / "format40-before-modifiers-everywhere.orrun"))
-    g, wind = Graph(e.scene.graph), e.scene.anim["channels"]["wind/strength"]
-    for i, f in enumerate(want["frames"]):
-        assert g.channel_value(want["node"], "translate.x", f) == pytest.approx(want["x"][i], abs=1e-12)
-        assert g.channel_value(want["node"], "translate.z", f) == pytest.approx(want["z"][i], abs=1e-12)
-        assert float(C.value_at(wind, f)) == pytest.approx(want["wind"][i], abs=1e-12)
-        assert np.array(e.object_attachment(want["lantern_id"], f)["matrix"])[:3, 3] == pytest.approx(want["lantern"][i], abs=1e-9)

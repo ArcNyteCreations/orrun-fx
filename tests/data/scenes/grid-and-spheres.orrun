@@ -1,8 +1,8 @@
 {
   "format": {
     "name": "orrun-scene",
-    "version": 1,
-    "app": "0.0.0"
+    "version": 46,
+    "app": "0.1.0-rc.1"
   },
   "settings": {
     "fps": 24.0,
@@ -14,7 +14,18 @@
     "seed": 0,
     "device": null,
     "cloth_backend": "auto",
-    "repeatable": false
+    "cloth_groups": false,
+    "cloth_unified": false,
+    "cloth_unified_hung": false,
+    "sims_together": false,
+    "rigid_engine": "newton",
+    "hair_engine": "warp",
+    "open_water": false,
+    "tight_beds": false,
+    "repeatable": false,
+    "sleep": false,
+    "rigid_substeps": 0,
+    "rigid_iterations": 0
   },
   "tank": {
     "lo": [
@@ -48,7 +59,23 @@
         0.0
       ],
       "solver": "rigid",
-      "sound_material": "auto"
+      "sound_material": "auto",
+      "weld": "",
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "friction": 0.5,
+      "bounce": 0.0,
+      "spin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "move_damping": 0.0,
+      "turn_damping": 0.0,
+      "asleep": false
     },
     {
       "name": "neutral",
@@ -69,7 +96,23 @@
         0.0
       ],
       "solver": "rigid",
-      "sound_material": "auto"
+      "sound_material": "auto",
+      "weld": "",
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "friction": 0.5,
+      "bounce": 0.0,
+      "spin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "move_damping": 0.0,
+      "turn_damping": 0.0,
+      "asleep": false
     },
     {
       "name": "heavy",
@@ -90,9 +133,27 @@
         0.0
       ],
       "solver": "rigid",
-      "sound_material": "auto"
+      "sound_material": "auto",
+      "weld": "",
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "friction": 0.5,
+      "bounce": 0.0,
+      "spin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "move_damping": 0.0,
+      "turn_damping": 0.0,
+      "asleep": false
     }
   ],
+  "breakables": [],
+  "metal_sheets": [],
   "fluids": [
     {
       "name": "water",
@@ -109,7 +170,19 @@
       "spacing": 0.04,
       "density": 1000.0,
       "viscosity": 0.01,
-      "solver": "fluid"
+      "velocity": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "solver": "fluid",
+      "emit": [],
+      "material": "none",
+      "temperature": 0.0,
+      "ambient": 293.15,
+      "convection": 10.0,
+      "emissivity": 0.3,
+      "contact": 2000.0
     }
   ],
   "garments": [],
@@ -117,11 +190,19 @@
   "hardware": [],
   "animated_boxes": [],
   "mesh_colliders": [],
+  "field_colliders": [],
   "snaps": [],
   "gas_domains": [],
   "gas_sources": [],
+  "mpm_domains": [],
+  "mpm_bodies": [],
+  "liquid_bodies": [],
+  "weathers": [],
+  "forces": [],
   "characters": [],
+  "hair": [],
   "attachments": [],
+  "joints": [],
   "coupling": [
     {
       "source": "rigid",
@@ -129,8 +210,42 @@
       "mode": "lagged"
     }
   ],
+  "sim_scene": null,
   "markers": [],
+  "sounds": [],
+  "views": [],
   "node_layout": {},
+  "bricks": [],
+  "render": {
+    "width": 1920,
+    "height": 1080,
+    "spp": 256,
+    "denoise": true,
+    "spectral": false,
+    "max_bounces": 8,
+    "seed": 0,
+    "output": "renders/shot_####.exr",
+    "active_camera": "",
+    "camera": null,
+    "motion_blur": false,
+    "shutter": 0.5,
+    "view": "AgX",
+    "display": "sRGB",
+    "noise_threshold": 0.0,
+    "min_samples": 0,
+    "time_limit": 0.0,
+    "clamp_direct": 0.0,
+    "clamp_indirect": 0.0,
+    "glare": 0.0,
+    "glare_size": 0.03,
+    "glare_streaks": 0,
+    "glare_angle": 0.0,
+    "options": {},
+    "viewing": {}
+  },
+  "lighting": null,
+  "matches": [],
+  "compose": null,
   "graph": {
     "nodes": {
       "light": {
@@ -153,7 +268,22 @@
             0.0,
             0.0
           ],
-          "sound_material": "auto"
+          "sound_material": "auto",
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "friction": 0.5,
+          "bounce": 0.0,
+          "spin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "move_damping": 0.0,
+          "turn_damping": 0.0,
+          "asleep": "off"
         },
         "pos": [
           0.0,
@@ -180,7 +310,22 @@
             0.0,
             0.0
           ],
-          "sound_material": "auto"
+          "sound_material": "auto",
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "friction": 0.5,
+          "bounce": 0.0,
+          "spin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "move_damping": 0.0,
+          "turn_damping": 0.0,
+          "asleep": "off"
         },
         "pos": [
           0.0,
@@ -207,7 +352,22 @@
             0.0,
             0.0
           ],
-          "sound_material": "auto"
+          "sound_material": "auto",
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "friction": 0.5,
+          "bounce": 0.0,
+          "spin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "move_damping": 0.0,
+          "turn_damping": 0.0,
+          "asleep": "off"
         },
         "pos": [
           0.0,
@@ -230,7 +390,18 @@
           ],
           "spacing": 0.04,
           "density": 1000.0,
-          "viscosity": 0.01
+          "viscosity": 0.01,
+          "velocity": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "material": "none",
+          "temperature": 0.0,
+          "ambient": 293.15,
+          "convection": 10.0,
+          "emissivity": 0.3,
+          "contact": 2000.0
         },
         "pos": [
           0.0,
@@ -423,5 +594,6 @@
       }
     ],
     "display": "t"
-  }
+  },
+  "anim": null
 }

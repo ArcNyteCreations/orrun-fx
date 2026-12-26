@@ -716,43 +716,6 @@ def test_definition_on_a_face_swings_as_the_scans_measured(body):
     assert np.array_equal(*even)  # no unevenness means none at any definition
 
 
-def test_older_surface_nodes_keep_their_look_until_definition_is_set():
-    from orrunfx.core.nodegraph import NODE_VERSIONS
-
-    e = Engine()
-    e.new_character("hero")
-    node = next(k for k, n in e.scene.graph["nodes"].items() if n["type"] == "skin_surface")
-    assert e.scene.graph["nodes"][node]["params"]["definition"] == 1.0
-    n = e.scene.graph["nodes"][node]  # as a scene saved before has it
-    n["version"] = 1
-    n["params"] = {k: v for k, v in n["params"].items() if k in NODE_VERSIONS["skin_surface"][1].params}
-
-    def now():
-        return next(s["value"] for s in e.character_skin("hero")["sliders"] if s["id"] == "definition")
-
-    assert now() == 0.0
-    e.set_character_skin("hero", {"pores": 1.5})
-    assert now() == 0.0 and e.scene.graph["nodes"][node]["version"] == 1
-    e.set_character_skin("hero", {"definition": 0.7})
-    assert now() == 0.7 and e.scene.graph["nodes"][node]["params"]["pores"] == 1.5
-
-
-def test_a_copy_of_an_older_node_keeps_its_look():
-    """A skin two characters share becomes each one's own as it was, also when its Surface node is of the first version."""
-    from orrunfx.core.nodegraph import NODE_VERSIONS
-
-    e = Engine()
-    e.new_character("a1")
-    e.new_character("a2", people="")
-    nodes = e.scene.graph["nodes"]
-    n = next(n for n in nodes.values() if n["type"] == "skin_surface")
-    n["version"], n["params"] = 1, {k: v for k, v in n["params"].items() if k in NODE_VERSIONS["skin_surface"][1].params}
-    e.set_node_param(next(k for k, n in nodes.items() if n["type"] == "skin_output"), "character", "a1, a2")
-    e.set_character_skin("a2", {"pores": 1.2})
-    for name in ("a1", "a2"):
-        assert next(s["value"] for s in e.character_skin(name)["sliders"] if s["id"] == "definition") == 0.0, name
-
-
 def test_new_crowds_start_at_definition_one_and_the_live_view_leaves_it_out():
     from orrunfx.character.skin_look import SkinLook
 

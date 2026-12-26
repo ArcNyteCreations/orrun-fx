@@ -55,7 +55,7 @@ test files the queued change can reach (heavy tests included), the nightly runs 
 | Windows tests | the same files, Python 3.13, quick tier | full, Python 3.12 and 3.13 |
 | Timing tests (`serial`) | not run (their limits only warn on PRs) | run alone, limits enforced nightly |
 | Static checks (ruff, ty ratchet, lock, pins) | yes | yes |
-| Compiled core (wheel + core tests) | Linux, only if `native/` or `core` changed | Linux and Windows |
+| Compiled core | every test job runs on it (prebuilt wheel, `.github/actions/native-core`) | the same; the merge queue also runs its timing tests |
 | Rust checks and fuzz | only if `native/` changed (60 s fuzz) | always (10 min fuzz nightly) |
 | Audio | Linux, only if audio code changed | Linux and Windows |
 | ZOZO, Blender | only if code they test changed | always |

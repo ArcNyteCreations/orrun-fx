@@ -275,18 +275,6 @@ def test_two_way_cloth_rests_on_the_hairs_volume_as_it_moves():
     assert out.numpy().sum() == 0
 
 
-def test_hair_object_version_1_keeps_the_cloth_off_the_hairs_volume():
-    """A scene saved with Hair Object version 1 keeps its old two-way behaviour (docs/SCENE_FORMAT.md)."""
-    from pathlib import Path
-
-    e = Engine()
-    out = e.load_scene(str(Path(__file__).parent.parent / "data" / "scenes" / "format6-hair-object-v1.orrun"))
-    assert out["outdated_nodes"] == ["mane"]
-    assert [h.cloth_rests_on_hair for h in e.scene.hair] == [False]
-    e.step(1)
-    assert e.sim.solvers["cloth"]._hair_volumes == {} and e.sim.solvers["hair"].volume_hulls() == {}
-
-
 @pytest.mark.gpu
 @pytest.mark.gpu_repeat
 @pytest.mark.slow

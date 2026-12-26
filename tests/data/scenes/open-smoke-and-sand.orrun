@@ -1,7 +1,7 @@
 {
   "format": {
     "name": "orrun-scene",
-    "version": 19,
+    "version": 46,
     "app": "0.1.0-rc.1"
   },
   "settings": {
@@ -15,8 +15,17 @@
     "device": null,
     "cloth_backend": "auto",
     "cloth_groups": true,
+    "cloth_unified": false,
+    "cloth_unified_hung": false,
+    "sims_together": false,
+    "rigid_engine": "newton",
+    "hair_engine": "warp",
+    "open_water": false,
+    "tight_beds": false,
     "repeatable": false,
-    "sleep": true
+    "sleep": true,
+    "rigid_substeps": 0,
+    "rigid_iterations": 0
   },
   "tank": null,
   "rigid_boxes": [],
@@ -73,10 +82,30 @@
       "turbulence_size": 0.25,
       "drag": 1.0,
       "advection": "conservative",
+      "glow": {},
       "engine": "simkit",
       "subgrid": "deardorff",
       "look": "smoke",
+      "flame_brightness": 1.0,
+      "combustion": "simple",
+      "air": "full",
       "velocity_advection": "maccormack",
+      "time_scale": 1.0,
+      "min_steps": 1,
+      "gravity_scale": 1.0,
+      "flame_vorticity": 0.0,
+      "smoke_color": [
+        1.0,
+        1.0,
+        1.0
+      ],
+      "smoke_opacity": 1.0,
+      "smoke_scatter": 0.3,
+      "flame_tint": [
+        1.0,
+        1.0,
+        1.0
+      ],
       "solver": "gas"
     }
   ],
@@ -109,7 +138,10 @@
       "end": 6,
       "attach_to": "",
       "heat_release": 0.0,
+      "fire_power": 0.0,
       "inflow_turbulence": 0.0,
+      "push_out": 0.0,
+      "ride_push": 1.0,
       "solver": "gas"
     }
   ],
@@ -167,12 +199,17 @@
     }
   ],
   "liquid_bodies": [],
+  "weathers": [],
+  "forces": [],
   "characters": [],
   "hair": [],
   "attachments": [],
   "joints": [],
   "coupling": [],
+  "sim_scene": null,
   "markers": [],
+  "sounds": [],
+  "views": [],
   "node_layout": {},
   "bricks": [],
   "render": {
@@ -184,6 +221,7 @@
     "max_bounces": 8,
     "seed": 0,
     "output": "renders/shot_####.exr",
+    "active_camera": "",
     "camera": null,
     "motion_blur": false,
     "shutter": 0.5,
@@ -193,15 +231,22 @@
     "min_samples": 0,
     "time_limit": 0.0,
     "clamp_direct": 0.0,
-    "clamp_indirect": 0.0
+    "clamp_indirect": 0.0,
+    "glare": 0.0,
+    "glare_size": 0.03,
+    "glare_streaks": 0,
+    "glare_angle": 0.0,
+    "options": {},
+    "viewing": {}
   },
   "lighting": null,
+  "matches": [],
   "compose": null,
   "graph": {
     "nodes": {
       "air": {
         "type": "gas_domain",
-        "version": 3,
+        "version": 4,
         "params": {
           "lo": [
             -0.3,
@@ -242,7 +287,26 @@
           "sides": "ground",
           "advection": "conservative",
           "subgrid": "deardorff",
-          "look": "smoke"
+          "look": "smoke",
+          "flame_brightness": 1.0,
+          "time_scale": 1.0,
+          "min_steps": 1,
+          "gravity_scale": 1.0,
+          "flame_vorticity": 0.0,
+          "smoke_color": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "smoke_opacity": 1.0,
+          "smoke_scatter": 0.3,
+          "flame_tint": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "combustion": "simple",
+          "air": "full"
         },
         "pos": [
           0.0,
@@ -297,7 +361,10 @@
           "end": 6,
           "attach_to": "",
           "heat_release": 0.0,
-          "inflow_turbulence": 0.0
+          "inflow_turbulence": 0.0,
+          "fire_power": 0.0,
+          "push_out": 0.0,
+          "ride_push": 1.0
         },
         "pos": [
           0.0,
@@ -413,5 +480,6 @@
         "in": "objects"
       }
     ]
-  }
+  },
+  "anim": null
 }

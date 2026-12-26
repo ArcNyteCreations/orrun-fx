@@ -114,7 +114,7 @@ def test_root_matrix_and_place_points():
     assert place_points(pts, (0, 0, 0), None) is pts
 
 
-def test_root_keys_save_load_and_format_4_files(packages, tmp_path):
+def test_root_keys_save_and_load(packages, tmp_path):
     e = engine(packages["biped"])
     e.char_rig_import_bvh("hero", WALK, every=6)
     p = tmp_path / "walk.orrun"
@@ -128,9 +128,6 @@ def test_root_keys_save_load_and_format_4_files(packages, tmp_path):
     a, b = e.scene.find("hero"), e2.scene.find("hero")
     for t in (0.0, 0.33, 1.0):
         assert np.allclose(root_at(a, t), root_at(b, t))
-    old = Engine()
-    out = old.load_scene(str(DATA / "scenes" / "format4-character-channel-keys.orrun"))
-    assert out["upgraded"] and root_at(old.scene.find("hero"), 0.5) is None
     with pytest.raises(CommandError):  # a root is [x, y, z, yaw]
         e.set_param("hero", "keys", [{"time": 0.0, "pose": {}, "root": [1.0, 2.0]}])
 

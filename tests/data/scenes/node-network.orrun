@@ -1,7 +1,7 @@
 {
   "format": {
     "name": "orrun-scene",
-    "version": 12,
+    "version": 46,
     "app": "0.1.0-rc.1"
   },
   "settings": {
@@ -14,8 +14,18 @@
     "seed": 0,
     "device": null,
     "cloth_backend": "auto",
+    "cloth_groups": false,
+    "cloth_unified": false,
+    "cloth_unified_hung": false,
+    "sims_together": false,
+    "rigid_engine": "newton",
+    "hair_engine": "warp",
+    "open_water": false,
+    "tight_beds": false,
     "repeatable": false,
-    "sleep": true
+    "sleep": false,
+    "rigid_substeps": 0,
+    "rigid_iterations": 0
   },
   "tank": {
     "lo": [
@@ -50,7 +60,22 @@
       ],
       "solver": "rigid",
       "sound_material": "auto",
-      "weld": ""
+      "weld": "",
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "friction": 0.5,
+      "bounce": 0.0,
+      "spin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "move_damping": 0.0,
+      "turn_damping": 0.0,
+      "asleep": false
     },
     {
       "name": "neutral",
@@ -72,7 +97,22 @@
       ],
       "solver": "rigid",
       "sound_material": "auto",
-      "weld": ""
+      "weld": "",
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "friction": 0.5,
+      "bounce": 0.0,
+      "spin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "move_damping": 0.0,
+      "turn_damping": 0.0,
+      "asleep": false
     },
     {
       "name": "heavy",
@@ -94,7 +134,22 @@
       ],
       "solver": "rigid",
       "sound_material": "auto",
-      "weld": ""
+      "weld": "",
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "friction": 0.5,
+      "bounce": 0.0,
+      "spin": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "move_damping": 0.0,
+      "turn_damping": 0.0,
+      "asleep": false
     }
   ],
   "breakables": [],
@@ -141,6 +196,9 @@
   "gas_sources": [],
   "mpm_domains": [],
   "mpm_bodies": [],
+  "liquid_bodies": [],
+  "weathers": [],
+  "forces": [],
   "characters": [],
   "hair": [],
   "attachments": [],
@@ -152,31 +210,42 @@
       "mode": "lagged"
     }
   ],
-  "markers": [
-    {
-      "frame": 12,
-      "name": "hit",
-      "note": "heavy lands"
-    }
-  ],
+  "sim_scene": null,
+  "markers": [],
+  "sounds": [],
+  "views": [],
   "node_layout": {},
-  "bricks": [
-    {
-      "name": "rock_bricks",
-      "store": "sha256:d052b2296c94b8f6766ff6377b05f53db72094ae9f504a9408b78d021dd4912c"
-    }
-  ],
+  "bricks": [],
   "render": {
-    "width": 640,
-    "height": 360,
-    "spp": 16,
+    "width": 1920,
+    "height": 1080,
+    "spp": 256,
     "denoise": true,
     "spectral": false,
     "max_bounces": 8,
     "seed": 0,
     "output": "renders/shot_####.exr",
-    "camera": null
+    "active_camera": "",
+    "camera": null,
+    "motion_blur": false,
+    "shutter": 0.5,
+    "view": "AgX",
+    "display": "sRGB",
+    "noise_threshold": 0.0,
+    "min_samples": 0,
+    "time_limit": 0.0,
+    "clamp_direct": 0.0,
+    "clamp_indirect": 0.0,
+    "glare": 0.0,
+    "glare_size": 0.03,
+    "glare_streaks": 0,
+    "glare_angle": 0.0,
+    "options": {},
+    "viewing": {}
   },
+  "lighting": null,
+  "matches": [],
+  "compose": null,
   "graph": {
     "nodes": {
       "light": {
@@ -199,7 +268,22 @@
             0.0,
             0.0
           ],
-          "sound_material": "auto"
+          "sound_material": "auto",
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "friction": 0.5,
+          "bounce": 0.0,
+          "spin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "move_damping": 0.0,
+          "turn_damping": 0.0,
+          "asleep": "off"
         },
         "pos": [
           0.0,
@@ -226,7 +310,22 @@
             0.0,
             0.0
           ],
-          "sound_material": "auto"
+          "sound_material": "auto",
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "friction": 0.5,
+          "bounce": 0.0,
+          "spin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "move_damping": 0.0,
+          "turn_damping": 0.0,
+          "asleep": "off"
         },
         "pos": [
           0.0,
@@ -253,7 +352,22 @@
             0.0,
             0.0
           ],
-          "sound_material": "auto"
+          "sound_material": "auto",
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "friction": 0.5,
+          "bounce": 0.0,
+          "spin": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "move_damping": 0.0,
+          "turn_damping": 0.0,
+          "asleep": "off"
         },
         "pos": [
           0.0,
@@ -341,31 +455,79 @@
           124.0
         ]
       },
-      "rock": {
-        "type": "field_box",
+      "g": {
+        "type": "grid",
         "version": 1,
         "params": {
           "size": [
-            1.0,
-            1.0,
-            1.0
+            1,
+            1,
+            0
           ],
-          "corner_radius": 0.0,
+          "rows": 4,
+          "columns": 4,
           "center": [
             0.0,
             0.0,
             0.0
           ],
-          "rotation": [
-            0.0,
-            0.0,
-            0.0
-          ]
+          "plane": "XY"
         },
         "pos": [
           0.0,
           310.0
-        ]
+        ],
+        "flags": {
+          "template": true
+        }
+      },
+      "t": {
+        "type": "transform_geometry",
+        "version": 1,
+        "params": {
+          "translate": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "rotate": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "scale": [
+            1.0,
+            1.0,
+            1.0
+          ],
+          "pivot": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "group": ""
+        },
+        "pos": [
+          130.0,
+          0.0
+        ],
+        "anim": {
+          "translate.z": [
+            [
+              0,
+              0.0,
+              "smooth"
+            ],
+            [
+              24,
+              0.5,
+              "smooth"
+            ]
+          ]
+        },
+        "expr": {
+          "rotate.z": "F*2"
+        }
       }
     },
     "links": [
@@ -423,7 +585,15 @@
         "to": "fluid_solver",
         "in": "coupled in",
         "mode": "lagged"
+      },
+      {
+        "from": "g",
+        "out": "geometry",
+        "to": "t",
+        "in": "geometry"
       }
-    ]
-  }
+    ],
+    "display": "t"
+  },
+  "anim": null
 }

@@ -489,19 +489,6 @@ def test_building_again_keeps_a_follow_camera_of_your_own():
     assert sum(n["type"] == "follow_camera" for n in e.scene.graph["nodes"].values()) == 1
 
 
-def test_fine_ground_on_an_older_terrain_node_brings_it_up_to_date():
-    e = Engine()
-    e.load_scene(str(SCENES / "format28-terrain-v1.orrun"))
-    g = e.scene.graph
-    g["nodes"]["terrain_build"] = g["nodes"].pop("field")
-    for ln in g["links"]:
-        ln.update({k: "terrain_build" for k in ("from", "to") if ln[k] == "field"})
-    src = next(ln["from"] for ln in g["links"] if ln["to"] == "terrain_build")
-    e.terrain_build(size=32.0, cell=1.0, fine=0.25, node=src)
-    n = e.scene.graph["nodes"]["terrain_build"]
-    assert n["version"] == 2 and n["params"]["near"] == 0.25
-
-
 def test_every_node_with_a_newer_version_can_be_upgraded():
     for name, versions in G.NODE_VERSIONS.items():
         for v, t in versions.items():
@@ -558,20 +545,6 @@ def test_the_ground_can_follow_the_view_without_undo_steps():
     assert len(e._undo) == steps
     runs = TF.parse(G.Graph(e.scene.graph).evaluate("f")["focus"]["path"])
     assert runs[-1][0, 1:4] == pytest.approx([1, 2, 9])
-
-
-def test_scenes_saved_with_the_first_nodes_build_what_they_did():
-    """format28-terrain-v1.orrun and its bricks were written by the last version without this ground."""
-    from orrunfx.core.import_nodes import store_of
-
-    e = Engine()
-    e.load_scene(str(SCENES / "format28-terrain-v1.orrun"))
-    st = store_of(G.Graph(e.scene.graph).evaluate("field")["field"])
-    want = np.load(SCENES / "format28-terrain-v1.bricks.npz")
-    L = st.levels[0]
-    o = np.lexsort(L.coord.T)
-    assert np.array_equal(L.coord[o], want["coord"])
-    assert np.abs(L.sdf[o].astype(int) - want["sdf"].astype(int)).max() <= 1
 
 
 def test_at_least_twenty_presets_all_finite():

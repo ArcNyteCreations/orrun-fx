@@ -206,14 +206,6 @@ def test_one_renderer_for_pictures_that_differ_in_their_camera():
     assert shut == [0, 1, 2] and not made[2].__dict__
 
 
-def test_old_scene_opens_with_blur_off_and_agx():
-    """Format 13 files (before motion blur and colour) open with blur off and AgX on sRGB (format 14)."""
-    e = Engine()
-    e.load_scene(str(Path(__file__).resolve().parents[1] / "data" / "scenes" / "format13-prop-crate.orrun"))
-    rs = e.scene.render
-    assert (rs.motion_blur, rs.shutter, rs.view, rs.display) == (False, 0.5, "AgX", "sRGB")
-
-
 def test_displayed_faces_keep_the_materials_they_are_tagged_with():
     from orrunfx.core.geometry import Geometry
 

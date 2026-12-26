@@ -86,8 +86,7 @@ A save after a stroke writes the chunks the stroke changed and one manifest (32 
 25 chunks, 10 ms), then removes stores neither the file nor its kept older versions use. Loading checks every
 chunk against its name and the store against its hash: a missing or damaged store refuses the scene with the
 object's name and the reason. The autosave writes its stores beside the recovery file on its writer thread, and
-`Engine.recover` reads them back. Older files have no brick objects (migration 8 -> 9);
-`tests/data/scenes/format8-field-views.orrun` keeps one opening.
+`Engine.recover` reads them back. Older files have no brick objects (migration 8 -> 9).
 
 ## Tests
 

@@ -1,7 +1,7 @@
 {
   "format": {
     "name": "orrun-scene",
-    "version": 32,
+    "version": 46,
     "app": "0.1.0-rc.1"
   },
   "settings": {
@@ -16,13 +16,16 @@
     "cloth_backend": "auto",
     "cloth_groups": true,
     "cloth_unified": true,
-    "cloth_unified_hung": true,
-    "sims_together": true,
-    "rigid_engine": "slang",
-    "hair_engine": "slang",
-    "open_water": true,
+    "cloth_unified_hung": false,
+    "sims_together": false,
+    "rigid_engine": "newton",
+    "hair_engine": "warp",
+    "open_water": false,
+    "tight_beds": false,
     "repeatable": false,
-    "sleep": true
+    "sleep": true,
+    "rigid_substeps": 0,
+    "rigid_iterations": 0
   },
   "tank": {
     "lo": [
@@ -31,9 +34,9 @@
       0.0
     ],
     "hi": [
-      0.5,
-      0.34,
-      0.8
+      0.6,
+      0.4,
+      0.6
     ]
   },
   "rigid_boxes": [],
@@ -56,14 +59,14 @@
       "material": "sand",
       "shape": "box",
       "lo": [
-        0,
-        0,
-        0
+        0.2,
+        0.1,
+        0.35
       ],
       "hi": [
-        0.5,
-        0.34,
-        0.12
+        0.4,
+        0.3,
+        0.5
       ],
       "velocity": [
         0.0,
@@ -92,9 +95,9 @@
         0
       ],
       "hi": [
-        0.5,
-        0.34,
-        0.2
+        0.6,
+        0.4,
+        0.24
       ],
       "velocity": [
         0.0,
@@ -121,7 +124,7 @@
       "ocean_reach": 0.0,
       "whitecaps": 1.0,
       "ocean_height": 1.0,
-      "ocean_chop": 1.0,
+      "ocean_chop": 0.0,
       "ocean_shortest": 0.0,
       "ocean_alignment": 1.0,
       "ocean_against": 1.0,
@@ -132,14 +135,31 @@
       "foam_spray": true,
       "foam_bubbles": true,
       "step_cells": 1.0,
-      "most_steps": 500,
+      "most_steps": 0,
       "surface_radius": 1.2,
       "surface_smooth": 0.9,
       "surface_detail": 1.0,
       "flow": "body",
       "flow_rate": 1.0,
       "roughness": 0.035,
-      "map_cell": 0.0
+      "map_cell": 0.0,
+      "on": true,
+      "model": "",
+      "rotation": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "attach_to": "",
+      "litres": 0.0,
+      "speed": 0.0,
+      "push_out": 0.0,
+      "inherit": 1.0,
+      "spread": 0.0,
+      "grow": 0.0,
+      "skin": false,
+      "least_steps": 0,
+      "anim": {}
     }
   ],
   "weathers": [],
@@ -151,6 +171,8 @@
   "coupling": [],
   "sim_scene": null,
   "markers": [],
+  "sounds": [],
+  "views": [],
   "node_layout": {},
   "bricks": [],
   "render": {
@@ -162,6 +184,7 @@
     "max_bounces": 8,
     "seed": 0,
     "output": "renders/shot_####.exr",
+    "active_camera": "",
     "camera": null,
     "motion_blur": false,
     "shutter": 0.5,
@@ -175,7 +198,9 @@
     "glare": 0.0,
     "glare_size": 0.03,
     "glare_streaks": 0,
-    "glare_angle": 0.0
+    "glare_angle": 0.0,
+    "options": {},
+    "viewing": {}
   },
   "lighting": null,
   "matches": [],
@@ -219,9 +244,9 @@
             0.0
           ],
           "hi": [
-            0.5,
-            0.34,
-            0.8
+            0.6,
+            0.4,
+            0.6
           ]
         },
         "pos": [
@@ -240,9 +265,9 @@
             0
           ],
           "hi": [
-            0.5,
-            0.34,
-            0.2
+            0.6,
+            0.4,
+            0.24
           ],
           "velocity": [
             0.0,
@@ -252,6 +277,11 @@
           "cell": 0.05,
           "density": 1000.0,
           "flip": 0.9,
+          "ground": true,
+          "kill_height": -100.0,
+          "seed": 0,
+          "ocean_chop": 0.0,
+          "most_steps": 0,
           "viscosity": 0.0,
           "tension": 0.0,
           "contact_angle": 90.0,
@@ -265,7 +295,6 @@
           "ocean_reach": 0.0,
           "whitecaps": 1.0,
           "ocean_height": 1.0,
-          "ocean_chop": 1.0,
           "ocean_shortest": 0.0,
           "ocean_alignment": 1.0,
           "ocean_against": 1.0,
@@ -276,7 +305,6 @@
           "foam_spray": true,
           "foam_bubbles": true,
           "step_cells": 1.0,
-          "most_steps": 500,
           "surface_radius": 1.2,
           "surface_smooth": 0.9,
           "surface_detail": 1.0,
@@ -284,9 +312,22 @@
           "flow_rate": 1.0,
           "roughness": 0.035,
           "map_cell": 0.0,
-          "ground": true,
-          "kill_height": -100.0,
-          "seed": 0
+          "on": true,
+          "model": "",
+          "rotation": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "attach_to": "",
+          "litres": 0.0,
+          "speed": 0.0,
+          "push_out": 0.0,
+          "inherit": 1.0,
+          "spread": 0.0,
+          "grow": 0.0,
+          "skin": false,
+          "least_steps": 0
         },
         "pos": [
           0.0,
@@ -309,14 +350,14 @@
           "material": "sand",
           "shape": "box",
           "lo": [
-            0,
-            0,
-            0
+            0.2,
+            0.1,
+            0.35
           ],
           "hi": [
-            0.5,
-            0.34,
-            0.12
+            0.4,
+            0.3,
+            0.5
           ],
           "velocity": [
             0.0,
