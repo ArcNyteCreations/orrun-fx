@@ -308,7 +308,7 @@ def terrain(e: Engine, key: str) -> None:
     h = e._terrain(None)[1].sample(X, Y)["height"]
     wide = 0.62 * (x1 - x0)
     look(e, [0.0, 0.0, float(np.median(h))], wide + float(np.ptp(h)), 32.0, 24.0, 40.0)
-    e.apply_light_preset("golden_hour")
+    e.apply_light_preset("partly_cloudy")  # a real sky, and enough light to see the ground's own colours
 
 
 def rock(e: Engine, key: str) -> None:

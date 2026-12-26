@@ -131,7 +131,7 @@ Blender itself has none; its community add-on BlenderGIS does (GPL: read for its
 |---|---|---|
 | Real Snow: Coverage (share of the area) | the drawn area itself and its strength; *Holds to* bares steep ground | Better |
 | Real Snow: Height | *Depth* in metres, *Edge width*, *Uneven depth* | Better |
-| Real Snow: Selected Faces | *Lay on land*: outline, brush, line, spot, erase, or any mask | Better |
+| Real Snow: Selected Faces | Terrain page > Paint: outline, brush, line, spot, erase, or any mask | Better |
 | Its snow material (micro-displacement, experimental Cycles) | fresh, wind-packed and old snow with their own relief, dirt, soft grain and glints | Better |
 | Works on any object | land only; an MPM pour or Weather puts snow on other things | Other way |
 | Subsurface scattering in the snow's shader | its blur of the shading, no light through a thin rim | Not yet: true scattering in ground surfaces |

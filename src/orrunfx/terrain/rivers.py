@@ -138,16 +138,31 @@ def _falls(z: np.ndarray, s: np.ndarray) -> np.ndarray:
     return np.minimum.accumulate(gaussian_filter1d(z, k, mode="nearest")) - 1e-4 * s
 
 
+def _across(P: np.ndarray, far: float, ground) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """The land on a line across the way at each of its points, ``far`` metres to both sides: heights, how far aside, and which way that is."""
+    t = np.gradient(P, axis=0)
+    t /= np.maximum(np.linalg.norm(t, axis=1), 1e-9)[:, None]
+    off = np.linspace(-far, far, 9)
+    aside = np.stack([-t[:, 1], t[:, 0]], -1)
+    return ground(P[:, 0] + aside[:, 0] * off[:, None], P[:, 1] + aside[:, 1] * off[:, None]), off, aside
+
+
+def _in_its_bed(P: np.ndarray, far: float, ground) -> np.ndarray:
+    """A stream the land made, moved to the lowest ground beside it (evening its way out had cut its corners)."""
+    from scipy.ndimage import gaussian_filter1d
+
+    h, off, aside = _across(P, far, ground)
+    return P + aside * gaussian_filter1d(off[np.argmin(h, axis=0)], 1.5, mode="nearest")[:, None]
+
+
 def _reaches(line: np.ndarray, widths: np.ndarray | None, s: dict, ground, seed: int) -> list[Reach]:
     w = float(s["width"])
-    P = densify(line, max(w * 0.5, 0.5)) if widths is None else line
+    P = densify(line, max(w * 0.5, 0.5)) if widths is None else _in_its_bed(line, 2.0 * float(widths.max()), ground)
     base = Path(P)
-    vx, vy = base.points[:, 0], base.points[:, 1]
-    # the floor lies as low as the land across it does, wherever the line was drawn
-    t = np.gradient(base.points, axis=0)
-    t /= np.maximum(np.linalg.norm(t, axis=1), 1e-9)[:, None]
-    off = np.linspace(-0.5, 0.5, 9)[:, None] * max(float(s["floor"]), 2 * w)
-    z = np.quantile(ground(vx - t[:, 1] * off, vy + t[:, 0] * off), 0.3, axis=0)
+    if widths is None:  # the floor lies as low as the land across it does, wherever the line was drawn
+        z = np.quantile(_across(base.points, 0.5 * max(float(s["floor"]), 2 * w), ground)[0], 0.3, axis=0)
+    else:
+        z = _across(base.points, 0.5 * float(widths.max()), ground)[0].min(0)
     floor = _falls(z, base.s)
     level = floor - float(s["bank"])
     belt = max(0.5 * float(s["floor"]) - w, w) if widths is None else 0.0  # a narrow valley leaves no room for loops

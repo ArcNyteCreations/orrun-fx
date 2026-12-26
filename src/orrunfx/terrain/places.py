@@ -18,6 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core import progress
 from .geotiff import Survey, SurveyError, write
 
 URL = "https://prd-tnm.s3.amazonaws.com/StagedProducts/Elevation/13/TIFF/current/{tile}/USGS_13_{tile}.tif"
@@ -38,14 +39,14 @@ def tile_of(lat: float, lon: float) -> str:
 
 
 def parse(text: str) -> tuple[float, float]:
-    """(latitude, longitude) as maps write them: ``48.75, -113.64``, ``48.75 N 113.64 W`` or with degrees, minutes and seconds."""
+    """(latitude, longitude) as maps write them: ``44.75, -110.64``, ``44.75 N 110.64 W`` or with degrees, minutes and seconds."""
     parts = re.findall(r"([-+]?\d+(?:\.\d+)?)\s*(?:°|º|deg|d)?\s*(?:(\d+(?:\.\d+)?)\s*['′’m])?\s*(?:(\d+(?:\.\d+)?)\s*[\"″”s](?![a-z]))?\s*([NSEWnsew])?", text)
     out = []
     for d, m, s, way in parts:
         v = abs(float(d)) + float(m or 0) / 60 + float(s or 0) / 3600
         out.append((-v if d.startswith("-") or way.upper() in ("S", "W") else v, way.upper()))
     if len(out) != 2:
-        raise SurveyError("write the place as latitude and longitude, such as 48.75, -113.64")
+        raise SurveyError("write the place as latitude and longitude, such as 44.75, -110.64")
     if out[0][1] in ("E", "W"):
         out.reverse()
     lat, lon = out[0][0], out[1][0]
@@ -117,6 +118,8 @@ def fetch(lat: float, lon: float, wide: float = 8000.0, opener=_ranged) -> Path:
     corners = {tile_of(lat + a, lon + b / max(np.cos(np.radians(lat)), 0.05)) for a in (-half, half) for b in (-half, half)}
     parts = []
     for t in sorted(corners):
+        progress.report(0, 0, "Asking the US survey for the place")
+        progress.check()
         try:
             parts.append(Survey.of(opener(URL.format(tile=t)), f"USGS {t}"))
         except NotCovered:  # beside the coast or the border; anything else that fails is not kept as land

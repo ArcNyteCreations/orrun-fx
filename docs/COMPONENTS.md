@@ -99,6 +99,10 @@ Poly Haven and ambientCG (both CC0) and downloads a material's maps only when so
 Haven and Grab3D (animals and monsters), listed with every file's address, size and sha256 in `src/orrunfx/library/props.json`. One is downloaded when it is first placed, into
 `orrastra/models` in the app data folder (`ORRUNFX_PROPS_DIR` overrides). The code is `orrunfx.library.props`.
 
+**Real places** (Terrain > Get this place) are data too: the heights of a place in the United States, read from the US Geological Survey's 3D
+Elevation Program (public domain) when someone asks for that place. Only the piece asked for is fetched, and kept in `places` in the app data
+folder. The code is `orrunfx.terrain.places`.
+
 ## Where things go
 
 | What | Where |

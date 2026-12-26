@@ -260,3 +260,29 @@ def test_with_a_terrain_the_card_draws_it_and_build_bakes_a_tile(app, win):
     g = win.engine.scene.graph
     assert g.get("display") == BUILD_NODE and g["nodes"][BUILD_NODE]["params"]["size"] == 128.0
     assert g["nodes"][BUILD_NODE]["params"]["near"] == 0.1 and "terrain_follow_camera" in g["nodes"]
+
+
+def test_a_place_on_its_way_says_how_far_it_is_and_can_be_cancelled(app, win, monkeypatch):
+    import time
+
+    from orrunfx.core import progress
+    from orrunfx.terrain import places
+
+    def slow(lat, lon, wide=8000.0, opener=None):
+        for k in range(3000):
+            progress.report(k, 3000, "Reading the survey")
+            progress.check()
+            time.sleep(0.01)
+        raise AssertionError("nobody stopped it")
+
+    monkeypatch.setattr(places, "fetch", slow)
+    win._stage_verb("Terrain")
+    _settle(app)
+    panel, before = win.terrain_panel, win.engine.scene.to_dict()["graph"]
+    panel.place_box.setEditText("44.60, -110.50")
+    panel.place_btn.click()
+    wait_until(lambda: panel.cancel_btn.isVisibleTo(panel) and panel.bar.value() > 3, 30, pump=app.processEvents)
+    assert "survey" in panel.bar.toolTip()
+    panel.cancel_btn.click()
+    wait_until(lambda: not win.busy and not panel.cancel_btn.isVisibleTo(panel), 20, pump=app.processEvents)
+    assert win.engine.scene.to_dict()["graph"] == before

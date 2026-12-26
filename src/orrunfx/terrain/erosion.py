@@ -59,6 +59,7 @@ START: dict[str, Any] = {
 }
 STAGE: dict[str, Any] = {**ROCK, "years": 1.0e5, "steps": 16, "cell": 0.0}  # cell 0: the land's own
 MARGIN = 0.125  # of the land's width, on every side
+FINER = 0.12  # of a land's years, on every level finer than the first
 CHANNEL = 5.0e4  # m^2 a stream drains to be kept in ``Solved.channels``
 COARSEST = 160  # cells across the first level
 DRAFT = 200  # cells across a draft
@@ -215,6 +216,15 @@ def _lakes(level: np.ndarray, h: np.ndarray, cell: float, least: float) -> np.nd
     return np.where(keep[lab], level, -np.inf)
 
 
+def _no_pits(top: np.ndarray) -> np.ndarray:
+    """High plains without closed holes: ground between mesas is where water has run off, so it is open to the plain outside."""
+    from scipy.ndimage import binary_dilation, binary_fill_holes
+
+    high = np.pad(top > 0.5 * top.max(), 1)
+    pits = (binary_fill_holes(high) & ~high)[1:-1, 1:-1]
+    return np.where(binary_dilation(pits, iterations=6), np.maximum(top, top.max()), top) if pits.any() else top
+
+
 # -- the land a terrain starts from -----------------------------------------------------------------
 def _steer(t: Terrain, X, Y, cell, h):
     """What the terrain's shapes, ranges, valleys and masks do: uplift and softness multipliers, and heights to add."""
@@ -225,6 +235,8 @@ def _steer(t: Terrain, X, Y, cell, h):
         k, much = f["kind"], float(f.get("strength", 1.0))
         if k == "shape":
             prof, mode = shape_profile(f, X, Y), f.get("mode", "stamp")
+            if f["shape"] == "mesas":
+                prof = _no_pits(prof)
             if mode == "uplift":
                 up *= 1.0 + float(f.get("gain", 2.0)) * np.clip(prof / max(abs(float(f["height"])), 1e-6), -1.0, 1.0) * much
             else:
@@ -281,7 +293,7 @@ def begin(t: Terrain) -> Solved:
             h, soil, wear = _finer(h, m), np.maximum(_finer(soil, m, False), 0.0), _finer(wear, m, False)
         rise = float(p["uplift"]) * 1e-3 * up * np.clip(1.0 + 1.6 * float(p["uplift_variation"]) * fbm(X, Y, t.seed, float(p["uplift_scale"]), 5, salt=11), 0.05, 3.0)
         rock, rain = _ground(p, t.seed, X, Y, h)
-        years = float(p["years"]) * (1.0 if k == 0 else 0.25)
+        years = float(p["years"]) * (FINER if k else 1.0 - FINER * (len(sizes) - 1))  # as old at every detail
         out = _run(h, c, p, rise, soft * rock, rain, soil, t.seed + k, steps[k], years, work, k, k == len(sizes) - 1)
         h, soil, wear = out[0], out[4], wear + out[3]
     return Solved(x0, y0, c, h, out[1], _lakes(out[2], h, c, float(p["lake_min_depth"])), wear, soil, first, out[5])

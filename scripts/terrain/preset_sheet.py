@@ -4,16 +4,20 @@ light: left ours, right the US Geological Survey's heights. Prints the slopes of
 directions of a grid (terrain/metrics.py).
 
     python scripts/terrain/preset_sheet.py OUT.jpg [NAME ...] [--colour]
+    python scripts/terrain/preset_sheet.py --measure   # the real places' numbers again, for tests/terrain/test_real_places.py
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
+from pathlib import Path
 
 import numpy as np
 
 SIDE = 560
+NUMBERS = Path(__file__).resolve().parents[2] / "tests/terrain/real_places.json"
 
 
 def shade(h, step, sun=(-0.5, 0.5, 0.6)):
@@ -23,7 +27,27 @@ def shade(h, step, sun=(-0.5, 0.5, 0.6)):
     return np.repeat((np.clip(0.12 + 0.85 * lit, 0, 1) * 255).astype(np.uint8)[::-1, :, None], 3, -1)
 
 
+def measure() -> None:
+    """What the survey says of every real place a landform was made after, as tests/terrain/test_real_places.py measures ours."""
+    from orrunfx.terrain import metrics, places
+    from orrunfx.terrain import presets as TP
+    from orrunfx.terrain.geotiff import Survey
+
+    out = {}
+    for n in TP.names():
+        like = TP.PRESETS[n].get("like")
+        if like:
+            x0, _y0, x1, _y1 = TP.preset(n).extent()
+            whole, _step = Survey.open(places.fetch(*like, x1 - x0)).land(None, x1 - x0)
+            out[n] = {"like": list(like), **metrics.shape_of(whole, x1 - x0)}
+            print(n, out[n], flush=True)
+    NUMBERS.write_text("{\n" + ",\n".join(f"  {json.dumps(k)}: {json.dumps(v)}" for k, v in out.items()) + "\n}\n", encoding="utf-8")
+
+
 def main() -> int:
+    if "--measure" in sys.argv:
+        measure()
+        return 0
     from PIL import Image, ImageDraw
     from scipy.ndimage import map_coordinates
 

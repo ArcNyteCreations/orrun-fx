@@ -151,10 +151,10 @@ def test_a_file_packed_as_differences_is_read_whether_whole_numbers_or_not():
         np.testing.assert_array_equal(f.block(0, 8, 8), h)
 
 
-@pytest.mark.parametrize("text", ["48.75, -113.64", "48.75 N 113.64 W", "48°45'0\"N 113°38'24\"W", "113.64 W 48.75 N"])
+@pytest.mark.parametrize("text", ["44.75, -110.64", "44.75 N 110.64 W", "44°45'0\"N 110°38'24\"W", "110.64 W 44.75 N"])
 def test_places_are_read_the_way_maps_write_them(text):
-    assert places.parse(text) == pytest.approx((48.75, -113.64))
-    assert places.tile_of(48.75, -113.64) == "n49w114"
+    assert places.parse(text) == pytest.approx((44.75, -110.64))
+    assert places.tile_of(44.75, -110.64) == "n45w111"
 
 
 def test_a_place_is_fetched_once_and_the_server_is_asked_for_parts_only(tmp_path, monkeypatch):
@@ -168,13 +168,13 @@ def test_a_place_is_fetched_once_and_the_server_is_asked_for_parts_only(tmp_path
 
     # the file is in metres: ask for its own middle
     monkeypatch.setattr(Survey, "land", lambda self, at, wide, step=0.0, _land=Survey.land: _land(self, None, wide, step))
-    p = places.fetch(48.75, -113.64, 1000.0, opener)
-    assert len(asked) == 1 and "n49w114" in asked[0]
+    p = places.fetch(44.75, -110.64, 1000.0, opener)
+    assert len(asked) == 1 and "n45w111" in asked[0]
     assert Survey.open(p).size()[0] == pytest.approx(1000.0, rel=0.02)
-    assert places.fetch(48.75, -113.64, 1000.0, opener) == p and len(asked) == 1
+    assert places.fetch(44.75, -110.64, 1000.0, opener) == p and len(asked) == 1
     with pytest.raises(SurveyError):
-        places.fetch(48.75, -113.64, 1e6, opener)
-    assert places.fetch(48.75, -113.64, 600.0, opener) == p and len(asked) == 1  # a piece of what is here
+        places.fetch(44.75, -110.64, 1e6, opener)
+    assert places.fetch(44.75, -110.64, 600.0, opener) == p and len(asked) == 1  # a piece of what is here
     with places.without_waiting() as missing, pytest.raises(places.NotHere):  # the window's own thread never fetches
         places.fetch(40.5, -105.5, 1000.0, opener)
     assert missing and len(asked) == 1
@@ -186,13 +186,13 @@ def test_a_server_that_fails_leaves_no_half_place_behind(tmp_path, monkeypatch):
 
     def opener(url):
         def read(at, n):
-            if "w114" in url:
+            if "w111" in url:
                 raise SurveyError("can't reach the survey's server")
             return file[at : at + n]
         return read
 
     with pytest.raises(SurveyError, match="reach"):  # two tiles are needed and one fails
-        places.fetch(48.75, -113.0, 3000.0, opener)
+        places.fetch(44.75, -110.0, 3000.0, opener)
     assert not list((tmp_path / "kept").glob("*.tif"))
 
 

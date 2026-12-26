@@ -4081,6 +4081,9 @@ class MainWindow(QMainWindow):
         """A long command's progress (bake): the status names the frame, the timeline bar fills."""
         if name in FLESH_COMMANDS and getattr(self, "flesh_panel", None) is not None:
             self.flesh_panel.progress(name, message)
+        if name == "terrain_start":
+            self._fetching_land = True
+            self.terrain_panel.working(done, total, message)
         if name != "bake" or getattr(self, "_baking", None) is None:
             return
         self._baking["done"] = done
@@ -6341,6 +6344,8 @@ class MainWindow(QMainWindow):
             self._frame_when_seen = result["build"]
         if name == "terrain_build":
             self._land_held = None
+        if name == "terrain_start":
+            self._land_fetched()
         if name in TERRAIN_COMMANDS and name not in TERRAIN_READS:  # at once: the land doesn't wait for the simulation's rebuild
             self._refresh_scene()
             self._refresh_markers()
@@ -6458,6 +6463,8 @@ class MainWindow(QMainWindow):
             self.village_mode.on_failed(message)
         if message.startswith("crack_along:"):
             self.crack_mode.on_failed(message)
+        if message.startswith("terrain_start:"):
+            self._land_fetched()
         if message.startswith("land_draw:"):
             self.land_pen.cancel()
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
@@ -8522,6 +8529,13 @@ class MainWindow(QMainWindow):
         if self._land_held is not g:  # (a last word from work that was just cancelled)
             self.terrain_panel.working(done, total, message)
 
+    _fetching_land = False  # a place is on its way from the survey
+
+    def _land_fetched(self) -> None:
+        if self._fetching_land:
+            self._fetching_land = False
+            self.terrain_panel.rested()
+
     def _map_waits(self, rough: bool) -> bool:
         """Whether the map's own look at the land (coarse or sharp) should wait: the land in the shot comes first, and what is worked
         out for it is then there for the map too."""
@@ -8546,7 +8560,10 @@ class MainWindow(QMainWindow):
             self.toggle_drawer("Lens", True)
 
     def stop_land(self) -> None:
-        """Cancel in the Terrain panel: the quick look stays until something changes."""
+        """Cancel in the Terrain panel: the quick look stays until something changes. A place being fetched is left alone."""
+        if self._fetching_land:
+            self.worker.stop_command("terrain_start")
+            return
         self._land_held = self.engine.scene.graph
         self.terrain_panel.rested()
         self.node_view.set_cooking(())

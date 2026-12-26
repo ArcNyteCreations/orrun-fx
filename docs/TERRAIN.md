@@ -73,8 +73,8 @@ chain never works the land out again.
 Features (shapes, splines, masks) wire into the Land or Preset node's *features* input; a mask also wires into a
 stage's *mask* input to limit it.
 
-**Snow and materials by hand.** Snow painted from the page is one of these. For full control, *Lay on land* and pick old, wind-packed or fresh snow, or a ground material. The
-Lasso is then in your hand: drag round where it should lie, on the map card or in the shot (Land mode, **A**); with *Erase* on it
+**Snow and materials by hand.** Snow painted from the page is one of these. Pick *Snow* or a ground material under *Paint* on the Terrain page, then
+drag round where it should lie, on the map card or in the shot (Land mode, **A**); with *Erase* on it
 cuts a piece out. Lines, spots and the brush work on it too, and so do outlines traced from a photo. *Move* picks a drawn area to move it, change
 its strength or give its edge a fade in metres. What lies there is set on the Terrain Snow or Terrain Cover node:
 
@@ -121,6 +121,7 @@ integer hashing, so any tile, at any time, in any order, gets the same bits: nei
   slope and chance. Slope directions show no more four- or eight-fold bias than survey tiles do (measured inside the land).
 - *It lays down as well as cuts.* What rivers carry comes to rest where the ground is too flat to move it: fans at the mouths of
   valleys, level floors, lake deltas. Slopes over their angle slide and leave scree; hilltops creep round.
+- *The same age at every detail.* The coarse first look and the sharp land wear for the same number of years, so they agree in shape.
 - *Rock and rain.* Beds of hard and soft rock, tilted or level, make benches and rims; hardness and rain vary from place to place.
 - *Lakes* fill to their lowest pass through a basin graph.
 - It runs coarse to fine, on all cores (one river tree beside another). A coarse draft shows in about a second; the sharp land takes
@@ -145,9 +146,10 @@ surface brick. The viewport traces these bricks directly at any size (a terrain 
 upwind ridges; rock above the rock slope, scree where slides came to rest,
 dirt in channels, sand on flats near water, grass elsewhere where rain allows. Weights always sum to one.
 
-**Checked against real places.** Every landform has been put beside survey tiles and aerial photos of a real place of its kind
-(`scripts/terrain/preset_sheet.py`); `terrain/metrics.py` measures slope, relief, drainage, river concavity and grid bias, and the
-tests hold the landforms inside the bands those places gave. **Colours** come from USDA aerial photos (public domain), measured
+**Checked against real places.** Every landform of the Earth has been put beside survey heights of a real place of its kind
+(`scripts/terrain/preset_sheet.py`). `tests/terrain/real_places.json` holds what the survey says of the 26 places (how high, how steep, how
+much is level) and a test holds the landforms to it. The survey has no Moon or Mars, so those two are made by eye. `terrain/metrics.py` also
+measures drainage, river concavity and grid bias. **Colours** come from the aerial photos in the US Geological Survey's US Topo maps (public domain), measured
 by `scripts/terrain/palettes.py` into `terrain/palettes.json`; no photo is in the repo.
 
 **Real places** are fetched from the US Geological Survey's 3D Elevation Program (public domain, about 10 m between samples) and kept
@@ -205,4 +207,5 @@ face stay, sink back or are gone. They are part of the ground and meet it withou
 All code here is our own. Reimplemented from papers: stream power (Braun and Willett 2013), phasor
 noise (Tricard 2019, Grenier 2024; public code is AGPL and was not used), meandering rivers (Howard and Knutson 1984). GPL terrain tools (richdem, TopoToolbox,
 Blender ANT) were not used. Elevation: U.S. Geological Survey, public domain.
-Aerial colours: USDA NAIP, public domain; only the measured numbers are in the repo.
+Aerial colours: the photos in the U.S. Geological Survey's US Topo maps (most taken by the USDA's NAIP), public domain; only the
+measured numbers are in the repo.

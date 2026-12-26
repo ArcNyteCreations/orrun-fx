@@ -7,6 +7,7 @@ the slope-area relation (Flint's law, S ~ A^-theta).
 from __future__ import annotations
 
 import numpy as np
+from scipy.ndimage import map_coordinates
 
 from ..core import native
 
@@ -26,20 +27,20 @@ def stats(h: np.ndarray, dx: float, channel_area: float = CHANNEL_AREA) -> dict:
     lo, hi = float(h.min()), float(h.max())
     one, none = np.ones_like(h), np.zeros_like(h)
     e = native.core("Erosion").Erosion(np.ascontiguousarray(h), dx, none, one, one, np.zeros(h.shape, bool), none, 1)
-    _h, la, lake, _wear, _soil = e.result()
-    a = np.exp(la)
-    inner = np.zeros(h.shape, bool)
-    inner[2:-2, 2:-2] = True
-    chan = (a >= channel_area) & inner & ~np.isfinite(lake)
-    area_km2 = inner.sum() * dx * dx / 1e6
-    dd = float(chan.sum() * dx / 1000.0 / max(area_km2, 1e-9))
-    # the steepest way down along channels, binned by log area, then a straight-line fit in log-log
-    q = np.pad(h, 1, mode="edge")
-    sl = np.max([(h - q[1 + j : 1 + j + h.shape[0], 1 + i : 1 + i + h.shape[1]]) / (dx * np.hypot(i, j)) for j in (-1, 0, 1) for i in (-1, 0, 1) if i or j], axis=0).ravel()
-    c = chan.ravel() & (sl > 1e-4)
+    lake = e.result()[2]
+    every = e.channels(channel_area)  # each point: x, y, m^2 drained, the row it runs to
+    net = every[every[:, 3] >= 0]
+    to = every[net[:, 3].astype(int)]
+    gone = np.hypot(to[:, 0] - net[:, 0], to[:, 1] - net[:, 1]) * dx
+    i, j = (np.clip(np.rint(net[:, k]).astype(int), 0, n - 1) for k, n in ((0, h.shape[1]), (1, h.shape[0])))
+    dry = ~np.isfinite(lake[j, i])
+    dd = float(gone[dry].sum() / 1000.0 / (h.size * dx * dx / 1e6))
+    # how steep the channels are, binned by log area, then a straight-line fit in log-log
+    sl = (map_coordinates(h, [net[:, 1], net[:, 0]], order=1, mode="nearest") - map_coordinates(h, [to[:, 1], to[:, 0]], order=1, mode="nearest")) / np.maximum(gone, 1e-9)
+    c = dry & (sl > 1e-4)
     theta = float("nan")
     if c.sum() > 50:
-        la, ls = np.log10(a.ravel()[c]), np.log10(sl[c])
+        la, ls = np.log10(net[c, 2]), np.log10(sl[c])
         bins = np.linspace(la.min(), la.max(), 12)
         xs, ys = [], []
         for b0, b1 in zip(bins[:-1], bins[1:], strict=True):
@@ -51,6 +52,23 @@ def stats(h: np.ndarray, dx: float, channel_area: float = CHANNEL_AREA) -> dict:
             theta = float(-np.polyfit(xs, ys, 1)[0])
     return {"slope_median": float(np.median(s)), "slope_p90": float(np.percentile(s, 90)), "relief": hi - lo,
             "hypsometric": float((h.mean() - lo) / max(hi - lo, 1e-9)), "drainage_density": dd, "concavity": theta}
+
+
+def shape_of(h: np.ndarray, side: float, n: int = 257) -> dict:
+    """What a square of land ``side`` metres across is like on ``n`` samples a side, whatever its own grid, so two of one size compare:
+    relief (m, from a plane laid through it: a survey square on a mountain's side falls by more than its landforms are high), the slopes that a tenth, half and nine tenths of it lie under (deg), and the share that is all but level. Where much of it is
+    dead level (a sea, a lake), the slopes are those of the rest."""
+    h = np.asarray(h, np.float64)
+    k = np.linspace(0.0, 1.0, n)
+    h = map_coordinates(h, np.meshgrid(k * (h.shape[0] - 1), k * (h.shape[1] - 1), indexing="ij"), order=1)
+    s = slope_deg(h, side / (n - 1))
+    land = s > 0.02
+    if land.mean() < 0.93:
+        s = s[land]
+    p10, p50, p90 = np.quantile(s, (0.1, 0.5, 0.9))
+    fall = np.linalg.lstsq(plane := np.stack([np.ones(h.size), *(q.ravel() for q in np.meshgrid(k, k))], -1), h.ravel(), rcond=None)[0]
+    return {"relief": round(float(np.ptp(h.ravel() - plane @ fall)), 1), "p10": round(float(p10), 2), "median": round(float(p50), 2), "p90": round(float(p90), 2),
+            "level": round(float((s < 3.0).mean()), 3)}
 
 
 def spectrum_band_power(h: np.ndarray, dx: float, lo_wavelength: float, hi_wavelength: float) -> float:

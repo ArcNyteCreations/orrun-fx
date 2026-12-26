@@ -322,7 +322,7 @@ def _terrain_sea(ctx, inputs, p):
 
 @node("terrain_place", "Terrain Real Place", "terrain", "terrain", inputs=[Socket("terrain", "terrain"), MASK_IN], outputs=[TERRAIN_OUT],
       params={"path": ParamSpec("Survey file", text=True, max_len=4096, help="A GeoTIFF with heights, such as the US Geological Survey gives away"),
-              "place": ParamSpec("Place", text=True, max_len=200, help="Latitude and longitude, such as 48.75, -113.64: fetched from the US Geological Survey (United States only)"),
+              "place": ParamSpec("Place", text=True, max_len=200, help="Latitude and longitude, such as 44.75, -110.64: fetched from the US Geological Survey (United States only)"),
               "wide": _m("Width", 0.0, 1e6, (0.0, 20000.0), 100.0, 0, help="How much of the survey round its middle (0: as much as there is)"),
               "center": _vec("Center", "Where its middle lies (x, y)"),
               "lift": _m("Lower by", -1e4, 1e4, (0.0, 4000.0), 10.0, 0, help="Height above sea that becomes 0 here"),

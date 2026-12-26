@@ -27,7 +27,7 @@ from orrunfx.terrain.images import write_png
 from orrunfx.terrain.scatter import point_layers
 
 SCENES = Path(__file__).resolve().parents[1] / "data" / "scenes"
-HERE = (776.0, -1988.0)  # the foot of a wall
+HERE = (280.0, 0.0)  # the foot of the wall of ``_table``
 
 
 @pytest.fixture(scope="module")
@@ -38,7 +38,15 @@ def hills():
 
 @pytest.fixture(scope="module")
 def mesas():
-    return TP.preset("mesas").with_stage({"kind": "cliffs", "rock": "sandstone", "block": 4.0, "slope": 38.0})
+    return _table().with_stage({"kind": "cliffs", "rock": "sandstone", "block": 4.0, "slope": 38.0})
+
+
+def _table():
+    """A table of rock with a wall all round it and a low skirt: made of shapes alone, so tuning a landform or the erosion doesn't move it."""
+    mesa = {"kind": "shape", "shape": "mesa", "mode": "stamp", "center": (0.0, 0.0), "ragged": 0.2}
+    wall, skirt = {"radius": 300.0, "height": 60.0, "edge": 0.13}, {"radius": 350.0, "height": 18.0, "edge": 0.35}
+    still = {"years": 0.0, "steps": 1, "uplift": 0.0, "talus": 85.0, "cliff": 85.0, "base_relief": 8.0, "base_scale": 300.0, "lake_min_depth": 1000.0}
+    return Terrain({"seed": 1, "size": 257, "cell": 4.0}, still, ({**mesa, **wall}, {**mesa, **skirt}), TP.preset("mesas").stages)
 
 
 def _built(t, box=(-16.0, -16.0, 16.0, 16.0), cell=1.0, rocks=(), **kw):
@@ -193,7 +201,7 @@ def test_cliffs_are_cut_only_where_it_is_steep_and_have_no_holes(mesas):
     e = 2.0
     slope = np.degrees(np.arctan(np.hypot(TG.reader(mesas, 0.25)(gx + e, gy) - TG.reader(mesas, 0.25)(gx - e, gy),
                                           TG.reader(mesas, 0.25)(gx, gy + e) - TG.reader(mesas, 0.25)(gx, gy - e)) / (2 * e)))
-    plain = _built(TP.preset("mesas"), box, 1.0, **spec).refs[0]
+    plain = _built(_table(), box, 1.0, **spec).refs[0]
     skin = TC.Cliffs(mesas, mesas.stages[-1]).skin(box)
     p = np.stack([gx, gy, h], 1)
     level = skin.at(p)[:, 5] <= 0
@@ -307,7 +315,7 @@ def test_loose_pieces_lie_on_the_ground_not_on_the_walls(mesas):
     spec, look, cell = RP.preset("sandstone_boulder")
     rock = build(spec, look, cell * 6)
     x, y = HERE
-    box = (x - 30, y - 30, x + 30, y + 30)
+    box = (x - 44, y - 44, x + 44, y + 44)
     spec = TG.GroundSpec(path=[([[x, y]], 0.0)], near=0.25, radius=25.0)
     sh, _, placed, lean = TG.sheet_of(mesas, box, 1.0, spec, [rock])
     M = placed[0]

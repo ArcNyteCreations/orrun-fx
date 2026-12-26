@@ -16,7 +16,7 @@ from orrunfx.app.ground_shot_gpu import FAILURES, _emit, aim, close, main, rende
 from orrunfx.app.mpm_shot_gpu import _wait
 
 LIGHT = "clear_noon"
-LAKE = "48.7497, -113.6428"
+LAKE = "42.9420, -122.1090"  # Crater Lake, Oregon
 TIMES: dict = {}
 
 
@@ -196,10 +196,10 @@ def hands(h: Hand) -> None:
 
 
 def lake(h: Hand) -> None:
-    """Arc's lake by its place alone."""
+    """A lake and the mountain round it, by its place alone."""
     p = h.page
     p.place_box.setEditText(LAKE)
-    p.wide_box.setValue(6.0)
+    p.wide_box.setValue(12.0)
     h.timed("a real place", p.place_btn.click)
     h.light()
     h.shot("7_real_place")
