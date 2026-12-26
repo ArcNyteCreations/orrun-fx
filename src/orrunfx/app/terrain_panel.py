@@ -431,10 +431,10 @@ class TerrainBuildPanel(QWidget):
             self.status.setText(f"The land can't be made: {self.watch.error}" if self.watch.error else "No land yet. Pick one below: it is there in a moment, and every part of it can be changed.")
             return
         text = f"{_metres(round(self.land_width()))} across"
-        if pv is not None:
-            text += f" · {pv.hrange[0]:.0f} to {pv.hrange[1]:.0f} m high"
         if pv is None or pv.rough:
-            text += " · quick look, getting sharper"
+            text += " · quick look, getting sharper"  # (one line: heights come with the sharp land)
+        else:
+            text += f" · {pv.hrange[0]:.0f} to {pv.hrange[1]:.0f} m high"
         self.status.setText(text)
 
     def working(self, done: int, total: int, message: str) -> None:
