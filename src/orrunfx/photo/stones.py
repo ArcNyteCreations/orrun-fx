@@ -408,7 +408,7 @@ def gap_of(stones: list[dict], shape: tuple[int, int]) -> float:
     far, near = KDTree(rim).query(rim, min(3 * SIDES // 2, len(rim)))
     far = np.where(who[near] == who[:, None], np.inf, far).min(1)
     close = far < 0.35 * size  # (further off a neighbour is missing, not a wide seam)
-    return float(np.median(far[close])) if close.any() else 0.0
+    return float(np.quantile(far[close], 0.25)) if close.any() else 0.0  # (where one stone was missed the rest stand far apart)
 
 
 def colours(rgb: np.ndarray, stones: list[dict]) -> np.ndarray:

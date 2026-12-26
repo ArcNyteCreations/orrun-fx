@@ -10,13 +10,15 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
-from .stones import AROUND, SIDES, Stones, radius_at
+from .stones import LEAN, AROUND, SIDES, Stones, radius_at
 
 CORNERS = 16  # sides of a prism
 ROOM = 0.0004  # m of the prism over and under the stone
 FULL = 2.6  # how full a stone's profile is: 2 an ellipsoid, more a pebble with a flatter top
 TEXELS = 8  # across a tile
-SLIDES = 24  # rounds of moving stones off each other in a bent pose
+SLIDES = 60  # rounds of moving stones off each other in a bent pose
+CLOSE_ROUNDS, REACHED = 10, 0.0005  # how often every pair is looked at; metres apart that count as close
+SLIDE_FAR = 1.0  # of a stone's half width: how far it may slide
 CLOSE = 4  # stones looked at for a point
 
 
@@ -31,11 +33,39 @@ def _tilt(s: Stones, k: np.ndarray) -> np.ndarray:
     return 0.22 * np.stack([np.cos(a), np.sin(a)], -1) * ((s.seed[k] // 6283) % 100 / 100.0)[:, None]
 
 
+def _high(s: Stones, k: np.ndarray, x: np.ndarray, y: np.ndarray, rough: float) -> np.ndarray:
+    """How high stone k's top is over (x, y): tilted, leaning, worn."""
+    r = np.sqrt(s.area / np.pi)[k]
+    t, w = _tilt(s, k), s.lean[k]
+    out = 1 + np.clip((t[:, 0] * x + t[:, 1] * y) / r, -0.4, 0.4) + np.clip((w[:, 0] * x + w[:, 1] * y) / r, -0.55, LEAN)
+    if rough:
+        out *= 1 + rough / s.crisp[k] * _worn(s, k, x, y)
+    return s.height[k] * np.maximum(out, 0.05)
+
+
+def _dice(s: Stones, j: int) -> np.ndarray:
+    """(n,): a number of each stone's own, 0 to 1; another for every ``j``."""
+    v = np.sin((s.seed % 100003) * 12.9898 + 78.233 * (j + 1)) * 43758.5453
+    return v - np.floor(v)
+
+
+def _worn(s: Stones, k: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """-1 to 0: where weather has taken something off a stone's top: broad dents with smaller ones in them."""
+    size = np.sqrt(s.area / np.pi)[k]
+    u, v = x / size, y / size
+    out = np.zeros(len(k))
+    for j, (often, much) in enumerate(((1.1, 0.4), (1.9, 0.27), (3.3, 0.19), (5.6, 0.14))):
+        a, b, c = (2 * np.pi * _dice(s, 3 * j + i)[k] for i in range(3))
+        p, q = np.cos(a) * u + np.sin(a) * v, np.cos(a) * v - np.sin(a) * u
+        out += much * np.sin(often * 2.2 * p + b + 0.9 * np.sin(often * 1.7 * q + c)) * np.cos(often * 1.3 * q + b)
+    return -0.5 - 0.5 * np.clip(out * 1.6, -1, 1)
+
+
 def local(s: Stones, k: np.ndarray, p: np.ndarray) -> np.ndarray:
     return np.einsum("mij,mj->mi", s.frame[k], p - s.centre[k])
 
 
-def _solid(s: Stones, k: np.ndarray, q: np.ndarray, full: float) -> np.ndarray:
+def _solid(s: Stones, k: np.ndarray, q: np.ndarray, full: float, rough: float = 0.0) -> np.ndarray:
     """Signed distance of local points ``q`` to stones ``k``, right near the surface."""
     x, y, z = q.T
     r = np.maximum(np.hypot(x, y), 1e-9)
@@ -45,8 +75,8 @@ def _solid(s: Stones, k: np.ndarray, q: np.ndarray, full: float) -> np.ndarray:
     dR = (radius_at(s.outline[k], c * x - sn * y, sn * x + c * y) - R) / e
     rho = r / R
     z = z - sag(s, k, x, y)
-    t = _tilt(s, k)
-    up = s.height[k] * (1 + np.clip((t[:, 0] * x + t[:, 1] * y) / R, -0.4, 0.4))
+    up = _high(s, k, x, y, rough)
+    full = full * s.crisp[k]
     h = np.where(z > 0, up, s.deep[k])
     u = np.abs(z) / h
     v = np.maximum((rho**full + u**full) ** (1 / full), 1e-9)
@@ -61,11 +91,11 @@ def _solid(s: Stones, k: np.ndarray, q: np.ndarray, full: float) -> np.ndarray:
 class Distance:
     """The stones as a signed distance, callable on points (m, 3) of the rest space."""
 
-    def __init__(self, s: Stones, full: float = FULL):
+    def __init__(self, s: Stones, full: float = FULL, rough: float = 0.0):
         from scipy.spatial import KDTree
 
-        self.s, self.full = s, full
-        self.wide = float(np.hypot(s.outline.max(1), s.height + np.abs(s.bend).sum(1) * s.outline.max(1) ** 2).max())
+        self.s, self.full, self.rough = s, full, rough
+        self.wide = float(np.hypot(s.outline.max(1), s.tall + np.abs(s.bend).sum(1) * s.outline.max(1) ** 2).max())
         self.tree = KDTree(s.centre)
 
     def nearest(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -78,7 +108,7 @@ class Distance:
         near = np.nonzero(d < 0.5 * self.wide)[0]
         best = np.full(len(near), np.inf)
         for j in range(k):
-            got = _solid(self.s, at[near, j], local(self.s, at[near, j], p[near]), self.full)
+            got = _solid(self.s, at[near, j], local(self.s, at[near, j], p[near]), self.full, self.rough)
             less = got < best
             best[less] = got[less]
             who[near[less]] = at[near[less], j]
@@ -87,6 +117,13 @@ class Distance:
 
     def __call__(self, p: np.ndarray) -> np.ndarray:
         return self.nearest(np.asarray(p, float))[0]
+
+
+def _cloudy(p: np.ndarray) -> np.ndarray:
+    """-1 to 1 or so: smooth noise that never repeats, one lump about every unit."""
+    from .marble import noise
+
+    return noise(p, 7)
 
 
 # -- colours ----------------------------------------------------------------------------------------------------------
@@ -111,10 +148,13 @@ def agate(s: Stones, k: np.ndarray, q: np.ndarray, bands: float, scale: float) -
     out = c[:, 0] + (bands * m * m * (3 - 2 * m))[:, None] * (c[:, 1] - c[:, 0])
     out = out + (0.8 * bands * line)[:, None] * (c[:, 2] - out)
     cloud = 1 + 0.12 * np.sin(tau * (0.11 * a + 0.17 * b + w[:, 11])) * bands
-    return np.clip(out * cloud[:, None], 0, 1)
+    # grains and stains: what tells a stone from a gem
+    grain = _cloudy(1000 * q / 1.9 + 50 * w[:, 11:14]) * (0.5 + 0.5 * _cloudy(1000 * q / 7.0 + 50 * w[:, 8:11]))
+    stain = _cloudy(1000 * q / 9.0 + 50 * w[:, 5:8])
+    return np.clip(out * (cloud * (1 + 0.34 * grain + 0.3 * stain))[:, None], 0, 1)
 
 
-def _skin_of(s: Stones, step: float, full: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _skin_of(s: Stones, step: float, full: float, rough: float = 0.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Points all over the stones' tops, about ``step`` apart: (which stone, local points, local normals)."""
     n = np.maximum(np.ceil(s.outline.max(1) / step).astype(int), 3)
     ks, us = [], []
@@ -131,13 +171,13 @@ def _skin_of(s: Stones, step: float, full: float) -> tuple[np.ndarray, np.ndarra
     at = np.pi * 0.5 * r2
     # along the profile by its angle, so that steep sides get their share
     ce, se = np.maximum(np.sin(at), 0), np.maximum(np.cos(at), 0)
+    full = full * s.crisp[k]
     size = (ce**full + se**full) ** (-1 / full)
     rho, up = ce * size, se * size
     d = u / np.maximum(r, 1e-9)[:, None]
     R = radius_at(s.outline[k], d[:, 0], d[:, 1])
     x, y = d[:, 0] * rho * R, d[:, 1] * rho * R
-    t = _tilt(s, k)
-    top = s.height[k] * (1 + np.clip((t[:, 0] * x + t[:, 1] * y) / R, -0.4, 0.4))
+    top = _high(s, k, x, y, rough)
     q = np.stack([x, y, sag(s, k, x, y) + up * top], 1)
     n = np.stack([d[:, 0] * rho ** (full - 1) / R, d[:, 1] * rho ** (full - 1) / R, up ** (full - 1) / top], 1)
     return k, q, n / np.linalg.norm(n, axis=1, keepdims=True)
@@ -148,14 +188,14 @@ def _srgb(x: np.ndarray) -> np.ndarray:
     return 255.0 * np.where(x <= 0.0031308, 12.92 * x, 1.055 * x ** (1 / 2.4) - 0.055)
 
 
-def bake(s: Stones, cell: float, full: float = FULL, bands: float = 1.0, scale: float = 0.004):
+def bake(s: Stones, cell: float, full: float = FULL, bands: float = 1.0, scale: float = 0.004, rough: float = 0.0):
     """The stones as a brick store in the body's rest space, with their colours."""
     from ..unified import bricks as B
 
-    d = Distance(s, full)
+    d = Distance(s, full, rough)
     pad = d.wide + 2 * cell
     st = B.BrickStore.from_distance(d, (s.centre.min(0) - pad, s.centre.max(0) + pad), cell, edges=None, name="stones", dense_top=False)
-    k, q, n = _skin_of(s, 0.5 * B.BRICK * cell / TEXELS, full)
+    k, q, n = _skin_of(s, 0.5 * B.BRICK * cell / TEXELS, full, rough)
     p = np.einsum("mji,mj->mi", s.frame[k], q) + s.centre[k]
     n = np.einsum("mji,mj->mi", s.frame[k], n)
     a = np.abs(n).argmax(1)
@@ -163,6 +203,37 @@ def bake(s: Stones, cell: float, full: float = FULL, bands: float = 1.0, scale: 
     mean = _srgb((s.colour[:, 0] * s.area[:, None]).sum(0) / s.area.sum())
     st.bake_tiles(B.TileChannel("colour", "bc7", TEXELS, "srgb", tuple(float(x) for x in mean)), p, facing, _srgb(agate(s, k, q, bands, scale)))
     return st
+
+
+def eased(s: Stones, full: float = FULL, most: int = 24) -> Stones:
+    """The stones with their outlines drawn in where one would stand in another."""
+    from scipy.spatial import KDTree
+
+    if len(s) < 2:
+        return s
+    n, sides = s.outline.shape
+    out = s.outline.copy()
+    k = min(12, n)
+    far, at = KDTree(s.centre).query(s.centre, k)
+    i, j = np.repeat(np.arange(n), k), at.reshape(-1)
+    near = (i != j) & (far.reshape(-1) < s.outline.max(1)[i] + s.outline.max(1)[j])
+    i, j = i[near], j[near]
+    for _ in range(most):
+        now = replace(s, outline=out)
+        who, by = np.repeat(i, sides), np.repeat(j, sides)
+        way = np.tile(np.arange(sides), len(i))
+        cut = np.zeros((n, sides), bool)
+        for share, up in ((1.0, 0.0), (0.97, 0.2), (0.9, 0.5), (0.75, 0.75), (0.5, 0.95), (0.97, -0.3), (0.8, -0.7)):
+            xy = share * AROUND[way] * out[who, way][:, None]
+            z = sag(now, who, xy[:, 0], xy[:, 1]) + up * np.where(up > 0, s.height, s.deep)[who]
+            p = np.einsum("mji,mj->mi", s.frame[who], np.concatenate([xy, z[:, None]], 1)) + s.centre[who]
+            bad = _solid(now, by, local(now, by, p), full) < 1e-4
+            cut[who[bad], way[bad]] = True
+        if not cut.any():
+            break
+        soft = np.maximum(cut, 0.6 * (np.roll(cut, 1, 1) | np.roll(cut, -1, 1)))
+        out = out * (1 - 0.05 * soft)
+    return replace(s, outline=out)
 
 
 # -- carrying them ----------------------------------------------------------------------------------------------------
@@ -221,17 +292,29 @@ class Carried:
             return at
         ring = np.einsum("nij,nkj->nki", turn, self._ring)
         up = np.einsum("nij,nj->ni", turn, self.stones.frame[:, 2])
-        most = 0.6 * np.sqrt(self.stones.area / np.pi)
+        most = SLIDE_FAR * np.sqrt(self.stones.area / np.pi)
         n, start = len(at), at
-        push = np.zeros(len(i))
-        for _ in range(SLIDES):
+
+        def pushed(i, j, room):
             d = at[j] - at[i]
             far = np.linalg.norm(d, axis=1)
             d = d / np.maximum(far, 1e-12)[:, None]
-            push = np.einsum("nki,ni->nk", ring[i], d).max(1) + np.einsum("nki,ni->nk", ring[j], -d).max(1) + room - far
+            return np.einsum("nki,ni->nk", ring[i], d).max(1) + np.einsum("nki,ni->nk", ring[j], -d).max(1) + room - far, d
+
+        every = i, j, room
+        for turn_ in range(SLIDES):
+            if turn_ % CLOSE_ROUNDS == 0:  # most stones are never reached: look at all of them only now and then
+                i, j, room = every
+                push, d = pushed(i, j, room)
+                if not (push > 1e-6).any():
+                    break
+                hit = np.zeros(n, bool)
+                hit[i[push > -REACHED]] = hit[j[push > -REACHED]] = True
+                near = hit[i] | hit[j]
+                i, j, room, push, d = i[near], j[near], room[near], push[near], d[near]
+            else:
+                push, d = pushed(i, j, room)
             on = push > 1e-6
-            if not on.any():
-                break
             a, b, step = i[on], j[on], (0.5 * push[on])[:, None] * d[on]
             many = np.maximum(np.bincount(a, minlength=n) + np.bincount(b, minlength=n), 1)[:, None]
             move = np.stack([np.bincount(b, step[:, k], n) - np.bincount(a, step[:, k], n) for k in range(3)], 1) * 1.5 / many**0.7
@@ -284,23 +367,23 @@ def prisms(s: Stones) -> dict:
     i = np.arange(c)
     fan = np.stack([0 * i, 1 + i, 1 + (i + 1) % c], 1)
     tris = (fan[None] + (np.arange(n) * (c + 1))[:, None, None]).reshape(-1, 3)
-    return {"rest": rest, "tris": tris, "normals": s.frame[k, 2], "h_in": s.deep[k] + slack, "h_out": 1.25 * s.height[k] + slack}
+    return {"rest": rest, "tris": tris, "normals": s.frame[k, 2], "h_in": s.deep[k] + slack, "h_out": s.tall[k] + slack}
 
 
-def solid_mesh(s: Stones, rings: int = 4) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def solid_mesh(s: Stones, rings: int = 4, full: float = FULL, rough: float = 0.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The stones' tops as a light mesh for the live views: (points, triangles, which stone each point is of)."""
     n, c = len(s), SIDES // 2
     a = AROUND[::2]
     t = np.linspace(0, 1, rings + 1)[1:] * np.pi / 2
-    size = (np.sin(t) ** FULL + np.cos(t).clip(0) ** FULL) ** (-1 / FULL)
-    rho, up = np.sin(t) * size, np.cos(t).clip(0) * size
-    x = (a[None, None, :, 0] * rho[None, :, None] * s.outline[:, None, ::2]).reshape(n, -1)
-    y = (a[None, None, :, 1] * rho[None, :, None] * s.outline[:, None, ::2]).reshape(n, -1)
-    z = (up[None, :, None] * s.height[:, None, None] * np.ones((1, 1, c))).reshape(n, -1)
-    x, y = np.c_[np.zeros(n), x], np.c_[np.zeros(n), y]
-    z = np.c_[s.height, z]
+    f = full * s.crisp[:, None]
+    size = (np.sin(t) ** f + np.cos(t).clip(0) ** f) ** (-1 / f)
+    rho, up = np.sin(t) * size, np.cos(t).clip(0) * size  # (n, rings)
+    x = (a[None, None, :, 0] * rho[:, :, None] * s.outline[:, None, ::2]).reshape(n, -1)
+    y = (a[None, None, :, 1] * rho[:, :, None] * s.outline[:, None, ::2]).reshape(n, -1)
+    x, y, z = np.c_[np.zeros(n), x], np.c_[np.zeros(n), y], np.c_[np.ones(n), np.repeat(up, c, 1)]
     k = np.repeat(np.arange(n), 1 + rings * c)
     q = np.stack([x.ravel(), y.ravel(), z.ravel()], 1)
+    q[:, 2] *= _high(s, k, q[:, 0], q[:, 1], rough)
     q[:, 2] += sag(s, k, q[:, 0], q[:, 1])
     i, j = np.arange(c), (np.arange(c) + 1) % c
     tris = [np.stack([0 * i, 1 + i, 1 + j], 1)]

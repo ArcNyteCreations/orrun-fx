@@ -160,6 +160,7 @@ from ..core.camera_commands import CAMERA_COMMANDS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..render.object_settings import gone
 from ..core.match_commands import MATCH_COMMANDS, MATCH_READS
+from ..character.hide_commands import PATTERN_FILES
 from ..core.photo_commands import PHOTO_COMMANDS
 from ..core.village_commands import VILLAGE_COMMANDS, VILLAGE_READS
 from ..flesh.commands import FLESH_COMMANDS, FLESH_READS
@@ -651,7 +652,7 @@ WORK_WORDS = {"run_script": "Running a script", "match_start": "Reading the bodi
               "create_camera": "Adding a camera", "set_render_settings": "Changing the render settings",
               "create_zone": "Adding a zone", "create_effect": "Adding an effect", "effect_at_hits": "Looking for hits", "find_hits": "Looking for hits", "crack_along": "Drawing a crack", "create_window": "Adding a window", "add_to_window": "Adding to the window", "move_in_window": "Moving a part", "take_from_window": "Taking a part out",
               "library_place": "Adding from the library",
-              "new_person": "Making {name}", "change_person": "Changing {name}", "character_outfit": "Dressing {name}", "character_armor": "Fitting {name}'s armor", "armor_to_objects": "Copying the plates", "character_hair": "Doing {name}'s hair",
+              "new_person": "Making {name}", "change_person": "Changing {name}", "character_outfit": "Dressing {name}", "character_armor": "Fitting {name}'s armor", "armor_to_objects": "Copying the plates", "character_hide": "Changing {name}'s stones and skin", "hide_stone": "Changing a stone on {name}", "pattern_read": "Reading the stones of {name}", "character_hair": "Doing {name}'s hair",
               "character_facial_hair": "Doing {name}'s beard and brows", "character_motion": "Moving {name}", "character_pose": "Posing {name}",
               "character_walk_to": "Walking {name} there", "character_turn_to": "Turning {name}", "character_sit_on": "Sitting {name} down",
               "character_stand_up": "Standing {name} up", "character_look_at": "Turning {name}'s eyes", "face_expression": "Changing {name}'s face",
@@ -790,6 +791,7 @@ class MainWindow(QMainWindow):
         self._cloth_first = None  # (garment, location) of a two-click tool's first click
         self.start_screen = None
         self.photo_window = None  # View > Match Photo, made when first opened
+        self.pattern_window = None  # File > Import Pattern, made when first opened
         self.match_window = None  # File > Match Points, made when first opened
         self.render_view: RenderView | None = None  # Render > View Render, made when first opened
         self.story_window = None  # Render > Story, made when first opened
@@ -1056,6 +1058,8 @@ class MainWindow(QMainWindow):
                                       "move a shape from one onto the other's own mesh")
         self.act_match_photo = A("Match Photo…", lambda: self.show_match_photo(), None, "view_camera",
                                  tip="Find the camera that took a photo, trace things in it (snow, a shoreline) and paint them on the land")
+        self.act_import_pattern = A("Import Pattern…", lambda: self.show_import_pattern(), None, "import",
+                                    tip="Read stones, scales or plates out of a picture, put them right by hand and grow them on a person")
         self.act_import_body = A("Import Body…", lambda: self.import_body(), None, "import",
                                  tip="A finished body mesh (OBJ, glTF, USD, FBX or Alembic) in as a posable character: its shape "
                                      "stays as it is, our skeleton and skin weights are fitted to it, and its textures "
@@ -1462,7 +1466,7 @@ class MainWindow(QMainWindow):
         self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, None, self.export_menu,
                                        None, self.act_new_character,
                                        self.act_import_scene, self.act_import_character, self.act_import_body, self.act_import_prop, self.act_import_scan,
-                                       self.act_match_points, self.act_match_photo, None, self.act_quit])
+                                       self.act_match_points, self.act_match_photo, self.act_import_pattern, None, self.act_quit])
         menu("Edit", [self.act_undo, self.act_redo, None, self.act_search])
         self._build_scene_menus(menu)
         self.preset_actions: dict[str, QAction] = {}
@@ -5451,7 +5455,8 @@ class MainWindow(QMainWindow):
                 (2, "Change a person's hair or beard", "Styles, length, curl, color, beard and brows"),
                 (3, "Make a person walk, sit or move", "Ready motions and poses, walk there, sit there, look there"),
                 (4, "Change a person's face or give them a line", "Expressions, blinking and speech"),
-                (5, "Put armor on a person", "Ready plate armors, metals and the shape of each piece"))],
+                (5, "Put armor on a person", "Ready plate armors, metals and the shape of each piece"),
+                (6, "Grow stones on a person's skin or make it marble", "Strips of stone on the arms, legs, back and crown"))],
             Entry("Add cloth sheet", "Object", lambda: self.add_object("garment"), hint="A square of cloth that falls and drapes over what collides"),
             *[Entry(f"Add {t['label'].lower()} node", "Node", lambda k=k: self.add_node(k), "Tab", hint=str(t.get("help") or "").split("\n")[0][:140])
               for k, t in (self.node_view.node_types or {}).items() if not k.startswith("__") and k not in ("rigid_box", "breakable")],
@@ -6112,6 +6117,8 @@ class MainWindow(QMainWindow):
             self._update_undo_buttons()
         if self.photo_window is not None and self.photo_window.isVisible() and (name in PHOTO_COMMANDS or changes_scene(name) or name in CAMERA_COMMANDS):
             self.photo_window.on_done(name, result)
+        if self.pattern_window is not None and self.pattern_window.isVisible() and (name in PATTERN_FILES or changes_scene(name)):
+            self.pattern_window.on_done(name, result)
         if name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene") \
                 and getattr(self, "render_panel", None) is not None and self.render_panel.isVisible():
             self.render_panel.reload()
@@ -6417,6 +6424,8 @@ class MainWindow(QMainWindow):
             self.match_window.on_failed(*(x.strip() for x in message.split(":", 1)))
         if message.split(":", 1)[0] in PHOTO_COMMANDS and self.photo_window is not None:
             self.photo_window.on_failed(*(x.strip() for x in message.split(":", 1)))
+        if self.pattern_window is not None:
+            self.pattern_window.on_failed(message)
         self.person_panel.on_failed(message)
         if message.split(":", 1)[0] in FLESH_COMMANDS:
             self._flesh_done(message.split(":", 1)[0])
@@ -8836,6 +8845,17 @@ class MainWindow(QMainWindow):
         self.photo_window.raise_()
         self.photo_window.activateWindow()
 
+    def show_import_pattern(self) -> None:
+        """File > Import Pattern: a picture's stones read, put right and put on a person (docs/PATTERNS.md)."""
+        from .pattern_window import PatternWindow
+
+        if self.pattern_window is None:
+            self.pattern_window = PatternWindow(self)
+        self.pattern_window.show()
+        self.pattern_window.reload()
+        self.pattern_window.raise_()
+        self.pattern_window.activateWindow()
+
     def show_story(self) -> None:
         """Render > Story: shots put together into one video, in a window of its own."""
         from .story_panel import StoryWindow
@@ -11084,6 +11104,9 @@ class MainWindow(QMainWindow):
             self.match_window.results.close()  # a body still being read must not land on a closed window
         if self.photo_window is not None:
             self.photo_window.results.close()
+        if self.pattern_window is not None:
+            self.pattern_window.stop.set()
+            self.pattern_window.results.close()
         if self.render_view is not None:
             self.render_view.release()
         self.rig.shutdown()  # the Pose tool's live skin thread: no mesh may land on a closed window (issue 388)

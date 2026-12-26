@@ -14,6 +14,7 @@ from . import stones as S
 from .hide import Body
 
 GRAZING = 0.22  # skin turned further from the view than that shows its stones too squeezed to copy
+LET_OUT = 1.3  # times: the most a copied stone is grown to meet its neighbours
 LANDMARKS = ("left eye", "right eye", "nose tip", "chin", "brow", "left temple", "right temple")
 NEEDED = 4
 
@@ -122,7 +123,7 @@ def _warp(src: np.ndarray, dst: np.ndarray):
     return go
 
 
-def copied(b: Body, pattern: dict, how: dict, seed: int = 0) -> S.Stones:
+def copied(b: Body, pattern: dict, how: dict, seed: int = 0, corner: float = 12.0, wide: float = 1.0) -> S.Stones:
     """The pattern's stones where its picture shows them on the body, and on the side it doesn't show, mirrored."""
     from scipy.spatial import KDTree
 
@@ -157,7 +158,7 @@ def copied(b: Body, pattern: dict, how: dict, seed: int = 0) -> S.Stones:
         except ValueError:
             pass  # (not our skeleton, or no face to find)
         else:
-            ok &= c[:, 2] > face["chin"][2] - 0.1 * (face["brow"][2] - face["chin"][2])
+            ok &= c[:, 2] > face["nose tip"][2] - 0.42 * (face["nose tip"][2] - face["chin"][2])  # and the lower lip and chin are soft
     rim, _n, on, far = onto(ring)
     rim, on, far = rim.reshape(n, S.SIDES, 3), on.reshape(n, S.SIDES), far.reshape(n, S.SIDES)
     half = r.mean(1) / view.scale
@@ -181,10 +182,12 @@ def copied(b: Body, pattern: dict, how: dict, seed: int = 0) -> S.Stones:
     m = len(c)
     area = S.area_of(out)
     asp, turn = S.shape_of(out)
-    gap = 0.5 * pattern["gap"] * float(np.median(2 * np.sqrt(area / np.pi)))
+    gap = wide * 0.5 * pattern["gap"] * float(np.median(2 * np.sqrt(area / np.pi)))
     long = np.stack([np.cos(turn)[:, None] * fr[:, 0] + np.sin(turn)[:, None] * fr[:, 1], np.cos(turn)[:, None] * fr[:, 1] - np.sin(turn)[:, None] * fr[:, 0], fr[:, 2]], 1)
-    cell, _line = S.cells(c, long, asp, 1.6 * area, 0.5 * area, gap)
-    cell = S.turned(cell, turn)
+    cell, line = S.cells(c, long, asp, 1.6 * area, 0.5 * area, gap, corner)
+    cell, line = S.turned(cell, turn), S.turned(line, turn)
+    # an outline read from a picture lies inside its stone's rim: let it out as far as the seams allow
+    out = np.maximum(out, np.minimum(LET_OUT * out, line))
     cell = np.minimum(np.maximum(cell, 1.04 * out + 0.5 * gap), _between(c, fr, out))
     return S.Stones(c, fr, np.minimum(out, 0.98 * cell), cell, how["height"] * np.sqrt(area / np.pi), np.zeros((m, 3)), colour, rng.integers(1, 1 << 31, m), np.full(m, -1))
 
@@ -247,3 +250,64 @@ def _mirrored(b: Body, mesh, c, fr, out, colour, vary: float, rng) -> tuple[np.n
     pick = colour[rng.integers(0, len(colour), len(who))]
     tint = colour[who] + vary * 2 * (pick - colour[who])
     return np.concatenate([c, p]), np.concatenate([fr, f2]), np.concatenate([out, r]), np.concatenate([colour, np.clip(tint, 0, 1)])
+
+
+def _polygon(corners: np.ndarray) -> np.ndarray:
+    """Radii at even angles of a polygon round the origin, its corners in turn."""
+    a, b = corners, np.roll(corners, -1, 0)
+    way = np.stack([np.cos(S.ANGLES), np.sin(S.ANGLES)], 1)[:, None]
+    e = (b - a)[None]
+    cross = lambda p, q: p[..., 0] * q[..., 1] - p[..., 1] * q[..., 0]  # noqa: E731
+    down = cross(way, e)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        far, on = cross(a[None], e) / down, cross(a[None], way) / down
+    far = np.where((np.abs(down) > 1e-15) & (on >= -1e-9) & (on <= 1 + 1e-9) & (far > 0), far, 0).max(1)
+    if (far <= 0).any():
+        raise ValueError("an outline must go round its middle")
+    return far
+
+
+def brows(b: Body, how: dict, layer: int, kinds: S.Kinds, seed: int) -> S.Stones:
+    """A hard ridge over each eye: one long plate whose lower edge is a blade that stands out over the socket. It starts low and
+    narrow beside the bridge of the nose and climbs, wider, to the temple."""
+    from .hide_make import _smooth_normals
+    from .skin_surface import MeshDistance
+
+    f = landmarks(b)
+    mid = 0.5 * (f["left eye"] + f["right eye"])
+    apart = float(np.linalg.norm(f["left eye"] - f["right eye"]))
+    mesh = MeshDistance(b.points, b.tris)
+    axis = mid + [0, 1.25 * apart, 0]
+    along = np.linspace(0, 1, 9)
+    round_ = np.radians(5 + 63 * along)  # round the head from its front
+    low = apart * (0.1 + 0.3 * along**1.3)
+    wide = how["size"] * apart * (0.13 + 0.27 * along**0.7)
+    rng = np.random.default_rng(seed + 5)
+    # the person's left is where the left eye is
+    left = 1 if f["left eye"][0] > mid[0] else -1
+    got: list[tuple] = []
+    for side in {"both": (left, -left), "left": (left,), "right": (-left,)}[how["side"]]:
+        out = np.stack([side * np.sin(round_), -np.cos(round_), 0 * round_], 1)
+
+        def skin(z, out=out):
+            o = axis + 0.3 * out
+            o[:, 2] += z
+            t, tri, _w = mesh.ray(o, -out, 1.0)
+            if (np.asarray(tri) < 0).any():
+                raise ValueError("this body's brow can't be found")
+            return o - np.asarray(t)[:, None] * out
+
+        rim = np.concatenate([skin(low), skin(low + wide)[::-1]])
+        c, tri, w = mesh.closest(rim.mean(0)[None])
+        n = _smooth_normals(b, np.asarray(tri), np.asarray(w, float))
+        c = np.asarray(c, float)[0]
+        fr = S.frames(n, (rim[8] - rim[0])[None])[0]
+        if fr[1, 2] < 0:  # across is up
+            fr[:2] *= -1
+        flat = (rim - c) @ fr[:2].T
+        got.append((c, fr, _polygon(flat)))
+    c, fr, line = (np.array(v) for v in zip(*got, strict=True))
+    n = len(c)
+    colour = np.clip(np.median(kinds.colour, axis=0)[None] * rng.uniform(0.9, 1.1, (n, 1, 1)), 0, 1)
+    return S.Stones(c, fr, line, 1.02 * line, np.full(n, how["height"] * 0.26 * apart), np.zeros((n, 3)), colour, rng.integers(1, 1 << 31, n), np.full(n, layer),
+                    np.tile([0.0, -2.2], (n, 1)), np.full(n, 3.0))

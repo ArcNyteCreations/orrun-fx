@@ -63,14 +63,14 @@ class Hide:
         """The stones' field model in the rest pose, baked the first time."""
         with _lock:
             if self._field is None:
-                self._field = _kept(self.key, lambda: F.bake(self.stones, self.cell, self.full["full"], self.full["agate"], self.full["band"]))
+                self._field = _kept(self.key, lambda: F.bake(self.stones, self.cell, self.full["full"], self.full["agate"], self.full["band"], self.full["rough"]))
             return self._field
 
     def material(self) -> dict:
         """The renderer's settings: polished stone that light goes a little way into."""
         g, c = self.full["gloss"], self.full["clear"]
         return {"subsurface": 0.15 + 0.75 * c, "radius": tuple(c * x for x in (0.0050, 0.0030, 0.0018)) if c > 0 else (1e-5,) * 3,
-                "bsdf": {"roughness": 0.62 - 0.48 * g, "ior": 1.54, "coat_weight": 0.35 * g, "coat_roughness": 0.12 - 0.08 * g, "coat_ior": 1.5}}  # fmt: skip
+                "bsdf": {"roughness": 0.78 - 0.64 * g, "ior": 1.54, "coat_weight": 0.45 * g * g, "coat_roughness": 0.12 - 0.08 * g, "coat_ior": 1.5}}  # fmt: skip
 
     def posed_shell(self, posed: np.ndarray, shell_map, bare: np.ndarray | None = None):
         """The shell (``orrunrender.shell.ShellMap``) that carries the field to the skin points ``posed``. ``bare``: which stones are drawn."""
@@ -96,7 +96,7 @@ class Hide:
     def mesh(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """(points of the resting tops, triangles, which stone each is of, linear colours) for the live views."""
         if self._mesh is None:
-            p, t, k = F.solid_mesh(self.stones, 3)
+            p, t, k = F.solid_mesh(self.stones, 4, self.full["full"], self.full["rough"])
             q = F.local(self.stones, k, p)
             self._mesh = p, t, k, F.agate(self.stones, k, q, 0.6 * self.full["agate"], self.full["band"])
         return self._mesh
@@ -269,13 +269,18 @@ def lay(body: H.Body, full: dict, pat: dict) -> S.Stones:
     """The stones ``full`` (``hide.settings_of``) asks for."""
     from scipy.spatial import KDTree
 
-    kinds = P.kinds(pat)
+    kinds = P.kinds(pat, mixed=full["mixed"])
     copied = S.Stones.none()
     if full["copies"]:
         from .hide_copy import copied as copy_
 
-        copied = copy_(body, pat, full["copies"], full["seed"])
+        copied = copy_(body, pat, full["copies"], full["seed"], full["corner"])
     grown = S.Stones.none()
+    if "brows" in full["areas"]:
+        from .hide_copy import brows
+
+        them = brows(body, full["areas"]["brows"], list(full["areas"]).index("brows"), kinds, full["seed"])
+        copied = S.Stones.joined([them, S.clear_of(copied, them)])
     if full["areas"]:
         copied, grown = _grown(body, full, pat, kinds, copied)
     out = S.Stones.joined([copied, grown])
@@ -287,8 +292,7 @@ def lay(body: H.Body, full: dict, pat: dict) -> S.Stones:
     r = np.sqrt(out.area / np.pi)
     around, nn, _t, _w = S.spread(body.points, body.tris, min(4e-6, max(float(np.median(r)) ** 2 / 6, 1.5e-6)), 2)
     tree = KDTree(around)
-    out.bend = S.bends(out.centre, out.frame, r, tree, around)
-    return out
+    return F.eased(S.fitted(out, tree, around), full["full"])
 
 
 def _grown(body: H.Body, full: dict, pat: dict, kinds: S.Kinds, copied: S.Stones) -> tuple[S.Stones, S.Stones]:
@@ -467,7 +471,7 @@ def _keep_laid(file: Path, s: S.Stones) -> None:
 def _make(package: str, stamp: int, said: str, pattern: str) -> Hide | None:
     full = json.loads(said)
     body = _body(package, stamp)
-    said_ = json.dumps([VERSION, package, stamp, {k: v for k, v in full.items() if k not in ("marble", "gloss", "clear", "agate", "band", "detail")}, pattern])
+    said_ = json.dumps([VERSION, package, stamp, {k: v for k, v in full.items() if k not in ("marble", "gloss", "clear", "agate", "band", "detail", "rough")}, pattern])
     file = cache_dir() / f"laid-{hashlib.sha256(said_.encode()).hexdigest()[:24]}.npz"
     s = _laid(file)
     if s is None:
@@ -476,7 +480,7 @@ def _make(package: str, stamp: int, said: str, pattern: str) -> Hide | None:
     if not len(s):
         return None
     cell = cell_for(s, full["detail"])
-    h = hashlib.sha256(json.dumps([VERSION, cell, full["full"], full["agate"], full["band"]]).encode())
-    for a in (s.centre, s.frame, s.outline, s.height, s.bend, s.colour, s.seed):
+    h = hashlib.sha256(json.dumps([VERSION, cell, full["full"], full["agate"], full["band"], full["rough"]]).encode())
+    for a in (s.centre, s.frame, s.outline, s.height, s.bend, s.colour, s.seed, s.lean, s.crisp):
         h.update(np.ascontiguousarray(a, "<f8").tobytes())
     return Hide(full, F.Carried.on(s, body.points, body.tris), cell, h.hexdigest()[:24], body.tris)

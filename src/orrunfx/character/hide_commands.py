@@ -69,7 +69,7 @@ class HideCommands:
     def pattern_edit(self, name: str, do: str, at: list | None = None, places: list | None = None, start: list | None = None, end: list | None = None,
                      ring: list | None = None) -> dict[str, Any]:  # fmt: skip
         """Put a read pattern right. ``do``: "add" outlines the stone at ``at`` [x, y]; "remove" drops the one there; "keep" says a
-        guess is right; "join" makes the stones at ``places`` [[x, y], ...] one; "split" cuts along the line ``start`` to ``end``;
+        guess is right and "keep all" that all are; "join" makes the stones at ``places`` [[x, y], ...] one; "split" cuts along the line ``start`` to ``end``;
         "draw" adds one drawn as ``ring`` [[x, y], ...]. Places are pixels of the picture as read (``pattern_info`` size)."""
         from . import pattern as P
         from . import pattern_tools as T

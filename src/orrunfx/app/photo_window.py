@@ -61,6 +61,7 @@ class Sheet(QWidget):
 
     clicked = Signal(float, float, bool)  # and whether Shift or Alt was held: leave this out
     dragged = Signal(float, float, float, float)
+    looped = Signal(list)  # [[x, y], ...] drawn round something
     moved = Signal(int, float, float)  # a point let go somewhere else
     removed = Signal(int)
     turned = Signal()
@@ -75,7 +76,8 @@ class Sheet(QWidget):
         self.lines: list[tuple[str, tuple, tuple]] = []  # token, from, to
         self.clicks: list[list] = []
         self.rings: list[tuple[str, QPainterPath, bool]] = []  # token, outline, whether it is the picked one
-        self.drags = ""  # "line" or "box": what a left drag makes
+        self.drags = ""  # "line", "box" or "loop": what a left drag makes
+        self._trail: list[QPointF] = []
         self.points_move = False
         self.zoom, self.middle = 1.0, np.array([0.5, 0.5])
         self._image: QImage | None = None
@@ -166,6 +168,8 @@ class Sheet(QWidget):
             p.setPen(QPen(ink("text.hi"), 1.0, Qt.PenStyle.DashLine))
             if self.drags == "box":
                 p.drawRect(QRectF(self._press, self._last).normalized())
+            elif self.drags == "loop":
+                p.drawPolygon(QPolygonF(self._trail))
             else:
                 p.drawLine(self._press, self._last)
 
@@ -181,6 +185,7 @@ class Sheet(QWidget):
         if self._image is None:
             return
         self._press = self._last = e.position()
+        self._trail = [e.position()]
         self._button, self._moving = e.button(), False
         self._held = self.point_at(e.position()) if self.points_move and e.button() == Qt.MouseButton.LeftButton else -1
 
@@ -190,6 +195,7 @@ class Sheet(QWidget):
         if not self._moving and (e.position() - self._press).manhattanLength() <= SLOP:
             return
         d, self._last = e.position() - self._last, e.position()
+        self._trail.append(e.position())
         self._moving = True
         if self._held < 0 and not (self.drags and self._button == Qt.MouseButton.LeftButton):
             k = max(self.scale(), 1e-9)
@@ -208,7 +214,11 @@ class Sheet(QWidget):
                 if moving and self.inside(x, y) and held < len(self.points):  # an undo may have taken it meanwhile
                     self.moved.emit(held, x, y)
             elif moving:
-                if self.drags:
+                if self.drags == "loop":
+                    w, h = self.size_px
+                    ring = [self.to_photo(q) for q in self._trail]
+                    self.looped.emit([[float(np.clip(u, 0, w)), float(np.clip(v, 0, h))] for u, v in ring])
+                elif self.drags:
                     self.dragged.emit(*self.to_photo(a), x, y)
             elif self.inside(x, y):
                 self.clicked.emit(x, y, bool(e.modifiers() & (Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.AltModifier)))

@@ -152,8 +152,8 @@ def arrays(d: dict) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
     return at * scale, up * scale, np.array([s["colour"] for s in d["stones"]], float), scale
 
 
-def kinds(d: dict, size: float = 1.0) -> Kinds:
-    """What to draw grown stones from. Which way they lie is taken against the pattern's usual way, where it has one."""
+def kinds(d: dict, size: float = 1.0, mixed: float = 1.0) -> Kinds:
+    """What to draw grown stones from. ``mixed``: how far their colours keep from the usual one. Which way they lie is taken against the pattern's usual way, where it has one."""
     _at, r, c, _s = arrays(d)
     aspect, turn = shape_of(r)
     w = np.log(aspect)
@@ -161,6 +161,8 @@ def kinds(d: dict, size: float = 1.0) -> Kinds:
     off = 0.5 * np.angle(np.exp(2j * (turn - mean)))
     agree = abs((w * np.exp(2j * turn)).sum()) / max(w.sum(), 1e-9)
     # over a face stones follow its forms and point every way: on a limb that would be disorder, so they lie half as far off
+    usual = np.median(c, axis=0)
+    c = np.clip(usual + mixed * (c - usual), 0, 1)
     return Kinds(area_of(r) * size**2, np.clip(aspect, 1, 4), off * (0.5 if agree < 0.5 else 1.0), c)
 
 

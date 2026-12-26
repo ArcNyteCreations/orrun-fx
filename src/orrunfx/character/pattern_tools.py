@@ -17,22 +17,19 @@ LARGEST = 2048  # px, the picture's longer side as it is read
 
 def picture(path: str) -> tuple[np.ndarray, str, float]:
     """(uint8 RGB, a name for it that changes with the file, times its own size) of a picture file."""
-    from PIL import Image, ImageOps
+    from ..photo.models import resized
+    from ..photo.outline import read as opened
 
     p = Path(path).expanduser()
     try:
-        with Image.open(p) as im:
-            im = ImageOps.exif_transpose(im)
-            k = min(LARGEST / max(im.size), 1.0)
-            if im.mode in ("RGBA", "LA", "P"):
-                im = im.convert("RGBA")
-                im = Image.alpha_composite(Image.new("RGBA", im.size, (128, 128, 128, 255)), im)
-            im = im.convert("RGB")
-            if k < 1:
-                im = im.resize((max(round(im.width * k), 1), max(round(im.height * k), 1)), Image.Resampling.LANCZOS)
-            return np.array(im), f"{p.resolve()}:{p.stat().st_mtime_ns}", k
-    except (OSError, ValueError, Image.DecompressionBombError) as e:
+        rgb, stamp = opened(str(p)), p.stat().st_mtime_ns
+    except OSError as e:
         raise ValueError(f"{p} can't be opened as a picture ({e})") from None
+    h, w = rgb.shape[:2]
+    k = min(LARGEST / max(h, w), 1.0)
+    if k < 1:
+        rgb = np.round(255 * resized(rgb, max(round(w * k), 1), max(round(h * k), 1))).astype(np.uint8)
+    return rgb, f"{p.resolve()}:{stamp}", k
 
 
 def area_mask(rings, shape: tuple[int, int]) -> np.ndarray:
@@ -96,6 +93,8 @@ def edited(d: dict, do: str, **what: Any) -> dict:
             if k is None:
                 raise ValueError("there is no stone there")
             s[k] = {**s[k], "by": "hand"}
+        elif do == "keep all":
+            s = [{**x, "by": "hand"} if x["by"] == "seams" else x for x in s]
         elif do == "join":
             these = {Q.at(s, *(float(v) for v in p)) for p in what["places"]}
             s = Q.join(s, [k for k in these if k is not None], shape)
@@ -104,7 +103,7 @@ def edited(d: dict, do: str, **what: Any) -> dict:
         elif do == "draw":
             s = Q.draw(s, what["ring"], shape)
         else:
-            raise ValueError("do is add, remove, keep, join, split or draw")
+            raise ValueError("do is add, remove, keep, keep all, join, split or draw")
     except KeyError as e:
         raise ValueError(f"{do} needs {e.args[0]}") from None
     if not s:

@@ -16,7 +16,7 @@ SIDES = ("both", "left", "right")
 # what every area has: (usual value, least, most, what it is)
 ALL: dict[str, tuple[float, float, float, str]] = {
     "size": (1.0, 0.2, 5.0, "Times the pattern's own size"),
-    "height": (0.34, 0.05, 1.0, "How far they stand out, in stones' half width"),
+    "height": (0.24, 0.05, 1.0, "How far they stand out, in stones' half width"),
     "gap": (1.0, 0.2, 4.0, "Times the pattern's own gap"),
     "even": (0.0, 0.0, 1.0, "0: sizes as mixed as in the pattern, 1: all alike"),
     "small_edge": (0.55, 0.2, 1.0, "How large they are at the area's edge, against its middle"),
@@ -25,12 +25,14 @@ ALL: dict[str, tuple[float, float, float, str]] = {
 }
 # what the whole hide has one of
 WHOLE: dict[str, tuple[float, float, float, str]] = {
-    "corner": (7.0, 2.0, 20.0, "2: round outlines, 20: sharp corners"),
-    "full": (2.6, 2.0, 6.0, "2: domed, more: a flatter top with steeper sides"),
-    "agate": (0.8, 0.0, 1.0, "How strongly bands run through the stones"),
+    "corner": (12.0, 2.0, 20.0, "2: round outlines, 20: sharp corners"),
+    "full": (3.6, 2.0, 6.0, "2: domed, more: a flatter top with steeper sides"),
+    "agate": (0.35, 0.0, 1.0, "How strongly bands run through the stones"),
     "band": (0.004, 0.0005, 0.05, "Metres from band to band"),
-    "gloss": (0.72, 0.0, 1.0, "0: dull, 1: polished"),
-    "clear": (0.5, 0.0, 1.0, "How far light goes into them"),
+    "gloss": (0.25, 0.0, 1.0, "0: dull, 1: polished"),
+    "clear": (0.2, 0.0, 1.0, "How far light goes into them"),
+    "rough": (0.45, 0.0, 1.0, "0: smooth tops, 1: worn and dented"),
+    "mixed": (0.45, 0.0, 1.0, "0: all of one colour, 1: as many colours as in the picture"),
     "detail": (0.0, 0.0004, 0.004, "Metres of the field's cells; 0: by the stones' size"),
 }
 # where on the body, with what each area has besides: from and to (along it, 0 to 1) and how wide it is (degrees round a limb;
@@ -46,10 +48,13 @@ AREAS: dict[str, dict] = {
     "back": {"about": "Down the back", "from": 0.08, "to": 0.95, "width": 0.55},
     "nape": {"about": "The back of the neck", "from": 0.05, "to": 0.95, "width": 0.7},
     "crown": {"about": "The top and back of the head", "from": 0.0, "to": 1.0, "width": 118.0},
+    "face": {"about": "The forehead, temples and cheeks; the eyes, nose, mouth and chin stay soft"},
+    "brows": {"about": "A hard, sharp ridge of plates over each eye"},
     "painted": {"about": "Where you paint them"},
 }
-PAIRS = ("forearms", "upper arms", "shoulders", "hands", "thighs", "shins", "feet")
-BIG = {"crown": {"size": 1.6}, "nape": {"size": 1.5}, "hands": {"size": 0.6}, "feet": {"size": 0.7}}
+FIRST_AREAS = ("forearms", "upper arms", "shoulders", "thighs", "shins")  # what a hide starts with when nobody said where
+PAIRS = ("forearms", "upper arms", "shoulders", "hands", "thighs", "shins", "feet", "brows")
+BIG = {"face": {"size": 0.85}, "brows": {"height": 0.36}, "crown": {"size": 1.6}, "nape": {"size": 1.5}, "hands": {"size": 0.6}, "feet": {"size": 0.7}}
 MARBLE: dict[str, tuple[float, float, float, str]] = {
     "amount": (0.0, 0.0, 1.0, "0: the skin as it is, 1: all marble"),
     "bands": (0.5, 0.0, 1.0, "How much the mineral bands show"),
@@ -299,6 +304,8 @@ def _middle(name: str, b: Body, p, n, s) -> tuple[np.ndarray, np.ndarray, tuple[
         inside = np.minimum((np.radians(s["width"]) / 2 + 0.35 - ang) * far, (p[:, 2] - eyes[2] - 0.55 * wide) + 0.9 * np.maximum(p[:, 1] - c[1] - 0.6 * wide, 0))
         way = np.cross(np.cross(q, axis), q)  # away from the top on all sides
         return inside, -way, ("c_head",)
+    if name == "face":
+        return _face(b, p)
     a, z = (b.at("root"), b.at("c_neck")) if name == "back" else (b.at("c_neck"), b.at("c_head"))
     if name == "nape":
         near = p[(b_share := np.abs(p[:, 2] - 0.5 * (a + z)[2]) < 0.3 * abs((z - a)[2]))]
@@ -313,6 +320,24 @@ def _middle(name: str, b: Body, p, n, s) -> tuple[np.ndarray, np.ndarray, tuple[
     inside = np.minimum(np.minimum(t - s["from"], s["to"] - t) * long, _narrows(t, s) * s["width"] * half - x)
     inside = np.minimum(inside, (n[:, 1] - 0.15) * 0.1)  # what faces back
     return inside, way, ("c_spine", "root", "l_clavicle", "r_clavicle", "l_uparm", "r_uparm", "l_upleg", "r_upleg") if name == "back" else ("c_neck", "c_head", "c_spine")
+
+
+def _face(b: Body, p) -> tuple[np.ndarray, np.ndarray, tuple[str, ...]]:
+    from .hide_copy import landmarks
+
+    f = landmarks(b)
+    eyes = [f["left eye"], f["right eye"]]
+    apart = np.linalg.norm(eyes[0] - eyes[1])
+    nose, chin, brow = f["nose tip"], f["chin"], f["brow"]
+    inside = p[:, 2] - (nose[2] - 0.3 * (nose[2] - chin[2]))  # down to the upper lip
+    ears = 0.5 * (f["left temple"][1] + f["right temple"][1]) + 0.25 * apart
+    inside = np.minimum(inside, ears + 0.8 * np.maximum(p[:, 2] - brow[2] + 0.2 * apart, 0) - p[:, 1])
+    for e in eyes:
+        q = (p - e - [0, 0, 0.06 * apart]) / [0.5 * apart, 0.8 * apart, 0.31 * apart]
+        inside = np.minimum(inside, (np.linalg.norm(q, axis=1) - 1) * 0.3 * apart)
+    inside = np.minimum(inside, np.linalg.norm((p - nose) / [1, 1, 0.9], axis=1) - 0.27 * apart)
+    inside = np.minimum(inside, brow[2] + 1.1 * apart - p[:, 2])
+    return inside, np.broadcast_to(-UP, p.shape), ("c_head", "c_jaw")
 
 
 def _dabbed(p, dabs) -> np.ndarray:
@@ -336,6 +361,8 @@ def places(b: Body, full: dict, p, n, on: Callable[[np.ndarray], np.ndarray]) ->
     for i, name in enumerate(names):
         s = full["areas"][name]
         todo = []
+        if name == "brows":
+            continue  # plates of their own shape (hide_copy.brows): the others grow round them
         if name == "painted":
             if full["painted"]:
                 todo.append((_dabbed(p, full["painted"]), None, ()))

@@ -69,6 +69,10 @@ ARMOR_NUMBERS = {
     "belly": ("Belly", "How far it rounds out in front"), "emblem_size": ("Emblem size", "How large it is"), "length": ("Length", "How far down it goes"), "flare": ("Flare", "How far its end opens"),
     "cuff": ("Cuff", "How far up the arm it goes"), "fingers": ("Fingers", "1: plates on the fingers; 0: leather glove"),
     "wrap": ("Wrap", "Front only to all round"), "toe": ("Toe", "Round to long and pointed")}  # fmt: skip
+HIDE_NUMBERS = {"size": "Size", "height": "Height", "gap": "Gap", "cover": "Cover", "even": "Even", "small_edge": "Edge size", "edge": "Edge width",
+                "from": "From", "to": "To", "width": "Width"}  # fmt: skip
+HIDE_WHOLE = {"agate": "Bands", "band": "Band width", "gloss": "Gloss", "clear": "Clear", "corner": "Corners", "full": "Flat top"}
+HIDE_MARBLE = {"amount": "Marble", "bands": "Bands", "scale": "Band size", "veins": "Veins", "clear": "Clear"}
 PLACES = {"character_walk_to": "to walk to", "character_sit_on": "to sit on", "character_turn_to": "to turn to", "character_look_at": "to look at"}
 
 
@@ -91,7 +95,7 @@ def chip(rgb) -> QIcon:
 
 
 class _Tabs(QTabBar):
-    """Five tabs in the sidebar's width: smaller letters and little air, or the last ones would lie outside it."""
+    """Seven tabs in the sidebar's width: smaller letters and little air, or the last ones would lie outside it."""
 
     def tabSizeHint(self, i: int) -> QSize:
         f = caps_font(self.font())
@@ -155,7 +159,7 @@ class PersonPanel(QWidget):
         self.tabs.tabBar().setExpanding(True)
         outer.addWidget(self.tabs, 1)
         for word, page in (("Body", self._body()), ("Clothes", self._clothes()), ("Hair", self._hair()), ("Moves", self._moves()), ("Face", self._face()),
-                           ("Armor", self._armor())):
+                           ("Armor", self._armor()), ("Hide", self._hide())):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -393,6 +397,67 @@ class PersonPanel(QWidget):
         v.addWidget(self.arms_out)
         self.armor_copy = self._button("Copy plates to the scene", "personArmorCopy", "Each piece as an object of its own, to change by hand or hang up", self._armor_copy)
         v.addWidget(self.armor_copy)
+        v.addStretch(1)
+        return w
+
+    def _hide(self) -> QWidget:
+        """Stones on the skin and marble in it (docs/PATTERNS.md)."""
+        from ..character import hide as H
+
+        w, v = self._page()
+        g = self._grid()
+        self.hide_pattern = self._combo()
+        self.hide_pattern.setObjectName("hidePattern")
+        self.hide_pattern.activated.connect(lambda _i: self._hide_wear())
+        self._row(g, "Pattern", self.hide_pattern, "Which stones grow on the skin")
+        v.addLayout(g)
+        v.addWidget(self._button("Import Pattern…", "hideImport", "Read a pattern from a picture", lambda: self.win.show_import_pattern()))
+        self.hide_box = PropPanel("Where they grow")
+        g = self._grid()
+        self.hide_area = self._combo(["all", *H.AREAS])
+        self.hide_area.setObjectName("hideArea")
+        self.hide_area.activated.connect(lambda _i: self.reload())
+        self._row(g, "Change", self.hide_area, "What the settings below go over: every area, or one")
+        self.hide_on = QCheckBox("Stones here")
+        self.hide_on.toggled.connect(self._hide_area_on)
+        g.addWidget(self.hide_on, g.rowCount(), 1)
+        self.hide_side = self._combo(H.SIDES)
+        self.hide_side.setObjectName("hideSide")
+        self.hide_side.activated.connect(lambda _i: self._hide_set("side", self.hide_side.currentData()))
+        self.hide_rows: dict[str, list[QWidget]] = {}
+        self.hide_num: dict[str, QSlider] = {}
+
+        def rowed(k: str, make) -> None:
+            r = g.rowCount()
+            make()
+            self.hide_rows[k] = [x for i in range(g.columnCount()) if (it := g.itemAtPosition(r, i)) is not None and (x := it.widget()) is not None]
+
+        rowed("side", lambda: self._row(g, "Side", self.hide_side, "One side of the body, or both"))
+        for k, text in HIDE_NUMBERS.items():
+            usual, lo, hi, tip = H.ALL.get(k) or H.area_table("forearms")[k]
+
+            def make(k=k, text=text, tip=tip, lo=lo, hi=hi) -> None:
+                self.hide_num[k], _ = self._slider(g, text, tip, lo, hi, lambda: self._hide_set(k, self._value(self.hide_num[k])))
+
+            rowed(k, make)
+        self.hide_box.body_layout.addLayout(g)
+        v.addWidget(self.hide_box)
+        self.hide_stone_box = PropPanel("Stone")
+        g = self._grid()
+        self.hide_whole: dict[str, QSlider] = {}
+        for k, text in HIDE_WHOLE.items():
+            _usual, lo, hi, tip = H.WHOLE[k]
+            self.hide_whole[k], _ = self._slider(g, text, tip, lo, hi, lambda k=k: self._hide_send("Changing the stones", whole={k: self._value(self.hide_whole[k])}))
+        self.hide_stone_box.body_layout.addLayout(g)
+        v.addWidget(self.hide_stone_box)
+        marble = PropPanel("Marble skin")
+        g = self._grid()
+        self.hide_marble: dict[str, QSlider] = {}
+        for k, text in HIDE_MARBLE.items():
+            _usual, lo, hi, tip = H.MARBLE[k]
+            self.hide_marble[k], _ = self._slider(g, text, tip, lo, hi, lambda k=k: self._hide_send("Changing the marble", marble={k: self._value(self.hide_marble[k])}))
+        marble.body_layout.addLayout(g)
+        v.addWidget(marble)
         v.addStretch(1)
         return w
 
@@ -713,6 +778,7 @@ class PersonPanel(QWidget):
             if c is not None:
                 self._show_clothes(c)
                 self._show_armor(c)
+                self._show_hide(c)
                 self._show_hair(c)
                 self._show_targets()
                 self._show_face(c)
@@ -890,6 +956,71 @@ class PersonPanel(QWidget):
         c = self.person()
         if c is not None and armor != (c.armor.get("armor", "none") if c.armor else "none"):
             self.send("character_armor", "Fitting the armor", armor=armor)
+
+    # stones and marble
+    def _show_hide(self, c) -> None:
+        from ..character import hide as H
+        from ..character import pattern as P
+
+        try:
+            full = H.settings_of(c.hide)
+        except ValueError:
+            full = {}
+        worn = c.hide.get("pattern", "")
+        self.hide_pattern.clear()
+        self.hide_pattern.addItem("None", "none")
+        for n, about in P.names().items():
+            self.hide_pattern.addItem(words(n), n)
+            self.hide_pattern.setItemData(self.hide_pattern.count() - 1, about, Qt.ItemDataRole.ToolTipRole)
+        self.hide_pattern.setCurrentIndex(next((i for i in range(1, self.hide_pattern.count()) if P.same(self.hide_pattern.itemData(i), worn)), 0 if not worn else -1))
+        for w in (self.hide_box, self.hide_stone_box):
+            w.setVisible(bool(worn))
+        area = self.hide_area.currentData()
+        areas = full.get("areas", {})
+        on = bool(areas) if area == "all" else area in areas
+        self.hide_on.setVisible(area not in ("all", "painted"))
+        self.hide_on.setChecked(on)
+        table = H.ALL if area == "all" else H.area_table(area)
+        own = {**{k: v[0] for k, v in H.ALL.items()}, **c.hide.get("all", {})} if area == "all" else areas.get(area, {})
+        for k, row in self.hide_rows.items():
+            has = area in H.PAIRS if k == "side" else k in table
+            for x in row:
+                x.setVisible(has)
+                x.setEnabled(on)
+            if not has:
+                continue
+            if k == "side":
+                self.hide_side.setCurrentIndex(self.hide_side.findData(own.get("side", "both")))
+                continue
+            usual, lo, hi, _tip = table[k]
+            s = self.hide_num[k]
+            s.setProperty("lo", lo)
+            s.setProperty("hi", hi)
+            self._put(s, own.get(k, usual))
+            s.valueChanged.emit(s.value())  # (the same place on another scale)
+        for sliders, has_, usual_ in ((self.hide_whole, full, H.WHOLE), (self.hide_marble, full.get("marble", {}), H.MARBLE)):
+            for k, s in sliders.items():
+                self._put(s, has_.get(k, usual_[k][0]))
+
+    def _hide_send(self, word: str, **what) -> None:
+        self.send("character_hide", word, **what)
+
+    def _hide_wear(self) -> None:
+        from ..character import hide as H
+
+        c, pattern = self.person(), self.hide_pattern.currentData()
+        if c is None:
+            return
+        first = pattern != "none" and not c.hide.get("areas") and not c.hide.get("copies")
+        self._hide_send("Growing the stones" if pattern != "none" else "Taking the stones off", pattern=pattern, **({"areas": {a: {} for a in H.FIRST_AREAS}} if first else {}))
+
+    def _hide_area_on(self, on: bool) -> None:
+        self._hide_send("Growing the stones", areas={self.hide_area.currentData(): {} if on else None})
+
+    def _hide_set(self, k: str, value) -> None:
+        area = self.hide_area.currentData()
+        what: dict[str, Any] = {"settings": {k: value}} if area == "all" else {"areas": {area: {k: value}}}
+        self._hide_send("Changing the stones", **what)
 
     def _armor_set(self, k: str, value) -> None:
         part = self.armor_part.currentData()

@@ -14,6 +14,8 @@ import numpy as np
 SIDES = 32  # radii round a stone
 ANGLES = np.arange(SIDES) * (2 * np.pi / SIDES)
 AROUND = np.stack([np.cos(ANGLES), np.sin(ANGLES)], 1)
+TIGHT = 0.42  # the most of a stone's radius its skin may fall away over it
+LEAN = 1.0  # the most of its height a leaning stone gains on its high side
 NEAR = 14  # neighbours looked at for a cell
 REACH = 1.3  # a cell with no neighbour on a side ends at this times the stone's own size
 STEPS = 50  # rounds of evening out
@@ -35,6 +37,14 @@ class Stones:
     colour: np.ndarray  # (n, 3, 3) linear: most of it, its bands, its thin lines
     seed: np.ndarray  # (n,)
     layer: np.ndarray  # (n,) which layer of the hide it belongs to
+    lean: np.ndarray | None = None  # (n, 2) how much higher it is a radius along and across; none: level
+    crisp: np.ndarray | None = None  # (n,) times the hide's own fullness: more is a harder edge
+
+    def __post_init__(self):
+        if self.lean is None:
+            self.lean = np.zeros((len(self.centre), 2))
+        if self.crisp is None:
+            self.crisp = np.ones(len(self.centre))
 
     def __len__(self) -> int:
         return len(self.centre)
@@ -45,6 +55,11 @@ class Stones:
     @property
     def area(self) -> np.ndarray:
         return area_of(self.outline)
+
+    @property
+    def tall(self) -> np.ndarray:
+        """The most a stone may stand out."""
+        return self.height * (1.4 + np.minimum(np.abs(self.lean).sum(1), LEAN))
 
     @property
     def deep(self) -> np.ndarray:
@@ -67,6 +82,24 @@ class Stones:
 def area_of(radii: np.ndarray) -> np.ndarray:
     """The area inside radii at even angles."""
     return 0.5 * np.sin(2 * np.pi / radii.shape[-1]) * (radii * np.roll(radii, -1, -1)).sum(-1)
+
+
+def clear_of(s: Stones, them: Stones) -> Stones:
+    """The stones whose middles and most of whose rims don't lie on one of ``them``; what is left of a rim is drawn in."""
+    if not len(s) or not len(them):
+        return s
+    out, keep = s.outline.copy(), np.ones(len(s), bool)
+    ring = s.centre[:, None] + np.einsum("nji,nkj->nki", s.frame[:, :2], AROUND[None] * s.outline[..., None])
+    for k in range(len(them)):
+        far = lambda p: np.einsum("ij,...j->...i", them.frame[k], p - them.centre[k])  # noqa: B023, E731
+        q = far(ring)
+        room = np.hypot(q[..., 0], q[..., 1]) / radius_at(np.repeat(them.outline[k][None], q[..., 0].size, 0), q[..., 0].ravel(), q[..., 1].ravel()).reshape(q.shape[:2])
+        on = (room < 1.06) & (np.abs(q[..., 2]) < them.outline[k].max())
+        c = far(s.centre)
+        mid = np.hypot(c[:, 0], c[:, 1]) / radius_at(np.repeat(them.outline[k][None], len(c), 0), c[:, 0], c[:, 1])
+        keep &= ~((mid < 1.1) & (np.abs(c[:, 2]) < them.outline[k].max())) & (on.mean(1) < 0.4)
+        out = np.where(on, 0.55 * out, out)
+    return Stones(**{**{f.name: getattr(s, f.name) for f in fields(s)}, "outline": out}).take(keep)
 
 
 def shape_of(radii: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -94,9 +127,10 @@ def radius_at(radii: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
     at = np.arctan2(y, x) / (2 * np.pi) * SIDES
     i = np.floor(at).astype(np.int64)
     t, row, all_ = at - i, np.arange(len(radii)) * SIDES, radii.ravel()
-    # (cubic through four radii: with straight pieces between 32 of them a polished stone shows flats)
-    a, b, c, d = (all_.take(row + (i + k) % SIDES) for k in (-1, 0, 1, 2))
-    return b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))
+    # one over the radius runs smoothly along a straight side, so a cubic through four of them keeps sides straight
+    a, b, c, d = (1.0 / np.maximum(all_.take(row + (i + k) % SIDES), 1e-9) for k in (-1, 0, 1, 2))
+    out = b + 0.5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a)))
+    return 1.0 / np.clip(out, 0.8 * np.minimum(b, c), 1.4 * np.maximum(b, c))  # (it swings past beside a sharp corner)
 
 
 @dataclass
@@ -142,6 +176,10 @@ def _flat(v: np.ndarray, n: np.ndarray, spare=(0.0, 0.0, 1.0)) -> np.ndarray:
         if not bad.any():
             break
     return f / np.maximum(size, 1e-30)[:, None]
+
+
+def _unit(v: np.ndarray) -> np.ndarray:
+    return v / np.maximum(np.linalg.norm(v, axis=-1, keepdims=True), 1e-30)
 
 
 def frames(n: np.ndarray, along: np.ndarray, turn: np.ndarray | float = 0.0) -> np.ndarray:
@@ -202,7 +240,7 @@ def cells(centre, frame, aspect, own: np.ndarray, push: np.ndarray, gap: float |
 
 
 def bends(centre, frame, radius, tree, p) -> np.ndarray:
-    """The skin's own curve under each stone (``Stones.bend``), from the points of the skin round it."""
+    """(n, 5): the skin's own curve under each stone (``Stones.bend``) and its slope along and across, from the points of the skin round it."""
     k = min(24, len(p))
     at = tree.query(centre, k)[1].reshape(len(centre), k)
     d = np.einsum("nij,nkj->nki", frame, p[at] - centre[:, None])
@@ -210,9 +248,23 @@ def bends(centre, frame, radius, tree, p) -> np.ndarray:
     x, y, z = d[..., 0] / r, d[..., 1] / r, d[..., 2] / r
     A = np.stack([0.5 * x * x, x * y, 0.5 * y * y, x, y, np.ones_like(x)], -1) * np.exp(-0.5 * (x * x + y * y))[..., None]
     b = z * np.exp(-0.5 * (x * x + y * y))
-    M = np.einsum("nka,nkb->nab", A, A) + 1e-4 * np.eye(6)
-    got = np.linalg.solve(M, np.einsum("nka,nk->na", A, b)[..., None])[:, :3, 0]
-    return np.clip(got, -0.6, 0.6) / r  # (tighter than that a stone would fold round what it lies on)
+    M = np.einsum("nka,nkb->nab", A, A) + 1e-3 * np.eye(6)
+    return np.linalg.solve(M, np.einsum("nka,nk->na", A, b)[..., None])[:, :5, 0] / np.concatenate([r, r, r, 0 * r + 1, 0 * r + 1], 1)
+
+
+def fitted(s: Stones, tree, p) -> Stones:
+    """The stones with the skin's curve under them. One that would fold round what it lies on is made smaller, or goes."""
+    r = np.sqrt(s.area / np.pi)
+    slope = bends(s.centre, s.frame, r, tree, p)[:, 3:]
+    up = _unit(s.frame[:, 2] - np.einsum("ni,nij->nj", np.clip(slope, -0.7, 0.7), s.frame[:, :2]))  # as the skin under all of it lies, not at one place
+    frame = frames(up, s.frame[:, 0])
+    b = bends(s.centre, frame, r, tree, p)[:, :3]
+    most = np.where(s.crisp > 1, 1.2, TIGHT)  # (a ridge is made to go round)
+    k = np.minimum(1, most / np.maximum(np.abs(b).max(1) * r, 1e-9))
+    b = np.clip(b, -(most / r)[:, None], (most / r)[:, None])
+    keep = k > 0.45
+    out = Stones(**{**{f.name: getattr(s, f.name) for f in fields(s)}, "outline": s.outline * k[:, None], "height": s.height * k, "bend": b, "frame": frame})
+    return out.take(keep)
 
 
 @dataclass(frozen=True)
