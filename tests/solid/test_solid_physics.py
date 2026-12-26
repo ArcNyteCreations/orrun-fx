@@ -98,3 +98,51 @@ def test_drape_on_a_sphere_and_two_layers_leave_no_crossings(core_cls):
     top = np.sort(p[:, 2])
     assert top[-1] < 0.18 and top[-14:].mean() < 0.17
     assert crossings(p, np.concatenate(tris)) == 0
+
+
+def test_cloth_that_locks_gives_freely_and_then_stops(core_cls):
+    """Linked rings: a heavy strip (6 kg/m2) almost without stiffness of its own stretches by its load rho g z / (2 mu), z from the
+    bottom, until 10 %, and no further above that; a light one never gets there."""
+    for rho, mu in ((6.0, 30.0), (0.02, 30.0)):
+        m = SolidModel(np.zeros((0, 3)), np.zeros(0))
+        m.self_contact = False
+        x, t = grid_cloth(4, 13, 0.05, 0.3)
+        x = np.stack([x[:, 0], np.zeros(len(x)), -x[:, 1]], 1) if np.ptp(x[:, 2]) < 1e-9 else x
+        m.add_cloth(x, t, rho, mu, 0.0, 1e-6, damping=0.05)
+        m.set_lock(np.arange(len(m.tri)), 1.1)
+        top = np.flatnonzero(m.x[:, 2] > m.x[:, 2].max() - 1e-6)
+        m.mass[top] = 0.0
+        c = core_cls(m)
+        c.newton_steps = 4
+        for _ in range(60):
+            c.step(1 / 60, 8)
+            c.write_state(v=0.8 * c.velocities())
+        z = c.positions()[:, 2]
+        c.close()
+        long = float(np.ptp(z)) / 0.3
+        z = (np.arange(300) + 0.5) * 0.001
+        assert long == pytest.approx(1 + np.minimum(rho * 9.81 * z / (2 * mu), 0.1).mean(), abs=0.003)
+
+
+def test_a_strap_let_go_swings_as_the_settled_solve_does(core_cls):
+    """The coarse level: 30 rounds with it end where 600 without do. 30 without leave the strap well behind."""
+
+    def swing(rounds: int, nodes: int) -> float:
+        m = SolidModel(np.zeros((0, 3)), np.zeros(0))
+        m.self_contact = False
+        m.gravity = (9.81, 0.0, 0.0)  # it hangs straight and starts to fall sideways
+        x, t = grid_cloth(3, 25, 0.02, 0.3, axis="xz")
+        m.add_cloth(x[:, [1, 0, 2]], t, 0.4, 2.0e4, 8.0e3, 2e-3)
+        m.mass[:3] = 0.0
+        c = core_cls(m)
+        c.cg_iterations, c.coarse = rounds, nodes
+        for _ in range(4):
+            c.step(1 / 24, 24)
+        got = float(c.positions()[-3:, 0].mean())
+        c.close()
+        return got
+
+    settled = swing(600, 0)
+    assert settled > 0.05
+    assert swing(30, 16) == pytest.approx(settled, rel=0.03)
+    assert swing(30, 0) < 0.9 * settled

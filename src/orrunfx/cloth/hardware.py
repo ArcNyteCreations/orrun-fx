@@ -19,7 +19,7 @@ from pathlib import Path
 
 import numpy as np
 
-from ..scene.scene import Hardware
+from ..scene.scene import AnimatedBox, Hardware, Keyframe
 
 SHAPES = ("box", "frame", "mesh")
 MESH_SUFFIXES = (".obj", ".usd", ".usda", ".usdc", ".usdz", ".gltf", ".glb")
@@ -372,6 +372,24 @@ def opening(h: Hardware) -> list[tuple[tuple[float, float], tuple[float, float]]
     return [(xr, (-hy + h.bar, -h.bar / 2)), (xr, (h.bar / 2, hy - h.bar))]
 
 
+def nearest_on_piece(h: Hardware, p: np.ndarray) -> np.ndarray:
+    """The point of the piece's surface nearest to ``p`` (both in its local coordinates)."""
+    if h.shape == "mesh":
+        from .walkers import nearest_on_triangles
+
+        v, f = mesh_surface(h)
+        k, w = nearest_on_triangles(p, v[f])
+        return w @ v[f[k]]
+    near = []
+    for c, half in hardware_boxes(h):
+        q = np.clip(p - c, -np.asarray(half), half)
+        if np.array_equal(q, p - c):  # inside: out through the nearest side
+            k = int(np.argmin(np.asarray(half) - np.abs(q)))
+            q[k] = np.copysign(half[k], q[k])
+        near.append(q + c)
+    return min(near, key=lambda x: float(np.linalg.norm(x - p)))
+
+
 def hardware_boxes(h: Hardware) -> list[tuple[tuple[float, float, float], tuple[float, float, float]]]:
     """The piece as boxes (centre, half extents) in its local coordinates (a mesh piece: its bounds)."""
     check(h)
@@ -497,3 +515,16 @@ def fill_tets(verts, tris, edge: float | None = None) -> tuple[np.ndarray, np.nd
     except OSError:
         pass  # no cache folder: this run still has the tets it made
     return _TETS[key]
+
+
+def hardware_path(h: Hardware) -> AnimatedBox | None:
+    """A fixed piece with keys, as the keyframed box it moves like (held at its own pose until the first key)."""
+    if not (h.fixed and h.keys):
+        return None
+    keys = sorted(h.keys, key=lambda k: k.time)
+    if keys[0].time > 0:
+        keys = [Keyframe(0.0, tuple(h.position), tuple(h.rotation)), *keys]
+    half = h.half_extents
+    if h.shape == "mesh":
+        half = tuple(map(float, mesh_bounds(h)[1]))
+    return AnimatedBox(h.name, half, keys)

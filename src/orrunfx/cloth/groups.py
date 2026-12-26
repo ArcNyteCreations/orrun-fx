@@ -272,7 +272,7 @@ def _unified_ok(scene, g: Group) -> bool:
     """The unified solver takes everything in this group."""
     from ..solvers import cloth_unified
 
-    return cloth_unified.auto_refusal(restrict(scene, g)) is None
+    return cloth_unified.scene_refusal(restrict(scene, g)) is None
 
 
 def restrict(scene, group_or_names):

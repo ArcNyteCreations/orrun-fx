@@ -214,6 +214,12 @@ class TissueModel:
         e = lambda p: np.stack([p[self.tet[:, k]] - p[self.tet[:, 0]] for k in (1, 2, 3)], 2)  # noqa: E731
         return np.linalg.det(e(x)) / np.linalg.det(e(self.x))
 
+    def muscle_volumes(self, x) -> np.ndarray:
+        """Volume of every muscle against the one it should have (1 for a number no muscle has)."""
+        on, vol = self.muscle >= 0, self.m.tet_p[:, 9].astype(float)
+        now, size = (np.bincount(self.muscle[on], v[on], self.groups)[: self.groups] for v in (vol * self.J(x) / self.wanted, vol))
+        return np.where(size > 0, now / np.maximum(size, 1e-30), 1.0)
+
     def skin_stretch(self, x) -> np.ndarray:
         ar = lambda p: np.linalg.norm(np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), axis=1)  # noqa: E731
         return ar(x[self.tri]) / ar(self.x[self.tri])

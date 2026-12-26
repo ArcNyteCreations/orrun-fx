@@ -199,22 +199,38 @@ def test_cloth_rests_on_a_still_mesh_on_vbd():
         sim.close()
 
 
-def test_vbd_refuses_a_moving_body():
-    usd()
-    pytest.importorskip("newton")
+def test_each_mesh_body_has_its_own_friction(vulkan):
+    """Cloth lies still on a rough 20 degree ramp and slides down a slippery one beside it."""
+    a = np.radians(20.0)
     s = Scene()
-    s.settings.cloth_backend = "vbd"
-    s.mesh_colliders.append(MeshCollider("body", source=str(SHOT)))
-    s.straps.append(Strap("s", (0, 0, 1.8), (0.3, 0, 1.8)))
-    with pytest.raises(ValueError, match="zozo"):
-        Simulation(s)
+    s.settings.cloth_backend = "unified"
+    for name, y, mu in (("rough", 0.0, 0.8), ("slippery", 1.0, 0.02)):
+        v, f, _ = Z.box_mesh((0.5, 0.2, 0.05))
+        v = v - (0, 0, 0.05)
+        v = np.stack([v[:, 0] * np.cos(a) + v[:, 2] * np.sin(a), v[:, 1] + y, 1 + v[:, 2] * np.cos(a) - v[:, 0] * np.sin(a)], 1)
+        s.mesh_colliders.append(MeshCollider(name, points=tuple(map(tuple, v)), triangles=tuple(map(tuple, f)), friction=mu))
+        d, up = np.array([np.cos(a), 0, -np.sin(a)]), np.array([np.sin(a), 0, np.cos(a)]) * 0.004
+        ends = [tuple(k * d + up + (0, y, 1)) for k in (-0.3, -0.1)]
+        s.straps.append(Strap(f"on {name}", *ends, width=0.1, material="cotton", resolution=0.025, across=(0, 1, 0)))
+    sim = Simulation(s)
+    try:
+        c = sim.solvers["cloth"]
+        start = {n: c.positions(n)[:, 0].mean() for n in ("on rough", "on slippery")}
+        sim.step(12)
+        went = {n: c.positions(n)[:, 0].mean() - x for n, x in start.items()}
+    finally:
+        sim.close()
+    assert abs(went["on rough"]) < 0.01
+    # nothing but that friction and a little air holds the other back: it reaches 1.6 m/s
+    free = 0.5 * 9.81 * (np.sin(a) - 0.02 * np.cos(a)) * 0.5**2 * np.cos(a)
+    assert went["on slippery"] == pytest.approx(free, rel=0.15)
 
 
-# -- ZOZO -----------------------------------------------------------------------------------------
+# -- bodies that move ---------------------------------------------------------------------------
 def scarf_on(source: Path) -> Scene:
     """A cotton scarf laid over the body's shoulders, hanging front and back."""
     s = Scene()
-    s.settings.cloth_backend = "zozo"
+    s.settings.cloth_backend = "unified"
     s.mesh_colliders.append(MeshCollider("body", source=str(source)))
     path = ((0, -0.12, 1.4), (0, -0.11, 1.51), (0, 0.11, 1.51), (0, 0.12, 1.4))
     s.straps.append(Strap("scarf", (0, -0.3, 1.2), (0, 0.3, 1.2), width=0.2, material="cotton", across=(1, 0, 0),
@@ -232,9 +248,7 @@ def run_scarf(source: Path) -> np.ndarray:
         sim.close()
 
 
-@needs_zozo
-@pytest.mark.zozo
-def test_a_scarf_hangs_on_a_still_character():
+def test_a_scarf_hangs_on_a_still_character(vulkan):
     usd()
     p = run_scarf(PACKAGE)
     assert 1.5 < p[:, 2].max() < 1.53  # resting on the shoulders (1.5 m)
@@ -243,9 +257,7 @@ def test_a_scarf_hangs_on_a_still_character():
     assert not inside.any()
 
 
-@needs_zozo
-@pytest.mark.zozo
-def test_a_scarf_rides_along_with_an_animated_character():
+def test_a_scarf_rides_along_with_an_animated_character(vulkan):
     usd()
     p = run_scarf(SHOT)
     # the body walked 10 cm and leaned its chest 10 cm further: the scarf on its shoulders went with it
@@ -253,7 +265,7 @@ def test_a_scarf_rides_along_with_an_animated_character():
     assert p[:, 2].max() > 1.45
 
 
-def tag_on(source: Path, backend: str = "zozo") -> Scene:
+def tag_on(source: Path, backend: str = "unified") -> Scene:
     """A leather tag riveted to the side of the body's chest (2 cm patch), hanging down beside it."""
     s = Scene()
     s.settings.cloth_backend = backend
@@ -278,9 +290,7 @@ def test_vbd_pins_to_a_still_body():
         sim.close()
 
 
-@needs_zozo
-@pytest.mark.zozo
-def test_an_attachment_rides_a_skinned_body():
+def test_an_attachment_rides_a_skinned_body(vulkan):
     usd()
     sim = Simulation(tag_on(SHOT))
     try:

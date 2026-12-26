@@ -170,3 +170,50 @@ def test_a_tongue_swung_out_of_its_hole_lets_go():
     z = weight_track(hanging("tongue"), 2.0)
     assert np.abs(z[: int(0.3 * 24)] - 0.79).max() < 0.01  # held until the tongue moves
     assert z[-1] < 0.3  # then the strap slides out through the buckle and the weight falls
+
+
+# -- the unified solver ---------------------------------------------------------------------------
+@pytest.mark.usefixtures("vulkan")
+def test_unified_a_tongue_swung_out_of_its_hole_lets_go():
+    s = hanging("tongue")
+    s.settings.cloth_backend = "unified"
+    z = weight_track(s, 1.0)
+    assert np.abs(z[: int(0.3 * 24)] - 0.79).max() < 0.01  # held until the tongue moves
+    assert z[-1] < 0.3
+
+
+def on_a_strap(**how) -> Scene:
+    s = Scene()
+    s.settings.cloth_backend = "unified"
+    s.straps.append(Strap("strap", (0, 0, 1.0), (0, 0, 0.8), width=0.025, material="leather", across=(1, 0, 0),
+                          resolution=0.01))  # fmt: skip
+    s.attachments.append(Attachment("strap", "start", "world"))
+    s.hardware.append(Hardware("weight", (0, 0, 0.79), (0.02, 0.02, 0.01)))
+    s.attachments.append(Attachment("strap", "end", "weight", **how))
+    return s
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_unified_a_weight_let_go_falls_free():
+    z = weight_track(on_a_strap(release=0.5), 0.75)
+    assert np.abs(z[:12] - 0.79).max() < 1e-3
+    assert z[-1] == pytest.approx(z[11] - 0.5 * 9.81 * 0.25**2, abs=0.02)
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_unified_a_weight_on_springs_bobs_about_where_they_carry_it():
+    k = 100.0
+    s = on_a_strap(stiffness=k)
+    sim = Simulation(s)
+    try:
+        c = sim.solvers["cloth"]
+        n = len(c.select("strap", "end", 0.0))
+        z = []
+        for _ in range(36):
+            sim.step(1)
+            z.append(c.hardware_transform("weight")[2])
+        drop = float(c.model.body_mass.numpy()[c.body_of["weight"]]) * 9.81 / (n * k)
+    finally:
+        sim.close()
+    assert 0.79 - np.mean(z) == pytest.approx(drop, rel=0.25)
+    assert 0.79 - np.min(z) < 2.4 * drop

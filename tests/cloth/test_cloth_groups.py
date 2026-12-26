@@ -68,7 +68,7 @@ def test_unified_takes_the_groups_auto_gave_vbd_in_new_files_only():
     p = G.plan(s, available=on)
     assert p.group_of("a").backend == "unified" == p.group_of("buckle").backend  # rigid pieces ride in it too
     s.hardware[0].fixed, s.hardware[0].keys = True, [Keyframe(0.0, (0.2, 0.3, 1.05))]
-    assert G.plan(s, available=on).group_of("a").backend == "vbd"  # a piece moved by keys: not yet
+    assert G.plan(s, available=on).group_of("a").backend == "unified"  # a piece moved by keys too
     s.hardware[0].fixed, s.hardware[0].keys = False, []
     s.straps.append(Strap("strap", (0.2, 0.3, 1.3), (0.2, 0.3, 1.08), width=0.02, across=(1, 0, 0)))
     s.attachments += [Attachment("strap", "start", "world"), Attachment("strap", "end", "buckle")]

@@ -45,6 +45,7 @@ from typing import Any
 import numpy as np
 
 from ..cloth import materials as mats
+from ..cloth.hardware import hardware_path
 from ..cloth.hardware import volume as hardware_volume
 from ..cloth.pattern import check_path
 from ..cloth.stitching import seam_rest
@@ -258,21 +259,6 @@ def _corner_weights(x: np.ndarray, verts: np.ndarray) -> tuple[np.ndarray, np.nd
     t = ((x - c) @ axes.T - lo) / np.maximum(hi - lo, 1e-12)
     w = np.prod(np.where(signs[None] > 0, t[:, None, :], 1.0 - t[:, None, :]), axis=2)
     return np.tile(ind, (len(x), 1)).astype(np.int64), w
-
-
-def hardware_path(h: Hardware) -> AnimatedBox | None:
-    """A fixed piece with keys, as the keyframed box it moves like (held at its own pose until the first key)."""
-    if not (h.fixed and h.keys):
-        return None
-    keys = sorted(h.keys, key=lambda k: k.time)
-    if keys[0].time > 0:
-        keys = [Keyframe(0.0, tuple(h.position), tuple(h.rotation)), *keys]
-    half = h.half_extents
-    if h.shape == "mesh":
-        from ..cloth.hardware import mesh_bounds
-
-        half = tuple(map(float, mesh_bounds(h)[1]))
-    return AnimatedBox(h.name, half, keys)
 
 
 def hardware_mesh(h: Hardware) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

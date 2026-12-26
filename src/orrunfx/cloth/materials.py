@@ -46,7 +46,7 @@ class SheetMaterial:
     bend_warp_scale: float = 1.0
     # buckling (Marvelous Designer's buckling ratio): once the cloth bends past ``buckle_curvature`` [1/m]
     # it bends on at ``buckle_ratio`` of its stiffness, so a fold that has started gives way into fine
-    # wrinkles. 1.0 is off. ZOZO only (Orrastra's ZOZO build).
+    # wrinkles. 1.0 is off.
     buckle_ratio: float = 1.0
     buckle_curvature: float = 0.0
     # how much longer a pull makes it before it rips (0.12 = 12 %), for garments and straps with Tear on: typical elongation at
@@ -94,6 +94,13 @@ RIGIDS: dict[str, RigidMaterial] = {
         RigidMaterial("leather", 900.0, 0.6, look="leather"),  # moulded leather goods (sheaths, pouches)
     ]
 }
+
+
+def check_bending(m: SheetMaterial) -> None:
+    if m.bend_weft_scale <= 0 or m.bend_warp_scale <= 0:
+        raise ValueError(f"material {m.name!r}: bending scales must be positive")
+    if not 0 < m.buckle_ratio <= 1 or m.buckle_curvature < 0:
+        raise ValueError(f"material {m.name!r}: buckle_ratio must be in (0, 1] and buckle_curvature >= 0")
 
 
 def membrane_lame(m: SheetMaterial) -> tuple[float, float]:

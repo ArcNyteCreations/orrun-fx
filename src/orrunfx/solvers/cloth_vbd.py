@@ -41,6 +41,7 @@ from ..cloth.stitching import seam_rest, seam_stiffness
 from ..cloth.layers import box_obstacle, check_layers, stack_layers, vertex_layers
 from ..cloth.pattern import check_path, nearest_in_panel, parse_point, path_at
 from ..cloth.pattern import build_garment, euler_matrix, lay_strap, place, strap_length, strip_mesh
+from ..cloth.walkers import Walker
 from ..coupling.field_sdf import k_field_push_free, push_args
 from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch, moving_near
 from ..gas.grid import GridView
@@ -238,7 +239,20 @@ def _quat(deg) -> wp.quat:
 
 
 # -- the solver -----------------------------------------------------------------------
+BOW = 2.0e-3  # how far a flat darted panel starts out of flat, as a share of its half size
+
+
+def grain_scale(m, fold) -> float:
+    """How much stiffer than ``m.bend`` the fabric folds across a line that runs along ``fold`` in the pattern: a fold line
+    along the warp (v) bends the weft (u) threads."""
+    if m.bend_weft_scale == m.bend_warp_scale:
+        return float(m.bend_weft_scale)
+    u, v = float(fold[0]) ** 2, float(fold[1]) ** 2
+    return (m.bend_weft_scale * v + m.bend_warp_scale * u) / max(u + v, 1e-30)
+
+
 class ClothSolver:
+    can_walk = False  # whether mesh bodies may move, snaps join and garments be inflated (the unified solver's can)
     can_tear = False  # whether garments and straps may rip (the unified solver's can)
     ckpt_borrowed = ("_wind",)  # the scene's force objects, shared by its solvers (core/checkpoint.py)
 
@@ -295,10 +309,15 @@ class ClothSolver:
         # mesh bodies: still ones only (a deforming body needs the zozo backend)
         from .cloth_zozo import body_frames
 
+        self._walkers: dict[str, Walker] = {}  # bodies that change shape through the shot
+        self._on_walkers: dict[int, str] = {}  # attachment row -> the walker it rides
         for mc in scene.mesh_colliders:
             if mc.solver != self.name:
                 continue
             times, frames, tris, mu = body_frames(mc)
+            if len(times) > 1 and self.can_walk:
+                self._walkers[mc.name] = Walker(times, frames, tris, mu)
+                continue
             if len(times) > 1:
                 raise ValueError(f"mesh collider {mc.name!r} moves; a moving body needs the zozo cloth backend")
             tri_ids = index32(tris, "collider triangles", ravel=True)
@@ -352,8 +371,8 @@ class ClothSolver:
         self._hw_init_vel = []
         for h in self.hardware:
             m = mats.rigid(h.material)
-            if h.keys:
-                raise ValueError(f"hardware {h.name!r}: moving a fixed piece by keys needs the zozo cloth backend")
+            if h.keys and self.backend == "vbd":
+                raise ValueError(f"hardware {h.name!r}: moving a fixed piece by keys needs the unified or zozo cloth backend")
             # fixed hardware is kinematic: it keeps its pose, as if riveted to something solid
             body = b.add_body(xform=wp.transform(h.position, _quat(h.rotation)), is_kinematic=h.fixed, label=h.name)
             cfg = newton.ModelBuilder.ShapeConfig(density=h.density or m.density, mu=m.friction)
@@ -368,11 +387,12 @@ class ClothSolver:
 
         # sheets: garments and straps
         self.objects: dict[str, dict] = {}
+        self._buckling: list[np.ndarray] = []  # per sheet, per bending edge: the share of stiffness lost past an angle, that angle
         self.attachment_records: list[tuple[int, int, tuple]] = []  # (particle, body, body-local point)
         self._springs: list[tuple[int, int]] = []
         self._timed: list[dict] = []  # pins that let go, or follow a path (drags)
         self._spring_rest: list[float] = []  # where each seam spring ends up (a laced seam keeps its gap)
-        if any(sn.solver == self.name for sn in scene.snaps):
+        if not self.can_walk and any(sn.solver == self.name for sn in scene.snaps):
             raise ValueError("snaps need the zozo cloth backend")
         garments = [g for g in scene.garments if g.solver == self.name]
         meshes = self._stacked_garments(scene, garments)
@@ -483,6 +503,8 @@ class ClothSolver:
             off = int(newton.ParticleFlags.ACTIVE)
             b.add_particles([tuple(flat[0].tolist())] * n, [(0.0, 0.0, 0.0)] * n, [0.0] * n, radius=[max(radius.tolist())] * n,
                             flags=[int(b.particle_flags[start]) & ~off] * n)
+        for m in set(tri_mat):
+            mats.check_bending(m)
         lame = [mats.membrane_lame(m) for m in tri_mat]
         g = tris + start
         b.add_triangles(g[:, 0], g[:, 1], g[:, 2], tri_ke=[x[0] for x in lame], tri_ka=[x[1] for x in lame],
@@ -498,14 +520,18 @@ class ClothSolver:
             for t, tri in enumerate(g):
                 for a, c in ((tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])):
                     tri_of.setdefault((min(a, c), max(a, c)), []).append(t)
-            ke, kd = [], []
+            ke, kd, buckling = [], [], []
             for o0, o1, v0, v1 in e:
                 ts = tri_of.get((min(v0, v1), max(v0, v1)), [])
                 L = float(np.linalg.norm(flat[v0 - start] - flat[v1 - start]))
                 a_sum = float(sum(area[t] for t in ts))
-                D = float(np.mean([tri_mat[t].bend for t in ts])) if ts else 0.0
+                D = float(np.mean([tri_mat[t].bend * grain_scale(tri_mat[t], rest_uv[v1 - start] - rest_uv[v0 - start]) for t in ts])) if ts else 0.0
                 ke.append(6.0 * D * L / a_sum if (o0 >= 0 and o1 >= 0 and a_sum > 0) else 0.0)
                 kd.append(float(np.mean([tri_mat[t].damping for t in ts])) if ts else 0.0)
+                lost = 1.0 - float(np.mean([tri_mat[t].buckle_ratio for t in ts])) if ts else 0.0
+                curve = float(np.mean([tri_mat[t].buckle_curvature for t in ts])) if ts else 0.0
+                buckling.append((lost, curve * 2.0 * a_sum / (3.0 * max(L, 1e-9))))  # what a fold turns by at that curvature
+            self._buckling.append(np.array(buckling, np.float32).reshape(-1, 2))
             b.add_edges(e[:, 0].tolist(), e[:, 1].tolist(), e[:, 2].tolist(), e[:, 3].tolist(),
                         rest=[0.0] * len(e), edge_ke=ke, edge_kd=kd)  # fmt: skip
         # start pose (may be curved); the rest shape stays flat
@@ -557,7 +583,9 @@ class ClothSolver:
         return meshes
 
     def _add_garment(self, b, g: Garment, gm=None) -> None:
-        if g.pressure:
+        if g.pressure < 0:
+            raise ValueError(f"garment {g.name!r}: pressure must not be negative")
+        if g.pressure and not self.can_walk:
             raise ValueError(f"garment {g.name!r}: inflation pressure needs the zozo cloth backend")
         gm = gm if gm is not None else build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
         cut_uv = gm.rest.copy()  # pattern metres as cut, for "panel@u,v" points
@@ -574,7 +602,7 @@ class ClothSolver:
         fabrics = [mats.of_panel(p) for p in g.panels]
         tri_mat = [fabrics[i] for i in gm.tri_panel]
         edges = {g.panels[i].name: gm.panel_edges[i] for i in range(len(g.panels))}
-        start = self._add_sheet(b, g.name, "garment", gm.rest, flat, gm.positions, gm.triangles, tri_mat, ranges, edges,
+        start = self._add_sheet(b, g.name, "garment", gm.rest, flat, self._bowed(g, gm, ranges), gm.triangles, tri_mat, ranges, edges,
                                 offset=g.contact_offset, item=g)  # fmt: skip
         rest = seam_rest(g, gm, 0.0)  # laced seams stay their gap apart
         for i, ((a, c), si) in enumerate(zip(gm.seam_pairs, gm.seam_of_pair, strict=True)):
@@ -589,8 +617,25 @@ class ClothSolver:
             b.spring_rest_length[-1] = 0.0
             self._springs.append((int(a) + start, int(c) + start))
             self._spring_rest.append(0.0 if rest is None else float(rest[i]))
+        self.objects[g.name]["pressure"] = float(g.pressure)
         self.objects[g.name]["seam_pairs"] = gm.seam_pairs + start
         self.objects[g.name]["cut_uv"] = cut_uv
+
+    @staticmethod
+    def _bowed(g: Garment, gm, ranges) -> np.ndarray:
+        """Where the garment starts. A flat panel with darts is bowed by a hair's breadth: perfectly flat, nothing would tell
+        the cloth which way to cup when the darts close, and it would only crumple in its own plane."""
+        x = np.array(gm.positions, float)
+        for p in g.panels:
+            if not (p.darts or p.inner_darts) or g.sew_time <= 0:
+                continue
+            lo, hi = ranges[p.name]
+            d = x[lo:hi] - x[lo:hi].mean(axis=0)
+            size, normal = np.linalg.svd(d, full_matrices=False)[1:]
+            if size[2] < 1e-6 * size[0]:
+                far = (d * d).sum(axis=1)
+                x[lo:hi] += (BOW * np.sqrt(far.max()) * (1.0 - far / far.max()))[:, None] * normal[2] * np.sign(normal[2][np.argmax(np.abs(normal[2]))])
+        return x
 
     def _add_strap(self, b, s: Strap) -> None:
         m = strip_mesh(s.width, strap_length(s), s.resolution, s.holes)
@@ -667,7 +712,7 @@ class ClothSolver:
             raise ValueError(f"attachment {a.object} {a.where}: release must be after 0 s")
         timed = a.release is not None
         if a.target == "world" or still_body:  # VBD's mesh bodies never move (a moving one needs zozo)
-            if a.stiffness is None and not timed:
+            if a.stiffness is None and not timed and a.target not in self._walkers:
                 for i in ids:
                     b.particle_mass[i] = 0.0
                     b.particle_flags[i] = int(b.particle_flags[i]) & ~int(newton.ParticleFlags.ACTIVE)
@@ -691,6 +736,9 @@ class ClothSolver:
             p = np.array(b.particle_q[i], float)
             local = xf[1].T @ (p - xf[0])
             b.add_attachment_particle_body(i, body, body_point=tuple(local.tolist()), stiffness=k)
+            if a.target in self._walkers:
+                self._on_walkers[b.attachment_particle_body_count - 1] = a.target
+                continue
             self.attachment_records.append((i, body, tuple(local.tolist())))
         if timed:  # lets go at its release time
             self._timed.append({"att": list(range(first, first + len(ids))), "ids": ids, "body": None, "path": None,

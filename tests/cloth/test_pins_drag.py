@@ -166,3 +166,51 @@ def test_a_fold_angle_can_run_from_one_value_to_another():
     assert np.allclose(same, folded_rest(m.uv, [(0.1, 0.0, 0.1, 0.2, 40.0, 40.0)]))
     with pytest.raises(ValueError):
         mesh_panel(SQ, 0.02, folds=[(0.1, 0.0, 0.1, 0.2)])
+
+
+# -- the unified solver -----------------------------------------------------------------------
+@pytest.mark.usefixtures("vulkan")
+def test_unified_pin_lets_go():
+    _check_release("unified")
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_unified_drag_follows_its_path():
+    _check_drag("unified")
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_second_drag_takes_the_point_over_and_a_replay_is_the_same():
+    """Two drags of one point, the first let go as the second starts; then the same shot again from the start."""
+    first = Attachment("g", "p@0.10,0.05", "world", path=[(0.1, 0.1, 0.0, 1.05), (0.4, 0.1, 0.2, 1.05)], release=0.5)
+    then = Attachment("g", "p@0.10,0.05", "world", path=[(0.5, 0.1, 0.2, 1.05), (0.9, 0.1, -0.1, 1.05)])
+    sim = Simulation(hung([*CORNERS, first, then], "unified"))
+    try:
+        c = sim.solvers["cloth"]
+
+        def shot():
+            out = []
+            for _ in range(24):
+                sim.step()
+                out.append(c.positions("g").copy())
+            return np.array(out)
+
+        x = shot()
+        i = int(np.argmin(np.linalg.norm(x[0] - [0.1, 0.0, 1.05], axis=1)))
+        assert abs(x[10][i, 1] - 0.2) < 0.005 and abs(x[23][i, 1] + 0.1) < 0.005
+        sim.reset()
+        assert np.abs(shot() - x).max() < 1e-6
+    finally:
+        sim.close()
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_springy_pin_stretches_by_the_weight_it_carries():
+    from orrunfx.cloth.materials import of_panel
+
+    k = 40.0
+    x = run(hung([Attachment("g", "p:2:0", "world", stiffness=k), Attachment("g", "p:2:-1", "world", stiffness=k)], "unified"), 72)
+    weight = of_panel(Panel("p", SQ)).areal_density * 0.04 * 9.81
+    corners = [int(np.argmin(np.linalg.norm(x[0] - [u, 0.0, 1.2], axis=1))) for u in (0.0, 0.2)]
+    drop = 1.2 - x[-1][corners, 2].mean()
+    assert drop == pytest.approx(weight / (2 * k), rel=0.15)

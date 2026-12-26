@@ -272,7 +272,6 @@ class RideSet:
         self.local = np.array(local, np.float32).reshape(-1, 3)
         self.starts = np.concatenate([[0], np.cumsum(self.counts)[:-1]]) if self.counts else np.zeros(0)
         self.sewn = np.zeros(len(self.index), bool)  # held by a garment with seams: weightless while it is sewn
-        self.meet_mesh = True  # the surface samples collide with the body mesh (solid.slang RB_MESH)
         self.reset()
 
     def reset(self) -> None:
@@ -310,11 +309,11 @@ class RideSet:
             row[36:45] = (Ry @ b.inertia @ Ry.T / (h * h)).ravel()
             row[45:51], row[51:72] = self.push[r], self.push_k[r]
             row[72], row[73] = self.starts[r], self.counts[r]
-            row[126] = float(self.meet_mesh)
         return rows
 
-    def end(self, h: float, rows: np.ndarray, loads: dict[int, tuple], radius: float) -> None:
-        """The solved poses and velocities, and the cloth's contact push for the next substep."""
+    def end(self, h: float, rows: np.ndarray, loads: dict[int, tuple], radius: float, springs=()) -> None:
+        """The solved poses and velocities, and the cloth's contact push for the next substep. ``springs``: springy
+        attachments, (body, body-frame point, cloth point now, stiffness)."""
         for r, k in enumerate(self.index):
             b = self.bodies[k]
             c = rows[r, 21:24].astype(float)
@@ -326,13 +325,15 @@ class RideSet:
             self.have_rate[r] = 1.0
             seen = b.centre(b.xp, b.qp)  # the loads act about the centre as the contact saw it
             b.x, b.q, b.v, b.w = c - quat_matrix(q) @ b.com, q, v, w
-            self.push[r], self.push_k[r] = 0.0, 0.0
-            load = loads.get(k)
-            if load is None:
-                continue
-            f, t, pts, fs = load
+            f, t, pts, fs = loads.get(k, (np.zeros(3), np.zeros(3), (), ()))
             self.push[r] = np.concatenate([f, t])
             K = np.zeros((6, 6))
+            for kk, local, xc, stiff in springs:
+                if kk == k:
+                    pt = b.xp + quat_matrix(b.qp) @ local
+                    J = np.hstack([np.eye(3), -skew(pt - seen)])
+                    self.push[r] += J.T @ (stiff * (xc - pt))
+                    K += stiff * J.T @ J
             for pt, fi in zip(pts, fs, strict=True):
                 mag = float(np.linalg.norm(fi))
                 if mag > 0.0:

@@ -82,13 +82,10 @@ def test_darts_survive_save_and_load():
     assert garment_from_dict({**g.__dict__, "panels": [p.__dict__]}) == g
 
 
-@needs_zozo
-@pytest.mark.zozo
-@pytest.mark.slow
 def test_sewing_a_dart_shut_cups_the_panel():
     """A flat square with a deep dart closes it while sewing and comes out as a shallow cone."""
     s = Scene()
-    s.settings.cloth_backend = "zozo"
+    s.settings.cloth_backend = "unified"
     darted = Panel("front", SQ, position=(0, 0, 1.0), darts=[(0, 0.5, 0.12, 0.2)])
     s.garments.append(Garment("cup", [darted], [], resolution=0.03, sew_time=1.0))
     sim = Simulation(s)
@@ -96,7 +93,7 @@ def test_sewing_a_dart_shut_cups_the_panel():
         c = sim.solvers["cloth"]
         sim.step(24)  # 1 s: sewn, gravity not yet on
         o = c.objects["cup"]
-        x = c._x[o["start"] : o["start"] + o["count"]]
+        x = c.positions("cup")
         pairs = o["seam_pairs"] - o["start"]
         assert np.linalg.norm(x[pairs[:, 0]] - x[pairs[:, 1]], axis=1).max() < 0.01  # the dart is shut
         lift = np.ptp(x[:, 2])
@@ -168,13 +165,10 @@ def test_inner_darts_survive_a_save():
     assert panel_from_dict({**p.__dict__, "inner_darts": [[0.2, 0.2, 0.05, 0.2]]}) == p
 
 
-@needs_zozo
-@pytest.mark.zozo
-@pytest.mark.slow
 def test_sewing_an_inner_dart_shut_shapes_the_panel():
     """A flat square with a deep diamond dart closes it while sewing and bows out of flat."""
     s = Scene()
-    s.settings.cloth_backend = "zozo"
+    s.settings.cloth_backend = "unified"
     p = Panel("front", SQ, position=(0, 0, 1.0), inner_darts=[(0.2, 0.2, 0.1, 0.3)])
     s.garments.append(Garment("bodice", [p], [], resolution=0.03, sew_time=1.0))
     sim = Simulation(s)
@@ -182,7 +176,7 @@ def test_sewing_an_inner_dart_shut_shapes_the_panel():
         c = sim.solvers["cloth"]
         sim.step(24)  # 1 s: sewn, gravity not yet on
         o = c.objects["bodice"]
-        x = c._x[o["start"] : o["start"] + o["count"]]
+        x = c.positions("bodice")
         pairs = o["seam_pairs"] - o["start"]
         assert np.linalg.norm(x[pairs[:, 0]] - x[pairs[:, 1]], axis=1).max() < 0.01  # the dart is shut
         assert np.ptp(x[:, 2]) > 0.02  # taking in the middle bows the panel out of flat

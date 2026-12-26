@@ -161,3 +161,63 @@ def test_a_modeled_ring_hangs_on_a_strap_through_its_hole(sims):
         assert abs(x) < 0.01 and abs(y) < 0.005
     finally:
         sim.close()
+
+
+def test_a_modeled_piece_knows_its_distance():
+    """The grid's values, read back at its points, against a torus worked out by hand."""
+    from test_mesh_hardware import ring
+
+    from orrunfx.solid.model import distance_grid
+
+    v, f = ring(nu=96, nv=48)
+    g = distance_grid(np.array(v), np.array(f))
+    assert len(g) % 16 == 0
+    lo, cell, n = g[:3], g[3], g[4:7].astype(int)
+    d = g[8:8 + n.prod()].reshape(n)
+    p = lo + cell * np.stack(np.meshgrid(*(np.arange(k) for k in n), indexing="ij"), -1)
+    exact = np.hypot(np.hypot(p[..., 0], p[..., 1]) - 0.02, p[..., 2]) - 0.004
+    assert np.abs(d - exact).max() < 5e-5
+    assert np.minimum.reduce([d[0].min(), d[-1].min(), d[:, 0].min(), d[:, -1].min(), d[..., 0].min(), d[..., -1].min()]) > 0
+
+
+def strap_with_ring_on_its_end():
+    from test_mesh_hardware import ring
+
+    from orrunfx.scene.scene import Attachment, Hardware, Scene, Strap
+
+    v, f = ring()
+    s = Scene()
+    s.settings.cloth_backend = "unified"
+    s.straps.append(Strap("strap", (0, 0, 1.0), (0, 0, 0.8), width=0.025, across=(1, 0, 0), material="leather", resolution=0.01))
+    s.hardware.append(Hardware("ring", (0, 0, 0.782), rotation=(90, 0, 0), shape="mesh", material="steel",
+                               points=tuple(v), triangles=tuple(f)))  # fmt: skip
+    s.attachments += [Attachment("strap", "start", "world"), Attachment("strap", "end", "ring")]
+    return s
+
+
+def test_a_modeled_ring_sewn_to_a_strap_hangs_still(sims):
+    """The held end lies inside the ring's own surface, which must not push it."""
+    sim = sims(strap_with_ring_on_its_end())
+    c = sim.solvers["cloth"]
+    sim.step(8)
+    a = c.hardware_transform("ring")[:3]
+    sim.step(8)
+    b = c.hardware_transform("ring")[:3]
+    assert np.abs(b - (0, 0, 0.782)).max() < 1.5e-3
+    assert np.abs(b - a).max() < 3e-4
+
+
+def test_a_modeled_ring_on_a_strap_rests_on_a_modeled_plate(sims):
+    """Two modeled pieces: the hung one lands on the fixed one below it and does not pass."""
+    from test_mesh_hardware import CUBE_V, cube_tris
+
+    from orrunfx.scene.scene import Hardware
+
+    s = strap_with_ring_on_its_end()
+    s.attachments = s.attachments[1:]  # the strap's top is loose: strap and ring fall together
+    plate = tuple((0.1 * (x - 0.5), 0.1 * (y - 0.5), 0.02 * (z - 1)) for x, y, z in CUBE_V)
+    s.hardware.append(Hardware("plate", (0, 0, 0.72), shape="mesh", points=plate, triangles=tuple(cube_tris()), fixed=True))
+    sim = sims(s)
+    sim.step(8)
+    z = sim.solvers["cloth"].hardware_transform("ring")[2]
+    assert 0.72 < z < 0.72 + 0.026  # on edge its centre is 24 mm up, flat 4 mm; it may be tipping over

@@ -18,8 +18,9 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
-from ..core.limits import index32
 from ..scene.scene import Scene
+from ..cloth.snaps import SNAP_GAP, SnapSet
+from ..cloth.walkers import Riders
 from .cloth_vbd import ClothSolver
 
 if TYPE_CHECKING:
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
 SUBSTEPS = 24
 TEAR_SUBSTEPS = 4  # cloth steps between two looks at what has torn
 ASIDE = np.array([0.0, 0.0, -1.0e5])  # where the points no rip has used yet wait [m]
-SKIN_SUBSTEPS = 4  # cloth steps between two looks at a moving skin (press_on)
+SKIN_SUBSTEPS = 4  # cloth steps between two looks at a moving skin (press_on, a walker), a closing snap or a garment's air
 
 
 def _gas_sampler():
@@ -57,36 +58,12 @@ def available() -> tuple[bool, str]:
 
 def scene_refusal(scene: Scene, solver: str = "cloth") -> str | None:
     """Why this solver can't run the scene's cloth (None = it can)."""
-    for h in scene.hardware:
-        if h.solver == solver and h.keys:
-            return f"hardware {h.name!r} moved by keys (a fixed piece on a path comes later)"
     pieces = {h.name for h in scene.hardware if h.solver == solver}
     movers = {b.name for b in scene.animated_boxes} | {b.name for b in scene.rigid_boxes}
     for a in scene.attachments:
         if a.target != "world" and a.target not in pieces and a.target not in movers and not any(
                 m.name == a.target for m in scene.mesh_colliders):
             return f"attachment of {a.object} to {a.target!r} (only world, colliders, hardware and moving boxes)"
-        if a.path is not None or a.release is not None:
-            return f"timed attachment on {a.object} (drags and releases come later)"
-        if a.stiffness is not None:
-            return f"springy attachment on {a.object} (comes later)"
-    for h in scene.hair:
-        if getattr(h, "cloth_rests_on_hair", False) and any(
-                r["source"] == solver and r["target"] == h.solver for r in scene.coupling):
-            return f"cloth resting on hair {h.name!r} (comes later)"
-    return None
-
-
-def auto_refusal(scene: Scene, solver: str = "cloth") -> str | None:
-    """Why "auto" keeps this scene's cloth off the unified solver though the solver can run it (None = it may take
-    it): a group with a modeled piece (a mesh ring), whose own surface its cloth points would push against."""
-    refusal = scene_refusal(scene, solver)
-    if refusal is not None:
-        return refusal
-    hung = {h.name for h in scene.hardware if h.solver == solver and not h.fixed}
-    modeled = [h.name for h in scene.hardware if h.solver == solver and h.shape == "mesh"]
-    if modeled and any(a.target in hung for a in scene.attachments):
-        return f"free hardware hanging on cloth with a modeled piece ({modeled[0]!r}) in its group (comes later)"
     return None
 
 
@@ -97,6 +74,7 @@ class UnifiedClothSolver(ClothSolver):
     model: Any
     state_0: Any
     can_tear = True
+    can_walk = True
     tears: Any  # solid.tear.Tears when a garment or strap may rip or be cut, else None
     core: SolidCore
     rigid: Any  # solid.rigid.RigidSet when the cloth holds pieces, else None
@@ -104,20 +82,24 @@ class UnifiedClothSolver(ClothSolver):
     _blow: Any  # the force objects' wind on the points (coupling.forces_gpu), None until one blows
     _air_j: Any
 
-    def __init__(self, name: str = "cloth", substeps: int = SUBSTEPS, newton_steps: int = 2, cg_iterations: int = 60,
+    def __init__(self, name: str = "cloth", substeps: int = SUBSTEPS, newton_steps: int = 2, cg_iterations: int = 30,
                  self_contact: bool = True, air_drag: float = 1.0):
         super().__init__(name, substeps=substeps, iterations=1, backend="vbd", self_contact=False, air_drag=air_drag)
         self.backend = "unified"
         self.newton_steps = newton_steps
         self.cg_iterations = cg_iterations
+        self.coarse = 48  # nodes of the coarse level (SolidCore.coarse)
         self.unified_self_contact = self_contact
         self.core = cast("SolidCore", None)  # set by build()
         self.rigid = None
         self.tears = None
         self._air_u = None
+        self._air_told = None  # the drag the core knows as the sheet's in still air
         self.rides = None  # solid.rigid.RideSet: the pieces solved inside the cloth's step
-        self._held: list = []
-        self._piece_meshes: dict = {}
+        self._hold_none()
+        self.snaps = SnapSet([])
+        self._snap_ends: list[tuple] = []  # per snap: (cloth point, spring) or (cloth point, pin, piece, point on it)
+        self._paths: dict[int, Any] = {}  # fixed pieces moved by keys: piece -> the keyed box it moves like
         self._piece_index: dict = {}
         self._shape_imp_left = None
         self._skins: Any = None  # the character solver whose moving skins this cloth meets (press_on)
@@ -133,9 +115,10 @@ class UnifiedClothSolver(ClothSolver):
             raise ValueError(f"the unified cloth solver can't take this scene yet: {why}")
         super().build(scene, "cpu")  # the Newton model is only read: it lives on the host
         from ..solid.core import SolidCore
-        from ..solid.model import from_newton
+        from ..solid.model import from_newton, outward
 
-        m, cols = from_newton(self.model)
+        m, cols = from_newton(self.model, leave_out={shape for shape, _ in self._hair_volumes.values()},
+                              buckling=np.concatenate(self._buckling) if self._buckling else None)
         if cols["skipped"]:
             raise ValueError(f"the unified cloth solver can't take colliders of type {sorted(set(cols['skipped']))} yet")
         m.self_contact = bool(self.unified_self_contact)
@@ -154,24 +137,33 @@ class UnifiedClothSolver(ClothSolver):
         for k in self._mirror_shape:  # two way: their reactions go back to the rigid solver
             m.shapes[k, 18] = float(k)
         self._setup_pieces(m, cols)
+        self._setup_snaps(scene, m)
         self._setup_tears(scene, m)
         self.core = SolidCore(m)
         if self.tears is not None:
             self.core.tears = True
             self.core.rest_min = 2.3 * max(o["longest"] for o in self.objects.values() if "spare" in o)
         self.core.mode = "newton"
+        self.core.slide = True
         self.core.newton_steps = self.newton_steps
         self.core.cg_iterations = self.cg_iterations
+        self.core.coarse = self.coarse
         if self.rides is not None:
             self.core.set_riders(self.rides.counts, self.rides.body, self.rides.vertex, self.rides.local)
         self._static_mesh = (cols["mesh_points"], cols["mesh_tris"])
+        self._static_mu = cols["mesh_mu"]
+        self._body_mu = {name: w.friction for name, w in self._walkers.items()}
         self._bodies: dict[str, tuple] = {}  # name -> (first point in the collider mesh, count, triangles)
         self._body_dt: dict[str, float] = {}
         self._imp_acc = None
-        for name, (body, local, tris) in self._piece_meshes.items():
-            x = self._piece_points(body, local)
-            self._bodies[name] = (self._mesh_start(), len(x), index32(tris, f"collider {name!r} triangles"), x,
-                                  np.zeros_like(x))
+        for name, (_, mesh) in self._hair_volumes.items():  # the hair moves them on (set_volume_collider)
+            x = np.asarray(mesh.vertices, np.float32).reshape(-1, 3)
+            self._bodies[self._hair_body(name)] = (self._mesh_start(), len(x), np.asarray(mesh.indices, np.int32).reshape(-1, 3),
+                                                   x, np.zeros_like(x))
+        for name, w in self._walkers.items():
+            x = w.frames[0].astype(np.float32)
+            self._bodies[name] = (self._mesh_start(), len(x), outward(x, w.triangles).astype(np.int32), x, np.zeros_like(x))
+        self._setup_pressure(m)
         self._push_mesh(rebuild=True)
         self._spring_seen = None
         self._shape_imp_left = None
@@ -277,46 +269,34 @@ class UnifiedClothSolver(ClothSolver):
         com = self.model.body_com.numpy().reshape(-1, 3) if self.model.body_count else np.zeros((0, 3))
         sx = self.model.shape_transform.numpy().reshape(-1, 7) if self.model.shape_count else np.zeros((0, 7))
         ss = self.model.shape_scale.numpy().reshape(-1, 3) if self.model.shape_count else np.zeros((0, 3))
+        modeled = {i: local[::max(1, len(local) // 96)] for i, _, local in cols["body_meshes"]}
         bodies = []
         for h, b in zip(self.hardware, piece_ids, strict=True):
             samples = []
             for k, i in enumerate(self._shape_ids):
                 if self._shape_body[k] == b:
-                    samples.append(box_samples(sx[i][:3], ss[i], sx[i][3:]))
+                    samples.append(modeled[i] if i in modeled else box_samples(sx[i][:3], ss[i], sx[i][3:]))
                     m.shapes[k, 18] = float(k)  # two way: the cloth's push comes back to the piece
-            meshes = [bm for bm in cols["body_meshes"] if bm[1] == b]
-            for _, _, local, _ in meshes:
-                step = max(1, len(local) // 96)
-                samples.append(local[::step])
             bodies.append(Body(b, bq[b, :3].astype(float), bq[b, 3:].astype(float), bqd[b, :3].astype(float),
                                bqd[b, 3:].astype(float), float(mass[b]), inertia[b].astype(float), com[b].astype(float),
                                bool(h.fixed), np.concatenate(samples) if samples else np.zeros((0, 3))))
         skipped = [bm for bm in cols["body_meshes"] if bm[1] not in self._piece_index]
         if skipped:
             raise ValueError("the unified cloth solver takes meshes on bodies only as hardware")
-        self._piece_meshes = {f"__piece_{b}_{i}": (b, local, tris) for i, b, local, tris in cols["body_meshes"]}
         self.rigid = RigidSet(bodies, self.gravity, self._piece_statics(m.shapes)) if bodies else None
         # moving colliders' poses change every substep, so the pieces' copy is refreshed then
         self._moving_statics = any(int(b) >= 0 and int(b) not in self._piece_index for b in self._shape_body)
         if self.rigid is not None:
             self.rigid.contact_radius = max(float(m.radius), 1e-4)
-        # cloth points held by a free piece: points of that piece, solved with it (rigid.RideSet). Points held by a
-        # fixed piece or a moving collider: hard pins re-aimed every substep
-        self._held = []  # (pin, particle, body, body-frame point)
+        from ..cloth.hardware import hardware_path
+
+        self._paths = {k: p for k, h in enumerate(self.hardware) if (p := hardware_path(h)) is not None}
         self.rides = None
-        ridden = []
-        for i, b, local in self.attachment_records:
-            if b == self.body_of.get("__world__"):
-                continue
-            k = self._piece_index.get(b)
-            if k is not None and not bodies[k].kinematic:
-                ridden.append((k, int(i), np.asarray(local, float)))
-                continue
-            self._held.append((m.add_pin(i), i, b, np.asarray(local, float)))
+        ridden = self._setup_holds(m, bodies)
 
         index: list[int] = []
         if ridden:
-            self._refuse_shared(ridden, self._held)
+            self._refuse_shared(ridden, self._hold_v)
             index = sorted({k for k, _, _ in ridden})
             for k in index:
                 bodies[k].ridden = True
@@ -325,16 +305,258 @@ class UnifiedClothSolver(ClothSolver):
             # the strap would be caught in the seams that close round it
             sewn = [range(o["start"], o["start"] + o["count"]) for o in self.objects.values() if len(o.get("seam_pairs", ()))]
             self.rides.sewn = np.array([any(i in r for j, i, _ in ridden if j == k for r in sewn) for k in index])
-            self.rides.meet_mesh = not self._piece_meshes  # modeled pieces are in that mesh too, their own included
         for k, b in enumerate(self._shape_body):  # which piece each collider belongs to (solid.slang SHAPE)
             p = self._piece_index.get(int(b))
             if p is not None:
                 m.shapes[k, 19] = 2 + index.index(p) if bodies[p].ridden else 1
 
-    def _refuse_shared(self, ridden: list, held: list) -> None:
+    # -- cloth points held by something: pinned, sprung, dragged, let go -----------------------------------------
+    def _hold_none(self) -> None:
+        self._hold_v = np.zeros(0, np.int64)  # per pin: its cloth point
+        self._hold_b = np.zeros(0, np.int64)  # the Newton body that holds it
+        self._hold_at = np.zeros((0, 3))  # where, in that body's frame (a drag: from the hand)
+        self._hold_k = np.zeros(0)  # its spring's stiffness [N/m], 0 for a hard pin
+        self._hold_span = np.zeros((0, 2))  # from when until when it holds [s]
+        self._hold_drag = np.zeros(0, np.int64)  # the path it follows (into _hold_paths), -1 for none
+        self._hold_paths: list[np.ndarray] = []
+        self._hold_riders: list[tuple[np.ndarray, Riders]] = []  # pins that ride a body's moving skin
+        self._hold_on = np.zeros(0, bool)
+        self._ride_v = np.zeros(0, np.int64)  # cloth points a free piece lets go
+        self._ride_end = np.zeros(0)  # when [s]
+        self._ride_gone = np.zeros(0, bool)
+
+    def _setup_holds(self, m, bodies: list) -> list:
+        """Reads the model's attachments. Points a free piece holds hard are points of that piece, solved with it
+        (rigid.RideSet): returned as (piece, cloth point, point on the piece). Every other one is a pin, aimed each substep
+        (``_aim_pins``): hard, or a spring that a free piece feels too."""
+        self._hold_none()
+        nm = self.model
+        if not nm.attachment_particle_body_count:
+            return []
+        get = {k: getattr(nm, f"attachment_particle_body_{k}").numpy() for k in ("particle", "body", "body_point", "stiffness")}
+        timed = {a: tp for tp in self._timed for a in tp["att"]}
+        drags = {id(tp): q for q, tp in enumerate(t for t in self._timed if t["path"] is not None)}
+        self._hold_paths = [tp["path"] for tp in self._timed if tp["path"] is not None]
+        ridden, pins, going, kept = [], [], [], []
+        for a, (i, b, at, k) in enumerate(zip(*get.values(), strict=True)):
+            tp = timed.get(a, {"path": None, "release": None})
+            end = np.inf if tp["release"] is None else float(tp["release"])
+            piece = self._piece_index.get(int(b))
+            if piece is not None and not bodies[piece].kinematic and not np.isfinite(k):
+                ridden.append((piece, int(i), np.asarray(at, float)))
+                if np.isfinite(end):
+                    going.append((int(i), end))
+                continue
+            stiff = float(k) if np.isfinite(k) else 0.0
+            if np.isfinite(k) and stiff <= 0.0:
+                continue  # a spring that pulls with nothing
+            m.add_pin(int(i), k=stiff)
+            kept.append(a)
+            pins.append((int(i), int(b), np.asarray(at, float), stiff, -np.inf if tp["path"] is None else float(tp["path"][0, 0]),
+                         end, drags.get(id(tp), -1)))
+        rows: dict[str, list[int]] = {}
+        for q, a in enumerate(kept):
+            if a in self._on_walkers:
+                rows.setdefault(self._on_walkers[a], []).append(q)
+        self._hold_riders = [(np.array(q), Riders(self._walkers[name], m.x[[pins[i][0] for i in q]])) for name, q in rows.items()]
+        if pins:
+            v, b, at, k, t0, t1, drag = zip(*pins, strict=True)
+            self._hold_v, self._hold_b, self._hold_drag = (np.array(c, np.int64) for c in (v, b, drag))
+            self._hold_at, self._hold_k, self._hold_span = np.array(at), np.array(k), np.stack([t0, t1], 1)
+            self._hold_on = np.zeros(len(pins), bool)
+        if going:
+            self._ride_v, self._ride_end = np.array([i for i, _ in going], np.int64), np.array([t for _, t in going])
+            self._ride_gone = np.zeros(len(going), bool)
+        return ridden
+
+    def _aim_pins(self, bq: np.ndarray) -> np.ndarray:
+        """Switch the pins that start or let go now and point each at where its holder is. Returns the targets. A drag
+        takes its points as they lie when it starts, and keeps their spread around the hand."""
+        from ..cloth.pattern import path_at
+        from ..solid.model import quat_matrix
+
+        t = self.time
+        on = (t >= self._hold_span[:, 0]) & (t < self._hold_span[:, 1])
+        gone = t >= self._ride_end
+        for q in np.unique(self._hold_drag[on & ~self._hold_on & (self._hold_drag >= 0)]):
+            mine = self._hold_drag == q
+            x = self.core.positions()[self._hold_v[mine]].astype(float)
+            self._hold_at[mine] = x - x.mean(axis=0)
+        if not (np.array_equal(on, self.core.pins_on) and np.array_equal(gone, self._ride_gone)):
+            self.core.set_pins_on(on, self._ride_v[gone & ~self._ride_gone])
+        self._hold_on, self._ride_gone = on, gone
+        targets = self.core.pin_p[:, :3].astype(float)
+        for b in np.unique(self._hold_b[self._hold_drag < 0]):
+            mine = (self._hold_b == b) & (self._hold_drag < 0)
+            targets[mine] = bq[b, :3] + self._hold_at[mine] @ quat_matrix(bq[b, 3:]).T
+        for q, path in enumerate(self._hold_paths):
+            mine = self._hold_drag == q
+            targets[mine] = path_at(path, t) + self._hold_at[mine]
+        for mine, riders in self._hold_riders:
+            targets[mine] = riders.at(t)
+        self._hold_off = np.zeros_like(targets)  # how far from its target's point on the piece each is held
+        for sn, end in zip(self.snaps.snaps, self._snap_ends, strict=True):
+            if len(end) > 2 and self.snaps.holds(sn, t):  # drawn to its piece from where the snap caught it
+                apart = self.snaps.shut[sn.name][1]
+                self._hold_off[end[1]] = apart * (self.snaps.gap(sn, t) / max(float(np.linalg.norm(apart)), 1e-12))
+        targets -= self._hold_off
+        self.core.set_pin_targets(targets)
+        return targets
+
+    def attachment_error(self) -> float:
+        x = self.state_0.particle_q.numpy()
+        off = [np.linalg.norm(x[self._hold_v[q]] - riders.at(self.time), axis=1).max() for q, riders in self._hold_riders]
+        return max([super().attachment_error(), *map(float, off)])
+
+    # -- snaps (cloth/snaps.py) ------------------------------------------------------------------------------------
+    def _setup_snaps(self, scene: Scene, m) -> None:
+        """A snap between two points of cloth is a spring, one to a rigid piece a springy pin: slack until it shuts."""
+        from ..cloth.hardware import nearest_on_piece
+        from ..solid.model import quat_matrix
+
+        self.snaps, self._snap_ends = SnapSet([sn for sn in scene.snaps if sn.solver == self.name], max(SNAP_GAP, 2.0 * float(m.radius))), []
+        self._seam_springs = len(m.spring)
+        self._snap_damping = np.zeros(len(self.snaps.snaps))
+        for sn in self.snaps.snaps:
+            a = self._snap_point(sn.name, sn.a, sn.a_where, m.x)
+            if sn.b in self._piece_index_of:
+                k = self._piece_index_of[sn.b]
+                h = self.hardware[k]
+                if h.fixed:
+                    raise ValueError(f"snap {sn.name!r}: {sn.b!r} is fixed hardware; attach the cloth to it instead")
+                if sn.b_where:
+                    raise ValueError(f"snap {sn.name!r}: hardware {sn.b!r} takes no location; its nearest point is used")
+                if a in self._hold_v or m.mass[a] <= 0.0:
+                    raise ValueError(f"snap {sn.name!r}: its first half is held by something already")
+                body = self.rigid.bodies[k]
+                at = nearest_on_piece(h, quat_matrix(body.q).T @ (np.asarray(m.x[a], float) - body.x))
+                self._snap_ends.append((a, len(self._hold_v), k, at))
+                m.add_pin(a, k=float(sn.stiffness))
+                self._hold_v, self._hold_b = np.append(self._hold_v, a), np.append(self._hold_b, body.index)
+                self._hold_at, self._hold_k = np.vstack([self._hold_at, at]), np.append(self._hold_k, float(sn.stiffness))
+                self._hold_span = np.vstack([self._hold_span, [np.inf, np.inf]])
+                self._hold_drag, self._hold_on = np.append(self._hold_drag, -1), np.append(self._hold_on, False)
+                continue
+            b = self._snap_point(sn.name, sn.b, sn.b_where, m.x)
+            if a == b:
+                raise ValueError(f"snap {sn.name!r} joins a point to itself")
+            light = min([w for w in (float(m.mass[a]), float(m.mass[b])) if w > 0.0], default=0.0)
+            self._snap_damping[len(self._snap_ends)] = 2.0 * float(np.sqrt(sn.stiffness * light))  # critical
+            self._snap_ends.append((a, m.add_spring(a, b, 0.0)))
+
+    @property
+    def _piece_index_of(self) -> dict[str, int]:
+        return {h.name: k for k, h in enumerate(self.hardware)}
+
+    def _snap_point(self, snap: str, obj: str, where: str, x: np.ndarray) -> int:
+        """The cloth point a snap's half sits on: the middle one where the place is a row of them."""
+        if obj in self._piece_index_of:
+            raise ValueError(f"snap {snap!r}: the first half must be on cloth, not on hardware {obj!r}")
+        if obj not in self.objects:
+            raise ValueError(f"snap {snap!r} joins garments, straps and hardware; {obj!r} is none of them (or not on this solver)")
+        ids = np.array(self.select(obj, where))
+        return int(ids[np.argmin(np.linalg.norm(x[ids] - x[ids].mean(axis=0), axis=1))])
+
+    def _snaps_apart(self) -> np.ndarray:
+        """From each snap's first half to its second, now."""
+        from ..solid.model import quat_matrix
+
+        x = self.core.positions().astype(float)
+        out = []
+        for end in self._snap_ends:
+            if len(end) == 2:
+                out.append(x[self.core.m.spring[end[1], 1]] - x[end[0]])
+            else:
+                b = self.rigid.bodies[end[2]]
+                out.append(b.x + quat_matrix(b.q) @ end[3] - x[end[0]])
+        return np.array(out).reshape(-1, 3)
+
+    def _drive_snaps(self) -> None:
+        """Shut the snaps whose time or whose other half has come."""
+        self.snaps.look(self.time, self._snaps_apart())
+        for sn, end in zip(self.snaps.snaps, self._snap_ends, strict=True):
+            if len(end) > 2 and sn.name in self.snaps.shut:
+                self._hold_span[end[1]] = self.snaps.shut[sn.name][0], np.inf if sn.release_time is None else sn.release_time
+
+    def snap_gap(self, name: str) -> float:
+        """How far apart a snap's two halves are now [m]."""
+        return float(np.linalg.norm(self._snaps_apart()[[sn.name for sn in self.snaps.snaps].index(name)]))
+
+    def snap_state(self, name: str) -> dict:
+        """Whether a snap is shut, when it engaged (None: not yet), and how far apart its halves are."""
+        return self.snaps.state(name, self.time, self.snap_gap(name))
+
+    def _aim_springs(self) -> None:
+        """Seams closing, and snaps shutting and opening."""
+        if not len(self.core.m.spring):
+            return
+        n = self._seam_springs
+        rest, k, damping = self.core.m.spring_p[:, :3].copy().T
+        if n:
+            rest[:n] = self.model.spring_rest_length.numpy()
+        if len(rest) > n:
+            got = self.snaps.springs(self.time)
+            for q, end in enumerate(self._snap_ends):
+                if len(end) == 2:
+                    rest[end[1]], k[end[1]] = got[0][q], got[1][q]
+                    damping[end[1]] = self._snap_damping[q] if k[end[1]] > 0 else 0.0  # an open snap drags at nothing
+        now = np.stack([rest, k])
+        if self._spring_seen is None or not np.array_equal(now, self._spring_seen):
+            self.core.set_spring_rest(rest, k, damping)
+            self._spring_seen = now
+
+    # -- a garment blown up from inside ----------------------------------------------------------------------------
+    def _setup_pressure(self, m) -> None:
+        """Per point of an inflated garment's triangles: the pressure, signed so that it pushes away from the garment's middle
+        (panel by panel, as the garment starts)."""
+        self._puff = None
+        p = np.zeros(len(m.tri))
+        for o in self.objects.values():
+            if not o.get("pressure"):
+                continue
+            a, c = o["start"], o["count"]
+            x = m.x[a:a + c].astype(float)
+            mine = np.flatnonzero((m.tri[:, 0] >= a) & (m.tri[:, 0] < a + c))
+            for lo, hi in o["panel_ranges"].values() or [(0, c)]:
+                sel = mine[(m.tri[mine, 0] >= a + lo) & (m.tri[mine, 0] < a + hi)]
+                t = m.tri[sel] - a
+                out = np.cross(x[t[:, 1]] - x[t[:, 0]], x[t[:, 2]] - x[t[:, 0]]).sum(0) @ (x[lo:hi].mean(0) - x.mean(0))
+                p[sel] = o["pressure"] if out >= 0 else -o["pressure"]
+        if p.any():
+            self._puff = p
+
+    def _press_out(self, f: np.ndarray) -> None:
+        x, t = self.core.positions().astype(float), self.core.m.tri
+        push = (self._puff / 6.0)[:, None] * np.cross(x[t[:, 1]] - x[t[:, 0]], x[t[:, 2]] - x[t[:, 0]])
+        for c in range(3):
+            np.add.at(f, t[:, c], push.astype(np.float32))
+
+    # -- bodies that change shape through the shot (cloth/walkers.py) ---------------------------------------------------
+    def _walk(self, dt: float) -> None:
+        """Move the walkers to where they are halfway through the ``dt`` ahead."""
+        t = self.time + 0.5 * dt
+        for name, w in self._walkers.items():
+            start, cnt, tris, _, _ = self._bodies[name]
+            x, v = w.at(t)
+            self._bodies[name] = (start, cnt, tris, x.astype(np.float32), v.astype(np.float32))
+        self._push_mesh(rebuild=False)
+
+    def _look_often(self, dt: float) -> bool:
+        return (self._skins is not None or self._puff is not None or self.snaps.busy(self.time, dt)
+                or any(w.moves(self.time, dt) for w in self._walkers.values()))
+
+    def _holds_from(self, on, at, gone) -> None:
+        """Put the pins and the points a piece holds back as they were (``reset``, ``restore``)."""
+        self._hold_on, self._hold_at, self._ride_gone = on.copy(), at.copy(), gone.copy()
+        if len(self._ride_v) and self.rides is not None:
+            self.core.set_riders(self.rides.counts, self.rides.body, self.rides.vertex, self.rides.local)
+        if len(self._hold_v) or len(self._ride_v):
+            self.core.set_pins_on(on, self._ride_v[gone])
+
+    def _refuse_shared(self, ridden: list, held: np.ndarray) -> None:
         """A cloth point a free piece holds is a point of that piece, so nothing else can hold it as well."""
         mass = self.model.particle_mass.numpy()
-        pinned = {int(i) for _, i, _, _ in held}
+        pinned = {int(i) for i in held}
         owner: dict[int, int] = {}
         for k, i, _ in ridden:
             other = None
@@ -360,13 +582,6 @@ class UnifiedClothSolver(ClothSolver):
         pts0 = self._static_mesh[0]
         return (0 if pts0 is None else len(pts0)) + sum(b[1] for b in self._bodies.values())
 
-    def _piece_points(self, body: int, local: np.ndarray, pose=None) -> np.ndarray:
-        from ..solid.model import quat_matrix
-
-        if pose is None:
-            pose = self.state_0.body_q.numpy().reshape(-1, 7)[body]
-        return (local @ quat_matrix(pose[3:]).T + pose[:3]).astype(np.float32)
-
     def _collect_body_impulses(self) -> None:
         got = self.core.body_impulses()
         if self._imp_acc is None or len(self._imp_acc) != len(got):
@@ -386,7 +601,27 @@ class UnifiedClothSolver(ClothSolver):
         if not parts_x:
             return
         x, v, t = np.concatenate(parts_x), np.concatenate(parts_v), np.concatenate(parts_t)
-        self.core.set_collider_mesh(x, t if rebuild else None, v)
+        if not rebuild:
+            self.core.set_collider_mesh(x, None, v)
+            return
+        mu = np.full(len(x), -1.0, np.float32)
+        if self._static_mu is not None:
+            mu[:len(self._static_mu)] = self._static_mu
+        for name, (start, cnt, *_) in self._bodies.items():
+            mu[start:start + cnt] = self._body_mu.get(name, -1.0)
+        self.core.set_collider_mesh(x, t, v, mu)
+
+    @staticmethod
+    def _hair_body(name: str) -> str:
+        return f"hair volume {name}"
+
+    def set_volume_collider(self, source: str, name: str, points: np.ndarray, velocities: np.ndarray) -> None:
+        """Move Hair Object ``name``'s volume shell (``HairSolver.volume_hulls``), as the VBD cloth's does."""
+        from ..coupling.body import BodySurface
+
+        if name in self._hair_volumes:
+            tris = self._bodies[self._hair_body(name)][2]
+            self.set_body_surface(BodySurface(self._hair_body(name), points, velocities, tris))
 
     def set_body_surface(self, surf) -> None:
         """A body under the cloth (coupling.body.BodySurface): its skin as it is now (it may change shape every
@@ -447,10 +682,15 @@ class UnifiedClothSolver(ClothSolver):
             if self.rides is not None:
                 pieces.append(tuple(a.copy() for a in (self.rides.rate, self.rides.have_rate, self.rides.push, self.rides.push_k)))
         bodies = (self.state_0.body_q.numpy().copy(), self.state_0.body_qd.numpy().copy()) if self.model.body_count else None
-        return (self.core.positions(), self.core.velocities(), self.core.read("vprev"), self.time, self._tau, pieces, bodies)
+        holds = (self._hold_on.copy(), self._hold_at.copy(), self._ride_gone.copy(), self._hold_span.copy(), self.snaps.saved())
+        return (self.core.positions(), self.core.velocities(), self.core.read("vprev"), self.time, self._tau, pieces, bodies, holds)
 
     def restore(self, snap) -> None:
-        x, v, vp, self.time, self._tau, pieces, bodies = snap
+        x, v, vp, self.time, self._tau, pieces, bodies, holds = snap
+        self._hold_span = holds[3].copy()
+        self.snaps.restore(holds[4])
+        if not (np.array_equal(holds[0], self._hold_on) and np.array_equal(holds[2], self._ride_gone)):
+            self._holds_from(*holds[:3])
         if pieces is not None:
             if self.rides is not None:
                 rd = self.rides
@@ -470,6 +710,10 @@ class UnifiedClothSolver(ClothSolver):
     def reset(self) -> None:
         super().reset()
         self._skin_frame, self._skin_way = -1, {}
+        self.snaps.reset()
+        for end in self._snap_ends:
+            if len(end) > 2:
+                self._hold_span[end[1]] = np.inf
         # nothing a run handed over or held survives it: drag impulses for the water and air, the water's last
         # flow, the impulses and times owed to the bodies
         self._air_j = None
@@ -497,6 +741,8 @@ class UnifiedClothSolver(ClothSolver):
                 self._sync_torn()
             self.core.write_state(q, np.zeros_like(q))
             self.core._fresh = True
+            self.core.coarse_again()
+            self._holds_from(np.zeros(len(self._hold_v), bool), self._hold_at, np.zeros(len(self._ride_v), bool))
 
     def _update_shapes(self, dt: float) -> None:
         if not len(self._shape_ids) or not self.model.body_count:
@@ -525,27 +771,33 @@ class UnifiedClothSolver(ClothSolver):
 
     def step_many(self, dt: float, n: int) -> None:
         """``n`` substeps of ``dt`` in one submit (at most 64 at a time)."""
-        most = min(64 if self._skins is None else SKIN_SUBSTEPS, 64 if self.tears is None else TEAR_SUBSTEPS)
+        most = min(SKIN_SUBSTEPS if self._look_often(dt * n) else 64, 64 if self.tears is None else TEAR_SUBSTEPS)
         while n > most:
             self.step_many(dt, most)
             n -= most
         if self._skins is not None:
             self._skin_move(dt * n)
+        if self._walkers:
+            self._walk(dt * n)
+        if self._snap_ends:
+            self._drive_snaps()
         if self._sewing != self.sewing:
             self._sewing = self.sewing
             self.core.friction_scale = 0.0 if self._sewing else 1.0
             self.core.gravity_on = 0.0 if self._sewing else 1.0
         self._sew()
-        if self._springs:
-            rest = self.model.spring_rest_length.numpy()
-            if self._spring_seen is None or not np.array_equal(rest, self._spring_seen):
-                self.core.set_spring_rest(rest)
-                self._spring_seen = rest.copy()
+        self._aim_springs()
         self._sync_field_parts()
-        f = self._forces()
+        f = self._forces()  # so far what presses on the surface, and the drag's pull towards a gas's moving air
         water = self._water_drag(dt)
+        blown = None if self._air_u is None else self._drag()[:, None] * self._air_u
+        pull = np.zeros_like(f)
+        wind = self._force_wind(pull)
+        f += pull
+        self._still_air(wind, blown if wind is None else pull if blown is None else pull + blown)
         self._force_push(f, dt * n)
-        wind = self._force_wind(f)
+        if self._puff is not None:
+            self._press_out(f)
         if water is not None or wind is not None:
             c = (self._drag() if wind is None else wind).astype(np.float64)
             for ids, k, target in (water or {}).values():
@@ -557,7 +809,7 @@ class UnifiedClothSolver(ClothSolver):
             self.core.set_drag(self._drag())
             self._water_on = False
         self.core.set_external_forces(f)
-        if self.rigid is not None or self._held:
+        if self.rigid is not None or len(self._hold_v):
             for _ in range(n):
                 self._substep_with_pieces(dt)
         else:
@@ -572,7 +824,10 @@ class UnifiedClothSolver(ClothSolver):
         air_u = getattr(self, "_air_u", None)
         if air_u is not None and getattr(self, "_gas_src", None) is not None:
             # the air drag's impulse goes back to the gas reversed, at the points' end positions (air_impulses)
-            j = -(self._drag()[:, None].astype(np.float64) * (air_u - self.core.velocities())) * dt * n
+            slow = air_u - self.core.velocities()
+            nn = self._normals()
+            slow = 0.1 * slow + 0.9 * (slow * nn).sum(1)[:, None] * nn  # along the sheet a tenth acts (solid.slang air_slip)
+            j = -(self._drag()[:, None].astype(np.float64) * slow) * dt * n
             self._air_j = j if getattr(self, "_air_j", None) is None or self._air_j.shape != j.shape else self._air_j + j
         if water is not None:  # the drag's impulse, over the call at the end velocity, goes to the water reversed
             v = self.core.velocities().astype(np.float64)
@@ -580,6 +835,28 @@ class UnifiedClothSolver(ClothSolver):
             for src, (ids, k, target) in water.items():
                 j = -(k[:, None] * (target - v[ids])) * dt * n
                 acc[src] = j if src not in acc or acc[src].shape != j.shape else acc[src] + j
+
+    def _still_air(self, c, pull) -> None:
+        """Tell the core which part of the drag is the sheet's in air, and how that air moves: its pull ``pull`` [N] over
+        its drag ``c`` (None: the cloth's own)."""
+        own = c is None
+        c = self._drag() if own else c
+        if own and pull is None:
+            if self._air_told is c:
+                return
+            self.core.set_air(None, c)
+            self._air_told = c
+            return
+        self.core.set_air(np.divide(pull, c[:, None], out=np.zeros_like(pull), where=c[:, None] > 0), c)
+        self._air_told = None
+
+    def _normals(self) -> np.ndarray:
+        x, tris = self.core.positions().astype(float), np.asarray(self.core.m.tri, np.int64)
+        n = np.zeros_like(x)
+        face = np.cross(x[tris[:, 1]] - x[tris[:, 0]], x[tris[:, 2]] - x[tris[:, 0]])
+        for k in range(3):
+            np.add.at(n, tris[:, k], face)
+        return n / np.maximum(np.linalg.norm(n, axis=1), 1e-30)[:, None]
 
     def _drive(self) -> None:
         if self._all_mirrors.shape[0]:
@@ -649,12 +926,7 @@ class UnifiedClothSolver(ClothSolver):
         w = w * field.dry(x)
         slip = slip_at(field.recs, x, who, field.weights(rows))
         if slip.any():  # only the wind square to the sheet
-            tris = np.asarray(self.core.m.tri, np.int64)
-            n = np.zeros_like(x)
-            face = np.cross(x[tris[:, 1]] - x[tris[:, 0]], x[tris[:, 2]] - x[tris[:, 0]])
-            for k in range(3):
-                np.add.at(n, tris[:, k], face)
-            n /= np.maximum(np.linalg.norm(n, axis=1), 1e-30)[:, None]
+            n = self._normals()
             u = u - slip[:, None] * (u - (u * n).sum(1)[:, None] * n)
         f += ((self._drag() * w)[:, None] * u).astype(np.float32)
         return self._drag() * np.maximum(w, 1.0)
@@ -756,7 +1028,7 @@ class UnifiedClothSolver(ClothSolver):
     def _substep_with_pieces(self, h: float) -> None:
         """One substep with rigid pieces and held points: pieces the cloth holds are solved with it; loose ones step
         after it, against what the cloth did (solid/rigid.py)."""
-        from ..solid.model import quat_matrix, quat_mul
+        from ..solid.model import quat_mul
         from ..solid.rigid import rotvec_of
 
         self.time += h
@@ -766,6 +1038,7 @@ class UnifiedClothSolver(ClothSolver):
         bq = self.state_0.body_q.numpy().reshape(-1, 7)
         bqd = self.state_0.body_qd.numpy().reshape(-1, 6)
         if rs is not None:
+            self._move_by_keys(h)
             rs.predict(h)
             rows = np.zeros((0, 1), np.float32)
             if self.rides is not None:
@@ -783,34 +1056,43 @@ class UnifiedClothSolver(ClothSolver):
         self._update_shapes(h)
         if rs is not None and self._moving_statics:
             rs.statics = self._piece_statics(self.core.shapes)
-        if self._held:
-            targets = self.core.pin_p[:, :3].copy()
-            for q, _i, b, local in self._held:
-                targets[q] = bq[b, :3] + quat_matrix(bq[b, 3:]) @ local
-            self.core.set_pin_targets(targets)
-        if self._piece_meshes:
-            for name, (b, local, _t) in self._piece_meshes.items():
-                x = self._piece_points(b, local, bq[b])
-                k = self._piece_index[b]
-                body = rs.bodies[k]
-                c = body.xp + quat_matrix(body.qp) @ body.com
-                v = (bqd[b, :3] + np.cross(bqd[b, 3:], x - c)).astype(np.float32)
-                start, cnt, tris, _, _ = self._bodies[name]
-                self._bodies[name] = (start, cnt, tris, x, v)
-            self._push_mesh(rebuild=False)
+        if len(self._hold_v) or len(self._ride_v):
+            self._aim_pins(bq)
         self.core.step(h, 1)
         if rs is not None:
-            loads = self._piece_loads(h, bq)
+            loads, springs = self._piece_loads(h, bq), self._piece_springs()
             if self.rides is not None:
                 got = self.core.b["rb"].to_numpy().view(np.float32).reshape(-1, rows.shape[1])[:len(rows)]
-                self.rides.end(h, got, loads, rs.contact_radius)
-            rs.solve(h, [], loads)
+                self.rides.end(h, got, loads, rs.contact_radius, springs)
+            rs.solve(h, [(k, at, x, stiff, np.zeros(3)) for k, at, x, stiff in springs], loads)
             for b in rs.bodies:
                 bq[b.index, :3], bq[b.index, 3:] = b.x, b.q
                 bqd[b.index, :3], bqd[b.index, 3:] = b.v, b.w
             self.state_0.body_q.assign(bq)
             self.state_0.body_qd.assign(bqd)
         self._after(h, 1)
+
+    def _move_by_keys(self, h: float) -> None:
+        """Fixed pieces with keys: where they are at the end of this substep, moving as they get there."""
+        from ..solid.model import quat_mul
+        from ..solid.rigid import rotvec_of
+        from .animated import sample
+
+        for k, path in self._paths.items():
+            b = self.rigid.bodies[k]
+            (x0, q0), (b.x, b.q) = sample(path, self.time - h), sample(path, self.time)
+            b.v = (b.centre() - b.centre(x0, q0)) / h
+            b.w = rotvec_of(quat_mul(b.q, np.array([-q0[0], -q0[1], -q0[2], q0[3]]))) / h
+
+    def _piece_springs(self) -> list:
+        """What springy attachments pull free pieces by: (piece, point on it, where that is drawn to, stiffness): the push back of
+        the pull on the cloth point (_aim_pins), or the two would drive each other along."""
+        free = [q for q in np.flatnonzero(self._hold_on & (self._hold_k > 0))
+                if (k := self._piece_index.get(int(self._hold_b[q]))) is not None and not self.rigid.bodies[k].kinematic]
+        if not free:
+            return []
+        x = self.core.positions().astype(float)
+        return [(self._piece_index[int(self._hold_b[q])], self._hold_at[q], x[self._hold_v[q]] + self._hold_off[q], self._hold_k[q]) for q in free]
 
     def _piece_loads(self, h: float, bq: np.ndarray) -> dict[int, tuple]:
         """What the cloth's contact gave each piece over the substep: force and torque about its centre of mass."""
@@ -839,15 +1121,6 @@ class UnifiedClothSolver(ClothSolver):
             p = self.core.shapes[k_shape, 1:4].astype(float)
             on = vshape == k_shape  # where the cloth pushes: the stiffness acts at those points
             add(k, F, imp[k_shape, 3:] / h + np.cross(p - centre[k], F), x[on], vimp[on] / h)
-        if self._piece_meshes:
-            self._collect_body_impulses()
-            for name, (b, _local, _t) in self._piece_meshes.items():
-                k = self._piece_index[b]
-                start, cnt, _tris, x, _v = self._bodies[name]
-                F = self._imp_acc[start:start + cnt].copy() / h
-                self._imp_acc[start:start + cnt] = 0.0
-                hit = np.abs(F).sum(1) > 0
-                add(k, F.sum(0), np.cross(x - centre[k], F).sum(0), x[hit].astype(float), F[hit])
         return {k: (v[0], v[1], np.concatenate(v[2]), np.concatenate(v[3])) for k, v in loads.items()}
 
     def _after(self, dt: float, n: int) -> None:

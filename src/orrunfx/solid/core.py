@@ -22,28 +22,31 @@ from .model import SHAPE, SolidModel, adjacency, colour, edges_of
 
 LIST = 16
 REBUILT = ("vt", "tv", "ee")  # filled again before every use, so no checkpoint keeps them
-ENTRIES = ("sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_sort", "sd_solve", "sd_cheb",
+ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_sort", "sd_solve", "sd_cheb",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir",
-           "nt_trial", "nt_energy", "nt_tri")
+           "nt_trial", "nt_energy", "nt_tri", "sd_advance")
+COARSE_ENTRIES = ("nt_co_sum", "nt_co_solve", "nt_co_add", "nt_co_probe")
 RIDE_ENTRIES = ("nt_ride_points", "nt_ride_grad", "nt_ride_spread", "nt_ride_matvec", "nt_ride_update", "nt_ride_move",
-                "nt_ride_place", "nt_ride_energy", "sd_advance")  # built only for cloth that carries rigid pieces
+                "nt_ride_place", "nt_ride_energy")  # built only for cloth that carries rigid pieces
 
 # The Solid struct of solid.slang, in order (a test compares the two). "p" = device address, "i" int, "f" float.
 FIELDS = (
     ("x", "p"), ("xs", "p"), ("v", "p"), ("vprev", "p"), ("y", "p"), ("xd", "p"), ("xc1", "p"), ("xc2", "p"),
     ("mass", "p"), ("fext", "p"), ("kin_a", "p"), ("kin_b", "p"), ("sub", "p"), ("vadj_ptr", "p"), ("vadj", "p"),
-    ("vadj_kind", "p"), ("tri", "p"), ("tri_p", "p"), ("hinge", "p"), ("hinge_p", "p"), ("hinge_q", "p"), ("tet", "p"), ("tet_p", "p"),
-    ("tet_f", "p"), ("act", "p"), ("rest", "p"),
+    ("vadj_kind", "p"), ("tri", "p"), ("tri_p", "p"), ("tri_lock", "p"), ("hinge", "p"), ("hinge_p", "p"), ("hinge_q", "p"), ("tet", "p"), ("tet_p", "p"),
+    ("tet_f", "p"), ("act", "p"), ("swell", "p"), ("rest", "p"),
     ("spring", "p"), ("spring_p", "p"), ("spring_d", "p"), ("pin_of", "p"), ("pin_p", "p"), ("pin_d", "p"),
-    ("colour", "p"), ("shape", "p"), ("cmesh", "p"), ("cmesh_vel", "p"), ("smesh", "p"), ("edge", "p"),
+    ("colour", "p"), ("shape", "p"), ("shape_grid", "p"), ("cmesh", "p"), ("cmesh_vel", "p"), ("cmesh_fric", "p"),
+    ("fric", "p"), ("body_h", "p"), ("body_way", "p"), ("smesh", "p"), ("edge", "p"),
     ("vedge_ptr", "p"), ("vedge", "p"), ("vt_n", "p"), ("vt", "p"), ("tv_n", "p"), ("tv", "p"), ("ee_n", "p"),
     ("ee", "p"), ("bound_key", "p"), ("bound", "p"), ("grid_v", "p"), ("grid_imp", "p"), ("react_fx", "p"),
-    ("cmesh_imp", "p"), ("stat", "p"), ("drag", "p"), ("nr", "p"), ("nz", "p"), ("np", "p"),
+    ("cmesh_imp", "p"), ("stat", "p"), ("drag", "p"), ("air", "p"), ("nr", "p"), ("nz", "p"), ("np", "p"),
     ("nap", "p"), ("ndx", "p"), ("minv", "p"), ("partial", "p"), ("scal", "p"), ("nx0", "p"), ("tri_h", "p"),
     ("react_v", "p"), ("part", "p"), ("bricks", "p"), ("ride", "p"), ("rb", "p"),
+    ("co_vi", "p"), ("co_vw", "p"), ("co_ptr", "p"), ("co_list", "p"), ("co_inv", "p"), ("co_r", "p"), ("co_z", "p"), ("co_c", "p"),
     ("n", "i"), ("n_tri", "i"), ("n_edge", "i"), ("n_shape", "i"), ("n_cmesh", "i"), ("self_contact", "i"),
     ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("n_part", "i"), ("carry", "i"), ("lists", "i"),
-    ("n_ride", "i"), ("n_rpt", "i"),
+    ("n_ride", "i"), ("planes", "i"), ("n_rpt", "i"), ("n_coarse", "i"),
     ("gx", "f"), ("gy", "f"), ("gz", "f"), ("h", "f"), ("ox", "f"), ("oy", "f"), ("oz", "f"), ("grid_dx", "f"),
     ("radius", "f"), ("query", "f"), ("contact_k", "f"), ("contact_kd", "f"), ("mu", "f"), ("eps_u", "f"),
     ("gamma", "f"), ("grid_drag", "f"), ("cheb_rho", "f"), ("avbd_beta", "f"), ("avbd_alpha", "f"),
@@ -52,8 +55,50 @@ FIELDS = (
 _FMT = "<" + "".join({"p": "Q", "i": "i", "f": "f"}[t] for _, t in FIELDS)
 _PUSH = struct.Struct("<Qfiiiif")
 RIDE, RB = 20, 128  # floats per rider and per rigid piece (solid.slang)
+LET_GO = -1024  # solid.slang: a vertex its piece let go, still in or against it
 FX_SCALE = float(2**32)  # reactions: impulses up to ~2e9 N s at 2^-32 resolution
 GX_SCALE = float(2**32)
+
+
+COARSE_EVERY = 0.03  # s: how old the coarse matrix may get
+
+
+def coarse_weights(m: SolidModel, x: np.ndarray, most: int) -> tuple[np.ndarray, np.ndarray]:
+    """Up to ``most`` coarse nodes over the cloth of ``m``: per vertex the 4 nearest along the cloth (-1: none) and their weights.
+    Each connected piece gets its share by its number of vertices, spread by taking the vertex furthest from the others."""
+    from scipy.sparse import csr_matrix
+    from scipy.sparse.csgraph import connected_components, dijkstra
+
+    n = m.n
+    ids, wts = np.full((n, 4), -1, np.int32), np.zeros((n, 4), np.float32)
+    pairs = np.concatenate([m.tri[:, [0, 1]], m.tri[:, [1, 2]], m.tri[:, [2, 0]], np.asarray(m.spring, np.int64).reshape(-1, 2)])
+    if not len(m.tri):
+        return ids, wts
+    pairs = np.unique(np.sort(pairs, 1), axis=0)
+    away = np.maximum(np.linalg.norm(x[pairs[:, 0]] - x[pairs[:, 1]], axis=1), 1e-6)
+    graph = csr_matrix((away, (pairs[:, 0], pairs[:, 1])), shape=(n, n))
+    count, piece = connected_components(graph, directed=False)
+    size = np.bincount(piece, minlength=count)
+    share = np.minimum(np.maximum(most * size // max(size[size >= 8].sum(), 1), 1), np.maximum(size // 4, 1)) * (size >= 8)
+    base = 0
+    for c in np.argsort(-size, kind="stable"):
+        k = min(int(share[c]), most - base)
+        if k < 1:
+            break
+        v = np.flatnonzero(piece == c)
+        g = graph[v][:, v]
+        first = int(np.argmax(dijkstra(g, directed=False, indices=0)))
+        d = [dijkstra(g, directed=False, indices=first)]
+        while len(d) < k:
+            d.append(dijkstra(g, directed=False, indices=int(np.argmax(np.min(d, 0)))))
+        d = np.array(d).T
+        near = np.argsort(d, 1, kind="stable")[:, : min(5, k)]
+        dn = np.take_along_axis(d, near, 1)
+        w = np.ones((len(v), 1)) if k == 1 else np.maximum(1 - dn[:, :-1] / np.maximum(dn[:, -1:], 1e-9), 1e-6) ** 2
+        q = w.shape[1]
+        ids[v, :q], wts[v, :q] = near[:, :q] + base, w / w.sum(1, keepdims=True)
+        base += k
+    return ids, wts
 
 
 def chebyshev(rho: float, iters: int) -> list[float]:
@@ -104,6 +149,7 @@ class SolidCore:
         self.avbd_gamma = 0.99
         self.rho_max = 1.0e9
         self.grid_drag = 0.0
+        self.sheet_air = False  # some drag is a sheet's in air (set_air)
         self.cmesh_mu = model.mu
         self.gravity_on = 1.0
         self.friction_scale = 1.0
@@ -111,7 +157,12 @@ class SolidCore:
         self.rest_min = 0.0  # self contact ignores pairs closer than this at rest [m]
         self.part = 0  # with carry: rounds of keeping facing skins apart while their bones carry them (sd_part)
         self.redetect = False  # with carry: find contacts again before every Newton step after the first
-        self.advance = 2  # with rigid pieces: times the first guess is carried on past its bound (sd_advance)
+        self.slide = False  # keep near things apart by planes, not by a ball round each vertex: layers and bodies slide freely
+        self.advance = 2  # with planes: times the first guess is carried on past its bound (sd_advance)
+        self.coarse = 0  # Newton mode: at most this many nodes of a coarse level that moves whole areas at once (nt_co_*); 0 = none
+        self.n_coarse = 0
+        self._coarse_age = 1.0e9  # seconds since the coarse matrix was made, and the substep it was made for
+        self._coarse_h = 0.0
         self._recs: dict = {}
         self._dirty = True
         self.ckpt = np.zeros(0, np.uint8)  # the GPU buffers at the last checkpoint (before_checkpoint)
@@ -142,11 +193,13 @@ class SolidCore:
         self._buf("vadj_kind", vkind, np.int32)
         if len(m.tet_f) != len(m.tet):  # tets filled in by hand: plain tissue
             m.tet_f = np.zeros((len(m.tet), 8), np.float32)
+        self._buf("tri_lock", self._locks(), np.float32)
         for k in ("tri", "tri_p", "hinge", "hinge_p", "hinge_q", "tet", "tet_p", "tet_f", "spring", "spring_p"):
             arr = getattr(m, k)
             self._buf(k, arr, np.int32 if arr.dtype.kind in "iu" else np.float32)
         groups = int(m.tet_f[:, 6].max()) + 1 if len(m.tet_f) else 1
         self._buf("act", np.zeros(groups), np.float32)
+        self._buf("swell", np.zeros(groups), np.float32)
         self.n_muscle = groups
         sd = np.zeros((len(m.spring), 2), np.float32)
         sd[:, 1] = m.spring_p[:, 1] if len(m.spring) else 0.0
@@ -158,6 +211,7 @@ class SolidCore:
             pp[q, :3], pp[q, 3], pp[q, 4] = t, k, v
             pp[q, 5] = 1.0e3 * max(float(m.mass[v]), 1e-6) / 1e-6  # rho floor ~ m / h^2 at a 1 ms step
         self.pin_p = pp
+        self.pins_on = np.ones(len(m.pins), bool)
         self._buf("pin_of", pin_of, np.int32)
         self._buf("pin_p", pp, np.float32)
         pd = np.zeros((len(m.pins), 4), np.float32)
@@ -167,6 +221,7 @@ class SolidCore:
         self._buf("colour", self.colour_ids, np.int32)
         self.shapes = np.asarray(m.shapes, np.float32).reshape(-1, SHAPE)
         self._buf("shape", self.shapes, np.float32)
+        self._buf("shape_grid", m.grids if len(m.grids) else np.zeros(16), np.float32)
         self.edges, vptr, vedge = edges_of(m.tri, n)
         self._buf("edge", self.edges, np.int32)
         self._buf("vedge_ptr", vptr, np.int32)
@@ -191,10 +246,15 @@ class SolidCore:
         self._buf("tri_h", np.zeros(21 * max(len(m.tri), 1)), np.float32)
         self._buf("react_v", np.zeros(4 * max(n, 1)), np.float32)
         self._buf("drag", m.drag if m.drag is not None else np.zeros(n), np.float32)
+        self._buf("air", np.zeros((n, 8)), np.float32)
         self._buf("sub", np.zeros(4 * 64), np.float32)
         self._buf("grid_v", np.zeros(3), np.float32)
         self._buf("grid_imp", np.zeros(3), np.int64)
         self._buf("cmesh_vel", np.zeros(3), np.float32)
+        self._buf("cmesh_fric", np.full(1, -1.0), np.float32)
+        self._buf("fric", np.ones(max(n, 1)), np.float32)
+        self._buf("body_h", np.zeros(9 * max(n, 1)), np.float32)
+        self._buf("body_way", np.zeros(4 * max(n, 1)), np.float32)
         self._buf("cmesh_imp", np.zeros(3), np.int64)
         self.smesh = None
         if nt and m.self_contact:
@@ -211,7 +271,83 @@ class SolidCore:
         self.n_ride = self.n_rpt = 0
         self.n_cmesh_pts = 0
         self.grid: dict[str, Any] | None = None
-        self.info = buffer(self.dev, 8 * 64 + 4 * 64)
+        for k in ("co_vi", "co_vw", "co_ptr", "co_list", "co_inv", "co_r", "co_z", "co_c"):
+            self._buf(k, np.zeros(4), np.float32)
+        self.n_coarse = 0
+        self.info = buffer(self.dev, 12 * 128)
+
+    def _locks(self) -> np.ndarray:
+        m = self.m
+        if len(m.tri_lock) and len(m.tri_lock) < len(m.tri):
+            raise ValueError("cloth that locks (chainmail) can't tear")
+        return m.tri_lock if len(m.tri_lock) else np.zeros((max(len(m.tri), 1), 2), np.float32)
+
+    def _coarse_nodes(self) -> None:
+        """Spread the coarse nodes over the cloth as it is now."""
+        ids, w = coarse_weights(self.m, self.positions(), self.coarse)
+        k = self.n_coarse = int(ids.max(initial=-1)) + 1
+        self._coarse_h = 0.0
+        self._dirty = True
+        if not k:
+            return
+        Kernels.get(self.rp, "solid.slang", COARSE_ENTRIES)
+        for name, size in (("co_inv", 9 * k * k), ("co_c", 9 * k * k), ("co_r", 3 * k), ("co_z", 3 * k)):
+            self._buf(name, np.zeros(size), np.float32)
+        self._coarse_lists(ids, w)
+
+    def _coarse_lists(self, ids: np.ndarray, w: np.ndarray) -> None:
+        k = self.n_coarse
+        at = np.flatnonzero(ids.ravel() >= 0)
+        order = at[np.argsort(ids.ravel()[at], kind="stable")]
+        self._buf("co_vi", ids, np.int32)
+        self._buf("co_vw", w, np.float32)
+        self._buf("co_ptr", np.concatenate([[0], np.cumsum(np.bincount(ids.ravel()[at], minlength=k))]), np.int32)
+        self._buf("co_list", order, np.int32)
+
+    def coarse_again(self) -> None:
+        """The run starts over: so do the coarse nodes and their matrix, or it would not repeat itself."""
+        self._coarse_h = -1.0
+
+    def _coarse_read(self) -> tuple[np.ndarray, np.ndarray]:
+        ids, w = (fetch(self.dev, self.b[a]).view(t)[: 4 * self.m.n].reshape(-1, 4).copy() for a, t in (("co_vi", np.int32), ("co_vw", np.float32)))
+        return ids, w
+
+    def _coarse_start(self, h: float) -> None:
+        """The first matrix: the cloth's own stiffness as it lies, before any contact is known."""
+        m = self.m
+        n, nt, big = m.n, len(m.tri), max(m.n, len(m.tri), len(self.edges), 1)
+        rec = self.rp.record()
+        rec.dispatch(self.k["sd_reset_lists"], big, self._push(h, 0, 0, big))
+        rec.dispatch(self.k["nt_grad"], n, self._push(h, 0, 0, n))
+        rec.dispatch(self.k["nt_tri"], nt, self._push(h, 0, 0, nt))
+        rec.end()
+        rec.submit()
+        self._coarse_matrix(h)
+        rec.free()
+
+    def _coarse_invert(self, C: np.ndarray, h: float) -> None:
+        C = 0.5 * (C + C.T)
+        d = np.diag(C).copy()
+        d = np.where(d > 0, d, d.max(initial=0.0) or 1.0)  # a node with nothing free to move: its push is 0
+        s = 1.0 / np.sqrt(d)
+        e, V = np.linalg.eigh(C * s[:, None] * s)
+        self.b["co_inv"].copy_from_numpy(((V * s[:, None]) / np.maximum(e, 1e-5) @ (V * s[:, None]).T).astype(np.float32).ravel())
+        self._coarse_h, self._coarse_age = h, 0.0
+
+    def _coarse_matrix(self, h: float) -> None:
+        """P^T A P with the Hessian the last Newton step left behind."""
+        key, n, k = ("coarse", float(h), self.n_coarse), self.m.n, self.n_coarse
+        rec = self._recs.get(key)
+        if rec is None:
+            rec = self.rp.record()
+            for c in range(3 * k):
+                rec.dispatch(self.k["nt_co_probe"], n, self._push(h, 0, 0, n, c))
+                rec.dispatch(self.k["nt_matvec"], n, self._push(h, 0, 0, n))
+                rec.dispatch(self.k["nt_co_sum"], 64 * k, self._push(h, 0, 0, k, c))
+            rec.end()
+            self._recs[key] = rec
+        rec.submit()
+        self._coarse_invert(fetch(self.dev, self.b["co_c"]).view(np.float32)[: 9 * k * k].reshape(3 * k, 3 * k).astype(float), h)
 
     def _topology(self) -> None:
         """Make again what goes with which points the triangles join."""
@@ -220,6 +356,7 @@ class SolidCore:
         self._buf("vadj_ptr", self.vadj_ptr, np.int32)
         self._buf("vadj", vadj, np.int32)
         self._buf("vadj_kind", vkind, np.int32)
+        self._buf("tri_lock", self._locks(), np.float32)
         for k in ("tri", "tri_p", "hinge", "hinge_p"):
             self._buf(k, getattr(m, k), np.int32 if getattr(m, k).dtype.kind in "iu" else np.float32)
         self.edges, vptr, vedge = edges_of(m.tri, m.n)
@@ -241,6 +378,9 @@ class SolidCore:
         per-colour sweeps go by are not made again."""
         before = self.read("vprev")
         self._topology()
+        if self.n_coarse:  # a new point moves with its host's nodes
+            ids, w = self._coarse_read()
+            self._coarse_lists(ids[host], w[host])
         for name, a in (("x", x), ("v", v), ("vprev", before[host]), ("mass", self.m.mass), ("rest", rest)):
             self.b[name].copy_from_numpy(np.array(a, np.float32).ravel())
         self.set_drag(self.m.drag if self.m.drag is not None else np.zeros(self.m.n, np.float32))
@@ -266,7 +406,7 @@ class SolidCore:
                 "n": m.n, "n_tri": len(m.tri), "n_edge": len(self.edges), "n_shape": len(self.shapes),
                 "n_cmesh": self.n_cmesh, "self_contact": int(self.smesh is not None),
                 "gdx": g["dims"][0] if g else 0, "gdy": g["dims"][1] if g else 0, "gdz": g["dims"][2] if g else 0,
-                "n_part": self.n_part, "carry": int(self.carry), "lists": self.lists, "n_ride": self.n_ride, "n_rpt": self.n_rpt, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
+                "n_part": self.n_part, "carry": int(self.carry), "lists": self.lists, "n_ride": self.n_ride, "planes": int(self.planes), "n_rpt": self.n_rpt, "n_coarse": self.n_coarse, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
                 "ox": g["origin"][0] if g else 0.0, "oy": g["origin"][1] if g else 0.0,
                 "oz": g["origin"][2] if g else 0.0, "grid_dx": g["dx"] if g else 0.0, "radius": m.radius,
                 "query": self.query, "contact_k": self.contact_k, "contact_kd": self.contact_kd, "mu": m.mu,
@@ -306,9 +446,10 @@ class SolidCore:
             self.bricks, self.n_part = bricks, len(p)
             self._write_info()
 
-    def set_collider_mesh(self, points: np.ndarray, tris: np.ndarray | None = None, velocity=None) -> None:
+    def set_collider_mesh(self, points: np.ndarray, tris: np.ndarray | None = None, velocity=None, friction=None) -> None:
         """The body under the cloth (characters, posed bodies, hair volumes): new points every call, a body that
-        changes shape included. ``tris`` only when the triangles change (first call)."""
+        changes shape included. ``tris`` only when the triangles change (first call), with ``friction`` per point (below 0 or
+        None: ``cmesh_mu``)."""
         pts = np.ascontiguousarray(points, np.float32).reshape(-1, 3)
         vel = np.zeros_like(pts) if velocity is None else np.ascontiguousarray(velocity, np.float32).reshape(-1, 3)
         if tris is not None or self.cmesh is None:
@@ -319,6 +460,7 @@ class SolidCore:
             self._buf("cmesh_pts", pts, np.float32)
             self._buf("cmesh_tri", t, np.int32)
             self._buf("cmesh_vel", vel, np.float32)
+            self._buf("cmesh_fric", np.full(len(pts), -1.0) if friction is None else friction, np.float32)
             self._buf("cmesh_imp", np.zeros(3 * len(pts)), np.int64)
             self.n_cmesh, self.n_cmesh_pts = len(t), len(pts)
             self._cmesh_built = False
@@ -339,9 +481,20 @@ class SolidCore:
         """How hard each muscle pulls, 0..1 per muscle number (``SolidModel.set_fibres``), from the next call on."""
         self.b["act"].copy_from_numpy(np.array(np.broadcast_to(a, (self.n_muscle,)), np.float32))
 
-    def set_spring_rest(self, rest: np.ndarray) -> None:
-        """New rest lengths for the springs (seams closing while sewing)."""
+    def set_swell(self, share: np.ndarray) -> None:
+        """How much larger than their own volume each muscle's pieces want to be (a share, per muscle number), from the next
+        call on: what holds a muscle squeezed between its neighbours at its volume."""
+        self.b["swell"].copy_from_numpy(np.array(np.broadcast_to(share, (self.n_muscle,)), np.float32))
+
+    def set_spring_rest(self, rest: np.ndarray, k: np.ndarray | None = None,
+                        damping: np.ndarray | None = None) -> None:
+        """New rest lengths for the springs (seams closing while sewing); new stiffness and damping too (snaps shutting and
+        opening)."""
         self.m.spring_p[:, 0] = np.asarray(rest, np.float32).reshape(-1)
+        if k is not None:
+            self.m.spring_p[:, 1] = np.asarray(k, np.float32).reshape(-1)
+        if damping is not None:
+            self.m.spring_p[:, 2] = np.asarray(damping, np.float32).reshape(-1)
         if len(self.m.spring):
             self.b["spring_p"].copy_from_numpy(np.ascontiguousarray(self.m.spring_p, np.float32).ravel())
 
@@ -353,10 +506,48 @@ class SolidCore:
         """Per-vertex linear air drag [N s/m]."""
         self.b["drag"].copy_from_numpy(np.array(np.broadcast_to(c, (self.m.n,)), np.float32))  # writable copy
 
+    def set_air(self, u: np.ndarray | None, c: np.ndarray) -> None:
+        """How much of each vertex's drag [N s/m] is a sheet's in air moving at ``u`` (None: still): along the sheet a tenth of
+        it acts. The drag's pull towards moving air, ``c u``, is an outside force (``set_external_forces``)."""
+        a = np.zeros((self.m.n, 8), np.float32)
+        a[:, 3] = c
+        if u is not None:
+            a[:, :3] = u
+        self.b["air"].copy_from_numpy(a.ravel())
+        if bool(np.any(c)) != self.sheet_air:
+            self.sheet_air = not self.sheet_air
+            self._drop_recordings()
+
     def set_pin_targets(self, targets: np.ndarray) -> None:
         self.pin_p[:, :3] = np.asarray(targets, np.float32).reshape(-1, 3)
         if len(self.pin_p):
             self.b["pin_p"].copy_from_numpy(self.pin_p.ravel())
+
+    def set_pins_on(self, on: np.ndarray, let_go: np.ndarray | None = None) -> None:
+        """Which pins hold (all do from the start), and which vertices their rigid piece lets go for good (it was
+        ``set_riders`` that held them). Where two pins that hold share a vertex, the later one has it. A pin that starts
+        to hold starts without the push it ended on."""
+        on = np.asarray(on, bool)
+        start = on & ~self.pins_on
+        self.pins_on = on.copy()
+        if let_go is not None and len(let_go):
+            ride = self.b["ride"].to_numpy().view(np.float32).reshape(-1, RIDE).copy()
+            ride[np.isin(ride[:, 1].astype(np.int64), let_go), 1] = -1.0  # a point of the piece's surface from now on
+            self.b["ride"].copy_from_numpy(ride.ravel())
+        pin_of = self.b["pin_of"].to_numpy().view(np.int32)[: self.m.n].copy()
+        pin_of[pin_of > -1] = -1
+        if let_go is not None:
+            pin_of[np.asarray(let_go, np.int64)] += LET_GO
+        free = (pin_of == -1) | (pin_of <= LET_GO)
+        for q in np.flatnonzero(on):
+            v = int(self.pin_p[q, 4])
+            if free[v]:
+                pin_of[v] = q
+        self.b["pin_of"].copy_from_numpy(pin_of)
+        if start.any():
+            pd = self.b["pin_d"].to_numpy().view(np.float32).reshape(-1, 4).copy()
+            pd[:len(on)][start, :3], pd[:len(on)][start, 3] = 0.0, self.pin_p[start, 5]
+            self.b["pin_d"].copy_from_numpy(pd.ravel())
 
     def set_riders(self, counts, body: np.ndarray, vertex: np.ndarray, local: np.ndarray) -> None:
         """Rigid pieces solved together with the cloth (solid.slang "Rigid pieces"): rider ``i`` is the point ``local[i]``
@@ -405,8 +596,12 @@ class SolidCore:
 
     def after_restore(self) -> None:
         """Write the checkpoint's buffers back (a new buffer where the size changed) and rebuild what points at them."""
+        level = self.n_coarse, self._coarse_h, self._coarse_age
         if self.tears:  # the model's triangles are the checkpoint's now
             self._topology()
+        self.n_coarse, self._coarse_h, self._coarse_age = level  # its nodes and matrix are among the buffers below
+        if self.n_coarse:
+            Kernels.get(self.rp, "solid.slang", COARSE_ENTRIES)
         index = list(getattr(self, "ckpt_index", []))
         blob = np.ascontiguousarray(getattr(self, "ckpt", np.zeros(0, np.uint8)), np.uint8).ravel()
         off = 0
@@ -429,11 +624,16 @@ class SolidCore:
             r.free()
         self._recs.clear()
 
+    @property
+    def planes(self) -> bool:
+        return self.mode == "newton" and (self.slide or self.n_ride > 0)
+
     def _push(self, h: float, sub: int, off: int, count: int, it: int = 0, omega: float = 1.0) -> bytes:
         return _PUSH.pack(self.info.device_address, float(h), int(sub), int(off), int(count), int(it), float(omega))
 
     def _recording(self, substeps: int, h: float):
-        key = (substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, self.redetect, self.part, self.n_ride, self.advance, bool(self.cmesh is not None and not self._cmesh_built),
+        key = (substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, self.redetect,
+               self.part, self.n_ride, self.n_coarse, self.planes, self.advance, bool(self.cmesh is not None and not self._cmesh_built),
                bool(self.smesh is not None and not self._smesh_built))
         rec = self._recs.get(key)
         if rec is not None:
@@ -451,8 +651,10 @@ class SolidCore:
         for s in range(substeps):
             if nsp + npin:
                 rec.dispatch(self.k["sd_duals_begin"], nsp + npin, self._push(h, s, nsp, nsp + npin))
+            if self.sheet_air:
+                rec.dispatch(self.k["sd_air"], n, self._push(h, s, 0, n))
             rec.dispatch(self.k["sd_begin"], n, self._push(h, s, 0, n))
-            if self.n_ride:
+            if self.planes:
                 rec.dispatch(self.k["sd_advance"], n, self._push(h, s, 0, n, 0))
                 rec.dispatch(self.k["sd_recentre"], n, self._push(h, s, 0, n, 1))
             if self.smesh is not None:
@@ -462,7 +664,7 @@ class SolidCore:
                 if self._smesh_built or s > 0:
                     self.smesh.record_refit(rec)
                 else:
-                    self.smesh.record_build(rec, self.b["xd" if self.carry or self.n_ride else "xs"], self.b["smesh_tri"], nt)
+                    self.smesh.record_build(rec, self.b["xd" if self.carry or self.planes else "xs"], self.b["smesh_tri"], nt)
                 if part:
                     for _ in range(part):
                         rec.dispatch(self.k["sd_part"], n, self._push(h, s, 0, n, 1))
@@ -470,16 +672,17 @@ class SolidCore:
                     rec.dispatch(self.k["sd_part"], n, self._push(h, s, 0, n, 3))
                     self.smesh.record_refit(rec)
             self._record_detect(rec, h, s, n, nt, ne)
-            if self.n_ride:
-                for a in range(1 + (self.advance if self.smesh is not None else 0)):
+            if self.planes:
+                for a in range(1 + (self.advance if self.smesh is not None or self.cmesh is not None else 0)):
                     if a:
                         self._record_redetect(rec, h, s, n, nt, ne)
                     rec.dispatch(self.k["sd_advance"], n, self._push(h, s, 0, n, 1))
-                    rec.dispatch(self.k["nt_ride_move"], 64 * self.n_ride, self._push(h, s, 0, self.n_ride, -1))
-                    rec.dispatch(self.k["nt_ride_place"], self.n_rpt, self._push(h, s, 0, self.n_rpt))
+                    if self.n_ride:
+                        rec.dispatch(self.k["nt_ride_move"], 64 * self.n_ride, self._push(h, s, 0, self.n_ride, -1))
+                        rec.dispatch(self.k["nt_ride_place"], self.n_rpt, self._push(h, s, 0, self.n_rpt))
             if self.mode == "newton":
                 for it in range(self.newton_steps):
-                    if (it and self.redetect and self.carry or self.n_ride) and self.smesh is not None:
+                    if (it and self.redetect and self.carry or self.planes) and (self.smesh is not None or self.cmesh is not None):
                         self._record_redetect(rec, h, s, n, nt, ne)
                     self._record_newton(rec, h, s, n)
                     if nsp + npin:
@@ -525,6 +728,15 @@ class SolidCore:
         rec.dispatch(k["nt_grad"], n, self._push(h, s, 0, n))
         if len(self.m.tri):
             rec.dispatch(k["nt_tri"], len(self.m.tri), self._push(h, s, 0, len(self.m.tri)))
+        nc = self.n_coarse
+
+        def coarse(it):
+            if nc:
+                rec.dispatch(k["nt_co_sum"], 64 * nc, self._push(h, s, 0, nc, -1))
+                rec.dispatch(k["nt_co_solve"], 3 * nc, self._push(h, s, 0, 3 * nc))
+                rec.dispatch(k["nt_co_add"], n, self._push(h, s, 0, n, it))
+
+        coarse(0)
         ride("nt_ride_points", nr, nr)
         ride("nt_ride_grad", 64 * nb, nb)
         ride("nt_ride_spread", nr, nr)
@@ -536,6 +748,7 @@ class SolidCore:
             rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 1))
             rec.dispatch(k["nt_update"], n, self._push(h, s, 0, n), barrier=not nb)
             ride("nt_ride_update", nb, nb)
+            coarse(1)
             rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 2))
             rec.dispatch(k["nt_dir"], n, self._push(h, s, 0, n), barrier=not nb)
             ride("nt_ride_update", nb, nb, 1)
@@ -564,11 +777,23 @@ class SolidCore:
         sub[:, 1] = self.gravity_on
         sub[:, 2] = self.friction_scale
         self.b["sub"].copy_from_numpy(sub.ravel())
+        coarse = self.coarse > 0 and self.mode == "newton" and not self.carry
+        if coarse and (self._coarse_h == -1.0 or not self.n_coarse and self._coarse_h == 0.0):
+            self._drop_recordings()
+            self._coarse_nodes()
+            if not self.n_coarse:
+                self._coarse_h = 1.0  # nothing to move: don't look again
         if self._dirty:
             self._write_info()
             self._dirty = False
+        coarse = coarse and self.n_coarse > 0
+        if coarse and self._coarse_h == 0.0:
+            self._coarse_start(h)
         rec, key = self._recording(substeps, h)
         rec.submit()
+        self._coarse_age += dt
+        if coarse and (self._coarse_age >= COARSE_EVERY or abs(h / self._coarse_h - 1) > 0.2):  # now, while the contacts are at hand
+            self._coarse_matrix(h)
         first = key[-2] or key[-1]
         if first:  # BVHs built: later calls refit
             if self.cmesh is not None:
