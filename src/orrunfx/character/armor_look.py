@@ -57,6 +57,6 @@ def text(finish: str) -> str:
     return L.dump(L.Shader([one]), name=f"{finish} plate")
 
 
-def attrs(rest: np.ndarray, colour, rough: float) -> dict[str, np.ndarray]:
-    """What ``text``'s look reads. ``colour``: linear."""
-    return {"rest": np.asarray(rest, np.float32), "tint": np.broadcast_to(np.array([*colour, rough], np.float32), (len(rest), 4)).copy()}
+def attrs(rest: np.ndarray, normals: np.ndarray, colour, rough: float) -> dict[str, np.ndarray]:
+    """What ``text``'s look reads, and the smooth normals (a look made of nodes shades each triangle flat without). ``colour``: linear."""
+    return {"N": np.asarray(normals, np.float32), "rest": np.asarray(rest, np.float32), "tint": np.broadcast_to(np.array([*colour, rough], np.float32), (len(rest), 4)).copy()}

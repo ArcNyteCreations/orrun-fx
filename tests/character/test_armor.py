@@ -413,5 +413,6 @@ def test_looks_compile():
 
     texts = {n: armor_look.text(n) for n in AR.FINISHES}
     assert len(set(texts.values())) == 4
-    a = armor_look.attrs(np.zeros((5, 3)), (0.1, 0.2, 0.3), 0.25)
+    a = armor_look.attrs(np.zeros((5, 3)), np.tile([0.0, 0.0, 1.0], (5, 1)), (0.1, 0.2, 0.3), 0.25)
+    assert (a["N"] == [0, 0, 1]).all(), "polished plates are shaded smooth"
     assert a["tint"].shape == (5, 4) and a["tint"][0, 3] == pytest.approx(0.25)
