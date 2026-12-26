@@ -789,6 +789,79 @@ void sd_begin(uint3 tid: SV_DispatchThreadID)
     st(s.xc2, v, init);
 }
 
+// Flesh carried by two bones that swing past each other (thighs in a run) can end up inside the other's skin, and contact
+// that only knows distances would hold it there. At the start of the substep the two are still apart, so that is where the
+// way out is read: skin that faces skin stays on its own side of the line between them, each side giving half
+// (SolidCore.part rounds). iter 0: the carried move goes to xc1 and xd back to the start, for the tree; 1: what each vertex
+// has to give, into xc2; 2: give it; 3: xd is the carried place again.
+static const float PART_REACH = 0.03;  // m: skin further away than this is not met in one substep
+static const float PART_FACING = 0.7;  // cosine: both skins look at each other along the line between them
+float3 skin_normal(Solid* s, float* at, int v)
+{
+    float3 n = 0.0;
+    for (int j = s.vadj_ptr[v]; j < s.vadj_ptr[v + 1]; j++)
+    {
+        if ((s.vadj_kind[j] >> 2) != K_TRI) continue;
+        int t = s.vadj[j];
+        float3 a = ld(at, s.tri[3 * t]);
+        n += cross(ld(at, s.tri[3 * t + 1]) - a, ld(at, s.tri[3 * t + 2]) - a);
+    }
+    float l = length(n);
+    return l > 1e-15 ? n / l : float3(0.0);
+}
+
+float3 part_give(Solid* s, int v)
+{
+    if (!is_free(s, v)) return 0.0;
+    float3 nv = skin_normal(s, s.xs, v);
+    if (dot(nv, nv) < 0.5) return 0.0;
+    float3 x = ld(s.xs, v), mv = ld(s.xc1, v), give = 0.0;
+    float best = PART_REACH, gap = 2.0 * s.radius;
+    BvhQuery q = bvh_query_aabb(s.smesh.bvh, x - PART_REACH, x + PART_REACH);
+    int t;
+    while (q.next(t))
+    {
+        int a = s.tri[3 * t], b = s.tri[3 * t + 1], c = s.tri[3 * t + 2];
+        if (shares(a, b, c, v) || rest_near(s, a, v)) continue;
+        float3 xa = ld(s.xs, a), xb = ld(s.xs, b), xc = ld(s.xs, c);
+        float2 bc = closest_point_to_triangle(xa, xb, xc, x);
+        float3 w = float3(bc.x, bc.y, 1.0 - bc.x - bc.y);
+        float3 n = x - (w.x * xa + w.y * xb + w.z * xc);
+        float d = length(n);
+        if (d >= best || d < 1e-9) continue;
+        n = n / d;
+        float3 nt = cross(xb - xa, xc - xa);
+        if (dot(n, nv) > -PART_FACING || dot(n, nt) < PART_FACING * length(nt)) continue;
+        best = d;
+        float3 mt = w.x * ld(s.xc1, a) + w.y * ld(s.xc1, b) + w.z * ld(s.xc1, c);
+        give = 0.5 * max(min(d, gap) - (d + dot(mv - mt, n)), 0.0) * n;
+    }
+    return give;
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void sd_part(uint3 tid: SV_DispatchThreadID)
+{
+    int v = int(tid.x);
+    if (v >= pc.count) return;
+    Solid* s = pc.s;
+    if (pc.iter == 0)
+    {
+        st(s.xc1, v, ld(s.xd, v) - ld(s.xs, v));
+        st(s.xd, v, ld(s.xs, v));
+    }
+    else if (pc.iter == 1)
+        st(s.xc2, v, part_give(s, v));
+    else if (pc.iter == 2)
+        st(s.xc1, v, ld(s.xc1, v) + ld(s.xc2, v));
+    else
+    {
+        st(s.xd, v, ld(s.xs, v) + ld(s.xc1, v));
+        st(s.xc1, v, ld(s.x, v));
+        st(s.xc2, v, ld(s.x, v));
+    }
+}
+
 // contact looked for again round where the solve has got to (SolidCore.redetect): new bounds from here on
 [shader("compute")][numthreads(64, 1, 1)]
 void sd_recentre(uint3 tid: SV_DispatchThreadID)

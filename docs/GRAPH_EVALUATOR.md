@@ -111,7 +111,7 @@ rows (4 `ChunkTable` chunks, so spans line up with chunks) and the spans run on 
 - **Same bits.** Each span writes only its rows of a preallocated output with the one-piece arithmetic, so the
   answer does not depend on the thread count. `tests/core/test_rows.py` cooks 15 node cases (with and without
   the Rust core) one piece, span by span on one thread, and on 4 threads, and compares bytes; the outputs were
-  also checked against the code before this change. No node changed behaviour, so no node versions.
+  also checked against the code before this change. No node changed behaviour.
 - **Small temporaries.** numpy temporaries are one span long. Attribute Randomize (vector) on 10M points peaked at
   1.05 GB extra before, 0.35-0.41 GB now (0.24 GB of that is the output itself).
 - **Where it is used:** Attribute Randomize, Group Create (bounding box on points/vertices, random), Attribute
@@ -164,8 +164,7 @@ every array forced to disk):
   threads. Prims to points and anything to detail: one pass over the elements, span after span, folding into
   the output in element order with the new `segment_reduce_into` (Rust, numpy twin `ufunc.at`), so the gathered
   values are one span long. Detail to elements fills span by span.
-- **Scatter version 2** (new nodes get it; version 1 is unchanged and old scenes keep it, corpus file
-  `format2-scatter-v1.orrun`). Up to 2^31 - 1 points (v1: 5 million). Each block of 65,536 points has its own
+- **Scatter** makes up to 2^31 - 1 points. Each block of 65,536 points has its own
   random stream (seed, block number) and picks triangles by area with a binary search in the running area, so
   the points depend only on the seed and the faces, never on threads or span size. Outputs go through spill.
 - **Copy to Points** is not on spans: it makes at most 20,000 rigid bodies (Python objects for the rigid

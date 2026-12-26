@@ -82,7 +82,7 @@ Two ways to build, and you can mix them:
 4. **Viewport tools**: `set_node_flag` (display, bypass, template), `get_node_status` (which node is broken, which change over time), `get_handles` and `move_handle` (drag a gizmo as an artist would; animated values get a keyframe).
 5. **Assets**: `create_asset` packages nodes as one reusable node with promoted parameters (saved to the asset library), `explode_asset` unpacks one to edit it, `list_assets`, `describe_asset`, `install_asset` (load a .orrunasset file), `save_asset`.
 6. **Subnets** (one graph, grouped): `create_subnet(nodes, label)` puts nodes in a network of their own, `describe_subnet(net)` shows one level as the editor does, `promote_param(net, "node.param")` shows an inner setting on the subnet, `explode_subnet` unpacks. Assets open in place with `edit_asset(node)` and close with `finish_asset_edit(net, save=True)` (the next version, for that node only). `node_help(type)` is the help card (with an example network).
-7. **Versions**: nodes keep the version they were made with; `get_node` shows `version` and `latest_version`, `upgrade_node` moves one to the newest version (only when the user wants the new behaviour).
+7. **Versions**: a node made from your own asset keeps the version it was made with; `get_node` shows `version` and `latest_version`, `upgrade_node` moves one to the newest version (only when the user wants the new behaviour).
 
 ## Rules that save time
 

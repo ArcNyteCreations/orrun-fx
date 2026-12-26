@@ -214,7 +214,7 @@ def seed_body(b: LiquidBody, spacing: float) -> np.ndarray:
     return x
 
 
-def ocean_of(b: LiquidBody, dx: float, as_saved: bool = False):
+def ocean_of(b: LiquidBody, dx: float):
     """The sea ``b`` is a piece of (flip/ocean.py), or None. Waves too short for cells of ``dx`` are left out."""
     if not b.ocean_wind > 0:
         return None
@@ -223,7 +223,7 @@ def ocean_of(b: LiquidBody, dx: float, as_saved: bool = False):
     return Ocean(wind=float(b.ocean_wind), fetch=1000.0 * float(b.ocean_fetch), direction=float(b.ocean_direction),
                  depth=float(b.ocean_depth), shortest=max(8.0 * dx, float(b.ocean_shortest)), seed=int(b.seed),
                  height=float(b.ocean_height), chop=float(b.ocean_chop), align=float(b.ocean_alignment),
-                 against=float(b.ocean_against), peak=float(b.ocean_peak), as_saved=as_saved)
+                 against=float(b.ocean_against), peak=float(b.ocean_peak))
 
 
 class LiquidSolver:
@@ -250,7 +250,6 @@ class LiquidSolver:
         from ..flip.core import FlipCore
 
         self.device = device
-        self.cloth_two_way = bool(getattr(scene.settings, "cloth_unified", False))  # format 20+: cloth in water
         self.scene = scene
         self._wind: Any = None  # the scene's force objects (coupling.forces.ForceField)
         self.mixture = None  # (coupling.sediment.Sediment, the MPM solver) when material shares the water's cells
@@ -264,25 +263,17 @@ class LiquidSolver:
         xs, vs = [], []
         self.ranges: dict[str, tuple[int, int | None]] = {}  # (None: to the end)
         n0 = 0
-        saved = not getattr(scene.settings, "open_water", False)
-        sea = ocean_of(self.bodies[0], dx, saved) if self.bodies else None  # (one body then: check_scene)
-        wet = 0
+        sea = ocean_of(self.bodies[0], dx) if self.bodies else None  # (one body then: check_scene)
         river = any(b.flow in RIVER_FLOWS for b in self.bodies)
         self.flows = [b for b in self.bodies if b.flow in order]
         # patches of full water place themselves
-        self.open = river or sea is not None and bool(getattr(scene.settings, "open_water", False))
+        self.open = river or sea is not None
         self.river = None  # (flip.river.River) when the water runs over the ground
         for b in self.bodies if not self.open else ():
             if b in self.flows:
                 continue
-            if sea is not None:
-                from ..flip.ocean import seed_tank
-
-                x, v, wet = seed_tank(sea, b.lo, b.hi, dx, int(b.seed))
-                v = v + np.asarray(b.velocity, np.float32)
-            else:
-                x = seed_body(b, dx / 2.0) if plain(b) else seed_shape(b, dx, model_field(scene, b))
-                v = np.broadcast_to(np.asarray(b.velocity, np.float64), x.shape)
+            x = seed_body(b, dx / 2.0) if plain(b) else seed_shape(b, dx, model_field(scene, b))
+            v = np.broadcast_to(np.asarray(b.velocity, np.float64), x.shape)
             xs.append(x)
             vs.append(v)
             self.ranges[b.name] = (n0, n0 + len(x))
@@ -300,10 +291,8 @@ class LiquidSolver:
                              tension=float(first.tension), contact_angle=float(first.contact_angle),
                              cfl=float(first.step_cells), most_rate=float(first.most_steps) * float(scene.settings.fps),
                              origin=(0.0, 0.0, 0.0 if river else float(first.hi[2])) if self.open else None,
-                             multigrid=bool(getattr(scene.settings, "open_water", False)))
+                             multigrid=True)
         self.core.least_rate = float(first.least_steps) * float(scene.settings.fps)
-        self.core.sheet_by_mass = bool(getattr(scene.settings, "sims_together", False))  # (older files keep their results)
-        self.core.fill_pores = bool(getattr(scene.settings, "tight_beds", False))
         if river:
             from ..flip.flood import Flood
             from ..flip.patches import Patches
@@ -314,15 +303,11 @@ class LiquidSolver:
             self.river = River(Flood(self.core.dev, self.core.rp, k * dx, self._ground, rough=float(first.roughness)))
             Patches(self.core, self.river, reach=float(first.ocean_reach), tile_cells=k * max(-(-8 // k), 1))
             self.ranges = {first.name: (0, None)}
-        elif self.open and sea is not None:
+        elif sea is not None:
             from ..flip.patches import Patches, Sea
 
             Patches(self.core, Sea(sea, float(first.hi[2])), reach=float(first.ocean_reach))
             self.ranges = {first.name: (0, None)} | {b.name: (0, 0) for b in self.flows}
-        elif sea is not None:
-            from ..flip.ocean import OceanTank
-
-            OceanTank(self.core, sea, first.lo, first.hi, wet)
         self._rides = SimpleNamespace(solvers={}, names={b.attach_to for b in self.flows if b.attach_to})
         if self.flows:
             from ..flip.taps import Taps
@@ -1258,11 +1243,9 @@ def default_rules(solvers: dict, rules: list) -> list[dict]:
         for src, mode in (("rigid", "lagged"), ("anim", "one_way"), ("field", "one_way"), ("character", "one_way")):
             if src in solvers and (src, "liquid") not in have:
                 out.append({"source": src, "target": "liquid", "mode": mode})
-        # cloth in water, both ways (the water's pressure on the cloth comes back as surface forces), in files of
-        # format 20 and newer only: older scenes had cloth pass through water and keep doing so
+        # cloth in water, both ways (the water's pressure on the cloth comes back as surface forces)
         cloth = solvers.get("cloth")
-        if (cloth is not None and ("cloth", "liquid") not in have and hasattr(cloth, "surface")
-                and getattr(solvers.get("liquid"), "cloth_two_way", False)):
+        if cloth is not None and ("cloth", "liquid") not in have and hasattr(cloth, "surface"):
             out.append({"source": "cloth", "target": "liquid", "mode": "lagged"})
     return out
 
@@ -1378,8 +1361,6 @@ def check_scene(scene: Scene) -> None:
         if b.flow in TAP_FLOWS:
             if b.attach_to and b.attach_to not in {o.name for o in (*scene.rigid_boxes, *scene.animated_boxes)}:
                 raise ValueError(f"water {b.name!r} rides on {b.attach_to!r}, which is not a rigid or animated box")
-            if first.ocean_wind > 0 and not scene.settings.open_water:
-                raise ValueError(f"water {b.name!r}: in files saved before format 32 the sea has no taps or drains")
             if b.flow == "inflow":
                 _check_one_water(b, first)
             continue
@@ -1391,8 +1372,7 @@ def check_scene(scene: Scene) -> None:
             if not b.ocean_fetch > 0 or min(b.ocean_depth, b.ocean_extent, b.ocean_reach, b.whitecaps) < 0:
                 raise ValueError(f"water {b.name!r}: the wind's run must be more than 0, the sea's depth, the part "
                                  "drawn, the full water round things and the whitecaps not negative")
-            if scene.settings.open_water:
-                continue  # (its box is not what is simulated)
+            continue  # (its box is not what is simulated)
         # every body is seeded at its solver's finest cell (build), not its own
         cell = min(float(o.cell) for o in scene.liquid_bodies if o.solver == b.solver)
         _check_one_water(b, first)

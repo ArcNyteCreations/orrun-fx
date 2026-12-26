@@ -46,11 +46,6 @@ def test_optional_parts_drop_when_their_value_is_empty():
     assert "scales them 2×" in N.summary(t.summary, {**t.defaults, "scale": 2.0}, t.params)
 
 
-def test_a_new_version_keeps_the_sentence_unless_it_gives_one():
-    assert G.NODE_VERSIONS["scatter"][2].summary == G.NODE_VERSIONS["scatter"][1].summary
-    assert G.NODE_VERSIONS["gas_domain"][2].summary == G.NODE_VERSIONS["gas_domain"][1].summary
-
-
 @pytest.fixture
 def engine():
     e = Engine()

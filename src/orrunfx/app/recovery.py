@@ -127,6 +127,8 @@ def _shapes(graph) -> tuple[int, int]:
 
 def leftovers(folder: Path | None = None) -> list[Leftover]:
     """Autosaves whose app is no longer running (a crash), newest first. Unreadable files are skipped."""
+    from ..scene import fileformat
+
     folder = folder or autosave_dir()
     out = []
     for p in folder.glob("session-*.json") if folder.is_dir() else ():
@@ -147,6 +149,10 @@ def leftovers(folder: Path | None = None) -> list[Leftover]:
         ):
             continue
         scene = data["scene"]
+        try:
+            fileformat.check(scene)
+        except fileformat.FormatError:
+            continue  # another build's autosave: this one can't open it, so it is left where it is
         objects = sum(
             len(v)
             for k, v in scene.items()
@@ -186,9 +192,7 @@ def write_recovered(left: Leftover) -> Path:
     data = json.loads(left.path.read_text("utf-8"))
     stamp = time.strftime("%Y-%m-%d %H-%M-%S", time.localtime(left.saved_at))
     out = left.path.parent / f"Recovered {stamp}.orrun"
-    scene, _ = fileformat.migrate(
-        data["scene"]
-    )  # older autosaves had no format header: they read as format 0
+    scene = fileformat.check(data["scene"])
     Scene.from_dict(scene).save(out)  # with the format header, as save_scene writes it
     left.path.unlink(missing_ok=True)
     old = sorted(

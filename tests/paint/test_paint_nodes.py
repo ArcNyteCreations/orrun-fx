@@ -77,7 +77,6 @@ def test_a_smart_material_is_nodes_and_says_the_same(name):
     _same(got, want)
     kinds = {e.scene.graph["nodes"][k]["type"] for k in _upstream(e, host)}
     assert "paint_fill" in kinds and not {"tex_data", "mask_data"} & kinds  # real settings, not data
-    assert e.scene.graph["nodes"][host]["params"]["stack"] == "[]"
 
 
 MASKS = [{"kind": "generator", "params": {"type": "dirt", "amount": 0.7}}, {"kind": "generator", "params": {"type": "edge_wear"}, "invert": True},

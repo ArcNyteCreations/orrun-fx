@@ -2,8 +2,9 @@
 
 Used by `/code-review` and by review agents. Flag only real breaks of these rules or real bugs; no style nits.
 
-1. **Shipped behaviour and the scene format never change in place.** A changed node needs a new node version;
-   a changed file format needs a migration (docs/SCENE_FORMAT.md).
+1. **No code is kept for old saves or as a stand-in** until the release candidate (docs/SCENE_FORMAT.md): no format
+   migrations, no second versions of the app's nodes, no replaced code left beside what replaced it. A changed file
+   format bumps `FORMAT_VERSION`.
 2. **Outside tools and models are listed.** Anything the change downloads, installs or depends on outside this
    repo has an entry in `src/orrunfx/components/components.toml` and a row in `docs/COMPONENTS.md`, with a
    free licence; `bundle = true` only when redistribution is allowed.

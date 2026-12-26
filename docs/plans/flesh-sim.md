@@ -310,6 +310,25 @@ side or forward. The same bodies with the collarbones still and rising (`experim
 | Left subclavius | -17.6 -> +9.3 % | -28.1 -> +12.2 % | -39.0 -> +2.5 % |
 | New sharp folds | 0 -> 0 mm | 36 -> 0 mm | 0 -> 0 mm |
 
+## Walks and runs (2026-12-26)
+
+Whole bodies walking and running (`experimental/flesh-body/motion_check.py`; limits: 0.5 % of the skin crossed, no muscle
+more than 5 % off its volume). RTX 4080, 24 and 48 substeps, run 51955997885:
+
+| Body | Walk: crossed %, worst muscle % | Run: crossed %, worst muscle % |
+| --- | --- | --- |
+| free woman | passes | 0.56 / 0.33, -4.9 / -5.3 |
+| free man | passes | passes |
+| made in the app | 0.18 / 0.05, -6.3 / -6.2 (long flexor of the right big toe) | 1.13 / 1.17, -5.0 / -4.8 (thighs) |
+
+- **Cause of the crossed thighs in a run:** the bones carry one thigh past the other within a substep, before contact is
+  looked at, so contact starts from skin that is already on the wrong side and holds it there.
+- **Fix (`sd_part` in `solid.slang`, `PART = 3` rounds):** before each substep's carried move, skin that would pass
+  through facing skin gives way, half on each side. Directions are read where the substep starts, before anything has
+  crossed. Taking them from the carried positions made it worse.
+- Test, two slabs rubbed to and fro at 1 m/s: without it up to 51 nodes crossed, with it none
+  (`tests/solid/test_flesh_tets.py`). At 5 m/s 128 against 12. The bodies above were measured before this fix.
+
 ## Cloth on the flesh (step 6)
 
 Cloth meets the skin as it moves through the frame; what it presses comes back to the flesh one frame later, half of the last

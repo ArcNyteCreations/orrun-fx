@@ -23,7 +23,7 @@ import numpy as np
 
 
 def _cases(scale: float):
-    from orrunfx.core import lod, native
+    from orrunfx.core import native
 
     native.CONCAT_MIN_BYTES = 0
     g = np.random.default_rng(0)
@@ -38,18 +38,10 @@ def _cases(scale: float):
     order = native.morton_order(p4, lo, hi)
     first = np.arange(0, n4, 8, dtype=np.int64)
     rad = np.full(n4, 1e-3, np.float32)
-    sc = (g.random((n1, 3)) * 0.1 + 1e-3).astype(np.float32)
-    rot = g.normal(size=(n1, 4)).astype(np.float32)
-    alb = g.random((n1, 3)).astype(np.float32)
-    opa = g.random(n1).astype(np.float32)
-    rec = native.pack_splats(sc, rot, alb, opa)
     p1 = p.astype(np.float32)
-    clo, chi = p1.min(0)[None], p1.max(0)[None]
-    q = native.quantize_chunks(p1, clo, chi, n1)
     parts = [g.normal(size=(n1, 3)) for _ in range(4)]
     ip = [g.integers(0, 1000, n1) for _ in range(4)]
     a, b = g.integers(0, n1, 6 * n1), g.integers(0, n1, 6 * n1)
-    pl = lod.PointLOD.build(p1, lod.splat_radius(sc), 65_536)
     k = max(int(152_588 * scale), 8)  # the doc's 10B-point table
     err = np.cumsum(g.random((22, k)) * 0.05, axis=0)
     err[0] = 0.0
@@ -59,8 +51,6 @@ def _cases(scale: float):
     eye = (side * 5.0,) * 3
     mesh = _mesh_args(int(2_000_000 * scale))
     perm = g.permutation(owner)
-    at = {"scale": sc, "rot": rot, "color": alb, "opacity": opa, "material": np.zeros(n1, np.int32),
-          "shell": np.zeros(n1, np.uint8)}
     return {
         "transform_points": lambda: native.transform_points(p, m, (1, 2, 3), (0, 0, 1)),
         "unit_rows": lambda: native.unit_rows(p.copy()),
@@ -73,14 +63,9 @@ def _cases(scale: float):
         "morton_order (4M)": lambda: native.morton_order(p4, lo, hi),
         "morton_codes (4M)": lambda: native.morton_codes(p4, lo, hi),
         "lod_cluster (4M)": lambda: native.lod_cluster(p4[order], rad, first),
-        "pack_splats": lambda: native.pack_splats(sc, rot, alb, opa),
-        "unpack_splats": lambda: native.unpack_splats(rec),
-        "quantize_chunks": lambda: native.quantize_chunks(p1, clo, chi, n1),
-        "dequantize_chunks": lambda: native.dequantize_chunks(q, clo, chi, n1),
         "concat_bytes (4 x 1M x 3)": lambda: native.concat(parts),
         "concat_offset_i64 (4 x 1M)": lambda: native.concat_offset(ip, [0, 1, 2, 3]),
         "unique_pairs (6M)": lambda: native.unique_pairs(a, b),
-        "splat_levels": lambda: lod.splat_levels(pl, p1, at),
         "lod_select (152K chunks, budget 200K)": lambda: native.lod_select(err, nodes, blo, blo + 10.0, eye, 1000.0,
                                                                              1.0, 200_000),
         "mesh_levels (2M triangles)": lambda: native.mesh_levels(*mesh),

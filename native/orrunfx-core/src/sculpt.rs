@@ -767,12 +767,11 @@ fn dab_rule(
             })
         }
         Br::SnakeHook => {
-            let Some(l) = last else {
+            // The pull is how far the hand moved, not the point brought onto the surface: that would turn a pull away
+            // from the surface into a push.
+            let Some(mv) = delta else {
                 return DabOut::Nothing;
             };
-            // The pull is how far the hand moved (`delta`). Strokes from before re-measuring took it from the point brought
-            // onto the surface instead, which turned a pull away from the surface into a push; they stay as saved.
-            let mv = delta.unwrap_or([c[0] - l[0], c[1] - l[1], c[2] - l[2]]);
             warp(pt, d, &|i| {
                 let m = w[i] * s;
                 [m * mv[0], m * mv[1], m * mv[2]]
@@ -2211,7 +2210,7 @@ fn page_slope(p: &Page, scale: f64) -> f64 {
 /// A page value this much of the band says only "farther than the band".
 const CLAMPED: f64 = 0.98;
 
-/// The field with a re-measured layer on it (strokes with ``remeasure``) at world points (n, 3), given the distance
+/// The field with a re-measured layer on it at world points (n, 3), given the distance
 /// ``child`` of the field under it there. Where the layer moved the surface the answer is the layer's own measured
 /// distance; where it did not, the field under it, sharp edges and all; past the band, the largest bound both agree on
 /// (``tall``: the box where the layer's surface is farther than the band from the field's).

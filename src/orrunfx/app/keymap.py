@@ -87,7 +87,6 @@ KEYMAP: tuple[Key, ...] = (
     K("window", "Ctrl+1", "Layout Workspace"),
     K("window", "Ctrl+2", "Character Workspace", owner="Workspaces"),
     K("window", "Ctrl+3", "Poly Workspace", owner="Workspaces"),
-    K("window", "Ctrl+4", "Splat Workspace", owner="Workspaces"),
     K("window", "Ctrl+5", "FX Workspace"),
     K("window", "Ctrl+6", "Review Workspace"),
     K("window", "Ctrl+7", "Cloth Workspace", owner="Cloth"),

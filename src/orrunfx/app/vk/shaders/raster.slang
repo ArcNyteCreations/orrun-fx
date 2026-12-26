@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The viewport's raster layer on Vulkan (SlangPy render pipelines): backdrop, ground grid, lit meshes, thick lines,
-// sphere sprites and compact-store surfels. Ported from the GL viewport's shaders (gl_viewport.py) with the same
+// and sphere sprites. Ported from the GL viewport's shaders (gl_viewport.py) with the same
 // looks; vertex data is pulled from structured buffers (no input layouts), so one pipeline draws any mesh.
 //
 // Matrices are row-major float4x4 as numpy writes them (mul(M, v)); view-projections carry Vulkan's 0..1 depth.
@@ -31,23 +31,20 @@ struct Draw {
     float4 base;  // rgb, a: 1 - veil (see-through share)
     float4 tint;  // lines: rgba; sprites: deep colour
     float4 foam;  // sprites: fast colour; grid: major colour
-    float4 extra;  // lines: x width px; sprites: x radius, y mode, zw range; grid: x extent, y fade; surfels: x shrink
-    float4 centre;  // grid centre; surfels: override rgb + a flag
+    float4 extra;  // lines: x width px; sprites: x radius, y mode, zw range; grid: x extent, y fade
+    float4 centre;  // grid centre
     uint first;  // first index (or vertex) this draw reads
     int indexed;  // 1: g_idx gives the vertices
     int stripes;  // 1: darken the end of every ring or layer (g_inside); 2: Heatmap value per vertex (extra.zw range);
                   // 3: a colour per vertex (val: r + 256 g + 65536 b), tint.rgb over it by tint.a
-    int flags;  // surfels: bit 0 quantized; sprites: bit 0 alpha from tint.a
-    uint chunk;  // surfels: records per chunk box
+    int flags;  // sprites: bit 0 alpha from tint.a
     uint lighting_override;  // 1: flat (X-ray's faint edges, Wire)
-    float alpha;  // sprites, surfels: X-ray's share
+    float alpha;  // sprites: X-ray's share
     float fine;  // meshes, 1: leaves and the like, which get no cavity and no outline
     StructuredBuffer<float3> pos;
     StructuredBuffer<float3> nrm;
     StructuredBuffer<uint> idx;
     StructuredBuffer<float> val;  // inside (rings), or per-sprite value (speed, heat)
-    ByteAddressBuffer rec;  // surfels: positions then records
-    StructuredBuffer<float4> boxes;  // surfels: chunk boxes lo, hi
     int copies;  // meshes, 1: drawn at many places: ``place`` has three rows a copy, ``which`` and ``grown`` a value an instance
     StructuredBuffer<float4> place;
     StructuredBuffer<uint> which;
@@ -415,85 +412,4 @@ DepthTargets sphere_fs(SphereOut i) {
     t.color = float4(base * (0.45 + 0.6 * diff) + spec * 0.5 + fres * 0.3 * float3(0.7, 0.9, 1.0), alpha);
     return t;
 }
-
-// ---------------------------------------------------------------- surfels (compact splat store records)
-// Positions: float32 xyz (12 bytes) or uint16 xyz steps of the chunk box (6 bytes) at the start of ``rec``;
-// records (20 bytes: rotation smallest-three, log scale f16 x3, albedo f16 x3, then the rest) from D.first bytes.
-struct SurfOut {
-    float4 pos : SV_Position;
-    float2 uv : TEXCOORD0;
-    float3 n : NORMAL;
-    float3 wpos : TEXCOORD1;
-    float3 col : COLOR;
-};
-
-float4 unpack_rot(uint bits) {
-    int big = int(bits >> 30u);
-    float3 c = float3(float((bits >> 20u) & 1023u), float((bits >> 10u) & 1023u), float(bits & 1023u));
-    c = (c / 511.5 - 1.0) * 0.70710678118654752;
-    float w = sqrt(max(1.0 - dot(c, c), 0.0));
-    float4 q = big == 0 ? float4(w, c) : big == 1 ? float4(c.x, w, c.yz) : big == 2 ? float4(c.xy, w, c.z) : float4(c, w);
-    return normalize(q);
-}
-
-float half_at(uint byte_off) {
-    uint word = D.rec.Load(byte_off & ~3u);
-    uint h = (byte_off & 2u) != 0 ? (word >> 16) : (word & 0xffffu);
-    return f16tof32(h);
-}
-
-[shader("vertex")]
-SurfOut surfel_vs(uint vid : SV_VertexID) {
-    uint k = vid / 6;
-    SurfOut o;
-    o.uv = QUAD[vid % 6];
-    float3 centre;
-    if ((D.flags & 1) != 0) {
-        uint b0 = 6 * k;
-        float3 q = float3(half_bits(b0), half_bits(b0 + 2), half_bits(b0 + 4)) / 65535.0;
-        uint ch = 2 * (k / D.chunk);
-        float3 lo = D.boxes[ch].xyz, hi = D.boxes[ch + 1].xyz;
-        centre = lo + q * (hi - lo);
-    } else {
-        centre = asfloat(D.rec.Load3(12 * k));
-    }
-    uint r = D.first + 20 * k;
-    float4 q = unpack_rot(D.rec.Load(r));
-    float w = q.x, x = q.y, y = q.z, z = q.w;
-    float3 ax = float3(1.0 - 2.0 * (y * y + z * z), 2.0 * (x * y + w * z), 2.0 * (x * z - w * y));
-    float3 ay = float3(2.0 * (x * y - w * z), 1.0 - 2.0 * (x * x + z * z), 2.0 * (y * z + w * x));
-    o.n = float3(2.0 * (x * z + w * y), 2.0 * (y * z - w * x), 1.0 - 2.0 * (x * x + y * y));
-    float2 s = exp(float2(half_at(r + 4), half_at(r + 6))) * D.extra.x;
-    o.wpos = centre + o.uv.x * s.x * ax + o.uv.y * s.y * ay;
-    o.col = float3(half_at(r + 10), half_at(r + 12), half_at(r + 14));
-    o.pos = mul(F.view_proj, float4(o.wpos, 1.0));
-    return o;
-}
-
-float half_bits(uint byte_off) {  // a uint16 as a float (quantized positions)
-    uint word = D.rec.Load(byte_off & ~3u);
-    return float((byte_off & 2u) != 0 ? (word >> 16) : (word & 0xffffu));
-}
-
-[shader("fragment")]
-Targets surfel_fs(SurfOut i) {
-    float r2 = dot(i.uv, i.uv);
-    if (r2 > 1.0) discard;
-    float3 col = D.centre.a > 0.0 ? D.centre.rgb : i.col;
-    float3 V = normalize(F.eye.xyz - i.wpos);
-    float3 N = dot(i.n, V) < 0.0 ? -i.n : i.n;
-    float3 Nv = view_normal(N);
-    Targets t;
-    t.normal = float4(Nv, 1.0);
-    if (F.lighting != 0) {
-        t.color = float4(solid_other(F.lighting, Nv, col) * (1.0 - 0.15 * r2), D.alpha);
-        return t;
-    }
-    float3 L = normalize(F.light.xyz);
-    float diff = max(dot(N, L), 0.0);
-    float hemi = 0.5 + 0.5 * N.z;
-    t.color = float4(col * (0.22 + 0.3 * hemi + 0.6 * diff) * (1.0 - 0.25 * r2), D.alpha);
-    return t;
-}
-
 

@@ -33,8 +33,6 @@ class GateResult:
 
 # Gates run by other jobs (a GPU render, or the renderer's CPU tests: orrunfx may not import orrunrender), listed.
 EXTERNAL = (
-    ("fr7_grown_finger", "posed grown finger vs the Commons photos (look_gate statistics)",
-     "orrunrender.bench.fr7_grown on the GPU runner (slang-render workflow)"),
     ("skin_gate", "renderer skin walk vs the display model (C1 dE)", "orrunrender.bench.skin_gate on the GPU runner"),
     ("relief_photos", "relief recipe on a CPU patch vs the Commons photos' crop envelopes (D1; CPU, downloads them; target |z| 1.5, held at the D1 floor)",
      "experimental/orrun-render/tests/test_relief_fit.py in renderer-tests (runs when recipe_maps.py changes)"),
@@ -222,58 +220,7 @@ def hand_colour() -> GateResult:
                       nums, problems)
 
 
-# D1 nail limits on the grown founder hand (2026-12-18 after the fit: width |z| <= 1.63 (pinky: the finger is
-# thick for its nail, a D2 shape fault), length (fold to fingertip) <= 0.96, W/L 0.86-0.98; transverse radius is
-# the finger's shape: thumb and pinky are outside 1 SD of both Jung and Murdan, a D2 item).
-NAIL_Z = 2.0
-NAIL_WL = (0.8, 1.05)
-NAIL_RADIUS_Z = 2.0
-
-
-def nail_size(src=None, sex: float | None = None, hand_length_mm: float | None = None) -> GateResult:
-    """The nail plates of the grown founder hand against Jung et al. 2015 (width, length, W/L) and the transverse
-    radius against Jung and Murdan (the better of the two), sizes scaled by hand length."""
-    from . import nails as N
-
-    if src is None:
-        try:
-            src, sex, hand_length_mm = grown_founder()
-        except ImportError as e:  # warp missing: the grown hand can't be built here
-            return GateResult("nail_size", True, f"skipped ({e})", {})
-    assert sex is not None and hand_length_mm is not None  # set together with src by grown_founder
-    c = N.check(src, sex, hand_length_mm)
-    problems = []
-    wz = max(abs(z) for z in c["width"]["z"])
-    lz = max(abs(z) for z in c["length"]["z"])
-    rz = max(min(abs(a), abs(b)) for a, b in zip(c["radius"]["z"], c["murdan_radius_z"], strict=True))
-    if wz > NAIL_Z or lz > NAIL_Z:
-        problems.append(f"nail width |z| {wz:.2f} or length |z| {lz:.2f} > {NAIL_Z}: {c}")
-    if not all(NAIL_WL[0] <= x <= NAIL_WL[1] for x in c["w_over_l"]):
-        problems.append(f"nail W/L {c['w_over_l']} outside {NAIL_WL}")
-    if rz > NAIL_RADIUS_Z:
-        problems.append(f"nail transverse radius |z| {rz:.2f} > {NAIL_RADIUS_Z}: {c['radius']}")
-    return GateResult("nail_size", not problems, f"width |z| max {wz:.2f}, length {lz:.2f} (<= {NAIL_Z}); W/L "
-                      f"{min(c['w_over_l']):.2f}-{max(c['w_over_l']):.2f}; radius |z| max {rz:.2f} (<= {NAIL_RADIUS_Z})",
-                      {"width_z": wz, "length_z": lz, "radius_z": rz}, problems)
-
-
-_GROWN = {}
-
-
-def grown_founder():
-    """(grown skin source, sex, hand length mm) of the founder's grown left hand (built once, ~12 s on a CPU)."""
-    if not _GROWN:
-        from orrunfx.character import grown_bench as B
-        from orrunfx.character import grown_hand as G
-
-        m = B.founder()
-        model = G.grow_member_hand(m)
-        _GROWN["v"] = (G.grown_source(m, model), G.member_params(m).sex, G.measure(model)["hand_length"] * 1e3)
-    return _GROWN["v"]
-
-
-GATES = {"catalogue": catalogue, "fitted_files": fitted_files, "nist_skin": nist_skin, "hand_colour": hand_colour,
-         "nail_size": nail_size}
+GATES = {"catalogue": catalogue, "fitted_files": fitted_files, "nist_skin": nist_skin, "hand_colour": hand_colour}
 
 
 def run_all() -> list[GateResult]:

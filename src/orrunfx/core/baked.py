@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from . import character_view, cloth_view
-from .cache import STATIC_FRAME, _unflatten, _unflatten_statics, outfit_pieces, read_splats
+from .cache import STATIC_FRAME, _unflatten, _unflatten_statics, outfit_pieces
 from .snapshot import Snapshot
 
 
@@ -24,15 +24,11 @@ class _Skins:
     def __init__(self, path: Path, frame: dict, faces: dict):
         self.path, self.f, self.faces = path, frame, faces
 
-    def skin(self, name: str):
+    def skin_mesh(self, name: str):
         return self.f["skins"][name], None
 
     def skin_faces(self, name: str):
         return self.faces.get(name)
-
-    def splat_store(self, name: str):
-        return read_splats(self.path, self.f["frame"], name)
-
 
 class _Cloth:
     """A frame's cloth, answering what cloth_view.gather asks the cloth solver."""

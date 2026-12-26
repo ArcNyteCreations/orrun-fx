@@ -16,7 +16,8 @@ def load(together: bool):
 
     e = Engine()
     e.load_scene(str(SCENES / "sand-and-water.orrun"))
-    e.scene.settings.sims_together = together
+    if not together:
+        e.scene.sim_scene = {"off": ["sand_water"]}
     return e
 
 
@@ -25,14 +26,14 @@ def state(e):
     return [s["mpm"].c.read("x"), s["mpm"].c.read("v"), s["liquid"].c.read("x"), s["liquid"].c.read("v")]
 
 
-def test_sand_and_water_meet_only_in_new_scenes(vulkan):
-    old, new = load(False), load(True)
-    for e in (old, new):
+def test_sand_and_water_meet_unless_turned_off(vulkan):
+    apart, new = load(False), load(True)
+    for e in (apart, new):
         e.step(6)
-    assert old.sim.solvers["liquid"].mixture is None
+    assert apart.sim.solvers["liquid"].mixture is None
     exchange, _ = new.sim.solvers["liquid"].mixture
     assert exchange.active and exchange.exchanged > 0.0
-    sand, wet = (e.sim.solvers["mpm"].c for e in (old, new))
+    sand, wet = (e.sim.solvers["mpm"].c for e in (apart, new))
     # the water slows the falling sand (2.45 m/s without it) and holds it up
     assert sand.read("v")[:, 2].mean() < -2.0 < -1.2 < wet.read("v")[:, 2].mean()
     assert wet.read("x")[:, 2].mean() > sand.read("x")[:, 2].mean() + 0.05
@@ -173,7 +174,7 @@ def test_hair_meets_water_smoke_and_cloth_with_no_wiring():
         sim = None
 
     class Hair:
-        together, solvers = True, {"mane": Slang()}  # noqa: RUF012
+        solvers = {"mane": Slang()}  # noqa: RUF012
 
     class Cloth:
         surface = None
@@ -181,8 +182,6 @@ def test_hair_meets_water_smoke_and_cloth_with_no_wiring():
     solvers = {"hair": Hair(), "gas": object(), "liquid": object(), "cloth": Cloth()}
     assert {(r["source"], r["mode"]) for r in default_rules(solvers, [])} == {
         ("gas", "field"), ("liquid", "field"), ("cloth", "lagged")}
-    Hair.together = False  # an older file
-    assert default_rules(solvers, []) == []
 
 
 def test_hair_gets_wet_in_the_simulated_water(vulkan):

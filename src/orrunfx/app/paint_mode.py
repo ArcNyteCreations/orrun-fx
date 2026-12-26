@@ -57,11 +57,7 @@ def layer_key(items: list, path: str) -> tuple | None:
         items = ly.get("layers") or []
     if ly is None:
         return None
-    if ly.get("node"):
-        return ("node", ly["node"])
-    first = (ly.get("strokes") or [{}])[0]  # an older scene's: data, with no node to go by
-    return (ly.get("kind", "fill"), ly.get("name"), first.get("d64") or str(first.get("dabs")),
-            str(sorted((ly.get("channels") or {}).items())))
+    return ("node", ly["node"])
 
 
 def flat_rows(items: list, prefix: str = "", depth: int = 0) -> list[dict]:
@@ -123,7 +119,6 @@ class PaintMode(DrawMode):
         self.last: np.ndarray | None = None  # where the last stroke ended (Shift-click draws from there)
         self.path: list[np.ndarray] = []  # the points of a path being clicked
         self.show, self.show_layer = "picture", ""  # what Field Paint shows (paint_show)
-        self.data_layers = False  # an older scene's paint, not nodes yet
         self.layer: str | None = None  # the active layer's path (None: the next stroke makes a paint layer)
         self.node: str | None = None  # the node Paint mode paints (the shown one)
         self.host: str | None = None  # its Field Paint node, once there is one
@@ -192,12 +187,11 @@ class PaintMode(DrawMode):
             self.rows = flat_rows(self.items)
             self._follow_layer()
             self.detail = 0
-            self.show, self.show_layer, self.data_layers = "picture", "", False
+            self.show, self.show_layer = "picture", ""
             if self.host:
                 n_ = self.engine.scene.graph["nodes"][self.host]
                 self.detail = int(n_["params"].get("detail", 0) or 0)
                 self.show, self.show_layer = n_["params"].get("show", "picture"), n_["params"].get("show_layer", "")
-                self.data_layers = n_.get("version", 1) < 2 and bool(self.items)
         super().refresh()
 
     def _follow_layer(self) -> None:

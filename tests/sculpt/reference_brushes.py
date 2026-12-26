@@ -424,10 +424,9 @@ def dab(layer: Canvas, base: Lazy, st: Stroke, c: np.ndarray, pressure: float, c
             return
         Dn = _warp(pt, D0, (w * s)[..., None] * np.asarray(delta, np.float64))
     elif br == "snake_hook":
-        if ctx.last is None:
+        if delta is None:
             return
-        move = c - ctx.last
-        Dn = _warp(pt, D, (w * s)[..., None] * move)
+        Dn = _warp(pt, D, (w * s)[..., None] * np.asarray(delta, np.float64))
     elif br == "boolean":
         rr = r * 0.6
         if st.shape == "cube":
@@ -568,5 +567,6 @@ def replay(layer: Canvas, base: Lazy, st: Stroke, mask: Canvas | None = None, ga
                 dab(layer, base, st, pts[0], float(st.dabs[-1, 3]), ctx, mask, gate, delta=pts[-1] - pts[0])
             continue
         for p, pr in zip(pts, st.dabs[:, 3], strict=True):
-            dab(layer, base, st, p, float(pr), ctx, mask, gate)
+            pull = p - ctx.last if st.brush == "snake_hook" and ctx.last is not None else None  # the hand's own move
+            dab(layer, base, st, p, float(pr), ctx, mask, gate, delta=pull)
             ctx.last = p
