@@ -281,6 +281,21 @@ def _beneath(f: Finish, g, x: np.ndarray, sheet: np.ndarray, over) -> np.ndarray
     return (mean / np.maximum(count, 1.0)[:, None])[f.of]
 
 
+def _pressed(g, sheet: np.ndarray, up: np.ndarray, over) -> np.ndarray:
+    """How far quilting still puffs ``up`` under the garments worn over it: no further than there is room."""
+    half = float(half_thickness(g).max()) if not g.solid_thickness else 0.5 * g.solid_thickness
+    for g2, x2 in over:
+        f2 = _cached(json.dumps(_look_free(g2), sort_keys=True, default=list), int(min(max(g2.subdivisions, 0), MOST_SUBDIVISIONS)), True)
+        need = half + (float(half_thickness(g2).max()) if not g2.solid_thickness else 0.5 * g2.solid_thickness) + 2 * ROOM
+        fine, far = f2.points(x2), need + float(up.max())
+        near = np.flatnonzero((up > 0) & ((sheet > fine.min(0) - far) & (sheet < fine.max(0) + far)).all(1))
+        if len(near):
+            front = np.abs(_nearest(sheet[near], fine, f2.mesh.triangles, far)[0])
+            up = up.copy()
+            up[near] = np.minimum(up[near], np.where(np.isfinite(front), np.maximum(front - need, 0.0), np.inf))
+    return up
+
+
 def finished(g, x: np.ndarray, over=()) -> Drawn:
     """Garment ``g`` on cloth positions ``x`` (one frame), as a render draws it. ``over``: the garments worn over it, each with its positions."""
     key = json.dumps(_look_free(g), sort_keys=True, default=list)
@@ -307,6 +322,8 @@ def finished(g, x: np.ndarray, over=()) -> Drawn:
         metal = [(v, t, fp.style.color, fp.style.metal) for (v, t), fp in zip(tr.meshes(p), tr.fasteners, strict=True)]
     up, sewn, extra = _tailored(g, f.mesh, p, key, levels)
     thread += sewn
+    if up is not None and over:
+        up = _pressed(g, sheet, up, over)
     if any(sheet_of(q.material).lock for q in g.panels):  # linked rings: the sheet that carried them isn't drawn
         none = np.zeros((0, 3), np.int64)
         return Drawn(p, none, np.zeros(0, np.int64), f.mesh.rest, thread, metal, extra, _rings(g, x, key))

@@ -96,6 +96,21 @@ def test_a_strap_has_its_thickness():
     assert volume(p, t) == pytest.approx(0.4 * 0.03 * 0.003, rel=1e-6)  # closed, facing out
 
 
+def test_quilting_puffs_no_further_than_there_is_room():
+    """A quilted coat under another: its channels are pressed flat where the cloth over it lies close, and full where nothing does."""
+    (g, x), (over, y) = tube(quilt={"spacing": 0.035, "pattern": "channels"}), tube()
+    y[:, :2] *= 1.0 + 0.005 / np.linalg.norm(y[:, :2], axis=1, keepdims=True)
+    n = len(F._cached(json.dumps(F._look_free(g), sort_keys=True, default=list), g.subdivisions, True).mesh.rest)
+
+    def outer(d):
+        return np.linalg.norm(d.points[:n, :2], axis=1)
+
+    alone, under = outer(F.finished(g, x)), outer(F.finished(g, x, [(over, y)]))
+    sheet = np.linalg.norm(y[:, :2], axis=1).mean()
+    assert alone.max() > sheet + 0.001 and under.max() < sheet
+    assert np.allclose(under[alone < sheet - 0.004], alone[alone < sheet - 0.004])
+
+
 def test_a_layer_drawn_under_another_stays_under_it():
     """Two thick layers simulated a millimetre apart: each drawn with its thickness, the lower one would show through the upper."""
     (g, x), (over, y) = tube(), tube()

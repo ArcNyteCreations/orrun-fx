@@ -235,6 +235,36 @@ def _wrap(sheet: dict, worn: Sequence[dict]) -> float:
     return float(step.max())
 
 
+def _girded(sheet: dict, worn: Sequence[dict]) -> float:
+    """``_wrap``, laid lower where a sleeve hangs in the way at the hip: a belt is put on under the sleeves, not round them."""
+    from ..solvers.skin_folds import folded_over
+
+    cut = np.array(sheet["positions"], float)
+    step = _wrap(sheet, worn)
+    if np.ptp(cut[:, 2]) + 0.04 > BAND or not np.ptp(np.unwrap(np.sort(np.arctan2(*(cut[:, 1::-1] - cut[:, :2].mean(axis=0)).T)))) > 5.8:
+        return step  # no belt: it is laid out as it was cut
+    first = np.array(sheet["positions"], float)
+    sheets = [sheet, *worn]
+    at = np.cumsum([0, *(len(s["positions"]) for s in sheets)])
+    tris = np.concatenate([np.asarray(s["triangles"], np.int64) + n for s, n in zip(sheets, at, strict=False)])
+    new = np.arange(at[-1]) < len(cut)
+    best: tuple[float, float, np.ndarray] | None = None
+    for down in np.arange(0.0, LOWER + 1e-9, 0.02):
+        if down:
+            sheet["positions"][...] = cut - (0.0, 0.0, down)
+            step = _wrap(sheet, worn)
+        if best is not None and step + 0.3 * down >= best[0]:
+            continue
+        if not folded_over(np.concatenate([s["positions"] for s in sheets]), tris, new).any() and not _too_close(sheets, at).any():
+            best = (step + 0.3 * down, step, np.array(sheet["positions"], float))  # the tightest: wide enough to go round the arm too is no belt
+    if best is not None:
+        sheet["positions"][...] = best[2]
+        return best[1]
+    sheet["positions"][...] = first
+    return float(np.linalg.norm(first - cut, axis=1).max())
+
+
+LOWER = 0.14  # how much lower than cut a belt is laid at most, to pass under what hangs beside it [m]
 CLOSE = 1.5e-3  # solvers keep two sheets a millimetre apart, and start from nothing closer [m]
 
 
@@ -294,7 +324,7 @@ def lay_over(sheets: Sequence[dict], obstacles: Sequence[tuple[np.ndarray, np.nd
     worn = [s for s in sheets if s.get("worn")]
     if len(worn) in (0, len(sheets)):
         return stack_layers(sheets, obstacles) if not worn else {s["name"]: 0.0 for s in sheets}
-    bands = {s["name"]: _wrap(s, worn) for s in sheets if not s.get("worn")}
+    bands = {s["name"]: _girded(s, worn) for s in sheets if not s.get("worn")}
     pushed = {**stack_layers([s for s in sheets if not bands.get(s["name"])], obstacles), **{n: v for n, v in bands.items() if v}}
     from ..solvers.skin_folds import folded_over
 

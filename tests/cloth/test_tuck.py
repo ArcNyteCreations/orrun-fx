@@ -86,3 +86,14 @@ def test_the_gate_sees_skin_that_shows(body, cloth, tuck):
     assert showing(tuck, body[0], wide, cloth[1]) < 1e-5
     tight = cloth[0] * [0.7, 0.7, 1.0]  # the cloth lies in the body: all of the covered band shows, 20 cm wide and 40 cm tall
     assert 0.025 < showing(tuck, body[0], tight, cloth[1], pixel=0.004) < 0.05  # (less its outer parts: hands, on a person)
+
+
+def test_cloth_in_the_far_side_of_a_thin_limb_does_not_pull_this_side_in():
+    """Rays from one side of a wrist reach the sleeve that lies in its other side: that side gives way, not this one."""
+    a, z = np.meshgrid(np.linspace(0, 2 * np.pi, 40, endpoint=False), np.linspace(0, 0.3, 31))
+    x = np.column_stack([0.02 * np.cos(a).ravel(), 0.02 * np.sin(a).ravel(), z.ravel()])
+    n = np.column_stack([np.cos(a).ravel(), np.sin(a).ravel(), 0 * a.ravel()])
+    front = n[:, 0] > 0.95
+    far = T._beneath(x, x, n, np.where(front, 0.036 + T.UNDER, 0.0))  # met 4 mm under the back
+    near = T._beneath(x, x, n, np.where(front, 0.014 + T.UNDER, 0.0))  # met 14 mm under this side
+    assert not far.any() and np.array_equal(near > 0, front)

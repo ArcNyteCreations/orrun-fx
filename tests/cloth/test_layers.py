@@ -406,3 +406,17 @@ def test_two_sides_of_one_garment_pushed_together_are_parted_again():
     assert np.linalg.norm(x[3:] - x[:3], axis=1).min() > 0.006 + 0.9 * CLOSE
     as_cut = {"positions": laid[:3] * 0.1, "triangles": tris[:1], "offset": 0.003}  # cut this close: left alone
     assert not _part(as_cut, _neighbours(tris[:1], 3), laid[:3] * 0.1)
+
+
+def test_a_belt_passes_under_a_sleeve_that_hangs_in_its_way():
+    """Where a sleeve touches the hip at the belt's height, the belt starts lower and stays tight, not wide enough to go round the arm."""
+    from orrunfx.cloth.layers import lay_over
+
+    coat, ct, _ = tube(0.17)
+    arm, at, _ = tube(0.05, 1.05, 1.5, centre=(0.21, 0.0))  # against the hip
+    belt, bt, _ = tube(0.172, 1.08, 1.12, h=0.013)
+    sheets = [dict(name=n, positions=x, triangles=t, layers=np.full(len(x), k), resolution=0.02, offset=0.0, worn=n != "belt")
+              for k, (n, x, t) in enumerate((("coat", coat, ct), ("sleeve", arm, at), ("belt", belt, bt)))]  # fmt: skip
+    push = lay_over(sheets, [])
+    assert belt[:, 2].max() < 1.05 and belt[:, 2].min() > 0.95
+    assert np.linalg.norm(belt[:, :2], axis=1).max() < 0.19 and push["belt"] < 0.02

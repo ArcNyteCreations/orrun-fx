@@ -17,6 +17,7 @@ UNDER = 0.004  # [m] the drawn skin stays this far beneath the cloth's middle: i
 DEEP = 0.04  # [m] skin is drawn back by this much at most: more brings it out through the cloth on the far side of a crease,
 SHARE = 0.6  # and at most this share of the body's thickness there
 EVEN, ROUNDS = 6, 2
+GRAZES = 0.012  # [m] skin that would give more than this is looked at twice
 REACH = 0.4  # [m] cloth this far out over the skin still covers it
 
 
@@ -68,6 +69,23 @@ def comes_through(skin: np.ndarray, tris: np.ndarray, cloth: np.ndarray, cloth_t
     return out.numpy()
 
 
+def _beneath(rest: np.ndarray, x: np.ndarray, n: np.ndarray, d: np.ndarray) -> np.ndarray:
+    """``d`` without what no cloth over the point asks for: a sleeve that lies in the far side of a wrist is deep beneath the skin of
+    this side, and yet right under that skin there, which gives way to it."""
+    deep = np.flatnonzero(d > GRAZES)
+    if not len(deep):
+        return d
+    from scipy.spatial import cKDTree
+
+    at = x[deep] - n[deep] * (d[deep] - UNDER)[:, None]
+    far, i = cKDTree(x).query(at, k=12)
+    own = np.linalg.norm(rest[i] - rest[deep][:, None], axis=2) < 1.5 * DEEP  # the same limb, not what the pose closed on it across a crease
+    far = np.where(own | ((n[i] * n[deep][:, None]).sum(2) > -0.5), far, np.inf)
+    out = d.copy()
+    out[deep[far.min(1) < 0.5 * (d[deep] - UNDER)]] = 0.0
+    return out
+
+
 class Tuck:
     """What one person's outfit covers, worked out once from how it hangs at rest."""
 
@@ -104,6 +122,7 @@ class Tuck:
             d, room = np.zeros(len(x)), np.maximum(self.most - given, 0.0)
             t = _hits(out[k], n[k], room[k], UNDER, cloth, cloth_tris)
             d[k] = np.where(t >= 0.0, room[k] + UNDER - t, 0.0)
+            d = _beneath(self.rest, out, n, d)
             if float(np.max(d)) < 2e-4:
                 break
             d = np.minimum(self.ease(d), room + UNDER)
