@@ -1,5 +1,5 @@
 {
- "api": "1.45",
+ "api": "1.46",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",

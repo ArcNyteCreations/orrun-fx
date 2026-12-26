@@ -633,7 +633,11 @@ def _finished_cloth(b: _Builder, name: str, g, c: dict) -> bool:
     from ..cloth.finish import finished
 
     try:
-        d = finished(g, c["points"])
+        worn = next((r["pieces"] for r in getattr(b.shot.scene, "outfits", None) or [] if name in r["pieces"]), ())
+        cloth = b.shot.snap.cloth
+        over = [(q, np.asarray(cloth[q.name]["points"], float)) for q in b.shot.scene.garments
+                if q.name in worn and q.layer > g.layer and q.name in cloth and q.name not in b.shot.hidden]
+        d = finished(g, c["points"], over)
     except (ValueError, IndexError) as e:  # a frame made from another cut of the pattern
         b.notes.append(f"{name}: drawn as a plain sheet ({e})")
         return False

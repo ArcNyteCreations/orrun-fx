@@ -214,14 +214,81 @@ def _look_free(g) -> dict:
             "quilt": None, "bindings": [], "closures": [], "rings": None}  # fmt: skip
 
 
-def finished(g, x: np.ndarray) -> Drawn:
-    """Garment ``g`` on cloth positions ``x`` (one frame), as a render draws it."""
+def _nearest(p: np.ndarray, x: np.ndarray, tris: np.ndarray, far: float) -> tuple[np.ndarray, np.ndarray]:
+    """For points ``p``: how far in front of the sheet ``x`` each is (behind: negative), and that sheet's normal there. NaN where the sheet
+    is further than ``far`` away, or ends beside the point rather than covering it."""
+    from scipy.spatial import KDTree
+
+    a, b, c = (x[tris[:, i]] for i in range(3))
+    n = np.cross(b - a, c - a)
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-18)
+    reach = float(np.linalg.norm(np.stack([a, b, c]) - (a + b + c) / 3, axis=2).max()) + far
+    front, at = np.full(len(p), np.nan), np.zeros((len(p), 3))
+    k = min(24, len(tris))
+    d, near = KDTree((a + b + c) / 3).query(p, k=k, distance_upper_bound=reach)
+    best = np.full(len(p), np.inf)
+    for j in range(k):
+        i = np.flatnonzero(np.isfinite(d.reshape(len(p), -1)[:, j]))
+        t = near.reshape(len(p), -1)[i, j]
+        h = ((p[i] - a[t]) * n[t]).sum(1)
+        q = p[i] - h[:, None] * n[t]
+        inside = np.min([(np.cross(v - u, q - u) * n[t]).sum(1) / np.maximum(((v - u) ** 2).sum(1), 1e-18) for u, v in ((a[t], b[t]), (b[t], c[t]), (c[t], a[t]))], axis=0)
+        ok = (inside > -0.02) & (np.abs(h) < np.minimum(best[i], far))
+        front[i[ok]], at[i[ok]], best[i[ok]] = h[ok], n[t[ok]], np.abs(h[ok])
+    return front, at
+
+
+ROOM = 0.0005  # drawn layers lie at least this far apart [m]
+
+
+def _beneath(f: Finish, g, x: np.ndarray, sheet: np.ndarray, over) -> np.ndarray:
+    """The fine ``sheet`` moved to stay under the garments worn over it. Solvers keep thin sheets apart; drawn, each has its thickness and
+    is smoothed on its own, and the lower one would come through in spots."""
+    half = float(half_thickness(g).max()) if not g.solid_thickness else 0.5 * g.solid_thickness
+    for g2, x2 in over:
+        f2 = _cached(json.dumps(_look_free(g2), sort_keys=True, default=list), int(min(max(g2.subdivisions, 0), MOST_SUBDIVISIONS)), True)
+        need = half + (float(half_thickness(g2).max()) if not g2.solid_thickness else 0.5 * g2.solid_thickness) + ROOM
+        fine, tris = f2.points(x2), f2.mesh.triangles
+        near = np.flatnonzero(((sheet > fine.min(0) - need) & (sheet < fine.max(0) + need)).all(1))
+        if not len(near):
+            continue
+        front, n = _nearest(sheet[near], fine, tris, 3.0 * need)
+        # which side it is on is what the solver says: smoothing may have taken it across already
+        side = np.sign(np.nan_to_num(front))
+        i = np.flatnonzero(np.abs(front) < need)
+        if not len(i):
+            continue
+        coarse = _cached(json.dumps(_look_free(g2), sort_keys=True, default=list), 0, True)
+        plain = _cached(json.dumps(_look_free(g), sort_keys=True, default=list), 0, True)
+        lies, m = _nearest(plain.points(x), coarse.points(x2), coarse.mesh.triangles, 0.03)
+        given = np.flatnonzero(np.isfinite(lies))
+        if len(given):
+            from scipy.spatial import KDTree
+
+            d, k = KDTree(plain.points(x)[given]).query(sheet[near[i]])
+            k = given[k]
+            same = np.sign((m[k] * n[i]).sum(1))
+            known = (d < 0.05) & (same != 0)
+            side[i[known]] = (np.sign(lies[k]) * same)[known]
+        by = side[i] * need - front[i]
+        by = np.where(by * side[i] > 0, by, 0.0)
+        sheet = sheet.copy()
+        sheet[near[i]] += by[:, None] * n[i]
+    # points that stand on one another along a seam stay together
+    count = np.bincount(f.of, minlength=f.smooth.shape[0]).astype(float)
+    mean = np.zeros((f.smooth.shape[0], 3))
+    np.add.at(mean, f.of, sheet)
+    return (mean / np.maximum(count, 1.0)[:, None])[f.of]
+
+
+def finished(g, x: np.ndarray, over=()) -> Drawn:
+    """Garment ``g`` on cloth positions ``x`` (one frame), as a render draws it. ``over``: the garments worn over it, each with its positions."""
     key = json.dumps(_look_free(g), sort_keys=True, default=list)
     levels = int(min(max(g.subdivisions, 0), MOST_SUBDIVISIONS))
     f = _cached(key, levels, True)
     if f.open_at(x):
         f = _cached(key, levels, False)
-    p = sheet = f.points(x)
+    p = sheet = _beneath(f, g, x, f.points(x), over) if over else f.points(x)
     if g.solidify and g.solid_offset:  # the sheet drawn moves across itself, and what is sewn on goes with it
         half = np.full(len(g.panels), 0.5 * g.solid_thickness) if g.solid_thickness else half_thickness(g)
         p = p + vertex_normals(p, f.mesh.triangles) * (float(g.solid_offset) * half[np.asarray(f.mesh.vertex_panel)])[:, None]

@@ -2,6 +2,7 @@
 """Cloth as final renders draw it (cloth/finish.py): smooth, closed at its seams, as thick as asked, with its thread."""
 
 import dataclasses
+import json
 
 import numpy as np
 import pytest
@@ -93,3 +94,22 @@ def test_a_strap_has_its_thickness():
     q = np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 4)
     p, t = F.slab(np.column_stack([u, v, 0 * u]), np.concatenate([q[:, :3], q[:, [0, 2, 3]]]), 0.003)
     assert volume(p, t) == pytest.approx(0.4 * 0.03 * 0.003, rel=1e-6)  # closed, facing out
+
+
+def test_a_layer_drawn_under_another_stays_under_it():
+    """Two thick layers simulated a millimetre apart: each drawn with its thickness, the lower one would show through the upper."""
+    (g, x), (over, y) = tube(), tube()
+    y[:, :2] *= 1.0 + 0.001 / np.linalg.norm(y[:, :2], axis=1, keepdims=True)
+
+
+    def faces(d):  # how far from the axis each point of the sheet has its inner and its outer face (both garments are the same mesh)
+        n = len(F._cached(json.dumps(F._look_free(g), sort_keys=True, default=list), g.subdivisions, True).mesh.rest)
+        two = np.linalg.norm(d.points[:2 * n, :2], axis=1).reshape(2, n)
+        return two.min(0), two.max(0)
+
+    away = np.abs(F.finished(over, y).points[:, 2] - 0.15) < 0.1  # (hems are rolled)
+    inside = faces(F.finished(over, y))[0]
+    away = away[:len(inside)]
+    assert (faces(F.finished(g, x))[1] > inside + 0.001)[away].all()  # as simulated, it comes through
+    assert (faces(F.finished(g, x, [(over, y)]))[1] < inside)[away].all()
+    assert np.allclose(F.finished(g, x, [(over, y + [1.0, 0.0, 0.0])]).points, F.finished(g, x).points)  # nothing over it: as it was

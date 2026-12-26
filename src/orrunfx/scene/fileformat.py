@@ -16,7 +16,7 @@ import copy
 from collections.abc import Callable
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 52
+FORMAT_VERSION = 53
 
 
 class FormatError(ValueError):
@@ -444,8 +444,8 @@ def _v50_to_v51(d: dict) -> dict:
     return d
 
 
-def _v51_to_v52(d: dict) -> dict:
-    """Format 52: ``outfits``, sewn clothes fitted to people made in the app (cloth/worn.py). Older files have none,
+def _v52_to_v53(d: dict) -> dict:
+    """Format 53: ``outfits``, sewn clothes fitted to people made in the app (cloth/worn.py). Older files have none,
     and hold no one's arms clear of their body (``characters[].arm_room`` 0). Renders draw garments smoothed, with a thickness and their stitches; older files keep the plain sheet they rendered with."""
     for g in _list(d, "garments"):
         g.setdefault("solidify", False)
@@ -537,7 +537,8 @@ MIGRATIONS: dict[int, tuple[str, Callable[[dict], dict]]] = {
     46: ("rigid bodies, breakables, hair and smoke each run on their one solver (the old engines are gone)", _v46_to_v47),
     **{v: ("nothing: the number was never used", lambda d: d) for v in range(47, 50)},
     50: ("characters' plate armor (none in older files)", _v50_to_v51),
-    51: ("sewn outfits on people (none in older files); garments render as the plain sheet they were", _v51_to_v52),
+    51: ("nothing: the number is taken by another change", lambda d: d),
+    52: ("sewn outfits on people (none in older files); garments render as the plain sheet they were", _v52_to_v53),
 }
 
 
