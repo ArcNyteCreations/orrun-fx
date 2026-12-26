@@ -70,13 +70,28 @@ if (Test-Path $lnk) {
 # 4. Self-test: starter scene on the CPU, window, voice FX process, self-contained, no-GPU message
 $env:ORRUNFX_SELFTEST_FRAMES = "$Frames"
 Start-Process -Wait -FilePath $app -ArgumentList "--self-test", "$Out\selftest.json"
-Remove-Item Env:ORRUNFX_SELFTEST_FRAMES
 $r = Report "$Out\selftest.json"
+if ($r.checks.simulate.result.skipped) {
+    # An elevated process's Vulkan loader ignores the bundled lavapipe (a security rule; this runner and Windows Sandbox
+    # are elevated, users are not). Name the installed one in the registry and play the starter scene alone.
+    Write-Host "starter scene skipped: $($r.checks.simulate.result.skipped)"
+    $key = "HKLM:\SOFTWARE\Khronos\Vulkan\Drivers"
+    $icd = (Get-ChildItem "$dir\components\lavapipe" -Recurse -Filter "lvp_icd*.json" | Select-Object -First 1).FullName
+    if (-not (Test-Path $key)) { New-Item -Path $key -Force | Out-Null }
+    New-ItemProperty -Path $key -Name $icd -Value 0 -PropertyType DWord -Force | Out-Null
+    $env:ORRUNFX_SELFTEST_ONLY = "simulate"
+    Start-Process -Wait -FilePath $app -ArgumentList "--self-test", "$Out\selftest-simulate.json"
+    Remove-Item Env:ORRUNFX_SELFTEST_ONLY
+    Remove-ItemProperty -Path $key -Name $icd -ErrorAction SilentlyContinue
+    $s = Report "$Out\selftest-simulate.json"
+    if ($s) { $r.checks.simulate = $s.checks.simulate }
+}
+Remove-Item Env:ORRUNFX_SELFTEST_FRAMES
 Row "self-test passed" ([bool]$r.ok) "version $($r.version)"
 $bundled = @("steam-audio", "uv") | Where-Object { $r.checks.components.result.$_.where -ne "bundled" }
 Row "installer shipped Steam Audio and uv" ($bundled.Count -eq 0) "$($bundled -join ', ')"
 foreach ($c in "components", "warp", "simulate", "render", "window", "voice_fx", "self_contained") { Row "check $c" ([bool]$r.checks.$c.ok) "" }
-Row "starter scene played $Frames frames on the CPU" ($r.checks.simulate.result.frame -ge $Frames) "frame $($r.checks.simulate.result.frame) $($r.checks.simulate.result.skipped)"
+Row "starter scene played $Frames frames on the CPU" ([int]$r.checks.simulate.result.frame -ge $Frames) "frame $($r.checks.simulate.result.frame) $($r.checks.simulate.result.skipped) $($r.checks.simulate.error)"
 Row "voice FX ran in its own process" ([bool]$r.checks.voice_fx.result.isolated) "engine $($r.checks.voice_fx.result.engine)"
 $pc = ($r.checks.window.result.pc_checks | ForEach-Object { $_ -join ": " }) -join " / "
 if ($r.checks.warp.result.cuda) {

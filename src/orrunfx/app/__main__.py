@@ -98,7 +98,11 @@ def self_test(report_path: str) -> int:
                     "frozen": bool(getattr(sys, "frozen", False)), "checks": {}}
     ok = True
 
+    only = [c for c in os.environ.get("ORRUNFX_SELFTEST_ONLY", "").split(",") if c]  # these checks alone (clean-machine test)
+
     def check(name, fn):
+        if only and name not in only:
+            return
         nonlocal ok
         t = time.perf_counter()
         try:
