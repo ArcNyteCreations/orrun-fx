@@ -22,7 +22,7 @@ from .model import SHAPE, SolidModel, adjacency, colour, edges_of
 
 LIST = 16
 REBUILT = ("vt", "tv", "ee")  # filled again before every use, so no checkpoint keeps them
-ENTRIES = ("sd_begin", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_sort", "sd_solve", "sd_cheb",
+ENTRIES = ("sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_sort", "sd_solve", "sd_cheb",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir",
            "nt_trial", "nt_energy", "nt_tri")
 RIDE_ENTRIES = ("nt_ride_points", "nt_ride_grad", "nt_ride_spread", "nt_ride_matvec", "nt_ride_update", "nt_ride_move",
@@ -109,6 +109,7 @@ class SolidCore:
         self.friction_scale = 1.0
         self.carry = False  # set_kinematic rows of free vertices say where their bones carry them (flesh on a rig)
         self.rest_min = 0.0  # self contact ignores pairs closer than this at rest [m]
+        self.part = 0  # with carry: rounds of moving skin that its bones carried into other skin back out (sd_part)
         self.redetect = False  # with carry: find contacts again before every Newton step after the first
         self.advance = 2  # with rigid pieces: times the first guess is carried on past its bound (sd_advance)
         self._recs: dict = {}
@@ -432,7 +433,7 @@ class SolidCore:
         return _PUSH.pack(self.info.device_address, float(h), int(sub), int(off), int(count), int(it), float(omega))
 
     def _recording(self, substeps: int, h: float):
-        key = (substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, self.redetect, self.n_ride, self.advance, bool(self.cmesh is not None and not self._cmesh_built),
+        key = (substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, self.redetect, self.part, self.n_ride, self.advance, bool(self.cmesh is not None and not self._cmesh_built),
                bool(self.smesh is not None and not self._smesh_built))
         rec = self._recs.get(key)
         if rec is not None:
@@ -459,6 +460,10 @@ class SolidCore:
                     self.smesh.record_refit(rec)
                 else:
                     self.smesh.record_build(rec, self.b["xd" if self.carry or self.n_ride else "xs"], self.b["smesh_tri"], nt)
+                for _ in range(self.part if self.carry else 0):
+                    rec.dispatch(self.k["sd_part"], n, self._push(h, s, 0, n, 0))
+                    rec.dispatch(self.k["sd_part"], n, self._push(h, s, 0, n, 1))
+                    self.smesh.record_refit(rec)
             self._record_detect(rec, h, s, n, nt, ne)
             if self.n_ride:
                 for a in range(1 + (self.advance if self.smesh is not None else 0)):

@@ -106,3 +106,49 @@ def test_same_run_as_a_separate_double_precision_solver(core_cls):
     c.close()
     assert np.linalg.norm(ref.x - m.x, axis=1).max() > 0.01
     assert err.max() < 1e-4, err.max()
+
+
+def rub(core_cls, part, slide=2.0, press=0.012, frames=6, subs=6):
+    """Two soft slabs 24 mm thick on two bones that swing past each other at ``slide`` m/s, 1 mm apart at first and pressed
+    ``press`` into each other halfway. Returns the share of the skin that is crossed after each frame, in percent."""
+    from orrunfx.flesh.model import _sheet
+    from orrunfx.solid.checks import crossings
+
+    d = 0.008
+    x, t = block(12, 6, 3, d)
+    n = len(x)
+    lower = x - [0.5 * 12 * d, 0.5 * 6 * d, 3 * d + 0.0005]
+    upper = lower * [1, -1, -1]  # half a turn about x: outside stays outside
+    m = SolidModel(np.zeros((0, 3)), np.zeros(0))
+    m.gravity = (0.0, 0.0, 0.0)
+    m.add_tets(np.concatenate([lower, upper]), np.concatenate([t, t + n]), 1050.0, 2e3, 5e4)
+    f = np.concatenate([t[:, k] for k in ([1, 2, 3], [0, 3, 2], [0, 1, 3], [0, 2, 1])])
+    _, i, c = np.unique(np.sort(f, 1), axis=0, return_index=True, return_counts=True)
+    f = f[i[c == 1]]
+    m.tri = np.concatenate([f, f + n]).astype(np.int32)
+    m.tri_p = _sheet(m.x[m.tri], 100.0)
+    m.self_contact, m.radius = True, 0.001
+    m.mass[np.r_[np.flatnonzero(x[:, 2] < 1e-9), n + np.flatnonzero(x[:, 2] < 1e-9)]] = 0.0
+    core = core_cls(m, lists=96)
+    core.newton_steps, core.cg_iterations, core.carry, core.contact_k, core.part = 2, 40, True, 4000.0, part
+    side = np.r_[np.full(n, -1.0), np.full(n, 1.0)][:, None]
+    T, out = frames / 24, []
+
+    def at(s):
+        return m.x + side * [slide * T * (s - 0.5) / 2, 0.0, -0.5 * press * np.sin(np.pi * s)]
+
+    core.write_state(x=at(0.0))
+    for k in range(4 * frames):
+        core.set_kinematic(at(k / (4 * frames)), at((k + 1) / (4 * frames)))
+        core.step(T / (4 * frames), subs)
+        if k % 4 == 3:
+            y = core.positions().astype(float)
+            assert np.isfinite(y).all()
+            out.append(100 * len(crossings(y, m.tri, which=True)) / len(m.tri))
+    core.close()
+    return out
+
+
+def test_flesh_that_rubs_past_flesh_does_not_pass_through_it(core_cls):
+    assert max(rub(core_cls, 0)) > 1.0  # bones alone carry it through
+    assert max(rub(core_cls, 3)) < 0.2
