@@ -794,6 +794,7 @@ class NodeView(QGraphicsView):
         self._previews_back = UiResults(self, name="node-previews")  # worker previews come back queued (issue 388)
         self._preview_done = functools.partial(self._previews_back.post, self._on_preview)
         self._scrub: dict | None = None  # a scrub field being dragged
+        self.on_context = None  # (place) a right click: context_menus.py
         self._typing: QLineEdit | None = None
         self._cooking: set[str] = set()
         self._dot_t = 0.0
@@ -1978,6 +1979,12 @@ class NodeView(QGraphicsView):
             self._press_pos = {i.node["id"]: QPointF(i.pos()) for i in picked if isinstance(i, NodeItem)}
             self._dot_press = {d: QPointF(d.pos()) for d in picked if isinstance(d, D.DotItem)}
 
+    def contextMenuEvent(self, e):  # noqa: N802 - Qt's name
+        """A right click: the menu for what is under the mouse (context_menus.py)."""
+        if self.on_context is not None and self._wire is None and self._scrub is None and not self._writing():
+            self.on_context(e.pos())
+            e.accept()
+
     def _nodes_at(self, sp: QPointF, pad: float = 40.0) -> list[NodeItem]:
         """Nodes within ``pad`` of a scene point, top first (the scene's index: not every node)."""
         hits = [i for i in self.scene().items(QRectF(sp.x() - pad, sp.y() - pad, 2 * pad, 2 * pad), BOUNDS)
@@ -2761,37 +2768,6 @@ class NodeView(QGraphicsView):
         m = QMenu(self)
         if title:  # a disabled row, not a section: a styled QMenu draws no section text
             m.addAction(title).setEnabled(False)
-        if sel:
-            m.addSection("Selection")
-            n = len(sel)
-            m.addAction("Copy  (Ctrl+C)", self.copy_selected)
-            m.addAction("Duplicate  (Shift+D)", self.duplicate)
-            m.addAction(f"Network Box around {n} node{'s' if n > 1 else ''}  (Shift+O)", self.box_selection)
-            if n == 1:
-                m.addAction("Swap for…  (Shift+S)", lambda: (lambda sm: sm and sm.popup(self.cursor().pos()))(
-                    self.swap_menu(sel[0])))
-            if n > 1:
-                m.addAction("Arrange Selected   L", self.tidy)
-                m.addAction("Align in a Row", lambda: self.align("row"))
-                m.addAction("Align in a Column", lambda: self.align("column"))
-            a = m.addAction(f"Package {n} node{'s' if n > 1 else ''} as an Asset…",
-                            lambda: self.assetRequested.emit(list(sel)))
-            a.setToolTip("One reusable node with its own parameters, saved to the asset library")
-            if n == 1 and str(self.items_by_id[sel[0]].node.get("type", "")).startswith("asset."):
-                m.addAction("Unpack Asset", lambda: self.unpackRequested.emit(sel[0]))
-                m.addAction("Edit Asset in Place", lambda: self.editAssetRequested.emit(sel[0]))
-            m.addAction("Collapse into Subnet   Shift+C", self.collapse_selected)
-            if len(sel) == 1 and self.items_by_id[sel[0]].node.get("subnet"):
-                m.addAction("Go Inside   Enter", lambda: self.enter(sel[0]))
-                m.addAction("Unpack Subnet", lambda: self.unpackSubnetRequested.emit(sel[0]))
-        if pick is None and kind is None:
-            m.addSection("Network")
-            m.addAction("Paste  (Ctrl+V)", lambda: self.paste(at)).setEnabled(self.clipboard_nodes() is not None)
-            m.addAction("Sticky Note  (Shift+P)", lambda: self.add_note(at))
-            m.addAction("Find Node…   Ctrl+F", self.findRequested.emit)
-            if not sel or len(sel) == 1:
-                m.addAction("Arrange Nodes   L", self.tidy)
-        extras = [a for a in m.actions() if a.text() != title]  # selection and network rows hide while typing
         types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"}}
         if kind is not None:  # a wire dropped on empty space: only nodes that take it
             m.addAction(f"Nodes that take {WIRE_HELP.get(kind, kind)}").setEnabled(False)
@@ -2846,7 +2822,7 @@ class NodeView(QGraphicsView):
 
         def filter_(text: str) -> None:
             words = text.lower().split()
-            for g in (*groups, *extras):
+            for g in groups:
                 g.setVisible(not words)
             shown = [h for h, key in hits if words and all(wd in key for wd in words)]
             for h, _ in hits:

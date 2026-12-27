@@ -274,7 +274,7 @@ def test_the_arm_rises_as_one_piece_and_two_panels_share_it(wide, app, size):
     assert arm().top() == g.geometry().top() < st.strip_y() and arm().left() == MARGIN
     assert st.view_l.arm.mapTo(st.host, st.view_l.arm.rect().topLeft()) == strip, "the buttons stay where they are"
     assert tools() < arm().top(), "the tool column ends above the edge"
-    assert st.split_btns["Graph"].isVisible() and not st.low_grip.isVisible()
+    assert st.split_btns["Graph"].isVisible() and not any(g.isVisible() for g in st.low_grips)
 
     next(a for a in st.split_menu("Graph").actions() if a.text() == "Timeline").trigger()
     app.processEvents()
@@ -282,12 +282,18 @@ def test_the_arm_rises_as_one_piece_and_two_panels_share_it(wide, app, size):
     room = st.low_rect()
     assert g.is_open and t.is_open and g.geometry().right() + 1 == t.geometry().left(), "the newest is on the right"
     assert room.contains(g.geometry()) and room.contains(t.geometry()) and g.width() + t.width() == room.width()
-    assert st.low_grip.isVisible() and not st.split_btns["Graph"].isVisible()
+    assert [g.isVisible() for g in st.low_grips] == [True, False, False]
     for share in (0.0, 1.0, 0.6):  # the line between them: each keeps room to work in
-        st.low_split = share
+        st.low_splits = (share,)
         st.place()
         assert min(g.width(), t.width()) >= min(280, int(0.4 * room.width()) - 1)
-    st.low_split = 0.5
+    st.low_splits = ()
+    if st.low_most() > 2:  # room for a third
+        w.split_drawer("Spreadsheet")
+        app.processEvents()
+        s = st.drawers["Spreadsheet"]
+        assert s.is_open and g.width() + t.width() + s.width() == room.width() and min(g.width(), s.width()) >= 200
+        _toggle(w, app, "Spreadsheet", False)
     _toggle(w, app, "Library", True)
     assert [n for n in w.stage_open if DRAWERS[n][0] == "bottom"] == ["Graph", "Library"], "a third takes the newest one's half"
     for n in ("Library", "Graph"):
@@ -384,7 +390,7 @@ def test_a_workspace_switch_leaves_no_empty_glass_and_each_keeps_its_panels(wide
     w.split_drawer("Timeline")
     st.animate = True
     try:
-        w._stage_verb("Paint")
+        w._stage_verb("Sculpt")
         assert not st._low_open() and st._rise == 0, "the edge comes down with the panels, not after them"
         w._stage_verb("Model")
         assert {"Graph", "Timeline"} <= set(w.stage_open)

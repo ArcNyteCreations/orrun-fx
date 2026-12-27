@@ -53,8 +53,9 @@ class HudButton(StageButton):
     a faint round shade behind it (the navigation buttons only)."""
 
     def __init__(self, text: str = "", tip: str = "", glyph: str | None = None, checkable: bool = False,
-                 disc: bool = False, parent: QWidget | None = None):
+                 disc: bool = False, parent: QWidget | None = None, arrow: bool = False):
         super().__init__(text, tip, parent, checkable=checkable)
+        self.arrow = arrow  # it opens a menu that is made when it is asked for
         self.glyph = glyph
         self.disc = disc
         self.setProperty("caps", False)
@@ -72,9 +73,9 @@ class HudButton(StageButton):
             w += 18
         if self.text():
             w += QFontMetrics(self.font()).horizontalAdvance(self.text()) + (6 if self.glyph else 0)
-        if self.menu() is not None and self.text():
+        if self.arrow or self.menu() is not None and self.text():
             w += 14
-        return QSize(max(MIN_TARGET, w + 16 if self.text() else MIN_TARGET), MIN_TARGET)
+        return QSize(max(MIN_TARGET, w + 16 if self.text() or self.arrow else MIN_TARGET), MIN_TARGET)
 
     def mousePressEvent(self, e) -> None:
         if self.on_drag is not None and e.button() == Qt.MouseButton.LeftButton:
@@ -117,23 +118,24 @@ class HudButton(StageButton):
         x = 8.0
         if self.glyph:
             s = 18
-            gx = x if self.text() else (r.width() - s) / 2
+            gx = x if self.text() or self.arrow else (r.width() - s) / 2
             halo_icon(p, self.glyph, QPoint(round(gx), round((r.height() - s) / 2)), s, face)
             x += s + 6
         if self.text():
             p.setFont(self.font())
             tw = QFontMetrics(self.font()).horizontalAdvance(self.text()) + 2
             halo_text(p, QRectF(x, 0, tw, r.height()), Qt.AlignmentFlag.AlignVCenter, self.text(), face)
-            if self.menu() is not None and self.property("arrow"):
-                cx, cy = x + tw + 6, r.center().y() + 1
-                path = QPainterPath(QPointF(cx - 3.5, cy - 2))
-                path.lineTo(cx, cy + 1.8)
-                path.lineTo(cx + 3.5, cy - 2)
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(QColor(0, 0, 0, HALO_ALPHA[0]), 4))
-                p.drawPath(path)
-                p.setPen(QPen(QColor(face), 1.6))
-                p.drawPath(path)
+            x += tw
+        if self.arrow or self.menu() is not None and self.property("arrow"):
+            cx, cy = x + (6 if self.text() else 2), r.center().y() + 1
+            path = QPainterPath(QPointF(cx - 3.5, cy - 2))
+            path.lineTo(cx, cy + 1.8)
+            path.lineTo(cx + 3.5, cy - 2)
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(0, 0, 0, HALO_ALPHA[0]), 4))
+            p.drawPath(path)
+            p.setPen(QPen(QColor(face), 1.6))
+            p.drawPath(path)
         if on:  # latched: the amber bar under it, over a dark line (never colour alone: the face brightens too)
             w = min(r.width() - 10, 22.0)
             bar = QRectF(r.center().x() - w / 2, r.bottom() - 4, w, 2)
@@ -188,6 +190,11 @@ class AxisBall(QWidget):
         self.on_orbit: Callable[[int, int], None] | None = None
         self._from: QPoint | None = None
         self._moved = False
+
+    def set_size(self, px: int) -> None:
+        self.SIZE = int(px)
+        self.setFixedSize(self.SIZE, self.SIZE)
+        self.update()
 
     def set_basis(self, fwd, right, up) -> None:
         if not (np.allclose(fwd, self.fwd) and np.allclose(right, self.right) and np.allclose(up, self.up)):

@@ -366,7 +366,8 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Overlays (grid, floor, outlines, statistics, face orientation, normals) | Partial | Overlay toggles in the view legs. Normals and face orientation Missing. |
 | Gizmo toggles | Partial | |
 | Clipping region, view-through camera, camera to view | Partial | Camera in the bottom arm. Details Unverified. |
-| Quad view | Missing | One view only. Undecided whether needed. |
+| Orthographic views, auto perspective, numpad 5 | Have | Front, side, top and free views (docs/UI_DESIGN.md "Split areas"). |
+| Quad view | Have | Ctrl+Alt+Q: top, front, right and your own view (docs/UI_DESIGN.md "Split areas"). |
 
 ### 4.3 Edit-mode tools (against Blender's mesh edit toolbar)
 
@@ -520,7 +521,7 @@ Rules for trays:
 | Light | Lights list, World, Light tray | Light object data, sky, IES, light linking, gobos |
 | Render | Render settings, Passes, Output, Colour | Passes, AOV, Cryptomatte, view layers, film, DOF |
 | Terrain | Terrain tools, Ocean | Ocean (as water, Add > Ocean), landscape (Missing today) |
-| Layout | Collections, Camera, Scene map | Collections, camera objects, annotate, quad view (Undecided) |
+| Layout | Collections, Camera, Scene map | Collections, camera objects, annotate |
 
 Two verbs are in the list of twelve but not yet in the verb bar: Terrain and Layout (the bar has ten verbs, with Model
 today playing Layout's role). Adding them is a UI decision for the owner.

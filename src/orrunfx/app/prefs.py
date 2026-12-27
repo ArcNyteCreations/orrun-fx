@@ -138,6 +138,10 @@ SETTINGS: tuple[Setting, ...] = (
     S("interface.tooltips", "interface", "bool", True, group="display"),
     S("interface.mouse_hints", "interface", "bool", True, group="display"),
     S("interface.animate_panels", "interface", "bool", True, group="display"),
+    S("interface.view_name", "interface", "bool", True, group="view_text"),
+    S("interface.object_info", "interface", "bool", True, group="view_text"),
+    S("interface.nav_gizmo", "interface", "bool", True, group="view_text"),
+    S("interface.nav_size", "interface", "int", 96, 64, 200, 4, "px", group="view_text"),
     S("interface.start_screen", "interface", "bool", True, group="startup"),
     S("interface.error_seconds", "interface", "int", 12, 3, 120, 1, "s", group="messages"),
     # -- themes ------------------------------------------------------------------------------------------------
@@ -163,6 +167,9 @@ SETTINGS: tuple[Setting, ...] = (
     S("viewport.outline", "lights", "bool", False),
     # -- editing -----------------------------------------------------------------------------------------------
     S("edit.precision", "editing", "float", 0.1, 0.01, 1.0, 0.01, "×", group="handles"),
+    S("edit.handle_size", "editing", "int", 90, 40, 240, 5, "px", group="handles"),
+    S("edit.drag_threshold", "editing", "int", 5, 1, 50, 1, "px", group="handles"),
+    S("edit.enter_edit", "editing", "bool", False, group="new_objects"),
     S("edit.snap_step", "editing", "float", 0.1, 0.001, 10.0, 0.01, "m", group="snapping"),
     S("edit.snap_angle", "editing", "float", 5.0, 0.1, 90.0, 0.5, "°", group="snapping"),
     S("edit.snap_scale", "editing", "float", 0.1, 0.01, 1.0, 0.01, "×", group="snapping"),
@@ -178,16 +185,22 @@ SETTINGS: tuple[Setting, ...] = (
     S("anim.auto_cook", "animation", "bool", True, group="playback"),
     S("anim.interpolation", "animation", "choice", "smooth", choices=("constant", "linear", "smooth", "ease"),
       group="keys"),
+    S("anim.key_channels", "animation", "choice", "all", choices=("all", "location", "rotation", "scale"), group="keys"),
     # -- keymap: "context|action|factory keys" -> keys ("" = unbound), over app/keymap.py ------------------------
     S("keymap.overrides", "keymap", "map", {}),
     # -- navigation --------------------------------------------------------------------------------------------
     S("nav.orbit_speed", "navigation", "float", 1.0, 0.1, 5.0, 0.05, "×", group="orbit"),
     S("nav.pan_speed", "navigation", "float", 1.0, 0.1, 5.0, 0.05, "×", group="orbit"),
+    S("nav.auto_perspective", "navigation", "bool", True, group="orbit"),
+    S("nav.auto_depth", "navigation", "bool", True, group="orbit"),
+    S("nav.orbit_selection", "navigation", "bool", False, group="orbit"),
+    S("nav.smooth_view", "navigation", "int", 200, 0, 1000, 10, "ms", group="orbit"),
     S("nav.zoom_speed", "navigation", "float", 1.0, 0.1, 5.0, 0.05, "×", group="zoom"),
     S("nav.invert_zoom", "navigation", "bool", False, group="zoom"),
+    S("nav.zoom_axis", "navigation", "choice", "vertical", choices=("vertical", "horizontal"), group="zoom"),
     S("nav.zoom_to_mouse", "navigation", "bool", True, group="zoom"),
-    S("nav.auto_depth", "navigation", "bool", True, group="orbit"),
     S("nav.alt_orbit", "navigation", "bool", True, group="mouse"),
+    S("nav.emulate_numpad", "navigation", "bool", False, group="mouse"),
     # -- components (outside tools and models, components.toml) -----------------------------------------------
     S("components.home", "components", "path", "", restart=True),
     # -- updates (docs/RELEASES.md): auto = the channel this build came from (a pre-release follows preview) --
@@ -201,11 +214,13 @@ SETTINGS: tuple[Setting, ...] = (
     S("paths.renders", "paths", "path", ""),
     S("paths.autosave", "paths", "path", ""),
     S("paths.logs", "paths", "path", ""),
+    S("paths.temp", "paths", "path", ""),
     # -- save and load -----------------------------------------------------------------------------------------
     S("save.auto_save", "save", "bool", True, group="autosave"),
     S("save.sim_interval", "save", "float", 5.0, 1.0, 600.0, 1.0, "s", group="autosave"),
     S("save.recover_prompt", "save", "bool", True, group="autosave"),
     S("save.versions", "save", "int", 1, 0, 32, 1, group="files"),
+    S("save.prompt", "save", "bool", True, group="files"),
     S("save.recent_count", "save", "int", 6, 1, 50, 1, group="files"),
     S("save.auto_save_prefs", "save", "bool", True, group="preferences"),
     # -- system ------------------------------------------------------------------------------------------------
@@ -239,6 +254,14 @@ def default_folder(key: str) -> Path:
         from .recovery import autosave_dir
 
         return autosave_dir()
+    if key == "paths.temp":
+        import tempfile
+
+        own, tempfile.tempdir = tempfile.tempdir, None
+        try:
+            return Path(tempfile.gettempdir())
+        finally:
+            tempfile.tempdir = own
     if key == "components.home":
         from ..components.store import components_home
 

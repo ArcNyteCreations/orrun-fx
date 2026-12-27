@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The window's cameras (docs/CAMERAS.md "The view"): looking through one, the others beside it, moving one by moving the view,
+"""The window's cameras (docs/CAMERAS.md "The view"): looking through one in each view, moving one by moving the view,
 the picture behind the shot. Every change to the scene is one command (core/camera_commands.py), so it is one undo step."""
 
 from __future__ import annotations
@@ -26,7 +26,6 @@ class CameraView:
     def __init__(self, window):
         self.win = window
         self.vp = window.viewport
-        self.through: str | None = None  # None: the orbit camera; IN_USE; or a Camera node
         self.picture = BackPicture()
         self.problem = ""
         self._path_key: tuple = ()
@@ -38,7 +37,15 @@ class CameraView:
         v.on_view_pan = self._pan
         v.on_focus_pick = self._focus_pick
         v.camera_picture = self._picture
-        v.one_view = self._one_view
+
+    @property
+    def through(self) -> str | None:
+        """What the live view looks through: None, the orbit camera; IN_USE; or a Camera node."""
+        return self.vp.through
+
+    @through.setter
+    def through(self, node: str | None) -> None:
+        self.vp.through = node
 
     # -- what the scene holds ----------------------------------------------------------------------------------------------
     @property
@@ -67,11 +74,6 @@ class CameraView:
     def cameras(self) -> dict[str, dict]:
         return S.cameras(self.scene)
 
-    def _one_view(self) -> bool:
-        w = self.win
-        modes = [getattr(w, k, None) for k in ("sculpt_mode", "paint_mode", "rig_mode", "edit_mode", "curve_mode", "retopo_mode")]
-        return any(getattr(m, "active", False) is True for m in modes) or getattr(getattr(w, "cut_mode", None), "cut", None) is not None
-
     def _shot(self, node: str, side: str = "middle") -> ShotCamera | None:
         scene = self.scene
         try:
@@ -98,7 +100,11 @@ class CameraView:
         shots = {k: self._shot(k) for k in known}
         v.shot_cameras = [c for c in shots.values() if c is not None]
         v.camera_path = self._path(use) if g["paths"] else None
-        if self.through is not None:
+        for _view in v.each_view():
+            if self.through is None:
+                if v.looking_through():
+                    v.look_through(None)
+                continue
             node = use if self.through == IN_USE else self.through
             shot = self._shot(node, SIDES[g["eye"]]) if node in known or (not node and scene.render.camera is not None) else None
             if shot is None:
@@ -107,27 +113,7 @@ class CameraView:
             elif v._locked is None:  # (a locked drag is moving it now)
                 shot.inset = getattr(v.camera, "inset", shot.inset) if v.looking_through() else shot.inset
                 v.look_through(shot)
-        had = len(v.side_cameras)
-        v.side_cameras = self._beside(g, known, shots, use)
-        if len(v.side_cameras) != had and getattr(v, "lift_now", None) is not None:
-            v.set_view_lift(v.lift_now())
         v.update()
-
-    def _beside(self, g: dict, known: dict, shots: dict, use: str) -> list[ShotCamera]:
-        want = VO.PANES.index(g["panes"])
-        if not want or not known:
-            return []
-        names = {p.get("name", ""): k for k, p in reversed(known.items())}
-        here = getattr(self.vp.camera, "node", None) if self.vp.looking_through() else None
-        spare = [k for k in ([use] if use else []) + [k for k in known if k != use] if k != here]
-        picked = [names.get(g[f"pane_{i + 1}"]) for i in range(want)]
-        spare = [k for k in spare if k not in picked]
-        out = []
-        for k in picked:
-            k = k or (spare.pop(0) if spare else None)
-            if k is not None and shots.get(k) is not None:
-                out.append(shots[k])
-        return out
 
     def _path(self, use: str) -> np.ndarray | None:
         """The line the camera in use takes over the play range (NaN-free; a cut starts a new camera, so only this one's part)."""
@@ -273,8 +259,10 @@ class CameraView:
     # -- the scene's commands ----------------------------------------------------------------------------------------------------------
     def on_done(self, name: str, result) -> None:
         if name in ("new_scene", "load_scene"):
-            self.through, self._path_key = None, ()
-            self.vp.look_through(None)
+            self._path_key = ()
+            for _view in self.vp.each_view():
+                self.through = None
+                self.vp.look_through(None)
         if name == "create_camera" and self.show_new and isinstance(result, dict):
             self.show_new, self.through = False, result["camera"]
             self.win.notice(f"Looking through {result['name']}. Orbit to leave it, Numpad 0 to come back", 6000)

@@ -52,14 +52,12 @@ from PySide6.QtWidgets import (
     QFrame,
     QGridLayout,
     QHBoxLayout,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QListWidget,
     QListWidgetItem,
     QMainWindow,
     QMenu,
-    QMessageBox,
     QProgressBar,
     QPushButton,
     QScrollArea,
@@ -116,11 +114,11 @@ from ..flip.tap_presets import TAP_PRESETS
 from ..scene.scene import RIVER_FLOWS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
-from . import object_marks as MK
 from .quick_menus import QuickMenu
 from . import fabric_panel, look_panel, rig_lens
 from . import start_screen as SS
 from . import workspaces as WS
+from .area_layouts import AreaLayouts
 from .agent_panel import AgentLink, AgentPanel, changes_scene
 from .person_panel import PERSON_EDITS
 from .placing_ui import PlacingUI
@@ -157,7 +155,7 @@ from .spreadsheet import Spreadsheet
 from .stage.components import StageButton
 from .object_list import Load, ObjectList
 from .stage.window import DRAWERS as STAGE_DRAWERS
-from .stage.window import LOW_MOST, drawer_slot
+from .stage.window import drawer_slot
 from ..core.camera_commands import CAMERA_COMMANDS
 from ..core.lighting_commands import LIGHTING_COMMANDS
 from ..render.object_settings import gone
@@ -177,6 +175,9 @@ from .geo_jobs import GeoJobs
 from .ladder import LadderDrag
 from .setting_fields import SettingFields
 from .worker import SimWorker, Snapshot
+from .stage import dialogs as DLG
+from .loose_objects import LOOSE_ROW, LooseObjects, is_lamp
+from .context_menus import ContextMenus
 
 if TYPE_CHECKING:
     from .render_view import RenderView
@@ -781,6 +782,8 @@ class MainWindow(QMainWindow):
         self._baking = None  # {"end", "done"} while a bake runs
         self._shading_before_review = None  # the shading the Render verb replaced with the film look
         self.selected: str | None = None
+        self.loose = LooseObjects(self)  # lamps and cameras: clicked, listed, renamed and deleted like objects
+        self.menus = ContextMenus(self)  # every right-click menu of the view, the list and the nodes
         self.ops = ObjectOps(self)  # G, R, S, Shift+D, I and the list, on whole objects
         self.rig = RigControls(self)  # the Pose tool: controls on the selected character's body
         self.preset_spacing = preset_spacing
@@ -976,6 +979,7 @@ class MainWindow(QMainWindow):
         self.act_undo = A("Undo", self.undo, QKeySequence.Undo, "loop_back")
         self.act_redo = A("Redo", self.redo, "Ctrl+Shift+Z", "loop_forwards")
         A("Redo", self.redo, "Ctrl+Y")
+        self.act_preferences = A("Preferences…", self.show_preferences, "Ctrl+,", "options", tip="Every setting of the app, and its keys")
         self.act_search = A("Search…", self.open_palette, "Ctrl+K", "viewzoom")
         A("Search…", self.open_palette, "F3")  # Blender's key for the same search
         self.act_play = A("Play / Pause", self.toggle_play, Qt.Key_Space, "play")
@@ -1013,6 +1017,15 @@ class MainWindow(QMainWindow):
         self.act_frame = A("Frame All", self.frame_all, "Home", "zoom_all")
         self.act_max = A("Toggle Maximize Area", lambda: self.toggle_maximize(self.area_under_cursor() or "viewport"),
                          "Ctrl+Space", "fullscreen_enter")  # fmt: skip
+        self.area_actions = [
+            A("Split Area Left and Right", lambda: self._area(lambda a: a.split_here("x")), None, "split_vertical",
+              tip="Cut the area under the mouse in two; an area's corner, dragged, does it too"),
+            A("Split Area Top and Bottom", lambda: self._area(lambda a: a.split_here("y")), None, "split_horizontal",
+              tip="Cut the area under the mouse in two, one over the other"),
+            A("Toggle Quad View", lambda: self._area(lambda a: a.toggle_quad()), "Ctrl+Alt+Q", "grid",
+              tip="Top, front, right and your own view at once; again goes back"),
+            A("Reset Areas", lambda: self._area(lambda a: a.reset()), None, "loop_back",
+              tip="This workspace's areas as they come")]
         self.act_about = A("About Orrastra", self.about)
         # the scene map (owner priority 4): the Map drawer and the small map in the shot's corner
         self.act_scene_map = A("Scene Map", lambda: self.toggle_scene_map(), "Ctrl+M", "view_ortho",
@@ -1214,7 +1227,8 @@ class MainWindow(QMainWindow):
         self.act_travel = A("Animate to Point", lambda: self.ops.start("move", travel=True), None, "outliner_data_curve",
                             tip="Click where it should end up: it travels there over time, along a path you can bend, with no keys to set")
         self.act_rename = A("Rename", self.rename_selected, None, "greasepencil", tip="Type a new name in the list  (F2)")
-        self.act_key = A("Insert Keyframe", lambda: self.ops.key(), None, "keyframe_hlt", tip="Key its location, rotation and scale at this frame  (I)")
+        self.act_key = A("Insert Keyframe", lambda: self.ops.key(self.prefs.get("anim.key_channels")), None, "keyframe_hlt",
+                         tip="Key it at this frame: its location, rotation and scale, or what Preferences > Animation says  (I)")
         def filled(word, art, fill):
             m = QMenu(word)
             m.setIcon(icon(art))
@@ -1267,15 +1281,15 @@ class MainWindow(QMainWindow):
             ("left", "Left", "Ctrl+Num+3", "axis_side", lambda: self._look_along("x", -1)),
             ("top", "Top", "Num+7", "axis_top", lambda: self.set_view("top")),
             ("bottom", "Bottom", "Ctrl+Num+7", "axis_top", lambda: self._look_along("z", -1)))}
+        self.act_ortho = A("Perspective/Orthographic", self.toggle_ortho, "Num+5", "view_ortho", tip="With or without perspective  (Numpad 5)")
         self.act_frame_selected = A("Frame Selected", self.frame_selected, "Num+.", "zoom_all", tip="Bring what is selected into view  (F)")
         self.act_local_view = A("Local View", self.toggle_local_view, "Num+/", "hide_off", tip="Only what is selected, and back  (Numpad /)")
         # with Num Lock off the number pad sends End, Page Down, Home and Delete: still the view keys, never Delete
         for a, off in ((self.view_actions["front"], "Num+End"), (self.view_actions["back"], "Ctrl+Num+End"),
                        (self.view_actions["side"], "Num+PgDown"), (self.view_actions["left"], "Ctrl+Num+PgDown"),
-                       (self.view_actions["top"], "Num+Home"), (self.view_actions["bottom"], "Ctrl+Num+Home"), (self.act_frame_selected, "Num+Del")):
+                       (self.view_actions["top"], "Num+Home"), (self.view_actions["bottom"], "Ctrl+Num+Home"), (self.act_frame_selected, "Num+Del"), (self.act_ortho, "Num+Clear")):
             A(a.text(), a.trigger, off)
-        search = lambda rows, hint, text, at: self.palette.open(lambda: rows, hint, text, self._palette_place(at))  # noqa: E731
-        self.quick_add, self.quick_object, self.quick_select = (QuickMenu(m, search) for m in (self.add_menu, self.object_menu, self.select_menu))
+        self.quick_add, self.quick_object, self.quick_select = (QuickMenu(m, self._menu_search) for m in (self.add_menu, self.object_menu, self.select_menu))
         self.view_menu.aboutToShow.connect(self._fill_view_menu)
         self.act_autocook = A("Auto-cook", lambda on: self.autocook_btn.setChecked(on), None, "file_refresh",
                               checkable=True, checked=True, tip="Re-simulate after each edit")
@@ -1415,7 +1429,7 @@ class MainWindow(QMainWindow):
     def _fill_view_menu(self) -> None:
         m = self.view_menu
         m.clear()
-        m.addActions(list(self.view_actions.values()))
+        m.addActions([*self.view_actions.values(), self.act_ortho])
         m.addSeparator()
         m.addActions([self.act_frame, self.act_frame_selected, self.act_local_view])
         m.addSeparator()
@@ -1512,7 +1526,7 @@ class MainWindow(QMainWindow):
                                        None, self.act_new_character,
                                        self.act_import_scene, self.act_import_character, self.act_import_body, self.act_import_prop, self.act_import_scan,
                                        self.act_match_points, self.act_match_photo, None, self.act_quit])
-        menu("Edit", [self.act_undo, self.act_redo, None, self.act_search])
+        menu("Edit", [self.act_undo, self.act_redo, None, self.act_search, None, self.act_preferences])
         self._build_scene_menus(menu)
         self.preset_actions: dict[str, QAction] = {}
         group = QActionGroup(self)
@@ -1537,7 +1551,7 @@ class MainWindow(QMainWindow):
         for a in [*self.preset_actions.values(), None, *soon]:
             self.presets_menu.addSeparator() if a is None else self.presets_menu.addAction(a)
         self.file_menu.insertMenu(self.file_menu.actions()[1], self.presets_menu)
-        self.window_menu = menu("Window", [self.act_max])
+        self.window_menu = menu("Window", [self.act_max, *self.area_actions])
         menu("Help", [*self.help_actions, None, self.act_start_screen, self.act_components, self.act_check_updates,
                       None, self.act_about])
         h.addSpacing(16)
@@ -1860,6 +1874,7 @@ class MainWindow(QMainWindow):
         self.node_view.nodeSelected.connect(self._on_graph_node)
         self.node_view.linkAdded.connect(self.add_link)
         self.node_view.addRequested.connect(self.add_node)
+        self.node_view.on_context = lambda at: self.menus.nodes(self.node_view, at)
         self.node_view.flagToggled.connect(self.toggle_flag)
         self.node_view.assetRequested.connect(self.package_asset)
         self.node_view.unpackRequested.connect(lambda k: self._graph_edit("explode_asset", node=k))
@@ -2589,9 +2604,8 @@ class MainWindow(QMainWindow):
             if not path:
                 return
         if width is None:
-            width, ok = QInputDialog.getDouble(self, "Picture width", "How wide the whole picture is, in metres:",
-                                               1.0, 0.01, 20.0, 3)  # fmt: skip
-            if not ok:
+            width = DLG.ask_number(self, "Trace Panels", "How wide the whole picture is", 1.0, 0.01, 20.0, 3, " m", "Trace")
+            if width is None:
                 return
         g = self.pattern.garment
         if not g:
@@ -2694,8 +2708,10 @@ class MainWindow(QMainWindow):
         self.viewport.on_move = self._on_move
         # G: the distance stays on screen for the whole move (judges, round 10: a short notice was missed)
         self.viewport.on_view_key = self._view_key
+        self.viewport.orbit_about = self._middle_of_picked
         self.viewport.on_box = self._start_box
-        self.viewport.on_context = self._view_context
+        self.viewport.on_context = self.menus.view
+        self.viewport.loose_at, self.viewport.on_pick_loose = self.loose.at, self.loose.pick
         self.viewport.picked_objects = self.ops.several
         self.viewport.shape_node = self.ops.end
         self.viewport.on_grab_move = self._grab_moved
@@ -2994,20 +3010,9 @@ class MainWindow(QMainWindow):
             self.deselect()
         self._refresh_empties()
 
-    def _view_context(self, at) -> None:
-        """A right click in the view: the Object menu for what is under the mouse (picked first when it was not), or for what is
-        picked already; with nothing there and nothing picked, the Add menu."""
-        if self.edit_mode.mode != "object" or self.rig.name or self._brushing() or self.viewport.tool not in ("select", "move", "rotate", "scale"):
-            return
-        v, g = self.viewport, self.engine.scene.graph
-        hit = v.pickable_at(at)
-        if hit is not None:
-            key, inside = self.ops.key_of(hit) or hit, SO.parents(g)
-            while key in inside:
-                key = inside[key]
-            if key not in self.ops.several() and key not in MK.locked(self.engine.scene):
-                v.pick_at(at)
-        (self.object_menu if self.ops.several() else self.add_menu).popup(v.mapToGlobal(at.toPoint()))
+    def _menu_search(self, rows, hint: str, text: str, at) -> None:
+        """A letter typed in an open menu: the search box over all of the menu's rows."""
+        self.palette.open(lambda: rows, hint, text, self._palette_place(at))
 
     def _palette_place(self, at):
         """The search box opens where the menu was; None (the top middle) when that is outside the window."""
@@ -3025,9 +3030,56 @@ class MainWindow(QMainWindow):
 
     def frame_selected(self) -> None:
         """What is picked fills the view; everything when nothing is."""
-        keys = self.ops.several()
-        if not keys or not self.viewport.frame_object(*keys):
+        keys, key = self.ops.several(), self.loose.picked()
+        if key is not None and (at := self.loose.place(key)) is not None:
+            with self.viewport.glide():
+                if self.viewport.camera.frame(at - 1.0, at + 1.0):
+                    self.viewport._framed()
+            self.viewport.update()
+        elif not keys or not self.viewport.frame_object(*keys):
             self.frame_all()
+
+    def _middle_of_picked(self):
+        """What Orbit Around Selection turns about; None with nothing picked."""
+        import numpy as np
+
+        if (key := self.loose.picked()) is not None:
+            return self.loose.place(key)
+        got = [p for k in self.ops.several() if (p := self.viewport.object_corners(k)) is not None]
+        if not got:
+            return None
+        pts = np.concatenate(got)
+        return 0.5 * (pts.min(0) + pts.max(0))
+
+    def key_context(self, w: QWidget) -> str | None:
+        """The editor of the keymap a widget is; None for the rest (fields, lists, buttons)."""
+        if w is self.viewport:
+            mode = self.edit_mode.mode
+            if mode == "object" and not self.rig.name:
+                if self.viewport.tool == "groom":
+                    return "viewport.groom"
+                if self.workspace == "Cloth" or getattr(self, "cloth_tool", None):
+                    return "viewport.cloth"
+            return "viewport." + ("pose" if self.rig.name else {"object": "model"}.get(mode, mode))
+        for own, context in ((self.node_view, "node_editor"), (self.curves, "graph_editor"), (self.pattern, "pattern")):
+            if w is own:
+                return context
+        return {"MapCanvas": "scene_map", "MapPanel": "scene_map", "SceneDopeSheet": "timeline"}.get(type(w).__name__)
+
+    def show_preferences(self, section: str = "") -> None:
+        """Edit > Preferences (Ctrl+,): one window, open beside the work."""
+        from .preferences_window import PreferencesWindow
+
+        w = self.preferences
+        if w is None or not w.isVisible():
+            if w is not None:
+                w.deleteLater()
+            w = self.preferences = PreferencesWindow(self, self.prefs)
+            w.show()
+        if section:  # (a menu row passes False)
+            w.open_section(section)
+        w.raise_()
+        w.activateWindow()
 
     def hide_others(self) -> list[str]:
         """Shift+H: hide what is not selected. Returns what it hid."""
@@ -3069,6 +3121,7 @@ class MainWindow(QMainWindow):
 
     def deselect(self) -> None:
         self.node_view.select_object(None)
+        self.loose.let_go()
         self.selected = self.selected_node = None
         self.viewport.selected = None
         self.viewport.update()
@@ -3311,7 +3364,7 @@ class MainWindow(QMainWindow):
 
         if self.pending or self.play_timer.isActive() or not live(self.engine.scene):
             return
-        cam = self.viewport.camera
+        cam = self.viewport.camera.lens_view()
         at = cam._key()
         was, rested, asked = self._follow_seen
         self._follow_seen = (at, rested + 1 if at == was else 0, asked)
@@ -3452,6 +3505,8 @@ class MainWindow(QMainWindow):
                 self.shelf.set_tab(self.SHELF_TAB[ws])
 
     def _on_graph_node(self, node_id) -> None:
+        if node_id:
+            self.loose.let_go()
         if node_id in ((self.engine.scene.graph or {}).get("nets") or {}):  # a subnet: its Lens (N3)
             self.selected_node = node_id
             self.selected = None
@@ -3679,6 +3734,9 @@ class MainWindow(QMainWindow):
         link = self.node_view.selected_link()
         if link is not None:
             self._graph_edit("disconnect", source=link["from"], output=link["out"], target=link["to"], input=link["in"])
+            return
+        if (key := self.loose.picked()) is not None and not self._in_nodes():
+            self.loose.delete(key)
             return
         got = self.ops.current()
         many = self.ops.several()
@@ -4362,8 +4420,7 @@ class MainWindow(QMainWindow):
                                               SCENE_FILTER)
         if path and not Path(path).suffix:  # typed "cake": a scene file, which Open lists
             path += ".orrun"
-            if Path(path).exists() and QMessageBox.question(
-                    self, "Save Scene As", f"{Path(path).name} is already there. Replace it?") != QMessageBox.StandardButton.Yes:
+            if Path(path).exists() and not DLG.confirm(self, "Save Scene As", f"{Path(path).name} is already there. Replace it?", "Replace", danger=True):
                 return False
         if path:
             self._save_to(path)
@@ -4541,17 +4598,14 @@ class MainWindow(QMainWindow):
         text = html.escape(result.message())  # an offline error reads "<urlopen error ...>"
         if result.newer:
             text += f'<br><br><a href="{html.escape(result.newer.url, quote=True)}">Open the release page</a>'
-        box = QMessageBox(QMessageBox.Icon.Information, "Check for Updates", text, QMessageBox.StandardButton.Ok, self)
-        box.setTextFormat(Qt.TextFormat.RichText)
-        box.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)
-        box.open()
+        DLG.tell(self, "Check for Updates", text, rich=True, art="file_refresh")
 
     def about(self) -> None:
-        QMessageBox.about(
+        DLG.tell(
             self, "About Orrastra",
             f"<b>Orrastra {__version__}</b><br>Node-based simulation for film. GPL-3.0-or-later.<br><br>"
             "The look follows Blender's default theme, and the icons are Blender's icon set "
-            "(GPL-2.0-or-later, Blender Authors). Orrastra is not affiliated with the Blender Foundation.",
+            "(GPL-2.0-or-later, Blender Authors). Orrastra is not affiliated with the Blender Foundation.", rich=True,
         )
 
     def undo_history(self) -> QMenu | None:
@@ -4579,15 +4633,14 @@ class MainWindow(QMainWindow):
         six common keys did nothing at all)."""
         from . import keymap as KM
 
-        mode = self.edit_mode.mode
-        context = "viewport." + ("pose" if self.rig.name else {"object": "model"}.get(mode, mode))
+        context = self.key_context(self.viewport)
         text = QKeySequence(e.keyCombination()).toString()
         k = KM.lookup(context, text) if text and context in KM.CONTEXTS else None
         if k is None or k.status != "planned":
             super().keyPressEvent(e)
             return
         there = next((o for o in KM.KEYMAP if o.context == "viewport.edit" and o.status == "live" and o.keys == k.keys), None)
-        if there is not None and mode == "object":
+        if there is not None and self.edit_mode.mode == "object":
             self.notice(f"{k.action} ({text}) works in Edit mode: select a shape and press Tab first", 5000)
         else:
             self.notice(f"{k.action} ({text}) is not in the app yet", 4000)
@@ -4799,6 +4852,10 @@ class MainWindow(QMainWindow):
         self.viewport.set_view(name)
         self.view_buttons[name].setChecked(True)
 
+    def toggle_ortho(self) -> None:
+        self.viewport.toggle_ortho()
+        self._stage_sync()
+
     def frame_all(self) -> None:
         self.viewport.frame_all()
 
@@ -4823,9 +4880,12 @@ class MainWindow(QMainWindow):
         if mode in self.shading_buttons:  # Rendered has a button only if Orrastra Render was in at start
             self.shading_buttons[mode].setChecked(True)
         stage = getattr(self, "stage", None)
-        if stage is not None:
+        main = stage is None or self.area_layouts.is_main()
+        if stage is not None and main:
             stage.set_view_mode(mode)
-        if self.settings is not None:
+        elif stage is not None:
+            self.area_layouts.sync()
+        if self.settings is not None and main:
             self.settings.setValue("viewport/shading", mode)
         self.notice(f"{dict((k, l) for k, _, l, _ in shadings())[mode]} shading", 2000)
         self._show_heat_scale()
@@ -5044,7 +5104,7 @@ class MainWindow(QMainWindow):
         if isinstance(self.selected, str) and self.selected and self._in_scene_map(self.selected):
             args["subject"] = self.selected
         if not getattr(self.engine.scene.render, "camera", None):
-            args["eye"] = [float(x) for x in self.viewport.camera.eye()]
+            args["eye"] = [float(x) for x in self.viewport.camera.lens_view().eye()]
         self.send_args("apply_light_preset", args)
         if self.viewport.shading not in self.LIGHT_VIEWS:
             self.set_shading("lit")
@@ -5104,11 +5164,18 @@ class MainWindow(QMainWindow):
         """None, "viewport" or the maximized dock."""
         return getattr(self, "_max_area", None)
 
+    def _area(self, do) -> None:
+        if self.stage is not None:
+            do(self.area_layouts)
+
     def toggle_maximize(self, area=None) -> None:
         """The area fills the window (and back), like Blender's maximize area. Ctrl+Space picks the area
         under the mouse; each area's header has a button; with no area given, the viewport."""
         if area is self.node_dock and getattr(self, "stage", None) is not None:
             self.toggle_graph_full()  # Stage: the Graph's full view (the shot in an inset)
+            return
+        if (getattr(self, "stage", None) is not None and getattr(self, "_max_state", None) is None
+                and (area is None or area == "viewport") and self.area_layouts.fill()):
             return
         if (getattr(self, "stage", None) is not None and getattr(self, "_max_state", None) is None
                 and (area is None or area == "viewport")):
@@ -5571,7 +5638,7 @@ class MainWindow(QMainWindow):
                   hint="Animate it without keys: pick where it goes and how many seconds it takes (move from here to there, tween, travel, fly, slide)"),
             Entry("Rename object", "Object", self.rename_selected, "F2"),
             Entry("Join the picked shapes", "Object", self.ops.join, "Ctrl+J"),
-            Entry("Insert keyframe", "Object", self.ops.key, "I", hint="Key the picked object's location, rotation and scale at this frame"),
+            Entry("Insert keyframe", "Object", self.act_key.trigger, "I", hint="Key the picked object's location, rotation and scale at this frame"),
             Entry("Add rigid box node", "Node", lambda: self.add_object("rigid_box"), "Tab"),
             Entry("Add breakable wall node", "Node", lambda: self.add_object("breakable"), "Tab"),
             Entry("Add metal sheet", "Object", lambda: self.add_object("metal_sheet")),
@@ -5901,9 +5968,9 @@ class MainWindow(QMainWindow):
     def edit_marker(self, frame: int) -> None:
         """Double-click on the ruler: name (or rename) the marker at a frame."""
         existing = next((m for m in self.engine.scene.markers if m["frame"] == frame), None)
-        name, ok = QInputDialog.getText(self, "Marker", f"Name for frame {frame}:",
-                                        text=existing["name"] if existing else "")
-        if ok:
+        name = DLG.ask_name(self, "Rename Marker" if existing else "Add Marker", f"Name for frame {frame}", existing["name"] if existing else "",
+                            "Rename" if existing else "Add", empty=True)
+        if name is not None:
             self.send("add_marker", frame=frame, name=name, note=existing["note"] if existing else "")
 
     def go_to(self, frame: int) -> None:
@@ -6204,6 +6271,8 @@ class MainWindow(QMainWindow):
             self.anim_node = None
             self.selected = self.viewport.selected = None
             self.node_view.select_object(None)
+            if self.stage is not None:
+                QTimer.singleShot(0, self, self.area_layouts.scene_came)
         if name in ("create_object", "create_pattern", "load_garment_preset") and origin == "UI":
             self.ops.say_what_passes_through()
         if name == "create_window" and origin == "UI" and isinstance(result, dict):
@@ -6252,6 +6321,7 @@ class MainWindow(QMainWindow):
                 self.lighting_panel.reload()
             if lit or name in ("undo", "redo", "new_scene", "load_scene"):
                 self._refresh_handles()  # the picked lamp's handle where the lamp now is
+                self._lamps_changed()
                 self.viewport.update()  # Lit and Rendered follow the scene's lighting
                 self._show_light()
         if getattr(self, "camera_view", None) is not None and changes_scene(name) or name in (*CAMERA_COMMANDS, *PHOTO_COMMANDS, "add_marker", "remove_marker", "set_render_settings"):
@@ -6836,6 +6906,8 @@ class MainWindow(QMainWindow):
             empty.setFlags(Qt.ItemFlag.NoItemFlags)
             empty.setForeground(0, QColor(TOKENS["text.dim"]))
             self.outliner.addTopLevelItem(empty)
+        self.loose.shake()
+        self.loose.rows()
         self._hang_rows(scene)
         self._mark_rows()
         self._type_on(typing)
@@ -6906,6 +6978,10 @@ class MainWindow(QMainWindow):
         item.setToolTip(2, "In the final render. Click to leave it out" if on else "Not in the final render. Click to put it in")
 
     def _on_outliner_click(self, item: QTreeWidgetItem, column: int) -> None:
+        loose = item.data(0, LOOSE_ROW)
+        if loose and is_lamp(loose) and column == 1:
+            self.send("set_light", name=self.loose.name(loose), enabled=not (self.loose.lamp(loose) or {}).get("enabled", True))
+            return
         name = item.data(0, Qt.UserRole)
         if name and column == 1:
             if name in self.viewport.unseen and name not in self.viewport.hidden:  # switched off in its Visibility settings
@@ -7094,6 +7170,10 @@ class MainWindow(QMainWindow):
 
     def rename_selected(self) -> None:
         """F2: type a new name in the picked object's row."""
+        if (key := self.loose.picked()) is not None:
+            if (it := self.loose.row(key)) is not None:
+                self._rename_row(it)
+            return
         got = self.ops.picked("rename it")
         if got is None:
             return
@@ -7109,17 +7189,15 @@ class MainWindow(QMainWindow):
     def _row_menu(self, at) -> None:
         """A right click on a row: the row is picked, and what can be done with it."""
         it = self.outliner.itemAt(at)
-        if it is not None and it.data(0, GROUP_ROW):
-            self.ops.popup(lambda m: self._fill_group_row(m, it.data(0, GROUP_ROW)))
-            return
+        where = self.outliner.viewport().mapToGlobal(at)
         if it is None:  # the empty part of the list
-            self.ops.popup(self.ops.fill_group)
-            return
-        if not self._row_key(it):
-            return
-        if not it.isSelected():
-            self.outliner.setCurrentItem(it)
-        self.object_menu.popup(self.outliner.viewport().mapToGlobal(at))
+            self.menus.list_nothing(where)
+        elif it.data(0, GROUP_ROW):
+            self.menus.list_group(it.data(0, GROUP_ROW), where)
+        elif self._row_key(it):
+            if not it.isSelected():
+                self.outliner.setCurrentItem(it)
+            self.menus.picked(where)
 
     def _fill_group_row(self, m: QMenu, name: str) -> None:
         r = GR.records(self.engine.scene.graph).get(name, {})
@@ -7201,9 +7279,10 @@ class MainWindow(QMainWindow):
             text = it.text(0)
             was = self.outliner.blockSignals(True)
             it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            it.setText(0, self.ops.label(key))  # until the engine has it: a taken name gets a number
+            loose = self.loose.there(key)
+            it.setText(0, self.loose.name(key) if loose else self.ops.label(key))  # until the engine has it: a taken name gets a number
             self.outliner.blockSignals(was)
-            self.ops.rename(key, text)
+            (self.loose if loose else self.ops).rename(key, text)
 
     def _follow_pick(self) -> None:
         """The picked object stays picked when an edit or an undo gives its chain another last step."""
@@ -7230,6 +7309,8 @@ class MainWindow(QMainWindow):
             self._frame_first()
         if self.stage is not None and self.stage.side_page() is None:
             self.toggle_drawer("Lens", True)
+        if name != "duplicate_object" and self.prefs.get("edit.enter_edit") and self.edit_mode.mode == "object":
+            self.edit_mode.set_mode("edit")
 
     def _frame_first(self) -> None:
         """Bring the first shape of a scene into view, once the view has it."""
@@ -7253,10 +7334,26 @@ class MainWindow(QMainWindow):
         v.look_frame = float(self.slider.value())
         try:
             v.empties, v.ties = self.ops.empties(), self.ops.ties()
+            v.lamp_marks = self.loose.marks()
         except (CommandError, G.GraphError, KeyError, ValueError) as e:
-            v.empties, v.ties = [], v.ties[:0]
+            v.empties, v.lamp_marks, v.ties = [], [], v.ties[:0]
             self._log("error", f"empties: {e}", {})
         v.update()
+
+    def _lamps_changed(self) -> None:
+        """After an edit of the lighting: the list when it says something else now, and the lamps drawn in the view."""
+        shown = {it.data(0, LOOSE_ROW): it.text(0) for it in self._list_rows() if is_lamp(it.data(0, LOOSE_ROW) or "")}
+        now = {AT.LIGHT + li["name"]: li["name"] for li in self.loose.lamps()}
+        if shown != now:
+            self._refresh_scene()
+            return
+        for key in now:
+            if (it := self.loose.row(key)) is not None:
+                on = bool((self.loose.lamp(key) or {}).get("enabled", True))
+                self._set_eye(it, on)
+                it.setToolTip(1, "Switch this lamp off" if on else "Switch this lamp on")
+        self.loose.shake()
+        self._refresh_empties()
 
     def _show_several(self, keys: list[str], on: bool) -> None:
         names = self.engine.scene.object_names()
@@ -7275,6 +7372,12 @@ class MainWindow(QMainWindow):
         self.notice(f"{'Showing' if on else 'Hid'} {len(keys)} objects" + ("" if on else ". Alt+H shows everything"), 4000)
 
     def toggle_selected_hidden(self) -> None:
+        key = self.loose.picked()
+        if key is not None and is_lamp(key):
+            on = not (self.loose.lamp(key) or {}).get("enabled", True)
+            self.send("set_light", name=self.loose.name(key), enabled=on)
+            self.notice(f"{self.loose.name(key)} is {'on' if on else 'off'}", 3000)
+            return
         got = self.ops.current()
         many = self.ops.several()
         if len(many) > 1:
@@ -7505,7 +7608,9 @@ class MainWindow(QMainWindow):
 
         v, k = self.viewport, pix.width() / max(1, self.viewport.width())
         w, h = render_shape(self.engine.scene)
-        x, y, w, h = v.camera.layout(v.width(), v.height()) if v.looking_through() else v.view_picture(w / h)
+        vx, vy, vw, vh = v.view_rect()
+        x, y, w, h = v.camera.layout(vw, vh) if v.looking_through() else v.view_picture(w / h)
+        x, y = vx + x, vy + y
         return pix.copy(QRect(round(x * k), round(y * k), round(w * k), round(h * k)).intersected(pix.rect()))
 
     # -- shelf ---------------------------------------------------------------------------------------------
@@ -7652,7 +7757,7 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _row_key(it) -> str | None:
         """The object a row of the list stands for."""
-        return it.data(0, SHAPE_ROW) or it.data(0, MEMBER_ROW) or it.data(0, Qt.UserRole)
+        return it.data(0, SHAPE_ROW) or it.data(0, MEMBER_ROW) or it.data(0, LOOSE_ROW) or it.data(0, Qt.UserRole)
 
     def _on_select(self) -> None:
         keys = []
@@ -7665,6 +7770,9 @@ class MainWindow(QMainWindow):
         last = self._row_key(now) if now is not None else None
         if last and not now.isSelected():  # Ctrl+click took it out (it may have another row, in a group)
             keys = [k for k in keys if k != last]
+        if (one := last or (keys[-1] if keys else None)) is not None and self.loose.there(one):  # a lamp or a camera is picked alone
+            self.loose.pick(one)
+            return
         if keys or self.ops.several():
             self.ops.set_picked(keys, last)
 
@@ -7672,6 +7780,7 @@ class MainWindow(QMainWindow):
         if name not in self.engine.scene.object_names():  # a stale row or node: a queued command removed it
             self.deselect()
             return
+        self.loose.let_go()
         self.selected = name
         self.selected_node = None
         self.viewport.selected = name
@@ -8286,12 +8395,10 @@ class MainWindow(QMainWindow):
         if name is not None:
             self._graph_edit("create_asset", nodes=list(nodes), name=name)
             return
-        dlg = QInputDialog(self)
-        dlg.setWindowTitle("Package as an asset")
-        dlg.setLabelText("Asset name. Parameters you changed from their defaults appear on the asset node;\n"
-                         "the same name again saves a new version. It is also saved to the asset library.")
+        dlg = DLG.NameBox(self, "Package as an Asset", "Asset name", go="Package", words="Parameters you changed from their defaults appear on "
+                          "the asset node. The same name again saves a new version. It is also saved to the asset library.")
         dlg.setAttribute(Qt.WA_DeleteOnClose)
-        dlg.textValueSelected.connect(lambda t: t.strip() and self._graph_edit("create_asset", nodes=list(nodes),
+        dlg.done_with.connect(lambda t: t.strip() and self._graph_edit("create_asset", nodes=list(nodes),
                                                                               name=t.strip()))
         self.asset_dialog = dlg
         dlg.open()
@@ -8688,9 +8795,16 @@ class MainWindow(QMainWindow):
         # top centre, in the row of the view's own controls (Blender's header); a narrow view gives it the next row
         left, right = st.hud_left.geometry().right() + 12, st.hud_right.x() - 12
         y = st.hud_y() + (st.hud_left.height() - bar.height()) // 2
-        x = max(left, st.shot_rect().center().x() - bar.width() // 2)
+        area = st.split.main_rect()
+        room = st.shot_rect() if area is None else area
+        if area is not None:
+            y += area.top() + 3 - st.hud_y()
+        x = max(left, room.center().x() - bar.width() // 2)
         if x + bar.width() > right:
-            x, y = max(st.left_x(), st.shot_rect().center().x() - bar.width() // 2), y + st.hud_left.height() + 2
+            low = max(st.left_x(), room.left() + 6)
+            x, y = max(low, room.center().x() - bar.width() // 2), y + st.hud_left.height() + 2
+            if area is not None and x + bar.width() > st.axis_ball.x():  # a narrow area: a row of its own under the view's text
+                x, y = low, st.view_text.geometry().bottom() + 4
         bar.move(x, y)
 
     def handle_target(self, graph: dict | None = None) -> str | None:
@@ -9218,9 +9332,10 @@ class MainWindow(QMainWindow):
     def _light_gizmo(self):
         """The lamp the Lighting card has picked, as a stage handle, while the Light verb is lit; else None."""
         p = getattr(self, "lighting_panel", None)
-        if p is None or getattr(self, "_bench_verb", None) != "Light":
+        light = getattr(self, "_bench_verb", None) == "Light"
+        if p is None or not light and not is_lamp(self.loose.picked() or ""):
             return None
-        if p.tabs.currentWidget() is p.night_tab:  # the Night page: the picked moon
+        if light and p.tabs.currentWidget() is p.night_tab:  # the Night page: the picked moon
             from .night_handles import MoonGizmo
 
             moon = p.night_tab.moon()
@@ -9245,7 +9360,7 @@ class MainWindow(QMainWindow):
 
     def _on_light_handle(self, gizmo, part: str, args: dict, final: bool) -> None:
         cam = getattr(self.viewport, "camera", None)
-        values = gizmo.drag_values(part, args, cam, max(1, self.viewport.height()))
+        values = gizmo.drag_values(part, args, cam, self.viewport.view_height())
         if not final:
             gizmo.preview(values)
             self.status_left.setText(f"{gizmo.node}: " + "  ".join(f"{k} {_fmt_value(v)}" for k, v in values.items()))
@@ -9701,14 +9816,11 @@ class MainWindow(QMainWindow):
         prev = getattr(self, "expression_dialog", None)
         if prev is not None:
             prev.close()
-        dlg = QInputDialog(self)
-        dlg.setWindowTitle(f"Expression for {node}.{chan}")
-        dlg.setLabelText("F = frame, T = seconds, value = keyed value, ch(\"node.param\") reads another parameter.\n"
-                         "Functions: sin cos sqrt abs min max clamp lerp fit smoothstep noise rand floor ceil round…\n"
-                         "Leave empty to remove the expression.")
-        dlg.setTextValue(old)
+        dlg = DLG.NameBox(self, f"Expression for {node}.{chan}", "Expression", old, "Set", empty=True, words="F = frame, T = seconds, value = keyed "
+                          "value, ch(\"node.param\") reads another parameter.\nFunctions: sin cos sqrt abs min max clamp lerp fit smoothstep "
+                          "noise rand floor ceil round…\nLeave it empty to remove the expression.")
         dlg.setAttribute(Qt.WA_DeleteOnClose)
-        dlg.textValueSelected.connect(lambda t: self._anim_edit("set_expression", node, chan, expression=t))
+        dlg.done_with.connect(lambda t: self._anim_edit("set_expression", node, chan, expression=t))
         self.expression_dialog = dlg
         dlg.destroyed.connect(lambda *_: setattr(self, "expression_dialog", None))
         dlg.open()
@@ -10235,7 +10347,12 @@ class MainWindow(QMainWindow):
                 self.toggle_maximize(self.node_dock)  # maximized: any call restores
             self.node_view.set_full_view(on)
             return
-        self.stage.full = {"Graph"} if on else set()
+        leaf = self.stage.split.areas.showing("Graph")
+        if leaf is not None:  # in an area: that area takes the room
+            if (self.stage.split.full == leaf.id) != on:
+                self.stage.split.fill(leaf.id)
+        else:
+            self.stage.full = {"Graph"} if on else set()
         if on and "Graph" not in self.stage_open:
             self.toggle_drawer("Graph", True)
         self.node_view.drawer = not on  # full view: zoom levels follow the zoom, framing keeps mid
@@ -10294,6 +10411,7 @@ class MainWindow(QMainWindow):
                                      self.stage_menu)
             self.stage.on_place = self._stage_placed
             self.stage.on_split = self.split_drawer
+            self.area_layouts = AreaLayouts(self)
             self.stage.undo_btn.clicked.connect(self.undo)
             self.stage.redo_btn.clicked.connect(self.redo)
             self.stage.play_btn.clicked.connect(self.toggle_play)
@@ -10309,7 +10427,7 @@ class MainWindow(QMainWindow):
                 self.stage.add_view_menu(word, menu, tip)
             self.stage.show_btn.clicked.connect(lambda: self._overlay_menu().popup(QCursor.pos()))
             nav, ball = self.stage.nav_buttons, self.stage.axis_ball
-            nav["zoom"].on_drag = lambda _dx, dy: self.viewport.nav_drag("zoom", 0, dy)
+            nav["zoom"].on_drag = lambda dx, dy: self.viewport.nav_drag("zoom", dx, dy)
             nav["pan"].on_drag = lambda dx, dy: self.viewport.nav_drag("pan", dx, dy)
             nav["frame"].clicked.connect(self.frame_all)
             ball.on_orbit = lambda dx, dy: self.viewport.nav_drag("orbit", dx, dy)
@@ -10318,7 +10436,6 @@ class MainWindow(QMainWindow):
             self.viewport.lift_now = self.stage.view_shift_px  # framing while it is open lifts by what it covers now
             self.viewport.picture_area = self.stage.picture_rect
             self.viewport.picture_ratio = self._render_outline
-            self.viewport.shot_area = self.stage.shot_rect  # several cameras side by side share it
             self.viewport.frame_room = self.stage.shot_size  # a pinned frame: framing fits what the shot keeps
             self.stage.on_bench = self._bench_changed
             self.stage.on_pin_state = self._bench_pin_state
@@ -10374,7 +10491,9 @@ class MainWindow(QMainWindow):
                 self.sel_layer.request_sync()
                 st = self.stage
                 if st is not None:
-                    st.axis_ball.set_basis(*self.viewport.camera.basis())
+                    with self.viewport.as_pane(self.area_layouts.main_view()):
+                        st.axis_ball.set_basis(*self.viewport.camera.basis())
+                    st.split.sync(self.area_layouts.word)
                 if prev is not None:
                     prev()
 
@@ -10427,7 +10546,8 @@ class MainWindow(QMainWindow):
             else:
                 self.centralWidget().layout().removeWidget(panel)
             self.stage.drawers[name].set_body(panel)
-        self.timeline.header.title.hide()  # the drawer already says Timeline
+        self.timeline.header.title.hide()  # the drawer already says Timeline, and its type picker shows the mark
+        self.timeline.header.mark.hide()
         self._stage_window_menu()
         if getattr(self, "_menu_chamfer", None) is None:  # menus share the panels' cut corners and steel edge
             from .stage.glass import MenuChamfer
@@ -10466,9 +10586,23 @@ class MainWindow(QMainWindow):
         self._stage_sync()
         self._update_undo_buttons()
 
+    def _as_numpad(self, e) -> bool:
+        """Preferences > Navigation > Emulate Numpad: a number above the letters does what the number pad's does."""
+        if (not self.prefs.get("nav.emulate_numpad") or not Qt.Key.Key_0 <= e.key() <= Qt.Key.Key_9 or self.edit_mode.mode != "object"
+                or self.rig.name or e.modifiers() not in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ControlModifier)):
+            return False
+        ctrl = "Ctrl+" if e.modifiers() else ""
+        want = QKeySequence(f"{ctrl}Num+{e.key() - Qt.Key.Key_0}")
+        act = next((a for a in self.actions() if want in a.shortcuts()), None)
+        if act is not None:
+            act.trigger()
+        return act is not None
+
     def _view_key(self, e) -> bool:
         """A plain key over the shot (keymap context "viewport"). True: done, or answered with the reason it can't."""
         plain = e.modifiers() in (Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.KeypadModifier)
+        if self._as_numpad(e):
+            return True
         if e.key() == Qt.Key.Key_N and plain:
             self.toggle_drawer("Side")
         elif e.key() == Qt.Key.Key_T and plain and self.stage is not None:
@@ -10480,7 +10614,7 @@ class MainWindow(QMainWindow):
         elif e.key() == Qt.Key.Key_S and plain:
             self.ops.start("scale")
         elif e.key() == Qt.Key.Key_I and plain:
-            self.ops.key()
+            self.act_key.trigger()
         elif e.key() == Qt.Key.Key_F and plain:
             self.frame_selected()
         elif e.modifiers() == Qt.KeyboardModifier.AltModifier and e.key() in (Qt.Key.Key_G, Qt.Key.Key_R, Qt.Key.Key_S):
@@ -10561,7 +10695,13 @@ class MainWindow(QMainWindow):
             return
         is_open = name in self.stage_open
         on = (not is_open) if on is None else on
-        held = self.stage.pinned_names()
+        held = self.stage.held_names()
+        if name in self.stage.split.names():  # in an area of the view: closing it closes the area
+            if not on:
+                self.area_layouts.close_editor(name)
+            elif self.stage.split.full is not None and name not in self.stage.split.editor_rects():
+                self.stage.split.fill(None)
+            return
         if name in held:  # a panel in the pinned frame: open shows its tab, close takes it out of the frame
             if on:
                 if name not in self.stage_open:
@@ -10581,8 +10721,8 @@ class MainWindow(QMainWindow):
                 return
             others = [o for o in self.stage_open if STAGE_DRAWERS[o][0] == STAGE_DRAWERS[name][0] and o not in held]
             gone_ = [o for o in others if drawer_slot(o) == drawer_slot(name)]  # one panel of a kind at a time
-            if len(others) >= LOW_MOST and len(gone_) != 1:
-                gone_ = others[-1:]  # two are side by side: the newest gives its half up
+            if len(others) > 1 and len(gone_) != 1:
+                gone_ = others[-1:]  # several are side by side: the newest gives its place up
             for other in gone_:
                 self.stage_open.remove(other)
             self.stage_open.append(name)
@@ -10605,14 +10745,14 @@ class MainWindow(QMainWindow):
         st = self.stage
         if st is None or name not in st.drawers or name in self.stage_open:
             return
-        held = st.pinned_names()
+        held = st.held_names()
         lows = [n for n in self.stage_open if STAGE_DRAWERS[n][0] == "bottom" and n not in held]
         if st._pinned_low() or not lows:
             self._set_drawer(name, True)
             return
         if self.graph_full:
             self.toggle_graph_full(False)
-        for other in lows[LOW_MOST - 1:]:
+        for other in lows[st.low_most() - 1:]:
             self.stage_open.remove(other)
         self.stage_open.append(name)
         self._stage_apply()
@@ -10736,6 +10876,8 @@ class MainWindow(QMainWindow):
             kept[left] = [n for n in low if n in self.stage_open]
         self._bench_verb = verb.name
         b = self._bench_for(verb.name)
+        inside = self.area_layouts.switch(verb.name)
+        self.area_layouts.opened()
         st.bench = b
         st.full = set()  # a Graph full view belongs to the bench it was opened on
         if hasattr(self, "node_view") and self.node_view.full_view:
@@ -10743,7 +10885,7 @@ class MainWindow(QMainWindow):
             self.node_view.set_full_view(False)
             if hasattr(self, "graph_full_btn"):
                 self.graph_full_btn.setText("Full view")
-        from .stage.bench import can_pin
+        from .stage.bench import can_pin, default_bench
 
         if b.edge and can_pin(st.host.width()):
             pinned = [st.drawer_of(n) for n in b.pinned()]
@@ -10752,7 +10894,7 @@ class MainWindow(QMainWindow):
             pinned = []
             for a in b.active:
                 n = st.drawer_of(a)
-                if n in STAGE_DRAWERS and drawer_slot(n) not in sides:
+                if n in STAGE_DRAWERS and drawer_slot(n) not in sides and (n in verb.drawers or b != default_bench(verb.name)):
                     sides.add(drawer_slot(n))
                     pinned.append(n)
         else:
@@ -10760,7 +10902,7 @@ class MainWindow(QMainWindow):
         own = list(b.floating) if b.edge else list(verb.drawers)
         if not b.edge and verb.name in kept:
             own = [n for n in own if n not in low] + kept[verb.name]
-        opened = pinned + own
+        opened = pinned + own + inside
         self._bench_prev = set(pinned)
         self._bench_pinning = st.pin_lay() is not None
         QTimer.singleShot(0, self, self._sync_map_card)  # Terrain: the map as an inset card (bible v3 section 7)
@@ -10840,6 +10982,8 @@ class MainWindow(QMainWindow):
             if self.settings is not None:
                 self.settings.setValue(f"stage/bench/{verb}", b.to_json())
         pinned = {st.drawer_of(n) for n in b.pinned()} if b.edge else set()
+        for n in pinned & st.split.names():  # pinned now: its area closes
+            self.area_layouts.close_editor(n)
         prev = getattr(self, "_bench_prev", set())
         keep = [n for n in self.stage_open if n in pinned or n in b.floating or n not in prev]
         self.stage_open = list(dict.fromkeys(keep + sorted(pinned - set(keep))))
@@ -11072,10 +11216,15 @@ class MainWindow(QMainWindow):
         saved = "saving…" if self._saving else "not saved" if self.unsaved() else "saved" if self.scene_path else ""  # "": a new scene
         cached = self.last_cooked if self.frames and self.last_cooked > 0 else None
         self.stage.set_scene(self.scene_label.text(), saved, cached, getattr(self, "_baked_frames", 0))
-        fov = getattr(getattr(self.viewport, "camera", None), "fov", None)  # vertical, on 36 x 24 film
-        name = str(getattr(self.viewport.camera, "name", "") or "") if self.viewport.looking_through() else ""
-        local = " (Local)" if self.viewport.away else ""
-        lens = f"{self._view_word()}{local} {round(12.0 / math.tan(fov / 2))}mm" if fov else "Perspective"
+        with self.viewport.as_pane(self.area_layouts.main_view()):  # the header is the main view's
+            fov = getattr(getattr(self.viewport, "camera", None), "angle", None)  # vertical, on 36 x 24 film
+            name = str(getattr(self.viewport.camera, "name", "") or "") if self.viewport.looking_through() else ""
+            local = " (Local)" if self.viewport.away else ""
+            lens = f"{self._view_word()}{local} {round(12.0 / math.tan(fov / 2))}mm" if fov else "Perspective"
+            if self.viewport.camera.ortho:
+                side = self._view_word()
+                lens = f"{'User ' if side == 'Orthographic' else side + ' '}Orthographic{local}"
+        self.area_layouts.sync()
         self.stage.set_camera((name if len(name) < 25 else name[:23] + "…") or lens)
         self._outline()
         picked = self.selected or self.selected_node  # an object, or a node (a field surface picks its node)
@@ -11154,7 +11303,7 @@ class MainWindow(QMainWindow):
         for i, (back, front) in enumerate((("Right", "Left"), ("Back", "Front"), ("Top", "Bottom"))):
             if abs(f[i]) > 0.997:
                 return back if f[i] < 0 else front
-        return "Perspective"
+        return "Orthographic" if self.viewport.camera.ortho else "Perspective"
 
     def _look_along(self, axis: str, sign: int) -> None:
         """A click on the axis ball: look at the scene from that end of the axis, as in Blender."""
@@ -11166,11 +11315,13 @@ class MainWindow(QMainWindow):
         for b in self.view_buttons.values():
             b.setChecked(False)
         views.setExclusive(True)
-        if axis == "z":
-            cam.yaw, cam.pitch = math.radians(90.0), math.radians(85.9) * sign
-        else:
-            cam.yaw = math.radians({("x", 1): 180.0, ("x", -1): 0.0, ("y", 1): -90.0, ("y", -1): 90.0}[(axis, sign)])
-            cam.pitch = 0.0
+        with self.viewport.glide():
+            if axis == "z":
+                cam.yaw, cam.pitch = math.radians(90.0), math.radians(90.0) * sign
+            else:
+                cam.yaw = math.radians({("x", 1): 180.0, ("x", -1): 0.0, ("y", 1): -90.0, ("y", -1): 90.0}[(axis, sign)])
+                cam.pitch = 0.0
+            cam.to_axis(self.viewport.nav["auto_perspective"])
         self.viewport.update()
         self._stage_sync()
 
@@ -11192,6 +11343,7 @@ class MainWindow(QMainWindow):
         m.addAction(self.act_handles)
         return m
 
+    preferences = None  # the open Preferences window
     ask_to_save = False  # the app turns it on (app/__main__.py); a test's window closes without a question
     _close_when_saved = False
     _saving = False  # Ctrl+S was pressed and the file is not written yet
@@ -11205,7 +11357,7 @@ class MainWindow(QMainWindow):
     def _may_close(self, ask=None) -> bool:
         """Ask about unsaved changes before closing. True: close now. Save closes once the file is written.
         ``ask() -> "save" | "discard" | "cancel"`` replaces the dialog in tests."""
-        if not self.ask_to_save or not self.unsaved():
+        if not self.ask_to_save or not self.prefs.get("save.prompt") or not self.unsaved():
             return True
         choice = (ask or self._ask_save)()
         if choice == "save":
@@ -11219,13 +11371,7 @@ class MainWindow(QMainWindow):
 
     def _ask_save(self) -> str:
         name = Path(self.scene_path).name if self.scene_path else "this scene"
-        box = QMessageBox(QMessageBox.Question, "Save Changes", f"Save changes to {name} before closing?", parent=self)
-        save = box.addButton("Save", QMessageBox.AcceptRole)
-        drop = box.addButton("Don't Save", QMessageBox.DestructiveRole)
-        box.setEscapeButton(box.addButton("Cancel", QMessageBox.RejectRole))
-        box.setDefaultButton(save)
-        box.exec()
-        return "save" if box.clickedButton() is save else "discard" if box.clickedButton() is drop else "cancel"
+        return DLG.ask_save(self, "Save Changes", f"Save changes to {name} before closing?")
 
     def closeEvent(self, e):
         if not self._may_close():
@@ -11365,17 +11511,9 @@ class MainWindow(QMainWindow):
         return "kept" if found else "none"
 
     def _ask_recovery(self, text: str, newer: Path | None = None) -> str:
-        box = QMessageBox(QMessageBox.Question, "Recover Scene", text, parent=self)
-        file = box.addButton(f"Open {newer.name}", QMessageBox.ButtonRole.AcceptRole) if newer is not None else None
-        rec = box.addButton("Recover Older Autosave" if file is not None else "Recover", QMessageBox.ButtonRole.AcceptRole)
-        dis = box.addButton("Discard", QMessageBox.DestructiveRole)
-        box.addButton("Decide Later", QMessageBox.RejectRole)
-        box.setDefaultButton(file or rec)
-        box.setWindowFlag(Qt.WindowStaysOnTopHint)  # it holds the window until answered: never behind another app
-        box.exec()
-        if file is not None and box.clickedButton() is file:
-            return "open"
-        return "recover" if box.clickedButton() is rec else "discard" if box.clickedButton() is dis else "later"
+        rows = [("open", f"Open {newer.name}", "main"), ("recover", "Recover Older Autosave", "")] if newer is not None else [("recover", "Recover", "main")]
+        return DLG.choose(self, "Recover Scene", text, [*rows, ("discard", "Discard", "danger"), ("later", "Decide Later", "cancel")], "recover_last",
+                          on_top=True) or "later"
 
 
 def _clear_layout(layout) -> None:

@@ -85,13 +85,21 @@ class SelectionMarks(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAutoFillBackground(False)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.rects: list[QRectF] = []  # the selected objects on screen
+        self.rects: list[QRectF] = []  # the selected objects on screen, in the live view
         self.hover: QRectF | None = None  # the object under the mouse (not selected)
+        self.areas: list[tuple[QRectF | None, list[QRectF], QRectF | None]] = []  # the same for the views beside it, each in its area
         self.box: QRectF | None = None  # the box being drawn to select what it touches
 
     def set_marks(self, rects: list[QRectF], hover: QRectF | None) -> None:
         if (rects, hover) != (self.rects, self.hover):
             self.rects, self.hover = list(rects), hover
+            self.areas = [(None, self.rects, hover)]
+            self.update()
+
+    def set_views(self, areas: list) -> None:
+        """Marks in several views: (the view's area, its rects, its hover) each."""
+        if areas != self.areas:
+            self.areas = areas
             self.update()
 
     def set_box(self, box: QRectF | None) -> None:
@@ -127,13 +135,26 @@ class SelectionMarks(QWidget):
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing, False)  # crisp, on whole pixels
-        if self.hover is not None:
-            self.brackets(p, marked(self.hover), width=1.0, alpha=0.7)
-        many = len(self.rects) > MANY
-        if len(self.rects) == 1:
-            self.brackets(p, marked(self.rects[0]))
-        elif self.rects:
-            for r in self.rects:
+        for area, rects, hover in self.areas:
+            p.save()
+            if area is not None:
+                p.setClipRect(area)
+            self._paint(p, rects, hover)
+            p.restore()
+        if self.box is not None:
+            for pen in self._pens(1.0):
+                p.setPen(pen)
+                p.drawRect(self.box)
+        p.end()
+
+    def _paint(self, p: QPainter, rects: list[QRectF], hover: QRectF | None) -> None:
+        if hover is not None:
+            self.brackets(p, marked(hover), width=1.0, alpha=0.7)
+        many = len(rects) > MANY
+        if len(rects) == 1:
+            self.brackets(p, marked(rects[0]))
+        elif rects:
+            for r in rects:
                 if many:  # 38 buildings: a dot each, the group bracket carries the rest
                     c = r.center()
                     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
@@ -143,11 +164,6 @@ class SelectionMarks(QWidget):
                     p.setRenderHint(QPainter.RenderHint.Antialiasing, False)
                 else:
                     self.brackets(p, marked(r), arm=6.0, width=1.0)
-            g = self.group()
+            g = group_rect(rects)
             if g is not None:
                 self.brackets(p, g)
-        if self.box is not None:
-            for pen in self._pens(1.0):
-                p.setPen(pen)
-                p.drawRect(self.box)
-        p.end()

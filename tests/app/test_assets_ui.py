@@ -24,6 +24,12 @@ def wait(app, cond, timeout=60):
     wait_until(cond, timeout, pump=app.processEvents)
 
 
+def package_rows(w, node):
+    v = w.node_view
+    m = w.menus.node(v, v.items_by_id[node], False)
+    return [b.text() for a in m.actions() if a.text() == "Package" for b in a.menu().actions()]
+
+
 def test_package_add_and_unpack(app, tmp_path, monkeypatch):
     monkeypatch.setenv("ORRUNFX_ASSET_DIR", str(tmp_path))
     e = Engine()
@@ -36,13 +42,11 @@ def test_package_add_and_unpack(app, tmp_path, monkeypatch):
     w._refresh_scene()
     app.processEvents()
     w.node_view.select_node("lift")
-    menu = w.node_view.add_menu()
-    texts = [a.text() for a in menu.actions()]
-    assert any(t.startswith("Package 1 node") for t in texts)
+    assert "Save as an Asset…" in package_rows(w, "lift")
     w.package_asset(["lift"])  # the dialog never blocks
     dlg = w.asset_dialog
     assert dlg.isVisible()
-    dlg.setTextValue("Lift up")
+    dlg.edit.setText("Lift up")
     dlg.accept()
     wait(app, lambda: not w.busy)
     nodes = e.scene.graph["nodes"]
@@ -52,7 +56,7 @@ def test_package_add_and_unpack(app, tmp_path, monkeypatch):
     assert "Lift up" in [b.text() for a in m.actions() if a.menu() is not None for b in a.menu().actions()]
     assert (tmp_path / "lift_up-v1.orrunasset").is_file()
     w.node_view.select_node(asset)
-    assert "Unpack Asset" in [a.text() for a in w.node_view.add_menu().actions()]
+    assert "Unpack Asset" in package_rows(w, asset)
     w.node_view.unpackRequested.emit(asset)
     wait(app, lambda: not w.busy)
     assert "lift" in e.scene.graph["nodes"] and asset not in e.scene.graph["nodes"]
