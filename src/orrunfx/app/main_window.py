@@ -6549,6 +6549,8 @@ class MainWindow(QMainWindow):
         if name == "terrain_build":
             self._land_held = None
         if name == "terrain_start":
+            if self._land_unwanted:  # Cancel came when the land was already laid: it isn't worked out further than the quick look
+                self._hold_land()
             self._land_fetched()
         if name in TERRAIN_COMMANDS and name not in TERRAIN_READS:  # at once: the land doesn't wait for the simulation's rebuild
             self._refresh_scene()
@@ -8701,14 +8703,13 @@ class MainWindow(QMainWindow):
 
             # a fine paint cook lets a newer change's quick picture through
             with quick.giving_way(lambda: jobs.between("paint-quick"), wanted):
-                if not held:
-                    with progress.reporting(None, lambda: self._new_lands > 0 or jobs.waiting("flags")):
-                        self._land_first(jobs, g, frame)
+                with progress.reporting(None, lambda: self._new_lands > 0 or jobs.waiting("flags")):
+                    first = self._land_first(jobs, land_only, frame)
                 self._land_first_of = land_only
                 with progress.reporting(lambda d, t, m: jobs.tell(self._land_working, land_only, d, t, m), lambda: self._new_lands > 0 or jobs.waiting("flags") or not held and self._land_held is land_only):
-                    return looked_up()
+                    return looked_up(first or rough)
 
-        def looked_up():
+        def looked_up(rough):
             try:
                 status = engine.node_status(frame, g)
             except Exception as e:  # noqa: BLE001 - logged on the UI thread; the view keeps what it shows
@@ -8759,25 +8760,26 @@ class MainWindow(QMainWindow):
         if not jobs.sync:
             self._paint_idle.start()
 
-    def _land_first(self, jobs, g: dict, frame: float) -> None:
-        """On the geometry thread: a changed land shows coarsely at once, while its fine ground is worked out."""
+    def _land_first(self, jobs, g: dict, frame: float):
+        """On the geometry thread: a changed land shows coarsely at once, while its fine ground is worked out. What it shows, if anything new."""
         node = g.get("display")
         if jobs.sync or g["nodes"].get(node, {}).get("type") != "terrain_to_field":
-            return
+            return None
         from .field_store import live_field, shown_live
 
         key = self.engine.node_key(node, frame, g)
         if key == self._land_key:
-            return
+            return None
         jobs.tell(self._land_working, g, 0, 0, "A first look")
         try:
             f = self.engine.rough_ground(node, frame, g)
             live = None if f is None else shown_live(f, node) or live_field(node, f, False)
         except Exception:  # noqa: BLE001 - no first look: the ground itself comes, or says what is wrong
-            return
+            return None
         self._land_key = key
         if live is not None and not jobs.waiting("flags"):
             jobs.tell(self._land_rough, live)
+        return live
 
     def _land_working(self, g: dict, done: int, total: int, message: str) -> None:
         if self._land_held is not g:  # (a last word from work that was just cancelled)
@@ -8787,8 +8789,11 @@ class MainWindow(QMainWindow):
 
     _new_lands = 0  # lands asked for that are not laid yet: the work on the one before makes way
 
+    _land_unwanted = False  # Cancel was pressed while a land was being laid
+
     def _land_fetched(self) -> None:
         self._new_lands = max(0, self._new_lands - 1)
+        self._land_unwanted = False
         if self._fetching_land:
             self._fetching_land = False
             self.terrain_panel.rested()
@@ -8819,8 +8824,12 @@ class MainWindow(QMainWindow):
     def stop_land(self) -> None:
         """Cancel in the Terrain panel: the quick look stays until something changes. A place being fetched is left alone."""
         if self._fetching_land:
+            self._land_unwanted = True
             self.worker.stop_command("terrain_start")
             return
+        self._hold_land()
+
+    def _hold_land(self) -> None:
         self._land_held = self.engine.scene.graph
         self.terrain_panel.rested()
         self.node_view.set_cooking(())

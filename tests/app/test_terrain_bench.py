@@ -232,7 +232,9 @@ def test_cancel_stops_the_work_and_the_next_change_starts_it_again(app, win):
 
 def test_picking_another_land_stops_the_work_on_the_one_before(app, win, monkeypatch):
     import threading
+    import time
 
+    from orrunfx.core import progress
     from orrunfx.core.commands import CommandError
 
     win._stage_verb("Terrain")
@@ -240,8 +242,20 @@ def test_picking_another_land_stops_the_work_on_the_one_before(app, win, monkeyp
     win.geo_jobs.sync = False
     panel = win.terrain_panel
     g = panel.gallery
+    at_work, over = threading.Event(), threading.Event()
+    status = win.engine.node_status
+
+    def endless(*args, **kw):  # land that is never done, however fast the PC is and whatever it still knows from before
+        while threading.current_thread().name == "orrunfx-geo" and not over.is_set():
+            at_work.set()
+            progress.check()
+            time.sleep(0.01)
+        return status(*args, **kw)
+
+    monkeypatch.setattr(win.engine, "node_status", endless)
+    node = win.engine.scene.graph.get("display")
     g.itemClicked.emit(g.item(0))
-    wait_until(lambda: panel.cancel_btn.isVisible() and not win.geo_jobs.idle, 60, pump=app.processEvents)
+    wait_until(lambda: win.engine.scene.graph.get("display") != node and at_work.is_set(), 60, pump=app.processEvents)
     let = threading.Event()
 
     def held_up(**_args):
@@ -251,11 +265,37 @@ def test_picking_another_land_stops_the_work_on_the_one_before(app, win, monkeyp
     monkeypatch.setattr(win.engine, "terrain_start", held_up)
     g.itemClicked.emit(g.item(3))
     wait_until(lambda: win.geo_jobs.idle and not win.terrain_watch.busy(), 60, pump=app.processEvents)  # the new one has the PC to itself
-    assert win._land_done_of is not win.engine.scene.graph
+    at_work.clear()
     let.set()
-    wait_until(lambda: not win.geo_jobs.idle, 60, pump=app.processEvents)  # there is no other land after all: this one goes on
+    wait_until(at_work.is_set, 60, pump=app.processEvents)  # there is no other land after all: this one goes on
+    over.set()
     panel.cancel_btn.click()
     wait_until(lambda: win.geo_jobs.idle, 60, pump=app.processEvents)
+
+
+def test_cancel_just_after_the_land_is_laid_leaves_its_quick_look(app, win, monkeypatch):
+    import threading
+
+    win._stage_verb("Terrain")
+    _settle(app)
+    win.geo_jobs.sync = False
+    panel, start, laid, let = win.terrain_panel, win.engine.terrain_start, threading.Event(), threading.Event()
+
+    def late(**args):
+        out = start(**args)
+        laid.set()
+        let.wait(60)
+        return out
+
+    monkeypatch.setattr(win.engine, "terrain_start", late)
+    panel.gallery.itemClicked.emit(panel.gallery.item(0))
+    wait_until(laid.is_set, 60, pump=app.processEvents)
+    win._on_progress("terrain_start", 1, 2, "")  # (land it still knows from before comes without a word)
+    panel.cancel_btn.click()
+    let.set()
+    wait_until(lambda: not win._new_lands and win.geo_jobs.idle, 60, pump=app.processEvents)
+    assert win._land_held is win.engine.scene.graph and not panel.cancel_btn.isVisible() and not win.terrain_watch.busy()
+    assert win.viewport.overlay_field.node == win.engine.scene.graph["display"]
 
 
 def test_with_a_terrain_the_card_draws_it_and_build_bakes_a_tile(app, win):
