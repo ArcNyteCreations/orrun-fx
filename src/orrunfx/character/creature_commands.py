@@ -41,6 +41,7 @@ class CreatureCommands:
         scene: Any
 
         def _find(self, name: str) -> Any: ...
+        def _rig_character(self, name: str) -> dict: ...
         def _tools_on(self, name: str) -> Any: ...
         def _tools_write(self, label: str, c, **fields) -> None: ...
         def _creator_label(self, label: str) -> None: ...
@@ -195,7 +196,7 @@ class CreatureCommands:
 
     def own_motions(self, name: str) -> dict[str, Any]:
         """The motions a rigged file brought along with character ``name``: [{name, seconds}]."""
-        fps, clips = OB.load_clips(self._find(name).package)
+        fps, clips = OB.load_clips(self._rig_character(name)["package"])
         return {"name": name, "motions": [{"name": k, "seconds": round((len(q) - 1) / fps, 3)} for k, (q, _r) in clips.items()]}
 
     def play_own_motion(self, name: str, motion: str, start: float = 0.0, repeat: int = 1, every: int = 1) -> dict[str, Any]:

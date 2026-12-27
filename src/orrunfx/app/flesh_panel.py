@@ -212,7 +212,7 @@ class FleshPanel(QWidget):
     def _grid() -> QGridLayout:
         g = QGridLayout()
         g.setHorizontalSpacing(8)
-        g.setVerticalSpacing(6)
+        g.setVerticalSpacing(8)
         g.setColumnStretch(1, 1)
         g.setColumnMinimumWidth(0, 104)
         return g

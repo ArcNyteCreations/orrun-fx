@@ -19,6 +19,7 @@ from ..character import controls as CT
 from .head_window import TILE, Tile, _image
 from .pose_page import HAND_WORDS, _button, _faint, _head
 from .stage import dialogs as DLG
+from .glass_tokens import qcolor
 from .theme import TOKENS
 from .ui_results import UiResults
 
@@ -59,7 +60,7 @@ class HandPad(QWidget):
         p.setRenderHints(QPainter.RenderHint.Antialiasing | QPainter.RenderHint.SmoothPixmapTransform)
         if self.picture is not None:
             p.drawImage(QRectF(self.rect()), self.picture)
-        p.setPen(QPen(QColor(0, 0, 0, 200), 1.5))
+        p.setPen(QPen(qcolor(str(TOKENS["rig.dot.edge"])), 1.5))
         for j, at in self.at.items():
             hot = j in (self.over, self.held)
             p.setBrush(QColor(str(TOKENS["handle.hot" if hot else self.colours.get(j, "rig.middle")])))
@@ -126,7 +127,7 @@ class HandWindow(DLG.GlassDialog):
 
     def _build(self) -> None:
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 4, 12, 10)
+        lay.setContentsMargins(12, 4, 12, 12)
         lay.setSpacing(8)
         self.note = _faint()
         lay.addWidget(self.note)

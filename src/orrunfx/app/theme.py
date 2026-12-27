@@ -102,6 +102,10 @@ TOKENS = {
     "handle.hot": "#ffffff",
     # control rig (A6): how much room a joint has left; shape says it too (thick ring, solid box at the limit)
     "rig.room": "#8c9bab",  # steel: plenty of room
+    # what a control can be painted instead of its side's colour (saved in the character as the colour itself, so every theme shows the same)
+    "rig.pick.cyan": "#4cc6e0", "rig.pick.amber": "#f5a82e", "rig.pick.green": "#5fd38a", "rig.pick.pink": "#d77ad0", "rig.pick.blue": "#7fb3ff",
+    "rig.dot.edge": "rgba(0, 0, 0, 0.78)",  # round a dot on the head and hand pictures
+    "rig.dot.track": "rgba(0, 0, 0, 0.47)",  # under the lines that show how far a dot goes
     "rig.left": "#45b4ff", "rig.right": "#ff8f42", "rig.middle": "#a5e84a",  # the controls of the body's left, right and middle
     "rig.near": "#ffe03a",  # yellow: nearing what the body can do
     "rig.limit": "#f0503f",  # red: at the limit

@@ -74,7 +74,7 @@ class DriverWindow(DLG.GlassDialog):
         self.bump: dict[str, Any] = {"joint": "l_uparm", "side": "front", "push": 1.0, "radius": 8.0, "name": ""}  # centimetres
         self.pose_file: float | None = None  # the frame a body was last written at
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 4, 12, 10)
+        lay.setContentsMargins(12, 4, 12, 12)
         self.note = _faint("Pick a person to add shapes and drivers.")
         lay.addWidget(self.note)
         self.scroller = QScrollArea()
@@ -126,7 +126,7 @@ class DriverWindow(DLG.GlassDialog):
         page = QWidget()
         self.v = QVBoxLayout(page)
         self.v.setContentsMargins(0, 0, 8, 0)
-        self.v.setSpacing(6)
+        self.v.setSpacing(8)
         self._shapes()
         self._adding()
         self.v.addWidget(_head("What moves what"))
@@ -370,7 +370,7 @@ class DriverWindow(DLG.GlassDialog):
     def _line(self, *what, before: int = 18) -> None:
         row = QHBoxLayout()
         row.setContentsMargins(before, 0, 0, 0)
-        row.setSpacing(6)
+        row.setSpacing(8)
         for w in what:
             row.addWidget(w, 1 if isinstance(w, QComboBox | QLineEdit) else 0)
         self.v.addLayout(row)

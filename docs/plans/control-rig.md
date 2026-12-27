@@ -75,4 +75,7 @@ Bodies made before this have to be made or imported again.
   knee of the app-made woman, and a bent knee has its point back.
 - Arms now go out of the trunk after the legs are placed. Before, they were tested against hips and thighs standing straight.
 
+Known gap: the small muscles between the hand's bones, which spread the fingers, are fixed to the wrong fingers in the anatomy data, so the
+ring finger spreads without a muscle pulling. The anatomy check warns about it.
+
 Not built: Blender's Camera Solver, Follow Track, Object Solver, Transform Cache and Geometry Attribute constraints.

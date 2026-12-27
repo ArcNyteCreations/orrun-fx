@@ -36,6 +36,7 @@ from ..character import face as F
 from ..character import face_rig as FR
 from .pose_page import _button, _faint, _head
 from .stage import dialogs as DLG
+from .glass_tokens import qcolor
 from .theme import TOKENS
 from .ui_results import UiResults
 
@@ -91,14 +92,13 @@ class FacePad(QWidget):
             at = self.spot(d)
             c = QColor(str(TOKENS["handle.hot" if d in (self.over, self.held) else SIDE_TOKEN[FR.DOTS[d].side]]))
             if d in (self.held, self.over, self.on):  # how far it goes, each way it can
-                p.setPen(QPen(QColor(0, 0, 0, 120), 3))
-                for pen in (QPen(QColor(0, 0, 0, 120), 3), QPen(c, 1)):
+                for pen in (QPen(qcolor(str(TOKENS["rig.dot.track"])), 3), QPen(c, 1)):
                     p.setPen(pen)
                     for way, (axis, sign) in FR.WAYS.items():
                         if getattr(FR.DOTS[d], way):
                             p.drawLine(home, home + (QPointF(sign * REACH, 0) if axis == 0 else QPointF(0, -sign * REACH)))
             r = 6.0 if d in (self.held, self.over, self.on) else 4.5
-            p.setPen(QPen(QColor(0, 0, 0, 200), 1.5))
+            p.setPen(QPen(qcolor(str(TOKENS["rig.dot.edge"])), 1.5))
             p.setBrush(c)
             p.drawEllipse(at, r, r)
         p.end()
@@ -212,7 +212,7 @@ class HeadWindow(DLG.GlassDialog):
     # -- how it is laid out ---------------------------------------------------------------------------------------------
     def _build(self) -> None:
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 4, 12, 10)
+        lay.setContentsMargins(12, 4, 12, 12)
         lay.setSpacing(8)
         self.note = _faint()
         lay.addWidget(self.note)
@@ -260,7 +260,7 @@ class HeadWindow(DLG.GlassDialog):
         inner, g = QWidget(), QGridLayout()
         g.setContentsMargins(0, 0, 8, 0)
         g.setHorizontalSpacing(8)
-        g.setVerticalSpacing(3)
+        g.setVerticalSpacing(4)
         g.setColumnStretch(1, 1)
         g.setColumnStretch(2, 1)
         inner.setLayout(g)

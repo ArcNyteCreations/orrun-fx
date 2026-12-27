@@ -91,7 +91,7 @@ class BreathWindow(DLG.GlassDialog):
 
     def _build(self) -> None:
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 4, 12, 10)
+        lay.setContentsMargins(12, 4, 12, 12)
         lay.setSpacing(8)
         self.note = _faint()
         lay.addWidget(self.note)

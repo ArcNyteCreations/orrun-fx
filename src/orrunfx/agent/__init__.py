@@ -137,7 +137,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "activate_object", "object_place", "place_object", "transform_object", "transform_objects", "duplicate_object",
                 "duplicate_objects", "remove_object", "remove_objects", "key_object", "key_objects", "clear_transforms", "find_objects", "attach_object",
                 "detach_object", "object_attachment", "character_joints", "group_objects", "ungroup_objects", "set_group", "remove_group",
-                "list_groups", "combine_objects", "join_objects",
+                "list_groups", "combine_objects", "join_objects", "joint_objects",
                 # aim at, travel along, trail behind (docs/CONSTRAINTS.md)
                 "add_constraint", "set_constraint", "remove_constraint", "object_constraints"),
     # let things fall and settle, drop piles, reference pictures, ropes, cables and chains (docs/PLACING.md)

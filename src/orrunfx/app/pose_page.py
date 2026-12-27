@@ -44,7 +44,7 @@ LEAD_WORDS = {0.0: ("Its joints (FK)", "Turn the shoulder, elbow and wrist one b
                                       "a hand on a table, a foot on a pedal. Nothing moves at the frame you switch")}  # fmt: skip
 FOLLOWS = {"world": "The world", "root": "The hips", "c_spine3": "The chest", "c_head": "The head"}
 LOOKS = {"": "Usual shape", "ring": "Ring", "body": "Wide ring", "box": "Box", "dot": "Dot", "diamond": "Diamond", "cross": "Cross", "arrow": "Arrow"}
-COLOURS = {"": "By side", "#4cc6e0": "Cyan", "#f5a82e": "Amber", "#5fd38a": "Green", "#d77ad0": "Pink", "#7fb3ff": "Blue"}
+COLOURS = {"": "By side", **{str(TOKENS[f"rig.pick.{c.lower()}"]): c for c in ("Cyan", "Amber", "Green", "Pink", "Blue")}}
 MAP_H = 210
 
 
@@ -170,7 +170,7 @@ class PosePage(QWidget):
         self.sliders: dict[str, QSlider] = {}
         outer = QVBoxLayout(self)
         outer.setContentsMargins(8, 4, 8, 4)
-        outer.setSpacing(6)
+        outer.setSpacing(8)
         self.who = QLabel()
         self.who.setObjectName("title")
         outer.addWidget(self.who)
@@ -203,7 +203,7 @@ class PosePage(QWidget):
         page.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.lay = QVBoxLayout(page)
         self.lay.setContentsMargins(0, 4, 4, 8)
-        self.lay.setSpacing(6)
+        self.lay.setSpacing(8)
         if name is None:
             self.who.setText("Pose")
             self.lay.addWidget(_faint("Select a character to pose it. Every joint gets a control on the body: drag it, or pick it and turn its rings."))
@@ -422,7 +422,7 @@ class PosePage(QWidget):
             return
         card = CT.on_card(lim, own.turns)
         grid = QGridLayout()
-        grid.setHorizontalSpacing(6)
+        grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(2)
         grid.setColumnStretch(0, 1)
         locks = obj.get("rig", {}).get("locks", {})

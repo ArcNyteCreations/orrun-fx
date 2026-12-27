@@ -77,7 +77,7 @@ class CreatureWindow(DLG.GlassDialog):
         self.tokens: dict[str, str] = {}
         self._rest: tuple | None = None
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(12, 4, 12, 10)
+        lay.setContentsMargins(12, 4, 12, 12)
         self.scroller = QScrollArea()
         self.scroller.setWidgetResizable(True)
         self.scroller.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -142,7 +142,7 @@ class CreatureWindow(DLG.GlassDialog):
         page = QWidget()
         self.v = QVBoxLayout(page)
         self.v.setContentsMargins(0, 0, 8, 0)
-        self.v.setSpacing(6)
+        self.v.setSpacing(8)
         if self.motions:
             self._own_motions()
         if self.made:
@@ -180,7 +180,7 @@ class CreatureWindow(DLG.GlassDialog):
     def _new(self) -> None:
         self.v.addWidget(_head("Make something else posable" if self.made or self.motions else "What to make posable"))
         g = QGridLayout()
-        g.setHorizontalSpacing(10)
+        g.setHorizontalSpacing(12)
         rows = self._sources()
         if self.source not in {k for k, _ in rows}:
             self.source = FILE

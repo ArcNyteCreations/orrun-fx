@@ -196,7 +196,7 @@ class _One(QWidget):
             label, tip = ("Curve", "The curve it goes along") if curve else ("Surface", "The mesh it stays on") if self.c["type"] == "shrinkwrap" else ("Target", "What it looks at")
         line = QHBoxLayout()
         line.setContentsMargins(8, 0, 0, 0)
-        line.setSpacing(6)
+        line.setSpacing(8)
         lab = QLabel(label)
         lab.setMinimumWidth(84)
         lab.setToolTip(tip or label)
@@ -361,7 +361,7 @@ class _One(QWidget):
         box = QWidget()
         lay = QVBoxLayout(box)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(3)
+        lay.setSpacing(4)
         put = lambda rows: self.set(targets=rows or None)  # noqa: E731
         for i, t in enumerate(ts):
             line = QHBoxLayout()
@@ -449,7 +449,7 @@ class Made(QWidget):
     def row(self, text: str, tip: str, w: QWidget, k: str, *more: QWidget) -> None:
         line = QHBoxLayout()
         line.setContentsMargins(8, 0, 0, 0)
-        line.setSpacing(6)
+        line.setSpacing(8)
         lab = QLabel(text)
         lab.setMinimumWidth(84)
         line.addWidget(lab)
