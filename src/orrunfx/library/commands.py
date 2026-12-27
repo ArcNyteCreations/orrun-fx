@@ -215,12 +215,12 @@ class LibraryCommands:
 
     # -- placing ---------------------------------------------------------------------------------------------------
     def library_place(self, ref: str, position: list | None = None, target: str = "", resolution: str = "2k") -> dict:
-        """Add a library item to the scene, as one undo step. An object, model, effect or terrain stands with the
+        """Add a library item to the scene, as one undo step. An object, model or effect stands with the
         middle of its underside at ``position`` [x, y, z] (default: where it was saved, or the origin). A material
         paints the field node ``target`` (default: the shown one); a free one downloads its maps at ``resolution``,
         and so does a ready-made model (prop:...: furniture, tools, animals) the first time.
         Lighting and skies light the shot. A scene opens in place of the open one, or with ``position`` joins it as
-        a reference. A rig part is fitted to ``target``. ``ref`` may name a version (saved:<id>@2). A placed copy never changes when a newer version is
+        a reference. A landform is laid round the origin, in place of the land that is shown. A rig part is fitted to ``target``. ``ref`` may name a version (saved:<id>@2). A placed copy never changes when a newer version is
         saved. Returns what was made."""
         pos = _point(position)
         prefix, _, key = str(ref).partition(":")
@@ -303,34 +303,16 @@ class LibraryCommands:
         return r["name"], {"nodes": made, **_plain_ground()}
 
     def _place_terrain(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
-        r = SRC.lookup(f"terrain:{key}")
-        from ..terrain import presets as TP
+        """A landform, laid as the Terrain page lays it: all of it, round the middle of the world, in place of the land that is shown."""
+        from ..terrain.watch import shown_node
 
-        made: list[str] = []
-
-        def change(g):
-            t = g.add_node("terrain_preset", g.unique_id(key), {"preset": key})
-            x, y = g.nodes[t]["pos"]
-            f = g.add_node("terrain_to_field", g.unique_id(f"{key}_field"), {"near": 0.0625, "radius": 5.0},
-                           pos=[x + 220.0, y])  # quick to stand there; Build and the node make it finer
-            g.connect(t, "terrain", f, "terrain")
-            made.extend((t, f))
-            last = f
-            kind = TP.rocks_of(key)
-            if kind:  # the preset scatters rocks: a few different ones of its own stone
-                k = g.add_node("rock_preset", g.unique_id(f"{key}_rocks"), {"preset": kind, "count": 4, "variants": 4, "detail": 1.0},
-                               pos=[x, y + 160.0])
-                g.connect(k, "field", f, "rocks")
-                made.append(k)
-            if pos is not None and any(pos):
-                m = g.add_node("field_transform", g.unique_id(f"{key}_place"), {"translate": pos}, pos=[x + 440.0, y])
-                g.connect(f, "field", m, "field")
-                made.append(m)
-                last = m
-            g.data["display"] = last
-
-        self._edit(f"add {key}", change)
-        return r["name"], {"nodes": made, **_plain_ground()}
+        said = []
+        if shown_node(self.scene.graph) is not None:
+            said.append("it took the place of the land that was there")
+        if pos is not None and any(pos):
+            said.append("a land always lies round the middle of the world")
+        said += _plain_ground().get("notes", [])
+        return SRC.lookup(f"terrain:{key}")["name"], {**self.terrain_start(preset=key), **({"notes": said} if said else {})}
 
     def _place_plant(self, key: str, pos, target: str, res: str) -> tuple[str, dict]:
         """One plant, standing at ``pos``."""

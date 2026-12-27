@@ -22,7 +22,7 @@ from ..core.validate import MAX_STEP_FRAMES
 from .snapshot import Snapshot, snapshot  # noqa: F401 - Snapshot is imported from here by the app and tests
 
 
-REPORTS = ("bake", "flesh_setup", "flesh_test", "fit_outfit")  # commands whose progress the window shows (progress.report from the engine)
+REPORTS = ("bake", "flesh_setup", "flesh_test", "fit_outfit", "terrain_start")  # commands whose progress the window shows (progress.report from the engine)
 
 
 # edits after which an unsimulated scene is drawn again, so the 3D view shows the change at once
@@ -81,6 +81,7 @@ class SimWorker(QObject):
         # Steps sent with a cook id at or below this are abandoned between frames.
         # Written from the UI thread; a plain int write is atomic in CPython.
         self.cancelled_through = 0
+        self.unwanted = ""  # a long command (REPORTS) the window wants stopped
         # The newest build the window asked for (its ``ask`` number). An older one still in the queue is of a scene
         # that has been edited since: it is passed over, so quick edits cost one build and not one each.
         self.newest_build = 0
@@ -96,14 +97,22 @@ class SimWorker(QObject):
         sim = self.engine.sim
         return sim.frame if sim is not None else 0
 
+    def stop_command(self, name: str) -> None:
+        """Stop the command under way if it is this one, where it can be stopped (thread-safe)."""
+        self.unwanted = name
+
     def cancel_through(self, cook_id: int) -> None:
         """Stop every cook with an id up to cook_id after its current frame (thread-safe)."""
         self.cancelled_through = max(self.cancelled_through, cook_id)
 
     @Slot(str, dict)
     def run_command(self, name: str, args: dict) -> None:
+        self.unwanted = ""
         try:
             result = self._run(name, args)
+        except progress.Stopped:
+            self.failed.emit(f"{name}: Stopped. Nothing was changed")
+            return
         except Exception as e:  # report to the UI instead of killing the thread
             self.failed.emit(f"{name}: {e}")
             return
@@ -342,7 +351,7 @@ class SimWorker(QObject):
         self.engine.frame_hook = lambda: self.frameReady.emit(snapshot(self.engine))
         report = None
         if name in REPORTS and progress.current() is None:  # the artist's long command says how far it is
-            report = progress.reporting(lambda d, t, m: self.progressed.emit(name, d, t, m))
+            report = progress.reporting(lambda d, t, m: self.progressed.emit(name, d, t, m), lambda: self.unwanted == name)
         try:
             if report is not None:
                 with report:

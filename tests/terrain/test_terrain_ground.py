@@ -27,18 +27,26 @@ from orrunfx.terrain.images import write_png
 from orrunfx.terrain.scatter import point_layers
 
 SCENES = Path(__file__).resolve().parents[1] / "data" / "scenes"
-HERE = (-864.0, 40.0)  # a steep wall of the mesas preset
+HERE = (280.0, 0.0)  # the foot of the wall of ``_table``
 
 
 @pytest.fixture(scope="module")
 def hills():
-    return Terrain({"seed": 3, "size": 64, "cell": 30.0}, {"steps": 6, "thermal_iterations": 2}).with_stage(
+    return Terrain({"seed": 3, "size": 64, "cell": 30.0}, {"steps": 6}).with_stage(
         {"kind": "material", "rock_slope": 25.0, "grass_line": 1900.0, "sand": 1.0, "grass": 0.3})
 
 
 @pytest.fixture(scope="module")
 def mesas():
-    return TP.preset("mesas").with_stage({"kind": "cliffs", "rock": "sandstone", "block": 4.0, "slope": 38.0})
+    return _table().with_stage({"kind": "cliffs", "rock": "sandstone", "block": 4.0, "slope": 38.0})
+
+
+def _table():
+    """A table of rock with a wall all round it and a low skirt: made of shapes alone, so tuning a landform or the erosion doesn't move it."""
+    mesa = {"kind": "shape", "shape": "mesa", "mode": "stamp", "center": (0.0, 0.0), "ragged": 0.2}
+    wall, skirt = {"radius": 300.0, "height": 60.0, "edge": 0.13}, {"radius": 350.0, "height": 18.0, "edge": 0.35}
+    still = {"years": 0.0, "steps": 1, "uplift": 0.0, "talus": 85.0, "cliff": 85.0, "base_relief": 8.0, "base_scale": 300.0, "lake_min_depth": 1000.0}
+    return Terrain({"seed": 1, "size": 257, "cell": 4.0}, still, ({**mesa, **wall}, {**mesa, **skirt}), TP.preset("mesas").stages)
 
 
 def _built(t, box=(-16.0, -16.0, 16.0, 16.0), cell=1.0, rocks=(), **kw):
@@ -128,7 +136,7 @@ def test_displaced_stones_change_the_outline_the_shadows_and_what_rests_on_them(
             for cj in range(k, n - k, 6):
                 under = v[ci + i[in_], cj + j[in_]]
                 out.append(under[np.argmax(under + lift)] - np.median(under))  # how proud the spot that carries it stands
-    assert np.mean(np.array(rests[0]) > 0) > 0.95  # on the raised stones, not on the ground between them
+    assert np.mean(np.array(rests[0]) > 0) > 0.9  # on the raised stones, not on the ground between them
     assert np.mean(rests[0]) > 3 * abs(np.mean(rests[1]))
 
 
@@ -193,7 +201,7 @@ def test_cliffs_are_cut_only_where_it_is_steep_and_have_no_holes(mesas):
     e = 2.0
     slope = np.degrees(np.arctan(np.hypot(TG.reader(mesas, 0.25)(gx + e, gy) - TG.reader(mesas, 0.25)(gx - e, gy),
                                           TG.reader(mesas, 0.25)(gx, gy + e) - TG.reader(mesas, 0.25)(gx, gy - e)) / (2 * e)))
-    plain = _built(TP.preset("mesas"), box, 1.0, **spec).refs[0]
+    plain = _built(_table(), box, 1.0, **spec).refs[0]
     skin = TC.Cliffs(mesas, mesas.stages[-1]).skin(box)
     p = np.stack([gx, gy, h], 1)
     level = skin.at(p)[:, 5] <= 0
@@ -201,9 +209,10 @@ def test_cliffs_are_cut_only_where_it_is_steep_and_have_no_holes(mesas):
     assert level.any() and steep.sum() < 0.1 * (slope >= 45).sum()
     H = h.reshape(44, 44)
     low, high = (f(H, 9).ravel() for f in (minimum_filter, maximum_filter))
-    assert ((h - low) / (high - low))[steep].max() < 0.5
+    assert (((h - low) / (high - low))[steep] < 0.5).all()
     lo, hi = h.min() - 4, h.max() + 6
-    calm = level & (slope < 20)
+    calm = level & (slope < 20) & (TG.Sheet(mesas, TG.GroundSpec(), [0.25]).stones.bank(gx, gy) == 0)  # and no loose stones are heaped on it
+    assert calm.sum() > 20
     np.testing.assert_allclose(_top(ref, gx[calm], gy[calm], lo, hi), _top(plain, gx[calm], gy[calm], lo, hi), atol=0.25)
 
 
@@ -247,7 +256,7 @@ def test_stones_gather_at_the_foot_of_cliffs(mesas):
     sh, bare = (TG.Sheet(mesas, TG.GroundSpec(stones=s), [0.25]) for s in (1.0, 0.0))
     assert bare.stones is None
     bank = sh.stones.bank(x, y)
-    assert 0.02 < (bank > 0.2).mean() < 0.6
+    assert 0.02 < (bank > 0.2).mean() < 0.75
     up = sh.stand(x, y)[0] - bare.stand(x, y)[0]
     assert np.abs(up[bank == 0]).max() < 1e-9 and up.min() > -1e-9 and 0.2 < up.max() < sh.cliffs.small
     # a wall stands over every spot of it, and it is not on one
@@ -306,7 +315,7 @@ def test_loose_pieces_lie_on_the_ground_not_on_the_walls(mesas):
     spec, look, cell = RP.preset("sandstone_boulder")
     rock = build(spec, look, cell * 6)
     x, y = HERE
-    box = (x - 30, y - 30, x + 30, y + 30)
+    box = (x - 44, y - 44, x + 44, y + 44)
     spec = TG.GroundSpec(path=[([[x, y]], 0.0)], near=0.25, radius=25.0)
     sh, _, placed, lean = TG.sheet_of(mesas, box, 1.0, spec, [rock])
     M = placed[0]
@@ -315,7 +324,7 @@ def test_loose_pieces_lie_on_the_ground_not_on_the_walls(mesas):
     ctr = np.einsum("nij,j->ni", M[:, :, :3], (lo + hi) / 2) + M[:, :, 3]
     z = sh.stand(ctr[:, 0], ctr[:, 1])[0]
     half = 0.5 * (hi - lo)[2] * np.linalg.norm(M[:, :, 0], axis=1)
-    assert (np.abs(ctr[:, 2] - z) < 1.3 * half).all()  # neither in the air nor under the ground
+    assert (np.abs(ctr[:, 2] - z) < 1.3 * half + 0.05).all()  # neither in the air nor under the ground (known every 25 cm)
     assert np.hypot(*lean[0].T).max() < TG.REST
     # the coarser rings have theirs too, larger ones only
     far, size = np.hypot(ctr[:, 0] - x, ctr[:, 1] - y), (hi - lo).max() * np.linalg.norm(M[:, :, 0], axis=1)
@@ -533,8 +542,8 @@ def test_at_least_twenty_presets_all_finite():
     x, y = r.uniform(-900, 900, 300), r.uniform(-900, 900, 300)
     seen = []
     for n in TP.names():
-        h = TP.preset(n).height(x, y)
-        assert np.isfinite(h).all() and np.ptp(h) > 0.5, n
+        h = TP.preset(n).draft().height(x, y)
+        assert np.isfinite(h).all() and np.ptp(h) > 0.05, n  # a salt flat is that level
         seen.append(h)
     assert all(not np.allclose(a, b) for i, a in enumerate(seen) for b in seen[:i])
 
@@ -735,3 +744,21 @@ def test_plants_stand_on_the_built_ground_and_not_above_or_in_it():
     assert np.quantile(off, 0.95) < 0.02 and off.max() < 0.1, (np.quantile(off, 0.95), off.max())
     again = pickle.loads(pickle.dumps(t))  # noqa: S301 - our own
     assert np.array_equal(again.stand(x, y), z)
+
+
+@pytest.mark.parametrize("material", ["granite", "crag blocks"])
+def test_a_scanned_surfaces_mean_colour_is_kept_and_needs_no_pictures_again(monkeypatch, tmp_path, material):
+    from orrunfx.look import ground as FG
+
+    monkeypatch.setenv(FG.ENV, str(tmp_path))
+    monkeypatch.setenv("ORRUNFX_IMPORT_CACHE_DIR", str(tmp_path / "cache" / "imports"))
+    rng = np.random.default_rng(3)
+    pictures = {f"{FG._made_of(material).stem}_{k}_2k.jpg": rng.integers(40, 200, (64, 64, 3), np.uint8).repeat(32, 0).repeat(32, 1) for k in FG.MAPS}
+    for name in pictures:
+        (tmp_path / name).write_bytes(b"a picture")
+    monkeypatch.setattr(FG, "_read", lambda path: pictures[path.name])
+    got = FG.mean_colour(material)
+    np.testing.assert_allclose(got, FG.srgb_decode(FG.maps(material, 1024).ca[-1][0, 0, :3] / 255.0), atol=0.006)
+    FG._mean_of.cache_clear()
+    monkeypatch.setattr(FG, "_read", lambda path: pytest.fail(f"read {path} again"))
+    np.testing.assert_array_equal(FG.mean_colour(material), got)

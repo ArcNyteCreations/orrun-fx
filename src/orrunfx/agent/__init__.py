@@ -113,7 +113,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "code": ("search_api", "api_docs", "run_script"),  # code mode: find commands, run a script as one undo step
     "images": ("dump_ui", "capture_view", "scene_image", "contact_sheet", "compare_images", "graph_image"),
     "map": ("scene_map", "map_select", "map_fly_to"),  # the scene map: list/plot objects, select, fly the view
-    "terrain": ("terrain_info", "terrain_preview", "terrain_build", "terrain_export", "terrain_follow_view", "terrain_lay"),  # the terrain generator
+    "terrain": ("terrain_info", "terrain_preview", "terrain_build", "terrain_export", "terrain_follow_view", "terrain_lay", "terrain_start", "terrain_draw", "terrain_add", "terrain_remove"),  # the terrain generator
     "villages": ("village_lists", "village_add", "village_set", "village_read", "building_add", "building_change"),  # docs/VILLAGES.md
     "plants": ("plants_list", "plants_add", "life_add", "plant_set", "plant_shape", "plants_wind", "scatter_edit", "own_map_add", "own_maps", "land_draw", "own_map_picture"),  # docs/PLANTS.md
     # settings back to their defaults, presets of the user's own, places to look from

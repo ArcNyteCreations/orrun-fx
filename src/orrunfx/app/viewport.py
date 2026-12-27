@@ -818,8 +818,8 @@ class ViewportControls(ViewPanes):
         setattr(self, f"show_{what}", bool(on))
         self.update()
 
-    def frame_all(self) -> None:
-        """Frame the tank, the objects, the characters and the displayed geometry together."""
+    def frame_all(self, near: float = 1.0) -> None:
+        """Frame the tank, the objects, the characters and the displayed geometry together; ``near`` under 1 goes closer than where a ball round it all fits."""
         b = self.scene_bounds()
         if b is not None and self.shader_check:
             rb = SC.bounds(self.shader_spheres())
@@ -827,6 +827,7 @@ class ViewportControls(ViewPanes):
         if b is not None:
             with self.glide():
                 if self.camera.frame(*b):
+                    self.camera.distance *= near
                     self._framed()
         self.update()
 
@@ -846,6 +847,12 @@ class ViewportControls(ViewPanes):
         from ..core import render_options as RO
 
         return bool(RO.of(getattr(self.scene, "render", None))["floor"])
+
+    def shows_land(self) -> bool:
+        """Built terrain is among what is shown."""
+        nodes = (getattr(self.scene, "graph", None) or {}).get("nodes") or {}
+        shown = (self.overlay_field, *(getattr(self, "overlay_object_fields", None) or ()))
+        return any((nodes.get(getattr(f, "node", None)) or {}).get("type") == "terrain_to_field" for f in shown)
 
     def floor_seen(self) -> bool:
         """Whether the view draws the floor: not from under it, where it would hide the whole scene (Front view, framed high)."""

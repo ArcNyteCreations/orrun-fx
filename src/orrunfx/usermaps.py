@@ -118,6 +118,12 @@ def curve(points: np.ndarray, step: float, closed: bool = False) -> np.ndarray:
     return np.vstack(out)
 
 
+def _close(line: np.ndarray, x, y, reach: float) -> np.ndarray:
+    """The places a line of this reach can touch at all: a stroke covers little of a land that is asked about tile by tile."""
+    lo, hi = line[:, :2].min(0) - reach, line[:, :2].max(0) + reach
+    return np.flatnonzero((x >= lo[0]) & (x <= hi[0]) & (y >= lo[1]) & (y <= hi[1]))
+
+
 def nearest(line: np.ndarray, x, y, reach: float = np.inf) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """How far each place is from the line, which piece of it is nearest, and how far along that piece (0..1).
 
@@ -263,16 +269,25 @@ def _mark(k: dict, x, y, land, frame):
         return g("strength", 1.0) * v
     if kind == "brush":
         r = g("size", 5.0)
-        d, _i, _t = nearest(np.asarray(k["points"], float)[:, :2], x, y, r)
-        return g("strength", 1.0) * _ease(d, r, g("soft", 0.5))
+        p = np.asarray(k["points"], float)[:, :2]
+        out, on = np.zeros(len(x)), _close(p, x, y, r)
+        if len(on):
+            d, _i, _t = nearest(p, x[on], y[on], r)
+            out[on] = g("strength", 1.0) * _ease(d, r, g("soft", 0.5))
+        return out
     if kind == "line":
         rest = [g("width", 8.0), g("strength", 1.0), g("soft", 0.5)]
         rows = np.array([[at_frame(v, frame) for v in p] + rest[len(p) - 2 :] for p in k["points"]], float)
         line = curve(rows, max(rows[:, 2].min() * 0.25, 0.25), bool(k.get("closed")))
-        d, i, t = nearest(line, x, y, line[:, 2].max() * 0.5)
+        reach = line[:, 2].max() * 0.5
+        out, on = np.zeros(len(x)), _close(line, x, y, reach)
+        if not len(on):
+            return out
+        d, i, t = nearest(line, x[on], y[on], reach)
         j = np.minimum(i + 1, len(line) - 1)
         w, s, soft = (line[i, 2:] * (1 - t[:, None]) + line[j, 2:] * t[:, None]).T
-        return s * _ease(d, w * 0.5, soft)
+        out[on] = s * _ease(d, w * 0.5, soft)
+        return out
     v = land(k["of"], x, y) if land is not None else None
     if v is None:
         raise MapError(f"nothing here knows {k['of']!r} to fill from: give the map a terrain")
@@ -280,6 +295,26 @@ def _mark(k: dict, x, y, land, frame):
     f = np.clip((v - lo) / (hi - lo if abs(hi - lo) > 1e-9 else 1e-9), 0.0, 1.0)
     f = f * f * (3.0 - 2.0 * f)
     return g("strength", 1.0) * (1.0 - f if k.get("invert") else f)
+
+
+def reach(m: dict | str) -> tuple[float, float, float, float] | None:
+    """The box (x0, y0, x1, y1) outside which the map is 0 at every frame, or None where a mark may lie anywhere."""
+    m = loaded(m) if isinstance(m, str) else check(m)
+    boxes = [(np.inf, np.inf, -np.inf, -np.inf)]  # nothing yet: an empty map reaches nowhere
+    for k in m.get("marks") or []:
+        if k.get("off") or k.get("erase"):
+            continue
+        kind, more = k["kind"], 0.0
+        if kind == "area":
+            p = np.concatenate([np.asarray([q[:2] for q in r], float) for r in k["rings"]])
+        elif kind in ("spot", "brush") and isinstance(k.get("size", 10.0), int | float):
+            p, more = np.asarray([k["at"]] if kind == "spot" else k["points"], float)[:, :2], float(k.get("size", 10.0))
+        else:  # a fill, a line that swings past its points, or a size that changes with time
+            return None
+        boxes.append((*(p.min(0) - more), *(p.max(0) + more)))
+    b = np.array(boxes)
+    (x0, y0), (x1, y1) = b[:, :2].min(0), b[:, 2:].max(0)
+    return float(x0), float(y0), float(x1), float(y1)
 
 
 def value(m: dict | str, x, y, land=None, frame: float = 1.0) -> np.ndarray:

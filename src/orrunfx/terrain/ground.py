@@ -16,16 +16,18 @@ What makes the rings one surface:
 from __future__ import annotations
 
 import hashlib
+import functools
 import math
 import os
 import threading
 from collections import OrderedDict
-from concurrent.futures import Future, ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from typing import Any
 
 import numpy as np
 
+from ..core import progress
 from ..fields import ground as FG
 from ..rocks.types import TYPES
 from . import snow as SN
@@ -35,7 +37,7 @@ from .cliffs import Cliffs
 from .core import MATERIALS, Terrain
 from .fmath import bicubic, bilinear, smoothstep
 from .noise import fbm, gradient
-from .shapes import polyline_query
+from .shapes import Path
 from .stones import Stones
 from .view import SolidView
 
@@ -48,6 +50,7 @@ BASE = 0.2  # metres: under this cell the terrain's own height is read this fine
 OVERLAP = 3  # bricks (of the outer ring) two rings share
 SKIN_MOST = 6e6  # terrain samples one shared view of the cliffs may hold (about 0.5 GB)
 TILE = 64  # brick columns a side of one work tile
+PLAIN = 4.0  # m: cells this coarse hold nothing of the scanned surfaces' relief, which is centimetres to a metre deep
 CHUNK = 64  # terrain samples a side of one square read at once
 CHUNKS_KEPT = 1200  # squares one build holds (about 0.23 MB each)
 MOST_AT_ONCE = 24_000  # candidate bricks a thread weighs at a time (about 10 KB each)
@@ -57,6 +60,18 @@ SPAN = 512  # brick columns a side of one store (the renderer takes up to 1024)
 RELIEF = np.array([1.0, 0.8, 0.45, 0.4, 0.3, 0.25])  # metre-scale relief by material (terrain.core.MATERIALS order)
 BEDDED = {"sandstone": 1.0, "limestone": 0.6, "slate": 0.5}  # how much each rock's beds differ in colour
 TERRAIN_LAYERS = ("grey rock", "scree", "dirt", "grass", "sand", "snow")
+
+
+def _far(line, x, y) -> np.ndarray:
+    """Metres to a line on the ground, or to a single spot."""
+    if len(line) < 2:
+        return np.hypot(np.asarray(x) - line[0][0], np.asarray(y) - line[0][1])
+    return _path(np.asarray(line, np.float64).tobytes()).near(x, y)[0]
+
+
+@functools.lru_cache(maxsize=64)
+def _path(line: bytes) -> Path:
+    return Path(np.frombuffer(line, np.float64).reshape(-1, 2))
 
 
 def surfaces(t: Terrain, chosen=()) -> tuple[str, ...]:
@@ -168,7 +183,7 @@ class Sheet:
 
     def away(self, x, y) -> np.ndarray:
         """How far points count as from the lines."""
-        return np.min([polyline_query(p, x, y)[0] + off for p, off in self.lines], axis=0)
+        return np.min([_far(p, x, y) + off for p, off in self.lines], axis=0)
 
     def stand(self, x, y) -> tuple[np.ndarray, np.ndarray]:
         """The height things stand at on the finished ground, its own bumps and the dirt round rocks included (a texture's
@@ -222,10 +237,13 @@ class Sheet:
                             self._read_here.popitem(last=False)
                 if mine:
                     try:
+                        progress.check()
                         R = self.t.raster(key[1] * n, key[2] * n, n, n, step)
                         f.set_result((R["height"], R["materials"]))
                     except BaseException as e:
                         f.set_exception(e)
+                        with self._lock:
+                            self._read_here.pop(key, None)
                         raise
                 row.append(f.result())
             rows.append(row)
@@ -236,6 +254,7 @@ class Sheet:
     # -- one lattice ------------------------------------------------------------------------------------------------
     def raw(self, k: int, i0: int, j0: int, nx: int, ny: int) -> dict:
         """Fields at lattice ``k`` before blending: h, nz, D (metres along the normal), W, up, tint."""
+        progress.check()
         c = self.cells[k]
         sp = self.spec
         b = k
@@ -291,7 +310,7 @@ class Sheet:
         cf = self.cliffs
         fade = cf.fade(c) if cf is not None else 0.0
         out["cliff"] = np.full_like(h, fade)
-        if sp.depth > 0:
+        if sp.depth > 0 and c < PLAIN:
             from ..look.ground import GEO_CELLS, displacement
 
             n = np.stack([-gx * nz, -gy * nz, nz], -1).reshape(-1, 3)
@@ -756,17 +775,30 @@ def _store(sh: Sheet, k: int, ij: np.ndarray, z0: float, name: str, pool, ends: 
     org = np.floor(ij.min(0) / big).astype(np.int64) * big - big  # bricks; whole top-level bricks, so levels nest
     out = []
     jobs = []
-    cols = ij
+    cols, get = ij, progress.carried(TILES.get)
     for lv in range(levels):
         tile = cols // TILE
         key = tile[:, 0] * (1 << 30) + tile[:, 1]
         order = np.argsort(key, kind="stable")
         cut = np.nonzero(np.diff(key[order]))[0] + 1
-        jobs.append([pool.submit(TILES.get, sh, k, lv, cols[g], z0) for g in np.split(order, cut)])
+        jobs.append([pool.submit(get, sh, k, lv, cols[g], z0) for g in np.split(order, cut)])
         cols = np.unique(cols >> 1, axis=0)
     below = None
+    total, done = sum(map(len, jobs)), 0
     for lv, js in enumerate(jobs):
-        parts = [j.result() for j in js]
+        parts = []
+        for j in js:
+            try:
+                while not j.done():
+                    progress.check()
+                    wait((j,), timeout=0.05)
+            except progress.Stopped:
+                for q in sum(jobs[lv:], []):
+                    q.cancel()
+                raise
+            parts.append(j.result())
+            done += 1
+            progress.report(done, total, "Building the ground")
         if below is not None:  # a cliff's coarse blocks may lie elsewhere than its fine ones: every brick needs its parent
             have = np.concatenate([p[0] for p in parts])
             up = np.unique(below >> 1, axis=0)
@@ -1005,7 +1037,7 @@ def build(t: Terrain, box, cell: float, spec: GroundSpec, name: str = "terrain",
     z0 = math.floor((float(H.min()) - 0.05 * float(np.ptp(H)) - 20 * cell - 5) / top) * top  # one floor for every ring
     total = 0
     refs = []
-    with ThreadPoolExecutor(max(1, min(os.cpu_count() or 1, 8))) as pool:
+    with ThreadPoolExecutor(max(1, min(os.cpu_count() or 1, 16))) as pool:
         whole = _store(sh, far, _columns(sh, far, box, hole=False), z0, f"{name}.far", pool)
         if hero:
             for k in range(far + 1):

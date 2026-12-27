@@ -47,11 +47,11 @@ TABS = {
     "Person": ("person", "Person: make someone, dress them, and tell them what to do"),
     "Pose": ("pose_hlt", "Pose: turn the character's joints, hands and feet, by map, slider or number"),
     "Muscles": ("outliner_ob_armature", "Muscles: the character's muscles, bones, fat and skin"),
-    "Build": ("export", "Build: the terrain's build and export"),
+    "Terrain": ("terrain", "Terrain: pick a landform, shape and paint it, and set how finely it is built"),
     "Agent": ("info", "Agent: what agents did on this scene"),
 }
 # what each tab is about, in colour (mockup v4; Blender tints its tabs the same way)
-TINTS = {"Lighting": "tint.lamp", "Scene": "tint.scene", "Lens": "tint.shape", "Person": "tint.data", "Muscles": "tint.data", "Pose": "tint.data", "Build": "tint.data",
+TINTS = {"Lighting": "tint.lamp", "Scene": "tint.scene", "Lens": "tint.shape", "Person": "tint.data", "Muscles": "tint.data", "Pose": "tint.data", "Terrain": "tint.data",
          "TRANSFORM": "tint.shape", "VISIBILITY": "tint.sim", "DISPLAY": "tint.sim", "PHYSICS": "tint.sim", "NODES": "tint.data"}
 TITLES = {"Lens": "Object", "Agent": "Agent activity"}  # a page's title where its name is not the word
 SPLIT = 0.30  # the object list's usual share of the sidebar's height

@@ -25,11 +25,11 @@ from orrunfx.app.mpm_shot_gpu import LINE, ROOT, _apt, _wait
 SHOTS = {
     "ground_eye": ("rocky_highlands", ("walk", 1.6, 5.0), "clear_noon", 45.0),
     "ground_low": ("rocky_highlands", ("walk", 0.3, 1.6), "golden_hour", 40.0),
-    "desert_low": ("stony_desert", ("at", (1.0, 1.0, 12.55), (-0.41, -1.65, 12.33)), "golden_hour", 36.0),
+    "desert_low": ("stony_desert", ("at", (1.0, 1.0, 0.3), (-0.41, -1.65, 0.08)), "golden_hour", 36.0),
     "boulder": ("rock:granite_boulder", ("round", 2.6, 28.0, 9.0), "golden_hour", 32.0),
     "arch": ("rock:sandstone_arch", ("round", 2.0, 24.0, 6.0), "clear_noon", 38.0),
     "cliff": ("granite_peaks", ("face", 60.0), "clear_noon", 50.0),
-    "wide": ("red_canyon", ("at", (-1450.0, -200.0, 330.0), (0.0, 130.0, 150.0)), "clear_noon", 42.0),
+    "wide": ("red_canyon", ("at", (-1450.0, -200.0, 180.0), (0.0, 130.0, 0.0)), "clear_noon", 42.0),
 }
 FAILURES: list = []  # what the open window said went wrong
 TILE = {"wide": (3072.0, 4.0), "cliff": (512.0, 1.0)}  # tile size and far cell, else 256 m at 2 m
@@ -73,8 +73,8 @@ def stand(t, how: tuple) -> tuple:
 
     kind, *v = how
     h = lambda x, y: float(reader(t, 0.25)(np.array([x]), np.array([y]))[0])  # noqa: E731
-    if kind == "at":
-        return v[0], v[1]
+    if kind == "at":  # (metres over the ground)
+        return tuple((px, py, h(px, py) + up) for px, py, up in v)
     x, y, z, s, gx, gy = heights(t, 90.0, 3.0)
     if kind == "walk":
         near = np.hypot(x, y) + 400.0 * np.clip(s - 0.12, 0, None)  # the easiest ground near the middle
@@ -129,11 +129,6 @@ def place(w, what: str, how: tuple, tile: tuple, fine: float = 0.0125, radius: f
     w.send("terrain_build", size=tile[0], cell=tile[1], node="land", fine=fine, follow_camera=True, **follow)
     if radius:
         w.send("set_node_param", name="terrain_build", param="radius", value=radius)
-    rocks = TP.rocks_of(what)
-    if rocks:
-        w.send("create_node", type="rock_preset", name="stones", params={"preset": rocks, "count": 6, "variants": 6, "detail": 1.4})
-        w.send("connect", source="stones", output="field", target="terrain_build", input="rocks")
-        w.send("set_node_flag", node="terrain_build", flag="display", on=True)
     done(w)
     return eye, target
 

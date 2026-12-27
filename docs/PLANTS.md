@@ -12,7 +12,7 @@ anything on anything; and what makes a wood look lived in. Code: `src/orrunfx/pl
 | A wood on your terrain | Library > Plants > *Whole landscapes*, or `plants_add("broadleaf forest")` |
 | Old logs, burrows, a deer path | Library > Plants > *Signs of life and age*, or `life_add("old logs")` |
 | Rocks, lamps, crates, anything | **Scatter Things**, with your things wired in |
-| A map only your story needs | Terrain bench > Build > your maps, give it a name; `own_map_add("...")` |
+| A map only your story needs | World > Terrain > your maps, give it a name; `own_map_add("...")` |
 
 `plants_add` puts a Climate node down when the scene has none, set to where those plants live. When the scene has one in which
 they can't live, the answer says so. `plants_list` names every plant, landscape, sign of life, climate and setting.

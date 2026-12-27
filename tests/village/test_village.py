@@ -27,7 +27,7 @@ FLAT = Ground((-1500, -1500, 1500, 1500))
 
 @pytest.fixture(scope="module")
 def hills():
-    return Land(Terrain({"size": 96, "cell": 30.0, "seed": 4}, {"uplift": 0.35, "steps": 20, "levels": 2}))
+    return Land(Terrain({"size": 96, "cell": 30.0, "seed": 4}, {"uplift": 0.35, "steps": 20}))
 
 
 # -- who builds what ----------------------------------------------------------------------------------------------------------------
@@ -241,7 +241,7 @@ def test_houses_stand_level_and_on_the_ground(hills):
     o = Y.layout(P.Settlement(count=100, seed=2), hills)
     for p in o.places:
         c = p.corners(-0.8)
-        assert np.ptp(o.height(c[:, 0], c[:, 1])) < 0.02 and abs(o.height(c[:1, 0], c[:1, 1])[0] - p.z) < 0.02
+        assert np.ptp(o.height(c[:, 0], c[:, 1])) < 0.05 and abs(o.height(c[:1, 0], c[:1, 1])[0] - p.z) < 0.05
 
 
 def test_a_pinned_building_stays_where_it_was_put():

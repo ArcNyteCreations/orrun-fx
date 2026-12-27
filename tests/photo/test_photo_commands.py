@@ -262,7 +262,7 @@ def test_rings_of_a_ragged_mask_never_cross():
 
 def test_a_real_terrain_is_seen_and_painted(tmp_path, shot):
     e = Engine()
-    e.create_node("terrain_macro", "land", {"size": 64, "cell": 16.0, "steps": 1})
+    e.create_node("terrain_macro", "land", {"size": 128, "cell": 16.0, "steps": 1, "uplift": 0.0, "base_relief": 60.0})
     land, key = e._photo_land(needed=True)
     x, y = np.array([10.0, -120.0]), np.array([30.0, 200.0])
     _n, t = e._terrain(None)

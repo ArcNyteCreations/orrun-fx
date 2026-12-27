@@ -126,6 +126,10 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `feather_beside` (735k points, sheets of 17 stations) | `hair.feather_layers.beside` (feathers kept apart) | 52 vs 1232 ms |
 | `cliff_cut` (200k points near a wall) | `terrain.cliffs.carve` (terrain cliffs); within rounding | 115 vs 402 ms |
 | `triplanar_read` (1M texels, a 2048 px image on 3 axes) | `paint.fills._triplanar` (images and library materials on painted objects) | 97 vs 1687 ms |
+| `land_noise` (1M points, 6 octaves) | `terrain.noise` (all of the terrain's noise); no numpy version was kept | 54 ms |
+| `land_layers` (1M points, 9 grids) | `terrain.fmath.layers` (worked-out land read between its samples) | 119 ms |
+| `tiff_lzw` (a 128 px tile of heights) | `terrain.geotiff` (survey files) | 0.2 ms |
+| `Erosion` (1M cells, 5 steps) | `terrain.erosion`, `heightmap`, `metrics` (rivers cut, carry and lay down; slopes slide; lakes fill) | 1012 ms |
 
 Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
 the compiled times again, with a single-thread column and the machine and its load (the numpy times are from before the
