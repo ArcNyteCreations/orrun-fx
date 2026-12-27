@@ -332,6 +332,23 @@ def test_grooves_take_their_colour_but_leave_what_is_darker():
     assert marble.paint(p, under, m, stones=Near(), own=black).max() < 0.01
 
 
+def test_the_shell_a_stone_is_drawn_through_holds_all_of_it(ana):
+    """What reaches out of its prism is cut off in the renders: also of a long ridge with pointed ends, and of outlines as wide as their cells."""
+    s = M.make(ana, {"pattern": "pebbles", "areas": {"brows": {}, "forearms": {}}}).stones
+    s = s.take(slice(None))
+    s.outline = np.minimum(1.2 * s.outline, 0.99 * s.cell)
+    k, q, _n = F._skin_of(s, 0.0015, 2.6)
+    shell, c = F.prisms(s), F.CORNERS
+    b = np.einsum("nij,nkj->nki", s.frame, shell["rest"].reshape(len(s), c + 1, 3) - s.centre[:, None])
+    high = b[..., 2] + shell["h_out"].reshape(len(s), c + 1)
+    i = (np.arctan2(q[:, 1], q[:, 0]) % (2 * np.pi) / (2 * np.pi) * c).astype(int) % c
+    a, d = b[k, 1 + i, :2], b[k, 1 + (i + 1) % c, :2]
+    area = a[:, 0] * d[:, 1] - a[:, 1] * d[:, 0]
+    u, v = (q[:, 0] * d[:, 1] - q[:, 1] * d[:, 0]) / area, (a[:, 0] * q[:, 1] - a[:, 1] * q[:, 0]) / area
+    assert (u + v).max() < 1.001
+    assert (q[:, 2] < (1 - u - v) * high[k, 0] + u * high[k, 1 + i] + v * high[k, 1 + (i + 1) % c]).all()
+
+
 def test_no_stones_grow_on_a_shirt(ana):
     from dataclasses import replace
 

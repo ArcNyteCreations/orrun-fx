@@ -12,7 +12,7 @@ import numpy as np
 
 from .stones import LEAN, AROUND, SIDES, Stones, radius_at
 
-CORNERS = 16  # sides of a prism
+CORNERS = SIDES  # sides of a prism
 ROOM = 0.0004  # m of the prism over and under the stone
 FULL = 2.6  # how full a stone's profile is: 2 an ellipsoid, more a pebble with a flatter top
 TEXELS = 8  # across a tile
@@ -427,10 +427,18 @@ class Carried:
 def prisms(s: Stones) -> dict:
     """The rest shell the stones are drawn through: ``rest``, ``tris``, ``normals``, ``h_in``, ``h_out`` (``orrunrender.shell.ShellMap``)."""
     n, c = len(s), CORNERS
-    step = SIDES // c
-    ang = np.arange(0, SIDES, step)
-    # a cell's borders are straight, so its corner points hold all but its own corners, where no stone reaches
-    xy = AROUND[ang][None] * s.cell[:, ang, None]
+    ang = 2 * np.pi * np.arange(c) / c
+    out = s.cell.copy()
+    # its sides are straight from corner to corner: let them out where the stone's own outline is rounder than that
+    row, need = np.repeat(np.arange(n), c), np.ones((n, c))
+    for t in (0.25, 0.5, 0.75):
+        a, b = (1 - t) * 2 * np.pi / c, t * 2 * np.pi / c
+        way = np.tile(ang + b, n)
+        there = radius_at(s.outline[row], np.cos(way), np.sin(way)).reshape(n, c)
+        side = out * np.roll(out, -1, 1) * np.sin(a + b) / (out * np.sin(b) + np.roll(out, -1, 1) * np.sin(a))
+        need = np.maximum(need, 1.01 * there / side)
+    out *= np.maximum(need, np.roll(need, 1, 1))
+    xy = AROUND[None] * out[..., None]
     xy = np.concatenate([np.zeros((n, 1, 2)), xy], 1).reshape(-1, 2)
     k = np.repeat(np.arange(n), c + 1)
     z = sag(s, k, xy[:, 0], xy[:, 1])
