@@ -369,7 +369,7 @@ class Garment:
     # real cloth, lower rips sooner, 0: never), and the names of boxes whose long edge cuts it, comma separated
     tear: float = 0.0
     cut_by: str = ""
-    # how a final render draws it (cloth/finish.py, format 57): Blender's Solidify
+    # how a final render draws it (cloth/finish.py, format 59): Blender's Solidify
     # (thickness [m], 0 = the fabric's own; offset -1 in to 1 out; rim = rolled hems) and Subdivision Surface, and the
     # stitches' thread
     solidify: bool = True
@@ -694,7 +694,9 @@ class Character:
     # format 56 (docs/RIG_MODE.md): what the animator set up on the rig: locks, how limbs travel, groups, how controls look
     # (character.rig_settings); {}: as it comes
     rig: dict[str, Any] = field(default_factory=dict)
-    # format 57 (docs/plans/sewn-costumes.md): how far [m] the arms are held clear of the body (character/clothed_arms.py); 0: as animated
+    # format 58 (docs/plans/stone-hide.md): stones grown on the skin and marble in it, as choices (character.hide.settings_of); {}: none
+    hide: dict[str, Any] = field(default_factory=dict)
+    # format 59 (docs/plans/sewn-costumes.md): how far [m] the arms are held clear of the body (character/clothed_arms.py); 0: as animated
     arm_room: float = 0.0
     fps: float = 24.0
 
@@ -1420,10 +1422,10 @@ class Scene:
     # channels and channels of owners that keep none themselves, frames at settings.fps. None: nothing.
     # Every owner's channels are read together through orrunfx.scene.anim_store.scene_store.
     anim: dict[str, Any] | None = None
-    # Sewn outfits worn by people (format 57, cloth/worn.py): who wears which pieces, the spec they were cut from, and
+    # Sewn outfits worn by people (format 59, cloth/worn.py): who wears which pieces, the spec they were cut from, and
     # the draped shapes a shot starts with.
     outfits: list[dict] = field(default_factory=list)
-    # The user's own body guides (format 57, cloth/arrange.py): {"name", "character", "start", "end" (joints), "radius",
+    # The user's own body guides (format 59, cloth/arrange.py): {"name", "character", "start", "end" (joints), "radius",
     # "depth", "points"}, a cylinder between two joints that panels are put on, beside the ones every body has.
     body_guides: list[dict] = field(default_factory=list)
 

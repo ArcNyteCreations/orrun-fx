@@ -37,7 +37,9 @@ def _start(mode: str, path: Path) -> subprocess.Popen:
     while not ready.exists():
         if p.poll() is not None:
             raise AssertionError(f"worker died: {p.stderr.read().decode()[-2000:]}")
-        assert time.monotonic() < deadline, "worker never got ready"
+        if time.monotonic() > deadline:
+            p.kill()  # left alone it would slow the next try down
+            raise AssertionError(f"worker never got ready: {p.communicate()[1].decode()[-2000:]}")
         time.sleep(0.05)
     return p
 
