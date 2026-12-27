@@ -25,6 +25,7 @@ PART = 3  # rounds of keeping facing skins apart as the bones carry them (thighs
 LISTS = 96  # contacts kept per triangle, point and edge: a collarbone's fold needs up to 43 at 8 mm
 REST_MIN = 0.012  # [m] skin closer than this at rest does not push on itself
 FLOOR_MU = 0.5  # friction of skin on a floor or a box
+SWELL = 0.15  # the most a squeezed muscle pushes back, as a share of its volume
 RAMP = 12  # frames to reach a first pose that is not the rest pose
 
 
@@ -64,6 +65,7 @@ class TissueSolver:
         self.v = np.zeros_like(self.rest)
         self.pushed = np.zeros_like(self.rest)  # what cloth presses on the skin [N]
         self.nodes = self.model.x.copy()
+        self.swell = np.zeros(self.model.groups)  # per muscle: how much larger it wants to be, to keep its volume
         self.frame, self._started = 0, False
         self.boxes, self.boxes_was, self._size = self.first_boxes.copy(), self.first_boxes.copy(), 1.0
         self._deep, self.which = 0.0, np.zeros(0, int)
@@ -204,6 +206,7 @@ class TissueSolver:
             c.set_rest()
             self._air_set = np.array(air)
         s, old, e0 = self.model.settings, self.world, self.effort
+        c.set_swell(self.swell)
         bust, push = self.model.bust, self._push_nodes() if self.pushed.any() else 0.0
         for k in range(PARTS):
             nxt = self.model.pose(world if k == PARTS - 1 else blend(old, world, (k + 1) / PARTS), air0 + (air - air0) * (k + 1) / PARTS)
@@ -224,6 +227,9 @@ class TissueSolver:
             self.placed = nxt
         self.air = np.array(air)
         self.world, self.effort = np.asarray(world, float).copy(), np.asarray(effort, np.float32).copy()
+        # every piece gives a little, and in a thin muscle by a joint that adds up: what it lost is asked back in the next frame
+        lost = 1.0 - self.model.muscle_volumes(c.positions().astype(float))
+        self.swell = np.clip(self.swell + lost, -SWELL, SWELL)
 
     def _read(self, c) -> None:
         x = c.positions().astype(np.float64)

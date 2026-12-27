@@ -1746,7 +1746,7 @@ def a_pose(r, w):
                 h.how.setValue(r.randint(0, 100))
                 h.tiles[r.choice(list(h.tiles))].click()
             else:
-                r.choice([h.rest, h.blink, h.refresh, h.close])()
+                r.choice([h.rest, h.blink, h.refresh, h.close, h.drop_btn.click])()
     elif op == "hand":
         w.show_hand(r.choice(["l", "r", None]))
         h = w.hand_window
@@ -1779,7 +1779,7 @@ def a_pose(r, w):
             else:
                 r.choice([h._usual, h.reload, h.close])()
     elif op == "creature":
-        w.show_creature()
+        w.act_make_posable.trigger()
         h = w.creature_window
         k = r.random()
         if k < 0.25 and not w.busy:  # a tapered post, big enough for a tentacle
@@ -2567,7 +2567,7 @@ def a_rig_mode(r, w):
     step = r.choice(["button", "button", "key", "key", "click", "drag", "undo", "out"])
     box = getattr(w, "rig_panel", None)
     if step == "button" and box is not None:
-        btn = r.choice([box.bind_btn, box.joint_btn, box.key_btn, box.kinematic_btn, box.physical_btn, box.rocks_btn,
+        btn = r.choice([box.bind_btn, box.parent_btn, box.joint_btn, box.key_btn, box.kinematic_btn, box.physical_btn, box.rocks_btn,
                         box.bone_btn, box.ik_btn, box.mirror_btn, box.ikfk_btn, box.autobind_btn, box.join_btn, box.parts_btn,
                         *box.tool_buttons.values(), *box.soft_buttons])  # R2a: bone sub-tools; R2b: soft weights
         # R2b's soft weight buttons, by name (the coverage check reads names): lock, smooth, mirror, dual quaternion
