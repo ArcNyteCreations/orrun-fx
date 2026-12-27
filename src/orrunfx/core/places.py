@@ -227,32 +227,33 @@ def _ground(e: Engine, node: str, size: float, cell: float, fine: float, center:
 
 # -- the places ----------------------------------------------------------------------------------------------------------------
 def mountain_morning(spacing: float | None = None, seed: int = 0, device: str | None = None) -> Scene:
-    """A slope above a high valley just after sunrise: snowy ridges across it, mist and spruces on the valley floor, boulders close by."""
+    """A slope above a high valley just after sunrise: snowy peaks across it, mist and spruces on the valley floor, boulders close by."""
     e = _start(seed, device)
     x, y, z = MOUNTAIN
-    _shot(e, (x, y, z + 1.8), (x + 86.6, y - 50.0, z + 9.0), 62.0, Look(
-        exposure=-2.1, world=World(kind="sky", sun_elevation=20.0, sun_rotation=30.0, altitude=1800.0, aerosol=1.4),
-        atmosphere=Atmosphere(visibility=9000.0, color=(0.93, 0.95, 1.0), anisotropy=0.55, height=30.0, base=z - 330.0, noise=0.35, noise_scale=90.0,
-                              lo=(x - 500.0, y - 3000.0, 250.0), hi=(x + 3500.0, y + 1500.0, 1100.0))))
+    _shot(e, (x, y, z + 1.8), (x - 34.2, y - 94.0, z + 7.0), 62.0, Look(
+        exposure=-2.1, world=World(kind="sky", sun_elevation=26.0, sun_rotation=105.0, altitude=1800.0, aerosol=1.4),
+        atmosphere=Atmosphere(visibility=9000.0, color=(0.93, 0.95, 1.0), anisotropy=0.55, height=30.0, base=z - 280.0, noise=0.35, noise_scale=90.0,
+                              lo=(x - 2500.0, y - 3500.0, 350.0), hi=(x + 1500.0, y + 500.0, 1100.0))))
     k = _Set()  # younger and steeper than the Alpine range preset, with rougher faces above the trees
-    k.node("land", "terrain_macro", seed=5, size=513, cell=12.0, uplift=1.0, uplift_scale=3500.0, uplift_variation=1.4, base_relief=300.0, erodibility=0.11, m=0.45, years=6.0e6, steps=60,
-           diffusion=0.01, talus=30.0, cliff=64.0, beds=260.0, bed_contrast=0.6, dip=0.22, dip_direction=235.0, gravel=0.6, rock_variation=0.35, floors=60.0)
+    k.node("land", "terrain_macro", seed=14, size=513, cell=12.0, uplift=1.0, uplift_scale=3500.0, uplift_variation=1.4, base_relief=300.0, erodibility=0.11, m=0.45, years=6.0e6, steps=60,
+           diffusion=0.01, talus=42.0, cliff=64.0, gravel=0.15, rock_variation=0.35, floors=60.0)
     k.node("ravines", "terrain_amplify", wavelength=70.0, amplitude=6.0, octaves=3)
     k.node("high_ground", "terrain_mask", source="altitude", lo=950.0, hi=100000.0, soft=60.0)
     k.node("gullies", "terrain_amplify", wavelength=150.0, amplitude=20.0, octaves=4, roughness=1.1, sharpness=2.0)
     k.node("ledges", "terrain_strata", spacing=42.0, amount=0.3, sharpness=5.0, vary=1.0, warp=16.0)
     k.node("broken_rock", "terrain_noise", type="ridged", amplitude=12.0, scale=70.0, octaves=6, dimension=0.6, distortion=0.6)
     k.node("cliffs", "terrain_cliffs", rock="granite", block=9.0, slope=40.0, rough=2.4)
-    k.node("snow", "terrain_climate", snow_line=1350.0, snow_blend=80.0, snow_slope=55.0, wind=250.0)
+    k.node("snow", "terrain_climate", snow_line=1100.0, snow_blend=80.0, snow_slope=58.0, wind=250.0)
     k.node("layers", "terrain_material", rock_slope=30.0, grass_line=890.0)
-    k.wire("land.terrain ravines.terrain", "ravines.terrain gullies.terrain", "high_ground.feature gullies.mask", "gullies.terrain ledges.terrain", "ledges.terrain broken_rock.terrain",
-           "high_ground.feature broken_rock.mask", "broken_rock.terrain cliffs.terrain", "cliffs.terrain snow.terrain", "snow.terrain layers.terrain")
+    k.node("colours", "terrain_colour", palette="as scanned", scree=[0.5, 0.55, 0.65])  # the scree is of the same dark rock
+    k.wire("land.terrain ravines.terrain", "ravines.terrain gullies.terrain", "high_ground.feature gullies.mask", "gullies.terrain ledges.terrain", "high_ground.feature ledges.mask",
+           "ledges.terrain broken_rock.terrain", "high_ground.feature broken_rock.mask", "broken_rock.terrain cliffs.terrain", "cliffs.terrain snow.terrain", "snow.terrain layers.terrain", "layers.terrain colours.terrain")
     k.put(e, "raise the mountains")
-    _ground(e, "layers", 4096.0, 4.0, 0.03, (x + 1300.0, y - 750.0), rock="slate", crags=1.2, crags_size=2.5, tint=0.8)  # darker than granite, which looks like sand in this sun
+    _ground(e, "colours", 4096.0, 4.0, 0.03, (x - 500.0, y - 1500.0), rock="slate", crags=1.2, crags_size=2.5, tint=0.8)  # darker than granite, which looks like sand in this sun
     e.create_node("rock_preset", "boulders", {"preset": "granite_boulder", "count": 6, "variants": 5, "detail": 1.0}, pos=[0.0, -240.0])
     e.connect("boulders", "field", "terrain_build", "rocks")
-    e.plants_add("boreal forest", climate="alpine", density=0.35, size=1000.0, center=[x + 650.0, y - 330.0], seed=3, name="woods")  # the valley floor and up its sides
-    tufts = e.plants_add("meadow grass", climate="alpine", density=4.0, size=60.0, center=[x + 17.0, y - 10.0], seed=5, name="grass")
+    e.plants_add("boreal forest", climate="alpine", density=0.35, size=1000.0, center=[x - 240.0, y - 660.0], seed=3, name="woods")  # the valley floor and up its sides
+    tufts = e.plants_add("meadow grass", climate="alpine", density=4.0, size=60.0, center=[x - 7.0, y - 19.0], seed=5, name="grass")
     e.plant_set(tufts["nodes"]["plant"], WORN)
     return _done(e)
 
@@ -542,7 +543,7 @@ def cave(spacing: float | None = None, seed: int = 0, device: str | None = None)
     return _done(e)
 
 
-MOUNTAIN = (-1760.0, 976.0, 773.4)  # where one stands on the mountains of mountain_morning, metres, on the ground
+MOUNTAIN = (848.0, -128.0, 782.6)  # where one stands on the mountains of mountain_morning, metres, on the ground
 RUIN = (788.0, -1140.0, 57.98)  # the hall's near end on river_plain (seed 1), metres: the ground there is level to 7 cm
 LAKE = (844.8, -663.8, -430.0)  # the start of the jetty on fjord (seed 1), metres, and the water's level
 
