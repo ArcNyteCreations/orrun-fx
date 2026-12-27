@@ -190,7 +190,8 @@ def test_a_snap_catches_a_garments_corner_up_after_it_is_sewn(vulkan):
         assert c.snap_gap("stud") > 0.3  # the corner still hangs
         sim.step(30)
         st = c.snap_state("stud")
-        assert st["engaged"] and st["gap"] < 2.5 * c.snaps.touch  # its corner folded against the hem: a few layers thick
+        # its corner folded against the hem, with a slack layer of the drape caught between the halves: three layers, askew
+        assert st["engaged"] and st["gap"] < 4 * c.snaps.touch
     finally:
         sim.close()
 

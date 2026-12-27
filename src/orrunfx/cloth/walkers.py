@@ -21,8 +21,8 @@ class Walker:
 
     def at(self, t: float, ids=slice(None)) -> tuple[np.ndarray, np.ndarray]:
         """Where the points ``ids`` are at ``t``, and how fast they move."""
-        if t <= self.times[0] or t >= self.times[-1]:
-            x = self.frames[0 if t <= self.times[0] else -1][ids]
+        if t < self.times[0] or t >= self.times[-1]:
+            x = self.frames[0 if t < self.times[0] else -1][ids]
             return x.copy(), np.zeros_like(x)
         k = int(np.searchsorted(self.times, t, side="right")) - 1
         span = self.times[k + 1] - self.times[k]

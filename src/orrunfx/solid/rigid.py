@@ -327,7 +327,7 @@ class RideSet:
 
     def end(self, h: float, rows: np.ndarray, loads: dict[int, tuple], radius: float, springs=()) -> None:
         """The solved poses and velocities, and the cloth's contact push for the next substep. ``springs``: springy
-        attachments, (body, body-frame point, cloth point now, stiffness)."""
+        attachments, (body, body-frame point, cloth point now, stiffness, further pull)."""
         for r, k in enumerate(self.index):
             b = self.bodies[k]
             c = rows[r, 21:24].astype(float)
@@ -343,11 +343,11 @@ class RideSet:
             f, t, pts, fs = loads.get(k, (np.zeros(3), np.zeros(3), (), ()))
             self.push[r] = np.concatenate([f, t])
             K = np.zeros((6, 6))
-            for kk, local, xc, stiff in springs:
+            for kk, local, xc, stiff, more in springs:
                 if kk == k:
                     pt = b.xp + quat_matrix(b.qp) @ local
                     J = np.hstack([np.eye(3), -skew(pt - seen)])
-                    self.push[r] += J.T @ (stiff * (xc - pt))
+                    self.push[r] += J.T @ (stiff * (xc - pt) + more)
                     K += stiff * J.T @ J
             for pt, fi in zip(pts, fs, strict=True):
                 mag = float(np.linalg.norm(fi))

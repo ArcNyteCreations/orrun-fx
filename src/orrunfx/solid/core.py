@@ -26,7 +26,7 @@ LOOK_EVERY = 0.02  # [s] of the shot between looks at whether they are long enou
 REBUILT = ("vt", "tv", "ee", "shape_grid")  # filled again before every use, or never changed: no checkpoint keeps them
 ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_detect_tris", "sd_sort", "sd_solve", "sd_cheb",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir", "nt_left",
-           "nt_trial", "nt_energy", "nt_tri", "sd_advance")
+           "nt_trial", "nt_energy", "nt_tri", "sd_advance", "sd_body_on")
 COARSE_ENTRIES = ("nt_co_sum", "nt_co_solve", "nt_co_add", "nt_co_probe")
 RIDE_ENTRIES = ("nt_ride_points", "nt_ride_grad", "nt_ride_spread", "nt_ride_matvec", "nt_ride_update", "nt_ride_move",
                 "nt_ride_place", "nt_ride_energy")  # built only for cloth that carries rigid pieces
@@ -53,7 +53,7 @@ FIELDS = (
     ("radius", "f"), ("query", "f"), ("contact_k", "f"), ("contact_kd", "f"), ("mu", "f"), ("eps_u", "f"),
     ("gamma", "f"), ("grid_drag", "f"), ("cheb_rho", "f"), ("avbd_beta", "f"), ("avbd_alpha", "f"),
     ("avbd_gamma", "f"), ("rho_max", "f"), ("fx_scale", "f"), ("gx_scale", "f"), ("rest_min", "f"), ("cmesh_mu", "f"),
-    ("rest_flat", "f"),
+    ("cmesh_glides", "i"), ("cmesh_fast", "f"), ("rest_flat", "f"),
 )
 _FMT = "<" + "".join({"p": "Q", "i": "i", "f": "f"}[t] for _, t in FIELDS)
 _PUSH = struct.Struct("<Qfiiiif")
@@ -156,6 +156,8 @@ class SolidCore:
         self.grid_drag = 0.0
         self.sheet_air = False  # some drag is a sheet's in air (set_air)
         self.cmesh_mu = model.mu
+        self.cmesh_fast = 0.0
+        self.cmesh_glides = False  # the points given are where the body starts the next call: it moves on with every substep
         self.gravity_on = 1.0
         self.friction_scale = 1.0
         self.carry = False  # set_kinematic rows of free vertices say where their bones carry them (flesh on a rig)
@@ -438,7 +440,7 @@ class SolidCore:
                 "eps_u": self.eps_u, "gamma": self.gamma, "grid_drag": self.grid_drag if g else 0.0,
                 "cheb_rho": self.cheb_rho, "avbd_beta": self.avbd_beta, "avbd_alpha": self.avbd_alpha,
                 "avbd_gamma": self.avbd_gamma, "rho_max": self.rho_max, "fx_scale": FX_SCALE, "gx_scale": GX_SCALE,
-                "rest_min": self.rest_min, "cmesh_mu": self.cmesh_mu, "rest_flat": float(self.rest_flat),
+                "rest_min": self.rest_min, "cmesh_mu": self.cmesh_mu, "cmesh_glides": int(self.cmesh_glides), "cmesh_fast": self.cmesh_fast, "rest_flat": float(self.rest_flat),
             }[name])
         raw = struct.pack(_FMT, *vals)
         self.info.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -495,6 +497,7 @@ class SolidCore:
                 raise ValueError("collider mesh point count changed; pass tris again")
             self.b["cmesh_pts"].copy_from_numpy(pts.ravel())
             self.b["cmesh_vel"].copy_from_numpy(vel.ravel())
+        self.cmesh_fast = float(np.sqrt(np.max(np.einsum("ij,ij->i", vel, vel), initial=0.0)))
         self._dirty = True
 
     def set_kinematic(self, start: np.ndarray, end: np.ndarray) -> None:
@@ -655,6 +658,7 @@ class SolidCore:
                 buf.copy_from_numpy(raw)
             else:
                 self.b[name] = buffer(self.dev, max(16, raw.nbytes), raw if raw.size else None)
+        self._make_lists()  # as long as they had grown: what they hold is found again before it is used
         self._drop_recordings()
         self._dirty = True
 
@@ -675,7 +679,8 @@ class SolidCore:
         """The commands of these substeps. ``piece``: one substep in pieces, "open" (up to where its solve would end), "more" (two
         more Newton steps, as often as they are needed) and "close"."""
         key = (piece, substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, self.redetect,
-               self.part, self.n_ride, self.n_coarse, self.planes, self.advance, bool(self.cmesh is not None and not self._cmesh_built),
+               self.part, self.n_ride, self.n_coarse, self.planes, self.advance, self.cmesh_glides and self.cmesh_fast > 0.0,
+               bool(self.cmesh is not None and not self._cmesh_built),
                bool(self.smesh is not None and not self._smesh_built))
         rec = self._recs.get(key)
         if rec is not None:
@@ -696,6 +701,9 @@ class SolidCore:
             rec.end()
             self._recs[key] = rec
             return rec, key
+        glides = self.cmesh is not None and self.cmesh_glides and self.cmesh_fast > 0.0
+        if glides:
+            rec.dispatch(self.k["sd_body_on"], self.n_cmesh_pts, self._push(h, 0, 0, self.n_cmesh_pts))
         if self.cmesh is not None:
             if self._cmesh_built:
                 self.cmesh.record_refit(rec)
@@ -703,6 +711,9 @@ class SolidCore:
                 self.cmesh.record_build(rec, self.b["cmesh_pts"], self.b["cmesh_tri"], self.n_cmesh)
         omegas = chebyshev(self.cheb_rho, self.iterations)
         for s in range(substeps):
+            if glides and s:
+                rec.dispatch(self.k["sd_body_on"], self.n_cmesh_pts, self._push(h, s, 0, self.n_cmesh_pts))
+                self.cmesh.record_refit(rec)
             if nsp + npin:
                 rec.dispatch(self.k["sd_duals_begin"], nsp + npin, self._push(h, s, nsp, nsp + npin))
             if self.sheet_air:
@@ -833,10 +844,13 @@ class SolidCore:
         if want <= self.lists or self.lists >= MOST_LISTED:
             return
         self.lists = min(8 * -(-5 * want // 32), MOST_LISTED)  # a quarter more, in eights
-        for k, count in (("vt", self.m.n), ("tv", len(self.m.tri)), ("ee", len(self.edges))):
-            self._buf(k, np.zeros(count * self.lists), np.int32)
+        self._make_lists()
         self._drop_recordings()
         self._dirty = True
+
+    def _make_lists(self) -> None:
+        for k, count in (("vt", self.m.n), ("tv", len(self.m.tri)), ("ee", len(self.edges))):
+            self._buf(k, np.zeros(count * self.lists), np.int32)
 
     def step(self, dt: float, substeps: int = 1) -> None:
         """Advance ``dt`` in ``substeps`` equal substeps (kinematic vertices move kin_a -> kin_b over the call)."""

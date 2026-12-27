@@ -142,9 +142,10 @@ def test_coupling_rules_for_characters_are_checked():
 
 
 @pytest.mark.usefixtures("vulkan")
-def test_a_scarf_rides_a_moving_arm(package):
+@pytest.mark.parametrize("raised", [0.5, 0.15])  # s; at the shorter one the hand moves at 5 m/s
+def test_a_scarf_rides_a_moving_arm(package, raised):
     s = Scene()
-    s.characters.append(Character("arm", package, keys=[PoseKey(0.0, LEVEL), PoseKey(0.5, {"upperarm01.L": (0, -60, 0)})]))
+    s.characters.append(Character("arm", package, keys=[PoseKey(0.0, LEVEL), PoseKey(raised, {"upperarm01.L": (0, -60, 0)})]))
     s.straps.append(Strap("scarf", (0.35, -0.12, 1.5), (0.35, 0.12, 1.5), width=0.08, material="cotton",
                           across=(1, 0, 0), resolution=0.02))  # fmt: skip
     s.coupling.append({"source": "character", "target": "cloth", "mode": "one_way"})
@@ -152,9 +153,9 @@ def test_a_scarf_rides_a_moving_arm(package):
     try:
         for _ in range(24):
             sim.step(1)
-        p = sim.solvers["cloth"].positions("scarf")
-        d = signed_distance(sim.solvers["character"], p)
-        assert d.min() > -0.003  # riding on the skin as the arm lifts, not through it
+            p = sim.solvers["cloth"].positions("scarf")
+            d = signed_distance(sim.solvers["character"], p)
+            assert d.min() > -0.0005  # riding on the skin from the moment it lands on the rising arm, never through it
         assert p[:, 2].max() > 1.5  # lifted with the arm (it rose 15 degrees past level)
     finally:
         sim.close()

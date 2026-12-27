@@ -165,6 +165,8 @@ struct Solid
     float gx_scale;    // fixed-point scale of the grid impulses
     float rest_min;    // self contact skips pairs closer than this at rest (neighbours on one patch of skin); 0 = none
     float cmesh_mu;    // friction against the collider mesh
+    int cmesh_glides;  // 1 = its points move on with every substep (sd_body_on)
+    float cmesh_fast;  // the fastest any point of the collider mesh moves [m/s]
     float rest_flat;   // 1 = `rest` is the flat cut: what lies closer in it than it may come is no contact (rest_joined)
 };
 
@@ -517,8 +519,20 @@ void pin(Solid* s, int v, inout float3 f, inout float3x3 H)
 // ------------------------------------------------------------------------------------------------------------
 // contact (offset geometry: distance to the closest feature, energy within `radius`)
 
+// Gone into a body's skin (g_skin set, d below 0): a plain spring back out to where contact begins, no harder than IN_MOST of the radius
+// would ask for. A body may start with cloth centimetres inside it (an arm pressed to the chest), which the wall would shoot out.
+// Metal keeps the wall all the way in: through a thin frame a softer push lets a belt's hole slip.
+static const float IN_MOST = 1.5;
+static bool g_skin = false;
+
 void contact_norm(float d, float r, float k, out float dE, out float d2E)
 {
+    if (g_skin && d < 0.0)
+    {
+        dE = -k * min(r - d, IN_MOST * r);
+        d2E = k;
+        return;
+    }
     float tau = 0.5 * r;
     float dmin = min(1.0e-5, 0.5 * tau);
     if (d < tau && d > dmin)
@@ -803,6 +817,23 @@ float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float
     return e;
 }
 
+// The place on a body nearest to a vertex, if it touches it or may have just gone in: as deep as the two came at each other within two
+// substeps, and a little more. What lies deeper is cloth caught in a crease of the skin: nothing drives it out.
+MeshPointHit body_hit(Solid* s, int v, float3 x, float r)
+{
+    float h = pc.h, own = r + s.query + 2.0 * h * length(ld(s.v, v));
+    MeshPointHit hit = mesh_query_point_sign_normal(*s.cmesh, x, own + 2.0 * h * s.cmesh_fast);
+    if (hit.hit && hit.sign < 0.0)
+    {
+        int a = s.cmesh.indices[3 * hit.face], b = s.cmesh.indices[3 * hit.face + 1], c = s.cmesh.indices[3 * hit.face + 2];
+        float w = 1.0 - hit.u - hit.v;
+        float3 deep = hit.u * (x - cpt(s.cmesh, a)) + hit.v * (x - cpt(s.cmesh, b)) + w * (x - cpt(s.cmesh, c));
+        float3 vel = hit.u * ld(s.cmesh_vel, a) + hit.v * ld(s.cmesh_vel, b) + w * ld(s.cmesh_vel, c);
+        hit.hit = length(deep) < own + 2.0 * h * length(vel);
+    }
+    return hit;
+}
+
 // Friction needs the push between cloth and body. The contact is so stiff that a tenth of a micrometre of depth is a cloth
 // vertex's whole weight: less than rounding a metre from the origin, or a solve not quite finished. So the push is read from
 // what holds the vertex against the body, `f` on the way in (`first`: every other force on it is in), and the depth only
@@ -822,7 +853,7 @@ void colliders(Solid* s, int v, float3 x, bool first, inout float3 f, inout floa
     if (s.n_part > 0) part_contact(s, v, x, dx, f, H);
     if (s.n_cmesh > 0)
     {
-        MeshPointHit hit = mesh_query_point_sign_normal(*s.cmesh, x, r + s.query);
+        MeshPointHit hit = body_hit(s, v, x, r);
         if (hit.hit)
         {
             int t = hit.face;
@@ -836,7 +867,9 @@ void colliders(Solid* s, int v, float3 x, bool first, inout float3 f, inout floa
             if (hit.sign < 0.0) { n = -n; sd = -dl; }  // inside the body: push out along the outward normal
             float3 cv = u * ld(s.cmesh_vel, a) + w * ld(s.cmesh_vel, b) + (1.0 - u - w) * ld(s.cmesh_vel, c);
             if (sd < r)
-                contact_term(s, max(sd, 1e-7), n, 1.0, dx - cv * pc.h, r, body_mu(s, a), f, H);
+                g_skin = true;
+                contact_term(s, sd, n, 1.0, dx - cv * pc.h, r, body_mu(s, a), f, H);
+                g_skin = false;
         }
     }
     if (!g_apart) return;
@@ -1051,6 +1084,14 @@ void sd_part(uint3 tid: SV_DispatchThreadID)
 }
 
 // contact looked for again round where the solve has got to (SolidCore.redetect): new bounds from here on
+// A body on the move goes on to where it is at the end of this substep. Moved in bigger jumps, a fast arm jumps through a sleeve.
+[shader("compute")][numthreads(64, 1, 1)]
+void sd_body_on(uint3 tid: SV_DispatchThreadID)
+{
+    int v = int(tid.x);
+    if (v < pc.count) for (int c = 0; c < 3; c++) pc.s.cmesh.points[3 * v + c] += pc.h * pc.s.cmesh_vel[3 * v + c];
+}
+
 [shader("compute")][numthreads(64, 1, 1)]
 void sd_recentre(uint3 tid: SV_DispatchThreadID)
 {
@@ -1302,7 +1343,7 @@ void sd_detect(uint3 tid: SV_DispatchThreadID)
             // must be followable: the vertex may move as far as the body's surface does this substep, on top
             int ia = s.cmesh.indices[3 * t], ib = s.cmesh.indices[3 * t + 1], ic = s.cmesh.indices[3 * t + 2];
             float3 cv = hit.u * ld(s.cmesh_vel, ia) + hit.v * ld(s.cmesh_vel, ib) + (1.0 - hit.u - hit.v) * ld(s.cmesh_vel, ic);
-            float follow = length(cv) * pc.h;
+            float follow = s.cmesh_glides != 0 ? 0.0 : length(cv) * pc.h;  // (a gliding body is where it ends up already)
             // along the surface it may slide further than towards it: a step as short as what the inside of the contact
             // still finds, should the body bend up in its way
             float reach = s.planes != 0 ? max(d, 2.0 * s.radius / max(s.gamma, 1e-3)) : max(d, keeps(s, v));
@@ -1708,7 +1749,7 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
     if (s.n_cmesh > 0)
     {
         float r = keeps(s, v);
-        hit = mesh_query_point_sign_normal(*s.cmesh, x, r + s.query);
+        hit = body_hit(s, v, x, r);
         if (hit.hit)
         {
             int t = hit.face;
@@ -1723,7 +1764,9 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
             {
                 float3 cv = u * ld(s.cmesh_vel, ia) + w * ld(s.cmesh_vel, ib) + (1.0 - u - w) * ld(s.cmesh_vel, ic);
                 float3x3 H = eye3(0.0);
-                contact_term(s, max(sd, 1e-7), n, 1.0, dx - cv * pc.h, r, body_mu(s, ia), fm, H);
+                g_skin = true;
+                contact_term(s, sd, n, 1.0, dx - cv * pc.h, r, body_mu(s, ia), fm, H);
+                g_skin = false;
             }
             else hit.hit = false;
         }
@@ -2403,6 +2446,12 @@ float contact_energy(float d, float r, float k)
     float k2 = tau * tau * k;
     float e_tau = 0.5 * k * (r - tau) * (r - tau);
     if (d >= r) return 0.0;
+    if (g_skin && d < 0.0)  // always higher than anywhere outside: no way in is downhill
+    {
+        float deep = r - d, most = IN_MOST * r;
+        float wall = e_tau - k2 * log(dmin / tau) + 1.5 * k2;
+        return wall + (deep < most ? 0.5 * k * deep * deep : k * most * (deep - 0.5 * most));
+    }
     if (d >= tau) return 0.5 * k * (r - d) * (r - d);
     if (d > dmin) return e_tau - k2 * log(d / tau);
     float e0 = e_tau - k2 * log(dmin / tau);
@@ -2427,7 +2476,7 @@ float pair_energy(Solid* s, float d, float3 n, float3 du, float3 moved, float r,
     float e = contact_energy(d, r, s.contact_k);
     float dE, d2E;
     float d0 = d - dot(moved, n);
-    if (d0 < r) contact_norm(max(d0, 1e-7), r, s.contact_k, dE, d2E); else dE = 0.0;
+    if (d0 < r) contact_norm(d0, r, s.contact_k, dE, d2E); else dE = 0.0;
     float rate = dot(du, n) / pc.h;
     if (rate < 0.0 && s.contact_kd > 0.0) e += 0.5 * s.contact_kd * pc.h * rate * rate;
     return e + friction_energy(mu * s.sub[4 * pc.sub + 2], -dE, n, du, s.eps_u);
@@ -2464,7 +2513,7 @@ float vertex_energy(Solid* s, int v, float* X)
         if (s.n_part > 0) e += part_contact_energy(s, v, x, dx, x - ld(s.nx0, v), h);
         if (s.n_cmesh > 0)
         {
-            MeshPointHit hit = mesh_query_point_sign_normal(*s.cmesh, x, s.radius + s.query);
+            MeshPointHit hit = body_hit(s, v, x, s.radius);
             if (hit.hit)
             {
                 int t = hit.face;
@@ -2476,7 +2525,9 @@ float vertex_energy(Solid* s, int v, float* X)
                 float sd = dl;
                 if (hit.sign < 0.0) { n = -n; sd = -dl; }
                 float3 cv = u * ld(s.cmesh_vel, a) + w * ld(s.cmesh_vel, b) + (1.0 - u - w) * ld(s.cmesh_vel, cc);
-                if (sd < keeps(s, v)) e += pair_energy(s, max(sd, 1e-7), n, dx - cv * h, x - ld(s.nx0, v), keeps(s, v), body_mu(s, a) * s.fric[v]);
+                g_skin = true;
+                if (sd < keeps(s, v)) e += pair_energy(s, sd, n, dx - cv * h, x - ld(s.nx0, v), keeps(s, v), body_mu(s, a) * s.fric[v]);
+                g_skin = false;
             }
         }
     }
