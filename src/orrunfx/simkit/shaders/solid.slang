@@ -743,22 +743,43 @@ static const int EDGE_SAMPLES = 3;
 float edge_t(int i) { return 0.25 * float(i + 1); }
 float edge_weight(float dp, float dv, float du, float r) { return clamp((min(dv, du) - dp) / (0.5 * r), 0.0, 1.0); }
 
-// A cloth edge from `a` to `b` bent over one sharp edge of a box, its ends beside two neighbouring faces: `over`, those two faces
-// (axis * 2 + side; -1: it is not). Then the push is square to both edges, not off one face. The points at fixed places along it can't
-// tell: one just below the top is pushed off the side only, and cloth drawn over a square shoulder hangs there, stretched.
+// A cloth edge from `a` to `b` bent over one sharp edge of a box: `over`, the two faces that meet there (axis * 2 + side; -1: it is
+// not). Then the push is square to both edges, not off one face. The points at fixed places along it can't tell: one just below the top
+// is pushed off the side only, and cloth drawn over a square shoulder hangs there, stretched.
+// Told by the two lines alone, whichever box edge the cloth's line clears best (or cuts least), and never by which faces its ends lie
+// beside: an end that slides round the box's edge or dips a hair below a face would drop a contact that carries the cloth, take it
+// up again on the way back, and throw the cloth a little faster each time. As it is, the contact ends where its place on the cloth
+// reaches an end, and there it carries nothing any more (edge_weight).
 int2 over_corner(float* sh, float3 a, float3 b)
 {
     if (int(sh[0]) != S_BOX) return int2(-1);
     float3 c = float3(sh[1], sh[2], sh[3]), sz = float3(sh[8], sh[9], sh[10]);
     float4 q = float4(sh[4], sh[5], sh[6], sh[7]);
-    float3 la = qrot_inv(q, a - c), lb = qrot_inv(q, b - c), qa = abs(la) - sz, qb = abs(lb) - sz;
-    int i = qa.x >= qa.y && qa.x >= qa.z ? 0 : (qa.y >= qa.z ? 1 : 2), j = qb.x >= qb.y && qb.x >= qb.z ? 0 : (qb.y >= qb.z ? 1 : 2);
-    if (i == j || qa[i] <= 0.0 || qb[j] <= 0.0) return int2(-1);
-    int2 over = int2(2 * i + (la[i] >= 0.0 ? 1 : 0), 2 * j + (lb[j] >= 0.0 ? 1 : 0));
-    float t, along;
-    float3 n;
-    corner_sdf(sh, over, a, b, t, n, along);
-    return t > 0.0 && t < 1.0 && along < 0.0 && dot(qrot_inv(q, n), face_of(over.x)) >= 0.0 && dot(qrot_inv(q, n), face_of(over.y)) >= 0.0 ? over : int2(-1);
+    float3 la = qrot_inv(q, a - c), way = qrot_inv(q, b - a);
+    int2 found = int2(-1);
+    float most = -1e9;
+    for (int k = 0; k < 3; k++)  // the box's edges along axis k
+    {
+        int i = (k + 1) % 3, j = (k + 2) % 3;
+        float2 m = float2(way[j], -way[i]);
+        float len = length(m);
+        if (len < 1e-9) continue;
+        m /= len;
+        float side = m.x * la[i] + m.y * la[j];
+        float d = abs(side) - abs(m.x) * sz[i] - abs(m.y) * sz[j];
+        if (d <= most) continue;
+        bool turned = side < 0.0;
+        if (turned) m = -m;
+        int2 over = int2(2 * i + (m.x >= 0.0 ? 1 : 0), 2 * j + (m.y >= 0.0 ? 1 : 0));
+        if ((turned != (m.x < 0.0)) != (m.y < 0.0)) over = over.yx;  // (corner_sdf's push points off the box for one order of the two)
+        float t, along;
+        float3 n;
+        corner_sdf(sh, over, a, b, t, n, along);
+        if (t <= 0.0 || t >= 1.0 || along >= 0.0) continue;
+        most = d;
+        found = over;
+    }
+    return found;
 }
 
 float3 face_of(int f)
