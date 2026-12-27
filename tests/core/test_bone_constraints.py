@@ -70,3 +70,20 @@ def test_a_limb_reaches_as_blenders_does():
         far = np.linalg.norm(goal[:3, 3] - (space @ G[b])[:3, 3]) > B.lengths[[b, c]].sum()
         gap = max(np.linalg.norm(W[c, :3, 3] - G[c, :3, 3]), np.linalg.norm(tip[0] - tip[1])) * 1000
         assert gap < (5.0 if far else 0.3), (n, gap, s)  # out of reach Blender stops a little short of straight
+
+
+def test_a_twist_bone_waits_for_the_chain_that_carries_it():
+    """With ``tail`` off one bone more than the chain's length bends; what hangs on that one is placed after it."""
+    names = ["root", "up", "twist", "low", "hand"]
+    parents = [-1, 0, 1, 1, 3]
+    rest = np.tile(np.eye(4), (5, 1, 1))
+    rest[:, 1, 3] = [0.0, 0.1, 0.2, 0.4, 0.7]
+    rest[3:, 2, 3] = [0.02, 0.0]
+    B = BC.Bones(names, parents, rest, np.array([0.1, 0.3, 0.1, 0.3, 0.1]), np.tile([0.0, 1.0, 0.0], (5, 1)))
+    local = np.tile(np.eye(4), (5, 1, 1))
+    goal = np.eye(4)
+    goal[:3, 3] = [0.3, 0.3, 0.1]
+    host = BC.Host(thing=lambda n, b: BC.Thing(goal))
+    got = BC.Pose(B, local, {4: [{"type": "ik", "id": "a", "target": "x", "chain": 2, "tail": False}]}, np.eye(4), host).matrix
+    assert np.linalg.norm(got[4, :3, 3] - goal[:3, 3]) < 1e-3
+    assert np.allclose(np.linalg.inv(got[1]) @ got[2], np.linalg.inv(rest[1]) @ rest[2], atol=1e-9)

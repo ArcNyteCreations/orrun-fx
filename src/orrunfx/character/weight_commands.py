@@ -64,7 +64,8 @@ class WeightCommands:
             raise _err(f"no joint {joint!r}; there is {', '.join(ch.skeleton.joints)}")
         J = len(ch.skeleton.joints)
         made = getattr(ch, "as_made", ch)
-        return c, W.net_of(ch), W.dense(ch.body, J), W.dense(made.body, J)
+        now = W.painted(made, {W.KEY: c.rig[W.KEY]} if c.rig.get(W.KEY) else {})  # a bone that moves no skin for now keeps its shares
+        return c, W.net_of(ch), W.dense(now.body, J), W.dense(made.body, J)
 
     def _weights_keep(self, label: str, c, net, new: np.ndarray, was: np.ndarray, base: np.ndarray) -> dict[str, Any]:
         new = W.fitting(new, [net.bone(j) for j in c.rig.get(W.LOCKS, ()) if j in net.joints])

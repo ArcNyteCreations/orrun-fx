@@ -200,3 +200,25 @@ def test_stop_keeps_what_a_driver_turns_inside(e):
         c = e._find("Ann")
         got = pose_dofs(lim, worn_pose(c, pose_at(c, 0.0), 0.0)).reshape(-1)[k]
         assert (got < lim.range_lo[k] - 1.0) == free
+
+
+def test_keys_of_an_objects_own_are_not_replaced(e):
+    made = e.add_shape("box_mesh")
+    ref = f"object:{made['id']}.size.x"
+    d = e.add_driver("Ann", ref, [ELBOW], map=[[0, 0.5], [90, 1.5]])["id"]
+    e.set_driver("Ann", d, map=[[0, 0.5], [90, 2.0]])  # its own keys are no hindrance
+    e.remove_driver("Ann", d)
+    e.set_keyframe(made["node"], "size", 0.0, 0.7, component="x")
+    was = e.scene.graph["nodes"][made["node"]]["anim"]
+    with pytest.raises(CommandError, match="keys of its own"):
+        e.add_driver("Ann", ref, [ELBOW], map=[[0, 0.5], [90, 1.5]])
+    assert e.scene.graph["nodes"][made["node"]]["anim"] == was
+
+
+def test_a_body_that_is_not_on_this_computer_waits(e):
+    made = e.add_shape("box_mesh")
+    e.add_driver("Ann", f"object:{made['id']}.size.x", [ELBOW], map=[[0, 0.5], [90, 1.5]])
+    anim = e.scene.graph["nodes"][made["node"]]["anim"]
+    e._find("Ann").package = "/nowhere/ann.usda"
+    e.add_empty("Mark")
+    assert DR.given(e._find("Ann"), 0.0) == {} and e.scene.graph["nodes"][made["node"]]["anim"] == anim

@@ -548,7 +548,7 @@ class PosePage(QWidget):
         s.setAccessibleName(tip)
         s.sliderReleased.connect(lambda: rig.lead(limb, s.value() / 100.0))
         s.valueChanged.connect(lambda v: None if s.isSliderDown() else rig.lead(limb, v / 100.0))
-        ease = _button("Ease in", "Go there gradually from the key before, instead of at this frame", lambda: rig.lead(limb, led, ease=True), "rig_lead_ease")
+        ease = _button("Ease in", "Go there gradually from the key before, instead of at this frame", lambda: rig.lead(limb, rig.led[limb], ease=True), "rig_lead_ease")
         self._row(QLabel("FK"), s, QLabel("IK"), ease, stretch=False)
         self._stretch(obj, limb)
         if led <= 0.0:

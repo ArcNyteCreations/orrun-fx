@@ -796,6 +796,11 @@ def last_frame(scene, data: dict, name: str) -> int:
 
                 more = reach(getattr(c, "layers", None) or [])
                 last = max([last, *(float(key.time) * fps for key in c.keys), *((more[1] * fps / float(c.fps),) if more else ())])
+                if c.rig:
+                    from ..solvers.character import moves_until
+
+                    until = moves_until(c) * fps
+                    last = max(last, until if math.isfinite(until) else last)
         for b in getattr(scene, "animated_boxes", ()) or ():
             if b.name == k:
                 last = max([last, *(float(key.time) * fps for key in b.keys)])

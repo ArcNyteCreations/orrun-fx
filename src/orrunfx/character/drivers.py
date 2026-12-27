@@ -324,15 +324,15 @@ def given(c, t: float, euler: dict | None = None, root=None) -> dict[str, float]
         euler, root = now[1], now[2]
     from ..solvers.character import rig_limits
 
+    lim = rig_limits(c.package, c.limits)
+    if lim is None:  # its body is not on this computer
+        return {}
     key, plain = None, None
     if euler is None:
         sign, plain = _named(c)
         key = (sign, round(t, 6))
         if (got := _POSES.get(key)) is not None:
             return got
-    lim = rig_limits(c.package, c.limits)
-    if lim is None:
-        return {}
     s = _Seen(_plain(c) if plain is None else plain, lim, t, euler, root)
     for d in on:
         to = d["to"]
@@ -417,6 +417,7 @@ def moved_until(c) -> float:
 def bake(engine) -> bool:
     """The settings of objects that drivers move, as keys on them; answers whether any changed."""
     from ..core import nodegraph as G
+    from ..solvers.character import rig_limits
 
     scene = engine.scene
     on = [(c, d) for c in getattr(scene, "characters", ()) or () for d in working(c) if d["to"].startswith(OBJECT)]
@@ -425,6 +426,8 @@ def bake(engine) -> bool:
     g = G.Graph.fork(scene.graph)
     changed = False
     for c, d in on:
+        if rig_limits(c.package, c.limits) is None:  # its body is not on this computer: the keys stay as they were made
+            continue
         try:
             node, chan = setting(d["to"][len(OBJECT) :], g)
             spec, _i = g._channel(node, chan)

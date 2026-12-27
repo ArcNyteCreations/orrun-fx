@@ -136,11 +136,23 @@ def check(scene, c, lim, limb: str, what: str) -> None:
 def refresh(engine) -> bool:
     """Every character's record of where the things its rig looks at are, as the scene has them now; answers whether that
     changed."""
+    people = list(getattr(engine.scene, "characters", ()) or ())
+    names = {c.name for c in people}
+    chained = any(n.split("|", 1)[0] in names for c in people if c.rig for n in followed(c.rig, c.name))
+    changed = False
+    for _ in range(len(people) + 1 if chained else 1):  # one who follows another looks again once that one has moved
+        if not _refresh(engine, people):
+            break
+        changed = True
+    return changed
+
+
+def _refresh(engine, people) -> bool:
     from ..core import attach as AT
     from .constraints import every
 
     scene, changed = engine.scene, False
-    for c in getattr(scene, "characters", ()) or ():
+    for c in people:
         names = followed(c.rig, c.name) if c.rig else []
         tracks, shapes = {}, {}
         if names and scene.graph is not None:

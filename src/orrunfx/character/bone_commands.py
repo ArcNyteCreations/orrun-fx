@@ -9,6 +9,7 @@ import numpy as np
 
 from ..rig import bone_constraints as BC
 from . import constraints as CO
+from .controls import bare
 
 BONE_COMMANDS = ("add_bone_constraint", "set_bone_constraint", "remove_bone_constraint", "bone_constraints")
 BONE_READS = ("bone_constraints",)
@@ -193,7 +194,7 @@ class BoneCommands:
     @staticmethod
     def _bone_starts(lim, joint: str, type: str) -> dict:
         """What a new one starts with, where Blender's own start isn't right for a bone of a body."""
-        side = joint[:2] in ("l_", "r_")
+        side = bool(bare(joint)[0])
         if type in ("track_to", "damped_track", "locked_track") and not side:  # a head looks at it, a chest turns to it: they face along Z
             return {"track_axis": "z"} | ({"up_axis": "y"} if type == "track_to" else {"lock_axis": "y"} if type == "locked_track" else {})
         if type == "track_to":
@@ -214,11 +215,21 @@ class BoneCommands:
         object.__setattr__(bare, "rig", {**c.rig, CO.KEY: {joint: [x]}})
         scene = _Only(self.scene, bare)
         refresh(_Asks(self, scene))
-        q, _root = self._tools_state(c, lim, f)
+        # as the body is just before this one works on it: what else holds or stretches it counts
+        rest = {j: list(cs) for j, cs in CO.rows(c.rig).items()}
+        mine = [y["id"] for y in rest.get(joint, [])]
+        if x["id"] in mine:
+            rest[joint] = rest[joint][: mine.index(x["id"])]
+        before = copy.copy(c)
+        object.__setattr__(before, "rig", {**c.rig, CO.KEY: {j: cs for j, cs in rest.items() if cs}})
+        q, _root = self._tools_state(before, lim, f)
         M = root_matrix(root_at(c, f / c.fps))
-        M[:3, 3] += np.asarray(c.position, float)
         B = CO.bones_of(lim, c.rig)
-        world = _world(lim, q) @ np.linalg.inv(np.asarray(lim.bind, float)) @ B.rest
+        world = _world(lim, q)
+        if CO.works(before):
+            world = CO.constrained(before, lim, world, f / c.fps)
+        M[:3, 3] += np.asarray(c.position, float)
+        world = world @ np.linalg.inv(np.asarray(lim.bind, float)) @ B.rest
         if x.get("target", "") in ("", c.name):
             T = M @ world[B.at[x["bone"]]] if x.get("bone") else M
         else:

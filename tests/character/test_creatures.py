@@ -320,3 +320,50 @@ def test_every_template_in_another_build_does_not_tear(kind):
         q[:3] = 0
         s = stretches(p, f, skinned(p, ch.body.joint_indices, ch.body.joint_weights, lim, q))
         assert np.percentile(s, 99.9) < 3.0 and s.max() < 8.0, (round(float(np.percentile(s, 99.9)), 2), round(float(s.max()), 2))
+
+
+def test_one_undo_takes_a_rigged_file_out_with_a_full_history(tmp_path, monkeypatch):
+    monkeypatch.setenv("ORRUNFX_CHARACTER_DIR", str(tmp_path / "characters"))
+    rigged(tmp_path / "worm.glb")
+    e = Engine()
+    e.new_scene()
+    e.undo_limit = 3
+    for k in range(5):
+        e.add_empty(f"Mark {k}")
+    e.import_rigged("Worm", str(tmp_path / "worm.glb"), look=False)
+    assert e._find("Worm").keys
+    e.undo()
+    assert "Worm" not in e.scene.object_names()
+
+
+def test_skin_weights_mirror_on_a_creature(lizard):
+    from orrunfx.character import weights as W
+    from orrunfx.solvers.character import load_character
+
+    assert [W.other(j) for j in ("elbow.L", "elbow.R", "l_wrist", "r_wrist", "c_head", "tail01")] == ["elbow.R", "elbow.L", "r_wrist", "l_wrist", "c_head", "tail01"]
+    e = lizard
+    e.weight_tool("Beast", "mirror", side="l")
+    ch = load_character(e._find("Beast"))
+    names = list(ch.skeleton.joints)
+    w = W.dense(ch.body, len(names))
+    x = np.asarray(ch.body.points, float)[:, 0]
+    left = [i for i, n in enumerate(names) if n.endswith(".L")]
+    out = np.sign(ch.skeleton.bind[left[0], 0, 3])
+    far = x * out < -0.08
+    assert far.any() and w[np.ix_(far, left)].max() < 0.1  # the right legs stay with the right bones
+
+
+def test_weights_painted_while_a_bone_moves_no_skin_keep_its_share(lizard):
+    from orrunfx.character import weights as W
+    from orrunfx.solvers.character import load_character
+
+    def share(joint):
+        ch = load_character(lizard._find("Beast"))
+        return W.dense(ch.body, len(ch.skeleton.joints))[:, list(ch.skeleton.joints).index(joint)].sum()
+
+    was = share("elbow.L")
+    lizard.set_bone("Beast", "elbow.L", {"deform": False})
+    assert was > 1 and share("elbow.L") == 0
+    lizard.weight_tool("Beast", "smooth", "tail03")
+    lizard.set_bone("Beast", "elbow.L", {"deform": True})
+    assert share("elbow.L") == pytest.approx(was, rel=0.02)

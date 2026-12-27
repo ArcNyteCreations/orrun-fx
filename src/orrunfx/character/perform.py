@@ -188,6 +188,8 @@ class PerformCommands(DressCommands):
             raise _err(f"{expression!r} is one of the ready expressions; pick another name")
         got = {n: v for n, v in self.character_face(name, frame)["shapes"].items() if not n.startswith(("eyeLook", "eyeBlink"))}
         f = self._preset_file(expression, "face")
+        if f.stem.lower() in EXPRESSIONS:
+            raise _err(f"{f.stem!r} is one of the ready expressions; pick another name")
         if f.exists() and not overwrite:
             raise _err(f"there is an expression {f.stem!r} already: use overwrite to replace it")
         f.parent.mkdir(parents=True, exist_ok=True)

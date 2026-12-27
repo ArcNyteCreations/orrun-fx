@@ -171,7 +171,7 @@ class DriverCommands:
                 return f"no bendy bone setting {what!r}: <joint>.{', '.join(BB.KEYED)}, of a bone with segments (set_bone)"
         elif kind == "muscle" and what not in self._muscle_names(c):
             return f"{c.name} has no muscle {what!r}"
-        elif kind == "object" and (why := self._object_setting(what)):
+        elif kind == "object" and (why := self._object_setting(c, what)):
             return why
         for r in d["reads"]:
             if r["kind"] == "turn" and (r["joint"], r["dof"]) not in lim._index:
@@ -189,7 +189,7 @@ class DriverCommands:
 
         return {m.name for m in getattr(load_character(c), "muscles", None) or ()}
 
-    def _object_setting(self, ref: str) -> str:
+    def _object_setting(self, c, ref: str) -> str:
         from ..core import nodegraph as G
 
         try:
@@ -198,6 +198,9 @@ class DriverCommands:
             g._channel(node, chan)
             if chan in g._node(node).get("expr", {}):
                 return f"{ref} follows an expression already"
+            ours = any(x["to"] == DR.OBJECT + ref and not x.get("mute") for x in DR.rows(c.rig))
+            if g._node(node).get("anim", {}).get(chan) and not ours:
+                return f"{ref} has keys of its own, which a driver would replace: remove them first"
         except G.GraphError as e:
             return str(e)
         return ""

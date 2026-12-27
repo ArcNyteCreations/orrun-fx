@@ -211,9 +211,20 @@ def turn_of(M: np.ndarray) -> np.ndarray:
         A = -A
     if np.abs(A.T @ A - np.eye(3)).max() < 1e-7:
         return A
+    if abs(np.linalg.det(A)) < 1e-9:  # squashed flat, or to nothing
+        U, _s, Vt = np.linalg.svd(A)
+        return U @ np.diag([1.0, 1.0, np.sign(np.linalg.det(U @ Vt))]) @ Vt
     from scipy.spatial.transform import Rotation
 
     return Rotation.from_matrix(A).as_matrix()
+
+
+def inverse(M: np.ndarray) -> np.ndarray:
+    """The inverse; of a bone made flat or gone (its size 0), the nearest there is."""
+    try:
+        return np.linalg.inv(M)
+    except np.linalg.LinAlgError:
+        return np.linalg.pinv(M)
 
 
 def axes_of(M: np.ndarray) -> np.ndarray:
@@ -412,7 +423,8 @@ def order_of(bones: Bones, cons: dict[int, list[dict]], own: str = "") -> list[i
     for i, cs in cons.items():
         for c in cs:
             if c["type"] in CHAINS and not c.get("mute"):
-                for k in bones.chain(i, int(of(c, "chain"))):
+                n = int(of(c, "chain"))
+                for k in bones.chain(i, n + 1 if n and c["type"] == "ik" and not of(c, "tail") else n):  # (bone_ik.solve bends the same ones)
                     ends[k] = i
     needs: list[set[int]] = [set() for _ in range(N)]
     for i, p in enumerate(bones.parents):
@@ -507,11 +519,11 @@ class Pose:
                  order: list[int] | None = None):  # fmt: skip
         self.b, self.local, self.cons, self.host, self.own = bones, local, cons, host or Host(), own
         self.space = np.eye(4) if space is None else np.asarray(space, float)
-        self.unspace = np.linalg.inv(self.space)
+        self.unspace = inverse(self.space)
         self.matrix = np.zeros_like(bones.rest)
         self.held = np.zeros_like(bones.rest)
         self.reach = [
-            bones.rest[i] if p < 0 else np.linalg.inv(bones.rest[p]) @ bones.rest[i]
+            bones.rest[i] if p < 0 else inverse(bones.rest[p]) @ bones.rest[i]
             for i, p in enumerate(bones.parents)
         ]
         self.done = [False] * len(bones.names)
@@ -588,15 +600,15 @@ class Pose:
             return M
         if space == "custom":
             s = self.thing(c.get("space_target", ""), c.get("space_bone", ""))
-            return np.linalg.inv(s.matrix) @ M if s is not None else M
+            return inverse(s.matrix) @ M if s is not None else M
         if t.held is None:
             return M
-        P = np.linalg.inv(t.space) @ M
+        P = inverse(t.space) @ M
         if space == "pose":
             return P
         if space == "local_with_parent":
-            return np.linalg.inv(t.rest) @ P
-        L = np.linalg.inv(t.held) @ P
+            return inverse(t.rest) @ P
+        L = inverse(t.held) @ P
         if space == "local_owner":  # the same turn and move, said in the owner's own axes
             D = np.eye(4)
             D[:3, :3] = self.b.rest[i][:3, :3].T @ t.rest[:3, :3]
@@ -609,10 +621,10 @@ class Pose:
             return EYE
         if space == "custom":
             s = self.thing(c.get("space_target", ""), c.get("space_bone", ""))
-            return np.linalg.inv(s.matrix) if s is not None else EYE
+            return inverse(s.matrix) if s is not None else EYE
         if space == "pose":
             return self.unspace
-        return np.linalg.inv(self.b.rest[i] if space == "local_with_parent" else self.held[i]) @ self.unspace
+        return inverse(self.b.rest[i] if space == "local_with_parent" else self.held[i]) @ self.unspace
 
     # -- each kind ------------------------------------------------------------------------------------------------------------------
     def _apply(self, i: int, c: dict, M: np.ndarray) -> np.ndarray | None:
@@ -625,7 +637,11 @@ class Pose:
                 return None
         I = self._into(i, c, of(c, "owner_space")) if "owner_space" in FIELDS[kind] else EYE
         got = fn(self, i, c, I @ M, T)
-        return None if got is None else np.linalg.solve(I, got) if I is not EYE else got
+        if got is None or I is EYE:
+            return got
+        if abs(np.linalg.det(I)) < 1e-30:  # seen from a bone of no size: there is no way back
+            return None
+        return np.linalg.solve(I, got)
 
     # -- chains ---------------------------------------------------------------------------------------------------------------------
     def _write(self, chain: list[int], world: dict[int, np.ndarray], w: float) -> None:
@@ -635,8 +651,8 @@ class Pose:
             now: dict[int, np.ndarray] = {}
             for k in chain:
                 p = self.b.parents[k]
-                on_was = np.linalg.inv(was[p]) @ was[k] if p in was else was[k]
-                on_new = np.linalg.inv(world[p]) @ world[k] if p in world else world[k]
+                on_was = inverse(was[p]) @ was[k] if p in was else was[k]
+                on_new = inverse(world[p]) @ world[k] if p in world else world[k]
                 m = blend(on_was, on_new, w)
                 now[k] = now[p] @ m if p in now else m
             world = now
@@ -905,7 +921,7 @@ def _armature(s, i, c, M, T):
         if th is None or th.rest is None:
             continue
         # what the bone does to things that hang on it
-        D = th.matrix @ np.linalg.inv(th.rest) @ np.linalg.inv(th.space)
+        D = th.matrix @ inverse(th.rest) @ inverse(th.space)
         w = float(t.get("weight", 1.0))
         if of(c, "envelopes"):
             w *= _near(th, M[:3, 3], float(t.get("reach", 0.25)))
@@ -915,7 +931,7 @@ def _armature(s, i, c, M, T):
                     w,
                     D,
                     th.space[:3, :3]
-                    @ turn_of(np.linalg.inv(th.space) @ th.matrix)
+                    @ turn_of(inverse(th.space) @ th.matrix)
                     @ th.rest[:3, :3].T
                     @ th.space[:3, :3].T,
                 )
@@ -930,7 +946,7 @@ def _armature(s, i, c, M, T):
 
 def _near(th: Thing, p: np.ndarray, reach: float) -> float:
     a = th.space @ th.rest
-    q = (np.linalg.inv(a) @ np.append(p, 1.0))[:3]
+    q = (inverse(a) @ np.append(p, 1.0))[:3]
     on = np.asarray(th.along) * float(np.clip(q @ np.asarray(th.along), 0.0, th.length))
     d = float(np.linalg.norm(q - on)) / max(reach, 1e-9)
     return 0.0 if d >= 1.0 else (1.0 - d * d) ** 2
@@ -1068,7 +1084,7 @@ def _shrinkwrap(s, i, c, M, T):
     ray = None
     if of(c, "how") == "project":
         space = of(c, "axis_space")
-        back = M if space == "local" else np.linalg.inv(s._into(i, c, space))
+        back = M if space == "local" else inverse(s._into(i, c, space))
         ray = unit(back[:3, :3] @ axis(of(c, "axis")))
     hit = wrap(got, M[:3, 3], c, of, ray, s.number(c, "distance"))
     if hit is None:

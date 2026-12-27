@@ -122,6 +122,7 @@ def bulge(ch, joint: str, push: float, radius: float, side: str = "all", along: 
     """The skin around a bone pushed out by ``push`` metres (in, below 0), fading over ``radius`` metres. ``along``: where on the bone
     (0 at its joint, 1 at the next); ``side``: of the body the skin there must face."""
     from . import weights as W
+    from .controls import bare
 
     net = W.net_of(ch)
     i = net.bone(joint)
@@ -133,7 +134,7 @@ def bulge(ch, joint: str, push: float, radius: float, side: str = "all", along: 
     k = np.clip(1 - ((s - along * long) / max(radius, 1e-6)) ** 2, 0, 1) ** 2 * np.clip(2 * share, 0, 1)
     N = _normals(net)
     if side != "all":
-        out = -1.0 if joint.startswith("r_") else 1.0
+        out = -1.0 if bare(joint)[0] == "r" else 1.0
         way = {"front": (0, -1, 0), "back": (0, 1, 0), "outside": (out, 0, 0), "inside": (-out, 0, 0), "up": (0, 0, 1), "down": (0, 0, -1)}[side]
         k = k * np.clip(N @ np.asarray(way, float), 0, 1)
     return push * k[:, None] * N

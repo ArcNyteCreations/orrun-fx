@@ -244,7 +244,14 @@ class Net:
 
 def other(joint: str) -> str:
     """The same joint of the other side."""
-    return {"l_": "r_", "r_": "l_"}.get(joint[:2], joint[:2]) + joint[2:]
+    from .controls import bare
+
+    side, name = bare(joint)
+    if not side:
+        return joint
+    if joint[1] == "_" and joint[2:] == name:
+        return ("r_" if side == "l" else "l_") + name
+    return name + (".R" if side == "l" else ".L")
 
 
 def _to_path(x: np.ndarray, path: np.ndarray) -> np.ndarray:
@@ -387,8 +394,10 @@ def tool(net: Net, W: np.ndarray, base: np.ndarray, what: str, joint: str = "", 
         at, rows = _evened(net, w, by, locked)
         w[at] = rows
     elif what == "mirror":
+        from .controls import bare
+
         at, _off, swap = net.mirrored()
-        left = np.sign(sum(net.at[i, 0] * (1 if j.startswith("l_") else -1) for i, j in enumerate(net.joints) if j[:2] in ("l_", "r_")) or 1.0)
+        left = np.sign(sum(net.at[i, 0] * {"l": 1, "r": -1, "": 0}[bare(j)[0]] for i, j in enumerate(net.joints)) or 1.0)
         to = x[:, 0] * left * (1 if side == "l" else -1) < -1e-6
         new = w[at][:, swap]
         for i in locked:

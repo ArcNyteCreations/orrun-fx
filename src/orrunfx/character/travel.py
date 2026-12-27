@@ -282,7 +282,8 @@ def _end(c, lim, limb: str, joints, f: float, follow: str):
     from .motion import _body_of, version
 
     far = aim_of(c.rig, limb)
-    seen = json.dumps(c.rig.get("tracks", {}).get(follow[len(OBJECT) :], ())[int(f) : int(f) + 2]) if follow.startswith(OBJECT) else ""
+    track = c.rig.get("tracks", {}).get(follow[len(OBJECT) :], ()) if follow.startswith(OBJECT) else ()
+    seen = json.dumps(track[min(int(f), len(track) - 1) :][:2]) if track else ""  # past its end it stays where it was last
     key = (_body_of(c, lim), version(c), c.blend, limb, round(f, 4), follow, far, seen, tuple(c.position) if seen else ())
     got = _ENDS.pop(key, None)
     if got is None:

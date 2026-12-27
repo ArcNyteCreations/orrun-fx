@@ -186,10 +186,10 @@ class CreatureCommands:
         if off > 0.002:
             notes.append(f"the file also slides or stretches single bones, which a body here does not do: up to {1000 * off:.0f} mm away from the file")
         self.create_object("character", name, package=package, tier=tier, position=list(position or [0.0, 0.0, 0.0]))
-        before = self._undo[:-1]
+        came = self._undo[-1]
         if clips and motion != "none":
             self.play_own_motion(name, motion or next(iter(clips)))
-            self._undo[:] = [*before, self._undo[len(before)]]  # one step: the object as it came
+            self._undo[:] = [*(x for x in self._undo[:-1] if x is not came), came]  # one step, however many old ones a full history dropped
         self._creator_label(f"import rigged {name}")
         return {"name": name, "package": package, "joints": len(rig.names), "motions": {k: len(q) for k, (q, _r) in clips.items()}, "off_mm": round(1000 * off, 2), "notes": notes}
 

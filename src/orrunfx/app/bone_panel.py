@@ -178,6 +178,10 @@ class _One(QWidget):
     def frame(self) -> float:
         return float(self.win.slider.value())
 
+    def at_now(self, k: str):
+        """A setting at the frame that shows, which may not be the one the page was made at."""
+        return self.win.engine.bone_settings(self.name, self.joint, self.frame())["values"][k]
+
     def send(self, **kw) -> None:
         self.win._graph_edit("set_bone_constraint", name=self.name, constraint=self.c["id"], **kw)
 
@@ -350,8 +354,11 @@ class _One(QWidget):
         return [what, which]
 
     def pick(self, s: str, bone: str, mine: bool, x: str) -> None:
-        first = next((j for j in ("c_head", "c_spine3", "root") if j != self.c["joint"]), "root")
-        self.set(**({s: None, bone: self.v.get(bone) or first} if mine else {s: x or None, bone: None}))
+        self.set(**({s: None, bone: self.v.get(bone) or self.first("c_head")} if mine else {s: x or None, bone: None}))
+
+    def first(self, *best: str) -> str:
+        """A bone of this body to start with: one of ``best`` where it has them, never the one that is held."""
+        return next(j for j in (*best, "c_spine3", *self.win.rig.lim.sk.joints) if j in self.win.rig.lim.sk.joints and j != self.c["joint"])
 
     def several(self, ts: list[dict]) -> list[QWidget]:
         """The bones an Armature constraint hangs on, each with its weight."""
@@ -369,7 +376,7 @@ class _One(QWidget):
             lay.addLayout(line)
         more = QPushButton("Add bone")
         more.setObjectName(f"bone_{self.c['id']}_add_bone")
-        more.clicked.connect(lambda: put([*ts, {"bone": "c_spine3" if self.c["joint"] != "c_spine3" else "root"}]))
+        more.clicked.connect(lambda: put([*ts, {"bone": self.first()}]))
         lay.addWidget(more)
         return [box]
 
@@ -428,7 +435,7 @@ class Made(QWidget):
                 key = icon_button("keyframe_hlt", "Key it at this frame")
                 key.setObjectName(f"bone_made_{k}_key")
                 key.setAccessibleName(f"Key {word_}")
-                key.clicked.connect(lambda _=False, k=k: self.send(k, self.v[k], key=True))
+                key.clicked.connect(lambda _=False, k=k: self.send(k, self.at_now(k), key=True))
                 self.row(word_, tip, self.box(k, step, 3 if k.startswith("curve") else 1 if k.startswith("roll") else 2), k, key)
         self.curve()
 

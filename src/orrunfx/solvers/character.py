@@ -1135,8 +1135,12 @@ class CharacterSolver:
         return {"characters": out, "frozen": sorted(self.frozen), "catching_up": sorted(self._behind)}
 
 
+MOVING = ("face:", "shape:", "curve:", "bendy:", "ik:", "stretch:", "constraint:")  # channels that move the body or its skin
+
+
 def moves_until(c: Character) -> float:
-    """Seconds up to which the character's keys, layers or breath move it; 0 when it stands still, inf when it breathes."""
+    """Seconds up to which the character's keys, layers, breath or what its rig follows move it; 0 when it stands still, inf when it
+    breathes."""
     from ..character import breath
 
     if breath.settings(c):
@@ -1146,8 +1150,9 @@ def moves_until(c: Character) -> float:
     from ..anim.keys import frame
 
     last = max(c.keys[-1].time if len(c.keys) > 1 else 0.0, moved_until(c))
+    last = max([last, *((len(rows) - 1) / float(c.fps) for rows in ((c.rig or {}).get("tracks") or {}).values())])
     for p, ch in c.channels.items():
-        if p.startswith(("face:", "shape:", "curve:", "bendy:")) and len(channel_parts(ch)[0]) > 1:
+        if p.startswith(MOVING) and len(channel_parts(ch)[0]) > 1:
             last = max(last, max(frame(k) for k in channel_parts(ch)[0]) / float(c.fps))
     for ly in getattr(c, "layers", None) or []:
         for ch in () if ly.get("mute") else ly["channels"].values():

@@ -143,3 +143,27 @@ def test_nothing_is_offered_before_a_file_is_picked(w):
     w.creature_window.file = ""
     w.creature_window.reload()
     assert not got(w, QPushButton, "creature_make").isEnabled()
+
+
+def test_a_creatures_bones_follow_each_other_from_the_panel(w):
+    """It has no head or wrist to start from, as a person has."""
+    make(w)
+    press(w, "creature_pose")
+    w.rig.pick("tentacle05")
+    w.engine.add_bone_constraint("arm", "tentacle05", "copy_rotation")
+    w.pose_page.reload()
+    box = w.pose_page.findChild(QComboBox, "bone_copy_rotation_target")
+    i = box.findText("This body")
+    box.setCurrentIndex(i)
+    box.activated.emit(i)
+    settle(w)
+    names = w.rig.lim.sk.joints
+    on = w.engine._find("arm").rig["constraints"]["tentacle05"][0]
+    assert on["bone"] in names and on["bone"] != "tentacle05"
+    w.rig.pick(None)
+    w.show_drivers("arm")
+    page = w.driver_window
+    page.add()
+    settle(w)
+    d = w.engine.list_drivers("arm")["drivers"][0]
+    assert d["reads"][0]["joint"] in names and not d["problem"]

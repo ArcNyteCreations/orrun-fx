@@ -12,7 +12,7 @@ from PySide6.QtCore import QEvent, QObject, QPointF, QSignalBlocker, Qt
 from PySide6.QtWidgets import QCheckBox, QDialogButtonBox, QDoubleSpinBox, QGridLayout, QLabel, QSlider, QVBoxLayout, QWidget
 
 from ..character import weights as W
-from ..character.controls import label
+from ..character.controls import bare, label
 from .joint_tree import JointTree, Row
 from .stage import dialogs as DLG
 
@@ -357,7 +357,7 @@ class WeightPaint(QObject):
         _word, _tip, own, asks = MORE[tool]
         args = {"joint": self.joint} if own else {}
         if tool == "mirror":
-            args["side"] = "r" if self.joint and self.joint.startswith("r_") else "l"
+            args["side"] = "r" if self.joint and bare(self.joint)[0] == "r" else "l"
         if not asks or tool == "smooth":
             return self._run(tool, {**args, **{k: x[3] for k, x in asks.items()}})
         self._ask(tool, args)

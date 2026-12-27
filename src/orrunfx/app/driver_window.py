@@ -269,6 +269,15 @@ class DriverWindow(DLG.GlassDialog):
             return [(d, CT.turn_words(j, d)[0]) for j, d in self.lim.dofs if j == joint]
         return [(j, CT.label(j)) for j in dict.fromkeys(j for j, _d in self.lim.dofs)]
 
+    def _turning(self, joint: str | None) -> str:
+        """``joint`` when it turns at all, else one that does."""
+        ways = [j for j, _w in self._turns()]
+        return joint if joint in ways else "l_lowarm" if "l_lowarm" in ways else ways[-1]
+
+    def _other(self, joint: str, *best: str) -> str:
+        """A joint that is not ``joint``: one of ``best`` where the body has them."""
+        return next(j for j in (*best, *self.lim.sk.joints) if j in self.lim.sk.joints and j != joint)
+
     def _places(self) -> list[tuple[str, str]]:
         ops = self.win.ops
         return [*self._joints(), *((DR.OBJECT + k, ops._word(k)) for k in ops.targets([self.name])[:200])]
@@ -321,9 +330,8 @@ class DriverWindow(DLG.GlassDialog):
 
     def add(self) -> None:
         """A new driver: by the joint that is picked, moving the first shape nothing moves yet."""
-        joint = self._picked() or "l_lowarm"
-        ways = self._turns(joint) or self._turns("l_lowarm")
-        joint = joint if self._turns(joint) else "l_lowarm"
+        joint = self._turning(self._picked())
+        ways = self._turns(joint)
         free = next((f"shape:{n}" for n, x in self.shapes.items() if not x["drivers"]), None)
         to = free or "breath:effort"
         self._go("add_driver", to=to, reads=[{"kind": "turn", "joint": joint, "dof": ways[0][0]}], map=[[0, 0], [90, 1]])
@@ -373,11 +381,11 @@ class DriverWindow(DLG.GlassDialog):
             self._set(d, reads=[{**r, **what} if n == i else x for n, x in enumerate(d["reads"])])
 
         def kind(new: str) -> None:
-            at = self._picked() or r.get("joint") or r.get("of") or "l_wrist"
-            at = at if not at.startswith(DR.OBJECT) else "l_wrist"
-            turns = at if self._turns(at) else "l_lowarm"
+            at = self._picked() or r.get("joint") or r.get("of") or ""
+            at = at if at in self.lim.sk.joints else self._other("", "l_wrist")
+            turns = self._turning(at)
             start = {"turn": {"joint": turns, "dof": self._turns(turns)[0][0]}, "place": {"of": at, "axis": "z", "space": "world"}, "frame": {},
-                     "channel": {"channel": "breath:effort"}}.get(new, {"of": at, "to": "c_head" if at != "c_head" else "l_wrist"})  # fmt: skip
+                     "channel": {"channel": "breath:effort"}}.get(new, {"of": at, "to": self._other(at, "c_head", "l_wrist")})  # fmt: skip
             self._set(d, reads=[{"name": r["name"], "kind": new, **start} if n == i else x for n, x in enumerate(d["reads"])])
 
         def combo(key: str, tip: str, rows, now, run) -> QComboBox:

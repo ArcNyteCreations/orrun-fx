@@ -192,3 +192,57 @@ def _lim(e):
     from orrunfx.solvers.character import rig_limits
 
     return rig_limits(e._find("Ann").package, "warn")
+
+
+def test_child_of_a_hand_that_is_held_elsewhere_starts_where_it_is(e):
+    box = e.add_empty("Box", at=[0.3, -0.4, 1.1])["id"]
+    e.add_bone_constraint("Ann", "r_wrist", "copy_location", box)
+    was = at(e, "l_wrist")
+    c = e.add_bone_constraint("Ann", "l_wrist", "child_of", bone="r_wrist")
+    assert np.allclose(at(e, "l_wrist"), was, atol=1e-6)
+    e.place_object(box, location=[0.3, -0.4, 1.2])
+    assert np.linalg.norm(at(e, "l_wrist")[:3, 3] - was[:3, 3]) == pytest.approx(0.1, abs=1e-5)
+    e.set_bone_constraint("Ann", c["id"], fit=True)
+    assert np.allclose(at(e, "l_wrist"), was, atol=1e-6)
+
+
+def test_one_who_follows_one_who_follows_a_box(e, body):
+    """Ann comes first in the scene, and the one she follows moves only once the box has."""
+    e.create_object("character", "Bo", package=body, tier="far", position=[0.0, -0.5, 0.0])
+    box = e.add_empty("Box", at=[0.1, -0.8, 1.1])["id"]
+    e.add_bone_constraint("Bo", "l_wrist", "copy_location", box)
+    e.add_bone_constraint("Ann", "r_wrist", "copy_location", "Bo", "l_wrist")
+    e.place_object(box, location=[0.1, -0.8, 1.3])
+    assert np.allclose(at(e, "r_wrist")[:3, 3], [0.1, -0.8, 1.3], atol=1e-5)
+
+
+def test_a_bone_of_no_size_stops_nothing(e):
+    e.add_bone_constraint("Ann", "l_lowarm", "limit_scale", values={"max": [0.0, 0.0, 0.0]})
+    e.add_bone_constraint("Ann", "l_wrist", "copy_rotation", bone="r_wrist")
+    e.add_bone_constraint("Ann", "l_wrist", "limit_rotation", values={"owner_space": "local"})
+    assert np.isfinite(at(e, "l_wrist")).all()
+
+
+def test_who_only_follows_something_moves_for_as_long_as_it_does(e):
+    from orrunfx.core.attach import last_frame
+    from orrunfx.solvers.character import moves_until, skin_moves
+
+    assert moves_until(e._find("Ann")) == 0 and not skin_moves(e._find("Ann"))
+    box = e.add_empty("Box", at=[0.2, -0.5, 1.0])["id"]
+    e.add_bone_constraint("Ann", "r_wrist", "copy_location", box)
+    e.key_object(box, 0)
+    e.place_object(box, location=[0.2, -0.5, 1.4], frame=40)
+    e.key_object(box, 40)
+    c = e._find("Ann")
+    assert moves_until(c) * c.fps == pytest.approx(40) and skin_moves(c) and last_frame(e.scene, e.scene.graph, "Ann") >= 40
+
+
+def test_a_led_hand_keeps_its_keys_when_a_still_thing_it_follows_is_put_elsewhere(e):
+    """Its keys say where it is in the scene; between them it must not go by the thing's old place."""
+    box = e.add_empty("Table", at=[0.3, -0.4, 1.0])["id"]
+    for f in (10, 30):
+        e.pose_joint("Ann", "c_head", {"rotation": f}, frame=f)
+        e.limb_ik("Ann", "r_arm", 1, frame=f, follows=f"object:{box}")
+    was = at(e, "r_wrist", 20)[:3, 3]
+    e.place_object(box, location=[0.3, -0.4, 1.05])
+    assert np.allclose(at(e, "r_wrist", 20)[:3, 3], was, atol=1e-6)
