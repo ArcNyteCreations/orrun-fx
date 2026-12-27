@@ -41,6 +41,7 @@ jobs:
           - {costume: kilt}
           - {costume: box_skirt}
           - {costume: cloak}
+          - {costume: knight, who: man}
           - {costume: layers, who: man}
           - {costume: layers, who: child}
           - {costume: layers, who: elder}

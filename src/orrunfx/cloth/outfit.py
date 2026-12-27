@@ -34,9 +34,19 @@ GAP = 0.004  # between mannequin parts (colliders must not overlap)
 PANTS_MAX_RES = 0.04  # metres: trousers are meshed at least this finely
 LAYER_GAP = 0.018  # radial clearance between a garment's start pose and what is under it
 LENGTHS = ("shoulder", "waist", "hip", "thigh", "knee", "calf", "ankle")
-SLEEVES = ("none", "short", "elbow", "long")
+SLEEVES = ("none", "short", "elbow", "forearm", "long")
 NECKLINES = ("round", "v", "boat")
-FITS = {"fitted": 0.06, "regular": 0.10, "loose": 0.16}
+FITS = ("fitted", "regular", "loose")
+# how much further round than the body (and what is worn under it) each kind of cut is [m], as tailors' tables give it
+EASE = {
+    "chest": {"fitted": 0.05, "regular": 0.10, "loose": 0.20},
+    "waist": {"fitted": 0.05, "regular": 0.12, "loose": 0.26},
+    "hips": {"fitted": 0.05, "regular": 0.09, "loose": 0.20},
+    "armhole": {"fitted": 0.025, "regular": 0.05, "loose": 0.10},
+    "sleeve": {"fitted": 0.045, "regular": 0.07, "loose": 0.12},
+    "wrist": {"fitted": 0.035, "regular": 0.06, "loose": 0.10},
+    "leg": {"fitted": 0.04, "regular": 0.09, "loose": 0.18},
+}
 ITEM_KINDS = ("pouch", "sheath", "canteen")
 GARMENT_KINDS = ("top", "skirt", "pants", "cape", "belt", "scarf")
 COLLARS = ("none", "stand", "shirt")
@@ -286,7 +296,7 @@ def _construction(p: Piece) -> None:
         raise OutfitError(f"{what}: a {p.closure} closure needs opening 'front'")
     if p.sides == "open" and (p.sleeves != "none" or p.opening != "none"):
         raise OutfitError(f"{what}: with open sides it has no sleeves and no front opening")
-    if p.cuffs != "none" and p.sleeves not in ("elbow", "long"):
+    if p.cuffs != "none" and p.sleeves not in ("elbow", "forearm", "long"):
         raise OutfitError(f"{what}: cuffs need elbow or long sleeves")
     for k, n, lo, hi in (("buttons", p.buttons, 2, 40), ("pockets", p.pockets, 0, 4), ("pleat_count", p.pleat_count, 2, 30), ("layer", p.layer, 0, 9)):
         if n is not None and (isinstance(n, bool) or not isinstance(n, int) or not lo <= n <= hi):
@@ -425,10 +435,18 @@ class Frame:
         centre line (front or back, ``sy``) round to the side (``sx``)."""
         return _waist_quarter(*self.waist, o, sx, sy)
 
-    def girth(self, z: float) -> float:
-        """What a tape round the waist or the hips reads at height z."""
+    def girth(self, z: float) -> float | None:
+        """How far round the body is at height ``z``, arms left out (None: a box mannequin)."""
+        return None
+
+    def leg_girth(self, z: float) -> float | None:
+        """How far round one leg is at height ``z`` (None: a box mannequin)."""
+        return None
+
+    def round_at(self, z: float) -> float:
+        """What a tape round the waist or the hips reads at height ``z``, on a box mannequin too."""
         a, b = self.waist if z >= self.z_hip else self.pelvis
-        return 4.0 * (a + b)
+        return self.girth(z) or 4.0 * (a + b)
 
     def arm_path(self, side: str) -> np.ndarray | None:
         """The arm's centre line from the shoulder joint, as rows of (distance along it, x, y, z, reach
@@ -616,7 +634,6 @@ def _neck(half: float, h: float, depth: float, kind: str, n: int = 4) -> list[tu
 
 
 ARMHOLE = 0.44  # round the shoulder and under the arm, as a share of the chest (tailors' tables: 37 cm on a chest of 85)
-ARMHOLE_EASE = {"fitted": 0.05, "regular": 0.08, "loose": 0.12}  # [m] and this much more, at a height of 1.75 m
 
 
 @dataclass
@@ -638,6 +655,24 @@ class Block:
     wrist: float
     sleeve: float  # length from hem to armpit
     scale: float = 1.0  # the wearer's height, 1 for 1.75 m
+    side: tuple[tuple[float, float], tuple[float, float]] | None = None  # what bends the side seams in at the waist (None: straight)
+
+    def half(self, v: float) -> float:
+        """Half a panel's width at height ``v``, hem to armpit."""
+        if self.side is None:
+            return self.hw + self.fh * (1.0 - min(max(v / self.va, 0.0), 1.0))
+        line = _cubic(np.linspace(0.0, 1.0, 60)) @ np.array([(self.hw + self.fh, 0.0), *self.side, (self.hw, self.va)])
+        return float(np.interp(v, line[:, 1], line[:, 0]))
+
+    def bends(self, names: list[str]) -> list[tuple[float, float, float, float, float]]:
+        """``Panel.curves`` for the side seams of a front or back with these edges (side: to +u, side_n: to -u, coming down)."""
+        out = []
+        for i, n in enumerate(names):
+            if self.side is None or n not in ("side", "side_p", "side_n"):
+                continue
+            (a, va), (c, vc) = self.side
+            out.append((i, -c, vc, -a, va) if n == "side_n" else (i, a, va, c, vc))
+        return out
 
     @property
     def tip(self) -> tuple[float, float]:
@@ -654,9 +689,56 @@ SLIT = 0.02  # left open at the seam where a piece starts all but closed round w
 CUFF = 0.07  # how tall a cuff is, on a person 1.75 m tall [m]
 
 
+def _cubic(t) -> np.ndarray:
+    t = np.asarray(t, float)
+    return np.stack([(1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t**2, t**3], -1)
+
+
+BENDS = (0.15, 0.33, 0.5, 0.7)  # how far along a seam its two ends can keep their direction
+
+
+def least_curve(need: Callable, long: float, end: float) -> tuple[float, tuple[float, float], tuple[float, float]] | None:
+    """The narrowest cubic that is nowhere narrower than ``need(v)``, from v = 0 up to ``long``, where it is ``end`` wide: how wide it
+    starts, and the two points (width, v) that bend it. None: there is none."""
+    from scipy.optimize import linprog
+
+    B = _cubic(np.linspace(0.0, 1.0, 40))
+    best, found = np.inf, None
+    for a in BENDS:
+        for c in BENDS:
+            v = long * (B @ (0.0, a, 1.0 - c, 1.0))
+            if np.any(np.diff(v) <= 1e-4 * long):
+                continue
+            w = np.gradient(v)
+            got = linprog(w @ B[:, :3], A_ub=-B[:, :3], b_ub=1e-6 + B[:, 3] * end - need(v), bounds=[(0, None)] * 3)
+            if got.success and got.fun + w @ B[:, 3] * end < best - 1e-6:
+                best = float(got.fun + w @ B[:, 3] * end)
+                found = float(got.x[0]), (float(got.x[1]), a * long), (float(got.x[2]), (1.0 - c) * long)
+    return found
+
+
+def round_limb(f: Frame, path: np.ndarray | None, t0: float, t1: float) -> float:
+    """How far round a real arm is at its widest between ``t0`` and ``t1`` along it (0: no real arm)."""
+    if path is None or f.skin is None:
+        return 0.0
+    from scipy.spatial import ConvexHull
+
+    most = 0.0
+    for t in np.arange(t0, t1, 0.01):
+        c, on = (np.array([np.interp(a, path[:, 0], path[:, k]) for k in (1, 2, 3)]) for a in (t, t + 0.005))
+        d = (on - c) / np.linalg.norm(on - c)
+        y = f.skin - c
+        y = y[(np.abs(y @ d) < 0.006) & (np.linalg.norm(y, axis=1) < 1.8 * np.interp(t, path[:, 0], path[:, 4]))]
+        if len(y) > 5:
+            u = np.cross(d, (0.0, 1.0, 0.0))
+            u /= np.linalg.norm(u)
+            most = max(most, float(ConvexHull(np.column_stack([y @ u, y @ np.cross(d, u)])).area))
+    return most
+
+
 def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -> Block:
     """``trunk``, ``arm``: how thick the tops worn under this one are there [m]; it is cut that much wider, as a coat is for a jacket."""
-    W = o.body.chest / 2 + FITS[p.fit] + math.pi * trunk
+    W = (o.body.chest + EASE["chest"][p.fit]) / 2 + math.pi * trunk
     z_top = f.z_shoulder + 0.04
     z_hem = f.hem_z(p.length or "hip")
     # the length is measured down the front from the shoulder seam, which ends up on top of the
@@ -677,14 +759,13 @@ def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -
     if high is not None and low is not None:
         drop = min(max(high - low, 0.03), 0.12)
     # sleeve cut first: the armhole is drafted to take the sleeve cap
-    arm_perim = 8 * f.arm_r
-    wc = arm_perim * {"fitted": 1.2, "regular": 1.3, "loose": 1.5}[p.sleeve_fit or p.fit] + 2 * math.pi * arm
+    scale, snug, under = o.body.height / 1.75, p.sleeve_fit or p.fit, 2 * math.pi * arm
+    wc = 8 * f.arm_r + EASE["sleeve"][snug] + under
     cap_h = 0.08
     wrist = wc * (0.85 if p.sleeves == "long" else 0.97)
-    scale = o.body.height / 1.75
     if base is not None:  # a real shoulder: the armhole goes round it with room to move, and the sleeve's cap is cut to the armhole
-        half = (ARMHOLE * o.body.chest + ARMHOLE_EASE[p.fit] * scale) / 2 + math.pi * max(trunk, arm)
-        cap_h = min(max(math.sqrt(max(half * half - wc * wc / 4, 0.0)), cap_h), 0.13 * scale)
+        half = (ARMHOLE * o.body.chest + EASE["armhole"][p.fit] * scale) / 2 + math.pi * max(trunk, arm)
+        cap_h = min(max(math.sqrt(max(half * half - wc * wc / 4, 0.0)), cap_h), 0.15 * scale)
         wc = max(wc, 2 * math.sqrt(half * half - cap_h * cap_h))
     cap = math.hypot(wc / 2, cap_h)
     dv = math.sqrt(max(cap * cap - inset * inset, 0.0)) if sleeves else 0.20
@@ -693,11 +774,38 @@ def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -
     if va < 0.08:
         raise OutfitError(f"top: length {p.length!r} is too short for the armholes")
     flare = p.flare if p.flare is not None else {"waist": 0.0, "hip": 0.0, "thigh": 0.03, "knee": 0.08, "calf": 0.12, "ankle": 0.15}[p.length or "hip"]
-    length = {"none": 0.0, "short": 0.16 * scale, "elbow": 0.30 * scale, "long": f.arm_len - 0.20}[p.sleeves]
+    length = {"none": 0.0, "short": 0.16 * scale, "elbow": 0.24 * scale, "forearm": 0.32 * scale, "long": f.arm_len - 0.20}[p.sleeves]
     if base is not None and p.sleeves == "long":  # the cap's top lies at the shoulder joint; a bent elbow takes up a little
         length = f.arm_len - cap_h + (0.03 - (CUFF if p.cuffs == "band" else 0.0)) * scale
-    return Block(h, z_top, W / 2, va, flare * va, inset, drop, neck_half, {"round": 0.09, "v": 0.15, "boat": 0.03}[p.neckline], 0.03,
-                 wc, cap_h, wrist, length, scale)  # fmt: skip
+    path = f.arm_path("l") if f.skin is not None else None
+    if path is not None and length:  # down a real arm the sleeve narrows as the arm does, past the elbow to the wrist
+        room, wrist = EASE["wrist"][snug] + under, 0.0
+        for v in np.arange(0.0, 0.85 * length, 0.02):
+            t, share = length + cap_h - v, v / length
+            round_it = max((round_limb(f, f.arm_path(s), t, t + 0.01) for s in ("l", "r") if f.arm_path(s) is not None), default=0.0) if t < f.arm_len else 0.0
+            wrist = max(wrist, (round_it + room - wc * share) / (1.0 - share) if round_it else 0.0)
+        wrist = min(max(wrist, 0.5 * wc), wc)
+    b = Block(h, z_top, W / 2, va, flare * va, inset, drop, neck_half, {"round": 0.09, "v": 0.15, "boat": 0.03}[p.neckline], 0.03,
+              wc, cap_h, wrist, length, scale)  # fmt: skip
+    if f.girth(f.z_waist) is not None and p.sides != "open":
+        _shape(b, p, f, z_hem, trunk, flare)
+    return b
+
+
+def _shape(b: Block, p: Piece, f: Frame, z_hem: float, trunk: float, flare: float) -> None:
+    """Take a top in at the waist and let it out over the hips, as a tailor's side seams do."""
+    levels = [f.z_hip - 0.10 * b.scale, f.z_waist, f.z_chest + 0.02]
+    z = np.linspace(z_hem, z_hem + b.va, 60)
+    round_it = np.array([f.girth(h) for h in z])
+    seat = z < f.z_hip  # below the hips it hangs from them
+    if seat.any():
+        round_it[seat] = np.maximum.accumulate(round_it[seat][::-1])[::-1]
+    ease = np.interp(z, levels, [EASE[k][p.fit] for k in ("hips", "waist", "chest")])
+    need = (round_it + ease) / 4 + math.pi / 2 * trunk + flare * np.clip(f.z_hip - z, 0.0, None)
+    need = np.minimum(need, np.where(z - z_hem > 0.8 * b.va, b.hw, np.inf))
+    got = least_curve(lambda v: np.interp(z_hem + v, z, need), b.va, b.hw)
+    if got is not None:
+        b.fh, b.side = got[0] - b.hw, got[1:]
 
 
 def wrap_top(b: Block, prof: Profile, gap: float = 0.0) -> tuple[float, Callable, Callable]:
@@ -739,6 +847,7 @@ def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     R, r_of, z_of = wrap_top(b, prof)
     front = _wrap_panel("front", pts_common(b.depth_f), mat, f, True, R, b.apex, h, z_top)
     back = _wrap_panel("back", pts_common(b.depth_b), mat, f, False, R, b.apex, h, z_top)
+    front.curves, back.curves = b.bends(names), b.bends(names)
     if float(z_of(np.array([0.0]))[0]) < 0.02:
         raise OutfitError(f"top: length {p.length!r} reaches the floor on this body")
     panels = [front, back]
@@ -777,7 +886,7 @@ def lay_sleeve(p: Piece, f: Frame, b: Block, side: str) -> tuple[float, float, f
     as wide as the hand stands far open, and its seam closes round the hand instead of the wrist."""
     j, d = f.joints[side], f.arm_dir[side]
     long = b.sleeve + b.cap_h
-    t0, clear = (0.035, 0.008) if p.sleeves == "long" and f.arm_path(side) is not None else (0.09, 0.02)
+    t0, clear = (0.035, 0.014) if p.sleeves == "long" and f.arm_path(side) is not None else (0.09, 0.02)
     if p.sleeves == "short":  # its hem starts above the belt line, so a belt can start inside it
         hem_low = j[2] + d[2] * (t0 + long) - b.wc / (2 * math.pi) * math.sqrt(max(1 - d[2] ** 2, 0.0))
         t0 = max(0.03, t0 - max(0.0, f.z_hip + 0.07 - hem_low) / max(-d[2], 0.2))
@@ -1024,6 +1133,25 @@ def _through_itself(g: Garment) -> bool:
     return bool(folded_over(m.positions, np.asarray(m.triangles), np.ones(len(m.positions), bool)).any())
 
 
+def _leg_line(f: Frame, z_hem: float, x: list, X: float, ease: float, flare: float) -> list[tuple[float, float, float, float, float]]:
+    """Bend a trouser leg's outer seam and inseam round the thigh, the knee and the calf. Moves the hem's corners in ``x`` and returns
+    the two curves, on the wearer's left front."""
+    (_, _), (_, _), (top_out, L), *_, (top_in, low) = x
+    lines = []
+    for end, top, sg in ((top_out, L, 1.0), (top_in, low, -1.0)):
+        far = sg * (end - X)  # the seam's distance from the leg's middle at the crotch, where it goes over into the seat
+        v = np.linspace(0.0, top, 60)
+        half = np.array([f.leg_girth(z) + ease for z in z_hem + v]) / 4 + flare * np.clip(L - v, 0.0, None) / 2
+        half = np.minimum(half, np.where(v > 0.8 * top, far, np.inf))
+        got = least_curve(lambda at, v=v, half=half: np.interp(at, v, half), top, far)
+        if got is None:
+            return []
+        lines.append((X + sg * got[0], *((X + sg * u, at) for u, at in got[1:])))
+    (o0, o1, o2), (i0, i1, i2) = lines
+    x[0], x[1] = (i0, 0.0), (o0, 0.0)
+    return [(1, *o1, *o2), (len(x) - 1, *i2, *i1)]
+
+
 def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: str) -> None:
     """Trousers: a front and a back panel per leg, rolled around the body before sewing.
 
@@ -1031,21 +1159,24 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
     the waist like the skirt's.
     """
     mat = p.material or DEFAULT_SHEET["pants"]
-    ease = {"fitted": 0.02, "regular": 0.05, "loose": 0.10}[p.fit]
+    ease = EASE["leg"][p.fit]
     X, la, lb = f.leg
     z_top = f.z_hip + RISES[p.rise]
-    z_hem = f.hem_z(p.length)
+    z_hem = f.hem_z(p.length) - (0.02 if p.length == "ankle" else 0.0)  # worn, they ride up a little: down to the shoe, not short of it
     L = f.z_crotch - z_hem  # inseam
     if L < 0.08:
         raise OutfitError("trousers: too short")
     rise_hip, rise = f.z_hip - f.z_crotch, z_top - f.z_crotch
     t = (f.z_crotch - z_hem) / max(f.z_crotch - f.z_ankle, 1e-6)  # how far down the leg the hem is
-    thigh = 4 * (la + lb) / 2 + ease  # front (or back) half of the leg, at the crotch
-    shin = 4 * 0.8 * (la + lb) / 2 + ease
-    hem_w = thigh + (shin - thigh) * min(t, 1.0) + (p.flare or 0.0) * L
+    legs_round = [f.leg_girth(z) for z in (f.z_crotch - 0.02, f.z_ankle)]
+    thigh, ankle = (4 * (la + lb), 3.2 * (la + lb)) if legs_round[0] is None else legs_round
+    thigh = (thigh + ease) / 2  # front (or back) half of the leg, at the crotch
+    hem_w = thigh + ((ankle + ease) / 2 - thigh) * min(t, 1.0) + (p.flare or 0.0) * L
     c = 0.006  # the centre seams start this far from the middle
-    hip_out = o.body.hips / 4 + ease * 0.6
-    waist_out = o.body.waist / 4 + 0.02  # the waistband is drawn 1.2 cm outside the waist
+    hip_out = (o.body.hips + EASE["hips"][p.fit]) / 4
+    # the waistband is drawn 1.2 cm outside the waist (_waistband), and a body is longer round the front than round the back
+    band = {side: float(np.linalg.norm(np.diff(f.waist_quarter(0.012, 1.0, sy, z_top), axis=0), axis=1).sum()) for side, sy in (("front", -1.0), ("back", 1.0))}
+    middle = 0.5 * sum(band.values())
     # The crotch extension (past the centre line, as on a paper pattern) is the cloth that goes under
     # the body from the crotch point to the front or back. It is as long as the hips are deep, and
     # it starts out laid under the hips (see the seat ring below). The back takes a little more (seat).
@@ -1054,15 +1185,19 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
     pa, pb = f.pelvis
     ha, hb = pa * 2**0.25 + LAYER_GAP, pb * 2**0.25 + LAYER_GAP
     ext = hb
-    outlines = {}
+    outlines, bent = {}, {}
     for side in ("front", "back"):
-        width = thigh + seat[side]
+        waist_out = c + band[side]
+        more = band[side] - middle  # the hips give and take as much, so the side seams stay the same length
+        leg_out = max(c - ext + thigh + seat[side], hip_out)  # at the crotch: the leg and the cloth under the body, or the hips, widest there
         x = [
-            (max(X - hem_w / 2, c + 0.01), 0.0), (max(X + hem_w / 2, c + 0.01 + hem_w), 0.0), (c + width - 0.5 * ext, L),
-            (max(hip_out, c + width - 0.5 * ext), L + rise_hip), (waist_out, L + rise), (c, L + rise), (c, L + 0.45 * rise),
+            (max(X - hem_w / 2, c + 0.01), 0.0), (max(X + hem_w / 2, c + 0.01 + hem_w), 0.0), (leg_out, L),
+            (max(hip_out, leg_out) + more, L + rise_hip), (waist_out, L + rise), (c, L + rise), (c, L + 0.45 * rise),
             (c, L + 0.05), (c - 0.3 * ext, L + 0.004), (c - ext, L - 0.005), (c - ext, L - drop),
         ]  # fmt: skip
         outlines[side] = x
+        if legs_round[0] is not None:
+            bent[side] = _leg_line(f, z_hem, x, X, ease, p.flare or 0.0)
     E = _edges(["hem", "out_low", "out_hip", "out_waist", "waist", "centre", "crotch", "crotch_turn", "crotch_under", "crotch_low", "inseam"])
     v = np.linspace(0.0, L + rise, 60)
     R = float(np.max(np.interp(np.linspace(z_hem, z_top, 60), prof.z, prof.r))) + LAYER_GAP
@@ -1089,6 +1224,8 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
             sign = sx if front else -sx
             outline = [(sign * xx, vv) for xx, vv in outlines[side]]
             pn = _wrap_panel(f"{side}_{leg}", outline, mat, f, front, R, None, L + rise, z_top)
+            if bent.get(side):
+                pn.curves = [(e, sign * a, va, sign * b_, vb) for e, a, va, b_, vb in bent[side]]
             lx, ly, a, b = f.leg_at(f.z_crotch - drop - 0.035)
             leg_ring = (f.cx + sx * lx, ly, a * 2**0.25 + 0.008, b * 2**0.25 + 0.012, *legs[side, leg])
             # each half's ring sits a little to its own side, so the two halves' crotch extensions,
@@ -1254,7 +1391,7 @@ def _belt(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
         R = float(girdle(0.0))
     # cinch to the waist plus room for what lies between (the clothes under it, and the folds they gather into), but never
     # so wide that it could drop over the hips once those folds settle
-    waist, hips = f.girth(zc), max(f.girth(z) for z in np.linspace(f.z_crotch + 0.01, zc, 16))
+    waist, hips = f.round_at(zc), max(f.round_at(z) for z in np.linspace(f.z_crotch + 0.01, zc, 16))
     under = sum(max(mats.sheet(q.material).thickness for q in g.panels) for g in out.garments)
     target = waist + min(0.25, max(0.08, 0.6 * (hips - waist))) + 2 * math.pi * under
     up = np.array([0.0, 0.0, 1.0])
@@ -1458,7 +1595,7 @@ def character_frame(scene: Scene, o: Outfit) -> Frame | None:
         raise OutfitError(f"cannot measure {o.character!r}: {e}") from None
     if f.arm_path("l") is None:
         for p in o.pieces:
-            if p.kind == "top" and p.sleeves in ("elbow", "long"):
+            if p.kind == "top" and p.sleeves in ("elbow", "forearm", "long"):
                 # without the arm's own line a sleeve starts as a straight tube, which a bent elbow leaves
                 raise OutfitError(f"{o.character!r}: its arms could not be followed, so {p.sleeves} sleeves cannot be laid; use short or none")
     m.pop("levels")

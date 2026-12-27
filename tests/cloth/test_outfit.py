@@ -321,7 +321,7 @@ def test_trousers_start_sewn_around_each_leg_and_clear_of_the_body(length):
     left = np.array([g.panels[i].name.endswith("_l") for i in gm.vertex_panel])[gm.positions[:, 2] < f.z_crotch - 0.06]
     assert np.all(legs[left, 0] > 0) and np.all(legs[~left, 0] < 0)  # each leg in its own tube
     hem = gm.positions[:, 2].min()
-    assert hem == pytest.approx(f.hem_z(length), abs=0.02)
+    assert hem == pytest.approx(f.hem_z(length) - (0.02 if length == "ankle" else 0.0), abs=0.015)  # long ones reach down to the shoe
 
 
 def test_trousers_rise_sets_the_waistband_height():

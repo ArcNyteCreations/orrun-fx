@@ -474,6 +474,18 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
             q[0, 0], q[-1, 1] = 0.0, 0.0
             return q + axis - (cx, cy)
 
+        def girth(self, z):
+            if z < z_crotch:  # round both legs, as a skirt goes
+                both = [lp for lp in at(z) if abs(lp.mean(axis=0)[0] - cx) < 0.25]
+                lp = np.concatenate(both) if both else None
+            else:
+                lp = torso_loop(z)
+            return tape(lp) if lp is not None else 0.0
+
+        def leg_girth(self, z):
+            lp = leg_loop(float(np.clip(z, z0 + 0.02, z_crotch - 0.01)))
+            return tape(lp) if lp is not None else 0.0
+
         def arm_path(self, side):
             return paths.get(side)
 
@@ -499,10 +511,6 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
                 if t0 - 0.03 <= t <= t1 + 0.03:
                     best = max(best, float(np.linalg.norm(c - j - t * d)) + r)
             return best
-
-        def girth(self, z):  # a tape bridges the hollows
-            lp = torso_loop(z)
-            return Frame.girth(self, z) if lp is None else tape(lp)
 
         def leg_at(self, z):  # the leg's own cut at this height (the legs lean out on a real body)
             i = int(np.clip(np.searchsorted(leg_z, z), 0, len(leg_z) - 1)) if len(leg_z) else -1

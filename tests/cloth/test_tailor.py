@@ -8,6 +8,7 @@ from collections import Counter
 import numpy as np
 import pytest
 
+
 from orrunfx.character import person as P
 from orrunfx.cloth import worn as W
 from orrunfx.cloth.describe import parse_outfit
@@ -402,7 +403,7 @@ def test_a_knights_cloth(people):
     assert x[:, 2].min() > 0.78 * tall  # its lower edge starts on the shoulders
     ring = np.array([a.slide_to for a in e.scene.attachments if a.object == scarf.name and a.slide_to])
     assert len(ring) == 16 and np.ptp(ring[:, 0]) > 0.12  # its upper edge is drawn in all round the neck
-    assert np.ptp(x[:, 2]) > 0.13 * tall  # and far enough down that the cloth between folds
+    assert np.ptp(x[:, 2]) > 0.11 * tall  # and far enough down that the cloth between folds
     assert scarf.shrink_weft < 0.9  # cut wide enough for the chin, it draws in round the neck
     e.dress(words.replace("cloak", "cloak thrown back"), character="Ann")
     back = next(g for g in e.scene.garments if g.name.endswith("_cape"))
@@ -482,7 +483,7 @@ def test_a_sleeve_over_another_starts_all_but_closed_round_it(people, cuffs):
     alone = slits([])
     over = slits([{"kind": "top", "name": "shirt", "sleeves": "long"}])
     assert len(over) == (1 if cuffs == "none" else 2)
-    assert alone["sleeve_l"] > 0.05 and all(0.005 < v < 0.03 for v in over.values()), (alone, over)
+    assert alone["sleeve_l"] > 0.04 and all(0.005 < v < 0.03 for v in over.values()), (alone, over)
 
 
 def test_a_top_starts_all_but_closed_round_the_trousers_under_it(people):
@@ -553,3 +554,25 @@ def test_a_grown_mans_clothes_start_clear_of_themselves_and_his_hands(people, pi
     skin = mittens(skin[None], tris, skin)[0][0]
     hands = skin[np.abs(skin[:, 0]) > 0.8 * np.abs(skin[:, 0]).max()]
     assert np.linalg.norm(hands - closest_on_triangles(hands, m.positions, np.asarray(m.triangles)), axis=1).min() > 0.004
+
+
+@pytest.mark.parametrize("who", ["Ann", "Bo", "Cal"])
+def test_clothes_are_cut_close_to_the_body(people, who):
+    """Straight from the armpits and the thighs down, a knight's layers bunched up like clothes made for someone twice as big."""
+    from orrunfx.cloth.outfit import EASE, Outfit, character_frame
+    from orrunfx.cloth.pattern import _row_extent, outline_polygon
+
+    e = engine_with(people, who)
+    e.dress("fitted wool trousers, a fitted linen shirt", character=who)
+    f = character_frame(e.scene, Outfit.from_dict(e.scene.outfits[0]["spec"]))
+    made = {g.name.split("_")[-1]: {p.name: outline_polygon(p.outline, p.curves) for p in g.panels} for g in e.scene.garments}
+
+    def wide(piece, names, v):
+        return sum(np.subtract(*_row_extent(made[piece][n], v)[::-1]) for n in names)
+
+    hem = f.hem_z("ankle") - 0.02
+    for z in np.linspace(f.z_ankle + 0.05, f.z_crotch - 0.25, 8):  # (above, the cloth goes under the body)
+        assert -0.001 < wide("pants", ("front_l", "back_l"), z - hem) - f.leg_girth(z) < EASE["leg"]["fitted"] + 0.10, z  # (widest over the ankle: the seam runs straight down from the calf)
+    top, hem = "top" if "top" in made else "shirt", f.hem_z("hip")
+    for z in np.linspace(f.z_hip - 0.03, f.z_chest, 6):
+        assert 0.02 < wide(top, ("front", "back"), z - hem) - f.girth(z) < 0.13, z

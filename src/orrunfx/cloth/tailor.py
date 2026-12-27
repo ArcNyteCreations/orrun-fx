@@ -25,8 +25,8 @@ AJAR = 0.012  # an open front's edges start this far either side of it
 COLLAR = 5.0  # how many times stiffer than its fabric a collar is, as it is sewn double with interfacing between
 EASE = 1.08  # how much more than the waist a pleated skirt is cut: the outer folds run round a wider circle than the waist
 PLY = 0.0035  # from one ply of a pleat to the next at the waist [m]
-SCARF = 0.28  # [m] a scarf's height on its slant, for someone 1.75 m tall
-SCARF_ROUND = 1.6  # how far round it is, over the neck
+SCARF = 0.22  # [m] a scarf's height on its slant, for someone 1.75 m tall
+SCARF_ROUND = 1.35  # how far round it is, over the neck
 PINNED = 60.0  # [N/m] how hard each pin of a thrown-back cloak's neckband holds
 GATHER = 1.25  # a sleeve's hem over the cuff it is gathered into
 PLIES = (PLY, 0.004, 0.0045, 0.003)  # the one that keeps the plies furthest apart is used
@@ -69,7 +69,7 @@ def _lengths(outline, names: list[str]) -> list[tuple[int, float]]:
 
 def _tabard(b: O.Block, p: O.Piece, f: O.Frame, depth: float) -> tuple[list, list[str]]:
     """A front or back that hangs from the shoulders with open sides."""
-    w = max(b.neck_half + 0.09, f.torso[0] + 0.03)
+    w = max(b.neck_half + 0.05, 0.85 * f.torso[0])  # inside the shoulders: past them it lies on the arms and hides them
     neck = O._neck(b.neck_half, b.h, depth, p.neckline)
     pts = [(-w - b.fh, 0.0), (w + b.fh, 0.0), (w, b.h - b.drop), (b.neck_half, b.h), *neck, (-b.neck_half, b.h), (-w, b.h - b.drop)]
     return pts, ["hem", "side_p", "shoulder_p", *[f"neck{i}" for i in range(len(neck) + 1)], "shoulder_n", "side_n"]
@@ -93,7 +93,7 @@ def _padding(o: O.Outfit, p: O.Piece, out: O.Built) -> tuple[float, float]:
     for q in o.pieces:
         if q is p or q.kind != "top" or f"{o.name}_{q.name or 'top'}" not in made:
             continue
-        thick = 0.012 if q.quilt else 0.008 if (q.material or "").startswith("mail") else mats.sheet(q.material or O.DEFAULT_SHEET["top"]).thickness + 0.002  # (and its folds)
+        thick = 0.008 if q.quilt else 0.005 if (q.material or "").startswith("mail") else mats.sheet(q.material or O.DEFAULT_SHEET["top"]).thickness + 0.001  # (and its folds)
         trunk += thick
         if q.sleeves != "none" and q.sides != "open":
             # quilting bunches up under the arm: the armhole over it is cut for half as much again (mail gives way by itself)
@@ -177,6 +177,10 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         after = [("front", e, d, False) for e, d in ln[k:][::-1]]
     run += [("back", e, d, False) for e, d in _lengths(back, bn)[::-1]] + after
     panels.append(O._wrap_panel("back", back, mat, f, False, R, b.apex, b.h, b.z_top))
+    for q in panels:
+        q.curves = b.bends(bn if q.name == "back" else fn)
+        if q.name == "front_r":
+            q.curves = [(e, -c, vc, -a, va) for e, c, vc, a, va in q.curves]  # (mirrored)
     if o.character and out.garments and p.sides != "open" and not mat.startswith("mail"):
         round_what_is_under(f, b, panels, z_of, under)
     back_of = {"l": "n", "r": "p"}  # the back's +u is the wearer's right
@@ -278,25 +282,6 @@ def _hood(o, f, mat, run, z_top: float, panels: list, seams: list, prof, gap: fl
     prof.add(lambda vv: z_top + gap + np.asarray(vv), lambda vv: np.full(np.shape(vv), r_hood), np.linspace(0.0, Hh, 20))
 
 
-def _girth(f, path, t0: float, t1: float) -> float:
-    """How far round a real arm is at its widest between ``t0`` and ``t1`` along it (0: no real arm)."""
-    if path is None or f.skin is None:
-        return 0.0
-    from scipy.spatial import ConvexHull
-
-    most = 0.0
-    for t in np.arange(t0, t1, 0.01):
-        c, on = (np.array([np.interp(a, path[:, 0], path[:, k]) for k in (1, 2, 3)]) for a in (t, t + 0.005))
-        d = (on - c) / np.linalg.norm(on - c)
-        y = f.skin - c
-        y = y[(np.abs(y @ d) < 0.006) & (np.linalg.norm(y, axis=1) < 1.8 * np.interp(t, path[:, 0], path[:, 4]))]
-        if len(y) > 5:
-            u = np.cross(d, (0.0, 1.0, 0.0))
-            u /= np.linalg.norm(u)
-            most = max(most, float(ConvexHull(np.column_stack([y @ u, y @ np.cross(d, u)])).area))
-    return most
-
-
 def round_what_is_under(f, b, panels: list[Panel], z_of, under: float = 0.0) -> None:
     """Start a top's front and back all but meeting at the sides, up to where the arms come out between them: wide trousers would hang out
     through the open sides, and be sewn in outside. Sewing draws them in. (Mail can't start stretched.)"""
@@ -318,7 +303,7 @@ def round_what_is_under(f, b, panels: list[Panel], z_of, under: float = 0.0) -> 
     for q in panels:
         rows = []
         for at in np.linspace(0.0, free - taper, 4):
-            half, r = b.hw + b.fh * (1.0 - at / b.va), float(O._cone_r(q.wrap_radius, b.apex)(at))
+            half, r = b.half(float(at)), float(O._cone_r(q.wrap_radius, b.apex)(at))
             turn = half / r if b.apex is None else math.atan2(half, b.apex - at) * b.apex / q.wrap_radius
             rows.append((round(float(at), 5), round(max(1.0, (0.5 * math.pi - 0.5 * O.SLIT / r) / turn), 4)))
         q.wide = [*rows, (round(free, 5), 1.0)]
@@ -332,7 +317,7 @@ def _band(p, f, b) -> float:
         t0, push, _ = O.lay_sleeve(p, f, b, side)
         hem = t0 + push * (b.sleeve + b.cap_h)
         wrist = 2 * math.pi * float(path[np.argmin(np.abs(path[:, 0] - f.arm_len)), 4]) if path is not None else 8 * f.arm_r * 0.8
-        most = max(most, wrist, _girth(f, path, hem, hem + tall + 0.02))
+        most = max(most, wrist, O.round_limb(f, path, hem, hem + tall + 0.02))
     return most + 0.05
 
 
