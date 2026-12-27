@@ -175,14 +175,15 @@ def _terrain_preset(ctx, inputs, p):
               "caldera": _m("Caldera", 0.0, 0.8, (0.0, 0.5), 0.01, 2, "", "Volcano: crater width as a share of the radius"),
               "edge": _m("Edge", 0.01, 1.0, (0.02, 0.6), 0.01, 2, "", "Mesa and plateau: how wide the cliff band is"),
               "ragged": _m("Ragged outline", 0.0, 2.0, (0.0, 1.0), 0.05, 2, "", "0: a perfect circle; higher: bays, spurs and gullies in its outline"),
-              "cover": _m("Share still standing", 0.0, 1.0, (0.1, 0.8), 0.05, 2, "", "Mesas: how much of the old high plain is left")},
+              "cover": _m("Share still standing", 0.0, 1.0, (0.1, 0.8), 0.05, 2, "", "Mesas: how much of the old high plain is left"),
+              "seed": _i("Seed", 0, 2**31 - 1, (0, 1000), "Another outline")},
       defaults={"shape": "volcano", "center": (0.0, 0.0, 0.0), "radius": 1500.0, "height": 800.0, "mode": "stamp",
-                "strength": 0.5, "gain": 2.0, "caldera": 0.15, "edge": 0.1, "ragged": 0.4, "cover": 0.35},
+                "strength": 0.5, "gain": 2.0, "caldera": 0.15, "edge": 0.1, "ragged": 0.4, "cover": 0.35, "seed": 0},
       summary="A {shape} of radius {radius}, {mode}")  # fmt: skip
 def _terrain_shape(ctx, inputs, p):
     """A landmark shape for Terrain Land: stamped (then eroded), pinned (held while rivers carve round it) or
     as an uplift pattern, with a natural or a perfectly round outline."""
-    f = {k: p[k] for k in ("shape", "radius", "height", "mode", "strength", "gain", "caldera", "edge", "ragged", "cover")}
+    f = {k: p[k] for k in ("shape", "radius", "height", "mode", "strength", "gain", "caldera", "edge", "ragged", "cover", "seed")}
     f.update(kind="shape", center=[float(p["center"][0]), float(p["center"][1])])
     return {"feature": f}
 
@@ -198,10 +199,11 @@ def _terrain_shape(ctx, inputs, p):
               "depth": _m("Channel depth", 0.0, 5000.0, (0.0, 80.0), 0.5, 1, help="River: depth of the channel below its banks"),
               "grade": _m("Grade", 0.0, 1.0, (0.0, 0.15), 0.001, 3, "", "River: bed fall per metre; road: steepest grade"),
               "gain": _m("Uplift gain", 0.0, 20.0, (0.0, 5.0), 0.1, 1, "", "Ridge: extra uplift along it"),
+              "hard": _m("Hard rock", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "Ridge: how much slower it wears than the land beside it, so that it stays standing on low ground"),
               "smooth": _m("Smoothing", 0.0, 1e4, (0.0, 500.0), 5.0, 0, help="Road: length its profile is averaged over"),
               "strength": _m("Strength", 0.0, 1.0, (0.0, 1.0), 0.01, 2, "")},
       defaults={"spline": "river", "points": "-2000 0; 0 300; 2000 0", "width": 120.0, "soft": 150.0, "height": 150.0,
-                "depth": 10.0, "grade": 0.004, "gain": 1.5, "smooth": 200.0, "strength": 1.0},
+                "depth": 10.0, "grade": 0.004, "gain": 1.5, "hard": 0.0, "smooth": 200.0, "strength": 1.0},
       summary="A {spline} {width} wide")  # fmt: skip
 def _terrain_spline(ctx, inputs, p):
     """A drawn line for Terrain Land: a range of mountains to raise, a valley for the water to follow (the erosion
@@ -212,7 +214,7 @@ def _terrain_spline(ctx, inputs, p):
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
     if len(pts) < 2:
         raise GraphError(f"node {ctx.node_id!r}: a spline needs at least two points ('x y; x y')")
-    f = {k: p[k] for k in ("spline", "points", "width", "soft", "height", "depth", "grade", "gain", "smooth", "strength")}
+    f = {k: p[k] for k in ("spline", "points", "width", "soft", "height", "depth", "grade", "gain", "hard", "smooth", "strength")}
     f["kind"] = "spline"
     return {"feature": f}
 

@@ -24,8 +24,8 @@ GeoTIFF of your own. Another landform takes the first one's place and keeps what
 |---|---|
 | Raise, Lower | As many metres as *Strength* says |
 | Smooth, Flatten | Evens out bumps; pulls the ground level |
-| River | Click points from the spring to the mouth, double-click to end. It winds by itself, with a deep side and a gravel bar at every bend, old bends beside it, banks and water |
-| Range, Valley | A line of mountains, or a valley. They lie *under* the erosion, so rivers wear them into shape |
+| River | Click points from the spring to the mouth, double-click to end. It winds by itself, with a deep side and a gravel bar at every bend, old bends beside it, banks and water. It wears its own valley through hills, follows the valleys of a real place, and ends in the sea or in the river it meets |
+| Range, Valley | A line of mountains, or a valley. They lie *under* the erosion, so rivers wear them into shape. *Strength* is about how high or deep they come out after that wear |
 | Coast | The shore along your line; the sea lies on one side of it |
 | Grass, Dirt, Sand, Scree, Rock, Snow | Paints that ground |
 
@@ -54,8 +54,8 @@ chain never works the land out again.
 | Terrain Water | The surface of lakes, rivers and sea, for a water material |
 | Terrain Colour | The colours of a real landscape, by what lies where, measured from public domain aerial photos |
 | Terrain Preset | A finished landscape to start from (see above), any seed |
-| Terrain Shape | A volcano, crater, mesa, field of mesas, plateau, island or hill with a natural or round outline: stamped, pinned (hard rock that erosion leaves standing) or as extra uplift |
-| Terrain Spline | A range to raise, a valley for water to follow, or a level road bed |
+| Terrain Shape | A volcano, crater, mesa, field of mesas, plateau, island or hill with a natural or round outline: stamped, pinned (hard rock that erosion leaves standing) or as extra uplift. *Seed* changes the outline |
+| Terrain Spline | A range to raise, a valley for water to follow, or a level road bed. *Hard rock* keeps a range standing where softer land wears down |
 | Terrain Mask | Where something applies: by altitude, slope, flow, curvature, what was worn away or laid down, sun, distance to water, noise, painted strokes or an image |
 | Terrain Amplify | Ravines and gullies running downhill (phasor noise), sized by wavelength |
 | Terrain Strata | Rock layers and terraces on steep ground; *Uneven* gives each its own thickness and hardness |
@@ -121,9 +121,9 @@ integer hashing, so any tile, at any time, in any order, gets the same bits: nei
   slope and chance. Slope directions show no more four- or eight-fold bias than survey tiles do (measured inside the land).
 - *It lays down as well as cuts.* What rivers carry comes to rest where the ground is too flat to move it: fans at the mouths of
   valleys, level floors, lake deltas. Slopes over their angle slide and leave scree; hilltops creep round.
-- *The same age at every detail.* The coarse first look and the sharp land wear for the same number of years, so they agree in shape. On slopes, what counts is the water that
-  drains through a strip as wide as a first look's cell, and soil creep is solved for the whole step, so finer cells add gullies without making
-  the land steeper (`tests/terrain/test_real_places.py` checks it on every landform).
+- *One land at every detail.* The sharp land starts from the first look itself, on the same samples, and finer levels only add their
+  own gullies: 3% of the years each. On slopes, what counts is the water that drains through a strip as wide as a first look's cell, and
+  soil creep is solved for the whole step, so finer cells don't make the land steeper (`tests/terrain/test_real_places.py`).
 - *Rock and rain.* Beds of hard and soft rock, tilted or level, make benches and rims; hardness and rain vary from place to place.
 - *Lakes* fill to their lowest pass through a basin graph.
 - It runs coarse to fine, on all cores (one river tree beside another). A coarse draft shows in about a second; the sharp land takes

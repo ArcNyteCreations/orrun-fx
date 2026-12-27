@@ -324,7 +324,7 @@ def test_loose_pieces_lie_on_the_ground_not_on_the_walls(mesas):
     ctr = np.einsum("nij,j->ni", M[:, :, :3], (lo + hi) / 2) + M[:, :, 3]
     z = sh.stand(ctr[:, 0], ctr[:, 1])[0]
     half = 0.5 * (hi - lo)[2] * np.linalg.norm(M[:, :, 0], axis=1)
-    assert (np.abs(ctr[:, 2] - z) < 1.3 * half).all()  # neither in the air nor under the ground
+    assert (np.abs(ctr[:, 2] - z) < 1.3 * half + 0.05).all()  # neither in the air nor under the ground (known every 25 cm)
     assert np.hypot(*lean[0].T).max() < TG.REST
     # the coarser rings have theirs too, larger ones only
     far, size = np.hypot(ctr[:, 0] - x, ctr[:, 1] - y), (hi - lo).max() * np.linalg.norm(M[:, :, 0], axis=1)

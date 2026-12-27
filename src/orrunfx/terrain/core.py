@@ -42,7 +42,7 @@ GRIDS = ("erode", "place")  # stages that work out new land on a grid of their o
 SHAPE_STAGES = (*GRIDS, "amplify", "strata", "pattern", "image", "sculpt", "river", "sea")
 SURFACE_STAGES = ("climate", "material", "scatter", "cliffs", "snow", "cover", "colour")  # cliffs: 3D, built with the bricks (cliffs.py); snow: snow.py
 MATERIALS = ("rock", "scree", "dirt", "grass", "sand", "snow")
-HIDDEN_LAYERS = ("gx", "gy", "shore", "bed", "sandy", "bent")  # layers a raster or sample does not return
+HIDDEN_LAYERS = ("gx", "gy", "shore", "bed", "sandy", "bent", "running")  # layers a raster or sample does not return
 _SOLVED: OrderedDict = OrderedDict()
 _BUSY: dict[str, threading.Lock] = {}
 _CACHE_LOCK = threading.RLock()
@@ -267,8 +267,9 @@ class Terrain:
                 return h
             return _sculpt.add(_sculpt.shape(self._before(i), marks, lambda X, Y, st: t._eval(X, Y, i, st)[0]), x, y, h, layers, strength * float(s.get("amount", 1.0)))
         if k == "river":
-            reaches = _rivers.lay_out(self._before(i), s, t._until(i).solve(), self.extent(), lambda X, Y: t._eval(X, Y, i, self.cell)[0])
-            return _rivers.carve(reaches, s, x, y, h, layers, strength)
+            sea = max((float(q.get("level", 0.0)) for q in self.stages[:i] if q["kind"] == "sea"), default=None)
+            reaches = _rivers.lay_out(self._before(i), s, t._until(i).solve(), self.extent(), lambda X, Y: t._eval(X, Y, i, self.cell)[0], sea)
+            return _rivers.carve(reaches, s, x, y, h, layers, strength, sea)
         n, x0, y0, cell = _erosion.frame(self)
         key = self._before(i)
         X, Y = np.meshgrid(x0 + np.arange(n) * cell, y0 + np.arange(n) * cell)

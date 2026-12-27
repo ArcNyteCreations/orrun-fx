@@ -155,7 +155,7 @@ def _in_its_bed(P: np.ndarray, far: float, ground) -> np.ndarray:
     return P + aside * gaussian_filter1d(off[np.argmin(h, axis=0)], 1.5, mode="nearest")[:, None]
 
 
-def _reaches(line: np.ndarray, widths: np.ndarray | None, s: dict, ground, seed: int) -> list[Reach]:
+def _reaches(line: np.ndarray, widths: np.ndarray | None, s: dict, ground, seed: int, sea: float | None = None) -> list[Reach]:
     w = float(s["width"])
     P = densify(line, max(w * 0.5, 0.5)) if widths is None else _in_its_bed(line, 2.0 * float(widths.max()), ground)
     base = Path(P)
@@ -164,9 +164,13 @@ def _reaches(line: np.ndarray, widths: np.ndarray | None, s: dict, ground, seed:
     else:
         z = _across(base.points, 0.5 * float(widths.max()), ground)[0].min(0)
     floor = _falls(z, base.s)
+    if sea is not None:  # it runs into the sea, not under it
+        floor = np.maximum(floor, sea + float(s["bank"]))
     level = floor - float(s["bank"])
     belt = max(0.5 * float(s["floor"]) - w, w) if widths is None else 0.0  # a narrow valley leaves no room for loops
-    Q, old = (wander(base.points, w, float(s["bends"]), seed, belt) if widths is None else (base.points, []))
+    grade = float(floor[0] - floor[-1]) / max(base.length, 1.0)
+    bends = float(s["bends"]) * float(smoothstep(0.04, 0.008, grade))  # a steep river runs straight down
+    Q, old = (wander(base.points, w, bends, seed, belt) if widths is None else (base.points, []))
     path = Path(Q)
     _d, on = base.near(path.points[:, 0], path.points[:, 1])
     frac = path.s / path.length
@@ -247,8 +251,8 @@ def found(solved, extent, count: int, least_km2: float) -> list[tuple[np.ndarray
     return out
 
 
-def lay_out(key: str, s: dict, solved, extent, ground) -> list[Reach]:
-    """The rivers of a stage, worked out once. ``ground(x, y)`` gives the land's height before it."""
+def lay_out(key: str, s: dict, solved, extent, ground, sea: float | None = None) -> list[Reach]:
+    """The rivers of a stage, worked out once. ``ground(x, y)`` gives the land's height before it; ``sea``: the level of the sea there is."""
     with _LOCK:
         busy = _BUSY.setdefault(key, threading.Lock())
     try:
@@ -257,26 +261,26 @@ def lay_out(key: str, s: dict, solved, extent, ground) -> list[Reach]:
                 if key in _CACHE:
                     _CACHE.move_to_end(key)
                     return _CACHE[key]
-            return _lay_out(key, s, solved, extent, ground)
+            return _lay_out(key, s, solved, extent, ground, sea)
     finally:
         with _LOCK:
             _BUSY.pop(key, None)
 
 
-def _lay_out(key: str, s: dict, solved, extent, ground) -> list[Reach]:
+def _lay_out(key: str, s: dict, solved, extent, ground, sea) -> list[Reach]:
     s = {**DEFAULTS, **s}
     out: list[Reach] = []
     if s["source"] == "land":
         w = float(s["width"])
         for i, (P, A) in enumerate(found(solved, extent, int(s["count"]), float(s["least"]))):
             wide = np.clip(w * np.sqrt(A / 2.0e7), 0.12 * w, 1.6 * w)
-            out += _reaches(P, wide, {**s, "bends": 0.0}, ground, int(s["seed"]) + i)
+            out += _reaches(P, wide, {**s, "bends": 0.0}, ground, int(s["seed"]) + i, sea)
     else:
         P = parse_points(str(s["points"]))
         if len(P) == 1:
             raise TerrainError("a river needs two points or more")
         if len(P) > 1:
-            out = _reaches(P, None, s, ground, int(s["seed"]))
+            out = _reaches(P, None, s, ground, int(s["seed"]), sea)
     with _LOCK:
         _CACHE[key] = out
         while len(_CACHE) > 12:
@@ -284,11 +288,17 @@ def _lay_out(key: str, s: dict, solved, extent, ground) -> list[Reach]:
     return out
 
 
-def carve(reaches: list[Reach], s: dict, x, y, h, layers: dict, strength=1.0) -> np.ndarray:
+def carve(reaches: list[Reach], s: dict, x, y, h, layers: dict, strength=1.0, sea: float | None = None) -> np.ndarray:
     """The land with its rivers in it. Adds the water to ``layers`` (and what the river drains, wear and gravel)."""
     s = {**DEFAULTS, **s}
     bank, deep, side = float(s["bank"]), float(s["depth"]), max(float(s["side"]), 1.0)
     floor = float(s["floor"])
+    # what it leaves alone: the bed of a river laid before, and the sea
+    stays = np.broadcast_to(np.asarray(layers.get("running", 0.0), np.float64), np.shape(h))
+    salt = np.zeros(np.shape(h), bool)
+    if sea is not None:
+        salt = np.abs(np.where(np.isfinite(layers["water"]), layers["water"], 1e9) - sea) < 1e-6
+        stays = np.maximum(stays, np.where(salt, smoothstep(sea, sea - 2.0, h), 0.0))
     # the level ground first, for all of them
     for r in reaches:
         if r.valley is None or r.floor is None:
@@ -301,7 +311,7 @@ def carve(reaches: list[Reach], s: dict, x, y, h, layers: dict, strength=1.0) ->
         z = bicubic(gz, np.clip((np.asarray(x, np.float64) - gx0) / gc, 0.0, gz.shape[1] - 1.0), np.clip((np.asarray(y, np.float64) - gy0) / gc, 0.0, gz.shape[0] - 1.0))
         stands = float(np.tan(np.radians(float(s["slope"]))))
         own = s["source"] != "drawn"  # a river the erosion made has worn its valley's sides already
-        d, _at = r.valley.near(x, y, 1.3 * wide + (soft if own else max(soft, float(np.max(h - z, initial=0.0)) / (0.6 * stands))))
+        d, _at = r.valley.near(x, y, 1.3 * wide + (soft if own else max(2.0 * soft, float(np.max(h - z, initial=0.0)) / (0.6 * stands))))
         edge = wide * (0.25 * fbm(x, y, int(s["seed"]), max(14.0 * w, 60.0), 2, salt=223)) if wide > 0 else 0.0
         on = smoothstep(wide + soft, wide, np.where(np.isfinite(d), d - edge, np.inf)) * strength
         old = 0.35 * bank * fbm(x, y, int(s["seed"]), max(1.8 * w, 6.0), 3, salt=227)  # swells and swales of former beds
@@ -314,10 +324,14 @@ def carve(reaches: list[Reach], s: dict, x, y, h, layers: dict, strength=1.0) ->
             k = 0.12 * soft * stands  # worn round where the old slope begins
             t = np.clip(0.5 + 0.5 * (h - wall) / k, 0.0, 1.0)
             cut = np.where(h > z, h + strength * (np.maximum(np.minimum(h - (h - wall) * t - k * t * (1.0 - t), h), z) - h), cut)
-        h = cut + on * old
-        for k in ("water", "shore"):  # the lakes there were on it are drained
+        h = h + (1.0 - stays) * (cut + on * old - h)
+        on = on * (1.0 - stays)
+        drained = on > 0.3
+        if not own:  # and the ponds at its edge, which would run out into it
+            drained |= (d < wide + 2.0 * soft) & ~salt & (stays < 0.5)
+        for k in ("water", "shore"):
             if k in layers:
-                layers[k] = np.where(on > 0.3, -np.inf, layers[k])
+                layers[k] = np.where(drained, -np.inf, layers[k])
     for r in sorted(reaches, key=lambda q: -q.age):
         w = float(r.half.max()) * 2.0
         reach = 2.6 * w + 12.0
@@ -344,12 +358,16 @@ def carve(reaches: list[Reach], s: dict, x, y, h, layers: dict, strength=1.0) ->
         t = np.clip(0.5 + 0.5 * top / k, 0.0, 1.0)  # the bank's edge is worn round
         lower = h - top * t - k * t * (1.0 - t)
         # and where the land beside it lies lower than its water, the river has built its own bank
-        lower = np.maximum(lower, np.where(u < 1.0, -np.inf, z + 0.12 * bank - np.maximum(D - half - w, 0.0) * 0.2))
+        lower = np.maximum(lower, np.where((u < 1.0) | (stays > 0.0), -np.inf, z + 0.12 * bank - np.maximum(D - half - w, 0.0) * 0.2))
         h = np.where(near, h + (lower - h) * strength * smoothstep(reach, 0.6 * reach, D), h)
         gravel = np.where(near, smoothstep(z + 0.8 * bank, z + 0.15 * bank, h) * smoothstep(half + 1.4 * w, half + 0.5 * w, D), 0.0)
         layers["bed"] = np.maximum(layers.get("bed", 0.0), gravel * (1.0 - 0.6 * r.age))
+        if r.age == 0.0:
+            layers["running"] = np.maximum(layers.get("running", 0.0), np.where(near, smoothstep(half + 1.2 * w, half + 0.2 * w, D), 0.0))
         layers["to_water"] = np.minimum(layers.get("to_water", np.inf), np.where(near, np.maximum(D - half, 0.0), np.inf))
         if s["water"]:
             wet = near & (D < half + 0.8 * w)
             layers["water"] = np.where(wet, np.maximum(layers["water"], np.where(h < z, z, -np.inf)), layers["water"])
+    if sea is not None:
+        layers["water"] = np.where(salt & (h < sea), np.maximum(layers["water"], sea), layers["water"])
     return h

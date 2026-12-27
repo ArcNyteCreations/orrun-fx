@@ -57,10 +57,12 @@ def _same_land(name, first, sharp):
     assert abs(first["median"] - sharp["median"]) < 6.0 and abs(first["p90"] - sharp["p90"]) < 8.0, said
 
 
-@pytest.mark.parametrize("name", ["hills", "alpine", "forest_floor"])  # these grew steeper with every finer level once
+@pytest.mark.parametrize("name", ["hills", "alpine", "forest_floor", "monument_buttes"])  # these changed with every finer level once
 def test_the_first_look_is_as_steep_and_as_high_as_the_sharp_land(name):
     t = TP.preset(name)
-    _same_land(name, metrics.shape_of(*_ground(t.draft())), metrics.shape_of(*_ground(t)))
+    (first, wide), (sharp, _wide) = _ground(t.draft()), _ground(t)
+    _same_land(name, metrics.shape_of(first, wide), metrics.shape_of(sharp, wide))
+    assert np.corrcoef(first.ravel(), sharp.ravel())[0, 1] > 0.9  # and its peaks and valleys are where they were
 
 
 def test_the_first_look_at_a_land_is_there_in_about_a_second():

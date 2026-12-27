@@ -3,14 +3,20 @@
 target=obelisk or moonhome, app=true, cmd=src/orrunfx/app/land_shot_gpu.py). Docs: docs/plans/terrain-gaea.md, acceptance.
 
 Every part starts from what a person clicks: a landform's picture, a tool, points on the land. ``LAND_TIMES`` lines say how
-long each took to show, first as a quick look and then sharp. Pictures go to the log like ground_shot_gpu.py's (GROUND_SHOT lines);
+long each took to show, first as a quick look and then sharp, and
+``LAND_WHERE`` lines what the app was busy with until the first look. Pictures go to the log like ground_shot_gpu.py's (GROUND_SHOT lines);
 ``ORRUNFX_SHOT_PARTS`` picks parts, ``ORRUNFX_SHOT_DIR`` also writes files."""
 
 from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
+import traceback
+from collections import Counter
+from contextlib import contextmanager
+from pathlib import Path
 
 from orrunfx.app.ground_shot_gpu import FAILURES, _emit, aim, close, main, rendered, settled
 from orrunfx.app.mpm_shot_gpu import _wait
@@ -18,6 +24,30 @@ from orrunfx.app.mpm_shot_gpu import _wait
 LIGHT = "clear_noon"
 LAKE = "42.9420, -122.1090"  # Crater Lake, Oregon
 TIMES: dict = {}
+
+
+@contextmanager
+def _where(name: str, every: float = 0.02):
+    """Log what each thread was busy with until the first look came (LAND_WHERE lines: seconds, thread, the innermost of our functions)."""
+    seen, done, me = Counter(), threading.Event(), threading.main_thread().ident
+
+    def watch():
+        while not done.wait(every):
+            for i, f in list(sys._current_frames().items()):
+                ours = [x for x in traceback.extract_stack(f) if "orrun" in x.filename and x.name != "watch"][-4:]
+                if ours:
+                    seen["window" if i == me else "beside", " > ".join(f"{Path(x.filename).stem}.{x.name}" for x in ours)] += 1
+            seen["", "looks taken"] += 1
+
+    th = threading.Thread(target=watch, daemon=True)
+    th.start()
+    try:
+        yield
+    finally:
+        done.set()
+        th.join()
+        for (who, what), n in seen.most_common(14):
+            print(f"LAND_WHERE {name}: {n} {who} {what}", flush=True)
 
 
 class Hand:
@@ -49,9 +79,10 @@ class Hand:
         """Do it, and time until the picture changes and until it is sharp."""
         v = self.w.viewport
         was, t = v.overlay_field, time.time()
-        do()
-        _wait(self.app, 300.0, lambda: v.overlay_field is not was)
-        first = time.time() - t
+        with _where(name):
+            do()
+            _wait(self.app, 300.0, lambda: v.overlay_field is not was)
+            first = time.time() - t
         self.rest()
         TIMES[name] = {"first_s": round(first, 2), "sharp_s": round(time.time() - t - 1.0, 1)}
         print("LAND_TIMES " + json.dumps({name: TIMES[name]}), flush=True)

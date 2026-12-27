@@ -59,11 +59,13 @@ START: dict[str, Any] = {
 }
 STAGE: dict[str, Any] = {**ROCK, "years": 1.0e5, "steps": 16, "cell": 0.0}  # cell 0: the land's own
 MARGIN = 0.125  # of the land's width, on every side
-FINER = 0.08  # of a land's years, on every level finer than the first
+FINER = 0.08  # of a land's years, on the second level (the first has the rest)
+FINEST = 0.03  # and on every finer one: enough for its own gullies, too little to make it another land
 CHANNEL = 5.0e4  # m^2 a stream drains to be kept in ``Solved.channels``
-COARSEST = 160  # cells across the first level
+COARSEST = 160  # a land of fewer cells across has no coarser level
 DRAFT = 200  # cells across a draft
 MOST = 4097  # cells across, margin not counted
+_DRY = 1000.0  # m under the ground: the water level where there is none
 _SHORE = 2  # cells a lake's level reaches past it, so its shore is where the ground meets it
 
 
@@ -98,7 +100,7 @@ class Solved:
         wet[j, i] = True
         away = distance_transform_edt(~wet) * self.cell if wet.any() else np.full(self.height.shape, 1e6)
         self.grids = {"to_water": away, "gx": gx, "gy": gy, "curvature": laplacian(sm, self.cell),
-                      "water": np.where(level > -1e8, level, self.height - 1000.0)}
+                      "water": np.where(level > -1e8, level, self.height - _DRY)}
 
     def grid_xy(self, x, y):
         return (np.asarray(x, np.float64) - self.x0) / self.cell, (np.asarray(y, np.float64) - self.y0) / self.cell
@@ -109,7 +111,7 @@ class Solved:
         got = fmath.layers([self.height, self.log_area, g["gx"], g["gy"], self.wear, self.soil, g["water"], g["curvature"], g["to_water"]],
                            [True, True, True, True, False, False, False, False, False], *self.grid_xy(x, y))
         return got[0], {"area": fmath.fexp(got[1]), "gx": got[2], "gy": got[3], "wear": np.maximum(got[4], 0.0),
-                        "soil": np.maximum(got[5], 0.0), "water": got[6], "curvature": got[7], "to_water": got[8], "shore": got[6]}
+                        "soil": np.maximum(got[5], 0.0), "water": np.where(got[6] > got[0] - 0.5 * _DRY, got[6], -np.inf), "curvature": got[7], "to_water": got[8], "shore": got[6]}
 
 
 def laplacian(h: np.ndarray, cell: float) -> np.ndarray:
@@ -254,6 +256,7 @@ def _steer(t: Terrain, X, Y, cell, h):
                 crest = float(f.get("height", 150.0)) * (0.75 + 0.6 * fbm(X, Y, t.seed, max(width + edge, cell * 8), 4, salt=53))
                 up *= 1.0 + float(f.get("gain", 1.5)) * w
                 add += crest * w
+                soft *= 1.0 - min(float(f.get("hard", 0.0)), 0.98) * w
             else:  # a valley the water will follow
                 up *= 1.0 - 0.8 * w
                 soft *= 1.0 + 2.0 * w
@@ -270,38 +273,44 @@ def _steer(t: Terrain, X, Y, cell, h):
 def begin(t: Terrain) -> Solved:
     """The land before the first stage."""
     p = {**START, **t.macro_params}
-    n, x0, y0, cell = frame(t)
-    wide = (n - 1) * cell
-    sizes = [n]
-    while sizes[0] > COARSEST * 1.5:
-        sizes.insert(0, (sizes[0] - 1) // 2 + 1)
+    # every land begins as its own draft does, on the same samples: the sharp one adds to the first look, it is not another land
+    from scipy.ndimage import gaussian_filter
+
+    levels = [frame(t)]
+    rough = frame(t.draft())
+    if levels[0][0] > 1.5 * rough[0]:
+        between = max(int(round(np.log2((levels[0][0] - 1) / (rough[0] - 1)))), 1)
+        n, x0, y0, cell = levels[0]
+        levels = [((n - 1) // 2**k + 1, x0, y0, (n - 1) * cell / ((n - 1) // 2**k)) for k in range(between - 1, -1, -1)]
+        levels.insert(0, rough)
+    if levels[0][0] > COARSEST:
+        n, x0, y0, cell = levels[0]
+        levels.insert(0, ((n - 1) // 2 + 1, x0, y0, (n - 1) * cell / ((n - 1) // 2)))
+    sizes = [v[0] for v in levels]
     steps = [max(int(p["steps"]) // (1 + k), min(12, int(p["steps"]))) for k in range(len(sizes))]
     work = _Work([m * m for m in sizes], steps, "Eroding the land")
     h = soil = wear = np.zeros(0)
     out: list[np.ndarray] = []
     first = np.zeros(0)
-    c = cell
-    for k, m in enumerate(sizes):
-        c = wide / (m - 1)
+    for k, (m, x0, y0, c) in enumerate(levels):
         X, Y = _xy(m, x0, y0, c)
+        if k:
+            _m, fx, fy, fc = levels[k - 1]
+            at = np.clip((X - fx) / fc, 0.0, _m - 1.0), np.clip((Y - fy) / fc, 0.0, _m - 1.0)
+            if k == 1:  # what is one coarse cell wide would show as a square patch
+                h = gaussian_filter(h, 0.7, mode="nearest")
+            h, soil, wear = bicubic(h, *at), np.maximum(bilinear(soil, *at), 0.0), bilinear(wear, *at)
         base = float(p["base_relief"]) * (0.5 + 0.5 * fbm(X, Y, t.seed, float(p["base_scale"]), 5, salt=23))
-        up, soft, add = _steer(t, X, Y, c, base if k == 0 else _finer(h, m))
+        up, soft, add = _steer(t, X, Y, c, base if k == 0 else h)
         first = base + add
         if k == 0:
             h, soil, wear = first.copy(), np.zeros_like(X), np.zeros_like(X)
-        else:
-            h, soil, wear = _finer(h, m), np.maximum(_finer(soil, m, False), 0.0), _finer(wear, m, False)
         rise = float(p["uplift"]) * 1e-3 * up * np.clip(1.0 + 1.6 * float(p["uplift_variation"]) * fbm(X, Y, t.seed, float(p["uplift_scale"]), 5, salt=11), 0.05, 3.0)
         rock, rain = _ground(p, t.seed, X, Y, h)
-        years = float(p["years"]) * (FINER if k else 1.0 - FINER * (len(sizes) - 1))  # as old at every detail
-        out = _run(h, c, p, rise, soft * rock, rain, soil, t.seed + k, steps[k], years, work, k, k == len(sizes) - 1, sheet=wide / (DRAFT * (1 + 2 * MARGIN)))
+        years = float(p["years"]) * (1.0 - FINER if k == 0 else FINER if k == 1 else FINEST)
+        out = _run(h, c, p, rise, soft * rock, rain, soil, t.seed + k, steps[k], years, work, k, k == len(sizes) - 1, sheet=rough[3])
         h, soil, wear = out[0], out[4], wear + out[3]
     return Solved(x0, y0, c, h, out[1], _lakes(out[2], h, c, float(p["lake_min_depth"])), wear, soil, first, out[5])
-
-
-def _finer(a: np.ndarray, n: int, cubic: bool = True) -> np.ndarray:
-    g = np.linspace(0.0, a.shape[0] - 1.0, n)
-    return (bicubic if cubic else bilinear)(a, *np.meshgrid(g, g))
 
 
 # -- the erode stage ----------------------------------------------------------------------------------

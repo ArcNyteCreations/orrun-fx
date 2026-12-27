@@ -15,7 +15,8 @@ from collections import OrderedDict
 import numpy as np
 
 from .fmath import bicubic, smoothstep
-from .shapes import Path, TerrainError
+from .noise import fbm
+from .shapes import Path, TerrainError, densify
 
 TOOLS = ("raise", "lower", "smooth", "flatten")
 MOST = 2049  # samples across what was shaped
@@ -46,6 +47,16 @@ def _brush(k: dict, X, Y) -> np.ndarray:
     return smoothstep(r, core, d)
 
 
+def _ragged(P: np.ndarray, r: float, X, Y) -> np.ndarray:
+    """A line with the cross-section of a range: a crest that goes up and down, and spurs with hollows between them down both sides."""
+    d, s = Path(densify(P, 0.1 * r)).near(X, Y, r)
+    d = np.where(np.isfinite(d), d, r)
+    spur = 1.0 - 2.4 * np.abs(fbm(X, Y, 1, 0.75 * r, 5, gain=0.5, salt=61))  # 1 on a spur, less in a hollow
+    u = np.clip(d / r, 0.0, 1.0)
+    side = np.clip(1.0 - u * (1.25 - 0.35 * spur), 0.0, 1.0) ** 1.15
+    return side * (1.0 + 0.7 * fbm(X, Y, 1, 2.2 * r, 4, salt=59)) * smoothstep(1.0, 0.75, u)
+
+
 def shape(key: str, marks: list[dict], ground) -> tuple[float, float, float, np.ndarray]:
     """(x0, y0, cell, difference) of all the strokes. ``ground(X, Y, step)`` gives the land's height before them."""
     with _LOCK:
@@ -70,6 +81,8 @@ def shape(key: str, marks: list[dict], ground) -> tuple[float, float, float, np.
         w = _brush(k, X[at], Y[at])
         much = float(k.get("strength", 1.0))
         if k["tool"] in ("raise", "lower"):
+            if k.get("ragged"):  # a range or a valley, not a bank: crests, saddles and spurs of its own
+                w = _ragged(p, a, X[at], Y[at])
             h[at] += w * much * (1.0 if k["tool"] == "raise" else -1.0)
         elif k["tool"] == "smooth":
             pad = int(a / cell)

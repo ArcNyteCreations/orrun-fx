@@ -37,8 +37,9 @@ def shape_profile(s: dict, x, y) -> np.ndarray:
     ddx = np.asarray(x, np.float64) - cx
     ddy = np.asarray(y, np.float64) - cy
     rag = float(s.get("ragged", 0.0))
+    seed = int(s.get("seed", 0))
     if rag > 0:  # a natural outline: bays and spurs of every size, each place its own
-        salt = int(abs(cx) * 7 + abs(cy) * 13) % 9973
+        salt = int(abs(cx) * 7 + abs(cy) * 13 + 977 * seed) % 9973
         ddx, ddy = (d + rag * 0.55 * R * fbm(x, y, salt, 0.75 * R, 5, gain=0.55, salt=n) for d, n in ((ddx, 2101), (ddy, 2201)))
     r = np.sqrt(ddx * ddx + ddy * ddy)
     u = r / R
@@ -60,7 +61,7 @@ def shape_profile(s: dict, x, y) -> np.ndarray:
         edge = float(s.get("edge", 0.08 if k == "mesa" else 0.35))
         return H * smoothstep(1.0, 1.0 - edge, u)
     if k == "mesas":  # what is left of one high plain: big blocks, small ones broken off them, single towers
-        n = fbm(x, y, salt := int(abs(cx) * 3 + abs(cy) * 5 + R) % 9973, 0.4 * R, 6, gain=0.52, salt=2301) - 0.3 * np.abs(fbm(x, y, salt, 0.3 * R, 4, salt=2303))
+        n = fbm(x, y, salt := int(abs(cx) * 3 + abs(cy) * 5 + R + 977 * seed) % 9973, 0.4 * R, 6, gain=0.52, salt=2301) - 0.3 * np.abs(fbm(x, y, salt, 0.3 * R, 4, salt=2303))
         t = 0.02 + 0.5 * (0.5 - float(s.get("cover", 0.35))) + 0.6 * smoothstep(0.7, 1.1, u)
         return H * smoothstep(t, t + 0.02 + 0.3 * float(s.get("edge", 0.08)), n)
     if k == "island":

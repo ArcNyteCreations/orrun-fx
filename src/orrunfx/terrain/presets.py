@@ -81,7 +81,7 @@ _add("alpine", "Alpine range", "Steep eroded mountains with sharp ridges, deep v
      {**_HIGH, "uplift_scale": 5100.0, "cliff": 50.0, "base_scale": 8200.0, "m": 0.53, "years": 7.2e6, "diffusion": 0.028, "talus": 18.0, "gravel": 0.71}, [],
      [_ravines(90.0, 5.0), _climate(1150.0), _mat(grass_line=800.0, rock_slope=39.0), _colour("rockies")], (39.07, -106.99))
 _add("hills", "Rolling hills", "Low hills with many small valleys, smooth and green.", _NORMAL,
-     {**_LOW, "diffusion": 0.03, "uplift": 0.2, "floors": 30.0, "uplift_scale": 7900.0, "uplift_variation": 0.9, "talus": 30.0, "base_scale": 5000.0, "gravel": 0.1, "m": 0.53, "years": 1500000.0, "base_relief": 500.0, "erodibility": 0.3}, [], [_mat(rock_slope=44.0, grass=1.4), _colour("forest", grass=(1.6, 1.7, 1.3))], (38.30, -80.60))
+     {**_LOW, "diffusion": 0.015, "uplift": 0.3, "floors": 30.0, "uplift_scale": 7900.0, "uplift_variation": 0.9, "talus": 30.0, "base_scale": 5000.0, "gravel": 0.1, "m": 0.53, "years": 1500000.0, "base_relief": 500.0, "erodibility": 0.3}, [], [_mat(rock_slope=44.0, grass=1.4), _colour("forest", grass=(1.6, 1.7, 1.3))], (38.30, -80.60))
 _add("canyon", "Canyon lands", "A high plateau of level rock cut by a river canyon and its side canyons, in steps of cliff and slope.", (1025, 9.0),
      {**_BEDS, "years": 1.6e5, "m": 0.6, "beds": 110.0, "erodibility": 2.2},
      [_shape("plateau", (0.0, 0.0), 40000.0, 1420.0),
@@ -101,7 +101,7 @@ _add("granite_peaks", "Granite peaks", "Bare granite walls and towers above scre
      [_ravines(70.0, 5.0), _cliffs("granite", 9.0, 40.0),
       _climate(1500.0, 250.0), _mat({"rock": "granite"}, grass_line=750.0, rock_slope=48.0), _colour("rockies", rock=(0.95, 1.05, 1.2)), _rocks(9.0, 0.4, 0.5, 2.2, "scree")], (42.76, -109.21))
 _add("snowfield", "Snowfields", "Smooth snow over a high plateau with rock ribs showing through.", _NORMAL,
-     {**_LOW, "uplift": 0.25, "erodibility": 0.05, "base_relief": 4800.0, "diffusion": 0.02, "m": 0.5, "base_scale": 9000.0, "uplift_scale": 7000.0, "gravel": 0.6, "talus": 42.0, "cliff": 50.0, "years": 1.0e6}, [],
+     {**_LOW, **_DRY, "uplift": 0.25, "erodibility": 0.05, "base_relief": 4800.0, "diffusion": 0.02, "m": 0.5, "base_scale": 9000.0, "uplift_scale": 7000.0, "gravel": 0.6, "talus": 42.0, "cliff": 50.0, "years": 1.0e6}, [],
      [_p("ripples", 0.12, 3.0, angle=30.0), _cliffs("gneiss", 4.0, 44.0), _climate(-400.0, snow_slope=40.0), _mat(), _colour("rockies")], (48.78, -121.80))
 _add("glacial_valley", "Glacial valley", "A wide flat-floored valley between steep walls, with a winding river and lakes.", (1025, 9.0),
      {**_HIGH, "talus": 32.0, "uplift": 0.24, "cliff": 60.0, "bed_contrast": 0.8, "beds": 500.0, "dip": 0.05, "m": 0.52, "erodibility": 0.11},
@@ -133,7 +133,7 @@ _add("badlands", "Badlands", "Soft layered clay cut into a maze of gullies and f
      [_ravines(16.0, 1.6), {"kind": "strata", "spacing": 5.0, "amount": 0.4, "sharpness": 3.0, "warp": 1.0}, _mat({"rock": "tuff", "scree": "tuff"}, grass=0.8, rock_slope=20.0, dry=True), _colour("badlands")],
      (43.76, -101.95))
 _add("red_canyon", "Red rock canyon", "Tall sandstone walls in steps down to a winding river.", (1025, 6.0),
-     {**_BEDS, "beds": 73.0, "years": 1.1e5, "cliff": 76.0, "erodibility": 2.3, "base_relief": 13.0, "gravel": 0.63, "base_scale": 8000.0, "diffusion": 0.001, "m": 0.4},
+     {**_BEDS, "beds": 73.0, "years": 1.1e5, "cliff": 76.0, "erodibility": 3.0, "base_relief": 13.0, "gravel": 0.63, "base_scale": 8000.0, "diffusion": 0.001, "m": 0.5},
      [_shape("plateau", (0.0, 0.0), 40000.0, 420.0),
       {"kind": "spline", "spline": "river", "points": "-4200 900; -2100 -500; -300 700; 1500 -700; 4200 500", "width": 260.0, "soft": 180.0, "depth": 300.0, "grade": 0.002}],
      [_river("-3070 150; -2100 -500; -300 700; 1500 -700; 3070 80", width=34.0, floor=130.0, side=90.0, bends=0.35, bank=1.5),
@@ -196,7 +196,7 @@ _add("river_plain", "River plain", "Level grassland with a winding river, old be
 _add("forest_floor", "Forest hills", "Soft wooded hills with mossy ground, streams and half-buried rocks.", (1025, 3.0), {**_LOW, "uplift": 0.45, "erodibility": 0.4, "m": 0.53, "base_relief": 500.0, "uplift_scale": 2500.0, "diffusion": 0.01, "base_scale": 3500.0, "talus": 33.0, "years": 4.0e6, "gravel": 0.15}, [],
      [_river(source="land", width=9.0, depth=0.6, bank=0.5, least=0.4, count=5), _p("billow", 0.9, 22.0, octaves=4), _mat({"rock": "moss", "dirt": "grass"}, rock_slope=38.0, grass=1.6),
       _colour("forest", grass=(1.3, 1.35, 1.0)), _rocks(4.0, 0.35, 0.2, 1.3)], (35.60, -83.50))
-_add("slate_quarry", "Slate quarry", "Cut benches in dark slate.", (513, 3.75), {**_FLAT, **_DRY, "years": 0.0, "steps": 1, "base_relief": 240.0, "base_scale": 1300.0},
+_add("slate_quarry", "Slate quarry", "Cut benches in dark slate.", (513, 3.75), {**_FLAT, **_DRY, "years": 0.0, "steps": 1, "base_relief": 370.0, "base_scale": 1300.0},
      [_shape("crater", (0.0, 0.0), 560.0, 180.0, ragged=0.3)],
      [{"kind": "strata", "spacing": 14.0, "amount": 0.95, "sharpness": 12.0, "warp": 1.0}, _cliffs("slate", 3.0, 38.0),
       _mat({"rock": "slate", "scree": "slate", "dirt": "slate"}, grass=0.3, rock_slope=36.0, dry=True), _rocks(4.0, 0.4, 0.2, 1.3)], (46.018, -112.512))
@@ -225,6 +225,9 @@ def preset(name: str, seed: int = 1) -> Terrain:
     if name not in PRESETS:
         raise KeyError(f"unknown terrain preset {name!r} (one of {', '.join(PRESETS)})")
     p = copy.deepcopy(PRESETS[name])
+    for s in p["features"] + p["stages"]:  # another seed: other outlines, bends and bays too
+        if s["kind"] in ("shape", "river", "sea") and seed != 1:
+            s["seed"] = int(s.get("seed", 0 if s["kind"] == "shape" else 1)) + int(seed) - 1
     t = Terrain(dict(p["world"], seed=seed), p["macro"])
     for f in p["features"]:
         t = t.with_feature(f)

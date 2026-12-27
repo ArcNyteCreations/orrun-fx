@@ -370,3 +370,96 @@ def test_a_drawn_range_rises_as_high_as_it_is_asked_to():
     e.terrain_draw("range", [[-3500, 0], [3500, 0]], size=400.0, strength=300.0)
     rose = np.median(e._terrain(None)[1].draft().sample(x, y)["height"] - was)
     assert 150.0 < rose < 600.0
+
+
+# -- lines that meet something ---------------------------------------------------------------------------------
+def _at(e: Engine, *shares) -> list:
+    half = _shown(e).extent()[2]
+    return [[a * half, b * half] for a, b in shares]
+
+
+def _look(t: Terrain, n: int = 300) -> dict:
+    x0, _y0, x1, _y1 = t.extent()
+    step = (x1 - x0) / n
+    return t.draft().raster(round(x0 / step), round(x0 / step), n, n, step, surface=False)
+
+
+def _cut(e: Engine) -> np.ndarray:
+    """How deep the last river lies in the land there was before it."""
+    t = _shown(e)
+    last = max(i for i, s in enumerate(t.stages) if s["kind"] == "river")
+    before = Terrain(t.world, t.macro_params, t.features, t.stages[:last])
+    return _look(before)["height"] - _look(t)["height"]
+
+
+def test_a_river_drawn_into_the_sea_ends_there():
+    e = Engine()
+    e.terrain_start(preset="sea_cliffs", build=False)
+    was = _look(_shown(e))
+    e.terrain_draw("river", _at(e, (0.1, 0.8), (0.05, 0.2), (0.15, -0.5)), size=40.0)
+    now = _look(_shown(e))
+    sea = np.isfinite(was["water"]) & (was["water"] - was["height"] > 3.0)
+    assert np.isfinite(now["water"][sea]).mean() > 0.995 and now["water"][np.isfinite(now["water"])].min() > 44.9
+
+
+@pytest.mark.parametrize("name", ["canyon", "river_plain"])
+def test_no_water_hangs_over_a_drawn_sea(name):
+    e = Engine()
+    e.terrain_start(preset=name, build=False)
+    e.terrain_draw("coast", _at(e, (0.95, 0.2), (0.2, -0.2), (-0.3, 0.3), (-0.95, 0.0)), size=100.0)
+    got, level = _look(_shown(e)), next(s["level"] for s in _shown(e).stages if s["kind"] == "sea")
+    wet = np.isfinite(got["water"])
+    assert wet.mean() > 0.2 and (got["water"][wet] < level + 0.1).mean() > 0.995
+
+
+def test_ground_lowered_deep_stays_dry():
+    e = Engine()
+    e.terrain_start(preset="canyon", build=False)
+    e.terrain_draw("lower", [[-1830.0, -4039.0]], size=400.0, strength=1100.0)
+    assert not np.isfinite(_shown(e).draft().sample(np.array([-1830.0]), np.array([-4039.0]))["water"]).any()
+
+
+def test_a_river_ends_in_the_river_it_meets():
+    e = Engine()
+    e.terrain_start(preset="river_plain", build=False)
+    was = _look(_shown(e))["water"]
+    line = _at(e, (0.0, 0.95), (0.15, 0.3), (-0.2, -0.3), (0.1, -0.95))
+    n = e.terrain_draw("river", line, size=30.0)["node"]
+    way = rivers.parse_points(e.scene.graph["nodes"][n]["params"]["points"])
+    assert way[-1][1] > line[-1][1] + 1000.0
+    assert np.isfinite(_look(_shown(e))["water"][np.isfinite(was)]).mean() > 0.97  # the first one runs on
+
+
+def test_a_river_moved_into_hills_gets_its_valley_too():
+    e = Engine()
+    e.terrain_start(preset="salt_flat", build=False)
+    n = e.terrain_draw("river", _at(e, (-0.5, -0.6), (-0.1, -0.3), (0.3, -0.5)), size=40.0)["node"]
+    e.terrain_draw("river", _at(e, (-0.5, 0.0), (-0.4, 0.6), (-0.3, 0.95)), size=40.0, on=n)
+    assert np.percentile(_cut(e), 99.5) < 80.0
+
+
+@pytest.mark.parametrize("name, size", [("hills", 15.0), ("hills", 120.0), ("canyon", 120.0), ("salt_flat", 120.0)])
+def test_a_river_of_any_width_cuts_no_trench(name, size):
+    e = Engine()
+    e.terrain_start(preset=name, seed=2, build=False)
+    e.terrain_draw("river", _at(e, (0.0, 0.95), (0.15, 0.3), (-0.2, -0.3), (0.1, -0.95)), size=size)
+    assert np.percentile(_cut(e), 99.5) < 60.0
+
+
+@pytest.mark.parametrize("name", ["river_plain", "stony_desert", "hills", "tropical_island"])
+def test_ranges_and_valleys_come_out_as_high_and_deep_as_asked(name):
+    for tool, much in (("range", 300.0), ("valley", -200.0)):
+        e = Engine()
+        e.terrain_start(preset=name, build=False)
+        way = np.linspace(*np.array(_at(e, (-0.6, -0.45), (0.6, 0.45))), 60)
+        was = _shown(e).draft().sample(way[:, 0], way[:, 1])["height"]
+        e.terrain_draw(tool, _at(e, (-0.8, -0.6), (0.8, 0.6)), size=400.0, strength=abs(much))
+        got = float(np.median(_shown(e).draft().sample(way[:, 0], way[:, 1])["height"] - was))
+        assert 0.4 < got / much < 1.7, (tool, got)
+
+
+def test_another_seed_is_another_land():
+    for name in ("volcanic_island", "mesas", "impact_crater", "river_plain"):
+        a, b = (_look(preset(name, k), 160) for k in (1, 2))
+        assert np.abs(a["height"] - b["height"]).mean() > 0.01 * np.ptp(a["height"]), name
+    assert preset("river_plain", 2).stages[0]["seed"] != preset("river_plain").stages[0]["seed"]

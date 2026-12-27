@@ -136,5 +136,5 @@ def lay(grids, gx, gy, s: dict, x, y, h, layers: dict, strength=1.0) -> np.ndarr
     layers["wear"] = layers["wear"] + np.maximum(was - new, 0.0)
     h = was + (new - was) * strength
     wet = (e < 0.5 * wide) & (h < sea)
-    layers["water"] = np.where(wet, np.maximum(layers["water"], sea), layers["water"])
+    layers["water"] = np.where(wet, np.where(e < 0, sea, np.maximum(layers["water"], sea)), layers["water"])  # a river that was here ends in it
     return h
