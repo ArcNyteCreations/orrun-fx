@@ -38,7 +38,7 @@ COSTUMES = {
     "cloak": "a linen tunic and an ankle length hooded wool cloak with a brass clasp",
     "layers": "a linen shirt, a quilted canvas gambeson, a leather belt with a brass buckle and an open wool coat",
     "mail": "a quilted canvas gambeson, a mail hauberk, a leather belt with a brass buckle and a mail coif",
-    "knight": "black wool trousers, a dark brown quilted canvas gambeson, a dark mail hauberk to the thigh, a charcoal wool tabard to the knee, a dark brown leather belt with a brass buckle, "
+    "knight": "fitted black wool trousers, a dark brown quilted canvas gambeson, a dark mail haubergeon with forearm sleeves, a narrow charcoal wool tabard to the knee, a dark brown leather belt with a brass buckle, "
               "a long ragged black wool cloak thrown back behind the shoulders with a steel clasp, a dark grey wool scarf",
 }
 BOOTS = ("knight",)  # these wear a pair of boots with it, from the ready outfits
@@ -227,7 +227,7 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
     """One fit, its measures, and its scene. ``motion``: then the shot of that ready motion too."""
     from ..character import person as P
     from ..core.commands import Engine
-    from . import worn
+    from . import room, worn
 
     age, sex = PEOPLE[who]
     note = out / "people" / f"{who}.txt"  # made once, then read back
@@ -276,6 +276,11 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
     faults = [f"{when} {n}: {w}" for when, s in done.items() for n, m in s["pieces"].items() for w in verdict(n, m)]
     if shows > SHOWS:
         faults.append(f"posed: {1e4 * shows:.1f} cm2 of covered skin shows")
+    r = worn.record_of(e.scene, who)
+    assert r is not None
+    round_it, big = room.of_fit(e.scene, r)
+    print(costume, who, "girths cm", json.dumps({k: {n: round(100 * v) for n, v in row.items()} for k, row in round_it.items()}), flush=True)
+    faults += [f"at rest {b}" for b in big]
     again = Engine()
     again.load_scene(kept_at)
     if [w["state"] for w in again.list_worn()] != ["fitted"]:

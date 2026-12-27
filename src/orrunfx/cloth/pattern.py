@@ -482,7 +482,7 @@ def _mesh_outline(outline, h: float, edge_counts: list[int] | None = None, holes
                 f"meshing lost outline segment {i}-{j}; use a finer resolution or fewer forced edge points"
             )
     if fold_pts:
-        start = len(uv) - sum(len(f) for f in fold_pts)
+        start = len(uv) - sum(len(f) for f in (*fold_pts, *dart_pts))
         for line, on in zip(snapped, fold_pts, strict=True):
             ids = list(range(start, start + len(on)))
             start += len(on)

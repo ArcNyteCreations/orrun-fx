@@ -186,7 +186,7 @@ The spec:
  "body": {"height": 1.75, "chest": 0.96, "waist": 0.80, "hips": 0.98, "arm_angle": 45, "position": [0, 0]},
  "pieces": [
    {"kind": "top", "name": null, "material": "linen", "length": "waist | hip | thigh | knee | calf | ankle",
-    "sleeves": "none | short | elbow | long", "neckline": "round | v | boat", "fit": "fitted | regular | loose",
+    "sleeves": "none | short | elbow | forearm | long", "neckline": "round | v | boat", "fit": "fitted | regular | loose",
     "sleeve_fit": "fitted | regular | loose | null", "collar": "none | stand | shirt", "hood": false, "flare": null},
    {"kind": "skirt", "length": "knee", "fit": "regular", "rise": "low | mid | high", "flare": null},
    {"kind": "pants", "length": "thigh | knee | calf | ankle", "fit": "regular", "rise": "mid", "flare": null},
@@ -335,7 +335,7 @@ Each of these is a setting of a piece in an outfit's spec, and most are words De
 | --- | --- |
 | several `top` pieces with a `name` each | Layers, up to four: shirt, gambeson, coat. Each goes on over those under it, from the skin out. `layer` changes the order |
 | `opening: front`, `closure`: buttons, zipper, clasp, none | Coats, doublets, jackets. `closed_to` says how far down; `buttons` how many; `button_style` which |
-| `sides: open` | A tabard: front and back joined at the shoulders |
+| `sides: open` | A tabard: front and back joined at the shoulders. `fit: fitted` ("a narrow tabard") hangs as a straight strip, a little wider than the neck |
 | `hem: ragged` | Tops, plain skirts and capes: the hem is torn into tatters, short ones and a few long rips, the same way every time. Words: ragged, torn, tattered, frayed |
 | kind `scarf` | A wide tube drawn in round the neck, so that it lies on the shoulders in folds, over a cloak too; not with a hood. Words: scarf, snood |
 | `collar: stand` or `shirt`, `cuffs: band` or `turned`, `pockets` | Collars, cuffs, patch pockets |
@@ -343,7 +343,7 @@ Each of these is a setting of a piece in an outfit's spec, and most are words De
 | `interfacing` (width) | The strip along a closed front that is stiffened from inside, as tailors do it, so the front lies flat: 8 cm unless you say so, 0 for none |
 | `quilt` (channel width), `binding` (a fabric) | Padded channels with their stitches; a tape round every open edge |
 | a cape with `around` and `hood` | A cloak round the shoulders, gathered into a neckband. A plain cape on a person from the app is cut the same way, with less of the front covered |
-| `swept` | Capes: thrown back behind the shoulders, so the arms and what is worn under it stay in view. Its neckband is pinned lightly round the neck. Words: thrown back, swept back |
+| `swept` | Capes: thrown back behind the shoulders, so the arms and what is worn under it stay in view. Its neckband is cut to go round the collars under it and pinned lightly along them, below the chin. Words: thrown back, swept back |
 | `colour` | Any piece: [red, green, blue] from 0 to 1, for its cloth or leather. Words before a piece: black, dark brown, charcoal, dark red and so on; "dark mail" darkens the metal |
 
 **With plate armor** ([ARMOR.md](ARMOR.md)) cloaks, capes and scarves go over the plates: they are cut clear of them and rest on them as they
@@ -396,8 +396,18 @@ off the mesh itself:
   then starts as a bent tube around that line (`Panel.spine`, `pattern.spine_points`): each row goes
   round the arm where it will sit, the line is rounded until it bends no tighter than the tube is wide
   (so rows do not cross inside the elbow), and the frame is carried down the line without twist. A
-  sleeve that goes over another starts all but closed round it, wider than it is cut, and draws in: through an
-  open seam the loose sleeve would hang out below the arm and be sewn in outside. A sleeve cap's front half is found from the cap itself, since a real arm reaches forward.
+  sleeve starts all but closed round the arm, wider than it is cut, and draws in: half open, its end slides off
+  beside the wrist, and a loose sleeve under it hangs out below the arm and is sewn in outside (mail can't start stretched). A sleeve cap's front half is found from the cap itself, since a real arm reaches forward.
+
+**How close clothes are cut.** `outfit.EASE` says how much further round than the body each kind of cut is: 5 cm at
+the chest for a fitted top, 12 for a regular one, 20 for a loose one, and so on for the waist, hips, armhole, sleeve,
+wrist and leg, as tailors' tables give it. What is worn under a piece, and half of its own thickness, is added. On a real
+body a top's side seams are curves that go in at the waist and out over the hips, a sleeve narrows with the arm to the
+wrist, and a trouser leg follows the thigh, knee and calf. Each curve is the narrowest that is nowhere tighter than its
+ease (`least_curve`). One plain curve can't follow a narrow waist over wide hips: what is left over there goes into four waist
+darts (`Block.dart`, not in quilting or mail). `cloth/room.py` measures a sewn outfit the way a tailor does and reports every piece that has more
+than 8 cm over its ease; the costume check fails on it. Without this a knight passed every other check in clothes that
+looked two sizes too big.
 
 On the InsideOut base body a sleeveless top, tops with short, elbow or long sleeves (with or without a
 hood), a skirt, trousers, a cape, and a top with trousers and a belt all sew shut (seams 2 to 12 mm

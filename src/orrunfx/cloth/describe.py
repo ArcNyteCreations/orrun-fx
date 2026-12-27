@@ -37,7 +37,7 @@ GARMENTS: dict[str, tuple[str, dict]] = {
     "dress": ("top", {"length": "knee"}),
     "gown": ("top", {"length": "ankle", "fit": "loose"}),
     "robe": ("top", {"length": "ankle", "fit": "loose"}),
-    "gambeson": ("top", {"length": "thigh", "material": "canvas", "quilt": 0.035, "opening": "front", "closure": "buttons", "collar": "stand"}),
+    "gambeson": ("top", {"length": "thigh", "material": "canvas", "quilt": 0.035, "opening": "front", "closure": "buttons", "collar": "stand", "fit": "fitted"}),
     "doublet": ("top", {"length": "hip", "material": "wool", "opening": "front", "closure": "buttons", "collar": "stand", "fit": "fitted"}),
     "tabard": ("top", {"length": "knee", "sleeves": "none", "sides": "open"}),
     "surcoat": ("top", {"length": "calf", "sleeves": "none"}),
@@ -59,10 +59,10 @@ GARMENTS: dict[str, tuple[str, dict]] = {
     "cape": ("cape", {"length": "hip"}),
     "mantle": ("cape", {"length": "hip"}),
     "cloak": ("cape", {"length": "knee"}),
-    "hauberk": ("top", {"length": "knee", "material": "mail"}),
-    "haubergeon": ("top", {"length": "thigh", "sleeves": "elbow", "material": "mail"}),
-    "byrnie": ("top", {"length": "hip", "sleeves": "short", "material": "mail"}),
-    "chausses": ("pants", {"material": "mail"}),
+    "hauberk": ("top", {"length": "knee", "material": "mail", "fit": "fitted"}),
+    "haubergeon": ("top", {"length": "thigh", "sleeves": "elbow", "material": "mail", "fit": "fitted"}),
+    "byrnie": ("top", {"length": "hip", "sleeves": "short", "material": "mail", "fit": "fitted"}),
+    "chausses": ("pants", {"material": "mail", "fit": "fitted"}),
     "coif": ("cape", {"name": "coif", "length": "shoulder", "material": "mail", "around": True, "hood": True}),
     "scarf": ("scarf", {}),
     "snood": ("scarf", {}),
@@ -92,7 +92,7 @@ LENGTH_WORDS = {
     "midi": "calf", "calf": "calf", "tea": "calf", "ankle": "ankle", "floor": "ankle", "maxi": "ankle", "full": "ankle",
 }  # fmt: skip
 FIT_WORDS = {
-    "fitted": "fitted", "tight": "fitted", "slim": "fitted", "pencil": "fitted", "straight": "fitted",
+    "fitted": "fitted", "tight": "fitted", "slim": "fitted", "narrow": "fitted", "pencil": "fitted", "straight": "fitted",
     "loose": "loose", "baggy": "loose", "flowing": "loose", "oversized": "loose", "flared": "loose", "full": "loose",
     "regular": "regular",
 }  # fmt: skip
@@ -208,7 +208,7 @@ def _made(piece: Piece, words: list[str], head: str | None) -> list[str]:
                 out.append(style)
         elif piece.sides != "open" and take("zip", "zipper", "zipped"):
             piece.opening, piece.closure = "front", "zipper"
-        if has & {"cuff", "cuffs", "cuffed"} and piece.sleeves in ("elbow", "long"):
+        if has & {"cuff", "cuffs", "cuffed"} and piece.sleeves in ("elbow", "forearm", "long"):
             piece.cuffs = "turned" if has & {"turned", "folded"} else "band"
             take("cuff", "cuffs", "cuffed", "turned", "folded")
         if take("pocket", "pockets"):
@@ -352,8 +352,8 @@ def parse_outfit(text: str, name: str = "character") -> tuple[Outfit, dict]:
             elif w == "sleeveless" or (w == "no" and nxt.startswith("sleeve")):
                 piece.sleeves = "none"
                 used.append(w)
-            elif sleeve_clause and w in ("long", "short", "elbow", "three", "quarter"):
-                piece.sleeves = {"long": "long", "short": "short"}.get(w, "elbow")
+            elif sleeve_clause and w in ("long", "short", "elbow", "forearm", "three", "quarter"):
+                piece.sleeves = {"long": "long", "short": "short", "elbow": "elbow"}.get(w, "forearm")
                 used.append(w)
             elif w in NECK_WORDS and (neck_clause or w == "vneck"):
                 piece.neckline = NECK_WORDS[w]

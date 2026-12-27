@@ -1,4 +1,4 @@
-# Sews film costumes with the ZOZO solver on GitHub's free machines (4 threads, no graphics card) and keeps every fit, a cut-off run's
+# Sews film costumes with the ZOZO solver on GitHub's free machines (4 threads, no graphics card) and keeps each fit, a cut-off run's
 # finished pieces too. For the branch that builds the costumes; cloth-checks.yml takes over when the own cloth solver does.
 name: costume-sewing
 
@@ -25,7 +25,9 @@ jobs:
       max-parallel: 5  # leaves machines for the pull requests' tests
       matrix:
         include:
-          - {costume: layers, who: elder}
+          - {costume: coat, who: woman}
+          - {costume: shirt_trousers, who: woman}
+          - {costume: gambeson, who: woman}
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONUNBUFFERED: "1"

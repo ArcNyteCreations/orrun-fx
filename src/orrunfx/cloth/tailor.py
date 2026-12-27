@@ -25,9 +25,10 @@ AJAR = 0.012  # an open front's edges start this far either side of it
 COLLAR = 5.0  # how many times stiffer than its fabric a collar is, as it is sewn double with interfacing between
 EASE = 1.08  # how much more than the waist a pleated skirt is cut: the outer folds run round a wider circle than the waist
 PLY = 0.0035  # from one ply of a pleat to the next at the waist [m]
-SCARF = 0.28  # [m] a scarf's height on its slant, for someone 1.75 m tall
-SCARF_ROUND = 1.6  # how far round it is, over the neck
+SCARF = 0.22  # [m] a scarf's height on its slant, for someone 1.75 m tall
+SCARF_ROUND = 1.35  # how far round it is, over the neck
 PINNED = 60.0  # [N/m] how hard each pin of a thrown-back cloak's neckband holds
+SLOPE = 0.45  # how much lower collars lie at the throat than at the back of the neck, along the way between
 GATHER = 1.25  # a sleeve's hem over the cuff it is gathered into
 PLIES = (PLY, 0.004, 0.0045, 0.003)  # the one that keeps the plies furthest apart is used
 
@@ -69,7 +70,9 @@ def _lengths(outline, names: list[str]) -> list[tuple[int, float]]:
 
 def _tabard(b: O.Block, p: O.Piece, f: O.Frame, depth: float) -> tuple[list, list[str]]:
     """A front or back that hangs from the shoulders with open sides."""
-    w = max(b.neck_half + 0.09, f.torso[0] + 0.03)
+    w = b.neck_half + 0.03 * b.scale  # a narrow one: a strip down the front that leaves the sides of what is under it to be seen
+    if p.fit != "fitted":
+        w = max(b.neck_half + 0.05, 0.85 * f.torso[0])  # inside the shoulders: past them it lies on the arms and hides them
     neck = O._neck(b.neck_half, b.h, depth, p.neckline)
     pts = [(-w - b.fh, 0.0), (w + b.fh, 0.0), (w, b.h - b.drop), (b.neck_half, b.h), *neck, (-b.neck_half, b.h), (-w, b.h - b.drop)]
     return pts, ["hem", "side_p", "shoulder_p", *[f"neck{i}" for i in range(len(neck) + 1)], "shoulder_n", "side_n"]
@@ -84,20 +87,27 @@ def belted(f: O.Frame, prof: O.Profile, out: O.Built) -> None:
         prof.add(lambda vv, z=z, half=half: z - half + np.asarray(vv), lambda vv, r=r: np.full(np.shape(vv), r), np.linspace(0.0, 2 * half, 5))
 
 
+def thick(p: O.Piece) -> float:
+    """How thick a piece is as worn: quilting's padding and mail's rings, not only its cloth [m]."""
+    if p.quilt:
+        return 0.008
+    return 0.005 if (p.material or "").startswith("mail") else mats.sheet(p.material or O.DEFAULT_SHEET[p.kind]).thickness + 0.001  # (and its folds)
+
+
 def _padding(o: O.Outfit, p: O.Piece, out: O.Built) -> tuple[float, float]:
     """How thick the tops already made are, one on the other, round the trunk and round the arms [m]. A person's only: a mannequin's outfits
     keep the cut they always had."""
     if not o.character:
         return 0.0, 0.0
-    made, trunk, arm = {g.name for g in out.garments}, 0.0, 0.0
+    made = {g.name for g in out.garments}
+    trunk = arm = 0.5 * thick(p) if p.quilt or (p.material or "").startswith("mail") else 0.0  # its own thickness lies inside its cut
     for q in o.pieces:
         if q is p or q.kind != "top" or f"{o.name}_{q.name or 'top'}" not in made:
             continue
-        thick = 0.012 if q.quilt else 0.008 if (q.material or "").startswith("mail") else mats.sheet(q.material or O.DEFAULT_SHEET["top"]).thickness + 0.002  # (and its folds)
-        trunk += thick
+        trunk += thick(q)
         if q.sleeves != "none" and q.sides != "open":
             # quilting bunches up under the arm: the armhole over it is cut for half as much again (mail gives way by itself)
-            arm += 1.5 * thick if q.quilt and not (p.material or "").startswith("mail") else thick
+            arm += 1.5 * thick(q) if q.quilt and not (p.material or "").startswith("mail") else thick(q)
     return trunk, arm
 
 
@@ -122,12 +132,14 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
     name = f"{o.name}_{p.name or 'top'}"
     if p.sides == "open":
         gap = 0.0
-        b.fh *= 0.5
+        least = (0.02 if p.fit == "fitted" else 0.09) * b.h  # wider at the hem, it falls in folds and not as a board; a narrow one hangs straight
+        b.fh = max(0.5 * b.fh, least) if p.flare is None else 0.5 * b.fh
     R, r_of, z_of = O.wrap_top(b, prof, gap)
     z_hem = float(z_of(np.array([0.0]))[0])
     if z_hem < 0.02:
         raise O.OutfitError(f"{p.name or 'top'}: length {p.length!r} reaches the floor on this body")
     v_at = lambda z: float(np.interp(z, z_of(np.linspace(0, b.h, 50)), np.linspace(0, b.h, 50)))  # noqa: E731
+    v_waist = b.v_waist if b.v_waist is not None else v_at(f.z_waist)
     panels: list[Panel] = []
     seams: list[Seam] = []
     tacks: list[Tack] = []
@@ -147,7 +159,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
     sides: dict[str, tuple[str, dict]] = {}
     if opened:
         u0 = {"buttons": -LAP, "zipper": 0.004, "clasp": 0.002}.get(p.closure, AJAR)
-        v_low = v_at(f.z_waist - 0.06) if p.closed_to == "waist" else 0.05
+        v_low = v_waist - 0.06 if p.closed_to == "waist" else 0.05
         left, fn = _front(b, p, u0, b.depth_f, v_low if p.closure in ("buttons", "zipper") else None, 1.0)
         right, _ = _front(b, p, u0, b.depth_f, v_low if p.closure in ("buttons", "zipper") else None, -1.0)
         F = O._edges(fn)
@@ -177,8 +189,13 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         after = [("front", e, d, False) for e, d in ln[k:][::-1]]
     run += [("back", e, d, False) for e, d in _lengths(back, bn)[::-1]] + after
     panels.append(O._wrap_panel("back", back, mat, f, False, R, b.apex, b.h, b.z_top))
-    if o.character and out.garments and p.sides != "open" and not mat.startswith("mail"):
-        _round_what_is_under(f, b, panels, z_of, under)
+    for q in panels:
+        q.curves = b.bends(bn if q.name == "back" else fn)
+        q.inner_darts = b.darts(q.name)
+        if q.name == "front_r":
+            q.curves = [(e, -c, vc, -a, va) for e, c, vc, a, va in q.curves]  # (mirrored)
+    if o.character and out.garments and p.sides != "open":
+        round_what_is_under(f, b, panels, z_of, max(under, 0.5 * gap - 0.01))  # (clear of its own sleeves too)
     back_of = {"l": "n", "r": "p"}  # the back's +u is the wearer's right
     for s, (pn, e) in sides.items():
         if p.sides != "open":
@@ -193,7 +210,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         holes = {s: ((pn, e["arm"]), ("back", B[f"arm_{back_of[s]}"])) for s, (pn, e) in sides.items()}
         laid = O._sleeves(p, f, b, mat, holes, panels, seams, least=under + O.LAYER_GAP if under else 0.0, under_arm=_padding(o, p, out)[0] + 0.04 * b.scale)
         if p.cuffs != "none":
-            _cuffs(p, f, b, mat, laid, panels, seams, b.scale, band)
+            _cuffs(p, f, b, mat, laid, panels, seams, b.scale, band, o.resolution)
     O._orient(panels, seams)
     # -- what closes the front
     if opened and p.closure in ("buttons", "zipper"):
@@ -221,13 +238,15 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         _hood(o, f, mat, run, b.z_top, panels, seams, prof)
     # -- pockets
     if p.pockets:
-        _pockets(p, b, f, mat, panels, seams, tacks, R + 2 * PLY, v_at(f.z_waist), o, float(front[2][0]) if p.sides == "open" else b.hw)
+        _pockets(p, b, f, mat, panels, seams, tacks, R + 2 * PLY, v_waist, o, float(front[2][0]) if p.sides == "open" else b.hw)
     fine = min(o.resolution, BUTTON_RES) if opened and p.closure == "buttons" else o.resolution
     g = Garment(name, panels, seams, resolution=fine, sew_time=1.0 if (p.hood or under or p.collar == "shirt") else 0.7, tacks=tacks,
                 fasteners=fasteners, closures=closures)  # fmt: skip
     trim(g, p)
     out.garments.append(g)
-    prof.add(z_of, lambda vv: r_of(vv) + (2 * PLY if opened or p.pockets else 0.0), np.linspace(0.0, b.h, 60))
+    v = np.linspace(0.0, b.h, 60)
+    opening = O.MAIL_OPENS if mat.startswith("mail") else 1.0
+    prof.add(z_of, lambda vv: r_of(vv) + (2 * PLY if opened or p.pockets else 0.0), v, np.array([opening * b.sewn(x) for x in v]))
 
 
 def _collar(o, p, f, mat, run, r_neck: float, z_top: float, panels: list, seams: list) -> None:
@@ -246,7 +265,7 @@ def _collar(o, p, f, mat, run, r_neck: float, z_top: float, panels: list, seams:
         seams.append(Seam("collar", j, pn, e, reverse=not along))
     if p.collar == "shirt":
         hf = 0.062 * sc
-        wide = 1.12 * L
+        wide = 1.22 * L  # turned down it lies outside the band and out on the shoulders: cut shorter, it is strained and pulls the band over
         fall = [(-wide / 2, 0.0), (wide / 2, 0.0), (Lt / 2, hf), (-Lt / 2, hf)]
         panels.append(O._wrap_panel("collar_fall", fall, mat, f, False, max(r + PLY, wide / (2 * math.pi * 0.95)), None, hf, z + 0.002))
         panels[-1].stiffness = COLLAR
@@ -278,50 +297,32 @@ def _hood(o, f, mat, run, z_top: float, panels: list, seams: list, prof, gap: fl
     prof.add(lambda vv: z_top + gap + np.asarray(vv), lambda vv: np.full(np.shape(vv), r_hood), np.linspace(0.0, Hh, 20))
 
 
-def _girth(f, path, t0: float, t1: float) -> float:
-    """How far round a real arm is at its widest between ``t0`` and ``t1`` along it (0: no real arm)."""
-    if path is None or f.skin is None:
-        return 0.0
-    from scipy.spatial import ConvexHull
-
-    most = 0.0
-    for t in np.arange(t0, t1, 0.01):
-        c, on = (np.array([np.interp(a, path[:, 0], path[:, k]) for k in (1, 2, 3)]) for a in (t, t + 0.005))
-        d = (on - c) / np.linalg.norm(on - c)
-        y = f.skin - c
-        y = y[(np.abs(y @ d) < 0.006) & (np.linalg.norm(y, axis=1) < 1.8 * np.interp(t, path[:, 0], path[:, 4]))]
-        if len(y) > 5:
-            u = np.cross(d, (0.0, 1.0, 0.0))
-            u /= np.linalg.norm(u)
-            most = max(most, float(ConvexHull(np.column_stack([y @ u, y @ np.cross(d, u)])).area))
-    return most
+ROOM = 0.01  # between a top's open sides and the arm outside them as it starts [m]
 
 
-def _round_what_is_under(f, b, panels: list[Panel], z_of, under: float) -> None:
-    """Start a top's front and back all but meeting at the sides, up to where the arms come out between them: wide trousers would hang out
-    through the open sides, and be sewn in outside. Sewing draws them in. (Mail can't start stretched.)"""
-    v = np.linspace(0.0, b.va, 60)
-    z = np.asarray(z_of(v))
-    free = b.va
+def round_what_is_under(f, b, panels: list[Panel], z_of, under: float = 0.0) -> None:
+    """Start a top's front and back all but meeting at the sides, or, where an arm comes out between them, reaching as far round as the
+    inner side of the arm, or of the sleeve round it (``under``: how thick that is). Wide trousers would hang out through the open sides,
+    and be sewn in outside. Sewing draws them in. (Mail starts no wider than its rings open.)"""
+    at = np.linspace(0.0, b.va, 13)
+    z = np.asarray(z_of(at))
+    inner = np.full(len(at), np.inf)  # how far out the arms' inner sides are at each height
     for side in ("l", "r"):
         path = f.arm_path(side)
         if path is None:
             return
-        thick = np.maximum(path[:, 4], under)
-        r = np.array([O._cone_r(panels[0].wrap_radius, b.apex)(np.interp(h, z, v)) for h in path[:, 3]])
-        cross = np.abs(np.hypot(path[:, 1] - f.cx, path[:, 2] - f.cy) - r) < thick + 0.03
-        if cross.any():
-            free = min(free, float(np.interp((path[:, 3] - thick)[cross].min() - 0.03, z, v)))
-    taper = 0.10 * b.scale
-    if free < 2 * taper:
-        return
+        thick = np.maximum(path[:, 4], under) + ROOM
+        beside = np.abs(z[:, None] - path[None, :, 3]) < thick[None, :]
+        inner = np.minimum(inner, np.where(beside, np.abs(path[:, 1] - f.cx) - thick, np.inf).min(axis=1))
     for q in panels:
         rows = []
-        for at in np.linspace(0.0, free - taper, 4):
-            half, r = b.hw + b.fh * (1.0 - at / b.va), float(O._cone_r(q.wrap_radius, b.apex)(at))
-            turn = half / r if b.apex is None else math.atan2(half, b.apex - at) * b.apex / q.wrap_radius
-            rows.append((round(float(at), 5), round(max(1.0, (0.5 * math.pi - 0.5 * O.SLIT / r) / turn), 4)))
-        q.wide = [*rows, (round(free, 5), 1.0)]
+        for v, reach in zip(at, inner):
+            half, r = b.half(float(v)), float(O._cone_r(q.wrap_radius, b.apex)(v))
+            turn = half / r if b.apex is None else math.atan2(half, b.apex - v) * b.apex / q.wrap_radius
+            most = min(0.5 * math.pi - 0.5 * O.SLIT / r, math.asin(min(max(reach / r, 0.0), 1.0)))
+            rows.append((round(float(v), 5), round(min(max(1.0, most / turn), O.widest_start(q.material)), 4)))
+        rows[-1] = (rows[-1][0], 1.0)  # the armpit starts as it is cut
+        q.wide = rows
 
 
 def _band(p, f, b) -> float:
@@ -332,22 +333,25 @@ def _band(p, f, b) -> float:
         t0, push, _ = O.lay_sleeve(p, f, b, side)
         hem = t0 + push * (b.sleeve + b.cap_h)
         wrist = 2 * math.pi * float(path[np.argmin(np.abs(path[:, 0] - f.arm_len)), 4]) if path is not None else 8 * f.arm_r * 0.8
-        most = max(most, wrist, _girth(f, path, hem, hem + tall + 0.02))
-    return most + 0.05
+        most = max(most, wrist, O.round_limb(f, path, hem, hem + tall + 0.02))
+    return most + 0.07
 
 
-def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band: float) -> None:
+def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band: float, grid: float) -> None:
     tall = O.CUFF * sc
     for side, (r, hem) in laid.items():
         sleeve = next(q for q in panels if q.name == f"sleeve_{side}")
         path = f.arm_path(side)
-        over = bool(sleeve.wide)  # it goes over another sleeve, and starts all but closed as this one does
+        over = bool(sleeve.wide)  # it starts all but closed, and its cuff with it
         if p.cuffs == "turned":  # a second tube outside the sleeve, sewn to its hem
             w0, w1 = b.wrist + 0.012, b.wrist + (b.wc - b.wrist) * tall / b.sleeve + 0.025
             q = [(-w0 / 2, 0.0), (w0 / 2, 0.0), (w1 / 2, tall), (-w1 / 2, tall)]
-            cuff = Panel(f"cuff_{side}", q, position=sleeve.position, rotation=sleeve.rotation, wrap_radius=r + PLY, material=mat, spine=sleeve.spine)
+            outer = r + PLY
+            if over:  # opened that wide, its flat triangles (``grid`` long as cut) reach further in than the round they are laid on
+                outer += 0.002 + 1.7 * (grid * O.round_tube(outer, w0)) ** 2 / (8 * r)  # (a triangle's height is up to 1.3 of its base there)
+            cuff = Panel(f"cuff_{side}", q, position=sleeve.position, rotation=sleeve.rotation, wrap_radius=outer, material=mat, spine=sleeve.spine)
             if over:
-                cuff.wide = [(0.0, O.round_tube(r + PLY, w0)), (tall, O.round_tube(r + PLY, w1))]
+                cuff.wide = [(0.0, O.round_tube(outer, w0)), (tall, O.round_tube(outer, w1))]
             if sleeve.spine is None:
                 n = O.euler_matrix(sleeve.rotation)[:, 2]
                 cuff.position = _v3(np.asarray(sleeve.position, float) + n * PLY)
@@ -360,8 +364,8 @@ def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band:
                          wrap_radius=r, material=mat, stiffness=4.0)  # fmt: skip
             if path is not None:
                 cuff.spine = O.spine(path, hem + tall + 0.008, hem - 0.02)
-                if over:
-                    cuff.wide = [(0.0, O.round_tube(r, band)), (tall, O.round_tube(r, band))]
+                # narrow as it is, it would start half open: it slid off the wrist sideways and was sewn shut beside it
+                cuff.wide = [(0.0, O.round_tube(r, band)), (tall, O.round_tube(r, band))]
             panels.append(cuff)
             seams.append(Seam(cuff.name, 2, sleeve.name, 0, reverse=True))
         seams.append(Seam(cuff.name, 1, cuff.name, 3))
@@ -471,7 +475,6 @@ def _folded(n: int, w: float, kind: str, r_in: float, f, front: bool) -> tuple[n
 
 
 EASE = 1.08  # how much more than the waist a pleated skirt is cut: the outer folds run round a wider circle than the waist
-PLY = 0.0035  # from one ply of a pleat to the next at the waist [m]
 PLIES = (PLY, 0.004, 0.0045, 0.003)  # the one that keeps the plies furthest apart is used
 CREASE = 0.08  # of a pleat's width: how far its folds stop from its ends
 
@@ -602,13 +605,16 @@ def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
     top = [(rho_t * math.sin(a), rho_b - rho_t * math.cos(a)) for a in np.linspace(phi, -phi, held + 1)]
     body = O._wrap_panel("cloak", hem + top, mat, f, False, k * rho_b, rho_b, slant, z_top)
     panels, seams = [body], []
-    # the neckband: as long as the neck, the cloak's top gathered into it
-    neck = 2 * math.pi * (f.neck_base() or 0.06) * 0.95 + (0.05 if coif is None else 0.10)
+    # the neckband: as long as the neck, the cloak's top gathered into it. It closes round the collars under it, each as thick as it is
+    pinned = p.swept and getattr(f, "wearer", None) is not None
+    neck = 2 * math.pi * ((f.neck_base() or 0.06) * 0.95 + (_padding(o, p, out)[0] if pinned else 0.0)) + (0.05 if coif is None else 0.10)
     tall, step = 0.03 * sc, neck / m
     band = [(-neck / 2 + i * step, 0.0) for i in range(m + 1)] + [(neck / 2 - i * step, tall) for i in range(m + 1)]
     r_band = max(r_top, neck / (2 * math.pi * 0.93))
     panels.append(O._wrap_panel("neckband", band, mat, f, False, r_band, None, tall, z_top + 0.012 + tall))
     panels[-1].stiffness = 3.0
+    if pinned:
+        _under_the_chin(panels[-1], f, r_band)
     for i in range(held):  # the cloak's top runs from +u to -u, the band's lower edge from -u to +u
         seams.append(Seam("neckband", (m - held) // 2 + i, "cloak", held + 1 + (held - 1 - i), reverse=True))
     tacks = [Tack(f"neckband:{m}:0", f"neckband:{2 * m + 1}:-1"), Tack(f"neckband:{m}:-1", f"neckband:{2 * m + 1}:0")]
@@ -619,24 +625,34 @@ def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
                 fasteners=[Fastener("clasp", "stud", "neckband", round(neck / 2 - 0.012, 5), round(tall / 2, 5), p.button_style or "brass_clasp")])  # fmt: skip
     trim(g, p)
     out.garments.append(g)
-    if p.swept and getattr(f, "wearer", None) is not None:
+    if pinned:
         _pinned_round_the_neck(g, f, f"{o.name}_torso", m, neck, sc, out)
+
+
+def _under_the_chin(band: Panel, f, r: float) -> None:
+    """Tip a neckband about the back of the neck, its ends down: level, they start beside the jaw, are drawn in through it and catch there."""
+    a = math.atan(SLOPE)
+    turn = np.array([[1.0, 0.0, 0.0], [0.0, math.cos(a), -math.sin(a)], [0.0, math.sin(a), math.cos(a)]])
+    at = np.array([f.cx, f.cy + r, band.position[2]])
+    band.position = _v3(at + turn @ (np.asarray(band.position, float) - at))
+    band.rotation = O.euler_from_matrix(turn @ O.euler_matrix(band.rotation))
 
 
 def _pinned_round_the_neck(g: Garment, f, torso: str, m: int, neck: float, sc: float, out) -> None:
     """Nothing of a cloak that is thrown back lies in front, so it would drag its neckband off the back before the band is shut, and later
     whenever the wearer bends. The band is drawn round the neck while it is sewn and stays pinned there lightly, as a costumer pins it to
-    the collar beneath."""
+    the collar beneath. It lies along the collars: high at the back of the neck, and at the throat below the chin."""
     gm = build_garment(g.panels, g.seams, g.resolution)
     k = [q.name for q in g.panels].index("neckband")
     box = next(c for name, c, *_ in f.parts if name == "torso")
     r = neck / (2 * math.pi)
+    lies = math.cos(math.atan(SLOPE))
     for i in range(m):  # its upper edge; the lower one is sewn to the cloak
         at = gm.panel_edges[k][m + 1 + i][0]
         turn = 2 * math.pi * abs(float(gm.rest[at, 0])) / neck  # from the middle of the back
         x = math.copysign(r * math.sin(turn), float(gm.positions[at, 0]) - f.cx)
-        y = r * math.cos(turn)
-        goal = (f.cx + x - box[0], f.cy + 0.005 * sc + y - box[1], f.z_shoulder + 0.075 * sc + 0.2 * y - box[2])  # a neck leans: lower in front
+        y = r * lies * math.cos(turn)
+        goal = (f.cx + x - box[0], f.cy + 0.005 * sc + y - box[1], f.z_shoulder + 0.095 * sc + SLOPE * (y - r * lies) - box[2])
         out.attachments.append(Attachment(g.name, f"neckband:{m + 1 + i}:0", torso, stiffness=PINNED, slide_to=tuple(round(v, 5) for v in goal)))
 
 

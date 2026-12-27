@@ -139,6 +139,15 @@ Measured with `python -m orrunfx.cloth.costume_gate` on an RTX 4090, an RTX 4080
 | Shirt, gambeson, belt and wool coat | elder of 75 | 58 mm (the shirt's left sleeve) | 8.1 % (the coat, at the armpits) | 0 cm2 | the shirt's cuff caught on something; being sewn again |
 | Knight: trousers, gambeson, mail hauberk, tabard, belt, torn cloak, scarf | woman | 7.5 mm in the quilt | 4.3 % (the trousers) | 0 cm2 | good: every check passes (RTX 4080, 49 minutes). A second run on a free machine had 6.2 % in the trousers |
 
+**Rejected 2026-12-26.** Arc on the knight above: "It's all bunched up. It looks like a little kid full of like 10 layers of clothes that
+don't fit them." Every number in the table passed and the clothes were still far too big: the mail sleeve 58 cm round a 20 cm arm, the quilted
+coat 104 cm round a 72 cm waist, the trousers 73 cm round a 44 cm thigh. All rows above are from that old cut and have to be measured again.
+Since then the pieces are drafted from the body (docs/CLOTH.md, "How close clothes are cut") and `cloth/room.py` fails clothes that are too big.
+A costume is only done when its picture is close to its reference too.
+Two causes beside the cut: each layer started as a ring wide enough for the arms, 34 cm from the body's middle, so mail stood open at the sides and the
+coat's hem was left outside it (now it starts round the trunk, `Profile.trunk`); and tops were cut longer than from shoulder to waist, which
+lay in rolls round the waist (`Frame.over_shoulder`).
+
 Found on the way:
 - **Sleeves** stood 6 to 8 cm open: a cuff cut narrower than the arm it starts on can't be pulled over it. Cuffs are now cut to the arm and the sleeve starts pushed up it.
 - **A garment laid over a draped one** could start nearer to itself than it is thick (two sides of an armpit pushed out into each other), which no solver starts from.

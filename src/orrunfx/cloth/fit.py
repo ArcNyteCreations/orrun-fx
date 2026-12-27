@@ -430,6 +430,7 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
 
     # the body's reach from its axis at each height (arms left out): what start poses must clear
     rad = np.zeros(len(zs_grid))
+    rad_trunk = np.zeros(len(zs_grid))
     for i, (z, loops) in enumerate(zip(zs_grid, cuts, strict=True)):
         keep = []
         t = max(loops, key=tape) if loops else None
@@ -440,6 +441,9 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
                 keep.append(lp)
         if keep:
             rad[i] = max(float(np.linalg.norm(lp - axis, axis=1).max()) for lp in keep)
+            p = np.concatenate(keep) - axis  # (over the armpits the cut runs out into the arms)
+            p = p[np.abs(p[:, 0]) <= torso[0]] if z > lv["armpits"] - 0.02 else p
+            rad_trunk[i] = float(np.linalg.norm(p, axis=1).max()) if len(p) else 0.0
 
     # the head, for laying out a hood around it: its bounding box (used for layout only, not built)
     head = points[points[:, 2] > neck_top]
@@ -473,6 +477,38 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
             q = np.column_stack([r * np.cos(th), r * np.sin(th)])
             q[0, 0], q[-1, 1] = 0.0, 0.0
             return q + axis - (cx, cy)
+
+        def girth(self, z):
+            if z < z_crotch:  # round both legs, as a skirt goes
+                both = [lp for lp in at(z) if abs(lp.mean(axis=0)[0] - cx) < 0.25]
+                lp = np.concatenate(both) if both else None
+            else:
+                lp = torso_loop(z)
+            return tape(lp) if lp is not None else 0.0
+
+        def leg_girth(self, z):
+            lp = leg_loop(float(np.clip(z, z0 + 0.02, z_crotch - 0.01)))
+            return tape(lp) if lp is not None else 0.0
+
+        def over_shoulder(self, x):  # a tape pulled tight over the chest or the shoulder blade, whichever is longer
+            from scipy.spatial import ConvexHull
+
+            off, high, most = np.abs(points[:, 0] - cx), points[:, 2], 0.0
+            strip = (np.abs(off - x) < 0.012) & (high > self.z_waist - 0.02) & (high < self.z_shoulder + 0.035 * H)
+            waist_ = (np.abs(high - self.z_waist) < 0.012) & (off < x + 0.012)
+            if strip.sum() < 10 or not waist_.any():
+                return None
+            for sy in (-1.0, 1.0):
+                p = np.column_stack([(points[strip, 1] - cy) * sy, high[strip]])
+                top = p[np.argmax(p[:, 1])]
+                low = np.array([((points[waist_, 1] - cy) * sy).max(), self.z_waist])
+                behind = min(top[0], low[0]) - 1.0
+                p = np.vstack([p[p[:, 0] >= top[0]], top, low, [behind, self.z_waist], [behind, top[1]]])
+                line = p[ConvexHull(p).vertices]
+                line = line[line[:, 0] > behind + 0.5]
+                line = line[np.argsort(-line[:, 1])]
+                most = max(most, float(np.linalg.norm(np.diff(line, axis=0), axis=1).sum()))
+            return most
 
         def arm_path(self, side):
             return paths.get(side)
@@ -510,6 +546,9 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
 
         def body_radius(self, z):
             return np.interp(np.asarray(z, float), zs_grid, rad, left=0.0, right=0.0)
+
+        def trunk_radius(self, z):
+            return np.interp(np.asarray(z, float), zs_grid, rad_trunk, left=0.0, right=0.0)
 
     # garments are laid on superellipses (power 4) around the mannequin's boxes, 2**0.25 past the box:
     # the frame's boxes are the ones whose superellipse is the body's own reach
