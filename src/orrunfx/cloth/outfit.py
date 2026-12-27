@@ -44,7 +44,7 @@ EASE = {
     "hips": {"fitted": 0.05, "regular": 0.09, "loose": 0.20},
     "armhole": {"fitted": 0.035, "regular": 0.065, "loose": 0.10},
     "sleeve": {"fitted": 0.05, "regular": 0.07, "loose": 0.12},
-    "wrist": {"fitted": 0.035, "regular": 0.06, "loose": 0.10},
+    "wrist": {"fitted": 0.035, "regular": 0.075, "loose": 0.10},
     "leg": {"fitted": 0.04, "regular": 0.09, "loose": 0.18},
 }
 ITEM_KINDS = ("pouch", "sheath", "canteen")
