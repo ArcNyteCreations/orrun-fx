@@ -26,6 +26,7 @@ LISTS = 96  # contacts kept per triangle, point and edge: a collarbone's fold ne
 REST_MIN = 0.012  # [m] skin closer than this at rest does not push on itself
 FLOOR_MU = 0.5  # friction of skin on a floor or a box
 SWELL = 0.15  # the most a squeezed muscle pushes back, as a share of its volume
+LEANS = (0.3, 0.9)  # how much of the body's weight pulls from a new side, as a share: from here on more substeps, and here twice as many
 RAMP = 12  # frames to reach a first pose that is not the rest pose
 
 
@@ -195,6 +196,13 @@ class TissueSolver:
         """The cloth's push on the tissue's nodes, in the body's own frame."""
         return np.asarray(self.bind.back @ (self.pushed @ self._root[:3, :3]))
 
+    def _steps(self, weight) -> int:
+        """Substeps for a part of a frame. ``weight``: what ``lean`` gives. Weight from another side than the body was made in moves
+        much flesh at once, and steps that do for a standing body left thighs and belly swinging without end when it lay down: that
+        takes twice as many, and there is no jump between the two."""
+        share = np.linalg.norm(weight, axis=1).sum() / (self.model.m.mass.sum() * np.linalg.norm(GRAVITY))
+        return max(1, round(self.model.settings.substeps * (1 + smoothstep(np.clip((share - LEANS[0]) / (LEANS[1] - LEANS[0]), 0, 1))) / PARTS))
+
     def _follow(self, world):
         """The body's own frame: where its root stood when the shot began. Tissue is solved near the origin, so a character
         far away loses no precision; travel within the shot is real motion."""
@@ -206,7 +214,7 @@ class TissueSolver:
             self.model.breathe(0.5 * (air0 + air) if self._air_set is not None else air)
             c.set_rest()
             self._air_set = np.array(air)
-        s, old, e0 = self.model.settings, self.world, self.effort
+        old, e0 = self.world, self.effort
         c.set_swell(self.swell)
         bust, push = self.model.bust, self._push_nodes() if self.pushed.any() else 0.0
         for k in range(PARTS):
@@ -216,7 +224,8 @@ class TissueSolver:
                 c.set_shapes(self._shapes((k + 1) / PARTS, self._size))
             c.set_activation(((1 - w) * e0 + w * effort)[: self.model.groups].astype(np.float32))
             c.set_kinematic(self.placed[0], nxt[0])
-            f = self.model.lean(self._root[:3, :3], self.gravity) + push
+            f = self.model.lean(self._root[:3, :3], self.gravity)
+            steps, f = self._steps(f), f + push
             if bust:
                 f = f + bust.carry(c, self.nodes, self.placed[0], nxt[0], 1 / self.fps / PARTS)
             c.set_external_forces(f)
@@ -224,7 +233,7 @@ class TissueSolver:
                 rate = self.fps * PARTS
                 c.set_collider_mesh(0.5 * (self.placed[1] + nxt[1]), None if self._solid_set else self.model.bone_tris, (nxt[1] - self.placed[1]) * rate)
                 self._solid_set = True
-            c.step(1 / self.fps / PARTS, max(1, s.substeps // PARTS))
+            c.step(1 / self.fps / PARTS, steps)
             self.placed = nxt
         self.air = np.array(air)
         self.world, self.effort = np.asarray(world, float).copy(), np.asarray(effort, np.float32).copy()

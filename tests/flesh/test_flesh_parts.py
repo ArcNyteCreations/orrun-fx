@@ -425,6 +425,19 @@ def test_skin_stays_over_a_bone_that_comes_up_under_it():
     assert np.array_equal(out[far], x[far])
 
 
+def test_a_body_that_lies_down_gets_more_substeps(chest):
+    """At the usual number its thighs and belly swung without end."""
+    from types import SimpleNamespace
+
+    from orrunfx.flesh.solver import PARTS, TissueSolver
+
+    m = model(chest, substeps=24)
+    steps = lambda deg: PARTS * TissueSolver._steps(SimpleNamespace(model=m), m.lean(turn(deg)))  # noqa: E731
+    turn = lambda deg: np.array([[1, 0, 0], [0, np.cos(np.radians(deg)), -np.sin(np.radians(deg))], [0, np.sin(np.radians(deg)), np.cos(np.radians(deg))]])  # noqa: E731
+    m.pose(np.asarray(chest[3], float))
+    assert steps(0) == steps(15) == 24 and 24 < steps(35) < 48 and steps(90) == 48
+
+
 def test_smoothing_leaves_a_bent_elbow_its_point(woman):
     """The coarse skin of an arm was smoothed twice as wide as meant, as the head's fine skin set the number of steps: 5 to 12 mm
     of bone came through the point of a bent elbow."""

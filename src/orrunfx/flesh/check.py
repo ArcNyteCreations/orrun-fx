@@ -37,8 +37,9 @@ SHOWS = 5.0e-5  # [m^3] a smaller muscle is a piece or two thick: its volume is 
 MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "longest": 20.0, "volume_pct": 2.0, "muscle_pct": 5.0, "arm_bend_deg": 5.0,
          "forearm_out_mm": 5.0, "elbow_out_mm": 3.0, "elbow_rest_mm": 5.0, "forearm_turn_deg": 30.0,
          "bone_out_mm": 10.0, "bone_in_mm": 8.0}
-# [mm] new sharp folds a move may show: a squat makes real ones behind the knees, arms to the side should make next to none
-FOLDS = {"side": 120, "front": 50, "down": 120, "elbow": 250, "squat": 450, "back": 50, "lying": 120}
+# [mm] new sharp folds a move may show. Real ones: behind the knees in a squat, in the crook of an elbow, and in an armpit that is shut, one
+# line of up to 170 mm on a big body. Arms to the side should make next to none
+FOLDS = {"side": 120, "front": 50, "down": 250, "elbow": 250, "squat": 450, "back": 50, "lying": 250}
 
 
 def turned(world, parents, joint: int, axis, angle: float) -> np.ndarray:
