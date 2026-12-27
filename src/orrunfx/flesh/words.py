@@ -25,9 +25,9 @@ COMMON = {
     "fibula": "calf bone", "clavicle": "collarbone", "scapula": "shoulder blade", "calcaneus": "heel bone", "mandible": "jaw", "sacrum": "base of the spine",
 }
 ENDS = {"pelvis": "the hips", "loin": "the lower back", "chest": "the ribs", "neck": "the neck", "skull": "the skull", "clavicle": "the collarbone", "scapula": "the shoulder blade",
-        "humerus": "the upper arm", "forearm": "the forearm", "hand": "the hand", "thigh": "the thigh", "shank": "the shin", "foot": "the foot"}
+        "humerus": "the upper arm", "forearm": "the forearm", "hand": "the hand", "thigh": "the thigh", "shank": "the shin", "foot": "the foot", "kneecap": "the kneecap"}
 MOVED = {"pelvis": "hips", "loin": "lower back", "chest": "chest", "neck": "neck", "skull": "head", "clavicle": "collarbone", "scapula": "shoulder", "humerus": "shoulder", "forearm": "elbow",
-         "hand": "wrist", "thigh": "hip", "shank": "knee", "foot": "ankle"}
+         "hand": "wrist", "thigh": "hip", "shank": "knee", "foot": "ankle", "kneecap": "knee"}
 
 
 def _bare(name: str) -> tuple[str, str]:
@@ -63,7 +63,9 @@ def joint_of(name: str) -> str | None:
     part = _part(name)
     if part is None:
         return None
-    return DRIVER.get(part.replace("scapula", "humerus"))
+    if part.endswith("foot"):
+        return f"{part[0]}_talocrural"  # the ankle
+    return DRIVER.get(part.replace("scapula", "humerus").replace("kneecap", "shank"))
 
 
 def about(name: str | None) -> str:

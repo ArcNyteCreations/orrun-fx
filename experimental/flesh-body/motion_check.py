@@ -24,6 +24,7 @@ KEEP = Path(os.environ.get("ORRUNFX_CHARACTER_DIR") or Path(tempfile.gettempdir(
 BODIES = ("woman", "man", "grown")
 SHOTS = ("poses", "walk", "run")
 MARKED = ("inside_out_pct", "crossed_pct", "stretch_p99", "longest", "volume_pct", "muscle_pct")
+BONES = ("bone_out_mm", "bone_in_mm")  # looked at in every fourth frame
 
 
 def make(e, who: str) -> str:
@@ -115,6 +116,7 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
     if shot == "poses":
         for m in MOVES:
             r = {**run(s, m), **bones.judge(s.goal, s.points())}
+            r["misses"] = [*r["misses"], *(k for k in BONES if r[k] > MARKS[k])]
             print("RESULT", who, quality, m, json.dumps({k: v for k, v in r.items() if k != "move"}), flush=True)
         return
     ms, seen, rig, breasts = [], [], [], Breasts(s)
@@ -142,7 +144,7 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
     print("RESULT", who, quality, shot, json.dumps({"ms_frame": round(float(np.median(ms))), "ms_worst": round(max(ms[1:])), **worst,
           "muscle": max(rows, key=lambda r: abs(r["muscle_pct"]))["muscle"], "jolt_mm": jolt(seen), "rig_jolt_mm": jolt(rig),
           "missed_frames": sum(bool(r["misses"]) for r in rows), "judged_frames": len(rows),
-          "misses": [k for k in MARKED if abs(worst[k]) > MARKS[k]]}), flush=True)  # fmt: skip
+          "misses": [k for k in MARKED + BONES if abs(worst[k]) > MARKS[k]]}), flush=True)  # fmt: skip
 
 
 def main(short: bool = False) -> None:

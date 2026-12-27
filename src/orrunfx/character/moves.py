@@ -17,6 +17,7 @@ from functools import cached_property, lru_cache
 from pathlib import Path
 
 import numpy as np
+from scipy.linalg import solveh_banded
 from scipy.ndimage import distance_transform_edt, gaussian_filter1d, maximum_filter1d
 
 from .arm_room import _joined, _turned, aimed, limited, steady
@@ -326,7 +327,7 @@ class Body:
             q[f] = c[int(np.argmin(((c - q[f - 1]) ** 2).sum(1)))]
         Q[:, ks] = q
 
-    def set_arm(self, Q: np.ndarray, k: int, upper, fore, hand, thumb) -> None:
+    def set_arm(self, Q: np.ndarray, k: int, upper, fore, hand, thumb, fps: float = 30.0) -> None:
         """Turn the arm ``k`` so that its bones point along (F, 3) each: the shoulder and the elbow take the upper arm and
         the forearm, the forearm's roll and the wrist take the hand. A recorded arm did all that, so the shoulder has no
         limits here. An elbow and a wrist keep theirs, with the hand pointing where it should as far as they go."""
@@ -346,26 +347,35 @@ class Body:
         want = np.clip(((upper * fore).sum(1) - u0 @ along) / np.hypot(c1, c2), -1, 1)
         q0 = np.clip(np.degrees(np.arctan2(c2, c1) + np.arccos(want)), lo[0], hi[0])
         E = self._about(bend, q0)
-        # the shoulder: a bent elbow says how the upper arm is rolled, a straight one leaves that to the hand
+        # the shoulder: a bent elbow says how the upper arm is rolled, a straight one leaves that to the hand and to the
+        # frames around it (``steady_roll``). Both say where the side the elbow bends to (``e0``) should face
+        e0 = _across(np.cross(bend, u0), u0)
+        frame = lambda x, y: np.stack([x, y, np.cross(x, y)], -1)  # noqa: E731
         f1 = E @ f0
-        bent = np.linalg.norm(np.cross(upper, fore), axis=1, keepdims=True)
-        w = smooth((bent - 0.02) / 0.06)
-        U0 = np.stack([np.broadcast_to(u0, upper.shape), _across(f1, u0), np.cross(u0, _across(f1, u0))], -1)
-        by_hand = _across(E @ t0, u0)
-        by_hand = np.stack([U0[..., 0], by_hand, np.cross(u0, by_hand)], -1)
-        to = _across(thumb, upper)
-        to = np.stack([upper, to, np.cross(upper, to)], -1) @ by_hand.transpose(0, 2, 1)
-        y = _across(w * _across(fore, upper) + (1 - w) * np.einsum("fab,fb->fa", to, U0[..., 1]), upper)
-        S = np.stack([upper, y, np.cross(upper, y)], -1) @ U0.transpose(0, 2, 1)
+        u = np.broadcast_to(u0, upper.shape)
+        by_elbow = frame(upper, _across(fore, upper)) @ frame(u, _across(f1, u0)).transpose(0, 2, 1) @ e0
+        by_hand = frame(upper, _across(thumb, upper)) @ frame(u, _across(E @ t0, u0)).transpose(0, 2, 1) @ e0
+        size = np.linalg.norm(np.cross(f1, u0), axis=1) * np.linalg.norm(np.cross(fore, upper), axis=1)
         j = self.ix[f"{s}_uparm"]
         p = int(lim.parents[j])
-        above = lim._world(Q, [p])[0][:, p] @ lim.rest_local[j, :3, :3]
+        above = lim._world(Q, [p])[0][:, p]
+        chest = above @ self.R0[p].T  # at rest on it: the least turn from there to where the upper arm points
+        at_rest = np.einsum("fab,fb->fa", aimed(chest @ u0, upper) @ chest, np.broadcast_to(e0, upper.shape))
+        near = 0.5 + 0.5 * ((chest @ u0) * upper).sum(1)
+        S = frame(upper, steady_roll(upper, [(by_elbow, size), (by_hand, ROLL_HAND * np.ones(len(u))), (at_rest, ROLL_REST * near)], fps)) @ frame(u0, e0).T
+        # and the elbow once more, to bring the forearm as near as it gets from there
+        way = np.einsum("fba,fb->fa", S, fore)
+        q0 = np.clip(np.degrees(np.arctan2(way @ np.cross(bend, f0), way @ (f0 - along))), lo[0], hi[0])
+        E = self._about(bend, q0)
+        above = above @ lim.rest_local[j, :3, :3]
         self.set_ball(Q, f"{s}_uparm", above.transpose(0, 2, 1) @ S @ self.R0[j])
         # the forearm's roll and the wrist
         H = np.stack([hand, thumb, np.cross(hand, thumb)], -1) @ np.stack([h0, t0, np.cross(h0, t0)], -1).T
         H = (S @ E).transpose(0, 2, 1) @ H
         q = inner(three_angles((roll, flex, side), H), lo[1:], hi[1:])
-        q[:, 0] = np.clip(q[:, 0], lo[1], hi[1])
+        # a roll past the end of its range counts little, so that it doesn't jump to the other end
+        turn = [(np.radians(q[:, 0]), np.where((q[:, 0] >= lo[1]) & (q[:, 0] <= hi[1]), 1.0, ROLL_REST))]
+        q[:, 0] = np.degrees(_even_angles(turn, fps, *np.radians([lo[1], hi[1]])))
         way = np.einsum("fba,fb->fa", self._about(roll, q[:, 0]), H @ h0)
         q[:, 1:] = np.clip(inner([np.degrees(np.stack(x, 1)) for x in reach_angles(flex, side, h0, way)], lo[2:], hi[2:]), lo[2:], hi[2:])
         Q[:, at] = np.c_[q0, q]
@@ -390,6 +400,50 @@ def body(lim) -> Body:
             _BODIES.clear()
         got = _BODIES[id(lim)] = Body(lim)
     return got
+
+
+def steady_roll(upper: np.ndarray, says: list, fps: float) -> np.ndarray:
+    """(F, 3) the way one side of each upper arm faces, across ``upper``. ``says``: what has a say in that, (F, 3)
+    directions and how much each counts. A bent elbow says it by where the forearm goes. In a nearly straight arm that is
+    mostly the recording's noise, and an arm that follows it spins about itself and wrings the shoulder's muscles. So the
+    elbow counts by how much the roll moves the hand (the bend's sine, squared), what the hand would like and the roll the
+    arm has at rest count a little, and the roll goes evenly in between."""
+    ex = np.empty_like(upper)  # a direction across the arm that is carried along without turning about it
+    ex[0] = _across(says[-1][0][:1], upper[:1])[0]
+    for f in range(1, len(upper)):
+        ex[f] = _across(ex[f - 1 : f], upper[f : f + 1])[0]
+    ey = np.cross(upper, ex)
+    roll = _even_angles([(np.arctan2((v * ey).sum(1), (v * ex).sum(1)), w) for v, w in says], fps)
+    return np.cos(roll)[:, None] * ex + np.sin(roll)[:, None] * ey
+
+
+def _even_angles(says: list, fps: float, lo: float = -np.inf, hi: float = np.inf) -> np.ndarray:
+    """(F,) angles in radians, from ``lo`` to ``hi``, that go evenly from frame to frame and stay near what each of
+    ``says`` (the angles (F,), how much each counts (F,)) wants. Half a turn takes its time too."""
+    F = len(says[0][0])
+    link = np.full(max(F - 1, 0), ROLL_EVEN * (fps / 30.0) ** 2)
+
+    def solved(b, w):
+        diag = w.copy()
+        diag[:-1] += link
+        diag[1:] += link
+        return solveh_banded(np.stack([np.r_[0.0, -link], diag]), b) if F > 1 else b / w[:, None]
+
+    z = solved(sum(w[:, None] * np.stack([np.cos(a), np.sin(a)], 1) for a, w in says), sum(w for _a, w in says))
+    x = np.unwrap(np.arctan2(z[:, 1], z[:, 0]))
+    if np.isfinite(lo):
+        x -= 2 * np.pi * np.round((x.mean() - 0.5 * (lo + hi)) / (2 * np.pi))
+    x = np.clip(x, lo, hi)
+    for _ in range(ROLL_ROUNDS if F > 1 else 0):
+        b, all_ = np.zeros(F), np.zeros(F)
+        for a, w in says:
+            off = (a - x + np.pi) % (2 * np.pi) - np.pi
+            w = w * np.sinc(off / np.pi) + 1e-6  # (its pull is the sine of how far off it is)
+            b, all_ = b + w * (x + off), all_ + w
+        was, x = x, np.clip(solved(b[:, None], all_)[:, 0], lo, hi)
+        if np.abs(x - was).max() < 1e-3:
+            break
+    return x
 
 
 def _points(knee, hip, ankle, front) -> np.ndarray:
@@ -979,7 +1033,7 @@ def fit(
             whole = _turned(out_by[:, k, 2])
             fore, hand, thumb = (np.einsum("fab,fb->fa", whole @ to, x) for x in (fore, hand, thumb))
             upper = np.einsum("fab,fb->fa", whole, _unit(elbow))
-        b.set_arm(Q, k, upper, fore, hand, _across(thumb, hand))
+        b.set_arm(Q, k, upper, fore, hand, _across(thumb, hand), fps)
 
     for k, s in enumerate(SIDES):
         s3, sh = ix["c_spine3"], ix[f"{s}_uparm"]
@@ -996,26 +1050,6 @@ def fit(
             Q = _set(lim, Q, bend)
     even({f"{s}_{n}" for s in SIDES for n in ARMS}, 0.8)
 
-    best: list = [None, None]  # per arm (how far it is in, its angles)
-    hit = [0, 1]
-    for turn_ in range(ROOM_TRIES + 1 if b.room is not None and ROOM_TRIES else 0):
-        more, inside = b.room.turns(Q, turn_ > 0, tuple(hit))  # what an elbow can't do, the whole arm does
-        for k in tuple(hit):
-            mine = [i for i, (j, _d) in enumerate(lim.dofs) if j[:2] == f"{SIDES[k]}_" and j[2:] in ARMS]
-            bad = float((inside[:, k] ** 2).sum())
-            if best[k] is None or bad < best[k][0]:
-                best[k] = bad, mine, Q[:, mine].copy()
-            if inside[:, k].max() < 0.002:
-                hit.remove(k)
-        if not hit or turn_ == ROOM_TRIES:
-            break
-        for k in hit:
-            for i in range(3):
-                out_by[:, k, i] = limited(_joined(steady(more[:, k, i], fps), out_by[:, k, i]))
-            arm(k)
-        even({f"{SIDES[k]}_{n}" for k in hit for n in ARMS}, 0.8)
-    for _bad, mine, q in filter(None, best):
-        Q[:, mine] = q
     # hands meant for something near the floor: knees bend until they get there
     t = lim.world(Q, joints=[ix["l_wrist"], ix["r_wrist"]])[1][:, [ix["l_wrist"], ix["r_wrist"]], 2] + root[:, 2:3]
     sink = (np.clip((0.55 * b.leg - a.low) / (0.2 * b.leg), 0.0, 1.0) * np.maximum(t - a.low, 0.0)).max(1)
@@ -1136,6 +1170,27 @@ def fit(
                     q = _inside(lim, q, Q)
                     # and not where that would take the foot through the floor
                     Q = np.where((low(q) < floor)[:, None], Q, q)
+    # arms go out of the trunk last: what is in their way are the hips and thighs too, where the legs have put them
+    best: list = [None, None]  # per arm (how far it is in, its angles)
+    hit = [0, 1]
+    for turn_ in range(ROOM_TRIES + 1 if b.room is not None and ROOM_TRIES else 0):
+        more, inside = b.room.turns(Q, turn_ > 0, tuple(hit))  # what an elbow can't do, the whole arm does
+        for k in tuple(hit):
+            mine = [i for i, (j, _d) in enumerate(lim.dofs) if j[:2] == f"{SIDES[k]}_" and j[2:] in ARMS]
+            bad = float((inside[:, k] ** 2).sum())
+            if best[k] is None or bad < best[k][0]:
+                best[k] = bad, mine, Q[:, mine].copy()
+            if inside[:, k].max() < 0.002:
+                hit.remove(k)
+        if not hit or turn_ == ROOM_TRIES:
+            break
+        for k in hit:
+            for i in range(3):
+                out_by[:, k, i] = limited(_joined(steady(more[:, k, i], fps), out_by[:, k, i]))
+            arm(k)
+        even({f"{SIDES[k]}_{n}" for k in hit for n in ARMS}, 0.8)
+    for _bad, mine, q in filter(None, best):
+        Q[:, mine] = q
     if first is not None:
         q0, n = first
         rest = np.asarray(q0, float).reshape(-1) - Q[0]
@@ -1227,6 +1282,10 @@ ASKEW = 8.0  # degrees
 TRIES = 7  # rounds of finding places the feet can stand
 JERK = 14.0  # degrees a frame that an angle of a leg changes its speed by at most; more is the solver jumping
 ARMS = ("clavicle", "uparm", "lowarm", "wrist")
+ROLL_HAND = 0.002  # how much a hand says about its upper arm's roll, beside the square of the elbow's bend (its sine)
+ROLL_REST = 0.02  # and the roll it has at rest
+ROLL_EVEN = 0.4  # how much an even roll counts from frame to frame
+ROLL_ROUNDS = 60  # solving that
 ROOM_TRIES = 4  # rounds of turning the arms out of the trunk
 LEGS = ("upleg", "lowleg", "talocrural", "subtalar", "ball")
 

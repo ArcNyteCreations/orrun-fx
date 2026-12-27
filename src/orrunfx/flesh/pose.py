@@ -15,8 +15,11 @@ from .elbow import middle
 from .shapes import PARTS
 
 DRIVER = {"pelvis": "root", "loin": "c_spine1", "chest": "c_spine3", "neck": "c_neck", "skull": "c_head"}
-_LIMB = {"clavicle": "clavicle", "humerus": "uparm", "forearm": "lowarm", "hand": "wrist", "thigh": "upleg", "shank": "lowleg", "foot": "foot"}
+_LIMB = {"clavicle": "clavicle", "humerus": "uparm", "forearm": "lowarm", "hand": "wrist", "thigh": "upleg", "shank": "lowleg",
+         "foot": "transversetarsal"}  # the middle of the foot, which has the turns of the ankle and the heel in it
 DRIVER |= {f"{s} {p}": f"{s[0]}_{j}" for s in ("left", "right") for p, j in _LIMB.items()}
+SINK, SINKS = 0.27, (40.0, 110.0)  # how far a kneecap sinks between the knuckles of the thigh bone, of its way to the knee's axis, and from
+# which bend to which [degrees]: on the shin alone it would lift off the thigh bone by about 1 cm in a squat and come through the skin
 BLADE = 1 / 3  # share of an arm's raise the shoulder blade turns
 
 
@@ -97,7 +100,7 @@ class BonePose:
             self.side[s] = {
                 "sign": sign, "inner": cl[o < o.min() + 0.012].mean(0), "outer": cl[o > o.max() - 0.012].mean(0), "flat": flat * np.sign(flat[1]),
                 "ball": ball, "elbow": middle(s, v(f"{S} humerus")), "wrist": at(f"{s[0]}_wrist"),
-                "hip": hip, "knee": knee_of(v(f"{S} femur"), hip), "ankle": at(f"{s[0]}_foot")}
+                "hip": hip, "knee": knee_of(v(f"{S} femur"), hip), "ankle": at(f"{s[0]}_foot"), "cap": v(f"{S} patella").mean(0)}
 
     def __call__(self, world) -> dict:
         """part -> (turn, shift) from rest, for the rig's joint matrices ``world`` (J, 4, 4)."""
@@ -124,6 +127,11 @@ class BonePose:
                 p1 = self._bone(out, rig, f"{s} {a}", k[top], k[end], p0, goal)
                 self._bone(out, rig, f"{s} {b}", k[end], k[far], p1, reach)
                 out[f"{s} {last}"] = rig[f"{s} {last}"]
+            (Rt, _), (Rs, ts) = out[f"{s} thigh"], out[f"{s} shank"]
+            bend = np.degrees(np.arccos(np.clip((np.trace(Rt.T @ Rs) - 1) / 2, -1, 1)))
+            w = np.clip((bend - SINKS[0]) / (SINKS[1] - SINKS[0]), 0, 1)
+            into = (k["knee"] - k["cap"]) * [0, 1, 1]  # square to the knee's axis
+            out[f"{s} kneecap"] = (Rs, ts + SINK * w * w * (3 - 2 * w) * (Rs @ into))
         return out
 
     @staticmethod

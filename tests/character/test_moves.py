@@ -547,3 +547,15 @@ def test_moving_shapes_too(scene, type_):
     assert abs(0.5 * (lo + hi)[0] - 1.0) < 0.3
     assert scene.character_walk_to("Ann", [1.0, -4.0], frame=0)["in_the_way"] == ["Bench"]
     assert scene.character_walk_to("Ann", [1.0, -4.0], frame=3 * f)["in_the_way"] == []
+
+
+@pytest.mark.parametrize("who", ["girl", "old"])
+def test_a_nearly_straight_arm_does_not_spin(package, who):
+    """Which way a straight arm's elbow faces is mostly noise in a recording: following it turned the upper arm by up to 56
+    degrees from one frame to the next, and wrung the shoulder's muscles."""
+    lim = rig_limits(package(who))
+    b = M.body(lim)
+    a, fps = M.carry(b, "walk")
+    R = lim.world(M.fit(b, M.plant(a, fps), fps)[0])[0][:, [b.ix[f"{s}_{n}"] for s in "lr" for n in ("uparm", "lowarm")]]
+    turn = np.einsum("fjki,fjkl->fjil", R[:-1], R[1:])
+    assert np.degrees(np.arccos(np.clip((np.trace(turn, axis1=2, axis2=3) - 1) / 2, -1, 1))).max() < 16.0

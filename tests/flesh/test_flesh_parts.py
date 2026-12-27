@@ -504,3 +504,34 @@ def test_forearms_of_a_body_made_with_straight_arms(woman):
     for p in (points, skinned(points, w, W @ np.linalg.inv(r.bind))):
         for out, turn in arm_joints(rig_mesh(p, faces))[1].values():
             assert out < 4 and turn < 20
+
+
+def test_foot_bones_bend_at_the_ankle_and_a_kneecap_sinks_in(woman):
+    """The rig's ankle turns below the joint named after the foot; the kneecap goes into the groove of a bent knee."""
+    from types import SimpleNamespace
+
+    from orrunfx.character.import_body import on_the_bones
+    from orrunfx.flesh.check import pose, turned
+    from orrunfx.flesh.fit import Warp, follows, whole
+    from orrunfx.flesh.pose import SINK, BonePose
+    from orrunfx.flesh.shapes import BONES
+    from orrunfx.flesh.tissue import ball_of
+
+    rig, a = on_the_bones(woman[0]), atlas()
+    w = Warp(a, rig.skin, rig.bind, rig.sizes)
+    shapes = {n: (whole(a.shapes[n][0], w(a.shapes[n][0], follows(n)))[0], a.shapes[n][1]) for n in BONES}
+    balls = {f"{s} {p}": np.r_[ball_of(shapes[f"{s.title()} {n}"], shapes[f"{s.title()} {o}"][0])]
+             for s in ("left", "right") for p, n, o in (("humerus", "humerus", "scapula"), ("thigh", "femur", "hip bone"))}  # fmt: skip
+    bones = BonePose(shapes, rig.joints, rig.bind, balls)
+    sk = SimpleNamespace(joints=rig.joints, bind=rig.bind, parents=rig.parents)
+    ankle = rig.joints.index("l_talocrural")
+    R, _t = bones(turned(rig.bind, rig.parents, ankle, (1.0, 0.0, 0.0), 0.5))["left foot"]
+    assert np.degrees(np.arccos((np.trace(R) - 1) / 2)) == pytest.approx(np.degrees(0.5), abs=0.1)
+    k, way = bones.side["left"], []
+    for much in (0.0, 1.0):
+        B = bones(pose(sk, "squat", much))
+        (Rs, ts), (Rk, tk) = B["left shank"], B["left kneecap"]
+        assert np.allclose(Rs, Rk)
+        way.append(float(np.linalg.norm(tk - ts)))
+    reach = np.linalg.norm((k["knee"] - k["cap"])[1:])
+    assert way[0] < 1e-6 and way[1] == pytest.approx(SINK * reach, rel=0.02) and 0.005 < way[1] < 0.015
