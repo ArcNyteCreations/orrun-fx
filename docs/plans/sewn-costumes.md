@@ -137,6 +137,7 @@ Measured with `python -m orrunfx.cloth.costume_gate` on an RTX 4090, an RTX 4080
 | Shirt, gambeson, belt and wool coat | child | 18 mm in the quilt | 8.7 % (the coat, at the armpits) | 0 cm2 | poses, nothing caught; over the stretch limit, and the seam 0.4 mm over its limit (12 mm past the padding) |
 | Shirt, gambeson, belt and wool coat | man | 9 mm in the quilt | 8.1 % (the coat, at the armpits) | 0 cm2 | poses, nothing caught; over the stretch limit |
 | Shirt, gambeson, belt and wool coat | elder of 75 | 58 mm (the shirt's left sleeve) | 8.1 % (the coat, at the armpits) | 0 cm2 | the shirt's cuff caught on something; being sewn again |
+| Knight: trousers, gambeson, mail hauberk, tabard, belt, torn cloak, scarf | woman | 7.5 mm in the quilt | 4.3 % (the trousers) | 0 cm2 | good: every check passes (RTX 4080, 49 minutes). A second run on a free machine had 6.2 % in the trousers |
 
 Found on the way:
 - **Sleeves** stood 6 to 8 cm open: a cuff cut narrower than the arm it starts on can't be pulled over it. Cuffs are now cut to the arm and the sleeve starts pushed up it.
