@@ -54,10 +54,12 @@ Wrinkles for people made in the app and for bodies without the maps; displacemen
   cornea, lids that ride over it, more and darker lashes, fuller brows, hair flat along its parting.
 - **Lips of people made in the app** touch at rest (the artists' mouths stood up to 0.8 mm open, a black line), and the iris fades into
   the white over 0.6 mm instead of ending in steps.
+- **Blotches on people made in the app**: colour that varies over a few millimetres is down by 40 %; a woman's forehead varied twice as much as Kestrel's.
 - **Speed of skin with our own relief** (pores, furrows, ridges): the relief was worked out at every step of the light under the skin.
   Now only where a ray is in the thin layer that holds it (`clear_of_relief`, `relief_g` in `field.slang`); the surface found is the same.
 - **Open:** lower lip and under the eyes a little shinier than Character Creator's, a darker line between the lips, lip grooves
-  stronger under grazing light. Its skin shader isn't published; edge roughness and cavity strength stay unread.
+  stronger under grazing light. On people made in the app: no pink inner corner or wet lid line at
+  the eye, simple ears, and skin colour no finer than 1 mm. Its skin shader isn't published; edge roughness and cavity strength stay unread.
 
 ## Acceptance
 - W1 Every rule in a real export (Sella 47, Kestrel 43) is known. Each shape brings in its own side only.
