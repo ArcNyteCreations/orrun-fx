@@ -39,7 +39,9 @@ FIXES = {"broke_down": ("The simulation broke down", {"substeps": 2}, "Take smal
          "elbow_rest_mm": ("A bone at the elbow sticks out of the skin before anything moves", {}, "No setting is known to help"),
          "folds_mm": ("The skin shows new sharp folds", {"smooth": 2}, "Smooth the folds more"),
          "forearm_out_mm": ("A forearm bone sticks out of the skin", {}, "No setting is known to help"),
-         "forearm_turn_deg": ("A forearm's bones do not face the way the hand does", {}, "No setting is known to help")}  # fmt: skip
+         "forearm_turn_deg": ("A forearm's bones do not face the way the hand does", {}, "No setting is known to help"),
+         "bone_out_mm": ("A bone comes through the skin", {}, "Import the body again: its joints then sit on its bones"),
+         "bone_in_mm": ("Two bones pass into each other", {}, "Import the body again: its joints then sit on its bones")}  # fmt: skip
 
 
 def slider_value(key: str, t: float) -> float:
@@ -139,6 +141,35 @@ class FleshCommands:
         from . import setup
 
         return setup.folder(c.package) / f"tests-{setup._key(ch)}.json"
+
+    def _flesh_keep(self, ch, c, move: str, solver, also=None) -> None:
+        """The skin a test pose ended with, for ``flesh_seen``. ``also``: more triangles to look at."""
+        import numpy as np
+
+        from .check import faults
+
+        x = solver.points()
+        if not np.isfinite(x).all():
+            x = solver.rest
+        path = self._flesh_test_file(ch, c, None).with_suffix(f".{move}.npz")
+        np.savez_compressed(path, x=x.astype(np.float32), faces=solver.faces, bad=faults(solver.rest, solver.faces, x) if also is None else faults(solver.rest, solver.faces, x) | also)
+
+    def flesh_seen(self, name: str, move: str):
+        """((points, triangles), which triangles are wrong, (low, high) corner of what to look at) of the last run of a test
+        pose, where the character stands; None before one."""
+        import numpy as np
+
+        from ..solvers.character import load_character
+
+        c = self._flesh_character(name)
+        try:
+            with np.load(self._flesh_test_file(load_character(c), c, None).with_suffix(f".{move}.npz")) as d:
+                x, faces, bad = d["x"] + np.asarray(c.position, np.float32), d["faces"], d["bad"]
+        except (OSError, KeyError, ValueError):
+            return None
+        at = x[faces[bad]].reshape(-1, 3) if bad.any() else x
+        mid, half = (at.min(0) + at.max(0)) / 2, np.maximum((at.max(0) - at.min(0)) / 2, 0.15)
+        return (x, faces), bad, (mid - half, mid + half)
 
     def _flesh_results(self, ch, c, s) -> dict:
         """The test poses' findings that still hold for these settings."""
@@ -241,15 +272,23 @@ class FleshCommands:
         got = self._flesh_results(ch, c, s)
         solver = TissueSolver(setup.prepare(ch, c.package, s, _steps()), ch, float(self.scene.settings.fps))
         moves = moves or list(check.MOVES)
+        bones = check.BonesSeen(ch, c.package)
         try:
             for i, m in enumerate(moves):
                 def say(k, n, i=i, m=m):
                     progress.report(i * n + k, len(moves) * n, f"{check.MOVES[m][0]}: {k} of {n}")
 
                 try:
-                    r = check.run(solver, m, int(frames), say)
+                    r: dict[str, Any] = check.run(solver, m, int(frames), say)
                 except RuntimeError:  # out of range: a finding like any other, and the other poses still run
                     r = {"move": m, "misses": ["broke_down"]}
+                also = None
+                if "broke_down" not in r["misses"]:
+                    x = solver.points()
+                    r |= bones.judge(solver.goal, x)
+                    r["misses"] += (more := [k for k in ("bone_out_mm", "bone_in_mm") if r[k] > check.MARKS[k]])
+                    also = bones.near(x) if "bone_out_mm" in more else None
+                self._flesh_keep(ch, c, m, solver, also)
                 r["findings"] = [{"what": FIXES[k][0], "fix": FIXES[k][2], "settings": {q: _held(q, x * getattr(s, q)) for q, x in FIXES[k][1].items()}} for k in r["misses"]]
                 got[m] = r
         finally:

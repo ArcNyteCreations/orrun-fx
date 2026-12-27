@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import math
 import threading
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
@@ -108,18 +108,26 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
 
     from ..character import hairdo
     from ..character.armory import under_helm
-    from ..character.face import find, plays, turned, weights_at
+    from ..character import breath
+    from ..character.bone_settings import bendy
+    from ..character.face import find, moves_at, turned
+    from ..character.skin_shapes import on_skin
 
     face = find(c.package)
-    if face is None:
+    if face is None and not breath.settings(c) and not c.rig.get("skin_shapes") and not bendy(c.rig):
         return points, None
     ch = load_character(c)
     world, root = world_from_spec(ch, euler), root_at(c, t) if root is None else root
     if root is not None:
         world = np.einsum("ab,jbc->jac", root_matrix(root), world)
-    if plays(c) and (w := weights_at(c, face, t)).any():
+    swell = on_skin(c, ch, world, t)
+    if swell is not None:
+        points = np.array(points + swell, points.dtype)
+    if face is None:
+        return points, None
+    if (moves := moves_at(c, face, ch, t)) is not None:
         points = np.array(points)
-        points[face.ids] += turned(face, face.moves(w), ch.body, ch.skeleton, world).astype(points.dtype)
+        points[face.ids] += turned(face, moves, ch.body, ch.skeleton, world).astype(points.dtype)
     got = hairdo.grow(c.package, under_helm(c.armor, c.hairstyle, c.package))
     if got is None:
         return points, None
@@ -128,19 +136,24 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
     return points, hairdo.Mover(got, ch.skeleton.bind[head], still=True).pose(world[head], points - at, ch.body.points, at).segments()
 
 
-def worn_pose(c: Character, euler: dict, made=None) -> dict:
-    """The pose ``euler`` as the character can take it in its armor (``made``, when it is at hand): with the arms clear of
-    the breastplate."""
-    if not c.armor:
-        return euler
-    from ..character.armory import with_room
+def worn_pose(c: Character, euler: dict, t: float, made=None, root=None) -> dict:
+    """The pose ``euler`` of time ``t`` as it is drawn: with the breath on it, and as the character can take it in its armor
+    (``made``, when it is at hand), with the arms clear of the breastplate; then its bone constraints. ``root`` as in ``live_head``."""
+    from ..character import breath, constraints, drivers
 
-    return with_room(c.package, c.armor, c.outfit, load_character(c), euler, made)
+    euler = drivers.turned(c, euler, t, root)
+    if breath.settings(c):
+        euler = breath.posed(c, load_character(c), euler, t)
+    if c.armor:
+        from ..character.armory import with_room
+
+        euler = with_room(c.package, c.armor, c.outfit, load_character(c), euler, made)
+    return constraints.held(c, load_character(c), euler, t, root) if constraints.works(c) else euler
 
 
 def worn_pose_at(c: Character, t: float, made=None) -> dict:
-    """``pose_at``, as the character can take it in its armor."""
-    return worn_pose(c, pose_at(c, t), made)
+    """``pose_at`` as it is drawn (``worn_pose``)."""
+    return worn_pose(c, pose_at(c, t), t, made)
 
 
 def live_outfit(c: Character, t: float, euler: dict, root=None) -> tuple[dict, np.ndarray | None] | None:
@@ -161,11 +174,23 @@ def live_outfit(c: Character, t: float, euler: dict, root=None) -> tuple[dict, n
     armor = made(armory.make, c.armor, c.outfit) if c.armor else None
     if outfit is None and armor is None:
         return None
-    world, root = world_from_spec(load_character(c), euler), root_at(c, t) if root is None else root
+    ch = load_character(c)
+    world, root = world_from_spec(ch, euler), root_at(c, t) if root is None else root
     if root is not None:
         world = np.einsum("ab,jbc->jac", root_matrix(root), world)
     at = np.asarray(c.position, float)
-    return armory.dressed(c.name, None if outfit is None else outfit.pose(world, at), None if armor is None else armor.pose(world, at))
+    return armory.dressed(c.name, None if outfit is None else outfit.pose(world, at, _breathing(c, ch, outfit, world, t)), None if armor is None else armor.pose(world, at))
+
+
+def _breathing(c: Character, ch, outfit, world, t: float):
+    """What the breath and the skin's shapes do to each piece of the outfit, for ``Outfit.pose``; None without them."""
+    from ..character.skin_shapes import on_skin
+
+    d = on_skin(c, ch, world, t)
+    if d is None:
+        return None
+    near = outfit.near(ch.body.points)
+    return lambda i: np.einsum("nk,nkc->nc", near[i][1], d[near[i][0]])
 
 
 def first_boxes(scene: Scene, origin) -> np.ndarray:
@@ -201,7 +226,7 @@ def character_pose(c: Character, t: float, lim=None, skel=None, velocity: bool =
 
     fps = float(getattr(c, "fps", 24.0))
     post = None
-    if c.blend != "curves" or getattr(c, "live", None) or getattr(c, "layers", None):
+    if c.blend != "curves" or getattr(c, "live", None) or getattr(c, "layers", None) or getattr(c, "rig", None):
         def post(p):
             p.rotations = {j: np.asarray(v, float) for j, v in pose_at(c, p.t / fps, lim).items()}
             r = root_at(c, p.t / fps)
@@ -221,7 +246,9 @@ def pose_at(c: Character, t: float, lim=None) -> dict[str, np.ndarray]:
     in-between that leaves the body's anatomical limits back inside (:meth:`JointLimits.project`); joints
     the rig gives no degrees of freedom blend their Euler angles. ``lim``: the package's joint limits,
     when the caller has them. Live in-betweens and layers (format 28) are included."""
-    if not (getattr(c, "live", None) or getattr(c, "layers", None)):
+    from ..character.travel import ever_led
+
+    if not (getattr(c, "live", None) or getattr(c, "layers", None) or ever_led(c)):
         return base_pose_at(c, t, lim)
     from ..character.motion import played_pose
 
@@ -254,7 +281,7 @@ def _blend(c: Character, a, b, w: float, lim) -> dict[str, np.ndarray]:
         vb = np.asarray(b.pose.get(j, (0.0, 0.0, 0.0)), float)
         out[j] = (1.0 - w) * va + w * vb
     if lim is None:
-        lim = rig_limits(c.package)
+        lim = rig_limits(c.package, c.limits)
         if lim is None:  # no package to read limits from: Euler blend
             return out
     limited = _limited_blend(lim, a, b, w)
@@ -288,7 +315,7 @@ def _channels_at(c: Character, t: float, lim) -> dict[str, np.ndarray]:
     spans = _joint_spans(c.keys, t)
     out = {j: (1.0 - w) * np.asarray(a, float) + w * np.asarray(b, float) for j, (a, b, w) in spans.items()}
     if lim is None:
-        lim = rig_limits(c.package)
+        lim = rig_limits(c.package, c.limits)
         if lim is None:
             return out
     from ..character.core.rig import control
@@ -301,7 +328,7 @@ def _channels_at(c: Character, t: float, lim) -> dict[str, np.ndarray]:
     for d in range(lim.D):
         span = spans.get(names[int(lim._dof_joint[d])])
         wd[d] = span[2] if span else 0.0
-    q = (1.0 - wd) * q + wd * qb
+    q = (1.0 - wd) * q + wd * control.nearer(lim, qb, q)
     if not lim.allowed(q):
         q = lim.project(q)
     e = control.euler_of(lim, q)
@@ -321,7 +348,7 @@ def _limited_blend(lim, a, b, w: float) -> dict[str, np.ndarray]:
     from ..character.core.rig import control
 
     qa = _key_dofs(lim, a)
-    q = qa if w <= 0.0 else (1.0 - w) * qa + w * _key_dofs(lim, b)
+    q = qa if w <= 0.0 else (1.0 - w) * qa + w * control.nearer(lim, _key_dofs(lim, b), qa)
     if not lim.allowed(q):
         q = lim.project(q)
     e = control.euler_of(lim, q)
@@ -352,6 +379,7 @@ def pose_dofs(lim, pose: dict) -> np.ndarray:
     q = memo.get(sig)
     if q is None:
         q = memo[sig] = control.dofs_of(lim, {j: list(v) for j, v in pose.items()})
+        q.setflags(write=False)  # shared: whoever changes a pose takes a copy
         while len(memo) > KEY_DOFS_MEMO:
             memo.popitem(last=False)
     else:
@@ -409,9 +437,12 @@ def activation_at(c: Character, t: float, fps: float = 24.0, wait: bool = True) 
     A3 works every muscle's effort out of the keyed motion (gravity and the motion's accelerations, least
     effort, smooth in time); keyed channels hold their values and the others make up the difference.
     ``wait=False`` (the UI thread) never starts that work: until it is done only the keyed channels come back."""
+    from ..character import drivers
     from ..core.animation import evaluate_keys
 
     keyed = {m: min(1.0, max(0.0, _muscle_at(c, m, k, t, evaluate_keys))) for m, k in (c.muscles or {}).items() if k}
+    for p in drivers.moves(c, "muscle:"):
+        keyed[p[7:]] = min(1.0, max(0.0, drivers.value(c, p, t * float(c.fps)) or 0.0))
     if getattr(c, "activation", "keys") != "motion" or not c.keys:
         return keyed
     got = motion_activation(c, fps, wait)
@@ -440,9 +471,9 @@ def motion_signature(c: Character, fps: float) -> tuple:
     path = os.path.abspath(c.package)
     return ((path, os.path.getmtime(path)),
             tuple((k.time, tuple(sorted((j, tuple(v)) for j, v in k.pose.items()))) for k in c.keys),
-            repr(sorted((c.muscles or {}).items())), float(fps), c.blend,
+            repr(sorted((c.muscles or {}).items())), float(fps), c.limits, c.blend,
             repr(sorted((getattr(c, "channels", None) or {}).items())),
-            repr([getattr(c, n, None) or [] for n in ("layers", "contacts", "live")]))  # fmt: skip
+            repr([getattr(c, n, None) or [] for n in ("layers", "contacts", "live", "rig")]))  # fmt: skip
 
 
 def motion_activation(c: Character, fps: float, wait: bool = True) -> tuple[list[str], np.ndarray] | None:
@@ -469,7 +500,7 @@ def motion_activation(c: Character, fps: float, wait: bool = True) -> tuple[list
             act = _ACTIVATION[pkg] = Activation(load_character(c))
         last = max([c.keys[-1].time, *(k[-1][0] for k in (c.muscles or {}).values() if k)])
         n = math.ceil(last * fps) + MOTION_TAIL
-        lim = rig_limits(c.package)
+        lim = rig_limits(c.package, c.limits)
         poses = control.dofs_of_many(act.lim, [{j: list(v) for j, v in pose_at(c, f / fps, lim).items()}
                                                for f in range(n + 1)])  # fmt: skip
         keyed = {m: np.array([_muscle_at(c, m, k, f / fps, evaluate_keys) for f in range(n + 1)]).clip(0.0, 1.0)
@@ -481,10 +512,13 @@ def motion_activation(c: Character, fps: float, wait: bool = True) -> tuple[list
         return out
 
 
-def rig_limits(package: str):
+def rig_limits(package: str, mode: str = "warn"):
     """The joint limits of a character package (built once per package file version and kept: a full human
-    takes seconds). None when the package cannot be read."""
+    takes seconds), as a character whose ``limits`` are ``mode`` reads them: "warn" and "off" leave every pose as it is
+    set (``core.rig.freedom``). None when the package cannot be read."""
     import os
+
+    from ..character.core.rig.freedom import reader
 
     path = os.path.abspath(package)
     try:
@@ -501,7 +535,7 @@ def rig_limits(package: str):
         _LIMITS[key] = lim  # most recently used last
         while len(_LIMITS) > LIMITS_KEPT:
             _LIMITS.pop(next(iter(_LIMITS)))
-    return lim
+        return reader(lim, mode)
 
 
 LIMITS_KEPT = 32  # packages whose limits stay built (a crowd of different bodies)
@@ -510,7 +544,26 @@ _LIMITS: dict = {}
 
 
 def load_character(c: Character):
-    """The Character of a scene character, read from its package (cached by path and file time)."""
+    """The Character of a scene character: its package, with the skin weights painted on it (cached)."""
+    from ..character import weights
+
+    ch, rig = _package(c), getattr(c, "rig", None) or {}
+    if not weights.fits(ch, rig) and not weights.still(rig):
+        return ch
+    key = (id(ch), weights.stamp(rig))
+    out = _PAINTED.get(key)
+    if out is None or out.as_made is not ch:
+        if len(_PAINTED) > 8:
+            _PAINTED.clear()
+        out = _PAINTED[key] = weights.painted(ch, rig)
+    return out
+
+
+_PAINTED: dict = {}
+
+
+def _package(c: Character):
+    """The Character as its package has it (cached by path and file time)."""
     import os
 
     from ..character.core.package import read_character
@@ -570,6 +623,7 @@ class _Run:
     triangles: Any = None  # (T, 3) body mesh triangles, set by build
     face: Any = None  # character.face.Face of a package that has one
     face_now: np.ndarray | None = None  # this frame's moves of its points, on top of the skinned skeleton (world axes)
+    swell_now: np.ndarray | None = None  # what this frame's breath (where the flesh isn't simulated) and shapes do to the skin (character/skin_shapes.py)
     hair: Any = None  # character.hairdo.Mover of a person
     outfit: Any = None  # character.wardrobe.Outfit it wears
     outfit_error: str = ""  # why it can't
@@ -887,27 +941,34 @@ class CharacterSolver:
 
     @staticmethod
     def _with_face(run: _Run, points: np.ndarray) -> np.ndarray:
-        """The skin with this frame's face on it."""
-        if run.face_now is None:
+        """The skin with this frame's breath, shapes and face on it."""
+        if run.swell_now is None and run.face_now is None:
             return points
         out = np.array(points)
-        out[run.face.ids] += run.face_now.astype(out.dtype)
+        if run.swell_now is not None:
+            out += run.swell_now.astype(out.dtype)
+        if run.face_now is not None:
+            out[run.face.ids] += run.face_now.astype(out.dtype)
         return out
 
     def _pose(self, run: _Run, t: float) -> None:
         from ..character.core.skinning import world_from_spec
 
-        from ..character.face import plays, turned, weights_at
+        from ..character import breath, skin_shapes
+        from ..character.face import moves_at, turned
 
         world = world_from_spec(run.ch, worn_pose_at(run.obj, t, run.armor))
         root = root_at(run.obj, t)
         run.world = world if root is None else np.einsum("ab,jbc->jac", root_matrix(root), world)
+        if run.obj.tier == "tissue":  # the simulated trunk swells from within
+            run.flesh.set_breath(breath.amounts(run.obj, run.ch, t))
+            run.swell_now = skin_shapes.moves(run.obj, run.ch, run.world, t)
+        else:
+            run.swell_now = skin_shapes.on_skin(run.obj, run.ch, run.world, t)
         run.flesh.set_pose(run.world, activation_at(run.obj, t, self.fps) or None)
         run.face_now = None
-        if run.face is not None and plays(run.obj):
-            w = weights_at(run.obj, run.face, t)
-            if w.any():
-                run.face_now = turned(run.face, run.face.moves(w), run.ch.body, run.ch.skeleton, run.world)
+        if run.face is not None and (moves := moves_at(run.obj, run.face, run.ch, t)) is not None:
+            run.face_now = turned(run.face, moves, run.ch.body, run.ch.skeleton, run.world)
         if run.obj.tier == "tissue":
             self._boxes_now(run)
 
@@ -1074,14 +1135,24 @@ class CharacterSolver:
         return {"characters": out, "frozen": sorted(self.frozen), "catching_up": sorted(self._behind)}
 
 
+MOVING = ("face:", "shape:", "curve:", "bendy:", "ik:", "stretch:", "constraint:")  # channels that move the body or its skin
+
+
 def moves_until(c: Character) -> float:
-    """Seconds up to which the character's keys or layers move it; 0 when it stands still."""
+    """Seconds up to which the character's keys, layers, breath or what its rig follows move it; 0 when it stands still, inf when it
+    breathes."""
+    from ..character import breath
+
+    if breath.settings(c):
+        return math.inf
     from ..anim.curve import channel_parts
+    from ..character.drivers import moved_until
     from ..anim.keys import frame
 
-    last = c.keys[-1].time if len(c.keys) > 1 else 0.0
+    last = max(c.keys[-1].time if len(c.keys) > 1 else 0.0, moved_until(c))
+    last = max([last, *((len(rows) - 1) / float(c.fps) for rows in ((c.rig or {}).get("tracks") or {}).values())])
     for p, ch in c.channels.items():
-        if p.startswith("face:") and len(channel_parts(ch)[0]) > 1:
+        if p.startswith(MOVING) and len(channel_parts(ch)[0]) > 1:
             last = max(last, max(frame(k) for k in channel_parts(ch)[0]) / float(c.fps))
     for ly in getattr(c, "layers", None) or []:
         for ch in () if ly.get("mute") else ly["channels"].values():
@@ -1089,6 +1160,9 @@ def moves_until(c: Character) -> float:
             if len(fs) > 1:
                 last = max(last, max(fs) / float(c.fps))
     return last
+
+
+BREATHED = 20.0  # [s]
 
 
 def skin_moves(c: Character) -> bool:
@@ -1107,7 +1181,8 @@ def skin_moves(c: Character) -> bool:
 def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
     """A character's simulated skin through its whole shot, for cloth that needs the body ahead of time
     (ZOZO takes moving colliders as keyframes): (times (K,), frames (K, V, 3), triangles (T, 3), friction).
-    Runs from 0 to the last key plus ``after`` seconds (the skin settling); one frame if it never moves."""
+    Runs from 0 to the last key plus ``after`` seconds (the skin settling); one frame if it never moves. A shot has no end of its
+    own, so a breath is followed for ``BREATHED`` seconds, or as long as the keys go."""
     import copy
 
     from ..scene.scene import Scene
@@ -1120,6 +1195,8 @@ def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
     try:
         solver.build(scene, device)
         last = moves_until(c)
+        if last == math.inf:
+            last = max(moves_until(replace(c, rig={})), BREATHED)
         n = int(math.ceil((last + after) * fps)) if last > 0 else 0
         frames = [solver.skin_mesh(c.name)[0]]
         for f in range(1, n + 1):

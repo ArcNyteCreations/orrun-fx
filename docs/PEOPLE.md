@@ -105,6 +105,8 @@ These work on people from `new_person` and on bodies imported from an FBX with f
 - `face_expression(name, "wonder", frame, amount)` and `face_shapes(name, {"jawOpen": 0.4}, frame)`: the 52 ARKit shapes. They are
   channels named `face:jawOpen`, so the dope sheet, curves and layers work on them.
 
+- Posing by hand, breathing, and hands that hold on to things: [POSING.md](POSING.md).
+
 ## Talking
 
 `character_say(name, text, voice)` makes up a voice from your description (Qwen3-TTS; it copies nobody) and moves the face to it

@@ -18,8 +18,9 @@ import numpy as np
 from .creator_commands import characters_dir
 from .dressing import DRESS_EDITS, DRESS_READS, DressCommands, age_of
 
-PERFORM_READS = ("list_face_expressions", "list_character_motions", "list_hairstyles", "character_face", *DRESS_READS)
-PERFORM_EDITS = ("new_person", "character_motion", "face_expression", "face_shapes", "face_blink", "character_look_at",
+PERFORM_READS = ("list_face_expressions", "list_character_motions", "list_hairstyles", "character_face",
+                 "save_face_expression", "delete_face_expression", *DRESS_READS)  # (the last two write a file of the user's, not the scene)
+PERFORM_EDITS = ("new_person", "character_motion", "face_expression", "face_mouth", "face_shapes", "face_blink", "character_look_at",
                  "character_say", "character_stop_saying", "character_hair", *DRESS_EDITS)  # fmt: skip
 PERFORM_COMMANDS = PERFORM_READS + PERFORM_EDITS
 MOTIONS = Path(__file__).parent / "data" / "motions"
@@ -158,10 +159,65 @@ class PerformCommands(DressCommands):
 
     # -- reads ----------------------------------------------------------------------------------------------------
     def list_face_expressions(self) -> dict[str, Any]:
-        """The ready expressions (each a set of ARKit face shapes, 0 to 1) and the names of all 52 shapes."""
+        """The ready expressions and ``mouths``, the mouth's shapes for talking (each a set of ARKit face shapes, 0 to 1), those you
+        saved yourself (``own``), and the names of all 52 shapes."""
+        from .face_rig import MOUTHS
         from .person import data
 
-        return {"expressions": EXPRESSIONS, "shapes": [str(n) for n in data()["face_names"]]}
+        return {"expressions": EXPRESSIONS, "mouths": MOUTHS, "own": self._own_faces(), "shapes": [str(n) for n in data()["face_names"]]}
+
+    def _own_faces(self) -> dict[str, dict[str, float]]:
+        from ..core.commands import CommandError
+        from .person import data
+
+        known, out = {str(n) for n in data()["face_names"]}, {}
+        for x in self.list_setting_presets("face")["presets"]:  # ty: ignore[missing-attribute]
+            try:
+                got = self._read_preset(x["name"], "face")  # ty: ignore[missing-attribute]
+                out[x["name"]] = {n: min(max(float(v), 0.0), 1.0) for n, v in got.items() if n in known}
+            except (ValueError, TypeError, CommandError):  # a file somebody edited: the others still work
+                continue
+        return out
+
+    def save_face_expression(self, name: str, expression: str, frame: float = 0.0, overwrite: bool = False) -> dict[str, Any]:
+        """Keep the face of character ``name`` at ``frame`` as an expression of your own, called ``expression``, for anyone whose
+        face moves, in any scene. Blinks and where the eyes look are left out. A name that is taken is refused unless ``overwrite``."""
+        import json
+
+        if expression.strip().lower() in EXPRESSIONS:
+            raise _err(f"{expression!r} is one of the ready expressions; pick another name")
+        got = {n: v for n, v in self.character_face(name, frame)["shapes"].items() if not n.startswith(("eyeLook", "eyeBlink"))}
+        f = self._preset_file(expression, "face")  # ty: ignore[missing-attribute]
+        if f.stem.lower() in EXPRESSIONS:
+            raise _err(f"{f.stem!r} is one of the ready expressions; pick another name")
+        if f.exists() and not overwrite:
+            raise _err(f"there is an expression {f.stem!r} already: use overwrite to replace it")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        part = f.with_suffix(".part")
+        part.write_text(json.dumps({"format": 1, "kind": "face", "name": f.stem, "settings": got}, indent=1), encoding="utf-8")
+        part.replace(f)
+        return {"expression": f.stem, "shapes": got}
+
+    def delete_face_expression(self, expression: str) -> dict[str, Any]:
+        """Throw away an expression you saved (``save_face_expression``). Faces that use it keep their keys."""
+        self.delete_setting_preset(expression, "face")  # ty: ignore[missing-attribute]
+        return {"deleted": expression}
+
+    def face_mouth(self, name: str, shape: str, frame: float = 0.0, amount: float = 1.0, seconds: float = 0.12) -> dict[str, Any]:
+        """Give the mouth of character ``name`` a shape for talking (``list_face_expressions``, "mouths": ah, ee, oh, "m b p" ...) at
+        ``amount`` 0 to 1, reached at ``frame`` after ``seconds``; it holds until the next one ("rest" shuts it). The rest of the
+        face stays. One undo step."""
+        from .face import CHANNEL
+        from .face_rig import MOUTH_SHAPES, MOUTHS
+
+        c, _face, s = self._face_of(name)
+        if shape not in MOUTHS:
+            raise _err(f"no mouth shape {shape!r}; there is {', '.join(MOUTHS)}")
+        k = _number("amount", amount, 0.0, 1.0)
+        want = {n: 0.0 for n in sorted(MOUTH_SHAPES) if CHANNEL + n in c.channels} | {n: k * v for n, v in MOUTHS[shape].items()}
+        if want:
+            self._face_keys(c, want, _number("frame", frame, 0.0, 1e6) * s, _number("seconds", seconds, 0.0, 60.0), f"{shape} on {name}")
+        return self.character_face(name, frame)
 
     def list_character_motions(self) -> dict[str, Any]:
         """The ready motions for ``character_motion``: name, what it is, seconds, and whom to credit."""
@@ -322,18 +378,19 @@ class PerformCommands(DressCommands):
 
     def face_expression(self, name: str, expression: str, frame: float = 0.0, amount: float = 1.0,
                         seconds: float = 0.4) -> dict[str, Any]:  # fmt: skip
-        """Give character ``name`` a ready expression (``list_face_expressions``) at ``amount`` 0 to 1, reached at
+        """Give character ``name`` a ready expression, or one of your own (``list_face_expressions``), at ``amount`` 0 to 1, reached at
         ``frame`` after ``seconds``; it holds until the next one ("neutral" ends it). Lips, blinks and gaze play on
         top of it. One undo step."""
         from .face import CHANNEL
 
         c, _face, s = self._face_of(name)
-        if expression not in EXPRESSIONS:
-            raise _err(f"no expression {expression!r}; there is {', '.join(EXPRESSIONS)}")
+        every = {**self._own_faces(), **EXPRESSIONS}
+        if expression not in every:
+            raise _err(f"no expression {expression!r}; there is {', '.join(every)}")
         k = _number("amount", amount, 0.0, 1.0)
-        used = {n for e in EXPRESSIONS.values() for n in e}
+        used = {n for e in every.values() for n in e}
         want = {p[len(CHANNEL):]: 0.0 for p in c.channels if p.startswith(CHANNEL) and p[len(CHANNEL):] in used}
-        want |= {n: k * v for n, v in EXPRESSIONS[expression].items()}
+        want |= {n: k * v for n, v in every[expression].items()}
         if want:
             self._face_keys(c, want, _number("frame", frame, 0.0, 1e6) * s, _number("seconds", seconds, 0.0, 60.0),
                             f"{expression} on {name}")  # fmt: skip

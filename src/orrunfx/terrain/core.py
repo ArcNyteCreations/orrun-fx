@@ -443,7 +443,7 @@ def _surface(t: Terrain, out: dict) -> None:
     fine = fbm(x, y, t.seed, 28.0, 4, gain=0.6, salt=79)
     soil, bent = out["soil"], out["bent"]
     held = smoothstep(0.15, 1.5, soil + 0.4 * n)  # loose ground lies here
-    damp = 0.35 + 0.45 * rain + 0.35 * smoothstep(0.5, 4.0, soil) - 0.35 * smoothstep(0.75, 1.0, out["sun"]) * float(m.get("sunburn", 0.6))
+    damp = 0.35 + 0.45 * rain + 0.35 * smoothstep(0.5, 4.0, soil) - 0.35 * smoothstep(0.75, 1.0, out["sun"]) * float(m.get("sunburn", 0.6)) + 1.2 * max(float(m.get("grass", 1.0)) - 1.0, 0.0)  # over 1 it closes up
     grows = smoothstep(tree + 120.0, tree - 120.0, h + 90.0 * n) * np.clip(damp + 0.8 * n + 0.5 * fine, 0.0, 1.0)
     green = grows * min(float(m.get("grass", 1.0)), 1.0)
     talus = talus + 6.0 * green  # roots hold steeper ground

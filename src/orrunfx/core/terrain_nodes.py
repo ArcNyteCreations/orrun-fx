@@ -493,7 +493,7 @@ def _terrain_climate(ctx, inputs, p):
       params={"rock_slope": _m("Rock from", 0.0, 90.0, (15.0, 60.0), 0.5, 1, "°"),
               "grass_line": _m("Grass up to", -1e4, 1e4, (0.0, 4000.0), 10.0, 0),
               "sand": _m("Sand", 0.0, 4.0, (0.0, 2.0), 0.05, 2, "", "Sand on lake shores and river beds"),
-              "grass": _m("Grass", 0.0, 4.0, (0.0, 2.0), 0.05, 2, "", "0 for deserts"),
+              "grass": _m("Grass", 0.0, 4.0, (0.0, 2.0), 0.05, 2, "", "0 for deserts; over 1 the bare patches close up"),
               "sunburn": _m("Bare in the sun", 0.0, 4.0, (0.0, 1.0), 0.05, 2, "", "How much less grass grows on slopes that face the sun"),
               "dry": ParamSpec("Dry land", toggle=True, help="No sand along streams and hollows: they hold no water"),
               **{f"{k}_is": ParamSpec(f"{k.capitalize()} is", choices=("auto", *FG_MATERIALS), help="Which scanned surface it gets") for k in MATERIALS}},

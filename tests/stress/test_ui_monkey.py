@@ -30,9 +30,11 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QMouseEvent, QWheelEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtGui import QColor  # noqa: E402
-from PySide6.QtWidgets import QApplication, QDockWidget, QMenu, QPushButton, QToolButton  # noqa: E402
+from PySide6.QtWidgets import (  # noqa: E402
+    QApplication, QComboBox, QDockWidget, QDoubleSpinBox, QMenu, QPushButton, QSlider, QToolButton)  # fmt: skip
 
 from orrunfx_testing import wait_until  # noqa: E402
+from orrunfx.app.joint_tree import JointTree  # noqa: E402
 from orrunfx.app.main_window import WORKSPACE_DOCKS, MainWindow  # noqa: E402
 from orrunfx.app.stage.window import VERBS as STAGE_VERBS  # noqa: E402
 from orrunfx.core import nodegraph as G  # noqa: E402
@@ -1155,7 +1157,7 @@ def a_benches(r, w):
             elif p.remove_btn.isEnabled():
                 p.remove_btn.click()
     elif op == "flesh":  # the Flesh verb's card: layers, sliders, Draft/Final, and Switch off (set-up takes minutes)
-        w._stage_verb("Flesh")
+        w._stage_verb("Muscles")
         p = w.flesh_panel
         if p.isVisible():
             k = r.random()
@@ -1216,8 +1218,7 @@ def a_benches(r, w):
             else:
                 w.escape()
         else:
-            p.set_expression()
-            p.unsay_btn.click()
+            p.head_btn.click()
     elif op == "group":
         st.tab_buttons[r.choice(list(st.tab_buttons))].click()
     elif op == "pin":
@@ -1667,7 +1668,8 @@ def a_pose(r, w):
     if g is None:
         return
     op = r.choice(["drag", "drag", "look", "key", "rest", "mirror", "flip", "cancel", "pin", "tween", "live", "bake",
-                   "hold", "ghost", "accept", "switch"])
+                   "hold", "ghost", "accept", "switch", "turn", "page", "page", "page", "head", "hand", "breath", "drivers", "creature",
+                   "lead", "lead", "joints", "weights"])
     parts = [p for p in w.rig.controls if p in w.rig.positions]
     if op in ("drag", "look") and parts:
         part = r.choice(parts if op == "drag" else [p for p in parts if p not in w.rig.ends] or parts)
@@ -1676,6 +1678,186 @@ def a_pose(r, w):
             w._on_handle(g, part, {"by": [r.uniform(-0.4, 0.4) for _ in range(3)]}, i == 3)
         if w.rig.dragging:
             w._on_handle(g, part, {"by": [0.0, 0.0, 0.0]}, r.random() < 0.7) if r.random() < 0.5 else w._cancel_handle(g)
+    elif op == "turn" and parts:  # the rings of a picked joint, about its axes, the view or freely
+        w.rig.pick(r.choice(parts))
+        rings = sorted({s.part for s in g.shapes(w.viewport.camera, w.viewport.height()) if s.part.startswith("turn:")})
+        if rings:
+            g.hot = part = r.choice(rings)
+            for i in range(r.randint(1, 3)):
+                w._on_handle(g, part, {"by": r.uniform(-90, 90)}, i == 2)
+            if w.rig.dragging:
+                w._cancel_handle(g)
+    elif op == "page" and parts:  # anything on the Pose page, for a joint, a hand or a foot
+        page = w.pose_page
+        w.rig.pick(r.choice(parts))
+        w.__dict__["_open_bone_made"] = r.random() < 0.5
+        page.reload()
+        if w.rig.curves and r.random() < 0.4:  # a point that bends a run of bones
+            p = r.choice([p for ps in w.rig.curves.values() for p in ps])
+            for final in (False, True):
+                w.rig.on_drag(None, p, {"by": [r.uniform(-0.2, 0.2) for _ in range(3)]}, final)
+            return
+        if r.random() < 0.05:
+            page.on_btn.click()
+            return
+        seen = [c for kind in (QPushButton, QSlider, QComboBox, QDoubleSpinBox) for c in page.findChildren(kind)
+                if c.objectName().startswith(("rig_", "bone_made_", "bone_curve_")) and c.isEnabled() and c.objectName() != "rig_motion_pick"]  # (it opens a file box)
+        c = r.choice(seen) if seen else None
+        if isinstance(c, QPushButton) and c.menu() is not None:  # (a click would wait in the menu)
+            page.fill_groups(c.menu())
+            acts = [a for a in c.menu().actions() if a.isEnabled() and a.isCheckable()]
+            acts += [a for s in c.menu().actions() if s.menu() is not None for a in s.menu().actions()]
+            if acts:
+                r.choice(acts).trigger()
+            elif (joint := w.rig.joint_of(w.rig.part)) is not None:
+                w.engine.rig_setup(w.rig.name, groups={"Mine": [joint]})
+        elif isinstance(c, QPushButton):
+            c.click()
+        elif isinstance(c, QComboBox):
+            c.setCurrentIndex(r.randrange(c.count()))
+            c.activated.emit(c.currentIndex())
+        elif isinstance(c, QSlider):
+            c.setSliderDown(True)
+            c.setValue(r.randint(c.minimum(), c.maximum()))
+            c.setSliderDown(False)
+        elif c is not None:
+            c.setValue(r.uniform(-90, 90))
+            c.editingFinished.emit()
+    elif op == "lead":  # hands and feet (IK), their aims, and the ring on the ground
+        limb = r.choice(sorted(w.rig.led) or [None])
+        if limb is not None and r.random() < 0.5:
+            w.rig.lead(limb, r.choice([0.0, 0.4, 1.0]), r.choice([None, *w.pose_page.followed(limb)]), r.random() < 0.3)
+        elif w.rig.extra:
+            part = r.choice(sorted(w.rig.extra))
+            g.hot = part
+            for i in range(r.randint(1, 3)):
+                turn = part.endswith(":turn")
+                w._on_handle(g, part, {"by": r.uniform(-90, 90) if turn else [r.uniform(-0.4, 0.4) for _ in range(3)]}, i == 2)
+            if w.rig.dragging:
+                w._cancel_handle(g)
+    elif op == "joints":  # the list of joints: search it, pick in it, close a row
+        w.pose_page.reload()
+        for t in w.pose_page.findChildren(JointTree):
+            t.find.setText(r.choice(["", "", "left", "thumb", "nothing like it"]))
+            it = t.items[r.choice(list(t.items))]
+            t.tree.setCurrentItem(it) if r.random() < 0.7 else it.setExpanded(not it.isExpanded())
+    elif op == "weights":  # the brush for the skin weights: a few strokes, a setting, a tool, and mostly away again
+        w.weights.toggle(True)
+        p, v = w.weights, w.viewport
+        for _ in range(r.randint(1, 3) if p.on else 0):
+            x, y = r.uniform(0.3, 0.7) * v.width(), r.uniform(0.15, 0.85) * v.height()
+            mods = r.choice([Qt.KeyboardModifier.NoModifier, Qt.KeyboardModifier.ControlModifier, Qt.KeyboardModifier.ShiftModifier])
+            QTest.mousePress(v, Qt.MouseButton.LeftButton, mods, QPoint(int(x), int(y)))
+            QTest.mouseMove(v, QPoint(int(x + r.uniform(-60, 60)), int(y + r.uniform(-60, 60))))
+            if r.random() < 0.2:
+                p.key(Qt.Key.Key_Escape, False)
+            QTest.mouseRelease(v, Qt.MouseButton.LeftButton, pos=QPoint(int(x), int(y)))
+            p.key(r.choice([Qt.Key.Key_X, Qt.Key.Key_I, Qt.Key.Key_BracketLeft, Qt.Key.Key_BracketRight]), False)
+        if p.on:
+            p.how = r.choice(["add", "subtract", "set", "smooth"])
+            p.pick(r.choice(p.net.joints))
+            if r.random() < 0.5:
+                p._run(*r.choice([("smooth", {"amount": 0.3}), ("mirror", {"side": r.choice("lr")}), ("limit", {"amount": 4}), ("restore", {}),
+                                  ("invert", {"joint": p.joint}), ("envelope", {"joint": p.joint})]))  # fmt: skip
+            if r.random() < 0.8:
+                p.toggle(False)
+    elif op == "head":  # the face in its own window: a dot, a slider, a ready face, a mouth, blinks
+        w.show_head()
+        h = w.head_window
+        if h.face is not None:
+            k = r.random()
+            if k < 0.35:
+                d = h.pad.held = r.choice(list(h.pad.at))
+                h.pad.go(d, r.uniform(-2, 2), r.uniform(-2, 2), False)
+                h.pad.held = None
+                h._keep() if r.random() < 0.8 else h.close()
+            elif k < 0.6:
+                h.both.setChecked(r.random() < 0.5)
+                h.sliders[r.choice(list(h.sliders))].setValue(r.randint(0, 100))
+            elif k < 0.85:
+                h.how.setValue(r.randint(0, 100))
+                h.tiles[r.choice(list(h.tiles))].click()
+            else:
+                r.choice([h.rest, h.blink, h.refresh, h.close, h.drop_btn.click])()
+    elif op == "hand":
+        w.show_hand(r.choice(["l", "r", None]))
+        h = w.hand_window
+        if h.lim is not None:
+            h.both.setChecked(r.random() < 0.5)
+            r.choice([*h.side_btns.values(), *h.face_btns.values()]).click()
+            k = r.random()
+            if k < 0.4 and h.pad.at and h.side in h.drawers:
+                h._drag(r.choice(list(h.pad.at)), r.uniform(-90, 90), r.uniform(-90, 90))
+                h._end()
+            elif k < 0.7:
+                h.sliders[r.choice(list(h.sliders))].setValue(r.randint(-100, 100))
+            elif k < 0.9:
+                h.tiles[r.choice(list(h.tiles))].click()
+            else:
+                h.close()
+    elif op == "breath":
+        w.show_breath()
+        h = w.breath_window
+        if h.got:
+            buttons = [h.on, h.running, h.hands, h.hold_full, h.hold_empty, h.sigh, h.end, h.off, *h.words.values(), *h.keys.values()]
+            k = r.random()
+            if k < 0.45:
+                s = h.sliders[r.choice(list(h.sliders))]
+                s.setValue(r.randint(s.minimum(), s.maximum()))
+            elif k < 0.9:
+                b = r.choice(buttons)
+                if b.isEnabled():
+                    b.click()
+            else:
+                r.choice([h._usual, h.reload, h.close])()
+    elif op == "creature":
+        w.act_make_posable.trigger()
+        h = w.creature_window
+        k = r.random()
+        if k < 0.25 and not w.busy:  # a tapered post, big enough for a tentacle
+            path = Path(tempfile.gettempdir()) / "orrun-monkey-post.obj"
+            ring = [(np.cos(a), np.sin(a)) for a in np.linspace(0, 2 * np.pi, 10, endpoint=False)]
+            pts = [(x * (0.1 - 0.004 * i), y * (0.1 - 0.004 * i), 0.1 * i) for i in range(13) for x, y in ring]
+            quads = [(i * 10 + j, i * 10 + (j + 1) % 10, i * 10 + 10 + (j + 1) % 10, i * 10 + 10 + j) for i in range(12) for j in range(10)]
+            quads += [tuple(range(9, -1, -1)), tuple(range(120, 130))]
+            path.write_text("".join("v {:.5f} {:.5f} {:.5f}\n".format(*x) for x in pts) + "".join("f " + " ".join(str(v + 1) for v in q) + "\n" for q in quads))
+            h.choose(str(path))
+            h.skeleton, h.muscles = r.choice(["tentacle", "tail", "wolf"]), False
+            h.make()
+        elif k < 0.4:
+            h.set_moving(not h.moving)
+        elif k < 0.6 and h.made and h.places:
+            for final in (False, True):
+                h.on_drag(r.choice(list(h.places)), {"by": [r.uniform(-0.1, 0.1) for _ in range(3)]}, final)
+        elif k < 0.75 and (boxes := [b for b in h.scroll.findChildren(QComboBox) if b.isEnabled() and b.count()]):
+            b = r.choice(boxes)
+            b.setCurrentIndex(r.randrange(b.count()))
+            b.activated.emit(b.currentIndex())
+        elif k < 0.9 and (buttons := [b for b in h.scroll.findChildren(QPushButton) if b.isEnabled() and b.objectName() not in ("creature_file", "creature_make")]):
+            r.choice(buttons).click()
+        else:
+            h.close()
+    elif op == "drivers":
+        w.show_drivers()
+        h = w.driver_window
+        if h.c is not None:
+            k = r.random()
+            if k < 0.15:
+                h.add_bump()
+            elif k < 0.3:
+                h.add()
+            elif k < 0.6 and (boxes := [b for b in h.scroll.findChildren(QComboBox) if b.isEnabled() and b.count()]):
+                b = r.choice(boxes)
+                b.setCurrentIndex(r.randrange(b.count()))
+                b.activated.emit(b.currentIndex())
+            elif k < 0.75 and (boxes := h.scroll.findChildren(QDoubleSpinBox)):
+                b = r.choice(boxes)
+                b.setValue(r.uniform(-5, 95))
+                b.editingFinished.emit()
+            elif k < 0.95 and (boxes := [b for b in h.scroll.findChildren(QPushButton) if b.isEnabled() and "file" not in b.objectName() and "save" not in b.objectName()]):
+                r.choice(boxes).click()
+            else:
+                h.close()
     elif op == "cancel":
         w._cancel_handle(g)
     elif op == "pin" and parts:  # click a joint: pin it, or let it go
@@ -2415,7 +2597,7 @@ def a_rig_mode(r, w):
     step = r.choice(["button", "button", "key", "key", "click", "drag", "undo", "out"])
     box = getattr(w, "rig_panel", None)
     if step == "button" and box is not None:
-        btn = r.choice([box.bind_btn, box.joint_btn, box.key_btn, box.kinematic_btn, box.physical_btn, box.rocks_btn,
+        btn = r.choice([box.bind_btn, box.parent_btn, box.joint_btn, box.key_btn, box.kinematic_btn, box.physical_btn, box.rocks_btn,
                         box.bone_btn, box.ik_btn, box.mirror_btn, box.ikfk_btn, box.autobind_btn, box.join_btn, box.parts_btn,
                         *box.tool_buttons.values(), *box.soft_buttons])  # R2a: bone sub-tools; R2b: soft weights
         # R2b's soft weight buttons, by name (the coverage check reads names): lock, smooth, mirror, dual quaternion

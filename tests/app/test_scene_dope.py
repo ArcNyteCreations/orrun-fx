@@ -340,6 +340,17 @@ def test_a_characters_rows_go_from_its_pose_to_one_channel():
     assert {ch for _n, ch, _f in m.selected} == {"lowerarm.L.rx", "lowerarm.L.ry", "lowerarm.L.rz"}
 
 
+def test_what_leads_a_hand_and_the_breath_have_rows_of_their_own():
+    b, m = _hero(), DopeModel()
+    b.channels.update({c: [[2, 1.0, "constant"]] for c in ("ik:l_arm", "stretch:l_arm", "constraint:copy_location.influence", "breath:effort", "face:jawOpen")})
+    m.set_graph(NODES, {"hero": b})
+    m.open |= {"hero", "hero|controls", "hero|breathing"}
+    words = [m.label(r) for r in m.rows()]
+    assert {"Hands, feet and constraints", "Left arm, IK", "Left arm, length", "Copy location, influence", "Breathing", "Effort", "Face"} <= set(words)
+    m.select(("group", "hero", "controls"), 2, False)
+    assert {ch for _n, ch, _f in m.selected} == {"ik:l_arm", "stretch:l_arm", "constraint:copy_location.influence"}
+
+
 def test_search_shows_what_matches_and_where_it_sits():
     m = DopeModel()
     m.set_graph(NODES, {"hero": _hero()})

@@ -10,7 +10,15 @@ import numpy as np
 import scipy.sparse as sp
 from scipy.spatial import KDTree
 
+from .geom import outsides
 
+
+WIDE = 3  # how many times more smoothing what the flesh adds gets in a crease than the skin's own folds
+LUMP = (0.001, 0.004)  # [m] what sticks out of the smoothed addition by less is the flesh's shape; by more, a crumple
+OVER = 0.002  # [m] skin and fat that stay over a bone's point
+SPREAD = 0.035  # [m] how far round it the skin is lifted with it
+ROUND_IT = 0.012  # [m] bone this near to a point that came out is covered with it
+EVEN = 0.015  # [m] how far round a point its lift is evened out
 LONGEST = 2.5  # times its own length an edge of the shown skin may be pulled
 
 
@@ -89,6 +97,84 @@ class Bind:
         return off + self.cover[:, None] * (self.rest + self.W @ (np.asarray(x, float) - self.x) - off)
 
 
+class Over:
+    """Keeps the shown skin over the points of a joint's bones: a kneecap, an elbow. The tissue there is thinner than its pieces are
+    large, and smoothing a sharp bend draws the skin in, so a bent knee's cap came through."""
+
+    THIN = 0.015  # [m] bone deeper than this at rest is left to the flesh
+    COVER = 0.02  # [m] skin this near to such bone at rest is what must stay over it
+    ROUND = 0.04  # [m] and skin this near may be lifted with it
+
+    def __init__(self, rest, faces, weld, bones: list):
+        """``weld``: the number of each point's place (a texture seam has two points at one). ``bones``: (part, points) at rest."""
+        rest, self.weld, self.faces = np.asarray(rest, float), weld, np.asarray(faces)
+        self.bones = []
+        for part, v in bones:
+            v = np.asarray(v, float)
+            v = v[KDTree(rest).query(v)[0] < self.THIN]
+            v = v[:: max(1, len(v) // 400)]
+            if not len(v):
+                continue
+            far, _i = KDTree(v).query(rest)
+            top, on = np.nonzero(far < self.COVER)[0], np.nonzero(far < self.ROUND)[0]
+            if len(top) < 3:  # one tip near a skin of large triangles: no skin round it to go by
+                continue
+            f = np.asarray(faces)[np.isin(faces, on).any(1)]
+            deep = -self._height(v, rest, top, f)  # how deep each point lies at rest: one that is nearer to the skin than OVER stays so
+            self.bones.append((part, v, np.clip(deep, 0.0, OVER), top, on, f))
+
+    def _normals(self, x, f) -> np.ndarray:
+        fn = np.cross(x[f[:, 1]] - x[f[:, 0]], x[f[:, 2]] - x[f[:, 0]])
+        at, n = self.weld[f].ravel(), np.zeros((int(self.weld.max()) + 1, 3))
+        for k in range(3):
+            n[:, k] = np.bincount(at, np.repeat(fn[:, k], 3), len(n))
+        return n / np.maximum(np.linalg.norm(n, axis=1), 1e-20)[:, None]
+
+    def _height(self, q, x, top, f) -> np.ndarray:
+        """How high each point stands over the skin round it [m]; far below where no skin is near."""
+        far, j = KDTree(x[top]).query(q, 3)
+        n = self._normals(x, f)[self.weld[top[j]]]
+        w = 1 / np.maximum(far, 1e-4)
+        high = (np.einsum("qkc,qkc->qk", q[:, None] - x[top[j]], n) * w).sum(1) / w.sum(1)
+        return np.where(far[:, 0] < SPREAD, high, -1.0)
+
+    def __call__(self, x, pose, rounds: int = 8) -> np.ndarray:
+        """The skin ``x`` lifted off the bones. ``pose``: part -> (turn, shift) from rest."""
+        for part, v, thick, top, on, f in self.bones:
+            R, t = pose[part]
+            q, even = v @ R.T + t, None
+            high = self._height(q, x, top, f) + thick > 2e-4
+            if not high.any():
+                continue
+            # in a bent elbow's crook pressed skin lies near a bone and faces any way, so ask the closed skin which points came out
+            far = outsides((x, self.faces), q[high])
+            if not far.any():
+                continue
+            of = KDTree(q[high][far > 0]).query(q)[0] < ROUND_IT
+            thick = thick[of] * min(far.max() / OVER, 1)  # comes in little by little, so a moving skin never jumps
+            most, was = far.max() + 2 * OVER, x[on]
+            q = q[of]
+            for _ in range(rounds):
+                need = self._height(q, x, top, f) + thick
+                w = need > 2e-4
+                if not w.any():
+                    break
+                near = KDTree(q[w]).query_ball_point(x[on], SPREAD)
+                lift = np.zeros(len(on))
+                for i, k in enumerate(near):
+                    if k:
+                        d = ((x[on[i]] - q[w][k]) ** 2).sum(1) / SPREAD**2
+                        lift[i] = (need[w][k] * np.maximum(1 - d, 0) ** 2).max()
+                if even is None:  # how much each point listens to those round it, so the lift has no steps
+                    d = KDTree(x[on]).sparse_distance_matrix(KDTree(x[on]), EVEN, output_type="coo_matrix")
+                    even = sp.csr_matrix(((1 - (d.data / EVEN) ** 2) ** 2, (d.row, d.col)), d.shape)
+                    even = sp.diags(1 / np.asarray(even.sum(1)).ravel()) @ even
+                x = x.copy()
+                d = x[on] + even @ (lift[:, None] * self._normals(x, f)[self.weld[on]]) - was
+                x[on] = was + d * np.minimum(1, most / np.maximum(np.linalg.norm(d, axis=1), 1e-9))[:, None]
+        return x
+
+
 class Relax:
     """Smooths a moved skin where it is squeezed, keeping its own detail (offsets from the smoothed rest skin)."""
 
@@ -161,6 +247,25 @@ class Relax:
         w = self._smooth(w, self.steps // 4 + 1)  # the ground round a fold takes part, so the smoothing has no edge
         w = amount * np.minimum(2 * w, 1)
         shift *= (w * w * (3 - 2 * w))[:, None]
+        return moved + (shift + self._hold(p + shift))[self.weld]
+
+    def settle(self, moved, plain, amount: float = 1.0):
+        """The skin the simulation ``moved``, without the crumples of its coarse pieces. ``plain``: the rig's own skin in the same
+        pose. In a sharp crease (elbow, knee, armpit) the pieces buckle, and smoothing what they show only rounds the crumples into
+        lumps. What flesh adds to the plain skin, the bulge and the flattening, is broad: so there it is smoothed as an addition, wide,
+        and laid on the plain skin, itself smoothed where the rig folds it. Elsewhere the simulation's skin is untouched."""
+        moved, plain = np.asarray(moved, float), np.asarray(plain, float)
+        if amount <= 0:
+            return moved
+        base = self(plain)[self.first]
+        d = moved[self.first] - base
+        shift = self._smooth(d, self.steps * WIDE) - d
+        w = np.clip((np.linalg.norm(shift, axis=1) - LUMP[0]) / (LUMP[1] - LUMP[0]), 0, 1)
+        if not (w > 0).any():
+            return moved
+        w = np.minimum(2 * self._smooth(w, self.steps), 1)  # the ground round a crumple takes part
+        shift *= (amount * w * w * (3 - 2 * w))[:, None]
+        p = moved[self.first]
         return moved + (shift + self._hold(p + shift))[self.weld]
 
     def _hold(self, p, rounds: int = 100) -> np.ndarray:

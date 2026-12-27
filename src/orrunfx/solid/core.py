@@ -33,7 +33,7 @@ FIELDS = (
     ("x", "p"), ("xs", "p"), ("v", "p"), ("vprev", "p"), ("y", "p"), ("xd", "p"), ("xc1", "p"), ("xc2", "p"),
     ("mass", "p"), ("fext", "p"), ("kin_a", "p"), ("kin_b", "p"), ("sub", "p"), ("vadj_ptr", "p"), ("vadj", "p"),
     ("vadj_kind", "p"), ("tri", "p"), ("tri_p", "p"), ("hinge", "p"), ("hinge_p", "p"), ("hinge_q", "p"), ("tet", "p"), ("tet_p", "p"),
-    ("tet_f", "p"), ("act", "p"), ("rest", "p"),
+    ("tet_f", "p"), ("act", "p"), ("swell", "p"), ("rest", "p"),
     ("spring", "p"), ("spring_p", "p"), ("spring_d", "p"), ("pin_of", "p"), ("pin_p", "p"), ("pin_d", "p"),
     ("colour", "p"), ("shape", "p"), ("cmesh", "p"), ("cmesh_vel", "p"), ("smesh", "p"), ("edge", "p"),
     ("vedge_ptr", "p"), ("vedge", "p"), ("vt_n", "p"), ("vt", "p"), ("tv_n", "p"), ("tv", "p"), ("ee_n", "p"),
@@ -147,6 +147,7 @@ class SolidCore:
             self._buf(k, arr, np.int32 if arr.dtype.kind in "iu" else np.float32)
         groups = int(m.tet_f[:, 6].max()) + 1 if len(m.tet_f) else 1
         self._buf("act", np.zeros(groups), np.float32)
+        self._buf("swell", np.zeros(groups), np.float32)
         self.n_muscle = groups
         sd = np.zeros((len(m.spring), 2), np.float32)
         sd[:, 1] = m.spring_p[:, 1] if len(m.spring) else 0.0
@@ -339,11 +340,22 @@ class SolidCore:
         """How hard each muscle pulls, 0..1 per muscle number (``SolidModel.set_fibres``), from the next call on."""
         self.b["act"].copy_from_numpy(np.array(np.broadcast_to(a, (self.n_muscle,)), np.float32))
 
+    def set_swell(self, share: np.ndarray) -> None:
+        """How much larger than their own volume each muscle's pieces want to be (a share, per muscle number), from the next
+        call on: what holds a muscle squeezed between its neighbours at its volume."""
+        self.b["swell"].copy_from_numpy(np.array(np.broadcast_to(share, (self.n_muscle,)), np.float32))
+
     def set_spring_rest(self, rest: np.ndarray) -> None:
         """New rest lengths for the springs (seams closing while sewing)."""
         self.m.spring_p[:, 0] = np.asarray(rest, np.float32).reshape(-1)
         if len(self.m.spring):
             self.b["spring_p"].copy_from_numpy(np.ascontiguousarray(self.m.spring_p, np.float32).ravel())
+
+    def set_rest(self) -> None:
+        """The model's tets and triangles have new rest shapes (``tet_p``, ``tri_p`` changed in place): the next call pulls to them."""
+        for k in ("tet_p", "tri_p"):
+            if len(getattr(self.m, k)):
+                self.b[k].copy_from_numpy(np.ascontiguousarray(getattr(self.m, k), np.float32).ravel())
 
     def set_external_forces(self, f: np.ndarray | None) -> None:
         f = np.zeros((self.m.n, 3), np.float32) if f is None else np.ascontiguousarray(f, np.float32).reshape(-1, 3)

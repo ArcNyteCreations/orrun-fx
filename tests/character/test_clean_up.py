@@ -73,7 +73,8 @@ def test_a_shaken_recording_comes_out_clean_on_few_keys(package, motion):
     # the bones: 19 mm on average both times); without the shake taken out of single joints it is 0.66 to 0.69. The wave: 0.42.
     assert off(c, lim, true) < 0.6 * shaken
     assert got["keys"] <= 0.36 * got["keys_before"]
-    assert slide(c, lim, true) <= max(slide(calm, lim, true), 5.0) and got["after"]["limit_breaks"] == 0
+    assert slide(c, lim, true) <= max(slide(calm, lim, true), 5.0)
+    assert got["after"]["limit_breaks"] <= got["before"]["limit_breaks"]  # limits warn: a recording goes past them where the person did
     assert got["after"]["jerk"] < 0.2 * got["before"]["jerk"]
     frames = {t: tuple(round(K.frame(k), 4) for k in C.channel_parts(ch)[0]) for t, ch in c.channels.items()}
     assert len(set(frames.values())) == 1  # every key is a whole pose

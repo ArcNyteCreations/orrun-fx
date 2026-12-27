@@ -463,6 +463,29 @@ class RigMode(QObject, BoneTools):
         self.win.send_args("rig_body", {"node": self.rig_node, "body": body,
                                         "parts": list(dict.fromkeys([*have, *self.parts]))})  # fmt: skip
 
+    def parent(self) -> None:
+        """Ctrl+P: hang the picked parts on another. With several picked, the last one is offered first, as their parent."""
+        if not self.parts or not self.rig_node:
+            self.win.notice("Click the part to hang on another first; Shift+click the other one", 5000)
+            return
+        kids, last = self.parts[:-1], self.parts[-1]
+
+        def fill(m) -> None:
+            m.setToolTipsVisible(True)
+            if kids:
+                m.addAction(self.named(last), lambda: self.parent_to(last, kids)).setToolTip("The part picked last carries the others")
+                m.addSeparator()
+            for p in [p for p in self.parts_there() if p not in self.parts][:60]:
+                m.addAction(self.named(p), lambda p=p: self.parent_to(p)).setToolTip("The picked parts go where this one goes")
+            for b in [b for b in S.bones(self.engine._rig(self.rig_node)) if b not in self.parts][:60]:
+                m.addAction(f"{b} (bone)", lambda b=b: self.parent_to(b)).setToolTip("The picked parts go where this bone goes")
+            m.addSeparator()
+            m.addAction("Nothing", lambda: self.parent_to(S.WORLD)).setToolTip("Let go of what they hang on")
+        self.win.ops.popup(fill)
+
+    def parent_to(self, to: str, kids: list[str] | None = None) -> None:
+        self.win.send_args("rig_parent", {"node": self.rig_node, "parts": list(kids or self.parts), "to": to})
+
     def _picked_parts(self) -> list[str]:
         """The part picked in the object list, when none was clicked in the view."""
         got, there = self.win.ops.current(), self.parts_there()
@@ -557,6 +580,11 @@ class RigMode(QObject, BoneTools):
                 on = "the base" if j.get("parent") in (None, S.WORLD) else self.named(j["parent"])
                 more = f", and {', '.join(self.named(b) for b in result['rehung'])} on it" if result.get("rehung") else ""
                 self.win.notice(f"{self.named(j['child'])} turns on {on}{more}. Drag it in Pose (2) to try", 7000)
+        if name == "rig_parent" and isinstance(result, dict) and self.active:
+            kids = ", ".join(self.named(b) for b in result["children"])
+            on = result["parent"]
+            self.win.notice(f"{kids} let go" if on == S.WORLD else f"{kids} now go{'es' if len(result['children']) == 1 else ''} where {self.named(on)} goes", 5000)
+            self.parts = []
         if name in ("rig_bone", "rig_chain") and isinstance(result, dict):
             made = result.get("chain") or result.get("bones") or []
             if made:
@@ -806,6 +834,8 @@ class RigMode(QObject, BoneTools):
         alt = bool(mods & Qt.KeyboardModifier.AltModifier)
         if mods & Qt.KeyboardModifier.ShiftModifier and k == Qt.Key.Key_I and not alt:
             return not mods & Qt.KeyboardModifier.ControlModifier  # Shift+I: an IK chain
+        if k == Qt.Key.Key_P and mods == Qt.KeyboardModifier.ControlModifier:
+            return True  # Ctrl+P: parent, here between parts
         if mods & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier):
             return False
         return alt if k in (Qt.Key.Key_R, Qt.Key.Key_G) and not self.bone else k in (Qt.Key.Key_R, Qt.Key.Key_G) or not alt
@@ -861,6 +891,8 @@ class RigMode(QObject, BoneTools):
             self.clear("rotation")
         elif k == Qt.Key.Key_G:
             self.clear("location")
+        elif k == Qt.Key.Key_P and e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.parent()
         elif k == Qt.Key.Key_P:
             self.toggle_physical()
         elif k in (Qt.Key.Key_X, Qt.Key.Key_Delete):

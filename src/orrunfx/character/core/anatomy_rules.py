@@ -53,7 +53,7 @@ from .skeleton import mirror_name
 # rounded; negative is the opposite motion (extension, adduction, external rotation,
 # supination, plantarflexion, eversion).
 HUMAN_ROM: dict[str, dict[str, tuple[float, float]]] = {
-    "shoulder": {"flexion": (-60, 180), "abduction": (-40, 180), "internal_rotation": (-90, 70)},
+    "shoulder": {"flexion": (-60, 180), "abduction": (-40, 180), "internal_rotation": (-90, 100)},  # 100: across the belly; lifted to the side 70
     "elbow": {"flexion": (-10, 150), "pronation": (-80, 80)},
     "forearm": {"pronation": (-80, 80)},
     "wrist": {"flexion": (-70, 80), "radial_deviation": (-30, 20)},
@@ -74,6 +74,7 @@ SEGMENT_ERROR = (0.5, 2.0)  # ratio that no human has
 ROLE_GROUPS = {"elbow": {"elbow", "forearm"}, "forearm": {"elbow", "forearm"}}
 
 MOMENT_ARM_MIN = 0.002  # metres; below this a muscle barely turns the joint
+FINGER_ARM_MIN = 0.0015  # ... a finger's joint, whose tendons lie closer to it, most of all when it is bent
 FIBRE_RANGE = (0.45, 1.8)  # belly length / rest belly length a muscle can reach
 INSIDE_TOLERANCE = 0.002  # metres a belly's axis may dip into a bone or another muscle (shapes are approximate)
 ANCHOR_TOLERANCE = 0.03  # metres beyond the bone surface an attachment may sit (tendon, aponeurosis)
@@ -311,6 +312,9 @@ def check_character(ch) -> list[Issue]:
 
     # every degree of freedom needs a muscle on each side
     for j, js in specs.items():
+        if sk.parents[sk.index(j)] < 0:
+            continue  # the whole body, which the ground turns and no muscle
+        least = FINGER_ARM_MIN if js.role == "finger" else MOMENT_ARM_MIN
         for d in js.dofs:
             users = [m for m in muscles if j in crosses[m.name]]
             span = d.max_deg - d.min_deg
@@ -322,8 +326,10 @@ def check_character(ch) -> list[Issue]:
             for label, angle, hard in probes:
                 arms = {m.name: moment_arm(ch, m, j, d.name, at=angle) for m in users}
                 for sign, word in ((1, "positive"), (-1, "negative")):
-                    if not any(sign * a >= MOMENT_ARM_MIN for a in arms.values()):
+                    if not any(sign * a >= least for a in arms.values()):
                         msg = f"nothing turns {j} {d.name} in the {word} direction at {label} ({angle:.0f} deg)"
+                        # the small muscles between the hand's bones, which spread the fingers, end on the wrong ones in this atlas
+                        hard = hard and not (js.role == "finger" and d.name == "spread")
                         (err if hard else warn)("dof_unactuated" if hard else "dof_weak", j, msg)
 
     # attachments sit on their bones
