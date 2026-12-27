@@ -792,8 +792,18 @@ def a_window(r, w):
             w.act_field_collider.trigger()
         else:  # its shape as water, as a tap or as a drain
             r.choice([w.act_field_water, w.act_field_pour, w.act_field_drain, *w.field_smoke_menu.actions()]).trigger()
-            if r.random() < 0.15:  # (plays the whole shot)
-                w.effect_at_hits(r.choice(["sparks", "dust"]))
+            if r.random() < 0.15:
+                # this plays the shot inside one command. Three seconds of water passed the 600 s limit without a graphics
+                # card (nightly, 2026-12-27), so only half a second here, the menu's shortest
+                end, at = w.slider.maximum(), w.slider.value()
+                w.slider.blockSignals(True)
+                w.slider.setMaximum(min(end, 6))
+                try:
+                    w.effect_at_hits(r.choice(["sparks", "dust"]))
+                finally:
+                    w.slider.setMaximum(end)
+                    w.slider.setValue(at)
+                    w.slider.blockSignals(False)
     elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
         g = w.engine.scene.graph or {"nodes": {}}
         w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
@@ -810,7 +820,8 @@ def a_window(r, w):
             if live is not None:
                 c = (np.asarray(live.lo) + np.asarray(live.hi)) / 2
                 fd = {"node": live.node, "origin": [float(c[0]), float(c[1]), 5.0], "direction": [0.0, 0.0, -1.0],
-                      "amount": r.uniform(-0.05, 0.05),
+                      "amount": r.uniform(-0.05, 0.05), "press": (400.0, 300.0),
+                      "cursor": (400.0 + r.choice([1.0, 60.0]), 300.0),  # a click, or a drag
                       "end": ([float(c[0]) + 0.1, float(c[1]), 5.0], [0.0, 0.0, -1.0])}
                 if kind == "draw":  # points on the top of the field's box (a miss is refused, never a crash)
                     top = float(live.hi[2])
@@ -3486,7 +3497,9 @@ def run_monkey(app, w, errors, seed, steps):
         raise AssertionError(f"seed {seed}, after {' → '.join(log[-20:])}: {e}\nactivity: {activity}") from None
 
 
-@pytest.mark.timeout(2400)  # settle finds hangs; CI's 600 s ended the whole test process while shaders compiled
+# settle finds hangs (nothing done for 600 s). This is for all 300 steps: scenes that simulate at tens of seconds a frame
+# without a graphics card passed 40 minutes while every step still got on (nightly, 2026-12-27).
+@pytest.mark.timeout(4200)
 @pytest.mark.parametrize("seed", SEEDS)
 def test_monkey(app, window, errors, seed):
     run_monkey(app, window, errors, seed, STEPS)

@@ -170,7 +170,9 @@ def srgb_to_lab(rgb255):
 
     lin = _lin(rgb255)
     M709 = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]])
-    return SO.xyz_to_lab(lin @ M709.T)  # D65 white maps to the model's white (Y = 1)
+    # Not ``lin @ M709.T``: that is OpenBLAS, and skin_detail calls this on many threads at once. The OpenBLAS of numpy 1
+    # hung or crashed the process there on Windows (nightly, 2026-12-27). einsum has its own loop.
+    return SO.xyz_to_lab(np.einsum("...k,jk->...j", lin, M709))  # D65 white maps to the model's white (Y = 1)
 
 
 def _lin(rgb255):
