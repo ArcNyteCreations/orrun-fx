@@ -36,7 +36,7 @@ from ..solid.model import _angles, quat_matrix, quat_mul
 from ..solid.rigid import quat_from_rotvec
 
 WALL = 0.1  # half thickness of a tank's walls [m]
-SEW_DAMPING = 20.0  # 1/s, velocity damping while sewing, so closing seams do not fling fabric
+SEW_DAMPING = 600.0  # 1/s, velocity damping while sewing: nothing grips yet, and a tight layer under it would shoot cloth along the body
 DART_STIFFNESS = 2.0e3  # N/m per dart point while sewing (as a seam's default)
 INTERFACED = 25.0  # how many times stiffer against bending cloth is with a tailor's interfacing behind it (suiting on hair canvas)
 AT_HAND = 0.05  # m: hardware nearer than this to cloth that is being put on goes where that cloth goes
@@ -184,7 +184,7 @@ class ClothScene:
         self.gravity = tuple(scene.settings.gravity)
         # Sewing phase (as in Marvelous Designer): contact is frictionless until the seams have closed,
         # otherwise friction against the body locks the panels apart.
-        self.sew_time = max((g.sew_time for g in garments), default=0.0) if self._springs else 0.0
+        self.sew_time = max((g.sew_time for g in garments), default=0.0) if self._springs or self._slides else 0.0
         nb = self.model.body_count
         self._mirrors = np.array(sorted(i for ids in self.mirror_ids.values() for i in ids), np.int64)
         self._base_q, self._base_qd = np.array(self.model.body_q), np.zeros((nb, 6), np.float32)

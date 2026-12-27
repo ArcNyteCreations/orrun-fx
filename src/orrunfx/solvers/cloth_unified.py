@@ -855,6 +855,8 @@ class UnifiedClothSolver(ClothScene):
             self._sewing = self.sewing
             self.core.friction_scale = 0.0 if self._sewing else 1.0
             self.core.gravity_on = 0.0 if self._sewing else 1.0
+            # an older matrix knows nothing of the seams and contacts that just closed, and its steps throw the cloth about
+            self.core.coarse_every = 0.0 if self._sewing else self.core.COARSE_EVERY
         self._sew()
         self._ease_rest()
         self._aim_springs()

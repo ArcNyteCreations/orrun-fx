@@ -490,7 +490,9 @@ def from_scene(nm, buckling=None):
         keep = (e[:, 0] >= 0) & (e[:, 1] >= 0) & (law[:, 0] > 0)
         m.hinge = e[keep].astype(np.int32)
         # the scene's stiffness is 6 D L / (A1 + A2) (cloth_scene._add_sheet); ours is DIHEDRAL_C D L / (A1 + A2)
-        m.hinge_p = np.stack([nm.edge_rest[keep], nm.edge_length[keep], law[keep, 0] * (DIHEDRAL_C / 6.0), law[keep, 1]], 1).astype(np.float32)
+        k = law[keep, 0] * (DIHEDRAL_C / 6.0)
+        # a fabric's damping is a share of its stiffness [s]: taken as it is, it would hold thin cloth up like syrup
+        m.hinge_p = np.stack([nm.edge_rest[keep], nm.edge_length[keep], k, k * law[keep, 1]], 1).astype(np.float32)
         m.hinge_q = np.zeros((int(keep.sum()), 6), np.float32)
         if buckling is not None:
             m.hinge_q[:, :2] = np.asarray(buckling, np.float32).reshape(-1, 2)[keep]

@@ -62,9 +62,6 @@ FX_SCALE = float(2**32)  # reactions: impulses up to ~2e9 N s at 2^-32 resolutio
 GX_SCALE = float(2**32)
 
 
-COARSE_EVERY = 0.03  # s: how old the coarse matrix may get
-
-
 def coarse_weights(m: SolidModel, x: np.ndarray, most: int) -> tuple[np.ndarray, np.ndarray]:
     """Up to ``most`` coarse nodes over the cloth of ``m``: per vertex the 4 nearest along the cloth (-1: none) and their weights.
     Each connected piece gets its share by its number of vertices, spread by taking the vertex furthest from the others."""
@@ -120,6 +117,7 @@ def chebyshev(rho: float, iters: int) -> list[float]:
 
 
 class SolidCore:
+    COARSE_EVERY = 0.03  # s: how old the coarse matrix may get
     LINE_SEARCH = (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0)
 
     """One solid on the sims' device. Settings (attributes, read at the next ``step``): ``iterations``,
@@ -163,6 +161,7 @@ class SolidCore:
         self.advance = 2  # with planes: times the first guess is carried on past its bound (sd_advance)
         self.coarse = 0  # Newton mode: at most this many nodes of a coarse level that moves whole areas at once (nt_co_*); 0 = none
         self.n_coarse = 0
+        self.coarse_every = self.COARSE_EVERY  # 0: made again on every call, for cloth whose stiffness changes fast (seams closing)
         self._coarse_age = 1.0e9  # seconds since the coarse matrix was made, and the substep it was made for
         self._coarse_h = 0.0
         self._recs: dict = {}
@@ -828,7 +827,7 @@ class SolidCore:
         rec, key = self._recording(substeps, h)
         rec.submit()
         self._coarse_age += dt
-        if coarse and (self._coarse_age >= COARSE_EVERY or abs(h / self._coarse_h - 1) > 0.2):  # now, while the contacts are at hand
+        if coarse and (self._coarse_age >= self.coarse_every or abs(h / self._coarse_h - 1) > 0.2):  # now, while the contacts are at hand
             self._coarse_matrix(h)
         first = key[-2] or key[-1]
         if first:  # BVHs built: later calls refit
