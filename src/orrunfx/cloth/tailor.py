@@ -125,9 +125,10 @@ def _outside(p: O.Piece, b: O.Block, f: O.Frame) -> Callable[[float], float]:
     """How far round a piece over this top has to be at a height, so this one doesn't push out through its seams [m]."""
     more = 2 * math.pi * thick(p) + OVER
     opens = O.MAIL_OPENS if (p.material or "").startswith("mail") else 1.0
+    waist = b.v_waist or 0.0
 
     def girth(z: float) -> float:
-        v = z - f.z_waist + b.v_waist
+        v = z - f.z_waist + waist
         return opens * b.sewn(v) + more if 0.0 <= v <= b.va else 0.0
 
     return girth
