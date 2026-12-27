@@ -198,7 +198,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         holes = {s: ((pn, e["arm"]), ("back", B[f"arm_{back_of[s]}"])) for s, (pn, e) in sides.items()}
         laid = O._sleeves(p, f, b, mat, holes, panels, seams, least=under + O.LAYER_GAP if under else 0.0, under_arm=_padding(o, p, out)[0] + 0.04 * b.scale)
         if p.cuffs != "none":
-            _cuffs(p, f, b, mat, laid, panels, seams, b.scale, band)
+            _cuffs(p, f, b, mat, laid, panels, seams, b.scale, band, o.resolution)
     O._orient(panels, seams)
     # -- what closes the front
     if opened and p.closure in ("buttons", "zipper"):
@@ -323,7 +323,7 @@ def _band(p, f, b) -> float:
     return most + 0.05
 
 
-def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band: float) -> None:
+def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band: float, grid: float) -> None:
     tall = O.CUFF * sc
     for side, (r, hem) in laid.items():
         sleeve = next(q for q in panels if q.name == f"sleeve_{side}")
@@ -332,9 +332,12 @@ def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band:
         if p.cuffs == "turned":  # a second tube outside the sleeve, sewn to its hem
             w0, w1 = b.wrist + 0.012, b.wrist + (b.wc - b.wrist) * tall / b.sleeve + 0.025
             q = [(-w0 / 2, 0.0), (w0 / 2, 0.0), (w1 / 2, tall), (-w1 / 2, tall)]
-            cuff = Panel(f"cuff_{side}", q, position=sleeve.position, rotation=sleeve.rotation, wrap_radius=r + PLY, material=mat, spine=sleeve.spine)
+            outer = r + PLY
+            if over:  # opened that wide, its flat triangles (``grid`` long as cut) reach further in than the round they are laid on
+                outer += (grid * O.round_tube(outer, w0)) ** 2 / (8 * r)
+            cuff = Panel(f"cuff_{side}", q, position=sleeve.position, rotation=sleeve.rotation, wrap_radius=outer, material=mat, spine=sleeve.spine)
             if over:
-                cuff.wide = [(0.0, O.round_tube(r + PLY, w0)), (tall, O.round_tube(r + PLY, w1))]
+                cuff.wide = [(0.0, O.round_tube(outer, w0)), (tall, O.round_tube(outer, w1))]
             if sleeve.spine is None:
                 n = O.euler_matrix(sleeve.rotation)[:, 2]
                 cuff.position = _v3(np.asarray(sleeve.position, float) + n * PLY)
@@ -458,7 +461,6 @@ def _folded(n: int, w: float, kind: str, r_in: float, f, front: bool) -> tuple[n
 
 
 EASE = 1.08  # how much more than the waist a pleated skirt is cut: the outer folds run round a wider circle than the waist
-PLY = 0.0035  # from one ply of a pleat to the next at the waist [m]
 PLIES = (PLY, 0.004, 0.0045, 0.003)  # the one that keeps the plies furthest apart is used
 CREASE = 0.08  # of a pleat's width: how far its folds stop from its ends
 
