@@ -91,3 +91,7 @@ Read from Blender 5.3.1 (`bpy`). Blender has no armor tool; these are the parts 
   duller and dirtier worn steel, trunk plates closer to the body, a loose top pressed in under the plates it shows beside, and an even edge where a pauldron makes room for the
   helm (it was ragged on every armor). Now 0 edges cut at rest on five bodies; 58 poses: 0.02 % in the
   middle one, 0.39 % in the worst.
+- Over sewn clothes (2026-12-26, `character/padding.py`): cloth is drawn pressed in under the plates at each frame. Measured on the wandering knight over
+  six sewn pieces, at rest, as samples of the cloth more than 2 mm outside a plate it belongs under: gambeson 9.3 % before and 0.01 % after, mail 16 % and
+  0.4 %, tabard 15 % and 0.5 %. What is left is at the plates' rims. Only this one pose was measured, on clothes that are being cut again closer to the body.
+  A frame takes about 0.8 s longer. Not done: pressing the cloth in exports.
