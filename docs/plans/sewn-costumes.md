@@ -135,6 +135,8 @@ Measured with `python -m orrunfx.cloth.costume_gate` on an RTX 4090, an RTX 4080
 | Shirt and trousers | woman | under 4 mm | 5.8 % (the trousers) | under 4 cm2 | a little over the stretch limit |
 | Shirt, gambeson, belt and wool coat | woman | 8 mm in the quilt | 6.2 % (the coat, at the armpits) | 0 cm2 | poses, nothing caught; over the stretch limit |
 | Shirt, gambeson, belt and wool coat | child | 18 mm in the quilt | 8.7 % (the coat, at the armpits) | 0 cm2 | poses, nothing caught; over the stretch limit, and the seam 0.4 mm over its limit (12 mm past the padding) |
+| Shirt, gambeson, belt and wool coat | man | 9 mm in the quilt | 8.1 % (the coat, at the armpits) | 0 cm2 | poses, nothing caught; over the stretch limit |
+| Shirt, gambeson, belt and wool coat | elder of 75 | 58 mm (the shirt's left sleeve) | 8.1 % (the coat, at the armpits) | 0 cm2 | the shirt's cuff caught on something; being sewn again |
 
 Found on the way:
 - **Sleeves** stood 6 to 8 cm open: a cuff cut narrower than the arm it starts on can't be pulled over it. Cuffs are now cut to the arm and the sleeve starts pushed up it.
@@ -146,6 +148,8 @@ Found on the way:
 - **A belt laid lower** left its buckle behind, and the solver refused to start. The buckle now moves with it.
 - **A loose sleeve hung out through the open seam** of the quilted sleeve going on over it and was sewn in outside, though the seam measured closed. A sleeve over another now
   starts all but closed round it, wider than cut, and draws in. The gate counts edges of one garment that pass through another's sewn seams: 36 on the child before, none after.
+- **Chance**: the solver never runs quite the same twice. The elder's shirt was left 58 mm open at a cuff once and closed to 1.9 mm the next time. A piece left more than
+  2 cm open is now sewn once more, slower, and the better of the two is kept (`worn.fit`).
 - Wide trousers stood through the quilted coat's open side seams and were sewn in outside it, which is what stretched them 7 %. A top now
   starts all but closed round what is under it, and where a trouser fold stands into a sleeve the sleeve is drawn in to its arm
   (`lay_over`, `cores`): pushed away from the body it only went deeper onto the fold. Sewn on the woman: nothing caught, stretch

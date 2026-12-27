@@ -306,7 +306,7 @@ Z up, metres, a `SkelRoot` with a UsdSkel skeleton, and a collision proxy at `/<
 
 - **Cut to the body at rest**, arms out, whatever pose the shot starts in (`cloth/outfit.py character_frame`, with `fit.mesh_frame`).
   The shoulder line follows the slope of the person's own shoulders, and a neckline is never narrower than their neck.
-- **The fitting run** (`cloth/worn.py fit`): the outfit is sewn on the resting body and settles; then the body moves to the pose the
+- **The fitting run** (`cloth/worn.py fit`): the outfit is sewn on the resting body, piece by piece (one left with a seam over 2 cm open is sewn once more, slower), and settles; then the body moves to the pose the
   shot starts in and the clothes follow. Both shapes are kept in the scene (`Scene.outfits`), so the shot starts dressed on its first
   frame, and a new first pose needs only the second half again. A change to a pattern, a fabric or the body makes the kept shape stale:
   the panel says so, and a simulation asks for Fit Outfit instead of starting from a wrong shape.

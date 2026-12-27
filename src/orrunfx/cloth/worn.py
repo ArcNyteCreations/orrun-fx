@@ -34,6 +34,7 @@ import numpy as np
 from .closures import as_shut, snap_names
 
 SETTLE = 0.6  # seconds the sewn outfit hangs on the resting body before it is kept
+LEFT_OPEN = 0.02  # [m] a seam wider than this, past the cloth's own thickness, has caught on something: that piece is sewn once more, slower
 MOVE = 1.2  # seconds the body takes from rest to the first pose
 MEET = 0.25  # the last part of the move, in which the body meets the shot's first frame exactly
 SLIP = 0.1  # the skin's friction during the move: gripped at full, the sleeves and shoulders would stay stretched from the arms coming down
@@ -562,12 +563,21 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
         rest, steps = {}, dressing(scene, r)
         metal = {c.name: plates(c, _alone(c, []), [0.0])} if over_armor(scene, r) else {}
         for k, on in enumerate(steps):
-            s = _stage(scene, r, still, rest or None, on)
-            s.body_plates = metal
-            sew = max((g.sew_time for g in s.garments if g.name not in rest), default=0.0)
-            last = k + 1 == len(steps)
-            rest, gaps = _run(s, sew + SETTLE + (MOST_SETTLE if last else 0.0),
-                              lambda a, k=k: tell((k + a) / len(steps) * half, "sewing it on"), sew + SETTLE if last else None)  # fmt: skip
+            last, tried = k + 1 == len(steps), []
+            for slower in (1.0, 1.5):
+                s = _stage(scene, r, still, rest or None, on)
+                s.body_plates = metal
+                fresh = [g for g in s.garments if g.name not in rest]
+                for g in fresh:
+                    g.sew_time *= slower
+                sew = max((g.sew_time for g in fresh), default=0.0)
+                words = "sewing it on" if slower == 1.0 else "sewing it on again: a seam was left open"
+                got = _run(s, sew + SETTLE + (MOST_SETTLE if last else 0.0),
+                           lambda a, k=k, words=words: tell((k + a) / len(steps) * half, words), sew + SETTLE if last else None)  # fmt: skip
+                tried.append((max((got[1].get(g.name, 0.0) - 2.0 * g.contact_offset for g in fresh), default=0.0), got))
+                if tried[-1][0] <= LEFT_OPEN:
+                    break
+            rest, gaps = min(tried, key=lambda t: t[0])[1]
     start, flesh = rest, None
     if pose:
         moving = _alone(c, [PoseKey(0.0, {}), PoseKey(MOVE, {j: (v[0], v[1], v[2]) for j, v in pose.items()})])
