@@ -373,6 +373,12 @@ def test_a_cloak_thrown_back_is_pinned_round_the_neck(people):
     assert 0.05 < np.linalg.norm(at[:, :2] - mid[:2], axis=1).max() < 0.10  # a ring as wide as the band is long
     assert np.linalg.norm(mid[:2] - 0.5 * (neck.min(axis=0) + neck.max(axis=0))[:2]) < 0.05  # round the neck
     assert at[np.argmax(at[:, 1]), 2] > at[np.argmin(at[:, 1]), 2]  # lower in front
+    g = next(g for g in e.scene.garments if g.name.endswith("_cape"))
+    gm = build(g)
+    k = [q.name for q in g.panels].index("neckband")
+    start = np.array([gm.positions[gm.panel_edges[k][int(a.where.split(":")[1])][0]] for a in pins])
+    way = [start + u * (at - start) for u in np.linspace(0.0, 1.0, 21)]
+    assert min(np.linalg.norm(p[:, None] - skin[None], axis=2).min() for p in way) > 0.012  # drawn in below the chin, not through the jaw
 
 
 def test_a_knights_cloth(people):

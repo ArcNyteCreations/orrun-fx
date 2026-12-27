@@ -1,1 +1,1 @@
---who man --only knight --minutes 80
+--who man --only knight --minutes 110

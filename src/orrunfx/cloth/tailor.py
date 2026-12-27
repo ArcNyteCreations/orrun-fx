@@ -28,6 +28,7 @@ PLY = 0.0035  # from one ply of a pleat to the next at the waist [m]
 SCARF = 0.22  # [m] a scarf's height on its slant, for someone 1.75 m tall
 SCARF_ROUND = 1.35  # how far round it is, over the neck
 PINNED = 60.0  # [N/m] how hard each pin of a thrown-back cloak's neckband holds
+SLOPE = 0.45  # how much lower collars lie at the throat than at the back of the neck, along the way between
 GATHER = 1.25  # a sleeve's hem over the cuff it is gathered into
 PLIES = (PLY, 0.004, 0.0045, 0.003)  # the one that keeps the plies furthest apart is used
 
@@ -604,13 +605,16 @@ def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
     top = [(rho_t * math.sin(a), rho_b - rho_t * math.cos(a)) for a in np.linspace(phi, -phi, held + 1)]
     body = O._wrap_panel("cloak", hem + top, mat, f, False, k * rho_b, rho_b, slant, z_top)
     panels, seams = [body], []
-    # the neckband: as long as the neck, the cloak's top gathered into it
-    neck = 2 * math.pi * (f.neck_base() or 0.06) * 0.95 + (0.05 if coif is None else 0.10)
+    # the neckband: as long as the neck, the cloak's top gathered into it. It closes round the collars under it, each as thick as it is
+    pinned = p.swept and getattr(f, "wearer", None) is not None
+    neck = 2 * math.pi * ((f.neck_base() or 0.06) * 0.95 + (_padding(o, p, out)[0] if pinned else 0.0)) + (0.05 if coif is None else 0.10)
     tall, step = 0.03 * sc, neck / m
     band = [(-neck / 2 + i * step, 0.0) for i in range(m + 1)] + [(neck / 2 - i * step, tall) for i in range(m + 1)]
     r_band = max(r_top, neck / (2 * math.pi * 0.93))
     panels.append(O._wrap_panel("neckband", band, mat, f, False, r_band, None, tall, z_top + 0.012 + tall))
     panels[-1].stiffness = 3.0
+    if pinned:
+        _under_the_chin(panels[-1], f, r_band)
     for i in range(held):  # the cloak's top runs from +u to -u, the band's lower edge from -u to +u
         seams.append(Seam("neckband", (m - held) // 2 + i, "cloak", held + 1 + (held - 1 - i), reverse=True))
     tacks = [Tack(f"neckband:{m}:0", f"neckband:{2 * m + 1}:-1"), Tack(f"neckband:{m}:-1", f"neckband:{2 * m + 1}:0")]
@@ -621,24 +625,34 @@ def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
                 fasteners=[Fastener("clasp", "stud", "neckband", round(neck / 2 - 0.012, 5), round(tall / 2, 5), p.button_style or "brass_clasp")])  # fmt: skip
     trim(g, p)
     out.garments.append(g)
-    if p.swept and getattr(f, "wearer", None) is not None:
+    if pinned:
         _pinned_round_the_neck(g, f, f"{o.name}_torso", m, neck, sc, out)
+
+
+def _under_the_chin(band: Panel, f, r: float) -> None:
+    """Tip a neckband about the back of the neck, its ends down: level, they start beside the jaw, are drawn in through it and catch there."""
+    a = math.atan(SLOPE)
+    turn = np.array([[1.0, 0.0, 0.0], [0.0, math.cos(a), -math.sin(a)], [0.0, math.sin(a), math.cos(a)]])
+    at = np.array([f.cx, f.cy + r, band.position[2]])
+    band.position = _v3(at + turn @ (np.asarray(band.position, float) - at))
+    band.rotation = O.euler_from_matrix(turn @ O.euler_matrix(band.rotation))
 
 
 def _pinned_round_the_neck(g: Garment, f, torso: str, m: int, neck: float, sc: float, out) -> None:
     """Nothing of a cloak that is thrown back lies in front, so it would drag its neckband off the back before the band is shut, and later
     whenever the wearer bends. The band is drawn round the neck while it is sewn and stays pinned there lightly, as a costumer pins it to
-    the collar beneath."""
+    the collar beneath. It lies along the collars: high at the back of the neck, and at the throat below the chin."""
     gm = build_garment(g.panels, g.seams, g.resolution)
     k = [q.name for q in g.panels].index("neckband")
     box = next(c for name, c, *_ in f.parts if name == "torso")
     r = neck / (2 * math.pi)
+    lies = math.cos(math.atan(SLOPE))
     for i in range(m):  # its upper edge; the lower one is sewn to the cloak
         at = gm.panel_edges[k][m + 1 + i][0]
         turn = 2 * math.pi * abs(float(gm.rest[at, 0])) / neck  # from the middle of the back
         x = math.copysign(r * math.sin(turn), float(gm.positions[at, 0]) - f.cx)
-        y = r * math.cos(turn)
-        goal = (f.cx + x - box[0], f.cy + 0.005 * sc + y - box[1], f.z_shoulder + 0.075 * sc + 0.2 * y - box[2])  # a neck leans: lower in front
+        y = r * lies * math.cos(turn)
+        goal = (f.cx + x - box[0], f.cy + 0.005 * sc + y - box[1], f.z_shoulder + 0.095 * sc + SLOPE * (y - r * lies) - box[2])
         out.attachments.append(Attachment(g.name, f"neckband:{m + 1 + i}:0", torso, stiffness=PINNED, slide_to=tuple(round(v, 5) for v in goal)))
 
 
