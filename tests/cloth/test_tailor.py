@@ -512,10 +512,21 @@ def test_a_top_starts_all_but_closed_round_the_trousers_under_it(people):
     assert low < 0.04 < 0.10 < high
 
 
+def test_the_tape_from_shoulder_to_waist_ends_at_the_waist(people):
+    """It ran on under a hollow waist, and a woman's coat hung 11 cm too low."""
+    e = engine_with(people, "Ann", "Cal")
+    for who in ("Ann", "Cal"):
+        e.dress("a wool coat with a collar", character=who)
+        f = O.character_frame(e.scene, O.Outfit.from_dict(e.scene.outfits[-1]["spec"]))
+        for x in (0.09, 0.12):
+            straight = f.shoulder_top(x) - f.z_waist
+            assert straight < f.over_shoulder(x) < 1.3 * straight, (who, x)
+
+
 def test_side_seams_turn_at_a_narrow_waist(people):
-    """Bent once from hem to armpit, a quilted coat was cut wider at the waist than at the chest."""
+    """Bent once from hem to armpit, a long robe was cut wider at the waist than at the chest."""
     e = engine_with(people, "Ann")
-    e.dress("a quilted canvas gambeson", character="Ann")
+    e.dress("a linen robe to the calf", character="Ann")
     r, g = e.scene.outfits[-1], e.scene.garments[0]
     o = O.Outfit.from_dict(r["spec"])
     f = O.character_frame(e.scene, o)
@@ -615,7 +626,7 @@ def test_a_narrow_tabard_is_a_strip_that_leaves_the_sides_to_be_seen(people):
 
 def test_a_narrow_waist_over_wide_hips_is_taken_in_with_darts(people):
     e = engine_with(people, "Ann")
-    e.dress("a wool tunic to the thigh", character="Ann")
+    e.dress("a linen robe to the calf", character="Ann")
     front, back = e.scene.garments[0].panels[:2]
     assert len(front.inner_darts) == len(back.inner_darts) == 2
     (u0, v0, wide, long), (u1, v1, *_) = front.inner_darts
