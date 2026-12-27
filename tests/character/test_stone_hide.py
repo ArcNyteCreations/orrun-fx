@@ -303,6 +303,12 @@ def test_ember_eyes_glow_in_the_iris_and_turn_with_the_eye(ana):
     assert len(balls) == 2 and all(0.01 < r < 0.02 for _ids, _mid, r in balls)
     middle, iris, white = E.heat(np.array([[0, 0, 1.0], *[[np.sin(a) * 0.3, np.cos(a) * 0.3, 0.954] for a in np.linspace(0, 6, 40)], [0.9, 0, 0.436]]), 0)[[0, 5, -1]]
     assert middle > 0.4 and iris > 0.3 and white == 0  # molten all the way through, no pupil
+    for (ids, mid, _r), (over, _t, _a) in zip(balls, E.meshes([E.placed(b.points, b.points, x) for x in balls], 1.0, 0, [E.stands(b.points, x) for x in balls]), strict=True):
+        far = {}  # nothing of the painted eye comes through: the embers lie outside it wherever they glow
+        for k, pts in (("eye", b.points[ids] - mid), ("embers", over - mid)):
+            tilt = np.arccos(np.clip(-pts[:, 1] / np.linalg.norm(pts, axis=1), -1, 1))
+            far[k] = [np.linalg.norm(pts[np.abs(tilt - a) < 0.06], axis=1) for a in np.linspace(0, 0.7, 8)]
+        assert all(x.min() > y.max() for x, y in zip(far["embers"], far["eye"], strict=True) if len(y))
     turn = np.array([[0, -1.0, 0], [1, 0, 0], [0, 0, 1]])
     at = [E.placed(b.points, b.points @ turn.T + 0.3, x) for x in balls]
     for (_ids, mid, r), m in zip(balls, at, strict=True):

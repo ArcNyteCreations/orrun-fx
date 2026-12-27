@@ -12,6 +12,7 @@ from .marble import _step, cloud, noise
 
 IRIS = np.arcsin(0.0059 / 0.012)  # how far from the middle an iris reaches, radians
 OVER = 1.012  # times the eyeball's own radius
+STANDS = 0.05  # how far a cornea stands out in front, of the radius, where nobody measured it
 LIGHT = 5.0  # how bright the hottest place is
 
 
@@ -63,6 +64,12 @@ def _round(v: np.ndarray) -> tuple[np.ndarray, float] | None:
     return (x[:3], r) if 0.008 < r < 0.05 and np.abs(np.linalg.norm(v - x[:3], axis=1) - r).max() < 0.15 * r else None
 
 
+def stands(points: np.ndarray, ball) -> float:
+    """How far this eyeball's cornea stands out of its round, of its radius."""
+    ids, mid, r = ball
+    return float(np.clip(np.linalg.norm(points[ids] - mid, axis=1).max() / r - 1, 0, 0.25))
+
+
 def _pieces(tris: np.ndarray, n: int) -> np.ndarray:
     """Which piece of the mesh each of its ``n`` points is of."""
     from scipy.sparse import coo_matrix
@@ -107,13 +114,15 @@ def placed(rest: np.ndarray, posed: np.ndarray, ball) -> np.ndarray:
     return np.c_[turn @ AHEAD * r, posed[ids].mean(0) + turn @ (mid - rest[ids].mean(0))]
 
 
-def meshes(places: list[np.ndarray], much: float, seed: int) -> list[tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]]:
-    """(points, triangles, attributes N, tint and glow) of the embers on eyes at ``places``, each a unit eye's (3, 4)."""
+def meshes(places: list[np.ndarray], much: float, seed: int, out_by: list[float] | None = None) -> list[tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]]:
+    """(points, triangles, attributes N, tint and glow) of the embers on eyes at ``places``, each a unit eye's (3, 4).
+    ``out_by``: how far each one's cornea ``stands`` out; the embers go over it, or the painted pupil would show through."""
     out = []
     for i, m in enumerate(places):
         q, tris, hot = cap(seed + i)
         n = q @ m[:, :3].T
+        rise = 1 + (out_by[i] if out_by else STANDS) * np.clip(1.25 - 0.95 * (np.arccos(np.clip(q[:, 2:], -1, 1)) / IRIS) ** 2, 0, 1)
         crust = np.array([0.012, 0.008, 0.007]) * (1 + 2.5 * hot[:, None])
-        out.append((OVER * n + m[:, 3], tris, {"N": (n / np.linalg.norm(n, axis=1, keepdims=True)).astype(np.float32), "tint": crust.astype(np.float32),
+        out.append((OVER * rise * n + m[:, 3], tris, {"N": (n / np.linalg.norm(n, axis=1, keepdims=True)).astype(np.float32), "tint": crust.astype(np.float32),
                                                 "glow": (LIGHT * much * light(hot)).astype(np.float32)}))  # fmt: skip
     return out

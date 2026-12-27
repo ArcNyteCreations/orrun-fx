@@ -207,12 +207,15 @@ class Worn:
 
         if self.marble["ember"] <= 0:
             return []
+        out_by = None
         if places:
             unit = [np.c_[np.asarray(m, float)[:3, :3] * EYE_R, np.asarray(m, float)[:3, 3]] for m in places]
         else:
             body = _body(self.package, Path(self.package).stat().st_mtime_ns)
-            unit = [embers.placed(body.points, np.asarray(points, float), x) for x in embers.eyeballs(body)]
-        return embers.meshes(unit, self.marble["ember"], self.seed)
+            balls = embers.eyeballs(body)
+            unit = [embers.placed(body.points, np.asarray(points, float), x) for x in balls]
+            out_by = [embers.stands(body.points, x) for x in balls]
+        return embers.meshes(unit, self.marble["ember"], self.seed, out_by)
 
     def ember_look(self) -> str:
         from ..core import looks as L
