@@ -43,6 +43,7 @@ SHELL_LEAST = 3e-4  # metres: the shell's layers where skin touches skin (eyelid
 NOT_SKIN = re.compile(
     r"eye|cornea|iris|sclera|pupil|teeth|tooth|tongue|gum|mouth|lash|hair|brow|beard|tear|occlu|cloth|shirt|pant|short|"
     r"brief|underwear|bra\b|bikini|sock|shoe|boot|dress|skirt|glove|jacket|hat\b|glass|jewel|belt|metal|lens|nail", re.I)
+HAIR_CARDS = re.compile("brow|beard|stubble|lash|hair|scalp", re.I)
 CLOTH = re.compile(r"cloth|shirt|pant|short|sock|dress|skirt|jacket|trouser|blouse|sweater|hoodie", re.I)
 IS_SKIN = re.compile(r"skin|body|head|face|torso|arm|leg|hand|foot|feet|limb|human", re.I)
 SAYS_SKIN = re.compile(r"(?<![a-z])skin(?![a-z])", re.I)  # the word itself outweighs a word that hides in a name
@@ -221,9 +222,17 @@ def _bake_skin(points, tris, look, sel, cell_mm, log, wear=None):
                         recipe=not relief and wear is None, keep_normals=True)  # fmt: skip
     if wear is not None:
         wear(st)
-    if any(re.search("brow|beard|stubble", m.name or "", re.I) for m in look.materials):
-        # its hair is in the file: what is dark on the skin is skin (a tear duct, a lip's corner), and grows none
-        st.hair_cov = (np.zeros((0, 3)), np.zeros(0), 1.0)
+    names = [m.name or "" for m in look.materials]
+    if any(HAIR_CARDS.search(n) for n in names):
+        # its hair is in the file: what is dark on the skin is skin (a tear duct, a lip's corner, a sole) and grows none,
+        # but for brows that are only painted on
+        p, cover, a_s = st.hair_cov
+        eyes = (getattr(st, "scan_info", None) or {}).get("eye_c")
+        keep = np.zeros(len(p), bool)
+        if eyes is not None and not any(re.search("brow", n, re.I) for n in names):
+            d = p - np.asarray(eyes)
+            keep = (d[:, 2] > 0.008) & (d[:, 2] < 0.03) & (np.abs(d[:, 0]) < 0.065) & (d[:, 1] < 0.02)
+        st.hair_cov = (p[keep], cover[keep], a_s)
     return st, steps
 
 

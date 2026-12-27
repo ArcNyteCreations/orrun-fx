@@ -913,17 +913,20 @@ def test_a_clear_card_crossing_the_skin_draws_no_line(tmp_path):
     assert got.min() > 0.3 * np.median(got)
 
 
-@pytest.mark.parametrize(("other", "grows"), [("Brows_Transparency", False), ("Std_Eyelash", True)])
-def test_a_body_with_brows_of_its_own_grows_no_hair_from_dark_skin(monkeypatch, other, grows):
-    """A tear duct and the corners of the lips were taken for stubble."""
+@pytest.mark.parametrize(("other", "left"), [("Brows_Transparency", []), ("Std_Eyelash", [0.015]), ("Std_Nails", [0.015, 0.0, -1.6])])
+def test_a_body_with_hair_of_its_own_grows_none_from_dark_skin(monkeypatch, other, left):
+    """A tear duct, the corners of the lips and the feet were taken for stubble. Brows that are only painted on still grow."""
     from types import SimpleNamespace
 
     from orrunfx.character import scan_skin as SS
 
-    st = SimpleNamespace(hair_cov=(np.zeros((5, 3)), np.ones(5), 1e-6))
+    eyes = np.array([0.0, -0.1, 1.6])
+    marks = eyes + np.array([[0.03, 0.0, 0.015], [0.015, 0.0, 0.0], [0.1, 0.1, -1.6]])  # a brow, a tear duct, a foot
+    st = SimpleNamespace(hair_cov=(marks, np.ones(3), 1e-6), scan_info={"eye_c": eyes})
     monkeypatch.setattr(BL, "_skin_maps", lambda *a: ({}, 0))
     monkeypatch.setattr(SS, "import_scan", lambda *a, **k: st)
     look = SimpleNamespace(materials=[SimpleNamespace(name="Std_Skin_Head", normal=None), SimpleNamespace(name=other, normal=None)],
                            material=np.zeros(3, int))  # fmt: skip
     got, _steps = BL._bake_skin(None, None, look, np.arange(3), 1.0, None)
-    assert (len(got.hair_cov[0]) > 0) == grows
+    np.testing.assert_allclose(got.hair_cov[0][:, 2] - 1.6, left, atol=1e-9)
+    assert len(got.hair_cov[1]) == len(left)
