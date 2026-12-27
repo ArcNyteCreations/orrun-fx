@@ -24,6 +24,7 @@ ACT_EDITS = ("character_motion", "character_pose", "character_walk_to", "charact
 ACT_COMMANDS = ACT_READS + ACT_EDITS
 SETTLE = 8  # frames over which what the fitting can't take over from the pose before goes
 PERSONAL = 0.9  # metres between two people who walk up to each other
+WIDER = (0.0, 0.12, 0.25, 0.4)  # metres further from a corner that a walk would cut, one after another
 MOVING = 0.25  # metres a second the hips go at least when someone is on the move, not standing
 CLEAR = 0.45  # metres kept from an object walked up to
 
@@ -381,16 +382,14 @@ class ActingCommands:
         to, obj = self._place_person(m, target)
         way = [self._place_person(m, p, "via")[0][:2] for p in (via or [])]
         come = way[-1] if way else here
+        foot, legs, near = None, [here, *way], 0.0
         if obj is not None:
             boxed = hasattr(obj, "lo")
             gap = _number("distance", distance, 0.0, 100.0) if distance is not None else (CLEAR if boxed else PERSONAL)
             if boxed:
                 foot = places.footprint(obj, np.asarray(m.c.position, float))
                 spot = places.beside(foot, come, gap)
-                legs, way = [here, *way, spot], []
-                for p, q in zip(legs, legs[1:], strict=False):
-                    way += [*places.around(p, q, foot, min(gap, 0.3)), q]
-                way.pop()
+                legs, near = [here, *way, spot], min(gap, 0.3)
             else:
                 d = come - to[:2]
                 spot = to[:2] + d * min(1.0, gap / max(float(np.linalg.norm(d)), 1e-9))
@@ -406,13 +405,32 @@ class ActingCommands:
                 )
             yaw = self._facing(m, facing, spot)
         try:
-            a = M.walk(m.body, m.came, np.array([*way, spot]), yaw, m.fps, gait, k)
+            go = lambda pts: M.walk(m.body, m.came, pts, yaw, m.fps, gait, k)  # noqa: E731
+            a = go(np.array([*way, spot])) if foot is None else self._walk_round(go, legs, foot, near)
         except M.CantMove as e:
             raise _err(f"{name}: {e}") from None
         skip = {name, *([target] if isinstance(target, str) else [])}
         met = self._in_the_way(m, a, skip)  # (before the edit, which drops what was simulated)
         out = self._move(m, a, f"{name} goes to {target if isinstance(target, str) else 'a place'}", release=True)
         return {**out, "gait": gait, "credit": going.credit(gait), "in_the_way": met}
+
+    @staticmethod
+    def _walk_round(go, legs: list, foot: np.ndarray, gap: float) -> M.Acting:
+        """The walk ``go`` makes of the points to pass, from ``legs[0]`` by the others to the last, round the outline ``foot``. The
+        strides that fit best can cut a corner, so when the hips end up going through it the way is laid further out."""
+        best, least = None, np.inf
+        for more in WIDER:
+            way: list[np.ndarray] = []
+            for p, q in zip(legs, legs[1:], strict=False):
+                way += [*places.around(p, q, foot, gap + more), q]
+            a = go(np.array(way))
+            through = places.goes_through(foot, a.pel[:, :2])
+            if through < least:
+                best, least = a, through
+            if least == 0.0:
+                break
+        assert best is not None
+        return best
 
     def _in_the_way(self, m: _Mover, a: M.Acting, skip: set) -> list[str]:
         """Who and what someone walks through (objects higher than a step and lower than their head)."""
@@ -507,7 +525,6 @@ class ActingCommands:
             1.08 * float(M.stand_at(b, "stand", (0, 0), 0.0).pel[0, 2]) - 0.05 * b.height,
         )
         yaw = self._facing(m, facing, to) if obj is None else None
-        way: list[np.ndarray] = []
         if obj is None:
             if not isinstance(seat, str) and len(seat) != 3:
                 raise _err("seat is a point [x, y, z] on top of something, or an object's name")
@@ -537,9 +554,8 @@ class ActingCommands:
             y0 = float(was.yaw[0])
             if np.linalg.norm(stand - here) > 0.35 * b.leg:
                 front = stand + 0.2 * b.leg * fwd
-                if foot is not None:
-                    way = places.around(here, front, foot, 0.25)
-                parts.append(M.walk(b, m.came, np.array([*way, front]), yaw, m.fps, gait, spot=stand))
+                go = lambda pts: M.walk(b, m.came, pts, yaw, m.fps, gait, spot=stand)  # noqa: E731
+                parts.append(go(front[None]) if foot is None else self._walk_round(go, [here, front], foot, 0.25))
             elif np.linalg.norm(stand - was.pel[0, :2]) > 0.03 or abs(M.wrap(yaw - y0)) > 0.08:
                 parts.append(M.step_over(b, m.came, stand, y0 + M.wrap(yaw - y0), m.fps))
             was = parts[-1][-1] if parts else was
