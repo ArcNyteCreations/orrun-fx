@@ -268,6 +268,10 @@ class Body:
                 np.arccos(np.clip((self.thigh**2 + self.shin**2 - reach**2) / (2 * self.thigh * self.shin), -1, 1))
             )
         )
+        line = _unit(self.pair("talocrural") - self.hips)  # a real knee turns behind the line from hip to ankle: that leg is bent less than straight
+        off = self.pair("lowleg") - self.hips
+        ahead = -(off - (off * line).sum(1, keepdims=True) * line)[:, 1].mean()
+        self.bent = float(np.copysign(self.bent, ahead))
         most = np.radians(180.0 - 0.82 * lim.range_hi[lim.dofs.index(("l_lowleg", "flexion"))] - self.bent)
         self.least = float(
             np.sqrt(self.thigh**2 + self.shin**2 - 2 * self.thigh * self.shin * np.cos(most))
@@ -1096,7 +1100,7 @@ def fit(
                 Q[new] = _set(lim, Q[new], {dof: (b.toes * pitch * low)[new]})
         if turn_ == TRIES - 1:
             break
-        again, higher = _give_way(b, down, a.yaw, balls_at, a.ball, Q, root, fps, first is not None)
+        again, higher = _give_way(b, down, a.yaw, balls_at, a.ball, soles, Q, root, fps, first is not None)
         if not again:
             break
         if higher.any():
@@ -1155,14 +1159,18 @@ def _room(b: Body, hips: np.ndarray, ankle: np.ndarray, down: np.ndarray) -> np.
     return np.maximum(gaussian_filter1d(maximum_filter1d(need, 5, mode="nearest"), 2, mode="nearest"), need)
 
 
-def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, first: np.ndarray, Q: np.ndarray, root: np.ndarray,
-              fps: float, pinned: bool) -> tuple[bool, np.ndarray]:  # fmt: skip
+def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, first: np.ndarray, soles: np.ndarray,
+              Q: np.ndarray, root: np.ndarray, fps: float, pinned: bool) -> tuple[bool, np.ndarray]:  # fmt: skip
     """What to change where the solved legs miss a place in ``ball`` (F, 2, 3) a foot stands on by more than ``MISS``: at the
-    end of a step the foot leaves earlier (``down``), else the place moves to where the foot did get (``ball``; at most 20 cm from ``first``), and a body
+    end of a step the foot leaves earlier, also where it can't face as ``soles`` (F, 2, 3) say (``down``), else the place moves to where the foot did get (``ball``; at most 20 cm from ``first``), and a body
     down too low comes up. Returns (anything changed, metres (F,) for the body to come up, or down). ``pinned``: the feet stood there before, so a
     foot steps over instead."""
-    names = [b.ix["l_ball"], b.ix["r_ball"]]
+    names = [b.ix[f"{s}_{j}"] for j in ("ball", "upleg", "talocrural") for s in SIDES]
     t = b.lim.world(Q, joints=names)[1][:, names]
+    straight = np.linalg.norm(t[:, 2:4] - t[:, 4:6], axis=2) > 0.995 * b.leg
+    faces = np.einsum("fab,fkb->fka", rz(yaw), t[:, :2] - t[:, 4:6])
+    askew = np.cos(_heading(faces) - _heading(soles)) < np.cos(np.radians(ASKEW))
+    t = t[:, :2]
     got = np.einsum("fab,fkb->fka", rz(yaw), t) + root[:, None]
     quick, moved = max(3, round(0.30 * fps)), False
     F = len(ball)
@@ -1174,13 +1182,13 @@ def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, firs
         under = np.maximum(b.ball_z - 0.004 - got[:, k, 2], 0.0)
         missed = np.where(down[:, k], 1.5 * (miss - MISS), 0.0)
         up = np.maximum(up, np.where(low, np.maximum(missed, 1.5 * under), 0.0))
-        over = np.where(down[:, k], got[:, k, 2] - ball[:, k, 2], 0.0)  # legs too short to stand there from this high
+        over = np.where(down[:, k], np.where(straight[:, k], miss, got[:, k, 2] - ball[:, k, 2]), 0.0)  # legs too short to stand there from this high
         sink = np.maximum(sink, np.where(over > MISS, 1.2 * over, 0.0))
         for lo, hi in _runs(down[:, k]):
             edge = min(quick, (hi - lo) // 2)
             for f, way, inside in ((hi, -1, hi < F - 1), (lo, 1, lo > 0)):
                 n = 0
-                while inside and n < edge and miss[f] > MISS:
+                while inside and n < edge and (miss[f] > MISS or askew[f, k]):
                     down[f, k] = False
                     moved = True
                     n, f = n + 1, f + way
@@ -1215,6 +1223,7 @@ def _give_way(b: Body, down: np.ndarray, yaw: np.ndarray, ball: np.ndarray, firs
 
 
 MISS = 0.006  # metres
+ASKEW = 8.0  # degrees
 TRIES = 7  # rounds of finding places the feet can stand
 JERK = 14.0  # degrees a frame that an angle of a leg changes its speed by at most; more is the solver jumping
 ARMS = ("clavicle", "uparm", "lowarm", "wrist")

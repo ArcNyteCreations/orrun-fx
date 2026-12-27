@@ -29,7 +29,7 @@ MARKED = ("inside_out_pct", "crossed_pct", "stretch_p99", "longest", "volume_pct
 def make(e, who: str) -> str:
     """The body, once: its package and its fitted flesh are kept between the calls."""
     if who.endswith(".usda"):
-        e.create_object("character", Path(who).stem, package=who, tier="far", output="mesh")
+        e.create_object("character", Path(who).stem, package=who, tier="far")
         return who
     kept = KEEP / f"{who}.txt"
     if kept.exists():
@@ -92,11 +92,11 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
 
     from orrunfx.core.commands import Engine
     from orrunfx.core.simulation import Simulation
-    from orrunfx.flesh.check import MARKS, MOVES, judge, run, shown
+    from orrunfx.flesh.check import MARKS, MOVES, BonesSeen, judge, run, shown
 
     e = Engine()
     t = time.perf_counter()
-    make(e, who)
+    package = make(e, who)
     who = Path(who).stem
     if shot not in ("poses", "setup"):
         e.character_motion(who, shot, seconds=frames / e.scene.settings.fps)
@@ -110,10 +110,11 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
         return
     sim = Simulation(e.scene)
     s = sim.solvers["character"].runs[0].flesh
+    bones = BonesSeen(s.character, package)
     rows = []
     if shot == "poses":
         for m in MOVES:
-            r = run(s, m)
+            r = {**run(s, m), **bones.judge(s.goal, s.points())}
             print("RESULT", who, quality, m, json.dumps({k: v for k, v in r.items() if k != "move"}), flush=True)
         return
     ms, seen, rig, breasts = [], [], [], Breasts(s)
@@ -126,7 +127,7 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
         rig.append(s.anchors())
         breasts.see(s)
         if f % 2 == 0:
-            rows.append({"frame": f, **judge(s.model, s.nodes), **shown(s.rest, s.faces, x), "where": where(s)})
+            rows.append({"frame": f, **judge(s.model, s.nodes), **shown(s.rest, s.faces, x), "where": where(s)} | (bones.judge(s.goal, x) if f % 4 == 0 else {}))
             print("FRAME", who, shot, json.dumps(rows[-1]), flush=True)
     print("BREASTS", who, quality, shot, json.dumps(breasts.said(s, min(frames // 2, round(e.scene.settings.fps)))), flush=True)  # once it has settled in
     worst = {k: max((r[k] for r in rows), key=abs) for k in MARKED}
@@ -135,6 +136,9 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
         p = np.array(p)
         return round(1e3 * float(np.linalg.norm(p[2:] - 2 * p[1:-1] + p[:-2], axis=2).max()), 1)
 
+    for k in ("bone_out", "bone_in"):
+        at = max((r for r in rows if k in r), key=lambda r: r[f"{k}_mm"], default={})
+        worst |= {q: at.get(q, "") for q in (f"{k}_mm", k)}
     print("RESULT", who, quality, shot, json.dumps({"ms_frame": round(float(np.median(ms))), "ms_worst": round(max(ms[1:])), **worst,
           "muscle": max(rows, key=lambda r: abs(r["muscle_pct"]))["muscle"], "jolt_mm": jolt(seen), "rig_jolt_mm": jolt(rig),
           "missed_frames": sum(bool(r["misses"]) for r in rows), "judged_frames": len(rows),

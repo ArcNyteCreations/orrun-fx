@@ -48,3 +48,21 @@ How people turn (its own thread), ragdoll, face rig beyond what is there, making
 
 ## Results
 
+| # | What came out |
+| --- | --- |
+| 1 | `limits` on a character: `warn`, `stop`, `off`. Typed poses come back as typed; a pose no longer pulls on joints nobody touched. A fist closes, thumb over the fingers |
+| 2 | Ready motions fit through one reader; feet stand within 10 mm on a girl, a man and a broad old person |
+| 3 | See "Where the leg bends" below. Kestrel's numbers: still to come |
+| 4 | Pose page: rings, boxes, aims, hand or joints, head and hand windows, breathing, groups, joint list ([POSING.md](../POSING.md)) |
+| 5 | Make It Posable: templates laid in a mesh, joints moved, skin in one press; rigged files keep their bones (0.0 mm on a horse, a wolf and a cat). Bones bent along a curve, bendy bones. Long fur still tears in hard poses: 3,879 edges on the cat and 653 on the wolf stretch over 3 times |
+| 6 | Joints between objects, parts parented to parts, every bone constraint, drivers, shapes, groups, weight painting. Constraints, bendy bones and inherited size and turn are checked against Blender's own numbers (`tests/data/bone_*.json.gz`): bendy within 0.1 mm and 0.05 degrees, inherited within 0.0001 |
+| 7 | Muscles screen: one press, layers, click a part, sliders, test poses with the fault shown |
+
+**Where the leg bends (2026-12-26).** A new check (`flesh.check.BonesSeen`) counts bones that come out of the skin or into each other. In a
+squat it found the kneecap 62 mm out on the app-made woman and 54 mm on an imported body, and the ankle bone 13 to 15 mm inside the shin. The rig's
+knee sat under the kneecap, 35 mm ahead of the round the shin really rolls on, and its hip 20 mm too far in. Import now moves hips and knees to the fitted
+bones, as it already did for shoulders and elbows. Bones and rig then agree within 0.3 mm to 110 degrees, and the ankle bone stays within 0.5 mm.
+Bodies made before this have to be made or imported again.
+
+Not built: Blender's Camera Solver, Follow Track, Object Solver, Transform Cache and Geometry Attribute constraints. Not checked on a mesh: the
+six-legged, snake, winged and centaur templates.

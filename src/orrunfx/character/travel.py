@@ -149,6 +149,7 @@ def reach(lim, q, joints, to, facing=None, aim=None) -> np.ndarray:
     if L.hinge >= 0:  # bent as much as the distance asks for, to begin with
         far = float(np.clip(np.linalg.norm(to - s), abs(a - b) + 1e-3, a + b - 1e-4))
         now = np.arccos(np.clip((e - s) @ (h - e) / (a * b), -1, 1))
+        now *= np.sign(L.sign * ax[L.hinge] @ np.cross(e - s, h - e)) or 1.0  # a straight leg's knee may lie behind its line
         want = np.arccos(np.clip((far * far - a * a - b * b) / (2 * a * b), -1, 1))
         q[L.hinge] = np.clip(q[L.hinge] + L.sign * np.degrees(want - now), lo[L.hinge], hi[L.hinge])
     turned = facing is not None and bool(L.along)  # with a joint more than it takes, the whole leg sees to it that the paw stays flat

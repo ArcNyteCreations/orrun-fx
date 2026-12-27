@@ -214,6 +214,60 @@ def elbow_out(solver) -> tuple[float, float]:
     return round(1e3 * float((outsides((solver.points(), solver.faces), x) - rest).max(initial=0.0)), 1), round(1e3 * float(rest.max(initial=0.0)), 1)
 
 
+class BonesSeen:
+    """Whether bones come out through the skin, or into each other, more than they do in the body at rest: how well they fit there was
+    settled when they were fitted. ``package``: the character's, with its flesh fitted."""
+
+    MANY = 600  # points looked at of each bone
+
+    def __init__(self, ch, package: str):
+        from .view import Anatomy
+
+        a = self.anatomy = Anatomy(ch, package)
+        self.names, of, tris = a.names["bones"], a.of["bones"], a.tris["bones"]
+        self.meshes = []
+        for i in range(len(self.names)):
+            w = np.nonzero(of == i)[0]
+            self.meshes.append((w, tris[of[tris[:, 0]] == i] - w[0], w[:: max(1, len(w) // self.MANY)]))
+        self.faces = a.faces
+        x = a.at(ch.skeleton.bind, want=("bones",))["bones"].astype(float)
+        self.out0, self.in0 = self._out(x, a.skin), self._within(x)
+
+    def _out(self, x, skin) -> np.ndarray:
+        """How far each bone's points are outside the skin, bone by bone [m]."""
+        from .geom import outsides
+
+        far = outsides((skin, self.faces), np.concatenate([x[p] for _w, _f, p in self.meshes]))
+        return np.array([k.max(initial=0.0) for k in np.split(far, np.cumsum([len(p) for _w, _f, p in self.meshes])[:-1])])
+
+    def _within(self, x) -> dict:
+        """{(bone, the bone it is in): how deep [m]}."""
+        from ..character.core.bodyrig.mesh import Surface
+        from .geom import inside
+
+        box = [(x[w].min(0), x[w].max(0)) for w, _f, _p in self.meshes]
+        out = {}
+        for i, (w, f, _p) in enumerate(self.meshes):
+            for j, (_w, _f, p) in enumerate(self.meshes):
+                if i == j or (box[i][0] > box[j][1]).any() or (box[j][0] > box[i][1]).any():
+                    continue
+                q = x[p]
+                q = q[inside((x[w], f), q)]
+                if len(q):
+                    out[j, i] = float(Surface(x[w], f).closest(q, np.zeros_like(q))[2].max())
+        return out
+
+    def judge(self, world, skin) -> dict:
+        """For the joints at ``world`` and the skin as it is seen, both in the scene [mm]."""
+        x = self.anatomy.at(world, want=("bones",))["bones"].astype(float)
+        out, within = self._out(x, np.asarray(skin, float)) - self.out0, self._within(x)
+        deeper = {k: v - self.in0.get(k, 0.0) for k, v in within.items()}
+        i, pair = int(out.argmax()), max(deeper, key=lambda k: deeper[k], default=None)
+        return {"bone_out_mm": round(1e3 * max(0.0, float(out[i])), 1), "bone_out": self.names[i] if out[i] > 0 else "",
+                "bone_in_mm": round(1e3 * max(0.0, deeper[pair]), 1) if pair else 0.0,
+                "bone_in": " in ".join(self.names[k] for k in pair) if pair and deeper[pair] > 0 else ""}  # fmt: skip
+
+
 def _turn(p, q) -> np.ndarray:
     """The rotation that takes points p nearest to q."""
     U, _, Vt = np.linalg.svd((q - q.mean(0)).T @ (p - p.mean(0)))

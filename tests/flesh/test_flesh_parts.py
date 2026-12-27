@@ -370,8 +370,8 @@ def test_an_imported_arm_bends_as_it_is_posed(woman):
     balls = {f"{s} {k}": np.r_[c, 0.02] for s in ("left", "right") for k, c in (("humerus", real[f"{s[0]}_uparm"]), ("thigh", r.bind[r.joints.index(f"{s[0]}_upleg"), :3, 3]))}
     moved = on_the_bones(r)
     assert np.allclose(np.linalg.det(moved.bind[:, :3, :3]), 1) and np.array_equal(moved.joint_weights, r.joint_weights)
-    still = [j for j, n in enumerate(r.joints) if not any(k in n for k in ("clavicle", "uparm", "lowarm", "wrist_twist"))]
-    assert np.array_equal(moved.bind[still], r.bind[still])  # hands, legs and trunk stay
+    still = [j for j, n in enumerate(r.joints) if not any(k in n for k in ("clavicle", "uparm", "lowarm", "wrist_twist", "upleg", "lowleg"))]
+    assert np.array_equal(moved.bind[still], r.bind[still])  # hands, feet and trunk stay
     for rig, most in ((moved, 0.001), (r, None)):
         sk = SimpleNamespace(joints=rig.joints, bind=rig.bind, parents=rig.parents)
         B, far = BonePose(shapes, rig.joints, rig.bind, balls), 0.0
@@ -445,6 +445,28 @@ def test_new_folds_are_measured_by_length():
         assert folds(flat, f, over) == 100 and folds(over, f, over) == 0 and folds(flat, f, flat) == 0
         big = np.concatenate([flat, 3 * flat + [1, 0, 0]])  # a larger piece beside it is the body: the small one no longer counts
         assert folds(big, np.concatenate([f, f + len(flat)]), np.concatenate([over, 3 * flat + [1, 0, 0]])) == 0
+
+
+def test_an_imported_leg_bends_where_its_bones_do(woman):
+    """In a deep squat the shin's bones stay with the skin over them, and with the foot."""
+    from types import SimpleNamespace
+
+    from orrunfx.character.import_body import on_the_bones
+    from orrunfx.flesh.check import pose
+    from orrunfx.flesh.fit import Warp, follows, whole
+    from orrunfx.flesh.pose import knee_of
+    from orrunfx.flesh.tissue import ball_of
+
+    r = woman[0]
+    a, w = atlas(), Warp(atlas(), r.skin, r.bind, r.sizes)
+    thigh = whole(a.shapes["Left femur"][0], w(a.shapes["Left femur"][0], follows("Left femur")))[0]
+    for rig, low, high in ((on_the_bones(r), 0.0, 0.004), (r, 0.03, 0.1)):  # and the measured rig, as it was
+        i, up = rig.joints.index("l_lowleg"), rig.joints.index("l_upleg")
+        hip = ball_of((thigh, a.shapes["Left femur"][1]), rig.bind[up, None, :3, 3])[0]
+        knee, sk = knee_of(thigh, hip), SimpleNamespace(joints=rig.joints, bind=rig.bind, parents=rig.parents)
+        D = pose(sk, "squat", 1.0) @ np.linalg.inv(rig.bind)
+        apart = np.linalg.norm((D[i] - D[up])[:3, :3] @ knee + (D[i] - D[up])[:3, 3])  # what the thigh and the shin make of the knee
+        assert low <= apart < high
 
 
 def test_a_bad_bone_fit_leaves_the_measured_joints(woman, monkeypatch):

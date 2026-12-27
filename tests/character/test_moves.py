@@ -112,12 +112,13 @@ def test_arms_stay_out_of_a_broad_body(package, monkeypatch, name):
         Q = M.fit(b, a, fps)[0]
         assert np.asarray(lim.allowed(Q)).all()
         t = lim.world(Q)[1][:, [b.ix[f"{s}_{j}"] for s in "lr" for j in ("wrist", "lowarm")]]
-        return b.room.turns(Q, whole=True)[1].max(), np.linalg.norm(np.diff(t, 2, axis=0), axis=-1).max()
+        d = b.room.turns(Q, whole=True)[1].max(1)
+        return d.max(), np.quantile(d, 0.95), np.linalg.norm(np.diff(t, 2, axis=0), axis=-1).max()
 
-    deep, jump = fitted()
+    deep, mostly, jump = fitted()
     monkeypatch.setattr(M, "ROOM_TRIES", 0)
-    was, before = fitted()
-    assert was > 0.02 and deep < 0.4 * was
+    was, usual, before = fitted()
+    assert was > 0.02 and deep < 0.5 * was and mostly < 0.4 * usual  # (a frame or two may be measured against the skin's far side)
     assert jump < max(1.5 * before, 0.015) + 1e-6
 
 
