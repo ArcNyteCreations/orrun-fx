@@ -333,7 +333,7 @@ def _band(p, f, b) -> float:
         hem = t0 + push * (b.sleeve + b.cap_h)
         wrist = 2 * math.pi * float(path[np.argmin(np.abs(path[:, 0] - f.arm_len)), 4]) if path is not None else 8 * f.arm_r * 0.8
         most = max(most, wrist, O.round_limb(f, path, hem, hem + tall + 0.02))
-    return most + 0.05
+    return most + 0.07
 
 
 def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band: float, grid: float) -> None:
