@@ -1713,31 +1713,30 @@ float relief_octave(float3 pm, float cs, float3 tv, float kk, float dep)
 // (brick row tb, facing f) at in-tile uv, faded under footprint fp mm (recipe.height)
 float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n, float fp)
 {
-    float ph = recipe_slot(ii, 2, tb, t, f, uv).x;
     float rd = recipe_slot(ii, 3, tb, t, f, uv).x;
     float3 pm = pl / R.g_mm_unit;
-    float phi = 2.0 * FIELD_PI * ph;
-    int2 sg = R.g_inst_sg[ii.fx.x];
-    float core = 1.0;
-    for (int k = 0; k < sg.y; k++)
-    {
-        int j = sg.x + k;
-        float3 nk = R.g_sg_n[j].xyz;
-        float3 tk = tangent_t(nk);
-        float3 bk = cross(nk, tk);
-        float3 v = pl - R.g_sg_p[j].xyz;
-        phi += R.g_sg_p[j].w * atan2(dot(v, bk), dot(v, tk));
-        core = min(core, smoothstep_(0.0, CORE_MM, length(v) / R.g_mm_unit));
-    }
     float h = 0.0;
-    float cphi = cos(phi);
-    if (rd > 0.0)
+    float crest = 1.0;
+    if (rd > 0.0)  // ridges are on hands and feet only: elsewhere their phase and its cores (a body has dozens) are not worked out
     {
+        float phi = 2.0 * FIELD_PI * recipe_slot(ii, 2, tb, t, f, uv).x;
+        int2 sg = R.g_inst_sg[ii.fx.x];
+        float core = 1.0;
+        for (int k = 0; k < sg.y; k++)
+        {
+            int j = sg.x + k;
+            float3 nk = R.g_sg_n[j].xyz;
+            float3 tk = tangent_t(nk);
+            float3 bk = cross(nk, tk);
+            float3 v = pl - R.g_sg_p[j].xyz;
+            phi += R.g_sg_p[j].w * atan2(dot(v, bk), dot(v, tk));
+            core = min(core, smoothstep_(0.0, CORE_MM, length(v) / R.g_mm_unit));
+        }
+        float cphi = cos(phi);
         float hr = core * pow(max((1.0 - cphi) * 0.5, 0.0), 1.5) + (1.0 - core) * RIDGE_MEAN;
         h -= rd * hr * recipe_fade(RIDGE_MM, fp);
+        if (rd > 0.005) crest = core * smoothstep_(0.55, 0.85, 0.5 * (1.0 + cphi)) + (1.0 - core) * 0.5;
     }
-    float crest = 1.0;
-    if (rd > 0.005) crest = core * smoothstep_(0.55, 0.85, 0.5 * (1.0 + cphi)) + (1.0 - core) * 0.5;
     // ridges only (g_relief_lod 1, the walk's rays): the pore and microrelief tiles are never read
     if (g_relief_lod != 0) return h;
     float3 po = recipe_slot(ii, 4, tb, t, f, uv);
