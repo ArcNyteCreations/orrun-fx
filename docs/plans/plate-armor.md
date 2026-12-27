@@ -95,3 +95,5 @@ Read from Blender 5.3.1 (`bpy`). Blender has no armor tool; these are the parts 
   six sewn pieces, at rest, as samples of the cloth more than 2 mm outside a plate it belongs under: gambeson 9.3 % before and 0.01 % after, mail 16 % and
   0.4 %, tabard 15 % and 0.5 %. What is left is at the plates' rims. Only this one pose was measured, on clothes that are being cut again closer to the body.
   A frame takes about 0.8 s longer. Not done: pressing the cloth in exports.
+- Recut clothes on a man (2026-12-27, at rest, arms out): samples more than 2 mm outside a plate they belong under, before and after pressing: mail 5.4 %
+  and 0.02 %, tabard 3.6 % and 0.06 %, gambeson 0.3 % and 0.02 %. The shortest breastplate now ends about 4 cm higher, clear of a belt at the waist.
