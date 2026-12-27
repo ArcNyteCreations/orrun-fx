@@ -179,7 +179,7 @@ def test_nothing_in_the_mitten_counts_as_outside():
 
     a = 2 * np.pi * np.arange(24) / 24
     along = np.linspace(-0.5, 0.5, 401)
-    thick = np.where(np.abs(along) < 0.435, 0.03, 0.08)  # an arm, and the hand's hull widening over its end
+    thick = np.where(np.abs(along) < 0.435, 0.02, 0.042)  # an arm, and the hand's hull widening over its end
     rest = np.stack([np.column_stack([np.full(24, x), r * np.cos(a), r * np.sin(a)]) for x, r in zip(along, thick, strict=True)]).reshape(-1, 3)
     i, j = (q.ravel() for q in np.meshgrid(np.arange(400), np.arange(24), indexing="ij"))
     q = np.stack([i * 24 + j, i * 24 + (j + 1) % 24, (i + 1) * 24 + (j + 1) % 24, (i + 1) * 24 + j], 1)
@@ -194,4 +194,4 @@ def test_nothing_in_the_mitten_counts_as_outside():
     p = p[(p @ e[:, :3].T + e[:, 3]).max(1) < -0.004]
     x = np.concatenate([frames[0], p])
     outside = F._cast(F._near, x, np.zeros_like(x), t, 0.1)[len(frames[0]) :] >= 0
-    assert len(p) > 500 and outside.mean() < 0.002  # 0.05 with the arm's end left in
+    assert len(p) > 500 and outside.mean() < 0.002  # 0.02 with the arm's end left in

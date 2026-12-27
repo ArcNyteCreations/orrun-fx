@@ -441,7 +441,7 @@ def test_describe_outfit_cuts_then_fits(page, monkeypatch, tmp_path):
     f = tmp_path / "tunic.outfit.json"
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a: (str(f).removesuffix(".outfit.json"), ""))
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_a: (str(f), ""))
-    p.keep_btn.click()
+    p.save_outfit_btn.click()
     go(w)
     assert f.exists()
     p.strip_btn.click()
@@ -449,7 +449,7 @@ def test_describe_outfit_cuts_then_fits(page, monkeypatch, tmp_path):
     assert w.engine.list_worn() == [] and not w.engine.scene.garments and not p.strip_btn.isVisible()
     p.fetch_btn.click()
     go(w)
-    assert [x["state"] for x in w.engine.list_worn()] == ["fitted"] and p.keep_btn.isVisible()
+    assert [x["state"] for x in w.engine.list_worn()] == ["fitted"] and p.save_outfit_btn.isVisible()
 
 
 def test_closures_panel_opens_a_zipper(page):

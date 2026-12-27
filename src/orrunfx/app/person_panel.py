@@ -365,9 +365,9 @@ class PersonPanel(QWidget):
         self.refit_btn = self._button("Fit Outfit", "personFitOutfit", "Sew it on again and take it into the pose the shot starts in",
                                       lambda: self.send("fit_outfit", "Fitting the outfit"))
         self.strip_btn = self._button("Take off", "personTakeOff", "Remove the sewn outfit", lambda: self.send("take_off_outfit", "Taking it off"))
-        self.keep_btn = self._button("Save Outfit…", "personSaveOutfit", "Keep the sewn outfit in a file, for somebody else or another scene", self.save_outfit)
+        self.save_outfit_btn = self._button("Save Outfit…", "personSaveOutfit", "Keep the sewn outfit in a file, for somebody else or another scene", self.save_outfit)
         self.fetch_btn = self._button("Load Outfit…", "personLoadOutfit", "Cut a saved outfit to this person and sew it on", self.load_outfit)
-        for b in (self.describe_btn, self.refit_btn, self.strip_btn, self.keep_btn, self.fetch_btn):
+        for b in (self.describe_btn, self.refit_btn, self.strip_btn, self.save_outfit_btn, self.fetch_btn):
             sewn.body_layout.addWidget(b)
         self.arm_room = self._spin(0.0, 300.0, 0.0, 5.0, 0, " mm", "Off")
         self.arm_room.setObjectName("personArmRoom")
@@ -426,7 +426,7 @@ class PersonPanel(QWidget):
         self.describe_btn.setEnabled(bool(self.words.text().strip()))
         self.refit_btn.setVisible(r is not None)
         self.strip_btn.setVisible(r is not None)
-        self.keep_btn.setVisible(r is not None)
+        self.save_outfit_btn.setVisible(r is not None)
         self.arm_row.setVisible(r is not None)
         if r is not None and not self.arm_room.hasFocus():
             self.arm_room.blockSignals(True)

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import math
 import zlib
+from collections.abc import Callable
+from dataclasses import replace
 
 import numpy as np
 
@@ -28,6 +30,7 @@ PLY = 0.0035  # from one ply of a pleat to the next at the waist [m]
 SCARF = 0.22  # [m] a scarf's height on its slant, for someone 1.75 m tall
 SCARF_ROUND = 1.35  # how far round it is, over the neck
 PINNED = 60.0  # [N/m] how hard each pin of a thrown-back cloak's neckband holds
+OVER = 0.02  # [m] how much further round a top is than the one under it, at least
 SLOPE = 0.45  # how much lower collars lie at the throat than at the back of the neck, along the way between
 GATHER = 1.25  # a sleeve's hem over the cuff it is gathered into
 PLIES = (PLY, 0.004, 0.0045, 0.003)  # the one that keeps the plies furthest apart is used
@@ -111,10 +114,33 @@ def _padding(o: O.Outfit, p: O.Piece, out: O.Built) -> tuple[float, float]:
     return trunk, arm
 
 
+def _as_close(p: O.Piece, over: list[O.Piece]) -> O.Piece:
+    """What is worn under a closer piece is cut as close: a loose shirt can't lie flat inside a fitted coat."""
+    fits = [p.fit, *(q.fit for q in over if q.sides != "open")]
+    arms = [p.sleeve_fit or p.fit, *(q.sleeve_fit or q.fit for q in over if q.sides != "open" and q.sleeves != "none")]
+    return replace(p, fit=min(fits, key=O.FITS.index), sleeve_fit=min(arms, key=O.FITS.index))
+
+
+def _outside(p: O.Piece, b: O.Block, f: O.Frame) -> Callable[[float], float]:
+    """How far round a piece over this top has to be at a height, so this one doesn't push out through its seams [m]."""
+    more = 2 * math.pi * thick(p) + OVER
+    opens = O.MAIL_OPENS if (p.material or "").startswith("mail") else 1.0
+
+    def girth(z: float) -> float:
+        v = z - f.z_waist + b.v_waist
+        return opens * b.sewn(v) + more if 0.0 <= v <= b.va else 0.0
+
+    return girth
+
+
 def tops(o: O.Outfit, pieces: list[O.Piece], f: O.Frame, prof: O.Profile, out: O.Built, under: float = 0.0) -> float:
     """Tops, inner ones first. ``under``: the radius of the widest sleeve already there. Returns the widest now."""
-    for p in pieces:
-        b = O.block(o, p, f, *_padding(o, p, out))
+    worn: list[Callable] = []
+    for i, p in enumerate(pieces):
+        below = (lambda z, worn=tuple(worn): max(w(z) for w in worn)) if worn else None
+        b = O.block(o, _as_close(p, pieces[i + 1 :]) if o.character else p, f, *_padding(o, p, out), below)
+        if o.character and p.sides != "open" and b.v_waist is not None:
+            worn.append(_outside(p, b, f))
         own = 0.0
         if p.sleeves != "none":
             own = max(*(O.lay_sleeve(p, f, b, s)[2] for s in ("l", "r")), under + O.LAYER_GAP if under else 0.0)
@@ -611,7 +637,7 @@ def cloak(o, p, f, prof, out, skin: np.ndarray | None) -> None:
     neck = 2 * math.pi * ((f.neck_base() or 0.06) * 0.95 + (_padding(o, p, out)[0] if pinned else 0.0)) + (0.05 if coif is None else 0.10)
     tall, step = 0.03 * sc, neck / m
     band = [(-neck / 2 + i * step, 0.0) for i in range(m + 1)] + [(neck / 2 - i * step, tall) for i in range(m + 1)]
-    r_band = max(r_top, neck / (2 * math.pi * 0.93))
+    r_band = max(r_top - (0.008 if pinned else 0.0), neck / (2 * math.pi * 0.93))  # tipped, it dips below the cloak's top: inside it, not through it
     panels.append(O._wrap_panel("neckband", band, mat, f, False, r_band, None, tall, z_top + 0.012 + tall))
     panels[-1].stiffness = 3.0
     if pinned:
