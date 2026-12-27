@@ -134,8 +134,6 @@ class TerrainCommands:
                 pos = g.nodes[nid].get("pos", [0.0, 0.0])
                 g.add_node("terrain_to_field", BUILD_NODE, params, pos=[pos[0] + 220.0, pos[1]])
             else:
-                if (fine or follow_camera) and "focus" not in {s.name for s in g.type_of(BUILD_NODE).inputs}:
-                    g.upgrade_node(BUILD_NODE)  # made before there was fine ground
                 old = dict(params, channels=bool(channels))
                 for k, v in old.items():
                     if k in g.type_of(BUILD_NODE).params:

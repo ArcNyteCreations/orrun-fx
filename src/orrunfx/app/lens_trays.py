@@ -238,6 +238,8 @@ class LensTrays(QWidget):
             for section, props in tray.sections.items():
                 panel = PropPanel(section)
                 for p in props:
+                    if p.key not in values:
+                        continue  # an edit on its way gave the name to another kind of thing: the panel is filled again after it
                     row = PropRow(p, values[p.key], p.key in changed, name, lambda k, v: self.on_set({k: v}))
                     panel.body_layout.addWidget(row)
                     self.rows[tray.key].append(row)

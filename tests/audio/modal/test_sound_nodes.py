@@ -72,24 +72,12 @@ def test_sound_material_node_tags_everything_on_its_wire():
     assert {box.sound_material for box in g.cook().rigid_boxes} == {"auto", "glass"}
 
 
-def test_scene_round_trip_keeps_the_tag_and_old_graphs_still_load():
+def test_scene_round_trip_keeps_the_tag():
     s = Scene(rigid_boxes=[RigidBox("crate", (0, 0, 0.5), (0.1, 0.1, 0.1), 700.0, sound_material="wood")])
     back = Scene.from_dict(json.loads(json.dumps(s.to_dict())))
     assert back.rigid_boxes[0].sound_material == "wood"
     g = G.Graph(G.graph_from_scene(s))
     assert g.nodes["crate"]["params"]["sound_material"] == "wood"
-    # a file saved before the tag existed: no sound_material on its rigid_box node, no field on its boxes
-    old = json.loads(json.dumps(g.data))
-    del old["nodes"]["crate"]["params"]["sound_material"]
-    G.Graph(old).validate()
-    assert old["nodes"]["crate"]["params"]["sound_material"] == "auto"
-    d = s.to_dict()
-    del d["rigid_boxes"][0]["sound_material"]
-    d["graph"] = None
-    assert Scene.from_dict(d).rigid_boxes[0].sound_material == "auto"
-    # but a node missing a parameter that has always been there is still refused
-    with pytest.raises(G.GraphError, match="do not match"):
-        G.Graph({"nodes": {"a": {"type": "array", "params": {"count": 3}, "pos": [0, 0]}}, "links": []}).validate()
 
 
 @pytest.mark.usefixtures("vulkan")

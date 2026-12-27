@@ -214,7 +214,7 @@ def test_cloth_drapes_over_a_field_ball(backend):
     if backend == "unified" and not cloth_unified.available()[0]:
         pytest.skip(cloth_unified.available()[1])
     e = Engine()
-    e.scene.settings.cloth_unified = backend == "unified"
+    e.scene.settings.cloth_backend = "vbd" if backend == "vbd" else "auto"
     e.create_node("field_sphere", "ball", {"radius": 0.12, "center": [0.0, 0.0, 0.3]})
     e.field_collider("ball", thickness=SKIN, cell=0.004)
     e.scene.garments.append(Garment("sheet", [Panel("p", [(-0.25, -0.25), (0.25, -0.25), (0.25, 0.25), (-0.25, 0.25)],

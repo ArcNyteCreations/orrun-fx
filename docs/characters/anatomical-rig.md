@@ -8,7 +8,7 @@ and creatures".
 
 Ordinary rigs bend skin with painted weights and ignore what is underneath. Our characters already
 *have* an underneath: a skeleton, Z-Anatomy bones and muscles as distance-field rows, organs, a fat
-layer, and a Warp XPBD skin that slides and jiggles over them ([flesh.md](flesh.md)). What is still
+layer. The skin follows the skeleton, or is simulated with its muscles and fat ([FLESH.md](../FLESH.md)). What is still
 missing is that the muscles are **kinematic**: their shape follows bone length and a hand-set
 activation, but they never move on their own, never press on each other and never react to the motion.
 And everything assumes a human skeleton and a human anatomy file.
@@ -32,7 +32,7 @@ that. Our bets:
    2,000 muscles, about 22,000 knots) is a few megabytes, not gigabytes.
 2. **Contact through fields.** Muscles press on bones and on each other through the same field rows
    the skin already rides. No collision meshes, no tet-tet contact: a knot queries the rows around it
-   (the culled row lists from flesh.md) and is pushed out. Fascia sliding is free: a rod slides along
+   (a culled row list per knot) and is pushed out. Fascia sliding is free: a rod slides along
    a neighbour's field.
 3. **Activation is measured, not painted.** From the animation we compute the joint torques the body
    needs (gravity, acceleration, contacts) and split them over the muscles by their *measured* moment
@@ -131,54 +131,11 @@ How it works (`src/orrunfx/character/core/rig/`):
   point skin) and treats a skin whose sheets touch along an edge as closed, as long as every edge
   is walked equally both ways.
 
-### A2. Simulated muscles (the muscle rod solver)
+### A2. Simulated muscles
 
-`orrunfx.character.core.flesh.muscle_sim.MuscleSim`, Warp, CPU and CUDA. Each muscle's round-cone ends
-("knots") are particles. Per substep:
-
-1. **Inertia.** Free knots keep their velocity. Attachment, tendon and padding knots ride the
-   kinematic pose (tendons are stiff).
-2. **Shape spring.** An implicit spring pulls each knot to its kinematic place. It is 6 Hz when the
-   muscle is relaxed and 16 Hz fully activated (activation raises a muscle's wobble frequency two
-   to three times), so a flexed muscle is firm and a relaxed one jiggles.
-3. **Even spacing.** Knots keep their kinematic spacing along the centre line only, so a belly can
-   swing sideways without being pulled straight.
-4. **Contact.** Knot spheres of different muscles push apart and slide past each other. Then knots
-   are pushed out of the bone rows along the field normal, in three sweeps so a knot pushed out of a
-   rib does not stay in the next one. The modelled anatomy overlaps by design, so each pair (knot
-   and knot, knot and bone row) may overlap as far as it did at rest and no further. Each frame,
-   every knot lists its nearby bone rows and other-muscle knots around where it is predicted to be,
-   so the contact loops touch about 7 bone rows and 6 knots each, not the whole body.
-5. **Damping** of the velocity relative to the kinematic motion (damping ratio 0.3).
-
-The radii then follow the constant-volume profile from each muscle's simulated length, and are
-scaled so the drawn chain of cones keeps its rest volume exactly. The output is the same round-cone
-rows as before (`MuscleField.at_pose(world, activations, knots=...)`), so the fat and skin sim on
-top does not change: `FleshSettings(muscles="sim")` switches it on. The default stays
-`"kinematic"` until the 4090 numbers are in.
-
-Gate A2 (stub arm on CPU in CI: `flesh.muscle_gate.arm_gate`; full Z-Anatomy body:
-`flesh.muscle_gate.full_body_gate`, by hand on the 4090):
-
-| Check | Threshold | Measured |
-| --- | --- | --- |
-| Volume of each muscle versus rest (drawn chain of cones) | within 2 % at every frame | exact (1e-15) |
-| Muscle into bone, beyond the rest overlap | 0 knots deeper than 0.5 mm | arm 0.00 mm; full body, both arms raised 16 degrees in 8 frames: 0 knots |
-| Muscle into muscle, beyond the rest overlap | p99 < 1 mm | arm 0; full body 0.15 mm |
-| Jiggle after a stop, relaxed biceps (35 degree swing in 0.35 s) | overshoot >= 2 mm, settles < 0.8 s | 3.9 mm, 0.21 s |
-| Activated (1.0) biceps jiggles less | overshoot <= 40 % of relaxed | 3 % |
-| No jitter in hold | <= 0.01 mm per frame | 0.0002 mm |
-| Full body muscles, 4090 | < 4 ms per frame | not run yet (CPU: about 160 ms) |
-| Memory for the muscle solver, full body | < 64 MB | 4.7 MB (710 muscles, 7,810 knots) |
-
-Limits found:
-- Knots are spheres on a centre line, so a muscle cannot flatten. When a pose jams a shoulder blade
-  into the ribs (both clavicles swung 28 degrees in 8 frames), a few trapezius and rhomboid knots
-  stay up to 1.3 mm in bone and 2.7 mm in their neighbours. A2b's joint limits stop such poses;
-  flattening, if still needed, comes with the hydrostats in A4.
-- The creature skin-slide target is not a muscle matter. The quadruped foreleg stays at 0.65
-  (0.69 with simulated muscles) against 0.6 on the human arm. Its measured region is the shoulder,
-  where real skin stretches too, so the 0.75 limit stays.
+The muscle rod solver built here (`MuscleSim`) was removed on 26 December 2026 with the skin and fat sim that rode on it.
+Simulated muscles, fat and skin are one solver now: [FLESH.md](../FLESH.md). The muscle field above stays: posing, joint
+limits, effort and fitting read it.
 
 ### A2b. Ligaments and joint limits that emerge from anatomy
 
@@ -575,10 +532,8 @@ Curves editor (docs/ANIMATION.md), it does not start a second animation system.
 - **Pose library**: save a pose or a selection of it, apply fully or blend with a slider, mirror on
   apply; poses are small JSON files, per character or shared by body plan (a pose saved on one
   quadruped applies to another through roles).
-- **Live flesh while posing**: while a control is dragged, the muscles update from the rig at once
-  (kinematic bulge, under 16 ms); when the drag stops the muscle rods and skin settle in the
-  background (A2 plus the skin sim, a few frames). Playback shows the cached sim; the timeline
-  marks frames whose sim is out of date.
+- **Live skin while posing**: while a control is dragged, the skin follows the skeleton at once. Playback shows the cached
+  sim; the timeline marks frames whose sim is out of date.
 - **The engine guides, the animator never does the maths (Tora 2026-12-12).** Every control shows
   how close it is to what the body can do, live while dragging and along the timeline:
   - *Reach*: a control's ring or arrow shifts from neutral through amber to red as the pose nears
@@ -604,16 +559,14 @@ Curves editor (docs/ANIMATION.md), it does not start a second animation system.
 - Onion skins: the bones of the keys before (cyan, `rig.onion.before`) and after (magenta) the playhead.
 - Pose library: `char_rig_save_pose` / `char_rig_apply_pose` / `char_rig_poses` / `char_rig_delete_pose`;
   `poses.json` beside the character package (per body, shared by every shot), written atomically.
-- Live flesh while posing: a one-character `CharacterSolver` at the crowd tier (skinned muscle and fat
-  field) on a background thread; only the newest pose is solved; the viewport's `live_characters`
-  replaces the cooked frame while the Pose tool is on.
+- Live skin while posing: the skin the skeleton carries (`PlainSkin`) on a background thread; only the newest pose is
+  worked out; the viewport's `live_characters` replaces the cooked frame while the Pose tool is on.
 - The Pose tool shows the pose exactly as it plays (`char_rig_pose` blends the keys like the solver).
 - Bake: the crash-safe frame cache (core/framecache.py) records each character's joint matrices
   (`joints/<name>`); `export_cache` writes a SkelRoot with a UsdSkel Skeleton and SkelAnimation.
 - Stage: the Animate verb opens Find, Lens and Timeline with the Pose tool on (workspace Animate, Ctrl+8).
 
-Part 1 numbers (CPU, this container): live flesh 43-45 ms per pose (biped and Z-Anatomy human, async, the
-UI never waits); drag update (IK plus reach colours, UI thread) about 80 ms human, so the 16 ms gate is not
+Part 1 numbers (CPU, this container): drag update (IK plus reach colours, UI thread) about 80 ms human, so the 16 ms gate is not
 met yet (needs the Warp/compiled IK); pose library round trip 1.6e-9 rad; bake skeleton matches USD to 2e-7 m.
 Open: in-between frames blend Euler angles and can leave the limits (blend in DOF space and project,
 as a versioned change since it alters playback); scale/mirror-paste keys, per-control rows, muscle
@@ -622,7 +575,7 @@ channels, settle-after-release, playblast, posed-skin onion ghosts, blend slider
 **Built in A7 part 2** (PR 261): in-betweens blend in degree-of-freedom space and are projected inside the
 limits (scene format 3, `Character.blend`); chain-only IK (human solve 186 -> 23 ms CPU).
 
-**Built in A7 part 3** (character/core/rig/control.py, core/liveflesh.py, app/scene_dope.py, app/rig_lens.py):
+**Built in A7 part 3** (character/core/rig/control.py, app/scene_dope.py, app/rig_lens.py):
 
 - True mirror for any skeleton: `control.mirror_map` finds the midplane from the left/right joints
   (`.L/.R`, `l_/r_`, `_l/_r`, `Left/Right`) and, for each degree of freedom, its partner and sign by turning
@@ -637,14 +590,8 @@ limits (scene format 3, `Character.blend`); chain-only IK (human solve 186 -> 23
   from the frame's pose toward the library pose; `source` reads another character's library (cross-body:
   joints of the same name take its angles, the rest keep theirs, result projected inside this body's limits;
   gate: six random poses from a big quadruped onto a small, long one, 0 violations).
-- Live flesh moved to its own process (`--liveflesh` / `python -m orrunfx.core.liveflesh`, one per app,
-  rebuilt per body, crash-isolated). On a thread it waited for Python's lock at each of about 70 small Warp
-  kernels while the window drew: 45 ms poses took 130-440 ms and a released pose up to 2 s. In its own
-  process: 44 ms per pose on the CPU (biped), released pose settled in 63-77 ms (gate 0.5 s). It runs on the scene's
-  device (`ORRUNFX_DEVICE`, else the GPU).
-
 **Built in A7 part 4** (solvers/character.py, character/commands.py, app/scene_dope.py, app/playblast.py,
-core/liveflesh.py, character/core/rig/drag_gate.py):
+character/core/rig/drag_gate.py):
 
 - Per-control rows: the Dope Sheet groups the joints into controls (limbs: chains of turning joints that do not
   branch, found on any skeleton by `rig_limbs`, such as "clavicle (left) to hand (left)", which the sheet writes as "Arm (left)"); click a limb's name to
@@ -659,15 +606,14 @@ core/liveflesh.py, character/core/rig/drag_gate.py):
   `char_rig_muscle_key`, `char_rig_muscle_keys`, `char_rig_muscle_delete_key`, `char_rig_muscles(joint=)`,
   `char_rig_activation(start, end)`. `activation: "motion"` adds A3's effort worked out from the keyed motion
   (once per edit, frames 0 to the last key plus 12; the biped takes 1 s for 40 frames on a CPU), keyed muscles
-  held. The character solver and the live flesh pass each frame's activations to the flesh. The Lens has a
+  held. Simulated flesh gets each frame's activations. The Lens has a
   Muscles section (the muscles of the joint dragged last, an Activation slider, Key muscle, Effort from
   motion); a keyed muscle gets a Dope Sheet row (its curve and a dot per key) and a channel in Curves.
-- Posed-skin onion ghosts: with Live flesh on, the onion skins of 1 to 3 keys each side are the posed skin
-  (from the live flesh process, which now holds up to 4 bodies, each ghost kept by its pose so scrubbing does
-  not pose it again), drawn see-through and tinted in the GL viewport; bones stay drawn. The software viewport
+- Posed-skin onion ghosts: with Live skin on, the onion skins of 1 to 3 keys each side are the posed skin
+  (each ghost kept by its pose, so scrubbing does not pose it again), drawn see-through and tinted in the GL viewport; bones stay drawn. The software viewport
   draws the bones only.
-- Playblast (Lens button, `MainWindow.playblast`): the shot frame by frame, each character posed by the live
-  flesh process at the crowd tier with its activations (or the cooked frames, `source="cache"`), saved as
+- Playblast (Lens button, `MainWindow.playblast`): the shot frame by frame, each character's skin posed by its skeleton
+  (or the cooked frames, `source="cache"`), saved as
   numbered PNGs with `playblast.json` under Preferences > File Paths > Renders.
 - Drag gate: `orrunfx.character.core.rig.drag_gate` times one drag update part by part (IK, reach colours, crowd-tier flesh)
   on the full human; `test_drag_update_gate_on_cuda` runs it on the 4090 pod (warns over 16 ms). CPU here: IK 7 ms,
@@ -682,15 +628,6 @@ mathematically the same; the drag's poses are bit for bit the same as before. `m
 the solve reuses each step's goal errors. The flesh's Python share lost the per-frame rest transforms (kept on the
 `Skeleton`) and the 700 muscle states (built only when read). CPU, full human: IK 7.1 -> 3.4 ms, reach 1.8 ->
 0.4 ms, flesh 45 -> 42 ms. Compiled code was not needed: the cost was repeated work, not slow maths.
-
-**The whole mouse move** (`orrunfx.app.drag_bench`, run on the 4090 pod by `char-gpu-tests.yml`, numbers as
-notices on the run page): IK and reach on the UI thread, one pose round trip to the live flesh process (pipe
-included) and the posed skin drawn with the viewport's own buffers and mesh shader into a 1920 x 1080, 4x
-multisampled target through the NVIDIA EGL driver (no display), finished on the GPU. The crowd-tier skin is small
-(2,461 points, 4,918 triangles on the human), so the draw is the normals and the upload, not the pixels. Each
-body now keeps its own GPU buffers (`app/gl_body.py`): a paint that draws the same pose again (orbit, highlight,
-Lit's shadow pass, Compare) uploads nothing, where every paint used to upload every body. CPU here: IK 5.6, reach
-0.4, flesh 43 (in process 42, so the pipe costs about 1 ms), draw on software GL 14 ms (not representative).
 
 Still open: breakdown and hold marks, selection sets, tangent handles and an Euler filter in Curves.
 
@@ -770,7 +707,7 @@ in the Pose Lens, Stage only), USD skeletal animation in, tails and wings as fol
 retargets a BVH file onto the character and keys it, one key per scene frame (or every n), in one undo step;
 `char_rig_bvh_limbs` answers both skeletons' limbs and the automatic mapping. The keys carry the body's **root
 track** (scene format 5, `keys[].root = [x, y, z, yaw]`, straight lines between keys): the solver turns and moves
-the whole skeleton by it (the flesh feels the walk), the Pose tool's controls, onion skins, live flesh and the
+the whole skeleton by it (the flesh feels the walk), the Pose tool's controls, onion skins, live skin and the
 playblast are placed on it, and a drag is solved back in the body's own frame. `place` starts the clip where the
 character stands, facing its way. Units and up axis are guessed (`unit`/`up` "auto"). The Pose Lens has a
 **Motion capture** section: Import motion… reads a file, one row per limb of the body picks which limb of the
@@ -811,15 +748,12 @@ normal, velocity, layer (skin, fat, muscle, organ, bone) and owner; a Warp funct
 docs/characters/in-orrun-fx.md M3), hair strands, the field modeler's colliders (FS4) and destruction
 read it. Velocities come from the rig and the muscle sim, so cloth and hair are pushed by a flexing
 muscle, not only by bones. Until A9, the same field is `BodyField(ch).at_pose(world)` (numpy `sdf`,
-`gradient`, rows from `primitives()`), `orrunfx.character.core.rig.field_eval.RowField` (Warp, CPU or CUDA), and
-`orrunfx.character.core.flesh.solver.field_eval` as a Warp function.
+`gradient`, rows from `primitives()`), and `orrunfx.character.core.rig.field_eval.RowField` (Warp, CPU or CUDA).
 
 For hair (docs/HAIR.md) A9 also adds:
 
-- `SkinSheet.triangles`: the posed skin as triangles over sheet particles, so follicles stored as
-  `root_tri` plus `root_uvw` (the binding skin splats use) ride sliding skin. Posed points per frame
-  come from `orrunfx.character.core.flesh.pose.pose_skin` / `simulate_skin`.
-- `SkinSheet.regions` (name to particle indices) and a channel `piloerection:<region>` from 0 to 1
+- Follicles are stored as `root_tri` plus `root_uvw` on the body mesh and follow its posed points.
+- Skin regions (name to points) and a channel `piloerection:<region>` from 0 to 1
   per region (goosebumps, raised fur, quills), keyed in the Dope Sheet like muscle activations (A7)
   and driven by A3 (fear, cold).
 
@@ -852,10 +786,7 @@ Gate A10:
 
 - Anatomy is always rows (round cones), never voxels or tets. A full human is about 11,000 rows and
   22,000 muscle knots.
-- Row culling (flesh.md) applies to the muscle solver too: each knot keeps the rows near it.
 - Damage and sculpted edits are sparse rows or sparse 8^3 correction tiles on top of the recipe.
-- Background and crowd tiers turn the muscle sim off (kinematic muscles, as today) and keep the
-  activation from motion, which is cheap.
 
 ## Hair
 
@@ -874,7 +805,7 @@ commercial use (no SMPL, SKEL, FLAME, AMASS or non-commercial sets).
 | Code | Path |
 | --- | --- |
 | Body plans, automatic muscles, control rig, poses, activation, retargeting | `src/orrunfx/character/core/rig/` |
-| Muscle rod solver, hydrostats, membranes | `src/orrunfx/character/core/flesh/` |
+| Simulated muscle, fat and skin | `src/orrunfx/flesh/`, `src/orrunfx/solid/` |
 | Field strokes for anatomy | `src/orrunfx/fields/` (field nodes), `orrunfx.fields.core` |
 | Commands | `char_rig_*` (Engine methods in `src/orrunfx/character/commands.py`) |
 | Rig workspace, Pose panel, viewport controls, Dope Sheet, onion skins | `src/orrunfx/app/` |

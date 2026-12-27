@@ -52,15 +52,7 @@ def test_infrastructure_nodes_step_aside_for_object_names():
     assert g["nodes"]["tank"]["type"] == "rigid_box" and g["nodes"]["tank1"]["type"] == "tank"
 
 
-def test_old_layouts_carry_over():
-    s = PRESETS["fluid_tank_gate"].build(spacing=0.1)
-    s.node_layout = {"obj:heavy": [5, 6], "solver:rigid": [7, 8], "collider:tank": [9, 10], "output": [11, 12]}
-    n = G.graph_from_scene(s)["nodes"]
-    assert (n["heavy"]["pos"], n["rigid_solver"]["pos"], n["tank"]["pos"], n["output"]["pos"]) == (
-        [5.0, 6.0], [7.0, 8.0], [9.0, 10.0], [11.0, 12.0])  # fmt: skip
 
-
-# -- editing rules ------------------------------------------------------------------------------
 def test_wires_are_type_checked():
     g = G.Graph()
     g.add_node("rigid_box", "a")
@@ -137,7 +129,7 @@ def test_one_output_and_generated_ids():
 def test_validate_catches_bad_files():
     for bad, msg in [
         ({"nodes": {"a": {"type": "teapot", "params": {}, "pos": [0, 0]}}, "links": []}, "unknown type"),
-        ({"nodes": {"a": {"type": "array", "params": {"count": 3}, "pos": [0, 0]}}, "links": []}, "do not match"),
+        ({"nodes": {"a": {"type": "array", "params": {"counts": 3}, "pos": [0, 0]}}, "links": []}, "do not match"),
         ({"nodes": {"a": {"type": "transform", "params": {"translate": [0, 0, 0], "scale": 1.0}, "pos": [0, 0]},
                     "b": {"type": "transform", "params": {"translate": [0, 0, 0], "scale": 1.0}, "pos": [0, 0]}},
           "links": [{"from": "a", "out": "objects", "to": "b", "in": "objects"},
@@ -380,11 +372,11 @@ def test_graph_is_saved_and_loaded(engine, tmp_path):
         Engine().load_scene(str(path))
 
 
-def test_scene_files_from_before_the_graph_still_load(tmp_path):
+def test_a_scene_written_by_hand_without_a_graph_gets_one(tmp_path):
     scene = PRESETS["heavy_splash"].build(spacing=0.1)
     data = scene.to_dict()
     del data["graph"]
-    path = tmp_path / "old.json"
+    path = tmp_path / "by_hand.json"
     path.write_text(json.dumps(data), encoding="utf-8")
     e = Engine()
     e.load_scene(str(path))

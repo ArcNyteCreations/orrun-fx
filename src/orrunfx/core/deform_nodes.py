@@ -162,15 +162,7 @@ def _shrinkwrap(ctx, inputs, p):
 _FILTER_CACHE: dict = {}  # (input key, params) -> (field node, band store): a filter is a grid pass, cook it once
 
 
-_FILTER_PARAMS = {"filter": ParamSpec("Filter", choices=("fillet", "round", "smooth", "laplacian", "gaussian", "median",
-                                                     "redistance"),
-                                  help="fillet: round inside corners only; round: outside corners only; smooth: "
-                                       "mean-curvature flow; laplacian / gaussian: blurs; median: removes specks; "
-                                       "redistance: re-measure the distance (field health)"),
-              "radius": _len("Radius", "Fillet or round radius, or the blur size", 0.0, (0.001, 0.05)),
-              "steps": ParamSpec("Steps", "", 1, 200, 1, 40, 1, 0, integer=True, help="Smooth / laplacian passes"),
-              "cell": _len("Cell", "Grid spacing (0: the part's size / 128)", 0.0, (0.0, 0.01))}  # fmt: skip
-_FILTER2_PARAMS = {**_FILTER_PARAMS,
+_FILTER_PARAMS = {
     "filter": ParamSpec("Filter", choices=("fillet", "round", "chamfer", "chamfer_inside", "smooth", "laplacian", "gaussian",
                                            "median", "redistance"),
                         help="fillet: round inside corners only; round: outside corners only; chamfer: a flat bevel "
@@ -178,16 +170,14 @@ _FILTER2_PARAMS = {**_FILTER_PARAMS,
                              "corner; smooth: mean-curvature flow; laplacian / gaussian: blurs; median: removes "
                              "specks; redistance: re-measure the distance (field health)"),
     "radius": _len("Radius", "Fillet or round radius, the bevel's width along each face, or the blur size", 0.0,
-                   (0.001, 0.05))}  # fmt: skip
+                   (0.001, 0.05)),
+    "steps": ParamSpec("Steps", "", 1, 200, 1, 40, 1, 0, integer=True, help="Smooth / laplacian passes"),
+    "cell": _len("Cell", "Grid spacing (0: the part's size / 128)", 0.0, (0.0, 0.01))}  # fmt: skip
 _FILTER_DEFAULTS = {"filter": "fillet", "radius": 0.01, "steps": 8, "cell": 0.0}
 
 
-@node("field_filter", "Field Filter", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
-      params=_FILTER_PARAMS, defaults=_FILTER_DEFAULTS, summary="{filter}[ {radius}]")  # fmt: skip
-def _filter(ctx, inputs, p):
-    """Run a grid filter on the field and keep the change as a thin correction near the surface: fillet every
-    inside corner at once (the OpenVDB rule), round outside corners, smooth, blur, de-speck or re-measure. Cell
-    sets the grid (finer is slower: the grid is at most 768 cells on a side)."""
+def _corrected(ctx, inputs, p):
+    """The field with a grid filter's change kept as a thin correction near the surface."""
     from ..fields import filters as FL
     from ..fields.model import FieldError, FieldModel
 
@@ -217,9 +207,9 @@ def _filter(ctx, inputs, p):
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
 
 
-@node("field_filter", "Field Filter", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT], version=2, upgrade=dict,
-      params=_FILTER2_PARAMS, defaults=_FILTER_DEFAULTS, summary="{filter}[ {radius}]")  # fmt: skip
-def _filter_v2(ctx, inputs, p):
+@node("field_filter", "Field Filter", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params=_FILTER_PARAMS, defaults=_FILTER_DEFAULTS, summary="{filter}[ {radius}]")  # fmt: skip
+def _filter(ctx, inputs, p):
     """Fillet every inside corner at once (the OpenVDB rule), round outside corners, cut a flat bevel on every outside
     edge (chamfer) or across every inside corner (chamfer_inside), smooth, blur, de-speck or re-measure the field.
     Fillets and bevels are measured to the surface itself: a bevel's own edges are sharp, and every other corner stays
@@ -230,7 +220,7 @@ def _filter_v2(ctx, inputs, p):
 
     kind, radius = p["filter"], float(p["radius"])
     if kind in ("median", "redistance"):
-        return _filter(ctx, inputs, p)  # these keep the corners there are, as corrections do
+        return _corrected(ctx, inputs, p)  # these keep the corners there are, as corrections do
     f = _need(ctx, inputs)
     lo, hi = _bounds(f)
     cell = float(p["cell"]) or float(np.max(hi - lo)) / 128

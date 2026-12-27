@@ -88,28 +88,26 @@ struct FoamSim
     float rate, life, slow, fast, still, quick;  // rate: per second and water particle; the shear's and speed's ranges
     float rise, pad;
 };
-// Open water round a tank (flip/ocean.py OceanTank): past the tank's sides and floor the water moves as the ocean does
+// Open water in patches of full water that place themselves (flip/patches.py): past their sides and floors the water
+// moves as the ocean or river does. The simulated water is the active ones of ``tnx`` x ``tny`` tiles from tile (tx, ty)
+// on, each ``tile`` metres wide.
 struct OceanSim
 {
     float* eta;      // per patch, n x n: height over still water
     float* vel;      // per patch, levels x n x n x 3: velocity at depth deep (level / (levels - 1))^2 under the surface
     uint* spare;     // per particle: free to be used again, then its prefix sum
     uint* spare_sum;
-    uint* want;      // per place in the layer round the tank: water belongs there, then its prefix sum
+    uint* want;      // per place in the layer round the patches: water belongs there, then its prefix sum
     uint* want_sum;
     uint* place;     // the wanted places, close together
     int* cells;      // 3 per cell of that layer (8 places each)
-    uint* count;     // substep number, places left empty (no spare particle), particles in the tank
+    uint* count;     // substep number, places left empty (no spare particle), particles in the patches
     int n, patches, levels, places;
     float s0, s1, s2;                  // the patches' sizes [m]
-    float lx, ly, lz, hx, hy;          // the tank: its sides and floor
     float still, deep, depth;          // still water's height, how deep the table goes, the sea's depth (0: deep water)
-    float ease_width, ease_rate;       // near the sides the tank's water is eased towards the ocean's
-    float inflow;                      // m/s through every side (and the floor, when floor_open): keeps the tank's volume
-    int floor_open;
-    // Patches that place themselves (flip/patches.py): ``tiled`` 1. The simulated water is then the active ones of
-    // ``tnx`` x ``tny`` tiles from tile (tx, ty) on, each ``tile`` metres wide, and not the box lx .. hy.
-    int tiled;
+    float ease_width, ease_rate;       // near the sides the patches' water is eased towards the ocean's
+    int floor_open;                    // the inflow that keeps a patch's volume comes through its floors too
+    int pad;
     float* tiles;    // TILE per tile: floor (over 1e29: not active), its patch, how far it is eased to the water round
                      // it, 1 where its level is counted (nothing solid in it)
     uint* have;      // per patch: particles in its counted tiles
@@ -210,11 +208,10 @@ struct FlipSim
     int has_ocean;
     float still_drag;    // 1/m: a droplet's drag in still air (``drag`` is 0 where a gas solver gives it)
     MgSim* mg;           // the pressure solve's coarser grids, with ``multigrid``
-    int sheet_by_mass;   // cloth meets the water at a point as one mass (see fl_p2g_sheet); 0: scenes before format 22
     int n_flow;          // shapes water comes in or goes out through
+    int has_heat;
     TapSim* tap;
     HeatSim* heat;       // when has_heat
-    int has_heat;
 };
 
 extension FlipSim
@@ -472,7 +469,7 @@ OceanAt ocean_at(OceanSim o, float2 p)
 {
     OceanAt r = {};
     r.p = p;
-    if (o.tiled != 0 && o.use_map != 0) return r;
+    if (o.use_map != 0) return r;
     float size[3] = { o.s0, o.s1, o.s2 };
     for (int c = 0; c < o.patches; c++)
     {
@@ -525,7 +522,7 @@ float4 map_read(OceanSim o, float2 p, out float rise)
 // height of the ocean's surface (a z, still water's included)
 float ocean_top(OceanSim o, OceanAt q)
 {
-    if (o.tiled != 0 && o.use_map != 0) { float up; return map_read(o, q.p, up).x; }
+    if (o.use_map != 0) { float up; return map_read(o, q.p, up).x; }
     float h = o.still;
     for (int c = 0; c < o.patches; c++)
     {
@@ -538,7 +535,7 @@ float ocean_top(OceanSim o, OceanAt q)
 // the ocean's velocity at p (over the surface: the surface's)
 float3 ocean_vel(OceanSim o, OceanAt q, float3 p, float top)
 {
-    if (o.tiled != 0 && o.use_map != 0)
+    if (o.use_map != 0)
     {
         // the height map's flow is the same all the way down; up and down it goes from the bed's slope (no flow through
         // it is up to the bed itself, a collider) to the surface's own speed
@@ -601,40 +598,29 @@ float tiles_inside(OceanSim o, float2 p)
 
 bool outside_tank(OceanSim o, float3 p, float pad)
 {
-    if (o.tiled != 0)
-    {
-        int t = tile_of(o, p.xy);
-        if (!tile_on(o, t) || p.z < o.tiles[TILE * t] + pad) return true;
-        return pad > 0.0 && tiles_inside(o, p.xy) < pad;
-    }
-    return p.x < o.lx + pad || p.x > o.hx - pad || p.y < o.ly + pad || p.y > o.hy - pad || p.z < o.lz + pad;
+    int t = tile_of(o, p.xy);
+    if (!tile_on(o, t) || p.z < o.tiles[TILE * t] + pad) return true;
+    return pad > 0.0 && tiles_inside(o, p.xy) < pad;
 }
 
 // the steady flow in through the tank's sides, on top of the waves'
 float3 ocean_inflow(OceanSim o, float3 p)
 {
     float3 v = float3(0.0);
-    if (o.tiled != 0)
+    int t = tile_of(o, p.xy);
+    if (tile_on(o, t))  // under its floor
     {
-        int t = tile_of(o, p.xy);
-        if (tile_on(o, t))  // under its floor
-        {
-            if (o.floor_open != 0 && p.z < o.tiles[TILE * t]) v.z = o.flow[int(o.tiles[TILE * t + 1])];
-            return v;
-        }
-        for (int a = 0; a < 2; a++)  // towards the active tile beside it
-            for (int e = -1; e <= 1; e += 2)
-            {
-                float2 q = p.xy;
-                q[a] += float(e) * 0.4 * o.tile;
-                int k = tile_of(o, q);
-                if (tile_on(o, k)) v[a] += float(e) * o.flow[int(o.tiles[TILE * k + 1])];
-            }
+        if (o.floor_open != 0 && p.z < o.tiles[TILE * t]) v.z = o.flow[int(o.tiles[TILE * t + 1])];
         return v;
     }
-    if (p.z < o.lz) { v.z = o.floor_open != 0 ? o.inflow : 0.0; return v; }
-    v.x = p.x < o.lx ? o.inflow : (p.x > o.hx ? -o.inflow : 0.0);
-    v.y = p.y < o.ly ? o.inflow : (p.y > o.hy ? -o.inflow : 0.0);
+    for (int a = 0; a < 2; a++)  // towards the active tile beside it
+        for (int e = -1; e <= 1; e += 2)
+        {
+            float2 q = p.xy;
+            q[a] += float(e) * 0.4 * o.tile;
+            int k = tile_of(o, q);
+            if (tile_on(o, k)) v[a] += float(e) * o.flow[int(o.tiles[TILE * k + 1])];
+        }
     return v;
 }
 
@@ -799,7 +785,7 @@ float face_mass(FlipSim s, int ci, int a) { return float(double(s.acc[ACC * ci +
 // Cloth in the water (a porous sheet, solvers/liquid.py): each cloth point's drag impulse on the water, a share
 // per substep, onto the faces around it with the particles' own weights. Added after the particles' momentum
 // (fl_faces), so it is a force, as gravity is, and conserves what the cloth lost.
-// With sheet_by_mass the faces take shares by the water they carry as well, and the cloth reads the water's velocity
+// The faces take shares by the water they carry as well, and the cloth reads the water's velocity
 // with the same shares: all of a point's water speeds up alike. By the weights alone a face at the surface with a
 // splash of water on it took as much as a full one and left at hundreds of m/s, which the cloth then followed.
 [shader("compute")][numthreads(64, 1, 1)]
@@ -820,26 +806,22 @@ void fl_p2g_sheet(uint3 t: SV_DispatchThreadID)
         float3 fx = ga - float3(base);
         float3 w0, w1, w2;
         weights(fx, w0, w1, w2);
-        float share = 1.0;
-        if (s.sheet_by_mass != 0)
+        float m = 0.0;
+        for (int c = 0; c < 27; c++)
         {
-            float m = 0.0;
-            for (int c = 0; c < 27; c++)
-            {
-                int3 o = int3(c % 3, (c / 3) % 3, c / 9);
-                int ci = st.cell(s, base + o);
-                if (ci >= 0) m += wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2) * face_mass(s, ci, a);
-            }
-            if (m <= 0.0) continue;
-            share = 1.0 / m;
+            int3 o = int3(c % 3, (c / 3) % 3, c / 9);
+            int ci = st.cell(s, base + o);
+            if (ci >= 0) m += wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2) * face_mass(s, ci, a);
         }
+        if (m <= 0.0) continue;
+        float share = 1.0 / m;
         for (int c = 0; c < 27; c++)
         {
             int3 o = int3(c % 3, (c / 3) % 3, c / 9);
             int ci = st.cell(s, base + o);
             if (ci < 0) continue;
             float w = wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2);
-            if (s.sheet_by_mass != 0) w *= share * face_mass(s, ci, a);
+            w *= share * face_mass(s, ci, a);
             atomic_add_fixed((Atomic<int64_t>*)(s.acc + ACC * ci + 7 + a), w * J[a], s.mscale);
         }
     }
@@ -2288,7 +2270,7 @@ Sample sample_faces(FlipSim s, float3 x, bool affine)
 
 // phase at x (trilinear over cell centres; unclaimed cells are air)
 // The water's own velocity at x: like sample_faces, over faces that carry water and are not a collider's. full: how much of
-// a cell of water is there (with sheet_by_mass).
+// a cell of water is there.
 float3 water_velocity_at(FlipSim s, float3 x, out float full)
 {
     float3 v = float3(0.0), ws = float3(0.0);
@@ -2309,7 +2291,7 @@ float3 water_velocity_at(FlipSim s, float3 x, out float full)
             uint ff = ci >= 0 ? s.fflag[ci] : 0u;
             if ((ff & (1u << (3 + a))) == 0u || (ff & (1u << a)) != 0u) continue;
             float w = wsel(w0, w1, w2, o.x, 0) * wsel(w0, w1, w2, o.y, 1) * wsel(w0, w1, w2, o.z, 2);
-            if (s.sheet_by_mass != 0) w *= face_mass(s, ci, a);
+            w *= face_mass(s, ci, a);
             v[a] += w * s.u[3 * ci + a];
             ws[a] += w;
         }
@@ -2332,7 +2314,6 @@ void fl_sheet_water(uint3 t: SV_DispatchThreadID)
     if (!is_liquid(s, ci)) return;
     float full;
     float3 u = water_velocity_at(s, x, full);
-    if (s.sheet_by_mass == 0) full = 1.0;
     float* o = s.sheet_out + 4 * i;
     o[0] += u.x * full;
     o[1] += u.y * full;
@@ -2403,7 +2384,7 @@ void push_out(FlipSim s, inout float3 x, inout float3 v)
 // is water, not drops: as drops it would lie in a heap no pressure spreads
 bool on_floor(FlipSim s, float3 x)
 {
-    if (s.n_flow == 0 && (s.has_ocean == 0 || (*s.ocean).tiled == 0)) return false;
+    if (s.n_flow == 0 && s.has_ocean == 0) return false;
     SolidHit h = solid_at(s, x, s.dx, false);
     return h.hit && h.n.z > 0.5;
 }
@@ -2453,13 +2434,9 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
         if (s.has_ocean != 0)
         {
             OceanSim o = *s.ocean;
-            float in_ = o.tiled != 0 ? tiles_inside(o, x.xy) : min(min(x.x - o.lx, o.hx - x.x), min(x.y - o.ly, o.hy - x.y));
-            float w = 1.0 - in_ / o.ease_width;
-            if (o.tiled != 0)
-            {
-                int k = tile_of(o, x.xy);
-                if (k >= 0) w = max(w, o.tiles[TILE * k + 2]);
-            }
+            float w = 1.0 - tiles_inside(o, x.xy) / o.ease_width;
+            int k = tile_of(o, x.xy);
+            if (k >= 0) w = max(w, o.tiles[TILE * k + 2]);
             if (w > 0.0)
             {
                 OceanAt q = ocean_at(o, x.xy);
@@ -2481,7 +2458,7 @@ void fl_g2p(uint3 t: SV_DispatchThreadID)
         drop = false;
         for (int k = 0; k < 9; k++) s.C[9 * i + k] = 0.0;
     }
-    if (drop && s.has_ocean != 0 && s.ocean->tiled != 0 && tiles_inside(*s.ocean, x.xy) < s.dx)
+    if (drop && s.has_ocean != 0 && tiles_inside(*s.ocean, x.xy) < s.dx)
     {
         // at the patch's side the cells beyond hold no water, so still water there reads half empty: it is spray only
         // over the open water's surface (else a row of droplets draws the patch's outline)
@@ -2814,7 +2791,7 @@ void fw_move(uint3 t: SV_DispatchThreadID)
     float ph = phase_at(s, x);
     int kind = ph < 0.15 ? 1 : (ph > 0.85 ? 3 : 2);
     // past the patches of full water the sea or river carries it on: there is nothing in the grid there
-    bool past = s.has_ocean != 0 && s.ocean->tiled != 0 && outside_tank(*s.ocean, x, 0.0);
+    bool past = s.has_ocean != 0 && outside_tank(*s.ocean, x, 0.0);
     float top = 0.0;
     if (past)
     {
@@ -2979,11 +2956,11 @@ void fo_want(uint3 t: SV_DispatchThreadID)
     FlipSim s = *pc.s;
     OceanSim o = *s.ocean;
     int j = int(t.x) + pc.off;
-    if (o.tiled != 0 && j < o.capacity) o.want[j] = 0u;
+    if (j < o.capacity) o.want[j] = 0u;
     if (j >= o.places) return;
     float3 p = place_at(s, o, j);
     o.want[j] = p.z < ocean_top(o, ocean_at(o, p.xy)) ? 1u : 0u;
-    if (o.tiled != 0 && o.want[j] != 0u && (in_part(s, p) || solid_at(s, p, 0.0, true).hit)) o.want[j] = 0u;
+    if (o.want[j] != 0u && (in_part(s, p) || solid_at(s, p, 0.0, true).hit)) o.want[j] = 0u;
 }
 
 [shader("compute")][numthreads(64, 1, 1)]
@@ -3001,7 +2978,7 @@ void fo_fill(uint3 t: SV_DispatchThreadID)
     OceanSim o = *s.ocean;
     int i = int(t.x) + pc.off;
     if (i >= s.n) return;
-    int last = (o.tiled != 0 ? o.capacity : o.places) - 1;
+    int last = o.capacity - 1;
     uint total = o.want_sum[last] + o.want[last];
     if (i == 0)
     {

@@ -436,7 +436,7 @@ class _Snap:
     see Graph.fork, and a restored or loaded scene gets its own copy), so steps share the nodes they did not
     change and taking one does not grow with the graph."""
 
-    __slots__ = ("brick_bytes", "brick_open", "check", "gens", "graph", "graph_bytes", "rest")
+    __slots__ = ("brick_bytes", "brick_open", "check", "gens", "graph", "graph_bytes", "rest", "step")
 
     def __init__(self, rest: bytes, graph: dict | None, check: str | None, gens: tuple = ()):
         self.rest, self.graph, self.check = rest, graph, check
@@ -444,6 +444,7 @@ class _Snap:
         # the brick generations the scene's brick objects use (immutable, shared page by page with the other
         # steps; docs/BRICK_EDITS.md), and the bytes of pages no neighbouring step holds (Engine._trim_undo)
         self.gens = gens
+        self.step = object()  # which edit left this scene: undo and redo hand it on, so coming back to a scene is seen
         self.brick_bytes = 0
         self.brick_open = True
 
@@ -585,6 +586,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         self._gens: dict = {}  # content hash -> brick generation the live scene or an undo step uses
         self.scene_path: Path | None = None  # the file last loaded or saved: relative layer paths start there
         self.autosave_path: Path | None = None
+        self.saved_step: object | None = None  # undo_top() when the scene was last written
         self._autosaved_at = 0.0
         self.autosave_seconds = AUTOSAVE_SIM_SECONDS  # while simulating, at most this often (Preferences)
         self.undo_limit = UNDO_LIMIT  # steps Undo keeps (Preferences > System)
@@ -606,8 +608,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         return snap
 
     def undo_top(self):
-        """The newest undo step (an opaque token), or None: equal tokens mean the scene has not changed."""
-        return self._undo[-1] if self._undo else None
+        """The newest undo step (an opaque token), or None: the same token means the scene has not changed, or that undo and
+        redo came back to it."""
+        return self._undo[-1][1].step if self._undo else None
 
     def _checkpoint(self, label: str) -> None:
         self._undo.append((f"{self.actor}: {label}" if self.actor else label,
@@ -856,6 +859,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             raise CommandError("nothing to undo")
         label, data = self._undo.pop()
         now = self._snap()
+        now.step = data.step
         self._redo.append((label, now))
         changed = self._restore(data, now)
         return {"undone": label, "resimulate": changed, "scene": self.describe_scene()}
@@ -867,6 +871,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             raise CommandError("nothing to redo")
         label, data = self._redo.pop()
         now = self._snap()
+        now.step = data.step
         self._undo.append((label, now))
         changed = self._restore(data, now)
         return {"redone": label, "resimulate": changed, "scene": self.describe_scene()}
@@ -923,7 +928,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             scene = Scene() if preset is None else PRESETS[preset].build(**options)
         except TypeError as e:
             raise CommandError(f"preset {preset!r} does not take those options: {e}") from None
-        if preset is None:  # (a scene that says nothing has the floor, so files from before the switch look as they did)
+        if preset is None:  # (a scene that says nothing has the floor)
             scene.render = replace(scene.render, options={"floor": False})
         _check(V.validate_scene, scene)
         if self.before_open is not None:
@@ -969,8 +974,6 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             _check(V.check_device, values["device"])
         if "repeatable" in values and not isinstance(values["repeatable"], bool):
             raise CommandError("repeatable is true (bit-identical re-runs) or false (fast)")
-        if "cloth_groups" in values and not isinstance(values["cloth_groups"], bool):
-            raise CommandError("cloth_groups is true (a solver per contact group) or false (one solver for the scene)")
         if "cloth_backend" in values and values["cloth_backend"] not in ("auto", "vbd", "zozo", "nedo"):
             raise CommandError(f"cloth_backend must be auto, vbd, zozo or nedo, got {values['cloth_backend']!r}")
         _check(V.check_engine_settings, values)
@@ -1033,9 +1036,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         import_character for InsideOut characters;
         character (package: the root USD layer of a character package from new_character or import_body; keys:
         [{time, pose: {joint: [x, y, z] degrees}}] to animate the skeleton, none = rest pose; tier hero |
-        background | crowd | far; flesh: solver settings to override; position;
-        output mesh | surfels, the final look) -
-        bones, muscles, fat and sliding skin, read back with char_skin and cached by export_cache;
+        background | crowd | far: how fine its skin is drawn; position) -
+        its skin follows its skeleton (flesh_setup gives it simulated muscle, fat and skin), read back with char_skin and
+        cached by export_cache;
         snap (a, a_where, b, b_where: two points that join, e.g. a garment's "panel:edge:k" or a strap's
         "end", b may be a hardware piece; engage_time in s, or omit it and the snap shuts when its halves
         come within distance; release_time opens it again; zozo);
@@ -1318,7 +1321,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                     raise CommandError(str(e)) from None
             self._checkpoint(f"set {name}.{param}")
             if isinstance(obj, Character) and param == "tier" and value != obj.tier and "tissue" in (value, obj.tier):
-                obj.flesh = {}  # simulated flesh has settings of its own names: neither solver knows the other's
+                obj.flesh = {}  # settings belong to simulated flesh alone
             setattr(obj, param, value)
             self._invalidate()
             return self.get_object(name)
@@ -1972,8 +1975,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         """Couple two solvers. mode: one_way, lagged (two-way, one step late), field (source's moving air blows on
         the target, e.g. gas -> cloth) or strong (not yet). rigid or anim -> gas: bodies push the smoke (one_way),
         and the smoke pushes back on rigid bodies (lagged). Characters: character -> liquid and character -> cloth
-        (one_way) keep water and clothes outside the skin; character -> cloth (lagged) also lets tight clothes press
-        into the skin and drag it along (unified cloth solver); rigid -> character (lagged) lets boxes land and rest on it."""
+        (one_way) keep water and clothes outside the skin; clothes also press into simulated flesh (unified cloth solver); rigid -> character (lagged) lets boxes land and rest on it."""
         _check(V.check_choice, mode, V.COUPLING_MODES, "coupling mode")
         known = (*G.SOLVER_KINDS, *SCENE_SOLVERS)
         for k in (source, target):
@@ -2514,7 +2516,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             raise CommandError("workers must be a whole number from 1 to 256")
         if not isinstance(top, int) or not 1 <= top <= 1000:
             raise CommandError("top must be a whole number from 1 to 1000")
-        graph = self.scene.graph or G.graph_from_scene(self.scene)  # an old scene cooks from the graph it implies
+        graph = self.scene.graph or G.graph_from_scene(self.scene)  # a scene built in code cooks from the graph it implies
         if node is not None and node not in graph["nodes"]:
             raise CommandError(f"no node {node!r}; nodes are {sorted(graph['nodes'])}")
         try:
@@ -2595,8 +2597,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
 
     @_guarded(mutates=True)
     def upgrade_node(self, node: str) -> dict:
-        """Move a node to the newest version of its type. Nodes keep the version they were made with, so
-        an old scene behaves as it did; get_node shows version and latest_version. One undo step."""
+        """Move an asset a person made (a node saved from a subnet) to its newest version. A copy keeps the version it was
+        made with until then; get_node shows version and latest_version. One undo step."""
         got: list = []
         self._edit(f"upgrade {node}", lambda g: got.extend(g.upgrade_node(node)))
         return {"node": node, "from_version": got[0], "version": got[1], "params": self.get_node(node)["params"]}
@@ -3269,7 +3271,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         from ..cloth.groups import plan, plan_text
 
         p = plan(self.scene, None, preview)
-        return {"legacy": p.legacy, "text": plan_text(p), "notes": p.notes, "handover": p.handover,
+        return {"text": plan_text(p), "notes": p.notes, "handover": p.handover,
                 "groups": [{"name": g.name, "items": g.items, "tier": g.tier, "backend": g.backend,
                             "label": g.label, "reason": g.reason, "pinned": g.pinned} for g in p.groups]}
 
@@ -3308,6 +3310,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             else:
                 self.scene.save(p)
             self.scene_path = p
+            self.saved_step = self.undo_top()  # an edit may run before the app hears of this
+            if self.autosave_path is not None:  # after a crash the copy names this file, which is as new as the copy
+                self._write_autosave(saved_at=p.stat().st_mtime)
             if keep is not None:  # only once the file that names the stores is on disk
                 from ..unified import genstore
 
@@ -3328,11 +3333,10 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             raise CommandError(f"could not read {p}: {e.strerror or e}") from None
         except (ValueError, RecursionError) as e:  # bad UTF-8, bad JSON, absurd nesting
             raise CommandError(f"{p.name} is not a valid scene file: {str(e)[:200]}") from None
-        notes: list[str] = []
         comp = None
         if isinstance(data, dict) and data.get("compose"):  # a layer: compose its arcs into one flat scene
-            data, comp = self._compose_file(data, p, notes)
-        scene = _check(scene_from_data, data, notes)
+            data, comp = self._compose_file(data, p)
+        scene = _check(scene_from_data, data)
         gens = self._load_bricks(scene, p, comp.store_folders if comp else None)
         if self.before_open is not None:
             self.before_open()
@@ -3350,7 +3354,6 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             out["baked"] = self.after_open()
         if comp is not None:
             out["layers"] = list(comp.layers)
-        out["upgraded"] = notes  # format migrations run on this file ([] when it was already current)
         g = G.Graph(scene.graph) if scene.graph else None
         out["outdated_nodes"] = [k for k, n in g.nodes.items()
                                  if n.get("version", 1) < G.NODE_TYPES[n["type"]].version] if g else []
@@ -3358,16 +3361,14 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             out["broken"] = dict(self._report["broken"])
         return out
 
-    def _compose_file(self, data: dict, p: Path, notes: list) -> tuple[dict, Any]:
+    def _compose_file(self, data: dict, p: Path) -> tuple[dict, Any]:
         """A layer file's data composed with its sublayers and references: the flat scene dict the app works on
         (its ``compose`` block with absolute paths, marked flat) and the composition."""
         from ..scene import compose as C
         from ..scene import fileformat
 
         try:
-            data, done = fileformat.migrate(data)
-            notes.extend(done)
-            comp = C.compose(data, p)
+            comp = C.compose(fileformat.check(data), p)
             block = C.absolute_block(data["compose"], p.parent)
         except C.ComposeError as e:
             raise CommandError(f"{p.name}: {e}") from None
@@ -3613,7 +3614,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             # an edit keeps the frames before the first one it changes (core/simcache.py): the bake carries on from
             # the newest checkpoint before it; another scene's frames, or an edit at frame 0, start over
             try:
-                old = Scene.load(scene_file) if scene_file.exists() and not simcache.made_on_old_rigid(scene_file) else None
+                old = Scene.load(scene_file) if scene_file.exists() else None
             except (OSError, ValueError, KeyError, TypeError):
                 old = None
             kept = simcache.prepare_resume(p, old, self.scene, self.scene.settings.fps)
@@ -3760,7 +3761,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     @_guarded(mutates=False)
     def export_cache(self, path: str, hero: bool = False) -> dict:
         """Write recorded frames as USD (.usda text; .usdc or .usd binary, smaller and faster): rigid bodies as xforms, water as points, each character's
-        simulated skin as an animated mesh (or points for a meshless skin sheet), cloth as meshes with its
+        skin as an animated mesh, cloth as meshes with its
         stitches and fasteners. ``hero`` adds each garment's thick shell (rolled hems, seam ridges, pattern
         UVs) and its fabric surfels, for close-up renders (bigger files)."""
         if not self.recorder or not self.recorder.frames:
@@ -3879,13 +3880,13 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         if self.autosave_path is not None:
             self._write_autosave()
 
-    def _write_autosave(self) -> None:
+    def _write_autosave(self, saved_at: float | None = None) -> None:
         from .. import __version__
         from ..scene import fileformat
 
-        # the scene carries its format header like a saved file, so recovering it never re-runs migrations
-        # meant for older files (a headerless scene reads as format 0)
-        doc = {"orrunfx_autosave": 1, "saved_at": time.time(), "frame": self.frame_now(),
+        # the scene carries its format header like a saved file, so another build doesn't take it for its own
+        doc = {"orrunfx_autosave": 1, "saved_at": time.time() if saved_at is None else saved_at, "frame": self.frame_now(),
+               "scene_path": str(self.scene_path) if self.scene_path else None,
                "scene": {"format": fileformat.header(__version__), **self.scene.to_dict()}}
         gens = _scene_gens(self.scene, self._gens)
         if gens or self._autosave_had_bricks:  # brick stores go beside the recovery file, on the writer thread
@@ -4126,16 +4127,12 @@ def _path(path: Any) -> Path:
     return Path(path)
 
 
-def scene_from_data(data: Any, notes: list | None = None) -> Scene:
-    """Build a Scene from untrusted JSON data (a file, an agent), migrating an older scene format first
-    (scene/fileformat.py). Raises ValueError with the reason; ``notes`` collects the migration steps."""
+def scene_from_data(data: Any) -> Scene:
+    """Build a Scene from untrusted JSON data (a file, an agent). Raises ValueError with the reason, also for a scene of
+    another format (scene/fileformat.py)."""
     from ..scene import fileformat
 
-    if not isinstance(data, dict):
-        raise ValueError("a scene file holds a JSON object")
-    data, done = fileformat.migrate(data)
-    if notes is not None:
-        notes.extend(done)
+    data = fileformat.check(data)
     try:
         scene = Scene.from_dict(data)
     except (TypeError, KeyError, AttributeError, ValueError) as e:

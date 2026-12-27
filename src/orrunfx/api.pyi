@@ -101,9 +101,9 @@ def create_object(kind: str, name: str, **params) -> dict:
     import_character for InsideOut characters;
     character (package: the root USD layer of a character package from new_character or import_body; keys:
     [{time, pose: {joint: [x, y, z] degrees}}] to animate the skeleton, none = rest pose; tier hero |
-    background | crowd | far; flesh: solver settings to override; position;
-    output mesh | surfels, the final look) -
-    bones, muscles, fat and sliding skin, read back with char_skin and cached by export_cache;
+    background | crowd | far: how fine its skin is drawn; position) -
+    its skin follows its skeleton (flesh_setup gives it simulated muscle, fat and skin), read back with char_skin and
+    cached by export_cache;
     snap (a, a_where, b, b_where: two points that join, e.g. a garment's "panel:edge:k" or a strap's
     "end", b may be a hardware piece; engage_time in s, or omit it and the snap shuts when its halves
     come within distance; release_time opens it again; zozo);
@@ -170,8 +170,7 @@ def set_coupling(source: str, target: str, mode: str = 'lagged') -> list[dict]:
     Couple two solvers. mode: one_way, lagged (two-way, one step late), field (source's moving air blows on
     the target, e.g. gas -> cloth) or strong (not yet). rigid or anim -> gas: bodies push the smoke (one_way),
     and the smoke pushes back on rigid bodies (lagged). Characters: character -> liquid and character -> cloth
-    (one_way) keep water and clothes outside the skin; character -> cloth (lagged) also lets tight clothes press
-    into the skin and drag it along (unified cloth solver); rigid -> character (lagged) lets boxes land and rest on it.
+    (one_way) keep water and clothes outside the skin; clothes also press into simulated flesh (unified cloth solver); rigid -> character (lagged) lets boxes land and rest on it.
 
     [group: scene; changes the scene (undoable)]
     """
@@ -379,7 +378,7 @@ def bake(end: int, path: str = '', fresh: bool = False, memory_limit_gb: float =
 def export_cache(path: str, hero: bool = False) -> dict:
     """
     Write recorded frames as USD (.usda text; .usdc or .usd binary, smaller and faster): rigid bodies as xforms, water as points, each character's
-    simulated skin as an animated mesh (or points for a meshless skin sheet), cloth as meshes with its
+    skin as an animated mesh, cloth as meshes with its
     stitches and fasteners. ``hero`` adds each garment's thick shell (rolled hems, seam ridges, pattern
     UVs) and its fabric surfels, for close-up renders (bigger files).
 
@@ -531,8 +530,8 @@ def move_handle(node: str, handle: str, part: str, to: list[float] | None = None
 
 def upgrade_node(node: str) -> dict:
     """
-    Move a node to the newest version of its type. Nodes keep the version they were made with, so
-    an old scene behaves as it did; get_node shows version and latest_version. One undo step.
+    Move an asset a person made (a node saved from a subnet) to its newest version. A copy keeps the version it was
+    made with until then; get_node shows version and latest_version. One undo step.
 
     [group: nodes; changes the scene (undoable)]
     """
@@ -1210,6 +1209,14 @@ def key_objects(objects: list, frame: float, what: str = 'all') -> dict:
     [group: objects; changes the scene (undoable)]
     """
 
+def clear_transforms(objects: list, what: str, frame: float | None = None) -> dict:
+    """
+    Set the location or rotation of several shapes back to 0, or their scale to 1: ``what`` is location, rotation or
+    scale. Keyed ones are keyed at ``frame``. One undo step.
+
+    [group: objects; changes the scene (undoable)]
+    """
+
 def add_constraint(objects: Any, type: str, target: str = '', part: str = '', values: dict | None = None, frame: float = 0.0) -> dict:
     """
     Make objects aim at, travel along or trail behind something; keyed moves of what they follow are followed on every frame.
@@ -1739,15 +1746,6 @@ def export_hair(node: str, path: str, start: int | None = None, end: int | None 
     with melanin per curve (Principled Hair), feathers and scales as ribbon meshes. path ends in .usda (or
     .usdc with usd-core). A still groom writes one frame; give start and end (frames) to write a simulated
     one as time samples. Render it with orrunfx-blender.
-
-    [group: hair; changes the scene (undoable)]
-    """
-
-def export_hair_splats(node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
-    """
-    DEPRECATED since Orrastra 0.1.0-rc.1, removed in 0.3.0: use export_hair instead. Deprecated (core/api.py DEPRECATED): Orrastra Render reads hair as strands now, from the USD curves
-    export_hair writes, and splats are import/export only. A .usda or .usdc path writes those curves (the
-    same as export_hair); a .npz path is refused, since nothing reads hair splats any more.
 
     [group: hair; changes the scene (undoable)]
     """
@@ -2775,18 +2773,10 @@ def sculpt_health(node: str, samples: int = 20000) -> dict:
     Whether the distances round a field's surface are true ones, which trims, bevels, offsets, collisions and
     the view all rely on: {"within": the share of points within 3 cells of the surface where the field changes
     by 0.8 to 1.2 metres a metre, "steepest": its 99th percentile within a cell of the surface (1 is perfect),
-    "healthy": bool, "old_strokes": strokes from before new strokes re-measured theirs, "cell": m}. For a Sculpt
+    "healthy": bool, "cell": m}. For a Sculpt
     Layer it looks where the layer's strokes are, for another field node everywhere on its surface.
 
     [group: sculpt; reads only]
-    """
-
-def sculpt_remeasure(layer: str) -> dict:
-    """
-    Bring a Sculpt Layer from before 2026-12-22 up to date (one undo step): its strokes replay leaving true
-    distances behind, which can move what later strokes did by a fraction of a cell.
-
-    [group: sculpt; changes the scene (undoable)]
     """
 
 
@@ -4079,14 +4069,6 @@ def paint_detail(node: str, detail: int) -> dict:
     [group: paint; changes the scene (undoable)]
     """
 
-def paint_to_nodes(node: str) -> dict:
-    """
-    Turn the paint of an older scene (its layers kept as data in Field Paint) into nodes: a node for every
-    layer, folder, mask and texture, with the same look. New paint is nodes from the start. One undo step.
-
-    [group: paint; changes the scene (undoable)]
-    """
-
 def paint_add_filter(node: str, op: str = 'blur', settings: dict | None = None, channels: list | None = None, opacity: float = 1.0, index: int = -1, mask_of=None) -> dict:
     """
     Add a filter: it changes all the paint under it, and stays a layer you can edit, mask, fade or hide. ``op``
@@ -4723,7 +4705,7 @@ def char_rig_muscle_key(name: str, muscle: str, time: float, value: float, inter
     """
     Key muscle ``muscle`` of character ``name`` at ``time`` (s) to activation ``value`` (0 relaxed .. 1
     fully on; a clench by hand), replacing a key there. With activation "motion" the keyed value holds and
-    the other muscles make up the difference. One undo step.
+    the other muscles make up the difference. It shows on simulated flesh only (flesh_setup). One undo step.
 
     [group: char_body; reads only]
     """
@@ -4769,8 +4751,7 @@ def char_rig_import_bvh(name: str, path: str, start: float = 0.0, mapping: dict 
 def character_sliders(name: str) -> dict[str, Any]:
     """
     The Create area's sliders for a character made in the creator: id, label, panel (body or face), range
-    and value in population SDs (0 = the average of its sex), the measure in cm; plus its sex, height, tier
-    and output. A character imported from a package (no genome) has no sliders.
+    and value in population SDs (0 = the average of its sex), the measure in cm; plus its sex, height and tier. A character imported from a package (no genome) has no sliders.
 
     [group: char_body; reads only]
     """
@@ -4784,7 +4765,7 @@ def character_presets() -> dict[str, Any]:
 
 def character_tiers(name: str = '') -> dict[str, Any]:
     """
-    What each tier makes (mesh detail, surfels, skin binding, flesh sim) and the character's tier.
+    What each tier is for and the character's tier: how fine its skin is drawn.
 
     [group: char_body; reads only]
     """
@@ -4807,7 +4788,7 @@ def list_peoples() -> dict[str, Any]:
     [group: char_body; reads only]
     """
 
-def new_character(name: str, tier: str = 'hero', preset: str = '', seed: int = -1, sex: float = 0.5, output: str = 'mesh', position: list | None = None, people: Any = 'human', age: float = 30.0) -> dict[str, Any]:
+def new_character(name: str, tier: str = 'hero', preset: str = '', seed: int = -1, sex: float = 0.5, position: list | None = None, people: Any = 'human', age: float = 30.0) -> dict[str, Any]:
     """
     Make a character grown from anatomy: sex 0 (female) .. 1 (male); seed >= 0 draws a person from the
     population (stature and every skeleton trait), else the average body of that sex; preset (a body preset
@@ -4835,10 +4816,9 @@ def apply_character_preset(name: str, preset: str, amount: float = 1.0) -> dict[
     [group: char_body; changes the scene (undoable)]
     """
 
-def set_character_outputs(name: str, output: str = '', tier: str = '') -> dict[str, Any]:
+def set_character_outputs(name: str, tier: str) -> dict[str, Any]:
     """
-    The character's final look (output: mesh or surfels) and/or its tier (hero, background, crowd, far).
-    One undo step.
+    The character's tier (hero, background, crowd, far): how fine its skin is drawn. One undo step.
 
     [group: char_body; changes the scene (undoable)]
     """

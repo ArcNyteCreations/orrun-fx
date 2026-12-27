@@ -113,10 +113,10 @@ def test_focus_picks_the_workspace_and_is_kept(app, tmp_path):
     w = make(app, s)
     try:
         scr = w.show_start_screen(checks=CHECKS)
-        scr.focus_buttons["splat"].click()
-        assert w.workspace == "Splat" and s.value("start/focus") == "splat"
+        scr.focus_buttons["poly"].click()
+        assert w.workspace == "Poly" and s.value("start/focus") == "poly"
         scr2 = w.show_start_screen(checks=CHECKS)
-        assert scr2.focus_buttons["splat"].isChecked()
+        assert scr2.focus_buttons["poly"].isChecked()
     finally:
         w.close()
 

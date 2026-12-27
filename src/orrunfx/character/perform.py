@@ -217,7 +217,7 @@ class PerformCommands(DressCommands):
             package, report = P.build(name, spec, characters_dir(), look=bool(look))
         except (ValueError, TypeError) as e:
             raise _err(str(e)) from None
-        self.create_object("character", name, package=package, tier="far", output="mesh",
+        self.create_object("character", name, package=package, tier="far",
                            position=list(position or [0.0, 0.0, 0.0]))  # fmt: skip
         self._creator_label(f"new person {name}")
         return {"name": name, "package": package, "age": spec.age, "sex": spec.sex, "base_layer": spec.base_layer,

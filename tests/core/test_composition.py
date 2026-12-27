@@ -11,6 +11,7 @@ import pytest
 
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.scene import compose as C
+from orrunfx.scene.fileformat import FORMAT_VERSION
 
 
 def _prop(tmp_path, name="prop.orrun", density=800.0):
@@ -84,13 +85,13 @@ def test_sublayer_override_is_sparse_and_follows_the_layer(tmp_path):
 
 
 def test_a_layer_loop_and_a_missing_layer_are_refused(tmp_path):
-    (tmp_path / "a.orrun").write_text(json.dumps({"format": {"name": "orrun-scene", "version": 13},
+    (tmp_path / "a.orrun").write_text(json.dumps({"format": {"name": "orrun-scene", "version": FORMAT_VERSION},
                                                   "compose": {"sublayers": ["b.orrun"]}}))
-    (tmp_path / "b.orrun").write_text(json.dumps({"format": {"name": "orrun-scene", "version": 13},
+    (tmp_path / "b.orrun").write_text(json.dumps({"format": {"name": "orrun-scene", "version": FORMAT_VERSION},
                                                   "compose": {"sublayers": ["a.orrun"]}}))
     with pytest.raises(CommandError, match="loop"):
         Engine().load_scene(str(tmp_path / "a.orrun"))
-    (tmp_path / "c.orrun").write_text(json.dumps({"format": {"name": "orrun-scene", "version": 13},
+    (tmp_path / "c.orrun").write_text(json.dumps({"format": {"name": "orrun-scene", "version": FORMAT_VERSION},
                                                   "compose": {"sublayers": ["gone.orrun"]}}))
     with pytest.raises(CommandError, match="gone.orrun is missing"):
         Engine().load_scene(str(tmp_path / "c.orrun"))
@@ -174,7 +175,7 @@ def test_flat_copy_round_trips_through_the_autosave_shape(tmp_path):
     assert d["compose"]["flat"] is True and d["compose"]["references"][0]["asset"] == str(tmp_path / "prop.orrun")
     (tmp_path / "sub").mkdir()
     rec = tmp_path / "sub" / "recovered.orrun"
-    rec.write_text(json.dumps({"format": {"name": "orrun-scene", "version": 13}, **d}))
+    rec.write_text(json.dumps({"format": {"name": "orrun-scene", "version": FORMAT_VERSION}, **d}))
     e = Engine()
     e.load_scene(str(rec))
     assert "c1:crate" not in _boxes(e)

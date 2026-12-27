@@ -37,6 +37,27 @@ def _free_new_windows():
     yield from free_windows_made_here()
 
 
+@pytest.fixture(autouse=True)
+def _let_go_of_the_mouse():
+    """Qt remembers the buttons and keys test clicks hold down, for the whole process: ``QTest.mouseDClick`` never lets go of its
+    button, and a key pressed with Shift leaves Shift held. The next test then clicks in the middle of a drag."""
+    yield
+    from PySide6.QtCore import Qt
+    from PySide6.QtTest import QTest
+    from PySide6.QtWidgets import QApplication, QWidget
+
+    if QApplication.instance() is None:
+        return
+    held, keys = QApplication.mouseButtons(), QApplication.keyboardModifiers()
+    if held == Qt.MouseButton.NoButton and keys == Qt.KeyboardModifier.NoModifier:
+        return
+    w = QWidget()
+    for b in (Qt.MouseButton.LeftButton, Qt.MouseButton.MiddleButton, Qt.MouseButton.RightButton):
+        if held & b or b == Qt.MouseButton.LeftButton:  # (a release says that no key is held either)
+            QTest.mouseRelease(w, b, Qt.KeyboardModifier.NoModifier)
+    w.deleteLater()
+
+
 @pytest.fixture
 def undrawn_water(vulkan, monkeypatch):
     """For window tests that load a tank but look at the window, not the water: it is simulated, without the surface the

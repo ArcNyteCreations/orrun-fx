@@ -101,9 +101,9 @@ class FleshPanel(QWidget):
         self.remove_btn = QPushButton("Switch off")
         self.remove_btn.setToolTip("Back to the normal skin; the fitted anatomy is kept for next time")
         self.remove_btn.clicked.connect(lambda: self._send("flesh_remove"))
-        row.addWidget(self.setup_btn, 1)
+        lay.addWidget(self.setup_btn)  # a row of its own: the four side by side are wider than the sidebar
         for b in (self.draft_btn, self.final_btn, self.remove_btn):
-            row.addWidget(b)
+            row.addWidget(b, 1)
         lay.addLayout(row)
 
     def _layer_rows(self, lay) -> None:

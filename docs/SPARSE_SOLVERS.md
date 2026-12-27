@@ -48,19 +48,8 @@ the 4090 gate runs listed in each PR.
 | Cloth (ZOZO, hero) | Runs in its own process, one solve for all cloth | n/a | Skip whole frames when every garment and collider is still; inside ZOZO only with our fork (zozo-fork), later | later |
 | Metal sheets (own XPBD shell) | Every sheet every substep, dented and still or not | (follows vertex count) | Solver sleeps once every sheet is still; wakes when a collider comes near | done |
 | Hair and fur (fibre solver, one thread per fibre) | Every fibre every substep, hanging still or not | (follows fibre count) | Per-fibre sleep inside the kernel: a still fibre returns at once, wakes when its root or the body moves | done |
-| Muscle rods (MuscleSim) | All 7,810 knots every substep even when the pose holds | full body 160 ms a frame on CPU, 5.5 ms on the 4090 | Skip the frame when the pose and activation hold and the knots are still | done |
 | Field modeling | Already sparse: 8³ bricks touching the surface | n/a | Nothing to do now | n/a |
 
-## Muscle sleeping
-
-`orrunfx.character.core.flesh.muscle_sim.MuscleSim`. When the pose (bone transforms) and the activations are the same as
-last frame and every knot has moved slower than 5 mm/s for 0.25 s, the sim sleeps: `set_pose` and
-`step_frame` return at once and the knots stay where they are. Any pose or activation change wakes it in
-the same call, before the solve. A full body keeps 2-3 mm/s of contact jitter forever, so the speed limit
-sits above that. `MuscleSimSettings(sleep=False)` turns it off.
-
-Gate (CPU, full body, 710 muscles, 7,810 knots, held pose): 181 ms a frame before, 0.008 ms asleep; the knots
-differ from a never-sleeping run by at most 0.45 mm (the jitter it stops).
 ## Metal sheet sleeping
 
 `solvers/metal_shell.py`. When every vertex of every sheet has moved slower than 1 mm/s for 0.5 s the
@@ -85,7 +74,7 @@ Gate (CPU, 4 still curtains): 894 ms a frame before, 0.2 ms asleep.
 
 ## Hair sleeping
 
-`hair/solver.py`, Fibre Solver node version 3 (versions 1 and 2 never sleep, so old scenes replay as saved).
+`hair/solver.py`, the Fibre Solver node's "Sleep when still".
 Sleep is per fibre, inside the one-thread-per-fibre kernel: a fibre whose points have all moved slower
 than 1 mm/s for 0.5 s stops and returns at once on later substeps. It wakes when its root moves or turns,
 when the body moves, or when gravity, the wind or the air drag changes. Sleepers also wake when the gas wind at any of their points changes by more than 5 cm/s (checked in the

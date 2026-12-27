@@ -4,7 +4,6 @@ the ground, and detail along the camera's way (docs/plans/rocks-and-ground.md, a
 
 from __future__ import annotations
 
-import copy
 import pickle
 import time
 from dataclasses import replace
@@ -241,18 +240,6 @@ def test_bare_rock_between_the_cliffs_is_cracked_too_and_grass_is_not(hills):
     assert np.abs(a - b)[rock > 0.5].max() > 0.1
 
 
-def test_a_file_from_before_cliff_detail_keeps_its_look():
-    g = G.Graph()
-    g.add_node("terrain_to_field", "ground")
-    assert g.nodes["ground"]["params"]["crags"] == g.nodes["ground"]["params"]["stones"] == 1.0
-    d = copy.deepcopy(g.data)
-    for k in ("crags", "crags_size", "stones"):
-        del d["nodes"]["ground"]["params"][k]
-    old = G.Graph(d)
-    old.validate()
-    assert old.nodes["ground"]["params"]["crags"] == old.nodes["ground"]["params"]["stones"] == 0.0
-
-
 def test_stones_gather_at_the_foot_of_cliffs(mesas):
     from orrunfx.terrain.scatter import point_layers
 
@@ -487,13 +474,6 @@ def test_building_again_keeps_a_follow_camera_of_your_own():
     e.terrain_build(size=64.0, cell=2.0, follow_view=True, node="m")
     assert feeds() == ["mine"] and e.scene.graph["nodes"]["mine"]["params"]["live"] is True
     assert sum(n["type"] == "follow_camera" for n in e.scene.graph["nodes"].values()) == 1
-
-
-def test_every_node_with_a_newer_version_can_be_upgraded():
-    for name, versions in G.NODE_VERSIONS.items():
-        for v, t in versions.items():
-            if t.upgrade is not None and v - 1 in versions:
-                assert set(t.upgrade(dict(versions[v - 1].defaults))) == set(t.params), f"{name} {v}"
 
 
 def test_a_zoom_alone_keeps_its_keys():

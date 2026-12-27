@@ -58,13 +58,13 @@ def main() -> None:
     """Measure the photos again (after a change to relief_fit's statistics, crops or photos)."""
     from PIL import Image
 
-    from orrunrender.bench import fr7, fr7_grown
+    from orrunrender.bench import fr7, photo_stats
 
     got = {}
     for name in F.PHOTO_OF.values():
-        folder, file = fr7_grown.PHOTOS[name][0].split("/commons/")[1].rsplit("/", 1)
+        folder, file = photo_stats.PHOTOS[name][0].split("/commons/")[1].rsplit("/", 1)
         url = f"https://thumb.wikimedia.org/wikipedia/commons/thumb/{folder}/{file}/3840px-{file}"
-        path = fr7_grown._fetch_patiently(fr7._fetch, url, fr7.cache_dir() / "photos-3840" / file)
+        path = photo_stats.fetch_patiently(fr7._fetch, url, fr7.cache_dir() / "photos-3840" / file)
         got[name] = np.asarray(Image.open(path).convert("RGB"), np.uint8)
     TARGETS.write_text(json.dumps(F.targets_of(got), indent=1) + "\n", encoding="utf-8")
 

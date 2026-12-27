@@ -132,7 +132,8 @@ def scene(together=True):
     from orrunfx.scene.scene import GasDomain, GasSource, LiquidBody, MpmBody, Scene, Tank
 
     s = Scene()
-    s.settings.sims_together = together
+    if not together:
+        s.sim_scene = {"off": ["sand_air", "water_air", "sand_water"]}
     s.tank = Tank((0, 0, 0), (0.8, 0.4, 0.8))
     s.liquid_bodies.append(LiquidBody("water", lo=(0, 0, 0), hi=(0.8, 0.4, 0.24), cell=0.05))
     s.mpm_bodies.append(MpmBody("sand", "sand", "box", (0.55, 0.1, 0.5), (0.7, 0.25, 0.6)))

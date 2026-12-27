@@ -561,6 +561,7 @@ class RenderSettingsDialog(QDialog):
         page = QWidget()
         form = QFormLayout(page)
         form.setSizeConstraint(QFormLayout.SizeConstraint.SetNoConstraint)  # as narrow as the card it is in
+        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)  # large text: the field goes under its name
         self.tabs.addTab(_scrolled(page), "Main")
         self.width_box = self._spin(rs.width, 16, 16384)
         self.height_box = self._spin(rs.height, 16, 16384)
