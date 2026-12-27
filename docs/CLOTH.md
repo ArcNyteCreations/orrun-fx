@@ -396,7 +396,8 @@ off the mesh itself:
   then starts as a bent tube around that line (`Panel.spine`, `pattern.spine_points`): each row goes
   round the arm where it will sit, the line is rounded until it bends no tighter than the tube is wide
   (so rows do not cross inside the elbow), and the frame is carried down the line without twist. A
-  sleeve cap's front half is found from the cap itself, since a real arm reaches forward.
+  sleeve that goes over another starts all but closed round it, wider than it is cut, and draws in: through an
+  open seam the loose sleeve would hang out below the arm and be sewn in outside. A sleeve cap's front half is found from the cap itself, since a real arm reaches forward.
 
 On the InsideOut base body a sleeveless top, tops with short, elbow or long sleeves (with or without a
 hood), a skirt, trousers, a cape, and a top with trousers and a belt all sew shut (seams 2 to 12 mm

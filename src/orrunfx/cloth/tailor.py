@@ -95,7 +95,8 @@ def _padding(o: O.Outfit, p: O.Piece, out: O.Built) -> tuple[float, float]:
             continue
         thick = 0.012 if q.quilt else 0.008 if (q.material or "").startswith("mail") else mats.sheet(q.material or O.DEFAULT_SHEET["top"]).thickness + 0.002  # (and its folds)
         trunk += thick
-        arm += thick if q.sleeves != "none" and q.sides != "open" else 0.0
+        if q.sleeves != "none" and q.sides != "open":
+            arm += 1.5 * thick if q.quilt else thick  # quilting bunches up under the arm: the armhole over it is cut for half as much again
     return trunk, arm
 
 
@@ -310,10 +311,13 @@ def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band:
     for side, (r, hem) in laid.items():
         sleeve = next(q for q in panels if q.name == f"sleeve_{side}")
         path = f.arm_path(side)
+        over = bool(sleeve.spine) and len(sleeve.spine[0]) > 4  # it goes over another sleeve, and starts all but closed as this one does
         if p.cuffs == "turned":  # a second tube outside the sleeve, sewn to its hem
             w0, w1 = b.wrist + 0.012, b.wrist + (b.wc - b.wrist) * tall / b.sleeve + 0.025
             q = [(-w0 / 2, 0.0), (w0 / 2, 0.0), (w1 / 2, tall), (-w1 / 2, tall)]
             cuff = Panel(f"cuff_{side}", q, position=sleeve.position, rotation=sleeve.rotation, wrap_radius=r + PLY, material=mat, spine=sleeve.spine)
+            if over:
+                cuff.spine = O.closed_tube(sleeve.spine, r + PLY, [0.0, tall], [w0, w1])
             if sleeve.spine is None:
                 n = O.euler_matrix(sleeve.rotation)[:, 2]
                 cuff.position = _v3(np.asarray(sleeve.position, float) + n * PLY)
@@ -326,6 +330,8 @@ def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band:
                          wrap_radius=r, material=mat, stiffness=4.0)  # fmt: skip
             if path is not None:
                 cuff.spine = O.spine(path, hem + tall + 0.008, hem - 0.02)
+                if over:
+                    cuff.spine = O.closed_tube(cuff.spine, r, [0.0], [band])
             panels.append(cuff)
             seams.append(Seam(cuff.name, 2, sleeve.name, 0, reverse=True))
         seams.append(Seam(cuff.name, 1, cuff.name, 3))

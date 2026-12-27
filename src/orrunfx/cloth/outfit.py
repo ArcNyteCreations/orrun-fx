@@ -644,6 +644,7 @@ class Block:
         return (self.va + self.hw * self.va / self.fh) if self.fh > 1e-6 else None
 
 
+SLIT = 0.02  # left open under the arm where a sleeve over another starts [m]
 CUFF = 0.07  # how tall a cuff is, on a person 1.75 m tall [m]
 
 
@@ -803,6 +804,13 @@ def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, 
             # on a real arm the tube follows the arm's own line, round the elbow: the row at pattern
             # height v goes round the arm (end - push * v) along it from the shoulder
             sleeve.spine = spine(path, end, t_side, push)
+            if least and not mat.startswith("mail"):
+                # the sleeve under this one hangs loose below the arm: through an open seam it would hang out, and be sewn in outside. So
+                # the tube starts all but closed round it, wider than it is cut, and draws in (mail can't be stretched)
+                # near the armpit it stays open, clear of the cloth bagged there
+                heights = sorted({at[0] for at in sleeve.spine} | {length - 0.12 * b.scale, length - 0.02 * b.scale})
+                line = [(v, *(float(np.interp(v, *zip(*sorted((at[0], at[k]) for at in sleeve.spine), strict=True))) for k in (1, 2, 3))) for v in heights]
+                sleeve.spine = [(*at[:4], at[4] if at[0] <= length - 0.12 * b.scale else 1.0) for at in closed_tube(line, r_s, [0.0, length], [wrist, wc])]
         panels.append(sleeve)
         seams.append(Seam(f"sleeve_{side}", 1, f"sleeve_{side}", 4))  # underarm
         # cap halves to the front and back armholes of this side
@@ -817,7 +825,12 @@ def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, 
     return laid
 
 
-def spine(path: np.ndarray, hem: float, start: float, push: float = 1.0) -> list[tuple[float, float, float, float]]:
+def closed_tube(line: list, r: float, v: list[float], width: list[float]) -> list[tuple[float, ...]]:
+    """A spine whose panel, ``width`` across at the pattern heights ``v``, starts wide enough to go round a tube of radius ``r`` but for a slit."""
+    return [(*at[:4], round(max(1.0, (2 * math.pi * r - SLIT) / float(np.interp(at[0], v, width))), 4)) for at in line]
+
+
+def spine(path: np.ndarray, hem: float, start: float, push: float = 1.0) -> list[tuple[float, ...]]:
     """The line a sleeve is rolled round: the row at pattern height v goes round the arm ``hem - push * v`` along
     it from the shoulder."""
     along = np.unique(np.concatenate([path[:, 0], [max(start - 0.04, 0.0), min(hem + 0.04, path[-1, 0])]]))

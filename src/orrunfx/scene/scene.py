@@ -221,7 +221,8 @@ class Panel:
     ``rings`` (each: v, centre x, centre y, half width, half depth, angle from, angle to) lays each
     row around the body's parts instead, as for trousers (see ``pattern.arrange``).
     ``spine`` (each: v, x, y, z) rolls the panel around a bent tube of ``wrap_radius`` whose centre line
-    goes through those points, as for a sleeve on an arm bent at the elbow (``pattern.spine_points``).
+    goes through those points, as for a sleeve on an arm bent at the elbow (``pattern.spine_points``); a fifth
+    number starts the row there that many times wider than it is cut.
     ``path`` (world x, y points) lays every row along that line by arc length from the outline's
     leftmost u instead, keeping the height ``place`` gives: a belt that winds round and overlaps itself.
     ``holes`` (each: u, v, size) punches square holes through the panel, as a belt's for a buckle's prong.
@@ -247,7 +248,7 @@ class Panel:
     stiffness: float = 1.0  # how many times its fabric's own stiffness against bending
     cone_apex: float | None = None
     rings: list[tuple[float, ...]] | None = None
-    spine: list[tuple[float, float, float, float]] | None = None
+    spine: list[tuple[float, ...]] | None = None
     path: list[tuple[float, float]] | None = None
     holes: list[tuple[float, float, float]] | None = None  # (u, v, size): square holes, e.g. for a prong
     curves: list[tuple[float, float, float, float, float]] | None = None  # (edge, c1u, c1v, c2u, c2v): Bézier edges

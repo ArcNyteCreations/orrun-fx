@@ -456,7 +456,32 @@ def test_a_coat_is_cut_wider_for_what_is_under_it(people):
         return {p.name: np.ptp(np.asarray(p.outline), axis=0)[0] for p in g.panels}
 
     alone, over = coat([]), coat([{"kind": "top", "name": "gambeson", "quilt": 0.04, "material": "canvas", "sleeves": "long"}])
-    assert 0.02 < over["back"] - alone["back"] < 0.08 and 0.03 < over["sleeve_l"] - alone["sleeve_l"] < 0.12
+    assert 0.02 < over["back"] - alone["back"] < 0.08 and 0.03 < over["sleeve_l"] - alone["sleeve_l"] < 0.14
+
+
+@pytest.mark.parametrize("cuffs", ["none", "turned", "band"])
+def test_a_sleeve_over_another_starts_all_but_closed_round_it(people, cuffs):
+    """Through an open seam a loose sleeve hangs out below the arm, and is sewn in outside."""
+    e = engine_with(people, "Bo")
+
+    def slits(under):
+        e.dress(outfit={"pieces": [*under, {**COAT, "name": "coat", "cuffs": cuffs}]}, character="Bo")
+        g = next(g for g in e.scene.garments if g.name.endswith("_coat"))
+        m = build(g)
+        names = [p.name for p in g.panels]
+        found = {}
+        for p in ("sleeve_l", "cuff_l"):
+            if p in names:
+                k = m.vertex_panel[m.seam_pairs] == names.index(p)
+                low = m.seam_pairs[k.all(1)]
+                low = low[m.rest[low[:, 0], 1] < 0.15]  # the seam under the arm, up to the elbow
+                found[p] = np.linalg.norm(m.positions[low[:, 0]] - m.positions[low[:, 1]], axis=1).max()
+        return found
+
+    alone = slits([])
+    over = slits([{"kind": "top", "name": "shirt", "sleeves": "long"}])
+    assert len(over) == (1 if cuffs == "none" else 2)
+    assert alone["sleeve_l"] > 0.05 and all(0.005 < v < 0.03 for v in over.values()), (alone, over)
 
 
 @pytest.mark.parametrize("kind", ["knife", "box"])
