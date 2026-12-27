@@ -34,7 +34,7 @@ KIND_WORDS = {"impact": "impact", "scrape": "scrape", "slide": "slide", "roll": 
 # material families, the words the model hears (physical preset -> sound word)
 FAMILY = {
     "metal": ("steel", "sheet_steel", "structural_steel", "steel_plate", "cast_iron", "iron", "brass", "aluminium",
-              "aluminum", "aluminium_sheet", "titanium", "metal", "metal_thin"),
+              "aluminum", "aluminium_sheet", "titanium", "metal", "metal_thin", "mail", "mail_light"),
     "wood": ("wood", "timber", "oak", "pine", "plywood", "wood_floor"),
     "stone": ("concrete", "brick", "rock", "stone", "granite", "marble", "cobblestone", "tile", "ceramic", "asphalt"),
     "glass": ("glass", "ice"),
