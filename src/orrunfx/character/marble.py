@@ -112,7 +112,7 @@ def paint(p: np.ndarray, below: np.ndarray, m: dict, seed: int = 0, eyes: np.nda
     if m["veins"] > 0 and m["vein_places"] > 0:
         # a few places have veins, the rest is clean; there a vein runs where a noise passes nought and thins out with the next one
         much = noise(q * 0.33, seed + 85)
-        edge = np.float32(0.62 - 1.24 * m["vein_places"])
+        edge = 0.62 - 1.24 * m["vein_places"]
         here = _step(edge, edge + 0.22, much)
         some = np.nonzero(here > 0)[0]
         line = np.zeros(len(q), np.float32)
