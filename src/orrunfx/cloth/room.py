@@ -21,7 +21,7 @@ def _places(f: Frame) -> dict[str, tuple[np.ndarray, np.ndarray, float]]:
     up = np.array([0.0, 0.0, 1.0])
     out = {
         n: (np.array([f.cx, f.cy, z]), up, 0.45)
-        for n, z in (("chest", f.z_chest + 0.02), ("waist", f.z_waist), ("hips", 0.6 * f.z_crotch + 0.4 * f.z_hip))
+        for n, z in (("chest", f.z_chest + 0.02), ("waist", f.z_waist), ("hips", f.z_seat))
     }
     path = f.arm_path("l")
     if path is not None:
@@ -90,7 +90,9 @@ def girths(
 
 def too_big(o: Outfit, name: str, sizes: dict[str, dict[str, float]]) -> list[str]:
     """What has more room over the layer under it than its cut should give. ``sizes``: ``girths``, pieces from the inside out."""
-    faults = []
+    from .tailor import thick
+
+    faults, padding = [], {f"{name}_{p.name or p.kind}": thick(p) for p in o.pieces if p.kind in ("top", "pants")}
     for p in o.pieces:
         g = f"{name}_{p.name or p.kind}"
         if p.kind not in ("top", "pants") or p.sides == "open":
@@ -104,7 +106,9 @@ def too_big(o: Outfit, name: str, sizes: dict[str, dict[str, float]]) -> list[st
                 and p.flare
             ):
                 continue
-            under = max(list(row.values())[: list(row).index(g)])
+            below = max(list(row)[: list(row).index(g)], key=lambda n: row[n])
+            # both are measured along the middle of their thickness
+            under = row[below] + np.pi * (padding[g] + padding.get(below, 0.0))
             most = EASE[CUT_AS.get(level, level)][(p.sleeve_fit if "arm" in level else None) or p.fit] + FOLDS
             if row[g] - under > most:
                 faults.append(f"{g}: {100 * (row[g] - under):.0f} cm of room at the {level} (at most {100 * most:.0f})")

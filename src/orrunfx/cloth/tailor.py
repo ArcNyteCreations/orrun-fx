@@ -86,21 +86,27 @@ def belted(f: O.Frame, prof: O.Profile, out: O.Built) -> None:
         prof.add(lambda vv, z=z, half=half: z - half + np.asarray(vv), lambda vv, r=r: np.full(np.shape(vv), r), np.linspace(0.0, 2 * half, 5))
 
 
+def thick(p: O.Piece) -> float:
+    """How thick a piece is as worn: quilting's padding and mail's rings, not only its cloth [m]."""
+    if p.quilt:
+        return 0.008
+    return 0.005 if (p.material or "").startswith("mail") else mats.sheet(p.material or O.DEFAULT_SHEET[p.kind]).thickness + 0.001  # (and its folds)
+
+
 def _padding(o: O.Outfit, p: O.Piece, out: O.Built) -> tuple[float, float]:
     """How thick the tops already made are, one on the other, round the trunk and round the arms [m]. A person's only: a mannequin's outfits
     keep the cut they always had."""
     if not o.character:
         return 0.0, 0.0
     made = {g.name for g in out.garments}
-    trunk = arm = 0.5 * (0.008 if p.quilt else 0.005 if (p.material or "").startswith("mail") else 0.0)  # its own thickness lies inside its cut
+    trunk = arm = 0.5 * thick(p) if p.quilt or (p.material or "").startswith("mail") else 0.0  # its own thickness lies inside its cut
     for q in o.pieces:
         if q is p or q.kind != "top" or f"{o.name}_{q.name or 'top'}" not in made:
             continue
-        thick = 0.008 if q.quilt else 0.005 if (q.material or "").startswith("mail") else mats.sheet(q.material or O.DEFAULT_SHEET["top"]).thickness + 0.001  # (and its folds)
-        trunk += thick
+        trunk += thick(q)
         if q.sleeves != "none" and q.sides != "open":
             # quilting bunches up under the arm: the armhole over it is cut for half as much again (mail gives way by itself)
-            arm += 1.5 * thick if q.quilt and not (p.material or "").startswith("mail") else thick
+            arm += 1.5 * thick(q) if q.quilt and not (p.material or "").startswith("mail") else thick(q)
     return trunk, arm
 
 
@@ -184,7 +190,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
     panels.append(O._wrap_panel("back", back, mat, f, False, R, b.apex, b.h, b.z_top))
     for q in panels:
         q.curves = b.bends(bn if q.name == "back" else fn)
-        q.inner_darts = b.darts({"front_l": (1,), "front_r": (-1,)}.get(q.name, (-1, 1)))
+        q.inner_darts = b.darts(q.name)
         if q.name == "front_r":
             q.curves = [(e, -c, vc, -a, va) for e, c, vc, a, va in q.curves]  # (mirrored)
     if o.character and out.garments and p.sides != "open":
