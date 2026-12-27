@@ -80,7 +80,6 @@ def tween_pose(c, lim, f: float, amount: float, mode: str = "tween", joints: lis
     if joints is not None:
         keep = ~np.isin(lim._dof_joint, [lim.sk.index(j) for j in joints])
         q1[keep], r1 = q[keep], r
-    q1 = np.clip(q1, lim.range_lo, lim.range_hi)
     if not lim.allowed(q1):
         q1 = np.asarray(lim.project(q1), float).reshape(-1)
     if joints is None:  # bending joints part of the way sinks or lifts feet that stand at both keys
@@ -191,8 +190,9 @@ class AnimTools:
         """(character, limits, character frames per scene frame)."""
         from .commands import _rig_limits
 
-        lim = _rig_limits(self._rig_character(name)["package"])
+        self._rig_character(name)
         c = self._find(name)
+        lim = _rig_limits(c.package, c.limits)
         return c, lim, float(c.fps) / float(self.scene.settings.fps)
 
     def _tools_span(self, c, start, end, s: float) -> tuple[float | None, float | None]:
@@ -213,7 +213,7 @@ class AnimTools:
         except (KeyError, TypeError, ValueError) as e:
             raise _err(f"{c.name}: {e}") from None
         self._checkpoint(label)
-        for n in ("keys", "channels", "layers", "contacts", "live", "speech", "hairstyle", "outfit", "armor", "hide", "package", "tier", "flesh", "activation"):
+        for n in ("keys", "channels", "layers", "contacts", "live", "speech", "hairstyle", "outfit", "armor", "hide", "package", "tier", "flesh", "activation", "limits", "rig"):
             if n in fields:
                 setattr(c, n, getattr(fresh, n))
         self._tools_done(c)
@@ -270,7 +270,7 @@ class AnimTools:
         from ..solvers.character import pose_at, pose_dofs, root_at
 
         t = f / c.fps
-        return pose_dofs(lim, pose_at(c, t, lim)), np.array(root_at(c, t) or (0.0,) * 4, float)
+        return np.array(pose_dofs(lim, pose_at(c, t, lim)), float), np.array(root_at(c, t) or (0.0,) * 4, float)
 
     def _tools_pins(self, c, lim, f: float, q, root, pins):
         """The pins of a drag, in the skeleton's frame: named joints where they are, or the planted feet; and what the
@@ -315,8 +315,10 @@ class AnimTools:
         either side live (anim_inbetween). Answers the distance left (m), how far a pin
         moved (m), the pose, the root and what was held. One undo step."""
         from .core.rig import fullbody as FB
+        from .core.rig.freedom import locked
 
         from .motion import turn
+        from .rig_settings import locked_at
 
         c, lim, s = self._tools_on(name)
         f = _finite("frame", frame) * s
@@ -334,7 +336,7 @@ class AnimTools:
         # feet that merely stand may go onto their toes in a deep crouch; what was asked to stay, stays flat
         firm = {str(j) for j in pins or ()} | {x["joint"] for x in c.contacts
                                                if x["state"] == "hold" and x["start"] - SNAP <= f <= x["end"] + SNAP}  # fmt: skip
-        r = FB.pull(lim, q, joint, self._tools_in(c, root, target), held, firm=firm, balance=bool(balance))
+        r = FB.pull(locked(lim, q, locked_at(c.rig, lim)), q, joint, self._tools_in(c, root, target), held, firm=firm, balance=bool(balance))
         root = root + [*(turn(root[3]) @ r.shift), 0.0]
         out = {"name": name, "frame": float(frame), "joint": joint, "left": round(r.error, 5),
                "pin_moved": round(r.pin_error, 5), "pose": lim.as_pose(r.q), "root": [round(float(x), 6) for x in root],
@@ -525,7 +527,7 @@ class AnimTools:
                 full.live = []
                 full.keys = [type(c.keys[0])(k["time"], {j: tuple(v) for j, v in k["pose"].items()},
                                              tuple(k["root"]) if "root" in k else None)
-                             for k in _per_joint(_rig_limits(c.package), keys)]  # fmt: skip
+                             for k in _per_joint(_rig_limits(c.package, c.limits), keys)]  # fmt: skip
                 chans, how = dict(full.channels), blend or "channels"
                 new = {t: _one_kind(_merged(c.channels.get(t), chans.get(t), ks), ks) for t, ks in new.items()}
                 rest = []

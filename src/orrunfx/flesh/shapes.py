@@ -76,7 +76,7 @@ def follows(name):
 
 
 MID = ("pelvis", "loin", "chest", "neck", "skull")
-SIDE = ("clavicle", "scapula", "humerus", "forearm", "hand", "thigh", "shank", "foot")
+SIDE = ("clavicle", "scapula", "humerus", "forearm", "hand", "thigh", "shank", "foot", "kneecap")
 PARTS = [*MID, *(f"{s} {k}" for s in ("left", "right") for k in SIDE)]
 _JOINT = {"clavicle": ("clavicle",), "humerus": ("uparm",), "forearm": ("lowarm",), "hand": ("wrist", "thumb", "index", "middle", "ring", "pinky"),
           "thigh": ("upleg",), "shank": ("lowleg",), "foot": ("foot", "talocrural", "subtalar", "transversetarsal", "ball")}
@@ -98,7 +98,7 @@ def of_joint(name):
 def of_bone(name):
     side = "right " if "right" in name.lower() else "left "
     for keys, part in ((("clavicle",), "clavicle"), (("scapula",), "scapula"), (("humerus",), "humerus"), (("radius", "ulna"), "forearm"),
-                       (("femur",), "thigh"), (("patella", "tibia", "fibula"), "shank")):
+                       (("femur",), "thigh"), (("patella",), "kneecap"), (("tibia", "fibula"), "shank")):
         if any(k in name for k in keys):
             return side + part
     if name in LEG_BONES:
@@ -109,8 +109,8 @@ def of_bone(name):
     return "loin" if "lumbar" in name else "neck" if "cervical" in name or name in ("Atlas", "Axis") else "chest"
 
 
-# start and end: P pelvis, B loin, T chest, N neck, K skull, C collarbone, S blade, H upper arm, F forearm, A hand, E thigh, L shank, O foot
-_KEY = dict(zip("PBTNK", MID)) | dict(zip("CSHFAELO", SIDE))
+# start and end: P pelvis, B loin, T chest, N neck, K skull, C collarbone, S blade, H upper arm, F forearm, A hand, E thigh, L shank, O foot, Q kneecap
+_KEY = dict(zip("PBTNK", MID)) | dict(zip("CSHFAELOQ", SIDE))
 _ENDS = {
     "TS": "pectoralis minor|serratus anterior|Ascending part of trapezius|Transverse part of trapezius", "TC": "subclavius",
     "NK SC": "Descending part of trapezius", "N S": "levator scapulae", "TN S": "rhomboid major|rhomboid minor",
@@ -123,8 +123,8 @@ _ENDS = {
     "HF": "brachialis|Lateral head of triceps brachii|Medial head of triceps brachii|anconeus|brachioradialis|supinator|Humeral head of pronator teres",
     "PE": "gluteus maximus|gluteus medius|gluteus minimus|tensor fasciae latae|iliacus|piriformis|obturator internus|obturator externus|quadratus femoris|pectineus"
           "|adductor longus|adductor brevis|adductor magnus|adductor minimus",
-    "PL": "sartorius|rectus femoris|gracilis|Long head of biceps femoris|semitendinosus|semimembranosus",
-    "EL": "vastus lateralis|vastus medialis|vastus intermedius|Short head of biceps femoris|popliteus",
+    "P QL": "rectus femoris", "PL": "sartorius|gracilis|Long head of biceps femoris|semitendinosus|semimembranosus",
+    "E QL": "vastus lateralis|vastus medialis|vastus intermedius", "EL": "Short head of biceps femoris|popliteus",
 }
 _BY = {m: tuple(tuple(_KEY[c] for c in e) for e in (k.split() if " " in k else k)) for k, names in _ENDS.items() for m in names.split("|")}
 PASSIVE = ("iliotibial tract", "calcaneal tendon", "transversus abdominis")  # sheets and tendons: they stretch but do not pull

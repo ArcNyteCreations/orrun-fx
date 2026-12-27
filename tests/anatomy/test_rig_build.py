@@ -153,12 +153,15 @@ BENT = {("l_talocrural", "dorsiflexion"): {"l_lowleg": {"flexion": 90.0}}}
 @pytest.fixture(scope="module")
 def human():
     from orrunfx.character.core.full_body import zanatomy_body
-    from orrunfx.character.core.rig.biarticular import fit_two_joint_for
+    from orrunfx.character.core.rig.biarticular import fit_two_joint_for, free_fists
 
     ch = zanatomy_body()
     assert ch.ligaments, "the full body grows its ligaments"
     fitted = [m.name for m in ch.muscles if m.fibre_fraction is not None]
-    assert fit_two_joint_for(ch) == []  # already fitted, and fitting again changes nothing
+    before = [m.fibre_fraction for m in ch.muscles]
+    fit_two_joint_for(ch)
+    free_fists(ch)
+    assert [m.fibre_fraction for m in ch.muscles] == pytest.approx(before)  # already fitted: again changes nothing
     return ch, fitted, JointLimits(ch)
 
 

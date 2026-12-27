@@ -555,3 +555,27 @@ def test_an_arm_of_hinges_hangs_together_whichever_is_made_first(first):
 def test_a_mast_drawn_a_little_askew_gets_no_twin():
     e, rig, _pose = moved_arm()
     assert e.rig_chain(rig, "mast", points=[[0.1, 0, 0], [0.04, 0, 1], [0.0, 0, 2]])["bones"] == ["mast.1", "mast.2"]
+
+
+def test_a_part_is_parented_to_another_and_goes_where_it_goes():
+    e = _hatch()
+    r = e.rig_add("hatch")
+    e.rig_body(r["rig"], "lid", ["lid"])
+    e.rig_joint(r["rig"], "hinge", id="lid", child="lid", anchor=[0, 0, 0.07], axis=[0, 1, 0])
+    got = e.rig_parent(r["rig"], ["pin"], "lid")
+    assert got["parent"] == "lid" and got["children"] == ["pin"]
+    e.rig_pose_set(r["pose"], "lid", -90.0)
+    T = RN.solver_of(e.field(r["rig"])).pose({"lid": -90.0}).T
+    assert np.allclose(K.apply(T["pin"], [0.2, 0, 0.07]), K.apply(T["lid"], [0.2, 0, 0.07]))
+    assert np.allclose(K.apply(T["pin"], [0.2, 0, 0.07]), [0, 0, 0.27])
+    with pytest.raises(CommandError, match="hang on each other"):
+        e.rig_parent(r["rig"], ["lid"], "pin")
+    with pytest.raises(CommandError, match="already moves"):
+        e.rig_parent(r["rig"], ["lid"], "lid")
+    e.rig_parent(r["rig"], ["lid"], "frame")  # it keeps its hinge
+    j = S.joint(e._rig(r["rig"]), "lid")
+    assert j["kind"] == "hinge" and j["parent"] == "frame"
+    e.rig_parent(r["rig"], ["pin"], "world")
+    assert [x["id"] for x in e._rig(r["rig"])["joints"]] == ["lid"]
+    e.undo()
+    assert len(e._rig(r["rig"])["joints"]) == 2

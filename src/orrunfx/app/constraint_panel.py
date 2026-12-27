@@ -39,29 +39,46 @@ WORDS = {
     "damping": ("Damping", "0.05 swings for long, 1 doesn't swing"),
     "place": ("Location", "Its location trails"),
     "turn": ("Rotation", "Its rotation trails"),
+    "moves": ("Joint", "How it moves on what it is attached to"),
+    "value": ("Turn", "How far it has turned, in degrees"),
+    "value_2": ("Turn", "How far it has turned about its line, in degrees"),
+    "value_3": ("Lean 2", "How far it leans to the other side, in degrees"),
+    "limited": ("Limits", "It goes no further than this"),
+    "lower": ("From", "The least"),
+    "upper": ("To", "The most"),
+    "lower_2": ("Turn From", "The least it turns, in degrees"),
+    "upper_2": ("Turn To", "The most it turns, in degrees"),
+    "anchor": ("Joint At", "Where the joint is, in metres, as what it is attached to sees it"),
+    "axis": ("Axis", "The line it turns about or slides along, as what it is attached to sees it"),
 }
 BLENDER = {"target_z": "use_target_z", "clamp": "Curve.use_path_clamp", "fixed_position": "use_fixed_location", "follow_curve": "use_curve_follow",
            "curve_radius": "use_curve_radius", "track_axis": "track_axis", "up_axis": "up_axis", "lock_axis": "lock_axis", "offset": "offset",
            "offset_factor": "offset_factor", "forward_axis": "forward_axis", "influence": "influence", "frames": "Curve.path_duration"}  # fmt: skip
 MORE = {"follow_path": ("offset", "fixed_position", "offset_factor", "forward_axis", "up_axis", "curve_radius", "influence"),
-        "track_to": ("target_z",)}  # fmt: skip
+        "track_to": ("target_z",), "joint": ("anchor", "axis", "influence")}  # fmt: skip
 AXES = {"x": "X", "y": "Y", "z": "Z", "-x": "-X", "-y": "-Y", "-z": "-Z"}
 
 
-def _prop(type_: str, key: str) -> PropDef:
+def _prop(type_: str, key: str, moves: str = "") -> PropDef:
+    metres = type_ == "joint" and moves in ("slider", "piston") and key in ("value", "lower", "upper")
     kind, default, lo, hi = {**CN.FIELDS[type_], **CN.COMMON}[key]
     word, tip = WORDS[key]
     if type_ == "lag" and key == "frames":
         tip = "How far behind it is: it has caught up after about this long"
     elif type_ == "spring" and key == "frames":
         tip = "How long one swing takes"
-    if key == "place_offset":
-        return PropDef(key, word, "OBJECT", "Constraints", "vec3", [0.0, 0.0, 0.0], "none", help=tip)
+    if key in ("place_offset", "anchor", "axis"):
+        return PropDef(key, word, "OBJECT", "Constraints", "vec3", list(default), "none", help=tip)
     if isinstance(kind, tuple):
         return PropDef(key, word, "OBJECT", "Constraints", "enum", default, BLENDER.get(key, "none"), options=kind, help=tip)
     if kind == "yes":
         return PropDef(key, word, "OBJECT", "Constraints", "bool", default, BLENDER.get(key, "none"), help=tip)
     fine = key in ("influence", "offset_factor", "damping")
+    if metres:
+        word, tip, fine = {"value": ("Along", "How far along its line it is, in metres", True)}.get(key, (word, tip, True))
+    elif type_ == "joint" and moves == "ball":
+        word, tip = {"value": ("Twist", "How far it has turned about its axis, in degrees"), "value_2": ("Lean", "How far it leans to one side, in degrees"),
+                     "upper_2": ("Lean, Most", "The most it leans, in degrees")}.get(key, (word, tip))  # fmt: skip
     return PropDef(key, word, "OBJECT", "Constraints", "float", default, BLENDER.get(key, "none"), help=tip, lo=lo, hi=hi, decimals=2 if fine else 1, step=0.05 if fine else 1.0)
 
 
@@ -120,7 +137,7 @@ def _one(win, key: str, c: dict, i: int, many: int) -> QWidget:
             lay.addLayout(_part(win, c, change))
     rest = MORE.get(c["type"], ())
     names = [s for s in CN.FIELDS[c["type"]] if s not in ("target", "part")] + ["influence"]
-    shown = [s for s in dict.fromkeys(names) if s not in rest]
+    shown = [s for s in dict.fromkeys(names) if s not in rest and s not in _idle(values)]
     for s in shown:
         lay.addWidget(_row(win, key, c, s, change))
     if rest:
@@ -154,6 +171,16 @@ def _one(win, key: str, c: dict, i: int, many: int) -> QWidget:
         keep.clicked.connect(lambda: win._graph_edit("remove_constraint", object=key, constraint=c["id"], keep=True, frame=float(win.slider.value())))
         lay.addWidget(keep)
     return box
+
+
+def _idle(values: dict) -> set[str]:
+    """The settings of a joint that say nothing for the way it moves."""
+    moves = values.get("moves")
+    if moves is None:
+        return set()
+    out = {"hinge": {"value_2", "value_3", "lower_2", "upper_2"}, "slider": {"value_2", "value_3", "lower_2", "upper_2"},
+           "piston": {"value_3"}, "ball": {"lower_2"}}[moves]  # fmt: skip
+    return out | (set() if values["limited"] else {"lower", "upper", "lower_2", "upper_2"})
 
 
 def _tool(text: str, tip: str, slot) -> QToolButton:
@@ -211,7 +238,7 @@ class _KeyIt(QObject):
 
 
 def _row(win, key: str, c: dict, s: str, change) -> QWidget:
-    p, v = _prop(c["type"], s), c["values"][s]
+    p, v = _prop(c["type"], s, c["values"].get("moves", "")), c["values"][s]
     if s in c["keyed"]:
         v = win.engine._places(float(win.slider.value())).number(key, {**c["values"], "id": c["id"], "type": c["type"]}, s)
 

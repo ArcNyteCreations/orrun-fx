@@ -11,7 +11,7 @@ from orrunfx.flesh.bust import GROIN, LARGEST, NAMES
 from orrunfx.flesh.geom import volume
 from orrunfx.flesh.groin import Groin
 from orrunfx.flesh.model import TissueModel, TissueSettings
-from orrunfx.flesh.skin import Bind, Relax
+from orrunfx.flesh.skin import EVEN, OVER, SPREAD, Bind, Over, Relax
 
 
 @pytest.fixture(scope="module")
@@ -258,6 +258,23 @@ def test_smoothing_a_sharp_fold_does_not_tear_it():
     assert shown(p, f, relax(q))["shown_torn"] > 20  # what it did before
 
 
+def test_a_crumple_goes_and_the_bulge_stays():
+    """The pieces buckle in a sharp crease. Their crumple must go from the skin, the flesh's broad bulge and the ground far away not."""
+    p, f = _plate(0, 0.3, 0.004, 0.0)
+    mid = p.mean(0)
+    far = np.linalg.norm((p - mid)[:, :2], axis=1)
+    bulge = 0.01 * np.exp(-((far / 0.09) ** 2))
+    crumple = 0.007 * np.sin(p[:, 0] * 520) * np.sin(p[:, 1] * 520) * np.clip((0.05 - far) / 0.02, 0, 1)
+    moved = p + np.stack([0 * bulge, 0 * bulge, bulge + crumple], 1)
+    relax = Relax(p, f, reach=0.015)
+    out = relax.settle(moved, p)
+    off = np.abs(out[:, 2] - p[:, 2] - bulge)
+    assert np.abs(crumple).max() > 0.006 and off.max() < 0.002
+    away = (far > 0.1) & (far < 0.14)
+    assert np.abs(out - moved)[away].max() < 1e-4
+    assert np.array_equal(relax.settle(moved, p, 0.0), moved)
+
+
 def test_a_bent_shin_rolls_on_the_thigh_bone(body):
     from orrunfx.flesh.pose import _end, _roller, rot
     from orrunfx.flesh.tissue import inside, sample
@@ -346,15 +363,15 @@ def test_an_imported_arm_bends_as_it_is_posed(woman):
 
     r = woman[0]
     a, w = atlas(), Warp(atlas(), r.skin, r.bind, r.sizes)
-    shapes = {n: (whole(a.shapes[n][0], w(a.shapes[n][0], follows(n)))[0], a.shapes[n][1]) for n in BONES if any(k in n for k in ("clavicle", "scapula", "femur", "hip"))}
+    shapes = {n: (whole(a.shapes[n][0], w(a.shapes[n][0], follows(n)))[0], a.shapes[n][1]) for n in BONES if any(k in n for k in ("clavicle", "scapula", "femur", "patella", "hip"))}
     for side in ("left", "right"):
         shapes |= {n: (p, a.shapes[n][1]) for n, (p, _s) in fit_arm(side, {n: w(a.shapes[n][0], follows(n)) for n in ARM_BONES if n.startswith(side.title())}).items()}
     real, _lies = arm_joints(r)
     balls = {f"{s} {k}": np.r_[c, 0.02] for s in ("left", "right") for k, c in (("humerus", real[f"{s[0]}_uparm"]), ("thigh", r.bind[r.joints.index(f"{s[0]}_upleg"), :3, 3]))}
     moved = on_the_bones(r)
     assert np.allclose(np.linalg.det(moved.bind[:, :3, :3]), 1) and np.array_equal(moved.joint_weights, r.joint_weights)
-    still = [j for j, n in enumerate(r.joints) if not any(k in n for k in ("clavicle", "uparm", "lowarm", "wrist_twist"))]
-    assert np.array_equal(moved.bind[still], r.bind[still])  # hands, legs and trunk stay
+    still = [j for j, n in enumerate(r.joints) if not any(k in n for k in ("clavicle", "uparm", "lowarm", "wrist_twist", "upleg", "lowleg"))]
+    assert np.array_equal(moved.bind[still], r.bind[still])  # hands, feet and trunk stay
     for rig, most in ((moved, 0.001), (r, None)):
         sk = SimpleNamespace(joints=rig.joints, bind=rig.bind, parents=rig.parents)
         B, far = BonePose(shapes, rig.joints, rig.bind, balls), 0.0
@@ -391,6 +408,45 @@ def test_the_check_sees_an_arm_that_bends_on_its_own(woman):
     assert arm_bend(sk, W, p, put(turn("r_lowarm", 30)), turn("r_lowarm", 10))[0] == pytest.approx(20, abs=1)
 
 
+def test_skin_stays_over_a_bone_that_comes_up_under_it():
+    n = 41
+    g = np.linspace(-0.08, 0.08, n)
+    x = np.stack([*np.meshgrid(g, g, indexing="ij"), np.zeros((n, n))], -1).reshape(-1, 3)
+    i = np.arange(n * n).reshape(n, n)[:-1, :-1].ravel()
+    f = np.concatenate([np.stack([i, i + n, i + 1], 1), np.stack([i + 1, i + n, i + n + 1], 1)])  # facing up
+    ball = np.random.default_rng(0).normal(size=(3000, 3))
+    ball = 0.02 * ball / np.linalg.norm(ball, axis=1)[:, None] - [0, 0, 0.03]  # its top 10 mm deep
+    over = Over(x, f, np.arange(len(x)), [("cap", ball)])
+    assert np.array_equal(over(x, {"cap": (np.eye(3), np.zeros(3))}), x)  # at rest: the imported skin to the bit
+    out = over(x, {"cap": (np.eye(3), np.array([0, 0, 0.02]))})  # its top 10 mm out
+    top = out[np.linalg.norm(x, axis=1) < 0.004, 2]
+    assert top.min() > 0.010 + OVER - 0.001 and out[:, 2].max() < 0.010 + OVER + 0.003
+    far = np.linalg.norm(x[:, :2], axis=1) > 0.02 + SPREAD + EVEN
+    assert np.array_equal(out[far], x[far])
+
+
+def test_a_body_that_lies_down_gets_more_substeps(chest):
+    """At the usual number its thighs and belly swung without end."""
+    from types import SimpleNamespace
+
+    from orrunfx.flesh.solver import PARTS, TissueSolver
+
+    m = model(chest, substeps=24)
+    steps = lambda deg: PARTS * TissueSolver._steps(SimpleNamespace(model=m), m.lean(turn(deg)))  # noqa: E731
+    turn = lambda deg: np.array([[1, 0, 0], [0, np.cos(np.radians(deg)), -np.sin(np.radians(deg))], [0, np.sin(np.radians(deg)), np.cos(np.radians(deg))]])  # noqa: E731
+    m.pose(np.asarray(chest[3], float))
+    assert steps(0) == steps(15) == 24 and 24 < steps(35) < 48 and steps(90) == 48
+
+
+def test_bone_with_hardly_a_point_of_skin_near_it():
+    """A made body's skin has large triangles at the knee: two points near the tip of the thigh bone stopped the whole simulation."""
+    from orrunfx.flesh.skin import Over
+
+    x, f = np.array([[0.0, 0, 0], [0.01, 0, 0], [0.2, 0.2, 0], [0, 0.2, 0]]), np.array([[0, 1, 2], [0, 2, 3]])
+    over = Over(x, f, np.arange(4), [("thigh", np.array([[0.005, 0, -0.005]]))])
+    assert np.array_equal(over(x, {"thigh": (np.eye(3), np.array([0, 0, 0.02]))}), x)
+
+
 def test_smoothing_leaves_a_bent_elbow_its_point(woman):
     """The coarse skin of an arm was smoothed twice as wide as meant, as the head's fine skin set the number of steps: 5 to 12 mm
     of bone came through the point of a bent elbow."""
@@ -413,6 +469,30 @@ def test_smoothing_leaves_a_bent_elbow_its_point(woman):
     assert np.linalg.norm(whole - q[arm], axis=1)[near].max() < 0.008  # 11 mm when the head set the steps
 
 
+def test_a_bent_elbow_whose_bone_stays_in_is_left_alone(woman, monkeypatch):
+    """The skin of the crook, pressed together and facing any way, was taken for the skin over the bone and pushed out 40 mm."""
+    from orrunfx.flesh import skin
+    from orrunfx.flesh.check import turned
+    from orrunfx.flesh.solver import skinned
+
+    r, p, f = woman
+    W = np.zeros((len(p), len(r.joints)))
+    for c in range(r.joint_indices.shape[1]):
+        np.add.at(W, (np.arange(len(p)), r.joint_indices[:, c]), r.joint_weights[:, c])
+    up, low, end = (r.bind[r.joints.index(f"r_{k}"), :3, 3] for k in ("uparm", "lowarm", "wrist"))
+    q = skinned(p, W, turned(r.bind, r.parents, r.joints.index("r_lowarm"), np.cross(low - up, end - low), np.radians(130)) @ np.linalg.inv(r.bind))
+    ball = np.random.default_rng(0).normal(size=(2000, 3))
+    ball /= np.linalg.norm(ball, axis=1)[:, None]
+    out = (low - up) / np.linalg.norm(low - up) - (end - low) / np.linalg.norm(end - low)
+    to, side = out / np.linalg.norm(out), np.cross(low - up, end - low)
+    ball = low - 0.006 * to - 0.02 * side / np.linalg.norm(side) + 0.012 * ball  # it stays under the skin
+    over, stays = Over(p, f, Relax(p, f).weld, [("humerus", ball)]), {"humerus": (np.eye(3), np.zeros(3))}
+    moved = np.linalg.norm(over(q, stays) - q, axis=1).max()
+    monkeypatch.setattr(skin, "outsides", lambda mesh, pts: np.full(len(pts), 0.05))
+    fooled = np.linalg.norm(over(q, stays) - q, axis=1).max()
+    assert moved == 0 and fooled > 0.01  # so this bend does have such a crook
+
+
 def test_new_folds_are_measured_by_length():
     """A sheet folded over counts the fold's length, however fine the sheet; one that was folded at rest does not count."""
     from orrunfx.flesh.check import folds
@@ -428,6 +508,28 @@ def test_new_folds_are_measured_by_length():
         assert folds(flat, f, over) == 100 and folds(over, f, over) == 0 and folds(flat, f, flat) == 0
         big = np.concatenate([flat, 3 * flat + [1, 0, 0]])  # a larger piece beside it is the body: the small one no longer counts
         assert folds(big, np.concatenate([f, f + len(flat)]), np.concatenate([over, 3 * flat + [1, 0, 0]])) == 0
+
+
+def test_an_imported_leg_bends_where_its_bones_do(woman):
+    """In a deep squat the shin's bones stay with the skin over them, and with the foot."""
+    from types import SimpleNamespace
+
+    from orrunfx.character.import_body import on_the_bones
+    from orrunfx.flesh.check import pose
+    from orrunfx.flesh.fit import Warp, follows, whole
+    from orrunfx.flesh.pose import knee_of
+    from orrunfx.flesh.tissue import ball_of
+
+    r = woman[0]
+    a, w = atlas(), Warp(atlas(), r.skin, r.bind, r.sizes)
+    thigh = whole(a.shapes["Left femur"][0], w(a.shapes["Left femur"][0], follows("Left femur")))[0]
+    for rig, low, high in ((on_the_bones(r), 0.0, 0.004), (r, 0.03, 0.1)):  # and the measured rig, as it was
+        i, up = rig.joints.index("l_lowleg"), rig.joints.index("l_upleg")
+        hip = ball_of((thigh, a.shapes["Left femur"][1]), rig.bind[up, None, :3, 3])[0]
+        knee, sk = knee_of(thigh, hip), SimpleNamespace(joints=rig.joints, bind=rig.bind, parents=rig.parents)
+        D = pose(sk, "squat", 1.0) @ np.linalg.inv(rig.bind)
+        apart = np.linalg.norm((D[i] - D[up])[:3, :3] @ knee + (D[i] - D[up])[:3, 3])  # what the thigh and the shin make of the knee
+        assert low <= apart < high
 
 
 def test_a_bad_bone_fit_leaves_the_measured_joints(woman, monkeypatch):
@@ -465,3 +567,34 @@ def test_forearms_of_a_body_made_with_straight_arms(woman):
     for p in (points, skinned(points, w, W @ np.linalg.inv(r.bind))):
         for out, turn in arm_joints(rig_mesh(p, faces))[1].values():
             assert out < 4 and turn < 20
+
+
+def test_foot_bones_bend_at_the_ankle_and_a_kneecap_sinks_in(woman):
+    """The rig's ankle turns below the joint named after the foot; the kneecap goes into the groove of a bent knee."""
+    from types import SimpleNamespace
+
+    from orrunfx.character.import_body import on_the_bones
+    from orrunfx.flesh.check import pose, turned
+    from orrunfx.flesh.fit import Warp, follows, whole
+    from orrunfx.flesh.pose import SINK, BonePose
+    from orrunfx.flesh.shapes import BONES
+    from orrunfx.flesh.tissue import ball_of
+
+    rig, a = on_the_bones(woman[0]), atlas()
+    w = Warp(a, rig.skin, rig.bind, rig.sizes)
+    shapes = {n: (whole(a.shapes[n][0], w(a.shapes[n][0], follows(n)))[0], a.shapes[n][1]) for n in BONES}
+    balls = {f"{s} {p}": np.r_[ball_of(shapes[f"{s.title()} {n}"], shapes[f"{s.title()} {o}"][0])]
+             for s in ("left", "right") for p, n, o in (("humerus", "humerus", "scapula"), ("thigh", "femur", "hip bone"))}  # fmt: skip
+    bones = BonePose(shapes, rig.joints, rig.bind, balls)
+    sk = SimpleNamespace(joints=rig.joints, bind=rig.bind, parents=rig.parents)
+    ankle = rig.joints.index("l_talocrural")
+    R, _t = bones(turned(rig.bind, rig.parents, ankle, (1.0, 0.0, 0.0), 0.5))["left foot"]
+    assert np.degrees(np.arccos((np.trace(R) - 1) / 2)) == pytest.approx(np.degrees(0.5), abs=0.1)
+    k, way = bones.side["left"], []
+    for much in (0.0, 1.0):
+        B = bones(pose(sk, "squat", much))
+        (Rs, ts), (Rk, tk) = B["left shank"], B["left kneecap"]
+        assert np.allclose(Rs, Rk)
+        way.append(float(np.linalg.norm(tk - ts)))
+    reach = np.linalg.norm((k["knee"] - k["cap"])[1:])
+    assert way[0] < 1e-6 and way[1] == pytest.approx(SINK * reach, rel=0.02) and 0.005 < way[1] < 0.015

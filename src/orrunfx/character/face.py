@@ -149,7 +149,9 @@ CHANNEL = "face:"  # a character channel (or layer channel) named face:jawOpen m
 
 def plays(c) -> bool:
     """Whether anything in the character's animation moves its face."""
-    return any(p.startswith(CHANNEL) for p in c.channels) or any(
+    from .drivers import moves
+
+    return bool(moves(c, CHANNEL)) or any(p.startswith(CHANNEL) for p in c.channels) or any(
         p.startswith(CHANNEL) for ly in c.layers if not ly.get("mute") for p in ly["channels"])  # fmt: skip
 
 
@@ -157,12 +159,31 @@ def weights_at(c, face: Face, t: float) -> np.ndarray:
     """The 52 weights at ``t`` seconds: the character's own face channels, then its layers in order."""
     from ..anim import layers as AL
     from ..anim.curve import value_at
+    from .drivers import moves, value
 
     f = float(t) * float(c.fps)
-    names = {p for p in c.channels if p.startswith(CHANNEL)} | {p for p in AL.targets(c.layers) if p.startswith(CHANNEL)}
+    names = {p for p in c.channels if p.startswith(CHANNEL)} | {p for p in AL.targets(c.layers) if p.startswith(CHANNEL)} | set(moves(c, CHANNEL))
     out = {}
     for p in names:
-        v = float(value_at(c.channels[p], f)) if p in c.channels else 0.0
+        if (v := value(c, p, f)) is None:
+            v = float(value_at(c.channels[p], f)) if p in c.channels else 0.0
         a, b = AL.affine(c.layers, p, f)
         out[p[len(CHANNEL):]] = a * v + b
     return face.vector(out)
+
+
+def moves_at(c, face: Face, ch, t: float) -> np.ndarray | None:
+    """(len(ids), 3) moves at rest of the face at ``t`` seconds, with what breathing hard does to it; None when it is still."""
+    from . import breath
+
+    more = breath.face_weights(c, ch, t)
+    if not (plays(c) or more) and not breath.settings(c):
+        return None
+    w = weights_at(c, face, t)
+    for n, v in more.items():
+        if n in face.index:
+            w[face.index[n]] = max(w[face.index[n]], v) if n == "jawOpen" else min(1.0, w[face.index[n]] + v)
+    nose = breath.nostrils(c, ch, face, t)
+    if not w.any():
+        return nose
+    return face.moves(w) if nose is None else face.moves(w) + nose

@@ -761,10 +761,12 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             look = c.get("look")
             if look is not None and self._own_colours("character", name):  # its file's colours, solid parts only
                 tris = look.live(tris)
-                own = {"rgb": look.rgb, "tint": (*_rgb("active"), 0.25 if name == self.selected else 0.0)}
+                own = {"rgb": look.rgb, "tint": (*_rgb("active"), 0.25 if name == self.selected and c.get("source") != "pose" else 0.0)}  # posed: as it is
             hide = c.get("hide")
             if hide is not None and hide.marbled and self._own_colours("character", name):
-                own = {"rgb": hide.skin_rgb(own.get("rgb"), getattr(look, "skin_points", None) if own else None), "tint": (*_rgb("active"), 0.25 if name == self.selected else 0.0)}
+                own = {"rgb": hide.skin_rgb(own.get("rgb"), getattr(look, "skin_points", None) if own else None), "tint": (*_rgb("active"), 0.25 if name == self.selected and c.get("source") != "pose" else 0.0)}
+            if m.get("rgb") is not None:  # skin weights being painted
+                own = {"rgb": m["rgb"]}
             self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris)), thermal=("character:" + name, pts),
                        **own, **self._film_material("clay"), base=self._colour(base, "character", name, selected=name == self.selected))
             if hide is not None and hide.stones is not None:
@@ -778,17 +780,22 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         """What lies under the skin of the characters the Flesh panel looks into, and the part being edited lit up."""
         for name, layers in self.flesh_layers.items():
             lit = layers.get("part", (None, None, None))
-            for k in ("bones", "muscles", "breasts", "fat"):
-                if name in self.undrawn or k not in layers:
+            only = self._alone is not None and lit[0] == "muscles"  # the line of what is selected goes round the picked muscle
+            for k in ("bones", "breasts", "fat", "tested", "muscles"):
+                if name in self.undrawn or k not in layers or (only and k != "muscles"):
                     continue
                 pts, tris = layers[k]
-                nrm, base = self._vertex_normals(f"flesh:{k}:{name}", pts, tris), _rgb(f"flesh.{k}")
+                nrm, base = self._vertex_normals(f"flesh:{k}:{name}", pts, tris), _rgb("char.clay" if k == "tested" else f"flesh.{k}")
+                see = {}
+                if k == lit[0]:
+                    tris = lit[2]
+                    if k == "muscles":  # a deep one is seen through those over it
+                        see = {"veil": 0.75, "state": State(blend=True, depth_write=False, cull="back", normals=False)}
+                if len(tris) and not only:
+                    self._mesh(pts, nrm, tris, base=base, **see, **self._film_material("clay"))
                 if k == lit[0]:
                     self._mesh(pts, nrm, lit[1], base=tuple(0.35 * b + 0.65 * a for b, a in zip(base, _rgb("active"), strict=True)),
                                **self._film_material("clay"))
-                    tris = lit[2]
-                if len(tris):
-                    self._mesh(pts, nrm, tris, base=base, **self._film_material("clay"))
 
     def _draw_ghosts(self) -> None:
         ghosts = getattr(self, "live_ghosts", None)

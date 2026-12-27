@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from ..anim import keys as _K
+from . import rig_settings as RS
 from .creator_commands import CREATE_COMMANDS
 
 SCENE_COMMANDS = ("char_skin", "char_rig_pose", "char_rig_key", "char_rig_keys", "char_rig_move_key", "char_rig_delete_key",
@@ -60,6 +61,11 @@ class CharacterCommands:
             raise CommandError(f"{name!r} is not a character")
         return obj
 
+    def _rig_body(self, name: str) -> tuple[str, str]:
+        """(package, what its limits do) of character ``name``."""
+        obj = self._rig_character(name)
+        return obj["package"], obj["limits"]
+
     def char_rig_pose(self, name: str, time: float = 0.0) -> dict[str, Any]:
         """The pose character ``name`` holds at ``time`` (s), exactly as it plays: the keys blended smoothly,
         held before the first key and after the last (none: rest). Answers it per joint degree of freedom
@@ -70,7 +76,7 @@ class CharacterCommands:
 
         obj = self._rig_character(name)
         c = self._find(name)
-        lim = _rig_limits(obj["package"])
+        lim = _rig_limits(obj["package"], obj["limits"])
         euler = {j: [float(x) for x in v] for j, v in pose_at(c, float(time), lim).items()}
         q = control.dofs_of(lim, euler)
         keyed = any(abs(k.time - float(time)) < 1e-6 for k in c.keys)
@@ -78,12 +84,12 @@ class CharacterCommands:
 
     def char_rig_key(self, name: str, time: float, pose: dict) -> dict[str, Any]:
         """Key character ``name`` at ``time`` (s) with ``pose`` ({joint: {dof: degrees}}):
-        it replaces a key already at that time. The pose is first brought inside the body's anatomical limits.
+        it replaces a key already at that time. The pose is kept as given, unless the character's ``limits`` are "stop".
         One undo step."""
         from ..core.commands import CommandError
 
         obj = self._rig_character(name)
-        lim = _rig_limits(obj["package"])
+        lim = _rig_limits(obj["package"], obj["limits"])
         try:
             q = lim.vector(pose)
         except (KeyError, TypeError, ValueError) as e:
@@ -113,7 +119,7 @@ class CharacterCommands:
         from ..core.commands import CommandError
         from .motion_import import motion_limbs
 
-        lim = _rig_limits(self._rig_character(name)["package"])
+        lim = _rig_limits(*self._rig_body(name))
         try:
             return {"name": name, "path": str(path), **motion_limbs(lim, path, unit, up, prim=str(prim or ""))}
         except (ValueError, FileNotFoundError, OSError, KeyError, IndexError, TypeError) as e:
@@ -144,7 +150,7 @@ class CharacterCommands:
             raise CommandError("start: seconds, 0 or more")
         if not 0.0 <= float(follow) <= 1.0:
             raise CommandError(f"follow: 0 (stiff) to 1 (loose), got {follow}")
-        lim = _rig_limits(obj["package"])
+        lim = _rig_limits(obj["package"], obj["limits"])
         fps = float(self.scene.settings.fps)
         try:
             out = motion_keys(lim, obj["package"], path, fps, unit=unit, up=up, mapping=mapping, start=float(start),
@@ -189,7 +195,7 @@ class CharacterCommands:
 
         obj = self._rig_character(name)
         c = self._find(name)
-        lim = _rig_limits(obj["package"])
+        lim = _rig_limits(obj["package"], obj["limits"])
         rest = {j: v["margin"] for j, v in control.reach(lim, np.zeros(lim.D)).items()}
         out, turned = [], set()
         ordered = sorted(obj.get("keys", []), key=lambda k: k["time"])
@@ -209,7 +215,7 @@ class CharacterCommands:
                         "joint_room": {j: round(room.get(j, 1.0), 4) for j in pose}})  # fmt: skip
         order = [j for j in lim.sk.joints if j in turned]
         limbs = [{"name": n, "joints": [j for j in js if j in turned]} for n, js in rig_limbs(lim)]
-        return {"name": name, "keys": out, "joints": order, "limbs": [g for g in limbs if g["joints"]],
+        return {"name": name, "keys": out, "joints": order, "limbs": [g for g in limbs if g["joints"]], "legs": list(RS.limbs(lim)),
                 "blend": c.blend, "muscles": {m: [list(x) for x in v] for m, v in c.muscles.items()},
                 "activation": c.activation}
 
@@ -287,7 +293,7 @@ class CharacterCommands:
         keys, key = self._rig_key_at(name, time)
         pose = dict(key["pose"])
         if mirror:
-            lim = _rig_limits(self._rig_character(name)["package"])
+            lim = _rig_limits(*self._rig_body(name))
             q = control.mirror(lim, control.dofs_of(lim, pose))
             if not lim.allowed(q):
                 q = lim.project(q).reshape(-1)
@@ -396,7 +402,7 @@ class CharacterCommands:
             raise CommandError("joints: name at least one joint")
         keys = [dict(k, pose=dict(k["pose"])) for k in self._rig_character(name).get("keys", [])]
         if blend == "limits":  # whole-pose keys become per-joint keys with the same playback: each names every joint
-            keys = _per_joint(_rig_limits(self._find(name).package), keys)
+            keys = _per_joint(_rig_limits(self._find(name).package, self._find(name).limits), keys)
         picked = [k for k in keys if any(abs(k["time"] - float(t)) < KEY_SNAP for t in times)]
         if not picked or len(picked) != len({round(float(t) / KEY_SNAP) for t in times}):
             raise CommandError(f"times: every time must be one of {name!r}'s keys; keys: {[k['time'] for k in keys]}")
@@ -562,7 +568,7 @@ class CharacterCommands:
             raise CommandError("pose_name: give a name of 1 to 64 characters")
         obj = self._rig_character(name)
         if pose is not None:
-            lim = _rig_limits(obj["package"])
+            lim = _rig_limits(obj["package"], obj["limits"])
             try:
                 q = lim.vector(pose)
             except (KeyError, TypeError, ValueError) as e:
@@ -595,7 +601,7 @@ class CharacterCommands:
         lib = _read_library(lib_owner["package"])
         if pose_name not in lib:
             raise CommandError(f"no pose {pose_name!r} in {source or name}'s library; poses: {sorted(lib)}")
-        lim = _rig_limits(obj["package"])
+        lim = _rig_limits(obj["package"], obj["limits"])
         try:
             q1 = control.dofs_of(lim, lib[pose_name])
         except (KeyError, ValueError) as e:
@@ -795,12 +801,13 @@ def _write_library(package: str, lib: dict) -> None:
     os.replace(tmp, p)
 
 
-def _rig_limits(package: str):
-    """The joint limits of a character package (built once per package file version and kept)."""
+def _rig_limits(package: str, mode: str = "warn"):
+    """The joint limits of a character package (built once per package file version and kept), as a character whose
+    ``limits`` are ``mode`` reads them (``core.rig.freedom``)."""
     from ..core.commands import CommandError
     from ..solvers.character import rig_limits
 
-    lim = rig_limits(package)
+    lim = rig_limits(package, mode)
     if lim is None:
         raise CommandError(f"no character package at {package!r}")
     return lim

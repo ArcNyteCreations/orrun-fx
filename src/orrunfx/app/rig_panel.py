@@ -133,11 +133,14 @@ class RigPanel(GlassFrame):
         acts.setSpacing(int(TOKENS["space.1"]))
         self.bind_btn = StageButton("Bind", "The picked parts move together as one body (B)")
         self.bind_btn.clicked.connect(self.mode.bind)
+        self.parent_btn = StageButton("Parent to…", "The picked parts go where another part or bone goes; a joint they have stays (Ctrl+P)")
+        self.parent_btn.setObjectName("rigParent")
+        self.parent_btn.clicked.connect(self.mode.parent)
         self.joint_btn = StageButton("Joint", "Then click a pin, a seam or a face: the joint snaps to it (J)", checkable=True)
         self.joint_btn.clicked.connect(self.mode.start_place)
         self.rocks_btn = StageButton("Rocks", "Drop a dozen rocks on the picked body in Physical mode")
         self.rocks_btn.clicked.connect(self._rocks)
-        for b in (self.bind_btn, self.joint_btn, self.rocks_btn):
+        for b in (self.bind_btn, self.parent_btn, self.joint_btn, self.rocks_btn):
             acts.addWidget(b)
         acts.addStretch(1)
         lay.addLayout(acts)
@@ -194,6 +197,7 @@ class RigPanel(GlassFrame):
         self._fill_joint()
         self._fill_rows()
         self.bind_btn.setVisible(bool(m.parts) and m.tool == "build")
+        self.parent_btn.setVisible(bool(m.parts) and m.tool == "build")
         self.joint_btn.setVisible(m.tool == "build")
         self.rocks_btn.setVisible(phys)
         for t, b in self.tool_buttons.items():

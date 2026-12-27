@@ -47,7 +47,7 @@ READS = {"graph_status", "profile_graph", "node_cache_info", "clear_node_cache",
          "list_markers", "set_render_settings", "render_final", "set_node_layout", "step", "build", "reset", "capture_view", "scene_image", "contact_sheet",
          "compare_images", "graph_image", "dump_ui", "api_info", "search_api", "api_docs",
          # saved views and presets on disk: the simulation knows neither
-         "save_view", "rename_view", "remove_view", "save_setting_preset", "delete_setting_preset",
+         "save_view", "rename_view", "remove_view", "save_setting_preset", "delete_setting_preset", "save_face_expression", "delete_face_expression",
          # network layout (node networks N2): boxes, notes and dots never cook
          "copy_nodes", "move_network_items", "set_wire_dots", "set_network_box",
          "set_sticky_note", "delete_sticky_note",

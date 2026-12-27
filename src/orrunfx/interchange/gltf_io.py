@@ -434,6 +434,7 @@ class _Reader:
         self.tracks: dict[tuple[int, str], tuple] = {}
         end, begin = 0.0, np.inf
         clips = {str(a.get("name") or f"clip_{k}"): a for k, a in enumerate(self.g.get("animations", ()))}
+        d.clips = list(clips)
         if self.clip is not None and self.clip not in clips:
             raise InterchangeError(f"{self.path.name} has no clip {self.clip!r}; it has: {', '.join(clips) or 'none'}")
         hidden = {}

@@ -17,7 +17,7 @@ from ..anim import keys as _K
 from . import solve as K
 from . import spec as S
 
-RIG_COMMANDS = ("rig_add", "rig_body", "rig_joint", "rig_joint_set", "rig_joint_remove", "rig_snap", "rig_pose_set",
+RIG_COMMANDS = ("rig_add", "rig_body", "rig_parent", "rig_joint", "rig_joint_set", "rig_joint_remove", "rig_snap", "rig_pose_set",
                 "rig_key", "rig_set_keys", "rig_clear", "rig_mode", "rig_rocks", "rig_report", "rig_export",
                 # R2a: bones and hard bind
                 "rig_medial", "rig_bone", "rig_chain", "rig_bone_remove", "rig_bone_mirror", "rig_bind",
@@ -214,6 +214,63 @@ class RigCommands:
 
             self._edit(f"body {body}", change)
         return {"rig": r, "body": body, "bodies": rig["bodies"], "removed": sorted(gone)}
+
+    def rig_parent(self, node: str, parts: list, to: str) -> dict:
+        """Parent ``parts`` to ``to`` (a part, body or bone): they go where it goes, and stay where they are now. A body
+        that already has a joint keeps it and turns on ``to`` instead; one with none is fixed to it. ``to`` "world" lets go:
+        what was only fixed is free again. One undo step."""
+        from ..fields import features as F
+        from . import bones as BN
+
+        if not isinstance(parts, list) or not parts or not all(isinstance(x, str) for x in parts):
+            raise _err("parts must be a list of part names such as ['lamp']")
+        r, _ = self._rig_nodes(node)
+        rig, f = self._rig(r), self._rest_field(r)
+        there = f.shapes()
+
+        def body_of(name: str) -> str | None:
+            return name if name in rig["bodies"] else S.owner_of(rig).get(name)
+
+        for x in (*parts, *([] if to == S.WORLD else [to])):
+            if x not in there and x not in rig["bodies"]:
+                raise _err(f"no part or body {x!r}: there are {', '.join([*there, *rig['bodies']][:12])}")
+        loose = [x for x in dict.fromkeys(parts) if body_of(x) is None]
+        kids = list(dict.fromkeys(b for b in map(body_of, parts) if b))
+        up = body_of(to) if to != S.WORLD else S.WORLD
+        if up is None and to in loose or up in kids:
+            raise _err(f"{to!r} already moves with {', '.join(parts)}: pick another part to hang them on")
+        if to != S.WORLD:
+            if up is None:
+                up = _free_name(rig, to)
+                rig["bodies"][up] = {"parts": [to]}
+            if loose:  # parts of no body yet move as one
+                name = _free_name(rig, loose[0])
+                rig["bodies"][name] = {"parts": loose}
+                kids.append(name)
+        made = []
+        for kid in kids:
+            j = next((j for j in rig["joints"] if j["kind"] in S.TREE and j["child"] == kid), None)
+            if to != S.WORLD and up is not None and kid in BN.above(rig, up):
+                raise _err(f"{to!r} hangs on {kid!r} already: they can't hang on each other")
+            if j is None:
+                if to == S.WORLD:
+                    continue
+                p = rig["bodies"][kid].get("parts") or []
+                box = [np.asarray(f.recipe()._node_bounds(x), np.float64) + F.placement(f.recipe(), x)[1] for x in p]
+                mid = np.mean([np.min([b[0] for b in box], 0), np.max([b[1] for b in box], 0)], 0) if box else np.zeros(3)
+                taken, jid, k = {x["id"] for x in rig["joints"]}, kid, 2
+                while jid in taken:
+                    jid, k = f"{kid}{k}", k + 1
+                rig["joints"].append({"id": jid, "kind": "fixed", "anchor": mid.tolist(), "parent": up, "child": kid})
+                made.append(jid)
+            elif to == S.WORLD and j["kind"] == "fixed" and kid not in S.bones(rig):
+                gone = _cascade(rig, {j["id"]})
+                rig["joints"] = [x for x in rig["joints"] if x["id"] not in gone]
+            else:
+                j["parent"] = up
+                made.append(j["id"])
+        self._set_rig(r, rig, f"parent {', '.join(parts[:3])}")
+        return {"rig": r, "parent": up, "children": kids, "joints": made}
 
     def rig_snap(self, node: str, feature: str, frame: float = 0.0) -> dict:
         """Where a joint on feature ``feature`` goes (click a pin, get a hinge): kind, anchor and axis read off
@@ -929,6 +986,13 @@ class RigCommands:
         except S.RigError as e:
             raise _err(str(e)) from None
         return {"path": str(out), "frames": len(frames), "bodies": len(rig["bodies"])}
+
+
+def _free_name(rig: dict, name: str) -> str:
+    out, k = name, 2
+    while out in rig["bodies"]:
+        out, k = f"{name}{k}", k + 1
+    return out
 
 
 def _cascade(rig: dict, gone: set[str]) -> set[str]:

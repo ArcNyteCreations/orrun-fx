@@ -221,7 +221,7 @@ def test_grown_body_breaks_no_new_anatomy_rule(grown_body, reference_issues):
 
 def test_grown_rig_builds_fast(grown_body):
     _ch, seconds = grown_body
-    assert seconds < 5.0
+    assert_fast(seconds, 5.0, "building a grown body's rig")
 
 
 @pytest.mark.parametrize("sex,stature,traits", [(0.0, 1.55, {"hand_length": -1.5}), (1.0, 1.90, {"hand_breadth": 2.0})])
