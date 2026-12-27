@@ -671,6 +671,7 @@ class Block:
     sleeve: float  # length from hem to armpit
     scale: float = 1.0  # the wearer's height, 1 for 1.75 m
     side: tuple[tuple[float, float], tuple[float, float]] | None = None  # what bends the side seams in at the waist (None: straight)
+    v_waist: float | None = None  # height of the wearer's waist on the pattern, once it is sewn
     dart: tuple[float, float, float] | None = None  # of the four at the waist: height of its middle, width there, length
 
     def half(self, v: float) -> float:
@@ -829,6 +830,7 @@ def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -
 
 def _shape(b: Block, p: Piece, f: Frame, z_hem: float, trunk: float, flare: float, opens: float) -> None:
     """Take a top in at the waist and let it out over the hips, as a tailor's side seams do."""
+    b.v_waist = f.z_waist - z_hem
     levels = [f.z_hip - 0.10 * b.scale, f.z_waist, f.z_chest + 0.02]
     z = np.linspace(z_hem, z_hem + b.va, 60)
     round_it = np.array([f.girth(h) for h in z])
@@ -843,7 +845,7 @@ def _shape(b: Block, p: Piece, f: Frame, z_hem: float, trunk: float, flare: floa
     if got is not None:
         b.fh, b.side = got[0] - b.hw, got[1:]
         # a side seam is one plain bend: what it can't take in at a narrow waist over wide hips, darts do
-        at = f.z_waist - z_hem + (0.04 * b.scale if p.pockets else 0.0)  # (pockets lie below the waist)
+        at = b.v_waist + (0.04 * b.scale if p.pockets else 0.0)  # (pockets lie below the waist)
         long = min((0.18 if p.pockets else 0.28) * b.scale, 2 * (at - 0.04), 2 * (b.va - at - 0.02))
         wide = min(b.half(at) - float(np.interp(z_hem + at, z, need)), 0.045 * b.scale, 0.2 * long)
         if wide > 0.012 and not p.quilt and opens == 1.0:

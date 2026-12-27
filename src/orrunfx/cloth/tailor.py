@@ -132,6 +132,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
     if z_hem < 0.02:
         raise O.OutfitError(f"{p.name or 'top'}: length {p.length!r} reaches the floor on this body")
     v_at = lambda z: float(np.interp(z, z_of(np.linspace(0, b.h, 50)), np.linspace(0, b.h, 50)))  # noqa: E731
+    v_waist = b.v_waist if b.v_waist is not None else v_at(f.z_waist)
     panels: list[Panel] = []
     seams: list[Seam] = []
     tacks: list[Tack] = []
@@ -151,7 +152,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
     sides: dict[str, tuple[str, dict]] = {}
     if opened:
         u0 = {"buttons": -LAP, "zipper": 0.004, "clasp": 0.002}.get(p.closure, AJAR)
-        v_low = v_at(f.z_waist - 0.06) if p.closed_to == "waist" else 0.05
+        v_low = v_waist - 0.06 if p.closed_to == "waist" else 0.05
         left, fn = _front(b, p, u0, b.depth_f, v_low if p.closure in ("buttons", "zipper") else None, 1.0)
         right, _ = _front(b, p, u0, b.depth_f, v_low if p.closure in ("buttons", "zipper") else None, -1.0)
         F = O._edges(fn)
@@ -230,7 +231,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         _hood(o, f, mat, run, b.z_top, panels, seams, prof)
     # -- pockets
     if p.pockets:
-        _pockets(p, b, f, mat, panels, seams, tacks, R + 2 * PLY, v_at(f.z_waist), o, float(front[2][0]) if p.sides == "open" else b.hw)
+        _pockets(p, b, f, mat, panels, seams, tacks, R + 2 * PLY, v_waist, o, float(front[2][0]) if p.sides == "open" else b.hw)
     fine = min(o.resolution, BUTTON_RES) if opened and p.closure == "buttons" else o.resolution
     g = Garment(name, panels, seams, resolution=fine, sew_time=1.0 if (p.hood or under or p.collar == "shirt") else 0.7, tacks=tacks,
                 fasteners=fasteners, closures=closures)  # fmt: skip
