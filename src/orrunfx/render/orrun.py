@@ -659,7 +659,10 @@ def _characters(b: _Builder) -> None:
 
 def _embers(b: _Builder, name: str, hide, points, places=None) -> None:
     """Eyes that glow (``character.embers``), just over the eyeballs a body has."""
-    for j, (p, t, attrs) in enumerate(hide.embers(points, places)):
+    made = hide.embers(points, places)
+    if hide.marble["ember"] > 0 and not made:
+        b.notes.append(f"{name}: no glowing eyes, no eyeballs were found on this body")
+    for j, (p, t, attrs) in enumerate(made):
         b.mesh(f"{name}.ember{j}", p, t, b.sc.add_material(name=f"{name}.ember"), look=hide.ember_look(), attrs=attrs)
 
 
@@ -800,6 +803,8 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None, hide=None
         if kind == "skin":
             _scan_hair(b, bare, np.eye(4), shell, brows=not brows)
         b._grow(shell.posed_shell)
+    if hide is not None:
+        _embers(b, name, hide, points)
     return True
 
 

@@ -277,6 +277,21 @@ def test_the_scene_keeps_a_hide_and_the_views_show_it(scene, tmp_path):
     assert scene.scene.characters[0].hide == {}
 
 
+def test_files_for_other_programs_get_the_stones_moving_with_the_arm(scene, tmp_path):
+    n = scene.character_hide("Ana", "pebbles", areas={"forearms": {}})["stones"]
+    scene.pose_key("Ana", 0, pose={})
+    scene.pose_key("Ana", 2, pose={"l_lowarm": {"flexion": 90}})
+    scene.bake(2, path=str(tmp_path / "b.orc"))
+    path = tmp_path / "a.glb"
+    scene.export_scene(str(path))
+    raw = path.read_bytes()
+    doc = json.loads(raw[20 : 20 + int.from_bytes(raw[12:16], "little")])
+    mesh = next(m for m in doc["meshes"] if m["name"] == "Ana_stones")
+    count = sum(doc["accessors"][p["attributes"]["POSITION"]]["count"] for p in mesh["primitives"])
+    assert count % n == 0 and len(mesh["primitives"]) > 2  # whole stones, sorted by colour
+    assert len(mesh["primitives"][0]["targets"]) >= 2 and any(c["target"]["path"] == "weights" for a in doc["animations"] for c in a["channels"])
+
+
 @pytest.mark.parametrize(("what", "why"), [
     ({"areas": {"nose": {}}}, "no area"), ({"whole": {"gloss": 3}}, "gloss"), ({"pattern": "zz"}, "zz"),
     ({"settings": {"size": 99}}, "size"), ({"copies": {"places": {"left eye": [1, 2]}}}, "4 pins"), ({"painted": [[0, 0, 0, -1]]}, "painted")])  # fmt: skip

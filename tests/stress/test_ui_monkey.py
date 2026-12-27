@@ -138,7 +138,8 @@ def _coarse_water(monkeypatch):
 
 
 @pytest.fixture
-def window(app):
+def window(app, tmp_path, monkeypatch):
+    monkeypatch.setenv("ORRUNFX_PATTERNS", str(tmp_path / "patterns"))  # what it keeps stays out of the user's own patterns
     w = MainWindow(end_frame=24)
     w.resize(1400, 900)
     w.show()

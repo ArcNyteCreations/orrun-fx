@@ -54,20 +54,43 @@ def cap(seed: int, rings: int = 80, round_: int = 256) -> tuple[np.ndarray, np.n
     return q, np.concatenate(tris), heat(q, seed)
 
 
+def _round(v: np.ndarray) -> tuple[np.ndarray, float] | None:
+    """(middle, radius) of points that lie on a ball as big as an eye."""
+    if len(v) < 12:
+        return None
+    x = np.linalg.lstsq(np.c_[2 * v, np.ones(len(v))], (v**2).sum(1), rcond=None)[0]
+    r = float(np.sqrt(max(x[3] + x[:3] @ x[:3], 0)))
+    return (x[:3], r) if 0.008 < r < 0.05 and np.abs(np.linalg.norm(v - x[:3], axis=1) - r).max() < 0.15 * r else None
+
+
+def _pieces(tris: np.ndarray, n: int) -> np.ndarray:
+    """Which piece of the mesh each of its ``n`` points is of."""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+
+    i, j = tris[:, [0, 1]].ravel(), tris[:, [1, 2]].ravel()
+    return connected_components(coo_matrix((np.ones(len(i)), (i, j)), (n, n)), directed=False)[1]
+
+
 def eyeballs(body) -> list[tuple[np.ndarray, np.ndarray, float]]:
-    """(its points, its middle, its radius) of each eyeball in a resting body's own mesh; none where it has no round ones."""
-    out = []
+    """(its points, its middle, its radius) of each eyeball in a resting body's own mesh; none where it has no round ones. An imported
+    body's eyes may hang on the head and not on a joint of their own: there the round piece at the eye is meant."""
+    out, pieces = [], None
     for side in "lr":
         if f"{side}_eye" not in body.joints:
             continue
         ids = np.nonzero(body.share(f"{side}_eye") > 0.5)[0]
-        if len(ids) < 12:
-            continue
-        v = body.points[ids]
-        x = np.linalg.lstsq(np.c_[2 * v, np.ones(len(v))], (v**2).sum(1), rcond=None)[0]
-        r = float(np.sqrt(max(x[3] + x[:3] @ x[:3], 0)))
-        if 0.008 < r < 0.05 and np.abs(np.linalg.norm(v - x[:3], axis=1) - r).max() < 0.15 * r:
-            out.append((ids, x[:3], r))
+        ball = _round(body.points[ids])
+        if ball is None:
+            pieces = _pieces(body.tris, len(body.points)) if pieces is None else pieces
+            at = body.at(f"{side}_eye")
+            for k in np.unique(pieces[np.linalg.norm(body.points - at, axis=1) < 0.025]):
+                own = np.nonzero(pieces == k)[0]
+                got = _round(body.points[own])
+                if got is not None and np.linalg.norm(got[0] - at) < 0.02 and (ball is None or len(own) > len(ids)):
+                    ids, ball = own, got
+        if ball is not None:
+            out.append((ids, *ball))
     return out
 
 
