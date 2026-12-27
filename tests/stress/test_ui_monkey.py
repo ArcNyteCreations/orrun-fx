@@ -82,10 +82,12 @@ def pump(app, seconds=0.0):
         time.sleep(0.005)
 
 
-def settle(app, w, timeout=600):
+def settle(app, w, timeout=600, cancel_cooks=False):
     # A hang detector, not a speed limit: ``timeout`` runs from the last thing that got done. Seeds share 4 CPUs on a
     # CI runner without a graphics card, where the 200 commands a session leaves behind take longer than any one
     # limit (2026-12-25). A real hang still fails here, and says what the window was waiting for.
+    # ``cancel_cooks``: a cook gets one frame, then is cancelled as with Esc. An edit with the playhead at frame 46 cooks
+    # 46 frames again, each up to two minutes there, and every one counts as progress: 70 minutes in all (2026-12-27).
     end, last = time.time() + timeout, None
     while w.busy or w.pending:
         live = getattr(w.worker, "live", None)
@@ -103,6 +105,8 @@ def settle(app, w, timeout=600):
                 print(f"sim process (alive {live.alive}, frame {live.frame}), last output:\n{live.log}", file=sys.stderr)
             pytest.fail(f"the window got nothing done for {timeout} s: {w.pending} command(s) still unanswered; "
                         f"working on {getattr(w, '_work', None)!r}; cooking {w.cooking!r}\nactivity: {activity}")
+        if cancel_cooks and w.cooking is not None and w.last_cooked > 0:
+            w.cancel_cook()
         app.processEvents()
         time.sleep(0.01)
     pump(app)
@@ -3486,7 +3490,7 @@ def run_monkey(app, w, errors, seed, steps):
             break
     w.stop()
     try:
-        settle(app, w)
+        settle(app, w, cancel_cooks=True)
     except pytest.fail.Exception as e:  # name the seed and the last steps, so a hang can be replayed
         pytest.fail(f"seed {seed}, after {' → '.join(log[-20:])}: {e}")
     trail = " → ".join(log[-12:])
@@ -3505,7 +3509,8 @@ def run_monkey(app, w, errors, seed, steps):
 
 
 # settle finds hangs (nothing done for 600 s). This is for a whole session: SESSION_S, then the queue it left. On GitHub's
-# machines without a graphics card one in 48 passed 70 minutes while every step still got on (2026-12-27).
+# machines without a graphics card one in 48 passed 70 minutes while every step still got on (2026-12-27), before
+# ``cancel_cooks``.
 @pytest.mark.timeout(4200)
 @pytest.mark.parametrize("seed", SEEDS)
 def test_monkey(app, window, errors, seed):
