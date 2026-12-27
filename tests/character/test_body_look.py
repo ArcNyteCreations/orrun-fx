@@ -355,6 +355,10 @@ def test_command_brings_the_look_into_the_scene(files, tmp_path, monkeypatch):
     marbled, said = O.build_scene(O.shot_from_engine(e), 64, 48)
     assert {x.name for x in marbled.meshes if ".ember" in x.name} == {"someone.ember0", "someone.ember1"}, said
     assert marbled.fields[0].shell is not None and marbled.fields[0].bricks is not sc.fields[0].bricks
+    worn, look = O.shot_from_engine(e).snap.characters["someone"]["hide"], entry["look"]
+    live = worn.skin_rgb(look.rgb, look.skin_points)
+    assert 0 < look.skin_points.sum() < len(look.rest) and (live[~look.skin_points] == look.rgb[~look.skin_points]).all()
+    assert (live != look.rgb)[look.skin_points].any()
     shutil.rmtree(entry["look"].folder)  # gone from under a running scene: the plain body, and a note
     entry["look"] = BL.BodyLook.__new__(BL.BodyLook)
     entry["look"].__dict__.update(folder=tmp_path / "x", doc={"parts": [{"store": "part0", "steps": 0, "name": "skin"}]},

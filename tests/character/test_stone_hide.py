@@ -153,9 +153,9 @@ def test_the_same_settings_give_the_same_stones(ana, strips):
 def cutting(s: S.Stones, full: float) -> int:
     k, q, _n = F._skin_of(s, 0.0012, full)
     p = np.einsum("mji,mj->mi", s.frame[k], q) + s.centre[k]
-    near = F.Distance(s, full).tree.query(p, 4)[1]
+    near = F.Distance(s, full).tree.query(np.c_[p, np.zeros(len(p))], 6)[1]
     worst = np.full(len(p), np.inf)
-    for j in range(4):
+    for j in range(6):
         o = near[:, j]
         on = o != k
         worst[on] = np.minimum(worst[on], F._solid(s, o[on], F.local(s, o[on], p[on]), full))
@@ -173,6 +173,19 @@ def test_stones_stay_rigid_seated_and_apart_when_limbs_bend(ana, strips):
         assert cutting(s, h.full["full"]) <= 0.02 * len(s)
         c, _f, _w = MeshDistance(points, h.tris).closest(s.centre)
         assert (np.linalg.norm(c - s.centre, axis=1) > s.height + s.deep).mean() < 0.02
+
+
+def test_the_field_holds_all_of_every_stone(ana):
+    """Small stones round a long plate: its ends are nearer to their middles than to its own."""
+    h = M.make(ana, {"pattern": "pebbles", "areas": {"brows": {}, "face": {}}})
+    s, full = h.stones, h.full["full"]
+    k, q, _n = F._skin_of(s, 0.002, full)
+    p = np.einsum("mji,mj->mi", s.frame[k], q) + s.centre[k]
+    d = F.Distance(s, full)(p)
+    seen = d > -3e-4  # not where another stone goes over it
+    assert np.abs(d[seen]).max() < 2e-4 and seen.mean() > 0.99
+    plate = s.layer[k] == 0
+    assert plate.any() and seen[plate].mean() > 0.97
 
 
 def test_stones_cost_little_beside_the_skin(ana, strips):

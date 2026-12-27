@@ -736,7 +736,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 own = {"rgb": look.rgb, "tint": (*_rgb("active"), 0.25 if name == self.selected else 0.0)}
             hide = c.get("hide")
             if hide is not None and hide.marbled and self._own_colours("character", name):
-                own = {"rgb": hide.skin_rgb(own.get("rgb")), "tint": (*_rgb("active"), 0.25 if name == self.selected else 0.0)}
+                own = {"rgb": hide.skin_rgb(own.get("rgb"), getattr(look, "skin_points", None) if own else None), "tint": (*_rgb("active"), 0.25 if name == self.selected else 0.0)}
             self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris)), thermal=("character:" + name, pts),
                        **own, **self._film_material("clay"), base=self._colour(base, "character", name, selected=name == self.selected))
             if hide is not None and hide.stones is not None:

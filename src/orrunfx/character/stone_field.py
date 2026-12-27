@@ -19,7 +19,7 @@ TEXELS = 8  # across a tile
 SLIDES = 150  # rounds of moving stones off each other in a bent pose
 CLOSE_ROUNDS, REACHED = 10, 0.0005  # how often every pair is looked at; metres apart that count as close
 SLIDE_FAR = 1.6  # of a stone's half width: how far it may slide
-CLOSE = 4  # stones looked at for a point
+CLOSE = 8  # stones looked at for a point, the ones that reach furthest past it first
 
 
 def sag(s: Stones, k: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
@@ -95,23 +95,28 @@ class Distance:
         from scipy.spatial import KDTree
 
         self.s, self.full, self.rough = s, full, rough
-        self.wide = float(np.hypot(s.outline.max(1), s.tall + np.abs(s.bend).sum(1) * s.outline.max(1) ** 2).max())
-        self.tree = KDTree(s.centre)
+        # no stone reaches further than that from its middle
+        self.reach = np.hypot(s.outline.max(1), s.tall + np.abs(s.bend).sum(1) * s.outline.max(1) ** 2)
+        self.wide = float(self.reach.max())
+        # a long plate's end is nearer to the middles of others: a fourth axis takes each one's reach off its distance
+        self.tree = KDTree(np.c_[s.centre, np.sqrt(self.wide**2 - self.reach**2)])
 
     def nearest(self, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(distance, which stone)."""
         k = min(CLOSE, len(self.s))
-        far, at = self.tree.query(p, k, workers=-1)
-        far, at = far.reshape(len(p), k), at.reshape(len(p), k)
-        d = far[:, 0] - self.wide  # no stone reaches further than that from its middle
-        who = at[:, 0].copy()
+        at = self.tree.query(np.c_[p, np.zeros(len(p))], k, workers=-1)[1].reshape(len(p), k)
+        least = np.stack([np.linalg.norm(p - self.s.centre[at[:, j]], axis=1) - self.reach[at[:, j]] for j in range(k)], 1)
+        first = least.argmin(1)
+        d, who = least.min(1), at[np.arange(len(p)), first]
         near = np.nonzero(d < 0.5 * self.wide)[0]
         best = np.full(len(near), np.inf)
         for j in range(k):
-            got = _solid(self.s, at[near, j], local(self.s, at[near, j], p[near]), self.full, self.rough)
-            less = got < best
-            best[less] = got[less]
-            who[near[less]] = at[near[less], j]
+            may = np.nonzero(least[near, j] < best)[0]
+            here = near[may]
+            got = _solid(self.s, at[here, j], local(self.s, at[here, j], p[here]), self.full, self.rough)
+            less = got < best[may]
+            best[may[less]] = got[less]
+            who[here[less]] = at[here[less], j]
         d[near] = best
         return d, who
 

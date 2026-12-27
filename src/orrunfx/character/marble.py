@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-VERSION = 5  # raise it when the paint changes: painted skins are kept on disk
+VERSION = 6  # raise it when the paint changes: painted skins are kept on disk
 PART = 1 << 17  # texels at a time
 USUAL = 0.3  # how light a skin is that changes nothing
 GONE = ("skin_epi", "skin_derm", "colour")  # what says a skin's colour
@@ -109,11 +109,23 @@ def paint(p: np.ndarray, below: np.ndarray, m: dict, seed: int = 0, eyes: np.nda
     warp = np.stack([cloud(q * 0.7 + 31.0 * k, seed + 40 + k, 3) for k in range(3)], 1)
     w = q + 0.9 * warp
     stone, band, vein = (_to_linear(np.array(m[k], float)) for k in ("colour", "band_colour", "vein_colour"))
-    # bands: soft where one mineral runs into the next, a finer grain inside
-    run = 0.5 + 0.5 * np.sin(2 * np.pi * (0.35 * w[:, 0] + 0.5 * w[:, 1] + 0.75 * w[:, 2]) + 1.6 * cloud(w * 0.8, seed + 50, 4))
-    t = np.clip(run**2.2 * (0.75 + 0.5 * cloud(q * 3.1, seed + 60, 3)), 0, 1)[:, None] * m["bands"]
+    # layers of another mineral, laid down one after another and folded: each a thin seam, crisp on one side, that runs out into a
+    # faint wash on the other; a second, finer lot crosses them where the stone once cracked
+    jag = np.stack([cloud(q * 2.6 + 13.0 * k, seed + 50 + k, 4) for k in range(2)], 1)
+    t = np.zeros(len(q), np.float32)
+    for k, (way, size, wide, wash, much) in enumerate((((0.45, 0.35, 0.82), 0.9, 0.028, 0.22, 1.0), ((-0.75, 0.30, 0.58), 1.5, 0.022, 0.09, 0.6))):
+        run = size * (w @ np.array(way, np.float32)) + 0.14 * jag[:, k]
+        layer = np.floor(run)
+        past = run - layer - 0.5
+        own = 0.5 + 0.5 * _hash(np.stack([layer, 0 * layer, 0 * layer], 1).astype(np.int64), seed + 55 + k)
+        here = own * np.clip(0.55 + 0.9 * noise(q * 0.8 + 5.0 * k, seed + 57 + k), 0, 1)
+        thick = wide * (0.5 + 1.0 * np.clip(0.5 + 0.7 * noise(q * 2.2, seed + 59 + k), 0, 1))
+        seam = np.where(past < 0, np.exp(-((past / (0.35 * thick)) ** 2)), np.maximum(np.exp(-((past / thick) ** 2)), 0.45 * np.exp(-past / wash)))
+        t = np.maximum(t, much * here * seam)
+    t = np.clip(1.5 * t, 0, 1)[:, None] * m["bands"]
     c = stone * (1 - t) + band * t
-    c = c * (1 + 0.05 * cloud(q * 6.0, seed + 70, 3))[:, None]
+    # the grain of the crystals, and clouds hardly there
+    c = c * (1 + 0.035 * cloud(q * 1.1, seed + 60, 3) + 0.03 * noise(q * 28.0, seed + 70))[:, None]
     if m["veins"] > 0:
         # a vein runs where a noise passes nought; it thins out and stops where another one says
         line = np.zeros(len(q), np.float32)

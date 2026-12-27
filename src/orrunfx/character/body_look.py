@@ -17,7 +17,7 @@ import shutil
 import zipfile
 import zlib
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -579,6 +579,15 @@ class BodyLook:
     def baked(self, part: dict) -> np.ndarray:
         """The rest points ``part``'s store was made from: the body's own, or its skin's with touching places held apart."""
         return self.arrays.get("apart", self.rest) if part["kind"] == "skin" else self.rest
+
+    @cached_property
+    def skin_points(self) -> np.ndarray:
+        """(V,) which of the body's points are on its skin, and not on clothes, eyes or teeth."""
+        out = np.zeros(len(self.rest), bool)
+        for k, p in enumerate(self.doc["parts"]):
+            if p["kind"] == "skin":
+                out[self.arrays[f"ids{k}"]] = True
+        return out
 
     @property
     def exact(self) -> set[str]:

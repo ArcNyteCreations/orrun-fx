@@ -22,7 +22,7 @@ from . import pattern as P
 from . import stone_field as F
 from . import stones as S
 
-VERSION = 2  # of the kept field models: raise it when a stone's shape or colours are worked out another way
+VERSION = 3  # of the kept field models: raise it when a stone's shape or colours are worked out another way
 FINEST, COARSEST = 0.0005, 0.0016  # m, cells by the stones' size
 CELLS = 6.0  # of them across a usual stone's half width
 MOST = 20000  # stones on one body
@@ -164,10 +164,11 @@ class Worn:
     def _rest(self) -> np.ndarray:
         return _body(self.package, Path(self.package).stat().st_mtime_ns).points
 
-    def skin_rgb(self, rgb: np.ndarray | None) -> np.ndarray:
-        """The marble on the skin's points for the live views, over the colours they had."""
+    def skin_rgb(self, rgb: np.ndarray | None, skin: np.ndarray | None = None) -> np.ndarray:
+        """The marble on the skin's points for the live views, over the colours they had. ``skin``: which points are skin
+        (``BodyLook.skin_points``); clothes, teeth and nails of a file's own keep their colours."""
         return _live_marble(self.package, Path(self.package).stat().st_mtime_ns, json.dumps(self.marble), self.seed,
-                            None if rgb is None else np.ascontiguousarray(rgb, np.uint8).tobytes())  # fmt: skip
+                            None if rgb is None else np.ascontiguousarray(rgb, np.uint8).tobytes(), None if skin is None else skin.tobytes())  # fmt: skip
 
     def walk(self) -> dict:
         """How light goes through the marble: the renderer's skin settings."""
@@ -228,13 +229,15 @@ KEEP_BYTES = 6e9  # of kept field models on disk
 
 
 @lru_cache(maxsize=16)
-def _live_marble(package: str, stamp: int, said: str, seed: int, rgb: bytes | None) -> np.ndarray:
+def _live_marble(package: str, stamp: int, said: str, seed: int, rgb: bytes | None, skin: bytes | None = None) -> np.ndarray:
     from . import embers, marble
 
     rest = _body(package, stamp).points
     under = np.full((len(rest), 3), 180, np.uint8) if rgb is None else np.frombuffer(rgb, np.uint8).reshape(-1, 3)
     m = json.loads(said)
     out = marble.vertex_colours(rest, under, m, seed, _eyes(package, stamp))
+    if skin is not None:
+        out = np.where(np.frombuffer(skin, bool)[:, None], out, under)
     for i, (ids, mid, r) in enumerate(embers.eyeballs(_body(package, stamp))):  # an eye is no skin
         out[ids] = under[ids]
         if m["ember"] > 0:

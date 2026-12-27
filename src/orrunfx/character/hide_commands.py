@@ -205,7 +205,7 @@ class HideCommands:
             now = {} if got is None else {int(q): x for q, x in zip(got.stones.seed, got.stones.centre, strict=True)}
             there = np.array([now.get(int(q), x) for q, x in zip(s.seed, s.centre, strict=True)])
             far = np.minimum(np.linalg.norm(there - p, axis=1), np.where(np.linalg.norm(s.centre - p, axis=1) < 2e-5, 0, np.inf))
-            k = int(far.argmin())
+            k = int(np.argmin(far))
             if far[k] > 2 * s.outline[k].max():
                 raise ValueError("there is no stone near that place")
             spot = [round(float(x), 6) for x in s.centre[k]]

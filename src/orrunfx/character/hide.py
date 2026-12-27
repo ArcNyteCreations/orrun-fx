@@ -66,7 +66,7 @@ MARBLE: dict[str, tuple[float, float, float, str]] = {
     "eye_size": (1.0, 0.4, 2.0, "How far that color reaches"),
     "ember": (0.0, 0.0, 1.0, "Eyes that glow like embers: how bright"),
 }
-MARBLE_COLOURS = {"colour": (0.86, 0.79, 0.72), "band_colour": (0.62, 0.50, 0.45), "vein_colour": (0.45, 0.28, 0.27),
+MARBLE_COLOURS = {"colour": (0.86, 0.79, 0.72), "band_colour": (0.47, 0.41, 0.37), "vein_colour": (0.45, 0.28, 0.27),
                   "eye_colour": (0.80, 0.30, 0.05), "eye_light": (0.96, 0.62, 0.13), "eye_edge": (0.52, 0.03, 0.07), "eye_dark": (0.035, 0.012, 0.014)}  # sRGB  # fmt: skip
 EDITS = ("remove", "change")
 MOST_DABS = 20000

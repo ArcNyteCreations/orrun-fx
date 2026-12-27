@@ -33,8 +33,12 @@ def main(out: Path) -> int:
     from orrunfx.core.commands import Engine
 
     out.mkdir(parents=True, exist_ok=True)
+    if os.environ.get("GITHUB_ACTIONS"):  # a fresh machine has no denoiser
+        from orrunfx.components.cli import main as components
+
+        components(["install", "--missing", "oidn"])
     high, spp = int(os.environ.get("STONE_SIZE", 1000)), int(os.environ.get("STONE_SPP", 192))
-    who = os.environ.get("STONE_PACKAGE") or P.build("Man", P.Spec(age=34, sex="male"), Path(tempfile.mkdtemp()), look=False)[0]
+    who = os.environ.get("STONE_PACKAGE") or P.build("Man", P.Spec(age=34, sex="male"), Path(tempfile.mkdtemp()))[0]
     ch = read_character(who)
     joints = {n: b[:3, 3] for n, b in zip(ch.skeleton.joints, ch.skeleton.bind, strict=True)}
     pins = os.environ.get("STONE_PINS")
