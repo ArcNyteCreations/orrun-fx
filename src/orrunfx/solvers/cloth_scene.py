@@ -179,6 +179,7 @@ class ClothScene:
         self._timed: list[dict] = []  # pins that let go, or follow a path (drags)
         self._spring_rest: list[float] = []  # where each seam spring ends up (a laced seam keeps its gap)
         self._locks: list[tuple[int, int, float]] = []  # mail: from which triangle, how many, the most they stretch
+        self._straight: list[tuple[np.ndarray, float, float]] = []  # woven cloth: triangles, from which size on it stiffens, by how much [N/m]
         self._slides: dict[int, np.ndarray] = {}  # hold -> how far from its place it starts, drawn there while sewing
         self._ride_goals: dict[int, np.ndarray] = {}  # hold on a walker -> where on the body it belongs
         self._sew_for = max((g.sew_time for g in garments), default=0.0)
@@ -406,6 +407,10 @@ class ClothScene:
         edges = {g.panels[i].name: gm.panel_edges[i] for i in range(len(g.panels))}
         if lock:
             self._locks.append((len(b.tri), len(gm.triangles), 1.0 + lock))
+        for i, f in enumerate(fabrics):
+            if f.straight > 0.0 and not f.lock:
+                own = len(b.tri) + np.flatnonzero(np.asarray(gm.tri_panel) == i)
+                self._straight.append((own, 1.0 + f.straight, (mats.STIFFENS - 1.0) * f.stretch))
         start = self._add_sheet(b, g.name, "garment", gm.rest, flat, self._bowed(g, gm, ranges), gm.triangles, tri_mat, ranges, edges,
                                 offset=g.contact_offset, item=g, bent=bent, faced=interfaced(g, gm) if g.interfacing and not lock else None)  # fmt: skip
         rest = seam_rest(g, gm, 0.0)  # laced seams stay their gap apart

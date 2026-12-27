@@ -558,6 +558,11 @@ class SolidCore:
         self.m.tri_p[:, :4] = np.asarray(inv, np.float32).reshape(-1, 4)
         self.b["tri_p"].copy_from_numpy(np.ascontiguousarray(self.m.tri_p, np.float32).ravel())
 
+    def set_locks(self, lock: np.ndarray) -> None:
+        """New stretch limits per triangle (Solid.set_lock: size, stiffness; 0 = none)."""
+        self.m.tri_lock = np.asarray(lock, np.float32).reshape(-1, 2)
+        self.b["tri_lock"].copy_from_numpy(np.ascontiguousarray(self._locks(), np.float32).ravel())
+
     def set_external_forces(self, f: np.ndarray | None) -> None:
         f = np.zeros((self.m.n, 3), np.float32) if f is None else np.ascontiguousarray(f, np.float32).reshape(-1, 3)
         self.b["fext"].copy_from_numpy(f.ravel())

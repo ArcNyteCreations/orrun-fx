@@ -253,6 +253,13 @@ person panel). 0 turns it off, and the arms then move exactly as animated.
 zippers during the shot, and `save_outfit` / `load_outfit` keep an outfit in an `.outfit.json` file that any person can put on: the pieces are
 cut again to whoever wears them. Keys of the file this version does not know (such as `armor`) are kept as they are.
 
+### How far cloth stretches
+
+Woven cloth gives a little while its threads are pulled straight (3 %, `SheetMaterial.straight`) and past that four times less
+(`STIFFENS`), so a tight place hands its pull on to the cloth around it. This comes in over a quarter of a second once the seams are shut:
+the seams draw the panels in much further than that. Knits, leather and rubber go on as they start (`straight=0`), and cloth that
+can tear has no such limit.
+
 ### Chainmail
 
 The fabrics **mail** (steel) and **mail_light** (aluminium). By words: chainmail, hauberk, haubergeon, byrnie, coif, chausses, "a mail skirt".

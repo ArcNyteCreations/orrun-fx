@@ -32,6 +32,7 @@ EASED = (0.3, 3.0)  # start sizes a garment is eased from (against its cut)
 TEAR_SUBSTEPS = 4  # cloth steps between two looks at what has torn
 ASIDE = np.array([0.0, 0.0, -1.0e5])  # where the points no rip has used yet wait [m]
 SKIN_SUBSTEPS = 4  # cloth steps between two looks at a moving skin (press_on, a walker), a closing snap or a garment's air
+STRAIGHT_SETS = 0.25  # s after the seams are shut over which woven cloth comes to stiffen where it is pulled straight
 SEAM_HOLDS, SEAM_SETS = 10.0, 0.15  # closed, a stitch holds this many times harder than while closing, reached over so much of the sewing time
 
 
@@ -139,6 +140,11 @@ class UnifiedClothSolver(ClothScene):
         self._setup_pieces(m, cols)
         self._setup_snaps(scene, m)
         self._setup_tears(scene, m)
+        self._stiffened = -1.0
+        if self.tears is not None:  # (torn cloth grows new triangles, which have no limit of their own)
+            self._straight = []
+        for tris, size, k in self._straight:
+            m.set_lock(tris, size, k)
         self._cut, self._eased = None, (1.0, 1.0)  # _ease_rest
         self._sews_along = any(self.objects.get(g.name, {}).get("put_on") and min(g.shrink_weft, g.shrink_warp) >= 1.0 for g in scene.garments)
         self.core = SolidCore(m)
@@ -590,6 +596,18 @@ class UnifiedClothSolver(ClothScene):
             self.core.set_spring_rest(rest, k, damping)
             self._spring_seen = now
 
+    def _stiffen(self) -> None:
+        """Woven cloth gives less once its threads are pulled straight, but not before the garment is sewn: the seams draw its
+        panels in far past that, and cloth that stiff would be snatched over the body's edges."""
+        now = float(np.clip((self.time - self._sew_for) / STRAIGHT_SETS, 0.0, 1.0)) if self._sew_for > 0.0 else 1.0
+        if not self._straight or now == self._stiffened:
+            return
+        self._stiffened = now
+        lock = self.core.m.tri_lock.copy()
+        for tris, _size, k in self._straight:
+            lock[tris, 1] = now * k
+        self.core.set_locks(lock)
+
     # -- a garment blown up from inside ----------------------------------------------------------------------------
     def _setup_pressure(self, m) -> None:
         """Per point of an inflated garment's triangles: the pressure, signed so that it pushes away from the garment's middle
@@ -923,6 +941,7 @@ class UnifiedClothSolver(ClothScene):
         self._sew()
         self._ease_rest()
         self._aim_springs()
+        self._stiffen()
         self._sync_field_parts()
         f = self._forces()  # so far what presses on the surface, and the drag's pull towards a gas's moving air
         water = self._water_drag(dt)
