@@ -72,13 +72,13 @@ def test_the_ground_is_where_a_place_expects_it():
     def ground(name, x, y):
         return float(reader(TP.preset(name), 0.5)(np.array([x]), np.array([y]))[0])
 
-    for place, land in (("mountain_morning", "alpine"), ("old_ruin", "river_plain"), ("night_lake", "glacial_valley")):
+    for place, land in (("mountain_morning", "alpine"), ("old_ruin", "river_plain"), ("night_lake", "fjord")):
         e = Engine()
         e.new_scene(place)
         x, y, z = e.scene.render.camera["eye"]
         assert 0.8 < z - ground(land, x, y) < 3.0, place
     assert abs(ground("alpine", *MOUNTAIN[:2]) - MOUNTAIN[2]) < 0.5 and abs(ground("river_plain", *RUIN[:2]) - RUIN[2]) < 0.2
     x, y, level = LAKE
-    assert ground("glacial_valley", x + 0.8, y + 3.5) > level > ground("glacial_valley", x - 2.0, y - 9.0) + 0.7
-    lake = TP.preset("glacial_valley").sample(np.array([x - 4.0]), np.array([y - 18.0]))
+    assert ground("fjord", x + 1.8, y + 3.0) > level > ground("fjord", x - 4.5, y - 7.8) + 0.7
+    lake = TP.preset("fjord").sample(np.array([x - 9.0]), np.array([y - 15.6]))
     assert abs(float(lake["water"][0]) - level) < 0.2

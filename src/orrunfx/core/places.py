@@ -225,15 +225,15 @@ def mountain_morning(spacing: float | None = None, seed: int = 0, device: str | 
     """The side of a high valley just after sunrise: a mountain at its end, mist and spruces on the valley floor, boulders close by."""
     e = _start(seed, device)
     x, y, z = MOUNTAIN
-    _shot(e, (x, y, z + 1.8), (x + 77.7, y + 62.9, z + 6.0), 62.0, Look(
-        exposure=-2.1, world=World(kind="sky", sun_elevation=24.0, sun_rotation=240.0, altitude=1800.0, aerosol=1.4),
-        atmosphere=Atmosphere(visibility=9000.0, color=(0.93, 0.95, 1.0), anisotropy=0.55, height=16.0, base=740.0, noise=0.35, noise_scale=90.0,
-                              lo=(x - 700.0, y - 700.0, 680.0), hi=(x + 3000.0, y + 3000.0, 1100.0))))
-    _land(e, "alpine", 6144.0, 6.0, 0.03, (900.0, 0.0))
+    _shot(e, (x, y, z + 1.8), (x - 96.6, y - 25.9, z + 6.0), 62.0, Look(
+        exposure=-2.1, world=World(kind="sky", sun_elevation=24.0, sun_rotation=140.0, altitude=1800.0, aerosol=1.4),
+        atmosphere=Atmosphere(visibility=9000.0, color=(0.93, 0.95, 1.0), anisotropy=0.55, height=16.0, base=505.0, noise=0.35, noise_scale=90.0,
+                              lo=(x - 3300.0, y - 2200.0, 450.0), hi=(x + 500.0, y + 1500.0, 900.0))))
+    _land(e, "alpine", 6144.0, 6.0, 0.03, (x - 2400.0, y - 500.0))
     e.create_node("rock_preset", "boulders", {"preset": "granite_boulder", "count": 6, "variants": 5, "detail": 1.0}, pos=[0.0, -240.0])
     e.connect("boulders", "field", "terrain_build", "rocks")
-    e.plants_add("boreal forest", climate="alpine", density=0.55, size=420.0, center=[x + 505.0, y + 410.0], seed=3, name="woods")  # on the valley floor, below the view
-    tufts = e.plants_add("meadow grass", climate="alpine", density=4.0, size=60.0, center=[x + 15.5, y + 12.6], seed=5, name="grass")
+    e.plants_add("boreal forest", climate="alpine", density=0.55, size=420.0, center=[x - 628.0, y - 168.0], seed=3, name="woods")  # on the valley floor, below the view
+    tufts = e.plants_add("meadow grass", climate="alpine", density=4.0, size=60.0, center=[x - 19.3, y - 5.2], seed=5, name="grass")
     e.plant_set(tufts["nodes"]["plant"], WORN)
     return _done(e)
 
@@ -393,7 +393,7 @@ def night_lake(spacing: float | None = None, seed: int = 0, device: str | None =
     """A still lake under the moon and the stars: a jetty with two lanterns, reeds at the edge, dark slopes across the water."""
     e, k = _start(seed, device), _Set()
     sx, sy, level = LAKE
-    a = math.radians(192.7)  # the way out over the water
+    a = math.radians(210.0)  # the way out over the water
     out, side = (math.sin(a), math.cos(a)), (math.cos(a), -math.sin(a))
     at = lambda f, s, z: (sx + out[0] * f + side[0] * s, sy + out[1] * f + side[1] * s, level + z)  # noqa: E731
     wood = k.wood("grey_wood", (0.07, 0.06, 0.05), (0.2, 0.17, 0.14), along="x", roughness=0.8, bump=0.006)
@@ -440,8 +440,8 @@ def night_lake(spacing: float | None = None, seed: int = 0, device: str | None =
     _shot(e, at(-3.5, -0.6, 2.7), at(16.0, 0.4, 1.9), 56.0, Look(
         exposure=1.5, lights=[moon, *lamps], world=World(kind="gradient", zenith=(0.0035, 0.006, 0.015), horizon=(0.011, 0.017, 0.032), ground=(0.002, 0.003, 0.004)),
         atmosphere=Atmosphere(visibility=1300.0, color=(0.9, 0.93, 1.0), anisotropy=0.5, height=2.5, base=level, noise=0.5, noise_scale=14.0,
-                              lo=(sx - 300.0, sy - 500.0, level - 1.0), hi=(sx + 300.0, sy + 60.0, level + 25.0))), spp=512)
-    _land(e, "glacial_valley", 5120.0, 5.0, 0.03, (sx, sy - 1500.0))
+                              lo=(sx - 450.0, sy - 500.0, level - 1.0), hi=(sx + 250.0, sy + 60.0, level + 25.0))), spp=512)
+    _land(e, "fjord", 5120.0, 5.0, 0.03, at(1500.0, 0.0, 0.0)[:2])
     # reeds beside the jetty: put down as things, since the ground does not know of a lake that is only a sheet
     r = _Set()
     r.node("reed", "plant", species="reed")
@@ -460,7 +460,7 @@ def night_lake(spacing: float | None = None, seed: int = 0, device: str | None =
         r.wire(f"shore_grass_grown.geometry {name}.things", f"land.terrain {name}.terrain")
         r.shown.append(name)
     r.put(e, "plant the shore", "shore_plants")
-    e.plants_add("boreal forest", climate="boreal", density=0.6, size=520.0, center=list(at(500.0, 0.0, 0.0)[:2]), seed=6, name="far_woods")
+    e.plants_add("boreal forest", climate="boreal", density=0.6, size=520.0, center=list(at(1000.0, 0.0, 0.0)[:2]), seed=6, name="far_woods")
     return _done(e)
 
 
@@ -523,9 +523,9 @@ def cave(spacing: float | None = None, seed: int = 0, device: str | None = None)
     return _done(e)
 
 
-MOUNTAIN = (386.0, -694.0, 786.2)  # where one stands on alpine (seed 1), metres, on the ground
-RUIN = (380.0, 226.0, 18.95)  # the hall's near end on river_plain (seed 1), metres: the ground there is level to 5 cm
-LAKE = (831.8, -93.0, -20.25)  # the start of the jetty on glacial_valley (seed 1), metres, and the lake's level
+MOUNTAIN = (3952.0, -864.0, 642.9)  # where one stands on alpine (seed 1), metres, on the ground
+RUIN = (788.0, -1140.0, 57.98)  # the hall's near end on river_plain (seed 1), metres: the ground there is level to 7 cm
+LAKE = (844.8, -663.8, -430.0)  # the start of the jetty on fjord (seed 1), metres, and the water's level
 
 
 def _place(label: str, build: Callable[..., Scene]) -> Preset:
