@@ -1143,7 +1143,8 @@ def pauldron(kit: Kit):
     egg = 1.0 - (np.abs(v) ** 2.5 + np.abs(u) ** 2.5) ** (1 / 2.5)
     egg = egg + 0.07 * p["points"] * np.maximum(1 - np.abs(u) / 0.22, 0) * (v > 0)
     keep = egg * top_r * np.radians(to_arm)
-    keep = np.minimum(keep, np.abs((c + need[..., None] * way)[..., 0] - f.j["c_neck"][0]) - (0.004 + 1.5 * p["edge_size"]) * k)  # beside the other one
+    own_side = np.sign(away[0]) * ((c + need[..., None] * way)[..., 0] - f.j["c_neck"][0])  # below 0 past the middle
+    keep = np.minimum(keep, own_side - (0.004 + 1.5 * p["edge_size"]) * k)  # beside the other one
     if bad.any():
         from scipy.ndimage import distance_transform_edt, gaussian_filter
 
