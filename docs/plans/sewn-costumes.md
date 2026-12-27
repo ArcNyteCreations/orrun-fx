@@ -124,7 +124,7 @@ What happens to the lacks: they are gaps against Blender and stay open after thi
 - **Solidify's Material Offset, Crease and groups** for cloth: linings of another colour come closest to being wanted, so that is the first to add.
 
 ## Results
-Measured with `python -m orrunfx.cloth.costume_gate` on an RTX 4090 and an RTX 4080. Stretch is the 99th percentile; "shows" is covered skin seen through the cloth.
+Measured with `python -m orrunfx.cloth.costume_gate` on an RTX 4090, an RTX 4080 and GitHub's free machines (processor only; about 90 minutes for the layers). Stretch is the 99th percentile; "shows" is covered skin seen through the cloth.
 
 | Costume | On | Widest seam | Stretch | Shows, posed | State |
 | --- | --- | --- | --- | --- | --- |
@@ -133,7 +133,8 @@ Measured with `python -m orrunfx.cloth.costume_gate` on an RTX 4090 and an RTX 4
 | Hooded cloak over a tunic | elder of 75 | 2.7 mm | 3.4 % | 35 cm2 at the neck | the skin was drawn wrongly, not the cloth; fixed, to be measured again |
 | Shirt, tabard and belt | woman | 2.2 mm | 5.4 % (the shirt) | under 4 cm2 | good |
 | Shirt and trousers | woman | under 4 mm | 5.8 % (the trousers) | under 4 cm2 | a little over the stretch limit |
-| Shirt, gambeson, belt and wool coat | woman | 10 mm in the quilt | 7.5 % at the armpits | under 4 cm2 | poses; over the stretch limit |
+| Shirt, gambeson, belt and wool coat | woman | 8 mm in the quilt | 6.2 % (the coat, at the armpits) | 0 cm2 | poses, nothing caught; over the stretch limit |
+| Shirt, gambeson, belt and wool coat | child | 18 mm in the quilt | 8.7 % (the coat, at the armpits) | 0 cm2 | poses, nothing caught; over the stretch limit, and the seam 0.4 mm over its limit (12 mm past the padding) |
 
 Found on the way:
 - **Sleeves** stood 6 to 8 cm open: a cuff cut narrower than the arm it starts on can't be pulled over it. Cuffs are now cut to the arm and the sleeve starts pushed up it.

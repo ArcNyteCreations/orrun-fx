@@ -439,3 +439,26 @@ def test_a_sleeve_is_drawn_in_to_its_arm_where_a_fold_stands_into_it():
     assert start(False)[0]
     cut, r = start(True)
     assert not cut and r.max() < 0.0501 and r.min() > 0.02  # clear of the fold, and still round the arm
+
+
+def test_a_sleeve_is_drawn_in_no_further_than_the_sleeve_under_it():
+    """The same fold, and a quilted sleeve on the arm: the mail over it goes between the two."""
+    from orrunfx.cloth.layers import CLOSE, closest_on_triangles, lay_over
+    from orrunfx.solvers.skin_folds import folded_over
+
+    z = np.linspace(1.08, 1.2, 9)
+    fold = np.array([[x, y, h] for h in z for x, y in ((0.13, -0.05), (0.204, 0.0), (0.13, 0.05))])
+    ft = np.array([t for i in range(8) for a in (3 * i, 3 * i + 1) for t in ([a, a + 1, a + 3], [a + 1, a + 4, a + 3])])
+    under, ut, _ = tube(0.035, 1.0, 1.3, h=0.01, centre=(0.25, 0.0))
+    x, t, _ = tube(0.065, 1.0, 1.3, h=0.01, centre=(0.25, 0.0))
+
+    def line(p):
+        return np.column_stack([np.full(len(p), 0.25), np.zeros(len(p)), p[:, 2]])
+
+    sheets = [dict(name=n, positions=p, triangles=k, layers=np.full(len(p), i), resolution=0.01, offset=0.001, worn=n != "mail", cores=c)
+              for i, (n, p, k, c) in enumerate((("fold", fold, ft, None), ("quilt", under, ut, line(under)), ("mail", x, t, line(x))))]  # fmt: skip
+    lay_over(sheets, [tube(0.12)[:2], tube(0.02, 1.0, 1.3, h=0.01, centre=(0.25, 0.0))[:2]])
+    at = np.cumsum([0, len(fold), len(under)])
+    assert not folded_over(np.concatenate([fold, under, x]), np.concatenate([ft, ut + at[1], t + at[2]]), np.arange(at[2] + len(x)) >= at[2]).any()
+    r = np.linalg.norm((x - line(x))[:, :2], axis=1)
+    assert r.min() > 0.035 and np.linalg.norm(x - closest_on_triangles(x, under, ut), axis=1).min() >= 0.002 + CLOSE - 1e-9

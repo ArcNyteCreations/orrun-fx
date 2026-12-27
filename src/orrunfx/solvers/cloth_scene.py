@@ -332,7 +332,7 @@ class ClothScene:
                    "rest": np.column_stack([meshes[g.name].rest, 1e3 * np.asarray(meshes[g.name].vertex_panel)]),  # (panels far from each other)
                    "layers": vertex_layers(g, meshes[g.name].vertex_panel) + 10 * (g.name not in self.starts), "resolution": g.resolution,
                    "offset": g.contact_offset, "worn": g.name in self.starts,
-                   "cores": None if g.name in self.starts else tube_cores(g, meshes[g.name])} for g in garments]  # fmt: skip
+                   "cores": tube_cores(g, meshes[g.name])} for g in garments]  # fmt: skip
         self.layer_push = lay_over(sheets, obstacles)
         return meshes
 
