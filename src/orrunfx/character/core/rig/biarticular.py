@@ -223,6 +223,13 @@ def grow_biarticular(plan, existing: list[Muscle] | None = None) -> list[Muscle]
     return out + mirrored
 
 
+def reaches(ch):
+    """The joints' ranges and the muscles' lengths alone: what the fits below measure with. They can share one."""
+    from .limits import JointLimits
+
+    return JointLimits(ch, ligaments=[], bones=False, soft_tissue=False)
+
+
 def fit_two_joint_for(ch, lim=None) -> list[str]:
     """For a character whose muscles were drawn, not grown (the full human): every muscle that
     crosses exactly two moving limb joints, one beyond the other (a hamstring over hip and knee,
@@ -232,9 +239,8 @@ def fit_two_joint_for(ch, lim=None) -> list[str]:
     stretches it most, each joint keeping its whole range while the other rests where it rests
     mid-range. Only ever tightens a muscle. Changes ``ch.muscles`` in place; returns the names."""
     from .body_build import _sided
-    from .limits import JointLimits
 
-    lim = lim or JointLimits(ch, ligaments=[], bones=False, soft_tissue=False)
+    lim = lim or reaches(ch)
     sk = ch.skeleton
     dof_joints = {int(j) for j in lim._dof_joint}
     first = {}
@@ -291,14 +297,14 @@ def fit_two_joint_for(ch, lim=None) -> list[str]:
     return out
 
 
-def free_fists(ch) -> list[str]:
+def free_fists(ch, lim=None) -> list[str]:
     """Lets the hand close with the wrist straight, as real hands do: the long finger muscles run over the wrist and
     all three finger joints, and ``fit_two_joint_for`` gives them just enough reach for the first two. Each gets the
     fibre share that is at full stretch in a fist, so bending the wrist as well still opens the fingers. Changes
     ``ch.muscles``; returns the names."""
-    from .limits import FIBRE_MAX, JointLimits
+    from .limits import FIBRE_MAX
 
-    lim = JointLimits(ch, ligaments=[], bones=False, soft_tissue=False)
+    lim = lim or reaches(ch)
     paths = lim._paths_from([
         (m.name, [(m.origin_joint, m.origin_offset), *m.via, (m.insertion_joint, m.insertion_offset)])
         for m in ch.muscles

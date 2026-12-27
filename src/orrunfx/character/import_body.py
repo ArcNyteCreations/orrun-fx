@@ -170,7 +170,7 @@ def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
     from .core.full_body import zanatomy_body
     from .core.package import Body
     from .core.rig.autoligament import grow_ligaments_for
-    from .core.rig.biarticular import fit_two_joint_for, free_fists
+    from .core.rig.biarticular import fit_two_joint_for, free_fists, reaches
     from .core.rig.collar import SHARE
 
     ch = zanatomy_body(name=name, ligaments=False)
@@ -200,8 +200,9 @@ def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
     ch.measurements = {"height_cm": 100.0 * float(np.ptp(np.asarray(points)[np.unique(faces), 2]))}
     ch.source = "Imported body mesh (its own licence applies); " + ch.source
     ch.ligaments = grow_ligaments_for(ch, whole_range=True)
-    fit_two_joint_for(ch)
-    free_fists(ch)
+    lim = reaches(ch)
+    fit_two_joint_for(ch, lim)
+    free_fists(ch, lim)
     ch.skeleton.collar = SHARE  # last: what the joints allow is measured without it
     return ch, report
 

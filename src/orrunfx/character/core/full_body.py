@@ -346,11 +346,12 @@ def zanatomy_body(
     )
     if ligaments:
         from .rig.autoligament import grow_ligaments_for
-        from .rig.biarticular import fit_two_joint_for, free_fists
+        from .rig.biarticular import fit_two_joint_for, free_fists, reaches
 
         ch.ligaments = grow_ligaments_for(ch)
-        fit_two_joint_for(ch)
-        free_fists(ch)
+        lim = reaches(ch)
+        fit_two_joint_for(ch, lim)
+        free_fists(ch, lim)
     return reduce_detail(ch) if detail == "background" else ch
 
 

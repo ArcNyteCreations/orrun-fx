@@ -25,6 +25,7 @@ PULL = 1.5e5  # [Pa] full effort at rest length pulls 0.4 x this
 LIMITS = {"cell": (0.004, 0.02), "fat": (100, 1e5), "muscle": (100, 1e6), "passive": (0, 1e6), "volume": (1e4, 1e8), "skin": (0, 1e4), "strength": (0, 4),
           "flex": (0, 2), "gravity": (0, 2), "smooth": (0, 1), "substeps": (4, 64), "newton": (1, 16), "cg": (5, 500)}
 
+KNUCKLES = 0.07  # [m] how much of the thigh bone's lower end is watched for coming through a bent knee
 ELBOW = 0.06  # [m] round the elbow: the ends of its bones, which lie right under the skin
 
 
@@ -150,7 +151,10 @@ class TissueModel:
             for n, part in ((" radius", "forearm"), (" ulna", "forearm"), (" humerus", "humerus")):
                 v = np.asarray(shapes[s_.title() + n][0], float)
                 self.elbows[s_.title() + n] = (f"{s_} {part}", v[np.linalg.norm(v - k["elbow"], axis=1) < ELBOW])
-        self.points = [*self.elbows.values(), *((f"{s_} kneecap", shapes[f"{s_.title()} patella"][0]) for s_ in self.bones.side)]  # where bones lie under thin skin
+        self.points = list(self.elbows.values())  # where bones lie under thin skin
+        for s_ in self.bones.side:
+            v = np.asarray(shapes[f"{s_.title()} femur"][0], float)
+            self.points += [(f"{s_} thigh", v[v[:, 2] < v[:, 2].min() + KNUCKLES]), (f"{s_} kneecap", shapes[f"{s_.title()} patella"][0])]
         self._solid(shapes)
         self.shape, self.swell = self.x, None  # what the tissue wants to be now; how a breath changes that
 

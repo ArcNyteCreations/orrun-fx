@@ -1231,6 +1231,19 @@ def add_constraint(objects: Any, type: str, target: str = '', part: str = '', va
     [group: objects; changes the scene (undoable)]
     """
 
+def joint_objects(object: str, to: str, moves: str = 'hinge', point: list | None = None, axis: list | None = None, limits: list | None = None, limits_2: list | None = None, part: str = '', frame: float = 0.0) -> dict:
+    """
+    Joint an object onto another one: it goes along with ``to`` (as attach_object; ``part`` a character's joint) and moves on it as
+    ``moves`` says: hinge (turns about ``axis``: a door, a lid, a wheel), slider (along it: a drawer), piston (along it and about it) or
+    ball (any way: a hip, a tow bar). ``point`` [x, y, z] is where the joint is and ``axis`` which way, in the scene as it stands at
+    ``frame``; left out, it is where the two meet, along the longest side of that. ``limits`` [lower, upper] in degrees, metres for a
+    slider or piston; ``limits_2`` a piston's turn, or a ball's lean ([0, most]). Move it with set_constraint(object, id, {"value": 45},
+    frame): value is the turn or the way along, value_2 a piston's turn, and value_2 and value_3 a ball's lean to either side. An
+    object has one joint: another replaces it. To let the simulation move jointed parts, use add_joint. One undo step.
+
+    [group: objects; changes the scene (undoable)]
+    """
+
 def set_constraint(object: str, constraint: str, values: dict | None = None, frame: float | None = None, index: int | None = None) -> dict:
     """
     Change settings of one constraint (its id, from object_constraints). With ``frame``, the numbers in ``values`` are keyed there;
@@ -1254,22 +1267,6 @@ def object_constraints(object: str) -> dict:
     keys], problem: why it does nothing, or ""}]}.
 
     [group: objects; reads only]
-    """
-
-
-# --- other -----------------------------------------------------------------------------------------------
-
-def joint_objects(object: str, to: str, moves: str = 'hinge', point: list | None = None, axis: list | None = None, limits: list | None = None, limits_2: list | None = None, part: str = '', frame: float = 0.0) -> dict:
-    """
-    Joint an object onto another one: it goes along with ``to`` (as attach_object; ``part`` a character's joint) and moves on it as
-    ``moves`` says: hinge (turns about ``axis``: a door, a lid, a wheel), slider (along it: a drawer), piston (along it and about it) or
-    ball (any way: a hip, a tow bar). ``point`` [x, y, z] is where the joint is and ``axis`` which way, in the scene as it stands at
-    ``frame``; left out, it is where the two meet, along the longest side of that. ``limits`` [lower, upper] in degrees, metres for a
-    slider or piston; ``limits_2`` a piston's turn, or a ball's lean ([0, most]). Move it with set_constraint(object, id, {"value": 45},
-    frame): value is the turn or the way along, value_2 a piston's turn, and value_2 and value_3 a ball's lean to either side. An
-    object has one joint: another replaces it. To let the simulation move jointed parts, use add_joint. One undo step.
-
-    [group: other; changes the scene (undoable)]
     """
 
 
