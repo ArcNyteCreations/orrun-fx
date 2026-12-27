@@ -116,7 +116,7 @@ def wander(P: np.ndarray, width: float, bends: float, seed: int, reach: float) -
 
 def _cut_off(P: np.ndarray, near: float, step: float) -> tuple[np.ndarray, list[np.ndarray]]:
     """Where the river comes back to itself it takes the short way."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
     apart = int(4 * near / step)
     out = []
@@ -211,7 +211,7 @@ def _reaches(line: np.ndarray, widths: np.ndarray | None, s: dict, ground, seed:
 
 def _clear_of(loop: np.ndarray, others: np.ndarray, near: float) -> np.ndarray:
     """The longest stretch of an old bend that keeps ``near`` metres away from ``others``."""
-    from scipy.spatial import cKDTree
+    from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
     free = np.concatenate([[False], cKDTree(others).query(loop)[0] > near, [False]])
     turn = np.flatnonzero(free[1:] != free[:-1])
@@ -270,6 +270,7 @@ def _pools(river: Reach, s: dict, extent, before, sea: float | None):
     fill up to it."""
     from scipy import ndimage as nd
 
+    assert river.valley is not None  # the river itself, not an old bend
     x0, y0, x1, y1 = extent
     n = 512
     c = (x1 - x0) / n

@@ -178,7 +178,7 @@ class _Work:
         progress.report(int(1000 * self.done / max(self.total, 1)), 1000, self.message)
 
 
-def _run(h, x0, y0, cell, p, uplift, soft, rain, soil, seed, steps, years, work: _Work, level: int, last: bool, sea: float = -1e30, sheet: float = 0.0, keep=None, crests=(), lifts=None):
+def _run(h, x0, y0, cell, p, uplift, soft, rain, soil, seed, steps, years, work: _Work, level: int, last: bool, sea: float = -1e30, sheet: float = 0.0, keep=None, crests=(), lifts=()):
     dip, way = float(p["dip"]), np.radians(float(p["dip_direction"]))
     beds = (float(p["beds"]), min(max(float(p["bed_contrast"]), 0.0), 1.0), dip * float(np.cos(way)), dip * float(np.sin(way))) if float(p["beds"]) > 0 else None
     c = np.ascontiguousarray

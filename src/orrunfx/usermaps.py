@@ -313,7 +313,8 @@ def reach(m: dict | str) -> tuple[float, float, float, float] | None:
             return None
         boxes.append((*(p.min(0) - more), *(p.max(0) + more)))
     b = np.array(boxes)
-    return (*(float(v) for v in b[:, :2].min(0)), *(float(v) for v in b[:, 2:].max(0)))
+    (x0, y0), (x1, y1) = b[:, :2].min(0), b[:, 2:].max(0)
+    return float(x0), float(y0), float(x1), float(y1)
 
 
 def value(m: dict | str, x, y, land=None, frame: float = 1.0) -> np.ndarray:

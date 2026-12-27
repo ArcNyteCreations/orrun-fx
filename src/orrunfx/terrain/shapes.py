@@ -114,7 +114,7 @@ class Path:
     """A line on the ground, for asking how far places lie from it."""
 
     def __init__(self, points: np.ndarray):
-        from scipy.spatial import cKDTree
+        from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
         P = np.asarray(points, np.float64)
         step = np.linalg.norm(np.diff(P, axis=0), axis=1)

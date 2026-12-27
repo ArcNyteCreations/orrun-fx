@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import math
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
 from PySide6.QtGui import QIcon
@@ -25,6 +25,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QListView,
     QListWidget,
     QListWidgetItem,
@@ -184,7 +185,6 @@ class TerrainBuildPanel(QWidget):
         lay.setContentsMargins(12, 4, 12, 8)
         lay.setSpacing(8)
         scroll.setWidget(page)
-        self.scroll = scroll
         outer.addWidget(scroll, 1)
         self._start_part(lay)
         self._shape_part(lay)
@@ -239,7 +239,7 @@ class TerrainBuildPanel(QWidget):
             self.place_box.addItem(name, at)
         self.place_box.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.place_box.setCurrentIndex(-1)
-        self.place_box.lineEdit().setPlaceholderText("Latitude, longitude (United States)")
+        cast(QLineEdit, self.place_box.lineEdit()).setPlaceholderText("Latitude, longitude (United States)")
         self.place_box.setToolTip("Two numbers, as a map site gives them, such as 37.74, -119.58. Fetched free from the US Geological Survey")
         row = QHBoxLayout()
         self.wide_box = QDoubleSpinBox()
@@ -465,7 +465,8 @@ class TerrainBuildPanel(QWidget):
             self._have = shape
             self.rows = {}
             while self.groups.count():
-                w = self.groups.takeAt(0).widget()
+                it = self.groups.takeAt(0)
+                w = it.widget() if it is not None else None
                 if w is not None:
                     w.hide()
                     w.deleteLater()

@@ -236,8 +236,8 @@ class Survey:
         else:
             lon, lat = x + east / self.unit, y + north / self.unit
         gi, gj = (lon - cx) / sx, (cy - lat) / sy
-        i0, j0 = int(np.floor(gi.min())) - 2, int(np.floor(gj.min())) - 2
-        a = self.window(j0, i0, int(np.ceil(gj.max())) + 3 - j0, int(np.ceil(gi.max())) + 3 - i0)
+        i0, j0 = int(np.floor(np.min(gi))) - 2, int(np.floor(np.min(gj))) - 2
+        a = self.window(j0, i0, int(np.ceil(np.max(gj))) + 3 - j0, int(np.ceil(np.max(gi))) + 3 - i0)
         ok = np.isfinite(a)
         if not ok.any():
             raise SurveyError(f"{self.name} has no heights there")

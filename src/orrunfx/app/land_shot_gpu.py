@@ -127,12 +127,18 @@ class Hand:
         print(f"full picture after {time.time() - t:.0f} s, {getattr(r.info, 'film_spp', 0)} samples", flush=True)
 
     # -- the mouse ---------------------------------------------------------------------------------------------
+    def land(self):
+        """The land that is shown."""
+        t = self.w.terrain_watch.terrain
+        assert t is not None
+        return t
+
     def at(self, x: float, y: float):
         """Where a place on the land is in the picture."""
         import numpy as np
         from PySide6.QtCore import QPoint
 
-        z = float(self.w.terrain_watch.terrain.quick().height(np.array([x]), np.array([y]))[0])
+        z = float(self.land().quick().height(np.array([x]), np.array([y]))[0])
         xy, _z = self.w.land_mode.project([np.array([x, y, z])])
         return QPoint(int(xy[0][0]), int(xy[0][1]))
 
@@ -192,7 +198,7 @@ def close_up(h: Hand) -> None:
 
     h.pick("alpine")
     h.light()
-    ground = lambda x, y: float(h.w.terrain_watch.terrain.height(np.array([x]), np.array([y]))[0])  # noqa: E731
+    ground = lambda x, y: float(h.land().height(np.array([x]), np.array([y]))[0])  # noqa: E731
     best = max(((x, y) for x in range(-2500, 2501, 500) for y in range(-2500, 2501, 500)), key=lambda q: ground(*q))  # a summit, from a hill in front of it
     away = (best[0] + 700.0, best[1] - 1900.0)
     h.look((*away, max(ground(*away), ground(*best) - 350.0) + 180.0), (*best, ground(*best) - 250.0), 40.0)

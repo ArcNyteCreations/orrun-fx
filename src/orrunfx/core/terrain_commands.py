@@ -508,7 +508,7 @@ class TerrainCommands:
 
         def river(g, node=None):
             """A new river along the line, or river ``node`` moved to it."""
-            t = G.Graph(g.data).evaluate(shown_node(g.data))["terrain"] if node else _t
+            t = G.Graph(g.data).evaluate(shown)["terrain"] if node and (shown := shown_node(g.data)) else _t
             made = land(g)
             Q = until_a_river(t.draft(), to_the_sea(t.draft(), np.array(P), size), size, 50.0 if made else 5.0)
             hill, up = in_the_way(t.draft(), Q, size)
@@ -524,7 +524,8 @@ class TerrainCommands:
             Q = Q[::-1] if up else Q
             text = _line_text(Q.tolist())
             if node:
-                p, size_ = {"points": text}, float(g.nodes[node]["params"].get("width", size))
+                p: dict[str, Any] = {"points": text}
+                size_ = float(g.nodes[node]["params"].get("width", size))
             else:
                 size_ = size
                 p = {"points": text, "width": size, "depth": max(0.3, 0.12 * size**0.75), "floor": 16.0 * size, "side": 6.0 * size, "bank": max(0.3, 0.02 * size), **p_}

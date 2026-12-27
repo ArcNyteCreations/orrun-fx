@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import json
 from pathlib import Path
+from typing import cast
 
 import numpy as np
 
@@ -48,8 +49,8 @@ def colours(stages, own=None) -> dict[str, np.ndarray]:
             out.update({k: np.array(v, float) for k, v in palettes()[name]["colours"].items()})
         for k, v in (s.get("times") or {}).items():
             v = np.asarray(v, float)
-            if (np.abs(v - 1.0) > 1e-6).any() and (k in out or own is not None):
-                out[k] = (out[k] if k in out else np.asarray(own(k), float)) * v
+            if (np.abs(v - 1.0) > 1e-6).any() and (base := out[k] if k in out else np.asarray(own(k), float) if own is not None else None) is not None:
+                out[k] = base * v
     return out
 
 
@@ -64,4 +65,4 @@ def tints(stages, materials, surfaces) -> list[tuple[float, float, float]]:
 
     of = dict(zip(materials, surfaces, strict=True))
     want = colours(stages, lambda m: mean_colour(of[m]))
-    return [tuple(float(v) for v in np.clip(want[m] / np.maximum(mean_colour(s), 1e-3), 0.05, 4.0)) if m in want else (1.0, 1.0, 1.0) for m, s in of.items()]
+    return [cast(tuple[float, float, float], tuple(float(v) for v in np.clip(want[m] / np.maximum(mean_colour(s), 1e-3), 0.05, 4.0))) if m in want else (1.0, 1.0, 1.0) for m, s in of.items()]

@@ -53,13 +53,13 @@ def until_a_river(t: Terrain, P: np.ndarray, size: float, fills: float = 5.0) ->
         return P
     end = way[first + meets[0]]
     s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(way, axis=0), axis=1))])[first + meets[0]]
-    along = np.array([np.linalg.norm(way - q, axis=1).argmin() for q in P])
+    along = np.array([int(np.argmin(np.linalg.norm(way - q, axis=1))) for q in P])
     kept = P[along < first + meets[0]]
     if s <= size:
         return P
     # water that stands higher than ground the line has been on can't be reached: it goes on down, to a lower stretch of that river
     h = _heights(t, way[first : first + meets[0]])
-    k = first + int(h.argmin())
+    k = first + int(np.argmin(h))
     lowest, stands = float(h.min()), float(t.sample(end[:1], end[1:])["water"][0])
     if stands > lowest + fills:
         for r in (Path(densify(parse_points(str(q["points"])), max(size, 1.0))) for q in t.stages if q["kind"] == "river" and q.get("points")):
@@ -86,7 +86,7 @@ def to_the_sea(t: Terrain, P: np.ndarray, size: float) -> np.ndarray:
     if not len(land) or (land[0] <= more and land[-1] >= len(way) - 1 - more):
         return P
     i, j = max(land[0] - more, 0), min(land[-1] + more, len(way) - 1)
-    along = np.array([np.linalg.norm(way - q, axis=1).argmin() for q in P])
+    along = np.array([int(np.argmin(np.linalg.norm(way - q, axis=1))) for q in P])
     return np.concatenate([way[i][None], P[(along > i) & (along < j)], way[j][None]])
 
 
