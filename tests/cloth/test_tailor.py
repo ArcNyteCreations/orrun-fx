@@ -10,6 +10,7 @@ import pytest
 
 
 from orrunfx.character import person as P
+from orrunfx.cloth import outfit as O
 from orrunfx.cloth import worn as W
 from orrunfx.cloth.describe import parse_outfit
 from orrunfx.cloth.finish import finished
@@ -494,8 +495,8 @@ def test_a_top_starts_all_but_closed_round_the_trousers_under_it(people):
     def sides(under, **more):
         e.dress(outfit={"pieces": [*under, {**COAT, "name": "coat", **more}]}, character="Ann")
         g = next(g for g in e.scene.garments if g.name.endswith("_coat"))
-        m, k = build(g), [i for i, s in enumerate(g.seams) if s.b == "back" and s.a_edge == 1][0]
-        p = m.seam_pairs[m.seam_of_pair == k]
+        m, one = build(g), g.panels[0].name  # its side seam, in two parts where it turns at the waist
+        p = m.seam_pairs[np.isin(m.seam_of_pair, [i for i, s in enumerate(g.seams) if s.a == one and s.b == "back" and s.a_edge in (1, 2)])]
         gap = np.linalg.norm(m.positions[p[:, 0]] - m.positions[p[:, 1]], axis=1)
         v = m.rest[p[:, 0], 1]
         return gap[v < 0.1].max(), gap[v > 0.95 * v.max()].max()
@@ -509,6 +510,24 @@ def test_a_top_starts_all_but_closed_round_the_trousers_under_it(people):
     plain = {"opening": "none", "closure": "none", "cuffs": "none", "pockets": 0, "collar": "none", "material": "linen", "length": "thigh"}
     low, high = sides(trousers, **plain)
     assert low < 0.04 < 0.10 < high
+
+
+def test_side_seams_turn_at_a_narrow_waist(people):
+    """Bent once from hem to armpit, a quilted coat was cut wider at the waist than at the chest."""
+    e = engine_with(people, "Ann")
+    e.dress("a quilted canvas gambeson", character="Ann")
+    r, g = e.scene.outfits[-1], e.scene.garments[0]
+    o = O.Outfit.from_dict(r["spec"])
+    f = O.character_frame(e.scene, o)
+    b = O.block(o, o.pieces[0], f, 0.004, 0.004)
+    v = np.linspace(0.0, b.va, 80)
+    wide = np.array([b.sewn(x) for x in v])
+    assert b.nip and abs(v[np.argmin(wide)] - b.nip[1]) < 0.02
+    assert wide.min() < 0.94 * b.sewn(b.va - 0.02) and wide.min() < 0.9 * wide[0]  # in at the waist, out over the hips
+    assert wide.min() > f.girth(f.z_waist) + 0.05  # with room to breathe
+    pts = np.asarray(next(q for q in g.panels if q.name == "back").outline)
+    assert len([s for s in g.seams if s.b == "back" and s.a.startswith("front")]) == 6  # two shoulders, and each side above and below the waist
+    assert np.allclose(np.sort(pts[:, 0]), np.sort(-pts[:, 0]))
 
 
 @pytest.mark.parametrize("who", ["Ann", "Bo"])

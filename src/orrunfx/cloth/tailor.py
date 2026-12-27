@@ -51,8 +51,8 @@ def _front(b: O.Block, p: O.Piece, u0: float, depth: float, v_split: float | Non
         inner = [(u0, low)]
     else:
         inner = [(0.0, low), (u0, low)] if u0 < 0 else [(0.0, low)]
-    pts = [(u0, 0.0), (b.hw + b.fh, 0.0), (b.hw, b.va), b.tip, (b.neck_half, b.h), *neck, *inner]
-    names = ["hem", "side", "arm", "shoulder", *[f"neck{i}" for i in range(len(neck) + 1)]]
+    pts = [(u0, 0.0), *b.seam(1)[0], b.tip, (b.neck_half, b.h), *neck, *inner]
+    names = ["hem", *b.seam(1)[1], "arm", "shoulder", *[f"neck{i}" for i in range(len(neck) + 1)]]
     if u0 < 0:
         names.append("lap")
     if v_split is not None and 0.03 < v_split < low - 0.03:
@@ -151,9 +151,10 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
     if p.sides == "open":
         back, bn = _tabard(b, p, f, b.depth_b)
     else:
-        back = [(-b.hw - b.fh, 0.0), (b.hw + b.fh, 0.0), (b.hw, b.va), b.tip, (b.neck_half, b.h),
-                *O._neck(b.neck_half, b.h, b.depth_b, p.neckline), (-b.neck_half, b.h), (-b.tip[0], b.tip[1]), (-b.hw, b.va)]  # fmt: skip
-        bn = ["hem", "side_p", "arm_p", "shoulder_p", *[f"neck{i}" for i in range(nn + 1)], "shoulder_n", "arm_n", "side_n"]
+        whole = lambda depth: [b.seam(-1)[0][-1], *b.seam(1)[0], b.tip, (b.neck_half, b.h), *O._neck(b.neck_half, b.h, depth, p.neckline),  # noqa: E731
+                               (-b.neck_half, b.h), (-b.tip[0], b.tip[1]), *b.seam(-1)[0][:-1]]  # fmt: skip
+        back = whole(b.depth_b)
+        bn = ["hem", *b.seam(1, "_p")[1], "arm_p", "shoulder_p", *[f"neck{i}" for i in range(nn + 1)], "shoulder_n", "arm_n", *b.seam(-1, "_n")[1]]
     B = O._edges(bn)
     run: list[tuple[str, int, float, bool]] = []  # the neckline from the middle of the front over the wearer's left shoulder and round
     sides: dict[str, tuple[str, dict]] = {}
@@ -170,7 +171,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
             top_v = b.h - b.depth_f
             for q, sg in zip(panels, (1.0, -1.0), strict=True):
                 q.folds = [(sg * 0.0, 0.0, sg * 0.0, top_v, 0.0)]
-        sides = {"l": ("front_l", {k: F[k] for k in ("side", "shoulder", "arm")}), "r": ("front_r", {k: F[k] for k in ("side", "shoulder", "arm")})}
+        sides = {"l": ("front_l", {k: F[k] for k in (*b.seam(1)[1], "shoulder", "arm")}), "r": ("front_r", {k: F[k] for k in (*b.seam(1)[1], "shoulder", "arm")})}
         ln = _lengths(left, fn)
         run = [("front_l", e, d, False) for e, d in ln[::-1]]
         after = [("front_r", e, d, True) for e, d in ln]
@@ -178,11 +179,11 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         if p.sides == "open":
             front, fn = _tabard(b, p, f, b.depth_f)
         else:
-            front = [*back[:5], *O._neck(b.neck_half, b.h, b.depth_f, p.neckline), *back[5 + nn:]]
+            front = whole(b.depth_f)
             fn = bn
         F = O._edges(fn)
         panels.append(O._wrap_panel("front", front, mat, f, True, R, b.apex, b.h, b.z_top))
-        sides = {s: ("front", {k: F[f"{k}_{x}"] for k in ("side", "shoulder", "arm") if f"{k}_{x}" in F}) for s, x in (("l", "p"), ("r", "n"))}
+        sides = {s: ("front", {k: F[f"{k}_{x}"] for k in ("side_low", "side", "shoulder", "arm") if f"{k}_{x}" in F}) for s, x in (("l", "p"), ("r", "n"))}
         ln = _lengths(front, fn)
         k = len(ln) // 2
         run = [("front", e, d, False) for e, d in ln[:k][::-1]]
@@ -199,7 +200,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
     back_of = {"l": "n", "r": "p"}  # the back's +u is the wearer's right
     for s, (pn, e) in sides.items():
         if p.sides != "open":
-            seams.append(Seam(pn, e["side"], "back", B[f"side_{back_of[s]}"]))
+            seams += [Seam(pn, e[k], "back", B[f"{k}_{back_of[s]}"]) for k in b.seam(1)[1]]
         seams.append(Seam(pn, e["shoulder"], "back", B[f"shoulder_{back_of[s]}"]))
     # -- sleeves and cuffs
     if p.sleeves != "none" and p.sides != "open":

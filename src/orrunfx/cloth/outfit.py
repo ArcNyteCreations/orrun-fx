@@ -676,6 +676,8 @@ class Block:
     sleeve: float  # length from hem to armpit
     scale: float = 1.0  # the wearer's height, 1 for 1.75 m
     side: tuple[tuple[float, float], tuple[float, float]] | None = None  # what bends the side seams in at the waist (None: straight)
+    nip: tuple[float, float] | None = None  # half width and height where the side seams turn, at the waist (None: one bend from hem to armpit)
+    low: tuple[tuple[float, float], tuple[float, float]] | None = None  # what bends them below it
     v_waist: float | None = None  # height of the wearer's waist on the pattern, once it is sewn
     dart: dict[str, tuple[float, float, float]] = field(default_factory=dict)  # the two at the waist of the front and of the back: height of the middle, width there, length
 
@@ -683,12 +685,22 @@ class Block:
         """Half a panel's width at height ``v``, hem to armpit."""
         if self.side is None:
             return self.hw + self.fh * (1.0 - min(max(v / self.va, 0.0), 1.0))
-        line = _cubic(np.linspace(0.0, 1.0, 60)) @ np.array([(self.hw + self.fh, 0.0), *self.side, (self.hw, self.va)])
+        stops = [(self.hw + self.fh, 0.0), *([self.nip] if self.nip else []), (self.hw, self.va)]
+        bends = [*([self.low] if self.nip else []), self.side]
+        t = _cubic(np.linspace(0.0, 1.0, 60))
+        line = np.concatenate([t @ np.array([a, *c, b]) for a, c, b in zip(stops[:-1], bends, stops[1:], strict=True)])
         return float(np.interp(v, line[:, 1], line[:, 0]))
 
     def sewn(self, v: float) -> float:
         """How far round the top is at height ``v`` once its seams and darts are closed."""
         return 4 * self.half(v) - 2 * sum(wide * max(0.0, 1.0 - abs(v - at) / (long / 2)) for at, wide, long in self.dart.values())
+
+    def seam(self, way: float, tag: str = "") -> tuple[list[tuple[float, float]], list[str]]:
+        """A side seam from the hem's corner up to the armpit, on the +u side (``way`` 1) or, coming down, on the other (-1): its points and
+        its edges' names. It turns at the waist where the top is taken in there."""
+        pts = [(way * (self.hw + self.fh), 0.0), *([(way * self.nip[0], self.nip[1])] if self.nip else []), (way * self.hw, self.va)]
+        names = [*(["side_low" + tag] if self.nip else []), "side" + tag]
+        return (pts, names) if way > 0 else (pts[::-1], names[::-1])
 
     def darts(self, panel: str) -> list[tuple[float, float, float, float]] | None:
         """``Panel.inner_darts`` of a front or back: one on each side of its middle."""
@@ -701,10 +713,11 @@ class Block:
         """``Panel.curves`` for the side seams of a front or back with these edges (side: to +u, side_n: to -u, coming down)."""
         out = []
         for i, n in enumerate(names):
-            if self.side is None or n not in ("side", "side_p", "side_n"):
+            bent = self.low if n.startswith("side_low") else self.side
+            if bent is None or not n.startswith("side"):
                 continue
-            (a, va), (c, vc) = self.side
-            out.append((i, -c, vc, -a, va) if n == "side_n" else (i, a, va, c, vc))
+            (a, va), (c, vc) = bent
+            out.append((i, -c, vc, -a, va) if n.endswith("_n") else (i, a, va, c, vc))
         return out
 
     @property
@@ -729,12 +742,13 @@ def _cubic(t) -> np.ndarray:
 
 
 BENDS = (0.15, 1 / 3, 0.5, 0.7)  # how far along a side seam its two ends can keep their direction
+TAKE = 0.035  # [m] the most a side seam takes in at the waist on each of its two edges: more, and the cloth can't lie flat round the turn
 LEG_BENDS = (1 / 3,)  # a leg's seams stay plain: bent harder they cut into the inner thigh
 
 
-def least_curve(need: Callable, long: float, end: float, bends: tuple[float, ...] = BENDS, start: float | None = None) -> tuple[float, tuple[float, float], tuple[float, float]] | None:
+def least_curve(need: Callable, long: float, end: float, bends: tuple[float, ...] = BENDS, start: float | None = None, least: float = 0.0) -> tuple[float, tuple[float, float], tuple[float, float]] | None:
     """The narrowest cubic that is nowhere narrower than ``need(v)``, from v = 0 up to ``long``, where it is ``end`` wide: how wide it
-    starts (at most ``start``), and the two points (width, v) that bend it. None: there is none."""
+    starts (at least ``least``, at most ``start``), and the two points (width, v) that bend it. None: there is none."""
     from scipy.optimize import linprog
 
     B = _cubic(np.linspace(0.0, 1.0, 40))
@@ -745,11 +759,17 @@ def least_curve(need: Callable, long: float, end: float, bends: tuple[float, ...
             if np.any(np.diff(v) <= 1e-4 * long):
                 continue
             w = np.gradient(v)
-            got = linprog(w @ B[:, :3], A_ub=-B[:, :3], b_ub=1e-6 + B[:, 3] * end - need(v), bounds=[(0, start), (0, None), (0, None)])
+            got = linprog(w @ B[:, :3], A_ub=-B[:, :3], b_ub=1e-6 + B[:, 3] * end - need(v), bounds=[(least, start), (0, None), (0, None)])
             if got.success and got.fun + w @ B[:, 3] * end < best - 1e-6:
                 best = float(got.fun + w @ B[:, 3] * end)
                 found = float(got.x[0]), (float(got.x[1]), a * long), (float(got.x[2]), (1.0 - c) * long)
     return found
+
+
+def _at(curve: tuple, long: float, end: float, v: float) -> float:
+    """How wide one of ``least_curve``'s is at ``v``."""
+    line = _cubic(np.linspace(0.0, 1.0, 60)) @ np.array([(curve[0], 0.0), *curve[1:], (end, long)])
+    return float(np.interp(v, line[:, 1], line[:, 0]))
 
 
 def round_limb(f: Frame, path: np.ndarray | None, t0: float, t1: float) -> float:
@@ -846,15 +866,29 @@ def _shape(b: Block, p: Piece, f: Frame, z_hem: float, trunk: float, flare: floa
     need /= opens
     need = np.minimum(need, np.where(z - z_hem > 0.8 * b.va, b.hw, np.inf))
     darts = not p.quilt and opens == 1.0  # (they take in what the side seams can't, so the hem needn't swing out for the waist's sake)
-    got = least_curve(lambda v: np.interp(z_hem + v, z, need), b.va, b.hw, start=float(need[0]) + 0.005 if darts else None)
+    at_v = lambda v: np.interp(z_hem + v, z, need)  # noqa: E731
+    most = float(need[0]) + 0.005 if darts else None
+    got = least_curve(at_v, b.va, b.hw, start=most)
+    if b.v_waist > 0.08 and b.va - b.v_waist > 0.08:  # one bend can't go in at the waist and out over the hips: the seam turns there
+        near = np.linspace(b.v_waist - 0.02, min(b.v_waist + 0.07, b.va - 0.08), 19)
+        v = float(near[np.argmin(at_v(near))])  # (many are narrowest above where the waist is measured)
+        hips = float(at_v(np.linspace(0.0, v, 30)).max())
+        w = max(float(at_v(v)), (hips + (b.hw - hips) * v / b.va) - TAKE * b.scale / opens)
+        low = least_curve(lambda u: np.maximum(at_v(u), w), v, w, start=max(most, w) if most else None)
+        top = least_curve(lambda u: np.maximum(at_v(v + u), w), b.va - v, b.hw, start=w, least=w)
+        if low is not None and top is not None and (got is None or w < _at(got, b.va, b.hw, v) - 0.004):
+            got, b.nip, b.low = low, (w, v), (low[1], low[2])
+            b.side = (top[1][0], v + top[1][1]), (top[2][0], v + top[2][1])
     if got is not None:
-        b.fh, b.side = got[0] - b.hw, got[1:]
-        # a side seam is one plain bend: what it can't take in at a narrow waist over wide hips, darts do
+        b.fh = got[0] - b.hw
+        if b.nip is None:
+            b.side = got[1:]
+        # what the side seams can't take in at a narrow waist over wide hips, darts do
         if not darts:
             return
         for panel in ("front", "back"):
             above = 0.03 * b.scale if p.pockets and panel == "front" else 0.0  # (the pockets lie below the waist)
-            at = b.v_waist + above
+            at = (b.nip[1] if b.nip else b.v_waist) + above
             long = min((0.16 if above else 0.28) * b.scale, 2 * (at - 0.04), 2 * (b.va - at - 0.02))
             wide = min(b.half(at) - float(np.interp(z_hem + at, z, need)), 0.05 * b.scale, 0.25 * long)
             if wide > 0.012:
@@ -889,13 +923,13 @@ def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     h_res = o.resolution
     mat = p.material or DEFAULT_SHEET["top"]
     b = block(o, p, f)
-    h, hw, va, fh, neck_half, z_top = b.h, b.hw, b.va, b.fh, b.neck_half, b.z_top
+    h, neck_half, z_top = b.h, b.neck_half, b.z_top
     pts_common = lambda depth: [  # noqa: E731
-        (-hw - fh, 0.0), (hw + fh, 0.0), (hw, va), b.tip, (neck_half, h),
-        *_neck(neck_half, h, depth, p.neckline), (-neck_half, h), (-b.tip[0], b.tip[1]), (-hw, va),
+        b.seam(-1)[0][-1], *b.seam(1)[0], b.tip, (neck_half, h),
+        *_neck(neck_half, h, depth, p.neckline), (-neck_half, h), (-b.tip[0], b.tip[1]), *b.seam(-1)[0][:-1],
     ]  # fmt: skip
     nn = len(_neck(neck_half, h, b.depth_f, p.neckline))
-    names = ["hem", "side_p", "arm_p", "shoulder_p", *[f"neck{i}" for i in range(nn + 1)], "shoulder_n", "arm_n", "side_n"]
+    names = ["hem", *b.seam(1, "_p")[1], "arm_p", "shoulder_p", *[f"neck{i}" for i in range(nn + 1)], "shoulder_n", "arm_n", *b.seam(-1, "_n")[1]]
     E = _edges(names)
     R, r_of, z_of = wrap_top(b, prof)
     front = _wrap_panel("front", pts_common(b.depth_f), mat, f, True, R, b.apex, h, z_top)
@@ -907,7 +941,7 @@ def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     panels = [front, back]
     # front +u is the character's left (+x); back +u is the right
     seams = [
-        Seam("front", E["side_p"], "back", E["side_n"]), Seam("front", E["side_n"], "back", E["side_p"]),
+        *(Seam("front", E[n + a], "back", E[n + b_]) for n in b.seam(1)[1] for a, b_ in (("_p", "_n"), ("_n", "_p"))),
         Seam("front", E["shoulder_p"], "back", E["shoulder_n"]), Seam("front", E["shoulder_n"], "back", E["shoulder_p"]),
     ]  # fmt: skip
     if o.character and out.garments:
