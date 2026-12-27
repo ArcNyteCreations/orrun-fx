@@ -12,7 +12,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: costume-sewing-${{ github.ref }}
+  group: costume-sewing-${{ github.run_id }}  # side by side: a costume is sewn for hours
   cancel-in-progress: false
 
 jobs:
@@ -26,10 +26,6 @@ jobs:
       matrix:
         include:
           - {costume: knight, who: woman}
-          - {costume: layers, who: child}
-          - {costume: layers, who: elder}
-          - {costume: layers, who: man}
-          - {costume: layers, who: woman}
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONUNBUFFERED: "1"

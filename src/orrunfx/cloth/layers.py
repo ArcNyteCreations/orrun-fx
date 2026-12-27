@@ -380,6 +380,7 @@ def lay_over(sheets: Sequence[dict], obstacles: Sequence[tuple[np.ndarray, np.nd
                 if not _part(s):
                     break
         return out
+    cut_at = [np.array(s["positions"], float) for s in sheets]
     bands = {s["name"]: _girded(s, worn) for s in sheets if not s.get("worn")}
     pushed = {**stack_layers([s for s in sheets if not bands.get(s["name"])], obstacles), **{n: v for n, v in bands.items() if v}}
     from ..solvers.skin_folds import folded_over
@@ -389,10 +390,10 @@ def lay_over(sheets: Sequence[dict], obstacles: Sequence[tuple[np.ndarray, np.nd
     new = np.concatenate([np.full(len(s["positions"]), not s.get("worn")) for s in sheets])
     axis = np.concatenate([s["positions"] for s in sheets]).mean(axis=0)
     webs = [None if s.get("worn") else _neighbours(s["triangles"], len(s["positions"])) for s in sheets]
-    laid = [np.array(s["positions"], float) for s in sheets]
 
     def clear(narrower: bool) -> bool:
         """Push out what cuts through. ``narrower``: a sleeve is drawn in to its arm there instead."""
+        wider = {s["name"]: np.zeros(len(s["positions"])) for s in sheets}
         for _ in range(MOST_STEPS):
             cut = folded_over(np.concatenate([s["positions"] for s in sheets]), tris, new)
             hit = np.bincount(tris[cut].ravel(), minlength=at[-1]) > 0
@@ -412,24 +413,54 @@ def lay_over(sheets: Sequence[dict], obstacles: Sequence[tuple[np.ndarray, np.nd
                 out = x - _anchors(x, obstacles, axis)
                 if narrower and s.get("cores") is not None:
                     tube = np.isfinite(s["cores"][:, 0])
-                    out[tube] = (s["cores"] - x)[tube]
-                    push = np.where(tube, np.minimum(push, 0.2 * np.linalg.norm(out, axis=1)), push)
+                    out = (x - axis) * (1.0, 1.0, 0.0)
+                    out[tube] = _snug(s, tube, worn, wider[s["name"]][tube]) - x[tube]
+                    far_off = np.linalg.norm(out, axis=1)
+                    wider[s["name"]][tube & here & (far_off < 0.5 * OUT_STEP)] += 0.25 * OUT_STEP  # there already, and still in the way
+                    push = np.where(tube, np.minimum(push, far_off), push)
                 s["positions"][...] = x + push[:, None] * out / np.maximum(np.linalg.norm(out, axis=1), 1e-12)[:, None]
                 pushed[s["name"]] += OUT_STEP
         return False
 
     before = dict(pushed)
-    if not clear(False) and any(s.get("cores") is not None for s in sheets):
+    if not clear(False) and any(s.get("cores") is not None for s in sheets if not s.get("worn")):
         # a fold at the hip that stands into a sleeve: pushed away from the body, the sleeve would be driven onto its own arm
         far = [np.array(s["positions"], float) for s in sheets], dict(pushed)
-        for s, x in zip(sheets, laid, strict=True):
-            s["positions"][...] = x
+        for s, x in zip(sheets, cut_at, strict=True):
+            if s.get("cores") is not None and not s.get("worn"):
+                s["positions"][...] = x
         pushed.update(before)
         if not clear(True):
             for s, x in zip(sheets, far[0], strict=True):
                 s["positions"][...] = x
             pushed.update(far[1])
     return pushed
+
+
+def _snug(sheet: dict, tube: np.ndarray, worn: Sequence[dict], wider: np.ndarray) -> np.ndarray:
+    """Where each sleeve point lies when its sleeve is drawn in to the arm there: just outside the sleeves under it, or four fifths of the way
+    in to a bare arm's line from where it is. ``wider``: how much further out than that, for each."""
+    from scipy.spatial import cKDTree
+
+    x, c = np.asarray(sheet["positions"], float)[tube], sheet["cores"][tube]
+    r = np.linalg.norm(x - c, axis=1)
+    d = (x - c) / np.maximum(r, 1e-9)[:, None]
+    least = np.zeros(len(x))
+    size = float(sheet["resolution"])
+    for w in worn:
+        if w.get("cores") is None:
+            continue
+        y = np.asarray(w["positions"], float)[np.isfinite(w["cores"][:, 0])]
+        core = c[cKDTree(c).query(y)[1]]  # the drape has slid along the arm: measured from the new sleeve's own line
+        ry = np.linalg.norm(y - core, axis=1)
+        dy = (y - core) / np.maximum(ry, 1e-9)[:, None]
+        room = float(sheet["offset"]) + float(w["offset"]) + CLOSE + 0.12 * size * size / 0.05  # (flat triangles cut the corner of a round arm)
+        for k, near in enumerate(cKDTree(core).query_ball_point(c, 1.2 * size)):
+            near = np.asarray(near, int)
+            near = near[dy[near] @ d[k] > 0.8]
+            if len(near):
+                least[k] = max(least[k], ry[near].max() + room)
+    return c + d * (np.where(least > 0, least, 0.2 * r) + wider)[:, None]
 
 
 def tube_cores(garment, mesh) -> np.ndarray | None:
