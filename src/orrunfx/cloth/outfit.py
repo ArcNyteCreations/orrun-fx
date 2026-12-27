@@ -30,7 +30,8 @@ from ..scene.scene import AnimatedBox, Attachment, Garment, Hardware, Keyframe, 
 from . import materials as mats
 from .pattern import _row_extent, ring_length, arrange, default_edge_counts, euler_from_matrix, euler_matrix, place
 
-GAP = 0.004  # between mannequin parts (colliders must not overlap)
+GAP = 0.004  # between the arms and the body, and where a limb was measured to end
+INTO = 0.02  # each of the dummy's boxes reaches so far into the wider one it joins: cloth caught in a crack between two hangs there
 PANTS_MAX_RES = 0.04  # metres: trousers are meshed at least this finely
 LAYER_GAP = 0.018  # radial clearance between a garment's start pose and what is under it
 LENGTHS = ("shoulder", "waist", "hip", "thigh", "knee", "calf", "ankle")
@@ -443,6 +444,10 @@ class Frame:
         """How far round one leg is at height ``z`` (None: a box mannequin)."""
         return None
 
+    def box_z(self, part: str) -> float:
+        """How high the middle of a part's box is."""
+        return next(float(c[2]) for name, c, _, _ in self.parts if name == part)
+
     def round_at(self, z: float) -> float:
         """What a tape round the waist or the hips reads at height ``z``, on a box mannequin too."""
         a, b = self.waist if z >= self.z_hip else self.pelvis
@@ -499,16 +504,16 @@ def frame(b: Body) -> Frame:
     pelvis = (b.hips * 0.1538, b.hips * 0.0962)
     zch, zh = 0.70 * H, zw - 0.03  # the waist box runs from the hip ledge to the chest
     ar = 0.026 * H  # upper arm half thickness (0.045 at 1.75 m)
-    fr = 0.88 * ar
+    fr = 0.92 * ar  # the arm's boxes, of one thickness: a sleeve drawn up over the elbow hooks on a step there
     phi = math.radians(b.arm_angle)
     parts = [
-        ("torso", (cx, cy, 0.5 * (zch + GAP + zs)), (torso[0], torso[1], 0.5 * (zs - zch - GAP)), (0.0, 0.0, 0.0)),
-        ("waist", (cx, cy, 0.5 * (zh + GAP + zch)), (waist[0], waist[1], 0.5 * (zch - zh - GAP)), (0.0, 0.0, 0.0)),
+        ("torso", (cx, cy, 0.5 * (zch - INTO + zs)), (torso[0], torso[1], 0.5 * (zs - zch + INTO)), (0.0, 0.0, 0.0)),
+        ("waist", (cx, cy, 0.5 * (zh - INTO + zch)), (waist[0], waist[1], 0.5 * (zch - zh + INTO)), (0.0, 0.0, 0.0)),
         ("pelvis", (cx, cy, 0.5 * (zc + zh)), (pelvis[0], pelvis[1], 0.5 * (zh - zc)), (0.0, 0.0, 0.0)),
     ]
     neck_top = 0.87 * H
-    parts.append(("neck", (cx, cy, 0.5 * (zs + GAP + neck_top)), (0.029 * H, 0.029 * H, 0.5 * (neck_top - zs - GAP)), (0, 0, 0)))
-    parts.append(("head", (cx, cy + 0.01, 0.5 * (neck_top + GAP + H)), (0.043 * H, 0.054 * H, 0.5 * (H - neck_top - GAP)), (0, 0, 0)))
+    parts.append(("neck", (cx, cy, 0.5 * (zs - INTO + neck_top)), (0.029 * H, 0.029 * H, 0.5 * (neck_top - zs + INTO)), (0, 0, 0)))
+    parts.append(("head", (cx, cy + 0.01, 0.5 * (neck_top - INTO + H)), (0.043 * H, 0.054 * H, 0.5 * (H - neck_top + INTO)), (0, 0, 0)))
     joints, dirs = {}, {}
     upper, fore = 0.186 * H, 0.146 * H + 0.04 * H
     for side, sx in (("l", 1.0), ("r", -1.0)):
@@ -516,15 +521,15 @@ def frame(b: Body) -> Frame:
         d = np.array([sx * math.cos(phi), 0.0, -math.sin(phi)])
         joints[side], dirs[side] = j, d
         rot = (0.0, math.degrees(phi), 0.0) if sx > 0 else (0.0, -math.degrees(phi), 0.0)
-        parts.append((f"upper_arm_{side}", tuple(j + d * upper / 2), (upper / 2, ar, ar), rot))
-        parts.append((f"forearm_{side}", tuple(j + d * (upper + GAP + fore / 2)), (fore / 2, fr, fr), rot))
+        parts.append((f"upper_arm_{side}", tuple(j + d * upper / 2), (upper / 2, fr, fr), rot))
+        parts.append((f"forearm_{side}", tuple(j + d * (upper + GAP + (fore - INTO) / 2)), ((fore + INTO) / 2, fr, fr), rot))
     # legs stand a little apart (a 6 cm gap between the thighs), so trouser legs can close around each one
     leg_a, leg_b = 0.037 * H, 0.04 * H
     leg_x = leg_a + 0.03
     for side, sx in (("l", 1.0), ("r", -1.0)):
         x = cx + sx * leg_x
-        parts.append((f"thigh_{side}", (x, cy, 0.5 * (zk + GAP + zc - GAP)), (leg_a, leg_b, 0.5 * (zc - zk - 2 * GAP)), (0, 0, 0)))
-        parts.append((f"shin_{side}", (x, cy, 0.5 * (za + zk)), (0.8 * leg_a, 0.8 * leg_b, 0.5 * (zk - za)), (0, 0, 0)))
+        parts.append((f"thigh_{side}", (x, cy, 0.5 * (zk + GAP + zc + INTO)), (leg_a, leg_b, 0.5 * (zc - zk - GAP + INTO)), (0, 0, 0)))
+        parts.append((f"shin_{side}", (x, cy, 0.5 * (za + zk + INTO)), (0.8 * leg_a, 0.8 * leg_b, 0.5 * (zk + INTO - za)), (0, 0, 0)))
     return Frame(cx, cy, zs, zw, zc, zk, za, torso, waist, pelvis, zch, zh, ar, joints, dirs, upper + GAP + fore,
                  (leg_x, leg_a, leg_b), parts)  # fmt: skip
 
@@ -1154,7 +1159,7 @@ def _waistband(g: Garment, edges: list[tuple[str, int]], box: str, f: Frame, out
 
     gm = build_garment(g.panels, g.seams, g.resolution)
     names = [p.name for p in g.panels]
-    z_box = 0.5 * (f.z_hip + GAP + f.z_chest)
+    z_box = f.box_z("waist")
     for pn, e in edges:
         ids = gm.panel_edges[names.index(pn)][e]
         x = gm.positions[ids, 0] - f.cx

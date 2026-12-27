@@ -92,19 +92,20 @@ def test_a_lead_lays_the_start_of_a_row_in_towards_the_centre():
 
 
 # -- mannequin and spec -------------------------------------------------------------------------
-def test_mannequin_parts_do_not_overlap():
+def test_the_mannequin_has_no_cracks():
+    """Cloth that slips between two boxes of a limb hangs there. Only the arms stand clear of the body."""
     f = frame(Body())
-    corners = np.array([[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)], float)
-    boxes = [(n, np.asarray(c), np.asarray(he), euler_matrix(r)) for n, c, he, r in f.parts]
-    for a, ca, ha, ra in boxes:
-        # sample each box's surface and check no point lies inside another box
-        pts = (np.random.default_rng(1).uniform(-1, 1, (400, 3)) * ha)
-        pts = np.concatenate([pts, corners * ha]) @ ra.T + ca
-        for b, cb, hb, rb in boxes:
-            if a == b:
-                continue
-            local = (pts - cb) @ rb
-            assert not np.any(np.all(np.abs(local) < hb - 1e-6, axis=1)), f"{a} overlaps {b}"
+    boxes = {n: (np.asarray(c), np.asarray(he), euler_matrix(r)) for n, c, he, r in f.parts}
+
+    def reaches_into(a, b):
+        (ca, ha, ra), (cb, hb, rb) = boxes[a], boxes[b]
+        pts = np.random.default_rng(1).uniform(-1, 1, (4000, 3)) * ha @ ra.T + ca
+        return bool(np.any(np.all(np.abs((pts - cb) @ rb) < hb - 1e-6, axis=1)))
+
+    for a, b in (("neck", "torso"), ("neck", "head"), ("torso", "waist"), ("waist", "pelvis"),
+                 *((f"{a}_{s}", b.format(s)) for s in "lr" for a, b in (("forearm", "upper_arm_{}"), ("shin", "thigh_{}"), ("thigh", "pelvis")))):  # fmt: skip
+        assert reaches_into(a, b), (a, b)
+    assert not reaches_into("upper_arm_l", "torso") and not reaches_into("upper_arm_r", "torso")
 
 
 def test_mannequin_scales_with_height():

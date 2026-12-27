@@ -743,6 +743,49 @@ static const int EDGE_SAMPLES = 3;
 float edge_t(int i) { return 0.25 * float(i + 1); }
 float edge_weight(float dp, float dv, float du, float r) { return clamp((min(dv, du) - dp) / (0.5 * r), 0.0, 1.0); }
 
+// A cloth edge from `a` to `b` bent over one sharp edge of a box, its ends beside two neighbouring faces: `over`, those two faces
+// (axis * 2 + side; -1: it is not). Then the push is square to both edges, not off one face. The points at fixed places along it can't
+// tell: one just below the top is pushed off the side only, and cloth drawn over a square shoulder hangs there, stretched.
+int2 over_corner(float* sh, float3 a, float3 b)
+{
+    if (int(sh[0]) != S_BOX) return int2(-1);
+    float3 c = float3(sh[1], sh[2], sh[3]), sz = float3(sh[8], sh[9], sh[10]);
+    float4 q = float4(sh[4], sh[5], sh[6], sh[7]);
+    float3 la = qrot_inv(q, a - c), lb = qrot_inv(q, b - c), qa = abs(la) - sz, qb = abs(lb) - sz;
+    int i = qa.x >= qa.y && qa.x >= qa.z ? 0 : (qa.y >= qa.z ? 1 : 2), j = qb.x >= qb.y && qb.x >= qb.z ? 0 : (qb.y >= qb.z ? 1 : 2);
+    if (i == j || qa[i] <= 0.0 || qb[j] <= 0.0) return int2(-1);
+    int2 over = int2(2 * i + (la[i] >= 0.0 ? 1 : 0), 2 * j + (lb[j] >= 0.0 ? 1 : 0));
+    float t, along;
+    float3 n;
+    corner_sdf(sh, over, a, b, t, n, along);
+    return t > 0.0 && t < 1.0 && along < 0.0 && dot(qrot_inv(q, n), face_of(over.x)) >= 0.0 && dot(qrot_inv(q, n), face_of(over.y)) >= 0.0 ? over : int2(-1);
+}
+
+float3 face_of(int f)
+{
+    float3 n = float3(0.0);
+    n[f / 2] = (f & 1) != 0 ? 1.0 : -1.0;
+    return n;
+}
+
+// how far clear of the edge between the faces `over` the cloth edge is, where along it (`t`), the push `n`, and how far the place is
+// past the end of the box's edge
+float corner_sdf(float* sh, int2 over, float3 a, float3 b, out float t, out float3 n, out float along)
+{
+    float3 c = float3(sh[1], sh[2], sh[3]), sz = float3(sh[8], sh[9], sh[10]);
+    float4 q = float4(sh[4], sh[5], sh[6], sh[7]);
+    float3 la = qrot_inv(q, a - c), lb = qrot_inv(q, b - c), fi = face_of(over.x), fj = face_of(over.y);
+    float2 to = float2(dot(abs(fi), sz), dot(abs(fj), sz));
+    float2 pa = float2(dot(fi, la), dot(fj, la)) - to, way = float2(dot(fi, lb), dot(fj, lb)) - to - pa;  // across the box's edge, from it
+    float len2 = max(dot(way, way), 1e-16);
+    float2 m = float2(way.y, -way.x) / sqrt(len2);
+    t = clamp(-dot(pa, way) / len2, 0.0, 1.0);
+    int k = 3 - over.x / 2 - over.y / 2;
+    along = abs(lerp(la[k], lb[k], t)) - sz[k];
+    n = qrot(q, m.x * fi + m.y * fj);
+    return dot(pa, m);
+}
+
 // A vertex held by a rigid piece never meets that piece's own shapes: it is part of it. Nor do the edges that lead out
 // of the piece from there. Let go, it stays so until it has cleared the piece (sd_begin), or the overlap would throw both.
 bool on_piece(Solid* s, int v, float* sh)
@@ -769,11 +812,13 @@ void shape_contact(Solid* s, int v, float3 x, float3 dx, float* sh, inout float3
         float3 nu;
         float dus = shape_sdf(s, sh, xu, nu);
         r = 0.5 * (keeps(s, v) + keeps(s, u));
-        for (int i = 0; i < EDGE_SAMPLES; i++)
+        int2 over = over_corner(sh, x, xu);
+        for (int i = 0; i < (over.x >= 0 ? 1 : EDGE_SAMPLES); i++)
         {
-            float t = edge_t(i);
+            float t = edge_t(i), dp, along;
+            if (over.x >= 0) dp = corner_sdf(sh, over, x, xu, t, n, along);
             float3 p = (1.0 - t) * x + t * xu;
-            float dp = shape_sdf(s, sh, p, n);
+            if (over.x < 0) dp = shape_sdf(s, sh, p, n);
             if (dp >= r) continue;
             float w = edge_weight(dp, d, dus, r);
             if (w <= 0.0) continue;
@@ -814,13 +859,23 @@ float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float
         float3 v0 = ld(s.nx0, v), u0 = ld(s.nx0, u), n0;
         float dv0 = shape_sdf(s, sh0, v0, n0), du0 = shape_sdf(s, sh0, u0, n0);
         r = 0.5 * (keeps(s, v) + keeps(s, u));
-        for (int i = 0; i < EDGE_SAMPLES; i++)
+        int2 over = over_corner(sh0, v0, u0);  // (so is the box's edge it is bent over)
+        for (int i = 0; i < (over.x >= 0 ? 1 : EDGE_SAMPLES); i++)
         {
-            float t = edge_t(i);
+            float t = edge_t(i), t0 = t, dp, d0, along;
+            if (over.x >= 0)
+            {
+                d0 = corner_sdf(sh0, over, v0, u0, t0, n0, along);
+                dp = corner_sdf(sh, over, x, xu, t, n, along);
+            }
             float3 p = (1.0 - t) * x + t * xu;
-            float dp = shape_sdf(s, sh, p, n);
+            if (over.x < 0)
+            {
+                d0 = shape_sdf(s, sh0, (1.0 - t) * v0 + t * u0, n0);
+                dp = shape_sdf(s, sh, p, n);
+            }
             if (dp < r)
-                e += edge_weight(shape_sdf(s, sh0, (1.0 - t) * v0 + t * u0, n0), dv0, du0, r) * pair_energy(s, dp, n, (1.0 - t) * dx + t * dxu - shape_vel(sh, p) * h,
+                e += edge_weight(d0, dv0, du0, r) * pair_energy(s, dp, n, (1.0 - t) * dx + t * dxu - shape_vel(sh, p) * h,
                                                                (1.0 - t) * moved + t * went - (rides ? shape_way(sh, sh0, p) * h : float3(0.0)), r, mu);
         }
     }

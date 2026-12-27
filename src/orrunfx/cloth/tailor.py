@@ -510,7 +510,7 @@ def _pleat_waist(g, f, kind: str, n: int, path: dict, arc: dict, box: str, out) 
     from .pattern import build_garment
 
     gm = build_garment(g.panels, g.seams, g.resolution)
-    z_box = 0.5 * (f.z_hip + O.GAP + f.z_chest)
+    z_box = f.box_z("waist")
     for i, side in enumerate(("front", "back")):
         s = -1.0 if side == "front" else 1.0
         w = EASE * arc[s] / n
