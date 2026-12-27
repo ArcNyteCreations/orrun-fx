@@ -216,6 +216,7 @@ class LampShadows:
             self.faces = {}
             return
         self._make(len(wanted), fine)
+        assert self.tex is not None  # _make just did it
         self.faces = {k: f for k, f in self.faces.items() if k in wanted}
         free = sorted(set(range(self.tex.array_length)) - {f.layer for f in self.faces.values()}, reverse=True)
         for k, v in wanted.items():
