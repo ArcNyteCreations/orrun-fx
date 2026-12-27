@@ -283,8 +283,9 @@ def fitted(s: Stones, tree, p) -> Stones:
     b = bends(s.centre, frame, r, tree, p)[:, :3]
     most = np.where(s.crisp > 1, 1.2, TIGHT)  # (a ridge is made to go round)
     k = np.minimum(1, most / np.maximum(np.abs(b).max(1) * r, 1e-9))
+    k = np.where((s.layer < 0) & (s.crisp > 1), np.maximum(k, 0.85), k)  # a sculpted one keeps its size and stands off a little
     b = np.clip(b, -(most / r)[:, None], (most / r)[:, None])
-    keep = k > 0.45
+    keep = k > np.where(s.layer < 0, 0.3, 0.45)  # (what was copied or placed belongs there)
     out = Stones(**{**{f.name: getattr(s, f.name) for f in fields(s)}, "outline": s.outline * k[:, None], "height": s.height * k, "bend": b, "frame": frame})
     return out.take(keep)
 

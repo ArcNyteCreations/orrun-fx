@@ -2,7 +2,12 @@
 """A pattern of stones: what the pictures reader found (``photo.stones``) or a ready one, kept as a small file (docs/PATTERNS.md).
 
 {"version": 1, "name", "about", "size": [w, h] of the picture, "across": metres a stone is across, "gap": of the seams, in
-stones across, "stones": [{"at": [x, y], "r": [radii], "colour": [[r, g, b] x 3], "by"}]}. Lengths in pixels of the picture, colours linear."""
+stones across, "stones": [{"at": [x, y], "r": [radii], "colour": [[r, g, b] x 3], "by"}]}. Lengths in pixels of the picture, colours linear.
+
+"placed" (optional): stones of a sculpted body, each at its own place: [{"at": [x, y, z], "out", "along": directions, "r": [radii], "height",
+"lean": [along, across], how much higher it is a radius that way, "crisp", "bend", "colour"}], in metres on the resting body whose
+features and joints lay at "marks": {name: [x, y, z]}. On another body they move along with those. With them may come "skin":
+[[x, y, z, r, g, b], ...], what that body's skin showed between the stones."""
 
 from __future__ import annotations
 
@@ -18,6 +23,7 @@ from .stones import SIDES, Kinds, area_of, shape_of
 
 VERSION = 1
 MOST = 5000  # stones in one
+MOST_SKIN = 200_000
 ACROSS = (0.002, 0.2)  # m
 
 
@@ -57,7 +63,43 @@ def check(d: dict) -> dict:
         raise ValueError("the pattern has numbers that make no stone")
     if not ACROSS[0] <= across <= ACROSS[1] or not 0 <= gap <= 1:
         raise ValueError(f"a pattern's stones are {ACROSS[0] * 1e3:g} to {ACROSS[1] * 1e3:g} mm across, its gaps up to one stone")
+    if "placed" in d:
+        placed(d)
+        skin(d)
     return d
+
+
+def placed(d: dict) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """(the stones of a sculpted body, one row each; where that body's features lay)"""
+    rows, marks = d.get("placed"), d.get("marks")
+    if not isinstance(rows, list) or not 1 <= len(rows) <= MOST or not isinstance(marks, dict) or len(marks) < 4:
+        raise ValueError(f"placed stones are 1 to {MOST:,}, with the marks of the body they lie on")
+    shapes = {"at": (3,), "out": (3,), "along": (3,), "r": (SIDES,), "height": (), "lean": (2,), "crisp": (), "bend": (3,), "colour": (3, 3)}
+    usual = {"lean": [0.0, 0.0], "crisp": 1.0, "bend": [0.0, 0.0, 0.0]}
+    try:
+        got = {k: np.array([s.get(k, usual[k]) if k in usual else s[k] for s in rows], float) for k in shapes}
+        at = {str(k): np.array(v, float) for k, v in marks.items()}
+    except (AttributeError, KeyError, TypeError, ValueError):
+        raise ValueError("the placed stones are damaged") from None
+    if any(got[k].shape != (len(rows), *v) or not np.isfinite(got[k]).all() for k, v in shapes.items()) or any(v.shape != (3,) or not np.isfinite(v).all() for v in at.values()):
+        raise ValueError("the placed stones are damaged")
+    square = np.linalg.norm(np.cross(got["out"], got["along"]), axis=1)
+    if min(got["r"].min(), got["height"].min(), got["crisp"].min(), square.min()) <= 0 or got["colour"].min() < 0 or got["colour"].max() > 1:
+        raise ValueError("the placed stones have numbers that make no stone")
+    return got, at
+
+
+def skin(d: dict) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]] | None:
+    """(places, their linear colours, where that body's features lay) of a sculpted body's skin; None without any."""
+    if not d.get("skin"):
+        return None
+    try:
+        a = np.array([[float(v) for v in row] for row in d["skin"]]).reshape(len(d["skin"]), 6)
+    except (TypeError, ValueError):
+        raise ValueError("the sculpted body's skin colours are damaged") from None
+    if len(a) > MOST_SKIN or not np.isfinite(a).all() or a[:, 3:].min() < 0 or a[:, 3:].max() > 1:
+        raise ValueError("the sculpted body's skin colours are damaged")
+    return a[:, :3], a[:, 3:], placed(d)[1]
 
 
 def made(name: str, stones: list[dict], colours: np.ndarray, size: tuple[int, int], gap_px: float, across: float, about: str = "") -> dict:

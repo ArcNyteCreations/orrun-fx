@@ -3,9 +3,10 @@
 
     python tests/app/stone_hide_shots.py [OUT_FOLDER]
 
-``STONE_SHOTS`` picks what is drawn, by spaces: "face", "side", "arm" (bent) and "back-light" (a forearm lit from behind); ``STONE_SIZE``
+``STONE_SHOTS`` picks what is drawn, by spaces: "face", "side", "head_back-light", "arm" (bent) and "back-light" (a forearm lit from behind); ``STONE_SIZE``
 the pictures' height, ``STONE_SPP`` the samples, ``STONE_PATTERN`` whose stones (a ready one unless told otherwise), ``STONE_PINS`` a file with
-the places that were pinned in its picture, to copy them onto the face, ``STONE_PACKAGE`` a person already made."""
+the places that were pinned in its picture, to copy them onto the face, ``STONE_PACKAGE`` a person already made, ``STONE_HIDE`` a file with
+all that ``character_hide`` is told, in place of the pattern, pins, areas and marble."""
 
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ SHOTS = {  # areas, turns of joints, the middle of the picture (a joint, metres 
     "face": (HEAD, {}, ("c_head", [0, -0.02, 0.06]), 0.36, [0.32, -1.0, 0.04], "portrait"),
     "side": (HEAD, {}, ("c_head", [0, 0.0, 0.03]), 0.42, [1.0, -0.12, 0.05], "portrait"),
     "arm": (ARMS, {"l_uparm": {"abduction": 80}, "l_lowarm": {"flexion": 100}}, ("l_lowarm", [-0.12, 0, 0]), 0.5, [0.5, -1.0, 0.25], "portrait"),
+    "head_back-light": (HEAD, {}, ("c_head", [0, -0.02, 0.05]), 0.36, [-0.75, -1.0, 0.04], "backlit_hero"),
     "back-light": (ARMS, {"l_uparm": {"abduction": 80}}, ("l_wrist", [-0.05, 0.1, -0.06]), 0.36, [0.5, -1.0, 0.1], "backlit_hero"),
 }
 
@@ -52,7 +54,10 @@ def main(out: Path) -> int:
         e.new_scene()
         e.create_object("character", "Man", package=who, tier="far")
         copies = json.loads(Path(pins).read_text()) if pins and "face" in areas else None
-        e.character_hide("Man", pattern=os.environ.get("STONE_PATTERN", "pebbles"), areas=areas, marble={"amount": 1.0, "eyes": 1.0, "ember": 1.0}, copies=copies)
+        if own := os.environ.get("STONE_HIDE"):
+            e.character_hide("Man", **json.loads(Path(own).read_text()))
+        else:
+            e.character_hide("Man", pattern=os.environ.get("STONE_PATTERN", "pebbles"), areas=areas, marble={"amount": 1.0, "eyes": 1.0, "ember": 1.0}, copies=copies)
         if turns:
             _, limits, _ = e._tools_on("Man")
             posed = limits.vector(e.pose_key("Man", 0, pose=turns)["pose"])

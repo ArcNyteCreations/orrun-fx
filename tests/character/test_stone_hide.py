@@ -193,8 +193,8 @@ def test_vivid_stones_are_richer_and_ridges_have_stones_right_up_to_them(ana):
     s = h.stones
     full = lambda c: (c.max(-1) - c.min(-1)).mean() / c.mean()  # noqa: E731
     assert full(F.rich(s, 0.6)[:, 0]) > 1.25 * full(s.colour[:, 0]) and (F.rich(s, 0.0) == s.colour).all()
-    for r in s.take(s.lean.any(1)).centre[:, None] * [1.0]:  # over the middle of a ridge the next stone is near
-        up = s.centre[~s.lean.any(1)] - r
+    for r in s.take(s.crisp > 1).centre[:, None] * [1.0]:  # over the middle of a ridge the next stone is near
+        up = s.centre[s.crisp <= 1] - r
         over = up[(up[:, 2] > 0.005) & (np.abs(up[:, 0]) < 0.012)]
         assert np.linalg.norm(over, axis=1).min() < 0.03
 
@@ -230,6 +230,56 @@ def test_a_pictures_stones_land_on_the_same_places_of_a_face(ana):
     miss = [np.linalg.norm((got - p)[:, [0, 2]], axis=1).min() for p in spots]
     head = marks["brow"][2] - marks["chin"][2]
     assert max(miss) < 0.05 * 1.6 * head
+
+
+def sculpted(b, name="sculpt"):
+    """A pattern with stones placed on the back of ``b``'s head and a blue patch of skin over its nose; (places, blue place)."""
+    marks = C.marks(b)
+    mesh = MeshDistance(b.points, b.tris)
+    x, z = (a.ravel() for a in np.meshgrid([-0.03, -0.01, 0.01, 0.03], [0.0, 0.02, 0.04]))
+    o = np.stack([x, 0 * x + 0.5, marks["brow"][2] + z], 1)
+    t, f, w = mesh.ray(o, np.tile([0, -1.0, 0], (len(o), 1)), 1.0)
+    at, out = o - np.asarray(t)[:, None] * [0, 1.0, 0], M._smooth_normals(b, np.asarray(f), np.asarray(w, float))
+    rows = [{"at": a, "out": n, "along": [1.0, 0, 0], "r": [0.008] * S.SIDES, "height": 0.003, "lean": [0.0, -0.8], "colour": [[0.6, 0.5, 0.4]] * 3} for a, n in zip(at.tolist(), out.tolist(), strict=True)]
+    skin = [[*(marks["nose tip"] + [d, 0, 0]), 0.02, 0.05, 0.8] for d in (-0.003, 0, 0.003)]
+    PT.save({**PT.find("pebbles"), "name": name, "placed": rows, "marks": {k: v.tolist() for k, v in marks.items()}, "skin": skin})
+    return at, marks["nose tip"]
+
+
+def test_a_sculpts_stones_and_colours_keep_their_places(ana, tmp_path):
+    b = T.body(ana)
+    at, nose = sculpted(b)
+    hide = {"pattern": "sculpt", "copies": {"placed": True}, "marble": {"amount": 1.0}}
+    h = M.make(ana, hide)
+    assert len(h.stones) == len(at)
+    assert max(np.linalg.norm(h.stones.centre - p, axis=1).min() for p in at) < 0.002
+    # raised below, as each was: across is up on this side of the head, or down
+    top = lambda y: F._high(h.stones, np.arange(len(at)), np.zeros(len(at)), np.full(len(at), y), 0.0)  # noqa: E731
+    assert (top(-0.006) > 1.5 * top(0.006)).all()
+    rgb = M.worn(ana, hide).skin_rgb(None).astype(int)
+    near = np.linalg.norm(b.points - nose, axis=1)
+    on, off = rgb[near < 0.004], rgb[near > 0.05]
+    assert len(on) and (on[:, 2] - on[:, 0]).min() > 60 and (off[:, 2] - off[:, 0]).max() < 20
+    # on a larger person they lie at the same places of the head
+    big = P.build("Big", P.Spec(age=30, sex="male", height_m=1.95), tmp_path, look=False)[0]
+    other = M.make(big, hide)
+    m0, m1 = (C.landmarks(x) for x in (b, T.body(big)))
+    size = np.linalg.norm(m1["brow"] - m1["chin"]) / np.linalg.norm(m0["brow"] - m0["chin"])
+    assert len(other.stones) >= 0.8 * len(at)
+    assert np.abs(other.stones.centre.mean(0) - m1["brow"] - size * (at.mean(0) - m0["brow"])).max() < 0.03
+
+
+def test_grown_stones_lie_like_scales(ana, strips):
+    level = M.make(ana, {"pattern": "pebbles", "areas": {"forearms": {"tilt": 0.0}}}).stones
+    s = strips.stones
+    s = s.take(s.layer == list(LIMBS).index("forearms"))
+    b = T.body(ana)
+    assert np.abs(level.lean).max() == 0
+    side = np.where(s.centre[:, 0] > b.at("c_neck")[0], "l", "r")
+    way = np.array([b.at(f"{k}_wrist") - b.at(f"{k}_lowarm") for k in side])
+    way /= np.linalg.norm(way, axis=1)[:, None]
+    up = np.einsum("ni,nij->nj", s.lean, s.frame[:, :2])
+    assert np.median(np.einsum("ni,ni->n", up, way)) > 0.5  # raised toward the hand
 
 
 def test_brow_ridges_are_one_hard_plate_a_side_over_the_eyes(ana):
@@ -301,7 +351,7 @@ def test_ember_eyes_glow_in_the_iris_and_turn_with_the_eye(ana):
     b = T.body(ana)
     balls = E.eyeballs(b)
     assert len(balls) == 2 and all(0.01 < r < 0.02 for _ids, _mid, r in balls)
-    middle, iris, white = E.heat(np.array([[0, 0, 1.0], *[[np.sin(a) * 0.3, np.cos(a) * 0.3, 0.954] for a in np.linspace(0, 6, 40)], [0.9, 0, 0.436]]), 0)[[0, 5, -1]]
+    middle, iris, white = E.heat(np.array([[0, 0, 1.0], *[[np.sin(a) * 0.3, np.cos(a) * 0.3, 0.954] for a in np.linspace(0, 6, 40)], [0.98, 0, 0.2]]), 0)[[0, 5, -1]]
     assert middle > 0.4 and iris > 0.3 and white == 0  # molten all the way through, no pupil
     for (ids, mid, _r), (over, _t, _a) in zip(balls, E.meshes([E.placed(b.points, b.points, x) for x in balls], 1.0, 0, [E.stands(b.points, x) for x in balls]), strict=True):
         far = {}  # nothing of the painted eye comes through: the embers lie outside it wherever they glow
@@ -434,7 +484,7 @@ def test_covered_stones_stay_out_of_files(ana, strips):
 
 @pytest.mark.parametrize(("what", "why"), [
     ({"areas": {"nose": {}}}, "no area"), ({"whole": {"gloss": 3}}, "gloss"), ({"pattern": "zz"}, "zz"),
-    ({"settings": {"size": 99}}, "size"), ({"copies": {"places": {"left eye": [1, 2]}}}, "4 pins"), ({"painted": [[0, 0, 0, -1]]}, "painted")])  # fmt: skip
+    ({"settings": {"size": 99}}, "size"), ({"copies": {"places": {"left eye": [1, 2]}}}, "4 pins"), ({"copies": {"placed": True}}, "no placed stones"), ({"painted": [[0, 0, 0, -1]]}, "painted")])  # fmt: skip
 def test_what_cant_be_worn_is_said_and_changes_nothing(scene, what, why):
     scene.character_hide("Ana", "pebbles", areas={"hands": {}})
     before = json.dumps(scene.scene.characters[0].hide)

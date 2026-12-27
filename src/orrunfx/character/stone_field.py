@@ -19,6 +19,7 @@ TEXELS = 8  # across a tile
 SLIDES = 150  # rounds of moving stones off each other in a bent pose
 CLOSE_ROUNDS, REACHED = 10, 0.0005  # how often every pair is looked at; metres apart that count as close
 SLIDE_FAR = 1.6  # of a stone's half width: how far it may slide
+LONG = 1.8  # an outline that reaches this many times its half width is a long one
 CLOSE = 8  # stones looked at for a point, the ones that reach furthest past it first
 
 
@@ -319,7 +320,16 @@ class Carried:
         same = np.einsum("nki,ni->nk", vn[at], s.frame[:, 2]) > 0.1
         size = np.maximum(np.sqrt(s.area / np.pi), far[:, min(5, k - 1)])
         w = np.exp(-0.5 * (far / size[:, None]) ** 2) * np.where(same, 1, 1e-6)
-        _p, f, b = MeshDistance(rest, tris).closest(s.centre)
+        mesh = MeshDistance(rest, tris)
+        long = np.nonzero(s.outline.max(1) > LONG * np.sqrt(s.area / np.pi))[0]
+        if len(long):  # what is round the middle of a brow ridge says too little of how its ends go: the skin under all of it
+            pick = np.linspace(0, len(AROUND), k, endpoint=False).astype(int)
+            out = np.where(np.arange(k) % 2, 0.45, 0.9)[None, :, None] * s.outline[long][:, pick, None] * AROUND[pick][None]
+            under = s.centre[long][:, None] + np.einsum("nki,nij->nkj", out, s.frame[long][:, :2])
+            _c, f, b = mesh.closest(under.reshape(-1, 3))
+            corner = np.asarray(tris)[f][np.arange(len(f)), np.asarray(b).argmax(1)]
+            at[long], w[long] = np.searchsorted(used, corner).reshape(len(long), k), 1.0
+        _p, f, b = mesh.closest(s.centre)
         return cls(s, used[at], w / w.sum(1, keepdims=True), np.asarray(tris)[f], np.asarray(b, float), rest)
 
     def moves(self, posed: np.ndarray) -> tuple[np.ndarray, np.ndarray]:

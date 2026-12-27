@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 
 GROOVE = 0.010  # metres from stone to stone: skin in narrower grooves is dark
-VERSION = 11  # raise it when the paint changes: painted skins are kept on disk
+VERSION = 12  # raise it when the paint changes: painted skins are kept on disk
 PART = 1 << 17  # texels at a time
 USUAL = 0.3  # how light a skin is that changes nothing
 GONE = ("skin_epi", "skin_derm", "colour")  # what says a skin's colour
@@ -97,15 +97,38 @@ def round_eyes(p: np.ndarray, c: np.ndarray, m: dict, eyes: np.ndarray, seed: in
     return c
 
 
+class Own:
+    """The colours of a sculpted body's own skin, from places on it (n, 3) and what they show there (n, 3), linear."""
+
+    def __init__(self, at: np.ndarray, colour: np.ndarray, reach: float = 0.025):
+        from scipy.spatial import KDTree
+
+        self.tree, self.colour, self.reach = KDTree(at), np.asarray(colour, float), reach
+
+    def over(self, p: np.ndarray, c: np.ndarray, much: float) -> np.ndarray:
+        """``c`` with them on it, running out over ``reach`` where none are near."""
+        far, i = self.tree.query(p, 8, distance_upper_bound=self.reach)
+        near = np.nonzero(np.isfinite(far[:, 0]))[0]
+        if not len(near):
+            return c
+        far, i, c = far[near], i[near], np.array(c, float)
+        w = np.where(np.isfinite(far), np.exp(-0.5 * (far / np.maximum(0.7 * far[:, :1], 0.0005)) ** 2), 0)
+        got = np.einsum("nk,nkc->nc", w / w.sum(1, keepdims=True), self.colour[np.minimum(i, len(self.colour) - 1)])
+        k = (much * _step(self.reach, 0.4 * self.reach, far[:, 0]))[:, None]
+        c[near] = c[near] * (1 - k) + got * k
+        return c
+
+
 def _step(a: float, b: float, x: np.ndarray) -> np.ndarray:
     """0 at a, 1 at b, smoothly."""
     t = np.clip((x - a) / (b - a), 0, 1)
     return t * t * (3 - 2 * t)
 
 
-def paint(p: np.ndarray, below: np.ndarray, m: dict, seed: int = 0, eyes: np.ndarray | None = None, stones=None) -> np.ndarray:
+def paint(p: np.ndarray, below: np.ndarray, m: dict, seed: int = 0, eyes: np.ndarray | None = None, stones=None, own: Own | None = None) -> np.ndarray:
     """The colours (n, 3), linear, of skin that shows ``below`` at the resting places ``p`` (n, 3), metres. ``m``: ``hide.MARBLE``'s
-    settings; ``eyes``: where its eyes are, (2, 3); ``stones``: those on it (``stone_field.Distance``)."""
+    settings; ``eyes``: where its eyes are, (2, 3); ``stones``: those on it (``stone_field.Distance``); ``own``: the colours of
+    the sculpted body it was made after."""
     q = np.asarray(p, np.float32) / np.float32(m["scale"])
     stone, vein = (_to_linear(np.array(m[k], float)) for k in ("colour", "vein_colour"))
     c = np.broadcast_to(stone, (len(q), 3))
@@ -128,11 +151,13 @@ def paint(p: np.ndarray, below: np.ndarray, m: dict, seed: int = 0, eyes: np.nda
     below = np.asarray(below, float)
     c = c * np.clip(below.mean(1, keepdims=True) / USUAL, 0.4, 1.4) ** 0.12
     c = below + (np.clip(c, 0, 1) - below) * m["amount"]
+    if own is not None and m["own"] > 0:
+        c = own.over(np.asarray(p, float), c, m["own"])
     if eyes is not None and m["eyes"] > 0:
         c = round_eyes(np.asarray(p, float), c, m, eyes, seed)
     if stones is not None and m["grooves"] > 0:
         k = (m["grooves"] * _step(GROOVE, 0.4 * GROOVE, stones.between(np.asarray(p, float), GROOVE)))[:, None]
-        c = c * (1 - k) + _to_linear(np.array(m["groove_colour"], float)) * k
+        c = np.minimum(c, c * (1 - k) + _to_linear(np.array(m["groove_colour"], float)) * k)  # what is darker already stays so
     return c
 
 
@@ -143,12 +168,12 @@ def key(m: dict, seed: int) -> str:
     return hashlib.sha256(json.dumps([VERSION, m, seed], sort_keys=True).encode()).hexdigest()[:20]
 
 
-def vertex_colours(rest: np.ndarray, rgb: np.ndarray, m: dict, seed: int = 0, eyes: np.ndarray | None = None, stones=None) -> np.ndarray:
+def vertex_colours(rest: np.ndarray, rgb: np.ndarray, m: dict, seed: int = 0, eyes: np.ndarray | None = None, stones=None, own: Own | None = None) -> np.ndarray:
     """(V, 3) uint8 sRGB for the live views, from what they showed."""
-    return np.round(255 * _to_srgb(paint(rest, _to_linear(np.asarray(rgb, float) / 255.0), m, seed, eyes, stones))).astype(np.uint8)
+    return np.round(255 * _to_srgb(paint(rest, _to_linear(np.asarray(rgb, float) / 255.0), m, seed, eyes, stones, own))).astype(np.uint8)
 
 
-def painted(st: Any, m: dict, seed: int = 0, exact: bool = False, eyes: np.ndarray | None = None, stones=None):
+def painted(st: Any, m: dict, seed: int = 0, exact: bool = False, eyes: np.ndarray | None = None, stones=None, own: Own | None = None):
     """The skin store ``st`` with marble in place of its own colour, to be drawn as exactly that (``SkinParams(exact=True)``). ``exact``: its
     colour tiles are its colour; otherwise its skin values are."""
     from ..unified import bricks as B
@@ -184,7 +209,7 @@ def painted(st: Any, m: dict, seed: int = 0, exact: bool = False, eyes: np.ndarr
             below = shown(np.stack([np.log(np.clip(e[:, 0], lo[0], hi[0])), np.log(np.clip(d[:, 0], lo[1], hi[1]))], 1))
             if "colour" in chs and chs["colour"].default[0] >= 254:  # pigment painted over a creator's skin
                 below = below * _to_linear(read("colour", t) / 255.0)
-        return out.encode_texels(ch, (255 * _to_srgb(paint(p, below, m, seed, eyes, stones))).reshape(-1, n, 3))
+        return out.encode_texels(ch, (255 * _to_srgb(paint(p, below, m, seed, eyes, stones, own))).reshape(-1, n, 3))
 
     with ThreadPoolExecutor(min(4, cpu_count() or 1)) as pool:
         out.put_blocks(ch, np.concatenate(list(pool.map(some, range(0, len(brick), PART // n)))))

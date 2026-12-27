@@ -17,6 +17,7 @@ SIDES = ("both", "left", "right")
 ALL: dict[str, tuple[float, float, float, str]] = {
     "size": (1.0, 0.2, 5.0, "Times the pattern's own size"),
     "height": (0.24, 0.05, 1.0, "How far they stand out, in stones' half width"),
+    "tilt": (0.6, 0.0, 1.0, "0: level, 1: like scales, low in front and raised behind"),
     "gap": (1.0, 0.2, 4.0, "Times the pattern's own gap"),
     "even": (0.0, 0.0, 1.0, "0: sizes as mixed as in the pattern, 1: all alike"),
     "small_edge": (0.55, 0.2, 1.0, "How large they are at the area's edge, against its middle"),
@@ -66,6 +67,7 @@ MARBLE: dict[str, tuple[float, float, float, str]] = {
     "clear": (0.8, 0.0, 1.0, "How far light goes into the skin"),
     "eyes": (0.0, 0.0, 1.0, "Bright color round the eyes, running out into the marble"),
     "eye_size": (1.0, 0.4, 2.0, "How far that color reaches"),
+    "own": (1.0, 0.0, 1.0, "How much of the sculpted body's own skin colors shows, where the pattern holds them"),
     "ember": (0.0, 0.0, 1.0, "Eyes that glow like embers: how bright"),
 }
 MARBLE_COLOURS = {"colour": (0.93, 0.90, 0.87), "vein_colour": (0.50, 0.38, 0.44), "groove_colour": (0.37, 0.23, 0.10),
@@ -167,7 +169,12 @@ def settings_of(hide: dict) -> dict:
 
 
 def _copies(c: dict) -> dict:
-    """{"pins": [[picture x, picture y, x, y, z], ...], "mirror": bool, "height", "vary", "neck": bool, whether the picture's stones below the jaw come along}"""
+    """{"pins": [[picture x, picture y, x, y, z], ...], "mirror": bool, "height", "vary", "neck": bool, whether the picture's stones below the jaw come along}
+    or {"placed": True}: the stones of the sculpted body that the pattern holds, each at its own place"""
+    if c.get("placed"):
+        if odd := set(c) - {"placed"}:
+            raise ValueError(f"placed stones have no {sorted(odd)[0]!r}")
+        return {"placed": True}
     if odd := set(c) - {"pins", "mirror", "height", "vary", "neck"}:
         raise ValueError(f"copies has no {sorted(odd)[0]!r}")
     pins = np.asarray(c.get("pins", []), float)

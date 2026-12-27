@@ -11,8 +11,9 @@ import numpy as np
 from .marble import _step, cloud, noise
 
 IRIS = np.arcsin(0.0059 / 0.012)  # how far from the middle an iris reaches, radians
-OVER = 1.012  # times the eyeball's own radius
+OVER = 1.004  # times the eyeball's own radius, its cornea with it: under a shut lid (``face.LID_OVER``)
 STANDS = 0.05  # how far a cornea stands out in front, of the radius, where nobody measured it
+WIDE = 1.9  # how far the magma reaches, times an iris: over all of the eye that the lids leave open
 LIGHT = 5.0  # how bright the hottest place is
 
 
@@ -22,6 +23,7 @@ def heat(q: np.ndarray, seed: int) -> np.ndarray:
     q = np.asarray(q, float)
     far = np.arccos(np.clip(q[:, 2], -1, 1)) / IRIS
     x = np.stack([2.1 * q[:, 0], 2.1 * q[:, 1], 0 * far], 1) / IRIS
+    far = far / WIDE
     bent = x + 0.3 * np.stack([cloud(x * 1.2 + 9.0 * k + 3.3, seed + k, 3) for k in range(3)], 1)
     crack = np.zeros(len(q))
     for k, (size, wide, much) in enumerate(((1.1, 0.16, 1.0), (2.5, 0.20, 0.55))):

@@ -20,7 +20,7 @@ VERSION = 1
 TURN = {"In": 32.0, "Out": 32.0, "Up": 25.0, "Down": 30.0}  # degrees of the eyeball at a full eyeLook weight
 EYES_APART = 0.063 / 1.7  # of a person's height, for a face with neither eyeballs nor blinks
 LID_GAP = 2e-4  # metres a lid stays off the eyeball
-LID_OVER = 1.02  # of the eyeball's radius: the lids ride over the cornea too
+LID_OVER = 1.04  # of the eyeball's radius: the lids ride over the cornea too, and over glowing eyes (``embers.OVER``)
 
 
 def save(package: str | Path, names: list[str], mesh) -> None:

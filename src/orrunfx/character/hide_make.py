@@ -22,7 +22,7 @@ from . import pattern as P
 from . import stone_field as F
 from . import stones as S
 
-VERSION = 8  # of the kept field models: raise it when a stone's shape or colours are worked out another way
+VERSION = 9  # of the kept field models: raise it when a stone's shape or colours are worked out another way
 FINEST, COARSEST = 0.0005, 0.0016  # m, cells by the stones' size
 CELLS = 4.8  # of them across a usual stone's half width
 MOST = 20000  # stones on one body
@@ -168,7 +168,12 @@ class Worn:
         """The marble on the skin's points for the live views, over the colours they had. ``skin``: which points are skin
         (``BodyLook.skin_points``); clothes, teeth and nails of a file's own keep their colours."""
         return _live_marble(self.package, Path(self.package).stat().st_mtime_ns, json.dumps(self.marble), self.seed,
-                            None if rgb is None else np.ascontiguousarray(rgb, np.uint8).tobytes(), None if skin is None else skin.tobytes())  # fmt: skip
+                            None if rgb is None else np.ascontiguousarray(rgb, np.uint8).tobytes(), None if skin is None else skin.tobytes(), self._own())  # fmt: skip
+
+    def _own(self):
+        if self.stones is None or not self.stones.full["copies"].get("placed"):
+            return None
+        return _own_skin(self.package, Path(self.package).stat().st_mtime_ns, self.stones.full["pattern"], P.stamp(self.stones.full["pattern"]))
 
     def _beside(self):
         """The stones on the resting skin, for the grooves between them; None without stones."""
@@ -187,7 +192,7 @@ class Worn:
             if key not in _painted:
                 while len(_painted) >= 4:
                     _painted.pop(next(iter(_painted)))
-                _painted[key] = _kept("m" + key, lambda: marble.painted(store, self.marble, self.seed, exact, _eyes(self.package, Path(self.package).stat().st_mtime_ns), self._beside()))
+                _painted[key] = _kept("m" + key, lambda: marble.painted(store, self.marble, self.seed, exact, _eyes(self.package, Path(self.package).stat().st_mtime_ns), self._beside(), self._own()))
             return _painted[key]
 
     def look_text(self) -> str:
@@ -236,13 +241,13 @@ KEEP_BYTES = 6e9  # of kept field models on disk
 
 
 @lru_cache(maxsize=16)
-def _live_marble(package: str, stamp: int, said: str, seed: int, rgb: bytes | None, skin: bytes | None = None) -> np.ndarray:
+def _live_marble(package: str, stamp: int, said: str, seed: int, rgb: bytes | None, skin: bytes | None = None, own=None) -> np.ndarray:
     from . import embers, marble
 
     rest = _body(package, stamp).points
     under = np.full((len(rest), 3), 180, np.uint8) if rgb is None else np.frombuffer(rgb, np.uint8).reshape(-1, 3)
     m = json.loads(said)
-    out = marble.vertex_colours(rest, under, m, seed, _eyes(package, stamp))
+    out = marble.vertex_colours(rest, under, m, seed, _eyes(package, stamp), own=own)
     if skin is not None:
         out = np.where(np.frombuffer(skin, bool)[:, None], out, under)
     for i, (ids, mid, r) in enumerate(embers.eyeballs(_body(package, stamp))):  # an eye is no skin
@@ -251,6 +256,19 @@ def _live_marble(package: str, stamp: int, said: str, seed: int, rgb: bytes | No
             q = (rest[ids] - mid) @ embers.AHEAD / r
             out[ids] = np.round(255 * marble._to_srgb(0.012 + 1.6 * m["ember"] * embers.light(embers.heat(q, seed + i)))).astype(np.uint8)
     return out
+
+
+@lru_cache(maxsize=8)
+def _own_skin(package: str, stamp: int, pattern: str, _said: str):
+    """The skin colours the pattern holds, on this body; None without any."""
+    from .hide_copy import carried
+    from .marble import Own
+
+    got = P.skin(P.find(pattern))
+    if got is None:
+        return None
+    at, colour, was = got
+    return Own(carried(_body(package, stamp), was, at)[0], colour)
 
 
 @lru_cache(maxsize=16)
@@ -325,9 +343,12 @@ def lay(body: H.Body, full: dict, pat: dict) -> S.Stones:
     kinds = P.kinds(pat, mixed=full["mixed"])
     copied = S.Stones.none()
     if full["copies"]:
-        from .hide_copy import copied as copy_
+        from . import hide_copy
 
-        copied = copy_(body, pat, full["copies"], full["seed"], full["corner"])
+        if full["copies"].get("placed"):
+            copied = hide_copy.placed(body, pat, full["seed"], full["corner"])
+        else:
+            copied = hide_copy.copied(body, pat, full["copies"], full["seed"], full["corner"])
     grown = ridges = S.Stones.none()
     if "brows" in full["areas"]:
         from .hide_copy import brows
@@ -356,7 +377,7 @@ def _seated(body: H.Body, s: S.Stones) -> S.Stones:
     from .skin_surface import MeshDistance
 
     mesh = MeshDistance(body.points, body.tris)
-    line, todo = s.outline.copy(), np.arange(len(s))
+    line, todo = s.outline.copy(), np.nonzero((s.layer >= 0) | ~s.bend.any(1) | (s.crisp < 2))[0]  # a sculpted ridge stands out over the socket as it was made
     for _ in range(10):
         if not len(todo):
             break
@@ -428,11 +449,21 @@ def _grown(body: H.Body, full: dict, pat: dict, kinds: S.Kinds, copied: S.Stones
     every = [full["areas"][x] for x in names]
     gap = pat["gap"] * pat["across"] * np.array([a["gap"] for a in every])
     even = np.array([a["even"] for a in every])
+    tilt = np.array([a["tilt"] for a in every])
+    on_head = np.array([x in ("face", "crown") for x in names])
     held = [KDTree(x.p).query(copied.centre, distance_upper_bound=0.08)[0] < 0.08 if len(copied) else np.zeros(0, bool) for x in skins]
 
     def one(i: int) -> S.Stones:
         fixed = copied.take(held[i]) if held[i].any() else None
-        return S.grow(skins[i], kinds, gap, full["corner"], even, full["seed"] + 100 * i, fixed)
+        s = S.grow(skins[i], kinds, gap, full["corner"], even, full["seed"] + 100 * i, fixed)
+        if not len(s):
+            return s
+        # what is behind: further along a limb or down the back; on the head, to the back of it
+        way = skins[i].along[KDTree(skins[i].p).query(s.centre)[1]]
+        way = np.where(on_head[s.layer][:, None], [0.0, 1.0, 0.35], way)
+        flat = np.einsum("nij,nj->ni", s.frame[:, :2], way)
+        s.lean = np.where((s.layer >= 0)[:, None], tilt[s.layer][:, None] * flat / np.maximum(np.linalg.norm(flat, axis=1), 0.3)[:, None], s.lean)
+        return s
 
     with ThreadPoolExecutor(min(8, os.cpu_count() or 1)) as pool:
         got = list(pool.map(one, range(len(skins))))
@@ -448,7 +479,7 @@ def _grown(body: H.Body, full: dict, pat: dict, kinds: S.Kinds, copied: S.Stones
     cover, high = (np.array([a[k] for a in every]) for k in ("cover", "height"))
     out = out.take(np.random.default_rng(full["seed"] + 1).random(len(out)) < cover[out.layer])
     big = np.array([a["size"] * min(a["small_edge"], 0.6) for a in every])
-    out = out.take(out.area > 0.2 * np.median(kinds.size) * big[out.layer] ** 2)  # no slivers between larger ones
+    out = out.take(out.area > 0.08 * np.median(kinds.size) * big[out.layer] ** 2)  # no slivers between larger ones
     out.height = high[out.layer] * np.sqrt(out.area / np.pi)
     return copied, out
 

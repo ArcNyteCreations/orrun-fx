@@ -192,6 +192,57 @@ def copied(b: Body, pattern: dict, how: dict, seed: int = 0, corner: float = 12.
     return S.Stones(c, fr, np.minimum(out, 0.98 * cell), cell, how["height"] * np.sqrt(area / np.pi), np.zeros((m, 3)), colour, rng.integers(1, 1 << 31, m), np.full(m, -1))
 
 
+def marks(b: Body) -> dict[str, np.ndarray]:
+    """What placed stones keep their place by: the features of the face, and the joints that carry the head."""
+    return {**{n: b.joints[n] for n in ("c_neck", "c_head", "l_uparm", "r_uparm") if n in b.joints}, **landmarks(b)}
+
+
+def carried(b: Body, was: dict[str, np.ndarray], *points: np.ndarray) -> list:
+    """Places on the body whose ``marks`` were ``was``, on this one; last, how many times as large it is."""
+    from scipy.interpolate import RBFInterpolator
+
+    now = marks(b)
+    both = [n for n in was if n in now]
+    if len(both) < 4:
+        raise ValueError("this body and the one the stones were placed on have too little in common")
+    one, two = (np.array([m[n] for n in both]) for m in (was, now))
+    if np.abs(one - two).max() < 2e-4:  # the same body
+        return [*points, 1.0]
+    way = RBFInterpolator(one, two - one, kernel="linear", degree=1 if len(both) > 7 else 0)
+    return [*(p + way(p) for p in points), float(np.linalg.norm(two - two.mean(0)) / np.linalg.norm(one - one.mean(0)))]
+
+
+def placed(b: Body, pattern: dict, seed: int = 0, corner: float = 12.0) -> S.Stones:
+    """The stones of a sculpted body that the pattern holds, each on the skin at its own place."""
+    from .pattern import placed as read
+    from .skin_surface import MeshDistance
+
+    if "placed" not in pattern:
+        raise ValueError("this pattern has no placed stones")
+    s, was = read(pattern)
+    c, tip, k = carried(b, was, s["at"], s["at"] + 0.004 * s["along"])
+    out, along, r = s["out"], tip - c, s["r"]
+    mesh = MeshDistance(b.points, b.tris)
+    on = np.asarray(mesh.closest(c)[0], float)
+    if np.median(np.linalg.norm(on - c, axis=1)) > 0.015:
+        raise ValueError("the placed stones don't lie on this body")
+    long = s["bend"].any(1)  # measured over all its length: its middle lies where the bend needs it
+    c, r = np.where(long[:, None], c, on), k * r
+    fr = S.frames(out / np.linalg.norm(out, axis=1)[:, None], along)
+    asp = np.ones(len(c))
+    cell, _line = S.cells(c, fr, asp, 2.2 * S.area_of(r), S.area_of(r), 0.0, corner)
+    cell = np.minimum(np.maximum(cell, 1.04 * r), _between(c, fr, r))
+    r = np.where(long[:, None], r, np.minimum(1.25 * r, 0.98 * cell))  # up to its neighbours
+    rng = np.random.default_rng(seed + 78)
+    n = len(c)
+    all_ = S.Stones(c, fr, np.where(long[:, None], r, np.minimum(r, 0.98 * cell)), np.where(long[:, None], 1.02 * r, cell), k * s["height"], s["bend"] / k, s["colour"],
+                    rng.integers(1, 1 << 31, n), np.full(n, -1), s["lean"], s["crisp"])  # fmt: skip
+    if not long.any():
+        return all_
+    ridges = all_.take(long)
+    return S.Stones.joined([ridges, S.clear_of(all_.take(~long), ridges)])
+
+
 def _between(c, fr, out) -> np.ndarray:
     """How far each cell may go: halfway from its own rim to a neighbour's, along the line between their middles."""
     from scipy.spatial import KDTree
@@ -314,5 +365,5 @@ def brows(b: Body, how: dict, layer: int, kinds: S.Kinds, seed: int) -> S.Stones
     n = len(c)
     light = kinds.colour[:, 0].mean(1)  # as light as the picture's lightest stones: the edge that catches the light
     colour = np.clip(np.median(kinds.colour[light >= np.quantile(light, 0.8)], axis=0)[None] * rng.uniform(0.9, 1.1, (n, 1, 1)), 0, 1)
-    return S.Stones(c, fr, line, 1.02 * line, np.full(n, how["height"] * 0.26 * apart), bend, colour, rng.integers(1, 1 << 31, n), np.full(n, layer),
-                    np.tile([0.0, -2.2], (n, 1)), np.full(n, 3.0))
+    return S.Stones(c, fr, line, 1.02 * line, np.full(n, how["height"] * 0.0155 * (apart / 0.06) ** 0.5), bend, colour, rng.integers(1, 1 << 31, n), np.full(n, layer),
+                    np.tile([-0.16, -2.2], (n, 1)), np.full(n, 3.0))
