@@ -23,7 +23,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 8  # leaves machines for the pull requests' tests
+      max-parallel: 12  # leaves machines for the pull requests' tests
       matrix:
         include:
           - {test: "tests/solid"}
