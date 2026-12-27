@@ -3,7 +3,7 @@
 Commands that make a person, give them hair, a motion, a face that acts, and a line to say. Every one is an undo step, can be
 used from code mode or an AI, and leaves ordinary keys and layers you can edit. Example: `examples/talking_character/clip.py`.
 
-Plate armor has a guide of its own: [ARMOR.md](ARMOR.md).
+Plate armor has a guide of its own: [ARMOR.md](ARMOR.md). So do stones on skin and marble skin: [PATTERNS.md](PATTERNS.md).
 
 ## Quick start
 

@@ -37,13 +37,13 @@ class Stones:
     colour: np.ndarray  # (n, 3, 3) linear: most of it, its bands, its thin lines
     seed: np.ndarray  # (n,)
     layer: np.ndarray  # (n,) which layer of the hide it belongs to
-    lean: np.ndarray | None = None  # (n, 2) how much higher it is a radius along and across; none: level
-    crisp: np.ndarray | None = None  # (n,) times the hide's own fullness: more is a harder edge
+    lean: np.ndarray = field(default_factory=lambda: np.zeros((0, 2)))  # (n, 2) how much higher it is a radius along and across; none: level
+    crisp: np.ndarray = field(default_factory=lambda: np.zeros(0))  # (n,) times the hide's own fullness: more is a harder edge
 
     def __post_init__(self):
-        if self.lean is None:
+        if len(self.lean) != len(self.centre):
             self.lean = np.zeros((len(self.centre), 2))
-        if self.crisp is None:
+        if len(self.crisp) != len(self.centre):
             self.crisp = np.ones(len(self.centre))
 
     def __len__(self) -> int:
@@ -64,7 +64,7 @@ class Stones:
     @property
     def deep(self) -> np.ndarray:
         """How far each goes under the skin: a part of its height, so that a bend doesn't lift its rim off."""
-        return 0.6 * self.height + 0.0006
+        return (0.6 * self.height + 0.0006) * np.where(self.crisp > 1, 2, 1)  # (a ridge spans more of a bend)
 
     @staticmethod
     def none() -> Stones:
@@ -167,8 +167,9 @@ def spread(points: np.ndarray, tris: np.ndarray, each: float, seed: int = 0) -> 
 
 def _flat(v: np.ndarray, n: np.ndarray, spare=(0.0, 0.0, 1.0)) -> np.ndarray:
     """``v`` along the skin, as unit vectors; where it stands straight up from it, ``spare`` or x in its place."""
-    for other in (None, np.asarray(spare, float), np.array([1.0, 0, 0])):
-        got = v if other is None else np.where(bad[:, None], other, v)
+    bad = np.zeros(len(v), bool)
+    for other in (np.zeros(3), np.asarray(spare, float), np.array([1.0, 0, 0])):
+        got = np.where(bad[:, None], other, v)
         f = got - n * np.einsum("ij,ij->i", got, n)[:, None]
         size = np.linalg.norm(f, axis=1)
         bad = size < 1e-3 * np.maximum(np.linalg.norm(got, axis=1), 1e-30)
@@ -254,6 +255,10 @@ def bends(centre, frame, radius, tree, p) -> np.ndarray:
 
 def fitted(s: Stones, tree, p) -> Stones:
     """The stones with the skin's curve under them. One that would fold round what it lies on is made smaller, or goes."""
+    own = (s.crisp > 1) & s.bend.any(1)  # a ridge was measured over all its length
+    if own.any():
+        rest = s.take(~own)
+        return Stones.joined([s.take(own), fitted(rest, tree, p) if len(rest) else rest])
     r = np.sqrt(s.area / np.pi)
     slope = bends(s.centre, s.frame, r, tree, p)[:, 3:]
     up = _unit(s.frame[:, 2] - np.einsum("ni,nij->nj", np.clip(slope, -0.7, 0.7), s.frame[:, :2]))  # as the skin under all of it lies, not at one place

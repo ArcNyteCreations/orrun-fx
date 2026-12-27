@@ -69,9 +69,9 @@ ARMOR_NUMBERS = {
     "belly": ("Belly", "How far it rounds out in front"), "emblem_size": ("Emblem size", "How large it is"), "length": ("Length", "How far down it goes"), "flare": ("Flare", "How far its end opens"),
     "cuff": ("Cuff", "How far up the arm it goes"), "fingers": ("Fingers", "1: plates on the fingers; 0: leather glove"),
     "wrap": ("Wrap", "Front only to all round"), "toe": ("Toe", "Round to long and pointed")}  # fmt: skip
-HIDE_NUMBERS = {"size": "Size", "height": "Height", "gap": "Gap", "cover": "Cover", "even": "Even", "small_edge": "Edge size", "edge": "Edge width",
+HIDE_NUMBERS = {"size": "Size", "height": "Height", "gap": "Gap", "cover": "Cover", "even": "Even", "small_edge": "Rim size", "edge": "Rim band",
                 "from": "From", "to": "To", "width": "Width"}  # fmt: skip
-HIDE_WHOLE = {"agate": "Bands", "band": "Band width", "gloss": "Gloss", "clear": "Clear", "corner": "Corners", "full": "Flat top"}
+HIDE_WHOLE = {"agate": "Bands", "band": "Band width", "gloss": "Gloss", "clear": "Clear", "corner": "Corners", "full": "Flat top", "rough": "Worn", "mixed": "Mixed"}
 HIDE_MARBLE = {"amount": "Marble", "bands": "Bands", "scale": "Band size", "veins": "Veins", "clear": "Clear"}
 PLACES = {"character_walk_to": "to walk to", "character_sit_on": "to sit on", "character_turn_to": "to turn to", "character_look_at": "to look at"}
 
@@ -249,6 +249,8 @@ class PersonPanel(QWidget):
         v = cls._value(s)
         if s.property("whole"):
             return f"{round(v)}"
+        if float(s.property("hi")) > 90:  # degrees
+            return f"{v:.0f}°"
         return f"{v * 1000:.1f} mm" if float(s.property("hi")) < 0.1 else f"{v:.2f}"
 
     @staticmethod

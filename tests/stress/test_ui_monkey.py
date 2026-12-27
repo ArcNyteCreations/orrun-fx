@@ -3050,6 +3050,51 @@ def _test_photo() -> str:
     return _PHOTO[0]
 
 
+def a_import_pattern(r, w):
+    """File > Import Pattern: a picture by path (no dialog), clicks and drags with every tool, reading and stopping, a ready pattern grown on whoever is
+    there, undo, and the Person panel's Hide page, while the rest of the app goes on."""
+    if w.pattern_window is None or not w.pattern_window.isVisible():
+        w.act_import_pattern.trigger()
+    pw = w.pattern_window
+    op = r.choice(["open", "ready", "tool", "click", "drag", "wheel", "button", "numbers", "hide", "close"])
+    if op == "open":
+        pw.open_picture(_test_photo())
+    elif op == "ready":
+        pw.show_pattern(r.choice(["pebbles", "nothing by that name"]))
+    elif op == "tool":
+        r.choice(list(pw.tools.values())).click()
+    elif op in ("click", "drag"):
+        a, b = rand_point(r, pw.sheet), rand_point(r, pw.sheet)
+        QTest.mousePress(pw.sheet, r.choice([Qt.LeftButton, Qt.LeftButton, Qt.RightButton]), pos=a)
+        for t in (0.3, 0.6, 1.0) if op == "drag" else ():
+            QTest.mouseMove(pw.sheet, a + (b - a) * t + QPoint(0, int(40 * t * (1 - t))))
+        QTest.mouseRelease(pw.sheet, Qt.LeftButton, pos=b if op == "drag" else a)
+    elif op == "wheel":
+        QApplication.sendEvent(pw.sheet, QWheelEvent(QPointF(5, 5), pw.sheet.mapToGlobal(QPointF(5, 5)), QPoint(0, 0), QPoint(0, r.choice([-240, 120])),
+                                                     Qt.NoButton, Qt.NoModifier, Qt.NoScrollPhase, False))
+    elif op == "button":
+        r.choice([pw.fit_btn, pw.undo_btn, pw.redo_btn, pw.read_btn, pw.stop_btn, pw.keep_btn, pw.clear_btn, pw.grow_btn, pw.copy_btn, pw.pins_btn]).click()
+    elif op == "numbers":
+        pw.name_.setText(r.choice(["Scales", "pebbles", "", "a/b"]))
+        pw.about_px.setValue(r.uniform(0, 90))
+        pw.across.setValue(r.uniform(8, 60))
+        pw.gap.setValue(r.uniform(0, 40))
+    elif op == "hide":
+        w.show_person_tab(6)
+        pp = w.person_panel
+        for box in (pp.hide_area, pp.hide_side, pp.hide_pattern):
+            box.setCurrentIndex(r.randrange(max(box.count(), 1)))
+            box.activated.emit(box.currentIndex())
+        s = r.choice([*pp.hide_num.values(), *pp.hide_whole.values(), *pp.hide_marble.values()])
+        s.setValue(r.randrange(s.maximum() + 1))
+        pp.hide_on.click()
+    else:
+        pw.close()
+
+
+ACTIONS.append((a_import_pattern, 2))  # Import Pattern and the Hide page (docs/PATTERNS.md)
+
+
 def a_match_photo(r, w):
     """File > Match Photo: open a photo by path (no dialog), then click, drag and zoom both pictures with every tool, trace, lay on the land,
     solve with any settings, undo, and close, while the rest of the app goes on."""

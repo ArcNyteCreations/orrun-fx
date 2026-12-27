@@ -106,6 +106,19 @@ def size_of(rgb: np.ndarray, area: np.ndarray) -> float:
     return float(best[1])
 
 
+def _tried(rgb: np.ndarray, key: str, area: np.ndarray, tries: int = 24) -> float | None:
+    """How large SAM finds the stones to be where it is asked here and there; None when it finds too few. Fine texture on a stone
+    doesn't fool it as it does ``size_of``."""
+    ys, xs = np.nonzero(area)
+    wide = float(max(np.ptp(ys), np.ptp(xs)) + 1)
+    got = []
+    for i in np.random.default_rng(0).choice(len(ys), min(tries, len(ys)), replace=False):
+        there = _ask(rgb, key, float(xs[i]), float(ys[i]), wide, area, wide / 6)
+        if there:
+            got.append(2 * np.sqrt(max(there, key=lambda g: g[0])[1].sum() / np.pi))
+    return float(np.median(got)) if len(got) >= 4 else None
+
+
 def _full(m: np.ndarray) -> float:
     """How much of its hull a mask fills."""
     from scipy.spatial import ConvexHull, QhullError
@@ -201,10 +214,10 @@ def read(rgb: np.ndarray, key: str, area: np.ndarray, size: float = 0.0, progres
         raise ValueError("circle a larger part of the picture")
     progress(0.0, "Looking for seams")
     given = size > 0
-    size = float(size) if given else size_of(rgb, area)
+    size = float(size) if given else _tried(rgb, key, area) or size_of(rgb, area)
     h, w = area.shape
     found: list = []
-    taken = np.zeros((h, w), np.int32)
+    taken, known = np.zeros((h, w), np.int32), np.zeros((h, w), np.int32)
     for turn in range(2):
         v = seams(rgb, size)
         line = np.quantile(v[area], 0.75)
@@ -217,10 +230,15 @@ def read(rgb: np.ndarray, key: str, area: np.ndarray, size: float = 0.0, progres
             asks = np.concatenate([asks, g[free[g[:, 0], g[:, 1]]]])
         side = STONES_ACROSS * size
         order = np.lexsort((np.round(asks[:, 1] / (side / 2)), np.round(asks[:, 0] / (side / 2))))  # tile by tile
-        for i, (y, x) in enumerate(asks[order]):
+        for i, (y, x) in enumerate(asks[order].tolist()):
             if i % 8 == 0:
                 progress(0.05 + 0.45 * (turn + i / len(asks)), f"Outlining stones, {'first' if turn == 0 else 'second'} pass")
-            found += _ask(rgb, key, float(x), float(y), side, area, size)
+            if known[y, x] >= 2:  # two clicks have shown what is here
+                continue
+            for one in _ask(rgb, key, float(x), float(y), side, area, size):
+                found.append(one)
+                _s, m, (x0, y0) = one
+                known[y0 : y0 + m.shape[0], x0 : x0 + m.shape[1]] += m
         stones, taken = _sorted_out(found, (h, w))
         if turn == 0 and len(stones) > 8 and not given:
             size = float(np.median([2 * np.sqrt(m.sum() / np.pi) for m, _c in stones]))
@@ -360,7 +378,9 @@ def join(stones: list[dict], these: list[int], shape: tuple[int, int]) -> list[d
     else:
         raise ValueError("those stones are not beside each other")
     new = polar(_whole(c))
-    return [s for k, s in enumerate(stones) if k not in these] + [{**new, "by": "hand"}]  # type: ignore[dict-item]
+    if new is None:
+        raise ValueError("those stones do not join into one")
+    return [s for k, s in enumerate(stones) if k not in these] + [{**new, "by": "hand"}]
 
 
 def split(stones: list[dict], a, b, shape: tuple[int, int], gap: float = 2.0) -> list[dict]:
@@ -385,8 +405,9 @@ def split(stones: list[dict], a, b, shape: tuple[int, int], gap: float = 2.0) ->
                 half = np.zeros(shape, bool)
                 half[ys[side], xs[side]] = True
                 parts.append(polar(_whole(half)) if side.sum() > 12 else None)
-        if len(parts) == 2 and all(p is not None for p in parts):
-            out += [{**p, "by": "hand"} for p in parts]  # type: ignore[dict-item]
+        whole = [p for p in parts if p is not None]
+        if len(whole) == 2:
+            out += [{**p, "by": "hand"} for p in whole]
             cut += 1
         else:
             out.append(s)

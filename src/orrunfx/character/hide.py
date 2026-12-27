@@ -36,7 +36,7 @@ WHOLE: dict[str, tuple[float, float, float, str]] = {
     "detail": (0.0, 0.0004, 0.004, "Metres of the field's cells; 0: by the stones' size"),
 }
 # where on the body, with what each area has besides: from and to (along it, 0 to 1) and how wide it is (degrees round a limb;
-# for the back and the neck, the share of its width)
+# for the back, the share of its width)
 AREAS: dict[str, dict] = {
     "forearms": {"about": "The backs of the forearms", "from": 0.08, "to": 0.93, "width": 150.0},
     "upper arms": {"about": "The outsides of the upper arms", "from": 0.22, "to": 0.92, "width": 125.0},
@@ -46,15 +46,16 @@ AREAS: dict[str, dict] = {
     "shins": {"about": "The fronts and outsides of the lower legs", "from": 0.12, "to": 0.92, "width": 140.0},
     "feet": {"about": "The tops of the feet", "from": 0.15, "to": 0.85, "width": 110.0},
     "back": {"about": "Down the back", "from": 0.08, "to": 0.95, "width": 0.55},
-    "nape": {"about": "The back of the neck", "from": 0.05, "to": 0.95, "width": 0.7},
+    "neck": {"about": "The back and sides of the neck; its front stays soft", "from": 0.0, "to": 1.0, "width": 220.0},
     "crown": {"about": "The top and back of the head", "from": 0.0, "to": 1.0, "width": 118.0},
     "face": {"about": "The forehead, temples and cheeks; the eyes, nose, mouth and chin stay soft"},
     "brows": {"about": "A hard, sharp ridge of plates over each eye"},
     "painted": {"about": "Where you paint them"},
 }
 FIRST_AREAS = ("forearms", "upper arms", "shoulders", "thighs", "shins")  # what a hide starts with when nobody said where
+HEAD_AREAS = ("face", "brows", "crown", "neck")  # what grows round the stones copied onto a face
 PAIRS = ("forearms", "upper arms", "shoulders", "hands", "thighs", "shins", "feet", "brows")
-BIG = {"face": {"size": 0.85}, "brows": {"height": 0.36}, "crown": {"size": 1.6}, "nape": {"size": 1.5}, "hands": {"size": 0.6}, "feet": {"size": 0.7}}
+BIG = {"face": {"size": 0.85}, "brows": {"height": 0.36}, "crown": {"size": 1.5, "height": 0.17}, "neck": {"size": 1.1, "height": 0.18, "edge": 0.045, "small_edge": 0.4}, "hands": {"size": 0.6}, "feet": {"size": 0.7}}
 MARBLE: dict[str, tuple[float, float, float, str]] = {
     "amount": (0.0, 0.0, 1.0, "0: the skin as it is, 1: all marble"),
     "bands": (0.5, 0.0, 1.0, "How much the mineral bands show"),
@@ -92,7 +93,7 @@ def area_table(area: str) -> dict:
     a = AREAS[area]
     out = {k: (BIG.get(area, {}).get(k, v[0]), *v[1:]) for k, v in ALL.items()}
     if "from" in a:
-        share = area in ("back", "nape")
+        share = area == "back"
         out |= {"from": (a["from"], 0.0, 1.0, "Where along it they begin"), "to": (a["to"], 0.0, 1.0, "Where along it they end"),
                 "width": (a["width"], 0.05 if share else 10.0, 1.0 if share else 360.0, "Share of its width" if share else "Degrees round it")}  # fmt: skip
     return out
@@ -306,20 +307,48 @@ def _middle(name: str, b: Body, p, n, s) -> tuple[np.ndarray, np.ndarray, tuple[
         return inside, -way, ("c_head",)
     if name == "face":
         return _face(b, p)
-    a, z = (b.at("root"), b.at("c_neck")) if name == "back" else (b.at("c_neck"), b.at("c_head"))
-    if name == "nape":
-        near = p[(b_share := np.abs(p[:, 2] - 0.5 * (a + z)[2]) < 0.3 * abs((z - a)[2]))]
-        near = near[np.linalg.norm(near[:, :2] - 0.5 * (a + z)[:2], axis=1) < 1.2 * np.linalg.norm(z - a)] if b_share.any() else p[:1]
-        half = 0.5 * np.ptp(near[:, 0]) if len(near) > 3 else 0.06
-    else:
-        half = 0.8 * abs(b.at("l_uparm")[0] - b.at("r_uparm")[0]) / 2
+    if name == "neck":
+        return _neck(b, p, s)
+    a, z = b.at("root"), b.at("c_neck")
+    half = 0.8 * abs(b.at("l_uparm")[0] - b.at("r_uparm")[0]) / 2
     long = z[2] - a[2]
     t = (p[:, 2] - a[2]) / long
     x = np.abs(p[:, 0] - a[0])
-    way = np.broadcast_to(-UP, p.shape)
     inside = np.minimum(np.minimum(t - s["from"], s["to"] - t) * long, _narrows(t, s) * s["width"] * half - x)
     inside = np.minimum(inside, (n[:, 1] - 0.15) * 0.1)  # what faces back
-    return inside, way, ("c_spine", "root", "l_clavicle", "r_clavicle", "l_uparm", "r_uparm", "l_upleg", "r_upleg") if name == "back" else ("c_neck", "c_head", "c_spine")
+    return inside, np.broadcast_to(-UP, p.shape), ("c_spine", "root", "l_clavicle", "r_clavicle", "l_uparm", "r_uparm", "l_upleg", "r_upleg")
+
+
+def _neck(b: Body, p, s) -> tuple[np.ndarray, np.ndarray, tuple[str, ...]]:
+    """From the crown's lower edge and just behind the ears down the back and sides of the neck, drawing back to the spine as it
+    goes down onto the shoulders."""
+    from .hide_copy import landmarks
+
+    a, z, eyes = b.at("c_neck"), b.at("c_head"), 0.5 * (b.at("l_eye") + b.at("r_eye"))
+    apart = np.linalg.norm(b.at("l_eye") - b.at("r_eye"))
+    foot, top = a - 0.35 * (z - a), np.array([z[0], z[1], eyes[2] - 0.1 * apart])  # the seventh vertebra; half way up the ears
+    way = top - foot
+    long = np.linalg.norm(way)
+    way = way / long
+    q = p - foot
+    t = q @ way
+    side = q - t[:, None] * way
+    r = np.linalg.norm(side, axis=1)
+    back = _unit(BACK - way * way[1])
+    ang = np.abs(np.arctan2(side @ np.cross(way, back), side @ back))
+    u = np.clip(t / long, 0, 1)
+    inside = np.minimum(np.minimum(t - s["from"] * long, s["to"] * long - t), (np.radians(s["width"]) / 2 * (0.45 + 0.55 * u**0.7) - ang) * r)
+    inside = np.minimum(inside, (1.05 + 0.5 * u) * apart - np.abs(p[:, 0] - foot[0]))  # in a point down between the shoulders, not out along them
+    # not on the ears
+    f = landmarks(b)
+    head = b.points[b.share("c_head") > 0.5]
+    for word in ("left", "right"):
+        out = np.sign(f[f"{word} eye"][0] - eyes[0])
+        near = head[np.abs(head[:, 2] - eyes[2] + 0.1 * apart) < 0.6 * apart]
+        ear = near[np.argmax(out * near[:, 0])]
+        d = (p - [ear[0], ear[1] - 0.1 * apart, eyes[2] - 0.1 * apart]) / [0.7 * apart, 0.42 * apart, 0.62 * apart]
+        inside = np.minimum(inside, (np.linalg.norm(d, axis=1) - 1) * 0.42 * apart)
+    return inside, np.broadcast_to(-way, p.shape), ("c_neck", "c_head", "c_spine", "l_clavicle", "r_clavicle")
 
 
 def _face(b: Body, p) -> tuple[np.ndarray, np.ndarray, tuple[str, ...]]:
@@ -333,7 +362,9 @@ def _face(b: Body, p) -> tuple[np.ndarray, np.ndarray, tuple[str, ...]]:
     ears = 0.5 * (f["left temple"][1] + f["right temple"][1]) + 0.25 * apart
     inside = np.minimum(inside, ears + 0.8 * np.maximum(p[:, 2] - brow[2] + 0.2 * apart, 0) - p[:, 1])
     for e in eyes:
-        q = (p - e - [0, 0, 0.06 * apart]) / [0.5 * apart, 0.8 * apart, 0.31 * apart]
+        x = p[:, 0] - e[0]
+        wide = np.where(x * (eyes[0] + eyes[1] - 2 * e)[0] > 0, 0.33, 0.5) * apart  # stones run up between the eyes to the forehead
+        q = np.stack([x / wide, (p[:, 1] - e[1]) / (0.8 * apart), (p[:, 2] - e[2] - 0.06 * apart) / (0.31 * apart)], 1)
         inside = np.minimum(inside, (np.linalg.norm(q, axis=1) - 1) * 0.3 * apart)
     inside = np.minimum(inside, np.linalg.norm((p - nose) / [1, 1, 0.9], axis=1) - 0.27 * apart)
     inside = np.minimum(inside, brow[2] + 1.1 * apart - p[:, 2])

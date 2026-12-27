@@ -1,0 +1,46 @@
+# Stones on skin, read from a picture
+
+Read the stones, scales or plates out of a picture and put them on a person: grown in strips over the body, or copied onto the same
+places of the face. Each stone is real shape and stays stiff while the skin between them stretches. The skin can be marble too.
+Plan and measured results: [plans/stone-hide.md](plans/stone-hide.md).
+
+## In the app
+**File > Import Pattern.** Open a picture and drag round the part that has the pattern, then **Read Stones** (a small part takes under a
+minute, a whole picture a few; it needs the photo models). Green outlines are sure. Orange ones are guesses from the dark seams alone:
+**Keep** the right ones, or **Keep All Guesses**. *Add* outlines what you click, *Remove* drops it, *Join* and *Split* take a line, and
+*Draw* is by hand. Every change is saved, and the window has an undo of its own. *A stone is* sets how large a usual one is on a body.
+
+- **Grow in Strips** puts new stones like these on the arms and legs.
+- **Copy onto the Face** puts the picture's own stones where the picture has them. Choose *Pin Face* and click the places asked for: the
+  eyes, the tip of the nose, the chin; the brow and temples help. What the picture doesn't show is filled in with grown stones.
+
+**Person > Hide** has everything else: which pattern, each area with its size, height, gap and edges, the stones' own look, and
+**Marble skin**.
+
+## For agents
+```python
+e.pattern_read("face.png", "abrako", area=[[330, 300], [560, 300], [560, 560], [330, 560]])
+e.pattern_edit("abrako", "keep all")
+e.character_hide("Mara", "abrako", areas={"forearms": {}, "shins": {"side": "left"}, "brows": {}, "crown": {}})
+e.character_hide("Mara", settings={"size": 1.2}, whole={"rough": 0.6}, marble={"amount": 0.9})
+e.character_hide("Mara", copies={"places": {"left eye": [612, 325], "right eye": [285, 325], "nose tip": [449, 445], "chin": [447, 715]}})
+e.hide_stone("Mara", e.hide_info("Mara")["at"][5], size=1.3)
+```
+`list_patterns` gives the patterns, the areas, every setting with its usual value, and the limits. Left and right are the person's own.
+
+## Areas
+| Area | Where |
+| --- | --- |
+| `forearms`, `upper arms`, `shoulders`, `hands`, `thighs`, `shins`, `feet` | strips over the outer sides; the undersides stay soft |
+| `back`, `neck`, `crown` | down the back, the back and sides of the neck (its front stays soft), the top and back of the head |
+| `face` | forehead, temples and cheeks; the eyes, nose, mouth and chin stay soft |
+| `brows` | one long hard plate over each eye, its lower edge a blade |
+| `painted` | where `painted` spheres `[x, y, z, radius]` say; `rubbed` ones keep stones off anywhere |
+
+The front of the neck and the belly have no area: they stay soft unless painted. The ready areas need our own skeleton; on another body paint them.
+
+## Good to know
+- A pattern is a file of its own (`list_patterns` names the folder), not part of the scene. Take it along when you move a scene.
+- The stones are one field model at rest. A pose only moves them, so a playing scene bakes nothing again.
+- Where a joint folds hard, stones slide along the skin off each other. In the deepest folds of a shoulder a few still touch.
+- Marble is the skin's own colour painted with bands and very faint veins. There is no new way of drawing skin in it.

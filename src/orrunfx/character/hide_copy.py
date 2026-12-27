@@ -297,17 +297,21 @@ def brows(b: Body, how: dict, layer: int, kinds: S.Kinds, seed: int) -> S.Stones
                 raise ValueError("this body's brow can't be found")
             return o - np.asarray(t)[:, None] * out
 
-        rim = np.concatenate([skin(low), skin(low + wide)[::-1]])
+        under = np.concatenate([skin(low + v * wide) for v in np.linspace(0, 1, 7)])
+        rim = np.concatenate([under[:9], under[-9:][::-1]])
         c, tri, w = mesh.closest(rim.mean(0)[None])
-        n = _smooth_normals(b, np.asarray(tri), np.asarray(w, float))
-        c = np.asarray(c, float)[0]
-        fr = S.frames(n, (rim[8] - rim[0])[None])[0]
-        if fr[1, 2] < 0:  # across is up
-            fr[:2] *= -1
-        flat = (rim - c) @ fr[:2].T
-        got.append((c, fr, _polygon(flat)))
-    c, fr, line = (np.array(v) for v in zip(*got, strict=True))
+        c, n = np.asarray(c, float)[0], _smooth_normals(b, np.asarray(tri), np.asarray(w, float))
+        for _ in range(4):  # level with the skin under all of it, and as curved
+            fr = S.frames(n, (rim[8] - rim[0])[None])[0]
+            if fr[1, 2] < 0:  # across is up
+                fr[:2] *= -1
+            x, y, z = ((under - c) @ fr.T).T
+            a = np.linalg.lstsq(np.stack([np.ones(len(x)), x, y, x * x / 2, x * y, y * y / 2], 1), z, rcond=None)[0]
+            c, n = c + a[0] * fr[2], (fr[2] - a[1] * fr[0] - a[2] * fr[1])[None]
+            n /= np.linalg.norm(n)
+        got.append((c, fr, _polygon((rim - c) @ fr[:2].T), a[3:]))
+    c, fr, line, bend = (np.array(v) for v in zip(*got, strict=True))
     n = len(c)
     colour = np.clip(np.median(kinds.colour, axis=0)[None] * rng.uniform(0.9, 1.1, (n, 1, 1)), 0, 1)
-    return S.Stones(c, fr, line, 1.02 * line, np.full(n, how["height"] * 0.26 * apart), np.zeros((n, 3)), colour, rng.integers(1, 1 << 31, n), np.full(n, layer),
+    return S.Stones(c, fr, line, 1.02 * line, np.full(n, how["height"] * 0.26 * apart), bend, colour, rng.integers(1, 1 << 31, n), np.full(n, layer),
                     np.tile([0.0, -2.2], (n, 1)), np.full(n, 3.0))

@@ -292,7 +292,31 @@ def lay(body: H.Body, full: dict, pat: dict) -> S.Stones:
     r = np.sqrt(out.area / np.pi)
     around, nn, _t, _w = S.spread(body.points, body.tris, min(4e-6, max(float(np.median(r)) ** 2 / 6, 1.5e-6)), 2)
     tree = KDTree(around)
-    return F.eased(S.fitted(out, tree, around), full["full"])
+    return F.eased(_seated(body, S.fitted(out, tree, around)), full["full"])
+
+
+def _seated(body: H.Body, s: S.Stones) -> S.Stones:
+    """The stones with their rims drawn in where one would stand clear of the skin."""
+    from .skin_surface import MeshDistance
+
+    mesh = MeshDistance(body.points, body.tris)
+    line, todo = s.outline.copy(), np.arange(len(s))
+    for _ in range(10):
+        if not len(todo):
+            break
+        t = replace(s.take(todo), outline=line[todo])
+        k = np.repeat(np.arange(len(t)), S.SIDES)
+        x = (S.AROUND[None] * t.outline[..., None]).reshape(-1, 2)
+        rim = np.einsum("mji,mj->mi", t.frame[k], np.c_[x, F.sag(t, k, x[:, 0], x[:, 1])]) + t.centre[k]
+        c, f, w = mesh.closest(rim)
+        up = np.einsum("ij,ij->i", rim - c, _smooth_normals(body, np.asarray(f), np.asarray(w, float))).reshape(-1, S.SIDES)
+        clear = up > 0.8 * t.deep[:, None]
+        soft = np.maximum(clear, 0.6 * (np.roll(clear, 1, 1) | np.roll(clear, -1, 1)))
+        line[todo] *= 1 - 0.09 * soft
+        todo = todo[clear.any(1)]
+    keep = np.ones(len(s), bool)
+    keep[todo] = False  # nothing holds it there
+    return replace(s, outline=line).take(keep)
 
 
 def _grown(body: H.Body, full: dict, pat: dict, kinds: S.Kinds, copied: S.Stones) -> tuple[S.Stones, S.Stones]:
@@ -336,6 +360,9 @@ def _grown(body: H.Body, full: dict, pat: dict, kinds: S.Kinds, copied: S.Stones
         share = np.clip(fine / (np.median(kinds.size) * size**2 / S.PER_STONE), 0, 1)
         ok = (area >= 0) & (np.random.default_rng(full["seed"] + k).random(len(p)) < share)
         ok[ok] &= ~_covered(body, mesh, p[ok], n[ok])
+        if "face" in names:  # not in the mouth and the nostrils (further off: the nose is before the skin between the brows)
+            on_face = np.nonzero(ok & (area == names.index("face")))[0]
+            ok[on_face] = np.asarray(mesh.ray(p[on_face] + 1e-4 * n[on_face], n[on_face], 0.015)[1]) < 0
         if ok.sum() > 8:
             skins.append(S.Skin(p[ok], n[ok], way[ok], size[ok], area[ok], fine / share[ok]))
     about = sum(float((x.each / x.size**2).sum()) for x in skins) / float(np.mean(kinds.size))

@@ -1,0 +1,263 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Stones on skin and marble in it (docs/plans/stone-hide.md): patterns read from a made-up picture, stones grown and copied on a body,
+each one rigid in a bent pose, and the scene, the views and the exports have them. Bodies are checked by numbers; no pictures."""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+import pytest
+
+from orrunfx.character import hide as H
+from orrunfx.character import hide_copy as C
+from orrunfx.character import hide_make as M
+from orrunfx.character import marble
+from orrunfx.character import pattern as PT
+from orrunfx.character import pattern_tools as T
+from orrunfx.character import person as P
+from orrunfx.character import stone_field as F
+from orrunfx.character import stones as S
+from orrunfx.character.skin_surface import MeshDistance
+from orrunfx.core import character_view as CV
+from orrunfx.core.commands import CommandError, Engine
+from orrunfx.photo import stones as Q
+from orrunfx.terrain.images import write_png
+
+LIMBS = {k: {} for k in ("forearms", "upper arms", "thighs", "shins")}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def folders(tmp_path_factory):
+    with pytest.MonkeyPatch.context() as m:
+        m.setenv("ORRUNFX_PATTERNS", str(tmp_path_factory.mktemp("patterns")))
+        m.setenv("ORRUNFX_PHOTO_MODELS", str(tmp_path_factory.mktemp("none")))
+        yield
+
+
+@pytest.fixture(scope="module")
+def ana(tmp_path_factory):
+    return P.build("Ana", P.Spec(age=30, sex="female"), tmp_path_factory.mktemp("hide"), look=False)[0]
+
+
+@pytest.fixture(scope="module")
+def strips(ana):
+    return M.make(ana, {"pattern": "pebbles", "areas": LIMBS})
+
+
+@pytest.fixture
+def scene(ana):
+    e = Engine()
+    e.create_object("character", "Ana", package=ana, tier="far")
+    return e
+
+
+def drawn(size=(300, 360), step=44, gap=7.0, seed=4):
+    """(picture, stones as they were drawn): light stones on dark seams, each of its own size and tint."""
+    rng = np.random.default_rng(seed)
+    h, w = size
+    img = np.full((h, w, 3), (52, 40, 34), np.uint8)
+    y, x = np.mgrid[0:h, 0:w]
+    stones = []
+    for j, cy in enumerate(np.arange(0, h + step, step)):
+        for cx in np.arange(step * 0.5 * (j % 2), w + step, step):
+            a, b = (step - gap) / 2 * rng.uniform(0.86, 1.0, 2)
+            on = (np.abs(x - cx) / a) ** 3 + (np.abs(y - cy) / b) ** 3 < 1
+            img[on] = np.array([205, 180, 150]) + rng.integers(-22, 22, 3)
+            stones.append((cx, cy, int(on.sum())))
+    return img, stones
+
+
+def pose(package, **turns):
+    from orrunfx.character.core.package import read_character
+    from orrunfx.character.core.skinning import PlainSkin, world_from_spec
+
+    ch = read_character(package)
+    sk = PlainSkin(ch)
+    sk.set_pose(world_from_spec(ch, turns))
+    sk.step_frame()
+    return np.asarray(sk.points())
+
+
+# -- patterns ---------------------------------------------------------------------------------------------------------------
+def test_a_made_up_picture_is_read_by_its_seams_and_put_right(tmp_path, monkeypatch):
+    monkeypatch.setattr(Q, "_ask", lambda *a: [])  # without SAM: what the dark borders alone show
+    img, truth = drawn()
+    path = str(write_png(tmp_path / "wall.png", img))
+    e = Engine()
+    got = e.pattern_read(path, "wall", area=[[20, 20], [340, 20], [340, 280], [20, 280]])
+    d = PT.find("wall")
+    at = np.array([s["at"] for s in d["stones"]])
+    area = S.area_of(np.array([s["r"] for s in d["stones"]]))
+    found = 0
+    truth = [t for t in truth if 40 < t[0] < 320 and 40 < t[1] < 260]  # whole ones inside the circle
+    for x, y, n in truth:
+        k = np.linalg.norm(at - [x, y], axis=1).argmin()
+        found += np.linalg.norm(at[k] - [x, y]) < 6 and abs(area[k] / n - 1) < 0.35  # (outlines by SAM are closer: docs/PATTERNS.md)
+    assert found >= 0.9 * len(truth) and ((at > 40) & (at < [320, 260])).all(1).sum() <= 1.1 * len(truth)
+    assert got["wants_a_look"] == got["stones"]  # guesses, and said to be
+    assert e.pattern_edit("wall", "keep all")["wants_a_look"] == 0
+    a, b = truth[0][:2], truth[1][:2]
+    n = got["stones"]
+    assert e.pattern_edit("wall", "join", places=[a, b])["stones"] == n - 1
+    middle = [(a[0] + b[0]) / 2, a[1]]
+    assert e.pattern_edit("wall", "split", start=[middle[0], a[1] - 40], end=[middle[0], a[1] + 40])["stones"] == n
+    assert e.pattern_edit("wall", "remove", at=list(a))["stones"] == n - 1
+    ring = [[a[0] + 14 * np.cos(t), a[1] + 14 * np.sin(t)] for t in np.linspace(0, 6, 12)]
+    assert e.pattern_edit("wall", "draw", ring=ring)["stones"] == n
+    assert e.pattern_set("wall", across=0.02)["across"] == 0.02
+    with pytest.raises(CommandError, match="there is no stone there"):
+        e.pattern_edit("wall", "remove", at=[1, 1])
+    assert e.pattern_remove("wall") == {"removed": "wall"} and "wall" not in e.list_patterns()["patterns"]
+
+
+def test_an_outline_keeps_a_polygons_straight_sides():
+    box = C._polygon(np.array([[-3.0, -1], [3, -1], [3, 1], [-3, 1]]))
+    a = np.linspace(0, 2 * np.pi, 400)
+    true = 1 / np.maximum(np.abs(np.cos(a)) / 3, np.abs(np.sin(a)))
+    got = S.radius_at(np.repeat(box[None], len(a), 0), np.cos(a), np.sin(a))
+    assert np.quantile(np.abs(got / true - 1), 0.9) < 0.06
+
+
+# -- growing ----------------------------------------------------------------------------------------------------------------
+def test_grown_stones_are_as_large_and_as_long_as_the_patterns(ana):
+    pat = PT.find("pebbles")
+    h = M.make(ana, {"pattern": "pebbles", "areas": {"thighs": {"small_edge": 1.0}}})
+    want = PT.measures(pat)
+    r = 2000 * np.sqrt(np.median(h.stones.area) / np.pi)
+    assert r == pytest.approx(want["across_mm"][1], rel=0.1)
+    assert np.median(S.shape_of(h.stones.outline)[0]) == pytest.approx(want["long"], rel=0.12)
+
+
+def test_the_soft_parts_stay_bare(ana, strips):
+    b, s = T.body(ana), strips.stones
+    assert len(s) > 200
+    head, neck, root = b.at("c_head"), b.at("c_neck"), b.at("root")
+    front = (s.centre[:, 1] < neck[1]) & (np.abs(s.centre[:, 0]) < 0.6 * b.at("l_uparm")[0])
+    assert not (front & (s.centre[:, 2] > root[2]) & (s.centre[:, 2] < head[2])).any()
+    # inner sides of the thighs: nothing looks at the other leg
+    thigh = s.layer == list(LIMBS).index("thighs")
+    inward = s.frame[thigh, 2, 0] * np.sign(s.centre[thigh, 0])
+    assert thigh.sum() > 40 and (inward < -0.75).mean() < 0.02
+
+
+def test_the_same_settings_give_the_same_stones(ana, strips):
+    full = strips.full
+    again = M.lay(T.body(ana), full, PT.find("pebbles"))
+    assert np.array_equal(again.centre, strips.stones.centre) and np.array_equal(again.outline, strips.stones.outline)
+    other = M.lay(T.body(ana), H.settings_of({"pattern": "pebbles", "areas": LIMBS, "seed": 3}), PT.find("pebbles"))
+    assert not np.array_equal(other.centre[:5], strips.stones.centre[:5])
+
+
+def cutting(s: S.Stones, full: float) -> int:
+    k, q, _n = F._skin_of(s, 0.0012, full)
+    p = np.einsum("mji,mj->mi", s.frame[k], q) + s.centre[k]
+    near = F.Distance(s, full).tree.query(p, 4)[1]
+    worst = np.full(len(p), np.inf)
+    for j in range(4):
+        o = near[:, j]
+        on = o != k
+        worst[on] = np.minimum(worst[on], F._solid(s, o[on], F.local(s, o[on], p[on]), full))
+    return len(np.unique(k[worst < -3e-4]))
+
+
+def test_stones_stay_rigid_seated_and_apart_when_limbs_bend(ana, strips):
+    h = strips
+    bent = pose(ana, l_lowarm=[120, 0, 0], r_lowleg=[0, -110, 0])
+    assert np.abs(bent - pose(ana)).max() > 0.1
+    for points in (pose(ana), bent):
+        turn, _at = h.carried.moves(points)
+        assert np.abs(np.einsum("nij,nkj->nik", turn, turn) - np.eye(3)).max() < 1e-9
+        s = h.carried.posed(points)
+        assert cutting(s, h.full["full"]) <= 0.02 * len(s)
+        c, _f, _w = MeshDistance(points, h.tris).closest(s.centre)
+        assert (np.linalg.norm(c - s.centre, axis=1) > s.height + s.deep).mean() < 0.02
+
+
+def test_stones_cost_little_beside_the_skin(ana, strips):
+    b = T.body(ana)
+    q = b.points[b.tris]
+    skin = 0.5 * np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1).sum()
+    st = strips.field()
+    # the skin of a body made here is kept at 2 mm: a block is 8 cells wide and a surface goes through about 1.6 to a face
+    bare = 1.6 * skin / (8 * 0.0008) ** 2
+    assert 0 < st.n_bricks < 0.25 * bare
+
+
+# -- a face -----------------------------------------------------------------------------------------------------------------
+def test_a_pictures_stones_land_on_the_same_places_of_a_face(ana):
+    b = T.body(ana)
+    marks = C.landmarks(b)
+    assert marks["left eye"][0] > marks["right eye"][0] and marks["brow"][2] > marks["nose tip"][2] > marks["chin"][2]
+    px = lambda p: [500 + 3000 * p[0], 500 - 3000 * (p[2] - marks["nose tip"][2])]  # noqa: E731
+    spots = [marks["brow"] + [x, 0, z] for x in (-0.02, 0.0, 0.02) for z in (0.0, 0.016)]
+    stone = [{"at": px(p), "r": [18.0] * S.SIDES, "by": "hand", "colour": [[0.6, 0.5, 0.4]] * 3} for p in spots]
+    d = PT.made("face", stone, np.array([s["colour"] for s in stone]), (1000, 1000), 4.0, 0.012)
+    PT.save(d)
+    pins = T.pins_for(ana, {k: px(marks[k]) for k in marks})
+    h = M.make(ana, {"pattern": "face", "copies": {"pins": pins, "mirror": False}})
+    got = h.stones.centre
+    assert len(got) == len(spots)
+    miss = [np.linalg.norm((got - p)[:, [0, 2]], axis=1).min() for p in spots]
+    head = marks["brow"][2] - marks["chin"][2]
+    assert max(miss) < 0.05 * 1.6 * head
+
+
+def test_brow_ridges_are_one_hard_plate_a_side_over_the_eyes(ana):
+    h = M.make(ana, {"pattern": "pebbles", "areas": {"brows": {}}})
+    s, f = h.stones, C.landmarks(T.body(ana))
+    assert len(s) == 2 and sorted(np.sign(s.centre[:, 0])) == [-1, 1]
+    assert (s.centre[:, 2] > f["left eye"][2]).all() and (S.shape_of(s.outline)[0] > 2).all()
+    down = F._high(s, np.array([0]), np.array([0.0]), np.array([-0.006]), 0.0)
+    assert down[0] > 1.5 * F._high(s, np.array([0]), np.array([0.0]), np.array([0.006]), 0.0)[0]  # its lower edge stands out
+    one = M.make(ana, {"pattern": "pebbles", "areas": {"brows": {"side": "left"}}}).stones
+    assert len(one) == 1 and one.centre[0, 0] * f["left eye"][0] > 0
+
+
+# -- marble -----------------------------------------------------------------------------------------------------------------
+def test_marble_is_the_skin_as_it_was_at_none_and_veins_are_faint():
+    p = np.random.default_rng(1).random((4000, 3)) * 0.4
+    under = np.full((len(p), 3), 0.4)
+    usual = H.settings_of({"marble": {"amount": 1.0}})["marble"]
+    assert np.allclose(marble.paint(p, under, {**usual, "amount": 0.0}), under)
+    plain = marble.paint(p, under, {**usual, "veins": 0.0})
+    veined = marble.paint(p, under, usual)
+    assert plain.std(0).max() > 0.01
+    darker = (plain - veined).max(1)
+    assert darker.min() > -1e-6 and 0 < darker.max() < 0.12
+
+
+# -- in a scene -------------------------------------------------------------------------------------------------------------
+def test_the_scene_keeps_a_hide_and_the_views_show_it(scene, tmp_path):
+    got = scene.character_hide("Ana", "pebbles", areas={"forearms": {}}, marble={"amount": 0.8})
+    n = got["stones"]
+    assert n > 40 and got["areas"]["forearms"]["stones"] == n
+    at = scene.hide_info("Ana")["at"][3]
+    assert scene.hide_stone("Ana", at, do="remove")["stones"] == n - 1
+    scene.undo()
+    assert scene.hide_info("Ana")["stones"] == n
+    scene.build()
+    e = CV.gather(scene)["Ana"]
+    assert "hide_error" not in e
+    p, t, rgb = e["hide"].tops(e["mesh"]["points"])
+    assert len(p) == len(rgb) and t.max() < len(p) and np.isfinite(p).all()
+    skin = e["mesh"]["points"]
+    assert e["hide"].skin_rgb(None).shape == (len(skin), 3)
+    path = tmp_path / "a.orrun"
+    scene.save_scene(str(path))
+    e2 = Engine()
+    e2.load_scene(str(path))
+    assert e2.scene.characters[0].hide == json.loads(json.dumps(scene.scene.characters[0].hide))
+    scene.character_hide("Ana", "none")
+    assert scene.scene.characters[0].hide == {}
+
+
+@pytest.mark.parametrize(("what", "why"), [
+    ({"areas": {"nose": {}}}, "no area"), ({"whole": {"gloss": 3}}, "gloss"), ({"pattern": "zz"}, "zz"),
+    ({"settings": {"size": 99}}, "size"), ({"copies": {"places": {"left eye": [1, 2]}}}, "4 pins"), ({"painted": [[0, 0, 0, -1]]}, "painted")])  # fmt: skip
+def test_what_cant_be_worn_is_said_and_changes_nothing(scene, what, why):
+    scene.character_hide("Ana", "pebbles", areas={"hands": {}})
+    before = json.dumps(scene.scene.characters[0].hide)
+    with pytest.raises(CommandError, match=why):
+        scene.character_hide("Ana", **what)
+    assert json.dumps(scene.scene.characters[0].hide) == before

@@ -30,7 +30,7 @@ from PySide6.QtWidgets import (
 
 from ..character import pattern as P
 from ..character import pattern_tools as T
-from ..character.hide import FIRST_AREAS
+from ..character.hide import FIRST_AREAS, HEAD_AREAS
 from ..photo import models
 from .photo_window import PHOTOS, Sheet, _path, _spin
 from .ui_results import UiResults
@@ -46,7 +46,7 @@ TOOLS = (
     ("draw", "Draw", "Drag round a stone to outline it by hand", "loop"),
     ("pin", "Pin Face", "Click the place the line above asks for, to copy the stones onto a face", ""),
 )
-# what is asked for on the face, in this order; the person's own left is on the picture's right
+# what is asked for on the face, in this order (the person's own left is on the picture's right)
 PINS = ("left eye", "right eye", "nose tip", "chin", "brow", "left temple", "right temple")
 FEWEST_PINS = 4
 MOST_UNDO = 60
@@ -280,7 +280,7 @@ class PatternWindow(QWidget):
                 if them:
                     rings.append((token, _path(them), False))
         s.rings = rings
-        s.points = [(*self.pins[n], n) for n in PINS if n in self.pins] if self.tool == "pin" else []
+        s.points = [(self.pins[n][0], self.pins[n][1], n) for n in PINS if n in self.pins] if self.tool == "pin" else []
         s.points_move = self.tool == "pin"
         s.drags = "" if self.busy else next(t[3] for t in TOOLS if t[0] == self.tool)
         s.update()
@@ -494,7 +494,10 @@ class PatternWindow(QWidget):
             self._send("Growing stones on {name}…", **({} if worn else {"areas": {a: {} for a in FIRST_AREAS}}))
 
     def copy(self) -> None:
-        self._send("Copying the stones onto {name}'s face…", copies={"places": {k: list(v) for k, v in self.pins.items()}})
+        c = next((c for c in self.win.engine.scene.characters if c.name == self.who.currentData()), None)
+        if c is not None:  # the rest of the head grows round them
+            more = {a: {} for a in HEAD_AREAS if a not in c.hide.get("areas", {})}
+            self._send("Copying the stones onto {name}'s face…", copies={"places": {k: list(v) for k, v in self.pins.items()}}, areas=more or None)
 
     def on_done(self, name: str, result) -> None:
         """A command finished that may have touched a person or a pattern."""

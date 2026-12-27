@@ -128,7 +128,7 @@ def painted(st: Any, m: dict, seed: int = 0, exact: bool = False):
     def some(a: int) -> np.ndarray:
         t = np.arange(a, min(a + PART // n, len(brick)))
         p = _tile_lines(st, brick[t], facing[t], r).reshape(-1, 3)
-        if (exact or "skin_epi" not in chs) and "colour" in chs:
+        if shown is None or (exact and "colour" in chs):
             below = _to_linear(read("colour", t) / 255.0)
         else:
             e, d = read("skin_epi", t), read("skin_derm", t)
