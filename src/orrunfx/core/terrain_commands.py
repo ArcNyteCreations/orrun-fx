@@ -425,10 +425,12 @@ class TerrainCommands:
         """One stroke on the land. ``tool``: raise or lower (``strength`` metres), smooth or flatten (``strength`` 0 to 1) along ``points`` [[x, y], ...] with
         a brush ``size`` metres in radius; river, range, valley or coast along a line (a river from its spring to its mouth; ``size``: how
         wide; ``strength``: a range's height, a valley's depth); rock, scree, dirt, grass, sand or snow to paint that there (``erase``
-        takes it away). A range and a valley are laid under the erosion, so rivers wear them into shape. ``on``: the node of an earlier
+        takes it away). A range and a valley are laid under the erosion, so rivers wear them into shape; so is the valley
+        of a river drawn through hills. ``on``: the node of an earlier
         line, which then gets these points. Makes the node it needs. One undo step."""
         from ..terrain.core import MATERIALS
         from ..terrain.sculpt import strokes
+        from ..terrain.shapes import densify
         from .commands import CommandError
         from .plant_commands import marks_of
 
@@ -468,11 +470,31 @@ class TerrainCommands:
             if on:
                 if on not in g.nodes or g.nodes[on]["type"] not in ("terrain_river", "terrain_spline", "terrain_sea"):
                     raise CommandError(f"{on!r} is not a drawn river, range, valley or coast")
-                g.set_param(on, "coast" if g.nodes[on]["type"] == "terrain_sea" else "points", text)
+                what = "coast" if g.nodes[on]["type"] == "terrain_sea" else "points"
+                was = g.nodes[on]["params"].get(what)
+                g.set_param(on, what, text)
+                if g.nodes[on]["type"] == "terrain_river":  # the valley it was given goes with it
+                    for k in [k for k, n in g.nodes.items() if n["type"] == "terrain_spline" and n["params"].get("points") == was]:
+                        g.set_param(k, "points", text)
                 return on
+            land = next((k for k in chain(g) if any(s.name == "features" for s in g.type_of(k).inputs)), None)
+
+            def under(kind, name, p):
+                n = g.add_node("terrain_spline", g.unique_id(name), {"spline": kind, "points": text, "width": size, "soft": 2.5 * size, "grade": 0.0, **p}, pos=_beside(g, land, -200.0, 0.0))
+                g.connect(n, "feature", land, "features")
+                return n
+
             if tool == "river":
-                return add(g, "terrain_river", "river", {"points": text, "width": size, "depth": max(0.3, 0.12 * size**0.75), "floor": 10.0 * size, "side": 4.0 * size,
-                                                         "bank": max(0.3, 0.02 * size)})
+                way = densify(np.array(P), max(size, 1.0))
+                h = _t.quick().sample(way[:, 0], way[:, 1])["height"]
+                through, back = (float((v - np.minimum.accumulate(v)).max()) for v in (h, h[::-1]))  # m of hill in its way
+                if back < 0.5 * through and h[-1] > h[0]:  # drawn from its mouth up
+                    text, through = _line_text(P[::-1]), back
+                p = {"points": text, "width": size, "depth": max(0.3, 0.12 * size**0.75), "floor": 10.0 * size, "side": 4.0 * size, "bank": max(0.3, 0.02 * size)}
+                if land and through > max(1.5 * size, 40.0):  # hills: the erosion wears its valley, as it would have, rather than a cut through them
+                    under("river", "river_valley", {"width": 5.0 * size, "soft": 14.0 * size, "depth": through, "grade": 0.01})
+                    p.update(bends=0.2, floor=4.0 * size, slope=75.0)
+                return add(g, "terrain_river", "river", p)
             if tool == "coast":
                 sea = next((k for k in reversed(chain(g)) if g.nodes[k]["type"] == "terrain_sea"), None)
                 if sea is None:
@@ -482,13 +504,12 @@ class TerrainCommands:
                 g.set_param(sea, "coast", text)
                 g.set_param(sea, "flip", _sea_side(_t, P))
                 return sea
-            land = next((k for k in chain(g) if any(s.name == "features" for s in g.type_of(k).inputs)), None)
             if land is None:  # nothing here rises or wears (a real place): move the ground itself
                 return sculpt(g)
-            n = g.add_node("terrain_spline", g.unique_id(tool), {"spline": "ridge" if tool == "range" else "river", "points": text, "width": size, "soft": 2.5 * size,
-                                                                "height": much, "depth": much, "grade": 0.0, "gain": 2.0}, pos=_beside(g, land, -200.0, 0.0))
-            g.connect(n, "feature", land, "features")
-            return n
+            if tool == "valley":
+                return under("river", tool, {"depth": much})
+            lo, hi = np.percentile(_t.quick().solve().height, (5, 95))
+            return under("ridge", tool, {"height": much, "gain": float(np.clip(much / max(hi - lo, 1.0), 0.05, 20.0))})  # rises as much faster as it is to stand higher
 
         def paint(g):
             node = None

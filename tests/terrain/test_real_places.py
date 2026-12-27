@@ -41,21 +41,26 @@ def test_every_landform_of_the_earth_has_its_place():
 
 @pytest.mark.parametrize("name", sorted(REAL))
 def test_a_landform_is_as_steep_and_as_high_as_its_place(name):
-    real, ours = REAL[name], metrics.shape_of(*_ground(_half(TP.preset(name))))
+    t = TP.preset(name)
+    real, ours, first = REAL[name], metrics.shape_of(*_ground(_half(t))), metrics.shape_of(*_ground(t.draft()))
     said = f"{name}: ours {ours}, survey {real}"
     assert abs(ours["median"] - real["median"]) < 3.0 + 0.3 * real["median"], said
     assert abs(ours["p90"] - real["p90"]) < 4.0 + 0.25 * real["p90"], said
     assert 0.5 < ours["relief"] / real["relief"] < 2.0, said
     assert abs(ours["level"] - real["level"]) < 0.25, said
+    _same_land(name, first, ours)
 
 
-@pytest.mark.parametrize("name", ["alpine", "mesas"])
+def _same_land(name, first, sharp):
+    said = f"{name}: first look {first}, sharp {sharp}"
+    assert 0.75 < first["relief"] / sharp["relief"] < 1.33, said
+    assert abs(first["median"] - sharp["median"]) < 6.0 and abs(first["p90"] - sharp["p90"]) < 8.0, said
+
+
+@pytest.mark.parametrize("name", ["hills", "alpine", "forest_floor"])  # these grew steeper with every finer level once
 def test_the_first_look_is_as_steep_and_as_high_as_the_sharp_land(name):
     t = TP.preset(name)
-    rough, sharp = (metrics.shape_of(*_ground(q)) for q in (t.draft(), t))
-    said = f"{name}: first look {rough}, sharp {sharp}"
-    assert 0.75 < rough["relief"] / sharp["relief"] < 1.33, said
-    assert abs(rough["median"] - sharp["median"]) < 6.0 and abs(rough["p90"] - sharp["p90"]) < 8.0, said
+    _same_land(name, metrics.shape_of(*_ground(t.draft())), metrics.shape_of(*_ground(t)))
 
 
 def test_the_first_look_at_a_land_is_there_in_about_a_second():

@@ -49,7 +49,7 @@ chain never works the land out again.
 | Terrain Erosion | The same wear on whatever land comes in: a real place, a height picture, your own strokes |
 | Terrain Real Place | A survey file, or a place by latitude and longitude. Its rivers and lakes are found |
 | Terrain Sculpt | The strokes of Raise, Lower, Smooth and Flatten. They stay when the land under them changes |
-| Terrain River | A drawn river, or banks and water for the rivers the erosion made |
+| Terrain River | A drawn river, or banks and water for the rivers the erosion made. Drawn through hills, it also gets a Terrain Spline under it, so that the erosion wears its valley |
 | Terrain Sea | Sea level, with cliffs where waves cut headlands back and beaches in the bays; along a drawn shore if you like |
 | Terrain Water | The surface of lakes, rivers and sea, for a water material |
 | Terrain Colour | The colours of a real landscape, by what lies where, measured from public domain aerial photos |
@@ -121,11 +121,13 @@ integer hashing, so any tile, at any time, in any order, gets the same bits: nei
   slope and chance. Slope directions show no more four- or eight-fold bias than survey tiles do (measured inside the land).
 - *It lays down as well as cuts.* What rivers carry comes to rest where the ground is too flat to move it: fans at the mouths of
   valleys, level floors, lake deltas. Slopes over their angle slide and leave scree; hilltops creep round.
-- *The same age at every detail.* The coarse first look and the sharp land wear for the same number of years, so they agree in shape.
+- *The same age at every detail.* The coarse first look and the sharp land wear for the same number of years, so they agree in shape. On slopes, what counts is the water that
+  drains through a strip as wide as a first look's cell, and soil creep is solved for the whole step, so finer cells add gullies without making
+  the land steeper (`tests/terrain/test_real_places.py` checks it on every landform).
 - *Rock and rain.* Beds of hard and soft rock, tilted or level, make benches and rims; hardness and rain vary from place to place.
 - *Lakes* fill to their lowest pass through a basin graph.
 - It runs coarse to fine, on all cores (one river tree beside another). A coarse draft shows in about a second; the sharp land takes
-  about seven on four cores. It says how far it is and can stop between steps.
+  about ten on four cores. It says how far it is and can stop between steps.
 - It is solved with a margin round it, so the edge of the land is ordinary land.
 
 What it leaves behind (drainage, wear, deposit, soil, lakes, the river network) feeds masks, materials and *Terrain River*.

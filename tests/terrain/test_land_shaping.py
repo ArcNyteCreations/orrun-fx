@@ -337,3 +337,36 @@ def test_a_map_that_reads_the_land_follows_a_new_landform():
     assert read()
     e.terrain_start("mesas", build=False)
     assert len(read()) == 1 and read()[0] in e.scene.graph["nodes"]
+
+
+def test_a_river_drawn_across_mountains_gets_a_valley_the_erosion_wears():
+    e = Engine()
+    e.terrain_start(preset="alpine", build=False)
+    way = [[-4000, -3000], [-1000, -500], [1500, 500], [4000, 3000]]
+
+    def valley() -> list[dict]:
+        return [n for n in e.scene.graph["nodes"].values() if n["type"] == "terrain_spline"]
+
+    node = e.terrain_draw("river", way, size=40.0)["node"]
+    river = e._terrain(None)[1].draft()
+    before = Terrain(river.world, river.macro_params, river.features, [s for s in river.stages if s["kind"] != "river"])
+    got, worn = (t.raster(-150, -150, 301, 301, 30.0) for t in (river, before))
+    assert np.isfinite(got["water"]).any()
+    assert np.percentile(np.abs(got["height"] - worn["height"]), 98) < 40.0  # the river lies in it: no trench cut through the hills
+    (one,) = valley()
+    moved = [[x, y + 400] for x, y in way]
+    e.terrain_draw("river", moved, size=40.0, on=node)
+    assert valley()[0]["params"]["points"] == e.scene.graph["nodes"][node]["params"]["points"] != one["params"]["points"]
+    e.undo()
+    e.undo()
+    assert not valley() and node not in e.scene.graph["nodes"]
+
+
+def test_a_drawn_range_rises_as_high_as_it_is_asked_to():
+    e = Engine()
+    e.terrain_start(preset="alpine", build=False)
+    x, y = np.linspace(-2500, 2500, 60), np.zeros(60)
+    was = e._terrain(None)[1].draft().sample(x, y)["height"]
+    e.terrain_draw("range", [[-3500, 0], [3500, 0]], size=400.0, strength=300.0)
+    rose = np.median(e._terrain(None)[1].draft().sample(x, y)["height"] - was)
+    assert 150.0 < rose < 600.0

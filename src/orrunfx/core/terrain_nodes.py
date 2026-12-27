@@ -195,7 +195,7 @@ def _terrain_shape(ctx, inputs, p):
               "width": _m("Width", 0.5, 1e5, (4.0, 1000.0), 1.0, 1),
               "soft": _m("Soft edge", 0.0, 1e5, (0.0, 1000.0), 1.0, 1, help="How far past the width it fades out"),
               "height": _m("Ridge height", -1e4, 1e4, (0.0, 1000.0), 5.0, 0),
-              "depth": _m("Channel depth", 0.0, 1000.0, (0.0, 80.0), 0.5, 1, help="River: depth of the channel below its banks"),
+              "depth": _m("Channel depth", 0.0, 5000.0, (0.0, 80.0), 0.5, 1, help="River: depth of the channel below its banks"),
               "grade": _m("Grade", 0.0, 1.0, (0.0, 0.15), 0.001, 3, "", "River: bed fall per metre; road: steepest grade"),
               "gain": _m("Uplift gain", 0.0, 20.0, (0.0, 5.0), 0.1, 1, "", "Ridge: extra uplift along it"),
               "smooth": _m("Smoothing", 0.0, 1e4, (0.0, 500.0), 5.0, 0, help="Road: length its profile is averaged over"),

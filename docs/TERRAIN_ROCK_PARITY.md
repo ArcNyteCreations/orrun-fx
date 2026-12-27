@@ -1,6 +1,6 @@
 # Terrain, rocks and displacement: Blender's settings and ours
 
-Rule (Arc, 2026-12-23): nothing we make may be worse than Blender, and users get the settings Blender gives. This lists every
+Rule (owner, 2026-12-23): nothing we make may be worse than Blender, and users get the settings Blender gives. This lists every
 setting Blender has for this area and where ours is. Read from Blender's manual (Displacement, Adaptive Subdivision) and from the
 property lists of its own free add-ons: A.N.T. Landscape, Landscape Eroder and Rock Generator. They are GPL: the settings were
 listed, no code was copied.

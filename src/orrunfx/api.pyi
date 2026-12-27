@@ -5055,7 +5055,8 @@ def terrain_draw(tool: str, points: list, size: float = 200.0, strength: float |
     One stroke on the land. ``tool``: raise or lower (``strength`` metres), smooth or flatten (``strength`` 0 to 1) along ``points`` [[x, y], ...] with
     a brush ``size`` metres in radius; river, range, valley or coast along a line (a river from its spring to its mouth; ``size``: how
     wide; ``strength``: a range's height, a valley's depth); rock, scree, dirt, grass, sand or snow to paint that there (``erase``
-    takes it away). A range and a valley are laid under the erosion, so rivers wear them into shape. ``on``: the node of an earlier
+    takes it away). A range and a valley are laid under the erosion, so rivers wear them into shape; so is the valley
+    of a river drawn through hills. ``on``: the node of an earlier
     line, which then gets these points. Makes the node it needs. One undo step.
 
     [group: terrain; changes the scene (undoable)]

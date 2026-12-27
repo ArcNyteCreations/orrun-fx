@@ -77,7 +77,7 @@ def test_a_trail_on_a_terrain_presses_growth_down(e):
 def test_filled_from_hollows_is_strong_low_down(e):
     e.create_node("terrain_macro", "macro", {"size": 64, "cell": 30.0, "steps": 10})
     e.create_node("own_map", "m", {"name": "pool"})
-    e.create_node("own_map_fill", "f", {"of": "height", "low": 200.0, "high": 0.0})
+    e.create_node("own_map_fill", "f", {"of": "height", "low": 400.0, "high": 200.0})
     e.connect("macro", "terrain", "m", "terrain")
     e.connect("m", "map", "f", "map")
     e.create_node("grid", "g2", {"size": [1000.0, 1000.0, 0.0]})

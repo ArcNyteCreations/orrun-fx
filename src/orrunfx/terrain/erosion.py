@@ -59,7 +59,7 @@ START: dict[str, Any] = {
 }
 STAGE: dict[str, Any] = {**ROCK, "years": 1.0e5, "steps": 16, "cell": 0.0}  # cell 0: the land's own
 MARGIN = 0.125  # of the land's width, on every side
-FINER = 0.12  # of a land's years, on every level finer than the first
+FINER = 0.08  # of a land's years, on every level finer than the first
 CHANNEL = 5.0e4  # m^2 a stream drains to be kept in ``Solved.channels``
 COARSEST = 160  # cells across the first level
 DRAFT = 200  # cells across a draft
@@ -181,7 +181,7 @@ class _Work:
         progress.report(int(1000 * self.done / max(self.total, 1)), 1000, self.message)
 
 
-def _run(h, cell, p, uplift, soft, rain, soil, seed, steps, years, work: _Work, level: int, last: bool, sea: float = -1e30):
+def _run(h, cell, p, uplift, soft, rain, soil, seed, steps, years, work: _Work, level: int, last: bool, sea: float = -1e30, sheet: float = 0.0):
     dip, way = float(p["dip"]), np.radians(float(p["dip_direction"]))
     beds = (float(p["beds"]), min(max(float(p["bed_contrast"]), 0.0), 1.0), dip * float(np.cos(way)), dip * float(np.sin(way))) if float(p["beds"]) > 0 else None
     c = np.ascontiguousarray
@@ -190,7 +190,7 @@ def _run(h, cell, p, uplift, soft, rain, soil, seed, steps, years, work: _Work, 
     while todo > 0:
         n = min(bite, todo)
         e.run(n, years / steps, 1e-4 * float(p["erodibility"]) * 1e6 ** (0.4 - float(p["m"])), float(p["m"]), float(p["gravel"]), float(p["diffusion"]), float(p["talus"]),
-              max(float(p["cliff"]), float(p["talus"])), float(p["lake_fill"]), sea, 0.9, float(p["rest"]))
+              max(float(p["cliff"]), float(p["talus"])), float(p["lake_fill"]), sea, 0.9, float(p["rest"]), sheet)
         todo -= n
         work.tell(level, n)
     if last and float(p["floors"]) > 0:
@@ -294,7 +294,7 @@ def begin(t: Terrain) -> Solved:
         rise = float(p["uplift"]) * 1e-3 * up * np.clip(1.0 + 1.6 * float(p["uplift_variation"]) * fbm(X, Y, t.seed, float(p["uplift_scale"]), 5, salt=11), 0.05, 3.0)
         rock, rain = _ground(p, t.seed, X, Y, h)
         years = float(p["years"]) * (FINER if k else 1.0 - FINER * (len(sizes) - 1))  # as old at every detail
-        out = _run(h, c, p, rise, soft * rock, rain, soil, t.seed + k, steps[k], years, work, k, k == len(sizes) - 1)
+        out = _run(h, c, p, rise, soft * rock, rain, soil, t.seed + k, steps[k], years, work, k, k == len(sizes) - 1, sheet=wide / (DRAFT * (1 + 2 * MARGIN)))
         h, soil, wear = out[0], out[4], wear + out[3]
     return Solved(x0, y0, c, h, out[1], _lakes(out[2], h, c, float(p["lake_min_depth"])), wear, soil, first, out[5])
 

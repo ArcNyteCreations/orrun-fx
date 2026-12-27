@@ -177,15 +177,30 @@ def _reaches(line: np.ndarray, widths: np.ndarray | None, s: dict, ground, seed:
     bend = np.clip(np.convolve(np.pad(C, 2, mode="edge"), k, mode="valid") * w * 2.0, -1.0, 1.0)
     out = [Reach(path, half, lv, bend, base, _level_floor(base, floor, 0.5 * float(s["floor"]) + float(s["side"]) if widths is None else 7.0 * w, w))]
     if s["old_bends"]:
-        for loop, age in old[-14:]:
+        there = [path.points]
+        for loop, age in reversed(old[-14:]):  # the river has run over what was near it since, and a young bend over an older one
+            loop = _clear_of(loop, np.concatenate(there), 2.2 * w)
             if len(loop) < 10:
                 continue
+            there.append(loop)
             o = Path(loop)
             _d, on = base.near(o.points[:, 0], o.points[:, 1])
             z = float(np.interp(on, base.s, level).mean())
             ends = np.clip(np.minimum(o.s, o.length - o.s) / (2.0 * w), 0.25, 1.0)
             out.append(Reach(o, 0.42 * w * ends, np.full(len(o.s), z - 0.35 * age * float(s["depth"])), np.clip(curvature(o.points) * 2 * w, -1, 1), None, None, 0.2 + 0.8 * age))
     return out
+
+
+def _clear_of(loop: np.ndarray, others: np.ndarray, near: float) -> np.ndarray:
+    """The longest stretch of an old bend that keeps ``near`` metres away from ``others``."""
+    from scipy.spatial import cKDTree
+
+    free = np.concatenate([[False], cKDTree(others).query(loop)[0] > near, [False]])
+    turn = np.flatnonzero(free[1:] != free[:-1])
+    if not len(turn):
+        return loop[:0]
+    k = 2 * int(np.argmax(turn[1::2] - turn[::2]))
+    return loop[turn[k] : turn[k + 1]]
 
 
 def _level_floor(path: Path, z: np.ndarray, reach: float, w: float) -> tuple[float, float, float, np.ndarray]:
@@ -328,6 +343,8 @@ def carve(reaches: list[Reach], s: dict, x, y, h, layers: dict, strength=1.0) ->
         k = 0.25 * bank + 0.05
         t = np.clip(0.5 + 0.5 * top / k, 0.0, 1.0)  # the bank's edge is worn round
         lower = h - top * t - k * t * (1.0 - t)
+        # and where the land beside it lies lower than its water, the river has built its own bank
+        lower = np.maximum(lower, np.where(u < 1.0, -np.inf, z + 0.12 * bank - np.maximum(D - half - w, 0.0) * 0.2))
         h = np.where(near, h + (lower - h) * strength * smoothstep(reach, 0.6 * reach, D), h)
         gravel = np.where(near, smoothstep(z + 0.8 * bank, z + 0.15 * bank, h) * smoothstep(half + 1.4 * w, half + 0.5 * w, D), 0.0)
         layers["bed"] = np.maximum(layers.get("bed", 0.0), gravel * (1.0 - 0.6 * r.age))

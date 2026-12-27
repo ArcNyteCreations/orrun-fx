@@ -173,6 +173,40 @@ pub struct Erosion {
     wander: f64,
 }
 
+/// A raster with rows of `nx` samples, with its rows as columns.
+fn turned(a: &[f64], nx: usize) -> Vec<f64> {
+    let ny = a.len() / nx;
+    let mut out = vec![0.0; a.len()];
+    out.par_chunks_mut(ny * 16)
+        .enumerate()
+        .for_each(|(k, rows)| {
+            for y in 0..ny {
+                for (x, row) in rows.chunks_mut(ny).enumerate() {
+                    row[y] = a[y * nx + k * 16 + x];
+                }
+            }
+        });
+    out
+}
+
+/// One implicit step of diffusion along every row of `nx` samples; `w`: how much at each, 0 at the ends.
+fn even_out(h: &mut [f64], w: &[f64], nx: usize) {
+    h.par_chunks_mut(nx).zip(w.par_chunks(nx)).for_each_init(
+        || vec![0.0; nx],
+        |up, (h, w)| {
+            up[0] = 0.0;
+            for x in 1..nx {
+                let q = 1.0 / (1.0 + 2.0 * w[x] - w[x] * up[x - 1]);
+                up[x] = w[x] * q;
+                h[x] = (h[x] + w[x] * h[x - 1]) * q;
+            }
+            for x in (0..nx - 1).rev() {
+                h[x] += up[x] * h[x + 1];
+            }
+        },
+    );
+}
+
 fn raster(a: &PyReadonlyArray2<'_, f64>, ny: usize, nx: usize, what: &str) -> PyResult<Vec<f64>> {
     let v: ArrayView2<f64> = a.as_array();
     if v.dim() != (ny, nx) {
@@ -433,6 +467,7 @@ impl Erosion {
         sea: f64,
         wander: f64,
         rest: f64,
+        sheet: f64,
     ) {
         self.receivers(wander);
         self.drain();
@@ -456,7 +491,11 @@ impl Erosion {
                 let loose = (self.soil[i] / 2.0).min(1.0);
                 let km = (1.0 - 0.93 * c * hard).max(0.02) * (1.0 - loose) + 1.6 * loose;
                 let ang = talus + (talus_hard - talus) * hard * (1.0 - loose);
-                let f = k * km * self.kmul[i] * dt * self.area[i].powf(m) / self.dist[i];
+                // on a slope water runs as a sheet: what counts is what drains through a strip `sheet` metres wide, not
+                // through a cell, or finer cells would leave steeper land
+                let a = self.area[i];
+                let a = a.max((a * sheet / cell).min(10.0 * sheet * sheet));
+                let f = k * km * self.kmul[i] * dt * a.powf(m) / self.dist[i];
                 (f, ang.to_radians().tan() * self.dist[i])
             })
             .collect();
@@ -553,37 +592,33 @@ impl Erosion {
         }
     }
 
-    /// Soil creep rounds hills (not channels). Explicit steps, as many as keep it stable, at most 24.
+    /// Soil creep rounds hills (not channels), as much whatever the cells' size: solved for the end of the step, along the
+    /// rows and then along the columns, in as many parts as keep it as round as creep is.
     fn creep(&mut self, kappa: f64, dt: f64) {
         let (ny, nx) = (self.ny, self.nx);
         let c = kappa * dt / (self.cell * self.cell);
-        let steps = ((c / 0.2).ceil() as usize).clamp(1, 24);
-        let c = (c / steps as f64).min(0.2);
+        let parts = ((c / 1.5).ceil() as usize).clamp(1, 8);
+        let c = c / parts as f64;
         let w: Vec<f64> = self
             .area
             .par_iter()
             .zip(&self.fixed)
-            .map(|(&a, &f)| {
-                if f {
+            .enumerate()
+            .map(|(i, (&a, &f))| {
+                let (x, y) = (i % nx, i / nx);
+                if f || x == 0 || y == 0 || x + 1 == nx || y + 1 == ny {
                     0.0
                 } else {
                     c / (1.0 + (a / 4.0e4) * (a / 4.0e4))
                 }
             })
             .collect();
-        for _ in 0..steps {
-            let h = &self.h;
-            let next: Vec<f64> = (0..ny * nx)
-                .into_par_iter()
-                .map(|i| {
-                    let (x, y) = (i % nx, i / nx);
-                    if w[i] == 0.0 || x == 0 || y == 0 || x + 1 == nx || y + 1 == ny {
-                        return h[i];
-                    }
-                    h[i] + w[i] * (h[i - 1] + h[i + 1] + h[i - nx] + h[i + nx] - 4.0 * h[i])
-                })
-                .collect();
-            self.h = next;
+        let across = turned(&w, nx);
+        for _ in 0..parts {
+            even_out(&mut self.h, &w, nx);
+            let mut h = turned(&self.h, nx);
+            even_out(&mut h, &across, ny);
+            self.h = turned(&h, ny);
         }
     }
 
@@ -838,8 +873,9 @@ impl Erosion {
 
     /// `steps` steps of `dt` years. `k`: how fast rivers cut; `m`: how much more a big river cuts; `lay`: the share of
     /// what they cut that is gravel and sand and can come to rest again, `rest`: the slope it rests at where 1 km2 drains; `creep`: m2 a year; `talus`: degrees soft and loose ground holds, `talus_hard` hard
-    /// beds; `fill`: share of a lake's depth that silts up a step; `sea`: height under which rivers stop cutting.
-    #[pyo3(signature = (steps, dt, k, m, lay, creep, talus, talus_hard, fill, sea, wander=0.8, rest=0.05))]
+    /// beds; `fill`: share of a lake's depth that silts up a step; `sea`: height under which rivers stop cutting;
+    /// `sheet`: m across the strip of a slope whose water counts together (0: a cell).
+    #[pyo3(signature = (steps, dt, k, m, lay, creep, talus, talus_hard, fill, sea, wander=0.8, rest=0.05, sheet=0.0))]
     #[allow(clippy::too_many_arguments)]
     fn run(
         &mut self,
@@ -856,12 +892,14 @@ impl Erosion {
         sea: f64,
         wander: f64,
         rest: f64,
+        sheet: f64,
     ) -> PyResult<()> {
         guard("Erosion.run", || {
             if ![dt, k, m, lay, creep, talus, talus_hard, fill]
                 .iter()
                 .all(|v| v.is_finite() && *v >= 0.0)
                 || sea.is_nan()
+                || !(sheet >= 0.0 && sheet.is_finite())
             {
                 return Err(PyValueError::new_err(
                     "Erosion.run: numbers must be 0 or more",
@@ -882,6 +920,7 @@ impl Erosion {
                         sea,
                         wander,
                         rest,
+                        sheet,
                     );
                 }
             });

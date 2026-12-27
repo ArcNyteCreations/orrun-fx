@@ -112,7 +112,7 @@ def test_ridge_rises_pins_hold_strength_zero_does_nothing():
 
 # -- phasor ------------------------------------------------------------------------------------------------
 def test_ravines_add_band_energy_keep_the_mean_and_run_downhill():
-    t = _small(size=64)
+    t = _small(size=64, diffusion=0.1)  # smooth between its valleys, so that the ravines are what the stage added
     amp = t.with_stage({"kind": "amplify", "wavelength": 40.0, "amplitude": 5.0, "octaves": 1})
     a = t.raster(-60, -60, 128, 128, 2.0, surface=False)["height"]
     b = amp.raster(-60, -60, 128, 128, 2.0, surface=False)["height"]
