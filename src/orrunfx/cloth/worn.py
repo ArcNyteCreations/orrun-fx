@@ -42,7 +42,6 @@ SETTLED = 0.03  # [m/s] cloth slower than this (its 95th percentile) hangs still
 DRAWN = ("solidify", "solid_thickness", "solid_offset", "solid_rim", "subdivisions", "render_stitches", "quilt", "bindings", "rings")  # of a garment: how renders draw it
 MOST_SETTLE = 1.5  # seconds to wait for that at most
 SAME_POSE = 0.05  # degrees
-FINGER = re.compile(r"[lr]_(thumb|index|middle|ring|pinky)")
 
 
 class NotFitted(ValueError):
@@ -252,10 +251,8 @@ def first_pose(c) -> dict[str, list[float]]:
 
 
 def _same_pose(a: dict, b: dict) -> bool:
-    """Whether clothes hang the same on both. Fingers don't count: no sewn piece lies on them, and a hand may close on a sword."""
     z = [0.0, 0.0, 0.0]
-    return all(max(abs(x - y) for x, y in zip(a.get(j, z), b.get(j, z), strict=True)) <= SAME_POSE for j in set(a) | set(b)
-               if not FINGER.match(j))
+    return all(max(abs(x - y) for x, y in zip(a.get(j, z), b.get(j, z), strict=True)) <= SAME_POSE for j in set(a) | set(b))
 
 
 def state(scene, r: dict) -> str:
@@ -279,7 +276,7 @@ def starts(scene) -> dict[str, dict]:
         if c is None:
             continue
         s = state(scene, r)
-        pose = not _same_pose(first_pose(c), {})
+        pose = first_pose(c)
         if s == "fitted":
             shapes = r["fit"]["start"]
         elif s == "pose" and not pose:
@@ -491,7 +488,7 @@ def body_start(scene, r: dict, c, times: np.ndarray, raw: np.ndarray, frames: np
     from ..solvers.skin_folds import folded_over
 
     kept = r["fit"].get("flesh")
-    if not kept or state(scene, r) != "fitted":
+    if not kept or state(scene, r) != "fitted" or not first_pose(c):
         return frames, tris, gives
     at, by, left = _ints(kept["at"]), _points({"points": kept["by"]}), _ints(kept["open"]).reshape(-1, 3)
     n = frames.shape[1]

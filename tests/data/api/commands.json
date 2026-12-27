@@ -1,5 +1,5 @@
 {
- "api": "1.54",
+ "api": "1.50",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1838,20 +1838,6 @@
    "size": "optional",
    "uneven": "optional"
   },
-  "hold_object": {
-   "along": "optional",
-   "at": "optional",
-   "close": "optional",
-   "frame": "optional",
-   "from_here": "optional",
-   "front": "optional",
-   "hand": "optional",
-   "lean": "optional",
-   "name": "required",
-   "object": "required",
-   "radius": "optional",
-   "turn": "optional"
-  },
   "import_body": {
    "bump": "optional",
    "height_m": "optional",
@@ -1926,12 +1912,6 @@
    "at": "optional",
    "mark": "optional",
    "on": "required"
-  },
-  "let_go": {
-   "frame": "optional",
-   "from_here": "optional",
-   "hand": "optional",
-   "name": "required"
   },
   "library_edit": {
    "about": "optional",

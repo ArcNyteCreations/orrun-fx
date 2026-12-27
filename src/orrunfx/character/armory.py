@@ -1305,7 +1305,15 @@ def _emblem(kit: Kit, tube: Tube, z: float, grow, relief) -> Solid | None:
 
     def shape(q, a, _x):
         """0 or more inside it, about metres from its outline."""
-        return PL.emblem(p["emblem"], big, tube.at(q, a) * np.sin(a), q - z)
+        u, v = tube.at(q, a) * np.sin(a), q - z
+        ray = lambda along, beside, long, wide: (wide * (1 - np.abs(along) / long) - np.abs(beside)) * long / np.hypot(long, wide)  # noqa: E731
+        if p["emblem"] == "diamond":
+            return ray(v, u, big, 0.62 * big)
+        if p["emblem"] == "cross":
+            arm = lambda along, beside: np.minimum(big - np.abs(along), big * (0.12 + 0.26 * (along / big) ** 2) - np.abs(beside))  # noqa: E731
+            return np.maximum(arm(v, u), arm(u, v))
+        s, d = (u + v) / np.sqrt(2), (u - v) / np.sqrt(2)
+        return np.stack([ray(v, u, big, 0.17 * big), ray(u, v, 0.9 * big, 0.17 * big), ray(s, d, 0.68 * big, 0.14 * big), ray(d, s, 0.68 * big, 0.14 * big)]).max(0)
 
     fine = replace(kit, detail=min(0.0018, 0.4 * kit.detail))
     wrap = float(np.degrees(2.6 * big / tube.at(np.full(1, z), np.zeros(1))[0]))

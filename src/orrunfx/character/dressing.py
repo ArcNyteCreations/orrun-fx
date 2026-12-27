@@ -13,10 +13,9 @@ from typing import TYPE_CHECKING, Any
 
 from .armor_commands import ARMOR_EDITS, ARMOR_READS, ArmorCommands
 from .creator_commands import characters_dir
-from .holding_commands import HOLD_EDITS, HoldCommands
 
 DRESS_READS = ("list_outfits", "list_ages", *ARMOR_READS)
-DRESS_EDITS = ("character_outfit", "character_facial_hair", "change_person", *ARMOR_EDITS, *HOLD_EDITS)
+DRESS_EDITS = ("character_outfit", "character_facial_hair", "change_person", *ARMOR_EDITS)
 
 
 def _err(msg: str):
@@ -57,7 +56,7 @@ def _rescaled(channels: dict, k: float) -> dict:
     return out
 
 
-class DressCommands(ArmorCommands, HoldCommands):
+class DressCommands(ArmorCommands):
     """Mixed into the Engine (through ``PerformCommands``)."""
 
     if TYPE_CHECKING:

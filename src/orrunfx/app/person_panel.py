@@ -487,54 +487,8 @@ class PersonPanel(QWidget):
         v.addWidget(self.arms_out)
         self.armor_copy = self._button("Copy plates to the scene", "personArmorCopy", "Each piece as an object of its own, to change by hand or hang up", self._armor_copy)
         v.addWidget(self.armor_copy)
-        v.addWidget(self._hands())
         v.addStretch(1)
         return w
-
-    def _hands(self) -> QWidget:
-        """What they hold: a new sword or shield, or anything in the scene."""
-        box = PropPanel("In the hands")
-        g = self._grid()
-        self.hand = self._combo(("right", "left"))
-        self.hand.setObjectName("personHand")
-        self.hand.activated.connect(lambda _i: self.reload())
-        self._row(g, "Hand", self.hand, "Which hand takes it or lets go")
-        self.held = self._combo()
-        self.held.setObjectName("personHeld")
-        self._row(g, "Object", self.held, "A new sword or shield, or a weapon that is in the scene")
-        box.body_layout.addLayout(g)
-        self.hold_now = QCheckBox("From this frame on")
-        self.hold_now.setToolTip("Taken up or put down at the frame shown; off, for the whole shot")
-        box.body_layout.addWidget(self.hold_now)
-        self.hold_btn = self._button("Hold", "personHold", "Put it in the hand the right way round and close the fingers on it",
-                                     lambda: self.send("hold_object", "Closing the hand", object=self.held.currentData(), **self._which_hand()))
-        self.let_go_btn = self._button("Let go", "personLetGo", "What the hand holds stays where it is, and the fingers move as animated",
-                                       lambda: self.send("let_go", "Letting go", **self._which_hand()))
-        self.held_note = _faint()
-        self.held_note.setObjectName("personHeldNote")
-        for b in (self.hold_btn, self.let_go_btn, self.held_note):
-            box.body_layout.addWidget(b)
-        return box
-
-    def _which_hand(self) -> dict[str, Any]:
-        return {"hand": self.hand.currentData(), "frame": float(self.win.slider.value()), "from_here": self.hold_now.isChecked()}
-
-    def _show_hands(self, c) -> None:
-        from ..character.holding_commands import held_by
-        from ..core import scene_objects as SO
-
-        scene = self.win.engine.scene
-        data = scene.graph
-        label = lambda k: SO.label(data, k)  # noqa: E731
-        was = self.held.currentData()
-        items = [("New sword", "sword"), ("New shield", "shield"), *((label(k), k) for k in SO.records(data) if SO.end_of(data, k))]
-        self.held.clear()
-        for text, key in items:
-            self.held.addItem(text, key)
-        mine = held_by(scene, c, self.hand.currentData())
-        self.held.setCurrentIndex(max(self.held.findData(mine[-1] if mine and was in ("sword", "shield") else was), 0))  # (Hold again: that one)
-        self.held_note.setText(f"Holds {', '.join(label(k) for k in mine)}" if mine else "Holds nothing")
-        self.let_go_btn.setEnabled(bool(mine) or any(ly["name"] == f"hold {self.hand.currentData()}" for ly in c.layers))
 
     def _hair(self) -> QWidget:
         w, v = self._page()
@@ -853,7 +807,6 @@ class PersonPanel(QWidget):
             if c is not None:
                 self._show_clothes(c)
                 self._show_armor(c)
-                self._show_hands(c)
                 self._show_hair(c)
                 self._show_targets()
                 self._show_face(c)
