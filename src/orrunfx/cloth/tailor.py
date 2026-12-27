@@ -347,7 +347,7 @@ def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band:
             q = [(-w0 / 2, 0.0), (w0 / 2, 0.0), (w1 / 2, tall), (-w1 / 2, tall)]
             outer = r + PLY
             if over:  # opened that wide, its flat triangles (``grid`` long as cut) reach further in than the round they are laid on
-                outer += (grid * O.round_tube(outer, w0)) ** 2 / (8 * r)
+                outer += 0.002 + 1.7 * (grid * O.round_tube(outer, w0)) ** 2 / (8 * r)  # (a triangle's height is up to 1.3 of its base there)
             cuff = Panel(f"cuff_{side}", q, position=sleeve.position, rotation=sleeve.rotation, wrap_radius=outer, material=mat, spine=sleeve.spine)
             if over:
                 cuff.wide = [(0.0, O.round_tube(outer, w0)), (tall, O.round_tube(outer, w1))]
