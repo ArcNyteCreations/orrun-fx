@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import re
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -93,19 +92,27 @@ def test_momentum_given_to_a_two_way_box_matches_what_the_cloth_lost(core_cls):
     c.close()
 
 
+def _elastica(w, ei, length, n=400, it=4000):
+    s = np.linspace(0, length, n)
+    ds = s[1] - s[0]
+    th = np.zeros(n)
+    for _ in range(it):
+        x = np.concatenate([[0], np.cumsum(np.cos(th[:-1]) * ds)])
+        m = np.array([np.sum(w * ds * (x[i:] - x[i])) for i in range(n)])
+        th = 0.9 * th + 0.1 * np.concatenate([[0], np.cumsum(m[:-1] / ei * ds)])
+    return -float(np.sum(np.sin(th[:-1]) * ds))
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("factor", [1.0, 10.0, 100.0])
 def test_leather_cantilever_matches_the_elastica(core_cls, factor):
-    """A1: the 7.5 cm leather strap clamped by 2 cm (the ZOZO gate's strap, built by the cloth builder) settles
+    """A1: the 7.5 cm leather strap clamped by 2 cm (built by the cloth builder) settles
     within 5% of the elastica tip drop at 1x/10x/100x bending rigidity."""
     from dataclasses import replace
 
     from orrunfx.cloth import materials as mats
     from orrunfx.scene.scene import Attachment, Scene, Strap
     from orrunfx.solvers.cloth_unified import UnifiedClothSolver
-
-    sys.path.insert(0, str(Path(__file__).parents[1] / "solvers"))
-    from test_cloth_zozo import _elastica
 
     leather = mats.sheet("leather")
     mats.SHEETS["leather_test"] = replace(leather, name="leather_test", bend=leather.bend * factor)

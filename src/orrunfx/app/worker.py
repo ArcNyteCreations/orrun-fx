@@ -32,7 +32,7 @@ PREVIEW_AFTER = {"new_scene", "load_scene", "create_object", "delete_object", "s
 LIVE = {"set_character_sliders": lambda a: a.get("final") is False}
 # commands that read or write the engine's frame cache: with sims in their own process, the play process hands
 # a cache it carried on (after a bake or a recovery) back to the engine before one of these runs
-RECORDER_COMMANDS = {"bake", "export_cache", "export_baked_gas", "start_recording", "run", "fit_outfit"}  # (a fitting needs ZOZO for itself)
+RECORDER_COMMANDS = {"bake", "export_cache", "export_baked_gas", "start_recording", "run", "fit_outfit"}  # (a fitting runs its own simulation)
 
 
 def sim_process_default() -> bool:

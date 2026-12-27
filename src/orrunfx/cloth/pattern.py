@@ -4,7 +4,7 @@
 A garment is made the way a tailor makes it: flat panels cut from cloth and
 sewn along their edges. Each panel's flat 2D shape is the cloth's rest shape,
 so the sim never tries to restore wrinkles or stretch from a draped mesh
-(the NeDO tests showed draped rest shapes overstretch). Panels are placed in
+(draped rest shapes overstretch). Panels are placed in
 3D around the body, optionally curved around it, and the seams pull them
 together during the first frames, as in Marvelous Designer.
 

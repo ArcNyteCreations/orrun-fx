@@ -666,7 +666,7 @@ class PatternCommands:
     def pinch(self, garment: str, points: list[str], stiffness: float | None = None) -> dict:
         """Pinch the cloth along a brush stroke: each point ("panel@u,v" in pattern metres, or "panel:edge:k")
         is caught to the next, gathering the cloth between them into a tuck. Before the run starts they are
-        tacks; during a run they are snaps that shut now (ZOZO), and the run is simulated again up to the
+        tacks; during a run they are snaps that shut now, and the run is simulated again up to the
         current frame with them in it. A whole stroke is one undo step."""
         from ..scene.scene import Snap, Tack
 
@@ -677,14 +677,6 @@ class PatternCommands:
         if not pairs:
             raise _err("a pinch needs two different points")
         frame = self.frame_now()
-        if frame:
-            from .groups import plan
-
-            cp = plan(self.scene)
-            grp = cp.group_of(garment)
-            if (grp.backend if grp else cp.backends[0]) != "zozo":
-                raise _err("a pinch during a run is a snap, and snaps are solved on ZOZO only: go to frame 0 to "
-                           "pinch with tacks before the run, or switch the cloth backend to zozo")  # fmt: skip
         if frame == 0:
             def fn(g, *_):
                 kw = {} if stiffness is None else {"stiffness": float(stiffness)}

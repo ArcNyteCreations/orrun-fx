@@ -27,7 +27,6 @@ def test_a_flap_droops_less_along_its_stiff_grain(vulkan, monkeypatch):
     tips = {}
     for along_u in (True, False):
         s = Scene()
-        s.settings.cloth_backend = "unified"
         s.garments.append(flap(along_u))
         for where in ("3", "0:1", "2:-2") if along_u else ("0", "1:1", "3:-2"):  # clamped level at x = 0: two rows held
             s.attachments.append(Attachment("flap", f"p:{where}", "world"))

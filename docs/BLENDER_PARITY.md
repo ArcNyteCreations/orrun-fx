@@ -170,7 +170,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Boolean | Have | Field Boolean (never fails), Boolean sculpt brush; Draw Cut stays live like BoxCutter. |
 | Build | Missing | No build-up animation. Home: Animate bench. |
 | Cast | Missing | |
-| Cloth | Have | Garments, ZOZO solver (`CLOTH.md`). |
+| Cloth | Have | Garments, our own solver (`CLOTH.md`). |
 | Collision | Have | `mesh_collider`, `field_collider`. |
 | Corrective Smooth | Missing | |
 | Curve (deform along curve) | Missing | |

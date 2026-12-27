@@ -57,7 +57,7 @@ class SheetMaterial:
     render_thickness: float = 0.0
     # cloth that gives freely and then locks, as linked rings do (cloth/mail.py): it opens to ``open_weft`` and
     # ``open_warp`` times the size it was cut, closes up with hardly any force, and ``lock`` is the most it stretches past
-    # that. 0 is ordinary cloth. ZOZO only.
+    # that. 0 is ordinary cloth.
     lock: float = 0.0
     open_weft: float = 1.0
     open_warp: float = 1.0

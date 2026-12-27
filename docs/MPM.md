@@ -157,8 +157,7 @@ Each material is drawn as what it is (owner, 2026-12-16: sand is grains, not a s
   mottles its colour and roughness towards a second colour with 3 octaves of noise (3 cm down), faded below the
   pixel size.
 - Mud's preset is thick mud (1 kPa yield): it heaps about 6 cm deep.
-- `orrunfx/app/mpm_shot_gpu.py` takes real-app shots on a 4090 pod (slang-render.yml target=runpod), and draws
-  Newton's own sand grains (its implicit MPM, same block and time) in our viewport beside ours.
+- `orrunfx/app/mpm_shot_gpu.py` takes real-app shots on a 4090 pod (slang-render.yml target=runpod).
 
 ## Gates (tests/mpm, CI: simkit-tests on lavapipe)
 

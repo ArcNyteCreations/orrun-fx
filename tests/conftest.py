@@ -159,10 +159,6 @@ _CPU_HEAVY = (
     "tests/coupling/test_pod_crash_gate.py::test_hull_and_liquid_pass",
     "tests/coupling/test_pod_crash_gate.py::test_dust_and_fire_in_the_crash",
     "tests/coupling/test_pod_crash_gate.py::test_the_canopy_shatters_into_glued_shards",
-    "tests/solvers/test_cloth_vbd.py::test_heavy_buckle_loads_its_strap",
-    "tests/solvers/test_cloth_vbd.py::test_heavy_buckle_hangs_and_stays_pinned",
-    "tests/solvers/test_cloth_vbd.py::test_reaction_forces_carry_the_cloth_weight",
-    "tests/solvers/test_cloth_vbd.py::test_bending_stiffness_holds_a_cantilever",
     "tests/fuzz/test_fuzz_cloth.py::",
     "tests/audio/modal/test_phase2.py::test_dragging_makes_sound_only_while_it_slides",
     "tests/audio/foley/test_foley.py::test_ten_thousand_events_render_quickly",
@@ -193,14 +189,7 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(pytest.mark.skip(reason="CUDA test: run with --gpu"))
         if item.nodeid.startswith(_CPU_HEAVY):
             item.add_marker(pytest.mark.cpu_heavy)
-        if "zozo" in item.keywords:
-            # ZOZO runs one simulation per machine at a time: under pytest-xdist (-n auto --dist loadgroup)
-            # all ZOZO tests go to the same worker, so they never run side by side
-            item.add_marker(pytest.mark.xdist_group("zozo"))
-        elif "nedo" in item.keywords:
-            # each NeDO run starts its own PyTorch process with a CUDA context: one worker runs them, one at a time
-            item.add_marker(pytest.mark.xdist_group("nedo"))
-        elif item.path.name in _ONE_WORKER_MODULES:
+        if item.path.name in _ONE_WORKER_MODULES:
             # these modules share one expensive module fixture (a whole gate or app run, 25-190 s); spread over
             # workers, every worker ran it again, so keep each module on one worker
             item.add_marker(pytest.mark.xdist_group(item.path.stem))

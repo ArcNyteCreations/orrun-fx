@@ -338,7 +338,6 @@ One pull request per finished phase.
 
 ## Known limits (now)
 
-- The ZOZO cloth backend still takes only scripted colliders (no rigid pieces yet); the VBD backend has them.
 - Fast, small bodies can still pass through thin parts between rigid substeps (24 a frame): keep a part
   thicker than a body's travel in one substep (speed / 576 s at 24 fps).
 - `debris` chunks only meet the ground, not the pieces; `shards` meet both and each other. Neither makes a sound of its

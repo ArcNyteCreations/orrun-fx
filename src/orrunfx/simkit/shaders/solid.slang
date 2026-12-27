@@ -896,7 +896,7 @@ void ee_contact(Solid* s, int e1, int e2, int o, inout float3 f, inout float3x3 
 // ------------------------------------------------------------------------------------------------------------
 // kernels
 
-static const float ALONG = 0.1;  // of a sheet's air drag that acts along it (cloth_vbd's normal and tangent drag)
+static const float ALONG = 0.1;  // of a sheet's air drag that acts along it (the rest acts along its normal)
 
 float3 air_slip(Solid* s, int v) { return float3(s.air[8 * v + 4], s.air[8 * v + 5], s.air[8 * v + 6]); }
 

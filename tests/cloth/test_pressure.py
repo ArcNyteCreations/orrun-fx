@@ -25,7 +25,6 @@ def enclosed_volume(x, tris) -> float:
 @pytest.mark.parametrize("pressure", [0.0, 30.0])
 def test_a_pillow_puffs_up_under_pressure_and_stays_sewn(vulkan, pressure):
     s = Scene()
-    s.settings.cloth_backend = "unified"
     s.settings.gravity = (0.0, 0.0, 0.0)
     s.garments.append(pillow(pressure))
     sim = Simulation(s)
@@ -48,7 +47,6 @@ def test_a_pillow_puffs_up_under_pressure_and_stays_sewn(vulkan, pressure):
 
 def test_a_negative_pressure_is_refused():
     s = Scene()
-    s.settings.cloth_backend = "unified"
     s.garments.append(pillow(-1.0))
     with pytest.raises(ValueError, match="must not be negative"):
         Simulation(s)

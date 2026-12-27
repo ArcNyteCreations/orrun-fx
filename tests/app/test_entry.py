@@ -27,11 +27,9 @@ def test_parse_scene_argument():
 
 @pytest.fixture
 def no_installed_components(tmp_path, monkeypatch):
-    """The self-test as on a fresh machine: what this PC installed in its own components folder stays out. The 4090
-    runner has a ZOZO there that the test venv (no zozo extra) cannot load, which failed the components check."""
+    """The self-test as on a fresh machine: what this PC installed in its own components folder stays out."""
     monkeypatch.setenv("ORRUNFX_COMPONENTS_HOME", str(tmp_path / "components"))
     monkeypatch.setenv("ORRUNFX_BUNDLED_COMPONENTS", str(tmp_path / "bundled"))
-    monkeypatch.delenv("ORRUNFX_ZOZO_ROOT", raising=False)
 
 
 def test_self_test_passes_and_reports(tmp_path, no_installed_components, vulkan):  # the four objects: three need it

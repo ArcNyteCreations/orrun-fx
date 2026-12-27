@@ -23,7 +23,6 @@ def _fabrics(monkeypatch):
 def tips(strips: list[tuple[str, str, float]]) -> dict[str, float]:
     """Mean tip height from 2 s to 3 s of level-clamped 15 cm strips, all panels of one garment."""
     s = Scene()
-    s.settings.cloth_backend = "unified"
     panels = [Panel(n, STRIP, position=(0, y, 1.0), material=mat) for n, mat, y in strips]
     s.garments.append(Garment("g", panels, [], resolution=0.01))
     for n, _, _ in strips:

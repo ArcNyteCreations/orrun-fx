@@ -6,7 +6,7 @@ Releases are GitHub releases of this repository tagged ``v<version>`` (SemVer). 
 * **preview**: every release, pre-releases (``-rc.N``, ``-beta.N``) included. Pre-release builds use it.
 * **stable**: releases that are not marked pre-release.
 
-The same repository also publishes ZOZO solver builds (tags ``zozo-...``); anything not tagged ``v<version>``
+The same repository also publishes other builds (the compiled core's wheels, say); anything not tagged ``v<version>``
 is ignored. The check reads GitHub's public release list once, with a short timeout, and never downloads or
 installs anything: it only says which version is newer and links its release page.
 """
@@ -151,7 +151,7 @@ def check(channel: str | None = None, fetch: Callable[[str], Any] = _fetch) -> R
     if os.environ.get("ORRUNFX_NO_UPDATE_CHECK"):
         return Result(channel, __version__, error="turned off by ORRUNFX_NO_UPDATE_CHECK")
     items: list = []
-    for page in range(1, PAGES + 1):  # newest first; ZOZO builds share the list, so read on to the app's own
+    for page in range(1, PAGES + 1):  # newest first; other builds share the list, so read on to the app's own
         try:
             got = fetch(f"{RELEASES}?per_page={PER_PAGE}&page={page}")
         except Exception as e:  # noqa: BLE001 (offline, proxy, rate limit, bad JSON: all are "could not check")

@@ -7,9 +7,7 @@ import pytest
 from orrunfx.cloth.pattern import fold_sides, folded_rest, mesh_panel
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import Attachment, Garment, Panel, Scene, panel_from_dict
-from orrunfx.solvers import cloth_zozo as Z
 
-needs_zozo = pytest.mark.skipif(not Z.available()[0], reason="ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
 SQ = [(0.0, 0.0), (0.2, 0.0), (0.2, 0.2), (0.0, 0.2)]
 
 
@@ -65,12 +63,10 @@ def test_folds_survive_save_and_load():
     assert panel_from_dict({**p.__dict__, "folds": [[0.0, 0.1, 0.2, 0.1, 180.0]]}) == p
 
 
-@needs_zozo
-@pytest.mark.zozo
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
 def test_a_panel_folds_up_along_its_fold_line():
     s = Scene()
-    s.settings.cloth_backend = "zozo"
     s.settings.gravity = (0.0, 0.0, 0.0)
     p = Panel("p", SQ, position=(0, 0, 1.0), material="canvas", folds=[(0.1, 0.0, 0.1, 0.2, 90.0)])
     s.garments.append(Garment("g", [p], [], resolution=0.02, sew_time=0.0))
@@ -79,10 +75,9 @@ def test_a_panel_folds_up_along_its_fold_line():
     try:
         sim.step(36)
         x = sim.solvers["cloth"].positions("g")
-        far = x[np.argsort(x[:, 0])[:5]]  # the free left edge
-        # Flat is 1.0, a right angle 1.1. Measured on the 4090 (ZOZO CUDA, 3 runs, issue 221): from frame 12 the
-        # free edge swings between 1.030 and 1.065 and never settles; CPU reads 1.071. A fold that let go would
-        # fall back to 1.0, so the limit sits under the lowest measured swing, not at one lucky reading.
-        assert far[:, 2].mean() > 1.02  # it stays folded up
+        u = sim.solvers["cloth"].objects["g"]["rest_uv"][:, 0]
+        # flat is 1.0, a right angle 1.1; a fold that let go would fall back to 1.0
+        assert x[u < 0.005, 2].mean() == pytest.approx(1.1, abs=0.005)  # the free left edge stands straight up
+        assert abs(x[u > 0.1, 2] - 1.0).max() < 0.005  # the held half stays flat
     finally:
         sim.close()

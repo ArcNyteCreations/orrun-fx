@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Hair H7c: cloth over hair. Fibres stay on their side of a garment and are swept and pressed by it (one way),
-and with a lagged rule hold it up (two way, VBD cloth)."""
+and with a lagged rule hold it up (two way)."""
 
 import numpy as np
 import pytest
@@ -131,7 +131,6 @@ def _hood(contact: bool, mode: str = "one_way", represents: float = 1.0) -> Engi
                                                    position=(0, 0, 1.16))], [], resolution=0.015))
     if contact:
         e.set_coupling("cloth", "hair", mode)
-    e.scene.settings.cloth_backend = "unified"
     e._invalidate()
     return e
 

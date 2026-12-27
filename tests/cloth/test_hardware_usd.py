@@ -4,14 +4,14 @@
 import numpy as np
 import pytest
 
+from orrunfx.cloth.hardware import box_mesh
 from orrunfx.core.cache import CacheRecorder, hardware_render_mesh
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import Attachment, Garment, Hardware, Panel, Scene
-from orrunfx.solvers.cloth_zozo import box_mesh
 
 
 def piece(**kw) -> Hardware:
-    v, f, _ = box_mesh((0.02, 0.01, 0.005))
+    v, f = box_mesh((0.02, 0.01, 0.005))
     return Hardware("buckle 1", (0.0, 0.0, 0.9), shape="mesh", points=tuple(map(tuple, v.tolist())),
                     triangles=tuple(map(tuple, f.tolist())), material="brass", **kw)  # fmt: skip
 
@@ -25,9 +25,9 @@ def test_render_mesh_prefers_the_fine_copy():
     assert np.allclose(hardware_render_mesh(fine)[0], fine_v)
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_falling_hardware_is_written_with_its_looks(tmp_path):
     s = Scene()
-    s.settings.cloth_backend = "vbd"
     s.garments.append(Garment("g", [Panel("p", [(0, 0), (0.2, 0), (0.2, 0.2), (0, 0.2)], position=(0, 0.3, 1.0),
                                           rotation=(90, 0, 0))], []))  # fmt: skip
     s.attachments.append(Attachment("g", "p:2", "world"))

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Buckle frames and straps threaded through them: shapes and laying everywhere, sliding where ZOZO is installed."""
+"""Buckle frames and straps threaded through them: shapes, laying and sliding."""
 
 import json
 
@@ -11,10 +11,7 @@ from orrunfx.cloth.pattern import lay_strap, strap_length, strip_mesh
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import AnimatedBox, Attachment, Hardware, Keyframe, Scene, Strap
-from orrunfx.solvers import cloth_zozo as Z
 
-HAVE_ZOZO = Z.available()[0]
-needs_zozo = pytest.mark.skipif(not HAVE_ZOZO, reason="ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
 
 
 def frame(**kw):
@@ -38,18 +35,16 @@ def closed_volume(v, f):
 @pytest.mark.parametrize("slots", [1, 2])
 def test_frame_mesh_is_a_closed_solid_with_the_frames_volume(slots):
     h = frame(slots=slots)
-    v, f, t = Z.hardware_mesh(h)
+    v, f = H.hardware_mesh(h)
     vol, closed = closed_volume(v, f)
     assert closed
     assert vol == pytest.approx(H.volume(h), rel=1e-9)
-    tet_vol = sum(abs(np.linalg.det(np.stack([v[a] - v[d], v[b] - v[d], v[c] - v[d]]))) / 6 for a, b, c, d in t)
-    assert tet_vol == pytest.approx(H.volume(h), rel=1e-9)
 
 
 @pytest.mark.parametrize("slots", [1, 2])
 def test_frame_leaves_its_slots_open(slots):
     h = frame(slots=slots)
-    v, f, _ = Z.hardware_mesh(h)
+    v, f = H.hardware_mesh(h)
     boxes = H.hardware_boxes(h)
     for (x0, x1), (y0, y1) in H.opening(h):
         c = np.array([(x0 + x1) / 2, (y0 + y1) / 2, 0.0])
@@ -132,10 +127,9 @@ def test_frames_and_paths_survive_save_and_load():
     assert back.hardware == s.hardware and back.straps == s.straps
 
 
-def test_vbd_builds_a_frame_from_its_bars():
-    pytest.importorskip("newton")
+@pytest.mark.usefixtures("vulkan")
+def test_a_frame_weighs_what_its_bars_do():
     s = Scene()
-    s.settings.cloth_backend = "vbd"
     s.hardware.append(frame(fixed=False))
     s.straps.append(Strap("s", (0, 0, 1.2), (0, 0, 0.8), width=0.025, across=(1, 0, 0)))
     sim = Simulation(s)
@@ -147,10 +141,9 @@ def test_vbd_builds_a_frame_from_its_bars():
         sim.close()
 
 
-def test_vbd_holds_fixed_hardware_still():
-    pytest.importorskip("newton")
+@pytest.mark.usefixtures("vulkan")
+def test_fixed_hardware_holds_still():
     s = Scene()
-    s.settings.cloth_backend = "vbd"
     s.hardware.append(frame())
     s.hardware.append(Hardware("weight", (0.2, 0, 1.0), (0.01, 0.01, 0.01)))
     sim = Simulation(s)
@@ -164,11 +157,10 @@ def test_vbd_holds_fixed_hardware_still():
         sim.close()
 
 
-# -- sliding through a buckle (ZOZO) -------------------------------------------------------------
+# -- sliding through a buckle --------------------------------------------------------------------
 def pulled_strap(side: float = 0.0) -> Scene:
     """A strap through a fixed buckle frame: a hand pulls its top end up 10 cm, a weight hangs on the bottom."""
     s = Scene()
-    s.settings.cloth_backend = "zozo"
     s.hardware.append(frame())
     s.straps.append(Strap("strap", (0, 0, 1.24), (0, 0, 0.815), width=0.025, across=(1, 0, 0), resolution=0.01))
     s.hardware.append(Hardware("weight", (0, 0, 0.79), (0.02, 0.02, 0.01)))
@@ -201,8 +193,7 @@ def threaded(p: np.ndarray, h: Hardware, reach: float = 1.0) -> np.ndarray:
     return band
 
 
-@needs_zozo
-@pytest.mark.zozo
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.parametrize("side", [0.0, 0.12])
 def test_a_strap_slides_through_a_fixed_buckle_when_pulled(side):
     s = pulled_strap(side)
@@ -215,7 +206,6 @@ def test_a_strap_slides_through_a_fixed_buckle_when_pulled(side):
 def cinch(pull: float) -> Scene:
     """A strap loop around a post, threaded back up through a fixed buckle; a hand pulls the tail."""
     s = Scene()
-    s.settings.cloth_backend = "zozo"
     s.hardware.append(frame())
     s.straps.append(Strap("strap", (0, -0.02, 1.0), (0, 0, 1.15), width=0.025, across=(1, 0, 0), path=PATH))
     s.animated_boxes.append(AnimatedBox("post", (0.03, 0.03, 0.03), [Keyframe(0.0, (0, 0, 0.87))]))
@@ -226,8 +216,7 @@ def cinch(pull: float) -> Scene:
     return s
 
 
-@needs_zozo
-@pytest.mark.zozo
+@pytest.mark.usefixtures("vulkan")
 def test_pulling_the_tail_cinches_a_loop_around_a_post():
     s = cinch(0.16)
     _, p = run(s, 2.0)
@@ -237,25 +226,14 @@ def test_pulling_the_tail_cinches_a_loop_around_a_post():
     threaded(p, s.hardware[0], reach=0.015)  # the pinned start sits beside the buckle, 2 cm out
 
 
-def test_a_point_inside_a_frame_ties_to_its_corners():
-    from orrunfx.solvers.cloth_zozo import _corner_weights, frame_mesh
-
-    v, _, _ = frame_mesh((0.03, 0.012, 0.002), 0.004)
-    rng = np.random.default_rng(1)
-    x = rng.uniform((-0.02, -0.006, -0.001), (0.02, 0.006, 0.001), size=(20, 3))  # in the opening
-    ind, w = _corner_weights(x, v)
-    assert ind.shape == (20, 8) and len(set(ind[0])) == 8
-    assert np.all(w >= -1e-12) and np.allclose(w.sum(axis=1), 1.0)
-    assert np.allclose(np.einsum("nk,nkd->nd", w, v[ind]), x, atol=1e-9)
-
-
+@pytest.mark.usefixtures("vulkan")
 def test_an_attachment_can_hold_a_line_across_a_panel():
     from orrunfx.scene.scene import Garment, Panel
-    from orrunfx.solvers.cloth_vbd import ClothSolver
+    from orrunfx.solvers.cloth_unified import UnifiedClothSolver
 
     s = Scene()
     s.add(Garment("g", [Panel("p", [(0.0, 0.0), (0.4, 0.0), (0.4, 0.1), (0.0, 0.1)], position=(0, 0, 1.0))], [], resolution=0.02))
-    c = ClothSolver()
+    c = UnifiedClothSolver()
     c.build(s, "cpu")
     o = c.objects["g"]
     ids = c.select("g", "p:@0.5")
@@ -266,6 +244,7 @@ def test_an_attachment_can_hold_a_line_across_a_panel():
         c.select("g", "p:@1.5")
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_a_scene_with_only_a_buckle_reports_its_stats():
     """ui-stress seed 30015: cloth hardware with no cloth beside it has no particle array, and the scene stats
     (asked after every build) crashed reading it."""
@@ -277,3 +256,10 @@ def test_a_scene_with_only_a_buckle_reports_its_stats():
         assert stats["objects"] == {} and "buckle" in stats["hardware"]
     finally:
         sim.close()
+
+
+def test_box_mesh_is_closed_outward_and_fills_the_box():
+    v, f = H.box_mesh((0.1, 0.2, 0.3))
+    vol, closed = closed_volume(v, f)
+    assert v.shape == (8, 3) and f.shape == (12, 3) and closed
+    assert vol == pytest.approx(8 * 0.1 * 0.2 * 0.3)

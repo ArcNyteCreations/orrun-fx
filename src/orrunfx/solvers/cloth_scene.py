@@ -238,7 +238,7 @@ class ClothScene:
         p0 = flat[tris[:, 0]]
         area = 0.5 * np.linalg.norm(np.cross(flat[tris[:, 1]] - p0, flat[tris[:, 2]] - p0), axis=1)
         mass = np.zeros(n)
-        half = np.zeros(n)
+        half: np.ndarray = np.zeros(n)
         for t, (tri, m) in enumerate(zip(tris, tri_mat, strict=True)):
             mass[tri] += m.areal_density * area[t] / 3.0
             half[tri] = np.maximum(half[tri], 0.5 * m.thickness)
@@ -280,6 +280,7 @@ class ClothScene:
             b.edges(e, np.stack([ke, kd], 1), rest)
         # start pose (may be curved); the rest shape stays flat
         placed = np.array(placed, float)
+        laid = placed.copy()
         if name not in self.starts:
             placed += UNEVEN * vertex_normals(placed, tris) * np.random.default_rng(0).uniform(-1.0, 1.0, (n, 1))
         b.particle_q[start : start + n] = placed.tolist()
@@ -292,6 +293,7 @@ class ClothScene:
             "triangles": tris.copy(),
             "rest_uv": rest_uv,
             "flat": flat,
+            "laid": laid,
             "panel_ranges": panel_ranges or {},
             "edges": edges or {},
             "thickness": thick,
@@ -491,6 +493,9 @@ class ClothScene:
         if a.release is not None and a.release <= 0:
             raise ValueError(f"attachment {a.object} {a.where}: release must be after 0 s")
         timed = a.release is not None
+        o = self.objects[a.object]
+        for i in ids:  # held points lie exactly where they were put: a clamp only 0.02 mm uneven tilts a stiff strap's end by 0.3 mm
+            b.particle_q[i] = o["laid"][i - o["start"]].tolist()
         slides = self._slide_of(a, ids)
         if a.target == "world" or still_body or a.target in self.worn_bodies:
             if a.stiffness is None and not timed and a.target not in self._walkers:
@@ -720,7 +725,7 @@ class ClothScene:
         # a cloth solver holding only hardware (or nothing yet) has no particle array (ui-stress seed 30015)
         q = self.state_0.particle_q
         x = q.numpy() if q is not None else np.zeros((0, 3), np.float32)
-        out = {"backend": self.backend, "sewing": self.sewing, "objects": {}, "hardware": {}}
+        out = {"sewing": self.sewing, "objects": {}, "hardware": {}}
         if self.sleep_on:
             out["sleep"] = {"asleep": sorted(n for n, a in self.asleep.items() if a), "frames_asleep": self.frames_asleep}
         if self.frozen or self.frozen_frames:
@@ -731,7 +736,7 @@ class ClothScene:
                 "kind": o["kind"],
                 "vertices": o["count"],
                 "triangles": len(o["triangles"]),
-                "min_z": float(p[:, 2].min()),
+                "min_z": float(np.min(p[:, 2])),
                 "centroid": p.mean(0).tolist(),
                 "max_stretch": self.max_stretch(name),
             }
@@ -832,7 +837,7 @@ class ClothScene:
             return last  # nothing moved: a sleeping garment still rests on what it rested on
         import warp as wp
 
-        push = [wp.array(a[ids] / max(steps, 1), dtype=wp.vec3, device="cpu") for a in (self._acc_f, self._acc_t)]
+        push: list[Any] = [wp.array(a[ids] / max(steps, 1), dtype=wp.vec3, device="cpu") for a in (self._acc_f, self._acc_t)]
         self._acc_f[ids] = self._acc_t[ids] = 0.0
         out = ForceBatch(*push)
         self._acc_steps[source] = 0

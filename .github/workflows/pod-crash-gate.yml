@@ -1,5 +1,5 @@
 # Phase-2 gate shot: the cryo pod crash (docs/ROADMAP.md, docs/GATES.md). Simulates the hull and cryo liquid
-# (rigid bodies + Water) and the strapped-in pilot's suit (ZOZO) on an RTX 4090, renders the shot in Blender Cycles and
+# (rigid bodies + Water) and the strapped-in pilot's suit on an RTX 4090, renders the shot in Blender Cycles and
 # uploads the frames, a movie and the gate report. Runs on the free local RTX 4090 when it is idle; when it is
 # busy a render expected to take over 30 minutes (input render_minutes) waits for it, a shorter one starts its
 # own RunPod 4090 pod at once. Runs nightly (waiting for the local 4090), on pushes that touch the gate's code,
@@ -147,7 +147,7 @@ jobs:
         run: |
           if [ -x /opt/venv/bin/python ]; then
             VPY=/opt/venv/bin/python
-            "$VPY" -m pip install -q -e ".[dev,zozo]"
+            "$VPY" -m pip install -q -e ".[dev]"
           else
             if [ "$RUNNER_OS" = "Windows" ]; then
               uv venv --seed --python 3.13 .venv
@@ -157,15 +157,10 @@ jobs:
             fi
             if [ -x .venv/Scripts/python.exe ]; then VPY=$PWD/.venv/Scripts/python.exe; else VPY=$PWD/.venv/bin/python; fi
             "$VPY" -m pip install -q -U pip
-            "$VPY" -m pip install -q -e ".[dev,zozo]"
+            "$VPY" -m pip install -q -e ".[dev]"
           fi
           echo "VPY=$VPY" >> "$GITHUB_ENV"
       - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
-      - name: ZOZO contact solver (native release for this machine)
-        run: |
-          ZROOT=$("$VPY" -m orrunfx.solvers.cloth_zozo install --dest "$RUNNER_TEMP/zozo" | tail -n1)
-          echo "ORRUNFX_ZOZO_ROOT=$ZROOT" >> "$GITHUB_ENV"
-          ORRUNFX_ZOZO_ROOT="$ZROOT" "$VPY" -m orrunfx.solvers.cloth_zozo check
       - name: Find Blender
         run: |
           BL=$(command -v blender || true)

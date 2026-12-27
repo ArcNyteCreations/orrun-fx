@@ -17,7 +17,6 @@ def sag(monkeypatch, **material) -> float:
     base = M.SHEETS["leather"]
     monkeypatch.setitem(M.SHEETS, "probe", replace(base, name="probe", **{"bend": base.bend * 10, **material}))
     s = Scene()
-    s.settings.cloth_backend = "unified"
     strip = Panel("strip", [(0, 0), (0.15, 0), (0.15, 0.05), (0, 0.05)], position=(0, 0, 1.0), material="probe")
     s.garments.append(Garment("strip", [strip], [], resolution=0.01))
     for where in ("strip:3", "strip:0:1", "strip:0:2", "strip:2:-2", "strip:2:-3"):  # clamped: two rows held
@@ -40,7 +39,6 @@ def sag(monkeypatch, **material) -> float:
 def test_a_bad_buckling_setting_is_refused(monkeypatch):
     monkeypatch.setitem(M.SHEETS, "probe", replace(M.SHEETS["cotton"], name="probe", buckle_ratio=0.0))
     s = Scene()
-    s.settings.cloth_backend = "unified"
     s.garments.append(Garment("g", [Panel("p", [(0, 0), (0.1, 0), (0.1, 0.1), (0, 0.1)], material="probe")], []))
     with pytest.raises(ValueError, match="buckle_ratio must be in"):
         Simulation(s)

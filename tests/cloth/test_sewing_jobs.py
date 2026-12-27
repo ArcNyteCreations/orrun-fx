@@ -12,7 +12,6 @@ pytestmark = pytest.mark.usefixtures("vulkan")
 
 def _scene() -> Scene:
     s = Scene()
-    s.settings.cloth_backend = "unified"
     return s
 
 

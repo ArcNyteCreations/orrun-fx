@@ -583,14 +583,9 @@ def hardware_render_mesh(h) -> tuple[np.ndarray, np.ndarray]:
     """A hardware piece's mesh for renders, in its own frame: render_* when set, else its surface."""
     if getattr(h, "render_points", ()) and getattr(h, "render_triangles", ()):
         return np.asarray(h.render_points, float), np.asarray(h.render_triangles, int)
-    if h.shape == "mesh":  # its own closed surface: no tet fill (that needs pytetwild, ZOZO only)
-        from ..cloth.hardware import mesh_surface
+    from ..cloth.hardware import hardware_mesh
 
-        v, f = mesh_surface(h)
-        return np.asarray(v, float), np.asarray(f, int)
-    from ..solvers.cloth_zozo import hardware_mesh
-
-    v, f, _ = hardware_mesh(h)
+    v, f = hardware_mesh(h)
     return np.asarray(v, float), np.asarray(f, int)
 
 

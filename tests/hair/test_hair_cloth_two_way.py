@@ -83,7 +83,7 @@ class _Cloth:
         if not self.two_way:
             if forces is None or not len(forces):
                 return
-            raise NotImplementedError("ZOZO cloth: run two passes")
+            raise NotImplementedError("run two passes")
         self.got.append((source, forces))
 
 

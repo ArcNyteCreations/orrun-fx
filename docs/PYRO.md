@@ -245,7 +245,7 @@ a re-run gives the same voxels bit for bit, in fast mode too.
 | --- | --- |
 | `{"source": "rigid", "target": "gas", "mode": "one_way"}` (or `"anim"`) | Boxes are solid to the gas; the faces around them move with the box (moving and spinning), so a falling crate pushes smoke aside and leaves a wake. |
 | `{"source": "rigid", "target": "gas", "mode": "lagged"}` | Also the gas pushes back: quadratic air drag, 1/2 rho Cd A v^2, from the gas velocity around each box and the air density at its temperature (hot air is thinner). Capped so a light body never overshoots the gas speed in one handover. A jet lifts a 2 g chip; a 6 kg block falls through it. |
-| `{"source": "gas", "target": "cloth", "mode": "field"}` | Cloth (VBD backend) feels the moving air: per-triangle drag against the sampled gas velocity, wind included. `cloth_backend: auto` picks VBD for such scenes. |
+| `{"source": "gas", "target": "cloth", "mode": "field"}` | Cloth feels the moving air: per-triangle drag against the sampled gas velocity, wind included. |
 
 `GasSource.attach_to` names a rigid or animated box: the source rides on it (centre is an offset in the box's
 frame) and pushes gas with the box's velocity and spin, so burning wreckage trails smoke. `GasDomain.wind`
@@ -362,7 +362,7 @@ upres trained on our own sims, NanoVDB quantized caches, and art direction with 
 1. **Gas core (PR 77):** sparse grid, advection, buoyancy, vorticity, MGPCG pressure, sources, VDB export.
 2. **Combustion (built):** fuel, burn, flame, heat release, expansion, soot, turbulence.
 3. **Coupling (built):** rigid and animated boxes push the gas; gas drags debris; sources ride on bodies;
-   domain wind; cloth samples the gas velocity. Mesh colliders (characters) and ZOZO cloth in gas come later.
+   domain wind; cloth samples the gas velocity. Mesh colliders (characters) in gas come later.
 4. **Preset nodes (built):** twelve presets, Gas Domain/Source/Pyro Preset/Gas Solver nodes, MCP commands,
    app panels and palette entries.
 5. **Look (built):** `export_baked_gas` (File > Export > Smoke and Fire Sequence: copies the VDBs the bake process wrote, nothing steps in the app) or `export_gas_sequence` (steps the open scene) writes `gas_####.vdb` + `pyro.json`; `orrunfx-blender <folder>` runs

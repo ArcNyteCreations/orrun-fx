@@ -71,6 +71,7 @@ The table says when each part came in. A later row may take away what an earlier
 | 54 | `characters[].output` is gone: a character is always drawn as its mesh, its splat skin was taken out. Its skin follows the skeleton, or is simulated flesh (`tier` "tissue"); the older skin and fat simulation is gone, and `flesh` settings of other tiers are dropped (53 was never used) |
 | 55 | Only files of the build's own format open. Gone with the upgrades: the settings that kept older files playing as saved (`cloth_groups`, `cloth_unified`, `cloth_unified_hung`, `sims_together`, `open_water`, `tight_beds`), `gas_domains[].advection`, `node_layout`, the Euler `blend` of characters, paint kept as data in a Field Paint node (`stack`), and every earlier version of a node |
 | 56 | Sewn outfits on people ([CLOTH.md](CLOTH.md) "Sewn clothes on your people"): `characters[].arm_room` (how far the arms are held from the body), `outfits` (who wears which pieces, what they were cut from, the draped shapes a shot starts with, and how the body was pressed in under them), `body_guides` (guides of your own to lay pattern pieces on), and how final renders draw a garment: `solidify`, `solid_thickness`, `solid_offset`, `solid_rim`, `subdivisions`, `render_stitches`, `quilt`, `bindings`, `rings`; and `closures` (buttons and zippers that open during the shot) with their `interfacing`. |
+| 57 | One cloth solver ([CLOTH.md](CLOTH.md)): `settings.cloth_backend` and the `pin` and `group` of garments, straps and hardware are gone |
 
 ## Node versions
 

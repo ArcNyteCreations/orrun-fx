@@ -26,12 +26,12 @@ def strain(x: np.ndarray, rest: np.ndarray, tris: np.ndarray) -> np.ndarray:
 
 
 def _solid(frames: np.ndarray, tris: np.ndarray) -> np.ndarray:
-    """The triangles with some area in every frame. Scanned and sculpted bodies carry slivers: ZOZO refuses a zero-area
+    """The triangles with some area in every frame. Scanned and sculpted bodies carry slivers: a contact search cannot use a zero-area
     collider triangle, and it stops nothing."""
     tris = np.asarray(tris)
     ok = np.ones(len(tris), bool)
     for x in frames:
-        x = np.asarray(x, np.float32)  # as ZOZO keeps them
+        x = np.asarray(x, np.float32)
         area = np.linalg.norm(np.cross(x[tris[:, 1]] - x[tris[:, 0]], x[tris[:, 2]] - x[tris[:, 0]]), axis=-1) / 2
         ok &= area > 1e-10
     return tris[ok]

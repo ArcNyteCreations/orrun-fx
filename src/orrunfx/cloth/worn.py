@@ -218,7 +218,7 @@ def key_of(scene, r: dict) -> str:
     do not count."""
     def cut(o) -> dict:
         d = asdict(as_shut(o) if hasattr(o, "closures") else o)  # when it opens is the shot's business, not the fitting's
-        for k in ("pin", "group", "frays", "size", "sizes", "closures", *DRAWN):
+        for k in ("frays", "size", "sizes", "closures", *DRAWN):
             d.pop(k, None)
         for p in d.get("panels", ()):
             for k in ("layout", "notches", "mirror", "grade"):  # the 2D pattern window's own
@@ -366,7 +366,6 @@ def _stage(scene, r: dict, body, starts_in: dict | None, on: set[str] | None = N
     pieces = set(r["pieces"]) if on is None else on
     s: Any = Scene()
     s.settings = copy.deepcopy(scene.settings)
-    s.settings.cloth_backend = "unified"
     c = _alone(person(scene, r), [])
     s.characters = [c]
     s.garments = [as_shut(copy.deepcopy(g)) for g in scene.garments if g.name in pieces]

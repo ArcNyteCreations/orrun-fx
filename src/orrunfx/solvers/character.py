@@ -13,7 +13,7 @@ Colliders (phase M3): the simulated skin, as one Warp mesh refit every frame, is
 :class:`MeshColliders` for water (rule character -> liquid, one way). Rigid bodies couple the other
 way round (rule rigid -> character, lagged): the character takes their boxes and hands back contact
 forces from the skin, so a box can land and rest on a shoulder. Cloth reads the character's posed skin
-through :func:`character_frames` (ZOZO: the whole shot, deforming; VBD: a character that holds still).
+through :func:`character_frames`.
 """
 
 from __future__ import annotations
@@ -1110,7 +1110,7 @@ def skin_moves(c: Character) -> bool:
 
 def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
     """A character's simulated skin through its whole shot, for cloth that needs the body ahead of time
-    (ZOZO takes moving colliders as keyframes): (times (K,), frames (K, V, 3), triangles (T, 3), friction).
+: (times (K,), frames (K, V, 3), triangles (T, 3), friction).
     Runs from 0 to the last key plus ``after`` seconds (the skin settling); one frame if it never moves."""
     import copy
 

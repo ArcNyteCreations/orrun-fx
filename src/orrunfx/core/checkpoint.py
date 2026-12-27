@@ -2,11 +2,11 @@
 """Solver checkpoints: save a running simulation's whole state and carry on from it later, bit for bit.
 
 A checkpoint walks the simulation's objects (the scheduler, the coupler and every solver, and the Orrastra
-and Newton objects they hold) and keeps every Warp array, numpy array and plain number it finds, by its
+objects they hold) and keeps every Warp array, numpy array and plain number it finds, by its
 attribute path ("solvers/rigid/state_0/body_q"). Restoring walks a freshly built simulation of the same scene
 the same way and writes the saved values back: arrays are copied into the existing buffers (recorded frame
 graphs and meshes keep pointing at them), numbers are set again. Solvers need no code for this; a solver
-with state that lives outside those types (a solver process, a file) is not checkpointed and says so through
+with state that lives outside those types (a file, say) is not checkpointed and says so through
 ``supports``.
 
 Checkpoints go into the crash-safe frame cache (core/framecache.py) next to the recorded frames, under names
@@ -26,7 +26,7 @@ from warp._src.codegen import StructInstance
 PREFIX = "ckpt/"
 MAX_DEPTH = 8
 _SCALARS = (bool, int, float, str, type(None))
-_WALK_MODULES = ("orrunfx.", "newton.")
+_WALK_MODULES = ("orrunfx.",)
 _SKIP_MODULES = ("orrunfx.scene",  # the scene is saved by itself; solvers only point at it
                  "orrunfx.simkit")  # Vulkan handles and recordings (state is copied out by before_checkpoint)
 

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Outfits on the ZOZO backend: shrinking, gathering, one-point pins and the outfit gate (needs ORRUNFX_ZOZO_ROOT)."""
+"""Outfits sewn on: shrinking, gathering, one-point pins and the outfit gate."""
 
 import numpy as np
 import pytest
@@ -8,21 +8,12 @@ from orrunfx.cloth.outfit import Outfit, dress
 from orrunfx.cloth.pattern import build_garment
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import AnimatedBox, Attachment, Garment, Keyframe, Panel, Scene
-from orrunfx.solvers import cloth_zozo as Z
 
-needs_zozo = pytest.mark.skipif(not Z.available()[0], reason="ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
-pytestmark = [needs_zozo, pytest.mark.zozo]
-
-
-def _zozo_scene() -> Scene:
-    s = Scene()
-    s.settings.cloth_backend = "zozo"
-    return s
+pytestmark = pytest.mark.usefixtures("vulkan")
 
 
 def test_one_point_pin_on_a_still_collider_stays_put():
-    # ZOZO reads a one-point move target as a move of the object's centre; the adapter corrects for it
-    s = _zozo_scene()
+    s = Scene()
     s.animated_boxes.append(AnimatedBox("post", (0.05, 0.05, 0.5), [Keyframe(0.0, (0.0, 0.0, 0.5))]))
     s.garments.append(Garment("flag", [Panel("p", [(0, 0), (0.3, 0), (0.3, 0.2), (0, 0.2)], position=(0.06, 0.0, 0.8),
                                              rotation=(90, 0, 0))], resolution=0.03, sew_time=0.0))  # fmt: skip
@@ -41,7 +32,7 @@ def test_one_point_pin_on_a_still_collider_stays_put():
 
 @pytest.mark.slow
 def test_belt_shrinks_across_but_not_along():
-    s = _zozo_scene()
+    s = Scene()
     dress(s, Outfit.from_dict({"resolution": 0.04, "pieces": [{"kind": "belt", "buckle": None}]}))
     belt = s.garments[0]
     belt.shrink_weft = 0.8
@@ -58,7 +49,7 @@ def test_belt_shrinks_across_but_not_along():
 
 @pytest.mark.slow
 def test_skirt_waist_gathers_onto_the_waist():
-    s = _zozo_scene()
+    s = Scene()
     dress(s, Outfit.from_dict({"resolution": 0.05, "pieces": [{"kind": "skirt", "length": "knee"}]}))
     sim = Simulation(s)
     c = sim.solvers["cloth"]
@@ -69,24 +60,24 @@ def test_skirt_waist_gathers_onto_the_waist():
 
 
 @pytest.mark.slow
-def test_outfit_gate_passes_on_zozo():
+def test_outfit_gate_passes():
     import asyncio
 
     from orrunfx.cloth.outfit_gate import check, run_gate
 
-    engine, dressed, stats, track, _ = asyncio.run(run_gate(1.5, resolution=0.04, motion="still", backend="zozo"))
-    assert stats["cloth"]["backend"] == "zozo"
+    engine, dressed, stats, track, _ = asyncio.run(run_gate(1.5, resolution=0.04, motion="still"))
     failed = [(n, d) for n, ok, d in check(engine, dressed, stats, track) if not ok]
     engine._invalidate()
     assert not failed, failed
 
 
 @pytest.mark.slow
+@pytest.mark.gpu  # minutes on a processor
 @pytest.mark.parametrize("material", ["cotton", "canvas"])
 def test_trousers_sew_closed_and_stay_up(material):
     # each leg starts in its own tube and the crotch under the body; the rest shape is the flat pattern.
     # Canvas needs the stronger stitches stiff cloth gets, or its crotch seams spring open
-    s = _zozo_scene()
+    s = Scene()
     dress(s, Outfit.from_dict({"resolution": 0.05, "pieces": [{"kind": "pants", "length": "knee", "material": material}]}))
     sim = Simulation(s)
     try:
@@ -110,8 +101,9 @@ def test_trousers_sew_closed_and_stay_up(material):
 
 
 @pytest.mark.slow
+@pytest.mark.gpu  # minutes on a processor
 def test_hood_sews_on_and_goes_over_the_head():
-    s = _zozo_scene()
+    s = Scene()
     dress(s, Outfit.from_dict({"resolution": 0.04, "pieces": [{"kind": "top", "hood": True, "sleeves": "short"}]}))
     sim = Simulation(s)
     try:

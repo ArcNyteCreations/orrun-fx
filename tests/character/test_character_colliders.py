@@ -102,11 +102,10 @@ def test_water_poured_on_the_arm_stays_outside_the_skin(package):
     assert hit  # and the water did reach it
 
 
-def test_cloth_rests_on_a_still_character_on_vbd(package):
-    pytest.importorskip("newton")
+@pytest.mark.usefixtures("vulkan")
+def test_cloth_rests_on_a_still_character(package):
     s = Scene()
     s.settings.device = "cpu"
-    s.settings.cloth_backend = "vbd"
     s.characters.append(Character("arm", package, keys=[PoseKey(0.0, LEVEL)]))
     s.straps.append(Strap("towel", (0.3, -0.15, 1.56), (0.3, 0.15, 1.56), width=0.1, material="cotton",
                           across=(1, 0, 0), resolution=0.02))  # fmt: skip
@@ -123,18 +122,7 @@ def test_cloth_rests_on_a_still_character_on_vbd(package):
         sim.close()
 
 
-def test_vbd_refuses_a_moving_character(package):
-    pytest.importorskip("newton")
-    s = Scene()
-    s.settings.cloth_backend = "vbd"
-    s.characters.append(Character("arm", package, keys=[PoseKey(0.0, {}), PoseKey(1.0, LEVEL)]))
-    s.straps.append(Strap("s", (0.3, -0.15, 1.7), (0.3, 0.15, 1.7)))
-    s.coupling.append({"source": "character", "target": "cloth", "mode": "one_way"})
-    with pytest.raises(ValueError, match="zozo"):
-        Simulation(s)
-
-
-def test_the_shot_ahead_for_zozo(package):
+def test_the_shot_ahead(package):
     from orrunfx.solvers.character import character_frames
 
     c = Character("arm", package, keys=[PoseKey(0.0, {}), PoseKey(0.5, LEVEL)])
@@ -153,14 +141,9 @@ def test_coupling_rules_for_characters_are_checked():
     assert {"source": "character", "target": "cloth", "mode": "one_way"} in e.set_coupling("character", "cloth", "one_way")
 
 
-@pytest.mark.zozo
-def test_a_scarf_rides_a_moving_arm_on_zozo(package):
-    from orrunfx.solvers import cloth_zozo as Z
-
-    if not Z.available()[0]:
-        pytest.skip("ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
+@pytest.mark.usefixtures("vulkan")
+def test_a_scarf_rides_a_moving_arm(package):
     s = Scene()
-    s.settings.cloth_backend = "zozo"
     s.characters.append(Character("arm", package, keys=[PoseKey(0.0, LEVEL), PoseKey(0.5, {"upperarm01.L": (0, -60, 0)})]))
     s.straps.append(Strap("scarf", (0.35, -0.12, 1.5), (0.35, 0.12, 1.5), width=0.08, material="cotton",
                           across=(1, 0, 0), resolution=0.02))  # fmt: skip

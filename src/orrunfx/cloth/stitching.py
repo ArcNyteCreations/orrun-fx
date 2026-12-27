@@ -39,7 +39,7 @@ class StitchStyle:
     inset: float  # holes this far in from each edge [m]
     gap: float = 0.0  # edges left this far apart (lacing) [m]
     emission: float = 0.0  # glow strength for a renderer (sci-fi thread); 0 = none
-    stiffness: float = 2.0e3  # seam spring while sewing [N/m] (VBD)
+    stiffness: float = 2.0e3  # seam spring while sewing [N/m]
 
 
 STITCH_STYLES: dict[str, StitchStyle] = {s.name: s for s in (
@@ -630,7 +630,7 @@ def seam_rest(g, gm, contact_gap: float) -> np.ndarray | None:
 
 
 def seam_stiffness(seam) -> float:
-    """Spring stiffness of a seam while sewing (VBD): the seam's own when set, else its stitch style's."""
+    """Spring stiffness of a seam while sewing: the seam's own when set, else its stitch style's."""
     st = resolve_stitch(getattr(seam, "stitch", None))
     own = float(seam.stiffness)
     return st.stiffness if st is not None and own == 2.0e3 else own

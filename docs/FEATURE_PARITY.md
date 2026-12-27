@@ -60,17 +60,17 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 
 | Feature | What it is | Orrastra | Phase |
 | --- | --- | --- | --- |
-| Vellum cloth with stitch, weld, pin, attach constraints | XPBD cloth | **Covered** (VBD / NeDO cloth, pins, attachments) | 2 |
+| Vellum cloth with stitch, weld, pin, attach constraints | XPBD cloth | **Covered** (our cloth solver, pins, attachments) | 2 |
 | Vellum Drape | Fit a garment onto a body before the shot | **Covered** by the cloth checklist (pattern and sewing) | 2 |
 | Plasticity, breaking constraints, tearing | Cloth that deforms permanently or rips | **Add**: plasticity and tear thresholds on cloth constraints | 2 |
 | Pressure and balloons | Inflated soft shapes | **Add** (pressure constraint) | 2 |
-| Hair and strands | Curves with bend and twist | **Building** (docs/HAIR.md): groom fields and every creature appendage kind (H1), fibre solver with a ghost rest shape (H2), groom brushes in the viewport (H3), Cycles hair over USD with Principled Hair as a yardstick (H4), splat hair for Orrastra Render (H5: capsule Gaussians with pigment built; hair BSDF next in the renderer), creatures (H6a: raise/piloerection, tendril curl, vanes that turn with the rachis; H6b: overlapping scales that never pass through each other), hair-hair friction and volume (H7a), hair on the shared sim clock with real air drag and gas wind (H7b), cloth over hair one way (H7c) and two way on VBD cloth (H7c-2), singeing in hot gas and wet hair from the fluid solver (H7d) | 2, 5 |
-| Tetrahedral soft bodies | Volume-preserving jelly, flesh | **Add**: tet soft bodies via VBD | 2 |
+| Hair and strands | Curves with bend and twist | **Building** (docs/HAIR.md): groom fields and every creature appendage kind (H1), fibre solver with a ghost rest shape (H2), groom brushes in the viewport (H3), Cycles hair over USD with Principled Hair as a yardstick (H4), splat hair for Orrastra Render (H5: capsule Gaussians with pigment built; hair BSDF next in the renderer), creatures (H6a: raise/piloerection, tendril curl, vanes that turn with the rachis; H6b: overlapping scales that never pass through each other), hair-hair friction and volume (H7a), hair on the shared sim clock with real air drag and gas wind (H7b), cloth over hair one way (H7c) and two way (H7c-2), singeing in hot gas and wet hair from the fluid solver (H7d) | 2, 5 |
+| Tetrahedral soft bodies | Volume-preserving jelly, flesh | **Add**: tet soft bodies on the solid solver | 2 |
 | Muscles and tissue (Otis, Vellum muscles; H22 sliding layers, velocity blending) | Muscle, fat and skin layers driven by a skeleton | **Built** in part: muscle, fat and skin simulated together on an anatomical body (docs/FLESH.md). **Add**: layers that slide over each other and velocity blending (H22 Otis), impact flesh for injured characters | 2 to 4 |
 | Grains | Particle sand and gravel with friction | **Built** as MPM Lite sand (Drucker-Prager, [MPM.md](MPM.md)); gravel as separate grains: **Add** | 4 |
 | Vellum fluids | Small-scale PBD liquids | **Skip**; FLIP and MPM cover it | n/a |
 | Rest-shape blending and target animation | Blend cloth toward animated shapes | **Add**: soft targets on cloth and soft bodies | 2 |
-| ML deformer (trained on sims) | Fast learned deformation for many shots | **In progress**: Orrastra Drape, our own small drape network trained on our ZOZO sims (instant garment preview, ZOZO for finals; [NEURAL_CLOTH.md](NEURAL_CLOTH.md)). Training on your own sims comes in phase N4 | 5 |
+| ML deformer (trained on sims) | Fast learned deformation for many shots | **In progress**: Orrastra Drape, our own small drape network trained on our own sims (instant garment preview, the solver for finals; [NEURAL_CLOTH.md](NEURAL_CLOTH.md)). Training on your own sims comes in phase N4 | 5 |
 
 ## 4. Houdini: RBD and destruction
 
@@ -80,7 +80,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | RBD Material Fracture (concrete, glass, wood) | Fracture styles that look like the material | **Built**: concrete chunks with crumbs, radial glass shards, wood splinters along the grain, stone slabs ([DESTRUCTION.md](DESTRUCTION.md)) | 2 |
 | Interior detail on fractured faces | Noisy, displaced inside faces with their own material | **Built**: rough broken faces that still fit their neighbours, flagged for the inside look | 2 |
 | Constraint networks: glue, soft, hard, cone twist, hinge, spring | Pieces held together until they break | **Built**: glue, weld seams, bolts and nails that pop one by one, hinge, ball, slider, spring (exact bond forces; breaks by tension, crush, shear, bending), plus sim-ready USD import of UsdPhysics joints with break forces. **Add**: cone-twist and hinge limits | 2 |
-| Bullet solver with packed primitives | Fast rigid bodies for many pieces | **Covered**: AVBD rigid bodies (Newton) | 2 |
+| Bullet solver with packed primitives | Fast rigid bodies for many pieces | **Covered**: our own rigid bodies on Vulkan | 2 |
 | Tearing and bending metal in Bullet (H22) | Rigid pieces that bend before breaking | **Built** as true thin metal: metal sheets with an elastoplastic shell (calibrated to plate theory, dents that stay, folds where the plate yields, tearing out of welds), hit two-way by rigid bodies, with their own crumple sound ([DESTRUCTION.md](DESTRUCTION.md)). **Add**: tearing through the plate, sheet-to-sheet contact. **Better** later with Mixed MPM for thick metal | 2, 4 |
 | Car destruction tools (H21) | Auto proxies, constraints and fracture for vehicles | **Add** as a preset: "vehicle / ship hull break" with auto proxies | 4 |
 | Active / inactive and auto freeze | Pieces wake on impact, sleep when still | **Add** | 2 |
@@ -151,7 +151,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Solaris / LOPs (USD stage editing) | Layout, lighting and look dev in USD | **Add**: shot cameras, lights and materials in Orrastra through the shared look module (UI phase U5), written to clean USD layers any USD tool opens | 2 to 3 |
 | Karma renderer | Production renderer | **Better**: Orrastra Render, our own splat-and-mesh path tracer, takes over finals once it passes its hero gate and Tora promotes it. Until then finals render in Cycles through `orrunfx-blender` ([RENDERING.md](RENDERING.md)) | 3 to 5 |
 | Copernicus (GPU image and texture nodes) | 2D GPU compositing and texture work | **Add**, narrower: the built-in painter (poly and splat, Substance-class) needs GPU texture nodes for masks, generators, blur, curvature and bakes. Build those as a 2D node set shared by the painter and the flipbook; full compositing stays out | 3 |
-| ML training nodes (ML Deformer, Neural Point Surface); ONNX inference over 2 GB, SAM2 masks, MoGe depth (H22) | Train and run models inside the app | **Add**, sooner: an ONNX inference node (runs our own shipped models, such as the neural cloth trained on our ZOZO drapes) and "train from my sims" nodes. **In progress**: Orrastra Drape, `orrunfx-drape gen/train` ([NEURAL_CLOTH.md](NEURAL_CLOTH.md)); its network runs on numpy, so it needs no ONNX runtime. SAM2-style masks help the painter's region masks | 2 to 5 |
+| ML training nodes (ML Deformer, Neural Point Surface); ONNX inference over 2 GB, SAM2 masks, MoGe depth (H22) | Train and run models inside the app | **Add**, sooner: an ONNX inference node (runs our own shipped models, such as the neural cloth trained on our own drapes) and "train from my sims" nodes. **In progress**: Orrastra Drape, `orrunfx-drape gen/train` ([NEURAL_CLOTH.md](NEURAL_CLOTH.md)); its network runs on numpy, so it needs no ONNX runtime. SAM2-style masks help the painter's region masks | 2 to 5 |
 | APEX / KineFX rigging | Procedural rigging | **Add**: the rig track builds anatomical rigs for humans and creatures in Orrastra, with skeleton keying, curves, mocap import and retargeting. Characters already carry their own skeleton (MHR); rigs from other tools still come in as UsdSkel | 3 |
 | Theme editor, searchable preferences, rich tooltips (H22) | UI polish | **Covered** in [UI_DESIGN.md](UI_DESIGN.md); **Add** user themes and searchable prefs | 2 |
 | Visual ramp and colour picker editing (H22) | Edit ramps in place | **Add**: ramp widget used by every node with a ramp | 2 |
@@ -180,12 +180,12 @@ Blender's compositor is the compositor (Nuke also works). Orrastra only needs to
 | --- | --- | --- | --- |
 | Modeling, sculpting, UV, rigging, character animation | General 3D | **Add** in Orrastra: field modeling F1 to F8 (UVs in F6, sculpting in F8), the rig track (rigging and keyframe animation), the hair and fur track. Blender files still import over USD meanwhile | 2 to 4 |
 | Cycles and EEVEE rendering | Final frames | **Better**: Orrastra Render (real-time path tracing, one look for viewport and final) after promotion; Cycles until then and as the CI reference. Lit is the fallback for weak GPUs | 1 to 5 |
-| Geometry Nodes with simulation zones; XPBD Solver node for cloth and hair (5.2 LTS, experimental); volume-grid building blocks for custom fluids (5.3) | Node-based procedural sims | **Better**: GPU solvers, intersection-free ZOZO cloth and real coupling. Blender now has node cloth, so ours must win on contact, garments and coupling, not on simply having nodes. Borrow zones and grid building blocks for custom solvers | 2 |
+| Geometry Nodes with simulation zones; XPBD Solver node for cloth and hair (5.2 LTS, experimental); volume-grid building blocks for custom fluids (5.3) | Node-based procedural sims | **Better**: GPU solvers, intersection-free cloth and real coupling. Blender now has node cloth, so ours must win on contact, garments and coupling, not on simply having nodes. Borrow zones and grid building blocks for custom solvers | 2 |
 | Bundles and closures (5.0) | Struct-like sockets; pass a sub-graph as a value | **Have**: bundle wires, Function Input, Use Function and Repeat Function ([VALUES.md](VALUES.md)) | - |
 | Volume grid nodes, Advect Grid (5.0) | VDB grids in nodes | **Covered** (NanoVDB nodes) | 3 |
 | Viewer node and spreadsheet | Inspect any node's data | **Covered**: the display flag shows any node in the viewport, the Spreadsheet shows its values | 2 |
 | Mantaflow smoke and liquids | Built-in fluids | **Better**: our pyro and FLIP aim far past it | 3 to 4 |
-| Cloth, soft body, rigid body, dynamic paint, particles | Built-in sims | **Better** (but note: Blender cloth beat NeDO on stiff straps in our tests, so it stays a reference for stiff gear; ZOZO now holds stiff leather) | 2 |
+| Cloth, soft body, rigid body, dynamic paint, particles | Built-in sims | **Better** (Blender cloth stays a reference for stiff gear; our solver holds stiff leather) | 2 |
 | F3 search, Quick Favourites, pie menus | Fast command access | **Covered** in part (Ctrl+K palette). **Add**: favourites and pie menus | 2 |
 | Workspaces and editor splitting | Rearrange the screen per task | **Covered** (workspaces) | 1 |
 | Asset browser with drag and drop | Reuse materials and setups | **Covered** by preset and material library; **Add** a shared asset browser panel (planned: `docs/plans/asset-browser.md`) | 2 |
@@ -260,7 +260,7 @@ These were not in the roadmap and matter most for the film. All are added to the
 - **GPU from day one** for every solver, not as an add-on.
 - **Real coupling** between every solver, with regression tests per gate.
 - **Agents as first-class users:** every feature is an MCP tool; wrangles and presets can be written from a sentence.
-- **Learned solvers** built in, not bolted on: our own neural cloth trained on our ZOZO sims, then learned upres. These are small models we train and ship ourselves.
+- **Learned solvers** built in, not bolted on: our own neural cloth trained on our own sims, then learned upres. These are small models we train and ship ourselves.
 - **Wedging, checkpoints and versioning** built into every sim, not a separate pipeline tool.
 
 ## Sources (public docs and release notes)

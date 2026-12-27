@@ -499,12 +499,11 @@ def test_scene_with_an_outfit_saves_and_loads(tmp_path):
     assert any(p.cone_apex for g in back.garments for p in g.panels)
 
 
-def test_vbd_builds_an_outfit():
-    # without ZOZO the VBD backend takes the same scene (gathering and shrinking are applied at the start)
+@pytest.mark.usefixtures("vulkan")
+def test_the_solver_takes_an_outfit():
     from orrunfx.core.simulation import Simulation
 
     s = Scene()
-    s.settings.cloth_backend = "vbd"
     dress(s, Outfit.from_dict({"resolution": 0.06, "pieces": [{"kind": "top", "sleeves": "none"}, {"kind": "belt"}]}))
     sim = Simulation(s)
     sim.step(1)
@@ -551,3 +550,15 @@ def test_only_a_plain_cape_is_thrown_back():
     assert hooded.hood and not hooded.swept  # it is the hood that lies back
     with pytest.raises(OutfitError, match="thrown back"):
         validate(Outfit(pieces=[Piece("cape", around=True, hood=True, swept=True)]))
+
+
+def test_best_fit_recovers_a_rigid_motion():
+    from scipy.spatial.transform import Rotation
+
+    from orrunfx.cloth.outfit import _best_fit
+
+    rest = np.random.default_rng(0).normal(size=(8, 3))
+    rest -= rest.mean(0)
+    r = Rotation.from_euler("xyz", (20, -40, 70), degrees=True).as_matrix()
+    r2, c = _best_fit(rest, rest @ r.T + (1, 2, 3))
+    assert np.allclose(r2, r) and np.allclose(c, (1, 2, 3))

@@ -11,9 +11,7 @@ it came from), and its velocity takes the cloth's along the normal and loses ``f
 Two-way (H7c-2, coupling rule cloth <-> hair "lagged"): every push also records the momentum the fibre lost
 against the cloth, spread on the triangle's corners, and ``forces()`` hands its mean over the handover back to the
 cloth, which adds it as an outside force until the next handover. So a hood rests on the hair instead of pressing
-through it to the scalp. Only the VBD cloth takes it; ZOZO stays one way (a second pass against the hair's volume
-is the plan there).
-"""
+through it to the scalp. """
 
 from __future__ import annotations
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Rigid pieces on the unified cloth solver (solid/rigid.py): hardware riding on straps, held points, edge contact
-(docs/plans/unified-solid-solver.md acceptance A4). The ZOZO versions of these scenes are in tests/cloth."""
+(docs/plans/unified-solid-solver.md acceptance A4)."""
 
 from __future__ import annotations
 
@@ -66,7 +66,6 @@ def test_a_pin_holds_a_piece_like_a_spring_of_the_pins_stiffness():
 @pytest.fixture(scope="module")
 def sims():
     pytest.importorskip("slangpy")
-    pytest.importorskip("newton")
     from orrunfx.simkit import device
 
     try:
@@ -84,7 +83,6 @@ def test_fixed_pieces_stay_and_free_ones_fall_in_the_unified_solver(sims):
     from orrunfx.scene.scene import Hardware, Scene
 
     s = Scene()
-    s.settings.cloth_backend = "unified"
     s.hardware += [frame(), Hardware("weight", (0.2, 0, 1.0), (0.01, 0.01, 0.01))]
     sim = sims(s)
     try:
@@ -103,7 +101,6 @@ def test_a_weight_hangs_still_on_a_strap(sims):
     from orrunfx.scene.scene import Attachment, Hardware, Scene, Strap
 
     s = Scene()
-    s.settings.cloth_backend = "unified"
     s.straps.append(Strap("strap", (0, 0, 1.24), (0, 0, 0.815), width=0.025, across=(1, 0, 0), resolution=0.01))
     s.hardware.append(Hardware("weight", (0, 0, 0.79), (0.02, 0.02, 0.01)))
     s.attachments += [Attachment("strap", "start", "world"), Attachment("strap", "end", "weight")]
@@ -124,13 +121,12 @@ def test_a_weight_hangs_still_on_a_strap(sims):
 @pytest.mark.slow
 @pytest.mark.parametrize("side", [0.0, 0.12])
 def test_a_strap_pulled_through_a_fixed_buckle_stays_threaded(sims, side):
-    """The ZOZO gate (tests/cloth/test_buckles.py) on the unified solver: the hand pulls 10 cm up (and 12 cm
+    """The hand pulls 10 cm up (and 12 cm
     sideways), the pull comes through the buckle to the weight, and the strap stays in the slot. Sideways, the
     4 mm bars sit between strap points a centimetre apart: only the edge contact keeps them from slipping through."""
     import test_buckles as T
 
     s = T.pulled_strap(side)
-    s.settings.cloth_backend = "unified"
     hw, p = T.run(s, 2.0)
     assert np.allclose(hw["buckle"], (0, 0, 1.0), atol=1e-6)
     assert hw["weight"][2] > 0.79 + 0.08
@@ -139,14 +135,13 @@ def test_a_strap_pulled_through_a_fixed_buckle_stays_threaded(sims, side):
 
 @pytest.mark.slow
 def test_a_modeled_ring_hangs_on_a_strap_through_its_hole(sims):
-    """The ZOZO gate with the ring's own surface as the collider (no tetrahedra needed)."""
+    """A strap through a ring, with the ring's own surface as the collider (no tetrahedra needed)."""
     from test_mesh_hardware import ring
 
     from orrunfx.scene.scene import Attachment, Hardware, Scene, Strap
 
     v, f = ring()
     s = Scene()
-    s.settings.cloth_backend = "unified"
     s.straps.append(Strap("s", (-0.15, 0, 0.3), (0.15, 0, 0.3), width=0.02, material="nylon_webbing", resolution=0.01))
     s.hardware.append(Hardware("ring", (0.0, 0.0, 0.296), rotation=(0, 90, 0), shape="mesh", material="steel",
                                points=tuple(v), triangles=tuple(f)))  # fmt: skip
@@ -187,7 +182,6 @@ def strap_with_ring_on_its_end():
 
     v, f = ring()
     s = Scene()
-    s.settings.cloth_backend = "unified"
     s.straps.append(Strap("strap", (0, 0, 1.0), (0, 0, 0.8), width=0.025, across=(1, 0, 0), material="leather", resolution=0.01))
     s.hardware.append(Hardware("ring", (0, 0, 0.782), rotation=(90, 0, 0), shape="mesh", material="steel",
                                points=tuple(v), triangles=tuple(f)))  # fmt: skip

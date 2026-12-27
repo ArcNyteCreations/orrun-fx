@@ -4,7 +4,7 @@
     python -m orrunfx.cloth.costume_gate [--out DIR] [--only tunic,coat] [--who woman,man] [--resolution 0.03]
 
 For each fit, at rest and in the first pose of the shot: the widest seam, how deep any cloth lies in the skin, and how far
-the cloth is stretched. Needs the ZOZO solver; minutes a fit on a processor, much less on a graphics card. Each fit is saved
+the cloth is stretched. Minutes a fit on a processor, much less on a graphics card. Each fit is saved
 as a scene in DIR, so it can be opened, played and rendered afterwards.
 """
 

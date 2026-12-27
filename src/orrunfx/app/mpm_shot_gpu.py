@@ -4,8 +4,7 @@ cmd=src/orrunfx/app/mpm_shot_gpu.py; app side, as it opens the main window): ins
 cell and a body, cooks it and grabs the viewport in Lit and Solid, near and far. The pictures go to the log as
 base64 JPEG lines ("MPM_SHOT <name> <part>/<parts> <data>": artifact downloads are blocked where the threads read
 the result). ``ORRUNFX_SHOT`` = "material,cell,frames[;...]" (default: sand, snow, then mud, at 1 cm, about 500k
-particles each, then "newton": Newton's implicit MPM sand with its own render grains, the same block and time,
-drawn by this app's viewport in place of ours, for a side-by-side of the method)."""
+particles each)."""
 
 from __future__ import annotations
 
@@ -48,33 +47,6 @@ def _wait(app, seconds: float, until=None) -> None:
 DEFAULT = "powder_snow,0.01,72;packed_snow,0.01,24"  # (powder: 3 s, settled)
 
 
-def newton_grains(frames: int, cell: float, fps: float = 24.0):
-    """Newton's mpm_grain_rendering example on the add-menu block (0.4 m cube, its foot 0.3 m up), particles as far
-    apart as ours (half a cell: its voxel 1.5 cells, 3 particles a side), run for the same time: its render grains
-    (G, 3) and their radius (its own: voxel / 24)."""
-    from types import SimpleNamespace
-
-    import numpy as np
-    import warp as wp
-    from newton.examples.mpm.example_mpm_grain_rendering import Example
-    from newton.viewer import ViewerNull
-
-    voxel = 1.5 * cell
-    lo, hi = np.array([-0.2, -0.2, 0.3]), np.array([0.2, 0.2, 0.7])
-
-    def emit(builder, args):
-        res = np.array(np.ceil(3 * (hi - lo) / args.voxel_size), dtype=int)
-        Example._spawn_particles(builder, res, lo, hi, density=1600)
-
-    setattr(Example, "emit_particles", staticmethod(emit))  # noqa: B010 (typed; its own block is 1 x 1 x 2 m)
-    ex = Example(ViewerNull(), SimpleNamespace(voxel_size=voxel, points_per_particle=8))
-    for _ in range(int(round(frames / fps * ex.fps))):
-        ex.step()
-    wp.synchronize()
-    grains = np.asarray(getattr(ex.grains, "numpy")(), np.float32)  # noqa: B009 (array2d is typed without numpy)
-    return grains.reshape(-1, 3), voxel / (3 * 8)
-
-
 def shot() -> int:
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     import numpy as np
@@ -84,9 +56,6 @@ def shot() -> int:
     from orrunfx.app.main_window import MainWindow
 
     material, cell, frames = os.environ["ORRUNFX_SHOT_ONE"].split(",")
-    newton = material == "newton"
-    if newton:
-        material = "sand"
     cell_f, frames_i = float(cell), int(frames)
     app = QApplication.instance() or QApplication([])
     w = MainWindow(end_frame=max(frames_i, 2))
@@ -106,29 +75,17 @@ def shot() -> int:
         w.viewport.set_look(LOOKS[look]())
     _wait(app, 5.0)
     t0 = time.time()
-    if newton:
-        frames_i = 1  # (a frame of ours for the colours; Newton's grains are drawn in place of ours below)
     w.cook_to(frames_i)
     _wait(app, 3600.0, lambda: w.cooking is None)
     print(f"cooked to {w.last_cooked} in {time.time() - t0:.1f} s", flush=True)
     w.slider.setValue(frames_i)
     _wait(app, 20.0)
     snap = w.viewport.snapshot
-    if newton and snap is not None:
-        t1 = time.time()
-        g, radius = newton_grains(int(frames), cell_f)
-        print(f"newton: {len(g)} grains in {time.time() - t1:.1f} s", flush=True)
-        shade = np.random.default_rng(0).random(len(g)).astype(np.float32)
-        snap.mpm_surfaces = {}
-        snap.mpm = {k: (np.zeros((0, 3), np.float32), *rec[1:]) for k, rec in snap.mpm.items()}  # (ours: not drawn)
-        snap.mpm_grains = {k: (g, shade, radius) for k in snap.mpm}
-        w.viewport.update()
-        _wait(app, 3.0)
     surf = getattr(snap, "mpm_surfaces", {}) if snap is not None else {}
     print("surfaces", {k: [len(lv) for lv in s.levels] for k, s in surf.items()}, flush=True)
     print("stats", getattr(snap, "stats", {}).get("mpm") if snap is not None else None, flush=True)
     cam = w.viewport.camera
-    tag = "newton" if newton else material
+    tag = material
     for view, dist in (("far", None), ("near", 0.9)):
         if dist is not None:
             cam.target = np.array([0.0, 0.0, 0.08])

@@ -124,7 +124,7 @@ class Coupler:
 
     def _push_back(self, r: CouplingRule, src, dst) -> None:
         """A surface rule made two-way: what the target pressed on the surface goes back to the source as forces
-        on its points, felt from the next sync step on. A source that cannot take them (ZOZO cloth) keeps the
+        on its points, felt from the next sync step on. A source that cannot take them keeps the
         rule one way, with a warning once."""
         if r in self._one_way:
             return

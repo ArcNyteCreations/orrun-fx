@@ -152,12 +152,12 @@ frame cache file (`src/orrunfx/core/framecache.py`, Rust side `native/orrunfx-co
 
 **Solver checkpoints** (`src/orrunfx/core/checkpoint.py`) go into the same file: while recording to a file,
 the whole sim state is saved with a frame at most every `CHECKPOINT_SECONDS` (30 s). A checkpoint walks the
-scheduler, coupler and every solver (and the Orrastra, and Newton objects they hold) and keeps every
+scheduler, coupler and every solver (and the Orrastra objects they hold) and keeps every
 Warp array, numpy array and plain number by its attribute path, so solvers need no checkpoint code. Arrays
 that did not change since the last checkpoint are not written again. `Engine.recover` builds the sim, cooks
 one frame and writes the last checkpoint back: the run carries on **bit for bit** as if it never stopped
-(tested on rigid bodies with sleeping islands, Water, VBD cloth, metal sheets, gas with growing tiles, and
-characters). A solver that keeps its state in another process (ZOZO) sets `checkpointable = False`; such a
+(tested on rigid bodies with sleeping islands, Water, cloth, metal sheets, gas with growing tiles, and
+characters). A solver that keeps its state in another process sets `checkpointable = False`; such a
 sim records frames but restarts from frame 0 after a crash. An object can define `after_restore()` for state
 it derives from its arrays.
 

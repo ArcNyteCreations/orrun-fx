@@ -5,7 +5,7 @@ garment has a ``layer`` (and a panel may override it). Before a simulation start
 higher layer that its placement left inside, or too close to, a lower layer is pushed out along the
 direction away from the body, until it is ``gap`` clear of the highest lower layer at that spot. The
 push is spread over the vertex's neighbours, fading out, so the cloth moves as a sheet and does not
-spike. The solver then keeps the order: ZOZO's contact never lets cloth pass through cloth.
+spike. The solver then keeps the order: its contact never lets cloth pass through cloth.
 
 "Away from the body" is measured from the nearest point on the obstacles (a character's collision
 mesh, collider boxes). With none, from the vertical axis through the garments' middle. A lower layer

@@ -1,5 +1,5 @@
 {
- "api": "1.50",
+ "api": "1.51",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -530,12 +530,6 @@
    "start": "required",
    "step": "optional"
   },
-  "bake_hair_hull": {
-   "frames": "optional",
-   "object": "required",
-   "path": "required",
-   "subdiv": "optional"
-  },
   "bake_node": {
    "end": "optional",
    "node": "required",
@@ -857,9 +851,6 @@
    "node": "required"
   },
   "clear_node_cache": {},
-  "cloth_plan": {
-   "preview": "optional"
-  },
   "combine_objects": {
    "how": "optional",
    "object": "required",

@@ -1454,6 +1454,16 @@ def character_frame(scene: Scene, o: Outfit) -> Frame | None:
     return f
 
 
+def _best_fit(rest: np.ndarray, cur: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Rotation and translation taking centred ``rest`` points onto ``cur`` (Kabsch)."""
+    c = cur.mean(0)
+    h = rest.T @ (cur - c)
+    u, _, vt = np.linalg.svd(h)
+    d = np.sign(np.linalg.det(vt.T @ u.T))
+    r = vt.T @ np.diag([1.0, 1.0, d]) @ u.T
+    return r, c
+
+
 def follow_body(boxes: list[AnimatedBox], mc, times: np.ndarray, frames: np.ndarray, hold: float) -> None:
     """Key the anchor boxes to ride an animated body: hold the first pose for ``hold`` seconds (the
     outfit is sewn on then), then follow the shot.
@@ -1462,8 +1472,6 @@ def follow_body(boxes: list[AnimatedBox], mc, times: np.ndarray, frames: np.ndar
     torso box, the hips' for the pelvis box), so a waistband slid onto the waist anchor, or a cape
     pinned to the torso anchor, goes where that part of the body goes.
     """
-    from ..solvers.cloth_zozo import _best_fit
-
     mc.hold = float(hold)
     t = np.concatenate([[0.0], np.asarray(times, float) + hold])
     rest = frames[0]

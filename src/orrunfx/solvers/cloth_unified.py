@@ -82,7 +82,6 @@ class UnifiedClothSolver(ClothScene):
     def __init__(self, name: str = "cloth", substeps: int = SUBSTEPS, newton_steps: int = 2, cg_iterations: int = 30,
                  self_contact: bool = True, air_drag: float = 1.0):
         super().__init__(name, substeps=substeps, air_drag=air_drag)
-        self.backend = "unified"
         self.newton_steps = newton_steps
         self.cg_iterations = cg_iterations
         self.coarse = 48  # nodes of the coarse level (SolidCore.coarse)
@@ -340,7 +339,7 @@ class UnifiedClothSolver(ClothScene):
         self._hold_drag = np.zeros(0, np.int64)  # the path it follows (into _hold_paths), -1 for none
         self._hold_paths: list[np.ndarray] = []
         self._hold_riders: list[tuple[np.ndarray, Riders]] = []  # pins that ride a body's moving skin
-        self._hold_on = np.zeros(0, bool)
+        self._hold_on: Any = np.zeros(0, bool)
         self._hold_slide: dict[int, np.ndarray] = {}  # pin -> how far from its place it starts
         self._ride_v = np.zeros(0, np.int64)  # cloth points a free piece lets go
         self._ride_end = np.zeros(0)  # when [s]
@@ -396,9 +395,9 @@ class UnifiedClothSolver(ClothScene):
         from ..solid.model import quat_matrix
 
         t = self.time
-        on = (t >= self._hold_span[:, 0]) & (t < self._hold_span[:, 1])
+        on: Any = (t >= self._hold_span[:, 0]) & (t < self._hold_span[:, 1])
         gone = t >= self._ride_end
-        for q in np.unique(self._hold_drag[on & ~self._hold_on & (self._hold_drag >= 0)]):
+        for q in np.unique(self._hold_drag[on & np.logical_not(self._hold_on) & (self._hold_drag >= 0)]):
             mine = self._hold_drag == q
             x = self.core.positions()[self._hold_v[mine]].astype(float)
             self._hold_at[mine] = x - x.mean(axis=0)
@@ -537,7 +536,7 @@ class UnifiedClothSolver(ClothScene):
     def _setup_pressure(self, m) -> None:
         """Per point of an inflated garment's triangles: the pressure, signed so that it pushes away from the garment's middle
         (panel by panel, as the garment starts)."""
-        self._puff = None
+        self._puff: np.ndarray | None = None
         p = np.zeros(len(m.tri))
         for o in self.objects.values():
             if not o.get("pressure"):
@@ -554,6 +553,7 @@ class UnifiedClothSolver(ClothScene):
             self._puff = p
 
     def _press_out(self, f: np.ndarray) -> None:
+        assert self._puff is not None
         x, t = self.core.positions().astype(float), self.core.m.tri
         push = (self._puff / 6.0)[:, None] * np.cross(x[t[:, 1]] - x[t[:, 0]], x[t[:, 2]] - x[t[:, 0]])
         for c in range(3):
@@ -715,7 +715,7 @@ class UnifiedClothSolver(ClothScene):
             self.set_body_surface(BodySurface(name, a + w * (b - a), (b - a) * fps, tris))
 
     def positions(self, name: str | None = None) -> np.ndarray:
-        if name in self.worn_bodies:  # the body as the clothes meet it, pressed in where they lie
+        if name is not None and name in self.worn_bodies:  # the body as the clothes meet it, pressed in where they lie
             return self._bodies[name][3]
         return super().positions(name)
 
@@ -837,6 +837,8 @@ class UnifiedClothSolver(ClothScene):
 
     def step_many(self, dt: float, n: int) -> None:
         """``n`` substeps of ``dt`` in one submit (at most 64 at a time)."""
+        if any(self.asleep.values()) and self._due(dt * n):
+            self._wake_all()
         if self._hold_still():
             self.time += dt * n
             self._tau += dt * n
@@ -908,6 +910,18 @@ class UnifiedClothSolver(ClothScene):
             for src, (ids, k, target) in water.items():
                 j = -(k[:, None] * (target - v[ids])) * dt * n
                 acc[src] = j if src not in acc or acc[src].shape != j.shape else acc[src] + j
+
+    def _due(self, dt: float) -> bool:
+        """Whether the clock moves something in the next ``dt``, which sleeping cloth has to wake for: a pin or a snap that
+        takes hold or lets go, a drag under way, a body that walks."""
+        t0, t1 = self.time - 1e-9, self.time + dt + 1e-9
+        when = [*self._hold_span.ravel(), *self._ride_end]
+        for sn in self.snaps.snaps:
+            when += [t for t in (sn.engage_time, sn.release_time) if t is not None]
+            if self.snaps.holds(sn, self.time) and self.snaps.gap(sn, self.time) > self.snaps.touch:
+                return True  # still closing
+        return (any(t0 <= t <= t1 for t in when) or any(p[0, 0] < t1 and p[-1, 0] > t0 for p in self._hold_paths)
+                or self._skins is not None or any(w.moves(self.time, dt) for w in self._walkers.values()))
 
     def _hold_still(self) -> bool:
         """Pieces asleep, or frozen off screen, stay where they are. True when that is all of them: nothing to solve."""

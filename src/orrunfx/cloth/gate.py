@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Phase-2 cloth gate, built and run through MCP calls only.
 
-    python -m orrunfx.cloth.gate [--seconds 5] [--device cuda:0] [--resolution 0.03] [--backend zozo]
+    python -m orrunfx.cloth.gate [--seconds 5] [--device cuda:0] [--resolution 0.03]
 
 A two-panel tunic is sewn from flat patterns onto a torso stand-in that then
 sways and turns; two leather straps riveted to the torso carry a brass
@@ -21,15 +21,12 @@ import numpy as np
 from ..gate import _call, _rotate_inv
 
 
-async def run_gate(seconds: float = 5.0, device: str | None = None, resolution: float = 0.03, motion: bool = True,
-                   backend: str | None = None):  # fmt: skip
+async def run_gate(seconds: float = 5.0, device: str | None = None, resolution: float = 0.03, motion: bool = True):
     from ..mcp.server import create_server
 
     server = create_server()
     t0 = time.time()
     await _call(server, "new_scene", {"preset": "cloth_gate", "params": {"resolution": resolution, "device": device, "motion": motion}})
-    if backend:
-        await _call(server, "set_settings", {"params": {"cloth_backend": backend}})
     frames = int(round(seconds * 24))
     track = []  # per frame: torso x, tunic centroid x, buckle z (right, left), strap tension (right, left)
     stats = None
@@ -95,9 +92,7 @@ def check(engine, stats, track) -> list[tuple[str, bool, str]]:
         weights[h.name] = cloth.hardware_mass(h.name) * 9.81
     tr, tl_ = float(last[:, 4].mean()), float(last[:, 5].mean())
     wr, wl = weights["buckle_right"], weights["buckle_left"]
-    # On VBD stiff leather is under-converged, so the strain-based tension
-    # over-reads the absolute load (see docs/CLOTH.md); the gate checks the two-way effect:
-    # the heavy buckle loads its strap clearly more than the light one.
+    # the two-way effect: the heavy buckle loads its strap clearly more than the light one
     out.append(("heavy brass buckle loads its strap more than the light plastic one", tr > tl_ + 0.5 * (wr - wl),
                 f"mean tension brass {tr:.2f} N (weight {wr:.2f} N), plastic {tl_:.2f} N (weight {wl:.2f} N), last 1 s"))  # fmt: skip
     zr, zl = float(last[:, 2].mean()), float(last[:, 3].mean())
@@ -105,9 +100,8 @@ def check(engine, stats, track) -> list[tuple[str, bool, str]]:
     # The body stops at 2.3 s; the gate runs 5 s so the last second is measured once the swing has died
     # down (at 3.5 s the brass buckle was still swinging, and read 0.79 to 0.93 m between GPU runs).
     # The heavy brass buckle must settle well below its strap root. The light plastic one
-    # keeps whipping around after the body stops on VBD (stiff leather is under-converged, see
-    # docs/CLOTH.md), and where it is at a given moment differs between machines, so it
-    # only has to swing down past its root during the last second.
+    # swings on for longer after the body stops, and where it is at a given moment differs between machines,
+    # so it only has to swing down past its root during the last second.
     zl_min = float(last[:, 3].min())
     out.append(("buckles hang below the strap roots", zr < root - 0.15 and zl_min < root,
                 f"roots at {root:.3f} m; mean brass {zr:.3f} m; plastic mean {zl:.3f} m, lowest {zl_min:.3f} m (last 1 s)"))  # fmt: skip
@@ -129,12 +123,10 @@ def main(argv=None) -> int:
     ap.add_argument("--seconds", type=float, default=5.0)
     ap.add_argument("--device", default=None)
     ap.add_argument("--resolution", type=float, default=0.03)
-    ap.add_argument("--backend", default=None, help="cloth backend: auto (default), zozo or vbd")
     a = ap.parse_args(argv)
-    engine, stats, track, elapsed = asyncio.run(run_gate(a.seconds, a.device, a.resolution, backend=a.backend))
+    engine, stats, track, elapsed = asyncio.run(run_gate(a.seconds, a.device, a.resolution))
     n = len(engine.sim.solvers["cloth"].positions())
-    backend = stats["cloth"]["backend"]
-    print(f"device {stats['device']}, cloth backend {backend}, {n} cloth points, {a.seconds:g} s simulated in {elapsed:.1f} s")
+    print(f"device {stats['device']}, {n} cloth points, {a.seconds:g} s simulated in {elapsed:.1f} s")
     ok = True
     for name, passed, detail in check(engine, stats, track):
         ok &= passed

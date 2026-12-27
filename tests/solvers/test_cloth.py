@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Cloth adapter on CPU with small meshes."""
+"""The cloth solver on small meshes: masses, pins, bending, sewing, pushes."""
 
 import numpy as np
 import pytest
@@ -8,8 +8,9 @@ import warp as wp
 from orrunfx.cloth import materials
 from orrunfx.coupling.interfaces import BoxColliders
 from orrunfx.scene.scene import Attachment, Garment, Hardware, Panel, Scene, Seam, Settings, Strap
-from orrunfx.solvers.cloth_vbd import BackendUnavailable, ClothSolver, backend_available
+from orrunfx.solvers.cloth_unified import UnifiedClothSolver
 
+pytestmark = pytest.mark.usefixtures("vulkan")
 SUB = 24
 DT = 1 / 24 / SUB
 
@@ -27,20 +28,9 @@ def hanging(material="leather", buckle=None, length=0.0, start=(0, 0, 1.0), end=
         e = np.array(end, float)
         s.hardware.append(Hardware("buckle", tuple(e + (0, 0, -0.02)), (0.025, 0.004, 0.02), material=buckle))
         s.attachments.append(Attachment("strap", "end", "buckle"))
-    c = ClothSolver(substeps=substeps)
+    c = UnifiedClothSolver(substeps=substeps)
     c.build(s, "cpu")
     return c
-
-
-def test_backends(monkeypatch):
-    assert backend_available("vbd")[0]
-    monkeypatch.delenv("ORRUNFX_NEDO_PYTHON", raising=False)
-    ok, why = backend_available("nedo")
-    assert not ok and "NeDO" in why
-    with pytest.raises(ValueError, match="NedoClothSolver"):  # NeDO is its own solver class (cloth_nedo)
-        ClothSolver(backend="nedo")
-    with pytest.raises(BackendUnavailable, match="unknown"):
-        ClothSolver(backend="magic")
 
 
 def test_mass_from_areal_density():
@@ -85,8 +75,7 @@ def test_bending_stiffness_holds_a_cantilever():
         run(c, 36)
         tips[mat] = c.positions("strap")[c.select("strap", "end")][:, 2].mean() - 1.0
     assert tips["silk"] < -0.045  # silk just hangs (0.05 m beyond the clamp)
-    # VBD under-converges on stiff bending at this substep count (docs/CLOTH.md), so the margin is small
-    assert tips["leather"] > tips["silk"] + 0.002
+    assert tips["leather"] > tips["silk"] + 0.02
 
 
 def test_reaction_forces_carry_the_cloth_weight():
@@ -96,7 +85,7 @@ def test_reaction_forces_carry_the_cloth_weight():
     s.garments.append(Garment("sheet", [Panel("p", [(-0.2, -0.2), (0.2, -0.2), (0.2, 0.2), (-0.2, 0.2)], position=(0, 0, 0.57),
                                               material="denim")], resolution=0.05, sew_time=0.0))  # fmt: skip
     s.coupling.append({"source": "rigid", "target": "cloth", "mode": "lagged"})
-    c = ClothSolver(substeps=SUB)
+    c = UnifiedClothSolver(substeps=SUB)
     c.build(s, "cpu")
     pose = BoxColliders(1, wp.array([wp.transform((0, 0, 0.5), wp.quat_identity())], dtype=wp.transform),
                         wp.array([wp.vec3(0.3, 0.3, 0.05)], dtype=wp.vec3),
@@ -118,7 +107,7 @@ def test_mirror_moves_between_sync_points():
     s.rigid_boxes.append(__import__("orrunfx.scene.scene", fromlist=["RigidBox"]).RigidBox("b", (0, 0, 0.5), (0.1, 0.1, 0.1)))
     s.straps.append(Strap("s", (0, 0, 2.0), (0, 0, 1.9)))
     s.coupling.append({"source": "rigid", "target": "cloth", "mode": "one_way"})
-    c = ClothSolver(substeps=SUB)
+    c = UnifiedClothSolver(substeps=SUB)
     c.build(s, "cpu")
     v = wp.array([wp.spatial_vector(1.0, 0.0, 0.0, 0.0, 0.0, 0.0)], dtype=wp.spatial_vector)
     c.set_colliders("rigid", BoxColliders(1, wp.array([wp.transform((0, 0, 0.5), wp.quat_identity())], dtype=wp.transform),
@@ -140,7 +129,7 @@ def two_panel_bag(sew_time=0.3):
 def test_sewing_closes_seams_without_flinging():
     s = Scene(settings=Settings(device="cpu"))
     s.garments.append(two_panel_bag())
-    c = ClothSolver(substeps=SUB)
+    c = UnifiedClothSolver(substeps=SUB)
     c.build(s, "cpu")
     gap0 = c.seam_gap("bag")
     assert gap0 > 0.1 and c.sewing
@@ -156,7 +145,7 @@ def test_garment_attachment_and_selection():
     s = Scene(settings=Settings(device="cpu"))
     s.garments.append(two_panel_bag())
     s.attachments.append(Attachment("bag", "front:2", "world"))
-    c = ClothSolver(substeps=SUB)
+    c = UnifiedClothSolver(substeps=SUB)
     c.build(s, "cpu")
     assert len(c.select("bag", "front:2")) == len(c.objects["bag"]["edges"]["front"][2])
     assert len(c.select("bag", "front:2:0")) == 1
@@ -170,7 +159,7 @@ def test_bad_attachment_target():
     s.straps.append(Strap("s", (0, 0, 1), (0, 0, 0.9)))
     s.attachments.append(Attachment("s", "start", "ghost"))
     with pytest.raises(ValueError, match="ghost"):
-        ClothSolver().build(s, "cpu")
+        UnifiedClothSolver().build(s, "cpu")
 
 
 def test_reset_restores_start():
@@ -181,13 +170,13 @@ def test_reset_restores_start():
     c.reset()
     assert np.allclose(c.positions(), x0)
     st = c.stats()
-    assert st["backend"] == "vbd" and "buckle" in st["hardware"] and st["objects"]["strap"]["kind"] == "strap"
+    assert "buckle" in st["hardware"] and st["objects"]["strap"]["kind"] == "strap"
     assert "tension" in st["objects"]["strap"]
 
 
 @pytest.mark.slow
 def test_heavy_buckle_loads_its_strap():
-    """With enough substeps VBD converges: the strap carries the buckle's weight, a heavy buckle more."""
+    """The strap carries the buckle's weight, a heavy buckle more."""
     t = {}
     for mat in ("brass", "plastic"):
         c = hanging(buckle=mat, substeps=96)
@@ -196,7 +185,6 @@ def test_heavy_buckle_loads_its_strap():
         w = c.model.body_mass.numpy()[c.body_of["buckle"]] * 9.81
         t[mat] = (c.strap_tension("strap"), w)
     assert t["brass"][0] == pytest.approx(t["brass"][1], rel=0.4)
-    # the light strap still carries some unconverged residual stress (docs/CLOTH.md)
     assert t["brass"][0] - t["plastic"][0] > 0.6 * (t["brass"][1] - t["plastic"][1])
 
 
@@ -206,7 +194,7 @@ def test_a_panels_stiffness_holds_the_cloth_up():
 
     droop = {}
     for k in (1.0, 1000.0):
-        s = Scene(settings=Settings(device="cpu", cloth_backend="vbd"))
+        s = Scene(settings=Settings(device="cpu"))
         s.garments.append(Garment("flap", [Panel("p", [(0, 0), (0.3, 0), (0.3, 0.04), (0, 0.04)], position=(0, -0.02, 1.0),
                                                  material="cotton", stiffness=k)], resolution=0.02, sew_time=0.0))  # fmt: skip
         s.attachments += [Attachment("flap", "p:3", "world"), Attachment("flap", "p:@0.1", "world")]  # clamped, not hinged

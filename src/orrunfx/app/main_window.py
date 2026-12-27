@@ -758,8 +758,6 @@ class MainWindow(QMainWindow):
         self.engine.renders_folder = lambda: self._folder("paths.renders")  # render_final's relative outputs
         # an edit that breaks a node is kept: the node turns red with the reason (node networks N2, Houdini's way)
         self.engine.keep_broken_edits = True
-        # the live view is a preview: "auto" may run soft garments on the fast NeDO cloth backend (bakes never do)
-        self.engine.preview = True
         self.autosave_path: Path | None = None  # this session's crash-recovery file (start_autosave)
         self.recovered_from: str | None = None  # the recovered .orrun the open scene came from, if any
         self.end_frame = end_frame

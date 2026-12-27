@@ -16,14 +16,13 @@ import pytest
 
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.core.simulation import Simulation
+from orrunfx.solvers.cloth_bodies import body_frames
+from orrunfx.cloth.hardware import box_mesh
 from orrunfx.scene.scene import Attachment, MeshCollider, Scene, Strap
-from orrunfx.solvers import cloth_zozo as Z
 
 DATA = Path(__file__).parents[1] / "data" / "insideout"
 PACKAGE = DATA / "TestBody" / "test_body_v001" / "test_body.usda"
 SHOT = DATA / "shot_lean.usda"
-HAVE_ZOZO = Z.available()[0]
-needs_zozo = pytest.mark.skipif(not HAVE_ZOZO, reason="ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
 
 
 def usd():
@@ -170,23 +169,21 @@ def test_mesh_colliders_survive_save_and_load():
 
 def test_a_mesh_collider_needs_geometry():
     with pytest.raises(ValueError, match="needs a USD source"):
-        Z.body_frames(MeshCollider("empty"))
+        body_frames(MeshCollider("empty"))
     with pytest.raises(ValueError, match="does not have"):
-        Z.body_frames(MeshCollider("bad", points=((0, 0, 0),), triangles=((0, 1, 2),)))
+        body_frames(MeshCollider("bad", points=((0, 0, 0),), triangles=((0, 1, 2),)))
     e = Engine()
     with pytest.raises(CommandError, match="needs a USD source"):
         e.create_object("mesh_collider", "empty")
 
 
 def table() -> MeshCollider:
-    v, f, _ = Z.box_mesh((0.2, 0.2, 0.1))
+    v, f = box_mesh((0.2, 0.2, 0.1))
     return MeshCollider("table", points=tuple(map(tuple, v + (0, 0, 0.5))), triangles=tuple(map(tuple, f)))
 
 
-def test_cloth_rests_on_a_still_mesh_on_vbd():
-    pytest.importorskip("newton")
+def test_cloth_rests_on_a_still_mesh(vulkan):
     s = Scene()
-    s.settings.cloth_backend = "vbd"
     s.mesh_colliders.append(table())
     s.straps.append(Strap("cloth", (-0.15, 0, 0.65), (0.15, 0, 0.65), width=0.2, material="cotton", resolution=0.02))
     sim = Simulation(s)
@@ -203,9 +200,8 @@ def test_each_mesh_body_has_its_own_friction(vulkan):
     """Cloth lies still on a rough 20 degree ramp and slides down a slippery one beside it."""
     a = np.radians(20.0)
     s = Scene()
-    s.settings.cloth_backend = "unified"
     for name, y, mu in (("rough", 0.0, 0.8), ("slippery", 1.0, 0.02)):
-        v, f, _ = Z.box_mesh((0.5, 0.2, 0.05))
+        v, f = box_mesh((0.5, 0.2, 0.05))
         v = v - (0, 0, 0.05)
         v = np.stack([v[:, 0] * np.cos(a) + v[:, 2] * np.sin(a), v[:, 1] + y, 1 + v[:, 2] * np.cos(a) - v[:, 0] * np.sin(a)], 1)
         s.mesh_colliders.append(MeshCollider(name, points=tuple(map(tuple, v)), triangles=tuple(map(tuple, f)), friction=mu))
@@ -230,7 +226,6 @@ def test_each_mesh_body_has_its_own_friction(vulkan):
 def scarf_on(source: Path) -> Scene:
     """A cotton scarf laid over the body's shoulders, hanging front and back."""
     s = Scene()
-    s.settings.cloth_backend = "unified"
     s.mesh_colliders.append(MeshCollider("body", source=str(source)))
     path = ((0, -0.12, 1.4), (0, -0.11, 1.51), (0, 0.11, 1.51), (0, 0.12, 1.4))
     s.straps.append(Strap("scarf", (0, -0.3, 1.2), (0, 0.3, 1.2), width=0.2, material="cotton", across=(1, 0, 0),
@@ -265,29 +260,14 @@ def test_a_scarf_rides_along_with_an_animated_character(vulkan):
     assert p[:, 2].max() > 1.45
 
 
-def tag_on(source: Path, backend: str = "unified") -> Scene:
+def tag_on(source: Path) -> Scene:
     """A leather tag riveted to the side of the body's chest (2 cm patch), hanging down beside it."""
     s = Scene()
-    s.settings.cloth_backend = backend
     s.mesh_colliders.append(MeshCollider("body", source=str(source)))
     s.straps.append(Strap("tag", (0.166, 0, 1.45), (0.166, 0, 1.25), width=0.03, material="leather",
                           resolution=0.01, across=(0, 1, 0)))  # fmt: skip
     s.attachments.append(Attachment("tag", "start", "body", length=0.02))
     return s
-
-
-def test_vbd_pins_to_a_still_body():
-    usd()
-    pytest.importorskip("newton")
-    sim = Simulation(tag_on(PACKAGE, "vbd"))
-    try:
-        c = sim.solvers["cloth"]
-        for _ in range(6):
-            sim.step(1)
-        top = c.positions("tag")[:, 2].max()
-        assert top == pytest.approx(1.45, abs=0.002)  # held at the rivet, not fallen
-    finally:
-        sim.close()
 
 
 def test_an_attachment_rides_a_skinned_body(vulkan):

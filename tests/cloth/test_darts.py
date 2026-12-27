@@ -7,9 +7,7 @@ import pytest
 from orrunfx.cloth.pattern import build_garment, dart_outline, mesh_panel
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import Garment, Panel, Scene, Seam, garment_from_dict, panel_from_dict
-from orrunfx.solvers import cloth_zozo as Z
 
-needs_zozo = pytest.mark.skipif(not Z.available()[0], reason="ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
 SQ = [(0.0, 0.0), (0.4, 0.0), (0.4, 0.4), (0.0, 0.4)]
 
 
@@ -82,34 +80,23 @@ def test_darts_survive_save_and_load():
     assert garment_from_dict({**g.__dict__, "panels": [p.__dict__]}) == g
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_sewing_a_dart_shut_cups_the_panel():
     """A flat square with a deep dart closes it while sewing and comes out as a shallow cone."""
     s = Scene()
-    s.settings.cloth_backend = "unified"
     darted = Panel("front", SQ, position=(0, 0, 1.0), darts=[(0, 0.5, 0.12, 0.2)])
-    s.garments.append(Garment("cup", [darted], [], resolution=0.03, sew_time=1.0))
+    s.settings.gravity = (0.0, 0.0, 0.0)  # it floats where it is
+    s.garments.append(Garment("cup", [darted], [], resolution=0.03, sew_time=0.25))
     sim = Simulation(s)
     try:
         c = sim.solvers["cloth"]
-        sim.step(24)  # 1 s: sewn, gravity not yet on
+        sim.step(12)  # sewn by the 6th; cloth is held calm until then, and only after it do the small ripples open into a cup
         o = c.objects["cup"]
         x = c.positions("cup")
         pairs = o["seam_pairs"] - o["start"]
         assert np.linalg.norm(x[pairs[:, 0]] - x[pairs[:, 1]], axis=1).max() < 0.01  # the dart is shut
         lift = np.ptp(x[:, 2])
         assert lift > 0.03  # no longer flat: closing the wedge cups it
-    finally:
-        sim.close()
-
-
-def test_vbd_sews_darts_too():
-    s = Scene()
-    s.settings.cloth_backend = "vbd"
-    s.garments.append(Garment("cup", [Panel("front", SQ, position=(0, 0, 1.0), darts=[(0, 0.5, 0.12, 0.2)])], [],
-                              resolution=0.05, sew_time=0.5))  # fmt: skip
-    sim = Simulation(s)
-    try:
-        sim.step(2)
     finally:
         sim.close()
 
@@ -165,10 +152,10 @@ def test_inner_darts_survive_a_save():
     assert panel_from_dict({**p.__dict__, "inner_darts": [[0.2, 0.2, 0.05, 0.2]]}) == p
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_sewing_an_inner_dart_shut_shapes_the_panel():
     """A flat square with a deep diamond dart closes it while sewing and bows out of flat."""
     s = Scene()
-    s.settings.cloth_backend = "unified"
     p = Panel("front", SQ, position=(0, 0, 1.0), inner_darts=[(0.2, 0.2, 0.1, 0.3)])
     s.garments.append(Garment("bodice", [p], [], resolution=0.03, sew_time=1.0))
     sim = Simulation(s)
@@ -180,17 +167,5 @@ def test_sewing_an_inner_dart_shut_shapes_the_panel():
         pairs = o["seam_pairs"] - o["start"]
         assert np.linalg.norm(x[pairs[:, 0]] - x[pairs[:, 1]], axis=1).max() < 0.01  # the dart is shut
         assert np.ptp(x[:, 2]) > 0.02  # taking in the middle bows the panel out of flat
-    finally:
-        sim.close()
-
-
-def test_vbd_sews_inner_darts_too():
-    s = Scene()
-    s.settings.cloth_backend = "vbd"
-    p = Panel("front", SQ, position=(0, 0, 1.0), inner_darts=[(0.2, 0.2, 0.1, 0.3)])
-    s.garments.append(Garment("bodice", [p], [], resolution=0.05, sew_time=0.5))
-    sim = Simulation(s)
-    try:
-        sim.step(2)
     finally:
         sim.close()

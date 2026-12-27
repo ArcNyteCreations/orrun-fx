@@ -760,7 +760,7 @@ def _body_sdf(ctx, body: Geometry, voxel: float = 0.0):
 def _hair_object(ctx, inputs, p):
     """A groom as an object in the shot: wire it into a Hair Solver, and couple a Gas Solver into that with a field
     wire, so smoke, blasts and wind blow it. The fibres keep out of the body wired into "body". A cloth coupled
-    two way (lagged, VBD) rests on the hair's volume."""
+    two way (lagged) rests on the hair's volume."""
     from ..core.nodegraph import Bundle
     from ..scene.scene import HairObject
 

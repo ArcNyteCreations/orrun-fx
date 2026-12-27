@@ -15,7 +15,7 @@ pytestmark = pytest.mark.usefixtures("vulkan")
 
 def scene(material="brass", direction=(1.0, 0, 0), held=True, length=0.15) -> Scene:
     """A leather strap from (0, 0, 1) along ``direction`` with a buckle held on its far end."""
-    s = Scene(settings=Settings(device="cpu", cloth_backend="unified"))
+    s = Scene(settings=Settings(device="cpu"))
     d = np.asarray(direction, float)
     end, at = np.array([0, 0, 1.0]) + length * d, np.array([0, 0, 1.0]) + (length + 0.022) * d
     half = np.where(np.abs(d) > 0.5, 0.02, np.array([0.02, 0.015, 0.004]))

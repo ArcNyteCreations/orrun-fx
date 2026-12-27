@@ -16,10 +16,9 @@ def strap(name: str, start, end) -> Strap:
     return Strap(name, start, end, width=0.02, material="nylon_webbing", resolution=0.01, across=(0, 1, 0))
 
 
-def pair(snap: Snap, backend: str = "unified") -> Scene:
+def pair(snap: Snap) -> Scene:
     """Two straps hanging side by side, 6 cm apart, with a snap between their free ends."""
     s = Scene()
-    s.settings.cloth_backend = backend
     for name, x in (("left", -0.03), ("right", 0.03)):
         s.straps.append(strap(name, (x, 0, 1.0), (x, 0, 0.7)))
         s.attachments.append(Attachment(name, "start", "world"))
@@ -106,7 +105,6 @@ def test_a_buttoned_front_is_free_to_move_and_opens(vulkan, monkeypatch):
     from orrunfx.cloth import worn
 
     e = Engine()
-    e.scene.settings.cloth_backend = "unified"
     e.dress(outfit={"name": "o", "resolution": 0.05, "pieces": [{"kind": "top", "name": "coat", "material": "wool", "opening": "front", "closure": "buttons",
                                                                  "length": "hip", "sleeves": "none"}]})  # fmt: skip
     g = e.scene.garments[0]
@@ -130,7 +128,6 @@ def test_a_buttoned_front_is_free_to_move_and_opens(vulkan, monkeypatch):
 
 def test_a_snap_shuts_when_a_swinging_strap_meets_its_other_half(vulkan):
     s = Scene()
-    s.settings.cloth_backend = "unified"
     s.straps.append(strap("hang", (0, 0, 1.0), (0, 0, 0.7)))
     s.straps.append(strap("swing", (0.05, 0, 1.0), (0.35, 0, 1.0)))  # held level, lets go and swings down past the other
     for name in ("hang", "swing"):
@@ -157,7 +154,6 @@ def test_a_snap_holds_with_its_stiffness(vulkan):
     gaps = {}
     for k in (2000.0, 1.0):
         s = Scene()
-        s.settings.cloth_backend = "unified"
         s.straps.append(replace(strap("top", (0, 0, 1.0), (0, 0, 0.7)), resolution=0.02))
         s.straps.append(replace(strap("low", (0, 0, 0.69), (0, 0, 0.39)), resolution=0.02))
         s.attachments.append(Attachment("top", "start", "world"))
@@ -184,7 +180,6 @@ def test_a_snap_catches_a_garments_corner_up_after_it_is_sewn(vulkan):
 
     sheet = Panel("sheet", [(-0.2, 0), (0.2, 0), (0.2, 0.4), (-0.2, 0.4)], position=(0, 0, 0.8), rotation=(90, 0, 0))
     s = Scene()
-    s.settings.cloth_backend = "unified"
     s.garments.append(Garment("drape", [sheet], [], resolution=0.04, sew_time=0.3, shrink_weft=0.95))
     s.attachments.append(Attachment("drape", "sheet:2", "world"))
     s.snaps.append(Snap("stud", "drape", "sheet:0:0", "drape", "sheet:2:5", engage_time=0.6))
@@ -204,7 +199,6 @@ def test_a_charm_snapped_to_a_strap_hangs_from_it(vulkan):
     from orrunfx.scene.scene import Hardware
 
     s = Scene()
-    s.settings.cloth_backend = "unified"
     s.straps.append(strap("cord", (0, 0, 1.0), (0, 0, 0.7)))
     s.attachments.append(Attachment("cord", "start", "world"))
     s.hardware.append(Hardware("charm", position=(0, 0, 0.68), half_extents=(0.01, 0.01, 0.01), material="steel"))
@@ -231,7 +225,6 @@ def test_a_snap_from_the_start_tacks_one_garment_to_another(vulkan):
         return Garment(name, [p], [], resolution=0.04, sew_time=0.3)
 
     s = Scene()
-    s.settings.cloth_backend = "unified"
     s.garments += [sheet("shell", 0.0), sheet("lining", 0.03)]
     for name in ("shell", "lining"):
         s.attachments.append(Attachment(name, "sheet:2", "world"))

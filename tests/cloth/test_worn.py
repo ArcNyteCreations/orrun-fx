@@ -11,7 +11,6 @@ from scipy.spatial import cKDTree
 from orrunfx.character import person as P
 from orrunfx.cloth import arrange as A
 from orrunfx.cloth import worn as W
-from orrunfx.cloth.groups import plan
 from orrunfx.cloth.pattern import build_garment
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.scene.scene import PoseKey, Scene
@@ -232,12 +231,6 @@ def test_damaged_records_are_refused(engine, still, tmp_path):
     (tmp_path / "b.orrun").write_text(json.dumps(d))
     with pytest.raises(CommandError, match="fit it again"):
         Engine().load_scene(str(tmp_path / "b.orrun"))
-
-
-def test_worn_cloth_goes_to_the_unified_solver(engine):
-    tunic(engine)
-    g = plan(engine.scene, available={"zozo": True, "unified": True, "vbd": True, "nedo": True}).groups[0]
-    assert g.backend == "unified" and "Ann" in g.reason
 
 
 # -- guides ---------------------------------------------------------------------------------------------------------

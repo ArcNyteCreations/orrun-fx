@@ -19,7 +19,6 @@ from . import params as P
 
 SOLVERS = ("rigid", "liquid", "cloth", "anim", "gas", "character", "metal", "hair", "field", "weather", "force")
 CHARACTER_TIERS = ("hero", "background", "crowd", "far", "tissue")  # how fine the skin is drawn; tissue = simulated flesh
-CLOTH_BACKENDS = ("auto", "vbd", "zozo", "nedo")
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 MAX_NAME = 128
 MAX_SEED = 2**32 - 1
@@ -119,7 +118,6 @@ def validate_scene(scene, known: set | None = None) -> None:
         P.validate("settings", k, getattr(s, k))
     check_int(s.seed, "seed", 0, MAX_SEED)
     check_device(s.device)
-    check_choice(s.cloth_backend, CLOTH_BACKENDS, "cloth backend")
     check_engine_settings({f.name: getattr(s, f.name) for f in fields(s)})
     if getattr(scene, "render", None) is not None:
         from .render_commands import check_render_settings
@@ -413,7 +411,7 @@ def _check_finite(v, what: str, depth: int = 0) -> None:
 
 
 __all__ = [
-    "CLOTH_BACKENDS", "COUPLING_MODES", "MAX_STEP_FRAMES", "SOLVERS", "check_box", "check_choice", "check_device", "check_int",
+    "COUPLING_MODES", "MAX_STEP_FRAMES", "SOLVERS", "check_box", "check_choice", "check_device", "check_int",
     "check_name", "check_object_params", "check_vec", "is_number", "validate_scene",
 ]  # fmt: skip
 

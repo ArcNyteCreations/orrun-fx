@@ -547,11 +547,6 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     scene as it was before each change (scenes are small plain data).
     """
 
-    # the app's live view while working (MainWindow turns it on): "auto" may pick the fast NeDO cloth backend for
-    # soft garments. Off for agents, gates, tests and bakes, and while carrying on from a bake's frames, so film
-    # frames and caches never get NeDO (solvers/cloth_nedo.py)
-    preview = False
-
     def __init__(self, scene: Scene | None = None):
         # an edit that leaves a node unable to cook is kept (the node turns red, the result says why) instead of
         # refused; the app turns it on, agents on their own engine keep the refusal (node networks N2)
@@ -971,8 +966,6 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             _check(V.check_device, values["device"])
         if "repeatable" in values and not isinstance(values["repeatable"], bool):
             raise CommandError("repeatable is true (bit-identical re-runs) or false (fast)")
-        if "cloth_backend" in values and values["cloth_backend"] not in ("auto", "vbd", "zozo", "nedo"):
-            raise CommandError(f"cloth_backend must be auto, vbd, zozo or nedo, got {values['cloth_backend']!r}")
         _check(V.check_engine_settings, values)
         self._checkpoint("change settings")
         scene = Scene.from_dict(self.scene.to_dict())  # publish a new object; never change the drawn one
@@ -1022,7 +1015,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         inner_darts: [[u, v, width, length], ...] diamonds sewn shut, layer}],
         seams: [{a, a_edge, b, b_edge, reverse, stiffness}] (edges of different lengths gather),
         tacks: [{a: "panel:edge:k", b: "panel:edge:k"}], resolution, sew_time, pressure in Pa to inflate a
-        closed garment (zozo), layer (0 next to the body, higher outside), contact_offset in m (cloth thickness),
+        closed garment, layer (0 next to the body, higher outside), contact_offset in m (cloth thickness),
         tear (0 never, 1 rips where the real fabric does), cut_by ("sword": boxes whose long edge cuts it));
         strap (start, end, width, material, across, resolution, tear, cut_by);
         hardware (position, half_extents, rotation, material, density, velocity; shape box|frame|mesh, bar, slots,
@@ -1038,7 +1031,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         cached by export_cache;
         snap (a, a_where, b, b_where: two points that join, e.g. a garment's "panel:edge:k" or a strap's
         "end", b may be a hardware piece; engage_time in s, or omit it and the snap shuts when its halves
-        come within distance; release_time opens it again; zozo);
+        come within distance; release_time opens it again);
         metal_sheet (thin plating that dents, folds and tears out of its welds: position, size [w, h], rotation,
         thickness in m, material sheet_steel|aluminium|titanium, resolution in m, welded all|none|left,right,
         top,bottom, weld_strength in N per metre of seam (0 = never lets go), tear (0 = never rips; 1 = rips where real metal does), tear_size
@@ -1244,13 +1237,6 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         obj = self._find(name)
         kind = _kind_of(obj)
         out = {"kind": kind, **{k: _listify(v) for k, v in asdict(obj).items()}}
-        if kind in ("garment", "strap", "hardware"):  # the cloth card's line: "Auto -> Hero" and why
-            from ..cloth.groups import plan
-
-            g = plan(self.scene).group_of(name)
-            if g is not None:
-                out["cloth_solver"] = {"label": g.label, "tier": g.tier, "reason": g.reason, "group": g.name,
-                                       "group_items": g.items}
         return out
 
     @_guarded(mutates=True)
@@ -1278,11 +1264,6 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             self._invalidate()
             return self.get_object(name)
         _validate_box(kind, candidate)
-        if param == "pin" and kind in ("garment", "strap", "hardware"):
-            from ..cloth.groups import PINS
-
-            if value not in ("", *PINS):
-                raise CommandError(f"pin must be '' (auto), vbd, zozo or nedo, got {value!r}")
         if kind in CLOTH_KINDS:
             if isinstance(obj, Garment | AnimatedBox) and param in ("panels", "seams", "keys"):
                 fresh = (garment_from_dict if isinstance(obj, Garment) else animated_box_from_dict)({"name": name, param: value})
@@ -1406,7 +1387,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         a garment or strap through ``points``, world positions [x, y, z] one frame apart from the current
         frame (or [t, x, y, z] at times in seconds). stiffness in N/m (omit: it follows the path firmly);
         release: when it lets go (omit: it holds at the last point). The run is simulated again up to the
-        current frame with the drag in it (on ZOZO a pin cannot be added to a running simulation)."""
+        current frame with the drag in it."""
         obj = self._find(object)
         if not isinstance(obj, Garment | Strap):
             raise CommandError(f"{object!r} is not a garment or strap")
@@ -1472,7 +1453,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         ({height, chest, waist, hips, arm_angle, position}; pass it as an outfit spec's body so patterns
         are drafted to this character), levels (heights of hips, waist, chest, armpits), points, frames
         and bounds.
-        Needs usd-core. Moving bodies need the zozo cloth backend."""
+        Needs usd-core."""
         from ..scene.usd_character import USDError, newest_package, read_body
 
         src = Path(path)
@@ -1596,7 +1577,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             progress.report(int(share * 100), 100, words)
             return self._fit_stop
 
-        if self.sim is not None:  # ZOZO runs one simulation at a time
+        if self.sim is not None:  # the fit gets the graphics card to itself
             self._invalidate()
         try:
             fit = worn.fit(self.scene, r, tell, again)
@@ -3375,18 +3356,6 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         return {k: list(n["pos"]) for k, n in self.scene.graph["nodes"].items()}
 
     @_guarded(mutates=False)
-    def cloth_plan(self, preview: bool = False) -> dict:
-        """The cloth solver plan: contact groups (garments, straps and hardware that can touch), the tier each runs
-        on (Preview / Fast / Hero) with the reason, the hand-over order between groups on different solvers, and what
-        a manual pick cannot do. Pin an item with ``set_param(name, "pin", "zozo")``; its whole group follows."""
-        from ..cloth.groups import plan, plan_text
-
-        p = plan(self.scene, None, preview)
-        return {"text": plan_text(p), "notes": p.notes, "handover": p.handover,
-                "groups": [{"name": g.name, "items": g.items, "tier": g.tier, "backend": g.backend,
-                            "label": g.label, "reason": g.reason, "pinned": g.pinned} for g in p.groups]}
-
-    @_guarded(mutates=False)
     def sim_report(self) -> dict:
         """Which sims act on each other in the built simulation: how often a frame they hand over, and per pair its
         way of coupling, whether it goes both ways and the size of the last exchange. Switch a pair off, or set the
@@ -3761,7 +3730,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                "gas_frames": len(self._baked_gas_frames()), "resim_from": kept or 0}
         if had and kept is None:
             out["resim_reason"] = ("the edit changes frame 0, or the cache holds no checkpoint before the first frame "
-                                   "it changes (ZOZO and NeDO cloth keep their state outside Orrastra and write none)")
+                                   "it changes")
         if code == 0 and "done" in last:
             return {"status": "done", **out}
         if self._bake_cancelled:
@@ -3952,7 +3921,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         except (sim_checkpoint.CheckpointError, OSError, ValueError, KeyError):
             # a checkpoint from another scene or version: start the sim over (the recorded frames stay)
             self._invalidate()
-            self.sim = Simulation(attach.for_sim(self.scene), preview=self.preview and not self._resume_recording)
+            self.sim = Simulation(attach.for_sim(self.scene))
             return False
         self.resumed_from = frame
         self._checkpoint_frame = frame
@@ -4059,7 +4028,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             if not self.scene.object_names() and not self.effect_outputs():  # (effects alone play too)
                 raise CommandError("scene is empty")
             try:
-                self.sim = Simulation(attach.for_sim(self.scene), preview=self.preview and not self._resume_recording)
+                self.sim = Simulation(attach.for_sim(self.scene))
             except (ValueError, TypeError, NotImplementedError) as e:  # solver refused this scene
                 raise CommandError(f"cannot build the simulation: {e}") from None
             if self.recorder:
@@ -4392,7 +4361,7 @@ for _name in VIEW_COMMANDS:  # places to look from: one undo step each, the simu
     setattr(Engine, _name, _guarded(mutates=_name not in VIEW_READS)(getattr(Engine, _name)))
 
 COMMANDS = [
-    "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "cloth_plan", "sim_report", "set_tank", "create_object", "delete_object",
+    "api_info", "new_scene", "list_presets", "describe_presets", "set_settings", "sim_report", "set_tank", "create_object", "delete_object",
     "get_object", "set_param", "translate_object", "get_param", "attach", "drag", "detach", "list_materials", "import_character", "plan_outfit", "fit_outfit", "list_worn", "take_off_outfit", "save_outfit", "load_outfit",
    
     "dress", "set_coupling", "describe_scene", "save_scene",

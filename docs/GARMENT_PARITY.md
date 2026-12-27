@@ -32,7 +32,7 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 | MD feature | What it does | Orrastra | Phase |
 | --- | --- | --- | --- |
 | Segment and free sewing | Join two edges, or any lengths of edges | **Built**: `Seam` between outline edges, with matching vertex counts. **Add**: free sewing between any edge ranges | 2 |
-| M:N sewing | One edge to several (gathers, yokes) | **Built** for gathers: a `Seam` between edges of different lengths spreads the longer edge evenly along the shorter one, so it gathers (a ruffle twice as wide gathers into its band on ZOZO, `tests/cloth/test_gathers.py`). **Add**: one edge to several edges | 2 |
+| M:N sewing | One edge to several (gathers, yokes) | **Built** for gathers: a `Seam` between edges of different lengths spreads the longer edge evenly along the shorter one, so it gathers (a ruffle twice as wide gathers into its band, `tests/cloth/test_gathers.py`). **Add**: one edge to several edges | 2 |
 | Seam line types: turned, folded, flat-felled, welded (2025.0, 2026.0) | How the seam sits and bends | **Add**: seam fold angle and seam stiffness (bending across the seam), and welding (merge seam vertices after sewing) | 2 |
 | Auto Sewing (2025.0) | Finds which edges to sew | **Built**: `auto_sew` (and the pattern window's Auto sew button) pairs each free edge with the one across from it where the panels sit on the body, facing it, with a matching length (shoulders over the top are allowed; two cut-in curves or a ring like a waist are not), best first with a score and a reason; `apply=True` sews them as one undo step. No AI. Checked against the outfit program's own seams: tops, skirts and trousers come back exact; collars and hoods with many short neck edges only partly | 3 |
 | Sewing check, reversed sewing warning | Catches crossed seams | **Add**: validation that flags twisted or crossed seams before simulating | 2 |
@@ -44,22 +44,22 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 | --- | --- | --- | --- |
 | Arrangement points and bounding volumes | Snap panels around the body before sewing | **Built** in part: `Panel.position / rotation / wrap_radius / cone_apex` roll panels onto cylinders or cones around the body, `Panel.rings` lays a panel's rows around the body's parts (trouser legs around each leg, the crotch under the body), and outfits place every piece in layers, clear of the one under it. **Better than MD**: a panel can start laid around several body parts at once, with the solver given the flat pattern as its rest shape. **Add**: arrangement slots attached to the avatar's bones | 2 |
 | Sewing simulation | Seams pull panels together | **Built**: sewing phase with gravity and friction off, damping and steady seam closing. **Better**: deterministic, frame-accurate, scriptable | 2 |
-| Layers (inner / outer garment) | Layered clothing without fighting | **Built**: `Garment.layer` (0 next to the body) and `Panel.layer` (a pocket over its front); a higher layer placed into a lower one starts pushed clear of it, smoothly, and pulls back onto it as cut; ZOZO then keeps them in order. `Garment.contact_offset` keeps layers apart by the cloth's thickness. **Better than MD**: layer order is a start condition plus an intersection-free solver, so fast motion cannot swap layers. **Add**: layer order for straps, layers on the describe-an-outfit pieces | 2 |
+| Layers (inner / outer garment) | Layered clothing without fighting | **Built**: `Garment.layer` (0 next to the body) and `Panel.layer` (a pocket over its front); a higher layer placed into a lower one starts pushed clear of it, smoothly, and pulls back onto it as cut; contact then keeps them in order. `Garment.contact_offset` keeps layers apart by the cloth's thickness. **Better than MD**: layer order is a start condition plus an intersection-free solver, so fast motion cannot swap layers. **Add**: layer order for straps, layers on the describe-an-outfit pieces | 2 |
 | Freeze, deactivate, solidify, strengthen | Lock parts in place, or stiffen them while setting up | **Add**: per-part simulation state (frozen, inactive, stiffened), keyframable | 2 |
-| Pin, tack | Hold points in place, or stitch two points together | **Built**: attachments to world, hardware or colliders, and `Garment.tacks` (one point of a garment stitched to another, closed while sewing: a corner caught up, a cuff turned back). tacks between two garments are snaps engaged from the start (`Snap(engage_time=0)`, ZOZO) | 2 |
-| Fold arrangement, fold tool | Pre-fold cuffs and collars | **Built**: `Panel.folds` (straight internal lines the mesh follows, each with a fold angle): a flat-placed panel starts folded and rests folded on ZOZO (a panel folded up 90 degrees stays up). **Add**: curved fold lines | 2 |
+| Pin, tack | Hold points in place, or stitch two points together | **Built**: attachments to world, hardware or colliders, and `Garment.tacks` (one point of a garment stitched to another, closed while sewing: a corner caught up, a cuff turned back). tacks between two garments are snaps engaged from the start (`Snap(engage_time=0)`) | 2 |
+| Fold arrangement, fold tool | Pre-fold cuffs and collars | **Built**: `Panel.folds` (straight internal lines the mesh follows, each with a fold angle): a flat-placed panel starts folded and rests folded (a panel folded up 90 degrees stays up). **Add**: curved fold lines | 2 |
 
 ## 4. Fabric and physical properties
 
 | MD feature | What it does | Orrastra | Phase |
 | --- | --- | --- | --- |
-| Fabric presets (cotton, denim, silk, leather and more) | Starting points for common fabrics | **Built**: material library with SI units per area, `list_materials`; a fabric per panel in one garment on both backends (ZOZO maps stretch, bending, grain bending, weight, friction and buckling per panel) | 2 |
-| Stretch weft / warp, shear | Anisotropic in-plane stiffness | **Add**: anisotropic membrane (separate weft, warp and shear), with grain direction per panel. Newton's Style3D solver supports this; VBD needs an anisotropic energy | 2 |
-| Bending weft / warp / bias | Anisotropic bending | **Built** for weft and warp on ZOZO: `SheetMaterial.bend_weft_scale / bend_warp_scale` (the pattern's u is the weft); a flap droops less along its stiff grain, and the same both ways when even (`tests/cloth/test_grain.py`). **Add**: bias, and a grain angle per panel | 2 |
-| Buckling ratio and buckling stiffness | Softer bending once fabric starts to fold, for fine wrinkles | **Built** (ZOZO, Orrastra's own build): `SheetMaterial.buckle_ratio` and `buckle_curvature`; past that curvature a fold bends on at that share of the stiffness (a strip buckled from the start sags exactly like one that much softer). **Add**: calibrated defaults per fabric | 2 |
+| Fabric presets (cotton, denim, silk, leather and more) | Starting points for common fabrics | **Built**: material library with SI units per area, `list_materials`; a fabric per panel in one garment (stretch, bending, grain bending, weight, friction and buckling per panel) | 2 |
+| Stretch weft / warp, shear | Anisotropic in-plane stiffness | **Add**: anisotropic membrane (separate weft, warp and shear), with grain direction per panel. | 2 |
+| Bending weft / warp / bias | Anisotropic bending | **Built** for weft and warp: `SheetMaterial.bend_weft_scale / bend_warp_scale` (the pattern's u is the weft); a flap droops less along its stiff grain, and the same both ways when even (`tests/cloth/test_grain.py`). **Add**: bias, and a grain angle per panel | 2 |
+| Buckling ratio and buckling stiffness | Softer bending once fabric starts to fold, for fine wrinkles | **Built**: `SheetMaterial.buckle_ratio` and `buckle_curvature`; past that curvature a fold bends on at that share of the stiffness (a strip buckled from the start sags exactly like one that much softer). **Add**: calibrated defaults per fabric | 2 |
 | Internal damping, density, friction, thickness | Motion and contact feel | **Built**: damping, areal density, friction, thickness per material | 2 |
-| Shrinkage weft / warp, keyframable (2025.2) | Shrink or grow fabric, often animated | **Built** per garment: `shrink_weft` / `shrink_warp`, applied while sewing on ZOZO (a belt cinches a tunic). **Add**: per panel and keyframed over the shot | 2 |
-| Pressure (inflation) | Puffer jackets, pillows | **Built** on ZOZO: `Garment.pressure` in pascals pushes every face away from the garment's middle; a 30 cm pillow at 30 Pa plumps up with its fabric unstretched and seams shut (`tests/cloth/test_pressure.py`). **Add**: per-baffle pressure for quilted jackets | 2 |
+| Shrinkage weft / warp, keyframable (2025.2) | Shrink or grow fabric, often animated | **Built** per garment: `shrink_weft` / `shrink_warp`, applied while sewing (a belt cinches a tunic). **Add**: per panel and keyframed over the shot | 2 |
+| Pressure (inflation) | Puffer jackets, pillows | **Built**: `Garment.pressure` in pascals pushes every face away from the garment's middle; a 30 cm pillow at 30 Pa plumps up with its fabric unstretched and seams shut (`tests/cloth/test_pressure.py`). **Add**: per-baffle pressure for quilted jackets | 2 |
 | Physical Property Creator / measured fabrics | Fit parameters to fabric test data | **Better**: fit material parameters from standard drape and stretch tests with Warp autodiff (the `optimize_params` plan) | 3 |
 | Fabric-aware strain maps (2026.0) | Show stretch against the fabric's limits | **Add**: strain, stress and fit maps in the viewport | 2 (UI) |
 | Wet / wash effects (Denim Wet Wash, 2025.1) | Wet-look fabric | **Better**: wetness as a real coupled property (heavier, stickier, darker) from the fluid solver | 4 |
@@ -74,7 +74,7 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 | Topstitch, piping, elastic, shirring / smocking | Decorative and functional stitches | **Built**: visible stitches on any seam (thread, twine, leather cord, sinew, wire, chain, glowing thread; 8 stitch patterns; colour, size, spacing per seam), riding on the cloth and written to USD as curves, plus rivets, grommets (punch their hole), studs and spikes (`Seam.stitch`, `Garment.fasteners`). **Add**: topstitch (stiffens internal lines, plus render geometry), elastic (shrinkage on a line), piping (a rod along an edge) | 3 |
 | Pleats tool (2025.2) | Knife, box and accordion pleats | **Built** for skirts and kilts: knife and box pleats (`pleats`, `pleat_count`). **Add**: pleats on any panel, accordion pleats | 3 |
 | Lacing tool (2026.0) | Laces through eyelets | **Covered**: rods through eyelets use the sliding attachments in the roadmap (straps through buckles, stage 2) | 2 |
-| Pattern to trim, register accessories (2025.2, 2026.0) | Turn a piece into a rigid accessory | **Built**: `Hardware`, and modeled pieces from OBJ, USD and glTF/GLB (`shape="mesh"`, checked closed, filled with tetrahedra on ZOZO so a strap can pass through a ring's hole). **Add**: FBX import (export FBX to glTF or USD from Blender meanwhile) | 2 |
+| Pattern to trim, register accessories (2025.2, 2026.0) | Turn a piece into a rigid accessory | **Built**: `Hardware`, and modeled pieces from OBJ, USD and glTF/GLB (`shape="mesh"`, checked closed, so a strap can pass through a ring's hole). **Add**: FBX import (export FBX to glTF or USD from Blender meanwhile) | 2 |
 | GPU trim simulation (2026.0) | Fast rigid trims | **Better**: hardware is solved together with the cloth on GPU and couples to every other solver | 2 |
 | Straps through buckles, latches | (MD has no equivalent) | **Better**: staged plan in the roadmap: pin (built), slide (built: buckle frames, straps threaded through a path, a pulled tail cinches a loop), latches (built: prong through a punched hole, keyframed release; outfit belts hold by their prong), on-camera adjustment | 2+ |
 
@@ -84,7 +84,7 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 | --- | --- | --- | --- |
 | Avatar import (OBJ, FBX, Alembic, glTF, VRM, MetaHuman DNA) | Bodies to dress | **Covered**: mocap and character input (FBX, USD, Alembic, BVH) in phase 2. **Add**: mesh colliders with SDFs; currently boxes only | 2 |
 | Auto rigging, partial rigging, IK, AI pose generator | Pose the avatar | **Blender** for rigging and posing; we read the animated result | – |
-| Soft-body avatars (2025.1) | Flesh that the garment presses into | **Add**: soft-body skin layer (VBD tets or a skin offset field) | 3 |
+| Soft-body avatars (2025.1) | Flesh that the garment presses into | **Add**: soft-body skin layer | 3 |
 | Avatar measurements and fitting | Resize garments to a body | **Covered**: cloth-fit retargeting is in the roadmap. **Add**: measurement-driven pattern blocks (see 1) | 3 |
 | Avatar animation and keyframes, timeline markers | Garments on animated bodies | **Built** in part: animated colliders, plus the app timeline with markers. **Add**: keyframes on cloth properties (pins, shrinkage, pressure) | 2 |
 
@@ -93,12 +93,12 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 | MD feature | What it does | Orrastra | Phase |
 | --- | --- | --- | --- |
 | CPU and GPU simulation, fitting suit, complete mode | Speed versus accuracy modes | **Built**: Warp CPU and RTX paths. **Add**: quality presets (draft, production, hero) that set substeps, iterations and resolution | 2 |
-| Self collision, cloth-to-cloth layers | No passing through | **Built**: ZOZO (intersection-free, the default) and VBD self-contact as an option; per-garment contact offset (`Garment.contact_offset`). **Add**: VBD self-contact on by default on GPU | 2 |
+| Self collision, cloth-to-cloth layers | No passing through | **Built**: always on, never through (`solid/`); per-garment contact offset (`Garment.contact_offset`). | 2 |
 | Animation recording and caching | Sim over a shot | **Built**: frame stepping, USD caches (cloth export to add). **Covered**: checkpoints, wedging | 2 |
 | Sculpt and steam / press tools (2025.0, 2026.0) | Hand-shape the drape, iron creases | **Add**: viewport cloth brushes (grab, smooth, press), which write rest-angle changes for creases | 3 |
 | 3D pen, 3D pencil (2025.1, 2026.0) | Draw lines on the garment | **Add** with viewport tools | 3 |
-| Stiff materials (leather, webbing) | (MD struggles; Blender won Tora's strap tests) | **Better**, built: the ZOZO backend holds leather at its real bending stiffness (matches the elastica at 1x to 100x); and straps slide through buckle frames | 2 |
-| Collision robustness | MD can let layers pass through under fast motion | **Built**: the ZOZO contact solver (st-tech `ppf-contact-solver`, Apache 2.0, CUDA) is a core cloth backend (`cloth_backend="zozo"`, the default where installed): intersection-free contact for hero garments, layers and stiff straps. VBD stays the fast interactive backend | 2 |
+| Stiff materials (leather, webbing) | (MD struggles; Blender won Tora's strap tests) | **Better**, built: the cloth solver holds leather at its real bending stiffness (matches the elastica at 1x to 100x); and straps slide through buckle frames | 2 |
+| Collision robustness | MD can let layers pass through under fast motion | **Built**: our own solver never lets cloth pass through cloth or a body: garments, layers and stiff straps ([CLOTH.md](CLOTH.md)) | 2 |
 
 ## 8. Output
 
@@ -127,7 +127,7 @@ MD has no way to turn words or a picture into a garment. We add one, approved by
 
 ## Top gaps to build next (in order)
 
-1. Outfit belts threaded through their buckle frames (straps already slide through buckles on ZOZO). Per-panel fabrics on ZOZO are built.
+1. Outfit belts threaded through their buckle frames (straps already slide through buckles). Per-panel fabrics are built.
 2. Mesh colliders and animated characters (FBX / USD / Alembic), plus mesh hardware import.
 3. Anisotropic fabric (weft, warp, shear, bias) with grain direction, plus buckling for fine wrinkles.
 4. Curved outlines, internal lines (folds, darts, pleats), seam types and welding.
@@ -138,7 +138,6 @@ MD has no way to turn words or a picture into a garment. We add one, approved by
 
 ## Sources
 
-- [ZOZO contact solver (st-tech/ppf-contact-solver, Apache 2.0)](https://github.com/st-tech/ppf-contact-solver)
 - [GarmentCode (MIT)](https://github.com/maria-korosteleva/GarmentCode), [ChatGarment (Apache 2.0, CVPR 2025)](https://github.com/biansy000/ChatGarment), [AIpparel](https://georgenakayama.github.io/AIpparel/)
 
 - [MD 2026.0 new feature list](https://support.marvelousdesigner.com/hc/en-us/articles/55837641308313-Marvelous-Designer-2026-0-New-Feature-List)

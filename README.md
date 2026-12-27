@@ -2,7 +2,7 @@
 
 *Formerly Orrun FX. The code, commands and repository keep the names `orrunfx` and `orrun-fx`; scenes are still `.orrun` files.*
 
-An original, open-source, node-based simulation and VFX engine for film work, with its own Slang/Vulkan renderer. Simulations still run on NVIDIA Warp and Newton today and are moving to Slang compute ([plan](docs/plans/repo-cleanup.md)).
+An original, open-source, node-based simulation and VFX engine for film work, with its own Slang/Vulkan renderer. Most simulations run on Slang compute too; the last ones on NVIDIA Warp are moving ([plan](docs/plans/repo-cleanup.md)).
 
 > **Status: phase 1 in progress.** The coupling framework, rigid-body and placeholder fluid solvers, command API and MCP server work, and the phase-1 gate passes on CPU. The first app window runs (see below).
 
@@ -22,7 +22,7 @@ Better than Houdini for simulation and better than Marvelous Designer for garmen
 | --- | --- |
 | Platform | Windows 10/11 first |
 | GPU | NVIDIA RTX (Turing or newer) is the primary path; the same Warp sims run on CPU as a fallback for shots that outgrow GPU memory; rendering uses Vulkan, with Mesa lavapipe as the software fallback |
-| Engine | Python + Slang/Vulkan for rendering; sims on [NVIDIA Warp](https://github.com/NVIDIA/warp) + [Newton](https://github.com/newton-physics/newton) until the move to Slang compute, shipped as its own library (`orrunfx`) |
+| Engine | Python + Slang/Vulkan for rendering; sims on Slang compute, the last few on [NVIDIA Warp](https://github.com/NVIDIA/warp), shipped as its own library (`orrunfx`) |
 | Agent API | MCP server over the same command API the UI uses |
 | Front end | Standalone Qt 6 app (PySide6) with our own node editor and GPU viewport, built to studio standard from day one. Not a Blender add-on or fork |
 | Rendering | Orrastra Render (own Slang/Vulkan path tracer, film and viewport); USD + VDB export for Blender compositing; Blender code may be reused under the GPL |
@@ -53,7 +53,7 @@ src/orrunfx/
   core/       command API, node graph, parameters
   scene/      shared scene state, clock, USD I/O
   coupling/   collider, force and field interfaces; coupler and scheduler
-  solvers/    solver adapters (Newton and others)
+  solvers/    solver adapters
   mcp/        MCP server exposing the command API
   app/        standalone Qt 6 application (UI, node editor, viewport)
 tests/        unit tests and coupling regression shots

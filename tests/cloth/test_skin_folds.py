@@ -115,7 +115,7 @@ def test_skin_cut_through_on_the_way_is_held():
 
 
 def test_points_without_a_triangle_are_not_met():
-    from orrunfx.solvers.cloth_zozo import _met
+    from orrunfx.solvers.cloth_bodies import _met
 
     frames = np.arange(2 * 6 * 3, dtype=float).reshape(2, 6, 3)
     out, tris, used = _met(frames, np.array([[5, 1, 2], [2, 1, 4]]))

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Cloth contact measures for GPU gates (from the NeDO vs VBD head-to-head): cloth-cloth intersections, self and between
+"""Cloth contact measures for GPU gates (from the cloth line-up of December 2026): cloth-cloth intersections, self and between
 layers, and how deep cloth points sit inside closed colliders. Both read only positions and topology, so every cloth
 backend is measured the same way."""
 

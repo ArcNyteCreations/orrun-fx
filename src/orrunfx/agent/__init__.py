@@ -24,7 +24,7 @@ DESCRIPTION = ("Drive the Orrastra simulation engine through its MCP tools: buil
 # Tool groups for clients that want to load fewer tools at once (small context windows). This is a loading
 # option only: every group together is the full API, and the full API is the default.
 GROUPS: dict[str, tuple[str, ...]] = {
-    "scene": ("api_info", "new_scene", "list_presets", "describe_presets", "describe_scene", "set_settings", "cloth_plan", "sim_report", "set_tank",
+    "scene": ("api_info", "new_scene", "list_presets", "describe_presets", "describe_scene", "set_settings", "sim_report", "set_tank",
               "create_object", "delete_object", "get_object", "set_param", "get_param", "translate_object",
               "set_object_props", "get_object_props",
               "set_coupling", "remove_coupling", "describe_params", "save_scene", "load_scene"),
@@ -55,7 +55,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "list_stitch_styles", "set_seam_stitch", "list_fastener_styles", "add_fastener", "set_fastener",
                 "remove_fastener", "add_tack", "remove_tack", "rip_seam", "remove_fray", "pinch", "add_size", "set_size", "remove_size", "place_hardware",
                 "pattern_image", "auto_sew", "trace_pattern"),
-    "hair": ("groom_stroke", "groom_clear", "export_hair", "bake_hair_hull", "add_feathers", "add_wing"),
+    "hair": ("groom_stroke", "groom_clear", "export_hair", "add_feathers", "add_wing"),
     "destruction": ("create_fissure", "crack_along", "add_joint", "set_joint", "join_nearest", "remove_joint", "list_joints", "import_sim_ready", "field_to_physical", "field_to_hardware",
                     "destruction_sound"),
     "fields": ("field_shoot", "field_cut", "field_dent", "field_scorch", "field_damage_list", "field_damage_remove",

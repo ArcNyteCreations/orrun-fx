@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Static checks on a cloth state, shared by the unified solver's tests and the side-by-side runner
-(experimental/unified-solver/side_by_side.py)."""
+"""Static checks on a cloth state, shared by the unified solver's tests and the speed check
+(experimental/unified-solver/speed.py)."""
 
 from __future__ import annotations
 

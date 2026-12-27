@@ -86,7 +86,7 @@ def mesh_edges(tris: np.ndarray) -> np.ndarray:
     if not len(tris):
         return np.zeros((0, 4), np.int64)
     a, b, over = tris.ravel(), np.roll(tris, -1, 1).ravel(), np.roll(tris, -2, 1).ravel()
-    key = np.minimum(a, b) * (int(tris.max()) + 1) + np.maximum(a, b)
+    key = np.minimum(a, b) * (int(np.max(tris)) + 1) + np.maximum(a, b)
     _, first, which = np.unique(key, return_index=True, return_inverse=True)
     order = np.argsort(first)
     rank = np.empty_like(order)

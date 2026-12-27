@@ -42,57 +42,11 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
     p.add_argument("--shading", metavar="MODE",
                    help='start in this viewport shading: solid, lit, debug or "matcap[:NAME]" (Solid with a matcap, '
                         'cavity and outline: what the AI judges and test captures use)')
-    p.add_argument("--zozo-check", metavar="PATH", help=argparse.SUPPRESS)
     return p.parse_args(argv)
 
 
-ZOZO_LOAD_TIMEOUT = 180.0  # seconds
-
-
-def zozo_loads(timeout: float = ZOZO_LOAD_TIMEOUT) -> str:
-    """Load the installed ZOZO in a child process, so a hang is killed and shows its stack instead of
-    freezing this one (a stuck import would hold Python's import lock for every later check)."""
-    import subprocess
-    import tempfile
-
-    with tempfile.TemporaryDirectory() as tmp:
-        out = Path(tmp) / "zozo.json"
-        cmd = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "orrunfx.app"]
-        cmd += ["--zozo-check", str(out)]
-        try:
-            subprocess.run(cmd, timeout=timeout + 30, capture_output=True, check=False)
-        except subprocess.TimeoutExpired:
-            pass
-        stack = Path(str(out) + ".stack")
-        if out.exists():
-            r = json.loads(out.read_text(encoding="utf-8"))
-            if r.get("ok"):
-                return r["why"]
-            raise RuntimeError(r.get("why") or r.get("error"))
-        where = stack.read_text(encoding="utf-8", errors="replace") if stack.exists() else "(no stack written)"
-        raise RuntimeError(f"loading ZOZO did not finish in {timeout:.0f} s; it was stuck here:\n{where}")
-
-
-def zozo_check(report_path: str, timeout: float = ZOZO_LOAD_TIMEOUT) -> int:
-    """Child side of zozo_loads: try to load ZOZO; if it hangs, dump every thread's stack and exit."""
-    import faulthandler
-
-    stack = open(report_path + ".stack", "w", encoding="utf-8")  # noqa: SIM115 - faulthandler keeps it
-    faulthandler.dump_traceback_later(timeout, exit=True, file=stack)
-    try:
-        from ..solvers import cloth_zozo
-
-        ok, why = cloth_zozo.available()
-        report = {"ok": ok, "why": why}
-    except BaseException:  # noqa: BLE001 - the parent reports it
-        report = {"ok": False, "error": traceback.format_exc()}
-    faulthandler.cancel_dump_traceback_later()
-    Path(report_path).write_text(json.dumps(report), encoding="utf-8")
-    return 0 if report["ok"] else 1
-
-
 def self_test(report_path: str) -> int:
-    """Everything a broken package would trip over: imports, Warp kernels on CPU, Newton, the solvers,
+    """Everything a broken package would trip over: imports, Warp kernels on CPU, the solvers,
     Qt widgets, icons and the theme. Writes what it found; the exit code says whether it passed."""
     report: dict = {"version": __version__, "python": sys.version.split()[0], "platform": platform.platform(),
                     "frozen": bool(getattr(sys, "frozen", False)), "checks": {}}
@@ -287,8 +241,6 @@ def self_test(report_path: str) -> int:
             missing = [c.id for c in m.for_platform() if c.bundle and out[c.id]["where"] != "bundled"]
             if missing:
                 raise RuntimeError(f"the installer should have shipped {missing}")
-        if out.get("zozo", {}).get("installed"):
-            out["zozo"]["loads"] = zozo_loads()
         if out.get("steam-audio", {}).get("installed"):
             out["steam-audio"]["env"] = os.environ.get("ORRUNFX_STEAMAUDIO_HOME")
         return out
@@ -317,7 +269,7 @@ def log_dir() -> Path:
 
 
 def ensure_streams() -> None:
-    """A windowed .exe starts with no stdout or stderr (they are None), and Warp, Newton and Python's
+    """A windowed .exe starts with no stdout or stderr (they are None), and Warp and Python's
     own warnings write to them. Send both to a log file the user can find and attach to a bug report."""
     if sys.stdout is not None and sys.stderr is not None:
         return
@@ -470,10 +422,8 @@ def main(argv: list[str] | None = None) -> int:
     prefs = load_prefs()
     from ..components import activate
 
-    activate()  # point the solvers at installed and bundled components (ZOZO, Steam Audio...)
+    activate()  # point the solvers at installed and bundled components (Steam Audio...)
     install_kernels()  # the installer's precompiled solver kernels, before any solver builds
-    if args.zozo_check:
-        return zozo_check(args.zozo_check)
     if args.install_components:
         return install_components(args.install_components, args.report)
     if args.self_test:

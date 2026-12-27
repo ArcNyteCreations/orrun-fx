@@ -178,14 +178,12 @@ def test_steel_pulled_together_by_a_strong_magnet_stays_there(vulkan):
 
 
 # -- 6: cloth ------------------------------------------------------------------------------------------------------------
-@pytest.mark.parametrize("backend", ["unified", "vbd"])
-def test_hanging_cloth_leans_as_drag_against_weight_says(backend, vulkan):
+def test_hanging_cloth_leans_as_drag_against_weight_says(vulkan):
     """A strip held along its top hangs at the angle where the wind square to it balances its weight:
     c U cos(a) = m g sin(a), c the solver's drag and m the cloth's mass, each per area."""
     U, w, h = 1.0, 0.12, 0.4
     p = Panel("p", [(0.0, 0.0), (w, 0.0), (w, h), (0.0, h)], rotation=(90.0, 0.0, 90.0), position=(0.0, 0.0, 1.0))
     s = scene(wind(U), garments=[Garment("strip", [p], resolution=0.04)], attachments=[Attachment("strip", "p:2")])
-    s.settings.cloth_backend = backend
     sim = Simulation(s)
     c, xs = sim.solvers["cloth"], []
     for i in range(96):
@@ -504,7 +502,7 @@ def test_moves_and_turns_can_be_left_out(vulkan):
 LIFT = dict(type="push", push=2.0 * G, acts_from="direction")  # up, twice as hard as gravity: things fall upwards
 
 
-@pytest.mark.parametrize("what", ["unified", "vbd", "mpm", "liquid", "hair"])
+@pytest.mark.parametrize("what", ["cloth", "mpm", "liquid", "hair"])
 def test_every_simulation_is_pushed_and_by_its_weight(what, vulkan):
     """The same push moves cloth, sand, water and hair alike, and one whose weight is a half just carries its weight."""
     from orrunfx.hair import sim_gate
@@ -520,9 +518,8 @@ def test_every_simulation_is_pushed_and_by_its_weight(what, vulkan):
                 s.step(1 / 48)
             return s.points()[0, -1, 2]
         s = scene(*([f] if weights is not None else []))
-        if what in ("unified", "vbd"):
+        if what == "cloth":
             s.garments = [Garment("a", [Panel("p", [(0.0, 0.0), (0.2, 0.0), (0.2, 0.2), (0.0, 0.2)], position=(0, 0, 1.0))], resolution=0.05)]
-            s.settings.cloth_backend = what
             read = lambda k: k["cloth"].positions("a")[:, 2]  # noqa: E731
         elif what == "mpm":
             s.mpm_bodies = [MpmBody("a", lo=(0, 0, 0.5), hi=(0.1, 0.1, 0.6))]
@@ -566,7 +563,6 @@ def test_slip_lets_wind_along_a_sheet_pass(vulkan):
     for slip in (0.0, 1.0):
         s = scene(wind(5.0, slip=slip), gravity=False)
         s.garments = [Garment("a", [Panel("p", [(0.0, 0.0), (0.2, 0.0), (0.2, 0.2), (0.0, 0.2)], position=(0, 0, 1.0))], resolution=0.05)]
-        s.settings.cloth_backend = "unified"
         sim = Simulation(s)
         x0 = np.mean(sim.solvers["cloth"].positions("a")[:, 0])
         for _ in range(4):

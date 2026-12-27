@@ -59,7 +59,6 @@ def test_a_resumed_run_equals_a_straight_one(vulkan):
 def test_five_sims_in_one_scene_all_act_on_each_other(vulkan):
     """Gate S1: sand, water, smoke, a crate and a cloth sheet, nothing wired: 48 frames, and every pair that meets
     shows an exchange."""
-    pytest.importorskip("newton")
     from orrunfx.core.commands import Engine
     from orrunfx.scene.scene import Strap
 

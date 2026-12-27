@@ -58,7 +58,7 @@ test files the queued change can reach (heavy tests included), the nightly runs 
 | Compiled core | every test job runs on it (prebuilt wheel, `.github/actions/native-core`) | the same; the merge queue also runs its timing tests |
 | Rust checks and fuzz | only if `native/` changed (60 s fuzz) | always (10 min fuzz nightly) |
 | Audio | Linux, only if audio code changed | Linux and Windows |
-| ZOZO, Blender | only if code they test changed | always |
+| Blender | only if code they test changed | always |
 | UI stress (`ui-stress.yml`), GPU (`gpu-tests.yml`, `slang-render.yml`, `vk-viewport.yml`) | GPU only with the `gpu` label: the GPU tests the change can reach, split over up to 3 pods (docs/CLOUD_GPU.md) | nightly only (owner 2026-12-20): a merge starts no GPU or UI-stress run. None of them starts on Obelisk while an open issue has the label `pc-in-use` |
 | Installer build, install, self-test | only if `packaging/`, `pyproject.toml`, `src/orrunfx/app/`, `src/orrunfx/components/` or the workflow changed | merge queue: the same rule on the queued change; tags and hand dispatches always |
 | Path-filtered suites (`renderer-tests`, `simkit-tests`, `ui-shots`) | when their paths change | not again on the merge to main (since 2026-12-20) |
@@ -93,7 +93,7 @@ auto-merge joins it after its quick tier passes; the queue runs the test files t
 five million tests for things that don't need it"; the full suite runs nightly.
 **No test twice on the same code** (Arc, 2026-12-25; `src/orrunfx/cloud/queue_reuse.py`): when nothing else landed since
 the PR's checks ran, the candidate is the same git tree. The queue then leaves out every test that passed on the PR and
-skips the ZOZO, Blender, Rust and installer jobs that passed there, so only the slow and heavy tests are left. Each PR part
+skips the Blender, Rust and installer jobs that passed there, so only the slow and heavy tests are left. Each PR part
 uploads the tests it passed, named after the tree. A different tree, a fork, or anything skipped, cancelled, missing or
 unreadable: the queue tests as before.
 Threads never wait for it: they stack their next phase (CLAUDE.md).
@@ -112,7 +112,7 @@ the rolling `look-tests` pre-release and rewrites the "Look check: gpu-nightly" 
 their stills the same way. A judge round reads the newest `look-judge` issues before a release and logs its
 verdict as a decision file. The kill test runs on CUDA too (docs/handoff/KILL_TEST.md).
 
-On pull requests the audio, ZOZO and Blender jobs run only when code they test (or code it imports) changes,
+On pull requests the audio and Blender jobs run only when code they test (or code it imports) changes,
 or shared test setup does (`where` job in tests.yml); merges to main and the nightly run them all. A skipped
 required job counts as passed.
 
@@ -153,13 +153,13 @@ protection requires only the checks every pull request reports; a skipped instal
 CI runs the suite in parallel with pytest-xdist: 3 workers with 2 lavapipe threads each on Linux, one per real core elsewhere. Tests marked `serial` measure time or
 speed (soak, huge scenes, "the UI never blocks"), so they run alone afterwards where nothing else slows them.
 On pull requests their speed limits only warn (see "Self-healing CI").
-ZOZO tests share one worker, because ZOZO runs one simulation per machine at a time. Coverage is measured on
+Coverage is measured on
 one CI job only (it slows a run by about a fifth), and compiled Warp kernels are cached between CI runs.
 No test is skipped to save time.
 
 Every night the whole suite also runs in a new shuffled order (pytest-randomly, seeded with the run
 number), so a test that only passes after another one shows up. CI fails if line coverage drops
-below the floor, 77% since 2026-12-20 (measured without the ZOZO, Blender and GPU jobs, which test their code separately).
+below the floor, 77% since 2026-12-20 (measured without the Blender and GPU jobs, which test their code separately).
 
 **Memory.** A test process runs hundreds of files. After each file `tests/orrunfx_memory.py` empties the app's large
 caches and gives freed memory back to the system, and `tests/app/conftest.py` deletes the windows a test made. A new
@@ -368,7 +368,7 @@ pytest tests/golden --update-goldens
   smoke keeps its mass to 1e-4 with conservative advection (every smoke domain's); the
   MacCormack advection of the Gas Step node is not conservative (at 5 cm voxels the total dips to about 64% before recovering), so its
   test only bounds the drift.
-* Index arrays for Warp and Newton are cast with `orrunfx.core.limits.index32`, which refuses an index or a
+* Index arrays for Warp are cast with `orrunfx.core.limits.index32`, which refuses an index or a
   length past int32 instead of wrapping (`tests/core/test_limits.py` rejects raw `.astype(np.int32)` casts of
   mesh indices).
 * Engine code never imports the Qt app (`tests/test_layering.py`).

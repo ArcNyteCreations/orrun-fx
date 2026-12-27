@@ -40,10 +40,6 @@ class Settings:
     gravity: Vec3 = (0.0, 0.0, -9.81)  # Z up, metres
     seed: int = 0
     device: str | None = None  # None = best available ("cuda:0" on RTX, else "cpu")
-    # cloth solver: "zozo" (ZOZO contact solver, the hero backend), "vbd" (Newton VBD, fast, two-way with
-    # rigid bodies) or "auto" (ZOZO when it is installed and the scene suits it, else VBD)
-    # Per contact group (cloth/groups.py): a pin on an item or this scene-wide setting forces a tier, "auto" picks.
-    cloth_backend: str = "auto"
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False
@@ -235,7 +231,7 @@ class Panel:
     ``width`` across and ``length`` along v, and sew its sides shut: a fitted waist with no seam there.
     ``folds`` (each: u0, v0, u1, v1, angle) are straight internal lines the mesh follows, with the panel
     resting folded along them by ``angle`` degrees (the part left of the line, looking from (u0, v0) to
-    (u1, v1), turns towards the panel's local +z): a turned-back cuff, a lapel, a pressed crease (ZOZO).
+    (u1, v1), turns towards the panel's local +z): a turned-back cuff, a lapel, a pressed crease.
     ``layer`` overrides its garment's layer for this panel alone, as for a patch pocket over a front.
     """
 
@@ -335,7 +331,7 @@ class Tack:
 
     a: str
     b: str
-    stiffness: float = 2.0e3  # N/m while sewing (VBD); ZOZO closes it like a seam
+    stiffness: float = 2.0e3  # N/m while sewing
 
 
 @dataclass
@@ -346,8 +342,6 @@ class Garment:
     resolution: float = 0.02  # target triangle edge length [m]
     sew_time: float = 0.5  # seconds at the start with frictionless contact so seams can close
     solver: str = "cloth"
-    pin: str = ""  # cloth solver for this item's whole contact group: vbd, zozo or nedo ("": auto, cloth/groups.py)
-    group: str = ""  # contact group name: items sharing one always share a solver ("": found from where they sit)
     # rest size factors reached by the end of sewing (Marvelous Designer's shrinkage): weft across
     # the pattern (u), warp along it (v). A belt cut loose enough to start clear of the layers
     # under it shrinks across to cinch them.
@@ -355,13 +349,13 @@ class Garment:
     shrink_warp: float = 1.0
     tacks: list[Tack] = field(default_factory=list)
     # inflation pressure [Pa] pushing every face outward (away from the garment's middle): a closed
-    # garment puffs up like a pillow or a puffer jacket's baffles (ZOZO only)
+    # garment puffs up like a pillow or a puffer jacket's baffles
     pressure: float = 0.0
     # layer order (Marvelous Designer's layers): 0 next to the body, higher numbers outside. A garment
     # starts clear of every lower layer under it (pushed out where its placement cut into one), and the
     # solver keeps the layers in order from there
     layer: int = 0
-    # cloth thickness the contact keeps around this garment [m] (ZOZO's contact offset): stacked layers
+    # cloth thickness the contact keeps around this garment [m] (the contact offset): stacked layers
     # sit this far apart, as thick wool over a shirt does. 0: the solver's thin default
     contact_offset: float = 0.0
     fasteners: list[Fastener] = field(default_factory=list)  # rivets, grommets, studs, spikes
@@ -412,8 +406,6 @@ class Strap:
     across: Vec3 | None = None  # default: horizontal, perpendicular to the strap
     resolution: float = 0.01
     solver: str = "cloth"
-    pin: str = ""  # cloth solver for this item's whole contact group: vbd, zozo or nedo ("": auto, cloth/groups.py)
-    group: str = ""  # contact group name: items sharing one always share a solver ("": found from where they sit)
     path: tuple[Vec3, ...] = ()
     holes: tuple[tuple[float, float], ...] = ()  # (distance from start, size): square holes on the centre line
     tear: float = 0.0  # as a garment's
@@ -445,8 +437,6 @@ class Hardware:
     density: float | None = None  # overrides the material's density [kg/m^3]
     velocity: Vec3 = (0.0, 0.0, 0.0)
     solver: str = "cloth"
-    pin: str = ""  # cloth solver for this item's whole contact group: vbd, zozo or nedo ("": auto, cloth/groups.py)
-    group: str = ""  # contact group name: items sharing one always share a solver ("": found from where they sit)
     shape: str = "box"
     bar: float = 0.004  # frame: width of its bars [m]
     slots: int = 1  # frame: 1 (a loop) or 2 (a slide with a centre bar)
@@ -578,7 +568,7 @@ class Snap:
     (``b_where`` empty: the point of it nearest the first half). With ``engage_time`` the snap shuts at
     that time [s]; without, it shuts by itself the first time its halves come within ``distance`` of
     each other. The halves are then drawn together at a steady pace and held with ``stiffness`` [N/m].
-    ``release_time`` opens it again. Solved on the ZOZO backend.
+    ``release_time`` opens it again.
     """
 
     name: str
@@ -620,7 +610,7 @@ class HairObject:
     ``stiffness`` scales Young's modulus, ``substeps`` per frame. ``hair_friction``/``hair_volume``/
     ``hair_squash`` are hair touching hair (H7a). ``represents``: real hairs per guide (H7c-2).
     ``fur``: film-density fibres made from the simulated guides every frame (H8), shown in the viewport.
-    ``cloth_rests_on_hair``: under a two-way (lagged) VBD cloth, the cloth also collides with the hair's volume
+    ``cloth_rests_on_hair``: under a two-way (lagged) cloth, the cloth also collides with the hair's volume
     (a shell round the outermost fibres, remade at every handover), so a hood rests on the hair instead of
     draping between guides onto the skin (#365). Hair Object version 2 turns it on; version 1 and hair saved
     before it keep it off.
@@ -639,7 +629,7 @@ class HairObject:
     represents: float = 1.0  # real hairs per simulated guide: scales what the hair pushes on other solvers
     dry_time: float = 1200.0  # s for wet hair to dry in air (H7d, water -> hair "field")
     fur: int = 0  # render fibres made from the guides each frame for the viewport and renders (H8); 0 = guides only
-    cloth_rests_on_hair: bool = False  # two-way VBD cloth collides with the hair's volume (Hair Object v2 sets it)
+    cloth_rests_on_hair: bool = False  # two-way cloth collides with the hair's volume (Hair Object v2 sets it)
     groom: str = ""  # key of the cooked groom (fibres + body) in memory (hair/cooked.py); a regroom changes it
     solver: str = "hair"
 

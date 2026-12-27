@@ -123,7 +123,6 @@ def test_a_sword_cuts_a_hanging_sheet_and_the_run_resumes_the_same(vulkan):
     s = _hanging(cut_by="sword")
     a = Simulation(s)
     c = a.solvers["cloth"]
-    assert type(c).__name__ == "UnifiedClothSolver" and "can tear" in a.cloth_plan.groups[0].reason
     whole = c.triangles("flag").copy()
     a.step(2)
     arrays, scalars = K.snapshot(a)
@@ -155,14 +154,6 @@ def test_the_cache_keeps_the_torn_triangles(tmp_path, vulkan):
     last = gather(e)["flag"]
     assert len(first["triangles"]) == len(last["triangles"]) and not np.array_equal(first["triangles"], last["triangles"])
     assert last["panels"][0][0] == "f"
-
-
-def test_a_pinned_solver_that_cannot_tear_says_so():
-    from orrunfx.cloth.groups import plan
-
-    s = _hanging(tear=1.0, pin="vbd")
-    p = plan(s, available={"vbd": True, "unified": True})
-    assert any("will not tear" in n for n in p.notes)
 
 
 def _pulled(far, **k):

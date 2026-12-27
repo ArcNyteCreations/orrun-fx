@@ -175,11 +175,10 @@ def _tube_garment(name, r, layer=0, offset=0.0, z0=0.85, height=0.3, res=0.03):
                    contact_offset=offset)  # fmt: skip
 
 
-def _body_scene(backend, coat_layer=1, shirt_offset=0.0):
+def _body_scene(coat_layer=1, shirt_offset=0.0):
     from orrunfx.scene.scene import MeshCollider
 
     s = Scene()
-    s.settings.cloth_backend = backend
     s.settings.gravity = (0.0, 0.0, 0.0)
     pts, tris = box_obstacle((0.0, 0.0, 1.0), (0.10, 0.08, 0.35))
     s.add(MeshCollider("body", points=[tuple(map(float, x)) for x in pts], triangles=[tuple(map(int, x)) for x in tris]))
@@ -200,10 +199,11 @@ def _outside(c, inner, outer):
     return np.einsum("ij,ij->i", (xo - q)[over, :2], out[over])
 
 
-def test_vbd_starts_the_outer_layer_outside():
+@pytest.mark.usefixtures("vulkan")
+def test_the_solver_starts_the_outer_layer_outside():
     from orrunfx.core.simulation import Simulation
 
-    sim = Simulation(_body_scene("vbd"))
+    sim = Simulation(_body_scene())
     try:
         c = sim.solvers["cloth"]
         assert c.layer_push["coat"] > 0.01 and c.layer_push["shirt"] == 0.0
@@ -212,15 +212,12 @@ def test_vbd_starts_the_outer_layer_outside():
         sim.close()
 
 
-@pytest.mark.zozo
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
-def test_zozo_keeps_a_coat_placed_inside_a_shirt_outside_it():
+@pytest.mark.gpu  # minutes on a processor
+def test_keeps_a_coat_placed_inside_a_shirt_outside_it():
     from orrunfx.core.simulation import Simulation
-    from orrunfx.solvers import cloth_zozo as Z
-
-    if not Z.available()[0]:
-        pytest.skip("ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
-    sim = Simulation(_body_scene("zozo"))
+    sim = Simulation(_body_scene())
     try:
         c = sim.solvers["cloth"]
         assert _outside(c, "shirt", "coat").min() > LAYER_CLEARANCE * 0.9
@@ -233,17 +230,14 @@ def test_zozo_keeps_a_coat_placed_inside_a_shirt_outside_it():
         sim.close()
 
 
-@pytest.mark.zozo
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
-def test_zozo_contact_offset_keeps_layers_apart_by_their_thickness():
+@pytest.mark.gpu  # minutes on a processor
+def test_contact_offset_keeps_layers_apart_by_their_thickness():
     from orrunfx.core.simulation import Simulation
-    from orrunfx.solvers import cloth_zozo as Z
-
-    if not Z.available()[0]:
-        pytest.skip("ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
     gaps = []
     for offset in (0.0, 0.005):
-        sim = Simulation(_body_scene("zozo", shirt_offset=offset))
+        sim = Simulation(_body_scene(shirt_offset=offset))
         try:
             sim.step(24)
             gaps.append(float(np.median(_outside(sim.solvers["cloth"], "shirt", "coat"))))
@@ -282,17 +276,15 @@ def _lumpy_body(nu=96, nv=50, z0=0.80, z1=1.30):
     return np.vstack([pts, [[0, 0, z0], [0, 0, z1]]]), np.array(tris)
 
 
-@pytest.mark.zozo
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
-def test_zozo_silk_lies_flush_on_a_lumpy_bodysuit_and_onto_the_skin_through_its_cut_out():
+@pytest.mark.gpu  # minutes on a processor
+def test_silk_lies_flush_on_a_lumpy_bodysuit_and_onto_the_skin_through_its_cut_out():
     """Layers only set the start: a silk top (layer 1) over a tight bodysuit (layer 0) on a lumpy body takes
-    the lumps, rests one contact gap off the suit, and drops toward the skin where the suit is cut away."""
+    the lumps, rests one thickness off the suit, and drops toward the skin where the suit is cut away."""
+    from orrunfx.cloth import materials as mats
     from orrunfx.core.simulation import Simulation
     from orrunfx.scene.scene import MeshCollider, Seam
-    from orrunfx.solvers import cloth_zozo as Z
-
-    if not Z.available()[0]:
-        pytest.skip("ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
 
     def tube(name, r, z0, height, layer, offset, material, holes=None):
         w = np.pi * r - 0.015  # u = 0 faces -y (angle -pi/2), where the cut-out is
@@ -304,7 +296,6 @@ def test_zozo_silk_lies_flush_on_a_lumpy_bodysuit_and_onto_the_skin_through_its_
 
     suit_off, silk_off = 0.0015, 0.0008
     s = Scene()
-    s.settings.cloth_backend = "zozo"
     pts, tris = _lumpy_body()
     s.add(MeshCollider("body", points=[tuple(map(float, x)) for x in pts], triangles=[tuple(map(int, x)) for x in tris]))
     s.garments.append(tube("suit", 0.145, 0.88, 0.34, 0, suit_off, "spandex", holes=[(0.0, HOLE[1] - 0.88, HOLE[2])]))
@@ -326,8 +317,8 @@ def test_zozo_silk_lies_flush_on_a_lumpy_bodysuit_and_onto_the_skin_through_its_
     in_hole = mid & (np.abs(hole_u) < HOLE[2] / 2 - 0.015) & (np.abs(z - HOLE[1]) < HOLE[2] / 2 - 0.015)
     on_suit = mid & ~lump & (d_suit < 0.01)
     assert lump.sum() > 20 and in_hole.sum() > 5 and on_suit.sum() > 200
-    gap = min(1.0e-3, 0.25 * 0.015)  # ZOZO's contact gap at this resolution (cloth_zozo sets it)
-    flush = suit_off + silk_off + gap + 0.0007  # the two layers' thickness and the contact gap
+    half = 0.5 * (mats.sheet("spandex").thickness + mats.sheet("silk").thickness)
+    flush = suit_off + silk_off + half + 0.0007  # as far apart as the two layers are thick, and the bend of a 15 mm mesh over a lump
     # over the lumps it sits on the suit as flush as anywhere, and takes the lumps' full height
     assert np.percentile(d_suit[lump], 90) < flush, np.percentile(d_suit[lump], 90)
     assert abs(np.median(r_over[lump]) - np.median(r_over[on_suit])) < 0.001
@@ -375,21 +366,6 @@ def test_a_belt_is_laid_no_closer_than_the_solver_starts_from():
               for k, (n, x, t) in enumerate((("coat", coat, ct), ("belt", belt, bt)))]  # fmt: skip
     lay_over(sheets, [])
     assert np.linalg.norm(belt - closest_on_triangles(belt, coat, ct), axis=1).min() >= 0.003 + CLOSE - 1e-9
-
-
-def test_a_refused_start_says_what_runs_through_what():
-    from types import SimpleNamespace as N
-
-    from orrunfx.solvers import cloth_zozo
-
-    solver = next(c for c in vars(cloth_zozo).values() if isinstance(c, type) and hasattr(c, "_nearest_pairs"))
-    flat = np.array([[0.0, 0, 0], [1, 0, 0], [0, 1, 0]])
-    up = np.array([[0.2, 0.2, -0.5], [0.3, 0.2, 0.5], [0.2, 0.3, 0.5]])
-    t = np.array([[0, 1, 2]])
-    meshes = {"shirt": N(positions=flat, triangles=t), "belt": N(positions=up, triangles=t), "scarf": N(positions=flat + [0, 0, 2.0], triangles=t)}
-    garments = [N(name=n, contact_offset=0.0) for n in meshes]
-    said = solver._nearest_pairs(N(_carried=lambda g, m: [], bodies={}), garments, meshes)
-    assert said.startswith("shirt runs through belt (2 triangles) at (") and "scarf runs" not in said and "itself" not in said
 
 
 def test_one_garment_never_starts_nearer_to_itself_than_it_is_thick():

@@ -47,7 +47,7 @@ def test_self_test_reports_components(home, tmp_path):
     report = tmp_path / "r.json"
     assert M.main(["--self-test", str(report)]) == 0
     comps = json.loads(report.read_text())["checks"]["components"]["result"]
-    assert "zozo" in comps and comps["zozo"]["installed"] is False
+    assert "blender" in comps and comps["blender"]["installed"] is False
     # the character core steps the stub arm on the CPU
     char = json.loads(report.read_text())["checks"]["character"]
     assert char["ok"], char
@@ -63,39 +63,3 @@ def test_frozen_self_test_insists_on_bundled_components(home, tmp_path, monkeypa
     assert M.main(["--self-test", str(report)]) == 1
     err = json.loads(report.read_text())["checks"]["components"]["error"]
     assert "steam-audio" in err
-
-
-def test_zozo_check_child_reports(tmp_path, monkeypatch):
-    from orrunfx.solvers import cloth_zozo
-
-    monkeypatch.setattr(cloth_zozo, "available", lambda: (False, "ZOZO at C:/z does not load: boom"))
-    out = tmp_path / "z.json"
-    assert M.zozo_check(str(out)) == 1
-    assert "boom" in json.loads(out.read_text())["why"]
-    monkeypatch.setattr(cloth_zozo, "available", lambda: (True, "ZOZO contact solver at C:/z"))
-    assert M.zozo_check(str(out)) == 0
-
-
-def test_zozo_loads_runs_in_a_child_and_reports_its_answer(monkeypatch, tmp_path):
-    # no ZOZO here: the child says so, and the parent passes the reason on. Empty component folders, so a ZOZO
-    # installed on the machine (the 4090 runner has one) is not found either.
-    monkeypatch.delenv("ORRUNFX_ZOZO_ROOT", raising=False)
-    monkeypatch.setenv("ORRUNFX_COMPONENTS_HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("ORRUNFX_BUNDLED_COMPONENTS", str(tmp_path / "bundled"))
-    with pytest.raises(RuntimeError, match="not found"):
-        M.zozo_loads(timeout=60)
-
-
-def test_a_hanging_zozo_load_is_killed_and_shows_its_stack(monkeypatch, tmp_path):
-    import subprocess
-
-    def fake_run(cmd, timeout, **k):
-        out = cmd[-1]
-        Path(out + ".stack").write_text('File "frontend/__init__.py", line 646 in _load_rust')
-        raise subprocess.TimeoutExpired(cmd, timeout)
-
-    from pathlib import Path
-
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    with pytest.raises(RuntimeError, match="_load_rust"):
-        M.zozo_loads(timeout=1)

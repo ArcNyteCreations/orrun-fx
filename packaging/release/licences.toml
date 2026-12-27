@@ -82,42 +82,6 @@ why = "License field holds only the copyright line; LICENSE in the wheel is BSD-
 [override.manifold3d]
 licence = "Apache-2.0"
 why = "classifier only; LICENSE is Apache-2.0"
-[override.ptyprocess]
-licence = "ISC"
-why = "classifier only"
-[override.pytetwild]
-licence = "MPL-2.0"
-why = "classifier only; wraps fTetWild (MPL-2.0)"
-[override.comm]
-licence = "BSD-3-Clause"
-why = "License field 'BSD 3-Clause License'"
-[override.ipywidgets]
-licence = "BSD-3-Clause"
-why = "License field 'BSD 3-Clause License'"
-[override.widgetsnbextension]
-licence = "BSD-3-Clause"
-why = "License field 'BSD 3-Clause License'"
-[override.jupyterlab-widgets]
-licence = "BSD-3-Clause"
-why = "classifier BSD; LICENSE is BSD-3-Clause"
-[override.traitlets]
-licence = "BSD-3-Clause"
-why = "License field 'BSD 3-Clause License'"
-[override.ipydatawidgets]
-licence = "BSD-3-Clause"
-why = "License field 'BSD'; LICENSE.txt is BSD-3-Clause"
-[override.traittypes]
-licence = "BSD-3-Clause"
-why = "License field 'BSD'; LICENSE is BSD-3-Clause"
-[override.prompt-toolkit]
-licence = "BSD-3-Clause"
-why = "classifier BSD; LICENSE is BSD-3-Clause"
-[override.tqdm]
-licence = "MPL-2.0 AND MIT"
-why = "License field 'MPL-2.0 AND MIT'"
-[override.asttokens]
-licence = "Apache-2.0"
-why = "License field 'Apache 2.0'"
 [override.opentimelineio]
 licence = "Apache-2.0"
 why = "License field 'Apache 2.0 License'"
