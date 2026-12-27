@@ -11,7 +11,7 @@ import numpy as np
 from .fit import tape
 from .outfit import EASE, Frame, Outfit, round_limb
 
-FOLDS = 0.06  # [m] cloth in folds stands this much further out than it was cut
+FOLDS = 0.08  # [m] cloth in folds stands this much further out than it was cut
 LEVELS = ("chest", "waist", "hips", "upper arm", "forearm", "thigh", "knee", "calf")
 CUT_AS = {"upper arm": "sleeve", "forearm": "wrist", "thigh": "leg", "knee": "leg", "calf": "leg"}
 

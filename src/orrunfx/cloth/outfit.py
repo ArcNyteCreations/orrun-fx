@@ -439,6 +439,11 @@ class Frame:
         """How far round the body is at height ``z``, arms left out (None: a box mannequin)."""
         return None
 
+    def round_at(self, z: float) -> float:
+        """What a tape round the waist or the hips reads at height ``z``, on a box mannequin too."""
+        a, b = self.waist if z >= self.z_hip else self.pelvis
+        return self.girth(z) or 4.0 * (a + b)
+
     def leg_girth(self, z: float) -> float | None:
         """How far round one leg is at height ``z`` (None: a box mannequin)."""
         return None
@@ -683,6 +688,7 @@ class Block:
         return (self.va + self.hw * self.va / self.fh) if self.fh > 1e-6 else None
 
 
+MAIL_OPENS = 1.2  # mail hangs with its rings open this much across: it is cut that much narrower
 LEAST_PUSH = 0.5  # a sleeve starts pushed together along the arm to no less than this share of its length
 SLIT = 0.02  # left open at the seam where a piece starts all but closed round what is under it [m]
 CUFF = 0.07  # how tall a cuff is, on a person 1.75 m tall [m]
@@ -738,7 +744,8 @@ def round_limb(f: Frame, path: np.ndarray | None, t0: float, t1: float) -> float
 
 def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -> Block:
     """``trunk``, ``arm``: how thick the tops worn under this one are there [m]; it is cut that much wider, as a coat is for a jacket."""
-    W = (o.body.chest + EASE["chest"][p.fit]) / 2 + math.pi * trunk
+    opens = MAIL_OPENS if (p.material or "").startswith("mail") else 1.0
+    W = ((o.body.chest + EASE["chest"][p.fit]) / 2 + math.pi * trunk) / opens
     z_top = f.z_shoulder + 0.04
     z_hem = f.hem_z(p.length or "hip")
     # the length is measured down the front from the shoulder seam, which ends up on top of the
@@ -763,11 +770,12 @@ def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -
         drop = min(max(high - low, 0.03), 0.12)
     # sleeve cut first: the armhole is drafted to take the sleeve cap
     scale, snug, under = o.body.height / 1.75, p.sleeve_fit or p.fit, 2 * math.pi * arm
-    wc = 8 * f.arm_r + EASE["sleeve"][snug] + under
+    wc = (8 * f.arm_r + EASE["sleeve"][snug] + under) / opens
     cap_h = 0.08
     wrist = wc * (0.85 if p.sleeves == "long" else 0.97)
     if base is not None:  # a real shoulder: the armhole goes round it with room to move, and the sleeve's cap is cut to the armhole
         half = (ARMHOLE * o.body.chest + EASE["armhole"][p.fit] * scale) / 2 + math.pi * max(trunk, arm)
+        half /= math.sqrt(opens)  # (across the arm it opens, along it it doesn't)
         cap_h = min(max(math.sqrt(max(half * half - wc * wc / 4, 0.0)), cap_h), 0.15 * scale)
         wc = max(wc, 2 * math.sqrt(half * half - cap_h * cap_h))
     cap = math.hypot(wc / 2, cap_h)
@@ -776,7 +784,7 @@ def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -
     va = h - drop - dv
     if va < 0.08:
         raise OutfitError(f"top: length {p.length!r} is too short for the armholes")
-    flare = p.flare if p.flare is not None else {"waist": 0.0, "hip": 0.0, "thigh": 0.03, "knee": 0.08, "calf": 0.12, "ankle": 0.15}[p.length or "hip"]
+    flare = p.flare if p.flare is not None else {"waist": 0.0, "hip": 0.0, "thigh": 0.03 if p.fit != "fitted" else 0.0, "knee": 0.08, "calf": 0.12, "ankle": 0.15}[p.length or "hip"]
     length = {"none": 0.0, "short": 0.16 * scale, "elbow": 0.24 * scale, "forearm": 0.32 * scale, "long": f.arm_len - 0.20}[p.sleeves]
     if base is not None and p.sleeves == "long":  # the cap's top lies at the shoulder joint; a bent elbow takes up a little
         length = f.arm_len - cap_h + (0.03 - (CUFF if p.cuffs == "band" else 0.0)) * scale
@@ -786,16 +794,16 @@ def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -
         for v in np.arange(0.0, 0.85 * length, 0.02):
             t, share = length + cap_h - v, v / length
             round_it = max((round_limb(f, f.arm_path(s), t, t + 0.01) for s in ("l", "r") if f.arm_path(s) is not None), default=0.0) if t < f.arm_len else 0.0
-            wrist = max(wrist, (round_it + room - wc * share) / (1.0 - share) if round_it else 0.0)
+            wrist = max(wrist, ((round_it + room) / opens - wc * share) / (1.0 - share) if round_it else 0.0)
         wrist = min(max(wrist, 0.5 * wc), wc)
     b = Block(h, z_top, W / 2, va, flare * va, inset, drop, neck_half, {"round": 0.09, "v": 0.15, "boat": 0.03}[p.neckline], 0.03,
               wc, cap_h, wrist, length, scale)  # fmt: skip
     if f.girth(f.z_waist) is not None and p.sides != "open":
-        _shape(b, p, f, z_hem, trunk, flare)
+        _shape(b, p, f, z_hem, trunk, flare, opens)
     return b
 
 
-def _shape(b: Block, p: Piece, f: Frame, z_hem: float, trunk: float, flare: float) -> None:
+def _shape(b: Block, p: Piece, f: Frame, z_hem: float, trunk: float, flare: float, opens: float) -> None:
     """Take a top in at the waist and let it out over the hips, as a tailor's side seams do."""
     levels = [f.z_hip - 0.10 * b.scale, f.z_waist, f.z_chest + 0.02]
     z = np.linspace(z_hem, z_hem + b.va, 60)
@@ -805,6 +813,7 @@ def _shape(b: Block, p: Piece, f: Frame, z_hem: float, trunk: float, flare: floa
         round_it[seat] = np.maximum.accumulate(round_it[seat][::-1])[::-1]
     ease = np.interp(z, levels, [EASE[k][p.fit] for k in ("hips", "waist", "chest")])
     need = (round_it + ease) / 4 + math.pi / 2 * trunk + flare * np.clip(f.z_hip - z, 0.0, None)
+    need /= opens
     need = np.minimum(need, np.where(z - z_hem > 0.8 * b.va, b.hw, np.inf))
     got = least_curve(lambda v: np.interp(z_hem + v, z, need), b.va, b.hw)
     if got is not None:
@@ -859,6 +868,11 @@ def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
         Seam("front", E["side_p"], "back", E["side_n"]), Seam("front", E["side_n"], "back", E["side_p"]),
         Seam("front", E["shoulder_p"], "back", E["shoulder_n"]), Seam("front", E["shoulder_n"], "back", E["shoulder_p"]),
     ]  # fmt: skip
+    if o.character and out.garments:
+        from . import tailor
+
+        own = max(lay_sleeve(p, f, b, s)[2] for s in ("l", "r")) if p.sleeves != "none" else 0.0
+        tailor.round_what_is_under(f, b, panels, z_of, own)
     if p.sleeves != "none":
         holes = {"l": (("front", E["arm_p"]), ("back", E["arm_n"])), "r": (("front", E["arm_n"]), ("back", E["arm_p"]))}
         _sleeves(p, f, b, mat, holes, panels, seams)
@@ -929,12 +943,13 @@ def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, 
             # on a real arm the tube follows the arm's own line, round the elbow: the row at pattern
             # height v goes round the arm (end - push * v) along it from the shoulder
             sleeve.spine = spine(path, end, t_side, push)
-            if not mat.startswith("mail"):
+            if least or not mat.startswith("mail"):
                 # half open, its end slides off beside the wrist and is sewn shut there, and a sleeve under this one hangs out below the
-                # arm. So the tube starts all but closed, wider than it is cut, and draws in (mail can't be stretched). At the armpit it
+                # arm. So the tube starts all but closed, wider than it is cut, and draws in (mail only as wide as its rings open). At the armpit it
                 # stays open
                 low = length - 0.12 * b.scale
                 sleeve.wide = [*((v, round_tube(r_s, wrist + (wc - wrist) * v / length)) for v in (0.0, 0.5 * low, low)), (low + 0.10 * b.scale, 1.0)]
+                sleeve.wide = [(v, min(w, widest_start(mat))) for v, w in sleeve.wide]
         panels.append(sleeve)
         seams.append(Seam(f"sleeve_{side}", 1, f"sleeve_{side}", 4))  # underarm
         # cap halves to the front and back armholes of this side
@@ -947,6 +962,11 @@ def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, 
         seams.append(Seam(f"sleeve_{side}", 3 if to_front else 2, back, e_back))
         laid[side] = (r_s, end)
     return laid
+
+
+def widest_start(material: str) -> float:
+    """How many times wider than cut a panel of this may start: cloth draws in again, mail's rings only open so far."""
+    return 0.94 * mats.sheet(material).open_weft if material.startswith("mail") else math.inf
 
 
 def round_tube(r: float, width: float) -> float:
@@ -1224,7 +1244,7 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
             # front panels: u is world x; back panels: u is -x
             sign = sx if front else -sx
             outline = [(sign * xx, vv) for xx, vv in outlines[side]]
-            pn = _wrap_panel(f"{side}_{leg}", outline, mat, f, front, R, None, L + rise, z_top)
+            pn = _wrap_panel(f"{side}_{leg}", outline, mat, f, front, R, None, L + rise, z_top - (0.008 if real else 0.0))  # (a crotch is found to the next centimetre up)
             if bent.get(side):
                 pn.curves = [(e, sign * a, va, sign * b_, vb) for e, a, va, b_, vb in bent[side]]
             lx, ly, a, b = f.leg_at(f.z_crotch - drop - 0.035)
@@ -1390,8 +1410,11 @@ def _belt(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
             zc, z_lo, z_hi = zc - drop, z_lo - drop, z_hi - drop
             girdle = _girdle(f, out, z_lo, z_hi)
         R = float(girdle(0.0))
-    # cinch to the waist plus room for what lies between (the top gathers into folds under it)
-    target = 4 * (f.waist[0] + f.waist[1]) + 0.25
+    # cinch to the waist plus room for what lies between (the clothes under it, and the folds they gather into), but never
+    # so wide that it could drop over the hips once those folds settle
+    waist, hips = f.round_at(zc), max(f.round_at(z) for z in np.linspace(f.z_crotch + 0.01, zc, 16))
+    under = sum(max(mats.sheet(q.material).thickness for q in g.panels) for g in out.garments)
+    target = waist + min(0.25, max(0.08, 0.6 * (hips - waist))) + 2 * math.pi * under
     up = np.array([0.0, 0.0, 1.0])
     out_v = np.array([0.0, 1.0, 0.0])
     rot = _frame_matrix(np.cross(up, out_v), up, out_v)
@@ -1406,7 +1429,7 @@ def _belt(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
         path = np.column_stack([f.cx + r * np.sin(phis), f.cy - r * np.cos(phis)])  # angle 0 = front, +x next
         arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))])
         L = float(arc[-1]) - 1e-4
-        shrink = min(1.0, max(0.5, target / (L - tail)))
+        shrink = min(1.0, max(0.3, target / (L - tail)))
         outline = [(-L / 2, 0.0), (L / 2, 0.0), (L / 2, hb), (-L / 2, hb)]
         s_through = float(np.interp(2 * math.pi, phis, arc))  # where the band passes through the frame
         prong, hole = 0.003, 0.007
@@ -1433,7 +1456,7 @@ def _belt(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
             path = np.column_stack([f.cx + r * np.sin(phis), f.cy - r * np.cos(phis)])
             arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))])
             L, tail_at = float(arc[-1]) - 1e-4, np.zeros(len(phis), bool)
-        shrink = min(1.0, max(0.5, target / L))
+        shrink = min(1.0, max(0.3, target / L))
         outline = [(-L / 2, 0.0), (L / 2, 0.0), (L / 2, hb), (-L / 2, hb)]
         panel = Panel("band", outline, position=(f.cx, f.cy + R, z_lo), rotation=rot, wrap_radius=R, material=mat,
                       path=None if path is None else [tuple(round(float(c), 6) for c in q) for q in path])  # fmt: skip
