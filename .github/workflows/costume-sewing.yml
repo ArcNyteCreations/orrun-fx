@@ -26,11 +26,11 @@ jobs:
       matrix:
         include:
           - {costume: knight, who: man}
-          - {costume: robe_cape, who: woman}
           - {costume: shirt_trousers, who: woman}
           - {costume: gambeson, who: woman}
           - {costume: mail, who: woman}
           - {costume: layers, who: woman}
+          - {costume: coat, who: man}
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONUNBUFFERED: "1"

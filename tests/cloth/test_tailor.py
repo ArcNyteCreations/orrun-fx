@@ -381,6 +381,9 @@ def test_a_cloak_thrown_back_is_pinned_round_the_neck(people):
     start = np.array([gm.positions[gm.panel_edges[k][int(a.where.split(":")[1])][0]] for a in pins])
     way = [start + u * (at - start) for u in np.linspace(0.0, 1.0, 21)]
     assert min(np.linalg.norm(p[:, None] - skin[None], axis=2).min() for p in way) > 0.012  # drawn in below the chin, not through the jaw
+    from orrunfx.solvers.skin_folds import folded_over
+
+    assert not np.any(folded_over(np.asarray(gm.positions), np.asarray(gm.triangles), np.ones(len(gm.positions), bool)))  # nor through the cloak
 
 
 def test_a_knights_cloth(people):
@@ -550,6 +553,48 @@ def test_trousers_go_in_from_the_hips_to_the_waist(people):
             on = np.abs(rest[:, 1] - (rest[:, 1].max() - (z_top - z))) < 0.022
             cut = sum(np.ptp(rest[on & (of == i), 0]) for i in range(4))
             assert f.girth(z) < cut < f.girth(z) + 0.16, (who, z)
+
+
+def test_each_layer_goes_over_the_one_below(people):
+    """Cut from the body alone, a mail shirt was too narrow for the quilted coat under it, which came out through its side seam; and a
+    loose shirt was strained inside a close coat."""
+    from orrunfx.cloth import tailor
+
+    e = engine_with(people, "Ann")
+    for words in ("a linen shirt, a quilted canvas gambeson", "a quilted canvas gambeson, a mail hauberk"):
+        e.dress(words, character="Ann")
+        o = O.Outfit.from_dict(e.scene.outfits[-1]["spec"])
+        f = O.character_frame(e.scene, o)
+        rows = []
+        for g in [g for g in e.scene.garments if any(q.name == "back" for q in g.panels)]:
+            p = next(p for p in o.pieces if g.name.endswith("_" + (p.name or "top")))
+            gm = build(g)
+            k = np.asarray(gm.vertex_panel) == [q.name for q in g.panels].index("back")
+            rest, hem = np.asarray(gm.rest)[k], f.hem_z(p.length)
+            opens = O.MAIL_OPENS if (p.material or "").startswith("mail") else 1.0
+            rows.append((p, [2 * opens * np.ptp(rest[np.abs(rest[:, 1] - (z - hem)) < 0.022, 0]) for z in (f.z_waist, f.z_waist + 0.04)]))
+        (inner, a), (_, b) = rows
+        for x, y in zip(a, b, strict=True):
+            assert x + 2 * math.pi * tailor.thick(inner) < y < x + 0.18, words
+
+
+@pytest.mark.parametrize("who", ["Ann", "Bo", "Cal"])
+def test_the_hand_cloth_meets_starts_at_the_wrist(people, who):
+    """It stood 20 cm round a 13 cm wrist, so no cuff could close; and a man's arms hang too steeply for his hands to be found by their reach."""
+    from orrunfx.solvers.skin_folds import mittens
+
+    e = engine_with(people, who)
+    e.dress("a linen shirt", character=who)
+    r = e.scene.outfits[-1]
+    f = O.character_frame(e.scene, O.Outfit.from_dict(r["spec"]))
+    skin, tris = W.at_rest(W.person(e.scene, r))
+    gloves = np.asarray(mittens(skin[None], tris, skin)[0][0])[len(skin) :]
+    assert len(gloves)
+    for side, way in (("l", 1.0), ("r", -1.0)):
+        path = f.arm_path(side)
+        wrist, on = (np.array([np.interp(t, path[:, 0], path[:, k]) for k in (1, 2, 3)]) for t in (f.arm_len, f.arm_len + 0.02))
+        along = (gloves[way * gloves[:, 0] > 0] - wrist) @ ((on - wrist) / np.linalg.norm(on - wrist))
+        assert -0.035 < along.min() < 0.02 and along.max() > 0.1
 
 
 def test_side_seams_turn_at_a_narrow_waist(people):

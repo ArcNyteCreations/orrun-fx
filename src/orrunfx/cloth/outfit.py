@@ -792,8 +792,9 @@ def round_limb(f: Frame, path: np.ndarray | None, t0: float, t1: float) -> float
     return most
 
 
-def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -> Block:
-    """``trunk``, ``arm``: how thick the tops worn under this one are there [m]; it is cut that much wider, as a coat is for a jacket."""
+def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0, below: Callable | None = None) -> Block:
+    """``trunk``, ``arm``: how thick the tops worn under this one are there [m]; it is cut that much wider, as a coat is for a jacket.
+    ``below``: how far round they are at a height [m], which it has to go over."""
     opens = MAIL_OPENS if (p.material or "").startswith("mail") else 1.0
     W = ((o.body.chest + EASE["chest"][p.fit]) / 2 + math.pi * trunk) / opens
     z_top = f.z_shoulder + 0.04
@@ -857,11 +858,11 @@ def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -
     b = Block(h, z_top, W / 2, va, flare * va, inset, drop, neck_half, {"round": 0.09, "v": 0.15, "boat": 0.03}[p.neckline], 0.03,
               wc, cap_h, wrist, length, scale)  # fmt: skip
     if f.girth(f.z_waist) is not None and p.sides != "open":
-        _shape(b, p, f, z_hem, trunk, flare, opens)
+        _shape(b, p, f, z_hem, trunk, flare, opens, below)
     return b
 
 
-def _shape(b: Block, p: Piece, f: Frame, z_hem: float, trunk: float, flare: float, opens: float) -> None:
+def _shape(b: Block, p: Piece, f: Frame, z_hem: float, trunk: float, flare: float, opens: float, below: Callable | None = None) -> None:
     """Take a top in at the waist and let it out over the hips, as a tailor's side seams do."""
     b.v_waist = f.z_waist - z_hem
     levels = [f.z_hip - 0.10 * b.scale, f.z_waist, f.z_chest + 0.02]
@@ -872,6 +873,8 @@ def _shape(b: Block, p: Piece, f: Frame, z_hem: float, trunk: float, flare: floa
         round_it[seat] = np.maximum.accumulate(round_it[seat][::-1])[::-1]
     ease = np.interp(z, levels, [EASE[k][p.fit] for k in ("hips", "waist", "chest")])
     need = (round_it + ease) / 4 + math.pi / 2 * trunk + flare * np.clip(f.z_seat - z, 0.0, None)
+    if below is not None:
+        need = np.maximum(need, np.array([below(h) for h in z]) / 4)
     need /= opens
     need = np.minimum(need, np.where(z - z_hem > 0.8 * b.va, b.hw, np.inf))
     darts = not p.quilt and opens == 1.0  # (they take in what the side seams can't, so the hem needn't swing out for the waist's sake)

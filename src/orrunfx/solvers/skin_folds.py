@@ -20,6 +20,7 @@ OWN = 0.15  # [m] skin this near a hand at rest belongs to its arm
 PACE = 0.005  # [m] skin gives this much more or less from one frame to the next, at most
 FLAKE = 24  # fewer triangles than this on their own are no skin
 HANDS = 0.78  # at rest the arms stand out from the body: this far out along their reach and on is hand
+WRIST = 0.28  # the wrist is no further from the widest part of the hand than this share of the arms' reach
 THIN = 0.035  # [m] parts thinner than this keep their shape
 CUFF = 0.03  # the arm reaches this much further into its mitten, so nothing slips in between
 BETWEEN = 20  # places on the way from one frame to the next where crossing skin is looked for
@@ -223,6 +224,27 @@ def _globe(rings: int = 32, turns: int = 48) -> tuple[np.ndarray, np.ndarray]:
     return p, t
 
 
+def _past_the_wrist(r: np.ndarray, side: float, reach: float) -> tuple[np.ndarray, np.ndarray]:
+    """Where the hand starts among the points at the end of an arm: the way along it and a point of the wrist. The wrist is the narrowest
+    place shortly before the widest one (the first points are cut off aslant and only look narrow)."""
+    mid = r.mean(0)
+    way = np.linalg.svd(r - mid, full_matrices=False)[2]
+    along = way[0] * (np.sign(way[0, 0]) * side or 1.0)
+    s, step = (r - mid) @ along, 0.02 * reach
+    starts = np.arange(s.min(), s.max(), step)
+    wide = np.full(len(starts), np.nan)
+    for i, a in enumerate(starts):
+        q = r[(s >= a) & (s < a + step)]
+        if len(q) > 4:
+            q = q - q.mean(0)
+            wide[i] = np.linalg.norm(q - np.outer(q @ along, along), axis=1).max()
+    if np.isnan(wide).all():
+        return along, mid + float(s.min()) * along
+    most = int(np.nanargmax(wide))
+    near = np.arange(max(most - round(WRIST / 0.02), 0), most + 1)
+    return along, mid + float(starts[near[np.nanargmin(wide[near])]]) * along
+
+
 def mittens(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """The body with each hand in a smooth mitten: ``(frames, triangles, rest)`` with the mittens' points after the skin's.
 
@@ -241,6 +263,10 @@ def mittens(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray) -> tuple[np.
     n = len(rest)
     for side in (1.0, -1.0):
         ids = np.flatnonzero(used & (side * x > HANDS * reach))
+        if len(ids) < 20:
+            continue
+        along, wrist = _past_the_wrist(rest[ids], side, reach)
+        ids = ids[(rest[ids] - wrist) @ along > 0.0]  # further up the arm, its hull stood off the wrist and no cuff could close
         r = rest[ids]
         if len(ids) < 20 or np.ptp(r[:, 1:], axis=0).max() > 0.5 * reach:  # not the end of an arm
             continue
@@ -265,7 +291,7 @@ def mittens(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray) -> tuple[np.
         more.append(np.stack([glove(np.asarray(f, float)[ids]) for f in frames]))
         extra.append(round_ + n)
         n += len(way)
-        drop |= (side * x[tris] > (HANDS + CUFF) * reach).all(1)
+        drop |= ((side * x[tris] > HANDS * reach) & ((rest[tris] - wrist) @ along > CUFF * reach)).all(1)
     if not more:
         return frames, tris, rest
     return (
