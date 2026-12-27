@@ -689,18 +689,19 @@ def _cubic(t) -> np.ndarray:
     return np.stack([(1 - t) ** 3, 3 * (1 - t) ** 2 * t, 3 * (1 - t) * t**2, t**3], -1)
 
 
-BENDS = (0.15, 0.33, 0.5, 0.7)  # how far along a seam its two ends can keep their direction
+BENDS = (0.15, 1 / 3, 0.5, 0.7)  # how far along a side seam its two ends can keep their direction
+LEG_BENDS = (1 / 3,)  # a leg's seams stay plain: bent harder they cut into the inner thigh
 
 
-def least_curve(need: Callable, long: float, end: float) -> tuple[float, tuple[float, float], tuple[float, float]] | None:
+def least_curve(need: Callable, long: float, end: float, bends: tuple[float, ...] = BENDS) -> tuple[float, tuple[float, float], tuple[float, float]] | None:
     """The narrowest cubic that is nowhere narrower than ``need(v)``, from v = 0 up to ``long``, where it is ``end`` wide: how wide it
     starts, and the two points (width, v) that bend it. None: there is none."""
     from scipy.optimize import linprog
 
     B = _cubic(np.linspace(0.0, 1.0, 40))
     best, found = np.inf, None
-    for a in BENDS:
-        for c in BENDS:
+    for a in bends:
+        for c in bends:
             v = long * (B @ (0.0, a, 1.0 - c, 1.0))
             if np.any(np.diff(v) <= 1e-4 * long):
                 continue
@@ -1134,7 +1135,7 @@ def _leg_line(f: Frame, z_hem: float, x: list, X: float, ease: float, flare: flo
         v = np.linspace(0.0, top, 60)
         half = np.array([f.leg_girth(z) + ease for z in z_hem + v]) / 4 + flare * np.clip(L - v, 0.0, None) / 2
         half = np.minimum(half, np.where(v > 0.8 * top, far, np.inf))
-        got = least_curve(lambda at, v=v, half=half: np.interp(at, v, half), top, far)
+        got = least_curve(lambda at, v=v, half=half: np.interp(at, v, half), top, far, LEG_BENDS)
         if got is None:
             return []
         lines.append((X + sg * got[0], *((X + sg * u, at) for u, at in got[1:])))
@@ -1159,8 +1160,10 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
         raise OutfitError("trousers: too short")
     rise_hip, rise = f.z_hip - f.z_crotch, z_top - f.z_crotch
     t = (f.z_crotch - z_hem) / max(f.z_crotch - f.z_ankle, 1e-6)  # how far down the leg the hem is
-    legs_round = [f.leg_girth(z) for z in (f.z_crotch - 0.02, f.z_ankle)]
-    thigh, ankle = (4 * (la + lb), 3.2 * (la + lb)) if legs_round[0] is None else legs_round
+    thigh, ankle = f.leg_girth(f.z_crotch - 0.02), f.leg_girth(f.z_ankle)
+    real = thigh is not None and ankle is not None
+    if thigh is None or ankle is None:
+        thigh, ankle = 4 * (la + lb), 3.2 * (la + lb)
     thigh = (thigh + ease) / 2  # front (or back) half of the leg, at the crotch
     hem_w = thigh + ((ankle + ease) / 2 - thigh) * min(t, 1.0) + (p.flare or 0.0) * L
     c = 0.006  # the centre seams start this far from the middle
@@ -1187,7 +1190,7 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
             (c, L + 0.05), (c - 0.3 * ext, L + 0.004), (c - ext, L - 0.005), (c - ext, L - drop),
         ]  # fmt: skip
         outlines[side] = x
-        if legs_round[0] is not None:
+        if real:
             bent[side] = _leg_line(f, z_hem, x, X, ease, p.flare or 0.0)
     E = _edges(["hem", "out_low", "out_hip", "out_waist", "waist", "centre", "crotch", "crotch_turn", "crotch_under", "crotch_low", "inseam"])
     v = np.linspace(0.0, L + rise, 60)
