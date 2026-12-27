@@ -177,6 +177,8 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         after = [("front", e, d, False) for e, d in ln[k:][::-1]]
     run += [("back", e, d, False) for e, d in _lengths(back, bn)[::-1]] + after
     panels.append(O._wrap_panel("back", back, mat, f, False, R, b.apex, b.h, b.z_top))
+    if o.character and out.garments and p.sides != "open" and not mat.startswith("mail"):
+        _round_what_is_under(f, b, panels, z_of, under)
     back_of = {"l": "n", "r": "p"}  # the back's +u is the wearer's right
     for s, (pn, e) in sides.items():
         if p.sides != "open":
@@ -189,7 +191,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
             band = _band(p, f, b)
             b.wrist = min(b.wc, GATHER * band)  # gathered into the band, no more than it can fold: past that it stretches the band
         holes = {s: ((pn, e["arm"]), ("back", B[f"arm_{back_of[s]}"])) for s, (pn, e) in sides.items()}
-        laid = O._sleeves(p, f, b, mat, holes, panels, seams, least=under + O.LAYER_GAP if under else 0.0)
+        laid = O._sleeves(p, f, b, mat, holes, panels, seams, least=under + O.LAYER_GAP if under else 0.0, under_arm=_padding(o, p, out)[0] + 0.04 * b.scale)
         if p.cuffs != "none":
             _cuffs(p, f, b, mat, laid, panels, seams, b.scale, band)
     O._orient(panels, seams)
@@ -295,6 +297,33 @@ def _girth(f, path, t0: float, t1: float) -> float:
     return most
 
 
+def _round_what_is_under(f, b, panels: list[Panel], z_of, under: float) -> None:
+    """Start a top's front and back all but meeting at the sides, up to where the arms come out between them: wide trousers would hang out
+    through the open sides, and be sewn in outside. Sewing draws them in. (Mail can't start stretched.)"""
+    v = np.linspace(0.0, b.va, 60)
+    z = np.asarray(z_of(v))
+    free = b.va
+    for side in ("l", "r"):
+        path = f.arm_path(side)
+        if path is None:
+            return
+        thick = np.maximum(path[:, 4], under)
+        r = np.array([O._cone_r(panels[0].wrap_radius, b.apex)(np.interp(h, z, v)) for h in path[:, 3]])
+        cross = np.abs(np.hypot(path[:, 1] - f.cx, path[:, 2] - f.cy) - r) < thick + 0.03
+        if cross.any():
+            free = min(free, float(np.interp((path[:, 3] - thick)[cross].min() - 0.03, z, v)))
+    taper = 0.10 * b.scale
+    if free < 2 * taper:
+        return
+    for q in panels:
+        rows = []
+        for at in np.linspace(0.0, free - taper, 4):
+            half, r = b.hw + b.fh * (1.0 - at / b.va), float(O._cone_r(q.wrap_radius, b.apex)(at))
+            turn = half / r if b.apex is None else math.atan2(half, b.apex - at) * b.apex / q.wrap_radius
+            rows.append((round(float(at), 5), round(max(1.0, (0.5 * math.pi - 0.5 * O.SLIT / r) / turn), 4)))
+        q.wide = [*rows, (round(free, 5), 1.0)]
+
+
 def _band(p, f, b) -> float:
     """How far round a band cuff is: both arms' wrists go in, and the arm where the cuff starts, with room to move."""
     tall, most = O.CUFF * b.scale, 0.0
@@ -312,13 +341,13 @@ def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band:
     for side, (r, hem) in laid.items():
         sleeve = next(q for q in panels if q.name == f"sleeve_{side}")
         path = f.arm_path(side)
-        over = bool(sleeve.spine) and len(sleeve.spine[0]) > 4  # it goes over another sleeve, and starts all but closed as this one does
+        over = bool(sleeve.wide)  # it goes over another sleeve, and starts all but closed as this one does
         if p.cuffs == "turned":  # a second tube outside the sleeve, sewn to its hem
             w0, w1 = b.wrist + 0.012, b.wrist + (b.wc - b.wrist) * tall / b.sleeve + 0.025
             q = [(-w0 / 2, 0.0), (w0 / 2, 0.0), (w1 / 2, tall), (-w1 / 2, tall)]
             cuff = Panel(f"cuff_{side}", q, position=sleeve.position, rotation=sleeve.rotation, wrap_radius=r + PLY, material=mat, spine=sleeve.spine)
             if over:
-                cuff.spine = O.closed_tube(sleeve.spine, r + PLY, [0.0, tall], [w0, w1])
+                cuff.wide = [(0.0, O.round_tube(r + PLY, w0)), (tall, O.round_tube(r + PLY, w1))]
             if sleeve.spine is None:
                 n = O.euler_matrix(sleeve.rotation)[:, 2]
                 cuff.position = _v3(np.asarray(sleeve.position, float) + n * PLY)
@@ -332,7 +361,7 @@ def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band:
             if path is not None:
                 cuff.spine = O.spine(path, hem + tall + 0.008, hem - 0.02)
                 if over:
-                    cuff.spine = O.closed_tube(cuff.spine, r, [0.0], [band])
+                    cuff.wide = [(0.0, O.round_tube(r, band)), (tall, O.round_tube(r, band))]
             panels.append(cuff)
             seams.append(Seam(cuff.name, 2, sleeve.name, 0, reverse=True))
         seams.append(Seam(cuff.name, 1, cuff.name, 3))

@@ -1,1 +1,1 @@
---who man,elder --only layers --minutes 55
+--who child,elder,man,woman --only layers --minutes 50

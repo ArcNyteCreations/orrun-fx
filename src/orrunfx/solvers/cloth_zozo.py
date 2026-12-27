@@ -1086,7 +1086,7 @@ class ZozoClothSolver:
             self._laid.add(g.name)
             self._ease_lock(o, fabrics[0].lock, np.asarray(gm.positions), flat, np.asarray(gm.triangles))
         self._rest[g.name] = (cut, flat)
-        if any(getattr(p, "rings", None) or getattr(p, "spine", None) or getattr(p, "path", None) for p in g.panels):
+        if any(getattr(p, "rings", None) or getattr(p, "spine", None) or getattr(p, "path", None) or getattr(p, "wide", None) for p in g.panels):
             self._laid.add(g.name)
         if g.name in self.starts or getattr(self, "layer_push", {}).get(g.name, 0.0) > 0:
             self._laid.add(g.name)  # pushed out over a lower layer: it starts stretched, and rests as cut

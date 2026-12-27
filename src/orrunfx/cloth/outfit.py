@@ -644,7 +644,8 @@ class Block:
         return (self.va + self.hw * self.va / self.fh) if self.fh > 1e-6 else None
 
 
-SLIT = 0.02  # left open under the arm where a sleeve over another starts [m]
+LEAST_PUSH = 0.5  # a sleeve starts pushed together along the arm to no less than this share of its length
+SLIT = 0.02  # left open at the seam where a piece starts all but closed round what is under it [m]
 CUFF = 0.07  # how tall a cuff is, on a person 1.75 m tall [m]
 
 
@@ -781,9 +782,9 @@ def lay_sleeve(p: Piece, f: Frame, b: Block, side: str) -> tuple[float, float, f
     return t0, push, max(f.arm_reach(side, t0, t0 + long + below) + clear, b.wc / (2 * math.pi * 0.9))
 
 
-def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, seams: list, least: float = 0.0) -> dict:
+def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, seams: list, least: float = 0.0, under_arm: float = 0.0) -> dict:
     """Both sleeves, sewn into ``holes`` (side: the front's and the back's (panel, edge)). ``least``: how wide the tubes start at least,
-    over sleeves under them. Returns each side's (tube radius, height along the arm of its hem)."""
+    over sleeves under them; ``under_arm``: how thick the clothes beneath lie at the armpit. Returns each side's (tube radius, height along the arm of its hem)."""
     wc, cap_h, wrist, length = b.wc, b.cap_h, b.wrist, b.sleeve
     q = [(-wrist / 2, 0.0), (wrist / 2, 0.0), (wc / 2, length), (0.0, length + cap_h), (-wc / 2, length)]
     laid = {}
@@ -791,6 +792,14 @@ def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, 
         j, d = f.joints[side], f.arm_dir[side]
         t_side, push, r_s = lay_sleeve(p, f, b, side)
         r_s, end = max(r_s, least), t_side + push * (length + cap_h)
+        path = f.arm_path(side)
+        if least and path is not None:
+            # over other sleeves the tube is wide, and cloth is bagged at the armpit: it starts further down the arm, pushed together more
+            lean = np.abs(np.gradient(path[:, 3], path[:, 0]))
+            hits = np.abs(path[:, 1] - f.cx) - r_s * np.minimum(lean, 1.0) < f.torso[0] + under_arm
+            clear = float(path[hits & (path[:, 0] < 0.5 * end), 0].max(initial=0.0))
+            t_side = min(max(t_side, clear - push * cap_h), end - LEAST_PUSH * (length + cap_h))
+            push = (end - t_side) / (length + cap_h)
         n = np.array([-d[2], 0.0, d[0]]) if d[0] > 0 else np.array([d[2], 0.0, -d[0]])
         n = (n if n[2] > 0 else -n) / np.linalg.norm(n)  # up and out
         yv = -d
@@ -799,18 +808,16 @@ def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, 
         pos = j + d * end + n * r_s
         sleeve = Panel(f"sleeve_{side}", [tuple(map(float, x)) for x in q], position=tuple(map(float, pos)),
                        rotation=rot, wrap_radius=r_s, material=mat)  # fmt: skip
-        path = f.arm_path(side)
         if path is not None:
             # on a real arm the tube follows the arm's own line, round the elbow: the row at pattern
             # height v goes round the arm (end - push * v) along it from the shoulder
             sleeve.spine = spine(path, end, t_side, push)
             if least and not mat.startswith("mail"):
                 # the sleeve under this one hangs loose below the arm: through an open seam it would hang out, and be sewn in outside. So
-                # the tube starts all but closed round it, wider than it is cut, and draws in (mail can't be stretched)
-                # near the armpit it stays open, clear of the cloth bagged there
-                heights = sorted({at[0] for at in sleeve.spine} | {length - 0.12 * b.scale, length - 0.02 * b.scale})
-                line = [(v, *(float(np.interp(v, *zip(*sorted((at[0], at[k]) for at in sleeve.spine), strict=True))) for k in (1, 2, 3))) for v in heights]
-                sleeve.spine = [(*at[:4], at[4] if at[0] <= length - 0.12 * b.scale else 1.0) for at in closed_tube(line, r_s, [0.0, length], [wrist, wc])]
+                # the tube starts all but closed round it, wider than it is cut, and draws in (mail can't be stretched). At the
+                # armpit it stays open
+                low = length - 0.12 * b.scale
+                sleeve.wide = [*((v, round_tube(r_s, wrist + (wc - wrist) * v / length)) for v in (0.0, 0.5 * low, low)), (low + 0.10 * b.scale, 1.0)]
         panels.append(sleeve)
         seams.append(Seam(f"sleeve_{side}", 1, f"sleeve_{side}", 4))  # underarm
         # cap halves to the front and back armholes of this side
@@ -825,12 +832,12 @@ def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, 
     return laid
 
 
-def closed_tube(line: list, r: float, v: list[float], width: list[float]) -> list[tuple[float, ...]]:
-    """A spine whose panel, ``width`` across at the pattern heights ``v``, starts wide enough to go round a tube of radius ``r`` but for a slit."""
-    return [(*at[:4], round(max(1.0, (2 * math.pi * r - SLIT) / float(np.interp(at[0], v, width))), 4)) for at in line]
+def round_tube(r: float, width: float) -> float:
+    """How many times wider than cut a row ``width`` across starts, to go round a tube of radius ``r`` but for a slit."""
+    return round(max(1.0, (2 * math.pi * r - SLIT) / width), 4)
 
 
-def spine(path: np.ndarray, hem: float, start: float, push: float = 1.0) -> list[tuple[float, ...]]:
+def spine(path: np.ndarray, hem: float, start: float, push: float = 1.0) -> list[tuple[float, float, float, float]]:
     """The line a sleeve is rolled round: the row at pattern height v goes round the arm ``hem - push * v`` along
     it from the shoulder."""
     along = np.unique(np.concatenate([path[:, 0], [max(start - 0.04, 0.0), min(hem + 0.04, path[-1, 0])]]))

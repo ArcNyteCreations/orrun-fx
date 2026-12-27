@@ -485,6 +485,25 @@ def test_a_sleeve_over_another_starts_all_but_closed_round_it(people, cuffs):
     assert alone["sleeve_l"] > 0.05 and all(0.005 < v < 0.03 for v in over.values()), (alone, over)
 
 
+def test_a_top_starts_all_but_closed_round_the_trousers_under_it(people):
+    """Wide trousers hung out through the open sides of a quilted coat, and were sewn in outside it."""
+    e = engine_with(people, "Ann")
+
+    def sides(under, **more):
+        e.dress(outfit={"pieces": [*under, {**COAT, "name": "coat", **more}]}, character="Ann")
+        g = next(g for g in e.scene.garments if g.name.endswith("_coat"))
+        m, k = build(g), [i for i, s in enumerate(g.seams) if s.b == "back" and s.a_edge == 1][0]
+        p = m.seam_pairs[m.seam_of_pair == k]
+        gap = np.linalg.norm(m.positions[p[:, 0]] - m.positions[p[:, 1]], axis=1)
+        v = m.rest[p[:, 0], 1]
+        return gap[v < 0.1].max(), gap[v > 0.95 * v.max()].max()
+
+    trousers = [{"kind": "pants"}]
+    low, high = sides(trousers)
+    assert low < 0.04 < 0.10 < high  # closed below, open where the arm comes out
+    assert sides([])[0] > 0.08 and sides(trousers, material="mail")[0] > 0.08  # linked rings can't start stretched
+
+
 @pytest.mark.parametrize("kind", ["knife", "box"])
 @pytest.mark.parametrize("who", ["Ann", "Bo"])
 def test_a_pleated_waist_is_drawn_to_its_own_side_and_its_folds_stay_apart(people, who, kind):
