@@ -566,3 +566,19 @@ def test_another_seed_is_another_land():
         a, b = (_look(preset(name, k), 160) for k in (1, 2))
         assert np.abs(a["height"] - b["height"]).mean() > 0.01 * np.ptp(a["height"]), name
     assert preset("river_plain", 2).stages[0]["seed"] != preset("river_plain").stages[0]["seed"]
+
+
+def test_a_valley_with_no_way_out_shows_the_lake_that_fills_it():
+    from orrunfx.core import nodegraph as G
+    from orrunfx.core.terrain_commands import _water_of
+
+    e = Engine()
+    e.terrain_start("hills")
+    e.terrain_draw("raise", [(900, -1500), (2000, -1200)], size=450.0, strength=180.0)
+    assert _water_of(G.Graph(e.scene.graph)) is None  # dry land has no water to show
+    e.terrain_draw("valley", [(200, 1300), (0, -200), (-700, -2200)], size=260.0, strength=220.0)
+    x, y = np.linspace(200, -700, 40), np.linspace(-900, -2200, 40)
+    assert np.isfinite(e._terrain(None)[1].draft().sample(*np.meshgrid(x, y))["water"]).any()
+    assert _water_of(G.Graph(e.scene.graph)) is not None
+    e.undo()
+    assert _water_of(G.Graph(e.scene.graph)) is None

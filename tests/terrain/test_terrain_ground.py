@@ -744,3 +744,21 @@ def test_plants_stand_on_the_built_ground_and_not_above_or_in_it():
     assert np.quantile(off, 0.95) < 0.02 and off.max() < 0.1, (np.quantile(off, 0.95), off.max())
     again = pickle.loads(pickle.dumps(t))  # noqa: S301 - our own
     assert np.array_equal(again.stand(x, y), z)
+
+
+@pytest.mark.parametrize("material", ["granite", "crag blocks"])
+def test_a_scanned_surfaces_mean_colour_is_kept_and_needs_no_pictures_again(monkeypatch, tmp_path, material):
+    from PIL import Image
+
+    from orrunfx.look import ground as FG
+
+    monkeypatch.setenv(FG.ENV, str(tmp_path))
+    monkeypatch.setenv("ORRUNFX_IMPORT_CACHE_DIR", str(tmp_path / "cache" / "imports"))
+    rng = np.random.default_rng(3)
+    for k in FG.MAPS:
+        Image.fromarray(rng.integers(40, 200, (64, 64, 3), np.uint8)).resize((2048, 2048)).save(tmp_path / f"{FG._made_of(material).stem}_{k}_2k.jpg")
+    got = FG.mean_colour(material)
+    np.testing.assert_allclose(got, FG.srgb_decode(FG.maps(material, 1024).ca[-1][0, 0, :3] / 255.0), atol=0.006)
+    FG._mean_of.cache_clear()
+    monkeypatch.setattr(FG, "_read", lambda path: pytest.fail(f"read {path} again"))
+    np.testing.assert_array_equal(FG.mean_colour(material), got)

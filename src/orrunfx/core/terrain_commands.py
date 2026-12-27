@@ -599,8 +599,8 @@ class TerrainCommands:
 
         def change(g):
             out["node"] = (sculpt if tool in SCULPT else line if tool in LINES else paint)(g)
-            if tool in ("river", "coast") and _water_of(g) is None:
-                _water(g, chain(g)[-1], {})
+            if tool not in MATERIALS and _water_of(g) is None and (tool in ("river", "coast") or _wet(G.Graph(g.data).evaluate(chain(g)[-1])["terrain"])):
+                _water(g, chain(g)[-1], {})  # (a hollow with no way out fills up)
 
         self._edit({"raise": "raise the land", "lower": "lower the land", "smooth": "smooth the land", "flatten": "flatten the land"}.get(tool, f"draw a {tool}" if tool in LINES else f"paint {tool}"), change)
         return out

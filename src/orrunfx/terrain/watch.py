@@ -80,8 +80,9 @@ class TerrainWatch:
             self._retarget(g)
         with self._lock:
             pv = self.preview
-        if pv is not None and pv.rough and pv.key == self._key and self.terrain is not None and not self.busy() and not self.held():
-            self._start(self.terrain)  # it was cancelled, and something else has changed since
+        done = pv is not None and pv.key == self._key and not pv.rough
+        if not done and self.terrain is not None and self.error is None and not self.busy() and not self.held():
+            self._start(self.terrain)  # it was stopped (a cancel, or another land picked) before it was done
         return pv if pv is not None and self.terrain is not None and pv.key == self._key else None
 
     def busy(self) -> bool:

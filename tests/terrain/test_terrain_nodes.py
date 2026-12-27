@@ -110,6 +110,22 @@ def test_terrain_commands_preview_build_export_and_undo(tmp_path):
         e.terrain_export(str(tmp_path / "t2"), formats=["fbx"])
 
 
+def test_a_map_stopped_before_its_first_look_is_made_once_nothing_holds_it():
+    from orrunfx.terrain.watch import TerrainWatch
+
+    held = [True]  # another land was picked while this one was being laid
+    e = Engine()
+    w = TerrainWatch(lambda: e.scene.graph, held=lambda: held[0])
+    e.create_node("terrain_macro", "macro", {"size": 32, "steps": 5})
+    assert w.current() is None
+    w.wait(60)
+    assert w.preview is None
+    held[0] = False
+    w.current()
+    w.wait(60)
+    assert w.current() is not None and not w.current().rough
+
+
 def test_terrain_watch_follows_the_graph_and_previews_off_thread():
     from orrunfx.terrain.watch import TerrainWatch, shown_node
 

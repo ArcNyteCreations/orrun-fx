@@ -273,6 +273,20 @@ def test_picking_another_land_stops_the_work_on_the_one_before(app, win, monkeyp
     wait_until(lambda: win.geo_jobs.idle, 60, pump=app.processEvents)
 
 
+def test_a_new_copy_of_the_same_scene_does_not_keep_the_map_waiting(app, win):
+    win._stage_verb("Terrain")
+    _settle(app)
+    win.geo_jobs.sync = False
+    win.engine.create_node("terrain_preset", "land", {"preset": "hills"})
+    win.engine.terrain_build(size=512.0, cell=8.0)
+    win._refresh_scene()
+    win._refresh_flags()
+    wait_until(lambda: win.geo_jobs.idle and win._land_done_of is not None, 60, pump=app.processEvents)
+    before = win.engine.scene.graph
+    win.engine.scene.graph = dict(before)  # as delete_object does for a cloth
+    assert not win._map_waits(True) and not win._map_waits(False)
+
+
 def test_cancel_just_after_the_land_is_laid_leaves_its_quick_look(app, win, monkeypatch):
     import threading
 
