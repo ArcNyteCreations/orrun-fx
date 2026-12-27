@@ -9,7 +9,7 @@ import pytest
 pytest.importorskip("slangpy")
 
 from orrunfx.solid.checks import crossings  # noqa: E402
-from orrunfx.solid.model import S_PLANE, S_SPHERE, SolidModel, grid_cloth, shape_record  # noqa: E402
+from orrunfx.solid.model import S_BOX, S_PLANE, S_SPHERE, SolidModel, grid_cloth, shape_record  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -217,3 +217,33 @@ def test_contact_lists_grow_when_they_are_too_short(core_cls):
     c.close()
     assert lists > 1
     assert crossings(p, np.concatenate(tris)) == 0
+
+
+@pytest.mark.parametrize(("ends", "mesh"), [(0.05, 0.03), (0.5, 0.03), (2.0, 0.05)])
+def test_a_strip_snapped_tight_over_a_boxs_edges_comes_to_rest(core_cls, ends, mesh):
+    """Weights (kg) on both ends of a strip fall and snap it tight round two sharp edges. The first guess of that substep used to go into
+    the box, whose push is so stiff that the solve threw the strip off at hundreds of metres a second; and an edge pulled flat
+    over the corner weighed nothing until it had cut in."""
+    half = 0.1
+    m = SolidModel(np.zeros((0, 3)), np.zeros(0))
+    m.self_contact = False
+    x, t = grid_cloth(round(0.5 / mesh) + 1, 4, 0.5, 3 * mesh, origin=(-0.243, -1.5 * mesh + 0.003, half + 0.004))
+    m.add_cloth(x, t, 0.15, 1.0e4, 2.0e3, 1e-5)
+    tips = np.flatnonzero(np.abs(m.x[:, 0] - 0.007) > 0.25 - 1e-6)
+    m.mass[tips] = ends / len(tips)
+    m.shapes = shape_record(S_BOX, size=(half, half, half))[None]
+    c = core_cls(m)
+    c.mode, c.slide, c.rest_flat = "newton", True, True
+    c.newton_steps, c.cg_iterations, c.coarse = 2, 30, 48
+    along = np.linspace(0, 1, 33)[None, :, None]
+    fastest, deepest = 0.0, 1.0
+    for _ in range(200):
+        c.step(1 / 384, 1)
+        p = c.positions().astype(float)
+        a, b = p[c.edges[:, 0]][:, None], p[c.edges[:, 1]][:, None]
+        q = np.abs(a + (b - a) * along) - half
+        deepest = min(deepest, float((np.linalg.norm(np.maximum(q, 0), axis=2) + np.minimum(q.max(2), 0)).min()))
+        fastest = max(fastest, float(np.linalg.norm(c.velocities(), axis=1).max()))
+    c.close()
+    assert deepest > -2e-4 and fastest < 15.0
+    assert np.ptp(p[tips, 0]) < 2 * half + 0.12  # both ends hang down the sides (0.5 at the start)
