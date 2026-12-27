@@ -681,7 +681,9 @@ class Character:
     # format 56 (docs/RIG_MODE.md): what the animator set up on the rig: locks, how limbs travel, groups, how controls look
     # (character.rig_settings); {}: as it comes
     rig: dict[str, Any] = field(default_factory=dict)
-    # format 58 (docs/plans/wrinkle-maps.md): how strongly an imported face's moving wrinkles show (character.wrinkles.settings_of);
+    # format 58 (docs/plans/stone-hide.md): stones grown on the skin and marble in it, as choices (character.hide.settings_of); {}: none
+    hide: dict[str, Any] = field(default_factory=dict)
+    # format 59 (docs/plans/wrinkle-maps.md): how strongly an imported face's moving wrinkles show (character.wrinkles.settings_of);
     # {}: as its file has them
     wrinkles: dict[str, Any] = field(default_factory=dict)
     fps: float = 24.0

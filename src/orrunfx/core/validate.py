@@ -424,6 +424,7 @@ def check_character(c) -> None:
     from ..character.hairdo import settings_of
 
     from ..character.armor import settings_of as armor_of
+    from ..character.hide import settings_of as hide_of
     from ..character.wrinkles import settings_of as creases_of
     from ..character.wardrobe import settings_of as outfit_of
 
@@ -431,6 +432,7 @@ def check_character(c) -> None:
         settings_of(c.hairstyle)
         outfit_of(c.outfit)
         armor_of(c.armor)
+        hide_of(c.hide)
         creases_of(c.wrinkles)
     except (TypeError, ValueError) as e:
         raise ValueError(f"character {c.name!r}: {e}") from None

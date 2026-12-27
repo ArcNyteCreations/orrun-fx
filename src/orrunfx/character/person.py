@@ -49,6 +49,7 @@ class Spec:
     shirt: tuple = (0.86, 0.85, 0.82)
     shorts: tuple = (0.24, 0.27, 0.34)
     skin_mm: float = 0.0  # the look's detail size; 0: the usual
+    ears: bool = True  # without them the side of the head is smooth
 
     def __post_init__(self):
         if self.sex not in SEXES:
@@ -141,7 +142,49 @@ def shape(spec: Spec) -> np.ndarray:
     p[:, 2] -= p[body, 2].min()
     tongue = part_points("tongue")  # the artists' tongue lies against the palate: let it rest behind the lower teeth
     p[tongue, 2] -= 0.35 * np.ptp(p[tongue, 2])
-    return close_lips(p)
+    p = close_lips(p)
+    return p if spec.ears else _earless(p)
+
+
+@lru_cache(maxsize=1)
+def _ears() -> tuple[np.ndarray, np.ndarray, Any]:
+    """(the points of both ears and a little round them; the skin's points about those; a solver that spreads the first between the second)."""
+    import scipy.sparse as sp
+    from scipy.sparse.linalg import splu
+
+    d = data()
+    p, body = d["points"], part_points("body")
+    eye = p[part_points("eye")]
+    size = np.abs(eye[:, 0]).mean() / 0.03  # against the head this was measured on
+    mid = np.array([0.078, eye[:, 1].mean() + 0.087 * size, eye[:, 2].mean() - 0.021 * size])
+    q = np.stack([np.zeros(len(p)), (p[:, 1] - mid[1]) / (0.036 * size), (p[:, 2] - mid[2]) / (0.045 * size)], 1)
+    ears = np.zeros(len(p), bool)
+    ears[body] = (np.linalg.norm(q[body], axis=1) < 1) & (np.abs(p[body, 0]) > 0.045 * size)
+    quads = d["quads"][d["part"] == list(d["part_names"]).index("body")]
+    i, j = quads.ravel(), np.roll(quads, -1, axis=1).ravel()
+    a = sp.coo_matrix((np.ones(2 * len(i)), (np.r_[i, j], np.r_[j, i])), (len(p), len(p))).tocsr()
+    a.data[:] = 1.0
+    ids = np.nonzero(ears)[0]
+    rest = np.nonzero(~ears)[0]
+    lap = (sp.diags(np.asarray(a.sum(1)).ravel()) - a).tocsr()[ids]
+    near = ears.copy()
+    for _ in range(4):
+        near |= (a @ near) > 0
+    ring = np.nonzero(near & ~ears)[0]
+    return ids, ring, (splu(lap[:, ids].tocsc()), lap[:, rest], rest)
+
+
+def _earless(p: np.ndarray) -> np.ndarray:
+    """The person's points with skin drawn smooth over where the ears are, as round as the head about them is."""
+    from scipy.interpolate import RBFInterpolator
+
+    ids, ring, (solve, beside, rest) = _ears()
+    out = p.copy()
+    out[ids] = solve.solve(-(beside @ p[rest]))  # evenly spread between the points round them
+    for side in (1, -1):
+        i, r = ids[side * p[ids, 0] > 0], ring[side * p[ring, 0] > 0]
+        out[i, 0] = RBFInterpolator(p[r, 1:], p[r, 0], smoothing=1e-6)(out[i, 1:])
+    return out
 
 
 @lru_cache(maxsize=1)

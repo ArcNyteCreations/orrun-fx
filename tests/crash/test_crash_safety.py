@@ -33,11 +33,13 @@ def _start(mode: str, path: Path) -> subprocess.Popen:
     env = {**os.environ, "PYTHONPATH": str(SRC) + os.pathsep + os.environ.get("PYTHONPATH", "")}
     p = subprocess.Popen([sys.executable, str(WORKER), mode, str(path), str(ready)], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    deadline = time.monotonic() + 120
+    deadline = time.monotonic() + 300  # 15 s with kernels compiled earlier, up to 100 s and more on a processor they weren't made for
     while not ready.exists():
         if p.poll() is not None:
             raise AssertionError(f"worker died: {p.stderr.read().decode()[-2000:]}")
-        assert time.monotonic() < deadline, "worker never got ready"
+        if time.monotonic() > deadline:
+            p.kill()  # left alone it would slow the next try down
+            raise AssertionError(f"worker never got ready: {p.communicate()[1].decode()[-2000:]}")
         time.sleep(0.05)
     return p
 

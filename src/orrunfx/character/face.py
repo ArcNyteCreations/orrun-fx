@@ -15,13 +15,14 @@ import numpy as np
 
 from ..core.limits import index32
 from .person_eyes import clear
+from .embers import OVER
 
 FILE = "face.npz"
 VERSION = 1
 TURN = {"In": 32.0, "Out": 32.0, "Up": 25.0, "Down": 30.0}  # degrees of the eyeball at a full eyeLook weight
 EYES_APART = 0.063 / 1.7  # of a person's height, for a face with neither eyeballs nor blinks
 LID_GAP = 2e-4  # metres a lid stays off the eyeball
-LID_OVER = 1.02  # of the eyeball's radius: the lids ride over the cornea too
+LID_OVER = 1.04  # of the eyeball's radius: the lids ride over the cornea too, and over glowing eyes (``embers.OVER``)
 
 
 def save(package: str | Path, names: list[str], mesh, cornea: bool = False) -> None:
@@ -53,15 +54,18 @@ class Face:
         self.rest = rest[self.ids]
         self.points = len(rest)
         self.tall = float(np.ptp(rest[:, 2]))
-        self.eyes = []
+        self.cornea = bool("cornea" in extra)  # a real one, of a known shape, which the lids ride over
         self.radius = eyes[0][2]
-        self.cornea = bool("cornea" in extra)  # a real one, which the lids ride over
-        self.over = []
+        self.eyes = []
+        self.above: list[Any] = []  # for each eye, how far out its lids stay as they move: (eyeball radius, which lie outside it, the least of those)
         for e, c, r, lids in eyes:
-            at = np.searchsorted(self.ids, lids)
-            least = np.minimum(np.linalg.norm(self.rest[at] - c, axis=1), LID_OVER * r + LID_GAP)
-            self.eyes.append((np.searchsorted(self.ids, e), c, at, least))
-            self.over.append(np.linalg.norm(self.rest[at] - c, axis=1) > r)
+            at, ball = np.searchsorted(self.ids, lids), np.searchsorted(self.ids, e)
+            out = np.linalg.norm(self.rest[at] - c, axis=1)
+            proud = float(np.clip(np.linalg.norm(self.rest[ball] - c, axis=1).max() / r - 1, 0, 0.15)) if len(ball) and r > 0 else 0.0
+            over = max(LID_OVER, OVER * (1 + proud)) * r + LID_GAP
+            self.eyes.append((ball, c, at, np.minimum(out, over)))
+            # (what lay deeper stays deeper, so the inner side of a lid doesn't show through the outer one)
+            self.above.append((r, out > r, over + 0.25 * np.clip(out - r, 0, 0.1 * r)))
 
     def mouth(self):
         """The sizes of the shapes and what they do to the lips (audio/voice/mouth.py), for speech made on another head."""
@@ -108,10 +112,13 @@ class Face:
             out[ball] = (self.rest[ball] - c) @ _gaze(yaw, pitch).T + c - self.rest[ball]
             x = self.rest[lids] + out[lids] - c
             r = np.linalg.norm(x, axis=1)
+            size, outer, above = self.above[k]
             if self.cornea:
                 pupil = _gaze(yaw, pitch) @ np.array([0.0, -1.0, 0.0])
                 away = np.arccos(np.clip(x @ pupil / np.maximum(r, 1e-9), -1.0, 1.0))
-                least = np.where(self.over[k], np.maximum(least, clear(self.radius, away) + LID_GAP), least)
+                least = np.where(outer, np.maximum(least, clear(size, away) + LID_GAP), least)  # (glowing eyes fit in the gap)
+            else:  # a lid that comes down goes over the cornea, however close to the ball it rested
+                least = np.maximum(least, above * np.minimum(np.linalg.norm(out[lids], axis=1) / max(0.25 * size, 1e-9), 1))
             out[lids] += x * (np.maximum(least / np.maximum(r, 1e-9), 1.0) - 1.0)[:, None]
         return out
 

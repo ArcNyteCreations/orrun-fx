@@ -35,7 +35,7 @@ def clear(radius: float, away: np.ndarray) -> np.ndarray:
 
 
 def places(package: str | Path, posed: np.ndarray):
-    """(the eyeball's store, its cornea's (points, triangles, normals), [3x4 eye to world]) with the body at ``posed``, or None
+    """(the eyeball's store, its cornea's (points, triangles, normals), [3x4 eye to world], the eyeball's radius) with the body at ``posed``, or None
     for a character that keeps the eyes its file came with."""
     from . import face, person, skin_eyes
 
@@ -56,4 +56,4 @@ def places(package: str | Path, posed: np.ndarray):
         out.append(np.c_[frame, turn @ (centre - a) + b])
     radius = f.radius
     ball = skin_eyes.ball({"colour": iris_colour(spec.eyes), "white": WHITE, "pupil_mm": PUPIL_MM}, radius)
-    return ball, skin_eyes.cornea(radius), out
+    return ball, skin_eyes.cornea(radius), out, radius

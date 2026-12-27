@@ -124,7 +124,7 @@ def test_eyes_are_real_ones_of_the_real_size(girl):
     rest[f.ids] = f.rest
     a = 0.7
     turn = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
-    _ball, (cap, _t, _n), now = PE.places(girl[0], rest @ turn.T + [1.0, 2.0, 0.0])
+    _ball, (cap, _t, _n), now, _radius = PE.places(girl[0], rest @ turn.T + [1.0, 2.0, 0.0])
     assert 2 * np.hypot(cap[:, 0], cap[:, 1]).max() == pytest.approx(0.0118, abs=1e-4)
     assert 0.001 < cap[:, 2].max() - f.radius < 0.003
     for m, (_ids, centre, _lids, _least) in zip(now, f.eyes, strict=True):
@@ -135,7 +135,7 @@ def test_eyes_are_real_ones_of_the_real_size(girl):
         x = p[f.eyes[0][2]] - f.eyes[0][1]
         r = np.linalg.norm(x, axis=1)
         far = r - PE.clear(f.radius, np.arccos(np.clip(-x[:, 1] / r, -1, 1)))
-        assert far[f.over[0]].min() > 1e-4
+        assert far[f.above[0][1]].min() > 1e-4
 
 
 @pytest.mark.parametrize("age, sex", [(4, "female"), (30, "female"), (30, "male"), (80, "male")])
