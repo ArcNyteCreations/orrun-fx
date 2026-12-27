@@ -5,6 +5,7 @@ import numpy as np
 import pytest
 
 from orrunfx.cloth import tuck as T
+from orrunfx.cloth.tuck_rays import hits
 
 
 def tube(radius: float, low: float, high: float, around: int = 96, step: float = 0.01) -> tuple[np.ndarray, np.ndarray]:
@@ -46,9 +47,9 @@ def test_skin_that_came_through_goes_back_beneath(body, cloth, tuck):
     pressed[:, :2] *= 1 - (0.05 * near / 0.12)[:, None]
     out = tuck(body[0], pressed, cloth[1])
     n = body[0] * [1, 1, 0] / 0.10
-    above = T._hits(out, n, np.zeros(len(out)), 0.1, pressed, cloth[1])
+    above = hits(out, n, np.zeros(len(out)), 0.1, pressed, cloth[1])
     under = tuck.under[np.abs(body[0][tuck.under, 2] - 0.5) < 0.15]
-    assert (T._hits(body[0], n, np.zeros(len(out)), 0.1, pressed, cloth[1])[under] < 0).sum() > 50  # it did come through
+    assert (hits(body[0], n, np.zeros(len(out)), 0.1, pressed, cloth[1])[under] < 0).sum() > 50  # it did come through
     assert above[under].min() > 0.5 * T.UNDER
     moved = np.linalg.norm(out - body[0], axis=1)
     assert 0.025 < moved.max() < T.DEEP + 2 * T.UNDER and moved[body[0][:, 0] < -0.05].max() == 0.0
