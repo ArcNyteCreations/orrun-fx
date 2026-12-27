@@ -147,7 +147,7 @@ class DriverCommands:
 
         kind, _, what = d["to"].partition(":")
         if kind == "turn":
-            if tuple(what.split(".", 1)) not in lim._index:
+            if tuple(what.rsplit(".", 1)) not in lim._index:
                 return f"no joint turn {what!r} (list_controls names them)"
         elif kind == "face":
             face = find(c.package)

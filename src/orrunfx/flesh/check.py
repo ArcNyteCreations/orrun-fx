@@ -35,7 +35,8 @@ THIN = 0.005  # [m] the least flesh left between a bone and the floor
 LIES = {"back": 0.02, "lying": 0.02}  # [m] how deep these lie in the floor: what the flesh has to give
 SHOWS = 5.0e-5  # [m^3] a smaller muscle is a piece or two thick: its volume is told but not judged, as it does not show in the skin
 MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "longest": 20.0, "volume_pct": 2.0, "muscle_pct": 5.0, "arm_bend_deg": 5.0,
-         "forearm_out_mm": 5.0, "elbow_out_mm": 3.0, "elbow_rest_mm": 5.0, "forearm_turn_deg": 30.0}
+         "forearm_out_mm": 5.0, "elbow_out_mm": 3.0, "elbow_rest_mm": 5.0, "forearm_turn_deg": 30.0,
+         "bone_out_mm": 10.0, "bone_in_mm": 8.0}
 # [mm] new sharp folds a move may show: a squat makes real ones behind the knees, arms to the side should make next to none
 FOLDS = {"side": 120, "front": 50, "down": 120, "elbow": 250, "squat": 450, "back": 50, "lying": 120}
 
@@ -231,14 +232,18 @@ class BonesSeen:
             self.meshes.append((w, tris[of[tris[:, 0]] == i] - w[0], w[:: max(1, len(w) // self.MANY)]))
         self.faces = a.faces
         x = a.at(ch.skeleton.bind, want=("bones",))["bones"].astype(float)
+        self.out0 = 0.0
         self.out0, self.in0 = self._out(x, a.skin), self._within(x)
 
     def _out(self, x, skin) -> np.ndarray:
         """How far each bone's points are outside the skin, bone by bone [m]."""
         from .geom import outsides
 
-        far = outsides((skin, self.faces), np.concatenate([x[p] for _w, _f, p in self.meshes]))
-        return np.array([k.max(initial=0.0) for k in np.split(far, np.cumsum([len(p) for _w, _f, p in self.meshes])[:-1])])
+        pts = np.concatenate([x[p] for _w, _f, p in self.meshes])
+        far = outsides((skin, self.faces), pts)
+        size = [len(p) for _w, _f, p in self.meshes]
+        self.at = pts[(far - np.repeat(np.broadcast_to(self.out0, len(size)), size)).argmax()]  # the point that came out farthest
+        return np.array([k.max(initial=0.0) for k in np.split(far, np.cumsum(size)[:-1])])
 
     def _within(self, x) -> dict:
         """{(bone, the bone it is in): how deep [m]}."""
@@ -256,6 +261,10 @@ class BonesSeen:
                 if len(q):
                     out[j, i] = float(Surface(x[w], f).closest(q, np.zeros_like(q))[2].max())
         return out
+
+    def near(self, skin) -> np.ndarray:
+        """(T,) the triangles of ``skin`` round the point that was farthest out of it in the last ``judge``."""
+        return (np.linalg.norm(np.asarray(skin)[self.faces] - self.at, axis=2) < max(0.03, 1.2 * np.linalg.norm(skin - self.at, axis=1).min())).any(1)
 
     def judge(self, world, skin) -> dict:
         """For the joints at ``world`` and the skin as it is seen, both in the scene [mm]."""

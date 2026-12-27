@@ -223,6 +223,22 @@ def test_joints_move_and_the_skin_follows_after_a_fit(lizard):
     assert e._find("Beast").package == first and e.creature_joints("Beast")["moved"]
 
 
+def test_settings_of_joints_that_are_gone_go_too(lizard):
+    e = lizard
+    kept = e.add_bone_constraint("Beast", "elbow.L", "copy_rotation", "", "elbow.R")["id"]
+    e.set_bone_constraint("Beast", kept, {"influence": 0.5}, frame=3)
+    e.set_bone("Beast", "elbow.L", {"segments": 4})
+    e.set_bone("Beast", "elbow.L", {"curve_in_x": 0.01}, frame=3)
+    e.rig_setup("Beast", groups={"Mine": ["elbow.L"]}, locks={"elbow.L": ["flex"]})
+    e.add_driver("Beast", "turn:elbow.R.flex", [{"kind": "turn", "joint": "elbow.L", "dof": "flex"}])
+    e.fit_creature("Beast", template="tail")
+    c = e._find("Beast")
+    assert "elbow" not in str(c.rig) and not c.channels
+    assert e.add_bone_constraint("Beast", "tail03", "copy_rotation", "", "tail02")["id"]
+    e.undo(), e.undo()
+    assert "elbow.L" in e._find("Beast").rig["constraints"]
+
+
 def test_another_skeleton_and_what_is_refused(lizard):
     e = lizard
     e.pose_joint("Beast", "elbow.L", {"flex": 30.0})

@@ -187,3 +187,16 @@ def test_saved_and_opened_again(e, tmp_path):
     e.new_scene()
     e.load_scene(str(tmp_path / "s.orrun"))
     assert e.list_drivers("Ann", 24) == was
+
+
+def test_stop_keeps_what_a_driver_turns_inside(e):
+    from orrunfx.solvers.character import pose_at, pose_dofs, rig_limits, worn_pose
+
+    lim = rig_limits(e._find("Ann").package, "stop")
+    k = lim._index["l_lowarm", "flexion"]
+    e.add_driver("Ann", "turn:l_lowarm.flexion", [], how="expression", expression="-160")
+    for mode, free in (("warn", True), ("stop", False)):
+        e.rig_setup("Ann", limits=mode)
+        c = e._find("Ann")
+        got = pose_dofs(lim, worn_pose(c, pose_at(c, 0.0), 0.0)).reshape(-1)[k]
+        assert (got < lim.range_lo[k] - 1.0) == free

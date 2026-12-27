@@ -229,6 +229,48 @@ def checked(v: Any) -> dict:
     return {k: x for k, x in out.items() if x}
 
 
+def kept_for(rig: dict, channels: dict, joints, limbs_) -> tuple[dict, dict]:
+    """(the settings, the channels) that still mean something on a skeleton with ``joints`` and ``limbs_``, after another one took its place."""
+    has = set(joints)
+    rig, out = dict(rig), {}
+    for k in ("locks", "order", "look", "ik", "bones"):
+        out[k] = {j: x for j, x in rig.pop(k, {}).items() if j in has}
+    out["limbs"] = {k: {**x, "follow": [r for r in x.get("follow", ()) if r[1] in has or r[1] == "world" or r[1].startswith("object:")]}
+                    for k, x in rig.pop("limbs", {}).items() if k in limbs_}  # fmt: skip
+    out["groups"] = {g: left for g, js in rig.pop("groups", {}).items() if (left := [j for j in js if j in has])}
+    if rig.get("solo") not in out["groups"]:
+        rig.pop("solo", None)
+
+    def there(c: dict) -> bool:  # what it looks at on this same body
+        mine = [(c.get(t, ""), c.get(b, "")) for t, b in (("target", "bone"), ("pole", "pole_bone"), ("space_target", "space_bone"))]
+        mine += [(t.get("target", ""), t["bone"]) for t in c.get("targets") or ()]
+        return all(on or not bone or bone in has for on, bone in mine)
+
+    was = {c["id"] for cs in rig.get("constraints", {}).values() for c in cs}
+    out["constraints"] = {j: left for j, cs in rig.pop("constraints", {}).items() if j in has and (left := [c for c in cs if there(c)])}
+    lost = was - {c["id"] for cs in out["constraints"].values() for c in cs}
+    curves = rig.pop("curves", {})
+    out["curves"] = {k: x for k, x in curves.items() if x["first"] in has and x["last"] in has}
+
+    def lives(channel: str) -> bool:
+        kind, _, what = channel.partition(":")
+        if kind in ("turn", "bendy"):
+            return what.rsplit(".", 1)[0] in has
+        if kind in ("ik", "stretch"):
+            return what in limbs_
+        if kind == "constraint":
+            return what.rsplit(".", 1)[0] not in lost
+        return kind != "curve" or what.rsplit(".", 2)[0] in out["curves"]
+
+    def read(r: dict) -> bool:
+        if r["kind"] == "channel":
+            return lives(r["channel"])
+        return all(j in has or j.startswith("object:") for j in (r.get("joint"), r.get("of"), r.get("to")) if j)
+
+    out["drivers"] = [d for d in rig.pop("drivers", []) if lives(d["to"]) and all(read(r) for r in d["reads"])]
+    return {k: x for k, x in {**rig, **out}.items() if x}, {p: x for p, x in channels.items() if lives(p)}
+
+
 def _dict(what: str, v) -> dict:
     if not isinstance(v, dict) or len(v) > MOST:
         raise ValueError(f"{what} is a dict of at most {MOST}, got {v!r}")

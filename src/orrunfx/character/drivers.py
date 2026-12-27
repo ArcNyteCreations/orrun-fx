@@ -336,7 +336,7 @@ def given(c, t: float, euler: dict | None = None, root=None) -> dict[str, float]
     s = _Seen(_plain(c) if plain is None else plain, lim, t, euler, root)
     for d in on:
         to = d["to"]
-        was = s.given[to] if to in s.given else s.turn(*to[len(TURN) :].split(".", 1)) if to.startswith(TURN) else keyed(s.c, to, s.f)
+        was = s.given[to] if to in s.given else s.turn(*to[len(TURN) :].rsplit(".", 1)) if to.startswith(TURN) else keyed(s.c, to, s.f)
         s.given[to] = mixed(d["mix"], was, number(d, s)[1])
     if key is not None:
         _POSES[key] = s.given
@@ -378,13 +378,15 @@ def turned(c, euler: dict, t: float, root=None) -> dict:
     q = np.array(pose_dofs(lim, euler), float).reshape(-1)
     was = q.copy()
     for to, v in given(c, t, euler, root).items():
-        k = lim._index.get(tuple(to[len(TURN) :].split(".", 1))) if to.startswith(TURN) else None
+        k = lim._index.get(tuple(to[len(TURN) :].rsplit(".", 1))) if to.startswith(TURN) else None
         if k is not None:
             q[k] = v
     if np.array_equal(q, was):
         return euler
+    if c.limits == "stop":
+        return {**euler, **control.euler_of(lim, np.asarray(lim.project(q), float).reshape(-1))}
     new = control.euler_of(lim, q)
-    touched = {to[len(TURN) :].split(".", 1)[0] for to in moves(c, TURN)}
+    touched = {to[len(TURN) :].rsplit(".", 1)[0] for to in moves(c, TURN)}
     return {**euler, **{j: v for j, v in new.items() if j in touched}}
 
 

@@ -11,7 +11,8 @@ to pull that joint along, or pick it and use the coloured turn rings. The Pose p
 turns, with what each end means, typed X, Y and Z in any order (`pose_joint`), a lock per way it turns, and the control's shape, size and
 colour. Groups (Body, Head, Left arm...) are shown, hidden or shown alone with their buttons (`rig_setup`).
 
-- **Limits.** "Warn" (the usual) shows in red what a body can't do and changes nothing. "Stop" keeps every pose inside. "Off" says nothing.
+- **Limits.** "Warn" (the usual) shows in red what a body can't do and changes nothing. "Stop" keeps every pose inside, also what drivers turn; a bone
+  constraint works after that and can still pull a joint past its range. "Off" says nothing.
   Turning one joint never moves another.
 - **The ring on the ground** carries the whole person, its arc turns them, its arrow lifts them.
 - **Feet** roll from heel to toe with one slider; toes stay where they stand (`pose_foot`).

@@ -12,6 +12,7 @@ import numpy as np
 
 from . import creature as CR
 from . import own_bones as OB
+from . import rig_settings as RS
 
 CREATURE_COMMANDS = ("list_creatures", "make_creature", "creature_joints", "move_creature_joint", "fit_creature", "import_rigged", "own_motions", "play_own_motion")
 CREATURE_READS = ("list_creatures", "creature_joints", "own_motions")
@@ -127,6 +128,8 @@ class CreatureCommands:
         from .core.rig.plans import expand_mirrors
         from .core.rig.plans import template as plan_of
 
+        from ..solvers.character import rig_limits
+
         c, kept = self._creature_of(name)
         if template and template not in KINDS:
             raise _err(f"template must be one of {', '.join(KINDS)}; got {template!r}")
@@ -144,7 +147,9 @@ class CreatureCommands:
         if template and template != kept["template"]:  # joints the new skeleton has no more take their keys along
             gone = {j["name"] for j in expand_mirrors(kept["joints"])} - {j["name"] for j in expand_mirrors(plan.joints)}
             fields["keys"] = [{"time": k.time, "pose": {j: v for j, v in k.pose.items() if j not in gone}, "root": k.root} for k in c.keys]
-            fields["channels"] = {k: v for k, v in c.channels.items() if k.rsplit(".", 1)[0] not in gone}
+            lim = rig_limits(package, c.limits)
+            channels = {k: v for k, v in c.channels.items() if k.rsplit(".", 1)[0] not in gone}
+            fields["rig"], fields["channels"] = RS.kept_for(rig, channels, lim.sk.joints, RS.limbs(lim))
         self._tools_write(f"fit {name}", c, **fields)
         return {"name": name, "package": package, "template": template or kept["template"]}
 
