@@ -385,8 +385,6 @@ def _stage(scene, r: dict, body, starts_in: dict | None, on: set[str] | None = N
     s.coupling = [{"source": "character", "target": "cloth", "mode": "one_way"}]
     rec = {**r, "at": [0.0, 0.0, 0.0], "pieces": [n for n in r["pieces"] if n in pieces], "fit": {}}
     s.outfits = [rec]
-    for g in s.garments:
-        g.sew_time *= slower if g.name not in (starts_in or {}) else 1.0
     if starts_in is not None:
         rec["fit"] = {"key": key_of(s, rec), "rest": starts_in, "pose": {}, "start": starts_in}
     s.body_frames = {c.name: body}
