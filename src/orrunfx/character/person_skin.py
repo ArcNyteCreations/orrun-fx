@@ -29,6 +29,7 @@ SHEEN = {"roughness": 0.56, "oiliness": 0.5}
 UNEVEN = ((10.0, 25.0), (0.2, 0.4))  # (years), (unevenness)
 DEFINITION = ((8.0, 18.0), (0.25, 1.0))  # also how much redder than the face the lips are
 MOLES = 0.9  # a year up to 30: about 25 to 30 on a grown body
+MOLE_SPREAD = 0.6  # none over 6 mm, as most people's are: at 1 a woman had one of 8 mm on her throat, a gray blot
 PART = 200_000  # points at a time
 
 
@@ -44,7 +45,7 @@ def recipe(tone: float, age: float, seed: int = 0) -> R.Skin:
     if freckles > 0:
         lay.append(R.Layer("freckles", {**R.MARK["freckles"], "density": freckles, "seed": seed}))
     if n := round(MOLES * min(age, 30.0)):
-        lay.append(R.Layer("moles", {**R.MARK["moles"], "count": n, "seed": seed}))
+        lay.append(R.Layer("moles", {**R.MARK["moles"], "count": n, "variation": MOLE_SPREAD, "seed": seed}))
     return R.Skin(tuple(lay), {"definition": float(np.interp(age, *DEFINITION)), **SHEEN})
 
 
