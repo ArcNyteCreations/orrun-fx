@@ -1,4 +1,4 @@
-# Sews film costumes with the ZOZO solver on GitHub's free machines (4 threads, no graphics card) and keeps every fit, a cut-off run's
+# Sews film costumes with the ZOZO solver on GitHub's free machines (4 threads, no graphics card) and keeps each fit, a cut-off run's
 # finished pieces too. For the branch that builds the costumes; cloth-checks.yml takes over when the own cloth solver does.
 name: costume-sewing
 

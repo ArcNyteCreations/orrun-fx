@@ -699,7 +699,7 @@ class Block:
         return (self.va + self.hw * self.va / self.fh) if self.fh > 1e-6 else None
 
 
-MAIL_OPENS = 1.2  # mail hangs with its rings open this much across: it is cut that much narrower
+MAIL_OPENS = 1.12  # mail hangs with its rings open this much across: it is cut that much narrower
 LEAST_PUSH = 0.5  # a sleeve starts pushed together along the arm to no less than this share of its length
 SLIT = 0.02  # left open at the seam where a piece starts all but closed round what is under it [m]
 CUFF = 0.07  # how tall a cuff is, on a person 1.75 m tall [m]
@@ -796,7 +796,7 @@ def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -
     if va < 0.08:
         raise OutfitError(f"top: length {p.length!r} is too short for the armholes")
     flare = p.flare if p.flare is not None else {"waist": 0.0, "hip": 0.0, "thigh": 0.03 if p.fit != "fitted" else 0.0, "knee": 0.08, "calf": 0.12, "ankle": 0.15}[p.length or "hip"]
-    length = {"none": 0.0, "short": 0.16 * scale, "elbow": 0.24 * scale, "forearm": 0.32 * scale, "long": f.arm_len - 0.20}[p.sleeves]
+    length = {"none": 0.0, "short": 0.16 * scale, "elbow": 0.24 * scale, "forearm": 0.26 * scale, "long": f.arm_len - 0.20}[p.sleeves]
     if base is not None and p.sleeves == "long":  # the cap's top lies at the shoulder joint; a bent elbow takes up a little
         length = f.arm_len - cap_h + (0.03 - (CUFF if p.cuffs == "band" else 0.0)) * scale
     path = f.arm_path("l") if f.skin is not None else None
