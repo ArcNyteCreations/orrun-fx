@@ -474,6 +474,18 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
             q[0, 0], q[-1, 1] = 0.0, 0.0
             return q + axis - (cx, cy)
 
+        def girth(self, z):
+            if z < z_crotch:  # round both legs, as a skirt goes
+                both = [lp for lp in at(z) if abs(lp.mean(axis=0)[0] - cx) < 0.25]
+                lp = np.concatenate(both) if both else None
+            else:
+                lp = torso_loop(z)
+            return tape(lp) if lp is not None else 0.0
+
+        def leg_girth(self, z):
+            lp = leg_loop(float(np.clip(z, z0 + 0.02, z_crotch - 0.01)))
+            return tape(lp) if lp is not None else 0.0
+
         def arm_path(self, side):
             return paths.get(side)
 

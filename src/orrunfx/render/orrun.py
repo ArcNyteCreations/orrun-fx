@@ -628,6 +628,20 @@ def _cloth(b: _Builder) -> None:
             b.mesh(f"{name}.fastener{j}", fpts, ftris, b.material("plastic", colour=frgb))
 
 
+def _woven(b: _Builder, label: str, pts, tris, uv, mat: int) -> None:
+    """Cloth with its threads (cloth/fabric_look.py), in the colour and roughness of its material ``mat``; plain where that isn't woven or has
+    a look of its own."""
+    from ..cloth import fabric_look
+
+    m = b.sc.materials[mat]
+    if m.name not in fabric_look.WOVEN or mat in b.looks or b.named(mat) or m.bsdf is None:
+        b.mesh(label, pts, tris, mat)
+        return
+    p, n = creased(pts, tris)
+    b.mesh(label, p, np.arange(len(p)).reshape(-1, 3), b.sc.add_material(name=label), look=fabric_look.text(m.name),
+           attrs=fabric_look.attrs(np.asarray(uv)[np.asarray(tris).ravel()], n, m.albedo, float(m.bsdf.roughness)), normals=n)
+
+
 def _finished_cloth(b: _Builder, name: str, g, c: dict) -> bool:
     """A garment smoothed, with its thickness, stitches and fasteners (cloth/finish.py)."""
     from ..cloth.finish import finished
@@ -645,7 +659,7 @@ def _finished_cloth(b: _Builder, name: str, g, c: dict) -> bool:
         ids = np.flatnonzero(d.panel == i)
         if len(ids):
             own = b.object_material(name, p.material or "cotton")
-            b.mesh(f"{name}.{p.name}", d.points, d.triangles[ids], b.material(p.material or "cotton") if own is None else own)
+            _woven(b, f"{name}.{p.name}", d.points, d.triangles[ids], d.uv, b.material(p.material or "cotton") if own is None else own)
     for j, (pts, tris, rgb) in enumerate(d.threads):
         b.mesh(f"{name}.thread{j}", pts, tris, b.material("cotton", colour=rgb))
     for j, (pts, tris, rgb, look) in enumerate(d.fasteners):
