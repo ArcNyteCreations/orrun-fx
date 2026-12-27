@@ -26,29 +26,29 @@ jobs:
       max-parallel: 14  # leaves machines for the pull requests' tests
       matrix:
         include:
-          - {test: "tests/solid"}
-          - {test: "tests/cloth/test_latches.py tests/cloth/test_buckles.py tests/cloth/test_snaps.py"}
-          - {test: "tests/cloth/test_mesh_hardware.py tests/cloth/test_worn.py tests/cloth/test_worn_sewn.py tests/cloth/test_pressure.py"}
-          - {test: "tests/coupling/test_cloth_gate.py tests/character/test_character_colliders.py tests/core/test_checkpoint.py"}
-          - {costume: tunic}
+          - {costume: shirt_trousers}
+          - {costume: jacket}
+          - {costume: coat}
+          - {test: "tests/cloth/test_layers.py"}
+          - {test: "tests/cloth/test_outfit_sewing.py"}
           - {costume: layers}
           - {costume: knight}
           - {costume: mail}
-          - {test: "tests/cloth/test_gathers.py"}
-          - {test: "tests/cloth/test_layers.py"}
-          - {test: "tests/cloth/test_outfit_sewing.py"}
-          - {costume: shirt_trousers}
-          - {costume: robe_cape}
-          - {costume: coat}
-          - {costume: jacket}
-          - {costume: gambeson}
           - {costume: tabard}
+          - {costume: gambeson}
+          - {costume: tunic}
+          - {costume: robe_cape}
           - {costume: kilt}
           - {costume: box_skirt}
           - {costume: cloak}
           - {costume: layers, who: man}
           - {costume: layers, who: child}
           - {costume: layers, who: elder}
+          - {test: "tests/solid"}
+          - {test: "tests/cloth/test_latches.py tests/cloth/test_buckles.py tests/cloth/test_snaps.py"}
+          - {test: "tests/cloth/test_mesh_hardware.py tests/cloth/test_worn.py tests/cloth/test_worn_sewn.py tests/cloth/test_pressure.py"}
+          - {test: "tests/coupling/test_cloth_gate.py tests/character/test_character_colliders.py tests/core/test_checkpoint.py"}
+          - {test: "tests/cloth/test_gathers.py"}
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONUNBUFFERED: "1"

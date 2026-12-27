@@ -449,3 +449,24 @@ def test_a_fit_is_kept_when_the_project_folder_moves():
         e.scene.characters = [Character("Ann", package=at)]
         keys.append(W.key_of(e.scene, r))
     assert keys[0] == keys[1] != keys[2]
+
+
+@pytest.mark.parametrize("second", [0.002, 0.09])
+def test_a_piece_whose_seam_is_left_open_is_sewn_once_more(engine, still, monkeypatch, second):
+    """A cuff that catches on something leaves its seam open: sewn again, slower, and the better of the two is kept."""
+    tunic(engine)
+    run, tries, said = W._run, [], []
+    opened = iter([0.055, second])
+
+    def caught(s, seconds, tell, still_after=None):
+        shapes, _ = run(s, seconds, tell, still_after)
+        tries.append((s.garments[0].sew_time, shapes, gap := next(opened)))
+        shapes[s.garments[0].name] = {**shapes[s.garments[0].name], "try": len(tries)}
+        return shapes, {g.name: gap for g in s.garments}
+
+    monkeypatch.setattr(W, "_run", caught)
+    was = engine.scene.garments[0].sew_time
+    done = W.fit(engine.scene, engine.scene.outfits[0], lambda share, words: said.append(words))
+    assert [t[0] for t in tries] == pytest.approx([was, 1.5 * was]) and engine.scene.garments[0].sew_time == was
+    assert done["rest"]["Ann_outfit_top"]["try"] == (2 if second < 0.055 else 1) and done["gaps"]["Ann_outfit_top"] == min(0.055, second)
+    assert any("again" in w for w in said)
