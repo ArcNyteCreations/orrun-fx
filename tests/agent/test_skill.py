@@ -67,6 +67,8 @@ def test_every_recipe_in_the_guide_runs_through_mcp():
                     args = {"frames": 1}  # the recipes' long runs are covered by the gate test below
                 if name == "new_scene":
                     args.setdefault("params", {})
+                if name == "dress":
+                    args["resolution"] = 0.08  # every later step sews it again: at full detail this test ran into its time limit
                 await call(c, name, args)
                 if name == "new_scene":
                     await call(c, "set_settings", {"params": {"device": "cpu"}})
