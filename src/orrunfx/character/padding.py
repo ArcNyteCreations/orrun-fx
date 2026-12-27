@@ -8,11 +8,13 @@ lies on their edges beside the neck."""
 
 from __future__ import annotations
 
+import logging
+
 import numpy as np
 
 from .plates import normals, unit
 
-
+log = logging.getLogger(__name__)
 
 REACH = 0.12  # [m] cloth standing out through a plate by more than this is not what the plate lies on
 SUNK = 0.045  # [m] and what goes over the plates is lifted off them from no deeper than this
@@ -159,54 +161,84 @@ def sheet_of(points: np.ndarray, tris: np.ndarray, by: np.ndarray, limb: np.ndar
     return (np.einsum("wk,tkd->twd", w, x[t]).reshape(-1, 3), unit(np.einsum("wk,tkd->twd", w, n[t]).reshape(-1, 3)), (far[t] @ w.T).ravel(), part)
 
 
-def together(scene, characters: dict, cloth: dict) -> None:
-    """Press what each armored person wears sewn in under their plates, in a frame's drawn ``cloth`` (``core.cloth_view`` entries, their
-    points replaced). A cloak or scarf alone was simulated resting on the plates and stays as it is. ``characters``: ``core.character_view``'s, with the plates in "outfit"."""
-    from pathlib import Path
+def sewn_at(r: dict, garment, name: str, entry: dict) -> np.ndarray | None:
+    """Where a piece hangs round the person at rest, in metres from their own place: as it was fitted, or, for one sewn in the shot
+    itself, where its panels start. None for a buckle and for panels that are not sewn yet."""
+    from ..cloth.worn import _points
+    from ..core.cloth_view import garment_mesh
 
-    from ..cloth.worn import _points, over_armor
-    from . import armory
-    from .wardrobe import _body
+    kept = (r["fit"].get("rest") or {}).get(name)
+    if kept is not None:
+        return _points(kept) if "points" in kept else None
+    if garment is None or not entry.get("simulated", True):
+        return None
+    start = garment_mesh(garment)
+    return None if start is None else np.asarray(start.positions, float) - np.asarray(r["at"], float)
+
+
+def together(scene, characters: dict, cloth: dict) -> None:
+    """Press what each armored person wears sewn in under their plates, in a frame's drawn ``cloth`` (``core.cloth_view`` entries, changed
+    in place). A cloak or scarf alone was simulated resting on the plates and stays as it is. ``characters``: ``core.character_view``'s,
+    with the plates in "outfit". Cloth stays as simulated where the person's files are gone: a bake still plays without them."""
+    from ..cloth.worn import over_armor
 
     for r in getattr(scene, "outfits", None) or []:
         c = next((c for c in scene.characters if c.name == r["character"]), None)
-        worn = (characters.get(r["character"]) or {}).get("outfit") or {}
-        if c is None or not c.armor or over_armor(scene, r) or not any(e.get("kind") == "armor" for e in worn.values()):
+        drawn = characters.get(r["character"]) or {}
+        if c is None or not c.armor or over_armor(scene, r) or not any(e.get("kind") == "armor" for e in (drawn.get("outfit") or {}).values()):
             continue
-        armor = armory.make(c.package, c.armor, c.outfit)
-        plates = sheets(armor, worn, c.name)
-        if not len(plates[0]):
+        try:
+            _press(scene, r, c, drawn, cloth)
+        except (OSError, ValueError) as err:
+            log.warning("the clothes of %r are drawn as simulated, not under the plates: %s", c.name, err)
+
+
+def _press(scene, r: dict, c, drawn: dict, cloth: dict) -> None:
+    from pathlib import Path
+
+    from ..core.cloth_view import trims
+    from . import armory
+    from .wardrobe import _body
+
+    armor = armory.make(c.package, c.armor, c.outfit)
+    plates = sheets(armor, drawn["outfit"], c.name)
+    if not len(plates[0]):
+        return
+    groups = groups_of(armor)
+    known = {k: np.array([i for i, g in enumerate(groups) if answers(g, k)], int) for k in range(5)}
+    under = np.full(len(groups), -1.0)
+    cloak = np.array([-1.0 if g.endswith(" shoulder") else 1.0 for g in groups])
+    scarf = np.where(np.array(groups) == "head", 0.0, np.where(cloak < 0, 2.0, cloak))  # it ends inside the helm
+    mine = {g.name: g for g in scene.garments if g.name in r["pieces"]}
+    beneath = sorted((g for g in mine.values() if not goes_over(g)), key=lambda g: -g.layer)
+    deep = {g.name: LAYER * (k + 1) for k, g in enumerate(beneath)}
+    body = _body(str(c.package), Path(c.package).stat().st_mtime_ns)
+    skin = np.asarray(drawn["mesh"]["points"], float) if drawn.get("mesh") else None
+    laid: list = []
+    inside = {g.name for g in beneath}
+    for name in [*(n for n in r["pieces"] if n not in inside), *(g.name for g in beneath)]:  # from the outside in
+        e, garment = cloth.get(name), mine.get(name)
+        rest = None if e is None else sewn_at(r, garment, name, e)
+        if e is None or rest is None:
             continue
-        groups = groups_of(armor)
-        known = {k: np.array([i for i, g in enumerate(groups) if answers(g, k)], int) for k in range(5)}
-        under = np.full(len(groups), -1.0)
-        cloak = np.array([-1.0 if g.endswith(" shoulder") else 1.0 for g in groups])
-        scarf = np.where(np.array(groups) == "head", 0.0, np.where(cloak < 0, 2.0, cloak))  # it ends inside the helm
-        mine = {g.name: g for g in scene.garments if g.name in r["pieces"]}
-        beneath = sorted((g for g in mine.values() if not goes_over(g)), key=lambda g: -g.layer)
-        deep = {g.name: LAYER * (k + 1) for k, g in enumerate(beneath)}
-        body = _body(str(c.package), Path(c.package).stat().st_mtime_ns)
-        skin = np.asarray(characters[c.name]["mesh"]["points"], float) if characters[c.name].get("mesh") else None
-        laid: list = []
-        inside = {g.name for g in beneath}
-        for name in [*(n for n in r["pieces"] if n not in inside), *(g.name for g in beneath)]:  # from the outside in
-            e = cloth.get(name)
-            if e is None or "points" not in (sewn := (r["fit"].get("rest") or {}).get(name) or {}):
-                continue  # not sewn on yet, or a buckle
-            rest = _points(sewn)
-            if len(rest) != len(e["points"]):
-                continue
-            tris = np.asarray(e["triangles"])
-            sleeves = [np.unique(tris[ids]) for what, _fabric, ids in e["panels"] if "sleeve" in what and len(ids)]
-            limb = limbs(rest, body, sleeves)
-            if name in mine and goes_over(mine[name]):
-                is_scarf = name.endswith("_scarf")
-                x = lay(e["points"], tris, plates, scarf if is_scarf else cloak, 0.002, limb, known, QUICK if is_scarf else FADE)
-            else:
-                x = lay(e["points"], tris, plates, under, deep.get(name, 0.0), limb, known, outer=laid)
-            if skin is not None:
-                laid.append(sheet_of(x, tris, x - e["points"], limb, skin))
-            e["points"] = x.astype(np.float32)
+        own = len(rest)
+        if len(e["points"]) == 2 * own:  # cloth that can tear carries its spare points after its own
+            rest = np.concatenate([rest, rest])
+        if len(rest) != len(e["points"]):
+            continue
+        tris = np.asarray(e["triangles"])
+        sleeves = [np.unique(tris[ids]) for what, _fabric, ids in e["panels"] if "sleeve" in what and len(ids)]
+        limb = limbs(rest, body, sleeves)
+        if garment is not None and goes_over(garment):
+            is_scarf = name.endswith("_scarf")
+            x = lay(e["points"], tris, plates, scarf if is_scarf else cloak, 0.002, limb, known, QUICK if is_scarf else FADE)
+        else:
+            x = lay(e["points"], tris, plates, under, deep.get(name, 0.0), limb, known, outer=laid)
+        if skin is not None:
+            laid.append(sheet_of(x, tris, x - e["points"], limb, skin))
+        e["points"] = x.astype(np.float32)
+        if garment is not None and (e.get("stitches") or e.get("fasteners")):
+            e["stitches"], e["fasteners"] = trims(garment, x[:own])  # buttons and thread go in with the cloth
 
 
 __all__ = ["goes_over", "lay", "sheets", "together"]

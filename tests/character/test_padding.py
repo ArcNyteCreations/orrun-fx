@@ -128,3 +128,53 @@ def test_an_inner_layer_stays_inside_the_next(knight, man):
     n *= np.sign(np.einsum("ij,ij->i", n, first - first.mean(0)).mean())
     moved = np.linalg.norm(first - x, axis=1) > 0.005
     assert (np.einsum("ij,ij->i", second - first, n)[moved] > 0.002).mean() < 0.03
+
+
+@pytest.fixture
+def dressed(man):
+    """A man in armor over a tunic that was never fitted, as its first sewn frame would be drawn: (scene, characters, cloth)."""
+    from orrunfx.core import cloth_view as CV
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.create_object("character", "Man", package=man, tier="far", position=[1.0, 0.5, 0.0])
+    e.character_armor("Man", armor="wandering knight", over=0.016)
+    e.dress("a wool tunic with long sleeves", character="Man", resolution=0.05)
+    c = e.scene.characters[0]
+    a = AY.make(c.package, c.armor, c.outfit)
+    drawn = a.pose(a.bind).cloth("Man")
+    worn = {k: {**v, "points": np.asarray(v["points"]) + np.float32(c.position)} for k, v in drawn.items()}
+    cloth = CV.gather(SimpleNamespace(scene=e.scene, sim=None))
+    for v in cloth.values():
+        v["simulated"] = True
+    return e.scene, {"Man": {"outfit": worn}}, cloth
+
+
+def test_clothes_sewn_in_the_shot_go_under_the_plates_with_their_trims(dressed):
+    from orrunfx.core import cloth_view as CV
+
+    scene, who, cloth = dressed
+    name, e = next(iter(cloth.items()))
+    was = e["points"].copy()
+    e["stitches"] = [("where it was", None, None)]
+    PD.together(scene, who, cloth)
+    assert np.linalg.norm(e["points"] - was, axis=1).max() > 0.01
+    assert len(e["stitches"]) == len(CV.trims(scene.garments[0], e["points"])[0]) and not any(isinstance(x[0], str) for x in e["stitches"])
+    assert name == scene.garments[0].name
+
+
+def test_panels_not_sewn_yet_are_left_alone(dressed):
+    scene, who, cloth = dressed
+    e = next(iter(cloth.values()))
+    e["simulated"], was = False, e["points"].copy()
+    PD.together(scene, who, cloth)
+    assert np.array_equal(e["points"], was)
+
+
+def test_a_bake_plays_when_the_persons_files_are_gone(dressed):
+    scene, who, cloth = dressed
+    e = next(iter(cloth.values()))
+    was = e["points"].copy()
+    scene.characters[0].package = "/nowhere/man.usda"
+    PD.together(scene, who, cloth)
+    assert np.array_equal(e["points"], was)
