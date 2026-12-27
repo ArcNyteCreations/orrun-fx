@@ -4,6 +4,7 @@ Everything goes the way the app goes (new_person / new_character, character_moti
 
     slang-render cmd=experimental/flesh-body/motion_check.py app=true target=moonhome
     python experimental/flesh-body/motion_check.py ONE woman final walk 48     (one shot; "rough" for final: a quick try without a card)
+    python experimental/flesh-body/motion_check.py ONE woman final lying 0     (one test pose)
 
     python experimental/flesh-body/motion_check.py ONE C:/bodies/her/her.usda final run 48     (a character package instead of a made body)
 
@@ -113,8 +114,8 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
     s = sim.solvers["character"].runs[0].flesh
     bones = BonesSeen(s.character, package)
     rows = []
-    if shot == "poses":
-        for m in MOVES:
+    if shot == "poses" or shot in MOVES:
+        for m in MOVES if shot == "poses" else [shot]:
             r = {**run(s, m), **bones.judge(s.goal, s.points())}
             r["misses"] = [*r["misses"], *(k for k in BONES if r[k] > MARKS[k])]
             print("RESULT", who, quality, m, json.dumps({k: v for k, v in r.items() if k != "move"}), flush=True)

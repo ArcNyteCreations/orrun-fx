@@ -447,6 +447,30 @@ def test_smoothing_leaves_a_bent_elbow_its_point(woman):
     assert np.linalg.norm(whole - q[arm], axis=1)[near].max() < 0.008  # 11 mm when the head set the steps
 
 
+def test_a_bent_elbow_whose_bone_stays_in_is_left_alone(woman, monkeypatch):
+    """The skin of the crook, pressed together and facing any way, was taken for the skin over the bone and pushed out 40 mm."""
+    from orrunfx.flesh import skin
+    from orrunfx.flesh.check import turned
+    from orrunfx.flesh.solver import skinned
+
+    r, p, f = woman
+    W = np.zeros((len(p), len(r.joints)))
+    for c in range(r.joint_indices.shape[1]):
+        np.add.at(W, (np.arange(len(p)), r.joint_indices[:, c]), r.joint_weights[:, c])
+    up, low, end = (r.bind[r.joints.index(f"r_{k}"), :3, 3] for k in ("uparm", "lowarm", "wrist"))
+    q = skinned(p, W, turned(r.bind, r.parents, r.joints.index("r_lowarm"), np.cross(low - up, end - low), np.radians(130)) @ np.linalg.inv(r.bind))
+    ball = np.random.default_rng(0).normal(size=(2000, 3))
+    ball /= np.linalg.norm(ball, axis=1)[:, None]
+    out = (low - up) / np.linalg.norm(low - up) - (end - low) / np.linalg.norm(end - low)
+    to, side = out / np.linalg.norm(out), np.cross(low - up, end - low)
+    ball = low - 0.006 * to - 0.02 * side / np.linalg.norm(side) + 0.012 * ball  # it stays under the skin
+    over, stays = Over(p, f, Relax(p, f).weld, [("humerus", ball)]), {"humerus": (np.eye(3), np.zeros(3))}
+    moved = np.linalg.norm(over(q, stays) - q, axis=1).max()
+    monkeypatch.setattr(skin, "outsides", lambda mesh, pts: np.full(len(pts), 0.05))
+    fooled = np.linalg.norm(over(q, stays) - q, axis=1).max()
+    assert moved == 0 and fooled > 0.01  # so this bend does have such a crook
+
+
 def test_new_folds_are_measured_by_length():
     """A sheet folded over counts the fold's length, however fine the sheet; one that was folded at rest does not count."""
     from orrunfx.flesh.check import folds

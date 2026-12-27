@@ -110,10 +110,10 @@ def judge(model, x) -> dict:
     return out
 
 
-def folds(rest, faces, x) -> float:
+def folds(rest, faces, x, joints=None):
     """How long the new folds of the skin as it is seen (``x``) are, all together: edges bent more than 90 degrees sharper than
     at ``rest`` [mm]. A length, so that a finer skin doesn't count one fold many times. Only the largest piece counts, the body:
-    clothes imported with it fold as they like."""
+    clothes imported with it fold as they like. With ``joints`` (name -> place at rest): the three joints with the most of it near them."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
@@ -135,7 +135,13 @@ def folds(rest, faces, x) -> float:
         return np.degrees(np.arccos(np.clip((n[t[k]] * n[t[k + 1]]).sum(1), -1, 1)))
 
     new = bend(x) - bend(rest) > 90
-    return round(1e3 * float(np.linalg.norm(rest[e[k, 0]] - rest[e[k, 1]], axis=1)[new].sum()))
+    long = 1e3 * np.linalg.norm(rest[e[k, 0]] - rest[e[k, 1]], axis=1)[new]
+    if joints is None:
+        return round(float(long.sum()))
+    at = (rest[e[k, 0]] + rest[e[k, 1]])[new] / 2
+    near = np.linalg.norm(at[:, None] - np.array(list(joints.values()))[None], axis=2).argmin(1)
+    each = {n: round(float(long[near == i].sum())) for i, n in enumerate(joints)}
+    return dict(sorted(((n, v) for n, v in each.items() if v), key=lambda q: -q[1])[:3])
 
 
 def faults(rest, faces, x) -> np.ndarray:
@@ -315,7 +321,7 @@ def run(solver, move: str, frames: int = 24, progress=None) -> dict:
     out = judge(solver.model, solver.nodes)
     lies = sits(solver.model.forearms, solver.rest, solver.faces, sk.joints, sk.bind).values()
     poke, was = elbow_out(solver)
-    out |= {"arm_bend_deg": bent, "arm_beside_mm": beside, "elbow_out_mm": poke, "elbow_rest_mm": was, "folds_mm": folds(solver.rest, solver.faces, solver.points()), "forearm_out_mm": max(k[0] for k in lies), "forearm_turn_deg": max(k[1] for k in lies)}
+    out |= {"arm_bend_deg": bent, "arm_beside_mm": beside, "elbow_out_mm": poke, "elbow_rest_mm": was, "folds_mm": folds(solver.rest, solver.faces, solver.points()), "folds_at": folds(solver.rest, solver.faces, solver.points(), dict(zip(sk.joints, np.asarray(sk.bind)[:, :3, 3], strict=True))), "forearm_out_mm": max(k[0] for k in lies), "forearm_turn_deg": max(k[1] for k in lies)}
     out["misses"] += [k for k in ("arm_bend_deg", "elbow_out_mm", "elbow_rest_mm", "forearm_out_mm", "forearm_turn_deg") if abs(out[k]) > MARKS[k]] + ["folds_mm"] * (out["folds_mm"] > FOLDS[move])
     return {"move": move, "sinks_mm": round(-1e3 * float(np.quantile(moved, 0.02)), 1), "gives_mm": round(1e3 * float(moved.max()), 1), "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **out, **shown(solver.rest, solver.faces, solver.points())}
 
