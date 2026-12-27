@@ -33,7 +33,7 @@ def _start(mode: str, path: Path) -> subprocess.Popen:
     env = {**os.environ, "PYTHONPATH": str(SRC) + os.pathsep + os.environ.get("PYTHONPATH", "")}
     p = subprocess.Popen([sys.executable, str(WORKER), mode, str(path), str(ready)], env=env,
                          stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-    deadline = time.monotonic() + 120
+    deadline = time.monotonic() + 300  # a start that hangs, not a slow one: shaders compile here, 60 s and more on a busy machine
     while not ready.exists():
         if p.poll() is not None:
             raise AssertionError(f"worker died: {p.stderr.read().decode()[-2000:]}")
