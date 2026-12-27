@@ -299,8 +299,12 @@ class StageSelection(QObject):
         self.marks.setGeometry(self.viewport.rect())
         v: Any = self.viewport
         lined = v.outlined - v.unlined if getattr(v, "draws_outline", False) else ()  # (water has no shape of its own to line)
-        rects = [r for r in (self.rect_of(n) for n in self.names if n not in lined) if r is not None]
-        self.marks.set_marks(rects, self.rect_of(self.hover) if self.hover else None)
+        areas = []
+        for pane in v.each_view():  # the live view last
+            rects = [r for r in (self.rect_of(n) for n in self.names if n not in lined) if r is not None]
+            areas.append((QRectF(*pane.rect) if pane.rect is not None else None, rects, self.rect_of(self.hover) if self.hover else None))
+        self.marks.set_marks(*areas[-1][1:])
+        self.marks.set_views(areas)
         self.marks.show()
         kids = [c for c in self.viewport.children()  # (a Vulkan view's own native window doesn't count)
                 if isinstance(c, QWidget) and c.objectName() != "vkNativeSurface"]

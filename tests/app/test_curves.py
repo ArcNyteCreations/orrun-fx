@@ -194,8 +194,8 @@ def test_expression_dialog_never_blocks(app, window):
     wait(app, lambda: not w.busy)
     w.toggle_key(b, "density")  # an expression channel: opens the editor without stopping the event loop
     dlg = w.expression_dialog
-    assert dlg is not None and dlg.isVisible() and dlg.textValue() == "500"
-    dlg.setTextValue("600 + F")
+    assert dlg is not None and dlg.isVisible() and dlg.edit.text() == "500"
+    dlg.edit.setText("600 + F")
     dlg.accept()
     wait(app, lambda: not w.busy)
     assert w.engine.get_animation(b)["channels"]["density"]["expression"] == "600 + F"

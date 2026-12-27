@@ -340,6 +340,15 @@ class GammaStyle(QProxyStyle):
                 p.drawLine(s.bottomLeft(), s.bottomRight())
         else:
             body = r.adjusted(0.5, 0.5 + (1 if down else 0), -0.5, -0.5)
+            role = w.property("role") if isinstance(w, QPushButton) and st & S.State_Enabled else None
+            if role in ("main", "danger"):  # a pop-up's button that goes ahead, or can't be taken back
+                fill = _c(f"button.{role}")
+                path = cut_path(body, float(G.CUT_SMALL))
+                p.fillPath(path, fill.darker(118) if down else fill.lighter(112) if hover else fill)
+                p.setPen(QPen(_c("focus.outline") if st & S.State_HasFocus else fill.lighter(130), 1))
+                p.drawPath(path)
+                p.restore()
+                return
             paint_obsidian(p, body, float(G.CUT_SMALL), down=down, hover=hover, latched=on)
         p.restore()
 
@@ -396,6 +405,10 @@ class GammaStyle(QProxyStyle):
             if w is not None and w.objectName() == "panelHeader":
                 pal = QPalette(opt.palette)  # section headers: the key tone, whether open or shut
                 pal.setColor(QPalette.ColorRole.ButtonText, _c("text.key"))
+                opt.palette = pal
+            elif st & S.State_Enabled and isinstance(w, QPushButton) and (role := w.property("role")) in ("main", "danger"):
+                pal = QPalette(opt.palette)
+                pal.setColor(QPalette.ColorRole.ButtonText, _c(f"button.{role}.ink"))
                 opt.palette = pal
             elif st & S.State_Enabled and st & (S.State_On | S.State_Sunken | S.State_MouseOver):
                 pal = QPalette(opt.palette)
@@ -577,6 +590,7 @@ class GammaStyle(QProxyStyle):
     # -- widgets -------------------------------------------------------------------------------------------------
     def polish(self, arg):  # type: ignore[override]
         if isinstance(arg, QAbstractSpinBox):
+            arg.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)  # with arrows, the sheet leaves the number no width
             arg.setAlignment(A.AlignRight | A.AlignVCenter)  # numbers line up on the right (two-tone rows)
             arg.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
         elif isinstance(arg, (QComboBox, QToolButton, QPushButton)):

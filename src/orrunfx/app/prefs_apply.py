@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from . import prefs as P
+from .own_keys import OwnKeys
 
 THREAD_VARS = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS", "NUMEXPR_NUM_THREADS",
                "VECLIB_MAXIMUM_THREADS", "RAYON_NUM_THREADS")  # fmt: skip
@@ -84,6 +85,8 @@ def snapshot_bytes(obj: Any, _depth: int = 0) -> int:
 class Link:
     """A MainWindow's preferences: applies each value and keeps the window's own state in step."""
 
+    _own_temp = False  # the temporary folder is one the user chose
+
     def __init__(self, window, prefs: P.Preferences):
         self.w, self.prefs = window, prefs
         self.frame_bytes: dict[int, int] = {}
@@ -95,6 +98,8 @@ class Link:
             "interface.scale": self._theme, "theme.preset": self._theme, "theme.colours": self._theme,
             "theme.appearance": self._theme,
             "interface.tooltips": self._tooltips, "interface.mouse_hints": self._mouse_hints,
+            "interface.view_name": self._view_text, "interface.object_info": self._view_text,
+            "interface.nav_gizmo": self._view_text, "interface.nav_size": self._view_text,
             "interface.animate_panels": self._animate_panels, "interface.start_screen": lambda v: None,  # read at start
             "interface.error_seconds": self._error_seconds,
             "viewport.msaa": lambda v: self._film(msaa=v), "viewport.shadow_size": lambda v: self._film(shadow=v),
@@ -106,7 +111,8 @@ class Link:
             "viewport.solid_light": self._solid, "viewport.matcap": self._solid, "viewport.matcap_tint": self._solid,
             "viewport.cavity": self._solid, "viewport.outline": self._solid,
             "edit.precision": self._handles, "edit.snap_step": self._handles, "edit.snap_angle": self._handles,
-            "edit.snap_scale": self._handles,
+            "edit.snap_scale": self._handles, "edit.handle_size": self._handles, "edit.drag_threshold": self._handles,
+            "edit.enter_edit": lambda v: None, "anim.key_channels": lambda v: None,  # read when a shape is added, and by I
             "edit.node_snap": lambda v: setattr(window.node_view, "grid_snap", bool(v)),
             "edit.node_wires": lambda v: window.node_view.set_wire_style(v),
             "anim.interpolation": lambda v: setattr(window, "key_interpolation", v),
@@ -118,20 +124,24 @@ class Link:
             "anim.auto_cook": lambda v: window.autocook_btn.setChecked(v),
             "keymap.overrides": self._keymap,
             "nav.orbit_speed": self._nav, "nav.pan_speed": self._nav, "nav.zoom_speed": self._nav,
-            "nav.invert_zoom": self._nav, "nav.zoom_to_mouse": self._nav, "nav.auto_depth": self._nav, "nav.alt_orbit": self._nav,
+            "nav.invert_zoom": self._nav, "nav.zoom_to_mouse": self._nav, "nav.auto_depth": self._nav, "nav.auto_perspective": self._nav, "nav.alt_orbit": self._nav,
+            "nav.orbit_selection": self._nav, "nav.smooth_view": self._nav, "nav.zoom_axis": self._nav,
+            "nav.emulate_numpad": lambda v: None,  # read on each key press
             "components.home": lambda v: None,  # before_app: the components are found at start
             "updates.channel": lambda v: None,  # read by Help > Check for Updates when it runs
             "updates.check_on_start": lambda v: None,  # read once in MainWindow.__init__ (installed app only)
             "sim.frame_cache_gb": lambda v: self.trim_frames(),
             "paths.scenes": lambda v: None, "paths.renders": lambda v: None,  # read when a dialog opens
-            "paths.autosave": self._autosave, "paths.logs": self._logs,
+            "paths.autosave": self._autosave, "paths.logs": self._logs, "paths.temp": self._temp,
             "save.auto_save": self._autosave, "save.sim_interval": self._sim_interval,
             "save.recover_prompt": lambda v: None,  # read at start
+            "save.prompt": lambda v: None,  # read when a scene is about to close
             "save.versions": self._versions, "save.recent_count": self._recent,
             "save.auto_save_prefs": lambda v: None,  # the store reads it on each change
             "system.device": self._system_device, "system.threads": lambda v: None,  # before_app
             "system.undo_steps": self._undo, "system.undo_memory_mb": self._undo,
         }  # fmt: skip
+        self.own_keys = OwnKeys(window, window.key_context)  # an editor's keys, as the user set them
         self.unwatch = prefs.watch(self._on_change)
         self._scheme_hook = None  # Follow system: Qt tells us when the computer switches dark/light
         try:
@@ -162,6 +172,7 @@ class Link:
         """The window closes cleanly: the recovery copy is not needed (Blender keeps quit.blend; the scene
         file is the user's own save)."""
         self.unwatch()
+        self.own_keys.set({})
         self._unhook_scheme()
         from . import theme as T
 
@@ -226,6 +237,11 @@ class Link:
     def _mouse_hints(self, on: bool) -> None:
         self.w.hint_label.setVisible(on)
 
+    def _view_text(self, _v=None) -> None:
+        if (stage := self.w.stage) is not None:
+            g = self.prefs.get
+            stage.set_view_extras(g("interface.view_name"), g("interface.object_info"), g("interface.nav_gizmo"), g("interface.nav_size"))
+
     def _animate_panels(self, on: bool) -> None:
         from PySide6.QtWidgets import QMainWindow
 
@@ -286,12 +302,16 @@ class Link:
         HV.SNAP_STEP = self.prefs.get("edit.snap_step")
         HV.SNAP_ANGLE = self.prefs.get("edit.snap_angle")
         HV.SNAP_SCALE = self.prefs.get("edit.snap_scale")
+        HV.SIZE = float(self.prefs.get("edit.handle_size"))
+        VP.DRAG_START = self.prefs.get("edit.drag_threshold")
+        self.w.viewport.update()
 
     def _keymap(self, overrides: dict) -> None:
-        """Rebind the window's shortcuts; a set that clashes is refused (the old keys stay) and the window says why."""
+        """The user's keys, the window's and each editor's; a set that clashes is refused (the old keys stay) and the window says why."""
         from PySide6.QtGui import QKeySequence
 
         from . import keymap as KM
+        from . import quick_menus as QM
 
         problems = KM.override_problems(overrides)
         if problems:
@@ -301,12 +321,17 @@ class Link:
             a = self.key_actions.get(KM.row_id(k))
             if a is not None:
                 a.setShortcut(QKeySequence(overrides.get(KM.row_id(k), k.keys)))
+        self.own_keys.set(overrides)
+        QM.OWN_KEYS = {k.keys: overrides[KM.row_id(k)] for k in KM.KEYMAP
+                       if KM.row_id(k) in overrides and k.context.startswith("viewport")}
 
     def _nav(self, _v=None) -> None:
         g = self.prefs.get
         self.w.viewport.nav.update(orbit=g("nav.orbit_speed"), pan=g("nav.pan_speed"), zoom=g("nav.zoom_speed"),
                                    invert_zoom=g("nav.invert_zoom"), zoom_to_mouse=g("nav.zoom_to_mouse"),
-                                   auto_depth=g("nav.auto_depth"), alt_orbit=g("nav.alt_orbit"))
+                                   auto_depth=g("nav.auto_depth"), auto_perspective=g("nav.auto_perspective"), alt_orbit=g("nav.alt_orbit"),
+                                   orbit_selection=g("nav.orbit_selection"), zoom_axis=g("nav.zoom_axis"))
+        self.w.viewport.glide_ms = 0 if os.environ.get("QT_QPA_PLATFORM") == "offscreen" else g("nav.smooth_view")
 
     # -- animation ----------------------------------------------------------------------------------------------
     def _end_frame(self, n: int) -> None:
@@ -365,6 +390,18 @@ class Link:
         if errors._installed is not None:  # only once the app installed the hook (tests leave it alone)
             errors.install(self.w, folder(self.prefs, "paths.logs"))
 
+    def _temp(self, _v=None) -> None:
+        import tempfile
+
+        v = self.prefs.get("paths.temp")
+        at = Path(v).expanduser() if v else None
+        if at is not None and not (at.is_dir() and os.access(at, os.W_OK)):
+            self.w.notice(f"Temporary files stay where they were: {at} is not a folder the app can write to", 8000)
+            return
+        if at is not None or self._own_temp:
+            tempfile.tempdir = str(at) if at is not None else None
+        self._own_temp = at is not None
+
     # -- system -------------------------------------------------------------------------------------------------
     def _system_device(self, value: str) -> None:
         _device(value)
@@ -390,7 +427,7 @@ def _key_actions(window) -> dict:
             by[(a.text(), seq.toString())] = a
     out = {}
     for k in KM.KEYMAP:
-        if KM.rebindable(k):
+        if k.context == "window" and KM.rebindable(k):
             a = by.get((k.action, QKeySequence(k.keys).toString()))
             if a is not None:
                 out[KM.row_id(k)] = a

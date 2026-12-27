@@ -194,14 +194,15 @@ def test_the_render_panel_starts_a_render_and_says_where_it_went(app, win, monke
 
 
 def test_a_scene_saved_without_an_ending_gets_one(app, win, monkeypatch, tmp_path):
-    from PySide6.QtWidgets import QFileDialog, QMessageBox
+    from orrunfx.app.stage import dialogs
+    from PySide6.QtWidgets import QFileDialog
 
     w = win
     monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(tmp_path / "cake"), ""))
     assert w.save_scene()
     settle(app, w)
     assert (tmp_path / "cake.orrun").exists() and not (tmp_path / "cake").exists()
-    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.No)
+    monkeypatch.setattr(dialogs, "confirm", lambda *a, **k: False)
     assert not w.save_scene()
 
 

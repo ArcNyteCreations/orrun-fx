@@ -143,7 +143,7 @@ def test_undo_says_which_step_at_once_and_counts_queued_presses(stage, monkeypat
     w.undo()
     w.undo()  # a third press has nothing left: it says so and sends nothing
     assert sent == ["undo", "undo"]
-    assert "add box1" in said[0] and "box1" in said[1] and "queued" in said[1]
+    assert "add Box" in said[0] and "Box: mass" in said[1] and "queued" in said[1]
     assert said[2].startswith("Nothing more to undo")
 
 
@@ -154,7 +154,7 @@ def test_redo_names_the_step_it_will_redo(stage, monkeypatch):
     monkeypatch.setattr(w, "notice", lambda t, ms=0: said.append(t))
     monkeypatch.setattr(w.engine, "get_history", lambda: {"undo": [], "redo": ["add box2", "add box3"]})
     w.redo()
-    assert "box2" in said[0]
+    assert "add Box 2" in said[0]
 
 
 def test_a_box_stays_inside_the_tank():

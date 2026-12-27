@@ -1,5 +1,5 @@
 {
- "api": "1.51",
+ "api": "1.53",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -851,6 +851,11 @@
    "node": "required"
   },
   "clear_node_cache": {},
+  "clear_transforms": {
+   "frame": "optional",
+   "objects": "required",
+   "what": "required"
+  },
   "combine_objects": {
    "how": "optional",
    "object": "required",
@@ -3010,6 +3015,7 @@
    "distance": "required",
    "fov": "optional",
    "name": "required",
+   "ortho": "optional",
    "pitch": "required",
    "target": "required",
    "yaw": "required"

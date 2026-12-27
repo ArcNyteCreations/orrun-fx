@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
-    QDialog,
     QDialogButtonBox,
     QTextBrowser,
     QVBoxLayout,
@@ -18,6 +17,7 @@ from PySide6.QtWidgets import (
 
 from .keymap import KEYMAP
 from .theme import TOKENS
+from .stage import dialogs as DLG
 
 ONLINE = "https://github.com/ArcNyteCreations/orrun-fx/blob/main/README.md"
 
@@ -47,11 +47,12 @@ def page_html() -> str:
             "the full guide online</a> (opens your browser).</p></div>")
 
 
-class QuickStart(QDialog):
+class QuickStart(DLG.GlassDialog):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
+        self.set_art("info")
         self.setObjectName("quickStart")
-        self.setWindowTitle("Quick start")
+        self.setWindowTitle("Quick Start")
         self.resize(620, 560)
         lay = QVBoxLayout(self)
         self.text = QTextBrowser()
