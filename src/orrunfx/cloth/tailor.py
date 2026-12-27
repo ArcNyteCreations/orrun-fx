@@ -246,7 +246,7 @@ def _collar(o, p, f, mat, run, r_neck: float, z_top: float, panels: list, seams:
         seams.append(Seam("collar", j, pn, e, reverse=not along))
     if p.collar == "shirt":
         hf = 0.062 * sc
-        wide = 1.12 * L
+        wide = 1.22 * L  # turned down it lies outside the band and out on the shoulders: cut shorter, it is strained and pulls the band over
         fall = [(-wide / 2, 0.0), (wide / 2, 0.0), (Lt / 2, hf), (-Lt / 2, hf)]
         panels.append(O._wrap_panel("collar_fall", fall, mat, f, False, max(r + PLY, wide / (2 * math.pi * 0.95)), None, hf, z + 0.002))
         panels[-1].stiffness = COLLAR
@@ -360,8 +360,8 @@ def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band:
                          wrap_radius=r, material=mat, stiffness=4.0)  # fmt: skip
             if path is not None:
                 cuff.spine = O.spine(path, hem + tall + 0.008, hem - 0.02)
-                if over:
-                    cuff.wide = [(0.0, O.round_tube(r, band)), (tall, O.round_tube(r, band))]
+                # narrow as it is, it would start half open: it slid off the wrist sideways and was sewn shut beside it
+                cuff.wide = [(0.0, O.round_tube(r, band)), (tall, O.round_tube(r, band))]
             panels.append(cuff)
             seams.append(Seam(cuff.name, 2, sleeve.name, 0, reverse=True))
         seams.append(Seam(cuff.name, 1, cuff.name, 3))

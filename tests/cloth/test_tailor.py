@@ -508,6 +508,18 @@ def test_a_top_starts_all_but_closed_round_the_trousers_under_it(people):
     assert low < 0.04 < 0.10 < high
 
 
+@pytest.mark.parametrize("who", ["Ann", "Bo"])
+def test_a_cuff_starts_all_but_closed_round_the_wrist(people, who):
+    """Half open, a narrow cuff slid off the wrist sideways, and was sewn shut beside it."""
+    e = engine_with(people, who)
+    e.dress(outfit={"pieces": [{**TOP, "name": "shirt", "cuffs": "band"}]}, character=who)
+    g = e.scene.garments[0]
+    m = build(g)
+    for k in [i for i, s in enumerate(g.seams) if s.a == s.b and s.a.startswith("cuff_")]:
+        p = m.seam_pairs[m.seam_of_pair == k]
+        assert len(p) and np.linalg.norm(m.positions[p[:, 0]] - m.positions[p[:, 1]], axis=1).max() < 0.04
+
+
 @pytest.mark.parametrize("kind", ["knife", "box"])
 @pytest.mark.parametrize("who", ["Ann", "Bo"])
 def test_a_pleated_waist_is_drawn_to_its_own_side_and_its_folds_stay_apart(people, who, kind):
