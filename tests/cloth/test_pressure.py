@@ -40,7 +40,7 @@ def test_a_pillow_puffs_up_under_pressure_and_stays_sewn(vulkan, pressure):
         if pressure:
             assert vol > 0.003  # a 30 cm pillow plumps up (fully round it would hold about 6 litres)
         else:
-            assert vol < 0.0005  # flat
+            assert vol < 0.001  # flat: sewn from two sheets 8 mm apart, and nothing presses them together
     finally:
         sim.close()
 

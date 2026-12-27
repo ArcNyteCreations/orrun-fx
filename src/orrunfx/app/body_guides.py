@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLineEdit, QMenu, QSpinBox, QVBoxLayout
+from PySide6.QtWidgets import QComboBox, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLineEdit, QMenu, QSpinBox, QVBoxLayout
+
+from .stage.dialogs import GlassDialog, dress
 
 
 def joint_words(joint: str) -> str:
@@ -13,9 +15,9 @@ def joint_words(joint: str) -> str:
     return (words[side] + rest if side in words and rest else joint).replace("_", " ").capitalize()
 
 
-class GuideDialog(QDialog):
+class GuideDialog(GlassDialog):
     def __init__(self, parent, character: str, joints: list[str], taken: set[str]):
-        super().__init__(parent)
+        super().__init__(parent, "add")
         self.setWindowTitle("Add Body Guide")
         self.character = character
         v = QVBoxLayout(self)
@@ -43,6 +45,7 @@ class GuideDialog(QDialog):
             w.setAccessibleName(text)
             f.addRow(text, w)
         buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
+        dress(buttons)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         v.addWidget(buttons)
@@ -64,7 +67,7 @@ def add_guide_actions(window, menu: QMenu) -> None:
 
     def ask(c) -> None:
         d = GuideDialog(window, c.name, sorted(rest_joints(c)), {g["name"] for g in scene.body_guides})
-        if d.exec() == QDialog.DialogCode.Accepted:
+        if d.exec() == GlassDialog.DialogCode.Accepted:
             window.send("add_body_guide", **d.values())
 
     for c in people:

@@ -81,6 +81,7 @@ def test_skirt_waist_gathers_onto_the_waist():
 
 
 @pytest.mark.slow
+@pytest.mark.gpu  # minutes on a processor
 def test_outfit_gate_passes():
     import asyncio
 

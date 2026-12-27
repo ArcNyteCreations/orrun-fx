@@ -48,6 +48,8 @@ class Suite(NamedTuple):
 
 HOSTED = (Suite("tests", minutes=140), Suite("ui-stress", minutes=150), Suite("sim-kernels", minutes=90),
           Suite("mutation", minutes=5))
+CLOTH = Suite("cloth-checks", {"what": "tests"}, 45)  # the cloth tests that take minutes on a processor
+CLOTH_SUNDAY = CLOTH._replace(inputs={"what": "all"}, minutes=300)  # and every costume, sewn and measured
 MONDAY = tuple(Suite(s, minutes=30) for s in ("supply-chain", "components", "components-clean-install", "gpu-image"))
 VIEWPORT = Suite("vk-viewport", minutes=10)
 GPU_TESTS = Suite("gpu-tests", {"nightly": "true", "target": "obelisk"}, 150)
@@ -55,11 +57,11 @@ GPU_TESTS_SUNDAY = GPU_TESTS._replace(minutes=320)  # the 2-hour soaks and fuzz 
 RENDER = Suite("slang-render", {"nightly": "true", "target": "obelisk"}, 145)
 LOOKS = (Suite("pyro-look", {"render_minutes": "999"}, 35),  # 999: wait for the PC, never a pod
          Suite("pod-crash-gate", {"render_minutes": "999", "night": "false"}, 35))
-BY_NAME = {s.name: s for s in (*HOSTED, *MONDAY, VIEWPORT, GPU_TESTS, RENDER, *LOOKS)}
+BY_NAME = {s.name: s for s in (*HOSTED, CLOTH, *MONDAY, VIEWPORT, GPU_TESTS, RENDER, *LOOKS)}
 
 
 def hosted(day: _dt.date) -> list[Suite]:
-    return [*HOSTED, *(MONDAY if day.weekday() == 0 else ())]
+    return [*HOSTED, CLOTH_SUNDAY if day.weekday() == 6 else CLOTH, *(MONDAY if day.weekday() == 0 else ())]
 
 
 def on_obelisk(day: _dt.date) -> list[Suite]:

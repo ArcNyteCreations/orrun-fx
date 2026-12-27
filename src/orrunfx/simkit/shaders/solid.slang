@@ -775,6 +775,9 @@ int2 over_corner(float* sh, float3 a, float3 b)
         float side = m.x * la[i] + m.y * la[j];
         float d = abs(side) - abs(m.x) * sz[i] - abs(m.y) * sz[j];
         if (d <= most) continue;
+        // two ends outside the box can't have carried the cloth deeper past its edge than half the way between them, nor past its middle:
+        // then only the line drawn on and on runs through the box, and the cloth itself may be metres away
+        if (-d > min(0.5 * len, min(sz[i] / max(abs(m.x), 1e-9), sz[j] / max(abs(m.y), 1e-9)))) continue;
         bool turned = side < 0.0;
         if (turned) m = -m;
         int2 over = int2(2 * i + (m.x >= 0.0 ? 1 : 0), 2 * j + (m.y >= 0.0 ? 1 : 0));
