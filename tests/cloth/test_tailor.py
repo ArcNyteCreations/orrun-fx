@@ -502,6 +502,10 @@ def test_a_top_starts_all_but_closed_round_the_trousers_under_it(people):
     low, high = sides(trousers)
     assert low < 0.04 < 0.10 < high  # closed below, open where the arm comes out
     assert sides([])[0] > 0.08 and sides(trousers, material="mail")[0] > 0.08  # linked rings can't start stretched
+    # a plain shirt too: a fold of the trousers was sewn into its side seam
+    plain = {"opening": "none", "closure": "none", "cuffs": "none", "pockets": 0, "collar": "none", "material": "linen", "length": "thigh"}
+    low, high = sides(trousers, **plain)
+    assert low < 0.04 < 0.10 < high
 
 
 @pytest.mark.parametrize("kind", ["knife", "box"])

@@ -4,8 +4,8 @@
 import numpy as np
 import pytest
 
-from orrunfx.cloth.pattern import build_garment, shrunk
-from orrunfx.scene.scene import Garment, Panel
+from orrunfx.cloth.pattern import build_garment, clipped, shrunk
+from orrunfx.scene.scene import Attachment, Garment, Hardware, Panel, Scene
 
 
 def _belt(shrink: float, holes=((0.3, 0.02, 0.007),)):
@@ -34,3 +34,18 @@ def test_the_prongs_hole_keeps_its_size():
 def test_without_a_hole_it_is_the_plain_factor():
     gm, g = _belt(0.4, holes=())
     assert np.allclose(shrunk(gm, g)[:, 0], 0.4 * gm.rest[:, 0], atol=1e-6)
+
+
+def test_the_belt_behind_a_pouch_is_not_stretched_by_its_clips():
+    """The pouch holds three points of the belt where they were laid: shrunk with the rest, the leather between them was stretched by all
+    the belt was drawn in."""
+    gm, g = _belt(0.6)
+    s = Scene(garments=[g], hardware=[Hardware("pouch", (0, 0, 1), (0.03, 0.02, 0.03))])
+    ks = [10, 11, 12]
+    s.attachments += [Attachment("belt", f"band:0:{k}", "pouch") for k in ks] + [Attachment("belt", "band:0:30", "world")]
+    clips = clipped(gm, g, s)
+    held = np.array(gm.panel_edges[0][0])[ks]
+    assert [(k, at.tolist()) for k, at in clips] == [(0, held.tolist())]
+    x = shrunk(gm, g, clips)
+    assert np.ptp(x[held, 0]) == pytest.approx(np.ptp(gm.rest[held, 0]), rel=1e-6)
+    assert np.ptp(x[:, 0]) == pytest.approx(1.4 * 0.6, abs=1e-6)

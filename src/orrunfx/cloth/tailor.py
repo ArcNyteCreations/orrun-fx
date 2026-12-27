@@ -178,7 +178,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
     run += [("back", e, d, False) for e, d in _lengths(back, bn)[::-1]] + after
     panels.append(O._wrap_panel("back", back, mat, f, False, R, b.apex, b.h, b.z_top))
     if o.character and out.garments and p.sides != "open" and not mat.startswith("mail"):
-        _round_what_is_under(f, b, panels, z_of, under)
+        round_what_is_under(f, b, panels, z_of, under)
     back_of = {"l": "n", "r": "p"}  # the back's +u is the wearer's right
     for s, (pn, e) in sides.items():
         if p.sides != "open":
@@ -297,7 +297,7 @@ def _girth(f, path, t0: float, t1: float) -> float:
     return most
 
 
-def _round_what_is_under(f, b, panels: list[Panel], z_of, under: float) -> None:
+def round_what_is_under(f, b, panels: list[Panel], z_of, under: float = 0.0) -> None:
     """Start a top's front and back all but meeting at the sides, up to where the arms come out between them: wide trousers would hang out
     through the open sides, and be sewn in outside. Sewing draws them in. (Mail can't start stretched.)"""
     v = np.linspace(0.0, b.va, 60)

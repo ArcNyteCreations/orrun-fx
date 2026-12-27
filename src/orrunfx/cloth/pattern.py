@@ -559,19 +559,35 @@ def _grid_lines(lo: float, hi: float, h: float, keep: list[float]) -> np.ndarray
     return np.unique(np.concatenate([even[~np.array(near, bool)], keep]))
 
 
-def shrunk(mesh, garment) -> np.ndarray:
+def clipped(mesh, garment, scene) -> list[tuple[int, np.ndarray]]:
+    """What a pouch or a ring clips onto: (panel, the points of its edges) for each piece of hardware on ``garment``."""
+    hard, names = {h.name for h in scene.hardware}, [p.name for p in garment.panels]
+    held: dict[tuple[str, int], list[int]] = {}
+    for a in scene.attachments:
+        at = a.where.split(":")
+        if a.object != garment.name or a.target not in hard or len(at) < 2 or at[0] not in names or not at[1].isdigit():
+            continue
+        k = names.index(at[0])
+        points = mesh.panel_edges[k][int(at[1])]
+        held.setdefault((a.target, k), []).extend(points if len(at) == 2 else [points[int(at[2])]])
+    return [(k, np.array(v, int)) for (_, k), v in held.items()]
+
+
+def shrunk(mesh, garment, clips=()) -> np.ndarray:
     """The garment's rest points after its shrinking. A punched hole keeps the size it was cut, and so does the cloth right round it (a
-    buckle's prong has to fit through): the rest of that panel shrinks a little more instead, so its size comes out as asked."""
+    buckle's prong has to fit through), and the cloth between the points one stiff thing holds (``clips``: ``clipped``), which can't
+    come closer: the rest of that panel shrinks a little more instead, so its size comes out as asked."""
     out, offs = np.array(mesh.rest, float), [*mesh.panel_offset, len(mesh.rest)]
-    for p, lo, hi in zip(garment.panels, offs[:-1], offs[1:], strict=True):
+    for i, (p, lo, hi) in enumerate(zip(garment.panels, offs[:-1], offs[1:], strict=True)):
         for axis, by in ((0, garment.shrink_weft), (1, garment.shrink_warp)):
             x = out[lo:hi, axis]
             if by == 1.0 or not len(x):
                 continue
             a, b = float(x.min()), float(x.max())
             keep: list[list[float]] = []
-            for c, d in sorted((float(h[axis]), float(h[2])) for h in p.holes or ()):
-                s, e = max(c - 1.5 * d, a), min(c + 1.5 * d, b)
+            stiff = [(max(float(h[axis]) - 1.5 * float(h[2]), a), min(float(h[axis]) + 1.5 * float(h[2]), b)) for h in p.holes or ()]
+            stiff += [(float(mesh.rest[at, axis].min()), float(mesh.rest[at, axis].max())) for k, at in clips if k == i]
+            for s, e in sorted(q for q in stiff if q[1] > q[0]):
                 if keep and s <= keep[-1][1]:
                     keep[-1][1] = max(e, keep[-1][1])
                 else:
@@ -582,7 +598,7 @@ def shrunk(mesh, garment) -> np.ndarray:
                 out[lo:hi, axis] = by * x
                 continue
             knots = np.array([a, *(k for se in keep for k in se), b])
-            grow = np.array([rest if i % 2 == 0 else 1.0 for i in range(len(knots) - 1)])
+            grow = np.array([rest if j % 2 == 0 else 1.0 for j in range(len(knots) - 1)])
             at = np.concatenate([[0.0], np.cumsum(grow * np.diff(knots))])
             out[lo:hi, axis] = by * a + np.interp(x, knots, at)
     return out

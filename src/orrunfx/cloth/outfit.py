@@ -742,6 +742,10 @@ def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     if float(z_of(np.array([0.0]))[0]) < 0.02:
         raise OutfitError(f"top: length {p.length!r} reaches the floor on this body")
     panels = [front, back]
+    if o.character and out.garments and not mat.startswith("mail"):
+        from . import tailor
+
+        tailor.round_what_is_under(f, b, panels, z_of)
     # front +u is the character's left (+x); back +u is the right
     seams = [
         Seam("front", E["side_p"], "back", E["side_n"]), Seam("front", E["side_n"], "back", E["side_p"]),
@@ -1252,7 +1256,7 @@ def _belt(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     # so wide that it could drop over the hips once those folds settle
     waist, hips = f.girth(zc), max(f.girth(z) for z in np.linspace(f.z_crotch + 0.01, zc, 16))
     under = sum(max(mats.sheet(q.material).thickness for q in g.panels) for g in out.garments)
-    target = waist + min(0.25, max(0.10, 0.6 * (hips - waist))) + 2 * math.pi * under
+    target = waist + min(0.25, max(0.08, 0.6 * (hips - waist))) + 2 * math.pi * under
     up = np.array([0.0, 0.0, 1.0])
     out_v = np.array([0.0, 1.0, 0.0])
     rot = _frame_matrix(np.cross(up, out_v), up, out_v)

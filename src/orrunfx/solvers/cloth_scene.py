@@ -29,6 +29,7 @@ from ..cloth.layers import box_obstacle, check_layers, lay_over, tube_cores, ver
 from ..cloth.pattern import (
     build_garment,
     check_path,
+    clipped,
     euler_matrix,
     folded_rest,
     lay_strap,
@@ -389,7 +390,7 @@ class ClothScene:
             gm.rest = gm.rest * np.array([(f.open_weft, f.open_warp) for f in fabrics])[np.asarray(gm.vertex_panel)]
         if g.shrink_weft != 1.0 or g.shrink_warp != 1.0:
             # the rest shape is fixed at build: the garment starts already shrunk
-            gm.rest = shrunk(gm, g)
+            gm.rest = shrunk(gm, g, clipped(gm, g, self.scene))
         flat = np.zeros_like(gm.positions)
         ranges = {}
         offs = gm.panel_offset + [len(gm.rest)]
