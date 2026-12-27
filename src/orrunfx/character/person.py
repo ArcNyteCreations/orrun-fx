@@ -30,7 +30,6 @@ TUCK = 0.0015  # [m]
 NEAR = 6e-3  # metres sideways to the point of the skin that a piece of cloth is held off
 SPAN = 0.05  # of a 1.7 m body, metres: how far the cloth spans it, so only the trunk's broad form is left
 CARRY = 0.012  # metres: how local the carrying of the face shapes from the base face to this one is
-IRIS = np.radians(27.0)  # half angle of the iris on the eyeball
 CORNEA = 0.05  # of the eyeball's radius: how far the cornea stands out
 
 
@@ -49,7 +48,6 @@ class Spec:
     base_layer: bool = True
     shirt: tuple = (0.86, 0.85, 0.82)
     shorts: tuple = (0.24, 0.27, 0.34)
-    growth: int = 2  # 1: as the first packages were made, the artists' height and proportions; 2: published ones (ages.py)
     skin_mm: float = 0.0  # the look's detail size; 0: the usual
 
     def __post_init__(self):
@@ -71,8 +69,6 @@ class Spec:
         unknown = set(self.face) - set(FACES)
         if unknown or any(float(v) < 0 for v in self.face.values()):
             raise ValueError(f"face blends {FACES} with amounts of 0 or more")
-        if self.growth not in (1, 2):
-            raise ValueError("growth is 1 or 2")
 
 
 EYE_COLOURS = {"brown": (92, 58, 34), "hazel": (122, 92, 52), "green": (96, 118, 78), "blue": (92, 124, 150),
@@ -129,13 +125,10 @@ def shape(spec: Spec) -> np.ndarray:
     from . import ages
 
     body = part_points("body")
-    if spec.growth == 1:
-        p, tall = _blend(spec.age, spec.sex, spec.weight, spec.face)
-    else:
-        at = ages.artists_age(spec.age, spec.sex)
-        p, tall = _blend(at, spec.sex, spec.weight, spec.face)
-        grow = ages.height(spec.age, spec.sex) / np.ptp(artists_shape(at, spec.sex)[body, 2])
-        p, tall = grow * p, [grow * x for x in tall]
+    at = ages.artists_age(spec.age, spec.sex)
+    p, tall = _blend(at, spec.sex, spec.weight, spec.face)
+    grow = ages.height(spec.age, spec.sex) / np.ptp(artists_shape(at, spec.sex)[body, 2])
+    p, tall = grow * p, [grow * x for x in tall]
     if spec.height_m:
         now = np.ptp(p[body, 2])
         side = int(spec.height_m > now)
@@ -216,12 +209,20 @@ def triangles(quads: np.ndarray) -> np.ndarray:
     return t.reshape(2 * len(quads), 3, *quads.shape[2:])
 
 
-def eyeball(centre: np.ndarray, radius: float, rings: int = 28, sides: int = 40):
+def iris_angle(radius: float) -> float:
+    """Half the angle the iris takes on an eyeball of ``radius``. An iris is the same 11.8 mm across at any age, and these bodies'
+    eyeballs are larger than real ones: one share of them all made the irises 15 mm wide, a cartoon's eyes."""
+    from .stores import LIMBUS
+
+    return float(np.arcsin(LIMBUS / radius))
+
+
+def eyeball(centre: np.ndarray, radius: float, iris: float, rings: int = 28, sides: int = 40):
     """A round eye looking along -Y with a cornea: (points, triangles, (t, 3, 2) coordinates). In the image the pupil is
     in the middle and the front takes most of the room."""
     th = np.pi * (np.linspace(0, 1, rings + 1)[1:] ** 1.25)
     ph = 2 * np.pi * np.arange(sides) / sides
-    bulge = 1.0 + CORNEA * np.clip(1.0 - (th / (1.15 * IRIS)) ** 2, 0.0, 1.0)
+    bulge = 1.0 + CORNEA * np.clip(1.0 - (th / (1.15 * iris)) ** 2, 0.0, 1.0)
     r = (radius * bulge)[:, None]
     s = np.sin(th)[:, None]
     ring = np.stack([r * s * np.cos(ph), -r * np.cos(th)[:, None] * np.ones_like(ph), r * s * np.sin(ph)], 2)
@@ -462,7 +463,7 @@ def dress_up(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dict, 
         e = coarse[ball[d["points"][ball, 0] * sign > 0]]
         k = np.linalg.lstsq(np.c_[2 * e, np.ones(len(e))], (e**2).sum(1), rcond=None)[0]
         centre, radius = k[:3], float(np.sqrt(k[3] + k[:3] @ k[:3]))
-        ep, et, eu = eyeball(centre, radius)
+        ep, et, eu = eyeball(centre, radius, iris_angle(radius))
         ew = np.zeros((len(ep), len(names)))
         ew[:, names.index(f"{side}_eye")] = 1.0
         eyes.append((np.arange(n, n + len(ep)), centre, radius))
@@ -478,10 +479,17 @@ def dress_up(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dict, 
     lut[used] = np.arange(len(used))
     size = np.linalg.norm(fine, axis=2).max(0)
     ids = np.nonzero((size > 1e-6) & (lut[: len(size)] >= 0))[0]
+    from .face import LID_GAP
+    from .person_eyes import clear
+
     lids = []
     skin_pts = np.unique(quads[body])
     for _i, c, r in eyes:
         near = skin_pts[np.linalg.norm(p[skin_pts] - c, axis=1) < 1.5 * r]
+        x = P[near] - c  # the open lids lie over the clear cornea, which stands further out than the eyeball
+        far = np.linalg.norm(x, axis=1)
+        over = clear(r, np.arccos(np.clip(-x[:, 1] / far, -1.0, 1.0))) + LID_GAP
+        P[near] += x * np.where(far > r, np.maximum(over / far, 1.0) - 1.0, 0.0)[:, None]
         lids.append(lut[near[lut[near] >= 0]])
     return Dressed(P[used], inv.reshape(-1, 3), WW[used], np.concatenate(mat), np.concatenate(uv), lut[ids], fine[:, ids],
                    [(lut[i], c, r) for i, c, r in eyes], lids)  # fmt: skip
@@ -516,12 +524,12 @@ def skin_source(coarse: np.ndarray, W: np.ndarray, names: list[str], joints: dic
     return source(to @ coarse, inv.reshape(-1, 3), names, [joints[n] for n in names], to @ W, masks, spec.age, 1.0 if spec.sex == "male" else -1.0, seed), used
 
 
-def _eye_image(colour: str, size: int = 1024) -> np.ndarray:
+def _eye_image(colour: str, iris_at: float, size: int = 1024) -> np.ndarray:
     from .skin_maps import value_noise
 
     y, x = np.mgrid[0:size, 0:size] / size - 0.5 + 0.5 / size
     r, a = 2.0 * np.hypot(x, y), np.arctan2(y, x)
-    edge = eye_radius(IRIS)
+    edge = eye_radius(iris_at)
     iris = np.array(EYE_COLOURS[colour], float)
     t = np.clip(r / edge, 0, 1)
     ray = value_noise(np.stack([4.0 * np.cos(a), 4.0 * np.sin(a), 0.8 * t], -1).reshape(-1, 3), 0.12, 3).reshape(size, size)
@@ -560,7 +568,7 @@ def look_of(mesh: Dressed, spec: Spec, colour: np.ndarray, size: int = 2048):
         orm = np.full((4, 4, 3), (255, round(255 * rough), 0), np.uint8)
         return Material(name, colour, orm, np.full((4, 4), 255, np.uint8), None, True)
 
-    mats = [mat("skin", img, 0.5), mat("eyes", _eye_image(spec.eyes), 0.08), mat("teeth", _cloth_image((0.87, 0.83, 0.75)), 0.2),
+    mats = [mat("skin", img, 0.5), mat("eyes", _eye_image(spec.eyes, iris_angle(mesh.eyes[0][2])), 0.08), mat("teeth", _cloth_image((0.87, 0.83, 0.75)), 0.2),
             mat("tongue", _cloth_image((0.70, 0.36, 0.35)), 0.35), mat("shirt", _cloth_image(spec.shirt), 0.9),
             mat("shorts", _cloth_image(spec.shorts), 0.9)]  # fmt: skip
     uv = mesh.uv.copy()
@@ -619,7 +627,7 @@ def build(name: str, spec: Spec, out_root: Path, look: bool = True, log=None) ->
         joints[f"{side}_eye"] = np.array(centre, float)  # the eyelids' skin is placed by it
     ch.source = "Body and face shapes: MakeHuman team, CC0. " + ch.source.replace("Imported body mesh (its own licence applies); ", "")
     pub = publish(ch, out_root, note=f"person, {spec.age:g} years")
-    face.save(pub.path, [str(n) for n in d["face_names"]], mesh)
+    face.save(pub.path, [str(n) for n in d["face_names"]], mesh, cornea=True)
     (Path(pub.path).parent / "person.json").write_text(json.dumps(asdict(spec), indent=1), encoding="utf-8")
     if look:
         seed = zlib.crc32(name.encode())  # nobody shares moles or fingerprints with someone else
@@ -642,7 +650,7 @@ def spec_of(package: str | Path) -> Spec | None:
         return None
     try:
         got = json.loads(f.read_text(encoding="utf-8"))
-        fields: dict[str, Any] = {"growth": 1, **got, "shirt": tuple(got["shirt"]), "shorts": tuple(got["shorts"])}
+        fields: dict[str, Any] = {**got, "shirt": tuple(got["shirt"]), "shorts": tuple(got["shorts"])}
         return Spec(**fields)
     except (TypeError, KeyError, ValueError) as e:
         raise ValueError(f"{f}: damaged ({e})") from None

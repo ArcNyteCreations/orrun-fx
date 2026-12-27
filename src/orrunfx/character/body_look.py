@@ -633,6 +633,12 @@ class BodyLook:
         """The skin parts whose roughness is the file's own: it says all of the shine, so no oily coat goes on top."""
         return {p["name"] for p in self.doc["parts"] if p.get("file_roughness")}
 
+    def eyes(self, posed: np.ndarray):
+        """The real eyes of a person made by age (``person_eyes.places``), to draw in place of the "eyes" part, or None."""
+        from .person_eyes import places
+
+        return places(self.folder, posed)
+
     def _shell(self, k: int, part: dict, shell_map):
         """Part ``k``'s shell at rest. Measuring its room takes half a minute on a whole body, so the layers' depths are
         kept in the look folder (left out where it can't be written)."""

@@ -670,6 +670,23 @@ def is_scan_skin(store) -> bool:
 EYE = ("eye", "iris", "sclera")
 
 
+def _eyes(b: _Builder, name: str, ball, cap, places) -> None:
+    """Eyeballs with their irises (``ball``, a store) and a clear cornea over each (``cap``), at ``places`` (3x4 to world)."""
+    from orrunrender.principled import Principled
+
+    b.worn.append(ball)
+    if (id(ball), True) not in b.sets:
+        b.sets[(id(ball), True)] = brickset_from_store(ball, tiles=True)
+    eye = b.sc.add_material(albedo=(0.7, 0.65, 0.6), name=f"{name}.eye", bsdf=Principled(
+        roughness=0.35, ior=1.376, coat_weight=0.6, coat_roughness=0.06, coat_ior=1.336))
+    clear = b.sc.add_material(albedo=(1.0, 1.0, 1.0), name=f"{name}.cornea", bsdf=Principled(
+        roughness=0.0, ior=1.376, transmission_weight=1.0, thin_walled=True))
+    P, T, N = cap
+    for j, m in enumerate(places):
+        b.sc.add_field(f"{name}.eye{j}"[:NAME_LIMIT], b.sets[(id(ball), True)], material=eye, matrix=m)
+        b.mesh(f"{name}.cornea{j}", P @ m[:, :3].T + m[:, 3], T, clear, normals=N @ m[:, :3].T)
+
+
 def _worn_skin(b: _Builder, name: str, look, points, hidden=None) -> bool:
     """A creator character in its skin (``character.skin_look.SkinLook``): the baked rest store posed by a shell."""
     from orrunrender.principled import Principled
@@ -694,18 +711,7 @@ def _worn_skin(b: _Builder, name: str, look, points, hidden=None) -> bool:
     if places:
         from ..character.skin_eyes import cornea
 
-        b.worn.append(ball)
-
-        if (id(ball), True) not in b.sets:
-            b.sets[(id(ball), True)] = brickset_from_store(ball, tiles=True)
-        eye = b.sc.add_material(albedo=(0.7, 0.65, 0.6), name=f"{name}.eye", bsdf=Principled(
-            roughness=0.35, ior=1.376, coat_weight=0.6, coat_roughness=0.06, coat_ior=1.336))
-        clear = b.sc.add_material(albedo=(1.0, 1.0, 1.0), name=f"{name}.cornea", bsdf=Principled(
-            roughness=0.0, ior=1.376, transmission_weight=1.0, thin_walled=True))
-        P, T, N = cornea()
-        for j, m in enumerate(places):
-            b.sc.add_field(f"{name}.eye{j}"[:NAME_LIMIT], b.sets[(id(ball), True)], material=eye, matrix=m)
-            b.mesh(f"{name}.cornea{j}", P @ m[:, :3].T + m[:, 3], T, clear, normals=N @ m[:, :3].T)
+        _eyes(b, name, ball, cornea(), places)
     return True
 
 
@@ -727,9 +733,14 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None, face=None
         return False
     has = lambda word, *kinds: any(word in p.lower() and k in kinds for p, k, *_ in parts)  # noqa: E731
     cornea, brows = has("cornea", "clear"), has("brow", "sheet")
+    own = look.eyes(points)
+    if own is not None:
+        _eyes(b, name, *own)
     for j, (part, kind, store, shell) in enumerate(parts):
         if kind in ("sheet", "clear"):
             _sheet(b, f"{name}.{part}", kind, store, *shell)
+            continue
+        if own is not None and part == "eyes":
             continue
         if kind == "cloth":
             pts, normals = creased(*shell)
