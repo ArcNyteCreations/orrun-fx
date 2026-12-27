@@ -155,6 +155,7 @@ def test_lips_touch_at_rest(age, sex, monkeypatch):
 def test_the_iris_does_not_mirror_lamps():
     """A flat iris with a shine of its own threw the key light back as a grey veil over the whole eye, seen from the side. Only the
     cornea in front of it and the wet white shine."""
+    pytest.importorskip("orrunrender")
     from orrunrender.scene import Scene
 
     from orrunfx.character import skin_eyes as SE
