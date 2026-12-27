@@ -1352,7 +1352,7 @@ float shapes_way(Solid* s, int v, float3 c0, float3 off, float3 dp)
     return t;
 }
 
-float free_way(Solid* s, int v, float3 p0, float3 dp)
+float free_share(Solid* s, int v, float3 p0, float3 dp, bool body)
 {
     float A = dot(dp, dp);
     if (A < 1e-20) return 1.0;
@@ -1363,7 +1363,7 @@ float free_way(Solid* s, int v, float3 p0, float3 dp)
         float B = dot(off, dp), C = min(dot(off, off) - bd * bd, 0.0);
         t = clamp((sqrt(max(B * B - A * C, 0.0)) - B) / A, 0.0, 1.0);
     }
-    if (s.n_cmesh > 0)  // a body: along its surface freely, towards it only so far
+    if (body && s.n_cmesh > 0)  // a body: along its surface freely, towards it only so far
     {
         float* w = s.body_way + 4 * v;
         float3 n = float3(w[0], w[1], w[2]);
@@ -1387,6 +1387,20 @@ float free_way(Solid* s, int v, float3 p0, float3 dp)
     return t;
 }
 
+// What is left of the step dp. Towards a body only the part into it is cut: cutting the whole step held a point that had got in
+// where it was, while the hand it lay on moved away.
+float3 free_way(Solid* s, int v, float3 p0, float3 dp)
+{
+    if (s.n_cmesh > 0)
+    {
+        float* w = s.body_way + 4 * v;
+        float3 n = float3(w[0], w[1], w[2]);
+        float g = dot(dp, n), most = min(-(dot(p0 - ld(s.xd, v), n) + w[3]), 0.0);
+        if (g < most) dp += (most - g) * n;
+    }
+    return free_share(s, v, p0, dp, false) * dp;
+}
+
 // The way to the first guess with planes (SolidCore.advance), in several goes: a strap swinging along a garment
 // at 2 m/s goes further in a substep than one contact search leaves free. iter 0 notes where inertia takes each
 // vertex; iter 1, after each search round where it has got to, moves it on towards there as far as is free.
@@ -1399,9 +1413,9 @@ void sd_advance(uint3 tid: SV_DispatchThreadID)
     if (pc.iter == 0) { st(s.nx0, v, ld(s.x, v)); return; }
     if (!is_free(s, v) || held(s, v)) return;
     float3 c0 = ld(s.xd, v), off = ld(s.nx0, v) - c0;
-    float t = free_way(s, v, c0, off);
-    if (s.n_shape > 0) t = min(t, shapes_way(s, v, c0, float3(0.0), off));
-    st(s.x, v, c0 + t * off);
+    off = free_way(s, v, c0, off);
+    if (s.n_shape > 0) off *= shapes_way(s, v, c0, float3(0.0), off);
+    st(s.x, v, c0 + off);
 }
 
 // contact lists of vertex v (as a point) and its bound; resets the per-triangle and per-edge counts first
@@ -2580,7 +2594,7 @@ void nt_trial(uint3 tid: SV_DispatchThreadID)
     if (s.planes != 0)
     {
         float3 p0 = ld(s.nx0, v), dp = xn - p0;
-        st(s.x, v, p0 + free_way(s, v, p0, dp) * dp);
+        st(s.x, v, p0 + free_way(s, v, p0, dp));
         return;
     }
     float3 c0 = ld(s.xd, v);
@@ -3202,7 +3216,7 @@ void nt_ride_update(uint3 tid: SV_DispatchThreadID)
 }
 
 // one group per piece: a line search trial (iter >= 0: the Newton step times omega) or the way to the substep's
-// first guess (iter -1), shortened as a whole so that every held vertex keeps to what is free (free_way)
+// first guess (iter -1), shortened as a whole so that every held vertex keeps to what is free (free_share)
 [shader("compute")][numthreads(64, 1, 1)]
 void nt_ride_move(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
 {
@@ -3225,7 +3239,7 @@ void nt_ride_move(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
         int v = int(q[1]);
         if (v < 0) continue;
         float3 p0 = c0 + qrot(q0, ld3(q + 2));
-        t = min(t, free_way(s, v, p0, c0 + dl + qrot(q1, ld3(q + 2)) - p0));
+        t = min(t, free_share(s, v, p0, c0 + dl + qrot(q1, ld3(q + 2)) - p0, true));
     }
     g_ride[gi] = t;
     GroupMemoryBarrierWithGroupSync();

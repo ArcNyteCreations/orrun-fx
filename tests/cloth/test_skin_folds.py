@@ -171,3 +171,27 @@ def test_a_wrinkle_in_one_skin_is_no_fold():
     out, kept, soft = F.parted(np.stack([rest, bent, bent]), tris, rest, 0.021)
     assert len(kept) == len(tris) and not soft.any()
     np.testing.assert_allclose(out[1], bent)
+
+
+def test_nothing_in_the_mitten_counts_as_outside():
+    """The arm's end stands in its mitten: a cuff pushed in beside it was outside the arm, so nothing pushed it back out."""
+    from scipy.spatial import ConvexHull
+
+    a = 2 * np.pi * np.arange(24) / 24
+    along = np.linspace(-0.5, 0.5, 401)
+    thick = np.where(np.abs(along) < 0.435, 0.03, 0.08)  # an arm, and the hand's hull widening over its end
+    rest = np.stack([np.column_stack([np.full(24, x), r * np.cos(a), r * np.sin(a)]) for x, r in zip(along, thick, strict=True)]).reshape(-1, 3)
+    i, j = (q.ravel() for q in np.meshgrid(np.arange(400), np.arange(24), indexing="ij"))
+    q = np.stack([i * 24 + j, i * 24 + (j + 1) % 24, (i + 1) * 24 + (j + 1) % 24, (i + 1) * 24 + j], 1)
+    tris = np.concatenate([q[:, [0, 2, 1]], q[:, [0, 3, 2]]])
+    if (F._normals(rest, tris)[200 * 24] * rest[200 * 24]).sum() < 0:
+        tris = tris[:, ::-1]
+    frames, t, _ = F.mittens(rest[None], tris, rest)
+    hand = frames[0][len(rest) :]
+    hand = hand[hand[:, 0] > 0]
+    e = ConvexHull(hand).equations
+    p = np.random.default_rng(0).uniform(hand.min(0), hand.max(0), (20000, 3))
+    p = p[(p @ e[:, :3].T + e[:, 3]).max(1) < -0.004]
+    x = np.concatenate([frames[0], p])
+    outside = F._cast(F._near, x, np.zeros_like(x), t, 0.1)[len(frames[0]) :] >= 0
+    assert len(p) > 500 and outside.mean() < 0.002  # 0.05 with the arm's end left in

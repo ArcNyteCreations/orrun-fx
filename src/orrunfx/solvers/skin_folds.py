@@ -23,7 +23,8 @@ PACE = 0.005  # [m] skin gives this much more or less from one frame to the next
 FLAKE = 24  # fewer triangles than this on their own are no skin
 HANDS = 0.78  # at rest the arms stand out from the body: this far out along their reach and on is hand
 THIN = 0.035  # [m] parts thinner than this keep their shape
-CUFF = 0.03  # the arm reaches this much further into its mitten, so nothing slips in between
+CUFF = 0.03  # the arm reaches this much further into its mitten at most, so nothing slips in between
+SUNK = 0.0015  # [m] skin that is deeper in the mitten than this all through the shot is left out
 BETWEEN = 20  # places on the way from one frame to the next where crossing skin is looked for
 ROUNDS = 2
 EVEN = 12  # rounds of evening out the direction
@@ -259,20 +260,26 @@ def mittens(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray) -> tuple[np.
         d = (way * size) @ axes  # spread along the hand as evenly as round it
         d /= np.linalg.norm(d, axis=1, keepdims=True)
 
-        def glove(p: np.ndarray, r=r, mid=mid, d=d) -> np.ndarray:
+        wrist = np.flatnonzero(used & (side * x > (HANDS - CUFF) * reach))
+        sunk = np.full(len(rest), -np.inf)
+        sunk[wrist] = np.inf
+
+        def glove(p: np.ndarray, skin: np.ndarray, r=r, mid=mid, d=d, wrist=wrist, sunk=sunk) -> np.ndarray:
             c = p.mean(0)
             u, _, v = np.linalg.svd((r - mid).T @ (p - c))
             u[:, 2] *= np.sign(np.linalg.det(u @ v))
             e = ConvexHull(p).equations
+            sunk[wrist] = np.minimum(sunk[wrist], -(skin[wrist] @ e[:, :3].T + e[:, 3]).max(1))
             towards = (d @ (u @ v)) @ e[:, :3].T  # (N, faces)
             t = np.where(towards > 1e-9, -(e[:, :3] @ c + e[:, 3]) / np.maximum(towards, 1e-9), np.inf).min(1)
             return c + (d @ (u @ v)) * t[:, None]
 
-        base.append(glove(r))
-        more.append(np.stack([glove(np.asarray(f, float)[ids]) for f in frames]))
+        base.append(glove(r, rest))
+        more.append(np.stack([glove(np.asarray(f, float)[ids], np.asarray(f, float)) for f in frames]))
         extra.append(round_ + n)
         n += len(way)
-        drop |= (side * x[tris] > (HANDS + CUFF) * reach).all(1)
+        # Of the arm in the mitten only the rim stays: a cuff pushed in beside the rest would count as outside the arm, and stay in there.
+        drop |= (side * x[tris] > (HANDS + CUFF) * reach).all(1) | (sunk[tris] > SUNK).all(1)
     if not more:
         return frames, tris, rest
     return (
