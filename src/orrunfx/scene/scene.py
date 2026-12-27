@@ -681,6 +681,8 @@ class Character:
     # format 56 (docs/RIG_MODE.md): what the animator set up on the rig: locks, how limbs travel, groups, how controls look
     # (character.rig_settings); {}: as it comes
     rig: dict[str, Any] = field(default_factory=dict)
+    # format 58 (docs/plans/stone-hide.md): stones grown on the skin and marble in it, as choices (character.hide.settings_of); {}: none
+    hide: dict[str, Any] = field(default_factory=dict)
     fps: float = 24.0
 
     def __post_init__(self) -> None:

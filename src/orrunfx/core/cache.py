@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -285,6 +286,7 @@ class CacheRecorder:
         used = taken()
         for name, ident in zip(names, _unique_idents(used + [f"{n}_skin" for n in names])[len(used):], strict=True):
             _skin_prim(w, name, ident, [f for f in self.frames if name in f.get("skins", {})], self.faces.get(name))
+        _stones_usd(w, scene, self.frames, taken(), self.faces)
         _skeletons_usd(w, scene, self.frames)
         w.save(p)
         return {"path": str(p), "frames": len(self.frames), "start": start, "end": end}
@@ -633,6 +635,45 @@ def _skin_prim(w, name: str, ident: str, frames: list[dict], faces) -> None:
         w.attr(pr, "widths", "float[]", [0.004])
         w.attr(pr, "widths:interpolation", "uniform token", "constant")
     w.attr(pr, "points", "point3f[]", samples=[(f["frame"], f["skins"][name]) for f in frames])
+
+
+def stones_of(scene, faces: dict) -> dict[str, tuple[str, Any, Any]]:
+    """{prim name wanted: (character, its ``character.hide_make.Hide``, which of its stones aren't under clothes or None for all)} of the
+    characters with a stone hide. ``faces``: each character's recorded skin faces, which leave out what is covered."""
+    from ..character import hide_make
+    from .character_view import unused
+
+    out = {}
+    for c in getattr(scene, "characters", None) or []:
+        if getattr(c, "hide", None):
+            try:
+                made = hide_make.make(c.package, c.hide)
+            except (OSError, ValueError, KeyError, TypeError, IndexError):  # it isn't drawn either
+                continue
+            if made is not None:
+                out[f"{c.name}_stones"] = (c.name, made, made.bare(unused(faces.get(c.name), len(made.carried.rest))))
+    return out
+
+
+def _stones_usd(w, scene, frames: list[dict], used: list[str], faces: dict) -> None:
+    """The stones on a character's skin: one animated Mesh of their tops, each stone in its colours (a renderer elsewhere has no field models)."""
+    from .usd_out import custom
+
+    there = {n: x for n, x in stones_of(scene, faces).items() if any(x[0] in f.get("skins", {}) for f in frames)}
+    for ident, (name, hide, bare) in zip(_unique_idents(used + list(there))[len(used):], there.values(), strict=True):
+        mine = [f for f in frames if name in f.get("skins", {}) and len(f["skins"][name]) == len(hide.carried.rest)]
+        if not mine:
+            continue
+        _p, tris, which, colours = hide.mesh()
+        if bare is not None:
+            tris = tris[bare[which[tris[:, 0]]]]
+        m = w.prim(f"/World/{ident}", "Mesh", custom(orrunfx="character_stones", character=name))
+        w.attr(m, "faceVertexCounts", "int[]", np.full(len(tris), 3))
+        w.attr(m, "faceVertexIndices", "int[]", tris.ravel())
+        w.attr(m, "subdivisionScheme", "uniform token", "none")
+        w.attr(m, "primvars:displayColor", "color3f[]", colours)
+        w.attr(m, "primvars:displayColor:interpolation", "uniform token", "vertex")
+        w.attr(m, "points", "point3f[]", samples=[(f["frame"], hide.posed_mesh(f["skins"][name])[0].astype(np.float32)) for f in mine])
 
 
 def _skeletons_usd(w, scene, frames) -> None:

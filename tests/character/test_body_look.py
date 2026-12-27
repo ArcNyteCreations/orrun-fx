@@ -350,6 +350,15 @@ def test_command_brings_the_look_into_the_scene(files, tmp_path, monkeypatch):
     assert names == ["someone.0.skin", "someone.1.Buttons"] and all(x.shell is not None for x in sc.fields)
     assert "someone" not in {x.name for x in sc.meshes}
     assert sc.materials[sc.fields[0].material].skin is not None
+    e.character_hide("someone", marble={"amount": 1.0, "ember": 1.0})  # marble on its own skin, and its eyes glow
+    e.build()
+    marbled, said = O.build_scene(O.shot_from_engine(e), 64, 48)
+    assert {x.name for x in marbled.meshes if ".ember" in x.name} == {"someone.ember0", "someone.ember1"}, said
+    assert marbled.fields[0].shell is not None and marbled.fields[0].bricks is not sc.fields[0].bricks
+    worn, look = O.shot_from_engine(e).snap.characters["someone"]["hide"], entry["look"]
+    live = worn.skin_rgb(look.rgb, look.skin_points)
+    assert 0 < look.skin_points.sum() < len(look.rest) and (live[~look.skin_points] == look.rgb[~look.skin_points]).all()
+    assert (live != look.rgb)[look.skin_points].any()
     shutil.rmtree(entry["look"].folder)  # gone from under a running scene: the plain body, and a note
     entry["look"] = BL.BodyLook.__new__(BL.BodyLook)
     entry["look"].__dict__.update(folder=tmp_path / "x", doc={"parts": [{"store": "part0", "steps": 0, "name": "skin"}]},

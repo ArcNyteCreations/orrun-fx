@@ -13,9 +13,10 @@ from typing import TYPE_CHECKING, Any
 
 from .armor_commands import ARMOR_EDITS, ARMOR_READS, ArmorCommands
 from .creator_commands import characters_dir
+from .hide_commands import HIDE_EDITS, HIDE_READS, PATTERN_FILES, HideCommands
 
-DRESS_READS = ("list_outfits", "list_ages", *ARMOR_READS)
-DRESS_EDITS = ("character_outfit", "character_facial_hair", "change_person", *ARMOR_EDITS)
+DRESS_READS = ("list_outfits", "list_ages", *ARMOR_READS, *HIDE_READS, *PATTERN_FILES)  # (a pattern is a file of its own: the scene is never touched)
+DRESS_EDITS = ("character_outfit", "character_facial_hair", "change_person", *ARMOR_EDITS, *HIDE_EDITS)
 
 
 def _err(msg: str):
@@ -56,7 +57,7 @@ def _rescaled(channels: dict, k: float) -> dict:
     return out
 
 
-class DressCommands(ArmorCommands):
+class DressCommands(ArmorCommands, HideCommands):
     """Mixed into the Engine (through ``PerformCommands``)."""
 
     if TYPE_CHECKING:
@@ -166,7 +167,7 @@ class DressCommands(ArmorCommands):
 
     def change_person(self, name: str, age: float | str | None = None, sex: str = "", weight: float | None = None,
                       height_m: float | None = None, face: dict | None = None, tone: float | None = None, eyes: str = "",
-                      skin_mm: float = 0.0, look: bool = True) -> dict[str, Any]:  # fmt: skip
+                      skin_mm: float = 0.0, look: bool = True, ears: bool | None = None) -> dict[str, Any]:  # fmt: skip
         """Make person ``name`` older, younger, heavier or otherwise different: ``age`` in years or by name (``list_ages``), the
         other choices as ``new_person`` takes them; what isn't given stays, the shirt's and shorts' colours included. A new body is made; the outfit is cut to it, and hair,
         animation, face and lines are kept, with the steps of a walk scaled to the new legs. A height given before is kept
@@ -180,10 +181,10 @@ class DressCommands(ArmorCommands):
         if was is None:
             raise _err(f"{name} isn't one of the people made with new_person")
         given: dict[str, Any] = {k: v for k, v in (("age", None if age is None else age_of(age)), ("sex", sex or None), ("weight", weight),
-                                                   ("height_m", height_m), ("face", face), ("tone", tone), ("eyes", eyes or None))
+                                                   ("height_m", height_m), ("face", face), ("tone", tone), ("eyes", eyes or None), ("ears", ears))
                                  if v is not None}  # fmt: skip
         if not given:
-            raise _err("say what to change: age, sex, weight, height_m, face, tone or eyes")
+            raise _err("say what to change: age, sex, weight, height_m, face, tone, eyes or ears")
         if height_m is None and ("age" in given or "sex" in given):
             given["height_m"] = 0.0
         if given.get("age", was.age) < P.ADULT:
@@ -210,8 +211,19 @@ class DressCommands(ArmorCommands):
         off: dict[str, Any] = {}
         if spec.age < P.ADULT and c.tier == "tissue":  # simulated flesh is for grown-ups: back to what they had before it
             off = {"tier": "far", "activation": c.activation, **c.flesh.get("before", {}), "flesh": {}}
-        self._tools_write(f"{name} changed", c, **off, package=package, hairstyle=hair, layers=layers, keys=keys, channels=_rescaled(c.channels, k))
-        return {"name": name, "package": package, "age": spec.age, "sex": spec.sex, "base_layer": spec.base_layer,
+        hide, lost = dict(c.hide), []
+        if hide:
+            from . import hide_make
+
+            try:
+                there = hide_make.on_another_body(hide, c.package, package)
+            except (OSError, ValueError, KeyError):  # no way to tell where its places are now
+                there = {k: v for k, v in hide.items() if k not in ("painted", "rubbed", "copies", "edits")}
+            lost = [k for k in hide if k not in there]
+            hide = there
+        self._tools_write(f"{name} changed", c, **off, hide=hide, package=package, hairstyle=hair, layers=layers, keys=keys, channels=_rescaled(c.channels, k))
+        said = {"notes": [f"its hide lost what was on the old body only: {', '.join(lost)}"]} if lost else {}
+        return {"name": name, "package": package, **said, "age": spec.age, "sex": spec.sex, "base_layer": spec.base_layer,
                 **{q: report[q] for q in ("height_m", "points", "look") if q in report}}  # fmt: skip
 
 

@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..character.anim_tools import TOOL_READS
+from ..character.hide_commands import HIDE_READS, PATTERN_FILES
 from ..character.skin_commands import SKIN_READS
 from ..core.camera_commands import CAMERA_COMMANDS
 from ..core.commands import CommandError
@@ -54,6 +55,7 @@ READS = {"graph_status", "profile_graph", "node_cache_info", "clear_node_cache",
          *SKIN_READS, *TOOL_READS,  # the physics ghost, contacts and scores only look
          *CAMERA_COMMANDS,  # a camera never changes the simulation
          *(n for n in PHOTO_COMMANDS if n != "photo_paint"),  # nor does matching one; painting the land does
+         *HIDE_READS, *PATTERN_FILES,  # a pattern is a file of its own; who wears it is drawn again (MainWindow.pattern_changed)
          *FLESH_READS, *MATCH_COMMANDS}  # matched points between body files never change the simulation
 
 

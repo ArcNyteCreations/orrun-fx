@@ -1,5 +1,5 @@
 {
- "api": "1.53",
+ "api": "1.54",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -640,6 +640,7 @@
   },
   "change_person": {
    "age": "optional",
+   "ears": "optional",
    "eyes": "optional",
    "face": "optional",
    "height_m": "optional",
@@ -812,6 +813,18 @@
    "name": "required",
    "settings": "optional",
    "style": "optional"
+  },
+  "character_hide": {
+   "areas": "optional",
+   "copies": "optional",
+   "marble": "optional",
+   "name": "required",
+   "painted": "optional",
+   "pattern": "optional",
+   "rubbed": "optional",
+   "seed": "optional",
+   "settings": "optional",
+   "whole": "optional"
   },
   "character_joints": {
    "character": "required"
@@ -1916,6 +1929,19 @@
    "size": "optional",
    "uneven": "optional"
   },
+  "hide_info": {
+   "name": "required"
+  },
+  "hide_stone": {
+   "at": "required",
+   "colour": "optional",
+   "do": "optional",
+   "height": "optional",
+   "move": "optional",
+   "name": "required",
+   "size": "optional",
+   "turn": "optional"
+  },
   "import_body": {
    "bump": "optional",
    "height_m": "optional",
@@ -2152,6 +2178,7 @@
   "list_materials": {},
   "list_objects": {},
   "list_outfits": {},
+  "list_patterns": {},
   "list_peoples": {},
   "list_presets": {},
   "list_pyro_presets": {},
@@ -2273,6 +2300,7 @@
   "new_person": {
    "age": "optional",
    "base_layer": "optional",
+   "ears": "optional",
    "eyes": "optional",
    "face": "optional",
    "height_m": "optional",
@@ -2598,11 +2626,39 @@
    "clipboard": "required",
    "net": "optional"
   },
+  "pattern_edit": {
+   "at": "optional",
+   "do": "required",
+   "end": "optional",
+   "name": "required",
+   "places": "optional",
+   "ring": "optional",
+   "start": "optional"
+  },
   "pattern_image": {
    "garment": "required",
    "path": "optional",
    "suggestions": "optional",
    "width": "optional"
+  },
+  "pattern_info": {
+   "name": "required"
+  },
+  "pattern_read": {
+   "across": "optional",
+   "area": "optional",
+   "name": "required",
+   "picture": "required",
+   "size": "optional"
+  },
+  "pattern_remove": {
+   "name": "required"
+  },
+  "pattern_set": {
+   "about": "optional",
+   "across": "optional",
+   "gap": "optional",
+   "name": "required"
   },
   "photo_info": {
    "photo": "optional"

@@ -20,6 +20,8 @@
   "main_window:act_add_sound": "opens a modal file dialog (the monkey's 'motion' step adds a sound by path)",
   "main_window:act_import_prop": "opens a modal file dialog (the monkey's 'prop' step imports a test prop by path)",
   "photo_window:open_btn": "opens a modal file dialog (the monkey's 'a_match_photo' step opens a photo by path)",
+  "pattern_window:open_btn": "opens a modal file dialog (the monkey's 'a_import_pattern' step opens a picture by path)",
+  "pattern_window:models_btn": "opens the components dialog, which can start downloads",
   "photo_window:models_btn": "opens the components dialog, which can start downloads",
   "match_points:match_save_btn": "saves the scene (a file dialog when it has no name yet), the main window's own Save",
   "story_panel:open_btn": "opens the finished film in the computer's own video player",
@@ -51,7 +53,6 @@
   "create_panel:promote_btn",
   "create_panel:publish_btn",
   "create_panel:reroll_btn",
-  "errors:copy_btn",
   "errors:details_btn",
   "main_window:act_cook",
   "main_window:act_max",
@@ -66,14 +67,12 @@
   "main_window:menus_btn",
   "main_window:play_btn",
   "main_window:realtime_btn",
-  "main_window:redo_btn",
   "main_window:solid_btn",
   "main_window:workspace_buttons",
   "main_window:ws_menu_btn",
   "stage/window:drawer_buttons",
   "stage/window:menu_btn",
   "stage/window:play_btn",
-  "stage/window:redo_btn",
   "stage/window:search_btn"
  ]
 }
