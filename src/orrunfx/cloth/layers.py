@@ -277,22 +277,28 @@ def _too_close(sheets: Sequence[dict], at: np.ndarray) -> np.ndarray:
         if s.get("worn"):
             continue
         x, t = np.asarray(s["positions"], float), np.asarray(s["triangles"], np.int64)
-        for w in (w for w in sheets if w.get("worn")):
-            y, u = np.asarray(w["positions"], float), np.asarray(w["triangles"], np.int64)
-            need = float(s["offset"]) + float(w["offset"]) + CLOSE
-            for (p, tp, q, tq), mine in (((x, t, y, u), True), ((y, u, x, t), False)):  # points and the middles of edges against triangles
-                e = np.unique(np.sort(np.concatenate([tp[:, [0, 1]], tp[:, [1, 2]], tp[:, [2, 0]]]), axis=1), axis=0)
-                spots, ends = np.concatenate([p, 0.5 * (p[e[:, 0]] + p[e[:, 1]])]), np.concatenate([np.repeat(np.arange(len(p))[:, None], 2, 1), e])
+        for under in (k for k in sheets if k.get("worn")):
+            y, u = np.asarray(under["positions"], float), np.asarray(under["triangles"], np.int64)
+            need = float(s["offset"]) + float(under["offset"]) + CLOSE
+            for (p, q, tq), mine in (((x, y, u), True), ((y, x, t), False)):  # points against triangles
                 size = float(np.linalg.norm(q[tq] - q[tq].mean(1, keepdims=True), axis=2).max())
-                some = np.flatnonzero(KDTree(q).query(spots, distance_upper_bound=2.0 * size + need)[0] < np.inf)
+                some = np.flatnonzero(KDTree(q).query(p, distance_upper_bound=2.0 * size + need)[0] < np.inf)
                 if not len(some):
                     continue
-                on = closest_on_triangles(spots[some], q, tq)
-                bad = np.linalg.norm(spots[some] - on, axis=1) < need
+                on = closest_on_triangles(p[some], q, tq)
+                bad = np.linalg.norm(p[some] - on, axis=1) < need
                 if mine:
-                    close[a + ends[some[bad]].ravel()] = True
+                    close[a + some[bad]] = True
                 elif bad.any():
                     close[a + KDTree(x).query(on[bad], k=3)[1].ravel()] = True
+            e, f = (np.unique(np.sort(np.concatenate([k[:, [0, 1]], k[:, [1, 2]], k[:, [2, 0]]]), axis=1), axis=0) for k in (t, u))
+            half, half_f = (0.5 * np.linalg.norm(p[k[:, 0]] - p[k[:, 1]], axis=1) for p, k in ((x, e), (y, f)))  # and edges against edges
+            near = KDTree(y[f].mean(1)).query_ball_point(x[e].mean(1), half + half_f.max(initial=0.0) + need)
+            i, j = np.repeat(np.arange(len(e)), [len(k) for k in near]), np.concatenate([np.zeros(0, int), *(np.asarray(k, int) for k in near)])
+            c, d, g, h = x[e[i, 0]], x[e[i, 1]], y[f[j, 0]], y[f[j, 1]]
+            w = _between(c, d, g, h)
+            bad = np.linalg.norm(c + w[:, :1] * (d - c) - g - w[:, 1:] * (h - g), axis=1) < need
+            close[a + e[i[bad]].ravel()] = True
     return close
 
 

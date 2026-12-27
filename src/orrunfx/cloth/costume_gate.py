@@ -93,6 +93,42 @@ def measure(garments, shapes: dict, gaps: dict, body: np.ndarray, tris: np.ndarr
     return out
 
 
+def caught(garments, shapes: dict) -> dict[str, dict[str, int]]:
+    """For each garment, how many edges of the clothes with it pass through its sewn seams: a loose sleeve that hung out while the one
+    over it was sewn shut stays outside, though the seam itself measures closed."""
+    from .pattern import build_garment
+    from .worn import _points
+
+    cloth = {g.name: (build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners), _points(shapes[g.name])) for g in garments}
+    edges = {g.name: cloth[g.name][1][stretched(g, *cloth[g.name])[0]] for g in garments}
+    out: dict[str, dict[str, int]] = {}
+    for n, (gm, x) in cloth.items():
+        p, of = np.asarray(gm.seam_pairs), np.asarray(gm.seam_of_pair)
+        next_to = np.flatnonzero(of[1:] == of[:-1])  # from one pair of sewn points to the next along the seam
+        (a, b), (c, d) = x[p[next_to]].swapaxes(0, 1), x[p[next_to + 1]].swapaxes(0, 1)
+        strip = np.concatenate([np.stack([a, b, c], 1), np.stack([b, d, c], 1)])
+        hits = {m: int(_pierce(e, strip).sum()) for m, e in edges.items() if m != n and len(strip)}
+        out[n] = {m: k for m, k in hits.items() if k}
+    return out
+
+
+def _pierce(e: np.ndarray, t: np.ndarray) -> np.ndarray:
+    """Which of the edges (E, 2, 3) pass through one of the triangles (T, 3, 3)."""
+    hit = np.zeros(len(e), bool)
+    lo, hi = e.min(1), e.max(1)
+    for a, b, c in t:
+        k = np.flatnonzero(((hi >= np.minimum(np.minimum(a, b), c)) & (lo <= np.maximum(np.maximum(a, b), c))).all(1))
+        o, d = e[k, 0], e[k, 1] - e[k, 0]
+        h = np.cross(d, c - a)
+        det = h @ (b - a)
+        ok = np.abs(det) > 1e-18
+        f = 1.0 / np.where(ok, det, 1.0)
+        u, q = f * ((o - a) * h).sum(1), np.cross(o - a, b - a)
+        v, w = f * (d * q).sum(1), f * (q @ (c - a))
+        hit[k[ok & (u >= 0) & (v >= 0) & (u + v <= 1) & (w >= 0) & (w <= 1)]] = True
+    return hit
+
+
 def dressed(scene, who: str, where: list | None = None) -> tuple[dict, float]:
     """The shot's first frame as it is drawn: how deep each garment lies in the drawn skin [m], and how much covered skin shows through
     the cloth, on average from thirteen sides [m2]. Deep in a crease cloth and skin still mix; what counts is what one sees of it."""
@@ -145,7 +181,7 @@ def showing(tuck, skin: np.ndarray, cloth: np.ndarray, cloth_tris: np.ndarray, p
 def verdict(name: str, m: dict) -> list[str]:
     most = most_stretch(name)
     return [w for w, bad in ((f"seam {m['gap_mm']} mm open", m["gap_mm"] - m["thick_mm"] > 1e3 * WIDEST_SEAM), (f"{m['deep_mm']} mm in the skin", m["deep_mm"] > 1e3 * DEEPEST),
-                             (f"stretched {m['stretch'][1]} %", m["stretch"][1] > 100 * most)) if bad]  # fmt: skip
+                             (f"stretched {m['stretch'][1]} %", m["stretch"][1] > 100 * most), (f"{', '.join(m.get('caught', {}))} hangs out of its seams", m.get("caught"))) if bad]  # fmt: skip
 
 
 def played(e, who: str, frames: int, every: int = 6) -> dict:
@@ -219,6 +255,8 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
         c = s.characters[0]
         _, frames, tris, _ = s.body_frames[c.name]
         stages.append({"when": "posed" if len(frames) > 1 else "at rest", "pieces": measure(s.garments, shapes, gaps, frames[-1], tris, getattr(s, "body_gives", {}).get(c.name)), "seconds": round(time.time() - t, 1)})
+        for n, others in caught([g for g in s.garments if g.name in worn_now], shapes).items():
+            stages[-1]["pieces"][n]["caught"] = others
         print(costume, who, stages[-1]["when"], json.dumps(stages[-1]), flush=True)
         return shapes, gaps
 

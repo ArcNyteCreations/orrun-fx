@@ -744,7 +744,8 @@ def spine_points(uv: np.ndarray, spine, radius: float, rotation) -> np.ndarray:
     the tube there, across the line's direction, at ``radius`` and by arc length (u = 0 on the side the
     panel's local Z faces at the spine's top, carried down the line without twisting). The line is
     rounded first until it bends no tighter than the tube is wide, so rows do not cross inside a bend,
-    and runs on straight past its ends.
+    and runs on straight past its ends. A fifth number in a point is how many times wider than cut the row starts
+    there (1 without it), for a sleeve that starts nearly closed and draws in.
     """
     sp = np.asarray(spine, float)
     sp = sp[np.argsort(sp[:, 0])]
@@ -756,8 +757,8 @@ def spine_points(uv: np.ndarray, spine, radius: float, rotation) -> np.ndarray:
     vs = np.arange(lo, hi + step, step)
     c = np.stack([np.interp(vs, sp[:, 0], sp[:, k]) for k in (1, 2, 3)], 1)
     below, above = vs < sp[0, 0], vs > sp[-1, 0]
-    c[below] = sp[0, 1:] + (vs[below, None] - sp[0, 0]) * (sp[1, 1:] - sp[0, 1:]) / (sp[1, 0] - sp[0, 0])
-    c[above] = sp[-1, 1:] + (vs[above, None] - sp[-1, 0]) * (sp[-1, 1:] - sp[-2, 1:]) / (sp[-1, 0] - sp[-2, 0])
+    c[below] = sp[0, 1:4] + (vs[below, None] - sp[0, 0]) * (sp[1, 1:4] - sp[0, 1:4]) / (sp[1, 0] - sp[0, 0])
+    c[above] = sp[-1, 1:4] + (vs[above, None] - sp[-1, 0]) * (sp[-1, 1:4] - sp[-2, 1:4]) / (sp[-1, 0] - sp[-2, 0])
 
     def tangents(c):
         t = np.gradient(c, axis=0)
@@ -786,7 +787,8 @@ def spine_points(uv: np.ndarray, spine, radius: float, rotation) -> np.ndarray:
     nn = n[i] * (1 - w) + n[i + 1] * w
     xx /= np.linalg.norm(xx, axis=1, keepdims=True)
     nn /= np.linalg.norm(nn, axis=1, keepdims=True)
-    a = (uv[:, 0] / radius)[:, None]
+    wide = np.interp(uv[:, 1], sp[:, 0], sp[:, 4]) if sp.shape[1] > 4 else 1.0
+    a = (uv[:, 0] * wide / radius)[:, None]
     return cc + radius * (np.sin(a) * xx + np.cos(a) * nn)
 
 

@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from orrunfx.cloth.layers import (
+    _too_close,
     LAYER_CLEARANCE,
     box_obstacle,
     check_layers,
@@ -425,3 +426,14 @@ def test_a_belt_passes_under_a_sleeve_that_hangs_in_its_way():
     assert belt[:, 2].max() < 1.05 and belt[:, 2].min() > 0.95
     assert np.linalg.norm(belt[:, :2], axis=1).max() < 0.19
     assert push["belt"] >= 1.08 - belt[:, 2].min() - 1e-9  # what it carries goes down with it: a buckle left behind is run through
+
+
+def test_an_edge_crossing_close_over_an_edge_is_found_away_from_its_middle():
+    """A long side of a stretched sleeve ran 2 mm over a fold of the shirt under it, and the solver refused to start."""
+    ridge = np.array([[-0.5, -0.03, -0.04], [-0.5, 0.0, 0.0], [0.5, 0.0, 0.0], [0.5, -0.03, -0.04]])
+    over = np.array([[0.1, -0.02, 0.002], [0.1, 0.08, 0.002], [0.16, 0.08, 0.05]])
+    sheets = [
+        {"name": "shirt", "positions": ridge, "triangles": np.array([[0, 1, 2], [0, 2, 3]]), "offset": 0.0, "worn": True},
+        {"name": "coat", "positions": over, "triangles": np.array([[0, 1, 2]]), "offset": 0.003},
+    ]
+    assert _too_close(sheets, np.array([0, 4, 7]))[4:].tolist() == [True, True, False]

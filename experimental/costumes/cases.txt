@@ -1,1 +1,1 @@
---who woman --only knight --minutes 110
+--who woman,child --only layers --minutes 55
