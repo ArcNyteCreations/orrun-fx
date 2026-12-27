@@ -736,7 +736,7 @@ class Block:
         return (self.va + self.hw * self.va / self.fh) if self.fh > 1e-6 else None
 
 
-MAIL_OPENS = 1.32  # mail hangs with its rings this far open across, all but as far as they go: it is cut that much narrower
+MAIL_OPENS = 1.41  # mail hangs with its rings this far open across, all but as far as they go: it is cut that much narrower
 LEAST_PUSH = 0.5  # a sleeve starts pushed together along the arm to no less than this share of its length
 SLIT = 0.02  # left open at the seam where a piece starts all but closed round what is under it [m]
 CUFF = 0.07  # how tall a cuff is, on a person 1.75 m tall [m]
