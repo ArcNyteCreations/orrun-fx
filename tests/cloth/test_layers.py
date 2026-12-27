@@ -222,13 +222,19 @@ def test_keeps_a_coat_placed_inside_a_shirt_outside_it():
     try:
         c = sim.solvers["cloth"]
         assert _outside(c, "shirt", "coat").min() > LAYER_CLEARANCE * 0.9
+        start = np.array(c.positions("coat"))
         sim.step(24)  # 1 s: the coat, pushed out past its cut size, pulls in onto the shirt and stops there
         out = _outside(c, "shirt", "coat")
         # the shirt is the wider one and folds in under the coat, by another way on every machine: there it is out of reach
         assert len(out) > 0.7 * c.objects["coat"]["count"]
         assert crossings(c.positions(), c.core.m.tri, sewn=c.core.m.sewn) == 0
         assert out.min() > 0.0, "never inside the shirt"
-        assert np.median(out) < 0.004, "it settled onto the shirt"
+        # pushed out, it was stretched to go round the shirt: it has drawn in to its cut size again, and the shirt folds in under it
+        gm = build_garment(c.scene.garments[1].panels, c.scene.garments[1].seams, 0.03)
+        e = np.concatenate([gm.triangles[:, [0, 1]], gm.triangles[:, [1, 2]]])
+        size = lambda x: np.linalg.norm(x[e[:, 0]] - x[e[:, 1]], axis=1) / np.linalg.norm(gm.rest[e[:, 0]] - gm.rest[e[:, 1]], axis=1)  # noqa: E731
+        assert np.percentile(size(start), 90) > 1.05
+        assert np.percentile(size(c.positions("coat")), 90) < 1.02
     finally:
         sim.close()
 
