@@ -327,7 +327,7 @@ def test_silk_lies_flush_on_a_lumpy_bodysuit_and_onto_the_skin_through_its_cut_o
     on_suit = mid & ~lump & (d_suit < 0.01)
     assert lump.sum() > 20 and in_hole.sum() > 5 and on_suit.sum() > 200
     half = 0.5 * (mats.sheet("spandex").thickness + mats.sheet("silk").thickness)
-    flush = suit_off + silk_off + half + 0.0007  # as far apart as the two layers are thick, and the bend of a 15 mm mesh over a lump
+    flush = suit_off + silk_off + half + 2 * 0.0007  # as far apart as the two layers are thick, and the bend of both 15 mm meshes over a lump (15^2 * 25 / m / 8 each)
     # over the lumps it sits on the suit as flush as anywhere, and takes the lumps' full height
     assert np.percentile(d_suit[lump], 90) < flush, np.percentile(d_suit[lump], 90)
     assert abs(np.median(r_over[lump]) - np.median(r_over[on_suit])) < 0.001
