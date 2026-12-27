@@ -140,6 +140,7 @@ class UnifiedClothSolver(ClothScene):
         self._setup_snaps(scene, m)
         self._setup_tears(scene, m)
         self._cut, self._eased = None, (1.0, 1.0)  # _ease_rest
+        self._sews_along = any(self.objects.get(g.name, {}).get("put_on") and min(g.shrink_weft, g.shrink_warp) >= 1.0 for g in scene.garments)
         self.core = SolidCore(m)
         self.core.rest_flat = True
         if self.tears is not None:
@@ -220,12 +221,14 @@ class UnifiedClothSolver(ClothScene):
 
     def _ease_rest(self) -> None:
         """While it is sewn a garment eases from the size its panels start at into the size it is cut (or shrinks) to, in step with
-        its seams. All at once, a belt a fifth too wide snaps through the waist it goes round. One that shrinks (a belt) does so later:
-        drawn tight while the seams under it still close, it holds a tunic down and its shoulders are stretched to meet."""
+        its seams. All at once, a belt a fifth too wide snaps through the waist it goes round. One that shrinks (a belt) waits for the
+        seams of the clothes sewn along with it: drawn tight while those still close, it holds a tunic down and its shoulders are
+        stretched to meet. It comes to rest gently, or it lands on the waist with a jerk that pulls its hole off the prong."""
         if self.sew_time <= 0.0:
             return
         part = self.time / self.sew_time
-        done, late = min(1.0, part / 0.7), float(np.clip(2.0 * part - 1.0, 0.0, 1.0))
+        late = float(np.clip(2.0 * part - 1.0, 0.0, 1.0)) if self._sews_along else min(1.0, part)
+        done, late = min(1.0, part / 0.7), late * late * (3.0 - 2.0 * late)
         if (done, late) == self._eased:
             return
         m = self.core.m

@@ -47,6 +47,27 @@ def test_belt_shrinks_across_but_not_along():
     sim.close()
 
 
+@pytest.mark.parametrize("over", [[], [{"kind": "top"}]], ids=["alone", "over a top being sewn"])
+def test_a_belt_is_drawn_tight_gently_and_after_the_seams_beside_it(over):
+    """Drawn in at full speed to the end, a belt met the waist with a jerk that pulled its hole off the buckle's prong, and it slid down.
+    Drawn in while a tunic's seams still close, it held the tunic down and stretched its shoulders."""
+    s = Scene()
+    dress(s, Outfit.from_dict({"resolution": 0.05, "pieces": [*over, {"kind": "belt", "buckle": "steel"}]}))
+    sim = Simulation(s)
+    c = sim.solvers["cloth"]
+    tight = []
+    for t in np.linspace(0.0, c.sew_time, 21):
+        c.time = float(t)
+        c._ease_rest()
+        tight.append(c._eased[1])
+    c.time = 0.0
+    begins = 10 if over else 0
+    assert tight[begins] == 0.0 and tight[-1] == 1.0
+    pace = np.diff(tight)
+    assert (pace[begins:] > 0).all() and pace[-1] < 0.25 * pace.max()  # it slows down before it lands
+    sim.close()
+
+
 @pytest.mark.slow
 def test_skirt_waist_gathers_onto_the_waist():
     s = Scene()
