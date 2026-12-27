@@ -4,6 +4,9 @@ layout on brick facings is the same, the cache learns the same light, the denois
 converged picture as Warp's, AgX matches display.py, and a moving instance gets the right motion vectors."""
 from __future__ import annotations
 
+import sys
+import time
+
 import numpy as np
 import pytest
 
@@ -373,6 +376,24 @@ def test_film_preview_takes_a_new_scene():
         fp.close()
 
 
+def test_surface_samples_come_in_the_cells_order_whatever_the_share(monkeypatch):
+    """The bricks are sampled a share at a time and the GPU writes what it finds in any order: the same samples, sorted."""
+    from orrunrender.slang import realtime as N
+    from orrunrender.slang.renderer import SlangRenderer
+
+    r = SlangRenderer(_scene(32), "vulkan")
+    n = int(r.n_bricks)
+    rows, p, nrm = N.surface_samples(r, 0, n)
+    assert len(rows) > 1000 and (np.diff(rows) >= 0).all() and rows.max() < n
+    cell = rows * 512 + (np.floor(p) @ (1, 8, 64)).astype(np.int64)
+    assert (np.diff(cell) > 0).all()  # one a cell, in order
+    assert np.allclose(np.linalg.norm(nrm, axis=1), 1.0, atol=1e-5)
+    monkeypatch.setattr(N, "SAMPLE_ROWS", 37)
+    for a, b in zip((rows, p, nrm), N.surface_samples(r, 0, n), strict=True):
+        assert np.array_equal(a, b)
+    assert not len(N.surface_samples(r, 0, 0)[0])
+
+
 def test_film_preview_pipe_skips_junk():
     """Native code in the worker writes to its stdout too (Windows can't redirect that): the picture pipe skips text
     before a message and a false start marker."""
@@ -426,6 +447,7 @@ def test_scenes_painted_over_before_the_view_is_still_are_not_sent():
     fp = FilmPreview.__new__(FilmPreview)
     fp._want_key = fp._latest = fp._next_scene = None
     fp._gen, fp._key_of, fp.status = 0, {}, "done"
+    fp._since = fp._sent = 0
     fp._post = sent.append
     cam = _scene(32).camera
     a, b = _scene(32), _scene(32)
@@ -436,6 +458,74 @@ def test_scenes_painted_over_before_the_view_is_still_are_not_sent():
     fp.want(cam)
     assert [m[0] for m in sent[2:]] == ["scene", "want"]
     assert sent[2][2].fields is b.fields and sent[2][1] == sent[3][1] == 3
+    assert sent[3][3] == 1  # the want names the scene it is for
+
+
+def test_a_scene_with_mapped_tiles_goes_apart_and_one_too_big_is_an_error(tmp_path, monkeypatch):
+    """A body's tiles are mapped from its files. numpy pickles those into the message itself: past MAX_MSG the worker took a
+    whole person for junk and went on drawing the empty scene before them."""
+    import io
+
+    from orrunrender.slang import film_preview as F
+
+    data = np.arange(1 << 20, dtype=np.uint8).reshape(-1, 64)
+    data.tofile(tmp_path / "tiles")
+    tiles = np.memmap(tmp_path / "tiles", np.uint8, "r", shape=data.shape)
+    monkeypatch.setattr(F, "MAX_MSG", 1 << 17)
+    b = io.BytesIO()
+    F._send(b, ("scene", 1, {"tiles": tiles, "part": tiles[3:]}), apart=True)
+    b.seek(0)
+    _, _, got = F._Reader(io.BufferedReader(b)).recv()
+    assert type(got["tiles"]) is np.ndarray and np.array_equal(got["tiles"], data) and np.array_equal(got["part"], data[3:])
+    with pytest.raises(ValueError, match="MB"):
+        F._send(io.BytesIO(), ("scene", 1, bytes(1 << 18)), apart=True)
+
+
+def _quiet_preview(tmp_path, code: str):
+    """A FilmPreview on a stand-in worker."""
+    from orrunrender.slang.film_preview import FilmPreview
+
+    (tmp_path / "w.py").write_text(code)
+    return FilmPreview(_scene(32), command=[sys.executable, str(tmp_path / "w.py")])
+
+
+def _until(cond, most=30.0):
+    end = time.perf_counter() + most
+    while not cond() and time.perf_counter() < end:
+        time.sleep(0.01)
+    assert cond()
+
+
+def test_a_scene_that_cannot_be_sent_ends_the_preview_and_says_why(tmp_path):
+    fp = _quiet_preview(tmp_path, "import sys\nsys.stdin.buffer.read()\n")
+    try:
+        sc = _scene(32)
+        sc.look_passes = {"no": lambda: 0}  # can't be pickled
+        fp.set_scene(sc)
+        fp.want(sc.camera)
+        _until(lambda: not fp.alive)
+        assert "could not be sent" in fp.status and not fp.busy
+    finally:
+        fp.close()
+
+
+def test_a_late_picture_of_the_old_scene_is_not_the_new_ones(tmp_path):
+    fp = _quiet_preview(tmp_path, "import sys\nsys.stdin.buffer.read()\n")
+    try:
+        from orrunrender.slang.film_preview import PreviewFrame, camera_key
+
+        cam = _scene(32).camera
+        fp.want(cam)
+        old = PreviewFrame(camera_key(cam), np.zeros((2, 2, 3), np.float32), 1, False, 0.0, fp._gen)
+        fp._latest = old
+        assert fp.latest(cam) is old
+        fp.set_scene(_scene(32))
+        fp._latest = old  # it was still in the pipe
+        assert fp.latest(cam) is None
+        fp.want(cam)
+        assert fp.latest(cam) is None
+    finally:
+        fp.close()
 
 
 def test_a_new_scene_waits_for_the_painter_to_pause_and_keeps_the_worker(monkeypatch):

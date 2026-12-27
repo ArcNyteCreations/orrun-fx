@@ -245,8 +245,10 @@ struct SampleArgs
 {
     int row0;      // first brick row of the store
     int n;         // its cells (rows x 512)
-    RWStructuredBuffer<float4> sp;  // w = 1: a sample
+    RWStructuredBuffer<float4> sp;  // the samples found, in no order
     RWStructuredBuffer<float4> sn;
+    RWStructuredBuffer<uint> cell;   // each one's cell: row from row0 * 512 + cell in the brick
+    RWStructuredBuffer<uint> found;  // [0]: how many
     uint dispatch_w;
 };
 ParameterBlock<SampleArgs> g_samp;
@@ -262,7 +264,6 @@ void cache_samples(uint3 tid: SV_DispatchThreadID)
     int cx = c % 8;
     int cy = (c / 8) % 8;
     int cz = c / 64;
-    g_samp.sp[t] = float4(0.0);
     int base = b * APRON3;
     float lo = 1.0e30;
     float hi = -1.0e30;
@@ -287,6 +288,9 @@ void cache_samples(uint3 tid: SV_DispatchThreadID)
     if (any(p < lo3) || any(p >= lo3 + 1.0)) return;
     float3 g = smooth_gradient(b, p);
     if (length(g) <= 0.0) return;
-    g_samp.sp[t] = float4(p, 1.0);
-    g_samp.sn[t] = float4(normalize(g), 0.0);
+    uint at;
+    InterlockedAdd(g_samp.found[0], 1u, at);
+    g_samp.sp[at] = float4(p, 1.0);
+    g_samp.sn[at] = float4(normalize(g), 0.0);
+    g_samp.cell[at] = uint(t);
 }

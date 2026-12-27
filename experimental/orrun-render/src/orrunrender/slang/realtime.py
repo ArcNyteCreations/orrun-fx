@@ -104,32 +104,56 @@ def ocio_display_program(dev, view: str, display: str = "sRGB"):
     return dev.link_program([mod], [mod.entry_point("display")]), tables
 
 
+SAMPLE_ROWS = 8192  # bricks sampled at once (150 MB of GPU memory, given back after)
+
+
 def surface_samples(r, row0: int, nrows: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """GPU: one surface sample per level-0 cell the surface crosses, in a store's bricks (rows, points, normals)."""
+    """GPU: one surface sample per level-0 cell the surface crosses, in a store's bricks (rows, points, normals), in the cells'
+    order. A share of the bricks at a time, and only the samples come back: room for every cell of a person's bricks was
+    gigabytes, and the window stood still for half a minute while they were filled and read."""
     dev = r.dev
-    n = nrows * 512
+    none = np.zeros((0, 3))
+    if nrows <= 0:
+        return np.zeros(0, np.int64), none, none
     if not hasattr(r, "_samp_kernel"):
         _, r._samp_kernel = r.shared_kernel("rt.slang", ["cache_samples"])
-    sp = _zeros(dev, n, 16)
-    sn = _zeros(dev, n, 16)
-    if n:
+    most = min(nrows, SAMPLE_ROWS) * 512
+    sp, sn, cell = (dev.create_buffer(usage=BUF, element_count=most, struct_size=k) for k in (16, 16, 4))
+    rows, points, normals = [], [], []
+    for start in range(0, nrows, SAMPLE_ROWS):
+        n = min(nrows - start, SAMPLE_ROWS) * 512
+        found = _zeros(dev, 1, 4)
         enc = dev.create_command_encoder()
         with enc.begin_compute_pass() as pe:
             so = pe.bind_pipeline(r._samp_kernel.pipeline)
             cur = spy.ShaderCursor(so)
             cur["R"] = r.res
-            cur["g_samp"]["row0"] = int(row0)
+            cur["g_samp"]["row0"] = int(row0 + start)
             cur["g_samp"]["n"] = int(n)
             cur["g_samp"]["sp"] = sp
             cur["g_samp"]["sn"] = sn
+            cur["g_samp"]["cell"] = cell
+            cur["g_samp"]["found"] = found
             cur["g_samp"]["dispatch_w"] = DISPATCH_W
             pe.dispatch([DISPATCH_W, (n + DISPATCH_W - 1) // DISPATCH_W, 1])
         dev.submit_command_buffer(enc.finish())
-        dev.wait()
-    p = sp.to_numpy().view(np.float32).reshape(-1, 4)[:n]
-    q = sn.to_numpy().view(np.float32).reshape(-1, 4)[:n]
-    keep = np.nonzero(p[:, 3] > 0.5)[0]
-    return row0 + keep // 512, p[keep, :3].astype(np.float64), q[keep, :3].astype(np.float64)
+        k = int(found.to_numpy().view(np.uint32)[0])
+        if not k:
+            continue
+        got = []
+        enc = dev.create_command_encoder()
+        for b, size in ((cell, 4), (sp, 16), (sn, 16)):
+            got.append(dev.create_buffer(usage=BUF, element_count=k, struct_size=size))
+            enc.copy_buffer(got[-1], 0, b, 0, k * size)
+        dev.submit_command_buffer(enc.finish())
+        at = got[0].to_numpy().view(np.uint32)[:k].astype(np.int64)
+        o = np.argsort(at)
+        rows.append(row0 + start + at[o] // 512)
+        for out, b in ((points, got[1]), (normals, got[2])):
+            out.append(b.to_numpy().view(np.float32).reshape(-1, 4)[:k, :3][o].astype(np.float64))
+    if not rows:
+        return np.zeros(0, np.int64), none, none
+    return np.concatenate(rows), np.concatenate(points), np.concatenate(normals)
 
 
 class CacheLayout:

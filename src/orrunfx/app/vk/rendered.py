@@ -562,7 +562,7 @@ class RenderedView:
     waits, so no GPU wait may run anywhere while the window should answer). Meanwhile the view draws Solid's look
     with ``status`` over it; ``cancel`` (Esc) or leaving Rendered drops the job. A scene too big for the GPU's free
     memory (``vram_shortfall``) or a renderer that fails to start leaves ``status`` saying why, and the view stays
-    Solid's look until what it shows changes or Rendered is chosen again. ``sync`` (pictures: ``render_to_image``,
+    Solid's look until what it shows changes or Rendered is chosen again. ``sync`` (a film's frames, and
     tests without ``results``) builds inline instead."""
 
     def __init__(self, device, textures: str = "auto", texture_budget: int | None = None, ntc_settings=None,
@@ -615,6 +615,11 @@ class RenderedView:
     @property
     def preparing(self) -> bool:
         return self._prep is not None
+
+    @property
+    def behind(self) -> bool:
+        """What the view shows has changed and the renderer of that is not up yet."""
+        return self._prep is not None or self._ready is not None or self._wait is not None
 
     def set_film_preview(self, on: bool) -> None:
         if bool(on) != self.film_preview:
@@ -723,7 +728,7 @@ class RenderedView:
     def encode(self, enc, viewport, width: int, height: int, sync: bool = False):
         """Record the next path-traced frame of what ``viewport`` shows; returns its RGBA8 texture, or None when
         there is nothing to draw yet (no traced field, a scene still being prepared, or one that couldn't start:
-        ``status`` says which). ``sync``: build a changed scene now (pictures)."""
+        ``status`` says which). ``sync``: build a changed scene now, however long the window stops (a film's frames)."""
         sync = sync or self.results is None
         if sync and self.results is not None and self.sv is None and can_warm() and not shared_warmer().any_ready():
             sync = False  # a picture (Save's thumbnail, an agent's) shows what the view does: Solid, being prepared
@@ -738,6 +743,8 @@ class RenderedView:
         if stroke:
             settle = 0.0  # a brush stroke: shown at once
         changed = self.key is None or not _same_key(self.key, key) or self._stale
+        if not changed and self.behind:
+            self.cancel()  # the shot is again the one that is up (hidden and shown, a frame on and back)
         if changed and not (self.failed is not None and _same_key(self.failed, key)):
             if sync:
                 self.cancel()
