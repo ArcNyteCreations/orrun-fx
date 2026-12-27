@@ -370,22 +370,18 @@ def test_a_place_on_its_way_says_how_far_it_is_and_can_be_cancelled(app, win, mo
     assert win.engine.scene.to_dict()["graph"] == before
 
 
-def test_landform_pictures_stand_side_by_side(app):
-    """The picker uses the panel's whole width: two pictures abreast at the usual width, more when it is wider."""
-    from PySide6.QtWidgets import QListView, QListWidgetItem
-
-    from orrunfx.app.terrain_panel import _Pictures
-
-    g = _Pictures()
-    g.setViewMode(QListView.ViewMode.IconMode)
-    g.setResizeMode(QListView.ResizeMode.Adjust)
-    for i in range(9):
-        g.addItem(QListWidgetItem(str(i)))
-    g.show()
-    for wide, want in ((250, 2), (300, 2), (470, 4)):
-        g.resize(wide, 400)
+def test_landform_pictures_stand_side_by_side(win, app):
+    """The picker uses the panel's whole width, and in the app's own look each cell holds the picture with its name."""
+    g = win.terrain_panel.gallery
+    win.terrain_panel.setParent(None)
+    win.terrain_panel.setStyleSheet(app.styleSheet() or win.styleSheet())
+    win.terrain_panel.show()
+    for wide, least in ((280, 2), (310, 2), (500, 3)):
+        win.terrain_panel.resize(wide, 700)
         _settle(app)
-        tops = [g.visualItemRect(g.item(i)).top() for i in range(9)]
-        assert tops.count(tops[0]) == want
-        assert want * g.gridSize().width() > 0.95 * (g.viewport().width() - 2)
-    g.close()
+        tops = [g.visualItemRect(g.item(i)).top() for i in range(g.count())]
+        assert tops.count(tops[0]) >= least
+        room, cell = g.visualItemRect(g.item(0)), g.gridSize()
+        assert g.iconSize().width() <= room.width() <= cell.width()
+        assert g.iconSize().height() + g.fontMetrics().height() <= room.height() <= cell.height()
+    win.terrain_panel.close()

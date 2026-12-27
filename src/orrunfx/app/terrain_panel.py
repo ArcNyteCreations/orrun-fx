@@ -15,7 +15,7 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from PySide6.QtCore import QSignalBlocker, QSize, Qt, QTimer
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -87,7 +87,7 @@ class _Pictures(QListWidget):
     def resizeEvent(self, e) -> None:
         w = self.viewport().width() - 2
         cell = w // max(w // 112, 1)
-        icon = min(cell - 8, 240)
+        icon = min(cell - 14, 240)  # 14 and 26: the name and the theme's padding; a cell too small loses the name
         self.setIconSize(QSize(icon, icon * 2 // 3))
         self.setGridSize(QSize(cell, icon * 2 // 3 + 26))
         super().resizeEvent(e)
@@ -235,11 +235,11 @@ class TerrainBuildPanel(QWidget):
         self.gallery.setViewMode(QListView.ViewMode.IconMode)
         self.gallery.setResizeMode(QListView.ResizeMode.Adjust)
         self.gallery.setMovement(QListView.Movement.Static)
-        self.gallery.setUniformItemSizes(True)
         self.gallery.setMinimumHeight(372)
         for name in TP.names():
             f = PICTURES / "terrain" / f"{name}.jpg"
-            it = QListWidgetItem(QIcon(str(f)) if f.is_file() else QIcon(), TP.PRESETS[name]["label"])
+            # loaded whole: an icon made from the file keeps the first size it was drawn at
+            it = QListWidgetItem(QIcon(QPixmap(str(f))), TP.PRESETS[name]["label"])
             it.setData(Qt.ItemDataRole.UserRole, name)
             it.setToolTip(TP.PRESETS[name]["help"])
             self.gallery.addItem(it)
