@@ -176,6 +176,13 @@ def test_a_sheet_goes_no_further_than_it_has_looked(core_cls):
     assert over and min(over) > 0.0
 
 
+SIDES = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
+BLOCK = (  # a body 40 cm wide with its top at z = 0: points, triangles
+    np.array([[a, b, d] for a in (-0.2, 0.2) for b in (-0.2, 0.2) for d in (-0.1, 0.0)]),
+    np.array([[q[0], q[a], q[a + 1]] for q in SIDES for a in (1, 2)]),
+)
+
+
 def test_cloth_that_got_into_a_body_can_still_slide(core_cls):
     """A patch 3 mm inside a block is pulled along it, and deeper: it goes along, and no deeper."""
     m = SolidModel(np.zeros((0, 3)), np.zeros(0))
@@ -187,15 +194,30 @@ def test_cloth_that_got_into_a_body_can_still_slide(core_cls):
     m.mu = 0.0
     c = core_cls(m)
     c.mode, c.slide = "newton", True
-    block = np.array([[a, b, d] for a in (-0.2, 0.2) for b in (-0.2, 0.2) for d in (-0.1, 0.0)])
-    sides = [[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]]
-    c.set_collider_mesh(block, np.array([[q[0], q[a], q[a + 1]] for q in sides for a in (1, 2)]))
+    c.set_collider_mesh(*BLOCK)
     for _ in range(4):
         c.step(1 / 48, 8)
     p = c.positions()
     c.close()
     assert np.abs(p[:, 0] - m.x[:, 0] - 0.03).max() < 0.005
     assert p[:, 2].min() > -0.0031
+
+
+def test_a_body_pushes_out_what_is_a_centimetre_in(core_cls):
+    """A thin patch 8 mm inside a block, further than its own contact looks, comes out through the nearest face."""
+    m = SolidModel(np.zeros((0, 3)), np.zeros(0))
+    m.gravity = (0.0, 0.0, 0.0)
+    m.radius = 0.001
+    x, t = grid_cloth(3, 3, 0.02, 0.02, origin=(-0.01, -0.01, -0.008))
+    m.add_cloth(x, t, 0.2, 500.0, 500.0, 1e-5)
+    c = core_cls(m)
+    c.mode, c.slide = "newton", True
+    c.set_collider_mesh(*BLOCK)
+    for _ in range(12):
+        c.step(1 / 24, 8)
+    z = c.positions()[:, 2]
+    c.close()
+    assert z.min() > 0.0
 
 
 def test_each_cloth_rests_at_its_own_thickness(core_cls):

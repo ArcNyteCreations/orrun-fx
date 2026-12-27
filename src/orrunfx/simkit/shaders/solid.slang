@@ -915,10 +915,11 @@ float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float
 }
 
 // The place on a body nearest to a vertex, if it touches it or may have just gone in: as deep as the two came at each other within two
-// substeps, and a little more. What lies deeper is cloth caught in a crease of the skin: nothing drives it out.
+// substeps, and a centimetre at least. What lies deeper is cloth caught in a crease of the skin: nothing drives it out.
+static const float IN_LOOK = 0.01;  // m; thin cloth looks 3 mm far on its own: a hem 6 mm in felt no push and stayed there
 MeshPointHit body_hit(Solid* s, int v, float3 x, float r)
 {
-    float h = pc.h, own = r + s.query + 2.0 * h * length(ld(s.v, v));
+    float h = pc.h, own = max(r + s.query + 2.0 * h * length(ld(s.v, v)), IN_LOOK);
     MeshPointHit hit = mesh_query_point_sign_normal(*s.cmesh, x, own + 2.0 * h * s.cmesh_fast);
     if (hit.hit && hit.sign < 0.0)
     {
