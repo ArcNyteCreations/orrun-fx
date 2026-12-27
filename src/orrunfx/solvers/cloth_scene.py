@@ -25,7 +25,7 @@ from ..cloth import materials as mats
 from ..cloth.hardware import hardware_boxes, mesh_surface
 from ..cloth.hero import vertex_normals
 from ..cloth.closures import interfaced
-from ..cloth.layers import box_obstacle, check_layers, lay_over, vertex_layers
+from ..cloth.layers import box_obstacle, check_layers, lay_over, tube_cores, vertex_layers
 from ..cloth.pattern import build_garment, check_path, euler_matrix, folded_rest, lay_strap, nearest_in_panel, parse_point, path_at, place, strap_length, strip_mesh
 from ..cloth.stitching import seam_rest, seam_stiffness
 from ..cloth.walkers import Walker
@@ -330,7 +330,8 @@ class ClothScene:
         sheets = [{"name": g.name, "positions": meshes[g.name].positions, "triangles": meshes[g.name].triangles,
                    "rest": np.column_stack([meshes[g.name].rest, 1e3 * np.asarray(meshes[g.name].vertex_panel)]),  # (panels far from each other)
                    "layers": vertex_layers(g, meshes[g.name].vertex_panel) + 10 * (g.name not in self.starts), "resolution": g.resolution,
-                   "offset": g.contact_offset, "worn": g.name in self.starts} for g in garments]  # fmt: skip
+                   "offset": g.contact_offset, "worn": g.name in self.starts,
+                   "cores": None if g.name in self.starts else tube_cores(g, meshes[g.name])} for g in garments]  # fmt: skip
         self.layer_push = lay_over(sheets, obstacles)
         return meshes
 

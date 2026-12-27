@@ -237,7 +237,7 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
     e = Engine()
     e.create_object("character", who, package=package, tier="far")
     if costume in BOOTS:
-        e.character_outfit(who, outfit="winter coat", without=["trousers", "coat", "coat skirt", "scarf"], pieces={"boots": {"top": 0.12}})
+        e.character_outfit(who, outfit="winter coat", without=["trousers", "coat", "coat skirt", "scarf"], pieces={"boots": {"top": 0.24}})
     said = e.dress(COSTUMES[costume], character=who, resolution=resolution)
     if motion:
         e.character_motion(who, motion, frame=0, seconds=seconds)

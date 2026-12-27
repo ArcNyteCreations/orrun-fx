@@ -398,10 +398,11 @@ def test_a_knights_cloth(people):
         assert 0.02 < np.linalg.norm(b - a) < 0.08
     assert len(q.outline) > 60 and len(build(cloak).triangles) > 1000
     x = build(scarf).positions
-    others = np.concatenate([build(g).positions for n, g in made[0].items() if n != "scarf"])
     tall = e.scene.outfits[0]["spec"]["body"]["height"]
-    assert 0.78 * tall < x[:, 2].min() < x[:, 2].max() < 0.96 * tall  # on the shoulders, below the eyes: round the head it caught on the face
-    assert others[:, 2].max() > x[:, 2].max()  # though the cloak is laid out higher: they are sewn on one after the other
+    assert x[:, 2].min() > 0.78 * tall  # its lower edge starts on the shoulders
+    ring = np.array([a.slide_to for a in e.scene.attachments if a.object == scarf.name and a.slide_to])
+    assert len(ring) == 16 and np.ptp(ring[:, 0]) > 0.12  # its upper edge is drawn in all round the neck
+    assert np.ptp(x[:, 2]) > 0.13 * tall  # and far enough down that the cloth between folds
     assert scarf.shrink_weft < 0.9  # cut wide enough for the chin, it draws in round the neck
     e.dress(words.replace("cloak", "cloak thrown back"), character="Ann")
     back = next(g for g in e.scene.garments if g.name.endswith("_cape"))
@@ -482,6 +483,25 @@ def test_a_sleeve_over_another_starts_all_but_closed_round_it(people, cuffs):
     over = slits([{"kind": "top", "name": "shirt", "sleeves": "long"}])
     assert len(over) == (1 if cuffs == "none" else 2)
     assert alone["sleeve_l"] > 0.05 and all(0.005 < v < 0.03 for v in over.values()), (alone, over)
+
+
+def test_a_top_starts_all_but_closed_round_the_trousers_under_it(people):
+    """Wide trousers hung out through the open sides of a quilted coat, and were sewn in outside it."""
+    e = engine_with(people, "Ann")
+
+    def sides(under, **more):
+        e.dress(outfit={"pieces": [*under, {**COAT, "name": "coat", **more}]}, character="Ann")
+        g = next(g for g in e.scene.garments if g.name.endswith("_coat"))
+        m, k = build(g), [i for i, s in enumerate(g.seams) if s.b == "back" and s.a_edge == 1][0]
+        p = m.seam_pairs[m.seam_of_pair == k]
+        gap = np.linalg.norm(m.positions[p[:, 0]] - m.positions[p[:, 1]], axis=1)
+        v = m.rest[p[:, 0], 1]
+        return gap[v < 0.1].max(), gap[v > 0.95 * v.max()].max()
+
+    trousers = [{"kind": "pants"}]
+    low, high = sides(trousers)
+    assert low < 0.04 < 0.10 < high  # closed below, open where the arm comes out
+    assert sides([])[0] > 0.08 and sides(trousers, material="mail")[0] > 0.08  # linked rings can't start stretched
 
 
 @pytest.mark.parametrize("kind", ["knife", "box"])

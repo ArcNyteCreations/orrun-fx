@@ -419,7 +419,7 @@ def move_panel(p, by) -> None:
     x, y, z = p.position
     p.position = (x + dx, y + dy, z + dz)
     if getattr(p, "spine", None):
-        p.spine = [(v, a + dx, b + dy, c + dz, *w) for v, a, b, c, *w in p.spine]
+        p.spine = [(v, a + dx, b + dy, c + dz) for v, a, b, c in p.spine]
     if getattr(p, "path", None):
         p.path = [(a + dx, b + dy) for a, b in p.path]
     if getattr(p, "rings", None):

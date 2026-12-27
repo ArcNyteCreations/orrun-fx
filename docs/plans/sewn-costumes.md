@@ -143,3 +143,10 @@ Found on the way:
   cheek 4 cm in, out through the scarf. Skin now gives way only to cloth that lies over it: on the knight 7.9 cm2 went to 0.
 - **A cloak thrown back** slid to the floor: with no cloth in front, nothing held its neckband until it was sewn shut. The band is now drawn round the neck and pinned there lightly.
 - **A belt laid lower** left its buckle behind, and the solver refused to start. The buckle now moves with it.
+- **A loose sleeve hung out through the open seam** of the quilted sleeve going on over it and was sewn in outside, though the seam measured closed. A sleeve over another now
+  starts all but closed round it, wider than cut, and draws in. The gate counts edges of one garment that pass through another's sewn seams: 36 on the child before, none after.
+- Wide trousers stood through the quilted coat's open side seams and were sewn in outside it, which is what stretched them 7 %. A top now
+  starts all but closed round what is under it, and where a trouser fold stands into a sleeve the sleeve is drawn in to its arm
+  (`lay_over`, `cores`): pushed away from the body it only went deeper onto the fold. Sewn on the woman: nothing caught, stretch
+  4.3 % in the coat and 3.5 % in the trousers (limit 5).
+- **A scarf** left to fall by itself stood on the shoulders as a smooth cone and caught on the chin. Its upper edge is now drawn down round the neck, so the cloth between folds.

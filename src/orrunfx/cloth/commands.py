@@ -468,7 +468,7 @@ class PatternCommands:
         def fn(g, _att, _sn):
             p = g.panels[E.panel_index(g, panel)]
             warns = list(body_warns)
-            cleared = [k for k in ("rings", "spine", "path") if getattr(p, k, None)]
+            cleared = [k for k in ("rings", "spine", "wide", "path") if getattr(p, k, None)]
             if getattr(p, "cone_apex", None) is not None:
                 cleared.append("cone_apex")
             for k in cleared:

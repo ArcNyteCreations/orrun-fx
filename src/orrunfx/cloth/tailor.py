@@ -25,7 +25,7 @@ AJAR = 0.012  # an open front's edges start this far either side of it
 COLLAR = 5.0  # how many times stiffer than its fabric a collar is, as it is sewn double with interfacing between
 EASE = 1.08  # how much more than the waist a pleated skirt is cut: the outer folds run round a wider circle than the waist
 PLY = 0.0035  # from one ply of a pleat to the next at the waist [m]
-SCARF = 0.20  # [m] a scarf's height on its slant, for someone 1.75 m tall
+SCARF = 0.28  # [m] a scarf's height on its slant, for someone 1.75 m tall
 SCARF_ROUND = 1.6  # how far round it is, over the neck
 PINNED = 60.0  # [N/m] how hard each pin of a thrown-back cloak's neckband holds
 GATHER = 1.25  # a sleeve's hem over the cuff it is gathered into
@@ -96,7 +96,8 @@ def _padding(o: O.Outfit, p: O.Piece, out: O.Built) -> tuple[float, float]:
         thick = 0.012 if q.quilt else 0.008 if (q.material or "").startswith("mail") else mats.sheet(q.material or O.DEFAULT_SHEET["top"]).thickness + 0.002  # (and its folds)
         trunk += thick
         if q.sleeves != "none" and q.sides != "open":
-            arm += 1.5 * thick if q.quilt else thick  # quilting bunches up under the arm: the armhole over it is cut for half as much again
+            # quilting bunches up under the arm: the armhole over it is cut for half as much again (mail gives way by itself)
+            arm += 1.5 * thick if q.quilt and not (p.material or "").startswith("mail") else thick
     return trunk, arm
 
 
@@ -176,6 +177,8 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         after = [("front", e, d, False) for e, d in ln[k:][::-1]]
     run += [("back", e, d, False) for e, d in _lengths(back, bn)[::-1]] + after
     panels.append(O._wrap_panel("back", back, mat, f, False, R, b.apex, b.h, b.z_top))
+    if o.character and out.garments and p.sides != "open" and not mat.startswith("mail"):
+        _round_what_is_under(f, b, panels, z_of, under)
     back_of = {"l": "n", "r": "p"}  # the back's +u is the wearer's right
     for s, (pn, e) in sides.items():
         if p.sides != "open":
@@ -188,7 +191,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
             band = _band(p, f, b)
             b.wrist = min(b.wc, GATHER * band)  # gathered into the band, no more than it can fold: past that it stretches the band
         holes = {s: ((pn, e["arm"]), ("back", B[f"arm_{back_of[s]}"])) for s, (pn, e) in sides.items()}
-        laid = O._sleeves(p, f, b, mat, holes, panels, seams, least=under + O.LAYER_GAP if under else 0.0)
+        laid = O._sleeves(p, f, b, mat, holes, panels, seams, least=under + O.LAYER_GAP if under else 0.0, under_arm=_padding(o, p, out)[0] + 0.04 * b.scale)
         if p.cuffs != "none":
             _cuffs(p, f, b, mat, laid, panels, seams, b.scale, band)
     O._orient(panels, seams)
@@ -294,6 +297,33 @@ def _girth(f, path, t0: float, t1: float) -> float:
     return most
 
 
+def _round_what_is_under(f, b, panels: list[Panel], z_of, under: float) -> None:
+    """Start a top's front and back all but meeting at the sides, up to where the arms come out between them: wide trousers would hang out
+    through the open sides, and be sewn in outside. Sewing draws them in. (Mail can't start stretched.)"""
+    v = np.linspace(0.0, b.va, 60)
+    z = np.asarray(z_of(v))
+    free = b.va
+    for side in ("l", "r"):
+        path = f.arm_path(side)
+        if path is None:
+            return
+        thick = np.maximum(path[:, 4], under)
+        r = np.array([O._cone_r(panels[0].wrap_radius, b.apex)(np.interp(h, z, v)) for h in path[:, 3]])
+        cross = np.abs(np.hypot(path[:, 1] - f.cx, path[:, 2] - f.cy) - r) < thick + 0.03
+        if cross.any():
+            free = min(free, float(np.interp((path[:, 3] - thick)[cross].min() - 0.03, z, v)))
+    taper = 0.10 * b.scale
+    if free < 2 * taper:
+        return
+    for q in panels:
+        rows = []
+        for at in np.linspace(0.0, free - taper, 4):
+            half, r = b.hw + b.fh * (1.0 - at / b.va), float(O._cone_r(q.wrap_radius, b.apex)(at))
+            turn = half / r if b.apex is None else math.atan2(half, b.apex - at) * b.apex / q.wrap_radius
+            rows.append((round(float(at), 5), round(max(1.0, (0.5 * math.pi - 0.5 * O.SLIT / r) / turn), 4)))
+        q.wide = [*rows, (round(free, 5), 1.0)]
+
+
 def _band(p, f, b) -> float:
     """How far round a band cuff is: both arms' wrists go in, and the arm where the cuff starts, with room to move."""
     tall, most = O.CUFF * b.scale, 0.0
@@ -311,13 +341,13 @@ def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band:
     for side, (r, hem) in laid.items():
         sleeve = next(q for q in panels if q.name == f"sleeve_{side}")
         path = f.arm_path(side)
-        over = bool(sleeve.spine) and len(sleeve.spine[0]) > 4  # it goes over another sleeve, and starts all but closed as this one does
+        over = bool(sleeve.wide)  # it goes over another sleeve, and starts all but closed as this one does
         if p.cuffs == "turned":  # a second tube outside the sleeve, sewn to its hem
             w0, w1 = b.wrist + 0.012, b.wrist + (b.wc - b.wrist) * tall / b.sleeve + 0.025
             q = [(-w0 / 2, 0.0), (w0 / 2, 0.0), (w1 / 2, tall), (-w1 / 2, tall)]
             cuff = Panel(f"cuff_{side}", q, position=sleeve.position, rotation=sleeve.rotation, wrap_radius=r + PLY, material=mat, spine=sleeve.spine)
             if over:
-                cuff.spine = O.closed_tube(sleeve.spine, r + PLY, [0.0, tall], [w0, w1])
+                cuff.wide = [(0.0, O.round_tube(r + PLY, w0)), (tall, O.round_tube(r + PLY, w1))]
             if sleeve.spine is None:
                 n = O.euler_matrix(sleeve.rotation)[:, 2]
                 cuff.position = _v3(np.asarray(sleeve.position, float) + n * PLY)
@@ -331,7 +361,7 @@ def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band:
             if path is not None:
                 cuff.spine = O.spine(path, hem + tall + 0.008, hem - 0.02)
                 if over:
-                    cuff.spine = O.closed_tube(cuff.spine, r, [0.0], [band])
+                    cuff.wide = [(0.0, O.round_tube(r, band)), (tall, O.round_tube(r, band))]
             panels.append(cuff)
             seams.append(Seam(cuff.name, 2, sleeve.name, 0, reverse=True))
         seams.append(Seam(cuff.name, 1, cuff.name, 3))
@@ -611,15 +641,16 @@ def _pinned_round_the_neck(g: Garment, f, torso: str, m: int, neck: float, sc: f
 
 
 def scarf(o, p, f, out) -> None:
-    """A band of cloth all round, far taller than the neck is long, so that it lies on the shoulders and bunches up in folds. It starts wide
-    enough for the chin and draws in round the neck while it falls: cut that wide, it would slide off the shoulders like a poncho."""
+    """A band of cloth all round, far taller than the neck is long. It starts wide enough for the chin, its lower edge on the shoulders. Then
+    its upper edge is drawn in and down round the neck, below the chin, and stays pinned there lightly: the cloth between folds over
+    outwards and bunches up. Left to fall by itself it would stand on the shoulders as a smooth cone and catch on the chin."""
     sc = o.body.height / 1.75
     skin = f.skin if f.skin is not None else np.zeros((0, 3))
     x = np.concatenate([skin, *(build_garment(g.panels, g.seams, g.resolution).positions for g in out.garments)])
     r = np.hypot(x[:, 0] - f.cx, x[:, 1] - f.cy)
-    lean = math.radians(32.0)  # of the cone from upright
+    lean = math.radians(20.0)  # of the cone from upright
     k, slant = math.sin(lean), SCARF * sc
-    chin = (skin[:, 2] > f.z_shoulder + 0.06 * sc) & (skin[:, 2] < f.z_shoulder + 0.22 * sc) & (r[: len(skin)] < 0.25 * sc)
+    chin = (skin[:, 2] > f.z_shoulder + 0.06 * sc) & (skin[:, 2] < f.z_shoulder + max(0.22 * sc, slant)) & (r[: len(skin)] < 0.25 * sc)
     r_top = max(0.10 * sc, float(np.max(r[: len(skin)][chin], initial=0.0)) + 0.02)
     # as low as it clears the shoulders and what is worn on them; a person's clothes are sewn on one by one, a mannequin's all at once, a cloak's tall start too
     r_low = r_top + slant * k
@@ -642,6 +673,16 @@ def scarf(o, p, f, out) -> None:
     O._orient(g.panels, g.seams)
     trim(g, p)
     out.garments.append(g)
+    gm = build_garment(g.panels, g.seams, g.resolution)
+    box = next(c for name, c, *_ in f.parts if name == "torso")
+    ring = SCARF_ROUND * neck / (2 * math.pi)
+    for q, edges in zip(g.panels, gm.panel_edges, strict=True):
+        for i in range(m):
+            at = gm.positions[edges[m + 1 + i][0]]
+            d = np.array([at[0] - f.cx, at[1] - f.cy]) / math.hypot(at[0] - f.cx, at[1] - f.cy)
+            goal = (f.cx + ring * d[0] - box[0], f.cy + ring * d[1] - box[1], f.z_shoulder + 0.05 * sc + 0.2 * ring * d[1] - box[2])  # a neck leans: lower in front
+            to = (round(float(goal[0]), 5), round(float(goal[1]), 5), round(float(goal[2]), 5))
+            out.attachments.append(Attachment(g.name, f"{q.name}:{m + 1 + i}:0", f"{o.name}_torso", stiffness=PINNED, slide_to=to))
 
 
 # -- finishing touches ------------------------------------------------------------------------------------------------

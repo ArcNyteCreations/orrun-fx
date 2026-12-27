@@ -413,3 +413,29 @@ def test_an_edge_crossing_close_over_an_edge_is_found_away_from_its_middle():
         {"name": "coat", "positions": over, "triangles": np.array([[0, 1, 2]]), "offset": 0.003},
     ]
     assert _too_close(sheets, np.array([0, 4, 7]))[4:].tolist() == [True, True, False]
+
+
+def test_a_sleeve_is_drawn_in_to_its_arm_where_a_fold_stands_into_it():
+    """A fold of wide trousers at the hip pokes through the sleeve beside it. Away from the body is away from the arm in the sleeve too:
+    pushed that way it only goes deeper onto the fold."""
+    from orrunfx.cloth.layers import lay_over
+    from orrunfx.solvers.skin_folds import folded_over
+
+    z = np.linspace(1.08, 1.2, 9)
+    fold = np.array([[x, y, h] for h in z for x, y in ((0.15, -0.02), (0.205, 0.0), (0.15, 0.02))])
+    ft = np.array([t for i in range(8) for a in (3 * i, 3 * i + 1) for t in ([a, a + 1, a + 3], [a + 1, a + 4, a + 3])])
+    arm = tube(0.02, 1.0, 1.3, h=0.01, centre=(0.25, 0.0))[:2]
+
+    def start(cores):
+        x, t, _ = tube(0.05, 1.0, 1.3, centre=(0.25, 0.0))
+        line = np.column_stack([np.full(len(x), 0.25), np.zeros(len(x)), x[:, 2]])
+        sheets = [dict(name="trousers", positions=fold, triangles=ft, layers=np.zeros(len(fold)), resolution=0.02, offset=0.0, worn=True),
+                  dict(name="coat", positions=x, triangles=t, layers=np.ones(len(x)), resolution=0.02, offset=0.0, cores=line if cores else None)]  # fmt: skip
+        lay_over(sheets, [tube(0.14)[:2], arm])
+        n = len(fold)
+        cut = folded_over(np.concatenate([fold, x]), np.concatenate([ft, t + n]), np.arange(n + len(x)) >= n).any()
+        return cut, np.linalg.norm((x - line)[:, :2], axis=1)
+
+    assert start(False)[0]
+    cut, r = start(True)
+    assert not cut and r.max() < 0.0501 and r.min() > 0.02  # clear of the fold, and still round the arm
