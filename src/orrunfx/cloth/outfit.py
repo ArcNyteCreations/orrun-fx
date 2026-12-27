@@ -1262,7 +1262,7 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
         x = [
             (max(X - hem_w / 2, c + 0.01), 0.0), (max(X + hem_w / 2, c + 0.01 + hem_w), 0.0), (leg_out, L),
             (max(hip_out, leg_out) + more, L + rise_hip), (waist_out, L + rise), (c, L + rise), (c, L + 0.45 * rise),
-            (c, L + 0.05), (c - 0.3 * ext, L + 0.004), (c - ext, L - 0.005), (c - ext, L - drop),
+            (c, L + 0.05), (c - 0.36 * ext, L + 0.001), (c - ext, L - 0.005), (c - ext, L - drop),
         ]  # fmt: skip
         outlines[side] = x
         if real:

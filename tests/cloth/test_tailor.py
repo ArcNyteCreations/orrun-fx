@@ -84,7 +84,7 @@ def _crossings(x, tx, y, ty, mine) -> int:
 @pytest.mark.parametrize("what", PIECES)
 def test_every_piece_starts_clear_of_the_body(people, what):
     e = engine_with(people, "Ann")
-    e.dress(outfit={"name": "o", "resolution": 0.04, "pieces": PIECES[what]}, character="Ann")
+    e.dress(outfit={"name": "o", "resolution": 0.03 if what == "coat" else 0.04, "pieces": PIECES[what]}, character="Ann")  # (0.03: its cuffs lie closest)
     body = W.body_mesh(e.scene.characters[0])
     for g in e.scene.garments:
         gm = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
