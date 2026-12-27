@@ -22,8 +22,9 @@ from orrunfx.solvers import cloth_nedo  # noqa: E402
 
 activate()
 if not cloth_nedo.available()[0]:  # a rented card starts without it
-    install(next(c for c in load().components if c.id == "nedo"))
-    activate()
+    for tool in ("uv", "nedo"):
+        install(next(c for c in load().components if c.id == tool))
+        activate()
 print("SPEED NeDO:", cloth_nedo.available()[1], flush=True)
 
 WAYS = {"60 rounds": (0, 60), "30 rounds, coarse level": (48, 30), "15 rounds, coarse level": (48, 15), "8 rounds, coarse level": (48, 8)}
