@@ -178,10 +178,6 @@ class _One(QWidget):
     def frame(self) -> float:
         return float(self.win.slider.value())
 
-    def at_now(self, k: str):
-        """A setting at the frame that shows, which may not be the one the page was made at."""
-        return self.win.engine.bone_settings(self.name, self.joint, self.frame())["values"][k]
-
     def send(self, **kw) -> None:
         self.win._graph_edit("set_bone_constraint", name=self.name, constraint=self.c["id"], **kw)
 
@@ -441,6 +437,10 @@ class Made(QWidget):
 
     def frame(self) -> float:
         return float(self.win.slider.value())
+
+    def at_now(self, k: str):
+        """A setting at the frame that shows, which may not be the one the page was made at."""
+        return self.win.engine.bone_settings(self.name, self.joint, self.frame())["values"][k]
 
     def add(self, w: QWidget, k: str) -> None:
         w.setObjectName(f"bone_made_{k}")
