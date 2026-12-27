@@ -1473,15 +1473,20 @@ class Scene:
 
     def remove(self, name: str) -> None:
         obj = self.find(name)
+        rooms = {}
+        if self.outfits:
+            from ..cloth.worn import make_room, room_worn, tidy
+
+            rooms = {r["character"]: room_worn(self, r["character"]) for r in self.outfits if r["character"] != name}
         self._lists()[type(obj)].remove(obj)
         self.attachments = [a for a in self.attachments if name not in (a.object, a.target)]
         self.snaps = [sn for sn in self.snaps if name not in (sn.a, sn.b)]  # a snap goes with either half
         self.joints = [j for j in self.joints if name not in (j.a.split("/")[0], j.b.split("/")[0])]
         self.body_guides = [x for x in self.body_guides if x.get("character") != name]
         if self.outfits:
-            from ..cloth.worn import tidy
-
             tidy(self)
+        for who, room in rooms.items():  # arms held out for a coat come down with it
+            make_room(self, who, room)
 
     def colliders(self) -> list:
         """Objects other solvers see as colliders, in a fixed order: rigid boxes, then animated boxes."""

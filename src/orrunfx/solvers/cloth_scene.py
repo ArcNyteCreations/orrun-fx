@@ -45,7 +45,7 @@ from ..cloth.stitching import seam_rest, seam_stiffness
 from ..cloth.walkers import Walker
 from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch, moving_near
 from ..scene.scene import AnimatedBox, Attachment, Garment, RigidBox, Scene, Strap
-from ..solid.build import ACTIVE, UPRIGHT, SceneBuilder, SceneModel, host, mesh_edges, quat_of
+from ..solid.build import ACTIVE, UPRIGHT, SceneBuilder, SceneModel, host, mesh_edges, quat_of, triangle_rest
 from ..solid.model import _angles, quat_matrix, quat_mul
 from ..solid.rigid import quat_from_rotvec
 
@@ -55,6 +55,7 @@ SEW_DAMPING = 600.0  # 1/s, velocity damping while sewing: nothing grips yet, an
 DART_STIFFNESS = 2.0e3  # N/m per dart point while sewing (as a seam's default)
 INTERFACED = 25.0  # how many times stiffer against bending cloth is with a tailor's interfacing behind it (suiting on hair canvas)
 AT_HAND = 0.05  # m: hardware nearer than this to cloth that is being put on goes where that cloth goes
+RUBBLE_CELLS = 24  # along the longest side of a breakable's piece: there can be hundreds, all convex
 UNEVEN = 2.0e-5  # m: no cloth is laid out flatter than this. Perfectly flat, a flag held at one side would stand out like a board
 BOW = 2.0e-3  # how far a flat darted panel starts out of flat, as a share of its half size
 
@@ -235,7 +236,7 @@ class ClothScene:
                 continue
             for p in D.break_up(br).pieces:
                 body = b.body(p.centre)
-                b.mesh(body, p.hull_vertices, p.hull_faces)
+                b.mesh(body, p.hull_vertices, p.hull_faces, cells=RUBBLE_CELLS)
                 self.mirror_ids.setdefault(br.solver, []).append(body)
                 self.body_of[f"{br.name}/{p.index}"] = body
 
@@ -323,7 +324,7 @@ class ClothScene:
                 "count": 2 * n, "spare": n,
                 "rest_uv": np.concatenate([rest_uv, np.repeat(rest_uv[:1], n, 0)]), "flat": np.concatenate([flat, np.repeat(flat[:1], n, 0)]),
                 "tear": min(m.tear_strain for m in tri_mat) * float(item.tear), "size": float(np.median(np.linalg.norm(e, axis=2))),
-                "longest": float(np.linalg.norm(e, axis=2).max()), "density": np.array([m.areal_density for m in tri_mat]),
+                "longest": float(np.linalg.norm(e, axis=2).max()), "density": np.array([m.areal_density for m in tri_mat])[triangle_rest(flat, tris)[1] > 0],
                 "cut_by": tuple(x.strip() for x in item.cut_by.split(",") if x.strip())}
         return start
 
@@ -405,11 +406,12 @@ class ClothScene:
             bent = np.concatenate([folded_rest(gm.rest[lo:hi], gm.panel_folds[i]) for i, (lo, hi) in enumerate(ranges.values())])
         tri_mat = [fabrics[i] for i in gm.tri_panel]
         edges = {g.panels[i].name: gm.panel_edges[i] for i in range(len(g.panels))}
+        whole = triangle_rest(flat, np.asarray(gm.triangles))[1] > 0  # (one without an area is left out: SceneBuilder.triangles)
         if lock:
-            self._locks.append((len(b.tri), len(gm.triangles), 1.0 + lock))
+            self._locks.append((len(b.tri), int(whole.sum()), 1.0 + lock))
         for i, f in enumerate(fabrics):
             if f.straight > 0.0 and not f.lock:
-                own = len(b.tri) + np.flatnonzero(np.asarray(gm.tri_panel) == i)
+                own = len(b.tri) + np.flatnonzero(np.asarray(gm.tri_panel)[whole] == i)
                 self._straight.append((own, 1.0 + f.straight, (mats.STIFFENS - 1.0) * f.stretch))
         start = self._add_sheet(b, g.name, "garment", gm.rest, flat, self._bowed(g, gm, ranges), gm.triangles, tri_mat, ranges, edges,
                                 offset=g.contact_offset, item=g, bent=bent, faced=interfaced(g, gm) if g.interfacing and not lock else None)  # fmt: skip

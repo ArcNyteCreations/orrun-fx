@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .model import S_BOX, S_CAPSULE, S_PLANE, S_SPHERE, quat_matrix, quat_mul
+from .model import S_BOX, S_CAPSULE, S_GRID, S_PLANE, S_SPHERE, quat_matrix, quat_mul
 
 
 def skew(r: np.ndarray) -> np.ndarray:
@@ -87,8 +87,28 @@ def box_samples(centre, half, local_q=None) -> np.ndarray:
     return np.asarray(centre, float) + (s * np.asarray(half, float)) @ R.T
 
 
-def static_distance(shape: np.ndarray, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Signed distance and outward normal of points ``p`` (k, 3) to one static analytic collider."""
+def grid_distance(g: np.ndarray, local: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Signed distance and outward normal to a mesh from its grid (model.distance_grid), as solid.slang ``grid_sdf`` reads it."""
+    lo, cell, m = g[:3].astype(float), float(g[3]), g[4:7].astype(int)
+    d = g[8:8 + int(np.prod(m))].reshape(m).astype(float)
+    at = np.clip(local, lo, lo + cell * (m - 1))
+    u = (at - lo) / cell
+    i = np.clip(np.floor(u).astype(int), 0, m - 2)
+    t = u - i
+    c = np.stack([d[i[:, 0] + a, i[:, 1] + b, i[:, 2] + e] for a in (0, 1) for b in (0, 1) for e in (0, 1)], 1).reshape(-1, 2, 2, 2)
+    w = np.stack([1.0 - t, t], 2)
+    slope = np.array([-1.0, 1.0])
+    dist = np.einsum("nabc,na,nb,nc->n", c, w[:, 0], w[:, 1], w[:, 2])
+    n = np.stack([np.einsum("nabc,a,nb,nc->n", c, slope, w[:, 1], w[:, 2]), np.einsum("nabc,na,b,nc->n", c, w[:, 0], slope, w[:, 2]),
+                  np.einsum("nabc,na,nb,c->n", c, w[:, 0], w[:, 1], slope)], 1)
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+    past = local - at
+    n += past / cell
+    return dist + np.linalg.norm(past, axis=1), n / np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+
+
+def static_distance(shape: np.ndarray, p: np.ndarray, grids: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Signed distance and outward normal of points ``p`` (k, 3) to one static collider. ``grids``: the meshes' (SolidModel.grids)."""
     kind = int(shape[0])
     c, R = shape[1:4].astype(float), quat_matrix(shape[4:8])
     local = (p - c) @ R
@@ -118,6 +138,9 @@ def static_distance(shape: np.ndarray, p: np.ndarray) -> tuple[np.ndarray, np.nd
             n[i, ax[i]] = np.sign(local[i, ax[i]]) or 1.0
         n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
         return d, n @ R.T
+    if kind == S_GRID and grids is not None:
+        d, n = grid_distance(grids[16 * int(shape[20]):], local)
+        return d, n @ R.T
     return np.full(len(p), np.inf), np.zeros_like(p)
 
 
@@ -128,7 +151,8 @@ class RigidSet:
     FRICTION = 0.5
     contact_radius = 0.002  # the cloth's contact distance (set from the solid model) [m]
 
-    def __init__(self, bodies: list[Body], gravity, statics: np.ndarray):
+    def __init__(self, bodies: list[Body], gravity, statics: np.ndarray, grids: np.ndarray | None = None):
+        self.grids = grids
         self.bodies = bodies
         self.gravity = np.asarray(gravity, float)
         self.statics = np.asarray(statics, np.float32).reshape(-1, statics.shape[-1] if statics.size else 1)
@@ -225,7 +249,7 @@ class RigidSet:
             touching = False
             p = pts0 + d6[:3] + np.cross(d6[3:], r0)
             for s_i, sh in enumerate(self.statics):
-                dist, n = static_distance(sh, p)
+                dist, n = static_distance(sh, p, self.grids)
                 for i in np.nonzero(dist < self.CONTACT_GAP)[0]:
                     touching = True
                     J = Js[i]

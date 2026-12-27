@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The unified solid solver's model: plain numpy arrays (vertices, triangles, hinges, tets, springs, pins,
-colliders), built from meshes here or from a scene (``from_scene``), then coloured and
+colliders), built from meshes here or from a scene (``from_scene``), then
 indexed for the Slang kernels (simkit/shaders/solid.slang). Nothing here needs a GPU."""
 
 from __future__ import annotations
@@ -30,12 +30,12 @@ def shape_record(kind: int, pos=(0, 0, 0), quat=(0, 0, 0, 1), size=(0, 0, 0), ve
 GRID_CELLS = 96  # along a modeled piece's longest side
 
 
-def distance_grid(points: np.ndarray, tris: np.ndarray) -> np.ndarray:
+def distance_grid(points: np.ndarray, tris: np.ndarray, cells: int = GRID_CELLS) -> np.ndarray:
     """A closed mesh's signed distance on a grid, as solid.slang ``grid_sdf`` reads it (padded to a multiple of 16)."""
     from ..unified.meshquery import MeshQuery
 
     lo, hi = points.min(0), points.max(0)
-    cell = float((hi - lo).max()) / GRID_CELLS
+    cell = float((hi - lo).max()) / cells
     lo = lo - 3 * cell
     n = np.ceil((hi - lo) / cell).astype(int) + 4
     at = np.stack(np.meshgrid(*(lo[i] + cell * np.arange(n[i]) for i in range(3)), indexing="ij"), -1).reshape(-1, 3)
@@ -320,48 +320,6 @@ def edges_of(tri: np.ndarray, n: int):
     return e, np.cumsum(ptr).astype(np.int32), ids[order].astype(np.int32)
 
 
-def colour(m: SolidModel) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Greedy colouring of the vertex graph (every element joins its vertices): no two vertices of a colour share
-    an element, so a colour solves in parallel. Returns (vertex ids colour by colour, offsets, counts). Kinematic
-    vertices are left out (they never solve)."""
-    pairs = []
-    for arr in (m.tri, m.hinge, m.tet, m.spring):
-        if not len(arr):
-            continue
-        k = arr.shape[1]
-        for a in range(k):
-            for b in range(a + 1, k):
-                p = arr[:, [a, b]]
-                p = p[(p >= 0).all(1)]
-                pairs.append(p)
-    n = m.n
-    if pairs:
-        # each vertex's neighbours with a lower id (the ones coloured before it)
-        p = np.concatenate(pairs).astype(np.int64)
-        key = np.sort(np.maximum(p[:, 0], p[:, 1]) * n + np.minimum(p[:, 0], p[:, 1]))
-        key = key[np.r_[True, key[1:] != key[:-1]]]
-        ptr = np.searchsorted(key, np.arange(n + 1) * n)
-        nb = key % n
-    else:
-        ptr, nb = np.zeros(n + 1, np.int64), np.zeros(0, np.int64)
-    free = m.mass > 0
-    at, near, solved = ptr.tolist(), nb.tolist(), free.tolist()
-    bit = [0] * n  # each vertex's colour as one bit (0 = none yet)
-    for v in range(n):
-        if solved[v]:
-            used = 0
-            for w in near[at[v]:at[v + 1]]:
-                used |= bit[w]
-            bit[v] = ~used & (used + 1)  # the first colour no neighbour has
-    col = np.fromiter((b.bit_length() - 1 for b in bit), np.int64, n)
-    ids = np.nonzero(col >= 0)[0]
-    order = ids[np.argsort(col[ids], kind="stable")]
-    ncol = int(np.max(col)) + 1 if len(ids) else 0
-    counts = np.bincount(col[ids], minlength=ncol).astype(np.int32)
-    offs = np.concatenate([[0], np.cumsum(counts)[:-1]]).astype(np.int32) if ncol else np.zeros(0, np.int32)
-    return order.astype(np.int32), offs, counts
-
-
 def from_scene(nm, buckling=None):
     """A SolidModel from a scene's arrays (``solid.build.SceneModel``): points, triangles, bending edges, springs, and its
     colliders: boxes and the ground as analytic shapes, still meshes merged into one collider mesh. ``buckling``: per
@@ -399,7 +357,7 @@ def from_scene(nm, buckling=None):
         body, mu = int(nm.shape_body[i]), float(nm.shape_mu[i])
         p, q = world_pose(nm.shape_transform[i], nm.body_q[body] if body >= 0 else None)
         if kind == MESH and body < 0:
-            v, f = nm.shape_mesh[i]
+            v, f, _cells = nm.shape_mesh[i]
             tris.append(outward(v, f) + sum(len(a) for a in pts))
             pts.append(v)
             fric.append(np.full(len(v), mu, np.float32))
@@ -407,10 +365,10 @@ def from_scene(nm, buckling=None):
         shapes.append(shape_record({BOX: S_BOX, PLANE: S_PLANE, MESH: S_GRID}[kind], p, q, nm.shape_scale[i] if kind == BOX else (0, 0, 0), mu=mu))
         shape_ids.append(i)
         if kind == MESH:  # it rides on a body: moved with it every substep
-            v, f = nm.shape_mesh[i]
+            v, f, cells = nm.shape_mesh[i]
             body_meshes.append((i, body, v))
             shapes[-1][20] = sum(len(g) for g in grids) // 16
-            grids.append(distance_grid(v, outward(v, f)))
+            grids.append(distance_grid(v, outward(v, f), cells))
     if shapes:
         m.shapes = np.stack(shapes).astype(np.float32)
     if grids:

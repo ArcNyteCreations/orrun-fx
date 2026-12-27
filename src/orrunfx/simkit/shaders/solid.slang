@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The unified solid solver (orrunfx/solid, docs/plans/unified-solid-solver.md): cloth, tet soft tissue and stiff
-// constraints in one vertex block descent (VBD, Chen et al. 2024), hard constraints and pins by the augmented
-// Lagrangian of AVBD (Giles et al. 2025), contact by offset geometry with per-vertex conservative bounds (OGC,
+// constraints in one implicit solve (Newton steps, each by preconditioned conjugate gradients), hard constraints and pins by
+// the augmented Lagrangian of AVBD (Giles et al. 2025), contact by offset geometry with per-vertex conservative bounds (OGC,
 // Chen et al. 2025). Membrane, bending, tet and contact energies follow Newton's VBD kernels
 // (newton/_src/solvers/vbd/particle_vbd_kernels.py, Apache-2.0, NVIDIA): same formulas, rewritten in Slang.
 //
 // One substep: sd_begin (inertia target, initial guess), sd_detect + sd_detect_edges + sd_sort (contact lists and
-// bounds), then per iteration one sd_solve dispatch per colour (every energy of a vertex fused into that one
-// dispatch, then the vertex is truncated to its bound), sd_cheb (Chebyshev), sd_duals (AVBD); sd_end (velocity,
+// bounds), then the Newton steps (nt_*: every energy of a vertex fused into one dispatch, each vertex's move truncated to
+// its bound) with sd_duals (AVBD) after each; sd_end (velocity,
 // coupling impulses). Rigid pieces: host side, orrunfx/solid/rigid.py. Every kernel reaches the model through one pointer
 // (push constants hold scalars and addresses only, so a recorded frame replays with simkit.vkreplay).
 import bvh;
@@ -41,7 +41,7 @@ struct Solid
     float* vprev;      // velocities one substep ago (adaptive initial guess)
     float* y;          // inertia target
     float* xd;         // positions at the last contact detection (centre of each vertex's bound)
-    float* xc1;        // Chebyshev: positions one and two iterations ago
+    float* xc1;        // sd_part: each vertex's carried move, and what it has to give
     float* xc2;
     float* mass;       // per vertex; 0 = kinematic (follows kin_a -> kin_b)
     float* fext;       // outside forces per vertex [N] (coupling, surface forces)
@@ -72,7 +72,6 @@ struct Solid
     int* pin_of;       // per vertex: its pin, -1 none, -2 - b = held by rigid piece b (it moves with it, no pin)
     float* pin_p;      // 8 per pin: target (3), stiffness (0 = hard), pad 4
     float* pin_d;      // 4 per pin: lambda (3), rho
-    int* colour;       // vertex ids, colour by colour
     float* shape;      // SHAPE floats per analytic collider: as they are now, then all of them at the start of the Newton step, then
                        // where the host put them (only the shapes of a piece solved with the cloth move in between: nt_ride_shapes)
     float* touch;      // TOUCH floats per vertex: what the cloth's contact with ridden pieces is at this Newton step (touched)
@@ -159,7 +158,6 @@ struct Solid
     float eps_u;       // friction smoothing displacement [m]
     float gamma;       // OGC bound fraction (0.45)
     float grid_drag;   // drag rate [1/s]: force = grid_drag * m * (u - v)
-    float cheb_rho;    // Chebyshev spectral radius estimate (0 = off; the host sets omega per iteration)
     float avbd_beta;   // penalty ramp
     float avbd_alpha;  // dual carry-over between substeps
     float avbd_gamma;  // penalty carry-over between substeps
@@ -182,10 +180,10 @@ struct Push
     Solid* s;
     float h;
     int sub;     // substep index in the call (row of s.sub)
-    int off;     // first row of this colour in s.colour (sd_solve), or first thread
+    int off;     // first thread
     int count;   // threads of this dispatch
-    int iter;    // iteration index (Chebyshev weights)
-    float omega; // Chebyshev weight of this iteration (1 = plain)
+    int iter;    // iteration index, or which part of its work a kernel does
+    float omega; // how much of the Newton step a trial takes
 };
 
 [[vk::push_constant]] ConstantBuffer<Push> pc;
@@ -1145,8 +1143,6 @@ void sd_begin(uint3 tid: SV_DispatchThreadID)
         st(s.v, v, (t - x) / h);
         st(s.y, v, t);
         st(s.x, v, t);
-        st(s.xc1, v, t);
-        st(s.xc2, v, t);
         return;
     }
     float3 vel = ld(s.v, v);
@@ -1161,8 +1157,6 @@ void sd_begin(uint3 tid: SV_DispatchThreadID)
     if (al > 1e-8) init += h * h * clamp(dot((vel - ld(s.vprev, v)) / h, a / al) / al, 0.0, 1.0) * a;
     st(s.vprev, v, vel);
     st(s.x, v, init);
-    st(s.xc1, v, init);
-    st(s.xc2, v, init);
 }
 
 // Flesh carried by two bones that swing past each other (thighs in a run) can end up inside the other's skin, and contact
@@ -1231,11 +1225,7 @@ void sd_part(uint3 tid: SV_DispatchThreadID)
     else if (pc.iter == 2)
         st(s.xc1, v, ld(s.xc1, v) + ld(s.xc2, v));
     else
-    {
         st(s.xd, v, ld(s.xs, v) + ld(s.xc1, v));
-        st(s.xc1, v, ld(s.x, v));
-        st(s.xc2, v, ld(s.x, v));
-    }
 }
 
 // contact looked for again round where the solve has got to (SolidCore.redetect): new bounds from here on
@@ -1687,12 +1677,7 @@ void sd_sort(uint3 tid: SV_DispatchThreadID)
         float3 off = ld(s.x, i) - c0;
         float ol = length(off);
         if (ol > b && is_free(s, i))
-        {
-            float3 xn = c0 + off * (b / ol);
-            st(s.x, i, xn);
-            st(s.xc1, i, xn);
-            st(s.xc2, i, xn);
-        }
+            st(s.x, i, c0 + off * (b / ol));
     }
 }
 
@@ -1744,32 +1729,6 @@ void accum(Solid* s, int v, out float3 f, out float3x3 H)
     H = H + g_hd;
 }
 
-[shader("compute")][numthreads(64, 1, 1)]
-void sd_solve(uint3 tid: SV_DispatchThreadID)
-{
-    if (int(tid.x) >= pc.count) return;
-    Solid* s = pc.s;
-    int v = s.colour[pc.off + int(tid.x)];
-    if (!is_free(s, v)) return;
-    float3 x = ld(s.x, v);
-    float3 f;
-    float3x3 H;
-    accum(s, v, f, H);
-    float det = determinant(H);
-    if (abs(det) > 1e-20)
-    {
-        float3 dx = mul(inverse3(H, det), f);
-        float3 xn = x + dx;
-        // OGC truncation: stay inside the ball the last detection found free
-        float3 c0 = ld(s.xd, v);
-        float3 off = xn - c0;
-        float b = s.bound[v];
-        float ol = length(off);
-        if (ol > b) xn = c0 + off * (b / ol);
-        st(s.x, v, xn);
-    }
-}
-
 float3x3 inverse3(float3x3 Hm, float det)
 {
     float3x3 A = float3x3(Hm[1][1] * Hm[2][2] - Hm[1][2] * Hm[2][1], Hm[0][2] * Hm[2][1] - Hm[0][1] * Hm[2][2],
@@ -1801,30 +1760,6 @@ float3 grid_sample(Solid* s, float3 x)
         out_v += w * grid_node(s, b + o);
     }
     return out_v;
-}
-
-// Chebyshev semi-iterative acceleration after a full sweep of colours (VBD sec. 3.7)
-[shader("compute")][numthreads(64, 1, 1)]
-void sd_cheb(uint3 tid: SV_DispatchThreadID)
-{
-    int v = int(tid.x);
-    if (v >= pc.count) return;
-    Solid* s = pc.s;
-    float3 x = ld(s.x, v);
-    float3 p2 = ld(s.xc2, v);
-    if (is_free(s, v) && pc.omega != 1.0)
-    {
-        float3 xn = pc.omega * (x - p2) + p2;
-        float3 c0 = ld(s.xd, v);
-        float3 off = xn - c0;
-        float b = s.bound[v];
-        float ol = length(off);
-        if (ol > b) xn = c0 + off * (b / ol);
-        x = xn;
-        st(s.x, v, x);
-    }
-    st(s.xc2, v, ld(s.xc1, v));
-    st(s.xc1, v, x);
 }
 
 // AVBD duals after each iteration: hard springs and pins (lambda += rho C, rho ramps by beta |C|)
@@ -2742,7 +2677,7 @@ float vertex_energy(Solid* s, int v, float* X, bool start)
         if (s.n_part > 0) e += part_contact_energy(s, v, x, dx, x - ld(s.nx0, v), h);
         if (s.n_cmesh > 0)
         {
-            MeshPointHit hit = body_hit(s, v, x, s.radius);
+            MeshPointHit hit = body_hit(s, v, x, keeps(s, v));  // (as deep as colliders look, or it pays for a push it never gets)
             if (hit.hit)
             {
                 int t = hit.face;

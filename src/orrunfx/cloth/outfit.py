@@ -1777,11 +1777,11 @@ def dress(scene: Scene, o: Outfit, replace: bool = True) -> dict:
     old = [n for r in was for n in r["pieces"] if n in scene.object_names() and n not in joined] if was else owned(scene, o.name)
     if old and not replace:
         raise OutfitError(f"the scene already holds {o.name!r}; pass replace or pick another name")
+    scene.outfits = [r for r in scene.outfits if not any(r is w for w in was)]  # first: the arms stay up while clothes are changed
     for n in old:
         scene.remove(n)
     gone = set(old)
     scene.attachments = [a for a in scene.attachments if a.object not in gone]
-    scene.outfits = [r for r in scene.outfits if not any(r is w for w in was)]
     new = [*boxes, *b.garments, *b.straps, *b.hardware]
     taken = set(scene.object_names())
     for obj in new:

@@ -83,3 +83,12 @@ def test_clothes_set_it_and_a_person_can_turn_it_off(e):
     assert e.scene.characters[0].arm_room == one
     e.take_off_outfit("Ann")
     assert e.scene.characters[0].arm_room == 0.0
+
+
+def test_deleting_the_clothes_lets_the_arms_down(e):
+    e.dress("a tunic", character="Ann")
+    r = e.scene.outfits[0]
+    assert e.scene.characters[0].arm_room > 0
+    for n in list(r["pieces"]):
+        e.delete_object(n)
+    assert not e.scene.outfits and e.scene.characters[0].arm_room == 0.0

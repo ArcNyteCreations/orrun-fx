@@ -642,6 +642,15 @@ def _woven(b: _Builder, label: str, pts, tris, uv, mat: int) -> None:
            attrs=fabric_look.attrs(np.asarray(uv)[np.asarray(tris).ravel()], n, m.albedo, float(m.bsdf.roughness)), normals=n)
 
 
+def _untorn(g, c: dict) -> np.ndarray | None:
+    """A garment's own points. One that can tear brings as many again, kept for rips (ClothScene ``spare``); None once it has ripped."""
+    x = np.asarray(c["points"], float)
+    if g.tear <= 0:
+        return x
+    n = len(x) // 2
+    return None if np.asarray(c["triangles"]).max(initial=0) >= n else x[:n]
+
+
 def _finished_cloth(b: _Builder, name: str, g, c: dict) -> bool:
     """A garment smoothed, with its thickness, stitches and fasteners (cloth/finish.py)."""
     from ..cloth.finish import finished
@@ -649,9 +658,12 @@ def _finished_cloth(b: _Builder, name: str, g, c: dict) -> bool:
     try:
         worn = next((r["pieces"] for r in getattr(b.shot.scene, "outfits", None) or [] if name in r["pieces"]), ())
         cloth = b.shot.snap.cloth
-        over = [(q, np.asarray(cloth[q.name]["points"], float)) for q in b.shot.scene.garments
-                if q.name in worn and q.layer > g.layer and q.name in cloth and q.name not in b.shot.hidden]
-        d = finished(g, c["points"], over)
+        over = [(q, x) for q in b.shot.scene.garments if q.name in worn and q.layer > g.layer and q.name in cloth and q.name not in b.shot.hidden
+                if (x := _untorn(q, cloth[q.name])) is not None]
+        x = _untorn(g, c)
+        if x is None:
+            return False  # ripped: its pattern no longer tells which points meet
+        d = finished(g, x, over)
     except (ValueError, IndexError) as e:  # a frame made from another cut of the pattern
         b.notes.append(f"{name}: drawn as a plain sheet ({e})")
         return False

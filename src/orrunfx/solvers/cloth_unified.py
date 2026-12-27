@@ -152,7 +152,6 @@ class UnifiedClothSolver(ClothScene):
         if self.tears is not None:
             self.core.tears = True
             self.core.rest_min = 2.3 * max(o["longest"] for o in self.objects.values() if "spare" in o)
-        self.core.mode = "newton"
         self.core.slide = True
         self.core.newton_steps = self.newton_steps
         self.core.cg_iterations = self.cg_iterations
@@ -332,7 +331,7 @@ class UnifiedClothSolver(ClothScene):
             bodies.append(Body(b, bq[b, :3].astype(float), bq[b, 3:].astype(float), bqd[b, :3].astype(float),
                                bqd[b, 3:].astype(float), float(mass[b]), inertia[b].astype(float), com[b].astype(float),
                                bool(h.fixed), np.concatenate(samples) if samples else np.zeros((0, 3))))
-        self.rigid = RigidSet(bodies, self.gravity, self._piece_statics(m.shapes)) if bodies else None
+        self.rigid = RigidSet(bodies, self.gravity, self._piece_statics(m.shapes), m.grids) if bodies else None
         # moving colliders' poses change every substep, so the pieces' copy is refreshed then
         self._moving_statics = any(int(b) >= 0 and int(b) not in self._piece_index for b in self._shape_body)
         if self.rigid is not None:
@@ -511,7 +510,7 @@ class UnifiedClothSolver(ClothScene):
                     raise ValueError(f"snap {sn.name!r}: {sn.b!r} is fixed hardware; attach the cloth to it instead")
                 if sn.b_where:
                     raise ValueError(f"snap {sn.name!r}: hardware {sn.b!r} takes no location; its nearest point is used")
-                if a in self._hold_v or m.mass[a] <= 0.0:
+                if a in self._hold_v or m.mass[a] <= 0.0 or self.rides is not None and a in self.rides.vertex:
                     raise ValueError(f"snap {sn.name!r}: its first half is held by something already")
                 body = self.rigid.bodies[k]
                 at = nearest_on_piece(h, quat_matrix(body.q).T @ (np.asarray(m.x[a], float) - body.x))
@@ -695,10 +694,10 @@ class UnifiedClothSolver(ClothScene):
         """The colliders the pieces bump into, where they are now: static ones and moving ones (a turning torso),
         not the pieces themselves. A piece that passed through a moving body would drag its held cloth points into
         it, and the pins and the body's contact would pull those points apart until the solve blew up."""
-        from ..solid.model import S_PLANE
+        from ..solid.model import S_GRID, S_PLANE
 
         keep = [k for k, b in enumerate(self._shape_body)
-                if int(b) not in self._piece_index and int(shapes[k, 0]) in (S_PLANE, 1, 2, 3)]
+                if int(b) not in self._piece_index and int(shapes[k, 0]) in (S_PLANE, 1, 2, 3, S_GRID)]
         return np.asarray(shapes[keep], np.float32).reshape(len(keep), shapes.shape[1] if len(shapes) else 24)
 
     def _mesh_start(self) -> int:

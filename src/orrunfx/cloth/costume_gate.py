@@ -221,8 +221,8 @@ def played(e, who: str, frames: int, every: int = 6) -> dict:
             gap[g.name] = max(gap.get(g.name, 0.0), float(cloth.seam_gap(g.name)))
     skin = e.sim.solvers["cloth"].bodies[who][1]  # a shot that starts on the move takes the cloth along
     first = max(0.0, first - max(second, float(np.linalg.norm(skin[min(1, len(skin) - 1)] - skin[0], axis=1).max())))
-    joined = getattr(e.sim.solvers["cloth"], "_snap", {}).values()  # a front that opened during the shot: how far its two edges are apart now
-    apart = [float(np.linalg.norm(e.sim.solvers["cloth"]._x[k["a"]] - e.sim.solvers["cloth"]._x[k["b"]])) for k in joined]
+    # a front that opened during the shot: how far its two edges are apart now
+    apart = [cloth.snap_gap(sn.name) for sn in cloth.snaps.snaps if sn.release_time is not None]
     return {"frames": frames, "opened_mm": [round(1e3 * v, 1) for v in apart], "first_mm": round(1e3 * first, 2), "shows_cm2": shows, "stretch": pulled, "deep_mm": {n: round(1e3 * v, 2) for n, v in deep.items()},
             "gap_mm": {n: round(1e3 * v, 2) for n, v in gap.items()}}  # fmt: skip
 

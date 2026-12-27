@@ -239,3 +239,16 @@ def test_a_snap_from_the_start_tacks_one_garment_to_another(vulkan):
         assert c.snap_gap("hem") < 3 * c.snaps.touch  # the hems are caught together, the layers still apart elsewhere
     finally:
         sim.close()
+
+
+def test_a_point_a_free_piece_holds_takes_no_snap_to_another(vulkan):
+    from orrunfx.scene.scene import Hardware
+
+    s = Scene()
+    s.straps.append(strap("band", (0.0, 0.0, 1.0), (0.0, 0.0, 0.7)))
+    s.hardware.append(Hardware("ring", position=(0, 0, 0.7), half_extents=(0.01, 0.01, 0.01), material="steel"))
+    s.hardware.append(Hardware("charm", position=(0, 0, 0.66), half_extents=(0.01, 0.01, 0.01), material="steel"))
+    s.attachments.append(Attachment("band", "end", "ring"))
+    s.snaps.append(Snap("clip", "band", "end", "charm"))
+    with pytest.raises(ValueError, match="held by something already"):
+        Simulation(s)

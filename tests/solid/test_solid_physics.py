@@ -247,3 +247,21 @@ def test_a_strip_snapped_tight_over_a_boxs_edges_comes_to_rest(core_cls, ends, m
     c.close()
     assert deepest > -2e-4 and fastest < 15.0
     assert np.ptp(p[tips, 0]) < 2 * half + 0.12  # both ends hang down the sides (0.5 at the start)
+
+
+def test_a_piece_reads_a_meshs_grid_as_the_cloth_does():
+    """Loose hardware meets a breakable's pieces by their distance grid: against the exact distance to a cube."""
+    from orrunfx.solid.model import S_GRID, distance_grid
+    from orrunfx.solid.rigid import static_distance
+
+    v = np.array([(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)], float) * 0.2 - 0.1
+    f = np.array([(0, 1, 3), (0, 3, 2), (4, 6, 7), (4, 7, 5), (0, 4, 5), (0, 5, 1), (2, 3, 7), (2, 7, 6), (0, 2, 6), (0, 6, 4), (1, 5, 7), (1, 7, 3)])
+    grid = distance_grid(v, f, 24)
+    turn = (0.0, 0.0, np.sin(0.3), np.cos(0.3))
+    row, box = shape_record(S_GRID, (1.0, 2.0, 0.5), turn), shape_record(S_BOX, (1.0, 2.0, 0.5), turn, size=(0.1, 0.1, 0.1))
+    row[20] = 1  # (the second on the pile)
+    p = np.array([1.0, 2.0, 0.5]) + np.random.default_rng(1).uniform(-0.14, 0.14, (400, 3))
+    (d, n), (want, wn) = static_distance(row, p, np.concatenate([np.zeros(16, np.float32), grid])), static_distance(box, p)
+    near = (np.abs(want) < 0.03) & (np.sort(np.abs((p - row[1:4])), 1)[:, -1] > 0.0)
+    assert np.abs(d - want)[near].max() < 0.006 and np.median(np.abs(d - want)[near]) < 5e-4
+    assert np.median(np.sum(n * wn, 1)[near]) > 0.99

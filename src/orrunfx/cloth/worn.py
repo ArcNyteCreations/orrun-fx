@@ -521,8 +521,8 @@ def _run(s, seconds: float, tell: Callable[[float], Any], still_after: float | N
                 raise Stopped
             sim.step(1)
             if still_after is not None and (k + 1) / s.settings.fps >= still_after:
-                v = np.concatenate([_speed(cloth, g.name) for g in s.garments])
-                if np.percentile(v, 95) < SETTLED:
+                v = [_speed(cloth, o.name) for o in (*s.garments, *s.straps)]
+                if not v or np.percentile(np.concatenate(v), 95) < SETTLED:
                     break
         gaps = {g.name: float(cloth.seam_gap(g.name)) for g in s.garments}
         return _take(sim, s), gaps

@@ -128,3 +128,17 @@ def test_a_layer_drawn_under_another_stays_under_it():
     assert (faces(F.finished(g, x))[1] > inside + 0.001)[away].all()  # as simulated, it comes through
     assert (faces(F.finished(g, x, [(over, y)]))[1] < inside)[away].all()
     assert np.allclose(F.finished(g, x, [(over, y + [1.0, 0.0, 0.0])]).points, F.finished(g, x).points)  # nothing over it: as it was
+
+
+def test_a_garment_that_can_tear_is_finished_until_it_rips():
+    """Its solver returns twice as many points, the second half kept for rips: the render uses its own ones, and a ripped one is drawn
+    as the plain sheet it is."""
+    from types import SimpleNamespace
+
+    from orrunfx.render.orrun import _untorn
+
+    x, t = np.arange(24.0).reshape(8, 3), np.array([(0, 1, 2), (1, 2, 3)])
+    g = SimpleNamespace(tear=1.0)
+    assert np.array_equal(_untorn(g, {"points": x, "triangles": t}), x[:4])
+    assert _untorn(g, {"points": x, "triangles": np.array([(0, 1, 2), (4, 2, 3)])}) is None
+    assert len(_untorn(SimpleNamespace(tear=0.0), {"points": x, "triangles": t})) == 8

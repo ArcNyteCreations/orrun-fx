@@ -8,7 +8,7 @@ import math
 
 import numpy as np
 
-from .model import quat_matrix
+from .model import GRID_CELLS, quat_matrix
 
 ACTIVE = 1  # particle flag: the point takes part
 UPRIGHT = (0.0, 0.0, 0.0, 1.0)  # quaternions are x, y, z, w
@@ -129,7 +129,7 @@ class SceneModel:
         self.shape_transform = host([s[2] for s in b.shapes], shape=(-1, 7))
         self.shape_scale = host([s[3] for s in b.shapes], shape=(-1, 3))
         self.shape_mu = host([s[4] for s in b.shapes])
-        self.shape_mesh = [s[5] for s in b.shapes]  # (points, triangles) of a mesh, else None
+        self.shape_mesh = [s[5] for s in b.shapes]  # (points, triangles, grid cells along its longest side) of a mesh, else None
         self.holds = list(b.holds)
 
 
@@ -218,9 +218,10 @@ class SceneBuilder:
         self._weigh(body, mass, np.asarray(at, float), R @ box_inertia(mass, half) @ R.T)
         return len(self.shapes) - 1
 
-    def mesh(self, body: int, x, tris, mu: float = 0.5, density: float = 1000.0) -> int:
+    def mesh(self, body: int, x, tris, mu: float = 0.5, density: float = 1000.0, cells: int = GRID_CELLS) -> int:
+        """A closed mesh. On a body it meets the cloth by its distance on a grid of ``cells`` along its longest side."""
         x, tris = np.asarray(x, float).reshape(-1, 3), np.asarray(tris, np.int64).reshape(-1, 3)
-        self.shapes.append((MESH, body, [0.0, 0.0, 0.0, *UPRIGHT], [1.0, 1.0, 1.0], mu, (x, tris)))
+        self.shapes.append((MESH, body, [0.0, 0.0, 0.0, *UPRIGHT], [1.0, 1.0, 1.0], mu, (x, tris, cells)))
         if body >= 0:
             self._weigh(body, *solid_inertia(x, tris, density))
         return len(self.shapes) - 1

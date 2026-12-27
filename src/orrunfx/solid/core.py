@@ -2,8 +2,8 @@
 """The unified solid solver on the sims' Vulkan device (docs/plans/unified-solid-solver.md).
 
 ``SolidCore(model)`` uploads a ``SolidModel`` and ``step(dt)`` advances it: each call is recorded once per
-(substeps, iterations) and resubmitted with simkit.vkreplay, so a frame costs one vkQueueSubmit of CPU. Every
-energy of a vertex is evaluated in one fused dispatch per colour per iteration (shaders/solid.slang).
+(substeps, settings) and resubmitted with simkit.vkreplay, so a frame costs one vkQueueSubmit of CPU. Every
+energy of a vertex is evaluated in one fused dispatch per Newton step (shaders/solid.slang).
 
 Results repeat bit for bit: contact lists are sorted before use, cross-thread sums are fixed point.
 """
@@ -18,14 +18,14 @@ import numpy as np
 from ..simkit import device as simdev
 from ..simkit.prims import Kernels, Mesh, buffer
 from ..simkit.readback import fetch
-from .model import SHAPE, SolidModel, adjacency, colour, edges_of
+from .model import SHAPE, SolidModel, adjacency, edges_of
 
 LIST = 16  # contacts a vertex, triangle or edge can list to start with; they grow (_longer_lists)
 MOST_LISTED = 128
 LOOK_EVERY = 0.02  # [s] of the shot between looks at whether they are long enough
 MATES = 4  # points a vertex can be sewn to (solid.slang)
 REBUILT = ("vt", "tv", "ee", "shape_grid")  # filled again before every use, or never changed: no checkpoint keeps them
-ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_detect_tris", "sd_sort", "sd_solve", "sd_cheb",
+ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_detect_tris", "sd_sort",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir", "nt_left",
            "nt_trial", "nt_energy", "nt_tri", "sd_advance", "sd_body_on")
 COARSE_ENTRIES = ("nt_co_sum", "nt_co_solve", "nt_co_add", "nt_co_probe")
@@ -39,7 +39,7 @@ FIELDS = (
     ("vadj_kind", "p"), ("tri", "p"), ("tri_p", "p"), ("tri_lock", "p"), ("hinge", "p"), ("hinge_p", "p"), ("hinge_q", "p"), ("tet", "p"), ("tet_p", "p"),
     ("tet_f", "p"), ("act", "p"), ("swell", "p"), ("rest", "p"), ("mate", "p"),
     ("spring", "p"), ("spring_p", "p"), ("spring_d", "p"), ("pin_of", "p"), ("pin_p", "p"), ("pin_d", "p"),
-    ("colour", "p"), ("shape", "p"), ("touch", "p"), ("shape_grid", "p"), ("cmesh", "p"), ("cmesh_vel", "p"), ("cmesh_fric", "p"),
+    ("shape", "p"), ("touch", "p"), ("shape_grid", "p"), ("cmesh", "p"), ("cmesh_vel", "p"), ("cmesh_fric", "p"),
     ("fric", "p"), ("body_h", "p"), ("body_way", "p"), ("smesh", "p"), ("edge", "p"),
     ("vedge_ptr", "p"), ("vedge", "p"), ("vt_n", "p"), ("vt", "p"), ("tv_n", "p"), ("tv", "p"), ("ee_n", "p"),
     ("ee", "p"), ("bound_key", "p"), ("bound", "p"), ("grid_v", "p"), ("grid_imp", "p"), ("react_fx", "p"),
@@ -52,7 +52,7 @@ FIELDS = (
     ("n_ride", "i"), ("planes", "i"), ("n_rpt", "i"), ("n_coarse", "i"),
     ("gx", "f"), ("gy", "f"), ("gz", "f"), ("h", "f"), ("ox", "f"), ("oy", "f"), ("oz", "f"), ("grid_dx", "f"),
     ("radius", "f"), ("query", "f"), ("contact_k", "f"), ("contact_kd", "f"), ("mu", "f"), ("eps_u", "f"),
-    ("gamma", "f"), ("grid_drag", "f"), ("cheb_rho", "f"), ("avbd_beta", "f"), ("avbd_alpha", "f"),
+    ("gamma", "f"), ("grid_drag", "f"), ("avbd_beta", "f"), ("avbd_alpha", "f"),
     ("avbd_gamma", "f"), ("rho_max", "f"), ("fx_scale", "f"), ("gx_scale", "f"), ("rest_min", "f"), ("cmesh_mu", "f"),
     ("cmesh_glides", "i"), ("cmesh_fast", "f"), ("rest_flat", "f"),
 )
@@ -102,22 +102,6 @@ def coarse_weights(m: SolidModel, x: np.ndarray, most: int) -> tuple[np.ndarray,
     return ids, wts
 
 
-def chebyshev(rho: float, iters: int) -> list[float]:
-    """Chebyshev weights per iteration (Wang 2015; VBD sec. 3.7): 1 for the first, then the recurrence."""
-    if rho <= 0:
-        return [1.0] * iters
-    out, w = [], 1.0
-    for k in range(iters):
-        if k == 0:
-            w = 1.0
-        elif k == 1:
-            w = 2.0 / (2.0 - rho * rho)
-        else:
-            w = 4.0 / (4.0 - rho * rho * w)
-        out.append(w)
-    return out
-
-
 def mates(n: int, sewn) -> np.ndarray:
     """Per vertex the points it is sewn to, -1 past the last (a corner where several seams meet keeps the first MATES)."""
     out, count = np.full((n, MATES), -1, np.int32), np.zeros(n, int)
@@ -137,21 +121,19 @@ class SolidCore:
     KNOCK, KNOCK_LEFT, KNOCK_ROUNDS = 0.05, 1.0e-6, 4
     LINE_SEARCH = (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0)
 
-    """One solid on the sims' device. Settings (attributes, read at the next ``step``): ``iterations``,
-    ``contact_k``, ``contact_kd``, ``query``, ``gamma``, ``cheb_rho``, ``avbd_*``, ``grid_drag``."""
+    """One solid on the sims' device. Settings (attributes, read at the next ``step``): ``newton_steps``,
+    ``cg_iterations``, ``contact_k``, ``contact_kd``, ``query``, ``gamma``, ``avbd_*``, ``grid_drag``."""
 
-    def __init__(self, model: SolidModel, device=None, iterations: int = 10, lists: int = LIST):
+    def __init__(self, model: SolidModel, device=None, lists: int = LIST):
         from ..simkit.vkreplay import Replay
 
         self.m = model
         self.dev = device or simdev.sim_device()
         self.rp = Replay(self.dev)
         self.k = Kernels.get(self.rp, "solid.slang", ENTRIES)
-        self.iterations = int(iterations)
         # contacts kept per vertex, triangle and edge. Where a triangle has more, chance decides which stay, and two runs of
         # one shot drift apart: a dense skin folding in small pieces needs more than cloth does
         self.lists = int(lists)
-        self.mode = "newton"  # "newton": global Newton-PCG steps (accurate); "vbd": per-colour sweeps (fast)
         self.newton_steps = 2
         self.cg_iterations = 40
         self.contact_k = 1.0e4
@@ -160,7 +142,6 @@ class SolidCore:
         self.tears = False  # the cloth may come apart: ``retopo`` after the model's triangles changed
         self.eps_u = 1.0e-4
         self.gamma = 0.45
-        self.cheb_rho = 0.0
         self.avbd_beta = 1.0e5
         self.avbd_alpha = 0.95
         self.avbd_gamma = 0.99
@@ -179,7 +160,7 @@ class SolidCore:
         self.redetect = False  # with carry: find contacts again before every Newton step after the first
         self.slide = False  # keep near things apart by planes, not by a ball round each vertex: layers and bodies slide freely
         self.advance = 2  # with planes: times the first guess is carried on past its bound (sd_advance)
-        self.coarse = 0  # Newton mode: at most this many nodes of a coarse level that moves whole areas at once (nt_co_*); 0 = none
+        self.coarse = 0  # at most this many nodes of a coarse level that moves whole areas at once (nt_co_*); 0 = none
         self.n_coarse = 0
         self.coarse_every = self.COARSE_EVERY  # 0: made again on every call, for cloth whose stiffness changes fast (seams closing)
         self._coarse_age = 1.0e9  # seconds since the coarse matrix was made, and the substep it was made for
@@ -239,8 +220,6 @@ class SolidCore:
         pd = np.zeros((len(m.pins), 4), np.float32)
         pd[:, 3] = pp[:, 5]
         self._buf("pin_d", pd, np.float32)
-        self.colour_ids, self.col_off, self.col_n = colour(m)
-        self._buf("colour", self.colour_ids, np.int32)
         self.shapes = np.asarray(m.shapes, np.float32).reshape(-1, SHAPE)
         self._buf("shape", np.tile(self.shapes, (3, 1)), np.float32)  # now, at the Newton step's start, as set
         self._buf("touch", np.zeros((1, TOUCH)), np.float32)  # set_riders
@@ -415,8 +394,7 @@ class SolidCore:
 
     def retopo(self, x: np.ndarray, v: np.ndarray, host: np.ndarray, rest: np.ndarray) -> None:
         """The cloth came apart (solid/tear.py): the model's triangles, hinges and masses changed in place, points moved within the
-        cloth and new ones took over from ``host``. ``rest``: where ``rest_min`` measures between. Newton mode only: the colours the
-        per-colour sweeps go by are not made again."""
+        cloth and new ones took over from ``host``. ``rest``: where ``rest_min`` measures between."""
         before = self.read("vprev")
         self._topology()
         if self.n_coarse:  # a new point moves with its host's nodes
@@ -452,7 +430,7 @@ class SolidCore:
                 "oz": g["origin"][2] if g else 0.0, "grid_dx": g["dx"] if g else 0.0, "radius": m.radius,
                 "query": self.query, "contact_k": self.contact_k, "contact_kd": self.contact_kd, "mu": m.mu,
                 "eps_u": self.eps_u, "gamma": self.gamma, "grid_drag": self.grid_drag if g else 0.0,
-                "cheb_rho": self.cheb_rho, "avbd_beta": self.avbd_beta, "avbd_alpha": self.avbd_alpha,
+                "avbd_beta": self.avbd_beta, "avbd_alpha": self.avbd_alpha,
                 "avbd_gamma": self.avbd_gamma, "rho_max": self.rho_max, "fx_scale": FX_SCALE, "gx_scale": GX_SCALE,
                 "rest_min": self.rest_min, "cmesh_mu": self.cmesh_mu, "cmesh_glides": int(self.cmesh_glides), "cmesh_fast": self.cmesh_fast, "rest_flat": float(self.rest_flat),
             }[name])
@@ -625,8 +603,6 @@ class SolidCore:
         (from the centre of mass, in the piece's frame) of piece ``body[i]`` (sorted), and holds cloth vertex
         ``vertex[i]`` there; -1 is a point of the piece's surface that meets the colliders. ``counts``: riders per
         piece. A held vertex loses its pin."""
-        if self.mode != "newton":
-            raise ValueError("rigid pieces need the solver's newton mode")
         Kernels.get(self.rp, "solid.slang", RIDE_ENTRIES)
         rows = np.zeros((max(len(body), 1), RIDE), np.float32)
         rows[:len(body), 0], rows[:len(body), 1], rows[:len(body), 2:5] = body, vertex, local
@@ -699,7 +675,7 @@ class SolidCore:
 
     @property
     def planes(self) -> bool:
-        return self.mode == "newton" and (self.slide or self.n_ride > 0)
+        return self.slide or self.n_ride > 0
 
     def _push(self, h: float, sub: int, off: int, count: int, it: int = 0, omega: float = 1.0) -> bytes:
         return _PUSH.pack(self.info.device_address, float(h), int(sub), int(off), int(count), int(it), float(omega))
@@ -707,7 +683,7 @@ class SolidCore:
     def _recording(self, substeps: int, h: float, piece: str = "all"):
         """The commands of these substeps. ``piece``: one substep in pieces, "open" (up to where its solve would end), "more" (two
         more Newton steps, as often as they are needed) and "close"."""
-        key = (piece, substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, self.redetect,
+        key = (piece, substeps, float(h), self.newton_steps, self.cg_iterations, self.redetect,
                self.part, self.n_ride, self.n_coarse, self.planes, self.advance, self.cmesh_glides and self.cmesh_fast > 0.0,
                bool(self.cmesh is not None and not self._cmesh_built),
                bool(self.smesh is not None and not self._smesh_built))
@@ -738,7 +714,6 @@ class SolidCore:
                 self.cmesh.record_refit(rec)
             else:
                 self.cmesh.record_build(rec, self.b["cmesh_pts"], self.b["cmesh_tri"], self.n_cmesh)
-        omegas = chebyshev(self.cheb_rho, self.iterations)
         for s in range(substeps):
             if glides and s:
                 rec.dispatch(self.k["sd_body_on"], self.n_cmesh_pts, self._push(h, s, 0, self.n_cmesh_pts))
@@ -775,21 +750,12 @@ class SolidCore:
                         rec.dispatch(self.k["nt_ride_move"], 64 * self.n_ride, self._push(h, s, 0, self.n_ride, -1))
                         rec.dispatch(self.k["nt_ride_place"], self.n_rpt, self._push(h, s, 0, self.n_rpt))
                         self._record_ride_shapes(rec, h, s, 1)
-            if self.mode == "newton":
-                for it in range(self.newton_steps):
-                    if (it and self.redetect and self.carry or self.planes) and (self.smesh is not None or self.cmesh is not None):
-                        self._record_redetect(rec, h, s, n, nt, ne)
-                    self._record_newton(rec, h, s, n)
-                    if nsp + npin:
-                        rec.dispatch(self.k["sd_duals"], nsp + npin, self._push(h, s, nsp, nsp + npin, it))
-            else:
-                for it in range(self.iterations):
-                    for off, cnt in zip(self.col_off.tolist(), self.col_n.tolist()):
-                        rec.dispatch(self.k["sd_solve"], cnt, self._push(h, s, off, cnt, it))
-                    if self.cheb_rho > 0:
-                        rec.dispatch(self.k["sd_cheb"], n, self._push(h, s, 0, n, it, omegas[it]))
-                    if nsp + npin:
-                        rec.dispatch(self.k["sd_duals"], nsp + npin, self._push(h, s, nsp, nsp + npin, it))
+            for it in range(self.newton_steps):
+                if (it and self.redetect and self.carry or self.planes) and (self.smesh is not None or self.cmesh is not None):
+                    self._record_redetect(rec, h, s, n, nt, ne)
+                self._record_newton(rec, h, s, n)
+                if nsp + npin:
+                    rec.dispatch(self.k["sd_duals"], nsp + npin, self._push(h, s, nsp, nsp + npin, it))
             if piece == "all":
                 self._record_close(rec, h, s, n)
         rec.end()
@@ -907,7 +873,7 @@ class SolidCore:
         sub[:, 1] = self.gravity_on
         sub[:, 2] = self.friction_scale
         self.b["sub"].copy_from_numpy(sub.ravel())
-        coarse = self.coarse > 0 and self.mode == "newton" and not self.carry
+        coarse = self.coarse > 0 and not self.carry
         if coarse and (self._coarse_h == -1.0 or not self.n_coarse and self._coarse_h == 0.0):
             self._drop_recordings()
             self._coarse_nodes()
@@ -919,7 +885,7 @@ class SolidCore:
         coarse = coarse and self.n_coarse > 0
         if coarse and self._coarse_h == 0.0:
             self._coarse_start(h)
-        knocks = self.n_ride > 0 and self.mode == "newton" and substeps == 1
+        knocks = self.n_ride > 0 and substeps == 1
         rec, key = self._recording(substeps, h, "open" if knocks else "all")
         rec.submit()
         if knocks:
