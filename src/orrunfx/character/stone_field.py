@@ -198,7 +198,7 @@ def rich(s: Stones, vivid: float) -> np.ndarray:
     grey = colour @ np.array([0.2126, 0.7152, 0.0722])
     out = np.clip(grey[..., None] + (1 + 0.45 * vivid) * (colour - grey[..., None]), 0.004, 1) * (1 + 0.1 * vivid)
     tints = np.array([[1.45, 0.72, 0.22], [1.30, 0.70, 0.66], [0.72, 0.98, 1.32]])
-    turned = np.where((v[:, 14] < 0.13) & ~s.lean.any(1), vivid * (0.3 + 0.5 * v[:, 15]), 0.0)
+    turned = np.where((v[:, 14] < 0.13) & (s.crisp <= 1), vivid * (0.3 + 0.5 * v[:, 15]), 0.0)
     tint = tints[np.minimum((v[:, 13] * 3).astype(int), 2)]
     return np.clip(out * (1 + turned[:, None] * (tint - 1))[:, None], 0, 1)
 

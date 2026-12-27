@@ -110,6 +110,7 @@ def edited(d: dict, do: str, **what: Any) -> dict:
         raise ValueError("that is the last stone")
     # only what is new is looked at again: each stone's colour goes by its own pixels
     new = finished(rgb, s, d["name"], d["picture"], d["across"], about=d.get("about", ""))
+    new |= {k: d[k] for k in ("placed", "marks", "skin") if k in d}  # a sculpt's own
     return {**new, "gap": d["gap"], "gap_by": "hand"} if d.get("gap_by") == "hand" else new
 
 

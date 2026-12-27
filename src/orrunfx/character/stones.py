@@ -272,7 +272,7 @@ def bends(centre, frame, radius, tree, p) -> np.ndarray:
 
 def fitted(s: Stones, tree, p) -> Stones:
     """The stones with the skin's curve under them. One that would fold round what it lies on is made smaller, or goes."""
-    own = (s.crisp > 1) & s.bend.any(1)  # a ridge was measured over all its length
+    own = s.bend.any(1)  # a ridge: measured over all its length. They come first
     if own.any():
         rest = s.take(~own)
         return Stones.joined([s.take(own), fitted(rest, tree, p) if len(rest) else rest])

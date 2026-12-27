@@ -590,6 +590,15 @@ class BodyLook:
         return out
 
     @property
+    def cloth_points(self) -> np.ndarray:
+        """(V,) which of the body's points are on clothes."""
+        out = np.zeros(len(self.rest), bool)
+        for k, p in enumerate(self.doc["parts"]):
+            if p["kind"] == "cloth":
+                out[self.arrays[f"ids{k}"]] = True
+        return out
+
+    @property
     def exact(self) -> set[str]:
         """The skin parts whose colour tiles hold the file's own colour, to be drawn as that and not as the skin fit's."""
         return {p["name"] for p in self.doc["parts"] if p.get("exact")}

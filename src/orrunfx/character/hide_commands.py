@@ -169,7 +169,8 @@ class HideCommands:
                 more = dict(copies)
                 if "places" in more:
                     more["pins"] = T.pins_for(c.package, more.pop("places"))
-                new["copies"] = {**new.get("copies", {}), **more} if more else {}
+                was = {} if more.get("placed") else {k: v for k, v in new.get("copies", {}).items() if k != "placed"}
+                new["copies"] = {**was, **more} if more else {}
             for k, v in (("painted", painted), ("rubbed", rubbed), ("seed", seed)):
                 if v is not None:
                     new[k] = v

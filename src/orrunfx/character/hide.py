@@ -214,6 +214,7 @@ class Body:
     joints: dict[str, np.ndarray]
     names: list[str]
     weights: np.ndarray  # (V, J)
+    cloth: np.ndarray | None = None  # (V,) which points are on clothes that are part of the body, where its look says so
 
     @classmethod
     def of(cls, ch) -> Body:

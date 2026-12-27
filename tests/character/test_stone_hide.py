@@ -193,6 +193,9 @@ def test_vivid_stones_are_richer_and_ridges_have_stones_right_up_to_them(ana):
     s = h.stones
     full = lambda c: (c.max(-1) - c.min(-1)).mean() / c.mean()  # noqa: E731
     assert full(F.rich(s, 0.6)[:, 0]) > 1.25 * full(s.colour[:, 0]) and (F.rich(s, 0.0) == s.colour).all()
+    one = s.take(slice(None))
+    one.colour = np.full_like(s.colour, 0.4)
+    assert np.ptp(F.rich(one, 0.6)[one.crisp <= 1][:, 0], axis=1).max() > 0.05  # a few are amber, rose or slate
     for r in s.take(s.crisp > 1).centre[:, None] * [1.0]:  # over the middle of a ridge the next stone is near
         up = s.centre[s.crisp <= 1] - r
         over = up[(up[:, 2] > 0.005) & (np.abs(up[:, 0]) < 0.012)]
@@ -267,6 +270,76 @@ def test_a_sculpts_stones_and_colours_keep_their_places(ana, tmp_path):
     size = np.linalg.norm(m1["brow"] - m1["chin"]) / np.linalg.norm(m0["brow"] - m0["chin"])
     assert len(other.stones) >= 0.8 * len(at)
     assert np.abs(other.stones.centre.mean(0) - m1["brow"] - size * (at.mean(0) - m0["brow"])).max() < 0.03
+
+
+def test_a_sculpted_ridge_stays_whole_beside_grown_and_changed_stones(ana):
+    b = T.body(ana)
+    at, _nose = sculpted(b, "ridged")
+    d = PT.find("ridged")
+    long = [float(0.02 * 0.006 / np.hypot(0.006 * np.cos(a), 0.02 * np.sin(a))) for a in S.ANGLES]
+    d["placed"][5] |= {"r": long, "bend": [-5.0, 0.0, 0.0]}
+    PT.save(d)
+    hide = {"pattern": "ridged", "copies": {"placed": True}}
+    plain = M.make(ana, hide).stones
+    far = at[np.linalg.norm(at - at[5], axis=1).argmax()].tolist()
+    for more in ({"areas": {"crown": {}}}, {"edits": [{"at": far, "do": "change", "size": 1.1}]}):
+        s = M.make(ana, {**hide, **more}).stones
+        k = np.linalg.norm(s.centre - at[5], axis=1).argmin()
+        assert np.allclose(s.centre[k], plain.centre[0]) and np.allclose(s.outline[k], plain.outline[0], rtol=0.02)
+        assert s.outline[k].max() > 0.019
+
+
+def test_a_sculpts_colours_show_without_marble_and_are_painted_again_when_they_change(ana):
+    sculpted(T.body(ana), "coloured")
+    hide = {"pattern": "coloured", "copies": {"placed": True}}
+    w = M.worn(ana, hide)
+    assert w.marbled and not M.worn(ana, {**hide, "marble": {"own": 0.0}}).marbled
+    was, d = w._own().key, PT.find("coloured")
+    PT.save({**d, "skin": [[*x[:3], 0.8, 0.05, 0.02] for x in d["skin"]]})
+    assert M.worn(ana, hide)._own().key != was
+
+
+def test_changing_a_patterns_stones_keeps_its_sculpted_ones(tmp_path):
+    grey = np.full((200, 200, 3), 128, np.uint8)
+    write_png(tmp_path / "a.png", grey)
+    two = [{"at": [x, 100.0], "r": [20.0] * S.SIDES, "by": "hand"} for x in (60.0, 140.0)]
+    d = {**T.finished(grey, two, "two", str(tmp_path / "a.png"), 0.01), "placed": [1], "marks": {"a": [0, 0, 0]}, "skin": [[0] * 6]}
+    got = T.edited(d, "remove", at=[60, 100])
+    assert len(got["stones"]) == 1 and all(got[k] == d[k] for k in ("placed", "marks", "skin"))
+
+
+def test_placed_stones_and_pins_take_each_others_place(ana, scene):
+    sculpted(T.body(ana), "either")
+    scene.character_hide("Ana", "either", copies={"placed": True})
+    pins = {"places": {"left eye": [612, 325], "right eye": [285, 325], "nose tip": [449, 445], "chin": [447, 715]}}
+    got = scene.character_hide("Ana", areas={"forearms": {}}, copies=pins)
+    assert "placed" not in got["hide"]["copies"] and "pins" in got["hide"]["copies"]
+    got = scene.character_hide("Ana", copies={"placed": True})
+    assert got["hide"]["copies"] == {"placed": True}
+
+
+def test_grooves_take_their_colour_but_leave_what_is_darker():
+    p, under = np.zeros((2, 3)), np.full((2, 3), 0.3)
+
+    class Near:
+        def between(self, p, _far):
+            return np.zeros(len(p))
+
+    m = H.settings_of({"marble": {"amount": 1.0, "veins": 0.0, "grooves": 1.0, "colour": [0.2, 0.2, 0.2], "groove_colour": [0.9, 0.85, 0.8]}})["marble"]
+    assert np.allclose(marble.paint(p, under, m, stones=Near()), marble._to_linear(np.array(m["groove_colour"])))
+    black = marble.Own(p[:1], np.full((1, 3), 0.001))
+    m = {**m, "colour": [0.9, 0.9, 0.9], "groove_colour": [0.4, 0.3, 0.2]}
+    assert marble.paint(p, under, m, stones=Near(), own=black).max() < 0.01
+
+
+def test_no_stones_grow_on_a_shirt(ana):
+    from dataclasses import replace
+
+    b = T.body(ana)
+    full = H.settings_of({"pattern": "pebbles", "areas": {"forearms": {}}})
+    left = b.points[:, 0] > b.at("c_neck")[0]
+    assert (M.lay(b, full, PT.find("pebbles")).centre[:, 0] > 0).any()
+    assert (M.lay(replace(b, cloth=left), full, PT.find("pebbles")).centre[:, 0] < 0).all()
 
 
 def test_grown_stones_lie_like_scales(ana, strips):

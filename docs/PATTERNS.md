@@ -28,6 +28,12 @@ e.hide_stone("Mara", e.hide_info("Mara")["at"][5], size=1.3)
 ```
 `list_patterns` gives the patterns, the areas, every setting with its usual value, and the limits. Left and right are the person's own.
 
+## Stones placed on a sculpt
+A pattern file may also say exactly where stones sit, for a character sculpted elsewhere: `placed` (a list of stones, each with its
+place `at`, directions `out` and `along`, 32 radii `r`, `height`, `colour`, and if wanted `lean`, `bend`, `crisp`), `marks` (where that
+body's features lie) and `skin` (rows of `x, y, z, red, green, blue`, in linear color). Wear them with `copies={"placed": True}`. On
+another body the marks carry them over. The marble setting `own` says how much of the sculpt's own skin color shows.
+
 ## Areas
 | Area | Where |
 | --- | --- |
@@ -47,6 +53,8 @@ The front of the neck and the belly have no area: they stay soft unless painted.
   (`eye_colour`, `eye_light`, `eye_edge`, `eye_dark`, `eye_size`). `"ember": 1` makes the eyes glow like magma all the way
   through, with no pupil. `"grooves"` darkens the skin between stones (`groove_colour`).
 - `vivid` makes the stones' colors stronger, `mixed` lets them differ more from one to the next.
+- Stones lie like scales: close to the skin at the front and a little raised behind. `tilt` says how much (0 is flat); it can differ by area.
+- Stones grow on skin only, not on clothes that are part of a body.
 - `gap` and `even` hold for the area they are given for. Rubbed places keep copied stones and brow plates off too.
 - Making a person older or younger takes the pins and painted places along; changes to single stones are dropped, and the answer says so.
 - Files for other programs hold the stones as a moving mesh, without those under clothes. Marble and glowing eyes stay in Orrastra.

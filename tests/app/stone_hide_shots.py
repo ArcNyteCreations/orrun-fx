@@ -24,7 +24,7 @@ ARMS = {"forearms": {}, "upper arms": {}, "hands": {}}
 SHOTS = {  # areas, turns of joints, the middle of the picture (a joint, metres off it), how high it is, where from, which light
     "face": (HEAD, {}, ("c_head", [0, -0.02, 0.06]), 0.36, [0.32, -1.0, 0.04], "portrait"),
     "side": (HEAD, {}, ("c_head", [0, 0.0, 0.03]), 0.42, [1.0, -0.12, 0.05], "portrait"),
-    "arm": (ARMS, {"l_uparm": {"abduction": 80}, "l_lowarm": {"flexion": 100}}, ("l_lowarm", [-0.12, 0, 0]), 0.5, [0.5, -1.0, 0.25], "portrait"),
+    "arm": (ARMS, {"l_uparm": {"abduction": 45}, "l_lowarm": {"flexion": 70}}, ("l_lowarm", [0.0, -0.07, 0.0]), 0.5, [0.5, -0.8, 1.0], "portrait"),
     "head_back-light": (HEAD, {}, ("c_head", [0, -0.02, 0.05]), 0.36, [-0.75, -1.0, 0.04], "backlit_hero"),
     "back-light": (ARMS, {"l_uparm": {"abduction": 80}}, ("l_wrist", [-0.05, 0.1, -0.06]), 0.36, [0.5, -1.0, 0.1], "backlit_hero"),
 }

@@ -6,6 +6,7 @@ bands stay on the skin as it moves."""
 from __future__ import annotations
 
 import copy
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from os import cpu_count
 from typing import Any
@@ -13,7 +14,7 @@ from typing import Any
 import numpy as np
 
 GROOVE = 0.010  # metres from stone to stone: skin in narrower grooves is dark
-VERSION = 12  # raise it when the paint changes: painted skins are kept on disk
+VERSION = 13  # raise it when the paint changes: painted skins are kept on disk
 PART = 1 << 17  # texels at a time
 USUAL = 0.3  # how light a skin is that changes nothing
 GONE = ("skin_epi", "skin_derm", "colour")  # what says a skin's colour
@@ -97,6 +98,9 @@ def round_eyes(p: np.ndarray, c: np.ndarray, m: dict, eyes: np.ndarray, seed: in
     return c
 
 
+LUMA = np.array([0.2126, 0.7152, 0.0722])
+
+
 class Own:
     """The colours of a sculpted body's own skin, from places on it (n, 3) and what they show there (n, 3), linear."""
 
@@ -104,6 +108,7 @@ class Own:
         from scipy.spatial import KDTree
 
         self.tree, self.colour, self.reach = KDTree(at), np.asarray(colour, float), reach
+        self.key = hashlib.sha256(np.ascontiguousarray(at, float).tobytes() + self.colour.tobytes()).hexdigest()[:16]
 
     def over(self, p: np.ndarray, c: np.ndarray, much: float) -> np.ndarray:
         """``c`` with them on it, running out over ``reach`` where none are near."""
@@ -151,18 +156,22 @@ def paint(p: np.ndarray, below: np.ndarray, m: dict, seed: int = 0, eyes: np.nda
     below = np.asarray(below, float)
     c = c * np.clip(below.mean(1, keepdims=True) / USUAL, 0.4, 1.4) ** 0.12
     c = below + (np.clip(c, 0, 1) - below) * m["amount"]
+    plain = c
     if own is not None and m["own"] > 0:
         c = own.over(np.asarray(p, float), c, m["own"])
     if eyes is not None and m["eyes"] > 0:
         c = round_eyes(np.asarray(p, float), c, m, eyes, seed)
     if stones is not None and m["grooves"] > 0:
-        k = (m["grooves"] * _step(GROOVE, 0.4 * GROOVE, stones.between(np.asarray(p, float), GROOVE)))[:, None]
-        c = np.minimum(c, c * (1 - k) + _to_linear(np.array(m["groove_colour"], float)) * k)  # what is darker already stays so
+        k = m["grooves"] * _step(GROOVE, 0.4 * GROOVE, stones.between(np.asarray(p, float), GROOVE))
+        groove = _to_linear(np.array(m["groove_colour"], float))
+        lit = c @ LUMA
+        # what was painted darker than the groove already, such as the lids, stays so
+        k = (k * (1 - _step(float(groove @ LUMA), 0.5 * float(groove @ LUMA), lit) * _step(0.95, 0.8, lit / np.maximum(plain @ LUMA, 1e-6))))[:, None]
+        c = c * (1 - k) + groove * k
     return c
 
 
 def key(m: dict, seed: int) -> str:
-    import hashlib
     import json
 
     return hashlib.sha256(json.dumps([VERSION, m, seed], sort_keys=True).encode()).hexdigest()[:20]

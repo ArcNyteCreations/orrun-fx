@@ -22,7 +22,7 @@ from . import pattern as P
 from . import stone_field as F
 from . import stones as S
 
-VERSION = 9  # of the kept field models: raise it when a stone's shape or colours are worked out another way
+VERSION = 10  # of the kept field models: raise it when a stone's shape or colours are worked out another way
 FINEST, COARSEST = 0.0005, 0.0016  # m, cells by the stones' size
 CELLS = 4.8  # of them across a usual stone's half width
 MOST = 20000  # stones on one body
@@ -151,7 +151,7 @@ class Worn:
 
     @property
     def marbled(self) -> bool:
-        return self.marble["amount"] > 0 or self.marble["eyes"] > 0
+        return self.marble["amount"] > 0 or self.marble["eyes"] > 0 or (self.marble["own"] > 0 and self._own() is not None)
 
     def tops(self, points: np.ndarray, hidden: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """(points, triangles, sRGB colours (uint8)) of the stones over the skin ``points``, for the live views."""
@@ -187,12 +187,13 @@ class Worn:
         """A skin's store with the marble on it. ``name``: which skin that is, to keep it on disk."""
         from . import marble
 
-        key = hashlib.sha256(f"{name}:{marble.key(self.marble, self.seed)}:{self.stones and self.stones.key}:{store.folder and Path(store.folder).stat().st_mtime_ns}".encode()).hexdigest()[:24]
+        own = self._own()
+        key = hashlib.sha256(f"{name}:{own and own.key}:{marble.key(self.marble, self.seed)}:{self.stones and self.stones.key}:{store.folder and Path(store.folder).stat().st_mtime_ns}".encode()).hexdigest()[:24]
         with _lock:
             if key not in _painted:
                 while len(_painted) >= 4:
                     _painted.pop(next(iter(_painted)))
-                _painted[key] = _kept("m" + key, lambda: marble.painted(store, self.marble, self.seed, exact, _eyes(self.package, Path(self.package).stat().st_mtime_ns), self._beside(), self._own()))
+                _painted[key] = _kept("m" + key, lambda: marble.painted(store, self.marble, self.seed, exact, _eyes(self.package, Path(self.package).stat().st_mtime_ns), self._beside(), own))
             return _painted[key]
 
     def look_text(self) -> str:
@@ -349,16 +350,20 @@ def lay(body: H.Body, full: dict, pat: dict) -> S.Stones:
             copied = hide_copy.placed(body, pat, full["seed"], full["corner"])
         else:
             copied = hide_copy.copied(body, pat, full["copies"], full["seed"], full["corner"])
-    grown = ridges = S.Stones.none()
+    # a sculpted ridge is as hard to grow by as a brow plate, and as whole
+    hard = copied.bend.any(1)
+    ridges, copied = copied.take(hard), copied.take(~hard)
+    grown = S.Stones.none()
     if "brows" in full["areas"]:
         from .hide_copy import brows
 
-        ridges = brows(body, full["areas"]["brows"], list(full["areas"]).index("brows"), kinds, full["seed"])
-        copied = S.clear_of(copied, ridges)
+        own = brows(body, full["areas"]["brows"], list(full["areas"]).index("brows"), kinds, full["seed"])
+        copied = S.clear_of(copied, own)
+        ridges = S.Stones.joined([ridges, S.clear_of(own, ridges)])
     if full["areas"]:
         copied, grown = _grown(body, full, pat, kinds, copied, ridges)
         grown = S.clear_of(grown, ridges)
-    out = S.Stones.joined([ridges, copied, grown])
+    out = S.Stones.joined([ridges, copied, grown])  # (the sculpted ridges first)
     if full["rubbed"] and len(out):
         out = out.take(H._dabbed(out.centre, full["rubbed"]) <= 0)
     if not len(out):
@@ -369,15 +374,15 @@ def lay(body: H.Body, full: dict, pat: dict) -> S.Stones:
     r = np.sqrt(out.area / np.pi)
     around, nn, _t, _w = S.spread(body.points, body.tris, min(4e-6, max(float(np.median(r)) ** 2 / 6, 1.5e-6)), 2)
     tree = KDTree(around)
-    return F.eased(_seated(body, S.fitted(out, tree, around)), full["full"])
+    return F.eased(_seated(body, S.fitted(out, tree, around), int((out.bend.any(1) & (out.layer < 0)).sum())), full["full"])
 
 
-def _seated(body: H.Body, s: S.Stones) -> S.Stones:
-    """The stones with their rims drawn in where one would stand clear of the skin."""
+def _seated(body: H.Body, s: S.Stones, whole: int = 0) -> S.Stones:
+    """The stones with their rims drawn in where one would stand clear of the skin; the first ``whole`` stay as they were sculpted."""
     from .skin_surface import MeshDistance
 
     mesh = MeshDistance(body.points, body.tris)
-    line, todo = s.outline.copy(), np.nonzero((s.layer >= 0) | ~s.bend.any(1) | (s.crisp < 2))[0]  # a sculpted ridge stands out over the socket as it was made
+    line, todo = s.outline.copy(), np.arange(whole, len(s))
     for _ in range(10):
         if not len(todo):
             break
@@ -436,6 +441,8 @@ def _grown(body: H.Body, full: dict, pat: dict, kinds: S.Kinds, copied: S.Stones
         # fewer points where the stones are large
         share = np.clip(fine / (np.median(kinds.size) * size**2 / S.PER_STONE), 0, 1)
         ok = (area >= 0) & (np.random.default_rng(full["seed"] + k).random(len(p)) < share)
+        if body.cloth is not None:  # stones are on skin, not on a shirt
+            ok &= ~body.cloth[body.tris[sub[t]]].all(1)
         ok[ok] &= ~_covered(body, mesh, p[ok], n[ok])
         ok[ok] &= ~S.under(ridges, p[ok])
         if "face" in names:  # not in the mouth and the nostrils (further off: the nose is before the skin between the brows)
@@ -531,7 +538,7 @@ def _by_hand(body: H.Body, s: S.Stones, edits: list[dict]) -> S.Stones:
     s = replace(s, **{k: getattr(s, k).copy() for k in ("centre", "frame", "outline", "cell", "height", "colour")})
     far, who = KDTree(s.centre).query(np.array([e["at"] for e in edits], float))
     keep = np.ones(len(s), bool)
-    moved = False
+    moved = np.zeros(len(s), bool)
     for e, d, k in zip(edits, far, who, strict=True):
         if d > 2 * s.outline[k].max():
             continue  # that stone is no longer there
@@ -549,19 +556,24 @@ def _by_hand(body: H.Body, s: S.Stones, edits: list[dict]) -> S.Stones:
             s.colour[k] = np.clip(s.colour[k], 0, 1)
         if "move" in e:
             s.centre[k] += np.asarray(e["move"], float) @ s.frame[k, :2]
-        moved = True
-    if moved:
+        moved[k] = True
+    if moved.any():
+        # it and what lies beside it; ridges keep the place and the length their bend was measured for
+        room = 3 * s.outline.max()
+        near = (KDTree(s.centre[moved]).query(s.centre)[0] < room) & ~s.bend.any(1)
         dist = MeshDistance(body.points, body.tris)
         p, f, b = dist.closest(s.centre)
         n = _smooth_normals(body, f, np.asarray(b, float))
-        s.centre = np.asarray(p, float)
-        s.frame = S.frames(n, s.frame[:, 0])
+        s.centre = np.where(near[:, None], np.asarray(p, float), s.centre)
+        s.frame = np.where(near[:, None, None], S.frames(n, s.frame[:, 0]), s.frame)
     s = s.take(keep)
-    if moved and len(s):  # a stone made larger pushes its neighbours' rims in, not through them
+    if moved.any() and len(s):  # a stone made larger pushes its neighbours' rims in, not through them
         asp = np.ones(len(s))
         cell, _line = S.cells(s.centre, s.frame, asp, 2.2 * s.area, s.area, 0.0)
-        s.cell = np.minimum(np.maximum(s.cell, 1.06 * s.outline), cell)
-        s.outline = np.minimum(s.outline, 0.97 * s.cell)
+        cell = np.minimum(np.maximum(s.cell, 1.06 * s.outline), cell)
+        near = near[keep][:, None]
+        s.cell = np.where(near, cell, s.cell)
+        s.outline = np.where(near, np.minimum(s.outline, 0.97 * cell), s.outline)
     return s
 
 
@@ -577,7 +589,11 @@ def make(package: str, hide: dict) -> Hide | None:
 def _body(package: str, _stamp: int) -> H.Body:
     from .core.package import read_character
 
-    return H.Body.of(read_character(package))
+    from .body_look import find
+
+    body = H.Body.of(read_character(package))
+    look = find(package, body.tris)
+    return body if look is None else replace(body, cloth=look.cloth_points)
 
 
 def on_another_body(hide: dict, old: str, new: str) -> dict:

@@ -192,9 +192,12 @@ def copied(b: Body, pattern: dict, how: dict, seed: int = 0, corner: float = 12.
     return S.Stones(c, fr, np.minimum(out, 0.98 * cell), cell, how["height"] * np.sqrt(area / np.pi), np.zeros((m, 3)), colour, rng.integers(1, 1 << 31, m), np.full(m, -1))
 
 
+CARRY = ("c_neck", "c_head", "l_uparm", "r_uparm")
+
+
 def marks(b: Body) -> dict[str, np.ndarray]:
     """What placed stones keep their place by: the features of the face, and the joints that carry the head."""
-    return {**{n: b.joints[n] for n in ("c_neck", "c_head", "l_uparm", "r_uparm") if n in b.joints}, **landmarks(b)}
+    return {**{n: b.joints[n] for n in CARRY if n in b.joints}, **landmarks(b)}
 
 
 def carried(b: Body, was: dict[str, np.ndarray], *points: np.ndarray) -> list:
@@ -209,7 +212,9 @@ def carried(b: Body, was: dict[str, np.ndarray], *points: np.ndarray) -> list:
     if np.abs(one - two).max() < 2e-4:  # the same body
         return [*points, 1.0]
     way = RBFInterpolator(one, two - one, kernel="linear", degree=1 if len(both) > 7 else 0)
-    return [*(p + way(p) for p in points), float(np.linalg.norm(two - two.mean(0)) / np.linalg.norm(one - one.mean(0)))]
+    face = [i for i, n in enumerate(both) if n not in CARRY]  # (the shoulders lie so far out that they would settle it)
+    a, c = (x[face] if len(face) > 3 else x for x in (one, two))
+    return [*(p + way(p) for p in points), float(np.linalg.norm(c - c.mean(0)) / np.linalg.norm(a - a.mean(0)))]
 
 
 def placed(b: Body, pattern: dict, seed: int = 0, corner: float = 12.0) -> S.Stones:

@@ -33,7 +33,10 @@ the undersides soft; skin like translucent marble with very faint veins painted 
   through, no pupil.
 - Marble means the white glow of light inside the stone: smooth clean skin, no streaks, tiny veins in a few places only.
 - Stones in the picture's own creams and golds, vivid, with dark brown grooves between them, right up to the brow ridges.
-- No ears: a made person can have smooth sides of the head (`ears`).
+- No ears: a made person can have smooth sides of the head (`ears`). Later the owner kept Fintro's own ears; the setting stays.
+- Stones lie like scales, close to the skin at the front and a little raised behind (`tilt`), on every area.
+- Fintro's head is a sculpt the owner approved, so its stones and skin colors keep their places: a pattern may hold `placed` stones,
+  `marks` and `skin`, worn with `copies={"placed": True}`. His files stay out of the repo.
 
 ## Blender's settings beside ours
 
@@ -65,8 +68,8 @@ simulation of folding; new skin optics for the veins.
 ## Measured (about 2,440 stones, every ready area, a grown woman's body)
 
 - Rigid: to 2e-15. Posing all of them takes about 0.1 s.
-- Apart, **not fully met**: at rest 1 pair cuts, 0.3 mm deep. With elbows, knees, shoulders, back and neck bent at once 18 pairs
-  do, 2.2 mm at most, half of them on the forearms.
+- Apart, **nearly met**: at rest 2 pairs cut, 0.7 mm at most; with elbows, knees and neck bent 1 or 2, the same with `tilt` and
+  without. On Fintro's head, whose placed stones stand close together, a 20 degree nod makes 71 cut by up to 1.5 mm.
 - Weight: 12,322 blocks for every ready area, and under 6,100 for strips on the limbs. A made person has 24,046 blocks of skin and
   59,475 with eyes, teeth and tongue. So the limb strips stay under 25 % of her skin (tested) and the whole body is 21 % of all of her,
   but **51 % of her skin alone**, over the line. `detail` makes the stones coarser.
