@@ -5,10 +5,10 @@ New from Template, the start screen, Ctrl+K and the Library (*Places*) open thes
 
 | Place | What it is made of |
 |---|---|
-| Mountain morning (`mountain_morning`) | Terrain nodes (granite peaks, snow, slate-grey rock), ground built finely where the camera stands, boulders, spruce wood, worn grass, three craggy peaks in a low sun, mist lying in the valley |
+| Mountain morning (`mountain_morning`) | Terrain nodes (steep young mountains, snow, slate-grey rock), ground built finely where the camera stands, boulders, spruce wood, worn grass, snowy ridges in a low sun, mist lying in the valley |
 | Cottage interior (`cottage_interior`) | Walls cut from a field model, floorboards, beams, a hearth with embers, a laid table, sun through the window |
 | Old ruin (`old_ruin`) | Fluted columns from one drum, an end wall with an arch, paving, a meadow, a wood behind, morning haze |
-| Night by the lake (`night_lake`) | A terrain valley filled to a level, a jetty, two lanterns, reeds, a wood, moon and Star Sky |
+| Night by the lake (`night_lake`) | The mountains of Mountain morning with a lake as a sheet of water, a jetty, two lanterns, reeds, a wood, moon and Star Sky |
 | Cave (`cave`) | Rooms cut from a block of rock and roughened by noise, stalactites, a pool, mossy boulders, a shaft of daylight, firelight from a side passage |
 
 Nothing in them is locked: they are nodes, lamps (Light), fog (Light > World) and the shot camera. Things to try:

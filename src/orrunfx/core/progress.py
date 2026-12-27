@@ -5,6 +5,9 @@ A command calls :func:`report` as it goes; the caller that wants to hear it wrap
 :func:`reporting`. The MCP server turns reports into MCP progress notifications, the app's worker shows
 them in the Agent panel and serves them to a live agent. Reports go to the thread that set them up, so two
 callers on two threads never hear each other.
+
+Whoever waits can also stop the work: long commands call :func:`check` between their steps, which raises :class:`Stopped`
+once the ``stop`` test given to :func:`reporting` says so.
 """
 
 from __future__ import annotations
@@ -15,6 +18,28 @@ from contextlib import contextmanager
 
 Reporter = Callable[[int, int, str], None]
 _local = threading.local()
+
+
+class Stopped(BaseException):
+    """The work was stopped by whoever asked for it. No error of the work: what notes down errors and goes on lets it by."""
+
+
+def check() -> None:
+    """Raise :class:`Stopped` when the caller no longer wants the work under way."""
+    stop = getattr(_local, "stop", None)
+    if stop is not None and stop():
+        raise Stopped("stopped")
+
+
+def carried(fn: Callable) -> Callable:
+    """``fn`` for another thread of the same work: it stops there when the work of this thread is stopped."""
+    stop = getattr(_local, "stop", None)
+
+    def run(*args):
+        with reporting(None, stop):
+            return fn(*args)
+
+    return run
 
 
 def current() -> Reporter | None:
@@ -31,11 +56,13 @@ def report(done: int, total: int, message: str = "") -> None:
 
 
 @contextmanager
-def reporting(fn: Reporter | None) -> Iterator[None]:
-    """Send this thread's reports to fn (None: to nobody) until the block ends."""
-    prev = current()
+def reporting(fn: Reporter | None, stop: Callable[[], bool] | None = None) -> Iterator[None]:
+    """Send this thread's reports to fn (None: to nobody) until the block ends. ``stop``: true once the work is not wanted any
+    more (without one, whatever stopped it before still does)."""
+    prev, was = current(), getattr(_local, "stop", None)
     _local.fn = fn
+    _local.stop = stop or was
     try:
         yield
     finally:
-        _local.fn = prev
+        _local.fn, _local.stop = prev, was

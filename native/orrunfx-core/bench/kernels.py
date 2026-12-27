@@ -38,7 +38,6 @@ def _cases(scale: float):
     order = native.morton_order(p4, lo, hi)
     first = np.arange(0, n4, 8, dtype=np.int64)
     rad = np.full(n4, 1e-3, np.float32)
-    p1 = p.astype(np.float32)
     parts = [g.normal(size=(n1, 3)) for _ in range(4)]
     ip = [g.integers(0, 1000, n1) for _ in range(4)]
     a, b = g.integers(0, n1, 6 * n1), g.integers(0, n1, 6 * n1)
@@ -223,8 +222,9 @@ def _solid_cases(scale: float) -> dict:
     from orrunfx.terrain import cliffs, phasor
     from orrunfx.terrain.core import Terrain
 
-    ground = Terrain({"seed": 2, "size": 32, "cell": 20.0}, {"steps": 3, "thermal_iterations": 0, "base_relief": 900.0})
-    cl = cliffs.Cliffs(ground, {"kind": "cliffs", "rock": "sandstone", "block": 4.0, "slope": 12.0})
+    ground = Terrain({"seed": 2, "size": 64, "cell": 4.0}, {"steps": 1, "years": 1.0, "uplift": 0.0, "base_relief": 0.0, "talus": 80.0}).with_feature(
+        {"kind": "spline", "spline": "ridge", "points": "20 -200; 20 200", "width": 20.0, "soft": 30.0, "height": 60.0})  # a wall through the middle
+    cl = cliffs.Cliffs(ground, {"kind": "cliffs", "rock": "sandstone", "block": 4.0, "slope": 32.0})
     skin = cl.skin((-20.0, -20.0, 20.0, 20.0))
     near = np.random.default_rng(2).uniform((-20, -20, -5), (20, 20, 5), (max(int(200_000 * scale), 50), 3))
     near[:, 2] += ground.height(near[:, 0], near[:, 1])
@@ -239,7 +239,29 @@ def _solid_cases(scale: float) -> dict:
     at = np.linspace(0.0, 1.0, 1000)
     places = np.stack([np.repeat(at, 1000), np.tile(at, 1000), np.zeros(1_000_000)], 1)
     mix = np.tile([0.1, 0.2, 0.7], (1_000_000, 1))
+    from orrunfx.core import native
+    from orrunfx.terrain import fmath as land_maths
+    from orrunfx.terrain import noise as land
+
+    side = max(int(1024 * scale**0.5), 16)
+    lx, ly = np.meshgrid(np.arange(side) * 10.0, np.arange(side) * 10.0)
+    hills, one = 500.0 * land.fbm(lx, ly, 1, 3000.0), np.ones((side, side))
+    block = bytes(np.repeat(np.random.default_rng(4).integers(0, 9, 1 << 20, np.uint8), 4))[: 128 * 128 * 4]
+    sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "..", "tests", "core"))
+    from native_cases import lzw
+
+    strip = lzw(block)
+
+    def wear():
+        e = native.core("Erosion").Erosion(hills, 10.0, one * 1e-3, one, one, np.zeros(hills.shape, bool), one * 0.0, 1)
+        e.run(5, 1e4, 1e-5, 0.45, 0.6, 0.01, 32.0, 60.0, 0.2, -1e30)
+        return e.result()
+
     return {
+        "land_noise (1M points, 6 octaves)": lambda: land.fbm(rx, ry, 1, 300.0),
+        "land_layers (1M points, 4 smooth and 5 straight grids)": lambda: land_maths.layers([hills] * 9, [True] * 4 + [False] * 5, rx / 10, ry / 10),
+        "tiff_lzw (a 128 px tile of heights)": lambda: native.core("tiff_lzw").tiff_lzw(strip, len(block)),
+        "Erosion (1M cells, 5 steps)": wear,
         "winding_inside (500 points, 40k triangles)": lambda: fracture.winding_inside(pts, v, f),
         "voxel_fill (40^3 cells, 40k triangles)": lambda: tetmesh.inside_cells(v, f, lo, h, grid),
         "quad_positions (20k vertices, 10 sweeps)": sweeps,

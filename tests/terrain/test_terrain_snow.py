@@ -24,7 +24,7 @@ MAP = {"kind": "mask", "source": "map", "frame": 1.0, "map": json.dumps(
 
 @pytest.fixture(scope="module")
 def land():
-    return Terrain({"seed": 3, "size": 64, "cell": 30.0}, {"steps": 6, "thermal_iterations": 2}).with_stage(
+    return Terrain({"seed": 3, "size": 64, "cell": 30.0}, {"steps": 6}).with_stage(
         {"kind": "material", "rock_slope": 25.0, "grass_line": 1900.0, "sand": 1.0, "grass": 0.3})
 
 
@@ -61,10 +61,10 @@ def test_its_edge_thins_out_without_a_cliff(land):
 
 
 def test_it_fills_hollows_and_leaves_steep_ground_bare(land):
-    bumpy = land.with_stage({"kind": "noise", "amplitude": 0.5, "scale": 1.5, "octaves": 1})
+    bumpy = land.with_stage({"kind": "pattern", "amplitude": 0.5, "scale": 1.5, "octaves": 1})
     x, y = (v.ravel() for v in np.meshgrid(np.linspace(-4, 4, 81), np.linspace(-3, 3, 61)))
     kw = {"uneven": 0.0, "relief": 0.0, "depth": 1.5, "edge": 0.3}
-    rough = lambda h: np.std(h - np.polyval(np.polyfit(x, h, 1), x))  # noqa: E731
+    rough = lambda h: np.std(h - np.c_[x, y, x * 0 + 1] @ np.linalg.lstsq(np.c_[x, y, x * 0 + 1], h, rcond=None)[0])  # noqa: E731
     top = {}
     for fill in (0.0, 1.0):
         got = point_layers(snowy(bumpy, fill=fill, **kw), x, y, 0.05)

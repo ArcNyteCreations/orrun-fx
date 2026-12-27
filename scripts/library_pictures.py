@@ -25,6 +25,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 TMP = Path(tempfile.mkdtemp(prefix="orrun-pictures-"))
 os.environ["ORRUNFX_LIBRARY_DIR"] = str(TMP / "library")  # never the person's own
 
+import numpy as np  # noqa: E402
 from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtGui import QImage  # noqa: E402
 
@@ -299,15 +300,15 @@ def force(e: Engine, key: str) -> None:
 
 
 def terrain(e: Engine, key: str) -> None:
-    import numpy as np
-
+    """The middle of the land as it is laid, from the air, its water with it."""
     e.library_place(f"terrain:{key}")
-    tile = next(k for k, n in e.scene.graph["nodes"].items() if n["type"] == "terrain_to_field")
-    for k, v in (("hero", False), ("size", 2600.0), ("cell", 4.0)):  # the lie of the land, not one field of it
-        e.set_node_param(tile, k, v)
-    lo, hi = (np.asarray(v, float) for v in e.field(e.scene.graph["display"]).bounds())
-    look(e, (0.5 * (lo + hi)).tolist(), 1.05 * float(np.linalg.norm(hi - lo)), 32.0, 26.0)
-    e.apply_light_preset("clear_noon")
+    x0, y0, x1, y1 = e._terrain(None)[1].extent()
+    n = 65
+    X, Y = np.meshgrid(np.linspace(0.3 * x0, 0.3 * x1, n), np.linspace(0.3 * y0, 0.3 * y1, n))
+    h = e._terrain(None)[1].sample(X, Y)["height"]
+    wide = 0.62 * (x1 - x0)
+    look(e, [0.0, 0.0, float(np.median(h))], wide + float(np.ptp(h)), 32.0, 24.0, 40.0)
+    e.apply_light_preset("partly_cloudy")  # a real sky, and enough light to see the ground's own colours
 
 
 def rock(e: Engine, key: str) -> None:

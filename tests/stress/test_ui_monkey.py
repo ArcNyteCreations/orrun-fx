@@ -115,6 +115,18 @@ def _no_sites(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _small_lands(monkeypatch):
+    """A landform is worked out and built coarsely: software drawing is slow."""
+    from orrunfx.core import terrain_commands as TC
+    from orrunfx.terrain import presets as TP
+
+    monkeypatch.setattr(TC, "ACROSS", 128)
+    for k, p in list(TP.PRESETS.items()):
+        world = p["world"]
+        monkeypatch.setitem(TP.PRESETS, k, {**p, "world": {**world, "size": 97, "cell": world["cell"] * world["size"] / 97}})
+
+
+@pytest.fixture(autouse=True)
 def _coarse_water(monkeypatch):
     """The sim process gets water of 2 cm cells at the finest. A small tap brings its own 7.5 mm cells to a whole tank:
     2.3 million particles, and without a graphics card one frame of them takes five minutes and more, so a run that met
@@ -1239,16 +1251,36 @@ def a_benches(r, w):
                 card.set_mode(r.choice(["plan", "side", "height", "flow"]))
     elif op == "terrain":  # the Terrain board's Build panel: start from a preset, then build a small tile
         tp = w.terrain_panel
-        tp.preset_box.setCurrentIndex(r.randrange(tp.preset_box.count()))
-        tp.tile_box.setCurrentIndex(0)  # the smallest tile and the coarsest cell: the monkey stays quick
+        tp.tile_box.setCurrentIndex(1)  # the smallest tile and the coarsest cell: the monkey stays quick
         tp.detail_box.setCurrentIndex(tp.detail_box.count() - 1)
         tp.fine_box.setCurrentIndex(r.choice([0, 1]))  # off or the coarsest
         tp.follow_box.setChecked(r.random() < 0.5)
         tp.fly_box.setChecked(r.random() < 0.3)
-        if w.terrain_watch.terrain is None or r.random() < 0.2:
-            tp.preset_btn.click()
-        else:
+        step = "start" if w.terrain_watch.terrain is None or r.random() < 0.15 else r.choice(["build", "hand", "hand", "add", "row", "row", "cancel", "other", "away"])
+        if step == "start":
+            tp.gallery.itemClicked.emit(tp.gallery.item(r.randrange(tp.gallery.count())))
+        elif step == "build":
             tp.build_btn.click()
+        elif step == "hand":  # a brush or a line; the "land" op draws with what is in hand
+            r.choice(list(tp.hand_btns.values())).click()
+            for box in tp.brush.values():
+                box.setValue(r.uniform(box.minimum(), min(box.maximum(), 500.0)))
+            tp.erase_box.setChecked(r.random() < 0.2)
+        elif step == "add":
+            r.choice(tp.add_menu.actions()).trigger()
+        elif step == "cancel":
+            tp.cancel_btn.click()
+        elif step == "other":
+            tp.other_btn.click()
+        elif step == "away":
+            for b in tp.settings_box.findChildren(QToolButton):
+                if b.text() == "\u2715" and not b.isHidden():
+                    b.click()
+                    break
+        elif tp.rows:
+            row = r.choice(list(tp.rows.values()))
+            if hasattr(row, "slider"):
+                row.slider.setValue(r.randrange(row.slider.maximum() + 1))
 
 
 def a_panels(r, w):
@@ -2302,10 +2334,8 @@ def a_land_draw(r, w):
     if not maps:
         w.terrain_panel.maps.add(r.choice(["Old roads", "Magic", "été"]))
         return
-    step = r.choice(["on", "tool", "card", "card", "shot", "shot", "key", "numbers", "button", "settings", "undo", "plant", "lay"])
-    if step == "lay" and len(maps) < 6:
-        r.choice(w.terrain_panel.maps.lay_btn.menu().actions()).trigger()
-    elif step == "on":
+    step = r.choice(["on", "tool", "card", "card", "shot", "shot", "key", "numbers", "button", "settings", "undo", "plant"])
+    if step == "on":
         pen.set_target(r.choice([*maps, *maps, None]))
         if pen.on() and r.random() < 0.5 and w.edit_mode.mode != "land":
             w.edit_mode.set_mode("land")

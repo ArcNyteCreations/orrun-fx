@@ -68,10 +68,6 @@ def shot(name: str) -> int:
     e.set_render_settings(camera={"eye": list(eye), "target": list(target), "fov": fov})
     big = name.endswith("_field")
     e.terrain_build(size=512.0 if big else 256.0, cell=2.0, node="laid", fine=0.02 if big else 0.0125, follow_camera=True)
-    rocks = TP.rocks_of(preset)
-    if rocks:
-        e.create_node(type="rock_preset", name="stones", params={"preset": rocks, "count": 6, "variants": 6, "detail": 1.4})
-        e.connect("stones", "field", "terrain_build", "rocks")
     e.set_node_flag("terrain_build", "display", True)
     e.apply_light_preset(name="clear_noon", eye=(np.array(target) + 100 * (np.array(eye) - np.array(target))).tolist())
     world = e.get_lighting()["world"]
