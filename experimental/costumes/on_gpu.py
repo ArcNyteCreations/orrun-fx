@@ -14,6 +14,10 @@ ROOT = HERE.parent.parent
 out = ROOT / "slang-out"
 out.mkdir(exist_ok=True)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", f"{ROOT}[zozo]"], check=True)
+if sys.platform == "linux":  # a rented computer has no window libraries, and the pictures are of the app's window
+    root = [] if os.geteuid() == 0 else ["sudo"]
+    for what in (["update", "-qq"], ["install", "-y", "-qq", "libegl1", "libgl1", "libxkbcommon0", "libfontconfig1", "libdbus-1-3", "fonts-dejavu-core"]):
+        subprocess.run([*root, "apt-get", "-o", "Acquire::Retries=3", *what], check=False, stdout=subprocess.DEVNULL)
 for left in (2, 1, 0):  # the download fails now and then
     got = subprocess.run([sys.executable, "-m", "orrunfx.solvers.cloth_zozo", "install", "--dest", str(Path(os.environ.get("RUNNER_TEMP", str(ROOT))) / "zozo")],
                          check=False, capture_output=True, text=True)  # fmt: skip
