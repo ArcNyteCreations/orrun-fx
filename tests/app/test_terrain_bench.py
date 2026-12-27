@@ -230,6 +230,34 @@ def test_cancel_stops_the_work_and_the_next_change_starts_it_again(app, win):
     assert not [m for m in failed if "scene is empty" not in m]  # (an empty scene has nothing to simulate)
 
 
+def test_picking_another_land_stops_the_work_on_the_one_before(app, win, monkeypatch):
+    import threading
+
+    from orrunfx.core.commands import CommandError
+
+    win._stage_verb("Terrain")
+    _settle(app)
+    win.geo_jobs.sync = False
+    panel = win.terrain_panel
+    g = panel.gallery
+    g.itemClicked.emit(g.item(0))
+    wait_until(lambda: panel.cancel_btn.isVisible() and not win.geo_jobs.idle, 60, pump=app.processEvents)
+    let = threading.Event()
+
+    def held_up(**_args):
+        let.wait(60)
+        raise CommandError("that land can't be had")
+
+    monkeypatch.setattr(win.engine, "terrain_start", held_up)
+    g.itemClicked.emit(g.item(3))
+    wait_until(lambda: win.geo_jobs.idle and not win.terrain_watch.busy(), 60, pump=app.processEvents)  # the new one has the PC to itself
+    assert win._land_done_of is not win.engine.scene.graph
+    let.set()
+    wait_until(lambda: not win.geo_jobs.idle, 60, pump=app.processEvents)  # there is no other land after all: this one goes on
+    panel.cancel_btn.click()
+    wait_until(lambda: win.geo_jobs.idle, 60, pump=app.processEvents)
+
+
 def test_with_a_terrain_the_card_draws_it_and_build_bakes_a_tile(app, win):
     from orrunfx.core.terrain_commands import BUILD_NODE
 

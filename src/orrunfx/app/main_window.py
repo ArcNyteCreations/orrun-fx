@@ -2088,7 +2088,7 @@ class MainWindow(QMainWindow):
 
         # the terrain the Terrain board shows: its recipe from the graph, its map pictures made on a worker thread
         self.terrain_watch = TerrainWatch(lambda: self.engine.scene.graph, waits=lambda rough: self._map_waits(rough),
-                                          held=lambda: self._land_held is self.engine.scene.graph)
+                                          held=lambda: self._new_lands > 0 or self._land_held is self.engine.scene.graph)
         self.map_source = MapSource(proxies=self._map_proxies, signature=self._map_signature,
                                     shot=self._map_shot, selected=lambda: self.selected or self._map_picked,
                                     select=self.map_select, fly_to=self.map_fly_to,
@@ -4081,6 +4081,7 @@ class MainWindow(QMainWindow):
         if command in ("new_scene", "load_scene"):
             self.viewport.away = frozenset()  # Local View was of the other scene
         self.pending += 1
+        self._new_lands += command == "terrain_start"
         self._note_edit(command)
         self._log(origin, command, args)
         st = getattr(self, "stage", None)
@@ -6668,6 +6669,7 @@ class MainWindow(QMainWindow):
             self.crack_mode.on_failed(message)
         if message.startswith("terrain_start:"):
             self._land_fetched()
+            self._refresh_flags()  # the land there was made way for it: it goes on
         if message.startswith("land_draw:"):
             self.land_pen.cancel()
         if message.split(":", 1)[0] in RETOPO_COMMANDS:
@@ -8700,9 +8702,10 @@ class MainWindow(QMainWindow):
             # a fine paint cook lets a newer change's quick picture through
             with quick.giving_way(lambda: jobs.between("paint-quick"), wanted):
                 if not held:
-                    self._land_first(jobs, g, frame)
+                    with progress.reporting(None, lambda: self._new_lands > 0 or jobs.waiting("flags")):
+                        self._land_first(jobs, g, frame)
                 self._land_first_of = land_only
-                with progress.reporting(lambda d, t, m: jobs.tell(self._land_working, land_only, d, t, m), lambda: jobs.waiting("flags") or not held and self._land_held is land_only):
+                with progress.reporting(lambda d, t, m: jobs.tell(self._land_working, land_only, d, t, m), lambda: self._new_lands > 0 or jobs.waiting("flags") or not held and self._land_held is land_only):
                     return looked_up()
 
         def looked_up():
@@ -8782,7 +8785,10 @@ class MainWindow(QMainWindow):
 
     _fetching_land = False  # a place is on its way from the survey
 
+    _new_lands = 0  # lands asked for that are not laid yet: the work on the one before makes way
+
     def _land_fetched(self) -> None:
+        self._new_lands = max(0, self._new_lands - 1)
         if self._fetching_land:
             self._fetching_land = False
             self.terrain_panel.rested()
