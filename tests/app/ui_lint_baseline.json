@@ -6,8 +6,7 @@
   "spacing": 2
  },
  "components_dialog.py": {
-  "spacing": 7,
-  "type": 1
+  "spacing": 7
  },
  "create_panel.py": {
   "spacing": 7

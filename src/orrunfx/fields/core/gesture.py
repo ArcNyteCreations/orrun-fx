@@ -58,7 +58,8 @@ def _polarity_and_offset(r: Recipe, path: list[str]) -> tuple[int, np.ndarray]:
         n = r.nodes[parent]
         k = n["kind"]
         t = n.get("transform") or {}
-        if "rotate" in t or "scale" in t:
+        turned = np.any(np.asarray(t.get("rotate", 0.0), np.float64))
+        if turned or np.any(np.asarray(t.get("scale", 1.0), np.float64) != 1.0):
             raise RecipeError(f"gesture through {parent!r} ({k} with rotate/scale) is not supported yet")
         off = off + np.asarray(t.get("translate", (0, 0, 0)), np.float64)
         if k in ("mirror", "array", "radial", "shell", "displace", "groove"):

@@ -18,7 +18,7 @@ from pathlib import Path
 from PySide6.QtCore import QProcess, QProcessEnvironment, QRectF, QSignalBlocker, Qt, QTimer, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QImage, QKeySequence, QPainter, QShortcut
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
+    QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QSizePolicy,
     QSplitter, QVBoxLayout, QWidget,
 )  # fmt: skip
 
@@ -34,6 +34,7 @@ from .story_strip import MARGIN, Strip, clock_text
 from .theme import TOKENS
 from .ui_results import UiResults
 from .widgets import icon_button
+from .stage import dialogs as DLG
 
 SUBTITLE_ITEM = {
     "start": Option("Time", n("Starts at", "s", -O.LONG, O.LONG, (0.0, 60.0), 0.1, 3, "Of the card it stays with, or of the story"), 0.0),
@@ -645,12 +646,7 @@ class StoryWindow(QWidget):
         return choice == "discard" or (choice == "save" and self.save_as())
 
     def ask(self) -> str:
-        box = QMessageBox(QMessageBox.Icon.Question, "Save Story", "Save this story?" if self.editor.path else "Save this story? It has no file yet.", parent=self)
-        save = box.addButton("Save", QMessageBox.ButtonRole.AcceptRole)
-        drop = box.addButton("Don't Save", QMessageBox.ButtonRole.DestructiveRole)
-        box.setEscapeButton(box.addButton("Cancel", QMessageBox.ButtonRole.RejectRole))
-        box.exec()
-        return "save" if box.clickedButton() is save else "discard" if box.clickedButton() is drop else "cancel"
+        return DLG.ask_save(self, "Save Story", "Save this story?" if self.editor.path else "Save this story? It has no file yet.")
 
     def new(self) -> None:
         if self.may_leave():

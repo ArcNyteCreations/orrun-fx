@@ -44,6 +44,16 @@ Blender itself has no wrinkle maps: its FBX importer drops them. cc_blender_tool
 ## Out of scope
 Wrinkles for people made in the app and for bodies without the maps; displacement (the maps have none); keying the strength.
 
+## Also in this build: people up close
+- **Stubble from dark skin.** The skin fit took a tear duct, a lip's corner and the feet for hair and grew stubble there. A body whose
+  file has hair cards now grows none; brows that are only painted on still grow, in their own band above the eyes.
+- **Colour and shine are the file's.** Stored colour is within 0.3 of the picture (Lab). Character Creator's own test pictures have a
+  cool tint, so ours look yellower beside them; that is not corrected.
+- **Eyes, lashes and hair of people made in the app** (`person_eyes.py`, `hairdo.py`): an iris 11.8 mm across at any age under a clear
+  cornea, lids that ride over it, more and darker lashes, fuller brows, hair flat along its parting.
+- **Open:** lower lip and under the eyes a little shinier than Character Creator's, a darker line between the lips, lip grooves
+  stronger under grazing light. Its skin shader isn't published; edge roughness and cavity strength stay unread.
+
 ## Acceptance
 - W1 Every rule in a real export (Sella 47, Kestrel 43) is known. Each shape brings in its own side only.
 - W2 On the tiles, each wrinkle skin's colour change is within 10 % of its picture's, its roughness within 0.02.
@@ -52,3 +62,5 @@ Wrinkles for people made in the app and for bodies without the maps; displacemen
 - W4 On Sella and Kestrel (Obelisk only): a frown, a raised brow, a smile and a shut eye each show their creases, no edge of a
   region shows, and the resting face is unchanged. Our own regions against Character Creator's: correlation at least 0.8 for at least 45 of 47 rules.
 - W5 Cost on the 4090: at most 10 % more time a frame and 700 MB more memory for a 4K head.
+- W6 Kestrel, Sella and MainCharacter get no hair at eye corners, mouth, nose or feet.
+- W7 A person made in the app: iris 11.8 mm, no lid cuts the cornea in a blink, no lock over the parting; a face picture shows it.

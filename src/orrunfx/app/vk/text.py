@@ -126,6 +126,8 @@ class TextPainter:
         self.pen = QColor("white")
         self.brush = None
         self.items: list[tuple] = []
+        self.clip: QRectF | None = None  # device px
+        self._kept: list = []
 
     # -- the QPainter subset -------------------------------------------------------------------------------------
     def scale(self, sx: float, sy: float | None = None) -> None:
@@ -133,6 +135,24 @@ class TextPainter:
 
     def setRenderHint(self, *_a) -> None:  # noqa: N802
         pass
+
+    def save(self) -> None:
+        self._kept.append((self._scale, self.font, self.pen, self.brush, self.clip))
+
+    def restore(self) -> None:
+        self._scale, self.font, self.pen, self.brush, self.clip = self._kept.pop()
+
+    def setClipRect(self, *r) -> None:  # noqa: N802
+        """Rectangles and lines are cut at it; text that starts outside it is left out."""
+        q, s = QRectF(*r), self._scale
+        self.clip = QRectF(q.x() * s, q.y() * s, q.width() * s, q.height() * s)
+
+    def setClipping(self, on: bool) -> None:  # noqa: N802
+        if not on:
+            self.clip = None
+
+    def _outside(self, x: float, y: float) -> bool:
+        return self.clip is not None and not self.clip.contains(QPointF(x * self._scale, y * self._scale))
 
     def setFont(self, f: QFont) -> None:  # noqa: N802
         self.font = QFont(f)
@@ -146,7 +166,12 @@ class TextPainter:
     def fillRect(self, r, c) -> None:  # noqa: N802
         s = self._scale
         r = QRectF(r)
-        self.items.append(("rect", QRectF(r.x() * s, r.y() * s, r.width() * s, r.height() * s), _srgb(c)))
+        at = QRectF(r.x() * s, r.y() * s, r.width() * s, r.height() * s)
+        if self.clip is not None:
+            at = at.intersected(self.clip)
+            if at.isEmpty():
+                return
+        self.items.append(("rect", at, _srgb(c)))
 
     def drawRect(self, r) -> None:  # noqa: N802
         r = QRectF(r)
@@ -161,6 +186,19 @@ class TextPainter:
         """A straight line ``width`` logical px wide; level and upright ones sit on whole device pixels."""
         s = self._scale
         a, b = np.array([x0, y0]) * s, np.array([x1, y1]) * s
+        if self.clip is not None:
+            lo, hi = np.array([self.clip.left(), self.clip.top()]), np.array([self.clip.right(), self.clip.bottom()])
+            t0, t1, go = 0.0, 1.0, b - a
+            for i in (0, 1):
+                if abs(go[i]) < 1e-9:
+                    if not lo[i] <= a[i] <= hi[i]:
+                        return
+                    continue
+                p, q = sorted(((lo[i] - a[i]) / go[i], (hi[i] - a[i]) / go[i]))
+                t0, t1 = max(t0, p), min(t1, q)
+            if t0 >= t1:
+                return
+            a, b = a + t0 * go, a + t1 * go
         w = max(1.0, round(width * s))
         d = b - a
         n = float(np.hypot(*d))
@@ -180,10 +218,14 @@ class TextPainter:
             rect, flags, text = QRectF(a[0], a[1], a[2], a[3]), a[4], a[5]
         else:
             raise TypeError("drawText(rect, flags, text) or drawText(x, y, w, h, flags, text)")
+        if self._outside(max(rect.x(), 0.0), rect.y()):
+            return
         self.items.append(("text", rect, int(flags), str(text), QFont(self.font), _srgb(self.pen), self._scale, 0.0))
 
     def drawTextRotated(self, origin: QPointF, angle_deg: float, text: str) -> None:  # noqa: N802
         """Text along a direction (SDF glyphs), its baseline starting at ``origin``."""
+        if self._outside(origin.x(), origin.y()):
+            return
         r = QRectF(origin.x(), origin.y(), 1e5, 1e5)
         self.items.append(("text", r, int(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop), str(text), QFont(self.font), _srgb(self.pen),
                            self._scale, float(angle_deg)))

@@ -1,5 +1,5 @@
 {
- "api": "1.51",
+ "api": "1.52",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -2998,6 +2998,7 @@
    "distance": "required",
    "fov": "optional",
    "name": "required",
+   "ortho": "optional",
    "pitch": "required",
    "target": "required",
    "yaw": "required"

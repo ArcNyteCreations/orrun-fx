@@ -149,13 +149,12 @@ def test_imported_character_draws_in_the_window(app):
         w.close()
 
 
-def test_the_dots_view_draws_the_main_view_where_it_is_picked(app, monkeypatch):
-    import copy
-
+def test_the_dots_view_draws_each_view_where_it_is_picked(app, monkeypatch):
     v = make_viewport(app)
-    v.side_cameras = [copy.deepcopy(v.camera)]
+    h = v.height()
+    v.set_views([(1, (0, 0, 300, h), {}), (2, (306, 0, 200, h), {})])
     seen = []
     monkeypatch.setattr(v, "_draw_contents", lambda p, w, h: seen.append((round(p.transform().dx()), w)))
     v.grab()
-    assert seen[-1] == v.view_span() and v.view_span()[1] == 400
+    assert set(seen) == {(0, 300), (306, 200)} and seen[-1] == v.view_span()
     v.close()

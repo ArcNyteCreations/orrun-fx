@@ -12,13 +12,14 @@ from __future__ import annotations
 import dataclasses
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QPushButton
+from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton
 
 from ..core import nets as NETS
 from ..core import nodegraph as G
 from ..core import window_presets as WP
 from ..core.window_commands import items_of
 from .widgets import PropPanel
+from .stage import dialogs as DLG
 
 
 def fill(mw, net: str) -> None:
@@ -189,16 +190,16 @@ def _menu(mw, net: str, item: dict, groups: list[str]) -> QMenu:
                                                        group="" if g == "Settings" else g))
 
     def new_group() -> None:
-        text, ok = QInputDialog.getText(mw, "New group", "Group heading for this setting:")
-        if ok and text.strip():
-            mw._graph_edit("set_promoted", net=net, name=item["name"], group=text.strip()[:60])
+        text = DLG.ask_name(mw, "New Group", "Group heading for this setting", go="Add")
+        if text:
+            mw._graph_edit("set_promoted", net=net, name=item["name"], group=text[:60])
 
     to.addAction("New Group…", new_group)
 
     def rename() -> None:
-        text, ok = QInputDialog.getText(mw, "Rename setting", "Label on the subnet:", text=item.get("label", ""))
-        if ok and text.strip():
-            mw._graph_edit("set_promoted", net=net, name=item["name"], label=text.strip()[:60])
+        text = DLG.ask_name(mw, "Rename Setting", "Label on the subnet", item.get("label", ""), "Rename")
+        if text:
+            mw._graph_edit("set_promoted", net=net, name=item["name"], label=text[:60])
 
     m.addAction("Rename…", rename)
     m.addAction("Take Off the Subnet", lambda: mw._graph_edit("unpromote_param", net=net, name=item["name"]))

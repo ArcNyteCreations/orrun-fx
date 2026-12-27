@@ -297,7 +297,7 @@ def test_auto_sew_and_trace_buttons(app, window, tmp_path, monkeypatch):
 
     asked = []
     monkeypatch.setattr(MW.QFileDialog, "getOpenFileName", lambda *a, **k: (asked.append("file"), (str(tmp_path / "piece.png"), ""))[1])
-    monkeypatch.setattr(MW.QInputDialog, "getDouble", lambda *a, **k: (asked.append("width"), (1.0, True))[1])
+    monkeypatch.setattr(MW.DLG, "ask_number", lambda *a, **k: (asked.append("width"), 1.0)[1])
     w.pattern_trace.click()  # the button asks for the picture and its width
     settle(app, w)
     assert asked == ["file", "width"]

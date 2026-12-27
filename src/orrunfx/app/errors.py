@@ -38,7 +38,6 @@ from PySide6.QtCore import (
 )
 from PySide6.QtWidgets import (
     QApplication,
-    QDialog,
     QDialogButtonBox,
     QFrame,
     QHBoxLayout,
@@ -51,6 +50,7 @@ from PySide6.QtWidgets import (
 
 from ..folders import app_dir
 from .theme import TOKENS
+from .stage import dialogs as DLG
 
 LOG_NAME = "orrunfx.log"
 TOAST_MS = 12000
@@ -172,7 +172,7 @@ class Toast(QFrame):
         QApplication.clipboard().setText(f"{self.title.text()}: {self.reason.text()}\n\n{self.details}")
 
     def show_details(self) -> None:
-        d = QDialog(self.window())
+        d = DLG.GlassDialog(self.window(), "info")
         d.setWindowTitle(self.title.text())
         d.setModal(False)
         lay = QVBoxLayout(d)
