@@ -117,6 +117,8 @@ class Over:
                 continue
             far, _i = KDTree(v).query(rest)
             top, on = np.nonzero(far < self.COVER)[0], np.nonzero(far < self.ROUND)[0]
+            if len(top) < 3:  # one tip near a skin of large triangles: no skin round it to go by
+                continue
             f = np.asarray(faces)[np.isin(faces, on).any(1)]
             deep = -self._height(v, rest, top, f)  # how deep each point lies at rest: one that is nearer to the skin than OVER stays so
             self.bones.append((part, v, np.clip(deep, 0.0, OVER), top, on, f))

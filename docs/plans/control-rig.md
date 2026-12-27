@@ -83,6 +83,11 @@ Bodies made before this have to be made or imported again.
   coarse: the longest edges there are pulled to twice their length.
 - Arms now go out of the trunk after the legs are placed. Before, they were tested against hips and thighs standing straight.
 
+The app's woman and man (New Person) pass the same 7 poses, bones out by at most 1.6 mm.
+
+Known gap: the body of New Character has a skin of 2,461 points, with triangles 40 to 50 mm wide at the knee (New Person: 59,371 points, 3 mm). In a squat
+its knee bones come about 20 mm out, tried on a rough simulation of one knee: no skin that coarse can bend round a kneecap. Its flesh needs a finer skin first.
+
 Known gap: the small muscles between the hand's bones, which spread the fingers, are fixed to the wrong fingers in the anatomy data, so the
 ring finger spreads without a muscle pulling. The anatomy check warns about it.
 

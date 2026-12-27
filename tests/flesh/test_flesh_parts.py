@@ -438,6 +438,15 @@ def test_a_body_that_lies_down_gets_more_substeps(chest):
     assert steps(0) == steps(15) == 24 and 24 < steps(35) < 48 and steps(90) == 48
 
 
+def test_bone_with_hardly_a_point_of_skin_near_it():
+    """A made body's skin has large triangles at the knee: two points near the tip of the thigh bone stopped the whole simulation."""
+    from orrunfx.flesh.skin import Over
+
+    x, f = np.array([[0.0, 0, 0], [0.01, 0, 0], [0.2, 0.2, 0], [0, 0.2, 0]]), np.array([[0, 1, 2], [0, 2, 3]])
+    over = Over(x, f, np.arange(4), [("thigh", np.array([[0.005, 0, -0.005]]))])
+    assert np.array_equal(over(x, {"thigh": (np.eye(3), np.array([0, 0, 0.02]))}), x)
+
+
 def test_smoothing_leaves_a_bent_elbow_its_point(woman):
     """The coarse skin of an arm was smoothed twice as wide as meant, as the head's fine skin set the number of steps: 5 to 12 mm
     of bone came through the point of a bent elbow."""
