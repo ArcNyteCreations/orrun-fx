@@ -19,14 +19,21 @@ CUT_AS = {"upper arm": "sleeve", "forearm": "wrist", "thigh": "leg", "knee": "le
 def _places(f: Frame) -> dict[str, tuple[np.ndarray, np.ndarray, float]]:
     """Each level's cut: a point in the middle of the limb or trunk, which way it runs, and how far the cloth round it may reach."""
     up = np.array([0.0, 0.0, 1.0])
-    out = {n: (np.array([f.cx, f.cy, z]), up, 0.45) for n, z in (("chest", f.z_chest + 0.02), ("waist", f.z_waist), ("hips", 0.6 * f.z_crotch + 0.4 * f.z_hip))}
+    out = {
+        n: (np.array([f.cx, f.cy, z]), up, 0.45)
+        for n, z in (("chest", f.z_chest + 0.02), ("waist", f.z_waist), ("hips", 0.6 * f.z_crotch + 0.4 * f.z_hip))
+    }
     path = f.arm_path("l")
     if path is not None:
         for n, share in (("upper arm", 0.33), ("forearm", 0.68)):
             t = share * f.arm_len
             a, b = (np.array([np.interp(x, path[:, 0], path[:, k]) for k in (1, 2, 3)]) for x in (t - 0.01, t + 0.01))
             out[n] = (0.5 * (a + b), (b - a) / np.linalg.norm(b - a), 0.20)
-    for n, z in (("thigh", 0.75 * f.z_crotch + 0.25 * f.z_knee), ("knee", f.z_knee), ("calf", 0.35 * f.z_knee + 0.65 * f.z_ankle + 0.05)):
+    for n, z in (
+        ("thigh", 0.75 * f.z_crotch + 0.25 * f.z_knee),
+        ("knee", f.z_knee),
+        ("calf", 0.35 * f.z_knee + 0.65 * f.z_ankle + 0.05),
+    ):
         x, y, *_ = f.leg_at(z)
         out[n] = (np.array([f.cx + x, y, z]), up, 0.30)
     return out
@@ -47,7 +54,9 @@ def _round(x: np.ndarray, tris: np.ndarray, place: tuple[np.ndarray, np.ndarray,
     return tape(np.column_stack([p @ u, p @ np.cross(way, u)]))
 
 
-def girths(f: Frame, cloth: dict[str, tuple[np.ndarray, np.ndarray, list[str], np.ndarray]]) -> dict[str, dict[str, float]]:
+def girths(
+    f: Frame, cloth: dict[str, tuple[np.ndarray, np.ndarray, list[str], np.ndarray]]
+) -> dict[str, dict[str, float]]:
     """``cloth``: each piece's points, triangles, panel names and the panel of each triangle. [m], the body first."""
     out: dict[str, dict[str, float]] = {}
     for n, place in _places(f).items():
@@ -61,7 +70,16 @@ def girths(f: Frame, cloth: dict[str, tuple[np.ndarray, np.ndarray, list[str], n
         for g, (x, tris, names, of) in cloth.items():
             if leg and not any(p.endswith("_l") and p.startswith(("front", "back")) for p in names):
                 continue  # what hangs round both legs is measured at the hips
-            on = np.array([("sleeve_l" in p) if limb else p.endswith("_l") if leg else not p.startswith(("sleeve", "cuff", "hood", "pocket")) for p in names])
+            on = np.array(
+                [
+                    ("sleeve_l" in p)
+                    if limb
+                    else p.endswith("_l")
+                    if leg
+                    else not p.startswith(("sleeve", "cuff", "hood", "pocket"))
+                    for p in names
+                ]
+            )
             size = _round(x, tris[on[of]], place)
             if size > 0.0:
                 row[g] = size
@@ -77,7 +95,13 @@ def too_big(o: Outfit, name: str, sizes: dict[str, dict[str, float]]) -> list[st
         if p.kind not in ("top", "pants") or p.sides == "open":
             continue
         for level, row in sizes.items():
-            if g not in row or level in ("thigh", "knee", "calf") and p.kind != "pants" or level in ("hips",) and p.flare:
+            if (
+                g not in row
+                or level in ("thigh", "knee", "calf")
+                and p.kind != "pants"
+                or level in ("hips",)
+                and p.flare
+            ):
                 continue
             under = max(list(row.values())[: list(row).index(g)])
             most = EASE[CUT_AS.get(level, level)][(p.sleeve_fit if "arm" in level else None) or p.fit] + FOLDS
@@ -102,6 +126,11 @@ def of_fit(scene, r: dict) -> tuple[dict[str, dict[str, float]], list[str]]:
             g = by[n]
             m = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners)
             t = np.asarray(m.triangles)
-            cloth[n] = (W._points(r["fit"]["rest"][n]), t, [p.name for p in g.panels], np.asarray(m.vertex_panel)[t[:, 0]])
+            cloth[n] = (
+                W._points(r["fit"]["rest"][n]),
+                t,
+                [p.name for p in g.panels],
+                np.asarray(m.vertex_panel)[t[:, 0]],
+            )
     got = girths(f, cloth)
     return got, too_big(o, r["name"], got)
