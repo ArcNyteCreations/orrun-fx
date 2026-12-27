@@ -66,19 +66,18 @@ def test_what_a_place_builds(name):
 
 def test_the_ground_is_where_a_place_expects_it():
     """The numbers in core/places.py belong to these terrains: the camera stands on the ground, and the lake has a shore."""
-    from orrunfx.terrain import presets as TP
     from orrunfx.terrain.ground import reader
 
-    def ground(name, x, y):
-        return float(reader(TP.preset(name), 0.5)(np.array([x]), np.array([y]))[0])
-
-    for place, land in (("mountain_morning", "alpine"), ("old_ruin", "river_plain"), ("night_lake", "fjord")):
+    ground = {}
+    for place in ("mountain_morning", "old_ruin", "night_lake"):
         e = Engine()
         e.new_scene(place)
+        stood = reader(e._terrain(None)[1], 0.5)
+        ground[place] = lambda x, y, r=stood: float(r(np.array([x]), np.array([y]))[0])
         x, y, z = e.scene.render.camera["eye"]
-        assert 0.8 < z - ground(land, x, y) < 3.0, place
-    assert abs(ground("alpine", *MOUNTAIN[:2]) - MOUNTAIN[2]) < 0.5 and abs(ground("river_plain", *RUIN[:2]) - RUIN[2]) < 0.2
+        assert 0.8 < z - ground[place](x, y) < 3.0, place
+    assert abs(ground["mountain_morning"](*MOUNTAIN[:2]) - MOUNTAIN[2]) < 0.5 and abs(ground["old_ruin"](*RUIN[:2]) - RUIN[2]) < 0.2
     x, y, level = LAKE
-    assert ground("fjord", x + 1.8, y + 3.0) > level > ground("fjord", x - 4.5, y - 7.8) + 0.7
-    lake = TP.preset("fjord").sample(np.array([x - 9.0]), np.array([y - 15.6]))
+    assert ground["night_lake"](x + 1.8, y + 3.0) > level > ground["night_lake"](x - 4.5, y - 7.8) + 0.7
+    lake = e._terrain(None)[1].sample(np.array([x - 9.0]), np.array([y - 15.6]))
     assert abs(float(lake["water"][0]) - level) < 0.2

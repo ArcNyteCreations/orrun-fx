@@ -127,10 +127,10 @@ _add("stony_desert", "Stony desert", "A flat desert floor covered in stones, wit
      {**_BEDS, **_DRY, "beds": 18.0, "years": 3.0e5, "base_relief": 300.0, "base_scale": 2600.0, "erodibility": 1.6, "talus": 28.0, "diffusion": 0.001, "gravel": 0.4, "m": 0.5, "cliff": 76.0}, [{"kind": "spline", "spline": "river", "points": "-3000 -1900; -900 -700; 300 500; 2600 1500", "width": 50.0, "soft": 60.0, "depth": 42.0, "grade": 0.004}],
      [_cliffs("sandstone", 1.6, 34.0), _mat(_RED, grass=0.25, rock_slope=26.0, dry=True), _colour("red rock"), _rocks(1.6, 0.5, 0.05, 0.5)], (38.70, -110.15))
 _add("badlands", "Badlands", "Soft layered clay cut into a maze of gullies and fins.", (1025, 3.0),
-     {**_LOW, **_DRY, "uplift": 0.0, "erodibility": 3.4, "m": 0.6, "years": 30000.0, "base_relief": 24.0, "talus": 40.0, "cliff": 63.0, "beds": 11.0, "bed_contrast": 0.55, "diffusion": 0.001,
+     {**_LOW, **_DRY, "uplift": 0.0, "erodibility": 8.0, "m": 0.6, "years": 40000.0, "base_relief": 24.0, "talus": 50.0, "cliff": 70.0, "beds": 11.0, "bed_contrast": 0.55, "diffusion": 0.0002,
       "gravel": 0.36, "floors": 1.0, "rock_variation": 0.0, "steps": 50},
-     [_shape("plateau", (300.0, 500.0), 1500.0, 91.0, edge=0.25, ragged=1.1)],
-     [_ravines(16.0, 1.6), {"kind": "strata", "spacing": 5.0, "amount": 0.4, "sharpness": 3.0, "warp": 1.0}, _mat({"rock": "tuff", "scree": "tuff"}, grass=0.8, rock_slope=20.0, dry=True), _colour("badlands")],
+     [_shape("mesas", (0.0, 0.0), 1700.0, 145.0, cover=0.62, edge=0.1, seed=2)],
+     [_ravines(26.0, 3.5), {"kind": "strata", "spacing": 5.0, "amount": 0.2, "sharpness": 3.0, "warp": 1.0}, _mat({"rock": "tuff", "scree": "tuff"}, grass=0.3, rock_slope=9.0, dry=True), _colour("badlands")],
      (43.76, -101.95))
 _add("red_canyon", "Red rock canyon", "Tall sandstone walls in steps down to a winding river.", (1025, 6.0),
      {**_BEDS, "beds": 73.0, "years": 1.1e5, "cliff": 76.0, "erodibility": 3.0, "base_relief": 13.0, "gravel": 0.63, "base_scale": 8000.0, "diffusion": 0.001, "m": 0.5},
@@ -147,18 +147,20 @@ _add("salt_flat", "Salt flat", "A dead-level pan of cracked crust with bare rang
      [_range("-4600 3300; -1200 3000; 1800 3500; 4600 3000", 720.0, 500.0, 1900.0), _range("3500 -4600; 3300 -2400; 4200 -300", 460.0, 300.0, 1500.0)],
      [_p("fbm", 0.035, 2.6, basis="crackle", octaves=1, distortion=0.25), _mat({"dirt": "marble", "sand": "marble", "grass": "marble"}, grass=0.0, dry=True), _colour("dunes", dirt=(1.8, 1.8, 2.0), sand=(1.3, 1.35, 1.5), rock=(0.6, 0.55, 0.55), scree=(0.7, 0.66, 0.65))], (40.83, -113.93))
 _add("shield_volcano", "Shield volcano", "A broad, low volcano of dark lava with a wide crater.", (1025, 9.0), {**_FLAT, **_DRY, "years": 3.0e4},
-     [_shape("volcano", (0.0, 0.0), 4600.0, 620.0, caldera=0.2, ragged=0.25)],
-     [_p("ridged_multi", 5.0, 70.0, octaves=6, stretch=(1.0, 1.6)), _cliffs("basalt", 3.0, 40.0),
+     [_shape("volcano", (0.0, 0.0), 4600.0, 690.0, caldera=0.2, ragged=0.25), _shape("crater", (-150.0, 50.0), 900.0, 170.0, ragged=0.15),
+      _shape("crater", (1100.0, -1300.0), 260.0, 80.0, ragged=0.1), _shape("crater", (1500.0, -1900.0), 190.0, 60.0, ragged=0.1)],  # and two pits down the side
+     [_p("ridged_multi", 2.0, 70.0, octaves=6, stretch=(1.0, 1.6)), _cliffs("basalt", 3.0, 40.0),
       _mat({"rock": "basalt", "scree": "basalt", "dirt": "basalt"}, grass=0.25, sand=0.0, rock_slope=24.0, dry=True), _colour("lava"), _rocks(6.0, 0.35, 0.2, 1.4)], (19.47, -155.59))
 _add("lava_field", "Lava field", "New black lava: a row of cinder cones, and flows that end in steep broken fronts.", (513, 5.0), {**_FLAT, **_DRY, "years": 1.0e3, "steps": 4, "base_relief": 90.0},
      # a crack in the ground with its row of cinder cones, a low shield, and flows that end in steep fronts, one over another
-     [_shape("volcano", (520.0, 420.0), 1050.0, 100.0, caldera=0.06, ragged=0.35),
-      *(_shape("volcano", c, r, h, caldera=0.3, ragged=0.3) for c, r, h in (
-          ((-1010.0, 830.0), 210.0, 82.0), ((-850.0, 640.0), 250.0, 104.0), ((-650.0, 430.0), 170.0, 60.0), ((-500.0, 240.0), 90.0, 26.0), ((-400.0, 90.0), 70.0, 20.0),
-          ((-310.0, -60.0), 80.0, 24.0), ((-190.0, -210.0), 60.0, 15.0), ((-90.0, -330.0), 70.0, 17.0), ((640.0, -960.0), 260.0, 96.0))),
-      _shape("mesas", (0.0, 0.0), 2600.0, 7.0, cover=0.45, edge=0.01), _shape("mesas", (400.0, -300.0), 1500.0, 5.0, cover=0.4, edge=0.01)],
+     [_shape("volcano", (820.0, 520.0), 1050.0, 100.0, caldera=0.06, ragged=0.35),
+      *(_shape("volcano", c, r, h, caldera=0.32, ragged=0.2) for c, r, h in (
+          ((-640.0, 760.0), 230.0, 90.0), ((-300.0, 330.0), 300.0, 135.0), ((-10.0, 40.0), 190.0, 76.0), ((110.0, -130.0), 90.0, 30.0), ((190.0, -260.0), 70.0, 20.0),
+          ((270.0, -400.0), 100.0, 34.0), ((380.0, -540.0), 60.0, 16.0), ((460.0, -660.0), 80.0, 22.0), ((-600.0, -560.0), 270.0, 112.0))),
+      _shape("mesas", (0.0, 0.0), 2600.0, 14.0, cover=0.45, edge=0.01), _shape("mesas", (400.0, -300.0), 1500.0, 9.0, cover=0.4, edge=0.01)],
      [_p("billow", 4.0, 200.0, octaves=6, dimension=0.8), _p("marble", 0.5, 7.0, octaves=4, distortion=1.0, sharp=2.0),
-      _cliffs("basalt", 1.5, 38.0), _mat({"rock": "basalt", "scree": "basalt", "dirt": "basalt", "sand": "basalt"}, grass=0.1, dry=True), _colour("lava"), _rocks(3.0, 0.4, 0.15, 0.9)], (43.44, -113.55))
+      _cliffs("basalt", 1.5, 38.0), _mat({"rock": "basalt", "scree": "basalt", "dirt": "basalt", "sand": "basalt"}, grass=0.1, rock_slope=18.0, dry=True),
+      _colour("lava", rock=(3.2, 1.5, 1.2), scree=(2.4, 1.3, 1.1), sand=(1.4, 1.4, 1.7)), _rocks(3.0, 0.4, 0.15, 0.9)], (43.44, -113.55))
 _add("impact_crater", "Impact crater", "A fresh crater with a raised rim, gullied walls and thrown-out blocks.", (1025, 5.0),
      {**_FLAT, "years": 4.0e3, "steps": 12, "gravel": 0.0, "lake_fill": 0.0, **_DRY, "talus": 38.0, "beds": 40.0, "bed_contrast": 0.6, "cliff": 55.0, "base_relief": 30.0},
      [_shape("crater", (0.0, 0.0), 620.0, 170.0, ragged=0.16)],

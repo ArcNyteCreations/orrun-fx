@@ -97,7 +97,8 @@ def test_slopes_face_no_way_of_the_grid_more_than_another(name):
     The margin is left out: it falls to the square's sides, whose four ways are no grid's."""
     b, lean = preset(name), []
     for seed in range(20, 28):
-        t = Terrain({**b.world, "seed": seed}, b.macro_params, b.features, b.stages).draft()
+        shapes = [{**f, "seed": seed} for f in b.features]  # (what is drawn on the land lies otherwise each time too)
+        t = Terrain({**b.world, "seed": seed}, b.macro_params, shapes, b.stages).draft()
         s = t.solve()
         pad = int(round((t.extent()[0] - s.x0) / s.cell))
         lean.append(direction_lean(s.height[pad:-pad, pad:-pad], s.cell))
