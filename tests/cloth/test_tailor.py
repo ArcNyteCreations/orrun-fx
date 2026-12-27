@@ -398,10 +398,11 @@ def test_a_knights_cloth(people):
         assert 0.02 < np.linalg.norm(b - a) < 0.08
     assert len(q.outline) > 60 and len(build(cloak).triangles) > 1000
     x = build(scarf).positions
-    others = np.concatenate([build(g).positions for n, g in made[0].items() if n != "scarf"])
     tall = e.scene.outfits[0]["spec"]["body"]["height"]
-    assert 0.78 * tall < x[:, 2].min() < x[:, 2].max() < 0.96 * tall  # on the shoulders, below the eyes: round the head it caught on the face
-    assert others[:, 2].max() > x[:, 2].max()  # though the cloak is laid out higher: they are sewn on one after the other
+    assert x[:, 2].min() > 0.78 * tall  # its lower edge starts on the shoulders
+    ring = np.array([a.slide_to for a in e.scene.attachments if a.object == scarf.name and a.slide_to])
+    assert len(ring) == 16 and np.ptp(ring[:, 0]) > 0.12  # its upper edge is drawn in all round the neck
+    assert np.ptp(x[:, 2]) > 0.13 * tall  # and far enough down that the cloth between folds
     assert scarf.shrink_weft < 0.9  # cut wide enough for the chin, it draws in round the neck
     e.dress(words.replace("cloak", "cloak thrown back"), character="Ann")
     back = next(g for g in e.scene.garments if g.name.endswith("_cape"))

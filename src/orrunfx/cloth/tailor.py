@@ -25,7 +25,7 @@ AJAR = 0.012  # an open front's edges start this far either side of it
 COLLAR = 5.0  # how many times stiffer than its fabric a collar is, as it is sewn double with interfacing between
 EASE = 1.08  # how much more than the waist a pleated skirt is cut: the outer folds run round a wider circle than the waist
 PLY = 0.0035  # from one ply of a pleat to the next at the waist [m]
-SCARF = 0.20  # [m] a scarf's height on its slant, for someone 1.75 m tall
+SCARF = 0.28  # [m] a scarf's height on its slant, for someone 1.75 m tall
 SCARF_ROUND = 1.6  # how far round it is, over the neck
 PINNED = 60.0  # [N/m] how hard each pin of a thrown-back cloak's neckband holds
 GATHER = 1.25  # a sleeve's hem over the cuff it is gathered into
@@ -96,7 +96,8 @@ def _padding(o: O.Outfit, p: O.Piece, out: O.Built) -> tuple[float, float]:
         thick = 0.012 if q.quilt else 0.008 if (q.material or "").startswith("mail") else mats.sheet(q.material or O.DEFAULT_SHEET["top"]).thickness + 0.002  # (and its folds)
         trunk += thick
         if q.sleeves != "none" and q.sides != "open":
-            arm += 1.5 * thick if q.quilt else thick  # quilting bunches up under the arm: the armhole over it is cut for half as much again
+            # quilting bunches up under the arm: the armhole over it is cut for half as much again (mail gives way by itself)
+            arm += 1.5 * thick if q.quilt and not (p.material or "").startswith("mail") else thick
     return trunk, arm
 
 
@@ -611,15 +612,16 @@ def _pinned_round_the_neck(g: Garment, f, torso: str, m: int, neck: float, sc: f
 
 
 def scarf(o, p, f, out) -> None:
-    """A band of cloth all round, far taller than the neck is long, so that it lies on the shoulders and bunches up in folds. It starts wide
-    enough for the chin and draws in round the neck while it falls: cut that wide, it would slide off the shoulders like a poncho."""
+    """A band of cloth all round, far taller than the neck is long. It starts wide enough for the chin, its lower edge on the shoulders. Then
+    its upper edge is drawn in and down round the neck, below the chin, and stays pinned there lightly: the cloth between folds over
+    outwards and bunches up. Left to fall by itself it would stand on the shoulders as a smooth cone and catch on the chin."""
     sc = o.body.height / 1.75
     skin = f.skin if f.skin is not None else np.zeros((0, 3))
     x = np.concatenate([skin, *(build_garment(g.panels, g.seams, g.resolution).positions for g in out.garments)])
     r = np.hypot(x[:, 0] - f.cx, x[:, 1] - f.cy)
-    lean = math.radians(32.0)  # of the cone from upright
+    lean = math.radians(20.0)  # of the cone from upright
     k, slant = math.sin(lean), SCARF * sc
-    chin = (skin[:, 2] > f.z_shoulder + 0.06 * sc) & (skin[:, 2] < f.z_shoulder + 0.22 * sc) & (r[: len(skin)] < 0.25 * sc)
+    chin = (skin[:, 2] > f.z_shoulder + 0.06 * sc) & (skin[:, 2] < f.z_shoulder + max(0.22 * sc, slant)) & (r[: len(skin)] < 0.25 * sc)
     r_top = max(0.10 * sc, float(np.max(r[: len(skin)][chin], initial=0.0)) + 0.02)
     # as low as it clears the shoulders and what is worn on them; a person's clothes are sewn on one by one, a mannequin's all at once, a cloak's tall start too
     r_low = r_top + slant * k
@@ -642,6 +644,15 @@ def scarf(o, p, f, out) -> None:
     O._orient(g.panels, g.seams)
     trim(g, p)
     out.garments.append(g)
+    gm = build_garment(g.panels, g.seams, g.resolution)
+    box = next(c for name, c, *_ in f.parts if name == "torso")
+    ring = SCARF_ROUND * neck / (2 * math.pi)
+    for q, edges in zip(g.panels, gm.panel_edges, strict=True):
+        for i in range(m):
+            at = gm.positions[edges[m + 1 + i][0]]
+            d = np.array([at[0] - f.cx, at[1] - f.cy]) / math.hypot(at[0] - f.cx, at[1] - f.cy)
+            goal = (f.cx + ring * d[0] - box[0], f.cy + ring * d[1] - box[1], f.z_shoulder + 0.05 * sc + 0.2 * ring * d[1] - box[2])  # a neck leans: lower in front
+            out.attachments.append(Attachment(g.name, f"{q.name}:{m + 1 + i}:0", f"{o.name}_torso", stiffness=PINNED, slide_to=tuple(round(float(v), 5) for v in goal)))
 
 
 # -- finishing touches ------------------------------------------------------------------------------------------------

@@ -337,7 +337,7 @@ Each of these is a setting of a piece in an outfit's spec, and most are words De
 | `opening: front`, `closure`: buttons, zipper, clasp, none | Coats, doublets, jackets. `closed_to` says how far down; `buttons` how many; `button_style` which |
 | `sides: open` | A tabard: front and back joined at the shoulders |
 | `hem: ragged` | Tops, plain skirts and capes: the hem is torn into tatters, short ones and a few long rips, the same way every time. Words: ragged, torn, tattered, frayed |
-| kind `scarf` | A wide tube round the neck that falls in folds on the shoulders, over a cloak too; not with a hood. Words: scarf, snood |
+| kind `scarf` | A wide tube drawn in round the neck, so that it lies on the shoulders in folds, over a cloak too; not with a hood. Words: scarf, snood |
 | `collar: stand` or `shirt`, `cuffs: band` or `turned`, `pockets` | Collars, cuffs, patch pockets |
 | `pleats: knife` or `box` on a skirt | A kilt, a box-pleated skirt. The pleats start already folded |
 | `interfacing` (width) | The strip along a closed front that is stiffened from inside, as tailors do it, so the front lies flat: 8 cm unless you say so, 0 for none |
