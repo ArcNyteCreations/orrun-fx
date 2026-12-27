@@ -223,6 +223,13 @@ def grow_biarticular(plan, existing: list[Muscle] | None = None) -> list[Muscle]
     return out + mirrored
 
 
+def reaches(ch):
+    """The joints' ranges and the muscles' lengths alone: what the fits below measure with. They can share one."""
+    from .limits import JointLimits
+
+    return JointLimits(ch, ligaments=[], bones=False, soft_tissue=False)
+
+
 def fit_two_joint_for(ch, lim=None) -> list[str]:
     """For a character whose muscles were drawn, not grown (the full human): every muscle that
     crosses exactly two moving limb joints, one beyond the other (a hamstring over hip and knee,
@@ -232,9 +239,8 @@ def fit_two_joint_for(ch, lim=None) -> list[str]:
     stretches it most, each joint keeping its whole range while the other rests where it rests
     mid-range. Only ever tightens a muscle. Changes ``ch.muscles`` in place; returns the names."""
     from .body_build import _sided
-    from .limits import JointLimits
 
-    lim = lim or JointLimits(ch, ligaments=[], bones=False, soft_tissue=False)
+    lim = lim or reaches(ch)
     sk = ch.skeleton
     dof_joints = {int(j) for j in lim._dof_joint}
     first = {}
@@ -288,4 +294,34 @@ def fit_two_joint_for(ch, lim=None) -> list[str]:
         # a drawn muscle keeps its drawn shape (tendon share): only its fibre reach changes
         m.fibre_fraction = max(min(1.0 - stiff, 1.0 - m.tendon_fraction), 0.01)
         out.append(m.name)
+    return out
+
+
+def free_fists(ch, lim=None) -> list[str]:
+    """Lets the hand close with the wrist straight, as real hands do: the long finger muscles run over the wrist and
+    all three finger joints, and ``fit_two_joint_for`` gives them just enough reach for the first two. Each gets the
+    fibre share that is at full stretch in a fist, so bending the wrist as well still opens the fingers. Changes
+    ``ch.muscles``; returns the names."""
+    from .limits import FIBRE_MAX
+
+    lim = lim or reaches(ch)
+    paths = lim._paths_from([
+        (m.name, [(m.origin_joint, m.origin_offset), *m.via, (m.insertion_joint, m.insertion_offset)])
+        for m in ch.muscles
+    ])  # fmt: skip
+    rest = np.zeros((1, lim.D))
+    out = []
+    for sd in "lr":
+        fist = {f"{sd}_{f}{i}": {"flexion": 0.95 * ch.joint_spec(f"{sd}_{f}{i}").dofs[0].max_deg}
+                for f in ("index", "middle", "ring", "pinky") for i in (1, 2, 3)}  # fmt: skip
+        hand = {lim.sk.index(j) for j in fist}
+        L0, L1 = lim._lengths(paths, rest)[0], lim._lengths(paths, lim.vector(fist)[None])[0]
+        for i, m in enumerate(ch.muscles):
+            if len(hand & set(paths.span[i])) < 2:
+                continue
+            need = (L1[i] - L0[i]) / ((FIBRE_MAX - 1.0) * L0[i]) + 1e-6
+            now = 1.0 - m.tendon_fraction if m.fibre_fraction is None else m.fibre_fraction
+            if now < need:
+                m.fibre_fraction = float(min(need, 1.0))
+                out.append(m.name)
     return out

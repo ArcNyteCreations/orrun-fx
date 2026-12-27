@@ -1,5 +1,5 @@
 {
- "api": "1.50",
+ "api": "1.52",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -68,6 +68,23 @@
    "light": "optional",
    "name": "optional"
   },
+  "add_bone_constraint": {
+   "bone": "optional",
+   "frame": "optional",
+   "joint": "required",
+   "name": "required",
+   "target": "optional",
+   "type": "required",
+   "values": "optional"
+  },
+  "add_bone_curve": {
+   "id": "optional",
+   "joint": "required",
+   "name": "required",
+   "points": "optional",
+   "stretch": "optional",
+   "to": "optional"
+  },
   "add_constraint": {
    "frame": "optional",
    "objects": "required",
@@ -83,6 +100,15 @@
    "garment": "required",
    "panel": "required",
    "width": "optional"
+  },
+  "add_driver": {
+   "expression": "optional",
+   "how": "optional",
+   "map": "optional",
+   "mix": "optional",
+   "name": "required",
+   "reads": "required",
+   "to": "required"
   },
   "add_empty": {
    "at": "optional",
@@ -224,6 +250,17 @@
    "garment": "required",
    "name": "required",
    "scale": "optional"
+  },
+  "add_skin_shape": {
+   "along": "optional",
+   "frame": "optional",
+   "joint": "optional",
+   "mesh": "optional",
+   "name": "required",
+   "push": "optional",
+   "radius": "optional",
+   "shape": "required",
+   "side": "optional"
   },
   "add_sound": {
    "file": "required",
@@ -538,6 +575,19 @@
    "garment": "required",
    "panel": "required"
   },
+  "bone_constraints": {
+   "joint": "optional",
+   "name": "required"
+  },
+  "bone_settings": {
+   "frame": "optional",
+   "joint": "required",
+   "name": "required"
+  },
+  "breathing_at": {
+   "frame": "optional",
+   "name": "required"
+  },
   "brick_edit": {
    "blend": "optional",
    "brush": "required",
@@ -726,6 +776,25 @@
    "pieces": "optional",
    "settings": "optional",
    "without": "optional"
+  },
+  "character_breathing": {
+   "body": "optional",
+   "chest": "optional",
+   "depth": "optional",
+   "effort": "optional",
+   "face": "optional",
+   "frame": "optional",
+   "hands": "optional",
+   "holds": "optional",
+   "key": "optional",
+   "name": "required",
+   "on": "optional",
+   "running": "optional",
+   "sighs": "optional",
+   "speed": "optional",
+   "tiring": "optional",
+   "uneven": "optional",
+   "unkey": "optional"
   },
   "character_face": {
    "frame": "optional",
@@ -1014,6 +1083,9 @@
    "net": "optional",
    "pos": "optional"
   },
+  "creature_joints": {
+   "name": "required"
+  },
   "crumple_sound": {
    "frames_file": "optional",
    "loudness": "optional",
@@ -1056,6 +1128,9 @@
   "cut_to_camera": {
    "camera": "required",
    "frame": "required"
+  },
+  "delete_face_expression": {
+   "expression": "required"
   },
   "delete_keyframe": {
    "component": "optional",
@@ -1272,6 +1347,13 @@
    "frame": "optional",
    "name": "required",
    "seconds": "optional"
+  },
+  "face_mouth": {
+   "amount": "optional",
+   "frame": "optional",
+   "name": "required",
+   "seconds": "optional",
+   "shape": "required"
   },
   "face_shapes": {
    "frame": "optional",
@@ -1675,6 +1757,11 @@
    "net": "required",
    "save": "optional"
   },
+  "fit_creature": {
+   "muscles": "optional",
+   "name": "required",
+   "template": "optional"
+  },
   "flesh_info": {
    "name": "required"
   },
@@ -1850,6 +1937,16 @@
    "prim": "optional",
    "start": "optional"
   },
+  "import_rigged": {
+   "height_m": "optional",
+   "look": "optional",
+   "motion": "optional",
+   "name": "required",
+   "position": "optional",
+   "source": "required",
+   "tier": "optional",
+   "turn": "optional"
+  },
   "import_scene": {
    "camera": "optional",
    "kind": "optional",
@@ -1889,6 +1986,17 @@
    "frame": "optional",
    "objects": "required"
   },
+  "joint_objects": {
+   "axis": "optional",
+   "frame": "optional",
+   "limits": "optional",
+   "limits_2": "optional",
+   "moves": "optional",
+   "object": "required",
+   "part": "optional",
+   "point": "optional",
+   "to": "required"
+  },
   "key_object": {
    "frame": "required",
    "object": "required",
@@ -1898,6 +2006,12 @@
    "frame": "required",
    "objects": "required",
    "what": "optional"
+  },
+  "key_skin_shape": {
+   "frame": "optional",
+   "name": "required",
+   "shape": "required",
+   "value": "required"
   },
   "land_draw": {
    "at": "optional",
@@ -1984,15 +2098,46 @@
    "size": "optional",
    "what": "required"
   },
+  "limb_aim": {
+   "frame": "optional",
+   "limb": "required",
+   "live": "optional",
+   "name": "required",
+   "to": "optional",
+   "turn": "optional"
+  },
+  "limb_ik": {
+   "ease": "optional",
+   "follows": "optional",
+   "frame": "optional",
+   "led": "optional",
+   "length": "optional",
+   "limb": "required",
+   "name": "required",
+   "stretch": "optional"
+  },
   "list_ages": {},
   "list_armors": {},
   "list_assets": {},
+  "list_bone_curves": {
+   "frame": "optional",
+   "name": "required"
+  },
   "list_bricks": {},
   "list_cameras": {
    "frame": "optional"
   },
   "list_character_motions": {},
   "list_character_poses": {},
+  "list_controls": {
+   "frame": "optional",
+   "name": "required"
+  },
+  "list_creatures": {},
+  "list_drivers": {
+   "frame": "optional",
+   "name": "required"
+  },
   "list_effects": {},
   "list_face_expressions": {},
   "list_fastener_styles": {},
@@ -2027,6 +2172,17 @@
   },
   "look_inside_asset": {
    "node": "required"
+  },
+  "make_creature": {
+   "height_m": "optional",
+   "look": "optional",
+   "muscles": "optional",
+   "name": "required",
+   "position": "optional",
+   "source": "required",
+   "template": "required",
+   "tier": "optional",
+   "turn": "optional"
   },
   "map_fly_to": {
    "name": "required"
@@ -2069,6 +2225,12 @@
    "part": "optional",
    "size": "optional",
    "smooth": "optional"
+  },
+  "move_creature_joint": {
+   "joint": "required",
+   "mirror": "optional",
+   "name": "required",
+   "position": "required"
   },
   "move_handle": {
    "by": "optional",
@@ -2189,6 +2351,9 @@
    "size": "optional"
   },
   "own_maps": {},
+  "own_motions": {
+   "name": "required"
+  },
   "paint_add_filter": {
    "channels": "optional",
    "index": "optional",
@@ -2564,6 +2729,13 @@
    "speed": "optional",
    "way": "optional"
   },
+  "play_own_motion": {
+   "every": "optional",
+   "motion": "required",
+   "name": "required",
+   "repeat": "optional",
+   "start": "optional"
+  },
   "pose_drag": {
    "balance": "optional",
    "frame": "optional",
@@ -2574,6 +2746,30 @@
    "pins": "optional",
    "relative": "optional",
    "to": "required"
+  },
+  "pose_foot": {
+   "frame": "optional",
+   "live": "optional",
+   "name": "required",
+   "roll": "required",
+   "side": "required"
+  },
+  "pose_hand": {
+   "curl": "optional",
+   "frame": "optional",
+   "live": "optional",
+   "name": "required",
+   "shape": "optional",
+   "side": "required",
+   "spread": "optional"
+  },
+  "pose_joint": {
+   "angles": "required",
+   "frame": "optional",
+   "joint": "required",
+   "live": "optional",
+   "name": "required",
+   "order": "optional"
   },
   "pose_key": {
    "frame": "required",
@@ -2619,8 +2815,26 @@
    "name": "required",
    "path": "optional"
   },
+  "pull_bone_curve": {
+   "by": "optional",
+   "curve": "required",
+   "frame": "optional",
+   "name": "required",
+   "point": "required",
+   "to": "optional"
+  },
   "redo": {},
   "remove_blocker": {
+   "name": "required"
+  },
+  "remove_bone_constraint": {
+   "constraint": "required",
+   "frame": "optional",
+   "keep": "optional",
+   "name": "required"
+  },
+  "remove_bone_curve": {
+   "curve": "required",
    "name": "required"
   },
   "remove_bricks": {
@@ -2635,6 +2849,10 @@
   "remove_coupling": {
    "source": "required",
    "target": "required"
+  },
+  "remove_driver": {
+   "driver": "required",
+   "name": "required"
   },
   "remove_fastener": {
    "garment": "required",
@@ -2686,6 +2904,10 @@
   "remove_size": {
    "garment": "required",
    "name": "required"
+  },
+  "remove_skin_shape": {
+   "name": "required",
+   "shape": "required"
   },
   "remove_sound": {
    "sound": "required"
@@ -2875,6 +3097,11 @@
    "mode": "required",
    "node": "required"
   },
+  "rig_parent": {
+   "node": "required",
+   "parts": "required",
+   "to": "required"
+  },
   "rig_part_add": {
    "forward": "optional",
    "mirror": "optional",
@@ -2916,6 +3143,18 @@
   "rig_set_keys": {
    "keys": "required",
    "node": "required"
+  },
+  "rig_setup": {
+   "groups": "optional",
+   "hidden": "optional",
+   "ik": "optional",
+   "limits": "optional",
+   "locks": "optional",
+   "look": "optional",
+   "name": "required",
+   "order": "optional",
+   "solo": "optional",
+   "weight_locks": "optional"
   },
   "rig_snap": {
    "feature": "required",
@@ -2976,6 +3215,17 @@
    "type": "required",
    "version": "optional"
   },
+  "save_body_mesh": {
+   "frame": "optional",
+   "name": "required",
+   "path": "required"
+  },
+  "save_face_expression": {
+   "expression": "required",
+   "frame": "optional",
+   "name": "required",
+   "overwrite": "optional"
+  },
   "save_people": {
    "data": "required",
    "people": "required"
@@ -2992,6 +3242,7 @@
    "distance": "required",
    "fov": "optional",
    "name": "required",
+   "ortho": "optional",
    "pitch": "required",
    "target": "required",
    "yaw": "required"
@@ -3088,6 +3339,20 @@
    "**": "optional",
    "name": "required"
   },
+  "set_bone": {
+   "frame": "optional",
+   "joint": "required",
+   "name": "required",
+   "values": "required"
+  },
+  "set_bone_constraint": {
+   "constraint": "required",
+   "fit": "optional",
+   "frame": "optional",
+   "index": "optional",
+   "name": "required",
+   "values": "optional"
+  },
   "set_brick_frames": {
    "frames": "required",
    "name": "required"
@@ -3117,6 +3382,17 @@
    "mode": "optional",
    "source": "required",
    "target": "required"
+  },
+  "set_driver": {
+   "driver": "required",
+   "expression": "optional",
+   "how": "optional",
+   "map": "optional",
+   "mix": "optional",
+   "mute": "optional",
+   "name": "required",
+   "reads": "optional",
+   "to": "optional"
   },
   "set_edge_curve": {
    "c1": "optional",
@@ -3362,6 +3638,15 @@
    "path": "required"
   },
   "skel_info": {
+   "name": "required"
+  },
+  "skin_shapes": {
+   "frame": "optional",
+   "name": "required"
+  },
+  "skin_weights": {
+   "at": "optional",
+   "joint": "optional",
    "name": "required"
   },
   "smoke_from_model": {
@@ -3685,6 +3970,30 @@
    "node": "required",
    "speed": "optional",
    "use": "optional"
+  },
+  "weight_paint": {
+   "falloff": "optional",
+   "how": "optional",
+   "joint": "required",
+   "mirror": "optional",
+   "name": "required",
+   "path": "required",
+   "radius": "optional",
+   "strength": "optional",
+   "through": "optional",
+   "value": "optional"
+  },
+  "weight_tool": {
+   "amount": "optional",
+   "end": "optional",
+   "high": "optional",
+   "joint": "optional",
+   "low": "optional",
+   "name": "required",
+   "radius": "optional",
+   "side": "optional",
+   "start": "optional",
+   "tool": "required"
   },
   "weld_heat_tint": {
    "node": "required",

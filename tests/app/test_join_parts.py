@@ -285,3 +285,30 @@ def test_an_arm_of_joints_is_posed_by_dragging_its_parts_and_keyed(app, w):  # n
     w.edit_mode.set_mode("rig")
     settle(app, w)
     assert set(w.engine.scene.graph["nodes"]) == nodes and [j["id"] for j in m.joints()] == ids[1:], "the rig it is part of, not a new one"
+
+
+def test_ctrl_p_hangs_the_picked_parts_on_the_last_one(app, w):
+    a, b, c = arm(lambda _c, **k: getattr(w.engine, _c)(**k))
+    w._refresh_scene()
+    w.ops.set_picked([a, b, c], active=a)
+    w.ops.join()
+    settle(app, w)
+    w.edit_mode.set_mode("rig")
+    settle(app, w)
+    m, box = w.rig_mode, w.rig_panel
+    m.parts = [c, b]
+    m.refresh()
+    assert not box.parent_btn.isHidden()
+    box.parent_btn.click()
+    acts = [x for x in w.ops._menu.actions() if x.text()]
+    assert acts[0].text() == m.named(b) and acts[-1].text() == "Nothing"
+    acts[0].trigger()
+    settle(app, w)
+    js = w.engine._rig(m.rig_node)["joints"]
+    assert [(j["kind"], j["parent"], j["child"]) for j in js] == [("fixed", b, c)]
+    assert "goes where" in w.notice_label.text()
+    m.parts = [c]
+    key(w, Qt.Key_P, Qt.ControlModifier)
+    next(x for x in w.ops._menu.actions() if x.text() == "Nothing").trigger()
+    settle(app, w)
+    assert not w.engine._rig(m.rig_node)["joints"]

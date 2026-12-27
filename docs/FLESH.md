@@ -63,6 +63,9 @@ nearest). Pose the body so that it lies a centimetre or two into the floor or th
 way: the flesh does not lift the body or hold a box back. **Floor presses** switches the ground off for a body that is meant to
 stand below it.
 
+A body that lies or hangs from another side than it was made in gets up to twice the substeps set, by itself: all its flesh is pulled at
+once, and with the usual number thighs and belly kept swinging. Such frames take about half again as long.
+
 ## For scripts and agents
 
 `flesh_setup`, `flesh_set`, `flesh_part`, `flesh_test`, `flesh_remove`, `flesh_info`. In a scene file it is a character with

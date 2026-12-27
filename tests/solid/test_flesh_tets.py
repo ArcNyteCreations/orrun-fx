@@ -45,10 +45,11 @@ def model(mu=5e3, lam=2e4, **kw):
     return m
 
 
-def settle(core_cls, m, act=0.0, calls=60, dt=0.05):
+def settle(core_cls, m, act=0.0, calls=60, dt=0.05, swell=0.0):
     c = core_cls(m)
     c.newton_steps, c.cg_iterations = 4, 40
     c.set_activation(act)
+    c.set_swell(swell)
     for _ in range(calls):
         c.step(dt, 1)
         c.write_state(v=np.zeros((m.n, 3)))
@@ -62,21 +63,23 @@ def test_plain_tissue_rests_at_its_rest_shape(core_cls):
     assert np.abs(settle(core_cls, m, calls=10) - m.x).max() < 1e-5
 
 
-def test_free_muscle_shortens_to_the_worked_out_length(core_cls):
-    """A free block with fibres along z, fully active: the stretch and width where the energy's derivatives vanish."""
+@pytest.mark.parametrize("share", [0.0, 0.08])
+def test_free_muscle_shortens_to_the_worked_out_length(core_cls, share):
+    """A free block with fibres along z, fully active: the stretch and width where the energy's derivatives vanish, also
+    when it is told to win back a share of its volume."""
     from scipy.optimize import minimize
 
     mu, lam, k, l0 = 5e3, 2e4, 3e4, 0.6
     m = model(mu, lam)
     m.set_fibres(np.arange(len(m.tet)), np.tile([0, 0, 1.0], (len(m.tet), 1)), 0, k, l0)
-    al = 1 + mu / (lam + mu)
+    al = 1 + mu / (lam + mu) + share
 
     def energy(p):
         w, s = p
         return 0.5 * mu * (2 * w * w + s * s - 3) + 0.5 * (lam + mu) * (w * w * s - al) ** 2 + 0.5 * k * max(s - l0, 0) ** 2
 
     w, s = minimize(energy, [1.0, 1.0], method="Nelder-Mead", options={"xatol": 1e-8, "fatol": 1e-10}).x
-    x = settle(core_cls, m, act=1.0)
+    x = settle(core_cls, m, act=1.0, swell=share)
     size, rest = np.ptp(x, axis=0), np.ptp(m.x, axis=0)
     assert s < 0.9 and w > 1.02  # it really shortens and thickens
     assert np.allclose(size / rest, [w, w, s], atol=2e-3)

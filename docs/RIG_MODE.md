@@ -5,7 +5,7 @@ dragging, keyed on the Timeline, and dropped into physics with the same joints. 
 design doc (Decisions section wins) and `judges/2026-12-14/hands-on-modeling/` in the project files. Code:
 `src/orrunfx/rig/` (engine), `app/rig_mode.py` and `app/rig_panel.py` (Stage).
 
-Posing a character (whole-body drags, live in-betweens, the physics ghost) is in
+Posing a person (controls, IK and FK, hands, face, breathing) is in [POSING.md](POSING.md); keys (whole-body drags, live in-betweens, the physics ghost) is in
 [ANIMATION.md](ANIMATION.md#animating-a-character).
 
 ## Nodes
@@ -20,6 +20,9 @@ Posing a character (whole-body drags, live in-betweens, the physics ghost) is in
 
 A new joint hangs its part on the body it touches at that point (`parent` "auto"), and a part already hung on the world there
 follows it, so an arm can be built from either end.
+
+**Parent to…** makes parts go where another goes, with no joint to place: a lamp on an arm, a handle on a door. Parts that already
+have a joint keep how they turn and only change what they turn on. "Nothing" lets go again (`rig_parent(node, ["lamp"], "boom")`).
 
 | Kind | Moves | Notes |
 | --- | --- | --- |
@@ -43,6 +46,7 @@ a white needle at the value, amber only at a limit; cyan only on live values in 
 | --- | --- |
 | Pick a part (Shift adds) or a joint | click |
 | Bind the picked parts into a body | B |
+| Parent the picked parts to another part or a bone (Shift+click the parent last, or pick it from the list) | Ctrl+P, Parent to… |
 | Add a joint: hover a pin, seam or face, click, pick the kind from the pie | J |
 | Pose | drag the part, or the needle (turning joints sweep, sliding joints follow the axis) |
 | Key the joint (or all joints); the keys show in the Animation timeline, where they move, copy and delete like any other | I |

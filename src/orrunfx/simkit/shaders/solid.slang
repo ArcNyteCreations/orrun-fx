@@ -60,6 +60,7 @@ struct Solid
     float* tet_f;      // 8 per tet: rest fibre direction (3), active stiffness [Pa], fully shortened stretch, passive
                        // stiffness [Pa], muscle, pad. All stiffness 0 = no fibre (fat, skin, plain tissue)
     float* act;        // per muscle: activation 0..1
+    float* swell;      // per muscle: how much larger its pieces want to be, a share of their volume
     float* rest;       // rest positions (used only with rest_min > 0)
     int* spring;       // 2 per spring
     float* spring_p;   // 4 per spring: rest, stiffness, damping, hard (1 = AVBD constraint)
@@ -329,6 +330,9 @@ void fibre_law(Solid* s, float* q, float l, out float T, out float K, out float 
 
 bool has_fibre(float* q) { return q[3] > 0.0 || q[5] > 0.0; }
 
+// How much larger than its own volume a piece wants to be: its muscle's share (SolidCore.set_swell)
+float swell(Solid* s, float* q) { return has_fibre(q) ? s.swell[int(q[6])] : 0.0; }
+
 void tetra(Solid* s, int t, int o, float h, inout float3 f, inout float3x3 H)
 {
     int i0 = s.tet[4 * t], i1 = s.tet[4 * t + 1], i2 = s.tet[4 * t + 2], i3 = s.tet[4 * t + 3];
@@ -342,7 +346,7 @@ void tetra(Solid* s, int t, int o, float h, inout float3 f, inout float3x3 H)
     float J = determinant(F);
     float lnh = lm + mu;
     float lsafe = sign(lnh) * max(abs(lnh), 1e-6);
-    float alpha = 1.0 + mu / lsafe;
+    float alpha = 1.0 + mu / lsafe + swell(s, s.tet_f + 8 * t);
     float3x3 cof = cofactor(F);
     float sv = lnh * (J - alpha);
     // m = dF/dx_o row: corner 0 = -(sum of Dm rows), corner k = row k-1 of Dm
@@ -2115,7 +2119,7 @@ float vertex_energy(Solid* s, int v, float* X)
             float3 c0 = ld(X, i1) - x0, c1 = ld(X, i2) - x0, c2 = ld(X, i3) - x0;
             float3x3 F = mul(float3x3(c0.x, c1.x, c2.x, c0.y, c1.y, c2.y, c0.z, c1.z, c2.z), Dm);
             float mu = tp[10], lnh = tp[11] + tp[10];
-            float al = 1.0 + mu / (sign(lnh) * max(abs(lnh), 1e-6));
+            float al = 1.0 + mu / (sign(lnh) * max(abs(lnh), 1e-6)) + swell(s, s.tet_f + 8 * el);
             float J = determinant(F);
             float fro = 0.0;
             for (int a = 0; a < 3; a++) for (int b = 0; b < 3; b++) fro += F[a][b] * F[a][b];

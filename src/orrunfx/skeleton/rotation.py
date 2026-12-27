@@ -54,37 +54,6 @@ def dof_matrix(axes, deg) -> np.ndarray:
     return R
 
 
-def dofs_of_euler(axes, euler_deg, iters: int = 30) -> np.ndarray:
-    """DOF angles (degrees) whose rotation is closest to the XYZ Euler rotation(s), by Gauss-Newton on the
-    matrix entries from zero (the character core's ``control.dofs_of`` rule, so both give the same answer)."""
-    axes = np.asarray(axes, np.float64).reshape(-1, 3)
-    E = np.asarray(euler_deg, np.float64)
-    single = E.ndim == 1
-    E = E.reshape(-1, 3)
-    want = euler_matrix(E)
-    n = len(axes)
-    a = np.zeros((len(E), n))
-    live = np.ones(len(E), bool)
-    for _ in range(iters):
-        idx = np.flatnonzero(live)
-        if not len(idx):
-            break
-        ai = a[idx]
-        r = (dof_matrix(axes, ai) - want[idx]).reshape(len(idx), 9)
-        done = np.abs(r).max(1) < 1e-10
-        live[idx[done]] = False
-        idx, ai, r = idx[~done], ai[~done], r[~done]
-        if not len(idx):
-            break
-        J = np.empty((len(idx), 9, n))
-        for i in range(n):
-            d = np.zeros(n)
-            d[i] = 1e-4
-            J[:, :, i] = ((dof_matrix(axes, ai + d) - dof_matrix(axes, ai - d)) / 2e-4).reshape(-1, 9)
-        a[idx] = ai - np.einsum("nij,nj->ni", np.linalg.pinv(J), r)
-    return a[0] if single else a
-
-
 def euler_of_dofs(axes, deg) -> np.ndarray:
     """XYZ Euler degrees of a DOF pose (the character core's ``control.euler_of`` rule)."""
     return euler_of_matrix(dof_matrix(axes, deg))

@@ -464,6 +464,7 @@ def _character(c, joint: str, t: float) -> np.ndarray:
 
     at = np.asarray(c.position, float)
     if joint:
+        from ..character import constraints as CO
         from ..character import motion as CM
 
         try:
@@ -471,6 +472,11 @@ def _character(c, joint: str, t: float) -> np.ndarray:
             i = joint_number(lim, joint)
         except (ImportError, OSError, ValueError, KeyError):
             i = None  # its package is not there: the whole body
+        if i is not None and c.rig and (c.rig.get("breath") or CO.works(c)):  # what is held goes with the breath and the constraints
+            from ..character.core.skinning import world_from_spec
+            from ..solvers.character import load_character, worn_pose_at
+
+            return rigid(at) @ np.asarray(root_matrix(root_at(c, t)), float) @ world_from_spec(load_character(c), worn_pose_at(c, t))[i]
         if i is not None:
             tr = CM.sample(c, [t * float(c.fps)], lim)
             return rigid(np.asarray(tr.joints[0, i], float) + at, np.asarray(tr.turns[0, i], float))
@@ -790,6 +796,11 @@ def last_frame(scene, data: dict, name: str) -> int:
 
                 more = reach(getattr(c, "layers", None) or [])
                 last = max([last, *(float(key.time) * fps for key in c.keys), *((more[1] * fps / float(c.fps),) if more else ())])
+                if c.rig:
+                    from ..solvers.character import moves_until
+
+                    until = moves_until(c) * fps
+                    last = max(last, until if math.isfinite(until) else last)
         for b in getattr(scene, "animated_boxes", ()) or ():
             if b.name == k:
                 last = max([last, *(float(key.time) * fps for key in b.keys)])

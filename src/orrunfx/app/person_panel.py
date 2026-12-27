@@ -17,7 +17,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
-    QFileDialog,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -523,47 +522,9 @@ class PersonPanel(QWidget):
         w, v = self._page()
         self.face_note = _faint()
         v.addWidget(self.face_note)
-        self.face_page = QWidget()
-        fv = QVBoxLayout(self.face_page)
-        fv.setContentsMargins(0, 0, 0, 0)
-        fv.setSpacing(4)
-        g = self._grid()
-        self.expression = self._combo()
-        self._row(g, "Expression", self.expression, "Holds until the next one; Neutral ends it")
-        self.express, _ = self._slider(g, "Amount", "How strong", 0, 1)
-        self.express.setValue(TICKS)
-        fv.addLayout(g)
-        row = QHBoxLayout()
-        row.addWidget(self._button("Set it here", "personExpress", "The face reaches it at the playhead", self.set_expression))
-        row.addWidget(self._button("Add blinks", "personBlink", "Uneven blinks over the play range, as people do", self.blink))
-        fv.addLayout(row)
-        box = PropPanel("Say a line")
-        lg = self._grid()
-        self.line = QLineEdit()
-        self.line.setPlaceholderText("What they say")
-        self._row(lg, "Line", self.line, "Typed lines need the qwen3-tts and audio2face downloads (Help > Components)")
-        self.voice = QLineEdit()
-        self.voice.setPlaceholderText("A calm older man, low and warm")
-        self._row(lg, "Voice", self.voice, "Describe the voice; it is made up and copies nobody")
-        box.body_layout.addLayout(lg)
-        row = QHBoxLayout()
-        self.say_btn = self._button("Say it", "personSay", "Makes the voice and moves the face to it, from the playhead", self.say)
-        self.sound_btn = self._button("Use a sound file…", "personSound", "A recording (WAV): the face moves to it. Needs the audio2face download", self.say_file)
-        row.addWidget(self.say_btn)
-        row.addWidget(self.sound_btn)
-        box.body_layout.addLayout(row)
-        self.lines = QListWidget()
-        self.lines.setObjectName("personLines")
-        self.lines.setAccessibleName("Lines they say")
-        self.lines.setMaximumHeight(90)
-        box.body_layout.addWidget(self.lines)
-        self.unsay_btn = self._button("Take the line out", "personUnsay", "The picked line, its sound and its lip movement", self.unsay)
-        box.body_layout.addWidget(self.unsay_btn)
-        self.lines.currentRowChanged.connect(lambda i: self.unsay_btn.setEnabled(i >= 0 and not self.busy))
-        self.line.textChanged.connect(lambda _t: self._say_ready())
-        self.voice.textChanged.connect(lambda _t: self._say_ready())
-        fv.addWidget(box)
-        v.addWidget(self.face_page)
+        self.head_btn = self._button("Open the head window", "personHead", "Dots and sliders on their own face, ready expressions, talking, blinks and where they look",
+                                     lambda: self.win.show_head(self.name))
+        v.addWidget(self.head_btn)
         v.addStretch(1)
         return w
 
@@ -629,9 +590,6 @@ class PersonPanel(QWidget):
         for p in e.list_character_poses()["poses"]:
             self.pose.addItem(words(p["name"]), p["name"])
             self.pose.setItemData(self.pose.count() - 1, p["about"], Qt.ItemDataRole.ToolTipRole)
-        for n in e.list_face_expressions()["expressions"]:
-            self.expression.addItem(words(n), n)
-        self.expression.setCurrentIndex(1)  # Neutral is first, and does nothing to a face at rest
         self._filter()
 
     def _filter(self) -> None:
@@ -731,11 +689,6 @@ class PersonPanel(QWidget):
             scroll.widget().setEnabled(not on)
         self.who.setEnabled(not on)
         self._motion_picked()
-        self._say_ready()
-
-    def _say_ready(self) -> None:
-        self.say_btn.setEnabled(bool(self.line.text().strip() and self.voice.text().strip()))
-        self.unsay_btn.setEnabled(self.lines.currentRow() >= 0)
 
     def _show_body(self, c, fresh: bool) -> None:
         from dataclasses import asdict
@@ -987,17 +940,9 @@ class PersonPanel(QWidget):
             can = F.find(c.package) is not None
         except (OSError, ValueError, KeyError):
             can = False
-        self.face_page.setVisible(can)
+        self.head_btn.setVisible(can)
         self.face_note.setText("" if can else f"{c.name}'s face can't move. People made on this page have one that can.")
         self.face_note.setVisible(not can)
-        self.lines.clear()
-        for x in c.speech:
-            it = QListWidgetItem(x.get("text") or x["name"])
-            it.setData(Qt.ItemDataRole.UserRole, x["name"])
-            it.setToolTip(x["name"])
-            self.lines.addItem(it)
-        self.lines.setVisible(bool(c.speech))
-        self.unsay_btn.setVisible(bool(c.speech))
 
     # -- what the window tells the page ----------------------------------------------------------------------------------
     def on_done(self, name: str, result) -> None:
@@ -1098,6 +1043,10 @@ class PersonPanel(QWidget):
             self._mark(None)
             self._go(command, self.target.currentData())
             return
+        self.wait_for(command)
+
+    def wait_for(self, command: str) -> None:
+        """The next click in the view is the place."""
         self._mark(command)
         self.win.viewport.on_spot = self.clicked
         self.win.viewport.setCursor(Qt.CursorShape.CrossCursor)
@@ -1149,26 +1098,6 @@ class PersonPanel(QWidget):
             self.act(command, "Sitting down", seat=target, gait=self.gait.currentData(), seconds=self.sit_for.value())
         else:
             self.act(command, "Turning there", target=target)
-
-    def set_expression(self) -> None:
-        self.send("face_expression", self.expression.currentText(), expression=self.expression.currentData(), frame=self.win.slider.value(),
-                  amount=self._value(self.express))  # fmt: skip
-
-    def blink(self) -> None:
-        self.send("face_blink", "Blinking", start=self.win.slider.range_in, end=self.win.slider.range_out)
-
-    def say(self) -> None:
-        self.send("character_say", "Making the voice", text=self.line.text().strip(), voice=self.voice.text().strip(), frame=self.win.slider.value())
-
-    def say_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "A line they say", "", "Sound (*.wav)")
-        if path:
-            self.send("character_say", "Moving the face to the sound", sound=path, text=self.line.text().strip(), frame=self.win.slider.value())
-
-    def unsay(self) -> None:
-        it = self.lines.currentItem()
-        if it is not None:
-            self.send("character_stop_saying", "Taking the line out", line=it.data(Qt.ItemDataRole.UserRole))
 
 
 __all__ = ["PERSON_EDITS", "PersonPanel"]

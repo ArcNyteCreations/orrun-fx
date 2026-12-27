@@ -73,7 +73,7 @@ def _read(img: np.ndarray, uv: np.ndarray) -> np.ndarray:
     return bilinear(im, at).reshape(len(uv), len(_BARY), -1)
 
 
-def sort_parts(points, tris, look) -> tuple[list[str], list[str]]:
+def sort_parts(points, tris, look, person: bool = True) -> tuple[list[str], list[str]]:
     """("skin", "part", "sheet" (see-through, with its picture), "clear" (cornea, tears) or "left out" per material, notes)."""
     from .core.bodyrig.mesh import components
 
@@ -112,7 +112,7 @@ def sort_parts(points, tris, look) -> tuple[list[str], list[str]]:
             continue
         on_body = w[main[sel]].sum() > 0.5 * w.sum()
         other = bool(NOT_SKIN.search(m.name)) and not SAYS_SKIN.search(m.name)
-        skin = not other and (on_body or bool(IS_SKIN.search(m.name)))
+        skin = person and not other and (on_body or bool(IS_SKIN.search(m.name)))
         if skin:
             pick = sel[np.linspace(0, len(sel) - 1, min(len(sel), 4000)).astype(int)]
             c = _read(m.colour, look.uv[pick])[:, 0]
@@ -415,12 +415,13 @@ def topology(tris) -> str:
     return hashlib.sha256(np.ascontiguousarray(tris, "<i4").tobytes()).hexdigest()[:16]
 
 
-def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=lambda _s: None, wear=None) -> dict | None:
+def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=lambda _s: None, wear=None, skin: bool = True) -> dict | None:
     """Bakes ``look`` on the rest body (``points`` metres, Z up, facing -Y; ``tris`` in the file's order) into the
     ``look`` folder beside the package's root layer. Returns what the command reports, or None when the file has no
     colours of its own (what it names but can't be read is still reported). The folder appears only when it is complete.
     ``skin_mm``: one detail size for all skin, or ``AUTO``. ``wear(store)`` may put a skin of our own on the baked
-    skin in place of the one read from the file's colours (all skin then stays in one store)."""
+    skin in place of the one read from the file's colours (all skin then stays in one store). ``skin`` False: an animal or a
+    creature, whose hide is a textured surface whatever its colour."""
     if len(look.material) != len(tris):
         raise ValueError(f"the file's materials cover {len(look.material):,} triangles, its shape has {len(tris):,}")
     if skin_mm != AUTO and not SKIN_MM_RANGE[0] <= skin_mm <= SKIN_MM_RANGE[1]:
@@ -429,7 +430,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
         return {"parts": [], "notes": look.notes} if look.notes else None
     points, tris = np.asarray(points, np.float64), np.asarray(tris, np.int64)
     ok = _areas(points, tris) > 0
-    kinds, notes = sort_parts(points, tris, look)
+    kinds, notes = sort_parts(points, tris, look, skin)
     kind_of = np.array(kinds)[look.material]
     final = Path(package).parent / FOLDER
     tmp = final.with_name(FOLDER + ".tmp")

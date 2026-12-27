@@ -293,7 +293,11 @@ class BoneTools:
     def drag_part(self, pos: QPointF, part: str) -> None:
         """Pose: a part dragged turns on the joint it hangs on."""
         body = self.body_of_part(part)
-        j = next((x for x in self.joints() if x["kind"] in S.TREE and x["child"] == body), None) if body else None
+        up = {x["child"]: x for x in self.joints() if x["kind"] in S.TREE}
+        j = up.get(body) if body else None
+        while j is not None and j["kind"] == "fixed" and j.get("parent") in up:  # fixed to what turns: that one turns
+            j = up[j["parent"]]
+            body = j["child"]
         if j is None:
             self.win.notice(f"{self.named(part)} has no joint yet: 1 Build, click it, then Joint (J)", 6000)
             return
