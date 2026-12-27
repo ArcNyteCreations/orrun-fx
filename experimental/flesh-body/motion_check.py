@@ -148,7 +148,7 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
           "misses": [k for k in MARKED + BONES if abs(worst[k]) > MARKS[k]]}), flush=True)  # fmt: skip
 
 
-def main(short: bool = False) -> None:
+def main(short: bool = False, shots=SHOTS) -> None:
     if sys.argv[1:2] == ["ONE"]:
         one(sys.argv[2], sys.argv[3], sys.argv[4], int(sys.argv[5]))
         return
@@ -156,7 +156,7 @@ def main(short: bool = False) -> None:
     env = {**os.environ, "PYTHONIOENCODING": "utf-8", "ORRUNFX_CHARACTER_DIR": keep.name, "QT_QPA_PLATFORM": "offscreen", "PYTHONPATH": str(ROOT / "src")}
     failed, results = [], []
     for who in BODIES:
-        for shot in ("walk", "run") if short else SHOTS:
+        for shot in ("walk", "run") if short else shots:
             for quality in ("final", "fine") if short else ("final",) if shot != "walk" else ("final", "draft"):
                 log = Path(keep.name) / "log.txt"
                 with log.open("w", encoding="utf-8") as f:
