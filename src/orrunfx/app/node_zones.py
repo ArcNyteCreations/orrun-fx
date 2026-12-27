@@ -68,7 +68,7 @@ def is_zone_wire(edge: dict, nodes: dict) -> bool:
 
 def title(z: dict, begin: dict | None = None) -> str:
     if z["kind"] == "foreach":
-        return f"FOR EACH {str(z['over']).upper()}"
+        return f"For Each {str(z['over']).capitalize()}"
     if z["kind"] == "repeat":
         n = (begin or {}).get("params", {}).get("iterations")
         return "REPEAT" if n is None else f"REPEAT ×{n}"

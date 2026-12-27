@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QCheckBox, QDialogButtonBox, QDoubleSpinBox, QGrid
 from ..character import weights as W
 from ..character.controls import bare, label
 from .joint_tree import JointTree, Row
+from .slider_field import NumberBox
 from .stage import dialogs as DLG
 
 HOW = {"add": ("Add", "Drag: this bone carries more of the skin"), "subtract": ("Take away", "Drag: this bone carries less (Ctrl while you add)"),
@@ -439,8 +440,7 @@ class WeightPaint(QObject):
             s.setObjectName(f"weights_{what}_slider")
             s.setToolTip(tip)
             s.setAccessibleName(word)
-            n = QLabel()
-            n.setMinimumWidth(52)
+            n = NumberBox(s, lambda v, what=what: self._ticks(what, v))
             s.valueChanged.connect(lambda v, what=what: self.set(what, self._from(what, v)))
             grid.addWidget(QLabel(word), i, 0)
             grid.addWidget(s, i, 1)
@@ -483,6 +483,11 @@ class WeightPaint(QObject):
     def _from(what: str, v: int) -> float:
         lo, hi = SIZE
         return lo * (hi / lo) ** (v / 1000) if what == "radius" else v / 1000
+
+    @staticmethod
+    def _ticks(what: str, v: float) -> float:
+        lo, hi = SIZE
+        return 1000 * (float(np.log(max(v, lo) / lo) / np.log(hi / lo)) if what == "radius" else v / 100)
 
     def follow(self) -> None:
         """The page's rows as the brush is now."""

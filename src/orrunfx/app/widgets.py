@@ -6,8 +6,8 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
-from PySide6.QtGui import QCursor
+from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QCursor, QPainter
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
     QAbstractSpinBox,
@@ -103,13 +103,15 @@ class Area(QFrame):
 
 
 class PropPanel(QFrame):
-    """Collapsible property panel: a header with a disclosure triangle, then rows."""
+    """One group of settings: a raised box with a soft shadow, its title with a disclosure triangle, then rows."""
+
+    EDGE = 4  # px round the box for its shadow
 
     def __init__(self, title: str, open_: bool = True):
         super().__init__()
         self.setObjectName("propPanel")
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 2, 8, 6)
+        lay.setContentsMargins(self.EDGE + 6, self.EDGE + 3, self.EDGE + 8, self.EDGE + 8)
         lay.setSpacing(4)
         self.toggle = QToolButton()
         self.toggle.setObjectName("panelHeader")
@@ -137,6 +139,14 @@ class PropPanel(QFrame):
     def _set_open(self, on: bool) -> None:
         self.toggle.setIcon(icon("disclosure_tri_down" if on else "disclosure_tri_right", size=10))
         self.body.setVisible(on)
+
+    def paintEvent(self, _e) -> None:
+        from .stage.glass import paint_card
+
+        p = QPainter(self)
+        m = self.EDGE + 0.5
+        paint_card(p, QRectF(self.rect()).adjusted(m, m - 1, -m, -m))
+        p.end()
 
     @property
     def is_open(self) -> bool:

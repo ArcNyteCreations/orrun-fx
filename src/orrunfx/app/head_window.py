@@ -35,6 +35,7 @@ from PySide6.QtWidgets import (
 from ..character import face as F
 from ..character import face_rig as FR
 from .pose_page import _button, _faint, _head
+from .slider_field import NumberBox
 from .stage import dialogs as DLG
 from .glass_tokens import qcolor
 from .theme import TOKENS
@@ -313,6 +314,7 @@ class HeadWindow(DLG.GlassDialog):
         s.sliderReleased.connect(lambda: self._stronger(kind, True))
         row.addWidget(QLabel("Strength"))
         row.addWidget(s)
+        row.addWidget(NumberBox(s, words=lambda x: f"{x}%"))
         row.addStretch(1)
         return row, s
 

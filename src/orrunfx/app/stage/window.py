@@ -34,7 +34,6 @@ from PySide6.QtWidgets import QHBoxLayout, QLabel, QMenu, QSizePolicy, QSpinBox,
 
 from ..theme import TOKENS
 from ..icons import icon
-from .gamma_style import caps_font
 from .components import MIN_TARGET, GlassFrame, GlassL, HeatScale, MiniRuler, StageButton, state_mark, ui_font
 from .areas_ui import AreaChrome, kind_button
 from .bench import TAB_H, Bench, PinLayout, can_pin, clamp_share, pin_layout, view_shift
@@ -201,7 +200,7 @@ class Drawer(GlassFrame):
         head.addWidget(self.tab_gap)
         self.title = QLabel(panel_word(name) if side == "bottom" else name)  # the word its button on the arm has
         self.title.setObjectName("drawerTitle")
-        tf = caps_font(ui_font("size.sm", bold=True))  # a header in tracked capitals, like the leg words (v3)
+        tf = ui_font("size.md", bold=True)
         self.title.setFont(tf)
         head.addWidget(self.title)
         head.addStretch(1)
@@ -326,7 +325,7 @@ class Drawer(GlassFrame):
         return int(self.fit()) + chrome
 
     def set_caption(self, text: str) -> None:
-        self.caption.setText(text.upper())
+        self.caption.setText(text)
 
     def _offset(self) -> QPoint:
         d = _n("space.3") * 2
@@ -870,7 +869,6 @@ class StageChrome(QObject):
         # Jobs: what runs in the background (cooks, bakes, renders, wedges, agent scripts); hidden while idle
         self.jobs_btn = StageButton("", "What runs in the background. Click for the list; each row can be stopped")
         self.jobs_btn.setObjectName("stageJobs")
-        self.jobs_btn.setProperty("caps", False)
         self.jobs_btn.setMaximumWidth(260)
         self.jobs_btn.setVisible(False)
         self.jobs_btn.clicked.connect(lambda _=False: self.jobs_menu().popup(

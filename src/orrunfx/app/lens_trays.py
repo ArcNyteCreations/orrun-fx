@@ -218,7 +218,6 @@ class LensTrays(QWidget):
         self.changed_btn.setObjectName("lensChangedOnly")
         self.changed_btn.setCheckable(True)
         self.changed_btn.setText("Changed only")
-        self.changed_btn.setProperty("caps", False)
         self.changed_btn.setToolTip("Show only settings changed from their defaults")
         self.count = QLabel("")
         self.count.setObjectName("lensChangedCount")

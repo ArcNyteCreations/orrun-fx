@@ -179,8 +179,8 @@ TOKENS = {
     # Gamma materials (design bible "Orrun FX design bible (Gamma)", 2026-12-13; values from the v3 mockup
     # renderer, judges/2026-12-13/design-round/rafe-four/src/page.html design D[11]). Stage reads these; Classic
     # never draws them.
-    "font.label": "Rajdhani, 'Segoe UI', sans-serif",  # labels, buttons and headings
-    "font.readout": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",  # every number
+    "font.label": "Inter, 'Segoe UI Variable Text', 'Segoe UI', sans-serif",  # labels, buttons and headings
+    "font.readout": "Inter, 'Segoe UI Variable Text', 'Segoe UI', sans-serif",  # every number
     "glass.top": "rgba(14, 15, 17, 0.42)",  # the obsidian body over the blurred shot: a touch lighter at the top...
     "glass.bottom": "rgba(3, 4, 5, 0.58)",  # ...darker at the bottom (bible v3: no blue-grey gradient)
     "glass.fallback": "rgba(8, 9, 10, 0.97)",  # no blur (first frame, Reduce transparency, a slow GPU): plain tint
@@ -221,6 +221,9 @@ TOKENS = {
     "rig.wedge": "rgba(242, 247, 250, 0.20)", "rig.stop": "#ff9f2e",
     "rig.part.0": "#7fb3ff", "rig.part.1": "#8fe3a8", "rig.part.2": "#f2c46d", "rig.part.3": "#e58fd0",
     "rig.part.4": "#9fe6e0", "rig.part.5": "#c7a6ff",
+    # a group of settings: a raised box with a soft shadow; a drag slider and its knob (slider_field.py)
+    "card": "#3d3d3d", "card.edge": "#484848", "card.shadow": "rgba(0, 0, 0, 0.35)", "field.line": "#545454",
+    "slider.track": "#1d1d1d", "slider.fill": "#4772b3", "slider.knob": "#e6e6e6", "slider.knob.edge": "#1d1d1d",
     # buttons: slabs on the main L, flat inside the view (bible "Controls"). Neutral glass: cyan is live data
     # only, and amber means "on or focused" (owner, 2026-12-14).
     "slab.base": "rgba(6, 12, 18, 0.72)", "slab.fill": "rgba(255, 255, 255, 0.05)",
@@ -271,38 +274,46 @@ CLASSIC = dict(TOKENS)
 THEMES: dict[str, dict] = {
     "classic": {},
     "stage": {
-        # surfaces: near-black blue plates under a cool steel edge; the shot is the brightest thing on screen
-        "bg.app": "#03060a", "bg.header": "#0d131b", "bg.panel": "#0a0e15", "bg.raised": "#111821",
-        "bg.input": "#070b10", "bg.button": "#18212c", "bg.button.hover": "#212d3a", "bg.tool": "#0d131b",
-        "bg.tab": "#070b10", "bg.tab.active": "#111821", "bg.hover": "#16202b", "bg.card": "#0d131b",
-        "border": "#253040", "border.strong": "#6b7686", "border.focus": "#ff9f2e",
-        "area.outline": "#253040",
+        # surfaces (Arc, 2026-12-27): neutral grays, no tint. The gaps between areas are the darkest, then the panels, then
+        # the boxes that group settings, then the controls: each step up is a step lighter
+        "bg.app": "#1c1c1c", "bg.header": "#2e2e2e", "bg.panel": "#2b2b2b", "bg.raised": "#373737",
+        "bg.input": "#212121", "bg.button": "#4c4c4c", "bg.button.hover": "#5a5a5a", "bg.tool": "#2e2e2e",
+        "bg.tab": "#212121", "bg.tab.active": "#373737", "bg.hover": "#434343", "bg.card": "#2e2e2e",
+        "border": "#1c1c1c", "border.strong": "#5c5c5c", "border.focus": "#ff9f2e", "area.outline": "#1c1c1c",
+        "card": "#373737", "card.edge": "#444444", "card.shadow": "rgba(0, 0, 0, 0.42)",  # a group of settings
         # text
-        "text": "#f2f7fa", "text.dim": "#b6c6cf", "text.faint": "#9bb0bc", "text.link": "#8fd6ff",  # Gamma roles
-        "text.disabled": "#8b95a1",  # still reads as off, but legible (judges, round 10)
-        # cyan is live data (Gamma, owner 2026-12-14); focus is amber
+        "text": "#e4e4e4", "text.dim": "#c4c4c4", "text.faint": "#ababab", "text.link": "#8fd6ff",
+        "text.disabled": "#7d7d7d", "text.value": "#f2f2f2", "text.key": "#cbcbcb", "text.tertiary": "#ababab",
+        # cyan is live data; focus and "on" are amber
         "accent": "#38e0ff",  # painted live data only (playheads, cache bars); never a fill or an edge in the QSS
-        # pressed, checked and selected fills are the latched grey; selected rows a quiet white (Gamma phase 2)
-        "accent.soft": "rgba(242, 247, 250, 0.10)", "accent.fill": "#3a444c",
-        "button.main": "#c3d0d9", "button.main.ink": "#0c1318",
+        "accent.soft": "rgba(255, 255, 255, 0.10)", "accent.fill": "#5a5a5a",
+        "button.main": "#ff9f2e", "button.main.ink": "#1a1206",
         "active": "#38e0ff", "select": "#2a8fc4",
         # states: each has its own colour and shape
-        "state.cooking": "#ffb347", "state.stale": "#b0bac6", "state.asleep": "#b0bac6",
-        "tl.playhead": "#38e0ff", "bg.track": "rgba(4, 7, 11, 0.32)",
-        # the shot's empty studio: dark, cool, so lit objects carry the frame
-        "vp.top": "#1a222c", "vp.bottom": "#0b1016", "vp.grid": "#222c37", "vp.grid.major": "#2e3a47",
-        "node.back": "#070b10", "node.canvas": "rgba(5, 8, 12, 0.24)", "node.grid": "#151d26", "node.body": "#111821",
-        # shape: chamfers, no rounded corners
-        "radius": 0, "radius.area": 0,
-        # Gamma (bible 2026-12-13): Rajdhani labels, JetBrains Mono numbers. Rajdhani is narrow and small for its
-        # size, so Stage runs one step larger; 12 px stays the floor everywhere.
-        "font.ui": "Rajdhani, 'Segoe UI', sans-serif",
-        "size.xs": 13, "size.sm": 14, "size.md": 15, "size.lg": 17,
+        "state.cooking": "#ffb347", "state.stale": "#b6b6b6", "state.asleep": "#b6b6b6",
+        "state.cached": "#41e29a", "state.warning": "#ffd23f", "state.error": "#ff8f8f",
+        "tl.playhead": "#38e0ff", "bg.track": "#212121",
+        # the empty studio behind the shot
+        "vp.top": "#404040", "vp.bottom": "#363636", "vp.grid": "#4b4b4b", "vp.grid.major": "#585858",
+        "geo.display": "#b9b9b9", "geo.wire": "#2a2a2a",
+        "node.back": "#212121", "node.canvas": "#212121", "node.grid": "#2c2c2c", "node.body": "#373737",
+        "radius": 4, "radius.area": 6,
+        "size.xs": 12, "size.sm": 12, "size.md": 13, "size.lg": 15,
         "size.row": 32,  # every click target is at least 32 px (MIN_TARGET)
-        "bg.stage": "#03060a",
-        "state.cached": "#41e29a", "state.warning": "#ffd23f", "state.error": "#ff5c60",
-        "glass.bed": "rgba(6, 12, 18, 0.88)",
-        "sel.line": "#ffffff", "sel.keyline": "rgba(6, 12, 18, 0.85)",  # selection: white + keyline + brackets
+        "bg.stage": "#1c1c1c",
+        # panels lie flat and closed over the view
+        "glass.fallback": "#2b2b2b", "glass.menu": "#2e2e2e", "glass.plate": "#2b2b2b", "glass.drawer": "#2b2b2b",
+        "glass.chrome": "#2b2b2b", "glass.bed": "#2b2b2b", "glass.textbed": "#2b2b2b", "glass.textbed.worst": "#373737",
+        "border.glass": "#444444", "rim.outer": "#4a4a4a", "rim.outer.shade": "#4a4a4a",
+        # controls
+        "field.bed": "#212121", "field.edge": "#8e8e8e", "field.line": "#4f4f4f", "field.fill": "rgba(255, 159, 46, 0.30)",
+        "slider.track": "#1f1f1f", "slider.fill": "#e8912a", "slider.knob": "#d9d9d9", "slider.knob.edge": "#1c1c1c",
+        "slab.base": "#4c4c4c", "slab.fill": "#4c4c4c", "slab.edge": "#5c5c5c", "slab.hover": "#5a5a5a", "slab.hover.edge": "#6e6e6e",
+        "slab.down": "#3a3a3a", "flat.rule": "#454545", "flat.hover": "rgba(255, 255, 255, 0.08)",
+        "flat.hover.edge": "rgba(255, 255, 255, 0.20)", "flat.down": "rgba(0, 0, 0, 0.28)",
+        "latch.fill": "#4a3b28", "latch.top": "#4a3b28", "latch.edge": "#ff9f2e",
+        "row.pick": "#4d4d4d", "row.stripe": "rgba(255, 255, 255, 0.022)", "band.head": "rgba(0, 0, 0, 0)",
+        "sel.line": "#ffffff", "sel.keyline": "rgba(20, 20, 20, 0.85)",  # selection: white + keyline + brackets
     },
 }
 THEME = {"name": "classic", "appearance": "dark"}
@@ -490,7 +501,6 @@ QMainWindow, QWidget#central {{ background: {t["bg.stage"]}; }}
 QFrame#area {{ border: 1px solid {t["border.glass"]}; }}
 QFrame#areaHeader {{ min-height: {row}px; max-height: {row}px; border-bottom: 1px solid {t["border"]}; }}
 QLabel#areaTitle {{ font-weight: 600; }}
-QDoubleSpinBox, QSpinBox {{ font-family: {t["font.mono"]}; }}
 QPushButton, QToolButton {{ min-height: 20px; }}
 QToolButton#icon, QToolButton#ghost {{ min-height: 0; }}
 QTreeWidget::item, QListWidget::item {{ min-height: {row - 4}px; }}
@@ -521,8 +531,7 @@ QFrame#stageDrawer QTabBar::tab {{ background: transparent; border-bottom: 2px s
 QFrame#stageDrawer QTabBar::tab:selected {{ background: {t["accent.soft"]}; border-bottom: 2px solid {t["accent"]}; }}
 QFrame#stageDrawer QFrame#areaHeader {{ background: transparent; border: none; border-bottom: 1px solid {t["border"]}; }}
 QFrame#stageDrawer QGraphicsView {{ background: transparent; border: none; }}
-QFrame#stageDrawer QFrame#propPanel {{ background: {t["glass.bed"]}; }}
-QFrame#stageDrawer QFrame#propTabs {{ background: rgba(4, 7, 11, 0.28); border-right: 1px solid {t["border"]}; }}
+QFrame#stageDrawer QFrame#propTabs {{ background: transparent; border-right: 1px solid {t["border"]}; }}
 QFrame#stageDrawer QTreeWidget::item:selected {{ background: {t["accent.soft"]}; border-left: 2px solid {t["text.value"]}; }}
 QMainWindow::separator:hover {{ background: {t["rim.outer"]}; }}
 QFrame#viewportFrame {{ border: none; }}  /* the view is frameless: the shot runs edge to edge (Gamma) */
@@ -609,7 +618,7 @@ QLabel#badge {{ border-radius: {r}px; padding: 1px 6px; font-size: {t["size.xs"]
 QLabel#fieldLabel {{ color: {t["text.dim"]}; }}
 
 /* property panels (tui.panel_header / panel_back) */
-QFrame#propPanel {{ background: {t["bg.raised"]}; border: none; border-radius: {r}px; }}
+QFrame#propPanel {{ background: transparent; border: none; }}  /* it paints its own box and shadow */
 QToolButton#panelHeader {{ background: transparent; border: none; color: {t["text"]}; font-weight: 600;
     padding: 4px 2px; text-align: left; }}
 QFrame#propTabs {{ background: {t["bg.tab"]}; }}

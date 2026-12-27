@@ -40,7 +40,7 @@ from PySide6.QtWidgets import (
 from ..character.acting_commands import ACT_EDITS
 from ..character.dressing import DRESS_EDITS
 from ..character.perform import PERFORM_COMMANDS, PERFORM_READS
-from .stage.gamma_style import caps_font
+from .slider_field import NumberBox
 from .theme import TOKENS
 from .widgets import PropPanel, colour_dialog
 
@@ -97,7 +97,7 @@ class SidebarTabs(QTabBar):
     """Up to seven tabs in the sidebar's width: smaller letters and little air, or the last ones would lie outside it."""
 
     def tabSizeHint(self, i: int) -> QSize:
-        f = caps_font(self.font())
+        f = self.font()
         return QSize(QFontMetrics(f).horizontalAdvance(self.tabText(i)) + 9, super().tabSizeHint(i).height())
 
     def minimumTabSizeHint(self, i: int) -> QSize:  # a wide font: the tabs share the room there is
@@ -110,7 +110,7 @@ class SidebarTabs(QTabBar):
             opt = QStyleOptionTab()
             self.initStyleOption(opt, i)
             p.drawControl(QStyle.ControlElement.CE_TabBarTabShape, opt)
-            f, room = caps_font(self.font()), self.tabRect(i).width() - 4
+            f, room = self.font(), self.tabRect(i).width() - 4
             if (need := QFontMetrics(f).horizontalAdvance(self.tabText(i))) > room:
                 f.setStretch(max(100 * room // need, 50))  # narrower letters instead of a cut word
             p.setFont(f)
@@ -211,7 +211,7 @@ class PersonPanel(QWidget):
             c.addItem(words(x), x)
         return c
 
-    def _slider(self, grid: QGridLayout, text: str, tip: str, lo: float, hi: float, sent=None) -> tuple[QSlider, QLabel]:
+    def _slider(self, grid: QGridLayout, text: str, tip: str, lo: float, hi: float, sent=None) -> tuple[QSlider, NumberBox]:
         s = QSlider(Qt.Orientation.Horizontal)
         s.setObjectName("shape")
         s.setRange(0, TICKS)
@@ -220,10 +220,7 @@ class PersonPanel(QWidget):
         s.setProperty("lo", lo)
         s.setProperty("hi", hi)
         self._row(grid, text, s, tip)
-        val = QLabel()
-        val.setObjectName("mono")
-        val.setMinimumWidth(40)
-        val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        val = NumberBox(s, lambda v: (v - lo) / (hi - lo) * TICKS)
         grid.addWidget(val, grid.rowCount() - 1, 2)
 
         def moved(_v: int) -> None:

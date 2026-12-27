@@ -197,18 +197,15 @@ class PieMenu(QWidget):
         p.setPen(_col("text"))
         p.drawText(tr, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter, self.title)
         p.setFont(f)
-        from .stage.glass import paint_obsidian
+        from .stage.glass import paint_button
 
         for i, (key, word) in enumerate(self.items):
             r = self._rect(i)
-            # the same obsidian as every Stage button: hover lights it, the current mode keeps the latched face
-            outline = paint_obsidian(p, r, 6.0, hover=i == self.hot, latched=key == self.current)
+            outline = paint_button(p, r, 6.0, hover=i == self.hot, latched=key == self.current)
             if i == self.hot:  # keyboard and mouse aim: the amber focus ring (Gamma), inside the edge
                 p.setPen(QPen(_col("focus.ring"), 2))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawPath(outline)
-            if key == self.current:  # latched: the grey fill plus the amber square (Gamma), never colour alone
-                p.fillRect(QRectF(r.left() + 6, r.center().y() - 4, 8, 8), _col("latch.mark"))
             p.setPen(_col("text"))
             p.drawText(r.adjusted(18, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, f"{i + 1}  {word}")
         p.end()
@@ -1952,7 +1949,7 @@ class EditMode(QObject):
             rep = (ED.report_of(f) if f is not None else None) or []
             red = sum(1 for r_ in rep if r_["status"] in ("red", "blocked"))
             extra = f"   ·   {_n(len(rep), 'edit')}" + (f", {red} need{'s' if red == 1 else ''} repair" if red else "")
-        text = (f"EDIT · {self.select_mode.upper()}   {_n(c['corner'], 'corner')} · {_n(c['edge'], 'edge')} · {_n(c['face'], 'face')} · "
+        text = (f"Edit Mode · {self.select_mode.capitalize()}   {_n(c['corner'], 'corner')} · {_n(c['edge'], 'edge')} · {_n(c['face'], 'face')} · "
                 f"{_n(c['part'], 'part')}   ·   {len(self.selection)} selected{extra}"
                 + ("   ·   X-RAY" if self.xray else ""))  # fmt: skip
         st = getattr(self.win, "stage", None)

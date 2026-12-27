@@ -15,16 +15,12 @@ from contextlib import contextmanager
 
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer
 from PySide6.QtGui import (
-    QBrush,
     QColor,
     QImage,
-    QLinearGradient,
     QPainter,
     QPainterPath,
     QPen,
     QPixmap,
-    QPolygon,
-    QRadialGradient,
     QRegion,
 )
 from PySide6.QtWidgets import QAbstractButton, QApplication, QCheckBox, QMenu, QRadioButton, QWidget
@@ -46,137 +42,72 @@ def colour(value: str) -> QColor:
     return QColor(v)
 
 
-def chamfer_path(rect: QRectF, cut: float | None = None) -> QPainterPath:
-    """The Stage outline: a rectangle with its top-left and bottom-right corners cut at 45 degrees."""
-    c = float(TOKENS["chamfer"] if cut is None else cut)
-    c = max(0.0, min(c, rect.width() / 2, rect.height() / 2))
-    x0, y0, x1, y1 = rect.left(), rect.top(), rect.right(), rect.bottom()
-    path = QPainterPath(QPointF(x0 + c, y0))
-    path.lineTo(x1, y0)
-    path.lineTo(x1, y1 - c)
-    path.lineTo(x1 - c, y1)
-    path.lineTo(x0, y1)
-    path.lineTo(x0, y0 + c)
-    path.closeSubpath()
+def round_path(rect: QRectF, radius: float | None = None) -> QPainterPath:
+    """The outline of every panel, box and button: a rectangle with small round corners."""
+    r = float(TOKENS["radius.area"] if radius is None else radius)
+    path = QPainterPath()
+    path.addRoundedRect(rect, r, r)
     return path
 
 
-def cut_path(rect: QRectF, cut: float) -> QPainterPath:
-    """A rectangle with only its top-left corner cut: the in-view obsidian buttons (owner: one cut, not two)."""
-    c = max(0.0, min(float(cut), rect.width() / 2, rect.height() / 2))
-    x0, y0, x1, y1 = rect.left(), rect.top(), rect.right(), rect.bottom()
-    path = QPainterPath(QPointF(x0 + c, y0))
-    path.lineTo(x1, y0)
-    path.lineTo(x1, y1)
-    path.lineTo(x0, y1)
-    path.lineTo(x0, y0 + c)
-    path.closeSubpath()
-    return path
-
-
-def paint_obsidian(p: QPainter, r: QRectF, cut: float, down: bool = False, hover: bool = False,
-                   latched: bool = False) -> QPainterPath:
-    """Polished obsidian (owner, 2026-12-14): a near-black body, a curved soft reflection of the light above it,
-    cool bounce light along the bottom, a dark keyline round it and a fine lit edge that runs from the top-left
-    cut and fades. Pressed, the reflection goes and the lit edge turns dark (felt at once, no animation).
-    Latched keeps the grey face of every latched control. Returns the outline."""
-    path = cut_path(r, cut)
+def paint_button(p: QPainter, r: QRectF, radius: float, down: bool = False, hover: bool = False, latched: bool = False) -> QPainterPath:
+    """A button's face: a gray a step above the panel, lighter under the pointer, darker while pressed; one that is on
+    has an amber edge and a warm fill. Returns the outline."""
+    path = round_path(r, radius)
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    body = QLinearGradient(r.topLeft(), r.bottomLeft())
-    if latched and not down:
-        body.setColorAt(0.0, colour(str(TOKENS["latch.top"])))
-        body.setColorAt(1.0, colour(str(TOKENS["latch.fill"])))
-    else:
-        body.setColorAt(0.0, colour(TOKENS["obsidian.bottom" if down else "obsidian.top"]))
-        body.setColorAt(1.0, colour(str(TOKENS["obsidian.bottom"])))
-    p.fillPath(path, QBrush(body))
-    p.setClipPath(path)
-    if not down:
-        # the reflection: an ellipse of light hanging over the top edge, soft at its rim (polished stone)
-        w, h = r.width(), r.height()
-        ell = QRectF(r.left() - w * 0.15, r.top() - h * 0.95, w * 1.3, h * 1.45)
-        p.save()
-        p.translate(ell.center())
-        p.scale(1.0, ell.height() / max(1.0, ell.width()))
-        rad = QRadialGradient(QPointF(0, 0), ell.width() / 2)
-        lit = colour(str(TOKENS["obsidian.reflect"]))
-        clear = QColor(lit)
-        clear.setAlphaF(0.0)
-        rad.setColorAt(0.0, lit)
-        rad.setColorAt(0.78, QColor(lit.red(), lit.green(), lit.blue(), int(lit.alpha() * 0.55)))
-        rad.setColorAt(1.0, clear)
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(QBrush(rad))
-        p.drawEllipse(QPointF(0, 0), ell.width() / 2, ell.width() / 2)
-        p.restore()
-        bounce = QLinearGradient(r.bottomLeft(), QPointF(r.left(), r.bottom() - h * 0.55))
-        b = colour(str(TOKENS["obsidian.bounce"]))
-        bc = QColor(b)
-        bc.setAlphaF(0.0)
-        bounce.setColorAt(0.0, b)
-        bounce.setColorAt(1.0, bc)
-        p.fillRect(r, QBrush(bounce))
-        if hover:
-            p.fillPath(path, colour(str(TOKENS["flat.hover"])))
-    p.setClipping(False)
+    p.fillPath(path, colour(str(TOKENS["slab.down" if down else "latch.fill" if latched else "slab.hover" if hover else "slab.base"])))
     p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(QPen(colour(str(TOKENS["obsidian.keyline"])), 1.0))
+    p.setPen(QPen(colour(str(TOKENS["latch.edge" if latched else "slab.hover.edge" if hover else "slab.edge"])), 1.0))
     p.drawPath(path)
-    inner = cut_path(r.adjusted(1, 1, -1, -1), max(0.0, cut - 0.4))
-    p.setPen(QPen(colour(TOKENS["obsidian.hover.edge" if hover and not down else "obsidian.edge"]), 1.0))
-    p.drawPath(inner)
-    # the lit edge: bright at the cut, fading along the top and down the left (dark when pressed)
-    c = max(0.0, min(cut, r.width() / 2, r.height() / 2))
-    lip = QPainterPath(QPointF(r.left() + 1, r.bottom() - 2))
-    lip.lineTo(r.left() + 1, r.top() + 1 + c)
-    lip.lineTo(r.left() + 1 + c, r.top() + 1)
-    lip.lineTo(r.right() - 2, r.top() + 1)
-    if down:
-        p.setPen(QPen(colour(str(TOKENS["slab.down.top"])), 1.2))
-    else:
-        g = QLinearGradient(r.topLeft(), r.topLeft() + QPointF(r.width() * 0.9, r.height() * 0.9))
-        on = colour(str(TOKENS["obsidian.lit"]))
-        off = QColor(on)
-        off.setAlphaF(0.05)
-        g.setColorAt(0.0, on)
-        g.setColorAt(1.0, off)
-        p.setPen(QPen(QBrush(g), 1.0))
-    p.drawPath(lip)
     p.restore()
     return path
 
 
-def polygon_path(pts: list[QPointF]) -> QPainterPath:
-    """A closed path through pts (clockwise on screen, so (-dy, dx) points inside)."""
-    path = QPainterPath(pts[0])
-    for q in pts[1:]:
-        path.lineTo(q)
+def polygon_path(pts: list[QPointF], radius: float = 0.0) -> QPainterPath:
+    """A closed path through pts, its corners rounded by ``radius``."""
+    path, n = QPainterPath(), len(pts)
+    for i, q in enumerate(pts):
+        a, b = pts[i - 1] - q, pts[(i + 1) % n] - q
+        la, lb = max(1e-6, (a.x() ** 2 + a.y() ** 2) ** 0.5), max(1e-6, (b.x() ** 2 + b.y() ** 2) ** 0.5)
+        d = min(radius, la / 2, lb / 2)
+        start = q + a * (d / la)
+        if i == 0:
+            path.moveTo(start)
+        else:
+            path.lineTo(start)
+        if d > 0:
+            path.quadTo(q, q + b * (d / lb))
     path.closeSubpath()
     return path
 
 
-def inset_polygon(pts: list[QPointF], by: float) -> list[QPointF]:
-    """pts moved inward by ``by`` px, edge by edge (each edge slides along its inward normal; neighbours meet
-    where their slid lines cross). Works for the L shapes' 90 and 45 degree corners, convex or not."""
-    n = len(pts)
-    lines = []
-    for i in range(n):
-        a, b = pts[i], pts[(i + 1) % n]
-        dx, dy = b.x() - a.x(), b.y() - a.y()
-        ln = max(1e-9, (dx * dx + dy * dy) ** 0.5)
-        nx, ny = -dy / ln * by, dx / ln * by
-        lines.append((QPointF(a.x() + nx, a.y() + ny), QPointF(dx, dy)))
-    out = []
-    for i in range(n):
-        (p1, d1), (p2, d2) = lines[i - 1], lines[i]
-        den = d1.x() * d2.y() - d1.y() * d2.x()
-        if abs(den) < 1e-9:  # parallel neighbours: keep the slid point
-            out.append(p2)
-            continue
-        t = ((p2.x() - p1.x()) * d2.y() - (p2.y() - p1.y()) * d2.x()) / den
-        out.append(QPointF(p1.x() + d1.x() * t, p1.y() + d1.y() * t))
-    return out
+def soft_shadow(p: QPainter, r: QRectF, radius: float, reach: int = 4) -> None:
+    """A soft shadow round ``r``, a little lower than it: ``reach`` px on each side."""
+    c = colour(str(TOKENS["card.shadow"]))
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setPen(Qt.PenStyle.NoPen)
+    c.setAlphaF(c.alphaF() / reach)
+    p.setBrush(c)
+    for i in range(reach, 0, -1):
+        p.drawRoundedRect(r.adjusted(-i + 0.5, -i + 2, i - 0.5, i), radius + i, radius + i)
+    p.restore()
+
+
+def paint_card(p: QPainter, r: QRectF) -> QPainterPath:
+    """The raised box that holds one group of settings, with its soft shadow."""
+    radius = float(TOKENS["radius.area"])
+    soft_shadow(p, r, radius)
+    path = round_path(r, radius)
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.fillPath(path, colour(str(TOKENS["card"])))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(colour(str(TOKENS["card.edge"])), 1.0))
+    p.drawPath(path)
+    p.restore()
+    return path
 
 
 def l_points(w: float, h: float, corner: str, arm: float, leg: float, cut: float) -> list[QPointF]:
@@ -210,111 +141,6 @@ def l_points(w: float, h: float, corner: str, arm: float, leg: float, cut: float
     if len(out) > 1 and abs(out[0].x() - out[-1].x()) < 1e-6 and abs(out[0].y() - out[-1].y()) < 1e-6:
         out.pop()
     return out
-
-
-def rim_width(rect: QRectF) -> float:
-    """The glass rim's band: full width on panels, thinner on bars and small parts (Rafe's re-judge: check the
-    rim's cost at small sizes)."""
-    return float(TOKENS["rim.width"] if min(rect.width(), rect.height()) >= 96 else TOKENS["rim.width.small"])
-
-
-def _edges(path: QPainterPath) -> list[tuple[QPointF, QPointF]]:
-    pts = [path.elementAt(i) for i in range(path.elementCount())]
-    pts = [QPointF(e.x, e.y) for e in pts]
-    if len(pts) > 1 and pts[0] == pts[-1]:
-        pts.pop()
-    return [(pts[i], pts[(i + 1) % len(pts)]) for i in range(len(pts))]
-
-
-def glass_rim(p: QPainter, rect: QRectF, cut: float, focused: bool = False, shape: list[QPointF] | None = None,
-              band: float | None = None) -> None:
-    """The glass rim (bible "Material"): from the outside in, a bright outer line, a dark line, a pale band and
-    a thin inner line. Straight edges catch light on the top and left; the two chamfers are cut-glass facets,
-    bright at the top left and in shade at the bottom right. Never steel, never cyan.
-
-    The outline is chamfer_path(rect, cut), or the polygon ``shape`` (an L); it runs clockwise on screen, so
-    (-dy, dx) points into the glass."""
-    path = chamfer_path(rect, cut) if shape is None else polygon_path(shape)
-    cut = max(0.0, min(float(cut), rect.width() / 2, rect.height() / 2))
-    band = rim_width(rect) if band is None else band
-    p.save()
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setClipPath(path)
-    # the pale band: a stroke twice the band wide, clipped to its inside half
-    p.setPen(QPen(colour(str(TOKENS["rim.band"])), band * 2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap, Qt.PenJoinStyle.MiterJoin))
-    p.drawPath(path)
-    p.setClipping(False)
-    # the inner line, where the band meets the text bed; white on the focused panel (no glow, no cyan)
-    p.setPen(QPen(colour(TOKENS["text.value"] if focused else TOKENS["rim.inner"]), 1.5 if focused else 1.25))
-    p.drawPath(inset_path(rect, cut, band) if shape is None else polygon_path(inset_polygon(shape, band)))
-    fw = float(TOKENS["facet.width"])
-    span = QLinearGradient(rect.topLeft(), rect.bottomRight())  # light falls from the top left, smoothly
-    span.setColorAt(0.0, colour(str(TOKENS["rim.outer"])))
-    span.setColorAt(1.0, colour(str(TOKENS["rim.outer.shade"])))
-    for a, b in _edges(path):
-        dx, dy = b.x() - a.x(), b.y() - a.y()
-        ln = max(1e-6, (dx * dx + dy * dy) ** 0.5)
-        nx, ny = -dy / ln, dx / ln  # unit normal into the glass
-        if abs(dx) > 1e-6 and abs(dy) > 1e-6:  # a chamfer: a facet of the same glass
-            key = "facet.lit" if dy < 0 else "facet.shade"  # the top-left cut runs up and to the right
-            n = QPointF(nx * fw, ny * fw)
-            facet = QPainterPath(a)
-            facet.lineTo(b)
-            facet.lineTo(b + n)
-            facet.lineTo(a + n)
-            facet.closeSubpath()
-            p.fillPath(facet, colour(TOKENS[key]))
-            p.setPen(QPen(colour(TOKENS[key + ".edge"]), 1.2))
-            p.drawLine(a, b)
-            p.setPen(QPen(colour(TOKENS[key + ".inner"]), 1))
-            p.drawLine(a + n, b + n)
-            continue
-        lit = (abs(dy) < 1e-6 and dx > 0) or (abs(dx) < 1e-6 and dy < 0)  # the top and left edges
-        if lit:  # the bevel: the rounded lip of the glass, bright at the edge and gone half a band in
-            depth = max(2.0, band * 0.6)
-            g = QLinearGradient(a, a + QPointF(nx * depth, ny * depth))
-            bev = colour(str(TOKENS["rim.bevel"]))
-            clear = QColor(bev)
-            clear.setAlphaF(0.0)
-            g.setColorAt(0.0, bev)
-            g.setColorAt(1.0, clear)
-            lip = QPainterPath(a)
-            lip.lineTo(b)
-            lip.lineTo(b + QPointF(nx * depth, ny * depth))
-            lip.lineTo(a + QPointF(nx * depth, ny * depth))
-            lip.closeSubpath()
-            p.save()
-            p.setClipPath(path)
-            p.fillPath(lip, QBrush(g))
-            p.restore()
-        p.setPen(QPen(QBrush(span), 1))
-        p.drawLine(a, b)
-        off = QPointF(nx * 1.5, ny * 1.5)  # the dark line just inside: the rim holds over a bright shot
-        p.setPen(QPen(colour(str(TOKENS["rim.dark"])), 1))
-        p.drawLine(a + off, b + off)
-    # the glint: light running along the polished top and left edges from the top-left cut, fading out
-    edges = _edges(path)
-    if edges:
-        start = edges[0][0]  # the outline starts where the top-left cut meets the top edge
-        for d in (QPointF(1, 0), QPointF(0, 1)):
-            run = min(180.0, (rect.width() if d.x() else rect.height()) * 0.45)
-            a = start if d.x() else QPointF(rect.left(), rect.top() + cut)
-            b = a + d * run
-            g = QLinearGradient(a, b)
-            on = colour(str(TOKENS["rim.glint"]))
-            off = QColor(on)
-            off.setAlphaF(0.0)
-            g.setColorAt(0.0, on)
-            g.setColorAt(1.0, off)
-            p.setPen(QPen(QBrush(g), 1.2))
-            p.drawLine(a + QPointF(0, 0.5) if d.x() else a + QPointF(0.5, 0), b + QPointF(0, 0.5) if d.x() else b + QPointF(0.5, 0))
-    p.restore()
-
-
-def inset_path(rect: QRectF, cut: float, by: float) -> QPainterPath:
-    """chamfer_path(rect, cut) moved inward by ``by`` px: the band's inner edge, the text bed's outline.
-    A 45 degree cut moved in by d keeps its angle and shortens by d * (2 - sqrt 2)."""
-    return chamfer_path(QRectF(rect).adjusted(by, by, -by, -by), max(0.0, cut - by * (2 - 2 ** 0.5)))
 
 
 TINTS = {"chrome": "glass.chrome", "plate": "glass.plate", "drawer": "glass.drawer"}
@@ -499,107 +325,14 @@ def frost_alpha(img: QImage, src: QRectF, tint: QColor) -> float:
     return min(0.94, max(base, need))
 
 
-_OBSIDIAN_TILE: QImage | None = None
-
-
-def obsidian_on() -> bool:
-    """Dark glass is obsidian (owner 2026-12-20, bible section 3); Light glass and the plain theme are not."""
-    return not light_glass() and bool(TOKENS.get("obsidian.glass", True))
-
-
-def obsidian_tile() -> QImage:
-    """The obsidian body's faint flow bands: a 512 px tile of stretched value noise, made once. Same recipe as
-    glass.slang's obsidian(): bands run along x, brightness OBSIDIAN['band'] at most, so they read as depth."""
-    global _OBSIDIAN_TILE
-    if _OBSIDIAN_TILE is None:
-        import numpy as np
-
-        from ..glass_tokens import OBSIDIAN
-
-        n = 512
-        rng = np.random.default_rng(7)
-        y, x = np.mgrid[0:n, 0:n].astype(np.float32) / n
-        warp = 0.08 * np.sin(2 * np.pi * (x + rng.uniform()))
-        v = 2 * np.pi * (2 * (y + warp))  # broad, gently bent flow bands along x (tileable: whole periods)
-        bands = 0.7 * (0.5 + 0.5 * np.sin(v)) ** 2 + 0.3 * (0.5 + 0.5 * np.sin(3 * v + 1.3)) ** 4
-        a = (bands * OBSIDIAN["band"] * 255.0 + 0.5).astype(np.uint8)
-        out = np.zeros((n, n, 4), np.uint8)
-        out[..., 0] = out[..., 1] = out[..., 2] = a  # premultiplied grey-white
-        out[..., 3] = a
-        _OBSIDIAN_TILE = QImage(out.tobytes(), n, n, n * 4, QImage.Format_ARGB32_Premultiplied).copy()
-    return _OBSIDIAN_TILE
-
-
-def paint_obsidian_body(p: QPainter, path: QPainterPath, r: QRectF,
-                        behind: tuple[QImage, QRectF] | None = None) -> None:
-    """Obsidian layers over the frost (software views; glass.slang draws the same on Vulkan): flow bands tiled in
-    window space so neighbouring panels share them, one soft specular streak, top gloss and an inner shadow."""
-    from ..glass_tokens import OBSIDIAN
-
-    brush = QBrush(obsidian_tile())
-    origin = p.deviceTransform().map(QPointF(0, 0))
-    t = brush.transform()
-    t.translate(-origin.x(), -origin.y())  # window space: the bands do not slide with each panel
-    brush.setTransform(t)
-    p.fillPath(path, brush)
-    if behind is not None:  # a faint mirrored reflection of the shot on the polished face
-        img, src = behind
-        p.save()
-        p.setClipPath(path)
-        p.setOpacity(OBSIDIAN["reflect"])
-        p.translate(0, r.top() * 2 + r.height())
-        p.scale(1, -1)
-        p.drawImage(r, img, src)
-        p.restore()
-    gloss = QLinearGradient(r.topLeft(), r.topLeft() + QPointF(0, min(60.0, r.height() * 0.4)))
-    gloss.setColorAt(0.0, QColor(255, 255, 255, int(255 * OBSIDIAN["gloss"])))
-    gloss.setColorAt(1.0, QColor(255, 255, 255, 0))
-    p.fillPath(path, QBrush(gloss))
-    # one thin specular streak near the top, falling gently to the right (glass.slang's recipe)
-    y0 = r.top() + min(r.height() * 0.07, 40.0)
-    a, b = QPointF(r.left(), y0), QPointF(r.right(), y0 + r.width() * 0.05)
-    n = QPointF(-(b.y() - a.y()), b.x() - a.x())
-    ln = max(1e-6, (n.x() ** 2 + n.y() ** 2) ** 0.5)
-    n = QPointF(n.x() / ln * 6.0, n.y() / ln * 6.0)
-    streak = QLinearGradient(a - n, a + n)
-    lit = QColor(255, 255, 255, int(255 * OBSIDIAN["streak"]))
-    clear = QColor(255, 255, 255, 0)
-    streak.setColorAt(0.0, clear)
-    streak.setColorAt(0.5, lit)
-    streak.setColorAt(1.0, clear)
-    p.fillPath(path, QBrush(streak))
-    p.save()
-    p.setClipPath(path)
-    p.setBrush(Qt.NoBrush)
-    for i, w in enumerate((10.0, 6.0, 3.0)):  # the inner shadow: three soft strokes, darker at the edge
-        p.setPen(QPen(QColor(0, 0, 0, int(255 * OBSIDIAN["shadow"] * (0.25 + 0.25 * i))), w))
-        p.drawPath(path)
-    p.restore()
-
-
 def paint_latch(p: QPainter, path: QPainterPath, r: QRectF) -> None:
-    """The face of whatever is on: steel, lighter at the top, with a lit edge (mockup v4)."""
-    g = QLinearGradient(r.topLeft(), r.bottomLeft())
-    g.setColorAt(0.0, colour(str(TOKENS["latch.top"])))
-    g.setColorAt(1.0, colour(str(TOKENS["latch.fill"])))
+    """The face of whatever is on: a warm fill with an amber edge."""
     p.save()
-    p.fillPath(path, QBrush(g))
+    p.fillPath(path, colour(str(TOKENS["latch.fill"])))
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.setPen(QPen(colour(str(TOKENS["latch.edge"])), 1.0))
     p.drawPath(path)
     p.restore()
-
-
-def latch_square(p: QPainter, r: QRectF) -> None:
-    """The amber latch square; on Light glass it carries a dark edge so it holds on the pale fill."""
-    p.fillRect(r, colour(TOKENS["latch.mark"]))
-    edge = colour(TOKENS["latch.mark.edge"])
-    if edge.alpha() > 0:
-        p.save()
-        p.setPen(QPen(edge, 1.0))
-        p.setBrush(Qt.NoBrush)
-        p.drawRect(r.adjusted(-0.5, -0.5, 0.5, 0.5))
-        p.restore()
 
 
 def paint_glass(
@@ -624,61 +357,18 @@ def paint_glass(
     behind: (blurred shot, source rect) from Backdrop.region; None paints the plain-tint fallback.
     bed: False leaves the bed out (a surface whose rows lay their own beds).
     shape: a clockwise polygon (l_points) in place of the chamfered rect; band: the rim's width for it."""
-    del trim
+    del trim, behind, adapt, bed, band
     if tier not in TINTS:
         raise ValueError(f"tier must be one of {tuple(TINTS)}")
+    r = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)  # the edge sits on whole pixels
+    radius = float(TOKENS["radius.area"] if cut is None else cut)
+    path = round_path(r, radius) if shape is None else polygon_path(shape, radius)
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    c = float(TOKENS["chamfer"] if cut is None else cut)
-    r = QRectF(rect).adjusted(0.5, 0.5, -0.5, -0.5)  # the outer line sits on whole pixels
-    path = chamfer_path(r, c) if shape is None else polygon_path(shape)
-    band = rim_width(r) if band is None else band
-    if GPU_GLASS is not None:  # a Vulkan canvas draws this glass itself (vk/glass.py)
-        poly = path.toFillPolygon(p.deviceTransform())
-        pts = [(q.x(), q.y()) for q in poly]
-        if len(pts) > 1 and pts[0] == pts[-1]:
-            pts.pop()
-        GPU_GLASS.append({"points": pts, "tier": tier, "focused": bool(focused), "bed": bool(bed), "adapt": bool(adapt),
-                          "band": float(band)})
-        p.restore()
-        return path
-    p.setClipPath(path)
-    obs = False
-    if behind is not None and tier != "plate":
-        img, src = behind
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, True)
-        p.drawImage(QRectF(rect), img, src)
-        obs = obsidian_on()
-        if obs:  # obsidian: the refracted shot is darkened before the body goes on
-            from ..glass_tokens import OBSIDIAN
-
-            p.fillPath(path, QColor(0, 0, 0, int(255 * (1.0 - OBSIDIAN["dim"]))))
-        tint = colour(TOKENS[FROST[tier]])
-        if adapt:  # thin over a dark shot, thicker where the shot is bright
-            tint.setAlphaF(frost_alpha(img, src, tint))
-        p.fillPath(path, tint)
-        body = QLinearGradient(r.topLeft(), r.bottomLeft())  # the frosted body: lighter at the top
-        body.setColorAt(0.0, colour(str(TOKENS["glass.top"])))
-        body.setColorAt(1.0, colour(str(TOKENS["glass.bottom"])))
-        p.fillPath(path, QBrush(body))
-    else:  # no blur to show (first frame, Reduce transparency, plate tier): a plain dark tint
-        p.fillPath(path, colour(str(TOKENS["glass.fallback"])))
-    p.setClipping(False)
-    if bed:
-        inner = inset_path(r, c, band + 1) if shape is None else polygon_path(inset_polygon(shape, band + 1))
-        p.fillPath(inner, colour(str(TOKENS["glass.textbed"])))
-    if behind is not None and tier != "plate" and obs:  # over the bed: obsidian's depth must show behind words
-        paint_obsidian_body(p, path, r, behind)
-    # the sheen: light caught on the glass from the top left, gone before the middle (no glow, no animation)
-    reach = max(40.0, min(r.width(), r.height()) * 1.2)
-    sheen = QLinearGradient(r.topLeft(), r.topLeft() + QPointF(reach, reach))
-    lit = colour(str(TOKENS["glass.sheen"]))
-    clear = QColor(lit)
-    clear.setAlphaF(0.0)
-    sheen.setColorAt(0.0, lit)
-    sheen.setColorAt(0.55, clear)
-    p.fillPath(path, QBrush(sheen))
-    glass_rim(p, r, c, focused, shape, band)
+    p.fillPath(path, colour(str(TOKENS["glass.fallback"])))
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    p.setPen(QPen(colour(str(TOKENS["text.value" if focused else "border.glass"])), 1.0))
+    p.drawPath(path)
     p.restore()
     return path
 
@@ -706,54 +396,21 @@ def filters_paused(app: QCoreApplication):
             app.installEventFilter(f)
 
 
-class MenuChamfer(AppFilter):
-    """Stage: every pop-up menu takes the panels' cut corners and glass rim, so menus, drawers
-    and bars read as one material (judges, round 11: square flat menus looked like another app)."""
-
-    CUT = 8.0
-    CUT_ONE = 6  # glass_tokens.CUT_SMALL: under the Gamma style a menu has one cut, top left
+class MenuCorners(AppFilter):
+    """Every pop-up menu takes the panels' round corners."""
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
         self.on = True
-        self._painting = False
 
     def eventFilter(self, obj, e):
-        kind = e.type()
-        if kind not in (_PAINT, _SHOW, _RESIZE) or not self.on or not isinstance(obj, QMenu):
-            return False
-        app = QApplication.instance()
-        gamma = bool(app is not None and app.property("orrunfx_gamma"))
-        c = int(self.CUT_ONE if gamma else self.CUT)
-        if kind != _PAINT:
-            w, h = obj.width(), obj.height()
-            if w > 3 * c and h > 3 * c:
-                pts = ([QPoint(c, 0), QPoint(w, 0), QPoint(w, h), QPoint(0, h), QPoint(0, c)] if gamma else
-                       [QPoint(c, 0), QPoint(w, 0), QPoint(w, h - c), QPoint(w - c, h), QPoint(0, h), QPoint(0, c)])
-                obj.setMask(QRegion(QPolygon(pts)))
-        elif gamma:
-            return False  # the Gamma style paints the menu's bed and rim itself: one top-left cut (owner)
-        elif not self._painting:
-            self._painting = True  # let the menu paint itself first, then lay the edge over it
-            try:
-                obj.event(e)
-            finally:
-                self._painting = False
-            p = QPainter(obj)
-            p.setRenderHint(QPainter.RenderHint.Antialiasing)
-            r = QRectF(obj.rect()).adjusted(0.7, 0.7, -0.7, -0.7)
-            glass_rim(p, r, c)
-            p.end()
-            return True
+        if e.type() in (_SHOW, _RESIZE) and self.on and isinstance(obj, QMenu) and obj.width() > 24 and obj.height() > 24:
+            obj.setMask(QRegion(round_path(QRectF(obj.rect()).adjusted(0, 0, 1, 1)).toFillPolygon().toPolygon()))
         return False
 
 
-class LatchMarks(AppFilter):
-    """Stage: a button that the stylesheet paints (the timeline's Auto-cook, the Lens tabs, the start screen)
-    latches and shows focus the same way as a StageButton, so "on" and "here" read one way everywhere (owner,
-    2026-12-14). Checked: the stylesheet gives the latched grey, this adds the amber square in the top-left corner,
-    clear of icon and words. Focused: a 2 px white outline with a 2 px amber ring inside it. StageButton paints its
-    own and is skipped."""
+class FocusMarks(AppFilter):
+    """A button that the style paints shows the keyboard focus as a StageButton does: an amber line round it."""
 
     def __init__(self, parent: QObject | None = None):
         super().__init__(parent)
@@ -762,29 +419,17 @@ class LatchMarks(AppFilter):
 
     def eventFilter(self, obj, e):
         if (e.type() != _PAINT or not self.on or self._painting or not isinstance(obj, QAbstractButton)
-                or hasattr(obj, "kind")  # kind: a StageButton
-                or obj.objectName() == "panelHeader"):  # a section's open/shut arrow is not a latch
+                or hasattr(obj, "kind") or isinstance(obj, (QCheckBox, QRadioButton))  # these draw their own
+                or not obj.hasFocus() or obj.focusPolicy() == Qt.FocusPolicy.NoFocus):
             return False
-        own_mark = isinstance(obj, (QCheckBox, QRadioButton))  # they draw their own tick or dot
-        latched = obj.isCheckable() and obj.isChecked() and not own_mark
-        focused = obj.hasFocus() and obj.focusPolicy() != Qt.FocusPolicy.NoFocus
-        if not (latched or focused):
-            return False
-        self._painting = True  # the button paints itself first, then the square goes on top
+        self._painting = True  # the button paints itself first, then the line goes on top
         try:
             obj.event(e)
         finally:
             self._painting = False
         p = QPainter(obj)
-        r = QRectF(obj.rect())
-        if latched:
-            m = float(TOKENS["latch.mark.size"]) - 2
-            latch_square(p, QRectF(4, 4, m, m))
-        if focused:
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(colour(str(TOKENS["focus.outline"])), 2))
-            p.drawRect(r.adjusted(1, 1, -1, -1))
-            p.setPen(QPen(colour(str(TOKENS["focus.ring"])), 2))
-            p.drawRect(r.adjusted(3, 3, -3, -3))
+        p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+        p.setPen(QPen(colour(str(TOKENS["focus.ring"])), 1.5))
+        p.drawPath(round_path(QRectF(obj.rect()).adjusted(1, 1, -1, -1), float(TOKENS["radius"])))
         p.end()
         return True

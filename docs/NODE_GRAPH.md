@@ -46,11 +46,12 @@ One `objects` wire can carry any mix of rigid bodies, fluids and tanks. A solver
 Each node tells its story on its face (node networks phase N1, `render/node_look.py`; the app's
 `app/node_editor.py` and the headless `graph_image` paint with the same code):
 
-- **Three zoom levels.** *Far*: icon, name and the main count. *Mid*: plus the node's sentence and its typed
-  sockets. *Near*: plus up to three key settings as drag-scrub fields (click to type, Esc cancels) and a preview
-  thumbnail drawn off the UI thread (**P** toggles it; off by default on nodes slower than 50 ms). The Graph drawer
-  opens framed at far; a hand zoom reaches mid and near. When the network is too tall to fit at a readable size
-  (no text under 12 px), it centres on the display node.
+- **One look at every zoom** (owner, 2026-12-27). Zoomed out, a node shows the same things, smaller: its name and
+  type, its sentence, up to three key settings as drag-scrub fields (click to type, Esc cancels), a preview drawn off
+  the UI thread (**P** toggles it; off by default on nodes slower than 50 ms), its sockets, counts and cook time.
+  Never add a simpler version for far out. Settings and the preview take the free room below a node; a selected node
+  shows all of them, and Tidy leaves room for all. A graph with thousands of nodes on screen draws them over a few
+  repaints (`_CardCache`, `PAINT_BUDGET`), so the wheel never waits.
 - **The sentence** comes from the node type's `summary` template (`@node(..., summary="Breaks each block into ~{pieces} pieces")`,
   see `core/node_story.py`): `{name}` writes a setting with its unit, `{name:pos}` a place, `[...]` drops out when
   a setting inside is empty and `{?name}` keeps it only when a switch is on. `describe_graph` and `get_node_status` return the same sentence for agents.

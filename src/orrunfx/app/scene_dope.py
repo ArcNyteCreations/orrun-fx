@@ -1082,7 +1082,7 @@ class SceneDopePanel(QWidget):
             f.setBold(True)
             from PySide6.QtGui import QFontMetrics
 
-            wdg.setMinimumWidth(QFontMetrics(f).horizontalAdvance(wdg.text().upper()) + 40)
+            wdg.setMinimumWidth(QFontMetrics(f).horizontalAdvance(wdg.text()) + 40)
             tools.addWidget(wdg)
         tools.addStretch(1)
         tools.addWidget(self.status)

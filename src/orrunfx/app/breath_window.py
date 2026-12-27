@@ -14,6 +14,7 @@ from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLabel, QSlid
 
 from ..character import breath as B
 from .pose_page import _button, _faint, _head
+from .slider_field import NumberBox
 from .stage import dialogs as DLG
 from .theme import TOKENS
 
@@ -181,8 +182,7 @@ class BreathWindow(DLG.GlassDialog):
         s.sliderReleased.connect(lambda: self._send(**{k: self._value(k)}))
         g.addWidget(s, i, 1)
         self.sliders[k] = s
-        n = self.values[k] = QLabel()
-        n.setMinimumWidth(64)
+        n = self.values[k] = NumberBox(s, lambda v: self._ticks(k, v), width=84)
         g.addWidget(n, i, 2)
         if key:
             b = self.keys[k] = _button("Key", f"Key {label.lower()} at the playhead, so that it changes through the shot", lambda _on=False: self._key(k), f"breath_key_{k}", False)
@@ -192,6 +192,11 @@ class BreathWindow(DLG.GlassDialog):
     def _value(self, k: str) -> float:
         x = self.sliders[k].value() / 100
         return float(np.exp(x * np.log(20.0))) if k == "tiring" else x
+
+    @staticmethod
+    def _ticks(k: str, v: float) -> float:
+        """The slider's value for a typed number: a share in percent, or how many times the usual."""
+        return v if k in ("uneven", "effort", "chest") else 100 * (np.log(max(v, 1e-6)) / np.log(20.0) if k == "tiring" else v)
 
     def _text(self, k: str) -> str:
         v = self._value(k)

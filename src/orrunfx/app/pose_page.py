@@ -34,6 +34,7 @@ from . import bone_panel, rig_lens
 from .joint_tree import JointTree, Row
 from .names import RIG as NAMES
 from .rig_controls import side_token
+from .slider_field import NumberBox
 from .theme import TOKENS
 
 HAND_WORDS = {"thumb": "Thumb", "index": "Index", "middle": "Middle", "ring": "Ring", "pinky": "Little"}
@@ -518,8 +519,8 @@ class PosePage(QWidget):
         if own is None or not own.group.endswith("leg") or not CT.has_foot(lim, side):
             return
         self.lay.addWidget(_head(f"{CT.SIDES[side]} foot"))
-        self._row(QLabel("Heel"), self._slider("foot_roll", "Roll the foot: on its heel, flat, up on its toes", *CT.ROLL, lambda q, v: CT.set_roll(lim, q, side, v)),
-                  QLabel("Toes"), stretch=False)  # fmt: skip
+        s = self._slider("foot_roll", "Roll the foot: on its heel, flat, up on its toes", *CT.ROLL, lambda q, v: CT.set_roll(lim, q, side, v))
+        self._row(QLabel("Heel"), s, QLabel("Toes"), NumberBox(s, words=lambda x: f"{x}°"), stretch=False)
 
     def _choice(self, words: dict, now: str, name: str, run) -> None:
         row = []
@@ -549,7 +550,7 @@ class PosePage(QWidget):
         s.sliderReleased.connect(lambda: rig.lead(limb, s.value() / 100.0))
         s.valueChanged.connect(lambda v: None if s.isSliderDown() else rig.lead(limb, v / 100.0))
         ease = _button("Ease in", "Go there gradually from the key before, instead of at this frame", lambda: rig.lead(limb, rig.led[limb], ease=True), "rig_lead_ease")
-        self._row(QLabel("FK"), s, QLabel("IK"), ease, stretch=False)
+        self._row(QLabel("FK"), s, QLabel("IK"), NumberBox(s, words=lambda x: f"{x}%"), ease, stretch=False)
         self._stretch(obj, limb)
         if led <= 0.0:
             return

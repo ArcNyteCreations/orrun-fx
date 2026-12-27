@@ -342,7 +342,7 @@ class ComponentsDialog(DLG.GlassDialog):
             if not c.hidden:  # paused features (components.toml `hidden`) are not offered
                 groups.setdefault(c.group, []).append(c)
         for g, comps in groups.items():
-            label = QLabel(g.upper())
+            label = QLabel(g)
             label.setObjectName("group")
             self.list.addWidget(label)
             if any(h.get("gated") for c in comps for h in c.hf):

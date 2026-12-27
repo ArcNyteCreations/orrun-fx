@@ -18,6 +18,7 @@ from ..character import controls as CT
 from ..character import drivers as DR
 from ..character import skin_shapes as SS
 from .pose_page import _button, _combo, _faint, _head
+from .slider_field import NumberBox
 from .stage import dialogs as DLG
 
 GOES_BY = {"turn": "How far a joint turns", "distance": "How far apart two things are", "angle": "How differently two are turned", "place": "Where something is",
@@ -176,10 +177,11 @@ class DriverWindow(DLG.GlassDialog):
             s.sliderReleased.connect(partial(self._slid, n))
             s.valueChanged.connect(lambda _x, n=n, s=s: None if s.isSliderDown() else self._slid(n))
             g.addWidget(s, i, 1)
+            g.addWidget(NumberBox(s, words=lambda x: f"{x}%"), i, 2)
             key = _button("Keyed" if got["keyed"] else "Key", f"Key {n} at the playhead", partial(self._slid, n, True), f"shape_key_{n}")
             key.setEnabled(not led)
-            g.addWidget(key, i, 2)
-            g.addWidget(_button("Remove", f"Take {n} off, with its keys and drivers", partial(self._go, "remove_skin_shape", shape=n), f"shape_remove_{n}"), i, 3)
+            g.addWidget(key, i, 3)
+            g.addWidget(_button("Remove", f"Take {n} off, with its keys and drivers", partial(self._go, "remove_skin_shape", shape=n), f"shape_remove_{n}"), i, 4)
         self.v.addLayout(g)
 
     def _slid(self, n: str, key: bool = False, *_a) -> None:

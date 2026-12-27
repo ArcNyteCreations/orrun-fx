@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 
 from ..icons import icon
 from ..theme import TOKENS
-from .components import StageButton, caps_font, ui_font
+from .components import StageButton, ui_font
 from .glass import colour
 
 # page -> (icon, tip): the tab column, top to bottom. "Tool" is the mode's brushes and settings; it shows only while
@@ -88,7 +88,7 @@ class SidePage(QWidget):
         self.head.setContentsMargins(_n("space.2"), 0, 0, 0)
         self.title = QLabel(TITLES.get(name, name))
         self.title.setObjectName("drawerTitle")
-        self.title.setFont(caps_font(ui_font("size.sm", bold=True)))
+        self.title.setFont(ui_font("size.md", bold=True))
         self.title.setMinimumWidth(0)
         self.title.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         self.head.addWidget(self.title, 1)
@@ -367,7 +367,6 @@ class Sidebar(QWidget):
         box.setProperty("docked", True)
         for b in box.findChildren(StageButton):  # many short words in a narrow column: their own case, set close
             b.setProperty("dense", True)
-            b.setProperty("caps", False)
             b.setProperty("tab", True)
             b.setFont(ui_font("size.xs"))
             b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)  # share the row evenly

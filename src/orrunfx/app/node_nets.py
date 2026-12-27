@@ -30,14 +30,14 @@ INSET_W, INSET_H = 300.0, 190.0
 
 
 def _glass(p: QPainter, r: QRectF, t: dict, alpha: float = 0.94) -> None:
-    bg = L.colour(t, "nodecard.bottom")
+    bg = L.colour(t, "nodecard.body")
     bg.setAlphaF(alpha)
-    lay = L.Layout("mid", r.width(), r.height(), QRectF(), None)
+    lay = L.Layout(r.width(), r.height(), QRectF(), None)
     p.save()
     p.translate(r.topLeft())
     path = L.card_path(lay)
     p.fillPath(path, bg)
-    p.setPen(QPen(L.colour(t, "nodecard.rim.lit"), 1))
+    p.setPen(QPen(L.colour(t, "nodecard.rim"), 1))
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawPath(path)
     p.restore()
@@ -46,10 +46,8 @@ def _glass(p: QPainter, r: QRectF, t: dict, alpha: float = 0.94) -> None:
 def _button(p: QPainter, r: QRectF, text: str, t: dict, lit: bool = False) -> None:
     p.save()
     p.setPen(QPen(L.colour(t, "nodecard.flag.edge"), 1))
-    p.setBrush(L.colour(t, "nodecard.flag.on" if lit else "nodecard.top"))
+    p.setBrush(L.colour(t, "nodecard.flag.on" if lit else "nodecard.body"))
     p.drawRoundedRect(r, 3, 3)
-    if lit:  # latched: the amber square (Gamma buttons)
-        p.fillRect(QRectF(r.left() + 3, r.top() + 3, 6, 6), L.colour(t, "nodecard.flag.mark"))
     p.setFont(L.font(t, 13))
     p.setPen(L.colour(t, "nodecard.value"))
     p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)

@@ -132,10 +132,10 @@ class _Banner(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect())
-        if _stage():  # the card's cut corner, not a rounded one
-            from .stage.glass import chamfer_path
+        if _stage():  # the card's own corners
+            from .stage.glass import round_path
 
-            clip = chamfer_path(QRectF(r.adjusted(1.5, 1.5, -1.5, 40)), float(TOKENS["chamfer"]))
+            clip = round_path(QRectF(r.adjusted(1.5, 1.5, -1.5, 40)))
         else:
             clip = QPainterPath()
             clip.addRoundedRect(r.adjusted(0, 0, 0, 12), 12, 12)
@@ -432,7 +432,7 @@ class StartScreen(QWidget):
 
     @staticmethod
     def _heading(text: str) -> QLabel:
-        h = QLabel(text.upper())
+        h = QLabel(text)
         h.setObjectName("startHeading")
         return h
 
@@ -522,13 +522,13 @@ def stylesheet(t: dict = TOKENS) -> str:
     if _stage():
         out += STAGE_STYLE.format(fill=t["latch.fill"], hi=t["text.hi"], hover=t["bg.hover"],
                                   strong=t["border.strong"], raised=t["bg.raised"],
-                                  ring=t["focus.outline"])  # the amber ring inside it: stage.glass.LatchMarks
+                                  ring=t["focus.outline"])  # the amber ring inside it: stage.glass.FocusMarks
     return out
 
 
 # Stage (Gamma): the card is painted glass (_Card); square items; no cyan anywhere (cyan is live data). Checked
 # and pressed items take the latched grey with the amber square, focus is the amber ring inside white: both are
-# painted by stage.glass.LatchMarks, the same as on every other stylesheet button.
+# painted by stage.glass.FocusMarks, the same as on every other stylesheet button.
 STAGE_STYLE = """
 QWidget#startCard, QFrame#startCard {{ background: transparent; border: none; border-radius: 0; }}
 QPushButton#startItem, QPushButton#startPrimary {{ border-radius: 0; border: 2px solid transparent; }}

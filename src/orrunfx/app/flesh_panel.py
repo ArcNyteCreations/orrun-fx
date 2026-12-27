@@ -33,6 +33,7 @@ from ..flesh.check import MOVES
 from ..flesh.commands import FLESH_COMMANDS, SLIDERS
 from ..flesh.parts import OWN, limits, other_side, usual
 from ..flesh.words import about, joint_of, plain
+from .slider_field import NumberBox
 from .theme import TOKENS
 
 STEPS = 100  # of a slider
@@ -192,15 +193,12 @@ class FleshPanel(QWidget):
             row.addWidget(b)
         lay.addLayout(row)
 
-    def _slider_row(self, grid: QGridLayout, i: int, name: str, tip: str) -> tuple[QLabel, QSlider, QLabel]:
+    def _slider_row(self, grid: QGridLayout, i: int, name: str, tip: str) -> tuple[QLabel, QSlider, NumberBox]:
         s = QSlider(Qt.Orientation.Horizontal)
         s.setObjectName("shape")
         s.setRange(0, STEPS)
         s.setToolTip(tip)
-        v = QLabel()
-        v.setObjectName("mono")
-        v.setMinimumWidth(40)
-        v.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        v = NumberBox(s, lambda x: x * STEPS)
         lab = QLabel(name)
         lab.setObjectName("fieldLabel")
         lab.setToolTip(tip)

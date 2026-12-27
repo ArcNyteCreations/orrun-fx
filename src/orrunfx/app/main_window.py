@@ -118,7 +118,7 @@ from ..scene.scene import RIVER_FLOWS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
 from .quick_menus import QuickMenu
-from . import fabric_panel, look_panel, rig_lens
+from . import fabric_panel, look_panel, rig_lens, slider_field
 from . import start_screen as SS
 from . import workspaces as WS
 from .area_layouts import AreaLayouts
@@ -8746,6 +8746,8 @@ class MainWindow(QMainWindow):
         s.setMinimumWidth(60)
         if spec.unit:
             s.setSuffix(f" {spec.unit}")
+        if axis is None and (span := slider_field.usual_range(spec)) is not None:
+            slider_field.slider(s, *span)
         s.editingFinished.connect(lambda: self._edit(name, key, axis, s.value()))
         self.show_sent(s, name, key, axis)
         s.setAccessibleName(key.replace("_", " ") + (f" {axis.upper()}" if isinstance(axis, str) else ""))
@@ -10711,7 +10713,7 @@ class MainWindow(QMainWindow):
             self.stage.full = {"Graph"} if on else set()
         if on and "Graph" not in self.stage_open:
             self.toggle_drawer("Graph", True)
-        self.node_view.drawer = not on  # full view: zoom levels follow the zoom, framing keeps mid
+        self.node_view.drawer = not on  # full view: framed whole, not as a low drawer
         self.node_view.set_full_view(on)
         if hasattr(self, "graph_full_btn"):
             self.graph_full_btn.setText("Drawer" if on else "Full view")
@@ -10839,7 +10841,7 @@ class MainWindow(QMainWindow):
             self._prop_tabs_frame.hide()
             self.params_layout.setContentsMargins(0, 0, 0, 0)  # the sidebar's own edge is the margin
             self.handle_bar.setStyleSheet("QFrame#handleBar { background: transparent; border: none; }")
-            self.node_view.drawer = True  # framed, the drawer shows the whole network at the far level
+            self.node_view.drawer = True  # framed as a low, wide drawer
             from .stage.editbox import StageSelection
 
             self.sel_layer = StageSelection(self.viewport, self.stage)  # the marks round what is selected
@@ -10908,9 +10910,9 @@ class MainWindow(QMainWindow):
         self.timeline.header.mark.hide()
         self._stage_window_menu()
         if getattr(self, "_menu_chamfer", None) is None:  # menus share the panels' cut corners and steel edge
-            from .stage.glass import MenuChamfer
+            from .stage.glass import MenuCorners
 
-            self._menu_chamfer = MenuChamfer(self)
+            self._menu_chamfer = MenuCorners(self)
             QApplication.instance().installEventFilter(self._menu_chamfer)
         if getattr(self, "_wheel_scrolls", None) is None:
             from .widgets import WheelScrolls
@@ -10919,9 +10921,9 @@ class MainWindow(QMainWindow):
             app: Any = QApplication.instance()
             app.installEventFilter(self._wheel_scrolls)
         if getattr(self, "_latch_marks", None) is None:  # stylesheet buttons latch like StageButtons: amber square
-            from .stage.glass import LatchMarks
+            from .stage.glass import FocusMarks
 
-            self._latch_marks = LatchMarks(self)
+            self._latch_marks = FocusMarks(self)
             qapp = QApplication.instance()
             if qapp is not None:
                 qapp.installEventFilter(self._latch_marks)

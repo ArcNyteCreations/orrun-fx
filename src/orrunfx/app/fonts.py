@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The two typefaces of the Gamma look: Rajdhani (labels, buttons, headings) and JetBrains Mono (numbers).
+"""The app's two typefaces: Inter (words and numbers) and JetBrains Mono (timecodes, code and paths).
 
-Both are SIL Open Font Licence 1.1 and come as components (components.toml ``font-rajdhani`` and
+Both are SIL Open Font Licence 1.1 and come as components (components.toml ``font-inter`` and
 ``font-jetbrains-mono``, shipped inside the installer). At start-up ``components.activate()`` points
-ORRUNFX_FONT_RAJDHANI and ORRUNFX_FONT_JETBRAINS_MONO at their folders; ``load()`` adds every .ttf there to
+ORRUNFX_FONT_INTER and ORRUNFX_FONT_JETBRAINS_MONO at their folders; ``load()`` adds every .ttf there to
 Qt. A missing font is not an error: the theme's family lists fall back to the system's fonts.
 """
 
@@ -13,7 +13,7 @@ import os
 from pathlib import Path
 
 FONTS = {  # component id: the variable components.activate() sets to its folder
-    "font-rajdhani": "ORRUNFX_FONT_RAJDHANI",
+    "font-inter": "ORRUNFX_FONT_INTER",
     "font-jetbrains-mono": "ORRUNFX_FONT_JETBRAINS_MONO",
 }
 

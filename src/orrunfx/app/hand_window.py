@@ -18,6 +18,7 @@ from PySide6.QtWidgets import QButtonGroup, QCheckBox, QGridLayout, QHBoxLayout,
 from ..character import controls as CT
 from .head_window import TILE, Tile, _image
 from .pose_page import HAND_WORDS, _button, _faint, _head
+from .slider_field import NumberBox
 from .stage import dialogs as DLG
 from .glass_tokens import qcolor
 from .theme import TOKENS
@@ -173,12 +174,16 @@ class HandWindow(DLG.GlassDialog):
                 ("spread", "Spread", "Fingers together to wide apart")]  # fmt: skip
         for i, (key, word, tip) in enumerate(rows, 1):
             g.addWidget(QLabel(word), i, 0)
-            g.addWidget(self._slider(key, tip, 0, 100), i, 1)
+            s = self._slider(key, tip, 0, 100)
+            g.addWidget(s, i, 1)
+            g.addWidget(NumberBox(s, words=lambda x: f"{x}%"), i, 2)
         n = len(rows) + 1
         g.addWidget(_head("Wrist"), n, 0)
         for i, (key, word, tip) in enumerate((("flexion", "Bend", "Back to forward"), ("radial_deviation", "Tilt", "To the little finger or to the thumb")), n + 1):
             g.addWidget(QLabel(word), i, 0)
-            g.addWidget(self._slider(key, f"Wrist: {tip.lower()}", -100, 100), i, 1)
+            s = self._slider(key, f"Wrist: {tip.lower()}", -100, 100)
+            g.addWidget(s, i, 1)
+            g.addWidget(NumberBox(s, words=lambda x: f"{x}%"), i, 2)
         g.setRowStretch(n + 3, 1)
         row.addLayout(g, 1)
         v.addLayout(row)

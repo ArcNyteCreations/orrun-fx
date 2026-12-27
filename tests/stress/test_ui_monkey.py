@@ -2644,25 +2644,23 @@ MENU_ACTIONS = (
 
 
 def a_node_look(r, w):
-    """Node look (N1): zoom through far, mid and near, scrub a key setting on a near node, hold I for the info
-    card, press P for the preview, and lock the drawer level, as someone reading a network would."""
+    """Node look (N1): zoom in and out, scrub a key setting on a node, hold I for the info
+    card and press P for the preview, as someone reading a network would."""
     v = w.node_view
     items = list(v.items_by_id.values())
-    op = r.choice(["zoom", "zoom", "scrub", "type", "info", "preview", "lock"])
+    op = r.choice(["zoom", "zoom", "scrub", "type", "info", "preview"])
     if op == "zoom":
         v.resetTransform()
-        k = r.choice([0.5, 0.7, 1.0, 1.4, 2.0])
+        k = r.choice([0.15, 0.5, 1.0, 1.4, 2.0])
         v.scale(k, k)
-        v._update_lod()
     elif not items:
         return
     elif op in ("scrub", "type"):
         v.resetTransform()
         v.scale(1.5, 1.5)
-        v._update_lod()
         it = r.choice(items)
-        it.setSelected(True)  # a selected near node shows its settings
-        v._fit_near()
+        it.setSelected(True)  # a selected node shows all its settings
+        v._fit_all()
         if not it.lay.params:
             return
         name, _label, _row, fr = r.choice(it.lay.params)
@@ -2682,10 +2680,8 @@ def a_node_look(r, w):
         v.show_info(it.node["id"])
         v.viewport().repaint()
         v.show_info(None)
-    elif op == "preview":
-        v.toggle_preview(r.choice(items).node["id"])
     else:
-        v.set_lod_lock(r.choice(["far", None, None]))
+        v.toggle_preview(r.choice(items).node["id"])
 
 
 def a_networks(r, w):

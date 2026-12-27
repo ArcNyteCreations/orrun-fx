@@ -371,7 +371,7 @@ map size stay in the Vulkan view's `film_look`.
 | Surface | What makes it great |
 | --- | --- |
 | Viewport | GPU-drawn straight from solver buffers; smooth orbit at millions of points; volumes ray-marched live; overlays for colliders, forces and fields that can be toggled per solver |
-| Node editor | Smooth zoom from overview to detail; colour-coded wires by data type; network boxes, sticky notes, subnets; cook-time badges and heat-map mode to find slow nodes; drag a wire into empty space to search for a node |
+| Node editor | Smooth zoom, with every detail at every size; colour-coded wires by data type; network boxes, sticky notes, subnets; cook-time badges and heat-map mode to find slow nodes; drag a wire into empty space to search for a node |
 | Parameter panel | Grouped, collapsible parameters; drag-to-scrub on any number; keyframe and expression on every field; presets per node; diff view against defaults |
 | Timeline | Cached frames shown as a bar; scrub cached frames instantly; play, step, loop, and per-solver substep view |
 | Outliner | The shared scene: every object, which solver owns it, and its coupling partners |

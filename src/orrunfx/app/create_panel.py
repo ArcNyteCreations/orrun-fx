@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 
 from .icons import pixmap
 from .skin_page import SkinPage
+from .slider_field import NumberBox
 from .widgets import PropPanel
 from .stage import dialogs as DLG
 
@@ -79,9 +80,7 @@ class SliderRow:
         self.slider.setToolTip(f"{spec['label']}: 0 is average, each step of 1 is one standard deviation of "
                                "the population. Double-click to reset")  # fmt: skip
         self.slider.setAccessibleName(spec["label"])
-        self.reading = _label("", "mono")
-        self.reading.setMinimumWidth(64)
-        self.reading.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.reading = NumberBox(self.slider, self._ticks)
         grid.addWidget(self.label, row, 0)
         grid.addWidget(self.slider, row, 1)
         grid.addWidget(self.reading, row, 2)
@@ -102,6 +101,13 @@ class SliderRow:
             self.reading.setText(f"{cm:.1f} cm")
         else:
             self.reading.setText(f"{self.value:+.2f} σ")
+
+    def _ticks(self, typed: float) -> float:
+        """The slider's own value for a typed length (metres), or for the plain number."""
+        s, per = self.spec, float(self.spec.get("cm_per_unit", 0.0))
+        if s.get("cm") is None or per == 0.0:
+            return typed * STEPS
+        return (s.get("value", 0.0) + (100 * typed - s["cm"]) / per) * STEPS
 
     def _moved(self, _v: int) -> None:
         self._show()

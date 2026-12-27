@@ -58,7 +58,6 @@ class HudButton(StageButton):
         self.arrow = arrow  # it opens a menu that is made when it is asked for
         self.glyph = glyph
         self.disc = disc
-        self.setProperty("caps", False)
         self.setObjectName("hudButton")
         self.setProperty("tag", "left" if disc else "below")
         self.setFont(ui_font("size.md"))
