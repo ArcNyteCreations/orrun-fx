@@ -681,7 +681,8 @@ def scarf(o, p, f, out) -> None:
             at = gm.positions[edges[m + 1 + i][0]]
             d = np.array([at[0] - f.cx, at[1] - f.cy]) / math.hypot(at[0] - f.cx, at[1] - f.cy)
             goal = (f.cx + ring * d[0] - box[0], f.cy + ring * d[1] - box[1], f.z_shoulder + 0.05 * sc + 0.2 * ring * d[1] - box[2])  # a neck leans: lower in front
-            out.attachments.append(Attachment(g.name, f"{q.name}:{m + 1 + i}:0", f"{o.name}_torso", stiffness=PINNED, slide_to=tuple(round(float(v), 5) for v in goal)))
+            to = (round(float(goal[0]), 5), round(float(goal[1]), 5), round(float(goal[2]), 5))
+            out.attachments.append(Attachment(g.name, f"{q.name}:{m + 1 + i}:0", f"{o.name}_torso", stiffness=PINNED, slide_to=to))
 
 
 # -- finishing touches ------------------------------------------------------------------------------------------------

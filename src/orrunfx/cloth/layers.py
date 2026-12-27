@@ -389,26 +389,57 @@ def lay_over(sheets: Sequence[dict], obstacles: Sequence[tuple[np.ndarray, np.nd
     new = np.concatenate([np.full(len(s["positions"]), not s.get("worn")) for s in sheets])
     axis = np.concatenate([s["positions"] for s in sheets]).mean(axis=0)
     webs = [None if s.get("worn") else _neighbours(s["triangles"], len(s["positions"])) for s in sheets]
-    for _ in range(MOST_STEPS):
-        cut = folded_over(np.concatenate([s["positions"] for s in sheets]), tris, new)
-        hit = np.bincount(tris[cut].ravel(), minlength=at[-1]) > 0
-        if not cut.any():
-            hit = _too_close(sheets, at)
-            if not hit.any() and not any([_part(s) for s in sheets if not s.get("worn")]):
-                break
-        for s, web, a in zip(sheets, webs, at, strict=False):
-            here = hit[a : a + len(s["positions"])]
-            if web is None or not here.any():
-                continue
-            rings = max(int(np.ceil(SPREAD_DISTANCE / float(s["resolution"]))), 1)
-            push = need = OUT_STEP * here
-            for _ in range(rings):
-                push = np.maximum(need, 0.05 ** (1.0 / rings) * (web @ push))
-            x = np.asarray(s["positions"], float)
-            out = x - _anchors(x, obstacles, axis)
-            s["positions"][...] = x + push[:, None] * out / np.maximum(np.linalg.norm(out, axis=1), 1e-12)[:, None]
-            pushed[s["name"]] += OUT_STEP
+    laid = [np.array(s["positions"], float) for s in sheets]
+
+    def clear(narrower: bool) -> bool:
+        """Push out what cuts through. ``narrower``: a sleeve is drawn in to its arm there instead."""
+        for _ in range(MOST_STEPS):
+            cut = folded_over(np.concatenate([s["positions"] for s in sheets]), tris, new)
+            hit = np.bincount(tris[cut].ravel(), minlength=at[-1]) > 0
+            if not cut.any():
+                hit = _too_close(sheets, at)
+                if not hit.any() and not any([_part(s) for s in sheets if not s.get("worn")]):
+                    return True
+            for s, web, a in zip(sheets, webs, at, strict=False):
+                here = hit[a : a + len(s["positions"])]
+                if web is None or not here.any():
+                    continue
+                rings = max(int(np.ceil(SPREAD_DISTANCE / float(s["resolution"]))), 1)
+                push = need = OUT_STEP * here
+                for _ in range(rings):
+                    push = np.maximum(need, 0.05 ** (1.0 / rings) * (web @ push))
+                x = np.asarray(s["positions"], float)
+                out = x - _anchors(x, obstacles, axis)
+                if narrower and s.get("cores") is not None:
+                    tube = np.isfinite(s["cores"][:, 0])
+                    out[tube] = (s["cores"] - x)[tube]
+                    push = np.where(tube, np.minimum(push, 0.2 * np.linalg.norm(out, axis=1)), push)
+                s["positions"][...] = x + push[:, None] * out / np.maximum(np.linalg.norm(out, axis=1), 1e-12)[:, None]
+                pushed[s["name"]] += OUT_STEP
+        return False
+
+    before = dict(pushed)
+    if not clear(False) and any(s.get("cores") is not None for s in sheets):
+        # a fold at the hip that stands into a sleeve: pushed away from the body, the sleeve would be driven onto its own arm
+        far = [np.array(s["positions"], float) for s in sheets], dict(pushed)
+        for s, x in zip(sheets, laid, strict=True):
+            s["positions"][...] = x
+        pushed.update(before)
+        if not clear(True):
+            for s, x in zip(sheets, far[0], strict=True):
+                s["positions"][...] = x
+            pushed.update(far[1])
     return pushed
+
+
+def tube_cores(garment, mesh) -> np.ndarray | None:
+    """For each point of a sleeve laid round an arm, the point of the arm's line it lies round (nan: not on a sleeve; None: no sleeve)."""
+    out = np.full((len(mesh.positions), 3), np.nan)
+    for i, p in enumerate(garment.panels):
+        if getattr(p, "spine", None):
+            line, on = np.asarray(sorted(p.spine), float), np.asarray(mesh.vertex_panel) == i
+            out[on] = np.stack([np.interp(np.asarray(mesh.rest)[on, 1], line[:, 0], line[:, k]) for k in (1, 2, 3)], 1)
+    return out if np.isfinite(out).any() else None
 
 
 def vertex_layers(garment, vertex_panel: np.ndarray) -> np.ndarray:
