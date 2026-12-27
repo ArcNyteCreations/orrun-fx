@@ -809,8 +809,10 @@ float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float
         int u = s.edge[2 * ed] == v ? s.edge[2 * ed + 1] : s.edge[2 * ed];
         if (u < v || own || on_piece(s, u, sh)) continue;
         float3 xu = ld(X, u), dxu = xu - ld(s.xs, u), went = xu - ld(s.nx0, u);
-        float3 nu;
-        float dus = shape_sdf(s, sh, xu, nu);
+        // the weight of the step's start, as in shape_contact: read at the trial, an edge point that slides past a corner of the body
+        // starts to count at once, at a price no step can pay, and all the cloth stands still
+        float3 v0 = ld(s.nx0, v), u0 = ld(s.nx0, u), n0;
+        float dv0 = shape_sdf(s, sh0, v0, n0), du0 = shape_sdf(s, sh0, u0, n0);
         r = 0.5 * (keeps(s, v) + keeps(s, u));
         for (int i = 0; i < EDGE_SAMPLES; i++)
         {
@@ -818,7 +820,7 @@ float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float
             float3 p = (1.0 - t) * x + t * xu;
             float dp = shape_sdf(s, sh, p, n);
             if (dp < r)
-                e += edge_weight(dp, d, dus, r) * pair_energy(s, dp, n, (1.0 - t) * dx + t * dxu - shape_vel(sh, p) * h,
+                e += edge_weight(shape_sdf(s, sh0, (1.0 - t) * v0 + t * u0, n0), dv0, du0, r) * pair_energy(s, dp, n, (1.0 - t) * dx + t * dxu - shape_vel(sh, p) * h,
                                                                (1.0 - t) * moved + t * went - (rides ? shape_way(sh, sh0, p) * h : float3(0.0)), r, mu);
         }
     }

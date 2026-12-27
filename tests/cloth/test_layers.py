@@ -217,13 +217,16 @@ def test_the_solver_starts_the_outer_layer_outside():
 @pytest.mark.gpu  # minutes on a processor
 def test_keeps_a_coat_placed_inside_a_shirt_outside_it():
     from orrunfx.core.simulation import Simulation
+    from orrunfx.solid.checks import crossings
     sim = Simulation(_body_scene())
     try:
         c = sim.solvers["cloth"]
         assert _outside(c, "shirt", "coat").min() > LAYER_CLEARANCE * 0.9
         sim.step(24)  # 1 s: the coat, pushed out past its cut size, pulls in onto the shirt and stops there
         out = _outside(c, "shirt", "coat")
-        assert len(out) > 0.8 * c.objects["coat"]["count"]
+        # the shirt is the wider one and folds in under the coat, by another way on every machine: there it is out of reach
+        assert len(out) > 0.7 * c.objects["coat"]["count"]
+        assert crossings(c.positions(), c.core.m.tri, sewn=c.core.m.sewn) == 0
         assert out.min() > 0.0, "never inside the shirt"
         assert np.median(out) < 0.004, "it settled onto the shirt"
     finally:

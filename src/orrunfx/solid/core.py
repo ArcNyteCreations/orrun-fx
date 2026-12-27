@@ -521,7 +521,10 @@ class SolidCore:
 
     def hold(self, points: np.ndarray, v: np.ndarray) -> None:
         """Hold the points marked in ``points`` (n,) where they are now, and no others but those without mass; ``v``: every
-        point's velocity from here on. What moves still meets the held ones."""
+        point's velocity from here on. What moves still meets the held ones. A point on a rigid piece that is solved with the cloth
+        stays with its piece: held too, it would pull on that no more, and the piece would sink."""
+        pin_of = self.b["pin_of"].to_numpy().view(np.int32)[: self.m.n]
+        points = points & ~((pin_of < -1) & (pin_of > LET_GO))
         x = self.positions()
         self.set_kinematic(x, x)
         self.b["mass"].copy_from_numpy(np.where(points, 0.0, self.m.mass).astype(np.float32))

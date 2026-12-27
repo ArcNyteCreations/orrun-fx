@@ -114,6 +114,9 @@ def test_a_weight_hangs_still_on_a_strap(sims):
         assert 0.785 < z2 < 0.79  # the webbing stretches a little under 250 g; it neither drops nor climbs
         assert abs(z2 - z1) < 3e-4  # and it has settled
         assert np.abs(c.hardware_transform("weight")[:2]).max() < 2e-3
+        c.core.hold(np.ones(c.core.m.n, bool), np.zeros((c.core.m.n, 3), np.float32))  # as cloth at rest is (sleep)
+        sim.step(12)
+        assert abs(c.hardware_transform("weight")[2] - z2) < 5e-5  # it still carries the weight
     finally:
         sim.close()
 

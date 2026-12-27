@@ -139,7 +139,7 @@ class UnifiedClothSolver(ClothScene):
         self._setup_pieces(m, cols)
         self._setup_snaps(scene, m)
         self._setup_tears(scene, m)
-        self._cut, self._eased = None, 1.0  # _ease_rest
+        self._cut, self._eased = None, (1.0, 1.0)  # _ease_rest
         self.core = SolidCore(m)
         self.core.rest_flat = True
         if self.tears is not None:
@@ -220,11 +220,13 @@ class UnifiedClothSolver(ClothScene):
 
     def _ease_rest(self) -> None:
         """While it is sewn a garment eases from the size its panels start at into the size it is cut (or shrinks) to, in step with
-        its seams. All at once, a belt a fifth too wide snaps through the waist it goes round."""
+        its seams. All at once, a belt a fifth too wide snaps through the waist it goes round. One that shrinks (a belt) does so later:
+        drawn tight while the seams under it still close, it holds a tunic down and its shoulders are stretched to meet."""
         if self.sew_time <= 0.0:
             return
-        done = min(1.0, self.time / (0.7 * self.sew_time))
-        if done == self._eased:
+        part = self.time / self.sew_time
+        done, late = min(1.0, part / 0.7), float(np.clip(2.0 * part - 1.0, 0.0, 1.0))
+        if (done, late) == self._eased:
             return
         m = self.core.m
         if self._cut is None:
@@ -237,11 +239,17 @@ class UnifiedClothSolver(ClothScene):
                 o = self.objects.get(name)
                 if o is not None:
                     size[(t[:, 0] >= o["start"]) & (t[:, 0] < o["start"] + o["count"])] = 1.0
-            self._cut = inv, size, along
-        inv, size, along = self._cut
-        at = 1.0 / ((1.0 - done) * size + done)
-        self.core.set_triangle_rest(inv if done >= 1.0 else inv @ (along * at[:, None, :]) @ np.swapaxes(along, 1, 2))
-        self._eased = done
+            cinches = np.zeros(len(t), bool)
+            for g in self.scene.garments:
+                o = self.objects.get(g.name)
+                if o is not None and min(g.shrink_weft, g.shrink_warp) < 1.0:
+                    cinches[(t[:, 0] >= o["start"]) & (t[:, 0] < o["start"] + o["count"])] = True
+            self._cut = inv, size, along, cinches
+        inv, size, along, cinches = self._cut
+        part_done = np.where(cinches, late, done)[:, None]
+        at = 1.0 / ((1.0 - part_done) * size + part_done)
+        self.core.set_triangle_rest(inv if late >= 1.0 else inv @ (along * at[:, None, :]) @ np.swapaxes(along, 1, 2))
+        self._eased = done, late
 
     def _contact_rest(self) -> np.ndarray:
         if self.tears is None:
