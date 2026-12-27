@@ -260,8 +260,9 @@ def followed(garments):
         setattr(Simulation, "step", step)  # noqa: B010
 
 
-def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", seconds: float = 2.0) -> dict:
-    """One fit, its measures, and its scene. ``motion``: then the shot of that ready motion too."""
+def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", seconds: float = 2.0, stance: str = "") -> dict:
+    """One fit, its measures, and its scene. ``motion``: then the shot of that ready motion too. ``stance``: a file with channels that
+    replace the relaxed pose's, and the arm room."""
     from ..character import person as P
     from ..core.commands import Engine
     from . import room, worn
@@ -281,6 +282,10 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
         e.character_motion(who, motion, frame=0, seconds=seconds)
     else:
         e.character_pose(who, "relaxed")
+    if stance:
+        told, c = json.loads(Path(stance).read_text(encoding="utf-8")), e.scene.characters[0]
+        c.channels.update({k: [tuple(key) for key in keys] for k, keys in told["channels"].items()})
+        c.arm_room = float(told.get("arm_room", c.arm_room))
     stages = []
     run = worn._run
 
@@ -359,13 +364,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--resolution", type=float, default=0.03)
     ap.add_argument("--minutes", type=float, default=60.0, help="stop a fit that takes longer")
     ap.add_argument("--motion", default="", help="a ready motion to play after the fit (walk, sit...)")
+    ap.add_argument("--stance", default="", help="a file with the pose to end the fit in (channels, arm_room)")
     ap.add_argument("--one", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     out = Path(a.out or tempfile.mkdtemp(prefix="costumes"))
     out.mkdir(parents=True, exist_ok=True)
     if a.one:
         try:
-            r = one(a.only, a.who, out, a.resolution, a.motion)
+            r = one(a.only, a.who, out, a.resolution, a.motion, stance=a.stance)
         except Exception as e:  # noqa: BLE001 (reported with the others)
             traceback.print_exc()
             r = {"costume": a.only, "who": a.who, "faults": [f"{type(e).__name__}: {str(e)[:400]}"]}
@@ -376,7 +382,7 @@ def main(argv: list[str] | None = None) -> int:
         for costume in a.only.split(","):  # each in its own process: one that dies takes no other with it
             t = time.time()
             code: object = _run_for(60 * a.minutes, [sys.executable, "-m", "orrunfx.cloth.costume_gate", "--one", "--only", costume, "--who", who, "--out", str(out),
-                                                     "--resolution", str(a.resolution), "--motion", a.motion])  # fmt: skip
+                                                     "--resolution", str(a.resolution), "--motion", a.motion, "--stance", a.stance])  # fmt: skip
             if code is None:
                 code = f"none: over {a.minutes:g} minutes"
             f = out / f"{costume}-{who}{a.motion and '-' + a.motion}.json"

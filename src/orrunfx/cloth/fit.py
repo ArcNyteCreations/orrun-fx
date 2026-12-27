@@ -490,11 +490,11 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
             lp = leg_loop(float(np.clip(z, z0 + 0.02, z_crotch - 0.01)))
             return tape(lp) if lp is not None else 0.0
 
-        def over_shoulder(self, x):  # a tape pulled tight over the chest or the shoulder blade, whichever is longer
+        def over_shoulder(self, x):  # a tape pulled tight over the chest or the shoulder blade down to the waist, whichever is longer
             from scipy.spatial import ConvexHull
 
             off, high, most = np.abs(points[:, 0] - cx), points[:, 2], 0.0
-            strip = (np.abs(off - x) < 0.012) & (high > self.z_waist - 0.02) & (high < self.z_shoulder + 0.035 * H)
+            strip = (np.abs(off - x) < 0.012) & (high >= self.z_waist) & (high < self.z_shoulder + 0.035 * H)
             waist_ = (np.abs(high - self.z_waist) < 0.012) & (off < x + 0.012)
             if strip.sum() < 10 or not waist_.any():
                 return None
