@@ -100,7 +100,7 @@ def one(who: str, quality: str, shot: str, frames: int) -> None:
     t = time.perf_counter()
     package = make(e, who)
     who = Path(who).stem
-    if shot not in ("poses", "setup"):
+    if shot not in ("poses", "setup", *MOVES):
         e.character_motion(who, shot, seconds=frames / e.scene.settings.fps)
     e.flesh_setup(who, quality="draft" if quality == "rough" else "final" if quality == "fine" else quality)
     if quality == "fine":
