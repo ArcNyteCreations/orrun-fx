@@ -200,3 +200,9 @@ def test_vbd_sews_inner_darts_too():
         sim.step(2)
     finally:
         sim.close()
+
+
+def test_a_panel_takes_a_fold_line_and_an_inner_dart_together():
+    square = [(0.0, 0.0), (0.4, 0.0), (0.4, 0.4), (0.0, 0.4)]
+    m = mesh_panel(square, 0.03, folds=[(0.1, 0.0, 0.1, 0.4, 0.0)], inner_darts=[(0.27, 0.2, 0.03, 0.16)])
+    assert len(m.folds) == 1 and len(m.darts) == 1

@@ -69,7 +69,9 @@ def _lengths(outline, names: list[str]) -> list[tuple[int, float]]:
 
 def _tabard(b: O.Block, p: O.Piece, f: O.Frame, depth: float) -> tuple[list, list[str]]:
     """A front or back that hangs from the shoulders with open sides."""
-    w = max(b.neck_half + 0.05, 0.85 * f.torso[0])  # inside the shoulders: past them it lies on the arms and hides them
+    w = b.neck_half + 0.03 * b.scale  # a narrow one: a strip down the front that leaves the sides of what is under it to be seen
+    if p.fit != "fitted":
+        w = max(b.neck_half + 0.05, 0.85 * f.torso[0])  # inside the shoulders: past them it lies on the arms and hides them
     neck = O._neck(b.neck_half, b.h, depth, p.neckline)
     pts = [(-w - b.fh, 0.0), (w + b.fh, 0.0), (w, b.h - b.drop), (b.neck_half, b.h), *neck, (-b.neck_half, b.h), (-w, b.h - b.drop)]
     return pts, ["hem", "side_p", "shoulder_p", *[f"neck{i}" for i in range(len(neck) + 1)], "shoulder_n", "side_n"]
@@ -123,7 +125,8 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
     name = f"{o.name}_{p.name or 'top'}"
     if p.sides == "open":
         gap = 0.0
-        b.fh = max(0.5 * b.fh, 0.09 * b.h) if p.flare is None else 0.5 * b.fh  # wider at the hem, it falls in folds and not as a board
+        least = (0.02 if p.fit == "fitted" else 0.09) * b.h  # wider at the hem, it falls in folds and not as a board; a narrow one hangs straight
+        b.fh = max(0.5 * b.fh, least) if p.flare is None else 0.5 * b.fh
     R, r_of, z_of = O.wrap_top(b, prof, gap)
     z_hem = float(z_of(np.array([0.0]))[0])
     if z_hem < 0.02:
@@ -180,6 +183,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
     panels.append(O._wrap_panel("back", back, mat, f, False, R, b.apex, b.h, b.z_top))
     for q in panels:
         q.curves = b.bends(bn if q.name == "back" else fn)
+        q.inner_darts = b.darts({"front_l": (1,), "front_r": (-1,)}.get(q.name, (-1, 1)))
         if q.name == "front_r":
             q.curves = [(e, -c, vc, -a, va) for e, c, vc, a, va in q.curves]  # (mirrored)
     if o.character and out.garments and p.sides != "open":
@@ -234,7 +238,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
     out.garments.append(g)
     v = np.linspace(0.0, b.h, 60)
     opening = O.MAIL_OPENS if mat.startswith("mail") else 1.0
-    prof.add(z_of, lambda vv: r_of(vv) + (2 * PLY if opened or p.pockets else 0.0), v, np.array([4 * opening * b.half(x) for x in v]))
+    prof.add(z_of, lambda vv: r_of(vv) + (2 * PLY if opened or p.pockets else 0.0), v, np.array([opening * b.sewn(x) for x in v]))
 
 
 def _collar(o, p, f, mat, run, r_neck: float, z_top: float, panels: list, seams: list) -> None:

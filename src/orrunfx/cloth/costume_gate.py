@@ -38,7 +38,7 @@ COSTUMES = {
     "cloak": "a linen tunic and an ankle length hooded wool cloak with a brass clasp",
     "layers": "a linen shirt, a quilted canvas gambeson, a leather belt with a brass buckle and an open wool coat",
     "mail": "a quilted canvas gambeson, a mail hauberk, a leather belt with a brass buckle and a mail coif",
-    "knight": "fitted black wool trousers, a dark brown quilted canvas gambeson, a dark mail haubergeon with forearm sleeves, a charcoal wool tabard to the knee, a dark brown leather belt with a brass buckle, "
+    "knight": "fitted black wool trousers, a dark brown quilted canvas gambeson, a dark mail haubergeon with forearm sleeves, a narrow charcoal wool tabard to the knee, a dark brown leather belt with a brass buckle, "
               "a long ragged black wool cloak thrown back behind the shoulders with a steel clasp, a dark grey wool scarf",
 }
 BOOTS = ("knight",)  # these wear a pair of boots with it, from the ready outfits

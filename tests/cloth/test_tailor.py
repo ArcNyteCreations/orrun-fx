@@ -572,3 +572,24 @@ def test_clothes_are_cut_close_to_the_body(people, who):
     top, hem = "top" if "top" in made else "shirt", f.hem_z("hip")
     for z in np.linspace(f.z_hip - 0.03, f.z_chest, 6):
         assert 0.02 < wide(top, ("front", "back"), z - hem) - f.girth(z) < 0.13, z
+
+
+def test_a_narrow_tabard_is_a_strip_that_leaves_the_sides_to_be_seen(people):
+    e = engine_with(people, "Ann")
+    wide = {}
+    for words in ("a wool tabard to the knee", "a narrow wool tabard to the knee"):
+        e.dress(words, character="Ann")
+        o = np.asarray(next(g for g in e.scene.garments if "tabard" in g.name or "top" in g.name).panels[0].outline)
+        wide[words] = float(np.ptp(o[o[:, 1] < 0.01, 0]))
+    regular, narrow = wide.values()
+    assert 0.2 < narrow < 0.34 < regular
+
+
+def test_a_narrow_waist_over_wide_hips_is_taken_in_with_darts(people):
+    e = engine_with(people, "Ann")
+    e.dress("a wool tunic to the thigh", character="Ann")
+    front, back = e.scene.garments[0].panels[:2]
+    assert len(front.inner_darts) == len(back.inner_darts) == 2
+    (u0, v0, wide, long), (u1, v1, *_) = front.inner_darts
+    assert u0 == -u1 and v0 == v1 and 0.012 < wide <= 0.05 and wide < 0.25 * long
+    build(e.scene.garments[0])  # (they fit in the panel)
