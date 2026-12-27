@@ -305,7 +305,8 @@ off the mesh itself:
 the chest for a fitted top, 12 for a regular one, 20 for a loose one, and so on for the waist, hips, armhole, sleeve,
 wrist and leg, as tailors' tables give it. What is worn under a piece, and half of its own thickness, is added. On a real
 body a top's side seams turn at the waist (`Block.nip`) and go out over the hips, a sleeve narrows with the arm to the
-wrist, and a trouser leg follows the thigh, knee and calf. Each curve is the narrowest that is nowhere tighter than its
+wrist, and a trouser leg follows the thigh, knee and calf. Above the seat the trousers go in to the waist as
+the body does (`_hip_line`). Each curve is the narrowest that is nowhere tighter than its
 ease (`least_curve`). A top is as long from shoulder to waist as the longest tape over the chest or back (`over_shoulder`), so its
 waist hangs at the wearer's, and its armhole reaches at least 1.5 to 4 cm below the armpit. One plain curve can't follow a narrow waist over wide hips: what is left over there goes into four waist
 darts (`Block.dart`, not in quilting or mail). `cloth/room.py` measures a sewn outfit the way a tailor does and reports every piece that has more

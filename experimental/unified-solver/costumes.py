@@ -1,4 +1,5 @@
-"""Every costume of the costume gate, sewn with the new cloth solver on a graphics card, three at a time: for the ``cmd`` input of
+"""The heavy costumes of the costume gate, sewn with the cloth solver on a graphics card, three at a time (pleats need four times the points:
+without a card the kilt and the box skirt take many hours; the light ones run in cloth-checks.yml): for the ``cmd`` input of
 slang-render.yml (it takes a script and no arguments). Prints each fit's measures as it ends; scenes and measures land in slang-out."""
 
 import os
@@ -8,12 +9,10 @@ import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from orrunfx.cloth.costume_gate import COSTUMES
-
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "slang-out" / "costumes"
-CASES = [(c, "woman") for c in sorted(COSTUMES, key=lambda c: c not in ("knight", "mail", "layers"))]  # the longest first
-CASES += [("layers", w) for w in ("man", "child", "elder")]
+CASES = [("knight", "man"), ("knight", "woman"), ("mail", "woman"), ("kilt", "woman"), ("box_skirt", "woman")]
+CASES += [("layers", w) for w in ("woman", "man", "child", "elder")]
 
 
 def fit(costume: str, who: str) -> tuple[str, float, int, str]:

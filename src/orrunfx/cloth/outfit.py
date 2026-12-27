@@ -1262,6 +1262,17 @@ def _leg_line(f: Frame, z_hem: float, x: list, X: float, ease: float, flare: flo
     return [(1, *o1, *o2), (len(x) - 1, *i2, *i1)]
 
 
+def _hip_line(f: Frame, z_seat: float, z_top: float, hips: float, waist: float) -> tuple | None:
+    """Bend a trouser panel's side in from its width at the seat to that at the waistband, as the body goes in there: the two points
+    (width, height over the seat) that do. Straight up from the seat, a woman's trousers were 34 cm wider than she is under the waist."""
+    long = z_top - z_seat
+    v = np.linspace(0.0, long, 40)
+    round_it = np.array([f.girth(z) for z in z_seat + v])
+    need = round_it / 4 + np.interp(v, [0.0, long], [hips - round_it[0] / 4, waist - round_it[-1] / 4])
+    got = least_curve(lambda at: np.interp(at, v, need), long, waist, start=hips, least=hips)
+    return got and got[1:]
+
+
 def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: str) -> None:
     """Trousers: a front and a back panel per leg, rolled around the body before sewing.
 
@@ -1297,6 +1308,12 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
     pa, pb = f.pelvis
     ha, hb = pa * 2**0.25 + LAYER_GAP, pb * 2**0.25 + LAYER_GAP
     ext = hb
+    v_hip, hip_line = L + rise_hip, None
+    if real:
+        z_seat = min(max(f.z_seat, f.z_crotch + 0.02), z_top - 0.08)
+        v_hip, hip_line = z_seat - z_hem, _hip_line(f, z_seat, z_top, hip_out, c + middle)
+        if hip_line is None:
+            v_hip = L + rise_hip
     outlines, bent = {}, {}
     for side in ("front", "back"):
         waist_out = c + band[side]
@@ -1304,12 +1321,14 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
         leg_out = max(c - ext + thigh + seat[side], hip_out)  # at the crotch: the leg and the cloth under the body, or the hips, widest there
         x = [
             (max(X - hem_w / 2, c + 0.01), 0.0), (max(X + hem_w / 2, c + 0.01 + hem_w), 0.0), (leg_out, L),
-            (max(hip_out, leg_out) + more, L + rise_hip), (waist_out, L + rise), (c, L + rise), (c, L + 0.45 * rise),
+            ((hip_out if hip_line else max(hip_out, leg_out)) + more, v_hip), (waist_out, L + rise), (c, L + rise), (c, L + 0.45 * rise),
             (c, L + 0.05), (c - 0.36 * ext, L + 0.001), (c - ext, L - 0.005), (c - ext, L - drop),
         ]  # fmt: skip
         outlines[side] = x
         if real:
             bent[side] = _leg_line(f, z_hem, x, X, ease, p.flare or 0.0)
+            if hip_line:
+                bent[side].append((3, *(q for u, at in hip_line for q in (u + more, v_hip + at))))
     E = _edges(["hem", "out_low", "out_hip", "out_waist", "waist", "centre", "crotch", "crotch_turn", "crotch_under", "crotch_low", "inseam"])
     v = np.linspace(0.0, L + rise, 60)
     R = float(np.max(np.interp(np.linspace(z_hem, z_top, 60), prof.z, prof.r))) + LAYER_GAP
