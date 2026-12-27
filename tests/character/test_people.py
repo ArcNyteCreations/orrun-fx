@@ -138,6 +138,20 @@ def test_eyes_are_real_ones_of_the_real_size(girl):
         assert far[f.over[0]].min() > 1e-4
 
 
+@pytest.mark.parametrize("age, sex", [(4, "female"), (30, "female"), (30, "male"), (80, "male")])
+def test_lips_touch_at_rest(age, sex, monkeypatch):
+    """No black slit from the front. The artists' own mouths stand 0.6 mm open and more, and only the mouth moves to shut it."""
+    spec = P.Spec(age=age, sex=sex)
+    shut = P.shape(spec)
+    monkeypatch.setattr(P, "close_lips", lambda p: p)
+    was = P.shape(spec)
+    assert P.lip_gap(was)[:, 2].max() > 6e-4
+    assert np.median(P.lip_gap(shut)[:, 2]) < 5e-5 and P.lip_gap(shut)[:, 2].max() < 2.5e-4
+    far = np.linalg.norm(shut - was, axis=1)
+    lips = was[np.asarray(P.data()["mask"]["lips"]) > 0.5].mean(0)
+    assert far.max() < 1.5e-3 and np.linalg.norm(was[far > 1e-4] - lips, axis=1).max() < 0.045
+
+
 def test_lids_close_over_the_eyes(girl):
     face = F.find(girl[0])
     moved = face.rest + face.moves(face.vector({"eyeBlinkLeft": 1.0, "eyeBlinkRight": 1.0}))

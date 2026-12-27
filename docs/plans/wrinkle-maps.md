@@ -52,6 +52,10 @@ Wrinkles for people made in the app and for bodies without the maps; displacemen
   cool tint, so ours look yellower beside them; that is not corrected.
 - **Eyes, lashes and hair of people made in the app** (`person_eyes.py`, `hairdo.py`): an iris 11.8 mm across at any age under a clear
   cornea, lids that ride over it, more and darker lashes, fuller brows, hair flat along its parting.
+- **Lips of people made in the app** touch at rest (the artists' mouths stood up to 0.8 mm open, a black line), and the iris fades into
+  the white over 0.6 mm instead of ending in steps.
+- **Speed of skin with our own relief** (pores, furrows, ridges): the relief was worked out at every step of the light under the skin.
+  Now only where a ray is in the thin layer that holds it (`clear_of_relief`, `relief_g` in `field.slang`); the surface found is the same.
 - **Open:** lower lip and under the eyes a little shinier than Character Creator's, a darker line between the lips, lip grooves
   stronger under grazing light. Its skin shader isn't published; edge roughness and cavity strength stay unread.
 

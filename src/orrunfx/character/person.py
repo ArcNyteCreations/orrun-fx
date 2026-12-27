@@ -141,7 +141,74 @@ def shape(spec: Spec) -> np.ndarray:
     p[:, 2] -= p[body, 2].min()
     tongue = part_points("tongue")  # the artists' tongue lies against the palate: let it rest behind the lower teeth
     p[tongue, 2] -= 0.35 * np.ptp(p[tongue, 2])
+    return close_lips(p)
+
+
+@lru_cache(maxsize=1)
+def _mouth_tris() -> np.ndarray:
+    """The fine triangles of the lips and the mouth's lining."""
+    S, quads, _corner, part = _fine()
+    m = data()["mask"]
+    near = S @ np.maximum(m["lips"], m["inside-mouth"]) > 0.05
+    return triangles(quads[(part == list(data()["part_names"]).index("body")) & near[quads].any(1)])
+
+
+def lip_gap(points: np.ndarray, columns: int = 25) -> np.ndarray:
+    """(columns, 4) across the mouth as seen from the front: x, height of the middle of the slit between the lips, how far it is
+    open, and the front of the lips there (y). In metres; closed columns are 0 open and keep a height between their neighbours'."""
+    m = np.asarray(data()["mask"]["lips"]) > 0.5
+    lo, hi = points[m].min(0), points[m].max(0)
+    T = (_fine()[0] @ points)[_mouth_tris()]
+    zs = np.linspace(lo[2], hi[2], 500)
+    xs = 0.5 * (lo[0] + hi[0]) + 0.5 * (hi[0] - lo[0]) * np.linspace(-0.94, 0.94, columns) + 1e-6
+    out = np.zeros((columns, 4))
+    for c, x in enumerate(xs):
+        t = T[(T[:, :, 0].min(1) <= x) & (T[:, :, 0].max(1) >= x)]
+        a, u, v = t[:, 0], t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]
+        det = u[:, 0] * v[:, 2] - v[:, 0] * u[:, 2]
+        ok = np.abs(det) > 1e-14
+        a, u, v, det = a[ok], u[ok], v[ok], det[ok]
+        dx, dz = x - a[:, 0], zs[:, None] - a[:, 2]
+        s, r = (dx * v[:, 2] - v[:, 0] * dz) / det, (u[:, 0] * dz - dx * u[:, 2]) / det
+        y = np.where((s >= 0) & (r >= 0) & (s + r <= 1), a[:, 1] + s * u[:, 1] + r * v[:, 1], np.inf).min(1)
+        front = np.median(y[np.isfinite(y)])
+        far = np.flatnonzero(y > front + 0.18 * (hi[0] - lo[0]))
+        runs = np.split(far, np.flatnonzero(np.diff(far) > 1) + 1)
+        runs = [k for k in runs if len(k) and k[0] > 0 and k[-1] < len(zs) - 1]  # (above and below the lips is not the slit)
+        k = max(runs, key=len, default=[])
+        out[c] = x, zs[k].mean() if len(k) else np.nan, len(k) * (zs[1] - zs[0]), front
+    shut = np.isnan(out[:, 1])
+    if shut.all():
+        out[:, 1] = 0.5 * (lo[2] + hi[2])
+    elif shut.any():
+        out[shut, 1] = np.interp(out[shut, 0], out[~shut, 0], out[~shut, 1])
+    return out
+
+
+def close_lips(points: np.ndarray) -> np.ndarray:
+    """The points with the lips at rest just touching: the artists' mouths stand up to a millimetre open, a black line in a
+    close-up. Both lips meet halfway, and the move fades out over the skin round them and into the mouth."""
+    p = points.copy()
+    m = np.asarray(data()["mask"]["lips"]) > 0.5
+    wide = float(np.ptp(p[m, 0]))
+    near = np.flatnonzero((np.abs(p - p[m].mean(0)) < np.array([0.8, 1.0, 0.7]) * wide).all(1) & _of_body())
+    for _ in range(8):
+        x, z, open_, front = lip_gap(p).T
+        if open_.max() <= 0.0:
+            break
+        q = p[near]
+        by = 0.5 * np.interp(q[:, 0], x, open_, left=0.0, right=0.0) + 2e-5
+        by *= np.interp(q[:, 0], [x[0] - 0.1 * wide, x[0], x[-1], x[-1] + 0.1 * wide], [0.0, 1.0, 1.0, 0.0])
+        up = q[:, 2] - np.interp(q[:, 0], x, z)
+        deep = np.maximum(q[:, 1] - np.interp(q[:, 0], x, front), 0.0)
+        p[near, 2] -= np.sign(up) * by * np.exp(-((up / (0.16 * wide)) ** 2) - (deep / (0.3 * wide)) ** 2)
     return p
+
+
+def _of_body() -> np.ndarray:
+    on = np.zeros(len(data()["points"]), bool)
+    on[part_points("body")] = True
+    return on
 
 
 def carry_face(points: np.ndarray) -> np.ndarray:

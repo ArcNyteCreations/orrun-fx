@@ -1907,6 +1907,30 @@ float3 recipe_normal(int inst, int b, float3 pc, float3 n, float fp)
     return normalize(n - gt);
 }
 
+// True where the trilinear d stays above 0, or below -H, all along the chord a..b of a cell
+bool clear_of_relief(float c000, float c100, float c010, float c110, float c001, float c101, float c011, float c111,
+                     float3 a, float3 b, float H)
+{
+    float f0 = tri(c000, c100, c010, c110, c001, c101, c011, c111, a);
+    float f3 = tri(c000, c100, c010, c110, c001, c101, c011, c111, b);
+    float f1 = tri(c000, c100, c010, c110, c001, c101, c011, c111, lerp(a, b, 1.0 / 3.0));
+    float f2 = tri(c000, c100, c010, c110, c001, c101, c011, c111, lerp(a, b, 2.0 / 3.0));
+    float b1 = (-5.0 * f0 + 18.0 * f1 - 9.0 * f2 + 2.0 * f3) / 6.0;
+    float b2 = (2.0 * f0 - 9.0 * f1 + 18.0 * f2 - 5.0 * f3) / 6.0;
+    float lo = min(min(f0, f3), min(b1, b2));
+    float hi = max(max(f0, f3), max(b1, b2));
+    return lo > 1.0e-5 || hi < -H - 1.0e-5;
+}
+
+// d - h (cells) at p, where the plain distance is d. Outside the shell the relief lies in, its sign is known: the distance
+// to the shell then does for the step, and no recipe is read.
+float relief_g(InstInfo ii, int b, RecipeAt ra, float3 p, float d, float H, float fp, float kh)
+{
+    if (d > 0.0) return d;
+    if (d < -H) return d + H;
+    return d - recipe_h_at(ii, b, ra, p, fp) * kh;
+}
+
 // The displaced march over one cell of a brick with relief (walk_brick): the first sign change of d - h along the ray
 BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, float t_exit, float c000, float c100,
                      float c010, float c110, float c001, float c101, float c011, float c111)
@@ -1914,6 +1938,9 @@ BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, fl
     BrickHit r = brick_none();
     float2 dh = R.g_b_dh[b];
     float3 cf = float3(cell);
+    // the relief lies in the shell -H <= d <= 0. A stretch of the ray clear of it can't meet it: leave before any recipe
+    // is read. Most steps of light under the skin end here. (the ray's d is a cubic; its Bezier points bound it.)
+    if (clear_of_relief(c000, c100, c010, c110, c001, c101, c011, c111, o + d * t - cf, o + d * t_exit - cf, dh.x)) return r;
     float3 gc = cell_gradient(b, cell.x, cell.y, cell.z, float3(0.5, 0.5, 0.5));
     if (length(gc) <= 0.0) return r;
     InstInfo ii = inst_at(inst);
@@ -1926,13 +1953,13 @@ BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, fl
     float mstep = max(RECIPE_MIN_STEP, (t_exit - t) * dl / float(g_relief_steps - 1));
     float s0 = t;
     float3 p0 = o + d * s0;
-    float g0 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(ii, b, ra, p0, relief_fp(s0)) * kh;
+    float g0 = relief_g(ii, b, ra, p0, tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf), dh.x, relief_fp(s0), kh);
     for (int it = 0; it < g_relief_steps; it++)
     {
         if (s0 >= t_exit) break;
         float s1 = min(s0 + max(abs(g0) / (1.0 + dh.y), mstep) / dl, t_exit);
         float3 p1 = o + d * s1;
-        float g1 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p1 - cf) - recipe_h_at(ii, b, ra, p1, relief_fp(s1)) * kh;
+        float g1 = relief_g(ii, b, ra, p1, tri(c000, c100, c010, c110, c001, c101, c011, c111, p1 - cf), dh.x, relief_fp(s1), kh);
         if ((g0 < 0.0) != (g1 < 0.0))
         {
             float lo = s0;
@@ -1942,8 +1969,8 @@ BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, fl
             {
                 float mid = 0.5 * (lo + hi);
                 float3 pm = o + d * mid;
-                float gm = tri(c000, c100, c010, c110, c001, c101, c011, c111, pm - cf)
-                           - recipe_h_at(ii, b, ra, pm, relief_fp(mid)) * kh;
+                float gm = relief_g(ii, b, ra, pm, tri(c000, c100, c010, c110, c001, c101, c011, c111, pm - cf), dh.x,
+                                    relief_fp(mid), kh);
                 if ((gm < 0.0) == (glo < 0.0))
                 {
                     lo = mid;

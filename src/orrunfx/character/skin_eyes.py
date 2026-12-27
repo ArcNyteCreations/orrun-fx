@@ -15,7 +15,8 @@ from .regions import smoothstep
 from .skin_maps import value_noise
 
 CELL = 2e-4  # m
-TILE = 8
+TILE = 16
+EDGE = 3e-4  # m; the iris fades into the white over twice this, as the clear skin round it does
 
 
 def _limbus_z(radius: float) -> float:
@@ -27,13 +28,16 @@ def iris(q: np.ndarray, colour, white, pupil_mm: float, radius: float = S.EYE_R)
     collarette, the pupil, and the white going a little pink toward the back."""
     rad, ang = np.hypot(q[:, 0], q[:, 1]), np.arctan2(q[:, 1], q[:, 0])
     on = q[:, 2] > _limbus_z(radius) - 1e-4
-    r = rad / S.LIMBUS
+    r = np.minimum(rad / S.LIMBUS, 1.0)
+    # how far a point is outside the iris' edge, along the flat iris or round the ball
+    out_by = np.where(on, rad - S.LIMBUS, radius * (np.arccos(np.clip(q[:, 2] / radius, -1, 1)) - np.arcsin(S.LIMBUS / radius)))
+    is_white = smoothstep(-EDGE, EDGE, out_by)[:, None]
     round_ = np.stack([np.cos(ang) * 0.02, np.sin(ang) * 0.02, 0.25 * rad], 1)
     fibre = value_noise(round_, 0.0005, 5, 7) + 0.6 * value_noise(round_, 0.0011, 5, 8)
     shade = np.exp(0.35 * fibre) * (1 - 0.65 * smoothstep(0.8, 1.0, r)) * (0.8 + 0.2 * smoothstep(0.0, 0.0007, np.abs(rad - 0.0031)))
     out = np.asarray(colour, float)[None] * shade[:, None]
     back = smoothstep(0.35, 0.95, np.arccos(np.clip(q[:, 2] / radius, -1, 1)) / (0.5 * np.pi))[:, None]
-    out = np.where(on[:, None], out, np.asarray(white, float)[None] * (1 - back * np.array([0.05, 0.22, 0.25])))
+    out = out + is_white * (np.asarray(white, float)[None] * (1 - back * np.array([0.05, 0.22, 0.25])) - out)
     hole = 1 - smoothstep(0.5e-3 * pupil_mm - 1e-4, 0.5e-3 * pupil_mm + 1e-4, rad)
     return np.clip(out * np.where(on, 1 - 0.995 * hole, 1.0)[:, None], 0, 1)
 
