@@ -15,7 +15,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
 import side_by_side  # noqa: E402
 
+from orrunfx.components.manifest import load  # noqa: E402
+from orrunfx.components.store import activate, install  # noqa: E402
 from orrunfx.solid import core  # noqa: E402
+from orrunfx.solvers import cloth_nedo  # noqa: E402
+
+activate()
+if not cloth_nedo.available()[0]:  # a rented card starts without it
+    install(next(c for c in load().components if c.id == "nedo"))
+    activate()
+print("SPEED NeDO:", cloth_nedo.available()[1], flush=True)
 
 WAYS = {"60 rounds": (0, 60), "30 rounds, coarse level": (48, 30), "15 rounds, coarse level": (48, 15), "8 rounds, coarse level": (48, 8)}
 _step = core.SolidCore.step
