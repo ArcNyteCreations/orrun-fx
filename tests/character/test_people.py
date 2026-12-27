@@ -124,7 +124,7 @@ def test_eyes_are_real_ones_of_the_real_size(girl):
     rest[f.ids] = f.rest
     a = 0.7
     turn = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
-    ball, (cap, _t, _n), now = PE.places(girl[0], rest @ turn.T + [1.0, 2.0, 0.0])
+    _ball, (cap, _t, _n), now = PE.places(girl[0], rest @ turn.T + [1.0, 2.0, 0.0])
     assert 2 * np.hypot(cap[:, 0], cap[:, 1]).max() == pytest.approx(0.0118, abs=1e-4)
     assert 0.001 < cap[:, 2].max() - f.radius < 0.003
     for m, (_ids, centre, _lids, _least) in zip(now, f.eyes, strict=True):
@@ -150,6 +150,28 @@ def test_lips_touch_at_rest(age, sex, monkeypatch):
     far = np.linalg.norm(shut - was, axis=1)
     lips = was[np.asarray(P.data()["mask"]["lips"]) > 0.5].mean(0)
     assert far.max() < 1.5e-3 and np.linalg.norm(was[far > 1e-4] - lips, axis=1).max() < 0.045
+
+
+def test_the_iris_does_not_mirror_lamps():
+    """A flat iris with a shine of its own threw the key light back as a grey veil over the whole eye, seen from the side. Only the
+    cornea in front of it and the wet white shine."""
+    from orrunrender.scene import Scene
+
+    from orrunfx.character import skin_eyes as SE
+    from orrunfx.render import orrun as O
+
+    radius = 0.0155
+    white, iris = SE.ball({}, radius)
+    b = O._Builder.__new__(O._Builder)
+    b.sc, b.sets, b.worn, seen = Scene(), {}, [], []
+    b.mesh = lambda name, *_a, **_k: seen.append(name)
+    O._eyes(b, "her", (white, iris), SE.cornea(radius), [np.eye(4)[:3]])
+    shine = {m.name: m.bsdf for m in b.sc.materials if m.name.startswith("her.")}
+    assert shine["her.iris"].specular_ior_level == 0.0 and shine["her.iris"].coat_weight == 0.0
+    assert shine["her.eye"].coat_weight > 0.0 and seen == ["her.cornea0"]
+    assert [f.name for f in b.sc.fields] == ["her.eye0", "her.iris0"]
+    at = np.array([[0.0, 0.0, SE._limbus_z(radius) + z] for z in (1e-5, 1e-4)])  # the iris lies over the white's flat front
+    assert (white.distance(at) > 0).all() and np.sign(iris.distance(at)).tolist() == [-1.0, 1.0]
 
 
 def test_lids_close_over_the_eyes(girl):

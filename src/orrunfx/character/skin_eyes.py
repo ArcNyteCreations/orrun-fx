@@ -43,20 +43,29 @@ def iris(q: np.ndarray, colour, white, pupil_mm: float, radius: float = S.EYE_R)
 
 
 @lru_cache(maxsize=8)
-def _ball(colour: tuple, white: tuple, pupil_mm: float, radius: float) -> B.BrickStore:
+def _ball(colour: tuple, white: tuple, pupil_mm: float, radius: float) -> tuple[B.BrickStore, B.BrickStore]:
     from ..unified import views
     from ..unified.colour import Part
     from ..unified.colour_quality import raster
     from .look_read import _to_srgb
 
-    box = (np.full(3, -radius - 0.0005), np.full(3, radius + 0.0005))
-    st = B.BrickStore.from_distance(lambda q: np.maximum(np.linalg.norm(q, axis=1) - radius, q[:, 2] - _limbus_z(radius)), box, CELL, edges=None, name="eye")
-    m = views.quads(st)
-    part = Part(m.V, m.triangles(), np.zeros((len(m.V), 2)), np.zeros((1, 1, 3), np.uint8))
-    P, D, _C = raster([part], B.BRICK * st.cell / TILE, st.origin)
-    pts = P.astype(np.float64) + st.origin
-    st.bake_tiles(B.TileChannel("colour", "bc7", TILE, "srgb"), pts, D % B.DIRS, _to_srgb(iris(pts, colour, white, pupil_mm, radius)) * 255.0)
-    return st
+    top = _limbus_z(radius)
+
+    def painted(name: str, distance, reach: tuple) -> B.BrickStore:
+        st = B.BrickStore.from_distance(distance, reach, CELL, edges=None, name=name)
+        m = views.quads(st)
+        part = Part(m.V, m.triangles(), np.zeros((len(m.V), 2)), np.zeros((1, 1, 3), np.uint8))
+        P, D, _C = raster([part], B.BRICK * st.cell / TILE, st.origin)
+        pts = P.astype(np.float64) + st.origin
+        st.bake_tiles(B.TileChannel("colour", "bc7", TILE, "srgb"), pts, D % B.DIRS, _to_srgb(iris(pts, colour, white, pupil_mm, radius)) * 255.0)
+        return st
+
+    white_ = painted("eye", lambda q: np.maximum(np.linalg.norm(q, axis=1) - radius, q[:, 2] - top), (np.full(3, -radius - 0.0005), np.full(3, radius + 0.0005)))
+    wide, front = S.LIMBUS - 5e-5, top + 3e-5
+    out = np.array([wide + 0.0005, wide + 0.0005, 0.0])
+    disc = painted("iris", lambda q: np.maximum(np.hypot(q[:, 0], q[:, 1]) - wide, np.abs(q[:, 2] - front + 5e-4) - 5e-4),
+                   (np.array([0, 0, front - 0.0015]) - out, np.array([0, 0, front + 0.0005]) + out))  # fmt: skip
+    return white_, disc
 
 
 @lru_cache(maxsize=8)
@@ -81,7 +90,9 @@ def cornea(radius: float = S.EYE_R) -> tuple[np.ndarray, np.ndarray, np.ndarray]
     return n * S.CORNEA_R + [0.0, 0.0, c], np.concatenate(tris), n
 
 
-def ball(eyes: dict, radius: float = S.EYE_R) -> B.BrickStore:
+def ball(eyes: dict, radius: float = S.EYE_R) -> tuple[B.BrickStore, B.BrickStore]:
+    """The eyeball, and the disc of its iris just in front of it. They are apart because the white is wet and shines, and the iris
+    lies in fluid behind the cornea and doesn't: a glossy flat iris mirrored a lamp as a grey veil over the eye."""
     e = {**R.EYES, **eyes}
     return _ball(tuple(map(float, e["colour"])), tuple(map(float, e["white"])), float(e["pupil_mm"]), float(radius))
 

@@ -55,6 +55,8 @@ Wrinkles for people made in the app and for bodies without the maps; displacemen
 - **Lips of people made in the app** touch at rest (the artists' mouths stood up to 0.8 mm open, a black line), and the iris fades into
   the white over 0.6 mm instead of ending in steps.
 - **Blotches on people made in the app**: colour that varies over a few millimetres is down by 40 %; a woman's forehead varied twice as much as Kestrel's.
+- **Milky eyes from the side**: the flat iris had a gloss of its own and mirrored the key light. The iris now has none; the cornea and the
+  white keep theirs (made people and the creator's characters).
 - **Speed of skin with our own relief** (pores, furrows, ridges): the relief was worked out at every step of the light under the skin.
   Now only where a ray is in the thin layer that holds it (`clear_of_relief`, `relief_g` in `field.slang`); the surface found is the same.
 - **Open:** lower lip and under the eyes a little shinier than Character Creator's, a darker line between the lips, lip grooves

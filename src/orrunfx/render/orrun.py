@@ -671,19 +671,23 @@ EYE = ("eye", "iris", "sclera")
 
 
 def _eyes(b: _Builder, name: str, ball, cap, places) -> None:
-    """Eyeballs with their irises (``ball``, a store) and a clear cornea over each (``cap``), at ``places`` (3x4 to world)."""
+    """Eyeballs with their irises (``ball``, the two stores of ``skin_eyes.ball``) and a clear cornea over each (``cap``), at
+    ``places`` (3x4 to world)."""
     from orrunrender.principled import Principled
 
-    b.worn.append(ball)
-    if (id(ball), True) not in b.sets:
-        b.sets[(id(ball), True)] = brickset_from_store(ball, tiles=True)
-    eye = b.sc.add_material(albedo=(0.7, 0.65, 0.6), name=f"{name}.eye", bsdf=Principled(
-        roughness=0.35, ior=1.376, coat_weight=0.6, coat_roughness=0.06, coat_ior=1.336))
+    wet = Principled(roughness=0.35, ior=1.376, coat_weight=0.6, coat_roughness=0.06, coat_ior=1.336)
+    parts = []
+    for st, what, bsdf in zip(ball, ("eye", "iris"), (wet, Principled(specular_ior_level=0.0)), strict=True):
+        b.worn.append(st)
+        if (id(st), True) not in b.sets:
+            b.sets[(id(st), True)] = brickset_from_store(st, tiles=True)
+        parts.append((what, b.sets[(id(st), True)], b.sc.add_material(albedo=(0.7, 0.65, 0.6), name=f"{name}.{what}", bsdf=bsdf)))
     clear = b.sc.add_material(albedo=(1.0, 1.0, 1.0), name=f"{name}.cornea", bsdf=Principled(
         roughness=0.0, ior=1.376, transmission_weight=1.0, thin_walled=True))
     P, T, N = cap
     for j, m in enumerate(places):
-        b.sc.add_field(f"{name}.eye{j}"[:NAME_LIMIT], b.sets[(id(ball), True)], material=eye, matrix=m)
+        for what, bricks, mat in parts:
+            b.sc.add_field(f"{name}.{what}{j}"[:NAME_LIMIT], bricks, material=mat, matrix=m)
         b.mesh(f"{name}.cornea{j}", P @ m[:, :3].T + m[:, 3], T, clear, normals=N @ m[:, :3].T)
 
 
