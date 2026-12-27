@@ -183,7 +183,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         if q.name == "front_r":
             q.curves = [(e, -c, vc, -a, va) for e, c, vc, a, va in q.curves]  # (mirrored)
     if o.character and out.garments and p.sides != "open" and not mat.startswith("mail"):
-        round_what_is_under(f, b, panels, z_of, under)
+        round_what_is_under(f, b, panels, z_of, max(under, 0.5 * gap - 0.01))  # (clear of its own sleeves too)
     back_of = {"l": "n", "r": "p"}  # the back's +u is the wearer's right
     for s, (pn, e) in sides.items():
         if p.sides != "open":
@@ -283,13 +283,13 @@ def _hood(o, f, mat, run, z_top: float, panels: list, seams: list, prof, gap: fl
     prof.add(lambda vv: z_top + gap + np.asarray(vv), lambda vv: np.full(np.shape(vv), r_hood), np.linspace(0.0, Hh, 20))
 
 
-ROOM = 0.02  # between a top's open sides and the arm outside them as it starts [m]
+ROOM = 0.01  # between a top's open sides and the arm outside them as it starts [m]
 
 
 def round_what_is_under(f, b, panels: list[Panel], z_of, under: float = 0.0) -> None:
     """Start a top's front and back all but meeting at the sides, or, where an arm comes out between them, reaching as far round as the
-    arm's inner side: wide trousers would hang out through the open sides, and be sewn in outside. Sewing draws them in. (Mail can't start
-    stretched.)"""
+    inner side of the arm, or of the sleeve round it (``under``: how thick that is). Wide trousers would hang out through the open sides,
+    and be sewn in outside. Sewing draws them in. (Mail can't start stretched.)"""
     at = np.linspace(0.0, b.va, 13)
     z = np.asarray(z_of(at))
     inner = np.full(len(at), np.inf)  # how far out the arms' inner sides are at each height

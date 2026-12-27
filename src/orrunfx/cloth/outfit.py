@@ -862,7 +862,8 @@ def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     if o.character and out.garments and not mat.startswith("mail"):
         from . import tailor
 
-        tailor.round_what_is_under(f, b, panels, z_of)
+        own = max(lay_sleeve(p, f, b, s)[2] for s in ("l", "r")) if p.sleeves != "none" else 0.0
+        tailor.round_what_is_under(f, b, panels, z_of, own)
     # front +u is the character's left (+x); back +u is the right
     seams = [
         Seam("front", E["side_p"], "back", E["side_n"]), Seam("front", E["side_n"], "back", E["side_p"]),

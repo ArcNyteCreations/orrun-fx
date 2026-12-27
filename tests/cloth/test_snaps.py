@@ -119,7 +119,8 @@ def test_a_buttoned_front_is_free_to_move_and_opens(vulkan, monkeypatch):
         e.step(4)
         c = e.sim.solvers["cloth"]
         assert np.abs(c.positions(g.name) - sewn).max() > 0.005
-        assert max(c.snap_state(n.name)["gap"] for n in e.scene.snaps) < 0.004
+        # the halves rest on each other, 3 mm of wool apart; a snap that has let go stands 13 mm open and more
+        assert max(c.snap_state(n.name)["gap"] for n in e.scene.snaps) < 0.003 + 0.002
         e.step(14)
         assert max(c.snap_state(n.name)["gap"] for n in e.scene.snaps) > 0.03
     finally:
