@@ -867,9 +867,11 @@ void colliders(Solid* s, int v, float3 x, bool first, inout float3 f, inout floa
             if (hit.sign < 0.0) { n = -n; sd = -dl; }  // inside the body: push out along the outward normal
             float3 cv = u * ld(s.cmesh_vel, a) + w * ld(s.cmesh_vel, b) + (1.0 - u - w) * ld(s.cmesh_vel, c);
             if (sd < r)
+            {
                 g_skin = true;
                 contact_term(s, sd, n, 1.0, dx - cv * pc.h, r, body_mu(s, a), f, H);
                 g_skin = false;
+            }
         }
     }
     if (!g_apart) return;
