@@ -55,8 +55,8 @@ def stretched(g, gm, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     from . import materials
     from .pattern import shrunk
 
-    t, opens = np.asarray(gm.triangles), np.array([(f.open_weft, f.open_warp) for f in (materials.sheet(p.material) for p in g.panels)])
-    rest = shrunk(gm, g) * opens[np.asarray(gm.vertex_panel)]  # mail is stretched only once its rings are open
+    t, opens = np.asarray(gm.triangles), np.array([(f.open_weft * (1.0 + f.lock), f.open_warp * (1.0 + f.lock)) for f in (materials.sheet(p.material) for p in g.panels)])
+    rest = shrunk(gm, g) * opens[np.asarray(gm.vertex_panel)]  # mail is stretched only once its rings are fully open: it hangs from there
     e = np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1), axis=0)
     long = np.linalg.norm(rest[e[:, 0]] - rest[e[:, 1]], axis=1)
     return e, np.linalg.norm(x[e[:, 0]] - x[e[:, 1]], axis=1) / np.maximum(long, 1e-9) - 1.0
