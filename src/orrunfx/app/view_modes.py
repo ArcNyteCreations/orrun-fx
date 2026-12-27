@@ -41,7 +41,8 @@ HEAT_QUANTITIES = {
     "smoke": ("Smoke", "", "Smoke by its density"),
     "temperature": ("Temperature", "\u00b0C", "Heat or cold the sims leave on models, hot liquid and gas, in degrees C"),
 }
-COLOR_BY = {"object": ("By Object", "Each object its own shade of its solver's colour"),
+COLOR_BY = {"own": ("Own Colours", "Everything in its own colour, look or paint, with no light on it"),
+            "object": ("By Object", "Each object its own shade of its solver's colour"),
             "solver": ("By Solver", "One colour per solver, as Find's icons show it")}
 
 # viridis (matplotlib, CC0), ten even stops: perceptually even and readable with every common colour blindness

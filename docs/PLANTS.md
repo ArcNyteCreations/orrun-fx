@@ -140,6 +140,8 @@ you made yourself is solved the first time it is drawn far away.
 
 In the app a forest too large to draw as it is keeps each different tree once on the graphics card, and draws it wherever it stands. Every
 tree and every branch of leaves gets as much detail as it is large on screen, about 4 million triangles in all, picked again as you move.
+Copies of hard things (machines, stones, buildings) are drawn the same way, but keep their shape: a lighter version is used only where
+its surface lies less than half a pixel from the real one.
 The Rendered view traces the same copies as a final does.
 
 A wood is made ready once for a final. The frames after it, a second camera and the other eye of a 3D pair use what is on the graphics

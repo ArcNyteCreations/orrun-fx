@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Lit on Vulkan: the viewport's film look (``shaders/film.slang``), the GL viewport's ``gl_film`` ported.
 
-Per view: a shadow map from the key light (everything that casts: meshes, the traced field, grains as spheres),
+Per view: a shadow map from the strongest sun (everything that casts: meshes, the traced field, grains as spheres),
+those of the other lamps where something changed (``lamps.py``),
 the opaque scene in linear HDR (cyclorama sky, shadowed ground, PBR surfaces, the far tank walls), clouds, falling
 drops, smoke and fire over it, the near tank walls, then AgX into the frame's 8-bit target with the
 scene's depth (so selection, wires and handles drawn after still hide behind things). Small views render at 2x
@@ -17,6 +18,7 @@ import numpy as np
 
 from ...weather.falling import view_cone
 from .geometry import look_at, ortho
+from .lamps import LampShadows, lamp_set
 from .raster import State, film_block_defaults, vk_proj
 
 # viewport-only settings (linear light, before AgX); the widget's film_look holds msaa / shadow / supersample
@@ -55,6 +57,7 @@ class FilmPass:
         self.dev = raster.dev
         self.look = studio_look()
         self.key_point = (0.0, 0.0, 1.0)  # where the key is judged: the lit stage's centre, set each frame
+        self.lamps = LampShadows(raster)
         self.software = software_device(self.dev)
         self.size = (0, 0)
         self.shadow_n = 0
@@ -70,19 +73,36 @@ class FilmPass:
         forced = on is not None and want
         return 2 if want and (forced or not self.software) and w * h <= SUPERSAMPLE_MAX_PX else 1
 
-    def _key(self):
-        """Lit's shadowed key: the brightest lamp at the stage centre, or a physical sky's sun when brighter."""
-        key = self.look.key_light(self.key_point)
-        w = self.look.world
-        if w.kind == "sky":
-            from ...look import lighting as LG
-            from ...look import sky as S
+    def _sun(self, lights):
+        """(the lamp or None, way towards it, colour) of the strongest sun, moon or physical sky's sun, or None. It lights
+        surfaces through the large shadow map; every other lamp is a row of lamps.py."""
+        suns = [li for li in lights if li.kind == "sun" and li.effective_power() > 0.0]
+        li = max(suns, key=lambda li: li.effective_power(), default=None)
+        sky = self._sky_sun()
+        if sky is not None and (li is None or sum(sky[1]) / 3.0 > li.effective_power()):
+            return (None, *sky)
+        return None if li is None else (li, li.towards(), li.radiance_scale())
 
-            sun = S.sun_light(LG.sky_settings(w))
-            if sun is not None and (key is None or sun["strength"] > sum(key[1]) / 3.0):
-                d = sun["direction"]
-                key = ((-d[0], -d[1], -d[2]), tuple(c * sun["strength"] for c in sun["color"]))
-        return key
+    def _sky_sun(self):
+        """(way towards it, colour) of a physical sky's sun, or None."""
+        w = self.look.world
+        if w.kind != "sky":
+            return None
+        from ...look import lighting as LG
+        from ...look import sky as S
+
+        sun = S.sun_light(LG.sky_settings(w))
+        if sun is None:
+            return None
+        d = sun["direction"]
+        return (-d[0], -d[1], -d[2]), tuple(c * sun["strength"] for c in sun["color"])
+
+    def _key(self):
+        """The one light that clouds, smoke and falling drops get: the brightest lamp at the stage centre, or a
+        physical sky's sun when brighter."""
+        key = self.look.key_light(self.key_point)
+        sun = self._sky_sun()
+        return sun if sun is not None and (key is None or sum(sun[1]) > sum(key[1])) else key
 
     def key_dir(self):
         key = self._key()
@@ -105,6 +125,13 @@ class FilmPass:
         else:
             cols = (w.color, w.color, w.color)
         return tuple(tuple(k * c for c in col) for col in cols)
+
+    def _softbox(self) -> float:
+        """How bright the studio's own soft light shines in what mirrors the sky: only a studio backdrop has one."""
+        w = self.look.world
+        if w.kind != "gradient" or (self.look.night is not None and self.look.night.enabled):
+            return 0.0
+        return min(float(w.strength), 1.0)
 
     def cloud_sky(self) -> tuple[float, float, float]:
         """The sky's light on clouds: in its own blue, which makes up for the warmth of the sun on them."""
@@ -156,15 +183,21 @@ class FilmPass:
         tank = view_widget.scene.tank if view_widget.scene is not None else None
         centre, radius = light_radius(tank.lo if tank else None, tank.hi if tank else None,
                                       max(1.0, cam.distance * 0.8))
+        b = view_widget.lit_bounds()
         if tank is None:
-            b = view_widget.lit_bounds()
             if b is not None:
                 centre, radius = light_radius(*b, 1.0)
             else:
                 centre = np.asarray(cam.target, float)
         self.key_point = tuple(float(x) for x in np.asarray(centre, float))
-        L = np.asarray(self.key_dir(), float)
+        lights = [*self.look.lights, *self.look.moon_lights()]  # (moon_lights makes new ones at every call)
+        sun = self._sun(lights)
+        K = np.asarray(self.key_dir(), float)  # the light of clouds and smoke
+        K /= np.linalg.norm(K)
+        L = K if sun is None else np.asarray(sun[1], float)
         L /= np.linalg.norm(L)
+        lamps = lamp_set(lights, sun[0] if sun is not None else None,
+                         *(light_radius(*b, 1.0) if b is not None else (centre, radius)))
         up = (0.0, 0.0, 1.0) if abs(L[2]) < 0.99 else (0.0, 1.0, 0.0)
         light_view = look_at(np.asarray(centre, float) + L * radius * 2.0, centre, up)
         light_proj = ortho(-radius, radius, -radius, radius, 0.01, radius * 4.0)
@@ -173,40 +206,57 @@ class FilmPass:
         vk_p = vk_proj(proj)
         floor = self.look.floor or self.look.material("concrete")
         f4 = spy.float4
-        block = film_block_defaults(spy, self.t["shadow"], R.shadow_sampler(), R.no_wet_map())
+        block = film_block_defaults(spy, self.t["shadow"], R.shadow_sampler(), R.no_wet_map(), R.no_lamps())
         block.update({
             "light_vp": spy.float4x4(light_vp.astype(np.float32)),
             "inv_view_proj": spy.float4x4(np.linalg.inv(vk_p @ view).astype(np.float32)),
             "inv_view": spy.float4x4(np.linalg.inv(view).astype(np.float32)),
             "inv_proj": spy.float4x4(np.linalg.inv(vk_p).astype(np.float32)),
             "zenith": f4(*zen, 0), "horizon": f4(*hor, 0), "ground": f4(*gnd, 0),
-            "key_dir": f4(*L, 0), "key_col": f4(*self.key_col(), 0),
+            "key_dir": f4(*L, 0),
             "ground_centre": f4(*(float(v) for v in (cam.target if cam.ortho else eye)[:2]), float(view_widget.ground_height()),
                                 max(6.0, cam.distance * 6)),
             "ground_albedo": f4(*floor.base_color, 1.0 if view_widget.show_grid else 0.0),
             "proj_xy": f4(float(proj[0, 0]), float(proj[1, 1]), 1.0 / W, 1.0 / H),
             "shadow_texel": 1.0 / shadow_n, "shadow_offset": shadow_offset(radius, shadow_n),
             "exposure": float(self.look.exposure_scale() * 2.0 ** view_widget.weather_view.stops()), "fade": max(1.5, cam.distance * 1.2) * 4.0,
-            "ss": int(ss), "fxaa": int(ss == 1), "has_shadow": 1,
-            "studio": 0.0 if self.look.night is not None and self.look.night.enabled else 1.0})
+            "ss": int(ss), "fxaa": int(ss == 1), "has_shadow": int(sun is not None and (sun[0] is None or sun[0].cast_shadow)),
+            "studio": self._softbox()})
         weather = view_widget.weather_view
         block.update(weather.wet_block(spy, self.dev), haze=weather.haze())
         key = self.key_col()  # (clouds are lit by the whole key; what lies under them by what gets through)
         block["sun_ground"] = weather.sun_share(centre, L)
-        block["key_col"] = f4(*(c * block["sun_ground"] for c in key), 0)
+        block["key_col"] = f4(*(c * block["sun_ground"] for c in (sun[2] if sun is not None else (0.0, 0.0, 0.0))), 0)
+        block["haze_col"] = f4(*(c * block["sun_ground"] for c in key), 0)
         R.end()  # the widget's pass: Lit draws into its own targets first
         saved = (R._frame, R._viewport, R.size, R._formats)
         R.film_block = block
         try:
             # 1. shadow map: everything that casts
+            grains = view_widget.grain_points()
+
+            def cast(along, pixel=None):
+                view_widget._film_draw(prog="depth", state=State(bias=2.0), shadow_dir=along, shadow_pixel=pixel)
+                for gpts, gradius, _ in grains:
+                    R.spheres(gpts, None, gradius, (0, 0, 0), (0, 0, 0), (0, 0, 1), prog="sphere_shadow",
+                              state=State(bias=2.0))
+
             R.begin_targets(enc, [], self.t["shadow"])
             R.set_camera(light_view, light_proj, centre + L * radius * 2.0, L)
-            view_widget._film_draw(prog="depth", state=State(bias=2.0), shadow_dir=-L)
-            grains = view_widget.grain_points()
-            for gpts, gradius, _ in grains:
-                R.spheres(gpts, None, gradius, (0, 0, 0), (0, 0, 0), (0, 0, 1), prog="sphere_shadow",
-                          state=State(bias=2.0))
+            if block["has_shadow"]:
+                cast(-L)
             R.end()
+            casters: list = []
+            if any(lamps.views):
+                R.note = casters
+                try:
+                    cast(None)
+                finally:
+                    R.note = None
+            self.lamps.update(enc, lamps, casters, cast, whole=bool(getattr(view_widget, "_picture", False)), fine=not self.software)
+            block.update(self.lamps.block(lamps, block["exposure"]))
+            if self.lamps.waiting:
+                view_widget.update()
             # 2. the opaque scene in HDR
             R.begin_targets(enc, [self.t["hdr"], self.t["nrm"]], self.t["depth"])
             R.set_camera(view, proj, eye, L)
@@ -229,7 +279,7 @@ class FilmPass:
             # 3. weather: the clouds, or the haze of falling drops; then the drops round the camera
             mid = tuple((a + b) / 2 for a, b in zip(zen, hor, strict=True))
             weather.draw_clouds(enc, self.t["hdr"], self.t["depth"], (0, 0, W, H), np.linalg.inv(vk_p @ view), eye,
-                                L, key, self.cloud_sky(), linear=True, floor=tuple(floor.base_color))
+                                K, key, self.cloud_sky(), linear=True, floor=tuple(floor.base_color))
             if block["haze"] > 0.0:
                 R.begin_targets(enc, [self.t["hdr"]], self.t["spare_depth"], load=True)
                 R._draw("haze", State(blend=True, depth_test=False, depth_write=False), 3, {},
@@ -247,7 +297,7 @@ class FilmPass:
             vol = view_widget.gas_volume()
             if vol is not None:
                 view_widget._gas_pass().draw(
-                    enc, vol, self.t["hdr"], self.t["depth"], (0, 0, W, H), np.linalg.inv(vk_p @ view), eye, L,
+                    enc, vol, self.t["hdr"], self.t["depth"], (0, 0, W, H), np.linalg.inv(vk_p @ view), eye, K,
                     key, mid, linear=True,
                     floor=tuple(floor.base_color))
             # 4. the near glass over it, then AgX into the widget's target

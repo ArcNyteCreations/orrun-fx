@@ -15,6 +15,7 @@ cavity and outline), depth (d32).
 
 from __future__ import annotations
 
+import zlib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -93,6 +94,11 @@ class Raster:
         self.view = self.proj = self.view_proj = np.eye(4)
         self.eye = np.zeros(3)
         self.draws = 0
+        self.triangles = 0  # mesh triangles drawn since someone set it to 0
+        self.pick: Any = None  # copies -> the ones a lamp's shadow view sees, in place of the camera's choice (lamps.py)
+        self.cull: np.ndarray | None = None  # a view-projection: meshes wholly outside it are not drawn (lamps.py)
+        self.note: list | None = None  # while set, draws are written down here instead of drawn: what casts shadows
+        self._boxes: dict[tuple, tuple] = {}  # (min, max) of kept meshes, by name and range, with their owner
 
     # -- resources ---------------------------------------------------------------------------------------------
     def _program(self, name: str):
@@ -198,8 +204,50 @@ class Raster:
             spy = self.spy
             sm = self.dev.create_texture(format=spy.Format.r32_float, width=1, height=1,
                                          usage=spy.TextureUsage.shader_resource, data=np.ones((1, 1), np.float32))
-            self._film_default = film_block_defaults(spy, sm, self.shadow_sampler(), self.no_wet_map())
+            self._film_default = film_block_defaults(spy, sm, self.shadow_sampler(), self.no_wet_map(), self.no_lamps())
         return self._film_default
+
+    def no_lamps(self) -> dict:
+        """The film block's lamp fields for a scene without lamps."""
+        if getattr(self, "_no_lamps", None) is None:
+            spy = self.spy
+            one = self.static_buffer(np.zeros((8, 4)), cols=4)
+            maps = self.dev.create_texture(type=spy.TextureType.texture_2d_array, format=spy.Format.r32_float, width=1,
+                                           height=1, array_length=2, usage=spy.TextureUsage.shader_resource)
+            self._no_lamps = {"lamp_n": 0, "lamp_least": 0.0, "lamp_side": 1.0, "lamp_rows": one, "lamp_views": one,
+                              "lamp_maps": maps}
+        return self._no_lamps
+
+    def _noted(self, owner: tuple, *values) -> bool:
+        """Write a draw down instead of drawing it, while ``note`` is set: the arrays it is made of and the rest."""
+        if self.note is None:
+            return False
+        self.note.append((owner, values))
+        return True
+
+    def _outside(self, keep: tuple | None, pos, idx, first: int, count: int | None, model) -> bool:
+        """Whether a kept mesh lies wholly outside ``cull``."""
+        if self.cull is None or keep is None or not len(pos):
+            return False
+        key = (keep[0], first, count)
+        got = self._boxes.get(key)
+        if got is None or len(got[0]) != len(keep[1]) or any(a is not b for a, b in zip(got[0], keep[1], strict=True)):
+            p = np.asarray(pos)
+            if count is not None or first:
+                rows = np.asarray(idx).ravel()[first:None if count is None else first + count] if idx is not None else \
+                    slice(first, None if count is None else first + count)
+                p = p[rows]
+            if not len(p):
+                return True
+            if len(self._boxes) > 4096:
+                self._boxes.clear()
+            got = self._boxes[key] = (keep[1], p.min(0), p.max(0))
+        lo, hi = got[1], got[2]
+        c = np.array([[x, y, z, 1.0] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])])
+        q = c @ (self.cull if model is None else self.cull @ np.asarray(model, float)).T
+        w = q[:, 3]
+        return bool((q[:, 0] > w).all() or (q[:, 0] < -w).all() or (q[:, 1] > w).all() or (q[:, 1] < -w).all()
+                    or (q[:, 2] > w).all() or (q[:, 2] < 0.0).all())
 
     def no_wet_map(self):
         """The wet-ground map of a scene without weather."""
@@ -261,8 +309,10 @@ class Raster:
         """Start the pass on ``color`` / ``normal`` / ``depth`` textures (cleared unless ``load``)."""
         self.begin_targets(enc, [color, normal], depth, [clear, (0.0, 0.0, 0.0, 0.0)], load)
 
-    def begin_targets(self, enc, colors, depth, clears=None, load: bool = False, clear_depth: bool | None = None):
-        """Start a pass on any colour targets (none: depth only, a shadow map) and a depth target (or None)."""
+    def begin_targets(self, enc, colors, depth, clears=None, load: bool = False, clear_depth: bool | None = None,
+                      layer: int | None = None):
+        """Start a pass on any colour targets (none: depth only, a shadow map) and a depth target (or None;
+        ``layer``: one of an array's)."""
         spy = self.spy
         self.enc = enc
         ref = colors[0] if colors else depth
@@ -270,7 +320,7 @@ class Raster:
         op = spy.LoadOp.load if load else spy.LoadOp.clear
         dop = op if clear_depth is None else (spy.LoadOp.clear if clear_depth else spy.LoadOp.load)
         clears = clears or [(0.0, 0.0, 0.0, 0.0)] * len(colors)
-        under = {"depth_stencil_attachment": {"view": depth.create_view({}), "depth_load_op": dop, "depth_store_op": spy.StoreOp.store,
+        under = {"depth_stencil_attachment": {"view": depth.create_view({}) if layer is None else depth.create_view(layer=layer, layer_count=1), "depth_load_op": dop, "depth_store_op": spy.StoreOp.store,
                                               "depth_clear_value": 1.0}} if depth is not None else {}
         self.rp = enc.begin_render_pass({
             "color_attachments": [{"view": c.create_view({}), "load_op": op, "store_op": spy.StoreOp.store,
@@ -404,6 +454,15 @@ class Raster:
             inside = (q[:, 0] | q[:, 1] << 8 | q[:, 2] << 16).astype(np.float32)
         if heat is not None:
             keep, extra = None, (0.0, -1.0, float(heat[0]), float(heat[1]))
+        if self.note is not None:
+            place = None if model is None else np.asarray(model, float).tobytes()
+            if keep is not None:
+                self._noted(keep[1], keep[0], first, count, place)
+            else:
+                self._noted((), print_of(pos), print_of(idx), first, count, place)
+            return
+        if self._outside(keep, pos, idx, first, count, model):
+            return
         if keep is not None:
             def make():
                 bufs = [self.static_buffer(pos, cols=3), self.static_buffer(nrm, cols=3)]
@@ -417,6 +476,7 @@ class Raster:
             bi = self.buffer(np.asarray(idx).ravel(), np.uint32) if idx is not None else None
             bv = self.buffer(inside) if inside is not None else None
         n = (np.asarray(idx).size if idx is not None else len(pos)) if count is None else count
+        self.triangles += int(n) // 3
         d = {"model": np.eye(4) if model is None else model, "base": (*base[:3], 1.0 - veil), "first": first,
              "indexed": int(bi is not None),
              "stripes": (2 if heat is not None else 3 if rgb is not None else 1) if bv is not None else 0, "lighting_override": int(flat),
@@ -430,16 +490,25 @@ class Raster:
         self._draw(prog, state, int(n), d, blocks)
 
     def copies(self, c, picked, *, base=(1, 1, 1), own: bool = True, veil: float = 0.0, state: State = OPAQUE, flat: bool = False,
-               name: str = "copies", prog: str = "mesh", extra=(0.0, -1.0, 0.0, 0.0)) -> None:
-        """The copies ``picked`` of ``c`` (core/copies_draw), in colours of their ``own`` or all in ``base``."""
+               name: str = "copies", chosen: str = "", prog: str = "mesh", extra=(0.0, -1.0, 0.0, 0.0)) -> None:
+        """The copies ``picked`` of ``c`` (core/copies_draw), in colours of their ``own`` or all in ``base``. ``name``: what ``c`` is
+        kept under on the card, ``chosen``: what this choice of its copies is (that name's own if not given)."""
+        if self._noted((c,)):  # (which copies are drawn follows the camera: no new shadows for that)
+            return
+        if self.pick is not None:
+            picked = self.pick(c)
         if not picked.draws:
             return
+        self.triangles += sum(n * k for _, n, _, k in picked.draws)
         P, N, I, C, M = self.kept(name, (c,), lambda: (
             self.static_buffer(c.P, cols=3), self.static_buffer(c.N, cols=3), self.static_buffer(c.T.ravel(), np.uint32),
             self.static_buffer(c.rgb), self.static_buffer(c.M, cols=4)))
         toned = {} if c.tone is None else {"tone": self.kept(name + "_tone", (c,), lambda: (self.static_buffer(c.tone, cols=4),))[0]}
-        which, grown = self.kept(name + "_picked", (picked,), lambda: (
-            self.static_buffer(picked.rows, np.uint32), self.static_buffer(picked.grown)))
+        if self.pick is not None:
+            which, grown = self.buffer(picked.rows, np.uint32), self.buffer(picked.grown)
+        else:
+            which, grown = self.kept(chosen or name + "_picked", (picked,), lambda: (
+                self.static_buffer(picked.rows, np.uint32), self.static_buffer(picked.grown)))
         self._draw(prog, state, 1, {
             "base": (*base[:3], 1.0 - veil), "tint": (*base[:3], 0.0 if own else 1.0), "indexed": 1, "stripes": 3, "lighting_override": int(flat),
             "extra": extra, "fine": 1.0, "pos": P, "nrm": N, "idx": I, "val": C, "copies": 2 if toned else 1, "place": M, "which": which, "grown": grown, **toned},
@@ -463,7 +532,7 @@ class Raster:
         """Round sprites with true depth (particles, smoke, debris). mode 0: deep to foam by value, 1: Heatmap's
         ramp over ``rng``, 2: flat deep."""
         pos = np.asarray(pos)
-        if not len(pos):
+        if not len(pos) or (self.note is not None and self._noted((), print_of(pos), float(radius))):
             return
         d = {"pos": self.buffer(pos, cols=3), "extra": (float(radius), float(mode), *map(float, rng)),
              "tint": deep, "foam": foam, "centre": light_view, "alpha": alpha}
@@ -537,6 +606,8 @@ class Raster:
         mottle scale m, mottle amount, second colour[, snow (F0, micro depth m, glints per m^2, micro scale m),
         wrap rgb]) of the surface's own material; None: the film's roughness. Textures read through the store's rest
         offsets (MPM) where it has them. The field's paint shows in Solid and Lit (a picture's own textures in Lit only)."""
+        if self._noted((live.packed,)):
+            return
         spy = self.spy
         pack = getattr(live, "paint", None)
         if mode not in (0, 3) or look or not paint or (pack is not None and mode == 0 and not pack.painted):
@@ -578,7 +649,15 @@ class Raster:
         self._draw("field", st, 36, {"base": (*base[:3], 1.0)}, {"V": v})
 
 
-def film_block_defaults(spy, shadow_map, shadow_cmp, wet_map) -> dict:
+def print_of(a) -> tuple | None:
+    """A fingerprint of an array's values, for the ones made anew each frame."""
+    if a is None:
+        return None
+    a = np.ascontiguousarray(a)
+    return a.shape, zlib.crc32(a.view(np.uint8).reshape(-1) if a.size else b"")
+
+
+def film_block_defaults(spy, shadow_map, shadow_cmp, wet_map, lamps: dict) -> dict:
     """Every field of film.slang's Film block, neutral: no shadow, a grey studio sky."""
     eye4 = spy.float4x4(np.eye(4, dtype=np.float32))
     g = (0.5, 0.5, 0.5, 0.0)
@@ -590,7 +669,8 @@ def film_block_defaults(spy, shadow_map, shadow_cmp, wet_map) -> dict:
             "metallic": 0.0, "linear_base": 0.0, "exposure": 1.0, "fade": 10.0, "ss": 1, "fxaa": 0, "has_shadow": 0,
             "studio": 1.0, "pad": 0.0, "shadow_map": shadow_map, "shadow_cmp": shadow_cmp,
             "wet_lo": spy.float4(0, 0, 1, 1), "wet_n": spy.int4(1, 1, 0, 0), "wet_out": 0.0, "haze": 0.0, "ripple": spy.float2(0, 0),
-            "sun_ground": 1.0, "snow_out": 0.0, "snow_col": spy.float4(*g), "wet_map": wet_map}
+            "sun_ground": 1.0, "snow_out": 0.0, "snow_col": spy.float4(*g), "wet_map": wet_map,
+            "haze_col": spy.float4(0, 0, 0, 0), **lamps}
 
 
 def make_targets(device, width: int, height: int, color_format: str = COLOR_FORMAT):

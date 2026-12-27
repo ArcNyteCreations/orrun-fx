@@ -389,7 +389,7 @@ class ViewportControls(ViewPanes):
         # matcap, matcap tinted by the object's colour or not, cavity (ridges and valleys) and outline
         self.solid_light = "studio"
         self.heat_quantity = "speed"  # Heatmap: what it colours by (view_modes.HEAT_QUANTITIES)
-        self.color_by = "object"  # Color: a shade per object, or one colour per solver
+        self.color_by = "own"  # Color: everything's own colour, a shade per object, or one colour per solver
         self.matcap = "Clay"
         self.matcap_tint = False
         self.cavity = False
@@ -420,6 +420,8 @@ class ViewportControls(ViewPanes):
         self.view_options: dict = {}
         self.free_camera = self.camera
         self.outlined: frozenset = frozenset()  # the selected object: its id and its nodes' (set_outlined)
+        self.picked_copy: tuple | None = None  # (node, copy): the one of its copies that was clicked (core/copies_draw)
+        self._copy_hit: tuple | None = None  # the same for the ray looked at last
         self.outlined_each: tuple = ()  # the same, one set of names for each selected thing
         self.plain = False  # True while the view is taken as pictures: no handles, camera frames or names over it
         self.picture_area = None  # set by the Stage: () -> QRect of the view that nothing covers
@@ -495,7 +497,7 @@ class ViewportControls(ViewPanes):
         self.update()
 
     def set_color_by(self, by: str) -> None:
-        """Color mode: one shade per object, or one colour per solver."""
+        """Color mode: everything's own colour, one shade per object, or one colour per solver."""
         if by not in VM.COLOR_BY:
             raise ValueError(f"unknown colour grouping {by!r}")
         self.color_by = by
@@ -511,11 +513,13 @@ class ViewportControls(ViewPanes):
         return cached[2], cached[3]
 
     def mode_colour(self, kind: str, name: str | None = None) -> tuple | None:
-        """The flat colour a view mode gives an object of this kind, or None to draw it as Solid would: Color's
-        object or solver colour, Wire's edge colour, Heatmap's no-data grey."""
+        """The flat colour a view mode gives an object of this kind, or None to draw it in its own colours: Color's
+        object or solver colour (None by Own Colours), Wire's edge colour, Heatmap's no-data grey."""
         if self.shading == "color":
-            if self.color_by == "object" and (own := MK.colour_of(self.scene, name)) is not None:
+            if self.color_by != "solver" and (own := MK.colour_of(self.scene, name)) is not None:
                 return own
+            if self.color_by == "own":
+                return None
             index = self.object_index(kind, name) if name is not None and self.color_by == "object" else 0
             return VM.object_colour(kind, index, self.color_by)
         if self.shading == "wire":
@@ -552,6 +556,9 @@ class ViewportControls(ViewPanes):
     def object_index(self, kind: str, name: str) -> int:
         """Where an object sits among the objects of its kind (Color's shade per object). The names are listed
         once per scene and frame, not per draw."""
+        if kind == "geo":
+            shown = [m.label for m in (self.overlay_display, *self.overlay_effects) if m is not None]
+            return shown.index(name) if name in shown else 0
         sc, snap = self.scene, self.snapshot
         cache = self.__dict__.setdefault("_object_index", {})
         hit = cache.get(kind)
@@ -677,6 +684,8 @@ class ViewportControls(ViewPanes):
         if each != self.outlined_each:
             self.outlined_each = each
             self.outlined = frozenset().union(*each)
+            if self.picked_copy is not None and self.picked_copy[0] not in self.outlined:
+                self.picked_copy = None
             self.update()
 
     @property
@@ -1642,6 +1651,7 @@ class ViewportControls(ViewPanes):
             if self.empties and (picture := self.picture_at(o, d, near)) is not None:
                 node = self.shape_node(picture) or picture
             if node is not None:  # the field node that made the surface under the cursor
+                self.picked_copy = self._copy_hit if self._copy_hit is not None and self._copy_hit[0] == node else None
                 self.on_pick_node(node)
                 if self.tool != "select" and not self.extend and self.on_drag_object is not None:
                     self.on_drag_object(self.tool)
@@ -1683,8 +1693,12 @@ class ViewportControls(ViewPanes):
         displayed object's mesh, the last node of any other object."""
         from .picking import ray_triangle_hit, shape_of
 
-        out = None
+        out = self._copy_hit = None
         for m in (self.overlay_display, *self.overlay_effects):
+            if m is not None and m.copies is not None and m.label and not self._node_locked(m.label, skip):
+                got = m.copies.hit(o, d)
+                if got is not None and (near is None or got[0] < near):
+                    out, near, self._copy_hit = m.label, got[0], (m.label, got[1])
             if m is None or not len(m.tris):
                 continue
             hit = ray_triangle_hit(o, d, m.points, m.tris)
@@ -1692,7 +1706,7 @@ class ViewportControls(ViewPanes):
                 continue
             node = (shape_of(m, hit[1]) if m is self.overlay_display and self.overlay_field is None else None) or m.label
             if node and not self._node_locked(node, skip):
-                out, near = node, hit[0]
+                out, near, self._copy_hit = node, hit[0], None
         return out, near
 
     def paint_field_label(self, p) -> None:
@@ -2255,7 +2269,7 @@ class Viewport(ViewportControls, QWidget):
                 sub = m.fibres.reshape(-1, 2, 3)[:: step // 2].reshape(-1, 3)
                 for pts, col in O.shade_fibres(sub, m.fibre_rgb[:: step // 2], eye, light):
                     self._segments(p, pts, w, h, QColor.fromRgbF(*col), 1.0)
-            self._segments(p, m.edges, w, h, QColor(TOKENS["geo.display"]), 1.0)
+            self._segments(p, O.shown_edges(m, self.shading), w, h, QColor(TOKENS["geo.display"]), 1.0)
             if m.stream_kind == "mesh" and len(m.tris):  # a streamed mesh: the software view draws a sample's wires
                 t = m.points[m.tris[:: max(1, len(m.tris) // 30_000)]]
                 self._segments(p, t[:, [0, 1, 1, 2, 2, 0]].reshape(-1, 3), w, h, QColor(TOKENS["geo.display"]), 1.0)
