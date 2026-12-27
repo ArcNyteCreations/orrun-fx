@@ -75,3 +75,14 @@ Wrinkles for people made in the app and for bodies without the maps; displacemen
 - W5 Cost on the 4090: at most 10 % more time a frame and 700 MB more memory for a 4K head.
 - W6 Kestrel, Sella and MainCharacter get no hair at eye corners, mouth, nose or feet.
 - W7 A person made in the app: iris 11.8 mm, no lid cuts the cornea in a blink, no lock over the parting; a face picture shows it.
+
+## Results (RTX 4090, 2026-12-26 and 27)
+- **W1, W2, W3** pass in `tests/character/test_wrinkles.py` and `test_import_skin_detail.py`; W1 also on the real exports.
+- **W4, Kestrel:** all six expressions crease in the right place, a left wink only on her left side, no edge of a region or seam shows,
+  and at rest the picture is the same with and without the wrinkles (largest difference 1 of 255). After a smile she goes back to
+  exactly the same resting picture.
+- **W5:** three 1200 px pictures each: median 128.6 s with the wrinkles, 127.9 s without (0.5 %, less than pictures differ among
+  themselves), and 459 MiB more memory.
+- **W7:** the woman made in the app has clear brown eyes from the front and the side, and closed lips. Brightness on her forehead varies
+  about half as much as before (1.05 to 0.44 % over 2 to 6 pixels), on her cheek a fifth to two fifths less.
+- **Speed of skin with relief:** 2.83 s a sample to 0.69 s at 640 px, the same picture.
