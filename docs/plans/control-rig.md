@@ -70,7 +70,9 @@ Bodies made before this have to be made or imported again.
   (-48 % of its volume at one frame). The roll now goes evenly between the frames that know it (`moves.steady_roll`): 13 degrees at most in a walk.
 - *Foot bones on the shin.* They followed the joint named after the foot, which has no turns of its own; the ankle's are below it. In a walk they came
   22 mm out of the app-made woman's skin, now nothing comes out by more than 5.
-- *A kneecap that stays on the shin.* In a deep bend a real one sinks between the knuckles of the thigh bone. Ours came 15 mm out, now 7.
+- *A kneecap that stays on the shin.* In a deep bend a real one sinks between the knuckles of the thigh bone; now ours does too. The skin that is shown still let it
+  out by 15 mm, because the last smoothing draws a sharp bend in. The skin is now kept over the points of the knee and the elbow: 0.6 mm in a squat on one
+  knee of the app-made woman, and a bent knee has its point back.
 - Arms now go out of the trunk after the legs are placed. Before, they were tested against hips and thighs standing straight.
 
 Not built: Blender's Camera Solver, Follow Track, Object Solver, Transform Cache and Geometry Attribute constraints.

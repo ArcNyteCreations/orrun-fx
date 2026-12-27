@@ -13,6 +13,9 @@ from scipy.spatial import KDTree
 
 WIDE = 3  # how many times more smoothing what the flesh adds gets in a crease than the skin's own folds
 LUMP = (0.001, 0.004)  # [m] what sticks out of the smoothed addition by less is the flesh's shape; by more, a crumple
+OVER = 0.002  # [m] skin and fat that stay over a bone's point
+SPREAD = 0.035  # [m] how far round it the skin is lifted with it
+EVEN = 0.015  # [m] how far round a point its lift is evened out
 LONGEST = 2.5  # times its own length an edge of the shown skin may be pulled
 
 
@@ -89,6 +92,69 @@ class Bind:
         by default they stay."""
         off = self.rest if off is None else np.asarray(off, float)
         return off + self.cover[:, None] * (self.rest + self.W @ (np.asarray(x, float) - self.x) - off)
+
+
+class Over:
+    """Keeps the shown skin over the points of a joint's bones: a kneecap, an elbow. The tissue there is thinner than its pieces are
+    large, and smoothing a sharp bend draws the skin in, so a bent knee's cap came through."""
+
+    NEAR = 0.05  # [m] skin farther than this from a bone at rest never lies on it
+
+    def __init__(self, rest, faces, weld, bones: list):
+        """``weld``: the number of each point's place (a texture seam has two points at one). ``bones``: (part, points) at rest."""
+        rest, self.weld = np.asarray(rest, float), weld
+        self.bones = []
+        for part, v in bones:
+            v = np.asarray(v, float)
+            v = v[:: max(1, len(v) // 400)]
+            if not len(v):
+                continue
+            far, _i = KDTree(v).query(rest, distance_upper_bound=self.NEAR)
+            on = np.nonzero(np.isfinite(far))[0]
+            if not len(on):
+                continue
+            f = np.asarray(faces)[np.isin(faces, on).any(1)]
+            deep = -self._height(v, rest, on, f)  # how deep each point lies at rest: one that is nearer to the skin than OVER stays so
+            self.bones.append((part, v, np.clip(deep, 0.0, OVER), on, f))
+
+    def _normals(self, x, f) -> np.ndarray:
+        fn = np.cross(x[f[:, 1]] - x[f[:, 0]], x[f[:, 2]] - x[f[:, 0]])
+        at, n = self.weld[f].ravel(), np.zeros((int(self.weld.max()) + 1, 3))
+        for k in range(3):
+            n[:, k] = np.bincount(at, np.repeat(fn[:, k], 3), len(n))
+        return n / np.maximum(np.linalg.norm(n, axis=1), 1e-20)[:, None]
+
+    def _height(self, q, x, on, f) -> np.ndarray:
+        """How high each point stands over the skin round it [m]; far below where no skin is near."""
+        far, j = KDTree(x[on]).query(q, 3)
+        n = self._normals(x, f)[self.weld[on[j]]]
+        w = 1 / np.maximum(far, 1e-4)
+        high = (np.einsum("qkc,qkc->qk", q[:, None] - x[on[j]], n) * w).sum(1) / w.sum(1)
+        return np.where(far[:, 0] < SPREAD, high, -1.0)
+
+    def __call__(self, x, pose, rounds: int = 8) -> np.ndarray:
+        """The skin ``x`` lifted off the bones. ``pose``: part -> (turn, shift) from rest."""
+        for part, v, thick, on, f in self.bones:
+            R, t = pose[part]
+            q, even = v @ R.T + t, None
+            for _ in range(rounds):
+                need = self._height(q, x, on, f) + thick
+                w = need > 2e-4
+                if not w.any():
+                    break
+                near = KDTree(q[w]).query_ball_point(x[on], SPREAD)
+                lift = np.zeros(len(on))
+                for i, k in enumerate(near):
+                    if k:
+                        d = ((x[on[i]] - q[w][k]) ** 2).sum(1) / SPREAD**2
+                        lift[i] = (need[w][k] * np.maximum(1 - d, 0) ** 2).max()
+                if even is None:  # how much each point listens to those round it, so the lift has no steps
+                    d = KDTree(x[on]).sparse_distance_matrix(KDTree(x[on]), EVEN, output_type="coo_matrix")
+                    even = sp.csr_matrix(((1 - (d.data / EVEN) ** 2) ** 2, (d.row, d.col)), d.shape)
+                    even = sp.diags(1 / np.asarray(even.sum(1)).ravel()) @ even
+                x = x.copy()
+                x[on] += even @ (lift[:, None] * self._normals(x, f)[self.weld[on]])
+        return x
 
 
 class Relax:

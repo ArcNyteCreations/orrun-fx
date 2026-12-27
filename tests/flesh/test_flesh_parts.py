@@ -11,7 +11,7 @@ from orrunfx.flesh.bust import GROIN, LARGEST, NAMES
 from orrunfx.flesh.geom import volume
 from orrunfx.flesh.groin import Groin
 from orrunfx.flesh.model import TissueModel, TissueSettings
-from orrunfx.flesh.skin import Bind, Relax
+from orrunfx.flesh.skin import EVEN, OVER, SPREAD, Bind, Over, Relax
 
 
 @pytest.fixture(scope="module")
@@ -406,6 +406,23 @@ def test_the_check_sees_an_arm_that_bends_on_its_own(woman):
         bend, beside = arm_bend(sk, W, p, put(told), told)
         assert abs(bend) < 1.5 and beside < 3
     assert arm_bend(sk, W, p, put(turn("r_lowarm", 30)), turn("r_lowarm", 10))[0] == pytest.approx(20, abs=1)
+
+
+def test_skin_stays_over_a_bone_that_comes_up_under_it():
+    n = 41
+    g = np.linspace(-0.08, 0.08, n)
+    x = np.stack([*np.meshgrid(g, g, indexing="ij"), np.zeros((n, n))], -1).reshape(-1, 3)
+    i = np.arange(n * n).reshape(n, n)[:-1, :-1].ravel()
+    f = np.concatenate([np.stack([i, i + n, i + 1], 1), np.stack([i + 1, i + n, i + n + 1], 1)])  # facing up
+    ball = np.random.default_rng(0).normal(size=(3000, 3))
+    ball = 0.02 * ball / np.linalg.norm(ball, axis=1)[:, None] - [0, 0, 0.03]  # its top 10 mm deep
+    over = Over(x, f, np.arange(len(x)), [("cap", ball)])
+    assert np.array_equal(over(x, {"cap": (np.eye(3), np.zeros(3))}), x)  # at rest: the imported skin to the bit
+    out = over(x, {"cap": (np.eye(3), np.array([0, 0, 0.02]))})  # its top 10 mm out
+    top = out[np.linalg.norm(x, axis=1) < 0.004, 2]
+    assert top.min() > 0.010 + OVER - 0.001 and out[:, 2].max() < 0.010 + OVER + 0.003
+    far = np.linalg.norm(x[:, :2], axis=1) > 0.02 + SPREAD + EVEN
+    assert np.array_equal(out[far], x[far])
 
 
 def test_smoothing_leaves_a_bent_elbow_its_point(woman):

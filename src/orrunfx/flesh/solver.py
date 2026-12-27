@@ -17,7 +17,7 @@ from ..solid.model import S_BOX, S_PLANE, SHAPE, shape_record
 from .model import GRAVITY, TissueModel, skinned
 from .muscles import effort_map, efforts
 from .setup import triangles
-from .skin import Bind, Relax
+from .skin import Bind, Over, Relax
 
 PARTS = 4  # calls per frame: bones move in a straight line within a call, so a frame is cut into smooth pieces
 CONTACT_K = 4000.0  # [N/m]
@@ -46,6 +46,7 @@ class TissueSolver:
         self.inv = np.linalg.inv(np.asarray(ch.skeleton.bind, float))
         self.faces = triangles(ch)
         self.relax = Relax(self.rest, self.faces, reach=0.015)
+        self.over = Over(self.rest, self.faces, self.relax.weld, model.points)
         area, n = vertex_areas_normals(self.rest, self.faces)
         self.bind = Bind(self.rest, model.born, model.tet, -self.relax.together(n * area[:, None]))
         self.rig_names = [m.name for m in ch.muscles]
@@ -239,6 +240,7 @@ class TissueSolver:
         rest = self.rest if self.model.swell is None else self.rest + self.swell @ self.air
         p = skinned(rest, self.W, self.world @ self.inv)
         p = self.relax.settle(self.bind(x, p), p, self.model.settings.smooth)
+        p = self.over(p, self.model.bones(self.world))
         R = self._root
         self.x = p @ R[:3, :3].T + R[:3, 3]
 

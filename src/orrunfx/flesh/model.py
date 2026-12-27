@@ -150,6 +150,7 @@ class TissueModel:
             for n, part in ((" radius", "forearm"), (" ulna", "forearm"), (" humerus", "humerus")):
                 v = np.asarray(shapes[s_.title() + n][0], float)
                 self.elbows[s_.title() + n] = (f"{s_} {part}", v[np.linalg.norm(v - k["elbow"], axis=1) < ELBOW])
+        self.points = [*self.elbows.values(), *((f"{s_} kneecap", shapes[f"{s_.title()} patella"][0]) for s_ in self.bones.side)]  # where bones lie under thin skin
         self._solid(shapes)
         self.shape, self.swell = self.x, None  # what the tissue wants to be now; how a breath changes that
 
