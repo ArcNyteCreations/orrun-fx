@@ -77,6 +77,22 @@ def _metres(v: float) -> str:
     return f"{v / 1000:g} km" if v >= 1000 else f"{v:g} m"
 
 
+class _Pictures(QListWidget):
+    """Pictures with names, side by side: as many as fit, each as wide as there is room for."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOn)  # else room is kept for a second one
+
+    def resizeEvent(self, e) -> None:
+        w = self.viewport().width() - 2
+        cell = w // max(w // 112, 1)
+        icon = min(cell - 8, 240)
+        self.setIconSize(QSize(icon, icon * 2 // 3))
+        self.setGridSize(QSize(cell, icon * 2 // 3 + 26))
+        super().resizeEvent(e)
+
+
 def _heading(text: str) -> QLabel:
     w = QLabel(text)
     w.setObjectName("tabGroupLabel")
@@ -214,11 +230,9 @@ class TerrainBuildPanel(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
         v.addWidget(_heading("PICK A LANDFORM"))
-        self.gallery = QListWidget()
+        self.gallery = _Pictures()
         self.gallery.setObjectName("landforms")
         self.gallery.setViewMode(QListView.ViewMode.IconMode)
-        self.gallery.setIconSize(QSize(138, 92))
-        self.gallery.setGridSize(QSize(148, 118))
         self.gallery.setResizeMode(QListView.ResizeMode.Adjust)
         self.gallery.setMovement(QListView.Movement.Static)
         self.gallery.setUniformItemSizes(True)

@@ -368,3 +368,24 @@ def test_a_place_on_its_way_says_how_far_it_is_and_can_be_cancelled(app, win, mo
     panel.cancel_btn.click()
     wait_until(lambda: not win.busy and not panel.cancel_btn.isVisibleTo(panel), 20, pump=app.processEvents)
     assert win.engine.scene.to_dict()["graph"] == before
+
+
+def test_landform_pictures_stand_side_by_side(app):
+    """The picker uses the panel's whole width: two pictures abreast at the usual width, more when it is wider."""
+    from PySide6.QtWidgets import QListView, QListWidgetItem
+
+    from orrunfx.app.terrain_panel import _Pictures
+
+    g = _Pictures()
+    g.setViewMode(QListView.ViewMode.IconMode)
+    g.setResizeMode(QListView.ResizeMode.Adjust)
+    for i in range(9):
+        g.addItem(QListWidgetItem(str(i)))
+    g.show()
+    for wide, want in ((250, 2), (300, 2), (470, 4)):
+        g.resize(wide, 400)
+        _settle(app)
+        tops = [g.visualItemRect(g.item(i)).top() for i in range(9)]
+        assert tops.count(tops[0]) == want
+        assert want * g.gridSize().width() > 0.95 * (g.viewport().width() - 2)
+    g.close()
