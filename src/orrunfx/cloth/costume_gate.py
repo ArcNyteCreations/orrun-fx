@@ -11,7 +11,6 @@ as a scene in DIR, so it can be opened, played and rendered afterwards.
 from __future__ import annotations
 
 import argparse
-import contextlib
 import json
 import subprocess
 import sys
@@ -301,17 +300,10 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
 
 
 def _run_for(seconds: float, command: list[str]) -> int | None:
-    """The command's exit code; past ``seconds`` it is stopped, with the solver it started (left running, that blocks every later fit): None."""
-    import psutil
-
-    p = subprocess.Popen(command)
+    """The command's exit code, or None when it took longer than ``seconds`` and was stopped."""
     try:
-        return p.wait(seconds)
+        return subprocess.run(command, timeout=seconds, check=False).returncode
     except subprocess.TimeoutExpired:
-        for q in [*psutil.Process(p.pid).children(recursive=True), p]:
-            with contextlib.suppress(psutil.NoSuchProcess):
-                q.kill()
-        p.wait()
         return None
 
 
