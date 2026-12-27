@@ -211,8 +211,19 @@ class DressCommands(ArmorCommands, HideCommands):
         off: dict[str, Any] = {}
         if spec.age < P.ADULT and c.tier == "tissue":  # simulated flesh is for grown-ups: back to what they had before it
             off = {"tier": "far", "activation": c.activation, **c.flesh.get("before", {}), "flesh": {}}
-        self._tools_write(f"{name} changed", c, **off, package=package, hairstyle=hair, layers=layers, keys=keys, channels=_rescaled(c.channels, k))
-        return {"name": name, "package": package, "age": spec.age, "sex": spec.sex, "base_layer": spec.base_layer,
+        hide, lost = dict(c.hide), []
+        if hide:
+            from . import hide_make
+
+            try:
+                there = hide_make.on_another_body(hide, c.package, package)
+            except (OSError, ValueError, KeyError):  # no way to tell where its places are now
+                there = {k: v for k, v in hide.items() if k not in ("painted", "rubbed", "copies", "edits")}
+            lost = [k for k in hide if k not in there]
+            hide = there
+        self._tools_write(f"{name} changed", c, **off, hide=hide, package=package, hairstyle=hair, layers=layers, keys=keys, channels=_rescaled(c.channels, k))
+        said = {"notes": [f"its hide lost what was on the old body only: {', '.join(lost)}"]} if lost else {}
+        return {"name": name, "package": package, **said, "age": spec.age, "sex": spec.sex, "base_layer": spec.base_layer,
                 **{q: report[q] for q in ("height_m", "points", "look") if q in report}}  # fmt: skip
 
 

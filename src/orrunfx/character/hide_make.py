@@ -22,7 +22,7 @@ from . import pattern as P
 from . import stone_field as F
 from . import stones as S
 
-VERSION = 1  # of the kept field models: raise it when a stone's shape or colours are worked out another way
+VERSION = 2  # of the kept field models: raise it when a stone's shape or colours are worked out another way
 FINEST, COARSEST = 0.0005, 0.0016  # m, cells by the stones' size
 CELLS = 6.0  # of them across a usual stone's half width
 MOST = 20000  # stones on one body
@@ -110,8 +110,9 @@ class Hide:
             self._rgb = np.round(255 * _to_srgb(self.mesh()[3])).astype(np.uint8)
         return self._rgb
 
-    def palette(self, most: int = 12) -> tuple[dict, dict]:
-        """The stones sorted into a few colours, for files that keep one a material: ({part: (material, sRGB, roughness)}, {part: triangles of ``mesh``})."""
+    def palette(self, bare: np.ndarray | None = None, most: int = 12) -> tuple[dict, dict]:
+        """The stones sorted into a few colours, for files that keep one a material: ({part: (material, sRGB, roughness)}, {part: triangles of
+        ``posed_mesh``})."""
         from scipy.cluster.vq import kmeans2
 
         from .marble import _to_srgb
@@ -119,7 +120,8 @@ class Hide:
         c = self.stones.colour[:, 0]
         k = min(most, len(np.unique(c.round(3), axis=0)))
         mid, of = kmeans2(c, k, seed=1, minit="++")
-        tri = of[self.mesh()[2][self.mesh()[1][:, 0]]]
+        which = self.mesh()[2][self.mesh()[1][:, 0]]
+        tri = of[which if bare is None else which[bare[which]]]
         used = [j for j in range(k) if (tri == j).any()]
         rough = self.material()["bsdf"]["roughness"]
         looks = {f"stone {n + 1}": ("granite", tuple(float(x) for x in _to_srgb(mid[j])), rough) for n, j in enumerate(used)}
@@ -169,7 +171,7 @@ class Worn:
 
     def walk(self) -> dict:
         """How light goes through the marble: the renderer's skin settings."""
-        return {"scatter": float(1.6 * 0.3 ** self.marble["clear"]), "melanin": 0.02, "blood": 0.008}
+        return {"scatter": float(1.0 + (1.6 * 0.3 ** self.marble["clear"] - 1.0) * self.marble["amount"]), "melanin": 0.02, "blood": 0.008}
 
     def painted(self, store, name: str, exact: bool = False):
         """A skin's store with the marble on it. ``name``: which skin that is, to keep it on disk."""
@@ -325,6 +327,8 @@ def lay(body: H.Body, full: dict, pat: dict) -> S.Stones:
     if full["areas"]:
         copied, grown = _grown(body, full, pat, kinds, copied)
     out = S.Stones.joined([copied, grown])
+    if full["rubbed"] and len(out):
+        out = out.take(H._dabbed(out.centre, full["rubbed"]) <= 0)
     if not len(out):
         return out
     out = _by_hand(body, out, full["edits"])
@@ -410,8 +414,8 @@ def _grown(body: H.Body, full: dict, pat: dict, kinds: S.Kinds, copied: S.Stones
     if about > MOST:
         raise ValueError(f"that is about {about:,.0f} stones and {MOST:,} is the most: make them larger, or grow them on fewer places")
     every = [full["areas"][x] for x in names]
-    gap = pat["gap"] * pat["across"] * float(np.mean([a["gap"] for a in every]))
-    even = float(np.mean([a["even"] for a in every]))
+    gap = pat["gap"] * pat["across"] * np.array([a["gap"] for a in every])
+    even = np.array([a["even"] for a in every])
     held = [KDTree(x.p).query(copied.centre, distance_upper_bound=0.08)[0] < 0.08 if len(copied) else np.zeros(0, bool) for x in skins]
 
     def one(i: int) -> S.Stones:
@@ -514,6 +518,43 @@ def _body(package: str, _stamp: int) -> H.Body:
     from .core.package import read_character
 
     return H.Body.of(read_character(package))
+
+
+def on_another_body(hide: dict, old: str, new: str) -> dict:
+    """``Character.hide`` for a person whose body was made again: its places move along with the joints and the features of the face
+    they were among, onto the new skin. Changes to single stones go, as other stones lie there now. ValueError for bodies that share no joints."""
+    from scipy.interpolate import RBFInterpolator
+
+    from .hide_copy import landmarks
+    from .skin_surface import MeshDistance
+
+    if not any(hide.get(k) for k in ("painted", "rubbed", "copies", "edits")):
+        return hide
+    a, b = (_body(p, Path(p).stat().st_mtime_ns) for p in (old, new))
+    marks = [{**x.joints, **landmarks(x)} for x in (a, b)]
+    both = [n for n in marks[0] if n in marks[1]]
+    _p, one = np.unique(np.round([marks[0][n] for n in both], 4), axis=0, return_index=True)  # (joints that lie on each other count once)
+    if len(one) < 10:
+        raise ValueError("the bodies differ too much")
+    at0, at1 = (np.array([m[both[i]] for i in one], float) for m in marks)
+    way = RBFInterpolator(at0, at1 - at0, kernel="linear")
+    near, there = MeshDistance(a.points, a.tris), MeshDistance(b.points, b.tris)
+    k = float(np.ptp(b.points[:, 2]) / np.ptp(a.points[:, 2]))
+
+    def moved(at) -> np.ndarray:
+        at = np.asarray(at, float).reshape(-1, 3)
+        off = at - np.asarray(near.closest(at)[0], float)
+        return np.asarray(there.closest(at + way(at))[0], float) + k * off
+
+    out = {q: v for q, v in hide.items() if q != "edits"}
+    for q in ("painted", "rubbed"):
+        if out.get(q):
+            d = np.asarray(out[q], float)
+            out[q] = np.c_[moved(d[:, :3]), np.clip(k * d[:, 3], 1e-4, 0.5)].round(6).tolist()
+    if pins := out.get("copies", {}).get("pins"):
+        d = np.asarray(pins, float)
+        out["copies"] = {**out["copies"], "pins": np.c_[d[:, :2], moved(d[:, 2:]).round(6)].tolist()}
+    return out
 
 
 def _laid(file: Path) -> S.Stones | None:

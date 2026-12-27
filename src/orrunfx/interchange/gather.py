@@ -167,9 +167,9 @@ def _paint(doc: Doc, scene, rec=None) -> None:
     parts = dict(getattr(rec, "cloth_parts", {}))
     from ..core.cache import stones_of
 
-    for name, (_who, hide) in stones_of(scene).items():  # files that keep no colour a point get the stones sorted by theirs
+    for name, (_who, hide, bare) in stones_of(scene, getattr(rec, "faces", {})).items():  # files that keep no colour a point get the stones sorted by theirs
         named[name] = name
-        worn[name], parts[name] = hide.palette()
+        worn[name], parts[name] = hide.palette(bare)
     by_ident = {_ident(k): v for k, v in named.items()}
     known: dict[str, int] = {}
     for i, n in enumerate(doc.nodes):

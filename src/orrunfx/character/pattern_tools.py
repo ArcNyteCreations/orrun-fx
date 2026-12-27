@@ -65,7 +65,7 @@ def read(path: str, name: str, area=None, size: float = 0.0, across: float = ACR
 def finished(rgb: np.ndarray, stones: list[dict], name: str, path: str, across: float, progress: Q.Progress = Q._nothing, about: str = "") -> dict:
     progress(0.97, "Measuring the stones")
     d = P.made(name, stones, Q.colours(rgb, stones), (rgb.shape[1], rgb.shape[0]), Q.gap_of(stones, rgb.shape[:2]), across, about)
-    d["picture"] = str(Path(path).expanduser())
+    d["picture"] = str(Path(path).expanduser().resolve())
     return d
 
 
@@ -109,7 +109,8 @@ def edited(d: dict, do: str, **what: Any) -> dict:
     if not s:
         raise ValueError("that is the last stone")
     # only what is new is looked at again: each stone's colour goes by its own pixels
-    return finished(rgb, s, d["name"], d["picture"], d["across"], about=d.get("about", ""))
+    new = finished(rgb, s, d["name"], d["picture"], d["across"], about=d.get("about", ""))
+    return {**new, "gap": d["gap"], "gap_by": "hand"} if d.get("gap_by") == "hand" else new
 
 
 def pins_for(package: str, places: dict[str, list[float]]) -> list[list[float]]:

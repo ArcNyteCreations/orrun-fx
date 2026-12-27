@@ -88,8 +88,20 @@ def test_a_pattern_is_circled_read_and_put_right(app, win, tmp_path):
     assert len(pw.pattern["stones"]) == n
     QTest.mouseClick(pw.redo_btn, LEFT)
     assert len(pw.pattern["stones"]) == n - 1
+    pw.across.setValue(20.0)
+    pw.gap.setValue(12.0)
+    kept = pw.pattern["gap"]
+    x, y = pw.pattern["stones"][3]["at"]
+    QTest.mouseClick(pw.sheet, LEFT, pos=pw.sheet.to_screen(x, y).toPoint())
+    settle(app, win)
+    assert len(pw.pattern["stones"]) == n - 2 and pw.pattern["gap"] == kept == pytest.approx(0.12)  # a width set by hand stays
+    (tmp_path / "other").mkdir()
+    pw.open_picture(wall(tmp_path / "other" / "wall.png"))  # another picture of the same name doesn't take its place
+    pw.read()
+    assert "already" in pw.said.text() and not pw.busy
+    pw.show_pattern("wall")
     pw.open_picture(str(tmp_path / "missing.png"))
-    assert "can't be opened" in pw.said.text() and len(pw.pattern["stones"]) == n - 1
+    assert "can't be opened" in pw.said.text() and len(pw.pattern["stones"]) == n - 2
 
 
 def test_a_person_wears_it_and_the_hide_page_changes_it(app, win, tmp_path):
@@ -113,6 +125,12 @@ def test_a_person_wears_it_and_the_hide_page_changes_it(app, win, tmp_path):
     pp.hide_num["size"].sliderReleased.emit()
     settle(app, win)
     assert who().hide["areas"]["hands"]["size"] == pytest.approx(1.4, abs=0.02)
+    was = win.frame_at(win.slider.value()).characters["Ana"]["hide"]  # its pattern's stones get larger: so do hers, with no new simulation
+    many = len(was.stones.stones)
+    pw.show_pattern("pebbles")
+    pw.across.setValue(20.0)
+    wait_until(lambda: win.frame_at(win.slider.value()).characters["Ana"]["hide"] is not was, 60.0, pump=app.processEvents)
+    assert len(win.frame_at(win.slider.value()).characters["Ana"]["hide"].stones.stones) < many
     pp._put(pp.hide_marble["amount"], 0.9)
     pp.hide_marble["amount"].sliderReleased.emit()
     settle(app, win)

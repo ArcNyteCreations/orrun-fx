@@ -91,6 +91,8 @@ class HideCommands:
             for k, v in (("across", across), ("gap", gap)):
                 if v is not None:
                     d[k] = float(v)
+            if gap is not None:
+                d["gap_by"] = "hand"  # an outline put right later doesn't measure it again
             if about is not None:
                 d["about"] = str(about)
             P.save(d)
@@ -129,6 +131,7 @@ class HideCommands:
         What isn't named stays. One undo step."""
         from . import hide as H
         from . import hide_make as M
+        from . import pattern as P
         from . import pattern_tools as T
 
         c = self._wearer(name)
@@ -138,12 +141,14 @@ class HideCommands:
         try:
             new: dict = {k: (dict(v) if isinstance(v, dict) else list(v) if isinstance(v, list) else v) for k, v in c.hide.items()}
             if pattern:
-                if new.get("pattern") not in (None, "", pattern):  # what was said of the other's stones doesn't hold for these
+                if new.get("pattern") and not P.same(new["pattern"], pattern):  # what was said of the other's stones doesn't hold for these
                     new.pop("copies", None)
                     new.pop("edits", None)
                 new["pattern"] = pattern
             if areas is not None:
                 was = {k: dict(v) for k, v in new.get("areas", {}).items()} if areas else {}
+                if settings:  # what is said last counts: an area's own earlier choice of the same setting goes, not one made in this call
+                    was = {a: {k: v for k, v in own.items() if k not in settings} for a, own in was.items()}
                 for a, own in dict(areas).items():
                     if own is None:
                         was.pop(a, None)
@@ -152,12 +157,13 @@ class HideCommands:
                 new["areas"] = was
             if settings:
                 new["all"] = {**new.get("all", {}), **dict(settings)}
-                # what is said last counts: an area's own earlier choice of the same setting goes
-                new["areas"] = {a: {k: v for k, v in own.items() if k not in settings} for a, own in new.get("areas", {}).items()}
+                if areas is None:
+                    new["areas"] = {a: {k: v for k, v in own.items() if k not in settings} for a, own in new.get("areas", {}).items()}
             new |= dict(whole or {})
             if marble is not None:
                 new["marble"] = {**new.get("marble", {}), **dict(marble)}
-                if marble and "amount" not in new["marble"]:
+                eyes_only = all(k.startswith("eye") or k == "ember" for k in marble)
+                if marble and not eyes_only and "amount" not in new["marble"]:
                     new["marble"]["amount"] = 1.0
             if copies is not None:
                 more = dict(copies)
@@ -167,7 +173,7 @@ class HideCommands:
             for k, v in (("painted", painted), ("rubbed", rubbed), ("seed", seed)):
                 if v is not None:
                     new[k] = v
-            if new.get("painted"):
+            if painted:
                 new.setdefault("areas", {}).setdefault("painted", {})
             new = {k: v for k, v in new.items() if v not in ({}, [])}
             H.settings_of(new)
@@ -194,7 +200,11 @@ class HideCommands:
             if plain is None:
                 raise ValueError("it has no stones")
             s = plain.stones
-            far = np.linalg.norm(s.centre - p, axis=1)
+            # where each stone is now: one that was moved is meant by its new place too
+            got = M.make(c.package, c.hide)
+            now = {} if got is None else {int(q): x for q, x in zip(got.stones.seed, got.stones.centre, strict=True)}
+            there = np.array([now.get(int(q), x) for q, x in zip(s.seed, s.centre, strict=True)])
+            far = np.minimum(np.linalg.norm(there - p, axis=1), np.where(np.linalg.norm(s.centre - p, axis=1) < 2e-5, 0, np.inf))
             k = int(far.argmin())
             if far[k] > 2 * s.outline[k].max():
                 raise ValueError("there is no stone near that place")

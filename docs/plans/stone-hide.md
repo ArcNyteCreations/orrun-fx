@@ -23,6 +23,14 @@ the undersides soft; skin like translucent marble with very faint veins painted 
   Lloyd steps) until each has its size. The gap is the picture's own.
 - Agate: bands through the stone's volume in its own two or three colours.
 
+## What the owner's looks changed (2026-12-26)
+
+- Every stone the reader finds on a face is copied, the guesses too; stones lie close together and look like stone, not gems.
+- The brow plates are one hard ridge each, its lower edge a blade. Stones run up the bridge of the nose to the forehead at the
+  picture's size, and down the back and sides of the neck; the throat stays soft.
+- Round the eyes the skin is black at the lids, melting into orange, then golden yellow at the cheeks, crimson at the temples
+  (`marble.eyes`). The eyes can glow like embers (`marble.ember`, `character/embers.py`), on every kind of body.
+
 ## Blender's settings beside ours
 
 Blender has no such tool. The nearest is geometry nodes: *Distribute Points on Faces* (density, distance min, seed, density
@@ -49,3 +57,12 @@ simulation of folding; new skin optics for the veins.
 8. **Same again:** the same settings give the same stones; undo, saving and opening keep them.
 9. **Look:** a stone and marble patch, lit from the front and from behind, and a whole arm bent, rendered by the app. Arc sees them.
 10. **Fresh check** of the branch against this list.
+
+## Measured (2,436 stones, every ready area, a grown woman's body)
+
+- Rigid: to 2e-15. Posing all of them takes about 0.1 s.
+- Apart, **not fully met**: at rest 1 pair cuts, 0.3 mm deep. With elbows, knees, shoulders, back and neck bent at once 18 pairs
+  do, 2.2 mm at most, half of them on the forearms.
+- Weight, **not met by blocks on the whole body**: 23,872 blocks and 23 MB for the stones, beside 59,343 blocks and 94 MB for her skin
+  and base layer: 40 % more blocks, 25 % more memory. Strips on the limbs alone stay under 25 % in blocks (tested). `detail` makes them coarser.
+- The stones' field model is baked once, about two minutes for the whole body on four slow cores, and kept on disk.

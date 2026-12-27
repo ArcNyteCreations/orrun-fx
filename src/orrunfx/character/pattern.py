@@ -48,6 +48,7 @@ def check(d: dict) -> dict:
         c = np.array([s["colour"] for s in stones], float)
         w, h = (float(x) for x in d["size"])
         across, gap = float(d["across"]), float(d["gap"])
+        slug(d["name"])
     except (KeyError, TypeError, ValueError):
         raise ValueError("the pattern's stones are damaged") from None
     if at.shape != (len(stones), 2) or r.shape != (len(stones), SIDES) or c.shape != (len(stones), 3, 3):
@@ -117,8 +118,8 @@ def find(name: str) -> dict:
     p = folder() / f"{slug(name)}.json"
     if p.is_file():
         return _read(str(p), p.stat().st_mtime_ns)
-    if name in READY:
-        return _ready(name)
+    if slug(name) in READY:
+        return _ready(slug(name))
     raise ValueError(f"there is no pattern named {name!r} in {folder()}")
 
 
@@ -137,7 +138,7 @@ def names() -> dict[str, str]:
     out = {n: _ready(n)["about"] for n in READY}
     for p in sorted(folder().glob("*.json")) if folder().is_dir() else ():
         try:
-            out[p.stem] = _read(str(p), p.stat().st_mtime_ns)["about"]
+            out[p.stem] = _read(str(p), p.stat().st_mtime_ns).get("about", "")
         except (OSError, ValueError):
             continue
     return out

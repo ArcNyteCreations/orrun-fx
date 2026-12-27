@@ -292,6 +292,69 @@ def test_files_for_other_programs_get_the_stones_moving_with_the_arm(scene, tmp_
     assert len(mesh["primitives"][0]["targets"]) >= 2 and any(c["target"]["path"] == "weights" for a in doc["animations"] for c in a["channels"])
 
 
+def test_each_area_keeps_its_own_gap_and_rubbed_places_stay_bare(ana):
+    def room(gap):  # how much of each area is stone
+        h = M.make(ana, {"pattern": "pebbles", "areas": {"forearms": {"gap": gap}, "shins": {}}})
+        return [float(h.stones.area[h.stones.layer == i].sum()) for i in (0, 1)]
+
+    (arm, shin), (arm_wide, shin_wide) = room(1.0), room(4.0)
+    assert arm_wide < 0.9 * arm and abs(shin_wide - shin) < 0.05 * shin
+    pins = T.pins_for(ana, {"left eye": [330, 200], "right eye": [170, 200], "nose tip": [250, 270], "chin": [250, 380]})
+    hide = {"pattern": "pebbles", "copies": {"pins": pins}}
+    at = M.make(ana, hide).stones.centre[0]
+    bare = M.make(ana, {**hide, "rubbed": [[*at.tolist(), 0.03]]}).stones
+    assert len(bare) and np.linalg.norm(bare.centre - at, axis=1).min() > 0.025
+
+
+def test_what_was_said_of_a_hide_holds_until_it_is_said_otherwise(scene):
+    now = lambda: scene.scene.characters[0].hide  # noqa: E731
+    scene.character_hide("Ana", "pebbles", areas={"forearms": {}, "hands": {"size": 0.7}}, settings={"size": 1.2})
+    assert now()["areas"]["hands"] == {"size": 0.7}
+    at = scene.hide_info("Ana")["at"][3]
+    n = len(scene.hide_info("Ana")["at"])
+    was = np.array(scene.hide_info("Ana")["at"])
+    scene.hide_stone("Ana", at, move=[0.004, 0.0])
+    there = np.array(scene.hide_info("Ana")["at"])
+    new = there[np.argmax(np.linalg.norm(there[:, None] - was, axis=2).min(1))]  # where the moved one is now
+    scene.hide_stone("Ana", new.tolist(), do="remove")
+    assert len(now()["edits"]) == 1 and len(scene.hide_info("Ana")["at"]) == n - 1
+    scene.character_hide("Ana", " Pebbles ".strip())  # the same pattern by another spelling
+    assert now()["edits"]
+    scene.character_hide("Ana", painted=[[*at, 0.02]])
+    assert "painted" in now()["areas"]
+    scene.character_hide("Ana", areas={})
+    assert not now().get("areas")
+    scene.character_hide("Ana", "none")
+    scene.character_hide("Ana", marble={"ember": 1.0})  # glowing eyes alone leave the skin as it is
+    assert "amount" not in now()["marble"]
+
+
+def test_a_hide_follows_its_person_into_another_age(ana, tmp_path):
+    child = P.build("Ana", P.Spec(age=8, sex="female"), tmp_path, look=False)[0]
+    pins = T.pins_for(ana, {"left eye": [330, 200], "right eye": [170, 200], "nose tip": [250, 270], "chin": [250, 380]})
+    hide = {"pattern": "pebbles", "copies": {"pins": pins}, "rubbed": [[*pins[2][2:], 0.02]], "edits": [{"at": pins[0][2:], "do": "remove"}]}
+    got = M.on_another_body(hide, ana, child)
+    want = T.pins_for(child, {"left eye": [330, 200], "right eye": [170, 200], "nose tip": [250, 270], "chin": [250, 380]})
+    assert np.abs(np.array(got["copies"]["pins"]) - np.array(want)).max() < 0.012 and "edits" not in got
+    assert len(M.make(child, got).stones) > 10
+
+
+def test_covered_stones_stay_out_of_files(ana, strips):
+    from orrunfx.core.cache import uncovered
+    from orrunfx.core.character_view import unused
+
+    n = len(strips.carried.rest)
+    hidden = strips.carried.rest[:, 0] > 0  # all of one side is under clothes
+    counts = np.full(len(strips.tris), 3)
+    left = uncovered((counts, strips.tris.ravel()), hidden)
+    bare = strips.bare(unused(left, n))
+    assert 0.3 < bare.mean() < 0.7 and (strips.stones.centre[bare, 0] < 0.05).all()
+    _looks, parts = strips.palette(bare)
+    _p, tris = strips.posed_mesh(strips.carried.rest, bare)
+    assert sum(len(x) for x in parts.values()) == len(tris) and max(x.max() for x in parts.values()) < len(tris)
+    assert unused((counts, strips.tris.ravel()), n) is None or unused((counts, strips.tris.ravel()), n).sum() < 0.01 * n
+
+
 @pytest.mark.parametrize(("what", "why"), [
     ({"areas": {"nose": {}}}, "no area"), ({"whole": {"gloss": 3}}, "gloss"), ({"pattern": "zz"}, "zz"),
     ({"settings": {"size": 99}}, "size"), ({"copies": {"places": {"left eye": [1, 2]}}}, "4 pins"), ({"painted": [[0, 0, 0, -1]]}, "painted")])  # fmt: skip

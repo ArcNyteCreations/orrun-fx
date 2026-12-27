@@ -120,6 +120,7 @@ from . import fabric_panel, look_panel, rig_lens
 from . import start_screen as SS
 from . import workspaces as WS
 from .agent_panel import AgentLink, AgentPanel, changes_scene
+from .ui_results import UiResults
 from .person_panel import PERSON_EDITS
 from .placing_ui import PlacingUI
 from .character_panel import CharacterPanel
@@ -792,6 +793,9 @@ class MainWindow(QMainWindow):
         self.start_screen = None
         self.photo_window = None  # View > Match Photo, made when first opened
         self.pattern_window = None  # File > Import Pattern, made when first opened
+        self._pattern_names: set[str] = set()  # patterns whose file changed, for whoever wears them (pattern_changed)
+        self._pattern_results = UiResults(self, "pattern-worn")
+        self._pattern_wait = QTimer(self, singleShot=True, interval=350, timeout=self._lay_patterns)
         self.match_window = None  # File > Match Points, made when first opened
         self.render_view: RenderView | None = None  # Render > View Render, made when first opened
         self.story_window = None  # Render > Story, made when first opened
@@ -6117,8 +6121,11 @@ class MainWindow(QMainWindow):
             self._update_undo_buttons()
         if self.photo_window is not None and self.photo_window.isVisible() and (name in PHOTO_COMMANDS or changes_scene(name) or name in CAMERA_COMMANDS):
             self.photo_window.on_done(name, result)
-        if self.pattern_window is not None and self.pattern_window.isVisible() and (name in PATTERN_FILES or changes_scene(name)):
+        if self.pattern_window is not None and (name in PATTERN_FILES or changes_scene(name)) \
+                and (self.pattern_window.isVisible() or self.pattern_window.waits):  # (closed too, when it waits for this answer)
             self.pattern_window.on_done(name, result)
+        if name in PATTERN_FILES and isinstance(result, dict) and result.get("name"):
+            self.pattern_changed(result["name"])
         if name in ("set_render_settings", "undo", "redo", "new_scene", "load_scene") \
                 and getattr(self, "render_panel", None) is not None and self.render_panel.isVisible():
             self.render_panel.reload()
@@ -8855,6 +8862,43 @@ class MainWindow(QMainWindow):
         self.pattern_window.reload()
         self.pattern_window.raise_()
         self.pattern_window.activateWindow()
+
+    def pattern_changed(self, name: str) -> None:
+        """A pattern's file is another now: whoever wears it gets its stones laid again, in the frames already made too. A stone only follows
+        the skin, so nothing is simulated again."""
+        from ..character.pattern import same
+
+        if any(same(c.hide.get("pattern", ""), name) for c in self.engine.scene.characters):
+            self._pattern_names.add(name)
+            self._pattern_wait.start()  # (a number being dragged changes it many times a second)
+
+    def _lay_patterns(self) -> None:
+        from ..character import hide_make
+        from ..character.pattern import same
+
+        names, self._pattern_names = self._pattern_names, set()
+        them = [(c.name, c.package, dict(c.hide)) for c in self.engine.scene.characters if any(same(c.hide.get("pattern", ""), n) for n in names)]
+        results = self._pattern_results
+        job = results.job("pattern")
+
+        def lay():
+            got = {}
+            for who, package, hide in them:
+                try:
+                    got[who] = hide_make.worn(package, hide)
+                except (OSError, ValueError, KeyError, TypeError, IndexError):  # the views say why when they are made again
+                    continue
+            results.post(self._pattern_laid, got, kind="pattern", job=job)
+
+        threading.Thread(target=lay, name="pattern-worn", daemon=True).start()
+
+    def _pattern_laid(self, got: dict) -> None:
+        for snap in self.frames.values():
+            for who, worn in got.items():
+                if (c := snap.characters.get(who)) is not None and c.get("mesh") is not None:
+                    c["hide"] = worn
+        if got and (now := self.frame_at(self.slider.value())) is not None:
+            self._show(now)
 
     def show_story(self) -> None:
         """Render > Story: shots put together into one video, in a window of its own."""

@@ -91,6 +91,14 @@ def _dress(entry: dict, name: str, solver) -> None:
         entry["mesh"]["triangles"] = shown_triangles(tris if look is None else look.live(tris), hidden)
 
 
+def unused(faces: tuple | None, n: int) -> np.ndarray | None:
+    """(n,) the points no face uses: what a recording's skin leaves out under clothes. None when every one is used."""
+    if faces is None:
+        return None
+    free = np.bincount(np.asarray(faces[1]).ravel(), minlength=n) == 0
+    return free if free.any() else None
+
+
 def _grow(entry: dict, c) -> None:
     """The stones and the marble of the character's hide."""
     if not getattr(c, "hide", None) or entry["mesh"] is None:
@@ -181,6 +189,8 @@ def gather(engine) -> dict[str, dict]:
             except Exception:  # noqa: BLE001 - an outfit that can't be posed isn't drawn
                 pass
             _grow(entry, c)
+            if "hide" in entry and "hidden" not in entry and hasattr(solver, "bared"):  # a baked frame's clothes are only cloth now
+                entry["hidden"] = solver.bared(c.name)
             try:
                 entry["hair"] = solver.hair(c.name) if hasattr(solver, "hair") else None
             except Exception:  # noqa: BLE001 - hair that can't be posed isn't drawn

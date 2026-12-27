@@ -290,30 +290,34 @@ class Kinds:
     colour: np.ndarray  # (k, 3, 3)
 
 
-def grow(skin: Skin, kinds: Kinds, gap: float, corner: float, even: float, seed: int, fixed: Stones | None = None, cover: float = 1.0) -> Stones:
+def grow(skin: Skin, kinds: Kinds, gap: float | np.ndarray, corner: float, even: float | np.ndarray, seed: int, fixed: Stones | None = None, cover: float = 1.0) -> Stones:
     """Stones over ``skin``, drawn from ``kinds``, evened out till each has about its size. ``even``: 0 keeps the picture's spread of sizes, 1
-    makes them alike. ``fixed`` ones stay where they are and the rest grows round them. ``cover``: the share of cells that hold a stone."""
+    makes them alike. Both may be one for each layer of the skin. ``fixed`` ones stay where they are and the rest grows round them. ``cover``: the share of cells that hold a stone."""
     from scipy.spatial import KDTree
 
     if not len(skin.p) or not len(kinds.size):
         return Stones.none()
     rng = np.random.default_rng(seed)
-    mean = np.median(kinds.size) * (kinds.size / np.median(kinds.size)) ** (1 - even)
+    layers = int(skin.layer.max()) + 1
+    gaps, evens = (np.broadcast_to(np.asarray(x, float), (max(layers, np.size(x)),)) for x in (gap, even))
+    usual = np.median(kinds.size)
+    mean = lambda pick, at: usual * (kinds.size[pick] / usual) ** (1 - evens[at])  # noqa: E731
     # a stone's cell is its size and half the gap round it
-    round_ = lambda a, asp: CORNERS * np.pi * (np.sqrt(a / np.pi / asp) + 0.5 * gap) * (np.sqrt(a / np.pi * asp) + 0.5 * gap)  # noqa: E731
-    pick0 = rng.integers(0, len(mean), 4096)
-    there = round_(mean[pick0], kinds.aspect[pick0]).mean()
-    prob = skin.each / skin.size**2
+    round_ = lambda a, asp, g: CORNERS * np.pi * (np.sqrt(a / np.pi / asp) + 0.5 * g) * (np.sqrt(a / np.pi * asp) + 0.5 * g)  # noqa: E731
+    pick0 = rng.integers(0, len(kinds.size), 4096)
+    there = np.array([round_(mean(pick0, k), kinds.aspect[pick0], gaps[k]).mean() for k in range(layers)])[skin.layer]
+    prob = skin.each / skin.size**2 / there
     if fixed is not None and len(fixed):  # where fixed ones lie there is no room
         far, near = KDTree(fixed.centre).query(skin.p)
-        prob = np.where(far < np.sqrt(fixed.area[near] / np.pi) + 0.5 * gap, 0, prob)
-    n = int(round(float(prob.sum()) / there))
+        prob = np.where(far < np.sqrt(fixed.area[near] / np.pi) + 0.5 * gaps[skin.layer], 0, prob)
+    n = int(round(float(prob.sum())))
     if not n:
         return Stones.none() if fixed is None else fixed
     first = rng.choice(len(skin.p), size=min(n, int((prob > 0).sum())), replace=False, p=prob / prob.sum())
     held = 0 if fixed is None else len(fixed)
     n = len(first)
-    pick = rng.integers(0, len(mean), n)
+    pick = rng.integers(0, len(kinds.size), n)
+    lay = skin.layer[first].copy()
     c, nn, way, big = skin.p[first].copy(), skin.n[first].copy(), skin.along[first].copy(), skin.size[first].copy()
     aspect, turn = kinds.aspect[pick], kinds.turn[pick]
     if fixed is not None and held:
@@ -323,14 +327,13 @@ def grow(skin: Skin, kinds: Kinds, gap: float, corner: float, even: float, seed:
         way = np.concatenate([np.cos(f_ang)[:, None] * fixed.frame[:, 0] + np.sin(f_ang)[:, None] * fixed.frame[:, 1], way])
         big = np.concatenate([np.ones(held), big])
         aspect, turn = np.concatenate([f_asp, aspect]), np.concatenate([np.zeros(held), turn])
-        base = np.concatenate([round_(fixed.area, f_asp), round_(mean[pick], kinds.aspect[pick])])
-    else:
-        base = round_(mean[pick], kinds.aspect[pick])
     m = len(c)
+    kept = round_(fixed.area, f_asp, gaps.mean()) if fixed is not None and held else np.zeros(0)
     tree = KDTree(skin.p)
     w = np.zeros(m)
     k = min(7, m)
     for step in range(STEPS):
+        base = np.concatenate([kept, round_(mean(pick, lay), kinds.aspect[pick], gaps[lay])])
         target = base * big**2
         target = target * (skin.each.sum() / target.sum()) if not held else target
         fr = frames(nn, way, turn)
@@ -364,23 +367,25 @@ def grow(skin: Skin, kinds: Kinds, gap: float, corner: float, even: float, seed:
         move[:held] = False
         _far, i = tree.query(mid[move])
         c[move], way[move], big[move] = skin.p[i], skin.along[i], skin.size[i]
+        lay[move[held:]] = skin.layer[i]
         nn[move] = avg[move] / np.maximum(np.linalg.norm(avg[move], axis=1, keepdims=True), 1e-30)
         if step < STEPS - 12 and len(gone):
             order = np.argsort(who, kind="stable")
             i = order[np.cumsum(has)[crowd].astype(int) - 1]  # a place in the crowd's cell
             c[gone], nn[gone], way[gone], big[gone] = skin.p[i], skin.n[i], skin.along[i], skin.size[i]
+            lay[gone - held] = skin.layer[i]
             w[gone] = 0.0
     keep = has > 0
     fr = frames(nn, way, turn)
     # the cell's own share of room: what the weights settled at
-    cell, line = cells(c, fr, aspect, base * big**2, np.pi * w, gap, corner)
+    cell, line = cells(c, fr, aspect, base * big**2, np.pi * w, np.concatenate([np.full(held, gaps.mean()), gaps[lay]]), corner)
     keep &= area_of(line) > 0.12 * base * big**2
     keep[:held] = True
     if cover < 1:
         keep[held:] &= rng.random(m - held) < cover
     _far, i = tree.query(c)
-    lay = skin.layer[i]
-    out = Stones(c, fr, line, cell, np.zeros(m), np.zeros((m, 3)), np.zeros((m, 3, 3)), rng.integers(1, 1 << 31, m), lay)
+    on = skin.layer[i]
+    out = Stones(c, fr, line, cell, np.zeros(m), np.zeros((m, 3)), np.zeros((m, 3, 3)), rng.integers(1, 1 << 31, m), on)
     out.colour[held:] = kinds.colour[pick]
     if fixed is not None and held:
         ang = np.einsum("ni,ni->n", fr[:held, 0], fixed.frame[:, 1]), np.einsum("ni,ni->n", fr[:held, 0], fixed.frame[:, 0])

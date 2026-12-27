@@ -30,6 +30,12 @@ class _Skins:
     def skin_faces(self, name: str):
         return self.faces.get(name)
 
+    def bared(self, name: str):
+        """The skin points that were left out of the recording, under clothes."""
+        from .character_view import unused
+
+        return unused(self.faces.get(name), len(self.f["skins"][name]))
+
 class _Cloth:
     """A frame's cloth, answering what cloth_view.gather asks the cloth solver."""
 

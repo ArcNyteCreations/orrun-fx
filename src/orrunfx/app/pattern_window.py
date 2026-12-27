@@ -370,6 +370,8 @@ class PatternWindow(QWidget):
             P.slug(name)
             if any(P.same(n, name) and not (P.folder() / f"{P.slug(n)}.json").is_file() for n in P.names()):
                 raise ValueError(f"{name} is a ready pattern: pick another name")
+            if (P.folder() / f"{P.slug(name)}.json").is_file() and not (self.pattern and P.same(self.pattern["name"], name)):
+                raise ValueError(f"There is a pattern named {name} already: pick another name, or open that one to read it again")
         except ValueError as e:
             self.said.setText(str(e))
             return
@@ -407,6 +409,7 @@ class PatternWindow(QWidget):
                 self._before = [*self._before[1 - MOST_UNDO :], self.pattern]
             self._after = []
         self.pattern = d
+        self.win.pattern_changed(d["name"])
 
     def undo(self) -> None:
         if self._before and not self.busy and self.pattern is not None:
@@ -422,7 +425,7 @@ class PatternWindow(QWidget):
 
     def _say(self, k: str, value: float) -> None:
         if self.pattern is not None and not self.busy and abs(self.pattern[k] - value) > 1e-9:
-            self._keep({**self.pattern, k: value})
+            self._keep({**self.pattern, k: value, **({"gap_by": "hand"} if k == "gap" else {})})
             self.reload()
 
     def _fix(self, do: str, **what) -> None:
@@ -498,6 +501,11 @@ class PatternWindow(QWidget):
         if c is not None:  # the rest of the head grows round them
             more = {a: {} for a in HEAD_AREAS if a not in c.hide.get("areas", {})}
             self._send("Copying the stones onto {name}'s face…", copies={"places": {k: list(v) for k, v in self.pins.items()}}, areas=more or None)
+
+    @property
+    def waits(self) -> bool:
+        """Whether a command it sent isn't answered yet."""
+        return bool(self._asked)
 
     def on_done(self, name: str, result) -> None:
         """A command finished that may have touched a person or a pattern."""
