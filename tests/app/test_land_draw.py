@@ -76,7 +76,6 @@ def drag(app, w, points):
 def test_a_map_is_added_in_the_settings_and_drawn_on_the_card(app, win):
     panel, card = win.terrain_panel.maps, win.map_card
     assert win.engine.own_maps()["maps"] == []
-    assert not card.land_bar.isVisible()
     panel.add("Old roads")
     done(app, win)
     assert [m["name"] for m in win.engine.own_maps()["maps"]] == ["Old roads"]
@@ -283,8 +282,10 @@ def test_two_scatters_of_one_name_each_show_their_own(app, win):
 
 def test_snow_is_laid_down_and_drawn_round_with_the_lasso(app, win):
     n = len(win.engine.own_maps()["maps"])
-    win.terrain_panel.maps.lay_down("snow", {"type": "old"})
+    win._graph_edit("terrain_lay", what="snow", settings={"type": "old"})
     done(app, win)
+    win.land_pen.set_target(win.engine.own_maps()["maps"][-1]["node"])
+    win.land_pen.set_tool("area")
     maps = win.engine.own_maps()["maps"]
     assert len(maps) == n + 1 and maps[-1]["name"].startswith("Snow")
     pen, c, m = win.land_pen, win.map_card.canvas, win.map_card.canvas.rect().center()

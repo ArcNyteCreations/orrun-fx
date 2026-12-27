@@ -15,7 +15,7 @@ import numpy as np
 
 PLANT_COMMANDS = ("plants_list", "plants_add", "life_add", "scatter_edit", "plant_set", "plant_shape", "plants_wind", "own_map_add", "own_maps", "land_draw", "own_map_picture")
 PLANT_READS = ("plants_list", "own_maps", "own_map_picture")
-DRAWN_ON = ("own_map", "terrain_mask", "terrain_spline")
+DRAWN_ON = ("own_map", "terrain_mask", "terrain_spline", "terrain_river", "terrain_sea")
 
 
 def _refuse(msg: str) -> Exception:
@@ -506,7 +506,7 @@ class PlantCommands:
         return {"maps": out, "terrain": land}
 
     def land_draw(self, on: str, mark: dict | None = None, at: int | None = None) -> dict:
-        """Draw on the land. ``on``: a map's name or node, a Terrain Mask node (it becomes painted) or a Terrain Spline node.
+        """Draw on the land. ``on``: a map's name or node, a Terrain Mask node (it becomes painted), or the line of a Terrain Spline, Terrain River or Terrain Sea node.
         ``mark``, places in metres: {"kind": "brush", "points": [[x, y], ...], "size": radius, "strength": 1, "soft": 0.5,
         "erase": false}; {"kind": "line", "points": [[x, y, width, strength, soft], ...]} (the last three can be left out, or given
         once as "width", "strength", "soft"; "closed" joins the ends); {"kind": "spot", "at": [x, y], "size": radius}; {"kind": "area", "rings": [[[x, y], ...], ...],
@@ -549,8 +549,8 @@ class PlantCommands:
         else:
             if mark is None or mark["kind"] != "line":
                 raise _refuse("a terrain spline takes one line of two points or more")
-            params = {"points": "; ".join(f"{p[0]:.2f} {p[1]:.2f}" for p in mark["points"])}
-            if "width" in mark:
+            params = {"coast" if n["type"] == "terrain_sea" else "points": "; ".join(f"{p[0]:.2f} {p[1]:.2f}" for p in mark["points"])}
+            if "width" in mark and n["type"] != "terrain_sea":
                 params["width"] = float(mark["width"])
 
         def change(g):

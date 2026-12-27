@@ -59,6 +59,15 @@ class GeoJobs:
                 self._thread.start()
             self._cv.notify()
 
+    def waiting(self, kind: str) -> bool:
+        """Whether a newer job of ``kind`` waits: the one that runs is out of date."""
+        with self._cv:
+            return kind in self._waiting or self._closed
+
+    def tell(self, fn: Callable, *args) -> None:
+        """From inside a job: call ``fn(*args)`` on the UI thread, before the job is done."""
+        self._back.post(fn, *args)
+
     def _run(self) -> None:
         while True:
             with self._cv:
@@ -80,11 +89,12 @@ class GeoJobs:
         return True
 
     def _one(self, kind: str, gen: int, work: Callable, apply: Callable) -> None:
+        from ..core.progress import Stopped
         from ..paint.quick import Superseded
 
         try:
             result, ok = work(), True
-        except (Exception, Superseded):  # noqa: BLE001
+        except (Exception, Superseded, Stopped):  # noqa: BLE001
             result, ok = None, False
         if not self._back.post(self._deliver, kind, gen, apply, result, ok):
             with self._cv:

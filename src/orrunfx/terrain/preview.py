@@ -13,6 +13,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..look.ground import MATERIALS as GROUND
 from .core import MATERIALS, Terrain
 
 # rock, scree, dirt, grass, sand, snow (sRGB 0..1), muted to sit on obsidian glass
@@ -37,6 +38,7 @@ class Preview:
     profile_x: np.ndarray  # SIDE: world x of each sample
     profile_top: np.ndarray  # the silhouette seen from the south (max height over y)
     profile_mid: np.ndarray  # the section through y = 0
+    rough: bool = False  # of the land's draft: the real one is on its way
 
 
 def _u8(rgb: np.ndarray) -> np.ndarray:
@@ -58,6 +60,20 @@ def contour_step(relief: float) -> float:
     return float(next(m * p for m in (1, 2, 5, 10) if m * p >= raw))
 
 
+def material_rgb(t: Terrain) -> np.ndarray:
+    """The colour each material is drawn with: the land's own (terrain/colour.py), else the map's."""
+    from .colour import colours, srgb
+
+    from .ground import TERRAIN_LAYERS, surfaces
+
+    of = dict(zip(MATERIALS, MATERIAL_RGB, strict=True))
+    for m, s, usual in zip(MATERIALS, surfaces(t), TERRAIN_LAYERS, strict=True):
+        if s != usual:
+            of[m] = np.asarray(GROUND[s].rgb) * np.asarray(GROUND[s].gain) ** (1 / 2.2)
+    want = colours(t.stages, lambda m: of[m] ** 2.2)
+    return np.array([srgb(1.25 * want[m]) if m in want else of[m] for m in MATERIALS])
+
+
 def preview(t: Terrain, n: int = 193) -> Preview:
     n = int(n) | 1  # odd: the grid's centre sample sits on the world origin
     x0, y0, x1, y1 = t.extent()
@@ -70,7 +86,7 @@ def preview(t: Terrain, n: int = 193) -> Preview:
     shade = np.clip(R["normal"] @ SUN, 0.0, 1.0)
     lit = 0.35 + 0.75 * shade[..., None]
     mats = R.get("materials")
-    base = (mats @ MATERIAL_RGB) if mats is not None else ramp((h - lo) / span, HEIGHT_STOPS)
+    base = (mats @ material_rgb(t)) if mats is not None else ramp((h - lo) / span, HEIGHT_STOPS)
     water = np.isfinite(R["water"]).astype(np.float64)[..., None] if "water" in R else 0.0  # lake level or -inf
     plan = base * lit
     plan = plan * (1.0 - 0.85 * water) + WATER_RGB * 0.85 * water

@@ -8,6 +8,7 @@ that is what rules ask for."""
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -204,15 +205,18 @@ class Land(Ground):
         if self._grids is None:
             from scipy import ndimage as nd
 
-            r = self.t.solve()
-            h, cell = np.asarray(r.height, float), self.t.cell
+            x0, y0, x1, y1 = self.t.extent()
+            cell = max(self.t.cell, (x1 - x0) / 1024.0)
+            i0, j0 = math.floor(x0 / cell), math.floor(y0 / cell)
+            r = self.t.raster(i0, j0, math.ceil(x1 / cell) - i0 + 1, math.ceil(y1 / cell) - j0 + 1, cell, surface=False)
+            h = r["height"]
+            self._frame = (i0, j0, cell)
             wide = max(3, int(round(min(120.0, 0.12 * h.shape[0] * cell) / cell)) | 1)
             around = nd.gaussian_filter(h, wide / 2.0, mode="nearest")
             g = np.hypot(*np.gradient(h, cell))
-            area = np.exp(np.asarray(r.extra["log_area"], float))
+            area = r["area"]
             wet = np.log(np.maximum(area / cell, 1.0) / np.maximum(g, 0.02))  # the topographic wetness index
-            fill = np.asarray(r.extra["water_fill"], float)
-            pool = np.isfinite(fill) & (fill > h + 0.05)
+            pool = np.isfinite(r["water"]) & (r["water"] > h + 0.05)
             river = area > 2.0e5
             away = nd.distance_transform_edt(~(pool | river)) * cell if (pool | river).any() else np.full(h.shape, 1e6)
             self._grids = {"hollow": np.maximum(around - h, 0.0), "wetness": np.clip((wet - 6.5) / 7.0, 0.0, 1.0), "to_water": away}
@@ -221,8 +225,9 @@ class Land(Ground):
     def _grid(self, name, x, y):
         from ..terrain.fmath import bilinear
 
-        gx, gy = self.t.solve().grid_xy(x, y)
-        return bilinear(self.grids()[name], gx, gy)
+        g = self.grids()
+        i0, j0, cell = self._frame
+        return bilinear(g[name], np.asarray(x, float) / cell - i0, np.asarray(y, float) / cell - j0)
 
     def knows(self, name: str, x, y):
         """One fact by name, for maps that fill from the land (None: not known)."""
