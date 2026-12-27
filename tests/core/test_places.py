@@ -78,6 +78,6 @@ def test_the_ground_is_where_a_place_expects_it():
         assert 0.8 < z - ground[place](x, y) < 3.0, place
     assert abs(ground["mountain_morning"](*MOUNTAIN[:2]) - MOUNTAIN[2]) < 0.5 and abs(ground["old_ruin"](*RUIN[:2]) - RUIN[2]) < 0.2
     x, y, level = LAKE
-    assert ground["night_lake"](x + 1.8, y + 3.0) > level > ground["night_lake"](x - 4.5, y - 7.8) + 0.7
-    lake = e._terrain(None)[1].sample(np.array([x - 9.0]), np.array([y - 15.6]))
-    assert abs(float(lake["water"][0]) - level) < 0.2
+    assert ground["night_lake"](x - 2.0, y - 2.9) > level > ground["night_lake"](x + 5.2, y + 7.4) + 0.7
+    f = np.arange(60.0, 1600.0, 60.0)  # out over the water, along the jetty
+    assert (e._terrain(None)[1].sample(x + 0.574 * f, y + 0.819 * f)["height"] < level - 5.0).all()
