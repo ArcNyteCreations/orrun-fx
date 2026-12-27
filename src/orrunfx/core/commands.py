@@ -1598,6 +1598,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         now = worn.record_of(self.scene, r["name"])
         if now is not None:
             now["fit"] = fit
+            for g in self.scene.garments:  # belts closed at the hole that fits over the clothes
+                g.shrink_weft = fit["belts"].get(g.name, g.shrink_weft)
         self._invalidate()
         return {"name": r["name"], "status": "done", "seam_gaps": fit["gaps"], "posed": bool(fit["pose"])}
 

@@ -58,7 +58,9 @@ def outfit_data(scene: Scene, r: dict) -> dict:
     shift(list(fresh.values()), [], [], set(fresh), -np.asarray(next(x for x in trial.outfits if x["name"] == r["name"])["at"], float))
     edited = [n for n, g in as_data.items() if n not in fresh or _cut(g) != _cut(json.loads(json.dumps(asdict(fresh[n]), default=list)))]
     drafted = next(x for x in trial.outfits if x["name"] == r["name"])
-    settings = {n.removeprefix(f"{r['name']}_"): {k: g[k] for k in SET if g[k] != getattr(fresh[n], k)} for n, g in as_data.items() if n in fresh}
+    belts = r["fit"].get("belts", {})  # let out over the clothes by the fit, not by hand
+    settings = {n.removeprefix(f"{r['name']}_"): {k: g[k] for k in SET if g[k] != getattr(fresh[n], k) and not (k == "shrink_weft" and belts.get(n) == g[k])}
+                for n, g in as_data.items() if n in fresh}
     gone = [n for n in drafted["pieces"] if n not in drafted["joined"] and n not in scene.object_names()]  # taken away by hand
     spec = {k: v for k, v in r["spec"].items() if k not in ("character", "name")}
     return {"format": FORMAT, "version": VERSION, "outfit": spec, "body": {k: spec["body"][k] for k in MEASURES},

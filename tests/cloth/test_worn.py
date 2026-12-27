@@ -6,7 +6,7 @@ import json
 
 import numpy as np
 import pytest
-from scipy.spatial import cKDTree
+from scipy.spatial import ConvexHull, cKDTree
 
 from orrunfx.character import person as P
 from orrunfx.cloth import arrange as A
@@ -294,6 +294,27 @@ def test_layers_go_on_one_at_a_time(engine, still):
     for s, before in zip(still[1:], steps, strict=False):  # what is on already starts as it hung
         assert set(W.starts(s)) == before
     assert W.state(engine.scene, r) == "fitted" and set(r["fit"]["rest"]) == set(r["pieces"])
+
+
+def test_a_belt_closes_round_the_clothes_that_are_on(engine, still, tmp_path):
+    engine.dress("a linen shirt and a leather belt with a brass buckle", character="Ann", resolution=0.05)
+    s, r = engine.scene, engine.scene.outfits[0]
+    belt = next(g for g in s.garments if g.name.endswith("_belt"))
+    cut, band = belt.shrink_weft, belt.panels[0]
+    engine.fit_outfit("Ann")  # the shirt hangs as wide as it was laid out: more than the belt was cut for
+    top = next(g for g in s.garments if g.name.endswith("_top"))
+    gm, x = build_garment(top.panels, top.seams, top.resolution, top.tacks, top.fasteners), W._points(r["fit"]["rest"][top.name])
+    trunk = np.array([not p.name.startswith(("sleeve", "cuff")) for p in top.panels])[gm.vertex_panel]
+    q = x[trunk & (abs(x[:, 2] - band.position[2] - 0.02) < 0.03), :2]
+    h = q[ConvexHull(q).vertices]
+    clothes = np.linalg.norm(np.roll(h, -1, 0) - h, axis=1).sum()
+    once = (band.holes[0][0] - band.outline[0][0]) * belt.shrink_weft  # up to the hole the prong goes through
+    assert belt.shrink_weft > cut and once == pytest.approx(clothes, abs=0.03)
+    assert W.state(s, r) == "fitted"
+    engine.save_outfit("Ann", str(tmp_path / "a.outfit.json"))  # somebody else's belt closes round their own clothes
+    assert "shrink_weft" not in json.loads((tmp_path / "a.outfit.json").read_text())["settings"].get("belt", {})
+    engine.undo()
+    assert next(g for g in engine.scene.garments if g.name.endswith("_belt")).shrink_weft == cut
 
 
 def test_a_shot_starts_on_the_body_its_fit_ended_on(engine, still):

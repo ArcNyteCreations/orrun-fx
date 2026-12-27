@@ -75,7 +75,8 @@ canteen, and a wool cloak")` builds the outfit in three steps:
    (`Panel.path`, a row laid along a line by arc length) and out through the frame's opening, its 7 cm tail
    lying over the tied end. The frame has a prong across its opening, and the band a hole punched where it passes
    through (`Panel.holes`, square holes in any pattern piece, the mesh graded finer round each), laid round the
-   prong with clearance on every side. Nothing else holds the band: sewing shrinks it to the waist, it cinches
+   prong with clearance on every side. On a person the fit closes a belt at the length that goes round the clothes already on
+   (`worn.let_out`), as they gather more or less at the waist than it was cut for. Nothing else holds the band: sewing shrinks it to the waist, it cinches
    against the prong and stays up, on the mannequin and on a real body (base body: seams 9 mm, belt settles 2.5 cm
    onto the hips over 3 s). `Attachment.where` "panel:@share" (a line across a panel) can still hold a band to
    hardware directly.

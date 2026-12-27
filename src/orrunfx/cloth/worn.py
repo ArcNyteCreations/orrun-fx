@@ -10,7 +10,7 @@ pose with the cloth on it. The two draped shapes are kept with the scene, and a 
     {"name": outfit, "character": person, "at": where they stood when dressed, "spec": the outfit spec,
      "pieces": [object names],
      "fit": {} or {"key": what was sewn, "rest": {piece: start}, "pose": {joint: degrees}, "start": {piece: start},
-              "flesh": how the body was pressed in then, only with a pose}}
+              "belts": {belt: its shrinkage, let out over the clothes}, "flesh": how the body was pressed in then, only with a pose}}
 
 A start is ``{"points": base64 of (N, 3) float32}`` for cloth and ``{"position", "rotation"}`` for a buckle, in metres
 from the person's own place (their ``position``, before the shot's travel), so moving a person keeps their fit.
@@ -25,7 +25,7 @@ import json
 import math
 import re
 from collections.abc import Callable
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
 
@@ -37,6 +37,7 @@ SETTLE = 0.6  # seconds the sewn outfit hangs on the resting body before it is k
 LEFT_OPEN = 0.02  # [m] a seam wider than this, past the cloth's own thickness, has caught on something: that piece is sewn once more, slower
 MOVE = 1.2  # seconds the body takes from rest to the first pose
 MEET = 0.25  # the last part of the move, in which the body meets the shot's first frame exactly
+SNUG = 0.985  # a belt is closed this much shorter than what it goes round
 SLIP = 0.1  # the skin's friction during the move: gripped at full, the sleeves and shoulders would stay stretched from the arms coming down
 SETTLED = 0.03  # [m/s] cloth slower than this (its 95th percentile) hangs still
 DRAWN = ("solidify", "solid_thickness", "solid_offset", "solid_rim", "subdivisions", "render_stitches", "quilt", "bindings", "rings")  # of a garment: how renders draw it
@@ -534,8 +535,42 @@ def _speed(cloth, name: str) -> np.ndarray:
     return np.linalg.norm(cloth.velocities(name), axis=1)
 
 
+def let_out(s, on: dict) -> dict[str, float]:
+    """The belts of a stage that are too short for the clothes in ``on`` (name -> kept shape), with the shrinkage that lets each close
+    round them: whoever puts a belt on takes the hole that fits. It is cut before the clothes are sewn, and how they gather at the waist
+    shows only once they are. Drawn on too short it stretches, and pulls its hole off the buckle's prong."""
+    from scipy.spatial import ConvexHull
+
+    from .materials import sheet
+    from .pattern import build_garment
+
+    out = {}
+    for b in s.garments:
+        if not b.name.endswith("_belt") or b.name in on or b.shrink_weft >= 1.0:
+            continue
+        band = b.panels[0]
+        lo, hi = (band.position[2] + f(q[1] for q in band.outline) for f in (min, max))
+        need = 0.0
+        for g in s.garments:
+            if "points" not in on.get(g.name, {}):
+                continue
+            gm, x = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners), _points(on[g.name])
+            trunk = np.array([not q.name.startswith(("sleeve", "cuff", "hood")) for q in g.panels])[gm.vertex_panel]
+            q = x[trunk & (x[:, 2] > lo - 0.01) & (x[:, 2] < hi + 0.01), :2]
+            if len(q) > 2:
+                h = q[ConvexHull(q).vertices]
+                apart = 0.5 * (max(sheet(p.material).thickness for p in g.panels) + sheet(band.material).thickness)
+                need = max(need, float(np.linalg.norm(np.roll(h, -1, 0) - h, axis=1).sum()) + 2.0 * np.pi * apart)
+        ends = [q[0] for q in band.outline]
+        round_ = (band.holes[0][0] if band.holes else max(ends)) - min(ends)  # as cut: up to the hole the prong goes through
+        if need * SNUG > round_ * b.shrink_weft:
+            out[b.name] = min(1.0, need * SNUG / round_)
+    return out
+
+
 def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = False) -> dict:
-    """Sew the outfit on the resting person, take it to the shot's first pose, and return the new ``fit``. Raises
+    """Sew the outfit on the resting person, take it to the shot's first pose, and return the new ``fit`` (its "belts": the shrinkage of those let
+    out, to go with it). Raises
     :class:`Stopped` when ``tell`` returns True. A shape sewn before is used again when only the pose changed."""
     from ..core.simulation import default_device
     from ..solvers.character import SKIN_FRICTION, character_frames
@@ -551,6 +586,7 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
     key, pose = key_of(scene, r), first_pose(c)
     old = r["fit"]
     gaps: dict[str, float] = {}
+    belts = {g.name: g.shrink_weft for g in scene.garments if old and old.get("belts", {}).get(g.name) == g.shrink_weft}
     sewn = not again and old and old.get("key") == key
     half = 0.0 if sewn else (0.5 if pose else 1.0)
     if tell(0.0, "measuring the body"):
@@ -568,6 +604,11 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
             last, tried = k + 1 == len(steps), []
             for slower in (1.0, 1.5):
                 s = _stage(scene, r, still, rest or None, on, slower)
+                if longer := let_out(s, rest):
+                    belts.update(longer)
+                    scene = copy.copy(scene)  # the caller's belt keeps its size until the fit is done
+                    scene.garments = [replace(g, shrink_weft=belts.get(g.name, g.shrink_weft)) for g in scene.garments]
+                    s = _stage(scene, r, still, rest or None, on, slower)
                 s.body_plates = metal
                 fresh = [g for g in s.garments if g.name not in rest]
                 sew = max((g.sew_time for g in fresh), default=0.0)
@@ -595,7 +636,7 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
         if getattr(s, "body_now", None) is not None:
             skin, base = gloved_body(goal, tris0, rest_frames[0])
             flesh = _flesh(skin, base, *s.body_now)
-    done = {"key": key, "rest": rest, "pose": pose, "start": start, "gaps": {k: round(v, 5) for k, v in gaps.items()}}
+    done = {"key": key_of(scene, r), "belts": belts, "rest": rest, "pose": pose, "start": start, "gaps": {k: round(v, 5) for k, v in gaps.items()}}
     return done if flesh is None else {**done, "flesh": flesh}
 
 
