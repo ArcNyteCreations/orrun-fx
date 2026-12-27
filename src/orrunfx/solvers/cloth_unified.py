@@ -185,6 +185,8 @@ class UnifiedClothSolver(ClothScene):
                 at += 1
                 self._apart[o["start"] + lo:o["start"] + hi, 2] = 20.0 * at
         m.contact_rest = self._contact_rest()
+        if self._springs:  # (a laced seam's halves stay apart, and touch like any cloth)
+            m.sewn = np.array(self._springs)[np.array(self._spring_rest) <= 0.0]
         torn = {n: o for n, o in self.objects.items() if "spare" in o}
         self._blades: dict[str, tuple] = {}  # box -> (body, half sizes)
         if not torn:

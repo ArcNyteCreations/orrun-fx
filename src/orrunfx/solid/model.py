@@ -78,6 +78,7 @@ class SolidModel:
     shapes: np.ndarray = field(default_factory=lambda: np.zeros((0, SHAPE), np.float32))
     grids: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float32))  # S_GRID shapes' distances, end to end
     self_contact: bool = True
+    sewn: np.ndarray | None = None  # (s, 2) points stitched together: what hangs on one is no contact for the other
     contact_rest: np.ndarray | None = None  # places rest_min measures between, when they are not x (folded surfaces)
     radius: float = 0.001  # contact offset per side [m]
     # each vertex's own (none above `radius`; None: all have that): towards everything else, towards its own sheet, which sheet

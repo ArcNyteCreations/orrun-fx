@@ -43,8 +43,25 @@ def test_a_ruffle_twice_as_wide_gathers_into_its_band():
         P = c.positions("g")
         gm = build_garment(s.garments[0].panels, s.garments[0].seams, s.garments[0].resolution)
         top = P[gm.seam_pairs[:, 1]]  # the ruffle's sewn edge
-        assert c.seam_gap("g") < 0.008
+        # points 15 mm apart along the ruffle meet points 7.5 mm apart: they zigzag 6.5 mm to either side of the seam, give or take
+        assert c.seam_gap("g") < 0.010
         assert np.ptp(top[:, 0]) == pytest.approx(W, abs=0.02)  # 60 cm of ruffle gathered into the 30 cm band
         assert P[:, 2].min() < 0.92 and np.isfinite(P).all()  # and it hangs below
+    finally:
+        sim.close()
+
+
+@pytest.mark.usefixtures("vulkan")
+@pytest.mark.slow
+@pytest.mark.gpu  # minutes on a processor
+def test_a_plain_seam_closes_all_the_way():
+    """The cloth beside a stitch does not hold the other side off by its thickness."""
+    s = Scene()
+    s.garments.append(ruffled(1.0))
+    s.attachments += [Attachment("g", "band:1", "world"), Attachment("g", "band:3", "world")]
+    sim = Simulation(s)
+    try:
+        sim.step(24)
+        assert sim.solvers["cloth"].seam_gap("g") < 0.0005
     finally:
         sim.close()

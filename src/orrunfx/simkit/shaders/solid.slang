@@ -65,6 +65,7 @@ struct Solid
     float* act;        // per muscle: activation 0..1
     float* swell;      // per muscle: how much larger its pieces want to be, a share of their volume
     float* rest;       // rest positions (used only with rest_min > 0)
+    int* mate;         // MATES per vertex: the points it is sewn to, -1 past the last
     int* spring;       // 2 per spring
     float* spring_p;   // 4 per spring: rest, stiffness, damping, hard (1 = AVBD constraint)
     float* spring_d;   // 2 per spring: lambda, rho (AVBD)
@@ -1260,10 +1261,25 @@ bool rest_near(Solid* s, int a, int b)
     return dot(d, d) < s.rest_min * s.rest_min;
 }
 
+// A point and what hangs on the point it is sewn to: the stitch draws them into one, as neighbours in one piece of cloth are. A push there
+// held every seam a few millimetres open.
+static const int MATES = 4;
+bool sewn_to(Solid* s, int v, int a, int b, int c)
+{
+    for (int k = 0; k < MATES; k++)
+    {
+        int o = s.mate[MATES * v + k];
+        if (o < 0) return false;
+        if (o == a || o == b || o == c) return true;
+    }
+    return false;
+}
+
 // Cloth meshed finer than it is thick (the rim of a punched hole) lies closer to itself, flat and at rest, than two layers may
 // come. That is no contact: a push there would never end, and it threw a leather belt off its buckle's prong.
 bool rest_joined(Solid* s, int v, int a, int b, int c)
 {
+    if (sewn_to(s, v, a, b, c)) return true;
     if (rest_near(s, a, v)) return true;
     if (s.rest_flat <= 0.0) return false;
     float3 o = ld(s.rest, v), xa = ld(s.rest, a) - o, xb = ld(s.rest, b) - o, xc = ld(s.rest, c) - o;
@@ -1273,6 +1289,7 @@ bool rest_joined(Solid* s, int v, int a, int b, int c)
 
 bool rest_joined_edges(Solid* s, int a, int b, int c, int d)
 {
+    if (sewn_to(s, a, c, d, d) || sewn_to(s, b, c, d, d)) return true;
     if (rest_near(s, min(a, b), min(c, d))) return true;
     if (s.rest_flat <= 0.0) return false;
     float3 o = ld(s.rest, a), xb = ld(s.rest, b) - o, xc = ld(s.rest, c) - o, xd = ld(s.rest, d) - o;

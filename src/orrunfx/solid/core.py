@@ -23,6 +23,7 @@ from .model import SHAPE, SolidModel, adjacency, colour, edges_of
 LIST = 16  # contacts a vertex, triangle or edge can list to start with; they grow (_longer_lists)
 MOST_LISTED = 128
 LOOK_EVERY = 0.02  # [s] of the shot between looks at whether they are long enough
+MATES = 4  # points a vertex can be sewn to (solid.slang)
 REBUILT = ("vt", "tv", "ee", "shape_grid")  # filled again before every use, or never changed: no checkpoint keeps them
 ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_detect_tris", "sd_sort", "sd_solve", "sd_cheb",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir", "nt_left",
@@ -36,7 +37,7 @@ FIELDS = (
     ("x", "p"), ("xs", "p"), ("v", "p"), ("vprev", "p"), ("y", "p"), ("xd", "p"), ("xc1", "p"), ("xc2", "p"),
     ("mass", "p"), ("fext", "p"), ("kin_a", "p"), ("kin_b", "p"), ("sub", "p"), ("vadj_ptr", "p"), ("vadj", "p"),
     ("vadj_kind", "p"), ("tri", "p"), ("tri_p", "p"), ("tri_lock", "p"), ("hinge", "p"), ("hinge_p", "p"), ("hinge_q", "p"), ("tet", "p"), ("tet_p", "p"),
-    ("tet_f", "p"), ("act", "p"), ("swell", "p"), ("rest", "p"),
+    ("tet_f", "p"), ("act", "p"), ("swell", "p"), ("rest", "p"), ("mate", "p"),
     ("spring", "p"), ("spring_p", "p"), ("spring_d", "p"), ("pin_of", "p"), ("pin_p", "p"), ("pin_d", "p"),
     ("colour", "p"), ("shape", "p"), ("shape_grid", "p"), ("cmesh", "p"), ("cmesh_vel", "p"), ("cmesh_fric", "p"),
     ("fric", "p"), ("body_h", "p"), ("body_way", "p"), ("smesh", "p"), ("edge", "p"),
@@ -117,6 +118,17 @@ def chebyshev(rho: float, iters: int) -> list[float]:
     return out
 
 
+def mates(n: int, sewn) -> np.ndarray:
+    """Per vertex the points it is sewn to, -1 past the last (a corner where several seams meet keeps the first MATES)."""
+    out, count = np.full((n, MATES), -1, np.int32), np.zeros(n, int)
+    for a, b in () if sewn is None else np.asarray(sewn, int).reshape(-1, 2):
+        for p, q in ((a, b), (b, a)):
+            if count[p] < MATES:
+                out[p, count[p]] = q
+                count[p] += 1
+    return out
+
+
 class SolidCore:
     COARSE_EVERY = 0.03  # s: how old the coarse matrix may get
     COARSE_LEFT = 1.0e-5  # m: how far off a solve may leave the cloth (r.m.s.) before the coarse matrix is made again at once
@@ -191,6 +203,7 @@ class SolidCore:
         for k in ("x", "xs", "y", "xd", "xc1", "xc2", "kin_a", "kin_b"):
             self._buf(k, x, np.float32)
         self._buf("rest", x if m.contact_rest is None else m.contact_rest, np.float32)
+        self._buf("mate", mates(max(n, 1), m.sewn), np.int32)
         self._buf("v", m.v, np.float32)
         self._buf("vprev", m.v, np.float32)
         self._fresh = True  # first step: vprev one gravity step behind, so the first guess falls with gravity
