@@ -745,11 +745,11 @@ float edge_weight(float dp, float dv, float du, float r) { return clamp((min(dv,
 
 // The same for a cloth edge bent over a box's sharp edge, by where along it that lies: all of it in the middle half, nothing at an end,
 // where the end's own contact holds it. Never by depth: pulled tight across the corner, both ends lie as near as the middle, so by depth
-// it would weigh next to nothing until the edge had cut into the box, and then all at once. Depth tells one thing: an end deeper in than
-// the edge itself is fastened there (cloth tied to a bar's middle), and the edge comes out of the box, not over it.
-float corner_weight(float t, float dp, float dv, float du, float r)
+// it would weigh next to nothing until the edge had cut into the box, and then all at once. But an end inside the
+// box (`dv`, `du`: how far out each is) is fastened there, as cloth tied to a bar's middle: that edge comes out of the box, not over it.
+float corner_weight(float t, float dv, float du, float r)
 {
-    return clamp(4.0 * min(t, 1.0 - t), 0.0, 1.0) * clamp(1.0 + (min(dv, du) - dp) / (0.5 * r), 0.0, 1.0);
+    return clamp(4.0 * min(t, 1.0 - t), 0.0, 1.0) * clamp(1.0 + min(dv, du) / (0.5 * r), 0.0, 1.0);
 }
 
 // A cloth edge from `a` to `b` bent over one sharp edge of a box: `over`, the two faces that meet there (axis * 2 + side; -1: it is
@@ -851,7 +851,7 @@ void shape_contact(Solid* s, int v, float3 x, float3 dx, float* sh, inout float3
             float3 p = (1.0 - t) * x + t * xu;
             if (over.x < 0) dp = shape_sdf(s, sh, p, n);
             if (dp >= r) continue;
-            float w = over.x >= 0 ? corner_weight(t, dp, d, dus, r) : edge_weight(dp, d, dus, r);
+            float w = over.x >= 0 ? corner_weight(t, d, dus, r) : edge_weight(dp, d, dus, r);
             if (w <= 0.0) continue;
             float3 df = float3(0.0);
             float3x3 dH = eye3(0.0);
@@ -906,7 +906,7 @@ float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float
                 dp = shape_sdf(s, sh, p, n);
             }
             if (dp < r)
-                e += (over.x >= 0 ? corner_weight(t0, d0, dv0, du0, r) : edge_weight(d0, dv0, du0, r)) * pair_energy(s, dp, n, (1.0 - t) * dx + t * dxu - shape_vel(sh, p) * h,
+                e += (over.x >= 0 ? corner_weight(t0, dv0, du0, r) : edge_weight(d0, dv0, du0, r)) * pair_energy(s, dp, n, (1.0 - t) * dx + t * dxu - shape_vel(sh, p) * h,
                                                                (1.0 - t) * moved + t * went - (rides ? shape_way(sh, sh0, p) * h : float3(0.0)), r, mu);
         }
     }
@@ -1321,9 +1321,10 @@ float edge_limit(Solid* s, int e, int f, float3 c0, float3 off, float3 dp)
     return plane_limit(s, a, 2, b, 2, gap, face, off, dp);
 }
 
-// The same towards the bodies' boxes, balls and capsules: along them freely, towards them only by a share of the gap. Their push alone
-// can't be left to stop cloth: past the surface it is so stiff that a first guess a few millimetres inside holds joules, and
-// what the solve leaves of that throws the cloth across the room. All of them are convex, so whatever stays above the plane square to
+// The same for the first guess towards the bodies' boxes, balls and capsules: along them freely, towards them only by a share of the gap.
+// Past the surface their push is so stiff that a guess a few millimetres inside holds joules, and what the solve leaves of that
+// throws the cloth across the room. The solve's own steps are not cut short like this: one point held back bends the whole step off
+// its way down, and the line search refuses it. All of them are convex, so whatever stays above the plane square to
 // the shortest way out stays outside; over a box's edge both ends of the cloth's edge stand equally high above that plane.
 // A piece that rides in the solve has moved on since xd: only its push holds it off. So does a modeled piece's (not convex).
 static const float SHAPE_SHARE = 0.8;
@@ -1376,7 +1377,6 @@ float free_way(Solid* s, int v, float3 p0, float3 dp)
         float g = dot(dp, n);
         if (g < 0.0) t = min(t, clamp((dot(off, n) + w[3]) / -g, 0.0, 1.0));
     }
-    if (s.n_shape > 0) t = min(t, shapes_way(s, v, c0, off, dp));
     if (s_self(s) == 0) return t;
     for (int j = 0; j < s.vt_n[v]; j++) t = min(t, tri_limit(s, s.vt[s.lists * v + j], c0, c0, false, off, dp));
     for (int j = s.vadj_ptr[v]; j < s.vadj_ptr[v + 1]; j++)
@@ -1406,7 +1406,9 @@ void sd_advance(uint3 tid: SV_DispatchThreadID)
     if (pc.iter == 0) { st(s.nx0, v, ld(s.x, v)); return; }
     if (!is_free(s, v) || held(s, v)) return;
     float3 c0 = ld(s.xd, v), off = ld(s.nx0, v) - c0;
-    st(s.x, v, c0 + free_way(s, v, c0, off) * off);
+    float t = free_way(s, v, c0, off);
+    if (s.n_shape > 0) t = min(t, shapes_way(s, v, c0, float3(0.0), off));
+    st(s.x, v, c0 + t * off);
 }
 
 // contact lists of vertex v (as a point) and its bound; resets the per-triangle and per-edge counts first
