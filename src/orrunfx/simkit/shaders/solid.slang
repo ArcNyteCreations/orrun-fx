@@ -745,8 +745,12 @@ float edge_weight(float dp, float dv, float du, float r) { return clamp((min(dv,
 
 // The same for a cloth edge bent over a box's sharp edge, by where along it that lies: all of it in the middle half, nothing at an end,
 // where the end's own contact holds it. Never by depth: pulled tight across the corner, both ends lie as near as the middle, so by depth
-// it would weigh next to nothing until the edge had cut into the box, and then all at once.
-float corner_weight(float t) { return clamp(4.0 * min(t, 1.0 - t), 0.0, 1.0); }
+// it would weigh next to nothing until the edge had cut into the box, and then all at once. Depth tells one thing: an end deeper in than
+// the edge itself is fastened there (cloth tied to a bar's middle), and the edge comes out of the box, not over it.
+float corner_weight(float t, float dp, float dv, float du, float r)
+{
+    return clamp(4.0 * min(t, 1.0 - t), 0.0, 1.0) * clamp(1.0 + (min(dv, du) - dp) / (0.5 * r), 0.0, 1.0);
+}
 
 // A cloth edge from `a` to `b` bent over one sharp edge of a box: `over`, the two faces that meet there (axis * 2 + side; -1: it is
 // not). Then the push is square to both edges, not off one face. The points at fixed places along it can't tell: one just below the top
@@ -781,6 +785,7 @@ int2 over_corner(float* sh, float3 a, float3 b)
         float3 n;
         corner_sdf(sh, over, a, b, t, n, along);
         if (t <= 0.0 || t >= 1.0 || along >= 0.0) continue;
+        if (along > d) continue;  // (a hair inside the top: out through that, not over the upright edge far to the side)
         most = d;
         found = over;
     }
@@ -846,7 +851,7 @@ void shape_contact(Solid* s, int v, float3 x, float3 dx, float* sh, inout float3
             float3 p = (1.0 - t) * x + t * xu;
             if (over.x < 0) dp = shape_sdf(s, sh, p, n);
             if (dp >= r) continue;
-            float w = over.x >= 0 ? corner_weight(t) : edge_weight(dp, d, dus, r);
+            float w = over.x >= 0 ? corner_weight(t, dp, d, dus, r) : edge_weight(dp, d, dus, r);
             if (w <= 0.0) continue;
             float3 df = float3(0.0);
             float3x3 dH = eye3(0.0);
@@ -901,7 +906,7 @@ float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float
                 dp = shape_sdf(s, sh, p, n);
             }
             if (dp < r)
-                e += (over.x >= 0 ? corner_weight(t0) : edge_weight(d0, dv0, du0, r)) * pair_energy(s, dp, n, (1.0 - t) * dx + t * dxu - shape_vel(sh, p) * h,
+                e += (over.x >= 0 ? corner_weight(t0, d0, dv0, du0, r) : edge_weight(d0, dv0, du0, r)) * pair_energy(s, dp, n, (1.0 - t) * dx + t * dxu - shape_vel(sh, p) * h,
                                                                (1.0 - t) * moved + t * went - (rides ? shape_way(sh, sh0, p) * h : float3(0.0)), r, mu);
         }
     }
