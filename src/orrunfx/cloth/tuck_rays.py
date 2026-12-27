@@ -22,7 +22,7 @@ def _first(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec
 def hits(x: np.ndarray, n: np.ndarray, start: np.ndarray, far: float, cloth: np.ndarray, tris: np.ndarray) -> np.ndarray:
     """Along each point's normal, from ``start`` beneath it to ``far`` above it: how far to the first cloth (-1: none)."""
     at: Any = wp.array(cloth.astype(np.float32), dtype=wp.vec3, device="cpu")
-    mesh = wp.Mesh(points=at, indices=wp.array(tris.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"))
+    mesh = wp.Mesh(points=at, indices=wp.array(index32(tris).ravel(), dtype=wp.int32, device="cpu"))
     out = wp.zeros(len(x), dtype=wp.float32, device="cpu")
     wp.launch(_first, dim=len(x), device="cpu", outputs=[out],
               inputs=[mesh.id, wp.array(x.astype(np.float32), dtype=wp.vec3, device="cpu"), wp.array(n.astype(np.float32), dtype=wp.vec3, device="cpu"),
@@ -48,7 +48,7 @@ def comes_through(skin: np.ndarray, tris: np.ndarray, cloth: np.ndarray, cloth_t
 
     def mesh(p, t):
         return wp.Mesh(points=wp.array(p.astype(np.float32), dtype=wp.vec3, device="cpu"),
-                       indices=wp.array(t.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"))  # fmt: skip
+                       indices=wp.array(index32(t).ravel(), dtype=wp.int32, device="cpu"))  # fmt: skip
 
     both = mesh(np.concatenate([skin, cloth]), np.concatenate([tris, cloth_tris + len(skin)]))
     out = wp.zeros(len(x), dtype=wp.int32, device="cpu")
@@ -74,7 +74,7 @@ def depth(points: np.ndarray, body: np.ndarray, tris: np.ndarray) -> np.ndarray:
         return np.zeros(0)
     d = KDTree(np.concatenate([body, body[tris].mean(1)])).query(points)[0]
     mesh = wp.Mesh(points=wp.array(body.astype(np.float32), dtype=wp.vec3, device="cpu"),
-                   indices=wp.array(tris.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"), support_winding_number=True)  # fmt: skip
+                   indices=wp.array(index32(tris).ravel(), dtype=wp.int32, device="cpu"), support_winding_number=True)  # fmt: skip
     out = wp.zeros(len(points), dtype=wp.float32, device="cpu")
     wp.launch(_inside, dim=len(points), device="cpu", outputs=[out], inputs=[mesh.id, wp.array(points.astype(np.float32), dtype=wp.vec3, device="cpu")])
     return d * out.numpy()

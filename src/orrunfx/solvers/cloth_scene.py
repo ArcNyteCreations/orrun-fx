@@ -184,7 +184,8 @@ class ClothScene:
         self.gravity = tuple(scene.settings.gravity)
         # Sewing phase (as in Marvelous Designer): contact is frictionless until the seams have closed,
         # otherwise friction against the body locks the panels apart.
-        self.sew_time = max((g.sew_time for g in garments), default=0.0) if self._springs or self._slides else 0.0
+        self.sew_time = max((g.sew_time for g in garments), default=0.0) if (
+            self._springs or self._slides or any(o.get("put_on") for o in self.objects.values())) else 0.0
         nb = self.model.body_count
         self._mirrors = np.array(sorted(i for ids in self.mirror_ids.values() for i in ids), np.int64)
         self._base_q, self._base_qd = np.array(self.model.body_q), np.zeros((nb, 6), np.float32)
@@ -405,6 +406,8 @@ class ClothScene:
             self._spring_rest.append(0.0 if rest is None else float(rest[i]))
         self.objects[g.name]["pressure"] = float(g.pressure)
         self.objects[g.name]["seam_pairs"] = gm.seam_pairs + start
+        # a belt laid round the body has no seams, yet it is put on like the rest: held calm, its buckle weightless
+        self.objects[g.name]["put_on"] = g.sew_time > 0 and (len(gm.seam_pairs) > 0 or any(q.path for q in g.panels))
         self.objects[g.name]["cut_uv"] = cut_uv
 
     @staticmethod

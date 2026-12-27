@@ -25,7 +25,7 @@ MOST_LISTED = 128
 LOOK_EVERY = 0.02  # [s] of the shot between looks at whether they are long enough
 REBUILT = ("vt", "tv", "ee")  # filled again before every use, so no checkpoint keeps them
 ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_detect_tris", "sd_sort", "sd_solve", "sd_cheb",
-           "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir",
+           "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir", "nt_left",
            "nt_trial", "nt_energy", "nt_tri", "sd_advance")
 COARSE_ENTRIES = ("nt_co_sum", "nt_co_solve", "nt_co_add", "nt_co_probe")
 RIDE_ENTRIES = ("nt_ride_points", "nt_ride_grad", "nt_ride_spread", "nt_ride_matvec", "nt_ride_update", "nt_ride_move",
@@ -53,6 +53,7 @@ FIELDS = (
     ("radius", "f"), ("query", "f"), ("contact_k", "f"), ("contact_kd", "f"), ("mu", "f"), ("eps_u", "f"),
     ("gamma", "f"), ("grid_drag", "f"), ("cheb_rho", "f"), ("avbd_beta", "f"), ("avbd_alpha", "f"),
     ("avbd_gamma", "f"), ("rho_max", "f"), ("fx_scale", "f"), ("gx_scale", "f"), ("rest_min", "f"), ("cmesh_mu", "f"),
+    ("rest_flat", "f"),
 )
 _FMT = "<" + "".join({"p": "Q", "i": "i", "f": "f"}[t] for _, t in FIELDS)
 _PUSH = struct.Struct("<Qfiiiif")
@@ -118,6 +119,7 @@ def chebyshev(rho: float, iters: int) -> list[float]:
 
 class SolidCore:
     COARSE_EVERY = 0.03  # s: how old the coarse matrix may get
+    COARSE_LEFT = 1.0e-5  # m: how far off a solve may leave the cloth (r.m.s.) before the coarse matrix is made again at once
     LINE_SEARCH = (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0)
 
     """One solid on the sims' device. Settings (attributes, read at the next ``step``): ``iterations``,
@@ -155,6 +157,7 @@ class SolidCore:
         self.friction_scale = 1.0
         self.carry = False  # set_kinematic rows of free vertices say where their bones carry them (flesh on a rig)
         self.rest_min = 0.0  # self contact ignores pairs closer than this at rest [m]
+        self.rest_flat = False  # and those that lie closer in the flat cut (``contact_rest``) than two layers may come
         self.part = 0  # with carry: rounds of keeping facing skins apart while their bones carry them (sd_part)
         self.redetect = False  # with carry: find contacts again before every Newton step after the first
         self.slide = False  # keep near things apart by planes, not by a ball round each vertex: layers and bodies slide freely
@@ -327,6 +330,11 @@ class SolidCore:
         self._coarse_matrix(h)
         rec.free()
 
+    def _coarse_misled(self) -> bool:
+        """Did the last solve end far from solved? The coarse matrix is then of a cloth that has changed since (a seam shut, a
+        layer landed), and keeping it makes the cloth speed up a little more on every substep until its seams burst."""
+        return bool(fetch(self.dev, self.b["scal"]).view(np.float32)[12] > self.COARSE_LEFT)
+
     def _coarse_invert(self, C: np.ndarray, h: float) -> None:
         C = 0.5 * (C + C.T)
         d = np.diag(C).copy()
@@ -415,7 +423,7 @@ class SolidCore:
                 "eps_u": self.eps_u, "gamma": self.gamma, "grid_drag": self.grid_drag if g else 0.0,
                 "cheb_rho": self.cheb_rho, "avbd_beta": self.avbd_beta, "avbd_alpha": self.avbd_alpha,
                 "avbd_gamma": self.avbd_gamma, "rho_max": self.rho_max, "fx_scale": FX_SCALE, "gx_scale": GX_SCALE,
-                "rest_min": self.rest_min, "cmesh_mu": self.cmesh_mu,
+                "rest_min": self.rest_min, "cmesh_mu": self.cmesh_mu, "rest_flat": float(self.rest_flat),
             }[name])
         raw = struct.pack(_FMT, *vals)
         self.info.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
@@ -772,6 +780,9 @@ class SolidCore:
             rec.dispatch(k["nt_dir"], n, self._push(h, s, 0, n), barrier=not nb)
             ride("nt_ride_update", nb, nb, 1)
             ride("nt_ride_spread", nr, nr)
+        if nc:
+            rec.dispatch(k["nt_left"], n, self._push(h, s, 0, n))
+            rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 5))
         # backtracking line search on the incremental potential (first trial that does not raise it; 0 = stay)
         rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 3))
         for j, a in enumerate(self.LINE_SEARCH):
@@ -827,7 +838,8 @@ class SolidCore:
         rec, key = self._recording(substeps, h)
         rec.submit()
         self._coarse_age += dt
-        if coarse and (self._coarse_age >= self.coarse_every or abs(h / self._coarse_h - 1) > 0.2):  # now, while the contacts are at hand
+        if coarse and (self._coarse_age >= self.coarse_every or abs(h / self._coarse_h - 1) > 0.2 or self._coarse_misled()):
+            # now, while the contacts are at hand
             self._coarse_matrix(h)
         first = key[-2] or key[-1]
         if first:  # BVHs built: later calls refit

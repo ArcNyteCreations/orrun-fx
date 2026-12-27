@@ -150,6 +150,24 @@ def test_a_prong_through_a_hole_holds_the_strap():
 
 
 @pytest.mark.usefixtures("vulkan")
+def test_the_rim_of_a_small_hole_does_not_push_itself_apart():
+    """A 7 mm hole in 3 mm leather: the points on its rim lie 2.3 mm apart, closer than two layers may come. Taken for
+    contact, that threw a belt off its buckle's prong in the first substep."""
+    s = Scene()
+    s.settings.gravity = (0.0, 0.0, 0.0)
+    s.straps.append(Strap("strap", (0, 0, 1.0), (0, 0, 0.9), width=0.04, material="leather", across=(1, 0, 0),
+                          resolution=0.02, holes=((0.05, 0.007),)))  # fmt: skip
+    sim = Simulation(s)
+    try:
+        c = sim.solvers["cloth"]
+        x0 = c.positions("strap").copy()
+        sim.step(2)
+        assert np.linalg.norm(c.positions("strap") - x0, axis=1).max() < 1e-4
+    finally:
+        sim.close()
+
+
+@pytest.mark.usefixtures("vulkan")
 def test_a_tongue_swung_out_of_its_hole_lets_go():
     z = weight_track(hanging("tongue"), 2.0)
     assert np.abs(z[: int(0.3 * 24)] - 0.79).max() < 0.01  # held until the tongue moves

@@ -139,6 +139,7 @@ class UnifiedClothSolver(ClothScene):
         self._setup_tears(scene, m)
         self._cut, self._eased = None, 1.0  # _ease_rest
         self.core = SolidCore(m)
+        self.core.rest_flat = True
         if self.tears is not None:
             self.core.tears = True
             self.core.rest_min = 2.3 * max(o["longest"] for o in self.objects.values() if "spare" in o)
@@ -173,6 +174,14 @@ class UnifiedClothSolver(ClothScene):
     # -- cloth that rips and is cut (solid/tear.py) ----------------------------------------------------------------
     def _setup_tears(self, scene: Scene, m) -> None:
         self.tears = None
+        self._flat, self._apart = np.zeros((m.n, 3)), np.zeros((m.n, 3))
+        at = 0
+        for o in self.objects.values():
+            self._flat[o["start"]:o["start"] + o["count"]] = o["flat"]
+            for lo, hi in o["panel_ranges"].values() or [(0, o["count"])]:  # panels and pieces far apart where contact_rest measures
+                at += 1
+                self._apart[o["start"] + lo:o["start"] + hi, 2] = 20.0 * at
+        m.contact_rest = self._contact_rest()
         torn = {n: o for n, o in self.objects.items() if "spare" in o}
         self._blades: dict[str, tuple] = {}  # box -> (body, half sizes)
         if not torn:
@@ -201,13 +210,6 @@ class UnifiedClothSolver(ClothScene):
             m.x[a + c - o["spare"]:a + c] = ASIDE
         self.tears = Tears(m, parts, rest, density)
         self._whole_drag = np.array(m.drag, copy=True)  # of the untorn cloth
-        self._apart = np.zeros((m.n, 3), np.float32)  # keeps panels and pieces far apart where rest_min measures
-        at = 0
-        for o in self.objects.values():
-            for lo, hi in o["panel_ranges"].values() or [(0, o["count"])]:
-                at += 1
-                self._apart[o["start"] + lo:o["start"] + hi, 0] = 50.0 * at
-        m.contact_rest = self._contact_rest()
         self._blade_q = np.zeros((len(self._blades), 7))  # where the blades were at the last look
 
     def _ease_rest(self) -> None:
@@ -236,6 +238,8 @@ class UnifiedClothSolver(ClothScene):
         self._eased = done
 
     def _contact_rest(self) -> np.ndarray:
+        if self.tears is None:
+            return (self._flat + self._apart).astype(np.float32)
         return (self.tears.rest + self._apart[self.tears.host]).astype(np.float32)
 
     def _look_for_tears(self) -> None:
@@ -322,7 +326,7 @@ class UnifiedClothSolver(ClothScene):
             self.rides = RideSet(bodies, index, ridden)
             # a weight on a garment being sewn would drag its open panels down. One on a strap falls at once: held level,
             # the strap would be caught in the seams that close round it
-            sewn = [range(o["start"], o["start"] + o["count"]) for o in self.objects.values() if len(o.get("seam_pairs", ()))]
+            sewn = [range(o["start"], o["start"] + o["count"]) for o in self.objects.values() if o.get("put_on")]
             self.rides.sewn = np.array([any(i in r for j, i, _ in ridden if j == k for r in sewn) for k in index])
         for k, b in enumerate(self._shape_body):  # which piece each collider belongs to (solid.slang SHAPE)
             p = self._piece_index.get(int(b))
@@ -1220,6 +1224,8 @@ class UnifiedClothSolver(ClothScene):
             if self._sewing:
                 v = v * np.float32(np.exp(-SEW_DAMPING * dt * n))
                 self.core.write_state(None, v)
+                if self.rides is not None:
+                    self._calm_pieces(np.exp(-SEW_DAMPING * dt * n))
             self.state_0.particle_q.assign(self._seen(x))
             self.state_0.particle_qd.assign(v)
         if any(fc.bricks is None for fc in self._fields.values()) and self.model.particle_count:
@@ -1247,6 +1253,12 @@ class UnifiedClothSolver(ClothScene):
             for k in self._acc_steps:
                 self._acc_steps[k] += n
         self._shape_imp_left = None
+
+    def _calm_pieces(self, left: float) -> None:
+        """Pieces on what is being put on slow down with it, or the calm cloth would swing on them."""
+        for k in np.array(self.rides.index)[self.rides.sewn]:
+            b = self.rigid.bodies[k]
+            b.v, b.w = b.v * left, b.w * left
 
     def _drag(self) -> np.ndarray:
         """Per-vertex air drag the core holds (build sets it; zeros before)."""

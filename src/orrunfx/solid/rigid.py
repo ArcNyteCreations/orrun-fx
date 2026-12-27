@@ -252,6 +252,9 @@ def sym21(a: np.ndarray) -> np.ndarray:
     return a[np.triu_indices(6)]
 
 
+CARRIED = 9.81  # m/s^2: the most a held piece's last acceleration is carried on to where contact sees it next
+
+
 class RideSet:
     """The pieces solved inside the cloth's Newton step: what each substep hands the GPU and takes back."""
 
@@ -282,6 +285,15 @@ class RideSet:
         self.push = np.zeros((n, 6))  # the cloth's contact force and torque in the last substep
         self.push_k = np.zeros((n, 21))  # and its stiffness
 
+    def _carried(self, r: int) -> np.ndarray:
+        """The last acceleration as far as it may be carried on. A knock in the last substep (a prong caught by its hole) is no
+        sign of another: carried on whole it is answered by a bigger one, until the piece jumps out."""
+        b, acc = self.bodies[self.index[r]], self.rate[r].copy()
+        size = float(np.sqrt(np.trace(b.inertia) / (2.0 * b.mass)))
+        for part, most in ((slice(0, 3), CARRIED), (slice(3, 6), CARRIED / max(size, 1e-6))):
+            acc[part] *= min(1.0, most / max(float(np.linalg.norm(acc[part])), 1e-12))
+        return acc
+
     def begin(self, h: float, gravity: np.ndarray, sewing: bool = False) -> np.ndarray:
         """The pieces' rows for this substep (solid.slang RB_*). ``xp``/``qp`` become where the cloth's contact sees the
         piece: carried on at its last acceleration, so a hanging piece is seen where it hangs."""
@@ -289,7 +301,7 @@ class RideSet:
         for r, k in enumerate(self.index):
             b = self.bodies[k]
             g = np.zeros(3) if sewing and self.sewn[r] else gravity
-            acc = self.rate[r] if self.have_rate[r] else np.concatenate([g, np.zeros(3)])
+            acc = self._carried(r) if self.have_rate[r] else np.concatenate([g, np.zeros(3)])
             c = b.centre()
 
             def turned(w, q=b.q):

@@ -165,6 +165,7 @@ struct Solid
     float gx_scale;    // fixed-point scale of the grid impulses
     float rest_min;    // self contact skips pairs closer than this at rest (neighbours on one patch of skin); 0 = none
     float cmesh_mu;    // friction against the collider mesh
+    float rest_flat;   // 1 = `rest` is the flat cut: what lies closer in it than it may come is no contact (rest_joined)
 };
 
 float3 gravity(Solid* s) { return float3(s.gx, s.gy, s.gz); }
@@ -1009,7 +1010,7 @@ float3 part_give(Solid* s, int v)
     while (q.next(t))
     {
         int a = s.tri[3 * t], b = s.tri[3 * t + 1], c = s.tri[3 * t + 2];
-        if (shares(a, b, c, v) || rest_near(s, a, v)) continue;
+        if (shares(a, b, c, v) || rest_joined(s, v, a, b, c)) continue;
         float3 xa = ld(s.xs, a), xb = ld(s.xs, b), xc = ld(s.xs, c);
         float2 bc = closest_point_to_triangle(xa, xb, xc, x);
         float3 w = float3(bc.x, bc.y, 1.0 - bc.x - bc.y);
@@ -1216,6 +1217,26 @@ bool rest_near(Solid* s, int a, int b)
     return dot(d, d) < s.rest_min * s.rest_min;
 }
 
+// Cloth meshed finer than it is thick (the rim of a punched hole) lies closer to itself, flat and at rest, than two layers may
+// come. That is no contact: a push there would never end, and it threw a leather belt off its buckle's prong.
+bool rest_joined(Solid* s, int v, int a, int b, int c)
+{
+    if (rest_near(s, a, v)) return true;
+    if (s.rest_flat <= 0.0) return false;
+    float3 o = ld(s.rest, v), xa = ld(s.rest, a) - o, xb = ld(s.rest, b) - o, xc = ld(s.rest, c) - o;
+    float2 w = closest_point_to_triangle(xa, xb, xc, float3(0.0));
+    return length(w.x * xa + w.y * xb + (1.0 - w.x - w.y) * xc) < between(s, v, a);
+}
+
+bool rest_joined_edges(Solid* s, int a, int b, int c, int d)
+{
+    if (rest_near(s, min(a, b), min(c, d))) return true;
+    if (s.rest_flat <= 0.0) return false;
+    float3 o = ld(s.rest, a), xb = ld(s.rest, b) - o, xc = ld(s.rest, c) - o, xd = ld(s.rest, d) - o;
+    float3 w = closest_point_edge_edge(float3(0.0), xb, xc, xd, 1e-12);
+    return length(w.x * xb - (xc + w.y * (xd - xc))) < between(s, a, c);
+}
+
 bool shares(int a, int b, int c, int p) { return p == a || p == b || p == c; }
 
 [shader("compute")][numthreads(64, 1, 1)]
@@ -1235,7 +1256,7 @@ void sd_detect(uint3 tid: SV_DispatchThreadID)
         while (q.next(t))
         {
             int a = s.tri[3 * t], b = s.tri[3 * t + 1], c = s.tri[3 * t + 2];
-            if (shares(a, b, c, v) || rest_near(s, a, v)) continue;
+            if (shares(a, b, c, v) || rest_joined(s, v, a, b, c)) continue;
             float3 xa = ld(s.xd, a), xb = ld(s.xd, b), xc = ld(s.xd, c);
             float2 bc = closest_point_to_triangle(xa, xb, xc, x);
             float d = length(x - (bc.x * xa + bc.y * xb + (1.0 - bc.x - bc.y) * xc));
@@ -1316,7 +1337,7 @@ void sd_detect_tris(uint3 tid: SV_DispatchThreadID)
         for (int k = 0; k < 3; k++)
         {
             int v = s.tri[3 * o + k];
-            if (shares(a, b, c, v) || rest_near(s, a, v)) continue;
+            if (shares(a, b, c, v) || rest_joined(s, v, a, b, c)) continue;
             float3 x = ld(s.xd, v);
             float2 bc = closest_point_to_triangle(xa, xb, xc, x);
             float d = length(x - (bc.x * xa + bc.y * xb + (1.0 - bc.x - bc.y) * xc));
@@ -1347,7 +1368,7 @@ void sd_detect_edges(uint3 tid: SV_DispatchThreadID)
         for (int k = 0; k < 3; k++)
         {
             int c = s.tri[3 * t + k], d2 = s.tri[3 * t + (k + 1) % 3];
-            if (c == a || c == b || d2 == a || d2 == b || rest_near(s, min(a, b), min(c, d2))) continue;
+            if (c == a || c == b || d2 == a || d2 == b || rest_joined_edges(s, a, b, c, d2)) continue;
             // each unique edge once: the edge list stores (min, max) pairs; find e2 by its vertices later
             int lo = min(c, d2), hi = max(c, d2);
             float3 sc = closest_point_edge_edge(xa, xb, ld(s.xd, lo), ld(s.xd, hi), 1e-12);
@@ -2178,6 +2199,7 @@ void nt_sum(uint3 tid: SV_DispatchThreadID)
         if (s.scal[4] > 0.5 && s.scal[4] < 0.9) s.scal[4] = 1.0;           // the one gradient step is taken
     }
     else if (op == 3) { s.scal[7] = 0.0; s.scal[9] = 0.0; }                // line search starts
+    else if (op == 5) s.scal[12] = sqrt(max(t, 0.0) / float(max(s.n, 1)));  // what the rounds left (nt_left), in metres
     else if (op == 4)                                                       // a trial: accept the first that decreases
     {
         s.scal[8] = t;
@@ -2229,6 +2251,22 @@ void nt_update(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid
         float3 z = mul(minv_of(s, v), r);
         st(s.nz, v, z);
         val = dot(r, z);
+    }
+    reduce_store(s, gi, gid.x, val);
+}
+
+// How far each vertex would still move under the push the rounds left on it. Told apart from r.z on purpose: that one is weighed
+// with the coarse matrix, and an old matrix hides just the error it causes.
+[shader("compute")][numthreads(64, 1, 1)]
+void nt_left(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
+{
+    int v = int(tid.x);
+    Solid* s = pc.s;
+    float val = 0.0;
+    if (v < pc.count && is_free(s, v) && !held(s, v))
+    {
+        float3 z = mul(minv_of(s, v), ld(s.nr, v));
+        val = dot(z, z);
     }
     reduce_store(s, gi, gid.x, val);
 }
