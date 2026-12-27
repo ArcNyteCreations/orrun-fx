@@ -462,8 +462,8 @@ def test_a_coat_is_cut_wider_for_what_is_under_it(people):
 
 
 @pytest.mark.parametrize("cuffs", ["none", "turned", "band"])
-def test_a_sleeve_over_another_starts_all_but_closed_round_it(people, cuffs):
-    """Through an open seam a loose sleeve hangs out below the arm, and is sewn in outside."""
+def test_a_sleeve_starts_all_but_closed(people, cuffs):
+    """Half open, a narrow sleeve slid off beside the wrist, and a loose one under it hung out and was sewn in outside."""
     e = engine_with(people, "Bo")
 
     def slits(under):

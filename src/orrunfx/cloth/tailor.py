@@ -89,7 +89,8 @@ def _padding(o: O.Outfit, p: O.Piece, out: O.Built) -> tuple[float, float]:
     keep the cut they always had."""
     if not o.character:
         return 0.0, 0.0
-    made, trunk, arm = {g.name for g in out.garments}, 0.0, 0.0
+    made = {g.name for g in out.garments}
+    trunk = arm = 0.5 * (0.008 if p.quilt else 0.005 if (p.material or "").startswith("mail") else 0.0)  # its own thickness lies inside its cut
     for q in o.pieces:
         if q is p or q.kind != "top" or f"{o.name}_{q.name or 'top'}" not in made:
             continue
@@ -122,7 +123,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
     name = f"{o.name}_{p.name or 'top'}"
     if p.sides == "open":
         gap = 0.0
-        b.fh *= 0.5
+        b.fh = max(0.5 * b.fh, 0.09 * b.h) if p.flare is None else 0.5 * b.fh  # wider at the hem, it falls in folds and not as a board
     R, r_of, z_of = O.wrap_top(b, prof, gap)
     z_hem = float(z_of(np.array([0.0]))[0])
     if z_hem < 0.02:
@@ -327,7 +328,7 @@ def _cuffs(p, f, b, mat, laid: dict, panels: list, seams: list, sc: float, band:
     for side, (r, hem) in laid.items():
         sleeve = next(q for q in panels if q.name == f"sleeve_{side}")
         path = f.arm_path(side)
-        over = bool(sleeve.wide)  # it goes over another sleeve, and starts all but closed as this one does
+        over = bool(sleeve.wide)  # it starts all but closed, and its cuff with it
         if p.cuffs == "turned":  # a second tube outside the sleeve, sewn to its hem
             w0, w1 = b.wrist + 0.012, b.wrist + (b.wc - b.wrist) * tall / b.sleeve + 0.025
             q = [(-w0 / 2, 0.0), (w0 / 2, 0.0), (w1 / 2, tall), (-w1 / 2, tall)]

@@ -62,9 +62,10 @@ def girths(
     for n, place in _places(f).items():
         limb = n in ("upper arm", "forearm")
         leg = n in ("thigh", "knee", "calf")
-        row = {"body": f.leg_girth(place[0][2]) if leg else 0.0 if limb else f.girth(place[0][2])}
+        row = {"body": (f.leg_girth(place[0][2]) if leg else 0.0 if limb else f.girth(place[0][2])) or 0.0}
         if limb:
             path = f.arm_path("l")
+            assert path is not None  # (_places has no arm without one)
             t = path[np.argmin(np.linalg.norm(path[:, 1:4] - place[0], axis=1)), 0]
             row["body"] = round_limb(f, path, t, t + 0.01)
         for g, (x, tris, names, of) in cloth.items():
