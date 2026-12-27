@@ -339,6 +339,7 @@ class ViewportControls(ViewPanes):
         self.on_groom_brush = None
         self.groom_curves = lambda: False  # whether strokes go into a Curve Brush: they may start on a curve itself
         self.groom_hover: np.ndarray | None = None  # where the brush circle sits on the skin
+        self.brush_ring: np.ndarray | None = None  # (line pairs) the circle of a brush that draws its own (weight_paint.py)
         self._groom_adjust = None  # ("radius" | "strength", start x, start value, current value) during F / Shift+F
         self.setAcceptDrops(True)
         self.setMouseTracking(True)  # the Groom brush circle follows the mouse
@@ -773,10 +774,10 @@ class ViewportControls(ViewPanes):
         chars = snap.characters if snap is not None and getattr(snap, "characters", None) else {}
         live = getattr(self, "live_characters", None)  # the Pose tool's live skin replaces the cooked frame
         if live:
-            chars = {**chars, **{n: {**chars.get(n, {}), "mesh": c["mesh"], "source": c["source"]}
+            chars = {**chars, **{n: {"look": c.get("look"), **chars.get(n, {}), "mesh": c["mesh"], "source": c["source"]}
                                  for n, c in live.items()}}
             for n, c in live.items():
-                if c.get("outfit"):  # the skin under the clothes isn't drawn
+                if c.get("outfit") and c["outfit"][1] is not None:  # the skin under the clothes isn't drawn
                     mesh, look = c["mesh"], chars[n].get("look")
                     tris = mesh["triangles"] if look is None else look.live(mesh["triangles"])
                     chars[n]["mesh"] = {**mesh, "triangles": shown_triangles(tris, c["outfit"][1])}
@@ -1841,6 +1842,8 @@ class ViewportControls(ViewPanes):
 
     def groom_cursor(self) -> np.ndarray:
         """The brush circle (line pairs): its radius on the skin where the mouse is, facing the camera."""
+        if self.brush_ring is not None:
+            return self.brush_ring
         if self.tool != "groom" or self.groom_hover is None:
             return np.zeros((0, 3), np.float32)
         radius, strength = self.groom_brush()
@@ -2274,7 +2277,7 @@ class Viewport(ViewportControls, QWidget):
             if g.node in self.unseen:  # H hides an object's handles with it
                 continue
             for s in g.shapes(self.camera, h):
-                c = QColor(TOKENS[s.token])
+                c = QColor(TOKENS.get(s.token, s.token))
                 c.setAlphaF(s.alpha)
                 if len(s.lines):
                     self._segments(p, s.lines, w, h, c, s.width)

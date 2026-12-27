@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Objects that aim at, travel along or trail behind something (docs/CONSTRAINTS.md): Blender's Track To, Damped Track, Locked
-Track and Follow Path with its settings, and Lag and Spring of ours.
+Track and Follow Path with its settings, and Lag, Spring and Joint (a hinge, slider, piston or ball on what carries it) of ours.
 
 An object's constraints are a list in its small settings (``graph["props"][name]["constraints"]``), worked from first to last on
 where the object is after what it hangs on (core/attach.py ``Places.hung``). Each turns, moves or scales the whole object without
@@ -50,12 +50,17 @@ FIELDS: dict[str, dict[str, tuple]] = {
     "lag": {"frames": ("number", 6.0, 0.0, 1e4), "place": ("yes", True, 0, 1), "turn": ("yes", True, 0, 1)},
     "spring": {"frames": ("number", 12.0, 0.1, 1e4), "damping": ("number", 0.2, 0.01, 1.0), "place": ("yes", True, 0, 1),
                "turn": ("yes", True, 0, 1)},
+    "joint": {"moves": (("hinge", "slider", "piston", "ball"), "hinge", 0, 0), "value": ("number", 0.0, -BIG, BIG),
+              "value_2": ("number", 0.0, -BIG, BIG), "value_3": ("number", 0.0, -BIG, BIG),
+              "limited": ("yes", False, 0, 1), "lower": ("number", 0.0, -BIG, BIG), "upper": ("number", 90.0, -BIG, BIG),
+              "lower_2": ("number", -45.0, -BIG, BIG), "upper_2": ("number", 45.0, -BIG, BIG),
+              "anchor": ("numbers", (0.0, 0.0, 0.0), 0, 0), "axis": ("numbers", (0.0, 0.0, 1.0), 0, 0)},
 }  # fmt: skip
 TYPES = tuple(FIELDS)
 LABELS = {"track_to": "Track To", "damped_track": "Damped Track", "locked_track": "Locked Track", "follow_path": "Follow Path",
-          "lag": "Lag", "spring": "Spring"}  # fmt: skip
+          "lag": "Lag", "spring": "Spring", "joint": "Joint"}  # fmt: skip
 TRACKS = ("track_to", "damped_track", "locked_track")
-KEYED = ("influence", "offset", "offset_factor")
+KEYED = ("influence", "offset", "offset_factor", "value", "value_2", "value_3")
 MOST = 32  # constraints on one object
 BLOCK = 240  # frames: a trail starts at a whole number of these, so the frames after share it
 _KEPT = 256
@@ -129,6 +134,11 @@ def check_one(c) -> dict:
         raise ConstraintError(f"{c['type']}: id is small letters, digits and _; got {out.get('id')!r}")
     if len(of(out, "place_offset") if c["type"] == "follow_path" else (0, 0, 0)) != 3:
         raise ConstraintError("follow_path: place_offset is [side, along, up] in metres")
+    if c["type"] == "joint":
+        if len(of(out, "anchor")) != 3 or len(of(out, "axis")) != 3 or not np.linalg.norm(of(out, "axis")) > 1e-6:
+            raise ConstraintError("joint: anchor is [x, y, z] in metres and axis a direction [x, y, z], not all 0")
+        if of(out, "lower") > of(out, "upper") or of(out, "lower_2") > of(out, "upper_2"):
+            raise ConstraintError("joint: lower can't be above upper")
     pair = {"track_to": ("track_axis", "up_axis"), "locked_track": ("track_axis", "lock_axis"), "follow_path": ("forward_axis", "up_axis")}.get(c["type"])
     if pair and of(out, pair[0])[-1] == of(out, pair[1])[-1]:
         raise ConstraintError(f"{c['type']}: {pair[0]} and {pair[1]} can't be the same axis")
@@ -311,6 +321,40 @@ def _follow(at: Places, c: dict, name: str) -> Change | None:
         turn = P @ _basis(_axis("x"), _axis("z")) @ _basis(_axis(of(c, "forward_axis")), _axis(of(c, "up_axis"))).T
     k = max(float(got.value("radius", metres, 1.0)), 1e-6) if of(c, "curve_radius") else 1.0
     return got.at(metres).place + P @ np.array([on, -side, up]) * k, turn, k
+
+
+def joined(c: dict, values) -> tuple[np.ndarray, np.ndarray]:
+    """(turn (3, 3), way (3,)) of a joint at its three ``values`` (degrees; metres along a slider or piston), about its anchor and in the
+    axes of what carries the object. Inside its limits when it has them."""
+    a, b, d = (float(v) for v in values)
+    kind, axis = of(c, "moves"), np.asarray(of(c, "axis"), float)
+    axis = axis / np.linalg.norm(axis)
+    if of(c, "limited"):
+        a = min(max(a, of(c, "lower")), of(c, "upper"))
+        if kind == "piston":
+            b = min(max(b, of(c, "lower_2")), of(c, "upper_2"))
+        elif kind == "ball" and (lean := math.hypot(b, d)) > (most := max(of(c, "upper_2"), 0.0)):
+            b, d = b * most / lean, d * most / lean
+    if kind == "slider":
+        return np.eye(3), a * axis
+    if kind == "piston":
+        return _about(axis, math.radians(b)), a * axis
+    turn = _about(axis, math.radians(a))
+    if kind == "ball" and (lean := math.hypot(b, d)) > 1e-9:  # twist about its axis, then a lean to either side
+        side = np.eye(3)[int(np.argmin(np.abs(axis)))]
+        u = np.cross(axis, side)
+        u /= np.linalg.norm(u)
+        turn = _about((b * u + d * np.cross(axis, u)) / lean, math.radians(lean)) @ turn
+    return turn, np.zeros(3)
+
+
+def _join(at: Places, c: dict, F: np.ndarray, Mt: np.ndarray, name: str) -> Change:
+    turn, way = joined(c, [at.number(name, c, k) for k in ("value", "value_2", "value_3")])
+    size = float(np.cbrt(abs(np.linalg.det(F[:3, :3])))) or 1.0
+    R = F[:3, :3] / size
+    pivot = F[:3, :3] @ np.asarray(of(c, "anchor"), float) + F[:3, 3]
+    T = R @ turn @ R.T
+    return T @ (Mt[:3, 3] - pivot) + pivot + F[:3, :3] @ way, T, 1.0
 
 
 # -- trailing: Lag and Spring ----------------------------------------------------------------------------------------------------
@@ -527,7 +571,7 @@ def apply(at: Places, name: str, F: np.ndarray, stop: int | None = None) -> np.n
             continue
         Mt = F @ own
         kind = c["type"]
-        got = _track(at, c, Mt) if kind in TRACKS else _follow(at, c, name) if kind == "follow_path" else _trail(at, c, Mt, name, i)
+        got = _track(at, c, Mt) if kind in TRACKS else _join(at, c, F, Mt, name) if kind == "joint" else _follow(at, c, name) if kind == "follow_path" else _trail(at, c, Mt, name, i)
         if got is None:
             continue
         to, turn, size = got

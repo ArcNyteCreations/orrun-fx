@@ -123,6 +123,27 @@ def arm_joints(rigged) -> tuple[dict, dict]:
     return out, sits(bones, rigged.skin, rigged.skin_faces, rigged.joints, rigged.bind)
 
 
+def leg_joints(rigged) -> dict:
+    """Where the hips and knees of a body the import rig measured really are: joint -> the middle of its thigh bone's ball, and of the
+    round its shin rolls on. The rig's own knee lies under the kneecap, 35 mm too far forward, and its hip 20 mm too far in: a shin that
+    turns there leaves the thigh behind in a squat, and the kneecap comes out of the skin."""
+    from .pose import knee_of
+    from .tissue import ball_of
+
+    a, out = atlas(), {}
+    w = Warp(a, rigged.skin, rigged.bind, rigged.sizes)
+    girdle = next(g for g in WHOLE.values() if "Left hip bone" in g)
+    laid = whole(np.concatenate([a.shapes[n][0] for n in girdle]), np.concatenate([w(a.shapes[n][0], follows(n)) for n in girdle]))[0]
+    hips = dict(zip(girdle, np.split(laid, np.cumsum([len(a.shapes[n][0]) for n in girdle])[:-1]), strict=True))
+    for side in ("left", "right"):
+        S = side.title()
+        thigh, f = a.shapes[f"{S} femur"]
+        thigh = whole(thigh, w(thigh, follows(f"{S} femur")))[0]
+        hip = ball_of((thigh, f), sample((hips[f"{S} hip bone"], a.shapes[f"{S} hip bone"][1]), 12000))[0]
+        out |= {f"{side[0]}_upleg": hip, f"{side[0]}_lowleg": knee_of(thigh, hip)}
+    return out
+
+
 def fit(points, faces, rigged=None, log=None) -> Fitted:
     """Bones and muscles inside a body: ``points`` (n, 3) metres, Z up, facing -Y, feet on the ground; ``faces`` (m, 3).
     ``rigged``: the import rig's result for this body, when the caller has it. Raises ``NotABody`` for anything else."""

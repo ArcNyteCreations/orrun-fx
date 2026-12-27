@@ -35,9 +35,11 @@ THIN = 0.005  # [m] the least flesh left between a bone and the floor
 LIES = {"back": 0.02, "lying": 0.02}  # [m] how deep these lie in the floor: what the flesh has to give
 SHOWS = 5.0e-5  # [m^3] a smaller muscle is a piece or two thick: its volume is told but not judged, as it does not show in the skin
 MARKS = {"inside_out_pct": 0.5, "crossed_pct": 0.5, "stretch_p99": 2.0, "longest": 20.0, "volume_pct": 2.0, "muscle_pct": 5.0, "arm_bend_deg": 5.0,
-         "forearm_out_mm": 5.0, "elbow_out_mm": 3.0, "elbow_rest_mm": 5.0, "forearm_turn_deg": 30.0}
-# [mm] new sharp folds a move may show: a squat makes real ones behind the knees, arms to the side should make next to none
-FOLDS = {"side": 120, "front": 50, "down": 120, "elbow": 250, "squat": 450, "back": 50, "lying": 120}
+         "forearm_out_mm": 5.0, "elbow_out_mm": 3.0, "elbow_rest_mm": 5.0, "forearm_turn_deg": 30.0,
+         "bone_out_mm": 10.0, "bone_in_mm": 8.0}
+# [mm] new sharp folds a move may show. Real ones: behind the knees in a squat, in the crook of an elbow, and in an armpit that is shut, one
+# line of up to 170 mm on a big body. Arms to the side should make next to none
+FOLDS = {"side": 120, "front": 50, "down": 250, "elbow": 250, "squat": 450, "back": 50, "lying": 250}
 
 
 def turned(world, parents, joint: int, axis, angle: float) -> np.ndarray:
@@ -109,10 +111,10 @@ def judge(model, x) -> dict:
     return out
 
 
-def folds(rest, faces, x) -> float:
+def folds(rest, faces, x, joints=None):
     """How long the new folds of the skin as it is seen (``x``) are, all together: edges bent more than 90 degrees sharper than
     at ``rest`` [mm]. A length, so that a finer skin doesn't count one fold many times. Only the largest piece counts, the body:
-    clothes imported with it fold as they like."""
+    clothes imported with it fold as they like. With ``joints`` (name -> place at rest): the three joints with the most of it near them."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
 
@@ -134,7 +136,39 @@ def folds(rest, faces, x) -> float:
         return np.degrees(np.arccos(np.clip((n[t[k]] * n[t[k + 1]]).sum(1), -1, 1)))
 
     new = bend(x) - bend(rest) > 90
-    return round(1e3 * float(np.linalg.norm(rest[e[k, 0]] - rest[e[k, 1]], axis=1)[new].sum()))
+    long = 1e3 * np.linalg.norm(rest[e[k, 0]] - rest[e[k, 1]], axis=1)[new]
+    if joints is None:
+        return round(float(long.sum()))
+    at = (rest[e[k, 0]] + rest[e[k, 1]])[new] / 2
+    near = np.linalg.norm(at[:, None] - np.array(list(joints.values()))[None], axis=2).argmin(1)
+    each = {n: round(float(long[near == i].sum())) for i, n in enumerate(joints)}
+    return dict(sorted(((n, v) for n, v in each.items() if v), key=lambda q: -q[1])[:3])
+
+
+def faults(rest, faces, x) -> np.ndarray:
+    """(T,) which triangles of the skin as it is seen are wrong: folded sharply where they were flat, pulled to more than
+    three times their length, or passing through others."""
+    from ..solid.checks import crossings
+
+    rest, x, faces = np.asarray(rest, float), np.asarray(x, float), np.asarray(faces)
+    side = lambda p: np.linalg.norm(p[faces] - p[np.roll(faces, 1, 1)], axis=2)  # noqa: E731
+    bad = (side(x) > 3 * np.maximum(side(rest), 1e-6)).any(1)
+    was = crossings(rest, faces, which=True)
+    now = crossings(x, faces, which=True)
+    bad[np.setdiff1d(now, was)] = True
+
+    def normals(p):
+        n = np.cross(p[faces[:, 1]] - p[faces[:, 0]], p[faces[:, 2]] - p[faces[:, 0]])
+        return n / np.maximum(np.linalg.norm(n, axis=1), 1e-20)[:, None]
+
+    e = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), 1)
+    o = np.lexsort((e[:, 1], e[:, 0]))
+    t, k = np.tile(np.arange(len(faces)), 3)[o], np.flatnonzero((e[o][1:] == e[o][:-1]).all(1))
+    a, b = t[k], t[k + 1]
+    n0, n1 = normals(rest), normals(x)
+    fold = ((n1[a] * n1[b]).sum(1) < 0) & ((n0[a] * n0[b]).sum(1) > 0.5)
+    bad[a[fold]] = bad[b[fold]] = True
+    return bad
 
 
 def shown(rest, faces, x) -> dict:
@@ -188,6 +222,68 @@ def elbow_out(solver) -> tuple[float, float]:
     return round(1e3 * float((outsides((solver.points(), solver.faces), x) - rest).max(initial=0.0)), 1), round(1e3 * float(rest.max(initial=0.0)), 1)
 
 
+class BonesSeen:
+    """Whether bones come out through the skin, or into each other, more than they do in the body at rest: how well they fit there was
+    settled when they were fitted. ``package``: the character's, with its flesh fitted."""
+
+    MANY = 600  # points looked at of each bone
+
+    def __init__(self, ch, package: str):
+        from .view import Anatomy
+
+        a = self.anatomy = Anatomy(ch, package)
+        self.names, of, tris = a.names["bones"], a.of["bones"], a.tris["bones"]
+        self.meshes = []
+        for i in range(len(self.names)):
+            w = np.nonzero(of == i)[0]
+            self.meshes.append((w, tris[of[tris[:, 0]] == i] - w[0], w[:: max(1, len(w) // self.MANY)]))
+        self.faces = a.faces
+        x = a.at(ch.skeleton.bind, want=("bones",))["bones"].astype(float)
+        self.out0 = 0.0
+        self.out0, self.in0 = self._out(x, a.skin), self._within(x)
+
+    def _out(self, x, skin) -> np.ndarray:
+        """How far each bone's points are outside the skin, bone by bone [m]."""
+        from .geom import outsides
+
+        pts = np.concatenate([x[p] for _w, _f, p in self.meshes])
+        far = outsides((skin, self.faces), pts)
+        size = [len(p) for _w, _f, p in self.meshes]
+        self.at = pts[(far - np.repeat(np.broadcast_to(self.out0, len(size)), size)).argmax()]  # the point that came out farthest
+        return np.array([k.max(initial=0.0) for k in np.split(far, np.cumsum(size)[:-1])])
+
+    def _within(self, x) -> dict:
+        """{(bone, the bone it is in): how deep [m]}."""
+        from ..character.core.bodyrig.mesh import Surface
+        from .geom import inside
+
+        box = [(x[w].min(0), x[w].max(0)) for w, _f, _p in self.meshes]
+        out = {}
+        for i, (w, f, _p) in enumerate(self.meshes):
+            for j, (_w, _f, p) in enumerate(self.meshes):
+                if i == j or (box[i][0] > box[j][1]).any() or (box[j][0] > box[i][1]).any():
+                    continue
+                q = x[p]
+                q = q[inside((x[w], f), q)]
+                if len(q):
+                    out[j, i] = float(Surface(x[w], f).closest(q, np.zeros_like(q))[2].max())
+        return out
+
+    def near(self, skin) -> np.ndarray:
+        """(T,) the triangles of ``skin`` round the point that was farthest out of it in the last ``judge``."""
+        return (np.linalg.norm(np.asarray(skin)[self.faces] - self.at, axis=2) < max(0.03, 1.2 * np.linalg.norm(skin - self.at, axis=1).min())).any(1)
+
+    def judge(self, world, skin) -> dict:
+        """For the joints at ``world`` and the skin as it is seen, both in the scene [mm]."""
+        x = self.anatomy.at(world, want=("bones",))["bones"].astype(float)
+        out, within = self._out(x, np.asarray(skin, float)) - self.out0, self._within(x)
+        deeper = {k: v - self.in0.get(k, 0.0) for k, v in within.items()}
+        i, pair = int(np.argmax(out)), max(deeper, key=lambda k: deeper[k], default=None)
+        return {"bone_out_mm": round(1e3 * max(0.0, float(out[i])), 1), "bone_out": self.names[i] if out[i] > 0 else "",
+                "bone_in_mm": round(1e3 * max(0.0, deeper[pair]), 1) if pair else 0.0,
+                "bone_in": " in ".join(self.names[k] for k in pair) if pair and deeper[pair] > 0 else ""}  # fmt: skip
+
+
 def _turn(p, q) -> np.ndarray:
     """The rotation that takes points p nearest to q."""
     U, _, Vt = np.linalg.svd((q - q.mean(0)).T @ (p - p.mean(0)))
@@ -226,7 +322,7 @@ def run(solver, move: str, frames: int = 24, progress=None) -> dict:
     out = judge(solver.model, solver.nodes)
     lies = sits(solver.model.forearms, solver.rest, solver.faces, sk.joints, sk.bind).values()
     poke, was = elbow_out(solver)
-    out |= {"arm_bend_deg": bent, "arm_beside_mm": beside, "elbow_out_mm": poke, "elbow_rest_mm": was, "folds_mm": folds(solver.rest, solver.faces, solver.points()), "forearm_out_mm": max(k[0] for k in lies), "forearm_turn_deg": max(k[1] for k in lies)}
+    out |= {"arm_bend_deg": bent, "arm_beside_mm": beside, "elbow_out_mm": poke, "elbow_rest_mm": was, "folds_mm": folds(solver.rest, solver.faces, solver.points()), "folds_at": folds(solver.rest, solver.faces, solver.points(), dict(zip(sk.joints, np.asarray(sk.bind)[:, :3, 3], strict=True))), "forearm_out_mm": max(k[0] for k in lies), "forearm_turn_deg": max(k[1] for k in lies)}
     out["misses"] += [k for k in ("arm_bend_deg", "elbow_out_mm", "elbow_rest_mm", "forearm_out_mm", "forearm_turn_deg") if abs(out[k]) > MARKS[k]] + ["folds_mm"] * (out["folds_mm"] > FOLDS[move])
     return {"move": move, "sinks_mm": round(-1e3 * float(np.quantile(moved, 0.02)), 1), "gives_mm": round(1e3 * float(moved.max()), 1), "ms_frame": round(float(np.median(ms))), "worst_inside_out_pct": round(worst, 3), **out, **shown(solver.rest, solver.faces, solver.points())}
 

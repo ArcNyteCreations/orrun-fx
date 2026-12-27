@@ -17,7 +17,7 @@ from .groin import Groin
 from .model import TissueModel, TissueSettings, joint_weights
 from .pose import DRIVER
 
-VERSION = 6  # of the fit and the tissue builder: raise it when either gives other numbers
+VERSION = 7  # of the fit and the tissue builder: raise it when either gives other numbers
 
 
 def folder(package: str) -> Path:
@@ -49,7 +49,14 @@ def triangles(ch) -> np.ndarray:
                            for k in range(1, counts.max() - 1)])
 
 
+def as_made(ch):
+    """The character without the skin weights painted on it. The muscles and fat are cut and hung by the shares it came with (a
+    stroke of the brush must not set the whole body up anew); painted ones carry the skin where no flesh does."""
+    return getattr(ch, "as_made", ch)
+
+
 def _key(ch) -> str:
+    ch = as_made(ch)
     h = hashlib.sha256(f"{VERSION}".encode())
     for a in (ch.body.points, ch.body.face_indices, ch.body.joint_indices, ch.body.joint_weights, ch.skeleton.bind):
         h.update(np.ascontiguousarray(a).tobytes())
@@ -76,6 +83,7 @@ def surface(ch, package: str, log=None) -> tuple:
     in. That is the character's own, but a person made with clothes on has no skin under them: theirs is worked out again."""
     from ..character.person import spec_of, whole_body
 
+    ch = as_made(ch)
     who = spec_of(package) if package else None
     if who is None or not who.base_layer:
         return np.asarray(ch.body.points, float), triangles(ch), np.asarray(ch.body.joint_indices), np.asarray(ch.body.joint_weights, float), None

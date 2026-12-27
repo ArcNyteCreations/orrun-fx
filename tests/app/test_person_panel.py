@@ -291,58 +291,16 @@ def test_the_view_knows_what_is_under_the_mouse(page):
     assert w.selected == "Man"
 
 
-def test_face_lines_and_other_bodies(page):
+def test_the_face_tab_opens_the_head_window(page):
     w, p = page, page.person_panel
     p.tabs.setCurrentIndex(4)
-    assert p.face_page.isVisible() and not p.say_btn.isEnabled() and not p.unsay_btn.isEnabled()
-    p.line.setText("Hello")
-    p.voice.setText("A calm man")
-    assert p.say_btn.isEnabled()
-    n = undo_steps(w)
-    assert p.expression.currentData() != "neutral"  # a press on Set does something
-    p.set_expression()
-    go(w)
-    p.blink()
-    go(w)
-    assert undo_steps(w) == n + 2 and not p.busy
+    assert p.head_btn.isVisible()
+    p.head_btn.click()
+    assert w.head_window.isVisible() and w.head_window.name == "Man"
+    w.head_window.close()
     w.send("new_scene")
     go(w)
     assert p.name is None and not p.tabs.isTabEnabled(4)
-
-
-def test_wrinkle_sliders(page, monkeypatch):
-    from types import SimpleNamespace
-
-    from orrunfx.character import body_look
-
-    w, p, sent = page, page.person_panel, []
-    p.tabs.setCurrentIndex(4)
-    assert not p.creases.isVisible()  # this body has none
-    monkeypatch.setattr(body_look, "reopen", lambda folder: SimpleNamespace(creases=True))
-    p._loading = True  # as while the page is read from the scene
-    p._show_creases(SimpleNamespace(package=man(w).package, wrinkles={"strength": 1.5, "regions": {"blink": 0.5}}))
-    p._loading = False
-    assert p.creases.isVisible() and p.crease.value() == 750
-    p.crease_at.setCurrentIndex(p.crease_at.findData("blink"))
-    assert p.crease_one.value() == 250
-    monkeypatch.setattr(w, "send", lambda c, **a: sent.append((c, a)))
-    p.crease.setValue(1000)
-    p.busy = ""
-    p.crease_one.setValue(500)
-    assert sent == [("character_wrinkles", {"name": "Man", "strength": 2.0}),
-                    ("character_wrinkles", {"name": "Man", "regions": {"blink": 1.0}})]  # fmt: skip
-
-
-def test_a_line_is_said_from_the_playhead(page, monkeypatch):
-    w, p, sent = page, page.person_panel, []
-    p.tabs.setCurrentIndex(4)
-    monkeypatch.setattr(w, "send", lambda c, **a: sent.append((c, a)))
-    w.slider.setValue(12)
-    p.line.setText(" Hello ")
-    p.voice.setText("A calm man")
-    p.say_btn.click()
-    assert sent == [("character_say", {"name": "Man", "text": "Hello", "voice": "A calm man", "frame": 12})]
-    assert p.busy and not p.face_page.isEnabled()
 
 
 def test_every_tab_lies_inside_the_sidebar(empty):

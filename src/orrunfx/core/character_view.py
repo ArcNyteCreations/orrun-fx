@@ -73,11 +73,19 @@ def _add_look(entry: dict, package: str) -> None:
 def _add_creases(entry: dict, c, t: float) -> None:
     """The face shapes that crease the character's skin at ``t`` seconds, for a look with moving wrinkles."""
     from ..character import face as F
+    from ..solvers.character import load_character
 
-    if getattr(entry.get("look"), "creases", False) and F.plays(c) and (face := F.find(c.package)) is not None:
-        w = F.weights_at(c, face, t)
+    if getattr(entry.get("look"), "creases", False) and (face := F.find(c.package)) is not None:
+        w = F.shown_at(c, face, load_character(c), t)
         entry["face"] = {n: float(x) for n, x in zip(face.names, w, strict=True) if x > 0.0}
         entry["wrinkles"] = c.wrinkles
+
+
+def file_look(package: str, tris):
+    """The colours a body's file came with, for one that is posed before any frame is cooked; None without."""
+    entry: dict = {"mesh": {"triangles": tris}}
+    _add_look(entry, package)
+    return entry.get("look")
 
 
 def _dress(entry: dict, name: str, solver) -> None:

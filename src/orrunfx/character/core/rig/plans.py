@@ -374,10 +374,18 @@ TEMPLATES = {
 }
 
 
+def templates() -> dict:
+    """Every ready plan: the general ones here and the animals (:mod:`.animals`)."""
+    from .animals import TEMPLATES as animals
+
+    return TEMPLATES | animals
+
+
 def template(name: str, **kw) -> Plan:
-    if name not in TEMPLATES:
-        raise KeyError(f"unknown body plan {name!r}; templates: {', '.join(TEMPLATES)}")
-    return TEMPLATES[name](**kw)
+    have = templates()
+    if name not in have:
+        raise KeyError(f"unknown body plan {name!r}; templates: {', '.join(have)}")
+    return have[name](**kw)
 
 
 # ---------------------------------------------------------------- building
@@ -403,7 +411,7 @@ def expand_mirrors(joints: list[dict]) -> list[dict]:
             r = dict(j)
             r["name"] = mirror_name(j["name"])
             r["parent"] = mirror_name(j["parent"]) if j["parent"] else None
-            r["pos"] = _mirror_pos(j["pos"])
+            r["pos"] = [float(v) for v in j["right"]] if j.get("right") else _mirror_pos(j["pos"])
             if "hinge" in j:
                 r["hinge"] = _mirror_axis(j["hinge"]).tolist()
             r["mirror_of"] = j["name"]
@@ -488,12 +496,17 @@ def skeleton_of(plan: Plan) -> tuple[Skeleton, list[JointSpec], dict[str, str], 
     sk = Skeleton(names, parents, bind)
     specs = []
     left_axes: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+    apart = any(j.get("right") for j in joints)
+    turned_round = {j["name"]: j.get("mirror_of") or mirror_name(j["name"]) if j["name"].endswith((".L", ".R")) else j["name"] for j in joints}
+    other = [{**j, "name": turned_round[j["name"]], "parent": turned_round.get(j["parent"]), "pos": _mirror_pos(j["pos"]),
+              **({"hinge": _mirror_axis(j["hinge"]).tolist()} if "hinge" in j else {})} for j in joints] if apart else []  # fmt: skip
     for i, j in enumerate(joints):
         if j.get("mirror_of") and j["mirror_of"] in left_axes:
-            dl, hl = left_axes[j["mirror_of"]]
             # mirrored dofs: the axis of every degree of freedom is mirrored as a pseudovector
-            src = next(s for s in specs if s.joint == j["mirror_of"])
-            dofs = [Dof(x.name, tuple(_mirror_axis(x.axis).tolist()), x.min_deg, x.max_deg) for x in src.dofs]
+            src = next(s for s in specs if s.joint == j["mirror_of"]).dofs
+            if apart:  # the right side was moved by itself: measured as if it were the left, then mirrored
+                src = joint_dofs(j.get("dofs", "none"), *joint_frame(other, [x["name"] for x in other].index(j["mirror_of"]), main_child), j.get("ranges"))
+            dofs = [Dof(x.name, tuple(_mirror_axis(x.axis).tolist()), x.min_deg, x.max_deg) for x in src]
         else:
             d, h = joint_frame(joints, i, main_child)
             left_axes[j["name"]] = (d, h)

@@ -252,3 +252,20 @@ def test_a_set_with_a_picture_missing_is_left_out_and_said(tmp_path):
     _v, _f, look = creased_file(tmp_path, leave_out={("Normal", 2)})
     c = look.materials[0].creases
     assert c.skins[1] is None and not any(r.skin == 1 for r in c.rules) and any("wrinkle set 2 left out" in n for n in look.notes)
+
+
+def test_hard_breathing_creases_the_skin_too(monkeypatch):
+    from types import SimpleNamespace
+
+    from orrunfx.character import breath, face
+    from orrunfx.core import character_view as CV
+    from orrunfx.solvers import character as SC
+
+    f = SimpleNamespace(names=["jawOpen", "blinkLeft"], index={"jawOpen": 0, "blinkLeft": 1})
+    monkeypatch.setattr(face, "find", lambda package: f)
+    monkeypatch.setattr(face, "weights_at", lambda c, face, t: np.array([0.1, 0.5]))
+    monkeypatch.setattr(SC, "load_character", lambda c: None)
+    monkeypatch.setattr(breath, "face_weights", lambda c, ch, t: {"jawOpen": 0.4})
+    entry = {"look": SimpleNamespace(creases=True)}
+    CV._add_creases(entry, SimpleNamespace(package="x", wrinkles={}), 0.0)
+    assert entry["face"] == {"jawOpen": 0.4, "blinkLeft": 0.5}

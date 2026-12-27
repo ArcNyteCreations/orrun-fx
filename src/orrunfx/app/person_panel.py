@@ -6,7 +6,6 @@ the page shows is read back from the scene after each command; a refusal is show
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -18,7 +17,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
-    QFileDialog,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -39,11 +37,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..character import body_look
 from ..character.acting_commands import ACT_EDITS
 from ..character.dressing import DRESS_EDITS
 from ..character.perform import PERFORM_COMMANDS, PERFORM_READS
-from ..character.wrinkles import REGIONS, settings_of
 from .stage.gamma_style import caps_font
 from .theme import TOKENS
 from .widgets import PropPanel, colour_dialog
@@ -137,7 +133,6 @@ class PersonPanel(QWidget):
         self._shown: tuple = ()
         self._pieces: dict[str, tuple[QCheckBox, QPushButton, QComboBox]] = {}
         self._was: dict[str, Any] = {}  # the body as it is
-        self.wrinkles = settings_of(None)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(8, 4, 8, 4)
         outer.setSpacing(8)
@@ -527,59 +522,9 @@ class PersonPanel(QWidget):
         w, v = self._page()
         self.face_note = _faint()
         v.addWidget(self.face_note)
-        self.face_page = QWidget()
-        fv = QVBoxLayout(self.face_page)
-        fv.setContentsMargins(0, 0, 0, 0)
-        fv.setSpacing(4)
-        g = self._grid()
-        self.expression = self._combo()
-        self._row(g, "Expression", self.expression, "Holds until the next one; Neutral ends it")
-        self.express, _ = self._slider(g, "Amount", "How strong", 0, 1)
-        self.express.setValue(TICKS)
-        fv.addLayout(g)
-        row = QHBoxLayout()
-        row.addWidget(self._button("Set it here", "personExpress", "The face reaches it at the playhead", self.set_expression))
-        row.addWidget(self._button("Add blinks", "personBlink", "Uneven blinks over the play range, as people do", self.blink))
-        fv.addLayout(row)
-        box = PropPanel("Say a line")
-        lg = self._grid()
-        self.line = QLineEdit()
-        self.line.setPlaceholderText("What they say")
-        self._row(lg, "Line", self.line, "Typed lines need the qwen3-tts and audio2face downloads (Help > Components)")
-        self.voice = QLineEdit()
-        self.voice.setPlaceholderText("A calm older man, low and warm")
-        self._row(lg, "Voice", self.voice, "Describe the voice; it is made up and copies nobody")
-        box.body_layout.addLayout(lg)
-        row = QHBoxLayout()
-        self.say_btn = self._button("Say it", "personSay", "Makes the voice and moves the face to it, from the playhead", self.say)
-        self.sound_btn = self._button("Use a sound file…", "personSound", "A recording (WAV): the face moves to it. Needs the audio2face download", self.say_file)
-        row.addWidget(self.say_btn)
-        row.addWidget(self.sound_btn)
-        box.body_layout.addLayout(row)
-        self.lines = QListWidget()
-        self.lines.setObjectName("personLines")
-        self.lines.setAccessibleName("Lines they say")
-        self.lines.setMaximumHeight(90)
-        box.body_layout.addWidget(self.lines)
-        self.unsay_btn = self._button("Take the line out", "personUnsay", "The picked line, its sound and its lip movement", self.unsay)
-        box.body_layout.addWidget(self.unsay_btn)
-        self.lines.currentRowChanged.connect(lambda i: self.unsay_btn.setEnabled(i >= 0 and not self.busy))
-        self.line.textChanged.connect(lambda _t: self._say_ready())
-        self.voice.textChanged.connect(lambda _t: self._say_ready())
-        fv.addWidget(box)
-        self.creases = PropPanel("Moving wrinkles")
-        cg = self._grid()
-        self.crease, _ = self._slider(cg, "Strength", "How strongly the skin creases as the face moves. Seen in Rendered view and in renders",
-                                      0, 2, self._creases_all)  # fmt: skip
-        self.crease_at = self._combo(REGIONS)
-        self._row(cg, "Region", self.crease_at, "The part of the face the two below are for")
-        self.crease_one, _ = self._slider(cg, "Its strength", "Times the strength of all", 0, 2, lambda: self._creases_at("regions", self.crease_one))
-        self.crease_curve, _ = self._slider(cg, "Its curve", "Above 1 its creases come later in the move, below 1 sooner", 0.25, 2,
-                                            lambda: self._creases_at("curves", self.crease_curve))  # fmt: skip
-        self.crease_at.currentIndexChanged.connect(lambda _i: self._show_region())
-        self.creases.body_layout.addLayout(cg)
-        fv.addWidget(self.creases)
-        v.addWidget(self.face_page)
+        self.head_btn = self._button("Open the head window", "personHead", "Dots and sliders on their own face, ready expressions, talking, blinks and where they look",
+                                     lambda: self.win.show_head(self.name))
+        v.addWidget(self.head_btn)
         v.addStretch(1)
         return w
 
@@ -645,9 +590,6 @@ class PersonPanel(QWidget):
         for p in e.list_character_poses()["poses"]:
             self.pose.addItem(words(p["name"]), p["name"])
             self.pose.setItemData(self.pose.count() - 1, p["about"], Qt.ItemDataRole.ToolTipRole)
-        for n in e.list_face_expressions()["expressions"]:
-            self.expression.addItem(words(n), n)
-        self.expression.setCurrentIndex(1)  # Neutral is first, and does nothing to a face at rest
         self._filter()
 
     def _filter(self) -> None:
@@ -747,11 +689,6 @@ class PersonPanel(QWidget):
             scroll.widget().setEnabled(not on)
         self.who.setEnabled(not on)
         self._motion_picked()
-        self._say_ready()
-
-    def _say_ready(self) -> None:
-        self.say_btn.setEnabled(bool(self.line.text().strip() and self.voice.text().strip()))
-        self.unsay_btn.setEnabled(self.lines.currentRow() >= 0)
 
     def _show_body(self, c, fresh: bool) -> None:
         from dataclasses import asdict
@@ -1003,32 +940,9 @@ class PersonPanel(QWidget):
             can = F.find(c.package) is not None
         except (OSError, ValueError, KeyError):
             can = False
-        self.face_page.setVisible(can)
+        self.head_btn.setVisible(can)
         self.face_note.setText("" if can else f"{c.name}'s face can't move. People made on this page have one that can.")
         self.face_note.setVisible(not can)
-        self.lines.clear()
-        for x in c.speech:
-            it = QListWidgetItem(x.get("text") or x["name"])
-            it.setData(Qt.ItemDataRole.UserRole, x["name"])
-            it.setToolTip(x["name"])
-            self.lines.addItem(it)
-        self.lines.setVisible(bool(c.speech))
-        self.unsay_btn.setVisible(bool(c.speech))
-        self._show_creases(c)
-
-    def _show_creases(self, c) -> None:
-        look = body_look.reopen(str(Path(c.package).parent / body_look.FOLDER))
-        self.creases.setVisible(look is not None and bool(look.creases))
-        self.wrinkles = settings_of(c.wrinkles)
-        self._put(self.crease, self.wrinkles["strength"])
-        self._show_region()
-
-    def _show_region(self) -> None:
-        was, self._loading = self._loading, True
-        r = self.crease_at.currentData()
-        self._put(self.crease_one, self.wrinkles["regions"][r])
-        self._put(self.crease_curve, self.wrinkles["curves"][r])
-        self._loading = was
 
     # -- what the window tells the page ----------------------------------------------------------------------------------
     def on_done(self, name: str, result) -> None:
@@ -1129,6 +1043,10 @@ class PersonPanel(QWidget):
             self._mark(None)
             self._go(command, self.target.currentData())
             return
+        self.wait_for(command)
+
+    def wait_for(self, command: str) -> None:
+        """The next click in the view is the place."""
         self._mark(command)
         self.win.viewport.on_spot = self.clicked
         self.win.viewport.setCursor(Qt.CursorShape.CrossCursor)
@@ -1180,32 +1098,6 @@ class PersonPanel(QWidget):
             self.act(command, "Sitting down", seat=target, gait=self.gait.currentData(), seconds=self.sit_for.value())
         else:
             self.act(command, "Turning there", target=target)
-
-    def set_expression(self) -> None:
-        self.send("face_expression", self.expression.currentText(), expression=self.expression.currentData(), frame=self.win.slider.value(),
-                  amount=self._value(self.express))  # fmt: skip
-
-    def _creases_all(self) -> None:
-        self.send("character_wrinkles", "Setting the wrinkles", strength=self._value(self.crease))
-
-    def _creases_at(self, what: str, s: QSlider) -> None:
-        self.send("character_wrinkles", "Setting the wrinkles", **{what: {self.crease_at.currentData(): self._value(s)}})
-
-    def blink(self) -> None:
-        self.send("face_blink", "Blinking", start=self.win.slider.range_in, end=self.win.slider.range_out)
-
-    def say(self) -> None:
-        self.send("character_say", "Making the voice", text=self.line.text().strip(), voice=self.voice.text().strip(), frame=self.win.slider.value())
-
-    def say_file(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "A line they say", "", "Sound (*.wav)")
-        if path:
-            self.send("character_say", "Moving the face to the sound", sound=path, text=self.line.text().strip(), frame=self.win.slider.value())
-
-    def unsay(self) -> None:
-        it = self.lines.currentItem()
-        if it is not None:
-            self.send("character_stop_saying", "Taking the line out", line=it.data(Qt.ItemDataRole.UserRole))
 
 
 __all__ = ["PERSON_EDITS", "PersonPanel"]

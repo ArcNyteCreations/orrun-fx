@@ -79,6 +79,7 @@ class _Reader:
                       for n, p, c in zip(self.nodes, self.parent, own, strict=True)]
         self.rest = [_square(n["rest_world"]) @ c.T for n, c in zip(self.nodes, own, strict=True)]
         self.doc = d = Doc(frames=raw["start"] + np.arange(raw["frames"], dtype=float), fps=float(raw["fps"]))
+        d.clips = list(raw["clips"])
         d.materials = [self._material(m) for m in raw["materials"]]
         if len(raw["clips"]) > 1 and not chosen:
             d.notes.append(f"the file has {len(raw['clips'])} animation clips ({', '.join(raw['clips'][:20])}); "

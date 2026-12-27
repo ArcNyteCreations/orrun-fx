@@ -20,7 +20,7 @@ def edges(solver, most: int = 14) -> None:
     s = solver
     rig = skinned(s.rest, s.W, s.world @ s.inv)
     bound = s.bind(s.nodes, rig)
-    steps = {"rig": rig, "bind": bound, "shown": s.relax(bound, s.model.settings.smooth)}
+    steps = {"rig": rig, "bind": bound, "shown": s.relax.settle(bound, rig, s.model.settings.smooth)}
     f, names = s.faces, list(s.character.skeleton.joints)
     e = np.unique(np.sort(np.concatenate([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]]), 1), axis=0)
     ln = {k: np.linalg.norm(p[e[:, 0]] - p[e[:, 1]], axis=1) for k, p in {"rest": s.rest, **steps}.items()}

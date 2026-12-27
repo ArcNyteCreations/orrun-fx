@@ -76,6 +76,13 @@ def _mirror_axis(a: np.ndarray) -> np.ndarray:
     return np.array([a[0], -a[1], -a[2]])
 
 
+# which way each finger spreads (1: to the thumb's side), and how far in and out, degrees; the hand rests with its fingers fanned
+# (the little one by some 14 degrees), so they come in further than from straight
+SPREAD = {"index": (1.0, (-20, 20)), "middle": (1.0, (-10, 10)), "ring": (-1.0, (-20, 15)), "pinky": (-1.0, (-25, 35))}
+
+THUMB_PAD = np.radians(65)  # how far the thumb's pad is turned from the way the palm faces, toward the fingers: from MHR's own nail and pad
+
+
 def _left_dofs(pos: dict[str, np.ndarray]) -> dict[str, tuple[str, list[tuple[str, np.ndarray, float, float, float]]]]:
     """{left joint: (role, [(dof, world axis, min, max, rest)])} at MHR's rest pose.
 
@@ -105,7 +112,8 @@ def _left_dofs(pos: dict[str, np.ndarray]) -> dict[str, tuple[str, list[tuple[st
             [
                 ("flexion", -LEFT, -50, 160, 0),
                 ("abduction", FRONT, -abd_rest, 170 - abd_rest, abd_rest),
-                ("internal_rotation", arm, -80, 65, 0),
+                # the rest elbow points some 25 degrees out from straight ahead, and a forearm lies flat across the belly
+                ("internal_rotation", arm, -80, 115, 0),
             ],
         ),
         "lowarm": (
@@ -130,16 +138,28 @@ def _left_dofs(pos: dict[str, np.ndarray]) -> dict[str, tuple[str, list[tuple[st
         "ball": ("toe", [("flexion", np.cross(toe, -UP), -50, 35, 0)]),
     }
     for f in ("index", "middle", "ring", "pinky"):
-        for k, (lo, hi) in zip("123", ((-25, 85), (0, 100), (0, 75)), strict=True):
+        # the knuckles fold to 90 by themselves and past 100 when the fist is clenched
+        for k, (lo, hi) in zip("123", ((-25, 105), (0, 112), (0, 85)), strict=True):
             nxt = {"1": "2", "2": "3", "3": "_null"}[k]
             seg = _unit(p[f"{f}{nxt}"] - p[f"{f}{k}"])
-            out[f"{f}{k}"] = ("finger", [("flexion", np.cross(seg, palm), lo, hi, 0)])
-    for k, (lo, hi) in zip("123", ((-15, 45), (-5, 55), (-10, 75)), strict=True):
+            dofs = [("flexion", np.cross(seg, palm), lo, hi, 0)]
+            if k == "1":  # apart from the middle finger, which leans to the index
+                way, (near, far) = SPREAD[f]
+                dofs.append(("spread", np.cross(seg, way * across), near, far, 0))
+            out[f"{f}{k}"] = ("finger", dofs)
+    # The thumb lies turned to the hand: its base swings across the palm and away from it, and its two outer joints bend to its own
+    # pad, square to the nail. Ranges: Cooney et al. 1981 (base 53 across, 42 away, 17 round its length; middle joint 56 and 22).
+    for k in "123":
         nxt = {"1": "2", "2": "3", "3": "_null"}[k]
         seg = _unit(p[f"thumb{nxt}"] - p[f"thumb{k}"])
-        dofs = [("flexion", np.cross(seg, palm), lo, hi, 0)]
         if k == "1":
-            dofs.append(("abduction", np.cross(seg, across), -10, 45, 0))
+            dofs = [("flexion", np.cross(seg, -across), -18, 35, 0), ("abduction", np.cross(seg, palm), -10, 32, 0), ("opposition", seg, -5, 12, 0)]
+        else:
+            flat = _unit(palm - seg * (palm @ seg))
+            pad = np.cos(THUMB_PAD) * flat + np.sin(THUMB_PAD) * np.cross(seg, flat)
+            dofs = [("flexion", np.cross(seg, pad), *((-5, 60) if k == "2" else (-10, 80)), 0)]
+            if k == "2":
+                dofs.append(("opposition", seg, -7, 15, 0))
         out[f"thumb{k}"] = ("finger", dofs)
     return out
 
@@ -150,6 +170,7 @@ def _named_dof(name, axis, lo, hi, rest, bind) -> Dof:
 
 
 CENTRAL = {
+    "root": ("pelvis", [("tilt", LEFT, -180, 180), ("side_tilt", -FRONT, -180, 180), ("turn", UP, -180, 180)]),
     "c_spine0": ("spine", [("flexion", LEFT, -10, 20), ("lateral_flexion", -FRONT, -8, 8), ("rotation", UP, -5, 5)]),
     "c_spine1": ("spine", [("flexion", LEFT, -10, 25), ("lateral_flexion", -FRONT, -10, 10), ("rotation", UP, -8, 8)]),
     "c_spine2": ("spine", [("flexion", LEFT, -8, 20), ("lateral_flexion", -FRONT, -10, 10), ("rotation", UP, -15, 15)]),
@@ -325,10 +346,12 @@ def zanatomy_body(
     )
     if ligaments:
         from .rig.autoligament import grow_ligaments_for
-        from .rig.biarticular import fit_two_joint_for
+        from .rig.biarticular import fit_two_joint_for, free_fists, reaches
 
         ch.ligaments = grow_ligaments_for(ch)
-        fit_two_joint_for(ch)
+        lim = reaches(ch)
+        fit_two_joint_for(ch, lim)
+        free_fists(ch, lim)
     return reduce_detail(ch) if detail == "background" else ch
 
 

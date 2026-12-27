@@ -89,7 +89,7 @@ class Playblast(QObject):
         t, out = frame / float(eng.scene.settings.fps), {}
         chars = [c for c in eng.scene.characters if c.name not in getattr(self.w.viewport, "hidden", ())]
         for c in chars:
-            euler = worn_pose(c, eng.char_rig_pose(c.name, t)["euler"])
+            euler = worn_pose(c, eng.char_rig_pose(c.name, t)["euler"], t)
             pts, tris = posed_skin(c, euler)
             pts = place_points(pts, c.position, root_at(c, t))
             pts, hair = live_head(c, t, euler, pts)
