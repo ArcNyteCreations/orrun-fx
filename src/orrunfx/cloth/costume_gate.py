@@ -17,7 +17,9 @@ import sys
 import tempfile
 import time
 import traceback
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -227,6 +229,37 @@ def played(e, who: str, frames: int, every: int = 6) -> dict:
             "gap_mm": {n: round(1e3 * v, 2) for n, v in gap.items()}}  # fmt: skip
 
 
+@contextmanager
+def followed(garments):
+    """Prints how each piece is doing after every step in here: a seam that bursts halfway is hard to place from the last frame alone."""
+    from ..core.simulation import Simulation
+    from .pattern import build_garment
+
+    cut = {g.name: build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners) for g in garments}
+    step, at = Simulation.step, [0]
+
+    def told(sim, *a, **k):
+        t = time.time()
+        got = step(sim, *a, **k)
+        cloth: Any = sim.solvers["cloth"]
+        row: dict = {}
+        for g in garments:
+            x = np.asarray(cloth.positions(g.name))
+            e, stretch = stretched(g, cut[g.name], x)
+            i = int(np.argmax(stretch))
+            row[g.name.split("_")[-1]] = [round(100 * float(np.percentile(stretch, 99)), 1), round(100 * float(stretch[i])), *np.round(x[e[i]].mean(0), 2).tolist(),
+                                          round(1e3 * float(cloth.seam_gap(g.name)), 1), round(float(np.linalg.norm(cloth.velocities(g.name), axis=1).max()), 1)]  # fmt: skip
+        at[0] += 1
+        print("frame", at[0], f"{time.time() - t:.0f} s", json.dumps(row), flush=True)
+        return got
+
+    setattr(Simulation, "step", told)  # noqa: B010
+    try:
+        yield
+    finally:
+        setattr(Simulation, "step", step)  # noqa: B010
+
+
 def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", seconds: float = 2.0) -> dict:
     """One fit, its measures, and its scene. ``motion``: then the shot of that ready motion too."""
     from ..character import person as P
@@ -253,7 +286,8 @@ def one(costume: str, who: str, out: Path, resolution: float, motion: str = "", 
 
     def kept(s, *a):
         t = time.time()
-        shapes, gaps = run(s, *a)
+        with followed(s.garments) if len(s.body_frames[s.characters[0].name][1]) > 1 else nullcontext():
+            shapes, gaps = run(s, *a)
         worn_now: dict = {n: worn._points(k) for n, k in shapes.items() if "points" in k}
         np.savez_compressed(out / f"{costume}-{who}-worn.npz", **worn_now)  # should a later piece fail
         c = s.characters[0]

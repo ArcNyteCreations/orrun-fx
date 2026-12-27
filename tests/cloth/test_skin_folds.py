@@ -158,3 +158,16 @@ def test_a_triangle_folded_onto_its_neighbour_is_found():
     assert F.folded_over(x, tris, near).tolist() == [True, True, False]
     assert not F.folded_over(x + [0, 0, 1.0] * (np.arange(7) == 4)[:, None], tris, near).any()
     assert not F.folded_over(x, tris, np.arange(7) > 4).any()  # only where it was asked
+
+
+def test_a_wrinkle_in_one_skin_is_no_fold():
+    """A crease a few centimetres wide bends sharper, as the hem of base shorts does on a hip that moves: no hole may be cut there."""
+    rest, tris = slab(0.0, 81)
+    top = np.arange(len(rest)) < 81 * 81
+    crease = np.exp(-((rest[:, 0] / 0.012) ** 2)) * top
+    rest[:, 2] -= 0.004 * crease
+    bent = rest - np.column_stack([np.zeros((len(rest), 2)), 0.012 * crease])
+    bent[:, 0] -= np.clip(rest[:, 0], -0.012, 0.012) * 0.6 * top
+    out, kept, soft = F.parted(np.stack([rest, bent, bent]), tris, rest, 0.021)
+    assert len(kept) == len(tris) and not soft.any()
+    np.testing.assert_allclose(out[1], bent)

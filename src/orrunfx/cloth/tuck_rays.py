@@ -33,6 +33,29 @@ def hits(x: np.ndarray, n: np.ndarray, start: np.ndarray, far: float, cloth: np.
 
 
 @wp.kernel
+def _out(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), ways: wp.array(dtype=wp.vec3), out: wp.array(dtype=wp.int32)):
+    i = wp.tid()
+    side = wp.normalize(wp.cross(n[i], wp.vec3(0.0, 0.0, 1.0) if wp.abs(n[i][2]) < 0.9 else wp.vec3(1.0, 0.0, 0.0)))
+    up = wp.cross(n[i], side)
+    for k in range(ways.shape[0]):
+        d = side * ways[k][0] + up * ways[k][1] + n[i] * ways[k][2]
+        if not wp.mesh_query_ray(mesh, x[i] + d * 5.0e-4, d, 1.0).result:  # ty: ignore[missing-attribute]
+            out[i] += 1
+
+
+def ways_out(x: np.ndarray, n: np.ndarray, body: np.ndarray, tris: np.ndarray) -> np.ndarray:
+    """The share of the directions in front of each point that leave the body without meeting skin: about none inside the mouth."""
+    k = np.arange(32) + 0.5
+    up, turn = 1.0 - 0.9 * k / 32, np.pi * (1.0 + 5.0**0.5) * k
+    ways = np.stack([np.sqrt(1.0 - up**2) * np.cos(turn), np.sqrt(1.0 - up**2) * np.sin(turn), up], 1)
+    vec: Any = lambda v: wp.array(v.astype(np.float32), dtype=wp.vec3, device="cpu")  # noqa: E731
+    mesh = wp.Mesh(points=vec(body), indices=wp.array(index32(tris).ravel(), dtype=wp.int32, device="cpu"))
+    out = wp.zeros(len(x), dtype=wp.int32, device="cpu")
+    wp.launch(_out, dim=len(x), device="cpu", inputs=[mesh.id, vec(x), vec(n), vec(ways)], outputs=[out])
+    return out.numpy() / len(ways)
+
+
+@wp.kernel
 def _through(both: wp.uint64, x: wp.array(dtype=wp.vec3), d: wp.vec3, skin: wp.int32, within: wp.float32,
              out: wp.array(dtype=wp.int32)):  # fmt: skip
     i = wp.tid()

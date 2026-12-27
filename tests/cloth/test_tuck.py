@@ -105,3 +105,26 @@ def test_only_cloth_over_a_point_pulls_it_in():
     assert not kept(0.036).any()  # met 4 mm under the back
     assert not kept(0.055).any()  # met behind the back: a scarf beneath the jaw
     assert np.array_equal(kept(0.014), front)  # met 14 mm under this side
+
+
+def test_cloth_under_the_chin_leaves_the_mouth_alone():
+    """The floor of the mouth has cloth under it too, on the far side of the chin: drawn towards it, the lips went along."""
+    def ball(r, n=24, inward=False):
+        up, a = np.meshgrid(np.linspace(0.02, np.pi - 0.02, n), 2 * np.pi * np.arange(2 * n) / (2 * n), indexing="ij")
+        p = r * np.column_stack([(np.sin(up) * np.cos(a)).ravel(), (np.sin(up) * np.sin(a)).ravel(), np.cos(up).ravel()])
+        i, j = (q.ravel() for q in np.meshgrid(np.arange(n - 1), np.arange(2 * n), indexing="ij"))
+        q = np.stack([i * 2 * n + j, (i + 1) * 2 * n + j, (i + 1) * 2 * n + (j + 1) % (2 * n), i * 2 * n + (j + 1) % (2 * n)], 1)
+        t = np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
+        return p, t[:, ::-1] if inward else t
+
+    (head, th), (mouth, tm) = ball(0.1), ball(0.08, inward=True)
+    g = np.linspace(-0.3, 0.3, 61)
+    x, y = (q.ravel() for q in np.meshgrid(g, g, indexing="ij"))
+    i = np.arange(61 * 61).reshape(61, 61)
+    q = np.stack([i[:-1, :-1], i[1:, :-1], i[1:, 1:], i[:-1, 1:]], -1).reshape(-1, 4)
+    sheet = np.column_stack([x, y, np.full(len(x), -0.097)]), np.concatenate([q[:, [0, 1, 2]], q[:, [0, 2, 3]]])
+    roof = sheet[0] + [0.0, 0.0, 0.3]  # a hood over it all, so that everything counts as covered
+    cloth = np.concatenate([sheet[0], roof]), np.concatenate([sheet[1], sheet[1] + len(x)])
+    skin = np.concatenate([head, mouth])
+    t = T.Tuck(skin, np.concatenate([th, tm + len(head)]), *cloth)
+    assert not (t.under >= len(head)).any() and (t.under < len(head)).any()

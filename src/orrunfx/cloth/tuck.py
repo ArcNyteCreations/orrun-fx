@@ -16,6 +16,7 @@ SHARE = 0.6  # and at most this share of the body's thickness there
 EVEN, ROUNDS = 6, 2
 GRAZES = 0.012  # [m] skin that would give more than this is looked at twice
 ASLANT = 3.0  # cloth met beneath a point is over it if it lies no nearer to other skin than this part of the way
+INSIDE = 0.05  # skin from which no more than this share of all directions leads out of the body lies inside it
 REACH = 0.4  # [m] cloth this far out over the skin still covers it
 
 
@@ -50,11 +51,13 @@ class Tuck:
 
     def __init__(self, rest: np.ndarray, tris: np.ndarray, cloth: np.ndarray, cloth_tris: np.ndarray):
         from ..solvers import skin_folds as S
-        from .tuck_rays import hits
+        from .tuck_rays import hits, ways_out
 
         self.rest, self.tris = np.asarray(rest, float), np.asarray(tris, int)
         n = S._normals(rest, self.tris)
         self.under = np.flatnonzero(hits(rest, n, np.zeros(len(rest)), REACH, cloth, cloth_tris) >= 0.0)
+        # not the lining of the mouth: cloth under the chin lies beneath it too, and it would take the lips and cheeks along
+        self.under = self.under[ways_out(rest[self.under], n[self.under], rest, self.tris) > INSIDE]
         seen = S.outermost(rest, self.tris)
         self.seen = seen
         thick = S._cast(S._through, rest, n, seen)

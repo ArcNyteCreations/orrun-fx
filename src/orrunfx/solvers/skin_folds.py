@@ -34,21 +34,25 @@ SLOPE = 0.35  # how steeply the drawn-back skin rises to the skin around it: a s
 
 @wp.kernel
 def _look(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), stiff: wp.array(dtype=wp.int32),
-          rest: wp.array(dtype=wp.vec3), tris: wp.array(dtype=wp.int32), room: float, deepest: float, out: wp.array(dtype=wp.float32)):  # fmt: skip
+          rest: wp.array(dtype=wp.vec3), ahead: wp.array(dtype=wp.vec3), tris: wp.array(dtype=wp.int32), room: float, deepest: float,
+          out: wp.array(dtype=wp.float32)):  # fmt: skip
     i = wp.tid()
     share = float(0.5)
     q = wp.mesh_query_ray(mesh, x[i] + n[i] * 5.0e-4, n[i], deepest)
     if q.result:  # ty: ignore[missing-attribute]
         if stiff[q.face] == 1:  # ty: ignore[missing-attribute]  # a finger keeps its shape: this side gives all of it
             share = 1.0
-        if wp.dot(q.normal, n[i]) < 0.0:  # ty: ignore[missing-attribute]  # another skin, facing this one
-            out[i] = wp.max(share * (room - q.t), 0.0)  # ty: ignore[missing-attribute]
-        else:  # already inside another part: this ray leaves through its skin
-            f = 3 * q.face  # ty: ignore[missing-attribute]
-            there = q.u * rest[tris[f]] + q.v * rest[tris[f + 1]] + (1.0 - q.u - q.v) * rest[tris[f + 2]]  # ty: ignore[missing-attribute]
-            if (
-                wp.length(there - rest[i]) > NEXT
-            ):  # (not the next layer of the same skin, such as a waistband over a hip)
+        f = 3 * q.face  # ty: ignore[missing-attribute]
+        there = q.u * rest[tris[f]] + q.v * rest[tris[f + 1]] + (1.0 - q.u - q.v) * rest[tris[f + 2]]  # ty: ignore[missing-attribute]
+        apart = wp.length(there - rest[i])
+        faced = wp.normalize(wp.cross(rest[tris[f + 1]] - rest[tris[f]], rest[tris[f + 2]] - rest[tris[f]]))
+        # One skin a little further on, or its next layer, such as a waistband over a hip: where it wrinkles there is no fold, and
+        # drawn back it would only wrinkle more. Nor does skin close that is about as far off as it was at rest.
+        one_skin = apart < NEXT and wp.dot(faced, ahead[i]) > -0.5
+        if not one_skin and q.t < 0.75 * apart:  # ty: ignore[missing-attribute]
+            if wp.dot(q.normal, n[i]) < 0.0:  # ty: ignore[missing-attribute]  # another skin, facing this one
+                out[i] = wp.max(share * (room - q.t), 0.0)  # ty: ignore[missing-attribute]
+            elif apart > NEXT:  # already inside another part: this ray leaves through its skin
                 out[i] = share * (room + q.t)  # ty: ignore[missing-attribute]
 
 
@@ -105,6 +109,7 @@ def _give(
         tris,
         wp.array(thin[tris].any(1).astype(np.int32), dtype=wp.int32, device="cpu"),
         wp.array(rest.astype(np.float32), dtype=wp.vec3, device="cpu"),
+        wp.array(_normals(rest, tris).astype(np.float32), dtype=wp.vec3, device="cpu"),
         wp.array(index32(tris).ravel(), dtype=wp.int32, device="cpu"),
         room,
         DEEPEST,
