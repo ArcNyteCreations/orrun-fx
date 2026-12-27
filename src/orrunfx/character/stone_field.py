@@ -205,7 +205,7 @@ def bake(s: Stones, cell: float, full: float = FULL, bands: float = 1.0, scale: 
     return st
 
 
-def eased(s: Stones, full: float = FULL, most: int = 24) -> Stones:
+def eased(s: Stones, full: float = FULL, most: int = 60) -> Stones:
     """The stones with their outlines drawn in where one would stand in another."""
     from scipy.spatial import KDTree
 
