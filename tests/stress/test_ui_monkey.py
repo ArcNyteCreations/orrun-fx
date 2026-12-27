@@ -1105,7 +1105,8 @@ def a_benches(r, w):
             k = r.random()
             if k < 0.4 and p.preset_buttons:
                 p.preset_group.setCurrentIndex(r.randrange(p.preset_group.count()))
-                p.preset_buttons[r.choice(list(p.preset_buttons))].click()
+                if p.preset_buttons:  # the group of your own presets is empty until one is saved
+                    p.preset_buttons[r.choice(list(p.preset_buttons))].click()
             elif k < 0.6:
                 p.findChild(QPushButton, "lightingAdd").click()
             elif k < 0.65 and p.light_name:  # what is on the lamp, blockers, Solo
