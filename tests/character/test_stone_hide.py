@@ -209,6 +209,11 @@ def test_stones_cost_little_beside_the_skin(ana, strips):
 
 
 # -- a face -----------------------------------------------------------------------------------------------------------------
+def test_ridges_and_copies_are_on_both_sides(ana):
+    s = M.make(ana, {"pattern": "pebbles", "areas": {"brows": {}}}).stones
+    assert len(s) == 2 and np.allclose(s.centre[0] * [-1, 1, 1], s.centre[1], atol=2e-3)
+
+
 def test_a_pictures_stones_land_on_the_same_places_of_a_face(ana):
     b = T.body(ana)
     marks = C.landmarks(b)
@@ -307,6 +312,18 @@ def test_ember_eyes_glow_in_the_iris_and_turn_with_the_eye(ana):
 
 
 # -- in a scene -------------------------------------------------------------------------------------------------------------
+def test_a_render_has_the_stones_the_marble_and_the_eyes(scene):
+    pytest.importorskip("orrunrender")
+    from orrunfx.render import orrun as O
+
+    scene.character_hide("Ana", "pebbles", areas={"hands": {}}, marble={"amount": 1.0, "ember": 1.0})
+    scene.build()
+    sc, said = O.build_scene(O.shot_from_engine(scene), 64, 48)
+    stones = next(f for f in sc.fields if f.name == "Ana.stones")
+    assert stones.shell is not None and stones.bricks is not None and not any("without" in n for n in said)
+    assert {"Ana", "Ana.ember0", "Ana.ember1"} <= {m.name for m in sc.meshes}  # a body without a look: the marble is on its mesh
+
+
 def test_the_scene_keeps_a_hide_and_the_views_show_it(scene, tmp_path):
     got = scene.character_hide("Ana", "pebbles", areas={"forearms": {}}, marble={"amount": 0.8})
     n = got["stones"]

@@ -29,7 +29,11 @@ the undersides soft; skin like translucent marble with very faint veins painted 
 - The brow plates are one hard ridge each, its lower edge a blade. Stones run up the bridge of the nose to the forehead at the
   picture's size, and down the back and sides of the neck; the throat stays soft.
 - Round the eyes the skin is black at the lids, melting into orange, then golden yellow at the cheeks, crimson at the temples
-  (`marble.eyes`). The eyes can glow like embers (`marble.ember`, `character/embers.py`), on every kind of body.
+  (`marble.eyes`). The eyes can glow like embers (`marble.ember`, `character/embers.py`), on every kind of body: magma all the way
+  through, no pupil.
+- Marble means the white glow of light inside the stone: smooth clean skin, no streaks, tiny veins in a few places only.
+- Stones in the picture's own creams and golds, vivid, with dark brown grooves between them, right up to the brow ridges.
+- No ears: a made person can have smooth sides of the head (`ears`).
 
 ## Blender's settings beside ours
 
@@ -66,4 +70,6 @@ simulation of folding; new skin optics for the veins.
 - Weight: 12,322 blocks for every ready area, and under 6,100 for strips on the limbs. A made person has 24,046 blocks of skin and
   59,475 with eyes, teeth and tongue. So the limb strips stay under 25 % of her skin (tested) and the whole body is 21 % of all of her,
   but **51 % of her skin alone**, over the line. `detail` makes the stones coarser.
+- Reading the reference picture: 109 stones, 28 of them offered as guesses; the owner kept them all, so no outline was fixed by hand.
+- Growing, **partly met**: sizes and lengths within 6 %; on the thighs the spread of sizes is 25 to 29 % wider than the pattern's.
 - The stones' field model is baked once, about two minutes for the whole body on four slow cores, and kept on disk.
