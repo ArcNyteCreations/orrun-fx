@@ -231,7 +231,7 @@ def _bake_skin(points, tris, look, sel, cell_mm, log, wear=None):
         keep = np.zeros(len(p), bool)
         if eyes is not None and not any(re.search("brow", n, re.I) for n in names):
             d = p - np.asarray(eyes)
-            keep = (d[:, 2] > 0.008) & (d[:, 2] < 0.03) & (np.abs(d[:, 0]) < 0.065) & (d[:, 1] < 0.02)
+            keep = (d[:, 2] > 0.006) & (d[:, 2] < 0.03) & (np.abs(d[:, 0]) < 0.065) & (d[:, 1] < 0.02)
         st.hair_cov = (p[keep], cover[keep], a_s)
     return st, steps
 
