@@ -13,6 +13,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from ..character.padding import together
 from . import character_view, cloth_view
 from .cache import STATIC_FRAME, _unflatten, _unflatten_statics, outfit_pieces
 from .snapshot import Snapshot
@@ -95,6 +96,7 @@ class BakedFrames:
             if (c := s.characters.get(x["of"])) is not None:
                 c.setdefault("outfit", {})[name] = x
                 s.cloth[name] = x
+        together(engine.scene, s.characters, s.cloth)
         return s
 
 

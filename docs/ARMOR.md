@@ -55,11 +55,15 @@ mantle float: each frame they are moved off what lies under them, by the least t
 - Exports write the plates frame by frame, like the outfits. Skin and cloth well under plates are left out, and a loose top is
   pressed in under them and just beside them; skirts hang over plated legs.
 - `character.armory.colliders(character, times)` gives the outside of the plates, as open sheets with the same points at every time, for cloth to lie on.
+- **Over sewn clothes** (`character/padding.py`; [CLOTH.md](CLOTH.md)): a gambeson, mail or a tabard is not simulated against the plates. Each
+  frame it is drawn pressed in under those it lies beneath, layer under layer, fading out beside them; a sleeve answers only to its own arm's plates. A
+  cloak or scarf worn with them goes over the breastplate and under the pauldrons, and a scarf lies over their edges at the neck. Leave
+  room with `over` (16 mm suits a gambeson with mail and a tabard). Views, renders and baked frames show it; exports don't press the cloth yet.
 - Hair on the head isn't drawn under a helm; brows, lashes and beard are.
 
 ## Limits
 - An elbow bent past about 75 degrees or a knee past about 102 brings the plates either side of it into each other, where real ones would stop
   the limb. Little finger and thumb lames can touch on some hands.
 - Arms crossed or hugging can bring plates of both arms together.
-- For our own skeleton only. No mail, scale, engraving or dents yet.
+- For our own skeleton only. Mail is sewn clothing (CLOTH.md). No scale, engraving or dents yet.
 - `detail` (5 mm) sets how fine the mesh is: a full harness is about 800,000 triangles, half that at 10 mm.
