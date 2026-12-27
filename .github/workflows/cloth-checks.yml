@@ -5,9 +5,6 @@ name: cloth-checks
 
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-y4i6j4]
-    paths: [.github/workflows/cloth-checks.yml]
 
 permissions:
   contents: read
