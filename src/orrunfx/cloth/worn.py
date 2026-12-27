@@ -360,8 +360,9 @@ def dressing(scene, r: dict) -> list[set[str]]:
     return steps or [rest]
 
 
-def _stage(scene, r: dict, body, starts_in: dict | None, on: set[str] | None = None):
-    """A scene with only this outfit and its person, standing at the origin. ``on``: only these pieces of it."""
+def _stage(scene, r: dict, body, starts_in: dict | None, on: set[str] | None = None, slower: float = 1.0):
+    """A scene with only this outfit and its person, standing at the origin. ``on``: only these pieces of it. ``slower``: how much longer
+    the pieces that are not on yet take to sew."""
     from ..scene.scene import Scene
 
     pieces = set(r["pieces"]) if on is None else on
@@ -382,6 +383,8 @@ def _stage(scene, r: dict, body, starts_in: dict | None, on: set[str] | None = N
     s.coupling = [{"source": "character", "target": "cloth", "mode": "one_way"}]
     rec = {**r, "at": [0.0, 0.0, 0.0], "pieces": [n for n in r["pieces"] if n in pieces], "fit": {}}
     s.outfits = [rec]
+    for g in s.garments:
+        g.sew_time *= slower if g.name not in (starts_in or {}) else 1.0
     if starts_in is not None:
         rec["fit"] = {"key": key_of(s, rec), "rest": starts_in, "pose": {}, "start": starts_in}
     s.body_frames = {c.name: body}
@@ -565,11 +568,9 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
         for k, on in enumerate(steps):
             last, tried = k + 1 == len(steps), []
             for slower in (1.0, 1.5):
-                s = _stage(scene, r, still, rest or None, on)
+                s = _stage(scene, r, still, rest or None, on, slower)
                 s.body_plates = metal
                 fresh = [g for g in s.garments if g.name not in rest]
-                for g in fresh:
-                    g.sew_time *= slower
                 sew = max((g.sew_time for g in fresh), default=0.0)
                 words = "sewing it on" if slower == 1.0 else "sewing it on again: a seam was left open"
                 got = _run(s, sew + SETTLE + (MOST_SETTLE if last else 0.0),

@@ -42,8 +42,8 @@ EASE = {
     "chest": {"fitted": 0.05, "regular": 0.10, "loose": 0.20},
     "waist": {"fitted": 0.05, "regular": 0.12, "loose": 0.26},
     "hips": {"fitted": 0.05, "regular": 0.09, "loose": 0.20},
-    "armhole": {"fitted": 0.025, "regular": 0.05, "loose": 0.10},
-    "sleeve": {"fitted": 0.045, "regular": 0.07, "loose": 0.12},
+    "armhole": {"fitted": 0.035, "regular": 0.05, "loose": 0.10},
+    "sleeve": {"fitted": 0.05, "regular": 0.07, "loose": 0.12},
     "wrist": {"fitted": 0.035, "regular": 0.06, "loose": 0.10},
     "leg": {"fitted": 0.04, "regular": 0.09, "loose": 0.18},
 }
@@ -452,6 +452,10 @@ class Frame:
         """How high the shoulder is this far out from the body axis (None: a box mannequin's are square)."""
         return None
 
+    def over_shoulder(self, x: float) -> float | None:
+        """How far it is from the shoulder's top, this far out from the body axis, down to the waist along the body (None: a box mannequin)."""
+        return None
+
     def neck_base(self) -> float | None:
         """Half the neck's width where it meets the shoulders (None: a box mannequin's neck is a thin post)."""
         return None
@@ -746,6 +750,9 @@ def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -
     if base is not None:  # the opening clears the neck where it meets the shoulders, or the whole garment hangs from it
         neck_half = max(neck_half, base + (0.022 if p.collar == "none" else 0.034) + trunk)  # a collar has to go round the neck's foot, closed
     sleeves = p.sleeves != "none"
+    down = f.over_shoulder(neck_half)
+    if down is not None and z_hem < f.z_waist:  # cut longer than the body is, the cloth lies in rolls round the waist
+        h = f.z_waist - z_hem + down + 0.012 + 1.5 * trunk
     # shoulder point: with sleeves just past the body's edge, so the cap sits on the arm; without, just
     # inside it, so the shoulder seam does not catch on the arm while it closes
     shoulder_x = f.torso[0] + ((0.035 if base is None else 0.045) if sleeves else -0.012) + trunk
@@ -878,7 +885,7 @@ def lay_sleeve(p: Piece, f: Frame, b: Block, side: str) -> tuple[float, float, f
     as wide as the hand stands far open, and its seam closes round the hand instead of the wrist."""
     j, d = f.joints[side], f.arm_dir[side]
     long = b.sleeve + b.cap_h
-    t0, clear = (0.035, 0.014) if p.sleeves == "long" and f.arm_path(side) is not None else (0.09, 0.02)
+    t0, clear = (0.035, 0.014 + (0.004 if p.quilt else 0.0)) if p.sleeves == "long" and f.arm_path(side) is not None else (0.09, 0.02)
     if p.sleeves == "short":  # its hem starts above the belt line, so a belt can start inside it
         hem_low = j[2] + d[2] * (t0 + long) - b.wc / (2 * math.pi) * math.sqrt(max(1 - d[2] ** 2, 0.0))
         t0 = max(0.03, t0 - max(0.0, f.z_hip + 0.07 - hem_low) / max(-d[2], 0.2))

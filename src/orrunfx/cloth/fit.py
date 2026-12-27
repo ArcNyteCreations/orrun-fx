@@ -486,6 +486,26 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
             lp = leg_loop(float(np.clip(z, z0 + 0.02, z_crotch - 0.01)))
             return tape(lp) if lp is not None else 0.0
 
+        def over_shoulder(self, x):  # a tape pulled tight over the chest or the shoulder blade, whichever is longer
+            from scipy.spatial import ConvexHull
+
+            off, high, most = np.abs(points[:, 0] - cx), points[:, 2], 0.0
+            strip = (np.abs(off - x) < 0.012) & (high > self.z_waist - 0.02) & (high < self.z_shoulder + 0.035 * H)
+            waist_ = (np.abs(high - self.z_waist) < 0.012) & (off < x + 0.012)
+            if strip.sum() < 10 or not waist_.any():
+                return None
+            for sy in (-1.0, 1.0):
+                p = np.column_stack([(points[strip, 1] - cy) * sy, high[strip]])
+                top = p[np.argmax(p[:, 1])]
+                low = np.array([((points[waist_, 1] - cy) * sy).max(), self.z_waist])
+                behind = min(top[0], low[0]) - 1.0
+                p = np.vstack([p[p[:, 0] >= top[0]], top, low, [behind, self.z_waist], [behind, top[1]]])
+                line = p[ConvexHull(p).vertices]
+                line = line[line[:, 0] > behind + 0.5]
+                line = line[np.argsort(-line[:, 1])]
+                most = max(most, float(np.linalg.norm(np.diff(line, axis=0), axis=1).sum()))
+            return most
+
         def arm_path(self, side):
             return paths.get(side)
 

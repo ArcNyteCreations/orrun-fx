@@ -186,7 +186,7 @@ The spec:
  "body": {"height": 1.75, "chest": 0.96, "waist": 0.80, "hips": 0.98, "arm_angle": 45, "position": [0, 0]},
  "pieces": [
    {"kind": "top", "name": null, "material": "linen", "length": "waist | hip | thigh | knee | calf | ankle",
-    "sleeves": "none | short | elbow | long", "neckline": "round | v | boat", "fit": "fitted | regular | loose",
+    "sleeves": "none | short | elbow | forearm | long", "neckline": "round | v | boat", "fit": "fitted | regular | loose",
     "sleeve_fit": "fitted | regular | loose | null", "collar": "none | stand | shirt", "hood": false, "flare": null},
    {"kind": "skirt", "length": "knee", "fit": "regular", "rise": "low | mid | high", "flare": null},
    {"kind": "pants", "length": "thigh | knee | calf | ankle", "fit": "regular", "rise": "mid", "flare": null},
@@ -396,8 +396,17 @@ off the mesh itself:
   then starts as a bent tube around that line (`Panel.spine`, `pattern.spine_points`): each row goes
   round the arm where it will sit, the line is rounded until it bends no tighter than the tube is wide
   (so rows do not cross inside the elbow), and the frame is carried down the line without twist. A
-  sleeve that goes over another starts all but closed round it, wider than it is cut, and draws in: through an
-  open seam the loose sleeve would hang out below the arm and be sewn in outside. A sleeve cap's front half is found from the cap itself, since a real arm reaches forward.
+  sleeve starts all but closed round the arm, wider than it is cut, and draws in: half open, its end slides off
+  beside the wrist, and a loose sleeve under it hangs out below the arm and is sewn in outside (mail can't start stretched). A sleeve cap's front half is found from the cap itself, since a real arm reaches forward.
+
+**How close clothes are cut.** `outfit.EASE` says how much further round than the body each kind of cut is: 5 cm at
+the chest for a fitted top, 10 for a regular one, 20 for a loose one, and so on for the waist, hips, armhole, sleeve,
+wrist and leg, as tailors' tables give it. What is worn under a piece, and half of its own thickness, is added. On a real
+body a top's side seams are curves that go in at the waist and out over the hips, a sleeve narrows with the arm to the
+wrist, and a trouser leg follows the thigh, knee and calf. Each curve is the narrowest that is nowhere tighter than its
+ease (`least_curve`). `cloth/room.py` measures a sewn outfit the way a tailor does and reports every piece that has more
+than 6 cm over its ease; the costume check fails on it. Without this a knight passed every other check in clothes that
+looked two sizes too big.
 
 On the InsideOut base body a sleeveless top, tops with short, elbow or long sleeves (with or without a
 hood), a skirt, trousers, a cape, and a top with trousers and a belt all sew shut (seams 2 to 12 mm
