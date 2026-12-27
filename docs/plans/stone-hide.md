@@ -69,7 +69,7 @@ simulation of folding; new skin optics for the veins.
 
 - Rigid: to 2e-15. Posing all of them takes about 0.1 s.
 - Apart, **nearly met**: at rest 2 pairs cut, 0.7 mm at most; with elbows, knees and neck bent 1 or 2, the same with `tilt` and
-  without. On Fintro's head, whose placed stones stand close together, a 20 degree nod makes 71 cut by up to 1.5 mm.
+  without. On Fintro's head, whose placed stones stand close together, a 20 degree nod makes 72 cut by up to 1.2 mm.
 - Weight: 12,322 blocks for every ready area, and under 6,100 for strips on the limbs. A made person has 24,046 blocks of skin and
   59,475 with eyes, teeth and tongue. So the limb strips stay under 25 % of her skin (tested) and the whole body is 21 % of all of her,
   but **51 % of her skin alone**, over the line. `detail` makes the stones coarser.

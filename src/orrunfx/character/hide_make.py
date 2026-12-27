@@ -22,7 +22,7 @@ from . import pattern as P
 from . import stone_field as F
 from . import stones as S
 
-VERSION = 10  # of the kept field models: raise it when a stone's shape or colours are worked out another way
+VERSION = 11  # of the kept field models: raise it when a stone's shape or colours are worked out another way
 FINEST, COARSEST = 0.0005, 0.0016  # m, cells by the stones' size
 CELLS = 4.8  # of them across a usual stone's half width
 MOST = 20000  # stones on one body

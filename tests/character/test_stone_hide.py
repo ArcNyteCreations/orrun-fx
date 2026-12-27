@@ -175,6 +175,23 @@ def test_stones_stay_rigid_seated_and_apart_when_limbs_bend(ana, strips):
         assert (np.linalg.norm(c - s.centre, axis=1) > s.height + s.deep).mean() < 0.02
 
 
+def test_a_long_stone_on_coarse_skin_turns_with_it():
+    """All that lies under it can be one large triangle, whose nearest corner alone says nothing of a turn."""
+    x, y = (v.ravel().astype(float) for v in np.meshgrid(np.arange(6), np.arange(6)))
+    skin = 0.03 * np.stack([x, y, 0.02 * x * y], 1)
+    a = (np.arange(5)[:, None] * 6 + np.arange(5)).ravel()
+    tris = np.concatenate([np.stack([a, a + 1, a + 7], 1), np.stack([a, a + 7, a + 6], 1)])
+    line = 1 / np.sqrt((S.AROUND[:, 0] / 0.007) ** 2 + (S.AROUND[:, 1] / 0.0015) ** 2)
+    at = np.array([[0.068, 0.066, 0.0], [0.075, 0.069, 0.0]])
+    one = np.repeat(line[None], 2, 0)
+    s = S.Stones(at, np.repeat(np.eye(3)[None], 2, 0), one, 1.1 * one, np.full(2, 0.001), np.zeros((2, 3)), np.zeros((2, 3, 3)), np.arange(2), np.zeros(2, int))
+    assert (s.outline.max(1) > F.LONG * np.sqrt(s.area / np.pi)).all()
+    held = F.Carried.on(s, skin, tris)
+    assert np.allclose(held.moves(skin)[0], np.eye(3), atol=1e-9)
+    turn = np.array([[0.36, 0.48, -0.8], [-0.8, 0.6, 0.0], [0.48, 0.64, 0.6]])
+    assert np.allclose(held.moves(skin @ turn.T)[0], turn, atol=1e-9)
+
+
 def test_the_field_holds_all_of_every_stone(ana):
     """Small stones round a long plate: its ends are nearer to their middles than to its own."""
     h = M.make(ana, {"pattern": "pebbles", "areas": {"brows": {}, "face": {}}})

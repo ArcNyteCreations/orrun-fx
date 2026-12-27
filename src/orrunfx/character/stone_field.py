@@ -328,7 +328,11 @@ class Carried:
             under = s.centre[long][:, None] + np.einsum("nki,nij->nkj", out, s.frame[long][:, :2])
             _c, f, b = mesh.closest(under.reshape(-1, 3))
             corner = np.asarray(tris)[f][np.arange(len(f)), np.asarray(b).argmax(1)]
-            at[long], w[long] = np.searchsorted(used, corner).reshape(len(long), k), 1.0
+            corner = corner.reshape(len(long), k)
+            # on coarse skin these can be one point or two, which say nothing of how it turns: such a stone keeps the points round its middle
+            off = rest[corner] - rest[corner].mean(1, keepdims=True)
+            wide = np.linalg.svd(off, compute_uv=False)[:, 1] / np.sqrt(k) > 0.2 * np.sqrt(s.area[long] / np.pi)
+            at[long[wide]], w[long[wide]] = np.searchsorted(used, corner[wide]), 1.0
         _p, f, b = mesh.closest(s.centre)
         return cls(s, used[at], w / w.sum(1, keepdims=True), np.asarray(tris)[f], np.asarray(b, float), rest)
 
