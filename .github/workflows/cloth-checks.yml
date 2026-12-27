@@ -23,9 +23,13 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
-      max-parallel: 6  # leaves machines for the pull requests' tests
+      max-parallel: 8  # leaves machines for the pull requests' tests
       matrix:
         include:
+          - {test: "tests/solid"}
+          - {test: "tests/cloth/test_latches.py tests/cloth/test_buckles.py tests/cloth/test_snaps.py"}
+          - {test: "tests/cloth/test_mesh_hardware.py tests/cloth/test_worn.py tests/cloth/test_worn_sewn.py tests/cloth/test_pressure.py"}
+          - {test: "tests/coupling/test_cloth_gate.py tests/character/test_character_colliders.py tests/core/test_checkpoint.py"}
           - {costume: tunic}
           - {costume: layers}
           - {costume: knight}
@@ -70,7 +74,9 @@ jobs:
         if: matrix.test
         env:
           TESTS: ${{ matrix.test }}
-        run: python -m pytest -v --gpu -p no:cacheprovider --durations=15 "$TESTS"
+        run: |
+          read -ra files <<< "$TESTS"
+          python -m pytest -v --gpu -p no:cacheprovider --durations=15 "${files[@]}"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         if: always() && matrix.costume
         with:

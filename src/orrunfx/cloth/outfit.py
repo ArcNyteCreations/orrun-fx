@@ -425,6 +425,11 @@ class Frame:
         centre line (front or back, ``sy``) round to the side (``sx``)."""
         return _waist_quarter(*self.waist, o, sx, sy)
 
+    def girth(self, z: float) -> float:
+        """What a tape round the waist or the hips reads at height z."""
+        a, b = self.waist if z >= self.z_hip else self.pelvis
+        return 4.0 * (a + b)
+
     def arm_path(self, side: str) -> np.ndarray | None:
         """The arm's centre line from the shoulder joint, as rows of (distance along it, x, y, z, reach
         from it), where the arm is not simply straight along ``arm_dir`` (None: it is)."""
@@ -1243,11 +1248,11 @@ def _belt(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
             zc, z_lo, z_hi = zc - drop, z_lo - drop, z_hi - drop
             girdle = _girdle(f, out, z_lo, z_hi)
         R = float(girdle(0.0))
-    # cinch to the waist plus room for what lies between (the top gathers into folds under it), but never so wide that
-    # it could drop over the hips once those folds settle
-    waist, hips = 4 * (f.waist[0] + f.waist[1]), 4 * (f.pelvis[0] + f.pelvis[1])
-    room = 0.25 if girdle is not None else min(0.25, max(0.08, 0.6 * (hips - waist)))
-    target = waist + room
+    # cinch to the waist plus room for what lies between (the clothes under it, and the folds they gather into), but never
+    # so wide that it could drop over the hips once those folds settle
+    waist, hips = f.girth(zc), max(f.girth(z) for z in np.linspace(f.z_crotch + 0.01, zc, 16))
+    under = sum(max(mats.sheet(q.material).thickness for q in g.panels) for g in out.garments)
+    target = waist + min(0.25, max(0.08, 0.6 * (hips - waist))) + 2 * math.pi * under
     up = np.array([0.0, 0.0, 1.0])
     out_v = np.array([0.0, 1.0, 0.0])
     rot = _frame_matrix(np.cross(up, out_v), up, out_v)
@@ -1262,7 +1267,7 @@ def _belt(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
         path = np.column_stack([f.cx + r * np.sin(phis), f.cy - r * np.cos(phis)])  # angle 0 = front, +x next
         arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))])
         L = float(arc[-1]) - 1e-4
-        shrink = min(1.0, max(0.5, target / (L - tail)))
+        shrink = min(1.0, max(0.3, target / (L - tail)))
         outline = [(-L / 2, 0.0), (L / 2, 0.0), (L / 2, hb), (-L / 2, hb)]
         s_through = float(np.interp(2 * math.pi, phis, arc))  # where the band passes through the frame
         prong, hole = 0.003, 0.007
@@ -1289,7 +1294,7 @@ def _belt(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
             path = np.column_stack([f.cx + r * np.sin(phis), f.cy - r * np.cos(phis)])
             arc = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))])
             L, tail_at = float(arc[-1]) - 1e-4, np.zeros(len(phis), bool)
-        shrink = min(1.0, max(0.5, target / L))
+        shrink = min(1.0, max(0.3, target / L))
         outline = [(-L / 2, 0.0), (L / 2, 0.0), (L / 2, hb), (-L / 2, hb)]
         panel = Panel("band", outline, position=(f.cx, f.cy + R, z_lo), rotation=rot, wrap_radius=R, material=mat,
                       path=None if path is None else [tuple(round(float(c), 6) for c in q) for q in path])  # fmt: skip

@@ -120,7 +120,9 @@ def chebyshev(rho: float, iters: int) -> list[float]:
 class SolidCore:
     COARSE_EVERY = 0.03  # s: how old the coarse matrix may get
     COARSE_LEFT = 1.0e-5  # m: how far off a solve may leave the cloth (r.m.s.) before the coarse matrix is made again at once
-    KNOCK_LEFT, KNOCK_ROUNDS = 1.0e-6, 4  # m, r.m.s.: while a solve with a loose piece in it ends further off, two more Newton steps
+    # a loose piece whose speed changes by more than KNOCK [m/s] in one substep gets two more Newton steps, up to KNOCK_ROUNDS times, while
+    # the solve ends further off than KNOCK_LEFT [m, r.m.s.]
+    KNOCK, KNOCK_LEFT, KNOCK_ROUNDS = 0.05, 1.0e-6, 4
     LINE_SEARCH = (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0)
 
     """One solid on the sims' device. Settings (attributes, read at the next ``step``): ``iterations``,
@@ -339,6 +341,14 @@ class SolidCore:
     def _left(self) -> float:
         """How far the last solve ended from solved: what a vertex would still move (mass-weighted, metres r.m.s.)."""
         return float(fetch(self.dev, self.b["scal"]).view(np.float32)[12])
+
+    def _knocked(self, h: float) -> bool:
+        """Has a loose piece just been thrown off the way it was going (solid.slang RB_CX, RB_C)?"""
+        r = fetch(self.dev, self.b["rb"]).view(np.float32).reshape(-1, 128)[: self.n_ride]
+        off = r[:, 21:24] - r[:, 14:17]
+        turn = np.abs(np.sum(r[:, 24:28] * r[:, 17:21], axis=1))
+        spin = 2.0 * np.arccos(np.clip(turn, 0.0, 1.0))
+        return bool((np.linalg.norm(off, axis=1) > self.KNOCK * h).any() or (0.02 * spin > self.KNOCK * h).any())
 
     def _coarse_invert(self, C: np.ndarray, h: float) -> None:
         C = 0.5 * (C + C.T)
@@ -864,9 +874,12 @@ class SolidCore:
         if knocks:
             # a piece that takes a knock (a ring landing, a prong hitting its buckle) needs more Newton steps in that substep:
             # stopped early, it is thrown off sideways with the cloth that holds it
+            last = np.inf
             for _ in range(self.KNOCK_ROUNDS):
-                if self._left() <= self.KNOCK_LEFT:
+                left = self._left()
+                if left <= self.KNOCK_LEFT or left > 0.98 * last or not self._knocked(h):  # (solved, no longer getting there, no knock)
                     break
+                last = left
                 self._recording(1, h, "more")[0].submit()
             self._recording(1, h, "close")[0].submit()
         self._coarse_age += dt

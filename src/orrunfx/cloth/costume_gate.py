@@ -44,15 +44,17 @@ BOOTS = ("knight",)  # these wear a pair of boots with it, from the ready outfit
 # what a fit must reach
 WIDEST_SEAM, DEEPEST, STRETCHED = 0.012, 0.005, 0.05  # (seam: past the cloth's own thickness, as padded edges lie side by side) [m], [m], share at the 99th percentile
 STRETCHED_BELT = 0.10
+BELT_FALLS = 0.12  # [m] how far a belt may settle from where it was laid: further, it has slid off the hips
 SHOWS = 4e-4  # [m2] covered skin seen through the cloth, on average from thirteen sides: a patch of 2 by 2 cm
 
 
 def stretched(g, gm, x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     """The edges (E, 2) of a garment's cloth, and how much longer than cut each one is (a share)."""
     from . import materials
+    from .pattern import shrunk
 
     t, opens = np.asarray(gm.triangles), np.array([(f.open_weft, f.open_warp) for f in (materials.sheet(p.material) for p in g.panels)])
-    rest = np.asarray(gm.rest) * opens[np.asarray(gm.vertex_panel)]  # mail is stretched only once its rings are open
+    rest = shrunk(gm, g) * opens[np.asarray(gm.vertex_panel)]  # mail is stretched only once its rings are open
     e = np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1), axis=0)
     long = np.linalg.norm(rest[e[:, 0]] - rest[e[:, 1]], axis=1)
     return e, np.linalg.norm(x[e[:, 0]] - x[e[:, 1]], axis=1) / np.maximum(long, 1e-9) - 1.0
@@ -84,6 +86,8 @@ def measure(garments, shapes: dict, gaps: dict, body: np.ndarray, tris: np.ndarr
         out[g.name] = {"points": len(x), "gap_mm": round(1e3 * gaps.get(g.name, 0.0), 2), "thick_mm": round(2e3 * g.contact_offset, 2), "deep_mm": round(1e3 * float(deep[~held].max(initial=-1.0)), 2),
                        "fold_mm": round(1e3 * float(deep[held].max(initial=0.0)), 2),
                        "stretch": [round(100 * float(q), 2) for q in np.percentile(stretch, [50, 99, 100])]}  # fmt: skip
+        if g.name.endswith("belt"):
+            out[g.name]["fell_mm"] = round(1e3 * float(np.median(gm.positions[:, 2]) - np.median(x[:, 2])), 1)
         names = np.array([p.name for p in g.panels])[np.asarray(gm.vertex_panel)]
         for word, bad, at in (("deep_at", 1e3 * np.where(held, -1.0, deep), x), ("stretch_at", 100 * stretch, x[e].mean(1))):
             worst = np.argsort(-bad)[:400:50]  # the worst place and seven of the next 400: one bad point or a whole patch
@@ -180,7 +184,8 @@ def showing(tuck, skin: np.ndarray, cloth: np.ndarray, cloth_tris: np.ndarray, p
 def verdict(name: str, m: dict) -> list[str]:
     most = most_stretch(name)
     return [w for w, bad in ((f"seam {m['gap_mm']} mm open", m["gap_mm"] - m["thick_mm"] > 1e3 * WIDEST_SEAM), (f"{m['deep_mm']} mm in the skin", m["deep_mm"] > 1e3 * DEEPEST),
-                             (f"stretched {m['stretch'][1]} %", m["stretch"][1] > 100 * most), (f"{', '.join(m.get('caught', {}))} hangs out of its seams", m.get("caught"))) if bad]  # fmt: skip
+                             (f"stretched {m['stretch'][1]} %", m["stretch"][1] > 100 * most), (f"{', '.join(m.get('caught', {}))} hangs out of its seams", m.get("caught")),
+                             (f"fell {m.get('fell_mm')} mm", m.get("fell_mm", 0.0) > 1e3 * BELT_FALLS)) if bad]  # fmt: skip
 
 
 def played(e, who: str, frames: int, every: int = 6) -> dict:

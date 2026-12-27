@@ -26,7 +26,20 @@ from ..cloth.hardware import hardware_boxes, mesh_surface
 from ..cloth.hero import vertex_normals
 from ..cloth.closures import interfaced
 from ..cloth.layers import box_obstacle, check_layers, lay_over, tube_cores, vertex_layers
-from ..cloth.pattern import build_garment, check_path, euler_matrix, folded_rest, lay_strap, nearest_in_panel, parse_point, path_at, place, strap_length, strip_mesh
+from ..cloth.pattern import (
+    build_garment,
+    check_path,
+    euler_matrix,
+    folded_rest,
+    lay_strap,
+    nearest_in_panel,
+    parse_point,
+    path_at,
+    place,
+    shrunk,
+    strap_length,
+    strip_mesh,
+)
 from ..cloth.stitching import seam_rest, seam_stiffness
 from ..cloth.walkers import Walker
 from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch, moving_near
@@ -375,7 +388,7 @@ class ClothScene:
             gm.rest = gm.rest * np.array([(f.open_weft, f.open_warp) for f in fabrics])[np.asarray(gm.vertex_panel)]
         if g.shrink_weft != 1.0 or g.shrink_warp != 1.0:
             # the rest shape is fixed at build: the garment starts already shrunk
-            gm.rest = gm.rest * np.array([g.shrink_weft, g.shrink_warp])
+            gm.rest = shrunk(gm, g)
         flat = np.zeros_like(gm.positions)
         ranges = {}
         offs = gm.panel_offset + [len(gm.rest)]

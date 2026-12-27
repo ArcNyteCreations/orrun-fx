@@ -559,6 +559,35 @@ def _grid_lines(lo: float, hi: float, h: float, keep: list[float]) -> np.ndarray
     return np.unique(np.concatenate([even[~np.array(near, bool)], keep]))
 
 
+def shrunk(mesh, garment) -> np.ndarray:
+    """The garment's rest points after its shrinking. A punched hole keeps the size it was cut, and so does the cloth right round it (a
+    buckle's prong has to fit through): the rest of that panel shrinks a little more instead, so its size comes out as asked."""
+    out, offs = np.array(mesh.rest, float), [*mesh.panel_offset, len(mesh.rest)]
+    for p, lo, hi in zip(garment.panels, offs[:-1], offs[1:], strict=True):
+        for axis, by in ((0, garment.shrink_weft), (1, garment.shrink_warp)):
+            x = out[lo:hi, axis]
+            if by == 1.0 or not len(x):
+                continue
+            a, b = float(x.min()), float(x.max())
+            keep: list[list[float]] = []
+            for c, d in sorted((float(h[axis]), float(h[2])) for h in p.holes or ()):
+                s, e = max(c - 1.5 * d, a), min(c + 1.5 * d, b)
+                if keep and s <= keep[-1][1]:
+                    keep[-1][1] = max(e, keep[-1][1])
+                else:
+                    keep.append([s, e])
+            kept = sum(e - s for s, e in keep)
+            rest = (by * (b - a) - kept) / (b - a - kept) if kept < b - a else 0.0
+            if by >= 1.0 or rest < 0.5 * by:  # (grows, or too little left to shrink)
+                out[lo:hi, axis] = by * x
+                continue
+            knots = np.array([a, *(k for se in keep for k in se), b])
+            grow = np.array([rest if i % 2 == 0 else 1.0 for i in range(len(knots) - 1)])
+            at = np.concatenate([[0.0], np.cumsum(grow * np.diff(knots))])
+            out[lo:hi, axis] = by * a + np.interp(x, knots, at)
+    return out
+
+
 def strip_mesh(width: float, length: float, h: float, holes=()) -> PanelMesh:
     """Structured mesh for a long narrow strip (straps, webbing, tethers).
 

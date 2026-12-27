@@ -500,6 +500,10 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
                     best = max(best, float(np.linalg.norm(c - j - t * d)) + r)
             return best
 
+        def girth(self, z):  # a tape bridges the hollows
+            lp = torso_loop(z)
+            return Frame.girth(self, z) if lp is None else tape(lp)
+
         def leg_at(self, z):  # the leg's own cut at this height (the legs lean out on a real body)
             i = int(np.clip(np.searchsorted(leg_z, z), 0, len(leg_z) - 1)) if len(leg_z) else -1
             if i < 0:
