@@ -363,7 +363,7 @@ def test_an_imported_arm_bends_as_it_is_posed(woman):
 
     r = woman[0]
     a, w = atlas(), Warp(atlas(), r.skin, r.bind, r.sizes)
-    shapes = {n: (whole(a.shapes[n][0], w(a.shapes[n][0], follows(n)))[0], a.shapes[n][1]) for n in BONES if any(k in n for k in ("clavicle", "scapula", "femur", "hip"))}
+    shapes = {n: (whole(a.shapes[n][0], w(a.shapes[n][0], follows(n)))[0], a.shapes[n][1]) for n in BONES if any(k in n for k in ("clavicle", "scapula", "femur", "patella", "hip"))}
     for side in ("left", "right"):
         shapes |= {n: (p, a.shapes[n][1]) for n, (p, _s) in fit_arm(side, {n: w(a.shapes[n][0], follows(n)) for n in ARM_BONES if n.startswith(side.title())}).items()}
     real, _lies = arm_joints(r)

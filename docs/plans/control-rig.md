@@ -51,7 +51,7 @@ How people turn (its own thread), ragdoll, face rig beyond what is there, making
 | # | What came out |
 | --- | --- |
 | 1 | `limits` on a character: `warn`, `stop`, `off`. Every joint comes back as typed within 0.01 degrees, past its range too; `stop` also holds what a driver turns, but constraints come after it, as in Blender; a pose no longer pulls on joints nobody touched. A fist closes, thumb over the fingers |
-| 2 | Ready motions fit through one reader; feet stand within 10 mm on a girl, a man and a broad old person. All 74 follow the recording's arms within 5 degrees, but for four with straight elbows (8.1). On a body broader than the captured one, 42 are then turned further, up to 22 degrees, so that the arms don't sit in the trunk: [the table](control-rig-motions.md) |
+| 2 | Ready motions fit through one reader; feet stand within 10 mm on a girl, a man and a broad old person. All 74 follow the recording's arms within 5 degrees, but for eight with nearly straight arms (up to 12.3). On a body broader than the captured one, 46 are then turned further, up to 23 degrees, so that the arms don't sit in the trunk: [the table](control-rig-motions.md) |
 | 3 | See "Where the leg bends" below. Plain skin crosses itself on at most 0.3 % of its triangles in the test poses. Its girth beside the simulated one was not measured. Kestrel's numbers: still to come |
 | 4 | Pose page: rings, boxes, aims, hand or joints, head and hand windows, breathing, groups, joint list ([POSING.md](../POSING.md)) |
 | 5 | Make It Posable: templates laid in a mesh, joints moved, skin in one press; rigged files keep their bones (0.0 mm on a horse, a wolf and a cat, measured by hand: the files are too large for the repo). Bones bent along a curve, bendy bones. Every template on a generated mesh of another build: 99.9 % of edges under 3 times their length in hard random poses, none over 8. On two downloaded animals long fur still tears: 3,879 edges on the cat and 653 on the wolf stretch over 3 times (by hand) |
@@ -63,5 +63,14 @@ squat it found the kneecap 62 mm out on the app-made woman and 54 mm on an impor
 knee sat under the kneecap, 35 mm ahead of the round the shin really rolls on, and its hip 20 mm too far in. Import now moves hips and knees to the fitted
 bones, as it already did for shoulders and elbows. Bones and rig then agree within 0.3 mm to 110 degrees, and the ankle bone stays within 0.5 mm.
 Bodies made before this have to be made or imported again.
+
+**What the first check on a CC4 character found (2026-12-26).** Tests on our own bodies had passed; her walk did not, and three faults were the rig's.
+
+- *An arm that spins.* A nearly straight arm took its roll from the recording's noise: up to 56 degrees in one frame, which wrung the deltoid
+  (-48 % of its volume at one frame). The roll now goes evenly between the frames that know it (`moves.steady_roll`): 13 degrees at most in a walk.
+- *Foot bones on the shin.* They followed the joint named after the foot, which has no turns of its own; the ankle's are below it. In a walk they came
+  22 mm out of the app-made woman's skin, now nothing comes out by more than 5.
+- *A kneecap that stays on the shin.* In a deep bend a real one sinks between the knuckles of the thigh bone. Ours came 15 mm out, now 7.
+- Arms now go out of the trunk after the legs are placed. Before, they were tested against hips and thighs standing straight.
 
 Not built: Blender's Camera Solver, Follow Track, Object Solver, Transform Cache and Geometry Attribute constraints.

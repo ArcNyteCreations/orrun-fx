@@ -113,8 +113,10 @@ def test_every_motion_follows_its_recording(package, monkeypatch, name):
     got = M.cat([M.now(b, q, r) for q, r in zip(Q, root, strict=True)])
     apart = lambda x, y: np.median(np.degrees(np.arccos(np.clip((x * y).sum(-1), -1, 1))), axis=0)  # noqa: E731
     assert apart(got.upper, a.upper).max() < 5.0
-    straight = apart(a.upper, a.fore) < 9.0  # a real elbow never is: its forearm stands about 8 degrees to the side
-    assert (apart(got.fore, a.fore) < np.where(straight, 9.0, 5.0)).all()
+    # a real elbow is never straight, its forearm stands about 8 degrees to the side, and a nearly straight arm doesn't roll
+    # to where the recording's noise has its elbow (``M.steady_roll``)
+    straight = apart(a.upper, a.fore) < 13.0
+    assert (apart(got.fore, a.fore) < np.where(straight, 13.0, 5.0)).all()
 
 
 @pytest.mark.parametrize("name", ["walk", "run"])
