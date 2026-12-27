@@ -30,7 +30,7 @@ ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd
            "nt_trial", "nt_energy", "nt_tri", "sd_advance", "sd_body_on")
 COARSE_ENTRIES = ("nt_co_sum", "nt_co_solve", "nt_co_add", "nt_co_probe")
 RIDE_ENTRIES = ("nt_ride_points", "nt_ride_grad", "nt_ride_spread", "nt_ride_matvec", "nt_ride_update", "nt_ride_move",
-                "nt_ride_place", "nt_ride_energy")  # built only for cloth that carries rigid pieces
+                "nt_ride_place", "nt_ride_energy", "nt_ride_shapes")  # built only for cloth that carries rigid pieces
 
 # The Solid struct of solid.slang, in order (a test compares the two). "p" = device address, "i" int, "f" float.
 FIELDS = (
@@ -39,7 +39,7 @@ FIELDS = (
     ("vadj_kind", "p"), ("tri", "p"), ("tri_p", "p"), ("tri_lock", "p"), ("hinge", "p"), ("hinge_p", "p"), ("hinge_q", "p"), ("tet", "p"), ("tet_p", "p"),
     ("tet_f", "p"), ("act", "p"), ("swell", "p"), ("rest", "p"), ("mate", "p"),
     ("spring", "p"), ("spring_p", "p"), ("spring_d", "p"), ("pin_of", "p"), ("pin_p", "p"), ("pin_d", "p"),
-    ("colour", "p"), ("shape", "p"), ("shape_grid", "p"), ("cmesh", "p"), ("cmesh_vel", "p"), ("cmesh_fric", "p"),
+    ("colour", "p"), ("shape", "p"), ("touch", "p"), ("shape_grid", "p"), ("cmesh", "p"), ("cmesh_vel", "p"), ("cmesh_fric", "p"),
     ("fric", "p"), ("body_h", "p"), ("body_way", "p"), ("smesh", "p"), ("edge", "p"),
     ("vedge_ptr", "p"), ("vedge", "p"), ("vt_n", "p"), ("vt", "p"), ("tv_n", "p"), ("tv", "p"), ("ee_n", "p"),
     ("ee", "p"), ("bound_key", "p"), ("bound", "p"), ("grid_v", "p"), ("grid_imp", "p"), ("react_fx", "p"),
@@ -58,7 +58,7 @@ FIELDS = (
 )
 _FMT = "<" + "".join({"p": "Q", "i": "i", "f": "f"}[t] for _, t in FIELDS)
 _PUSH = struct.Struct("<Qfiiiif")
-RIDE, RB = 20, 128  # floats per rider and per rigid piece (solid.slang)
+RIDE, RB, TOUCH = 20, 128, 38  # floats per rider, per rigid piece, and per vertex that may touch one (solid.slang)
 LET_GO = -1024  # solid.slang: a vertex its piece let go, still in or against it
 FX_SCALE = float(2**32)  # reactions: impulses up to ~2e9 N s at 2^-32 resolution
 GX_SCALE = float(2**32)
@@ -242,7 +242,8 @@ class SolidCore:
         self.colour_ids, self.col_off, self.col_n = colour(m)
         self._buf("colour", self.colour_ids, np.int32)
         self.shapes = np.asarray(m.shapes, np.float32).reshape(-1, SHAPE)
-        self._buf("shape", self.shapes, np.float32)
+        self._buf("shape", np.tile(self.shapes, (3, 1)), np.float32)  # now, at the Newton step's start, as set
+        self._buf("touch", np.zeros((1, TOUCH)), np.float32)  # set_riders
         self._buf("shape_grid", m.grids if len(m.grids) else np.zeros(16), np.float32)
         self.edges, vptr, vedge = edges_of(m.tri, n)
         self._buf("edge", self.edges, np.int32)
@@ -466,7 +467,7 @@ class SolidCore:
             raise ValueError("shape count changed")
         self.shapes = s
         if len(s):
-            self.b["shape"].copy_from_numpy(s.ravel())
+            self.b["shape"].copy_from_numpy(np.tile(s, (3, 1)).ravel())
 
     def set_field_parts(self, bricks, parts: np.ndarray | None) -> None:
         """Field parts (FS4) read from their bricks in the contact solve: ``bricks`` a simkit ``SimBricks``,
@@ -617,6 +618,7 @@ class SolidCore:
         rows[:len(body), 0], rows[:len(body), 1], rows[:len(body), 2:5] = body, vertex, local
         self._buf("ride", rows, np.float32)
         self._buf("rb", np.zeros((max(len(counts), 1), RB)), np.float32)
+        self._buf("touch", np.zeros((self.m.n, TOUCH)), np.float32)
         self.n_ride, self.n_rpt = len(counts), len(body)
         pin_of = self.b["pin_of"].to_numpy().view(np.int32)[: self.m.n].copy()
         held = np.asarray(vertex) >= 0
@@ -758,6 +760,7 @@ class SolidCore:
                     if self.n_ride:
                         rec.dispatch(self.k["nt_ride_move"], 64 * self.n_ride, self._push(h, s, 0, self.n_ride, -1))
                         rec.dispatch(self.k["nt_ride_place"], self.n_rpt, self._push(h, s, 0, self.n_rpt))
+                        self._record_ride_shapes(rec, h, s, 1)
             if self.mode == "newton":
                 for it in range(self.newton_steps):
                     if (it and self.redetect and self.carry or self.planes) and (self.smesh is not None or self.cmesh is not None):
@@ -800,6 +803,11 @@ class SolidCore:
             rec.dispatch(self.k["sd_detect_tris"], nt, self._push(h, s, 0, nt))
         rec.dispatch(self.k["sd_sort"], max(n, nt), self._push(h, s, 0, max(n, nt)))
 
+    def _record_ride_shapes(self, rec, h: float, s: int, it: int) -> None:
+        """The shapes of the pieces solved with the cloth go where those are now (``it`` 0: a Newton step starts there)."""
+        if self.n_ride and len(self.shapes):
+            rec.dispatch(self.k["nt_ride_shapes"], len(self.shapes), self._push(h, s, 0, len(self.shapes), it))
+
     def _record_newton(self, rec, h: float, s: int, n: int) -> None:
         """One Gauss-Newton step: gradient + block preconditioner, ``cg_iterations`` of PCG, truncated update."""
         k = self.k
@@ -809,6 +817,7 @@ class SolidCore:
             if nb:
                 rec.dispatch(k[name], threads, self._push(h, s, 0, count, it, omega))
 
+        self._record_ride_shapes(rec, h, s, 0)
         rec.dispatch(k["nt_grad"], n, self._push(h, s, 0, n))
         if len(self.m.tri):
             rec.dispatch(k["nt_tri"], len(self.m.tri), self._push(h, s, 0, len(self.m.tri)))
@@ -846,6 +855,7 @@ class SolidCore:
             rec.dispatch(k["nt_trial"], n, self._push(h, s, 0, n, j, a))
             ride("nt_ride_move", 64 * nb, nb, j, a)
             ride("nt_ride_place", nr, nr, j)
+            self._record_ride_shapes(rec, h, s, 1)
             rec.dispatch(k["nt_energy"], n, self._push(h, s, 0, n, 1), barrier=not nb)
             ride("nt_ride_energy", 64 * nb, nb)
             rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 4))

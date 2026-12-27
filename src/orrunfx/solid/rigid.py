@@ -275,12 +275,12 @@ class RideSet:
         self.reset()
 
     def reset(self) -> None:
-        """No history: the next substep's first guess is free flight, and no contact push is owed."""
+        """No history: the next substep's first guess is free flight, and no spring pulls yet."""
         n = len(self.index)
         self.rate = np.zeros((n, 6))  # the last substep's acceleration of the centre and turn
         self.rate_before = np.zeros((n, 6))  # and the one before it
         self.have_rate = np.zeros(n)
-        self.push = np.zeros((n, 6))  # the cloth's contact force and torque in the last substep
+        self.push = np.zeros((n, 6))  # the springs' force and torque in the last substep
         self.push_k = np.zeros((n, 21))  # and its stiffness
 
     def kept(self) -> tuple:
@@ -325,9 +325,9 @@ class RideSet:
             row[72], row[73] = self.starts[r], self.counts[r]
         return rows
 
-    def end(self, h: float, rows: np.ndarray, loads: dict[int, tuple], radius: float, springs=()) -> None:
-        """The solved poses and velocities, and the cloth's contact push for the next substep. ``springs``: springy
-        attachments, (body, body-frame point, cloth point now, stiffness, further pull)."""
+    def end(self, h: float, rows: np.ndarray, springs=()) -> None:
+        """The solved poses and velocities, and the pull for the next substep of springy ``springs``: (body, body-frame
+        point, cloth point now, stiffness, further pull)."""
         for r, k in enumerate(self.index):
             b = self.bodies[k]
             c = rows[r, 21:24].astype(float)
@@ -338,10 +338,9 @@ class RideSet:
             self.rate_before[r] = self.rate[r]
             self.rate[r] = np.concatenate([v - b.v, w - b.w]) / h
             self.have_rate[r] = 1.0
-            seen = b.centre(b.xp, b.qp)  # the loads act about the centre as the contact saw it
+            seen = b.centre(b.xp, b.qp)  # the springs act about the centre as it was foreseen
             b.x, b.q, b.v, b.w = c - quat_matrix(q) @ b.com, q, v, w
-            f, t, pts, fs = loads.get(k, (np.zeros(3), np.zeros(3), (), ()))
-            self.push[r] = np.concatenate([f, t])
+            self.push[r] = 0.0
             K = np.zeros((6, 6))
             for kk, local, xc, stiff, more in springs:
                 if kk == k:
@@ -349,9 +348,4 @@ class RideSet:
                     J = np.hstack([np.eye(3), -skew(pt - seen)])
                     self.push[r] += J.T @ (stiff * (xc - pt) + more)
                     K += stiff * J.T @ J
-            for pt, fi in zip(pts, fs, strict=True):
-                mag = float(np.linalg.norm(fi))
-                if mag > 0.0:
-                    J = (fi / mag) @ np.hstack([np.eye(3), -skew(pt - seen)])
-                    K += (mag / radius) * np.outer(J, J)
             self.push_k[r] = sym21(K)

@@ -412,6 +412,20 @@ def hardware_boxes(h: Hardware) -> list[tuple[tuple[float, float, float], tuple[
     return boxes
 
 
+def contact_boxes(h: Hardware) -> list[tuple[tuple[float, float, float], tuple[float, float, float]]]:
+    """``hardware_boxes`` as cloth meets them: bars that end at another bar run on through it. Ending at its face, a bar
+    has a face there that no cloth can reach, yet the nearest way out for cloth pressed into the joint: it was pushed along
+    the prong instead of off it, and a belt's hole slid through."""
+    boxes = hardware_boxes(h)
+    if h.shape != "frame":
+        return boxes
+    hx, hy, hz = h.half_extents
+    run = [(c, (hx, half[1], hz)) for c, half in boxes[2:]]  # the ends and a slide's centre bar, through the sides
+    if h.prong:
+        run[-1] = (boxes[-1][0], (h.prong / 2, hy, hz))
+    return boxes[:2] + run
+
+
 def volume(h: Hardware) -> float:
     """The piece's solid volume [m^3]."""
     if h.shape == "mesh":

@@ -209,9 +209,11 @@ class SceneBuilder:
             out += i + m * (d @ d * np.eye(3) - np.outer(d, d))
         self.body_mass[body], self.body_com[body], self.body_inertia[body] = total, c, out
 
-    def box(self, body: int, half, at=(0.0, 0.0, 0.0), turn=UPRIGHT, mu: float = 0.5, density: float = 1000.0) -> int:
-        """A box on a body (-1: standing in the world)."""
-        self.shapes.append((BOX, body, [*map(float, at), *map(float, turn)], [float(h) for h in half], mu, None))
+    def box(self, body: int, half, at=(0.0, 0.0, 0.0), turn=UPRIGHT, mu: float = 0.5, density: float = 1000.0,
+            meets=None) -> int:
+        """A box on a body (-1: standing in the world). ``meets``: its half extents for contact, if not those it weighs by."""
+        self.shapes.append((BOX, body, [*map(float, at), *map(float, turn)],
+                            [float(h) for h in (half if meets is None else meets)], mu, None))
         mass, R = density * 8.0 * float(np.prod(np.asarray(half, float))), quat_matrix(turn)
         self._weigh(body, mass, np.asarray(at, float), R @ box_inertia(mass, half) @ R.T)
         return len(self.shapes) - 1

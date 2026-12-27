@@ -32,6 +32,7 @@ EASED = (0.3, 3.0)  # start sizes a garment is eased from (against its cut)
 TEAR_SUBSTEPS = 4  # cloth steps between two looks at what has torn
 ASIDE = np.array([0.0, 0.0, -1.0e5])  # where the points no rip has used yet wait [m]
 SKIN_SUBSTEPS = 4  # cloth steps between two looks at a moving skin (press_on, a walker), a closing snap or a garment's air
+SEAM_HOLDS, SEAM_SETS = 10.0, 0.25  # sewn on, a stitch holds this many times harder than while sewing, reached over so long [s]
 
 
 def _gas_sampler():
@@ -479,6 +480,7 @@ class UnifiedClothSolver(ClothScene):
 
         self.snaps, self._snap_ends = SnapSet([sn for sn in scene.snaps if sn.solver == self.name], SNAP_GAP), []
         self._seam_springs = len(m.spring)
+        self._seam_k = m.spring_p[:, 1].copy()
         self._snap_damping = np.zeros(len(self.snaps.snaps))
         for sn in self.snaps.snaps:
             a = self._snap_point(sn.name, sn.a, sn.a_where, m.x)
@@ -559,6 +561,9 @@ class UnifiedClothSolver(ClothScene):
         rest, k, damping = self.core.m.spring_p[:, :3].copy().T
         if n:
             rest[:n] = self.model.spring_rest_length
+            # sewn on, the thread holds: a seam under load (gathers, a snagged hem) would stand millimetres open at the pull it was sewn with
+            held = np.clip((self.time - self._sew_for) / SEAM_SETS, 0.0, 1.0)
+            k[:n] = self._seam_k * np.where(np.array(self._spring_rest) > 0.0, 1.0, 1.0 + (SEAM_HOLDS - 1.0) * held)
         if len(rest) > n:
             got = self.snaps.springs(self.time)
             for q, end in enumerate(self._snap_ends):
@@ -1192,7 +1197,7 @@ class UnifiedClothSolver(ClothScene):
             loads, springs = self._piece_loads(h, bq), self._piece_springs()
             if self.rides is not None:
                 got = self.core.b["rb"].to_numpy().view(np.float32).reshape(-1, rows.shape[1])[:len(rows)]
-                self.rides.end(h, got, loads, rs.contact_radius, springs)
+                self.rides.end(h, got, springs)
             rs.solve(h, springs, loads)
             for b in rs.bodies:
                 bq[b.index, :3], bq[b.index, 3:] = b.x, b.q

@@ -55,6 +55,19 @@ def test_frame_leaves_its_slots_open(slots):
     assert len(H.opening(h)) == slots
 
 
+def test_a_bar_has_no_end_face_inside_the_bar_it_joins():
+    """Pressed into the joint of prong and frame, cloth is pushed off the prong, not along it (a belt's hole slid off there)."""
+    h = frame(slots=1, prong=0.003)
+    hx, hy, hz = h.half_extents
+    boxes = H.contact_boxes(h)
+    assert len(boxes) == len(H.hardware_boxes(h))
+    p = np.array([0.0, hy - h.bar - 1e-4, 0.8 * hz])  # in the prong, at its root
+    inside = [np.asarray(half) - np.abs(p - np.asarray(c)) for c, half in boxes]
+    assert [int(np.argmin(d)) for d in inside if d.min() > 0] == [2]  # out over its top
+    lo, hi = np.min([np.subtract(c, e) for c, e in boxes], 0), np.max([np.add(c, e) for c, e in boxes], 0)
+    assert np.allclose(hi, [hx, hy, hz]) and np.allclose(lo, [-hx, -hy, -hz])  # no larger outside
+
+
 def test_box_hardware_is_one_box_with_its_own_volume():
     h = Hardware("weight", (0, 0, 0), (0.02, 0.03, 0.01))
     assert H.hardware_boxes(h) == [((0.0, 0.0, 0.0), (0.02, 0.03, 0.01))]

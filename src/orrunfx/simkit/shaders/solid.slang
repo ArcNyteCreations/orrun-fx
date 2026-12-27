@@ -73,7 +73,9 @@ struct Solid
     float* pin_p;      // 8 per pin: target (3), stiffness (0 = hard), pad 4
     float* pin_d;      // 4 per pin: lambda (3), rho
     int* colour;       // vertex ids, colour by colour
-    float* shape;      // SHAPE floats per analytic collider
+    float* shape;      // SHAPE floats per analytic collider: as they are now, then all of them at the start of the Newton step, then
+                       // where the host put them (only the shapes of a piece solved with the cloth move in between: nt_ride_shapes)
+    float* touch;      // TOUCH floats per vertex: what the cloth's contact with ridden pieces is at this Newton step (touched)
     float* shape_grid; // the modeled pieces' distance grids (S_GRID)
     Mesh* cmesh;       // collider triangle mesh (bodies, characters, hair volumes); null-safe through n_cmesh
     float* cmesh_vel;  // its vertex velocities, float3 packed
@@ -728,6 +730,9 @@ float3 shape_vel(float* sh, float3 p)
     return float3(sh[11], sh[12], sh[13]) + cross(float3(sh[14], sh[15], sh[16]), p - c);
 }
 
+// how much further a shape has come since the start of the Newton step, per second of the substep
+float3 shape_way(float* sh, float* sh0, float3 p) { return shape_vel(sh, p) - shape_vel(sh0, p); }
+
 // A cloth vertex against one analytic collider: its own contact, plus its share of contact points along its edges
 // (at 1/4, 1/2, 3/4). Vertex-only contact lets a thin bar (a buckle's, a few mm) slip between vertices a
 // centimetre apart; the edge points catch it. Each endpoint takes its barycentric share of an edge point's force.
@@ -785,8 +790,10 @@ void shape_contact(Solid* s, int v, float3 x, float3 dx, float* sh, inout float3
 }
 
 // the same contact's energy, each edge point counted once (by the edge's lower vertex)
-float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float* sh, float h)
+// (`sh0`: the same shape at the start of the Newton step; `moved` is told against the shape's own way since)
+float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float* sh, float* sh0, float h)
 {
+    bool rides = int(sh[19]) >= 2;
     float r = keeps(s, v);
     float mu = (sh[17] >= 0.0 ? sh[17] : s.mu) * s.fric[v];
     float3 n;
@@ -794,7 +801,7 @@ float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float
     float d = shape_sdf(s, sh, x, n);
     bool own = on_piece(s, v, sh);
     float3 moved = x - ld(s.nx0, v);
-    if (d < r && !own) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * h, moved, r, mu);
+    if (d < r && !own) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * h, rides ? moved - shape_way(sh, sh0, x) * h : moved, r, mu);
     if (int(sh[0]) == S_PLANE) return e;
     for (int j = s.vedge_ptr[v]; j < s.vedge_ptr[v + 1]; j++)
     {
@@ -812,7 +819,7 @@ float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float
             float dp = shape_sdf(s, sh, p, n);
             if (dp < r)
                 e += edge_weight(dp, d, dus, r) * pair_energy(s, dp, n, (1.0 - t) * dx + t * dxu - shape_vel(sh, p) * h,
-                                                               (1.0 - t) * moved + t * went, r, mu);
+                                                               (1.0 - t) * moved + t * went - (rides ? shape_way(sh, sh0, p) * h : float3(0.0)), r, mu);
         }
     }
     return e;
@@ -849,8 +856,26 @@ void colliders(Solid* s, int v, float3 x, bool first, inout float3 f, inout floa
     g_ff = float3(0.0);
     g_fh = eye3(0.0);
     float3 dx = x - ld(s.xs, v);
+    if (first && s.n_ride > 0) touch_clear(s, v);
     for (int k = 0; k < s.n_shape; k++)
-        shape_contact(s, v, x, dx, s.shape + SHAPE * k, f, H);
+    {
+        int piece = int(s.shape[SHAPE * k + 19]) - 2;
+        if (piece < 0 || !first) shape_contact(s, v, x, dx, s.shape + SHAPE * k, f, H);
+        else
+        {
+            float3 df = float3(0.0), was = g_ff;
+            float3x3 dH = eye3(0.0), wasH = g_fh;
+            g_ff = float3(0.0);
+            g_fh = eye3(0.0);
+            shape_contact(s, v, x, dx, s.shape + SHAPE * k, df, dH);
+            touch_add(s, v, piece, 0, df, dH);
+            touch_add(s, v, piece, 9, g_ff, g_fh);
+            f += df;
+            H = H + dH;
+            g_ff += was;
+            g_fh = g_fh + wasH;
+        }
+    }
     if (s.n_part > 0) part_contact(s, v, x, dx, f, H);
     if (s.n_cmesh > 0)
     {
@@ -886,6 +911,45 @@ void colliders(Solid* s, int v, float3 x, bool first, inout float3 f, inout floa
     }
     f += s.fric[v] * g_ff;
     H = H + s.fric[v] * g_fh;
+}
+
+// The contact between a cloth vertex and a ridden piece belongs to both: the piece gets the opposite force, and in the matrix product
+// their stiffness acts on how the two move against each other. Told only the push of the substep before, a light buckle under a
+// belt's pull was a millimetre from where the cloth met it, and the belt's hole slid off its prong. Two pieces per vertex (a third
+// pushes the cloth only): each piece + 1 (0 = none), then force and symmetric 3x3 stiffness, along the push and of the friction.
+static const int TOUCH = 38;
+static const int TOUCH_ONE = 19;
+void touch_clear(Solid* s, int v) { s.touch[TOUCH * v] = 0.0; s.touch[TOUCH * v + TOUCH_ONE] = 0.0; }
+void touch_add(Solid* s, int v, int piece, int at, float3 f, float3x3 H)
+{
+    if (all(f == float3(0.0)) && H[0][0] + H[1][1] + H[2][2] == 0.0) return;
+    for (int k = 0; k < 2; k++)
+    {
+        float* t = s.touch + TOUCH * v + TOUCH_ONE * k;
+        if (t[0] == 0.0)
+        {
+            t[0] = float(piece + 1);
+            for (int i = 1; i < TOUCH_ONE; i++) t[i] = 0.0;
+        }
+        if (int(t[0]) != piece + 1) continue;
+        float* q = t + (1 + at);
+        q[0] += f.x; q[1] += f.y; q[2] += f.z;
+        q[3] += H[0][0]; q[4] += H[0][1]; q[5] += H[0][2]; q[6] += H[1][1]; q[7] += H[1][2]; q[8] += H[2][2];
+        return;
+    }
+}
+bool touched(Solid* s, int v, int k, int piece, out float3 f, out float3x3 H)
+{
+    float* t = s.touch + TOUCH * v + TOUCH_ONE * k;
+    f = float3(0.0);
+    H = eye3(0.0);
+    if (int(t[0]) != piece + 1) return false;
+    float w = s.fric[v];
+    float a[9];
+    for (int i = 0; i < 9; i++) a[i] = t[1 + i] + w * t[10 + i];
+    f = float3(a[0], a[1], a[2]);
+    H = float3x3(a[3], a[4], a[5], a[4], a[6], a[7], a[5], a[7], a[8]);
+    return true;
 }
 
 // vertex-triangle contact between p and triangle t; `o` = which side this vertex is: 3 = the point, 0..2 = corner
@@ -2209,6 +2273,13 @@ void nt_grad(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid: 
             float det = determinant(H);
             Mi = held(s, v) ? H : (abs(det) > 1e-30 ? inverse3(H, det) : eye3(0.0));  // held: its piece takes H
         }
+        else if (s.n_ride > 0)  // cloth held in the world still carries the piece that lies on it
+        {
+            float3 none = float3(0.0);
+            float3x3 Hn = eye3(0.0);
+            colliders(s, v, ld(s.x, v), true, none, Hn);
+            s.fric[v] = 1.0;
+        }
         for (int a = 0; a < 3; a++)
             for (int b = 0; b < 3; b++) s.minv[9 * v + 3 * a + b] = Mi[a][b];
         st(s.nr, v, f);
@@ -2289,6 +2360,15 @@ void nt_matvec(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid
             // pins and colliders act on this vertex alone: their 3x3 blocks, the same ones accum() builds
             float* hb = s.body_h + 9 * v;
             a += float3(dot(float3(hb[0], hb[1], hb[2]), q), dot(float3(hb[3], hb[4], hb[5]), q), dot(float3(hb[6], hb[7], hb[8]), q));
+            for (int k = 0; k < (s.n_ride > 0 ? 2 : 0); k++)  // but a ridden piece moves too
+            {
+                int piece = int(s.touch[TOUCH * v + TOUCH_ONE * k]) - 1;
+                float3 f;
+                float3x3 H;
+                if (piece < 0 || !touched(s, v, k, piece, f, H)) continue;
+                float* b = s.rb + RB * piece;
+                a -= mul(H, rb_move(b, RB_P, ld(s.x, v) - ld3(b + RB_C)));
+            }
         }
         st(s.nap, v, a);
         val = held(s, v) ? 0.0 : dot(q, a);  // held: in its piece's own product
@@ -2454,7 +2534,7 @@ void nt_energy(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid
     float val = 0.0;
     // the change of the potential since the step started, element by element (a float sum of totals would
     // round away the decrease near rest and stall the search)
-    if (v < pc.count && s.scal[9] < 0.5) val = vertex_energy(s, v, s.x) - vertex_energy(s, v, s.nx0);
+    if (v < pc.count && s.scal[9] < 0.5) val = vertex_energy(s, v, s.x, false) - vertex_energy(s, v, s.nx0, true);
     reduce_store(s, gi, gid.x, val);
 }
 
@@ -2501,8 +2581,10 @@ float pair_energy(Solid* s, float d, float3 n, float3 du, float3 moved, float r,
     return e + friction_energy(mu * s.sub[4 * pc.sub + 2], -dE, n, du, s.eps_u);
 }
 
-float vertex_energy(Solid* s, int v, float* X)
+// (`start`: at the start of the Newton step, X = nx0, with the pieces where they were then)
+float vertex_energy(Solid* s, int v, float* X, bool start)
 {
+    int set = start ? s.n_shape : 0;
     float h = pc.h;
     float3 x = ld(X, v);
     float e = 0.0;
@@ -2528,7 +2610,7 @@ float vertex_energy(Solid* s, int v, float* X)
         }
         float3 dx = x - ld(s.xs, v);
         for (int k = 0; k < s.n_shape; k++)
-            e += shape_contact_energy(s, v, X, x, dx, s.shape + SHAPE * k, h);
+            e += shape_contact_energy(s, v, X, x, dx, s.shape + SHAPE * (set + k), s.shape + SHAPE * (s.n_shape + k), h);
         if (s.n_part > 0) e += part_contact_energy(s, v, x, dx, x - ld(s.nx0, v), h);
         if (s.n_cmesh > 0)
         {
@@ -2550,6 +2632,10 @@ float vertex_energy(Solid* s, int v, float* X)
             }
         }
     }
+    else
+        for (int k = 0; k < (s.n_ride > 0 ? s.n_shape : 0); k++)
+            if (int(s.shape[SHAPE * k + 19]) >= 2)
+                e += shape_contact_energy(s, v, X, x, x - ld(s.xs, v), s.shape + SHAPE * (set + k), s.shape + SHAPE * (s.n_shape + k), h);
     for (int j = s.vadj_ptr[v]; j < s.vadj_ptr[v + 1]; j++)
     {
         int el = s.vadj[j];
@@ -2684,8 +2770,8 @@ float vertex_energy(Solid* s, int v, float* X)
 // (motion of the centre, then the turn) through J = [I, -[r]x], and one Newton-PCG solve moves cloth and pieces
 // together. Solving them in turn instead aims the cloth at where the piece would be with no cloth, a drift of h^2 g
 // that stretches stiff leather by far more than the piece's weight does. The piece's own terms: its inertia, points
-// of its surface against the static and moving colliders (the cloth's own contact law), and what the cloth's contact
-// pushed on it in the substep before (a force plus its secant stiffness, set by the host: solid/rigid.py).
+// of its surface against the static and moving colliders (the cloth's own contact law), the cloth it touches (touched),
+// and the pull of its springy attachments in the substep before (a force plus its stiffness, set by the host: solid/rigid.py).
 
 static const int RIDE = 20;    // per rider: piece, vertex (-1 = a surface sample), r in the piece's frame 3, force 3, block 9
 static const int RB = 128;     // per piece, the offsets below
@@ -2696,7 +2782,7 @@ static const int RB_C = 21;    // now
 static const int RB_C0 = 28;   // at the start of the Newton step
 static const int RB_M = 35;    // mass / h^2
 static const int RB_I = 36;    // world inertia / h^2 (9)
-static const int RB_F = 45;    // the cloth's push: force and torque (6)
+static const int RB_F = 45;    // its springs' pull: force and torque (6)
 static const int RB_K = 51;    // its stiffness (6x6 upper, 21)
 static const int RB_PTR = 72;  // first rider and how many
 static const int RB_R = 74;    // residual, preconditioned residual, direction, A p, step (6 each)
@@ -2706,6 +2792,8 @@ static const int RB_AP = 92;
 static const int RB_D = 98;
 static const int RB_MI = 104;  // inverse of its 6x6 block (upper, 21)
 static const int RB_DOT = 125; // its share of the running sum
+static const int RB_LO = 126;  // the first and the last cloth vertex that touch it at this Newton step (+ 1)
+static const int RB_HI = 127;
 
 float4 ld4(float* p) { return float4(p[0], p[1], p[2], p[3]); }
 float3 ld3(float* p) { return float3(p[0], p[1], p[2]); }
@@ -2760,7 +2848,7 @@ void sample_contact(Solid* s, int bi, float3 x, float3 dx, inout float3 f, inout
         contact_term(s, dm, nm, 1.0, dx - vm * pc.h, s.radius, mm, f, H);
     for (int k = 0; k < s.n_shape; k++)
     {
-        float* sh = s.shape + SHAPE * k;
+        float* sh = s.shape + SHAPE * (2 * s.n_shape + k);
         if (int(sh[19]) == 2 + bi) continue;
         float3 n;
         float d = shape_sdf(s, sh, x, n);
@@ -2777,7 +2865,7 @@ float sample_energy(Solid* s, int bi, float3 x, float3 dx, float3 moved)
         e += pair_energy(s, dm, nm, dx - vm * pc.h, moved, s.radius, mm);
     for (int k = 0; k < s.n_shape; k++)
     {
-        float* sh = s.shape + SHAPE * k;
+        float* sh = s.shape + SHAPE * (2 * s.n_shape + k);
         if (int(sh[19]) == 2 + bi) continue;
         float3 n;
         float d = shape_sdf(s, sh, x, n);
@@ -2823,6 +2911,8 @@ void nt_ride_points(uint3 tid: SV_DispatchThreadID)
 }
 
 groupshared float g_ride[64 * 27];
+groupshared int g_lo[64];
+groupshared int g_hi[64];
 
 // one group per piece: its residual and 6x6 block from its riders, inertia and the cloth's push; z = M^-1 r, p = z
 [shader("compute")][numthreads(64, 1, 1)]
@@ -2852,9 +2942,36 @@ void nt_ride_grad(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
                 if (c >= a) acc[6 + sym6(a + 3, c + 3)] += SHS[a][c];
             }
     }
+    int lo = s.n, hi = 0;
+    float3 mid = ld3(b + RB_C);
+    for (int v = int(gi); v < s.n; v += 64)
+        for (int side = 0; side < 2; side++)
+        {
+            float3 f;
+            float3x3 H;
+            if (!touched(s, v, side, bi, f, H)) continue;
+            lo = min(lo, v);
+            hi = v + 1;
+            float3 r = ld(s.x, v) - mid, t = cross(r, f);
+            for (int a = 0; a < 3; a++) { acc[a] -= f[a]; acc[3 + a] -= t[a]; }
+            float3x3 S = skew(r);
+            float3x3 HS = -mul(H, S), SHS = mul(S, HS);
+            for (int a = 0; a < 3; a++)
+                for (int c = 0; c < 3; c++)
+                {
+                    if (c >= a) acc[6 + sym6(a, c)] += H[a][c];
+                    acc[6 + sym6(a, c + 3)] += HS[a][c];
+                    if (c >= a) acc[6 + sym6(a + 3, c + 3)] += SHS[a][c];
+                }
+        }
     for (int k = 0; k < 27; k++) g_ride[27 * int(gi) + k] = acc[k];
+    g_lo[gi] = lo;
+    g_hi[gi] = hi;
     GroupMemoryBarrierWithGroupSync();
     if (gi != 0) return;
+    for (int g = 1; g < 64; g++) { lo = min(lo, g_lo[g]); hi = max(hi, g_hi[g]); }
+    b[RB_LO] = float(lo);
+    b[RB_HI] = float(hi);
     for (int g = 1; g < 64; g++)
         for (int k = 0; k < 27; k++) acc[k] += g_ride[27 * g + k];
     float3 c = ld3(b + RB_C);
@@ -2957,6 +3074,17 @@ void nt_ride_matvec(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
         al += f;
         aa += cross(qrot(ld4(b + RB_C + 3), ld3(q + 2)), f);
     }
+    for (int v = int(b[RB_LO]) + int(gi); v < int(b[RB_HI]); v += 64)
+        for (int side = 0; side < 2; side++)
+        {
+            float3 f;
+            float3x3 H;
+            if (!touched(s, v, side, bi, f, H)) continue;
+            float3 r = ld(s.x, v) - ld3(b + RB_C);
+            f = mul(H, rb_move(b, RB_P, r) - pv(s, v));
+            al += f;
+            aa += cross(r, f);
+        }
     int g0 = 6 * int(gi);
     for (int a = 0; a < 3; a++) { g_ride[g0 + a] = al[a]; g_ride[g0 + 3 + a] = aa[a]; }
     GroupMemoryBarrierWithGroupSync();
@@ -3053,6 +3181,31 @@ void nt_ride_place(uint3 tid: SV_DispatchThreadID)
     if (q[1] < 0.0) return;
     float* b = s.rb + RB * int(q[0]);
     st(s.x, int(q[1]), ld3(b + RB_C) + qrot(ld4(b + RB_C + 3), ld3(q + 2)));
+}
+
+// the shapes of ridden pieces go where their piece is; iter 0: and that is the start of a Newton step
+[shader("compute")][numthreads(64, 1, 1)]
+void nt_ride_shapes(uint3 tid: SV_DispatchThreadID)
+{
+    int k = int(tid.x);
+    if (k >= pc.count) return;
+    Solid* s = pc.s;
+    float* sh = s.shape + SHAPE * k;
+    int piece = int(sh[19]) - 2;
+    if (piece < 0) return;
+    float* b = s.rb + RB * piece;
+    float* seen = s.shape + SHAPE * (2 * s.n_shape + k);  // where it is with its piece at RB_CX
+    float4 qx = ld4(b + RB_CX + 3), back = float4(-qx.xyz, qx.w);
+    float3 at = qrot(back, ld3(seen + 1) - ld3(b + RB_CX));
+    float4 q = ld4(b + RB_C + 3), qs = ld4(b + RB_CS + 3);
+    float3 p = ld3(b + RB_C) + qrot(q, at);
+    float4 qn = normalize(qmul(q, qmul(back, ld4(seen + 4))));
+    st3p(sh + 1, p);
+    for (int i = 0; i < 4; i++) sh[4 + i] = qn[i];
+    st3p(sh + 11, (p - ld3(b + RB_CS) - qrot(qs, at)) / pc.h);
+    st3p(sh + 14, turn(q, qs) / pc.h);
+    if (pc.iter == 0)
+        for (int i = 0; i < SHAPE; i++) s.shape[SHAPE * (s.n_shape + k) + i] = sh[i];
 }
 
 // one group per piece: the change of its own potential since the Newton step started

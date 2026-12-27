@@ -43,8 +43,7 @@ def test_a_ruffle_twice_as_wide_gathers_into_its_band():
         P = c.positions("g")
         gm = build_garment(s.garments[0].panels, s.garments[0].seams, s.garments[0].resolution)
         top = P[gm.seam_pairs[:, 1]]  # the ruffle's sewn edge
-        # points 15 mm apart along the ruffle meet points 7.5 mm apart: they zigzag 6.5 mm to either side of the seam, give or take
-        assert c.seam_gap("g") < 0.010
+        assert c.seam_gap("g") < 0.006
         assert np.ptp(top[:, 0]) == pytest.approx(W, abs=0.02)  # 60 cm of ruffle gathered into the 30 cm band
         assert P[:, 2].min() < 0.92 and np.isfinite(P).all()  # and it hangs below
     finally:

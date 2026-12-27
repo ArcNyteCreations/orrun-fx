@@ -22,7 +22,7 @@ from typing import Any
 import numpy as np
 
 from ..cloth import materials as mats
-from ..cloth.hardware import hardware_boxes, mesh_surface
+from ..cloth.hardware import contact_boxes, hardware_boxes, mesh_surface
 from ..cloth.hero import vertex_normals
 from ..cloth.closures import interfaced
 from ..cloth.layers import box_obstacle, check_layers, lay_over, tube_cores, vertex_layers
@@ -164,8 +164,9 @@ class ClothScene:
             density = h.density or m.density
             if h.shape == "mesh":  # a modeled piece collides with its own surface, as a solid
                 b.mesh(body, *mesh_surface(h), m.friction, density)
-            for centre, half in [] if h.shape == "mesh" else hardware_boxes(h):  # a frame is its bars, one body
-                b.box(body, half, centre, mu=m.friction, density=density)
+            else:  # a frame is its bars, one body
+                for (centre, half), (_, meets) in zip(hardware_boxes(h), contact_boxes(h), strict=True):
+                    b.box(body, half, centre, mu=m.friction, density=density, meets=meets)
             self.body_of[h.name] = body
 
         # sheets: garments and straps
