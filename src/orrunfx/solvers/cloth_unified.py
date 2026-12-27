@@ -221,14 +221,15 @@ class UnifiedClothSolver(ClothScene):
 
     def _ease_rest(self) -> None:
         """While it is sewn a garment eases from the size its panels start at into the size it is cut (or shrinks) to, in step with
-        its seams. All at once, a belt a fifth too wide snaps through the waist it goes round. One that shrinks (a belt) waits for the
-        seams of the clothes sewn along with it: drawn tight while those still close, it holds a tunic down and its shoulders are
-        stretched to meet. It comes to rest gently, or it lands on the waist with a jerk that pulls its hole off the prong."""
+        its seams. All at once, a belt a fifth too wide snaps through the waist it goes round. What starts wide stays so until its seams
+        are half closed: drawn in sooner, a top's edges meet inside a fold of the trousers under it. One that shrinks (a belt) waits
+        for the seams of the clothes sewn along with it: drawn tight while those still close, it holds a tunic down and its shoulders
+        are stretched to meet. It comes to rest gently, or it lands on the waist with a jerk that pulls its hole off the prong."""
         if self.sew_time <= 0.0:
             return
         part = self.time / self.sew_time
         late = float(np.clip(2.0 * part - 1.0, 0.0, 1.0)) if self._sews_along else min(1.0, part)
-        done, late = min(1.0, part / 0.7), late * late * (3.0 - 2.0 * late)
+        done, late = float(np.clip((part - 0.4) / 0.5, 0.0, 1.0)), late * late * (3.0 - 2.0 * late)
         if (done, late) == self._eased:
             return
         m = self.core.m

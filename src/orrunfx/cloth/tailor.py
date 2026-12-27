@@ -298,8 +298,8 @@ def round_what_is_under(f, b, panels: list[Panel], z_of, under: float = 0.0) -> 
         if path is None:
             return
         thick = np.maximum(path[:, 4], under) + ROOM
-        beside = np.abs(z[:, None] - path[None, :, 3]) < thick[None, :]
-        inner = np.minimum(inner, np.where(beside, np.abs(path[:, 1] - f.cx) - thick, np.inf).min(axis=1))
+        round_it = thick**2 - (z[:, None] - path[None, :, 3]) ** 2  # the arm as balls along its middle, cut level
+        inner = np.minimum(inner, np.where(round_it > 0.0, np.abs(path[:, 1] - f.cx) - np.sqrt(np.maximum(round_it, 0.0)), np.inf).min(axis=1))
     for q in panels:
         rows = []
         for v, reach in zip(at, inner):
