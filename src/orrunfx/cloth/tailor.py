@@ -182,7 +182,7 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
         q.curves = b.bends(bn if q.name == "back" else fn)
         if q.name == "front_r":
             q.curves = [(e, -c, vc, -a, va) for e, c, vc, a, va in q.curves]  # (mirrored)
-    if o.character and out.garments and p.sides != "open" and not mat.startswith("mail"):
+    if o.character and out.garments and p.sides != "open":
         round_what_is_under(f, b, panels, z_of, max(under, 0.5 * gap - 0.01))  # (clear of its own sleeves too)
     back_of = {"l": "n", "r": "p"}  # the back's +u is the wearer's right
     for s, (pn, e) in sides.items():
@@ -232,7 +232,9 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
                 fasteners=fasteners, closures=closures)  # fmt: skip
     trim(g, p)
     out.garments.append(g)
-    prof.add(z_of, lambda vv: r_of(vv) + (2 * PLY if opened or p.pockets else 0.0), np.linspace(0.0, b.h, 60))
+    v = np.linspace(0.0, b.h, 60)
+    opening = O.MAIL_OPENS if mat.startswith("mail") else 1.0
+    prof.add(z_of, lambda vv: r_of(vv) + (2 * PLY if opened or p.pockets else 0.0), v, np.array([4 * opening * b.half(x) for x in v]))
 
 
 def _collar(o, p, f, mat, run, r_neck: float, z_top: float, panels: list, seams: list) -> None:
@@ -289,7 +291,7 @@ ROOM = 0.01  # between a top's open sides and the arm outside them as it starts 
 def round_what_is_under(f, b, panels: list[Panel], z_of, under: float = 0.0) -> None:
     """Start a top's front and back all but meeting at the sides, or, where an arm comes out between them, reaching as far round as the
     inner side of the arm, or of the sleeve round it (``under``: how thick that is). Wide trousers would hang out through the open sides,
-    and be sewn in outside. Sewing draws them in. (Mail can't start stretched.)"""
+    and be sewn in outside. Sewing draws them in. (Mail starts no wider than its rings open.)"""
     at = np.linspace(0.0, b.va, 13)
     z = np.asarray(z_of(at))
     inner = np.full(len(at), np.inf)  # how far out the arms' inner sides are at each height
@@ -306,7 +308,7 @@ def round_what_is_under(f, b, panels: list[Panel], z_of, under: float = 0.0) -> 
             half, r = b.half(float(v)), float(O._cone_r(q.wrap_radius, b.apex)(v))
             turn = half / r if b.apex is None else math.atan2(half, b.apex - v) * b.apex / q.wrap_radius
             most = min(0.5 * math.pi - 0.5 * O.SLIT / r, math.asin(min(max(reach / r, 0.0), 1.0)))
-            rows.append((round(float(v), 5), round(max(1.0, most / turn), 4)))
+            rows.append((round(float(v), 5), round(min(max(1.0, most / turn), O.widest_start(q.material)), 4)))
         rows[-1] = (rows[-1][0], 1.0)  # the armpit starts as it is cut
         q.wide = rows
 
