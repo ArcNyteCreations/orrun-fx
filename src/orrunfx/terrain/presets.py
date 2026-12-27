@@ -94,7 +94,7 @@ _add("mesas", "Desert mesas", "Flat-topped mesas and buttes with skirts of rubbl
 _add("volcanic_island", "Volcanic island", "A volcano out of the sea, its flanks cut by deep gullies.", _NORMAL,
      {**_FLAT, "years": 3.0e4, "steps": 40, "talus": 38.0, "rain_shadow": 0.7, "wind": 230.0, "rain_variation": 0.3, "base_relief": 60.0, "cliff": 58.0, "erodibility": 0.75, "lake_min_depth": 8.0, "lake_fill": 0.0, "gravel": 0.2},
      [_shape("volcano", (100.0, -100.0), 4600.0, 1500.0, caldera=0.13, ragged=0.5)],
-     [_ravines(80.0, 3.0), {"kind": "sea", "level": 130.0, "cliffs": 70.0, "deepest": 90.0}, _mat({"rock": "basalt", "scree": "basalt"}, rock_slope=42.0, grass=1.3),
+     [_ravines(80.0, 3.0), {"kind": "sea", "level": 130.0, "cliffs": 70.0, "deepest": 90.0}, _mat({"rock": "basalt", "scree": "basalt"}, rock_slope=42.0, grass=1.3, grass_line=850.0, sunburn=0.0),
       _colour("coast", grass=(1.0, 1.25, 0.8), rock=(0.45, 0.45, 0.5), scree=(0.45, 0.45, 0.5))], (54.76, -163.97))
 _add("granite_peaks", "Granite peaks", "Bare granite walls and towers above scree, with snow in the high hollows.", _NORMAL,
      {**_HIGH, "talus": 20.0, "cliff": 50.0, "beds": 340.0, "dip": 0.12, "bed_contrast": 0.8, "uplift": 0.7, "erodibility": 0.13, "diffusion": 0.035, "m": 0.51, "base_scale": 8200.0, "uplift_scale": 6100.0, "years": 3.2e6, "gravel": 0.89, "base_relief": 440.0}, [],

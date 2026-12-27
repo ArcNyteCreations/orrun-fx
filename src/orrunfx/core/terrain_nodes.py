@@ -494,16 +494,17 @@ def _terrain_climate(ctx, inputs, p):
               "grass_line": _m("Grass up to", -1e4, 1e4, (0.0, 4000.0), 10.0, 0),
               "sand": _m("Sand", 0.0, 4.0, (0.0, 2.0), 0.05, 2, "", "Sand on lake shores and river beds"),
               "grass": _m("Grass", 0.0, 4.0, (0.0, 2.0), 0.05, 2, "", "0 for deserts"),
+              "sunburn": _m("Bare in the sun", 0.0, 4.0, (0.0, 1.0), 0.05, 2, "", "How much less grass grows on slopes that face the sun"),
               "dry": ParamSpec("Dry land", toggle=True, help="No sand along streams and hollows: they hold no water"),
               **{f"{k}_is": ParamSpec(f"{k.capitalize()} is", choices=("auto", *FG_MATERIALS), help="Which scanned surface it gets") for k in MATERIALS}},
-      defaults={"rock_slope": 32.0, "grass_line": 1900.0, "sand": 1.0, "grass": 1.0, "dry": False, **{f"{k}_is": "auto" for k in MATERIALS}},
+      defaults={"rock_slope": 32.0, "grass_line": 1900.0, "sand": 1.0, "grass": 1.0, "sunburn": 0.6, "dry": False, **{f"{k}_is": "auto" for k in MATERIALS}},
       summary="Rock from {rock_slope}, grass to {grass_line}")  # fmt: skip
 def _terrain_material(ctx, inputs, p):
     """Splat weights by rule: rock on steep ground, scree below cliffs, sand by water, grass and dirt by height
     and rain, snow from Climate. Six weights that sum to one: rock, scree, dirt, grass, sand, snow."""
     own = {k: p[f"{k}_is"] for k in MATERIALS if p[f"{k}_is"] != "auto"}
     s = {"kind": "material", **{k: p[k] for k in ("rock_slope", "grass_line", "sand", "grass")}}
-    return _stage(ctx, inputs, {**s, **({"dry": True} if p["dry"] else {}), **({"surfaces": own} if own else {})})
+    return _stage(ctx, inputs, {**s, **({"sunburn": p["sunburn"]} if p["sunburn"] != 0.6 else {}), **({"dry": True} if p["dry"] else {}), **({"surfaces": own} if own else {})})
 
 
 @node("terrain_colour", "Terrain Colour", "terrain", "terrain", inputs=[TERRAIN_IN], outputs=[TERRAIN_OUT],

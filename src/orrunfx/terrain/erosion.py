@@ -283,9 +283,12 @@ def _steer(t: Terrain, X, Y, cell, h):
         elif k == "spline" and f["spline"] in ("ridge", "river"):
             path = Path(spline_poly(f, max(cell * 0.5, 1.0)))
             width, edge = float(f.get("width", 200.0)), float(f.get("soft", 300.0))
-            d, s = path.near(X, Y, width * 0.5 + edge)
-            w = falloff(d, width, edge) * much
             levels = [float(v) for v in str(f.get("levels", "")).split()]
+            bays = levels and f["spline"] == "river" and float(f.get("hard", 0.0)) <= 0.5  # a drawn valley: its sides go in and out, or a lake in it looks dug
+            d, s = path.near(X, Y, width * (2.0 if bays else 0.5) + edge)
+            if bays:
+                d = np.maximum(d + 1.5 * width * smoothstep(0.0, 0.5 * width, d) * fbm(X, Y, t.seed, 4.0 * width, 4, salt=67), 0.0)
+            w = falloff(d, width, edge) * much
             if levels and much > 0:
                 z = np.interp(np.where(np.isfinite(d), s, 0.0), np.linspace(0.0, path.length, len(levels)), levels) if len(levels) > 1 else np.full_like(X, levels[0])
                 on = d <= max(0.5 * width, 0.75 * cell)

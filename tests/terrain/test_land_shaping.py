@@ -580,5 +580,8 @@ def test_a_valley_with_no_way_out_shows_the_lake_that_fills_it():
     x, y = np.linspace(200, -700, 40), np.linspace(-900, -2200, 40)
     assert np.isfinite(e._terrain(None)[1].draft().sample(*np.meshgrid(x, y))["water"]).any()
     assert _water_of(G.Graph(e.scene.graph)) is not None
+    across = [np.isfinite(e._terrain(None)[1].sample(a + np.linspace(-600, 600, 241), np.full(241, b))["water"]).sum() * 5.0
+              for a, b in ((-105.0, -500.0), (-210.0, -800.0), (-315.0, -1100.0), (-420.0, -1400.0))]
+    assert max(across) > 1.2 * min(v for v in across if v)  # its shores go in and out, as nothing dug does
     e.undo()
     assert _water_of(G.Graph(e.scene.graph)) is None
