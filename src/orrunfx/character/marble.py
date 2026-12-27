@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 
 GROOVE = 0.010  # metres from stone to stone: skin in narrower grooves is dark
-VERSION = 10  # raise it when the paint changes: painted skins are kept on disk
+VERSION = 11  # raise it when the paint changes: painted skins are kept on disk
 PART = 1 << 17  # texels at a time
 USUAL = 0.3  # how light a skin is that changes nothing
 GONE = ("skin_epi", "skin_derm", "colour")  # what says a skin's colour

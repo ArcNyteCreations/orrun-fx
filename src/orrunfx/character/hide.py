@@ -62,13 +62,13 @@ MARBLE: dict[str, tuple[float, float, float, str]] = {
     "veins": (0.3, 0.0, 1.0, "Tiny darker veins; they should hardly be seen"),
     "vein_places": (0.25, 0.0, 1.0, "The share of the skin that has veins; the rest is clean"),
     "scale": (0.05, 0.005, 0.5, "Metres from vein to vein"),
-    "grooves": (0.8, 0.0, 1.0, "How dark the skin is in the grooves between stones"),
+    "grooves": (0.92, 0.0, 1.0, "How dark the skin is in the grooves between stones"),
     "clear": (0.8, 0.0, 1.0, "How far light goes into the skin"),
     "eyes": (0.0, 0.0, 1.0, "Bright color round the eyes, running out into the marble"),
     "eye_size": (1.0, 0.4, 2.0, "How far that color reaches"),
     "ember": (0.0, 0.0, 1.0, "Eyes that glow like embers: how bright"),
 }
-MARBLE_COLOURS = {"colour": (0.93, 0.90, 0.87), "vein_colour": (0.50, 0.38, 0.44), "groove_colour": (0.40, 0.23, 0.12),
+MARBLE_COLOURS = {"colour": (0.93, 0.90, 0.87), "vein_colour": (0.50, 0.38, 0.44), "groove_colour": (0.37, 0.23, 0.10),
                   "eye_colour": (0.80, 0.30, 0.05), "eye_light": (0.96, 0.62, 0.13), "eye_edge": (0.52, 0.03, 0.07), "eye_dark": (0.035, 0.012, 0.014)}  # sRGB  # fmt: skip
 EDITS = ("remove", "change")
 MOST_DABS = 20000

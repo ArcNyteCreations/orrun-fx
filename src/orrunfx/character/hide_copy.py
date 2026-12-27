@@ -312,6 +312,7 @@ def brows(b: Body, how: dict, layer: int, kinds: S.Kinds, seed: int) -> S.Stones
         got.append((c, fr, _polygon((rim - c) @ fr[:2].T), a[3:]))
     c, fr, line, bend = (np.array(v) for v in zip(*got, strict=True))
     n = len(c)
-    colour = np.clip(np.median(kinds.colour, axis=0)[None] * rng.uniform(0.9, 1.1, (n, 1, 1)), 0, 1)
+    light = kinds.colour[:, 0].mean(1)  # as light as the picture's lightest stones: the edge that catches the light
+    colour = np.clip(np.median(kinds.colour[light >= np.quantile(light, 0.8)], axis=0)[None] * rng.uniform(0.9, 1.1, (n, 1, 1)), 0, 1)
     return S.Stones(c, fr, line, 1.02 * line, np.full(n, how["height"] * 0.26 * apart), bend, colour, rng.integers(1, 1 << 31, n), np.full(n, layer),
                     np.tile([0.0, -2.2], (n, 1)), np.full(n, 3.0))

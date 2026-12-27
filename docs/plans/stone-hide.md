@@ -58,11 +58,12 @@ simulation of folding; new skin optics for the veins.
 9. **Look:** a stone and marble patch, lit from the front and from behind, and a whole arm bent, rendered by the app. Arc sees them.
 10. **Fresh check** of the branch against this list.
 
-## Measured (2,436 stones, every ready area, a grown woman's body)
+## Measured (about 2,440 stones, every ready area, a grown woman's body)
 
 - Rigid: to 2e-15. Posing all of them takes about 0.1 s.
 - Apart, **not fully met**: at rest 1 pair cuts, 0.3 mm deep. With elbows, knees, shoulders, back and neck bent at once 18 pairs
   do, 2.2 mm at most, half of them on the forearms.
-- Weight, **not met by blocks on the whole body**: 23,872 blocks and 23 MB for the stones, beside 59,343 blocks and 94 MB for her skin
-  and base layer: 40 % more blocks, 25 % more memory. Strips on the limbs alone stay under 25 % in blocks (tested). `detail` makes them coarser.
+- Weight: 12,322 blocks for every ready area, and under 6,100 for strips on the limbs. A made person has 24,046 blocks of skin and
+  59,475 with eyes, teeth and tongue. So the limb strips stay under 25 % of her skin (tested) and the whole body is 21 % of all of her,
+  but **51 % of her skin alone**, over the line. `detail` makes the stones coarser.
 - The stones' field model is baked once, about two minutes for the whole body on four slow cores, and kept on disk.

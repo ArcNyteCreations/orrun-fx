@@ -266,6 +266,22 @@ def test_marble_is_the_skin_as_it_was_at_none_and_veins_are_faint():
     assert (darker > 1e-3).mean() < 0.5 * ((plain - many).max(1) > 1e-3).mean() and (darker > 0.02).mean() < 0.05  # in some places only
 
 
+def test_only_the_skin_between_stones_is_dark(strips):
+    D = F.Distance(strips.stones, strips.full["full"])
+    s, usual = strips.stones, H.settings_of({"marble": {"amount": 1.0}})["marble"]
+    near = D.tree.query(D.tree.data, 2)[1][:, 1]
+    apart = np.linalg.norm(s.centre - s.centre[near], axis=1) < 1.3 * (s.outline.mean(1) + s.outline[near].mean(1))
+    ends = np.linspace(0, 1, 41)[:, None, None]
+    way = (1 - ends) * s.centre[apart] + ends * s.centre[near[apart]]
+    wide = np.stack([D.between(p, 0.01) for p in way])
+    assert np.median(np.where(wide > 0, wide, np.nan)[~np.isnan(np.where(wide > 0, wide, np.nan))]) < 0.005
+    far = s.centre + 0.05 * s.frame[:, 2]  # well off the skin
+    p = np.concatenate([way.reshape(-1, 3), far])
+    under = np.full((len(p), 3), 0.4)
+    drop = (marble.paint(p, under, {**usual, "veins": 0.0}) - marble.paint(p, under, {**usual, "veins": 0.0}, stones=D)).max(1)
+    assert (drop[: way.shape[0] * way.shape[1]].reshape(41, -1).max(0) > 0.4).mean() > 0.9 and np.abs(drop[-len(far) :]).max() < 0.05
+
+
 def test_colour_round_the_eyes_stays_round_the_eyes():
     eyes = np.array([[0.03, -0.15, 1.66], [-0.03, -0.15, 1.66]])
     m = H.settings_of({"marble": {"amount": 1.0, "eyes": 1.0}})["marble"]

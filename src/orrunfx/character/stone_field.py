@@ -128,8 +128,9 @@ class Distance:
         for j in range(k):
             here = np.nonzero(np.linalg.norm(p - self.s.centre[at[:, j]], axis=1) - self.reach[at[:, j]] < two[:, 1])[0]
             q = local(self.s, at[here, j], p[here])
-            # across the skin: a stone's dome leans away from the groove
+            # across the skin: a stone's dome leans away from the groove; what stands far out (a nose) is in none
             got = np.maximum(np.hypot(q[:, 0], q[:, 1]) - radius_at(self.s.outline[at[here, j]], q[:, 0], q[:, 1]), 0.0)
+            got = np.hypot(got, np.maximum(np.abs(q[:, 2]) - 0.4 * self.s.outline[at[here, j]].max(1), 0.0))
             two[here] = np.sort(np.c_[two[here], got], 1)[:, :2]
         return np.where(two[:, 0] <= 0, 0.0, np.minimum(two.sum(1), wide))
 
@@ -148,7 +149,7 @@ def _cloudy(p: np.ndarray) -> np.ndarray:
 def agate(s: Stones, k: np.ndarray, q: np.ndarray, bands: float, scale: float, vivid: float = 0.0) -> np.ndarray:
     """Linear colours of local points ``q`` of stones ``k``: bands that run through the stone, thin lines beside them.
     ``bands``: 0 plain stones, 1 as strong as the colours allow; ``scale``: metres from band to band.
-    ``vivid``: how much richer than the pattern's they are: fuller colours, a few stones of another one, amber where the light goes through the rim."""
+    ``vivid``: how much richer than the pattern's they are: fuller colours, a stone here and there of another one, amber where the light goes through the rim."""
     v = _chances(s)
     turn, lean = 2 * np.pi * v[:, 0], 0.15 + 0.6 * v[:, 1]
     axis = np.stack([np.cos(turn) * np.cos(lean), np.sin(turn) * np.cos(lean), np.sin(lean)], 1)
@@ -187,16 +188,16 @@ def _chances(s: Stones) -> np.ndarray:
 
 
 def rich(s: Stones, vivid: float) -> np.ndarray:
-    """The stones' colours (n, 3, 3), linear, fuller and lighter; about one in four turned toward amber, rose or slate, but
+    """The stones' colours (n, 3, 3), linear, fuller and lighter; about one in eight turned a little toward amber, rose or slate, but
     no ridge."""
     colour = s.colour
     if vivid <= 0 or not len(colour):
         return colour
     v = _chances(s)
     grey = colour @ np.array([0.2126, 0.7152, 0.0722])
-    out = np.clip(grey[..., None] + (1 + 0.6 * vivid) * (colour - grey[..., None]), 0.004, 1) * (1 + 0.1 * vivid)
+    out = np.clip(grey[..., None] + (1 + 0.45 * vivid) * (colour - grey[..., None]), 0.004, 1) * (1 + 0.1 * vivid)
     tints = np.array([[1.45, 0.72, 0.22], [1.30, 0.70, 0.66], [0.72, 0.98, 1.32]])
-    turned = np.where((v[:, 14] < 0.26) & ~s.lean.any(1), vivid * (0.5 + 0.5 * v[:, 15]), 0.0)
+    turned = np.where((v[:, 14] < 0.13) & ~s.lean.any(1), vivid * (0.3 + 0.5 * v[:, 15]), 0.0)
     tint = tints[np.minimum((v[:, 13] * 3).astype(int), 2)]
     return np.clip(out * (1 + turned[:, None] * (tint - 1))[:, None], 0, 1)
 
