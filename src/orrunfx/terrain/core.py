@@ -272,18 +272,18 @@ class Terrain:
             return _sculpt.add(_sculpt.shape(self._before(i), marks, ground), x, y, h, layers, strength * float(s.get("amount", 1.0)))
         if k == "river":
             sea = max((float(q.get("level", 0.0)) for q in self.stages[:i] if q["kind"] == "sea"), default=None)
-            across = [f for f in t.features if f["kind"] == "spline" and f["spline"] == "river" and f.get("points") != s.get("points") and f.get("levels")]
+            across = [f for f in t.features if f["kind"] == "spline" and f["spline"] == "river" and f.get("levels")]
 
             def before(X, Y):
                 h, lay = t._eval(X, Y, i, self.cell)
-                return h, lay["water"]
+                return h, lay["water"], lay.get("running", np.zeros_like(h))
 
             reaches = _rivers.lay_out(self._before(i), s, t._until(i).solve(), self.extent(), before, sea, across)
             return _rivers.carve(reaches, s, x, y, h, layers, strength, sea)
         n, x0, y0, cell = _erosion.frame(self)
         key = self._before(i)
         X, Y = np.meshgrid(x0 + np.arange(n) * cell, y0 + np.arange(n) * cell)
-        grids = _sea.shore(key, s, X, Y, lambda: t._eval(X, Y, i, cell)[0], cell)
+        grids = _sea.shore(key, s, X, Y, lambda: t._eval(X, Y, i, cell), cell)
         return _sea.lay(grids, (x - x0) / cell, (y - y0) / cell, s, x, y, h, layers, strength)
 
     def _until(self, i: int) -> Terrain:

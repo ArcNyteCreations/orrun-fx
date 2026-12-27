@@ -161,8 +161,12 @@ def _reaches(line: np.ndarray, widths: np.ndarray | None, s: dict, ground, seed:
     P = densify(line, max(w * 0.5, 0.5)) if widths is None else _in_its_bed(line, 2.0 * float(widths.max()), ground)
     base = Path(P)
     if widths is None:  # the floor lies as low as the land across it does, wherever the line was drawn
+        own = next((f for f in across if f["points"] == s["points"]), None)
         z = np.quantile(_across(base.points, 0.5 * max(float(s["floor"]), 2 * w), ground)[0], 0.3, axis=0)
-        for f in across:  # a valley drawn across it later doesn't take it down: it fills up to the river (``_pools``)
+        if own:  # the erosion kept its valley at these heights
+            kept = np.array([float(v) for v in str(own["levels"]).split()])
+            z = np.interp(base.s / base.length, np.linspace(0.0, 1.0, len(kept)), kept)
+        for f in () if own else across:  # a valley drawn across it later doesn't take it down: it fills up to the river (``_pools``)
             v = Path(densify(parse_points(str(f["points"])), max(w, 1.0)))
             there = np.isfinite(v.near(base.points[:, 0], base.points[:, 1], 0.5 * float(f["width"]) + 0.8 * float(f["soft"]))[0])
             if there.any() and not there.all():
@@ -173,7 +177,7 @@ def _reaches(line: np.ndarray, widths: np.ndarray | None, s: dict, ground, seed:
     if sea is not None:  # it runs into the sea, not under it
         floor = np.maximum(floor, sea + float(s["bank"]))
     if np.isfinite(end):  # it meets the river or the lake it ends in, neither under it nor over a step
-        left, foot = base.length - base.s, end + float(s["bank"])
+        left, foot = np.maximum(base.length - base.s - 2.5 * w, 0.0), end + float(s["bank"])  # (down there already where it comes to the other's bank)
         steep = max(0.1, 1.5 * float((np.maximum(floor - foot, 0.0) / np.maximum(left, 0.1 * base.length)).max()))
         floor = np.clip(floor, foot + 0.002 * left, foot + steep * left)
     level = floor - float(s["bank"])
@@ -270,12 +274,12 @@ def _pools(river: Reach, s: dict, extent, before, sea: float | None):
     n = 512
     c = (x1 - x0) / n
     X, Y = np.meshgrid(x0 + np.arange(n + 1) * c, y0 + np.arange(n + 1) * c)
-    h, water = before(X, Y)
+    h, water, running = before(X, Y)
     d, at = river.valley.near(X, Y)
     wide = 0.5 * float(s["floor"])
     beside = d < wide + 2.0 * float(s["side"])
     round_ = np.ones((3, 3))
-    still = (water > h) & ((np.abs(water - sea) > 1e-6) if sea is not None else True)
+    still = (water > h) & ((np.abs(np.where(np.isfinite(water), water, 1e9) - sea) > 3.0) if sea is not None else True)
     lab, _n = nd.label(still, structure=round_)
     gone = np.isin(lab, np.unique(lab[beside & still & (lab > 0)]))
     out = np.full_like(h, -np.inf)
@@ -291,10 +295,10 @@ def _pools(river: Reach, s: dict, extent, before, sea: float | None):
         if ny.start == 0 or nx.start == 0 or ny.stop > n or nx.stop > n:
             continue  # open to the land outside
         pool = lab[box] == i
-        if not (pool & touch[box]).any() or pool.sum() < 6:
-            continue
+        if not (pool & touch[box]).any() or pool.sum() < 40 or (pool & (running[box] > 0.3)).any():
+            continue  # (another river runs there: it carries the water off)
         z = float(level[box][pool & touch[box]].min())
-        if float(level[box][pool & touch[box]].max()) - z > 3.0:
+        if float(level[box][pool & touch[box]].max()) - z > 8.0:
             continue  # beside a steep river water runs on
         out[box] = np.where(pool & (h[box] < z), z, out[box])
     if not gone.any() and not np.isfinite(out).any():
@@ -305,8 +309,8 @@ def _pools(river: Reach, s: dict, extent, before, sea: float | None):
 
 
 def lay_out(key: str, s: dict, solved, extent, before, sea: float | None = None, across=()) -> list[Reach]:
-    """The rivers of a stage, worked out once. ``before(x, y)`` gives the land's height and water before it; ``sea``: the level of the sea there is;
-    ``across``: the valleys that were drawn (splines)."""
+    """The rivers of a stage, worked out once. ``before(x, y)`` gives the land's height, its water and where rivers run (to 1) before it; ``sea``: the level of the sea there is;
+    ``across``: the valleys that were drawn (splines), its own among them."""
     with _LOCK:
         busy = _BUSY.setdefault(key, threading.Lock())
     try:
@@ -356,7 +360,7 @@ def carve(reaches: list[Reach], s: dict, x, y, h, layers: dict, strength=1.0, se
     stays = np.broadcast_to(np.asarray(layers.get("running", 0.0), np.float64), np.shape(h))
     salt = np.zeros(np.shape(h), bool)
     if sea is not None:
-        salt = np.abs(np.where(np.isfinite(layers["water"]), layers["water"], 1e9) - sea) < 1e-6
+        salt = (np.abs(np.where(np.isfinite(layers["water"]), layers["water"], 1e9) - sea) < 3.0) & (h < sea)  # (a river's last stretch too)
         stays = np.maximum(stays, np.where(salt, smoothstep(sea, sea - 2.0, h), 0.0))
     # the level ground first, for all of them
     for r in reaches:
@@ -398,6 +402,7 @@ def carve(reaches: list[Reach], s: dict, x, y, h, layers: dict, strength=1.0, se
             if k in layers:
                 layers[k] = np.where(drained, -np.inf, layers[k])
         layers["water"] = np.where(pool > h, np.maximum(layers["water"], pool), layers["water"])
+    theirs = np.where(salt, 0.0, smoothstep(0.95, 1.0, stays))  # another river's own water
     for r in sorted(reaches, key=lambda q: -q.age):
         w = float(r.half.max()) * 2.0
         reach = 2.6 * w + 12.0
@@ -425,14 +430,14 @@ def carve(reaches: list[Reach], s: dict, x, y, h, layers: dict, strength=1.0, se
         lower = h - top * t - k * t * (1.0 - t)
         # and where the land beside it lies lower than its water, the river has built its own bank
         lower = np.maximum(lower, np.where((u < 1.0) | (stays > 0.0), -np.inf, z + 0.12 * bank - np.maximum(D - half - w, 0.0) * 0.2))
-        h = np.where(near, h + (lower - h) * strength * smoothstep(reach, 0.6 * reach, D), h)
+        h = np.where(near, h + (lower - h) * strength * (1.0 - theirs) * smoothstep(reach, 0.6 * reach, D), h)
         gravel = np.where(near, smoothstep(z + 0.8 * bank, z + 0.15 * bank, h) * smoothstep(half + 1.4 * w, half + 0.5 * w, D), 0.0)
         layers["bed"] = np.maximum(layers.get("bed", 0.0), gravel * (1.0 - 0.6 * r.age))
         if r.age == 0.0:
-            layers["running"] = np.maximum(layers.get("running", 0.0), np.where(near, smoothstep(half + 1.2 * w, half + 0.2 * w, D), 0.0))
+            layers["running"] = np.maximum(layers.get("running", 0.0), np.where(near, smoothstep(half + 1.2 * w, half, D), 0.0))
         layers["to_water"] = np.minimum(layers.get("to_water", np.inf), np.where(near, np.maximum(D - half, 0.0), np.inf))
         if s["water"]:
-            wet = near & (D < half + 0.8 * w)
+            wet = near & (D < half + 0.8 * w) & (theirs < 0.5)  # where it runs into another river, that one's water
             layers["water"] = np.where(wet, np.maximum(layers["water"], np.where(h < z, z, -np.inf)), layers["water"])
     if sea is not None:
         layers["water"] = np.where(salt & (h < sea), np.maximum(layers["water"], sea), layers["water"])

@@ -40,8 +40,8 @@ def much_hill(size: float) -> float:
     return max(15.0, min(1.5 * size, 40.0))
 
 
-def until_a_river(t: Terrain, P: np.ndarray, size: float) -> np.ndarray:
-    """The line as far as the first river it runs into: there its water goes on in that one."""
+def until_a_river(t: Terrain, P: np.ndarray, size: float, fills: float = 5.0) -> np.ndarray:
+    """The line as far as the first river it runs into: there its water goes on in that one. ``fills``: metres its valley's floor can be raised to meet it."""
     if not any(s["kind"] == "river" for s in t.stages):
         return P
     dry = Terrain(t.world, t.macro_params, t.features, [s for s in t.stages if s["kind"] != "river"])
@@ -61,14 +61,33 @@ def until_a_river(t: Terrain, P: np.ndarray, size: float) -> np.ndarray:
     h = _heights(t, way[first : first + meets[0]])
     k = first + int(h.argmin())
     lowest, stands = float(h.min()), float(t.sample(end[:1], end[1:])["water"][0])
-    if stands > lowest + 5.0:
+    if stands > lowest + fills:
         for r in (Path(densify(parse_points(str(q["points"])), max(size, 1.0))) for q in t.stages if q["kind"] == "river" and q.get("points")):
             z = _heights(t, r.points)
             lower = np.flatnonzero((z < lowest - 5.0) & (r.s > float(r.near(end[:1], end[1:])[1][0])))
             if len(lower) and np.linalg.norm(r.points - end, axis=1).min() < 40.0 * size:
-                down = downhill(t, np.stack([way[k], r.points[lower[0]]]), size)
+                down = densify(downhill(t, np.stack([way[k], r.points[lower[0]]]), size), size)
+                beside = np.flatnonzero(r.near(down[:, 0], down[:, 1])[0] < 4.0 * size)  # it doesn't run along beside that one: it joins it there
+                if len(beside) and beside[0] < len(down) - 1:
+                    down = np.concatenate([down[: beside[0]], r.points[np.linalg.norm(r.points - down[beside[0]], axis=1).argmin()][None]])
+                down = np.concatenate([down[:-1:4], down[-1:]])
                 return np.concatenate([P[along < k], down] if (along < k).any() else [P[:1], down])
     return np.concatenate([kept if len(kept) else P[:1], end[None]])
+
+
+def to_the_sea(t: Terrain, P: np.ndarray, size: float) -> np.ndarray:
+    """The part of the line that is on land, and a little of the sea at its ends: a river ends at its mouth."""
+    sea = next((float(s.get("level", 0.0)) for s in t.stages if s["kind"] == "sea"), None)
+    if sea is None:
+        return P
+    way = densify(P, max(0.25 * size, 1.0))
+    land = np.flatnonzero(_heights(t, way) > sea)
+    more = int(np.ceil(3.0 * size / max(0.25 * size, 1.0)))
+    if not len(land) or (land[0] <= more and land[-1] >= len(way) - 1 - more):
+        return P
+    i, j = max(land[0] - more, 0), min(land[-1] + more, len(way) - 1)
+    along = np.array([np.linalg.norm(way - q, axis=1).argmin() for q in P])
+    return np.concatenate([way[i][None], P[(along > i) & (along < j)], way[j][None]])
 
 
 def downhill(t: Terrain, P: np.ndarray, size: float) -> np.ndarray:
@@ -125,7 +144,9 @@ def river_levels(t: Terrain, P: np.ndarray, size: float) -> str:
     end = float(w[-1]) if np.isfinite(w[-1]) else float(h.min())
     z = np.minimum.accumulate(np.where(np.isfinite(w), np.maximum(h, w), h))
     z = gaussian_filter1d(z, max(len(z) / 40.0, 1.0), mode="nearest")
-    return _text(np.maximum(z, end + 0.003 * (s[-1] - s)))
+    left = np.maximum(s[-1] - s - 2.5 * size, 0.0)
+    steep = max(0.1, 1.5 * float((np.maximum(z - end, 0.0) / np.maximum(left, 0.1 * s[-1])).max()))  # it cuts down to the water it ends in: no fall at the end
+    return _text(np.clip(z, end + 0.003 * left, end + steep * left))
 
 
 def as_asked(t: Terrain, spline: dict, much: float) -> dict:

@@ -91,17 +91,22 @@ def parse_points(text: str) -> np.ndarray:
 
 
 def densify(pts: np.ndarray, step: float) -> np.ndarray:
-    """A Catmull-Rom curve through ``pts`` sampled about every ``step`` metres."""
+    """A curve through ``pts`` sampled about every ``step`` metres: centripetal Catmull-Rom, which doesn't swing past points that lie close
+    together."""
     pts = np.asarray(pts, np.float64)
     if len(pts) < 2:
         return pts
     P = np.vstack([2 * pts[0] - pts[1], pts, 2 * pts[-1] - pts[-2]])
+    apart = np.maximum(np.sqrt(np.linalg.norm(np.diff(P, axis=0), axis=1)), 1e-6)
     out = [pts[:1]]
     for i in range(1, len(P) - 2):
         p0, p1, p2, p3 = P[i - 1], P[i], P[i + 1], P[i + 2]
         n = max(1, int(np.ceil(np.linalg.norm(p2 - p1) / step)))
         t = (np.arange(1, n + 1) / n)[:, None]
-        out.append(p1 + 0.5 * t * (p2 - p0 + t * (2 * p0 - 5 * p1 + 4 * p2 - p3 + t * (3 * (p1 - p2) + p3 - p0))))
+        a, b, c = apart[i - 1 : i + 2]
+        m1 = b * ((p1 - p0) / a - (p2 - p0) / (a + b)) + p2 - p1
+        m2 = b * ((p3 - p2) / c - (p3 - p1) / (b + c)) + p2 - p1
+        out.append(p1 + t * (m1 + t * (3 * (p2 - p1) - 2 * m1 - m2 + t * (2 * (p1 - p2) + m1 + m2))))
     return np.vstack(out)
 
 

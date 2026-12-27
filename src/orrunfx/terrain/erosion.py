@@ -302,6 +302,8 @@ def _steer(t: Terrain, X, Y, cell, h):
                     soft *= 1.0 + 2.0 * w
                 add -= float(f.get("depth", 8.0)) * w + w * (float(f.get("grade", 0.004)) * s)
                 if levels and much > 0:
+                    if float(f.get("hard", 0.0)) > 0.5:  # a river's stops short of its end: the river or the sea it runs into lies in ground of its own
+                        on &= s < path.length - 0.4 * width
                     most = np.where(on, np.minimum(most, z), most)
                     if float(f.get("hard", 0.0)) > 0.5:  # a river's bed: nor does anything wear it deeper
                         least = np.where(on, np.maximum(least, z - 1.0), least)

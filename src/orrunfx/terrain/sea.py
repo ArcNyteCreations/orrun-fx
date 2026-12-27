@@ -59,9 +59,9 @@ def along(s: dict, x, y, h) -> np.ndarray:
     return np.where(e > 0, land, under)
 
 
-def shore(key: str, s: dict, X, Y, ground, cell: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """On a grid, whose heights before the sea ``ground()`` gives: metres to the shore (land positive), how open to the waves, and the ragged width the
-    waves have taken."""
+def shore(key: str, s: dict, X, Y, ground, cell: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """On a grid, whose heights and layers before the sea ``ground()`` gives: metres to the shore (land positive), how open to the waves, the ragged
+    width the waves have taken, and the lakes that run out into the sea (1)."""
     with _LOCK:
         if key in _CACHE:
             _CACHE.move_to_end(key)
@@ -70,7 +70,8 @@ def shore(key: str, s: dict, X, Y, ground, cell: float) -> tuple[np.ndarray, np.
     from scipy.special import erf
 
     s = {**DEFAULTS, **s}
-    h = along(s, X, Y, ground())
+    was, lay_ = ground()
+    h = along(s, X, Y, was)
     z = h - float(s["level"])
     low = z < 0
     lab, n = nd.label(low)
@@ -93,7 +94,10 @@ def shore(key: str, s: dict, X, Y, ground, cell: float) -> tuple[np.ndarray, np.
         d, open_ = np.full_like(h, -1e6 if low.all() else 1e6), np.full_like(h, 0.5)
     n_ = 0.5 + 0.5 * np.clip(1.6 * fbm(X, Y, int(s["seed"]), 260.0, 5, gain=0.6, salt=311), -1.0, 1.0)
     taken = float(s["cliffs"]) * (0.25 + 0.75 * open_) * (0.35 + 1.0 * n_)
-    got = (d, open_, taken)
+    lakes, _n = nd.label((lay_["water"] > was) & (np.asarray(lay_.get("running", 0.0)) < 0.05), structure=np.ones((3, 3)))
+    opened = np.unique(lakes[(d < taken + 2.0 * cell) & (lakes > 0)])
+    runs_out = nd.binary_dilation(np.isin(lakes, opened), iterations=2).astype(float) if len(opened) else np.zeros_like(h)
+    got = (d, open_, taken, runs_out)
     with _LOCK:
         _CACHE[key] = got
         while len(_CACHE) > 6:
@@ -105,7 +109,9 @@ def lay(grids, gx, gy, s: dict, x, y, h, layers: dict, strength=1.0) -> np.ndarr
     """The coast at places whose grid coordinates are ``gx``, ``gy``."""
     s = {**DEFAULTS, **s}
     sea = float(s["level"])
-    d, open_, taken = grid_layers(list(grids), [True, False, True], gx, gy)
+    d, open_, taken, runs_out = grid_layers(list(grids), [True, False, True, False], gx, gy)
+    lake = (runs_out > 0.5) & (np.asarray(layers.get("running", 0.0)) < 0.05) & (layers["water"] > sea)
+    layers["water"] = np.where(lake, np.where(h < sea, sea, -np.inf), layers["water"])
     river = np.clip(np.asarray(layers.get("running", 0.0), np.float64), 0.0, 1.0) * smoothstep(-0.5 * float(s["beach"]), 0.0, d)  # behind the shore it keeps its bed
     was, up = h, along(s, x, y, h)
     h = up + river * (np.minimum(up, h) - up)

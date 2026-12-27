@@ -15,6 +15,7 @@ from orrunfx.terrain import geotiff, places, rivers
 from orrunfx.terrain.core import Terrain
 from orrunfx.terrain.geotiff import Survey, SurveyError
 from orrunfx.terrain.presets import names, preset
+from orrunfx.terrain.shapes import densify
 
 LAND = Terrain({"seed": 4, "size": 129, "cell": 16.0}, {"steps": 10, "uplift": 0.2})
 WAY = [[-700.0, -200.0], [0.0, 150.0], [700.0, -100.0]]
@@ -34,7 +35,7 @@ def _river(**kw) -> tuple[Terrain, dict]:
 def test_a_drawn_river_only_falls_and_has_water_in_its_bed():
     t, s = _river(depth=3.0)
     land = LAND.solve()
-    main = rivers.lay_out("test", s, land, t.extent(), lambda x, y: (LAND.height(x, y), np.full(np.shape(x), -np.inf)))[0]
+    main = rivers.lay_out("test", s, land, t.extent(), lambda x, y: (LAND.height(x, y), np.full(np.shape(x), -np.inf), np.zeros(np.shape(x))))[0]
     assert (np.diff(main.level) <= 1e-9).all()
     P = main.path.points
     P, lv = P[len(P) // 10 : -len(P) // 10], main.level[len(P) // 10 : -len(P) // 10]
@@ -61,7 +62,7 @@ def test_the_lands_own_rivers_follow_its_water():
     s = {"kind": "river", "source": "land", "count": 3, "least": 0.2, "width": 20.0}
     base = preset("hills").draft()
     t, land = base.with_stage(s), base.solve()
-    own = rivers.lay_out("own", s, land, t.extent(), lambda x, y: (base.height(x, y), np.full(np.shape(x), -np.inf)))
+    own = rivers.lay_out("own", s, land, t.extent(), lambda x, y: (base.height(x, y), np.full(np.shape(x), -np.inf), np.zeros(np.shape(x))))
     assert 1 <= len(own) <= 3
     P = own[0].path.points
     i, j = ((P[:, k] - o) / land.cell for k, o in ((0, land.x0), (1, land.y0)))
@@ -464,6 +465,54 @@ def test_rivers_that_join_on_a_steep_side_meet_at_one_level():
     end = [float(v) for v in [s for s in _shown(e).stages if s["kind"] == "river"][1]["points"].split(";")[-1].split()]
     got = _shown(e).draft().raster(round(end[0] / 8) - 30, round(end[1] / 8) - 30, 60, 60, 8.0, surface=False)
     assert _hangs(got) < 15.0  # (one ended in a pit 229 m deep)
+
+
+@pytest.mark.parametrize("name", ["alpine", "granite_peaks"])
+def test_rivers_that_join_in_mountains_meet_at_one_level(name):
+    e = Engine()
+    e.terrain_start(preset=name, build=False)
+    e.terrain_draw("river", _at(e, (-0.7, 0.5), (0.0, 0.1), (0.7, -0.5)), size=22.0)
+    e.terrain_draw("river", _at(e, (-0.5, -0.7), (0.1, 0.0), (0.6, 0.6)), size=18.0)
+    end = [float(v) for v in [s for s in _shown(e).stages if s["kind"] == "river"][1]["points"].split(";")[-1].split()]
+    got = _shown(e).draft().raster(round(end[0] / 2) - 100, round(end[1] / 2) - 100, 200, 200, 2.0, surface=False)
+    assert _hangs(got) < 3.0  # (it stood 117 m over the other, and ran on past it and back)
+
+
+def test_a_curve_does_not_swing_past_points_that_lie_close_together():
+    line = np.array([[-2304.0, -3226.0], [461.0, 0.0], [523.0, 73.0]])
+    way = densify(line, 8.0)
+    assert np.allclose(way[-1], line[-1]) and (way.max(0) <= line[-1] + 1.0).all()
+
+
+def test_a_coast_across_a_valley_leaves_no_lake_over_the_sea():
+    e = Engine()
+    e.terrain_start(preset="hills", build=False)
+    e.terrain_draw("valley", [[-1500, 2500], [0, 1500], [1500, -2500]], size=250.0, strength=150.0)
+    e.terrain_draw("coast", [[-3500, -2000], [0, -2400], [3500, -1800]])
+    assert _hangs(_look(_shown(e).draft())) < 3.0
+
+
+def test_a_river_in_mountains_runs_down_through_the_cliffs_to_the_sea():
+    e = Engine()
+    e.terrain_start(preset="alpine", build=False)
+    e.terrain_draw("coast", [[-4300, -1800], [0, -1500], [4300, -2100]])
+    e.terrain_draw("river", [[300, 3500], [0, 1000], [200, -2500]], size=35.0)
+    t = _shown(e).draft()
+    sea, end = (next(s for s in t.stages if s["kind"] == k) for k in ("sea", "river"))
+    way = rivers.parse_points(end["points"])
+    assert np.linalg.norm(np.diff(way, axis=0), axis=1).sum() < 1500.0  # it ends at its mouth, not far out in the sea
+    assert t.sample(way[-1:, 0], way[-1:, 1])["water"][0] == pytest.approx(sea["level"], abs=2.0)
+
+
+def test_a_moved_river_is_as_if_drawn_there():
+    here, there = (((-0.7, 0.5), (0.0, 0.1), (0.7, -0.5)), ((-0.6, -0.6), (0.0, -0.3), (0.6, -0.7)))
+    a, b = Engine(), Engine()
+    for e in (a, b):
+        e.terrain_start(preset="hills", build=False)
+    n = a.terrain_draw("river", _at(a, *here), size=20.0)["node"]
+    a.terrain_draw("river", _at(a, *there), size=20.0, on=n)
+    b.terrain_draw("river", _at(b, *there), size=20.0)
+    np.testing.assert_allclose(_look(_shown(a).draft())["height"], _look(_shown(b).draft())["height"], atol=0.5)
 
 
 def test_ground_lowered_deep_stays_dry():
