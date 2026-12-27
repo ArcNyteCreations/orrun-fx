@@ -537,8 +537,9 @@ def _speed(cloth, name: str) -> np.ndarray:
 
 def let_out(s, on: dict) -> dict[str, float]:
     """The belts of a stage that are too short for the clothes in ``on`` (name -> kept shape), with the shrinkage that lets each close
-    round them: whoever puts a belt on takes the hole that fits. It is cut before the clothes are sewn, and how they gather at the waist
-    shows only once they are. Drawn on too short it stretches, and pulls its hole off the buckle's prong."""
+    round them: whoever puts a belt on takes the hole that fits. It is cut before the clothes are sewn, and how thick a padded coat lies at the
+    waist shows only once they are. Drawn on too short it stretches, and pulls its hole off the buckle's prong. Loose cloth and mail are
+    pulled in instead: a belt as long as they hang wide slides down over the hips."""
     from scipy.spatial import ConvexHull
 
     from .materials import sheet
@@ -550,10 +551,14 @@ def let_out(s, on: dict) -> dict[str, float]:
             continue
         band = b.panels[0]
         lo, hi = (band.position[2] + f(q[1] for q in band.outline) for f in (min, max))
-        need = 0.0
+        need = over = 0.0
         for g in s.garments:
             if "points" not in on.get(g.name, {}):
                 continue
+            if not g.quilt:  # a belt pulls it in, and it lies in small folds
+                over += max(sheet(p.material).thickness for p in g.panels)
+                continue
+            over = 0.0  # (inner ones come first: what lies under the coat is in its girth)
             gm, x = build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners), _points(on[g.name])
             trunk = np.array([not q.name.startswith(("sleeve", "cuff", "hood")) for q in g.panels])[gm.vertex_panel]
             q = x[trunk & (x[:, 2] > lo - 0.01) & (x[:, 2] < hi + 0.01), :2]
@@ -561,6 +566,7 @@ def let_out(s, on: dict) -> dict[str, float]:
                 h = q[ConvexHull(q).vertices]
                 apart = 0.5 * (max(sheet(p.material).thickness for p in g.panels) + sheet(band.material).thickness)
                 need = max(need, float(np.linalg.norm(np.roll(h, -1, 0) - h, axis=1).sum()) + 2.0 * np.pi * apart)
+        need += 2.0 * np.pi * over if need else 0.0
         ends = [q[0] for q in band.outline]
         round_ = (band.holes[0][0] if band.holes else max(ends)) - min(ends)  # as cut: up to the hole the prong goes through
         if need * SNUG > round_ * b.shrink_weft:

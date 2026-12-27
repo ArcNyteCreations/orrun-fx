@@ -296,12 +296,12 @@ def test_layers_go_on_one_at_a_time(engine, still):
     assert W.state(engine.scene, r) == "fitted" and set(r["fit"]["rest"]) == set(r["pieces"])
 
 
-def test_a_belt_closes_round_the_clothes_that_are_on(engine, still, tmp_path):
-    engine.dress("a linen shirt and a leather belt with a brass buckle", character="Ann", resolution=0.05)
+def test_a_belt_closes_round_the_padded_coat_that_is_on(engine, still, tmp_path):
+    engine.dress("a quilted canvas gambeson and a leather belt with a brass buckle", character="Ann", resolution=0.05)
     s, r = engine.scene, engine.scene.outfits[0]
     belt = next(g for g in s.garments if g.name.endswith("_belt"))
     cut, band = belt.shrink_weft, belt.panels[0]
-    engine.fit_outfit("Ann")  # the shirt hangs as wide as it was laid out: more than the belt was cut for
+    engine.fit_outfit("Ann")  # the coat stays as wide as it was laid out: more than the belt was cut for
     top = next(g for g in s.garments if g.name.endswith("_top"))
     gm, x = build_garment(top.panels, top.seams, top.resolution, top.tacks, top.fasteners), W._points(r["fit"]["rest"][top.name])
     trunk = np.array([not p.name.startswith(("sleeve", "cuff")) for p in top.panels])[gm.vertex_panel]
@@ -314,6 +314,14 @@ def test_a_belt_closes_round_the_clothes_that_are_on(engine, still, tmp_path):
     engine.save_outfit("Ann", str(tmp_path / "a.outfit.json"))  # somebody else's belt closes round their own clothes
     assert "shrink_weft" not in json.loads((tmp_path / "a.outfit.json").read_text())["settings"].get("belt", {})
     engine.undo()
+    assert next(g for g in engine.scene.garments if g.name.endswith("_belt")).shrink_weft == cut
+
+
+def test_a_belt_pulls_loose_cloth_in(engine, still):
+    """Let out to where a loose tabard hung, the knight's belt slid down over his hips."""
+    engine.dress("a linen shirt and a leather belt with a brass buckle", character="Ann", resolution=0.05)
+    cut = next(g for g in engine.scene.garments if g.name.endswith("_belt")).shrink_weft
+    engine.fit_outfit("Ann")
     assert next(g for g in engine.scene.garments if g.name.endswith("_belt")).shrink_weft == cut
 
 
