@@ -155,6 +155,8 @@ Found on the way:
 - **Skin through a scarf or hood** at the jaw was made by the drawing itself: skin that gives way to cloth beneath it took a scarf under the jaw for cloth in the cheek and pulled the
   cheek 4 cm in, out through the scarf. Skin now gives way only to cloth that lies over it: on the knight 7.9 cm2 went to 0.
 - **A cloak thrown back** slid to the floor: with no cloth in front, nothing held its neckband until it was sewn shut. The band is now drawn round the neck and pinned there lightly.
+  Over three layers of collar it then stood 14 cm open at its clasp: it started level beside the face, was drawn in through the jaw and caught there, and it was cut for a bare
+  neck. It is now longer by each layer's thickness, starts with its ends tipped down, passes below the chin and lies along the collars (1.5 mm on the man, 0.6 % stretch).
 - **A belt laid lower** left its buckle behind, and the solver refused to start. The buckle now moves with it.
 - **A loose sleeve hung out through the open seam** of the quilted sleeve going on over it and was sewn in outside, though the seam measured closed. A sleeve over another now
   starts all but closed round it, wider than cut, and draws in. The gate counts edges of one garment that pass through another's sewn seams: 36 on the child before, none after.
