@@ -47,7 +47,9 @@ Wrinkles for people made in the app and for bodies without the maps; displacemen
 
 ## Also in this build: people up close
 - **Stubble from dark skin.** The skin fit took a tear duct, a lip's corner and the feet for hair and grew stubble there. A body whose
-  file has hair cards now grows none; brows that are only painted on still grow, in their own band above the eyes.
+  file has hair cards now grows none, and brows that are painted on stay as painted.
+- **Hair base drawn solid.** Sella's scalp has a grey JPEG as its opacity, and 22 tinted pixels in a million made it count as a colour
+  picture. A few such pixels no longer matter.
 - **Colour and shine are the file's.** Stored colour is within 0.3 of the picture (Lab). Character Creator's own test pictures have a
   cool tint, so ours look yellower beside them; that is not corrected.
 - **Eyes, lashes and hair of people made in the app** (`person_eyes.py`, `hairdo.py`): an iris 11.8 mm across at any age under a clear

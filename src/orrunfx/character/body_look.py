@@ -224,15 +224,10 @@ def _bake_skin(points, tris, look, sel, cell_mm, log, wear=None):
         wear(st)
     names = [m.name or "" for m in look.materials]
     if any(HAIR_CARDS.search(n) for n in names):
-        # its hair is in the file: what is dark on the skin is skin (a tear duct, a lip's corner, a sole) and grows none,
-        # but for brows that are only painted on
+        # its hair is in the file: what is dark on the skin is skin (a tear duct, a lip's corner, a sole) or painted on
+        # (brows), and grows none
         p, cover, a_s = st.hair_cov
-        eyes = (getattr(st, "scan_info", None) or {}).get("eye_c")
-        keep = np.zeros(len(p), bool)
-        if eyes is not None and not any(re.search("brow", n, re.I) for n in names):
-            d = p - np.asarray(eyes)
-            keep = (d[:, 2] > 0.006) & (d[:, 2] < 0.03) & (np.abs(d[:, 0]) < 0.065) & (d[:, 1] < 0.02)
-        st.hair_cov = (p[keep], cover[keep], a_s)
+        st.hair_cov = (p[:0], cover[:0], a_s)
     return st, steps
 
 
