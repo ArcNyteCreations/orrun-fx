@@ -404,7 +404,8 @@ the chest for a fitted top, 10 for a regular one, 20 for a loose one, and so on 
 wrist and leg, as tailors' tables give it. What is worn under a piece, and half of its own thickness, is added. On a real
 body a top's side seams are curves that go in at the waist and out over the hips, a sleeve narrows with the arm to the
 wrist, and a trouser leg follows the thigh, knee and calf. Each curve is the narrowest that is nowhere tighter than its
-ease (`least_curve`). `cloth/room.py` measures a sewn outfit the way a tailor does and reports every piece that has more
+ease (`least_curve`). One plain curve can't follow a narrow waist over wide hips: what is left over there goes into four waist
+darts (`Block.dart`, not in quilting or mail). `cloth/room.py` measures a sewn outfit the way a tailor does and reports every piece that has more
 than 8 cm over its ease; the costume check fails on it. Without this a knight passed every other check in clothes that
 looked two sizes too big.
 

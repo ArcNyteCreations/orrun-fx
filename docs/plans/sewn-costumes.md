@@ -144,6 +144,9 @@ don't fit them." Every number in the table passed and the clothes were still far
 coat 104 cm round a 72 cm waist, the trousers 73 cm round a 44 cm thigh. All rows above are from that old cut and have to be measured again.
 Since then the pieces are drafted from the body (docs/CLOTH.md, "How close clothes are cut") and `cloth/room.py` fails clothes that are too big.
 A costume is only done when its picture is close to its reference too.
+Two causes beside the cut: each layer started as a ring wide enough for the arms, 34 cm from the body's middle, so mail stood open at the sides and the
+coat's hem was left outside it (now it starts round the trunk, `Profile.trunk`); and tops were cut longer than from shoulder to waist, which
+lay in rolls round the waist (`Frame.over_shoulder`).
 
 Found on the way:
 - **Sleeves** stood 6 to 8 cm open: a cuff cut narrower than the arm it starts on can't be pulled over it. Cuffs are now cut to the arm and the sleeve starts pushed up it.
