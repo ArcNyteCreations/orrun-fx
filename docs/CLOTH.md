@@ -230,7 +230,7 @@ Each of these is a setting of a piece in an outfit's spec, and most are words De
 | --- | --- |
 | several `top` pieces with a `name` each | Layers, up to four: shirt, gambeson, coat. Each goes on over those under it, from the skin out. `layer` changes the order |
 | `opening: front`, `closure`: buttons, zipper, clasp, none | Coats, doublets, jackets. `closed_to` says how far down; `buttons` how many; `button_style` which |
-| `sides: open` | A tabard: front and back joined at the shoulders |
+| `sides: open` | A tabard: front and back joined at the shoulders. `fit: fitted` ("a narrow tabard") hangs as a straight strip, a little wider than the neck |
 | `hem: ragged` | Tops, plain skirts and capes: the hem is torn into tatters, short ones and a few long rips, the same way every time. Words: ragged, torn, tattered, frayed |
 | kind `scarf` | A wide tube drawn in round the neck, so that it lies on the shoulders in folds, over a cloak too; not with a hood. Words: scarf, snood |
 | `collar: stand` or `shirt`, `cuffs: band` or `turned`, `pockets` | Collars, cuffs, patch pockets |

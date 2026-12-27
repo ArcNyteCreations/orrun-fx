@@ -671,6 +671,8 @@ class Block:
     sleeve: float  # length from hem to armpit
     scale: float = 1.0  # the wearer's height, 1 for 1.75 m
     side: tuple[tuple[float, float], tuple[float, float]] | None = None  # what bends the side seams in at the waist (None: straight)
+    v_waist: float | None = None  # height of the wearer's waist on the pattern, once it is sewn
+    dart: tuple[float, float, float] | None = None  # of the four at the waist: height of its middle, width there, length
 
     def half(self, v: float) -> float:
         """Half a panel's width at height ``v``, hem to armpit."""
@@ -678,6 +680,18 @@ class Block:
             return self.hw + self.fh * (1.0 - min(max(v / self.va, 0.0), 1.0))
         line = _cubic(np.linspace(0.0, 1.0, 60)) @ np.array([(self.hw + self.fh, 0.0), *self.side, (self.hw, self.va)])
         return float(np.interp(v, line[:, 1], line[:, 0]))
+
+    def sewn(self, v: float) -> float:
+        """How far round the top is at height ``v`` once its seams and darts are closed."""
+        at, wide, long = self.dart or (0.0, 0.0, 1.0)
+        return 4 * (self.half(v) - wide * max(0.0, 1.0 - abs(v - at) / (long / 2)))
+
+    def darts(self, sides: tuple[int, ...] = (-1, 1)) -> list[tuple[float, float, float, float]] | None:
+        """``Panel.inner_darts`` of a front or back: one on each of these sides of its middle."""
+        if self.dart is None:
+            return None
+        at, wide, long = self.dart
+        return [(round(s * 0.48 * self.half(at), 5), at, wide, long) for s in sides]
 
     def bends(self, names: list[str]) -> list[tuple[float, float, float, float, float]]:
         """``Panel.curves`` for the side seams of a front or back with these edges (side: to +u, side_n: to -u, coming down)."""
@@ -816,6 +830,7 @@ def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -
 
 def _shape(b: Block, p: Piece, f: Frame, z_hem: float, trunk: float, flare: float, opens: float) -> None:
     """Take a top in at the waist and let it out over the hips, as a tailor's side seams do."""
+    b.v_waist = f.z_waist - z_hem
     levels = [f.z_hip - 0.10 * b.scale, f.z_waist, f.z_chest + 0.02]
     z = np.linspace(z_hem, z_hem + b.va, 60)
     round_it = np.array([f.girth(h) for h in z])
@@ -829,6 +844,12 @@ def _shape(b: Block, p: Piece, f: Frame, z_hem: float, trunk: float, flare: floa
     got = least_curve(lambda v: np.interp(z_hem + v, z, need), b.va, b.hw)
     if got is not None:
         b.fh, b.side = got[0] - b.hw, got[1:]
+        # a side seam is one plain bend: what it can't take in at a narrow waist over wide hips, darts do
+        at = b.v_waist + (0.04 * b.scale if p.pockets else 0.0)  # (pockets lie below the waist)
+        long = min((0.18 if p.pockets else 0.28) * b.scale, 2 * (at - 0.04), 2 * (b.va - at - 0.02))
+        wide = min(b.half(at) - float(np.interp(z_hem + at, z, need)), 0.045 * b.scale, 0.2 * long)
+        if wide > 0.012 and not p.quilt and opens == 1.0:
+            b.dart = round(at, 5), round(wide, 5), round(long, 5)
 
 
 def wrap_top(b: Block, prof: Profile, gap: float = 0.0) -> tuple[float, Callable, Callable]:
@@ -871,6 +892,7 @@ def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     front = _wrap_panel("front", pts_common(b.depth_f), mat, f, True, R, b.apex, h, z_top)
     back = _wrap_panel("back", pts_common(b.depth_b), mat, f, False, R, b.apex, h, z_top)
     front.curves, back.curves = b.bends(names), b.bends(names)
+    front.inner_darts, back.inner_darts = b.darts(), b.darts()
     if float(z_of(np.array([0.0]))[0]) < 0.02:
         raise OutfitError(f"top: length {p.length!r} reaches the floor on this body")
     panels = [front, back]
@@ -902,7 +924,7 @@ def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     g = Garment(f"{o.name}_{p.name or 'top'}", panels, seams, resolution=h_res, sew_time=1.0 if p.hood else 0.7)
     out.garments.append(g)
     v = np.linspace(0.0, h, 60)
-    prof.add(z_of, r_of, v, np.array([4 * b.half(x) for x in v]))
+    prof.add(z_of, r_of, v, np.array([b.sewn(x) for x in v]))
 
 
 def lay_sleeve(p: Piece, f: Frame, b: Block, side: str) -> tuple[float, float, float]:

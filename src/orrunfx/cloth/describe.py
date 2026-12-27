@@ -92,7 +92,7 @@ LENGTH_WORDS = {
     "midi": "calf", "calf": "calf", "tea": "calf", "ankle": "ankle", "floor": "ankle", "maxi": "ankle", "full": "ankle",
 }  # fmt: skip
 FIT_WORDS = {
-    "fitted": "fitted", "tight": "fitted", "slim": "fitted", "pencil": "fitted", "straight": "fitted",
+    "fitted": "fitted", "tight": "fitted", "slim": "fitted", "narrow": "fitted", "pencil": "fitted", "straight": "fitted",
     "loose": "loose", "baggy": "loose", "flowing": "loose", "oversized": "loose", "flared": "loose", "full": "loose",
     "regular": "regular",
 }  # fmt: skip
