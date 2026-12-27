@@ -22,7 +22,7 @@ from . import pattern as P
 from . import stone_field as F
 from . import stones as S
 
-VERSION = 11  # of the kept field models: raise it when a stone's shape or colours are worked out another way
+VERSION = 12  # of the kept field models: raise it when a stone's shape or colours are worked out another way
 FINEST, COARSEST = 0.0005, 0.0016  # m, cells by the stones' size
 CELLS = 4.8  # of them across a usual stone's half width
 MOST = 20000  # stones on one body
@@ -374,7 +374,8 @@ def lay(body: H.Body, full: dict, pat: dict) -> S.Stones:
     r = np.sqrt(out.area / np.pi)
     around, nn, _t, _w = S.spread(body.points, body.tris, min(4e-6, max(float(np.median(r)) ** 2 / 6, 1.5e-6)), 2)
     tree = KDTree(around)
-    return F.eased(_seated(body, S.fitted(out, tree, around), int((out.bend.any(1) & (out.layer < 0)).sum())), full["full"])
+    whole = int((out.bend.any(1) & (out.layer < 0)).sum())
+    return F.eased(_seated(body, S.fitted(out, tree, around), whole), full["full"], whole=whole)
 
 
 def _seated(body: H.Body, s: S.Stones, whole: int = 0) -> S.Stones:

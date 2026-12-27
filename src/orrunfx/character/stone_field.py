@@ -254,8 +254,8 @@ def bake(s: Stones, cell: float, full: float = FULL, bands: float = 1.0, scale: 
     return st
 
 
-def eased(s: Stones, full: float = FULL, most: int = 60) -> Stones:
-    """The stones with their outlines drawn in where one would stand in another."""
+def eased(s: Stones, full: float = FULL, most: int = 60, whole: int = 0) -> Stones:
+    """The stones with their outlines drawn in where one would stand in another. The first ``whole`` give way only to each other."""
     from scipy.spatial import KDTree
 
     if len(s) < 2:
@@ -276,8 +276,12 @@ def eased(s: Stones, full: float = FULL, most: int = 60) -> Stones:
             xy = share * AROUND[way] * out[who, way][:, None]
             z = sag(now, who, xy[:, 0], xy[:, 1]) + up * np.where(up > 0, s.height, s.deep)[who]
             p = np.einsum("mji,mj->mi", s.frame[who], np.concatenate([xy, z[:, None]], 1)) + s.centre[who]
-            bad = _solid(now, by, local(now, by, p), full) < 1e-4
-            cut[who[bad], way[bad]] = True
+            there = local(now, by, p)
+            bad = _solid(now, by, there, full) < 1e-4
+            own = bad & ((who >= whole) | (by < whole))
+            cut[who[own], way[own]] = True
+            other = bad & ~own  # the other one goes back from what stands in it
+            cut[by[other], np.round(np.arctan2(there[other, 1], there[other, 0]) / (2 * np.pi) * sides).astype(int) % sides] = True
         if not cut.any():
             break
         soft = np.maximum(cut, 0.6 * (np.roll(cut, 1, 1) | np.roll(cut, -1, 1)))
