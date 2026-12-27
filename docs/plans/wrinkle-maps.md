@@ -81,7 +81,9 @@ Wrinkles for people made in the app and for bodies without the maps; displacemen
 - **W4, Kestrel:** all six expressions crease in the right place, a left wink only on her left side, no edge of a region or seam shows,
   and at rest the picture is the same with and without the wrinkles (largest difference 1 of 255). After a smile she goes back to
   exactly the same resting picture.
-- **W5:** three 1200 px pictures each: median 128.6 s with the wrinkles, 127.9 s without (0.5 %, less than pictures differ among
+- **W4, Sella:** the same holds for her. In her smile the outer line on each cheek is short and starts abruptly; not compared with
+  Character Creator.
+- **W5:** (again on the later code: 0.1 % and 426 MiB) three 1200 px pictures each: median 128.6 s with the wrinkles, 127.9 s without (0.5 %, less than pictures differ among
   themselves), and 459 MiB more memory.
 - **W7:** the woman made in the app has clear brown eyes from the front and the side, and closed lips. Brightness on her forehead varies
   about half as much as before (1.05 to 0.44 % over 2 to 6 pixels), on her cheek a fifth to two fifths less.
