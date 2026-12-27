@@ -12,6 +12,8 @@ from typing import Any
 import numpy as np
 import warp as wp
 
+from ..core.limits import index32
+
 ROOM = 0.012  # [m] kept between two skins that close on each other: a sleeve and a side, two plies each, and their contact gaps
 DEEPEST = 0.05  # [m] skins further into each other than this are left: that is a pose to fix, not a fold
 NEXT = 0.03  # [m] surfaces this close at rest are layers of one skin
@@ -85,7 +87,7 @@ def _normals(x: np.ndarray, tris: np.ndarray) -> np.ndarray:
 
 def _cast(kernel, x: np.ndarray, n: np.ndarray, tris: np.ndarray, *how) -> np.ndarray:
     at: Any = wp.array(x.astype(np.float32), dtype=wp.vec3, device="cpu")
-    mesh = wp.Mesh(points=at, indices=wp.array(tris.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"))
+    mesh = wp.Mesh(points=at, indices=wp.array(index32(tris).ravel(), dtype=wp.int32, device="cpu"))
     out = wp.zeros(len(x), dtype=wp.float32, device="cpu")
     wp.launch(kernel, dim=len(x), device="cpu", outputs=[out],
               inputs=[mesh.id, at, wp.array(n.astype(np.float32), dtype=wp.vec3, device="cpu"), *how])  # fmt: skip
@@ -103,7 +105,7 @@ def _give(
         tris,
         wp.array(thin[tris].any(1).astype(np.int32), dtype=wp.int32, device="cpu"),
         wp.array(rest.astype(np.float32), dtype=wp.vec3, device="cpu"),
-        wp.array(tris.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"),
+        wp.array(index32(tris).ravel(), dtype=wp.int32, device="cpu"),
         room,
         DEEPEST,
     )
@@ -185,9 +187,9 @@ def folded_over(x: np.ndarray, tris: np.ndarray, near: np.ndarray) -> np.ndarray
     if not len(some):
         return np.zeros(len(tris), bool)
     p = wp.array(np.asarray(x, np.float32), dtype=wp.vec3, device="cpu")
-    mesh = wp.Mesh(p, wp.array(tris.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"))  # ty: ignore[invalid-argument-type]
+    mesh = wp.Mesh(p, wp.array(index32(tris).ravel(), dtype=wp.int32, device="cpu"))  # ty: ignore[invalid-argument-type]
     out = wp.zeros(len(tris), dtype=wp.int32, device="cpu")
-    wp.launch(_folding, dim=len(some), inputs=[mesh.id, p, wp.array(tris.astype(np.int32), dtype=wp.vec3i, device="cpu"),
+    wp.launch(_folding, dim=len(some), inputs=[mesh.id, p, wp.array(index32(tris), dtype=wp.vec3i, device="cpu"),
               wp.array(some.astype(np.int32), dtype=wp.int32, device="cpu"), out], device="cpu")  # fmt: skip
     return out.numpy() > 0
 
@@ -199,9 +201,9 @@ def _crossed(x: np.ndarray, tris: np.ndarray, near: np.ndarray) -> np.ndarray:
     if not len(some):
         return hit
     p = wp.array(np.asarray(x, np.float32), dtype=wp.vec3, device="cpu")
-    mesh = wp.Mesh(p, wp.array(tris.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"))  # ty: ignore[invalid-argument-type]
+    mesh = wp.Mesh(p, wp.array(index32(tris).ravel(), dtype=wp.int32, device="cpu"))  # ty: ignore[invalid-argument-type]
     out = wp.zeros(len(tris), dtype=wp.int32, device="cpu")
-    wp.launch(_crossing, dim=len(some), inputs=[mesh.id, p, wp.array(tris.astype(np.int32), dtype=wp.vec3i, device="cpu"),
+    wp.launch(_crossing, dim=len(some), inputs=[mesh.id, p, wp.array(index32(tris), dtype=wp.vec3i, device="cpu"),
               wp.array(some.astype(np.int32), dtype=wp.int32, device="cpu"), out], device="cpu")  # fmt: skip
     hit[tris[out.numpy() > 0].ravel()] = True
     return hit

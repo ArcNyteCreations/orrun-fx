@@ -8,6 +8,8 @@ from typing import Any
 import numpy as np
 import warp as wp
 
+from ..core.limits import index32
+
 
 @wp.kernel
 def _first(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), start: wp.array(dtype=wp.float32), far: wp.float32,

@@ -252,9 +252,6 @@ def sym21(a: np.ndarray) -> np.ndarray:
     return a[np.triu_indices(6)]
 
 
-CARRIED = 9.81  # m/s^2: the most a held piece's last acceleration is carried on to where contact sees it next
-
-
 class RideSet:
     """The pieces solved inside the cloth's Newton step: what each substep hands the GPU and takes back."""
 
@@ -281,17 +278,22 @@ class RideSet:
         """No history: the next substep's first guess is free flight, and no contact push is owed."""
         n = len(self.index)
         self.rate = np.zeros((n, 6))  # the last substep's acceleration of the centre and turn
+        self.rate_before = np.zeros((n, 6))  # and the one before it
         self.have_rate = np.zeros(n)
         self.push = np.zeros((n, 6))  # the cloth's contact force and torque in the last substep
         self.push_k = np.zeros((n, 21))  # and its stiffness
 
+    def kept(self) -> tuple:
+        """What the next substep reads of the ones before it."""
+        return self.rate, self.rate_before, self.have_rate, self.push, self.push_k
+
     def _carried(self, r: int) -> np.ndarray:
-        """The last acceleration as far as it may be carried on. A knock in the last substep (a prong caught by its hole) is no
-        sign of another: carried on whole it is answered by a bigger one, until the piece jumps out."""
-        b, acc = self.bodies[self.index[r]], self.rate[r].copy()
-        size = float(np.sqrt(np.trace(b.inertia) / (2.0 * b.mass)))
-        for part, most in ((slice(0, 3), CARRIED), (slice(3, 6), CARRIED / max(size, 1e-6))):
-            acc[part] *= min(1.0, most / max(float(np.linalg.norm(acc[part])), 1e-12))
+        """What of the last acceleration to expect again: the part the substep before it had too, as in a fall, a swing or a
+        steady pull. A knock (a prong caught by its hole) is not carried on: expected again, it is answered by a bigger one
+        the other way, until the piece jumps out."""
+        acc, was = self.rate[r].copy(), self.rate_before[r]
+        for part in (slice(0, 3), slice(3, 6)):
+            acc[part] *= np.clip(float(acc[part] @ was[part]) / max(float(acc[part] @ acc[part]), 1e-30), 0.0, 1.0)
         return acc
 
     def begin(self, h: float, gravity: np.ndarray, sewing: bool = False) -> np.ndarray:
@@ -333,6 +335,7 @@ class RideSet:
             q /= np.linalg.norm(q)
             v = (c - rows[r, 0:3].astype(float)) / h
             w = rotvec_of(quat_mul(q, np.array([-b.q[0], -b.q[1], -b.q[2], b.q[3]]))) / h
+            self.rate_before[r] = self.rate[r]
             self.rate[r] = np.concatenate([v - b.v, w - b.w]) / h
             self.have_rate[r] = 1.0
             seen = b.centre(b.xp, b.qp)  # the loads act about the centre as the contact saw it

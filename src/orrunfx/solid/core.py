@@ -23,7 +23,7 @@ from .model import SHAPE, SolidModel, adjacency, colour, edges_of
 LIST = 16  # contacts a vertex, triangle or edge can list to start with; they grow (_longer_lists)
 MOST_LISTED = 128
 LOOK_EVERY = 0.02  # [s] of the shot between looks at whether they are long enough
-REBUILT = ("vt", "tv", "ee")  # filled again before every use, so no checkpoint keeps them
+REBUILT = ("vt", "tv", "ee", "shape_grid")  # filled again before every use, or never changed: no checkpoint keeps them
 ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_detect_tris", "sd_sort", "sd_solve", "sd_cheb",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir", "nt_left",
            "nt_trial", "nt_energy", "nt_tri", "sd_advance")
@@ -120,6 +120,7 @@ def chebyshev(rho: float, iters: int) -> list[float]:
 class SolidCore:
     COARSE_EVERY = 0.03  # s: how old the coarse matrix may get
     COARSE_LEFT = 1.0e-5  # m: how far off a solve may leave the cloth (r.m.s.) before the coarse matrix is made again at once
+    KNOCK_LEFT, KNOCK_ROUNDS = 1.0e-6, 4  # m, r.m.s.: while a solve with a loose piece in it ends further off, two more Newton steps
     LINE_SEARCH = (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0)
 
     """One solid on the sims' device. Settings (attributes, read at the next ``step``): ``iterations``,
@@ -333,7 +334,11 @@ class SolidCore:
     def _coarse_misled(self) -> bool:
         """Did the last solve end far from solved? The coarse matrix is then of a cloth that has changed since (a seam shut, a
         layer landed), and keeping it makes the cloth speed up a little more on every substep until its seams burst."""
-        return bool(fetch(self.dev, self.b["scal"]).view(np.float32)[12] > self.COARSE_LEFT)
+        return self._left() > self.COARSE_LEFT
+
+    def _left(self) -> float:
+        """How far the last solve ended from solved: what a vertex would still move (mass-weighted, metres r.m.s.)."""
+        return float(fetch(self.dev, self.b["scal"]).view(np.float32)[12])
 
     def _coarse_invert(self, C: np.ndarray, h: float) -> None:
         C = 0.5 * (C + C.T)
@@ -656,8 +661,10 @@ class SolidCore:
     def _push(self, h: float, sub: int, off: int, count: int, it: int = 0, omega: float = 1.0) -> bytes:
         return _PUSH.pack(self.info.device_address, float(h), int(sub), int(off), int(count), int(it), float(omega))
 
-    def _recording(self, substeps: int, h: float):
-        key = (substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, self.redetect,
+    def _recording(self, substeps: int, h: float, piece: str = "all"):
+        """The commands of these substeps. ``piece``: one substep in pieces, "open" (up to where its solve would end), "more" (two
+        more Newton steps, as often as they are needed) and "close"."""
+        key = (piece, substeps, float(h), self.iterations, self.cheb_rho, self.mode, self.newton_steps, self.cg_iterations, self.redetect,
                self.part, self.n_ride, self.n_coarse, self.planes, self.advance, bool(self.cmesh is not None and not self._cmesh_built),
                bool(self.smesh is not None and not self._smesh_built))
         rec = self._recs.get(key)
@@ -667,6 +674,18 @@ class SolidCore:
         n, nt, ne = m.n, len(m.tri), len(self.edges)
         nsp, npin = len(m.spring), len(m.pins)
         rec = self.rp.record()
+        if piece == "more":
+            for it in range(2):
+                self._record_redetect(rec, h, 0, n, nt, ne)
+                self._record_newton(rec, h, 0, n)
+                if nsp + npin:
+                    rec.dispatch(self.k["sd_duals"], nsp + npin, self._push(h, 0, nsp, nsp + npin, self.newton_steps + it))
+        if piece in ("more", "close"):
+            if piece == "close":
+                self._record_close(rec, h, 0, n)
+            rec.end()
+            self._recs[key] = rec
+            return rec, key
         if self.cmesh is not None:
             if self._cmesh_built:
                 self.cmesh.record_refit(rec)
@@ -720,11 +739,15 @@ class SolidCore:
                         rec.dispatch(self.k["sd_cheb"], n, self._push(h, s, 0, n, it, omegas[it]))
                     if nsp + npin:
                         rec.dispatch(self.k["sd_duals"], nsp + npin, self._push(h, s, nsp, nsp + npin, it))
-            rec.dispatch(self.k["sd_react"], n, self._push(h, s, 0, n))
-            rec.dispatch(self.k["sd_end"], n, self._push(h, s, 0, n))
+            if piece == "all":
+                self._record_close(rec, h, s, n)
         rec.end()
         self._recs[key] = rec
         return rec, key
+
+    def _record_close(self, rec, h: float, s: int, n: int) -> None:
+        rec.dispatch(self.k["sd_react"], n, self._push(h, s, 0, n))
+        rec.dispatch(self.k["sd_end"], n, self._push(h, s, 0, n))
 
     def _record_redetect(self, rec, h: float, s: int, n: int, nt: int, ne: int) -> None:
         """Contacts and bounds again, round where the solve has got to."""
@@ -780,7 +803,7 @@ class SolidCore:
             rec.dispatch(k["nt_dir"], n, self._push(h, s, 0, n), barrier=not nb)
             ride("nt_ride_update", nb, nb, 1)
             ride("nt_ride_spread", nr, nr)
-        if nc:
+        if nc or nb:
             rec.dispatch(k["nt_left"], n, self._push(h, s, 0, n))
             rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 5))
         # backtracking line search on the incremental potential (first trial that does not raise it; 0 = stay)
@@ -835,8 +858,17 @@ class SolidCore:
         coarse = coarse and self.n_coarse > 0
         if coarse and self._coarse_h == 0.0:
             self._coarse_start(h)
-        rec, key = self._recording(substeps, h)
+        knocks = self.n_ride > 0 and self.mode == "newton" and substeps == 1
+        rec, key = self._recording(substeps, h, "open" if knocks else "all")
         rec.submit()
+        if knocks:
+            # a piece that takes a knock (a ring landing, a prong hitting its buckle) needs more Newton steps in that substep:
+            # stopped early, it is thrown off sideways with the cloth that holds it
+            for _ in range(self.KNOCK_ROUNDS):
+                if self._left() <= self.KNOCK_LEFT:
+                    break
+                self._recording(1, h, "more")[0].submit()
+            self._recording(1, h, "close")[0].submit()
         self._coarse_age += dt
         if coarse and (self._coarse_age >= self.coarse_every or abs(h / self._coarse_h - 1) > 0.2 or self._coarse_misled()):
             # now, while the contacts are at hand

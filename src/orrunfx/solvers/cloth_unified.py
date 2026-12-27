@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
 
+from ..core.limits import index32
 from ..scene.scene import Scene
 from ..cloth.snaps import SNAP_GAP, SnapSet
 from ..cloth.walkers import Flesh, Riders
@@ -157,7 +158,7 @@ class UnifiedClothSolver(ClothScene):
         self._body_dt: dict[str, float] = {}
         self._imp_acc = None
         for name, (x, tris) in self._hair_volumes.items():  # the hair moves them on (set_volume_collider)
-            self._bodies[self._hair_body(name)] = (self._mesh_start(), len(x), np.asarray(tris, np.int32).reshape(-1, 3),
+            self._bodies[self._hair_body(name)] = (self._mesh_start(), len(x), index32(tris).reshape(-1, 3),
                                                    x, np.zeros_like(x))
         self._soft = {name: Flesh(self._walkers[name], b.gives, FLESH) for name, b in self.worn_bodies.items()
                       if b.gives is not None and b.gives.any() and len(b.times) > 1}
@@ -165,7 +166,7 @@ class UnifiedClothSolver(ClothScene):
         self._slippery = getattr(scene, "body_slides", None)  # a fitting lets cloth slide into place while the body moves: (friction, until)
         for name, w in self._walkers.items():
             x = w.frames[0].astype(np.float32)
-            self._bodies[name] = (self._mesh_start(), len(x), outward(x, w.triangles).astype(np.int32), x, np.zeros_like(x))
+            self._bodies[name] = (self._mesh_start(), len(x), index32(outward(x, w.triangles)), x, np.zeros_like(x))
         self._setup_pressure(m)
         self._push_mesh(rebuild=True)
         self._spring_seen = None
@@ -739,7 +740,7 @@ class UnifiedClothSolver(ClothScene):
         if self.rigid is not None:
             pieces = [(b.x.copy(), b.q.copy(), b.v.copy(), b.w.copy()) for b in self.rigid.bodies]
             if self.rides is not None:
-                pieces.append(tuple(a.copy() for a in (self.rides.rate, self.rides.have_rate, self.rides.push, self.rides.push_k)))
+                pieces.append(tuple(a.copy() for a in self.rides.kept()))
         bodies = (self.state_0.body_q.copy(), self.state_0.body_qd.copy()) if self.model.body_count else None
         holds = (self._hold_on.copy(), self._hold_at.copy(), self._ride_gone.copy(), self._hold_span.copy(), self.snaps.saved(),
                  {n: (s.at.copy(), s.v.copy()) for n, s in self._soft.items()})
@@ -756,7 +757,7 @@ class UnifiedClothSolver(ClothScene):
         if pieces is not None:
             if self.rides is not None:
                 rd = self.rides
-                rd.rate, rd.have_rate, rd.push, rd.push_k = (a.copy() for a in pieces[-1])
+                rd.rate, rd.rate_before, rd.have_rate, rd.push, rd.push_k = (a.copy() for a in pieces[-1])
                 pieces = pieces[:-1]
             for b, (bx, q, bv, w) in zip(self.rigid.bodies, pieces, strict=True):
                 b.x, b.q, b.v, b.w = bx.copy(), q.copy(), bv.copy(), w.copy()

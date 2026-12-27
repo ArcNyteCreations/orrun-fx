@@ -1243,8 +1243,11 @@ def _belt(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
             zc, z_lo, z_hi = zc - drop, z_lo - drop, z_hi - drop
             girdle = _girdle(f, out, z_lo, z_hi)
         R = float(girdle(0.0))
-    # cinch to the waist plus room for what lies between (the top gathers into folds under it)
-    target = 4 * (f.waist[0] + f.waist[1]) + 0.25
+    # cinch to the waist plus room for what lies between (the top gathers into folds under it), but never so wide that
+    # it could drop over the hips once those folds settle
+    waist, hips = 4 * (f.waist[0] + f.waist[1]), 4 * (f.pelvis[0] + f.pelvis[1])
+    room = 0.25 if girdle is not None else min(0.25, max(0.08, 0.6 * (hips - waist)))
+    target = waist + room
     up = np.array([0.0, 0.0, 1.0])
     out_v = np.array([0.0, 1.0, 0.0])
     rot = _frame_matrix(np.cross(up, out_v), up, out_v)
