@@ -21,7 +21,7 @@ from ..core.limits import index32
 from ..scene.scene import Scene
 from ..cloth.snaps import SNAP_GAP, SnapSet
 from ..cloth.walkers import Flesh, Riders
-from .cloth_scene import SEW_DAMPING, ClothScene
+from .cloth_scene import SEW_DAMPING, SEWN, ClothScene
 
 if TYPE_CHECKING:
     from ..solid.core import SolidCore
@@ -32,7 +32,7 @@ EASED = (0.3, 3.0)  # start sizes a garment is eased from (against its cut)
 TEAR_SUBSTEPS = 4  # cloth steps between two looks at what has torn
 ASIDE = np.array([0.0, 0.0, -1.0e5])  # where the points no rip has used yet wait [m]
 SKIN_SUBSTEPS = 4  # cloth steps between two looks at a moving skin (press_on, a walker), a closing snap or a garment's air
-SEAM_HOLDS, SEAM_SETS = 10.0, 0.25  # sewn on, a stitch holds this many times harder than while sewing, reached over so long [s]
+SEAM_HOLDS, SEAM_SETS = 10.0, 0.15  # closed, a stitch holds this many times harder than while closing, reached over so much of the sewing time
 
 
 def _gas_sampler():
@@ -221,15 +221,17 @@ class UnifiedClothSolver(ClothScene):
 
     def _ease_rest(self) -> None:
         """While it is sewn a garment eases from the size its panels start at into the size it is cut (or shrinks) to, in step with
-        its seams. All at once, a belt a fifth too wide snaps through the waist it goes round. What starts wide stays so until its seams
-        are half closed: drawn in sooner, a top's edges meet inside a fold of the trousers under it. One that shrinks (a belt) waits
+        its seams. All at once, a belt a fifth too wide snaps through the waist it goes round. Over clothes that are
+        on, what starts wide stays so until its seams are all but closed: drawn in sooner, a top's edges meet inside a fold of the
+        trousers under it. One that shrinks (a belt) waits
         for the seams of the clothes sewn along with it: drawn tight while those still close, it holds a tunic down and its shoulders
         are stretched to meet. It comes to rest gently, or it lands on the waist with a jerk that pulls its hole off the prong."""
         if self.sew_time <= 0.0:
             return
         part = self.time / self.sew_time
         late = float(np.clip(2.0 * part - 1.0, 0.0, 1.0)) if self._sews_along else min(1.0, part)
-        done, late = float(np.clip((part - 0.4) / 0.5, 0.0, 1.0)), late * late * (3.0 - 2.0 * late)
+        over = bool(self.starts)  # it goes over clothes that are on
+        done, late = float(np.clip((part - 0.55) / 0.45 if over else part / SEWN, 0.0, 1.0)), late * late * (3.0 - 2.0 * late)
         if (done, late) == self._eased:
             return
         m = self.core.m
@@ -573,8 +575,9 @@ class UnifiedClothSolver(ClothScene):
         rest, k, damping = self.core.m.spring_p[:, :3].copy().T
         if n:
             rest[:n] = self.model.spring_rest_length
-            # sewn on, the thread holds: a seam under load (gathers, a snagged hem) would stand millimetres open at the pull it was sewn with
-            held = np.clip((self.time - self._sew_for) / SEAM_SETS, 0.0, 1.0)
+            # closed, the thread holds: a seam under load (gathers, a snagged hem) would stand millimetres open at the pull it was sewn
+            # with, and a fold of what is worn under it would slip out there as the garment is drawn in
+            held = np.clip((self.time / self._sew_for - SEWN) / SEAM_SETS, 0.0, 1.0) if self._sew_for > 0.0 else 1.0
             k[:n] = self._seam_k * np.where(np.array(self._spring_rest) > 0.0, 1.0, 1.0 + (SEAM_HOLDS - 1.0) * held)
         if len(rest) > n:
             got = self.snaps.springs(self.time)

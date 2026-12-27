@@ -49,6 +49,7 @@ from ..solid.build import ACTIVE, UPRIGHT, SceneBuilder, SceneModel, host, mesh_
 from ..solid.model import _angles, quat_matrix, quat_mul
 from ..solid.rigid import quat_from_rotvec
 
+SEWN = 0.7  # of the sewing time, and the seams are closed
 WALL = 0.1  # half thickness of a tank's walls [m]
 SEW_DAMPING = 600.0  # 1/s, velocity damping while sewing: nothing grips yet, and a tight layer under it would shoot cloth along the body
 DART_STIFFNESS = 2.0e3  # N/m per dart point while sewing (as a seam's default)
@@ -734,7 +735,7 @@ class ClothScene:
         of snapping shut and flinging fabric."""
         if not self._springs:
             return
-        u = 1.0 if self.sew_time <= 0 else min(1.0, self.time / (0.7 * self.sew_time))
+        u = 1.0 if self.sew_time <= 0 else min(1.0, self.time / (SEWN * self.sew_time))
         if u >= 1.0 and self._sew_done:
             return
         self.model.spring_rest_length.assign(self._seam_gap0 * (1.0 - u) + self._seam_gap1 * u)
