@@ -250,7 +250,7 @@ class RigCommands:
         made = []
         for kid in kids:
             j = next((j for j in rig["joints"] if j["kind"] in S.TREE and j["child"] == kid), None)
-            if to != S.WORLD and kid in BN.above(rig, up):
+            if to != S.WORLD and up is not None and kid in BN.above(rig, up):
                 raise _err(f"{to!r} hangs on {kid!r} already: they can't hang on each other")
             if j is None:
                 if to == S.WORLD:

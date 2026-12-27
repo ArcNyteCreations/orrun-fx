@@ -7,6 +7,7 @@ shapes as pictures of this very hand. Everything shows on the body at once and i
 
 from __future__ import annotations
 
+from typing import Any
 import threading
 
 import numpy as np
@@ -108,8 +109,8 @@ class HandWindow(DLG.GlassDialog):
         self.setObjectName("hand_window")
         self.setModal(False)
         self.side = "l"
-        self.lim = None  # whose hands the pictures are of
-        self.drawers: dict[str, object] = {}  # side -> character.part_picture.HandPicture
+        self.lim: Any = None  # whose hands the pictures are of
+        self.drawers: dict[str, Any] = {}  # side -> character.part_picture.HandPicture
         self.tiles: dict[str, Tile] = {}
         self.tile_pictures: dict[tuple[str, bool, str], QImage] = {}
         self._ways: dict[str, tuple] = {}

@@ -277,7 +277,7 @@ class BonesSeen:
         x = self.anatomy.at(world, want=("bones",))["bones"].astype(float)
         out, within = self._out(x, np.asarray(skin, float)) - self.out0, self._within(x)
         deeper = {k: v - self.in0.get(k, 0.0) for k, v in within.items()}
-        i, pair = int(out.argmax()), max(deeper, key=lambda k: deeper[k], default=None)
+        i, pair = int(np.argmax(out)), max(deeper, key=lambda k: deeper[k], default=None)
         return {"bone_out_mm": round(1e3 * max(0.0, float(out[i])), 1), "bone_out": self.names[i] if out[i] > 0 else "",
                 "bone_in_mm": round(1e3 * max(0.0, deeper[pair]), 1) if pair else 0.0,
                 "bone_in": " in ".join(self.names[k] for k in pair) if pair and deeper[pair] > 0 else ""}  # fmt: skip

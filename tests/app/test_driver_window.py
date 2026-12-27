@@ -25,8 +25,8 @@ def settle(win):
 
 
 def got(h, kind, name):
-    b = h.scroll.findChild(kind, name)
-    assert b is not None, (name, [x.objectName() for x in h.scroll.findChildren(kind)])
+    b = h.scroller.findChild(kind, name)
+    assert b is not None, (name, [x.objectName() for x in h.scroller.findChildren(kind)])
     return b
 
 

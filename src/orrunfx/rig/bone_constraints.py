@@ -354,7 +354,7 @@ class Thing:
     matrix: np.ndarray
     length: float = 0.0
     along: tuple[float, float, float] = (0.0, 1.0, 0.0)
-    rest: np.ndarray | None = None  # a bone: at rest, in its skeleton's space
+    rest: Any = None  # a bone: (4, 4) at rest, in its skeleton's space
     held: np.ndarray | None = None  # a bone: where its parent puts it before its own pose, in its skeleton's space
     space: np.ndarray = field(default_factory=lambda: np.eye(4))  # its skeleton in the world
 
@@ -364,8 +364,8 @@ class Bones:
     names: list[str]
     parents: list[int]
     rest: np.ndarray  # (N, 4, 4) in the skeleton's space
-    lengths: np.ndarray | None = None
-    along: np.ndarray | None = None  # (N, 3)
+    lengths: Any = None  # (N,)
+    along: Any = None  # (N, 3)
     hinges: dict[int, list] = field(
         default_factory=dict
     )  # bone -> [(axis in its own frame, least, most degrees from rest)], or it turns any way

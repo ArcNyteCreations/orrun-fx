@@ -171,9 +171,9 @@ class PerformCommands(DressCommands):
         from .person import data
 
         known, out = {str(n) for n in data()["face_names"]}, {}
-        for x in self.list_setting_presets("face")["presets"]:
+        for x in self.list_setting_presets("face")["presets"]:  # ty: ignore[missing-attribute]
             try:
-                got = self._read_preset(x["name"], "face")
+                got = self._read_preset(x["name"], "face")  # ty: ignore[missing-attribute]
                 out[x["name"]] = {n: min(max(float(v), 0.0), 1.0) for n, v in got.items() if n in known}
             except (ValueError, TypeError, CommandError):  # a file somebody edited: the others still work
                 continue
@@ -187,7 +187,7 @@ class PerformCommands(DressCommands):
         if expression.strip().lower() in EXPRESSIONS:
             raise _err(f"{expression!r} is one of the ready expressions; pick another name")
         got = {n: v for n, v in self.character_face(name, frame)["shapes"].items() if not n.startswith(("eyeLook", "eyeBlink"))}
-        f = self._preset_file(expression, "face")
+        f = self._preset_file(expression, "face")  # ty: ignore[missing-attribute]
         if f.stem.lower() in EXPRESSIONS:
             raise _err(f"{f.stem!r} is one of the ready expressions; pick another name")
         if f.exists() and not overwrite:
@@ -200,7 +200,7 @@ class PerformCommands(DressCommands):
 
     def delete_face_expression(self, expression: str) -> dict[str, Any]:
         """Throw away an expression you saved (``save_face_expression``). Faces that use it keep their keys."""
-        self.delete_setting_preset(expression, "face")
+        self.delete_setting_preset(expression, "face")  # ty: ignore[missing-attribute]
         return {"deleted": expression}
 
     def face_mouth(self, name: str, shape: str, frame: float = 0.0, amount: float = 1.0, seconds: float = 0.12) -> dict[str, Any]:

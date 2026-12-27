@@ -19,6 +19,7 @@ ghost draws in violet where the weight would really go. Every one of them is one
 
 from __future__ import annotations
 
+from typing import Any
 from pathlib import Path
 
 import numpy as np
@@ -279,8 +280,8 @@ class RigControls:
         self.w = window
         self.on = False
         self.name: str | None = None
-        self.package: str | None = None
-        self.lim = None
+        self.package: Any = None
+        self.lim: Any = None
         self.q = None
         self.offset = np.zeros(3)
         self.root = np.eye(4)  # where the keys' root track has the body at the current frame (an imported walk)
@@ -319,9 +320,9 @@ class RigControls:
         self.onion_count = 1  # keys each side
         self.ghosts: list[tuple[str, dict[str, np.ndarray]]] = []  # (token, joint positions) per neighbour key
         self.ghost_poses: list[tuple[str, dict, float]] = []  # (token, euler, key time) for the skin ghosts
-        self.part: str | None = None  # the control picked last
+        self.part: Any = None  # the control picked last
         self.joint: str | None = None  # and the joint that turns for it (the Muscles section lists its muscles)
-        self._ring0: dict[str, float] = {}  # where each turn ring stood when the drag began
+        self._ring0: dict[str, Any] = {}  # where each turn ring stood when the drag began
         self.face_try: dict[str, float] = {}  # face shapes the head window is trying, not keyed yet
         self.flesh_on = True
         self.flesh: LiveSkin | None = None
@@ -1364,7 +1365,7 @@ class RigControls:
 
     def apply_pose(self, label: str, amount: float = 1.0, source: str | None = None) -> None:
         if self.name and label:
-            args = {"amount": float(amount)} if amount < 1.0 else {}
+            args: dict[str, Any] = {"amount": float(amount)} if amount < 1.0 else {}
             if source and source != self.name:
                 args["source"] = source
             self.w._graph_edit("char_rig_apply_pose", name=self.name, pose_name=label, time=self.time(), **args)

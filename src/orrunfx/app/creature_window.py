@@ -68,7 +68,7 @@ class CreatureWindow(DLG.GlassDialog):
         self.setModal(False)
         self.setWindowTitle("Make It Posable")
         self.name: str | None = None
-        self.made: dict[str, Any] | None = None  # its joints, when it was made from a ready skeleton
+        self.made: Any = None  # its joints, when it was made from a ready skeleton
         self.motions: list[dict] = []
         self.source, self.file, self.skeleton, self.turn, self.tall, self.muscles = FILE, "", "quadruped", 0, 0.0, True
         self.joint, self.mirror, self.moving = "", True, False
@@ -78,11 +78,11 @@ class CreatureWindow(DLG.GlassDialog):
         self._rest: tuple | None = None
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 4, 12, 10)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        lay.addWidget(self.scroll, 1)
+        self.scroller = QScrollArea()
+        self.scroller.setWidgetResizable(True)
+        self.scroller.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.scroller.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        lay.addWidget(self.scroller, 1)
         self.resize(480, 600)
 
     # -- whose ------------------------------------------------------------------------------------------------------------
@@ -138,7 +138,7 @@ class CreatureWindow(DLG.GlassDialog):
         self._ask()
         if self.moving and self.made is None:
             self._stop_moving()
-        at = self.scroll.verticalScrollBar().value()
+        at = self.scroller.verticalScrollBar().value()
         page = QWidget()
         self.v = QVBoxLayout(page)
         self.v.setContentsMargins(0, 0, 8, 0)
@@ -151,8 +151,8 @@ class CreatureWindow(DLG.GlassDialog):
             self.v.addWidget(_faint(f"{self.name} has bones already. Pick something else below to make it posable."))
         self._new()
         self.v.addStretch(1)
-        self.scroll.setWidget(page)
-        self.scroll.verticalScrollBar().setValue(at)
+        self.scroller.setWidget(page)
+        self.scroller.verticalScrollBar().setValue(at)
         self.setWindowTitle(f"{self.name}: bones" if self.made or self.motions else "Make It Posable")
         if self.moving:
             self._show_rest()

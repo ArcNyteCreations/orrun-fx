@@ -8,6 +8,7 @@ so nobody needs to know it: pose the body, press Here, say how much."""
 
 from __future__ import annotations
 
+from typing import Any
 from functools import partial
 
 from PySide6.QtCore import QSignalBlocker, Qt
@@ -64,23 +65,23 @@ class DriverWindow(DLG.GlassDialog):
         self.setModal(False)
         self.setWindowTitle("Shapes and Drivers")
         self.name: str | None = None
-        self.c = None
+        self.c: Any = None
         self.shapes: dict = {}
         self.drivers: list[dict] = []
         self.opened: set[str] = set()
         self.sliders: dict[str, QSlider] = {}
         self.says: dict[str, QLabel] = {}
-        self.bump = {"joint": "l_uparm", "side": "front", "push": 1.0, "radius": 8.0, "name": ""}  # centimetres
+        self.bump: dict[str, Any] = {"joint": "l_uparm", "side": "front", "push": 1.0, "radius": 8.0, "name": ""}  # centimetres
         self.pose_file: float | None = None  # the frame a body was last written at
         lay = QVBoxLayout(self)
         lay.setContentsMargins(12, 4, 12, 10)
         self.note = _faint("Pick a person to add shapes and drivers.")
         lay.addWidget(self.note)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setFrameShape(QScrollArea.Shape.NoFrame)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        lay.addWidget(self.scroll, 1)
+        self.scroller = QScrollArea()
+        self.scroller.setWidgetResizable(True)
+        self.scroller.setFrameShape(QScrollArea.Shape.NoFrame)
+        self.scroller.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        lay.addWidget(self.scroller, 1)
         self.resize(620, 680)
         win.slider.valueChanged.connect(lambda _v: self.isVisible() and self.follow())
 
@@ -116,12 +117,12 @@ class DriverWindow(DLG.GlassDialog):
         why = self._ask()
         self.note.setText(why)
         self.note.setVisible(bool(why))
-        self.scroll.setVisible(not why)
+        self.scroller.setVisible(not why)
         self.setWindowTitle(f"{self.name}: shapes and drivers" if not why else "Shapes and Drivers")
         self.sliders, self.says = {}, {}
         if why:
             return
-        at = self.scroll.verticalScrollBar().value()
+        at = self.scroller.verticalScrollBar().value()
         page = QWidget()
         self.v = QVBoxLayout(page)
         self.v.setContentsMargins(0, 0, 8, 0)
@@ -138,8 +139,8 @@ class DriverWindow(DLG.GlassDialog):
         row.addStretch(1)
         self.v.addLayout(row)
         self.v.addStretch(1)
-        self.scroll.setWidget(page)
-        self.scroll.verticalScrollBar().setValue(at)
+        self.scroller.setWidget(page)
+        self.scroller.verticalScrollBar().setValue(at)
 
     def follow(self) -> None:
         """The playhead moved: the numbers of that frame."""

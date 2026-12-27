@@ -130,7 +130,7 @@ class BonePose:
             (Rt, _), (Rs, ts) = out[f"{s} thigh"], out[f"{s} shank"]
             bend = np.degrees(np.arccos(np.clip((np.trace(Rt.T @ Rs) - 1) / 2, -1, 1)))
             w = np.clip((bend - SINKS[0]) / (SINKS[1] - SINKS[0]), 0, 1)
-            into = (k["knee"] - k["cap"]) * [0, 1, 1]  # square to the knee's axis
+            into = (k["knee"] - k["cap"]) * np.array([0, 1, 1])  # square to the knee's axis
             out[f"{s} kneecap"] = (Rs, ts + SINK * w * w * (3 - 2 * w) * (Rs @ into))
         return out
 

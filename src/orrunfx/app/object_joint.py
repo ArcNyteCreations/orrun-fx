@@ -80,7 +80,7 @@ def gizmo(win, key: str | None) -> ObjectJointGizmo | None:
     """The handle of the joint of what is selected, at the frame on screen."""
     data = win.engine.scene.graph
     c = next((c for c in CN.rows(data, key) if c["type"] == "joint" and not c.get("mute")), None) if key and data else None
-    if c is None:
+    if c is None or key is None:
         return None
     at = win.engine._places(float(win.slider.value()))
     return ObjectJointGizmo(key, c, {p: at.number(key, c, p) for p in ("value", "value_2", "value_3")}, at.hung(key))

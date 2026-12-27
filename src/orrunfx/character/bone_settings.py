@@ -7,6 +7,7 @@
 A bendy bone's numbers can be keyed: channels ``bendy:<joint>.<setting>``."""
 
 from __future__ import annotations
+from typing import Any
 
 import numpy as np
 
@@ -158,7 +159,7 @@ def bent(c, ch, world, t: float) -> np.ndarray | None:
             back = np.linalg.inv(M[i])
             near = []
             for k, far in ((before, 0.0), (after, 1.0)):
-                m = None if k is None else back @ M[k]
+                m: Any = None if k is None else back @ M[k]
                 near.append(None if k is None else BB.Beside(m[:3, 3] + far * m[:3, 1] * B.lengths[k], BC.turn_of(m), k in soft))
             ends.append(BB.pieces(long, own, *near))
         move = pose[i] @ ends[1] @ np.linalg.inv(ends[0]) @ np.linalg.inv(pose[i])  # of the straight skin, one for each end of a piece

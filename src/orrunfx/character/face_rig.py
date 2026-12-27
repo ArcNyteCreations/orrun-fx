@@ -170,7 +170,8 @@ def places(face) -> dict[str, int]:
     up, low, chin = middle("mouthRollUpper", "mouthShrugUpper"), middle("mouthRollLower", "mouthShrugLower"), face.index.get("jawOpen")
     mid = 0.5 * (eyes[0] + eyes[1])
     lips = [mid - [0, 0, 1.0 * apart] if up is None else up, mid - [0, 0, 1.15 * apart] if low is None else low]
-    out["brows"] = nearest([0, 0, (middle("browInnerUp") if "browInnerUp" in face.index else mid + [0, 0, 0.35 * apart])[2]])
+    brows = middle("browInnerUp")
+    out["brows"] = nearest([0, 0, (brows if brows is not None else mid + [0, 0, 0.35 * apart])[2]])
     out["upper_lip"], out["lower_lip"] = (nearest([0, 0, p[2] + d * apart]) for p, d in zip(lips, (0.06, -0.06), strict=True))
     out["mouth"] = nearest([0, 0, 0.5 * (lips[0][2] + lips[1][2])])
     far = rest[np.linalg.norm(shapes[chin], axis=1).argmax()] if chin is not None else mid - [0, 0, 1.7 * apart]

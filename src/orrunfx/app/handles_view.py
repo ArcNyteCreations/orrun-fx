@@ -227,7 +227,7 @@ class Drag:
 
     def __init__(self, gizmo: Gizmo, part: str, camera, h: int, ray, mouse):
         self.g, self.part, self.camera = gizmo, part, camera
-        self.desc0 = dict(gizmo.part_desc(part) if hasattr(gizmo, "part_desc") else gizmo.desc)
+        self.desc0 = dict(own(part) if (own := getattr(gizmo, "part_desc", None)) else gizmo.desc)
         self.h = h
         self.mouse0 = np.array([mouse[0], mouse[1]], float)
         self.unit = gizmo.unit(camera, h)

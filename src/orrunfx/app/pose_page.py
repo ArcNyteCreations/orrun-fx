@@ -174,10 +174,10 @@ class PosePage(QWidget):
         self.who = QLabel()
         self.who.setObjectName("title")
         outer.addWidget(self.who)
-        self.scroll = QScrollArea()
-        self.scroll.setWidgetResizable(True)
-        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        outer.addWidget(self.scroll, 1)
+        self.scroller = QScrollArea()
+        self.scroller.setWidgetResizable(True)
+        self.scroller.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        outer.addWidget(self.scroller, 1)
         self.joints = JointTree()  # kept from one building of the page to the next, with what is open in it
         self.joints.picked.connect(lambda j: self.win.rig.pick(j), Qt.ConnectionType.QueuedConnection)  # (the page is built anew by it)
         self.joints.asked.connect(self._joint_menu)
@@ -193,7 +193,7 @@ class PosePage(QWidget):
         if about == self._about and name is not None and self._typing():
             self.follow()
             return
-        at = self.scroll.verticalScrollBar().value() if self._about and self._about[2] == name else 0
+        at = self.scroller.verticalScrollBar().value() if self._about and self._about[2] == name else 0
         self._about = about
         self.turn_rows, self.sliders = {}, {}
         for tree in (self.joints, weights.tree):
@@ -228,12 +228,12 @@ class PosePage(QWidget):
             if not rig.painting():
                 rig_lens.fill(self.win, name, obj, self.lay)
         self.lay.addStretch(1)
-        old = self.scroll.takeWidget()
-        self.scroll.setWidget(page)
+        old = self.scroller.takeWidget()
+        self.scroller.setWidget(page)
         if old is not None:
             old.deleteLater()
         self.lay.activate()
-        self.scroll.verticalScrollBar().setValue(at)
+        self.scroller.verticalScrollBar().setValue(at)
         self.follow()
 
     def _thing(self):
@@ -336,7 +336,7 @@ class PosePage(QWidget):
             menu.addSeparator()
         new = menu.addAction("New Group from the Picked Control…")
         new.setEnabled(joint is not None)
-        new.triggered.connect(lambda: self.new_group(joint))
+        new.triggered.connect(lambda: self.new_group(joint or ""))
         for word, run in (("Work on Only", lambda g: self._setup(solo=g)), ("Take Apart", self._ungroup)):
             m = menu.addMenu(word)
             m.setEnabled(bool(mine))
@@ -630,7 +630,7 @@ class PosePage(QWidget):
         """What the picked bone follows, points at or keeps to, on top of its keys."""
         rig = self.win.rig
         joint = rig.joint_of(rig.part) if rig.part else None
-        if joint in rig.lim.sk.joints:
+        if joint is not None and joint in rig.lim.sk.joints:
             self.lay.addWidget(_head("Constraints"))
             bone_panel.section(self.win, joint, self.lay)
             self._in_chain(joint)

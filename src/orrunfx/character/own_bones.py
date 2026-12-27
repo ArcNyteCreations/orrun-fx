@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -119,7 +120,7 @@ def read_rig(path: str | Path, turn: int = 0, look: Path | None = None) -> tuple
     clips = {}
     for name in doc.clips or [""]:
         d = doc if len(doc.clips) < 2 else read(path, None, name)
-        s = d.nodes[main].data
+        s: Any = d.nodes[main].data
         if s.local.ndim == 3 or still(s.local):
             continue
         clips[name or "motion"] = G @ d.world(main) @ s.posed()
@@ -272,7 +273,7 @@ def _smoothest(e: np.ndarray) -> np.ndarray:
 def save_clips(package: str | Path, fps: float, clips: dict[str, tuple[np.ndarray, np.ndarray]]) -> None:
     names = list(clips)
     np.savez_compressed(Path(package).with_name(CLIPS), names=np.array(names), fps=float(fps),
-                        **{f"q{k}": clips[n][0].astype(np.float32) for k, n in enumerate(names)},
+                        **{f"q{k}": clips[n][0].astype(np.float32) for k, n in enumerate(names)},  # ty: ignore[invalid-argument-type]
                         **{f"root{k}": clips[n][1].astype(np.float32) for k, n in enumerate(names)})  # fmt: skip
 
 

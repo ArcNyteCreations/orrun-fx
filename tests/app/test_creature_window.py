@@ -45,7 +45,7 @@ def settle(w):
 
 
 def got(w, kind, name):
-    b = w.creature_window.scroll.findChild(kind, name)
+    b = w.creature_window.scroller.findChild(kind, name)
     assert b is not None, name
     return b
 
@@ -126,7 +126,7 @@ def test_a_rigged_file_plays_from_the_window(w, tmp_path):
     from pathlib import Path
 
     sys.path.insert(0, str(Path(__file__).parents[1] / "character"))
-    from test_creatures import rigged
+    from test_make_posable import rigged
 
     rigged(tmp_path / "worm.glb")
     w.creature_window.choose(str(tmp_path / "worm.glb"))

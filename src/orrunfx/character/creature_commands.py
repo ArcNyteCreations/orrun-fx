@@ -186,10 +186,10 @@ class CreatureCommands:
         if off > 0.002:
             notes.append(f"the file also slides or stretches single bones, which a body here does not do: up to {1000 * off:.0f} mm away from the file")
         self.create_object("character", name, package=package, tier=tier, position=list(position or [0.0, 0.0, 0.0]))
-        came = self._undo[-1]
+        came = self._undo[-1]  # ty: ignore[missing-attribute]
         if clips and motion != "none":
             self.play_own_motion(name, motion or next(iter(clips)))
-            self._undo[:] = [*(x for x in self._undo[:-1] if x is not came), came]  # one step, however many old ones a full history dropped
+            self._undo[:] = [*(x for x in self._undo[:-1] if x is not came), came]  # ty: ignore[missing-attribute]  # one step, however many old ones a full history dropped
         self._creator_label(f"import rigged {name}")
         return {"name": name, "package": package, "joints": len(rig.names), "motions": {k: len(q) for k, (q, _r) in clips.items()}, "off_mm": round(1000 * off, 2), "notes": notes}
 
@@ -228,8 +228,8 @@ class CreatureCommands:
         if np.linalg.norm(gone) > 0.05 * max(float(np.ptp(lim.bind[:, 2, 3])), 1e-6):
             r[:, :2] += turns[:, None] * gone
         t = (float(start) + at) / show
-        new = [{"time": float(a), "pose": p, "root": [float(v) for v in b]} for a, p, b in zip(t, _key_poses(lim, Q, True), r, strict=True)]
-        old = [{"time": k.time, "pose": k.pose, "root": k.root} for k in c.keys if not t[0] - 1e-6 <= k.time <= t[-1] + 1e-6]
+        new: list[dict] = [{"time": float(a), "pose": p, "root": [float(v) for v in b]} for a, p, b in zip(t, _key_poses(lim, Q, True), r, strict=True)]
+        old: list[dict] = [{"time": k.time, "pose": k.pose, "root": k.root} for k in c.keys if not t[0] - 1e-6 <= k.time <= t[-1] + 1e-6]
         self._tools_write(f"{motion} on {name}", c, keys=sorted([*old, *new], key=lambda k: k["time"]))
         _warm_key_reach(lim, [k["pose"] for k in new])
         return {"name": name, "motion": motion, "keys": len(new), "start": float(start), "end": float(start + at[-1])}

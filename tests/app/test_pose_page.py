@@ -386,9 +386,9 @@ def test_the_joint_list_opens_finds_and_picks(w, app, monkeypatch):
     r.pick("l_index2")  # picked on the body, it opens in the list
     app.processEvents()
     assert t.items["l_wrist"].isExpanded() and t.tree.currentItem() is t.items["l_index2"]
-    t.find.setText("knee")
+    t.finder.setText("knee")
     assert {j for j, i in t.items.items() if not i.isHidden() and "knee" in i.text(0).lower()} == {"l_lowleg", "r_lowleg"} and t.items["l_wrist"].isHidden()
-    t.find.setText("")
+    t.finder.setText("")
     assert not t.items["l_wrist"].isHidden()
     r.lead("l_arm", 1.0)
     settle(w, app, lambda: r.led["l_arm"] == 1.0)

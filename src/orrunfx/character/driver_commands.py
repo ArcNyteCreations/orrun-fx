@@ -126,8 +126,8 @@ class DriverCommands:
         except G.GraphError:
             return
         g._store_keys(g._mut(node), chan, [])
-        self._publish_graph(g)  # type: ignore[attr-defined]
-        self._invalidate()  # type: ignore[attr-defined]
+        self._publish_graph(g)  # ty: ignore[missing-attribute]
+        self._invalidate()  # ty: ignore[missing-attribute]
 
     @staticmethod
     def _driver(c, id: str) -> dict:

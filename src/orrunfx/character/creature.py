@@ -165,7 +165,7 @@ def _feet(js, up, P, room: Inside, mid: float, lo, hi) -> float | None:
         out = []
         for i in range(1, many + 1):
             c = np.argwhere(ids == i)
-            out.append((room.lo[:2] + (c.mean(0) + 0.5) * room.h, len(c), room.lo[1] + (c[:, 1].max() + 1) * room.h))
+            out.append((room.lo[:2] + (c.mean(0) + 0.5) * room.h, len(c), room.lo[1] + (np.max(c[:, 1]) + 1) * room.h))
         return room.lo[2] + (k + 0.5) * room.h, out
 
     found = None
@@ -397,6 +397,7 @@ def made(name: str, plan, points: np.ndarray, tris: np.ndarray, room: Inside | N
 
     room = room or inside(points, tris)
     ch = build_plan(Plan(name, settled(copy.deepcopy(plan.joints))), muscles=muscles, skin=False, ligaments=False).character
+    assert ch is not None
     who, w = shares(points, tris, ch.skeleton, room)
     fat = float(ch.fat_layer.default) if ch.fat_layer else 0.004
     ch.body = Body(np.asarray(points, float), np.full(len(tris), 3, np.int64), np.asarray(tris, np.int64).ravel(), who, w,

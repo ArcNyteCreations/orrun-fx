@@ -208,7 +208,7 @@ class _One(QWidget):
             line.addWidget(w, 1 if isinstance(w, QComboBox | QDoubleSpinBox) else 0)
         if s in BC.KEYED and not (s == "time" and self.v[s] is None):
             line.addWidget(_Key(self, s).button)
-        elif not isinstance(line.itemAt(line.count() - 1).widget(), QComboBox | QDoubleSpinBox):
+        elif not isinstance(line.itemAt(line.count() - 1).widget(), QComboBox | QDoubleSpinBox):  # ty: ignore[missing-union-attribute]
             line.addStretch(1)
         return line
 
@@ -532,7 +532,7 @@ def made(win, joint: str, lay: QVBoxLayout) -> None:
         if yes and not held.count():
             held.addWidget(Made(win, joint))
         elif held.count():
-            held.itemAt(0).widget().setVisible(yes)
+            held.itemAt(0).widget().setVisible(yes)  # ty: ignore[missing-union-attribute]
 
     b.setChecked(bool(win.__dict__.get("_open_bone_made")))
     show(b.isChecked())

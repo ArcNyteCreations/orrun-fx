@@ -125,8 +125,8 @@ class _Names(ast.NodeTransformer):
     def __init__(self, names):
         self.names = names
 
-    def visit_Name(self, n):  # noqa: N802
-        return ast.Call(ast.Name("ch", ast.Load()), [ast.Constant(n.id)], []) if n.id in self.names else n
+    def visit_Name(self, node):  # noqa: N802
+        return ast.Call(ast.Name("ch", ast.Load()), [ast.Constant(node.id)], []) if node.id in self.names else node
 
 
 _EXPRESSIONS: dict = {}

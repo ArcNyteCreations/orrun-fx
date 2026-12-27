@@ -151,7 +151,7 @@ class Net:
 
     def __init__(self, ch):
         import scipy.sparse as sp
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
         from ..flesh.setup import triangles
 
@@ -160,7 +160,7 @@ class Net:
         self.at = np.asarray(ch.skeleton.bind, float)[:, :3, 3]
         _u, self.one = np.unique(np.round(self.x / 1e-6).astype(np.int64), axis=0, return_inverse=True)
         self.one = self.one.ravel()
-        n = int(self.one.max()) + 1
+        n = int(np.max(self.one)) + 1
         first = np.zeros(n, int)
         first[self.one[::-1]] = np.arange(len(self.x))[::-1]
         self.first = first  # a point of the body for each place
@@ -174,7 +174,7 @@ class Net:
         A.data[:] = 1.0
         self.mean = sp.diags(1 / np.maximum(np.asarray(A.sum(1)).ravel(), 1)) @ A
         self.edge = float(np.median(long)) if len(long) else 0.01
-        self.tree = cKDTree(self.x[first])
+        self.tree = KDTree(self.x[first])
 
     def bone(self, joint: str) -> int:
         return self.joints.index(joint)

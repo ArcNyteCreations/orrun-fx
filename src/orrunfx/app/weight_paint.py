@@ -7,6 +7,7 @@ Shift+F change size and strength, I picks the strongest bone under the mouse, X 
 
 from __future__ import annotations
 
+from typing import Any
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, QSignalBlocker, Qt
 from PySide6.QtWidgets import QCheckBox, QDialogButtonBox, QDoubleSpinBox, QGridLayout, QLabel, QSlider, QVBoxLayout, QWidget
@@ -41,20 +42,21 @@ class WeightPaint(QObject):
     def __init__(self, window):
         super().__init__(window)
         self.win, self.on = window, False
-        self.joint: str | None = None
+        self.joint: Any = None  # the picked bone's name
         self.how, self.radius, self.strength, self.value, self.mirror, self.through = "add", 0.03, 0.3, 1.0, False, False
         self.clothes, self._outfit = False, ({}, None)  # whether the clothes are shown over the skin, and what they are in this pose
-        self.net = self.ch = None
-        self.w = np.zeros((0, 0))  # every place's shares, as drawn
+        self.net: Any = None
+        self.ch: Any = None
+        self.w: Any = np.zeros((0, 0))  # every place's shares, as drawn
         self.name = ""
         self._stamp: tuple | None = None
         self._bones = np.zeros((0, 4, 4))
-        self._root = None
-        self._stroke: tuple[str, list] | None = None  # (how, rest points)
+        self._root: Any = None
+        self._stroke: Any = None  # (how, rest points)
         self._path: list[np.ndarray] = []
-        self._was: np.ndarray | None = None  # the shares before the stroke
+        self._was: Any = None  # the shares before the stroke
         self._dirty = np.zeros(0, int)
-        self._adjust: tuple | None = None
+        self._adjust: Any = None
         self._mouse = QPointF()
         self._hover = None  # (the point on the body, its rest point, the places round it, their parts)
         self.tree = JointTree("weights_joints")

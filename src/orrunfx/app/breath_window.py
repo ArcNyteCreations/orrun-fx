@@ -5,6 +5,7 @@ One big slider goes from asleep to gasping. The picture above it is the air in t
 breath, a sigh or a spoken line shows where it is. The rest is for who wants it: quicker, deeper, more chest or belly, how much shows."""
 
 from __future__ import annotations
+from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, Qt
@@ -83,7 +84,7 @@ class BreathWindow(DLG.GlassDialog):
         self.got: dict = {}
         self.sliders: dict[str, QSlider] = {}
         self.values: dict[str, QLabel] = {}
-        self.keys: dict[str, object] = {}
+        self.keys: dict[str, Any] = {}
         self._build()
         self.resize(560, 640)
         win.slider.valueChanged.connect(lambda _v: self.isVisible() and self.reload())

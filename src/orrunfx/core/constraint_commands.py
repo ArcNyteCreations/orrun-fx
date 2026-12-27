@@ -121,8 +121,8 @@ class ConstraintCommands:
             if now is None or now.parent != on or now.part != part:
                 self.attach_object([key], on, part=part, frame=frame)
             F = np.linalg.inv(self._places(frame).hung(key))
-            c = {"type": "joint", "id": CN.fresh_id(have, "joint"), "moves": moves, "anchor": [round(float(x), 6) for x in F[:3, :3] @ point + F[:3, 3]],
-                 "axis": [round(float(x), 6) for x in CN._unit(F[:3, :3] @ np.asarray(axis, float))]}  # fmt: skip
+            c: dict[str, Any] = {"type": "joint", "id": CN.fresh_id(have, "joint"), "moves": moves, "anchor": [round(float(x), 6) for x in F[:3, :3] @ point + F[:3, 3]],
+                 "axis": [round(float(x), 6) for x in np.asarray(CN._unit(F[:3, :3] @ np.asarray(axis, float)))]}  # fmt: skip
             if limits is not None or limits_2 is not None:
                 c |= {"limited": True, "lower": -CN.BIG, "upper": CN.BIG}
             if limits is not None:

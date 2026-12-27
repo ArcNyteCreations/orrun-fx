@@ -6,6 +6,7 @@ says what was clicked; the Pose page and the weight painter fill it."""
 
 from __future__ import annotations
 
+from typing import Any
 from dataclasses import dataclass
 
 from PySide6.QtCore import QPoint, QPointF, QSignalBlocker, Qt, Signal
@@ -52,13 +53,13 @@ class JointTree(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
-        self.find = QLineEdit()
-        self.find.setObjectName(f"{name}_find")
-        self.find.setPlaceholderText("Find a joint")
-        self.find.setClearButtonEnabled(True)
-        self.find.setAccessibleName("Find a joint")
-        self.find.textChanged.connect(self._filter)
-        lay.addWidget(self.find)
+        self.finder = QLineEdit()
+        self.finder.setObjectName(f"{name}_find")
+        self.finder.setPlaceholderText("Find a joint")
+        self.finder.setClearButtonEnabled(True)
+        self.finder.setAccessibleName("Find a joint")
+        self.finder.textChanged.connect(self._filter)
+        lay.addWidget(self.finder)
         self.tree = _Tree()
         self.tree.setStyleSheet("QTreeWidget::item { padding: 1px 2px; min-height: 18px; }")
         self.tree.setObjectName(f"{name}_tree")
@@ -80,7 +81,7 @@ class JointTree(QWidget):
         lay.addWidget(self.tree)
         self.rows: list[Row] = []
         self.items: dict[str, QTreeWidgetItem] = {}
-        self.shut: set[str] | None = None  # rows closed by hand; None: not filled yet
+        self.shut: Any = None  # rows closed by hand; None: not filled yet
 
     def fill(self, rows: list[Row], on: str | None, shut=()) -> None:
         """Show ``rows`` (a parent before what hangs from it), with ``on`` picked. ``shut``: rows closed the first time."""
@@ -104,11 +105,11 @@ class JointTree(QWidget):
                     it.setToolTip(0, r.joint)
                     (up.addChild if up is not None else self.tree.addTopLevelItem)(it)
                     self.items[r.joint] = it
-                self._filter(self.find.text())
+                self._filter(self.finder.text())
                 self.tree.verticalScrollBar().setValue(at)
             now = self.items.get(on or "")
             if now is not self.tree.currentItem():
-                self.tree.setCurrentItem(now)
+                self.tree.setCurrentItem(now)  # ty: ignore[invalid-argument-type]
                 if now is not None:
                     self.tree.scrollToItem(now)
             up = now.parent() if now is not None else None
@@ -118,7 +119,7 @@ class JointTree(QWidget):
                 up = up.parent()
 
     def _opened(self, it, on: bool) -> None:
-        if not self.find.text():
+        if not self.finder.text():
             (self.shut.discard if on else self.shut.add)(it.data(0, ROLE))
 
     def _filter(self, text: str) -> None:

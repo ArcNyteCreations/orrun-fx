@@ -94,7 +94,7 @@ def _drawn(kind: str, p: Place) -> np.ndarray:
     if kind == "cross":
         return np.concatenate([_chain([p.centre - big * w, p.centre + big * w]) for w in (p.across, p.ahead)])
     if kind == "dot":
-        return _oval(Place(p.centre, p.across, p.ahead, p.along, (0.35 * big,) * 2), n=12)
+        return _oval(Place(p.centre, p.across, p.ahead, p.along, (0.35 * big, 0.35 * big)), n=12)
     if kind == "body":  # wide, with room round it
         return _oval(p, grow=1.35)
     return _oval(p, n=ROUND if big > 0.03 else 16)
@@ -209,7 +209,7 @@ def _places(lim) -> dict[str, tuple[str, Place]]:
                 across = np.cross(ahead, up)
                 x, y = (pts - at) @ across, (pts - at) @ ahead
                 at = at + across * (x.min() + x.max()) / 2 + ahead * (y.min() + y.max()) / 2
-                at[2] = pts[:, 2].min() + 0.002 * k
+                at[2] = float(np.min(pts[:, 2])) + 0.002 * k
                 half = (0.5 * np.ptp(x) + 2 * air, 0.5 * np.ptp(y) + 2 * air)
             else:
                 half = (0.05 * k, 0.05 * k)
@@ -222,24 +222,24 @@ def _places(lim) -> dict[str, tuple[str, Place]]:
                 x, y = pts @ across, pts @ ahead
                 mid = across * (x.min() + x.max()) / 2 + ahead * (y.min() + y.max()) / 2
                 if kind == "head":
-                    out[c.joint] = (kind, Place(mid + up * (pts[:, 2].max() + 0.035 * k), across, ahead, up, (0.5 * np.ptp(x),) * 2))
+                    out[c.joint] = (kind, Place(mid + up * (float(np.max(pts[:, 2])) + 0.035 * k), across, ahead, up, (0.5 * np.ptp(x), 0.5 * np.ptp(x))))
                     continue
                 chin = pts[pts @ ahead > y.max() - 0.05 * k]
-                low = chin[:, 2].min()
+                low = float(np.min(chin[:, 2]))
                 out[c.joint] = (kind, Place(mid + up * low, across, ahead, up, (0.42 * np.ptp(x), 0.5 * np.ptp(y) + 1.5 * air)))
                 continue
         if kind == "lift":  # on the front of the shoulder, off the skin
             at = 0.5 * (t[j] + t[below[0]]) if below else t[j]
             pts = skin.points[np.linalg.norm((skin.points - at) @ np.stack([across, along], 1), axis=1) < 0.02 * k]
             out_to = float(((pts - at) @ front).max()) if len(pts) else 0.05 * k
-            out[c.joint] = (kind, Place(at + front * (out_to + 3 * air), _unit(np.cross(front, up)), front, up, (0.035 * k,) * 2))
+            out[c.joint] = (kind, Place(at + front * (out_to + 3 * air), _unit(np.cross(front, up)), front, up, (0.035 * k, 0.035 * k)))
             continue
         got = skin.slice(near, at, along, across, ahead, thick)
         if got is None:
-            half = (max(c.size, 0.012 * k),) * 2
+            half = (max(c.size, 0.012 * k), max(c.size, 0.012 * k))
         else:
-            at, half = got[0], tuple(max(h, 0.005 * k) + (air if not c.group.endswith("hand") else 0.4 * air) for h in got[1])
-            half = (max(half[0], 0.6 * half[1]), max(half[1], 0.6 * half[0]))
+            at, (a, b) = got[0], (max(h, 0.005 * k) + (air if not c.group.endswith("hand") else 0.4 * air) for h in got[1])
+            half = (max(a, 0.6 * b), max(b, 0.6 * a))
         out[c.joint] = (kind, Place(at, across, ahead, along, half))
     return out
 

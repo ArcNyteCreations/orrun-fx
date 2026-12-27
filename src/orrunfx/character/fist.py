@@ -9,6 +9,7 @@ meets, and the thumb is laid on the closed fingers. Worked out once per body and
 from __future__ import annotations
 
 from collections import OrderedDict
+from typing import Any
 
 import numpy as np
 
@@ -107,9 +108,9 @@ class Skin:
     """Some of a hand's skin to press against: how far outside it a point is."""
 
     def __init__(self, points, normals):
-        from scipy.spatial import cKDTree
+        from scipy.spatial import KDTree
 
-        self.p, self.n, self.tree = points, normals, cKDTree(points)
+        self.p, self.n, self.tree = points, normals, KDTree(points)
 
     def off(self, x, near: int = 4) -> np.ndarray:
         """(n,): the distance of points out from the skin [m], below 0 inside it."""
@@ -122,7 +123,7 @@ class Skin:
 
 def _close(h: Hand, q, f: str) -> np.ndarray:
     """A finger rolled shut: middle and tip joint first, then the knuckle, each as far as the flesh lets it."""
-    ks = [h.index(f"{f}{k}", "flexion") for k in "123"]
+    ks: Any = [h.index(f"{f}{k}", "flexion") for k in "123"]
     p0 = h.posed(np.zeros_like(q))[0][0]
     palm = h.part == "palm"
     skin = Skin(p0[palm], h.normals(p0)[palm])

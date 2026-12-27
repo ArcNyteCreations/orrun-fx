@@ -279,7 +279,7 @@ class FleshCommands:
                     progress.report(i * n + k, len(moves) * n, f"{check.MOVES[m][0]}: {k} of {n}")
 
                 try:
-                    r = check.run(solver, m, int(frames), say)
+                    r: dict[str, Any] = check.run(solver, m, int(frames), say)
                 except RuntimeError:  # out of range: a finding like any other, and the other poses still run
                     r = {"move": m, "misses": ["broke_down"]}
                 also = None

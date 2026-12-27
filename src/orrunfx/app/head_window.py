@@ -390,7 +390,7 @@ class HeadWindow(DLG.GlassDialog):
     def person(self):
         return next((c for c in self.win.engine.scene.characters if c.name == self.name), None)
 
-    def open(self, name: str | None) -> None:
+    def open(self, name: str | None) -> None:  # ty: ignore[incompatible-method-override]
         self.show()
         self.pick(name)
         self.raise_()
@@ -467,7 +467,7 @@ class HeadWindow(DLG.GlassDialog):
         for g in (self.shelf, self.mouths):
             while (it := g.takeAt(0)) is not None:
                 if it.widget() is not None:
-                    it.widget().deleteLater()
+                    it.widget().deleteLater()  # ty: ignore[missing-union-attribute]
         self.tiles = {}
         every = {"expression": [*self.ready["expressions"], *self.ready["own"]], "mouth": list(self.ready["mouths"])}
         for (kind, names), g in zip(every.items(), (self.shelf, self.mouths), strict=True):
