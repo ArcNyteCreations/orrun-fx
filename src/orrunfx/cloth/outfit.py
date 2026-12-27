@@ -40,10 +40,10 @@ NECKLINES = ("round", "v", "boat")
 FITS = ("fitted", "regular", "loose")
 # how much further round than the body (and what is worn under it) each kind of cut is [m], as tailors' tables give it
 EASE = {
-    "chest": {"fitted": 0.05, "regular": 0.10, "loose": 0.20},
+    "chest": {"fitted": 0.05, "regular": 0.12, "loose": 0.20},
     "waist": {"fitted": 0.05, "regular": 0.12, "loose": 0.26},
     "hips": {"fitted": 0.05, "regular": 0.09, "loose": 0.20},
-    "armhole": {"fitted": 0.035, "regular": 0.05, "loose": 0.10},
+    "armhole": {"fitted": 0.035, "regular": 0.065, "loose": 0.10},
     "sleeve": {"fitted": 0.05, "regular": 0.07, "loose": 0.12},
     "wrist": {"fitted": 0.035, "regular": 0.06, "loose": 0.10},
     "leg": {"fitted": 0.04, "regular": 0.09, "loose": 0.18},
@@ -478,6 +478,11 @@ class Frame:
         """The left thigh's box at height z: centre |x| from the body axis, centre y, half width, half depth."""
         return self.leg[0], self.cy, self.leg[1], self.leg[2]
 
+    @property
+    def z_seat(self) -> float:
+        """Where the hips are widest, about: from there down a flared hem widens."""
+        return 0.6 * self.z_crotch + 0.4 * self.z_hip
+
     def body_radius(self, z: np.ndarray) -> np.ndarray:
         """Largest distance from the body axis of the torso, pelvis, neck and legs at each height (arms excluded, but for where they join)."""
         z = np.asarray(z, float)
@@ -677,7 +682,7 @@ class Block:
     scale: float = 1.0  # the wearer's height, 1 for 1.75 m
     side: tuple[tuple[float, float], tuple[float, float]] | None = None  # what bends the side seams in at the waist (None: straight)
     v_waist: float | None = None  # height of the wearer's waist on the pattern, once it is sewn
-    dart: tuple[float, float, float] | None = None  # of the four at the waist: height of its middle, width there, length
+    dart: dict[str, tuple[float, float, float]] = field(default_factory=dict)  # the two at the waist of the front and of the back: height of the middle, width there, length
 
     def half(self, v: float) -> float:
         """Half a panel's width at height ``v``, hem to armpit."""
@@ -688,15 +693,14 @@ class Block:
 
     def sewn(self, v: float) -> float:
         """How far round the top is at height ``v`` once its seams and darts are closed."""
-        at, wide, long = self.dart or (0.0, 0.0, 1.0)
-        return 4 * (self.half(v) - wide * max(0.0, 1.0 - abs(v - at) / (long / 2)))
+        return 4 * self.half(v) - 2 * sum(wide * max(0.0, 1.0 - abs(v - at) / (long / 2)) for at, wide, long in self.dart.values())
 
-    def darts(self, sides: tuple[int, ...] = (-1, 1)) -> list[tuple[float, float, float, float]] | None:
-        """``Panel.inner_darts`` of a front or back: one on each of these sides of its middle."""
-        if self.dart is None:
+    def darts(self, panel: str) -> list[tuple[float, float, float, float]] | None:
+        """``Panel.inner_darts`` of a front or back: one on each side of its middle."""
+        if panel.split("_")[0] not in self.dart:
             return None
-        at, wide, long = self.dart
-        return [(round(s * 0.48 * self.half(at), 5), at, wide, long) for s in sides]
+        at, wide, long = self.dart[panel.split("_")[0]]
+        return [(round(s * 0.48 * self.half(at), 5), at, wide, long) for s in {"front_l": (1,), "front_r": (-1,)}.get(panel, (-1, 1))]
 
     def bends(self, names: list[str]) -> list[tuple[float, float, float, float, float]]:
         """``Panel.curves`` for the side seams of a front or back with these edges (side: to +u, side_n: to -u, coming down)."""
@@ -718,7 +722,7 @@ class Block:
         return (self.va + self.hw * self.va / self.fh) if self.fh > 1e-6 else None
 
 
-MAIL_OPENS = 1.12  # mail hangs with its rings open this much across: it is cut that much narrower
+MAIL_OPENS = 1.32  # mail hangs with its rings this far open across, all but as far as they go: it is cut that much narrower
 LEAST_PUSH = 0.5  # a sleeve starts pushed together along the arm to no less than this share of its length
 SLIT = 0.02  # left open at the seam where a piece starts all but closed round what is under it [m]
 CUFF = 0.07  # how tall a cuff is, on a person 1.75 m tall [m]
@@ -733,9 +737,9 @@ BENDS = (0.15, 1 / 3, 0.5, 0.7)  # how far along a side seam its two ends can ke
 LEG_BENDS = (1 / 3,)  # a leg's seams stay plain: bent harder they cut into the inner thigh
 
 
-def least_curve(need: Callable, long: float, end: float, bends: tuple[float, ...] = BENDS) -> tuple[float, tuple[float, float], tuple[float, float]] | None:
+def least_curve(need: Callable, long: float, end: float, bends: tuple[float, ...] = BENDS, start: float | None = None) -> tuple[float, tuple[float, float], tuple[float, float]] | None:
     """The narrowest cubic that is nowhere narrower than ``need(v)``, from v = 0 up to ``long``, where it is ``end`` wide: how wide it
-    starts, and the two points (width, v) that bend it. None: there is none."""
+    starts (at most ``start``), and the two points (width, v) that bend it. None: there is none."""
     from scipy.optimize import linprog
 
     B = _cubic(np.linspace(0.0, 1.0, 40))
@@ -746,7 +750,7 @@ def least_curve(need: Callable, long: float, end: float, bends: tuple[float, ...
             if np.any(np.diff(v) <= 1e-4 * long):
                 continue
             w = np.gradient(v)
-            got = linprog(w @ B[:, :3], A_ub=-B[:, :3], b_ub=1e-6 + B[:, 3] * end - need(v), bounds=[(0, None)] * 3)
+            got = linprog(w @ B[:, :3], A_ub=-B[:, :3], b_ub=1e-6 + B[:, 3] * end - need(v), bounds=[(0, start), (0, None), (0, None)])
             if got.success and got.fun + w @ B[:, 3] * end < best - 1e-6:
                 best = float(got.fun + w @ B[:, 3] * end)
                 found = float(got.x[0]), (float(got.x[1]), a * long), (float(got.x[2]), (1.0 - c) * long)
@@ -843,18 +847,23 @@ def _shape(b: Block, p: Piece, f: Frame, z_hem: float, trunk: float, flare: floa
     if seat.any():
         round_it[seat] = np.maximum.accumulate(round_it[seat][::-1])[::-1]
     ease = np.interp(z, levels, [EASE[k][p.fit] for k in ("hips", "waist", "chest")])
-    need = (round_it + ease) / 4 + math.pi / 2 * trunk + flare * np.clip(f.z_hip - z, 0.0, None)
+    need = (round_it + ease) / 4 + math.pi / 2 * trunk + flare * np.clip(f.z_seat - z, 0.0, None)
     need /= opens
     need = np.minimum(need, np.where(z - z_hem > 0.8 * b.va, b.hw, np.inf))
-    got = least_curve(lambda v: np.interp(z_hem + v, z, need), b.va, b.hw)
+    darts = not p.quilt and opens == 1.0  # (they take in what the side seams can't, so the hem needn't swing out for the waist's sake)
+    got = least_curve(lambda v: np.interp(z_hem + v, z, need), b.va, b.hw, start=float(need[0]) + 0.005 if darts else None)
     if got is not None:
         b.fh, b.side = got[0] - b.hw, got[1:]
         # a side seam is one plain bend: what it can't take in at a narrow waist over wide hips, darts do
-        at = b.v_waist + (0.04 * b.scale if p.pockets else 0.0)  # (pockets lie below the waist)
-        long = min((0.18 if p.pockets else 0.28) * b.scale, 2 * (at - 0.04), 2 * (b.va - at - 0.02))
-        wide = min(b.half(at) - float(np.interp(z_hem + at, z, need)), 0.045 * b.scale, 0.2 * long)
-        if wide > 0.012 and not p.quilt and opens == 1.0:
-            b.dart = round(at, 5), round(wide, 5), round(long, 5)
+        if not darts:
+            return
+        for panel in ("front", "back"):
+            above = 0.03 * b.scale if p.pockets and panel == "front" else 0.0  # (the pockets lie below the waist)
+            at = b.v_waist + above
+            long = min((0.16 if above else 0.28) * b.scale, 2 * (at - 0.04), 2 * (b.va - at - 0.02))
+            wide = min(b.half(at) - float(np.interp(z_hem + at, z, need)), 0.05 * b.scale, 0.25 * long)
+            if wide > 0.012:
+                b.dart[panel] = round(at, 5), round(wide, 5), round(long, 5)
 
 
 def wrap_top(b: Block, prof: Profile, gap: float = 0.0) -> tuple[float, Callable, Callable]:
@@ -897,7 +906,7 @@ def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
     front = _wrap_panel("front", pts_common(b.depth_f), mat, f, True, R, b.apex, h, z_top)
     back = _wrap_panel("back", pts_common(b.depth_b), mat, f, False, R, b.apex, h, z_top)
     front.curves, back.curves = b.bends(names), b.bends(names)
-    front.inner_darts, back.inner_darts = b.darts(), b.darts()
+    front.inner_darts, back.inner_darts = b.darts("front"), b.darts("back")
     if float(z_of(np.array([0.0]))[0]) < 0.02:
         raise OutfitError(f"top: length {p.length!r} reaches the floor on this body")
     panels = [front, back]
