@@ -50,6 +50,26 @@ Lames at an elbow, knee or finger are parts of round surfaces about the joint's 
 far it bends; at the shoulder, wrist, neck and ankle they are parts of balls. Each takes its share of the turn. Pauldrons, tassets, fauld and
 mantle float: each frame they are moved off what lies under them, by the least turn and shift.
 
+## Sword and shield
+**In the app.** *Person > Armor > In the hands*: pick the hand and a new sword, a new shield or an object of the scene, then **Hold**. The fingers close on
+it and it moves with the hand. *From this frame on* takes it up (or, with **Let go**, puts it down) at the frame shown. Both weapons are nodes
+(Add > Geometry: *Sword*, *Shield*) whose shape, metals, paint, pattern, emblem and wear are settings.
+
+```python
+e.hold_object("Mara", "sword")                                     # a new one; or the id of an object in the scene
+e.hold_object("Mara", "shield", "left")                            # its straps are set to clear the arm and its armor
+e.hold_object("Mara", "torch1", at=[0, 0, 0.1], along=[0, 0, 1], radius=0.015)   # anything else: where its handle is, in its own metres
+e.hold_object("Mara", "shield1", "left", at=[0, 0.02, 0.38], along=[-1, 0, 0], front=[0, 0, -1], radius=0.012, lean=0)  # by its upper rim
+e.hold_object("Mara", "sword1", frame=40, from_here=True)          # taken up in the shot
+e.let_go("Mara", "right", frame=90, from_here=True)                # and put down
+```
+- A sword's point and a shield's top are +Z, a shield's face is -Y, and Position is the middle of the grip.
+- Known grips: both nodes, and the Library's estoc, katana, saber, mace, war hammer and kite shield. The dagger lies beside its sheath as one model, so say its grip.
+- The object is attached to the wrist ([ATTACH.md](ATTACH.md)) and the fingers are closed by an animation layer, *hold left* or *hold right*; change
+  or remove either with the tools for them. Each finger bends until its skin meets the handle, so it fits a child's hand too; a handle very thick for the hand
+  sinks into the root of the thumb by some millimetres. A shield also keeps the wrist straight.
+- A hold is not a two-handed grip, and a held sword pushes nothing in a simulation by itself.
+
 ## Rendering, exports, cloth
 - Pieces are named `Character.piece` (`Mara.left pauldron`), so object settings and looks of your own can be put on one.
 - Exports write the plates frame by frame, like the outfits. Skin and cloth well under plates are left out, and a loose top is

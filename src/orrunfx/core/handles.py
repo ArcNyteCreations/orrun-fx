@@ -142,6 +142,8 @@ HANDLES: dict[str, tuple[HandleSpec, ...]] = {
     "geometry_move": _MOVE,
     "field_move": _MOVE,
     "library_model": (_move("position", "Drag to move the model"), _turn("rotation", ("position",))),
+    "sword": (_move("position", "Drag to move the sword"), _turn("rotation", ("position",))),
+    "shield": (_move("position", "Drag to move the shield"), _turn("rotation", ("position",))),
     "transform_geometry": (
         HandleSpec("translate", "move", ("translate",), "Drag to move the geometry", origin=("pivot",)),
         HandleSpec("rotate", "rotate", ("rotate",), "Drag a ring to turn about that axis",

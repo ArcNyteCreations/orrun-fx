@@ -445,3 +445,15 @@ def s_edge(s: Solid, i: np.ndarray) -> np.ndarray:
 
     r = np.concatenate([x for x in loops(s.faces, len(s.skin))] or [np.zeros(0, int)])
     return KDTree(s.skin[r]).query(s.skin[i])[0] if len(r) else np.full(len(i), 1.0)
+
+
+def emblem(kind: str, big: float, u: np.ndarray, v: np.ndarray) -> np.ndarray:
+    """0 or more inside an emblem ``2 big`` tall, about metres from its outline. ``u``: to the side, ``v``: up."""
+    ray = lambda along, beside, long, wide: (wide * (1 - np.abs(along) / long) - np.abs(beside)) * long / np.hypot(long, wide)  # noqa: E731
+    if kind == "diamond":
+        return ray(v, u, big, 0.62 * big)
+    if kind == "cross":
+        arm = lambda along, beside: np.minimum(big - np.abs(along), big * (0.12 + 0.26 * (along / big) ** 2) - np.abs(beside))  # noqa: E731
+        return np.maximum(arm(v, u), arm(u, v))
+    s, d = (u + v) / np.sqrt(2), (u - v) / np.sqrt(2)
+    return np.stack([ray(v, u, big, 0.17 * big), ray(u, v, 0.9 * big, 0.17 * big), ray(s, d, 0.68 * big, 0.14 * big), ray(d, s, 0.68 * big, 0.14 * big)]).max(0)

@@ -206,6 +206,31 @@ def test_every_armor_control_is_one_command(page):
     assert not man(w).armor and p.armors.currentItem().data(Qt.ItemDataRole.UserRole) == "none"
 
 
+def test_hands_take_up_and_let_go(page):
+    w, p = page, page.person_panel
+    p.tabs.setCurrentIndex(5)
+    n = undo_steps(w)
+    assert p.held_note.text() == "Holds nothing" and not p.let_go_btn.isEnabled()
+    p.held.setCurrentIndex(p.held.findData("sword"))
+    p.hold_btn.click()
+    assert p.busy == "hold_object"
+    go(w)
+    assert undo_steps(w) == n + 1 and p.held_note.text().startswith("Holds ") and p.held_note.text() != "Holds nothing"
+    assert p.held.count() == 3 and man(w).layers[0]["name"] == "hold right"
+    p.hand.setCurrentIndex(p.hand.findData("left"))
+    p.hand.activated.emit(p.hand.currentIndex())
+    assert p.held_note.text() == "Holds nothing" and not p.let_go_btn.isEnabled()
+    p.hand.setCurrentIndex(p.hand.findData("right"))
+    p.hand.activated.emit(p.hand.currentIndex())
+    p.let_go_btn.click()
+    go(w)
+    assert undo_steps(w) == n + 2 and not man(w).layers and p.held_note.text() == "Holds nothing"
+    while undo_steps(w) > n:
+        w.undo()
+        go(w)
+    assert p.held.count() == 2
+
+
 def test_hair_and_beard(page):
     w, p = page, page.person_panel
     p.tabs.setCurrentIndex(2)

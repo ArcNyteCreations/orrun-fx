@@ -1151,7 +1151,13 @@ def a_benches(r, w):
                 box = r.choice([b for b in p.armor_pick.values() if b.isVisibleTo(p)])
                 box.setCurrentIndex(r.randrange(box.count()))
                 box.activated.emit(box.currentIndex())
-        elif k < 0.55:
+        elif k < 0.54 and p.person() is not None:  # something in a hand, or out of it
+            p.hand.setCurrentIndex(r.randrange(2))
+            p.hand.activated.emit(p.hand.currentIndex())
+            p.held.setCurrentIndex(r.randrange(max(p.held.count(), 1)))
+            p.hold_now.setChecked(r.random() < 0.5)
+            r.choice([p.hold_btn, p.let_go_btn]).click()
+        elif k < 0.57:
             r.choice(list(p.hair.values())).setValue(r.randint(0, 1000))
         elif k < 0.7:
             p.finder.setText(r.choice(["", "walk", "zzz"]))

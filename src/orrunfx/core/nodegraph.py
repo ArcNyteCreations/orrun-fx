@@ -2361,6 +2361,7 @@ from . import effect_nodes  # noqa: E402,F401  (registers the energy effect node
 from . import hit_nodes  # noqa: E402,F401  (registers Hits and Burst from Hits: docs/DESTRUCTION.md)
 from . import move_nodes  # noqa: E402,F401  (registers Move, from here to there: docs/MOVE.md)
 from . import model_nodes  # noqa: E402,F401  (registers the Library's ready-made models: docs/LIBRARY.md)
+from . import weapon_nodes  # noqa: E402,F401  (registers Sword and Shield: docs/ARMOR.md)
 from . import window_nodes  # noqa: E402,F401  (registers the windows: docs/WINDOWS.md)
 from ..rig import nodes as _rig_nodes  # noqa: E402,F401  (registers the Rig and Pose node types)
 from ..vehicle import nodes as _vehicle_nodes  # noqa: E402,F401  (registers Vehicle and Drive: docs/VEHICLES.md)
