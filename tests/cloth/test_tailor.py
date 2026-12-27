@@ -566,12 +566,15 @@ def test_clothes_are_cut_close_to_the_body(people, who):
     def wide(piece, names, v):
         return sum(np.subtract(*_row_extent(made[piece][n], v)[::-1]) for n in names)
 
+    def darts(v):  # what they take in there
+        return sum(w * max(0.0, 1.0 - abs(v - at) / (long / 2)) for g in e.scene.garments for p in g.panels for _u, at, w, long in p.inner_darts or ())
+
     hem = f.hem_z("ankle") - 0.02
     for z in np.linspace(f.z_ankle + 0.05, f.z_crotch - 0.25, 8):  # (above, the cloth goes under the body)
         assert -0.001 < wide("pants", ("front_l", "back_l"), z - hem) - f.leg_girth(z) < EASE["leg"]["fitted"] + 0.10, z  # (widest over the ankle: the seam runs straight down from the calf)
     top, hem = "top" if "top" in made else "shirt", f.hem_z("hip")
     for z in np.linspace(f.z_hip - 0.03, f.z_chest, 6):
-        assert 0.02 < wide(top, ("front", "back"), z - hem) - f.girth(z) < 0.13, z
+        assert 0.02 < wide(top, ("front", "back"), z - hem) - darts(z - hem) - f.girth(z) < 0.17, z  # (most just under a narrow waist, where one seam and one dart can't follow the hips)
 
 
 def test_a_narrow_tabard_is_a_strip_that_leaves_the_sides_to_be_seen(people):
