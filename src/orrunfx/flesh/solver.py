@@ -17,7 +17,7 @@ from ..solid.model import S_BOX, S_PLANE, SHAPE, shape_record
 from .model import GRAVITY, TissueModel, skinned
 from .muscles import effort_map, efforts
 from .setup import triangles
-from .skin import Bind, Relax
+from .skin import Bind, Over, Relax
 
 PARTS = 4  # calls per frame: bones move in a straight line within a call, so a frame is cut into smooth pieces
 CONTACT_K = 4000.0  # [N/m]
@@ -26,6 +26,7 @@ LISTS = 96  # contacts kept per triangle, point and edge: a collarbone's fold ne
 REST_MIN = 0.012  # [m] skin closer than this at rest does not push on itself
 FLOOR_MU = 0.5  # friction of skin on a floor or a box
 SWELL = 0.15  # the most a squeezed muscle pushes back, as a share of its volume
+LEANS = (0.3, 0.9)  # how much of the body's weight pulls from a new side, as a share: from here on more substeps, and here twice as many
 RAMP = 12  # frames to reach a first pose that is not the rest pose
 
 
@@ -46,6 +47,7 @@ class TissueSolver:
         self.inv = np.linalg.inv(np.asarray(ch.skeleton.bind, float))
         self.faces = triangles(ch)
         self.relax = Relax(self.rest, self.faces, reach=0.015)
+        self.over = Over(self.rest, self.faces, self.relax.weld, model.points)
         area, n = vertex_areas_normals(self.rest, self.faces)
         self.bind = Bind(self.rest, model.born, model.tet, -self.relax.together(n * area[:, None]))
         self.rig_names = [m.name for m in ch.muscles]
@@ -59,6 +61,8 @@ class TissueSolver:
         self.world = np.asarray(self.character.skeleton.bind, float).copy()
         self.goal, self.effort = self.world.copy(), np.zeros(len(self.rows), np.float32)
         self.goal_effort = self.effort.copy()
+        self.air, self.goal_air = np.zeros(2), np.zeros(2)  # litres breathed into the chest and the belly
+        self._air_set = None  # what the solver's rest shapes were made for
         self.x = self.rest.copy()
         self.v = np.zeros_like(self.rest)
         self.pushed = np.zeros_like(self.rest)  # what cloth presses on the skin [N]
@@ -78,7 +82,7 @@ class TissueSolver:
         c.newton_steps, c.cg_iterations = s.newton, s.cg
         c.carry, c.cmesh_mu = True, 0.0
         c.rest_min, c.contact_k, c.part = REST_MIN, CONTACT_K, PART
-        self.placed = self.model.pose(self.world)
+        self.placed = self.model.pose(self.world, self.air)
         self._solid_set = False
         if self.model.bust:
             self.model.bust.start()
@@ -90,6 +94,7 @@ class TissueSolver:
         self.chest_v = np.zeros((0, 3)) if v is None else np.asarray(v, float).copy()
 
     def after_restore(self) -> None:
+        self._air_set = None
         if self.model.bust:
             self.model.bust.v = self.chest_v.copy() if len(self.chest_v) else None
 
@@ -133,6 +138,19 @@ class TissueSolver:
         self.goal = np.asarray(world, float).copy()
         self.goal_effort = self.model.settings.flex * efforts(self.rows, self.rig_names, activation)
 
+    def set_breath(self, air) -> None:
+        """The air in the chest and in the belly [litres] at the end of the next frame (``breath.amounts``); None: no breathing."""
+        self.goal_air = np.zeros(2) if air is None else np.asarray(air, float)
+        if self.model.swell is None and self.goal_air.any():
+            from ..character.breath import swell_of
+
+            swell = swell_of(self.character)
+            if not swell.ok:
+                self.goal_air = np.zeros(2)
+                return
+            self.model.breathes(swell)
+            self.swell = swell.skin
+
     def step_frame(self) -> None:
         if not self._started:
             self._root = self._follow(self.goal)
@@ -143,11 +161,12 @@ class TissueSolver:
             touched = self._touched(self.model.pose(np.linalg.inv(self._root) @ self.goal)[0])
             goal = np.linalg.inv(self._root) @ self.goal
             far = np.abs(goal - self.world).max() > 1e-6 or self.goal_effort.any()
-            a, e = self.world, self.effort
+            a, e, air = self.world, self.effort, self.goal_air
+            far = far or air.any()
             self._size = 0.0
             for k in range(RAMP if far else 0):
                 w = smoothstep((k + 1) / RAMP)
-                self._advance(c, bend(a, goal, w, self.character.skeleton.parents), (1 - w) * e + w * self.goal_effort)
+                self._advance(c, bend(a, goal, w, self.character.skeleton.parents), (1 - w) * e + w * self.goal_effort, w * air)
             for k in range(RAMP if touched else 0):  # once it is there: on its way an arm may cross the floor it lies on
                 self._size = smoothstep((k + 1) / RAMP)
                 self._advance(c, self.world, self.effort)
@@ -158,7 +177,7 @@ class TissueSolver:
             old = self.x
         else:
             old = self.x
-            self._advance(c, np.linalg.inv(self._root) @ self.goal, self.goal_effort)
+            self._advance(c, np.linalg.inv(self._root) @ self.goal, self.goal_effort, self.goal_air)
         self.boxes_was = self.boxes.copy()
         self._read(c)
         self.v = (self.x - old) * self.fps if self.frame else np.zeros_like(self.x)
@@ -177,23 +196,36 @@ class TissueSolver:
         """The cloth's push on the tissue's nodes, in the body's own frame."""
         return np.asarray(self.bind.back @ (self.pushed @ self._root[:3, :3]))
 
+    def _steps(self, weight) -> int:
+        """Substeps for a part of a frame. ``weight``: what ``lean`` gives. Weight from another side than the body was made in moves
+        much flesh at once, and steps that do for a standing body left thighs and belly swinging without end when it lay down: that
+        takes twice as many, and there is no jump between the two."""
+        share = np.linalg.norm(weight, axis=1).sum() / (self.model.m.mass.sum() * np.linalg.norm(GRAVITY))
+        return max(1, round(self.model.settings.substeps * (1 + smoothstep(np.clip((share - LEANS[0]) / (LEANS[1] - LEANS[0]), 0, 1))) / PARTS))
+
     def _follow(self, world):
         """The body's own frame: where its root stood when the shot began. Tissue is solved near the origin, so a character
         far away loses no precision; travel within the shot is real motion."""
         return np.asarray(world, float)[self.model.bones.of["pelvis"]] @ self.model.bones.inv[self.model.bones.of["pelvis"]]
 
-    def _advance(self, c, world, effort) -> None:
-        s, old, e0 = self.model.settings, self.world, self.effort
+    def _advance(self, c, world, effort, air=None) -> None:
+        air0, air = self.air, self.air if air is None else air
+        if self.model.swell is not None and (self._air_set is None or np.abs(self._air_set - air).max() > 1e-5):
+            self.model.breathe(0.5 * (air0 + air) if self._air_set is not None else air)
+            c.set_rest()
+            self._air_set = np.array(air)
+        old, e0 = self.world, self.effort
         c.set_swell(self.swell)
         bust, push = self.model.bust, self._push_nodes() if self.pushed.any() else 0.0
         for k in range(PARTS):
-            nxt = self.model.pose(world if k == PARTS - 1 else blend(old, world, (k + 1) / PARTS))
+            nxt = self.model.pose(world if k == PARTS - 1 else blend(old, world, (k + 1) / PARTS), air0 + (air - air0) * (k + 1) / PARTS)
             w = (k + 0.5) / PARTS
             if len(c.shapes):
                 c.set_shapes(self._shapes((k + 1) / PARTS, self._size))
             c.set_activation(((1 - w) * e0 + w * effort)[: self.model.groups].astype(np.float32))
             c.set_kinematic(self.placed[0], nxt[0])
-            f = self.model.lean(self._root[:3, :3], self.gravity) + push
+            f = self.model.lean(self._root[:3, :3], self.gravity)
+            steps, f = self._steps(f), f + push
             if bust:
                 f = f + bust.carry(c, self.nodes, self.placed[0], nxt[0], 1 / self.fps / PARTS)
             c.set_external_forces(f)
@@ -201,8 +233,9 @@ class TissueSolver:
                 rate = self.fps * PARTS
                 c.set_collider_mesh(0.5 * (self.placed[1] + nxt[1]), None if self._solid_set else self.model.bone_tris, (nxt[1] - self.placed[1]) * rate)
                 self._solid_set = True
-            c.step(1 / self.fps / PARTS, max(1, s.substeps // PARTS))
+            c.step(1 / self.fps / PARTS, steps)
             self.placed = nxt
+        self.air = np.array(air)
         self.world, self.effort = np.asarray(world, float).copy(), np.asarray(effort, np.float32).copy()
         # every piece gives a little, and in a thin muscle by a joint that adds up: what it lost is asked back in the next frame
         lost = 1.0 - self.model.muscle_volumes(c.positions().astype(float))
@@ -213,8 +246,10 @@ class TissueSolver:
         if not np.isfinite(x).all():
             raise RuntimeError("the flesh simulation broke down (values out of range); try more substeps")
         self.nodes = x
-        p = skinned(self.rest, self.W, self.world @ self.inv)
-        p = self.relax(self.bind(x, p), self.model.settings.smooth)
+        rest = self.rest if self.model.swell is None else self.rest + self.swell @ self.air
+        p = skinned(rest, self.W, self.world @ self.inv)
+        p = self.relax.settle(self.bind(x, p), p, self.model.settings.smooth)
+        p = self.over(p, self.model.bones(self.world))
         R = self._root
         self.x = p @ R[:3, :3].T + R[:3, 3]
 

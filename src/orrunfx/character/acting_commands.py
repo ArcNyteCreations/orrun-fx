@@ -81,7 +81,7 @@ class ActingCommands:
 
         c = next((x for x in self.scene.characters if x.name == name), None)
         try:
-            return c is not None and M.body(_rig_limits(c.package)) is None
+            return c is not None and M.body(_rig_limits(c.package, c.limits)) is None
         except M.CantMove:
             return True
 
@@ -103,7 +103,7 @@ class ActingCommands:
         if c.blend not in ("limits", "channels"):
             if any(x < t - 1e-6 for x in times):
                 raise _err(f"{name} blends poses by {c.blend!r}: set blend to 'limits' first")
-        lim = _rig_limits(c.package)
+        lim = _rig_limits(c.package, c.limits)
         try:
             b = M.body(lim)
         except M.CantMove as e:
@@ -111,16 +111,14 @@ class ActingCommands:
         # layers go on playing on top of new keys, except the posture that belongs to the keys before
         bare = dataclasses.replace(c, layers=[x for x in c.layers if x["name"] == POSTURE])
         root = root_at(bare, t)
-        x, y, _z, yaw = root or (0.0, 0.0, 0.0, 0.0)
-        start = np.array([x, y]) + (M.rz(math.radians(yaw)) @ b.pelvis)[:2]
+        yaw = root[3] if root else 0.0
+        q = np.asarray(pose_dofs(lim, pose_at(bare, t, lim)), float).reshape(-1) if times else np.zeros(lim.D)
+        was = M.now(b, q, root)
+        start = np.round(was.pel[0, :2], 4)  # to a tenth of a millimetre: keys are rounded, and put on again it must not creep
         fresh = not times or (clean and min(times) >= t - 1e-6)
         if fresh:
             was = M.stand_at(b, "stand", start, math.radians(yaw))
             q = np.zeros(lim.D)
-        else:
-            q = np.asarray(pose_dofs(lim, pose_at(bare, t, lim)), float).reshape(-1)
-            q = np.clip(q, lim.range_lo, lim.range_hi)
-            was = M.now(b, q, root)
         came = was
         if not fresh and t - 2 / fps >= min(times) - 1e-6:
             before = [

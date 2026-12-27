@@ -84,7 +84,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "curves": ("curve_new", "curve_edit", "curve_points", "nurbs_new", "nurbs_edit", "nurbs_points"),
     "welding": ("weld_heat_tint",),
     "retopo": ("retopo_new", "retopo_edit", "retopo_export", "uv_seam_add", "uv_seams_clear", "uv_report"),
-    "rig": ("rig_add", "rig_body", "rig_joint", "rig_joint_set", "rig_joint_remove", "rig_snap", "rig_pose_set",
+    "rig": ("rig_add", "rig_body", "rig_parent", "rig_joint", "rig_joint_set", "rig_joint_remove", "rig_snap", "rig_pose_set",
             "rig_key", "rig_set_keys", "rig_clear", "rig_mode", "rig_rocks", "rig_report", "rig_export", "rig_medial", "rig_bone",
             "rig_chain", "rig_bone_remove", "rig_bone_mirror", "rig_bind", "rig_bind_auto", "rig_ik", "rig_ik_fk",
             "rig_soft", "rig_weights", "rig_weight_paint", "rig_weight_transfer", "rig_weight_probe"),
@@ -94,7 +94,9 @@ GROUPS: dict[str, tuple[str, ...]] = {
     # handles and easing, extrapolation and modifiers, evaluate at any time, dirty frames per edit
     "anim": ("anim_channels", "anim_evaluate", "anim_set_key", "anim_delete_key", "anim_set_channel", "anim_clean_up",
              "anim_smooth", "anim_decimate", "anim_fix_flips", "anim_bake_channels", "skel_info",
-             "skel_export", "pose_drag", "pose_key", "pose_pin", "anim_tween", "anim_inbetween", "anim_bake",
+             "skel_export", "pose_drag", "pose_key", "pose_pin", "list_controls", "pose_joint", "pose_hand", "pose_foot",
+             "limb_ik", "limb_aim", "bone_constraints", "add_bone_constraint", "set_bone_constraint", "remove_bone_constraint", "skin_weights", "weight_paint", "weight_tool", "list_creatures", "make_creature", "creature_joints", "move_creature_joint", "fit_creature", "import_rigged", "own_motions", "play_own_motion", "list_drivers", "add_driver",
+             "set_driver", "remove_driver", "skin_shapes", "add_skin_shape", "key_skin_shape", "remove_skin_shape", "save_body_mesh", "rig_setup", "bone_settings", "set_bone", "list_bone_curves", "add_bone_curve", "pull_bone_curve", "remove_bone_curve", "breathing_at", "character_breathing", "anim_tween", "anim_inbetween", "anim_bake",
              "anim_layer", "anim_edit_keys", "physics_ghost", "physics_accept", "anim_contacts", "anim_score"),
     "run": ("build", "step", "reset", "get_scene_stats", "sim_health"),
     "cache": ("start_recording", "bake", "export_cache"),
@@ -122,7 +124,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
     "people": ("new_person", "list_hairstyles", "character_hair", "list_character_motions", "character_motion",
                "list_character_poses", "character_pose", "character_walk_to", "character_turn_to", "character_sit_on",
                "character_stand_up", "list_face_expressions",
-               "face_expression", "face_shapes", "face_blink", "character_face", "character_look_at", "character_say",
+               "face_expression", "face_mouth", "save_face_expression", "delete_face_expression", "face_shapes", "face_blink", "character_face", "character_look_at", "character_say",
                "character_stop_saying", "list_outfits", "character_outfit", "character_facial_hair", "list_ages", "change_person",
                "list_armors", "character_armor", "armor_to_objects"),  # plate armor (docs/ARMOR.md)
     # film cameras made of nodes: ready shots, focus, moves, cuts, takes, what the view shows (docs/CAMERAS.md)
@@ -137,7 +139,7 @@ GROUPS: dict[str, tuple[str, ...]] = {
                 "activate_object", "object_place", "place_object", "transform_object", "transform_objects", "duplicate_object",
                 "duplicate_objects", "remove_object", "remove_objects", "key_object", "key_objects", "clear_transforms", "find_objects", "attach_object",
                 "detach_object", "object_attachment", "character_joints", "group_objects", "ungroup_objects", "set_group", "remove_group",
-                "list_groups", "combine_objects", "join_objects",
+                "list_groups", "combine_objects", "join_objects", "joint_objects",
                 # aim at, travel along, trail behind (docs/CONSTRAINTS.md)
                 "add_constraint", "set_constraint", "remove_constraint", "object_constraints"),
     # let things fall and settle, drop piles, reference pictures, ropes, cables and chains (docs/PLACING.md)

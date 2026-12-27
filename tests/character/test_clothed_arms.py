@@ -54,10 +54,10 @@ def test_a_walks_hands_pass_beside_the_hips_without_a_jump(e):
 def test_a_clear_pose_stays_as_it_is(e):
     c = e.scene.characters[0]
     c.arm_room = 0.01
-    assert worn_pose(c, {}) == {}  # arms out at rest
+    assert worn_pose(c, {}, 0.0) == {}  # arms out at rest
     c.arm_room = 0.0
     p = {"l_uparm": [0.0, 60.0, 0.0]}
-    assert worn_pose(c, p) is p
+    assert worn_pose(c, p, 0.0) is p
 
 
 def test_clothes_set_it_and_a_person_can_turn_it_off(e):

@@ -76,33 +76,35 @@ def _facing(p: np.ndarray) -> int:
     return turn
 
 
-FAR = 0.2  # of the upper arm's length: a real shoulder or elbow lies about 0.1 from where the skin puts it
+FAR = 0.2  # of the upper arm's or thigh's length: a real joint lies about 0.1 from where the skin puts it
 OUT, TURN = 10.0, 45.0  # [mm] a forearm bone may stick out of the skin, [degrees] the radius may lie off the thumb's side
 
 
 def on_the_bones(r, log=None):
-    """The measured rig with its shoulders and elbows moved to where the real bones inside this body turn. An arm that turns
-    about any other point leaves its socket, or pushes the forearm into the hand (docs/plans/flesh-sim.md). The skin, its
-    weights and the wrists stay; the bones' own directions follow. An arm whose joints would move by more than FAR of its upper
-    arm, or whose forearm does not lie in the skin as it should, keeps the measured ones: then the bones were fitted wrong, and the
-    report says so."""
+    """The measured rig with its shoulders, elbows, hips and knees moved to where the real bones inside this body turn. An arm that turns
+    about any other point leaves its socket, or pushes the forearm into the hand (docs/plans/flesh-sim.md), and a shin leaves its thigh.
+    The skin, its weights, the wrists and the ankles stay; the bones' own directions follow. A limb whose joints would move by more than
+    FAR of its upper bone, or whose forearm does not lie in the skin as it should, keeps the measured ones: then the bones were fitted
+    wrong, and the report says so."""
     import dataclasses
 
     from .core.bodyrig.register import shortest_arc
 
-    from ..flesh.fit import arm_joints
+    from ..flesh.fit import arm_joints, leg_joints
 
     bind, sizes, at = r.bind.copy(), r.sizes.copy(), r.bind[:, :3, 3]
-    (new, lies), moved, kept = arm_joints(r), {}, []
-    for s in ("l_", "r_"):
-        arm = np.linalg.norm(at[r.joints.index(s + "lowarm")] - at[r.joints.index(s + "uparm")])
-        far = {s + n: float(np.linalg.norm(new[s + n] - at[r.joints.index(s + n)])) for n in ("uparm", "lowarm")}
+    (new, lies), moved, kept = arm_joints(r), {}, {"arm": [], "leg": []}
+    new |= leg_joints(r)
+    for s, limb, upper, chained in ((s, *x) for s in ("l_", "r_") for x in (("arm", ("uparm", "lowarm"), ("clavicle", "uparm", "lowarm", "wrist")),
+                                                                            ("leg", ("upleg", "lowleg"), ("upleg", "lowleg", "foot")))):  # fmt: skip
+        length = np.linalg.norm(at[r.joints.index(s + upper[1])] - at[r.joints.index(s + upper[0])])
+        far = {s + n: float(np.linalg.norm(new[s + n] - at[r.joints.index(s + n)])) for n in upper}
         moved |= {n: round(1e3 * d, 1) for n, d in far.items()}
-        out, turn = lies["left" if s == "l_" else "right"]
-        if max(far.values()) > FAR * arm or out > OUT or turn > TURN:
-            kept.append(s[0])
+        out, turn = lies["left" if s == "l_" else "right"] if limb == "arm" else (0.0, 0.0)
+        if max(far.values()) > FAR * length or out > OUT or turn > TURN:
+            kept[limb].append(s[0])
             continue
-        chain = [r.joints.index(s + n) for n in ("clavicle", "uparm", "lowarm", "wrist")]
+        chain = [r.joints.index(s + n) for n in chained]
         goal = [new.get(r.joints[j], at[j]) for j in chain]
         for k, (a, b) in enumerate(zip(chain[:-1], chain[1:], strict=True)):
             old, now = at[b] - at[a], goal[k + 1] - goal[k]
@@ -113,10 +115,12 @@ def on_the_bones(r, log=None):
                     bind[j, :3, :3] = R @ r.bind[j, :3, :3]
                     bind[j, :3, 3] = at[j] + (1 - t) * (goal[k] - at[a]) + t * (goal[k + 1] - at[b])
                     sizes[j] *= np.linalg.norm(now) / np.linalg.norm(old)
-    if kept and log:
-        log(f"The bones of {len(kept)} arm(s) do not sit well in this body, so its joints were left as measured")
-    return dataclasses.replace(r, bind=bind, sizes=sizes, report={**r.report, "joints_moved_mm": moved, "arms_kept": kept, "forearm_out_mm": [lies[k][0] for k in ("left", "right")],
-                                                                       "forearm_turn_deg": [lies[k][1] for k in ("left", "right")]})
+    for limb, sides in kept.items():
+        if sides and log:
+            log(f"The bones of {len(sides)} {limb}(s) do not sit well in this body, so its joints were left as measured")
+    return dataclasses.replace(r, bind=bind, sizes=sizes, report={**r.report, "joints_moved_mm": moved, "arms_kept": kept["arm"], "legs_kept": kept["leg"],
+                                                                       "forearm_out_mm": [lies[k][0] for k in ("left", "right")],
+                                                                       "forearm_turn_deg": [lies[k][1] for k in ("left", "right")]})  # fmt: skip
 
 
 def rig_body(points: np.ndarray, faces: np.ndarray, template=None, log=None) -> tuple[AttachedBody, dict]:
@@ -166,7 +170,7 @@ def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
     from .core.full_body import zanatomy_body
     from .core.package import Body
     from .core.rig.autoligament import grow_ligaments_for
-    from .core.rig.biarticular import fit_two_joint_for
+    from .core.rig.biarticular import fit_two_joint_for, free_fists, reaches
     from .core.rig.collar import SHARE
 
     ch = zanatomy_body(name=name, ligaments=False)
@@ -196,40 +200,11 @@ def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
     ch.measurements = {"height_cm": 100.0 * float(np.ptp(np.asarray(points)[np.unique(faces), 2]))}
     ch.source = "Imported body mesh (its own licence applies); " + ch.source
     ch.ligaments = grow_ligaments_for(ch, whole_range=True)
-    fit_two_joint_for(ch)
-    free_fists(ch)
+    lim = reaches(ch)
+    fit_two_joint_for(ch, lim)
+    free_fists(ch, lim)
     ch.skeleton.collar = SHARE  # last: what the joints allow is measured without it
     return ch, report
-
-
-def free_fists(ch) -> list[str]:
-    """Lets the hand close with the wrist straight, as real hands do: the long finger muscles run over the wrist and
-    all three finger joints, and ``fit_two_joint_for`` gives them just enough reach for the first two. Each gets the
-    fibre share that is at full stretch in a fist, so bending the wrist as well still opens the fingers. Changes
-    ``ch.muscles``; returns the names."""
-    from .core.rig.limits import FIBRE_MAX, JointLimits
-
-    lim = JointLimits(ch, ligaments=[], bones=False, soft_tissue=False)
-    paths = lim._paths_from([
-        (m.name, [(m.origin_joint, m.origin_offset), *m.via, (m.insertion_joint, m.insertion_offset)])
-        for m in ch.muscles
-    ])  # fmt: skip
-    rest = np.zeros((1, lim.D))
-    out = []
-    for sd in "lr":
-        fist = {f"{sd}_{f}{i}": {"flexion": 0.95 * ch.joint_spec(f"{sd}_{f}{i}").dofs[0].max_deg}
-                for f in ("index", "middle", "ring", "pinky") for i in (1, 2, 3)}  # fmt: skip
-        hand = {lim.sk.index(j) for j in fist}
-        L0, L1 = lim._lengths(paths, rest)[0], lim._lengths(paths, lim.vector(fist)[None])[0]
-        for i, m in enumerate(ch.muscles):
-            if len(hand & set(paths.span[i])) < 2:
-                continue
-            need = (L1[i] - L0[i]) / ((FIBRE_MAX - 1.0) * L0[i]) + 1e-6
-            now = 1.0 - m.tendon_fraction if m.fibre_fraction is None else m.fibre_fraction
-            if now < need:
-                m.fibre_fraction = float(min(need, 1.0))
-                out.append(m.name)
-    return out
 
 
 def visible_meshes(stage) -> list:

@@ -123,8 +123,8 @@ def test_m1_attachments_follow_joints_like_the_character_core(ch, sk):
 
 
 def test_m3_limits_projection_matches_through_new_euler_dof_path(ch, sk):
-    """M3: the character core's DOF<->Euler conversions and JointLimits.project give the same results when fed through the
-    schema's own conversion (no character core in the path but the projection itself)."""
+    """M3: the character core's Euler angles are the schema's own, its joint angles make the rotations asked for, and
+    JointLimits.project gives the same for both."""
     from orrunfx.character.core.rig import control
     from orrunfx.character.core.rig.limits import JointLimits
 
@@ -143,16 +143,16 @@ def test_m3_limits_projection_matches_through_new_euler_dof_path(ch, sk):
         assert set(old_e) == set(new_e)
         for n in old_e:
             assert np.abs(np.asarray(old_e[n]) - new_e[n]).max() < 1e-9
-        q_old = control.dofs_of(lim, old_e)
-        q_new = np.zeros(lim.D)
-        for n, e in new_e.items():
+        q_old, q_new = control.dofs_of(lim, old_e), control.dofs_of(lim, new_e)
+        for n, e in new_e.items():  # the angles found make the rotation asked for, whatever the way they are written
             j = sk.joint(n)
-            q_new[[lim._index[(n, d.name)] for d in j.dofs]] = R.dofs_of_euler([d.axis for d in j.dofs], e)
+            got = R.dof_matrix([d.axis for d in j.dofs], q_new[[lim._index[(n, d.name)] for d in j.dofs]])
+            assert np.abs(got - R.euler_matrix(e)).max() < 1e-9, n
         assert np.abs(q_old - q_new).max() < 1e-9
         olds.append(q_old)
         news.append(q_new)
     both = lim.project(np.array(olds + news))  # one batch: the old path's inputs and the new path's
-    assert np.abs(both[: len(olds)] - both[len(olds) :]).max() < 1e-9
+    assert np.abs(both[: len(olds)] - both[len(olds) :]).max() < 1e-7  # degrees: a search, which grows the inputs' last digits
     # the box part of the limits from the schema alone
     p = {"l_lowarm": {"flexion": 500.0, "pronation": -500.0}}
     assert not B.limit_violations(sk, B.clamp_to_limits(sk, p)) and B.limit_violations(sk, p)

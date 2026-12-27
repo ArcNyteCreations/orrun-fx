@@ -369,7 +369,7 @@ class Garment:
     # real cloth, lower rips sooner, 0: never), and the names of boxes whose long edge cuts it, comma separated
     tear: float = 0.0
     cut_by: str = ""
-    # how a final render draws it (cloth/finish.py, format 53; older files keep the plain sheet): Blender's Solidify
+    # how a final render draws it (cloth/finish.py, format 57): Blender's Solidify
     # (thickness [m], 0 = the fabric's own; offset -1 in to 1 out; rim = rolled hems) and Subdivision Surface, and the
     # stitches' thread
     solidify: bool = True
@@ -688,7 +688,13 @@ class Character:
     outfit: dict[str, Any] = field(default_factory=dict)
     # format 51 (docs/plans/plate-armor.md): the plate armor worn over it, as choices (character.armor.settings_of); {}: none
     armor: dict[str, Any] = field(default_factory=dict)
-    # format 53 (docs/plans/sewn-costumes.md): how far [m] the arms are held clear of the body (character/clothed_arms.py); 0: as animated
+    # format 55 (docs/plans/control-rig.md): what the body's limits do to a pose (character.core.rig.freedom): "warn" shows
+    # them and changes nothing, "stop" keeps every pose inside, "off"
+    limits: str = "warn"
+    # format 56 (docs/RIG_MODE.md): what the animator set up on the rig: locks, how limbs travel, groups, how controls look
+    # (character.rig_settings); {}: as it comes
+    rig: dict[str, Any] = field(default_factory=dict)
+    # format 57 (docs/plans/sewn-costumes.md): how far [m] the arms are held clear of the body (character/clothed_arms.py); 0: as animated
     arm_room: float = 0.0
     fps: float = 24.0
 
@@ -719,6 +725,10 @@ class Character:
                 f = float(value) / old
                 object.__setattr__(self, "layers", AL.rescale(self.layers, f))
                 object.__setattr__(self, "speech", [dict(x, start=x["start"] * f) for x in self.speech])
+                if self.rig:
+                    from ..character.rig_settings import rescaled
+
+                    object.__setattr__(self, "rig", rescaled(self.rig, f))
                 for n in ("contacts", "live"):
                     object.__setattr__(self, n, [dict(x, start=x["start"] * f, end=x["end"] * f)
                                                  for x in getattr(self, n)])  # fmt: skip
@@ -758,6 +768,7 @@ class Character:
 
 POSE_BLENDS = ("channels", "limits", "curves")  # curves: each channel on its own curve
 ACTIVATION_SOURCES = ("keys", "motion")
+BODY_LIMITS = ("warn", "stop", "off")
 
 CLOTH_KINDS = ("garments", "straps", "hardware", "animated_boxes", "mesh_colliders", "snaps")
 
@@ -1409,10 +1420,10 @@ class Scene:
     # channels and channels of owners that keep none themselves, frames at settings.fps. None: nothing.
     # Every owner's channels are read together through orrunfx.scene.anim_store.scene_store.
     anim: dict[str, Any] | None = None
-    # Sewn outfits worn by people (format 53, cloth/worn.py): who wears which pieces, the spec they were cut from, and
+    # Sewn outfits worn by people (format 57, cloth/worn.py): who wears which pieces, the spec they were cut from, and
     # the draped shapes a shot starts with.
     outfits: list[dict] = field(default_factory=list)
-    # The user's own body guides (format 53, cloth/arrange.py): {"name", "character", "start", "end" (joints), "radius",
+    # The user's own body guides (format 57, cloth/arrange.py): {"name", "character", "start", "end" (joints), "radius",
     # "depth", "points"}, a cylinder between two joints that panels are put on, beside the ones every body has.
     body_guides: list[dict] = field(default_factory=list)
 
@@ -1808,6 +1819,12 @@ def character_from_dict(d: dict[str, Any]) -> Character:
         raise ValueError(f"character blend must be one of {POSE_BLENDS}, got {d['blend']!r}")
     if d.get("activation", "keys") not in ACTIVATION_SOURCES:
         raise ValueError(f"character activation must be one of {ACTIVATION_SOURCES}, got {d['activation']!r}")
+    if d.get("limits", "warn") not in BODY_LIMITS:
+        raise ValueError(f"character limits must be one of {BODY_LIMITS}, got {d['limits']!r}")
+    if d.get("rig"):
+        from ..character.rig_settings import checked
+
+        d["rig"] = checked(d["rig"])
     if "muscles" in d:
         from ..core.animation import check_keys
 

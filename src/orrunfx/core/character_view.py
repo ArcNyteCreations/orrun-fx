@@ -70,6 +70,13 @@ def _add_look(entry: dict, package: str) -> None:
         entry["look"] = look
 
 
+def file_look(package: str, tris):
+    """The colours a body's file came with, for one that is posed before any frame is cooked; None without."""
+    entry: dict = {"mesh": {"triangles": tris}}
+    _add_look(entry, package)
+    return entry.get("look")
+
+
 def _dress(entry: dict, name: str, solver) -> None:
     """The outfit's and the armor's pieces as cloth (``entry["outfit"]``, drawn with the scene's cloth), and what of the body lies under it
     taken out of the drawing: it can't come through a sleeve then."""

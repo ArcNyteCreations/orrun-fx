@@ -101,6 +101,7 @@ from ..fields.curve_commands import CURVE_COMMANDS, CURVE_READS
 from ..fields.retopo_commands import RETOPO_COMMANDS, RETOPO_READS
 from ..character.acting_commands import ACT_EDITS
 from ..character.anim_tools import REST, TOOL_COMMANDS, TOOL_READS
+from ..character.control_commands import CONTROL_COMMANDS, CONTROL_READS
 from ..character.skin_commands import SKIN_EDITS, SKIN_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..rig.part_commands import RIG_PART_COMMANDS
@@ -135,7 +136,7 @@ from .curve_editor import CurveEditor
 RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig_delete_key", "char_rig_apply_pose",
              "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_muscle_key",
              "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh", "char_rig_import_motion",
-             *(c for c in TOOL_COMMANDS if c not in TOOL_READS))
+             *(c for c in TOOL_COMMANDS if c not in TOOL_READS), *(c for c in CONTROL_COMMANDS if c not in CONTROL_READS))
 CURVE_BRUSH = {"part": "pinch", "length": "grow", "clump": "pinch"}  # the Groom tab's brushes, as a Curve Brush node names them
 SYNC = {"every_frame": ("Play Every Frame", "Shows every frame, however long each takes; sound runs on by itself"),
         "drop": ("Frame Dropping", "Leaves frames out when drawing is slower than the frame rate"),
@@ -151,6 +152,7 @@ from .pattern_editor import PatternEditor
 from .object_ops import ObjectOps
 from .object_pick import joint_word
 from .rig_controls import RigControls
+from .weight_paint import WeightPaint
 from .spreadsheet import Spreadsheet
 from .stage.components import StageButton
 from .object_list import Load, ObjectList
@@ -322,7 +324,7 @@ PANELS = {
                   ("Rebar", ("rebar", "rebar_size")), ("Debris", ("shards", "dust_cloud", "debris", "dust")),
                   ("Sound", ("sound_material",))),
     "mesh_collider": (("Transform", ("position",)), ("Collision", ("friction", "hold"))),
-    "character": (("Transform", ("position",)),),  # its pose keys live in the Pose section (rig_lens)
+    "character": (("Transform", ("position",)),),  # its pose keys live in the Pose section (pose_page)
     "metal_sheet": (("Transform", ("position", "rotation", "size")),
                     ("Metal", ("material", "thickness", "resolution", "velocity")),
                     ("Welds", ("welded", "weld_strength")), ("Tearing", ("tear", "tear_size")), ("Sound", ("sound_material",))),
@@ -783,6 +785,7 @@ class MainWindow(QMainWindow):
         self.loose = LooseObjects(self)  # lamps and cameras: clicked, listed, renamed and deleted like objects
         self.menus = ContextMenus(self)  # every right-click menu of the view, the list and the nodes
         self.ops = ObjectOps(self)  # G, R, S, Shift+D, I and the list, on whole objects
+        self.weights = WeightPaint(self)  # and the brush for its skin weights
         self.rig = RigControls(self)  # the Pose tool: controls on the selected character's body
         self.preset_spacing = preset_spacing
         self.preset: str | None = None
@@ -796,6 +799,11 @@ class MainWindow(QMainWindow):
         self._cloth_first = None  # (garment, location) of a two-click tool's first click
         self.start_screen = None
         self.photo_window = None  # View > Match Photo, made when first opened
+        self.hand_window: Any = None  # and their hands (hand_window.py)
+        self.breath_window: Any = None  # how they breathe (breath_window.py)
+        self.creature_window: Any = None  # makes any mesh posable, and moves a creature's joints (creature_window.py)
+        self.driver_window: Any = None  # what moves what on a person, and the skin's own shapes (driver_window.py)
+        self.head_window: Any = None  # the face of a person (head_window.py), made when first opened
         self.match_window = None  # File > Match Points, made when first opened
         self.render_view: RenderView | None = None  # Render > View Render, made when first opened
         self.story_window = None  # Render > Story, made when first opened
@@ -1077,6 +1085,9 @@ class MainWindow(QMainWindow):
                                  tip="A finished body mesh (OBJ, glTF, USD, FBX or Alembic) in as a posable character: its shape "
                                      "stays as it is, our skeleton and skin weights are fitted to it, and its textures "
                                      "come along")
+        self.act_make_posable = A("Make It Posable…", lambda: self.show_creature(), None, "armature_data",
+                                  tip="Bones for an animal, a creature or any shape: a ready skeleton is laid in it. A rigged file keeps "
+                                      "its own bones and motions")
         self.act_new_character = A("New Character…", self.new_character, "Ctrl+Shift+N", "outliner_ob_armature",
                                    tip="Make a character from the base body: shape it, dress it and pose it")
         self.act_new_character.setEnabled(self.can_create)
@@ -1522,7 +1533,7 @@ class MainWindow(QMainWindow):
         self.export_menu = EX.build_menu(self, self)
         self.file_menu = menu("File", [self.act_new, self.act_open, self.act_save_quick, self.act_save, None, self.export_menu,
                                        None, self.act_new_character,
-                                       self.act_import_scene, self.act_import_character, self.act_import_body, self.act_import_prop, self.act_import_scan,
+                                       self.act_import_scene, self.act_import_character, self.act_import_body, self.act_make_posable, self.act_import_prop, self.act_import_scan,
                                        self.act_match_points, self.act_match_photo, None, self.act_quit])
         menu("Edit", [self.act_undo, self.act_redo, None, self.act_search, None, self.act_preferences])
         self._build_scene_menus(menu)
@@ -1842,11 +1853,18 @@ class MainWindow(QMainWindow):
         self.cameras_dock = self._dock("Cameras", "view_camera", self.cameras_panel, Qt.DockWidgetArea.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.cameras_dock)
         self.cameras_dock.hide()
+        # posing: the controls on a character's body by map, slider and number (docs/RIG_MODE.md)
+        from .pose_page import PosePage
+
+        self.pose_page = PosePage(self)
+        self.pose_dock = self._dock("Pose", "pose_hlt", self.pose_page, Qt.DockWidgetArea.RightDockWidgetArea)
+        self.tabifyDockWidget(self.outliner_dock, self.pose_dock)
+        self.pose_dock.hide()
         # flesh: the Flesh verb's set-up, layers, sliders and test poses (docs/plans/flesh-sim.md)
         from .flesh_panel import FleshPanel
 
         self.flesh_panel = FleshPanel(self)
-        self.flesh_dock = self._dock("Flesh", "mod_simpledeform", self.flesh_panel, Qt.RightDockWidgetArea)
+        self.flesh_dock = self._dock("Muscles", "mod_simpledeform", self.flesh_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.flesh_dock)
         self.flesh_dock.hide()
         # people: make someone, dress them, and tell them what to do (docs/plans/person-page.md)
@@ -5668,8 +5686,12 @@ class MainWindow(QMainWindow):
                 (0, "Change a person's age or body", "Age, build, height, face and skin tone"), (1, "Change a person's clothes", "Ready outfits, colors and fabrics"),
                 (2, "Change a person's hair or beard", "Styles, length, curl, color, beard and brows"),
                 (3, "Make a person walk, sit or move", "Ready motions and poses, walk there, sit there, look there"),
-                (4, "Change a person's face or give them a line", "Expressions, blinking and speech"),
                 (5, "Put armor on a person", "Ready plate armors, metals and the shape of each piece"))],
+            Entry("Paint skin weights: which bones carry which skin", "Person", self.paint_weights, hint="Weight colors on the body, a brush, smooth, mirror, limit"),
+            Entry("Shapes and drivers: what moves what on a person", "Person", lambda: self.show_drivers(), hint="Shape keys on the skin, a joint that swells a muscle, moves the face or another joint"),
+            Entry("Breathing window: how a person breathes", "Person", lambda: self.show_breath(), hint="Asleep to gasping, held breaths, sighs, tired from running"),
+            Entry("Hand window: pose a person's hands", "Person", lambda: self.show_hand(), hint="A dot on every knuckle, sliders and ready shapes"),
+            Entry("Head window: change a person's face or give them a line", "Person", lambda: self.show_head(), hint="Dots and sliders on the face, expressions, talking, blinks"),
             Entry("Add cloth sheet", "Object", lambda: self.add_object("garment"), hint="A square of cloth that falls and drapes over what collides"),
             *[Entry(f"Add {t['label'].lower()} node", "Node", lambda k=k: self.add_node(k), "Tab", hint=str(t.get("help") or "").split("\n")[0][:140])
               for k, t in (self.node_view.node_types or {}).items() if not k.startswith("__") and k not in ("rigid_box", "breakable")],
@@ -5778,6 +5800,8 @@ class MainWindow(QMainWindow):
                        hint="A character package: a body that can be posed"))
         e.append(Entry("Import body…", "File", lambda: self.import_body(),
                        hint="A finished body mesh as a posable character, its shape unchanged"))
+        e.append(Entry("Make it posable: bones for an animal or a creature…", "File", lambda: self.show_creature(),
+                       hint="Lay a ready skeleton in any mesh, or bring a rigged file in with its own bones and motions"))
         e.append(Entry("New character…", "File", lambda: self.new_character(), "Ctrl+Shift+N", enabled=self.can_create,
                        hint="Make a character from the base body and shape it in the Character workspace"
                        if self.can_create else "Arrives with the shared character core"))
@@ -6355,6 +6379,15 @@ class MainWindow(QMainWindow):
             self._person_done(name, result, origin)
         if changes_scene(name):
             self.person_panel.on_done(name, result)
+        if self.head_window is not None and (name in ("undo", "redo", "new_scene", "load_scene", "save_face_expression", "delete_face_expression")
+                                             or changes_scene(name) and name != "step"):
+            self.head_window.on_done(name)
+        if self.breath_window is not None and self.breath_window.isVisible() and (changes_scene(name) and name != "step" or name in ("undo", "redo", "new_scene", "load_scene")):
+            self.breath_window.pick(self.breath_window.name)
+        if self.driver_window is not None and self.driver_window.isVisible() and (changes_scene(name) and name != "step" or name in ("undo", "redo", "new_scene", "load_scene")):
+            self.driver_window.reload()
+        if self.creature_window is not None and self.creature_window.isVisible() and (changes_scene(name) and name != "step" or name in ("undo", "redo", "new_scene", "load_scene")):
+            self.creature_window.on_done(name, result)
         if changes_scene(name) or name in ("undo", "redo", "new_scene", "load_scene"):
             self.sound.refresh()
         if name in STRIP_COMMANDS and name not in STRIP_READS:
@@ -6558,6 +6591,72 @@ class MainWindow(QMainWindow):
         if new:
             self.person_panel.pick(None)
 
+    def pose_character(self, name: str, joint: str | None = None) -> None:
+        """Over to posing ``name`` with the rig's controls on the body; ``joint``: that one picked."""
+        self.select(name)
+        self.rig.set_on(True)
+        if joint is not None:
+            self.rig.pick(joint)
+        self._set_drawer("Pose", True)
+        self.pose_page.reload()
+
+    def show_head(self, name: str | None = None) -> None:
+        """The floating window for the face of ``name``, or of whoever is picked."""
+        from .head_window import HeadWindow
+
+        if self.head_window is None:
+            self.head_window = HeadWindow(self)
+        people = [c.name for c in self.engine.scene.characters]
+        self.head_window.open(name or (self.selected if self.selected in people else people[0] if len(people) == 1 else None))
+
+    def paint_weights(self, name: str | None = None) -> None:
+        """The brush for the skin weights of ``name``, or of whoever is picked."""
+        people = [c.name for c in self.engine.scene.characters]
+        name = name or (self.selected if self.selected in people else people[0] if len(people) == 1 else None)
+        if name is None:
+            return self.notice("Pick a person first: their skin weights are painted on them", 4000)
+        self.pose_character(name)
+        self.weights.toggle(True)
+
+    def show_breath(self, name: str | None = None) -> None:
+        """The floating window for how a person breathes."""
+        from .breath_window import BreathWindow
+
+        if self.breath_window is None:
+            self.breath_window = BreathWindow(self)
+        people = [c.name for c in self.engine.scene.characters]
+        self.breath_window.open(name or (self.selected if self.selected in people else people[0] if len(people) == 1 else None))
+
+    def show_drivers(self, name: str | None = None) -> None:
+        """The floating window for the shapes of a person's skin and for what moves what."""
+        from .driver_window import DriverWindow
+
+        if self.driver_window is None:
+            self.driver_window = DriverWindow(self)
+        people = [c.name for c in self.engine.scene.characters]
+        self.driver_window.open(name or (self.selected if self.selected in people else people[0] if len(people) == 1 else None))
+
+    def show_creature(self, name: str | None = None, source: str = "") -> None:
+        """The floating window that makes a mesh posable; ``source``: the mesh ("node:<id>")."""
+        from .creature_window import CreatureWindow
+
+        if self.creature_window is None:
+            self.creature_window = CreatureWindow(self)
+        people = [c.name for c in self.engine.scene.characters]
+        self.creature_window.open(name or (self.selected if self.selected in people else None), source)
+
+    def show_hand(self, side: str | None = None) -> None:
+        """The floating window for the hands of whoever is posed; the pose controls go on for it."""
+        from .hand_window import HandWindow
+
+        if self.hand_window is None:
+            self.hand_window = HandWindow(self)
+        people = [c.name for c in self.engine.scene.characters]
+        name = self.selected if self.selected in people else people[0] if len(people) == 1 else None
+        if name is not None and not (self.rig.on and self.rig.name == name):
+            self.pose_character(name)
+        self.hand_window.open(side)
+
     def show_person_tab(self, tab: int) -> None:
         """The Person page at one of its tabs, for whoever is there (nobody yet: who to make)."""
         self._set_drawer("Person", True)
@@ -6642,6 +6741,8 @@ class MainWindow(QMainWindow):
         if message.split(":", 1)[0] in PHOTO_COMMANDS and self.photo_window is not None:
             self.photo_window.on_failed(*(x.strip() for x in message.split(":", 1)))
         self.person_panel.on_failed(message)
+        if self.head_window is not None:
+            self.head_window.on_failed(message)
         if message.split(":", 1)[0] in FLESH_COMMANDS:
             self._flesh_done(message.split(":", 1)[0])
         if message.split(":", 1)[0] in CURVE_COMMANDS:
@@ -7814,6 +7915,14 @@ class MainWindow(QMainWindow):
         self._refresh_handles()
         self.flesh_panel.selected()
         self.person_panel.selected()
+        if self.head_window is not None and self.head_window.isVisible():
+            self.head_window.pick(name)
+        if self.breath_window is not None and self.breath_window.isVisible():
+            self.breath_window.pick(name)
+        if self.driver_window is not None and self.driver_window.isVisible():
+            self.driver_window.pick(name)
+        if self.creature_window is not None and self.creature_window.isVisible():
+            self.creature_window.pick(name if any(c.name == name for c in self.engine.scene.characters) else None)
         self._mark_rows()  # picked elsewhere: the list lights it
 
     # -- properties ------------------------------------------------------------------------------
@@ -7881,6 +7990,7 @@ class MainWindow(QMainWindow):
             bar.setValue(at)
             self._give_field_back(room, held)
         self._props_about = about
+        self.pose_page.reload()
 
     _FIELDS = (QAbstractSpinBox, QLineEdit, QComboBox)
 
@@ -8035,7 +8145,7 @@ class MainWindow(QMainWindow):
                         rest=[k.time * fps for k in c.keys if not k.pose and k.root is None])  # fmt: skip
             try:
                 info = self.engine.char_rig_keys(c.name)
-                body.limbs = info["limbs"]
+                body.limbs, body.legs = info["limbs"], tuple(info["legs"])
                 body.room = {round(k["time"] * fps, 3): k for k in info["keys"]}
             except Exception as e:  # noqa: BLE001 - a package without a rig shows its keys, and says why no limbs
                 self._log("error", f"dope sheet: {e}", {})
@@ -8504,7 +8614,7 @@ class MainWindow(QMainWindow):
                 self._look_section(name, kind)
         if kind in ("rigid_box", "breakable"):
             self._fill_joints(name)
-        rig_lens.fill(self, name, obj)  # Pose section for a character
+        rig_lens.link(self, obj)  # the way to the Pose page
         live = PropPanel("Live")
         self.live_label = QLabel("–")
         self.live_label.setObjectName("mono")
@@ -8882,7 +8992,7 @@ class MainWindow(QMainWindow):
         # while this runs, so never read self.engine.scene twice here
         scene = self.engine.scene
         graph = scene.graph
-        rig = self.rig.gizmos()  # Pose tool on a selected character: its controls replace node handles
+        rig = (self.creature_window.gizmos() if self.creature_window is not None else []) or self.rig.gizmos()  # Pose tool on a selected character: its controls replace node handles
         node = self.handle_target(graph) if self.handles_on and not rig and not self._brushing() else None
         gizmos, names, active, t = [], [], None, None
         if node is not None:
@@ -8905,6 +9015,11 @@ class MainWindow(QMainWindow):
                         gizmos = [HV.Gizmo(node, t, H.describe(H.spec(t, active), p))]
                 except (G.GraphError, H.HandleError, KeyError, ValueError) as e:
                     self._log("error", f"handles: {e}", {})
+        if not rig and not self._brushing():  # its joint on what it hangs on, whatever tool is in hand
+            from . import object_joint
+
+            if (joint := object_joint.gizmo(self, (self.ops.meant() or [None])[-1])) is not None:
+                gizmos = [*gizmos, joint]
         gizmos = rig or gizmos
         lamp = self._light_gizmo()  # the Light verb: the lamp picked in the Lighting card
         if lamp is not None:
@@ -9398,6 +9513,12 @@ class MainWindow(QMainWindow):
 
         if getattr(gizmo, "rig", False):
             return self.rig.on_drag(gizmo, part, args, final)
+        if getattr(gizmo, "creature", False):
+            return self.creature_window.on_drag(part, args, final)
+        if getattr(gizmo, "object_joint", False):
+            from . import object_joint
+
+            return object_joint.on_drag(self, gizmo, part, args, final)
         if getattr(gizmo, "light", False):
             return self._on_light_handle(gizmo, part, args, final)
         frame = float(self.slider.value())
@@ -10415,7 +10536,8 @@ class MainWindow(QMainWindow):
                 "Curves": self.curves_dock, "Agent": self.agent_dock, "Render": self.render_dock,
                 "Build": self.build_dock, "Lighting": getattr(self, "lighting_dock", None),
                 "Cameras": getattr(self, "cameras_dock", None),
-                "Flesh": getattr(self, "flesh_dock", None),
+                "Muscles": getattr(self, "flesh_dock", None),
+                "Pose": getattr(self, "pose_dock", None),
                 "Person": getattr(self, "person_dock", None),
                 "Library": getattr(self, "library_dock", None)}.get(name)
 
@@ -10492,6 +10614,7 @@ class MainWindow(QMainWindow):
             self.graph_full_btn.clicked.connect(lambda _=False: self.toggle_graph_full())
             self.stage.drawers["Graph"].add_header_button(self.graph_full_btn)
             self.stage.on_tool = self._leg_tool
+            self.stage.has_person = lambda: self.pose_page._thing()[0] is not None
             for part in (self.transport_row, self.frame_label, *self.range_labels, self.in_spin, self.out_spin):
                 part.hide()  # the bottom arm under the Timeline has these, always
             self.shelf.hide()  # its tools are the icons of the tool column (View > Shelf tears it off as a window)
@@ -10852,6 +10975,9 @@ class MainWindow(QMainWindow):
         # a verb opens its bench: its panels, and its page in the sidebar
         if getattr(self, "_bench_verb", None) != name:
             self.stage_open = self._switch_bench(verb)
+        if name == "Pose" and not self.rig.on:  # posing starts with the controls on the body
+            self.rig.set_on(True)
+            self.pose_page.reload()
         self._stage_apply()
         # say what the verb changed, so nothing vanishes unseen (judges 12-13, Vael: Render closed the Lens
         # and switched the shading with no word)
@@ -11414,6 +11540,10 @@ class MainWindow(QMainWindow):
             self.photo_window.results.close()
         if self.render_view is not None:
             self.render_view.release()
+        if self.head_window is not None:
+            self.head_window.results.close()
+        if self.hand_window is not None:
+            self.hand_window.results.close()
         self.rig.shutdown()  # the Pose tool's live skin thread: no mesh may land on a closed window (issue 388)
         self.save_settings()
         self.prefs_link.closing()

@@ -100,6 +100,25 @@ def test_motions_fit_everyone(package, monkeypatch, who, name):
         assert np.median(off) < (15.0 if name == "hug" else 8.0), n  # (shoulders turn in less than a hug asks)
 
 
+@pytest.mark.nightly
+@pytest.mark.parametrize("name", sorted(M.shelf()))
+def test_every_motion_follows_its_recording(package, monkeypatch, name):
+    """docs/plans/control-rig-motions.md has the numbers, with the arms turned out of a broader body too."""
+    monkeypatch.setattr(M, "ROOM_TRIES", 0)
+    b = M.body(rig_limits(package("man")))
+    a, fps = M.carry(b, name)
+    a = M.plant(a, fps)
+    a = a[np.arange(min(len(a), 60))]
+    Q, root, _down = M.fit(b, a, fps)
+    got = M.cat([M.now(b, q, r) for q, r in zip(Q, root, strict=True)])
+    apart = lambda x, y: np.median(np.degrees(np.arccos(np.clip((x * y).sum(-1), -1, 1))), axis=0)  # noqa: E731
+    assert apart(got.upper, a.upper).max() < 5.0
+    # a real elbow is never straight, its forearm stands about 8 degrees to the side, and a nearly straight arm doesn't roll
+    # to where the recording's noise has its elbow (``M.steady_roll``)
+    straight = apart(a.upper, a.fore) < 13.0
+    assert (apart(got.fore, a.fore) < np.where(straight, 13.0, 5.0)).all()
+
+
 @pytest.mark.parametrize("name", ["walk", "run"])
 def test_arms_stay_out_of_a_broad_body(package, monkeypatch, name):
     """The captured person was slimmer: their arms would swing through this body's chest and hips."""
@@ -112,12 +131,13 @@ def test_arms_stay_out_of_a_broad_body(package, monkeypatch, name):
         Q = M.fit(b, a, fps)[0]
         assert np.asarray(lim.allowed(Q)).all()
         t = lim.world(Q)[1][:, [b.ix[f"{s}_{j}"] for s in "lr" for j in ("wrist", "lowarm")]]
-        return b.room.turns(Q, whole=True)[1].max(), np.linalg.norm(np.diff(t, 2, axis=0), axis=-1).max()
+        d = b.room.turns(Q, whole=True)[1].max(1)
+        return d.max(), np.quantile(d, 0.95), np.linalg.norm(np.diff(t, 2, axis=0), axis=-1).max()
 
-    deep, jump = fitted()
+    deep, mostly, jump = fitted()
     monkeypatch.setattr(M, "ROOM_TRIES", 0)
-    was, before = fitted()
-    assert was > 0.02 and deep < 0.4 * was
+    was, usual, before = fitted()
+    assert was > 0.02 and deep < 0.5 * was and mostly < 0.4 * usual  # (a frame or two may be measured against the skin's far side)
     assert jump < max(1.5 * before, 0.015) + 1e-6
 
 
@@ -529,3 +549,15 @@ def test_moving_shapes_too(scene, type_):
     assert abs(0.5 * (lo + hi)[0] - 1.0) < 0.3
     assert scene.character_walk_to("Ann", [1.0, -4.0], frame=0)["in_the_way"] == ["Bench"]
     assert scene.character_walk_to("Ann", [1.0, -4.0], frame=3 * f)["in_the_way"] == []
+
+
+@pytest.mark.parametrize("who", ["girl", "old"])
+def test_a_nearly_straight_arm_does_not_spin(package, who):
+    """Which way a straight arm's elbow faces is mostly noise in a recording: following it turned the upper arm by up to 56
+    degrees from one frame to the next, and wrung the shoulder's muscles."""
+    lim = rig_limits(package(who))
+    b = M.body(lim)
+    a, fps = M.carry(b, "walk")
+    R = lim.world(M.fit(b, M.plant(a, fps), fps)[0])[0][:, [b.ix[f"{s}_{n}"] for s in "lr" for n in ("uparm", "lowarm")]]
+    turn = np.einsum("fjki,fjkl->fjil", R[:-1], R[1:])
+    assert np.degrees(np.arccos(np.clip((np.trace(turn, axis1=2, axis2=3) - 1) / 2, -1, 1))).max() < 16.0
