@@ -20,6 +20,7 @@ every material falls back to a plain procedural one with the same mean colour, s
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import math
 import os
@@ -314,6 +315,56 @@ def maps(material: str, res: int = 1024) -> Maps:
         return _maps(material, int(res), None if f is None else str(f["diff"].parent))
 
 
+def mean_colour(material: str) -> np.ndarray:
+    """The material's colour on average, linear light. Kept on disk for a scanned one: its pictures take a while to read, and the
+    first look at a land waits for this."""
+    f = files(material)
+    if f is None:
+        return srgb_decode(maps(material).ca[-1][0, 0, :3] / 255.0)
+    m = _made_of(material)
+    marks = [MEANS, material, m.gain, *((str(f[k]), f[k].stat().st_size, f[k].stat().st_mtime_ns) for k in ("diff", "arm"))]
+    return srgb_decode(np.array(_mean_of(material, str(f["diff"].parent), json.dumps(marks))) / 255.0)
+
+
+MEANS = 1  # how a mean colour is worked out: up when that changes
+
+
+@functools.lru_cache(maxsize=256)
+def _mean_of(material: str, where: str, marks: str) -> tuple:
+    from ..core.import_nodes import cache_dir
+
+    kept = cache_dir().parent / "ground-colours" / f"{hashlib.sha1(marks.encode()).hexdigest()[:24]}.json"
+    try:
+        r, g, b = (int(v) for v in json.loads(kept.read_text("utf-8")))
+        return r, g, b
+    except (OSError, ValueError, TypeError):
+        pass
+    col = _coloured(material, _scanned(material, where)[0])
+    r, g, b = (int(v) for v in np.rint(srgb_encode(col.reshape(-1, 3).mean(0, dtype=np.float64)) * 255))
+    try:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        part = kept.with_suffix(f".{os.getpid()}-{threading.get_ident()}")
+        part.write_text(json.dumps([r, g, b]), "utf-8")
+        part.replace(kept)
+    except OSError:  # a full or locked disk: it is worked out again next time
+        pass
+    return r, g, b
+
+
+def _scanned(material: str, where: str) -> tuple[np.ndarray, np.ndarray]:
+    """A scanned material's colour in linear light, and its picture of cavities and roughness (0..1)."""
+    diff, arm = (_read(Path(where) / f"{_made_of(material).stem}_{k}_2k.jpg") for k in ("diff", "arm"))
+    arm = arm.astype(np.float32) / 255
+    return _LUT[diff] * (0.4 + 0.6 * arm[..., :1]), arm  # cracks finer than the bricks stay dark
+
+
+def _coloured(material: str, col: np.ndarray) -> np.ndarray:
+    if material.startswith(CRAG):
+        lum = col @ np.array([0.2126, 0.7152, 0.0722], np.float32)
+        col = np.repeat(np.minimum(lum * (CRAG_MEAN / float(lum.mean())), 1.0)[..., None], 3, -1).astype(np.float32)
+    return col * np.asarray(_made_of(material).gain, np.float32)
+
+
 @functools.lru_cache(maxsize=24)
 def _maps(material: str, res: int, where: str | None) -> Maps:
     m = _made_of(material)
@@ -322,10 +373,8 @@ def _maps(material: str, res: int, where: str | None) -> Maps:
     elif where is None:
         col, slope, rough, h = _stand_in(material, min(res, 512))
     else:
-        f = {k: _read(Path(where) / f"{m.stem}_{k}_2k.jpg") for k in MAPS}
-        col = _LUT[f["diff"]]
-        arm = f["arm"].astype(np.float32) / 255
-        col = col * (0.4 + 0.6 * arm[..., :1])  # cracks finer than the bricks stay dark
+        col, arm = _scanned(material, where)
+        f = {k: _read(Path(where) / f"{m.stem}_{k}_2k.jpg") for k in ("disp", "nor_gl")}
         rough = arm[..., 1]
         h = f["disp"][..., 0].astype(np.float32) / 255
         n = f["nor_gl"].astype(np.float32) / 127.5 - 1
@@ -333,10 +382,7 @@ def _maps(material: str, res: int, where: str | None) -> Maps:
         slope = np.stack([-n[..., 0] / nz, n[..., 1] / nz], -1)  # the green axis points up the picture, rows go down
         while len(h) > res:
             col, rough, h, slope = _half(col), _half(rough), _half(h), _half(slope)
-    if material.startswith(CRAG):
-        lum = col @ np.array([0.2126, 0.7152, 0.0722], np.float32)
-        col = np.repeat(np.minimum(lum * (CRAG_MEAN / float(lum.mean())), 1.0)[..., None], 3, -1).astype(np.float32)
-    col = col * np.asarray(m.gain, np.float32)
+    col = _coloured(material, col)
     ca, nr = [], []
     mean = float(h.mean())
     while True:

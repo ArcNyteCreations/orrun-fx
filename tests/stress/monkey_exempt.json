@@ -40,7 +40,8 @@
   "paint_panel:export_btn": "bakes and writes files into the person's home folder (tests/paint/test_paint_export_ai.py covers paint_export)",
   "paint_panel:ai_btn": "opens a modal prompt or the AI setup dialog; with a backend it contacts it (tests/paint/test_paint_export_ai.py covers paint_ai_texture against fake servers)",
   "flesh_panel:setup_btn": "fitting and filling a body takes minutes (tests/app/test_flesh_panel.py clicks it with the fit stood in for)",
-  "flesh_panel:test_btn": "simulates every test pose, minutes each on a processor (tests/app/test_flesh_panel.py clicks one with the simulation stood in for)"
+  "flesh_panel:test_btn": "simulates every test pose, minutes each on a processor (tests/app/test_flesh_panel.py clicks one with the simulation stood in for)",
+  "terrain_panel:file_btn": "opens the system's file dialog, which waits for a person; terrain_start(path=...) is tested in tests/terrain/test_land_shaping.py"
  },
  "baseline": [
   "character_panel:empty_btn",
@@ -58,7 +59,6 @@
   "main_window:act_search",
   "main_window:act_shading",
   "main_window:act_start_screen",
-  "main_window:cancel_btn",
   "main_window:delete_btn",
   "main_window:display_buttons",
   "main_window:loop_btn",
@@ -70,7 +70,6 @@
   "main_window:solid_btn",
   "main_window:workspace_buttons",
   "main_window:ws_menu_btn",
-  "stage/window:cancel_btn",
   "stage/window:drawer_buttons",
   "stage/window:menu_btn",
   "stage/window:play_btn",

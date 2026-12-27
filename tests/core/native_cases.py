@@ -283,12 +283,70 @@ def _triplanar_read():
     return [*_triplanar(img, q, w, (0.7, -0.7)), _triplanar(img, q, w)[0]]
 
 
+def _land_noise():
+    from orrunfx.terrain import noise
+
+    x, y = P64[:, 0] * 900.0, P64[:, 1] * 900.0
+    return [noise.fbm(x, y, 5, 240.0, 5, 2.1, 0.55, 7), noise.ridged(x, y, 5, 240.0, 5, 2.1, 0.55, 7), noise.gradient(x / 50, y / 50, -3, 2)]
+
+
+def _land_layers():
+    from orrunfx.terrain import fmath
+
+    g = np.random.default_rng(6).random((3, 9, 12))
+    x, y = P64[:, 0] * 5.0 + 5.0, P64[:, 1] * 4.0 + 4.0  # some past the border
+    return fmath.layers(list(g), [True, False, True], x, y)
+
+
+def lzw(data: bytes) -> bytes:
+    """Packed as a TIFF block is (TIFF 6.0, section 13), in the plainest way."""
+    table, wide, at = {bytes([i]): i for i in range(256)}, 9, b""
+    codes = lambda n: format(n, f"0{wide}b")  # noqa: E731
+    bits = codes(256)
+    for b in data:
+        if at + bytes([b]) in table:
+            at += bytes([b])
+            continue
+        bits += codes(table[at])
+        table[at + bytes([b])] = len(table) + 2
+        at = bytes([b])
+        if len(table) + 2 == 4095:
+            bits += codes(256)
+            table, wide = {bytes([i]): i for i in range(256)}, 9
+        else:
+            wide = max(9, (len(table) + 2).bit_length())
+    bits += codes(table[at])
+    bits += codes(257)
+    bits += "0" * (-len(bits) % 8)
+    return int(bits, 2).to_bytes(len(bits) // 8, "big")
+
+
+def packed() -> bytes:
+    g = np.random.default_rng(8)
+    return bytes(9000) + g.integers(0, 256, 9000, np.uint8).tobytes() + np.repeat(g.integers(0, 4, 3000, np.uint8), 3).tobytes()
+
+
+def _tiff_lzw():
+    return native.core("tiff_lzw").tiff_lzw(lzw(packed()), len(packed()))
+
+
+def _erosion():
+    y, x = np.mgrid[0:40, 0:48] / 10.0
+    h = 300.0 * (x % 1.7) * (y % 1.3) + 20.0 * P64[: 40 * 48 // 300 + 1, 0].sum() + 9.0 * np.random.default_rng(4).random(x.shape)
+    one = np.ones_like(h)
+    e = native.core("Erosion").Erosion(h, 30.0, one * 1e-3, one + 0.5 * (x > 2), one, np.zeros(h.shape, bool), one * 0.5, 9, (40.0, 0.7, 0.1, 0.05))
+    e.run(4, 2000.0, 2e-5, 0.45, 0.6, 0.01, 31.0, 60.0, 0.2, -1e30)
+    e.valley_floors(3.0, 1e4, 1e6)
+    return [*e.result(), e.channels(2e4)]
+
+
 def _cliff_cut():
     from orrunfx.terrain import cliffs
     from orrunfx.terrain.core import Terrain
 
-    t = Terrain({"seed": 2, "size": 32, "cell": 20.0}, {"steps": 3, "thermal_iterations": 0, "base_relief": 900.0})
-    c = cliffs.Cliffs(t, {"kind": "cliffs", "rock": "sandstone", "block": 4.0, "slope": 12.0})
+    t = Terrain({"seed": 2, "size": 64, "cell": 4.0}, {"steps": 1, "years": 1.0, "uplift": 0.0, "base_relief": 0.0, "talus": 80.0}).with_feature(
+        {"kind": "spline", "spline": "ridge", "points": "20 -200; 20 200", "width": 20.0, "soft": 30.0, "height": 60.0})  # a wall through the middle
+    c = cliffs.Cliffs(t, {"kind": "cliffs", "rock": "sandstone", "block": 4.0, "slope": 32.0})
     skin = c.skin((-20.0, -20.0, 20.0, 20.0))
     q = P64[:300] * 6.0
     q[:, 2] += t.height(q[:, 0], q[:, 1])
@@ -380,6 +438,10 @@ CALLS = {
     "cliff_cut": lambda t: _cliff_cut(),
     "quad_positions": lambda t: _quad_positions(),
     "triplanar_read": lambda t: _triplanar_read(),
+    "land_noise": lambda t: _land_noise(),
+    "land_layers": lambda t: _land_layers(),
+    "tiff_lzw": lambda t: _tiff_lzw(),
+    "Erosion": lambda t: _erosion(),
 }
 
 

@@ -195,7 +195,7 @@ def write_usd(path, R: dict, points: dict | None = None, up: str = "Z") -> Path:
 
 
 # -- tiles ----------------------------------------------------------------------------------------
-LAYER_CHANNELS = ("height", "area", "water", "slope", "snow", "eroded", "debris")
+LAYER_CHANNELS = ("height", "area", "water", "slope", "snow", "wear", "soil")
 
 
 def layer_channels(R: dict) -> dict[str, np.ndarray]:

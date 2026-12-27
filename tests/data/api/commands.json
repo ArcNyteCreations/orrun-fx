@@ -1,5 +1,5 @@
 {
- "api": "1.53",
+ "api": "1.54",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -3775,6 +3775,10 @@
   "take_from_window": {
    "node": "required"
   },
+  "terrain_add": {
+   "settings": "optional",
+   "what": "required"
+  },
   "terrain_build": {
    "at": "optional",
    "cell": "optional",
@@ -3785,6 +3789,15 @@
    "follow_view": "optional",
    "node": "optional",
    "size": "optional"
+  },
+  "terrain_draw": {
+   "erase": "optional",
+   "on": "optional",
+   "points": "required",
+   "size": "optional",
+   "soft": "optional",
+   "strength": "optional",
+   "tool": "required"
   },
   "terrain_export": {
    "center": "optional",
@@ -3817,6 +3830,17 @@
    "node": "optional",
    "path": "required",
    "size": "optional"
+  },
+  "terrain_remove": {
+   "node": "required"
+  },
+  "terrain_start": {
+   "build": "optional",
+   "path": "optional",
+   "place": "optional",
+   "preset": "optional",
+   "seed": "optional",
+   "wide": "optional"
   },
   "trace_pattern": {
    "detail": "optional",

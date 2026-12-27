@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Phasor-noise ravines: close-up amplification of a coarse terrain (docs/plans/terrain.md, decision 4).
+"""Phasor-noise ravines: close-up amplification of a coarse terrain (docs/TERRAIN.md).
 
 Reimplemented from the papers (Tricard et al. 2019 "Procedural phasor noise", Grenier et al. 2024 "Real-time
 terrain enhancement with controlled procedural patterns"); the public reference code is AGPL and was not used.
@@ -18,6 +18,7 @@ import numpy as np
 
 from ..core import native
 from .fmath import TAU, fatan2, fexp, flog, smoothstep
+from .noise import fbm
 
 
 def phasor(x, y, wx, wy, wavelength: float, seed: int, salt: int = 0) -> tuple[np.ndarray, np.ndarray]:
@@ -66,12 +67,16 @@ def amplify(x, y, gx, gy, p: dict, seed: int, amp_mask=None, step: float = 0.0) 
     lam = float(p["wavelength"])
     amp = float(p["amplitude"])
     sharp = float(p.get("sharpness", 2.0))
+    uneven = float(p.get("uneven", 0.8))
     out = np.zeros(np.broadcast(x, y).shape)
     for o in range(int(p.get("octaves", 3))):
         if lam < 2.0 * step:
             break
-        ph, _mag = phasor(x, y, wx, wy, lam, seed, 7000 + o)
-        out = out + amp * profile(ph, sharp)
+        # real gullies are not combed: they wander, and are deep here and hardly there further on
+        n = fbm(x, y, seed, 3.5 * lam, 3, salt=7100 + o)
+        ph, _mag = phasor(x + uneven * 0.9 * lam * n * wx, y + uneven * 0.9 * lam * n * wy, wx, wy, lam, seed, 7000 + o)
+        much = 1.0 - uneven + uneven * smoothstep(-0.35, 0.45, fbm(x, y, seed, 6.0 * lam, 3, salt=7200 + o))
+        out = out + amp * much * profile(ph, sharp)
         lam /= float(p.get("ratio", 3.0))
         amp /= float(p.get("ratio", 3.0)) ** float(p.get("roughness", 0.8))
     out = out * slope_gain

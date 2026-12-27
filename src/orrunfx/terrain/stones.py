@@ -20,6 +20,7 @@ CHUNK = 64  # samples of the terrain a side that are worked out at once
 KEPT = 256
 SIZES = (1.7, 1.0, 0.6, 0.35, 0.21, 0.125)  # metres across the smallest loose pieces of each kind, under a cliff of 3 m blocks
 SHARE = (0.06, 0.13, 0.25, 0.4, 0.5, 0.5)  # how many of the places each has are taken
+SKIRT = 3.0  # x the bank's reach: how wide a wall's worn foot may be
 GROW = 1.65  # x its smallest: its largest
 
 
@@ -41,13 +42,15 @@ class Stones:
         from scipy.ndimage import distance_transform_edt, gaussian_filter
 
         cl, c = self.cl, self.cl.read
-        far = int(np.ceil(1.5 * self.wide / c))
+        far = int(np.ceil((1.5 + SKIRT) * self.wide / c))
         pad = far + int(np.ceil(3 * cl.small / c)) + 8
         n = CHUNK + 1 + 2 * pad
         h, gx, gy, wall, rise = steepness(cl, i * CHUNK - pad, j * CHUNK - pad, n, n)
         face = (wall > 0.5) & (rise[0] > 0.5 * cl.small)  # steep, and well above the ground before it
         out = np.zeros((n, n))
         if face.any():
+            # worn land steepens slowly toward a wall: the bank starts where the ground is no longer broken into blocks
+            face |= (wall > 0.03) & (distance_transform_edt(~face) * c < SKIRT * self.wide)
             d, at = distance_transform_edt(~face, return_indices=True)
             up = h[at[0], at[1]] - h  # the nearest part of the wall stands over what lies at its foot, not over its top
             out = np.where(d * c < 1.5 * self.wide, (1 - smoothstep(0.35, 1.0, d * c / self.wide)) * smoothstep(0.0, 0.3 * cl.small, up), 0.0)

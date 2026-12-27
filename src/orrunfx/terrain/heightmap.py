@@ -85,3 +85,70 @@ def apply(h, x, y, s: dict, strength) -> np.ndarray:
         im = np.pad(im, 2, mode="edge")
     n = float(s["height"]) * (bicubic(im, px, py) - float(s["midlevel"]))
     return h + (patterns.mix(h, n, s["mix"], float(s["height"])) - h) * strength * float(s["amount"]) * on
+
+
+# -- a real place: the ``place`` stage -----------------------------------------------------------------
+@functools.lru_cache(maxsize=3)
+def survey(path: str, version: tuple, wide: float, at: tuple | None) -> tuple[np.ndarray, float]:
+    """Heights of a survey file (first row south) and the metres between them."""
+    from .geotiff import Survey
+
+    s = Survey.open(path)
+    w, h = s.size()
+    return s.land(at, min(wide, w, h) if wide > 0 else min(w, h))
+
+
+def _survey(s: dict) -> tuple[np.ndarray, float]:
+    at = s.get("at")
+    return survey(str(s["path"]), tuple(s.get("stamp") or stamp(s["path"])), float(s.get("wide") or 0.0), tuple(at) if at else None)
+
+
+def _over(s: dict, x, y):
+    """Grid coordinates in the survey, and 0 to 1 how much of it counts there."""
+    a, cell = _survey(s)
+    n = a.shape[0]
+    cx, cy = s.get("center", (0.0, 0.0))[:2]
+    gx, gy = (np.asarray(x, np.float64) - cx) / cell + 0.5 * (n - 1), (np.asarray(y, np.float64) - cy) / cell + 0.5 * (n - 1)
+    e = np.minimum(np.minimum(gx, n - 1 - gx), np.minimum(gy, n - 1 - gy)) / (n - 1)
+    f = float(s.get("edge", 0.0))
+    on = smoothstep(0.0, f, e) if f > 0 else np.ones(np.shape(e))
+    return a, cell, gx, gy, on
+
+
+def covers(t, s: dict, x, y) -> bool:
+    """Whether a survey is all there is at these places."""
+    return float(s.get("edge", 0.0)) <= 0.0
+
+
+def real(t, s: dict, x, y, step: float) -> tuple[np.ndarray, np.ndarray]:
+    a, _cell, gx, gy, on = _over(s, x, y)
+    return bicubic(a, gx, gy) * float(s.get("upright", 1.0)) + float(s.get("lift", 0.0)), on
+
+
+def place(t, s: dict, ground):
+    """The survey as solved land: where its water runs and gathers."""
+    from ..core import native
+    from . import erosion as E
+
+    n, x0, y0, cell = E.frame(t, float(_survey(s)[1]) if not t.world.get("draft") else 0.0)
+    X, Y = E._xy(n, x0, y0, cell)
+    h, on = real(t, s, X, Y, cell)
+    if not covers(t, s, X, Y):
+        h = on * h + (1.0 - on) * ground(X, Y, cell)[0]
+    h = np.ascontiguousarray(h)
+    one, none = np.ones_like(h), np.zeros_like(h)
+    # nothing is worn: no steps, only the way down for its water
+    water = native.core("Erosion").Erosion(h, cell, none, one, one, np.zeros(h.shape, bool), none, t.seed)
+    out = water.result()
+    return E.Solved(x0, y0, cell, h, out[1], E._lakes(out[2], h, cell, 1.5), none, _loose(h, cell), h, water.channels(E.CHANNEL))
+
+
+def _loose(h: np.ndarray, cell: float) -> np.ndarray:
+    """A guess at how deep loose ground lies on surveyed land, which only knows its surface: deep where it is level and hollow, none
+    on steep and rounded ground."""
+    from scipy.ndimage import gaussian_filter
+
+    soft = gaussian_filter(h, max(25.0 / cell, 0.5), mode="nearest")
+    gy, gx = np.gradient(soft, cell)
+    hollow = gaussian_filter(h, max(80.0 / cell, 1.0), mode="nearest") - soft
+    return np.clip(6.0 * smoothstep(0.55, 0.1, np.hypot(gx, gy)) + 0.4 * hollow, 0.0, 12.0)

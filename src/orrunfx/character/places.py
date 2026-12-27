@@ -139,6 +139,16 @@ def inside(poly: np.ndarray, p) -> np.ndarray:
     return (e[:, 0] * d[..., 1] - e[:, 1] * d[..., 0] > 0).all(1)
 
 
+def goes_through(poly: np.ndarray, path: np.ndarray) -> float:
+    """How many metres of a way (N, 2) lie in a convex outline, without what it starts or ends in."""
+    at = inside(poly, path)
+    if at.all():
+        return 0.0
+    out = np.flatnonzero(~at)
+    path, at = path[out[0] : out[-1] + 1], at[out[0] : out[-1] + 1]
+    return float((np.linalg.norm(np.diff(path, axis=0), axis=1) * (at[1:] | at[:-1])).sum())
+
+
 def wider(poly: np.ndarray, gap: float) -> np.ndarray:
     """A convex outline with ``gap`` metres added all round (corners cut)."""
     a = np.radians(np.arange(0, 360, 45) + 22.5)
