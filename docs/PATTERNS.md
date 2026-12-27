@@ -14,7 +14,7 @@ minute, a whole picture a few; it needs the photo models). Green outlines are su
 - **Copy onto the Face** puts the picture's own stones where the picture has them. Choose *Pin Face* and click the places asked for: the
   eyes, the tip of the nose, the chin; the brow and temples help. What the picture doesn't show is filled in with grown stones.
 
-**Person > Hide** has everything else: which pattern, each area with its size, height, gap and edges, the stones' own look, and
+**Person > Hide** has the rest, except painted and rubbed places and changes to single stones, which are commands only: which pattern, each area with its size, height, gap and edges, the stones' own look, and
 **Marble skin**.
 
 ## For agents
@@ -44,7 +44,9 @@ The front of the neck and the belly have no area: they stay soft unless painted.
 - The stones are one field model at rest. A pose only moves them, so a playing scene bakes nothing again.
 - Where a joint folds hard, stones slide along the skin off each other. In the deepest folds of a shoulder a few still touch.
 - `marble={"eyes": 1}` paints bright color round the eyes: dark at the lids, orange below, red toward the temples
-  (`eye_colour`, `eye_light`, `eye_edge`, `eye_dark`, `eye_size`). `"ember": 1` makes the eyes glow like coals.
+  (`eye_colour`, `eye_light`, `eye_edge`, `eye_dark`, `eye_size`). `"ember": 1` makes the eyes glow like magma all the way
+  through, with no pupil. `"grooves"` darkens the skin between stones (`groove_colour`).
+- `vivid` makes the stones' colors stronger, `mixed` lets them differ more from one to the next.
 - `gap` and `even` hold for the area they are given for. Rubbed places keep copied stones and brow plates off too.
 - Making a person older or younger takes the pins and painted places along; changes to single stones are dropped, and the answer says so.
 - Files for other programs hold the stones as a moving mesh, without those under clothes. Marble and glowing eyes stay in Orrastra.

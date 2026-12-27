@@ -45,6 +45,8 @@ measured from real children.
 elder (`list_ages`). Heights are the medians of the CDC 2000 growth charts up to 20 and lose what people lose with age after that;
 a child's head is as large for the body as measured children's are (Domljan et al. 2024). `height_m` sets another height.
 
+`ears=False` leaves the sides of the head smooth, for someone who isn't human (also **Ears** on the Person page).
+
 `change_person(name, age="elder")` changes someone who is already in the scene: a new body is made, the outfit is cut to it, and hair,
 animation, face and lines stay. Travel in a walk is scaled to the new height. One undo step brings the old body back.
 
