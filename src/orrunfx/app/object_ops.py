@@ -233,9 +233,9 @@ class ObjectOps(QObject, Picks):
         self.typed = ""
         self.nudge = np.zeros(3)
         now = v.mapFromGlobal(QCursor.pos())
-        self.at = QPointF(now) if v.rect().contains(now) else QPointF(self._screen(self.pivot)[0] + 80.0, self._screen(self.pivot)[1])
+        self.at = QPointF(now) if v.in_view(now) else QPointF(self._screen(self.pivot)[0] + 80.0, self._screen(self.pivot)[1])
         asked = v.mapFromGlobal(at) if at is not None else now
-        self.press = QPointF(asked) if v.rect().contains(asked) and v.rect().contains(now) else QPointF(self.at)
+        self.press = QPointF(asked) if v.in_view(asked) and v.in_view(now) else QPointF(self.at)
         self.turned = 0.0  # added up move by move, so a turn can pass 180 degrees
         self.mods = Qt.KeyboardModifier.NoModifier
         v.setFocus()
@@ -261,8 +261,7 @@ class ObjectOps(QObject, Picks):
 
     def _screen(self, p) -> np.ndarray:
         v = self.win.viewport
-        xy, _z = v.camera.project(np.asarray(p, float).reshape(1, 3), max(1, v.width()), max(1, v.height()))
-        return np.asarray(xy[0], float)
+        return v.project(p)[0][0]
 
     def _on_plane(self, pos: QPointF, normal) -> np.ndarray | None:
         o, d = (np.asarray(x, float) for x in self.win.viewport._ray(pos))

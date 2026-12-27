@@ -232,7 +232,7 @@ class Raster:
 
     # -- frame -------------------------------------------------------------------------------------------------
     def set_camera(self, view, proj, eye, light, lighting: int = 0, tint: float = 0.0, heat=None) -> None:
-        """The camera (``proj`` OpenGL-style), Solid's lighting (0 Studio, 1 MatCap, 2 Flat) and Heatmap's ramp."""
+        """The camera (``proj`` OpenGL-style; the shaders see an orthographic one by eye.w), Solid's lighting (0 Studio, 1 MatCap, 2 Flat) and Heatmap's ramp."""
         spy = self.spy
         self.view = np.asarray(view, np.float64)
         self.proj = vk_proj(proj)
@@ -251,7 +251,7 @@ class Raster:
             "view": spy.float4x4(self.view.astype(np.float32)),
             "proj": spy.float4x4(self.proj.astype(np.float32)),
             "view_rot": spy.float4x4(rot.astype(np.float32)),
-            "eye": spy.float4(*_f4(eye)), "light": spy.float4(*_f4(light)),
+            "eye": spy.float4(*_f4(eye, float(abs(self.proj[3, 2]) < 0.5))), "light": spy.float4(*_f4(light)),
             "viewport": spy.float4(float(w), float(h), 1.0 / w, 1.0 / h),
             "lighting": int(lighting), "tint": float(tint), "heat_n": int(max(2, len(heat))), "pad0": 0.0,
             "heat": [spy.float4(*r) for r in hs], "matcap": self._matcap, "lin": self.sampler,
@@ -383,9 +383,11 @@ class Raster:
             "image": tex, "lin": self._smooth, "corner": [spy.float4(*_f4(c, 1.0)) for c in np.asarray(corners, float)],
             "how": spy.float4(float(opacity), float(depth == "back"), 0.0, 0.0)}})
 
-    def grid(self, centre, extent: float, minor, major, fade: float) -> None:
-        self._draw("grid", OVERLAY, 6, {"centre": centre, "extra": (extent, fade, 0, 0), "tint": minor,
-                                        "foam": major})
+    def grid(self, centre, extent: float, minor, major, fade: float, side: int | None = None, behind=(0, 0, 0), step: float = 0.1) -> None:
+        """The floor's grid round ``centre``, or for ``side`` 0 (X) and 1 (Y) one that faces the view, ``behind`` it all."""
+        up = side in (0, 1)
+        self._draw("grid", OVERLAY, 6, {"centre": np.add(centre, behind) if up else centre, "extra": (extent, fade, side + 1 if up else 0, step),
+                                        "tint": minor, "foam": major})
 
     def mesh(self, pos, nrm, idx=None, *, model=None, base=(1, 1, 1), veil: float = 0.0, inside=None,
              first: int = 0, count: int | None = None, state: State = OPAQUE, flat: bool = False,

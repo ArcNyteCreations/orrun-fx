@@ -10,13 +10,14 @@ from collections.abc import Callable
 from typing import Any
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QComboBox, QDialog, QDialogButtonBox, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QComboBox, QDialogButtonBox, QHBoxLayout, QLabel, QMenu, QPushButton, QScrollArea, QToolButton, QVBoxLayout, QWidget
 
 from ..anim import curve as C
 from ..anim import keys as K
 from ..anim import modifiers as M
 from ..scene.object_props import PropDef
 from .lens_trays import PropRow
+from .stage import dialogs as DLG
 
 
 def number(key: str, word: str, tip: str, default: float, lo: float, hi: float, decimals: int = 2, step: float = 0.1) -> PropDef:
@@ -68,7 +69,7 @@ TOOLS: dict[str, tuple[str, str, str, dict[str, Any], tuple[PropDef, ...]]] = {
 }  # fmt: skip
 
 
-class SettingsDialog(QDialog):
+class SettingsDialog(DLG.GlassDialog):
     """A few settings. It does not stop the app; OK sends them all at once, which is one undo step."""
 
     def __init__(self, win, title: str, about: str, rows: list[tuple[PropDef, Any]], send: Callable[[dict], None]):

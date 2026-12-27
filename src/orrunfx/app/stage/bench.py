@@ -174,6 +174,7 @@ DEFAULT_BENCHES: dict[str, Bench] = {
     "Terrain": Bench("bottom", 0.34, [["Graph", "Spreadsheet"]], ["Graph"], [], page="Terrain",
                      map_card=True),
     "Animate": Bench("bottom", PIN_DEFAULT["bottom"], [["Timeline"], ["Curves"]], ["Timeline", "Curves"], [0.58]),
+    "Paint": Bench("bottom", 0.34, [["Graph"]], ["Graph"], []),
     "Render": Bench(floating=["Timeline"], page="Render"),
     "Light": Bench(page="Lighting"),
     "Flesh": Bench(page="Flesh"),

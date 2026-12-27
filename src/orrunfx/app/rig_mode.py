@@ -24,7 +24,7 @@ from typing import Any
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QInputDialog, QWidget
+from PySide6.QtWidgets import QWidget
 
 from ..core import scene_objects as SO
 from ..rig import solve as K
@@ -32,6 +32,7 @@ from ..rig import spec as S
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from .rig_bones import TOOL_WORDS, BoneTools
 from .theme import TOKENS
+from .stage import dialogs as DLG
 
 GIZMO_PX = 46.0  # hinge arc radius on screen
 RULER_MAX = 0.6  # m of a slider's ruler drawn when it has no limits
@@ -74,7 +75,7 @@ class RigOverlay(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         try:
-            self.mode.paint(p, self.width(), self.height())
+            self.mode.view.paint_views(p, lambda: self.mode.paint(p, self.width(), self.height()))
         finally:
             p.end()
 
@@ -275,12 +276,12 @@ class RigMode(QObject, BoneTools):
     # -- geometry of the gizmos ---------------------------------------------------------------------------------
     def _project(self, pts) -> tuple[np.ndarray, np.ndarray]:
         v = self.view
-        return v.camera.project(np.asarray(pts, float).reshape(-1, 3), max(1, v.width()), max(1, v.height()))
+        return v.project(pts)
 
     def _unit_px(self, at: np.ndarray) -> float:
         v = self.view
         _, z = self._project(at[None])
-        return float(max(z[0], 1e-6) * 2.0 * math.tan(0.5 * v.camera.fov) / max(1, v.height()))
+        return float(max(z[0], 1e-6) * 2.0 * math.tan(0.5 * v.camera.fov) / v.view_height())
 
     def gizmo(self, j: dict) -> dict | None:
         """World points of a joint's gizmo: ``centre``, ``wedge`` (limit range), ``needle`` (two points),
@@ -447,10 +448,10 @@ class RigMode(QObject, BoneTools):
 
     def save_part(self) -> None:
         """The whole rig, or only the bodies of the picked parts, under a name in the Library."""
-        name, ok = QInputDialog.getText(self.win, "Save Rig Part", "Name:")
-        if ok and name.strip():
+        name = DLG.ask_name(self.win, "Save Rig Part", "Name", go="Save", words="It goes into the Library, with its joints and their settings.")
+        if name:
             bodies = list(dict.fromkeys(b for b in map(self.body_of_part, self.parts) if b))
-            self.send("rig_part_save", name=name.strip(), **({"bodies": bodies} if bodies else {}))
+            self.send("rig_part_save", name=name, **({"bodies": bodies} if bodies else {}))
 
     def bind(self) -> None:
         """B: the picked parts become one body (named after the first part, or the body it is already in)."""
@@ -606,7 +607,7 @@ class RigMode(QObject, BoneTools):
             return
         p.setPen(QPen(col("rig.frame", 0.6), 2))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRect(QRectF(1, 1, w - 2, h - 2))
+        self.view.mode_frame(p)
         if self.tool == "weights":
             self.paint_weights(p)
         elif self.labels:
@@ -751,8 +752,9 @@ class RigMode(QObject, BoneTools):
         sw = 12 if swatch else 0
         tw = fm.horizontalAdvance(text) + 12 + (sw + 4 if sw else 0)
         th = fm.height() + 6
-        x = min(max(4.0, at.x() + 10), self.view.width() - tw - 4)
-        y = min(max(4.0, at.y() - th - 6), self.view.height() - th - 4)
+        vx, vy, vw, vh = self.view.view_rect()
+        x = min(max(vx + 4.0, at.x() + 10), vx + vw - tw - 4)
+        y = min(max(vy + 4.0, at.y() - th - 6), vy + vh - th - 4)
         p.fillRect(QRectF(x, y, tw, th), col("glass.textbed"))
         p.setBrush(Qt.BrushStyle.NoBrush)  # the outline only: a brush left by the last shape would cover the text
         p.setPen(QPen(col("rig.frame") if strong else col("border.strong"), 1.5 if strong else 1))

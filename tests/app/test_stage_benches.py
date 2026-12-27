@@ -273,17 +273,18 @@ def test_camera_reframes_the_subject_into_the_shot_not_cropped(win, app):
     after, _ = vp.camera.project(centre[None], W, H)
     assert abs(after[0, 0] - shot.center().x()) < shot.width() * 0.05  # second method: project the subject
     assert abs(after[0, 1] - shot.center().y()) < shot.height() * 0.05
-    w._stage_verb("Animate")  # bottom pin: framing fits the shorter shot
+    w._stage_verb("Animate")  # its big view has an area of its own over the panels: framing fits that
     _settle(app)
     vp.frame_all()
     _settle(app)
-    shot = w.stage.shot_rect()
+    shot = QRect(*vp.view_rect())
+    assert vp.view_now.id == w.stage.split.main() and not shot.intersects(w.stage.low_rect())
     pts = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1]) for z in (lo[2], hi[2])], float)
-    scr, _ = vp.camera.project(pts, W, H)
+    scr, _ = vp.project(pts)
     c = (np.asarray(lo) + np.asarray(hi)) / 2
     r = float(np.linalg.norm(np.asarray(hi) - np.asarray(lo))) / 2
-    assert r / (vp.camera.distance * math.sin(0.5 * vp.camera.fov)) <= shot.height() / H + 1e-6
-    mid, _ = vp.camera.project(c[None], W, H)
+    assert r / (vp.camera.distance * math.sin(0.5 * vp.camera.fov)) <= min(1.0, shot.width() / shot.height()) + 1e-6
+    mid, _ = vp.project(c[None])
     assert abs(mid[0, 1] - shot.center().y()) < shot.height() * 0.05
     assert scr[:, 1].min() >= shot.top() - 2 and scr[:, 1].max() <= shot.bottom() + 2
 

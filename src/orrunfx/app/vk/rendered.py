@@ -22,6 +22,7 @@ the Vulkan viewport is the app's view.
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import math
 import sys
@@ -44,8 +45,13 @@ def scene_camera(camera, width: int, height: int):
         return shot_camera(camera, width, height)
     eye = np.asarray(camera.eye(), float)
     hfov = 2.0 * math.atan(math.tan(0.5 * camera.fov) * width / max(1, height))
-    return Camera(position=tuple(eye), target=tuple(float(v) for v in camera.target), up=(0.0, 0.0, 1.0),
-                  fov_deg=math.degrees(hfov), width=int(width), height=int(height))
+    out = Camera(position=tuple(eye), target=tuple(float(v) for v in camera.target), up=tuple(float(v) for v in camera.basis()[2]),
+                 fov_deg=math.degrees(hfov), width=int(width), height=int(height))
+    if camera.ortho:  # the moving frames see it from very far off, the still picture exactly
+        from orrunrender.lens import CameraFilm
+
+        out.shot = dataclasses.replace(out, film=CameraFilm(kind="orthographic", ortho_scale=width / camera.wide(max(1, height))))
+    return out
 
 
 def shot_camera(shot, width: int, height: int):

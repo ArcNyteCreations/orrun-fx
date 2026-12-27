@@ -273,7 +273,7 @@ class VillageMode(DrawMode):
             if (z > 0).all():
                 self.label(p, name, QPointF(float(xy[:, 0].mean()), float(xy[:, 1].min()) - 24))
         if not self.places:
-            self.label(p, self.error[:160] or "Finding every building's place", QPointF(12, h - 40))
+            self.label(p, self.error[:160] or "Finding every building's place", self.view.low_corner())
 
 
 class VillageBox(_Box):

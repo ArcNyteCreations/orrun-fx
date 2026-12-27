@@ -16,7 +16,6 @@ import numpy as np
 from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QImage, QPainter, QPixmap
 from PySide6.QtWidgets import (
-    QDialog,
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
@@ -27,6 +26,7 @@ from PySide6.QtWidgets import (
 )
 
 from .theme import TOKENS
+from .stage import dialogs as DLG
 
 TILE_W = 480
 
@@ -53,7 +53,7 @@ class WedgePlan:
     shots: list[tuple[float, QImage]] = field(default_factory=list)
 
 
-class WedgeDialog(QDialog):
+class WedgeDialog(DLG.GlassDialog):
     """Range, number of tries and the frame to look at."""
 
     def __init__(self, parent, label: str, value: float, frame: int, max_frame: int, integer: bool = False):
@@ -192,7 +192,7 @@ def save_sheet(plan: WedgePlan) -> Path:
     return path
 
 
-class SheetViewer(QDialog):
+class SheetViewer(DLG.GlassDialog):
     def __init__(self, parent, path: str):
         super().__init__(parent)
         self.setWindowTitle(f"Wedge: {Path(path).name}")

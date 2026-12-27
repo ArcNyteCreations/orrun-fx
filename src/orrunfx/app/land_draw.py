@@ -15,13 +15,14 @@ import threading
 import numpy as np
 from PySide6.QtCore import QObject, QPointF, QRectF, QSignalBlocker, Qt, Signal
 from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout,
                                QWidget)
 
 from ..render.node_look import NODE_TOKENS
 from ..core.plant_commands import SCATTERS, last_of, map_picture, marks_of
 from .draw_modes import DrawMode, _Box, _fit
 from .sculpt_mode import col
+from .stage import dialogs as DLG
 
 TOOLS = (("move", "Move", "Move points and spots; pick one to change its own width and strength"), ("brush", "Brush", "Paint by hand"),
          ("line", "Line", "Click point after point; double-click or Enter ends the line"), ("spot", "Spot", "Press in the middle and drag out its size"),
@@ -947,8 +948,8 @@ class YourMaps(QWidget):
         self.sync()
 
     def ask(self) -> None:
-        name, ok = QInputDialog.getText(self, "Add a map", "What is it called?")
-        if ok and name.strip():
+        name = DLG.ask_name(self, "Add Map", "Name", go="Add")
+        if name:
             self.add(name)
 
     def add(self, name: str) -> None:
@@ -1167,7 +1168,8 @@ class LandMode(DrawMode):
                 k = np.linspace(0, len(j) - 1, 12_000).astype(int)
                 i, j = i[k], j[k]
             q, ok = to_screen(np.stack([x0 + (x1 - x0) * i / (n - 1), y0 + (y1 - y0) * j / (n - 1)], 1))
-            ok &= (q[:, 0] > 0) & (q[:, 0] < w) & (q[:, 1] > 0) & (q[:, 1] < h)
+            vx, vy, vw, vh = self.view.view_rect()
+            ok &= (q[:, 0] > vx) & (q[:, 0] < vx + vw) & (q[:, 1] > vy) & (q[:, 1] < vy + vh)
             level = np.clip(np.ceil(v[j, i] / max(1.0, float(v.max())) * 5), 1, 5).astype(int)
             c = QColor(NODE_TOKENS["wire.own_map"])
             for lv in range(1, 6):
@@ -1177,7 +1179,7 @@ class LandMode(DrawMode):
         at = self.ground(self.hover) if self.hover is not None else None
         paint_marks(p, self.pen, to_screen, None if at is None else at[:2])
         if self.look.error:
-            self.label(p, self.look.error[:160], QPointF(12, h - 40))
+            self.label(p, self.look.error[:160], self.view.low_corner())
 
 
 class LandPanel(_Box):

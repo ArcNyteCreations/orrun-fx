@@ -172,7 +172,7 @@ class Picks:
     def pick_group(self, name: str) -> None:
         self.set_picked(GR.members(self.graph, name, deep=True))
         if not self.several():
-            self.win.notice(f"{name} holds no objects of the scene. Cameras and lamps are picked in their own panels", 5000)
+            self.win.notice(f"{name} holds only cameras and lamps, which are picked one at a time", 5000)
 
     # -- the menus ------------------------------------------------------------------------------------
     def loose(self) -> list[str]:
@@ -198,6 +198,8 @@ class Picks:
     def lamp(self) -> str | None:
         """The lamp picked in the Lighting card while that is what is being worked on."""
         w = self.win
+        if (key := w.loose.picked()) is not None and key.startswith(AT.LIGHT):
+            return key
         name = getattr(getattr(w, "lighting_panel", None), "light_name", None)
         on = name and getattr(w, "_bench_verb", None) == "Light" and AT._light(w.engine.scene, AT.LIGHT + name) is not None
         return AT.LIGHT + name if on else None

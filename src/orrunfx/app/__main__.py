@@ -549,11 +549,11 @@ def compiled_core_works() -> bool:
         native.core("FIELD_PROGRAM")  # an older core lacks it, and could not read today's fields
         return True
     except native.NativeCoreMissing as e:
-        from PySide6.QtWidgets import QMessageBox
+        from .stage import dialogs
 
         print(e, file=sys.stderr)
-        QMessageBox.critical(None, "A part of the app is missing",
-                             f"The app can't start: its compiled core is missing or too old. Installing the app again puts it back.\n\n{e}")
+        dialogs.tell(None, "A Part of the App Is Missing",
+                     f"The app can't start: its compiled core is missing or too old. Installing the app again puts it back.\n\n{e}", wait=True)
         return False
 
 
