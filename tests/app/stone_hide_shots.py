@@ -22,8 +22,8 @@ ARMS = {"forearms": {}, "upper arms": {}, "hands": {}}
 SHOTS = {  # areas, turns of joints, the middle of the picture (a joint, metres off it), how high it is, where from, which light
     "face": (HEAD, {}, ("c_head", [0, -0.02, 0.06]), 0.36, [0.32, -1.0, 0.04], "portrait"),
     "side": (HEAD, {}, ("c_head", [0, 0.0, 0.03]), 0.42, [1.0, -0.12, 0.05], "portrait"),
-    "arm": (ARMS, {"l_lowarm": {"flexion": 100}}, ("l_lowarm", [0, 0, 0]), 0.55, [0.7, -0.9, 0.3], "portrait"),
-    "back-light": (ARMS, {}, ("l_lowarm", [0, 0, -0.12]), 0.36, [0.5, -1.0, 0.1], "backlit_hero"),
+    "arm": (ARMS, {"l_uparm": {"abduction": 80}, "l_lowarm": {"flexion": 100}}, ("l_lowarm", [-0.12, 0, 0]), 0.5, [0.5, -1.0, 0.25], "portrait"),
+    "back-light": (ARMS, {"l_uparm": {"abduction": 80}}, ("l_wrist", [-0.05, 0.1, -0.06]), 0.36, [0.5, -1.0, 0.1], "backlit_hero"),
 }
 
 
@@ -47,8 +47,12 @@ def main(out: Path) -> int:
         copies = json.loads(Path(pins).read_text()) if pins and "face" in areas else None
         e.character_hide("Man", pattern=os.environ.get("STONE_PATTERN", "pebbles"), areas=areas, marble={"amount": 1.0, "eyes": 1.0, "ember": 1.0}, copies=copies)
         if turns:
-            e.pose_key("Man", 0, pose=turns)
-        mid = [float(a + b) for a, b in zip(joints[at], off, strict=True)]
+            _, limits, _ = e._tools_on("Man")
+            posed = limits.vector(e.pose_key("Man", 0, pose=turns)["pose"])
+            where = dict(zip(ch.skeleton.joints, limits.world(posed[None])[1][0], strict=True))
+        else:
+            where = joints
+        mid = [float(a + b) for a, b in zip(where[at], off, strict=True)]
         far = tall / 0.3
         size = sum(x * x for x in way) ** 0.5
         eye = [m + far * x / size for m, x in zip(mid, way, strict=True)]
