@@ -1322,6 +1322,7 @@ class UnifiedClothSolver(ClothScene):
 
     def _calm_pieces(self, left: float) -> None:
         """Pieces on what is being put on slow down with it, or the calm cloth would swing on them."""
+        assert self.rides is not None
         for k in np.array(self.rides.index)[self.rides.sewn]:
             b = self.rigid.bodies[k]
             b.v, b.w = b.v * left, b.w * left
