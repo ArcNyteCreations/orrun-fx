@@ -463,7 +463,7 @@ def _in_company(s: S.Stones, others: S.Stones, least: int = 5) -> np.ndarray:
     near = np.linalg.norm(c[i] - c[j], axis=1) < 1.25 * (r[i] + r[j])
     of = connected_components(coo_matrix((np.ones(near.sum()), (i[near], j[near])), (len(c), len(c))), directed=False)[1]
     many = np.bincount(of)
-    return many[of[: len(s)]] >= min(least, many.max())
+    return many[of[: len(s)]] >= min(least, int(np.max(many)))
 
 
 def _covered(body: H.Body, mesh, p, n) -> np.ndarray:

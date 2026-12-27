@@ -28,6 +28,8 @@ def check_views(views) -> None:
             x = v.get(k)
             if isinstance(x, bool) or not isinstance(x, int | float) or not lo <= x <= hi:
                 raise ValueError(f"saved view {v['name']!r}: {k} is a number from {lo:g} to {hi:g}")
+        if not isinstance(v.get("ortho", False), bool):
+            raise ValueError(f"saved view {v['name']!r}: ortho is true or false")
         t = v.get("target")
         if not isinstance(t, list | tuple) or len(t) != 3 or not all(
                 isinstance(x, int | float) and not isinstance(x, bool) and math.isfinite(x) and abs(x) <= 1e7 for x in t):
@@ -57,11 +59,13 @@ class ViewCommands:
         self.scene.views = views
         return self.list_views()
 
-    def save_view(self, name: str, target: list[float], distance: float, yaw: float, pitch: float, fov: float = 0.6981317) -> list[dict]:
+    def save_view(self, name: str, target: list[float], distance: float, yaw: float, pitch: float, fov: float = 0.6981317,
+                  ortho: bool = False) -> list[dict]:
         """Save a view under ``name`` (one of that name is replaced): looking at ``target`` [m] from ``distance`` [m], turned
-        ``yaw`` and tilted ``pitch`` (radians; a positive pitch looks down), ``fov`` radians high."""
+        ``yaw`` and tilted ``pitch`` (radians; a positive pitch looks down), ``fov`` radians high; ``ortho``: without
+        perspective, showing what ``fov`` shows at ``target``."""
         v = {"name": name.strip(), "target": [float(x) for x in target], "distance": float(distance), "yaw": float(yaw),
-             "pitch": float(pitch), "fov": float(fov)}
+             "pitch": float(pitch), "fov": float(fov), **({"ortho": True} if ortho else {})}
         views = [v if q["name"] == v["name"] else q for q in self.list_views()]
         return self._store_views(views if v in views else [*views, v], f"save view {v['name']}")
 

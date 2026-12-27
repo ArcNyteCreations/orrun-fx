@@ -113,7 +113,7 @@ class CutMode(QObject):
         from ..fields import gestures as GS
 
         live = self.view.overlay_field
-        if live is None or not self.view.rect().contains(int(self.pos[0]), int(self.pos[1])):
+        if live is None or not self.view.in_view(QPointF(*self.pos)):
             return ""
         try:
             _, shape = GS.hit(live.field, *self.view._ray(QPointF(*self.pos)))
@@ -175,8 +175,7 @@ class CutMode(QObject):
         self._anchor, self._mods = self.pos, None
 
     def _pixels(self, p) -> np.ndarray:
-        xy, _ = self.view.camera.project(np.asarray(p, float).reshape(1, 3), self.view.width(), self.view.height())
-        return np.asarray(xy, float).reshape(-1)[:2]
+        return self.view.project(p)[0][0]
 
     def _on_face(self, pos) -> np.ndarray | None:
         """Where the mouse is on the face's plane, as (x, y) metres in it."""
@@ -206,7 +205,7 @@ class CutMode(QObject):
         if cut.drive in ("depth", "top", "raise"):
             # along the face's normal as it runs on screen; where it points at you, down is into the part
             at = cut._from["at"]
-            unit = 2.0 * math.tan(0.5 * self.view.camera.fov) / max(1, self.view.height()) \
+            unit = 2.0 * math.tan(0.5 * self.view.camera.fov) / self.view.view_height() \
                 * float(np.linalg.norm(self.view.camera.eye() - at))  # metres a pixel at the cutter  # fmt: skip
             step = 20.0 * unit
             run = (self._pixels(at + step * cut.R[:, 2]) - self._pixels(at)) / 20.0

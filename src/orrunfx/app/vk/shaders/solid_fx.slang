@@ -18,11 +18,12 @@ struct SolidFx {
     float ridge;
     float valley;
     int outline;
-    float pad;
+    float flat;  // orthographic: how far off things count as (0: perspective, by their depth)
 };
 ParameterBlock<SolidFx> X;
 
 float lin(float d) {  // Vulkan depth (0..1, from a GL projection remapped) to distance
+    if (X.flat > 0.0) return X.near + d * (X.far - X.near);
     float z = d * 2.0 - 1.0;
     return 2.0 * X.near * X.far / (X.far + X.near - z * (X.far - X.near));
 }
@@ -49,7 +50,7 @@ void solid_fx(uint3 tid : SV_DispatchThreadID) {
             float4 u = nrm(p - float2(0, o)), b = nrm(p + float2(0, o));  // up the image is up in view space
             float zr = dz(p + float2(o, 0)), zl = dz(p - float2(o, 0));
             float zu = dz(p - float2(0, o)), zb = dz(p + float2(0, o));
-            float tol = 0.04 * z + 1e-4;
+            float tol = 0.04 * (X.flat > 0.0 ? X.flat : z) + 1e-4;
             float okx = step(0.9, min(r.a, l.a)) * step(abs(zr - zl), tol * 2.0 * float(s));
             float oky = step(0.9, min(u.a, b.a)) * step(abs(zu - zb), tol * 2.0 * float(s));
             float w = 1.0 / float(s);
@@ -68,7 +69,7 @@ void solid_fx(uint3 tid : SV_DispatchThreadID) {
             float na = nrm(p + o).a;
             float zo = dz(p + o);
             if (n.a > 0.5 && na < 0.5) edge += 1.0;
-            else if (n.a > 0.5) edge += smoothstep(0.04, 0.08, (zo - z) / z);
+            else if (n.a > 0.5) edge += smoothstep(0.04, 0.08, (zo - z) / (X.flat > 0.0 ? X.flat : z));
         }
         edge = clamp(edge / 4.0, 0.0, 1.0);
         col = lerp(col, X.outline_color.rgb, edge * X.outline_color.a);

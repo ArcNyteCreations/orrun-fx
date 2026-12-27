@@ -129,3 +129,25 @@ def test_keys_go_to_the_node_graph_when_the_mouse_is_over_it(app, ready):
     at = QPointF(p)
     QApplication.sendEvent(page, QMouseEvent(QMouseEvent.Type.MouseMove, at, page.mapToGlobal(at), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
     assert w.node_view.hasFocus()
+
+
+def test_undo_works_from_a_number_field(app, ready):
+    w = ready
+    a = add(app, w, "field_sphere")
+    w.engine.place_object(a, location=[1.0, 0.0, 0.0])
+    w._refresh_scene()
+    w._refresh_flags()
+    w._fill_props()
+    settle(app, w)
+    s = number(w)
+    s.setFocus(Qt.FocusReason.MouseFocusReason)
+    press(w, Qt.Key_Z, Qt.ControlModifier)
+    settle(app, w)
+    assert w.engine.object_place(a, 0.0)["location"][0] == pytest.approx(0.0)
+    s = number(w)
+    s.setFocus(Qt.FocusReason.MouseFocusReason)
+    s.selectAll()
+    press(w, Qt.Key_7)
+    press(w, Qt.Key_Z, Qt.ControlModifier)
+    settle(app, w)
+    assert len(rows(w)) == 1, "typing under way: Ctrl+Z is the field's"

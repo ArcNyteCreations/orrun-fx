@@ -19,11 +19,9 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QFrame,
-    QInputDialog,
     QLabel,
     QLineEdit,
     QMenu,
-    QMessageBox,
     QPlainTextEdit,
     QTextEdit,
     QToolButton,
@@ -35,6 +33,7 @@ from ..core.setting_commands import MISSING, PLACE, default_of, same
 from .icons import icon
 from .theme import TOKENS
 from .widgets import LinesEdit
+from .stage import dialogs as DLG
 
 SCENE = "__settings__"  # the owner of the shot's own settings
 
@@ -337,12 +336,12 @@ class SettingFields(QObject):
         """Keep the settings of ``source`` ("lighting": the shot's lights) under a name; asks for one when none is given."""
         engine = self.win.engine
         if name is None:
-            name, ok = QInputDialog.getText(self.win, "Save Preset", "Name:")
-            if not ok or not name.strip():
+            name = DLG.ask_name(self.win, "Save Preset", "Name", go="Save")
+            if not name:
                 return False
         name = " ".join(name.split())
         taken = {p["name"].lower() for p in engine.list_setting_presets(kind)["presets"]}
-        if name.lower() in taken and QMessageBox.question(self.win, "Save Preset", f"Replace the preset {name}?") != QMessageBox.StandardButton.Yes:
+        if name.lower() in taken and not DLG.confirm(self.win, "Save Preset", f"Replace the preset {name}?", "Replace", danger=True):
             return False
         try:
             engine.save_setting_preset(name, source, overwrite=True)
@@ -353,7 +352,7 @@ class SettingFields(QObject):
         return True
 
     def delete_preset(self, name: str, kind: str) -> bool:
-        if QMessageBox.question(self.win, "Delete Preset", f"Delete the preset {name}? This can't be undone.") != QMessageBox.StandardButton.Yes:
+        if not DLG.confirm(self.win, "Delete Preset", f"Delete the preset {name}? This can't be undone.", "Delete", danger=True):
             return False
         try:
             self.win.engine.delete_setting_preset(name, kind)

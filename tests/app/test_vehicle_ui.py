@@ -7,7 +7,8 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-from PySide6.QtWidgets import QApplication, QInputDialog, QMenu  # noqa: E402
+from orrunfx.app.stage import dialogs
+from PySide6.QtWidgets import QApplication, QMenu  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.main_window import MainWindow  # noqa: E402
@@ -85,7 +86,7 @@ def test_rig_parts_fit_and_save(win, monkeypatch):
     w.rig_panel.parts_btn.click()
     w.rest()
     assert len(w.rig_mode.info["joints"]) >= 10
-    monkeypatch.setattr(QInputDialog, "getText", lambda *a, **k: ("My axles", True))
+    monkeypatch.setattr(dialogs, "ask_name", lambda *a, **k: "My axles")
     want = "Save Joints to Library…"
     w.rig_panel.parts_btn.click()
     w.rest()

@@ -260,7 +260,7 @@ class PlantMode(DrawMode):
             elif at is not None and d is None:
                 self.dot(p, QPointF(*self.project([at])[0][0]), False)
         if self.wood is None:
-            self.label(p, self.error[:160] or "Growing its wood", QPointF(12, h - 40))
+            self.label(p, self.error[:160] or "Growing its wood", self.view.low_corner())
 
 
 class PlantBox(_Box):

@@ -65,12 +65,14 @@ def test_overrides_rebind_and_refuse_clashes():
     assert not any(k.action == "Save Scene" for k in KM.with_overrides({save: ""}))  # unbound
     assert KM.override_problems({save: "Ctrl+Alt+S"}) == []
     assert KM.override_problems({save: "Ctrl+O"})  # Open Scene has it
-    assert KM.override_problems({"viewport|Frame Selected|F": "G"})  # editor keys are fixed for now
+    assert KM.override_problems({"viewport|Frame Selected|F": "G"})  # Move has it
+    assert KM.override_problems({"viewport|Frame Selected|F": "J"}) == []
+    assert KM.override_problems({"viewport|Object Menu (Add Menu on nothing)|Right-click": "J"})  # a gesture stays
     assert KM.override_problems({"window|Nope|Q": "Q"})
 
 
 def test_every_rebindable_row_has_its_action(window):
-    rows = [KM.row_id(k) for k in KM.KEYMAP if KM.rebindable(k)]
+    rows = [KM.row_id(k) for k in KM.KEYMAP if k.context == "window" and KM.rebindable(k)]
     assert sorted(rows) == sorted(window.prefs_link.key_actions)
 
 

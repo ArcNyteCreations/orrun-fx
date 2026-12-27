@@ -101,7 +101,7 @@ class SculptOverlay(QWidget):
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        self.mode.paint(p, self.width(), self.height())
+        self.mode.view.paint_views(p, lambda: self.mode.paint(p, self.width(), self.height()))
         p.end()
 
 
@@ -319,13 +319,13 @@ class SculptMode(QObject):
             self.pie.deleteLater()
         self.pie = PieMenu(self.view, "Brush", [(b, BRUSH_WORDS[b]) for b in PIE_BRUSHES], self.brush)
         self.pie.chosen.connect(self.set_brush)
-        pos = self.hover or QPointF(self.view.width() / 2, self.view.height() / 2)
+        pos = self.hover or self.view.view_middle()
         self.pie.popup(pos)
 
     # -- the view -------------------------------------------------------------------------------------------------
     def _scale(self) -> float:
         v = self.view
-        return 0.5 * max(1, v.height()) / math.tan(0.5 * v.camera.fov)
+        return 0.5 * v.view_height() / math.tan(0.5 * v.camera.fov)
 
     def _world_radius(self, at: np.ndarray) -> float:
         z = float((np.asarray(at) - self.view.camera.eye()) @ self.view.camera.basis()[0])
@@ -349,7 +349,7 @@ class SculptMode(QObject):
 
     def _project(self, pts):
         v = self.view
-        return v.camera.project(np.asarray(pts, float), max(1, v.width()), max(1, v.height()))
+        return v.project(pts)
 
     # -- strokes --------------------------------------------------------------------------------------------------
     def begin(self, pos: QPointF, mods, pressure: float = 1.0) -> bool:
@@ -587,9 +587,15 @@ class SculptMode(QObject):
     def view_matrix(self) -> list:
         """The view's world-to-clip matrix (rows first) matching camera.project: NDC x right, y up."""
         v = self.view
-        w, h = max(1, v.width()), max(1, v.height())
+        _x, _y, w, h = v.view_rect()
         f, r, u = (np.asarray(a, float) for a in v.camera.basis())
         eye = np.asarray(v.camera.eye(), float)
+        if v.camera.ortho:
+            k, deep = v.camera.wide(h), v.camera.DEEP * v.camera.distance
+            M = np.zeros((4, 4))
+            M[0, :3], M[1, :3], M[2, :3], M[3, 3] = (2 * k / w) * r, (2 * k / h) * u, f / deep, 1.0
+            M[:3, 3] = -M[:3, :3] @ np.asarray(v.camera.target, float)
+            return [round(float(x), 9) for x in M.ravel()]
         s = 0.5 * h / math.tan(0.5 * v.camera.fov)
         near, far = 1e-3, 1e4  # GL-style depth (z = -1 at near, +1 at far) so the matrix inverts
         a, b = (far + near) / (far - near), -2 * far * near / (far - near)
@@ -601,8 +607,8 @@ class SculptMode(QObject):
 
     def ndc(self, pts) -> list:
         v = self.view
-        w, h = max(1, v.width()), max(1, v.height())
-        return [[round((p.x() - w / 2) / (w / 2), 6), round((h / 2 - p.y()) / (h / 2), 6)] for p in pts]
+        x, y, w, h = v.view_rect()
+        return [[round((p.x() - x - w / 2) / (w / 2), 6), round((h / 2 - p.y() + y) / (h / 2), 6)] for p in pts]
 
     def send_gesture(self, pts: list) -> None:
         """Send the drawn gesture: a mask / hide op on the layer, or a trim of the shown field."""
@@ -802,7 +808,7 @@ class SculptMode(QObject):
             return
         p.setPen(QPen(col("edit.select", 0.55), 2))
         p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawRect(QRectF(1, 1, w - 2, h - 2))
+        self.view.mode_frame(p)
         for name, at, _par in self.joints():
             xy, z = self._project(at[None])
             if z[0] <= 0:
@@ -925,7 +931,7 @@ class SculptMode(QObject):
         elif k == Qt.Key.Key_Tab:
             self.win.edit_mode.set_mode("object")
         elif k == Qt.Key.Key_F:
-            at = self.hover or QPointF(self.view.width() / 2, self.view.height() / 2)
+            at = self.hover or self.view.view_middle()
             self.adjust = {"what": "strength" if shift else "radius", "press": at,
                            "start": (self.radius_px, self.strength)}  # fmt: skip
         elif k == Qt.Key.Key_Space:

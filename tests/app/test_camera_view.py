@@ -116,22 +116,24 @@ def test_view_to_camera_and_focus_pick(shot):
     assert focus["params"]["point"] == [0.5, 0.25, 0.75] and focus["params"]["on"] == "point"
 
 
-def test_views_beside_and_zooming_the_frame(shot):
+def test_two_views_through_two_cameras_and_zooming_the_frame(shot):
     w, v = shot, shot.viewport
-    w.send("create_camera", name="Wide", shot="plain", use=False)
+    made = w.engine.create_camera(name="Wide", shot="plain", use=False)
     go(w)
-    w.camera_view._set(panes="one camera beside it")
-    go(w)
-    assert [c.name for c in v.side_cameras] == ["Wide"]
-    assert len(v.panes()) == (2 if v.shading != "rendered" else 1)
-    x, y, pw, ph, cam = v.panes()[1]
-    assert v.pane_at(QPointF(x + 5, y + 5))[4] is cam
+    h = v.height()
+    v.set_views([(1, (0, 0, 300, h), {}), (2, (306, 0, 300, h), {"through": made["camera"]})])
+    w.camera_view.sync()
+    assert v.camera.name == "Portrait"
+    with v.as_pane(v.view(2)):
+        assert v.camera.name == "Wide" and v.view_rect() == (306, 0, 300, h)
+    v.follow(QPointF(400, 100))
+    assert v.view_now.id == 2 and v.camera.name == "Wide", "the view under the mouse is the live one"
+    v.follow(QPointF(100, 100))
     undo = len(w.engine.get_history()["undo"])
     v.on_view_zoom(1.5)
     assert w.engine.scene.render.viewing["fill"] == pytest.approx(1.32) and len(w.engine.get_history()["undo"]) == undo
-    w.camera_view._set(panes="one view")
-    go(w)
-    assert not v.side_cameras
+    v.set_views([(1, None, {})])
+    assert v.whole() and v.camera.name == "Portrait"
 
 
 def test_cuts_follow_the_playhead(shot):

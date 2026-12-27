@@ -94,8 +94,8 @@ def chip(rgb) -> QIcon:
     return QIcon(pm)
 
 
-class _Tabs(QTabBar):
-    """Seven tabs in the sidebar's width: smaller letters and little air, or the last ones would lie outside it."""
+class SidebarTabs(QTabBar):
+    """Up to seven tabs in the sidebar's width: smaller letters and little air, or the last ones would lie outside it."""
 
     def tabSizeHint(self, i: int) -> QSize:
         f = caps_font(self.font())
@@ -151,7 +151,7 @@ class PersonPanel(QWidget):
         self.note.setObjectName("personNote")
         outer.addWidget(self.note)
         self.tabs = QTabWidget()
-        bar = _Tabs()
+        bar = SidebarTabs()
         bar.setStyleSheet("font-size: 12px;")
         self.tabs.setTabBar(bar)
         self.tabs.setObjectName("personTabs")

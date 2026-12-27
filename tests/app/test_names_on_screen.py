@@ -8,7 +8,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QLabel, QWidget
 
 from orrunfx.app.main_window import MainWindow
 from orrunfx.core import scene_objects as SO
@@ -58,6 +58,9 @@ def test_no_inner_name_anywhere_in_the_window():
         rest(app, w)
         w.add_shape("field_sphere")
         rest(app, w)
+        w.add_object("rigid_box")
+        rest(app, w)
+        assert "Box" in [x.text() for x in w.findChildren(QLabel, "title")] and not list(inner_names(w))
         ball = w.ops.current()[0]
         w.send("combine_objects", object=box, other=ball, how="cut")
         rest(app, w)
@@ -110,3 +113,35 @@ def test_the_list_and_the_rest_say_the_same_name():
     row = next(o for o in e.list_objects()["objects"] if o["id"] == "field_box1")
     assert row["name"] == SO.shown_name(e.scene.graph, "field_box1") == "Box"
     assert e.rename_object("field_box1", "Box")["name"] == "Box"
+
+
+def test_what_a_menu_simulates_has_a_name_too():
+    e = Engine()
+    e.new_scene()
+    for name in ("box1", "box2", "crate7"):
+        e.create_object("rigid_box", name=name, position=[0.0, 0.0, 1.0], half_extents=[0.1, 0.1, 0.1])
+    assert {o["id"]: o["name"] for o in e.list_objects()["objects"]} == {"box1": "Box", "box2": "Box 2", "crate7": "crate7"}
+
+
+def test_two_objects_never_read_the_same():
+    e = Engine()
+    e.new_scene()
+    a, b = (e.add_shape("field_box")["id"] for _ in range(2))
+    e.create_object("rigid_box", name="box1", position=[0.0, 0.0, 1.0], half_extents=[0.1, 0.1, 0.1])
+    names = [o["name"] for o in e.list_objects()["objects"]]
+    assert len(set(names)) == 3, names
+    g = e.scene.graph
+    assert SO.label(g, f"{a}_water1") == "Box Water" and SO.label(g, f"{b}_water1") != "Box Water"
+
+
+def test_ids_in_a_line_read_as_names():
+    e = Engine()
+    e.new_scene()
+    key = e.add_shape("field_box", name="Crate")["id"]
+    e.place_object(key, location=[1.0, 0.0, 0.0])
+    g = e.scene.graph
+    say = lambda text: SO.in_words(g, text)  # noqa: E731
+    assert say(f"rig {SO.end_of(g, key)}") == "rig Crate"
+    assert say("Deleting cloth1…") == "Deleting Cloth…" and say("field_sphere3: radius") == "Sphere: radius"
+    for text in ("Saved field_box1.orrun", "/home/me/box1/a", "Keyed at frame 12", "my_wall2 is hidden"):
+        assert say(text) == text

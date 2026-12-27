@@ -1209,6 +1209,14 @@ def key_objects(objects: list, frame: float, what: str = 'all') -> dict:
     [group: objects; changes the scene (undoable)]
     """
 
+def clear_transforms(objects: list, what: str, frame: float | None = None) -> dict:
+    """
+    Set the location or rotation of several shapes back to 0, or their scale to 1: ``what`` is location, rotation or
+    scale. Keyed ones are keyed at ``frame``. One undo step.
+
+    [group: objects; changes the scene (undoable)]
+    """
+
 def add_constraint(objects: Any, type: str, target: str = '', part: str = '', values: dict | None = None, frame: float = 0.0) -> dict:
     """
     Make objects aim at, travel along or trail behind something; keyed moves of what they follow are followed on every frame.
@@ -6143,10 +6151,11 @@ def list_views() -> list[dict]:
     [group: settings_and_views; reads only]
     """
 
-def save_view(name: str, target: list[float], distance: float, yaw: float, pitch: float, fov: float = 0.6981317) -> list[dict]:
+def save_view(name: str, target: list[float], distance: float, yaw: float, pitch: float, fov: float = 0.6981317, ortho: bool = False) -> list[dict]:
     """
     Save a view under ``name`` (one of that name is replaced): looking at ``target`` [m] from ``distance`` [m], turned
-    ``yaw`` and tilted ``pitch`` (radians; a positive pitch looks down), ``fov`` radians high.
+    ``yaw`` and tilted ``pitch`` (radians; a positive pitch looks down), ``fov`` radians high; ``ortho``: without
+    perspective, showing what ``fov`` shows at ``target``.
 
     [group: settings_and_views; changes the scene (undoable)]
     """
