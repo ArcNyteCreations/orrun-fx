@@ -43,4 +43,6 @@ The front of the neck and the belly have no area: they stay soft unless painted.
 - A pattern is a file of its own (`list_patterns` names the folder), not part of the scene. Take it along when you move a scene.
 - The stones are one field model at rest. A pose only moves them, so a playing scene bakes nothing again.
 - Where a joint folds hard, stones slide along the skin off each other. In the deepest folds of a shoulder a few still touch.
+- `marble={"eyes": 1}` paints bright color round the eyes: dark at the lids, orange below, red toward the temples
+  (`eye_colour`, `eye_light`, `eye_edge`, `eye_dark`, `eye_size`). `"ember": 1` makes the eyes glow like coals.
 - Marble is the skin's own colour painted with bands and very faint veins. There is no new way of drawing skin in it.

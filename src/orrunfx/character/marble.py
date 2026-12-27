@@ -12,7 +12,7 @@ from typing import Any
 
 import numpy as np
 
-VERSION = 1  # raise it when the paint changes: painted skins are kept on disk
+VERSION = 5  # raise it when the paint changes: painted skins are kept on disk
 PART = 1 << 17  # texels at a time
 USUAL = 0.3  # how light a skin is that changes nothing
 GONE = ("skin_epi", "skin_derm", "colour")  # what says a skin's colour
@@ -61,8 +61,50 @@ def cloud(p: np.ndarray, seed: int, octaves: int = 4) -> np.ndarray:
     return out
 
 
-def paint(p: np.ndarray, below: np.ndarray, m: dict, seed: int = 0) -> np.ndarray:
-    """The colours (n, 3), linear, of skin that shows ``below`` at the resting places ``p`` (n, 3), metres. ``m``: ``hide.MARBLE``'s settings."""
+def round_eyes(p: np.ndarray, c: np.ndarray, m: dict, eyes: np.ndarray, seed: int) -> np.ndarray:
+    """``c`` with the bright colour round the eyes (2, 3): black on the lids, melting slowly into the colour itself, widest and with
+    yellow in it below the eye, and its edge toward the temple, all running out unevenly into what is there."""
+    apart = np.linalg.norm(eyes[0] - eyes[1])
+    size = apart * m["eye_size"]
+    mid = eyes.mean(0)
+    near = np.nonzero((np.abs(p - mid) < [1.6 * size, 1.1 * size, 0.9 * size]).all(1))[0]
+    if not len(near):
+        return c
+    p, c = p[near], c.copy()
+    q = np.asarray(p / apart, np.float32)
+    wave = cloud(q * 5.0, seed + 90, 3)
+    streak = cloud(q * [4.0, 4.0, 11.0], seed + 95, 3)
+    full, light, edge, dark = (_to_linear(np.array(m[k], float)) for k in ("eye_colour", "eye_light", "eye_edge", "eye_dark"))
+    for eye in eyes:
+        side = np.sign(eye[0] - mid[0])
+        x, y, z = (side * (p[:, 0] - eye[0]) / size, (p[:, 1] - eye[1]) / size, (p[:, 2] - eye[2]) / size)
+        wide = np.where(x > 0, 0.66, 0.42)  # out to the temple, but not over the bridge of the nose
+        high = np.where(z > 0, 0.30, 0.40)
+        d = np.sqrt((x / wide) ** 2 + ((z + 0.03) / high) ** 2 + (np.maximum(np.abs(y) - 0.5, 0) / 0.4) ** 2) + 0.13 * wave
+        much = _step(1.25, 0.85, d)
+        out = np.clip(_step(0.5, 0.95, d) * (0.45 + 1.0 * np.clip(x / 0.45, 0, 1)) + 0.8 * streak * _step(0.35, 0.8, d), 0, 1)
+        lid = 1 - _step(0.32, 1.02, d - 0.12 * np.clip(z / 0.3, 0, 1))  # black on the lids, slowly melting out; further up to the brow
+        t = full * (1 - out[:, None]) + edge * out[:, None]
+        # yellow in the orange toward the cheek, in licks
+        low = _step(0.02, 0.24, -z) * _step(0.45, 0.85, d + 0.22 * streak) * _step(0.62, 0.25, x)
+        low = np.clip(low * (0.85 + 0.6 * wave), 0, 1)[:, None]
+        t = t * (1 - low) + light * low
+        t = t * (1 + 0.25 * streak)[:, None]
+        t = t * (1 - lid[:, None]) + dark * lid[:, None]
+        k = (much * m["eyes"])[:, None]
+        c[near] = c[near] * (1 - k) + np.clip(t, 0, 1) * k
+    return c
+
+
+def _step(a: float, b: float, x: np.ndarray) -> np.ndarray:
+    """0 at a, 1 at b, smoothly."""
+    t = np.clip((x - a) / (b - a), 0, 1)
+    return t * t * (3 - 2 * t)
+
+
+def paint(p: np.ndarray, below: np.ndarray, m: dict, seed: int = 0, eyes: np.ndarray | None = None) -> np.ndarray:
+    """The colours (n, 3), linear, of skin that shows ``below`` at the resting places ``p`` (n, 3), metres. ``m``: ``hide.MARBLE``'s
+    settings; ``eyes``: where its eyes are, (2, 3)."""
     q = np.asarray(p, np.float32) / np.float32(m["scale"])
     warp = np.stack([cloud(q * 0.7 + 31.0 * k, seed + 40 + k, 3) for k in range(3)], 1)
     w = q + 0.9 * warp
@@ -84,7 +126,8 @@ def paint(p: np.ndarray, below: np.ndarray, m: dict, seed: int = 0) -> np.ndarra
     # lips, folds and spots of the skin beneath still show a little
     below = np.asarray(below, float)
     c = c * np.clip(below.mean(1, keepdims=True) / USUAL, 0.3, 1.6) ** 0.2
-    return below + (np.clip(c, 0, 1) - below) * m["amount"]
+    c = below + (np.clip(c, 0, 1) - below) * m["amount"]
+    return round_eyes(np.asarray(p, float), c, m, eyes, seed) if eyes is not None and m["eyes"] > 0 else c
 
 
 def key(m: dict, seed: int) -> str:
@@ -94,12 +137,12 @@ def key(m: dict, seed: int) -> str:
     return hashlib.sha256(json.dumps([VERSION, m, seed], sort_keys=True).encode()).hexdigest()[:20]
 
 
-def vertex_colours(rest: np.ndarray, rgb: np.ndarray, m: dict, seed: int = 0) -> np.ndarray:
+def vertex_colours(rest: np.ndarray, rgb: np.ndarray, m: dict, seed: int = 0, eyes: np.ndarray | None = None) -> np.ndarray:
     """(V, 3) uint8 sRGB for the live views, from what they showed."""
-    return np.round(255 * _to_srgb(paint(rest, _to_linear(np.asarray(rgb, float) / 255.0), m, seed))).astype(np.uint8)
+    return np.round(255 * _to_srgb(paint(rest, _to_linear(np.asarray(rgb, float) / 255.0), m, seed, eyes))).astype(np.uint8)
 
 
-def painted(st: Any, m: dict, seed: int = 0, exact: bool = False):
+def painted(st: Any, m: dict, seed: int = 0, exact: bool = False, eyes: np.ndarray | None = None):
     """The skin store ``st`` with marble in place of its own colour, to be drawn as exactly that (``SkinParams(exact=True)``). ``exact``: its
     colour tiles are its colour; otherwise its skin values are."""
     from ..unified import bricks as B
@@ -135,7 +178,7 @@ def painted(st: Any, m: dict, seed: int = 0, exact: bool = False):
             below = shown(np.stack([np.log(np.clip(e[:, 0], lo[0], hi[0])), np.log(np.clip(d[:, 0], lo[1], hi[1]))], 1))
             if "colour" in chs and chs["colour"].default[0] >= 254:  # pigment painted over a creator's skin
                 below = below * _to_linear(read("colour", t) / 255.0)
-        return out.encode_texels(ch, (255 * _to_srgb(paint(p, below, m, seed))).reshape(-1, n, 3))
+        return out.encode_texels(ch, (255 * _to_srgb(paint(p, below, m, seed, eyes))).reshape(-1, n, 3))
 
     with ThreadPoolExecutor(min(4, cpu_count() or 1)) as pool:
         out.put_blocks(ch, np.concatenate(list(pool.map(some, range(0, len(brick), PART // n)))))

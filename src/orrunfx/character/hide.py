@@ -58,12 +58,16 @@ PAIRS = ("forearms", "upper arms", "shoulders", "hands", "thighs", "shins", "fee
 BIG = {"face": {"size": 0.85}, "brows": {"height": 0.36}, "crown": {"size": 1.5, "height": 0.17}, "neck": {"size": 1.1, "height": 0.18, "edge": 0.045, "small_edge": 0.4}, "hands": {"size": 0.6}, "feet": {"size": 0.7}}
 MARBLE: dict[str, tuple[float, float, float, str]] = {
     "amount": (0.0, 0.0, 1.0, "0: the skin as it is, 1: all marble"),
-    "bands": (0.5, 0.0, 1.0, "How much the mineral bands show"),
-    "scale": (0.06, 0.005, 0.5, "Metres from band to band"),
+    "bands": (0.6, 0.0, 1.0, "How much the mineral bands show"),
+    "scale": (0.05, 0.005, 0.5, "Metres from band to band"),
     "veins": (0.12, 0.0, 1.0, "Thin darker veins; they should hardly be seen"),
     "clear": (0.5, 0.0, 1.0, "How far light goes into the skin"),
+    "eyes": (0.0, 0.0, 1.0, "Bright color round the eyes, running out into the marble"),
+    "eye_size": (1.0, 0.4, 2.0, "How far that color reaches"),
+    "ember": (0.0, 0.0, 1.0, "Eyes that glow like embers: how bright"),
 }
-MARBLE_COLOURS = {"colour": (0.80, 0.70, 0.60), "band_colour": (0.60, 0.44, 0.36), "vein_colour": (0.45, 0.28, 0.27)}  # sRGB
+MARBLE_COLOURS = {"colour": (0.86, 0.79, 0.72), "band_colour": (0.62, 0.50, 0.45), "vein_colour": (0.45, 0.28, 0.27),
+                  "eye_colour": (0.80, 0.30, 0.05), "eye_light": (0.96, 0.62, 0.13), "eye_edge": (0.52, 0.03, 0.07), "eye_dark": (0.035, 0.012, 0.014)}  # sRGB  # fmt: skip
 EDITS = ("remove", "change")
 MOST_DABS = 20000
 
@@ -368,6 +372,9 @@ def _face(b: Body, p) -> tuple[np.ndarray, np.ndarray, tuple[str, ...]]:
         inside = np.minimum(inside, (np.linalg.norm(q, axis=1) - 1) * 0.3 * apart)
     inside = np.minimum(inside, np.linalg.norm((p - nose) / [1, 1, 0.9], axis=1) - 0.27 * apart)
     inside = np.minimum(inside, brow[2] + 1.1 * apart - p[:, 2])
+    # on the bridge of the nose they are as large as on the forehead, though it is narrow
+    bridge = (inside > 0) & (np.abs(p[:, 0] - nose[0]) < 0.3 * apart) & (p[:, 2] < brow[2]) & (p[:, 2] > nose[2] + 0.45 * apart)
+    inside = np.where(bridge, np.maximum(inside, 0.05), inside)
     return inside, np.broadcast_to(-UP, p.shape), ("c_head", "c_jaw")
 
 

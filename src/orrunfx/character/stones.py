@@ -89,16 +89,24 @@ def clear_of(s: Stones, them: Stones) -> Stones:
     if not len(s) or not len(them):
         return s
     out, keep = s.outline.copy(), np.ones(len(s), bool)
-    ring = s.centre[:, None] + np.einsum("nji,nkj->nki", s.frame[:, :2], AROUND[None] * s.outline[..., None])
     for k in range(len(them)):
-        far = lambda p: np.einsum("ij,...j->...i", them.frame[k], p - them.centre[k])  # noqa: B023, E731
-        q = far(ring)
-        room = np.hypot(q[..., 0], q[..., 1]) / radius_at(np.repeat(them.outline[k][None], q[..., 0].size, 0), q[..., 0].ravel(), q[..., 1].ravel()).reshape(q.shape[:2])
-        on = (room < 1.06) & (np.abs(q[..., 2]) < them.outline[k].max())
-        c = far(s.centre)
-        mid = np.hypot(c[:, 0], c[:, 1]) / radius_at(np.repeat(them.outline[k][None], len(c), 0), c[:, 0], c[:, 1])
-        keep &= ~((mid < 1.1) & (np.abs(c[:, 2]) < them.outline[k].max())) & (on.mean(1) < 0.4)
-        out = np.where(on, 0.55 * out, out)
+        wide = them.outline[k].max()
+
+        def share(p, k=k):
+            q = np.einsum("ij,...j->...i", them.frame[k], p - them.centre[k])
+            x, y = q[..., 0], q[..., 1]
+            return np.hypot(x, y) / radius_at(np.repeat(them.outline[k][None], x.size, 0), x.ravel(), y.ravel()).reshape(x.shape), np.abs(q[..., 2]) < wide  # noqa: B023
+
+        mid, near = share(s.centre)
+        keep &= ~((mid < 1.1) & near)
+        for turn in range(10):  # only as far in as it must
+            room, near_ = share(s.centre[:, None] + np.einsum("nji,nkj->nki", s.frame[:, :2], AROUND[None] * out[..., None]))
+            on = (room < 1.06) & near_
+            if turn == 0:
+                keep &= on.mean(1) < 0.4
+            if not on.any():
+                break
+            out = np.where(on, 0.9 * out, out)
     return Stones(**{**{f.name: getattr(s, f.name) for f in fields(s)}, "outline": out}).take(keep)
 
 

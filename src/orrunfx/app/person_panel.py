@@ -72,7 +72,7 @@ ARMOR_NUMBERS = {
 HIDE_NUMBERS = {"size": "Size", "height": "Height", "gap": "Gap", "cover": "Cover", "even": "Even", "small_edge": "Rim size", "edge": "Rim band",
                 "from": "From", "to": "To", "width": "Width"}  # fmt: skip
 HIDE_WHOLE = {"agate": "Bands", "band": "Band width", "gloss": "Gloss", "clear": "Clear", "corner": "Corners", "full": "Flat top", "rough": "Worn", "mixed": "Mixed"}
-HIDE_MARBLE = {"amount": "Marble", "bands": "Bands", "scale": "Band size", "veins": "Veins", "clear": "Clear"}
+HIDE_MARBLE = {"amount": "Marble", "bands": "Bands", "scale": "Band size", "veins": "Veins", "clear": "Clear", "eyes": "Eye color", "eye_size": "Eye reach", "ember": "Eye glow"}
 PLACES = {"character_walk_to": "to walk to", "character_sit_on": "to sit on", "character_turn_to": "to turn to", "character_look_at": "to look at"}
 
 

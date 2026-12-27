@@ -650,8 +650,17 @@ def _characters(b: _Builder) -> None:
             if hide is not None and hide.marbled:  # a body without a skin of its own: the marble on its mesh
                 mat = b.sc.add_material(name=f"{name}.marble")
                 b.mesh(name, m["points"], m["triangles"], mat, look=hide.look_text(), attrs=hide.look_attrs(m["points"], m["triangles"]))
+                _embers(b, name, hide, m["points"])
                 continue
             b.mesh(name, m["points"], m["triangles"], b.material(CHARACTER_MATERIAL))
+            if hide is not None:
+                _embers(b, name, hide, m["points"])
+
+
+def _embers(b: _Builder, name: str, hide, points, places=None) -> None:
+    """Eyes that glow (``character.embers``), just over the eyeballs a body has."""
+    for j, (p, t, attrs) in enumerate(hide.embers(points, places)):
+        b.mesh(f"{name}.ember{j}", p, t, b.sc.add_material(name=f"{name}.ember"), look=hide.ember_look(), attrs=attrs)
 
 
 def _stones(b: _Builder, name: str, hide, points, hidden=None) -> None:
@@ -737,6 +746,8 @@ def _worn_skin(b: _Builder, name: str, look, points, hidden=None, hide=None) -> 
         for j, m in enumerate(places):
             b.sc.add_field(f"{name}.eye{j}"[:NAME_LIMIT], b.sets[(id(ball), True)], material=eye, matrix=m)
             b.mesh(f"{name}.cornea{j}", P @ m[:, :3].T + m[:, 3], T, clear, normals=N @ m[:, :3].T)
+        if hide is not None:
+            _embers(b, name, hide, points, places)
     return True
 
 

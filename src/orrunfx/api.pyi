@@ -3822,7 +3822,7 @@ def pattern_remove(name: str) -> dict[str, Any]:
 def character_hide(name: str, pattern: str = '', areas: dict | None = None, settings: dict | None = None, whole: dict | None = None, marble: dict | None = None, copies: dict | None = None, painted: list | None = None, rubbed: list | None = None, seed: int | None = None) -> dict[str, Any]:
     """
     Grow stones on character ``name``'s skin, and marble in it. ``pattern``: its name (``list_patterns``; "none" takes the
-    whole hide off; "" keeps the one worn). ``areas``: {"forearms": {"width": 160}, "shins": {"side": "left"}, "nape": None}
+    whole hide off; "" keeps the one worn). ``areas``: {"forearms": {"width": 160}, "shins": {"side": "left"}, "neck": None}
     adds or changes areas, None drops one; an empty {} drops them all. ``settings`` go over every area, such as {"size": 1.2}; ``whole``: the
     hide's own, such as {"gloss": 0.9, "agate": 1.0}; ``marble``: {"amount": 0.9, "veins": 0.1, "colour": [r, g, b]}. ``copies`` puts the
     picture's own stones on the same places of the face: {"places": {"left eye": [x, y], "nose tip": [x, y], ...}} (4 or

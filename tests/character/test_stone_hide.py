@@ -9,6 +9,7 @@ import json
 import numpy as np
 import pytest
 
+from orrunfx.character import embers as E
 from orrunfx.character import hide as H
 from orrunfx.character import hide_copy as C
 from orrunfx.character import hide_make as M
@@ -181,7 +182,7 @@ def test_stones_cost_little_beside_the_skin(ana, strips):
     st = strips.field()
     # the skin of a body made here is kept at 2 mm: a block is 8 cells wide and a surface goes through about 1.6 to a face
     bare = 1.6 * skin / (8 * 0.0008) ** 2
-    assert 0 < st.n_bricks < 0.25 * bare
+    assert 0 < len(st.levels[0].coord) < 0.25 * bare
 
 
 # -- a face -----------------------------------------------------------------------------------------------------------------
@@ -225,6 +226,30 @@ def test_marble_is_the_skin_as_it_was_at_none_and_veins_are_faint():
     assert plain.std(0).max() > 0.01
     darker = (plain - veined).max(1)
     assert darker.min() > -1e-6 and 0 < darker.max() < 0.12
+
+
+def test_colour_round_the_eyes_stays_round_the_eyes():
+    eyes = np.array([[0.03, -0.15, 1.66], [-0.03, -0.15, 1.66]])
+    m = H.settings_of({"marble": {"amount": 1.0, "eyes": 1.0}})["marble"]
+    p = np.array([[0.035, -0.148, 1.645], [-0.035, -0.148, 1.645], [0.0, -0.16, 1.66], [0.03, -0.14, 1.56], [0.03, 0.07, 1.66]])
+    plain, bright = (marble.paint(p, np.full((5, 3), 0.4), {**m, "eyes": k}, eyes=eyes) for k in (0.0, 1.0))
+    assert (bright[:2, 0] > 4 * bright[:2, 2]).all()  # under each eye it is red or orange
+    assert np.abs(bright[2] - plain[2]).max() < 0.1  # hardly a tint on the bridge of the nose
+    assert np.allclose(bright[3:], plain[3:])  # and none on the chin or the back of the head
+
+
+def test_ember_eyes_glow_in_the_iris_and_turn_with_the_eye(ana):
+    b = T.body(ana)
+    balls = E.eyeballs(b)
+    assert len(balls) == 2 and all(0.01 < r < 0.02 for _ids, _mid, r in balls)
+    pupil, iris, white = E.heat(np.array([[0, 0, 1.0], *[[np.sin(a) * 0.3, np.cos(a) * 0.3, 0.954] for a in np.linspace(0, 6, 40)], [0.9, 0, 0.436]]), 0)[[0, 5, -1]]
+    assert pupil < 0.05 < iris and white == 0
+    turn = np.array([[0, -1.0, 0], [1, 0, 0], [0, 0, 1]])
+    at = [E.placed(b.points, b.points @ turn.T + 0.3, x) for x in balls]
+    for (_ids, mid, r), m in zip(balls, at, strict=True):
+        assert np.allclose(m[:, 3], turn @ mid + 0.3, atol=1e-4) and np.allclose(m[:, 2] / r, turn @ [0, -1, 0], atol=1e-3)
+    p, t, a = E.meshes(at, 1.0, 0)[0]
+    assert len(p) == len(a["glow"]) and a["glow"].max() > 1 and (a["glow"][:, 0] >= a["glow"][:, 2]).all() and t.max() < len(p)
 
 
 # -- in a scene -------------------------------------------------------------------------------------------------------------

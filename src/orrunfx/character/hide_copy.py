@@ -14,7 +14,7 @@ from . import stones as S
 from .hide import Body
 
 GRAZING = 0.22  # skin turned further from the view than that shows its stones too squeezed to copy
-LET_OUT = 1.3  # times: the most a copied stone is grown to meet its neighbours
+LET_OUT = 1.6  # times: the most a copied stone is grown to meet its neighbours
 LANDMARKS = ("left eye", "right eye", "nose tip", "chin", "brow", "left temple", "right temple")
 NEEDED = 4
 
@@ -42,7 +42,7 @@ def landmarks(b: Body) -> dict[str, np.ndarray]:
         way = np.sign(eyes[s][0] - mid[0])
         q = head - eyes[s]
         near = np.hypot(q[:, 0], q[:, 2]) < 0.12 * apart
-        out[f"{word} eye"] = front(near, -y)
+        out[f"{word} eye"] = np.array([eyes[s][0], front(near, -y)[1], eyes[s][2]])  # before the pupil, not on the lid that stands out most
         out[f"{word} temple"] = front((np.abs(z - 0.35 * apart) < 0.12 * apart) & (np.abs(y - (eyes[s][1] - mid[1]) - 0.35 * apart) < 0.25 * apart), way * x)
     return out
 
@@ -184,7 +184,7 @@ def copied(b: Body, pattern: dict, how: dict, seed: int = 0, corner: float = 12.
     asp, turn = S.shape_of(out)
     gap = wide * 0.5 * pattern["gap"] * float(np.median(2 * np.sqrt(area / np.pi)))
     long = np.stack([np.cos(turn)[:, None] * fr[:, 0] + np.sin(turn)[:, None] * fr[:, 1], np.cos(turn)[:, None] * fr[:, 1] - np.sin(turn)[:, None] * fr[:, 0], fr[:, 2]], 1)
-    cell, line = S.cells(c, long, asp, 1.6 * area, 0.5 * area, gap, corner)
+    cell, line = S.cells(c, long, asp, 2.2 * area, 0.5 * area, gap, corner)
     cell, line = S.turned(cell, turn), S.turned(line, turn)
     # an outline read from a picture lies inside its stone's rim: let it out as far as the seams allow
     out = np.maximum(out, np.minimum(LET_OUT * out, line))
@@ -279,8 +279,8 @@ def brows(b: Body, how: dict, layer: int, kinds: S.Kinds, seed: int) -> S.Stones
     mesh = MeshDistance(b.points, b.tris)
     axis = mid + [0, 1.25 * apart, 0]
     along = np.linspace(0, 1, 9)
-    round_ = np.radians(5 + 63 * along)  # round the head from its front
-    low = apart * (0.1 + 0.3 * along**1.3)
+    round_ = np.radians(14 + 54 * along)  # round the head from its front
+    low = apart * (0.13 + 0.27 * along**1.3)
     wide = how["size"] * apart * (0.13 + 0.27 * along**0.7)
     rng = np.random.default_rng(seed + 5)
     # the person's left is where the left eye is

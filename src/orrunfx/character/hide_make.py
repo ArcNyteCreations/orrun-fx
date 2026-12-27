@@ -149,7 +149,7 @@ class Worn:
 
     @property
     def marbled(self) -> bool:
-        return self.marble["amount"] > 0
+        return self.marble["amount"] > 0 or self.marble["eyes"] > 0
 
     def tops(self, points: np.ndarray, hidden: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """(points, triangles, sRGB colours (uint8)) of the stones over the skin ``points``, for the live views."""
@@ -180,7 +180,7 @@ class Worn:
             if key not in _painted:
                 while len(_painted) >= 4:
                     _painted.pop(next(iter(_painted)))
-                _painted[key] = _kept("m" + key, lambda: marble.painted(store, self.marble, self.seed, exact))
+                _painted[key] = _kept("m" + key, lambda: marble.painted(store, self.marble, self.seed, exact, _eyes(self.package, Path(self.package).stat().st_mtime_ns)))
             return _painted[key]
 
     def look_text(self) -> str:
@@ -191,6 +191,28 @@ class Worn:
         far = 0.012 * (0.2 + self.marble["clear"])
         return L.dump(L.Shader([L.Lobe(V.const((1.0, 1.0, 1.0)), {"base": V.attr("tint", 3), "sss": V.const(1.0), "radius": V.const((far, 0.55 * far, 0.35 * far)),
                                                                    "roughness": V.const(0.42), "ior": V.const(1.45)})]))  # fmt: skip
+
+    def embers(self, points: np.ndarray, places: list[np.ndarray] | None = None) -> list[tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]]:
+        """The glowing eyes on a body posed at ``points``: (points, triangles, attributes) each. ``places``: where a skin's own eyes are,
+        (3, 4) from the eye's frame in metres; otherwise the body's mesh says."""
+        from . import embers
+        from .stores import EYE_R
+
+        if self.marble["ember"] <= 0:
+            return []
+        if places:
+            unit = [np.c_[np.asarray(m, float)[:3, :3] * EYE_R, np.asarray(m, float)[:3, 3]] for m in places]
+        else:
+            body = _body(self.package, Path(self.package).stat().st_mtime_ns)
+            unit = [embers.placed(body.points, np.asarray(points, float), x) for x in embers.eyeballs(body)]
+        return embers.meshes(unit, self.marble["ember"], self.seed)
+
+    def ember_look(self) -> str:
+        from ..core import looks as L
+        from ..core import values as V
+
+        crust = L.Lobe(V.const((1.0, 1.0, 1.0)), {"base": V.attr("tint", 3), "roughness": V.const(0.12), "ior": V.const(1.4)})
+        return L.dump(L.Shader([crust], emit=V.attr("glow", 3)))
 
     def look_attrs(self, points: np.ndarray, tris: np.ndarray) -> dict[str, np.ndarray]:
         from ..core.character_view import vertex_normals
@@ -205,11 +227,30 @@ KEEP_BYTES = 6e9  # of kept field models on disk
 
 @lru_cache(maxsize=16)
 def _live_marble(package: str, stamp: int, said: str, seed: int, rgb: bytes | None) -> np.ndarray:
-    from . import marble
+    from . import embers, marble
 
     rest = _body(package, stamp).points
     under = np.full((len(rest), 3), 180, np.uint8) if rgb is None else np.frombuffer(rgb, np.uint8).reshape(-1, 3)
-    return marble.vertex_colours(rest, under, json.loads(said), seed)
+    m = json.loads(said)
+    out = marble.vertex_colours(rest, under, m, seed, _eyes(package, stamp))
+    for i, (ids, mid, r) in enumerate(embers.eyeballs(_body(package, stamp))):  # an eye is no skin
+        out[ids] = under[ids]
+        if m["ember"] > 0:
+            q = (rest[ids] - mid) @ embers.AHEAD / r
+            out[ids] = np.round(255 * marble._to_srgb(0.012 + 1.6 * m["ember"] * embers.light(embers.heat(q, seed + i)))).astype(np.uint8)
+    return out
+
+
+@lru_cache(maxsize=16)
+def _eyes(package: str, stamp: int) -> np.ndarray | None:
+    """The fronts of a body's eyes, (2, 3); None where they can't be found."""
+    from .hide_copy import landmarks
+
+    try:
+        f = landmarks(_body(package, stamp))
+    except ValueError:
+        return None
+    return np.array([f["left eye"], f["right eye"]])
 
 
 def worn(package: str, hide: dict) -> Worn | None:
@@ -218,7 +259,7 @@ def worn(package: str, hide: dict) -> Worn | None:
     if not full:
         return None
     stones = make(package, hide)
-    if stones is None and full["marble"]["amount"] <= 0:
+    if stones is None and max(full["marble"][k] for k in ("amount", "eyes", "ember")) <= 0:
         return None
     return _worn(stones, str(package), json.dumps(full["marble"]), full["seed"])
 
@@ -389,6 +430,8 @@ def _grown(body: H.Body, full: dict, pat: dict, kinds: S.Kinds, copied: S.Stones
     out = S.Stones.joined(got)
     cover, high = (np.array([a[k] for a in every]) for k in ("cover", "height"))
     out = out.take(np.random.default_rng(full["seed"] + 1).random(len(out)) < cover[out.layer])
+    big = np.array([a["size"] * min(a["small_edge"], 0.6) for a in every])
+    out = out.take(out.area > 0.2 * np.median(kinds.size) * big[out.layer] ** 2)  # no slivers between larger ones
     out.height = high[out.layer] * np.sqrt(out.area / np.pi)
     return copied, out
 

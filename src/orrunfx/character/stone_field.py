@@ -16,9 +16,9 @@ CORNERS = 16  # sides of a prism
 ROOM = 0.0004  # m of the prism over and under the stone
 FULL = 2.6  # how full a stone's profile is: 2 an ellipsoid, more a pebble with a flatter top
 TEXELS = 8  # across a tile
-SLIDES = 60  # rounds of moving stones off each other in a bent pose
+SLIDES = 150  # rounds of moving stones off each other in a bent pose
 CLOSE_ROUNDS, REACHED = 10, 0.0005  # how often every pair is looked at; metres apart that count as close
-SLIDE_FAR = 1.0  # of a stone's half width: how far it may slide
+SLIDE_FAR = 1.6  # of a stone's half width: how far it may slide
 CLOSE = 4  # stones looked at for a point
 
 
@@ -213,7 +213,7 @@ def eased(s: Stones, full: float = FULL, most: int = 24) -> Stones:
         return s
     n, sides = s.outline.shape
     out = s.outline.copy()
-    k = min(12, n)
+    k = min(24, n)
     far, at = KDTree(s.centre).query(s.centre, k)
     i, j = np.repeat(np.arange(n), k), at.reshape(-1)
     near = (i != j) & (far.reshape(-1) < s.outline.max(1)[i] + s.outline.max(1)[j])
@@ -287,25 +287,27 @@ class Carried:
 
     def _apart(self, turn: np.ndarray, at: np.ndarray) -> np.ndarray:
         """The middles moved so that stones the bent skin brings together slide along it instead of into each other."""
-        i, j, room = self._beside()
+        i, j, room, way = self._beside()
         if not len(i):
             return at
+        way = np.einsum("nij,nj->ni", turn[i], way) + np.einsum("nij,nj->ni", turn[j], way)
+        way /= np.maximum(np.linalg.norm(way, axis=1, keepdims=True), 1e-12)
         ring = np.einsum("nij,nkj->nki", turn, self._ring)
         up = np.einsum("nij,nj->ni", turn, self.stones.frame[:, 2])
         most = SLIDE_FAR * np.sqrt(self.stones.area / np.pi)
         n, start = len(at), at
 
-        def pushed(i, j, room):
-            d = at[j] - at[i]
-            far = np.linalg.norm(d, axis=1)
-            d = d / np.maximum(far, 1e-12)[:, None]
-            return np.einsum("nki,ni->nk", ring[i], d).max(1) + np.einsum("nki,ni->nk", ring[j], -d).max(1) + room - far, d
+        # how far each reaches to the other doesn't change as they slide
+        room = room + np.einsum("nki,ni->nk", ring[i], way).max(1) + np.einsum("nki,ni->nk", ring[j], -way).max(1)
 
-        every = i, j, room
+        def pushed(i, j, room, d):
+            return room - np.einsum("ni,ni->n", at[j] - at[i], d)
+
+        every = i, j, room, way
         for turn_ in range(SLIDES):
             if turn_ % CLOSE_ROUNDS == 0:  # most stones are never reached: look at all of them only now and then
-                i, j, room = every
-                push, d = pushed(i, j, room)
+                i, j, room, d = every
+                push = pushed(i, j, room, d)
                 if not (push > 1e-6).any():
                     break
                 hit = np.zeros(n, bool)
@@ -313,7 +315,7 @@ class Carried:
                 near = hit[i] | hit[j]
                 i, j, room, push, d = i[near], j[near], room[near], push[near], d[near]
             else:
-                push, d = pushed(i, j, room)
+                push = pushed(i, j, room, d)
             on = push > 1e-6
             a, b, step = i[on], j[on], (0.5 * push[on])[:, None] * d[on]
             many = np.maximum(np.bincount(a, minlength=n) + np.bincount(b, minlength=n), 1)[:, None]
@@ -324,8 +326,9 @@ class Carried:
             at = start + off * np.minimum(1, most / np.maximum(size, 1e-12))[:, None]
         return at
 
-    def _beside(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """(pairs of stones next to each other, the room kept between the two): a third of what they had, at most."""
+    def _beside(self) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """(pairs of stones next to each other, the room kept between the two: a third of what they had, at most; the way across the
+        seam between them)."""
         if self._pairs is None:
             from scipy.spatial import KDTree
 
@@ -341,9 +344,21 @@ class Carried:
             j, far = at.ravel(), far.ravel()
             near = (i < j) & (far < 1.6 * (wide[i] + wide[j]))
             i, j, far = i[near], j[near], far[near]
-            d = (s.centre[j] - s.centre[i]) / np.maximum(far, 1e-12)[:, None]
-            had = far - np.einsum("nki,ni->nk", self._ring[i], d).max(1) - np.einsum("nki,ni->nk", self._ring[j], -d).max(1)
-            self._pairs = i, j, np.minimum(had, 0.33 * np.maximum(had, 0))
+            to = s.centre[j] - s.centre[i]
+            up = s.frame[i, 2] + s.frame[j, 2]
+            up /= np.maximum(np.linalg.norm(up, axis=1, keepdims=True), 1e-12)
+            d = to / np.maximum(far, 1e-12)[:, None]
+            side = np.cross(up, d)
+            # a seam seldom lies square to the line between two middles: the way that shows the most room between them
+            had, way = np.full(len(i), -np.inf), d.copy()
+            for a in np.radians(np.arange(-60, 61, 7.5)):
+                for lift in (0.0, -0.25, 0.25):
+                    w = np.cos(a) * d + np.sin(a) * side + lift * up
+                    w /= np.linalg.norm(w, axis=1, keepdims=True)
+                    room = np.einsum("ni,ni->n", to, w) - np.einsum("nki,ni->nk", self._ring[i], w).max(1) - np.einsum("nki,ni->nk", self._ring[j], -w).max(1)
+                    more = room > had
+                    had[more], way[more] = room[more], w[more]
+            self._pairs = i, j, np.minimum(had, 0.33 * np.maximum(had, 0)), way
         return self._pairs
 
     def posed(self, posed: np.ndarray) -> Stones:
