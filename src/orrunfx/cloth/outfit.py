@@ -922,10 +922,10 @@ def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, 
             # on a real arm the tube follows the arm's own line, round the elbow: the row at pattern
             # height v goes round the arm (end - push * v) along it from the shoulder
             sleeve.spine = spine(path, end, t_side, push)
-            if least and not mat.startswith("mail"):
-                # the sleeve under this one hangs loose below the arm: through an open seam it would hang out, and be sewn in outside. So
-                # the tube starts all but closed round it, wider than it is cut, and draws in (mail can't be stretched). At the
-                # armpit it stays open
+            if not mat.startswith("mail"):
+                # half open, its end slides off beside the wrist and is sewn shut there, and a sleeve under this one hangs out below the
+                # arm. So the tube starts all but closed, wider than it is cut, and draws in (mail can't be stretched). At the armpit it
+                # stays open
                 low = length - 0.12 * b.scale
                 sleeve.wide = [*((v, round_tube(r_s, wrist + (wc - wrist) * v / length)) for v in (0.0, 0.5 * low, low)), (low + 0.10 * b.scale, 1.0)]
         panels.append(sleeve)
