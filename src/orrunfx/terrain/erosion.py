@@ -65,6 +65,7 @@ CHANNEL = 5.0e4  # m^2 a stream drains to be kept in ``Solved.channels``
 COARSEST = 160  # a land of fewer cells across has no coarser level
 DRAFT = 200  # cells across a draft
 MOST = 4097  # cells across, margin not counted
+_HASTE = 4.0  # steps in which a drawn crest that is too low is to be as high as asked
 _DRY = 1000.0  # m under the ground: the water level where there is none
 _SHORE = 2  # cells a lake's level reaches past it, so its shore is where the ground meets it
 
@@ -91,7 +92,7 @@ class Solved:
             q = np.pad(sm, 1, mode="edge")
             sm = (q[1:-1, 1:-1] * 4 + q[1:-1, 2:] + q[1:-1, :-2] + q[2:, 1:-1] + q[:-2, 1:-1]) / 8.0
         gy, gx = np.gradient(sm, self.cell)
-        level = _spread(np.where(np.isfinite(self.lake), self.lake, -1e9), _SHORE)
+        level = fmath.spread(np.where(np.isfinite(self.lake), self.lake, -1e9), _SHORE)
         from scipy.ndimage import distance_transform_edt
 
         wet = level > self.height
@@ -117,12 +118,6 @@ class Solved:
 def laplacian(h: np.ndarray, cell: float) -> np.ndarray:
     q = np.pad(h, 1, mode="edge")
     return (q[1:-1, 2:] + q[1:-1, :-2] + q[2:, 1:-1] + q[:-2, 1:-1] - 4.0 * h) / (cell * cell)
-
-
-def _spread(a: np.ndarray, cells: int) -> np.ndarray:
-    from scipy.ndimage import maximum_filter
-
-    return maximum_filter(a, 2 * cells + 1, mode="nearest")
 
 
 def frame(t: Terrain, cell: float = 0.0) -> tuple[int, float, float, float]:
@@ -183,17 +178,30 @@ class _Work:
         progress.report(int(1000 * self.done / max(self.total, 1)), 1000, self.message)
 
 
-def _run(h, cell, p, uplift, soft, rain, soil, seed, steps, years, work: _Work, level: int, last: bool, sea: float = -1e30, sheet: float = 0.0):
+def _run(h, x0, y0, cell, p, uplift, soft, rain, soil, seed, steps, years, work: _Work, level: int, last: bool, sea: float = -1e30, sheet: float = 0.0, keep=None, crests=(), lifts=None):
     dip, way = float(p["dip"]), np.radians(float(p["dip_direction"]))
     beds = (float(p["beds"]), min(max(float(p["bed_contrast"]), 0.0), 1.0), dip * float(np.cos(way)), dip * float(np.sin(way))) if float(p["beds"]) > 0 else None
     c = np.ascontiguousarray
     e = native.core("Erosion").Erosion(c(h), cell, c(uplift), c(soft), c(rain), np.zeros(h.shape, bool), c(soil), int(seed) & 0xFFFFFFFF, beds)
+    if keep is not None:
+        e.keep(*(c(v) for v in keep))
     todo, bite = steps, max(1, int(3e6 / h.size))
+    if crests:
+        bite = 1 if level < 2 else bite
+        e.push(c(sum(r.lift(v) for r, v in zip(crests, lifts, strict=True))))
     while todo > 0:
         n = min(bite, todo)
         e.run(n, years / steps, 1e-4 * float(p["erodibility"]) * 1e6 ** (0.4 - float(p["m"])), float(p["m"]), float(p["gravel"]), float(p["diffusion"]), float(p["talus"]),
               max(float(p["cliff"]), float(p["talus"])), float(p["lake_fill"]), sea, 0.9, float(p["rest"]), sheet)
         todo -= n
+        if crests and level < 2 and todo:  # as long as a drawn crest is too low the ground under it rises faster, and slower when it is too high
+            now, soon = e.result()[0], np.zeros_like(h)
+            for r, v in zip(crests, lifts, strict=True):
+                want = r.short(now, x0, y0, cell) / (_HASTE * years / steps)  # m a year that would make up for it in a few steps
+                if level == 0:  # what it takes to keep it there, which the finer levels go on with
+                    v[:] = np.maximum(v + want / 8.0, 0.0)
+                soon = soon + r.lift(np.maximum(v + want, 0.0))
+            e.push(c(soon))
         work.tell(level, n)
     if last and float(p["floors"]) > 0:
         e.valley_floors(float(p["floors"]), 3.0e5, 5.0e6)
@@ -227,10 +235,35 @@ def _no_pits(top: np.ndarray) -> np.ndarray:
     return np.where(binary_dilation(pits, iterations=6), np.maximum(top, top.max()), top) if pits.any() else top
 
 
+@dataclass
+class _Crest:
+    """A drawn range: how much each place belongs to it, how far along it that is (0 to 1), and the heights its crest is to have."""
+
+    near: np.ndarray
+    along: np.ndarray
+    path: Path
+    levels: np.ndarray
+
+    def lift(self, v: np.ndarray) -> np.ndarray:
+        return self.near * np.interp(self.along, np.linspace(0.0, 1.0, len(v)), v)
+
+    def short(self, h: np.ndarray, x0: float, y0: float, cell: float) -> np.ndarray:
+        """Metres the crest is too low, along the line."""
+        from scipy.ndimage import gaussian_filter1d
+
+        s = np.linspace(0.0, self.path.length, len(self.levels))
+        x, y = (np.interp(s, self.path.s, self.path.points[:, k]) for k in (0, 1))
+        n = h.shape[0] - 1.0
+        now = bilinear(h, np.clip((x - x0) / cell, 0.0, n), np.clip((y - y0) / cell, 0.0, n))
+        return gaussian_filter1d(self.levels - now, max(len(s) / 40.0, 0.7), mode="nearest")
+
+
 # -- the land a terrain starts from -----------------------------------------------------------------
 def _steer(t: Terrain, X, Y, cell, h):
-    """What the terrain's shapes, ranges, valleys and masks do: uplift and softness multipliers, and heights to add."""
+    """What the terrain's shapes, ranges, valleys and masks do: uplift and softness multipliers, heights to add, and the heights the ground is
+    kept between, and the crests that are to come out at a height."""
     up, soft, add = np.ones_like(X), np.ones_like(X), np.zeros_like(X)
+    least, most, crests = np.full_like(X, -np.inf), np.full_like(X, np.inf), []
     gy, gx = np.gradient(h, cell)
     lay = {"height": h, "slope": np.degrees(np.arctan(np.hypot(gx, gy))), "area": np.full_like(h, cell * cell), "curvature": laplacian(h, cell)}
     for f in t.features:
@@ -252,22 +285,33 @@ def _steer(t: Terrain, X, Y, cell, h):
             width, edge = float(f.get("width", 200.0)), float(f.get("soft", 300.0))
             d, s = path.near(X, Y, width * 0.5 + edge)
             w = falloff(d, width, edge) * much
+            levels = [float(v) for v in str(f.get("levels", "")).split()]
+            if levels and much > 0:
+                z = np.interp(np.where(np.isfinite(d), s, 0.0), np.linspace(0.0, path.length, len(levels)), levels) if len(levels) > 1 else np.full_like(X, levels[0])
+                on = d <= max(0.5 * width, 0.75 * cell)
             if f["spline"] == "ridge":
                 crest = float(f.get("height", 150.0)) * (0.75 + 0.6 * fbm(X, Y, t.seed, max(width + edge, cell * 8), 4, salt=53))
                 up *= 1.0 + float(f.get("gain", 1.5)) * w
                 add += crest * w
                 soft *= 1.0 - min(float(f.get("hard", 0.0)), 0.98) * w
+                if levels and much > 0:
+                    crests.append(_Crest(w, np.where(np.isfinite(d), s, 0.0) / path.length, path, np.asarray(levels)))
             else:  # a valley the water will follow
-                up *= 1.0 - 0.8 * w
-                soft *= 1.0 + 2.0 * w
+                if not levels:
+                    up *= 1.0 - 0.8 * w
+                    soft *= 1.0 + 2.0 * w
                 add -= float(f.get("depth", 8.0)) * w + w * (float(f.get("grade", 0.004)) * s)
+                if levels and much > 0:
+                    most = np.where(on, np.minimum(most, z), most)
+                    if float(f.get("hard", 0.0)) > 0.5:  # a river's bed: nor does anything wear it deeper
+                        least = np.where(on, np.maximum(least, z - 1.0), least)
         elif k == "mask" and f.get("use", "uplift") != "strength":
             w = 1.0 + (float(f.get("gain", 2.0)) - 1.0) * eval_mask(f, X, Y, lay, t.extent())
             if f.get("use", "uplift") == "uplift":
                 up *= w
             else:
                 soft *= w
-    return np.maximum(up, 0.0), np.maximum(soft, 0.0), add
+    return np.maximum(up, 0.0), np.maximum(soft, 0.0), add, (np.minimum(least, most), most) if np.isfinite(most).any() else None, crests
 
 
 def begin(t: Terrain) -> Solved:
@@ -292,6 +336,7 @@ def begin(t: Terrain) -> Solved:
     h = soil = wear = np.zeros(0)
     out: list[np.ndarray] = []
     first = np.zeros(0)
+    lifts: list[np.ndarray] = []  # m a year along each drawn crest, found on the coarse levels
     for k, (m, x0, y0, c) in enumerate(levels):
         X, Y = _xy(m, x0, y0, c)
         if k:
@@ -301,14 +346,15 @@ def begin(t: Terrain) -> Solved:
                 h = gaussian_filter(h, 0.7, mode="nearest")
             h, soil, wear = bicubic(h, *at), np.maximum(bilinear(soil, *at), 0.0), bilinear(wear, *at)
         base = float(p["base_relief"]) * (0.5 + 0.5 * fbm(X, Y, t.seed, float(p["base_scale"]), 5, salt=23))
-        up, soft, add = _steer(t, X, Y, c, base if k == 0 else h)
+        up, soft, add, keep, crests = _steer(t, X, Y, c, base if k == 0 else h)
         first = base + add
         if k == 0:
             h, soil, wear = first.copy(), np.zeros_like(X), np.zeros_like(X)
         rise = float(p["uplift"]) * 1e-3 * up * np.clip(1.0 + 1.6 * float(p["uplift_variation"]) * fbm(X, Y, t.seed, float(p["uplift_scale"]), 5, salt=11), 0.05, 3.0)
         rock, rain = _ground(p, t.seed, X, Y, h)
         years = float(p["years"]) * (1.0 - FINER if k == 0 else FINER if k == 1 else FINEST)
-        out = _run(h, c, p, rise, soft * rock, rain, soil, t.seed + k, steps[k], years, work, k, k == len(sizes) - 1, sheet=rough[3])
+        lifts = lifts or [np.zeros(len(r.levels)) for r in crests]
+        out = _run(h, x0, y0, c, p, rise, soft * rock, rain, soil, t.seed + k, steps[k], years, work, k, k == len(sizes) - 1, sheet=rough[3], keep=keep, crests=crests, lifts=lifts)
         h, soil, wear = out[0], out[4], wear + out[3]
     return Solved(x0, y0, c, h, out[1], _lakes(out[2], h, c, float(p["lake_min_depth"])), wear, soil, first, out[5])
 
@@ -327,5 +373,5 @@ def erode(t: Terrain, stage: dict, ground) -> Solved:
     rock, rain = _ground(p, t.seed + 7, X, Y, h)
     at = next((i for i, s in enumerate(t.stages) if s == stage), len(t.stages))
     sea = max((float(s.get("level", 0.0)) for s in t.stages[:at] if s["kind"] == "sea"), default=-1e30)  # no river cuts deeper than the sea it runs to
-    out = _run(h, cell, p, np.zeros_like(h), rock, rain, np.maximum(lay["soil"], 0.0), t.seed + 101, steps, float(p["years"]), work, 0, True, sea)
+    out = _run(h, x0, y0, cell, p, np.zeros_like(h), rock, rain, np.maximum(lay["soil"], 0.0), t.seed + 101, steps, float(p["years"]), work, 0, True, sea)
     return Solved(x0, y0, cell, out[0], out[1], _lakes(out[2], out[0], cell, float(p["lake_min_depth"])), np.maximum(lay["wear"], 0.0) + out[3], out[4], h, out[5])

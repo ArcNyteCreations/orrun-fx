@@ -76,8 +76,9 @@ def _line_text(points) -> str:
     return "; ".join(f"{float(q[0]):.2f} {float(q[1]):.2f}" for q in points)
 
 
-def _sea_side(t, P) -> bool:
-    """Whether the sea lies left of a drawn shore: on the side where the land is lower."""
+def _shore(t, P) -> tuple[bool, float]:
+    """Whether the sea lies left of a drawn shore (on the side where the land is lower), and a level for it that leaves the land behind it, and
+    the rivers there, above water."""
     from ..terrain.shapes import Path, densify
 
     q = np.asarray(P, float)
@@ -85,9 +86,39 @@ def _sea_side(t, P) -> bool:
     X, Y = np.meshgrid(np.linspace(x0, x1, 49), np.linspace(y0, y1, 49))
     d, _s, left = Path(densify(q, max(float(np.ptp(q, axis=0).max()) / 100.0, 1.0))).side(X, Y)
     near = d < 0.25 * (x1 - x0)
-    h = t.quick().sample(X, Y)["height"]
+    got = t.draft().sample(X, Y)
+    h = got["height"]
     a, b = h[near & (left > 0)], h[near & (left < 0)]
-    return bool(len(a) and len(b) and a.mean() < b.mean())
+    flip = bool(len(a) and len(b) and a.mean() < b.mean())
+    level = float(np.percentile(t.draft().sample(q[:, 0], q[:, 1])["height"], 40))
+    land = (left < 0) if flip else (left > 0)
+    if land.any():
+        level = min(level, float(np.percentile(h[land], 8)))
+    for s in t.stages:
+        if s["kind"] == "river" and s.get("points"):
+            r = np.array([[float(v) for v in p.split()] for p in str(s["points"]).split(";")])
+            r = densify(r, max(0.25 * float(s["width"]), 1.0))
+            r = r[(r[:, 0] > x0) & (r[:, 0] < x1) & (r[:, 1] > y0) & (r[:, 1] < y1)]
+            if len(r):
+                w = t.draft().sample(r[:, 0], r[:, 1])["water"]
+                w = w[np.isfinite(w)]
+                level = min(level, float(w.min()) - 0.3) if len(w) else level
+    return flip, round(level, 1)
+
+
+def _across_the_mouth(t) -> list | None:
+    """A shore for a land with a drawn river: across its lower end, so that the river runs into the sea."""
+    s = next((s for s in reversed(t.stages) if s["kind"] == "river" and s.get("points")), None)
+    if s is None:
+        return None
+    x0, y0, x1, y1 = t.extent()
+    ex, ey = (float(v) for v in str(s["points"]).split(";")[-1].split())
+    wide = x1 - x0
+    side = int(np.argmin([ex - x0, x1 - ex, ey - y0, y1 - ey]))
+    along = np.linspace(-0.05, 1.05, 7)
+    into = wide * (0.22 + 0.03 * np.sin(np.arange(7) * 2.1))
+    at = [x0 + into, x1 - into, y0 + into, y1 - into][side]
+    return [[float(a), float(y0 + v * wide)] if side < 2 else [float(x0 + v * wide), float(a)] for a, v in zip(at, along, strict=True)]
 
 
 def _water(g, end: str, settings: dict) -> dict:
@@ -429,7 +460,7 @@ class TerrainCommands:
         of a river drawn through hills. ``on``: the node of an earlier
         line, which then gets these points. Makes the node it needs. One undo step."""
         from ..terrain.core import MATERIALS
-        from ..terrain.lines import as_asked, downhill, in_the_way, much_hill, until_a_river
+        from ..terrain.lines import as_asked, downhill, in_the_way, much_hill, river_levels, until_a_river
         from ..terrain.shapes import densify
         from ..terrain.sculpt import strokes
         from ..terrain.watch import shown_node
@@ -476,16 +507,16 @@ class TerrainCommands:
         def river(g, node=None, dug=None):
             """A new river along the line, or river ``node`` moved to it; ``dug``: the valley it has."""
             t = G.Graph(g.data).evaluate(shown_node(g.data))["terrain"] if node else _t
-            Q = until_a_river(t.quick(), np.array(P), size)
+            Q = until_a_river(t.draft(), np.array(P), size)
             made = land(g)
-            hill, up = in_the_way(t.quick(), Q, size)
+            hill, up = in_the_way(t.draft(), Q, size)
             if hill > much_hill(size) and made is None:  # a real place keeps its valleys: the river takes them
-                Q = downhill(t.quick(), Q[::-1] if up else Q, size)
+                Q = downhill(t.draft(), Q[::-1] if up else Q, size)
                 up = False
                 p_ = {"bends": 0.3, "floor": 3.0 * size, "side": 2.0 * size, "slope": 34.0}
             else:
                 way = densify(Q, max(size, 1.0))
-                h = t.quick().sample(way[:, 0], way[:, 1])["height"]
+                h = t.draft().sample(way[:, 0], way[:, 1])["height"]
                 steep = abs(h[0] - h[-1]) > 0.03 * np.linalg.norm(np.diff(way, axis=0), axis=1).sum()
                 p_ = {"floor": 3.0 * size, "side": 3.0 * size, "slope": 40.0} if steep else {}
             Q = Q[::-1] if up else Q
@@ -496,15 +527,15 @@ class TerrainCommands:
                 size_ = size
                 p = {"points": text, "width": size, "depth": max(0.3, 0.12 * size**0.75), "floor": 16.0 * size, "side": 6.0 * size, "bank": max(0.3, 0.02 * size), **p_}
             if made and (dug or hill > much_hill(size_)):  # hills: the erosion wears its valley, as it would have, rather than a cut through them
-                deep = {"points": text, "depth": max(hill, float(g.nodes[dug]["params"].get("depth", 0.0)) if dug else 0.0)}
+                deep = {"points": text, "levels": river_levels(t.draft(), Q, size_)}
                 if dug:
                     for k, v in deep.items():
                         g.set_param(dug, k, v)
                 else:
                     dug = g.add_node("terrain_spline", g.unique_id("river_valley"), {"spline": "river", "width": 2.0 * size_ + min(3.0 * size_, 300.0), "soft": min(14.0 * size_, 900.0) + size_,
-                                                                                     "grade": 0.01, **deep}, pos=_beside(g, made, -200.0, 0.0))
+                                                                                     "grade": 0.0, "depth": 10.0, "hard": 1.0, **deep}, pos=_beside(g, made, -200.0, 0.0))
                     g.connect(dug, "feature", made, "features")
-                    p.update(bends=0.2, floor=4.0 * size_, slope=75.0)
+                    p.update(bends=0.2, floor=4.0 * size_, side=2.0 * size_, slope=75.0)
             if node is None:
                 return add(g, "terrain_river", "river", p)
             for k, v in p.items():
@@ -535,16 +566,14 @@ class TerrainCommands:
             if tool == "coast":
                 sea = next((k for k in reversed(chain(g)) if g.nodes[k]["type"] == "terrain_sea"), None)
                 if sea is None:
-                    x, y = zip(*P, strict=True)
-                    level = float(np.percentile(_t.quick().sample(np.array(x), np.array(y))["height"], 40))
-                    sea = add(g, "terrain_sea", "sea", {"level": round(level, 1)})
+                    sea = add(g, "terrain_sea", "sea", {"level": _shore(_t, P)[1]})
                 g.set_param(sea, "coast", text)
-                g.set_param(sea, "flip", _sea_side(_t, P))
+                g.set_param(sea, "flip", _shore(_t, P)[0])
                 return sea
             if land(g) is None:  # nothing here rises or wears (a real place): move the ground itself
                 return sculpt(g)
             ridge = tool == "range"
-            return under(as_asked(_t, {"spline": "ridge" if ridge else "river", "points": text, "width": size, "soft": 2.5 * size, "grade": 0.0,
+            return under(as_asked(_t.draft(), {"spline": "ridge" if ridge else "river", "points": text, "width": size, "soft": 2.5 * size, "grade": 0.0,
                                        **({"height": much} if ridge else {"depth": much})}, much))
 
         def paint(g):
@@ -592,6 +621,10 @@ class TerrainCommands:
             if settings:
                 self._edit(f"change the {what}", lambda g: [g.set_param(have, k, v) for k, v in settings.items()])
             return {"node": have}
+        if what == "sea" and "coast" not in (settings or {}) and "level" not in (settings or {}):
+            shore = _across_the_mouth(t)
+            if shore:
+                return {"node": self.terrain_draw("coast", shore)["node"]}
         p: dict = {}
         if what in ("sea", "snow line"):
             n = 65

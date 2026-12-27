@@ -22,10 +22,10 @@ GeoTIFF of your own. Another landform takes the first one's place and keeps what
 
 | Tool | What it does |
 |---|---|
-| Raise, Lower | As many metres as *Strength* says |
+| Raise, Lower | As many metres as *Strength* says. Ground lowered beside a river or a lake fills up to it |
 | Smooth, Flatten | Evens out bumps; pulls the ground level |
 | River | Click points from the spring to the mouth, double-click to end. It winds by itself, with a deep side and a gravel bar at every bend, old bends beside it, banks and water. It wears its own valley through hills, follows the valleys of a real place, and ends in the sea or in the river it meets |
-| Range, Valley | A line of mountains, or a valley. They lie *under* the erosion, so rivers wear them into shape. *Strength* is about how high or deep they come out after that wear |
+| Range, Valley | A line of mountains, or a valley. They lie *under* the erosion, so rivers wear them into shape. *Strength* is how high or deep they come out after that wear, as far as the rock can stand it: peaks that are as steep as they can be stay lower. A valley under the water beside it fills up |
 | Coast | The shore along your line; the sea lies on one side of it |
 | Grass, Dirt, Sand, Scree, Rock, Snow | Paints that ground |
 
@@ -55,7 +55,7 @@ chain never works the land out again.
 | Terrain Colour | The colours of a real landscape, by what lies where, measured from public domain aerial photos |
 | Terrain Preset | A finished landscape to start from (see above), any seed |
 | Terrain Shape | A volcano, crater, mesa, field of mesas, plateau, island or hill with a natural or round outline: stamped, pinned (hard rock that erosion leaves standing) or as extra uplift. *Seed* changes the outline |
-| Terrain Spline | A range to raise, a valley for water to follow, or a level road bed. *Hard rock* keeps a range standing where softer land wears down |
+| Terrain Spline | A range to raise, a valley for water to follow, or a level road bed. *Heights* are what a valley's floor is kept under and a range's crest is pushed up to while the land wears; *Hard rock* keeps a range standing where softer land wears down |
 | Terrain Mask | Where something applies: by altitude, slope, flow, curvature, what was worn away or laid down, sun, distance to water, noise, painted strokes or an image |
 | Terrain Amplify | Ravines and gullies running downhill (phasor noise), sized by wavelength |
 | Terrain Strata | Rock layers and terraces on steep ground; *Uneven* gives each its own thickness and hardness |

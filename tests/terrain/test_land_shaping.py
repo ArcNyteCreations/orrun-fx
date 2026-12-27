@@ -34,7 +34,7 @@ def _river(**kw) -> tuple[Terrain, dict]:
 def test_a_drawn_river_only_falls_and_has_water_in_its_bed():
     t, s = _river(depth=3.0)
     land = LAND.solve()
-    main = rivers.lay_out("test", s, land, t.extent(), lambda x, y: LAND.height(x, y))[0]
+    main = rivers.lay_out("test", s, land, t.extent(), lambda x, y: (LAND.height(x, y), np.full(np.shape(x), -np.inf)))[0]
     assert (np.diff(main.level) <= 1e-9).all()
     P = main.path.points
     P, lv = P[len(P) // 10 : -len(P) // 10], main.level[len(P) // 10 : -len(P) // 10]
@@ -61,7 +61,7 @@ def test_the_lands_own_rivers_follow_its_water():
     s = {"kind": "river", "source": "land", "count": 3, "least": 0.2, "width": 20.0}
     base = preset("hills").draft()
     t, land = base.with_stage(s), base.solve()
-    own = rivers.lay_out("own", s, land, t.extent(), lambda x, y: base.height(x, y))
+    own = rivers.lay_out("own", s, land, t.extent(), lambda x, y: (base.height(x, y), np.full(np.shape(x), -np.inf)))
     assert 1 <= len(own) <= 3
     P = own[0].path.points
     i, j = ((P[:, k] - o) / land.cell for k, o in ((0, land.x0), (1, land.y0)))
@@ -384,6 +384,17 @@ def _look(t: Terrain, n: int = 300) -> dict:
     return t.draft().raster(round(x0 / step), round(x0 / step), n, n, step, surface=False)
 
 
+def _hangs(got: dict) -> float:
+    """How far water stands above dry ground right beside it, at worst."""
+    h, w = got["height"], got["water"]
+    wet, worst = np.isfinite(w), 0.0
+    for a, b in ((np.s_[1:], np.s_[:-1]), (np.s_[:, 1:], np.s_[:, :-1])):
+        for p, q in ((a, b), (b, a)):
+            at = wet[p] & ~wet[q]
+            worst = max(worst, float((w[p][at] - h[q][at]).max(initial=0.0)))
+    return worst
+
+
 def _cut(e: Engine) -> np.ndarray:
     """How deep the last river lies in the land there was before it."""
     t = _shown(e)
@@ -402,14 +413,57 @@ def test_a_river_drawn_into_the_sea_ends_there():
     assert np.isfinite(now["water"][sea]).mean() > 0.995 and now["water"][np.isfinite(now["water"])].min() > 44.9
 
 
-@pytest.mark.parametrize("name", ["canyon", "river_plain"])
-def test_no_water_hangs_over_a_drawn_sea(name):
+@pytest.mark.parametrize("name, way", [
+    ("canyon", [(0.95, 0.2), (0.2, -0.2), (-0.3, 0.3), (-0.95, 0.0)]),
+    ("river_plain", [(0.4, -0.95), (0.45, 0.0), (0.4, 0.95)]),
+])  # fmt: skip
+def test_no_water_hangs_over_a_drawn_sea(name, way):
     e = Engine()
     e.terrain_start(preset=name, build=False)
-    e.terrain_draw("coast", _at(e, (0.95, 0.2), (0.2, -0.2), (-0.3, 0.3), (-0.95, 0.0)), size=100.0)
+    e.terrain_draw("coast", _at(e, *way), size=100.0)
     got, level = _look(_shown(e)), next(s["level"] for s in _shown(e).stages if s["kind"] == "sea")
     wet = np.isfinite(got["water"])
-    assert wet.mean() > 0.2 and (got["water"][wet] < level + 0.1).mean() > 0.995
+    assert wet.mean() > 0.2 and _hangs(got) < 1.5  # (behind the shore a river stands higher, in its bed)
+    assert (got["water"][wet] < level + 0.1).mean() > 0.9
+
+
+@pytest.mark.parametrize("name, tool, way, kw", [
+    ("river_plain", "lower", [[-300, -400], [600, -400]], {"size": 300.0, "strength": 60.0}),
+    ("river_plain", "valley", [[-2112, -1344], [192, 384], [2304, 1728]], {"size": 200.0, "strength": 150.0}),
+])  # fmt: skip
+def test_ground_lowered_beside_a_river_fills_up_to_it(name, tool, way, kw):
+    e = Engine()
+    e.terrain_start(preset=name, build=False)
+    before = _look(_shown(e))
+    e.terrain_draw(tool, way, **kw)
+    got = _look(_shown(e))
+    assert np.isfinite(got["water"]).mean() > 1.2 * np.isfinite(before["water"]).mean()  # a lake
+    assert _hangs(got) < 6.0 and np.nanmax(np.where(np.isfinite(got["water"]), got["water"], np.nan)) < np.max(before["water"]) + 3.0
+
+
+def test_a_sea_added_to_a_river_plain_leaves_the_river_running_into_it():
+    e = Engine()
+    e.terrain_start(preset="river_plain", build=False)
+    before = _look(_shown(e))
+    e.terrain_add("sea")
+    got = _look(_shown(e))
+    sea = next(s["level"] for s in _shown(e).stages if s["kind"] == "sea")
+    behind = ~(np.abs(got["water"] - sea) < 0.1)
+    here = np.isfinite(before["water"]) & behind
+    assert 0.1 < (np.abs(got["water"] - sea) < 0.1).mean() < 0.5
+    assert here.sum() > 100 and np.abs(got["height"] - before["height"])[here].max() < 1.0
+    e.undo()
+    assert not any(s["kind"] == "sea" for s in _shown(e).stages)
+
+
+def test_rivers_that_join_on_a_steep_side_meet_at_one_level():
+    e = Engine()
+    e.terrain_start(preset="volcanic_island", build=False)
+    e.terrain_draw("river", [[384, 192], [1536, 1152], [3648, 2304]], size=30.0)
+    e.terrain_draw("river", [[384, -384], [1920, 384], [1152, 1920], [384, 3456]], size=25.0)
+    end = [float(v) for v in [s for s in _shown(e).stages if s["kind"] == "river"][1]["points"].split(";")[-1].split()]
+    got = _shown(e).draft().raster(round(end[0] / 8) - 30, round(end[1] / 8) - 30, 60, 60, 8.0, surface=False)
+    assert _hangs(got) < 15.0  # (one ended in a pit 229 m deep)
 
 
 def test_ground_lowered_deep_stays_dry():

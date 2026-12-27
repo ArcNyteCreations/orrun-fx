@@ -45,6 +45,7 @@ class Reach:
     valley: Path | None  # what the level floor lies along
     floor: tuple[float, float, float, np.ndarray] | None  # that floor's height as a grid: x0, y0, cell, heights
     age: float = 0.0  # 0: the river; to 1: an old bend, silted up
+    pools: tuple[float, float, float, np.ndarray, np.ndarray] | None = None  # x0, y0, cell; lakes beside it that are gone, and the level of those it fills
 
 
 def curvature(P: np.ndarray) -> np.ndarray:
@@ -155,17 +156,26 @@ def _in_its_bed(P: np.ndarray, far: float, ground) -> np.ndarray:
     return P + aside * gaussian_filter1d(off[np.argmin(h, axis=0)], 1.5, mode="nearest")[:, None]
 
 
-def _reaches(line: np.ndarray, widths: np.ndarray | None, s: dict, ground, seed: int, sea: float | None = None) -> list[Reach]:
+def _reaches(line: np.ndarray, widths: np.ndarray | None, s: dict, ground, seed: int, sea: float | None = None, across=(), end: float = -np.inf) -> list[Reach]:
     w = float(s["width"])
     P = densify(line, max(w * 0.5, 0.5)) if widths is None else _in_its_bed(line, 2.0 * float(widths.max()), ground)
     base = Path(P)
     if widths is None:  # the floor lies as low as the land across it does, wherever the line was drawn
         z = np.quantile(_across(base.points, 0.5 * max(float(s["floor"]), 2 * w), ground)[0], 0.3, axis=0)
+        for f in across:  # a valley drawn across it later doesn't take it down: it fills up to the river (``_pools``)
+            v = Path(densify(parse_points(str(f["points"])), max(w, 1.0)))
+            there = np.isfinite(v.near(base.points[:, 0], base.points[:, 1], 0.5 * float(f["width"]) + 0.8 * float(f["soft"]))[0])
+            if there.any() and not there.all():
+                z = np.where(there, np.maximum(z, np.interp(base.s, base.s[~there], z[~there])), z)
     else:
         z = _across(base.points, 0.5 * float(widths.max()), ground)[0].min(0)
     floor = _falls(z, base.s)
     if sea is not None:  # it runs into the sea, not under it
         floor = np.maximum(floor, sea + float(s["bank"]))
+    if np.isfinite(end):  # it meets the river or the lake it ends in, neither under it nor over a step
+        left, foot = base.length - base.s, end + float(s["bank"])
+        steep = max(0.1, 1.5 * float((np.maximum(floor - foot, 0.0) / np.maximum(left, 0.1 * base.length)).max()))
+        floor = np.clip(floor, foot + 0.002 * left, foot + steep * left)
     level = floor - float(s["bank"])
     belt = max(0.5 * float(s["floor"]) - w, w) if widths is None else 0.0  # a narrow valley leaves no room for loops
     grade = float(floor[0] - floor[-1]) / max(base.length, 1.0)
@@ -251,8 +261,52 @@ def found(solved, extent, count: int, least_km2: float) -> list[tuple[np.ndarray
     return out
 
 
-def lay_out(key: str, s: dict, solved, extent, ground, sea: float | None = None) -> list[Reach]:
-    """The rivers of a stage, worked out once. ``ground(x, y)`` gives the land's height before it; ``sea``: the level of the sea there is."""
+def _pools(river: Reach, s: dict, extent, before, sea: float | None):
+    """The still water beside a river: a lake its valley opens runs out, all of it, and hollows that lie lower than the river and are closed all round
+    fill up to it."""
+    from scipy import ndimage as nd
+
+    x0, y0, x1, y1 = extent
+    n = 512
+    c = (x1 - x0) / n
+    X, Y = np.meshgrid(x0 + np.arange(n + 1) * c, y0 + np.arange(n + 1) * c)
+    h, water = before(X, Y)
+    d, at = river.valley.near(X, Y)
+    wide = 0.5 * float(s["floor"])
+    beside = d < wide + 2.0 * float(s["side"])
+    round_ = np.ones((3, 3))
+    still = (water > h) & ((np.abs(water - sea) > 1e-6) if sea is not None else True)
+    lab, _n = nd.label(still, structure=round_)
+    gone = np.isin(lab, np.unique(lab[beside & still & (lab > 0)]))
+    out = np.full_like(h, -np.inf)
+    _dist, on = river.valley.near(river.path.points[:, 0], river.path.points[:, 1])
+    order = np.argsort(on)
+    level = np.interp(at, on[order], river.level[order])
+    floor = d < wide
+    low = (h < level - 3.0) & ~floor & (np.where(np.isfinite(water), water, -np.inf) != sea)
+    lab, k = nd.label(low, structure=round_)
+    touch = nd.binary_dilation(floor, structure=round_, iterations=max(int(1.2 * float(s["side"]) / c), 1))
+    for i, box in enumerate(nd.find_objects(lab), 1):
+        ny, nx = box
+        if ny.start == 0 or nx.start == 0 or ny.stop > n or nx.stop > n:
+            continue  # open to the land outside
+        pool = lab[box] == i
+        if not (pool & touch[box]).any() or pool.sum() < 6:
+            continue
+        z = float(level[box][pool & touch[box]].min())
+        if float(level[box][pool & touch[box]].max()) - z > 3.0:
+            continue  # beside a steep river water runs on
+        out[box] = np.where(pool & (h[box] < z), z, out[box])
+    if not gone.any() and not np.isfinite(out).any():
+        return None
+    from .fmath import spread
+
+    return x0, y0, c, nd.binary_dilation(gone, structure=round_, iterations=2), spread(out, 2)
+
+
+def lay_out(key: str, s: dict, solved, extent, before, sea: float | None = None, across=()) -> list[Reach]:
+    """The rivers of a stage, worked out once. ``before(x, y)`` gives the land's height and water before it; ``sea``: the level of the sea there is;
+    ``across``: the valleys that were drawn (splines)."""
     with _LOCK:
         busy = _BUSY.setdefault(key, threading.Lock())
     try:
@@ -261,14 +315,18 @@ def lay_out(key: str, s: dict, solved, extent, ground, sea: float | None = None)
                 if key in _CACHE:
                     _CACHE.move_to_end(key)
                     return _CACHE[key]
-            return _lay_out(key, s, solved, extent, ground, sea)
+            return _lay_out(key, s, solved, extent, before, sea, across)
     finally:
         with _LOCK:
             _BUSY.pop(key, None)
 
 
-def _lay_out(key: str, s: dict, solved, extent, ground, sea) -> list[Reach]:
+def _lay_out(key: str, s: dict, solved, extent, before, sea, across) -> list[Reach]:
     s = {**DEFAULTS, **s}
+
+    def ground(x, y):
+        return before(x, y)[0]
+
     out: list[Reach] = []
     if s["source"] == "land":
         w = float(s["width"])
@@ -280,7 +338,8 @@ def _lay_out(key: str, s: dict, solved, extent, ground, sea) -> list[Reach]:
         if len(P) == 1:
             raise TerrainError("a river needs two points or more")
         if len(P) > 1:
-            out = _reaches(P, None, s, ground, int(s["seed"]), sea)
+            out = _reaches(P, None, s, ground, int(s["seed"]), sea, across, float(before(P[-1:, 0], P[-1:, 1])[1][0]))
+            out[0].pools = _pools(out[0], s, extent, before, sea)
     with _LOCK:
         _CACHE[key] = out
         while len(_CACHE) > 12:
@@ -327,11 +386,18 @@ def carve(reaches: list[Reach], s: dict, x, y, h, layers: dict, strength=1.0, se
         h = h + (1.0 - stays) * (cut + on * old - h)
         on = on * (1.0 - stays)
         drained = on > 0.3
+        pool = np.full(np.shape(h), -np.inf)
         if not own:  # and the ponds at its edge, which would run out into it
             drained |= (d < wide + 2.0 * soft) & ~salt & (stays < 0.5)
+            if r.pools is not None:
+                px, py, pc, gone, level = r.pools
+                i, j = (np.clip(np.rint((np.asarray(v, np.float64) - o) / pc).astype(int), 0, gone.shape[0] - 1) for v, o in ((x, px), (y, py)))
+                drained |= gone[j, i] & ~salt & (stays < 0.5)
+                pool = np.where(salt, -np.inf, level[j, i])
         for k in ("water", "shore"):
             if k in layers:
                 layers[k] = np.where(drained, -np.inf, layers[k])
+        layers["water"] = np.where(pool > h, np.maximum(layers["water"], pool), layers["water"])
     for r in sorted(reaches, key=lambda q: -q.age):
         w = float(r.half.max()) * 2.0
         reach = 2.6 * w + 12.0

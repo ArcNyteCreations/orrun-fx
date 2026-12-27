@@ -166,7 +166,9 @@ pub struct Erosion {
     dist: Vec<f64>,
     trees: Vec<Tree>, // outlets first, every receiver before its donors
     fixed: Vec<bool>,
+    kept: Vec<(f64, f64)>, // heights the ground is kept above and under (empty: none)
     uplift: Vec<f64>,
+    push: Vec<f64>, // m a year more, which leaves the beds where they are (empty: none)
     kmul: Vec<f64>,
     rain: Vec<f64>,
     beds: Option<Beds>,
@@ -499,12 +501,18 @@ impl Erosion {
                 (f, ang.to_radians().tan() * self.dist[i])
             })
             .collect();
-        let base: Vec<f64> = self
+        let mut base: Vec<f64> = self
             .h
             .par_iter()
             .zip(&self.uplift)
             .map(|(h, u)| h + u * dt)
             .collect();
+        if !self.push.is_empty() {
+            base.par_iter_mut()
+                .zip(&self.push)
+                .for_each(|(h, v)| *h += v * dt);
+        }
+        self.within(&mut base);
         let out = Shared::of(&base);
         let (level, area, fixed, dist) = (&self.level, &self.area, &self.fixed, &self.dist);
         self.trees.par_iter().for_each(|t| {
@@ -590,6 +598,18 @@ impl Erosion {
         if creep > 0.0 {
             self.creep(creep, dt);
         }
+        let mut h = std::mem::take(&mut self.h);
+        self.within(&mut h);
+        self.h = h;
+    }
+
+    /// Ground that was asked to stay between two heights.
+    fn within(&self, h: &mut [f64]) {
+        if !self.kept.is_empty() {
+            h.par_iter_mut()
+                .zip(&self.kept)
+                .for_each(|(h, (lo, hi))| *h = h.max(*lo).min(*hi));
+        }
     }
 
     /// Soil creep rounds hills (not channels), as much whatever the cells' size: solved for the end of the step, along the
@@ -647,13 +667,20 @@ impl Erosion {
         for i in 0..n {
             let (d, z) = (thick[i], bed[i]);
             // (a puddle shallower than the gravel is buried by it; a real lake stays)
-            if d <= 0.0 || !z.is_finite() || self.level[i] > z {
+            if d <= 0.0
+                || !z.is_finite()
+                || self.level[i] > z
+                || self.level[i] > self.h[i] + 2.0 * d
+            {
                 continue;
             }
             // the floor meets the valley's side in a short curve
             let k = 0.6 * d;
             let t = (0.5 + 0.5 * (z - self.h[i]) / k).clamp(0.0, 1.0);
-            let v = self.h[i] + (z - self.h[i]) * t + k * t * (1.0 - t);
+            let mut v = self.h[i] + (z - self.h[i]) * t + k * t * (1.0 - t);
+            if let Some((lo, hi)) = self.kept.get(i) {
+                v = v.max(*lo).min(*hi);
+            }
             if v > self.h[i] {
                 self.soil[i] += v - self.h[i];
                 self.h[i] = v;
@@ -838,7 +865,9 @@ impl Erosion {
                     .enumerate()
                     .map(|(i, &f)| f || border(i))
                     .collect(),
+                kept: Vec::new(),
                 uplift: Vec::new(),
+                push: Vec::new(),
                 kmul: Vec::new(),
                 rain: Vec::new(),
                 beds: beds.map(|(spacing, contrast, a, b)| Beds {
@@ -868,6 +897,37 @@ impl Erosion {
                 .map(|v| v.max(0.0))
                 .collect();
             Ok(e)
+        })
+    }
+
+    /// Keep the ground above `least` and under `most` from now on (metres; -inf and inf where it is free): a drawn valley's floor.
+    fn keep(
+        &mut self,
+        least: PyReadonlyArray2<'_, f64>,
+        most: PyReadonlyArray2<'_, f64>,
+    ) -> PyResult<()> {
+        guard("Erosion.keep", || {
+            let size = (self.ny, self.nx);
+            let (least, most) = (least.as_array(), most.as_array());
+            if least.dim() != size
+                || most.dim() != size
+                || least.iter().chain(most.iter()).any(|v| v.is_nan())
+            {
+                return Err(PyValueError::new_err(
+                    "Erosion.keep: least and most must be numbers, as many as the land has",
+                ));
+            }
+            self.kept = least.iter().copied().zip(most.iter().copied()).collect();
+            Ok(())
+        })
+    }
+
+    /// Push the ground up by `more` metres a year from now on, besides its uplift. The beds in it stay where they are.
+    fn push(&mut self, more: PyReadonlyArray2<'_, f64>) -> PyResult<()> {
+        guard("Erosion.push", || {
+            let new = raster(&more, self.ny, self.nx, "more")?;
+            self.push = self.at_points(&new);
+            Ok(())
         })
     }
 

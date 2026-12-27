@@ -155,3 +155,10 @@ def bicubic(grid: np.ndarray, gx, gy) -> np.ndarray:
 
 def bilinear(grid: np.ndarray, gx, gy) -> np.ndarray:
     return layers([grid], [False], gx, gy)[0]
+
+
+def spread(a: np.ndarray, cells: int) -> np.ndarray:
+    """Each sample's largest neighbour within ``cells``."""
+    from scipy.ndimage import maximum_filter
+
+    return maximum_filter(a, 2 * cells + 1, mode="nearest")

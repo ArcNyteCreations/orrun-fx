@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """What a line drawn on the land has to know about it (docs/TERRAIN.md "Shape by hand"): whether hills stand in a river's way, where it
-meets another river, how it gets down a land that can't be worn any more, and how hard to push for a range as high as asked."""
+meets another river, how it gets down a land that can't be worn any more, and at what heights its valley, or a drawn range or valley, is kept."""
 
 from __future__ import annotations
 
 import numpy as np
 
 from .core import Terrain
-from .shapes import densify
+from .fmath import smoothstep
+from .shapes import Path, densify, parse_points
 
 STEP = 220  # cells across the grid a river looks for its way on
 
@@ -54,15 +55,26 @@ def until_a_river(t: Terrain, P: np.ndarray, size: float) -> np.ndarray:
     s = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(way, axis=0), axis=1))])[first + meets[0]]
     along = np.array([np.linalg.norm(way - q, axis=1).argmin() for q in P])
     kept = P[along < first + meets[0]]
-    return np.concatenate([kept if len(kept) else P[:1], end[None]]) if s > size else P
+    if s <= size:
+        return P
+    # water that stands higher than ground the line has been on can't be reached: it goes on down, to a lower stretch of that river
+    h = _heights(t, way[first : first + meets[0]])
+    k = first + int(h.argmin())
+    lowest, stands = float(h.min()), float(t.sample(end[:1], end[1:])["water"][0])
+    if stands > lowest + 5.0:
+        for r in (Path(densify(parse_points(str(q["points"])), max(size, 1.0))) for q in t.stages if q["kind"] == "river" and q.get("points")):
+            z = _heights(t, r.points)
+            lower = np.flatnonzero((z < lowest - 5.0) & (r.s > float(r.near(end[:1], end[1:])[1][0])))
+            if len(lower) and np.linalg.norm(r.points - end, axis=1).min() < 40.0 * size:
+                down = downhill(t, np.stack([way[k], r.points[lower[0]]]), size)
+                return np.concatenate([P[along < k], down] if (along < k).any() else [P[:1], down])
+    return np.concatenate([kept if len(kept) else P[:1], end[None]])
 
 
 def downhill(t: Terrain, P: np.ndarray, size: float) -> np.ndarray:
     """A way from the first to the last point that keeps near the line and climbs as little as it can: down the valleys there are."""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import dijkstra
-
-    from .shapes import Path
 
     x0, y0, x1, y1 = t.extent()
     c = (x1 - x0) / STEP
@@ -92,49 +104,44 @@ def downhill(t: Terrain, P: np.ndarray, size: float) -> np.ndarray:
     return np.concatenate([P[:1], Q[1:-1], P[-1:]]) if len(Q) > 2 else P
 
 
+def _text(z: np.ndarray) -> str:
+    return " ".join(f"{v:.1f}" for v in z)
+
+
+def _evenly(P: np.ndarray, size: float) -> tuple[np.ndarray, np.ndarray]:
+    """Places evenly along a line, no more than some 240, and how far along it they are."""
+    path = Path(densify(P, max(0.25 * size, 1.0)))
+    s = np.linspace(0.0, path.length, int(np.clip(path.length / size, 12, 240)))
+    return np.stack([np.interp(s, path.s, path.points[:, k]) for k in (0, 1)], -1), s
+
+
+def river_levels(t: Terrain, P: np.ndarray, size: float) -> str:
+    """How high a river's valley lies along its line: as the land falls, through what is in the way, and never under the sea, lake or river it ends in."""
+    from scipy.ndimage import gaussian_filter1d
+
+    way, s = _evenly(P, size)
+    got = t.sample(way[:, 0], way[:, 1])
+    h, w = got["height"], got["water"]
+    end = float(w[-1]) if np.isfinite(w[-1]) else float(h.min())
+    z = np.minimum.accumulate(np.where(np.isfinite(w), np.maximum(h, w), h))
+    z = gaussian_filter1d(z, max(len(z) / 40.0, 1.0), mode="nearest")
+    return _text(np.maximum(z, end + 0.003 * (s[-1] - s)))
+
+
 def as_asked(t: Terrain, spline: dict, much: float) -> dict:
-    """The settings of a range or a valley under the erosion that leave it ``much`` metres high or deep: tried on a coarse land, which takes a
-    fraction of a second, and corrected, since how much of it is worn away or added to differs from land to land."""
-    x0, _y0, x1, _y1 = t.extent()
-    bare = Terrain({**t.world, "size": 101, "cell": (x1 - x0) / 100.0}, t.macro_params, t.features)
-    sharper = Terrain(t.world, t.macro_params, t.features).draft()
+    """The settings of a range or a valley under the erosion that leave it ``much`` metres high or deep: the heights its crest or its floor is kept at."""
+    from scipy.ndimage import gaussian_filter1d
+
+    from .noise import fbm
+
     P = np.array([[float(v) for v in q.split()] for q in spline["points"].split(";")])
-    way = densify(P, (x1 - x0) / 200.0)
-    way = way[(np.abs(way - (0.5 * (x0 + x1), 0.5 * (_y0 + _y1))) < 0.48 * (x1 - x0)).all(1)]
-    if len(way) < 3 or much <= 0:
-        return spline
-    way = way[len(way) // 10 : len(way) - len(way) // 10]
-    was = _heights(bare, way)
-    ridge = spline["spline"] == "ridge"
-    lo, hi = np.percentile(bare.solve().height, (5, 95))
-    push, best, hard = 1.0, (np.inf, spline), 0.0
-    for k in range(8):
-        if k == 6 or (
-            k and best[0] < 0.12 * much and bare is not sharper
-        ):  # near enough on the coarse one: on to the one that will be seen
-            bare, best = sharper, (np.inf, best[1])
-            was = _heights(bare, way)
-        p = dict(spline)
-        if ridge:
-            if (
-                k == 3 and best[0] > 0.3 * much and push > 3.0
-            ):  # it wears as fast as it is piled up: give it harder rock
-                hard, push = 0.95, 1.0
-            p.update(
-                hard=hard,
-                height=min(much * push, 1e4),
-                gain=float(np.clip(push * much / max(hi - lo, 1.0), 0.05, 20.0)),
-            )
-        else:
-            p.update(depth=min(much * max(push, 1.0), 5000.0), strength=float(np.clip(push, 0.02, 1.0)))
-        got = float(np.median(_heights(bare.with_feature({"kind": "spline", **p}), way) - was)) * (
-            1.0 if ridge else -1.0
-        )
-        if abs(got - much) < best[0]:
-            best = (abs(got - much), p)
-        if best[0] < 0.2 * much and bare is sharper:
-            break
-        if bare is not sharper and best[0] < 0.12 * much:
-            continue
-        push = float(np.clip(push * np.clip(much / max(got, 0.1 * much), 0.3, 3.0), 0.02, 40.0))
-    return best[1]
+    size = float(spline["width"])
+    way, s = _evenly(P, size)
+    h = _heights(t, way)
+    even = gaussian_filter1d(h, len(h) / 14.0, mode="nearest")
+    if spline["spline"] == "river":
+        z = even - much
+        return {**spline, "depth": min(much, 5000.0), "levels": _text(z - np.median(z - (h - much)))}
+    crest = 1.0 + 0.3 * fbm(way[:, 0], way[:, 1], t.seed, 4.0 * size, 4, salt=67)
+    ends = smoothstep(0.0, 1.0, np.minimum(s, s[-1] - s) / (0.12 * s[-1]))
+    return {**spline, "height": min(much, 1e4), "hard": 0.3, "gain": 0.0, "levels": _text(even + much * crest * ends)}

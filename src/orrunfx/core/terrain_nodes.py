@@ -198,12 +198,14 @@ def _terrain_shape(ctx, inputs, p):
               "height": _m("Ridge height", -1e4, 1e4, (0.0, 1000.0), 5.0, 0),
               "depth": _m("Channel depth", 0.0, 5000.0, (0.0, 80.0), 0.5, 1, help="River: depth of the channel below its banks"),
               "grade": _m("Grade", 0.0, 1.0, (0.0, 0.15), 0.001, 3, "", "River: bed fall per metre; road: steepest grade"),
+              "levels": ParamSpec("Heights", text=True, max_len=65536,
+                                  help="Metres, evenly along the line: a valley's floor is kept under them and a range's crest over them while the land erodes. Empty: as it comes"),
               "gain": _m("Uplift gain", 0.0, 20.0, (0.0, 5.0), 0.1, 1, "", "Ridge: extra uplift along it"),
-              "hard": _m("Hard rock", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "Ridge: how much slower it wears than the land beside it, so that it stays standing on low ground"),
+              "hard": _m("Hard rock", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "Ridge: how much slower it wears than the land beside it, so that it stays standing on low ground. River with Heights: over 0.5, its floor isn't worn deeper"),
               "smooth": _m("Smoothing", 0.0, 1e4, (0.0, 500.0), 5.0, 0, help="Road: length its profile is averaged over"),
               "strength": _m("Strength", 0.0, 1.0, (0.0, 1.0), 0.01, 2, "")},
       defaults={"spline": "river", "points": "-2000 0; 0 300; 2000 0", "width": 120.0, "soft": 150.0, "height": 150.0,
-                "depth": 10.0, "grade": 0.004, "gain": 1.5, "hard": 0.0, "smooth": 200.0, "strength": 1.0},
+                "depth": 10.0, "grade": 0.004, "levels": "", "gain": 1.5, "hard": 0.0, "smooth": 200.0, "strength": 1.0},
       summary="A {spline} {width} wide")  # fmt: skip
 def _terrain_spline(ctx, inputs, p):
     """A drawn line for Terrain Land: a range of mountains to raise, a valley for the water to follow (the erosion
@@ -214,7 +216,7 @@ def _terrain_spline(ctx, inputs, p):
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
     if len(pts) < 2:
         raise GraphError(f"node {ctx.node_id!r}: a spline needs at least two points ('x y; x y')")
-    f = {k: p[k] for k in ("spline", "points", "width", "soft", "height", "depth", "grade", "gain", "hard", "smooth", "strength")}
+    f = {k: p[k] for k in ("spline", "points", "width", "soft", "height", "depth", "grade", "levels", "gain", "hard", "smooth", "strength")}
     f["kind"] = "spline"
     return {"feature": f}
 

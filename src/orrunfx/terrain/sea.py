@@ -54,7 +54,7 @@ def along(s: dict, x, y, h) -> np.ndarray:
     wide = min(0.09 * line.length, 260.0) * float(s["ragged"])
     e = e + wide * 1.6 * fbm(x, y, int(s["seed"]), 0.22 * min(line.length, 6000.0), 5, gain=0.55, salt=331)
     sea = float(s["level"])
-    land = np.maximum(h, sea + 1.5 + 0.05 * np.clip(e, 0.0, 600.0))
+    land = np.maximum(h, sea + 1.5 + 0.002 * np.clip(e, 0.0, 600.0))
     under = np.minimum(h, sea - 0.5 - np.minimum(float(s["shelf"]) * np.cbrt(e * e), float(s["deepest"])))
     return np.where(e > 0, land, under)
 
@@ -105,8 +105,10 @@ def lay(grids, gx, gy, s: dict, x, y, h, layers: dict, strength=1.0) -> np.ndarr
     """The coast at places whose grid coordinates are ``gx``, ``gy``."""
     s = {**DEFAULTS, **s}
     sea = float(s["level"])
-    was, h = h, along(s, x, y, h)
     d, open_, taken = grid_layers(list(grids), [True, False, True], gx, gy)
+    river = np.clip(np.asarray(layers.get("running", 0.0), np.float64), 0.0, 1.0) * smoothstep(-0.5 * float(s["beach"]), 0.0, d)  # behind the shore it keeps its bed
+    was, up = h, along(s, x, y, h)
+    h = up + river * (np.minimum(up, h) - up)
     small = fbm(x, y, int(s["seed"]), 34.0, 4, gain=0.6, salt=313) * min(0.16 * float(s["cliffs"]), 9.0)
     e = d - np.maximum(taken, 0.0) - small  # metres inland of the new shore
     out = np.maximum(-e, 0.0)
@@ -129,12 +131,13 @@ def lay(grids, gx, gy, s: dict, x, y, h, layers: dict, strength=1.0) -> np.ndarr
     t = np.clip(0.5 + 0.5 * top / k, 0.0, 1.0)
     above = h - top * t - k * t * (1.0 - t)
     # and a bay's low ground is not under the beach
-    above = np.maximum(above, sea + berm * sandy * smoothstep(1.6 * wide, wide, inn))
+    above = np.maximum(above, sea + berm * sandy * smoothstep(1.6 * wide, wide, inn) - 1e3 * (river > 0.5))
     new = np.where(e < 0, under, above)
     layers["sandy"] = np.maximum(layers.get("sandy", 0.0), sandy * smoothstep(1.35 * wide, 0.8 * wide, inn) * smoothstep(sea + 5.0, sea + 3.0, new))
     layers["to_water"] = np.minimum(layers.get("to_water", np.inf), inn)
     layers["wear"] = layers["wear"] + np.maximum(was - new, 0.0)
     h = was + (new - was) * strength
+    layers["water"] = np.where(layers["water"] > sea, np.maximum(layers["water"] - np.maximum(was - h, 0.0), sea), layers["water"])  # a river's follows its bed down
     wet = (e < 0.5 * wide) & (h < sea)
     layers["water"] = np.where(wet, np.where(e < 0, sea, np.maximum(layers["water"], sea)), layers["water"])  # a river that was here ends in it
     return h
