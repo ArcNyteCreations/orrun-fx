@@ -139,3 +139,35 @@ def test_in_a_graph_with_time():
     run_ = N._Run(g, {}, N.Cooked(), 12.0, 24.0)
     assert np.allclose(run_.value(s)["geometry"].read("point", "Cd"), 1.0)
     assert np.allclose(N._Run(g, run_.cache, N.Cooked(), 24.0, 24.0).value(s)["geometry"].read("point", "Cd"), 1.5)
+
+
+def test_every_value_node_answers_on_every_class():
+    """A value can be stored on points, corners, faces or the whole: each node gives as many numbers as there are of them.
+    (Copy Info gave its boxes one a point everywhere: "operands could not be broadcast together".)"""
+    from orrunfx_nodebench import cook
+
+    from orrunfx.core.value_nodes import _NAMES
+
+    P = np.array([[x, y, z] for x in (0, 1) for y in (0, 1) for z in (0, 1)], float)
+    Q = np.array([[0, 1, 3, 2], [4, 6, 7, 5], [0, 4, 5, 1], [2, 3, 7, 6], [0, 2, 6, 4], [1, 5, 7, 3]])
+    box = Geometry.from_polys(P, Q)
+    box.set_attrib("vertex", "uv", np.column_stack([np.linspace(0, 1, 24), np.linspace(1, 0, 24), np.zeros(24)]))
+    box.set_attrib("point", "h", np.arange(8.0))
+    asked = 0
+    for name in _NAMES:
+        shapes = {s.name: box for s in N.NODE_TYPES[name].inputs if s.type == "geometry"}
+        values = {s.name: V.attr("h", 1) for s in N.NODE_TYPES[name].inputs if s.type == "value"}
+        for given in ({**shapes, **values}, shapes):
+            try:
+                got = cook(name, given)
+            except (N.GraphError, ValueError):
+                continue  # wants a file, a camera or another kind of value
+            for v in got.values():
+                for cls in ("point", "vertex", "prim", "detail"):
+                    try:
+                        a = U.Here(box, cls).read(v)[0]
+                    except GeometryError:
+                        continue  # a refusal in words ("Blur works on points or faces")
+                    assert len(a) == box.count(cls), (name, cls)
+                    asked += 1
+    assert asked > 500
