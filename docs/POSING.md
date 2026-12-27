@@ -37,7 +37,7 @@ arms don't; it is there for cartoons and creatures.
 ## Bone constraints
 
 What a bone does on top of its keys: a hand that stays on a cup, a head that looks at someone, a knee that turns only so far. Pick the bone,
-then Pose page > Constraints > Add constraint, or right-click the bone. They are Blender's, with the same settings and the same results: Copy
+then Pose page > Constraints > Add constraint, or right-click the bone. They have Blender's settings and give Blender's results (how closely: docs/plans/control-rig.md): Copy
 Location, Rotation, Scale and Transforms, Limit Location, Rotation, Scale and Distance, Maintain Volume, Transformation, Inverse Kinematics,
 Spline IK, Damped, Locked and plain Track To, Stretch To, Clamp To, Child Of, Armature, Floor, Follow Path, Pivot, Shrinkwrap and Action
 (`add_bone_constraint`, `set_bone_constraint`, `remove_bone_constraint`, `bone_constraints`).

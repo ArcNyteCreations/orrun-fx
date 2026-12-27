@@ -50,12 +50,12 @@ How people turn (its own thread), ragdoll, face rig beyond what is there, making
 
 | # | What came out |
 | --- | --- |
-| 1 | `limits` on a character: `warn`, `stop`, `off`. Typed poses come back as typed; a pose no longer pulls on joints nobody touched. A fist closes, thumb over the fingers |
-| 2 | Ready motions fit through one reader; feet stand within 10 mm on a girl, a man and a broad old person |
-| 3 | See "Where the leg bends" below. Kestrel's numbers: still to come |
+| 1 | `limits` on a character: `warn`, `stop`, `off`. Every joint comes back as typed within 0.01 degrees, past its range too; `stop` also holds what a driver turns, but constraints come after it, as in Blender; a pose no longer pulls on joints nobody touched. A fist closes, thumb over the fingers |
+| 2 | Ready motions fit through one reader; feet stand within 10 mm on a girl, a man and a broad old person. All 74 follow the recording's arms within 5 degrees, but for four with straight elbows (8.1). On a body broader than the captured one, 42 are then turned further, up to 22 degrees, so that the arms don't sit in the trunk: [the table](control-rig-motions.md) |
+| 3 | See "Where the leg bends" below. Plain skin crosses itself on at most 0.25 % of its triangles in the test poses. Its girth beside the simulated one was not measured. Kestrel's numbers: still to come |
 | 4 | Pose page: rings, boxes, aims, hand or joints, head and hand windows, breathing, groups, joint list ([POSING.md](../POSING.md)) |
-| 5 | Make It Posable: templates laid in a mesh, joints moved, skin in one press; rigged files keep their bones (0.0 mm on a horse, a wolf and a cat). Bones bent along a curve, bendy bones. Long fur still tears in hard poses: 3,879 edges on the cat and 653 on the wolf stretch over 3 times |
-| 6 | Joints between objects, parts parented to parts, every bone constraint, drivers, shapes, groups, weight painting. Constraints, bendy bones and inherited size and turn are checked against Blender's own numbers (`tests/data/bone_*.json.gz`): bendy within 0.1 mm and 0.05 degrees, inherited within 0.0001 |
+| 5 | Make It Posable: templates laid in a mesh, joints moved, skin in one press; rigged files keep their bones (0.0 mm on a horse, a wolf and a cat, measured by hand: the files are too large for the repo). Bones bent along a curve, bendy bones. Every template on a generated mesh of another build: 99.9 % of edges under 3 times their length in hard random poses, none over 8. On two downloaded animals long fur still tears: 3,879 edges on the cat and 653 on the wolf stretch over 3 times (by hand) |
+| 6 | Joints between objects, parts parented to parts, every bone constraint, drivers, shapes, groups, weight painting. Constraints, bendy bones and inherited size and turn are checked against Blender's own numbers (`tests/data/bone_*.json.gz`): bendy within 0.1 mm and 0.05 degrees, inherited within 0.0001. Constraints agree within 0.1 mm and 0.01 degrees, with three exceptions: Follow Path 1 mm and 0.05 degrees (Blender blends turns between a curve's points, ours takes the curve's own direction); Inverse Kinematics 0.3 mm, 5 mm when out of reach, where Blender stops short of straight, and each bone's roll is ours; Action is not compared, only its mixing, which is Copy Transforms' |
 | 7 | Muscles screen: one press, layers, click a part, sliders, test poses with the fault shown |
 
 **Where the leg bends (2026-12-26).** A new check (`flesh.check.BonesSeen`) counts bones that come out of the skin or into each other. In a
@@ -64,5 +64,4 @@ knee sat under the kneecap, 35 mm ahead of the round the shin really rolls on, a
 bones, as it already did for shoulders and elbows. Bones and rig then agree within 0.3 mm to 110 degrees, and the ankle bone stays within 0.5 mm.
 Bodies made before this have to be made or imported again.
 
-Not built: Blender's Camera Solver, Follow Track, Object Solver, Transform Cache and Geometry Attribute constraints. Not checked on a mesh: the
-six-legged, snake, winged and centaur templates.
+Not built: Blender's Camera Solver, Follow Track, Object Solver, Transform Cache and Geometry Attribute constraints.

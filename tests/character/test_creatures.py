@@ -7,6 +7,7 @@ import pytest
 pytest.importorskip("pxr")
 from orrunfx.character import creature as CR  # noqa: E402
 from orrunfx.character import own_bones as OB  # noqa: E402
+from orrunfx.character.creature_commands import KINDS  # noqa: E402
 from orrunfx.character.core.body import surface_nets  # noqa: E402
 from orrunfx.character.core.rig.limits import JointLimits  # noqa: E402
 from orrunfx.character.core.rig.plans import expand_mirrors, skeleton_of, template  # noqa: E402
@@ -259,8 +260,6 @@ def test_another_skeleton_and_what_is_refused(lizard):
 
 
 def test_every_ready_skeleton_is_whole():
-    from orrunfx.character.creature_commands import KINDS
-
     rows = Engine().list_creatures()["creatures"]
     assert [r["id"] for r in rows] == list(KINDS) and all(r["joints"] > 8 for r in rows)
     for k in KINDS:
@@ -304,3 +303,20 @@ def test_legs_of_a_rigged_file_are_found_by_where_they_are():
     bind[:, :3, 3] = at
     got = RS.limbs(NS(sk=NS(joints=names), bind=bind, parents=parents, _dof_joint=np.arange(len(names))))
     assert got["l_foreleg"] == ("UpA.L", "LoA.L", "Wr.L") and got["r_leg"] == ("UpB.R", "LoB.R", "Paw.R") and len(got) == 4
+
+
+BUILDS = {"tail": 0.012, "tentacle": 0.012, "snake": 0.012}
+
+
+@pytest.mark.parametrize("kind", sorted(set(KINDS) - {"wolf", "human"}))
+def test_every_template_in_another_build_does_not_tear(kind):
+    p, f, _ = sausage(template(kind), np.array([1.15, 0.9, 1.1]), BUILDS.get(kind, 0.016))
+    room = CR.inside(p, f)
+    ch = CR.made("Beast", CR.laid(template(kind), p, f, room), p, f, room, muscles=False)
+    lim = JointLimits(ch)
+    rng = np.random.default_rng(1)
+    for _ in range(4):
+        q = rng.uniform(0.7 * lim.range_lo, 0.7 * lim.range_hi)
+        q[:3] = 0
+        s = stretches(p, f, skinned(p, ch.body.joint_indices, ch.body.joint_weights, lim, q))
+        assert np.percentile(s, 99.9) < 3.0 and s.max() < 8.0, (round(float(np.percentile(s, 99.9)), 2), round(float(s.max()), 2))

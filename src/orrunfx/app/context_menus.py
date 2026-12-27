@@ -40,7 +40,7 @@ class ContextMenus:
         m.setToolTipsVisible(True)
         head = QWidget()
         row = QHBoxLayout(head)
-        row.setContentsMargins(10, 4, 14, 5)
+        row.setContentsMargins(12, 4, 12, 4)
         row.setSpacing(8)
         pic, word = QLabel(), QLabel()
         pic.setPixmap(icon(art).pixmap(16, 16))
@@ -196,8 +196,6 @@ class ContextMenus:
             for mode, word, art in (("edit", "Edit Mode", "vertexsel"), ("sculpt", "Sculpt Mode", "sculptmode_hlt"), ("paint", "Paint Mode", "tpaint_hlt")):
                 if shape:
                     self.row(m, word, lambda mode=mode: w.edit_mode.set_mode(mode), art)
-            if key in SO.records(w.engine.scene.graph or {}):
-                self.row(m, "Make It Posable…", lambda: w.show_creature(source=f"node:{SO.end_of(w.engine.scene.graph, key)}"), "armature_data", "Lay a skeleton in this shape")
             self.put(m, w.act_props)
         self.put(m, None, w.act_duplicate, w.act_rename, w.act_key, w.attach_menu, w.group_menu)
         if kind == "shape" and w.ops.others():

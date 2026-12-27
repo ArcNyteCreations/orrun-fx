@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The posing controls: joints in plain words, whole hands and feet, limbs that travel, locks and groups (docs/RIG_MODE.md)."""
+"""The posing controls: joints in plain words, whole hands and feet, limbs that travel, locks and groups (docs/POSING.md)."""
 
 import numpy as np
 import pytest
@@ -55,6 +55,38 @@ def test_a_typed_angle_comes_back_and_moves_nothing_else(ann):
     assert np.abs(state(ann)[1] - before).max() < 0.01
     with pytest.raises(CommandError, match="Left elbow has no"):
         ann.pose_joint("Ann", "l_lowarm", {"abduction": 3})
+
+
+@pytest.mark.parametrize("limits", ["warn", "off"])
+def test_every_joint_keeps_what_is_typed_even_past_its_range(ann, limits):
+    lim = state(ann)[0]
+    ann.set_param("Ann", "limits", limits)
+    rng = np.random.default_rng(3)
+    want: dict = {}
+    for i, (joint, dof) in enumerate(lim.dofs):
+        lo, hi = float(lim.range_lo[i]), float(lim.range_hi[i])
+        if joint == "root" and dof.startswith("t"):
+            continue
+        want.setdefault(joint, {})[dof] = round(float(hi + 5.0 if rng.random() < 0.3 else rng.uniform(lo, hi)), 2)
+    ann.pose_key("Ann", 0.0, want)
+    typed = np.zeros(lim.D)
+    for joint, turns in want.items():
+        for d, x in turns.items():
+            typed[lim._index[joint, d]] = x
+    a, b = (lim.world(q[None])[0][0] for q in (typed, state(ann)[1]))  # the turns themselves: 190 and -170 degrees are one
+    off = np.degrees(np.linalg.norm(a - b, axis=(1, 2)) / np.sqrt(2))
+    assert off.max() < 0.01, lim.sk.joints[int(off.argmax())]
+
+
+def test_a_drag_turns_only_what_it_may(ann):
+    ann.pose_hand("Ann", "l", "Fist")
+    ann.pose_joint("Ann", "c_head", {"rotation": 40})
+    lim, was = state(ann)
+    to = at(lim, was, "r_wrist")[0] + [0.0, -0.2, 0.25]
+    ann.pose_drag("Ann", "r_wrist", [float(x) for x in to])
+    now = state(ann)[1]
+    held = [i for i, (j, _d) in enumerate(lim.dofs) if j == "c_head" or j.startswith("l_") and any(f in j for f in ("index", "middle", "ring", "pinky", "thumb"))]
+    assert np.abs(now - was).max() > 1.0 and np.abs(now - was)[held].max() < 0.01
 
 
 @pytest.mark.parametrize("order", C.ORDERS)

@@ -100,6 +100,23 @@ def test_motions_fit_everyone(package, monkeypatch, who, name):
         assert np.median(off) < (15.0 if name == "hug" else 8.0), n  # (shoulders turn in less than a hug asks)
 
 
+@pytest.mark.nightly
+@pytest.mark.parametrize("name", sorted(M.shelf()))
+def test_every_motion_follows_its_recording(package, monkeypatch, name):
+    """docs/plans/control-rig-motions.md has the numbers, with the arms turned out of a broader body too."""
+    monkeypatch.setattr(M, "ROOM_TRIES", 0)
+    b = M.body(rig_limits(package("man")))
+    a, fps = M.carry(b, name)
+    a = M.plant(a, fps)
+    a = a[np.arange(min(len(a), 60))]
+    Q, root, _down = M.fit(b, a, fps)
+    got = M.cat([M.now(b, q, r) for q, r in zip(Q, root, strict=True)])
+    apart = lambda x, y: np.median(np.degrees(np.arccos(np.clip((x * y).sum(-1), -1, 1))), axis=0)  # noqa: E731
+    assert apart(got.upper, a.upper).max() < 5.0
+    straight = apart(a.upper, a.fore) < 9.0  # a real elbow never is: its forearm stands about 8 degrees to the side
+    assert (apart(got.fore, a.fore) < np.where(straight, 9.0, 5.0)).all()
+
+
 @pytest.mark.parametrize("name", ["walk", "run"])
 def test_arms_stay_out_of_a_broad_body(package, monkeypatch, name):
     """The captured person was slimmer: their arms would swing through this body's chest and hips."""

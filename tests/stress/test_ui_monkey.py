@@ -515,8 +515,29 @@ def _areas(w, r) -> None:
     i = r.choice(ids)
     r.choice([lambda: c.split(i, r.choice("xy"), r.random(), r.random() < 0.5), lambda: c.close(i),
               lambda: c.swap(i, r.choice(ids)), lambda: c.show(i, r.choice(["view", *c.kinds()])), lay.fill, lay.toggle_quad,
-              lay.reset, w.toggle_ortho, lambda: w.set_view(r.choice(["front", "side", "top"])), lambda: w.viewport.activate(i), lambda: c.resize("", r.uniform(0, 1500)),
-              lambda: c.kind_menu(i), lambda: c.view_menu(i) if i in c.heads else None])()
+              lay.reset, w.act_ortho.trigger, lambda: w.set_view(r.choice(["front", "side", "top"])), lambda: w.viewport.activate(i), lambda: c.resize("", r.uniform(0, 1500)),
+              lambda: c.kind_menu(i), lambda: c.view_menu(i) if i in c.heads else None,
+              lambda: _type_picker(w), lambda: _preferences(w, r)])()
+
+
+def _type_picker(w) -> None:
+    """The button that says what the area shows, and its menu."""
+    w.stage.kind_btn.click()
+    m = QApplication.activePopupWidget()
+    if m is not None:
+        m.close()
+
+
+def _preferences(w, r) -> None:
+    """Preferences from the Edit menu: another section, a search, and sometimes shut."""
+    from orrunfx.app.prefs import SECTIONS
+
+    w.act_preferences.trigger()
+    p = w.preferences
+    p.open_section(r.choice(SECTIONS))
+    p.finder.setText(r.choice(["", "smooth", "ctrl", "no such thing"]))
+    if r.random() < 0.7:
+        p.close()
 
 
 def a_window(r, w):
