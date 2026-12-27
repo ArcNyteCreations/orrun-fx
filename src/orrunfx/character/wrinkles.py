@@ -273,14 +273,15 @@ def gains(rules: list[Rule], amount: np.ndarray, masks: np.ndarray, flow: np.nda
     skin's creases come there, 0 to 1. Where it is 0 a crease holds back until the shape is nearly full.
     1 is the whole skin; the user's ``settings`` can ask for up to four times what it changes."""
     says = settings_of(settings)
-    strength = np.array([says["strength"] * says["regions"][_REGION_OF[r.name]] for r in rules])
     of = np.array([r.skin for r in rules], np.int64)
+    asked = np.array([says["strength"] * says["regions"][k] ** says["curves"][k] for k in (_REGION_OF[r.name] for r in rules)])
+    shape = np.divide(amount, asked, out=np.zeros(len(rules)), where=asked > 0.0)  # what the face alone asks for
     out = np.zeros((len(flow), SETS))
     for k in range(SETS):
         m, a = masks[:, of == k], amount[of == k]
-        v = m @ a
-        # rules that overlap stop at the whole skin; only the user's own strength goes past it
-        most = np.divide(m @ (a * strength[of == k]), v, out=np.ones(len(v)), where=v > 1.0)
-        v = np.minimum(v, np.maximum(most, 1.0))
+        v = m @ shape[of == k]
+        share = np.divide(m @ a, v, out=np.zeros(len(v)), where=v > 0.0)  # the user's strength there
+        # rules that overlap stop at the whole skin; the user's strength then goes on what is left, below 1 as well as above
+        v = np.minimum(v, 1.0) * np.minimum(share, STRENGTH_RANGE[1] ** 2)
         out[:, k] = v * np.clip(flow[:, k] + v, 0.0, 1.0)
     return out

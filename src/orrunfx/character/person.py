@@ -651,9 +651,13 @@ def spec_of(package: str | Path) -> Spec | None:
     try:
         got = json.loads(f.read_text(encoding="utf-8"))
         fields: dict[str, Any] = {**got, "shirt": tuple(got["shirt"]), "shorts": tuple(got["shorts"])}
-        return Spec(**fields)
+        other = set(fields) - set(Spec.__dataclass_fields__)
+        who = None if other else Spec(**fields)
     except (TypeError, KeyError, ValueError) as e:
         raise ValueError(f"{f}: damaged ({e})") from None
+    if other:
+        raise ValueError(f"{f}: made by another version of Orrastra; make this person again with new_person")
+    return who
 
 
 def whole_body(spec: Spec) -> tuple[np.ndarray, np.ndarray]:

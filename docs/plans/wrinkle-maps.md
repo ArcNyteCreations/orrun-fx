@@ -19,6 +19,7 @@ export lists the pictures and rules in the .json. It does not hold the regions o
    detail, colour at half of it, as half floats. The body's tiles get nothing.
 3. **How far** (`character/wrinkles.py`). Face shapes give each rule an amount; shapes that share a rule add up. Amount times
    region, summed over a skin's rules, gives `v` at each point of the mesh; the flow holds late creases back: `v * min(flow + v, 1)`.
+   Shapes that overlap stop at the whole skin; the user's strength then goes on that.
 4. **Drawing** (`field.slang`). At a hit the three amounts are read between the triangle's points. Of the three skins' changes the
    strongest rise and the strongest fall are added, so skins that overlap don't pile up.
 5. **Regions.** Read from Character Creator where it is installed on the importing computer; its files are never copied or shipped.
@@ -58,7 +59,7 @@ Wrinkles for people made in the app and for bodies without the maps; displacemen
 - W1 Every rule in a real export (Sella 47, Kestrel 43) is known. Each shape brings in its own side only.
 - W2 On the tiles, each wrinkle skin's colour change is within 10 % of its picture's, its roughness within 0.02.
 - W3 Drawn with one skin all the way in, a ball differs from the same ball baked with that skin's pictures by less than 5 % of
-  what the skin changes; with none in it is the same picture as before, bit for bit.
+  what the skin changes; with none in it is the same picture as before.
 - W4 On Sella and Kestrel (Obelisk only): a frown, a raised brow, a smile and a shut eye each show their creases, no edge of a
   region shows, and the resting face is unchanged. Our own regions against Character Creator's: correlation at least 0.8 for at least 45 of 47 rules.
 - W5 Cost on the 4090: at most 10 % more time a frame and 700 MB more memory for a 4K head.

@@ -106,6 +106,9 @@ def test_only_the_users_strength_goes_past_the_whole_skin():
     assert W.gains(rules, np.array([3.0]), m, f)[:, k].tolist() == [1.0, 1.0, 0.0]  # shapes that add up
     got = W.gains(rules, np.array([2.0]), m, f, {"regions": {region: 2.0}})
     assert got[:, k].tolist() == [2.0, 1.0, 0.0]
+    # half the strength is half the creases, also where shapes add up past the whole skin (3 of them, at half: 1.5)
+    got = W.gains(rules, np.array([1.5]), m, f, {"strength": 0.5})
+    assert got[:, k].tolist() == [0.5, 0.5, 0.0]
 
 
 # -- places ---------------------------------------------------------------------------------------------------------
