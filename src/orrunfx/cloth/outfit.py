@@ -44,6 +44,7 @@ EASE = {
     "waist": {"fitted": 0.05, "regular": 0.12, "loose": 0.26},
     "hips": {"fitted": 0.05, "regular": 0.09, "loose": 0.20},
     "armhole": {"fitted": 0.035, "regular": 0.065, "loose": 0.10},
+    "underarm": {"fitted": 0.015, "regular": 0.025, "loose": 0.04},  # (how far below the armpit the armhole's lowest point is)
     "sleeve": {"fitted": 0.05, "regular": 0.07, "loose": 0.12},
     "wrist": {"fitted": 0.035, "regular": 0.075, "loose": 0.10},
     "leg": {"fitted": 0.04, "regular": 0.09, "loose": 0.18},
@@ -811,7 +812,9 @@ def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -
     if base is not None:  # the opening clears the neck where it meets the shoulders, or the whole garment hangs from it
         neck_half = max(neck_half, base + (0.022 if p.collar == "none" else 0.034) + trunk)  # a collar has to go round the neck's foot, closed
     sleeves = p.sleeves != "none"
-    down = f.over_shoulder(neck_half)
+    # from the shoulder to the waist over the fullest part, wherever that lies between the neck and the opening's edge (one tape
+    # alone slips past it, or reads a centimetre short)
+    down = max((d for x in np.linspace(min((base or 0.0) + 0.015, neck_half), neck_half, 7) if (d := f.over_shoulder(float(x))) is not None), default=None)
     if down is not None and z_hem < f.z_waist:  # cut longer than the body is, the cloth lies in rolls round the waist
         h = f.z_waist - z_hem + down + 0.012 + 1.5 * trunk
     # shoulder point: with sleeves just past the body's edge, so the cap sits on the arm; without, just
@@ -831,6 +834,12 @@ def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0) -
         half = (ARMHOLE * o.body.chest + EASE["armhole"][p.fit] * scale) / 2 + math.pi * max(trunk, arm)
         half /= math.sqrt(opens)  # (across the arm it opens, along it it doesn't)
         cap_h = min(max(math.sqrt(max(half * half - wc * wc / 4, 0.0)), cap_h), 0.15 * scale)
+        # cut no higher than the armpit, or it pulls there once the arms come down; the sleeve's cap gets taller by as much, not the sleeve wider
+        under_arm = f.z_chest + 0.04 - EASE["underarm"][p.fit] * scale - f.z_waist
+        deep = h - drop - (f.z_waist - z_hem + under_arm) - math.sqrt(max(half * half - inset * inset, 0.0))
+        if sleeves and deep > 0 and down is not None and z_hem < f.z_waist:
+            half = math.hypot(math.sqrt(max(half * half - inset * inset, 0.0)) + deep, inset)
+            cap_h += deep
         wc = max(wc, 2 * math.sqrt(half * half - cap_h * cap_h))
     cap = math.hypot(wc / 2, cap_h)
     dv = math.sqrt(max(cap * cap - inset * inset, 0.0)) if sleeves else 0.20

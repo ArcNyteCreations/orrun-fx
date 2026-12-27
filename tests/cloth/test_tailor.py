@@ -3,6 +3,7 @@
 
 import copy
 import json
+import math
 from collections import Counter
 
 import numpy as np
@@ -521,6 +522,18 @@ def test_the_tape_from_shoulder_to_waist_ends_at_the_waist(people):
         for x in (0.09, 0.12):
             straight = f.shoulder_top(x) - f.z_waist
             assert straight < f.over_shoulder(x) < 1.3 * straight, (who, x)
+
+
+def test_an_armhole_reaches_below_the_armpit(people):
+    """On a woman it was cut level with it, and a coat was strained there once the arms came down."""
+    e = engine_with(people, "Ann", "Bo", "Cal")
+    for who in ("Ann", "Bo", "Cal"):
+        e.dress("a wool coat with a collar", character=who)
+        o = O.Outfit.from_dict(e.scene.outfits[-1]["spec"])
+        f = O.character_frame(e.scene, o)
+        b = O.block(o, o.pieces[0], f)
+        assert f.z_chest + 0.04 - (f.z_waist + b.va - b.v_waist) >= 0.99 * O.EASE["underarm"]["regular"] * b.scale, who
+        assert abs(math.hypot(b.wc / 2, b.cap_h) - math.hypot(b.tip[1] - b.va, b.inset)) < 0.004, who  # the sleeve's cap still fits it
 
 
 def test_side_seams_turn_at_a_narrow_waist(people):
