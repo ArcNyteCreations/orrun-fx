@@ -5,6 +5,7 @@ where they stand, no joint goes past its limit, and people arrive, sit and look 
 from __future__ import annotations
 
 import math
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -12,6 +13,7 @@ import pytest
 from orrunfx.character import moves as M
 from orrunfx.character import person as P
 from orrunfx.character import places
+from orrunfx.character.acting_commands import ActingCommands
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.solvers.character import pose_at, pose_dofs, rig_limits, root_at
 
@@ -458,6 +460,25 @@ def test_way_round():
     line = np.concatenate([p + np.linspace(0, 1, 50)[:, None] * (q - p) for p, q in zip(pts, pts[1:], strict=False)])
     assert way and not places.inside(places.wider(square, 0.15), line).any()
     assert places.around(np.array([3.0, -3.0]), np.array([3.0, 3.0]), square, 0.3) == []
+
+
+def test_a_walk_that_cuts_a_corner_is_laid_further_out():
+    """The strides that fit best may leave the way by a hand or two; that doesn't take anyone through the furniture."""
+    square = np.array([[-1, -1], [1, -1], [1, 1], [-1, 1]], float)
+    assert places.goes_through(square, np.array([[-2.0, 0], [-0.5, 0], [0.5, 0], [2.0, 0]])) == pytest.approx(4.0)
+    assert places.goes_through(square, np.array([[0.0, 0], [0.5, 0], [2.0, 0], [2.0, 3]])) == 0.0  # up from it
+    here, to, tried = np.array([0.0, -3.0]), np.array([0.2, 3.0]), []
+
+    def go(pts):
+        line = np.array([here, *pts])
+        x = np.concatenate([p + np.linspace(0, 1, 90)[:, None] * (q - p) for p, q in zip(line, line[1:], strict=False)])
+        x[(np.abs(x[:, 1]) < 1.5), 0] -= 0.35 * np.sign(pts[0][0])  # towards the square
+        tried.append(places.goes_through(square, x))
+        return SimpleNamespace(pel=np.c_[x, np.ones(len(x))])
+
+    got = ActingCommands._walk_round(go, [here, to], square, 0.3)
+    assert tried[0] > 0.5 and tried[-1] == 0.0
+    assert places.goes_through(square, got.pel[:, :2]) == 0.0
 
 
 @pytest.mark.parametrize("type_", ["field_box", "box_mesh"])
