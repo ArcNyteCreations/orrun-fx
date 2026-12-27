@@ -565,7 +565,7 @@ def test_each_layer_goes_over_the_one_below(people):
         e.dress(words, character="Ann")
         o = O.Outfit.from_dict(e.scene.outfits[-1]["spec"])
         f = O.character_frame(e.scene, o)
-        rows = []
+        rows, cuffs = [], []
         for g in [g for g in e.scene.garments if any(q.name == "back" for q in g.panels)]:
             p = next(p for p in o.pieces if g.name.endswith("_" + (p.name or "top")))
             gm = build(g)
@@ -573,7 +573,10 @@ def test_each_layer_goes_over_the_one_below(people):
             rest, hem = np.asarray(gm.rest)[k], f.hem_z(p.length)
             opens = O.MAIL_OPENS if (p.material or "").startswith("mail") else 1.0
             rows.append((p, [2 * opens * np.ptp(rest[np.abs(rest[:, 1] - (z - hem)) < 0.022, 0]) for z in (f.z_waist, f.z_waist + 0.04)]))
+            hem = next(np.asarray(q.outline) for q in g.panels if q.name == "sleeve_l")
+            cuffs.append(opens * np.ptp(hem[hem[:, 1] < 0.001, 0]))
         (inner, a), (_, b) = rows
+        assert cuffs[0] + 2 * math.pi * tailor.thick(inner) + 0.01 < cuffs[1] < cuffs[0] + 0.14, words
         for x, y in zip(a, b, strict=True):
             assert x + 2 * math.pi * tailor.thick(inner) < y < x + 0.18, words
 

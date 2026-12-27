@@ -133,14 +133,26 @@ def _outside(p: O.Piece, b: O.Block, f: O.Frame) -> Callable[[float], float]:
     return girth
 
 
+def _round_the_sleeve(p: O.Piece, b: O.Block) -> Callable[[float], float]:
+    """The same for a sleeve over this one, ``down`` from the armpit [m]."""
+    more = 2 * math.pi * thick(p) + OVER
+    opens = O.MAIL_OPENS if (p.material or "").startswith("mail") else 1.0
+    return lambda down: opens * (b.wc + (b.wrist - b.wc) * min(down / b.sleeve, 1.0)) + more
+
+
 def tops(o: O.Outfit, pieces: list[O.Piece], f: O.Frame, prof: O.Profile, out: O.Built, under: float = 0.0) -> float:
     """Tops, inner ones first. ``under``: the radius of the widest sleeve already there. Returns the widest now."""
     worn: list[Callable] = []
+    arms: list[Callable] = []
     for i, p in enumerate(pieces):
         below = (lambda z, worn=tuple(worn): max(w(z) for w in worn)) if worn else None
         b = O.block(o, _as_close(p, pieces[i + 1 :]) if o.character else p, f, *_padding(o, p, out), below)
         if o.character and p.sides != "open" and b.v_waist is not None:
             worn.append(_outside(p, b, f))
+        if o.character and p.sleeves != "none":  # nor can a cuff be sewn shut over one as wide as it is
+            opens = O.MAIL_OPENS if (p.material or "").startswith("mail") else 1.0
+            b.wrist = min(max(b.wrist, *(a(b.sleeve) / opens for a in arms), 0.0), max(b.wc, b.wrist))
+            arms.append(_round_the_sleeve(p, b))
         own = 0.0
         if p.sleeves != "none":
             own = max(*(O.lay_sleeve(p, f, b, s)[2] for s in ("l", "r")), under + O.LAYER_GAP if under else 0.0)
