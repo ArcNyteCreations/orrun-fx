@@ -360,8 +360,9 @@ def dressing(scene, r: dict) -> list[set[str]]:
     return steps or [rest]
 
 
-def _stage(scene, r: dict, body, starts_in: dict | None, on: set[str] | None = None):
-    """A scene with only this outfit and its person, standing at the origin. ``on``: only these pieces of it."""
+def _stage(scene, r: dict, body, starts_in: dict | None, on: set[str] | None = None, slower: float = 1.0):
+    """A scene with only this outfit and its person, standing at the origin. ``on``: only these pieces of it. ``slower``: what is not on
+    yet takes so many times as long to sew."""
     from ..scene.scene import Scene
 
     pieces = set(r["pieces"]) if on is None else on
@@ -370,6 +371,9 @@ def _stage(scene, r: dict, body, starts_in: dict | None, on: set[str] | None = N
     c = _alone(person(scene, r), [])
     s.characters = [c]
     s.garments = [as_shut(copy.deepcopy(g)) for g in scene.garments if g.name in pieces]
+    for g in s.garments:
+        if g.name not in (starts_in or {}):
+            g.sew_time *= slower  # (before the key below: it counts as part of what was sewn)
     timed = {n for g in scene.garments if g.name in pieces for n in snap_names(g)}
     s.straps = [copy.deepcopy(g) for g in scene.straps if g.name in pieces]
     s.hardware = [copy.deepcopy(g) for g in scene.hardware if g.name in pieces]
@@ -563,11 +567,9 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
         for k, on in enumerate(steps):
             last, tried = k + 1 == len(steps), []
             for slower in (1.0, 1.5):
-                s = _stage(scene, r, still, rest or None, on)
+                s = _stage(scene, r, still, rest or None, on, slower)
                 s.body_plates = metal
                 fresh = [g for g in s.garments if g.name not in rest]
-                for g in fresh:
-                    g.sew_time *= slower
                 sew = max((g.sew_time for g in fresh), default=0.0)
                 words = "sewing it on" if slower == 1.0 else "sewing it on again: a seam was left open"
                 got = _run(s, sew + SETTLE + (MOST_SETTLE if last else 0.0),

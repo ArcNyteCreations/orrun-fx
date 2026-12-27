@@ -470,3 +470,16 @@ def test_a_piece_whose_seam_is_left_open_is_sewn_once_more(engine, still, monkey
     assert [t[0] for t in tries] == pytest.approx([was, 1.5 * was]) and engine.scene.garments[0].sew_time == was
     assert done["rest"]["Ann_outfit_top"]["try"] == (2 if second < 0.055 else 1) and done["gaps"]["Ann_outfit_top"] == min(0.055, second)
     assert any("again" in w for w in said)
+
+
+def test_a_layer_sewn_once_more_still_starts_from_the_layers_under_it(engine, still):
+    """Slowed down after the outfit was marked as sewn, it counted as another outfit, and the fitting stopped with an error."""
+    engine.dress("a linen shirt and trousers", character="Ann")
+    r = engine.scene.outfits[0]
+    under, both = W.dressing(engine.scene, r)[:2]
+    (first,) = (g for g in engine.scene.garments if g.name in under)
+    on = {first.name: W._pack(build_garment(first.panels, first.seams, first.resolution, first.tacks, first.fasteners).positions)}
+    s = W._stage(engine.scene, r, None, on, both, slower=1.5)
+    assert set(W.starts(s)) == {first.name}
+    was = {g.name: g.sew_time for g in engine.scene.garments}
+    assert {g.name: g.sew_time / was[g.name] for g in s.garments} == pytest.approx({n: 1.0 if n in under else 1.5 for n in both})
