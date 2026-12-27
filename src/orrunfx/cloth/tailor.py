@@ -282,31 +282,32 @@ def _hood(o, f, mat, run, z_top: float, panels: list, seams: list, prof, gap: fl
     prof.add(lambda vv: z_top + gap + np.asarray(vv), lambda vv: np.full(np.shape(vv), r_hood), np.linspace(0.0, Hh, 20))
 
 
+ROOM = 0.02  # between a top's open sides and the arm outside them as it starts [m]
+
+
 def round_what_is_under(f, b, panels: list[Panel], z_of, under: float = 0.0) -> None:
-    """Start a top's front and back all but meeting at the sides, up to where the arms come out between them: wide trousers would hang out
-    through the open sides, and be sewn in outside. Sewing draws them in. (Mail can't start stretched.)"""
-    v = np.linspace(0.0, b.va, 60)
-    z = np.asarray(z_of(v))
-    free = b.va
+    """Start a top's front and back all but meeting at the sides, or, where an arm comes out between them, reaching as far round as the
+    arm's inner side: wide trousers would hang out through the open sides, and be sewn in outside. Sewing draws them in. (Mail can't start
+    stretched.)"""
+    at = np.linspace(0.0, b.va, 13)
+    z = np.asarray(z_of(at))
+    inner = np.full(len(at), np.inf)  # how far out the arms' inner sides are at each height
     for side in ("l", "r"):
         path = f.arm_path(side)
         if path is None:
             return
-        thick = np.maximum(path[:, 4], under)
-        r = np.array([O._cone_r(panels[0].wrap_radius, b.apex)(np.interp(h, z, v)) for h in path[:, 3]])
-        cross = np.abs(np.hypot(path[:, 1] - f.cx, path[:, 2] - f.cy) - r) < thick + 0.03
-        if cross.any():
-            free = min(free, float(np.interp((path[:, 3] - thick)[cross].min() - 0.03, z, v)))
-    taper = 0.10 * b.scale
-    if free < 2 * taper:
-        return
+        thick = np.maximum(path[:, 4], under) + ROOM
+        beside = np.abs(z[:, None] - path[None, :, 3]) < thick[None, :]
+        inner = np.minimum(inner, np.where(beside, np.abs(path[:, 1] - f.cx) - thick, np.inf).min(axis=1))
     for q in panels:
         rows = []
-        for at in np.linspace(0.0, free - taper, 4):
-            half, r = b.half(float(at)), float(O._cone_r(q.wrap_radius, b.apex)(at))
-            turn = half / r if b.apex is None else math.atan2(half, b.apex - at) * b.apex / q.wrap_radius
-            rows.append((round(float(at), 5), round(max(1.0, (0.5 * math.pi - 0.5 * O.SLIT / r) / turn), 4)))
-        q.wide = [*rows, (round(free, 5), 1.0)]
+        for v, reach in zip(at, inner):
+            half, r = b.half(float(v)), float(O._cone_r(q.wrap_radius, b.apex)(v))
+            turn = half / r if b.apex is None else math.atan2(half, b.apex - v) * b.apex / q.wrap_radius
+            most = min(0.5 * math.pi - 0.5 * O.SLIT / r, math.asin(min(max(reach / r, 0.0), 1.0)))
+            rows.append((round(float(v), 5), round(max(1.0, most / turn), 4)))
+        rows[-1] = (rows[-1][0], 1.0)  # the armpit starts as it is cut
+        q.wide = rows
 
 
 def _band(p, f, b) -> float:
