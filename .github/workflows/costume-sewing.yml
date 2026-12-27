@@ -27,6 +27,7 @@ jobs:
         include:
           - {costume: knight, who: man}
           - {costume: robe_cape, who: woman}
+          - {costume: shirt_trousers, who: woman}
           - {costume: gambeson, who: woman}
           - {costume: mail, who: woman}
           - {costume: layers, who: woman}

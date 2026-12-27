@@ -536,6 +536,22 @@ def test_an_armhole_reaches_below_the_armpit(people):
         assert abs(math.hypot(b.wc / 2, b.cap_h) - math.hypot(b.tip[1] - b.va, b.inset)) < 0.004, who  # the sleeve's cap still fits it
 
 
+def test_trousers_go_in_from_the_hips_to_the_waist(people):
+    """Cut straight up from the hips, a woman's were 34 cm wider than she is under the waist, bunched up beneath her shirt."""
+    e = engine_with(people, "Ann", "Cal")
+    for who in ("Ann", "Cal"):
+        e.dress("wool trousers", character=who)
+        g = next(g for g in e.scene.garments if g.name.startswith(who))
+        f = O.character_frame(e.scene, O.Outfit.from_dict(e.scene.outfits[-1]["spec"]))
+        m = build(g)
+        rest, of = np.asarray(m.rest), np.asarray(m.vertex_panel)
+        z_top = np.asarray(m.positions)[:, 2].max()
+        for z in np.linspace(f.z_seat, f.z_waist, 6):
+            on = np.abs(rest[:, 1] - (rest[:, 1].max() - (z_top - z))) < 0.022
+            cut = sum(np.ptp(rest[on & (of == i), 0]) for i in range(4))
+            assert f.girth(z) < cut < f.girth(z) + 0.16, (who, z)
+
+
 def test_side_seams_turn_at_a_narrow_waist(people):
     """Bent once from hem to armpit, a long robe was cut wider at the waist than at the chest."""
     e = engine_with(people, "Ann")
