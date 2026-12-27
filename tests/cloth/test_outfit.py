@@ -188,7 +188,8 @@ def test_belt_shrinks_to_the_waist_and_is_threaded_through_its_buckle():
     f = frame(Body())
     cut = belt.panels[0].outline[1][0] * 2
     worn = (cut - 0.07) * belt.shrink_weft  # once round, without the 7 cm tail past the buckle
-    assert worn == pytest.approx(4 * sum(f.waist) + 0.25, rel=0.01)
+    waist, hips = 4 * sum(f.waist), 4 * sum(f.pelvis)
+    assert waist + 0.08 < worn < hips - 0.03  # room for the cloth under it, but too narrow to drop over the hips
     assert belt.shrink_warp == 1.0 and belt.seams == []  # the buckle closes it
     buckle = next(h for h in s.hardware if h.name.endswith("buckle"))
     assert buckle.position[1] < -0.2 and buckle.material == "steel" and buckle.shape == "frame"

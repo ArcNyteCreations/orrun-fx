@@ -430,6 +430,7 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
 
     # the body's reach from its axis at each height (arms left out): what start poses must clear
     rad = np.zeros(len(zs_grid))
+    rad_trunk = np.zeros(len(zs_grid))
     for i, (z, loops) in enumerate(zip(zs_grid, cuts, strict=True)):
         keep = []
         t = max(loops, key=tape) if loops else None
@@ -440,6 +441,9 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
                 keep.append(lp)
         if keep:
             rad[i] = max(float(np.linalg.norm(lp - axis, axis=1).max()) for lp in keep)
+            p = np.concatenate(keep) - axis  # (over the armpits the cut runs out into the arms)
+            p = p[np.abs(p[:, 0]) <= torso[0]] if z > lv["armpits"] - 0.02 else p
+            rad_trunk[i] = float(np.linalg.norm(p, axis=1).max()) if len(p) else 0.0
 
     # the head, for laying out a hood around it: its bounding box (used for layout only, not built)
     head = points[points[:, 2] > neck_top]
@@ -542,6 +546,9 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
 
         def body_radius(self, z):
             return np.interp(np.asarray(z, float), zs_grid, rad, left=0.0, right=0.0)
+
+        def trunk_radius(self, z):
+            return np.interp(np.asarray(z, float), zs_grid, rad_trunk, left=0.0, right=0.0)
 
     # garments are laid on superellipses (power 4) around the mannequin's boxes, 2**0.25 past the box:
     # the frame's boxes are the ones whose superellipse is the body's own reach

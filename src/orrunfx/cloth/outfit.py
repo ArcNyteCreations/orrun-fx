@@ -474,7 +474,7 @@ class Frame:
         return self.leg[0], self.cy, self.leg[1], self.leg[2]
 
     def body_radius(self, z: np.ndarray) -> np.ndarray:
-        """Largest distance from the body axis of the torso, pelvis, neck and legs at each height (arms excluded)."""
+        """Largest distance from the body axis of the torso, pelvis, neck and legs at each height (arms excluded, but for where they join)."""
         z = np.asarray(z, float)
         r = np.full(z.shape, 0.0)
         r = np.where((z >= self.z_chest) & (z <= self.z_shoulder + 0.01), np.hypot(*self.torso), r)
@@ -483,6 +483,10 @@ class Frame:
         r = np.where(z > self.z_shoulder + 0.01, 0.075, r)
         leg = np.hypot(self.leg[0] + self.leg[1], self.leg[2])
         return np.where(z < self.z_crotch, leg, r)
+
+    def trunk_radius(self, z: np.ndarray) -> np.ndarray:
+        """The same without the arms where they join: what a front and a back, which pass before and behind the arms, start clear of."""
+        return self.body_radius(z)
 
 
 def frame(b: Body) -> Frame:
@@ -562,19 +566,26 @@ class Profile:
     def __init__(self, f: Frame):
         self.z = np.linspace(0.0, f.z_shoulder + 0.25, 600)
         self.r = f.body_radius(self.z)
+        self.trunk = f.trunk_radius(self.z)
+        self.one_by_one = getattr(f, "wearer", None) is not None  # a person's clothes go on one after the other
 
-    def need(self, z_of_v, r_of_v, v: np.ndarray) -> float:
-        """Smallest scale on ``r_of_v`` that clears this profile (with LAYER_GAP) over the heights of v."""
+    def need(self, z_of_v, r_of_v, v: np.ndarray, trunk: bool = False) -> float:
+        """Smallest scale on ``r_of_v`` that clears this profile (with LAYER_GAP) over the heights of v. ``trunk``: but for the arms."""
         z, r = z_of_v(v), r_of_v(v)
-        inner = np.interp(z, self.z, self.r)
+        inner = np.interp(z, self.z, self.trunk if trunk else self.r)
         return float(np.max((inner + LAYER_GAP) / np.maximum(r, 1e-9)))
 
-    def add(self, z_of_v, r_of_v, v: np.ndarray) -> None:
+    def add(self, z_of_v, r_of_v, v: np.ndarray, sewn: np.ndarray | None = None) -> None:
+        """``sewn``: how far round the piece is at each ``v`` once it is sewn. What goes over it on a person starts clear of that, not of
+        the wide ring the piece itself started in: from there mail and narrow coats stand open at the sides, and what is under them hangs out."""
         z, r = z_of_v(v), r_of_v(v)
         order = np.argsort(z)
-        lo, hi = z[order[0]], z[order[-1]]
-        span = (self.z >= lo) & (self.z <= hi)
-        self.r = np.where(span, np.maximum(self.r, np.interp(self.z, z[order], r[order])), self.r)
+        span = (self.z >= z[order[0]]) & (self.z <= z[order[-1]])
+        for name in ("r", "trunk"):
+            was, out = getattr(self, name), r
+            if sewn is not None and self.one_by_one:
+                out = np.minimum(r, np.maximum(np.interp(z, self.z, was) + 0.01, 1.15 * sewn / (2 * math.pi)))
+            setattr(self, name, np.where(span, np.maximum(was, np.interp(self.z, z[order], out[order])), was))
 
 
 def _frame_matrix(x, y, z) -> tuple[float, float, float]:
@@ -834,7 +845,7 @@ def wrap_top(b: Block, prof: Profile, gap: float = 0.0) -> tuple[float, Callable
     for _ in range(5):
         r_of, z_of = shape(R)
         zoff = b.z_top - float(z_of(np.array([b.h]))[0])
-        need = prof.need(lambda vv: z_of(vv) + zoff, r_of, v)  # noqa: B023
+        need = prof.need(lambda vv: z_of(vv) + zoff, r_of, v, trunk=True)  # noqa: B023
         # the front and back must each wrap under half way round at the armpit, so the side seams have a gap
         r_arm = float(r_of(np.array([b.va]))[0])
         need = max(need, b.hw / (0.46 * math.pi) / r_arm, (b.hw + gap / 2) / (0.5 * math.pi) / r_arm if gap else 0.0)
@@ -890,7 +901,8 @@ def _top(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built) -> None:
         _hood(o, mat, f, neck, z_top, panels, seams, prof)
     g = Garment(f"{o.name}_{p.name or 'top'}", panels, seams, resolution=h_res, sew_time=1.0 if p.hood else 0.7)
     out.garments.append(g)
-    prof.add(z_of, r_of, np.linspace(0.0, h, 60))
+    v = np.linspace(0.0, h, 60)
+    prof.add(z_of, r_of, v, np.array([4 * b.half(x) for x in v]))
 
 
 def lay_sleeve(p: Piece, f: Frame, b: Block, side: str) -> tuple[float, float, float]:
@@ -1285,7 +1297,7 @@ def _pants(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, waist_box: 
             break
     out.garments.append(g)
     _waistband(g, [(pn.name, E["waist"]) for pn in panels], waist_box, f, out)
-    prof.add(lambda vv: z_hem + np.asarray(vv), lambda vv: np.full(np.shape(vv), R), v)
+    prof.add(lambda vv: z_hem + np.asarray(vv), lambda vv: np.full(np.shape(vv), R), v, np.zeros(len(v)))
 
 
 def _cape(o: Outfit, p: Piece, f: Frame, prof: Profile, out: Built, torso_box: str) -> None:

@@ -232,7 +232,9 @@ def _one(o, p, f, b, prof, out, gap: float, under: float) -> None:
                 fasteners=fasteners, closures=closures)  # fmt: skip
     trim(g, p)
     out.garments.append(g)
-    prof.add(z_of, lambda vv: r_of(vv) + (2 * PLY if opened or p.pockets else 0.0), np.linspace(0.0, b.h, 60))
+    v = np.linspace(0.0, b.h, 60)
+    opening = O.MAIL_OPENS if mat.startswith("mail") else 1.0
+    prof.add(z_of, lambda vv: r_of(vv) + (2 * PLY if opened or p.pockets else 0.0), v, np.array([4 * opening * b.half(x) for x in v]))
 
 
 def _collar(o, p, f, mat, run, r_neck: float, z_top: float, panels: list, seams: list) -> None:
