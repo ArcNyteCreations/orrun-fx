@@ -18,6 +18,7 @@ import tempfile
 import time
 import numpy as np
 import traceback
+import warnings
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,7 @@ TEST_BODY = Path(__file__).parents[1] / "data" / "insideout" / "TestBody"  # a r
 HAVE_USD = importlib.util.find_spec("pxr") is not None
 SEEDS = [int(s) for s in os.environ.get("ORRUNFX_STRESS_SEEDS", "1,2,3").split(",")]
 STEPS = int(os.environ.get("ORRUNFX_STRESS_STEPS", "120"))
+SESSION_S = 2400.0  # a session starts no new steps after this: a few build scenes that take a graphics card
 PRESET_OPTS = dict(spacing=0.1, device="cpu")
 
 
@@ -3468,7 +3470,11 @@ def run_monkey(app, w, errors, seed, steps):
     r = random.Random(seed)
     funcs, weights = zip(*ACTIONS, strict=True)
     log = []
+    began = time.monotonic()
     for i in range(steps):
+        if time.monotonic() - began > SESSION_S:  # everything below still checks what it did
+            warnings.warn(f"seed {seed} did {i} of {steps} steps in {SESSION_S / 60:.0f} minutes", stacklevel=1)
+            break
         f = r.choices(funcs, weights)[0]
         log.append(f.__name__)
         try:
@@ -3498,8 +3504,8 @@ def run_monkey(app, w, errors, seed, steps):
         raise AssertionError(f"seed {seed}, after {' → '.join(log[-20:])}: {e}\nactivity: {activity}") from None
 
 
-# settle finds hangs (nothing done for 600 s). This is for all 300 steps: scenes that simulate at tens of seconds a frame
-# without a graphics card passed 40 minutes while every step still got on (nightly, 2026-12-27).
+# settle finds hangs (nothing done for 600 s). This is for a whole session: SESSION_S, then the queue it left. On GitHub's
+# machines without a graphics card one in 48 passed 70 minutes while every step still got on (2026-12-27).
 @pytest.mark.timeout(4200)
 @pytest.mark.parametrize("seed", SEEDS)
 def test_monkey(app, window, errors, seed):

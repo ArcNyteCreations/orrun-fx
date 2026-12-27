@@ -163,6 +163,8 @@ def test_every_value_node_answers_on_every_class():
             except (N.GraphError, ValueError):
                 continue  # wants a file, a camera or another kind of value
             for v in got.values():
+                if isinstance(v, (str, Geometry)):
+                    continue  # text and shapes have no numbers on elements
                 for cls in ("point", "vertex", "prim", "detail"):
                     try:
                         a = U.Here(box, cls).read(v)[0]
