@@ -911,3 +911,19 @@ def test_a_clear_card_crossing_the_skin_draws_no_line(tmp_path):
     got = np.asarray(r.render(16), float)[..., 1]
     r.close()
     assert got.min() > 0.3 * np.median(got)
+
+
+@pytest.mark.parametrize(("other", "grows"), [("Brows_Transparency", False), ("Std_Eyelash", True)])
+def test_a_body_with_brows_of_its_own_grows_no_hair_from_dark_skin(monkeypatch, other, grows):
+    """A tear duct and the corners of the lips were taken for stubble."""
+    from types import SimpleNamespace
+
+    from orrunfx.character import scan_skin as SS
+
+    st = SimpleNamespace(hair_cov=(np.zeros((5, 3)), np.ones(5), 1e-6))
+    monkeypatch.setattr(BL, "_skin_maps", lambda *a: ({}, 0))
+    monkeypatch.setattr(SS, "import_scan", lambda *a, **k: st)
+    look = SimpleNamespace(materials=[SimpleNamespace(name="Std_Skin_Head", normal=None), SimpleNamespace(name=other, normal=None)],
+                           material=np.zeros(3, int))  # fmt: skip
+    got, _steps = BL._bake_skin(None, None, look, np.arange(3), 1.0, None)
+    assert (len(got.hair_cov[0]) > 0) == grows

@@ -221,6 +221,9 @@ def _bake_skin(points, tris, look, sel, cell_mm, log, wear=None):
                         recipe=not relief and wear is None, keep_normals=True)  # fmt: skip
     if wear is not None:
         wear(st)
+    if any(re.search("brow|beard|stubble", m.name or "", re.I) for m in look.materials):
+        # its hair is in the file: what is dark on the skin is skin (a tear duct, a lip's corner), and grows none
+        st.hair_cov = (np.zeros((0, 3)), np.zeros(0), 1.0)
     return st, steps
 
 
