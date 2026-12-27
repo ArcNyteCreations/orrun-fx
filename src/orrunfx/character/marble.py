@@ -12,7 +12,8 @@ from typing import Any
 
 import numpy as np
 
-VERSION = 6  # raise it when the paint changes: painted skins are kept on disk
+GROOVE = 0.010  # metres from stone to stone: skin in narrower grooves is dark
+VERSION = 10  # raise it when the paint changes: painted skins are kept on disk
 PART = 1 << 17  # texels at a time
 USUAL = 0.3  # how light a skin is that changes nothing
 GONE = ("skin_epi", "skin_derm", "colour")  # what says a skin's colour
@@ -102,44 +103,37 @@ def _step(a: float, b: float, x: np.ndarray) -> np.ndarray:
     return t * t * (3 - 2 * t)
 
 
-def paint(p: np.ndarray, below: np.ndarray, m: dict, seed: int = 0, eyes: np.ndarray | None = None) -> np.ndarray:
+def paint(p: np.ndarray, below: np.ndarray, m: dict, seed: int = 0, eyes: np.ndarray | None = None, stones=None) -> np.ndarray:
     """The colours (n, 3), linear, of skin that shows ``below`` at the resting places ``p`` (n, 3), metres. ``m``: ``hide.MARBLE``'s
-    settings; ``eyes``: where its eyes are, (2, 3)."""
+    settings; ``eyes``: where its eyes are, (2, 3); ``stones``: those on it (``stone_field.Distance``)."""
     q = np.asarray(p, np.float32) / np.float32(m["scale"])
-    warp = np.stack([cloud(q * 0.7 + 31.0 * k, seed + 40 + k, 3) for k in range(3)], 1)
-    w = q + 0.9 * warp
-    stone, band, vein = (_to_linear(np.array(m[k], float)) for k in ("colour", "band_colour", "vein_colour"))
-    # layers of another mineral, laid down one after another and folded: each a thin seam, crisp on one side, that runs out into a
-    # faint wash on the other; a second, finer lot crosses them where the stone once cracked
-    jag = np.stack([cloud(q * 2.6 + 13.0 * k, seed + 50 + k, 4) for k in range(2)], 1)
-    t = np.zeros(len(q), np.float32)
-    for k, (way, size, wide, wash, much) in enumerate((((0.45, 0.35, 0.82), 0.9, 0.028, 0.22, 1.0), ((-0.75, 0.30, 0.58), 1.5, 0.022, 0.09, 0.6))):
-        run = size * (w @ np.array(way, np.float32)) + 0.14 * jag[:, k]
-        layer = np.floor(run)
-        past = run - layer - 0.5
-        own = 0.5 + 0.5 * _hash(np.stack([layer, 0 * layer, 0 * layer], 1).astype(np.int64), seed + 55 + k)
-        here = own * np.clip(0.55 + 0.9 * noise(q * 0.8 + 5.0 * k, seed + 57 + k), 0, 1)
-        thick = wide * (0.5 + 1.0 * np.clip(0.5 + 0.7 * noise(q * 2.2, seed + 59 + k), 0, 1))
-        seam = np.where(past < 0, np.exp(-((past / (0.35 * thick)) ** 2)), np.maximum(np.exp(-((past / thick) ** 2)), 0.45 * np.exp(-past / wash)))
-        t = np.maximum(t, much * here * seam)
-    t = np.clip(1.5 * t, 0, 1)[:, None] * m["bands"]
-    c = stone * (1 - t) + band * t
-    # the grain of the crystals, and clouds hardly there
-    c = c * (1 + 0.035 * cloud(q * 1.1, seed + 60, 3) + 0.03 * noise(q * 28.0, seed + 70))[:, None]
-    if m["veins"] > 0:
-        # a vein runs where a noise passes nought; it thins out and stops where another one says
+    stone, vein = (_to_linear(np.array(m[k], float)) for k in ("colour", "vein_colour"))
+    c = np.broadcast_to(stone, (len(q), 3))
+    if m["veins"] > 0 and m["vein_places"] > 0:
+        # a few places have veins, the rest is clean; there a vein runs where a noise passes nought and thins out with the next one
+        much = noise(q * 0.33, seed + 85)
+        edge = np.float32(0.62 - 1.24 * m["vein_places"])
+        here = _step(edge, edge + 0.22, much)
+        some = np.nonzero(here > 0)[0]
         line = np.zeros(len(q), np.float32)
-        for k, (size, wide) in enumerate(((0.55, 0.030), (1.3, 0.045))):
-            n = cloud((q + 0.45 * warp) * size, seed + 80 + 10 * k, 2)
-            here = np.clip(0.75 + 1.2 * noise(q * 0.6, seed + 85 + 10 * k), 0, 1)
-            line = np.maximum(line, np.exp(-((n / wide) ** 2)) * here * (1 - 0.4 * k))
-        v = (m["veins"] * line)[:, None]
+        x = q[some]
+        warp = np.stack([cloud(x * 1.4 + 31.0 * k, seed + 40 + k, 3) for k in range(3)], 1)
+        for k, (size, wide) in enumerate(((0.8, 0.016), (1.9, 0.022))):
+            n = cloud((x + 0.35 * warp) * size, seed + 80 + 10 * k, 2)
+            runs = np.clip(0.5 + 1.4 * noise(x * 1.3, seed + 86 + 10 * k), 0, 1)
+            line[some] = np.maximum(line[some], np.exp(-((n / wide) ** 2)) * runs * (1 - 0.45 * k))
+        v = (m["veins"] * line * here)[:, None]
         c = c * (1 - v) + vein * v
-    # lips, folds and spots of the skin beneath still show a little
+    # the lips and folds of the skin beneath still show a little, its spots hardly
     below = np.asarray(below, float)
-    c = c * np.clip(below.mean(1, keepdims=True) / USUAL, 0.3, 1.6) ** 0.2
+    c = c * np.clip(below.mean(1, keepdims=True) / USUAL, 0.4, 1.4) ** 0.12
     c = below + (np.clip(c, 0, 1) - below) * m["amount"]
-    return round_eyes(np.asarray(p, float), c, m, eyes, seed) if eyes is not None and m["eyes"] > 0 else c
+    if eyes is not None and m["eyes"] > 0:
+        c = round_eyes(np.asarray(p, float), c, m, eyes, seed)
+    if stones is not None and m["grooves"] > 0:
+        k = (m["grooves"] * _step(GROOVE, 0.4 * GROOVE, stones.between(np.asarray(p, float), GROOVE)))[:, None]
+        c = c * (1 - k) + _to_linear(np.array(m["groove_colour"], float)) * k
+    return c
 
 
 def key(m: dict, seed: int) -> str:
@@ -149,12 +143,12 @@ def key(m: dict, seed: int) -> str:
     return hashlib.sha256(json.dumps([VERSION, m, seed], sort_keys=True).encode()).hexdigest()[:20]
 
 
-def vertex_colours(rest: np.ndarray, rgb: np.ndarray, m: dict, seed: int = 0, eyes: np.ndarray | None = None) -> np.ndarray:
+def vertex_colours(rest: np.ndarray, rgb: np.ndarray, m: dict, seed: int = 0, eyes: np.ndarray | None = None, stones=None) -> np.ndarray:
     """(V, 3) uint8 sRGB for the live views, from what they showed."""
-    return np.round(255 * _to_srgb(paint(rest, _to_linear(np.asarray(rgb, float) / 255.0), m, seed, eyes))).astype(np.uint8)
+    return np.round(255 * _to_srgb(paint(rest, _to_linear(np.asarray(rgb, float) / 255.0), m, seed, eyes, stones))).astype(np.uint8)
 
 
-def painted(st: Any, m: dict, seed: int = 0, exact: bool = False, eyes: np.ndarray | None = None):
+def painted(st: Any, m: dict, seed: int = 0, exact: bool = False, eyes: np.ndarray | None = None, stones=None):
     """The skin store ``st`` with marble in place of its own colour, to be drawn as exactly that (``SkinParams(exact=True)``). ``exact``: its
     colour tiles are its colour; otherwise its skin values are."""
     from ..unified import bricks as B
@@ -190,7 +184,7 @@ def painted(st: Any, m: dict, seed: int = 0, exact: bool = False, eyes: np.ndarr
             below = shown(np.stack([np.log(np.clip(e[:, 0], lo[0], hi[0])), np.log(np.clip(d[:, 0], lo[1], hi[1]))], 1))
             if "colour" in chs and chs["colour"].default[0] >= 254:  # pigment painted over a creator's skin
                 below = below * _to_linear(read("colour", t) / 255.0)
-        return out.encode_texels(ch, (255 * _to_srgb(paint(p, below, m, seed, eyes))).reshape(-1, n, 3))
+        return out.encode_texels(ch, (255 * _to_srgb(paint(p, below, m, seed, eyes, stones))).reshape(-1, n, 3))
 
     with ThreadPoolExecutor(min(4, cpu_count() or 1)) as pool:
         out.put_blocks(ch, np.concatenate(list(pool.map(some, range(0, len(brick), PART // n)))))

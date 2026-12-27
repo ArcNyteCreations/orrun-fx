@@ -123,7 +123,7 @@ def _warp(src: np.ndarray, dst: np.ndarray):
     return go
 
 
-def copied(b: Body, pattern: dict, how: dict, seed: int = 0, corner: float = 12.0, wide: float = 1.0) -> S.Stones:
+def copied(b: Body, pattern: dict, how: dict, seed: int = 0, corner: float = 12.0) -> S.Stones:
     """The pattern's stones where its picture shows them on the body, and on the side it doesn't show, mirrored."""
     from scipy.spatial import KDTree
 
@@ -182,7 +182,7 @@ def copied(b: Body, pattern: dict, how: dict, seed: int = 0, corner: float = 12.
     m = len(c)
     area = S.area_of(out)
     asp, turn = S.shape_of(out)
-    gap = wide * 0.5 * pattern["gap"] * float(np.median(2 * np.sqrt(area / np.pi)))
+    gap = 0.5 * pattern["gap"] * float(np.median(2 * np.sqrt(area / np.pi)))
     long = np.stack([np.cos(turn)[:, None] * fr[:, 0] + np.sin(turn)[:, None] * fr[:, 1], np.cos(turn)[:, None] * fr[:, 1] - np.sin(turn)[:, None] * fr[:, 0], fr[:, 2]], 1)
     cell, line = S.cells(c, long, asp, 2.2 * area, 0.5 * area, gap, corner)
     cell, line = S.turned(cell, turn), S.turned(line, turn)

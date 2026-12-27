@@ -190,13 +190,14 @@ class PerformCommands(DressCommands):
     def new_person(self, name: str, age: float | str = 25.0, sex: str = "female", weight: float = 0.5, height_m: float = 0.0,
                    face: dict | None = None, tone: float = 0.3, eyes: str = "brown", shirt: list | None = None,
                    shorts: list | None = None, base_layer: bool = True, position: list | None = None,
-                   skin_mm: float = 0.0, look: bool = True) -> dict[str, Any]:  # fmt: skip
+                   skin_mm: float = 0.0, look: bool = True, ears: bool = True) -> dict[str, Any]:  # fmt: skip
         """Make a posable person of any ``age`` (1 to 90 years, or by name: ``list_ages``) with a face that moves: ``sex`` female or male,
         ``weight`` 0 thin to 1 heavy, ``height_m`` (0: usual for the age), ``face`` a blend of face types such as
         {"african": 1, "asian": 1}, ``tone`` 0 the palest skin to 1 the darkest, ``eyes`` brown, hazel, green, blue,
         grey or dark. They wear a T-shirt and shorts (``shirt`` and ``shorts``: colours, 0 to 1 each) that are part of
         the body; an adult can go without (``base_layer`` false), someone under 18 can't. ``skin_mm``: the skin's
-        detail, 0.3 to 4 (0: 1 mm). ``look`` false leaves the skin's colours out (quicker). About 15 s, and one to
+        detail, 0.3 to 4 (0: 1 mm). ``look`` false leaves the skin's colours out (quicker), ``ears`` false makes
+        the sides of the head smooth. About 15 s, and one to
         three minutes more for the look. One undo step."""
         from . import person as P
         from .body_look import SKIN_MM_RANGE
@@ -213,7 +214,7 @@ class PerformCommands(DressCommands):
                 colours[k] = tuple(_number(k, x, 0.0, 1.0) for x in v)
         try:
             spec = P.Spec(age_of(age), str(sex), float(weight), float(height_m), dict(face or {}), float(tone), str(eyes),
-                          bool(base_layer), skin_mm=float(skin_mm), **colours)  # fmt: skip
+                          bool(base_layer), skin_mm=float(skin_mm), ears=bool(ears), **colours)  # fmt: skip
             package, report = P.build(name, spec, characters_dir(), look=bool(look))
         except (ValueError, TypeError) as e:
             raise _err(str(e)) from None

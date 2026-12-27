@@ -9,7 +9,7 @@ the undersides soft; skin like translucent marble with very faint veins painted 
    remove by click. The pattern keeps each stone's outline, size, length, direction and colours, and the width of the gaps.
 2. **Stone hide.** A character wears a pattern: *grown* over areas of the body, or *copied* from the picture onto the same
    places of the face. The stones are real shape.
-3. **Marble skin.** Mineral bands and very faint veins in the skin's own pigment, on every kind of body.
+3. **Marble skin.** A clean white skin that glows, no streaks, with a few tiny veins in some places, in the skin's own pigment, on every kind of body.
 
 ## How a stone sits on a body
 

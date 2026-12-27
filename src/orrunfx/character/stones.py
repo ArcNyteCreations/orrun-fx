@@ -84,6 +84,16 @@ def area_of(radii: np.ndarray) -> np.ndarray:
     return 0.5 * np.sin(2 * np.pi / radii.shape[-1]) * (radii * np.roll(radii, -1, -1)).sum(-1)
 
 
+def under(them: Stones, p: np.ndarray) -> np.ndarray:
+    """Which of the places ``p`` lie under one of ``them``."""
+    out = np.zeros(len(p), bool)
+    for k in range(len(them)):
+        q = (p - them.centre[k]) @ them.frame[k].T
+        r = radius_at(np.repeat(them.outline[k][None], len(q), 0), q[:, 0], q[:, 1])
+        out |= (np.hypot(q[:, 0], q[:, 1]) < r) & (np.abs(q[:, 2]) < them.outline[k].max())
+    return out
+
+
 def clear_of(s: Stones, them: Stones) -> Stones:
     """The stones whose middles and most of whose rims don't lie on one of ``them``; what is left of a rim is drawn in."""
     if not len(s) or not len(them):
@@ -151,7 +161,6 @@ class Skin:
     size: np.ndarray  # times the pattern's own size, here
     layer: np.ndarray
     each: np.ndarray  # m2 of skin a point stands for
-    extra: dict = field(default_factory=dict)
 
 
 def spread(points: np.ndarray, tris: np.ndarray, each: float, seed: int = 0) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:

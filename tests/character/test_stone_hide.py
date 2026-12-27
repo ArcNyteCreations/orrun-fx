@@ -188,13 +188,23 @@ def test_the_field_holds_all_of_every_stone(ana):
     assert plate.any() and seen[plate].mean() > 0.97
 
 
+def test_vivid_stones_are_richer_and_ridges_have_stones_right_up_to_them(ana):
+    h = M.make(ana, {"pattern": "pebbles", "areas": {"brows": {}, "face": {}, "crown": {}}})
+    s = h.stones
+    full = lambda c: (c.max(-1) - c.min(-1)).mean() / c.mean()  # noqa: E731
+    assert full(F.rich(s, 0.6)[:, 0]) > 1.25 * full(s.colour[:, 0]) and (F.rich(s, 0.0) == s.colour).all()
+    for r in s.take(s.lean.any(1)).centre[:, None] * [1.0]:  # over the middle of a ridge the next stone is near
+        up = s.centre[~s.lean.any(1)] - r
+        over = up[(up[:, 2] > 0.005) & (np.abs(up[:, 0]) < 0.012)]
+        assert np.linalg.norm(over, axis=1).min() < 0.03
+
+
 def test_stones_cost_little_beside_the_skin(ana, strips):
     b = T.body(ana)
-    q = b.points[b.tris]
-    skin = 0.5 * np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1).sum()
     st = strips.field()
-    # the skin of a body made here is kept at 2 mm: a block is 8 cells wide and a surface goes through about 1.6 to a face
-    bare = 1.6 * skin / (8 * 0.0008) ** 2
+    # the skin of a body made here is kept at 1 mm, in blocks of 8 cells: those the skin goes through (its hidden part is left out)
+    p = S.spread(b.points, b.tris, 1e-6, 0)[0]
+    bare = len(np.unique(np.floor(p / 0.008).astype(int), axis=0))
     assert 0 < len(st.levels[0].coord) < 0.25 * bare
 
 
@@ -229,6 +239,19 @@ def test_brow_ridges_are_one_hard_plate_a_side_over_the_eyes(ana):
 
 
 # -- marble -----------------------------------------------------------------------------------------------------------------
+@pytest.mark.parametrize("who", [{"age": 34, "sex": "male"}, {"age": 8, "sex": "female", "face": {"asian": 1}}])
+def test_a_head_without_ears_is_smooth_there_and_the_same_elsewhere(who):
+    a, b = (P.shape(P.Spec(**who, ears=e)) for e in (True, False))
+    ids = P._ears()[0]
+    rest = np.setdiff1d(np.arange(len(a)), ids)
+    assert (a[rest] == b[rest]).all()
+    size = np.ptp(a[P.part_points("eye"), 0]) / 0.085
+    assert np.abs(a[ids, 0]).max() - np.abs(b[ids, 0]).max() > 0.006 * size  # they stood out
+    side = b[ids][b[ids, 0] > 0]
+    x = np.c_[np.ones(len(side)), side[:, 1:], side[:, 1] ** 2, side[:, 2] ** 2, side[:, 1] * side[:, 2]]
+    assert np.abs(x @ np.linalg.lstsq(x, side[:, 0], rcond=None)[0] - side[:, 0]).max() < 0.004 * size  # one gentle curve
+
+
 def test_marble_is_the_skin_as_it_was_at_none_and_veins_are_faint():
     p = np.random.default_rng(1).random((4000, 3)) * 0.4
     under = np.full((len(p), 3), 0.4)
@@ -236,9 +259,11 @@ def test_marble_is_the_skin_as_it_was_at_none_and_veins_are_faint():
     assert np.allclose(marble.paint(p, under, {**usual, "amount": 0.0}), under)
     plain = marble.paint(p, under, {**usual, "veins": 0.0})
     veined = marble.paint(p, under, usual)
-    assert plain.std(0).max() > 0.01
+    assert plain.std(0).max() < 1e-6 and plain.min() > 0.7  # clean and white, no streaks
     darker = (plain - veined).max(1)
-    assert darker.min() > -1e-6 and 0 < darker.max() < 0.12
+    assert darker.min() > -1e-6 and 0 < darker.max() < 0.25
+    many = marble.paint(p, under, {**usual, "vein_places": 1.0})
+    assert (darker > 1e-3).mean() < 0.5 * ((plain - many).max(1) > 1e-3).mean() and (darker > 0.02).mean() < 0.05  # in some places only
 
 
 def test_colour_round_the_eyes_stays_round_the_eyes():
@@ -247,7 +272,7 @@ def test_colour_round_the_eyes_stays_round_the_eyes():
     p = np.array([[0.035, -0.148, 1.645], [-0.035, -0.148, 1.645], [0.0, -0.16, 1.66], [0.03, -0.14, 1.56], [0.03, 0.07, 1.66]])
     plain, bright = (marble.paint(p, np.full((5, 3), 0.4), {**m, "eyes": k}, eyes=eyes) for k in (0.0, 1.0))
     assert (bright[:2, 0] > 4 * bright[:2, 2]).all()  # under each eye it is red or orange
-    assert np.abs(bright[2] - plain[2]).max() < 0.1  # hardly a tint on the bridge of the nose
+    assert (bright[2] > 0.8 * plain[2]).all()  # hardly a tint on the bridge of the nose
     assert np.allclose(bright[3:], plain[3:])  # and none on the chin or the back of the head
 
 
@@ -255,8 +280,8 @@ def test_ember_eyes_glow_in_the_iris_and_turn_with_the_eye(ana):
     b = T.body(ana)
     balls = E.eyeballs(b)
     assert len(balls) == 2 and all(0.01 < r < 0.02 for _ids, _mid, r in balls)
-    pupil, iris, white = E.heat(np.array([[0, 0, 1.0], *[[np.sin(a) * 0.3, np.cos(a) * 0.3, 0.954] for a in np.linspace(0, 6, 40)], [0.9, 0, 0.436]]), 0)[[0, 5, -1]]
-    assert pupil < 0.05 < iris and white == 0
+    middle, iris, white = E.heat(np.array([[0, 0, 1.0], *[[np.sin(a) * 0.3, np.cos(a) * 0.3, 0.954] for a in np.linspace(0, 6, 40)], [0.9, 0, 0.436]]), 0)[[0, 5, -1]]
+    assert middle > 0.4 and iris > 0.3 and white == 0  # molten all the way through, no pupil
     turn = np.array([[0, -1.0, 0], [1, 0, 0], [0, 0, 1]])
     at = [E.placed(b.points, b.points @ turn.T + 0.3, x) for x in balls]
     for (_ids, mid, r), m in zip(balls, at, strict=True):

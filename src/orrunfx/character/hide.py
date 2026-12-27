@@ -27,12 +27,13 @@ ALL: dict[str, tuple[float, float, float, str]] = {
 WHOLE: dict[str, tuple[float, float, float, str]] = {
     "corner": (12.0, 2.0, 20.0, "2: round outlines, 20: sharp corners"),
     "full": (3.6, 2.0, 6.0, "2: domed, more: a flatter top with steeper sides"),
+    "vivid": (0.6, 0.0, 1.0, "0: the pattern's colours as they are, 1: rich ones, with amber, rose and slate among them"),
     "agate": (0.35, 0.0, 1.0, "How strongly bands run through the stones"),
     "band": (0.004, 0.0005, 0.05, "Metres from band to band"),
     "gloss": (0.25, 0.0, 1.0, "0: dull, 1: polished"),
     "clear": (0.2, 0.0, 1.0, "How far light goes into them"),
     "rough": (0.45, 0.0, 1.0, "0: smooth tops, 1: worn and dented"),
-    "mixed": (0.45, 0.0, 1.0, "0: all of one colour, 1: as many colours as in the picture"),
+    "mixed": (0.7, 0.0, 1.0, "0: all of one colour, 1: as many colours as in the picture"),
     "detail": (0.0, 0.0004, 0.004, "Metres of the field's cells; 0: by the stones' size"),
 }
 # where on the body, with what each area has besides: from and to (along it, 0 to 1) and how wide it is (degrees round a limb;
@@ -58,15 +59,16 @@ PAIRS = ("forearms", "upper arms", "shoulders", "hands", "thighs", "shins", "fee
 BIG = {"face": {"size": 0.85}, "brows": {"height": 0.36}, "crown": {"size": 1.5, "height": 0.17}, "neck": {"size": 1.1, "height": 0.18, "edge": 0.045, "small_edge": 0.4}, "hands": {"size": 0.6}, "feet": {"size": 0.7}}
 MARBLE: dict[str, tuple[float, float, float, str]] = {
     "amount": (0.0, 0.0, 1.0, "0: the skin as it is, 1: all marble"),
-    "bands": (0.6, 0.0, 1.0, "How much the mineral bands show"),
-    "scale": (0.05, 0.005, 0.5, "Metres from band to band"),
-    "veins": (0.12, 0.0, 1.0, "Thin darker veins; they should hardly be seen"),
-    "clear": (0.5, 0.0, 1.0, "How far light goes into the skin"),
+    "veins": (0.3, 0.0, 1.0, "Tiny darker veins; they should hardly be seen"),
+    "vein_places": (0.25, 0.0, 1.0, "The share of the skin that has veins; the rest is clean"),
+    "scale": (0.05, 0.005, 0.5, "Metres from vein to vein"),
+    "grooves": (0.8, 0.0, 1.0, "How dark the skin is in the grooves between stones"),
+    "clear": (0.8, 0.0, 1.0, "How far light goes into the skin"),
     "eyes": (0.0, 0.0, 1.0, "Bright color round the eyes, running out into the marble"),
     "eye_size": (1.0, 0.4, 2.0, "How far that color reaches"),
     "ember": (0.0, 0.0, 1.0, "Eyes that glow like embers: how bright"),
 }
-MARBLE_COLOURS = {"colour": (0.86, 0.79, 0.72), "band_colour": (0.47, 0.41, 0.37), "vein_colour": (0.45, 0.28, 0.27),
+MARBLE_COLOURS = {"colour": (0.93, 0.90, 0.87), "vein_colour": (0.50, 0.38, 0.44), "groove_colour": (0.40, 0.23, 0.12),
                   "eye_colour": (0.80, 0.30, 0.05), "eye_light": (0.96, 0.62, 0.13), "eye_edge": (0.52, 0.03, 0.07), "eye_dark": (0.035, 0.012, 0.014)}  # sRGB  # fmt: skip
 EDITS = ("remove", "change")
 MOST_DABS = 20000

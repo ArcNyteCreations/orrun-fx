@@ -3550,14 +3550,15 @@ def list_armors() -> dict[str, Any]:
     [group: people; reads only]
     """
 
-def new_person(name: str, age: float | str = 25.0, sex: str = 'female', weight: float = 0.5, height_m: float = 0.0, face: dict | None = None, tone: float = 0.3, eyes: str = 'brown', shirt: list | None = None, shorts: list | None = None, base_layer: bool = True, position: list | None = None, skin_mm: float = 0.0, look: bool = True) -> dict[str, Any]:
+def new_person(name: str, age: float | str = 25.0, sex: str = 'female', weight: float = 0.5, height_m: float = 0.0, face: dict | None = None, tone: float = 0.3, eyes: str = 'brown', shirt: list | None = None, shorts: list | None = None, base_layer: bool = True, position: list | None = None, skin_mm: float = 0.0, look: bool = True, ears: bool = True) -> dict[str, Any]:
     """
     Make a posable person of any ``age`` (1 to 90 years, or by name: ``list_ages``) with a face that moves: ``sex`` female or male,
     ``weight`` 0 thin to 1 heavy, ``height_m`` (0: usual for the age), ``face`` a blend of face types such as
     {"african": 1, "asian": 1}, ``tone`` 0 the palest skin to 1 the darkest, ``eyes`` brown, hazel, green, blue,
     grey or dark. They wear a T-shirt and shorts (``shirt`` and ``shorts``: colours, 0 to 1 each) that are part of
     the body; an adult can go without (``base_layer`` false), someone under 18 can't. ``skin_mm``: the skin's
-    detail, 0.3 to 4 (0: 1 mm). ``look`` false leaves the skin's colours out (quicker). About 15 s, and one to
+    detail, 0.3 to 4 (0: 1 mm). ``look`` false leaves the skin's colours out (quicker), ``ears`` false makes
+    the sides of the head smooth. About 15 s, and one to
     three minutes more for the look. One undo step.
 
     [group: people; changes the scene (undoable)]
@@ -3664,7 +3665,7 @@ def character_facial_hair(name: str, beard: str = '', brows: str = '', length: f
     [group: people; changes the scene (undoable)]
     """
 
-def change_person(name: str, age: float | str | None = None, sex: str = '', weight: float | None = None, height_m: float | None = None, face: dict | None = None, tone: float | None = None, eyes: str = '', skin_mm: float = 0.0, look: bool = True) -> dict[str, Any]:
+def change_person(name: str, age: float | str | None = None, sex: str = '', weight: float | None = None, height_m: float | None = None, face: dict | None = None, tone: float | None = None, eyes: str = '', skin_mm: float = 0.0, look: bool = True, ears: bool | None = None) -> dict[str, Any]:
     """
     Make person ``name`` older, younger, heavier or otherwise different: ``age`` in years or by name (``list_ages``), the
     other choices as ``new_person`` takes them; what isn't given stays, the shirt's and shorts' colours included. A new body is made; the outfit is cut to it, and hair,

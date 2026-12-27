@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Eyes that glow like embers (docs/plans/stone-hide.md): a dark crust over the front of the eyeball with molten cracks in the iris,
-which gives off its own light. It lies a hair above whatever eyeball a body has and moves with it."""
+"""Eyes that glow like embers (docs/plans/stone-hide.md): magma all the way through where an iris would be, with no pupil, and dark
+round it. It gives off its own light. It lies a hair above whatever eyeball a body has and moves with it."""
 
 from __future__ import annotations
 
@@ -16,18 +16,18 @@ LIGHT = 5.0  # how bright the hottest place is
 
 
 def heat(q: np.ndarray, seed: int) -> np.ndarray:
-    """0 to 1 at directions ``q`` (n, 3) from the eye's middle, +z ahead: cracks that run out from a dark pupil, hottest beside it."""
+    """0 to 1 at directions ``q`` (n, 3) from the eye's middle, +z ahead: molten all the way through, with no pupil. Lumps of cooler
+    crust drift on it, brightest where they part, and it cools to black at the rim."""
+    q = np.asarray(q, float)
     far = np.arccos(np.clip(q[:, 2], -1, 1)) / IRIS
-    a = np.arctan2(q[:, 1], q[:, 0])
-    ring = np.stack([np.cos(a) * 2.2, np.sin(a) * 2.2, 1.1 * far], 1)
-    bent = ring + 0.35 * np.stack([cloud(ring * 1.7 + 9.0 * k, seed + k, 2) for k in range(3)], 1)
+    x = np.stack([2.1 * q[:, 0], 2.1 * q[:, 1], 0 * far], 1) / IRIS
+    bent = x + 0.3 * np.stack([cloud(x * 1.2 + 9.0 * k + 3.3, seed + k, 3) for k in range(3)], 1)
     crack = np.zeros(len(q))
-    for k, (size, wide, much) in enumerate(((1.6, 0.13, 1.0), (3.6, 0.17, 0.6))):
-        crack = np.maximum(crack, much * np.exp(-((noise(bent * size, seed + 20 + k) / wide) ** 2)))
-    bed = 0.34 + 0.22 * cloud(ring * 1.3, seed + 30, 3)  # the glow under the crust
-    pupil = _step(0.15, 0.30, far + 0.05 * noise(ring * 2.0, seed + 40))
-    hot = np.clip(bed + 0.75 * crack * (1.15 - 0.45 * far) + 0.35 * np.exp(-(((far - 0.33) / 0.11) ** 2)), 0, 1)
-    return hot * pupil * _step(1.12, 0.78, far + 0.06 * cloud(ring * 2.0, seed + 45, 2))
+    for k, (size, wide, much) in enumerate(((1.1, 0.16, 1.0), (2.5, 0.20, 0.55))):
+        crack = np.maximum(crack, much * np.exp(-((noise(bent * size + 1.7, seed + 20 + k) / wide) ** 2)))
+    bed = 0.60 + 0.16 * cloud(bent * 0.9 + 5.1, seed + 30, 3)
+    hot = bed * (1.05 - 0.45 * np.clip(far, 0, 1) ** 2) + 0.42 * crack * (1 - 0.35 * np.clip(far, 0, 1))
+    return np.clip(hot, 0, 1) * _step(1.12, 0.72, far + 0.07 * cloud(x * 1.1, seed + 45, 2))
 
 
 def light(h: np.ndarray) -> np.ndarray:

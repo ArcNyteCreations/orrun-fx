@@ -10,6 +10,7 @@ the places that were pinned in its picture, to copy them onto the face, ``STONE_
 from __future__ import annotations
 
 import base64
+import faulthandler
 import json
 import os
 import sys
@@ -38,11 +39,13 @@ def main(out: Path) -> int:
 
         components(["install", "--missing", "oidn"])
     high, spp = int(os.environ.get("STONE_SIZE", 1000)), int(os.environ.get("STONE_SPP", 192))
-    who = os.environ.get("STONE_PACKAGE") or P.build("Man", P.Spec(age=34, sex="male"), Path(tempfile.mkdtemp()))[0]
+    who = os.environ.get("STONE_PACKAGE") or P.build("Man", P.Spec(age=34, sex="male", ears=False), Path(tempfile.mkdtemp()))[0]
     ch = read_character(who)
     joints = {n: b[:3, 3] for n, b in zip(ch.skeleton.joints, ch.skeleton.bind, strict=True)}
     pins = os.environ.get("STONE_PINS")
-    for what in os.environ.get("STONE_SHOTS", " ".join(SHOTS)).split():
+    faulthandler.dump_traceback_later(300, repeat=True)  # says where a slow machine is
+    shots = os.environ.get("STONE_SHOTS", " ".join(SHOTS)).split()
+    for what, tall_px, passes in [(shots[0], high // 3, max(spp // 8, 8)), *((x, high, spp) for x in shots)]:  # a quick small one first
         areas, turns, (at, off), tall, way, light = SHOTS[what]
         t = time.time()
         e = Engine()
@@ -63,14 +66,14 @@ def main(out: Path) -> int:
         e.apply_light_preset(light, subject="Man", eye=eye)
         e.set_render_settings(camera={"eye": eye, "target": mid, "up": [0, 0, 1], "fov": 17.0})
         path = out / f"{what}.png"
-        got = e.render_final(frames="0", output=str(path), spp=spp, width=round(0.9 * high), height=high)
-        print(what, round(time.time() - t, 1), "s", got.get("notes"), flush=True)
+        got = e.render_final(frames="0", output=str(path), spp=passes, width=round(0.9 * tall_px), height=tall_px)
+        print(what, tall_px, passes, round(time.time() - t, 1), "s", got.get("notes"), flush=True)
         if os.environ.get("GITHUB_ACTIONS"):  # the log carries it
             from PIL import Image
 
             small = path.with_suffix(".jpg")
             Image.open(got["image"]).convert("RGB").save(small, quality=92)
-            print(f"VK_SHOT {path.stem} " + base64.b64encode(small.read_bytes()).decode(), flush=True)
+            print(f"VK_SHOT {path.stem}-{tall_px} " + base64.b64encode(small.read_bytes()).decode(), flush=True)
     return 0
 
 

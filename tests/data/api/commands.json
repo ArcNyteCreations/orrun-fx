@@ -590,6 +590,7 @@
   },
   "change_person": {
    "age": "optional",
+   "ears": "optional",
    "eyes": "optional",
    "face": "optional",
    "height_m": "optional",
@@ -2132,6 +2133,7 @@
   "new_person": {
    "age": "optional",
    "base_layer": "optional",
+   "ears": "optional",
    "eyes": "optional",
    "face": "optional",
    "height_m": "optional",

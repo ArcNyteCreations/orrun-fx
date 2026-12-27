@@ -120,6 +120,19 @@ class Distance:
         d[near] = best
         return d, who
 
+    def between(self, p: np.ndarray, wide: float) -> np.ndarray:
+        """How wide the groove is that places lie in: metres to one stone and on to the next, ``wide`` where that is more. 0 under a stone."""
+        k = min(CLOSE, len(self.s))
+        at = self.tree.query(np.c_[p, np.zeros(len(p))], k, workers=-1)[1].reshape(len(p), k)
+        two = np.full((len(p), 2), float(wide))
+        for j in range(k):
+            here = np.nonzero(np.linalg.norm(p - self.s.centre[at[:, j]], axis=1) - self.reach[at[:, j]] < two[:, 1])[0]
+            q = local(self.s, at[here, j], p[here])
+            # across the skin: a stone's dome leans away from the groove
+            got = np.maximum(np.hypot(q[:, 0], q[:, 1]) - radius_at(self.s.outline[at[here, j]], q[:, 0], q[:, 1]), 0.0)
+            two[here] = np.sort(np.c_[two[here], got], 1)[:, :2]
+        return np.where(two[:, 0] <= 0, 0.0, np.minimum(two.sum(1), wide))
+
     def __call__(self, p: np.ndarray) -> np.ndarray:
         return self.nearest(np.asarray(p, float))[0]
 
@@ -132,11 +145,11 @@ def _cloudy(p: np.ndarray) -> np.ndarray:
 
 
 # -- colours ----------------------------------------------------------------------------------------------------------
-def agate(s: Stones, k: np.ndarray, q: np.ndarray, bands: float, scale: float) -> np.ndarray:
+def agate(s: Stones, k: np.ndarray, q: np.ndarray, bands: float, scale: float, vivid: float = 0.0) -> np.ndarray:
     """Linear colours of local points ``q`` of stones ``k``: bands that run through the stone, thin lines beside them.
-    ``bands``: 0 plain stones, 1 as strong as the colours allow; ``scale``: metres from band to band."""
-    n = len(s)
-    v = np.stack([np.random.default_rng(int(x)).random(16) for x in s.seed]) if n else np.zeros((0, 16))
+    ``bands``: 0 plain stones, 1 as strong as the colours allow; ``scale``: metres from band to band.
+    ``vivid``: how much richer than the pattern's they are: fuller colours, a few stones of another one, amber where the light goes through the rim."""
+    v = _chances(s)
     turn, lean = 2 * np.pi * v[:, 0], 0.15 + 0.6 * v[:, 1]
     axis = np.stack([np.cos(turn) * np.cos(lean), np.sin(turn) * np.cos(lean), np.sin(lean)], 1)
     side = np.stack([-np.sin(turn), np.cos(turn), 0 * turn], 1)
@@ -149,14 +162,43 @@ def agate(s: Stones, k: np.ndarray, q: np.ndarray, bands: float, scale: float) -
     thin = np.sin(tau * (1.7 * a + w[:, 8])) * np.sin(tau * (0.37 * a + w[:, 9]))
     m = np.clip(0.5 + 0.75 * (wide + 1.3 * (w[:, 10] - 0.65)), 0, 1)
     line = np.exp(-((1 - np.abs(thin)) / 0.05) ** 2)
-    c = s.colour[k]
+    c = rich(s, vivid)[k]
     out = c[:, 0] + (bands * m * m * (3 - 2 * m))[:, None] * (c[:, 1] - c[:, 0])
     out = out + (0.8 * bands * line)[:, None] * (c[:, 2] - out)
     cloud = 1 + 0.12 * np.sin(tau * (0.11 * a + 0.17 * b + w[:, 11])) * bands
     # grains and stains: what tells a stone from a gem
     grain = _cloudy(1000 * q / 1.9 + 50 * w[:, 11:14]) * (0.5 + 0.5 * _cloudy(1000 * q / 7.0 + 50 * w[:, 8:11]))
     stain = _cloudy(1000 * q / 9.0 + 50 * w[:, 5:8])
-    return np.clip(out * (cloud * (1 + 0.34 * grain + 0.3 * stain))[:, None], 0, 1)
+    grey = 1 - 0.2 * vivid
+    out = out * (cloud * (1 + 0.34 * grey * grain + 0.3 * grey * stain))[:, None]
+    if vivid > 0:
+        warm = out * [1.25, 0.86, 0.45]  # stains of a warmer colour, not of dirt
+        out = out + (0.6 * vivid * np.clip(0.8 * stain, 0, 1))[:, None] * (warm - out)
+        far = np.hypot(q[:, 0], q[:, 1]) / np.maximum(radius_at(s.outline[k], q[:, 0], q[:, 1]), 1e-9)
+        rim = np.clip((far - 0.62) / 0.38, 0, 1) ** 2 * (0.75 + 0.25 * _cloudy(1000 * q / 5.0 + 50 * w[:, 2:5]))
+        out = out * (1 + 0.22 * vivid * np.clip(1 - far * far, 0, 1))[:, None]
+        out = out + (0.6 * vivid * rim)[:, None] * (out * [0.78, 0.42, 0.16] - out)
+    return np.clip(out, 0, 1)
+
+
+def _chances(s: Stones) -> np.ndarray:
+    """(n, 16) numbers from 0 to 1 that are each stone's own."""
+    return np.stack([np.random.default_rng(int(x)).random(16) for x in s.seed]) if len(s) else np.zeros((0, 16))
+
+
+def rich(s: Stones, vivid: float) -> np.ndarray:
+    """The stones' colours (n, 3, 3), linear, fuller and lighter; about one in four turned toward amber, rose or slate, but
+    no ridge."""
+    colour = s.colour
+    if vivid <= 0 or not len(colour):
+        return colour
+    v = _chances(s)
+    grey = colour @ np.array([0.2126, 0.7152, 0.0722])
+    out = np.clip(grey[..., None] + (1 + 0.6 * vivid) * (colour - grey[..., None]), 0.004, 1) * (1 + 0.1 * vivid)
+    tints = np.array([[1.45, 0.72, 0.22], [1.30, 0.70, 0.66], [0.72, 0.98, 1.32]])
+    turned = np.where((v[:, 14] < 0.26) & ~s.lean.any(1), vivid * (0.5 + 0.5 * v[:, 15]), 0.0)
+    tint = tints[np.minimum((v[:, 13] * 3).astype(int), 2)]
+    return np.clip(out * (1 + turned[:, None] * (tint - 1))[:, None], 0, 1)
 
 
 def _skin_of(s: Stones, step: float, full: float, rough: float = 0.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -193,7 +235,7 @@ def _srgb(x: np.ndarray) -> np.ndarray:
     return 255.0 * np.where(x <= 0.0031308, 12.92 * x, 1.055 * x ** (1 / 2.4) - 0.055)
 
 
-def bake(s: Stones, cell: float, full: float = FULL, bands: float = 1.0, scale: float = 0.004, rough: float = 0.0):
+def bake(s: Stones, cell: float, full: float = FULL, bands: float = 1.0, scale: float = 0.004, rough: float = 0.0, vivid: float = 0.0):
     """The stones as a brick store in the body's rest space, with their colours."""
     from ..unified import bricks as B
 
@@ -206,7 +248,7 @@ def bake(s: Stones, cell: float, full: float = FULL, bands: float = 1.0, scale: 
     a = np.abs(n).argmax(1)
     facing = 2 * a + (n[np.arange(len(n)), a] < 0)
     mean = _srgb((s.colour[:, 0] * s.area[:, None]).sum(0) / s.area.sum())
-    st.bake_tiles(B.TileChannel("colour", "bc7", TEXELS, "srgb", tuple(float(x) for x in mean)), p, facing, _srgb(agate(s, k, q, bands, scale)))
+    st.bake_tiles(B.TileChannel("colour", "bc7", TEXELS, "srgb", tuple(float(x) for x in mean)), p, facing, _srgb(agate(s, k, q, bands, scale, vivid)))
     return st
 
 

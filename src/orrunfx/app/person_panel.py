@@ -71,8 +71,8 @@ ARMOR_NUMBERS = {
     "wrap": ("Wrap", "Front only to all round"), "toe": ("Toe", "Round to long and pointed")}  # fmt: skip
 HIDE_NUMBERS = {"size": "Size", "height": "Height", "gap": "Gap", "cover": "Cover", "even": "Even", "small_edge": "Rim size", "edge": "Rim band",
                 "from": "From", "to": "To", "width": "Width"}  # fmt: skip
-HIDE_WHOLE = {"agate": "Bands", "band": "Band width", "gloss": "Gloss", "clear": "Clear", "corner": "Corners", "full": "Flat top", "rough": "Worn", "mixed": "Mixed"}
-HIDE_MARBLE = {"amount": "Marble", "bands": "Bands", "scale": "Band size", "veins": "Veins", "clear": "Clear", "eyes": "Eye color", "eye_size": "Eye reach", "ember": "Eye glow"}
+HIDE_WHOLE = {"vivid": "Vivid", "agate": "Bands", "band": "Band width", "gloss": "Gloss", "clear": "Clear", "corner": "Corners", "full": "Flat top", "rough": "Worn", "mixed": "Mixed"}
+HIDE_MARBLE = {"amount": "Marble", "veins": "Veins", "vein_places": "Vein cover", "scale": "Vein size", "grooves": "Grooves", "clear": "Clear", "eyes": "Eye color", "eye_size": "Eye reach", "ember": "Eye glow"}
 PLACES = {"character_walk_to": "to walk to", "character_sit_on": "to sit on", "character_turn_to": "to turn to", "character_look_at": "to look at"}
 
 
@@ -303,6 +303,10 @@ class PersonPanel(QWidget):
         self.tone, _ = self._slider(g, "Skin tone", "The palest skin to the darkest", 0, 1)
         self.eyes = self._combo(("brown", "hazel", "green", "blue", "grey", "dark"))
         self._row(g, "Eyes", self.eyes)
+        self.ears = QCheckBox("Ears")
+        self.ears.setToolTip("Without them the sides of the head are smooth")
+        self.ears.toggled.connect(lambda _on: self._body_changed())
+        self._row(g, "", self.ears)
         box.body_layout.addLayout(fg)
         fv.addWidget(box)
         v.addWidget(self.form)
@@ -830,6 +834,7 @@ class PersonPanel(QWidget):
             self._put(s, min(1.0, float(d["face"].get(k, 0.0))))
         self._put(self.tone, d["tone"])
         self.eyes.setCurrentIndex(self.eyes.findData(d["eyes"]))
+        self.ears.setChecked(d.get("ears", True))
         if c is None:
             taken, n = set(self.win.engine.scene.object_names()), 1
             while f"Person {n}" in taken:
@@ -848,7 +853,7 @@ class PersonPanel(QWidget):
     def _body_values(self) -> dict[str, Any]:
         return {"age": self.age.value(), "sex": self.sex.currentData(), "weight": self._value(self.weight),
                 "height_m": round(self.height_cm.value() / 100, 3), "face": {k: self._value(s) for k, s in self.faces.items() if s.value()},
-                "tone": self._value(self.tone), "eyes": self.eyes.currentData()}  # fmt: skip
+                "tone": self._value(self.tone), "eyes": self.eyes.currentData(), "ears": self.ears.isChecked()}  # fmt: skip
 
     def _changes(self) -> dict[str, Any]:
         was = getattr(self, "_asked_body", {})

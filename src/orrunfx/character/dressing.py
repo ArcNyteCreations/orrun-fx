@@ -167,7 +167,7 @@ class DressCommands(ArmorCommands, HideCommands):
 
     def change_person(self, name: str, age: float | str | None = None, sex: str = "", weight: float | None = None,
                       height_m: float | None = None, face: dict | None = None, tone: float | None = None, eyes: str = "",
-                      skin_mm: float = 0.0, look: bool = True) -> dict[str, Any]:  # fmt: skip
+                      skin_mm: float = 0.0, look: bool = True, ears: bool | None = None) -> dict[str, Any]:  # fmt: skip
         """Make person ``name`` older, younger, heavier or otherwise different: ``age`` in years or by name (``list_ages``), the
         other choices as ``new_person`` takes them; what isn't given stays, the shirt's and shorts' colours included. A new body is made; the outfit is cut to it, and hair,
         animation, face and lines are kept, with the steps of a walk scaled to the new legs. A height given before is kept
@@ -181,10 +181,10 @@ class DressCommands(ArmorCommands, HideCommands):
         if was is None:
             raise _err(f"{name} isn't one of the people made with new_person")
         given: dict[str, Any] = {k: v for k, v in (("age", None if age is None else age_of(age)), ("sex", sex or None), ("weight", weight),
-                                                   ("height_m", height_m), ("face", face), ("tone", tone), ("eyes", eyes or None))
+                                                   ("height_m", height_m), ("face", face), ("tone", tone), ("eyes", eyes or None), ("ears", ears))
                                  if v is not None}  # fmt: skip
         if not given:
-            raise _err("say what to change: age, sex, weight, height_m, face, tone or eyes")
+            raise _err("say what to change: age, sex, weight, height_m, face, tone, eyes or ears")
         if height_m is None and ("age" in given or "sex" in given):
             given["height_m"] = 0.0
         if given.get("age", was.age) < P.ADULT:
