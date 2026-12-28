@@ -100,7 +100,8 @@ def test_clicking_a_field_surface_picks_the_node_that_made_it(app, window):
 def test_the_pull_tool_drags_a_face_out_in_the_viewport(app, window):
     """F4 gestures: with the Pull tool, a drag up from a face of the displayed field pulls that face out (one
     command on release); the Slot tool cuts along a stroke."""
-    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtCore import QEvent, QPoint, QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
     from PySide6.QtTest import QTest
 
     window.toggle_flag("cut", "display")
@@ -126,10 +127,102 @@ def test_the_pull_tool_drags_a_face_out_in_the_viewport(app, window):
     QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
     QTest.mouseMove(v, c + QPoint(-80, 0))
     assert v.field_label is not None and v.field_label[0].startswith("Slot\nL ")
+    assert len(v.field_preview) == 26  # the slot's rim, drawn on the part before the button is let go
     QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c + QPoint(-80, 0))
+    assert v.field_preview is None
     wait(app, lambda: len(window.engine.scene.graph["nodes"]) == n + 1)  # the capsule cutter, added to "cut"
+    window.set_field_tool("plug")
+    at = QPointF(c + QPoint(-10, 30))  # a plug lands on a click, so it shows under the mouse first
+
+    def hover():
+        v.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, at, v.mapToGlobal(at), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
+        assert len(v.field_preview) == 2  # the bolt's washer and head
+
+    hover()
+    v.leaveEvent(QEvent(QEvent.Type.Leave))
+    assert v.field_preview is None
+    hover()
+    window.set_cloth_tool("cloth_drag")
+    assert v.field_preview is None
+    window.set_field_tool("plug")
+    hover()
+    window.edit_mode.set_mode("edit")
+    assert v.field_preview is None
+    window.edit_mode.set_mode("object")
+    window.set_field_tool("plug")
+    hover()
     window.set_tool("select")
-    assert v.tool == "select"
+    assert v.tool == "select" and v.field_preview is None
+
+
+def test_the_knife_shows_its_points_its_line_and_the_cut_before_cutting(app, window):
+    """Every click leaves a point, the line runs to the cursor, and the region about to be cut out is filled: what
+    Return cuts for an open line, the loop with the cursor back on the first point. What it shows is what it cuts."""
+    import numpy as np
+    from PySide6.QtCore import QEvent, QPointF, Qt
+    from PySide6.QtGui import QImage, QKeyEvent, QPainter
+
+    from orrunfx.fields import edit as ED
+
+    window.toggle_flag("hull", "display")
+    window.engine.scene.graph["nodes"]["hull"]["params"]["corner_radius"] = 0.0
+    window._refresh_scene()
+    wait(app, lambda: window.viewport.overlay_field is not None and not window.busy)
+    v, em = window.viewport, window.edit_mode
+    v.camera.target = [0.0, 0.0, 0.5]
+    v.camera.yaw, v.camera.pitch, v.camera.distance = 0.6, 1.2, 3.0
+    em.set_mode("edit")
+    app.processEvents()
+
+    def at(x, y):
+        xy, _ = em._project(np.array([[x, y, 0.7]]))
+        return QPointF(*map(float, xy[0]))
+
+    def ink():  # how much of what Edit mode draws is in the select colour
+        img = QImage(v.width(), v.height(), QImage.Format.Format_RGB32)
+        img.fill(0)
+        p = QPainter(img)
+        em.paint(p, v.width(), v.height())
+        p.end()
+        px = np.frombuffer(img.constBits(), np.uint8).reshape(img.height(), -1, 4).astype(int)
+        return int(((px[..., 2] - px[..., 0]) > 60).sum())
+
+    em.start_knife()
+    m, before = em.modal, ink()
+    em.knife_point(at(-0.3, -0.1))
+    em.modal_move(at(-0.1, -0.1), Qt.KeyboardModifier.NoModifier)
+    assert len(m.path) == 1 and np.allclose(m.at, [-0.1, -0.1, 0.7], atol=1e-6)
+    one = ink()
+    assert one > before + 2000  # the point, the line to the cursor and the side it would cut off
+    assert em.modal_key(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_2, Qt.KeyboardModifier.NoModifier, "2"))
+    em.modal_move(at(0.1, -0.1), Qt.KeyboardModifier.NoModifier)
+    assert np.allclose(m.at, [0.1, -0.1, 0.7], atol=1e-6)  # a number key does not hold the line still
+    em.knife_point(at(0.3, -0.1))
+    em.modal_move(at(0.3, 0.1), Qt.KeyboardModifier.NoModifier)
+    assert np.allclose(m.region[:, 2], 0.7) and np.allclose(np.ptp(m.region, 0)[:2], [1.2, 0.2], atol=1e-6)
+    em.knife_point(at(0.3, 0.1))
+    em.modal_move(at(0.0, 0.0), Qt.KeyboardModifier.NoModifier)
+    assert not m.closes
+    em.modal_move(at(-0.3, -0.1), Qt.KeyboardModifier.NoModifier)
+    assert m.closes and len(m.region) == 3 and "close the loop" in em.label[0]
+    want = m.region.copy()
+    em.knife_point(at(-0.3, -0.1))
+    assert em.modal is None
+    wait(app, lambda: em.edit_node() is not None and not window.busy)
+    op = ED.parse(window.engine.scene.graph["nodes"][em.edit_node()]["params"]["ops"])[-1]
+    cut = window.engine.field(em.edit_node()).recipe().nodes[op["id"]]
+    assert np.allclose(np.sort(np.ptp(cut["points"], axis=0)), np.sort(np.ptp(want, 0)[:2]), atol=1e-6)
+
+
+def test_the_knife_says_why_it_cannot_cut(app, window):
+    from orrunfx.fields import edit as ED
+
+    window.engine.create_node("field_box", "crate", {"size": [1.0, 1.0, 1.0]})
+    r = window.engine.field("crate").recipe()
+    loop = [[-0.2, -0.2, 0.5], [0.2, 0.2, 0.5], [0.2, -0.2, 0.5], [-0.2, 0.4, 0.5]]
+    with pytest.raises(ED.OpError, match="crosses itself"):
+        ED.knife_outline(r, "crate.+z", [*loop, loop[0]])
+    assert len(ED.knife_outline(r, "crate.+z", loop[:2])) == 3
 
 
 def test_hiding_and_soloing_shapes_changes_only_the_view(app, window):

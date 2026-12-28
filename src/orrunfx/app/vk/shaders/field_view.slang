@@ -74,8 +74,9 @@ float edge_dist(int slot, int3 c, float3 rel, out float gap) {
     int a = edge_find(slot, c);
     if (a < 0) return 1e30;
     float4 h = rec(a, 3);
-    int cnt = int(h.y);
-    bool use_min = h.z > 0.5;
+    int cnt = int(h.y), how = int(h.z + 0.5);
+    bool use_min = (how & 1) != 0, saddle = (how & 2) != 0;
+    int on = 0;  // the plane that is the surface here
     float d = 0.0;
     float dk[3];
     float3 nk[3];
@@ -84,11 +85,17 @@ float edge_dist(int slot, int3 c, float3 rel, out float gap) {
         nk[k] = p.xyz;
         dk[k] = dot(p.xyz, rel) - p.w;
         if (k == 0) d = dk[0];
-        else if (k < cnt) d = use_min ? min(d, dk[k]) : max(d, dk[k]);
+        else if (k < cnt && !saddle && (use_min ? dk[k] < d : dk[k] > d)) { d = dk[k]; on = k; }
+    }
+    int off = -1;  // of a saddle's planes 1 and 2, the one that meets plane 0 nowhere here
+    if (saddle) {  // plane 0 against the other two, which combine the other way
+        int in_ = (use_min ? dk[2] > dk[1] : dk[2] < dk[1]) ? 2 : 1;
+        if (use_min ? dk[in_] < d : dk[in_] > d) { d = dk[in_]; on = in_; }
+        off = 3 - in_;
     }
     for (int i = 0; i < 3; ++i)
         for (int j = i + 1; j < 3; ++j)
-            if (j < cnt) gap = min(gap, abs(dk[i] - dk[j]) / max(length(nk[i] - nk[j]), 1e-3));
+            if (j < cnt && (i == on || j == on) && !(i == 0 && j == off)) gap = min(gap, abs(dk[i] - dk[j]) / max(length(nk[i] - nk[j]), 1e-3));
     return d;
 }
 
@@ -179,8 +186,9 @@ int edge_record(float3 p, out float3 centre) {
 // Beside a sharp edge the reads above reach over it and round its shading off by a cell to each side, which on a narrow
 // bevel is all of it. The edge's cells know the true planes that meet there: x takes the plane it lies on, mixed over the
 // eight cells round it (so a face that curves away from its edge stays smooth), and with the plane across the edge over
-// one pixel (px) only.
-float3 crease_normal(float3 x, float3 N, float px) {
+// one pixel (px) only, and only where that plane is seen too (Vv: towards the eye): a face turned away drew a dark
+// line along the edge that hides it.
+float3 crease_normal(float3 x, float3 N, float px, float3 Vv) {
     if (V.has_edges == 0) return N;
     float cell = V.origin.w, most = 0.0;
     int a[8];
@@ -196,19 +204,30 @@ float3 crease_normal(float3 x, float3 N, float px) {
         if (a[i] >= 0 && w[i] > most) { most = w[i]; first = i; }
     }
     if (first < 0) return N;
-    float best = 0.25 * cell, other = 1e30;
+    float best = 0.25 * cell, other = 1e30, reach = 1e30;
     float3 M = N, O = N;
-    int mine = -1, cnt = int(rec(a[first], 3).y);
+    float4 h = rec(a[first], 3);
+    int mine = -1, cnt = int(h.y), how = int(h.z + 0.5);
     for (int k = 0; k < cnt; ++k) {
         float4 p = rec(a[first], k);
         float d = abs(dot(p.xyz, x - at[first]) - p.w);
         if (d < best && dot(p.xyz, N) > 0.3) { best = d; M = p.xyz; mine = k; }
     }
     if (mine < 0) return N;
+    int off = -1;  // a saddle's plane that ends at the corner: on plane 0 its line goes no further
+    if ((how & 2) != 0 && mine == 0) {
+        float4 p = rec(a[first], 1), q = rec(a[first], 2);
+        bool more = dot(q.xyz, x - at[first]) - q.w > dot(p.xyz, x - at[first]) - p.w;
+        off = ((how & 1) != 0) == more ? 1 : 2;
+    }
+    float3 in_ = abs(x - at[first]);
+    bool own = max(in_.x, max(in_.y, in_.z)) <= 0.501 * cell;  // a neighbour's edge doesn't run through this cell
     for (int k = 0; k < cnt; ++k) {
         float4 p = rec(a[first], k);
         float d = abs(dot(p.xyz, x - at[first]) - p.w) / max(length(p.xyz - M), 1e-3);
-        if (k != mine && d < other) { other = d; O = p.xyz; }
+        if (k == mine || k == off) continue;
+        reach = min(reach, d);
+        if (own && d < other && dot(p.xyz, Vv) > 0.0) { other = d; O = p.xyz; }
     }
     float3 sum = float3(0.0);
     float total = 0.0;
@@ -223,7 +242,9 @@ float3 crease_normal(float3 x, float3 N, float px) {
         }
         if (like > 0.8) { sum += w[i] * n; total += w[i]; }
     }
-    float3 S = normalize(lerp(N, sum / max(total, 1e-6), saturate(2.0 * total)));
+    // where few cells round x hold a record the wide read N fills in, but not where it reaches over the edge itself
+    float3 far_ = normalize(lerp(M, N, smoothstep(cell, 2.0 * cell, reach)));
+    float3 S = normalize(lerp(far_, sum / max(total, 1e-6), saturate(2.0 * total)));
     return normalize(lerp(O, S, 0.5 + 0.5 * smoothstep(0.0, px, other)));
 }
 
@@ -584,7 +605,7 @@ DepthTargets field_fs(BoxOut i) {
     t.depth = depth_of(x);
     if (mode == 4) return t;
     float e = max(0.5 * cell0, 0.5 * V.pixel * tt);
-    float3 N = crease_normal(x, smooth_normal(x, e), V.pixel * tt);
+    float3 N = crease_normal(x, smooth_normal(x, e), V.pixel * tt, -d);
     float3 Vv = -d;
     N = facing(N, Vv);
     float3 Nv = view_normal(N);

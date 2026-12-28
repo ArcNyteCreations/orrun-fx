@@ -76,6 +76,12 @@ def edge_planes(rec: np.ndarray, cell: float) -> tuple[np.ndarray, np.ndarray, n
     return cnt, concave, n, o
 
 
+def edge_saddle(rec: np.ndarray) -> np.ndarray:
+    """Which records (m, 10) are saddle corners, where convex and concave edges meet: plane 0 combined by the
+    record's max or min with the other two, which combine the other way (U1's ``bricks.EDGE_SADDLE``)."""
+    return (np.asarray(rec, np.uint8).reshape(-1, EDGE_BYTES)[:, 0] & 8) > 0
+
+
 def edge_distance(rec: np.ndarray, rel: np.ndarray, cell: float) -> tuple[np.ndarray, np.ndarray]:
     """Distance inside sharp-edge cells (``rel``: points relative to their cell centres, same units as ``cell``):
     the max (convex) or min (concave) of the cell's planes, as U1's ``bricks.edge_distance``; and which plane is
@@ -92,7 +98,27 @@ def edge_distance(rec: np.ndarray, rel: np.ndarray, cell: float) -> tuple[np.nda
         d = d.copy()
         d[out] = np.where(concave[out], -1.0, 1.0) * _solid_distance(np.where(concave[out, None], -dk[out], dk[out]),
                                                                        n[out], use[out])
+    sad = edge_saddle(rec)
+    if sad.any():
+        sg = np.where(concave[sad], -1.0, 1.0)
+        e, m = sg[:, None] * dk[sad], n[sad]
+        i = 1 + (e[:, 2] < e[:, 1])
+        d, k = d.copy(), k.copy()
+        k[sad] = np.where(e[np.arange(len(e)), i] > e[:, 0], i, 0)
+        c = [np.einsum("mc,mc->m", m[:, a], m[:, b]) for a, b in ((0, 1), (0, 2), (1, 2))]
+        e0, e1, e2 = e.T
+        d[sad] = sg * np.where(np.maximum(e0, np.minimum(e1, e2)) > 0,
+                               np.minimum(_wedge(e0, e1, c[0]), _wedge(e0, e2, c[1])),
+                               np.maximum(e0, -_wedge(-e1, -e2, c[2])))
     return d, k
+
+
+def _wedge(ei: np.ndarray, ej: np.ndarray, c: np.ndarray) -> np.ndarray:
+    """Outside the wedge where both plane values are negative (``c`` the normals' cosine): the distance to it."""
+    s2 = 1 - c * c
+    a, b = ei - c * ej, ej - c * ei
+    line = (s2 > 1e-4) & (a > 0) & (b > 0)
+    return np.where(line, np.sqrt(np.maximum((a * ei + b * ej) / np.where(line, s2, 1), 0)), np.maximum(ei, ej))
 
 
 def _solid_distance(e: np.ndarray, n: np.ndarray, use: np.ndarray) -> np.ndarray:
@@ -139,7 +165,7 @@ def edge_root(rec: np.ndarray, pa: np.ndarray, pb: np.ndarray) -> tuple[float, i
     piece is solved exactly."""
     cnt, concave, n, o = edge_planes(rec, 1.0)
     k = max(int(cnt[0]), 1)
-    n, o, concave = n[0, :k], o[0, :k], bool(concave[0])
+    n, o, concave, saddle = n[0, :k], o[0, :k], bool(concave[0]), bool(edge_saddle(rec)[0])
     a = n @ pa - o  # plane values at s = 0 ...
     b = n @ (pb - pa)  # ... and their slopes
     cuts = [0.0, 1.0]
@@ -151,16 +177,22 @@ def edge_root(rec: np.ndarray, pa: np.ndarray, pb: np.ndarray) -> tuple[float, i
                     cuts.append(float(x))
     cuts.sort()
 
+    def on(v):  # the active plane
+        if saddle:
+            i = 1 + int(v[2] > v[1] if concave else v[2] < v[1])
+            return i if (v[i] < v[0] if concave else v[i] > v[0]) else 0
+        return int(np.argmin(v) if concave else np.argmax(v))
+
     def f(x):
         v = a + b * x
-        return float(v.min() if concave else v.max())
+        return float(v[on(v)])
 
     for lo, hi in zip(cuts[:-1], cuts[1:]):
         flo, fhi = f(lo), f(hi)
         if (flo < 0) != (fhi < 0):
             x = lo + (hi - lo) * flo / (flo - fhi) if flo != fhi else lo
             v = a + b * (0.5 * (lo + hi))
-            return x, int(np.argmin(v) if concave else np.argmax(v))
+            return x, on(v)
     return None
 
 
@@ -626,7 +658,7 @@ def intersect(bs: BrickSet, origins: np.ndarray, dirs: np.ndarray, tmax: float =
             tf = np.minimum(tf, tmax)
             cand = np.nonzero(tn < tf)[0]
             for b in cand[np.argsort(tn[cand])]:
-                res = _walk_brick(apron[b], (o[r] - blo[b]) / c, d[r] / c, tn[b], tf[b], inv, lv, b)
+                res = _walk_brick(apron[b], (o[r] - blo[b]) / c, d[r] / c, tn[b], tf[b], inv, lv, b, tmin)
                 if res is not None:
                     t, cl, w, g = res
                     if g is None:
@@ -640,11 +672,17 @@ def intersect(bs: BrickSet, origins: np.ndarray, dirs: np.ndarray, tmax: float =
     return FieldHit(t_out, nrm, brick, cell_out, enter)
 
 
+# How far (cells) a sharp-edge cell looks for a surface before and past its own stretch of a ray (field.slang's
+# FACE_GAP): a wall lying on the face between two cells may sit a hair inside the other for each of them.
+FACE_GAP = 0.05
+
+
 def _walk_brick(a: np.ndarray, o: np.ndarray, d: np.ndarray, tn: float, tf: float, inv: np.ndarray,
-                lv: BrickLevel | None = None, row: int = -1):
+                lv: BrickLevel | None = None, row: int = -1, tmin: float = 0.0):
     """3D DDA over one brick's cells in brick-cell coords (o, d); returns (t, cell, weights, normal or None: the
     hit cell's trilinear gradient) or None. With ``lv`` (edge data), its sharp-edge cells are solved by planes."""
     eps = 1e-9 * max(1.0, abs(tf))
+    gap = FACE_GAP / float(np.abs(d).max())
     p = o + d * (tn + eps)
     cell = np.clip(np.floor(p).astype(np.int64), 0, BRICK - 1)
     step = np.where(d > 0, 1, -1)
@@ -659,11 +697,14 @@ def _walk_brick(a: np.ndarray, o: np.ndarray, d: np.ndarray, tn: float, tf: floa
         if e >= 0:
             if t_exit > t:
                 ctr = cell + 0.5
-                res = edge_root(lv.edge_planes[e], o + d * t - ctr, o + d * t_exit - ctr)
-                if res is not None:
-                    th = t + res[0] * (t_exit - t)
-                    w = np.clip(o + d * th - cell, 0.0, 1.0)
-                    return th, cell.copy(), w, edge_planes(lv.edge_planes[e], 1.0)[2][0, res[1]]
+                n = edge_planes(lv.edge_planes[e], 1.0)[2][0]
+                for ta, tb in ((t - gap if t - gap > tmin else t, t_exit + gap), (t, t_exit)):
+                    res = edge_root(lv.edge_planes[e], o + d * ta - ctr, o + d * tb - ctr)
+                    if res is None:
+                        break
+                    th = ta + res[0] * (tb - ta)
+                    if t <= th <= t_exit or n[res[1]] @ d < 0:
+                        return th, cell.copy(), np.clip(o + d * th - cell, 0.0, 1.0), n[res[1]]
         elif cs.min() < 0 <= cs.max():
             pa = o + d * t - cell
             pb = o + d * t_exit - cell

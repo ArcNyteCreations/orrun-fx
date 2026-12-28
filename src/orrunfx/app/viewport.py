@@ -1390,6 +1390,8 @@ class ViewportControls(ViewPanes):
                 self.update()
         if not e.buttons():
             self._hover_soon(e.position())
+            if self.tool == "field" and self.field_kind == "plug" and self.on_field_drag:  # a click places it: show it first
+                self._plug_hover(e.position())
         if self._tool_drag is not None:
             self._tool_move(e)
             return
@@ -1723,6 +1725,21 @@ class ViewportControls(ViewPanes):
         p.setPen(QColor(TOKENS["text"]))
         for i, t in enumerate(lines):
             p.drawText(QRectF(bx + 6, by + 3 + i * fm.height(), tw, fm.height()), Qt.AlignLeft | Qt.AlignVCenter, t)
+
+    def _plug_hover(self, pos) -> None:
+        from .field_store import pick as pick_field
+
+        o, d = self._ray(pos)
+        if self.overlay_field is not None and pick_field(self.overlay_field, o, d)[0] is not None:
+            self.on_field_drag("plug", {"origin": list(map(float, o)), "direction": list(map(float, d))})
+        else:
+            self.drop_plug_outline()
+
+    def drop_plug_outline(self) -> None:
+        """Take the hovering plug's outline off the part (another tool's, and a drag's own, stay)."""
+        if self.tool == "field" and self.field_kind == "plug" and self.field_drag is None and self.field_preview is not None:
+            self.field_preview = None
+            self.update()
 
     def _field_move(self, e):
         """A field tool drag: pull and bevel read how far the mouse went (metres at the surface's depth; up
@@ -2100,6 +2117,7 @@ class ViewportControls(ViewPanes):
             t.start(40)
 
     def leaveEvent(self, e):
+        self.drop_plug_outline()
         t = getattr(self, "_hover_timer", None)
         if t is not None:
             t.stop()

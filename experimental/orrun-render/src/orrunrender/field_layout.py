@@ -42,7 +42,7 @@ def edge_arrays(lv) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     be[:, 1] = np.bincount(rows, minlength=n)
     rec = np.asarray(lv.edge_planes)
     cnt, concave, nrm, off = F.edge_planes(rec, 1.0)
-    head = (cnt | (concave.astype(np.int64) << 2)).astype(np.int32)
+    head = (cnt | (concave.astype(np.int64) << 2) | (F.edge_saddle(rec).astype(np.int64) << 3)).astype(np.int32)
     pl = np.concatenate([nrm, off[..., None]], -1).astype(np.float32)
     return be, (ec % F.BRICK**3).astype(np.int32), head, pl
 

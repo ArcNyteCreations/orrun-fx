@@ -68,7 +68,9 @@ millimetres, and stay parametric primitives: exact, named and fast. That was the
 The **knife** cuts a flat face along a line of clicks. A closed loop fences off a region; an open line from edge
 to edge splits off the smaller side. The region becomes a prism standing in a matching hole through the part, so
 its cap is a face like any other: push it in for a pocket or a port, out for a boss, inset, extrude or bevel it.
-The rest of the face keeps its name.
+The rest of the face keeps its name. While you click, every point stays on the face with a line to the cursor, and
+the region about to be cut out is filled: what Enter cuts for an open line (its ends carried on to the face's edges),
+or the loop once the cursor is back on the ringed first point. If that path can't cut, the tag says why.
 
 A **cage** is the opt-in tool for free-form shapes with no named face to grab (a tapered grip, a blend between
 parts): a polygon cage smoothed three times (Catmull-Clark) with per-edge crease weights, whose distance field is

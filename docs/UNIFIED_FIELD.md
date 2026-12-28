@@ -305,12 +305,17 @@ Nothing in the graph, the solvers or the viewport uses the store yet (views from
   trilinear 8-bit corners rounded the bore rim and chamfers off within a cell). For level-0 cells a sharp edge
   or corner passes through, and only those, the store keeps 2 or 3 planes, and a read inside such a cell
   comes from them instead of the trilinear value. 10 bytes a cell: a header byte (bits 0-1 the plane count,
-  bit 2 set for min), then per plane an octahedral normal (2 bytes, `q = round(u * 127) + 128`, so axis normals
+  bit 2 set for min, bit 3 for a saddle corner), then per plane an octahedral normal (2 bytes, `q = round(u * 127) + 128`, so axis normals
   are exact; within 0.9 degrees) and an offset (1 byte, `(q - 128) / 127 * 2` cells from the cell centre); plane
   `k` reads `d_k = n_k . (p - centre) - o_k`. On and inside the surface the distance is their max (a convex edge
   or corner) or min (a concave one); off it, the distance to the planes' solid: its nearest face, edge line or
   corner point, so the field stays a true distance round an edge instead of max/min's underestimate (up to
   0.41 cell a cell out of an edge, 0.73 of a corner). `bricks.edge_distance` is the reference.
+  A **saddle corner** is where convex and concave edges meet: a pocket's corner in the face it is cut into, a
+  boss's foot. One face stands against the other two, `max(d0, min(d1, d2))` for the pocket and `min(d0, max(d1, d2))`
+  for the boss (plane 0 first; bit 2 says which), exact on both sides. Read trilinearly, as before 2026-12-27, those
+  cells were a dark smear at every corner of a knife cut. The three planes must lie 20 degrees apart, or they are
+  tangents of one curved face and there is no corner.
   Cells are found by `find_edges` from the source (`from_distance(..., edges=30)`, the default): surface points
   with the source's gradient at the crossings on every surface cell's 12 edges flag cells whose normals spread
   past 30 degrees; those and their neighbours get surface points from inside the cell as well. The planes are
@@ -331,11 +336,13 @@ Nothing in the graph, the solvers or the viewport uses the store yet (views from
   crease's two planes when the corner itself is outside the cell, if those fit) or where they read it better
   than trilinear (the face cells beside a crease, whose corners hold the distance round the edge, not to their
   face); the planes must agree with the cell's corners and fit its surface samples within 0.15 cell, and the
-  closest fit of its neighbours wins. So an edge record means "read this cell by its planes"; code that needs a
+  closest fit of its neighbours wins. Where none fits closely (0.05 cell) and the neighbours hold exactly three
+  different planes between them, every way those three can meet is tried too. Last, a corner that lies in a cell
+  whose own samples missed one of its faces is handed to that cell from the neighbour that holds it. So an edge record means "read this cell by its planes"; code that needs a
   crease's position (dual contouring in `views`, F6's creases) takes only the records whose crease runs through
   their cell. Gate (`tests/unified/test_edge_coverage.py`): every cell a crease passes through has planes on box
-  edges on and off grid planes, 2 degrees off and diagonal, and on a knife pocket's rim, floor and walls (but its
-  top corners, where two convex rims meet a concave wall: no max or min of 3 planes is that shape); on the
+  edges on and off grid planes, 2 degrees off and diagonal, and on a knife pocket's rim, floor and walls
+  with their corners, and on a boss's; on the
   surface near the creases the read is 0.006-0.016 cell off at the 99th percentile (the u8 distance step) and
   its normal within 2 degrees, where before the cells without planes read 0.09-0.28 cell and 50-85 degrees off.
   Three planes a cell is the limit: a groove or rib about a cell wide needs four
@@ -379,6 +386,8 @@ U1 reader) is in `tests/data/unified/golden-bricks/`: the hard object at 48 cell
 channels, a smooth subtract layer and an assembly of two instances, plus `expected.npz` (query points and what
 this reader returns there). `python -m orrunfx.unified.budget --golden <folder>` writes it again; a test checks
 the committed files still read to the committed values.
+
+**Version 3** is a store with a saddle corner in its edge records.
 
 **Version 2 (characters, C1).** A store is written with the oldest version that holds it, so stores without the
 following stay version 1. (1) **Hero instances**: `instances.priority.u8` (m), `instances.cover.f32` (m, 6: the
