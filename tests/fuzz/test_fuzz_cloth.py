@@ -26,7 +26,7 @@ def _v(draw, lo, hi, n=3):
 @st.composite
 def cloth_scenes(draw):
     e = Engine()
-    e.set_settings(device="cpu", fps=draw(st.sampled_from([24.0, 30.0, 60.0])))
+    e.set_settings(fps=draw(st.sampled_from([24.0, 30.0, 60.0])))
     keys = [{"time": 0.0, "position": [0, 0, 1.0]}]
     if draw(st.booleans()):  # the body moves: walk, turn, or jerk
         keys.append({"time": draw(st.floats(0.1, 1.0)), "position": _v(draw, -0.4, 0.4)[:2] + [1.0],

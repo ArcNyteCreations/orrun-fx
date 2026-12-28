@@ -3,16 +3,13 @@
 
 import numpy as np
 import pytest
-import warp as wp
+from host_grid import TileGrid
 
-from orrunfx.gas.grid import TileGrid
 from orrunfx.gas.tiles import hash_lookup
-
-wp.config.quiet = True
 
 
 def grid(**kw):
-    return TileGrid((0, 0, 0), (1.0, 0.5, 0.75), 1 / 32, device="cpu", capacity=2, **kw)
+    return TileGrid((0, 0, 0), (1.0, 0.5, 0.75), 1 / 32, capacity=2, **kw)
 
 
 def test_shape_and_tiles():
@@ -77,7 +74,7 @@ def test_rejects_bad_boxes():
 
 def test_tile_index_is_sparse_for_a_town_sized_domain():
     """A 1 km x 1 km x 200 m domain at 10 cm (3.9 GB as one int per tile): a campfire's index is kilobytes."""
-    g = TileGrid((0, 0, 0), (1000.0, 1000.0, 200.0), 0.1, device="cpu")
+    g = TileGrid((0, 0, 0), (1000.0, 1000.0, 200.0), 0.1)
     g.add_field("a")
     fire = g.tiles_in_box((500.0, 500.0, 0.0), (502.0, 502.0, 4.0))
     g.set_tiles(fire)
@@ -87,14 +84,14 @@ def test_tile_index_is_sparse_for_a_town_sized_domain():
 
 def test_far_apart_tiles_all_look_up_right():
     """Smoke at far corners of one domain: the device hash holds just those tiles."""
-    g = TileGrid((0, 0, 0), (200.0, 200.0, 40.0), 0.1, device="cpu")
+    g = TileGrid((0, 0, 0), (200.0, 200.0, 40.0), 0.1)
     g.add_field("a")
     far = np.array([[0, 0, 0], [249, 249, 49], [120, 3, 20]])
     g.set_tiles(far)
     assert [tuple(t) for t in g.active_tiles()] == [(0, 0, 0), (120, 3, 20), (249, 249, 49)]
     for t in far:
         s = g.slot_at(*t)
-        assert s >= 0 and hash_lookup(g.view.tile_hash.numpy().reshape(-1, 4), t)[0] == s
+        assert s >= 0 and hash_lookup(g._hash.reshape(-1, 4), t)[0] == s
     assert g.slot_at(120, 3, 21) == -1
 
 
@@ -110,7 +107,7 @@ def test_coordinates_and_masks_choose_the_same_tiles_and_slots():
 
 
 def test_empty_blocks_are_released_and_reused():
-    g = TileGrid((0, 0, 0), (100.0, 100.0, 100.0), 0.1, device="cpu")
+    g = TileGrid((0, 0, 0), (100.0, 100.0, 100.0), 0.1)
     g.set_tiles(np.array([[0, 0, 0], [100, 100, 100]]))
     blocks = len(g._leaf)
     g.set_tiles(np.array([[0, 0, 0]]))
@@ -122,10 +119,10 @@ def test_empty_blocks_are_released_and_reused():
 def test_sealed_pockets_per_tile_group_match_one_box_round_everything():
     from orrunfx.gas.tiles import TILE, _pockets_in, sealed_pockets
 
-    g = TileGrid((0, 0, 0), (8.0, 8.0, 8.0), 1 / 8, device="cpu", capacity=8)  # 8 x 8 x 8 tiles
+    g = TileGrid((0, 0, 0), (8.0, 8.0, 8.0), 1 / 8, capacity=8)  # 8 x 8 x 8 tiles
     tiles = np.array([[0, 0, 0], [1, 0, 0], [6, 6, 6], [7, 6, 6], [3, 3, 3]], dtype=np.int32)
     g.set_tiles(tiles)
-    g.add_field("kind", wp.int32)
+    g.add_field("kind", np.int32)
     kind = np.ones(g.capacity * TILE**3, np.int32)  # all FLUID
     for slot, t in zip(g._active, g.active_tiles(), strict=True):
         v = kind[slot * 512:(slot + 1) * 512].reshape(8, 8, 8)

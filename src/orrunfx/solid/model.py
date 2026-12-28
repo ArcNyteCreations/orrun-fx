@@ -49,8 +49,8 @@ def field_part_records(fields) -> np.ndarray:
     """Field parts (``coupling.interfaces.FieldColliders``) as S_FIELD shape rows: pose, velocity (linear,
     angular about the pose's origin), own-frame box of the stored band, brick store index, contact skin,
     friction. Store ``k`` is ``fields.bricks()[k]`` (pack them with ``simkit.bricks.SimBricks``)."""
-    q, qd = fields.transform.numpy().reshape(-1, 7), fields.velocity.numpy().reshape(-1, 6)
-    lo, hi = fields.lower.numpy().reshape(-1, 3), fields.upper.numpy().reshape(-1, 3)
+    q, qd = fields.transform.reshape(-1, 7), fields.velocity.reshape(-1, 6)
+    lo, hi = fields.lower.reshape(-1, 3), fields.upper.reshape(-1, 3)
     out = np.zeros((fields.count, SHAPE), np.float32)
     for k in range(fields.count):
         out[k] = shape_record(S_FIELD, q[k, :3], q[k, 3:], lo[k], qd[k, :3], qd[k, 3:], mu=fields.friction)
@@ -66,6 +66,7 @@ class SolidModel:
     tri: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.int32))
     tri_p: np.ndarray = field(default_factory=lambda: np.zeros((0, 8), np.float32))
     tri_lock: np.ndarray = field(default_factory=lambda: np.zeros((0, 2), np.float32))  # per triangle (or none): set_lock
+    tri_m: np.ndarray = field(default_factory=lambda: np.zeros((0, 4), np.float32))  # per triangle (or none): add_metal
     hinge: np.ndarray = field(default_factory=lambda: np.zeros((0, 4), np.int32))
     hinge_p: np.ndarray = field(default_factory=lambda: np.zeros((0, 4), np.float32))
     hinge_q: np.ndarray = field(default_factory=lambda: np.zeros((0, 6), np.float32))
@@ -158,6 +159,28 @@ class SolidModel:
             self.hinge = np.concatenate([self.hinge, (h + start).astype(np.int32)])
             self.hinge_p = np.concatenate([self.hinge_p, hp])
             self.hinge_q = np.concatenate([self.hinge_q, np.zeros((len(h), 6), np.float32)])
+        return start
+
+    def add_metal(self, x, tris, thickness: float, density: float, youngs: float, poisson: float, yield_stress: float,
+                  ultimate: float = 0.0, tear_strain: float = 0.2, rest_x=None) -> int:
+        """A metal sheet ``thickness`` [m] thick, in SI units (``density`` [kg/m^3], ``youngs`` [Pa]). It springs back up to
+        ``yield_stress`` and keeps what goes past it, in its plane and in its folds. It hardens in a straight line, up to
+        ``ultimate`` at ``tear_strain``."""
+        t = float(thickness)
+        first, folds = len(self.tri), len(self.hinge)
+        plane = youngs * t / (1.0 - poisson**2)
+        bend = plane * t * t / 12.0
+        start = self.add_cloth(x, tris, density * t, 0.5 * youngs * t / (1.0 + poisson), poisson * plane, bend, rest_x=rest_x)
+        harden = max(ultimate - yield_stress, 0.0) / max(tear_strain, 1e-6)
+        self.tri_m = np.concatenate([self.tri_m, np.zeros((len(self.tri) - len(self.tri_m), 4), np.float32)])
+        self.tri_m[first:, :2] = yield_stress * t, harden * t
+        # A fold gives where the whole thickness flows, at the moment sigma t^2 / 4 a metre. Its angle there: its energy is
+        # DIHEDRAL_C D |e|^2 / (2 area) angle^2, so an angle is that curvature times area / (DIHEDRAL_C |e|)
+        length, stiff = self.hinge_p[folds:, 1].astype(np.float64), self.hinge_p[folds:, 2].astype(np.float64)
+        area = DIHEDRAL_C * bend * length / np.maximum(stiff, 1e-30)
+        self.hinge_q[folds:, 0] = 1.0 - harden / (youngs + harden)
+        self.hinge_q[folds:, 1] = yield_stress * t * t / (4.0 * bend) * area / (DIHEDRAL_C * length)
+        self.hinge_q[folds:, 2] = 1.0
         return start
 
     def add_tets(self, x, tets, density, mu, lam, damping: float = 0.0) -> int:

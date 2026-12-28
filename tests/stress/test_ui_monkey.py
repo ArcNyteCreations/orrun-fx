@@ -46,7 +46,7 @@ HAVE_USD = importlib.util.find_spec("pxr") is not None
 SEEDS = [int(s) for s in os.environ.get("ORRUNFX_STRESS_SEEDS", "1,2,3").split(",")]
 STEPS = int(os.environ.get("ORRUNFX_STRESS_STEPS", "120"))
 SESSION_S = 2400.0  # a session starts no new steps after this: a few build scenes that take a graphics card
-PRESET_OPTS = dict(spacing=0.1, device="cpu")
+PRESET_OPTS = dict(spacing=0.1)
 
 
 @pytest.fixture(scope="module")
@@ -656,7 +656,7 @@ def a_window(r, w):
         if pick == "reset":
             p.reset_all()
         else:
-            key = r.choice([k for k in p.settings if k not in ("paths.autosave", "paths.logs", "system.device",
+            key = r.choice([k for k in p.settings if k not in ("paths.autosave", "paths.logs",
                                                                 "theme.colours", "components.home", "save.auto_save")])
             s = p.setting(key)
             if s.kind == "bool":

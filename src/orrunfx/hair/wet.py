@@ -55,7 +55,7 @@ class Wet:
 
     def carry(self, solver) -> None:
         """Wet points carry water: the mass grows by HOLD times the dry mass at full wetness (per frame)."""
-        w = self.wet.numpy().copy()  # Warp gives a view on the CPU: kept as it is, it would never differ from itself
+        w = self.wet.numpy().copy()
         if self._applied is not None and np.abs(w - self._applied).max(initial=0.0) < 0.01:
             return
         self._applied = w

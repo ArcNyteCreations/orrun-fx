@@ -445,7 +445,7 @@ class LampGeometry:
 
 @dataclass
 class Sky:
-    """The app's gradient world (``orrunfx.look.World`` kind "gradient", as render/blender_look.py builds it in
+    """The app's gradient world (``orrunfx.look.World`` kind "gradient", as a Cycles world has it in
     Cycles): radiance horizon + (zenith - horizon) max(z, 0)^0.6 + (ground - horizon) max(-z, 0)^0.35 for a
     direction with world Z ``z``. Colours are linear Rec.709 radiance (strength applied)."""
 

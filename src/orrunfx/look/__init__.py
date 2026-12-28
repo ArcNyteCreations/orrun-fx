@@ -2,7 +2,7 @@
 
 The Lit viewport, the Cycles export and Orrastra Render all read the same definitions, so a scene looks the
 same in each of them (the EEVEE-versus-Cycles mismatch is what this avoids). Plain data only: dataclasses,
-tuples and JSON, with no GL, Warp, Blender or experimental imports, so any of them can depend on it.
+tuples and JSON, with no GL, Blender or experimental imports, so any of them can depend on it.
 
 Names follow Blender's Principled BSDF (v2, Blender 4 and later) so the Cycles export is one to one:
 ``base_color`` is the "Base Color" input, ``subsurface_radius`` is "Subsurface Radius", and so on. Units are
@@ -33,27 +33,6 @@ VIEWS = ("AgX", "Standard")
 LIGHT_KINDS = ("sun", "point", "spot", "area")
 AREA_SHAPES = ("square", "rectangle", "disk", "ellipse")
 WORLD_KINDS = ("const", "gradient", "hdri", "sky")
-
-# Principled BSDF v2 inputs, our name -> Blender's socket name
-BLENDER_INPUTS = {
-    "base_color": "Base Color",
-    "metallic": "Metallic",
-    "roughness": "Roughness",
-    "ior": "IOR",
-    "alpha": "Alpha",
-    "subsurface_weight": "Subsurface Weight",
-    "subsurface_radius": "Subsurface Radius",
-    "subsurface_scale": "Subsurface Scale",
-    "specular_ior_level": "Specular IOR Level",
-    "transmission_weight": "Transmission Weight",
-    "coat_weight": "Coat Weight",
-    "coat_roughness": "Coat Roughness",
-    "sheen_weight": "Sheen Weight",
-    "sheen_roughness": "Sheen Roughness",
-    "emission_color": "Emission Color",
-    "emission_strength": "Emission Strength",
-}
-
 
 def _rgb(v) -> RGB:
     r, g, b = (float(x) for x in v)
@@ -86,15 +65,6 @@ class Material:
     sheen_roughness: float = 0.5
     emission_color: RGB = (1.0, 1.0, 1.0)
     emission_strength: float = 0.0
-
-    def blender_inputs(self) -> dict[str, object]:
-        """Principled BSDF socket name -> value, ready for ``node.inputs[k].default_value = v``
-        (colours get alpha 1 as Blender's RGBA sockets want)."""
-        out: dict[str, object] = {}
-        for ours, theirs in BLENDER_INPUTS.items():
-            v = getattr(self, ours)
-            out[theirs] = (*v, 1.0) if ours in ("base_color", "emission_color") else v
-        return out
 
     def display_rgb(self) -> RGB:
         """The base colour encoded for a display (sRGB curve), as the Lit viewport's shaders take it."""
@@ -824,7 +794,6 @@ def snow_day_look() -> Look:
 LOOKS = {"studio": studio_look, "snow_day": snow_day_look}
 
 __all__ = [
-    "BLENDER_INPUTS",
     "LIBRARY",
     "LIGHT_KINDS",
     "LOOKS",

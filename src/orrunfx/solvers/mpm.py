@@ -13,7 +13,7 @@ Coupling (rules added by Simulation unless the scene says otherwise):
 The tank is five static boxes; without one, the ground (z = 0) holds the material when the domain says so.
 
 Called once per coupling handover (``substeps`` = the others' count, set by Simulation); each call takes the
-substeps the explicit limit needs (orrunfx.mpm.core). Nothing here is Warp but the force batches handed back.
+substeps the explicit limit needs (orrunfx.mpm.core).
 """
 
 from __future__ import annotations
@@ -179,10 +179,9 @@ class MpmSolver:
         return core
 
     # -- building ---------------------------------------------------------------------------------------------------
-    def build(self, scene: Scene, device: str) -> None:
+    def build(self, scene: Scene) -> None:
         from ..mpm.core import MpmCore
 
-        self.device = device
         self.scene = scene
         self._wind: Any = None  # the scene's force objects (coupling.forces.ForceField)
         self.in_fluids = True  # couples to water and air
@@ -271,12 +270,8 @@ class MpmSolver:
         elif isinstance(colliders, FieldColliders):
             self._t.fields = colliders
         elif isinstance(colliders, MeshColliders):
-            m = colliders.mesh
-            pts = m.points.numpy()
-            vel = m.velocities.numpy() if m.velocities is not None else np.zeros_like(pts)
-            self._t.meshes[source] = (pts, m.indices.numpy().reshape(-1, 3), vel,
-                                      np.full(m.indices.shape[0] // 3, colliders.thickness, np.float32),
-                                      float(colliders.friction))
+            m = colliders
+            self._t.meshes[source] = (m.points, m.triangles, m.velocities, np.full(len(m.triangles), m.thickness, np.float32), float(m.friction))
         else:
             raise TypeError(f"MPM: colliders of type {type(colliders).__name__} from {source!r}")
         self._t.pushed = None
@@ -323,14 +318,14 @@ class MpmSolver:
         else:
             self.c.set_mesh(np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3)), 0.0, 0.5)
         f = t.fields
-        if f is not None and f.count and f.bricks is not None:
+        if f is not None and f.count:
             if getattr(t, "field_version", None) != f.version or getattr(t, "simbricks", None) is None:
                 from ..simkit.bricks import SimBricks
 
                 t.simbricks = SimBricks(self.c.dev, f.bricks())
                 t.field_version = f.version
-            q, qd = f.transform.numpy(), f.velocity.numpy()
-            lo, hi = f.lower.numpy(), f.upper.numpy()
+            q, qd = f.transform, f.velocity
+            lo, hi = f.lower, f.upper
             parts = np.zeros((f.count, 24), np.float32)
             parts[:, 0:7], parts[:, 7:13] = q, qd
             parts[:, 13] = np.arange(f.count)
@@ -397,9 +392,7 @@ class MpmSolver:
     # -- coupling out -----------------------------------------------------------------------------------------------
     def reaction_forces(self, source: str):
         """Forces and torques (about each body's centre) the material gave the bodies of ``source`` over the last
-        call, as a Warp force batch on the simulation device."""
-        import warp as wp
-
+        call."""
         from ..coupling.interfaces import ForceBatch
 
         rec = self._t.boxes.get(source)
@@ -415,7 +408,7 @@ class MpmSolver:
         tq = np.zeros((n, 3), np.float32)
         np.add.at(f, body, imp[src, :3] / self._t.dt)
         np.add.at(tq, body, imp[src, 3:] / self._t.dt)
-        return ForceBatch(wp.array(f, dtype=wp.vec3, device=self.device), wp.array(tq, dtype=wp.vec3, device=self.device))
+        return ForceBatch(f, tq)
 
     def surface_forces(self, source: str) -> np.ndarray | None:
         """Two way with cloth: the mean force [N] the material pressed on each cloth point over the last call."""
@@ -532,7 +525,7 @@ class MpmSolver:
                 "pool_grows": int(c.grows)}
 
     def state_arrays(self) -> list:
-        return []  # not Warp: unstable_solvers reads nonfinite() instead
+        return []  # unstable_solvers reads nonfinite() instead
 
     def nonfinite(self) -> int:
         x = self.c.read("x")
@@ -547,21 +540,21 @@ class MpmSolver:
 def _box_records(c) -> tuple[np.ndarray, np.ndarray]:
     """BoxColliders as the core's box records (+ their planes), with each collider's body index at [20] and its mass at [21]."""
     n = int(c.count)
-    q = c.transform.numpy().reshape(n, 7)
-    h = c.half_extents.numpy().reshape(n, 3)
-    qd = c.velocity.numpy().reshape(n, 6)
-    body = c.body.numpy().reshape(n)
+    q = c.transform.reshape(n, 7)
+    h = c.half_extents.reshape(n, 3)
+    qd = c.velocity.reshape(n, 6)
+    body = c.body.reshape(n)
     out = np.zeros((n, 24), np.float32)
     out[:, 0:7], out[:, 7:10] = q, h
     out[:, 10:13], out[:, 13:16] = qd[:, 0:3], qd[:, 3:6]
     out[:, 16] = 0.5
-    mass = c.mass.numpy().reshape(n) if c.mass is not None else np.zeros(n)
+    mass = c.mass.reshape(n) if c.mass is not None else np.zeros(n)
     out[:, 19] = (mass > 0).astype(np.float32)  # immovable colliders take nothing back
     out[:, 20], out[:, 21] = body, mass
     planes = np.zeros((0, 4), np.float32)
     if c.planes is not None and c.plane_range is not None:
-        planes = c.planes.numpy().reshape(-1, 4).astype(np.float32)
-        rng = c.plane_range.numpy().reshape(n, 2)
+        planes = c.planes.reshape(-1, 4).astype(np.float32)
+        rng = c.plane_range.reshape(n, 2)
         out[:, 17], out[:, 18] = rng[:, 0], rng[:, 1]
     return out, planes
 

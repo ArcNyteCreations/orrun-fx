@@ -20,7 +20,7 @@ def test_planes_of_box_and_hull():
 
 
 def _wedge_scene():
-    s = Scene(settings=Settings(device="cpu"))
+    s = Scene(settings=Settings())
     pts = (WEDGE * 0.4 + (-0.2, -0.2, 0.0)).tolist()
     tris = [[0, 2, 1], [3, 4, 5], [0, 1, 4], [0, 4, 3], [0, 3, 5], [0, 5, 2], [1, 2, 5], [1, 5, 4]]
     s.breakables.append(Breakable("wedge", (0, 0, 0), shape="mesh", points=pts, triangles=tris, material="stone",
@@ -32,7 +32,7 @@ def _wedge_scene():
 def test_rigid_solver_hands_out_piece_planes():
     sim = Simulation(_wedge_scene())
     cols = sim.solvers["rigid"].colliders()
-    assert cols.planes is not None and cols.plane_range.numpy()[0][1] == 5
+    assert cols.planes is not None and cols.plane_range[0][1] == 5
 
 
 @pytest.mark.usefixtures("vulkan")

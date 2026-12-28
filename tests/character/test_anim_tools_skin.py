@@ -126,7 +126,7 @@ def test_tool_made_motion_goes_through_the_simulated_flesh(body):
         c.tier, c.flesh = "tissue", {"region": "left elbow"}
         solver, tier = CharacterSolver(), "far"
         try:
-            solver.build(e.scene, "cpu")
+            solver.build(e.scene)
             run, worst, skin = solver.runs[0], 0.0, [solver.skin_mesh("hero")[0].copy()]
             pose0, stretch = run.world.copy(), 0.0
             for f in range(1, 25):

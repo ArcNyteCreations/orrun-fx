@@ -49,7 +49,7 @@ GOOD = {"goal_visible": True, "report_matches_pictures": True, "score": 8, "note
 def test_an_agent_that_looks_and_fixes_passes(tmp_path):
     seen = {}
     create = scripted([
-        [("set_settings", {"params": {"device": "cpu"}}), ("scene_image", {"view": "front", "width": 300})],
+        [("scene_image", {"view": "front", "width": 300})],
         [("translate_object", {"name": "heavy", "offset": [0.33, 0.0, 0.0]})],
         [("contact_sheet", {"frames": 2, "shots": 2, "width": 300})],
     ], GOOD, seen)
@@ -63,7 +63,7 @@ def test_an_agent_that_looks_and_fixes_passes(tmp_path):
 def test_unfixed_scene_and_no_looking_are_findings(tmp_path):
     seen = {}
     bad = {**GOOD, "goal_visible": False, "score": 3, "notes": "two boxes inside each other"}
-    create = scripted([[("set_settings", {"params": {"device": "cpu"}}), ("step", {"frames": 1})]], bad, seen)
+    create = scripted([[("step", {"frames": 1})]], bad, seen)
     r = asyncio.run(vision_eval.run_task(create, "fix", 5, tmp_path, log=lambda *_: None))
     assert not r["passed"]
     kinds = " | ".join(r["findings"])
@@ -76,7 +76,7 @@ def test_a_scene_from_another_agent_is_graded_without_judging_how_it_looked(tmp_
     from orrunfx.core.commands import Engine
 
     e = Engine()
-    e.new_scene("fluid_tank_gate", spacing=0.08, device="cpu")
+    e.new_scene("fluid_tank_gate", spacing=0.08)
     seen = {}
     r = vision_eval.grade(scripted([], GOOD, seen), "fix", e, "All boxes start apart.", tmp_path)
     assert r["passed"], r["findings"]
@@ -88,7 +88,7 @@ def test_code_mode_run_counts_turns_tokens_and_sees_script_pictures(tmp_path):
     """The code-mode bench: the same harness over the code-mode surface (search_api, run_script...)."""
     pytest.importorskip("pydantic_monty")
     seen = {}
-    script = ("set_settings(device='cpu')\ntranslate_object(name='heavy', offset=[0.33, 0.0, 0.0])\n"
+    script = ("translate_object(name='heavy', offset=[0.33, 0.0, 0.0])\n"
               "look(scene_image(view='front', width=300))\n'moved'")
     create = scripted([[("search_api", {"query": "move an object"})], [("run_script", {"code": script, "label": "fix"})]],
                       GOOD, seen)

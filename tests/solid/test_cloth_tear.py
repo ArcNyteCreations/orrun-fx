@@ -208,3 +208,31 @@ def test_cloth_that_can_tear_needs_no_other_body(vulkan):
     a.step(2)
     assert np.isfinite(a.solvers["cloth"].positions("flag")).all()
     a.close()
+
+
+def test_metal_keeps_the_shape_it_was_stretched_to_when_a_blade_moves_its_points():
+    """A sheet stretched for good rests where it is; moving a point within it leaves it at rest."""
+    m, t = _sheet()
+    m.tri_m = np.zeros((len(m.tri), 4), np.float32)
+    m.tri_m[:, 0] = 1.0
+    stretch = np.array([[1.2, 0.1], [0.1, 0.9]])
+    axes = np.linalg.svd(t.rest[m.tri[0]] - t.rest[m.tri[0]].mean(0))[2][:2]
+    x = (t.rest @ axes.T) @ stretch @ axes
+    u, w, _, D = t._frames(t.ids)
+    way = np.stack([u, w], 1) @ axes.T  # each triangle's own axes in the sheet's
+    now = D.reshape(-1, 2, 2) @ way @ np.linalg.inv(stretch) @ np.swapaxes(way, 1, 2)
+    m.tri_p[t.ids, :4] = now.reshape(-1, 4)
+
+    def off(ids):
+        X = np.stack([x[m.tri[ids, 1]] - x[m.tri[ids, 0]], x[m.tri[ids, 2]] - x[m.tri[ids, 0]]], 2)
+        F = X @ m.tri_p[ids, :4].reshape(-1, 2, 2)
+        return np.abs(np.swapaxes(F, 1, 2) @ F - np.eye(2)).max()
+
+    assert off(t.ids) < 1e-5
+    q = next(q for q in range(m.n) if len(t.ring.get(q, ())) >= 5)
+    o = next(int(v) for v in m.tri[t.ring[q][0]] if v != q)
+    ids = np.array(t.ring[q])
+    before = m.tri_p[ids, :4].copy()
+    assert t._snap(q, 0.6 * t.rest[q] + 0.4 * t.rest[o], x, np.zeros_like(x), 1.0)
+    assert np.abs(m.tri_p[ids, :4] - before).max() > 1.0
+    assert off(t.ids) < 1e-5

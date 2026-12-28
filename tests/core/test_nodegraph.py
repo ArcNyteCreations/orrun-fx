@@ -387,7 +387,6 @@ def test_a_scene_written_by_hand_without_a_graph_gets_one(tmp_path):
 def test_procedural_scene_simulates(engine):
     engine.new_scene()
     engine.set_tank([0, 0, 0], [1.0, 0.6, 1.0])
-    engine.set_settings(device="cpu")
     engine.create_node("rigid_box", "crate", {"position": [0.2, 0.3, 0.3], "half_extents": [0.05, 0.05, 0.05]})
     engine.create_node("array", "row", {"count": 3, "offset": [0.25, 0.0, 0.0]})
     engine.connect("crate", "objects", "row", "objects")

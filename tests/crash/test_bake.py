@@ -16,7 +16,7 @@ END = 6
 
 def _engine() -> Engine:
     e = Engine()
-    e.new_scene("fluid_tank_gate", spacing=0.1, device="cpu")
+    e.new_scene("fluid_tank_gate", spacing=0.1)
     return e
 
 
@@ -147,7 +147,6 @@ def test_bake_writes_smoke_and_export_copies_it_without_stepping_the_app(tmp_pat
 
     e = Engine()
     e.new_scene()
-    e.set_settings(device="cpu")
     e.create_pyro(preset="campfire", name="fire", scale=0.5, detail=0.5)
     with pytest.raises(CommandError, match="bake first"):
         e.export_baked_gas(str(tmp_path / "none"))
@@ -163,7 +162,6 @@ def test_bake_writes_smoke_and_export_copies_it_without_stepping_the_app(tmp_pat
     assert {"flame", "temperature"} <= set(grids) and man["fire"] == grids["density"]["metadata"]["orrunfx_fire"]
     ref = Engine()  # the reference: the same fire stepped in one process
     ref.new_scene()
-    ref.set_settings(device="cpu")
     ref.create_pyro(preset="campfire", name="fire", scale=0.5, detail=0.5)
     ref.export_gas_sequence(folder=str(tmp_path / "ref"), end=4, frames=[4])
     a, b = read_vdb(tmp_path / "seq" / "gas_0004.vdb"), read_vdb(tmp_path / "ref" / "gas_0004.vdb")

@@ -13,38 +13,13 @@ The kernels are in simkit/shaders (gas.slang, gas_mix.slang); solvers/gas.py run
   throws light debris; heavy wreckage barely notices.
 * ``PointImpulses``: cloth pushing the air (two-way cloth in gas): each cloth point's
   drag impulse goes into the faces round it with the weights the cloth sampled the air with.
-* ``GasField``: what a cloth or particle solver needs to sample the gas velocity anywhere.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import numpy as np
-import warp as wp
-
-from .grid import GridView, velocity
 
 AIR_DENSITY = 1.2  # kg/m^3 at ambient temperature
-
-
-@dataclass
-class GasField:
-    """A gas velocity field other solvers can sample (Warp arrays, read in their own kernels)."""
-
-    view: GridView
-    u: wp.array
-    v: wp.array
-    w: wp.array
-    temperature: wp.array | None = None  # K above ambient at cell centres, when the gas carries it (singeing)
-
-
-@wp.kernel
-def k_sample_velocity(g: GridView, u: wp.array(dtype=float), v: wp.array(dtype=float), w: wp.array(dtype=float),
-                      p: wp.array(dtype=wp.vec3), out: wp.array(dtype=wp.vec3)):
-    """The air's velocity at points (cloth drag)."""
-    i = wp.tid()
-    out[i] = velocity(g, u, v, w, p[i])
 
 
 class PointImpulses:

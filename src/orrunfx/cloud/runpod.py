@@ -66,8 +66,8 @@ FALLBACK_GPU = "NVIDIA L40S"
 NO_CAPACITY = ("no longer any instances", "no instances available", "not enough free gpus", "out of capacity",
                "could not find any pods with required specifications")
 DEFAULT_IMAGE = "nvidia/cuda:12.8.1-runtime-ubuntu24.04"
-# Lowest host CUDA (driver) version a CI pod may land on. warp-lang >= 1.20 (pyproject) needs a CUDA 13.0 driver;
-# without a floor the fallback chain once landed on a 12.4 host and Warp saw no GPU (#381). Raise it with Warp.
+# Lowest host CUDA (driver) version a CI pod may land on: not below the image's own, or PyTorch sees no GPU. Without a
+# floor the fallback chain once landed on a 12.4 host (#381).
 MIN_CUDA = "13.0"
 # Built by .github/workflows/gpu-image.yml; used whenever it can be pulled without a login.
 PREBUILT_IMAGE = "ghcr.io/arcnytecreations/orrun-fx-gpu-runner:latest"  # moved with the repo; must be a public package
@@ -90,8 +90,8 @@ if [ ! -x /actions-runner/config.sh ]; then
   ./bin/installdependencies.sh >/dev/null
 fi
 cd /actions-runner
-# Some hosts hand out a GPU that nvidia-smi lists but CUDA cannot open (Warp "CUDA error 999 ... Invalid device
-# identifier cuda:0": 2 of 22 pod jobs on 2026-12-12). Check before registering: a bad pod exits here (and
+# Some hosts hand out a GPU that nvidia-smi lists but CUDA cannot open ("CUDA error 999": 2 of 22 pod
+# jobs on 2026-12-12). Check before registering: a bad pod exits here (and
 # terminates itself), so it never takes the job, and start-runner replaces it with another pod.
 if ! python3 -c 'import ctypes, sys; c = ctypes.CDLL("libcuda.so.1"); n = ctypes.c_int(); sys.exit(0 if c.cuInit(0) == 0 and c.cuDeviceGetCount(ctypes.byref(n)) == 0 and n.value > 0 else 1)'; then
   echo "GPU check failed: CUDA cannot open this pod's GPU; exiting so a new pod is started"

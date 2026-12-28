@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Fur at film density (hair H8, fur.py): render fibres made from the guides every frame, one thread per binding
-// row, on the sims' Vulkan device. Ported from the Warp kernels it replaced; the maths is fur.py's numpy path.
+// row, on the sims' Vulkan device. The maths is fur.py's numpy path.
 // Entries: fur_vnormals (per skin point, gathering its triangles: no float atomics), fur_gnormals (per guide),
 // fur_keep (level of detail -> frac, flag), fur_count (after simkit's scan of flag), fur_make (per kept row).
 

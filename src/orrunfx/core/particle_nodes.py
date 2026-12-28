@@ -898,7 +898,7 @@ def _force_objects(ctx, inputs, p):
 
 def _register_parallel() -> None:
     """Forces and particle operators are NumPy on their own copies: safe on the evaluator's pool (for-each
-    passes side by side). The gas nodes launch Warp kernels and stay on the calling thread."""
+    passes side by side). The gas nodes run on the graphics card and stay on the calling thread."""
     from .evaluator import parallel_safe
 
     for k in (

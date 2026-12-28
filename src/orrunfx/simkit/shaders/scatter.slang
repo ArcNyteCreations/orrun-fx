@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Deterministic scatter for the sims (replaces Warp's deterministic mode, which records every float atomic and
-// replays it sorted). Two tools, both exact and order-independent on every GPU:
+// Deterministic scatter for the sims. Two tools, both exact and order-independent on every GPU:
 // - fixed-point sums: values scaled by 2^FRAC and added as 64-bit integers (integer addition is associative,
 //   so any thread order gives the same bits), read back as float. Range +-2^(63-FRAC); a scale per buffer.
 // - float min/max through integer atomics on order-preserving bits (no VK_EXT_shader_atomic_float2 needed).

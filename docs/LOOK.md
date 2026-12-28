@@ -4,7 +4,7 @@ The Lit viewport, the Cycles export and Orrastra Render read the same materials,
 settings, so a scene looks the same in each. That is the fix for the EEVEE-versus-Cycles gap: one set of
 numbers, not three renderers each with its own idea of the scene.
 
-`src/orrunfx/look/` is plain data (dataclasses + JSON, no GL, Qt, Warp, Blender or experimental imports), so
+`src/orrunfx/look/` is plain data (dataclasses + JSON, no GL, Qt, Blender or experimental imports), so
 anything may depend on it, including the experimental renderer, without the app depending back.
 
 | Piece | What it holds | Units / names |
@@ -16,8 +16,7 @@ anything may depend on it, including the experimental renderer, without the app 
 | `LIBRARY` | a look for every physical material name the solvers use (cotton, leather, sheet_steel, concrete, glass, skin, …) | base colours are typical measured albedos |
 
 `studio_look()` is the viewport's studio (warm key sun, grey sky, dark floor). The Lit viewport draws with it
-(`FilmPipeline.look`); `orrunfx-blender cache.usda --look studio` renders the same lights and sky in Cycles,
-and `--look my_look.json` takes any saved look (`Look.to_json`).
+(`FilmPipeline.look`), and so does Render when a scene has no lights of its own.
 
 Colours are linear in the working space. `display_rgb()` gives the sRGB-encoded value the Lit shaders take.
 

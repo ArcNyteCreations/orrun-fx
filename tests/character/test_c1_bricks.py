@@ -7,7 +7,6 @@ import json
 import numpy as np
 import pytest
 
-pytest.importorskip("warp")
 
 from orrunfx.character import regions as R  # noqa: E402
 from orrunfx.character import skin_maps as M  # noqa: E402

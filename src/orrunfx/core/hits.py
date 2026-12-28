@@ -99,48 +99,24 @@ class Thing:
     def ways(self, t: float, p: np.ndarray, q: np.ndarray, over: float) -> tuple[np.ndarray, np.ndarray]:
         """Where ways from ``p`` to ``q`` (world, against this thing as it stands at ``t``), ``over`` metres longer, first go
         in: the share of the way (inf: nowhere) and the normal out there."""
-        import warp as wp
-
         m = self.matrix(t) if self.poses is not None else np.eye(4)
         v = self.v if self.poses is not None else self._all(t)
-        if self._mesh is None:
-            self._mesh = wp.Mesh(wp.array(v, dtype=wp.vec3, device="cpu"), wp.array(self.f.astype(np.int32).ravel(), dtype=wp.int32, device="cpu"))
-        elif self.poses is None:
-            self._mesh.points.assign(v.astype(np.float32))
-            self._mesh.refit()
+        if self._mesh is None or self.poses is None:
+            from ..unified.meshquery import MeshQuery
+
+            self._mesh = MeshQuery(v, self.f, "core")
         a, d = (p - m[:3, 3]) @ m[:3, :3], (q - p) @ m[:3, :3]
         far = np.linalg.norm(d, axis=1)
         d = d / np.maximum(far, 1e-12)[:, None]
         back = 1e-4 * max(self.size, 1e-3)  # what stands right on the surface still counts
-        hit, normal = wp.zeros(len(a), dtype=wp.float32, device="cpu"), wp.zeros(len(a), dtype=wp.vec3, device="cpu")
-        wp.launch(_first(), dim=len(a), device="cpu", inputs=[
-            self._mesh.id, wp.array(a - back * d, dtype=wp.vec3, device="cpu"), wp.array(d, dtype=wp.vec3, device="cpu"),
-            wp.array(far + over + back, dtype=wp.float32, device="cpu")], outputs=[hit, normal])
-        h = hit.numpy().astype(float)
-        on = (h >= 0) & (far > 1e-9)
-        return np.where(on, np.clip((h - back) / np.maximum(far, 1e-12), 0.0, 1.0), np.inf), normal.numpy().astype(float) @ m[:3, :3].T
-
-
-_KERNEL = None
-
-
-def _first():
-    global _KERNEL
-    if _KERNEL is None:
-        import warp as wp
-
-        @wp.kernel(module="unique")
-        def first_way_in(mesh: wp.uint64, o: wp.array(dtype=wp.vec3), d: wp.array(dtype=wp.vec3), far: wp.array(dtype=wp.float32),
-                         hit: wp.array(dtype=wp.float32), normal: wp.array(dtype=wp.vec3)):
-            i = wp.tid()
-            hit[i] = -1.0
-            q = wp.mesh_query_ray(mesh, o[i], d[i], far[i])
-            if q.result and wp.dot(q.normal, d[i]) < 0.0:  # ty: ignore[missing-attribute]
-                hit[i] = q.t  # ty: ignore[missing-attribute]
-                normal[i] = q.normal  # ty: ignore[missing-attribute]
-
-        _KERNEL = first_way_in
-    return _KERNEL
+        h, tri, _w = self._mesh.ray(a - back * d, d, far + over + back)
+        c = v[self.f[np.maximum(tri, 0)]]
+        normal = np.cross(c[:, 1] - c[:, 0], c[:, 2] - c[:, 0])
+        normal /= np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-30)
+        on = (tri >= 0) & ((normal * d).sum(1) < 0.0)  # from outside in
+        normal[~on] = 0.0
+        on &= far > 1e-9
+        return np.where(on, np.clip((h - back) / np.maximum(far, 1e-12), 0.0, 1.0), np.inf), normal @ m[:3, :3].T
 
 
 def _move(p: np.ndarray, m: np.ndarray) -> np.ndarray:

@@ -2,10 +2,9 @@
 """Solver checkpoints: save a running simulation's whole state and carry on from it later, bit for bit.
 
 A checkpoint walks the simulation's objects (the scheduler, the coupler and every solver, and the Orrastra
-objects they hold) and keeps every Warp array, numpy array and plain number it finds, by its
+objects they hold) and keeps every numpy array and plain number it finds, by its
 attribute path ("solvers/rigid/state_0/body_q"). Restoring walks a freshly built simulation of the same scene
-the same way and writes the saved values back: arrays are copied into the existing buffers (recorded frame
-graphs and meshes keep pointing at them), numbers are set again. Solvers need no code for this; a solver
+the same way and writes the saved values back: arrays are copied into the existing ones, numbers are set again. Solvers need no code for this; a solver
 with state that lives outside those types (a file, say) is not checkpointed and says so through
 ``supports``.
 
@@ -20,8 +19,6 @@ import hashlib
 from typing import Any
 
 import numpy as np
-import warp as wp
-from warp._src.codegen import StructInstance
 
 PREFIX = "ckpt/"
 MAX_DEPTH = 8
@@ -46,8 +43,6 @@ def supports(sim) -> list[str]:
 
 
 def _walkable(v) -> bool:
-    if isinstance(v, StructInstance):  # a Warp struct holds arrays a kernel reads: keep it pointing right
-        return True
     mod = type(v).__module__ or ""
     return mod.startswith(_WALK_MODULES) and not mod.startswith(_SKIP_MODULES) and hasattr(v, "__dict__")
 
@@ -64,7 +59,7 @@ def _items(v):
         return [(str(i), x) for i, x in enumerate(v)]
     borrowed = getattr(type(v), "ckpt_borrowed", ())  # another solver, handed over again before every step: its own
     # path has to reach it, or its state would sit too deep to be walked
-    return [(k, x) for k, x in vars(v).items() if not k.startswith("__") and k != "_ctype" and k not in borrowed]
+    return [(k, x) for k, x in vars(v).items() if not k.startswith("__") and k not in borrowed]
 
 
 def _walk(root, visit) -> None:
@@ -76,7 +71,7 @@ def _walk(root, visit) -> None:
     def rec(path: str, v, depth: int) -> None:
         if path.startswith(SKIP_PATHS):
             return
-        if isinstance(v, (wp.array, np.ndarray, np.generic)) or isinstance(v, _SCALARS) or _plain(v):
+        if isinstance(v, (np.ndarray, np.generic)) or isinstance(v, _SCALARS) or _plain(v):
             visit(path, v)
             return
         if depth >= MAX_DEPTH or id(v) in seen:
@@ -102,15 +97,12 @@ def snapshot(sim) -> tuple[dict[str, np.ndarray], dict[str, Any]]:
     scalars: dict[str, Any] = {}
 
     def visit(path, v):
-        if isinstance(v, wp.array):
-            arrays[path] = v.numpy().copy() if v.size else np.zeros((0,), np.uint8)
-        elif isinstance(v, (np.ndarray, np.generic)):
+        if isinstance(v, (np.ndarray, np.generic)):
             if np.asarray(v).dtype != object:
                 arrays[path] = np.array(v, copy=True)
         else:
             scalars[path] = v
 
-    wp.synchronize_device(sim.device)
     _hook(_roots(sim), "before_checkpoint")
     _walk(_roots(sim), visit)
     return arrays, scalars
@@ -135,24 +127,7 @@ def restore(sim, arrays: dict[str, np.ndarray], scalars: dict[str, Any], keep=()
             swaps.append((path, replaced[id(v)]))
             found.add(path)
             return
-        if isinstance(v, wp.array):
-            a = arrays.get(path)
-            if a is None:
-                return
-            if v.size == 0 and a.size == 0:
-                found.add(path)
-                return
-            want = v.numpy().dtype
-            if a.dtype != want and a.dtype.kind == "V" and a.dtype.itemsize == want.itemsize:
-                a = a.view(want)  # an array of Warp structs, read back from a file as raw records
-            if a.shape != v.numpy().shape:
-                new = wp.array(a, dtype=v.dtype, device=v.device)
-                replaced[id(v)] = new
-                swaps.append((path, new))
-            else:
-                v.assign(a)
-            found.add(path)
-        elif isinstance(v, np.ndarray):
+        if isinstance(v, np.ndarray):
             a = arrays.get(path)
             if a is not None and v.dtype != object:
                 if a.dtype != v.dtype and a.dtype.kind == "V" and a.dtype.itemsize == v.dtype.itemsize:
@@ -191,7 +166,6 @@ def restore(sim, arrays: dict[str, np.ndarray], scalars: dict[str, Any], keep=()
     except (AttributeError, TypeError, ValueError, IndexError, KeyError) as e:  # frozen settings differ, ...
         raise CheckpointError(f"the checkpoint does not fit this simulation: {e}") from None
     _after_restore(_roots(sim))
-    wp.synchronize_device(sim.device)
 
 
 def _equal(a, b) -> bool:
@@ -235,22 +209,18 @@ def _key(container, p: str):
 
 
 def _after_restore(root) -> None:
-    """Refit every Warp mesh (its BVH follows the restored points) and call ``after_restore()`` on any object
-    that has one (state derived from the arrays, such as a solver's kinematic-body cache)."""
+    """Call ``after_restore()`` on any object that has one (state derived from the arrays, such as a solver's
+    kinematic-body cache)."""
     _hook(root, "after_restore")
 
 
 def _hook(root, name: str) -> None:
     """Call ``name()`` on every object under root that has it: ``before_checkpoint`` lets state that lives on
-    another GPU API (the Slang sims' buffers) copy itself into numpy arrays the walk keeps; ``after_restore``
-    writes it back and rebuilds what derives from the arrays. Warp meshes are refitted after a restore."""
+    the GPU copy itself into numpy arrays the walk keeps; ``after_restore`` writes it back and rebuilds what derives
+    from the arrays."""
     seen: set[int] = set()
 
     def rec(v, depth):
-        if isinstance(v, wp.Mesh):
-            if name == "after_restore":
-                v.refit()
-            return
         hook = getattr(v, name, None) if _walkable(v) else None
         if callable(hook):
             hook()
@@ -312,9 +282,7 @@ def build_digests(sim) -> dict[str, str]:
     out: dict[str, str] = {}
 
     def visit(path, v):
-        if isinstance(v, wp.array):
-            a = v.numpy() if v.size else np.zeros((0,), np.uint8)
-        elif isinstance(v, (np.ndarray, np.generic)):
+        if isinstance(v, (np.ndarray, np.generic)):
             a = np.asarray(v)
             if a.dtype == object:
                 return
@@ -323,7 +291,6 @@ def build_digests(sim) -> dict[str, str]:
             return
         out[path] = hashlib.blake2b(_digest(np.ascontiguousarray(a)), digest_size=8).hexdigest()
 
-    wp.synchronize_device(sim.device)
     _hook(_roots(sim), "before_checkpoint")
     _walk(_roots(sim), visit)
     return out

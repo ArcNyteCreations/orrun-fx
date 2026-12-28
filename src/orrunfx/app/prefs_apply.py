@@ -2,7 +2,7 @@
 """What each preference does: one applier per key, run at start and again whenever the value changes.
 
 ``before_app(prefs)`` sets what must be in place before Qt or the maths libraries start (threads, the
-components folder, the compute device); ``attach(window, prefs)`` wires the rest to a MainWindow and applies every
+components folder); ``attach(window, prefs)`` wires the rest to a MainWindow and applies every
 value at once. tests/app/test_prefs.py checks that every setting in prefs.SETTINGS has an applier here, so no
 setting is ever a placeholder.
 """
@@ -35,7 +35,6 @@ def before_app(prefs: P.Preferences) -> None:
             os.environ[var] = str(n)
     if prefs.get("components.home"):
         os.environ["ORRUNFX_COMPONENTS_HOME"] = str(folder(prefs, "components.home"))
-    _device(prefs.get("system.device"))
     _autosave_env(prefs)
 
 
@@ -56,13 +55,6 @@ def _autosave_env(prefs: P.Preferences) -> None:
     elif _set_dir:  # emptied: back to the default folder (only undo what we set)
         os.environ.pop("ORRUNFX_AUTOSAVE_DIR", None)
         _set_dir = False
-
-
-def _device(value: str) -> None:
-    if value == "auto":
-        os.environ.pop("ORRUNFX_DEVICE", None)
-    else:
-        os.environ["ORRUNFX_DEVICE"] = value
 
 
 # -- the window ------------------------------------------------------------------------------------------------
@@ -138,7 +130,7 @@ class Link:
             "save.prompt": lambda v: None,  # read when a scene is about to close
             "save.versions": self._versions, "save.recent_count": self._recent,
             "save.auto_save_prefs": lambda v: None,  # the store reads it on each change
-            "system.device": self._system_device, "system.threads": lambda v: None,  # before_app
+            "system.threads": lambda v: None,  # before_app
             "system.undo_steps": self._undo, "system.undo_memory_mb": self._undo,
         }  # fmt: skip
         self.own_keys = OwnKeys(window, window.key_context)  # an editor's keys, as the user set them
@@ -405,11 +397,6 @@ class Link:
         self._own_temp = at is not None
 
     # -- system -------------------------------------------------------------------------------------------------
-    def _system_device(self, value: str) -> None:
-        _device(value)
-        if not self._starting:
-            self.w.notice("Compute device changes when the simulation next resets (Shift+Home)", 5000)
-
     def _undo(self, _v=None) -> None:
         steps, mb = self.prefs.get("system.undo_steps"), self.prefs.get("system.undo_memory_mb")
         e = self.w.engine

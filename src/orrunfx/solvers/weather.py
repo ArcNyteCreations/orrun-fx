@@ -38,10 +38,9 @@ class WeatherSolver:
         self.note = ""
 
     # -- build -----------------------------------------------------------------------------------------------------
-    def build(self, scene: Scene, device: str) -> None:
+    def build(self, scene: Scene) -> None:
         from ..weather import scene as WS
 
-        self.device = device
         self.scene = scene
         items = [w for w in scene.weathers if w.solver == self.name]
         if len(items) != 1:

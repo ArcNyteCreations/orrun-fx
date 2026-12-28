@@ -26,7 +26,6 @@ MAX_SEED = 2**32 - 1
 MAX_STEP_FRAMES = 100_000
 # Fluid particle budget per scene: tens of millions fit a 24 GB RTX 4090.
 MAX_PARTICLES = int(os.environ.get("ORRUNFX_MAX_PARTICLES", 50_000_000))
-_DEVICE = re.compile(r"^(cpu|cuda(:\d{1,2})?)$")
 
 
 def is_number(v: Any) -> bool:
@@ -59,14 +58,6 @@ def check_int(value: Any, what: str, lo: int, hi: int) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or not lo <= value <= hi:
         raise ValueError(f"{what} must be a whole number from {lo} to {hi}, got {value!r}")
     return value
-
-
-def check_device(device: Any) -> str | None:
-    if device is None:
-        return None
-    if not isinstance(device, str) or not _DEVICE.match(device):
-        raise ValueError(f"device must be 'cpu', 'cuda', 'cuda:N' or null, got {device!r}")
-    return device
 
 
 def check_vec(value: Any, what: str, n: int = 3) -> tuple[float, ...]:
@@ -118,7 +109,6 @@ def validate_scene(scene, known: set | None = None) -> None:
     for k in ("gravity", "rigid_substeps", "rigid_iterations"):
         P.validate("settings", k, getattr(s, k))
     check_int(s.seed, "seed", 0, MAX_SEED)
-    check_device(s.device)
     check_choice(s.length_unit, tuple(lengths.NAMES), "length unit")
     check_engine_settings({f.name: getattr(s, f.name) for f in fields(s)})
     if getattr(scene, "render", None) is not None:
@@ -233,20 +223,17 @@ def validate_scene(scene, known: set | None = None) -> None:
         if a.object not in seen or (a.target != "world" and a.target not in seen):
             raise ValueError(f"attachment {a.object!r} → {a.target!r} points at a missing object")
         _check_finite(a, f"attachment of {a.object!r}")
-    rigid_parts = {o.name for o in scene.rigid_boxes} | {b.name for b in getattr(scene, "breakables", [])}
     joint_names = set()
+    from ..solvers.metal_bolts import check_ends, check_joint
+
     for j in getattr(scene, "joints", []):
         check_name(j.name)
         if j.name in joint_names:
             raise ValueError(f"joint {j.name!r} appears twice")
         joint_names.add(j.name)
         _check_finite(j, f"joint {j.name!r}")
-        for end in (j.a, j.b):
-            if end != "world" and end.split("/")[0] not in rigid_parts:
-                raise ValueError(f"joint {j.name!r}: no rigid box or breakable named {end.split('/')[0]!r}")
-        from ..destruction.joints import check as check_joint
-
-        check_joint(j)
+        check_joint(scene, j)
+        check_ends(scene, j)
     for r in scene.coupling:
         if not isinstance(r, dict) or set(r) != {"source", "target", "mode"}:
             raise ValueError(f"a coupling rule is {{source, target, mode}}, got {r!r}")
@@ -413,7 +400,7 @@ def _check_finite(v, what: str, depth: int = 0) -> None:
 
 
 __all__ = [
-    "COUPLING_MODES", "MAX_STEP_FRAMES", "SOLVERS", "check_box", "check_choice", "check_device", "check_int",
+    "COUPLING_MODES", "MAX_STEP_FRAMES", "SOLVERS", "check_box", "check_choice", "check_int",
     "check_name", "check_object_params", "check_vec", "is_number", "validate_scene",
 ]  # fmt: skip
 

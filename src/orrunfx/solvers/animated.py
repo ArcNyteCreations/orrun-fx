@@ -16,7 +16,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-import warp as wp
 
 from ..coupling.interfaces import BoxColliders
 from ..scene.scene import AnimatedBox, Scene
@@ -91,8 +90,7 @@ class AnimatedSolver:
     def __init__(self, name: str = "anim"):
         self.name = name
 
-    def build(self, scene: Scene, device: str) -> None:
-        self.device = device
+    def build(self, scene: Scene) -> None:
         self.boxes = [o for o in scene.colliders() if o.solver == self.name]
         for b in self.boxes:
             if not isinstance(b, AnimatedBox):
@@ -100,10 +98,9 @@ class AnimatedSolver:
             if not b.keys:
                 raise ValueError(f"animated box {b.name!r} has no keys")
         n = len(self.boxes)
-        self._half = wp.array([b.half_extents for b in self.boxes], dtype=wp.vec3, device=device)
-        self._body = wp.array(np.arange(n, dtype=np.int32), dtype=wp.int32, device=device)
-        self._q = wp.zeros(n, dtype=wp.transform, device=device)
-        self._qd = wp.zeros(n, dtype=wp.spatial_vector, device=device)
+        self._half = np.array([b.half_extents for b in self.boxes], np.float32).reshape(n, 3)
+        self._body = np.arange(n, dtype=np.int32)
+        self._q, self._qd = np.zeros((n, 7), np.float32), np.zeros((n, 6), np.float32)
         self.reset()
 
     def reset(self) -> None:
@@ -113,26 +110,21 @@ class AnimatedSolver:
         self.time = t
         if not self.boxes:
             return
-        q = np.zeros((len(self.boxes), 7), np.float32)
-        qd = np.zeros((len(self.boxes), 6), np.float32)
         for i, b in enumerate(self.boxes):
-            p, r = sample(b, t)
-            q[i, :3], q[i, 3:] = p, r
-            qd[i] = velocity(b, t)
-        self._q.assign(q)
-        self._qd.assign(qd)
+            self._q[i, :3], self._q[i, 3:] = sample(b, t)
+            self._qd[i] = velocity(b, t)
 
     def step(self, dt: float) -> None:
         self.advance_to(self.time + dt)
 
     def stats(self) -> dict:
-        q = self._q.numpy()
+        q = self._q
         return {"bodies": {b.name: {"position": q[i, :3].tolist(), "rotation": q[i, 3:].tolist()} for i, b in enumerate(self.boxes)}}
 
     def colliders(self) -> BoxColliders | None:
         if not self.boxes:
             return None
-        return BoxColliders(len(self.boxes), self._q, self._half, self._qd, self._body)
+        return BoxColliders(len(self.boxes), self._q, self._half, self._qd, self._body, names=tuple(b.name for b in self.boxes))
 
     def body_transforms(self) -> np.ndarray:
-        return self._q.numpy()
+        return self._q

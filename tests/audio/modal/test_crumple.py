@@ -5,11 +5,9 @@ import json
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.audio.modal import crumple, materials, shell
 
-DEVICES = ["cpu"] + (["cuda:0"] if wp.is_cuda_available() else [])
 RATE = 48_000
 ALU = materials.acoustic("aluminium")
 STEEL = materials.acoustic("steel")
@@ -167,12 +165,11 @@ def test_click_pulses_carry_the_snap_energy_into_the_plate(sheet):
     assert np.all(np.diff(tau[order]) >= -1e-15)
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_clicks_render_one_pulse_per_snap(sheet, device):
+def test_clicks_render_one_pulse_per_snap(sheet):
     _, mod = sheet
     ev = crumple.CrumpleEvents(np.array([0.01, 0.05]), np.array([5, 9]), np.array([[0, 0, 1.0]] * 2), np.array([1e-6, 4e-6]),
                                np.array([0.004, 0.012]), np.zeros(4), np.zeros(3), 24.0)  # fmt: skip
-    x = crumple.render_clicks(mod, ev, 4800, RATE, device=device)
+    x = crumple.render_clicks(mod, ev, 4800, RATE)
     tau, peak = crumple.snap_pulses(mod, ev, RATE)
     assert x.dtype == np.float32 and len(x) == 4800 and np.isfinite(x).all()
     for t, n, p in zip(ev.time, np.maximum(np.round(tau * RATE), 1).astype(int), peak, strict=True):
@@ -180,32 +177,29 @@ def test_clicks_render_one_pulse_per_snap(sheet, device):
         assert np.abs(x[i:i + n]).max() == pytest.approx(p, rel=0.15)  # fmt: skip
         assert np.abs(x[i + n:i + n + 20]).max() == 0  # fmt: skip
     assert np.abs(x[: int(0.01 * RATE)]).max() == 0
-    if device != "cpu":
-        assert x == pytest.approx(crumple.render_clicks(mod, ev, 4800, RATE), abs=1e-7)
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_crumpling_sounds_like_a_crackle_that_follows_the_motion(sheet, device):
+def test_crumpling_sounds_like_a_crackle_that_follows_the_motion(sheet):
     mesh, mod = sheet
     frames = np.concatenate([np.repeat(mesh.vertices[None], 12, axis=0), crumple.crush_frames(mesh, 1.0, 24, folds=8),
                              ])  # fmt: skip
     frames = np.concatenate([frames, np.repeat(frames[-1:], 24, axis=0)])
     ev = crumple.crumple_events(frames, mesh.faces, 24, ALU, T)
     n = int(2.6 * RATE)
-    x = crumple.render_crumple(mod, ev, n, RATE, device=device)
+    x = crumple.render_crumple(mod, ev, n, RATE)
     assert np.isfinite(x).all() and x.dtype == np.float32
     rms = lambda a: float(np.sqrt(np.mean(np.square(a))))  # noqa: E731
     before, during, after = x[: int(0.45 * RATE)], x[int(0.6 * RATE) : int(1.4 * RATE)], x[int(2.3 * RATE) :]
     assert rms(before) == 0 and rms(during) > 1e-3 and rms(after) < 0.01 * rms(during)
     spec, freq = np.abs(np.fft.rfft(x)), np.fft.rfftfreq(n, 1 / RATE)
     assert (spec * freq).sum() / spec.sum() > 3000  # bright
-    body = crumple.render_crumple(mod, ev, n, RATE, settings=crumple.CrumpleSettings(clicks=False), device=device)
+    body = crumple.render_crumple(mod, ev, n, RATE, settings=crumple.CrumpleSettings(clicks=False))
     bspec = np.abs(np.fft.rfft(body))
     assert np.abs(body).max() > 0 and (bspec * freq).sum() / bspec.sum() < 1000  # the sheet's own ring is low
     # more folding is louder; a thicker sheet is duller and louder
     more = crumple.crumple_events(np.concatenate([frames[:12], crumple.crush_frames(mesh, 1.0, 24, folds=8, angle=1.2)]),
                                   mesh.faces, 24, ALU, T)  # fmt: skip
-    assert rms(crumple.render_crumple(mod, more, n, RATE, device=device)) > rms(x)
+    assert rms(crumple.render_crumple(mod, more, n, RATE)) > rms(x)
 
 
 def test_a_patch_of_stiffer_sheet_snaps_faster():

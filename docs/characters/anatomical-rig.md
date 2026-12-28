@@ -76,7 +76,7 @@ outside tools without making them the place where characters are built or animat
 
 Every timing is measured with `check_speed`/`assert_fast` (docs/TESTING.md). GPU numbers are on the
 RunPod 4090 pod and are started by hand (pod-heavy gates are never automatic). CPU numbers run in CI.
-Memory is the peak of the process (tracemalloc for host, Warp's allocator for device).
+Memory is the peak of the process (tracemalloc).
 
 ### A1. Any skeleton: body plans and automatic muscles
 
@@ -117,7 +117,7 @@ How it works (`src/orrunfx/character/core/rig/`):
   of motion, girth, mirror flag, optional hinge axis and ranges). `build_plan` mirrors the left side,
   derives each joint's degrees of freedom from its bone direction and hinge, sizes bones from the
   girth, adds soft body-cavity volumes along the trunk, neck and tail (bulk under the skin; limbs
-  get theirs from muscles), grows muscles, and extracts the skin from the field body (Warp evaluation of the rows,
+  get theirs from muscles), grows muscles, and extracts the skin from the field body (compiled evaluation of the rows,
   surface nets, largest shell kept) with smooth nearest-bone weights.
 - `automuscle.py`: for every degree of freedom, both directions, it scans 24 directions around
   the axis, two muscle shapes (over a via point beside the joint, or straight to a point down the
@@ -125,7 +125,7 @@ How it works (`src/orrunfx/character/core/rig/`):
   candidate with the most leverage over the whole range whose fibres stay within reach and whose
   belly clears all bones and earlier muscles. When nothing fits it tries thinner muscles, then a
   superficial layer lifted over the deep ones (attachments stay on the bone).
-- `field_eval.py`: a Warp kernel that folds round-cone rows like the numpy field (to 1 micrometre)
+- `field_eval.py`: a compiled kernel that folds round-cone rows like the numpy field (to 1 micrometre)
   and skips rows that cannot change the smooth minimum.
 - The validator gained a fast winding number (clustered, first order, 50 times faster on a 30k
   point skin) and treats a skin whose sheets touch along an edge as closed, as long as every edge
@@ -208,7 +208,7 @@ soft-tissue stop from body build, the human ranges against published data and th
   calf needs short pennate fibres, so `Muscle.fibre_fraction` (range of motion only, the drawn belly
   is unchanged) carries what the tendon share alone cannot. Both are on by default in `build_plan`.
 - `rig.limits.JointLimits`: `values`, `allowed`, `margin`, `sweep`, `project`, `passive_torque` for
-  any number of poses at once, in Warp kernels (CPU by default, CUDA when given a device) that match
+  any number of poses at once, in the compiled core, which matches
   the numpy reference to 1e-13. `project` settles joints from the root out: each joint goes back
   toward rest until every structure it and the joints already settled span is within its limit; a
   structure its own joint cannot clear turns all the joints it spans back together; whatever is left
@@ -290,7 +290,7 @@ Open from part 2:
   A9) will replace the sphere cloud and settle it.
 - ~~Bone stop on the full human is too early~~: fixed in part 3 below.
 - The soft-tissue stop runs in numpy (about 1.6 ms a pose on the centaur): 10,000 poses take 16 s, so
-  big batches (A8) need it in a Warp kernel like the other stops.
+  big batches (A8) need it in the compiled core like the other stops.
 
 **Part 3 (built): every stop on the full human.** With bone contact on, the human stopped far too
 early (elbow 68, knee 54, shoulder flexion 10 degrees) and the wrist and ankle had no ligaments.
@@ -433,7 +433,7 @@ Measured on the full human (MHR + Z-Anatomy, 710 muscles):
 
 Left: hamstrings and calf still flip past about 95 degrees of knee flexion (their atlas vias on
 the thigh sit far from the knee, outside the drop zone); the atlas coracobrachialis inserts on the
-forearm; speed (the per-frame levers, 2 x D forward kinematics, move to a Warp kernel with the
+forearm; speed (the per-frame levers, 2 x D forward kinematics, move to the compiled core with the
 soft-tissue stop). The field contact of A9 can replace the cylinders later: a path then slides over
 the bone's own field.
 
@@ -474,7 +474,7 @@ Gate A5:
 
 ### A6. Control rig for animators
 
-`orrunfx.character.core.rig.control` (numpy reference, Warp later if needed): a control rig built from the body
+`orrunfx.character.core.rig.control` (numpy): a control rig built from the body
 plan. FK controls; analytic two-bone IK with pole; multi-bone IK (FABRIK) for digits and insect legs;
 spline IK for spines, necks, tails and tentacles; foot and paw roll; look-at for heads and eyes;
 IK/FK blend and space switching (world, root, chest, hand). **IK solves inside the joints' anatomical
@@ -503,7 +503,7 @@ Rather than a separate FABRIK solver, multi-bone chains use the same solver with
 
 Measured (biped, 4-core CPU): reachable hand targets from random allowed poses reached within
 0.1 mm from rest, 0 limit violations (gate 1 mm / 0); 20-90 ms per solve (interactive dragging
-warm-starts from the last frame; a Warp version comes with the levers kernel). Next: the Stage UI
+warm-starts from the last frame; a compiled version comes with the levers). Next: the Stage UI
 (controls on the body, Pose panel, reach colours on the controls) and keys.
 
 Gate A6:
@@ -567,7 +567,7 @@ Curves editor (docs/ANIMATION.md), it does not start a second animation system.
 - Stage: the Animate verb opens Find, Lens and Timeline with the Pose tool on (workspace Animate, Ctrl+8).
 
 Part 1 numbers (CPU, this container): drag update (IK plus reach colours, UI thread) about 80 ms human, so the 16 ms gate is not
-met yet (needs the Warp/compiled IK); pose library round trip 1.6e-9 rad; bake skeleton matches USD to 2e-7 m.
+met yet (needs compiled IK); pose library round trip 1.6e-9 rad; bake skeleton matches USD to 2e-7 m.
 Open: in-between frames blend Euler angles and can leave the limits (blend in DOF space and project,
 as a versioned change since it alters playback); scale/mirror-paste keys, per-control rows, muscle
 channels, settle-after-release, playblast, posed-skin onion ghosts, blend slider and cross-body poses.
@@ -616,7 +616,7 @@ character/core/rig/drag_gate.py):
   (or the cooked frames, `source="cache"`), saved as
   numbered PNGs with `playblast.json` under Preferences > File Paths > Renders.
 - Drag gate: `orrunfx.character.core.rig.drag_gate` times one drag update part by part (IK, reach colours, crowd-tier flesh)
-  on the full human; `test_drag_update_gate_on_cuda` runs it on the 4090 pod (warns over 16 ms). CPU here: IK 7 ms,
+  on the full human. CPU here: IK 7 ms,
   reach 1.7 ms, flesh 43 ms (full human, 127 joints). Drawing is the viewport's cost and is not in it.
 
 **Drag speed (after A7 part 4)**: the 4090 run of part 4 took 20.4 ms per update (IK 7.6, reach 2.7, flesh
@@ -698,8 +698,8 @@ Gate A8 now (CPU, `tests/test_rig_retarget.py`): biped to a biped 0.8x with 1.2x
 slide 0.17 mm (gate 5); biped to quadruped 1.1 mm (gate 8), every foot planted 63-71 % (gate 40); biped to
 hexapod 8 mm; to the MHR human 0.8 mm; 0 limit violations everywhere; root path 0 % (the pelvis is placed
 exactly). **Speed gate missed**: 1,000 frames to the 39-joint quadruped 5.6 s, the 127-joint human about 80 ms
-a frame (gate: 150 joints, 1,000 frames, 1 s). Two thirds of it is limit checks (Warp's CPU kernels run on one
-core) and projections of poses at a limit; the next step is the limit check on the GPU (`JointLimits(device=)`)
+a frame (gate: 150 joints, 1,000 frames, 1 s). Two thirds of it is limit checks (they run on one
+core) and projections of poses at a limit; the limit check runs in the compiled core (`PoseLimits`)
 and a cheaper slide. Part 2: the app side (import a BVH onto a character as keys in the Dope Sheet, the mapping
 in the Pose Lens, Stage only), USD skeletal animation in, tails and wings as follow-through.
 
@@ -737,18 +737,18 @@ clips**: a 60 s clip (1440 keys) imported in 27 s, 20 of them Euler to degrees o
 3.6 s (CPU) with batched `control.dofs_of_many`/`euler_of_many`, `JointLimits.margins`/`control.reach_many` (one
 batched limit check) and a vectorised retarget set-up; results identical to the one-at-a-time code (1e-11). The
 solver's per-key pose memo is an LRU of 32768 (was cleared at 512) and is filled during the import too. The rest
-of the 3.6 s is the IK itself (Warp limit checks; faster on the GPU). Still open: a mapping saved with the
+of the 3.6 s is the IK itself (limit checks). Still open: a mapping saved with the
 character, the slide after resampling to the scene rate, a root row in the Dope Sheet.
 
 ### A9. One body for every solver
 
 `orrunfx.character.core.rig.body_query.BodyQuery(...).query(points)` returns, for each point: distance,
-normal, velocity, layer (skin, fat, muscle, organ, bone) and owner; a Warp function
+normal, velocity, layer (skin, fat, muscle, organ, bone) and owner; a compiled function
 `body_query_point` does the same inside other solvers' kernels. Cloth (moving colliders,
 docs/characters/in-orrun-fx.md M3), hair strands, the field modeler's colliders (FS4) and destruction
 read it. Velocities come from the rig and the muscle sim, so cloth and hair are pushed by a flexing
 muscle, not only by bones. Until A9, the same field is `BodyField(ch).at_pose(world)` (numpy `sdf`,
-`gradient`, rows from `primitives()`), and `orrunfx.character.core.rig.field_eval.RowField` (Warp, CPU or CUDA).
+`gradient`, rows from `primitives()`), and `orrunfx.character.core.rig.field_eval.RowField` (compiled core).
 
 For hair (docs/HAIR.md) A9 also adds:
 
@@ -795,7 +795,7 @@ for collision and the layer for where it grows. Grooming and rendering are a sep
 
 ## Outside tools and data
 
-None needed. Every phase is our own code on numpy and Warp, which are already listed. Test motion is
+None needed. Every phase is our own code on numpy and the compiled core, which are already listed. Test motion is
 generated by our own rig. If a later phase adds an outside mocap set for tests, it goes into
 `components.toml` with its licence first, and only if the licence allows redistribution and
 commercial use (no SMPL, SKEL, FLAME, AMASS or non-commercial sets).

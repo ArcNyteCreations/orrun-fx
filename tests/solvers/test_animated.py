@@ -31,12 +31,12 @@ def test_velocity():
 def test_solver_provides_colliders():
     s = Scene(animated_boxes=[BOX])
     a = AnimatedSolver()
-    a.build(s, "cpu")
+    a.build(s)
     a.advance_to(0.25)
     c = a.colliders()
     assert c.count == 1
-    assert np.allclose(c.transform.numpy()[0, :3], [0.25, 0, 1])
-    assert np.allclose(c.velocity.numpy()[0, :3], [1, 0, 0], atol=1e-3)
+    assert np.allclose(c.transform[0, :3], [0.25, 0, 1])
+    assert np.allclose(c.velocity[0, :3], [1, 0, 0], atol=1e-3)
     assert a.stats()["bodies"]["b"]["position"] == pytest.approx([0.25, 0, 1])
     a.reset()
     assert a.time == 0.0
@@ -44,4 +44,4 @@ def test_solver_provides_colliders():
 
 def test_needs_keys():
     with pytest.raises(ValueError):
-        AnimatedSolver().build(Scene(animated_boxes=[AnimatedBox("x", (1, 1, 1))]), "cpu")
+        AnimatedSolver().build(Scene(animated_boxes=[AnimatedBox("x", (1, 1, 1))]))

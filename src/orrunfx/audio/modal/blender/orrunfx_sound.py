@@ -247,7 +247,7 @@ def render(bake_path, out_dir, room: str = "", python: str | None = None, max_mo
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     if r.returncode != 0:
         raise RuntimeError(f"the Orrastra sound engine failed: {r.stderr.strip()[-2000:] or r.stdout.strip()[-2000:]}")
-    report = Path(out_dir) / "report.json"  # stdout also carries Warp's start-up lines
+    report = Path(out_dir) / "report.json"  # stdout also carries progress lines
     return json.loads(report.read_text(encoding="utf-8"))
 
 

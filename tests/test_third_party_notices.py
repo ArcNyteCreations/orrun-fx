@@ -38,9 +38,10 @@ def test_spdx_expressions(expr, ok):
     assert notices.spdx_ok(expr, ALLOWED) is ok
 
 
-def test_nvidia_parts_need_their_note_and_nothing_else_passes_by_it():
-    it = notices.Item("python", "warp-lang", "1", "Apache-2.0 AND LicenseRef-NVIDIA-CUDA-EULA")
-    assert notices.verdict(it, POL) == "note"
+def test_a_licence_that_is_not_free_needs_its_note_and_nothing_else_passes_by_it():
+    it = notices.Item("python", "x", "1", "Apache-2.0 AND LicenseRef-Some-EULA")
+    assert notices.verdict(it, POL) == "bad"
+    assert notices.verdict(it, {**POL, "accepted_with_note": ["LicenseRef-Some-EULA"]}) == "note"
     assert notices.verdict(notices.Item("python", "x", "1", "LicenseRef-Other-EULA"), POL) == "bad"
     assert notices.verdict(notices.Item("python", "x", "1", ""), POL) == "bad"
 

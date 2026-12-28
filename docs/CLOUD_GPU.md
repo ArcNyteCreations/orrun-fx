@@ -1,15 +1,13 @@
 # Cloud GPU (RunPod)
 
 **Rule: the local RTX 4090 comes first.** RunPod is used only when the local
-GPU is busy or offline, or when a job needs more than one GPU (for example a
-render split across several pods).
+GPU is busy or offline, or when a job needs more than one GPU.
 
 - GPU CI: Tora's PC is a self-hosted GitHub runner labelled `local-gpu`. If it
   is online and idle, GPU tests run there for free; otherwise a RunPod pod.
   To keep the PC free (gaming, heavy Blender work), stop the runner services;
   tests then fall back to RunPod. Manual runs have a `force_cloud` switch.
-- Renders: render locally in Blender; `orrunfx-render` is for multi-GPU
-  overflow when a deadline needs it.
+- Renders: Render in the app, on the local GPU ([RENDERING.md](RENDERING.md)).
 
 ## Cost guide (December 2026 list prices, per GPU-hour, billed per second)
 
@@ -46,7 +44,7 @@ but never run code on it.
 ## Prebuilt pod image (fast boot)
 
 A plain CUDA pod spends ~14 paid minutes before a job starts (about 8 to boot, install system
-packages and register the runner, about 6 to pip-install Warp and Qt). The prebuilt images
+packages and register the runner, about 6 to install the Python packages). The prebuilt images
 have the GitHub runner, all Python dependencies (in `/opt/venv`) and Blender already inside, so a
 job only checks out the code and installs Orrastra itself (`pip install --no-deps -e .`, seconds).
 
@@ -160,8 +158,8 @@ free local 4090. Nothing else waits for it.
 
 | Job | Kind | Where it runs |
 | --- | --- | --- |
-| Checks, nightly, soak, big sims (`gpu-tests`), renders up to 30 min (`pyro-look`) | short | the local 4090 if it is idle with no job queued for it; otherwise its own 4090 pod at once |
-| Renders over 30 min (`pod-crash-gate` with render_minutes > 30) | long | the local 4090, waiting for it if busy; a pod only if it is offline or force_cloud is set |
+| Checks, nightly, soak, big sims (`gpu-tests`) | short | the local 4090 if it is idle with no job queued for it; otherwise its own 4090 pod at once |
+| Runs over 30 min (`pod-crash-gate` with render_minutes > 30) | long | the local 4090, waiting for it if busy; a pod only if it is offline or force_cloud is set |
 
 - No cap on pods running at once: each short run starts its own. A newer commit cancels the
   older run of the same PR or of main (the cleanup job still stops its pod), so back-to-back merges
@@ -196,37 +194,6 @@ free local 4090. Nothing else waits for it.
 - A cleanup job terminates the pod again whatever happened.
 - The runner registration token is passed as an environment variable, masked in
   logs and unset before the runner starts.
-
-## Rendering Blender frames on pods
-
-Frames are split across several RTX 4090 pods that share a RunPod network
-volume. Each pod renders its chunk with Cycles (OptiX), writes the frames to the
-volume and terminates itself. Blender is downloaded once and cached on the volume.
-
-One-time setup:
-
-1. RunPod console -> Storage -> New Network Volume (e.g. 200 GB, about $14/month)
-   in a data center that has RTX 4090s and supports the S3 API (for example
-   `US-IL-1` or `EU-RO-1`).
-2. Settings -> S3 API Keys -> create a key. Note the secret (`rps_...`) and your
-   user id (`user_...`, shown in the key's description).
-3. `pip install -e ".[cloud]"` and set these environment variables
-   (PowerShell: `setx NAME value`, then open a new terminal):
-   `RUNPOD_API_KEY`, `RUNPOD_VOLUME_ID`, `RUNPOD_DATACENTER`,
-   `RUNPOD_S3_ACCESS_KEY` (the user id), `RUNPOD_S3_SECRET_KEY`.
-
-Per shot (pack textures first: File -> External Data -> Pack Resources):
-
-```sh
-orrunfx-render submit shot010.blend --frames 1-240 --pods 4   # prints the job name
-orrunfx-render status shot010-20261211-101500
-orrunfx-render fetch  shot010-20261211-101500 --out renders/shot010
-orrunfx-render cancel shot010-20261211-101500                 # stop early
-```
-
-`--blender 5.2` picks the newest 5.2.x; pass a full version to pin one.
-Each pod has a hard deadline (`--minutes`, default 240). Render logs are on the
-volume under `jobs/<job>/logs/`.
 
 ## Manual use
 

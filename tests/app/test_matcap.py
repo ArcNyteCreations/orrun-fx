@@ -104,7 +104,7 @@ def test_offscreen_preview_defaults_to_matcap(tmp_path):
     from orrunfx.render import preview
 
     e = Engine()
-    e.new_scene("fluid_tank_gate", spacing=0.1, device="cpu")
+    e.new_scene("fluid_tank_gate", spacing=0.1)
     preview.render_scene(e, width=320, path=tmp_path / "m.png")
     preview.render_scene(e, width=320, path=tmp_path / "s.png", shading="studio")
     a, b = QImage(str(tmp_path / "m.png")), QImage(str(tmp_path / "s.png"))

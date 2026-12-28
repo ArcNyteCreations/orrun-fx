@@ -206,7 +206,7 @@ class SimProcess:
 
     def load(self, scene, cache: str | os.PathLike | None = None):
         """Build another scene in this same process, from frame 0 or the frame cache's last checkpoint. Far
-        quicker than a new process (no start-up, Warp and its kernels already loaded): an edit while playing
+        quicker than a new process (no start-up, the shaders already loaded): an edit while playing
         sent one per edit, and a new process each time took seconds (ui-stress, December 2026). Raises
         SimError when the sim refuses the scene; the process then holds no scene until the next load."""
         self.scene_dict, self.frame, self.stopped = None, 0, None  # until it is built, no scene matches this process
@@ -337,7 +337,7 @@ class SimProcess:
 def serve(inp: BinaryIO | None = None, out: BinaryIO | None = None) -> int:
     if out is None:
         out = os.fdopen(os.dup(1), "wb")  # the private channel to the app
-        os.dup2(2, 1)  # every print (ours, Warp's, a solver's) goes to stderr from now on
+        os.dup2(2, 1)  # every print (ours, a library's, a solver's) goes to stderr from now on
         sys.stdout = sys.stderr
     inp = inp or sys.stdin.buffer
 
@@ -391,7 +391,7 @@ def _serve(inp, out, e, guard, ring, crash_at, snapshot, C, CacheRecorder, Memor
                         new.recorder.close()  # the app may open the file again
                     raise
                 e = new
-                guard = MemoryGuard(reserve=reserve, rss_limit=rss_limit, device=e.sim.device)
+                guard = MemoryGuard(reserve=reserve, rss_limit=rss_limit, adapter=e.sim.adapter)
                 _send(out, ("ok", snapshot(e)))
             elif kind == "unload":
                 _unload(e)

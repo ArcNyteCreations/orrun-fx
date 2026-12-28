@@ -19,7 +19,7 @@ Fitting and rendering only need each splat's posed placement, shape and local fr
 - **Triangle binding** (`SplatSet`): splats ride body-mesh triangles; neighbours share body points; shading normals live in the triangle frame.
 - **Sheet binding** (`SheetSplats`, field-riding skin, the main path): splats ride skin-sheet particles; neighbours share particles; shading normals live in the surfel's own frame (`splatchar:normal` is written for both).
 
-Fitting, rendering, captures and the gate work on sheet-bound skin at rest and posed. A pose on sheet skin goes through the flesh solver (`bindings.posed_nodes`, which calls `orrunfx.character.core.flesh.pose.pose_skin`): the skin eases into the pose and settles, so slide and fat sag are in the render but jiggle is not. That needs Warp (CPU works, CUDA is fast). `load_captures` solves each distinct pose once and fills `Capture.posed_points` and `posed_normals`; `render_captures` takes a `pose` and records it per capture. Triangle-bound splats still follow linear blend skinning. `densify_for_stretch` works on both bindings; compression wrinkles are triangle-binding only for now.
+Fitting, rendering, captures and the gate work on sheet-bound skin at rest and posed. A pose on sheet skin goes through the flesh solver (`bindings.posed_nodes`, which calls `orrunfx.character.core.flesh.pose.pose_skin`): the skin eases into the pose and settles, so slide and fat sag are in the render but jiggle is not. `load_captures` solves each distinct pose once and fills `Capture.posed_points` and `posed_normals`; `render_captures` takes a `pose` and records it per capture. Triangle-bound splats still follow linear blend skinning. `densify_for_stretch` works on both bindings; compression wrinkles are triangle-binding only for now.
 
 ## Getting texture onto the splats
 
@@ -116,7 +116,7 @@ The GPU fit is 20 times faster and a little less accurate, because it fits every
 | | Result |
 |---|---|
 | Relight check (4 poses x 2 views x 3 lightings, 384 px, gsplat) | passes: holes 0.0% in every pose, shading leak 0.020, 51.5 s |
-| `pose_skin` per pose (ease-in plus settle) | elbow 120: 8.4 s (includes Warp kernel load), shoulder: 2.1 s, hip and knee: 3.0 s |
+| `pose_skin` per pose (ease-in plus settle) | elbow 120: 8.4 s (includes loading the solver), shoulder: 2.1 s, hip and knee: 3.0 s |
 | Posed fit (gsplat, 48 flat-light captures: rest, elbow 120, hip and knee) | albedo error 0.0084 mean, 0.0043 median, 0.032 p95, in 200 s |
 
 The stretch range reaches 3.2 at the elbow and knee creases and down to near 0 where the sheet folds; `densify_for_stretch` on sheet skin (below) handles the stretched side.

@@ -4,8 +4,6 @@ energy, joint loads, breaking, checkpoints."""
 
 from __future__ import annotations
 
-import subprocess
-import sys
 
 import numpy as np
 import pytest
@@ -163,16 +161,6 @@ def test_a_restored_run_goes_on_bit_for_bit():
     run(b, 100 * H)
     for k in ("x", "q", "v"):
         assert np.array_equal(a.read(k), b.read(k)), k
-
-
-def test_the_solvers_import_neither_newton_nor_warp_kernels():
-    """R2: a machine with Vulkan needs no Newton for rigid bodies or hair."""
-    code = ("import sys, orrunfx.rigid.core, orrunfx.rigid.debris, orrunfx.rigid.sleep, orrunfx.solvers.rigid_slang\n"
-            "import orrunfx.hair.solver_slang\n"
-            "bad = [m for m in sys.modules if m == 'newton' or m.startswith('newton.')]\n"
-            "print(bad)\nsys.exit(bool(bad))")
-    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=300)
-    assert r.returncode == 0, r.stdout + r.stderr[-800:]
 
 
 def test_the_tree_finds_the_same_pairs():

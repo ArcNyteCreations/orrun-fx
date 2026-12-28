@@ -53,5 +53,5 @@ def test_the_sword_bends_burns_and_holds():
     assert gas["burning"]["alight"] == 8, gas
     assert min(flame[14:]) > 0.5 * max(flame[:12]) > 0.0, flame
     # holds: the tang's held points never tore out, and the steel took no lasting stretch
-    assert e.sim.solvers["metal"].core.welds_broken() == 0
+    assert e.sim.solvers["metal"].welds_broken() == 0
     assert e.sim.solvers["metal"].stats()["sheets"]["sword_steel"]["plastic_stretch"] < 0.01

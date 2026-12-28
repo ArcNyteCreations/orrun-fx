@@ -59,7 +59,7 @@ def test_gather_reads_a_package_and_poses_it_through_the_shot():
     assert g["source"] == "package"
     first = g["mesh"]["points"].copy()
     assert g["mesh"]["triangles"].shape == (176, 3) and first[:, 0].min() == pytest.approx(1 - 0.16, abs=1e-5)
-    e.new_scene(preset="fluid_tank_gate", spacing=0.1, device="cpu")
+    e.new_scene(preset="fluid_tank_gate", spacing=0.1)
     e.import_character(str(DATA / "shot_lean.usda"), name="leaning")
     e.build()
     e.step(24)  # one second in: the hips walked 10 cm along x
@@ -135,7 +135,7 @@ def test_imported_character_draws_in_the_window(app):
     w.resize(1400, 900)
     w.show()
     try:
-        w.load_preset("fluid_tank_gate", spacing=0.08, device="cpu")
+        w.load_preset("fluid_tank_gate", spacing=0.08)
         wait(app, lambda: w.engine.sim is not None and not w.busy and 0 in w.frames)
         w.import_character(str(DATA / "TestBody"))
         wait(app, lambda: not w.busy and w.frames and "TestBody" in (w.frames[min(w.frames)].characters or {}))

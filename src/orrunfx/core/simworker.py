@@ -62,7 +62,7 @@ def run(argv: list[str] | None = None) -> int:
         e._resume_recording = True  # keep the frames already baked, carry on from the last checkpoint
         e.build()
         frame = e.sim.frame
-        guard = MemoryGuard(reserve=a.reserve, rss_limit=a.rss_limit, device=e.sim.device)
+        guard = MemoryGuard(reserve=a.reserve, rss_limit=a.rss_limit, adapter=e.sim.adapter)
         while e.sim.frame < a.end:
             e.step(1)
             frame = e.sim.frame

@@ -31,7 +31,7 @@ MOST_TURN = 175.0  # deg: further round, one side cannot be told from the other
 # take, so these are softened per joint like glue (glue.solver_stiffness); only their ratio matters.
 FASTENER_STIFFNESS = 2.0e8
 WELD_STIFFNESS_PER_M = 2.0e10
-FASTENER_AREA = np.pi * 0.006 ** 2  # an M12 bolt: sets how a single fastener resists bending
+M12 = 0.012  # m, a bolt that says no size
 WELD_THROAT = 0.005  # m
 
 
@@ -145,9 +145,9 @@ def check(j: Joint) -> None:
         raise ValueError(f"joint {j.name!r}: put the world as b, not a")
     if j.a.split("/")[0] == j.b.split("/")[0]:
         raise ValueError(f"joint {j.name!r}: a and b must be different parts")
-    for v in (j.break_force, j.break_torque, j.force_per_metre, j.spacing, j.stiffness):
+    for v in (j.break_force, j.break_torque, j.force_per_metre, j.spacing, j.stiffness, j.diameter):
         if not np.isfinite(v) or v < 0:
-            raise ValueError(f"joint {j.name!r}: strengths, spacing and stiffness must be 0 or more")
+            raise ValueError(f"joint {j.name!r}: strengths, spacing, diameter and stiffness must be 0 or more")
     if j.fasteners < 0 or j.fasteners > 10000:
         raise ValueError(f"joint {j.name!r}: fasteners must be from 0 to 10000")
     if j.kind == "spring" and j.stiffness <= 0:
@@ -237,9 +237,9 @@ def joint_bonds(j: Joint, parts: dict[str, list[Part]], floor_z: float) -> list[
             t = f * WELD_THROAT if f < UNBREAKABLE else UNBREAKABLE
         elif j.kind in ("bolt", "nail"):
             f = _strength(j.break_force)
-            area = FASTENER_AREA
+            area = np.pi / 4 * (j.diameter or M12) ** 2  # sets how a single fastener resists bending
             k = FASTENER_STIFFNESS * (0.4 if j.kind == "nail" else 1.0)
-            t = _strength(j.break_torque) if j.break_torque > 0 else (f * 0.006 if f < UNBREAKABLE else UNBREAKABLE)
+            t = _strength(j.break_torque) if j.break_torque > 0 else (f * 0.5 * (j.diameter or M12) if f < UNBREAKABLE else UNBREAKABLE)
         else:  # glue, fixed
             f = _strength(j.break_force / n) if j.break_force > 0 else UNBREAKABLE
             area = seg * seg

@@ -46,7 +46,7 @@ def _say(done: int, total: int, message: str) -> None:
 
 @contextlib.contextmanager
 def _clean_stdout():
-    """Everything printed meanwhile goes to standard error, from compiled libraries (Warp, Slang) and worker processes
+    """Everything printed meanwhile goes to standard error, from compiled libraries (Slang) and worker processes
     too, so that standard output holds the result alone."""
     sys.stdout.flush()
     try:

@@ -53,7 +53,7 @@ def main() -> None:
 
         C.AUTOSAVE_SIM_SECONDS = 0.0  # autosave every frame, to be killed mid-write
         e = Engine()
-        e.new_scene("heavy_splash", spacing=0.1, device="cpu")
+        e.new_scene("heavy_splash", spacing=0.1)
         e.enable_autosave(path)
         e.step(1)
         ready.write_text("go")
@@ -64,7 +64,7 @@ def main() -> None:
 
         C.CHECKPOINT_SECONDS = 0.0  # a checkpoint with every frame, to be killed mid-write
         e = Engine()
-        e.new_scene("heavy_splash", spacing=0.1, device="cpu")
+        e.new_scene("heavy_splash", spacing=0.1)
         e.enable_autosave(path)
         e.start_recording()  # streams to <autosave>.orc
         log = path.with_suffix(".log")

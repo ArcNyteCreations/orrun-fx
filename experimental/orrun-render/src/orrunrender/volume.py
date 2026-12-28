@@ -1,7 +1,6 @@
 """FR6: participating media (smoke, fire) in the path tracer, read straight from sparse 8^3 leaf grids.
 
-The look is Cycles' Principled Volume, so a pyro cache renders as it did through Blender
-(``orrunfx.render.blender_pyro``):
+The look is Cycles' Principled Volume, so smoke looks as it would in Blender:
 
 - scattering sigma_s = color * density, Henyey-Greenstein phase with ``anisotropy``;
 - absorption = max(1 - color, 0) * max(1 - sqrt(absorption_color), 0) * density;
@@ -127,8 +126,8 @@ class Volume:
             raise ValueError("anisotropy must be in (-1, 1)")
 
 
-# Principled Volume colours of the gas looks: (scattering colour, absorption colour). "soot" is the look of
-# orrunfx.render.blender_pyro (single-scatter albedo 0.5, oil or wreckage smoke); "smoke" is pale wood smoke or
+# Principled Volume colours of the gas looks: (scattering colour, absorption colour). "soot" is oil or
+# wreckage smoke (single-scatter albedo 0.5); "smoke" is pale wood smoke or
 # steam, albedo ~0.92, with Houdini Pyro's suggested warm absorption tint (sidefx.com/docs/houdini/pyro/shading).
 GAS_LOOKS = {"soot": ((0.46, 0.43, 0.40), (0.02, 0.02, 0.02)),
              "smoke": ((0.86, 0.85, 0.83), (0.425, 0.36, 0.30)),

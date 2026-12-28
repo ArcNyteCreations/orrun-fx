@@ -31,8 +31,7 @@ class ForceSolver:
     def __init__(self, name: str = "force"):
         self.name = name
 
-    def build(self, scene: Scene, device: str) -> None:
-        self.device = device
+    def build(self, scene: Scene) -> None:
         self.field = ForceField([f for f in scene.forces if f.on], scene.settings.fps, things(scene))
         self._first = 1.0 / 576.0  # s, the handover's length until one has gone by
         self._t = SimpleNamespace(riders=[], cols=None, solvers={}, rides={f.attach_to for f in scene.forces if f.on and f.attach_to})
@@ -127,14 +126,11 @@ class ForceSolver:
         self._t.cols = colliders if isinstance(colliders, BoxColliders) else None
 
     def reaction_forces(self, source: str) -> ForceBatch | None:
-        import warp as wp
-
         c = self._t.cols
         if c is None or not c.count or c.mass is None:
             return None
-        f, t = self.on_bodies(c.transform.numpy(), c.half_extents.numpy(), c.velocity.numpy(), c.mass.numpy())
-        return ForceBatch(wp.array(f.astype(np.float32), dtype=wp.vec3, device=self.device),
-                          wp.array(t.astype(np.float32), dtype=wp.vec3, device=self.device))
+        f, t = self.on_bodies(c.transform, c.half_extents, c.velocity, c.mass)
+        return ForceBatch(f.astype(np.float32), t.astype(np.float32))
 
     def on_bodies(self, q, half, vel, mass) -> tuple[np.ndarray, np.ndarray]:
         """Force and torque on boxes: the wind's drag on their faces, and what magnets pull. Each is taken at eight

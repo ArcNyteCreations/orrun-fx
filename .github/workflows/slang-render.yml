@@ -1,5 +1,5 @@
 # The Slang renderer (experimental/orrun-render/src/orrunrender/slang) on the local RTX 4090: the FR1-FR6 gates
-# (same seed as the retired Warp renderer's frozen pictures, speed budgets on 10k instances and the film skin ball,
+# (same seed as the kept pictures, speed budgets on 10k instances and the film skin ball,
 # cold compile < 60 s, the neural texture tier's quality/speed/look; tools/slang/gate.py fails the job), plus 1080p frame in a Qt native surface, SlangPy host
 # overhead, the app checks (headless render_picture, device rebuild, PyInstaller-frozen app) and the D3D12
 # portability check (printed, not gated: Vulkan ships). The lavapipe software-fallback test is in renderer-tests.
@@ -47,7 +47,7 @@ on:
         options: [any, "4090"]
         default: any
       app:
-        description: "cmd runs: also install the whole app (Warp, Qt; for real-app scripts like tests/app/paint_shots.py)"
+        description: "cmd runs: also install the whole app (Qt; for real-app scripts like tests/app/paint_shots.py)"
         type: boolean
         default: false
       pod_minutes:

@@ -30,6 +30,7 @@ import time
 
 import numpy as np
 
+from ...core.memguard import free_vram_mb
 from ...render.orrun import brickset_from_store, tile_channels, volume_grids  # noqa: F401 - Rendered's and the bakes' reader
 
 FILM_SETTLE_S = 0.3  # a changed shot (frame, visibility, Look) waits this long before the film preview's rebuild
@@ -534,34 +535,6 @@ PREP_KIND = "rendered-scene"  # UiResults kind of the scene preparations (newest
 MIN_FREE_MB = 1024.0  # GPU memory Rendered leaves free besides its scene's estimate (frames, programs, the driver)
 VRAM_MARGIN = 2.5  # the scene's bytes times this: its upload, acceleration structures, caches and textures
 FRAME_BYTES_PX = 160  # the real-time frame's targets, caches and denoiser buffers per pixel
-
-
-def free_vram_mb(adapter: str | None = None) -> tuple[float, float] | None:
-    """(free, total) MB of the GPU named ``adapter`` (or the only one), from ``nvidia-smi``; None where that can't
-    tell (no NVIDIA tool, two GPUs and no name match). Runs a program: call it off the window's thread."""
-    import shutil
-    import subprocess
-
-    exe = shutil.which("nvidia-smi")
-    if exe is None:
-        return None
-    try:
-        out = subprocess.run([exe, "--query-gpu=name,memory.free,memory.total", "--format=csv,noheader,nounits"],
-                             capture_output=True, text=True, timeout=5.0,
-                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
-    except (OSError, subprocess.SubprocessError):
-        return None
-    rows = []
-    for line in out.splitlines():
-        parts = [x.strip() for x in line.split(",")]
-        if len(parts) == 3:
-            try:
-                rows.append((parts[0], float(parts[1]), float(parts[2])))
-            except ValueError:
-                continue
-    named = [r for r in rows if adapter and r[0] and (r[0] in adapter or adapter in r[0])]
-    pick = named[0] if named else (rows[0] if len(rows) == 1 else None)
-    return None if pick is None else (pick[1], pick[2])
 
 
 def scene_bytes(obj, depth: int = 6, seen: set | None = None) -> int:

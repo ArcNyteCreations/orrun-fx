@@ -97,7 +97,7 @@ def round_cone_rows(p: np.ndarray, a: np.ndarray, b: np.ndarray, ra: np.ndarray,
 
 
 def smin(d: np.ndarray, di: np.ndarray, k: float) -> np.ndarray:
-    """Polynomial smooth minimum; the same formula the Warp kernel uses."""
+    """Polynomial smooth minimum."""
     h = np.clip(0.5 + 0.5 * (d - di) / k, 0.0, 1.0)
     return d + (di - d) * h - k * h * (1.0 - h)
 

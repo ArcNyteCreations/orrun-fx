@@ -7,12 +7,9 @@ steps and never arrives. :func:`parted` draws both skins back, only where they m
 
 from __future__ import annotations
 
-from typing import Any
-
 import numpy as np
-import warp as wp
 
-from ..core.limits import index32
+from ..unified.meshquery import MeshQuery
 
 ROOM = 0.012  # [m] kept between two skins that close on each other: a sleeve and a side, two plies each, and their contact gaps
 DEEPEST = 0.05  # [m] skins further into each other than this are left: that is a pose to fix, not a fold
@@ -34,185 +31,70 @@ SKIN = (1.0, 50.0)  # density [kg/m2] and stretch stiffness [N/m / that] of the 
 SLOPE = 0.35  # how steeply the drawn-back skin rises to the skin around it: a steep dent would catch cloth itself
 
 
-@wp.kernel
-def _look(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), stiff: wp.array(dtype=wp.int32),
-          rest: wp.array(dtype=wp.vec3), ahead: wp.array(dtype=wp.vec3), tris: wp.array(dtype=wp.int32), room: float, deepest: float,
-          out: wp.array(dtype=wp.float32)):  # fmt: skip
-    i = wp.tid()
-    share = float(0.5)
-    q = wp.mesh_query_ray(mesh, x[i] + n[i] * 5.0e-4, n[i], deepest)
-    if q.result:  # ty: ignore[missing-attribute]
-        if stiff[q.face] == 1:  # ty: ignore[missing-attribute]  # a finger keeps its shape: this side gives all of it
-            share = 1.0
-        f = 3 * q.face  # ty: ignore[missing-attribute]
-        there = q.u * rest[tris[f]] + q.v * rest[tris[f + 1]] + (1.0 - q.u - q.v) * rest[tris[f + 2]]  # ty: ignore[missing-attribute]
-        apart = wp.length(there - rest[i])
-        faced = wp.normalize(wp.cross(rest[tris[f + 1]] - rest[tris[f]], rest[tris[f + 2]] - rest[tris[f]]))
-        # One skin a little further on, or its next layer, such as a waistband over a hip: where it wrinkles there is no fold, and
-        # drawn back it would only wrinkle more. Nor does skin close that is about as far off as it was at rest.
-        one_skin = apart < NEXT and wp.dot(faced, ahead[i]) > -0.5
-        if not one_skin and q.t < 0.75 * apart:  # ty: ignore[missing-attribute]
-            if wp.dot(q.normal, n[i]) < 0.0:  # ty: ignore[missing-attribute]  # another skin, facing this one
-                out[i] = wp.max(share * (room - q.t), 0.0)  # ty: ignore[missing-attribute]
-            elif apart > NEXT:  # already inside another part: this ray leaves through its skin
-                out[i] = share * (room + q.t)  # ty: ignore[missing-attribute]
-
-
-@wp.kernel
-def _through(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), out: wp.array(dtype=wp.float32)):
-    i = wp.tid()
-    t = float(5.0e-4)
-    within = int(1)
-    for _ in range(12):  # past skins that lie inside this one (what base clothes hide), to where the ray comes out
-        q = wp.mesh_query_ray(mesh, x[i] - n[i] * t, -n[i], 1.0)
-        if not q.result:  # ty: ignore[missing-attribute]
-            break
-        t += q.t + 1.0e-4  # ty: ignore[missing-attribute]
-        if wp.dot(q.normal, n[i]) < 0.0:  # ty: ignore[missing-attribute]
-            out[i] = t
-            within -= 1
-            if within <= 0:
-                break
-        else:
-            within += 1
-
-
-@wp.kernel
-def _beneath(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), out: wp.array(dtype=wp.float32)):
-    i = wp.tid()
-    q = wp.mesh_query_ray(mesh, x[i] + n[i] * 5.0e-4, n[i], 0.05)
-    if q.result and wp.dot(q.normal, n[i]) > 0.0:  # ty: ignore[missing-attribute]
-        out[i] = 1.0
-
-
 def _normals(x: np.ndarray, tris: np.ndarray) -> np.ndarray:
     fn = np.cross(x[tris[:, 1]] - x[tris[:, 0]], x[tris[:, 2]] - x[tris[:, 0]])
     n = np.stack([np.bincount(tris.ravel(), np.repeat(fn[:, k], 3), len(x)) for k in range(3)], 1)
     return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
 
 
-def _cast(kernel, x: np.ndarray, n: np.ndarray, tris: np.ndarray, *how) -> np.ndarray:
-    at: Any = wp.array(x.astype(np.float32), dtype=wp.vec3, device="cpu")
-    mesh = wp.Mesh(points=at, indices=wp.array(index32(tris).ravel(), dtype=wp.int32, device="cpu"))
-    out = wp.zeros(len(x), dtype=wp.float32, device="cpu")
-    wp.launch(kernel, dim=len(x), device="cpu", outputs=[out],
-              inputs=[mesh.id, at, wp.array(n.astype(np.float32), dtype=wp.vec3, device="cpu"), *how])  # fmt: skip
-    return out.numpy().astype(float)
+def _facing(x: np.ndarray, tris: np.ndarray, hit: np.ndarray, n: np.ndarray) -> np.ndarray:
+    """How far the triangle that each ray hit faces the way ``n`` points (-1: straight against it)."""
+    a, b, c = (x[tris[hit, k]] for k in range(3))
+    f = np.cross(b - a, c - a)
+    return (f * n).sum(1) / np.maximum(np.linalg.norm(f, axis=1), 1e-30)
 
 
-def _give(
-    x: np.ndarray, n: np.ndarray, tris: np.ndarray, room: float, thin: np.ndarray, rest: np.ndarray
-) -> np.ndarray:
+def _through(x: np.ndarray, n: np.ndarray, tris: np.ndarray) -> np.ndarray:
+    """How thick the body is beneath each point: where a ray straight in comes out, past skins that lie inside this one (what base
+    clothes hide). 0: it never does."""
+    mesh = MeshQuery(x, tris, "core")
+    out, t, within = np.zeros(len(x)), np.full(len(x), 5.0e-4), np.ones(len(x), int)
+    on = np.arange(len(x))
+    for _ in range(12):
+        far, hit, _w = mesh.ray(x[on] - n[on] * t[on, None], -n[on], 1.0)
+        on, far, hit = on[hit >= 0], far[hit >= 0], hit[hit >= 0]
+        t[on] += far + 1.0e-4
+        leaves = _facing(x, tris, hit, n[on]) < 0.0
+        out[on[leaves]] = t[on[leaves]]
+        within[on] += np.where(leaves, -1, 1)
+        on = on[within[on] > 0]
+        if not len(on):
+            break
+    return out
+
+
+def _give(x: np.ndarray, n: np.ndarray, tris: np.ndarray, room: float, thin: np.ndarray, rest: np.ndarray) -> np.ndarray:
     """How far each point's skin must give for ``room`` in front of it, both sides sharing it (0: enough room already)."""
-    return _cast(
-        _look,
-        x,
-        n,
-        tris,
-        wp.array(thin[tris].any(1).astype(np.int32), dtype=wp.int32, device="cpu"),
-        wp.array(rest.astype(np.float32), dtype=wp.vec3, device="cpu"),
-        wp.array(_normals(rest, tris).astype(np.float32), dtype=wp.vec3, device="cpu"),
-        wp.array(index32(tris).ravel(), dtype=wp.int32, device="cpu"),
-        room,
-        DEEPEST,
-    )
-
-
-@wp.func
-def _cuts(p: wp.vec3, q: wp.vec3, a: wp.vec3, b: wp.vec3, c: wp.vec3) -> bool:
-    """Whether the edge p q goes through the triangle; as near as touching counts."""
-    n = wp.cross(b - a, c - a)
-    dp, dq = wp.dot(p - a, n), wp.dot(q - a, n)
-    if dp * dq > 0.0:
-        return False
-    h = p
-    if dp != dq:
-        h = p + (q - p) * (dp / (dp - dq))
-    tol = -1.0e-3 * wp.dot(n, n)
-    return (
-        wp.dot(wp.cross(b - a, h - a), n) >= tol
-        and wp.dot(wp.cross(c - b, h - b), n) >= tol
-        and wp.dot(wp.cross(a - c, h - c), n) >= tol
-    )
-
-
-@wp.kernel
-def _crossing(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), tris: wp.array(dtype=wp.vec3i), some: wp.array(dtype=wp.int32),
-              out: wp.array(dtype=wp.int32)):  # fmt: skip
-    i = some[wp.tid()]
-    t = tris[i]
-    m = x[t[0]]  # worked out from here, so that a long way from the origin costs no accuracy
-    a, b, c = x[t[0]] - m, x[t[1]] - m, x[t[2]] - m
-    room = wp.vec3(1.0e-5)
-    query = wp.mesh_query_aabb(mesh, wp.min(a, wp.min(b, c)) + m - room, wp.max(a, wp.max(b, c)) + m + room)
-    j = int(0)
-    while wp.mesh_query_aabb_next(query, j):
-        o = tris[j]
-        joined = False
-        for k in range(3):
-            if o[k] == t[0] or o[k] == t[1] or o[k] == t[2]:
-                joined = True
-        if joined:
-            continue
-        d, e, f = x[o[0]] - m, x[o[1]] - m, x[o[2]] - m
-        if (_cuts(a, b, d, e, f) or _cuts(b, c, d, e, f) or _cuts(c, a, d, e, f)
-                or _cuts(d, e, a, b, c) or _cuts(e, f, a, b, c) or _cuts(f, d, a, b, c)):  # fmt: skip
-            out[i] = 1
-            out[j] = 1
-
-
-@wp.kernel
-def _folding(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), tris: wp.array(dtype=wp.vec3i), some: wp.array(dtype=wp.int32),
-             out: wp.array(dtype=wp.int32)):  # fmt: skip
-    i = some[wp.tid()]
-    t = tris[i]
-    m = x[t[0]]
-    a, b, c = x[t[0]] - m, x[t[1]] - m, x[t[2]] - m
-    room = wp.vec3(1.0e-5)
-    query = wp.mesh_query_aabb(mesh, wp.min(a, wp.min(b, c)) + m - room, wp.max(a, wp.max(b, c)) + m + room)
-    j = int(0)
-    while wp.mesh_query_aabb_next(query, j):
-        o = tris[j]
-        if i == j:
-            continue
-        d, e, f = x[o[0]] - m, x[o[1]] - m, x[o[2]] - m
-        for k in range(3):
-            p, q = t[k], t[(k + 1) % 3]
-            if p != o[0] and p != o[1] and p != o[2] and q != o[0] and q != o[1] and q != o[2] and _cuts(x[p] - m, x[q] - m, d, e, f):
-                out[i] = 1
-                out[j] = 1
-            p, q = o[k], o[(k + 1) % 3]
-            if p != t[0] and p != t[1] and p != t[2] and q != t[0] and q != t[1] and q != t[2] and _cuts(x[p] - m, x[q] - m, a, b, c):
-                out[i] = 1
-                out[j] = 1
+    t, hit, w = MeshQuery(x, tris, "core").ray(x + n * 5.0e-4, n, DEEPEST)
+    i = np.flatnonzero(hit >= 0)
+    t, hit, w = t[i], hit[i], w[i]
+    share = np.where(thin[tris[hit]].any(1), 1.0, 0.5)  # a finger keeps its shape: this side gives all of it
+    apart = np.linalg.norm((w[:, :, None] * rest[tris[hit]]).sum(1) - rest[i], axis=1)
+    # One skin a little further on, or its next layer, such as a waistband over a hip: where it wrinkles there is no fold, and
+    # drawn back it would only wrinkle more. Nor does skin close that is about as far off as it was at rest.
+    one_skin = (apart < NEXT) & (_facing(rest, tris, hit, _normals(rest, tris)[i]) > -0.5)
+    closes = ~one_skin & (t < 0.75 * apart)
+    against = _facing(x, tris, hit, n[i]) < 0.0  # another skin, facing this one
+    # else already inside another part: this ray leaves through its skin
+    give = np.where(against, np.maximum(share * (room - t), 0.0), np.where(apart > NEXT, share * (room + t), 0.0))
+    out = np.zeros(len(x))
+    out[i] = np.where(closes, give, 0.0)
+    return out
 
 
 def folded_over(x: np.ndarray, tris: np.ndarray, near: np.ndarray) -> np.ndarray:
     """Which triangles (T,) an edge goes through that is not their own, one of the two touching ``near`` (V,): also a triangle folded onto
     the one beside it, which :func:`_crossed` lets pass. The solver starts from no such shape."""
     some = np.flatnonzero(near[tris].any(1))
-    if not len(some):
-        return np.zeros(len(tris), bool)
-    p = wp.array(np.asarray(x, np.float32), dtype=wp.vec3, device="cpu")
-    mesh = wp.Mesh(p, wp.array(index32(tris).ravel(), dtype=wp.int32, device="cpu"))  # ty: ignore[invalid-argument-type]
-    out = wp.zeros(len(tris), dtype=wp.int32, device="cpu")
-    wp.launch(_folding, dim=len(some), inputs=[mesh.id, p, wp.array(index32(tris), dtype=wp.vec3i, device="cpu"),
-              wp.array(some.astype(np.int32), dtype=wp.int32, device="cpu"), out], device="cpu")  # fmt: skip
-    return out.numpy() > 0
+    return MeshQuery(x, tris, "core").cut(some, folded=True) if len(some) else np.zeros(len(tris), bool)
 
 
 def _crossed(x: np.ndarray, tris: np.ndarray, near: np.ndarray) -> np.ndarray:
     """The points of triangles that cut through another triangle, one of the two touching ``near`` (V,)."""
     some = np.flatnonzero(near[tris].any(1))
     hit = np.zeros(len(x), bool)
-    if not len(some):
-        return hit
-    p = wp.array(np.asarray(x, np.float32), dtype=wp.vec3, device="cpu")
-    mesh = wp.Mesh(p, wp.array(index32(tris).ravel(), dtype=wp.int32, device="cpu"))  # ty: ignore[invalid-argument-type]
-    out = wp.zeros(len(tris), dtype=wp.int32, device="cpu")
-    wp.launch(_crossing, dim=len(some), inputs=[mesh.id, p, wp.array(index32(tris), dtype=wp.vec3i, device="cpu"),
-              wp.array(some.astype(np.int32), dtype=wp.int32, device="cpu"), out], device="cpu")  # fmt: skip
-    hit[tris[out.numpy() > 0].ravel()] = True
+    if len(some):
+        hit[tris[MeshQuery(x, tris, "core").cut(some)].ravel()] = True
     return hit
 
 
@@ -316,13 +198,14 @@ def mittens(frames: np.ndarray, tris: np.ndarray, rest: np.ndarray) -> tuple[np.
     )
 
 
-@wp.kernel
-def _near(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), reach: float, out: wp.array(dtype=wp.float32)):  # fmt: skip
-    i = wp.tid()
-    out[i] = reach
-    q = wp.mesh_query_point_sign_normal(mesh, x[i], reach)
-    if q.result:  # ty: ignore[missing-attribute]
-        out[i] = q.sign * wp.length(x[i] - wp.mesh_eval_position(mesh, q.face, q.u, q.v))  # ty: ignore[missing-attribute]
+def _near(x: np.ndarray, body: np.ndarray, tris: np.ndarray, reach: float) -> np.ndarray:
+    """How far each point ``x`` is from the skin (negative: inside); ``reach`` where it is no nearer than that."""
+    skin, out = body[tris], np.full(len(x), reach)
+    by = np.flatnonzero(((x > skin.min((0, 1)) - reach) & (x < skin.max((0, 1)) + reach)).all(1))
+    if len(by):
+        d = MeshQuery(body, tris, "core")(x[by])
+        out[by] = np.where(np.abs(d) < reach, d, reach)
+    return out
 
 
 def layers(rest: np.ndarray, tris: np.ndarray, reach: float) -> np.ndarray:
@@ -341,7 +224,10 @@ def layers(rest: np.ndarray, tris: np.ndarray, reach: float) -> np.ndarray:
 def outermost(rest: np.ndarray, tris: np.ndarray) -> np.ndarray:
     """The triangles cloth can meet: without skin that lies just beneath another surface (under base clothes, the lining of the
     mouth). Left in, it would stay put where the surface over it gives way."""
-    under = _cast(_beneath, rest, _normals(rest, tris), tris) > 0
+    n = _normals(rest, tris)
+    _t, hit, _w = MeshQuery(rest, tris, "core").ray(rest + n * 5.0e-4, n, 0.05)
+    under = hit >= 0
+    under[under] = _facing(rest, tris, hit[under], n[under]) > 0.0
     return tris[~under[tris].all(1)]
 
 
@@ -423,7 +309,7 @@ def parted(
     skin = len(rest)
     frames, tris, rest = mittens(frames, tris, rest)
     tris = outermost(rest, tris)
-    thick = _cast(_through, rest, _normals(rest, tris), tris)
+    thick = _through(rest, _normals(rest, tris), tris)
     over = layers(rest, tris, LAYER)  # what lies on a thing is as thick as the thing, and goes where it goes
     for a, b in (over.T, over[:, ::-1].T):
         np.maximum.at(thick, a, thick[b].copy())
@@ -437,14 +323,13 @@ def parted(
     count = np.maximum(np.diff(near.indptr), 1)[:, None]
     eased = easing(rest, tris, over)
     hands = [t for t in _hands(tris, skin) if len(t)]
-    n0 = _normals(rest, tris)
     # what each hand may come to rest on: not its own arm, which reaches into it
-    meets = [~thin & (_cast(_near, rest, n0, t, OWN) > 0.99 * OWN) for t in hands]
+    meets = [~thin & (_near(rest, rest, t, OWN) > 0.99 * OWN) for t in hands]
 
     def wanted(x: np.ndarray, n: np.ndarray) -> np.ndarray:
         d = np.maximum(_give(x, n, tris, room, thin, rest) - base, 0.0)
         for t, on in zip(hands, meets, strict=True):  # a hand comes from any side, and it won't give
-            d = np.where(on, np.maximum(d, room - _cast(_near, x, n, t, room)), d)
+            d = np.where(on, np.maximum(d, room - _near(x, x, t, room)), d)
         return d
 
     out = np.array(frames, float)

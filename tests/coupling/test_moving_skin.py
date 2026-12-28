@@ -37,7 +37,6 @@ def package(tmp_path_factory):
 
 def arm_scene(package, mode="one_way", keys=None):
     s = Scene()
-    s.settings.device = "cpu"
     s.characters.append(Character("arm", package, keys=keys or [PoseKey(0.0, LEVEL)]))
     s.straps.append(Strap("towel", (0.35, -0.12, 1.48), (0.35, 0.12, 1.48), width=0.1, material="cotton",
                           across=(1, 0, 0), resolution=0.02))
@@ -89,14 +88,14 @@ def test_only_the_cloth_sees_the_frame_run_ahead(package):
         run, fps = so.runs[0], so.fps
         run.hair = SimpleNamespace(step=lambda head: heads.append(np.array(head)))
         so._head = lambda r: 0
-        now = so.mesh.points.numpy().copy()
+        now = so.mesh.points.copy()
         for at in (0.0, 0.5 / fps):
             so.flesh_ahead(at)
             so.advance_to(at)
-            np.testing.assert_array_equal(so.mesh.points.numpy(), now)
+            np.testing.assert_array_equal(so.mesh.points, now)
         so.advance_to(1.0 / fps)
-        assert np.abs(so.mesh.points.numpy() - now).max() > 1e-3
-        np.testing.assert_allclose(so.mesh.points.numpy(), so.skin_mesh("arm")[0], atol=1e-6)
+        assert np.abs(so.mesh.points - now).max() > 1e-3
+        np.testing.assert_allclose(so.mesh.points, so.skin_mesh("arm")[0], atol=1e-6)
         assert len(heads) == 1
         run.hair = None
     finally:

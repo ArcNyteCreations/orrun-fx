@@ -24,7 +24,7 @@ def app():
 def _tank(app):
     """Three boxes and a water block, frame 0 cooked and shown."""
     w = MainWindow(end_frame=4)
-    w.load_preset("fluid_tank_gate", spacing=0.06, device="cpu")
+    w.load_preset("fluid_tank_gate", spacing=0.06)
     wait_until(lambda: w.engine.sim is not None and not w.busy and 0 in w.frames, 300, pump=app.processEvents)
     assert w.viewport.snapshot is not None
     w.stop()  # nothing moves the shown frame on while a test reads it

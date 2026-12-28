@@ -191,7 +191,7 @@ EXPORT = {  # File > Export (app/export.py)
                "velocity) for Blender, Houdini or any renderer",
     "gas_seq": "Smoke and Fire Sequence (VDB)…",
     "gas_seq_tip": "The baked smoke and fire over the play range, one OpenVDB file per frame plus pyro.json, in a "
-                   "folder for Blender (orrunfx-blender), Houdini or any renderer. Written by the bake, so the "
+                   "folder for Blender, Houdini or any renderer. Written by the bake, so the "
                    "scene here is not stepped",
     "hair": "Hair (USD)…",
     "hair_tip": "The selected hair node's fibres as USD curves for Orrastra Render; a simulated groom writes the play range",

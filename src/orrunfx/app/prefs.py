@@ -111,20 +111,6 @@ class Setting:
         raise ValueError(f"unknown kind {k!r}")
 
 
-def _devices() -> tuple:
-    """auto, cpu and every CUDA device Warp sees (Warp is imported only when asked)."""
-    out = ["auto", "cpu"]
-    try:
-        import warp as wp
-
-        wp.config.quiet = True
-        wp.init()
-        out += [str(d) for d in wp.get_cuda_devices()]
-    except Exception:  # noqa: BLE001 - no Warp or no driver: CPU only
-        pass
-    return tuple(out)
-
-
 def _matcaps() -> tuple:
     from . import matcap as MC
 
@@ -224,7 +210,6 @@ SETTINGS: tuple[Setting, ...] = (
     S("save.recent_count", "save", "int", 6, 1, 50, 1, group="files"),
     S("save.auto_save_prefs", "save", "bool", True, group="preferences"),
     # -- system ------------------------------------------------------------------------------------------------
-    S("system.device", "system", "choice", "auto", choices=("auto", "cpu"), choices_fn=_devices, group="compute"),
     S("system.threads", "system", "int", 0, 0, 1024, 1, restart=True, group="compute"),
     S("system.undo_steps", "system", "int", 200, 1, 10_000, 1, group="memory"),
     S("system.undo_memory_mb", "system", "int", 0, 0, 1_048_576, 64, "MB", group="memory"),

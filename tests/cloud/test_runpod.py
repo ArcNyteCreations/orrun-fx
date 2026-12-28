@@ -43,17 +43,13 @@ def test_runner_spec_is_ephemeral_and_self_limiting():
     assert "SECRET-123" not in script  # token only travels as an env var
 
 
-def test_runner_pods_only_land_on_hosts_whose_cuda_warp_can_use():
-    """#381: a 12.4 host gave Warp >= 1.20 no CUDA device. The floor must keep up with the Warp pin."""
+def test_runner_pods_only_land_on_hosts_whose_driver_fits_the_image():
+    """#381: a 12.4 host gave a newer build no CUDA device."""
     import re
-    from pathlib import Path
 
-    pin = re.search(r'"warp-lang\s*>=\s*(\d+)\.(\d+)', (Path(__file__).parents[2] / "pyproject.toml").read_text())
-    assert pin, "warp-lang pin not found in pyproject.toml"
-    warp = (int(pin[1]), int(pin[2]))
-    need = (13, 0) if warp >= (1, 20) else (12, 0)
-    assert tuple(int(x) for x in runpod.MIN_CUDA.split(".")) >= need
-    assert re.fullmatch(r"\d+\.\d+", runpod.MIN_CUDA)
+    image = re.search(r":(\d+)\.(\d+)", runpod.DEFAULT_IMAGE)
+    assert image and re.fullmatch(r"\d+\.\d+", runpod.MIN_CUDA)
+    assert tuple(int(x) for x in runpod.MIN_CUDA.split(".")) >= (int(image[1]), int(image[2]))
 
 
 @pytest.mark.parametrize("minutes", [0, 4, 1441])

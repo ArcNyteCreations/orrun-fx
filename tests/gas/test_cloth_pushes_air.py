@@ -47,7 +47,7 @@ def test_point_impulses_put_their_momentum_into_the_air():
 
 
 def _falling_strap():
-    sc = Scene(settings=Settings(device="cpu"))
+    sc = Scene(settings=Settings())
     sc.add(GasDomain("air", lo=(-0.6, -0.6, 0.0), hi=(0.6, 0.6, 1.2), voxel_size=0.1, wind=(0.0, 0.0, 0.0)))
     sc.add(Strap("flag", start=(-0.3, 0.0, 0.9), end=(0.3, 0.0, 0.9), width=0.3, material="cotton", resolution=0.05))
     sc.attachments.append(Attachment("flag", "start", "world"))

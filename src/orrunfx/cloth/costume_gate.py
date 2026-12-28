@@ -153,7 +153,7 @@ def dressed(scene, who: str, where: list | None = None) -> tuple[dict, float]:
             faces.append(np.asarray(build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners).triangles) + n)
             n += len(pts[g.name])
     cloth, cloth_tris = np.concatenate(list(pts.values())), np.concatenate(faces)
-    skin = tuck(W._skin_now(c, fps, "cpu"), cloth, cloth_tris)
+    skin = tuck(W._skin_now(c, fps), cloth, cloth_tris)
     return {k: float(depth(x, skin, tuck.tris).max()) for k, x in pts.items()}, showing(tuck, skin, cloth, cloth_tris, where=where)
 
 

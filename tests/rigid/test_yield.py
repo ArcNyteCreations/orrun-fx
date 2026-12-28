@@ -51,7 +51,7 @@ def slab(**kw) -> SlangRigidSolver:
     s.settings.gravity = (0.0, -9.81, 0.0)
     s.breakables.append(Breakable("wall", (0, 0, 1.0), (0.6, 0.08, 0.25), pieces=14, anchored=False, strength=1e-4, seed=1, **kw))
     r = SlangRigidSolver()
-    r.build(s, "cpu")
+    r.build(s)
     c = np.array([p.centre for p in r.breakables[0].fracture.pieces])
     r.core.write("held", np.where(c[:, 0] < -0.3, 2, 0), np.int32)
     return r
@@ -101,6 +101,7 @@ def test_a_tube_is_closed_and_as_thick_as_asked():
     assert vol == pytest.approx(np.pi * 0.01**2 * 1.04, rel=0.12)
 
 
+@pytest.mark.slow  # minutes on a processor
 def test_bars_and_a_torn_plate_go_into_the_usd_cache(tmp_path):
     pytest.importorskip("pxr.UsdGeom")
     from pxr import Usd, UsdGeom
@@ -120,7 +121,7 @@ def test_bars_and_a_torn_plate_go_into_the_usd_cache(tmp_path):
     n = bars.GetCurveVertexCountsAttr().Get(2)
     assert len(n) >= 4 and sum(n) == len(bars.GetPointsAttr().Get(2)) and len(bars.GetWidthsAttr().Get(2)) == len(n)
     plate = UsdGeom.Mesh(st.GetPrimAtPath("/World/plate"))
-    first, last = (len(plate.GetFaceVertexCountsAttr().Get(k)) for k in (0, 2))
-    assert last > first  # it was split where it tore
+    first, last = (len(plate.GetPointsAttr().Get(k)) for k in (0, 2))
+    assert last > first  # both sides of a rip have points of their own
     for k in (0, 1, 2):
         assert max(plate.GetFaceVertexIndicesAttr().Get(k)) < len(plate.GetPointsAttr().Get(k))

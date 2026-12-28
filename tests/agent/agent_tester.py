@@ -61,7 +61,6 @@ async def explore(create, turns: int, workdir: Path, log=print) -> dict:
     from orrunfx.mcp.server import create_server
 
     engine = Engine()
-    engine.set_settings(device="cpu")
     findings: list[dict] = []
     calls = 0
     async with Client(create_server(engine)) as client:

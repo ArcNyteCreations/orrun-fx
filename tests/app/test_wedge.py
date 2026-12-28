@@ -43,7 +43,7 @@ def test_wedge_cooks_each_value_and_restores_the_original(app, tmp_path):
     w.resize(1200, 800)
     w.show()
     try:
-        w.load_preset("fluid_tank_gate", spacing=0.06, device="cpu")
+        w.load_preset("fluid_tank_gate", spacing=0.06)
         wait(app, lambda: w.engine.sim is not None and not w.busy and 0 in w.frames)
         name = w.engine.scene.rigid_boxes[0].name
         before = w.engine.get_object(name)["density"]
@@ -64,7 +64,7 @@ def test_escape_stops_a_wedge_and_restores(app, tmp_path):
     w = MainWindow(end_frame=12)
     w.show()
     try:
-        w.load_preset("fluid_tank_gate", spacing=0.06, device="cpu")
+        w.load_preset("fluid_tank_gate", spacing=0.06)
         wait(app, lambda: w.engine.sim is not None and not w.busy and 0 in w.frames)
         name = w.engine.scene.rigid_boxes[0].name
         before = w.engine.get_object(name)["density"]

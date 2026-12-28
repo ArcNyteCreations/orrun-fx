@@ -27,7 +27,7 @@ cooking again.
 Writes go through one background thread so a cook never waits on the disk (``flush()`` waits). A value waits
 ``settle_seconds`` (1 s) first, and a newer value of the same node at the same frame replaces it, so dragging a
 slider writes only where it stops. At exit, waiting values get a few seconds to be written. Nothing here
-imports Qt or Warp.
+imports Qt.
 """
 
 from __future__ import annotations

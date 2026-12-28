@@ -326,7 +326,6 @@ pins = { "orrunfx.paint.ai_local:BASE_MODEL" = "stabilityai/stable-diffusion-xl-
 "orrunfx.cloud.gpu_stamp" = "CI only: posts a GPU check's result as a GitHub commit status; downloads nothing"
 "orrunfx.audio.modal.objectfolder" = "developer tool: streams Stanford ObjectFolder recordings to tune sound materials; nothing is kept or shipped to users"
 "orrunfx.audio.modal.realimpact" = "developer tool (CI workflow sound-reference): downloads Stanford RealImpact objects into a dataset folder on the CI PC to tune sound materials; nothing is shipped to users"
-"orrunfx.cloud.render" = "installs Blender on a rented cloud GPU pod for renders, never on the user's PC"
 "orrunfx.components.fetch" = "the component downloader itself"
 "orrunfx.components.hf" = "the component downloader's Hugging Face side (file lists and model files)"
 "orrunfx.components.store" = "resolves GitHub release assets for components"
@@ -337,13 +336,13 @@ pins = { "orrunfx.paint.ai_local:BASE_MODEL" = "stabilityai/stable-diffusion-xl-
 "orrunfx.updates" = "Help > Check for Updates: reads this repository's GitHub release list to say whether a newer Orrastra is out; downloads nothing"
 
 # ---------------------------------------------------------------------------------------------------
-# Blender is optional: compositing, the reference renderer (Cycles) in tests, `orrunfx-blender` and hosts the InsideOut add-on. A Blender the user
+# Blender is optional: compositing, the reference renderer (Cycles) in the renderer's tests, and hosts the InsideOut add-on. A Blender the user
 # installed themselves is found (locate) and used as it is; setup only downloads Blender when there is none.
 
 [[component]]
 id = "blender"
 name = "Blender"
-purpose = "Optional. Used for compositing, as a reference renderer in tests and to run the InsideOut character add-on; Orrastra renders its own final frames with Orrastra Render. Found if you already have it."
+purpose = "Optional. Used for compositing, to check the files Orrastra writes and as a reference in the renderer's tests, and to run the InsideOut character add-on; Orrastra renders its own final frames with Orrastra Render. Found if you already have it."
 group = "Tools"
 product = "orrun-fx"
 required = false
@@ -357,7 +356,7 @@ bundle = false
 platforms = ["windows", "linux"]
 source = "url"
 approx_size = 400_000_000
-locate = "orrunfx.render.blender:installed"
+locate = "orrunfx.components.blender:installed"
 dest = "{components}/blender/5.3.1"
 env = { ORRUNFX_BLENDER = "{file:blender{exe}}" }
 

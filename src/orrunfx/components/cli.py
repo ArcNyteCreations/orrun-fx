@@ -17,6 +17,7 @@ import json
 import os
 import sys
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -137,11 +138,21 @@ def _head(url: str) -> tuple[int, dict]:
         return e.code, dict(e.headers or {})
 
 
+def _head_patiently(url: str) -> tuple[int, dict]:
+    """``_head``, asked again after 5 and 20 s while the server is only busy (429, 5xx): that says nothing about the file."""
+    for wait in (5, 20):
+        code, h = _head(url)
+        if code != 429 and code < 500:
+            return code, h
+        time.sleep(wait)
+    return _head(url)
+
+
 def check_file(url: str, size: int, sha256: str) -> str | None:
     """None when the server still has this exact file, else what is wrong. Follows redirects by hand so it
     can read Hugging Face's x-linked-size and x-linked-etag (the LFS sha256) on the first hop."""
     for _ in range(6):
-        code, h = _head(url)
+        code, h = _head_patiently(url)
         h = {k.lower(): v for k, v in h.items()}
         if "x-linked-etag" in h:
             etag = h["x-linked-etag"].strip('"')

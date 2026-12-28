@@ -33,7 +33,7 @@ def scripted(turns):
 @pytest.mark.usefixtures("vulkan")
 def test_harness_runs_tools_and_reports_clean(tmp_path):
     create = scripted([
-        [("new_scene", {"preset": "heavy_splash", "params": {"spacing": 0.1, "device": "cpu"}})],
+        [("new_scene", {"preset": "heavy_splash", "params": {"spacing": 0.1}})],
         [("step", {"frames": 1}), ("set_param", {"name": "block", "param": "density", "value": -5})],
         [("undo", {}), ("get_history", {})],
     ])

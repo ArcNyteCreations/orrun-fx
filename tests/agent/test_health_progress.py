@@ -18,7 +18,7 @@ from orrunfx.mcp.server import create_server
 
 def gate(**kw):
     e = Engine()
-    e.new_scene("fluid_tank_gate", spacing=0.1, device="cpu", **kw)
+    e.new_scene("fluid_tank_gate", spacing=0.1, **kw)
     return e
 
 
@@ -87,7 +87,7 @@ def test_mcp_clients_get_progress_notifications_and_no_ctx_argument():
         async with Client(create_server()) as c:
             tools = {t.name: t for t in (await c.list_tools()).tools}
             assert "ctx" not in tools["step"].input_schema.get("properties", {})
-            await c.call_tool("new_scene", {"preset": "fluid_tank_gate", "params": {"spacing": 0.1, "device": "cpu"}})
+            await c.call_tool("new_scene", {"preset": "fluid_tank_gate", "params": {"spacing": 0.1}})
             r = await c.call_tool("step", {"frames": 3}, progress_callback=on_progress)
             assert not r.is_error
             r = await c.call_tool("sim_health", {})

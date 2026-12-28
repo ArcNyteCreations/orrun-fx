@@ -13,7 +13,7 @@ def test_a_body_frozen_at_the_checkpoint_falls_on_after_a_resume():
     from orrunfx.scene.scene import RigidBox, Scene, Settings
 
     def sim():
-        s = Scene(settings=Settings(device="cpu"))
+        s = Scene(settings=Settings())
         s.rigid_boxes.append(RigidBox("crate", (0.0, 0.0, 5.0), (0.1, 0.1, 0.1)))
         out = Simulation(s)
         if type(out.solvers["rigid"]).__name__ != "SlangRigidSolver":

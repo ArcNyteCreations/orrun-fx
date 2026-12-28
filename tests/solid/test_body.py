@@ -58,7 +58,7 @@ class Slab:
 def scene_with_sheet(z=0.02):
     from orrunfx.scene.scene import Garment, Panel, Scene, Settings, Tank
 
-    s = Scene(settings=Settings(device="cpu"), garments=[Garment(
+    s = Scene(settings=Settings(), garments=[Garment(
         name="a", resolution=0.05, panels=[Panel(name="p", outline=[(0, 0), (0.3, 0), (0.3, 0.3), (0, 0.3)],
                                                  position=(-0.15, -0.15, z))])])
     s.tank = Tank(lo=(-5, -5, -5), hi=(5, 5, 5))  # walls far away: no ground plane under the skin
@@ -79,7 +79,7 @@ def test_pressure_from_impulses_is_force_over_area_and_capped():
 
 def test_resting_cloth_presses_its_weight_on_the_skin(solver_cls):
     c = solver_cls(substeps=12)
-    c.build(scene_with_sheet(), "cpu")
+    c.build(scene_with_sheet())
     body = Slab()
     for _ in range(24):  # one second: falls 2 cm and settles
         c.set_body_surface(body.body_surface())
@@ -95,7 +95,7 @@ def test_resting_cloth_presses_its_weight_on_the_skin(solver_cls):
 
 def test_take_turns_follows_a_rising_skin_without_passing_through(solver_cls):
     c = solver_cls(substeps=12)
-    c.build(scene_with_sheet(z=0.005), "cpu")
+    c.build(scene_with_sheet(z=0.005))
     body = Slab(speed=0.2)
     moves = take_turns(c, body, frames=6, substeps=12, rounds=2)
     assert len(moves) == 6

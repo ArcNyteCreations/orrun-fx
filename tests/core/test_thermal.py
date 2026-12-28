@@ -101,9 +101,6 @@ def test_snapshot_carries_model_temperatures_next_to_a_fire():
     """snapshot._thermal: a box beside hot gas gets samples and temperatures; no heat source, nothing is made."""
     import types
 
-    import pytest
-
-    pytest.importorskip("warp")
     from orrunfx.core import snapshot as S
 
     box = types.SimpleNamespace(name="crate", half_extents=(0.05, 0.05, 0.05))

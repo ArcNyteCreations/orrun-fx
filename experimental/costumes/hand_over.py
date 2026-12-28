@@ -27,7 +27,7 @@ def main(scene: str, folder: str) -> int:
     r = next(r for r in s.outfits if r["fit"])
     c, fit = worn.person(s, r), r["fit"]
     rest, tris = worn.at_rest(c)
-    np.savez_compressed(out / "body.npz", rest=rest.astype("f4"), posed=worn._skin_now(c, float(s.settings.fps), "cpu").astype("f4"), triangles=tris)
+    np.savez_compressed(out / "body.npz", rest=rest.astype("f4"), posed=worn._skin_now(c, float(s.settings.fps)).astype("f4"), triangles=tris)
     said = {"person": dict(zip(("age", "sex"), costume_gate.PEOPLE.get(r["character"].lower(), (None, None)), strict=True)) | {"weight": 0.5}, "package": str(c.package),
             "position": list(map(float, c.position)), "pose": fit["pose"], "garments": {}, "hardware": {}}  # fmt: skip
     for g in s.garments:

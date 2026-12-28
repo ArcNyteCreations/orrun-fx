@@ -200,40 +200,7 @@ def why(out: Path) -> None:
         r.close()
 
 
-def plate_twice(out: Path) -> None:
-    """The plate's first frames simulated twice, then twice with launches packed anew each time (as before they were made ready
-    once): whether two runs of one code agree on this card, to set beside how far the two codes are apart."""
-    import destruction_shots as DS
-    import numpy as np
-    from orrunfx.destruction.crumple import CrumpleSheets
-
-    got = []
-    ready = CrumpleSheets._round
-
-    def anew(self, dt):
-        self.__dict__.pop("_ready", None)
-        return ready(self, dt)
-
-    def run_it(e, *_a, **_k):
-        e.build()
-        e.step(2)
-        core = next(s.core for s in e.sim.solvers.values() if hasattr(getattr(s, "core", None), "tear"))
-        got.append((core.topology, len(core.faces), core.x.numpy().copy()))
-        return {}
-
-    DS._clip = run_it
-    for step in (ready, ready, anew, anew):
-        CrumpleSheets._round = step
-        DS.plate(out)
-    CrumpleSheets._round = ready
-    for name, (i, j) in {"ready_ready": (0, 1), "anew_anew": (2, 3), "ready_anew": (0, 2)}.items():
-        a, b = got[i], got[j]
-        same = a[2].shape == b[2].shape
-        print("PREP " + json.dumps({f"plate_{name}": {"changes": [a[0], b[0]], "triangles": [a[1], b[1]],
-                                                      "furthest_mm": round(float(np.abs(a[2] - b[2]).max()) * 1000, 4) if same else None}}), flush=True)
-
-
-CASES = {"plate_twice": plate_twice, "why": why, "wood": wood, "wall": clip("wall", (1, 2, 3, 8, 20, 30)), "plate": clip("plate", (1, 2, 4, 12))}
+CASES = {"why": why, "wood": wood, "wall": clip("wall", (1, 2, 3, 8, 20, 30)), "plate": clip("plate", (1, 2, 4, 12))}
 
 
 def main(argv: list[str]) -> int:

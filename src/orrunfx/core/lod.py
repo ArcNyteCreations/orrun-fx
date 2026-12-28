@@ -24,7 +24,7 @@ import numpy as np
 
 from . import native
 
-CHUNK = 1 << 16  # points per chunk (chunks.CHUNK; kept here so reading stores needs no Warp import)
+CHUNK = 1 << 16  # points per chunk
 
 FANOUT = 8  # smallest chunk: a chunk must hold at least one octree split
 
@@ -101,7 +101,7 @@ class PointLOD:
 
     def select(self, eye, fov_y: float, height_px: int, max_error_px: float = 1.0, budget: int | None = None,
                visible: np.ndarray | None = None) -> Selection:
-        """The level of each chunk for one view. ``visible`` (bool per chunk, e.g. from ChunkTable relevance)
+        """The level of each chunk for one view. ``visible`` (bool per chunk)
         leaves out chunks the view can't see; level -1 means not drawn."""
         if max_error_px <= 0:
             raise ValueError("max_error_px must be above 0")

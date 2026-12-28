@@ -374,7 +374,7 @@ def test_no_wind_blows_under_water(vulkan):
         sim.step()
         f = sim.solvers["force"]
         c = f._t.cols
-        F_, _ = f.on_bodies(c.transform.numpy(), c.half_extents.numpy(), np.zeros((1, 6)), c.mass.numpy())
+        F_, _ = f.on_bodies(c.transform, c.half_extents, np.zeros((1, 6)), c.mass)
         return F_[0, 0]
 
     dry, wet = crate(0.0), crate(0.32)
@@ -390,7 +390,7 @@ def test_a_breakable_in_one_piece_is_blown_as_one_box(vulkan):
         sim.step()
         f = sim.solvers["force"]
         c = f._t.cols
-        q, half, m = c.transform.numpy(), c.half_extents.numpy(), c.mass.numpy()
+        q, half, m = c.transform, c.half_extents, c.mass
         return f.on_bodies(q, half, np.zeros((len(q), 6)), m)[0][:, 0].sum(), len(q)
 
     whole, _ = push(rigid_boxes=[RigidBox("b", (0, 0, 1.0), (0.25,) * 3, density=600.0)])
@@ -420,7 +420,7 @@ def test_pieces_of_pieces_feel_what_their_breakable_feels(vulkan):
     for b in late:
         assert rows[b] == f.field.row(r.breakables[own[b]].name)
     c = f._t.cols
-    q, half, m = c.transform.numpy(), c.half_extents.numpy(), c.mass.numpy()
+    q, half, m = c.transform, c.half_extents, c.mass
     F_, _ = f.on_bodies(q, half, np.zeros((len(q), 6)), m)
     calm = [b for b in late if r.breakables[own[b]].name == "calm" and m[b] > 0]
     blown = [b for b in late if r.breakables[own[b]].name == "blown" and m[b] > 0]

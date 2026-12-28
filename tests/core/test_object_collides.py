@@ -4,7 +4,7 @@
 import numpy as np
 import pytest
 
-pytest.importorskip("orrunfx.fields.core.gpu")
+pytest.importorskip("slangpy")
 
 from orrunfx.core import scene_objects as SO
 from orrunfx.core.commands import CommandError, Engine

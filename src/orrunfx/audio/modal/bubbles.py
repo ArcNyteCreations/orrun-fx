@@ -6,14 +6,14 @@ Minnaert frequency (about 3.3 kHz x mm / r) for a few milliseconds, and its pitc
 rises a little as it nears the surface. A pour, a splash or a drip is thousands of
 them.
 
-1. :class:`BubbleRecorder` reads the fluid particles once per frame (a Warp kernel over
-   the solver's own neighbour grid) and scores each one for trapped air in the style of
+1. :class:`BubbleRecorder` reads the fluid particles once per frame (with the
+   compiled core's neighbour grid) and scores each one for trapped air in the style of
    Ihmsen et al. 2012: neighbours rushing towards each other (folding water) and fast
    moving water near the surface trap air. Scores become a bubble count per frame.
 2. Each new bubble gets a radius from the power law measured under breaking waves
    (Deane and Stokes 2002: r^-3/2 below the 1 mm Hinze scale, r^-10/3 above), a random
    time within the frame, and a position.
-3. :func:`render_bubbles` rings every bubble in a Warp kernel: Minnaert pitch with the
+3. :func:`render_bubbles` rings every bubble in the compiled core: Minnaert pitch with the
    surface-tension correction, damping from van den Doel 2005, a rising chirp, and a
    level from the bubble's volume pulsation.
 
@@ -26,7 +26,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
-import warp as wp
+
+from ...core import native
 
 RHO_WATER = 1000.0
 GAMMA_AIR = 1.4
@@ -87,35 +88,6 @@ class Bubbles:
 # -- trapped-air potential (device) ---------------------------------------------------------
 
 
-@wp.kernel
-def _air_potential(
-    grid: wp.uint64, x: wp.array[wp.vec3], v: wp.array[wp.vec3], h: float, surface_neighbours: float,
-    pot: wp.array[float], neigh: wp.array[float],
-):  # fmt: skip
-    i = wp.tid()
-    xi = x[i]
-    vi = v[i]
-    ta = float(0.0)
-    count = float(0.0)
-    q = wp.hash_grid_query(grid, xi, h)
-    for j in q:
-        if j == i:
-            continue
-        d = xi - x[j]
-        r = wp.length(d)
-        if r >= h or r < 1.0e-9:
-            continue
-        w = 1.0 - r / h
-        count = count + 1.0
-        dv = vi - v[j]
-        s = wp.length(dv)
-        if s > 1.0e-6:
-            # water moving towards its neighbours (folding over itself) traps air; sliding past does not
-            ta = ta + s * (1.0 - wp.dot(dv / s, d / r)) * w
-    pot[i] = ta
-    neigh[i] = count
-
-
 @dataclass
 class EntrainmentSettings:
     rate: float = 4000.0  # bubbles per second per particle at full trapped-air and energy scores
@@ -143,17 +115,12 @@ def entrainment_at(spacing: float, seed: int = 0) -> EntrainmentSettings:
 class Particles:
     """One frame of a liquid's particles, as :class:`BubbleRecorder` reads them."""
 
-    def __init__(self, spacing: float, extent: np.ndarray, device: str):
-        wp.init()
-        self.h, self.device = 2.0 * spacing, device
-        dims = [int(np.clip(np.ceil(e / self.h), 8, 128)) for e in extent]
-        self.grid = wp.HashGrid(*dims, device=device)
-        self.n, self.x, self.v = 0, None, None
+    def __init__(self, spacing: float):
+        self.h = 2.0 * spacing
+        self.x = self.v = np.zeros((0, 3))
 
     def set(self, x: np.ndarray, v: np.ndarray):
-        self.n = len(x)
-        self.x = wp.array(x.astype(np.float32), dtype=wp.vec3, device=self.device)
-        self.v = wp.array(v.astype(np.float32), dtype=wp.vec3, device=self.device)
+        self.x, self.v = np.ascontiguousarray(x, np.float64), np.ascontiguousarray(v, np.float64)
 
 
 def liquid_top(x: np.ndarray, lo: np.ndarray, hi: np.ndarray, spacing: float) -> float | None:
@@ -167,8 +134,8 @@ def liquid_top(x: np.ndarray, lo: np.ndarray, hi: np.ndarray, spacing: float) ->
 class WaterRecorder:
     """Bubbles of the simulation's Water (solvers/liquid.py), which can pour in, drain and fall away while it runs."""
 
-    def __init__(self, water, seed: int = 0, device: str = "cpu"):
-        self.water, self.cfg, self.device = water, entrainment_at(2 * water.particle_radius(), seed), device
+    def __init__(self, water, seed: int = 0):
+        self.water, self.cfg = water, entrainment_at(2 * water.particle_radius(), seed)
         self.spacing = 2 * water.particle_radius()
         self._body = np.zeros((0, 3))  # the water without its spray
         self._parts: Particles | None = None
@@ -185,7 +152,7 @@ class WaterRecorder:
         if len(x) < 8:
             return
         if self._parts is None or self._rec is None:
-            self._parts = Particles(self.spacing, np.ptp(x, axis=0) + 4 * self.spacing, self.device)
+            self._parts = Particles(self.spacing)
             self._rec = BubbleRecorder(self._parts, self.cfg)
         self._parts.set(x, v)
         self._rec._interior = None  # the interior neighbour count of this frame
@@ -209,24 +176,16 @@ class BubbleRecorder:
         self.cfg = settings or EntrainmentSettings()
         self.rng = np.random.default_rng(self.cfg.seed)
         self.bubbles = Bubbles()
-        dev = fluid.device
-        self._pot = wp.zeros(fluid.n, dtype=float, device=dev)
-        self._neigh = wp.zeros(fluid.n, dtype=float, device=dev)
         self._interior = None
 
     def scores(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """(trapped-air score, kinetic-energy score, is-surface) per particle, scores in [0, 1]."""
         f, c = self.fluid, self.cfg
-        if self._pot.shape[0] != f.n:  # particle counts can change (baked liquids from other solvers)
-            self._pot = wp.zeros(f.n, dtype=float, device=f.device)
-            self._neigh = wp.zeros(f.n, dtype=float, device=f.device)
-        f.grid.build(f.x, f.h)
-        wp.launch(_air_potential, f.n, [f.grid.id, f.x, f.v, f.h, c.surface_fraction, self._pot, self._neigh], device=f.device)
-        pot, neigh = self._pot.numpy(), self._neigh.numpy()
+        # water moving towards its neighbours (folding over itself) traps air; sliding past does not
+        pot, neigh = native.core("water_folding").water_folding(f.x, f.v, f.h)
         if self._interior is None:
             self._interior = float(np.percentile(neigh, 90)) or 1.0  # the first frame is the calm block
-        v = f.v.numpy()
-        ke = 0.5 * (v * v).sum(1)
+        ke = 0.5 * (f.v * f.v).sum(1)
         ta = np.clip((pot - c.ta_min) / (c.ta_max - c.ta_min), 0.0, 1.0)
         ks = np.clip((ke - c.ke_min) / (c.ke_max - c.ke_min), 0.0, 1.0)
         surface = neigh < c.surface_fraction * self._interior
@@ -244,7 +203,7 @@ class BubbleRecorder:
         if total == 0:
             return Bubbles()
         idx = np.repeat(np.arange(len(counts)), counts)
-        pos = self.fluid.x.numpy()[idx].astype(np.float64)
+        pos = self.fluid.x[idx]
         b = Bubbles(time - dt + self.rng.random(total) * dt, sample_radii(total, self.rng), pos,
                     np.full(total, self.cfg.excitation))  # fmt: skip
         self.bubbles = self.bubbles.extend(b)
@@ -273,31 +232,6 @@ def entry_bubbles(time: float, position, speed: float, mass: float, size: float,
 # -- rendering -------------------------------------------------------------------------------
 
 
-@wp.kernel
-def _ring_bubbles(
-    t0: wp.array[float], f0: wp.array[float], decay: wp.array[float], chirp: wp.array[float], amp: wp.array[float],
-    rate: float, n_samples: int, out: wp.array[float],
-):  # fmt: skip
-    b = wp.tid()
-    start = t0[b] * rate
-    i0 = int(wp.ceil(start))
-    if i0 >= n_samples:
-        return
-    if i0 < 0:
-        i0 = 0
-    # ring until 60 dB down
-    length = int(6.91 / decay[b] * rate) + 1
-    w0 = 2.0 * wp.pi * f0[b]
-    for k in range(length):
-        i = i0 + k
-        if i >= n_samples:
-            return
-        t = float(i) / rate - t0[b]
-        # frequency rises linearly: f(t) = f0 (1 + chirp t); phase is its integral
-        phase = w0 * (t + 0.5 * chirp[b] * t * t)
-        wp.atomic_add(out, i, amp[b] * wp.exp(-decay[b] * t) * wp.sin(phase))
-
-
 def bubble_pressure_amplitude(r, excitation, distance: float = 1.0, rho: float = RHO_WATER):
     """Peak pressure (Pa) at ``distance`` of a bubble whose wall swings by ``excitation * r``.
 
@@ -311,25 +245,19 @@ def bubble_pressure_amplitude(r, excitation, distance: float = 1.0, rho: float =
 
 
 def render_bubbles(bubbles: Bubbles, n_samples: int, rate: int = 48_000, distance: float = 1.0,
-                   water_to_air: float = 0.03, chirp: float = 0.1, device: str = "cpu") -> np.ndarray:  # fmt: skip
+                   water_to_air: float = 0.03, chirp: float = 0.1) -> np.ndarray:  # fmt: skip
     """Pressure (Pa) of all the bubbles, heard in the air ``distance`` m away.
 
     ``water_to_air`` is the fraction of the underwater pressure that reaches a listener above the
     surface (sound crossing the water-air boundary loses most of its level; this one number stands
     in for that and is tuned by ear). ``chirp`` is the pitch rise per unit decay (van den Doel's xi).
     """
-    out = wp.zeros(max(n_samples, 1), dtype=float, device=device)
     if len(bubbles) == 0 or n_samples <= 0:
-        return out.numpy()[:n_samples]
+        return np.zeros(max(n_samples, 0), np.float32)
     r = bubbles.radius
     f0 = minnaert_hz(r)
     keep = (f0 < 0.45 * rate) & (bubbles.time < n_samples / rate)
-    if not keep.any():
-        return out.numpy()[:n_samples]
     d = bubble_decay(r)
     a = bubble_pressure_amplitude(r, bubbles.excitation, distance) * water_to_air
-    f32 = lambda x: wp.array(np.ascontiguousarray(x[keep], dtype=np.float32), dtype=float, device=device)  # noqa: E731
-    wp.launch(_ring_bubbles, int(keep.sum()),
-              [f32(bubbles.time), f32(f0), f32(d), f32(chirp * d), f32(a), float(rate), int(n_samples), out],
-              device=device)  # fmt: skip
-    return out.numpy()
+    rows = np.stack([bubbles.time, f0, d, chirp * d, a], 1)[keep]
+    return native.core("ring_bubbles").ring_bubbles(rows, float(rate), int(n_samples)).astype(np.float32)

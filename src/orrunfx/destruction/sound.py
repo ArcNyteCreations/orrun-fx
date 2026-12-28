@@ -120,7 +120,7 @@ def metal_sound(scene, solver, frames: dict, out_dir: str | Path, max_modes: int
 
     out = {}
     for sh in solver.sheets:
-        dent = solver.core.dent(sh.name)
+        dent = solver.dent(sh.name)
         if dent["total_fold"] <= 1e-3:
             out[sh.name] = {"files": [], "silent": True}
             continue

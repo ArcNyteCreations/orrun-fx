@@ -19,7 +19,7 @@ def _run(frames=6, sources=None, **dom):
     kw = {"voxel_size": 0.05, "vorticity": 0.0, "cooling": 0.0, "max_steps": 16, **dom}
     if sources is None:
         sources = [GasSource("s", center=(0, 0, 0.3), size=(0.15,) * 3, temperature=400.0, end=2)]
-    sc = Scene(settings=Settings(device="cpu"))
+    sc = Scene(settings=Settings())
     sc.add(GasDomain("air", lo=(-1, -1, 0), hi=(1, 1, 3), **kw))
     for s in sources:
         sc.add(s)

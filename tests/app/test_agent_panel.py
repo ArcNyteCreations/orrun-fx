@@ -48,7 +48,7 @@ def agent(app, fn):
 def window(app, tmp_path, undrawn_water):
     w = MainWindow(end_frame=48)
     w.show()
-    w.load_preset("fluid_tank_gate", spacing=0.08, device="cpu")
+    w.load_preset("fluid_tank_gate", spacing=0.08)
     wait(app, lambda: w.engine.sim is not None and not w.busy and 0 in w.frames)
     w.start_agent_link(path=tmp_path / "live.json")
     yield w, live.find_live(tmp_path / "live.json")

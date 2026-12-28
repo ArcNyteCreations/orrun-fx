@@ -38,7 +38,7 @@ async def _agent_session(tmp_path):
 
         arm = stub_arm_package(tmp_path / "chars")
         await call("new_scene")
-        await call("set_settings", params={"fps": 24.0, "device": "cpu"})
+        await call("set_settings", params={"fps": 24.0})
         keys = [{"time": 0.0, "pose": {}}, {"time": 0.5, "pose": {ELBOW: [0.0, 0.0, 70.0]}}]
         await call("create_object", kind="character", name="hero", params={"package": arm, "keys": keys})
         await call("build")
@@ -122,7 +122,6 @@ def test_character_alone_steps_and_resets(tmp_path):
     e = Engine()
     arm = stub_arm_package(tmp_path)
     e.new_scene()
-    e.set_settings(device="cpu")
     e.create_object("character", "a", package=arm)
     e.build()
     e.step(3)
@@ -136,7 +135,6 @@ def test_the_skin_follows_the_pose_and_the_place(tmp_path):
     e = Engine()
     arm = stub_arm_package(tmp_path)
     e.new_scene()
-    e.set_settings(device="cpu")
     e.create_object("character", "a", package=arm, position=[1.0, 0.0, 0.0],
                     keys=[{"time": 0.0, "pose": {}}, {"time": 0.25, "pose": {ELBOW: [0, 0, 60]}}])
     e.build()

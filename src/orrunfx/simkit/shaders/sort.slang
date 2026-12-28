@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A stable LSD radix sort of (uint key, uint value) pairs for the sims (Warp's radix_sort_pairs).
+// A stable LSD radix sort of (uint key, uint value) pairs for the sims.
 // Deterministic: integer arithmetic only, fixed tile order, no float or unordered atomics.
 // Replay kernels (simkit/vkreplay.py): one push-constant struct each; simkit/prims.py records the passes.
 //

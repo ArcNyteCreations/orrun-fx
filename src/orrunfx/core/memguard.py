@@ -3,7 +3,7 @@
 
 When RAM runs out, the system kills the biggest process (Linux) or the app crashes on a failed allocation
 (Windows), and the work since the last save is gone. A GPU out of memory fails a kernel launch the same way.
-The guard is asked once a frame (cheap: a few system calls) and answers with a reason to stop while there
+The guard is asked once a frame (cheap: a few system calls, and the graphics card every few seconds) and answers with a reason to stop while there
 is still room to write a checkpoint:
 
 - free system RAM below ``reserve`` (default: ``ORRUNFX_RAM_RESERVE_GB``, 0 for none, else 1 GB or 5% of RAM, whichever is
@@ -18,10 +18,14 @@ from __future__ import annotations
 
 import ctypes
 import os
+import shutil
+import subprocess
 import sys
+import time
 from dataclasses import dataclass
 
 GB = 1 << 30
+VRAM_EVERY = 5.0  # [s] between two looks at the graphics card's memory (nvidia-smi takes a moment)
 
 
 def system_memory() -> tuple[int, int]:
@@ -72,15 +76,29 @@ def process_rss() -> int:
         return 0
 
 
-def free_vram(device: str) -> int | None:
-    if not str(device).startswith("cuda"):
+def free_vram_mb(adapter: str | None = None) -> tuple[float, float] | None:
+    """(free, total) MB of the GPU named ``adapter`` (the only one when no name is given), from ``nvidia-smi``; None where
+    that can't tell (no NVIDIA tool, no GPU of that name: another card's memory says nothing about this one). Runs a program: call it off the window's thread."""
+    exe = shutil.which("nvidia-smi")
+    if exe is None:
         return None
     try:
-        import warp as wp
-
-        return int(wp.get_device(device).free_memory)
-    except Exception:  # noqa: BLE001 - no driver or an old Warp: no reading
+        out = subprocess.run([exe, "--query-gpu=name,memory.free,memory.total", "--format=csv,noheader,nounits"],
+                             capture_output=True, text=True, timeout=5.0,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+    except (OSError, subprocess.SubprocessError):
         return None
+    rows = []
+    for line in out.splitlines():
+        parts = [x.strip() for x in line.split(",")]
+        if len(parts) == 3:
+            try:
+                rows.append((parts[0], float(parts[1]), float(parts[2])))
+            except ValueError:
+                continue
+    named = [r for r in rows if adapter and r[0] and (r[0] in adapter or adapter in r[0])]
+    pick = named[0] if named else (rows[0] if len(rows) == 1 and not adapter else None)
+    return None if pick is None else (pick[1], pick[2])
 
 
 @dataclass
@@ -88,7 +106,8 @@ class MemoryGuard:
     reserve: int | None = None  # free RAM to keep, bytes
     rss_limit: int | None = None  # most this process may hold, bytes
     vram_reserve: int = 512 << 20
-    device: str = "cpu"
+    adapter: str | None = None  # the sims' graphics card; None: they run on the processor
+    _vram: tuple[float, float | None] = (-1e9, None)  # when it was last asked, MB free then
 
     def __post_init__(self):
         if self.reserve is None:
@@ -106,7 +125,10 @@ class MemoryGuard:
             rss = process_rss()
             if rss > self.rss_limit:
                 return f"the simulation uses {rss / GB:.2f} GB, over its limit of {self.rss_limit / GB:.2f} GB"
-        vram = free_vram(self.device)
-        if vram is not None and vram < self.vram_reserve:
-            return f"only {vram / GB:.2f} GB of GPU memory left on {self.device}"
+        if self.adapter is not None and time.monotonic() - self._vram[0] > VRAM_EVERY:
+            got = free_vram_mb(self.adapter)
+            self._vram = (time.monotonic(), None if got is None else got[0])
+        vram = self._vram[1]
+        if vram is not None and vram * 2**20 < self.vram_reserve:
+            return f"only {vram / 1024:.2f} GB of GPU memory left on {self.adapter}"
         return None

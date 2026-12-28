@@ -15,7 +15,7 @@ CHECKS = 10
 
 @pytest.fixture(scope="module")
 def gate_run():
-    engine, stats, track, _ = asyncio.run(run_gate(seconds=3.5, device="cpu", resolution=0.04))
+    engine, stats, track, _ = asyncio.run(run_gate(seconds=3.5, resolution=0.04))
     return engine, stats, track
 
 
@@ -44,7 +44,7 @@ def test_cloth_and_rigid_two_way():
     from orrunfx.core.simulation import Simulation
     from orrunfx.scene.scene import Garment, Panel, RigidBox, Scene, Settings
 
-    s = Scene(settings=Settings(device="cpu"))
+    s = Scene(settings=Settings())
     s.rigid_boxes.append(RigidBox("crate", (0, 0, 0.2), (0.2, 0.2, 0.2), density=300.0))
     s.garments.append(Garment("sheet", [Panel("p", [(-0.15, -0.15), (0.15, -0.15), (0.15, 0.15), (-0.15, 0.15)],
                                               position=(0, 0, 0.45), material="denim")], resolution=0.05, sew_time=0.0))  # fmt: skip

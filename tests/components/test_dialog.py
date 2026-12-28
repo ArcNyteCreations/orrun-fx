@@ -117,7 +117,7 @@ def test_stop_keeps_the_partial_download(app, home, server, monkeypatch):
 
 
 def test_users_own_blender_shows_as_found(app, home, tmp_path, monkeypatch):
-    from orrunfx.render import blender
+    from orrunfx.components import blender
 
     own = tmp_path / "Blender" / ("blender" + manifest.platform_tokens()["exe"])
     own.parent.mkdir()

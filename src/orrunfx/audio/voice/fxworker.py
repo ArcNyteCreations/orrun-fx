@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The voice FX process: runs a voice effects chain (fx.py) away from Warp.
+"""The voice FX process: runs a voice effects chain (fx.py) away from the app.
 
-pedalboard (Spotify, with JUCE) and Praat are licensed GPL-3 only. Warp's native library links NVIDIA parts
-under NVIDIA's own licence, which Orrastra's GPL exception covers for our code but cannot cover for theirs. So
-the two never load in the same process (docs/LICENSING.md): a process that has Warp or Newton loaded calls
-``run_isolated``, which starts this module (``orrunfx.exe --voicefx DIR`` in the installed app,
-``python -m orrunfx.audio.voice.fxworker DIR`` from source), hands it the take and the chain through files in
-DIR, and reads the result back. This process refuses to import Warp or Newton.
+pedalboard (Spotify, with JUCE) and Praat are licensed GPL-3 only. PyTorch's CUDA builds carry NVIDIA parts under
+NVIDIA's own licence, which Orrastra's GPL exception covers for our code but cannot cover for theirs. So the two never
+load in the same process (docs/LICENSING.md): ``fx.apply`` calls ``run_isolated``, which starts this module
+(``orrunfx.exe --voicefx DIR`` in the installed app, ``python -m orrunfx.audio.voice.fxworker DIR`` from source), hands
+it the take and the chain through files in DIR, and reads the result back. This process refuses to import PyTorch.
 """
 
 from __future__ import annotations
@@ -34,7 +33,7 @@ TIMEOUT_S = 900  # a long take through the heaviest chain is well under a minute
 
 
 class _Refuse(importlib.abc.MetaPathFinder):
-    """Makes ``import warp`` / ``import newton`` fail in this process, so nothing slips in by a side import."""
+    """Makes ``import torch`` fail in this process, so nothing slips in by a side import."""
 
     def find_spec(self, name, path=None, target=None):  # noqa: ARG002 - the finder protocol
         if name.split(".", 1)[0] in NO_GPL_NEIGHBOURS:
@@ -120,8 +119,6 @@ def main(argv: list[str] | None = None) -> int:
     from . import fx
 
     try:
-        if fx.shares_process_with_warp():
-            raise RuntimeError("Warp is already loaded in the voice FX process")
         job = json.loads((folder / "job.json").read_text(encoding="utf-8"))
         if job["engine"] not in ENGINE_ORDER:
             raise FxError(f"unknown voice engine {job['engine']!r}")

@@ -43,7 +43,7 @@ def test_record_and_write(tmp_path):
 
 
 def test_quaternion_order(tmp_path):
-    # Warp stores quaternions as (x, y, z, w); USD's quatf is (w, x, y, z)
+    # Our arrays hold quaternions as (x, y, z, w); USD's quatf is (w, x, y, z)
     from pxr import Usd
 
     sim, rec = FakeSim(scene()), CacheRecorder()

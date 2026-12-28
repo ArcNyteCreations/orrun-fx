@@ -23,7 +23,7 @@ F = P.SPECS["liquid_body"]
 @st.composite
 def scenes(draw):
     e = Engine()
-    e.set_settings(device="cpu", fps=draw(st.floats(6, 240)), gravity=draw(in_range(P.SPECS["settings"]["gravity"])),
+    e.set_settings(fps=draw(st.floats(6, 240)), gravity=draw(in_range(P.SPECS["settings"]["gravity"])),
                    seed=draw(st.integers(0, 2**32 - 1)))
     size = draw(st.lists(st.floats(0.3, 1.2), min_size=3, max_size=3))
     if draw(st.booleans()):

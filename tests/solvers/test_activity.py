@@ -6,14 +6,11 @@ import time
 
 import numpy as np
 import pytest
-import warp as wp
 from orrunfx_testing import check_speed
 
 from orrunfx.core.activity import DORMANT, IN_VIEW, INFLUENCING, relevance
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import GasDomain, GasSource, RigidBox, Scene, Settings
-
-wp.config.quiet = True
 
 
 def view(eye, target, fov=50.0, near=0.1, far=200.0) -> np.ndarray:
@@ -52,7 +49,7 @@ def test_relevance_in_view_influencing_and_dormant():
 
 
 def villages(**settings) -> Scene:
-    s = Scene(settings=Settings(device="cpu", **settings))
+    s = Scene(settings=Settings(**settings))
     for v, x0 in (("a", 0.0), ("b", 100.0)):
         for i in range(3):
             s.rigid_boxes.append(RigidBox(f"{v}{i}", (x0 + 0.5 * i, 0.0, 2.0 + 0.3 * i), (0.1, 0.1, 0.1)))

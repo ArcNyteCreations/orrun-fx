@@ -309,7 +309,7 @@ class ContactRecorder:
 
 
 def _quat_rotate_inv(q: np.ndarray, v: np.ndarray) -> np.ndarray:
-    """Rotate world vector v into the frame of Warp quaternion q (x, y, z, w)."""
+    """Rotate world vector v into the frame of quaternion q (x, y, z, w)."""
     xyz, w = q[:3], q[3]
     t = 2.0 * np.cross(-xyz, v)
     return v + w * t + np.cross(-xyz, t)
