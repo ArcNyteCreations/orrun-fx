@@ -25,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, NamedTuple
 
 import numpy as np
-from PySide6.QtCore import QEvent, QPointF, Qt, Signal
+from PySide6.QtCore import QEvent, QPointF, Qt
 from PySide6.QtGui import QPainter, QPen
 
 from ..assembly import edit as E
@@ -38,6 +38,7 @@ from ..assembly.view import spread
 from ..core import scene_objects as SO
 from .draw_modes import PICK_PX, DrawMode
 from .sculpt_mode import col, hit
+from .ui_results import UiResults
 
 log = logging.getLogger(__name__)
 
@@ -87,8 +88,6 @@ class PartsMode(DrawMode):
                       Qt.Key.Key_BracketRight, Qt.Key.Key_A})
     TYPING = frozenset({*(Qt.Key(k) for k in range(Qt.Key.Key_0, Qt.Key.Key_9 + 1)), Qt.Key.Key_Period, Qt.Key.Key_Comma, Qt.Key.Key_X,
                         Qt.Key.Key_Backspace, Qt.Key.Key_Return, Qt.Key.Key_Enter})
-    checked = Signal(int, object)  # a check that ran beside the window: its number, what it found
-    cored = Signal(str, object)
 
     def __init__(self, win):
         super().__init__(win)
@@ -113,12 +112,11 @@ class PartsMode(DrawMode):
         self.asked = self.answered = 0  # numbers of the checks sent off and come back
         self._todo: list[tuple[str, dict]] = []  # edits waiting for the Field Parts node to be made
         self._pool = ThreadPoolExecutor(1, thread_name_prefix="parts")
+        self.results = UiResults(self, "parts")
         self._b: Build | None = None
         self._outlines: dict[tuple, np.ndarray] = {}
         self._core_of = ""
         self._shift = False
-        self.checked.connect(self._checked)
-        self.cored.connect(self._cored)
 
     # -- entering and leaving ----------------------------------------------------------------------------------------
     def enter(self) -> bool:
@@ -294,16 +292,15 @@ class PartsMode(DrawMode):
             except Exception as e:  # noqa: BLE001 - what the check can't measure is said, not hidden
                 log.warning("fit check: %s", e, exc_info=not isinstance(e, AssemblyError))
                 got = {"gaps": [], "swings": {}, "findings": [], "error": str(e)}
-            self._emit(self.checked, n, got)
+            self.results.post(self._checked, n, got)
 
         self._pool.submit(run)
 
-    @staticmethod
-    def _emit(signal, *what) -> None:
-        try:
-            signal.emit(*what)
-        except RuntimeError:  # the window closed meanwhile
-            pass
+    def shutdown(self) -> None:
+        """The window closes: it doesn't wait for what is still being measured, and that lands nowhere."""
+        self.asked += 1  # a check that has not begun has nothing to do
+        self.results.close()
+        self._pool.shutdown(wait=False, cancel_futures=True)
 
     def _checked(self, n: int, got) -> None:
         self.answered = max(self.answered, n)
@@ -434,7 +431,7 @@ class PartsMode(DrawMode):
             except Exception as e:  # noqa: BLE001 - a hull thinner than the parts has no inside to show
                 log.info("no hull behind the parts: %s", e)
                 live = None
-            self._emit(self.cored, key, live)
+            self.results.post(self._cored, key, live)
 
         self._pool.submit(run)
 
