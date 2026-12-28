@@ -45,7 +45,7 @@ Steel held at one end, straight in the new solver, on a processor (8 small steps
 
 So metal needs the coarse level on, and then no more small steps than cloth. The old engine takes 6,144 a frame for the blade.
 
-Lasting shape (tests/solid/test_metal.py): a strip pulled 5.6 % longer keeps all but stress / E of it and gets narrower as metal does (1 %); bent at
+Lasting shape (tests/solid/test_metal_sheet_physics.py): a strip pulled 5.6 % longer keeps all but stress / E of it and gets narrower as metal does (1 %); bent at
 0.8 of its plastic moment it springs back to zero, at 1.2 it keeps a 51 mm bend.
 
 The 32 kg ram at 6 m/s on the 0.6 m plate, 2 mm steel (the old test's scene; lavapipe, 1.9 s a frame at 24 small steps):
