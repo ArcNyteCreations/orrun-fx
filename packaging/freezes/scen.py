@@ -77,6 +77,26 @@ def s_modes(S):
     yield "sculpt stroke 1", lambda: S.drag((.45, .5), (.55, .5)), None
     yield "sculpt stroke 2", lambda: S.drag((.45, .52), (.55, .52)), None
     yield "sculpt off", lambda: w.edit_mode.set_mode("object"), None
+def s_sculpt(S):
+    w = S.w
+    yield "sphere", lambda: node(S, "field_sphere", "ball", {"radius": .3}), None
+    yield "sculpt on", lambda: print("  entered:", w.edit_mode.set_mode("sculpt"), w.edit_mode.mode), None
+    for k in (1, 2, 3): yield f"sculpt stroke {k}", lambda k=k: S.drag((.45, .45 + .03 * k), (.55, .5)), None
+    yield "undo stroke", lambda: w.act_undo.trigger(), None
+    yield "sculpt off", lambda: w.edit_mode.set_mode("object"), None
+def s_files(S):
+    """A big model file (FZ_BIG, an .obj): as a prop, as a scene file, saved, opened again."""
+    w = S.w; p = os.environ["FZ_BIG"]
+    yield "import prop", lambda: w.import_prop(p), None
+    yield "save", lambda: w.send("save_scene", path=S.tmp + "/f.orrun"), None
+    yield "new", lambda: w.send("new_scene"), None
+    yield "import scene file", lambda: w.import_scene_file(p), None
+    yield "new again", lambda: w.send("new_scene"), None
+    yield "open it again", lambda: w.send("load_scene", path=S.tmp + "/f.orrun"), None
+def s_places2(S):
+    for p in ("cottage_interior", "old_ruin", "night_lake", "cave"):
+        yield f"open place {p}", lambda p=p: S.w.load_preset(p), None
+        yield f"look around {p}", lambda: S.drag((.3, .5), (.7, .5), Qt.MiddleButton), 3
 def s_terrain(S):
     w = S.w
     yield "new land", lambda: w.send("terrain_start", preset=__import__("orrunfx.terrain.presets",fromlist=["x"]).PRESETS.__iter__().__next__()) , None
