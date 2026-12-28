@@ -87,7 +87,7 @@ class PartsBox(_Box):
             ("mirror_z", "Mirror Z", "Copies the picked parts to the other side, up and down", lambda: self._mirror("z")),
             ("remove", "Delete", "Takes the picked parts out  (X)", mode.remove),
         ):
-            b = StageButton(word, tip)
+            b = StageButton(word, tip, self.acts)  # never without a parent: shown so, it is a window for a moment (crashed on Windows)
             b.setObjectName(f"parts_{key}")
             b.clicked.connect(lambda _=False, fn=fn: fn())
             self.buttons[key] = b

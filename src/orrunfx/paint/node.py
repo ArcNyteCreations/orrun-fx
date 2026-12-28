@@ -799,7 +799,9 @@ def _reach(strokes: list, mapper) -> np.ndarray:
 
 
 def content_key(field, stack: str, resolution: int, detail: int = 0) -> str:
-    h = hashlib.sha256()
+    from ..unified import bricks
+
+    h = hashlib.sha256(f"bricks{bricks.VERSION}|".encode())  # a store kept from before a format change is made again
     h.update(field.key().encode() if callable(getattr(field, "key", None)) else str(field.key).encode())
     h.update(json.dumps(json.loads(stack or "[]"), sort_keys=True).encode())
     h.update(str(int(resolution)).encode())

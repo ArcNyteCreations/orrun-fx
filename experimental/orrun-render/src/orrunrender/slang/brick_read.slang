@@ -31,7 +31,7 @@ public interface IBricks
     uint ix_slot(int b);        // per level-0 brick row: edge slot or BR_NONE
     uint ix_bits(int i);        // 16 words a slot
     uint ix_first(int slot);    // first record of a slot
-    int edge_head(int e);       // count | concave << 2
+    int edge_head(int e);       // count | concave << 2 | saddle << 3
     float4 edge_plane(int i);   // 3 per record: unit normal, offset in cells
 };
 
@@ -182,6 +182,15 @@ public float2 edge_planes_value<D : IBricks>(D d, int e, float3 rel)
     int concave = (h >> 2) & 1;
     float best = plane_at(d, e, 0, rel);
     int kb = 0;
+    if ((h & 8) != 0)  // a saddle corner: plane 0 against the other two, which combine the other way
+    {
+        float v = plane_at(d, e, 1, rel);
+        float v2 = plane_at(d, e, 2, rel);
+        int k = 1;
+        if ((concave == 1 && v2 > v) || (concave == 0 && v2 < v)) { v = v2; k = 2; }
+        if ((concave == 1 && v < best) || (concave == 0 && v > best)) { best = v; kb = k; }
+        return float2(best, float(kb));
+    }
     for (int k = 1; k < 3; k++)
     {
         if (k < cnt)
@@ -254,6 +263,25 @@ public float solid_distance<D : IBricks>(D d, int e, int cnt, float3 rel, float 
     return best;
 }
 
+// outside the wedge where both plane values are negative (c: the normals' cosine): the distance to it
+float wedge_distance(float ei, float ej, float c)
+{
+    float s2 = 1.0 - c * c;
+    float a = ei - c * ej, b = ej - c * ei;
+    if (s2 > 1.0e-4 && a > 0.0 && b > 0.0) return sqrt(max((a * ei + b * ej) / s2, 0.0));
+    return max(ei, ej);
+}
+
+// a saddle corner's distance, exact on both sides (bricks._saddle_distance); sg -1 for a min record
+float saddle_distance<D : IBricks>(D d, int e, float3 rel, float sg)
+{
+    float3 v = sg * float3(plane_at(d, e, 0, rel), plane_at(d, e, 1, rel), plane_at(d, e, 2, rel));
+    float3 n0 = pn(d, e, 0), n1 = pn(d, e, 1), n2 = pn(d, e, 2);
+    if (max(v.x, min(v.y, v.z)) > 0.0)
+        return sg * min(wedge_distance(v.x, v.y, dot(n0, n1)), wedge_distance(v.x, v.z, dot(n0, n2)));
+    return sg * max(v.x, -wedge_distance(-v.y, -v.z, dot(n1, n2)));
+}
+
 // (distance in cells, active plane) of edge record e at rel
 public float2 edge_value<D : IBricks>(D d, int e, float3 rel)
 {
@@ -261,6 +289,7 @@ public float2 edge_value<D : IBricks>(D d, int e, float3 rel)
     int cnt = max(h & 3, 1);
     int concave = (h >> 2) & 1;
     float2 pv = edge_planes_value(d, e, rel);
+    if ((h & 8) != 0) return float2(saddle_distance(d, e, rel, concave == 1 ? -1.0 : 1.0), pv.y);
     if ((pv.x > 0.0) == (concave == 1)) return pv;
     float sg = concave == 1 ? -1.0 : 1.0;
     return float2(sg * solid_distance(d, e, cnt, rel, sg), pv.y);

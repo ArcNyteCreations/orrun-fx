@@ -536,7 +536,8 @@ live number, so there is nothing to repair. The scope:
   Groove guided by thin walls or by a plane.
 - **Live dimensions** (built): every tool drag shows a small tag beside the cursor (and the status bar): the
   cut's size and depth, pull distance, bevel radius, and slot, loop cut and panel line length measured on the
-  surface.
+  surface. The slot's rim, the loop cut's ring, the panel line and the plug under the mouse are outlined on the part
+  before the tool is let go (`gestures.slot_outline`, `loopcut_outline`, `panel_outline`, `plug_outlines`).
 - **GPU tracing of drawn outlines and panel lines** (built): the GPU program spells a 2D profile out edge by
   edge (no vertex buffer; up to 2,000 points), extruded or revolved, and runs grooves, so Draw Cut n-gons,
   lassos and panel lines stay in the live traced view instead of the preview mesh.

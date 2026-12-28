@@ -68,7 +68,9 @@ millimetres, and stay parametric primitives: exact, named and fast. That was the
 The **knife** cuts a flat face along a line of clicks. A closed loop fences off a region; an open line from edge
 to edge splits off the smaller side. The region becomes a prism standing in a matching hole through the part, so
 its cap is a face like any other: push it in for a pocket or a port, out for a boss, inset, extrude or bevel it.
-The rest of the face keeps its name.
+The rest of the face keeps its name. While you click, every point stays on the face with a line to the cursor, and
+the region about to be cut out is filled: what Enter cuts for an open line (its ends carried on to the face's edges),
+or the loop once the cursor is back on the ringed first point. If that path can't cut, the tag says why.
 
 A **cage** is the opt-in tool for free-form shapes with no named face to grab (a tapered grip, a blend between
 parts): a polygon cage smoothed three times (Catmull-Clark) with per-edge crease weights, whose distance field is
@@ -97,9 +99,9 @@ exact to the smoothed surface, box-modelled as in Blender.
   node: its shape is the exact distance to its triangles, its base colour, roughness + metal, occlusion and normal
   maps become surface tiles that Rendered shades with (also when the prop is moved or joined to other imports; a cut
   or blend shows the display colour for now). The first import of a file bakes it, later ones open the cache.
-  An **open** mesh (edges with one triangle, as most game props have) has no inside: its shape is read as a thin
-  shell about 1.25 bake cells thick on each side of its triangles, so the shape-only view keeps every wall and grows no sheets
-  across the openings (a cut through it shows the hollow shell). Closed meshes stay solid.
+  Pieces with **no inside of their own** are read so that they have one (`unified/mesh_repair.py`), or their field grows stalks and
+  sheets past their open edges: open caps only a few cells across (bolt heads) are closed, inside-out pieces turned, and
+  single sheets read as plates about 2 bake cells thick behind their face. The import says what it repaired; the file isn't changed. Closed meshes stay solid.
 - The **Field Cage** node takes a cage as JSON or from mesh geometry (crease edges in the point group
   `crease`).
 

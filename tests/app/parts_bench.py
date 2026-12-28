@@ -5,6 +5,7 @@ python tests/app/parts_bench.py [out.json]. Curved side with a hatch: eight pane
 import json
 import os
 import platform
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -45,6 +46,19 @@ def side(e):
     return n, keys, hatch
 
 
+def card_busy() -> int | None:
+    """How busy the graphics card already is (%, the most of three looks): a timing beside another job says little."""
+    ask = ["nvidia-smi", "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"]
+    looks = []
+    try:
+        for _ in range(3):
+            looks.append(int(subprocess.run(ask, capture_output=True, text=True, timeout=20, check=True).stdout.split()[0]))
+            time.sleep(1.0)
+    except (OSError, ValueError, IndexError, subprocess.SubprocessError):
+        return None
+    return max(looks)
+
+
 def packed_bytes(stores) -> int:
     """What the view puts on the graphics card for these stores."""
     from orrunfx.app.field_store import pack
@@ -62,7 +76,7 @@ def main(out: str | None) -> int:
     e = Engine()
     n, keys, hatch = side(e)
     a = e.parts_list(n)
-    said = {"machine": platform.node(), "cores": os.cpu_count(), "panels": len(a["panels"]), "bolts": len(a["bolts"]), "ribs": len(a["ribs"])}
+    said = {"machine": platform.node(), "cores": os.cpu_count(), "card_busy_before": card_busy(), "panels": len(a["panels"]), "bolts": len(a["bolts"]), "ribs": len(a["ribs"])}
 
     def pieces():
         return e._parts_build(n).pieces()
@@ -169,6 +183,7 @@ def main(out: str | None) -> int:
     said["still_solid_ms"], vp.shading = still(), was
     said |= {"drag_ms": round(float(np.median(took[2:])), 1), "drag_worst_ms": round(max(took[2:]), 1), "dragging": m.drag.get("what")}
 
+    said["card_busy_after"] = card_busy()
     fine = [view.bake(q, True, 0.001) for q in pieces()]
     said["memory_mb"] = round(packed_bytes(fine) / 1e6, 1)
     said["missed"] = [k for k, most in LIMITS.items() if said[k] > most]

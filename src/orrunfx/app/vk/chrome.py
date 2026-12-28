@@ -8,7 +8,9 @@ A native window (the swapchain) hides every Qt widget stacked over it, so the ca
   see them as before. The native window lets the mouse through (``WA_TransparentForMouseEvents``), so clicks reach
   them where they are;
 - each one paints nothing on screen (``_Hide``, a graphics effect that draws nothing); when it repaints (a hover, a
-  new value, a slide), the canvas marks it and asks for a frame;
+  new value, a slide), the canvas looks at its picture again and asks for a frame if that changed;
+- the native surface stays under all of them: Qt never repaints a widget stacked below it (it counts as covered), so
+  a mode's drawing sent to the back with ``lower()`` would stop following the mouse;
 - marked widgets are painted into a picture (``QWidget.render``) with their glass left out: ``stage.glass``
   records each glass shape (polygon, tier, focus, bed) instead of painting it, and ``glass.GlassCompositor`` draws
   the glass on the GPU (live blur, lit rim, text bed) under the picture. Unchanged widgets keep their textures.
@@ -19,7 +21,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 import numpy as np
-from PySide6.QtCore import QEvent, QObject, QPoint
+from PySide6.QtCore import QEvent, QObject, QPoint, QTimer
 from PySide6.QtGui import QImage, QPainter, QRegion
 from PySide6.QtWidgets import QGraphicsEffect, QWidget
 
@@ -27,6 +29,9 @@ from .glass import GlassLayer, GlassShape
 
 if TYPE_CHECKING:
     from .surface import VkSurfaceWidget
+
+
+_PLACED = (QEvent.Type.ZOrderChange, QEvent.Type.Move, QEvent.Type.Show, QEvent.Type.Hide)
 
 
 class _Hide(QGraphicsEffect):
@@ -65,7 +70,7 @@ def ink_tiles(alpha: np.ndarray) -> np.ndarray:
 
 
 class _Entry:
-    __slots__ = ("dirty", "tex", "size", "shapes", "effect", "ink", "tiles", "digest")
+    __slots__ = ("dirty", "tex", "size", "shapes", "effect", "ink", "tiles", "digest", "fresh")
 
     def __init__(self, effect):
         self.dirty = True
@@ -75,7 +80,8 @@ class _Entry:
         self.effect = effect
         self.ink = (0, 0, 0, 0)  # the picture's inked box (px in the widget's picture)
         self.tiles = None  # (n, 4) inked runs of tiles inside that box (px from its corner)
-        self.digest = b""  # the last captured picture's hash (readback mode's check after a quiet pass)
+        self.digest = b""  # the last captured picture's hash
+        self.fresh = None  # a changed picture ``check`` just drew, for the next frame: (pixels, hash, shapes, dpr)
 
 
 class ChromeLayer(QObject):
@@ -87,8 +93,7 @@ class ChromeLayer(QObject):
         self.host = host
         self.skip = set(skip)
         self.entries: dict[QWidget, _Entry] = {}
-        self.quiet = False  # the host's own repaint: children repainting with it changed nothing
-        self.held: set = set()  # children painted during a quiet pass (checked by verify_quiet)
+        self.painted: set = set()  # children Qt repainted since the last ``check``
         self.captures = 0
         host.installEventFilter(self)
         for c in host.children():
@@ -103,6 +108,7 @@ class ChromeLayer(QObject):
         eff = _Hide(self, c)
         c.setGraphicsEffect(eff)
         self.entries[c] = _Entry(eff)
+        c.installEventFilter(self)
         c.destroyed.connect(lambda *_a, w=c: self.entries.pop(w, None))
 
     def eventFilter(self, obj, e):  # noqa: N802
@@ -115,35 +121,46 @@ class ChromeLayer(QObject):
             en = self.entries.pop(c, None)
             if en is not None and isinstance(c, QWidget) and c.graphicsEffect() is en.effect:
                 c.setGraphicsEffect(None)
+                c.removeEventFilter(self)
+            self.host.request_frame()
+        elif t in _PLACED and obj in self.entries:  # the same picture, somewhere else
+            if t == QEvent.Type.ZOrderChange:
+                for s in self.skip:
+                    s.lower()
             self.host.request_frame()
         return False
 
     def mark(self, w: QWidget) -> None:
-        if self.quiet:  # painted in the canvas's own readback pass: changed only if its picture did (verify_quiet)
-            self.held.add(w)
-            return
-        en = self.entries.get(w)
-        if en is not None:
-            en.dirty = True
-        self.host.request_frame()
+        """Qt repainted ``w``: look at its picture once this paint pass is over. The canvas's own readback pass
+        repaints every child, and a mode's overlay repaints after each frame to follow the camera, so a repaint
+        alone says nothing changed."""
+        if not self.painted:
+            QTimer.singleShot(0, self, self.check)
+        self.painted.add(w)
 
-    def verify_quiet(self, dpr: float) -> None:
-        """After the canvas's own readback pass: the children painted in it whose picture changed (a button that
-        updated in the same pass) are marked; unchanged ones are not, so an idle canvas stops asking for frames."""
-        held, self.held = self.held, set()
+    def check(self) -> None:
+        """Ask for a frame if the picture of a child that Qt repainted changed; an idle canvas asks for none."""
+        painted, self.painted = self.painted, set()
+        dpr = self.host.devicePixelRatioF()
         changed = False
-        for w in held:
+        for w in painted:
             en = self.entries.get(w)
-            if en is None or en.dirty or not w.isVisible():
+            if en is None or not w.isVisible():
                 continue
-            if self._picture(w, en, dpr)[1] != en.digest:
-                en.dirty = changed = True
+            if not en.dirty:
+                pic = self._picture(w, en, dpr)
+                if pic[1] == en.digest:
+                    continue
+                en.fresh, en.dirty = (*pic, dpr), True
+            else:
+                en.fresh = None  # drawn again since: the frame takes the newest picture
+            changed = True
         if changed:
             self.host.request_frame()
 
     def mark_all(self) -> None:
         for en in self.entries.values():
-            en.dirty = True
+            en.dirty, en.fresh = True, None
 
     def composes(self, w: QWidget) -> bool:
         """True when ``w`` is drawn by the canvas (it or one of its parents is a composed child)."""
@@ -179,14 +196,19 @@ class ChromeLayer(QObject):
             SG.GPU_GLASS = prev
         a = np.frombuffer(img.constBits(), np.uint8, count=img.sizeInBytes()).reshape(ph, img.bytesPerLine())
         a = np.array(a[:, :4 * pw], np.uint8, copy=True).reshape(ph, pw, 4)
-        h = hashlib.blake2b(a.tobytes(), digest_size=16)
+        h = hashlib.sha1(a, usedforsecurity=False)  # the quickest of hashlib's: a 4K overlay is 33 MB
         h.update(repr(rec).encode())  # the glass too (a focus ring is a shape flag, not pixels)
         return a, h.digest(), rec
 
     def _capture(self, w: QWidget, en: _Entry, dpr: float, device) -> None:
         import slangpy as spy
 
-        a, en.digest, rec = self._picture(w, en, dpr)
+        size = (max(1, round(w.height() * dpr)), max(1, round(w.width() * dpr)))
+        fresh, en.fresh = en.fresh, None
+        if fresh is not None and fresh[3] == dpr and fresh[0].shape[:2] == size:
+            a, en.digest, rec = fresh[:3]
+        else:
+            a, en.digest, rec = self._picture(w, en, dpr)
         pw, ph = a.shape[1], a.shape[0]
         ink_r, ink_c = np.nonzero(a[..., 3].any(axis=1)), np.nonzero(a[..., 3].any(axis=0))
         en.tex, en.ink, en.tiles = None, (0, 0, 0, 0), None
@@ -227,5 +249,5 @@ class ChromeLayer(QObject):
     def drop_textures(self) -> None:
         """The device was lost: every picture is captured again on the new one."""
         for en in self.entries.values():
-            en.tex = None
+            en.tex = en.fresh = None
             en.dirty = True

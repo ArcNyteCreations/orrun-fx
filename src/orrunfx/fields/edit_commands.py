@@ -321,7 +321,9 @@ class FieldEditCommands:
         """Bring a textured prop in as a Field Import node and show it: a glTF, USD, Alembic or FBX file (base
         colour, metal + roughness and normal maps come along) or a saved brick store folder. The prop is baked into
         bricks with surface tiles now (minutes for a big prop, then cached), which Rendered shades with.
-        ``scale`` turns the file's units into metres; ``detail`` is tile texels per texture texel. One undo step."""
+        ``scale`` turns the file's units into metres; ``detail`` is tile texels per texture texel. ``repaired`` in the
+        answer says what was read differently from the file so that it has an inside (small open caps closed, inside-out
+        pieces turned, single sheets made thin plates); the file isn't changed. One undo step."""
         import os
 
         from ..core import import_nodes as IN
@@ -345,7 +347,8 @@ class FieldEditCommands:
         nid = name or stem.replace(" ", "_").replace(".", "_") or "prop"
         out: dict = {"stores": max(1, len(st.refs)),
                      "tiles": sum(r.levels[0].ntiles for r, _m in _parts(st) if r.levels),
-                     "bricks": sum(len(r.levels[0]) for r, _m in _parts(st) if r.levels)}
+                     "bricks": sum(len(r.levels[0]) for r, _m in _parts(st) if r.levels),
+                     "repaired": IN.repaired(st)}
 
         def change(gr):
             nn = gr.add_node("field_import", gr.unique_id(nid, numbered=False),

@@ -2820,6 +2820,7 @@ class MainWindow(QMainWindow):
 
     def set_tool(self, tool: str) -> None:
         self.cut_mode.cancel()  # another tool gives a live cutter up
+        self.viewport.field_preview = None  # and what the last one was about to do
         if getattr(self, "cloth_tool", None):  # leaving a cloth tool: its settings leave Properties
             self.cloth_tool = None
             self._cloth_first = None
@@ -2846,6 +2847,7 @@ class MainWindow(QMainWindow):
         self._cloth_first = None
         self.viewport.cloth_mark = None
         self.viewport.cloth_kind = t.kind
+        self.viewport.drop_plug_outline()
         self.viewport.tool = "cloth"
         for b in self.tool_buttons.values():  # the left toolbar's tools give way while a cloth tool is on
             b.setAutoExclusive(False)
@@ -6524,8 +6526,9 @@ class MainWindow(QMainWindow):
             self.notice("  ·  ".join([f"Imported {result['node'] or result['camera']} as {what}{cam}{past}",
                                       *result["notes"][:3]]), 10000)
         if name == "field_import" and isinstance(result, dict) and result.get("node"):
+            did = f"  ·  Repaired: {result['repaired']} (your file is unchanged)" if result.get("repaired") else ""
             self.notice(f"Imported {result['node']}: {result['bricks']:,} bricks, {result['tiles']:,} surface tiles "
-                        "(Rendered shows its textures)", 8000)
+                        f"(Rendered shows its textures){did}", 12000 if did else 8000)
         if name == "field_import_scan" and isinstance(result, dict) and result.get("node"):
             self.notice(f"Imported {result['node']} as skin: hair on {result['hair_share']:.1%} of it; "
                         "Skin Adjust tans, flushes or ages it", 8000)
@@ -9590,8 +9593,10 @@ class MainWindow(QMainWindow):
             self._field_dims(fd, f"Bevel edge ({'chamfer' if bmode == 'chamfer' else 'round'})\n"
                                  f"R {fd['amount'] * 1000:.1f} mm")
             return
-        if live is not None and kind in ("slot", "loopcut", "panel"):
-            self._stroke_dims(kind, fd, live.field)
+        if live is not None and kind in ("slot", "loopcut", "panel", "plug"):
+            self._stroke_outline(kind, fd, live.field)
+            if kind != "plug":
+                self._stroke_dims(kind, fd, live.field)
             return
         if live is None or kind not in ("pull", "bevel") or not fd["amount"]:
             return
@@ -9618,6 +9623,35 @@ class MainWindow(QMainWindow):
         self.viewport.field_label = (text, fd.get("cursor", fd.get("press", (0, 0))))
         self.status_left.setText(text.replace("\n", ": ", 1).replace("\n", ", "))
         self.viewport.update()
+
+    def _stroke_outline(self, kind: str, fd: dict, field) -> None:
+        """Slot, loop cut, panel line and plug: what the tool will leave, drawn on the part before it is let go."""
+        import numpy as np
+
+        from ..fields import gestures as GS
+        from ..fields.model import FieldError
+
+        st, v, ray = self.field_tool_settings, self.viewport, (fd["origin"], fd["direction"])
+        graph = self.engine.scene.graph
+        try:
+            if kind == "plug":
+                got = GS.plug_outlines(GS.plug_parts(field, graph, *ray, st["plug"], st["plug_size"], 0.0, st["grid"]))
+            elif fd.get("end") is None:
+                got = None
+            elif kind == "slot":
+                got = GS.slot_outline(GS.slot(field, ray, fd["end"], st["width"], st["depth"]))
+            elif kind == "loopcut":
+                got = GS.loopcut_outline(field, graph, *ray, np.subtract(fd["end"][1], fd["direction"]))
+            else:
+                if fd.get("outlined") == len(fd["rays"]):  # no new ray since it was drawn
+                    return
+                got = GS.panel_outline(field, fd["rays"], st["panel_loop"], hits=fd.setdefault("hits", []))
+                fd["outlined"] = len(fd["rays"])
+        except FieldError as e:
+            got = None
+            self.status_left.setText(str(e))
+        v.field_preview = got
+        v.update()
 
     def _stroke_dims(self, kind: str, fd: dict, field) -> None:
         """Slot, loop cut and panel line: how long the stroke is on the surface (metres along the part)."""
@@ -9681,7 +9715,7 @@ class MainWindow(QMainWindow):
         """A field tool released: one undoable engine command (the scene refresh follows its answer)."""
         import numpy as np  # the stroke of the last branch below (ruff F821 found it missing)
 
-        self.viewport.field_label = None
+        self.viewport.field_label = self.viewport.field_preview = None
         frame = float(self.slider.value())
         ray = {"origin": fd["origin"], "direction": fd["direction"]}
         if kind == "pull":
@@ -9709,7 +9743,6 @@ class MainWindow(QMainWindow):
             args = {"node": fd["node"], **ray, "plug": st["plug"], "size": st["plug_size"], "grid": st["grid"],
                     "frame": frame}
         elif kind == "draw":
-            self.viewport.field_preview = None
             if len(fd.get("points", ())) >= (3 if self.field_tool_settings["shape"] == "lasso" else 2):
                 self.cut_mode.begin(fd)  # it stays live: the mouse sets its depth, a click confirms it
             return

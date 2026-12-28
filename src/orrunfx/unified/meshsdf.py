@@ -21,16 +21,21 @@ WELD = 1e-7  # points closer than this fraction of the mesh's size (on a grid) a
 def weld(points: np.ndarray, tris: np.ndarray, tol: float = WELD) -> tuple[np.ndarray, np.ndarray]:
     """One point per position (to ``tol`` of the mesh's size, snapped to a grid; the first point found keeps its
     exact position), triangles reindexed, triangles that lost a corner dropped."""
+    return welded(points, tris, tol)[:2]
+
+
+def welded(points: np.ndarray, tris: np.ndarray, tol: float = WELD) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """``weld``, and which of ``tris`` each triangle left is."""
     P = np.ascontiguousarray(points, np.float64).reshape(-1, 3)
     if not len(P):
-        return P, np.zeros((0, 3), np.int64)
+        return P, np.zeros((0, 3), np.int64), np.zeros(0, np.int64)
     ext = float(np.max(P.max(0) - P.min(0))) or 1.0
     q = np.round((P - P.min(0)) / (tol * ext)).astype(np.int64)
     _, first, inv = np.unique(q, axis=0, return_index=True, return_inverse=True)
     u = P[first]
     T = inv.reshape(-1)[np.asarray(tris, np.int64).reshape(-1, 3)]
     ok = (T[:, 0] != T[:, 1]) & (T[:, 1] != T[:, 2]) & (T[:, 0] != T[:, 2])
-    return u, np.ascontiguousarray(T[ok])
+    return u, np.ascontiguousarray(T[ok]), np.flatnonzero(ok)
 
 
 def program(mesh: int = 0) -> str:

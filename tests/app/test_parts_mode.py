@@ -100,6 +100,8 @@ def test_a_bolted_hatch_is_built_with_the_mouse_alone(w):
     m = w.parts_mode
     assert m.active and w.edit_mode.mode == "parts" and w.stage.open_group == "Parts"
     assert list(w.stage.tool_buttons) and m.node is None, "opening the tab changes nothing in the scene"
+    alone = [k for k, b in m.panel.buttons.items() if b.parentWidget() is None]
+    assert not alone, f"shown before a layout takes them, these are windows of their own for a moment: {alone}"
     drag(w, on(-0.6, -35), on(0.0, 0))
     assert m.node is not None and [p["id"] for p in m.data()["panels"]] == ["p1"]
     drag(w, on(0.01, -34), on(0.6, 0.5))  # beside it: snaps to the seam and to its upper edge

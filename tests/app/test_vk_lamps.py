@@ -9,6 +9,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 pytest.importorskip("slangpy")
+from PySide6.QtGui import QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orrunfx.look import Light, Look, World  # noqa: E402
@@ -62,6 +63,11 @@ def room(vk_app):
     vp.overlay_display = _boxes(*ROOM)
     yield vp
     vp.close()
+
+
+def _pixels(img) -> np.ndarray:
+    a = np.frombuffer(img.convertToFormat(QImage.Format.Format_RGB32).constBits(), np.uint8)
+    return a.reshape(img.height(), img.width(), 4)[..., :3].astype(int)
 
 
 def _light(vp, *lamps) -> np.ndarray:
@@ -155,6 +161,38 @@ def test_draws_that_share_their_blocks_make_the_same_picture(room, monkeypatch):
 
     monkeypatch.setattr(Raster, "_draw", apart)
     assert kept.max() > 0.01 and np.array_equal(kept, _light(room, *lamps))
+
+
+@pytest.mark.parametrize("shading", ["solid", "lit"])
+def test_a_turned_copy_looks_like_the_shape_turned(room, shading):
+    """One stored solid drawn at a place, against the same solid stored where it stands: edges and light alike."""
+    from orrunfx.app.field_store import live_field
+    from orrunfx.app.vk.raster import Raster
+    from orrunfx.core.commands import Engine
+    from orrunfx.core.field_nodes import _rot
+
+    e = Engine()
+    e.new_scene()
+    e.create_node("field_box", "box", {"size": [1.2, 0.8, 0.5]})
+    e.create_node("field_transform", "turned", {"rotate": [160.0, 40.0, 0.0]})
+    e.connect("box", "field", "turned", "field")
+    box, turned = (live_field(k, e.field(k), True) for k in ("box", "turned"))
+    R = np.eye(4)
+    R[:3, :3] = _rot([160.0, 40.0, 0.0])
+    room.overlay_display = None
+    room.camera.target = np.zeros(3)
+    room.set_shading(shading)
+    room.overlay_field = turned
+    want = room.render_to_image(W, H)
+    draw = Raster.field
+    room.overlay_field = box
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Raster, "field", lambda self, live, **k: draw(self, live, **{**k, "places": [R]}))
+        got = room.render_to_image(W, H)
+    a, b = (_pixels(q) for q in (want, got))
+    off, step = np.abs(a - b).max(-1), np.abs(np.diff(a.sum(-1), axis=1, append=0)) + np.abs(np.diff(a.sum(-1), axis=0, append=0))
+    edge = step[1:-1, 1:-1] > 90
+    assert edge.sum() > 100 and off[1:-1, 1:-1][edge].mean() < 4.5  # 3.3; 6.2 when an edge is lit as if its copy were not turned
 
 
 def test_a_live_window_draws_heavy_shadows_over_several_frames(room, monkeypatch):
