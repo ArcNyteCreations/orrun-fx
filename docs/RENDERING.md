@@ -90,6 +90,13 @@ picture. A changed scene, frame or setting starts afresh. The folder goes once t
 it off. A picture too large for the graphics card is drawn in tiles by itself; *Tile size* sets their size. Tiles are denoised
 together, so they leave no seams. Code: `render/tiles.py`.
 
+## Denoising
+
+The denoiser (Open Image Denoise) looks at two pictures beside the render: the colour and the direction of what each pixel shows.
+Clear glass and mirrors (roughness up to 0.1) are looked through, to what is behind or in them, so it doesn't smear that. A
+spectral render still stops at the glass. For the saved file the two are cleaned first (*Denoiser cleans those*); the viewport
+cleans everything at once, which is quicker. It works on one frame at a time: with too few samples a movie can still flicker.
+
 ## Rendering in Blender (compositing and reference)
 
 To render in Cycles instead (or build a .blend to composite in), export a cache from Orrastra (the `export_cache`

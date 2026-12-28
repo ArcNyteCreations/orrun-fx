@@ -1720,7 +1720,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
     see, quality = {"colour and normals": "both", "colour": "albedo", "nothing": "none"}[g["denoise_guides"]], g["denoise_quality"]
 
     def renderer(sc, tile: bool):
-        r = kept.renderer(sc, layers_wanted, spectral, lambda: FilmRenderer(sc, "vulkan", device=device or _card(), passes=layers_wanted, spectral=spectral))
+        r = kept.renderer(sc, layers_wanted, spectral, lambda: FilmRenderer(sc, "vulkan", device=device or _card(), passes=layers_wanted, spectral=spectral, guides=True))
         r.tile = tile
         return r
 
@@ -1734,7 +1734,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
             cover = r.alpha() if r.has_alpha else None
             if settings.denoise:
                 try:
-                    img = r.denoised("srgb", quality=quality, see=see).astype(np.float64)
+                    img = r.denoised("srgb", quality=quality, see=see, prefilter=g["denoise_prefilter"]).astype(np.float64)
                     denoised = True
                 except Exception as e:  # noqa: BLE001 - no denoiser installed: the raw render
                     notes.append(f"not denoised: {e}")
@@ -1766,7 +1766,8 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
                 try:
                     from orrunrender import oidn
 
-                    img = oidn.denoise(raw.astype(np.float32), albedo, normal if see == "both" else None, hdr=True, quality=quality).astype(np.float64)
+                    img = oidn.denoise(raw.astype(np.float32), albedo, normal if see == "both" else None, hdr=True, quality=quality,
+                                       prefilter=g["denoise_prefilter"]).astype(np.float64)
                     denoised = True
                 except Exception as e:  # noqa: BLE001 - no denoiser installed: the raw render
                     notes.append(f"not denoised: {e}")

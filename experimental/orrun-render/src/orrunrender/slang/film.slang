@@ -341,10 +341,42 @@ void add_light(inout Col radiance, Col c, float4 lam, int bounce, int src, int g
     deposit_c(c, lam, bounce, src, group, wd, wg, pix, npix);
 }
 
-// The denoiser's albedo guide for things that glow and have no surface: their light, squeezed under 1
-void guide_glow(int pix, float3 c, float cover)
+// The denoiser's guides (R.g_guide: colours, then normals): what a pixel shows. Clear glass and mirrors are looked
+// through, to what is seen in them, tinted by the way there: a guide that stops at the glass says nothing of what is
+// behind it, and the denoiser smears it.
+static const float GUIDE_ALPHA = 0.01;  // a lobe this narrow (GGX alpha: roughness 0.1) shows a picture, not a blur
+static const float GUIDE_PDF = 4.0;     // and a ray it sent is denser than any matte or blurry lobe's
+
+// ``c`` and ``n`` seen by a path that weighs ``tint`` (guides() divides the normals by those weights)
+void guide_add(int pix, int npix, float3 tint, float3 c, float3 n)
 {
-    R.g_guide[pix] = R.g_guide[pix] + float4(c / (1.0 + max(c.x, max(c.y, c.z))), cover);
+    float w = max(tint.x, max(tint.y, tint.z));
+    R.g_guide[pix] = R.g_guide[pix] + float4(tint * c, w);
+    R.g_guide[npix + pix] = R.g_guide[npix + pix] + float4(w * n, 0.0);
+}
+
+// things that glow and have no surface: their light, squeezed under 1
+void guide_glow(int pix, float3 c)
+{
+    R.g_guide[pix] = R.g_guide[pix] + float4(c / (1.0 + max(c.x, max(c.y, c.z))), 0.0);
+}
+
+// what the path's weight has become since the camera (a lens fringe starts with whole channels at 0)
+float3 guide_tint(float3 beta, float3 beta0)
+{
+    return float3(beta0.x > 0.0 ? beta.x / beta0.x : 1.0, beta0.y > 0.0 ? beta.y / beta0.y : 1.0,
+                  beta0.z > 0.0 ? beta.z / beta0.z : 1.0);
+}
+
+// how much of what a surface sends back is a sharp picture of something else
+float guide_clear(Closures c)
+{
+    float all = c.s_sheen + c.s_coat + c.s_metal + c.s_glass + c.s_spec + c.s_diff + c.s_sss;
+    float clear = (max(c.coat_alpha, c.coat_ay) <= GUIDE_ALPHA ? c.s_coat : 0.0)
+                + (max(c.metal_alpha, c.metal_ay) <= GUIDE_ALPHA ? c.s_metal : 0.0)
+                + (max(c.glass_alpha, c.glass_ay) <= GUIDE_ALPHA ? c.s_glass : 0.0)
+                + (max(c.spec_alpha, c.spec_ay) <= GUIDE_ALPHA ? c.s_spec : 0.0);
+    return all > 0.0 ? clear / all : 0.0;
 }
 
 // emitters as a path colour
@@ -1075,6 +1107,15 @@ void film_body(uint3 tid)
 #endif
 #endif
         bool alive = true;
+#if !FEAT_SPEC
+        bool gd = R.g_use_guides != 0;  // this path has yet to say what the pixel shows (guide_add)
+#if FEAT_ALPHA
+        gd = gd && (fr.ctl1.z & CTL_CATCH_ONLY) == 0;  // the catchers' second look is no part of the picture
+#endif
+        float gd_wait = 0.0;            // it is on its way from clear glass or a mirror, which counts if it meets nothing
+        float3 gd_w = float3(0.0), gd_c = float3(0.0), gd_n = float3(0.0);
+        Col beta0 = beta;
+#endif
         int vray = VIS_CAMERA;  // what kind of ray the path ray is (VIS_*)
         bool path_end = false;  // a bounce limit is reached: the next surface only shines
 #if FEAT_VIS
@@ -1390,6 +1431,10 @@ void film_body(uint3 tid)
                         Col lc = beta * ink;
 #endif
                         add_light(radiance, lc, lam, 0, PASS_EMIT, -1, pw_d, pw_g, pix, npix);
+#if !FEAT_SPEC
+                        if (gd) guide_add(pix, gpix, float3(1.0), ink, float3(0.0));
+                        gd = false;
+#endif
                         alive = false;
                         continue;
                     }
@@ -1444,7 +1489,7 @@ void film_body(uint3 tid)
                         Col c = beta * col4(hd.le);
                         add_light(radiance, c, lam, bounce, PASS_EMIT, int(R.g_hole[6].x), pw_d, pw_g, pix, npix);
 #if !FEAT_SPEC
-                        if (bounce == 0 && R.g_use_guides != 0) guide_glow(pix, c, colmax(beta) * (1.0 - hd.tr));
+                        if (gd) guide_glow(pix, c);
 #endif
                         beta = beta * hd.tr;
                     }
@@ -1623,6 +1668,9 @@ void film_body(uint3 tid)
                         if (prev_vol == 1 && pdf_l > 0.0) c = c * 0.0;  // the segment's equiangular sample has it
 #endif
                         add_light(radiance, c, lam, bounce, PASS_EMIT, R.g_mat_info[lm].x, pw_d, pw_g, pix, npix);
+#if !FEAT_SPEC
+                        if (gd) guide_glow(pix, c);
+#endif
                     }
                 }
 #endif
@@ -1650,6 +1698,10 @@ void film_body(uint3 tid)
                     vis_v = int4(0, -1, -1, -1);
 #endif
                     xs = o + vev.t * d;
+#if !FEAT_SPEC
+                    if (gd) guide_add(pix, gpix, guide_tint(beta, beta0), float3(1.0), float3(0.0));  // smoke: its colour, no side
+                    gd = false;
+#endif
                     if (bounce == 0)
                     {
                         pw_d = Col(-1.0);
@@ -1695,7 +1747,7 @@ void film_body(uint3 tid)
                     Col c = beta * rgb_emit4(es.le, lam);
 #else
                     Col c = beta * es.le;
-                    if (bounce == 0 && R.g_use_guides != 0) guide_glow(pix, c, colmax(beta) * (1.0 - es.tr));
+                    if (gd) guide_glow(pix, c);
 #endif
                     add_light(radiance, c, lam, bounce, PASS_EMIT, es.group, pw_d, pw_g, pix, npix);
                     beta = beta * es.tr;
@@ -1810,7 +1862,10 @@ void film_body(uint3 tid)
 #if FEAT_SPEC
                     Col c = beta * env_emit4(lam, d);
 #else
-                    Col c = beta * (la.env_dim.x != 0 ? env_map_rgb(d) : sky_rgb(d, fr.env.xyz));
+                    float3 sky = la.env_dim.x != 0 ? env_map_rgb(d) : sky_rgb(d, fr.env.xyz);
+                    Col c = beta * sky;
+                    if (gd) guide_add(pix, gpix, guide_tint(beta, beta0), min(sky, float3(1.0)), float3(0.0));
+                    gd_wait = 0.0;
 #endif
                     if (la.env_dim.x != 0) c = c * (sharp(pdf_bsdf) ? 1.0 : env_mis(bounce, pdf_mis, d));
 #if FEAT_STARS
@@ -1821,7 +1876,7 @@ void film_body(uint3 tid)
                         c += beta * rgb_emit4(stc, lam);
 #else
                         c += beta * stc;
-                        if (bounce == 0 && R.g_use_guides != 0) guide_glow(pix, beta * stc, 0.0);
+                        if (gd) guide_glow(pix, beta * stc);
 #endif
                     }
 #endif
@@ -1836,7 +1891,7 @@ void film_body(uint3 tid)
                         c += beta * rgb_emit4(nc, lam);
 #else
                         c += beta * nc;
-                        if (bounce == 0 && R.g_use_guides != 0) guide_glow(pix, beta * nc, 0.0);
+                        if (gd) guide_glow(pix, beta * nc);
 #endif
                     }
 #endif
@@ -1901,11 +1956,8 @@ void film_body(uint3 tid)
 #endif
                     hf = hair_frame(h.fn, n, -d, cov, sig_h, hp.w, hq.z);
 #if !FEAT_SPEC
-                    if (bounce == 0 && R.g_use_guides != 0)  // the denoiser's guides: the fibre's preview colour, normal
-                    {
-                        R.g_guide[pix] = R.g_guide[pix] + float4(albedo, 1.0);
-                        R.g_guide[gpix + pix] = R.g_guide[gpix + pix] + float4(n, 0.0);
-                    }
+                    if (gd) guide_add(pix, gpix, guide_tint(beta, beta0), albedo, n);
+                    gd = false;
 #endif
                     if (bounce == 0)  // hair is a glossy closure in Cycles' passes
                     {
@@ -2074,6 +2126,14 @@ void film_body(uint3 tid)
                     {
                         if (mg_c.pick < 0)
                         {
+#if !FEAT_SPEC
+                            if (gd)  // it only shines: that is its colour
+                            {
+                                float3 e = mg_c.emit + (mat_emits(m) ? mat_le(m, lam) : float3(0.0));
+                                guide_add(pix, gpix, guide_tint(beta, beta0), e / (1.0 + max(e.x, max(e.y, e.z))), n);
+                                gd = false;
+                            }
+#endif
                             alive = false;
                             continue;
                         }
@@ -2122,16 +2182,14 @@ void film_body(uint3 tid)
                     }
 #endif
 #if !FEAT_SPEC
-                    int guide = bounce == 0 ? R.g_use_guides : 0;  // the denoiser's guides (film.py guides=True)
 #if FEAT_MAT
-                    if (guide != 0 && R.g_mat_pidx[m] < 0) guide = 2;
+                    if (gd && R.g_mat_pidx[m] < 0)
 #else
-                    if (guide != 0) guide = 2;
+                    if (gd)
 #endif
-                    if (guide == 2)
                     {
-                        R.g_guide[pix] = R.g_guide[pix] + float4(albedo, 1.0);
-                        R.g_guide[gpix + pix] = R.g_guide[gpix + pix] + float4(n, 0.0);
+                        guide_add(pix, gpix, guide_tint(beta, beta0), albedo, n);
+                        gd = false;
                     }
 #endif
 #if FEAT_MAT
@@ -2189,10 +2247,14 @@ void film_body(uint3 tid)
                         cl = closures_setup(pm, c4(albedo), tspec, tcoat, tsheen, sssw, n, -d, back);
 #endif
 #if !FEAT_SPEC
-                        if (guide != 0)
+                        if (gd)
                         {
-                            R.g_guide[pix] = R.g_guide[pix] + float4(cl.col_d.xyz + cl.col_g.xyz + cl.col_t.xyz, 1.0);
-                            R.g_guide[gpix + pix] = R.g_guide[gpix + pix] + float4(n, 0.0);
+                            gd_w = guide_tint(beta, beta0);
+                            gd_c = cl.col_d.xyz + cl.col_g.xyz + cl.col_t.xyz;
+                            gd_n = n;
+                            gd_wait = guide_clear(cl);
+                            gd = gd_wait >= 0.75;
+                            if (!gd) guide_add(pix, gpix, gd_w, gd_c, gd_n);
                         }
 #endif
                         cl.thin = thin_hit;
@@ -2470,6 +2532,14 @@ void film_body(uint3 tid)
                     else bs = closures_sample(cl, ub);
 #else
                     BsdfSample bs = closures_sample(cl, ub);
+#endif
+#if !FEAT_SPEC
+                    if (gd && (bs.ok == 0 || bs.sss == 1 || (gd_wait < 0.999 && bs.pdf < GUIDE_PDF)))  // not by its sharp share: it counts itself
+                    {
+                        // (a thin wall's own light through it already went straight on, as the paths that did not stop)
+                        if (thin_hit == 0 || bs.ok == 1) guide_add(pix, gpix, gd_w, gd_c, gd_n);
+                        gd = false;
+                    }
 #endif
                     if (bs.ok == 0)
                     {
@@ -2959,6 +3029,7 @@ void film_body(uint3 tid)
 #if FEAT_SPEC
         float3 smp = xyz_of(radiance, lam);
 #else
+        if (gd && gd_wait > 0.0) guide_add(pix, gpix, gd_w, gd_c, gd_n);
         float3 smp = radiance;
 #endif
 #if FEAT_ALPHA
