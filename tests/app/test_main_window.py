@@ -436,7 +436,7 @@ def test_a_breakable_wall_from_the_node_menu_shows_its_panels_and_pieces(app, wi
     window.select(name)
     app.processEvents()
     combos = [w for w in window.params.findChildren(QComboBox) if w.isVisibleTo(window.params)]
-    assert {c.currentText() for c in combos} >= {"concrete", "auto", "on"}
+    assert {c.currentText() for c in combos} >= {"Concrete", "Auto", "On"}
     window._edit(name, "material", None, "glass")
     wait(app, lambda: not window.busy and window.engine.sim is not None)
     assert window.engine.get_object(name)["material"] == "glass"

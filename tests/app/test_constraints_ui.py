@@ -138,7 +138,7 @@ def test_a_hinge_from_the_menu_is_dragged_by_its_ring(app, w):
     settle(app, w)
     named(w, "Limits", QCheckBox).click()
     settle(app, w)
-    assert named(w, "To", QDoubleSpinBox).value() == 90.0
+    assert named(w, "Upper Limit", QDoubleSpinBox).value() == 90.0
     joint = lambda: w.engine.object_constraints(a)["constraints"][0]["values"]  # noqa: E731
     w._refresh_handles()
     g = next(g for g in w.viewport.handles if getattr(g, "object_joint", False))
