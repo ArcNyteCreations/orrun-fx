@@ -16,6 +16,7 @@ from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, QSize, Qt, QTimer, S
 from PySide6.QtGui import QColor, QImage, QPainter, QPen
 from PySide6.QtWidgets import (
     QCheckBox,
+    QComboBox,
     QDoubleSpinBox,
     QFileDialog,
     QGridLayout,
@@ -32,8 +33,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..character import body_look
 from ..character import face as F
 from ..character import face_rig as FR
+from ..character import wrinkles as W
 from .pose_page import _button, _faint, _head
 from .stage import dialogs as DLG
 from .glass_tokens import qcolor
@@ -253,6 +256,8 @@ class HeadWindow(DLG.GlassDialog):
         self.tabs.addTab(self._expressions(), "Expressions")
         self.tabs.addTab(self._talking(), "Talking")
         self.tabs.addTab(self._eyes(), "Eyes")
+        self.creases = self._creases()
+        self.tabs.addTab(self.creases, "Wrinkles")
         v.addWidget(self.tabs, 1)
 
     def _sliders(self) -> QWidget:
@@ -386,6 +391,61 @@ class HeadWindow(DLG.GlassDialog):
         v.addStretch(1)
         return w
 
+    def _creases(self) -> QWidget:
+        """How strongly an imported face's skin creases as it moves; only for a body whose file has moving wrinkles."""
+        w, g = QWidget(), QGridLayout()
+        g.setColumnStretch(1, 1)
+        w.setLayout(g)
+        self.wrinkles = W.settings_of(None)
+        self.crease_at = QComboBox()
+        for r in W.REGIONS:
+            self.crease_at.addItem(r.replace("_", " ").capitalize(), r)
+        self.crease_at.currentIndexChanged.connect(lambda _i: self._show_region())
+
+        def slider(name: str, tip: str, lo: float, send) -> QSlider:
+            s = QSlider(Qt.Orientation.Horizontal)
+            s.setRange(round(100 * lo), 200)
+            s.setObjectName(f"face_{name}")
+            s.setToolTip(tip)
+            s.valueChanged.connect(lambda _v: None if s.isSliderDown() else send())
+            s.sliderReleased.connect(send)
+            return s
+
+        self.crease = slider("crease", "How strongly the skin creases as the face moves. Seen in Rendered view and in renders", 0.0,
+                             lambda: self._crease(strength=self.crease.value() / 100.0))  # fmt: skip
+        self.crease_one = slider("crease_one", "Times the strength of all", 0.0, lambda: self._crease_here("regions", self.crease_one))
+        self.crease_curve = slider("crease_curve", "To the right its creases come later in the move, to the left sooner", W.CURVE_RANGE[0],
+                                   lambda: self._crease_here("curves", self.crease_curve))  # fmt: skip
+        self.crease_at.setToolTip("The part of the face the two below are for")
+        for i, (word, box) in enumerate((("Strength", self.crease), ("Region", self.crease_at), ("Its strength", self.crease_one),
+                                         ("Its curve", self.crease_curve))):  # fmt: skip
+            box.setAccessibleName(f"Wrinkles: {word.lower()}")
+            g.addWidget(QLabel(word), i, 0)
+            g.addWidget(box, i, 1)
+        g.setRowStretch(4, 1)
+        return w
+
+    def _show_creases(self, c) -> None:
+        look = body_look.reopen(str(Path(c.package).parent / body_look.FOLDER))
+        self.tabs.setTabVisible(self.tabs.indexOf(self.creases), look is not None and bool(look.creases))
+        self.wrinkles = W.settings_of(c.wrinkles)
+        with QSignalBlocker(self.crease):
+            self.crease.setValue(round(100 * self.wrinkles["strength"]))
+        self._show_region()
+
+    def _show_region(self) -> None:
+        r = self.crease_at.currentData()
+        for s, what in ((self.crease_one, "regions"), (self.crease_curve, "curves")):
+            with QSignalBlocker(s):
+                s.setValue(round(100 * self.wrinkles[what][r]))
+
+    def _crease(self, **what) -> None:
+        if self.name is not None:
+            self.win.send("character_wrinkles", name=self.name, **what)
+
+    def _crease_here(self, what: str, s: QSlider) -> None:
+        self._crease(**{what: {self.crease_at.currentData(): s.value() / 100.0}})
+
     # -- whose face -----------------------------------------------------------------------------------------------------
     def person(self):
         return next((c for c in self.win.engine.scene.characters if c.name == self.name), None)
@@ -440,6 +500,7 @@ class HeadWindow(DLG.GlassDialog):
         self.lines.setVisible(bool(c.speech))
         self.unsay_btn.setVisible(bool(c.speech))
         self._say_ready()
+        self._show_creases(c)
         self.refresh()
 
     def _load(self, c, face, job: int) -> None:

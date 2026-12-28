@@ -215,7 +215,7 @@ MgIn mg_in(Hit h, float3 o, float3 d, float came, MgPath path)
 #endif
     if (SCENE_FIELDS && h.kind == 3)
     {
-        FieldShade fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm) : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);
+        FieldShade fs = h.tet >= 0 ? field_shade_nm(h.prim, h.fb, h.fp, h.fn, h.normal, h.fm, h.tet) : field_shade(h.prim, h.fb, h.fp, h.fn, h.normal);
         s.cd = shade_colour(fs, s.cd);
         PMat pm = R.g_pmats[max(R.g_mat_pidx[s.m], 0)];
         s.rm = fs.ok == 1 ? shade_roughmetal(fs, pm.roughness, pm.metallic) : float2(pm.roughness, pm.metallic);

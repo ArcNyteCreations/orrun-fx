@@ -564,7 +564,7 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 // FR5: rays after the first hit keep its footprint, and its level for that instance
                 if (s_lod.x > 0.0 || s_lod.y > 0.0) s_lod = float4(s_lod.x + s_lod.y * hh.t, 0.0, s_lod.z, float(h.inst * 64 + h.lvl));
                 m = R.g_inst[h.inst].mat;
-                fs = field_shade_nm(h.inst, h.b, h.p, h.nl, h.normal, h.nm);
+                fs = field_shade_nm(h.inst, h.b, h.p, h.nl, h.normal, h.nm, h.tet);
                 ng_hit = h.ng;
                 nsm = h.normal;
             }

@@ -100,7 +100,7 @@ def test_physical_sky_becomes_an_image_and_one_sun():
 def test_missing_hdri_falls_back_to_a_grey_sky(monkeypatch, tmp_path):
     monkeypatch.setenv("ORRUNFX_HDRI_DIR", str(tmp_path))
     d, notes = LT.render_dict(LT.build("overcast", **BODY))
-    assert d["world"]["kind"] == "gradient" and "hdri-set" in notes[0]
+    assert d["world"]["kind"] == "gradient" and "hdri-overcast" in notes[0]
     # a flat 16 x 8 RGBE image of 0.5 (mantissa 128, exponent 128)
     (tmp_path / LT.HDRIS["overcast"]).write_bytes(b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 8 +X 16\n"
                                                   + bytes([128, 128, 128, 128]) * 128)
