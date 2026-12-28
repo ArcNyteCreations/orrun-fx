@@ -1723,28 +1723,28 @@ class FilmRenderer(SlangRenderer):
         return self._guides
 
     def denoised(self, space: str = "srgb", quality: str = "high", guide_spp: int = 16,
-                 device: str = "default", see: str = "both") -> np.ndarray:
+                 device: str = "default", see: str = "both", prefilter: str = "fast") -> np.ndarray:
         """The running mean through Open Image Denoise (``orrunrender.oidn``, the ``oidn`` component), guided by
-        the first hit's albedo and normal (``guide_spp`` first-hit samples a pixel, made once per camera). Raises
+        ``denoise_guides`` (``guide_spp``: first-hit samples a pixel, where the film has none of its own). Raises
         ``oidn.DenoiseError`` when the library is missing. ``quality``: high (finals), balanced or fast.
-        ``see``: which guides it gets: both, albedo or none."""
+        ``see``: which guides it gets: both, albedo or none; ``prefilter``: how they are cleaned (``oidn.denoise``)."""
         from .. import oidn
 
         alb, nrm = self.denoise_guides(guide_spp)
-        out = oidn.denoise(self.image("srgb"), alb if see != "none" else None, nrm if see == "both" else None, hdr=True, quality=quality, device=device)
+        out = oidn.denoise(self.image("srgb"), alb if see != "none" else None, nrm if see == "both" else None, hdr=True, quality=quality, prefilter=prefilter,
+                           device=device)
         return self._space(out.astype(np.float64), space)
 
     def guides(self) -> tuple[np.ndarray, np.ndarray]:
-        """(albedo, normal), each (h, w, 3) float32: the means over the samples so far of their first hits
-        (``guides=True``), made as ``aov.denoise_features`` makes them (sky: its colour in albedo, 0 in normal)."""
+        """(albedo, normal), each (h, w, 3) float32: the means over the samples so far of what they saw first
+        (``guides=True``; sky: its colour in albedo, 0 in normal). As ``aov.denoise_features``, but what is seen
+        through clear glass or in a mirror stands in for the glass, tinted by it (film.slang guide_add)."""
         h, w = self.height, self.width
         g = self.bufs["g_guide"].to_numpy().view(np.float32).reshape(2, h * w, 4).astype(np.float64)
         n = self._den()
         n = n.reshape(h * w, 1) if isinstance(n, np.ndarray) else n
-        cov = g[0, :, 3:4] / n
-        env = np.clip(np.asarray(self.scene.environment, np.float64)[:3], 0.0, 1.0)
-        alb = np.clip(g[0, :, :3] / n + (1.0 - cov) * env, 0.0, 1.0)
-        nrm = g[1, :, :3] / n
+        alb = np.clip(g[0, :, :3] / n, 0.0, 1.0)
+        nrm = g[1, :, :3] / np.maximum(g[0, :, 3:4], 1e-6)  # (by the weight of what was seen)
         return alb.astype(np.float32).reshape(h, w, 3), nrm.astype(np.float32).reshape(h, w, 3)
 
     @staticmethod

@@ -166,6 +166,19 @@ def test_shadow_catcher():
     assert np.allclose(img[14:18, 14:18].mean((0, 1)), (lit / bare)[14:18, 14:18].mean((0, 1)) * (0.2, 0.3, 0.4), atol=0.01)
 
 
+def test_a_shadow_catcher_counts_once_in_the_denoisers_guides():
+    """Its second look at the scene (the catchers alone) isn't part of what the denoiser is told."""
+    from orrunrender.slang.film import FilmRenderer
+
+    s = _shadow_scene(Visibility(camera=False), environment=(0.2, 0.3, 0.4))
+    s.materials[0] = dataclasses.replace(s.materials[0], albedo=(0.4,) * 3, seen=Visibility(catcher=True))
+    with FilmRenderer(s, guides=True) as r:
+        r.render(16)
+        alb, nrm = r.guides()
+    assert np.allclose(alb[14:18, 14:18], 0.4, atol=0.02)
+    assert np.allclose(np.linalg.norm(nrm[14:18, 14:18], axis=-1), 1.0, atol=0.02)
+
+
 def _box_of_light(controls=None, bounces=8) -> Scene:
     """Inside a closed dull room every bounce adds light."""
     v = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], float)

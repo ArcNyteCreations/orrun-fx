@@ -119,6 +119,7 @@ OPTIONS: dict[str, Option] = {
     "animate_seed": Option("Sampling", yes("Animate Seed", "The seed changes with the frame, so noise doesn't stick to the screen"), False),
     "denoise_quality": Option("Sampling", pick("Denoise Quality", ("high", "balanced", "fast")), "high", "Quality", needs="denoise"),
     "denoise_guides": Option("Sampling", pick("Denoise Passes", ("color and normals", "colour", "nothing"), "What else it looks at to keep edges and textures"), "color and normals", "Passes", names=("Albedo and Normal", "Albedo", "None"), needs="denoise"),
+    "denoise_prefilter": Option("Sampling", pick("Denoise Prefilter", ("accurate", "fast", "none"), "Accurate cleans what it looks at first, by itself; fast along with the picture; none trusts it as it is"), "accurate", "Prefilter", names=("Accurate", "Fast", "None"), needs="denoise"),
     "view_samples": Option("Viewport Sampling", whole("Max Samples", 0, 65536, (0, 1024), "How far a still view goes on; 0: 1,024"), 0, "Viewport Max Samples", off="1024"),
     "view_denoise": Option("Viewport Sampling", yes("Denoise"), True, "Viewport Denoise"),
     # -- light paths
@@ -168,7 +169,7 @@ DEFAULTS = {k: o.default for k, o in OPTIONS.items()}
 # the boxes in Blender's groups: its Output tab (what the picture is and where it goes), then its Render tab (how it is made)
 GROUPS = ("Format", "Frame Range", "Output", "Encoding", "Metadata", "Sampling", "Viewport Sampling", "Light Paths", "Clamping", "Caustics",
           "Fast GI Approximation", "Motion Blur", "Film", "Color Management", "Curves", "Glare", "Performance")  # fmt: skip
-LAST = ("denoise", "denoise_quality", "denoise_guides", "seed", "animate_seed", "min_bounces", "light_threshold", "spectral",
+LAST = ("denoise", "denoise_quality", "denoise_guides", "denoise_prefilter", "seed", "animate_seed", "min_bounces", "light_threshold", "spectral",
         "filter_glossy", "reflective_caustics", "refractive_caustics")  # after the rest of their box, in this order
 
 

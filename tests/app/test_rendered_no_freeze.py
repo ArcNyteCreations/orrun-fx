@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -97,7 +98,7 @@ def test_film_preview_never_blocks_its_caller(monkeypatch):
     from orrunrender.slang import film_preview as FP
 
     monkeypatch.setattr(FP, "CLOSE_WAIT_S", 0.5)
-    big = {"bricks": np.zeros(32 << 20, np.uint8)}  # far more than a pipe holds
+    big = SimpleNamespace(meshes=[], bricks=np.zeros(32 << 20, np.uint8))  # far more than a pipe holds
     t0 = time.perf_counter()
     fp = FP.FilmPreview(big, command=[sys.executable, "-c", "import time; time.sleep(120)"])
     fp.set_scene(big)
