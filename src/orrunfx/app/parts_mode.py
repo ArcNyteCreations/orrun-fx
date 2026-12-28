@@ -675,7 +675,9 @@ class PartsMode(DrawMode):
         key, limit = d["part"], b.panels[d["part"]]["hinge"]["limit"]
         far = b.regions[key].centre + (b.regions[key].centre - b.axis(key, b.panels[key]["hinge"]["edge"])[0])
         ways = np.linspace(0.0, limit, 56)
-        pts = np.array([(b.swing(key, float(w)) @ [*far, 1.0])[:3] for w in ways])
+        if "path" not in d:  # where that edge goes, the same all through the drag
+            d["path"] = np.array([(b.swing(key, float(w)) @ [*far, 1.0])[:3] for w in ways])
+        pts = d["path"]
         xy, z = self.project(pts)
         was = np.array([np.interp(d["was"], ways, xy[:, k]) for k in (0, 1)])
         want = was + [pos.x() - d["press"].x(), pos.y() - d["press"].y()]

@@ -646,7 +646,7 @@ class Raster:
              "ranges": t_rg, "recs": t_rc, "p_n": pack.parts if pack is not None else 0, "p_pad": spy.int3(0, 0, 0),
              "p_rows": p_rows, "p_ints": p_ints, "p_keys": pb[0], "p_bricks": pb[1], "p_col": pb[2], "p_rm": pb[3], "p_emi": pb[4]}
         st = State(blend=state.blend or mode != 4, depth_test=state.depth_test,
-                   depth_write=state.depth_write, cull="none" if ortho_dir is not None else "front",
+                   depth_write=state.depth_write, cull="front",
                    normals=state.normals, bias=state.bias)
         self._draw("field", st, 36, {"base": (*base[:3], 1.0)}, {"V": v}, parts=[(0, 36, 0, len(places))])
 

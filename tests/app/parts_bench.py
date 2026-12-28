@@ -114,6 +114,15 @@ def main(out: str | None) -> int:
         mouse(QEvent.Type.MouseMove, p + QPointF(0.0, -4.0 * i), Qt.MouseButton.LeftButton)
         vp._show_frame()  # drawn to the end, and copied back as no frame on screen is
         took.append(1000.0 * (time.perf_counter() - t))
+    vp.timing, parts = True, []
+    for i in range(12):
+        t = time.perf_counter()
+        mouse(QEvent.Type.MouseMove, p + QPointF(0.0, -100.0 + 4.0 * i), Qt.MouseButton.LeftButton)
+        moved = 1000.0 * (time.perf_counter() - t)
+        vp._show_frame()
+        parts.append([moved, vp.gpu_ms()[0], 1000.0 * (time.perf_counter() - t)])
+    vp.timing = False
+    said["drag_mouse_card_all_ms"] = [round(float(x), 1) for x in np.median(parts[2:], 0)]
     assert m.drag is not None, "nothing was being dragged"
 
     def still(frames=8):
