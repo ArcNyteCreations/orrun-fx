@@ -11,7 +11,7 @@ To change the format: bump ``FORMAT_VERSION`` and add a row to docs/SCENE_FORMAT
 from __future__ import annotations
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 61
+FORMAT_VERSION = 63
 
 
 class FormatError(ValueError):
