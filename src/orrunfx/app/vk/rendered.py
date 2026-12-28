@@ -34,8 +34,8 @@ from ...render.orrun import brickset_from_store, tile_channels, volume_grids  # 
 
 FILM_SETTLE_S = 0.3  # a changed shot (frame, visibility, Look) waits this long before the film preview's rebuild
 STILL_FRAMES = 256  # frames a still view keeps converging before the viewport stops asking for more
-RISE_S = 0.02  # of each frame goes to putting a coming renderer on the GPU ...
-FIRST_RISE_S = 0.25  # ... and so long at first: a small scene is up at once, without a word
+RISE_S = 0.004  # a frame waits so long for a coming renderer, which a thread of its own puts on the GPU ...
+FIRST_RISE_S = 0.05  # ... and so long at first: a small change is up at once, without a word
 GAS_SETTLE_S = 0.4  # new gas frames this close together (playback) keep the traced scene; it takes the gas once still
 
 
@@ -1019,7 +1019,7 @@ class RenderedView:
         if self.sv is not None:
             if whole and kw == self._film_kw:
                 film = self.sv.take_film() or film
-            if packed is not None and self.info is not None:
+            if self.info is not None:
                 self._last = (self.sv.image_texture, self.sv.drawn_camera)
             self.sv.release()
         self.sv = None  # the old renderer's GPU memory goes before the new one's
@@ -1035,7 +1035,7 @@ class RenderedView:
         self.status = "Preparing Rendered view: putting the shot on the graphics card (Esc cancels)"
         self._at = (3, "Putting the shot on the graphics card")
         self._rising = (sv, key, notes)
-        self._rise(FIRST_RISE_S if packed is not None else 3600.0)
+        self._rise(FIRST_RISE_S)
 
     def _retiled(self, sc, exposure: float, plan=None, film: bool = True) -> bool:
         """The renderer that is up took ``sc``'s painted tiles (only the fields' surface tiles changed: a brush stroke,

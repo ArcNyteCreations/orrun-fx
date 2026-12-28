@@ -622,13 +622,29 @@ def test_a_view_made_a_little_at_a_time_draws_the_same_picture(view_dev, monkeyp
     assert off.max() <= 2 and (off > 0).mean() < 0.01  # (two views made the same way differ as much: the cache adds in any order)
 
 
-def test_a_view_let_go_before_it_is_ready_gives_back_what_it_has(view_dev):
+def test_two_views_made_at_once_share_every_program(view_dev):
+    from orrunrender.slang.renderer import shared_kernel
     from orrunrender.slang.viewport import SlangViewport
 
+    views = [SlangViewport(_scene(16), device=view_dev, later=True) for _ in range(2)]
+    while not all([v.advance(0.002) for v in views]):
+        pass
+    a, b = (v.rf.kernels() for v in views)
+    assert len(a) > 3 and all(x is y for x, y in zip(a, b, strict=True))
+    assert shared_kernel(view_dev, "rt_update.slang", ["cache_update"], views[0].r.ntc_mode)[1] is views[0].rf.k_update
+    for v in views:
+        v.release()
+
+
+def test_a_view_let_go_before_it_is_ready_gives_back_what_it_has(view_dev):
+    from orrunrender.slang import viewport as V
+
     for goes in (0, 3, 30):
-        view = SlangViewport(_scene(16), device=view_dev, later=True)
+        view = V.SlangViewport(_scene(16), device=view_dev, later=True)
         for _ in range(goes):
-            if view.advance(0.0):
+            if view.advance(0.002):
                 break
-        view.release()
+        view.release()  # (doesn't wait for the step it is at)
         assert view.film is None
+        V.let_go()
+        assert not vars(view).get("r")

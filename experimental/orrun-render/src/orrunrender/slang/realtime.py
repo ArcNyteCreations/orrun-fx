@@ -173,7 +173,8 @@ class CacheLayout:
         for a, n in zip(rows0, nrows, strict=True):
             samp.append((yield from sample_steps(r, a, n)))
         sample_s = time.perf_counter() - t0
-        lay = yield lambda: cls(r, cells, res, samp)
+        yield
+        lay = cls(r, cells, res, samp)
         lay.sample_s = sample_s
         return lay
 
@@ -355,6 +356,10 @@ class RealtimeFrame:
         self._next_site = 0  # where the next frame's part of the light cache starts
         self._moved = False
         self.resize(w, h)
+
+    def kernels(self) -> list:
+        """Every kernel a frame is made with."""
+        return [k for k in (self.r.kernel, self.k_update, self.k_spatial, *self.k_post.values()) if k is not None]
 
     def resize(self, width: int, height: int) -> None:
         """New frame size (a widget resize): the per-pixel buffers are made again, the cache and scene stay."""

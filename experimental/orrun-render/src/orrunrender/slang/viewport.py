@@ -16,10 +16,11 @@ they come back once frames run well under the budget. The 1080p30 gate is measur
 
 from __future__ import annotations
 
+import atexit
 import copy
 import threading
 import time
-from concurrent.futures import Future, wait
+from concurrent.futures import Future
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 
@@ -58,18 +59,17 @@ def view_key(cam) -> tuple:
             tuple(cam.up), float(cam.fov_deg), int(cam.width), int(cam.height), camera_key(cam.shot) if getattr(cam, "shot", None) is not None else None)
 
 
-def _aside(job) -> Future:
-    """``job()`` on a thread of its own."""
-    got: Future = Future()
+_MAKING: dict[threading.Thread, SlangViewport] = {}  # threads that put a view on the GPU
 
-    def run() -> None:
-        try:
-            got.set_result(job())
-        except BaseException as e:  # noqa: BLE001 - whoever asks for the result gets it
-            got.set_exception(e)
 
-    threading.Thread(target=run, name="rendered-step", daemon=True).start()
-    return got
+def let_go() -> None:
+    """Stops every view still being made and waits for the step it is at: a device can't close under it."""
+    for thread, view in list(_MAKING.items()):
+        view._dropped = True
+        thread.join(60.0)
+
+
+atexit.register(let_go)  # (runs before SlangPy closes its devices: it registered first)
 
 
 class SlangViewport:
@@ -99,7 +99,8 @@ class SlangViewport:
         self.r = self.rf = None
         self._wait = bool(wait)  # False: warm frames are submitted, not waited for (an app's window must not block)
         self.film = film_preview if film_preview and not isinstance(film_preview, (bool, dict)) else None
-        self._aside: Future | None = None  # the step running on a thread of its own
+        self._aside: Future | None = None  # the steps, on a thread of their own
+        self._dropped = False  # released before it was ready: the thread stops at its next step
         self._todo = self._steps(scene, view, exposure, warm, film_preview, film_scene, packed)
         if not later:
             self._todo = drain(self._todo)
@@ -114,26 +115,38 @@ class SlangViewport:
         return sc, rt_scene, cut, SlangRenderer(rt_scene, api or "vulkan", device=device, field_lod=lod, start=False, **(renderer_kw or {}))
 
     def advance(self, seconds: float) -> bool:
-        """Go on making the view (``later``) for about so long. True once it can be used."""
-        until = time.perf_counter() + seconds
-        while self._todo is not None:
-            got = None
-            if self._aside is not None:
+        """Go on making the view (``later``), waiting for about so long. True once it can be used. The work is done on a thread of
+        its own: reading the programs alone takes half a second."""
+        if self._todo is None:
+            return True
+        if self._aside is None:
+            self._aside = making = Future()
+
+            def run() -> None:
                 try:
-                    got = self._aside.result(max(until - time.perf_counter(), 0.0))
-                except FutureTimeout:
-                    return False
-                self._aside = None
-            try:
-                job = self._todo.send(got)
-            except StopIteration:
-                self._todo = None
-                return True
-            if job is not None:
-                self._aside = _aside(job)
-            elif time.perf_counter() >= until:
-                return False
+                    making.set_result(self._go_on())
+                except BaseException as e:  # noqa: BLE001 - ``advance`` raises it
+                    making.set_exception(e)
+                finally:
+                    _MAKING.pop(threading.current_thread(), None)
+
+            thread = threading.Thread(target=run, name="rendered-steps", daemon=True)
+            _MAKING[thread] = self
+            thread.start()
+        try:
+            self._aside.result(max(seconds, 0.0))
+        except FutureTimeout:
+            return False
+        self._aside = self._todo = None
         return True
+
+    def _go_on(self) -> None:
+        drain(self._todo, lambda: self._dropped)
+        if not self._dropped:
+            for k in self.rf.kernels():  # (a kernel makes its program for the card when it is first used: in a frame)
+                k.pipeline  # noqa: B018
+                if self._dropped:
+                    break
 
     def _steps(self, scene, view: str, exposure: float, warm: int, film_preview, film_scene, packed):
         yield from self._core_steps(scene, view, exposure, warm, packed)
@@ -374,11 +387,15 @@ class SlangViewport:
     def release(self) -> None:
         """Close, and give the GPU memory back now; nothing of this view can be used after. Dropped references do not:
         whatever still holds the view keeps it until Python's next collection, and SlangPy then frees it inside
-        some later device call, with Python's lock held (a painted object is gigabytes)."""
+        some later device call, with Python's lock held (a painted object is gigabytes). A view that is still being made goes
+        when the step it is at ends, and nobody waits for that."""
         self.close()
         if self._todo is not None:
-            if self._aside is not None:
-                wait([self._aside])  # it reads the renderer
+            self._dropped = True
+            making, self._aside = self._aside, None
+            if making is not None and not making.done():
+                making.add_done_callback(lambda _: self.release())
+                return
             self._todo.close()
         dev, r, rf = self.dev, self.r, self.rf
         self.__dict__.clear()
