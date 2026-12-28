@@ -319,7 +319,7 @@ def test_with_a_terrain_the_card_draws_it_and_build_bakes_a_tile(app, win):
     win._stage_verb("Terrain")
     _settle(app)
     card, panel = win.map_card, win.terrain_panel
-    assert not panel.build_btn.isEnabled() and "no land yet" in panel.status.text().lower() and panel.start_box.isVisible()
+    assert not panel.build_btn.isEnabled() and "no terrain yet" in panel.status.text().lower() and panel.start_box.isVisible()
     _small(win, app)
     wait_until(lambda: not win.busy and win.terrain_watch.terrain is not None, 30, pump=app.processEvents)
     wait_until(lambda: win.terrain_watch.current() is not None, 60, pump=app.processEvents)  # made off the UI thread

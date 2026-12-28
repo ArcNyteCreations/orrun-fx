@@ -184,10 +184,17 @@ class ViewPanes:
             paint()
             p.restore()
 
+    covered: Callable | None = None  # the window's: the QRect that its bars and sidebar leave open
+
+    def clear_rect(self) -> QRectF:
+        """The part of the view that nothing covers."""
+        r = QRectF(*self.view_rect())
+        return r if self.covered is None else r.intersected(QRectF(self.covered()))
+
     def mode_frame(self, p) -> None:
         """The rule a mode draws round the view it works in, with the pen that is set."""
         if not self._guest:
-            p.drawRect(QRectF(*self.view_rect()).adjusted(1, 1, -1, -1))
+            p.drawRect(self.clear_rect().adjusted(1, 1, -1, -1))
 
     # -- which views there are -----------------------------------------------------------------------------------
     def look_of(self, v: ViewPane) -> dict:

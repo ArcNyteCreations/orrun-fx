@@ -481,6 +481,11 @@
    "name": "required",
    "to": "optional"
   },
+  "apply_transforms": {
+   "frame": "optional",
+   "objects": "required",
+   "what": "optional"
+  },
   "armor_to_objects": {
    "kind": "optional",
    "name": "required",
@@ -3730,6 +3735,11 @@
    "name": "required",
    "values": "required"
   },
+  "set_origins": {
+   "frame": "optional",
+   "objects": "required",
+   "to": "optional"
+  },
   "set_panel": {
    "garment": "required",
    "layer": "optional",
@@ -3877,6 +3887,12 @@
    "name": "optional",
    "node": "required",
    "skin": "optional"
+  },
+  "snap_objects": {
+   "frame": "optional",
+   "objects": "required",
+   "step": "optional",
+   "to": "optional"
   },
   "start_recording": {
    "path": "optional"

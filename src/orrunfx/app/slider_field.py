@@ -157,7 +157,7 @@ class _Drag(QObject):
 
 
 _NUMBER = re.compile(r"[-+]?(?:\d+[.,]?\d*|[.,]\d+)")
-_LENGTH = re.compile(r"\d\s*(mm|cm|m)\s*$")
+_LENGTH = re.compile(r"\d\s*(mm|cm|km|mi|m|in|ft)\s*$")
 
 
 def number_in(text: str, shown: str = "") -> float | None:
@@ -219,6 +219,9 @@ class NumberBox(QLineEdit):
         if self._fresh and not self.hasSelectedText():  # the click that enters the box picks the whole number
             self.selectAll()
         self._fresh = False
+
+    def mouseDoubleClickEvent(self, _e) -> None:
+        self.selectAll()  # the whole number, not the digits on one side of its point
 
     def keyPressEvent(self, e) -> None:
         if e.key() == Qt.Key.Key_Escape and self.isModified():

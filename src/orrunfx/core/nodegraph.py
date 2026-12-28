@@ -290,6 +290,10 @@ def describe(name: str, *args, **kw):
 OBJ_IN = Socket("objects", "objects")
 OBJ_OUT = Socket("objects", "objects")
 _VEC = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
+# both transform nodes: Object > Apply and Set Origin make a step that is a part of the shape (core/origin_commands.py)
+APPLIED = {"applied": ParamSpec("Applied", toggle=True, help="This transform is a part of the shape: the object's own location, rotation and "
+                                                             "scale come after it"),
+           "origin": ParamSpec("Origin", "m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True, help="The point an applied shape is placed, turned and scaled by")}
 
 
 def _need(inputs, name, ctx) -> Bundle:

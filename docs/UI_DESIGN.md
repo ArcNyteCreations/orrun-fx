@@ -496,7 +496,7 @@ Contrast: no new colours.
 | Heuristic | Finding | Action |
 | --- | --- | --- |
 | Visibility of system status | While a cook runs, a badge over the viewport says "Live preview · cooking 29 / 110" and frames appear as they finish | Keep |
-| Match with the real world | Menus follow Blender's order (File Edit Add Object Select View, then Simulate Render) with Blender's keys (Shift+A, H, Alt+H, Alt+A, F12) | Keep |
+| Match with the real world | Menus follow Blender's order (File Edit Add Object Select View, then Playback Simulate Render) with Blender's keys (Shift+A, H, Alt+H, Alt+A, F12) | Keep |
 | User control and freedom | Every menu tears off (dotted line on top) into a floating palette; the shelf tears off into its own window and back, and can be hidden (View > Shelf brings it back, the choice is kept) | Keep |
 | Consistency and standards | Shelf tools and menu items call the same actions as the header buttons and keys; Jump to Start and Start Screen no longer share one action | Keep |
 | Error prevention | A shortcut test fails if one key is bound twice; Render Flipbook says what to do when nothing is cooked yet | Keep |

@@ -16,7 +16,7 @@ from ..scene.scene import RigidBox
 from . import native, rows, spill
 from . import params as P
 from .geometry import CLASSES, MAX_SPILL_ELEMENTS, Geometry, GeometryError, _check_size, pattern_mask
-from .nodegraph import Bundle, GraphError, Socket, node
+from .nodegraph import APPLIED, Bundle, GraphError, Socket, node
 from .params import ParamSpec
 
 GEO_IN = Socket("geometry", "geometry")
@@ -561,9 +561,9 @@ def _blast(ctx, inputs, p):
                                   help="Degrees about X, then Y, then Z"),
               "scale": ParamSpec("Scale", "", -1e4, 1e4, 0.0, 4.0, 0.01, 3, vector=True),
               "pivot": ParamSpec("Pivot", **_V, help="Rotate and scale about this point"),
-              "group": _GROUP},
+              "group": _GROUP, **APPLIED},
       defaults={"translate": (0.0, 0.0, 0.0), "rotate": (0.0, 0.0, 0.0), "scale": (1.0, 1.0, 1.0),
-                "pivot": (0.0, 0.0, 0.0), "group": ""},
+                "pivot": (0.0, 0.0, 0.0), "group": "", "applied": False, "origin": (0.0, 0.0, 0.0)},
       summary="Moves by {translate:pos}, turns {rotate:pos}, scales {scale}")  # fmt: skip
 def _transform_geometry(ctx, inputs, p):
     """Move, rotate and scale points (all, or a point group). N and v turn with them, on points, corners and faces."""

@@ -179,6 +179,29 @@ def test_g_moves_the_selected_keys_and_never_the_object(app, monkeypatch):
             assert [k[0] for k in got[-1][("box", "position.z")]] == frames
 
 
+def test_a_number_typed_after_g_moves_the_keys_that_many_frames(app):
+    from PySide6.QtCore import QEvent
+    from PySide6.QtGui import QKeyEvent
+
+    panel, _ruler, got = _panel(app, NODES, end=100)
+    sh, words = panel.sheet, []
+    sh.on_typed = words.append
+    sh.model.open.add("box")
+    for typed, frames in (("5", [0.0, 10.0, 25.0]), ("-5", [0.0, 10.0, 15.0]), ("5-", [0.0, 10.0, 15.0])):
+        sh.model.selected = {("box", "position.z", 20.0)}
+        QTest.keyClick(sh, Qt.Key_G)
+        for c in typed:
+            e = QKeyEvent(QEvent.Type.ShortcutOverride, Qt.Key_5 if c == "5" else Qt.Key_Minus, Qt.NoModifier, c)
+            e.ignore()
+            sh.event(e)
+            assert e.isAccepted(), "the number is the keys', not a view's shortcut"
+            QTest.keyClicks(sh, c)
+        QTest.mouseMove(sh, QPoint(int(sh.x_of(60)), 60))  # the number counts, not the mouse
+        assert typed.strip("-") in words[-1]
+        QTest.keyClick(sh, Qt.Key_Return)
+        assert [k[0] for k in got[-1][("box", "position.z")]] == frames and words[-1] == ""
+
+
 def test_500_channels_by_2000_keys_scroll_at_60_fps(app):
     nodes = {f"n{i:03d}": {"anim": {"v": [[f, float(f % 7), "smooth"] for f in range(2000)]}} for i in range(500)}
     panel, _ruler, _ = _panel(app, nodes, w=1920)

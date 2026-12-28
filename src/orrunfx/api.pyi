@@ -1251,6 +1251,32 @@ def clear_transforms(objects: list, what: str, frame: float | None = None) -> di
     [group: objects; changes the scene (undoable)]
     """
 
+def apply_transforms(objects: list, what: list | str = 'all', frame: float | None = None) -> dict:
+    """
+    Blender's Object > Apply: make the location, rotation or scale of shapes a part of the shapes themselves, so it reads
+    0 (scale 1) while nothing moves on screen. ``what``: location, rotation, scale, a list of them, or all. Applying the
+    location puts the origin at the world's. A shape with keys on its place is refused. One undo step.
+
+    [group: objects; changes the scene (undoable)]
+    """
+
+def set_origins(objects: list, to: str | list = 'geometry', frame: float | None = None) -> dict:
+    """
+    Blender's Object > Set Origin: move the point shapes are placed, turned and scaled by, and leave the shapes where they
+    are. ``to``: geometry (the middle of each one's box), mass (the middle of its volume), world (0, 0, 0), or a point
+    [x, y, z]. One undo step.
+
+    [group: objects; changes the scene (undoable)]
+    """
+
+def snap_objects(objects: list, to: str = 'grid', step: float = 1.0, frame: float | None = None) -> dict:
+    """
+    Blender's Object > Snap: move objects so that their origins are on the nearest point of a grid of ``step`` m (``to``
+    grid), at the world's origin (world), or at the origin of the last of ``objects`` (active). One undo step.
+
+    [group: objects; changes the scene (undoable)]
+    """
+
 def add_constraint(objects: Any, type: str, target: str = '', part: str = '', values: dict | None = None, frame: float = 0.0) -> dict:
     """
     Make objects aim at, travel along or trail behind something; keyed moves of what they follow are followed on every frame.
@@ -2634,7 +2660,9 @@ def field_edit_op(node: str, op: str, target: str | list, value=None, at: int | 
     ``at`` inserts at that position (0 = first). Moving a face that an extrude or inset made changes that op's
     depth instead of adding one. An op that can't apply now is refused with the reason. ``target`` may be a
     list of names: one op each, all in one undo step (``ids`` in the result); on a cage the region ops (move,
-    rotate, scale, extrude, inset, bridge, merge, dissolve, slide, crease) take them as one op (``with``).
+    rotate, scale, extrude, inset, bridge, merge, dissolve, slide, crease) and on a field bevel take them as one
+    op (``with``). On a turned or scaled object the op goes in under its transform, and the values given here (meters
+    and world axes) are written in the object's own.
 
     [group: edit; changes the scene (undoable)]
     """

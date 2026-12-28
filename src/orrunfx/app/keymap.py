@@ -112,6 +112,8 @@ KEYMAP: tuple[Key, ...] = (
         ("Ctrl+Num+Home", "Bottom View"), ("Num+Del", "Frame Selected"), ("Num+Clear", "Perspective/Orthographic"))],
     K("viewport", "Right-click", "Object Menu (Add Menu on nothing)", "="),
     K("viewport", "Alt+G", "Clear Location", "="),
+    K("viewport", "Ctrl+A", "Apply…", "="),
+    K("viewport", "Shift+S", "Snap…", "="),
     K("viewport", "Alt+R", "Clear Rotation", "="),
     K("viewport", "Alt+S", "Clear Scale", "="),
     K("viewport", "Shift+H", "Hide Unselected", "="),
@@ -194,7 +196,7 @@ KEYMAP: tuple[Key, ...] = (
     K("viewport.edit", "Shift+H", "Hide Unselected", "=", "", owner="Modeling", shadow=True),
     K("viewport.edit", "Alt+H", "Unhide All", "=", "", owner="Modeling", shadow=True),
     K("viewport.edit", "Alt+Z", "X-Ray", "=", "", owner="Modeling"),
-    K("viewport.edit", "Shift+S", "Snap Pie", "=", "", owner="Modeling"),
+    K("viewport.edit", "Shift+S", "Snap Pie", "=", "", owner="Modeling", shadow=True),
     K("viewport.edit", ".", "Pivot Pie", "=", "", owner="Modeling", shadow=True),
     K("viewport.edit", "Ctrl+Wheel", "Paint Select Size", "", "", owner="Modeling"),
     # Parts mode: building with panels, bolts, ribs and hinges (docs/plans/parts-tab.md)
