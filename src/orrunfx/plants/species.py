@@ -17,7 +17,7 @@ OUTLINES = ("ellipse", "egg", "spear", "heart", "wedge", "round", "lobed", "hand
 COMPOUND = ("single", "feather", "twice feather", "hand", "fascicle")
 BARKS = ("smooth", "furrowed", "plates", "peeling", "fibrous", "rings", "scaly", "crystal")
 FRUITS = ("none", "ball", "nut", "cone", "pod", "winged", "drop")
-GLOW_BY = ("always", "near", "map")  # near: as someone comes (Plants React); map: your own map, written as "glow" (Map to Attribute)
+GLOW_BY = ("always", "near", "map")  # near: as someone comes (Plant Collision); map: your own map, written as "glow" (Paint Map to Attribute)
 FLOWERS = ("none", "open", "bell", "daisy", "catkin", "plume", "star", "lantern")
 
 
@@ -83,7 +83,7 @@ class Wood:
     moss: float = 0.0
     glow: tuple = (0.0, 0.0, 0.0)  # light from the cracks
     glow_strength: float = 0.0
-    glow_by: str = "always"  # near: wakes as someone comes (Plants React); map: follows an attribute called glow (Map to Attribute)
+    glow_by: str = "always"  # near: wakes as someone comes (Plant Collision); map: follows an attribute called glow (Paint Map to Attribute)
     glow_rest: float = 0.0  # share of the glow it keeps when nothing wakes it
     rough: float = 0.85
 
@@ -127,7 +127,7 @@ class Leaf:
     tint: tuple = (1.0, 1.0, 1.0)  # for plants not of this Earth: a filter over the pigments
     glow: tuple = (0.0, 0.0, 0.0)  # light from the veins
     glow_strength: float = 0.0
-    glow_by: str = "always"  # near: wakes as someone comes (Plants React); map: follows an attribute called glow (Map to Attribute)
+    glow_by: str = "always"  # near: wakes as someone comes (Plant Collision); map: follows an attribute called glow (Paint Map to Attribute)
     glow_rest: float = 0.0  # share of the glow it keeps when nothing wakes it
 
 
@@ -146,7 +146,7 @@ class Flower:
     at: float = 0.30  # share of the warm season gone when it opens
     lasts: float = 0.12
     glow_strength: float = 0.0
-    glow_by: str = "always"  # near: wakes as someone comes (Plants React); map: follows an attribute called glow (Map to Attribute)
+    glow_by: str = "always"  # near: wakes as someone comes (Plant Collision); map: follows an attribute called glow (Paint Map to Attribute)
     glow_rest: float = 0.0  # share of the glow it keeps when nothing wakes it
     fruit: str = "none"
     fruit_size: float = 0.02

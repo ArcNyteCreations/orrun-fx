@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Curve nodes (docs/EFFECTS.md): Curve Shape, Curve Resample, Curve Trim, Curve to Points, Curve Tube, Shell, Lightning and Follow
+"""Curve nodes (docs/EFFECTS.md): Curve Shape, Resample Curve, Trim Curve, Curve to Points, Curve to Tube, Shell, Lightning and Follow
 Curve. A curve is an open polyline of a geometry, so every point node works on it too; renders draw it round."""
 
 from __future__ import annotations
@@ -295,7 +295,7 @@ def _tube(ctx, inputs, p, shape: np.ndarray | None = None, ring_closed: bool = T
       summary="Tubes {radius} thick")  # fmt: skip
 def _curve_tube(ctx, inputs, p):
     """A surface round each curve: cables, vines, or a beam's outer shell for Energy Surface. Wire a flat curve into outline to carry
-    that shape along instead of a circle (rails, gutters, ribbons); Curve Sides says which way it lies."""
+    that shape along instead of a circle (rails, gutters, ribbons); Set Curve Normal says which way it lies."""
     shape, ring = None, True
     o = inputs.get("outline")
     if o is not None and o.count("prim"):

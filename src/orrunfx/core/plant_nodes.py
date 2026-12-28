@@ -2,7 +2,7 @@
 """Nodes for plants, the climate they live in, and the signs of life round them (docs/PLANTS.md).
 
 A ``plant`` wire carries a recipe: a species (numbers only), its age and seed, and what was cut from it. Nothing is grown
-until Grow Plant or a scatter of plants asks. A ``climate`` wire carries areas of climate and the time of year."""
+until Generate Plant or a scatter of plants asks. A ``climate`` wire carries areas of climate and the time of year."""
 
 from __future__ import annotations
 
@@ -166,7 +166,7 @@ def need_plant(ctx, G, name="plant") -> Recipe:
           "settings": text("Custom Settings", "", 'Any setting that differs from the species, as JSON: {"leaf.length": 0.2} (the Plant panel writes them)', 200_000)},
           geos=(), outs=(PLANT,), category="plants", cls="geometry", wanted=False, summary="{species}, {age}")  # fmt: skip
 def _plant(G, S, p, ctx):
-    """A plant to start from. Every number that makes it an oak or a fern can be changed, here or with Change Plant."""
+    """A plant to start from. Every number that makes it an oak or a fern can be changed, here or with Edit Plant."""
 
     def make():
         s = preset(p["species"])
@@ -505,14 +505,14 @@ _MANY = {"by_camera": flag("Level of Detail", True, "Plants far from the render 
           geos=(PLANTS, *GROUND, CLIMATE, RULES, MAPS, BEFORE), category="plants", copies=True, wanted=False, summary="{name}: {per_ha} a hectare")  # fmt: skip
 def _grow_plants(G, S, p, ctx):
     """Scatters plants where the climate lets them live. Each has its own size, health and time of year; those that look alike
-    share a shape, so a forest stays light. Rules and earlier layers work as in Scatter Things."""
+    share a shape, so a forest stays light. Rules and earlier layers work as in Scatter Objects."""
 
     def make():
         ps = [r for r in G["plants"] or [] if isinstance(r, Recipe)]
         if not ps:
             raise PlantError("wire one plant or more into 'plants'")
         if any(r.cuts or r.limbs or r.below > 0 or r.above > 0 for r in ps):
-            raise PlantError("trimmed plants and drawn branches are one plant's own: grow it with Grow Plant and wire that into Scatter Things")
+            raise PlantError("trimmed plants and drawn branches are one plant's own: grow it with Generate Plant and wire that into Scatter Objects")
         w = [float(v) for v in p["shares"].replace(",", " ").split()] or [1.0] * len(ps)
         where, near, own = rules_in(G["rules"])
         L = Layer(p["name"].strip() or "plants", p["per_ha"] * 1e-4, seed=p["seed"], weights=tuple(w), where=where, near=near, room=p["room"], patches=p["patches"], clump=p["clump"], clump_size=p["clump_size"],
@@ -671,7 +671,7 @@ def _footprints(G, S, p, ctx):
     def make():
         things = [g for g in G["print"] or [] if g is not None and g.count("point")]
         if not things:
-            raise PlantError("wire a print in (Sign of Life makes them)")
+            raise PlantError("wire a print in (Animal Signs makes them)")
         line = I.real(G["line"])
         try:
             ground = ground_of(G)
@@ -736,7 +736,7 @@ def _react(G, S, p, ctx):
     from ..plants.motion import react
 
     g, by = G["geometry"], G.get("by")
-    I.need_copies(g, "Plants React")
+    I.need_copies(g, "Plant Collision")
     if by is None or not g.count("point"):
         return g
     B = np.asarray(I.real(by).P, float)

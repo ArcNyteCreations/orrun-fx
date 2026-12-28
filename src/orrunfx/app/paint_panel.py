@@ -49,7 +49,7 @@ OPACITY = ParamSpec("Opacity", "", 0, 1, 0, 1, 0.01, 2)
 STEADY = ParamSpec("Steady", "px", 0, 200, 0, 60, 1, 0)
 COPIES = ParamSpec("Copies", "", 1, 64, 1, 16, 1, 0)
 KIND_WORDS = {"fill": "Fill", "paint": "Paint", "folder": "Folder", "filter": "Filter"}
-FILTER_WORDS = {"blur": "Blur", "sharpen": "Sharpen", "warp": "Warp", "levels": "Levels", "hue": "Hue and Saturation"}
+FILTER_WORDS = {"blur": "Blur", "sharpen": "Sharpen", "warp": "Warp", "levels": "Levels", "hue": "Hue/Saturation"}
 DETAIL_WORDS = {0: "Detail: Same as Shape", -1: "Detail: Auto", 8: "Detail: Low", 16: "Detail: Medium", 32: "Detail: High"}
 DETAIL_TIPS = {0: "As fine as the shape's surface already is (low on a new shape)", -1: "Fine enough for the smallest brush stroke in it",
                8: "8 texels a tile: big soft marks, least memory", 16: "16 texels a tile: 4 times the memory of Low",

@@ -314,7 +314,7 @@ def _hair_colour(ctx, inputs, p):
 
     g = inputs.get("fibres")
     if g is None:
-        raise GraphError(f"node {ctx.node_id!r}: wire fibres into it (Groom Fibres makes them)")
+        raise GraphError(f"node {ctx.node_id!r}: wire fibres into it (Groom Hair makes them)")
     g = g.copy()
     n = g.count("prim")
     if not n:

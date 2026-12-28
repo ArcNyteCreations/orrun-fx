@@ -56,7 +56,7 @@ def play_range(w) -> tuple[int, int]:
 
 
 def fibre_node(w) -> str | None:
-    """The selected node when it outputs fibres (Groom Fibres, Fibre Solver...), else None."""
+    """The selected node when it outputs fibres (Groom Hair, Fiber Solver...), else None."""
     from ..core.nodegraph import GraphError, node_type
 
     name = getattr(w, "selected_node", None)

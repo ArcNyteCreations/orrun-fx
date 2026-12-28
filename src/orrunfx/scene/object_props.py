@@ -216,7 +216,7 @@ COMMON: tuple[PropDef, ...] = (
        help="Names of the lamps it throws a shadow from, written the same way"),
     _p("motion_blur", "Motion Blur", "VISIBILITY", "Movement", "bool", True, "cycles.use_motion_blur", effect="renders",
        help="Off: it stays sharp in a render with motion blur"),
-    _p("held_frames", "Held Frames", "VISIBILITY", "Movement", "int", 1, "none", lo=1, hi=1000, effect="renders and the viewport",
+    _p("held_frames", "Stepped Animation", "VISIBILITY", "Movement", "int", 1, "none", lo=1, hi=1000, effect="renders and the viewport",
        help="A new pose every so many frames, as in drawn film: 2 is on twos. The simulation runs on underneath. 1: every frame"),
     _p("held_from", "Counted from Frame", "VISIBILITY", "Movement", "int", 0, "none", lo=0, hi=1048574, effect="renders and the viewport"),
     # DISPLAY: viewport display

@@ -496,7 +496,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "sand": ParamSpec("Sand and Snow", toggle=True, help="Sand, snow, mud and jelly feel it"),
         "water": ParamSpec("Water", toggle=True, help="Water feels it: its spray flies with the wind"),
         "smoke": ParamSpec("Smoke and Fire", toggle=True, help="Smoke and fire feel it"),
-        "particles": ParamSpec("Particles", toggle=True, help="Particles of a Feel Forces node feel it"),
+        "particles": ParamSpec("Particles", toggle=True, help="Particles of a Force Fields node feel it"),
     },
     "weather": {
         "clouds": ParamSpec("Clouds", toggle=True, help="Simulate the air: clouds form, grow and rain by themselves"),
@@ -680,7 +680,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                           help="Radius (sphere: first value) or half size (box)"),
         "shape": ParamSpec("Shape", choices=("sphere", "box", "cylinder", "model", "map"),
                            help="What it comes out of: a ball, a box, an upright cylinder, a field model, or the painted parts of a "
-                                "My Map (both named under Model)"),
+                                "Paint Map (both named under Model)"),
         "density": ParamSpec("Density", "", 0.0, 1000.0, 0.0, 5.0, 0.05, 2, help="Smoke it emits"),
         "temperature": ParamSpec("Temperature", "K", -1000.0, 20000.0, 0.0, 2000.0, 10.0, 0,
                                  help="Heat above the air it emits"),
@@ -713,7 +713,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                               help="Speed straight out of the shape's surface (below 0 pulls in), on top of Push"),
         "ride_push": ParamSpec("Inherit Velocity", "×", -10.0, 10.0, 0.0, 2.0, 0.05, 2,
                                help="Share of the motion of the body it rides on that it hands the gas"),
-        "model": ParamSpec("Model", text=True, help="Node of the field model or My Map it takes its shape from"),
+        "model": ParamSpec("Model", text=True, help="Node of the field model or Paint Map it takes its shape from"),
         "rotation": ParamSpec("Rotation", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 1, vector=True,
                               help="Turns the shape, and with it the way Speed blows"),
         "grow": ParamSpec("Surface Emission", "m", 0.0, 100.0, 0.0, 1.0, 0.01, 3, help="How far outside the shape's surface it still emits"),

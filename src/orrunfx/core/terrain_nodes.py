@@ -735,7 +735,7 @@ def rock_stores(f) -> list:
       summary="{rock} cliffs from {slope}")  # fmt: skip
 def _terrain_cliffs(ctx, inputs, p):
     """Breaks the terrain's steep rock into real blocks, ledges, cracks and overhangs, in 3D. Shows where the ground is
-    built finely enough to hold them (Terrain To Field Model); the map and height exports keep the plain slope."""
+    built finely enough to hold them (Terrain to Field Model); the map and height exports keep the plain slope."""
     return _stage(ctx, inputs, {"kind": "cliffs", **{k: p[k] for k in p}})
 
 

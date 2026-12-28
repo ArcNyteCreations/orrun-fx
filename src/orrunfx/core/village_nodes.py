@@ -98,7 +98,7 @@ def _buildings(G, S, p, ctx):
     """The list of buildings these people need, each with the reason. Change the table, single buildings, or add your own."""
 
     def make():
-        s = _need(ctx, G, "people", VP.Settlement, "Village People")
+        s = _need(ctx, G, "people", VP.Settlement, "Village Population")
         own = tuple(VP.rule_from(r) for r in from_json(p["rules"], "the rules", []))
         for r in own:
             if r.kind not in VD.KINDS:
@@ -176,7 +176,7 @@ def _layout(G, S, p, ctx):
     your terrain with that done to it; 'built' and 'fields' are maps, so that trees and grass keep off the houses."""
 
     def make():
-        b = _need(ctx, G, "buildings", Buildings, "What They Build")
+        b = _need(ctx, G, "buildings", Buildings, "Village Buildings")
         t = G.get("terrain")
         if t is None:
             half = 0.5 * p["flat"] if p["flat"] > 0 else 60.0 * math.sqrt(len(b.needs)) + 400.0

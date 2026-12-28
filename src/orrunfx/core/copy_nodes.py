@@ -136,13 +136,13 @@ def _transform(G, S, p, ctx):
         T[:, :3, 3] = c + move - np.einsum("nij,nj->ni", T[:, :3, :3], c.astype(float))
         return M @ T if p["space"] == "own" else T @ M
 
-    return _changed(G["geometry"], ctx, S["where"], "Move Copies", change)
+    return _changed(G["geometry"], ctx, S["where"], "Transform Instances", change)
 
 
 @geo_node("instance_set_transform", "Set Instance Transform", {"where": _WHERE, "matrix": VN.matrix()}, copies=True, summary="Each copy where a matrix says")
 def _set_transform(G, S, p, ctx):
     """Puts every copy exactly where a matrix says, whatever it was before."""
-    return _changed(G["geometry"], ctx, S["where"], "Place Copies", lambda here, M: here.read(S["matrix"])[0].astype(float))
+    return _changed(G["geometry"], ctx, S["where"], "Set Instance Transform", lambda here, M: here.read(S["matrix"])[0].astype(float))
 
 
 @geo_node("instance_to_points", "Instances to Points", {"where": _WHERE, "size": VN.num("Radius", 0.05, 0.0, unit="m", help="How big each point is drawn")},

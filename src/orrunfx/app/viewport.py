@@ -337,7 +337,7 @@ class ViewportControls(ViewPanes):
         # strength) when F / Shift+F change it
         self.groom_brush = lambda: (0.03, 1.0)
         self.on_groom_brush = None
-        self.groom_curves = lambda: False  # whether strokes go into a Curve Brush: they may start on a curve itself
+        self.groom_curves = lambda: False  # whether strokes go into a Groom Curves: they may start on a curve itself
         self.groom_hover: np.ndarray | None = None  # where the brush circle sits on the skin
         self.brush_ring: np.ndarray | None = None  # (line pairs) the circle of a brush that draws its own (weight_paint.py)
         self._groom_adjust = None  # ("radius" | "strength", start x, start value, current value) during F / Shift+F
@@ -1815,7 +1815,7 @@ class ViewportControls(ViewPanes):
                 "point": np.asarray(o, float) + best[3] * np.asarray(d, float)}  # fmt: skip
 
     def groom_hit(self, o, d) -> np.ndarray | None:
-        """Where the Groom brush is: on the skin; for a Curve Brush, on the nearest curve under the mouse, and once a stroke
+        """Where the Groom brush is: on the skin; for a Groom Curves, on the nearest curve under the mouse, and once a stroke
         has begun, on the plane through its start that faces the view (so grass can be pulled through the air)."""
         if not self.groom_curves():
             return self.skin_hit(o, d)

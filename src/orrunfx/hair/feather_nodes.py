@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Feather nodes (docs/FEATHERS.md): make a feather, mix several on a body, drive a wing, keep them apart, make their barbs.
 
-A feather on a wire is an open curve with ``N`` (the way its face looks), so Hair Roots, Groom Fibres, the groom brushes, the curve
-nodes and the Fibre Solver all work on it. What Feather Types writes on it is plain numbers, which those keep: ``type_<name>`` (its
+A feather on a wire is an open curve with ``N`` (the way its face looks), so Hair Roots, Groom Hair, the groom brushes, the curve
+nodes and the Fiber Solver all work on it. What Feather Types writes on it is plain numbers, which those keep: ``type_<name>`` (its
 share of each type), ``cup``, ``flip``, and on its points how far the vane reaches to each side (``vane_left``, ``vane_right``, metres).
 """
 
@@ -247,7 +247,7 @@ class Coat:
         self.prim = np.flatnonzero(~np.asarray(g.prim_closed, bool) & (size >= 2))
         self.size = size[self.prim]
         if not len(self.prim) and g.count("prim"):
-            raise _fail(ctx, f"the {what} are not curves (Groom Fibres, Feathers Between and Main Feathers make them)")
+            raise _fail(ctx, f"the {what} are not curves (Groom Hair, Feathers Between and Main Feathers make them)")
         self.N = np.asarray(g.read("point", "N"), float) if g.has_attrib("point", "N") else None
 
     def __len__(self) -> int:
@@ -320,7 +320,7 @@ def _types(ctx, got) -> list[F.FeatherType]:
 
 
 def _vane(c: Coat, K: int, L: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """((S, 2, K) reach to the left and right in metres, (S,) cup) as Feather Types wrote them; else a plain feather's (Groom Fibres)."""
+    """((S, 2, K) reach to the left and right in metres, (S,) cup) as Feather Types wrote them; else a plain feather's (Groom Hair)."""
     left, right = c.along("vane_left", K), c.along("vane_right", K)
     if left is not None and right is not None:
         return np.stack([left, right], 1), c.number("cup", 0.0)
@@ -395,7 +395,7 @@ def _stroke_reach(ctx, g: Geometry | None, names: list[str], root: np.ndarray, s
 def _feather_types(ctx, inputs, p):
     """Gives each feather its type and that type's size and bend. A number on the skin's points with a type's name (a map, painted or worked
     out) says where that type may grow; strokes from Feather Paint come on top. Every type has a name; wire any number in."""
-    g = _wired(ctx, inputs, "feathers", "feathers (Groom Fibres, Feathers Between)")
+    g = _wired(ctx, inputs, "feathers", "feathers (Groom Hair, Feathers Between)")
     types = _types(ctx, inputs.get("types"))
     if not types:
         raise _fail(ctx, "wire Feather Shape or Trace Feather into Types")
@@ -707,7 +707,7 @@ def _nudged(P, N, side, up):
       summary="Feathers follow the main ones")  # fmt: skip
 def _follow_feathers(ctx, inputs, p):
     """Carries any number of feathers along with a few main ones: where those were goes into Rest, where they are now into Main (keyed, posed,
-    or out of the Fibre Solver). Each goes by the nearest, turns and bends with them, and keeps its length."""
+    or out of the Fiber Solver). Each goes by the nearest, turns and bends with them, and keeps its length."""
     c = Coat(ctx, _wired(ctx, inputs, "feathers", "the feathers to carry"))
     a = Coat(ctx, _wired(ctx, inputs, "rest", "the main feathers where they were"), "main feathers")
     b = Coat(ctx, _wired(ctx, inputs, "main", "the main feathers where they are now"), "main feathers")

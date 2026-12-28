@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Hair graph nodes: Hair Roots (follicles on a skin) and Groom Fibres (grow them through a groom field).
+"""Hair graph nodes: Hair Roots (follicles on a skin) and Groom Hair (grow them through a groom field).
 
-A groom is a small graph: skin -> Hair Roots -> Groom Fibres, with comb strokes and partings drawn as
-curves wired into Groom Fibres. Every number is a parameter, so a groom is repeatable, keyable and
+A groom is a small graph: skin -> Hair Roots -> Groom Hair, with comb strokes and partings drawn as
+curves wired into Groom Hair. Every number is a parameter, so a groom is repeatable, keyable and
 driveable by an agent; the app's brushes (phase H3) write the same strokes.
 """
 
@@ -168,7 +168,7 @@ def _root_brushes(strokes: list[Stroke], roots: Roots, kind_lift: float, kind_vo
       summary="Groom strokes with the {brush} brush")
 def _groom_strokes(ctx, inputs, p):
     """Comb, part, length, density and puff strokes drawn with the Groom brush in the viewport (or sent by
-    an agent with groom_stroke), as curves for Groom Fibres' strokes input. Each keeps its own brush,
+    an agent with groom_stroke), as curves for Groom Hair's strokes input. Each keeps its own brush,
     radius and strength, so the groom stays editable and moves to any body of the same shape."""
     import json
 
@@ -470,7 +470,7 @@ def fur_maker(node_id: str, skin: Geometry, tris: np.ndarray, st: Strands, p: di
       summary="{count} fur fibres, {shown} of them shown")
 def _hair_fur(ctx, inputs, p):
     """Film-density fur from guides: every render fibre blends its nearest guides (turned to its own spot on
-    the skin), gathers toward the nearest one and keeps off the skin. Wire the groom or the Fibre Solver
+    the skin), gathers toward the nearest one and keeps off the skin. Wire the groom or the Fiber Solver
     into "guides" and the skin they grew on (posed or not) into "skin": the fur follows both every frame.
     Fibres carry the guides' pigment."""
     gd = _need(inputs, ctx, "guides")
@@ -692,7 +692,7 @@ def _hair_sim(ctx, inputs, p):
 def _hair_scales(ctx, inputs, p):
     """Overlapping scales that never pass through each other: each scale whose plate reaches over the next one
     lies on top of it and rises about its hinge just enough to clear it, and scales that sit side by side narrow
-    to fit. Put it after the groom, or after posing or the Fibre Solver, so it re-layers every frame. Other
+    to fit. Put it after the groom, or after posing or the Fiber Solver, so it re-layers every frame. Other
     fibre kinds pass through. Writes width_scale and crowded (1 where a scale hit Max lift) per fibre."""
     from .scales import layer_scales
 

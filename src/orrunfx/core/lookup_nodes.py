@@ -75,7 +75,7 @@ def _target(G, ctx) -> There:
 @geo_node("near_element", "Sample Nearest", {"position": place()}, {"on": (_ON, "point")}, geos=(TARGET,), outs=outs("index", "distance"),
           category="value", summary="The nearest {on} of another geometry")  # fmt: skip
 def _near_element(G, S, p, ctx):
-    """The number of the nearest point, corner or face of another geometry, and how far it is. Value at Number reads things there."""
+    """The number of the nearest point, corner or face of another geometry, and how far it is. Sample Index reads things there."""
     there = _target(G, ctx)
 
     def ask(here):

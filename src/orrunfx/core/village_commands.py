@@ -71,7 +71,7 @@ class VillageCommands:
     def village_add(self, people: str = "human", count: int = 120, size: str | None = None, work: dict | None = None, settings: dict | None = None, on: str | None = None, middle: list | None = None,
                     age: float = 0.0, cause: str = "time", style: str | None = None, seed: int = 1, name: str | None = None) -> dict:  # fmt: skip
         """Build a village, town or city on the ground, as nodes you can go on editing. ``people``, ``count`` and ``work`` ({"farming": 1,
-        "mining": 0.5}) say who lives there; ``settings``: more of Village People (wealth, evenness, leader, threat, faith). ``size``: follows
+        "mining": 0.5}) say who lives there; ``settings``: more of Village Population (wealth, evenness, leader, threat, faith). ``size``: follows
         from the count when left out. ``on``: the node with the terrain or surface; with neither in the scene it stands on flat ground.
         ``middle``: [x, y], or a good spot is found. ``age``: 0 new to 1 a ruin, by ``cause`` (time, fire, attack). ``style``: one of
         village_lists' styles instead of the people's own. Returns the nodes, and what was built and why."""
@@ -86,7 +86,7 @@ class VillageCommands:
         if style is not None and style not in STYLES:
             raise _refuse(f"there is no style called {style!r}: {', '.join(STYLES)}")
         who = {"people": people, "count": count, "size": size, "seed": int(seed), **({k: float((work or {}).get(w, 0.0)) for w, k in SETTING.items()} if work else {}), **(settings or {})}
-        who = _params("village_people", who, "Village People")
+        who = _params("village_people", who, "Village Population")
         made: dict = {}
         beside = None if on is not None or middle else self._beside(count)
 
@@ -173,10 +173,10 @@ class VillageCommands:
         t = nodes[node]["type"]
         layout = node if t == "village_layout" else up(node, "village") if t == "village_build" else down(node if t == "village_buildings" else down(node, "people") or "", "buildings")
         if layout is None or nodes[layout]["type"] != "village_layout":
-            raise _refuse(f"{node!r} is not part of a village: name its Build Village, Village Layout, What They Build or Village People node")
+            raise _refuse(f"{node!r} is not part of a village: name its Build Village, Village Layout, Village Buildings or Village Population node")
         b = up(layout, "buildings")
         if b is None or nodes[b]["type"] != "village_buildings":
-            raise _refuse("the layout has no What They Build node wired in")
+            raise _refuse("the layout has no Village Buildings node wired in")
         return str(up(b, "people") or ""), str(b), str(layout)
 
     def village_read(self, node: str) -> dict:
@@ -229,14 +229,14 @@ class VillageCommands:
                 for m, w, wide, high in openings(d)]
 
     def village_set(self, node: str, settings: dict) -> dict:
-        """Change who lives in a village and see it built anew: any setting of Village People by name, such as {"count": 300, "threat":
+        """Change who lives in a village and see it built anew: any setting of Village Population by name, such as {"count": 300, "threat":
         0.8, "mining": 1}. Buildings you pinned or changed stay as you made them. ``node``: any node of the village."""
         who, _what, _layout = self._village_of(node)
         if not who or self.scene.graph["nodes"][who]["type"] != "village_people":
-            raise _refuse("this village has no Village People node")
+            raise _refuse("this village has no Village Population node")
         if not isinstance(settings, dict) or not settings:
             raise _refuse("settings is a dict: {name: value}")
-        new = _params("village_people", settings, "Village People")
+        new = _params("village_people", settings, "Village Population")
 
         def change(g):
             for k, v in new.items():

@@ -280,7 +280,7 @@ class PhotoWindow(QWidget):
         self.setWindowTitle("Photo")
         self.resize(1440, 840)
         self.results = UiResults(self, "photo")
-        self.photo = ""  # the Photo Match node shown
+        self.photo = ""  # the Camera Match node shown
         self.tool = "look"
         self.outline = ""  # the outline being worked on
         self.fresh: tuple[str, list] | None = None  # (outline, its clicks) while they differ from what the scene holds

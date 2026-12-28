@@ -353,6 +353,7 @@ class LightingPanel(QWidget):
                 b = self.lamp_boxes[key]
                 b.setValue(float(li.get(key, b.minimum())))
                 (self.beam_form if key in BEAM else self.lamp_form).setRowVisible(b, kind in kinds)
+            self.lamp_boxes["temperature"].setEnabled(on and self.temp_box.isChecked())
             power = self.lamp_boxes["power"]
             power.setSuffix(" W/m²" if kind == "sun" else " W")
             for field, word in ((power, "Strength" if kind == "sun" else "Power"), (self.where_label, "Direction" if kind == "sun" else "Location")):

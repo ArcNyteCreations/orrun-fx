@@ -368,7 +368,7 @@ class PlantCommands:
         return {"node": node, "settings": now}
 
     def plant_shape(self, node: str, action: str, points: list | None = None, size: float = 0.3, shoots: float | None = None) -> dict:
-        """Shape one tree or shrub by hand. ``node``: its Plant node, or any node after it up to Grow Plant. ``action``: "branch" grows one
+        """Shape one tree or shrub by hand. ``node``: its Plant node, or any node after it up to Generate Plant. ``action``: "branch" grows one
         along ``points`` ([[x, y, z], ...] in the plant's own metres, its foot at 0; from the wood out); "cut" takes away what is
         within ``size`` metres of the points; "clear" undoes all shaping by hand. ``shoots``: side shoots of drawn branches, 0 bare .. 1.
         A cut takes branches drawn before it, not those drawn after."""
@@ -380,7 +380,7 @@ class PlantCommands:
             raise _refuse("action is branch, cut or clear")
         chain = plant_chain(self.scene.graph, node)
         if not chain:
-            raise _refuse(f"{node!r} is not part of one plant; name its Plant or Grow Plant node")
+            raise _refuse(f"{node!r} is not part of one plant; name its Plant or Generate Plant node")
         kinds = self.scene.graph["nodes"]
         first = kinds[chain[0]]
         if first["type"] == "plant" and preset(first["params"].get("species", "oak")).form != "tree":
@@ -428,7 +428,7 @@ class PlantCommands:
         return {"node": made.get("node", end), "plant": chain[0]}
 
     def plants_wind(self, node: str = "", speed: float | None = None, way: float | None = None) -> dict:
-        """Let plants move in the wind. ``node``: what grows them (Grow Plant, Scatter Plants, Plant Community), or a Plant node before it;
+        """Let plants move in the wind. ``node``: what grows them (Generate Plant, Scatter Plants, Plant Community), or a Plant node before it;
         empty: all plants shown. ``speed`` m/s and ``way`` (degrees from +x it blows to) are the plants' own wind, on top of the scene's
         forces that move air, which they feel too; without a speed it is 5, or 0 when the scene has such a force."""
         graph = self.scene.graph
@@ -545,7 +545,7 @@ class PlantCommands:
             more = [] if mark is None else dabs(mark["points"] if mark["kind"] == "brush" else [mark["at"]], float(mark.get("size", 5.0)), 0.0 if mark.get("erase") else float(mark.get("strength", 1.0)))
             params = {"source": "paint", "strokes": "; ".join([*([old] if old and mark is not None else []), *more])}
             if len(params["strokes"]) > 262_144:
-                raise _refuse("this mask holds as many strokes as it can; use a map of your own with Map to Terrain Mask")
+                raise _refuse("this mask holds as many strokes as it can; use a map of your own with Paint Map to Terrain Mask")
         else:
             if mark is None or mark["kind"] != "line":
                 raise _refuse("a terrain spline takes one line of two points or more")
@@ -562,7 +562,7 @@ class PlantCommands:
 
     def scatter_edit(self, node: str, action: str, points: list | None = None, ids: list | None = None, size: float = 2.0, strength: float = 1.0,
                      soft: float = 0.5, scale: float | None = None, turn: float | None = None, thing: int | None = None, layer: str = "") -> dict:
-        """Change scattered things by hand, on a Scatter Things, Scatter Plants or Plant Community node. ``action``: "paint" puts more
+        """Change scattered things by hand, on a Scatter Objects, Scatter Plants or Plant Community node. ``action``: "paint" puts more
         things down along ``points`` [[x, y], ...] within ``size`` metres (``strength`` 1: as dense as the rest); "erase" takes them
         away there; "put" stands one thing at points[0] (``thing``: which one, from 0); "move" takes the thing ``ids``[0] to points[0];
         "change" makes ``ids`` ``scale`` times as large, turned by ``turn`` degrees, or another ``thing``; "remove" takes ``ids`` away;
@@ -572,7 +572,7 @@ class PlantCommands:
 
         n = self.scene.graph["nodes"].get(node)
         if n is None or n["type"] not in SCATTERS:
-            raise _refuse(f"{node!r} is not a Scatter Things, Scatter Plants or Plant Community node")
+            raise _refuse(f"{node!r} is not a Scatter Objects, Scatter Plants or Plant Community node")
         if action not in HAND_ACTIONS:
             raise _refuse(f"action is one of {', '.join(HAND_ACTIONS)}")
         whole = n["type"] == "plant_community"
@@ -729,7 +729,7 @@ def moves_air(node: dict) -> bool:
 
 
 def feel(g, wind: str, forces: list[str]) -> None:
-    """Wire Force nodes into a Wind in Plants node that it does not feel yet."""
+    """Wire Force nodes into a Plant Wind node that it does not feel yet."""
     has = {ln["from"] for ln in g.data["links"] if ln["to"] == wind and ln["in"] == "forces"}
     for k in forces:
         if k not in has:

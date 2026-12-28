@@ -231,7 +231,7 @@ def held(frame: float, step: float, start: float = 0.0) -> float:
       defaults={"step": 2.0, "start": 0.0}, time_dependent=True, summary="A new drawing every {step} frames")  # fmt: skip
 def _hold(ctx, inputs, p):
     """Shows what comes in as it was at the last drawn frame, so movement goes in steps as in drawn film while the camera stays
-    smooth. Key the step to change the rhythm. Simulated things and characters have the same setting in the Lens (Held frames)."""
+    smooth. Key the step to change the rhythm. Simulated things and characters have the same setting in the Lens (Stepped Animation)."""
     return {"geometry": inputs.get("geometry")}  # (at the frame it is asked for: _hold_cook asks at the held one)
 
 

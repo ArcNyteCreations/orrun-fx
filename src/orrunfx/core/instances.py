@@ -399,7 +399,7 @@ def each(g: Geometry, change) -> Geometry:
 
 def need_copies(g: Geometry, node: str) -> None:
     if g.count("point") and not is_copy(g).any():
-        raise GeometryError(f"{node} changes copies, and there are none here; make them with Copies on Points or Make a Copy")
+        raise GeometryError(f"{node} changes copies, and there are none here; make them with Instance on Points or Geometry to Instance")
 
 
 __all__ = ["TAKES", "axes", "bounds", "box_of", "each", "is_copy", "light", "make", "matrices", "place", "real", "realize"]

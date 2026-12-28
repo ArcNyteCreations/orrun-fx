@@ -143,11 +143,11 @@ def moved(g: Geometry, change, later=None, dt: float = 1.0) -> Geometry:
     return out
 
 
-ONE = "one_plant"  # a number that the parts of one plant share (Grow Plant writes it): they move together, however they are kept
+ONE = "one_plant"  # a number that the parts of one plant share (Generate Plant writes it): they move together, however they are kept
 
 
 def _by_plant(g: Geometry, change) -> Geometry:
-    """``change(part, whether it is one plant)`` made to every plant that Grow Plant marked, and to all the rest at once."""
+    """``change(part, whether it is one plant)`` made to every plant that Generate Plant marked, and to all the rest at once."""
     num = np.asarray(g.read("point", ONE), np.int64)
     kinds = np.unique(num)
     if len(kinds) == 1:

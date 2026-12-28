@@ -96,7 +96,7 @@ def _things(G, ctx) -> list[Geometry]:
 def _vary(G, S, p, ctx):
     """Moves, turns, scales and mirrors every copy at random, within limits."""
     g = G["geometry"]
-    I.need_copies(g, "Vary Copies")
+    I.need_copies(g, "Randomize Transforms")
     here = U.Here(g, "point", ctx)
     return I.place(g, varied(I.matrices(g), p, p["along"] == "own"), here.mask(S["where"]))
 

@@ -29,7 +29,7 @@ def one(v, what: str = "this") -> float:
     """A value that is one number for everything, as a text needs it."""
     c = V.constant(v)
     if c is None:
-        raise V.ValueError_(f"{what} changes from point to point, and a text is one for all of them; read one point with Value at Number")
+        raise V.ValueError_(f"{what} changes from point to point, and a text is one for all of them; read one point with Sample Index")
     return float(c[0])
 
 
@@ -344,7 +344,7 @@ def _along(G, S, p, ctx):
     if c is None:
         raise GeometryError("nothing is wired into 'curve'")
     if not I.is_copy(g).any():
-        raise GeometryError("it needs copies: a Text to Shape, or Split into Copies")
+        raise GeometryError("it needs copies: a Text to Shape, or Split to Instances")
     if not c.count("prim"):
         raise GeometryError("there is no curve in what is wired into 'curve'")
     Q = np.asarray(c.P[c.prim_points(0)], float)

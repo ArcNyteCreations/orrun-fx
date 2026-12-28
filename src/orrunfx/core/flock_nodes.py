@@ -5,7 +5,7 @@ Every rule says which velocity it wants for each boid and how urgent that is (0:
 strengths, or the first that matters is taken, or a random one. Speed, acceleration and turning limits come after that, and last
 a check that nothing passes through a surface. The node changes ``v`` only; Step Particles moves the boids.
 
-Attributes: ``heading`` and ``up`` (how each one is turned; Copies on Points reads them), ``flock_state`` (AIR, LAND, CLIMB,
+Attributes: ``heading`` and ``up`` (how each one is turned; Instance on Points reads them), ``flock_state`` (AIR, LAND, CLIMB,
 FALL), ``flock_path`` and ``flock_curve`` (how far along which path), ``flock_v`` (the velocity it left with, to feel what pushed
 it since). Read when there: ``id``, ``pscale``, ``team``, ``fight``."""
 
@@ -777,7 +777,7 @@ class Flock:
 def _flock(ctx, inputs, p):
     """Particles that steer round each other and move as one: birds, fish, insects, a magic swarm. They keep apart, match direction,
     stay together, go round what is in the way, and follow a path, a goal or a leader. It goes in a simulation zone before Step
-    Particles, with gravity there at 0. Copies on Points with Faces its motion puts any shape on them, nose first."""
+    Particles, with gravity there at 0. Instance on Points with Faces its motion puts any shape on them, nose first."""
     g = PN._in(inputs, ctx).copy()
     m = PN.targets(g, p["group"])
     for k in ("order", "only_air", "only_land"):

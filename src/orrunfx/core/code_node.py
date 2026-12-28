@@ -25,7 +25,7 @@ def values_of(text: str, given: dict[str, Value], names=OUTS) -> tuple[Value | N
     try:
         p = PP.parse(text)
         if p.writes:
-            raise PP.ProgramError(f"a value can't change @{p.writes[0]}; set {names[0]} = ... and wire it to Set Attribute")
+            raise PP.ProgramError(f"a value can't change @{p.writes[0]}; set {names[0]} = ... and wire it to Store Named Attribute")
         t = PP.lower(p, {k: KNOWN.get(k, 1) for k in p.reads}, {k: v.size for k, v in given.items()})
     except PP.ProgramError as e:
         raise V.ValueError_(str(e)) from None

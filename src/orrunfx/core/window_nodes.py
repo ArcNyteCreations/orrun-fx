@@ -251,7 +251,7 @@ def timing(p: dict, frame: float, fps: float) -> tuple[float, float]:
 def _one3(v, what: str) -> tuple:
     c = V.constant(v)
     if c is None:
-        raise V.ValueError_(f"{what} changes from point to point, and a window stands in one place; read one point with Value at Number")
+        raise V.ValueError_(f"{what} changes from point to point, and a window stands in one place; read one point with Sample Index")
     return tuple(float(x) for x in c)
 
 

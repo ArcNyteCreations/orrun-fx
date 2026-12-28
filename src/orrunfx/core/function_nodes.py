@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Functions, lists and bundles (docs/VALUES.md "Functions, lists and bundles").
 
-* A value is worked out where it is used, so it is already a function: Function Input marks what it is a function of, Use Function gives
+* A value is worked out where it is used, so it is already a function: Function Input marks what it is a function of, Function gives
   those inputs values, and Repeat Function feeds the result back in.
 * A list is points with a value each, so sorting, picking, counting and looking up are the nodes that do that to points.
 * A bundle carries several things of any kind under names in one wire."""
@@ -50,7 +50,7 @@ def names_in(text: str, n: int) -> list[str]:
 @value_node("function_input", "Function Input", {"unwired": _ANY}, {"name": (ParamSpec("Name", text=True, max_len=60, help="What the function calls it"), "a"),
                                                                     "kind": (choice("Type", KINDS), "number")}, summary="{name}: an input of a function")  # fmt: skip
 def _input(S, p, ctx):
-    """An input of a function. Build something out of it with other nodes; Use Function and Repeat Function then say what it is. Until
+    """An input of a function. Build something out of it with other nodes; Function and Repeat Function then say what it is. Until
     they do, it is what you wire in, or 0."""
     name = p["name"].strip()
     if not name.isidentifier():
@@ -120,7 +120,7 @@ def _of(ctx, inputs, p):
             for v in vals:
                 c = V.constant(v)
                 if c is None:
-                    raise V.ValueError_("an item changes from point to point; Make List works a value out for each item")
+                    raise V.ValueError_("an item changes from point to point; Create List works a value out for each item")
                 got.append(c)
             wide = max(len(c) for c in got)
             a = np.array([c if len(c) == wide else c * wide if len(c) == 1 else [*c, *(0.0,) * (wide - len(c))] for c in got], float)

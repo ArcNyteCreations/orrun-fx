@@ -172,7 +172,7 @@ GROOM = {  # the Groom verb: the shelf's Groom tab (brushes), the Groom tool's n
     "smooth_tip": "Even out the shapes of neighbouring fibres (or hold Shift with any brush)",
     "tool_tip": "Drag on the skin to groom with the {brush} brush. Shift smooths, Ctrl inverts, F radius, "
                 "Shift+F strength. Each stroke is one undo step",
-    "no_groom": "Nothing to groom: add a Groom Fibres node first (Add > Hair and fur)",
+    "no_groom": "Nothing to groom: add a Groom Hair node first (Add > Hair and fur)",
 }
 
 EXPORT = {  # File > Export (app/export.py)

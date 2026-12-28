@@ -139,7 +139,7 @@ RIG_EDITS = ("char_rig_key", "char_rig_move_key", "char_rig_copy_key", "char_rig
              "char_rig_move_keys", "char_rig_scale_keys", "char_rig_delete_keys", "char_rig_muscle_key",
              "char_rig_muscle_keys", "char_rig_muscle_delete_key", "char_rig_import_bvh", "char_rig_import_motion",
              *(c for c in TOOL_COMMANDS if c not in TOOL_READS), *(c for c in CONTROL_COMMANDS if c not in CONTROL_READS))
-CURVE_BRUSH = {"part": "pinch", "length": "grow", "clump": "pinch"}  # the Groom tab's brushes, as a Curve Brush node names them
+CURVE_BRUSH = {"part": "pinch", "length": "grow", "clump": "pinch"}  # the Groom tab's brushes, as a Groom Curves node names them
 SYNC = {"every_frame": ("Play Every Frame", "Shows every frame, however long each takes; sound runs on by itself"),
         "drop": ("Frame Dropping", "Leaves frames out when drawing is slower than the frame rate"),
         "audio": ("Sync to Audio", "Shows the frame that belongs to what you hear; without sound, every frame")}  # fmt: skip
@@ -3227,8 +3227,8 @@ class MainWindow(QMainWindow):
         self.flesh_panel.selected()
 
     def groom_target(self, create: bool = True, paint: bool = True) -> str | None:
-        """The node a viewport stroke goes into: the selected Curve Brush, Groom Strokes or Feather Paint node, else the first Groom
-        Strokes in the graph, else the first Feather Paint, else (create) a new Groom Strokes wired into the first Groom Fibres node. None
+        """The node a viewport stroke goes into: the selected Groom Curves, Groom Strokes or Feather Paint node, else the first Groom
+        Strokes in the graph, else the first Feather Paint, else (create) a new Groom Strokes wired into the first Groom Hair node. None
         when there is no groom. ``paint``: whether Feather Paint will do (the hair brushes don't work in it)."""
         g = self.engine.scene.graph
         nodes = g["nodes"]
@@ -3293,7 +3293,7 @@ class MainWindow(QMainWindow):
     def _on_groom_brush(self, radius: float, strength: float) -> None:
         node = self.groom_target(create=False)
         if node is None:
-            self.notice("Nothing to groom: add a Groom Fibres node first (Add > Hair and fur)", 5000)
+            self.notice("Nothing to groom: add a Groom Hair node first (Add > Hair and fur)", 5000)
             return
         self.send("set_node_param", name=node, param="radius", value=round(float(radius), 4))
         if self._node_type(node) == "feather_paint":  # (it paints or clears; there is no less than nothing)
@@ -3317,7 +3317,7 @@ class MainWindow(QMainWindow):
     def _on_groom(self, points: list[list[float]], invert: bool = False, smooth: bool = False) -> None:
         node = self.groom_target()
         if node is None:
-            self.notice("Nothing to groom: add a Groom Fibres node first (Add > Hair and fur)", 5000)
+            self.notice("Nothing to groom: add a Groom Hair node first (Add > Hair and fur)", 5000)
             return
         self.cancel_cook()
         args = {"invert": True} if invert else {}  # Ctrl: shorten, thin back, unclump, comb the other way
@@ -6262,8 +6262,8 @@ class MainWindow(QMainWindow):
         self._select_after = name
         self._scene_changed(target)
 
-    SMOKES = (("smoke", "Smoke", "Smoke comes out of the selected field node's shape, or of what is painted on the selected My Map"),
-              ("mist", "Mist", "Low, slow mist off the shape, or off the painted parts of a My Map such as a lake"),
+    SMOKES = (("smoke", "Smoke", "Smoke comes out of the selected field node's shape, or of what is painted on the selected Paint Map"),
+              ("mist", "Mist", "Low, slow mist off the shape, or off the painted parts of a Paint Map such as a lake"),
               ("fire", "Fire", "The shape burns"),
               ("explosion", "Explosion", "The shape blows up: a fireball with trails"))
 
@@ -6273,7 +6273,7 @@ class MainWindow(QMainWindow):
         g = self.engine.scene.graph or {"nodes": {}}
         kind = g["nodes"][node]["type"] if node and node in g["nodes"] else ""
         if not kind.startswith(("field_", "own_map")):
-            self.notice("Select a field node or a My Map first (its shape is where the smoke comes from)")
+            self.notice("Select a field node or a Paint Map first (its shape is where the smoke comes from)")
             return
         name = self._new_name(f"{node}_{effect}")
         target = self.slider.value()

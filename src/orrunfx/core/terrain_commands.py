@@ -2,7 +2,7 @@
 """The terrain generator for agents, scripts and the Terrain board's Build panel (docs/TERRAIN.md).
 
 ``terrain_info`` says which terrain the scene shows and what it is; ``terrain_preview`` writes its map pictures;
-``terrain_build`` bakes a tile of it into a field model (a Terrain To Field Model node, displayed), one undo step;
+``terrain_build`` bakes a tile of it into a field model (a Terrain to Field Model node, displayed), one undo step;
 ``terrain_start`` lays a new land from a landform or a real place, as nodes whose every setting can be changed; ``terrain_draw``
 shapes and paints it by hand (one stroke, one undo step); ``terrain_add`` puts the sea, water, erosion or another part on it, ``terrain_remove`` takes a part away;
 ``terrain_export`` writes tiles with shared edges as EXR / PNG16 / OBJ / USD plus metadata. The terrain is the one
@@ -251,7 +251,7 @@ class TerrainCommands:
                       node: str | None = None, channels: bool = True, fine: float = 0.0, at: list | None = None,
                       follow_camera: bool = False, follow_view: bool = False) -> dict:
         """Bake a size x size metre tile of the terrain round center (x, y) into a field model with bricks of
-        ``cell`` metres (the Build panel's Tile size and Far detail), and display it. Makes a Terrain To Field Model
+        ``cell`` metres (the Build panel's Tile size and Far detail), and display it. Makes a Terrain to Field Model
         node named terrain_build fed by the terrain, or updates it. ``fine`` (metres, 0: off) builds the ground down to that
         cell round ``at`` (x, y; default the centre), with loose rocks of the land's own stone, or with ``follow_camera`` along the shot camera's whole way (a Follow
         Camera node, which then keeps up with the camera by itself); ``follow_view`` builds it where the app's view stops too.
@@ -280,7 +280,7 @@ class TerrainCommands:
 
         def change(g):
             if BUILD_NODE in g.nodes and g.nodes[BUILD_NODE]["type"] != "terrain_to_field":
-                raise CommandError(f"a node named {BUILD_NODE!r} is not a Terrain To Field Model node")
+                raise CommandError(f"a node named {BUILD_NODE!r} is not a Terrain to Field Model node")
             if BUILD_NODE not in g.nodes:
                 pos = g.nodes[nid].get("pos", [0.0, 0.0])
                 g.add_node("terrain_to_field", BUILD_NODE, params, pos=[pos[0] + 220.0, pos[1]])
@@ -342,7 +342,7 @@ class TerrainCommands:
         return {**made, "name": label}
 
     def rough_ground(self, node: str, frame: float = 0.0, graph: dict | None = None):
-        """What a Terrain To Field Model node shows while its ground is still being built: the whole tile coarsely, as a FieldModel; None when
+        """What a Terrain to Field Model node shows while its ground is still being built: the whole tile coarsely, as a FieldModel; None when
         there is no need for it. For the live view only: nothing of it is kept as the node's result."""
         from . import nodegraph as G
         from .terrain_nodes import rough_field

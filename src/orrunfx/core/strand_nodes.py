@@ -53,7 +53,7 @@ KEEP = {"keep_length": flag("Preserve Length", True, "Curves stay as long as the
 SHAPE = {"shape": num("Shape", 0.0, -1.0, 1.0, (-1.0, 1.0), help="Where along a curve it acts: 0 grows evenly to the tip, towards -1 only near the tip, 1 all along")}
 TUFTS = {"guide_distance": num("Guide Distance", 0.02, 0.0, 1e4, (0.0, 0.2), "m", "Curves that lead a tuft stand at least this far apart", 0.001, 4),
          "guide_mask": text("Guide Mask", "", "A curve attribute or group: only curves where it is above a half may lead. Empty: any"),
-         "guide_index": text("Guide Index", "", "A curve attribute that already holds each curve's leader (Find Tufts writes one). Empty: worked out here")}  # fmt: skip
+         "guide_index": text("Guide Index", "", "A curve attribute that already holds each curve's leader (Create Guide Index Map writes one). Empty: worked out here")}  # fmt: skip
 
 
 def lines_of(g: Geometry, ctx) -> tuple[Geometry, O.Lines]:

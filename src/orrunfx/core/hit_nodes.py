@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Hits (where things of the shot hit each other, as points) and Burst from Hits (particles thrown out there); docs/DESTRUCTION.md
+"""Hits (where things of the shot hit each other, as points) and Particle Burst on Hit (particles thrown out there); docs/DESTRUCTION.md
 "Effects where things hit". The hits are looked for once (``find_hits``) and kept on the node, so a replay is always the same."""
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from .particle_nodes import GEO_IN, GEO_OUT, MAX_EMIT, MAX_PARTICLES, _keep_deta
       time_dependent=True, summary="Hits[ of {of}][ on {against}] at {least_speed} or faster")
 def _hits(ctx, inputs, p):  # noqa: ARG001
     """One point for every hit so far: ``N`` straight out of what was hit, ``v`` how the thing that hit it moved past, ``speed`` straight
-    into the surface, ``frame`` when, ``age`` seconds since. Wire it into Burst from Hits, or into an Energy Surface's Hits."""
+    into the surface, ``frame`` when, ``age`` seconds since. Wire it into Particle Burst on Hit, or into an Energy Surface's Hits."""
     try:
         found = [h for h in H.parse(p["found"]) if h.frame <= ctx.frame + 1e-6 and h.speed >= float(p["least_speed"])]
     except ValueError as e:

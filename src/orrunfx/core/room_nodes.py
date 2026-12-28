@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Window Room: a furnished room behind a flat window, for the houses nobody goes into.
+"""Interior Room: a furnished room behind a flat window, for the houses nobody goes into.
 
 The ray that meets the pane goes on into a box: it finds the walls, a sofa, a table, a cupboard, a lamp by plain arithmetic, so
 the room shifts behind the frame as a real one does when the camera moves, and costs a texture. Each window has a room of its own."""

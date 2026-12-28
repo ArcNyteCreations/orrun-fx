@@ -127,7 +127,7 @@ def ground_of(G: dict, on: str = "surface", box=None, detail: float = 0.5, maps=
             raise ScatterError("'terrain' needs a terrain wire")
         if on != "surface":
             raise ScatterError("a terrain only has a surface to scatter on")
-        return Land(t, box, detail, maps, getattr(t, "stand", None))  # (Terrain To Field Model knows its finer ground)
+        return Land(t, box, detail, maps, getattr(t, "stand", None))  # (Terrain to Field Model knows its finer ground)
     if g is None:
         raise ScatterError("nothing to stand on: wire a terrain or a surface in")
     g = I.real(g)
@@ -202,7 +202,7 @@ def _own_map(G, S, p, ctx):
 def _map_in(G, ctx) -> OwnMap:
     m = G.get("map")
     if not isinstance(m, OwnMap):
-        raise GraphError(f"node {ctx.node_id!r}: wire a My Map into 'map'")
+        raise GraphError(f"node {ctx.node_id!r}: wire a Paint Map into 'map'")
     return m
 
 
@@ -255,7 +255,7 @@ def _map_fill(G, S, p, ctx):
             raise GraphError(f"node {ctx.node_id!r}: wire trees in to fill the map from their cover")
         return OwnMap(m.adding(mark).text, m.frame, _WithTrees(m.land, layers))
     if m.land is None:
-        raise GraphError(f"node {ctx.node_id!r}: wire a terrain into My Map to fill from {p['of']}")
+        raise GraphError(f"node {ctx.node_id!r}: wire a terrain into Paint Map to fill from {p['of']}")
     return said(ctx, lambda: m.adding(mark))
 
 
@@ -447,7 +447,7 @@ def _scatter(G, S, p, ctx):
           geos=(*GROUND, Socket("avoid", "own_map")), outs=(MAP, Socket("line", "geometry")), category="scatter", cls="terrain", wanted=False, summary="A trail {width} wide")  # fmt: skip
 def _trail(G, S, p, ctx):
     """An animal trail or footpath: a map of how trodden each place is, and its line. Wire the map into rules (grass where the
-    trail is under 0.5), into Press Down, or into the ground's look."""
+    trail is under 0.5), into Flatten Plants, or into the ground's look."""
     from ..usermaps import curve
 
     def run():
@@ -484,7 +484,7 @@ class Below(Ground):
 def _press(G, S, p, ctx):
     """Pushes scattered plants over and aside along a trail, where something lay, or wherever your map says."""
     g, m = G["geometry"], _map_in(G, ctx)
-    I.need_copies(g, "Press Down")
+    I.need_copies(g, "Flatten Plants")
     P = np.asarray(g.P, float)
     v, way = said(ctx, lambda: trails.trodden(P, m.data) if m.land is None else (m.at(P[:, 0], P[:, 1]), np.tile([1.0, 0.0], (len(P), 1))))
     v = v * p["times"]

@@ -690,7 +690,7 @@ _SOURCE_DEFAULTS = {f: getattr(GasSource("x"), f) for f in P.SPECS["gas_source"]
       summary="A {shape} of smoke at {center:pos}, {temperature}")
 def _gas_source(ctx, inputs, p):
     """Emits smoke, heat, fuel and push into the gas domain from a sphere, box, cylinder, any field model or the painted parts of a
-    My Map; can ride on a body or on the flying pieces of a breakable, blow one way and throw out trails."""
+    Paint Map; can ride on a body or on the flying pieces of a breakable, blow one way and throw out trails."""
     g = GasSource(ctx.node_id, **p)
     return {"objects": Bundle(gas_sources=(g,), makers=((ctx.node_id, ctx.node_id),))}
 
@@ -2342,7 +2342,7 @@ from . import value_nodes  # noqa: E402,F401  (registers the value nodes: docs/V
 from . import value_geo_nodes  # noqa: E402,F401  (registers the nodes that put values on geometry)
 from . import code_node  # noqa: E402,F401  (registers code as a value: docs/VALUES.md)
 from . import look_nodes  # noqa: E402,F401  (registers the material nodes)
-from . import room_nodes  # noqa: E402,F401  (registers Window Room)
+from . import room_nodes  # noqa: E402,F401  (registers Interior Room)
 from . import anime_nodes  # noqa: E402,F401  (registers the drawn-film nodes: docs/CAMERAS.md)
 from . import copy_nodes  # noqa: E402,F401  (registers copies on points: docs/VALUES.md)
 from . import copy_more_nodes  # noqa: E402,F401  (registers arrays, copies on faces and edges, varied copies: docs/PLANTS.md)
@@ -2358,7 +2358,7 @@ from . import flock_nodes  # noqa: E402,F401  (registers Flock (Boids) and Boids
 from . import strand_nodes  # noqa: E402,F401  (registers the nodes that shape hair, grass and vines: docs/PLANTS.md)
 from . import shape_nodes  # noqa: E402,F401  (registers the nodes for shapes, curves and edges: docs/VALUES.md)
 from . import effect_nodes  # noqa: E402,F401  (registers the energy effect nodes: docs/EFFECTS.md)
-from . import hit_nodes  # noqa: E402,F401  (registers Hits and Burst from Hits: docs/DESTRUCTION.md)
+from . import hit_nodes  # noqa: E402,F401  (registers Hits and Particle Burst on Hit: docs/DESTRUCTION.md)
 from . import move_nodes  # noqa: E402,F401  (registers Move, from here to there: docs/MOVE.md)
 from . import model_nodes  # noqa: E402,F401  (registers the Library's ready-made models: docs/LIBRARY.md)
 from . import window_nodes  # noqa: E402,F401  (registers the windows: docs/WINDOWS.md)

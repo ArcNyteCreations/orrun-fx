@@ -88,7 +88,7 @@ Drawn film from the 3D scene, by the method Arc System Works described for Guilt
 | Stepped Animation | A new drawing every two or three frames while the camera stays smooth |
 
 Wire Cel Shading into Outlines into a Material Output. Use the **Standard** view in Render Settings, so the picture has exactly the colours
-you picked: AgX is made for real light and greys them. Simulated objects and characters have **Held frames** in the Lens, under
+you picked: AgX is made for real light and greys them. Simulated objects and characters have **Stepped Animation** in the Lens, under
 Visibility; the simulation runs on underneath, and a held object has no motion blur.
 
 ## Which rays see it

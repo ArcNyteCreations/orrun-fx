@@ -245,7 +245,7 @@ def _curve_normal(G, S, p, ctx):
     """Says which way is sideways along a curve, as its N: ribbons, rails and tubes with a shape of their own follow it."""
     g = G["geometry"].copy()
     if not g.count("prim"):
-        raise GeometryError("it needs curves (Curve Shape, Line, Edges to Curve)")
+        raise GeometryError("it needs curves (Curve Shape, Line, Mesh to Curve)")
     h = U.Here(g, "point", ctx)
     want, tilt = h.read(S["side"], S["tilt"])
     m = h.mask(S["where"])
@@ -427,12 +427,12 @@ def _edge_paths(S, p, ctx):
     return out(0, "integer"), out(1, "number")
 
 
-_NEXT = whole("Next", -1, lo=-1, help="The number of the next point, from Shortest Ways")
+_NEXT = whole("Next", -1, lo=-1, help="The number of the next point, from Shortest Edge Paths")
 
 
 @geo_node("edge_paths_curves", "Edge Paths to Curves", {"start": _WHERE, "next": _NEXT}, summary="A curve along each way")
 def _paths_curves(G, S, p, ctx):
-    """Draws the ways from Shortest Ways as curves, one from each start point."""
+    """Draws the ways from Shortest Edge Paths as curves, one from each start point."""
     g = G["geometry"]
     h = U.Here(g, "point", ctx)
     m = h.mask(S["start"])
