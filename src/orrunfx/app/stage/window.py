@@ -1813,8 +1813,8 @@ class StageChrome(QObject):
         self._arm_lay.activate()  # its buttons take their places now, not on a later turn of the event loop
 
     def _fit_arm(self, room: int) -> None:
-        """Whole words always: short of room the saved word goes to its mark, the scene name shortens, and last the
-        workspaces that do not fit move into More (the lit one stays)."""
+        """Whole words always: short of room the saved word goes to its mark, the scene name shortens, the
+        workspaces stand closer together, and last those that do not fit move into More (the lit one stays)."""
         tabs = list(self.tab_buttons.items())
         fm = self.scene_label.fontMetrics()
 
@@ -1828,6 +1828,13 @@ class StageChrome(QObject):
             if self.scene_label.text() != text:
                 self.scene_label.setText(text)
 
+        def close(on: bool) -> None:
+            for _g, b in tabs:
+                if bool(b.property("dense")) != on:
+                    b.setProperty("dense", on)
+                    b.updateGeometry()
+
+        close(False)
         for _g, b in tabs:
             b.setVisible(True)
         self.more_tabs.setVisible(False)
@@ -1839,6 +1846,9 @@ class StageChrome(QObject):
             self.scene_label.setVisible(px > 0)
             if need() <= room:
                 return
+        close(True)
+        if need() <= room:
+            return
         self.more_tabs.setVisible(True)
         for g, b in reversed(tabs):
             if g == self.open_group:

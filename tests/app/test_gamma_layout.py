@@ -134,6 +134,18 @@ def test_two_ls_hold_everything_at_every_size(app, size):
         T.use_theme("classic")
 
 
+def test_workspaces_stand_closer_before_any_moves_into_more(wide):
+    st = wide.stage
+    tabs = list(st.tab_buttons.values())
+    usual = [b.sizeHint().width() for b in tabs]
+    room = next(r for r in range(st.main_l.width(), 0, -10) if st._fit_arm(r) or st.more_tabs.isVisible()) + 10
+    st._fit_arm(room)
+    assert all(b.isVisible() for b in tabs) and all(b.sizeHint().width() < w for b, w in zip(tabs, usual))
+    assert all(_whole(b) for b in tabs if not b.resize(b.sizeHint()))
+    st._fit_arm(st.main_l.width())
+    assert [b.sizeHint().width() for b in tabs] == usual, "with room again they stand as before"
+
+
 def test_the_view_controls_are_bare_and_clear_of_each_other(wide):
     """No panel behind anything in the view; nothing overlaps; the shot keeps most of the window."""
     st, v = wide.stage, wide.viewport
