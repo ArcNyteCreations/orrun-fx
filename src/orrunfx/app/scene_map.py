@@ -297,7 +297,7 @@ class RangeSlider(QWidget):
         self.span = (0.0, 10.0)
         self.lo, self.hi = self.span
         self._drag = None
-        self.setAccessibleName("Height slice")
+        self.setAccessibleName("Height Slice")
 
     def set_span(self, a: float, b: float) -> None:
         full = self.lo <= self.span[0] + 1e-9 and self.hi >= self.span[1] - 1e-9
@@ -385,7 +385,7 @@ class MapPanel(QWidget):
         head = QHBoxLayout()
         self.count_label = QLabel("0 objects")
         self.count_label.setObjectName("faint")
-        head.addWidget(QLabel("Scene map"))
+        head.addWidget(QLabel("Scene Map"))
         head.addStretch(1)
         head.addWidget(self.count_label)
         lay.addLayout(head)
@@ -400,7 +400,7 @@ class MapPanel(QWidget):
             self.map_view_buttons[key] = b
         lay.addLayout(row)
         sl = QHBoxLayout()
-        sl.addWidget(QLabel("Height slice"))
+        sl.addWidget(QLabel("Height Slice"))
         sl.addStretch(1)
         self.slice_label = QLabel("all")
         sl.addWidget(self.slice_label)

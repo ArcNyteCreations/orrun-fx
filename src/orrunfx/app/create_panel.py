@@ -458,7 +458,7 @@ class CreatePanel(QWidget):
 class NewCharacterDialog(DLG.GlassDialog):
     """New Character: a name, hero or background, where the shape starts, and the final output."""
 
-    STARTS = (("base", "Base body", "The average body: shape it with the sliders"),
+    STARTS = (("base", "Base Body", "The average body: shape it with the sliders"),
               ("random", "Random", "A random body from the population; the seed repeats it"),
               ("preset", "Preset", "Start from a saved body preset"))  # fmt: skip
 

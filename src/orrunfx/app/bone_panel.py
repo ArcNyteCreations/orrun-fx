@@ -12,41 +12,42 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout,
 from ..character import constraints as CO
 from ..character import controls as CT
 from ..character.bone_curves import MOST, line_through
+from ..core.params import choice_name
 from ..rig import bendy as BB
 from ..rig import bone_constraints as BC
 from .widgets import icon_button
 
 # as Blender's own menu has them, with what each is for
 MENU = {
-    "Move and turn": {
+    "Transform": {
         "copy_location": "Be where something else is", "copy_rotation": "Turn as something else does", "copy_scale": "Be as big as something else",
         "copy_transforms": "Copy place, turn and size", "limit_distance": "Stay within a distance of something", "limit_location": "Stay inside a box",
         "limit_rotation": "Turn only so far", "limit_scale": "Grow and shrink only so far", "maintain_volume": "Get thinner when it gets longer",
         "transformation": "Turn something else's move into a turn, or the other way round"},
-    "Point and reach": {
+    "Tracking": {
         "ik": "The bones above bend so that it reaches something", "spline_ik": "A chain of bones lies along a curve",
         "damped_track": "Point at something, the shortest way", "locked_track": "Point at something, turning about one axis only",
         "track_to": "Point at something and stay upright", "stretch_to": "Stretch until it touches something", "clamp_to": "Slide along a curve"},
-    "Hang on": {
+    "Relationship": {
         "child_of": "Hang on something else, as much as you like", "armature": "Hang on several bones at once", "floor": "Don't go through something",
         "follow_path": "Travel along a curve", "pivot": "Turn about another point", "shrinkwrap": "Stay on a surface",
         "action": "Go into a saved pose as something moves"},
 }  # fmt: skip
 WORDS = {
-    "influence": ("Influence", "How much of it counts: 0 none, 1 all"), "head_tail": ("Head to tail", "Where along the target bone: 0 its start, 1 its end"),
-    "chain": ("Chain length", "How many bones bend, this one included. 0: all of them up to the hips"),
-    "tail": ("Reach with its end", "Its far end gets there. Off: its start does"), "pole": ("Elbow aim", "What the elbow or knee points at"),
-    "target_space": ("Target seen in", "Which axes the target is read in"), "owner_space": ("Works in", "Which axes this bone is moved in"),
-    "space_target": ("Custom space", "The object or bone whose axes 'Custom' means"), "mix": ("Mix", "How it goes together with the pose the bone has"),
-    "along": ("Side", ""), "turn": ("Turn too", "The last bone also faces as the target does"), "min": ("At least", "Nothing below this"),
-    "max": ("At most", "Nothing above this"), "map_from": ("When this changes", "What of the target counts"), "map_to": ("Change this", "What of the bone changes"),
-    "from_min": ("From", "The target at the start"), "from_max": ("To", "The target at the end"), "to_min": ("Gives", "This bone at the start"),
-    "to_max": ("Up to", "This bone at the end"), "motion": ("Saved pose", "The pose it goes into (saved with Save Pose)"), "start": ("Start at", "0 is rest, 100 the saved pose"),
-    "end": ("End at", "0 is rest, 100 the saved pose"), "how": ("How", "How it finds the surface"), "gap": ("Gap", "How far above it stays, in meters"),
-    "distance": ("Distance", "In meters"), "rest_length": ("Length at rest", "In meters. 0: the bone's own length"), "axes": ("Axes", "The axes it works on"),
-    "invert": ("Turn round", "These axes the other way"), "location": ("Place", "The axes it goes along with"), "rotation": ("Turn", "The turns it goes along with"),
-    "scale": ("Size", "The sizes it goes along with"), "offset_factor": ("Along the curve", "0 its start, 1 its end; key it to travel"),
-    "time": ("By hand", "How far into the pose, 0 to 1, instead of from a target; it can be keyed"), "inverse": ("Where it hangs", ""), "even": ("Even bones", "Each bone the same length along the curve"),
+    "influence": ("Influence", "How much of it counts: 0 none, 1 all"), "head_tail": ("Head/Tail", "Where along the target bone: 0 its start, 1 its end"),
+    "chain": ("Chain Length", "How many bones bend, this one included. 0: all of them up to the hips"),
+    "tail": ("Use Tail", "Its far end gets there. Off: its start does"), "pole": ("Pole Target", "What the elbow or knee points at"),
+    "target_space": ("Target Space", "Which axes the target is read in"), "owner_space": ("Owner Space", "Which axes this bone is moved in"),
+    "space_target": ("Custom Space", "The object or bone whose axes 'Custom' means"), "mix": ("Mix", "How it goes together with the pose the bone has"),
+    "along": ("Side", ""), "turn": ("Rotation", "The last bone also faces as the target does"), "min": ("Minimum", "Nothing below this"),
+    "max": ("Maximum", "Nothing above this"), "map_from": ("Map From", "What of the target counts"), "map_to": ("Map To", "What of the bone changes"),
+    "from_min": ("From Min", "The target at the start"), "from_max": ("From Max", "The target at the end"), "to_min": ("To Min", "This bone at the start"),
+    "to_max": ("To Max", "This bone at the end"), "motion": ("Action", "The pose it goes into (saved with Save Pose)"), "start": ("Start", "0 is rest, 100 the saved pose"),
+    "end": ("End", "0 is rest, 100 the saved pose"), "how": ("Wrap Method", "How it finds the surface"), "gap": ("Gap", "How far above it stays, in meters"),
+    "distance": ("Distance", "In meters"), "rest_length": ("Rest Length", "In meters. 0: the bone's own length"), "axes": ("Axes", "The axes it works on"),
+    "invert": ("Invert", "These axes the other way"), "location": ("Location", "The axes it goes along with"), "rotation": ("Rotation", "The turns it goes along with"),
+    "scale": ("Scale", "The sizes it goes along with"), "offset_factor": ("Offset Factor", "0 its start, 1 its end; key it to travel"),
+    "time": ("Evaluation Time", "How far into the pose, 0 to 1, instead of from a target; it can be keyed"), "inverse": ("Inverse Correction", ""), "even": ("Even Divisions", "Each bone the same length along the curve"),
 }  # fmt: skip
 MAIN = {  # the settings in sight; the rest are under More
     "copy_location": ("axes",), "copy_rotation": ("axes",), "copy_scale": ("axes",), "copy_transforms": ("mix",), "limit_distance": ("distance", "limit"),
@@ -57,18 +58,18 @@ MAIN = {  # the settings in sight; the rest are under More
     "armature": ("targets",), "floor": ("side", "gap"), "follow_path": ("offset_factor", "follow_curve"), "pivot": ("offset", "when"),
     "shrinkwrap": ("how", "distance"), "action": ("motion", "channel", "min", "max"),
 }  # fmt: skip
-SPACE_WORDS = {"world": "The world", "custom": "Custom", "pose": "The body", "local_with_parent": "Its rest, with parents", "local": "Itself", "local_owner": "Itself, in the owner's axes"}
+SPACE_WORDS = {"world": "World Space", "custom": "Custom Space", "pose": "Pose Space", "local_with_parent": "Local with Parent", "local": "Local Space", "local_owner": "Local Space (Owner Orientation)"}
 PAIRS = {"bone": "target", "pole_bone": "pole", "space_bone": "space_target"}  # shown in one row with the object they are on
 
 
 def word(s: str) -> str:
-    return WORDS[s][0] if s in WORDS else s.replace("_", " ").capitalize()
+    return WORDS[s][0] if s in WORDS else choice_name(s)
 
 
 def said(option: str) -> str:
     if option.lstrip("-") in ("x", "y", "z"):
         return option.upper()
-    return SPACE_WORDS.get(option) or (option if option.isupper() else option.replace("_", " ").capitalize())
+    return SPACE_WORDS.get(option) or (option if option.isupper() else choice_name(option))
 
 
 def fill_add(win, m: QMenu, joint: str) -> None:

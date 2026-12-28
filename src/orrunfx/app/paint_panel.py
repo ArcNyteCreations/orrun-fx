@@ -169,9 +169,9 @@ class PaintPanel(GlassFrame):
         self.fields: dict[str, ScrubField] = {}
         self.field_grid, self.field_labels = g, {}
         self._fields_shown: tuple = ()
-        specs = (("roughness", "Roughness", UNIT), ("metal", "Metal", UNIT), ("height", "Height mm", HEIGHT),
+        specs = (("roughness", "Roughness", UNIT), ("metal", "Metal", UNIT), ("height", "Height Mm", HEIGHT),
                  ("glow", "Glow", GLOW), ("flow", "Flow", UNIT), ("hardness", "Hardness", UNIT),
-                 ("strength", "Strength", UNIT), ("steady", "Steady px", STEADY), ("copies", "Copies round Z", COPIES))  # fmt: skip
+                 ("strength", "Strength", UNIT), ("steady", "Steady Px", STEADY), ("copies", "Copies round Z", COPIES))  # fmt: skip
         for k, word, spec in specs:
             self.field_labels[k] = _label(word, "editBoxLabel")
             f = ScrubField(spec, float(getattr(mode, k)), f"Brush {word.lower()}")
@@ -613,8 +613,8 @@ class AISetup(DLG.GlassDialog):
         form.addRow("Name", self.name)
         form.addRow("Type", self.kind)
         form.addRow("URL", self.url)
-        form.addRow("ComfyUI workflow (API JSON)", self.workflow)
-        form.addRow("Key variable (env)", self.key_env)
+        form.addRow("ComfyUI Workflow (API JSON)", self.workflow)
+        form.addRow("Key Variable (Env)", self.key_env)
         lay.addLayout(form)
         lay.addWidget(self.send_ok)
         lay.addWidget(DLG.words_label("Local: install \"AI texturing (SDXL + depth ControlNet)\" in Help > Components "

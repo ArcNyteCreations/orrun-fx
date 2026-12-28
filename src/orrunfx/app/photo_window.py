@@ -488,7 +488,7 @@ class PhotoWindow(QWidget):
         self.front.setToolTip("People and trees between the camera and the land, told by the depth")
         for w in (self.map_name, self.soft, self.close_gaps, self.front):
             v.addWidget(w)
-        self.paint_btn = self._button("Project onto Terrain", "photoPaint", "Paints this outline on the terrain, as the matched camera sees it", self.paint)
+        self.paint_btn = self._button("Project Onto Terrain", "photoPaint", "Paints this outline on the terrain, as the matched camera sees it", self.paint)
         v.addWidget(self.paint_btn)
         self.way = "click"
         return page

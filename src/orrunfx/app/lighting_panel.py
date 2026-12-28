@@ -16,7 +16,6 @@ from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDoubleSpinBox,
-    QFormLayout,
     QGridLayout,
     QHBoxLayout,
     QLabel,
@@ -25,7 +24,6 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QMenu,
     QPushButton,
-    QScrollArea,
     QTabWidget,
     QVBoxLayout,
     QWidget,
@@ -34,13 +32,15 @@ from PySide6.QtWidgets import (
 from ..core.setting_commands import MISSING
 from .lamp_controls import LampControls, SoloRow
 from .person_panel import SidebarTabs
+from .slider_field import slider
+from .widgets import PropPanel, card, page_of
 
 MY_PRESETS = "My Presets"
 LAMP_KINDS = ("area", "spot", "point", "sun")
 LAMP_DEFAULTS = {"exposure": 0.0, "temperature": 6500.0, "size": 0.25, "size_y": 0.0, "spread": 180.0, "spot_angle": 45.0, "spot_blend": 0.15}
 SHAPES = ("square", "rectangle", "disk", "ellipse")
 WORLD_KINDS = ("sky", "hdri", "gradient", "const")
-WORLD_NAMES = {"sky": "Physical sky", "hdri": "HDRI", "gradient": "Gradient", "const": "Flat color"}
+WORLD_NAMES = {"sky": "Sky Texture", "hdri": "HDRI", "gradient": "Gradient", "const": "Background Color"}
 
 # lamp fields the Lamps tab edits: (key, label, lo, hi, step, decimals, suffix, kinds it applies to, tip)
 LAMP_FIELDS = (
@@ -53,9 +53,13 @@ LAMP_FIELDS = (
     ("size_y", "Size Y", 0.0, 1000.0, 0.05, 3, " m", ("area",), "A rectangle's or ellipse's second edge"),
     ("spread", "Spread", 1.0, 180.0, 1.0, 1, "°", ("area",),
      "How wide an area light throws: 180 a bare panel, small = a softbox with a grid (Blender's Spread)"),
-    ("spot_angle", "Spot size", 1.0, 180.0, 1.0, 1, "°", ("spot",), "The cone's full angle"),
+    ("spot_angle", "Spot Size", 1.0, 180.0, 1.0, 1, "°", ("spot",), "The cone's full angle"),
     ("spot_blend", "Blend", 0.0, 1.0, 0.05, 2, "", ("spot",), "How soft the cone's edge is"),
 )
+
+BEAM = ("size", "size_y", "spread", "spot_angle", "spot_blend")  # these stand in the Beam Shape box
+SLIDES = {"exposure": (-10.0, 10.0), "temperature": (1500.0, 12000.0), "size": (0.0, 5.0), "size_y": (0.0, 5.0), "spread": (1.0, 180.0),
+          "spot_angle": (1.0, 180.0), "spot_blend": (0.0, 1.0)}
 
 
 def _spin(lo: float, hi: float, step: float, decimals: int, suffix: str = "", tip: str = "") -> QDoubleSpinBox:
@@ -99,7 +103,7 @@ class LightingPanel(QWidget):
 
         self.night_tab = NightTab(self)
         self.tabs.addTab(self.night_tab, "Night")
-        self.tabs.addTab(self._camera_tab(), "Camera")
+        self.tabs.addTab(self._camera_tab(), "Exposure")
         self.tabs.currentChanged.connect(lambda _i: self.win._refresh_handles())  # a lamp's handle, or a moon's
 
     # -- the engine ------------------------------------------------------------------------------------------------
@@ -118,10 +122,9 @@ class LightingPanel(QWidget):
     def _presets_tab(self) -> QWidget:
         from ..look import lighting as LT
 
-        page = QWidget()
-        v = QVBoxLayout(page)
-        self.preset_note = QLabel("Lights the selected object, or the whole scene. Lamps stay where they land: "
-                                  "move them after.")
+        box = PropPanel("Lighting Presets")
+        v = box.body_layout
+        self.preset_note = QLabel("Lights the selected object, or the whole scene.")
         self.preset_note.setWordWrap(True)
         self.preset_note.setObjectName("faint")
         v.addWidget(self.preset_note)
@@ -145,14 +148,11 @@ class LightingPanel(QWidget):
         self.preset_grid.setAlignment(Qt.AlignmentFlag.AlignTop)
         holder = QWidget()
         holder.setLayout(self.preset_grid)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(holder)
-        v.addWidget(scroll, 1)
+        v.addWidget(holder)
         self.preset_buttons: dict[str, QPushButton] = {}
         self.preset_group.currentTextChanged.connect(self._fill_presets)
         self._fill_presets(self.preset_group.currentText())
-        return page
+        return page_of(box)
 
     def _fill_presets(self, group: str) -> None:
         from ..look import lighting as LT
@@ -235,8 +235,8 @@ class LightingPanel(QWidget):
 
     # -- Lamps ---------------------------------------------------------------------------------------------------
     def _lamps_tab(self) -> QWidget:
-        page = QWidget()
-        v = QVBoxLayout(page)
+        lights = PropPanel("Lights")
+        v = lights.body_layout
         self.lamp_list = QListWidget()
         self.lamp_list.setObjectName("lightingLamps")
         self.lamp_list.setMaximumHeight(140)
@@ -259,7 +259,7 @@ class LightingPanel(QWidget):
         v.addLayout(row)
         self.solo = SoloRow(self)
         v.addWidget(self.solo)
-        form = QFormLayout()
+        light, form = card("Light")
         self.lamp_form = form
         self.name_edit = QLineEdit()
         self.name_edit.setObjectName("lightingName")
@@ -279,16 +279,19 @@ class LightingPanel(QWidget):
         self.temp_box = QCheckBox("Temperature")
         self.temp_box.toggled.connect(lambda on: self._set(use_temperature=bool(on)))
         form.addRow("", self.temp_box)
+        beam, self.beam_form = card("Beam Shape")
         self.shape_combo = QComboBox()
         self.shape_combo.addItems([s.capitalize() for s in SHAPES])
         self.shape_combo.currentTextChanged.connect(lambda t: self._set(shape=t.lower()))
-        form.addRow("Shape", self.shape_combo)
+        self.beam_form.addRow("Shape", self.shape_combo)
         self.lamp_boxes: dict[str, QDoubleSpinBox] = {}
         for key, label, lo, hi, step, dec, suffix, _kinds, tip in LAMP_FIELDS:
             b = _spin(lo, hi, step, dec, suffix, tip)
             b.setObjectName(f"lighting_{key}")
             b.valueChanged.connect(lambda val, k=key: self._set(**{k: float(val)}))
-            form.addRow(label, b)
+            if key in SLIDES:
+                slider(b, *SLIDES[key])
+            (self.beam_form if key in BEAM else form).addRow(label, b)
             self.win.setting_fields.track_spin(b, None, label, LAMP_DEFAULTS.get(key, MISSING))
             self.lamp_boxes[key] = b
         self.normalize_box = QCheckBox("Normalize")
@@ -300,17 +303,12 @@ class LightingPanel(QWidget):
         self.where_label.setWordWrap(True)
         form.addRow("Location", self.where_label)
         self.follows = QVBoxLayout()  # what the picked lamp aims at
-        form.addRow(self.follows)
-        holder = QWidget()
-        rows = QVBoxLayout(holder)
-        rows.addLayout(form)
+        aim = QWidget()
+        aim.setLayout(self.follows)
+        self.follows.setContentsMargins(0, 0, 0, 0)
         self.extras = LampControls(self)  # what is on the lamp, what it lights, blockers
-        rows.addWidget(self.extras)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(holder)
-        v.addWidget(scroll, 1)
-        return page
+        self.lamp_cards = (light, beam)
+        return page_of(lights, light, beam, aim, self.extras)
 
     def _lamp(self) -> dict | None:
         for li in self.lighting().get("lights", []):
@@ -337,6 +335,8 @@ class LightingPanel(QWidget):
             for w in (self.name_edit, self.enabled_box, self.kind_combo, self.color_edit, self.temp_box,
                       self.shape_combo, self.normalize_box, self.remove_btn, *self.lamp_boxes.values()):
                 w.setEnabled(on)
+            for card_ in self.lamp_cards:
+                card_.setVisible(on)
             if li is None:
                 self.where_label.setText("Add a lamp, or pick one in the list")
                 return
@@ -347,12 +347,13 @@ class LightingPanel(QWidget):
             self.color_edit.setText(", ".join(f"{float(c):.3g}" for c in li.get("color", (1, 1, 1))))
             self.temp_box.setChecked(bool(li.get("use_temperature", False)))
             self.shape_combo.setCurrentText(str(li.get("shape", "square")).capitalize())
-            self.shape_combo.setEnabled(kind == "area")
+            self.beam_form.setRowVisible(self.shape_combo, kind == "area")
+            self.lamp_cards[1].setVisible(kind != "sun")
             self.normalize_box.setChecked(bool(li.get("normalize", True)))
             for key, _label, _lo, _hi, _step, _dec, _suffix, kinds, _tip in LAMP_FIELDS:
                 b = self.lamp_boxes[key]
                 b.setValue(float(li.get(key, b.minimum())))
-                b.setEnabled(kind in kinds)
+                (self.beam_form if key in BEAM else self.lamp_form).setRowVisible(b, kind in kinds)
             p, d = li.get("position", (0, 0, 0)), li.get("direction", (0, 0, -1))
             self.where_label.setText(("shines along {:.2f}, {:.2f}, {:.2f}".format(*d)) if kind == "sun" else
                                      "at {:.2f}, {:.2f}, {:.2f} m, shining along {:.2f}, {:.2f}, {:.2f}".format(*p, *d))
@@ -402,14 +403,15 @@ class LightingPanel(QWidget):
     def _world_tab(self) -> QWidget:
         from ..look import lighting as LT
 
-        page = QWidget()
-        form = QFormLayout(page)
+        surface, form = card("Surface")
+        self.sky_card, sky = card("Sky Texture")
+        self.world_form = form
         self.world_kind = QComboBox()
         self.world_kind.setObjectName("lightingWorld")
         for k in WORLD_KINDS:
             self.world_kind.addItem(WORLD_NAMES[k], k)
         self.world_kind.currentIndexChanged.connect(lambda _i: self._world_kind())
-        form.addRow("World", self.world_kind)
+        form.addRow("Type", self.world_kind)
         self.world_strength = _spin(0.0, 1.0e6, 0.1, 3, "", "How bright the world is")
         self.world_strength.valueChanged.connect(lambda v: self._world(strength=float(v)))
         form.addRow("Strength", self.world_strength)
@@ -423,23 +425,25 @@ class LightingPanel(QWidget):
         form.addRow("Rotation", self.world_rotation)
         self.sun_el = _spin(-90.0, 90.0, 1.0, 1, "°", "The sun's height over the horizon (Blender's Sun Elevation)")
         self.sun_el.valueChanged.connect(lambda v: self._world(sun_elevation=float(v)))
-        form.addRow("Sun Elevation", self.sun_el)
+        sky.addRow("Sun Elevation", self.sun_el)
         self.sun_rot = _spin(-3600.0, 3600.0, 5.0, 1, "°", "Where the sun stands around the scene")
         self.sun_rot.valueChanged.connect(lambda v: self._world(sun_rotation=float(v)))
-        form.addRow("Sun Rotation", self.sun_rot)
+        sky.addRow("Sun Rotation", self.sun_rot)
         self.sun_size = _spin(0.0, 90.0, 0.1, 3, "°", "The sun disc's angle: bigger = softer shadows (0.545 real)")
         self.sun_size.valueChanged.connect(lambda v: self._world(sun_size=float(v)))
-        form.addRow("Sun Size", self.sun_size)
+        sky.addRow("Sun Size", self.sun_size)
         self.air = _spin(0.0, 10.0, 0.1, 2, "", "Air density (1 = Earth): more is a bluer, hazier sky")
         self.air.valueChanged.connect(lambda v: self._world(air=float(v)))
-        form.addRow("Air", self.air)
+        sky.addRow("Air", self.air)
         self.aerosol = _spin(0.0, 10.0, 0.1, 2, "", "Dust and haze (1 = Earth): more is a whiter, softer sky")
         self.aerosol.valueChanged.connect(lambda v: self._world(aerosol=float(v)))
-        form.addRow("Haze", self.aerosol)
+        sky.addRow("Haze", self.aerosol)
+        backdrop, form = card("Backdrop")
         self.sweep_box = QCheckBox("Studio Backdrop")
         self.sweep_box.setObjectName("lightingSweep")
         self.sweep_box.toggled.connect(self._sweep)
         form.addRow("", self.sweep_box)
+        volume, form = card("Volume")
         self.fog_box = QCheckBox("Volumetric Fog")
         self.fog_box.setObjectName("lightingFog")
         self.fog_box.toggled.connect(self._fog_on)
@@ -452,16 +456,20 @@ class LightingPanel(QWidget):
         form.addRow("Fog Height", self.fog_height)
         self.fog_noise = _spin(0.0, 1.0, 0.05, 2, "", "Patchy fog: 0 even, 1 clumps with clear gaps")
         self.fog_noise.valueChanged.connect(lambda v: self._fog(noise=float(v)))
-        form.addRow("Cloud Patches", self.fog_noise)
+        form.addRow("Noise", self.fog_noise)
         self.fog_g = _spin(-0.95, 0.95, 0.05, 2, "", "Forward scattering: higher makes shafts glow towards the light")
         self.fog_g.valueChanged.connect(lambda v: self._fog(anisotropy=float(v)))
         form.addRow("Anisotropy", self.fog_g)
         for b, name, dv in ((self.world_strength, "Strength", 1.0), (self.world_rotation, "Rotation", 0.0), (self.sun_el, "Sun Elevation", 15.0),
                             (self.sun_rot, "Sun Rotation", 0.0), (self.sun_size, "Sun Size", 0.545), (self.air, "Air", 1.0),
                             (self.aerosol, "Haze", 1.0), (self.fog_vis, "Visibility", 30.0), (self.fog_height, "Fog Height", 0.0),
-                            (self.fog_noise, "Cloud Patches", 0.0), (self.fog_g, "Anisotropy", 0.5)):  # fmt: skip
+                            (self.fog_noise, "Noise", 0.0), (self.fog_g, "Anisotropy", 0.5)):  # fmt: skip
             self.win.setting_fields.track_spin(b, None, name, dv)
-        return page
+        for b, lo, hi in ((self.world_strength, 0.0, 5.0), (self.world_rotation, -180.0, 180.0), (self.sun_el, -10.0, 90.0), (self.sun_rot, -180.0, 180.0),
+                          (self.sun_size, 0.0, 10.0), (self.air, 0.0, 5.0), (self.aerosol, 0.0, 5.0), (self.fog_vis, 0.01, 200.0),
+                          (self.fog_height, 0.0, 20.0), (self.fog_g, -0.95, 0.95)):
+            slider(b, lo, hi)
+        return page_of(surface, self.sky_card, volume, backdrop)
 
     def _fog_on(self, on: bool) -> None:
         if self._loading:
@@ -500,8 +508,7 @@ class LightingPanel(QWidget):
     def _camera_tab(self) -> QWidget:
         from ..core.render_commands import RENDER_VIEWS
 
-        page = QWidget()
-        form = QFormLayout(page)
+        color, form = card("Color Management")
         self.exposure = _spin(-32.0, 32.0, 0.1, 2, " EV", "The shot's exposure: +1 is twice as bright")
         self.exposure.setObjectName("lightingExposure")
         self.exposure.valueChanged.connect(lambda v: self._send("set_lighting", exposure=float(v)))
@@ -512,8 +519,9 @@ class LightingPanel(QWidget):
         self.view.addItems(list(RENDER_VIEWS))
         self.view.setToolTip("How light becomes screen color: Standard keeps skin warm, AgX rolls off bright skies")
         self.view.currentTextChanged.connect(lambda t: self._send("set_render_settings", view=t))
-        form.addRow("View", self.view)
-        return page
+        form.addRow("View Transform", self.view)
+        slider(self.exposure, -5.0, 5.0)
+        return page_of(color)
 
     # -- reload --------------------------------------------------------------------------------------------------
     def reload(self) -> None:
@@ -544,10 +552,9 @@ class LightingPanel(QWidget):
                                (self.air, "air", 1.0), (self.aerosol, "aerosol", 1.0)):
                 box.setValue(float(w.get(k, dv)))
             kind = w.get("kind", "const")
-            self.hdri_combo.setEnabled(kind == "hdri")
-            self.world_rotation.setEnabled(kind == "hdri")
-            for box in (self.sun_el, self.sun_rot, self.sun_size, self.air, self.aerosol):
-                box.setEnabled(kind == "sky")
+            self.world_form.setRowVisible(self.hdri_combo, kind == "hdri")
+            self.world_form.setRowVisible(self.world_rotation, kind == "hdri")
+            self.sky_card.setVisible(kind == "sky")
             self.sweep_box.setChecked(bool(d.get("backdrop")))
             a = d.get("atmosphere") or {}
             self.fog_box.setChecked(bool(a))

@@ -51,7 +51,7 @@ def _graph_view(app, w=1400, h=400):
 # -- B20, B26, B27: the start card
 def test_learn_links_are_buttons_and_quick_start_opens(stage, app):
     s = stage.show_start_screen()
-    link = s.learn_links["Quick start"]
+    link = s.learn_links["Quick Start"]
     assert isinstance(link, QPushButton)
     assert link.width() < 160, "as wide as its words, so a click on it always lands"
     fired = []

@@ -40,12 +40,12 @@ from .theme import TOKENS
 HAND_WORDS = {"thumb": "Thumb", "index": "Index", "middle": "Middle", "ring": "Ring", "pinky": "Little"}
 LIMIT_WORDS = {"warn": ("Warn", "Past what this body can do, the control turns red; the pose stays as you made it"),
                "stop": ("Stop", "Poses are kept inside what this body can do"), "off": ("Off", "No limits and no warnings")}  # fmt: skip
-LEAD_WORDS = {0.0: ("Its joints (FK)", "Turn the shoulder, elbow and wrist one by one: the hand swings in an arc and moves with the body"),
-              1.0: ("Its {end} (IK)", "Drag the box round it: the {end} goes straight from key to key and stays where it is when the body moves, "
+LEAD_WORDS = {0.0: ("FK", "Turn the shoulder, elbow and wrist one by one: the hand swings in an arc and moves with the body"),
+              1.0: ("IK", "Drag the box round it: the {end} goes straight from key to key and stays where it is when the body moves, "
                                       "a hand on a table, a foot on a pedal. Nothing moves at the frame you switch")}  # fmt: skip
-FOLLOWS = {"world": "The world", "root": "The hips", "c_spine3": "The chest", "c_head": "The head"}
-LOOKS = {"": "Usual shape", "ring": "Ring", "body": "Wide ring", "box": "Box", "dot": "Dot", "diamond": "Diamond", "cross": "Cross", "arrow": "Arrow"}
-COLOURS = {"": "By side", **{str(TOKENS[f"rig.pick.{c.lower()}"]): c for c in ("Cyan", "Amber", "Green", "Pink", "Blue")}}
+FOLLOWS = {"world": "World", "root": "Hips", "c_spine3": "Chest", "c_head": "Head"}
+LOOKS = {"": "Usual Shape", "ring": "Ring", "body": "Wide Ring", "box": "Box", "dot": "Dot", "diamond": "Diamond", "cross": "Cross", "arrow": "Arrow"}
+COLOURS = {"": "By Side", **{str(TOKENS[f"rig.pick.{c.lower()}"]): c for c in ("Cyan", "Amber", "Green", "Pink", "Blue")}}
 MAP_H = 210
 
 
@@ -649,7 +649,7 @@ class PosePage(QWidget):
             if new != now:
                 self._setup(ik={joint: {k: v for k, v in new.items() if v != (k == "limits")}})
 
-        row = [QLabel("In an IK chain")]
+        row = [QLabel("In an IK Chain")]
         for k, word, tip, most in (("stiffness", "Stiff ", "How little it turns beside the other bones of the chain", 0.99), ("stretch", "Stretch ", "How much longer it may become to reach", 1.0)):
             b = self._number(f"rig_ik_{k}", tip, None)
             b.setRange(0.0, most)

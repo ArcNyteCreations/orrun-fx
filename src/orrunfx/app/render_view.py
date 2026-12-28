@@ -375,7 +375,7 @@ class RenderView(QDialog):
         self.channel_box.setToolTip("Which channels are drawn")
         self.channel_box.currentTextChanged.connect(lambda _t: self._relook())
         self.view_box = QComboBox()
-        self.view_box.addItem("As rendered", "")
+        self.view_box.addItem("As Rendered", "")
         for k in RENDER_VIEWS:
             self.view_box.addItem(k, k)
         self.view_box.setToolTip("How light becomes color on the screen (Blender's View Transform), for looking. The file is not changed")

@@ -386,7 +386,7 @@ class FleshPanel(QWidget):
             if on and d["quality"] == "custom" and d["built"] and self.sender() not in (self.draft_btn, self.final_btn):
                 self.step = "test" if len(found) < len(MOVES) else "bake"
             self.setup_btn.setText({"setup": "Switch the muscles on" if not on and fitted else "Add Muscles" if not on else "Put them in again" if not d["built"] else f"Change to {'best' if self.quality() == 'final' else 'quick'}",
-                                    "test": "Try the test poses", "bake": "Bake All Frames"}[self.step])
+                                    "test": "Try the Test Poses", "bake": "Bake All Frames"}[self.step])
             self.setup_btn.setEnabled(can)
             for b in (self.draft_btn, self.final_btn):
                 b.setEnabled(can)

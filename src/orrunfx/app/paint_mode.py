@@ -38,7 +38,7 @@ TOOLS = {"paint": "Brush", "erase": "Eraser", "pick": "Pick", "smudge": "Smudge"
          "path": "Path", "fill": "Fill"}
 MOVERS = ("smudge", "soften", "clone")  # they move the paint already there
 DRAWERS = ("paint", "erase", *MOVERS)  # a drag is a stroke
-FILL_BY = {"angle": "Up to a sharp edge", "flat": "One flat face", "connected": "The whole piece"}
+FILL_BY = {"angle": "Up to a sharp edge", "flat": "One Flat Face", "connected": "The whole piece"}
 OTHER_EDITS = ("undo", "redo", "set_node_param", "set_node_flag", "delete_node", "connect", "disconnect",
                "load_scene", "new_scene")  # fmt: skip
 SHOW_PAINT = ("solid", "lit", "rendered")  # the view modes that draw a field's paint
@@ -738,7 +738,7 @@ class PaintMode(DrawMode):
         if at is None:
             return
         if self.tool in ("pick", "fill") or (self.tool == "clone" and self.source is None):
-            word = {"pick": "Pick color", "fill": f"Fill: {FILL_BY[self.fill_by].lower()}"}.get(self.tool, "Copy from here")
+            word = {"pick": "Pick Color", "fill": f"Fill: {FILL_BY[self.fill_by].lower()}"}.get(self.tool, "Copy from here")
             self.label(p, word, at + QPointF(12, 12))
             return
         if s is not None and self.steady >= 1.0:  # the string to the brush

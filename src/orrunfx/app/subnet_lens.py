@@ -161,7 +161,7 @@ def _window_parts(mw, graph: dict, net: str) -> None:
                 menu.addAction(label, lambda part=part, k=k: mw._graph_edit("add_to_window", window=k, part=part))
             more.clicked.connect(lambda _=False, b=more, m=menu: m.popup(b.mapToGlobal(b.rect().bottomLeft())))
             row.addWidget(more)
-        for name, tip, to in (("up", "Move up", i - 1), ("down", "Move down", i + 1)):
+        for name, tip, to in (("up", "Move Up", i - 1), ("down", "Move Down", i + 1)):
             b = QPushButton({"up": "↑", "down": "↓"}[name])
             b.setObjectName(f"windowMove_{name}_{n}")
             b.setToolTip(tip)

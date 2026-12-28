@@ -27,8 +27,8 @@ GLYPH = {"ok": "✓", "moved": "↷", "red": "✕", "blocked": "⊘", "off": "�
 STATE_COLOUR = {"ok": "text.dim", "moved": "state.warning", "red": "state.error", "blocked": "state.error",
                 "off": "text.faint", "rolled back": "text.faint"}  # fmt: skip
 OP_WORDS = {"move": "Move", "rotate": "Rotate", "scale": "Scale", "extrude": "Extrude", "inset": "Inset",
-            "bevel": "Bevel", "loopcut": "Loop cut", "rip": "Rip", "fill": "Grid fill", "delete": "Delete",
-            "cage": "Cage", "knife": "Knife", "bridge": "Bridge", "slide": "Edge slide", "merge": "Merge",
+            "bevel": "Bevel", "loopcut": "Loop Cut", "rip": "Rip", "fill": "Grid Fill", "delete": "Delete",
+            "cage": "Cage", "knife": "Knife", "bridge": "Bridge", "slide": "Edge Slide", "merge": "Merge",
             "dissolve": "Dissolve", "spin": "Spin", "crease": "Crease"}  # fmt: skip
 # the value each op's scrub field shows: (label, unit, factor from the stored value, spec)
 VALUE = {

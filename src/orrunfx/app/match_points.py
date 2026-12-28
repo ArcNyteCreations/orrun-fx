@@ -39,7 +39,7 @@ from ..character.match import points as PT
 from .theme import TOKENS
 from .ui_results import UiResults
 
-SIDE_NAMES = {"a": "Body that stays", "b": "Source body"}
+SIDE_NAMES = {"a": "Body that stays", "b": "Source Body"}
 CLICK_SLOP = 4  # px a press may move and still be a click
 DOT = 9  # px, a dot's radius
 COARSE = 4  # one ray per this many pixels while the view moves
@@ -414,7 +414,7 @@ class MatchPoints(QWidget):
         self.nipple_size.setSingleStep(5)
         self.nipple_size.setPrefix("Size ")
         self.nipple_size.setSuffix(" %")
-        self.nipple_size.setAccessibleName("Nipple size")
+        self.nipple_size.setAccessibleName("Nipple Size")
         self.nipple_size.setToolTip("How large the nipples come out, next to the source's own")
         self.nipple_size.setEnabled(False)
         self.smooth = QCheckBox("Smooth Body")

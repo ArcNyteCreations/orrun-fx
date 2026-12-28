@@ -400,7 +400,7 @@ class StoryWindow(QWidget):
             box.setLayout(row)
             row.setContentsMargins(0, 0, 0, 0)
             self.moves_of = QComboBox()
-            self.moves_of.setAccessibleName("Animated setting")
+            self.moves_of.setAccessibleName("Animated Setting")
             for k in movable:
                 self.moves_of.addItem(table[k].spec.label, k)
             self.moves_of.currentIndexChanged.connect(lambda _i: self._load_moves())

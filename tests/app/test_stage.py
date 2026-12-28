@@ -433,7 +433,7 @@ def test_lens_with_nothing_selected_says_how_to_fill_it(stage):
 def test_help_menu_has_the_quick_start(stage):
     """Judges, rounds 7-9 (Sam): Help had no quick start or shortcuts."""
     texts = [a.text() for a in stage.help_actions]
-    assert "Quick start" in texts and "Interface and shortcuts" in texts
+    assert "Quick Start" in texts and "Interface and shortcuts" in texts
 
 
 def test_window_menu_names_drawers_and_checks_the_open_ones(stage):

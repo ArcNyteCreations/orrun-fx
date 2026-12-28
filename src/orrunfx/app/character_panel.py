@@ -65,7 +65,7 @@ class CharacterPanel(QWidget):
         el.addWidget(msg)
         self.empty_btn = QToolButton()
         self.empty_btn.setObjectName("primary")
-        self.empty_btn.setText("Import character…")
+        self.empty_btn.setText("Import Character…")
         self.empty_btn.setCursor(Qt.PointingHandCursor)
         self.empty_btn.clicked.connect(self.importRequested.emit)
         b = QHBoxLayout()

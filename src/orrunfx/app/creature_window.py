@@ -210,7 +210,7 @@ class CreatureWindow(DLG.GlassDialog):
             turn.addItem(word, k)
         turn.setCurrentIndex(turn.findData(self.turn))
         turn.activated.connect(lambda i: setattr(self, "turn", turn.itemData(i)))
-        g.addWidget(QLabel("Front view shows"), 3, 0)
+        g.addWidget(QLabel("Front View Shows"), 3, 0)
         g.addWidget(turn, 3, 1, 1, 2)
         tall = QDoubleSpinBox()
         tall.setObjectName("creature_height")

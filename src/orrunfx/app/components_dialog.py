@@ -362,7 +362,7 @@ class ComponentsDialog(DLG.GlassDialog):
         self.total_bar.setObjectName("total")
         self.total_bar.setRange(0, 1000)
         self.total_bar.setTextVisible(False)
-        self.total_bar.setAccessibleName("Total download progress")
+        self.total_bar.setAccessibleName("Total Download Progress")
         outer.addWidget(self.total_bar)
         foot = QHBoxLayout()
         self.total_label = QLabel()
@@ -429,7 +429,7 @@ class ComponentsDialog(DLG.GlassDialog):
         self.token_edit = QLineEdit()
         self.token_edit.setEchoMode(QLineEdit.Password)
         self.token_edit.setPlaceholderText("hf_… (Hugging Face read token)")
-        self.token_edit.setAccessibleName("Hugging Face token")
+        self.token_edit.setAccessibleName("Hugging Face Token")
         self.token_edit.setMinimumWidth(220)
         if hf.token(store.read_settings()):
             self.token_edit.setPlaceholderText("token found ✓ (paste to replace)")

@@ -141,7 +141,7 @@ class CommandPalette(QFrame):
         self.list.itemActivated.connect(lambda _: self.run_current())
         self.list.itemClicked.connect(lambda _: self.run_current())
         lay.addWidget(self.list)
-        self.empty = QLabel("No matches")
+        self.empty = QLabel("No Matches")
         self.empty.setObjectName("faint")
         self.empty.setAlignment(Qt.AlignCenter)
         lay.addWidget(self.empty)

@@ -582,7 +582,7 @@ class MiniRuler(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAccessibleName("Frame ruler")
+        self.setAccessibleName("Frame Ruler")
         self.setToolTip("Drag to scrub; arrow keys step a frame (Shift: ten)")
         self.frame, self.end, self.cached = 0, 0, None
         self.setMinimumSize(48, MIN_TARGET)
@@ -714,7 +714,7 @@ class HeatScale(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setFocusPolicy(Qt.FocusPolicy.TabFocus)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAccessibleName("Heatmap scale")
+        self.setAccessibleName("Heatmap Scale")
         self.word, self.unit, self.range = "Speed", "", None
         self.setMinimumHeight(MIN_TARGET)
         self.set_scale("Speed", "", None)

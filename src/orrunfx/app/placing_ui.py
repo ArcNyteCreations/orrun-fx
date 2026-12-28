@@ -23,7 +23,7 @@ from .option_form import OptionForm
 from .stage import dialogs as DLG
 
 FILES = "Pictures and videos (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff *.mp4 *.mov *.mkv *.webm);;All files (*)"
-SIDES = {"front": "Front", "right": "Side (right)", "left": "Left", "back": "Back", "top": "Top"}
+SIDES = {"front": "Front", "right": "Side (Right)", "left": "Left", "back": "Back", "top": "Top"}
 WORDS = (("left", "left"), ("right", "right"), ("back", "back|rear"), ("top", "top"), ("front", "front"), ("right", "side|profile"), ("front", "face"), ("top", "plan"))
 BODY = {  # Blender's Rigid Body words
     "shape": Option("Physics", pick("Shape", SHAPES, "compound: their own shape, hollows too. convex hull: as if wrapped tight, which is faster"), SHAPES[0], "Collisions: Shape"),

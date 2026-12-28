@@ -192,7 +192,7 @@ class PatternWindow(QWidget):
         v.addWidget(self.who)
         self.grow_btn = self._button("Generate Strips", "patternGrow", "New stones like these over the person's arms and legs. The Person panel's Hide page has every area", self.grow)
         v.addWidget(self.grow_btn)
-        self.copy_btn = self._button("Copy onto the Face", "patternCopy", "The picture's own stones on the same places of the face. Pin the eyes, the nose and the chin first", self.copy)
+        self.copy_btn = self._button("Copy Onto the Face", "patternCopy", "The picture's own stones on the same places of the face. Pin the eyes, the nose and the chin first", self.copy)
         v.addWidget(self.copy_btn)
         self.pins_btn = self._button("Clear Pins", "patternPinsClear", "Forget the places of the face", self.clear_pins)
         v.addWidget(self.pins_btn)

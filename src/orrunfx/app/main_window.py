@@ -297,8 +297,8 @@ TOOLS = (("select", "select_set", "Select  (W): click an object"),
          ("groom", "brush_data", "Groom: drag on the skin to comb, part, lengthen, thin, puff or clump hair "
                                  "with the brush of the selected Groom Strokes node"))
 # Labels for parameters that have no ParamSpec yet (an imported character's body)
-FALLBACK_LABELS = {"position": "Position", "friction": "Friction", "hold": "Hold first pose", "layer": "Layer",
-                   "contact_offset": "Thickness", "tear": "Tear", "cut_by": "Cut by"}  # fmt: skip
+FALLBACK_LABELS = {"position": "Position", "friction": "Friction", "hold": "Hold First Pose", "layer": "Layer",
+                   "contact_offset": "Thickness", "tear": "Tear", "cut_by": "Cut By"}  # fmt: skip
 FALLBACK_HELP = {"hold": "Seconds the body keeps its first pose before the shot plays (dressing sews in that time)",
                  "friction": "How much cloth grips the body (0 slides, 1 sticks)",
                  "layer": "0 lies next to the body, higher layers outside: at the start each layer is pushed clear "
@@ -1372,7 +1372,7 @@ class MainWindow(QMainWindow):
         self.field_mpm_menu = QMenu("Grains")
         self.field_mpm_menu.setIcon(icon("particles"))
         for use, verb, tip in (("inflow", "Pour", "comes steadily out of the selected field node's shape; set its amount and speed"),
-                               ("body", "Fill with", "in the shape of the selected field node, where it stands")):
+                               ("body", "Fill With", "in the shape of the selected field node, where it stands")):
             for key, word in self.POURS:
                 word = word.removesuffix(" Pour")
                 self.field_mpm_menu.addAction(f"{verb} {word}", lambda k=key, u=use: self.field_to_mpm(k, u)).setToolTip(f"{word} {tip}")
@@ -2433,7 +2433,7 @@ class MainWindow(QMainWindow):
         self.pattern_stitch = QComboBox()
         self.pattern_stitch.setToolTip("How the picked seam is stitched: thread, twine, leather cord, wire, chain... "
                                        "Plain shows no stitches")
-        self.pattern_stitch.addItem("Plain seam", "")
+        self.pattern_stitch.addItem("Plain Seam", "")
         for st in STITCH_STYLES.values():
             self.pattern_stitch.addItem(st.label, st.name)
         self.pattern_stitch.activated.connect(self._set_pattern_stitch)
@@ -5670,40 +5670,40 @@ class MainWindow(QMainWindow):
         playing = self.play_timer.isActive()
         e = [
             Entry("Pause" if playing else "Play", "Action", self.toggle_play, "Space"),
-            Entry("Bake to end", "Action", lambda: self.bake()),
+            Entry("Bake to End", "Action", lambda: self.bake()),
             Entry("Step one frame", "Action", lambda: self.step(1), "."),
-            Entry("Previous frame", "Action", self.prev_frame, ","),
-            Entry("Jump to start", "Action", self.jump_start, "Shift ←"),
-            Entry("Jump to end", "Action", self.jump_end, "Shift →"),
+            Entry("Previous Frame", "Action", self.prev_frame, ","),
+            Entry("Jump to Start", "Action", self.jump_start, "Shift ←"),
+            Entry("Jump to End", "Action", self.jump_end, "Shift →"),
             Entry("Jump to last simulated frame", "Action", self.jump_cooked),
-            Entry("Reset simulation", "Action", self.reset, "Shift+Home"),
+            Entry("Reset Simulation", "Action", self.reset, "Shift+Home"),
             Entry(f"Undo {self.step_words(h['undo'][-1])}" if h["undo"] else "Undo", "Action", self.undo, "Ctrl+Z", enabled=bool(h["undo"])),
             Entry(f"Redo {self.step_words(h['redo'][0])}" if h["redo"] else "Redo", "Action", self.redo, "Ctrl+Shift+Z",
                   enabled=bool(h["redo"])),
             Entry(f"Turn auto-cook {'off' if self.auto_cook else 'on'}", "Action", self.autocook_btn.toggle),
             Entry(f"Cook to frame {self.slider.range_out}", "Action", lambda: self.cook_to(self.slider.range_out)),
-            Entry("Cancel cook", "Action", self.cancel_cook, "Esc", enabled=self.cooking is not None),
-            Entry("New scene", "File", self.new_scene, "Ctrl+N"),
-            Entry("Open scene…", "File", self.open_scene, "Ctrl+O"),
-            Entry("Save scene as…", "File", self.save_scene, "Ctrl+Shift+S"),
+            Entry("Cancel Cook", "Action", self.cancel_cook, "Esc", enabled=self.cooking is not None),
+            Entry("New Scene", "File", self.new_scene, "Ctrl+N"),
+            Entry("Open Scene…", "File", self.open_scene, "Ctrl+O"),
+            Entry("Save Scene As…", "File", self.save_scene, "Ctrl+Shift+S"),
             *self._export_entries(),
-            Entry("Frame everything", "View", self.frame_all, "Home"),
-            Entry("Frame selected", "View", self.frame_selected, "F"),
-            Entry("Select tool", "Tool", lambda: self.set_tool("select"), "W"),
+            Entry("Frame Everything", "View", self.frame_all, "Home"),
+            Entry("Frame Selected", "View", self.frame_selected, "F"),
+            Entry("Select Tool", "Tool", lambda: self.set_tool("select"), "W"),
             *[Entry(f"Add {word.lower()}", "Shape", lambda k=k: self.add_shape(k), hint=tip) for k, word, _i, tip, _p, _u in self.SHAPES],
-            Entry("Duplicate object", "Object", self.ops.duplicate, "Shift+D"),
-            Entry("Rotate object", "Object", lambda: self.ops.start("turn"), "R"),
+            Entry("Duplicate Object", "Object", self.ops.duplicate, "Shift+D"),
+            Entry("Rotate Object", "Object", lambda: self.ops.start("turn"), "R"),
             *(Entry(m.title(), "Object", lambda m=m: m.popup(QCursor.pos()), "", m.menuAction().toolTip())
               for m in (self.cut_menu, self.join_menu, self.overlap_menu)),
-            Entry("Scale object", "Object", lambda: self.ops.start("scale"), "S"),
-            Entry("Animate to point", "Object", lambda: self.ops.start("move", travel=True),
+            Entry("Scale Object", "Object", lambda: self.ops.start("scale"), "S"),
+            Entry("Animate to Point", "Object", lambda: self.ops.start("move", travel=True),
                   hint="Animate it without keys: pick where it goes and how many seconds it takes (move from here to there, tween, travel, fly, slide)"),
-            Entry("Rename object", "Object", self.rename_selected, "F2"),
+            Entry("Rename Object", "Object", self.rename_selected, "F2"),
             Entry("Join the picked shapes", "Object", self.ops.join, "Ctrl+J"),
-            Entry("Insert keyframe", "Object", self.act_key.trigger, "I", hint="Key the picked object's location, rotation and scale at this frame"),
-            Entry("Add rigid box node", "Node", lambda: self.add_object("rigid_box"), "Tab"),
-            Entry("Add breakable wall node", "Node", lambda: self.add_object("breakable"), "Tab"),
-            Entry("Add metal sheet", "Object", lambda: self.add_object("metal_sheet")),
+            Entry("Insert Keyframe", "Object", self.act_key.trigger, "I", hint="Key the picked object's location, rotation and scale at this frame"),
+            Entry("Add Rigid Box Node", "Node", lambda: self.add_object("rigid_box"), "Tab"),
+            Entry("Add Breakable Wall Node", "Node", lambda: self.add_object("breakable"), "Tab"),
+            Entry("Add Metal Sheet", "Object", lambda: self.add_object("metal_sheet")),
             Entry("Add Person", "Add", lambda: self.show_person(new=True), hint="A dressed person of any age"),
             *[Entry(word, "Person", lambda i=i: self.show_person_tab(i), hint=hint) for i, word, hint in (
                 (0, "Change a person's age or body", "Age, build, height, face and skin tone"), (1, "Change a person's clothes", "Ready outfits, colors and fabrics"),
@@ -5716,10 +5716,10 @@ class MainWindow(QMainWindow):
             Entry("Breathing window: how a person breathes", "Person", lambda: self.show_breath(), hint="Asleep to gasping, held breaths, sighs, tired from running"),
             Entry("Hand window: pose a person's hands", "Person", lambda: self.show_hand(), hint="A dot on every knuckle, sliders and ready shapes"),
             Entry("Head window: change a person's face or give them a line", "Person", lambda: self.show_head(), hint="Dots and sliders on the face, expressions, talking, blinks"),
-            Entry("Add cloth sheet", "Object", lambda: self.add_object("garment"), hint="A square of cloth that falls and drapes over what collides"),
+            Entry("Add Cloth Sheet", "Object", lambda: self.add_object("garment"), hint="A square of cloth that falls and drapes over what collides"),
             *[Entry(f"Add {t['label'].lower()} node", "Node", lambda k=k: self.add_node(k), "Tab", hint=str(t.get("help") or "").split("\n")[0][:140])
               for k, t in (self.node_view.node_types or {}).items() if not k.startswith("__") and k not in ("rigid_box", "breakable")],
-            Entry("Frame all nodes", "Node", self.node_view.frame_all, "Home"),
+            Entry("Frame All Nodes", "Node", self.node_view.frame_all, "Home"),
             *[Entry(f"Add {p.replace('_', ' ')} (smoke and fire)", "Add", lambda p=p: self.add_pyro(p),
                     hint=PYRO_PRESETS[p].help) for p in PYRO_PRESETS],
             *[Entry(f"Add weather: {p.label.lower()}", "Add", lambda k=k: self.add_weather(k), hint=p.help)
@@ -5733,9 +5733,9 @@ class MainWindow(QMainWindow):
             *[Entry(f"Add {x.label.lower()}", "Add", lambda k=k: self.add_effect(k), hint=x.help) for k, x in EFFECTS.items()],
             *[Entry(f"Add {x.label.lower()} window", "Add", lambda k=k: self.add_window(k), hint=x.help) for k, x in WINDOWS.items() if k != "warning"],
             *[Entry(FEATHERS[f"{k}_entry"], "Add", lambda k=k: self.add_feathers(k), hint=FEATHERS[f"{k}_tip"]) for k in ("cover", "wing", "other_wing")],
-            Entry("Add warning window", "Add", lambda: self.add_window("warning"), hint=WINDOWS["warning"].help),
-            Entry("Move tool", "Tool", lambda: self.set_tool("move"), "G"),
-            Entry("Add box tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
+            Entry("Add Warning Window", "Add", lambda: self.add_window("warning"), hint=WINDOWS["warning"].help),
+            Entry("Move Tool", "Tool", lambda: self.set_tool("move"), "G"),
+            Entry("Add Box Tool", "Tool", lambda: self.set_tool("add"), "Shift+A"),
             *[Entry(f"Field {label.lower()} tool", "Tool", lambda k=k: self.set_field_tool(k), hint=tip)
               for k, (label, tip) in self.FIELD_TOOLS.items() if k != "draw"],
             *[Entry(f"Draw cut: {shape}", "Tool", lambda s_=shape: self.set_draw_cut(shape=s_),
@@ -5782,11 +5782,11 @@ class MainWindow(QMainWindow):
                   hint="The same named points on two bodies, to move a shape from one to the other"),
             Entry("Match Photo…", "File", lambda: self.show_match_photo(),
                   hint="The camera that took a photo, and what is traced in it painted on the land"),
-            Entry("Delete selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
-            Entry("Maximize viewport", "View", self.toggle_maximize, "Ctrl+Space"),
+            Entry("Delete Selected", "Action", self.delete_selected, "X", enabled=self.selected is not None),
+            Entry("Maximize Viewport", "View", self.toggle_maximize, "Ctrl+Space"),
             Entry(f"{'Hide' if self.handles_on else 'Show'} handles", "View", self.act_handles.toggle, "Ctrl+`"),
-            Entry("Next handle", "View", lambda: self.cycle_handle(1), "]"),
-            Entry("Previous handle", "View", lambda: self.cycle_handle(-1), "["),
+            Entry("Next Handle", "View", lambda: self.cycle_handle(1), "]"),
+            Entry("Previous Handle", "View", lambda: self.cycle_handle(-1), "["),
             Entry(f"Switch to {'fast' if self.engine.scene.settings.repeatable else 'repeatable'} runs", "Simulation",
                   self.toggle_repeatable, hint="Fast is quicker on the GPU; repeatable re-runs are bit-identical"),
             Entry("Add marker at this frame", "Timeline", self.add_marker, "M"),
@@ -5798,8 +5798,8 @@ class MainWindow(QMainWindow):
                     lambda f=m["frame"]: self.go_to(f), hint=m.get("note", "")) for m in self.engine.scene.markers]
         e += [Entry(f"{label} view", "View", lambda k=key: self.set_view(k)) for key, _, label in VIEWS]
         e += self.node_entries()
-        e += [Entry("Find node…", "View", self.find_node, "Ctrl+F"), Entry("Arrange nodes", "View", self.node_view.tidy, "L")]
-        e += [Entry("Save view…", "View", self.saved_views.save)]
+        e += [Entry("Find Node…", "View", self.find_node, "Ctrl+F"), Entry("Arrange Nodes", "View", self.node_view.tidy, "L")]
+        e += [Entry("Save View…", "View", self.saved_views.save)]
         e += [Entry(f"Saved view: {v['name']}", "View", lambda i=i: self.saved_views.go(i), f"Alt+{i + 1}" if i < 9 else "")
               for i, v in enumerate(self.saved_views.views())]
         e += [Entry(f"{label} shading", "View", lambda k=key: self.set_shading(k), "Z", hint=tip)
@@ -5820,13 +5820,13 @@ class MainWindow(QMainWindow):
                            lambda k=key, v=not on: self.set_display(k, v)))
         e += [Entry(f"{w.name} workspace", "Workspace", lambda n=w.name: self.set_workspace(n), w.shortcut,
                     enabled=w.enabled, hint=w.hint) for w in WS.WORKSPACES]
-        e.append(Entry("Import character…", "File", self.import_character, "Ctrl+I",
+        e.append(Entry("Import Character…", "File", self.import_character, "Ctrl+I",
                        hint="A character package: a body that can be posed"))
-        e.append(Entry("Import body…", "File", lambda: self.import_body(),
+        e.append(Entry("Import Body…", "File", lambda: self.import_body(),
                        hint="A finished body mesh as a posable character, its shape unchanged"))
         e.append(Entry("Make it posable: bones for an animal or a creature…", "File", lambda: self.show_creature(),
                        hint="Lay a ready skeleton in any mesh, or bring a rigged file in with its own bones and motions"))
-        e.append(Entry("New character…", "File", lambda: self.new_character(), "Ctrl+Shift+N", enabled=self.can_create,
+        e.append(Entry("New Character…", "File", lambda: self.new_character(), "Ctrl+Shift+N", enabled=self.can_create,
                        hint="Make a character from the base body and shape it in the Character workspace"
                        if self.can_create else "Arrives with the shared character core"))
         e += [Entry(f"Load preset: {p.label}", "Preset", lambda n=n: self.load_preset(n, spacing=self.preset_spacing),
@@ -10152,7 +10152,7 @@ class MainWindow(QMainWindow):
         if state == "keyed":
             m.addAction(f"Delete keyframe at {frame}", lambda: self._anim_edit("delete_keyframe", node, chan,
                                                                               frame=float(frame)))
-        m.addAction("Edit expression…" if state == "expression" else "Add expression…",
+        m.addAction("Edit Expression…" if state == "expression" else "Add Expression…",
                     lambda: self.edit_expression(node, chan))
         if state != "none":
             m.addAction("Clear Animation", lambda: self._anim_edit("clear_animation", node, chan))

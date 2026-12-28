@@ -23,9 +23,9 @@ from .stage import dialogs as DLG
 
 GOES_BY = {"turn": "How far a joint turns", "distance": "How far apart two things are", "angle": "How differently two are turned", "place": "Where something is",
            "channel": "Something else on this body", "frame": "The frame number"}  # fmt: skip
-MOVES = {"shape": "Skin shape", "face": "Face", "turn": "Joint", "breath": "Breathing", "ik": "Led by hand or foot", "stretch": "Limb length",
-         "constraint": "Bone constraint", "muscle": "Muscle", "object": "Thing in the scene"}  # fmt: skip
-SIDES = {"all": "All round", "front": "Front", "back": "Back", "outside": "Outside", "inside": "Inside", "up": "Top", "down": "Underneath"}
+MOVES = {"shape": "Skin Shape", "face": "Face", "turn": "Joint", "breath": "Breathing", "ik": "Led by Hand or Foot", "stretch": "Limb Length",
+         "constraint": "Bone Constraint", "muscle": "Muscle", "object": "Thing in the scene"}  # fmt: skip
+SIDES = {"all": "All Round", "front": "Front", "back": "Back", "outside": "Outside", "inside": "Inside", "up": "Top", "down": "Underneath"}
 HOWS = {"sum": "Added up", "average": "Average", "min": "The smallest", "max": "The largest", "expression": "A formula"}
 MIXES = {"replace": "Instead of its keys", "add": "Added to its keys", "multiply": "Times its keys"}
 UNITS = {"turn": "°", "angle": "°", "distance": " m", "place": " m"}
@@ -405,7 +405,7 @@ class DriverWindow(DLG.GlassDialog):
         elif r["kind"] == "place":
             what += [combo("of", "What", self._places(), r["of"], lambda x: put(of=x)),
                      combo("axis", "Which way", (("x", "Sideways (X)"), ("y", "Back (Y)"), ("z", "Up (Z)")), r["axis"], lambda x: put(axis=x)),
-                     combo("space", "Measured from", (("world", "In the scene"), ("body", "From the body")), r["space"], lambda x: put(space=x))]  # fmt: skip
+                     combo("space", "Measured from", (("world", "In the Scene"), ("body", "From the body")), r["space"], lambda x: put(space=x))]  # fmt: skip
         elif r["kind"] == "channel":
             rows = [x for m in ("shape", "face", "breath", "ik", "stretch", "constraint", "muscle") for x in self._targets(m)]
             what += [combo("channel", "Which", rows, r["channel"], lambda x: put(channel=x))]

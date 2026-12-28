@@ -44,32 +44,32 @@ MOON_FIELDS = (
     ("light", "Light", 0.1, 3, "", "How much light it throws on the scene (W/m²): 3 is a full key light, 0 none"),
     ("brightness", "Brightness", 0.1, 2, "", "How bright its face is drawn. The light it throws has its own setting"),
     ("glow", "Glow", 0.05, 2, "", "The soft halo round it"),
-    ("glow_size", "Glow size", 0.5, 2, "°", "How wide the halo is"),
-    ("dark_side", "Dark side", 0.01, 3, "", "How much of the part in shadow shows"),
+    ("glow_size", "Glow Size", 0.5, 2, "°", "How wide the halo is"),
+    ("dark_side", "Dark Side", 0.01, 3, "", "How much of the part in shadow shows"),
     ("contrast", "Contrast", 0.05, 2, "", "How strong the marks on its face are"),
     ("relief", "Relief", 0.05, 2, "", "How deep its craters and hills look along the edge of the shadow"),
     ("roll", "Roll", 5.0, 1, "°", "Turns its whole face round"),
-    ("surface_turn", "Other side", 5.0, 1, "°", "Turns the globe, to show another side of it"),
+    ("surface_turn", "Other Side", 5.0, 1, "°", "Turns the globe, to show another side of it"),
     ("seed", "Variant", 1.0, 0, "", "Another surface of the same kind"),
 )
 STAR_FIELDS = (
     ("density", "Amount", 0.1, 2, "", "How many stars: 1 is a real sky"),
     ("brightness", "Brightness", 0.1, 2, "", "How bright the stars and the milky band are"),
     ("faintest", "Faintest", 0.5, 1, "", "The faintest star shown: 3 a city, 6 the best the eye does, 8 every one there is"),
-    ("size", "Star size", 0.01, 3, "°", "How wide a star is drawn (never under a pixel)"),
+    ("size", "Star Size", 0.01, 3, "°", "How wide a star is drawn (never under a pixel)"),
     ("saturation", "Color", 0.1, 2, "", "How strong the stars' colors are"),
     ("twinkle", "Twinkle", 0.05, 2, "", "How much they flicker"),
     ("haze", "Haze", 0.05, 2, "", "How much the air dims and reddens what is low"),
-    ("turn", "Sky turn", 5.0, 1, "°", "Turns the whole sky round its pole, as the hours do"),
+    ("turn", "Sky Turn", 5.0, 1, "°", "Turns the whole sky round its pole, as the hours do"),
     ("turn_speed", "Turning", 0.01, 4, "°/s", "How fast the sky turns while the shot plays. The real one does 0.0042"),
     ("latitude", "Latitude", 1.0, 2, "°", "How high the pole stands: 90 at the north pole, 0 at the equator"),
     ("seed", "Variant", 1.0, 0, "", "Another invented sky"),
 )
 BAND_FIELDS = (
-    ("milky_way", "Milky band", 0.1, 2, "", "How bright the band is; 0 takes it away"),
+    ("milky_way", "Milky Band", 0.1, 2, "", "How bright the band is; 0 takes it away"),
     ("milky_way_dust", "Dust", 0.1, 2, "", "The dark lanes in it"),
-    ("milky_way_tilt", "Band tilt", 5.0, 1, "°", "How steep it stands (an invented sky)"),
-    ("milky_way_turn", "Band turn", 5.0, 1, "°", "Where it crosses the sky (an invented sky)"),
+    ("milky_way_tilt", "Band Tilt", 5.0, 1, "°", "How steep it stands (an invented sky)"),
+    ("milky_way_turn", "Band Turn", 5.0, 1, "°", "Where it crosses the sky (an invented sky)"),
 )
 
 

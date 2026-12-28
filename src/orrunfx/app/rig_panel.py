@@ -133,7 +133,7 @@ class RigPanel(GlassFrame):
         acts.setSpacing(int(TOKENS["space.1"]))
         self.bind_btn = StageButton("Bind", "The picked parts move together as one body (B)")
         self.bind_btn.clicked.connect(self.mode.bind)
-        self.parent_btn = StageButton("Parent to…", "The picked parts go where another part or bone goes; a joint they have stays (Ctrl+P)")
+        self.parent_btn = StageButton("Parent To…", "The picked parts go where another part or bone goes; a joint they have stays (Ctrl+P)")
         self.parent_btn.setObjectName("rigParent")
         self.parent_btn.clicked.connect(self.mode.parent)
         self.joint_btn = StageButton("Joint", "Then click a pin, a seam or a face: the joint snaps to it (J)", checkable=True)

@@ -53,7 +53,7 @@ TABS = {
 # what each tab is about, in colour (mockup v4; Blender tints its tabs the same way)
 TINTS = {"Lighting": "tint.lamp", "Scene": "tint.scene", "Lens": "tint.shape", "Person": "tint.data", "Muscles": "tint.data", "Pose": "tint.data", "Terrain": "tint.data",
          "TRANSFORM": "tint.shape", "VISIBILITY": "tint.sim", "DISPLAY": "tint.sim", "PHYSICS": "tint.sim", "NODES": "tint.data"}
-TITLES = {"Lens": "Object", "Agent": "Agent activity"}  # a page's title where its name is not the word
+TITLES = {"Lens": "Object", "Agent": "Agent Activity"}  # a page's title where its name is not the word
 SPLIT = 0.30  # the object list's usual share of the sidebar's height
 LIST_MIN, PROPS_MIN = 96, 160  # px each part keeps when the grip is dragged
 

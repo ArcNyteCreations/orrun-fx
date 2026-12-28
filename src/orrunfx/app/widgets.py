@@ -13,11 +13,13 @@ from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QComboBox,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
     QLineEdit,
     QPlainTextEdit,
+    QScrollArea,
     QSlider,
     QStyle,
     QStyleOptionComboBox,
@@ -28,6 +30,31 @@ from PySide6.QtWidgets import (
 
 from ..core.params import choice_name
 from .icons import icon, pixmap
+
+
+def card(title: str, open_: bool = True) -> tuple[PropPanel, QFormLayout]:
+    """A group box with a form in it."""
+    p, form = PropPanel(title, open_), QFormLayout()
+    form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+    p.body_layout.addLayout(form)
+    return p, form
+
+
+def page_of(*boxes: QWidget) -> QScrollArea:
+    """Group boxes, one under another, as a page that scrolls."""
+    holder = QWidget()
+    v = QVBoxLayout(holder)
+    v.setContentsMargins(0, 2, 0, 2)
+    v.setSpacing(4)
+    for b in boxes:
+        v.addWidget(b)
+    v.addStretch(1)
+    page = QScrollArea()
+    page.setWidgetResizable(True)
+    page.setFrameShape(QFrame.Shape.NoFrame)
+    page.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    page.setWidget(holder)
+    return page
 
 
 def icon_button(name: str, tip: str, slot=None, checkable: bool = False, object_name: str = "icon",

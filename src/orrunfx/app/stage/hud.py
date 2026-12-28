@@ -182,7 +182,7 @@ class AxisBall(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setFixedSize(self.SIZE, self.SIZE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAccessibleName("Axis ball")
+        self.setAccessibleName("Axis Ball")
         self.setToolTip("Click an axis to look along it; drag to orbit")
         self.right, self.up, self.fwd = np.array([1.0, 0, 0]), np.array([0, 0, 1.0]), np.array([0, 1.0, 0])
         self.on_axis: Callable[[str, int], None] | None = None

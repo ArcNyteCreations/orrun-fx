@@ -58,7 +58,7 @@ class QuickStart(DLG.GlassDialog):
         self.text = QTextBrowser()
         self.text.setOpenExternalLinks(True)
         self.text.setHtml(page_html())
-        self.text.setAccessibleName("Quick start")
+        self.text.setAccessibleName("Quick Start")
         lay.addWidget(self.text, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)

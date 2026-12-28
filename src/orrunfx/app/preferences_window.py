@@ -276,7 +276,7 @@ class KeyBox(DLG.GlassDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 8, 16, 12)
         lay.setSpacing(8)
-        self.shown = QLabel("Press the new key")
+        self.shown = QLabel("Press the New Key")
         self.shown.setObjectName("prefKey")
         self.shown.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.shown.setMinimumSize(320, 52)

@@ -132,8 +132,8 @@ def _groups(win, key: str, out: PropPanel) -> None:
         b.clicked.connect(lambda _=False, n=n: win.send("ungroup_objects", objects=[key], name=n))
         line.addWidget(b)
     add = _combo()
-    add.setAccessibleName("Add to a group")
-    add.addItem("Add to…", None)
+    add.setAccessibleName("Add to a Group")
+    add.addItem("Add To…", None)
     for n in names:
         if n not in mine:
             add.addItem(n, n)

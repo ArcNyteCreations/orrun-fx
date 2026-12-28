@@ -237,7 +237,7 @@ def paint_help_card(p: QPainter, at: QPointF, c: dict, t: dict, bounds: QRectF) 
     hits = []
     bw = button_width("Add example", t)
     r = QRectF(12, y, bw, 28)
-    _button(p, r, "Add example", t)
+    _button(p, r, "Add Example", t)
     hits.append((r.translated(box.topLeft()), ("button", "example")))
     p.setFont(L.font(t, 12))
     p.setPen(L.colour(t, "nodecard.tertiary"))

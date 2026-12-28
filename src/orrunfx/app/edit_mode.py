@@ -742,7 +742,7 @@ class EditMode(QObject):
     def similar_menu(self) -> None:
         kind = self._sel_kind()
         items = [("normal", "Normal")] + ([("area", "Area")] if kind == "face" else []) + \
-            ([("length", "Length")] if kind == "edge" else []) + [("owner", "Same part"), ("kind", "Same shape type")]
+            ([("length", "Length")] if kind == "edge" else []) + [("owner", "Same Part"), ("kind", "Same Shape Type")]
         self.pie = PieMenu(self.view, "Select Similar", items)
         self.pie.chosen.connect(lambda by: self.run_select("similar", by))
         self.pie.popup(self.view.mapFromGlobal(self.view.cursor().pos()))
@@ -1510,7 +1510,7 @@ class EditMode(QObject):
         self.pie.popup(QPointF(self.view.mapFromGlobal(self.view.cursor().pos())))
 
     def pivot_pie(self) -> None:
-        self.pie = PieMenu(self.view, "Pivot", [(p, {"median": "Median point", "individual": "Individual origins",
+        self.pie = PieMenu(self.view, "Pivot", [(p, {"median": "Median Point", "individual": "Individual Origins",
                                                      "cursor": "Each part's center"}[p]) for p in PIVOTS], self.pivot)
         self.pie.chosen.connect(lambda k: (setattr(self, "pivot", k), self.win.notice(f"Pivot: {k}", 2500)))
         self.pie.popup(QPointF(self.view.mapFromGlobal(self.view.cursor().pos())))

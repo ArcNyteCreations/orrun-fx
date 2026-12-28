@@ -25,10 +25,11 @@ from ..core.camera_commands import chain_of, of_type
 from ..core.nodegraph import NODE_TYPES
 from ..core.render_camera import camera_of, cut_frames
 from .option_form import OptionForm
+from .widgets import PropPanel, page_of
 
 # what a camera is made of, in the order it works: (kind, the button's word)
 PARTS = (("body", "Body"), ("lens", "Lens"), ("focus", "Focus"), ("rig", "Rig"), ("operator", "Operator"), ("move", "Move"), ("shake", "Shake"),
-         ("impact", "Impacts"), ("stereo", "3D pair"))  # fmt: skip
+         ("impact", "Impact"), ("stereo", "Stereoscopy"))  # fmt: skip
 
 
 class CamerasPanel(QWidget):
@@ -56,8 +57,8 @@ class CamerasPanel(QWidget):
         return b
 
     def _cameras_tab(self) -> QWidget:
-        page = QWidget()
-        v = QVBoxLayout(page)
+        add, cameras, parts_box, output = (PropPanel(t) for t in ("Add Camera", "Cameras", "Components", "Output"))
+        v = add.body_layout
         row = QHBoxLayout()
         self.shot = QComboBox()
         self.shot.setObjectName("cameraShot")
@@ -72,12 +73,13 @@ class CamerasPanel(QWidget):
         self.shot_help.setObjectName("faint")
         self.shot_help.setWordWrap(True)
         v.addWidget(self.shot_help)
+        v = cameras.body_layout
         self.list = QListWidget()
         self.list.setObjectName("cameraList")
-        self.list.setMinimumHeight(96)
+        self.list.setFixedHeight(110)
         self.list.currentItemChanged.connect(lambda *_: self._parts_changed())
         self.list.itemDoubleClicked.connect(lambda it: self.view.look(it.data(Qt.ItemDataRole.UserRole)))
-        v.addWidget(self.list, 1)
+        v.addWidget(self.list)
         self.note = QLabel()
         self.note.setObjectName("faint")
         self.note.setWordWrap(True)
@@ -85,7 +87,7 @@ class CamerasPanel(QWidget):
         g = QGridLayout()
         self.look = self._button("View Through Camera", "cameraLook", "See the shot as this camera does  (Num 0 for the one in use; double-click a camera)", self.look_through)
         self.look.setCheckable(True)
-        self.use = self._button("Use", "cameraUse", "Renders and exports look through this camera", lambda: self._send("use_camera"))
+        self.use = self._button("Set Active", "cameraUse", "Renders and exports look through this camera", lambda: self._send("use_camera"))
         self.cut = self._button("Bind Camera to Marker", "cameraCut", "Cut to this camera at the playhead: a marker with its name", lambda: self._send("cut_to_camera", frame=int(self.view.frame())))
         self.place = self._button("Align Camera to View", "cameraToView", "Put the camera where the view is  (Ctrl+Alt+Num 0)", self.to_view)
         for i, b in enumerate((self.look, self.use, self.cut, self.place)):
@@ -96,10 +98,7 @@ class CamerasPanel(QWidget):
         self.lock.setToolTip("While looking through a camera, orbit, pan and zoom move it (Blender's Lock Camera to View)")
         self.lock.toggled.connect(self._locked)
         v.addWidget(self.lock)
-        made = QLabel("COMPONENTS")
-        made.setObjectName("faint")
-        made.setToolTip("Each part is a node: a click shows its settings in the Lens, or adds the part when the camera has none")
-        v.addWidget(made)
+        parts_box.toggle.setToolTip("Each part is a node: a click shows its settings in Properties, or adds the part when the camera has none")
         parts = QGridLayout()
         self.parts: dict[str, QPushButton] = {}
         for i, (kind, word) in enumerate(PARTS):
@@ -108,12 +107,13 @@ class CamerasPanel(QWidget):
             b.setCheckable(True)
             self.parts[kind] = b
             parts.addWidget(b, i // 3, i % 3)
-        v.addLayout(parts)
+        parts_box.body_layout.addLayout(parts)
+        v = output.body_layout
         self.takes = self._button("Render Takes", "cameraTakes", "Render the play range once through each camera that has Render As Its Own Take on, from the same simulation",
                                   lambda: self.win.render_takes())
         v.addWidget(self.takes)
         v.addWidget(self._button("Match Photo…", "cameraPhoto", "Find the camera that took a photo, and paint what is traced in it on the land", lambda: self.win.show_match_photo()))
-        return page
+        return page_of(add, cameras, parts_box, output)
 
     # -- what is picked --------------------------------------------------------------------------------------------------
     def camera(self) -> str:
@@ -169,7 +169,7 @@ class CamerasPanel(QWidget):
             had, self._pick_new = fresh[-1], False
         self.list.clear()
         for k, p in known.items():
-            it = QListWidgetItem(f"{p.get('name') or k}{'   · in use' if k == use else ''}")
+            it = QListWidgetItem(f"{p.get('name') or k}{'   · active' if k == use else ''}")
             it.setData(Qt.ItemDataRole.UserRole, k)
             it.setToolTip("Renders look through this one now" if k == use else "Double-click to look through it")
             self.list.addItem(it)
@@ -181,7 +181,7 @@ class CamerasPanel(QWidget):
         if self.view.problem:
             self.note.setText(self.view.problem)
         elif not known:
-            self.note.setText("No camera yet: renders use the view. Pick a shot above.")
+            self.note.setText("No cameras. Renders use the current view.")
         else:
             self.note.setText(f"Cuts at frame {', '.join(map(str, cuts[:12]))}{' ...' if len(cuts) > 12 else ''}. Delete a marker to remove its cut." if cuts else "")
         if strain := self.view.strain(self.camera()):

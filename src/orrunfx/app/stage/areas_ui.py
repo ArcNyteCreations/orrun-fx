@@ -41,7 +41,7 @@ def kind_icon(kind: str) -> str:
 
 def kind_button(kind: str) -> HudButton:
     b = HudButton("", "What this area shows. Its menu also splits and closes the area", kind_icon(kind), arrow=True)
-    b.setAccessibleName("Area type")
+    b.setAccessibleName("Area Type")
     b.setObjectName("areaKind")
     return b
 

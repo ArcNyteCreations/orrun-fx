@@ -836,8 +836,8 @@ class LandBar(QWidget):
         ends = QHBoxLayout()
         ends.setSpacing(4)
         self.buttons: dict[str, QPushButton] = {}
-        for key, word, tip, fn in (("end", "End line", "Keep the line  (Enter, or double-click)", pen.end_line), ("delete", "Delete", "Take away the picked point, or a new line's last  (X)", pen.delete),
-                                   ("pin", "Pin", "The picked thing stays where it is, whatever the settings do later  (P)", pen.pin), ("clear", "Clear all", "Take away everything drawn here, or every edit made by hand", pen.clear)):  # fmt: skip
+        for key, word, tip, fn in (("end", "End Line", "Keep the line  (Enter, or double-click)", pen.end_line), ("delete", "Delete", "Take away the picked point, or a new line's last  (X)", pen.delete),
+                                   ("pin", "Pin", "The picked thing stays where it is, whatever the settings do later  (P)", pen.pin), ("clear", "Clear All", "Take away everything drawn here, or every edit made by hand", pen.clear)):  # fmt: skip
             b = QPushButton(word)
             b.setObjectName("landBtn_" + key)
             b.setToolTip(tip)

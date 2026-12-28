@@ -1072,7 +1072,7 @@ def a_benches(r, w):
         return
     op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map", "terrain",
                    "window", "jobs", "render", "view_render", "light", "flesh", "person"])
-    if op == "window":  # the frame's "Send to a window", its tabs, and back to the shot
+    if op == "window":  # the frame's "Send to a Window", its tabs, and back to the shot
         bw = getattr(w, "bench_window", None)
         if bw is None:
             w._send_to_window()

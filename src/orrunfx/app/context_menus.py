@@ -568,7 +568,7 @@ class ContextMenus:
                                                     self.row(s, "Align Horizontally", lambda: view.align("row")),
                                                     self.row(s, "Align Vertically", lambda: view.align("column"))))
         else:
-            self.row(m, "Replace with…", lambda: self._swap(view, one), None, "Another node in its place, its wires kept  (Shift+S)")
+            self.row(m, "Replace With…", lambda: self._swap(view, one), None, "Another node in its place, its wires kept  (Shift+S)")
         self.sub(m, "Package", "object_group", lambda s: self.fill_package(s, view, sel))
         self.put(m, None)
         self.row(m, "Delete", lambda: self.win._graph_edit("delete_nodes", nodes=sel), "trash", "Delete  (X)")

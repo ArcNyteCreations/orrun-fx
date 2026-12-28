@@ -455,7 +455,7 @@ class PinFrame(GlassFrame):
         self.tabs: list[list[StageButton]] = []
         self.more = StageButton("⋯", "This frame: float it, pin it to the other edge, send it to a window or close it")
         self.more.setObjectName("stagePinMore")
-        self.more.setAccessibleName("Frame menu")
+        self.more.setAccessibleName("Frame Menu")
         self.more.setProperty("bare", True)
         self.more.setParent(self)
         self.more.clicked.connect(lambda _=False: self.menu().popup(self.more.mapToGlobal(self.more.rect().bottomLeft())))
@@ -531,7 +531,7 @@ class PinFrame(GlassFrame):
             a.setChecked(ch.bench.edge == edge)
         send = ch.on_window
         if send is not None:
-            m.addAction("Send to a window", lambda: send(ch.bench.pinned()))
+            m.addAction("Send to a Window", lambda: send(ch.bench.pinned()))
         m.addSeparator()
         m.addAction("Close", ch.close_pinned)
         return m
@@ -798,7 +798,7 @@ class StageChrome(QObject):
         # the workspaces that do not fit a small window, in whole words, one click away (never cut to a letter)
         self.more_tabs = StageButton("More", "The other workspaces", kind="slab")
         self.more_tabs.setObjectName("stageMoreTabs")
-        self.more_tabs.setAccessibleName("More workspaces")
+        self.more_tabs.setAccessibleName("More Workspaces")
         self.more_tabs.setProperty("quiet", True)
         self.more_tabs.clicked.connect(self._more_tabs_menu)
         self.more_tabs.setVisible(False)

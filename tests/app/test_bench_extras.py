@@ -138,7 +138,7 @@ def test_send_to_a_window_and_back(win, app):
     groups = [list(g) for g in st.bench.groups]
     assert st.pin_lay() is not None
     words = [a.text() for a in st.pin_frame.menu().actions()]
-    assert "Send to a window" in words
+    assert "Send to a Window" in words
     w._send_to_window()
     _settle(app)
     bw = w.bench_window
