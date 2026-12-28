@@ -14,7 +14,6 @@ import json
 import os
 import re
 import shutil
-import threading
 import zipfile
 import zlib
 from dataclasses import dataclass, replace
@@ -662,25 +661,9 @@ class BodyLook:
         return places(self.folder, posed)
 
     def _shell(self, k: int, part: dict, shell_map):
-        """Part ``k``'s shell at rest. Measuring its room takes half a minute on a whole body, so the layers' depths are
-        kept in the look folder (left out where it can't be written)."""
+        """Part ``k``'s shell at rest."""
         rest, tris = self.baked(part)[self.arrays[f"ids{k}"]], self.arrays[f"tris{k}"]
-        kept = self.folder / f"shell{k}.npz"
-        depths = None
-        try:
-            z = _load(kept)
-            depths = (z["h_in"], z["h_out"])
-        except (OSError, ValueError, KeyError):
-            pass
-        sh = shell_map.build(rest, tris, name=part["name"], subdivide=part["steps"], least=SHELL_LEAST, depths=depths)
-        if depths is None:
-            tmp = self.folder / f"shell{k}.{os.getpid()}.{threading.get_ident()}.tmp.npz"
-            try:
-                np.savez(tmp, h_in=sh.depths[0], h_out=sh.depths[1])
-                os.replace(tmp, kept)
-            except OSError:
-                tmp.unlink(missing_ok=True)
-        return sh
+        return shell_map.build(rest, tris, name=part["name"], subdivide=part["steps"], least=SHELL_LEAST)
 
     def _bare(self, k: int, shell, hidden: np.ndarray) -> np.ndarray:
         """Which of part ``k``'s shell is not under clothes (``hidden``: (P,) body points that are)."""

@@ -63,8 +63,9 @@ def _facing(p, tris, fn, vn, reach: float) -> np.ndarray:
     return out | np.isfinite(d)
 
 
-def _solve(A, b, x, rounds: int = 400, tol: float = 1e-4) -> np.ndarray:
-    """Conjugate gradients from ``x`` with the diagonal as preconditioner (scipy's takes other names in each version)."""
+def _solve(A, b, x, rounds: int = 2000, tol: float = 1e-8) -> np.ndarray:
+    """Conjugate gradients from ``x`` with the diagonal as preconditioner (scipy's takes other names in each version). ``tol``:
+    looser, rounding alone moved touching skin by up to 0.03 mm from one run to the next."""
     m = 1.0 / A.diagonal()
     r = b - A @ x
     z = m * r

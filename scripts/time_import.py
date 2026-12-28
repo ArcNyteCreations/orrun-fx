@@ -2,6 +2,8 @@
 """Where Import Body's time goes, and whether two imports of one file hold the same skin.
 
     python scripts/time_import.py run BODY OUT [--open]   import BODY into OUT, print seconds a step (and of opening it again)
+                                  [--apart-as OTHER]      ... with touching skin held apart as it was in the import OTHER, so
+                                                          that "same" shows what else changed
     python scripts/time_import.py same OUT_A OUT_B        compare the two imports' stored looks, file by file
 
 A step inside threads shows its threads' seconds added up ("busy"); every other row is time on the clock. Nothing of the
@@ -134,13 +136,24 @@ def open_again(package: str) -> None:
     subprocess.run([sys.executable, "-c", code, scene, package], check=True)
 
 
+def _look(out: Path):
+    from orrunfx.character import body_look as BL
+
+    return BL.BodyLook(Path((out / "package.txt").read_text(encoding="utf-8")).parent / BL.FOLDER)
+
+
+def hold_apart_as(out: Path) -> None:
+    from orrunfx.character import body_look as BL
+
+    held = _look(out).arrays.get("apart")
+    BL.hold_apart = lambda *_a: held
+
+
 def same(a: Path, b: Path) -> None:
     """Every file of the two looks: the same bytes, or how far apart their values are."""
     import numpy as np
 
-    from orrunfx.character import body_look as BL
-
-    looks = [BL.BodyLook(Path((x / "package.txt").read_text(encoding="utf-8")).parent / BL.FOLDER) for x in (a, b)]
+    looks = [_look(x) for x in (a, b)]
     for k in sorted(set(looks[0].arrays) | set(looks[1].arrays)):
         x, y = (q.arrays.get(k) for q in looks)
         if x is None or y is None or x.shape != y.shape:
@@ -173,10 +186,13 @@ def main() -> None:
     r.add_argument("body", type=Path)
     r.add_argument("out", type=Path)
     r.add_argument("--open", action="store_true")
+    r.add_argument("--apart-as", type=Path)
     s = sub.add_parser("same")
     s.add_argument("a", type=Path)
     s.add_argument("b", type=Path)
     a = ap.parse_args()
+    if a.do == "run" and a.apart_as:
+        hold_apart_as(a.apart_as)
     run(a.body, a.out, a.open) if a.do == "run" else same(a.a, a.b)
 
 

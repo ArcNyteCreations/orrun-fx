@@ -492,10 +492,6 @@ def restore(asset_id: str) -> dict:
         return get(asset_id)
 
 
-# what drawing a placed character notes down beside its skin (``BodyLook._shell``, ``skin_body``), to open it sooner: no change of the asset
-SHELL_NOTES = re.compile(r"(^|/)shell\d*(\.\d+)*(\.tmp)?\.npz$")
-
-
 def verify(a: dict, v: int | None = None) -> list[str]:
     """What is wrong with a version's files: changed or missing ones ([] when every byte is as saved)."""
     d = version_dir(a, v)
@@ -503,7 +499,7 @@ def verify(a: dict, v: int | None = None) -> list[str]:
         want = _read(d / "version.json")["files"]
     except (OSError, ValueError, KeyError, TypeError):
         return ["version.json"]
-    have = {k: x for k, x in _files_of(d).items() if k in want or not SHELL_NOTES.search(k)}
+    have = _files_of(d)
     return sorted(k for k in {*want, *have} if list(want.get(k, ())) != have.get(k))
 
 

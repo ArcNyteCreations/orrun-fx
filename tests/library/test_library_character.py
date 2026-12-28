@@ -49,7 +49,7 @@ def names(d: Path) -> dict[str, bytes]:
 def test_a_saved_character_keeps_its_skin_and_face(someone, monkeypatch):
     e, home = someone
     want = names(home)
-    (home / "look" / "shell0.77.tmp.npz").write_bytes(b"half written")
+    (home / "look" / "mesh.77.tmp.npz").write_bytes(b"half written")
     r = e.library_save("Someone", objects=["someone"])
     assert not r["missing"]
     shutil.rmtree(home)  # as on another computer, or in a year
@@ -61,8 +61,6 @@ def test_a_saved_character_keeps_its_skin_and_face(someone, monkeypatch):
     ch = read_character(str(package))
     got = BL.find(package, np.asarray(ch.body.face_indices).reshape(-1, 3))
     assert got is not None and got.stores()[0] is not None and len(ch.muscles) > 300
-    (package.parent / "look" / "shell0.npz").write_bytes(b"noted down by a render")
-    assert new.library_export([r["ref"]], str(home.parent / "someone.orrunlib"))
 
 
 def test_a_character_that_lost_its_skin_says_so(someone):
