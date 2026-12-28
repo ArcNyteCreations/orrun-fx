@@ -460,6 +460,7 @@ def test_a_failed_first_compile_says_why_and_is_tried_again(vk_app, monkeypatch)
 
 def _rising(monkeypatch, steps: int):
     """A RenderedView whose renderers take ``steps`` looks to be ready, and all of those it made."""
+    pytest.importorskip("slangpy")
     from types import SimpleNamespace as NS
 
     from orrunrender.slang import viewport as SV
