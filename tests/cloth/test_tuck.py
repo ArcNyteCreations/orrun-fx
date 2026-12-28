@@ -128,3 +128,11 @@ def test_cloth_under_the_chin_leaves_the_mouth_alone():
     skin = np.concatenate([head, mouth])
     t = T.Tuck(skin, np.concatenate([th, tm + len(head)]), *cloth)
     assert not (t.under >= len(head)).any() and (t.under < len(head)).any()
+
+
+def test_a_fold_that_dips_into_a_padded_seam_does_not_hang_out_of_it():
+    from orrunfx.cloth.costume_gate import CAUGHT, verdict
+
+    good = {"gap_mm": 2.0, "thick_mm": 3.0, "deep_mm": 0.0, "stretch": [0.0, 2.0, 4.0]}
+    assert verdict("gambeson", {**good, "caught": {"coat": 3}}) == []
+    assert verdict("gambeson", {**good, "caught": {"coat": CAUGHT, "belt": 1}}) == ["coat hangs out of its seams"]
