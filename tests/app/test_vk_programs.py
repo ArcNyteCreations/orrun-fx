@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The view's GPU programs are made off the window's thread, ahead of their first use (app/vk/programs.py)."""
 
-import time
 from types import SimpleNamespace
 
 import pytest
 
 pytest.importorskip("slangpy")
 from orrunfx.app.vk import programs as P
+from orrunfx_testing import wait_until
 
 
 @pytest.fixture
@@ -27,12 +27,8 @@ def dev(qapp):
         pytest.skip(str(e))
 
 
-def _until(app, true, most: float = 60.0) -> None:
-    end = time.monotonic() + most
-    while not true() and time.monotonic() < end:
-        app.processEvents()
-        time.sleep(0.01)
-    assert true()
+def _until(app, true) -> None:
+    wait_until(true, 60, pump=app.processEvents)
 
 
 def test_a_program_is_made_in_the_background_and_the_view_drawn_again(qapp, dev):

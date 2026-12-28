@@ -107,3 +107,15 @@ def test_repeatable_and_pool_grows():
     assert runs[0][2] >= 1
     assert np.array_equal(runs[0][0], runs[1][0]) and np.array_equal(runs[0][1], runs[1][1])
     assert np.isfinite(runs[0][0]).all()
+
+
+def test_open_water_asks_where_the_material_is():
+    """Open water beside sand or snow makes room for it: the material's core had no box to give, and play stopped."""
+    dev = _device()
+    from orrunfx.mpm.core import MpmCore
+
+    mats, recs, x, v, mat, plast, _, _ = _scene(np.random.default_rng(1))
+    core = MpmCore((-0.1, -0.1, -0.1), DX, recs, x, v, mat, plast, [M.wave_speed(m) for m in mats], dev=dev)
+    lo, hi = core.block_bounds()
+    assert np.allclose(lo, x.min(0) - 2 * DX, atol=1e-5) and np.allclose(hi, x.max(0) + 2 * DX, atol=1e-5)
+    core.close()

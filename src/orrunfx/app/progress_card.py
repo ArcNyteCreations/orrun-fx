@@ -115,7 +115,7 @@ class ProgressCard(QObject):
         self.card.setObjectName("progressCard")
         self.card.setFixedWidth(WIDTH)
         self._lay = QVBoxLayout(self.card)
-        self._lay.setContentsMargins(14, 10, 14, 12)
+        self._lay.setContentsMargins(16, 12, 16, 12)
         self._lay.setSpacing(12)
         self.card.hide()
         self._tick = QTimer(self)
