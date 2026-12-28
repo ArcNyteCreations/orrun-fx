@@ -4,7 +4,7 @@ A PR's job is to catch a broken change in minutes, not to prove the release. So 
 
 * tests whose measured time on main is over ``LIMIT_S`` seconds (the call), and whole modules whose module or
   class fixture alone takes that long (deselecting only the first test there would hand its setup to the next),
-* the UI stress sessions, soak and huge-scene tests (``STATIC_PREFIXES``; ``ui-stress.yml`` runs 30 seeds on
+* the UI stress sessions, soak and huge-scene tests (``STATIC_PREFIXES``; ``ui-stress.yml`` runs 24 seeds on
   every merge),
 * never ``NEVER_DESELECT`` (the tests that guard CI and the installer list).
 

@@ -200,6 +200,7 @@ def xyz(spectra: np.ndarray) -> np.ndarray:
     return np.asarray(spectra, np.float64) @ w / w[:, 1].sum()
 
 
+@cache
 def _white() -> np.ndarray:
     return xyz(np.ones((1, len(wavelengths()))))[0]
 

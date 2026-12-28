@@ -5847,7 +5847,7 @@ class MainWindow(QMainWindow):
         if self.has_frame(target) or self._nothing_simulated():
             self.slider.setValue(target)
         elif not self.busy or frames > 1:
-            self.send("step", frames=target - self.last_cooked)
+            self.cook_to(target)  # several frames when the playhead is past the simulated ones: Cancel stops them
 
     def prev_frame(self) -> None:
         self.stop()

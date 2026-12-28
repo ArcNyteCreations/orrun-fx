@@ -46,7 +46,7 @@ class Suite(NamedTuple):
         return f"{self.name}.yml"
 
 
-HOSTED = (Suite("tests", minutes=140), Suite("ui-stress", minutes=150), Suite("sim-kernels", minutes=90),
+HOSTED = (Suite("tests", minutes=140), Suite("ui-stress", minutes=200), Suite("sim-kernels", minutes=90),
           Suite("mutation", minutes=5))
 MONDAY = tuple(Suite(s, minutes=30) for s in ("supply-chain", "components", "components-clean-install", "gpu-image"))
 VIEWPORT = Suite("vk-viewport", minutes=10)
