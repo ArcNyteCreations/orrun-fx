@@ -136,9 +136,10 @@ layered outfits, 4 hours for the knight), 2026-12-27. Stretch is the 99th percen
 | Shirt, quilted coat and trousers | woman | 7.3 mm in the quilt | 5.8 % (the shirt) | closed, nothing caught; a little over the stretch limit |
 | Shirt, quilted coat, belt and wool coat | woman | 7.1 mm in the quilt | 5.6 % (the shirt) | the same; the wool coat reached 5.5 % at rest |
 | Shirt, quilted coat, belt and wool coat | man | 7.5 mm in the quilt | 6.2 % (the wool coat) | the same, and 22 cm of room at the coat's chest (at most 20) |
+| Shirt, quilted coat, belt and wool coat | child | 7.3 mm in the quilt | 6.8 % (the wool coat) | closed, nothing caught; over the stretch limit |
 | Knight: trousers, quilted coat, mail haubergeon, tabard, belt, torn cloak, scarf | man | 8.0 mm in the quilt | 5.1 % (the quilted coat) | closed, nothing caught; 14 cm of room at the quilted coat's chest (at most 13), 12 at the thigh. Sewn one commit before the last cut change |
 
-Not measured with these cuts and this solver: the layers on the child and the elder. The walk and the sit were checked on the first cuts only. Cutting the wool coat 2 cm wider again over quilting made it worse (6.1 % at rest).
+Not measured with these cuts and this solver: the layers on the elder. The walk and the sit were checked on the first cuts only. Cutting the wool coat 2 cm wider again over quilting made it worse (6.1 % at rest).
 What still pulls there is the back of the neckline and the armholes' front edges; a taped neckline is the next thing to try.
 
 **The first knight was rejected** (2026-12-26). Arc: "It's all bunched up. It looks like a little kid full of like 10 layers of clothes that
