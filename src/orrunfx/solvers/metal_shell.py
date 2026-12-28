@@ -160,6 +160,8 @@ class MetalSheetSolver:
     SLEEP_SPEED = 1.0e-3  # m/s: every vertex slower than this counts as still
     QUIET_TIME = 0.5  # s
 
+    max_dt: float | None = None  # its longest step [s] (coupling/scheduler.py)
+
     def __init__(self, name: str = "metal", substeps: int = SUBSTEPS):
         self.name = name
         self.substeps = substeps
