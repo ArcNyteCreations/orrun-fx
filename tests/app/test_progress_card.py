@@ -6,6 +6,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import threading  # noqa: E402
+from pathlib import Path  # noqa: E402
 
 import pytest  # noqa: E402
 
@@ -179,6 +180,25 @@ def test_a_stopped_import_takes_its_package_back(tmp_path):
     assert not folder.exists()
 
 
+def test_a_person_stopped_after_the_package_was_made_leaves_none(tmp_path, monkeypatch):
+    """Cancel once the new person is in the scene: the files on disk go with the scene's change."""
+    monkeypatch.setenv("ORRUNFX_CHARACTER_DIR", str(tmp_path / "home"))
+    e = Engine()
+    made = e.new_character("Ann", people="")["package"]
+    was = sorted(p for p in (tmp_path / "home").rglob("*") if p.is_file())
+    before = e.scene.to_dict()
+
+    def stopped_here(*_args) -> None:
+        assert len(list((tmp_path / "home").rglob("versions.json"))) == 2
+        progress.check()
+
+    monkeypatch.setattr(e, "_one_step", stopped_here)
+    with progress.reporting(None, lambda: True), pytest.raises(progress.Stopped):
+        e.new_character("Ben", people="")
+    assert sorted(p for p in (tmp_path / "home").rglob("*") if p.is_file()) == was and Path(made).exists()
+    assert e.scene.to_dict() == before
+
+
 # -- the picture while the app starts --------------------------------------------------------------------------------------
 def test_the_start_picture_follows_the_steps_and_goes_when_the_window_has_drawn(app):
     p = start_picture.show("1.0")
@@ -194,3 +214,13 @@ def test_the_start_picture_follows_the_steps_and_goes_when_the_window_has_drawn(
     wait_until(lambda: not start_picture._UP, 10, pump=app.processEvents)
     start_picture.say("Building the panels")  # no picture: nothing happens
     window.close()
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_picture_made_off_screen_does_not_end_the_start_picture(app):
+    from orrunfx.app.main_window import make_viewport
+
+    vp = make_viewport()
+    vp.render_to_image(16, 16)
+    assert not vp.drew
+    vp.close()

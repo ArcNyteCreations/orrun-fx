@@ -394,9 +394,10 @@ def _guarded(mutates: bool):
             state = (self.scene, self.sim, self.recorder, list(self._undo), list(self._redo), self._report)
             self.last_broken = None
             try:
-                result = method(self, *args, **kwargs)
-                self._refresh_follow()
-                V.validate_scene(self.scene, self._valid)
+                with progress.all_or_nothing():
+                    result = method(self, *args, **kwargs)
+                    self._refresh_follow()
+                    V.validate_scene(self.scene, self._valid)
                 self._after_change()
                 broken = getattr(self, "last_broken", None)  # set by _edit/_adopt inside the call
                 if broken and isinstance(result, dict):  # kept, but a node no longer cooks: say which
@@ -939,9 +940,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         if preset is None:  # (a scene that says nothing has the floor)
             scene.render = replace(scene.render, options={"floor": False})
         _check(V.validate_scene, scene)
-        if self.before_open is not None:
-            self.before_open()
         self._adopt(scene)
+        if self.before_open is not None:  # (puts this scene's baked frames away: only once nothing can stop the opening)
+            self.before_open()
         self._checkpoint(f"new scene ({preset})" if preset else "new scene")
         self.scene = scene
         self.opened += 1
@@ -3447,9 +3448,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             data, comp = self._compose_file(data, p)
         scene = _check(scene_from_data, data)
         gens = self._load_bricks(scene, p, comp.store_folders if comp else None)
-        if self.before_open is not None:
-            self.before_open()
         self._adopt(scene)
+        if self.before_open is not None:  # (puts this scene's baked frames away: only once nothing can stop the opening)
+            self.before_open()
         self._checkpoint(f"load {p.name}")
         self.scene = scene
         self.opened += 1

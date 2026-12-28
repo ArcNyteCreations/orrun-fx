@@ -4556,6 +4556,9 @@ class MainWindow(QMainWindow):
 
     def _on_agent_opened(self, path: str) -> None:
         """An agent opened another scene: as from the menu, nothing of the last one stays, Save writes to this file and it is drawn."""
+        if self._opened_from:  # the artist's own opening comes after it and names the window: this is what that one goes back to
+            self._opened_from[0] = (path or None, None, None)
+            return
         self.stop()
         self.cancel_cook()
         self.preset = None

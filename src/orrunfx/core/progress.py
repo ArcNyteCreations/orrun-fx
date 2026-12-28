@@ -12,6 +12,7 @@ once the ``stop`` test given to :func:`reporting` says so.
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
@@ -35,6 +36,31 @@ def stopped() -> bool:
     """Whether the caller no longer wants the work: for a loop that has to tidy up before it calls :func:`check`."""
     stop = getattr(_local, "stop", None)
     return stop is not None and stop()
+
+
+@contextmanager
+def all_or_nothing() -> Generator[None]:
+    """When the block fails or is stopped, what it put on the disk goes again (:func:`take_back`), the last thing first."""
+    outer, made = getattr(_local, "made", None), []
+    _local.made = made
+    try:
+        yield
+    except BaseException:
+        for undo in reversed(made):
+            try:
+                undo()
+            except Exception:  # noqa: BLE001 - why the work ended is what counts
+                logging.getLogger(__name__).warning("a stopped or failed command left files behind", exc_info=True)
+        raise
+    finally:
+        _local.made = outer
+
+
+def take_back(undo: Callable[[], None]) -> None:
+    """Something is on the disk now that nobody wants if the command under way comes to nothing: ``undo`` removes it."""
+    made = getattr(_local, "made", None)
+    if made is not None:
+        made.append(undo)
 
 
 class Steps:

@@ -216,7 +216,6 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         R.end()
         self._paint_2d(enc, col, width)
         self._last_raster = R
-        self.drew = True
         return col
 
     def _paint_view(self, enc, k: float, height: int, whole: bool) -> None:

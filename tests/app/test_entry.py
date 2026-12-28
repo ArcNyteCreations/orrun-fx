@@ -130,6 +130,26 @@ def test_a_cancelled_opening_leaves_the_name_of_the_scene_that_stays(tmp_path):
     w.close()
 
 
+def test_an_agents_opening_does_not_name_the_scene_the_artist_opens_after_it(tmp_path):
+    """The artist opens B while an agent's opening of C runs: Ctrl+S must write B over B, and C over C when B can't be opened."""
+    from PySide6.QtWidgets import QApplication
+
+    from orrunfx.app.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    good, bad, agents = (str(tmp_path / f"{n}.orrun") for n in ("good", "bad", "agents"))
+    w.engine.save_scene(good)
+    (tmp_path / "bad.orrun").write_text("not a scene")
+    for path, at_end in ((good, good), (bad, agents)):
+        w.open_path(path)
+        w._on_agent_opened(agents)
+        assert w.scene_path == path
+        wait_until(lambda: not (w.pending or w.busy), 120, pump=app.processEvents)
+        assert w.scene_path == at_end and not w._opened_from
+    w.close()
+
+
 def test_windowed_exe_without_streams_logs_to_a_file(tmp_path, monkeypatch):
     """A windowed orrunfx.exe has no stdout or stderr; Warp writes to them while it starts."""
     import sys

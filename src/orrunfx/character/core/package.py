@@ -32,6 +32,7 @@ from pathlib import Path
 import numpy as np
 from pxr import Gf, Sdf, Usd, UsdGeom, UsdSkel, Vt
 
+from ...core import progress
 from ...core.limits import index32
 from . import conventions as C
 from .anatomy import BODY_PLANS, Dof, FatLayer, JointSpec, Ligament, Muscle, Organ, frustum_volume
@@ -440,6 +441,7 @@ def publish(
         }
     )
     _write_versions(char_dir, ch.name, versions)
+    progress.take_back(lambda: unpublish(vdir / root_file))
     return Published(vdir / root_file, version, number, breaking)
 
 

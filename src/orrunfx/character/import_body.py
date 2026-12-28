@@ -282,7 +282,6 @@ def import_package(path: str | Path, name: str, out_root: Path, up: str = "auto"
 
     from ..interchange.props import body_scene, body_usd
     from . import import_face
-    from .core.package import unpublish
 
     scene = body_scene(path)
     with tempfile.TemporaryDirectory(prefix="orrunfx-body-") as tmp:
@@ -290,9 +289,6 @@ def import_package(path: str | Path, name: str, out_root: Path, up: str = "auto"
     try:
         steps.next()
         report["face"] = import_face.bring(scene, package)
-    except progress.Stopped:
-        unpublish(package)
-        raise
     except Exception as e:  # noqa: BLE001 - the body itself is in; an odd face shape must not lose it
         report["face"] = {"shapes": 0, "notes": [f"its face shapes were not brought in: {e or type(e).__name__}"]}
     return package, report
@@ -305,7 +301,7 @@ def _import_package(path: str | Path, source: str | Path, name: str, out_root: P
     textures and materials (``body_look``); a file whose look can't be read still imports, and the report says why.
     ``source``: the file the user picked, which ``path`` may be a converted copy of."""
     from .core.bodyrig import inside_out
-    from .core.package import publish, unpublish
+    from .core.package import publish
 
     from . import body_look
 
@@ -331,9 +327,6 @@ def _import_package(path: str | Path, source: str | Path, name: str, out_root: P
             got.skin_roughness = float(skin_roughness)
             report["look"] = body_look.bake(pub.path, p, f, got, skin_mm)
             progress.check()
-        except progress.Stopped:
-            unpublish(pub.path)
-            raise
         except Exception as e:  # noqa: BLE001 - the body itself is in; an odd texture must not lose it
             report["look"] = {"parts": [], "notes": [f"its textures were not brought in: {e or type(e).__name__}"]}
     return str(pub.path), report
