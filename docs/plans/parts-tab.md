@@ -15,8 +15,10 @@ One pull request.
    Select S, X deletes. Typed sizes, undo, a ruler, pull-apart and X-ray.
 3. **Fit check.** The measured gap of each pair, bolts that hold nothing, thin panels under a countersink, bolts near an
    edge, panels nothing holds, and each hinge swung through its whole range. Each finding offers its fix.
-4. **Simulation.** Panels go to the metal sheet solver (middle surface and thickness from the panel), modelled bolts
-   become the joints that break, a hinge is a Rig joint.
+4. **Simulation gets facts, not physics** (Arc, 2026-12-27: "Remember not to overbuild things that simulations should be
+   doing"). Parts hands over each panel's middle surface, thickness and material, which parts each bolt joins and how
+   strong it is, and each hinge's axis and limits. The metal, joint and Rig solvers do all bending, tearing, breaking
+   and moving. Pull off (T) only hides a panel to look behind it.
 5. **Clean-up.** The bolt, rivet and hole plugs go, with their tests. Vent, panel and handle plugs stay.
 
 Blender's settings for the same work, added on the way: Solidify's offset side, bevel by angle and corners only, inset
@@ -36,7 +38,7 @@ Out of scope: visible threads, sketch constraints, STEP export, hinges on curved
 | 4 | Hatch | swings its full range without touching |
 | 5 | The view follows a drag | within 100 ms (on the 4090 PC) |
 | 6 | One panel changed, 2 mm cells | rebuilt within 1 s, no other part baked again |
-| 7 | Pulled panel | bends, bolts break one by one, holes and frame show |
+| 7 | Hand-over to the solvers | thickness, material, bolt places and strengths, hinge axis and limits match the model; no solver code in Parts |
 | 8 | Everything by mouse alone, and by script | both, same scene |
 | 9 | Memory, whole pod side at 1 mm cells | under 100 MB on the graphics card; a second bolt adds no bricks |
 

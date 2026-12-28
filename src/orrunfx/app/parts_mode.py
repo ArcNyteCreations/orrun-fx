@@ -11,6 +11,7 @@ The shape that is shown becomes the hull. On it:
   panel to open it.
 - **Fit check** (C): the measured gaps, and what is wrong with a button that puts it right. It runs after every change.
 - **Pull off** (T): click a panel. **Ruler** (M): two points, or three for an angle.
+- **Pull apart** (the slider): every part away from the others, and back. **Only this** (Numpad /): the picked parts alone.
 - **Select** (S): click (Shift adds), drag a bolt, a rib or a panel's edge; X deletes.
 
 Every edit is one command (parts_*), so a script and an agent do the same and one undo takes it back.
@@ -33,6 +34,7 @@ from ..assembly.build import Build, kept, on_hull, place
 from ..assembly.commands import PARTS_COMMANDS, PARTS_READS
 from ..assembly.nodes import assembly_of
 from ..assembly.spec import AssemblyError
+from ..assembly.view import spread
 from ..core import scene_objects as SO
 from .draw_modes import PICK_PX, DrawMode
 from .sculpt_mode import col, hit
@@ -70,8 +72,9 @@ TOOLS = {
 NOTE = ("Parts · P panel · K split · F bolt · R rib · H hinge · C fit check · T pull off · M ruler · S select · X delete · "
         "Tab: Object mode")  # fmt: skip
 FITTING = 15.0  # degrees between the directions a cut or a panel snaps to
+MAKING = ("panel", "split", "bolt", "rib", "hinge", "pull")  # tools that work on the parts where they belong
 BACK = 0.004  # m: how far behind the deepest rib the hull is shown while parts are built on it
-CORE_RGB = (0.13, 0.135, 0.14)
+CORE_RGB = (0.25, 0.255, 0.26)
 TYPED = re.compile(r"^\s*(\d*\.?\d+)\s*(?:[x,]\s*(\d*\.?\d+)?)?\s*$")
 
 
@@ -98,7 +101,11 @@ class PartsMode(DrawMode):
                                     "size": "M6", "head": "countersunk", "sink": 0.0, "spacing": 0.085, "w": 0.05, "depth": 0.012,
                                     "limit": 110.0, "snap": True, "step": 0.0}  # what new parts get
         self.turn = 0.0  # degrees a new panel or a cut is turned
-        self.apart = 0.0  # m the panels are lifted off to look behind them
+        self.apart = 0.0  # 0 to 1: how far the parts are pulled away from each other, in the view only
+        self.alone: frozenset[str] = frozenset()  # the parts looked at on their own
+        self._was: tuple | None = None  # the camera before that
+        self._offsets: dict | None = None
+        self._core_live: Any = None
         self.see_through = False
         self.typed = ""
         self.points: list[np.ndarray] = []  # the ruler's
@@ -126,6 +133,7 @@ class PartsMode(DrawMode):
         self.node, self.source = node, None if node else n
         self.picked, self.points, self.typed, self._b = [], [], "", None
         self.found, self._core_of = {"gaps": [], "swings": {}, "findings": []}, ""
+        self.apart, self.alone, self._was = 0.0, frozenset(), None
         self.view.parts_look = self.look
         super().enter()
         self.recheck()
@@ -177,7 +185,9 @@ class PartsMode(DrawMode):
 
     def refresh(self) -> None:
         self._b = None
-        self._outlines = {}
+        self._outlines, self._offsets = {}, None
+        if self.alone and not self._there(self.alone):
+            self.only(())
         self.picked = [k for k in self.picked if self.part(k) is not None]
         self._core()
         super().refresh()
@@ -221,6 +231,8 @@ class PartsMode(DrawMode):
 
     def choose(self, tool: str) -> None:
         self.tool, self.drag, self.typed = tool, None, ""
+        if tool in MAKING:
+            self.together()
         self.points = []
         if tool == "check":
             self.recheck(swing=True)
@@ -311,31 +323,73 @@ class PartsMode(DrawMode):
     # -- how the view shows it ---------------------------------------------------------------------------------------------
     def look(self, owner: str, kind: str, colour: tuple):
         """What the view does with a solid (``viewport._trace_parts``): its colour, and where it is moved to."""
-        if self.see_through and kind in ("panel", "hinge", "leaf"):
+        if self.see_through and kind in ("panel", "hinge", "leaf") or self.alone and owner not in self.alone:
             return None
         M = self.moved(owner, kind)
         return colour, None if M is None else M
 
     def moved(self, owner: str, kind: str) -> np.ndarray | None:
         b = self.build
-        if b is None or (not self.apart and not self._swinging()):
+        if b is None or (not (self.apart and not self.alone) and not self._swinging()):
             return None
         M = np.eye(4)
         panel = b.held[owner]["panel"] if kind == "bolt" and owner in b.held else owner
         d = self.drag or {}
         if d.get("what") == "swing" and d["part"] == panel and kind != "leaf":
             M = b.swing(panel, d["now"]) @ np.linalg.inv(b.swing(panel))
-        if self.apart and kind != "rib" and kind != "leaf" and panel in b.panels:
-            n = b.held[owner]["n"] if kind == "bolt" and owner in b.held else b.regions[panel].axes[:, 2]
-            M = place(np.eye(3), self.apart * (2.2 if kind == "bolt" else 1.0) * np.asarray(n)) @ M
+        if self.apart and not self.alone:  # a part on its own is whole, its hinges on it
+            if self._offsets is None:
+                self._offsets = spread(b, self.apart)
+            M = place(np.eye(3), self._offsets.get((owner, kind), np.zeros(3))) @ M
         return M
 
     def _swinging(self) -> bool:
         return (self.drag or {}).get("what") == "swing"
 
-    def lift(self, metres: float) -> None:
-        self.apart = float(metres)
+    def _there(self, keys) -> frozenset[str]:
+        return frozenset(k for k in keys if self.part(k) is not None)
+
+    def pull_apart(self, amount: float) -> None:
+        """The exploded view: every part away from the others, 0 (together) to 1. The model stays as it is."""
+        self.apart, self._offsets = float(np.clip(amount, 0.0, 1.0)), None
+        if self.apart and self.tool in MAKING:
+            self.tool, self.drag = "select", None
+            super().refresh()
+        self._show_core()
         self._redraw()
+
+    def only(self, keys) -> None:
+        """Look at these parts alone, close up; none: at all of them again, from where the view was."""
+        cam = self.view.camera
+        self.alone = self._there(keys)
+        if self.alone:
+            if self._was is None:
+                self._was = (np.array(cam.target, float), cam.distance, cam.yaw, cam.pitch)
+            pts = np.concatenate([self.outline(k) for k in sorted(self.alone)])
+            lo, hi = pts.min(0), pts.max(0)
+            cam.target = 0.5 * (lo + hi)
+            cam.distance = max(0.5 * float(np.linalg.norm(hi - lo)), 0.012) / np.sin(0.5 * cam.angle) * 1.15
+        elif self._was is not None:
+            cam.target, cam.distance, cam.yaw, cam.pitch = self._was
+            self._was = None
+        self._show_core()
+        super().refresh()
+        self._redraw()
+
+    def toggle_only(self) -> None:
+        if self.alone:
+            self.only(())
+        elif self.picked:
+            self.only(self.picked)
+        else:
+            self.win.notice("Click the part to look at first", 3000)
+
+    def together(self) -> None:
+        """Every part shown, in its place: where parts are made."""
+        if self.alone:
+            self.only(())
+        if self.apart:
+            self.pull_apart(0.0)
 
     def through(self, on: bool) -> None:
         self.see_through = bool(on)
@@ -350,7 +404,8 @@ class PartsMode(DrawMode):
         """The hull behind the parts: set back past the deepest rib, so that a gap shows what is really behind it."""
         b = self.build
         if not self.active or b is None or not (b.a["panels"] or b.a["ribs"]) or self.node != self.shown():
-            self.view.parts_core, self._core_of = None, ""
+            self._core_live, self._core_of = None, ""
+            self._show_core()
             return
         deep = max([p["t"] for p in b.a["panels"]], default=0.0) + max([r["depth"] for r in b.a["ribs"]], default=0.0) + BACK
         nodes = {**b.hull._nodes, "core": {"kind": "offset", "child": b.hull.root, "amount": -float(deep)}}
@@ -375,8 +430,12 @@ class PartsMode(DrawMode):
 
     def _cored(self, key: str, live) -> None:
         if self.active and key == self._core_of:
-            self.view.parts_core = live
+            self._core_live = live
+            self._show_core()
             self._redraw()
+
+    def _show_core(self) -> None:
+        self.view.parts_core = None if self.apart or self.alone else self._core_live
 
     # -- where the mouse is -------------------------------------------------------------------------------------------------
     def hull_at(self, pos: QPointF) -> np.ndarray | None:
@@ -399,7 +458,8 @@ class PartsMode(DrawMode):
         o, d = (np.asarray(v, float) for v in self.view._ray(pos))
         eye = np.eye(4)
         there = {k["id"] for k in (*self.data()["panels"], *self.data()["bolts"], *self.data()["ribs"])}
-        skip = {w for part in live.pieces for w in part.owners if w not in there or (self.see_through and part.kind == "panel")}
+        skip = {w for part in live.pieces for w in part.owners if w not in there or (self.see_through and part.kind == "panel")
+                or (self.alone and w not in self.alone)}
 
         def moved(owner, kind):
             M = self.moved(owner, kind)
@@ -451,12 +511,12 @@ class PartsMode(DrawMode):
         return True
 
     def _press_select(self, pos, add) -> None:
-        edge, got = self._edge_at(pos), self.part_at(pos)
+        edge, got = None if self.apart or self.alone else self._edge_at(pos), self.part_at(pos)
         if got is not None and got[1] == "bolt":
             edge = None
         key = edge[0] if edge is not None else None if got is None else got[0]
         self.pick(key, add)
-        if key is None or add:
+        if key is None or add or self.apart or self.alone:  # looked at, not moved
             return
         kind = self.kind(key)
         p = self.part(key)
@@ -827,7 +887,8 @@ class PartsMode(DrawMode):
         for k in self.picked:
             if self.part(k) is not None:
                 self._loop(p, self.outline(k), "edit.select")
-        self._paint_found(p, b)
+        if not self.apart and not self.alone:  # the marks stand where the parts belong
+            self._paint_found(p, b)
         self._paint_ruler(p)
         try:
             if self.drag is not None and self.hover is not None:
@@ -840,7 +901,7 @@ class PartsMode(DrawMode):
 
     def _paint_hover(self, p: QPainter, b: Build, pos: QPointF) -> None:
         if self.tool in ("select", "hinge"):
-            edge = self._edge_at(pos) or (self._near_edge(pos) if self.tool == "hinge" else None)
+            edge = None if self.apart or self.alone else self._edge_at(pos) or (self._near_edge(pos) if self.tool == "hinge" else None)
             if edge is not None:
                 self._loop(p, self.edge_line(*edge), "edit.select", 0.95, closed=False)
             elif self.tool == "select" and (got := self.part_at(pos)) is not None and self.part(got[0]) is not None:

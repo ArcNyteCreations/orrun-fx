@@ -3204,6 +3204,142 @@ def rig_part_add(node: str, part: str = 'wheel_set', shapes: dict | None = None,
     """
 
 
+# --- parts -----------------------------------------------------------------------------------------------
+
+def parts_add(node: str) -> dict:
+    """
+    Start building by parts on ``node``'s field: puts a Field Parts node after it, or answers the one there. The
+    field becomes the hull the parts follow; it is no longer shown itself once there is a part.
+
+    [group: parts; changes the scene (undoable)]
+    """
+
+def parts_panel(node: str, start: list | None = None, end: list | None = None, corners: list | None = None, turn: float = 0.0, snap: float = 0.03, step: float = 0.0, settings: dict | None = None) -> dict:
+    """
+    Draw a panel on the hull from corner ``start`` to corner ``end`` (or give all its ``corners``, counter-clockwise from
+    outside). Its sides line up with the nearest panel and are pulled onto edges nearer than ``snap`` metres, so
+    neighbours share a seam and keep the set gap; ``step`` rounds sizes, ``turn`` turns it (degrees). ``settings``: name,
+    t (thickness, m), corner (radius), style (round, flat), edge (bevel), side (in, centre, out), material.
+
+    [group: parts; changes the scene (undoable)]
+    """
+
+def parts_split(node: str, part: str, at: list, turn: float = 0.0, way: list | None = None) -> dict:
+    """
+    Cut panel ``part`` in two through ``at``, along its first edge turned by ``turn`` degrees, or along the direction
+    ``way``. The set gap opens between the two; bolts and holes stay where they are.
+
+    [group: parts; changes the scene (undoable)]
+    """
+
+def parts_bolt(node: str, at: list, size: str = 'M6', head: str = 'countersunk', sink: float = 0.0, length: float = 0.0) -> dict:
+    """
+    Put a bolt through whatever is at ``at``: the panel and each rib behind it get their holes. ``size`` M3 to M12,
+    ``head`` countersunk, socket or hex, ``sink`` how deep a socket or hex head sits in the panel (counterbore, m),
+    ``length`` 0 for as long as it needs.
+
+    [group: parts; changes the scene (undoable)]
+    """
+
+def parts_bolt_ring(node: str, part: str, spacing: float = 0.085, count: int = 0, edges: list | None = None, size: str = 'M6', head: str = 'countersunk', sink: float = 0.0) -> dict:
+    """
+    Bolts round panel ``part`` wherever a rib is behind its edge, ``spacing`` metres apart, or ``count`` along each
+    edge. ``edges`` (numbers from 0): only along these, for part of the ring or a single row.
+
+    [group: parts; changes the scene (undoable)]
+    """
+
+def parts_rib(node: str, start: list, end: list, settings: dict | None = None) -> dict:
+    """
+    A rib behind the panels from ``start`` to ``end``. ``settings``: name, w (width, m), depth (m), material.
+
+    [group: parts; changes the scene (undoable)]
+    """
+
+def parts_ribs_behind(node: str, parts: list | None = None, w: float = 0.05, depth: float = 0.012, material: str = 'steel') -> dict:
+    """
+    The frame in one go: a rib behind every edge of these panels (none given: all) that has none yet.
+
+    [group: parts; changes the scene (undoable)]
+    """
+
+def parts_hinge(node: str, part: str, edge: int | None = None, at: list | None = None, limit: float = 110.0, off: bool = False) -> dict:
+    """
+    Hang panel ``part`` on one of its edges (by number, or the one nearest ``at``) so it opens up to ``limit`` degrees;
+    ``off`` takes the hinge away. The hinge has to lie on a straight edge. The bolts that held the panel go.
+
+    [group: parts; changes the scene (undoable)]
+    """
+
+def parts_open(node: str, part: str, angle: float) -> dict:
+    """
+    Open a hinged panel to ``angle`` degrees (0 shuts it; at most its limit).
+
+    [group: parts; changes the scene (undoable)]
+    """
+
+def parts_set(node: str, parts: list, values: dict) -> dict:
+    """
+    Change settings of some parts at once (parts_list shows them), or with no parts the assembly's own: gap (m) and fit
+    (close, medium, free: how wide bolt holes are).
+
+    [group: parts; changes the scene (undoable)]
+    """
+
+def parts_move(node: str, part: str, to: list, edge: int | None = None, alone: bool = False) -> dict:
+    """
+    Move a bolt (its holes go with it), a rib (its middle), or edge number ``edge`` of a panel to go through ``to``. A
+    seam moves both panels, unless ``alone``.
+
+    [group: parts; changes the scene (undoable)]
+    """
+
+def parts_remove(node: str, parts: list) -> dict:
+    """
+    Delete parts. A panel takes its own bolts with it; holes close when their bolt goes.
+
+    [group: parts; changes the scene (undoable)]
+    """
+
+def parts_mirror(node: str, parts: list, axis: str = 'x', point: list | None = None, normal: list | None = None, across: str = '') -> dict:
+    """
+    Copies of parts on the other side of a plane: through ``point`` (default the origin) square to ``axis`` or
+    ``normal``, or through the middle of another object ``across`` (a field node). A panel's bolts and hinge come along.
+
+    [group: parts; changes the scene (undoable)]
+    """
+
+def parts_list(node: str) -> dict:
+    """
+    Every part with its settings, and what each bolt holds.
+
+    [group: parts; reads only]
+    """
+
+def parts_check(node: str, swing: bool = True) -> dict:
+    """
+    The fit check: the measured gap of each pair of neighbours, how far each hinge opens before it hits something, and
+    what is wrong (bolts that hold nothing, thin panels, panels nothing holds, crowded edges), each with its fix.
+
+    [group: parts; reads only]
+    """
+
+def parts_fix(node: str, finding: dict | None = None) -> dict:
+    """
+    Put right one finding of parts_check, or without one everything that has a fix. Answers what is left.
+
+    [group: parts; changes the scene (undoable)]
+    """
+
+def parts_ruler(start: list, end: list, third: list | None = None, node: str = '') -> dict:
+    """
+    Measure between any two points: the distance, along each axis, and along the hull when both lie on ``node``'s; with
+    a ``third`` point, the angle at ``end``.
+
+    [group: parts; reads only]
+    """
+
+
 # --- vehicles --------------------------------------------------------------------------------------------
 
 def vehicle_add(node: str, curve: str = '', ground: str = '', mode: str = 'follow path', start: float = 1.0, settings: dict | None = None) -> dict:

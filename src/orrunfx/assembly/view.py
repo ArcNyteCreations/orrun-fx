@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .build import Piece
+from .build import Build, Piece
 
 CELL = 0.002  # m: panels and ribs in the full view; thinner ones get finer cells
 ROUGH = 0.004  # and in the quick one, while something moves
@@ -21,6 +21,36 @@ MOST = 400  # cells along a piece at most in the view
 COLOURS = {"steel": (0.47, 0.49, 0.50), "aluminium": (0.70, 0.71, 0.72), "titanium": (0.55, 0.52, 0.49), "spring_steel": (0.38, 0.40, 0.44),
            "sheet_steel": (0.52, 0.54, 0.55)}
 BOLT_COLOUR = (0.66, 0.53, 0.34)
+
+
+SPREAD, LAYER = 0.3, 0.12  # pulled right apart: how far parts go from the middle (x their distance), and between layers (x the size)
+LAYERS_OUT = {"rib": 0.0, "leaf": 0.35, "hinge": 0.7, "panel": 1.0, "bolt": 1.7}
+
+
+def spread(b: Build, amount: float) -> dict[tuple[str, str], np.ndarray]:
+    """The exploded view: how far each solid, by (part, kind), is moved when the parts are pulled ``amount`` (0 to 1) apart. They
+    leave the middle sideways and rise in the order they come off: bolts, panels, hinges, ribs. A bolt stays over its hole."""
+    if not b.regions or not amount:
+        return {}
+    at = np.array([g.centre for g in b.regions.values()])
+    lo, hi = at.min(0), at.max(0)
+    size = float(np.linalg.norm(hi - lo)) + 2.0 * max(float(g.half[:2].max()) for g in b.regions.values())
+    out = {}
+
+    def put(key, kind, over, n):
+        g = b.regions.get(over)
+        side = np.zeros(3) if g is None else SPREAD * (g.centre - 0.5 * (lo + hi))
+        out[key, kind] = amount * (side + LAYER * size * LAYERS_OUT[kind] * np.asarray(n, float))
+
+    for k in b.ribs:
+        put(k, "rib", k, b.regions[k].axes[:, 2])
+    for k in b.panels:
+        for kind in ("panel", "hinge", "leaf"):
+            put(k, kind, k, b.regions[k].axes[:, 2])
+    for k, h in b.held.items():
+        over = h["panel"] or next(iter(h["ribs"]), "")
+        put(k, "bolt", over, b.regions[over].axes[:, 2] if over else h["n"])
+    return out
 
 
 @dataclass

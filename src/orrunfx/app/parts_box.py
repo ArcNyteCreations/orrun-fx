@@ -5,8 +5,8 @@ the parts, and the fit check with a button beside each fault that puts it right.
 from __future__ import annotations
 
 import numpy as np
-from PySide6.QtCore import QSignalBlocker
-from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWidget
+from PySide6.QtCore import QSignalBlocker, Qt
+from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
 
 from ..assembly import spec as S
 from ..assembly.view import COLOURS
@@ -95,6 +95,29 @@ class PartsBox(_Box):
                                 (("close", "Close"), ("medium", "Medium"), ("free", "Free")), lambda v: self._all({"fit": v}))
         self.lay.addWidget(every)
 
+        self._head("Looking")
+        look = QWidget(self)
+        g = QGridLayout(look)
+        g.setContentsMargins(0, 0, 0, 0)
+        tip = "Slides every part away from the others, and back together at the left end. The model stays as it is"
+        self._word(g, 0, "Pull Apart", tip)
+        self.apart = QSlider(Qt.Orientation.Horizontal)
+        self.apart.setObjectName("parts_apart")
+        self.apart.setAccessibleName("Pull Apart")
+        self.apart.setToolTip(tip)
+        self.apart.setRange(0, 100)
+        self.apart.valueChanged.connect(lambda v: mode.pull_apart(0.01 * v))
+        g.addWidget(self.apart, 0, 1)
+        self.only = StageButton("Only This", "Shows the picked parts alone, close up; again: all of them  (Numpad /)", checkable=True)
+        self.only.setObjectName("parts_only")
+        self.only.clicked.connect(lambda _=False: mode.toggle_only())
+        g.addWidget(self.only, 1, 0)
+        self.xray = StageButton("See Through", "Hides the panels, so that the ribs and bolts behind show", checkable=True)
+        self.xray.setObjectName("parts_xray")
+        self.xray.clicked.connect(lambda _=False: mode.through(self.xray.isChecked()))
+        g.addWidget(self.xray, 1, 1)
+        self.lay.addWidget(look)
+
         self._head("Drawing")
         draw = QWidget(self)
         g = QGridLayout(draw)
@@ -103,16 +126,10 @@ class PartsBox(_Box):
         self.snap.setObjectName("parts_snap")
         self.snap.clicked.connect(lambda _=False: self._draw_set("snap", self.snap.isChecked()))
         g.addWidget(self.snap, 0, 0)
-        self.xray = StageButton("See Through", "Hides the panels, so that the ribs and bolts behind show", checkable=True)
-        self.xray.setObjectName("parts_xray")
-        self.xray.clicked.connect(lambda _=False: mode.through(self.xray.isChecked()))
-        g.addWidget(self.xray, 0, 1)
         self.step = self._number(g, 1, "Step", "Sizes go in steps of this (0: any size)", _mm("Step", 1000, 1.0), lambda v: self._draw_set("step", 0.001 * v))
         self.turn = self._number(g, 2, "Turn", "New panels and cuts are turned by this  ([ and ])", ANGLE, self._turn)
         self.spacing = self._number(g, 3, "Bolt Spacing", "Between the bolts of Bolt All Round", _mm("Bolt spacing", 10000, 1.0, 5.0),
                                     lambda v: self._draw_set("spacing", 0.001 * v))
-        self.apart = self._number(g, 4, "Lift Off", "Lifts the panels and bolts off to look behind them; only in the view", _mm("Lift off", 1000, 2.0),
-                                  lambda v: mode.lift(0.001 * v))
         self.lay.addWidget(draw)
 
         self._head("Fit Check")
@@ -144,7 +161,7 @@ class PartsBox(_Box):
         grid.addWidget(lb, row, 0)
 
     def _number(self, grid: QGridLayout, row: int, word: str, tip: str, spec: ParamSpec, commit) -> ScrubField:
-        self._word(grid, row, word, tip)
+        self._word(grid, row, f"{word}, {spec.unit}", tip)
         f = ScrubField(spec, 0.0, word)
         f.setToolTip(f"{tip}. {f.toolTip()}")
         f.committed.connect(commit)
@@ -284,7 +301,10 @@ class PartsBox(_Box):
         self.step.set_value(1000.0 * m.set["step"])
         self.turn.set_value(m.turn)
         self.spacing.set_value(1000.0 * m.set["spacing"])
-        self.apart.set_value(1000.0 * m.apart)
+        with QSignalBlocker(self.apart):
+            self.apart.setValue(round(100 * m.apart))
+        self.only.setChecked(bool(m.alone))
+        self.only.setEnabled(bool(m.alone or m.picked))
         self._check_rows(m, a)
         self.adjustSize()
         self.show()
@@ -310,7 +330,7 @@ class PartsBox(_Box):
         for key, b in self.buttons.items():
             b.setVisible(show[key])
             if show[key]:
-                self.act_grid.addWidget(b, i // 3, i % 3)
+                self.act_grid.addWidget(b, i // 2, i % 2)
                 i += 1
         self.acts.setVisible(i > 0)
 

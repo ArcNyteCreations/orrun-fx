@@ -3151,6 +3151,9 @@ class MainWindow(QMainWindow):
 
     def toggle_local_view(self) -> None:
         """Numpad /: only what is selected, and back. It is the view's own: the scene, its undo steps and its file stay as they are."""
+        if self.parts_mode.active:  # the parts inside the assembly
+            self.parts_mode.toggle_only()
+            return
         keep, v = set(self.ops.several()), self.viewport
         if v.away:
             self._local_view(frozenset())
