@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.params import choice_name
 from ..core.setting_commands import MISSING
 from .lamp_controls import LampControls, SoloRow
 from .person_panel import SidebarTabs
@@ -168,7 +169,7 @@ class LightingPanel(QWidget):
             self._fill_mine()
             return
         for p in LT.presets(group):
-            b = QPushButton(p.label)
+            b = QPushButton(choice_name(p.label))
             b.setObjectName(f"lightPreset_{p.name}")
             b.setCheckable(True)
             b.setToolTip(p.about)

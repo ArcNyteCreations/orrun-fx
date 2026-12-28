@@ -34,6 +34,7 @@ from ..flesh.commands import FLESH_COMMANDS, SLIDERS
 from ..flesh.parts import OWN, limits, other_side, usual
 from ..flesh.words import about, joint_of, plain
 from .slider_field import NumberBox
+from .widgets import box_up
 from .theme import TOKENS
 
 STEPS = 100  # of a slider
@@ -87,7 +88,7 @@ class _Dot(QLabel):
 
 UNDER_SKIN = ("fat", "breasts", "muscles", "bones")  # the layers, from the outside in
 PART_WORDS = {"size": ("Size", "Smaller to larger"), "firmness": ("Firmness", "Soft to firm"),
-              "strength": ("Flex strength", "How hard this muscle tightens"),
+              "strength": ("Contraction", "How hard this muscle tightens"),
               "support": ("Support", "Bare to a firm bra"), "bounce": ("Bounce", "None to a little more than natural; 1 is natural")}
 
 
@@ -142,9 +143,8 @@ class FleshPanel(QWidget):
             rows = QVBoxLayout(box)
             rows.setContentsMargins(0, 0, 0, 0)
             rows.setSpacing(8)
-            if make != self._layer_rows:
-                rows.addWidget(_line())
             make(rows)
+            box_up(rows)
             lay.addWidget(box)
             if make in (self._feel_rows, self._test_rows):
                 self.when_on.append(box)
@@ -234,7 +234,7 @@ class FleshPanel(QWidget):
     def _part_rows(self, lay) -> None:
         lay.addWidget(_head("Muscle or Bone"))
         self.part_box = QComboBox()
-        self.part_box.addItem("Click one, or pick here", None)
+        self.part_box.addItem("Select a muscle or bone", None)
         for n in [*SOFT, *sorted(OWN, key=plain)]:
             self.part_box.addItem(plain(n), n)
         self.part_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
@@ -257,7 +257,7 @@ class FleshPanel(QWidget):
         self.both.setChecked(True)
         lay.addWidget(self.both)
         row = QHBoxLayout()
-        self.part_pose = _button("Pose this joint", "Go to posing with the joint this muscle moves picked", self.pose_part)
+        self.part_pose = _button("Pose Joint", "Go to posing with the joint this muscle moves picked", self.pose_part)
         self.usual_btn = _button("Reset to Defaults", "Clears this part's own values, so it follows the whole-body sliders again",
                                  lambda: self._send("flesh_part", part=self.part, values=None, both=self.both.isChecked()))
         row.addWidget(self.part_pose)
@@ -296,8 +296,8 @@ class FleshPanel(QWidget):
             return {}
 
     def _test_rows(self, lay) -> None:
+        lay.addWidget(_head("Test Poses"))
         top = QHBoxLayout()
-        top.addWidget(_head("Test Poses"))
         top.addStretch(1)
         self.test_btn = _button("Test All", "Play every hard pose and look for folds, holes and spikes; nothing in the scene changes", lambda: self.test(None))
         top.addWidget(self.test_btn)

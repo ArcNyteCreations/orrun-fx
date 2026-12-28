@@ -32,6 +32,26 @@ from ..core.params import choice_name
 from .icons import icon, pixmap
 
 
+def box_up(lay: QVBoxLayout) -> None:
+    """Put what stands under each heading (a label named sectionHead) of a page in a group box of its own."""
+    items = [lay.takeAt(0) for _ in range(lay.count())]
+    box: PropPanel | None = None
+    for it in items:
+        w, inner = it.widget(), it.layout()
+        if isinstance(w, QLabel) and w.objectName() == "sectionHead":
+            box = PropPanel(w.text())
+            lay.addWidget(box)
+            w.hide()
+            w.deleteLater()
+        elif isinstance(w, PropPanel) or it.spacerItem() is not None:  # a box already, or the stretch at the end
+            box = None if w is not None else box
+            lay.addItem(it)
+        elif inner is not None:
+            (box.body_layout if box is not None else lay).addLayout(inner)
+        elif w is not None:
+            (box.body_layout if box is not None else lay).addWidget(w)
+
+
 def card(title: str, open_: bool = True) -> tuple[PropPanel, QFormLayout]:
     """A group box with a form in it."""
     p, form = PropPanel(title, open_), QFormLayout()

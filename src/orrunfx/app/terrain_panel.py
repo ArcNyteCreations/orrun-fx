@@ -40,9 +40,10 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.params import choice_name
 from ..core.terrain_commands import ADDS, NEAR_DETAIL, TILE_SIZES
 from ..terrain import presets as TP
-from .widgets import ChoiceBox
+from .widgets import ChoiceBox, PropPanel
 
 DEFAULT_TILE = 0.0  # all of the land
 DEFAULT_DETAIL = 0.0  # as fine as suits its size
@@ -55,22 +56,22 @@ PLACES = (("Grand Canyon, Arizona", "36.10, -112.11"), ("Yosemite Valley, Califo
           ("Big Sur, California", "36.27, -121.81"))  # fmt: skip
 # the settings that matter most of each part of the land, in the order of the graph
 COMMON: dict[str, tuple[str, tuple[str, ...]]] = {
-    "terrain_macro": ("Land", ("seed", "uplift", "uplift_scale", "base_relief", "years", "erodibility", "floors")),
-    "terrain_preset": ("Land", ("seed",)),
-    "terrain_place": ("Real place", ("wide", "upright")),
+    "terrain_macro": ("Terrain", ("seed", "uplift", "uplift_scale", "base_relief", "years", "erodibility", "floors")),
+    "terrain_preset": ("Terrain", ("seed",)),
+    "terrain_place": ("Elevation Data", ("wide", "upright")),
     "terrain_erode": ("Erosion", ("years", "erodibility", "gravel")),
-    "terrain_sculpt": ("Shaped by hand", ("amount",)),
+    "terrain_sculpt": ("Sculpt", ("amount",)),
     "terrain_river": ("River", ("width", "bends", "depth", "floor")),
     "terrain_sea": ("Sea", ("level", "cliffs", "beach", "flip")),
-    "terrain_amplify": ("Ravines", ("amplitude", "wavelength")),
-    "terrain_strata": ("Rock layers", ("spacing", "amount")),
-    "terrain_noise": ("Pattern", ("amplitude", "scale")),
+    "terrain_amplify": ("Amplify", ("amplitude", "wavelength")),
+    "terrain_strata": ("Strata", ("spacing", "amount")),
+    "terrain_noise": ("Noise", ("amplitude", "scale")),
     "terrain_cliffs": ("Cliffs", ("strength", "block", "slope")),
-    "terrain_climate": ("Snow line", ("snow_line",)),
-    "terrain_material": ("What lies where", ("rock_slope", "grass_line", "grass", "sand")),
+    "terrain_climate": ("Snow", ("snow_line",)),
+    "terrain_material": ("Auto Material", ("rock_slope", "grass_line", "grass", "sand")),
     "terrain_colour": ("Colors", ("palette",)),
-    "terrain_snow": ("Painted snow", ("type", "depth")),
-    "terrain_cover": ("Painted ground", ("strength",)),
+    "terrain_snow": ("Snow Cover", ("type", "depth")),
+    "terrain_cover": ("Ground Cover", ("strength",)),
 }
 
 
@@ -92,12 +93,6 @@ class _Pictures(QListWidget):
         self.setIconSize(QSize(icon, icon * 2 // 3))
         self.setGridSize(QSize(cell, icon * 2 // 3 + 26))
         super().resizeEvent(e)
-
-
-def _heading(text: str) -> QLabel:
-    w = QLabel(text)
-    w.setObjectName("tabGroupLabel")
-    return w
 
 
 class Row:
@@ -230,7 +225,8 @@ class TerrainBuildPanel(QWidget):
         v = QVBoxLayout(self.start_box)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
-        v.addWidget(_heading("PICK A LANDFORM"))
+        presets = PropPanel("Terrain Presets")
+        v.addWidget(presets)
         self.gallery = _Pictures()
         self.gallery.setObjectName("landforms")
         self.gallery.setViewMode(QListView.ViewMode.IconMode)
@@ -240,13 +236,15 @@ class TerrainBuildPanel(QWidget):
         for name in TP.names():
             f = PICTURES / "terrain" / f"{name}.jpg"
             # loaded whole: an icon made from the file keeps the first size it was drawn at
-            it = QListWidgetItem(QIcon(QPixmap(str(f))), TP.PRESETS[name]["label"])
+            it = QListWidgetItem(QIcon(QPixmap(str(f))), choice_name(TP.PRESETS[name]["label"]))
             it.setData(Qt.ItemDataRole.UserRole, name)
             it.setToolTip(TP.PRESETS[name]["help"])
             self.gallery.addItem(it)
         self.gallery.itemClicked.connect(lambda it: self.start_preset(it.data(Qt.ItemDataRole.UserRole)))
-        v.addWidget(self.gallery)
-        v.addWidget(_heading("OR A REAL PLACE"))
+        presets.body_layout.addWidget(self.gallery)
+        place = PropPanel("Elevation Data")
+        v.addWidget(place)
+        v = place.body_layout
         self.place_box = QComboBox()
         self.place_box.setEditable(True)
         self.place_box.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
@@ -284,9 +282,10 @@ class TerrainBuildPanel(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(4)
         self.hand_btns: dict[str, QToolButton] = {}
-        for title, names in (("SHAPE THE LAND", ("raise", "lower", "smooth", "flatten")), ("DRAW ON IT", ("river", "range", "valley", "coast")),
-                             ("PAINT THE GROUND", ("grass", "dirt", "sand", "scree", "rock", "snow"))):  # fmt: skip
-            v.addWidget(_heading(title))
+        for title, names in (("Sculpt", ("raise", "lower", "smooth", "flatten")), ("Draw", ("river", "range", "valley", "coast")),
+                             ("Paint Surface", ("grass", "dirt", "sand", "scree", "rock", "snow"))):  # fmt: skip
+            box = PropPanel(title)
+            v.addWidget(box)
             g = QGridLayout()
             g.setSpacing(4)
             wide = 4 if len(names) == 4 else 3
@@ -300,7 +299,7 @@ class TerrainBuildPanel(QWidget):
                 b.clicked.connect(lambda _=False, k=k: self.take(k))
                 g.addWidget(b, i // wide, i % wide)
                 self.hand_btns[k] = b
-            v.addLayout(g)
+            box.body_layout.addLayout(g)
         self.brush_box = QWidget()
         n = QGridLayout(self.brush_box)
         n.setContentsMargins(0, 2, 0, 0)
@@ -309,7 +308,7 @@ class TerrainBuildPanel(QWidget):
         self.brush: dict[str, QDoubleSpinBox] = {}
         self.brush_words: dict[str, QLabel] = {}
         for i, (key, word, tip, hi, step, dec) in enumerate((("size", "Size", "Radius of the brush, or how wide a line is", 1e5, 5.0, 1), ("strength", "Strength", "How much one stroke does", 1e4, 0.1, 2),
-                                              ("soft", "Soft", "0 a hard edge, 1 fades from the middle", 1.0, 0.05, 2))):  # fmt: skip
+                                              ("soft", "Falloff", "0 a hard edge, 1 fades from the middle", 1.0, 0.05, 2))):  # fmt: skip
             s = QDoubleSpinBox()
             s.setRange(0.01 if key == "size" else 0.0, hi)
             s.setSingleStep(step)
@@ -329,6 +328,9 @@ class TerrainBuildPanel(QWidget):
         self.erase_box.setToolTip("Take painted ground away again")
         self.erase_box.toggled.connect(self._erase)
         n.addWidget(self.erase_box, 1, 3)
+        brush = PropPanel("Brush")
+        v.addWidget(brush)
+        v = brush.body_layout
         v.addWidget(self.brush_box)
         self.shape_hint = QLabel()
         self.shape_hint.setObjectName("faint")
@@ -342,13 +344,12 @@ class TerrainBuildPanel(QWidget):
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(4)
         top = QHBoxLayout()
-        top.addWidget(_heading("SETTINGS"), 1)
-        self.add_btn = QPushButton("Add…")
+        self.add_btn = QPushButton("Add Terrain Layer")
         self.add_btn.setToolTip("Put another part on the land: the sea, water, erosion after what you shaped, rock layers …")
         self.add_menu = QMenu(self.add_btn)
-        for what, word in (("sea", "Sea with cliffs and beaches"), ("water", "Water surface (lakes, rivers and sea)"), ("rivers", "Banks and water for its rivers"), ("erosion", "Wear down what I shaped"),
-                           ("ravines", "Ravines"), ("rock layers", "Rock layers"), ("cliffs", "Rock cliffs close up"), ("pattern", "Pattern (dunes, ridges, cracks)"),
-                           ("snow line", "Snow line"), ("colours", "Colors of a real place")):  # fmt: skip
+        for what, word in (("sea", "Sea"), ("water", "Water Surface"), ("rivers", "River Banks"), ("erosion", "Erosion"),
+                           ("ravines", "Ravines"), ("rock layers", "Strata"), ("cliffs", "Cliffs"), ("pattern", "Noise Pattern"),
+                           ("snow line", "Snow line"), ("colours", "Color Palette")):  # fmt: skip
             self.add_menu.addAction(word, lambda what=what: self.edit("terrain_add", what=what))
         assert len(self.add_menu.actions()) == len(ADDS)
         self.add_btn.setMenu(self.add_menu)
@@ -366,16 +367,18 @@ class TerrainBuildPanel(QWidget):
         v = QVBoxLayout(self.detail_part)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
-        v.addWidget(_heading("HOW FINELY IT IS BUILT"))
+        build = PropPanel("Resolution")
+        v.addWidget(build)
+        v = build.body_layout
         form = QFormLayout()
         form.setSpacing(8)
         self.tile_box = QComboBox()
-        self.tile_box.addItem("All of it", 0.0)
+        self.tile_box.addItem("Whole Terrain", 0.0)
         for s in TILE_SIZES:
             self.tile_box.addItem(_metres(s), s)
         self.tile_box.setToolTip("How much of the land to build round its middle")
         self.detail_box = QComboBox()
-        self.detail_box.addItem("Suits its size", 0.0)
+        self.detail_box.addItem("Automatic", 0.0)
         for s in NEAR_DETAIL:
             self.detail_box.addItem(f"{s:g} m", s)
         self.detail_box.setToolTip("Size of the smallest shape away from the fine ground: finer shows more ravines and rocks and takes longer")
@@ -388,7 +391,7 @@ class TerrainBuildPanel(QWidget):
         self.fly_box = QCheckBox("Follow Viewport")
         self.fly_box.setToolTip("Fine ground where you look from in this window too: it is built once you stop moving, which takes a while on a large tile")
         self.fine_box.currentIndexChanged.connect(lambda _i: self.refresh())
-        form.addRow("Built", self.tile_box)
+        form.addRow("Tile Size", self.tile_box)
         form.addRow("Background Resolution", self.detail_box)
         form.addRow("Detail Displacement", self.fine_box)
         form.addRow("", self.follow_box)
@@ -410,7 +413,7 @@ class TerrainBuildPanel(QWidget):
             from .land_draw import YourMaps
 
             self.maps = YourMaps(self.pen, self.edit)
-            v.addWidget(self.maps)
+            cast(QVBoxLayout, self.detail_part.layout()).addWidget(self.maps)
         lay.addWidget(self.detail_part)
 
     # -- state -----------------------------------------------------------------------------------------------
@@ -502,19 +505,15 @@ class TerrainBuildPanel(QWidget):
 
     def _group(self, node: str, n: dict, kind) -> QWidget:
         title, names = COMMON[n["type"]]
-        w = QWidget()
-        g = QGridLayout(w)
-        g.setContentsMargins(0, 0, 0, 0)
+        w = PropPanel(title)
+        g = QGridLayout()
         g.setHorizontalSpacing(8)
-        g.setVerticalSpacing(2)
+        g.setVerticalSpacing(4)
         g.setColumnStretch(1, 1)
-        top = QHBoxLayout()
-        name = QLabel(title)
-        name.setObjectName("fieldLabel")
         more = QToolButton()
         more.setText("All…")
         more.setAutoRaise(True)
-        more.setToolTip(f"Every setting of {kind.label}, in the Lens")
+        more.setToolTip(f"Every setting of {kind.label}, in Properties")
         more.clicked.connect(lambda: self.inspect(node))
         away = QToolButton()
         away.setText("✕")
@@ -522,10 +521,8 @@ class TerrainBuildPanel(QWidget):
         away.setToolTip(f"Take {title.lower()} away")
         away.setVisible(n["type"] not in ("terrain_macro", "terrain_preset", "terrain_place"))
         away.clicked.connect(lambda: self.edit("terrain_remove", node=node))
-        top.addWidget(name, 1)
-        top.addWidget(more)
-        top.addWidget(away)
-        g.addLayout(top, 0, 0, 1, 3)
+        w.add_to_header(more)
+        w.add_to_header(away)
         for i, p in enumerate(names, 1):
             spec = kind.params[p]
             v = n["params"].get(p, kind.defaults[p])
@@ -544,6 +541,7 @@ class TerrainBuildPanel(QWidget):
                 self.rows[node, p] = b
             else:
                 self.rows[node, p] = Row(self, node, p, spec, float(v), g, i)
+        w.body_layout.addLayout(g)
         return w
 
     def _sync_shape(self) -> None:

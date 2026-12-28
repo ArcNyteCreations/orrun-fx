@@ -35,6 +35,7 @@ from .joint_tree import JointTree, Row
 from .names import RIG as NAMES
 from .rig_controls import side_token
 from .slider_field import NumberBox
+from .widgets import box_up
 from .theme import TOKENS
 
 HAND_WORDS = {"thumb": "Thumb", "index": "Index", "middle": "Middle", "ring": "Ring", "pinky": "Little"}
@@ -228,6 +229,7 @@ class PosePage(QWidget):
                 self.lay.addWidget(_faint("Switch the controls on to pose the body with the mouse or by numbers."))
             if not rig.painting():
                 rig_lens.fill(self.win, name, obj, self.lay)
+        box_up(self.lay)
         self.lay.addStretch(1)
         old = self.scroller.takeWidget()
         self.scroller.setWidget(page)
@@ -518,7 +520,7 @@ class PosePage(QWidget):
         own = rig.info.get(rig.part)
         if own is None or not own.group.endswith("leg") or not CT.has_foot(lim, side):
             return
-        self.lay.addWidget(_head(f"{CT.SIDES[side]} foot"))
+        self.lay.addWidget(_head(f"{CT.SIDES[side]} Foot"))
         s = self._slider("foot_roll", "Rolls the foot from heel to toe", *CT.ROLL, lambda q, v: CT.set_roll(lim, q, side, v))
         self._row(QLabel("Heel"), s, QLabel("Toes"), NumberBox(s, words=lambda x: f"{x}°"), stretch=False)
 
@@ -538,7 +540,7 @@ class PosePage(QWidget):
             return
         word, end = RS.limb_word(limb, rig.limbs), "hand" if limb.endswith("arm") else "foot"
         led = rig.led[limb]
-        self.lay.addWidget(_head(f"What leads the {word}"))
+        self.lay.addWidget(_head(f"{word.capitalize()} IK/FK"))
         self._choice({k: (w.format(end=end), tip.format(end=end)) for k, (w, tip) in LEAD_WORDS.items()}, led, "lead", lambda v: rig.lead(limb, v))
         tip = f"How much of each from here on: 0 its joints (FK), 100 its {end} (IK)"
         s = QSlider(Qt.Orientation.Horizontal)
@@ -664,7 +666,7 @@ class PosePage(QWidget):
         self._row(*row, keeps)
 
     def _limits(self, obj: dict) -> None:
-        self.lay.addWidget(_head("At Joint Limits"))
+        self.lay.addWidget(_head("Joint Limits"))
         self._choice(LIMIT_WORDS, obj.get("limits", "warn"), "limits", lambda m: self._setup(limits=m))
 
     # ---------------------------------------------------------------- following
