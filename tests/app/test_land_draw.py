@@ -75,11 +75,12 @@ def drag(app, w, points):
 
 def test_a_map_is_added_in_the_settings_and_drawn_on_the_card(app, win):
     panel, card = win.terrain_panel.maps, win.map_card
-    assert win.engine.own_maps()["maps"] == []
-    panel.add("Old roads")
+    n = len(win.engine.own_maps()["maps"])
+    panel.add("Cart tracks")
     done(app, win)
-    assert [m["name"] for m in win.engine.own_maps()["maps"]] == ["Old roads"]
-    node = win.engine.own_maps()["maps"][0]["node"]
+    maps = win.engine.own_maps()["maps"]
+    assert len(maps) == n + 1 and maps[-1]["name"].startswith("Cart tracks")
+    node = maps[-1]["node"]
     win.land_pen.set_target(node)
     app.processEvents()
     assert card.land_bar.isVisible()
@@ -88,24 +89,24 @@ def test_a_map_is_added_in_the_settings_and_drawn_on_the_card(app, win):
     win.land_pen.set_numbers(300.0, 1.0, 0.5)
     drag(app, c, [m - QPoint(30, 0), m, m + QPoint(30, 5)])
     done(app, win)
-    assert [k["kind"] for k in marks(win)] == ["brush"]
+    assert [k["kind"] for k in marks(win, -1)] == ["brush"]
     win.land_pen.set_tool("line")
     for q in (m - QPoint(40, 30), m, m + QPoint(40, 30)):
         QTest.mouseClick(c, Qt.LeftButton, Qt.NoModifier, q)
         QTest.qWait(5)
     win.land_pen.end_line()
     done(app, win)
-    assert len(marks(win)[1]["points"]) == 3
+    assert len(marks(win, -1)[1]["points"]) == 3
     # move its middle point, then make that point alone wider
     win.land_pen.set_tool("move")
-    was = marks(win)[1]["points"][1]
+    was = marks(win, -1)[1]["points"][1]
     drag(app, c, [m, m + QPoint(10, -10), m + QPoint(20, -20)])
     done(app, win)
-    now = marks(win)[1]["points"][1]
+    now = marks(win, -1)[1]["points"][1]
     assert now[0] > was[0] and now[1] > was[1]
     card.land_bar.boxes["size"].setValue(777.0)
     done(app, win)
-    assert marks(win)[1]["points"][1][2] == 777.0 and len(marks(win)[1]["points"][0]) == 2
+    assert marks(win, -1)[1]["points"][1][2] == 777.0 and len(marks(win, -1)[1]["points"][0]) == 2
     c.repaint()
     win.land_look.wait()
     c.repaint()
@@ -187,6 +188,7 @@ def test_every_setting_of_a_plant_is_in_the_lens(app, win):
     assert {k for k in SETTINGS if k.startswith("wood.")} <= set(pp.rows)
     pp.rows["leaf.outline"].put("heart")
     done(app, win)
+    wait_until(lambda: win.plant_panel.now, 30, pump=app.processEvents)
     pp = win.plant_panel
     assert win.engine.scene.graph["nodes"]["tree"]["params"]["settings"] == '{"leaf.outline": "heart"}'
     assert pp.now == {"leaf.outline": "heart"} and pp.parts["wood"].is_open  # made again, still open

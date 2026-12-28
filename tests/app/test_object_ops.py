@@ -21,15 +21,16 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def settle(app, w, tries=400):
+def settle(app, w, timeout=120):
     calm = 0
-    for _ in range(tries):
-        app.processEvents()
+
+    def still() -> bool:
+        nonlocal calm
         QTest.qWait(5)
         calm = calm + 1 if w.pending == 0 and w.geo_jobs.idle else 0
-        if calm > 4:
-            return
-    raise AssertionError("the window never came to rest")
+        return calm > 4
+
+    wait_until(still, timeout, what="the window never came to rest", pump=app.processEvents)
 
 
 @pytest.fixture()

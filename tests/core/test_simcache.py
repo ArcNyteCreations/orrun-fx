@@ -22,6 +22,13 @@ from orrunfx.scene.scene import AnimatedBox, Keyframe, RigidBox, Scene, Settings
 FPS = 24.0
 
 
+@pytest.fixture(autouse=True)
+def _checkpoints_by_frame_only(monkeypatch):
+    """No checkpoint by the clock and no wider gap for a slow disk: which frames have one is then the same on any machine."""
+    monkeypatch.setattr(C, "CHECKPOINT_SECONDS", float("inf"))
+    monkeypatch.setattr(C, "CHECKPOINT_SHARE", float("inf"))
+
+
 def _pusher_scene(x_last: float = 0.6) -> Scene:
     s = Scene(settings=Settings(repeatable=True, fps=FPS), tank=Tank((-1, -1, 0), (1, 1, 2)))
     s.animated_boxes.append(AnimatedBox("pusher", (0.1, 0.1, 0.1), [

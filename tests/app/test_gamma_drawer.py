@@ -16,6 +16,7 @@ from orrunfx.app import theme as T
 from orrunfx.app.main_window import MainWindow
 from orrunfx.app.stage.selection import centre_third
 from orrunfx.app.stage.window import DRAWER_MAX, DRAWERS, MARGIN
+from orrunfx_testing import wait_until
 
 
 @pytest.fixture(scope="module")
@@ -104,7 +105,7 @@ def test_open_drawers_and_panels_stay_out_of_the_centre_third_at_1366(small, app
             if DRAWERS[n][0] != "bottom":
                 for b in bottom:
                     assert not st.drawers[n].geometry().adjusted(0, 0, 0, MARGIN - 1).intersects(b), (names, n)
-        st.set_hint("Moved box_2")  # a passing hint sits in the drawer's title row, below the centre too
+        small.notice("Moved box_2")  # a passing hint sits in the drawer's title row, below the centre too
         app.processEvents()
         assert not st.hint.geometry().intersects(_mid(small)), names
 
@@ -184,8 +185,7 @@ def test_the_sidebar_follows_the_selection_and_keeps_the_focus(wide, app):
     """Owner, 2026-12-23: what you click is described in the sidebar; it never takes the keyboard from the shot."""
     st, w = wide.stage, wide
     w.load_preset("heavy_splash")
-    for _ in range(3):
-        app.processEvents()
+    wait_until(lambda: not w.busy, 120, pump=app.processEvents)
     w.viewport.setFocus()
     for name in ("block", "water"):
         w.select(name)

@@ -302,11 +302,13 @@ def test_ctrl_p_hangs_the_picked_parts_on_the_last_one(app, w):
     box.parent_btn.click()
     acts = [x for x in w.ops._menu.actions() if x.text()]
     assert acts[0].text() == m.named(b) and acts[-1].text() == "Nothing"
+    said, notice = [], w.notice
+    w.notice = lambda text, ms=5000: (said.append(text), notice(text, ms))  # the line itself is gone after 5 s
     acts[0].trigger()
     settle(app, w)
     js = w.engine._rig(m.rig_node)["joints"]
     assert [(j["kind"], j["parent"], j["child"]) for j in js] == [("fixed", b, c)]
-    assert "goes where" in w.notice_label.text()
+    assert any("goes where" in t for t in said), said
     m.parts = [c]
     key(w, Qt.Key_P, Qt.ControlModifier)
     next(x for x in w.ops._menu.actions() if x.text() == "Nothing").trigger()

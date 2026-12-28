@@ -24,6 +24,26 @@ def _in_process_defaults(request):
         yield
 
 
+@pytest.fixture(autouse=True, scope="session")
+def _no_start_notice():
+    """These jobs have no renderer, so every window says "Simple view: the renderer couldn't start here" 1.5 s after its start.
+    On a slow machine that took the place of the message a test was waiting for (issues 742, 746, 748, 751, 759, 762)."""
+    try:
+        from orrunfx.app.main_window import MainWindow
+    except ImportError:  # no PySide6: the tests skip themselves
+        yield
+        return
+    real = MainWindow._notice_when_quiet
+
+    def quiet(self, text: str, ms: int) -> None:
+        if not text.startswith("Simple view: the renderer couldn't start"):
+            real(self, text, ms)
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(MainWindow, "_notice_when_quiet", quiet)
+        yield
+
+
 @pytest.fixture(autouse=True, scope="module")
 def _free_module_windows(_in_process_defaults):
     """The same for windows a module's own fixtures made, once the module is done (autouse, so it is set up before

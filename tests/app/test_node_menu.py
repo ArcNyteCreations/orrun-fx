@@ -23,7 +23,8 @@ def test_every_node_type_is_in_the_menu_once():
     listed = Counter(k for _, subs in M.MENU for _, kinds in subs for k in kinds.split())
     assert not [k for k, n in listed.items() if n > 1]
     made = {"__subnet__", *(f"__zone_{z}__" for z in Z.KINDS)}
-    assert set(listed) == set(NODE_TYPES) | made
+    kinds = {t for t in NODE_TYPES if not t.startswith("asset.")}  # (assets other tests made stay known to this process)
+    assert set(listed) == kinds | made
     assert set(M.ALIASES) <= set(NODE_TYPES)
 
 

@@ -386,3 +386,18 @@ def test_force_objects_act_on_open_water(vulkan):
     c.bufs["x"].copy_from_numpy(np.where((k == 2)[:, None], (0.0, 0.0, 1.5), x).astype(np.float32).view(np.uint8).ravel())
     water.forget()
     assert (k == 2).sum() > 100 and water.share(np.array([[0.0, 0.0, 1.5]]))[0] == 0.0  # (empty places are not water)
+
+
+def test_sand_dropped_on_the_open_sea_brings_its_water(vulkan):
+    """The sea asked the sand for a box it could not give, and the scene stopped (issue 792)."""
+    from orrunfx.core.simulation import Simulation
+    from orrunfx.scene.scene import MpmBody, MpmDomain
+
+    sea = LiquidBody("sea", lo=(-1, -1, -1), hi=(1, 1, 0), cell=0.25, ground=False, ocean_wind=1.0, ocean_fetch=0.05)
+    s = Simulation(Scene(liquid_bodies=[sea], mpm_domains=[MpmDomain("box", lo=(-1, -1, -1), hi=(1, 1, 1.5), cell=0.1)],
+                         mpm_bodies=[MpmBody("heap", material="sand", lo=(-0.3, -0.3, 0.5), hi=(0.3, 0.3, 0.9))],
+                         coupling=[{"source": "mpm", "target": "liquid", "mode": "mixture"}]))
+    lo, hi = s.solvers["mpm"].c.block_bounds()
+    assert np.allclose(lo, (-0.3, -0.3, 0.5), atol=0.1) and np.allclose(hi, (0.3, 0.3, 0.9), atol=0.1)
+    s.step(6)
+    assert s.solvers["liquid"].c.ocean.active
