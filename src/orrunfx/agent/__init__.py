@@ -64,6 +64,8 @@ GROUPS: dict[str, tuple[str, ...]] = {
                "field_cut_live",
                "field_panel_line", "field_torch", "field_melt_report", "field_jet", "field_acid",
                "field_pour", "field_heat_from_sim", "field_harden_from_sim", "field_collider", "field_grow"),
+    "parts": ("parts_add", "parts_panel", "parts_split", "parts_bolt", "parts_bolt_ring", "parts_rib", "parts_ribs_behind", "parts_hinge", "parts_open",
+              "parts_set", "parts_move", "parts_remove", "parts_mirror", "parts_list", "parts_check", "parts_fix", "parts_ruler"),
     "bricks": ("bricks_from_field", "brick_edit", "brick_stroke", "brick_info", "list_bricks", "remove_bricks"),
     "paint": ("paint_layers", "paint_describe", "paint_shelf", "paint_add_layer", "paint_add_folder", "paint_set_layer",
               "paint_move_layer", "paint_remove_layer", "paint_add_mask", "paint_set_mask", "paint_remove_mask",

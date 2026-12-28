@@ -32,6 +32,7 @@ struct FieldView {
     float4 look2;  // rgb: the colour the mottling goes towards (display, as base)
     float4 look3;  // snow: x F0 (0: the plain material), y micro-normal depth (m), z glints per m^2, w micro scale (m)
     float4 look4;  // rgb: snow's light wrap per channel (subsurface), w: 1 when ``rest`` holds rest offsets
+    float4x4 model;  // where the store stands: store to world, a turn and a move (a part of an assembly)
     int p_n;  // the paint (paint_view.py): how many stores it is in, 0 for none
     int3 p_pad;
     Texture3D<int> index;
@@ -516,6 +517,12 @@ float wire_lines(float3 x, float3 N, float3 d, float t) {
     return l;
 }
 
+// The march runs in the store's own place; what the view and the light read is in the world.
+float3 to_world(float3 x) { return mul(V.model, float4(x, 1.0)).xyz; }
+float3 turn_world(float3 v) { return mul((float3x3)V.model, v); }
+float3 turn_store(float3 v) { return mul(v, (float3x3)V.model); }
+float3 to_store(float3 x) { return turn_store(x - float3(V.model[0].w, V.model[1].w, V.model[2].w)); }
+
 struct BoxOut { float4 pos : SV_Position; float3 wpos : TEXCOORD0; };
 
 [shader("vertex")]
@@ -530,13 +537,13 @@ BoxOut box_vs(uint vid : SV_VertexID) {
     p[(axis + 1) % 3] = q[c].x * side;
     p[(axis + 2) % 3] = q[c].y;
     BoxOut o;
-    o.wpos = lerp(V.lo.xyz, V.hi.xyz, p * 0.5 + 0.5);
+    o.wpos = to_world(lerp(V.lo.xyz, V.hi.xyz, p * 0.5 + 0.5));
     o.pos = mul(F.view_proj, float4(o.wpos, 1.0));
     return o;
 }
 
 float depth_of(float3 x) {
-    float4 clip = mul(F.view_proj, float4(x, 1.0));
+    float4 clip = mul(F.view_proj, float4(to_world(x), 1.0));
     return clamp(clip.z / clip.w, 0.0, 1.0);
 }
 
@@ -552,6 +559,8 @@ DepthTargets field_fs(BoxOut i) {
         d = normalize(V.ortho_dir.xyz);
         o = i.wpos - d * dot(V.hi.xyz - V.lo.xyz, float3(1.0)) * 2.0;
     }
+    o = to_store(o);
+    d = turn_store(d);
     float2 span = slab(o, d);
     if (span.y <= span.x) discard;
     int steps = 0;
@@ -587,12 +596,12 @@ DepthTargets field_fs(BoxOut i) {
     float3 N = crease_normal(x, smooth_normal(x, e), V.pixel * tt);
     float3 Vv = -d;
     N = facing(N, Vv);
-    float3 Nv = view_normal(N);
+    float3 Nv = view_normal(turn_world(N));
     t.normal = float4(Nv, cover > 0.99 ? 1.0 : 0.0);
     if (mode == 1 || mode == 2) {
         float3 acc = float3(0.0);
         float acc_a = 0.0;
-        float3 L0 = normalize(F.light.xyz);
+        float3 L0 = turn_store(normalize(F.light.xyz));
         for (int layer = 0; layer < LAYERS; ++layer) {
             float l = wire_lines(x, N, d, tt);
             float shade = 0.55 + 0.45 * abs(dot(N, L0));
@@ -618,6 +627,10 @@ DepthTargets field_fs(BoxOut i) {
     paint.rough = -1.0;
     if (V.p_n > 0) paint = paint_at(x, N);
     if (paint.ok) base = paint.colour;
+    float3 xs = x;  // from here on in the world
+    x = to_world(x);
+    N = turn_world(N);
+    Vv = turn_world(Vv);
     if (mode == 3) {  // Lit: the film's key light, sky and shadow map, in linear HDR
         float3 Lk = normalize(G.key_dir.xyz);
         float3 albedo = pow(base, float3(2.2));
@@ -626,7 +639,7 @@ DepthTargets field_fs(BoxOut i) {
             rough = V.look.x;
             metallic = 0.0;
             float foot = V.pixel * max(tt, 1e-3);  // the pixel's size here: finer octaves fade out (no shimmer)
-            float3 X = rest_at(x);  // textures in the material's rest place: they move with it
+            float3 X = rest_at(xs);  // textures in the material's rest place: they move with it
             float m = 0.0, wsum = 0.0, s = V.look.y;
             for (int o = 0; o < 3; ++o, s *= 0.25) {
                 float w = smoothstep(2.0 * foot, 4.0 * foot, s) / float(1 << o);
@@ -643,7 +656,7 @@ DepthTargets field_fs(BoxOut i) {
                 float occl = 0.0;
                 for (int k = 1; k <= 4; ++k) {
                     float d = 0.01 * float(k);
-                    occl += max(d - sdf(x + N * d), 0.0) / d * exp2(-float(k));
+                    occl += max(d - sdf(to_store(x + N * d)), 0.0) / d * exp2(-float(k));
                 }
                 t.color = float4(shade_snow(albedo, rough, V.look3.x, V.look4.rgb,
                                             spark_lobe(X, foot, V.look3.z, Ns, normalize(Lk + Vv), rough, N), Ns,

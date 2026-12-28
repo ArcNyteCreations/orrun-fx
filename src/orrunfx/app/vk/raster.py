@@ -531,12 +531,12 @@ class Raster:
 
     def field(self, live, *, base, pixel: float, mode: int = 0, line=(1.0, 1.0, 1.0), alpha: float = 1.0,
               edge_alpha: float = 0.35, grid_step: float = 1.0, state: State = OPAQUE, ortho_dir=None,
-              look=None, paint: bool = True) -> None:
+              look=None, paint: bool = True, place=None) -> None:
         """Trace ``live`` (field_store.LiveField) over its box: mode 0 Solid, 1 Wire, 2 X-ray, 3 Lit (HDR, the film
         block's light), 4 depth only (``ortho_dir``: parallel rays, the shadow map). ``look`` (Lit): (roughness,
         mottle scale m, mottle amount, second colour[, snow (F0, micro depth m, glints per m^2, micro scale m),
         wrap rgb]) of the surface's own material; None: the film's roughness. Textures read through the store's rest
-        offsets (MPM) where it has them. The field's paint shows in Solid and Lit (a picture's own textures in Lit only)."""
+        offsets (MPM) where it has them. ``place``: a (4, 4) turn and move the store stands at. The field's paint shows in Solid and Lit (a picture's own textures in Lit only)."""
         spy = self.spy
         pack = getattr(live, "paint", None)
         if mode not in (0, 3) or look or not paint or (pack is not None and mode == 0 and not pack.painted):
@@ -568,6 +568,7 @@ class Raster:
              "look3": spy.float4(*(tuple(float(c) for c in look[4][:4]) if look and len(look) > 4 else (0, 0, 0, 0))),
              "look4": spy.float4(*(tuple(float(c) for c in look[5][:3]) if look and len(look) > 5 else (0, 0, 0)),
                                  1.0 if pk.get("rest") is not None else 0.0),
+             "model": spy.float4x4(np.asarray(np.eye(4) if place is None else place, np.float32)),
              "index": t_idx, "rest": t_rs,
              "atlas": t_at,
              "ranges": t_rg, "recs": t_rc, "p_n": pack.parts if pack is not None else 0, "p_pad": spy.int3(0, 0, 0),

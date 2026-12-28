@@ -144,7 +144,11 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
             still, matrix = unmoved(live.field)
             if matrix is not None:
                 store = bake(still, VIEW_CELLS, True)
-        shot.fields.append(O.FieldItem(str(getattr(live, "node", "field") or "field"),
+        solids = O.assembly_items(live.field, live.node, colour=display_colour(viewport)) if live.pieces else None
+        if solids is not None:
+            shot.fields += solids
+        else:
+            shot.fields.append(O.FieldItem(str(getattr(live, "node", "field") or "field"),
                                        store=store if parts is None else None, parts=parts, matrix=matrix,
                                        near=O.field_near(engine, live.node, shot.frame) if matrix is not None and engine is not None else None,
                                        colour=display_colour(viewport)))

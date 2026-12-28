@@ -883,33 +883,53 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._trace(lv, self.object_rgb(lv.node, _rgb("geo.display")), "geo")
         return live is not None
 
+    _place: Any = None  # where the store being traced stands, for a part of an assembly
+
     def _trace(self, live, display, kind: str, look=None) -> None:
         """Trace one brick store (field_store.LiveField) in the current view mode, or through the film program."""
         from ..field_store import grid_step
 
+        if live.pieces:
+            self._trace_parts(live, display, kind)
+            return
         R, pixel, mode = self.raster, self._field_pixel(), self.shading
         step = grid_step(live)
         if self._film is not None:
             prog, st = self._film[0], self._film[1]
             if prog == "depth":
                 ext = float(np.max(np.asarray(live.hi) - np.asarray(live.lo)))
-                R.field(live, base=display, pixel=2.0 * ext / max(1, self._film_pass.shadow_n if self._film_pass is not None else 1), mode=4,
+                R.field(live, place=self._place, base=display, pixel=2.0 * ext / max(1, self._film_pass.shadow_n if self._film_pass is not None else 1), mode=4,
                         grid_step=step, state=st, ortho_dir=self._shadow_dir)
             else:
-                R.field(live, base=display, pixel=pixel, mode=3, grid_step=step, state=State(normals=False), look=look)
+                R.field(live, place=self._place, base=display, pixel=pixel, mode=3, grid_step=step, state=State(normals=False), look=look)
             return
         if mode == "xray":
             if self._edges_only:
                 return  # one pass draws every layer and its lines
-            R.field(live, base=self.mode_colour(kind) or display, pixel=pixel, mode=2, line=VM.wire_colour(),
+            R.field(live, place=self._place, base=self.mode_colour(kind) or display, pixel=pixel, mode=2, line=VM.wire_colour(),
                     alpha=VM.XRAY_ALPHA, edge_alpha=min(1.0, 2.0 * VM.XRAY_EDGE_ALPHA), grid_step=step,
                     state=State(blend=True, depth_test=False, depth_write=False))
         elif mode == "wire":
-            R.field(live, base=display, pixel=pixel, mode=1, line=self.mode_colour(kind) or VM.wire_colour(),
+            R.field(live, place=self._place, base=display, pixel=pixel, mode=1, line=self.mode_colour(kind) or VM.wire_colour(),
                     edge_alpha=0.3, grid_step=step)
         else:
             plain = self.mode_colour(kind)  # a view that says something with the colour hides the paint
-            R.field(live, base=plain or display, pixel=pixel, grid_step=step, paint=plain is None)
+            R.field(live, place=self._place, base=plain or display, pixel=pixel, grid_step=step, paint=plain is None)
+
+    def _trace_parts(self, live, display, kind: str) -> None:
+        """An assembly's solids one by one, each at its place, in its material's colour."""
+        look = getattr(self, "parts_look", None)  # the Parts tools': what is picked, seen through or pulled apart
+        for part in live.pieces:
+            for M, owner in zip(part.places, part.owners, strict=True):
+                got = look(owner, part.kind, part.colour) if look is not None else (part.colour, None)
+                if got is None:
+                    continue
+                rgb, move = got if self._alone is None else (display, got[1])  # the outline's mask is one white
+                self._place = M if move is None else move @ M
+                try:
+                    self._trace(part.live, rgb, kind)
+                finally:
+                    self._place = None
 
     def mpm_lives(self) -> list:
         """[(LiveField, colour)] of each shown MPM body's surface (sand, snow, mud as bricks), packed once per frame."""

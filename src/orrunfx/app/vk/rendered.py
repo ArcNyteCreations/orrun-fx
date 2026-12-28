@@ -134,6 +134,33 @@ def night_sky():
     return night
 
 
+def _add_parts(sc, live, i: int, sets: dict, own: bool = False) -> None:
+    """An assembly's solids, each at its place in its own material; ``i``: the material of a shape beside them,
+    and of every solid when the node was given a look (``own``)."""
+    from dataclasses import asdict
+
+    from orrunrender.look import material_from_look
+
+    from ...assembly.view import BOLT_LOOK, LOOKS
+    from ...look import Look
+
+    library = Look()
+
+    made: dict[str, int] = {}
+    for j, part in enumerate(live.pieces):
+        st = part.live.store
+        if id(st) not in sets:
+            sets[id(st)] = brickset_from_store(st, tiles=False)
+        name = "" if own else BOLT_LOOK if part.kind == "bolt" else LOOKS.get(part.material, part.material)
+        if name and name not in made:
+            m = library.material(name)
+            if m is not None:
+                sc.materials.append(material_from_look({**asdict(m), "name": name}))
+                made[name] = len(sc.materials) - 1
+        for k, M in enumerate(part.places):
+            sc.add_field(f"field{i}.{j}.{k}", sets[id(st)], material=made.get(name, i), matrix=M)
+
+
 def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict | None = None):
     """An orrunrender Scene of the traced fields ``lives`` (field_store.LiveField) in ``colour`` (sRGB, or one for each), lit by
     ``look``'s sun and world (``colour`` may hold a look material's dict in place of a colour), with the simulated ``gas`` (the snapshot's gas volume) as a pyro volume: the film
@@ -160,6 +187,9 @@ def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict 
     skin = None  # the scanned skins' material
     tiled = None  # the textured stores' material: Principled, whose colour, roughness and metal the tiles replace
     for i, live in enumerate(lives):
+        if live.pieces:
+            _add_parts(sc, live, i, sets, own=isinstance(each[i], dict))
+            continue
         parts = textured(live)
         if parts is None:
             sc.add_field(f"field{i}", brickset_from_store(live.store, tiles=False), material=i)
