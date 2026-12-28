@@ -506,7 +506,7 @@ def test_mail_shows_its_rings_instead_of_a_sheet(page):
     w.engine.dress("a mail shirt", name="kit")
     g = w.engine.scene.garments[0]
     box = finish_panel(w, g.name)
-    hole = next(s for s in box.findChildren(ScrubSpinBox) if s.accessibleName() == "Ring size")
+    hole = next(s for s in box.findChildren(ScrubSpinBox) if s.accessibleName() == "Ring Size")
     assert hole.value() == pytest.approx(8.0)
     assert not next(t for t in box.findChildren(QCheckBox) if t.text() == "Solidify").isEnabled()
     hole.setValue(10.0)

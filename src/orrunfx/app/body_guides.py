@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from PySide6.QtWidgets import QComboBox, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLineEdit, QMenu, QSpinBox, QVBoxLayout
 
-from .stage.dialogs import GlassDialog, dress
+from .stage.dialogs import StageDialog, dress
 
 
 def joint_words(joint: str) -> str:
@@ -15,7 +15,7 @@ def joint_words(joint: str) -> str:
     return (words[side] + rest if side in words and rest else joint).replace("_", " ").capitalize()
 
 
-class GuideDialog(GlassDialog):
+class GuideDialog(StageDialog):
     def __init__(self, parent, character: str, joints: list[str], taken: set[str]):
         super().__init__(parent, "add")
         self.setWindowTitle("Add Body Guide")
@@ -40,7 +40,7 @@ class GuideDialog(GlassDialog):
         for text, w, tip in (("Name", self.name, "What its places are called"), ("From", self.start, "The joint the guide starts at"),
                              ("To", self.end, "The joint it ends at"), ("Radius X", self.radius, "How far it reaches to the sides"),
                              ("Radius Y", self.front, "How far it reaches to the front and back"),
-                             ("Points around", self.points, "Places for panels around it, near each end")):
+                             ("Points Around", self.points, "Places for panels around it, near each end")):
             w.setToolTip(tip)
             w.setAccessibleName(text)
             f.addRow(text, w)
@@ -67,7 +67,7 @@ def add_guide_actions(window, menu: QMenu) -> None:
 
     def ask(c) -> None:
         d = GuideDialog(window, c.name, sorted(rest_joints(c)), {g["name"] for g in scene.body_guides})
-        if d.exec() == GlassDialog.DialogCode.Accepted:
+        if d.exec() == StageDialog.DialogCode.Accepted:
             window.send("add_body_guide", **d.values())
 
     for c in people:
