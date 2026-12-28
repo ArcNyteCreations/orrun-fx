@@ -12,7 +12,7 @@ import pytest
 
 from orrunfx.character.core.anatomy import Ligament
 from orrunfx.character.core.rig import TEMPLATES, build_plan
-from orrunfx.character.core.rig.limits import JointLimits
+from orrunfx.character.core.rig.limits import BONE_TOL, JointLimits
 
 _PLANS: dict = {}
 
@@ -70,16 +70,19 @@ def test_two_joint_muscles_couple_hip_and_ankle_to_the_knee():
     assert abs(right["max"] - lim.sweep("thigh.L", "flex")["max"]) <= 0.5
 
 
-def test_kernels_match_the_numpy_reference():
-    ch = _plan("centaur").character
-    fast, ref = JointLimits(ch), JointLimits(ch, engine="numpy")
-    assert fast.names == ref.names
-    Q = np.random.default_rng(1).uniform(fast.range_lo * 1.2, fast.range_hi * 1.2, (300, fast.D))
-    assert np.abs(fast.values(Q) - ref.values(Q)).max() < 1e-9
-    cols = np.array([0, 5, len(fast.names) - 1])
-    assert np.abs(fast.values(Q, cols) - ref.values(Q)[:, cols]).max() < 1e-9
-    with pytest.raises(ValueError):
-        JointLimits(ch, engine="nope")
+def test_the_compiled_limits_are_the_lengths_and_depths_they_stand_for():
+    lim = JointLimits(_plan("centaur").character)
+    Q = np.random.default_rng(1).uniform(lim.range_lo * 1.2, lim.range_hi * 1.2, (300, lim.D))
+    W = lim._world(Q)
+    want = np.concatenate([
+        lim._lengths(lim.lig, Q, W) / lim.lig.limit_len,
+        (lim._lengths(lim.mus, Q, W) - lim.mus.tendon) / lim.mus.belly0 / lim.fibre_max,
+        1.0 + (lim._bone_pen(Q, W) - BONE_TOL) / 0.01,
+        np.abs(2 * Q - lim.box_hi - lim.box_lo) / (lim.box_hi - lim.box_lo)], 1)  # fmt: skip
+    assert np.abs(lim.values(Q) - want).max() < 1e-9
+    cols = np.array([0, 5, len(lim.names) - 1])
+    assert np.abs(lim.values(Q, cols) - want[:, cols]).max() < 1e-9
+    assert lim.values(Q[:0]).shape == (0, len(lim.names))
 
 
 @pytest.mark.parametrize("body", ["centaur", "heavy biped"])
@@ -101,7 +104,7 @@ def test_kept_poses_give_the_same_values_and_margins(body):
     assert (lim.soft is not None) == (body != "centaur")
 
     def fresh(q):  # every column, never from kept poses
-        base = np.array(ref._kernels.values(q[None])[0])
+        base = np.array(ref._hard(q[None])[0])
         return base if ref.soft is None else np.r_[base, ref.soft.values(q[None])[0]]
 
     rng = np.random.default_rng(3)
@@ -128,7 +131,7 @@ def test_kept_poses_give_the_same_values_and_margins(body):
             assert abs(m["joints"][j][0] - marg) < 1e-9
             assert m["joints"][j][1] == cause or abs(marg - (1 - full[names.index(m["joints"][j][1])])) < 1e-9
     assert bool(lim.allowed(q)) == bool((fresh(q) <= 1 + 1e-6).all())
-    plain = JointLimits(ch, engine="numpy", soft_tissue=body != "centaur")  # (Warp arrays never pickled)
+    plain = JointLimits(ch, soft_tissue=body != "centaur")
     plain.values(q)
     for twin in (copy.deepcopy(plain), pickle.loads(pickle.dumps(plain))):  # kept values and the lock stay home
         assert np.abs(twin.values(q) - fresh(q)).max() < 1e-9
@@ -231,3 +234,17 @@ def test_ligaments_and_pennate_fibres_survive_the_package(tmp_path):
     assert all(x.fibre_fraction is None for x in back.muscles if x.name != m.name)
     with pytest.raises(ValueError):
         replace(ch.muscles[0], tendon_fraction=0.5, fibre_fraction=0.6)
+
+
+def test_the_compiled_fold_is_the_field_body():
+    """``field_eval.RowField``: the same distance as the body's own field, and the way it grows."""
+    from orrunfx.character.core.body import BodyField
+    from orrunfx.character.core.rig.field_eval import RowField
+
+    posed = BodyField(_plan("centaur").character).at_pose()
+    lo, hi = posed.bounds()
+    p = np.random.default_rng(4).uniform(lo, hi, (4000, 3))
+    d, g = RowField.outer(posed).eval(p)
+    assert np.abs(d - posed.sdf(p)).max() < 2e-6
+    away = np.einsum("ij,ij->i", g, posed.gradient(p))
+    assert np.median(away) > 0.9999

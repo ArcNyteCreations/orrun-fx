@@ -6,7 +6,7 @@ reach full stretch, and where bone meets bone. None of these is a per-axis box, 
 limits are coupled: a hip flexes further with the knee bent (the hamstrings go slack), and a
 ball joint's reach is an irregular cone.
 
-:class:`JointLimits` evaluates every structure for many poses at once (numpy, batched):
+:class:`JointLimits` evaluates every structure for many poses at once (compiled core, ``PoseLimits``):
 
 - **ligaments** (``Character.ligaments``): value = path length / (slack * (1 + give));
 - **muscles**: value = belly (fibre) length ratio / ``FIBRE_MAX``; the tendon does not stretch,
@@ -34,6 +34,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ....core import native
 from ..muscles import bone_segments, round_cone_sdf
 from .collar import arms, raised
 
@@ -79,17 +80,12 @@ class JointLimits:
         bones: bool = True,
         box_pad: float = 10.0,
         fibre_max: float = FIBRE_MAX,
-        engine: str = "warp",
-        device: str | None = None,
         soft_tissue: bool | None = None,
     ):
-        """``engine``: "warp" (kernels on ``device``, the CPU by default) or "numpy" (the
-        reference the kernels are tested against). ``soft_tissue``: the flesh-on-flesh stop
+        """``soft_tissue``: the flesh-on-flesh stop
         (``rig.flesh_limits``); by default on for a character with a body build
         (``rig.body_build``) and off for an average body, which reaches every template range
         anyway (and costs a few milliseconds a pose on the CPU)."""
-        if engine not in ("warp", "numpy"):
-            raise ValueError(f"unknown engine {engine!r}")
         self.ch = ch
         sk = ch.skeleton
         self.sk = sk
@@ -186,7 +182,7 @@ class JointLimits:
                 if m.any():
                     bones.append((j, p, samples[m], radii[m], rows))
             self._bones = bones
-        self._kernels = None
+        self._core = None  # the compiled limits, made on first use
         self.soft = None
         if soft_tissue is None:
             from .body_build import build_of
@@ -198,10 +194,6 @@ class JointLimits:
             self.soft = SoftTissue(self, ch)
             if not self.soft.C:
                 self.soft = None
-        if engine == "warp":
-            from .limits_wp import LimitKernels
-
-            self._kernels = LimitKernels(self, device)
 
     # ------------------------------------------------------------ setup helpers
     def _ancestors(self, j: int) -> list[int]:
@@ -454,16 +446,14 @@ class JointLimits:
         if cols is None and single:
             return self._pose_values(Q[0])
         if cols is None:
-            base = self._kernels.values(Q) if self._kernels is not None else self._values_numpy(Q)
+            base = self._hard(Q)
             v = base if self.soft is None else np.concatenate([base, self.soft.values(Q)], 1)
             return v[0] if single else v
         cols = np.asarray(cols, np.int64)
         hard, soft = cols[cols < C0], cols[cols >= C0] - C0
         v = np.zeros((len(Q), len(cols)))
         if len(hard):
-            v[:, cols < C0] = (
-                self._kernels.values(Q, hard) if self._kernels is not None else self._values_numpy(Q)[:, hard]
-            )
+            v[:, cols < C0] = self._hard(Q, hard)
         if len(soft):
             v[:, cols >= C0] = self.soft.values(Q, soft)
         return v[0] if single else v
@@ -493,38 +483,54 @@ class JointLimits:
                 if len(cols):
                     v[cols] = self.values(q[None], cols)[0]
         if v is None:
-            base = self._kernels.values(q[None]) if self._kernels is not None else self._values_numpy(q[None])
-            # a copy: on the CPU the kernels hand back a view of a buffer the next call overwrites
-            v = np.array((base if self.soft is None else np.concatenate([base, self.soft.values(q[None])], 1))[0])
+            base = self._hard(q[None])
+            v = (base if self.soft is None else np.concatenate([base, self.soft.values(q[None])], 1))[0]
         memo.insert(0, (key, q.copy(), v))
         del memo[MEMO:]
         return v
 
     def __getstate__(self):
-        state = dict(self.__dict__)  # a lock cannot be copied; kept values are rebuilt on demand
+        state = dict(self.__dict__)  # a lock cannot be copied; kept values and the compiled limits are rebuilt on demand
+        state["_core"] = None
         state.pop("_memo_lock", None)
         state.pop("_vmemo", None)
         state.pop("_readers", None)
         state.pop("_forward_one", None)  # fullbody's kinematics: a closure
         return state
 
-    def _values_numpy(self, Q: np.ndarray) -> np.ndarray:
-        out = []
-        for s in range(0, len(Q), CHUNK):
-            q = Q[s : s + CHUNK]
-            W = self._world(q)
-            cols = []
-            if len(self.lig.names):
-                cols.append(self._lengths(self.lig, q, W) / self.lig.limit_len)
-            if len(self.mus.names):
-                L = self._lengths(self.mus, q, W)
-                cols.append((L - self.mus.tendon) / np.maximum(self.mus.belly0, 1e-9) / self.fibre_max)
-            if self._bones:
-                cols.append(1.0 + (self._bone_pen(q, W) - BONE_TOL) / 0.01)
-            mid, half = (self.box_hi + self.box_lo) / 2, np.maximum((self.box_hi - self.box_lo) / 2, 1e-9)
-            cols.append(np.abs(q - mid) / half)
-            out.append(np.concatenate(cols, 1))
-        return np.concatenate(out, 0) if out else np.zeros((0, len(self.names)))
+    def _hard(self, Q: np.ndarray, cols: np.ndarray | None = None) -> np.ndarray:
+        """``values`` without the soft tissue, from the compiled core."""
+        if self._core is None:
+            self._core = self._compiled()
+        return self._core.values(np.ascontiguousarray(Q, np.float64), cols)
+
+    def _compiled(self):
+        lig, mus = self.lig, self.mus
+        sets = [(lig, 1.0 / lig.limit_len, np.zeros(len(lig.names))), (mus, 1.0 / (np.maximum(mus.belly0, 1e-9) * self.fibre_max), mus.tendon)]
+        joint, at, count = [], [], [0]
+        for P, _, _ in sets:
+            for c, n in enumerate(P.npts):
+                joint.append(P.joints[c, :n])
+                at.append(P.offsets[c, :n, :3])
+                count.append(int(n))
+        of, place, ends_a, ends_b, radii = [], [], [], [], []
+        for j, p, samples, r, rows in self._bones:
+            of += [(j, p, len(radii), len(radii) + len(rows))] * len(samples)
+            place += [(*x[:3], q) for x, q in zip(samples, r, strict=True)]
+            for a, b, ra, rb in rows:
+                ends_a.append(a[:3])
+                ends_b.append(b[:3])
+                radii.append((ra, rb))
+
+        def table(rows, width: int, kind: type = np.float64) -> np.ndarray:
+            return np.array(rows, kind).reshape(-1, width)
+
+        return native.core("PoseLimits").PoseLimits(
+            self.parents.astype(np.int64), np.ascontiguousarray(self.rest_local[:, :3, :4], np.float64), self._dof_joint, table(self._dof_axis, 3),
+            np.cumsum(count, dtype=np.int64), np.concatenate([*joint, np.zeros(0, np.int64)]).astype(np.int64), np.concatenate([*at, np.zeros((0, 3))]),
+            np.concatenate([s for _, s, _ in sets]), np.concatenate([t for _, _, t in sets]), table(of, 4, np.int64), table(place, 4),
+            table(ends_a, 3), table(ends_b, 3), table(radii, 2), BONE_TOL,
+            np.stack([(self.box_hi + self.box_lo) / 2, np.maximum((self.box_hi - self.box_lo) / 2, 1e-9)], 1).reshape(-1, 2))  # fmt: skip
 
     def allowed(self, pose) -> np.ndarray | bool:
         v = self.values(pose)

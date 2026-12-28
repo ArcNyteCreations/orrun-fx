@@ -125,7 +125,7 @@ How it works (`src/orrunfx/character/core/rig/`):
   candidate with the most leverage over the whole range whose fibres stay within reach and whose
   belly clears all bones and earlier muscles. When nothing fits it tries thinner muscles, then a
   superficial layer lifted over the deep ones (attachments stay on the bone).
-- `field_eval.py`: a Warp kernel that folds round-cone rows like the numpy field (to 1 micrometre)
+- `field_eval.py`: a compiled kernel that folds round-cone rows like the numpy field (to 1 micrometre)
   and skips rows that cannot change the smooth minimum.
 - The validator gained a fast winding number (clustered, first order, 50 times faster on a 30k
   point skin) and treats a skin whose sheets touch along an edge as closed, as long as every edge
@@ -699,7 +699,7 @@ slide 0.17 mm (gate 5); biped to quadruped 1.1 mm (gate 8), every foot planted 6
 hexapod 8 mm; to the MHR human 0.8 mm; 0 limit violations everywhere; root path 0 % (the pelvis is placed
 exactly). **Speed gate missed**: 1,000 frames to the 39-joint quadruped 5.6 s, the 127-joint human about 80 ms
 a frame (gate: 150 joints, 1,000 frames, 1 s). Two thirds of it is limit checks (Warp's CPU kernels run on one
-core) and projections of poses at a limit; the next step is the limit check on the GPU (`JointLimits(device=)`)
+core) and projections of poses at a limit; the limit check runs in the compiled core (`PoseLimits`)
 and a cheaper slide. Part 2: the app side (import a BVH onto a character as keys in the Dope Sheet, the mapping
 in the Pose Lens, Stage only), USD skeletal animation in, tails and wings as follow-through.
 
@@ -748,7 +748,7 @@ normal, velocity, layer (skin, fat, muscle, organ, bone) and owner; a Warp funct
 docs/characters/in-orrun-fx.md M3), hair strands, the field modeler's colliders (FS4) and destruction
 read it. Velocities come from the rig and the muscle sim, so cloth and hair are pushed by a flexing
 muscle, not only by bones. Until A9, the same field is `BodyField(ch).at_pose(world)` (numpy `sdf`,
-`gradient`, rows from `primitives()`), and `orrunfx.character.core.rig.field_eval.RowField` (Warp, CPU or CUDA).
+`gradient`, rows from `primitives()`), and `orrunfx.character.core.rig.field_eval.RowField` (compiled core).
 
 For hair (docs/HAIR.md) A9 also adds:
 

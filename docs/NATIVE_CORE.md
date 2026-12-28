@@ -131,6 +131,8 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `land_layers` (1M points, 9 grids) | `terrain.fmath.layers` (worked-out land read between its samples) | 119 ms |
 | `tiff_lzw` (a 128 px tile of heights) | `terrain.geotiff` (survey files) | 0.2 ms |
 | `Erosion` (1M cells, 5 steps) | `terrain.erosion`, `heightmap`, `metrics` (rivers cut, carry and lay down; slopes slide; lakes fill) | 1012 ms |
+| `PoseLimits` (a centaur's 2,000 poses; one pose) | `character.core.rig.limits` (ligaments, muscles at full stretch, bone on bone) | 5.6 vs 24 ms on Warp; 0.008 vs 0.13 ms |
+| `cone_fold` (200k points, a centaur's 2,230 cones) | `character.core.rig.field_eval` (a creature's skin grown from its bones) | 303 vs 1144 ms on Warp |
 
 Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
 the compiled times again, with a single-thread column and the machine and its load (the numpy times are from before the
