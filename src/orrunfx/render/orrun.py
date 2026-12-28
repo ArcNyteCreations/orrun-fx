@@ -1803,6 +1803,8 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
                 notes.append(f"time limit: the glass stopped {r.glass_done} of {more} extra samples in")
                 break
             if not r.render_glass(min(8, more - r.glass_done), seed=int(settings.seed), first=spp):
+                if progress is not None:  # no glass here: this tile is finished
+                    progress((i + 1) * total // len(tiles), total)
                 break
             if progress is not None:
                 progress((i * total + spp + r.glass_done) // len(tiles), total)
