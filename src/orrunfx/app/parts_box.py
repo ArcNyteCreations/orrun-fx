@@ -33,6 +33,9 @@ SETTINGS = {
         ("style", "Corner Shape", "Round, or cut off flat (chamfer)", (("round", "Round"), ("flat", "Flat"))),
         ("edge", "Edge Bevel", "The small bevel round the outer face that catches the light", _mm("Edge bevel", 100, 0.1, 0.0, 2)),
         ("side", "Offset", "Where the thickness goes from the hull's surface", (("in", "Inward"), ("centre", "Both Ways"), ("out", "Outward"))),
+        ("slope", "Edge Slope", "How far the sides lean in under the outer face; thick doors need it to swing past what they meet",
+         ParamSpec("Edge Slope", "°", 0, 45, 0, 45, 0.5, 1)),
+        ("lift", "Lift", "How far it stands off the hull, over the panels beside it; Lay Over sets it", _mm("Lift", 5000, 0.5, 0.0, 2)),
         ("material", "Material", "What it is made of, in pictures and in simulations", tuple((m, m.replace("_", " ").title()) for m in COLOURS)),
     ),
     "bolt": (
@@ -74,6 +77,8 @@ class PartsBox(_Box):
             ("ring", "Bolt All Round", "Bolts round the picked panel, wherever a rib is behind its edge  (Shift+click with Bolt)", self._ring),
             ("ribs", "Ribs Behind", "The frame in one go: a rib behind every edge of the picked panels, or of all", self._ribs),
             ("hinge_off", "Remove Hinge", "The panel is bolted down again", self._hinge_off),
+            ("over", "Lay Over", "Lifts the picked panel onto the panels it crosses, as overlapping hull plates or roof tiles lie", self._over),
+            ("pair", "Open Together", "Two picked panels on hinges open at the same time, as double doors do; again: each on its own", self._pair),
             ("off", "Pull Off", "Takes the picked panels and their bolts off, and back on  (T)", self._off),
             ("mirror_x", "Mirror X", "Copies the picked parts to the other side, left and right", lambda: self._mirror("x")),
             ("mirror_y", "Mirror Y", "Copies the picked parts to the other side, front and back", lambda: self._mirror("y")),
@@ -203,6 +208,15 @@ class PartsBox(_Box):
             if (self.mode.part(k) or {}).get("hinge"):
                 self.mode.do("parts_hinge", part=k, off=True)
 
+    def _over(self) -> None:
+        for k in self.mode.chosen("panel"):
+            self.mode.do("parts_lay_over", part=k)
+
+    def _pair(self) -> None:
+        k, q = self.mode.chosen("panel")
+        h = self.mode.data_of(k)["hinge"]
+        self.mode.do("parts_hinge", part=k, edge=h["edge"], limit=h["limit"], together="" if h["with"] == q else q)
+
     def _off(self) -> None:
         keys = self.mode.chosen("panel")
         self.mode.do("parts_set", parts=keys, values={"off": not all(self.mode.data_of(k)["off"] for k in keys)})
@@ -244,7 +258,7 @@ class PartsBox(_Box):
             row += 1
         for key, word, tip, what in SETTINGS.get(kind, ()):
             if isinstance(what, ParamSpec):
-                self.fields[key] = self._number(self.grid, row, word, tip, what, lambda v, k=key: self.mode.change({k: 0.001 * v}))
+                self.fields[key] = self._number(self.grid, row, word, tip, what, lambda v, k=key, u=what.unit: self.mode.change({k: v if u == "°" else 0.001 * v}))
             else:
                 self.fields[key] = self._choice(self.grid, row, word, tip, what, lambda v, k=key: self.mode.change({k: v}))
             row += 1
@@ -289,7 +303,7 @@ class PartsBox(_Box):
                     f.setCurrentIndex(f.findData(parts[0][key]) if len(every) == 1 else -1)
                     f.setPlaceholderText(MIXED)
             else:
-                f.set_value(1000.0 * float(parts[0][key]))
+                f.set_value((1.0 if key == "slope" else 1000.0) * float(parts[0][key]))
         self.body.setVisible(bool(self.fields))
         self._act_row(m)
         a = m.data()
@@ -321,7 +335,10 @@ class PartsBox(_Box):
         panels = m.chosen("panel")
         hinged = any(m.data_of(k)["hinge"] for k in panels)
         show = {"ring": bool(panels) and not hinged, "ribs": bool(m.data()["panels"]) and (bool(panels) or m.tool == "rib"), "hinge_off": hinged,
+                "over": len(panels) == 1 and len(m.data()["panels"]) > 1, "pair": len(panels) == 2 and all(m.data_of(k)["hinge"] for k in panels),
                 "off": bool(panels), "remove": bool(m.picked), **{f"mirror_{x}": bool(m.picked) for x in "xyz"}}
+        if show["pair"]:
+            self.buttons["pair"].setText("Open Separately" if m.data_of(panels[0])["hinge"]["with"] == panels[1] else "Open Together")
         if panels:
             self.buttons["off"].setText("Put Back" if all(m.data_of(k)["off"] for k in panels) else "Pull Off")
         while self.act_grid.count():

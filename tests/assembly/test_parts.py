@@ -139,3 +139,52 @@ def test_pulled_apart_every_part_leaves_its_place_and_no_two_go_together(side):
         by = out[k, "bolt"] - out[h["panel"], "panel"]
         assert by @ h["n"] > 0.05
     assert np.allclose(spread(b, 0.5)[hatch, "panel"], 0.5 * out[hatch, "panel"])
+
+
+def deck(*panels, thick=0.08):
+    """Panels on the underside of a flat slab, each by (x0, x1, y0, y1)."""
+    e = Engine()
+    e.new_scene()
+    e.create_node("field_box", "slab", {"size": [2.0, 1.6, 0.16]})
+    n = e.parts_add("slab")["node"]
+    return e, n, [e.parts_panel(n, corners=[[a, c, -0.08], [b, c, -0.08], [b, d, -0.08], [a, d, -0.08]], settings={"t": thick, "edge": 0.003})["part"]
+                  for a, b, c, d in panels]
+
+
+def test_double_doors_open_together():
+    e, n, (a, b) = deck((-0.7, 0.7, -0.45, 0), (-0.7, 0.7, 0, 0.45))
+    e.parts_hinge(n, a, at=[0, -0.45, -0.08], limit=100)
+    e.parts_hinge(n, b, at=[0, 0.45, -0.08], limit=90)
+    found = e.parts_check(n)["findings"]
+    assert [f["kind"] for f in found] == ["slope", "slope"], "the inner corner of a thick door swings wide of its outer one"
+    assert e.parts_fix(n)["left"] == []
+    slopes = [p["slope"] for p in e.parts_list(n)["panels"]]
+    assert slopes[0] == slopes[1] and 3 < slopes[0] < 6, slopes
+    e.parts_hinge(n, a, at=[0, -0.45, -0.08], limit=100, together=b)
+    r = e.parts_check(n)
+    assert r["findings"] == [] and r["swings"][a]["clear"] == 100 and r["swings"][b]["clear"] == 90, "together too"
+    assert r["gaps"][0]["gap"] == pytest.approx(0.004, abs=1e-4), "the gap at the face stays"
+    e.parts_set(n, [a, b], {"slope": slopes[0] - 2.0})
+    assert e.parts_check(n)["findings"], "with less slope they do hit when opened together"
+    e.parts_open(n, a, 95)
+    assert [p["open"] for p in e.parts_list(n)["panels"]] == [95, 90], "the other goes along, as far as its own limit"
+    e.parts_hinge(n, a, edge=e.parts_list(n)["panels"][0]["hinge"]["edge"], limit=100, together="")
+    assert not any(p["hinge"]["with"] for p in e.parts_list(n)["panels"])
+
+
+def test_a_hull_plate_lies_over_the_next_and_bolts_hold_both():
+    e, n, (a, b) = deck((-0.6, 0.05, -0.3, 0.3), (0.0, 0.6, -0.3, 0.3), thick=0.006)
+    assert [f["kind"] for f in e.parts_check(n)["findings"]].count("overlap") == 1
+    assert e.parts_lay_over(n, b)["over"] == [a]
+    assert next(p for p in e.parts_list(n)["panels"] if p["id"] == b)["lift"] == pytest.approx(0.006)
+    bolt = e.parts_bolt(n, [0.025, 0.1, -0.08])
+    assert bolt["holds"] == [b, a], "through the upper plate into the lower"
+    r = e.parts_check(n)
+    assert not [f for f in r["findings"] if f["kind"] in ("overlap", "gap", "no rib")] and r["gaps"][0]["over"]
+    at = np.array([[0.025, 0.1, -0.08 + 0.003], [0.025, 0.1, -0.08 - 0.003], [0.025, -0.1, -0.08 + 0.003], [0.025, -0.1, -0.08 - 0.003]])
+    assert (solid(e, n, a).field.distance(at) < 0).tolist() == [False, False, True, False], "the lower plate is drilled"
+    assert (solid(e, n, b).field.distance(at) < 0).tolist() == [False, False, False, True], "the upper one lies on it, drilled too"
+    with pytest.raises(CommandError, match="crosses no other"):
+        e.parts_set(n, [b], {"lift": 0.0})
+        e.parts_move(n, b, [0.2, 0, -0.08], edge=3, alone=True)
+        e.parts_lay_over(n, b)

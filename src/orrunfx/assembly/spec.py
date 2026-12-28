@@ -44,9 +44,9 @@ SIZES: dict[str, Size] = {
 }
 SINK_LAND = 0.0002  # m: a countersunk head sits this far under the face
 
-PANEL = {"name": "", "t": 0.005, "corner": 0.012, "style": "round", "edge": 0.0008, "side": "in", "material": "steel", "hinge": None,
+PANEL = {"name": "", "t": 0.005, "corner": 0.012, "style": "round", "edge": 0.0008, "side": "in", "slope": 0.0, "lift": 0.0, "material": "steel", "hinge": None,
          "open": 0.0, "off": False}
-HINGE = {"edge": 0, "limit": 110.0}
+HINGE = {"edge": 0, "limit": 110.0, "with": ""}  # with: the panel that opens together with it (double doors)
 BOLT = {"size": "M6", "head": "countersunk", "sink": 0.0, "length": 0.0}
 RIB = {"name": "", "w": 0.05, "depth": 0.012, "material": "steel"}
 
@@ -140,6 +140,8 @@ def _panel(x) -> dict:
     p["corner"] = _num(p["corner"], f"{w}: corner radius", 0.0, 10.0)
     p["edge"] = _num(p["edge"], f"{w}: edge bevel", 0.0, 1.0)
     p["open"] = _num(p["open"], f"{w}: opening", 0.0, 180.0)
+    p["slope"] = _num(p["slope"], f"{w}: edge slope", 0.0, 45.0)  # degrees its sides lean in under the outer face
+    p["lift"] = _num(p["lift"], f"{w}: lift", 0.0, 5.0)  # stands off the hull, over the panels beside it
     _one(p["style"], STYLES, f"{w}: corners")
     _one(p["side"], SIDES, f"{w}: offset")
     if not isinstance(p["off"], bool):
@@ -149,6 +151,8 @@ def _panel(x) -> dict:
         if isinstance(h["edge"], bool) or not isinstance(h["edge"], int) or not 0 <= h["edge"] < len(p["corners"]):
             raise AssemblyError(f"{w}: the hinge's edge is a number from 0 to {len(p['corners']) - 1}")
         h["limit"] = _num(h["limit"], f"{w}: the hinge's limit", 1.0, 180.0)
+        if not isinstance(h["with"], str):
+            raise AssemblyError(f"{w}: the panel its hinge opens with is an id, like p2")
         p["hinge"] = h
         p["open"] = min(p["open"], h["limit"])
     else:
@@ -195,6 +199,10 @@ def check(a: dict) -> dict:
         ids = [x["id"] for x in out[kind]]
         if any(not isinstance(i, str) or i[:1] != kind[0] or not i[1:].isdigit() for i in ids) or len(set(ids)) != len(ids):
             raise AssemblyError(f"each of the {kind} needs its own id, like {kind[0]}1")
+    hinged = {p["id"]: p["hinge"] for p in out["panels"] if p["hinge"] is not None}
+    for k, h in hinged.items():  # a pair is one only while both say so
+        if h["with"] and (h["with"] == k or hinged.get(h["with"], {}).get("with") != k):
+            h["with"] = ""
     for x in (*out["panels"], *out["ribs"]):
         if not isinstance(x["name"], str) or len(x["name"]) > 80:
             raise AssemblyError("a part's name is at most 80 letters")

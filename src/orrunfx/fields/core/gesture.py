@@ -81,7 +81,7 @@ def _shape_normal(r: Recipe, shape: str, p: np.ndarray, off: np.ndarray, eps: fl
 def _euler_xyz(R: np.ndarray) -> list[float]:
     """Degrees (X, Y, Z) with ``sdf.rotation_matrix`` == R."""
     y = np.arcsin(np.clip(-R[2, 0], -1.0, 1.0))
-    if abs(np.cos(y)) > 1e-9:
+    if abs(np.cos(y)) > 1e-6:  # nearer than that x and z are told from rounding alone
         x = np.arctan2(R[2, 1], R[2, 2])
         z = np.arctan2(R[1, 0], R[0, 0])
     else:  # gimbal lock: put everything in x

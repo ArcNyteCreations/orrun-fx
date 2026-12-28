@@ -308,7 +308,7 @@ def set_hinge(b: Build, key: str, edge: int | None, limit: float = 110.0) -> Non
         p["hinge"], p["open"] = None, 0.0
         return
     b.axis(key, edge)
-    p["hinge"] = {"edge": int(edge), "limit": float(limit)}
+    p["hinge"] = {"edge": int(edge), "limit": float(limit), "with": (p["hinge"] or {}).get("with", "")}
     held = {k for k, h in b.held.items() if h["panel"] == key}
     b.a["bolts"] = [x for x in b.a["bolts"] if x["id"] not in held]  # bolts would hold it shut
 
@@ -384,7 +384,45 @@ def mirror(b: Build, keys, point, normal) -> list[str]:
             new["at"] = over(x["at"])[0].tolist()
         a[kind].append(new)
         out.append(new["id"])
+    twin = dict(zip(keys, out, strict=True))
+    for k in out:  # double doors copied together stay a pair
+        h = S.find(a, k)[1].get("hinge")
+        if h:
+            h["with"] = twin.get(h["with"], "")
     return out
+
+
+def together(b: Build, key: str, other: str) -> None:
+    """Two hinged panels that open at the same time, as double doors do ("" for ``other``: each on its own again)."""
+    p = b.panels[key]
+    if p["hinge"] is None:
+        raise S.AssemblyError(f"{S.label(b.a, key)} has no hinge")
+    if p["hinge"]["with"] in b.panels:
+        was = b.panels[p["hinge"]["with"]]["hinge"]
+        if was is not None:
+            was["with"] = ""
+    p["hinge"]["with"] = other
+    if not other:
+        return
+    q = b.panels.get(other)
+    if other == key or q is None or q["hinge"] is None:
+        raise S.AssemblyError(f"{S.label(b.a, key)} can only open together with another panel on a hinge")
+    if q["hinge"]["with"] not in ("", key):
+        b.panels[q["hinge"]["with"]]["hinge"]["with"] = ""
+    q["hinge"]["with"] = key
+    q["open"] = min(p["open"], q["hinge"]["limit"])
+
+
+def lay_over(b: Build, key: str, clearance: float = 0.0) -> list[str]:
+    """Lift a panel so that it lies on every panel its outline crosses, like a blade or a roof tile. Answers those panels."""
+    from .fit import crossing
+
+    p = b.panels[key]
+    below = [k for k, q in b.panels.items() if k != key and not q["off"] and crossing(b, key, k) is not None]
+    p["lift"] = 0.0
+    inner = layers(p)[1]
+    p["lift"] = max(0.0, max((layers(b.panels[k])[0] for k in below), default=inner) + clearance - inner)
+    return below
 
 
 def ruler(b: Build | None, p, q, r=None) -> dict:

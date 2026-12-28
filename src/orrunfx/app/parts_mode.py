@@ -97,7 +97,7 @@ class PartsMode(DrawMode):
         self.tool = "panel"
         self.picked: list[str] = []
         self.over: str | None = None  # the part under the mouse
-        self.set: dict[str, Any] = {"t": 0.005, "corner": 0.012, "style": "round", "side": "in", "material": "steel", "edge": 0.0008,
+        self.set: dict[str, Any] = {"t": 0.005, "lift": 0.0, "slope": 0.0, "corner": 0.012, "style": "round", "side": "in", "material": "steel", "edge": 0.0008,
                                     "size": "M6", "head": "countersunk", "sink": 0.0, "spacing": 0.085, "w": 0.05, "depth": 0.012,
                                     "limit": 110.0, "snap": True, "step": 0.0}  # what new parts get
         self.turn = 0.0  # degrees a new panel or a cut is turned
@@ -335,8 +335,10 @@ class PartsMode(DrawMode):
         M = np.eye(4)
         panel = b.held[owner]["panel"] if kind == "bolt" and owner in b.held else owner
         d = self.drag or {}
-        if d.get("what") == "swing" and d["part"] == panel and kind != "leaf":
-            M = b.swing(panel, d["now"]) @ np.linalg.inv(b.swing(panel))
+        if d.get("what") == "swing" and kind != "leaf" and panel in b.panels:
+            h = b.panels[panel]["hinge"]
+            if panel == d["part"] or h is not None and h["with"] == d["part"]:  # double doors open together
+                M = b.swing(panel, min(d["now"], h["limit"])) @ np.linalg.inv(b.swing(panel))
         if self.apart and not self.alone:  # a part on its own is whole, its hinges on it
             if self._offsets is None:
                 self._offsets = spread(b, self.apart)

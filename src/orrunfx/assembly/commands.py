@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 PARTS_COMMANDS = ("parts_add", "parts_panel", "parts_split", "parts_bolt", "parts_bolt_ring", "parts_rib", "parts_ribs_behind", "parts_hinge",
-                  "parts_open", "parts_set", "parts_move", "parts_remove", "parts_mirror", "parts_list", "parts_check", "parts_fix",
+                  "parts_open", "parts_set", "parts_lay_over", "parts_move", "parts_remove", "parts_mirror", "parts_list", "parts_check", "parts_fix",
                   "parts_ruler")  # fmt: skip
 PARTS_READS = ("parts_list", "parts_check", "parts_ruler")
 
@@ -152,7 +152,7 @@ class PartsCommands:
 
         key = self._parts_edit(node, "add a bolt", change)
         h = self._parts_build(node).held[key]
-        return {"part": key, "holds": [k for k in (h["panel"], *h["ribs"]) if k]}
+        return {"part": key, "holds": [k for k in (h["panel"], *h["under"], *h["ribs"]) if k]}
 
     def parts_bolt_ring(self, node: str, part: str, spacing: float = 0.085, count: int = 0, edges: list | None = None, size: str = "M6",
                         head: str = "countersunk", sink: float = 0.0) -> dict:
@@ -196,9 +196,11 @@ class PartsCommands:
 
         return {"parts": self._parts_edit(node, "ribs behind the panels", change)}
 
-    def parts_hinge(self, node: str, part: str, edge: int | None = None, at: list | None = None, limit: float = 110.0, off: bool = False) -> dict:
+    def parts_hinge(self, node: str, part: str, edge: int | None = None, at: list | None = None, limit: float = 110.0, off: bool = False,
+                    together: str | None = None) -> dict:
         """Hang panel ``part`` on one of its edges (by number, or the one nearest ``at``) so it opens up to ``limit`` degrees;
-        ``off`` takes the hinge away. The hinge has to lie on a straight edge. The bolts that held the panel go."""
+        ``off`` takes the hinge away. The hinge has to lie on a straight edge. The bolts that held the panel go.
+        ``together``: another hinged panel that opens with it, as double doors do ("" for each on its own)."""
         from . import edit as E
 
         def change(b):
@@ -214,18 +216,23 @@ class PartsCommands:
             elif isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < len(b.panels[part]["corners"]):
                 raise _err(f"{part} has edges 0 to {len(b.panels[part]['corners']) - 1}")
             E.set_hinge(b, part, i, limit)
+            if together is not None and not off:
+                E.together(b, part, together)
             return i
 
         return {"part": part, "edge": self._parts_edit(node, f"{'unhinge' if off else 'hinge'} {part}", change)}
 
     def parts_open(self, node: str, part: str, angle: float) -> dict:
-        """Open a hinged panel to ``angle`` degrees (0 shuts it; at most its limit)."""
+        """Open a hinged panel to ``angle`` degrees (0 shuts it; at most its limit), and the one that opens together with it."""
 
         def change(b):
             p = b.panels.get(part)
             if p is None or p["hinge"] is None:
                 raise _err(f"{part!r} is no panel on a hinge")
             p["open"] = float(np.clip(angle, 0.0, p["hinge"]["limit"]))
+            pair = b.panels.get(p["hinge"]["with"])
+            if pair is not None:
+                pair["open"] = float(np.clip(angle, 0.0, pair["hinge"]["limit"]))
             return p["open"]
 
         return {"part": part, "open": self._parts_edit(node, f"open {part}", change)}
@@ -248,6 +255,24 @@ class PartsCommands:
 
         self._parts_edit(node, f"change {', '.join(values)}", change)
         return {"parts": list(parts)}
+
+    def parts_lay_over(self, node: str, part: str, clearance: float = 0.0) -> dict:
+        """Lift panel ``part`` so that it lies on top of every panel its outline crosses, as overlapping hull plates or roof tiles
+        do, ``clearance`` metres above them. Bolts through both hold both. parts_set lift 0 puts it back."""
+        from . import edit as E
+
+        if isinstance(clearance, bool) or not isinstance(clearance, (int, float)) or not 0 <= clearance <= 1:
+            raise _err("clearance must be from 0 to 1 m")
+
+        def change(b):
+            if part not in b.panels:
+                raise _err(f"no panel {part!r}")
+            below = E.lay_over(b, part, float(clearance))
+            if not below:
+                raise _err(f"{part} crosses no other panel: draw it over the edge of one first")
+            return below
+
+        return {"part": part, "over": self._parts_edit(node, f"lay {part} over", change)}
 
     def parts_move(self, node: str, part: str, to: list, edge: int | None = None, alone: bool = False) -> dict:
         """Move a bolt (its holes go with it), a rib (its middle), or edge number ``edge`` of a panel to go through ``to``. A
@@ -319,7 +344,7 @@ class PartsCommands:
         b = self._parts_build(node)
         held = b.held
         return {"gap": b.a["gap"], "fit": b.a["fit"], "panels": b.a["panels"], "ribs": b.a["ribs"],
-                "bolts": [{**x, "holds": [k for k in (held[x["id"]]["panel"], *held[x["id"]]["ribs"]) if k], "long": b.bolt_length(x)}
+                "bolts": [{**x, "holds": [k for k in (held[x["id"]]["panel"], *held[x["id"]]["under"], *held[x["id"]]["ribs"]) if k], "long": b.bolt_length(x)}
                           for x in b.a["bolts"]]}
 
     def parts_check(self, node: str, swing: bool = True) -> dict:

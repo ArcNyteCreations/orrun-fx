@@ -35,7 +35,7 @@ def middle(b: Build, key: str, spacing: float) -> tuple[np.ndarray, np.ndarray]:
     from scipy.spatial import Delaunay
 
     g, hull = b.regions[key], b.hull
-    rim = _rim(b, key, spacing)
+    rim = _rim(b, key, (0.5 * sum(layers(b.panels[key])),), spacing)
     u, v = (np.arange(-h, h, spacing) + 0.5 * spacing for h in g.half[:2])
     q = np.stack(np.meshgrid(u, v), -1).reshape(-1, 2)
     x = E.drop(hull, g.centre + g.half[2] * g.axes[:, 2] + q @ g.axes[:, :2].T, g.axes[:, 2])
@@ -113,10 +113,11 @@ def to_physical(b: Build, prefix: str = "") -> PhysicalModel:
                                         pass_through=True))
     for x in b.a["bolts"]:
         h = b.held[x["id"]]
-        if not h["panel"] or not h["ribs"] or b.panels[h["panel"]]["off"]:
+        behind = [k for k in (*h["under"], *h["ribs"]) if k in b.ribs or not b.panels[k]["off"]]
+        if not h["panel"] or not behind or b.panels[h["panel"]]["off"]:
             continue  # it holds nothing: the fit check says so
-        for rib in h["ribs"]:
-            out.waiting.append(Joint(name=f"{prefix}{x['id']}+{rib}", a=prefix + h["panel"], b=prefix + rib, kind="bolt", fasteners=1,
+        for k in behind:
+            out.waiting.append(Joint(name=f"{prefix}{x['id']}+{k}", a=prefix + h["panel"], b=prefix + k, kind="bolt", fasteners=1,
                                      point=tuple(map(float, h["at"])), axis=tuple(map(float, h["n"])), break_force=bolt_force(x["size"]),
                                      pass_through=True))
     for k, p in b.panels.items():

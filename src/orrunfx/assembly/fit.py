@@ -7,12 +7,14 @@ out, a fix (``repair``)."""
 
 from __future__ import annotations
 
+import copy
+
 import numpy as np
 
 from ..fields.model import FieldModel
 from . import edit as E
 from . import spec as S
-from .build import Build, layers, normals, on_hull
+from .build import BARREL, LIFT, Build, layers, normals, on_hull, slope_from
 
 CLOSE = 0.0001  # m: a gap this near the set one is right
 TOUCH = 0.00005  # m: parts deeper in each other than this are in the way
@@ -23,36 +25,72 @@ def mm(x: float) -> str:
     return f"{1000.0 * x:.1f} mm"
 
 
-def _rim(b: Build, key: str, step: float = 0.004) -> np.ndarray:
-    """Points on a panel's sides, half way through its thickness."""
-    g, hull = b.regions[key], b.hull
-    pts = np.asarray(b.panels[key]["corners"], float)
-    outer, inner = layers(b.panels[key])
+def _rim(b: Build, key: str, levels=None, step: float = 0.004) -> np.ndarray:
+    """Points on a panel's sides at these heights off the hull; by default at the one where its gap is measured: half way
+    through, or where sloped sides begin."""
+    g, hull, p = b.regions[key], b.hull, b.panels[key]
+    pts = np.asarray(p["corners"], float)
+    lean, start = np.tan(np.radians(p["slope"])), slope_from(p)
+    if levels is None:
+        levels = [start if lean else 0.5 * sum(layers(p))]
     out = []
     for i in range(len(pts)):
         a, c = pts[i], pts[(i + 1) % len(pts)]
         n = max(8, int(np.linalg.norm(c - a) / step))
-        x = on_hull(hull, a + (np.arange(n) + 0.5)[:, None] / n * (c - a))
-        x = x + 0.5 * (outer + inner) * normals(hull, x)
-        x = x - ((x @ g.m[i]) - g.c[i])[:, None] * g.m[i]
-        out.append(x[g.depth(x) > -1e-6])
+        at = on_hull(hull, a + (np.arange(n) + 0.5)[:, None] / n * (c - a))
+        up = normals(hull, at)
+        for h in levels:
+            x = at + h * up
+            x = x - ((x @ g.m[i]) - g.c[i])[:, None] * g.m[i]
+            less = lean * max(0.0, start - h)
+            x = x - less * g.m[i]
+            out.append(x[g.depth(x) > less - 1e-6])
     return np.concatenate(out)
 
 
 def _faces(b: Build, key: str, step: float = 0.012) -> np.ndarray:
     """Points all over a panel: its sides at both faces, and across them."""
-    rim, hull, g = _rim(b, key), b.hull, b.regions[key]
-    outer, inner = layers(b.panels[key])
-    n = normals(hull, on_hull(hull, rim))
-    mid = 0.5 * (outer + inner)
-    sides = [rim + (d - mid) * n for d in (outer, mid, inner)]
+    hull, g, p = b.hull, b.regions[key], b.panels[key]
+    outer, inner = layers(p)
     u = np.arange(-g.half[0], g.half[0], step)
     v = np.arange(-g.half[1], g.half[1], step)
     q = np.stack(np.meshgrid(u, v), -1).reshape(-1, 2)
     x = E.drop(hull, g.centre + g.half[2] * g.axes[:, 2] + q @ g.axes[:, :2].T, g.axes[:, 2])
-    x = x[g.depth(x) > 0]
+    deep = g.depth(x)
     n = normals(hull, x)
-    return np.concatenate([*sides, x + outer * n, x + inner * n])
+    under = deep > np.tan(np.radians(p["slope"])) * (slope_from(p) - inner)
+    return np.concatenate([_rim(b, key, (outer, 0.5 * (outer + inner), inner)), (x + outer * n)[deep > 0], (x + inner * n)[under]])
+
+
+def slope_to_clear(b: Build, key: str, other: str) -> float | None:
+    """The least edge slope (whole half degrees) that lets a hinged panel swing past ``other``, alone and, for two doors that
+    meet, opened together; None where no slope helps. The inner corner of a thick door swings wide of its outer one."""
+    pair = b.panels[other]["hinge"] is not None
+    p = b.panels[key]
+    at, d, n, _ = b.axis(key)
+    way = np.cross(n, d)
+    g = b.regions[key]
+    far = int(np.argmax(g.m @ way))
+    ends = on_hull(b.hull, [p["corners"][far], p["corners"][(far + 1) % len(p["corners"])]])
+    wide = float(np.max((ends - at) @ way)) - 0.5 * b.a["gap"]
+    room = b.a["gap"] * (0.5 if pair else 1.0)
+    (outer, inner), start = layers(p), slope_from(p)
+    pivot = outer + LIFT + BARREL
+    s = np.linspace(start, inner, 65)[1:]
+    past = (wide + room) ** 2 - (pivot - s) ** 2
+    if g.m[far] @ way < 0.5 or past.min() <= 0:
+        return None
+    lean = np.degrees(np.arctan(np.max((wide - np.sqrt(past)) / (start - s))))
+    slope = max(p["slope"], np.ceil(2.0 * lean + 0.2) / 2.0)
+    if not p["slope"] < slope <= 45.0:
+        return None
+    a = copy.deepcopy(b.a)
+    for k in (key, other) if pair else (key,):
+        S.find(a, k)[1]["slope"] = float(slope)
+    trial = Build(b.hull, a)
+    if any(swings(trial, key, pair=q)["hits"] is not None for q in (("", other) if pair else ("",))):
+        return None
+    return float(slope)
 
 
 def _skin(f: FieldModel, cell: float = 0.001) -> np.ndarray:
@@ -68,8 +106,19 @@ def _close(a, b, pad: float) -> bool:
     return bool(np.linalg.norm(a.centre - b.centre) < np.linalg.norm(a.half) + np.linalg.norm(b.half) + pad)
 
 
+def crossing(b: Build, k: str, q: str) -> np.ndarray | None:
+    """A point of the hull where the outlines of two panels lie over each other, or None."""
+    for one, other in ((k, q), (q, k)):
+        x = on_hull(b.hull, _rim(b, one))
+        d = b.regions[other].depth(x)
+        if d.max() > 1e-4:
+            return x[np.argmax(d)]
+    return None
+
+
 def gaps(b: Build) -> list[dict]:
-    """The measured gap of each pair of neighbours: {a, b, gap, ok, at}. Overlapping panels have a negative one."""
+    """The measured gap of each pair of neighbours: {a, b, gap, ok, at}. Panels that run into each other have a negative one;
+    where one lies over the other ("over") it is the room between their faces, and none is needed."""
     out = []
     keys = [k for k, p in b.panels.items() if not p["off"]]
     reach = 3.0 * max(b.a["gap"], 0.001)
@@ -79,6 +128,11 @@ def gaps(b: Build) -> list[dict]:
         for q in keys[i + 1:]:
             if not _close(b.regions[k], b.regions[q], reach):
                 continue
+            (o1, i1), (o2, i2) = layers(b.panels[k]), layers(b.panels[q])
+            room = max(i1 - o2, i2 - o1)
+            if room > -1e-6 and (at := crossing(b, k, q)) is not None:
+                out.append({"a": k, "b": q, "gap": max(room, 0.0), "ok": True, "over": True, "at": at.tolist()})
+                continue
             d1, d2 = solid[q].distance(rims[k]), solid[k].distance(rims[q])
             at, d = (rims[k][np.argmin(d1)], d1.min()) if d1.min() <= d2.min() else (rims[q][np.argmin(d2)], d2.min())
             if d <= reach:
@@ -86,36 +140,46 @@ def gaps(b: Build) -> list[dict]:
     return out
 
 
-def swings(b: Build, key: str, turn: float = TURN) -> dict:
+def swings(b: Build, key: str, turn: float = TURN, pair: str | None = None) -> dict:
     """A hinged panel opened to its limit against all that stays: {"clear": deg it opens freely, "hits": the part it meets or
-    None, "at"}."""
+    None, "at"}. The panel it opens together with (``pair``, or the one its hinge names) opens by the same angle."""
     p = b.panels[key]
+    pair = p["hinge"]["with"] if pair is None else pair
+    if pair and b.panels[pair]["off"]:
+        pair = ""
     limit = p["hinge"]["limit"]
     own, leaf = b.hinge(key)
     pts = np.concatenate([_faces(b, key), _skin(own)])
-    still: list[tuple[str, FieldModel]] = [(k, b.solid(k)) for k, q in b.panels.items() if k != key and not q["off"]]
+    still: list[tuple[str, FieldModel]] = [(k, b.solid(k)) for k, q in b.panels.items() if k not in (key, pair) and not q["off"]]
     still += [(k, b.solid(k)) for k in b.ribs] + [(key, leaf)]
     for q in b.panels:
         if q != key and b.panels[q]["hinge"] is not None and not b.panels[q]["off"]:
-            still += [(q, f) for f in b.hinge(q)]
+            still += [(q, f) for f in b.hinge(q)[q == pair:]]
     from .build import whole
 
     bolts = [x for x in b.pieces() if x.kind == "bolt"]
     if bolts:
         still.append(("bolts", whole("bolts", bolts)))
     boxes = [(k, f, *f.bounds()) for k, f in still]
+    along = [(pair, f, *f.bounds()) for f in (b.solid(pair), b.hinge(pair)[0])] if pair else []
     angles = np.unique(np.concatenate([np.arange(0.0, min(5.0, limit), 0.5), np.arange(0.0, limit, turn), [limit]]))
     clear = 0.0
     for deg in angles:
         M = b.swing(key, float(deg))
         x = pts @ M[:3, :3].T + M[:3, 3]
-        for k, f, lo, hi in boxes:
-            near = x[np.all((x > lo - 0.001) & (x < hi + 0.001), 1)]
+        y = x
+        if pair:  # as the other door sees it, itself turned
+            Q = np.linalg.inv(b.swing(pair, min(float(deg), b.panels[pair]["hinge"]["limit"])))
+            y = x @ Q[:3, :3].T + Q[:3, 3]
+        for i, (k, f, lo, hi) in enumerate(boxes + along):
+            z = y if i >= len(boxes) else x
+            on = np.all((z > lo - 0.001) & (z < hi + 0.001), 1)
+            near = z[on]
             if not len(near):
                 continue
             d = f.distance(near)
             if d.min() < -TOUCH:
-                at = near[np.argmin(d)]
+                at = x[on][np.argmin(d)]
                 if k == "bolts":
                     k = min(b.held, key=lambda h: float(np.linalg.norm(b.held[h]["at"] - at)))
                 return {"clear": clear, "hits": k, "deg": float(deg), "at": at.tolist()}
@@ -152,14 +216,14 @@ def check(b: Build, swing: bool = True) -> dict:
             say("loose bolt", x["id"], "A bolt goes through no panel", h["at"], "Remove it")
             continue
         by_panel[h["panel"]].append(x)
-        if not h["ribs"]:
+        if not h["ribs"] and not h["under"]:
             say("no rib", x["id"], f"A bolt in {name(h['panel'])} reaches nothing behind it", h["at"], "Move it to the rib" if b.ribs else "Remove it")
             continue
         if h["edge"] < 1.3 * d:
             say("near edge", x["id"], f"A bolt sits {mm(h['edge'])} from the edge of {name(h['panel'])}; it needs {mm(1.3 * d)}", h["at"], "Move it in")
         if x["length"] > 0:
             top = layers(b.panels[h["panel"]])[0]
-            need = min(top - b.tops[r] for r in h["ribs"]) + d - (x["sink"] if x["head"] != "countersunk" else 0.0)
+            need = min([top - b.tops[r] for r in h["ribs"]] or [top - layers(b.panels[q])[0] for q in h["under"]]) + d - (x["sink"] if x["head"] != "countersunk" else 0.0)
             if x["length"] < need:
                 say("short", x["id"], f"A {mm(x['length'])} bolt in {name(h['panel'])} is too short: it needs {mm(need)}", h["at"], "Set its length by itself")
     at = np.array([b.held[x["id"]]["at"] for x in a["bolts"]]).reshape(-1, 3)
@@ -178,7 +242,7 @@ def check(b: Build, swing: bool = True) -> dict:
             say("thin", k, f"{name(k)} is {mm(p['t'])} thick; its bolt heads need {mm(deep)}", mid, "Use smaller bolts")
         for r in b.ribs:
             low = layers(p)[1] - b.tops[r]
-            over = b.regions[r].depth(np.array([b.held[x["id"]]["at"] for x in by_panel[k]]).reshape(-1, 3))
+            over = b.regions[r].depth(np.array([b.held[x["id"]]["at"] for x in by_panel[k] if not b.held[x["id"]]["under"]]).reshape(-1, 3))
             if np.any(over > 0) and low > 0.0005:
                 say("off rib", k, f"{name(k)} stands {mm(low)} off {name(r)}: a thicker panel sits on the same rib", mid, "Match the thickness", other=r)
                 break
@@ -188,6 +252,14 @@ def check(b: Build, swing: bool = True) -> dict:
             continue
         s = turned[k] = swings(b, k)
         if s["hits"] is not None:
+            twin = next((f["slope"] for f in found if f["kind"] == "slope" and (f["part"], f["other"]) == (s["hits"], k)), None)
+            slope = twin if twin is not None or s["hits"] not in b.panels or s["hits"] == k else slope_to_clear(b, k, s["hits"])
+            if slope is not None:
+                q = s["hits"]
+                both = b.panels[q]["hinge"] is not None
+                say("slope", k, f"{name(k)} hits {name(q)} at {s['deg']:.0f}°: its thick edge needs a slope to swing past", s["at"],
+                    f"Slope {'both' if both else 'its'} edges by {slope:g}°", other=q if both else "", slope=slope)
+                continue
             what = "its own hinge" if s["hits"] == k else name(s["hits"])
             say("swing", k, f"{name(k)} hits {what} at {s['deg']:.0f}°", s["at"], f"Stop it at {s['clear']:.0f}°" if s["clear"] >= 1 else "", limit=s["clear"])
     return {"gaps": pairs, "swings": turned, "findings": found}
@@ -223,6 +295,9 @@ def repair(b: Build, f: dict) -> None:
         except S.AssemblyError:  # nothing behind it yet: its ribs too
             E.ribs_behind(b, [k])
             E.ring(Build(b.hull, a), k)
+    elif kind == "slope":
+        for q in filter(None, (k, f["other"])):
+            b.panels[q]["slope"] = max(b.panels[q]["slope"], f["slope"])
     elif kind == "swing":
         p = b.panels[k]
         p["hinge"]["limit"] = max(1.0, float(f["limit"]))

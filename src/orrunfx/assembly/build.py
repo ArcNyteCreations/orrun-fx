@@ -64,6 +64,11 @@ class Piece:
     thick: float = 0.0  # of a panel or rib: its cells are finer than this
 
 
+def slope_from(p: dict) -> float:
+    """The height off the hull where a panel's sides begin to lean in: under the bevel of its outer face."""
+    return layers(p)[0] - min(p["edge"], 0.45 * p["t"])
+
+
 def turn_to(n, x=None) -> np.ndarray:
     """A frame (columns x, y, z) whose z is ``n``, and x as near ``x`` as it goes."""
     n = np.asarray(n, float) / np.linalg.norm(n)
@@ -75,9 +80,9 @@ def turn_to(n, x=None) -> np.ndarray:
 
 
 def euler(R: np.ndarray) -> list[float]:
-    from scipy.spatial.transform import Rotation
+    from ..fields.core.gesture import _euler_xyz
 
-    return [float(v) for v in Rotation.from_matrix(R).as_euler("xyz", degrees=True)]
+    return _euler_xyz(R)
 
 
 def place(R: np.ndarray, at) -> np.ndarray:
@@ -114,9 +119,10 @@ def normals(hull: FieldModel, x) -> np.ndarray:
 
 
 def layers(p: dict) -> tuple[float, float]:
-    """(outer, inner) face of a panel as distances from the hull (Solidify's Offset)."""
+    """(outer, inner) face of a panel as distances from the hull (Solidify's Offset, and how far it is lifted off)."""
     t = p["t"]
-    return {"in": (0.0, -t), "centre": (0.5 * t, -0.5 * t), "out": (t, 0.0)}[p["side"]]
+    outer = {"in": 0.0, "centre": 0.5 * t, "out": t}[p["side"]] + p["lift"]
+    return outer, outer - t
 
 
 def kept(name: str, nodes: dict, root: str, own: dict | None = None) -> FieldModel:
@@ -196,7 +202,7 @@ class Build:
             m = np.stack([side, -side, -ta, tb])
             c = np.array([side @ a + 0.5 * r["w"], -(side @ a) + 0.5 * r["w"], -(ta @ a), tb @ b])
             w = 0.5 * r["w"] * side
-            out[k] = self._box(np.stack([a - w, b - w, b + w, a + w]), m, c, b - a, 0.002, r["depth"] + 0.06)
+            out[k] = self._box(np.stack([a - w, b - w, b + w, a + w]), m, c, b - a, 0.002 + max((p["lift"] + p["t"] for p in self.a["panels"] if p["lift"]), default=0.0), r["depth"] + 0.06)
         return out
 
     @functools.cached_property
@@ -213,8 +219,8 @@ class Build:
 
     @functools.cached_property
     def held(self) -> dict[str, dict]:
-        """Of each bolt: the panel it goes through, the ribs it reaches, where it stands (the panel's outer face) and
-        the outward normal there."""
+        """Of each bolt: the panel under its head, the panels that one lies over, the ribs it reaches, where it stands (the
+        panel's outer face) and the outward normal there."""
         out: dict[str, dict] = {}
         bolts = self.a["bolts"]
         if not bolts:
@@ -224,9 +230,9 @@ class Build:
         inside = {k: g.depth(at) for k, g in self.regions.items()}
         for i, b in enumerate(bolts):
             over = [k for k in self.panels if inside[k][i] > 0]
-            p = max(over, key=lambda k: inside[k][i]) if over else None
+            p = max(over, key=lambda k: (round(layers(self.panels[k])[0], 6), inside[k][i])) if over else None
             top = layers(self.panels[p])[0] if p else 0.0
-            out[b["id"]] = {"panel": p, "ribs": [k for k in self.ribs if inside[k][i] > 0], "at": at[i] + top * n[i], "n": n[i],
+            out[b["id"]] = {"panel": p, "under": [k for k in over if k != p], "ribs": [k for k in self.ribs if inside[k][i] > 0], "at": at[i] + top * n[i], "n": n[i],
                             "edge": float(inside[p][i]) if p else 0.0}
         return out
 
@@ -242,11 +248,24 @@ class Build:
             got.append(f"{name}{tag}")
         return got[0], got[1]
 
-    def _cut(self, nodes: dict, g: Region, radius: float, style: str) -> tuple[str, str]:
-        """The outline as a prism with its corners rounded or cut off, and the box that ends it."""
+    def _cut(self, nodes: dict, g: Region, radius: float, style: str, p: dict | None = None) -> tuple[str, str]:
+        """The outline as a prism with its corners rounded or cut off, and the box that ends it. The sides of a panel ``p``
+        with an edge slope lean in from ``slope_from`` down, so the gap at the face stays as set."""
         kids = []
+        lean = np.tan(np.radians(p["slope"])) if p else 0.0
         for i in range(len(g.m)):
-            nodes[f"edge{i}"] = {"kind": "halfspace", "normal": g.m[i].tolist(), "offset": float(g.c[i])}
+            m, c = g.m[i], g.c[i]
+            if lean:
+                a, b = (np.asarray(p["corners"][j % len(p["corners"])], float) for j in (i, i + 1))
+                at = on_hull(self.hull, 0.5 * (a + b))
+                n = normals(self.hull, at)[0]
+                at = at[0] + slope_from(p) * n
+                n = n - (n @ m) * m
+                n /= np.linalg.norm(n)
+                m = m - lean * n
+                c = (c - lean * (at @ n)) / np.linalg.norm(m)
+                m = m / np.linalg.norm(m)
+            nodes[f"edge{i}"] = {"kind": "halfspace", "normal": m.tolist(), "offset": float(c)}
             kids.append(f"edge{i}")
         nodes["outline"] = {"kind": "intersect", "children": kids}
         if radius > 0:
@@ -263,7 +282,7 @@ class Build:
             kinds.setdefault(json.dumps([b["size"], b["head"], b["sink"]]), []).append(b)
         out = []
         thick = [p["t"] for p in self.a["panels"]] + [r["depth"] for r in self.a["ribs"]]
-        long = max(0.1, 3.0 * max(thick, default=0.0))
+        long = max(0.1, 3.0 * max(thick, default=0.0)) + 2.0 * max((p["lift"] for p in self.a["panels"]), default=0.0)
         for j, (kind, some) in enumerate(sorted(kinds.items())):
             size, head, sink = json.loads(kind)
             s, i = S.SIZES[size], S.FITS.index(self.a["fit"])
@@ -305,7 +324,7 @@ class Build:
         if key in self.panels:
             p = self.panels[key]
             top, bottom = self._layer(nodes, "", *layers(p))
-            outline, box = self._cut(nodes, g, p["corner"], p["style"])
+            outline, box = self._cut(nodes, g, p["corner"], p["style"], p)
             nodes["face"] = {"kind": "intersect", "children": [outline, top]}
             if p["edge"] > 0:
                 nodes["face"].update(blend="round" if p["style"] == "round" else "chamfer", radius=float(min(p["edge"], 0.45 * p["t"])))
@@ -331,6 +350,7 @@ class Build:
         h = self.held[b["id"]]
         t = self.panels[h["panel"]]["t"] if h["panel"] else 0.005
         ribs = [layers(self.panels[h["panel"]])[0] - self.tops[k] + self.ribs[k]["depth"] if h["panel"] else self.ribs[k]["depth"] for k in h["ribs"]]
+        ribs = ribs or [layers(self.panels[h["panel"]])[0] - layers(self.panels[k])[1] + 0.003 for k in h["under"]]
         return float(np.ceil(1000.0 * (min(ribs, default=t + 0.003) + 0.001 - (b["sink"] if b["head"] != "countersunk" else 0.0))) / 1000.0)
 
     def bolt(self, size: str, head: str, sink: float, length: float) -> FieldModel:

@@ -2388,10 +2388,11 @@ def field_bevel_edit(node: str, origin: list, direction: list, width: float | No
     [group: fields; changes the scene (undoable)]
     """
 
-def field_bevel_all(node: str, width: float, kind: str = 'chamfer') -> dict:
+def field_bevel_all(node: str, width: float, kind: str = 'chamfer', angle: float = 0.0) -> dict:
     """
     Bevel every edge of ``node``'s field at once: ``kind`` chamfer or round for the outside edges, chamfer_inside
-    or fillet for the inside corners, ``width`` metres. A Field Filter after ``node`` (wires and display move
+    or fillet for the inside corners, chamfer_corners for the points where edges meet alone, ``width`` metres. Flat bevels
+    leave edges that turn by less than ``angle`` degrees as they are. A Field Filter after ``node`` (wires and display move
     along). One undo step.
 
     [group: fields; changes the scene (undoable)]
@@ -2535,7 +2536,7 @@ def field_edit_op(node: str, op: str, target: str | list, value=None, at: int | 
     Add one Edit mode op on a named feature of ``node``'s field: move (a face along its normal by
     ``value`` m, or a part by [x, y, z]), rotate (a part by [x, y, z] degrees about its centre or
     ``pivot``), scale (a part by [x, y, z] factors), extrude (a flat face by ``value`` m; negative cuts a
-    pocket), inset (``thickness`` m in from the face's border, then ``value`` m out or in), bevel (an edge,
+    pocket), inset (``thickness`` m in from the face's border, below 0 outwards, then ``value`` m out or in), bevel (an edge,
     radius ``value``, ``profile`` round/chamfer/smooth/curve, ``segments`` 0 = exact, ``shape`` 0-1 for
     curve), loopcut (across a box edge: ``count`` cuts, ``slide`` -1..1), rip (open a blended seam), fill
     (Grid Fill: close the hole a cutter made), delete (a part), knife on a flat face (``path`` [[x, y, z], ...]
@@ -3265,17 +3266,18 @@ def parts_ribs_behind(node: str, parts: list | None = None, w: float = 0.05, dep
     [group: parts; changes the scene (undoable)]
     """
 
-def parts_hinge(node: str, part: str, edge: int | None = None, at: list | None = None, limit: float = 110.0, off: bool = False) -> dict:
+def parts_hinge(node: str, part: str, edge: int | None = None, at: list | None = None, limit: float = 110.0, off: bool = False, together: str | None = None) -> dict:
     """
     Hang panel ``part`` on one of its edges (by number, or the one nearest ``at``) so it opens up to ``limit`` degrees;
     ``off`` takes the hinge away. The hinge has to lie on a straight edge. The bolts that held the panel go.
+    ``together``: another hinged panel that opens with it, as double doors do ("" for each on its own).
 
     [group: parts; changes the scene (undoable)]
     """
 
 def parts_open(node: str, part: str, angle: float) -> dict:
     """
-    Open a hinged panel to ``angle`` degrees (0 shuts it; at most its limit).
+    Open a hinged panel to ``angle`` degrees (0 shuts it; at most its limit), and the one that opens together with it.
 
     [group: parts; changes the scene (undoable)]
     """
@@ -3339,6 +3341,17 @@ def parts_ruler(start: list, end: list, third: list | None = None, node: str = '
     a ``third`` point, the angle at ``end``.
 
     [group: parts; reads only]
+    """
+
+
+# --- other -----------------------------------------------------------------------------------------------
+
+def parts_lay_over(node: str, part: str, clearance: float = 0.0) -> dict:
+    """
+    Lift panel ``part`` so that it lies on top of every panel its outline crosses, as overlapping hull plates or roof tiles
+    do, ``clearance`` metres above them. Bolts through both hold both. parts_set lift 0 puts it back.
+
+    [group: other; changes the scene (undoable)]
     """
 
 
