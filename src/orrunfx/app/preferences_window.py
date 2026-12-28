@@ -50,7 +50,7 @@ CONTEXT_WORDS = {
     "graph_editor": "Graph Editor", "pattern": "Pattern", "spreadsheet": "Spreadsheet", "outliner": "Object List", "palette": "Search",
 }
 COLOUR_GROUPS = {"bg": "Background", "text": "Text", "border": "Borders", "accent": "Accent", "state": "States", "button": "Buttons", "socket": "Node Sockets",
-                 "wire": "Node Wires", "node": "Nodes", "glass": "Glass", "rim": "Glass Rims", "axis": "Axes"}
+                 "wire": "Node Wires", "node": "Nodes", "panel": "Panels", "card": "Boxes", "slider": "Sliders", "axis": "Axes"}
 
 
 class _NoWheel(QObject):
@@ -266,7 +266,7 @@ class Colours(QWidget):
             back.setVisible(key in own)
 
 
-class KeyBox(DLG.GlassDialog):
+class KeyBox(DLG.StageDialog):
     """Press the new key of an action. A key that is taken is named and not accepted."""
 
     def __init__(self, parent, k: KM.Key, prefs: P.Preferences):
@@ -442,7 +442,7 @@ class Keymap(QWidget):
             self.put(rid, None)
 
 
-class PreferencesWindow(DLG.GlassDialog):
+class PreferencesWindow(DLG.StageDialog):
     def __init__(self, win, prefs: P.Preferences):
         super().__init__(win, "options")
         self.win, self.prefs = win, prefs

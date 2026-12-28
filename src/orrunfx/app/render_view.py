@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 
 from ..core.render_commands import RENDER_VIEWS
 from ..render import layers as L
-from .glass_tokens import qcolor
+from .stage.paint import colour as qcolor
 from .theme import TOKENS
 from .ui_results import UiResults
 

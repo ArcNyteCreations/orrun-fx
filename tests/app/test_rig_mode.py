@@ -55,7 +55,7 @@ def _contrast(a, b) -> float:
 
 
 def _over(fg: str, bg) -> tuple:
-    from orrunfx.app.stage.glass import colour
+    from orrunfx.app.stage.paint import colour
 
     c = colour(fg)  # a QColor
     a = c.alphaF()

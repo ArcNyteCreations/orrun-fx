@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Paint mode's box (docs/plans/field-painter.md, UI bible v3): a glass box on the Stage's right edge, as the
+"""Paint mode's box (docs/plans/field-painter.md, UI bible v3): a box on the Stage's right edge, as the
 Sculpt box. The brush (tool, colour, the channels it lays down, radius, flow, hardness, tip, mirror), the layer
 stack with folders (top first; each row says its kind, opacity and whether it shows), Add (paint layer, fill,
 folder, smart material, generator mask, image fill, material folder, filter, free materials), detail, Export with presets and AI texture.
@@ -35,7 +35,7 @@ from ..core.params import ParamSpec
 from ..folders import home_dir
 from .paint_mode import CHANNEL_WORDS, DRAWERS, FILL_BY, MOVERS, TIP_WORDS, _srgb_chip
 from .sculpt_mode import col
-from .stage.components import GlassFrame, StageButton, ui_font
+from .stage.components import PanelFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
 from .theme import TOKENS
 from .stage import dialogs as DLG
@@ -95,19 +95,16 @@ class ChipButton(StageButton):
         p.end()
 
 
-class PaintPanel(GlassFrame):
+class PaintPanel(PanelFrame):
     """The Paint mode box. ``sync()`` re-reads the mode and places the box."""
 
     def __init__(self, viewport: QWidget, mode, stage=None):
-        super().__init__("chrome", viewport)
+        super().__init__(viewport)
         self.setObjectName("stagePaintBox")
         self.setFixedWidth(BOX_W + 130)
         self.viewport, self.mode, self.stage = viewport, mode, stage
-        if stage is not None:
-            self.backdrop = stage.backdrop
-            stage.backdrop.panels.append(self)
         lay = QVBoxLayout(self)
-        rim = int(TOKENS["rim.width"]) + 3
+        rim = int(TOKENS["space.2"])
         lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
         lay.setSpacing(int(TOKENS["space.1"]))
         head = QHBoxLayout()
@@ -581,7 +578,7 @@ class PaintPanel(GlassFrame):
         AISetup(self).open()
 
 
-class AISetup(DLG.GlassDialog):
+class AISetup(DLG.StageDialog):
     """Preferences > AI texturing: one backend (a ComfyUI server, an HTTP image endpoint or the optional local
     model). Keys stay in an environment variable; a service on another machine needs the consent tick."""
 

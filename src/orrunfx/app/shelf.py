@@ -153,17 +153,17 @@ class Shelf(QFrame):
     hideRequested = Signal()
 
     def paintEvent(self, e):
-        """Stage: the shelf is one more glass plate (cut corners, steel edge), not a grey rounded box
+        """Stage: the shelf is one more panel, not a grey rounded box
         (judges r12: the Simulate and Cloth shelves looked like another app)."""
         if not _stage():
             return super().paintEvent(e)
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QPainter
 
-        from .stage.glass import paint_glass
+        from .stage.paint import paint_panel
 
         p = QPainter(self)
-        paint_glass(p, QRectF(self.rect()), "plate", cut=8.0)
+        paint_panel(p, QRectF(self.rect()), radius=8.0)
         p.end()
 
     def __init__(self, parent: QWidget | None = None):
@@ -451,7 +451,7 @@ QToolButton#shelfTool:pressed {{ background: {accent}; }}
 def stylesheet(t: dict = TOKENS) -> str:
     out = STYLE.format(border=t["border.strong"], faint=t["text.faint"], dim=t["text.dim"], hi=t["text.hi"],
                        accent=t["accent"], text=t["text"], raised=t["bg.raised"], hover=t["bg.button.hover"])
-    if _stage():  # glass plate painted in paintEvent; square tiles; the current tab's rule is white (cyan = data)
+    if _stage():  # panel painted in paintEvent; square tiles; the current tab's rule is white (cyan = data)
         out += (f"QFrame#shelf {{ background: transparent; border: none; border-radius: 0; }}\n"
                 f"QTabBar#shelfTabs::tab:selected {{ border-bottom: 2px solid {t['text.value']}; }}\n"
                 f"QToolButton#shelfTool {{ border-radius: 0; background: {t['bg.raised']};"

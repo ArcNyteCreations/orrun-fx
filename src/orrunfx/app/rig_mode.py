@@ -47,7 +47,7 @@ STATE_GLYPH = {"ok": "✓", "near limit": "◔", "at limit": "⊣", "open": "○
 
 
 def col(key: str, alpha: float | None = None) -> QColor:
-    from .stage.glass import colour
+    from .stage.paint import colour
 
     c = QColor(colour(str(TOKENS[key])))
     if alpha is not None:
@@ -783,7 +783,7 @@ class RigMode(QObject, BoneTools):
         vx, vy, vw, vh = self.view.view_rect()
         x = min(max(vx + 4.0, at.x() + 10), vx + vw - tw - 4)
         y = min(max(vy + 4.0, at.y() - th - 6), vy + vh - th - 4)
-        p.fillRect(QRectF(x, y, tw, th), col("glass.textbed"))
+        p.fillRect(QRectF(x, y, tw, th), col("bg.panel"))
         p.setBrush(Qt.BrushStyle.NoBrush)  # the outline only: a brush left by the last shape would cover the text
         p.setPen(QPen(col("rig.frame") if strong else col("border.strong"), 1.5 if strong else 1))
         p.drawRect(QRectF(x, y, tw, th))

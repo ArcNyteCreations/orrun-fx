@@ -28,7 +28,7 @@ from PySide6.QtWidgets import (
 
 from ..icons import icon
 from ..theme import TOKENS
-from .glass import colour, paint_glass, round_path
+from .paint import colour, paint_panel, round_path
 
 HEAD = 38  # px of the title row
 EDGE = 7  # px at the border that resize the window
@@ -56,7 +56,7 @@ def dress(box: QDialogButtonBox) -> None:
         main.setDefault(True)
 
 
-class GlassDialog(QDialog):
+class StageDialog(QDialog):
     """A dialog in the app's own frame. Lay it out as any QDialog: the title row is outside its contents."""
 
     def __init__(self, parent: QWidget | None = None, art: str = "", framed: bool = True):
@@ -120,7 +120,7 @@ class GlassDialog(QDialog):
             super().paintEvent(e)
             return
         p = QPainter(self)
-        paint_glass(p, QRectF(self.rect()))
+        paint_panel(p, QRectF(self.rect()))
         p.fillRect(QRectF(1, HEAD - 2, self.width() - 2, 1), colour(str(TOKENS["flat.rule"])))
         p.end()
 
@@ -201,7 +201,7 @@ def words_label(text: str, rich: bool = False) -> QLabel:
     return lab
 
 
-class Message(GlassDialog):
+class Message(StageDialog):
     """A few words and the buttons: ``rows`` is (key, label, "main" | "danger" | "" | "cancel"). ``picked`` is the key pressed."""
 
     def __init__(self, parent, title: str, words: str, rows: list[tuple[str, str, str]], art: str = "info", rich: bool = False):
@@ -263,7 +263,7 @@ def tell(parent, title: str, words: str, rich: bool = False, art: str = "info", 
     return d
 
 
-class NameBox(GlassDialog):
+class NameBox(StageDialog):
     """One line (or a few, ``tall``) of text. ``done_with`` gets it; an empty one can't go ahead unless ``empty``."""
 
     done_with = Signal(str)
@@ -322,7 +322,7 @@ def ask_name(parent, title: str, label: str, text: str = "", go: str = "OK", wor
     return got
 
 
-class NumberBox(GlassDialog):
+class NumberBox(StageDialog):
     def __init__(self, parent, title: str, label: str, value: float, lo: float, hi: float, decimals: int = 2, suffix: str = "", go: str = "Set",
                  words: str = "", step: float | None = None):
         super().__init__(parent, "options")
@@ -365,7 +365,7 @@ def ask_number(parent, title: str, label: str, value: float, lo: float, hi: floa
     return got
 
 
-class ColourDialog(GlassDialog):
+class ColourDialog(StageDialog):
     """Qt's colour picker in the app's frame, with its numbers in sight (the arrows ate them) and nothing chosen yet."""
 
     currentColorChanged = Signal(QColor)
@@ -417,4 +417,4 @@ def at_mouse(d: QWidget) -> None:
     d.move(max(room.left(), min(at.x() - 40, room.right() - d.width())), max(room.top(), min(at.y() - 20, room.bottom() - d.height())))
 
 
-__all__ = ["ColourDialog", "GlassDialog", "Message", "NameBox", "NumberBox", "ask_name", "ask_number", "ask_save", "at_mouse", "choose", "confirm", "dress", "tell"]
+__all__ = ["ColourDialog", "StageDialog", "Message", "NameBox", "NumberBox", "ask_name", "ask_number", "ask_save", "at_mouse", "choose", "confirm", "dress", "tell"]

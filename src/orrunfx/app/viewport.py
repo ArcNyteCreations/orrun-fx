@@ -1696,7 +1696,7 @@ class ViewportControls(ViewPanes):
         return out, near
 
     def paint_field_label(self, p) -> None:
-        """The live dimensions of a field tool drag (BoxCutter-style): a small glass tag beside the cursor."""
+        """The live dimensions of a field tool drag (BoxCutter-style): a small tag beside the cursor."""
         lab = self.field_label
         if not lab:
             return

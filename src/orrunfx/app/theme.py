@@ -86,9 +86,9 @@ TOKENS = {
     # view modes (view_modes.py): Wire's edges and points, Heatmap's grey for objects without the quantity
     "vp.wire": "#c2c2c2", "vp.heat.nodata": "#5c6066",
     "vp.color.fluid": "#8bb3ff",  # Color mode's fluid: periwinkle, clear of signal cyan (owner, 2026-12-14)
-    # ink drawn straight on the stage, no glass under it: the tank's edges (front, back), words under Shader
+    # ink drawn straight on the stage, no panel under it: the tank's edges (front, back), words under Shader
     # Check's spheres and the groom brush. Each preset derives them from its text roles (STAGE_INK); the Light
-    # appearance swaps them for dark ink, while the glass keeps its light text (Gamma phase 5)
+    # appearance swaps them for dark ink
     "vp.tank": "#c2c2c2", "vp.tank.back": "#a8a8a8", "vp.matte": "#000000", "vp.label": "#c2c2c2", "vp.cursor": "#e6e6e6",
     # displayed and template geometry (display / template node flags)
     "geo.display": "#a7b6c9",  # faces of the displayed node
@@ -121,7 +121,7 @@ TOKENS = {
     "tl.marker": "#ffffff",  # .time_marker_selected
     # node editor (space_node)
     "node.back": "#1d1d1d",  # .back over the region colour
-    "node.canvas": "#1d1d1d",  # the fill behind the node network and the pattern canvas (Stage: frosted)
+    "node.canvas": "#1d1d1d",  # the fill behind the node network and the pattern canvas
     "node.grid": "#2a2a2a",  # .grid, lifted for the dot grid
     "node.body": "#303030",  # node backdrop
     "flag.display": "#4fa3ff",  # Houdini's blue display flag
@@ -157,49 +157,16 @@ TOKENS = {
     "radius": 4,  # wcol_*.roundness 0.2 of a 20 px widget
     "radius.area": 6,  # area corners
     # motion
-    "motion.fast": 120,
-    "motion.normal": 180,
     # Stage materials (docs: "Orrun FX design system: Stage"); Classic keeps them for the overlays it shares
     "bg.stage": "#05080c",  # behind the shot
-    "glass.chrome": "rgba(34, 44, 58, 0.55)",  # frost tier 1: rail, title pill, chips, status
-    "glass.plate": "rgba(10, 15, 22, 0.90)",  # frost tier 2: anything holding text you read
-    "glass.blur": 8,  # px, blur of the shot behind tier 1
-    "border.glass": "#6b7686",  # the thin metal edge on every glass surface
     "size.row": 24,  # rows, buttons and top bars
-    "chamfer": 10,  # the one corner cut (top left and bottom right)
-    "chamfer.small": 4,  # chips and buttons
-    "glass.drawer": "rgba(24, 32, 44, 0.84)",  # docked drawers over the shot: the shot still glows through
-    "glass.bed": "rgba(4, 7, 11, 0.55)",  # text beds: rows darken only under the words
-    "frost.chrome": "rgba(6, 7, 8, 0.30)",  # tint over the blurred shot: rail, pill, chips (obsidian: neutral black)
-    "frost.drawer": "rgba(5, 6, 7, 0.42)",  # tint over the blurred shot: drawers (text sits on beds)
-    "glass.menu": "#161e29",  # menus and the search box in Stage: slate glass plate (pop-ups cannot blur the shot)
-    "steel.hi": "#d3dbe4",  # a pale steel tint (the start screen's marks)
+    "panel.edge": "#4a4a4a",  # the thin edge of a panel, and the line between its parts
+    "button.pad": 5,  # px of a button's face above and below its words (the click target stays MIN_TARGET)
     "motion.drawer": 160,  # ms, a drawer sliding in
-    "bg.track": "#1d1d1d",  # the timeline's track (Stage: a glass text bed)
-    # Gamma materials (design bible "Orrun FX design bible (Gamma)", 2026-12-13; values from the v3 mockup
-    # renderer, judges/2026-12-13/design-round/rafe-four/src/page.html design D[11]). Stage reads these; Classic
-    # never draws them.
+    "bg.track": "#1d1d1d",  # the timeline's track
+    # the Stage's own values; Classic never draws them
     "font.label": "Inter, 'Segoe UI Variable Text', 'Segoe UI', sans-serif",  # labels, buttons and headings
     "font.readout": "Inter, 'Segoe UI Variable Text', 'Segoe UI', sans-serif",  # every number
-    "glass.top": "rgba(14, 15, 17, 0.42)",  # the obsidian body over the blurred shot: a touch lighter at the top...
-    "glass.bottom": "rgba(3, 4, 5, 0.58)",  # ...darker at the bottom (bible v3: no blue-grey gradient)
-    "glass.fallback": "rgba(8, 9, 10, 0.97)",  # no blur (first frame, Reduce transparency, a slow GPU): plain tint
-    "glass.textbed": "rgba(3, 4, 5, 0.55)",  # the text bed inside the rim (obsidian: thinner, the dimmed body already carries the words)
-    "glass.textbed.worst": "#1b1c1d",  # the text bed over a pure white shot (obsidian: neutral, no blue-grey) (contrast checks use the worst case)
-    # the glass rim (Rafe's re-judge: glass catching light, never steel; three lines and a pale band)
-    "rim.outer": "rgba(255, 252, 246, 0.58)",  # bright outer line on the lit edges (top, left)
-    "rim.outer.shade": "rgba(168, 186, 201, 0.46)",  # the same line on the edges away from the light: cool, never gone (mockup v4)
-    "rim.dark": "rgba(0, 0, 0, 0.55)",  # a dark line just inside it, so the rim reads over a bright shot
-    "rim.band": "rgba(120, 146, 168, 0.15)",  # the pale band: the thickness of the glass
-    "rim.inner": "rgba(146, 166, 182, 0.42)",  # thin inner line where the band meets the text bed
-    "rim.width": 6,  # px of band on panels; bars and small parts use rim.width.small
-    "rim.width.small": 3,
-    # cut-glass chamfers (top left lit, bottom right in shade): a facet band, its edge line, its inner line
-    "facet.lit": "rgba(236, 236, 240, 0.14)", "facet.lit.edge": "rgba(255, 253, 248, 0.85)",
-    "facet.lit.inner": "rgba(245, 245, 248, 0.28)",
-    "facet.shade": "rgba(230, 230, 236, 0.05)", "facet.shade.edge": "rgba(196, 210, 222, 0.55)",
-    "facet.shade.inner": "rgba(245, 245, 248, 0.12)",
-    "facet.width": 5,
     # Gamma text roles on the bed: value, key, tertiary (hints, units) and the edge of an editable field
     "text.value": "#f2f7fa", "text.key": "#b6c6cf", "text.tertiary": "#9bb0bc", "field.edge": "#8798a4",
     "signal": "#38e0ff",  # cyan: live data only (playhead, cache range, live readouts)
@@ -224,44 +191,25 @@ TOKENS = {
     # a group of settings: a raised box with a soft shadow; a drag slider and its knob (slider_field.py)
     "card": "#3d3d3d", "card.edge": "#484848", "card.shadow": "rgba(0, 0, 0, 0.35)", "field.line": "#545454",
     "slider.track": "#1d1d1d", "slider.fill": "#4772b3", "slider.knob": "#e6e6e6", "slider.knob.edge": "#1d1d1d",
-    # buttons: slabs on the main L, flat inside the view (bible "Controls"). Neutral glass: cyan is live data
-    # only, and amber means "on or focused" (owner, 2026-12-14).
-    "slab.base": "rgba(6, 12, 18, 0.72)", "slab.fill": "rgba(255, 255, 255, 0.05)",
-    "slab.edge": "rgba(235, 245, 255, 0.22)", "slab.top": "rgba(255, 255, 255, 0.12)", "slab.bottom": "rgba(0, 0, 0, 0.30)",
+    # buttons: slabs on the bars, flat on the panels. Cyan is live data only, amber means "on or focused" (owner, 2026-12-14)
+    "slab.base": "rgba(6, 12, 18, 0.72)",
+    "slab.edge": "rgba(235, 245, 255, 0.22)",
     "slab.hover": "rgba(255, 255, 255, 0.10)", "slab.hover.edge": "rgba(235, 245, 255, 0.55)",
-    "slab.down": "rgba(0, 0, 0, 0.45)", "slab.down.top": "#000000", "slab.down.bottom": "rgba(255, 255, 255, 0.15)",
-    # in-view buttons are obsidian: black volcanic glass, polished. A deep body, a curved reflection of the light
-    # above it, cool bounce light along the bottom, a dark outer keyline and a fine lit edge that fades from the
-    # top-left cut (owner, 2026-12-14: "a little bigger than their font", one corner cut)
-    "obsidian.top": "#151b22", "obsidian.bottom": "#030508",
-    "obsidian.reflect": "rgba(225, 238, 255, 0.20)",  # the curved highlight in the upper part of the face
-    "obsidian.bounce": "rgba(120, 150, 205, 0.16)",  # cool light thrown back up along the bottom
-    "obsidian.keyline": "rgba(0, 0, 0, 0.85)", "obsidian.lit": "rgba(255, 255, 255, 0.75)",
-    "obsidian.edge": "rgba(205, 225, 245, 0.16)", "obsidian.hover.edge": "rgba(235, 245, 255, 0.55)",
-    "obsidian.pad": 5,  # px of face above and below the words (the click target stays MIN_TARGET)
-    # the glass catches light: a soft sheen from the top-left that fades out before the middle
-    "glass.sheen": "rgba(222, 214, 245, 0.08)",  # obsidian: a faint violet glare
-    "rim.glint": "rgba(255, 255, 255, 0.95)",  # where the light runs along the polished top and left edges
-    "rim.bevel": "rgba(232, 232, 238, 0.16)",  # the rounded edge of the glass, bright at its lip
+    "slab.down": "rgba(0, 0, 0, 0.45)",
     "flat.rule": "rgba(235, 245, 255, 0.14)", "flat.hover": "rgba(255, 255, 255, 0.08)",
-    "flat.hover.edge": "rgba(235, 245, 255, 0.40)", "flat.down": "rgba(0, 0, 0, 0.45)",
-    # latched: a lighter grey fill with a solid amber square; focus: 2 px amber inside a 2 px white outline.
-    # Warnings moved to yellow and always carry their mark and word, so the two never read alike.
-    # latched is steel with a lit edge (Arc's mockup v4, 2026-12-23): latch.top falls to latch.fill
-    "latch.fill": "#2b3c4b", "latch.top": "#41566a", "latch.edge": "#8ba0b2",
-    "row.pick": "#33475a", "row.stripe": "rgba(255, 255, 255, 0.025)", "band.head": "rgba(150, 175, 195, 0.12)",
+    "flat.down": "rgba(0, 0, 0, 0.45)",
+    # what is on: a warm fill with an amber edge. Warnings are yellow and always carry their mark and word
+    "latch.fill": "#2b3c4b", "latch.edge": "#8ba0b2",
+    "row.pick": "#33475a", "row.stripe": "rgba(255, 255, 255, 0.025)",
     # what an icon in the sidebar stands for: a shape, something cut out of one, the scene, simulation, data, a lamp
     "tint.shape": "#ffb765", "tint.cut": "#a9d5ff", "tint.scene": "#ff9d96", "tint.sim": "#7db6ff", "tint.data": "#79dd9b",
     "tint.lamp": "#ffd08a",
-    "latch.mark": "#ff9f2e", "latch.mark.size": 8,
-    "latch.mark.edge": "rgba(0, 0, 0, 0)",  # Light glass rims the amber square so it holds on a pale fill
+    "latch.mark": "#ff9f2e",
     "focus.ring": "#ff9f2e", "focus.outline": "#ffffff",
-    "chamfer.button": 6,  # slab corner cut
-    "chamfer.l": 18,  # the two glass Ls: outer corner, both ends and the inner corner (bible "Layout")
-    "l.arm": 48, "l.leg": 46, "l.leg.icons": 50,  # arm thickness, leg width (sideways words / icons, 1366)
+    "l.arm": 48,  # the thickness of the two bars
 }
 
-# The node look (node networks N1, render/node_look.py): obsidian cards, family colours, wire colours. One set
+# The node look (node networks N1, render/node_look.py): gray cards, family colours, wire colours. One set
 # for every theme; the painter reads them from TOKENS, so a theme may override any of them.
 from ..render.node_look import NODE_CONTRAST, NODE_TOKENS  # noqa: E402
 
@@ -301,18 +249,15 @@ THEMES: dict[str, dict] = {
         "size.xs": 12, "size.sm": 12, "size.md": 13, "size.lg": 15,
         "size.row": 32,  # every click target is at least 32 px (MIN_TARGET)
         "bg.stage": "#1c1c1c",
-        # panels lie flat and closed over the view
-        "glass.fallback": "#2b2b2b", "glass.menu": "#2e2e2e", "glass.plate": "#2b2b2b", "glass.drawer": "#2b2b2b",
-        "glass.chrome": "#2b2b2b", "glass.bed": "#2b2b2b", "glass.textbed": "#2b2b2b", "glass.textbed.worst": "#373737",
-        "border.glass": "#444444", "rim.outer": "#4a4a4a", "rim.outer.shade": "#4a4a4a",
+        "panel.edge": "#444444", "axis.x": "#ff8296",
         # controls
         "field.bed": "#212121", "field.edge": "#8e8e8e", "field.line": "#4f4f4f", "field.fill": "rgba(255, 159, 46, 0.30)",
         "slider.track": "#1f1f1f", "slider.fill": "#e8912a", "slider.knob": "#d9d9d9", "slider.knob.edge": "#1c1c1c",
-        "slab.base": "#4c4c4c", "slab.fill": "#4c4c4c", "slab.edge": "#5c5c5c", "slab.hover": "#5a5a5a", "slab.hover.edge": "#6e6e6e",
+        "slab.base": "#4c4c4c", "slab.edge": "#5c5c5c", "slab.hover": "#5a5a5a", "slab.hover.edge": "#6e6e6e",
         "slab.down": "#3a3a3a", "flat.rule": "#454545", "flat.hover": "rgba(255, 255, 255, 0.08)",
-        "flat.hover.edge": "rgba(255, 255, 255, 0.20)", "flat.down": "rgba(0, 0, 0, 0.28)",
-        "latch.fill": "#4a3b28", "latch.top": "#4a3b28", "latch.edge": "#ff9f2e",
-        "row.pick": "#4d4d4d", "row.stripe": "rgba(255, 255, 255, 0.022)", "band.head": "rgba(0, 0, 0, 0)",
+        "flat.down": "rgba(0, 0, 0, 0.28)",
+        "latch.fill": "#4a3b28", "latch.edge": "#ff9f2e",
+        "row.pick": "#4d4d4d", "row.stripe": "rgba(255, 255, 255, 0.022)",
         "sel.line": "#ffffff", "sel.keyline": "rgba(20, 20, 20, 0.85)",  # selection: white + keyline + brackets
     },
 }
@@ -320,7 +265,7 @@ THEME = {"name": "classic", "appearance": "dark"}
 
 # Appearance (Preferences > Themes > Appearance; bible "Gamma", owner 2026-12-13/14): a user setting, never driven
 # by the scene. Dark is the look. Light swaps the stage (the empty studio behind the shot and the ink drawn
-# straight on it) and, in Stage, the glass (LIGHT_GLASS). frost_alpha keeps text on either glass at 4.5:1.
+# straight on it) and, in Stage, the panels (LIGHT_PANELS).
 # "system" follows the computer's dark/light setting.
 STAGE_INK = {"vp.tank": "text.dim", "vp.tank.back": "text.faint", "vp.label": "text.dim", "vp.cursor": "text",
              "vp.wire": "text.dim"}
@@ -332,68 +277,41 @@ LIGHT_STAGE = {
     "vp.wire": "#1f282f", "vp.heat.nodata": "#5c6066",
     "geo.points": "#0b3f66", "geo.template": "#4a2290",  # node overlays: the pale defaults vanish on a light stage
 }
-# Light glass (owner 2026-12-14, replacing "the same dark glass"): in Light, Stage's glass, menus and buttons turn a
-# pale blue glass with dark text. Stage only; Classic and High Contrast keep their panels and change the stage alone.
-LIGHT_GLASS = {
-    # the frosted body, its text bed and the plain tint without blur
-    "frost.chrome": "rgba(188, 211, 234, 0.45)", "frost.drawer": "rgba(194, 215, 236, 0.58)",
-    "glass.top": "rgba(208, 226, 244, 0.60)", "glass.bottom": "rgba(168, 195, 222, 0.68)",
-    "glass.textbed": "rgba(214, 229, 244, 0.82)", "glass.textbed.worst": "#afbcc8",  # the bed over a black shot
-    "glass.fallback": "rgba(200, 219, 238, 0.95)", "glass.chrome": "rgba(200, 219, 238, 0.62)",
-    "glass.drawer": "rgba(204, 222, 240, 0.90)", "glass.plate": "rgba(212, 228, 243, 0.95)",
-    "glass.menu": "#d6e4f0", "glass.bed": "rgba(214, 229, 244, 0.85)", "glass.sheen": "rgba(255, 255, 255, 0.40)",
-    "border.glass": "#8ea3b4",
-    # the rim: white light on the lit edges, a blue-grey line inside so the edge holds over the stage
-    "rim.outer": "rgba(255, 255, 255, 0.90)", "rim.outer.shade": "rgba(255, 255, 255, 0.50)",
-    "rim.dark": "rgba(28, 52, 76, 0.50)", "rim.band": "rgba(150, 190, 226, 0.26)",
-    "rim.inner": "rgba(255, 255, 255, 0.75)", "rim.bevel": "rgba(255, 255, 255, 0.55)",
-    "facet.lit": "rgba(255, 255, 255, 0.45)", "facet.lit.edge": "rgba(255, 255, 255, 0.95)",
-    "facet.lit.inner": "rgba(255, 255, 255, 0.60)", "facet.shade": "rgba(110, 150, 190, 0.20)",
-    "facet.shade.edge": "rgba(50, 85, 120, 0.55)", "facet.shade.inner": "rgba(255, 255, 255, 0.35)",
-    # text on the bed
-    "text.value": "#0c1721", "text.key": "#2a3f50", "text.tertiary": "#31455a", "field.edge": "#4a6072",
-    "field.bed": "rgba(250, 252, 255, 0.72)", "field.fill": "rgba(40, 90, 140, 0.18)",
-    # in-view buttons: pale polished glass instead of obsidian
-    "obsidian.top": "#f7fafd", "obsidian.bottom": "#c0d0dd", "obsidian.bounce": "rgba(140, 185, 235, 0.35)",
-    "obsidian.edge": "rgba(255, 255, 255, 0.85)", "obsidian.hover.edge": "rgba(30, 75, 120, 0.75)",
-    "obsidian.keyline": "rgba(36, 62, 88, 0.60)", "obsidian.lit": "rgba(255, 255, 255, 0.95)",
-    "obsidian.reflect": "rgba(255, 255, 255, 0.60)",
-    # main-L slabs and flat controls
-    "slab.base": "rgba(226, 236, 245, 0.88)", "slab.fill": "rgba(255, 255, 255, 0.35)",
-    "slab.edge": "rgba(46, 82, 114, 0.38)", "slab.top": "rgba(255, 255, 255, 0.85)",
-    "slab.bottom": "rgba(36, 66, 96, 0.20)", "slab.hover": "rgba(255, 255, 255, 0.50)",
-    "slab.hover.edge": "rgba(30, 75, 120, 0.70)", "slab.down": "rgba(56, 92, 128, 0.30)",
-    "slab.down.top": "#7a93a7", "slab.down.bottom": "rgba(255, 255, 255, 0.65)",
-    "flat.rule": "rgba(40, 70, 100, 0.28)", "flat.hover": "rgba(255, 255, 255, 0.45)",
-    "flat.hover.edge": "rgba(30, 75, 120, 0.55)", "flat.down": "rgba(56, 92, 128, 0.28)",
-    # on and focused: the same amber, a darker blue-grey latch and a dark outline round the ring (white vanishes)
-    "latch.fill": "#9fb4c5", "latch.top": "#b9cad8", "latch.edge": "#5f7a90",
-    "row.pick": "#b4c7d6", "row.stripe": "rgba(20, 60, 100, 0.05)", "band.head": "rgba(20, 60, 100, 0.10)",
+# Light panels: the same steps as Dark, in light neutral grays (Stage only; Classic and High Contrast keep their panels
+# and change the stage alone). Panel, box, field and button each stand apart without a tint.
+LIGHT_PANELS = {
+    "bg.app": "#c4c4c4", "bg.header": "#dedede", "bg.panel": "#dcdcdc", "bg.raised": "#ebebeb",
+    "bg.input": "#f7f7f7", "bg.button": "#fafafa", "bg.button.hover": "#ffffff", "bg.tool": "#dedede",
+    "bg.tab": "#cfcfcf", "bg.tab.active": "#ebebeb", "bg.hover": "#e4e4e4", "bg.card": "#e3e3e3",
+    "bg.stage": "#a0a0a0", "bg.track": "#cdcdcd",
+    "border": "#b0b0b0", "border.strong": "#767676", "area.outline": "#b0b0b0", "panel.edge": "#b2b2b2",
+    "card": "#ebebeb", "card.edge": "#cccccc", "card.shadow": "rgba(0, 0, 0, 0.18)",
+    # text
+    "text": "#1a1a1a", "text.hi": "#000000", "text.dim": "#333333", "text.faint": "#3d3d3d",
+    "text.disabled": "#7a7a7a", "text.link": "#0a4f8a", "text.value": "#141414", "text.key": "#333333", "text.tertiary": "#4a4a4a",
+    # controls
+    "field.bed": "#f7f7f7", "field.edge": "#6e6e6e", "field.line": "#b0b0b0", "field.fill": "rgba(214, 120, 20, 0.28)",
+    "slider.track": "#bcbcbc", "slider.fill": "#d67814", "slider.knob": "#ffffff", "slider.knob.edge": "#6e6e6e",
+    "slab.base": "#f0f0f0", "slab.edge": "#a6a6a6", "slab.hover": "#ffffff", "slab.hover.edge": "#767676",
+    "slab.down": "#c4c4c4", "flat.rule": "#b2b2b2", "flat.hover": "rgba(255, 255, 255, 0.45)", "flat.down": "rgba(0, 0, 0, 0.14)",
+    # on and focused: the same amber, deep enough to read on light gray
+    "latch.fill": "#f3dcbf", "latch.edge": "#a04f00", "latch.mark": "#a04f00", "focus.ring": "#a04f00", "focus.outline": "#1a1a1a",
+    "border.focus": "#9a4f00", "row.pick": "#c6c6c6", "row.stripe": "rgba(0, 0, 0, 0.030)",
+    "accent.soft": "rgba(0, 0, 0, 0.09)", "accent.fill": "#bcbcbc", "button.main": "#a04f00", "button.main.ink": "#ffffff",
     "tint.shape": "#6a3a00", "tint.cut": "#084981", "tint.scene": "#881d15", "tint.sim": "#124781", "tint.data": "#0b532c",
     "tint.lamp": "#604100",
-    "latch.mark.edge": "#3d2600", "focus.outline": "#0c1721",
-    "border.focus": "#9a4f00",  # the stylesheet's focus edge: the amber's own hue, deep enough for 3:1
-    # panels, menus and dialogs the stylesheet draws
-    "bg.app": "#d3dee8", "bg.header": "#e2eaf1", "bg.panel": "#e7eef4", "bg.raised": "#f0f5f9",
-    "bg.input": "#f7fafc", "bg.button": "#d0dce6", "bg.button.hover": "#c1d1de", "bg.tool": "#e2eaf1",
-    "bg.tab": "#d9e3ec", "bg.tab.active": "#f0f5f9", "bg.hover": "#ccd9e5", "bg.card": "#e2eaf1",
-    "bg.stage": "#8d98a2", "bg.track": "rgba(255, 255, 255, 0.40)",
-    "border": "#a6b9c9", "border.strong": "#5f7586", "area.outline": "#a6b9c9",
-    "text": "#0c1721", "text.hi": "#000000", "text.dim": "#2a3f50", "text.faint": "#3c5163",
-    "text.disabled": "#5f7182", "text.link": "#0a4f8a",
-    "accent.soft": "rgba(20, 60, 100, 0.12)", "accent.fill": "#9fb4c5", "button.main": "#24516f", "button.main.ink": "#ffffff",
-    # live data and states, deep enough to read on pale glass (same hues as Dark)
-    "accent": "#006a85", "active": "#006a85", "signal": "#006a85", "tl.playhead": "#006a85", "select": "#1a5f94",
-    "state.cooking": "#8f4700", "state.stale": "#4a5c6d", "state.asleep": "#4a5c6d", "state.cached": "#044a2b",
-    "state.warning": "#574100", "state.error": "#8c1611", "state.live": "#b0300c", "state.agent": "#2b3f9a",
-    "solver.rigid": "#5b2bb0", "solver.fluid": "#00628f", "solver.gas": "#8f4300", "solver.cloth": "#7e4a00",
-    "pipe.poly": "#05604b",
-    "rig.room": "#4c5d6d", "rig.left": "#0a5a96", "rig.right": "#9c4208", "rig.middle": "#3d6410", "rig.near": "#6f5a00", "rig.limit": "#b02818", "rig.onion.before": "#006a85",
+    # live data and states, deep enough to read on light gray (same hues as Dark)
+    "accent": "#00566c", "active": "#00566c", "signal": "#00566c", "tl.playhead": "#00566c", "select": "#1a5f94",
+    "state.cooking": "#7a3c00", "state.stale": "#4a5c6d", "state.asleep": "#4a5c6d", "state.cached": "#044a2b",
+    "state.warning": "#574100", "state.error": "#861510", "state.live": "#b0300c", "state.agent": "#2b3f9a",
+    "solver.rigid": "#5b2bb0", "solver.fluid": "#005278", "solver.gas": "#7a3900", "solver.cloth": "#7e4a00",
+    "pipe.poly": "#045240",
+    "rig.room": "#4c5d6d", "rig.left": "#0a5a96", "rig.right": "#9c4208", "rig.middle": "#3d6410", "rig.near": "#6f5a00", "rig.limit": "#b02818", "rig.onion.before": "#00566c",
     "rig.onion.after": "#8a2a84", "rig.muscle": "#9a4114",
     "rig.pin": "#1b6b3c", "rig.ghost": "#6a3fc0", "ghost.ok": "#1b6b3c", "ghost.off": "#a83a0c", "ghost.open": "#4c5d6d",
     "axis.x": "#b0182f", "axis.y": "#3f6b00", "axis.z": "#0d55b0",
-    "node.back": "#dce6ee", "node.canvas": "rgba(255, 255, 255, 0.25)", "node.grid": "#c0cfdb",
-    "node.body": "#f0f5f9", "flag.display": "#0d5fb8", "flag.template": "#9a2a8f",
+    "node.back": "#bdbdbd", "node.canvas": "#bdbdbd", "node.grid": "#aeaeae",
+    "node.body": "#e2e2e2", "flag.display": "#0d5fb8", "flag.template": "#9a2a8f",
 }
 # ink on the stage, checked on both ends of its gradient in both appearances (tests/app/test_gamma_appearance.py);
 # they are part of CONTRAST_PAIRS, so the custom-colours page warns about them too
@@ -423,19 +341,19 @@ CONTRAST_PAIRS = [
     ("rig.pin", "bg.app", 3.0), ("rig.ghost", "bg.app", 3.0), ("ghost.ok", "bg.app", 3.0), ("ghost.off", "bg.app", 3.0),
     ("ghost.open", "bg.app", 3.0),
     ("flag.display", "node.body", 3.0), ("flag.template", "node.body", 3.0), ("state.warning", "node.body", 3.0),
-] + [  # Gamma: every text role on the text bed over a white shot (the worst case), and the field edge
-    (fg, "glass.textbed.worst", 4.5)
-    for fg in ("text.value", "text.key", "text.tertiary", "state.cached", "state.warning", "state.error")
-] + [("field.edge", "glass.textbed.worst", 3.0), ("signal", "glass.textbed.worst", 3.0),
-      # the amber passes on its own, or (Light glass) through the dark edge drawn round it: 4th item = that edge
-      ("latch.mark", "glass.textbed.worst", 3.0, "latch.mark.edge"), ("focus.ring", "glass.textbed.worst", 3.0, "focus.outline"),
-    ("latch.mark", "latch.fill", 3.0, "latch.mark.edge"), ("text.value", "latch.fill", 4.5), ("text.value", "latch.top", 4.5), ("text.value", "row.pick", 4.5)] + [
-    (f"tint.{k}", "glass.textbed.worst", 4.5) for k in ("shape", "cut", "scene", "sim", "data", "lamp")] + NODE_CONTRAST + STAGE_PAIRS  # fmt: skip
+] + [  # the Stage: every text role on a panel and on a box, the marks, and what is on
+    (fg, bg, 4.5) for bg in ("bg.panel", "card")
+    for fg in ("text.value", "text.key", "text.tertiary", "state.cached", "state.warning", "state.error",
+               "tint.shape", "tint.cut", "tint.scene", "tint.sim", "tint.data", "tint.lamp")
+] + [
+    ("field.edge", "card", 3.0), ("signal", "card", 3.0), ("latch.mark", "card", 3.0), ("focus.ring", "card", 3.0),
+    ("latch.mark", "latch.fill", 3.0), ("text.value", "latch.fill", 4.5), ("text.value", "row.pick", 4.5),
+] + NODE_CONTRAST + STAGE_PAIRS
 
 # Spacing follows a 4 px grid; every margin and gap in the app is one of these.
 SPACING = (2, 4, 8, 12, 16, 24, 32)
 # Type scale (px) with a ratio of about 1.15; four sizes cover the whole app.
-TYPE_SCALE = (12, 13, 14, 15, 17)  # 12 px is the floor (Gamma bible); 14 and 17 are Stage's Rajdhani steps
+TYPE_SCALE = (12, 13, 14, 15, 17)  # 12 px is the floor (Gamma bible); 14 and 17 are the Stage's own steps
 # Smallest pointer target (px): the Gamma bible's 32 px, above WCAG 2.5.8's 24 px.
 MIN_TARGET = 32
 
@@ -498,27 +416,27 @@ def _stage_rules(t: dict) -> str:
     row = t["size.row"]
     return f"""
 QMainWindow, QWidget#central {{ background: {t["bg.stage"]}; }}
-QFrame#area {{ border: 1px solid {t["border.glass"]}; }}
+QFrame#area {{ border: 1px solid {t["panel.edge"]}; }}
 QFrame#areaHeader {{ min-height: {row}px; max-height: {row}px; border-bottom: 1px solid {t["border"]}; }}
 QLabel#areaTitle {{ font-weight: 600; }}
 QPushButton, QToolButton {{ min-height: 20px; }}
 QToolButton#icon, QToolButton#ghost {{ min-height: 0; }}
 QTreeWidget::item, QListWidget::item {{ min-height: {row - 4}px; }}
-QMenu {{ background: {t["glass.menu"]}; border: 1px solid {t["rim.outer.shade"]}; border-top: 1px solid {t["rim.outer"]};
+QMenu {{ background: {t["bg.header"]}; border: 1px solid {t["panel.edge"]}; border-top: 1px solid {t["panel.edge"]};
     border-radius: 0; padding: 4px; }}
 QMenu::item {{ padding: 5px 24px 5px 10px; border-radius: 0; border-left: 2px solid transparent; }}
 QMenu::item:selected {{ background: {t["accent.soft"]}; color: {t["text.hi"]}; border-left: 2px solid {t["text.value"]}; }}
-QMenu::tearoff {{ height: 5px; margin: 0 8px 3px 8px; border-top: 1px dashed {t["border.glass"]}; }}
+QMenu::tearoff {{ height: 5px; margin: 0 8px 3px 8px; border-top: 1px dashed {t["panel.edge"]}; }}
 QFrame#palettePopup {{ background: transparent; border: none; }}
 QFrame#palettePopup QLineEdit {{ background: {t["bg.input"]}; }}
 QFrame#palettePopup QListWidget::item:selected {{ background: {t["accent.soft"]}; color: {t["text.hi"]};
     border-left: 2px solid {t["text.value"]}; }}
-QToolTip {{ border: 1px solid {t["rim.outer"]}; background: {t["glass.fallback"]}; color: {t["text.value"]}; }}
+QToolTip {{ border: 1px solid {t["panel.edge"]}; background: {t["bg.panel"]}; color: {t["text.value"]}; }}
 QLabel#stageScene {{ font-size: {t["size.md"]}px; font-weight: 600; color: {t["text.hi"]}; }}
 QLabel#stageSaved, QLabel#stageCook, QLabel#stageSoon {{ font-size: {t["size.xs"]}px; color: {t["text.dim"]}; }}
 QLabel#stageCache {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"]}; color: {t["text.dim"]}; }}
 QToolButton#stageFrame {{ font-family: {t["font.mono"]}; }}
-/* drawers: glass slots over the shot; the panels inside drop their own fills so the shot glows through */
+/* drawers: slots over the shot; the panels inside drop their own fills */
 QLabel#drawerTitle {{ font-size: {t["size.md"]}px; font-weight: 600; color: {t["text.hi"]}; }}
 QLabel#drawerCaption {{ font-size: {t["size.xs"]}px; font-family: {t["font.mono"]}; color: {t["text.dim"]};
     letter-spacing: 1px; padding: 0 8px 2px 0; }}
@@ -533,7 +451,7 @@ QFrame#stageDrawer QFrame#areaHeader {{ background: transparent; border: none; b
 QFrame#stageDrawer QGraphicsView {{ background: transparent; border: none; }}
 QFrame#stageDrawer QFrame#propTabs {{ background: transparent; border-right: 1px solid {t["border"]}; }}
 QFrame#stageDrawer QTreeWidget::item:selected {{ background: {t["accent.soft"]}; border-left: 2px solid {t["text.value"]}; }}
-QMainWindow::separator:hover {{ background: {t["rim.outer"]}; }}
+QMainWindow::separator:hover {{ background: {t["panel.edge"]}; }}
 QFrame#viewportFrame {{ border: none; }}  /* the view is frameless: the shot runs edge to edge (Gamma) */
 QFrame#stageDrawer QTreeWidget::item:selected:!first {{ border-left: none; }}
 QWidget#sideObjects QTreeWidget {{ alternate-background-color: {t["row.stripe"]}; }}
@@ -541,7 +459,7 @@ QWidget#sideObjects QTreeWidget::item:selected {{ background: {t["row.pick"]}; c
 QWidget#sideObjects QTreeWidget::item:selected:!first {{ border-left: none; }}
 QWidget#sideObjects QTreeView::branch:selected {{ background: {t["row.pick"]}; }}
 QFrame#stageDrawer QDoubleSpinBox, QFrame#stageDrawer QSpinBox, QFrame#stageDrawer QLineEdit,
-QFrame#stageDrawer QComboBox {{ background: {t["glass.bed"]}; border: 1px solid {t["border.strong"]}; }}
+QFrame#stageDrawer QComboBox {{ background: {t["bg.panel"]}; border: 1px solid {t["border.strong"]}; }}
 QFrame#stageDrawer QDoubleSpinBox:focus, QFrame#stageDrawer QSpinBox:focus, QFrame#stageDrawer QLineEdit:focus,
 QFrame#stageDrawer QComboBox:focus {{ background: {t["accent.soft"]}; border: 1px solid {t["border.focus"]}; }}
 """
@@ -733,9 +651,9 @@ def apply_app_theme(app=None) -> None:
         return
     from . import fonts
     from .stage.gamma_style import install, uninstall
-    from .stage.glass import filters_paused
+    from .stage.paint import filters_paused
 
-    fonts.load()  # Rajdhani and JetBrains Mono, when their components are installed
+    fonts.load()  # Inter and JetBrains Mono, when their components are installed
     with filters_paused(app):
         if THEME["name"] == "stage":  # Gamma: one painter for every stock control (stage/gamma_style.py)
             install(app)
@@ -776,7 +694,7 @@ def build_tokens(theme: str = "classic", colours: dict | None = None, scale: flo
     if appearance == "light":
         t.update(LIGHT_STAGE)
         if theme == "stage":
-            t.update(LIGHT_GLASS)
+            t.update(LIGHT_PANELS)
     own = {k: v for k, v in (colours or {}).items()
            if k in FACTORY and isinstance(FACTORY[k], str) and FACTORY[k].startswith("#")}
     t.update(own)
@@ -829,10 +747,13 @@ def refresh_app_theme(app=None) -> None:
     app = app or QApplication.instance()
     if app is None:
         return
-    from .stage.glass import filters_paused
+    from .stage.paint import filters_paused
 
     app.setProperty("orrunfx_theme", None)
     apply_app_theme(app)
+    from .icons import recolour
+
+    recolour()
     with filters_paused(app):
         for w in app.topLevelWidgets():
             if w.styleSheet():  # windows that set the stylesheet themselves (MainWindow) get the new one
@@ -856,15 +777,11 @@ def contrast_failures(t: dict, pairs: list | None = None) -> list[str]:
         return (hi + 0.05) / (lo + 0.05)
 
     out = []
-    for fg, bg, need, *edge in CONTRAST_PAIRS if pairs is None else pairs:
+    for fg, bg, need in CONTRAST_PAIRS if pairs is None else pairs:
         a, b = t.get(fg, ""), t.get(bg, "")
         if not (ok(a) and ok(b)):
             continue
         r = ratio(a, b)
-        if r < need and edge:  # a rimmed mark: the rim must stand off the background and the mark off the rim
-            e = t.get(edge[0], "")
-            if ok(e) and ratio(e, b) >= need and ratio(e, a) >= need:
-                continue
         if r < need:
             out.append(f"{fg} on {bg}: {r:.2f}:1, needs {need}:1")
     return out

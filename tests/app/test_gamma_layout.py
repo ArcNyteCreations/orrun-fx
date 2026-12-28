@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QApplication, QToolButton, QWidget
 from orrunfx.app import theme as T
 from orrunfx.app.main_window import MainWindow, shadings
 from orrunfx.app.stage.components import StageButton
-from orrunfx.app.stage.glass import inset_polygon, l_points, luminance, paint_glass, polygon_path
+from orrunfx.app.stage.paint import inset_polygon, l_points, luminance, paint_panel, polygon_path
 from orrunfx.app.stage.hud import halo_text
 from orrunfx.app.stage.window import GROUPS
 
@@ -346,7 +346,7 @@ def test_latched_mark_holds_in_forced_colours(app):
         img = b.grab().toImage()
         assert any(_near(QColor(img.pixel(x, y)), amber) for x in range(8, 24) for y in range(100, 116)), \
             "sideways, the square sits at the leading (bottom) end"
-        from orrunfx.app.stage.glass import LatchMarks
+        from orrunfx.app.stage.paint import LatchMarks
 
         marks = LatchMarks()
         q = QToolButton()
@@ -405,7 +405,7 @@ def test_glass_text_bed_holds_over_a_bright_busy_shot(app):
             img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
             img.fill(QColor("#ffffff"))  # a white shot under it as well
             p = QPainter(img)
-            paint_glass(p, QRectF(0, 0, w, h), "chrome", behind=behind, shape=pts, band=3.0)
+            paint_panel(p, QRectF(0, 0, w, h), "chrome", behind=behind, shape=pts, band=3.0)
             p.end()
             bed = polygon_path(inset_polygon(pts, 5))
             worst = 0.0

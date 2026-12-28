@@ -53,7 +53,7 @@ class WedgePlan:
     shots: list[tuple[float, QImage]] = field(default_factory=list)
 
 
-class WedgeDialog(DLG.GlassDialog):
+class WedgeDialog(DLG.StageDialog):
     """Range, number of tries and the frame to look at."""
 
     def __init__(self, parent, label: str, value: float, frame: int, max_frame: int, integer: bool = False):
@@ -192,7 +192,7 @@ def save_sheet(plan: WedgePlan) -> Path:
     return path
 
 
-class SheetViewer(DLG.GlassDialog):
+class SheetViewer(DLG.StageDialog):
     def __init__(self, parent, path: str):
         super().__init__(parent)
         self.setWindowTitle(f"Wedge: {Path(path).name}")

@@ -37,7 +37,7 @@ from ..character import face_rig as FR
 from .pose_page import _button, _faint, _head
 from .slider_field import NumberBox
 from .stage import dialogs as DLG
-from .glass_tokens import qcolor
+from .stage.paint import colour as qcolor
 from .theme import TOKENS
 from .ui_results import UiResults
 
@@ -181,7 +181,7 @@ class Tile(QToolButton):
         p.end()
 
 
-class HeadWindow(DLG.GlassDialog):
+class HeadWindow(DLG.StageDialog):
     def __init__(self, win):
         super().__init__(win, "person")
         self.win = win

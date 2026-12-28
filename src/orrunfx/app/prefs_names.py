@@ -182,7 +182,7 @@ TIPS: dict[str, str] = {
     "setting.interface.start_screen": "Open the start screen when the app starts",
     "setting.interface.error_seconds": "How long an error message stays before it fades",
     "setting.theme.preset": "The color set the whole app wears",
-    "setting.theme.appearance": "Dark glass on a dark stage, or pale blue glass on a lighter stage. Follow system "
+    "setting.theme.appearance": "Dark gray panels, or light gray panels on a lighter stage. Follow system "
                                 "uses the computer's dark or light setting",
     "setting.theme.colours": "Your own colors over the theme, one per design token",
     "setting.viewport.msaa": "Smooth mesh edges in Lit shading (capped by the GPU; more costs GPU memory)",

@@ -39,15 +39,15 @@ def _lum(rgb) -> np.ndarray:
 
 
 def _panel(vk_app):
-    from orrunfx.app.stage.components import GlassFrame
-    from orrunfx.app.stage.glass import Backdrop
+    from orrunfx.app.stage.components import PanelFrame
+    from orrunfx.app.stage.paint import Backdrop
     from orrunfx.app.vk.viewport import VulkanViewport
 
     vp = VulkanViewport()
     vp.resize(400, 300)
     vp.show()
     bd = Backdrop(vp)
-    f = GlassFrame("drawer", vp)
+    f = PanelFrame("drawer", vp)
     f.setGeometry(40, 40, 240, 180)
     f.backdrop = bd
     lay = QVBoxLayout(f)
@@ -55,7 +55,7 @@ def _panel(vk_app):
     lab = QLabel("Density 1.25")
     lab.setStyleSheet("color: #e6eaf0")
     lay.addWidget(lab)
-    inner = GlassFrame("chrome", f)
+    inner = PanelFrame("chrome", f)
     inner.setMinimumHeight(70)
     lay.addWidget(inner)
     btn = QPushButton("Bake", inner)

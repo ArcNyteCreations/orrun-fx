@@ -455,7 +455,7 @@ class CreatePanel(QWidget):
             signal.emit(it.data(Qt.UserRole))
 
 
-class NewCharacterDialog(DLG.GlassDialog):
+class NewCharacterDialog(DLG.StageDialog):
     """New Character: a name, hero or background, where the shape starts, and the final output."""
 
     STARTS = (("base", "Base Body", "The average body: shape it with the sliders"),

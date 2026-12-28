@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWi
 from ..core.params import ParamSpec
 from ..rig import spec as S
 from .rig_mode import STATE_GLYPH
-from .stage.components import GlassFrame, StageButton, ui_font
+from .stage.components import PanelFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
 from .theme import TOKENS
 
@@ -35,21 +35,18 @@ def _rgb(key: str) -> str:
     return str(TOKENS[key])
 
 
-class RigPanel(GlassFrame):
+class RigPanel(PanelFrame):
     """The Rig mode box. ``sync()`` re-reads the mode and places the box."""
 
     def __init__(self, viewport: QWidget, mode, stage=None):
-        super().__init__("chrome", viewport)
+        super().__init__(viewport)
         self.setObjectName("stageRigModeBox")
         self.setFixedWidth(BOX_W + 40)
         self.viewport = viewport
         self.mode = mode
         self.stage = stage
-        if stage is not None:
-            self.backdrop = stage.backdrop
-            stage.backdrop.panels.append(self)
         lay = QVBoxLayout(self)
-        rim = int(TOKENS["rim.width"]) + 3
+        rim = int(TOKENS["space.2"])
         lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
         lay.setSpacing(int(TOKENS["space.1"]))
         head = QHBoxLayout()

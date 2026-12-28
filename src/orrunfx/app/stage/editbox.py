@@ -20,7 +20,7 @@ from ..ladder import LadderDrag
 from ..theme import MIN_TARGET, TOKENS
 from .components import ui_font
 from .gamma_style import field_bed
-from .glass import colour
+from .paint import colour
 from .selection import (
     SelectionMarks,
 )
@@ -160,7 +160,7 @@ class ScrubField(QWidget):
         ed.setAlignment(Qt.AlignmentFlag.AlignCenter)
         ed.setValidator(_Length(ed) if self.spec.unit == "m" else QDoubleValidator(ed))
         ed.setFrame(False)
-        ed.setStyleSheet(f"background: {TOKENS['glass.textbed']}; color: {TOKENS['text.value']};")
+        ed.setStyleSheet(f"background: {TOKENS['bg.panel']}; color: {TOKENS['text.value']};")
         ed.setGeometry(self.rect().adjusted(4, 4, -4, -4))
         ed.setText(first or self.text())
         if not first:
@@ -302,7 +302,7 @@ class StageSelection(QObject):
         self.marks.show()
         kids = [c for c in self.viewport.children()  # (a Vulkan view's own native window doesn't count)
                 if isinstance(c, QWidget) and c.objectName() != "vkNativeSurface"]
-        if kids and kids[0] is not self.marks:  # under every piece of glass (restacking repaints: only when needed)
+        if kids and kids[0] is not self.marks:  # under every panel (restacking repaints: only when needed)
             self.marks.lower()
 
     def hide(self) -> None:

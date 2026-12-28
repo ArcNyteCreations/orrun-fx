@@ -50,7 +50,7 @@ from ..library.commands import MODELS, SKIES, uses_in
 from ..library.files import size_text
 from ..library.props import bytes_of
 from . import icons
-from .glass_tokens import qcolor
+from .stage.paint import colour as qcolor
 from .theme import TOKENS
 from .ui_results import UiResults
 from .stage import dialogs as DLG
@@ -130,7 +130,7 @@ class Tile(QStyledItemDelegate):
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
         p.save()
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.fillRect(pic, qcolor(str(TOKENS["glass.bed"])))
+        p.fillRect(pic, qcolor(str(TOKENS["bg.panel"])))
         px = self.panel.picture(r)
         if px is not None:
             s = px.size().scaled(pic.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding)
@@ -150,7 +150,7 @@ class Tile(QStyledItemDelegate):
         word = "Look only" if r["look_only"] else "Not installed" if r["kind"] == "sky" and not r["here"] else ""
         if word:
             tag = QRect(pic.left(), pic.bottom() - 17, fm.horizontalAdvance(word) + 10, 18)
-            p.fillRect(tag, qcolor(str(TOKENS["glass.plate"])))
+            p.fillRect(tag, qcolor(str(TOKENS["bg.panel"])))
             p.setPen(QColor(TOKENS["state.warning"]))
             p.drawText(tag, Qt.AlignmentFlag.AlignCenter, word)
         if picked or hover:
@@ -165,7 +165,7 @@ class Tile(QStyledItemDelegate):
         p.restore()
 
 
-class SaveDialog(DLG.GlassDialog):
+class SaveDialog(DLG.StageDialog):
     """Name, words and licence of something about to be saved."""
 
     def __init__(self, parent, what: str, name: str = "", now: dict | None = None):

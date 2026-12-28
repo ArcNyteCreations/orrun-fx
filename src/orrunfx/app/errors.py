@@ -172,7 +172,7 @@ class Toast(QFrame):
         QApplication.clipboard().setText(f"{self.title.text()}: {self.reason.text()}\n\n{self.details}")
 
     def show_details(self) -> None:
-        d = DLG.GlassDialog(self.window(), "info")
+        d = DLG.StageDialog(self.window(), "info")
         d.setWindowTitle(self.title.text())
         d.setModal(False)
         lay = QVBoxLayout(d)

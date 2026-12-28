@@ -41,7 +41,7 @@ from ..character.anim_tools import REST
 from ..character.rig_settings import limb_word
 from .names import DOPE as NAMES
 from .rig_controls import nice, token_for
-from .stage.glass import colour
+from .stage.paint import colour
 from .theme import TOKENS
 from .timeline import label_step, minor_step
 

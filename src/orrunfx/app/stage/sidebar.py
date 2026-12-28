@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The right sidebar: the thick leg of the bottom-right glass L (owner's layout, 2026-12-23).
+"""The right sidebar: the thick leg of the bottom-right L (owner's layout, 2026-12-23).
 
-Blender's right column inside the Stage's own glass: the object list on top, a grip, and the properties below it with
+Blender's right column inside the Stage's own panel: the object list on top, a grip, and the properties below it with
 a column of icon tabs (the active tool, render, scene, object, light...). It is always there, so what you click is
 always described in one place; nothing pops up over the shot. N hides it and brings it back.
 
 A SidePage stands where a floating right-hand drawer stood: same name, same body, same calls, but its place is a tab
-here. The sidebar paints no background: the L behind it is the glass.
+here. The sidebar paints no background: the L behind it is the panel.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ from PySide6.QtWidgets import (
 from ..icons import icon
 from ..theme import TOKENS
 from .components import StageButton, ui_font
-from .glass import colour
+from .paint import colour
 
 # page -> (icon, tip): the tab column, top to bottom. "Tool" is the mode's brushes and settings; it shows only while
 # a mode with settings is on (Edit, Sculpt, Paint, Rig, Curve, Retopo).
@@ -121,7 +121,7 @@ class SidePage(QWidget):
             self.title.setToolTip(text)
 
     def set_focused(self, on: bool) -> None:
-        """The L is one piece of glass: focus shows on the control itself, not on a frame round the page."""
+        """The L is one panel: focus shows on the control itself, not on a frame round the page."""
         self.focused = on
 
     def fit_height(self) -> int | None:
@@ -138,7 +138,7 @@ class _Grip(QSplitterHandle):
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         y = self.height() // 2
-        p.fillRect(0, y, self.width(), 1, colour(str(TOKENS["rim.outer.shade"])))
+        p.fillRect(0, y, self.width(), 1, colour(str(TOKENS["panel.edge"])))
         p.fillRect(self.width() // 2 - 14, y - 2, 28, 4,
                    colour(str(TOKENS["text.dim" if self.underMouse() else "text.faint"])))
         p.end()
@@ -260,7 +260,7 @@ class Sidebar(QWidget):
         pl.addWidget(self.tab_scroll)
         rule = QWidget()
         rule.setFixedWidth(1)
-        rule.setStyleSheet(f"background: {TOKENS['rim.outer.shade']};")
+        rule.setStyleSheet(f"background: {TOKENS['panel.edge']};")
         pl.addWidget(rule)
         self.stack = QStackedWidget()
         self.stack.setObjectName("sideStack")

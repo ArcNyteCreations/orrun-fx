@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Qt widgets over a Vulkan canvas, drawn in its frame (the Stage's glass Ls, drawers, hint line, rig and edit boxes).
+"""Qt widgets over a Vulkan canvas, drawn in its frame (the Stage's Ls, drawers, hint line, rig and edit boxes).
 
 A native window (the swapchain) hides every Qt widget stacked over it, so the canvas draws them itself:
 
@@ -9,9 +9,8 @@ A native window (the swapchain) hides every Qt widget stacked over it, so the ca
   them where they are;
 - each one paints nothing on screen (``_Hide``, a graphics effect that draws nothing); when it repaints (a hover, a
   new value, a slide), the canvas marks it and asks for a frame;
-- marked widgets are painted into a picture (``QWidget.render``) with their glass left out: ``stage.glass``
-  records each glass shape (polygon, tier, focus, bed) instead of painting it, and ``glass.GlassCompositor`` draws
-  the glass on the GPU (live blur, lit rim, text bed) under the picture. Unchanged widgets keep their textures.
+- marked widgets are painted into a picture (``QWidget.render``), which ``pictures.PictureCompositor`` draws into the
+  frame on the GPU. Unchanged widgets keep their textures.
 """
 
 from __future__ import annotations
@@ -23,7 +22,7 @@ from PySide6.QtCore import QEvent, QObject, QPoint
 from PySide6.QtGui import QImage, QPainter, QRegion
 from PySide6.QtWidgets import QGraphicsEffect, QWidget
 
-from .glass import GlassLayer, GlassShape
+from .pictures import PICTURE_TILE, Picture
 
 if TYPE_CHECKING:
     from .surface import VkSurfaceWidget
@@ -48,9 +47,7 @@ class _Hide(QGraphicsEffect):
 def ink_tiles(alpha: np.ndarray) -> np.ndarray:
     """The inked PICTURE_TILE tiles of a picture's alpha, merged into runs along each tile row: (n, 4) x0, y0,
     x1, y1 in its pixels."""
-    from .glass import PICTURE_TILE as T
-
-    h, w = alpha.shape
+    T, (h, w) = PICTURE_TILE, alpha.shape
     th, tw = -(-h // T), -(-w // T)
     pad = np.zeros((th * T, tw * T), bool)
     pad[:h, :w] = alpha > 0
@@ -65,13 +62,12 @@ def ink_tiles(alpha: np.ndarray) -> np.ndarray:
 
 
 class _Entry:
-    __slots__ = ("dirty", "tex", "size", "shapes", "effect", "ink", "tiles", "digest")
+    __slots__ = ("dirty", "tex", "size", "effect", "ink", "tiles", "digest")
 
     def __init__(self, effect):
         self.dirty = True
         self.tex = None
         self.size = (0, 0)
-        self.shapes: list[dict] = []
         self.effect = effect
         self.ink = (0, 0, 0, 0)  # the picture's inked box (px in the widget's picture)
         self.tiles = None  # (n, 4) inked runs of tiles inside that box (px from its corner)
@@ -155,20 +151,14 @@ class ChromeLayer(QObject):
         return False
 
     # -- pictures ------------------------------------------------------------------------------------------------
-    def _picture(self, w: QWidget, en: _Entry, dpr: float) -> tuple[np.ndarray, bytes, list[dict]]:
-        """``w`` and its children drawn as the canvas draws them (glass recorded, not painted): (h, w, 4) RGBA8
-        premultiplied, its hash, the glass shapes."""
+    def _picture(self, w: QWidget, en: _Entry, dpr: float) -> tuple[np.ndarray, bytes]:
+        """``w`` and its children drawn as the canvas draws them: (h, w, 4) RGBA8 premultiplied, and its hash."""
         import hashlib
-
-        from ..stage import glass as SG
 
         pw, ph = max(1, round(w.width() * dpr)), max(1, round(w.height() * dpr))
         img = QImage(pw, ph, QImage.Format.Format_RGBA8888_Premultiplied)
         img.setDevicePixelRatio(dpr)
         img.fill(0)
-        rec: list[dict] = []
-        prev = SG.GPU_GLASS
-        SG.GPU_GLASS = rec
         en.effect.capture = True
         try:
             p = QPainter(img)
@@ -176,17 +166,14 @@ class ChromeLayer(QObject):
             p.end()
         finally:
             en.effect.capture = False
-            SG.GPU_GLASS = prev
         a = np.frombuffer(img.constBits(), np.uint8, count=img.sizeInBytes()).reshape(ph, img.bytesPerLine())
         a = np.array(a[:, :4 * pw], np.uint8, copy=True).reshape(ph, pw, 4)
-        h = hashlib.blake2b(a.tobytes(), digest_size=16)
-        h.update(repr(rec).encode())  # the glass too (a focus ring is a shape flag, not pixels)
-        return a, h.digest(), rec
+        return a, hashlib.blake2b(a.tobytes(), digest_size=16).digest()
 
     def _capture(self, w: QWidget, en: _Entry, dpr: float, device) -> None:
         import slangpy as spy
 
-        a, en.digest, rec = self._picture(w, en, dpr)
+        a, en.digest = self._picture(w, en, dpr)
         pw, ph = a.shape[1], a.shape[0]
         ink_r, ink_c = np.nonzero(a[..., 3].any(axis=1)), np.nonzero(a[..., 3].any(axis=0))
         en.tex, en.ink, en.tiles = None, (0, 0, 0, 0), None
@@ -197,13 +184,12 @@ class ChromeLayer(QObject):
                                            usage=spy.TextureUsage.shader_resource, data=a)
             en.ink = (int(x0), int(y0), int(x1), int(y1))
             en.tiles = ink_tiles(a[..., 3])
-        en.shapes = rec
         en.size = (pw, ph)
         en.dirty = False
         self.captures += 1
 
-    def layers(self, device, dpr: float) -> list[GlassLayer]:
-        """The visible composed children, back to front, as glass layers in frame pixels (re-captured if marked)."""
+    def pictures(self, device, dpr: float) -> list[Picture]:
+        """The visible composed children, back to front, in frame pixels (re-captured if marked)."""
         out = []
         for c in self.host.children():
             if not isinstance(c, QWidget):
@@ -218,10 +204,9 @@ class ChromeLayer(QObject):
             if en.dirty or en.size != size:
                 self._capture(c, en, dpr, device)
             ox, oy = c.x() * dpr, c.y() * dpr
-            shapes = [GlassShape(np.asarray(s["points"], np.float32) + (ox, oy), s["tier"], s["focused"], s["bed"],
-                                 s["adapt"], s["band"], key=(id(c), i)) for i, s in enumerate(en.shapes)]
             x0, y0, x1, y1 = en.ink
-            out.append(GlassLayer(shapes, en.tex, (ox + x0, oy + y0, ox + x1, oy + y1), tiles=en.tiles))
+            if en.tex is not None:
+                out.append(Picture(en.tex, (ox + x0, oy + y0, ox + x1, oy + y1), en.tiles))
         return out
 
     def drop_textures(self) -> None:

@@ -19,7 +19,7 @@ from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import QWidget
 
 from ..theme import TOKENS
-from .glass import colour
+from .paint import colour
 
 MANY = 8  # more selected than this: centre dots instead of brackets on each object
 BRACKET_OUT = 4  # brackets sit this far outside the object's box, so they never draw over its edge
@@ -75,7 +75,7 @@ def group_rect(rects: list[QRectF]) -> QRectF | None:
 
 
 class SelectionMarks(QWidget):
-    """Painted over the shot, under the glass: brackets on the selection (or dots when many), the group bracket,
+    """Painted over the shot, under the panels: brackets on the selection (or dots when many), the group bracket,
     and the hover brackets. It never takes the mouse."""
 
     def __init__(self, parent: QWidget):

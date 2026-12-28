@@ -55,7 +55,7 @@ HANG = {
 READY = {"hang": Option("Hang", pick("What", PN.HANG[1:], "Pick objects together with the cable to hang those instead"), PN.HANG[1])}
 
 
-class Ask(DLG.GlassDialog):
+class Ask(DLG.StageDialog):
     """A few words, the settings, and a button that says what happens."""
 
     def __init__(self, parent, title: str, words: str, options: dict, go: str, now: dict | None = None):
@@ -78,7 +78,7 @@ class Ask(DLG.GlassDialog):
         return self.form.values()
 
 
-class AskPictures(DLG.GlassDialog):
+class AskPictures(DLG.StageDialog):
     """Which picture stands on which side, and how tall what they show is."""
 
     def __init__(self, parent, files: dict[str, str], start: str = ""):

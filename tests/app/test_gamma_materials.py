@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from orrunfx.app import fonts
 from orrunfx.app import theme as T
 from orrunfx.app.stage.components import FLOOR_PX, StageButton, ui_font
-from orrunfx.app.stage.glass import chamfer_path, inset_path, paint_glass
+from orrunfx.app.stage.paint import chamfer_path, inset_path, paint_panel
 
 
 def _lum(c: QColor) -> float:
@@ -45,7 +45,7 @@ def _glass(w=240, h=140, shot=None, behind=True, focused=False) -> QImage:
     p = QPainter(img)
     small = QImage(16, 16, QImage.Format_ARGB32_Premultiplied)
     small.fill(shot)
-    paint_glass(p, QRectF(0, 0, w, h), "drawer", focused, behind=(small, QRectF(0, 0, 16, 16)) if behind else None)
+    paint_panel(p, QRectF(0, 0, w, h), "drawer", focused, behind=(small, QRectF(0, 0, 16, 16)) if behind else None)
     p.end()
     return img
 

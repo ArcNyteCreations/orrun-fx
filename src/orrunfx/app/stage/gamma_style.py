@@ -37,10 +37,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import glass_tokens as G
 from ..theme import MIN_TARGET, TOKENS
 from ..slider_field import KNOB, fraction, knob_x, shown_range, slider, split
-from .glass import colour, paint_button, paint_latch, round_path
+from .paint import colour, paint_button, paint_latch, round_path
 
 PE = QStyle.PrimitiveElement
 CE = QStyle.ControlElement
@@ -55,6 +54,11 @@ A = Qt.AlignmentFlag
 # buttons with no face until hovered: icon buttons, text links, menu titles, tabs and the panel headers
 FLAT = {"icon", "ghost", "menu", "tab", "propTab", "panelHeader", "tool", "palette", "stageFlat"}
 MENU_ROW = MIN_TARGET  # every menu row is a click target (bible "Targets")
+
+
+def snap(x: float, dpr: float) -> float:
+    """A line position in logical px on the device pixel grid (crisp 1 px lines)."""
+    return round(x * dpr) / dpr
 
 
 def _c(key: str) -> QColor:
@@ -73,8 +77,8 @@ def mono_font(size: int) -> QFont:
 def _snap_rect(r: QRectF, dpr: float) -> QRectF:
     """A 1 px outline's rectangle with its lines on device pixel centres."""
     h = 0.5 / dpr
-    return QRectF(G.snap(r.left(), dpr) + h, G.snap(r.top(), dpr) + h,
-                  G.snap(r.width(), dpr) - 2 * h, G.snap(r.height(), dpr) - 2 * h)
+    return QRectF(snap(r.left(), dpr) + h, snap(r.top(), dpr) + h,
+                  snap(r.width(), dpr) - 2 * h, snap(r.height(), dpr) - 2 * h)
 
 
 def _dpr(w: QWidget | None) -> float:
@@ -86,8 +90,8 @@ def pop_up_bed(p: QPainter, r: QRectF, radius: float) -> QPainterPath:
     path = round_path(r, radius)
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    p.fillPath(path, _c("glass.menu"))
-    p.setPen(QPen(_c("border.glass"), 1.0))
+    p.fillPath(path, _c("bg.header"))
+    p.setPen(QPen(_c("panel.edge"), 1.0))
     p.drawPath(path)
     p.restore()
     return path

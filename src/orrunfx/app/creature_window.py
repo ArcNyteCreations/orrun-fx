@@ -60,7 +60,7 @@ class JointGizmo:
     pick = HV.Gizmo.pick
 
 
-class CreatureWindow(DLG.GlassDialog):
+class CreatureWindow(DLG.StageDialog):
     def __init__(self, win):
         super().__init__(win, "armature_data")
         self.win = win

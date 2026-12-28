@@ -16,7 +16,7 @@ from ..areas import GAP, SIDES, VIEW, Areas, Rect
 from ..icons import icon
 from ..theme import TOKENS
 from .components import MIN_TARGET
-from .glass import colour
+from .paint import colour
 from .hud import AxisBall, HudButton, HudRow
 
 EDGE = 4  # px between the areas and the Ls round them

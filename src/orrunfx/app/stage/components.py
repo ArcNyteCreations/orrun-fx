@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Shared Stage parts. New UI builds from these and never invents a sibling (design system, "Components").
 
-This phase (S0) has the frame parts: GlassFrame, StageButton, Chip and the state marks. The value
+This phase (S0) has the frame parts: PanelFrame, StageButton, Chip and the state marks. The value
 field, Lens section and table arrive with the Lens (S2).
 """
 
@@ -18,7 +18,7 @@ from shiboken6 import isValid
 
 from ..theme import MIN_TARGET, TOKENS
 from .gamma_style import field_bed, mono_font
-from .glass import colour, l_points, paint_button, paint_glass, paint_latch, polygon_path, round_path
+from .paint import colour, l_points, paint_button, paint_panel, paint_latch, polygon_path, round_path
 
 SEGMENTS = ("first", "mid", "last")  # a StageButton's place in a joined strip (property "seg"); none = on its own
 
@@ -67,23 +67,12 @@ def ui_font(size_key: str = "size.sm", bold: bool = False, mono: bool = False) -
     return f
 
 
-class GlassFrame(QFrame):
-    """A frame painted as Stage glass. tier: chrome (over the shot), plate (holds text you read) or drawer."""
+class PanelFrame(QFrame):
+    """A frame painted as a Stage panel."""
 
-    def __init__(
-        self,
-        tier: str = "chrome",
-        parent: QWidget | None = None,
-        cut: float | None = None,
-        trim: bool = False,
-    ):
+    def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
-        self.tier = tier
-        self.cut = cut
-        self.trim = trim  # the cyan bracket on the cut corner
         self.focused = False
-        self.backdrop = None  # glass.Backdrop: the blurred shot behind this panel
-        self.adapt = True  # thicken the frost where the shot is bright, so labels on the glass stay readable
         self.setAttribute(Qt.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_NoMousePropagation, True)  # a click between two fields stays here: the view behind would deselect
         self.setAutoFillBackground(False)
@@ -94,19 +83,11 @@ class GlassFrame(QFrame):
             self.update()
 
     def paintEvent(self, _event) -> None:
-        if self.property("docked"):  # inside another pane's glass: no second pane
+        if self.property("docked"):  # inside another panel: no second one
             return
         p = QPainter(self)
-        behind = self.backdrop.region(self) if self.backdrop is not None else None
-        paint_glass(
-            p, QRectF(self.rect()), self.tier, self.focused, self.cut, self.trim_shown(), behind, self.adapt
-        )
+        paint_panel(p, QRectF(self.rect()), self.focused)
         p.end()
-
-    def trim_shown(self) -> bool:
-        """Cyan is rationed (judges r12: trims on every panel): a drawer's corner trim marks the focused drawer
-        only; the rail and the title pill keep theirs."""
-        return self.trim and (self.focused or self.tier != "drawer")
 
 
 _KEY = re.compile(r"\s*\(((?:(?:Ctrl|Shift|Alt)\+)*(?:[A-Z0-9/.,]|F\d+|Tab|Space|Home|Esc|Left|Right|Up|Down))\)\s*$")
@@ -157,8 +138,8 @@ class NameTag(QLabel):
             words += f"<br><span style='font-weight:400; color:{TOKENS['text.dim']}'>{escape(tip[0].upper() + tip[1:])}</span>"
         self.of = b
         self.setFont(ui_font("size.sm"))
-        self.setStyleSheet(f"QLabel#nameTag {{ background: {TOKENS['glass.menu']}; color: {TOKENS['text.value']}; "
-                           f"border: 1px solid {TOKENS['rim.outer.shade']}; }}")
+        self.setStyleSheet(f"QLabel#nameTag {{ background: {TOKENS['bg.header']}; color: {TOKENS['text.value']}; "
+                           f"border: 1px solid {TOKENS['panel.edge']}; }}")
         self.setWordWrap(more)
         self.setText(words)
         if more:
@@ -183,8 +164,8 @@ class NameTag(QLabel):
 
 
 class StageButton(QToolButton):
-    """A crisp button that acts on press, not release (design system, "Button"). kind "slab" is the chamfered
-    Gamma slab of the main L; "flat" is the in-view control (tool shelf, drawers, panels). An icon-only button
+    """A crisp button that acts on press, not release (design system, "Button"). kind "slab" is the raised
+    button of the main L; "flat" is the in-view control (tool shelf, drawers, panels). An icon-only button
     must have a tooltip: it is its name on hover and on keyboard focus.
 
     Buttons with a popup menu keep Qt's own press handling so the menu opens normally.
@@ -216,7 +197,7 @@ class StageButton(QToolButton):
         self.hint = (
             ""  # a small right-aligned key or digit, drawn faint (e.g. the verb's key)
         )
-        self.kind = kind  # "slab": chamfered, on the main L; "flat": inside the view (bible "Controls")
+        self.kind = kind  # "slab": raised, on the main L; "flat": inside the view (bible "Controls")
         self.vertical = False  # sideways label reading bottom to top (the L legs; bible "Layout", owner: kept)
 
     def setMenu(self, menu) -> None:  # noqa: N802 - Qt's name
@@ -251,10 +232,10 @@ class StageButton(QToolButton):
         return int(TOKENS["space.1" if self.property("dense") else "space.3" if self.kind == "slab" else "space.2"])
 
     def face(self, r: QRectF) -> QRectF:
-        """The visible obsidian face of a flat button: a little bigger than its words (owner, 2026-12-14), centred
+        """The visible face of a flat button: a little bigger than its words (owner, 2026-12-14), centred
         in the button, whose whole 32 px stays the click target."""
         fm = QFontMetrics(self.font())
-        need = fm.height() + 2 * _px("obsidian.pad")
+        need = fm.height() + 2 * _px("button.pad")
         if self.vertical:
             w = min(r.width(), max(need, 0.0))
             return QRectF(r.center().x() - w / 2, r.top(), w, r.height())
@@ -353,7 +334,7 @@ class StageButton(QToolButton):
                 p.fillRect(QRectF(self.rect()).adjusted(1, 5, -1, -5), _c("flat.hover"))
             on = down = False
         elif self.property("quiet") and not (on and self.property("tab")):
-            # an icon or a word straight on the L's glass (Blender's tool column): a face only when it says something
+            # an icon or a word straight on the L (Blender's tool column): a face only when it says something
             if on and not down:
                 cut = _px("radius")
                 path = round_path(r, cut)
@@ -388,7 +369,7 @@ class StageButton(QToolButton):
                 p.setClipping(False)
             else:
                 p.drawPath(path)
-        else:  # obsidian, a little bigger than its words; the click target round it stays 32 px (bible "Targets")
+        else:  # a face a little bigger than its words; the click target round it stays 32 px (bible "Targets")
             r = self.face(r)
             cut = _px("radius")
             path = paint_button(p, r, cut, down=down, hover=hover, latched=on)
@@ -404,7 +385,7 @@ class StageButton(QToolButton):
             text = "text" if self.ready else "text.dim"
         else:
             text = "text.disabled"
-        if self.vertical and self.text():  # sideways: the content turns, the glass and its cuts do not
+        if self.vertical and self.text():  # sideways: the content turns, the face does not
             p.translate(r.left(), r.bottom())
             p.rotate(-90)
             r = QRectF(0, 0, r.height(), r.width())
@@ -500,7 +481,7 @@ class Chip(QFrame):
 
     def paintEvent(self, _event) -> None:
         p = QPainter(self)
-        paint_glass(p, QRectF(self.rect()), "plate", cut=TOKENS["radius"])
+        paint_panel(p, QRectF(self.rect()), radius=TOKENS["radius"])
         p.setFont(self.font())
         x = TOKENS["space.3"]
         if (
@@ -518,20 +499,20 @@ class Chip(QFrame):
         p.end()
 
 
-class GlassL(GlassFrame):
-    """One piece of glass in the shape of an L (bible "Layout"): the main L top left (toolbar arm + verb leg), its
+class PanelL(PanelFrame):
+    """One panel in the shape of an L (bible "Layout"): the main L top left (toolbar arm + verb leg), its
     mirror bottom right (view-info arm + view-mode leg). ``arm`` and ``leg`` are plain holders for the controls;
     StageChrome sizes and places them. Outside the L the widget is masked, so clicks reach the shot."""
 
     def __init__(self, corner: str, parent: QWidget | None = None):
-        super().__init__("chrome", parent)
+        super().__init__(parent)
         if corner not in ("tl", "br"):
             raise ValueError("corner must be 'tl' or 'br'")
         self.corner = corner
         self.arm = QWidget(self)
-        self.arm.setObjectName("glassArm")
+        self.arm.setObjectName("panelArm")
         self.leg = QWidget(self)
-        self.leg.setObjectName("glassLeg")
+        self.leg.setObjectName("panelLeg")
         for w in (self.arm, self.leg):
             w.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.arm_h = 48  # the arm's thickness and the leg's width (StageChrome sets both)
@@ -546,8 +527,8 @@ class GlassL(GlassFrame):
         self.arm_h, self.leg_w = arm_h, leg_w
         self.resize(w, h)
         cut = _px("radius.area")
-        self.points = l_points(w, h, self.corner, arm_h, leg_w, 0.0)
-        self.setMask(QRegion(polygon_path(l_points(w + 1, h + 1, self.corner, arm_h, leg_w, 0.0), cut).toFillPolygon().toPolygon()))
+        self.points = l_points(w, h, self.corner, arm_h, leg_w)
+        self.setMask(QRegion(polygon_path(l_points(w + 1, h + 1, self.corner, arm_h, leg_w), cut).toFillPolygon().toPolygon()))
         self.update()
 
     def arm_rect(self) -> QRectF:
@@ -560,9 +541,7 @@ class GlassL(GlassFrame):
         if not self.points:
             return
         p = QPainter(self)
-        behind = self.backdrop.region(self) if self.backdrop is not None else None
-        paint_glass(p, QRectF(self.rect()), self.tier, self.focused, _px("radius.area"), False, behind,
-                    self.adapt, shape=self.points, band=float(TOKENS["rim.width.small"]))
+        paint_panel(p, QRectF(self.rect()), self.focused, shape=self.points)
         if self.rule:
             end = self.width() - (self.leg_w if self.height() > self.arm_h + 2 else 0)
             p.fillRect(QRectF(6, self.height() - self.rule, end - 12, 1), _c("flat.rule"))
@@ -669,14 +648,14 @@ class MiniRuler(QWidget):
         for f in range(0, self.end + 1, minor):
             x = round(self._x(f))
             tall = f % step == 0
-            p.fillRect(x, base - (7 if tall else 4), 1, 7 if tall else 4, _c("text.tertiary" if tall else "rim.outer.shade"))
+            p.fillRect(x, base - (7 if tall else 4), 1, 7 if tall else 4, _c("text.tertiary" if tall else "panel.edge"))
             if tall:
                 w = fm.horizontalAdvance(str(f)) + 2
                 r = QRectF(min(max(0, x - w / 2), self.width() - w), 0, w, fm.height() + 1)
                 if not r.intersects(flag_r.adjusted(-3, 0, 3, 0)):
                     p.setPen(_c("text.dim"))
                     p.drawText(r, Qt.AlignmentFlag.AlignCenter, str(f))
-        p.fillRect(6, base, self.width() - 12, 1, _c("rim.outer.shade"))
+        p.fillRect(6, base, self.width() - 12, 1, _c("panel.edge"))
         if self.cached is not None and self.end:  # the cache range: live data, so cyan
             p.fillRect(QRectF(6, base + 2, self._x(self.cached) - 6, 3), _c("signal"))
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)

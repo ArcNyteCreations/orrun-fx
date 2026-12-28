@@ -75,5 +75,5 @@ def test_the_frame_keeps_its_contents_below_the_title(app):
     assert d.windowFlags() & Qt.WindowType.FramelessWindowHint and d._title.text() == "Save View"
     assert min(w.mapTo(d, w.rect().topLeft()).y() for w in (*d.findChildren(QLineEdit), *d.findChildren(QDialogButtonBox))) >= D.HEAD
     d.close()
-    e = D.GlassDialog(None, framed=False)
+    e = D.StageDialog(None, framed=False)
     assert isinstance(e, QDialog) and not e.windowFlags() & Qt.WindowType.FramelessWindowHint

@@ -48,5 +48,5 @@ def test_a_view_that_errored_is_left_out_of_the_glass_gate():
 
 def test_a_stray_native_window_fails_the_gate():
     rep = _report(inline=0.4, warm=0.05)
-    rep["native_windows"] = {"ok": False, "stray": ["GlassL:stageMainL"]}
+    rep["native_windows"] = {"ok": False, "stray": ["PanelL:stageMainL"]}
     assert vk_gate._gates(rep, BUDGET)["native_windows"] is False

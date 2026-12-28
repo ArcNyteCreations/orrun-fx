@@ -74,7 +74,7 @@ class Lungs(QWidget):
         p.drawLine(QPointF(x(self.now), 0), QPointF(x(self.now), h))
 
 
-class BreathWindow(DLG.GlassDialog):
+class BreathWindow(DLG.StageDialog):
     def __init__(self, win):
         super().__init__(win, "pose_hlt")
         self.win = win

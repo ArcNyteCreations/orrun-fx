@@ -54,7 +54,7 @@ def _n(n: int, word: str) -> str:
 
 
 def _col(key: str, alpha: float | None = None) -> QColor:
-    from .stage.glass import colour
+    from .stage.paint import colour
 
     c = QColor(colour(str(TOKENS[key])))
     if alpha is not None:
@@ -197,7 +197,7 @@ class PieMenu(QWidget):
         p.setPen(_col("text"))
         p.drawText(tr, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter, self.title)
         p.setFont(f)
-        from .stage.glass import paint_button
+        from .stage.paint import paint_button
 
         for i, (key, word) in enumerate(self.items):
             r = self._rect(i)
@@ -488,7 +488,7 @@ class EditMode(QObject):
         return kind_of(name)
 
     def _stack(self) -> None:
-        """The overlay sits right above the shot, under every piece of glass."""
+        """The overlay sits right above the shot, under every panel."""
         if self.overlay is None:
             return
         self.overlay.lower()
@@ -1960,7 +1960,7 @@ class EditMode(QObject):
         p.setFont(f)
         fm = p.fontMetrics()
         r = QRectF(x, y, fm.horizontalAdvance(text) + 16, fm.height() + 8)
-        p.fillRect(r, _col("glass.textbed"))
+        p.fillRect(r, _col("bg.panel"))
         p.setPen(_col("text"))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
 
@@ -1976,7 +1976,7 @@ class EditMode(QObject):
         vx, vy, vw, vh = self.view.view_rect()
         x = min(max(vx + 4.0, at.x() + 20), vx + vw - tw - 4)
         y = min(max(vy + 4.0, at.y() + 16), vy + vh - th - 4)
-        p.fillRect(QRectF(x, y, tw, th), _col("glass.textbed"))
+        p.fillRect(QRectF(x, y, tw, th), _col("bg.panel"))
         p.setPen(QPen(_col("border.strong"), 1))
         p.drawRect(QRectF(x, y, tw, th))
         for i, t in enumerate(lines):

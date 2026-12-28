@@ -69,7 +69,7 @@ TOOLS: dict[str, tuple[str, str, str, dict[str, Any], tuple[PropDef, ...]]] = {
 }  # fmt: skip
 
 
-class SettingsDialog(DLG.GlassDialog):
+class SettingsDialog(DLG.StageDialog):
     """A few settings. It does not stop the app; OK sends them all at once, which is one undo step."""
 
     def __init__(self, win, title: str, about: str, rows: list[tuple[PropDef, Any]], send: Callable[[dict], None]):

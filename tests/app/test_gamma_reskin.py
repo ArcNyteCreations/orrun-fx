@@ -85,7 +85,7 @@ def test_menu_has_one_cut_mono_keys_and_32px_rows(gamma):
     m.resize(260, 120)
     img = m.grab().toImage()
     # the top-left corner is cut: its very corner pixel is not the bed, the top-right corner is (one cut only)
-    bed = QColor(T.TOKENS["glass.menu"])
+    bed = QColor(T.TOKENS["bg.header"])
     tl, tr = img.pixelColor(1, 1), img.pixelColor(img.width() - 3, img.height() // 2)
     assert abs(_lum(tr) - _lum(bed)) < 0.15
     assert tl != tr
@@ -144,7 +144,7 @@ def test_node_card_title_only_and_neutral_wires(app):  # font metrics need the a
 
 
 def test_shared_tokens_drive_the_cut():
-    from orrunfx.app.stage.glass import MenuChamfer
+    from orrunfx.app.stage.paint import MenuChamfer
 
     assert MenuChamfer.CUT_ONE == G.CUT_SMALL
 
@@ -154,7 +154,7 @@ _ = (QPoint, QRect)
 
 def test_a_theme_switch_does_not_pass_the_app_filters(app):
     """Issue 634: every style event of every widget went through two Python filters per window."""
-    from orrunfx.app.stage.glass import AppFilter
+    from orrunfx.app.stage.paint import AppFilter
 
     class Counter(AppFilter):
         seen = 0

@@ -107,16 +107,16 @@ def _stage() -> bool:
 
 
 class _Card(QFrame):
-    """The start card. In Stage it is one more glass plate (cut corners, steel edge, corner trim), so the first
+    """The start card. In Stage it is one more panel, so the first
     thing an artist sees speaks the same language as the panels (judges r12: rounded and pastel looked off-brand)."""
 
     def paintEvent(self, e):
         if not _stage():
             return super().paintEvent(e)
-        from .stage.glass import paint_glass
+        from .stage.paint import paint_panel
 
         p = QPainter(self)
-        paint_glass(p, QRectF(self.rect()), "plate")
+        paint_panel(p, QRectF(self.rect()))
         p.end()
 
 
@@ -133,7 +133,7 @@ class _Banner(QWidget):
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect())
         if _stage():  # the card's own corners
-            from .stage.glass import round_path
+            from .stage.paint import round_path
 
             clip = round_path(QRectF(r.adjusted(1.5, 1.5, -1.5, 40)))
         else:
@@ -141,7 +141,7 @@ class _Banner(QWidget):
             clip.addRoundedRect(r.adjusted(0, 0, 0, 12), 12, 12)
         p.setClipPath(clip)
         g = QRadialGradient(r.width() * 0.3, r.height() * 1.15, r.width() * 0.75)
-        if _stage():  # Gamma: the banner is the same dark glass, the swell a cool grey (no blue, no cyan)
+        if _stage():  # the banner is the panels' gray, the swell a lighter one
             g.setColorAt(0.0, QColor(TOKENS["latch.fill"]))
             g.setColorAt(0.5, QColor(TOKENS["bg.raised"]))
             g.setColorAt(1.0, QColor(TOKENS["bg.app"]))
@@ -166,7 +166,7 @@ class _Banner(QWidget):
         p.save()
         p.translate(w * 0.72, h * 0.6)
         p.rotate(-12)
-        p.setBrush(QColor(TOKENS["steel.hi"] if _stage() else TOKENS["solver.rigid"]))  # Stage: no pastel
+        p.setBrush(QColor(TOKENS["text.dim"] if _stage() else TOKENS["solver.rigid"]))  # Stage: no pastel
         p.setPen(Qt.NoPen)
         p.drawRoundedRect(QRectF(-24, -24, 48, 48), 4, 4)
         p.restore()
@@ -522,13 +522,13 @@ def stylesheet(t: dict = TOKENS) -> str:
     if _stage():
         out += STAGE_STYLE.format(fill=t["latch.fill"], hi=t["text.hi"], hover=t["bg.hover"],
                                   strong=t["border.strong"], raised=t["bg.raised"],
-                                  ring=t["focus.outline"])  # the amber ring inside it: stage.glass.FocusMarks
+                                  ring=t["focus.outline"])  # the amber ring inside it: stage.paint.FocusMarks
     return out
 
 
-# Stage (Gamma): the card is painted glass (_Card); square items; no cyan anywhere (cyan is live data). Checked
+# Stage: the card is a painted panel (_Card); square items; no cyan anywhere (cyan is live data). Checked
 # and pressed items take the latched grey with the amber square, focus is the amber ring inside white: both are
-# painted by stage.glass.FocusMarks, the same as on every other stylesheet button.
+# painted by stage.paint.FocusMarks, the same as on every other stylesheet button.
 STAGE_STYLE = """
 QWidget#startCard, QFrame#startCard {{ background: transparent; border: none; border-radius: 0; }}
 QPushButton#startItem, QPushButton#startPrimary {{ border-radius: 0; border: 2px solid transparent; }}

@@ -118,7 +118,7 @@ def distance(rgb1, rgb2) -> float:
 @lru_cache(maxsize=1)
 def _signals() -> tuple:
     """The signal colours themselves: Stage Dark's cyan and amber. Light deepens the same hues only so they read on
-    pale glass; the stage under a view mode is the same in both, so both appearances keep away from these."""
+    light panels; the stage under a view mode is the same in both, so both appearances keep away from these."""
     from .theme import build_tokens
 
     t = build_tokens("stage", appearance="dark")

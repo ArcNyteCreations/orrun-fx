@@ -1,8 +1,7 @@
 """A bench's panels in a window of their own (bible section 2, "second window").
 
 "Send to a window" on the pinned frame's menu moves its panels out of the Stage into a top-level window, for a
-second monitor. The window keeps the obsidian glass: it lays the blurred shot (the Stage's Backdrop) under itself
-and paints one glass slab over it, so the panels read the same as in the Stage. Closing it puts the panels back in
+second monitor. The window is painted as one panel, so it reads the same as in the Stage. Closing it puts the panels back in
 the frame they came from. Where it sat is remembered per bench; if its screen goes away it moves to the primary
 screen.
 """
@@ -11,14 +10,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import QRect, QRectF, Qt
-from PySide6.QtGui import QColor, QGuiApplication, QPainter
+from PySide6.QtCore import QRect, Qt
+from PySide6.QtGui import QGuiApplication, QPainter
 from PySide6.QtWidgets import QHBoxLayout, QStackedWidget, QVBoxLayout, QWidget
 
+from ..theme import TOKENS
 from .components import StageButton
-from .glass import paint_glass
+from .paint import colour
 
-PAD = 10  # the glass slab's margin inside the window: a band of blurred shot shows around it
 MIN_SIZE = (360, 280)
 
 
@@ -43,18 +42,17 @@ class BenchWindow(QWidget):
     """Tabs of panels in a top-level window. ``bodies``: name -> panel widget (taken out of their drawers);
     ``on_close(geometry)`` hands them back."""
 
-    def __init__(self, parent: QWidget, title: str, bodies: dict[str, QWidget], backdrop,
+    def __init__(self, parent: QWidget, title: str, bodies: dict[str, QWidget],
                  on_close: Callable[[QRect], None]):
         super().__init__(parent, Qt.WindowType.Window)
         self.setObjectName("stageBenchWindow")
         self.setWindowTitle(title)
         self.setMinimumSize(*MIN_SIZE)
-        self.backdrop = backdrop
         self.bodies = dict(bodies)
         self._on_close = on_close
         self._closing = False
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(PAD + 8, PAD + 6, PAD + 8, PAD + 6)
+        lay.setContentsMargins(10, 8, 10, 8)
         lay.setSpacing(6)
         tabs = QHBoxLayout()
         tabs.setSpacing(4)
@@ -78,8 +76,6 @@ class BenchWindow(QWidget):
         lay.addWidget(self.stack, 1)
         if self.bodies:
             self.show_tab(next(iter(self.bodies)))
-        if backdrop is not None and self not in backdrop.panels:
-            backdrop.panels.append(self)  # repainted with each new blurred frame
         app = QGuiApplication.instance()
         if isinstance(app, QGuiApplication):
             app.screenRemoved.connect(self._screen_removed)
@@ -136,26 +132,12 @@ class BenchWindow(QWidget):
                     app.screenRemoved.disconnect(self._screen_removed)
                 except (RuntimeError, TypeError):
                     pass
-            if self.backdrop is not None and self in self.backdrop.panels:
-                self.backdrop.panels.remove(self)
             self._on_close(self.geometry())
         super().closeEvent(e)
 
-    # -- the blurred shot under one obsidian glass slab ----------------------------------------------------------
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
-        img = getattr(self.backdrop, "image", None) if self.backdrop is not None else None
-        full = QRectF(self.rect())
-        if img is not None and not img.isNull():
-            p.drawImage(full, img, QRectF(img.rect()))
-        else:
-            p.fillRect(self.rect(), QColor(8, 9, 10))
-        slab = full.adjusted(PAD, PAD, -PAD, -PAD)
-        behind = None
-        if img is not None and not img.isNull():
-            sx, sy = img.width() / max(1.0, full.width()), img.height() / max(1.0, full.height())
-            behind = (img, QRectF(slab.x() * sx, slab.y() * sy, slab.width() * sx, slab.height() * sy))
-        paint_glass(p, slab, "drawer", False, None, False, behind, True)
+        p.fillRect(self.rect(), colour(str(TOKENS["bg.panel"])))
         p.end()
 
 

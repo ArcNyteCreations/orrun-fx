@@ -549,7 +549,7 @@ class MiniMap(QWidget):
         self._sig = self._lk = None
         self.setFixedSize(self.W, self.H)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"#miniMap {{ background: {theme.TOKENS['bg.stage']}; border: 1px solid {theme.TOKENS['border.glass']}; }}")
+        self.setStyleSheet(f"#miniMap {{ background: {theme.TOKENS['bg.stage']}; border: 1px solid {theme.TOKENS['panel.edge']}; }}")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(2, 2, 2, 2)
         lay.setSpacing(0)
@@ -615,19 +615,19 @@ MAP_CARD_TERRAIN = ("height", "flow")  # the modes that need a terrain
 
 
 class MapCard(QWidget):
-    """The Terrain bench's map (bible v3 section 7): a lit glass inset card at the top right of the shot with PLAN /
+    """The Terrain bench's map (bible v3 section 7): an inset card at the top right of the shot with PLAN /
     SIDE / HEIGHT / FLOW. PLAN shows the terrain lit by its materials, SIDE its silhouette; HEIGHT and FLOW need a
     terrain and stay off (saying why) until the scene has one. Click selects, double-click flies, the expand button opens the full Map."""
 
     def __init__(self, source: MapSource, on_expand: Callable[[], None], parent=None, land=None):
         """``land``: (land_draw.Pen, land_draw.MapLook, frame_of) to draw on the land with."""
         super().__init__(parent)
-        from .stage.components import GlassFrame
+        from .stage.components import PanelFrame
 
         self.setObjectName("mapCard")
         self.source = source
         self._sig = None
-        self.frame = GlassFrame("drawer", self)
+        self.frame = PanelFrame(self)
         lay = QVBoxLayout(self.frame)
         lay.setContentsMargins(12, 8, 12, 12)
         lay.setSpacing(4)

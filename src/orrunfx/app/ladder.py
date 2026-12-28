@@ -13,7 +13,7 @@ from PySide6.QtGui import QPainter
 from PySide6.QtWidgets import QWidget
 
 from .stage.components import ui_font
-from .stage.glass import colour
+from .stage.paint import colour
 from .theme import TOKENS
 
 HOLD_MS = 350  # the mouse stays this long on a number before the ladder opens

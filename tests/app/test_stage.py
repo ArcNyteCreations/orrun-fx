@@ -11,7 +11,7 @@ from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.quick_menus import leaves
 from orrunfx.app.main_window import MainWindow, layout_from
 from orrunfx.app.stage.components import STATES, StageButton
-from orrunfx.app.stage.glass import chamfer_path, colour
+from orrunfx.app.stage.paint import chamfer_path, colour
 from orrunfx.app.stage.window import GROUPS, Drawer, DRAWERS, VERBS
 
 
@@ -299,7 +299,7 @@ def test_undo_redo_on_the_title_pill(stage, app):
 def test_frost_thickens_over_a_bright_shot(app):
     from PySide6.QtGui import QImage
 
-    from orrunfx.app.stage.glass import TEXT_BED_LUMINANCE, frost_alpha, luminance
+    from orrunfx.app.stage.paint import TEXT_BED_LUMINANCE, frost_alpha, luminance
 
     tint = colour(T.THEMES["stage"].get("frost.drawer", "rgba(12, 18, 26, 0.40)"))
     dark, bright = QImage(32, 32, QImage.Format_ARGB32), QImage(32, 32, QImage.Format_ARGB32)

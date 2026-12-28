@@ -20,7 +20,7 @@ from .head_window import TILE, Tile, _image
 from .pose_page import HAND_WORDS, _button, _faint, _head
 from .slider_field import NumberBox
 from .stage import dialogs as DLG
-from .glass_tokens import qcolor
+from .stage.paint import colour as qcolor
 from .theme import TOKENS
 from .ui_results import UiResults
 
@@ -104,7 +104,7 @@ class HandPad(QWidget):
             self.zeroed.emit(j)
 
 
-class HandWindow(DLG.GlassDialog):
+class HandWindow(DLG.StageDialog):
     def __init__(self, win):
         super().__init__(win, "pose_hlt")
         self.win = win

@@ -58,7 +58,7 @@ def _number(name: str, tip: str, v: float, done, suffix: str = "") -> QDoubleSpi
     return b
 
 
-class DriverWindow(DLG.GlassDialog):
+class DriverWindow(DLG.StageDialog):
     def __init__(self, win):
         super().__init__(win, "pose_hlt")
         self.win = win

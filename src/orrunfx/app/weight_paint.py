@@ -371,7 +371,7 @@ class WeightPaint(QObject):
     def _ask(self, tool: str, args: dict) -> None:
         word, tip, own, asks = MORE[tool]
         title = word.rstrip("…")
-        dlg = DLG.GlassDialog(self.win, "options")
+        dlg = DLG.StageDialog(self.win, "options")
         dlg.setWindowTitle(f"{title}: {label(self.joint)}" if own else title)
         dlg.setObjectName(f"weights_{tool}_dialog")
         lay = QVBoxLayout(dlg)

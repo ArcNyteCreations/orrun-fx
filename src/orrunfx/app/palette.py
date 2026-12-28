@@ -123,7 +123,7 @@ class CommandPalette(QFrame):
     def __init__(self, parent: QWidget, entries: Callable[[], list[Entry]]):
         super().__init__(parent)
         self.setObjectName("palettePopup")
-        self.backdrop = None  # Stage: the blurred shot this box is frosted over (glass.Backdrop)
+        self.on_stage = False  # drawn as a Stage panel
         self.entries = self._all = entries
         self._shown: list[Entry] = []
         self._came_from: QWidget | None = None
@@ -147,20 +147,20 @@ class CommandPalette(QFrame):
         lay.addWidget(self.empty)
         self.hide()
 
-    def set_glass(self, backdrop) -> None:
-        """Stage: paint as frosted glass over the shot (None: the plain Classic box)."""
-        self.backdrop = backdrop
-        self.setAttribute(Qt.WA_TranslucentBackground, backdrop is not None)
+    def set_stage(self, on: bool) -> None:
+        """Drawn as a Stage panel (False: the plain Classic box)."""
+        self.on_stage = on
+        self.setAttribute(Qt.WA_TranslucentBackground, on)
         self.update()
 
     def paintEvent(self, e) -> None:
-        if self.backdrop is None:
+        if not self.on_stage:
             super().paintEvent(e)
             return
-        from .stage.glass import paint_glass
+        from .stage.paint import paint_panel
 
         p = QPainter(self)
-        paint_glass(p, QRectF(self.rect()), "drawer", True, None, True, self.backdrop.region(self))
+        paint_panel(p, QRectF(self.rect()), focused=True)
         p.end()
 
     def open(self, entries: Callable[[], list[Entry]] | None = None, hint: str = "", text: str = "", at: QPoint | None = None) -> None:

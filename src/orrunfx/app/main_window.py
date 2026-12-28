@@ -1769,7 +1769,7 @@ class MainWindow(QMainWindow):
         pl.setContentsMargins(0, 0, 0, 0)
         pl.setSpacing(0)
         tabs = QFrame()
-        tabs.setObjectName("propTabs")  # styled by the theme (a glass bed inside the Stage Lens)
+        tabs.setObjectName("propTabs")  # styled by the theme (a bed inside the Stage's sidebar)
         tl = QVBoxLayout(tabs)
         tl.setContentsMargins(3, 6, 3, 6)
         tl.setSpacing(2)
@@ -4583,10 +4583,10 @@ class MainWindow(QMainWindow):
         """The window as it looks now, viewport included (a plain grab leaves a GPU viewport black)."""
         from PySide6.QtGui import QPainter
 
-        from .view_image import pushes_frames, view_image
+        from .view_image import view_image
 
         pm = self.grab()
-        if pushes_frames(self.viewport) and self.viewport.isVisible():
+        if getattr(self.viewport, "composes_children", False) and self.viewport.isVisible():
             p = QPainter(pm)
             p.drawImage(self.viewport.mapTo(self, self.viewport.rect().topLeft()), view_image(self.viewport)
                         .scaled(self.viewport.size(), Qt.IgnoreAspectRatio, Qt.SmoothTransformation))
@@ -8710,7 +8710,7 @@ class MainWindow(QMainWindow):
         live.body_layout.addWidget(self.live_label)
         self.params_layout.addWidget(live)
         self.params_layout.addStretch(1)
-        tip = QLabel("Drag to scrub · Shift fine")  # a verb line, not a sentence (glass-look judges)
+        tip = QLabel("Drag to scrub · Shift fine")  # a verb line, not a sentence
         tip.setToolTip("Drag a value to scrub it (Shift for fine). With auto-cook on, edits re-simulate up to the "
                        "current frame.")
         tip.setObjectName("faint")
@@ -10892,7 +10892,7 @@ class MainWindow(QMainWindow):
                 self.stage.sidebar.adopt(box)
             self.stage.on_mode = self.edit_mode.set_mode
             self.viewport.on_hover = self._stage_hover
-        # the panels move into the drawers (docked glass slots over the shot)
+        # the panels move into the drawers (docked slots over the shot)
         self.stage.animate = False
         for name in STAGE_DRAWERS:
             dock = self._stage_dock(name)
@@ -10913,11 +10913,11 @@ class MainWindow(QMainWindow):
         self.timeline.header.title.hide()  # the drawer already says Timeline, and its type picker shows the mark
         self.timeline.header.mark.hide()
         self._stage_window_menu()
-        if getattr(self, "_menu_chamfer", None) is None:  # menus share the panels' cut corners and steel edge
-            from .stage.glass import MenuCorners
+        if getattr(self, "_menu_corners", None) is None:  # menus take the panels' round corners
+            from .stage.paint import MenuCorners
 
-            self._menu_chamfer = MenuCorners(self)
-            QApplication.instance().installEventFilter(self._menu_chamfer)
+            self._menu_corners = MenuCorners(self)
+            QApplication.instance().installEventFilter(self._menu_corners)
         if getattr(self, "_wheel_scrolls", None) is None:
             from .widgets import WheelScrolls
 
@@ -10925,7 +10925,7 @@ class MainWindow(QMainWindow):
             app: Any = QApplication.instance()
             app.installEventFilter(self._wheel_scrolls)
         if getattr(self, "_latch_marks", None) is None:  # stylesheet buttons latch like StageButtons: amber square
-            from .stage.glass import FocusMarks
+            from .stage.paint import FocusMarks
 
             self._latch_marks = FocusMarks(self)
             qapp = QApplication.instance()
@@ -10939,9 +10939,7 @@ class MainWindow(QMainWindow):
         if not getattr(self, "_focus_hooked", False):  # the drawer holding focus wears the focus edge and trim
             QApplication.instance().focusChanged.connect(self._stage_focus_changed)
             self._focus_hooked = True
-        self.palette.set_glass(self.stage.backdrop)  # Ctrl+K: the same frosted glass as every Stage pane
-        if self.palette not in self.stage.backdrop.panels:
-            self.stage.backdrop.panels.append(self.palette)
+        self.palette.set_stage(True)
         self._stage_panels(self.workspace)
         self._stage_apply()
         self._stage_timer.start()
@@ -11155,7 +11153,7 @@ class MainWindow(QMainWindow):
         self.stage.animate = True
         verb = getattr(self._verb_for(self.workspace), "name", None)
         self.stage.set_verb(verb)
-        # short verb lines, never sentences in the chrome (glass-look judges, 2026-12-15)
+        # short verb lines, never sentences in the chrome
         self.stage.set_note(self.stage_note())
 
     def stage_note(self) -> str:
@@ -11291,8 +11289,6 @@ class MainWindow(QMainWindow):
                 card.deleteLater()
             card = self.map_card = MapCard(self.map_source, on_expand=lambda: self.toggle_scene_map(True),
                                            parent=st.host, land=(self.land_pen, self.land_look, lambda: float(self.slider.value())))
-            card.frame.backdrop = st.backdrop
-            st.backdrop.panels.append(card.frame)
         if card is None:
             return
         if want:
@@ -11405,7 +11401,7 @@ class MainWindow(QMainWindow):
         if not bodies:
             st.bench.window = []
             return
-        bw = self.bench_window = BenchWindow(self, f"Orrastra · {verb or 'Stage'}", bodies, st.backdrop,
+        bw = self.bench_window = BenchWindow(self, f"Orrastra · {verb or 'Stage'}", bodies,
                                              lambda geom: self._bench_window_closed(bw, geom))
         bw.verb, bw.quiet = verb, False
         g = st.bench.window_geom

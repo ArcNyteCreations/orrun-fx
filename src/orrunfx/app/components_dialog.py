@@ -296,7 +296,7 @@ class UpdateWorker(QObject):
         self.finished.emit(found)
 
 
-class ComponentsDialog(DLG.GlassDialog):
+class ComponentsDialog(DLG.StageDialog):
     """The setup window. ``install_done`` fires with {id: error or None} after each run."""
 
     install_done = Signal(object)

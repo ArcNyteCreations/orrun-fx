@@ -47,7 +47,7 @@ def page_html() -> str:
             "the full guide online</a> (opens your browser).</p></div>")
 
 
-class QuickStart(DLG.GlassDialog):
+class QuickStart(DLG.StageDialog):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.set_art("info")

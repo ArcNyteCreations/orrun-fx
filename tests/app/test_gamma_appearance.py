@@ -47,7 +47,7 @@ def test_light_changes_the_stage_and_stage_glass():
         assert changed <= allowed, (preset, changed - allowed)
         assert light["vp.top"] == T.LIGHT_STAGE["vp.top"]
     light = T.build_tokens("stage", appearance="light")
-    assert G.luminance(G.colour(light["glass.textbed"])) > 0.6  # pale glass...
+    assert G.luminance(G.colour(light["bg.panel"])) > 0.6  # pale glass...
     assert G.luminance(G.colour(light["text.value"])) < 0.02  # ...with dark text
     assert light["latch.mark"] == light["focus.ring"] == "#ff9f2e"  # the owner's amber stays
 
@@ -135,9 +135,9 @@ def test_setting_applies_live(app, monkeypatch):
         p.set("theme.appearance", "light")
         assert T.TOKENS["vp.top"] == T.LIGHT_STAGE["vp.top"] and T.THEME["appearance"] == "light"
         assert T.THEME["name"] == "stage"  # still the Stage token set and stylesheet
-        assert T.TOKENS["glass.textbed"] == T.LIGHT_GLASS["glass.textbed"]  # pale blue glass
+        assert T.TOKENS["bg.panel"] == T.LIGHT_GLASS["bg.panel"]  # pale blue glass
         # menus too: the Gamma style paints them from TOKENS at paint time (the stylesheet no longer draws them)
-        assert T.TOKENS["glass.menu"] == T.LIGHT_GLASS["glass.menu"] and app.property("orrunfx_gamma")
+        assert T.TOKENS["bg.header"] == T.LIGHT_GLASS["bg.header"] and app.property("orrunfx_gamma")
         # Follow system: the computer's switch reaches the window only while the setting follows it
         monkeypatch.setattr(T, "resolve_appearance", lambda c: "light" if c == "system" else c)
         p.set("theme.appearance", "system")

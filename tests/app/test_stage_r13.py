@@ -163,7 +163,7 @@ def test_play_after_pause_drops_the_paused_word(stage):
 def test_glass_greys_and_dims_a_bright_sim_behind_it(app):
     from PySide6.QtGui import QColor, QImage
 
-    from orrunfx.app.stage.glass import MUTE_CEILING, mute
+    from orrunfx.app.stage.paint import MUTE_CEILING, mute
 
     img = QImage(8, 8, QImage.Format_ARGB32_Premultiplied)
     img.fill(QColor("#33a0ff"))  # bright sim water

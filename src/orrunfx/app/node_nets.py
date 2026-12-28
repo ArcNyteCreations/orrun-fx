@@ -29,7 +29,7 @@ HELP_W = 380.0
 INSET_W, INSET_H = 300.0, 190.0
 
 
-def _glass(p: QPainter, r: QRectF, t: dict, alpha: float = 0.94) -> None:
+def _plate(p: QPainter, r: QRectF, t: dict, alpha: float = 0.94) -> None:
     bg = L.colour(t, "nodecard.body")
     bg.setAlphaF(alpha)
     lay = L.Layout(r.width(), r.height(), QRectF(), None)
@@ -66,7 +66,7 @@ def paint_path_bar(p: QPainter, at: QPointF, crumbs: list[dict], info: list[tupl
     cf, cb = L.font(t, 14), L.font(t, 14, bold=True)
     mono, word = L.font(t, 13, mono=True), L.font(t, 13)
     fm, fb, fmono, fword = QFontMetricsF(cf), QFontMetricsF(cb), QFontMetricsF(mono), QFontMetricsF(word)
-    # widths first, so the glass fits what it holds
+    # widths first, so the plate fits what it holds
     parts: list[tuple] = []
     for i, c in enumerate(crumbs):
         last = i == len(crumbs) - 1
@@ -79,7 +79,7 @@ def paint_path_bar(p: QPainter, at: QPointF, crumbs: list[dict], info: list[tupl
     w = PAD + sum(x[3] for x in parts) + (18 + info_w if info else 0) + (12 + btn_w if buttons else 0) + PAD
     w = min(w, max_w)
     box = QRectF(at.x(), at.y(), w, BAR_H)
-    _glass(p, box, t)
+    _plate(p, box, t)
     hits: list[tuple[QRectF, tuple]] = []
     x = box.left() + PAD
     p.save()
@@ -192,7 +192,7 @@ def paint_help_card(p: QPainter, at: QPointF, c: dict, t: dict, bounds: QRectF) 
     box = QRectF(at.x(), at.y(), HELP_W, h)
     box.moveLeft(max(bounds.left() + 4, min(box.left(), bounds.right() - box.width() - 4)))
     box.moveTop(max(bounds.top() + 4, min(box.top(), bounds.bottom() - box.height() - 4)))
-    _glass(p, box, t, 1.0)
+    _plate(p, box, t, 1.0)
     node = {"type": c["type"], "kind": {"source": "object"}.get(c["category"], c["category"])}
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -249,7 +249,7 @@ def paint_help_card(p: QPainter, at: QPointF, c: dict, t: dict, bounds: QRectF) 
 
 def paint_inset(p: QPainter, r: QRectF, title: str, img, t: dict, note: str = "") -> None:
     """The shot inset: the display node's result, with what it follows written on top."""
-    _glass(p, r, t, 0.96)
+    _plate(p, r, t, 0.96)
     p.save()
     p.setFont(L.font(t, 13))
     p.setPen(L.colour(t, "nodecard.key"))

@@ -206,7 +206,7 @@ class PropPanel(QFrame):
         self.body.setVisible(on)
 
     def paintEvent(self, _e) -> None:
-        from .stage.glass import paint_card
+        from .stage.paint import paint_card
 
         p = QPainter(self)
         m = self.EDGE + 0.5
