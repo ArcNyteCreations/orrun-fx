@@ -70,7 +70,13 @@ hits it (stopping takes 5 ms; coarse implicit steps swallow the energy). `test_m
 engine's too soft steel gave: that mark has to become the energy balance.
 
 ## Next
-1. The hand-over: a two-way body near a sheet is moved by the metal solver for that sync step, and its own solver is told the impulse. Small steps go
-   up only while something hits.
-2. The adapter: `solvers/metal_shell.py` on SolidCore, `SHEETS` moved out of `destruction/crumple.py` (assembly/physical.py imports it).
-3. Welds, bolts, tearing; then delete crumple.py and tear.py.
+Done: `solvers/metal_shell.py` runs on SolidCore, bodies near a sheet are solved with it, and what the sheet changed goes back at once
+(`ForceBatch.shift`). 9 of the 17 tests in test_metal_sheet, test_field_shells and test_yield pass. Left, by cause:
+1. Welds that let go (`weld_strength`): test_weak_welds_tear.
+2. Sheets held by a solid (a tang in its grip) as points held by a ridden piece: the two sword tests (the sword now hangs in the air).
+3. The 0.72 m blade settles at 2.5 to 3 mm where theory says 4.2 (straight in the solver a strip-like blade is right): find out why.
+4. The block on the steel shell bounces 0.28 where 0.5 is asked: see what the mark stands on; short steps for longer after a hit?
+5. destruction/sound.py and the USD cache read the old engine's insides (`core.dent`, edges): give them a read-out of the adapter.
+6. The dent mark (2 cm out of plane) becomes the energy balance. test_soft_touch must also ask that the block stays up.
+7. Turn and spin of a body whose centre of mass is not its frame's origin (fracture pieces) in `_moved_by`.
+8. Bolts, tearing; then crumple.py, tear.py and their tests go. A hit costs 13 s a frame on lavapipe: measure on MoonHome against the old engine.
