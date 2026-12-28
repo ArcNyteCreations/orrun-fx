@@ -73,6 +73,9 @@ def spot(m, name) -> QPoint:
 
 
 def test_there_has_to_be_a_village(app, win):
+    win.edit_mode.set_mode("object")
+    win.send("new_scene")  # without the village another test made
+    done(app, win)
     assert not win.edit_mode.set_mode("village") and win.edit_mode.mode == "object"
 
 
@@ -136,3 +139,5 @@ def test_a_great_tree_is_picked_by_its_crown_and_has_no_walls_to_resize(app, win
     assert m.picked is not None and m.places[m.picked].design.tall() > 10.0
     m.pick(name)
     assert not any(m.panel.boxes[k].isEnabled() for k in ("wide", "deep", "storeys")) and m.panel.boxes["turn"].isEnabled()
+    win._graph_edit("undo")  # the other tests look for cottages
+    done(app, win)

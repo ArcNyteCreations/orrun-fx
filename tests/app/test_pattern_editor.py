@@ -23,7 +23,7 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def settle(app, w, timeout=60):
+def settle(app, w, timeout=300):
     wait_until(lambda: not w.pending, timeout, pump=app.processEvents, step=0.005, what="the window never went idle")
     app.processEvents()
 

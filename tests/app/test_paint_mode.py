@@ -29,7 +29,7 @@ def bench(script: str, timeout: float = 500) -> dict:
     line = next((ln for ln in p.stdout.splitlines() if ln.startswith("PAINT ")), None)
     if line is None and "Vulkan" in p.stderr and "device" in p.stderr.lower():
         pytest.skip("no Vulkan device for the paint kernels")
-    assert line, p.stdout[-2000:] + p.stderr[-4000:]
+    assert line, f"exit code {p.returncode}\n" + p.stdout[-2000:] + p.stderr[-4000:]
     return json.loads(line[len("PAINT "):])
 
 

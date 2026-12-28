@@ -179,7 +179,14 @@ def test_ctrl_s_in_this_window_saves_the_points(app, win, tmp_path):
     win.match_window.activateWindow()
     app.processEvents()
     QTest.keyClick(win.match_window.views["a"], Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
-    until(app, lambda: '"neck_notch"' in out.read_text(), 10)
+
+    def saved() -> bool:
+        try:
+            return '"neck_notch"' in out.read_text()
+        except PermissionError:  # Windows, while the new file takes the old one's place
+            return False
+
+    until(app, saved, 10)
 
 
 def test_a_script_that_moves_a_point_drops_the_old_check(app, win):

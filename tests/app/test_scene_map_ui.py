@@ -227,3 +227,15 @@ def test_the_minimap_keeps_clear_of_the_view_controls(app, win):
     for part in (st.axis_ball, *st.nav_buttons.values(), st.hud_right):
         assert not part.geometry().intersects(mm.geometry()), (part.objectName(), part.geometry(), mm.geometry())
     assert st.region().contains(mm.geometry()), "in the shot, not under the sidebar"
+
+
+def test_a_map_with_only_the_camera_shows_the_area_round_it(app):
+    """Before the land is ready there is one point to show: the map zoomed in to 250,000 pixels a metre, and a lasso drawn on it
+    was thinner than a hair (issue 750)."""
+    from orrunfx.app.scene_map import MapCanvas, MapSource
+
+    eye = np.array([5.0, -8.0, 3.0])
+    c = MapCanvas(MapSource(lambda: [], tuple, shot=lambda: {"eye": eye, "target": eye * 0, "fov": 0.8}), compact=True)
+    c.resize(400, 300)
+    c.fit()
+    assert 0.1 < c.cam.scale < 10.0 and np.allclose(c.cam.target, eye)
