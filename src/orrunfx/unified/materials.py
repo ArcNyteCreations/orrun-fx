@@ -591,6 +591,8 @@ def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: i
         for name, codec, enc, pick in (("colour", "bc7", "srgb", None), ("roughmetal", "bc5", "linear", (1, 2)),
                                        ("occlusion", "bc4", "linear", (0,)), ("normal", "bc5", normal_frame, None)):
             src = maps["orm" if pick is not None else name][j]
+            if repairs:
+                src = repairs[j].dress(src, cell)
             P, D, V, T, W = raster([src], step * t / per_texel, origin, where=True)
             if name == "normal":  # into the facing frame: a renderer has no UVs or mesh tangents
                 V = facing_normals(src, T, W, V, D.astype(np.int64) % DIRS, normal_frame)

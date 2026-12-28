@@ -184,7 +184,6 @@ def import_store(path: str | Path, scale: float = 1.0, detail: float = 0.75, log
 
 
 MESHES = "meshes.npz"  # beside an import's store: each part's triangles, repaired (its exact distance)
-VIEW_CELLS = 256  # outside a bake: cells across the prop, as the view's full bake (field_store.VIEW_CELLS)
 
 
 def save_meshes(path: Path, parts: list) -> None:
@@ -237,6 +236,8 @@ class StoreShape:
         """The cell its plates are made for: the one being baked, else the view's."""
         from ..unified.sdf_native import BAKE_CELL
 
+        from ..unified.mesh_repair import VIEW_CELLS
+
         cell = BAKE_CELL.get()
         if cell is None:
             lo, hi = self.store.bounds()
@@ -248,9 +249,10 @@ class StoreShape:
         if not self.meshes:
             return self.store.distance(p)
         cell = self.cell() if self.thin else 0.0
-        if self._dist[0] != cell:
-            self._dist = (cell, [m.distance(cell) for m in self.meshes])
-        return np.min([d(p) for d in self._dist[1]], axis=0)
+        got = self._dist  # read once: another thread may be reading it at another cell
+        if got[0] != cell:
+            got = self._dist = (cell, [m.distance(cell) for m in self.meshes])
+        return np.min([d(p) for d in got[1]], axis=0)
 
     def bounds(self):
         lo, hi = self.store.bounds()
