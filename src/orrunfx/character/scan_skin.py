@@ -36,9 +36,12 @@ def _hood(pts, v, size: float):
 
     ijk = np.floor(pts / size).astype(np.int64)
     ijk -= ijk.min(0)
-    _u, c = np.unique(np.ravel_multi_index(tuple(ijk.T), tuple(ijk.max(0) + 1)), return_inverse=True)
-    c = c.ravel()
-    return (np.bincount(c, weights=v) / np.bincount(c))[c]
+    dims = ijk.max(0) + 1
+    c = np.ravel_multi_index(tuple(ijk.T), tuple(dims))
+    if np.prod(dims.astype(float)) > 4 * len(c) + 1e8:  # (a table of every cell of the box takes more than sorting)
+        c = np.unique(c, return_inverse=True)[1].ravel()
+    with np.errstate(invalid="ignore"):  # cells without a point
+        return (np.bincount(c, weights=v) / np.bincount(c))[c]
 
 
 def _main_patches(pts, mask, size: float = 2e-3, keep: float = 0.3, most_cm2: float = 16.0, least_cm2: float = 0.0):
@@ -183,11 +186,14 @@ def _lin(rgb255):
 
 
 def _nearest(tree, q, within: float = float("inf")):
-    """``tree.query`` with each distinct row of ``q`` searched once (a colour map repeats its colours many times);
-    rows with nothing ``within`` that distance get inf."""
+    """``tree.query``, each distinct row of ``q`` searched once where many are the same (a picture of few colours; finding
+    them in a photo takes longer than the search). Rows with nothing ``within`` that distance get inf."""
     import numpy as np
 
     q = np.ascontiguousarray(q, np.float64)
+    few = q[:: max(1, len(q) // 20000)]
+    if len(np.unique(few, axis=0)) > 0.3 * len(few):
+        return tree.query(q, distance_upper_bound=within, workers=-1)
     _u, first, inv = np.unique(q.view(np.dtype((np.void, q.shape[1] * 8))).ravel(), return_index=True,
                                return_inverse=True)
     dist, k = tree.query(q[first], distance_upper_bound=within, workers=-1)
@@ -614,7 +620,7 @@ def skin_colour(P):
 
 def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str = "auto", subdiv: int | None = None,
                 scale: float = 1.0, log=print, parts="first", normal_map: bool = True, recipe: bool = False,
-                age: float = 25.0, keep_normals: bool = False):
+                age: float = 25.0, keep_normals: bool = False, tiles: tuple[str, ...] | None = None):
     """A scan's maps (:func:`load_scan`) as one brick store of biophysical skin: tiles ``normal`` (bc5), ``colour``
     (bc7, the scan's own colour for the real-time view), ``skin_epi`` + ``skin_derm`` (f16 physical melanin, eumelanin,
     epidermis, blood, oxygenation, scatter) and ``roughmetal`` (bc5), Z up, metres (``scale`` turns the file's units
@@ -628,7 +634,8 @@ def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str =
     (the A/B against our own relief). ``recipe`` True also bakes our detail recipe (``pores``: follicle openings,
     ``relief``: the microrelief furrows, by region: :func:`import_recipe_values`) so imported skin gets the same
     hit-time pores and furrows as grown skin; ``age`` (years) scales them. ``keep_normals``: the parts carry smooth
-    normals of their own (one skin cut into several materials), used as they are."""
+    normals of their own (one skin cut into several materials), used as they are. ``tiles``: bake only these of the
+    tiles (and the recipe's), and none of their coarser levels: for a store that is only read to make others."""
     import numpy as np
     from ..character import stores as S
     from ..unified import bricks as B
@@ -681,7 +688,11 @@ def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str =
     nmaps = turned["normal"] if len(turned["normal"]) == len(cps) else [turned["normal"][0]] * len(cps)
     nrm_src = [_rp(pt, texture=(tex.texture if normal_map else flat), tangents=tex.tangents if keep_normals else None)
                for pt, tex in zip(cps, nmaps)]
+    bake = lambda name: tiles is None or name in tiles  # noqa: E731
+    coarser = tiles is None
     for name, codec, enc in (("normal", "bc5", "normal-axis"), ("colour", "bc7", "srgb")):
+        if not bake(name):
+            continue
         Ps, Ds, Vs = [], [], []
         for src in (nrm_src if name == "normal" else cps):
             P, D, V, T, W = raster([src], step * t / 2, origin, where=True)
@@ -702,25 +713,26 @@ def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str =
     chs = S.skin_channels(sk, "f16", r)
     pts = P.astype(np.float64) + origin
     f = D
-    st.bake_tiles(chs["skin_epi"], pts, f, fit[:, [0, 1, 4]])
-    st.bake_tiles(chs["skin_derm"], pts, f, fit[:, [2, 3, 5]])
-    NV = np.concatenate([raster([_rp(pt, texture=src.texture)], step * t / 2, origin)[2]
-                         for pt, src in zip(cps, nrm_src)])
+    st.bake_tiles(chs["skin_epi"], pts, f, fit[:, [0, 1, 4]], coarser=coarser)
+    st.bake_tiles(chs["skin_derm"], pts, f, fit[:, [2, 3, 5]], coarser=coarser)
     head = _head_mask(pts, lo, hi)
     nose = None
     if face:
         cand = np.nonzero(head)[0] if head.any() else np.arange(len(pts))
         nose = pts[cand[np.argmin(pts[cand, 1])]]
-    rough = roughness_values(pts, fit, cov, nose, NV, face=face)
-    st.bake_tiles(B.TileChannel("roughmetal", "bc5", r, "linear", (ROUGH_BASE * 255, 0.0, 0.0)), pts, f,
-                  np.c_[rough * 255.0, np.zeros(len(rough))])
+    if bake("roughmetal"):
+        NV = np.concatenate([raster([_rp(pt, texture=src.texture)], step * t / 2, origin)[2]
+                             for pt, src in zip(cps, nrm_src)])
+        rough = roughness_values(pts, fit, cov, nose, NV, face=face)
+        st.bake_tiles(B.TileChannel("roughmetal", "bc5", r, "linear", (ROUGH_BASE * 255, 0.0, 0.0)), pts, f,
+                      np.c_[rough * 255.0, np.zeros(len(rough))], coarser=coarser)
     if recipe:
         from . import recipe_maps as RM
 
         vals = import_recipe_values(pts, fit, lo, hi, face, age)
         for name in ("pores", "relief"):
             ch = RM.channel(name, RM.TILE_R["body"][name])
-            st.bake_tiles(ch, pts, f, ch.stored(vals[name]))
+            st.bake_tiles(ch, pts, f, ch.stored(vals[name]), coarser=coarser)
         info["recipe"] = {"pores_median_cm2": float(np.median(vals["pores"][:, 0])),
                           "relief_median_mm": float(np.median(vals["relief"][:, 0]))}
     keep_h = (cov >= 0.12) & (_hood(pts, cov, 1.5e-3) >= HAIR_HOOD)

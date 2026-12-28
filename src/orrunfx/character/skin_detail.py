@@ -18,6 +18,7 @@ from functools import lru_cache
 
 import numpy as np
 
+from ..core import native
 from . import scan_skin as SS
 from . import skin_optics as SO
 
@@ -123,45 +124,10 @@ def follow_colour(P: np.ndarray, rgb: np.ndarray, r: int, rounds: int = 2) -> np
     """Skin values ``P`` (n, 6) of whole tiles of ``r`` x ``r`` texels with melanin and blood moved so that the skin model
     gives the colours ``rgb`` (n, 3; sRGB 0..255): least squares in Lab, with ``scan_skin.BLOOD_W`` against blood that
     leaves its start. The start changes slowly (it is the 1 mm fit), so four by four texels share the model's slopes."""
-    _table()  # once, before the threads
-    step = max(1, (1 << 16) // (r * r)) * r * r
-    with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
-        got = list(pool.map(lambda a: _follow(P[a : a + step], rgb[a : a + step], r, rounds), range(0, len(P), step)))
-    return np.concatenate(got) if got else np.array(P, np.float64)
-
-
-def _follow(P: np.ndarray, rgb: np.ndarray, r: int, rounds: int) -> np.ndarray:
-    axes, _lab = _table()
-    want = SS.srgb_to_lab(rgb)
-    P = np.array(P, np.float64)
-    for k, a in enumerate(axes):
-        P[:, k] = np.clip(P[:, k], a[0], a[-1])
-    lo, hi = np.log([axes[0][0], axes[2][0]]), np.log([axes[0][-1], axes[2][-1]])
-    x = np.log(P[:, [0, 2]])
-    b0 = x[:, 1].copy()
-    h = 0.12
-    grid = np.arange(len(P)).reshape(-1, r, r)
-    few = grid[:, 1::4, 1::4]
-    of = np.arange(few.size).reshape(few.shape).repeat(4, 1).repeat(4, 2).ravel()
-    few = few.ravel()
-    base, J = _model(P[few]), []
-    for j, k in enumerate((0, 2)):
-        step = np.where(x[few, j] + h < hi[j], h, -h)
-        Q = P[few].copy()
-        Q[:, k] = np.exp(x[few, j] + step)
-        J.append(((_model(Q) - base) / step[:, None])[of])
-    for _ in range(rounds):
-        P[:, [0, 2]] = np.exp(x)
-        now = _model(P)
-        off = want - now
-        a11, a22 = (J[0] ** 2).sum(1) + 1e-3, (J[1] ** 2).sum(1) + SS.BLOOD_W**2
-        a12 = (J[0] * J[1]).sum(1)
-        g1, g2 = (J[0] * off).sum(1), (J[1] * off).sum(1) + SS.BLOOD_W**2 * (b0 - x[:, 1])
-        det = a11 * a22 - a12 * a12
-        dx = np.stack([(a22 * g1 - a12 * g2) / det, (a11 * g2 - a12 * g1) / det], 1)
-        x = np.clip(x + np.clip(dx, -1.0, 1.0), lo, hi)
-    P[:, [0, 2]] = np.exp(x)
-    return P
+    axes, lab = _table()
+    return native.core("skin_follow").skin_follow(
+        np.ascontiguousarray(P, np.float64), np.ascontiguousarray(rgb, np.float32), int(r), int(rounds),
+        [a.tolist() for a in axes], lab.ravel(), float(SS.BLOOD_W), SO._white().tolist())  # fmt: skip
 
 
 # -- pieces ---------------------------------------------------------------------------------------------------------

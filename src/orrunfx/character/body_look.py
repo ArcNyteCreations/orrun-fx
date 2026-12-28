@@ -214,13 +214,14 @@ def _skin_maps(points, tris, look, sel) -> tuple[dict, int]:
     return _split(_Mesh(m.points @ up, m.tris, m.uv, m.of_tri), normals, look), steps  # the importer turns it back Z up
 
 
-def _bake_skin(points, tris, look, sel, cell_mm, log, wear=None):
+def _bake_skin(points, tris, look, sel, cell_mm, log, wear=None, tiles=None, maps=None):
+    """(the skin as one store, Loop steps). ``tiles``: only these tiles, at the finest level, for ``skin_detail.refine`` to read."""
     from . import scan_skin as SS
 
-    maps, steps = _skin_maps(points, tris, look, sel)
+    maps, steps = maps or _skin_maps(points, tris, look, sel)
     relief = any(look.materials[i].normal is not None for i in np.unique(look.material[sel]))
     st = SS.import_scan(maps, cell_mm=cell_mm, face=True, flip="off", subdiv=0, log=log, parts="all",
-                        recipe=not relief and wear is None, keep_normals=True)  # fmt: skip
+                        recipe=not relief and wear is None, keep_normals=True, tiles=tiles)  # fmt: skip
     if wear is not None:
         wear(st)
     names = [m.name or "" for m in look.materials]
@@ -246,8 +247,10 @@ def _bake_pieces(points, tris, look, sel, skin_mm, log) -> tuple[list, int, list
     if all(q.r == SD.BASE_R for q in pieces) and not look.skin_roughness and not any(
             look.materials[i].rough_mapped or look.materials[i].shine is not None or look.materials[i].creases is not None for i in used):
         return None
-    st, steps = _bake_skin(points, tris, look, sel, cell, log)
-    maps, _steps = _skin_maps(points, tris, look, sel)
+    both = _skin_maps(points, tris, look, sel)
+    need = ("skin_epi", "skin_derm") + (() if all(look.materials[i].rough_mapped for i in used) else ("roughmetal",))
+    st, steps = _bake_skin(points, tris, look, sel, cell, log, tiles=need, maps=both)
+    maps = both[0]
     back = np.asarray(SS.Y_UP_TO_Z_UP).T
     maps = {k: [replace(pt, points=pt.points @ back, normals=pt.normals @ back) for pt in v] for k, v in maps.items()}
     stores = SD.refine(st, maps, used, pieces, [look.materials[i].rough_mapped for i in used], look.skin_roughness, log,

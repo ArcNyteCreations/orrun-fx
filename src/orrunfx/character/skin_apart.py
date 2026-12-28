@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..core import native
+
 GAP = 3.0  # cells of air kept between two surfaces
 THICK = 3.0  # cells of flesh kept between the two sides of a thin part (a lid, the wing of the nose)
 CROSSED = 0.5  # cells: surfaces that run into each other by less are touching, not a thin part
@@ -120,9 +122,7 @@ def hold_apart(points: np.ndarray, tris: np.ndarray, cell: float) -> np.ndarray 
         # near in place and with opposite normals at once: a flat stretch of skin finds nothing, however dense
         turn = reach * n[among]
         far = reach * np.sqrt(1.0 + 2.0 * (1.0 + FACING))
-        d, b = cKDTree(np.c_[x, turn]).query(np.c_[x, -turn], k=NEAR, distance_upper_bound=far, workers=-1)
-        a, k = np.nonzero(np.isfinite(d))
-        b = b[a, k]
+        a, b = native.core("facing_near").facing_near(np.ascontiguousarray(x), np.ascontiguousarray(turn), NEAR, float(far))
         na, nb = n[among][a], n[among][b]
         ok = (na * nb).sum(1) < FACING
         a, b, na, nb = a[ok], b[ok], na[ok], nb[ok]
@@ -173,22 +173,13 @@ def hold_apart(points: np.ndarray, tris: np.ndarray, cell: float) -> np.ndarray 
                 - np.einsum("nk,nkd->nd", w[a], p[tris[of[a]]] - p0[tris[of[a]]])) * way).sum(1)  # fmt: skip
         new = {"a": a, "b": b, "way": way, "want": now + need}
         have = {k: np.concatenate([have[k], v]) if have else v for k, v in new.items()}
-        at = np.arange(len(have["a"]))
-        r, c, v = [], [], []
-        for side, sign in (("a", -1.0), ("b", 1.0)):
-            t, q = tris[of[have[side]]], w[have[side]]
-            for k in range(3):
-                ok = free[t[:, k]]
-                for x in range(3):
-                    r.append(at[ok])
-                    c.append(3 * num[t[ok, k]] + x)
-                    v.append(sign * q[ok, k] * have["way"][ok, x])
-        C = sp.csr_matrix((np.concatenate(v), (np.concatenate(r), np.concatenate(c))), (len(at), 3 * m))
-        count = np.bincount(np.r_[tris[of[have["a"]]].ravel(), tris[of[have["b"]]].ravel()], minlength=len(p0))
-        each = 1.0 / np.maximum(count[tris[of[have["a"]]]].max(1), count[tris[of[have["b"]]]].max(1))  # a vertex, not a sample, one vote
-        W = sp.diags(each)
-        A = L + C.T @ W @ C
-        u = _solve(A, C.T @ (each * have["want"]), u)
+        corner = np.c_[tris[of[have["a"]]], tris[of[have["b"]]]]
+        count = np.bincount(corner.ravel(), minlength=len(p0))[corner]
+        each = 1.0 / np.maximum(count[:, :3].max(1), count[:, 3:].max(1))  # a vertex, not a sample, one vote
+        ptr, col, blocks, want = native.core("wish_equations").wish_equations(
+            np.where(free[corner], num[corner], -1), np.c_[-w[have["a"]], w[have["b"]]], np.ascontiguousarray(have["way"]),
+            have["want"], each, m)  # fmt: skip
+        u = _solve(L + sp.bsr_matrix((blocks.reshape(-1, 3, 3), col, ptr), (3 * m, 3 * m)).tocsr(), want, u)
         p = p0.copy()
         p[free] += u.reshape(-1, 3)
     return p
