@@ -37,13 +37,15 @@ With touching skin held apart the same way, all stored tiles are the same bytes.
 when its input changed in the 13th digit. The store starts at the body's lowest point, so a toe that moves by a hair shifts every cell and changes
 stored values all over the body by a step. Solved to 1e-8, the old and the new code agree (under 0.001 um).
 
-Kestrel on Obelisk (i9-14900KF, processor only, one run each; the "after" runs had the 1e-4 solve):
+Kestrel on Obelisk (i9-14900KF, processor only, one run each, other programs running beside it):
 
 | | OBJ before | OBJ after | FBX before | FBX after |
 | --- | ---: | ---: | ---: | ---: |
-| Import | 265 s | 193 s | 335 s | 245 s |
-| Peak memory | 5.3 GB | 8.6 GB | 8.0 GB | 9.2 GB |
-| First build of her skin | 36 s | 8.6 s | 36 s | 8.9 s |
+| Import | 265 s | 199 s | 335 s | 263 s |
+| Peak memory | 5.3 GB | 8.5 GB | 8.0 GB | 9.1 GB |
+| First build of her skin | 36 s | 3.6 s | 36 s | 3.5 s |
+
+With `--apart-as` the first import, every channel of her stored skin and parts is the same bytes, for both files.
 
 Most of what is left: reading and combining CC4's pictures (`cc_look.finish`, 44 to 74 s), the fine skin tiles (56 to 78 s), the other parts (33 s),
 fitting the skin's colour (24 s) and the rig (18 s).
