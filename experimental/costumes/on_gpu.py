@@ -1,6 +1,6 @@
 """The costume gate on a graphics card, for the ``cmd`` input of slang-render.yml (it takes a script and no arguments).
 
-``cases.txt`` beside this file holds the gate's arguments, one run a line. ``on_gpu_2.py`` runs ``cases_2.txt``, for a second computer.
+``cases.txt`` beside this file holds the gate's arguments, one run a line.
 """
 
 import os
@@ -20,7 +20,7 @@ if sys.platform == "linux":  # a rented computer has no window libraries, and th
 env = {**os.environ, "PYTHONUTF8": "1"}
 code = 0
 shown: set = set()
-for line in (x for x in (HERE / os.environ.get("ORRUNFX_COSTUME_CASES", "cases.txt")).read_text(encoding="utf-8").splitlines() if x.strip()):
+for line in (x for x in (HERE / "cases.txt").read_text(encoding="utf-8").splitlines() if x.strip()):
     code |= subprocess.run([sys.executable, "-m", "orrunfx.cloth.costume_gate", "--out", str(out), *line.split()], env=env, check=False).returncode
     fresh = [f for f in sorted(out.glob("*.orrun")) if f not in shown]  # pictures after every line: a run that is cut short still brings them back
     shown.update(fresh)

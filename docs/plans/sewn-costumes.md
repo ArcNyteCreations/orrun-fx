@@ -124,25 +124,28 @@ What happens to the lacks: they are gaps against Blender and stay open after thi
 - **Solidify's Material Offset, Crease and groups** for cloth: linings of another colour come closest to being wanted, so that is the first to add.
 
 ## Results
-Measured with `python -m orrunfx.cloth.costume_gate` on an RTX 4090, an RTX 4080 and GitHub's free machines (processor only; about 90 minutes for the layers). Stretch is the 99th percentile; "shows" is covered skin seen through the cloth.
+Measured with `python -m orrunfx.cloth.costume_gate` and the ZOZO solver on GitHub's free machines (processor only; 25 minutes for the coat, 50 to 90 for
+layered outfits, 4 hours for the knight), 2026-12-27. Stretch is the 99th percentile of the worst piece, once posed; the limits are in "Checks". No covered skin shows in any of them (at most 0.3 cm2).
 
-| Costume | On | Widest seam | Stretch | Shows, posed | State |
-| --- | --- | --- | --- | --- | --- |
-| Tunic with long sleeves | woman | 1.9 mm | 4.5 % | under 1 cm2, also through a walk | good; the walk starts without a jump |
-| Tunic with long sleeves | elder of 75 | 1.7 mm | 4.0 % | under 4 cm2 | good |
-| Hooded cloak over a tunic | elder of 75 | 2.7 mm | 3.4 % | 35 cm2 at the neck | the skin was drawn wrongly, not the cloth; fixed, to be measured again |
-| Shirt, tabard and belt | woman | 2.2 mm | 5.4 % (the shirt) | under 4 cm2 | good |
-| Shirt and trousers | woman | under 4 mm | 5.8 % (the trousers) | under 4 cm2 | a little over the stretch limit |
-| Shirt, gambeson, belt and wool coat | woman | 8 mm in the quilt | 6.2 % (the coat, at the armpits) | 0 cm2 | poses, nothing caught; over the stretch limit |
-| Shirt, gambeson, belt and wool coat | child | 18 mm in the quilt | 8.7 % (the coat, at the armpits) | 0 cm2 | poses, nothing caught; over the stretch limit, and the seam 0.4 mm over its limit (12 mm past the padding) |
-| Shirt, gambeson, belt and wool coat | man | 9 mm in the quilt | 8.1 % (the coat, at the armpits) | 0 cm2 | poses, nothing caught; over the stretch limit |
-| Shirt, gambeson, belt and wool coat | elder of 75 | 58 mm (the shirt's left sleeve) | 8.1 % (the coat, at the armpits) | 0 cm2 | the shirt's cuff caught on something; being sewn again |
-| Knight: trousers, gambeson, mail hauberk, tabard, belt, torn cloak, scarf | woman | 7.5 mm in the quilt | 4.3 % (the trousers) | 0 cm2 | good: every check passes (RTX 4080, 49 minutes). A second run on a free machine had 6.2 % in the trousers |
+| Costume | On | Widest seam | Stretch | State |
+| --- | --- | --- | --- | --- |
+| Shirt and trousers | woman | 3.2 mm | 4.3 % | good |
+| Wool coat | man | 1.7 mm | 4.6 % | good |
+| Quilted coat, mail hauberk, belt and coif | woman | 8.0 mm in the quilt | 4.8 % | good |
+| Wool coat | woman | 2.4 mm | 4.5 % | good |
+| Shirt, quilted coat and trousers | woman | 7.3 mm in the quilt | 5.8 % (the shirt) | closed, nothing caught; a little over the stretch limit |
+| Shirt, quilted coat, belt and wool coat | woman | 7.1 mm in the quilt | 5.6 % (the shirt) | the same; the wool coat reached 5.5 % at rest |
+| Shirt, quilted coat, belt and wool coat | man | 7.5 mm in the quilt | 6.2 % (the wool coat) | the same, and 22 cm of room at the coat's chest (at most 20) |
+| Shirt, quilted coat, belt and wool coat | child | 7.3 mm in the quilt | 6.8 % (the wool coat) | closed, nothing caught; over the stretch limit |
+| Knight: trousers, quilted coat, mail haubergeon, tabard, belt, torn cloak, scarf | man | 8.0 mm in the quilt | 5.1 % (the quilted coat) | closed, nothing caught; 14 cm of room at the quilted coat's chest (at most 13), 12 at the thigh. Sewn one commit before the last cut change |
 
-**Rejected 2026-12-26.** Arc on the knight above: "It's all bunched up. It looks like a little kid full of like 10 layers of clothes that
-don't fit them." Every number in the table passed and the clothes were still far too big: the mail sleeve 58 cm round a 20 cm arm, the quilted
-coat 104 cm round a 72 cm waist, the trousers 73 cm round a 44 cm thigh. All rows above are from that old cut and have to be measured again.
-Since then the pieces are drafted from the body (docs/CLOTH.md, "How close clothes are cut") and `cloth/room.py` fails clothes that are too big.
+Not measured with these cuts and this solver: the layers on the elder. The walk and the sit were checked on the first cuts only. Cutting the wool coat 2 cm wider again over quilting made it worse (6.1 % at rest).
+What still pulls there is the back of the neckline and the armholes' front edges; a taped neckline is the next thing to try.
+
+**The first knight was rejected** (2026-12-26). Arc: "It's all bunched up. It looks like a little kid full of like 10 layers of clothes that
+don't fit them." Every number then checked had passed and the clothes were still far too big: the mail sleeve 58 cm round a 20 cm arm, the quilted
+coat 104 cm round a 72 cm waist, the trousers 73 cm round a 44 cm thigh. The pieces have been drafted from the body since (docs/CLOTH.md, "How close
+clothes are cut") and `cloth/room.py` fails clothes that are too big. **The recut knight in his plates was approved** 2026-12-27: "He looks good".
 A costume is only done when its picture is close to its reference too.
 Two causes beside the cut: each layer started as a ring wide enough for the arms, 34 cm from the body's middle, so mail stood open at the sides and the
 coat's hem was left outside it (now it starts round the trunk, `Profile.trunk`); and tops were cut longer than from shoulder to waist, which
