@@ -10,6 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -34,6 +35,7 @@ class Material:
     tinted: bool = False  # ``colour`` has a tint of the file's applied
     shade: bool = False  # only takes light away: ``colour`` is what passes each time light crosses it, ``alpha`` where it is
     shine: np.ndarray | None = None  # (h, w) uint8, skin and hair cards: how much of its specular reflection is left
+    creases: Any = None  # ``wrinkles.Creases``: more skins that come in as the face moves
 
 
 @dataclass
@@ -120,7 +122,7 @@ def _flat(*v) -> np.ndarray:
 def solid_of(img: np.ndarray) -> np.ndarray:
     """(h, w) how solid an opacity picture (RGBA) says a card is: its alpha, or its grey where it has none. A colour picture
     named as opacity means its own alpha; its red says nothing."""
-    grey = np.max(np.ptp(img[..., :3].astype(np.int16), axis=-1)) <= 8
+    grey = np.percentile(np.ptp(img[..., :3].astype(np.int16), axis=-1), 99.9) <= 8  # (a JPEG's grey has a few tinted pixels)
     return img[..., 3] if (img[..., 3] < 255).any() or not grey else img[..., 0]
 
 

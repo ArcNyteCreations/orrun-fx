@@ -21,10 +21,11 @@ static const float EDGE_COS_LO = 0.9945;
 static const float EDGE_COS_HI = 0.9781;
 static const uint NONE = 0xFFFFFFFFu;
 // FR6 (field_gpu.py): float tile channels and the detail recipe's relief
-static const int NF = 10;                // float channel slots an instance (g_f_r / g_f_t0 rows)
+static const int NF = 16;                // float channel slots an instance (g_f_r / g_f_t0 rows)
 static const int K_EMISSION = 7;         // field_layout.K_EMISSION: emitted radiance, linear rgb
 static const int K_MASK = 8;             // field_layout.K_MASK: opacity, coat weight, height (mm)
 static const int K_ANISO = 9;            // field_layout.K_ANISO: doubled-angle tangent x anisotropy (paint marks)
+static const int K_WRINKLE = 10;         // field_layout.K_WRINKLE: 3 sets' bump and roughness, then their 3 colours
 static const int RECIPE_STEPS = 64;      // march steps per cell of a displaced brick
 static const float RECIPE_MIN_STEP = 0.02;
 // FR6 relief is compiled only where a program wants it: film mode (the default). The FR1 core and the viewport
@@ -954,6 +955,7 @@ struct FieldShade
     int gd;      // 1: a ground surface (ground.slang): its colour and roughness, read once with the normal
     float3 gc;
     float gr;
+    float3 wr;   // moving wrinkles: how far each set is in at the hit (0 = the resting skin)
     float fp;    // C2: the hit's pixel footprint (mm), so the colour coupling fades with the relief; 0 = none
 };
 
@@ -1299,8 +1301,65 @@ FieldShade field_shade(int inst, int b, float3 p, float3 nl, float3 n_world)
     return field_shade_nm(inst, b, p, nl, n_world, inst_normal_matrix(inst_at(inst)));
 }
 
-// FR9: nm = FieldHit.nm, local normals -> world (a shell's blended map for posed bodies)
-FieldShade field_shade_nm(int inst, int b, float3 p, float3 nl, float3 n_world, float3x3 nm)
+// Moving wrinkles: how far each set is in at rest point p (cells in brick b) on the sheet triangle under shell tet ``tet``.
+float3 wrinkle_gains(InstInfo ii, int b, float3 p, int tet)
+{
+    if (tet < 0 || R.g_f_r[NF * ii.fx.x + K_WRINKLE] == 0) return float3(0.0);
+    int4 tv = R.g_tet_v[tet];
+    float3 ga = R.g_sv_wr[tv.x].xyz, gb = R.g_sv_wr[tv.y].xyz, gc = R.g_sv_wr[tv.z].xyz;
+    float3 top = max(ga, max(gb, gc));
+    if (max(top.x, max(top.y, top.z)) <= 0.0) return float3(0.0);
+    float3 pl = R.g_blo[b].xyz + p * R.g_store[ii.store].cell;
+    float4 a4 = float4(R.g_sv_rest[tv.x].xyz, 1.0), b4 = float4(R.g_sv_rest[tv.y].xyz, 1.0), c4 = float4(R.g_sv_rest[tv.z].xyz, 1.0);
+    float3 a = float3(dot(ii.w2o0, a4), dot(ii.w2o1, a4), dot(ii.w2o2, a4));
+    float3 e1 = float3(dot(ii.w2o0, b4), dot(ii.w2o1, b4), dot(ii.w2o2, b4)) - a;
+    float3 e2 = float3(dot(ii.w2o0, c4), dot(ii.w2o1, c4), dot(ii.w2o2, c4)) - a;
+    float3 q = pl - a;
+    float d11 = dot(e1, e1), d12 = dot(e1, e2), d22 = dot(e2, e2), q1 = dot(q, e1), q2 = dot(q, e2);
+    float den = d11 * d22 - d12 * d12;
+    if (den <= 0.0) return ga;
+    float v = clamp((d22 * q1 - d12 * q2) / den, 0.0, 1.0);
+    float w = clamp((d11 * q2 - d12 * q1) / den, 0.0, 1.0 - v);
+    return ga * (1.0 - v - w) + gb * v + gc * w;
+}
+
+// What the wrinkle sets add at a hit (one facing's tile): of the sets' changes the strongest rise and the strongest fall,
+// so sets that overlap don't pile up. off = 0: bump x, y and roughness, 3: linear colour.
+float3 wrinkle_at(InstInfo ii, float3 g, int off, int f, int b, int t, float2 uv)
+{
+    float3 up = float3(0.0), down = float3(0.0);
+    for (int k = 0; k < 3; k++)
+        if (g[k] > 0.0)
+        {
+            float3 v = tile_read(ii, 4 + K_WRINKLE + off + k, b, t, f, uv) * g[k];
+            up = max(up, v);
+            down = min(down, v);
+        }
+    return up + down;
+}
+
+float3 wrinkled_normal(InstInfo ii, float3 g, int f, int b, int t, float2 uv, float3 v)
+{
+    float3 dv = wrinkle_at(ii, g, 0, f, b, t, uv);
+    int a = f / 2;
+    int i = a == 0 ? 1 : 0;
+    int j = a == 2 ? 1 : 2;
+    v[i] += dv.x;
+    v[j] += dv.y;
+    float xy = v[i] * v[i] + v[j] * v[j];
+    if (xy > 0.98)
+    {
+        float s = sqrt(0.98 / xy);
+        v[i] *= s;
+        v[j] *= s;
+        xy = 0.98;
+    }
+    v[a] = (1.0 - 2.0 * float(f % 2)) * sqrt(1.0 - xy);
+    return v;
+}
+
+// FR9: nm = FieldHit.nm, local normals -> world (a shell's blended map for posed bodies); tet = FieldHit.tet
+FieldShade field_shade_nm(int inst, int b, float3 p, float3 nl, float3 n_world, float3x3 nm, int tet = -1)
 {
     FieldShade fs;
     fs.ok = 0;
@@ -1316,6 +1375,7 @@ FieldShade field_shade_nm(int inst, int b, float3 p, float3 nl, float3 n_world, 
     fs.gd = 0;
     fs.gc = float3(0.0);
     fs.gr = 0.0;
+    fs.wr = float3(0.0);
     if (inst < 0 || b < 0) return fs;
     InstInfo ii = inst_at(inst);
     if (FIELD_GROUND && ii.fx.w > 0)
@@ -1383,11 +1443,23 @@ FieldShade field_shade_nm(int inst, int b, float3 p, float3 nl, float3 n_world, 
                                k == 0 ? fs.ua : fs.ub);
         }
     }
+    fs.wr = wrinkle_gains(ii, b, p, tet);
+    bool creased = ii.nax == 1 && any(fs.wr > 0.0);
     if (rr.w > 0)
     {
         float3 v = float3(0.0);
-        if (fs.wb < 1.0) v += tile_normal(ii, fs.fa, fs.ba, fs.ta, fs.ua, nl) * (1.0 - fs.wb);
-        if (fs.wb > 0.0) v += tile_normal(ii, fs.fb, fs.bb, fs.tb, fs.ub, nl) * fs.wb;
+        if (fs.wb < 1.0)
+        {
+            float3 va = tile_normal(ii, fs.fa, fs.ba, fs.ta, fs.ua, nl);
+            if (creased) va = wrinkled_normal(ii, fs.wr, fs.fa, fs.ba, fs.ta, fs.ua, va);
+            v += va * (1.0 - fs.wb);
+        }
+        if (fs.wb > 0.0)
+        {
+            float3 vb = tile_normal(ii, fs.fb, fs.bb, fs.tb, fs.ub, nl);
+            if (creased) vb = wrinkled_normal(ii, fs.wr, fs.fb, fs.bb, fs.tb, fs.ub, vb);
+            v += vb * fs.wb;
+        }
         float3 gw = mul(nm, v);
         if (length(gw) > 0.0) fs.n = normalize(gw);
     }
@@ -1409,6 +1481,12 @@ float3 shade_colour(FieldShade fs, float3 fallback)
     float3 c = float3(0.0);
     if (fs.wb < 1.0) c += rgb_at(ii, fs.fa, fs.ba, fs.ta, fs.ua) * (1.0 - fs.wb);
     if (fs.wb > 0.0) c += rgb_at(ii, fs.fb, fs.bb, fs.tb, fs.ub) * fs.wb;
+    if (any(fs.wr > 0.0))
+    {
+        if (fs.wb < 1.0) c += wrinkle_at(ii, fs.wr, 3, fs.fa, fs.ba, fs.ta, fs.ua) * (1.0 - fs.wb);
+        if (fs.wb > 0.0) c += wrinkle_at(ii, fs.wr, 3, fs.fb, fs.bb, fs.tb, fs.ub) * fs.wb;
+        c = clamp(c, 0.0, 1.0);
+    }
     return c;
 }
 
@@ -1431,6 +1509,12 @@ float2 shade_roughmetal(FieldShade fs, float rough, float metal)
     float2 v = float2(0.0);
     if (fs.wb < 1.0) v += lin_at(ii, 1, fs.fa, fs.ba, fs.ta, fs.ua) * (1.0 - fs.wb);
     if (fs.wb > 0.0) v += lin_at(ii, 1, fs.fb, fs.bb, fs.tb, fs.ub) * fs.wb;
+    if (any(fs.wr > 0.0))
+    {
+        if (fs.wb < 1.0) v.x += wrinkle_at(ii, fs.wr, 0, fs.fa, fs.ba, fs.ta, fs.ua).z * (1.0 - fs.wb);
+        if (fs.wb > 0.0) v.x += wrinkle_at(ii, fs.wr, 0, fs.fb, fs.bb, fs.tb, fs.ub).z * fs.wb;
+        v.x = clamp(v.x, 0.0, 1.0);
+    }
     float4 skb = R.g_mat_skb[ii.mat];
     if (skb.z > 0.0 && skb.w < 0.0)
     {
@@ -1629,31 +1713,30 @@ float relief_octave(float3 pm, float cs, float3 tv, float kk, float dep)
 // (brick row tb, facing f) at in-tile uv, faded under footprint fp mm (recipe.height)
 float recipe_h(InstInfo ii, int tb, int t, int f, float2 uv, float3 pl, float3 n, float fp)
 {
-    float ph = recipe_slot(ii, 2, tb, t, f, uv).x;
     float rd = recipe_slot(ii, 3, tb, t, f, uv).x;
     float3 pm = pl / R.g_mm_unit;
-    float phi = 2.0 * FIELD_PI * ph;
-    int2 sg = R.g_inst_sg[ii.fx.x];
-    float core = 1.0;
-    for (int k = 0; k < sg.y; k++)
-    {
-        int j = sg.x + k;
-        float3 nk = R.g_sg_n[j].xyz;
-        float3 tk = tangent_t(nk);
-        float3 bk = cross(nk, tk);
-        float3 v = pl - R.g_sg_p[j].xyz;
-        phi += R.g_sg_p[j].w * atan2(dot(v, bk), dot(v, tk));
-        core = min(core, smoothstep_(0.0, CORE_MM, length(v) / R.g_mm_unit));
-    }
     float h = 0.0;
-    float cphi = cos(phi);
-    if (rd > 0.0)
+    float crest = 1.0;
+    if (rd > 0.0)  // ridges are on hands and feet only: elsewhere their phase and its cores (a body has dozens) are not worked out
     {
+        float phi = 2.0 * FIELD_PI * recipe_slot(ii, 2, tb, t, f, uv).x;
+        int2 sg = R.g_inst_sg[ii.fx.x];
+        float core = 1.0;
+        for (int k = 0; k < sg.y; k++)
+        {
+            int j = sg.x + k;
+            float3 nk = R.g_sg_n[j].xyz;
+            float3 tk = tangent_t(nk);
+            float3 bk = cross(nk, tk);
+            float3 v = pl - R.g_sg_p[j].xyz;
+            phi += R.g_sg_p[j].w * atan2(dot(v, bk), dot(v, tk));
+            core = min(core, smoothstep_(0.0, CORE_MM, length(v) / R.g_mm_unit));
+        }
+        float cphi = cos(phi);
         float hr = core * pow(max((1.0 - cphi) * 0.5, 0.0), 1.5) + (1.0 - core) * RIDGE_MEAN;
         h -= rd * hr * recipe_fade(RIDGE_MM, fp);
+        if (rd > 0.005) crest = core * smoothstep_(0.55, 0.85, 0.5 * (1.0 + cphi)) + (1.0 - core) * 0.5;
     }
-    float crest = 1.0;
-    if (rd > 0.005) crest = core * smoothstep_(0.55, 0.85, 0.5 * (1.0 + cphi)) + (1.0 - core) * 0.5;
     // ridges only (g_relief_lod 1, the walk's rays): the pore and microrelief tiles are never read
     if (g_relief_lod != 0) return h;
     float3 po = recipe_slot(ii, 4, tb, t, f, uv);
@@ -1823,6 +1906,30 @@ float3 recipe_normal(int inst, int b, float3 pc, float3 n, float fp)
     return normalize(n - gt);
 }
 
+// True where the trilinear d stays above 0, or below -H, all along the chord a..b of a cell
+bool clear_of_relief(float c000, float c100, float c010, float c110, float c001, float c101, float c011, float c111,
+                     float3 a, float3 b, float H)
+{
+    float f0 = tri(c000, c100, c010, c110, c001, c101, c011, c111, a);
+    float f3 = tri(c000, c100, c010, c110, c001, c101, c011, c111, b);
+    float f1 = tri(c000, c100, c010, c110, c001, c101, c011, c111, lerp(a, b, 1.0 / 3.0));
+    float f2 = tri(c000, c100, c010, c110, c001, c101, c011, c111, lerp(a, b, 2.0 / 3.0));
+    float b1 = (-5.0 * f0 + 18.0 * f1 - 9.0 * f2 + 2.0 * f3) / 6.0;
+    float b2 = (2.0 * f0 - 9.0 * f1 + 18.0 * f2 - 5.0 * f3) / 6.0;
+    float lo = min(min(f0, f3), min(b1, b2));
+    float hi = max(max(f0, f3), max(b1, b2));
+    return lo > 1.0e-5 || hi < -H - 1.0e-5;
+}
+
+// d - h (cells) at p, where the plain distance is d. Outside the shell the relief lies in, its sign is known: the distance
+// to the shell then does for the step, and no recipe is read.
+float relief_g(InstInfo ii, int b, RecipeAt ra, float3 p, float d, float H, float fp, float kh)
+{
+    if (d > 0.0) return d;
+    if (d < -H) return d + H;
+    return d - recipe_h_at(ii, b, ra, p, fp) * kh;
+}
+
 // The displaced march over one cell of a brick with relief (walk_brick): the first sign change of d - h along the ray
 BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, float t_exit, float c000, float c100,
                      float c010, float c110, float c001, float c101, float c011, float c111)
@@ -1830,6 +1937,9 @@ BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, fl
     BrickHit r = brick_none();
     float2 dh = R.g_b_dh[b];
     float3 cf = float3(cell);
+    // the relief lies in the shell -H <= d <= 0. A stretch of the ray clear of it can't meet it: leave before any recipe
+    // is read. Most steps of light under the skin end here. (the ray's d is a cubic; its Bezier points bound it.)
+    if (clear_of_relief(c000, c100, c010, c110, c001, c101, c011, c111, o + d * t - cf, o + d * t_exit - cf, dh.x)) return r;
     float3 gc = cell_gradient(b, cell.x, cell.y, cell.z, float3(0.5, 0.5, 0.5));
     if (length(gc) <= 0.0) return r;
     InstInfo ii = inst_at(inst);
@@ -1842,13 +1952,13 @@ BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, fl
     float mstep = max(RECIPE_MIN_STEP, (t_exit - t) * dl / float(g_relief_steps - 1));
     float s0 = t;
     float3 p0 = o + d * s0;
-    float g0 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf) - recipe_h_at(ii, b, ra, p0, relief_fp(s0)) * kh;
+    float g0 = relief_g(ii, b, ra, p0, tri(c000, c100, c010, c110, c001, c101, c011, c111, p0 - cf), dh.x, relief_fp(s0), kh);
     for (int it = 0; it < g_relief_steps; it++)
     {
         if (s0 >= t_exit) break;
         float s1 = min(s0 + max(abs(g0) / (1.0 + dh.y), mstep) / dl, t_exit);
         float3 p1 = o + d * s1;
-        float g1 = tri(c000, c100, c010, c110, c001, c101, c011, c111, p1 - cf) - recipe_h_at(ii, b, ra, p1, relief_fp(s1)) * kh;
+        float g1 = relief_g(ii, b, ra, p1, tri(c000, c100, c010, c110, c001, c101, c011, c111, p1 - cf), dh.x, relief_fp(s1), kh);
         if ((g0 < 0.0) != (g1 < 0.0))
         {
             float lo = s0;
@@ -1858,8 +1968,8 @@ BrickHit relief_cell(int inst, int b, int3 cell, float3 o, float3 d, float t, fl
             {
                 float mid = 0.5 * (lo + hi);
                 float3 pm = o + d * mid;
-                float gm = tri(c000, c100, c010, c110, c001, c101, c011, c111, pm - cf)
-                           - recipe_h_at(ii, b, ra, pm, relief_fp(mid)) * kh;
+                float gm = relief_g(ii, b, ra, pm, tri(c000, c100, c010, c110, c001, c101, c011, c111, pm - cf), dh.x,
+                                    relief_fp(mid), kh);
                 if ((gm < 0.0) == (glo < 0.0))
                 {
                     lo = mid;

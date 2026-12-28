@@ -764,7 +764,7 @@ class PersonPanel(QWidget):
     def _show_busy(self) -> None:
         on = bool(self.busy)
         whose = f"{self.busy_who}: " if self.busy_who not in (None, self.name) else ""
-        self.note.setText(f"{whose}{self.busy_word}…" if on else "" if self.name else "")
+        self.note.setText(f"{whose}{self.busy_word}…" if on else "" if self.name else "No one is selected. Set Name and Age, then press Add Person.")
         self.note.setVisible(bool(self.note.text()))
         for i in range(self.tabs.count()):
             scroll: Any = self.tabs.widget(i)

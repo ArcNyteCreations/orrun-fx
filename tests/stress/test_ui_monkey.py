@@ -1812,6 +1812,8 @@ def a_pose(r, w):
                 h.how.setValue(r.randint(0, 100))
                 h.tiles[r.choice(list(h.tiles))].click()
             else:
+                h.crease_at.setCurrentIndex(r.randrange(h.crease_at.count()))
+                r.choice([h.crease, h.crease_one, h.crease_curve]).setValue(r.randint(0, 200))
                 r.choice([h.rest, h.blink, h.refresh, h.close, h.drop_btn.click])()
     elif op == "hand":
         w.show_hand(r.choice(["l", "r", None]))

@@ -309,18 +309,16 @@ def test_every_tab_lies_inside_the_sidebar(empty):
 
 
 def test_a_wide_font_squeezes_the_tabs_instead_of_pushing_one_out(empty, app, monkeypatch):
-    from orrunfx.app import person_panel as PP
-
-    caps = PP.caps_font
-
-    def wide(font):  # Windows without the app's own font: 332 px of words in a 244 px sidebar
-        f = caps(font)
-        f.setStretch(170)
-        return f
-
-    monkeypatch.setattr(PP, "caps_font", wide)
     tabs = empty.person_panel.tabs
     bar, before = tabs.tabBar(), tabs.width()
+    own = type(bar).font
+
+    def wide(bar):  # Windows without the app's own font: 332 px of words in a 244 px sidebar
+        f = own(bar)
+        f.setStretch(200)
+        return f
+
+    monkeypatch.setattr(type(bar), "font", wide, raising=False)
     for i in range(bar.count()):
         bar.setTabText(i, bar.tabText(i))  # lays the bar out again
     app.processEvents()

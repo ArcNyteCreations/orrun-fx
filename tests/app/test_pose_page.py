@@ -469,7 +469,7 @@ def test_constraints_on_the_picked_bone(w, app):
     r.set_on(True)
     r.pick("l_wrist")
     menu = find(w, QPushButton, "constrain").menu()
-    move = next(a.menu() for a in menu.actions() if a.text() == "Move and turn")
+    move = next(a.menu() for a in menu.actions() if a.text() == "Transform")
     next(a for a in move.actions() if a.text() == "Copy Location").trigger()
     settle(w, app, lambda: "l_wrist" in rows() and w.pose_page.findChild(QComboBox, "bone_copy_location_target"))
     page, was = w.pose_page, r.positions["l_wrist"].copy()
@@ -489,7 +489,7 @@ def test_constraints_on_the_picked_bone(w, app):
     assert np.allclose(r.positions["l_wrist"], was, atol=1e-5)
     w.menus.pose_joint("c_head", QPoint(300, 200))  # and by right click, for another bone
     add = next(a.menu() for a in w.menus.menu.actions() if a.text() == "Add Constraint")
-    point = next(a.menu() for a in add.actions() if a.text() == "Point and reach")
+    point = next(a.menu() for a in add.actions() if a.text() == "Tracking")
     next(a for a in point.actions() if a.text() == "Damped Track").trigger()
     settle(w, app, lambda: "c_head" in rows())
     w.menus.menu.close()

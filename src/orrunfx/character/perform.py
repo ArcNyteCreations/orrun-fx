@@ -21,7 +21,7 @@ from .dressing import DRESS_EDITS, DRESS_READS, DressCommands, age_of
 PERFORM_READS = ("list_face_expressions", "list_character_motions", "list_hairstyles", "character_face",
                  "save_face_expression", "delete_face_expression", *DRESS_READS)  # (the last two write a file of the user's, not the scene)
 PERFORM_EDITS = ("new_person", "character_motion", "face_expression", "face_mouth", "face_shapes", "face_blink", "character_look_at",
-                 "character_say", "character_stop_saying", "character_hair", *DRESS_EDITS)  # fmt: skip
+                 "character_say", "character_stop_saying", "character_hair", "character_wrinkles", *DRESS_EDITS)  # fmt: skip
 PERFORM_COMMANDS = PERFORM_READS + PERFORM_EDITS
 MOTIONS = Path(__file__).parent / "data" / "motions"
 FACE_KEYS = ("melanin", "redness", "beard", "beard_length", "brows")  # what a new hairstyle leaves as it was
@@ -307,6 +307,36 @@ class PerformCommands(DressCommands):
             raise _err(str(e)) from None
         self._tools_write(f"hair of {name}", c, hairstyle=new)
         return {"name": name, "hair": full}
+
+    def character_wrinkles(self, name: str, strength: float | None = None, regions: dict | None = None,
+                           curves: dict | None = None) -> dict[str, Any]:  # fmt: skip
+        """How strongly the skin of an imported face creases as it moves (a Character Creator 4 body exported with its
+        Expression Wrinkles). ``strength`` 0 to 2: all of it, times the file's own. ``regions``: the same for single ones,
+        {"blink": 0.5}; ``curves`` 0.25 to 2: above 1 a region's creases come later in the move, below 1 sooner. Regions:
+        brow_raise, brow_drop, blink, squint, nose, cheek_raise, nose_crease, purse_lips, smile, mouth_stretch, chin, jaw, neck.
+        What isn't named stays as it was; with nothing named it only tells. The creases show in Rendered view and in
+        renders. One undo step."""
+        from . import body_look
+        from .wrinkles import settings_of
+
+        c, _face, _s = self._face_of(name)
+        look = body_look.reopen(str(Path(c.package).parent / body_look.FOLDER))
+        if look is None or not look.creases:
+            raise _err(f"{name} has no moving wrinkles: its file brought none")
+        if strength is None and not regions and not curves:
+            return {"name": name, "wrinkles": settings_of(c.wrinkles)}
+        try:
+            new = dict(c.wrinkles)
+            if strength is not None:
+                new["strength"] = strength
+            for k, got in (("regions", regions), ("curves", curves)):
+                if got:
+                    new[k] = {**new.get(k, {}), **got}
+            full = settings_of(new)
+        except (TypeError, ValueError) as e:
+            raise _err(str(e)) from None
+        self._tools_write(f"wrinkles of {name}", c, wrinkles=new)
+        return {"name": name, "wrinkles": full}
 
     def character_motion(self, name: str, motion: str = "stand", frame: float = 0.0, seconds: float = 0.0) -> dict[str, Any]:
         """Put a ready motion (``list_character_motions``) on character ``name`` from ``frame``, all of it or its first

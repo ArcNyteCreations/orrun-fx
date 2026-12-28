@@ -141,6 +141,8 @@ the joint, a right click has the same menu as on the body. The mark at the end s
 Pose page, "Head...". Dots on brows, lids, eyes, nose, cheeks, lips and jaw, on a picture of the person's own face; drag one and both sides
 move, or one side only. Below: sliders for every face shape the person has, ready expressions with a strength, mouth shapes for talking, and
 your own saved ones. It keys the frame you are on (`face_expression`, `face_shapes`, `face_mouth`).
+A body imported with Character Creator's moving wrinkles has a Wrinkles tab too: how strongly its skin creases, all over and by region
+(`character_wrinkles`). Hard breathing creases it as well.
 
 ## The hand window
 
