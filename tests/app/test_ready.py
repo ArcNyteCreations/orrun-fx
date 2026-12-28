@@ -68,5 +68,17 @@ def test_one_that_cannot_be_made_is_left_out_and_not_tried_each_frame(made):
         raise ValueError("no")
 
     assert r.get("skin", 1, broken, now=True) is None and r.get("skin", 1, broken) is None and len(tried) == 1
+    assert r.failed == {"skin": "no"}  # and the page that asks can say why
     r.keep([])
     assert r.get("skin", 1, lambda: "fine", now=True) == "fine"
+
+
+def test_a_frame_counts_what_is_packed_for_the_card():
+    import numpy as np
+
+    from orrunfx.app.prefs_apply import snapshot_bytes
+
+    class Live:
+        packed = {"atlas": np.zeros(1000, np.uint8), "count": 3}
+
+    assert snapshot_bytes({"sand": Live()}) == 1000

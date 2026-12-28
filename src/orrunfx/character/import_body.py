@@ -328,6 +328,7 @@ def _import_package(path: str | Path, source: str | Path, name: str, out_root: P
             finish(got, source, bump, micro_bump)
             got.skin_roughness = float(skin_roughness)
             report["look"] = body_look.bake(pub.path, p, f, got, skin_mm)
+            progress.check()
         except progress.Stopped:
             unpublish(pub.path)
             raise

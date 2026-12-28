@@ -55,6 +55,7 @@ class Ready:
         self.changed = changed
         self._have: dict[str, tuple[Any, Any]] = {}  # name -> (key, value)
         self._asked: dict[str, Any] = {}
+        self.failed: dict[str, str] = {}  # name -> why its last value can't be made
 
     def get(self, name: str, key, make: Callable[[], Any], now: bool = False):
         """The value for ``key``. While that is being made: the one before, or None; None too when it can't be made. ``now``: made
@@ -65,8 +66,11 @@ class Ready:
 
         def work():
             try:
-                return make()
-            except Exception:  # a view never fails for one thing in it
+                value = make()
+                self.failed.pop(name, None)
+                return value
+            except Exception as e:  # a view never fails for one thing in it
+                self.failed[name] = str(e) or type(e).__name__
                 log.warning("not drawn: %s", name, exc_info=True)
                 return None
 
@@ -89,6 +93,7 @@ class Ready:
         """Forget all but ``names``."""
         for name in [n for n in self._have if n not in names]:
             del self._have[name]
+            self.failed.pop(name, None)
 
     def close(self) -> None:
         self.jobs.close()

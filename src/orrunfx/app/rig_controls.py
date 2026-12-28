@@ -420,6 +420,8 @@ class RigControls:
         if not (self.dragging or self.tweening):
             if not self.w.limits_ready(obj["package"]):
                 self.positions = {}
+                if sel != self.name:  # Key, Reset and the rest must never reach the body posed before
+                    self.name, self.lim, self.q = None, None, None
                 return []
             try:
                 self.load(sel, obj)

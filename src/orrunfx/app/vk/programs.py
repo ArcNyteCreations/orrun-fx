@@ -16,6 +16,7 @@ what isn't yet, or keeps the look it had, and is drawn again when it is.
 
 from __future__ import annotations
 
+import atexit
 import hashlib
 import logging
 import os
@@ -200,7 +201,7 @@ class Programs:
         with self._making:
             got = self._made.get(key)
             dev = self._dev()
-            if got is None and dev is not None:
+            if got is None and dev is not None and not self._closed:
                 try:
                     got = make(dev, key, self._loaded)
                 except Exception as e:  # noqa: BLE001 - raised where the program is used
@@ -220,6 +221,7 @@ class Programs:
         if self._thread is None:
             self._thread = threading.Thread(target=self._run, name="orrunfx-programs", daemon=True)
             self._thread.start()
+            atexit.register(self.stop)  # before SlangPy closes its devices (it registered first, so it goes last)
 
     def _next(self) -> tuple | None:
         """The key to make next (what a view waits for first); None: nothing can be made now."""
@@ -286,6 +288,15 @@ class Programs:
                 self._cold = set()
                 self._cv.notify_all()
 
+    def stop(self) -> None:
+        """The app ends: a program being made is finished first, because its device can't go from under it."""
+        with self._cv:
+            self._closed = True
+            self._cv.notify_all()
+            t = self._thread
+        if t is not None:
+            t.join(60.0)
+
     def close(self) -> None:
         with self._cv:
             self._closed = True
@@ -307,6 +318,26 @@ def of(dev) -> Programs:
 
 
 # -- the helper process ---------------------------------------------------------------------------------------------------
+def drivers() -> tuple[str, ...]:
+    """The installed graphics drivers' versions: a new one starts with an empty shader cache."""
+    if sys.platform != "win32":
+        try:
+            with open("/proc/driver/nvidia/version", encoding="utf-8") as f:
+                return (f.readline(),)
+        except OSError:
+            return ()
+    import winreg
+
+    cards, out = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}", []
+    for k in range(16):
+        try:
+            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, rf"{cards}\{k:04d}") as key:
+                out.append(str(winreg.QueryValueEx(key, "DriverVersion")[0]))
+        except OSError:
+            continue
+    return tuple(out)
+
+
 def marker():
     """The file that says the shader cache holds ``AHEAD`` for this version, card and driver; None without a cache."""
     from orrunrender.slang import backend
@@ -317,7 +348,8 @@ def marker():
         return None
     import slangpy
 
-    h = hashlib.sha1(repr((AHEAD, getattr(slangpy, "__version__", ""), backend.pick())).encode())
+    # (the card by name: its luid is a new one each time Windows starts)
+    h = hashlib.sha1(repr((AHEAD, getattr(slangpy, "__version__", ""), backend.pick().adapter, drivers())).encode())
     for f in sorted(SHADERS.glob("*.slang")):
         h.update(f.read_bytes())
     return cache / f"view-{h.hexdigest()[:16]}.made"
@@ -325,8 +357,6 @@ def marker():
 
 def cold_run():
     """Runs the helper; yields each key once it is in the shader cache."""
-    import atexit
-
     from orrunrender.slang.renderer import worker_env
 
     head = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "orrunfx.app"]

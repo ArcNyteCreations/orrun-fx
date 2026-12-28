@@ -828,6 +828,8 @@ class MainWindow(QMainWindow):
         self.baked = None  # the last bake's frames (core/baked.py), read from its file as the playhead meets them
         self.pending = 0  # commands sent to the worker and not yet answered
         self._refreshed = (0.0, float("-inf"))  # what the last _refresh_scene took, and when it ended
+        self._opened_from: list = []  # what the window was on before each scene still being opened (_opening_scene)
+        self._limits_then: dict = {}  # {character: what waits for its joint limits} (when_posable)
         self._windows_due: dict = {}  # side windows to fill again (_window_soon)
         self._windows_timer = QTimer(self, singleShot=True, timeout=self._fill_windows)
         self._refresh_soon = QTimer(self, singleShot=True, timeout=self._refresh_now)
@@ -4425,9 +4427,6 @@ class MainWindow(QMainWindow):
         if self.progress_card is not None and name == self._begun[0]:
             words = self._begun[1]
             self.progress_card.end("command", f"{words}: {how}")
-        if name == "import_body" and how != "done" and self.viewport.coming:
-            self.viewport.coming = {}
-            self.viewport.update()
 
     def _on_body_shaped(self, name: str, points, triangles) -> None:
         """An import's body has its shape and skeleton: it shows, plain, while its skin and clothes are read."""
@@ -4578,6 +4577,7 @@ class MainWindow(QMainWindow):
     def load_preset(self, preset: str, **options) -> None:
         self.stop()
         self.cancel_cook()
+        self._opening_scene()
         self.preset = preset
         self.scene_path = None
         self.recovered_from = None
@@ -4589,9 +4589,27 @@ class MainWindow(QMainWindow):
         self.send("new_scene", preset=preset, **options)
         self.send("build")
 
+    def _opening_scene(self) -> None:
+        """Called before another scene is asked for: which file this one is, for when that is stopped or fails."""
+        self._opened_from.append((self.scene_path, self.preset, self.recovered_from))
+
+    def _opening_over(self, opened: bool) -> None:
+        """The oldest opening asked for has ended. One that didn't open leaves the scene before it, which is still its own file."""
+        was = self._opened_from.pop(0) if self._opened_from else None
+        if was is None or opened:
+            return
+        if self._opened_from:  # another is on its way, and names the window: going back from that one ends here
+            self._opened_from[0] = was
+            return
+        self.scene_path, self.preset, self.recovered_from = was
+        for key, act in self.preset_actions.items():
+            act.setChecked(key == self.preset)
+        self._refresh_scene()
+
     def new_scene(self) -> None:
         self.stop()
         self.cancel_cook()
+        self._opening_scene()
         self.preset = None
         self.scene_path = None
         self.recovered_from = None
@@ -4610,6 +4628,7 @@ class MainWindow(QMainWindow):
         SS.add_recent(self.settings, path)
         self.stop()
         self.cancel_cook()
+        self._opening_scene()
         self.preset = None
         self._clear_cache()
         self.scene_path = path
@@ -6497,6 +6516,8 @@ class MainWindow(QMainWindow):
             self.cook_to(int(result["frame"]))
         if name in ("create_object", "create_pyro", "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model"):
             self._warm = True  # a solver has been built once: later adds are quick
+        if name in ("load_scene", "new_scene") and origin == "UI":
+            self._opening_over(True)
         if name in ("save_scene", "load_scene", "new_scene"):
             # the file matches the scene as of this step
             self._saved_top = self.engine.saved_step if name == "save_scene" else self._undo_top()
@@ -6826,7 +6847,7 @@ class MainWindow(QMainWindow):
         self.select(name)
         self.rig.set_on(True)
         if joint is not None:
-            self.rig.pick(joint)
+            self.when_posable(name, lambda: self.rig.pick(joint))
         self._set_drawer("Pose", True)
         self.pose_page.reload()
 
@@ -6846,7 +6867,7 @@ class MainWindow(QMainWindow):
         if name is None:
             return self.notice("Pick a person first: their skin weights are painted on them", 4000)
         self.pose_character(name)
-        self.weights.toggle(True)
+        self.when_posable(name, lambda: self.weights.toggle(True))
 
     def show_breath(self, name: str | None = None) -> None:
         """The floating window for how a person breathes."""
@@ -6950,6 +6971,11 @@ class MainWindow(QMainWindow):
     def _on_failed(self, message: str, origin: str = "UI") -> None:
         if origin == "UI":
             self._command_over(message.split(":", 1)[0], "stopped, nothing was changed" if message.endswith(STOPPED) else "failed")
+            if message.split(":", 1)[0] in ("load_scene", "new_scene"):
+                self._opening_over(False)
+        if message.startswith("import_body:") and self.viewport.coming:  # (an agent's too)
+            self.viewport.coming = {}
+            self.viewport.update()
         self.pending = max(0, self.pending - 1)
         if self._resim is not None:
             self._resim["after"] = max(0, self._resim["after"] - 1)
@@ -8498,6 +8524,8 @@ class MainWindow(QMainWindow):
                 self._limits[stamp] = True
                 self._refresh_dope()
                 self._refresh_handles()
+                self._run_when_posable()
+                self.pose_page.reload()
 
             def work() -> None:
                 try:
@@ -8507,6 +8535,22 @@ class MainWindow(QMainWindow):
 
             self.geo_jobs.submit(f"limits:{package}", work, done)
         return False
+
+    def when_posable(self, name: str, then) -> None:
+        """``then()`` once ``name``'s controls are on the body: now, or when its joint limits are worked out. Dropped if another
+        body was picked by then."""
+        if self.rig.name == name and self.rig.lim is not None:
+            return then()
+        self._limits_then.setdefault(name, []).append(then)
+
+    def _run_when_posable(self) -> None:
+        for name, waits in list(self._limits_then.items()):
+            if self.selected != name:
+                del self._limits_then[name]
+            elif self.rig.name == name and self.rig.lim is not None:
+                del self._limits_then[name]
+                for then in waits:
+                    then()
 
     def _dope_body(self, c):
         """A character for the Dope Sheet; its joints' room is read again only when its keys change."""
@@ -12203,6 +12247,7 @@ class MainWindow(QMainWindow):
                      and R.adopt_cache(left.path, self.autosave_path))
             self.stop()
             self.cancel_cook()
+            self._opening_scene()
             self.preset = None
             for a in self.preset_actions.values():
                 a.setChecked(False)

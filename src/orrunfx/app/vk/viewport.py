@@ -672,7 +672,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         bodies = self.snapshot.bodies if self.snapshot is not None else None
         again = getattr(self.snapshot, "cuts", None)
         scene = self.scene
-        made_from = (len(scene.rigid_boxes), *[tuple(vars(b).values()) for b in scene.breakables])
+        made_from = (sum(b.solver == "rigid" for b in scene.rigid_boxes), *[tuple(vars(b).values()) for b in scene.breakables])
         tree = self.slow.get("pieces", made_from, lambda: cuts.tree_of(scene), now=self._picture)
         if tree is None or len(tree.solids) != sum(b.solver == "rigid" for b in scene.breakables):  # (still the one before)
             return
@@ -779,6 +779,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             if look is not None and self._own_colours("character", name):  # its file's colours, solid parts only
                 tris = look.live(tris)
                 rgb = self.slow.get("skin:" + name, look.made_from(), lambda look=look: look.rgb, now=self._picture) if hasattr(look, "made_from") else look.rgb
+                if why := self.slow.failed.get("skin:" + name):  # drawn plain, and the skin page says why
+                    c["look_error"] = why
                 if rgb is not None and len(rgb) == len(pts):  # a skin's colours take seconds the first time: plain until then
                     own = {"rgb": rgb, "tint": (*_rgb("active"), 0.25 if name == self.selected and c.get("source") != "pose" else 0.0)}  # posed: as it is
             hide = c.get("hide")

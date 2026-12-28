@@ -77,6 +77,8 @@ def snapshot_bytes(obj: Any, _depth: int = 0) -> int:
         return sum(snapshot_bytes(v, _depth + 1) for v in obj.values())
     if isinstance(obj, (list, tuple)):
         return sum(snapshot_bytes(v, _depth + 1) for v in obj)
+    if hasattr(obj, "packed"):  # a frame's sand or water, packed for the graphics card (field_store.LiveField)
+        return snapshot_bytes(obj.packed, _depth + 1)
     if hasattr(obj, "__dataclass_fields__"):
         return sum(snapshot_bytes(getattr(obj, f), _depth + 1) for f in obj.__dataclass_fields__)
     return 0

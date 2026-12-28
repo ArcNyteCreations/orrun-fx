@@ -11,6 +11,9 @@ def beat(): M[:8] = struct.pack("d", time.time())
 def label(s): M[64:320] = s.encode()[:255].ljust(256, b"\0")
 log = os.path.join(out, "stalls.jsonl"); res = open(os.path.join(out, "steps.jsonl"), "a", buffering=1)
 beats = [time.time()]
+if sys.platform == "linux":  # Ubuntu lets a process look only at its own children: mon.py is ours, and looks at us
+    import ctypes
+    ctypes.CDLL(None).prctl(0x59616D61, ctypes.c_ulong(-1 & 0xFFFFFFFFFFFFFFFF), 0, 0, 0)  # PR_SET_PTRACER, any
 def main():
     label("startup"); beat()
     mon = subprocess.Popen([sys.executable, os.path.join(here, "mon.py"), str(os.getpid()), mmf, log])
