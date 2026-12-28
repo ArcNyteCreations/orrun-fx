@@ -45,6 +45,7 @@ class BoxColliders:
     # pieces that broke again (rigid/breaker.py): how many colliders at the end are parts that came later, and those gone
     late: int = 0
     gone: tuple = ()
+    names: tuple = ()  # what each is in the scene ("wall/3": piece 3 of a breakable), for joints that hold another solver's things to it
 
     def first_only(self) -> BoxColliders:
         """Only the colliders there were from the start, those gone since far out of the way."""
@@ -55,7 +56,7 @@ class BoxColliders:
         return BoxColliders(n, wp.array(q, dtype=wp.transform, device=d), self.half_extents[:n], self.velocity[:n], self.body[:n],
                             self.mass[:n] if self.mass is not None else None, self.planes,
                             self.plane_range[:n] if self.plane_range is not None else None,
-                            self.burn[:n] if self.burn is not None else None)  # fmt: skip
+                            self.burn[:n] if self.burn is not None else None, names=self.names[:n])  # fmt: skip
 
 
 @dataclass

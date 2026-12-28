@@ -3006,7 +3006,7 @@ float vertex_energy(Solid* s, int v, float* X, bool start)
 // of its surface against the static and moving colliders (the cloth's own contact law), the cloth it touches (touched),
 // and the pull of its springy attachments in the substep before (a force plus its stiffness, set by the host: solid/rigid.py).
 
-static const int RIDE = 20;    // per rider: piece, vertex (-1 = a surface sample), r in the piece's frame 3, force 3, block 9
+static const int RIDE = 20;    // per rider: piece, vertex (-1 = a surface sample), r in the piece's frame 3, force 3, block 9, a held vertex's pull 3
 static const int RB = 128;     // per piece, the offsets below
 static const int RB_CS = 0;    // centre and turn at the start of the substep (3 + 4)
 static const int RB_CY = 7;    // where inertia takes it
@@ -3123,6 +3123,7 @@ void nt_ride_points(uint3 tid: SV_DispatchThreadID)
     {
         if (pc.iter == 1) { st3p(q + 5, ld(s.nap, v)); st(s.nap, v, float3(0.0)); return; }
         st3p(q + 5, ld(s.nr, v));
+        st3p(q + 17, ld(s.nr, v));  // kept: how hard the cloth pulls the piece here (core.rider_pull)
         for (int k = 0; k < 9; k++) { q[8 + k] = s.minv[9 * v + k]; s.minv[9 * v + k] = 0.0; }
         st(s.nr, v, float3(0.0));
         st(s.nz, v, float3(0.0));

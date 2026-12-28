@@ -132,7 +132,7 @@ class AnimatedSolver:
     def colliders(self) -> BoxColliders | None:
         if not self.boxes:
             return None
-        return BoxColliders(len(self.boxes), self._q, self._half, self._qd, self._body)
+        return BoxColliders(len(self.boxes), self._q, self._half, self._qd, self._body, names=tuple(b.name for b in self.boxes))
 
     def body_transforms(self) -> np.ndarray:
         return self._q.numpy()

@@ -391,13 +391,15 @@ class SlangRigidSolver:
             return []
         from ..destruction import build as D
         from ..destruction import joints as J
+        from .metal_bolts import of_sheets
 
         parts = {o.name: [J.box_part(i, o.position, o.half_extents, o.start_turn())] for i, o in enumerate(boxes)
                  if o in scene.rigid_boxes}
         for built in self.breakables:
             parts[built.name] = [J.hull_part(built.first_body + p.index, p.hull_vertices + p.centre)
                                  for p in built.fracture.pieces]
-        bonds, ranges = J.network_bonds(scene.joints, parts, D.floor_height(scene))
+        elsewhere = {j.name for j in of_sheets(scene)}  # (the metal solver holds those)
+        bonds, ranges = J.network_bonds([j for j in scene.joints if j.name not in elsewhere], parts, D.floor_height(scene))
         self.joints = {k: range(r.start + first_bond, r.stop + first_bond) for k, r in ranges.items()}
         return bonds
 
@@ -692,7 +694,8 @@ class SlangRigidSolver:
                 n, wp.array(q, dtype=wp.transform, device=d), wp.array(self._half, dtype=wp.vec3, device=d),
                 wp.array(v, dtype=wp.spatial_vector, device=d), wp.array(np.arange(n, dtype=np.int32), dtype=wp.int32, device=d),
                 wp.array(self.model.body_mass.numpy(), dtype=float, device=d), **shapes,
-                burn=wp.array(self._burn, dtype=wp.vec4, device=d) if self._burn is not None else None)  # fmt: skip
+                burn=wp.array(self._burn, dtype=wp.vec4, device=d) if self._burn is not None else None,
+                names=(*self.names, *(f"{b.name}/{p.index}" for b in self.breakables for p in b.fracture.pieces)))  # fmt: skip
             c.late = n - self.core.made
             c.gone = tuple(sorted(self.breaker.dead)) if self.breaker is not None else ()
             return c

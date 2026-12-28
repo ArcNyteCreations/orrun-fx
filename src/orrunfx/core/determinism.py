@@ -23,7 +23,6 @@ SOLVER_MODULES = (
     "orrunfx.solvers.cloth_scene",
     "orrunfx.solvers.character",
     "orrunfx.coupling.coupler",
-    "orrunfx.destruction.crumple",
     "orrunfx.hair.fur",
     "orrunfx.audio.modal.bubbles",
     "orrunfx.audio.modal.crumple",

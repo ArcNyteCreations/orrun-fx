@@ -6,30 +6,8 @@ import pytest
 
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.core.simulation import Simulation
-from orrunfx.destruction.crumple import CrumpleSheets
-from orrunfx.destruction.sheets import plate_mesh, sheet_material
 from orrunfx.scene.scene import MetalSheet, RigidBox, Scene
 from orrunfx.solvers.metal_shell import check_sheet, sheet_mesh, welded_edges
-
-
-def test_cantilever_sags_like_a_plate():
-    """A steel strip clamped at one end sags under its own weight as plate theory says (within 60 %)."""
-    L, W, t = 0.5, 0.1, 0.002
-    v, f = plate_mesh(L, W, 0.05)
-    v[:, 0] += L / 2
-    mat = sheet_material("sheet_steel")
-    welds = np.nonzero(v[:, 0] <= 0.051)[0]
-    s = CrumpleSheets([{"name": "s", "vertices": v, "faces": f, "thickness": t, "material": mat, "welds": welds}],
-                      "cpu", -10.0, (0, 0, -9.81), iterations=16)
-    dt = 1.0 / (24 * 192)
-    for _ in range(192 * 12):
-        s.step(dt)
-    tip = -s.positions("s")[:, 2].min()
-    D = mat.youngs * t ** 3 / (12 * (1 - mat.poisson ** 2))
-    q = mat.density * t * 9.81
-    theory = q * L ** 4 / (8 * D)
-    assert 0.6 * theory < tip < 1.6 * theory
-    assert s.dent("s")["max_fold"] == 0.0  # its own weight never yields steel
 
 
 def test_welded_edges_and_mesh():

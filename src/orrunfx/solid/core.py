@@ -634,11 +634,16 @@ class SolidCore:
         self._buf("touch", np.zeros((self.m.n, TOUCH)), np.float32)
         self.n_ride, self.n_rpt = len(counts), len(body)
         pin_of = self.b["pin_of"].to_numpy().view(np.int32)[: self.m.n].copy()
+        pin_of[pin_of < -1] = -1  # what other pieces held before
         held = np.asarray(vertex) >= 0
         pin_of[np.asarray(vertex)[held]] = -2 - np.asarray(body)[held]
         self.b["pin_of"].copy_from_numpy(pin_of)
         self._drop_recordings()
         self._dirty = True
+
+    def rider_pull(self) -> np.ndarray:
+        """(riders, 3) [N]: how hard the cloth pulled its piece at each held vertex in the last substep."""
+        return self.b["ride"].to_numpy().view(np.float32).reshape(-1, RIDE)[: self.n_rpt, 17:20].astype(float)
 
     def set_grid(self, origin, dx: float, dims, velocity: np.ndarray, drag: float) -> None:
         """A coupled fluid's node velocities (dims x, y, z; x fastest): drag towards them, the opposite impulse

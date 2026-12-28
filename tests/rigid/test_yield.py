@@ -120,7 +120,7 @@ def test_bars_and_a_torn_plate_go_into_the_usd_cache(tmp_path):
     n = bars.GetCurveVertexCountsAttr().Get(2)
     assert len(n) >= 4 and sum(n) == len(bars.GetPointsAttr().Get(2)) and len(bars.GetWidthsAttr().Get(2)) == len(n)
     plate = UsdGeom.Mesh(st.GetPrimAtPath("/World/plate"))
-    first, last = (len(plate.GetFaceVertexCountsAttr().Get(k)) for k in (0, 2))
-    assert last > first  # it was split where it tore
+    first, last = (len(plate.GetPointsAttr().Get(k)) for k in (0, 2))
+    assert last > first  # both sides of a rip have points of their own
     for k in (0, 1, 2):
         assert max(plate.GetFaceVertexIndicesAttr().Get(k)) < len(plate.GetPointsAttr().Get(k))
