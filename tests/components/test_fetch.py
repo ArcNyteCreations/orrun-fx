@@ -100,3 +100,13 @@ def test_cancel_keeps_the_partial_file(server, tmp_path):
     assert part.exists() and 0 < part.stat().st_size < size
     fetch.download(f"{server.url}/{name}", tmp_path / "a.bin", size=size, sha256=sha)  # and it resumes
     assert (tmp_path / "a.bin").read_bytes() == BODY
+
+
+def test_a_busy_server_is_asked_again_and_a_missing_file_is_not(monkeypatch):
+    from orrunfx.components import cli
+
+    answers, waited = iter([(503, {}), (200, {"Content-Length": "7"}), (404, {})]), []
+    monkeypatch.setattr(cli, "_head", lambda url: next(answers))
+    monkeypatch.setattr(cli.time, "sleep", waited.append)
+    assert cli.check_file("https://example.test/a", 7, "0" * 64) is None and waited == [5]
+    assert cli.check_file("https://example.test/b", 7, "0" * 64) == "HTTP 404" and waited == [5]
