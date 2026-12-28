@@ -38,7 +38,6 @@ from dataclasses import asdict, dataclass, field
 
 import numpy as np
 
-import warp as wp
 
 from ...core.tri_edges import paired_sides
 from .materials import AcousticMaterial
@@ -251,18 +250,6 @@ def crumple_hits(model: ModalModel, events: CrumpleEvents) -> list[Hit]:
     return [Hit(float(t), g * j) for t, g, j in zip(events.time, gains, impulse, strict=True) if j > 0]
 
 
-@wp.kernel
-def _clicks(start: wp.array[wp.int32], length: wp.array[wp.int32], amplitude: wp.array[wp.float32],
-            n_samples: int, out: wp.array[wp.float32]):  # fmt: skip
-    """One thread per snap: a half-sine pressure pulse."""
-    i = wp.tid()
-    n = length[i]
-    for j in range(n):
-        k = start[i] + j
-        if k >= 0 and k < n_samples:
-            wp.atomic_add(out, k, amplitude[i] * wp.sin(wp.pi * (float(j) + 0.5) / float(n)))
-
-
 def snap_pulses(model: ModalModel, events: CrumpleEvents, rate: int = SAMPLE_RATE, distance: float = 1.0):
     """Length (s) and peak pressure (Pa at ``distance``, averaged over directions) of each snap's click."""
     m = model.material
@@ -280,29 +267,29 @@ def snap_pulses(model: ModalModel, events: CrumpleEvents, rate: int = SAMPLE_RAT
 
 
 def render_clicks(model: ModalModel, events: CrumpleEvents, n_samples: int, rate: int = SAMPLE_RATE,
-                  distance: float = 1.0, seed: int = 0, device: str = "cpu") -> np.ndarray:  # fmt: skip
+                  distance: float = 1.0, seed: int = 0) -> np.ndarray:  # fmt: skip
     """The direct sound of the snaps: one short pressure pulse each."""
-    out = wp.zeros(max(n_samples, 1), dtype=wp.float32, device=device)
+    out = np.zeros(max(n_samples, 0))
     if len(events) == 0 or n_samples <= 0:
-        return out.numpy()[:n_samples]
+        return out.astype(np.float32)
     tau, peak = snap_pulses(model, events, rate, distance)
     sign = np.random.default_rng(seed).choice([-1.0, 1.0], len(events))
-    wp.launch(_clicks, len(events),
-              [wp.array(np.round(events.time * rate).astype(np.int32), dtype=wp.int32, device=device),
-               wp.array(np.maximum(np.round(tau * rate), 1).astype(np.int32), dtype=wp.int32, device=device),
-               wp.array((peak * sign).astype(np.float32), dtype=wp.float32, device=device), int(n_samples), out],
-              device=device)  # fmt: skip
-    return out.numpy()[:n_samples]
+    long = np.maximum(np.round(tau * rate), 1).astype(np.int64)
+    j = np.arange(long.sum()) - np.repeat(np.cumsum(long) - long, long)  # each pulse's own samples: half a sine
+    at = np.repeat(np.round(events.time * rate).astype(np.int64), long) + j
+    on = (at >= 0) & (at < n_samples)
+    np.add.at(out, at[on], (np.repeat(peak * sign, long) * np.sin(np.pi * (j + 0.5) / np.repeat(long, long)))[on])
+    return out.astype(np.float32)
 
 
 def render_crumple(model: ModalModel, events: CrumpleEvents, n_samples: int, rate: int = SAMPLE_RATE,
-                   distance: float = 1.0, settings: CrumpleSettings | None = None, device: str = "cpu") -> np.ndarray:  # fmt: skip
+                   distance: float = 1.0, settings: CrumpleSettings | None = None) -> np.ndarray:  # fmt: skip
     """Pressure (Pa, float32) at ``distance`` of the sheet ``model`` crumpling through ``events``."""
     cfg = settings or CrumpleSettings()
     decay = fold_damping(events, n_samples, rate, cfg.damping_per_radian)
-    out = ring(model, crumple_hits(model, events), n_samples, rate, distance, device, decay=decay)
+    out = ring(model, crumple_hits(model, events), n_samples, rate, distance, decay=decay)
     if cfg.clicks and cfg.click_gain > 0 and len(events):
-        out = out + cfg.click_gain * render_clicks(model, events, n_samples, rate, distance, cfg.seed, device)
+        out = out + cfg.click_gain * render_clicks(model, events, n_samples, rate, distance, cfg.seed)
     return out
 
 

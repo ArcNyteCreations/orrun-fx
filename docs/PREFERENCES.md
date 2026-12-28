@@ -131,7 +131,6 @@ A recovered scene opens as `Recovered <date>.orrun` through File > Open.
 | Save & Load | Save Prompt | `save.prompt` | True |  | live |
 | Save & Load | Recent Files | `save.recent_count` | 6 | 1–50 | live |
 | Save & Load | Auto-Save Preferences | `save.auto_save_prefs` | True |  | live |
-| System | Compute Device | `system.device` | auto | auto, cpu | live |
 | System | CPU Threads | `system.threads` | 0 | 0–1024 | next start |
 | System | Undo Steps | `system.undo_steps` | 200 | 1–10000 | live |
 | System | Undo Memory Limit | `system.undo_memory_mb` | 0 | 0–1.04858e+06 MB | live |

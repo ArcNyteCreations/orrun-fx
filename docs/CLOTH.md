@@ -125,7 +125,7 @@ the buckle in front and the items hanging from the belt, the tunic's hem at the 
 
 ## Gate
 
-`python -m orrunfx.cloth.gate --device cuda:0` builds the shot through MCP calls only: a two-panel tunic (sloped shoulders,
+`python -m orrunfx.cloth.gate` builds the shot through MCP calls only: a two-panel tunic (sloped shoulders,
 neckline, side seams) sewn onto a torso-and-neck stand-in that then sways, rises and turns, with two leather straps
 riveted to the hips carrying a brass and a plastic buckle. Ten checks: finite, seams shut, tunic rests on the shoulders,
 follows the torso, no cloth inside the body, fabric stretch, strap stretch, pins hold, heavy buckle loads its strap more,

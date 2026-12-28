@@ -319,7 +319,7 @@ at least 0.12 apart from both in OKLab; Color's fluid is periwinkle `vp.color.fl
 
 Lit needs float render targets; where a GPU lacks them the viewport says so in the log and uses Solid. Lights, sky,
 floor, exposure and material roughness come from the shared look (`orrunfx.look`, see [LOOK.md](LOOK.md)), the same
-data the Cycles export (`orrunfx-blender --look studio`) and Orrastra Render read; only water colour and the shadow
+data Orrastra Render reads; only water colour and the shadow
 map size stay in the Vulkan view's `film_look`.
 
 ![Lit viewport](screenshots/app-lit-layout.png)

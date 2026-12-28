@@ -14,12 +14,10 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-import warp as wp
 from scipy.spatial.transform import Rotation
 
 from ..gas.combustion import flame_decay
 from ..coupling.interfaces import BoxColliders, FieldColliders, ForceBatch
-from ..gas.coupling import GasField
 from ..gas.settings import SIDES, VELOCITY_ADVECTION, Channel, GasSettings, Source, burning_channels
 from ..gas.shape import capsules, extent, of_source, trail
 from ..gas.settings import BOX, CAPSULES, GRID, SPHERE
@@ -54,13 +52,11 @@ class GasDomainSolver:
         self.gas: Any = None  # vk.VkGasSolver
         self._colliders: dict[str, BoxColliders] = {}
         self._fields: dict[str, FieldColliders] = {}  # field parts (FS4): solid, never pushed
-        self._out: dict[str, ForceBatch] = {}
         self._simbricks: dict = {}  # field colliders as bricks on the sim device, per source
-        self._mirror = None  # the gas copied into Warp arrays for solvers that read it in Warp (cloth)
         self._dt = 1.0 / 24.0
 
     # -- build ---------------------------------------------------------------
-    def build(self, scene: Scene, device: str) -> None:
+    def build(self, scene: Scene) -> None:
         from ..gas import vk
         from ..simkit.device import need_sim_device
 
@@ -70,7 +66,6 @@ class GasDomainSolver:
             raise ValueError(f"gas solver {self.name!r} needs exactly one gas domain, found {len(domains)}")
         dom: GasDomain = domains[0]
         self.domain = dom
-        self.device = device
         self.fps = scene.settings.fps
         closed = 0
         for side in dom.closed:
@@ -460,11 +455,11 @@ class GasDomainSolver:
         ts = self.domain.time_scale  # walls move at the shot's speed, seen from the gas's own time
         for cols in self._colliders.values():
             if cols.count:
-                rec = VkBoxes.pack(cols.transform.numpy(), cols.half_extents.numpy(), cols.velocity.numpy() / ts)
+                rec = VkBoxes.pack(cols.transform, cols.half_extents, cols.velocity / ts)
                 pl.add("gas_rasterize_boxes", g.threads, g.addr, p=(gas.r.buffer(0, rec), g["solid"], g["su"],
                                                                     g["sv"], g["sw"]), i=(cols.count,))
         for source, fc in self._fields.items():
-            if not fc.count or fc.bricks is None:
+            if not fc.count:
                 continue
             key = (source, fc.version)
             if self._simbricks.get(source, (None,))[0] != key:
@@ -473,11 +468,11 @@ class GasDomainSolver:
                 self._simbricks[source] = (key, SimBricks(gas.r.dev, fc.bricks()))
             sb = self._simbricks[source][1]
             parts = np.zeros((fc.count, PARTF), np.float32)
-            parts[:, 0:7] = fc.transform.numpy().reshape(-1, 7)
-            parts[:, 7:13] = fc.velocity.numpy().reshape(-1, 6) / ts
+            parts[:, 0:7] = fc.transform.reshape(-1, 7)
+            parts[:, 7:13] = fc.velocity.reshape(-1, 6) / ts
             parts[:, 13] = np.arange(fc.count)
-            parts[:, 16:19] = fc.lower.numpy().reshape(-1, 3)
-            parts[:, 19:22] = fc.upper.numpy().reshape(-1, 3)
+            parts[:, 16:19] = fc.lower.reshape(-1, 3)
+            parts[:, 19:22] = fc.upper.reshape(-1, 3)
             pl.add("gas_rasterize_fields", g.threads, g.addr,
                    p=(gas.r.buffer(0, parts), g["solid"], g["su"], g["sv"], g["sw"], int(sb.info.device_address)),
                    i=(fc.count,))
@@ -496,7 +491,7 @@ class GasDomainSolver:
             if cols is None:
                 continue  # no coupling rule brings that solver's bodies here yet
             if solver not in cache:
-                cache[solver] = (cols.transform.numpy(), cols.velocity.numpy())
+                cache[solver] = (cols.transform, cols.velocity)
             q, qd = cache[solver]
             p, r = np.array(q[i, :3], float), np.array(q[i, 3:], float)
             off = _rotate(r, np.array(s.center, float))
@@ -526,19 +521,14 @@ class GasDomainSolver:
         cols = self._colliders.get(source)
         if cols is None or not cols.count:
             return None
-        out = self._out.get(source)
-        if out is None or out.force.shape[0] != cols.count:
-            out = self._out[source] = ForceBatch(wp.zeros(cols.count, dtype=wp.vec3, device=self.device),
-                                                 wp.zeros(cols.count, dtype=wp.vec3, device=self.device))
         g = self.gas.grid
         if (g.n_active == 0 and not any(self.domain.wind)) or self.domain.drag <= 0.0:
-            out.force.zero_()
-            return out
+            return ForceBatch(np.zeros((cols.count, 3), np.float32), np.zeros((cols.count, 3), np.float32))
         from ..gas.vk import VkBoxes
 
         gs = self.gas
-        rec = VkBoxes.pack(cols.transform.numpy(), cols.half_extents.numpy(), cols.velocity.numpy())
-        mass = cols.mass.numpy() if cols.mass is not None else np.zeros(cols.count, np.float32)
+        rec = VkBoxes.pack(cols.transform, cols.half_extents, cols.velocity)
+        mass = cols.mass if cols.mass is not None else np.zeros(cols.count, np.float32)
         outb = gs.r.buffer(0, np.zeros(cols.count * 6, np.float32))
         pl = gs.r.plan()
         pl.add("gas_box_drag", cols.count, g.addr, p=(g["u"], g["v"], g["w"], g["temperature"],
@@ -547,29 +537,22 @@ class GasDomainSolver:
                i=(cols.count, int(cols.mass is not None)))
         pl.run()
         ft = outb.to_numpy().view(np.float32)[: cols.count * 6].reshape(-1, 6)
-        out.force.assign(np.ascontiguousarray(ft[:, :3]))
-        out.torque.assign(np.ascontiguousarray(ft[:, 3:]))
-        return out
+        return ForceBatch(ft[:, :3].copy(), ft[:, 3:].copy())
 
-    def velocity_field(self) -> GasField:
-        """The gas copied into a Warp grid for solvers that still read it in Warp kernels (cloth) until
-        they move to the sim device too (off-Warp plan phase 3). Copied once per gas step."""
-        from ..gas.grid import TileGrid
+    def air_at(self, points: np.ndarray) -> np.ndarray:
+        """The air's velocity [m/s] at points (n, 3)."""
+        from ..simkit.prims import Kernels
 
-        g = self.gas.grid
-        key = (self.gas.steps, self.gas.time)
-        m = self._mirror
-        if m is None or m[0] != key:
-            wg = m[1] if m is not None else TileGrid(g.origin, g.origin + np.array(g.shape) * g.dx, g.dx,
-                                                     device=self.device, closed=g.closed, wind=g.wind)
-            wg.set_tiles(g.active_tiles())
-            names = ["u", "v", "w"] + (["temperature"] if "temperature" in self.gas.channels else [])
-            for name in names:
-                wg.add_field(name)
-                _copy_blocks(wg, g, name)
-            self._mirror = m = (key, wg)
-        wg = m[1]
-        return GasField(wg.view, wg["u"], wg["v"], wg["w"], wg["temperature"] if "temperature" in wg.fields else None)
+        n, r, g = len(points), self.gas.r, self.gas.grid
+        if not n:
+            return np.zeros((0, 3), np.float32)
+        if "hair_wind" not in r.k:
+            r.k.update(Kernels.get(r.rp, "hair_gas.slang", ("hair_wind",)))
+        x, out = r.buffer(0, np.ascontiguousarray(points, np.float32)), r.buffer(0, np.zeros((n, 3), np.float32))
+        pl = r.plan()
+        pl.add("hair_wind", n, g.addr, p=(g["u"], g["v"], g["w"], x, out), i=(n, 0, 0, 0, 0))
+        pl.run()
+        return out.to_numpy().view(np.float32)[: 3 * n].reshape(n, 3).copy()
 
     # -- read-out --------------------------------------------------------------
     def stats(self) -> dict:
@@ -670,7 +653,7 @@ class GasDomainSolver:
             self.gas.close()
 
     def state_arrays(self) -> list:
-        return []  # not Warp: unstable_solvers reads nonfinite() instead
+        return []  # unstable_solvers reads nonfinite() instead
 
     def write_vdb(self, path: str | Path) -> Path:
         """This frame's gas as one OpenVDB file: density, temperature (kelvin above ambient), fuel and flame when
@@ -707,14 +690,6 @@ def default_rules(solvers: dict, rules: list, named: bool = False) -> list[dict]
     if ("gas", "cloth") not in have and hasattr(solvers.get("cloth"), "set_velocity_field"):
         out.append({"source": "gas", "target": "cloth", "mode": "field"})
     return out
-
-
-def _copy_blocks(dst, src, name: str) -> None:
-    """Copy a field tile by tile between two grids holding the same active tiles (slots may differ)."""
-    blocks = src.tile_values(name)
-    f = np.zeros((dst.capacity, 8, 8, 8), np.float32)
-    f[dst._active] = blocks
-    dst[name].assign(f.reshape(-1))
 
 
 def _flammable(scene: Scene) -> bool:

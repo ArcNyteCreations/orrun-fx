@@ -46,8 +46,8 @@ class Suite(NamedTuple):
         return f"{self.name}.yml"
 
 
-HOSTED = (Suite("tests", minutes=140), Suite("ui-stress", minutes=200), Suite("sim-kernels", minutes=90),
-          Suite("mutation", minutes=5), Suite("ui-freezes", minutes=30))
+HOSTED = (Suite("tests", minutes=140), Suite("ui-stress", minutes=200), Suite("mutation", minutes=5),
+          Suite("ui-freezes", minutes=30))
 CLOTH = Suite("cloth-checks", {"what": "tests"}, 45)  # the cloth tests that take minutes on a processor
 CLOTH_SUNDAY = CLOTH._replace(inputs={"what": "all"}, minutes=300)  # and every costume, sewn and measured
 MONDAY = tuple(Suite(s, minutes=30) for s in ("supply-chain", "components", "components-clean-install", "gpu-image"))
@@ -55,9 +55,8 @@ VIEWPORT = Suite("vk-viewport", minutes=10)
 GPU_TESTS = Suite("gpu-tests", {"nightly": "true", "target": "obelisk"}, 150)
 GPU_TESTS_SUNDAY = GPU_TESTS._replace(minutes=320)  # the 2-hour soaks and fuzz x100
 RENDER = Suite("slang-render", {"nightly": "true", "target": "obelisk"}, 145)
-LOOKS = (Suite("pyro-look", {"render_minutes": "999"}, 35),  # 999: wait for the PC, never a pod
-         Suite("pod-crash-gate", {"render_minutes": "999", "night": "false"}, 35))
-BY_NAME = {s.name: s for s in (*HOSTED, CLOTH, *MONDAY, VIEWPORT, GPU_TESTS, RENDER, *LOOKS)}
+POD_CRASH = Suite("pod-crash-gate", {"render_minutes": "999"}, 35)  # 999: wait for the PC, never a pod
+BY_NAME = {s.name: s for s in (*HOSTED, CLOTH, *MONDAY, VIEWPORT, GPU_TESTS, RENDER, POD_CRASH)}
 
 
 def hosted(day: _dt.date) -> list[Suite]:
@@ -65,10 +64,9 @@ def hosted(day: _dt.date) -> list[Suite]:
 
 
 def on_obelisk(day: _dt.date) -> list[Suite]:
-    """Tonight's Obelisk order, most important first. All of it is more than six hours, so the two look gates
-    take turns at going first, and what no longer fits is left out (``run`` says so)."""
-    first = day.toordinal() % 2
-    return [VIEWPORT, GPU_TESTS_SUNDAY if day.weekday() == 6 else GPU_TESTS, RENDER, LOOKS[first], LOOKS[1 - first]]
+    """Tonight's Obelisk order, most important first. What no longer fits is left out
+    (``run`` says so)."""
+    return [VIEWPORT, GPU_TESTS_SUNDAY if day.weekday() == 6 else GPU_TESTS, RENDER, POD_CRASH]
 
 
 # ------------------------------------------------------------------------------------------------- the clock

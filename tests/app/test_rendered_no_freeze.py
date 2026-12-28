@@ -41,6 +41,9 @@ def test_free_vram_reads_nvidia_smi(monkeypatch):
     assert RD.free_vram_mb("NVIDIA GeForce RTX 4090") == (1200.0, 24564.0)
     assert RD.free_vram_mb("NVIDIA GeForce RTX 4080") == (9000.0, 16376.0)
     assert RD.free_vram_mb(None) is None  # two GPUs, no name: unknown, no check
+    monkeypatch.setattr(subprocess, "run", lambda *a, **k: subprocess.CompletedProcess(a, 0, out.splitlines()[0], ""))
+    assert RD.free_vram_mb(None) == (1200.0, 24564.0)
+    assert RD.free_vram_mb("AMD Radeon RX 7900 XTX") is None  # a full card beside the one in use stops nothing
     monkeypatch.setattr("shutil.which", lambda name: None)
     assert RD.free_vram_mb("anything") is None  # no NVIDIA tool: no check
 

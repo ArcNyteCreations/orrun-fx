@@ -29,14 +29,9 @@ allowed = [
   "LicenseRef-TOST-1.0",
 ]
 
-# Licences that are not free but ship today because a dependency we cannot do without carries them.
-# Each one is listed in docs/LICENSING.md with what makes it acceptable (or what is still open).
-accepted_with_note = [
-  # NVIDIA Warp's wheel links NVRTC, libmathdx and CUDA runtime parts statically (redistributable under
-  # NVIDIA's EULA, not free). Our code allows it by a GPLv3 section 7 permission (LICENSE-CUDA-EXCEPTION.txt,
-  # owner and original author, Dec 14); GPL-only libraries run in the voice FX process, away from Warp.
-  "LicenseRef-NVIDIA-CUDA-EULA",
-]
+# Licences that are not free but ship because a dependency we cannot do without carries them: none today.
+# One listed here needs a finding in docs/LICENSING.md that says what makes it acceptable.
+accepted_with_note = []
 
 # In the build environment but not in the app (build tools).
 build_only = [
@@ -60,9 +55,6 @@ why = "triple-licensed LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only; we take LG
 [override.shiboken6]
 licence = "LGPL-3.0-only"
 why = "as PySide6"
-[override.warp-lang]
-licence = "Apache-2.0 AND LicenseRef-NVIDIA-CUDA-EULA"
-why = "Warp is Apache-2.0; its native library links NVIDIA NVRTC, libmathdx and CUDA runtime parts under NVIDIA's EULA (licenses/ in the wheel)"
 [override.usd-core]
 licence = "LicenseRef-TOST-1.0"
 why = "Tomorrow Open Source Technology License 1.0 (modified Apache-2.0)"

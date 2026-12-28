@@ -27,7 +27,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Procedural node graph with lazy cooking | Every step is a node; only dirty nodes re-cook | **Covered** (core cook engine) | 1 |
 | Attributes on points, prims, vertices, detail | Any data on any element, flowing between nodes | **Covered**: typed point / vertex / prim / detail attributes ([GEOMETRY.md](GEOMETRY.md)) | 2 |
 | Groups | Named subsets of points or prims used by any node | **Covered**: point, vertex and prim groups; numbers and `!name` in group fields | 2 |
-| Wrangles (VEX snippets) | Write a few lines of code per point inside a node | **Better**: Warp kernel wrangle node, compiled to GPU, plus "describe it in words" so an agent writes the kernel | 2 |
+| Wrangles (VEX snippets) | Write a few lines of code per point inside a node | **Better**: a wrangle node compiled for the GPU, plus "describe it in words" so an agent writes the kernel | 2 |
 | VOPs (visual programming) | Node-based version of wrangles | **Add** later; agents and wrangles cover most use first | 4 |
 | For-each loops and compile blocks | Run a sub-network per piece, fast | **Add**: for-each subnet node | 2 |
 | Subnets and Digital Assets (HDAs) | Package a network as one reusable node with its own UI | **Covered**: assets with promoted parameters, versions with upgrade, help text, shareable `.orrunasset` files and stored in each scene ([ASSETS.md](ASSETS.md)). Custom parameter layouts and editing an asset in place come next | 2 to 3 |
@@ -100,7 +100,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Pyro Burst and Trail presets, Thruster (H21) | Ready-made explosions, trails, rocket exhaust | **Covered** by the preset library; **Add** thruster preset for the pod | 3, 5 |
 | Upres and ML upres (ML Smoke, ML Fire, H21) | Add detail to a low-res sim | **Add**: wavelet / flow-map upres first, learned upres later | 3, 5 |
 | Pyro Bake Volume (shading prep) | Turn sim fields into render-ready density, emission | **Add** | 3 |
-| GPU Pyro in Copernicus (H22) | Fast 2D/3D GPU pyro | **Better**: our pyro is GPU from the start (Warp), with flow-map advection for longer-lived detail | 3 |
+| GPU Pyro in Copernicus (H22) | Fast 2D/3D GPU pyro | **Better**: our pyro is GPU from the start (Slang), with flow-map advection for longer-lived detail | 3 |
 | Minimal OpenCL / gas microsolvers | Build your own solver from small steps | **Add**: "gas" building-block nodes (advect, project, diffuse, buoyancy) for custom effects such as spells | 3 |
 | Collision with moving geometry | Smoke flows around moving bodies | **Covered**: smoke samples collider velocity | 3 |
 | Volume compression (Zibra, H21) | Shrink VDB caches | **Add**: NanoVDB quantization and lossy compression option | 3 |
@@ -149,7 +149,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | --- | --- | --- | --- |
 | TOPs / PDG: task graphs, wedging, farm | Run many jobs with dependencies | **Covered**: wedging, batch caching, render farm | 2 to 3 |
 | Solaris / LOPs (USD stage editing) | Layout, lighting and look dev in USD | **Add**: shot cameras, lights and materials in Orrastra through the shared look module (UI phase U5), written to clean USD layers any USD tool opens | 2 to 3 |
-| Karma renderer | Production renderer | **Better**: Orrastra Render, our own splat-and-mesh path tracer, takes over finals once it passes its hero gate and Tora promotes it. Until then finals render in Cycles through `orrunfx-blender` ([RENDERING.md](RENDERING.md)) | 3 to 5 |
+| Karma renderer | Production renderer | **Better**: Orrastra Render, our own path tracer, renders the finals ([RENDERING.md](RENDERING.md)) | 3 to 5 |
 | Copernicus (GPU image and texture nodes) | 2D GPU compositing and texture work | **Add**, narrower: the built-in painter (poly and splat, Substance-class) needs GPU texture nodes for masks, generators, blur, curvature and bakes. Build those as a 2D node set shared by the painter and the flipbook; full compositing stays out | 3 |
 | ML training nodes (ML Deformer, Neural Point Surface); ONNX inference over 2 GB, SAM2 masks, MoGe depth (H22) | Train and run models inside the app | **Add**, sooner: an ONNX inference node (runs our own shipped models, such as the neural cloth trained on our own drapes) and "train from my sims" nodes. **In progress**: Orrastra Drape, `orrunfx-drape gen/train` ([NEURAL_CLOTH.md](NEURAL_CLOTH.md)); its network runs on numpy, so it needs no ONNX runtime. SAM2-style masks help the painter's region masks | 2 to 5 |
 | APEX / KineFX rigging | Procedural rigging | **Add**: the rig track builds anatomical rigs for humans and creatures in Orrastra, with skeleton keying, curves, mocap import and retargeting. Characters already carry their own skeleton (MHR); rigs from other tools still come in as UsdSkel | 3 |

@@ -107,9 +107,7 @@ abi3 wheels (B50).
 - [ ] Phase 1 gate (rigid bodies in a tank).
 - [ ] Cloth gate and outfit gate (ZOZO CUDA and CPU).
 - [ ] Destruction gate (glass into curtain, welded hull plate dented).
-- [ ] Pod crash gate, single frame (`pod-crash-gate.yml`, nightly on the 4090; the numeric gate passes and a judge
-  round passes the stills in the "Look check: pod-crash-gate" issue).
-- [ ] Pyro look test (`pyro-look.yml`, nightly on the 4090; a judge round passes the "Look check: pyro-look" stills).
+- [ ] Pod crash gate (`pod-crash-gate.yml`, nightly on the 4090; its numbers pass).
 - [ ] GPU repeat gates (`gpu_repeat` tests, e.g. hood over hair #365: 4 extra CUDA runs nightly, all pass) and the
   `look_still` stills judged from the "Look check: gpu-nightly" issue.
 - [ ] Hair gates (H1-H8, fur gate on GPU: the 2M-fibre limit was never measured on a GPU).

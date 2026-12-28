@@ -13,6 +13,7 @@ from orrunfx.character import armor as AR
 from orrunfx.character import armory as AY
 from orrunfx.character import person as P
 from orrunfx.core.commands import CommandError, Engine
+from orrunfx.unified.meshquery import MeshQuery
 
 OPEN = (" glove",)  # leather, open where the hand goes in
 
@@ -38,72 +39,31 @@ def scene(man):
 def edges_cut(armor, frames, only=None, step: int = 1) -> dict:
     """{(group, group): how many plate edges pass through a plate of the other}, and "share", of all edges: each edge
     against every triangle of another plate near it."""
-    import warp as wp
-
-    wp.init()
-    X, T, own = [], [], []
-    at = 0
+    plates = []
     for i, p in enumerate(armor.plates):
         if p.weights is not None or only is not None and p.group not in only:
             continue
         t = p.solid.tris[p.solid.parts <= 1]
+        if not len(t):  # straps and rivets only
+            continue
         u, inv = np.unique(t, return_inverse=True)
-        X.append(p.solid.points[u] @ frames[i, :3, :3].T + frames[i, :3, 3])
-        T.append(inv.reshape(-1, 3) + at)
-        own.append(np.full(len(t), i))
-        at += len(u)
-    x, t, own = np.concatenate(X).astype(np.float32), np.concatenate(T).astype(np.int32), np.concatenate(own).astype(np.int32)
-    e = np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]])[::step]
-    eo = np.concatenate([own, own, own])[::step]
-    mesh = wp.Mesh(wp.array(x, dtype=wp.vec3, device="cpu"), wp.array(t.ravel(), dtype=int, device="cpu"))
-    out = wp.zeros(len(e), dtype=int, device="cpu")
-    wp.launch(_cut(), len(e), device="cpu", inputs=[
-        mesh.id, wp.array(x[e[:, 0]], dtype=wp.vec3, device="cpu"), wp.array(x[e[:, 1]], dtype=wp.vec3, device="cpu"),
-        wp.array(eo, dtype=int, device="cpu"), wp.array(own, dtype=int, device="cpu"), out])  # fmt: skip
-    hit = out.numpy()
+        plates.append((i, p.solid.points[u] @ frames[i, :3, :3].T + frames[i, :3, 3], inv.reshape(-1, 3)))
+    a = np.concatenate([x[t].reshape(-1, 3) for _, x, t in plates])[::step]
+    b = np.concatenate([x[t[:, [1, 2, 0]]].reshape(-1, 3) for _, x, t in plates])[::step]
+    own = np.concatenate([np.full(3 * len(t), i) for i, _, t in plates])[::step]
+    lo, hi = np.minimum(a, b), np.maximum(a, b)
+    hit = np.full(len(a), -1)
+    for i, x, t in plates:
+        near = np.flatnonzero((own != i) & (hit < 0) & (lo <= x.max(0)).all(1) & (hi >= x.min(0)).all(1))
+        if len(near):
+            through = MeshQuery(x, t, "core").ray(a[near], b[near] - a[near], 1.0)[1] >= 0
+            hit[near[through]] = i
     got: dict = {}
-    for a, b in zip(eo[hit >= 0], hit[hit >= 0], strict=True):
-        key = tuple(sorted((armor.plates[a].group, armor.plates[b].group)))
+    for i, j in zip(own[hit >= 0], hit[hit >= 0], strict=True):
+        key = tuple(sorted((armor.plates[i].group, armor.plates[j].group)))
         got[key] = got.get(key, 0) + 1
     got["share"] = float((hit >= 0).mean())
     return got
-
-
-_kernel = None
-
-
-def _cut():
-    global _kernel
-    if _kernel is None:
-        import warp as wp
-
-        def cut(mesh: wp.uint64, a: wp.array(dtype=wp.vec3), b: wp.array(dtype=wp.vec3), own: wp.array(dtype=int), face: wp.array(dtype=int),
-                out: wp.array(dtype=int)):  # fmt: skip
-            i = wp.tid()
-            p, q = a[i], b[i]
-            e = q - p
-            it = wp.mesh_query_aabb(mesh, wp.min(p, q), wp.max(p, q))
-            f = int(0)
-            got = int(-1)
-            while wp.mesh_query_aabb_next(it, f):
-                if face[f] == own[i] or got >= 0:
-                    continue
-                v0 = wp.mesh_eval_position(mesh, f, 1.0, 0.0)
-                e1 = wp.mesh_eval_position(mesh, f, 0.0, 1.0) - v0
-                e2 = wp.mesh_eval_position(mesh, f, 0.0, 0.0) - v0
-                h = wp.cross(e, e2)
-                d = wp.dot(e1, h)
-                if wp.abs(d) < 1e-16:
-                    continue
-                s = p - v0
-                c = wp.cross(s, e1)
-                u, v, t = wp.dot(s, h) / d, wp.dot(e, c) / d, wp.dot(e2, c) / d
-                if u >= 0.0 and v >= 0.0 and u + v <= 1.0 and t >= 0.0 and t <= 1.0:
-                    got = face[f]
-            out[i] = got
-
-        _kernel = wp.Kernel(cut)
-    return _kernel
 
 
 # -- the choices ----------------------------------------------------------------------------------------------------

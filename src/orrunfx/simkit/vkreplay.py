@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Record a frame of compute dispatches once, submit it again every frame (the sims' answer to CUDA graphs).
+"""Record a frame of compute dispatches once, submit it again every frame.
 
 Why this exists: a cloth frame is 21k-112k small dispatches (VBD: substeps x iterations x colours x passes).
 SlangPy records a command buffer per frame at 9-18 us of CPU per dispatch, so 0.2-2 s of CPU a frame, and its
@@ -367,7 +367,7 @@ class Replay:
 class Recording:
     """One recorded command buffer: ``dispatch``/``barrier`` while open, ``end()``, then ``submit()`` any number
     of times. A barrier (all shader reads/writes, indirect args) follows every dispatch unless ``barrier=False``,
-    so dispatches run in order like Warp launches on one stream."""
+    so dispatches run in order."""
 
     def __init__(self, rp: Replay):
         self.rp = rp

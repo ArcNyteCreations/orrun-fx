@@ -27,7 +27,7 @@ node cooking its inner graph) runs on that thread, so the pool never waits on it
 
 Only node types whose cook is known to be safe side by side: everything in `core/geo_nodes.py`
 (`PARALLEL_MODULES`), plus types added with `evaluator.parallel_safe(name)`. A node is safe when it never
-changes its inputs (copy first: `Geometry.copy` is copy-on-write) and touches no shared state (Warp devices,
+changes its inputs (copy first: `Geometry.copy` is copy-on-write) and touches no shared state (the graphics device,
 global RNGs, files). Other nodes (fields, hair, assets, objects and solvers) cook on the calling thread, one at
 a time, in plan order, while pool nodes run beside them.
 
@@ -106,7 +106,7 @@ through `native.concat` / `native.concat_offset` (blocks of 1 MB over rayon thre
 
 The pool above runs *branches* side by side; a single chain over 10M points still cooked one node at a time on
 one core. `core/rows.py` splits the work *inside* a node: point-wise work is cut into spans of `SPAN` = 262,144
-rows (4 `ChunkTable` chunks, so spans line up with chunks) and the spans run on a row pool of their own.
+rows (4 chunks) and the spans run on a row pool of their own.
 
 - **Same bits.** Each span writes only its rows of a preallocated output with the one-piece arithmetic, so the
   answer does not depend on the thread count. `tests/core/test_rows.py` cooks 15 node cases (with and without
@@ -121,8 +121,6 @@ rows (4 `ChunkTable` chunks, so spans line up with chunks) and the spans run on 
   span). Jobs under `MIN_ROWS` (2 spans) run in one piece. A span never starts spans (nested `run` is inline), and
   the row pool is separate from the branch pool, so a branch waiting on its spans cannot deadlock it. Errors: the
   first failing span in row order is raised.
-- **Out-of-core path.** A span is also the unit a streaming store (`chunks.ChunkedArray`) can page in and out;
-  outputs are still whole in-RAM arrays today.
 
 | 10M points, 4-core cloud CPU | Before | Row spans, 4 threads |
 |---|---|---|
@@ -149,7 +147,7 @@ downstream (numpy, the Rust core, the disk node cache, pickling) sees a plain `n
   `ORRUNFX_SPILL_DIR` (default the user's cache folder), `ORRUNFX_SPILL_RESERVE_GB` (RAM kept free, default the
   larger of 2 GB and a tenth of RAM), `ORRUNFX_SPILL_MIN_MB` (default 64). `spill.stats()` counts what spilled.
 - **Size limit.** Geometry stays capped at 50 million elements (the typo guard) except for nodes that write
-  every output span by span into spill: Scatter v2 goes to 2^31 - 1 points (Warp's per-array cap). Too much for
+  every output span by span into spill: Scatter v2 goes to 2^31 - 1 points (what a 32-bit index can name). Too much for
   RAM and disk fails cleanly in spill.
 - **Containers.** Free RAM is capped by the cgroup limit, and big RAM arrays handed out but not yet written count
   as used. The default spill folder is the user's cache folder (`.../orrastra/spill`), never `/tmp`, which is

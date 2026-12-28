@@ -82,7 +82,7 @@ class Body:
     gives: np.ndarray | None = None  # (N,) which points are soft flesh (skin_folds.parted); None: all follow the pose exactly
 
 
-def character_bodies(scene, names, fps: float, device: str) -> dict[str, Body]:
+def character_bodies(scene, names, fps: float) -> dict[str, Body]:
     """The bodies of the characters ``names``. One in a fitted outfit starts as the fit left it, with the same room in its folds, and wears
     its plates under what goes over them; a fitting hands over its own body (cloth/worn.py)."""
     from ..cloth import worn
@@ -94,10 +94,10 @@ def character_bodies(scene, names, fps: float, device: str) -> dict[str, Body]:
     for c in scene.characters:
         if c.name not in names:
             continue
-        times, frames, tris, mu = given[c.name] if c.name in given else character_frames(c, fps, device)
+        times, frames, tris, mu = given[c.name] if c.name in given else character_frames(c, fps)
         gives = gives_of.get(c.name)
         if c.name not in given and (on := {n for r in scene.outfits if r["character"] == c.name and r["fit"] for n in r["pieces"]}):
-            rest = worn.resting(c, fps, device)  # the same room in the folds as the outfit was fitted with
+            rest = worn.resting(c, fps)  # the same room in the folds as the outfit was fitted with
             raw = worn.gloved_body(frames[0], tris, rest)[0]
             frames, tris, gives = parted(frames, tris, rest, room_for([g for g in scene.garments if g.name in on]))
             for r in scene.outfits:

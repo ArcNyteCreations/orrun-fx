@@ -22,7 +22,7 @@ def water(snap) -> np.ndarray:
 
 def _engine() -> Engine:
     e = Engine()
-    e.new_scene("fluid_tank_gate", spacing=0.1, device="cpu")
+    e.new_scene("fluid_tank_gate", spacing=0.1)
     return e
 
 

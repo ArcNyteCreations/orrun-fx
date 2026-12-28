@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""int32 limits for arrays sent to Warp/Newton (backlog B36): checked casts, and no raw cast of mesh indices."""
+"""int32 limits for arrays sent to a graphics card (backlog B36): checked casts, and no raw cast of mesh indices."""
 
 import re
 from pathlib import Path
@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from orrunfx.core.limits import INT32_MAX, SizeLimitError, check_warp_cap, index32
+from orrunfx.core.limits import INT32_MAX, SizeLimitError, check_cap, index32
 
 SRC = Path(__file__).resolve().parents[2] / "src" / "orrunfx"
 
@@ -36,10 +36,10 @@ def test_index32_refuses_floats():
 
 
 def test_warp_cap_counts_flattened_values():
-    check_warp_cap(INT32_MAX)
+    check_cap(INT32_MAX)
     # 3 indices per triangle: 716M triangles is fine one by one but too many flattened
     with pytest.raises(SizeLimitError, match="at most"):
-        check_warp_cap(716_000_000 * 3, "triangle indices")
+        check_cap(716_000_000 * 3, "triangle indices")
 
 
 # a cast of a triangle/face/index array to int32 that skips index32 (wraps silently past 2**31 - 1)

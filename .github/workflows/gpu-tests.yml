@@ -328,10 +328,10 @@ jobs:
         if: runner.os == 'Windows'
         timeout-minutes: 25
         run: powershell -NoProfile -ExecutionPolicy Bypass -File packaging/runners/gpu-lock.ps1 -Acquire -TimeoutMin 20
-      - name: Warp sees the GPU
+      - name: The simulations see the graphics card
         run: |
-          "$VPY" -c "import warp as wp; wp.init(); assert wp.is_cuda_available(), 'no CUDA device'; print(wp.get_cuda_device())"
-      - name: Full test suite (CPU + CUDA)
+          "$VPY" -c "from orrunfx.core.simulation import graphics_card as g; assert g(), 'no graphics card'; print(g())"
+      - name: Full test suite, with the tests that need a graphics card
         env:
           # each pytest process logs the test it is in and faulthandler stacks (tests/orrunfx_trail.py): a worker
           # that died with no traceback took the whole run down on the 4090 (2026-12-19) and no log named its test
@@ -339,7 +339,7 @@ jobs:
         run: |
           rm -rf "$ORRUNFX_TEST_TRAIL"
           # parallel like the CPU jobs (one process took ~44 of the 45 minutes); at most 8 workers, since each
-          # opens its own CUDA context on a GPU other jobs may share, and no more than the container's own CPUs
+          # opens its own device on a GPU other jobs may share, and no more than the container's own CPUs
           # and RAM allow (~5 GB each): a pod reports the host's cores, and sizing by them got workers
           # OOM-killed at random (issue 140; orrunfx.cloud.workers)
           W=$("$VPY" -m orrunfx.cloud.workers size --max 8)
@@ -356,10 +356,10 @@ jobs:
         run: |
           "$VPY" -m orrunfx.cloud.workers oom-report || true
           (dmesg 2>/dev/null | grep -iE "killed process|out of memory" | tail -5) || true
-      - name: Phase-1 gate on CUDA
+      - name: Phase-1 gate
         if: env.FIRST_PART == 'true'
         run: |
-          "$VPY" -m orrunfx.gate --device cuda:0
+          "$VPY" -m orrunfx.gate
       - name: Cloth gates on the GPU
         # on the last part; on a PR only when the change reaches cloth or solver tests
         if: env.LAST_PART == 'true' && (env.SELECTED == '' || contains(env.SELECTED, 'tests/cloth') || contains(env.SELECTED, 'tests/solid') || contains(env.SELECTED, 'tests/coupling'))
@@ -369,7 +369,7 @@ jobs:
       - name: Nightly extreme tests
         if: env.NIGHTLY == 'true'
         env:
-          # On the 4090: the soak (CPU + GPU) runs 30 min each and fuzz x25 nightly, so the nightly fits in about
+          # On the 4090: the soak runs 30 min and fuzz x25 nightly, so the nightly fits in about
           # 2 hours and frees the PC for the day's GPU work; Sundays (UTC) run the full 2-hour soak and fuzz x100
           # (owner 2026-12-15). Pods stay at 10 min / x10.
           LOCAL: ${{ needs.start.outputs.target == 'local' }}
@@ -386,10 +386,10 @@ jobs:
           # (with -q the cancelled 2026-12-15 night printed nothing in 2 hours)
           "$VPY" -m pytest -v --nightly --gpu -p no:cacheprovider --durations=25 \
             tests/fuzz tests/property tests/physics tests/golden tests/huge tests/crash tests/soak \
-            tests/audio/modal/test_sound_render.py::test_full_sound_gate_on_the_gpu
-      - name: Repeated GPU gates (every run must pass; CUDA results vary run to run)
+            tests/audio/modal/test_sound_render.py::test_full_sound_gate
+      - name: Repeated GPU gates (every run must pass; a card's results may vary run to run)
         # Tests marked `gpu_repeat` (e.g. the hood over hair, #365) run 4 more times without reruns, so a gate that
-        # passes only sometimes on CUDA fails here. Replaces the owner's hand repeats (owner 2026-12-14).
+        # passes only sometimes on a card fails here. Replaces the owner's hand repeats (owner 2026-12-14).
         if: env.NIGHTLY == 'true' && always()
         env:
           ORRUNFX_QUARANTINE: ""

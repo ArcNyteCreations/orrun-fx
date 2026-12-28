@@ -4,13 +4,6 @@
 from __future__ import annotations
 
 import numpy as np
-import warp as wp
-
-
-@wp.kernel
-def _winding(mesh: wp.uint64, p: wp.array(dtype=wp.vec3), inside: wp.array(dtype=wp.int32)):
-    q = wp.mesh_query_point_sign_winding_number(mesh, p[wp.tid()], 1.0e6)
-    inside[wp.tid()] = wp.where(q.result and q.sign < 0.0, 1, 0)  # ty: ignore[missing-attribute]
 
 
 def inside(mesh, pts) -> np.ndarray:
@@ -19,12 +12,9 @@ def inside(mesh, pts) -> np.ndarray:
     out = np.zeros(len(pts), bool)
     near = np.nonzero(((pts > v.min(0)) & (pts < v.max(0))).all(1))[0]
     if len(near):
-        m = wp.Mesh(wp.array(np.asarray(v, np.float32), dtype=wp.vec3, device="cpu"),
-                    wp.array(np.asarray(f, np.int32).ravel(), dtype=wp.int32, device="cpu"), support_winding_number=True)
-        r = wp.zeros(len(near), dtype=wp.int32, device="cpu")
-        p = wp.array(np.asarray(pts[near], np.float32), dtype=wp.vec3, device="cpu")
-        wp.launch(_winding, len(near), [m.id, p, r], device="cpu")
-        out[near] = r.numpy() > 0
+        from ..unified.meshquery import MeshQuery
+
+        out[near] = MeshQuery(v, f, "core").winding(pts[near]) > 0.5
     return out
 
 

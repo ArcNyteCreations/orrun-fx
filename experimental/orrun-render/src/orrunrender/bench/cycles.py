@@ -398,7 +398,7 @@ def write_hdr(path: str, img: np.ndarray) -> None:
 
 
 def _world(bpy, world, bg, scene: Scene) -> None:
-    """The gradient sky (render/blender_look.py's node set: the same formula as ``Sky.radiance``) or the HDRI
+    """The gradient sky (the same formula as ``Sky.radiance``) or the HDRI
     (Environment Texture, equirectangular, a Mapping node's Z rotation; the image goes to Cycles as a Radiance .hdr)."""
     nt = world.node_tree
     env = getattr(scene, "env_map", None)

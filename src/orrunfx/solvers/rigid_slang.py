@@ -2,7 +2,6 @@
 """Rigid bodies and breakables on the sims' own GPU device (orrunfx/rigid, Slang on Vulkan).
 
 Bodies are ordered: rigid boxes first, then the pieces of each breakable in turn.
-Warp arrays appear only where coupled solvers expect them (``colliders``).
 """
 
 from __future__ import annotations
@@ -11,7 +10,8 @@ from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
-import warp as wp
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from ..coupling.interfaces import BoxColliders, ForceBatch, box_planes, hull_planes
 from ..destruction.bonds import FAILURES, KIND_GLUE, Bond, solver_stiffness
@@ -31,7 +31,7 @@ FROZEN = 2
 
 
 class _View:
-    """A solver array other code reads (``numpy``) or sets (``assign``), like a Warp array."""
+    """A solver array other code reads (``numpy``) or sets (``assign``)."""
 
     def __init__(self, get, put=None):
         self.numpy = get
@@ -120,8 +120,7 @@ class SlangRigidSolver:
         self.glue: Any = None
 
     # -- SolverAdapter -----------------------------------------------------
-    def build(self, scene: Scene, device: str) -> None:
-        self.device = device
+    def build(self, scene: Scene) -> None:
         boxes = [o for o in scene.colliders() if o.solver == self.name]
         self.names = [o.name for o in boxes]
         index = {n: i for i, n in enumerate(self.names)}
@@ -391,13 +390,15 @@ class SlangRigidSolver:
             return []
         from ..destruction import build as D
         from ..destruction import joints as J
+        from .metal_bolts import of_sheets
 
         parts = {o.name: [J.box_part(i, o.position, o.half_extents, o.start_turn())] for i, o in enumerate(boxes)
                  if o in scene.rigid_boxes}
         for built in self.breakables:
             parts[built.name] = [J.hull_part(built.first_body + p.index, p.hull_vertices + p.centre)
                                  for p in built.fracture.pieces]
-        bonds, ranges = J.network_bonds(scene.joints, parts, D.floor_height(scene))
+        elsewhere = {j.name for j in of_sheets(scene)}  # (the metal solver holds those)
+        bonds, ranges = J.network_bonds([j for j in scene.joints if j.name not in elsewhere], parts, D.floor_height(scene))
         self.joints = {k: range(r.start + first_bond, r.stop + first_bond) for k, r in ranges.items()}
         return bonds
 
@@ -670,8 +671,20 @@ class SlangRigidSolver:
         raise KeyError(name)
 
     # -- coupling ------------------------------------------------------------
+    def held(self) -> np.ndarray:
+        """Which bodies still hang on the world, through bonds that have not broken."""
+        n = self.core.nb
+        t = self.glue.table if self.glue is not None else None
+        if t is None or not self.glue.count:
+            return np.zeros(n, bool)
+        on = ~self.glue.broken_mask()
+        ends = np.stack([np.asarray(t.a), np.asarray(t.b)], 1)[: len(on)][on]
+        ends = np.where(ends < 0, n, ends)
+        part = connected_components(coo_matrix((np.ones(len(ends), np.int8), (ends[:, 0], ends[:, 1])), shape=(n + 1, n + 1)), directed=False)[1]
+        return part[:n] == part[n]
+
     def colliders(self) -> BoxColliders | None:
-        n, d = self.core.nb, self.device
+        n = self.core.nb
         if n == 0:
             return None
         if self._mirrored and self._colliders is not None:  # nothing moved since after_steps
@@ -686,31 +699,29 @@ class SlangRigidSolver:
             if self.breakables:  # pieces are not boxes: hand coupled solvers their real (convex) shapes
                 count = np.array([len(p) for p in self._planes], np.int32)
                 start = np.concatenate([[0], np.cumsum(count)[:-1]])
-                shapes["planes"] = wp.array(np.concatenate([np.asarray(p, np.float32).reshape(-1, 4) for p in self._planes]), dtype=wp.vec4, device=d)
-                shapes["plane_range"] = wp.array(np.stack([start, count], 1).astype(np.int32), dtype=wp.vec2i, device=d)
+                shapes["planes"] = np.concatenate([np.asarray(p, np.float32).reshape(-1, 4) for p in self._planes])
+                shapes["plane_range"] = np.stack([start, count], 1).astype(np.int32)
             self._colliders = c = BoxColliders(
-                n, wp.array(q, dtype=wp.transform, device=d), wp.array(self._half, dtype=wp.vec3, device=d),
-                wp.array(v, dtype=wp.spatial_vector, device=d), wp.array(np.arange(n, dtype=np.int32), dtype=wp.int32, device=d),
-                wp.array(self.model.body_mass.numpy(), dtype=float, device=d), **shapes,
-                burn=wp.array(self._burn, dtype=wp.vec4, device=d) if self._burn is not None else None)  # fmt: skip
+                n, np.array(q, np.float32), np.array(self._half, np.float32).reshape(n, 3), np.array(v, np.float32), np.arange(n, dtype=np.int32),
+                np.array(self.model.body_mass.numpy(), np.float32), **shapes, burn=np.array(self._burn, np.float32) if self._burn is not None else None,
+                names=(*self.names, *(f"{b.name}/{p.index}" for b in self.breakables for p in b.fracture.pieces)), held=self.held)  # fmt: skip
             c.late = n - self.core.made
             c.gone = tuple(sorted(self.breaker.dead)) if self.breaker is not None else ()
             return c
-        c.transform.assign(q)
-        c.velocity.assign(v)
+        c.transform[...], c.velocity[...] = q, v
         return c
 
     def apply_forces(self, batch: ForceBatch) -> None:
-        f, t = batch.force.numpy().astype(np.float64), batch.torque.numpy().astype(np.float64)
+        f, t = batch.force.astype(np.float64), batch.torque.astype(np.float64)
         if len(f) < self.core.nb:  # from a solver that knows only the first pieces
             more = np.zeros((self.core.nb - len(f), 3))
             f, t = np.concatenate([f, more]), np.concatenate([t, more])
             if batch.added_mass is not None:
-                batch = ForceBatch(batch.force, batch.torque, wp.array(np.concatenate([batch.added_mass.numpy(), more[:, 0]]), dtype=float, device="cpu"))
+                batch = ForceBatch(batch.force, batch.torque, np.concatenate([batch.added_mass, more[:, 0]]), batch.shift)
         if batch.added_mass is not None:
             # lagged forces on a body much lighter than the fluid it displaces overshoot: give it the inertia of the
             # fluid it drags along ; every equilibrium stays where it was
-            m, ma = self.core.mass, batch.added_mass.numpy().astype(np.float64)
+            m, ma = self.core.mass, batch.added_mass.astype(np.float64)
             w = np.where(ma > 0, m / (m + np.maximum(ma, 0.0)), 1.0)[:, None]
             f = w * f - (1.0 - w) * m[:, None] * np.asarray(self._gravity)
             t = w * t
@@ -719,6 +730,26 @@ class SlangRigidSolver:
             if (np.linalg.norm(f - self._idle[:, :3], axis=1) > self.core.force_share * self.core.mass[: len(f)] * g).any():
                 self._idle = None
         self.core.write("force", np.concatenate([f, t], 1))
+        if batch.shift is not None:
+            self._moved_by(batch.shift)
+
+    def _moved_by(self, shift: np.ndarray) -> None:
+        """Another solver moved some bodies along with its own (a ram and the plate it dents): add what that changed."""
+        k = np.flatnonzero(shift.any(1))
+        x, q = self._poses()
+        v = self.core.read("v")[: 6 * self.core.nb].reshape(-1, 6).copy()
+        x, q = x.astype(np.float64), q.astype(np.float64)
+        x[k] += shift[k, :3]
+        a = np.linalg.norm(shift[k, 3:6], axis=1)
+        half = np.where(a > 1e-9, np.sin(0.5 * a) / np.maximum(a, 1e-9), 0.5)
+        r, w = shift[k, 3:6] * half[:, None], np.cos(0.5 * a)[:, None]
+        p, s = q[k, :3], q[k, 3:]
+        q[k] = np.concatenate([w * p + s * r + np.cross(r, p), w * s - (r * p).sum(1)[:, None]], 1)
+        v[k] += shift[k, 6:]
+        self._mirrored, self._idle = False, None
+        self.core.write("x", x)
+        self.core.write("q", q)
+        self.core.write("v", v)
 
     # -- data out ---------------------------------------------------------------
     def _poses(self) -> tuple[np.ndarray, np.ndarray]:

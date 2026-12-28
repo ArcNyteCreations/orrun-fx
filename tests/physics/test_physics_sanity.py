@@ -22,7 +22,6 @@ def _rigid(e: Engine):
 @pytest.mark.usefixtures("vulkan")
 def test_free_fall_matches_analytic():
     e = Engine()
-    e.set_settings(device="cpu")
     e.create_object("rigid_box", "b", position=[0, 0, 10], half_extents=[0.1, 0.1, 0.1])
     e.step(12)  # 0.5 s
     z = e.get_scene_stats()["rigid"]["bodies"]["b"]["position"][2]
@@ -32,7 +31,7 @@ def test_free_fall_matches_analytic():
 @pytest.mark.usefixtures("vulkan")
 def test_momentum_is_conserved_without_gravity():
     e = Engine()
-    e.set_settings(device="cpu", gravity=[0, 0, 0])
+    e.set_settings(gravity=[0, 0, 0])
     e.create_object("rigid_box", "b", position=[0, 0, 10], half_extents=[0.1, 0.1, 0.1], velocity=[1, 2, 0])
     e.step(24)
     assert e.get_scene_stats()["rigid"]["bodies"]["b"]["position"] == pytest.approx([1, 2, 10], abs=1e-3)
@@ -41,7 +40,6 @@ def test_momentum_is_conserved_without_gravity():
 @pytest.mark.usefixtures("vulkan")
 def test_energy_never_grows_for_a_bouncing_box():
     e = Engine()
-    e.set_settings(device="cpu")
     e.set_tank([0, 0, 0], [1, 1, 1])
     e.create_object("rigid_box", "b", position=[0.5, 0.5, 0.8], half_extents=[0.1, 0.1, 0.1], velocity=[0.5, 0.2, 0])
     m = 1000 * 0.2**3
@@ -56,7 +54,6 @@ def test_energy_never_grows_for_a_bouncing_box():
 @pytest.mark.usefixtures("vulkan")
 def test_fluid_at_rest_stays_at_rest_and_keeps_its_mass():
     e = Engine()
-    e.set_settings(device="cpu")
     e.set_tank([0, 0, 0], [0.6, 0.6, 0.6])
     e.create_object("liquid_body", "w", lo=[0, 0, 0], hi=[0.6, 0.6, 0.3], cell=0.06)
     n0 = e.build()["liquid"]["particles"]
@@ -76,7 +73,7 @@ def test_fluid_at_rest_stays_at_rest_and_keeps_its_mass():
 def test_runs_repeat_bit_for_bit():
     def run():
         e = Engine()
-        e.new_scene("heavy_splash", spacing=0.1, device="cpu")
+        e.new_scene("heavy_splash", spacing=0.1)
         e.step(6)
         return e.sim.solvers["liquid"].positions(), e.sim.solvers["rigid"].body_transforms()
 
@@ -111,7 +108,7 @@ EXTREMES = [
 @pytest.mark.parametrize("label, changes", EXTREMES, ids=[x[0] for x in EXTREMES])
 def test_extreme_settings_never_explode(label, changes):
     e = Engine()
-    e.new_scene("heavy_splash", spacing=0.1, device="cpu")
+    e.new_scene("heavy_splash", spacing=0.1)
     for k, v in changes.items():
         if k in ("gravity", "fps"):
             e.set_settings(**{k: v})
@@ -146,7 +143,7 @@ def test_extreme_settings_never_explode(label, changes):
 def test_a_liquid_body_far_smaller_than_a_cell_is_harmless():
     """A block a tenth of a cell wide is one drop; stepping and stats must still work."""
     e = Engine()
-    e.new_scene("dam_break", spacing=0.1, device="cpu")
+    e.new_scene("dam_break", spacing=0.1)
     f = e.scene.liquid_bodies[0]
     e.set_param(f.name, "hi", [f.lo[0] + 0.01, f.lo[1] + 0.01, f.lo[2] + 0.01])
     e.step(2)
@@ -163,13 +160,13 @@ def test_reset_after_a_coupled_run_matches_a_fresh_run():
         return e.sim.solvers["liquid"].positions().copy(), _rigid(e)[0].copy()
 
     a = Engine()
-    a.new_scene("heavy_splash", spacing=0.1, device="cpu")
+    a.new_scene("heavy_splash", spacing=0.1)
     a.set_settings(repeatable=True)
     first = run(a)
     a.reset()
     again = run(a)
     b = Engine()
-    b.new_scene("heavy_splash", spacing=0.1, device="cpu")
+    b.new_scene("heavy_splash", spacing=0.1)
     b.set_settings(repeatable=True)
     fresh = run(b)
     for x, y, z in zip(first, again, fresh, strict=True):

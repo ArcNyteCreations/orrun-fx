@@ -26,7 +26,7 @@ def scene(speed=20.0, breaks=2, gravity=(0.0, 0.0, 0.0), **kw) -> Scene:
 
 def solver(s: Scene) -> SlangRigidSolver:
     r = SlangRigidSolver()
-    r.build(s, "cpu")
+    r.build(s)
     return r
 
 

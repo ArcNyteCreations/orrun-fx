@@ -118,7 +118,7 @@ def _crate() -> dict:
     from ..core.simulation import Simulation
     from ..scene.scene import GasDomain, GasSource, RigidBox, Scene, Settings, Tank
 
-    sc = Scene(settings=Settings(device="cpu"))
+    sc = Scene(settings=Settings())
     sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.2), voxel_size=0.05, subgrid="none"))
     sc.add(GasSource("fire", center=(0.0, 0.0, 0.2), size=(0.12, 0.12, 0.12)))
     sc.tank = Tank((-0.4, -0.4, 0.0), (0.4, 0.4, 0.4))

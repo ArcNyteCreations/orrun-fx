@@ -4,7 +4,7 @@
 The scene is the single source of truth that every solver adapter builds from.
 It holds plain Python data (no GPU arrays): settings, static colliders and
 simulated objects, each tagged with the solver that owns it. Solver adapters
-turn their objects into Warp arrays when the simulation is built.
+turn their objects into their own arrays when the simulation is built.
 
 Phase 1 stores scenes as JSON; USD comes later.
 
@@ -39,9 +39,8 @@ class Settings:
     fps: float = 24.0
     gravity: Vec3 = (0.0, 0.0, -9.81)  # Z up, metres
     seed: int = 0
-    device: str | None = None  # None = best available ("cuda:0" on RTX, else "cpu")
-    # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
-    # on the GPU while working. See core/determinism.py.
+    # repeatable: everything is simulated, whatever the views show, so a re-run is the same (for caches, renders and
+    # tests); else parts no view can see may wait (core/activity.py)
     repeatable: bool = False
     # sleep: still parts stop costing time (rigid islands, cloth, hair, sheets) and wake on contact or force
     # (docs/SPARSE_SOLVERS.md).
@@ -1326,7 +1325,7 @@ class MetalSheet:
     points: tuple[Vec3, ...] = ()
     triangles: tuple[tuple[int, int, int], ...] = ()
     weld_points: tuple[int, ...] = ()
-    # tearing (destruction/tear.py): times the material's stretch at which the sheet itself rips; 0: it only dents.
+    # tearing (solid/tear.py): times the material's stretch at which the sheet itself rips; 0: it only dents.
     # Triangles split down to tear_size where it is about to (m; 0: a quarter of the resolution)
     tear: float = 0.0
     tear_size: float = 0.0
@@ -1367,6 +1366,7 @@ class Joint:
     motor_speed: float = 0.0  # deg/s or m/s
     motor_force: float = 0.0  # N m or N; 0: no motor
     damping: float = 0.0  # N s/m, springs
+    diameter: float = 0.0  # m, bolts and nails; 0: 12 mm
 
 
 @dataclass

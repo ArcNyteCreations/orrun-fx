@@ -34,7 +34,7 @@ def test_spans_cover_rows_in_order():
     parts = rows.spans(3 * rows.SPAN + 7)
     assert parts[0][0] == 0 and parts[-1][1] == 3 * rows.SPAN + 7
     assert all(a[1] == b[0] for a, b in itertools.pairwise(parts))
-    assert rows.SPAN % rows.CHUNK == 0  # spans line up with ChunkTable chunks
+    assert rows.SPAN % rows.CHUNK == 0
 
 
 def test_run_uses_threads_and_raises_first_error(small_spans):

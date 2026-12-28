@@ -336,15 +336,13 @@ def test_paths_default_folders(tmp_path):
     assert PA.folder(p, "paths.renders") == tmp_path
 
 
-def test_before_app_sets_threads_and_device(monkeypatch):
-    for var in PA.THREAD_VARS + ("ORRUNFX_DEVICE",):
+def test_before_app_sets_threads(monkeypatch):
+    for var in PA.THREAD_VARS:
         monkeypatch.delenv(var, raising=False)
     p = P.Preferences()
     p.set("system.threads", 4)
-    p.settings["system.device"] = P.Setting("system.device", "system", "choice", "auto", choices=("auto", "cpu"))
-    p.set("system.device", "cpu")
     PA.before_app(p)
-    assert os.environ["OMP_NUM_THREADS"] == "4" and os.environ["ORRUNFX_DEVICE"] == "cpu"
+    assert os.environ["OMP_NUM_THREADS"] == "4"
 
 
 def test_auto_save_preferences_drive_recovery(app, tmp_path, monkeypatch):

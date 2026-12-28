@@ -73,7 +73,7 @@ class SdfGrid:
 
 
 def _quat_from_frame(t: np.ndarray, n: np.ndarray) -> np.ndarray:
-    """Quaternions (x, y, z, w; Warp's order) of frames with columns (t, n, t x n)."""
+    """Quaternions (x, y, z, w) of frames with columns (t, n, t x n)."""
     from scipy.spatial.transform import Rotation
 
     b = np.cross(t, n)

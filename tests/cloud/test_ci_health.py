@@ -190,7 +190,7 @@ def _job(conclusion="failure", failed_step=None, **kw):
     ("Run docker/build-push-action@v6", "", "infra"),
     ("Tests, UI tests and phase-1 gate (CPU, in parallel)", "FAILED tests/x.py::t", "tests"),
     ("Tests, UI tests and phase-1 gate (CPU, in parallel)", "##[error]Process completed with exit code 137.", "infra"),
-    ("Full test suite (CPU + CUDA)", "", "tests"),
+    ("Full test suite, with the tests that need a graphics card", "", "tests"),
     (None, "The runner has received a shutdown signal.", "infra"),
 ])
 def test_failure_cause(step, log, cause):
@@ -526,7 +526,7 @@ def test_red_on_main_sees_every_workflow_including_files_that_never_start():
         _run(3, "tests", "success", 30),
         _run(4, "tests", "failure", 60),  # older than the green one
         _run(5, "gpu-tests", "failure", 10, event="pull_request", branch="x"),  # a PR: not main
-        _run(6, "pyro-look", "failure", 10, event="workflow_dispatch"),  # hand-run experiment
+        _run(6, "vk-viewport", "failure", 10, event="workflow_dispatch"),  # hand-run experiment
         _run(7, "ui-stress", "failure", 12),
         _run(8, "mutation", "failure", 13, event="workflow_dispatch", actor={"login": "github-actions[bot]"}),  # nightly.yml
         _run(14, "slang-render", "failure", 13, event="workflow_dispatch", actor={"login": "someone"}),  # a thread's check
@@ -619,7 +619,7 @@ def test_log_redirects_to_another_host_drop_the_token():
 
 
 def test_a_pod_with_a_broken_gpu_is_an_outside_cause():
-    job = _job(id=3, failed_step="Full test suite (CPU + CUDA)")
+    job = _job(id=3, failed_step="Full test suite, with the tests that need a graphics card")
     for log in ("Warp CUDA error 999: unknown error (in function init_cuda_driver)",
                 "RuntimeError: Invalid device identifier: cuda:0"):
         assert d.failure_cause(job, log) == "infra"

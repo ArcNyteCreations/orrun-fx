@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The unified field's bricks for the sims (replaces wp.Volume colliders): the renderer's brick reading
+// The unified field's bricks for the sims: the renderer's brick reading
 // (orrunrender/slang/brick_read.slang, one copy for every Slang reader) over buffer addresses, with every
 // level's aprons stored (float cells), so a point whose level-0 brick is absent reads the next coarser level,
 // as BrickStore.sample_sdf does. Packed by simkit.bricks.SimBricks; read from any sim kernel:

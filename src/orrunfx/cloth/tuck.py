@@ -60,7 +60,7 @@ class Tuck:
         self.under = self.under[ways_out(rest[self.under], n[self.under], rest, self.tris) > INSIDE]
         seen = S.outermost(rest, self.tris)
         self.seen = seen
-        thick = S._cast(S._through, rest, n, seen)
+        thick = S._through(rest, n, seen)
         self.over = S.layers(rest, self.tris, S.LAYER)  # base clothes and the skin in them go together
         for a, b in (self.over.T, self.over[:, ::-1].T):
             np.maximum.at(thick, a, thick[b].copy())

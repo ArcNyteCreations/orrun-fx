@@ -19,7 +19,7 @@ results as the serial walk in ``nodegraph._Run``, but:
   after they cook, so a restart, another process or ``orrunfx-graph`` reuses them (core/nodecache.py).
 
 Only node types known to be thread safe run on the pool (``PARALLEL_MODULES``, or ``parallel_safe``); others
-run on the calling thread, one at a time, in a safe order. Nothing here imports Qt or Warp.
+run on the calling thread, one at a time, in a safe order. Nothing here imports Qt.
 """
 
 from __future__ import annotations

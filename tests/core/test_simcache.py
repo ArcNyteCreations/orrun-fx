@@ -30,7 +30,7 @@ def _checkpoints_by_frame_only(monkeypatch):
 
 
 def _pusher_scene(x_last: float = 0.6) -> Scene:
-    s = Scene(settings=Settings(device="cpu", repeatable=True, fps=FPS), tank=Tank((-1, -1, 0), (1, 1, 2)))
+    s = Scene(settings=Settings(repeatable=True, fps=FPS), tank=Tank((-1, -1, 0), (1, 1, 2)))
     s.animated_boxes.append(AnimatedBox("pusher", (0.1, 0.1, 0.1), [
         Keyframe(0.0, (-0.6, 0.0, 0.1)), Keyframe(0.4, (-0.4, 0.0, 0.1)), Keyframe(0.8, (-0.2, 0.0, 0.1)),
         Keyframe(1.2, (0.0, 0.0, 0.1)), Keyframe(1.6, (x_last, 0.0, 0.1))]))
@@ -243,7 +243,7 @@ def test_view_freezing_is_not_saved_in_a_checkpoint():
 def _sand_scene(x_last: float = 0.3, material: str = "sand") -> Scene:
     from orrunfx.scene.scene import MpmBody, MpmDomain
 
-    s = Scene(settings=Settings(device="cpu", repeatable=True, fps=FPS))
+    s = Scene(settings=Settings(repeatable=True, fps=FPS))
     s.mpm_domains.append(MpmDomain("sandbox", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 0.5), cell=0.04))
     s.mpm_bodies.append(MpmBody("dune", material=material, lo=(-0.15, -0.15, 0.0), hi=(0.15, 0.15, 0.15)))
     s.animated_boxes.append(AnimatedBox("pusher", (0.05, 0.05, 0.05), [
@@ -282,7 +282,7 @@ def test_smoke_resims_from_the_checkpoint_before_a_source_stops(tmp_path, monkey
     from orrunfx.scene.scene import GasDomain, GasSource
 
     monkeypatch.setattr(C, "CHECKPOINT_FRAMES", 5)
-    s = Scene(settings=Settings(device="cpu", repeatable=True, fps=FPS))
+    s = Scene(settings=Settings(repeatable=True, fps=FPS))
     s.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.2), voxel_size=0.05))
     s.add(GasSource("jet", center=(0.0, 0.0, 0.15), size=(0.15, 0.15, 0.15), velocity=(0.0, 0.0, 2.0),
                     temperature=80.0))
@@ -390,7 +390,7 @@ def _animated(blend: str, frames=(0, 12, 24, 36, 48, 60)) -> Scene:
     keys = [PoseKey(f / 24.0, {j: tuple(float(v) for v in rng.uniform(-40, 40, 3)) for j in ("arm", "leg", "head")
                                if i == 0 or (i + len(j)) % 3}, root=(0.1 * i, 0.0, 0.0, 5.0 * i))
             for i, f in enumerate(frames)]
-    s = Scene(settings=Settings(device="cpu", fps=FPS))
+    s = Scene(settings=Settings(fps=FPS))
     s.characters.append(Character("hero", "hero.usda", keys=keys, blend=blend, fps=24.0,
                                   muscles={"biceps": [[0.0, 0.0], [1.0, 1.0], [2.0, 0.2]]}))
     return s

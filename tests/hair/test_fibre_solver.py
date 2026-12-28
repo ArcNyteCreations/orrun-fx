@@ -1,10 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Hair H2: the fibre solver (Warp, CPU here; the 20k-guide speed check runs in GPU CI)."""
+"""Hair H2: the fibre solver (the 20k-guide speed check runs in GPU CI)."""
 
 import numpy as np
 import pytest
 from orrunfx_testing import check_speed
 
+from orrunfx.core.simulation import graphics_card
 from orrunfx.core.commands import Engine
 from orrunfx.hair import Strands, sim_gate
 from orrunfx.hair.solver import FibreParams, FibreSolver, SdfGrid
@@ -112,10 +113,8 @@ def test_fibre_solver_node_simulates_scrubs_and_resets():
 @pytest.mark.gpu
 @pytest.mark.serial  # a speed limit: timed alone, not beside 8 workers sharing the 4090
 def test_twenty_thousand_guides_speed_on_gpu():
-    import warp as wp
-
-    if not wp.get_cuda_device_count():
-        pytest.skip("needs CUDA")
+    if graphics_card() is None:
+        pytest.skip("needs a graphics card")
     s = sim_gate.speed(20_000, frames=24)
     check_speed(s["ms_per_frame"] <= sim_gate.LIMITS["ms_per_frame_20k_gpu"],
                 f"20k guides x {s['points']} points took {s['ms_per_frame']:.1f} ms per frame (limit 8)")

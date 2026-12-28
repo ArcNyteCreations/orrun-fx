@@ -24,8 +24,9 @@ def _lifted_sword(e: Engine, material: str = "spring_steel") -> None:
 
 
 def test_a_spring_steel_blade_is_as_stiff_as_beam_theory_says():
-    """Held at the tang with gravity turned sideways, the 0.72 m blade (50 x 6 mm, E 205 GPa) sags 4.2 mm by
-    beam theory, so it swings to about 8.4 mm and back. Before many small steps it swung 0.15 to 0.68 m."""
+    """Held at the tang with gravity turned sideways, the blade (0.68 m free, 6 mm thick, E 205 GPa) sags 3.4 mm by beam
+    theory, a tenth less as a plate, and as much less again on triangles this coarse: the clamp reaches one triangle in.
+    Before many small steps it swung 0.15 to 0.68 m."""
     e = Engine()
     _lifted_sword(e)
     e.scene.breakables, e.scene.joints = [], []
@@ -34,11 +35,13 @@ def test_a_spring_steel_blade_is_as_stiff_as_beam_theory_says():
     P = np.asarray(sh.points) + np.asarray(sh.position)
     tip = int(np.argmax(P[:, 2]))
     ys = []
-    for _ in range(4):
+    for _ in range(9):
         e.step(1)
         ys.append(float(e.sim.solvers["metal"].positions("sword_steel")[tip, 1]))
-    peak = -min(ys)
-    assert 0.005 < peak < 0.014, ys
+    free = P[:, 2].max() - P[np.asarray(sh.weld_points), 2].max()
+    theory = 7850.0 * 0.006 * 9.81 * free ** 4 / (8 * 205e9 * 0.006 ** 3 / 12)
+    assert 0.75 * theory < -np.mean(ys[-4:]) < 1.05 * theory, (ys, theory)
+    assert 1.2 * theory < -min(ys) < 2.0 * theory, ys  # let go at once, it swings past that and back
 
 
 @pytest.mark.usefixtures("vulkan")
@@ -60,7 +63,7 @@ def test_a_solid_bounces_off_a_steel_shell_without_gaining_speed():
     """A 1.8 kg block hits a 3 mm steel plate (a mesh shell, edges welded) at 4 m/s. The block moves inside
     the shell's small steps, so it may leave slower than it came, never faster. With the reaction handed
     over once per sync step it left at 8.9 m/s, then 22 m/s once the shell was stiff enough."""
-    from orrunfx.destruction.crumple import plate_mesh
+    from orrunfx.destruction.sheets import plate_mesh
     from orrunfx.scene.scene import MetalSheet
 
     v, f = plate_mesh(0.6, 0.6, 0.04)

@@ -1,5 +1,5 @@
 {
- "api": "1.59",
+ "api": "1.61",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -165,6 +165,7 @@
    "break_force": "optional",
    "break_torque": "optional",
    "damping": "optional",
+   "diameter": "optional",
    "enabled": "optional",
    "fasteners": "optional",
    "force_per_metre": "optional",

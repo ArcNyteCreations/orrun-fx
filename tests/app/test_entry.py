@@ -36,15 +36,15 @@ def test_self_test_passes_and_reports(tmp_path, no_installed_components, vulkan)
     report = tmp_path / "report.json"
     assert main(["--self-test", str(report)]) == 0
     r = json.loads(report.read_text(encoding="utf-8"))
-    assert r["ok"] and set(r["checks"]) == {"components", "warp", "native_core", "voice_fx", "simulate", "simulate_gpu",
+    assert r["ok"] and set(r["checks"]) == {"components", "native_core", "voice_fx", "simulate",
                                         "character", "simkit", "render", "window", "self_contained"}
     assert r["checks"]["simulate"]["result"] == {"frame": 2, "objects": 4}
     assert r["checks"]["window"]["result"]["nodes"] == 0  # a fresh window has an empty graph
     pc = r["checks"]["window"]["result"]["pc_checks"]  # the start screen's lines; the clean-machine test reads them
     assert pc and all(state in ("ok", "warn", "bad") and text for state, text in pc)
-    if not r["checks"]["warp"]["result"]["cuda"]:
-        assert any("No CUDA GPU. You can carry on" in text for _, text in pc)
-    assert r["checks"]["voice_fx"]["result"]["isolated"]  # Warp is loaded here, so voice FX ran in its own process
+    if r["checks"]["window"]["result"]["graphics"]["kind"] == "lavapipe":
+        assert any("No Vulkan GPU. You can carry on" in text for _, text in pc)
+    assert r["checks"]["voice_fx"]["result"]["isolated"]
     assert r["checks"]["self_contained"]["result"] == {"skipped": "not the installed app"}
     # pictures through render_picture (the installer CI needs this on the bundled lavapipe, with no GPU)
     w, pic = r["checks"]["window"]["result"], r["checks"]["render"]["result"]
@@ -71,7 +71,7 @@ def test_open_a_scene_file(tmp_path):
     from orrunfx.core.commands import Engine
 
     e = Engine()
-    e.new_scene(preset="dam_break", spacing=0.1, device="cpu")
+    e.new_scene(preset="dam_break", spacing=0.1)
     path = tmp_path / "shot.orrun"
     e.save_scene(str(path))
     app = QApplication.instance() or QApplication([])
@@ -92,7 +92,7 @@ def test_a_scene_an_agent_opens_is_drawn_and_saved_to_its_own_file(tmp_path):
     from orrunfx.core.commands import Engine
 
     e = Engine()
-    e.new_scene(preset="dam_break", spacing=0.1, device="cpu")
+    e.new_scene(preset="dam_break", spacing=0.1)
     paths = [tmp_path / "first.orrun", tmp_path / "second.orrun"]
     for p in paths:
         e.save_scene(str(p))
@@ -151,7 +151,7 @@ def test_an_agents_opening_does_not_name_the_scene_the_artist_opens_after_it(tmp
 
 
 def test_windowed_exe_without_streams_logs_to_a_file(tmp_path, monkeypatch):
-    """A windowed orrunfx.exe has no stdout or stderr; Warp writes to them while it starts."""
+    """A windowed orrunfx.exe has no stdout or stderr; libraries write to them while they start."""
     import sys
 
     from orrunfx.app import __main__ as M
@@ -182,15 +182,12 @@ def test_without_the_compiled_core_the_app_says_so_and_closes(monkeypatch, capsy
 @pytest.mark.gpu
 def test_self_test_on_the_gpu_names_it_and_simulates_there(tmp_path, no_installed_components):
     """The GPU half of the clean-machine test (docs/handoff/CLEAN_MACHINE_TEST.md), on the 4090 runner: the start
-    screen names the GPU, the two frames run on CUDA, and voice FX still runs in its own process."""
-    import warp as wp
+    screen names the graphics card, and the two frames run on it."""
+    from orrunfx.core.simulation import graphics_card
 
     report = tmp_path / "report.json"
     assert main(["--self-test", str(report)]) == 0
     r = json.loads(report.read_text(encoding="utf-8"))
-    assert r["checks"]["warp"]["result"]["cuda"], "no CUDA device seen"
-    name = wp.get_cuda_device(0).name
-    assert ["ok", f"GPU: {name}"] in r["checks"]["window"]["result"]["pc_checks"]
-    assert r["checks"]["simulate_gpu"]["result"]["frame"] == 2
-    assert str(r["checks"]["simulate_gpu"]["result"]["device"]).startswith("cuda")
-    assert r["checks"]["voice_fx"]["result"]["isolated"]
+    assert graphics_card(), "no graphics card seen"
+    assert ["ok", f"Graphics: {graphics_card()} (Vulkan)"] in r["checks"]["window"]["result"]["pc_checks"]
+    assert r["checks"]["simulate"]["result"]["frame"] == 2

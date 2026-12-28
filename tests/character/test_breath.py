@@ -151,7 +151,7 @@ def test_it_is_saved_and_moves_the_skin_and_clothes(ann, tmp_path):
     e.load_scene(str(tmp_path / "s.json"))
     assert e.breathing_at("Ann") == ann.breathing_at("Ann")
     sol = CharacterSolver()
-    sol.build(e.scene, "cpu")
+    sol.build(e.scene)
     try:
         skins, shirts = [], []
         for k in range(24):

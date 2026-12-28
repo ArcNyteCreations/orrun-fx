@@ -11,7 +11,6 @@ knuckles and every body got forearm bones that much too short. The wrists are pu
 import sys
 
 import numpy as np
-import warp as wp
 from atlas_skin import closed_skin
 from bp3d import load
 from scipy.interpolate import RegularGridInterpolator
@@ -91,13 +90,10 @@ class Forearm:
         shape, volume = np.where(flesh, 1.0, 0.02), np.where(flesh, BULK, 0.02)
         free, at_ = np.nonzero(~hold)[0], y.copy()
 
-        fixed = [wp.array(q, dtype=d, device="cpu") for q, d in ((tets.astype(np.int32), wp.vec4i), (inv, wp.mat33d), (shape, wp.float64), (volume, wp.float64))]
-
         def energy(k):
             at_[free] = k.reshape(-1, 3)
-            e, g = wp.zeros(1, wp.float64, device="cpu"), wp.zeros(len(x), wp.vec3d, device="cpu")
-            wp.launch(_rubber, len(tets), [wp.array(at_, dtype=wp.vec3d, device="cpu"), *fixed], [e, g], device="cpu")
-            return float(e.numpy()[0]) * 1e-3, g.numpy()[free].ravel() * 1e-3
+            e, g = _rubber(at_, tets, inv, shape, volume)
+            return e * 1e-3, g[free].ravel() * 1e-3
 
         r = minimize(energy, y[free].ravel(), jac=True, method="L-BFGS-B", options={"maxiter": 600, "maxfun": 700, "maxcor": 12})
         at_[free] = r.x.reshape(-1, 3)
@@ -111,20 +107,16 @@ class Forearm:
         return np.where((self.along(p) > 1.02)[:, None], self.spun(p), p + self.map(p))
 
 
-@wp.kernel
-def _rubber(x: wp.array(dtype=wp.vec3d), tets: wp.array(dtype=wp.vec4i), inv: wp.array(dtype=wp.mat33d), shape: wp.array(dtype=wp.float64),
-            volume: wp.array(dtype=wp.float64), energy: wp.array(dtype=wp.float64), slope: wp.array(dtype=wp.vec3d)):
-    i = wp.tid()
-    t, m, k = tets[i], shape[i], volume[i]
-    F = wp.matrix_from_cols(x[t[1]] - x[t[0]], x[t[2]] - x[t[0]], x[t[3]] - x[t[0]]) @ inv[i]
-    a, b, c = wp.vec3d(F[0, 0], F[1, 0], F[2, 0]), wp.vec3d(F[0, 1], F[1, 1], F[2, 1]), wp.vec3d(F[0, 2], F[1, 2], F[2, 2])
-    off = wp.determinant(F) - wp.float64(1.0) - m / k
-    energy[0] += wp.float64(0.5) * (m * (wp.ddot(F, F) - wp.float64(3.0)) + k * off * off)
-    g = (F * m + wp.matrix_from_cols(wp.cross(b, c), wp.cross(c, a), wp.cross(a, b)) * (k * off)) @ wp.transpose(inv[i])
-    for j in range(3):
-        col = wp.vec3d(g[0, j], g[1, j], g[2, j])
-        slope[t[j + 1]] += col
-        slope[t[0]] -= col
+def _rubber(x, tets, inv, m, k):
+    """The energy of a rubbery solid (stable neo-Hookean, shape stiffness ``m`` and volume stiffness ``k`` per tet) and its slope."""
+    F = np.swapaxes(x[tets[:, 1:]] - x[tets[:, :1]], 1, 2) @ inv
+    a, b, c = F[:, :, 0], F[:, :, 1], F[:, :, 2]
+    grow = np.stack([np.cross(b, c), np.cross(c, a), np.cross(a, b)], 2)
+    off = (a * grow[:, :, 0]).sum(1) - 1.0 - m / k
+    energy = 0.5 * float((m * ((F * F).sum((1, 2)) - 3.0) + k * off * off).sum())
+    g = (F * m[:, None, None] + grow * (k * off)[:, None, None]) @ np.swapaxes(inv, 1, 2)
+    each = np.concatenate([-g.sum(2)[:, None], np.swapaxes(g, 1, 2)], 1).reshape(-1, 3)  # per tet, per corner
+    return energy, np.stack([np.bincount(tets.ravel(), each[:, j], len(x)) for j in range(3)], 1)
 
 
 def _ease(x):

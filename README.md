@@ -2,7 +2,7 @@
 
 *Formerly Orrun FX. The code, commands and repository keep the names `orrunfx` and `orrun-fx`; scenes are still `.orrun` files.*
 
-An original, open-source, node-based simulation and VFX engine for film work, with its own Slang/Vulkan renderer. Most simulations run on Slang compute too; the last ones on NVIDIA Warp are moving ([plan](docs/plans/repo-cleanup.md)).
+An original, open-source, node-based simulation and VFX engine for film work, with its own Slang/Vulkan renderer. Its simulations run on Slang compute too.
 
 > **Status: phase 1 in progress.** The coupling framework, rigid-body and placeholder fluid solvers, command API and MCP server work, and the phase-1 gate passes on CPU. The first app window runs (see below).
 
@@ -21,8 +21,8 @@ Better than Houdini for simulation and better than Marvelous Designer for garmen
 | Area | Decision |
 | --- | --- |
 | Platform | Windows 10/11 first |
-| GPU | NVIDIA RTX (Turing or newer) is the primary path; the same Warp sims run on CPU as a fallback for shots that outgrow GPU memory; rendering uses Vulkan, with Mesa lavapipe as the software fallback |
-| Engine | Python + Slang/Vulkan for rendering; sims on Slang compute, the last few on [NVIDIA Warp](https://github.com/NVIDIA/warp), shipped as its own library (`orrunfx`) |
+| GPU | NVIDIA RTX (Turing or newer) is the primary path; simulations and rendering use Vulkan, with Mesa lavapipe as the software fallback where there is no card |
+| Engine | Python + Slang/Vulkan for rendering; sims on Slang compute, the rest in a compiled Rust core; shipped as its own library (`orrunfx`) |
 | Agent API | MCP server over the same command API the UI uses |
 | Front end | Standalone Qt 6 app (PySide6) with our own node editor and GPU viewport, built to studio standard from day one. Not a Blender add-on or fork |
 | Rendering | Orrastra Render (own Slang/Vulkan path tracer, film and viewport); USD + VDB export for Blender compositing; Blender code may be reused under the GPL |
@@ -66,7 +66,7 @@ python -m venv .venv
 .venv\Scripts\activate          # Windows; use source .venv/bin/activate elsewhere
 pip install -e .[dev]
 python -m orrunfx.gate --seconds 10 --usd gate.usda   # runs the phase-1 gate
-python -m orrunfx.cloth.gate --device cuda:0          # runs the phase-2 cloth gate
+python -m orrunfx.cloth.gate                         # runs the phase-2 cloth gate
 python -m pytest                                      # add -m "not slow" to skip simulations
 python -m orrunfx.mcp                                 # MCP server on stdio
 python -m orrunfx.app                                 # the app (first window)
@@ -93,8 +93,6 @@ The interface look and icons come from [Blender](https://www.blender.org)'s defa
 Copyright (C) 2026 the Orrastra contributors.
 
 This program is free software: you can redistribute it and/or modify it under the terms of the GNU General Public License as published by the Free Software Foundation, either version 3 of the License, or (at your option) any later version. See [LICENSE](LICENSE).
-
-NVIDIA CUDA redistributables are not part of this repository and follow NVIDIA's own terms.
 
 Testing, including the UI stress tests: [docs/TESTING.md](docs/TESTING.md).
 Windows installer, built and tested on every PR: [docs/WINDOWS_APP.md](docs/WINDOWS_APP.md).

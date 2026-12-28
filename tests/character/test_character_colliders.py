@@ -5,11 +5,11 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-import warp as wp
 
 pytest.importorskip("pxr")
 
 from orrunfx_stub_arm import stub_arm_package  # noqa: E402
+from orrunfx.unified.meshquery import MeshQuery
 
 from orrunfx.core.commands import CommandError, Engine  # noqa: E402
 from orrunfx.core.simulation import Simulation  # noqa: E402
@@ -25,26 +25,12 @@ def package(tmp_path_factory):
     return stub_arm_package(tmp_path_factory.mktemp("arm"))
 
 
-@wp.kernel
-def _signed(mesh: wp.uint64, x: wp.array[wp.vec3], out: wp.array[float]):
-    i = wp.tid()
-    q = wp.mesh_query_point_sign_normal(mesh, x[i], 1.0)
-    d = 1.0
-    if q.result:
-        d = q.sign * wp.length(x[i] - wp.mesh_eval_position(mesh, q.face, q.u, q.v))
-    out[i] = d
-
-
 def signed_distance(solver, x: np.ndarray) -> np.ndarray:
-    out = wp.zeros(len(x), dtype=float, device=solver.device)
-    wp.launch(_signed, len(x), [solver.mesh.id, wp.array(np.asarray(x, np.float32), dtype=wp.vec3, device=solver.device),
-                                out], device=solver.device)  # fmt: skip
-    return out.numpy()
+    return MeshQuery(solver.mesh.points, solver.mesh.triangles, "core")(x)
 
 
 def test_the_arm_pose_is_level(package):
     s = Scene()
-    s.settings.device = "cpu"
     s.characters.append(Character("arm", package, keys=[PoseKey(0.0, LEVEL)]))
     sim = Simulation(s)
     pts, _ = sim.solvers["character"].skin_mesh("arm")
@@ -55,7 +41,6 @@ def test_the_arm_pose_is_level(package):
 def test_a_box_lands_and_rests_on_the_arm(package):
     e = Engine()
     e.new_scene()
-    e.set_settings(device="cpu")
     e.create_object("character", "arm", package=package, keys=[{"time": 0.0, "pose": LEVEL}])
     e.create_object("rigid_box", "box", position=[0.35, 0.0, 1.62], half_extents=[0.03, 0.03, 0.03], density=300.0)
     e.set_coupling("rigid", "character", "lagged")
@@ -73,7 +58,6 @@ def test_a_box_lands_and_rests_on_the_arm(package):
 def test_a_box_falls_past_without_the_coupling(package):
     e = Engine()
     e.new_scene()
-    e.set_settings(device="cpu")
     e.create_object("character", "arm", package=package, keys=[{"time": 0.0, "pose": LEVEL}])
     e.create_object("rigid_box", "box", position=[0.35, 0.0, 1.62], half_extents=[0.03, 0.03, 0.03], density=300.0)
     e.build()
@@ -84,7 +68,6 @@ def test_a_box_falls_past_without_the_coupling(package):
 def test_water_poured_on_the_arm_stays_outside_the_skin(package):
     e = Engine()
     e.new_scene()
-    e.set_settings(device="cpu")
     e.set_tank(lo=[0.0, -0.3, 1.0], hi=[0.9, 0.3, 1.9])
     e.create_object("character", "arm", package=package, keys=[{"time": 0.0, "pose": LEVEL}])
     e.create_object("liquid_body", "water", lo=[0.3, -0.06, 1.52], hi=[0.5, 0.06, 1.6], cell=0.015)
@@ -105,7 +88,6 @@ def test_water_poured_on_the_arm_stays_outside_the_skin(package):
 @pytest.mark.usefixtures("vulkan")
 def test_cloth_rests_on_a_still_character(package):
     s = Scene()
-    s.settings.device = "cpu"
     s.characters.append(Character("arm", package, keys=[PoseKey(0.0, LEVEL)]))
     s.straps.append(Strap("towel", (0.3, -0.15, 1.56), (0.3, 0.15, 1.56), width=0.1, material="cotton",
                           across=(1, 0, 0), resolution=0.02))  # fmt: skip
@@ -126,7 +108,7 @@ def test_the_shot_ahead(package):
     from orrunfx.solvers.character import character_frames
 
     c = Character("arm", package, keys=[PoseKey(0.0, {}), PoseKey(0.5, LEVEL)])
-    times, frames, tris, mu = character_frames(c, 24.0, "cpu")
+    times, frames, tris, mu = character_frames(c, 24.0)
     assert len(times) == len(frames) == 37 and times[-1] == pytest.approx(1.5)  # the shot plus a second to settle
     assert frames[-1][:, 0].max() > 0.7 > frames[0][:, 0].max()  # the arm rose to level
     assert tris.shape[1] == 3 and 0 < mu < 2

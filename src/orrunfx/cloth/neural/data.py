@@ -124,7 +124,7 @@ class Sample:
                        BodyCloud(z["body_points"], z["body_normals"]), json.loads(str(z["spec"])), json.loads(str(z["info"])))  # fmt: skip
 
 
-def simulate(spec: dict, seconds: float = 3.0, steps: int = 8, device: str | None = None) -> Sample:
+def simulate(spec: dict, seconds: float = 3.0, steps: int = 8) -> Sample:
     """Dress the mannequin in ``spec``, run the cloth engine and keep ``steps`` evenly spaced snapshots."""
     from ...core.simulation import Simulation
     from ...scene.scene import Scene
@@ -132,8 +132,6 @@ def simulate(spec: dict, seconds: float = 3.0, steps: int = 8, device: str | Non
 
     o = Outfit.from_dict(spec)
     scene = Scene()
-    if device:
-        scene.settings.device = device
     dress(scene, o)
     if len(scene.garments) != 1:
         raise ValueError("a training sample holds exactly one garment")
@@ -175,7 +173,7 @@ def sample_path(folder: str, index: int) -> str:
 
 
 def generate(folder: str, start: int, count: int, seed: int = 0, seconds: float = 3.0,
-             steps: int = 8, device: str | None = None, log=print) -> dict:  # fmt: skip
+             steps: int = 8, log=print) -> dict:  # fmt: skip
     """Simulate samples ``start`` .. ``start + count - 1`` into ``folder``; ones already there are kept.
 
     Sample i always uses outfit seed ``seed * 1_000_003 + i``, so a split or resumed run makes the same data.
@@ -189,7 +187,7 @@ def generate(folder: str, start: int, count: int, seed: int = 0, seconds: float 
             continue
         spec = random_outfit(seed * 1_000_003 + i)
         try:
-            s = simulate(spec, seconds, steps, device)
+            s = simulate(spec, seconds, steps)
         except Exception as e:  # a garment the engine refuses is logged and skipped, not fatal to the run
             failed.append({"index": i, "error": f"{type(e).__name__}: {e}"})
             log(f"sample {i}: failed ({type(e).__name__}: {e})")

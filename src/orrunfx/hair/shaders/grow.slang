@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Fibre growth on the GPU (hair H3b), one thread per fibre: the same groom field as hair/field.py, ported from
-// the Warp kernel it replaced (grow_wp.py, now gone). The skin is a simkit Mesh (bvh.slang: exact closest point);
+// Fibre growth on the GPU (hair H3b), one thread per fibre: the same groom field as hair/field.py. The skin is a simkit Mesh (bvh.slang: exact closest point);
 // the normal is the skin's smooth vertex normal at the closest point and the distance is measured along it, as
 // the numpy path (MeshSurface.query) does, so past an open edge sideways offset is not counted as depth.
 import bvh;

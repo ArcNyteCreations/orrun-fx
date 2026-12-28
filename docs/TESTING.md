@@ -106,13 +106,12 @@ main start no `tests` run of their own since 2026-12-15: the next merge replaced
 `ui-stress` must each have passed a full run (nightly or hand-started) on exactly that commit. A missing
 one is started on the tag, and the release job fails until it has passed (then re-run the release job).
 
-**Gates nobody runs by hand** (owner, Dec 14). Marker `gpu_repeat`: a CUDA gate whose result varies run to run;
+**Gates nobody runs by hand** (owner, Dec 14). Marker `gpu_repeat`: a graphics card gate whose result varies run to run;
 the GPU nightly runs these 4 more times without reruns and every run must pass. Marker `look_still`: a test that
 draws a still with `orrunfx_testing.look_still(name, image)`; the GPU nightly collects them, uploads them to
 the rolling `look-tests` pre-release and rewrites the "Look check: gpu-nightly" issue (label `look-judge`,
-`orrunfx.cloud.look_judge`). `pyro-look.yml` and `pod-crash-gate.yml` run nightly on the local 4090 and post
-their stills the same way. A judge round reads the newest `look-judge` issues before a release and logs its
-verdict as a decision file. The kill test runs on CUDA too (docs/handoff/KILL_TEST.md).
+`orrunfx.cloud.look_judge`). `pod-crash-gate.yml` runs nightly on the local 4090 too. A judge round reads the newest `look-judge` issues before a release and logs its
+verdict as a decision file. The kill test runs on the graphics card too (docs/handoff/KILL_TEST.md).
 
 On pull requests the audio and Blender jobs run only when code they test (or code it imports) changes,
 or shared test setup does (`where` job in tests.yml); merges to main and the nightly run them all. A skipped
@@ -156,7 +155,7 @@ CI runs the suite in parallel with pytest-xdist: 3 workers with 2 lavapipe threa
 speed (soak, huge scenes, "the UI never blocks"), so they run alone afterwards where nothing else slows them.
 On pull requests their speed limits only warn (see "Self-healing CI").
 Coverage is measured on
-one CI job only (it slows a run by about a fifth), and compiled Warp kernels are cached between CI runs.
+one CI job only (it slows a run by about a fifth).
 No test is skipped to save time.
 
 Every night the whole suite also runs in a new shuffled order (pytest-randomly, seeded with the run
@@ -177,7 +176,7 @@ CI should not need a person, or a Claude thread, to nurse it. What does the nurs
   pytest-timeout (10 minutes per test, thread method), so a hang fails instead of holding a runner for hours.
   The stuck test's stack comes from pytest's `faulthandler_timeout` (570 s, in pyproject.toml): under xdist,
   pytest-timeout kills the worker and its own stack dump is lost ("worker crashed", "node down"). On the PC the Windows CPU job hides the RTX 4090 (`CUDA_VISIBLE_DEVICES=-1`) so
-  its workers never open CUDA contexts beside the GPU runner's job.
+  its workers never use the card beside the GPU runner's job.
 - **One rerun of a failed test** (pytest-rerunfailures, `--reruns 1`). A test that fails and then passes is
   reported as a `flaky test` warning on the job.
 - **Flaky tests are quarantined, not retried forever.** The CI doctor turns each `flaky test` warning into an
@@ -271,7 +270,7 @@ pytest                          # everything fast, one process
 pytest -n auto --dist loadgroup -m "not serial" && pytest -m serial
                                 # the same, in parallel (what CI runs; about 2.5x faster on 4 cores)
 pytest --nightly                # add the heavy tests
-pytest --gpu                    # add CUDA tests (CPU vs GPU, GPU limits, GPU viewport)
+pytest --gpu                    # add the tests that need a graphics card
 ORRUNFX_FUZZ_SCALE=100 pytest tests/fuzz tests/property   # fuzz harder
 ORRUNFX_SOAK_MINUTES=120 pytest tests/soak --nightly
 python tests/agent/agent_tester.py --turns 40             # AI tester (ANTHROPIC_API_KEY or `ant auth login`)
@@ -291,30 +290,27 @@ kind (which used to check nothing and now raises). `tests/core/test_validate_edg
 and `tests/coupling/test_scheduler_edges.py` pin those down. Mutants that only drop
 `strict=True` from a `zip` survive on purpose: the lengths are already checked.
 
-### CPU and GPU agreement (tolerance policy)
+### How close is close enough (tolerance policy)
 
-A test that compares a kernel's output across devices, or against a numpy reference, uses
+A test that compares a kernel's output against a reference uses
 `assert_close(kind, actual, expected)` from `tests/orrunfx_testing.py` and names the kind of kernel instead of
 picking its own numbers:
 
 | kind | rtol | atol | for |
 | --- | --- | --- | --- |
-| `exact` | 0 | 0 | integer kernels, index and graph builds, sorts, counts, `repeatable` mode runs |
-| `elementwise` | 1e-6 | 1e-6 | float32 per-element maths (CUDA fuses a*b+c into one FMA, has its own sqrt/exp) |
+| `exact` | 0 | 0 | integer kernels, index and graph builds, sorts, counts |
+| `elementwise` | 1e-6 | 1e-6 | float32 per-element maths (a card fuses a*b+c into one step, has its own sqrt/exp) |
 | `reduction` | 1e-4 | 1e-5 | sums, norms, dot products, atomics (the order of float additions differs) |
 | `solver` | 0 | 1e-3 | a few steps of a sim that is not chaotic (rigid bodies): about a millimetre |
 
 Chaotic sims (Water, smoke, cloth contact) diverge particle by particle, so compare what the shot
-depends on (volume, water level, where bodies end up), as `tests/physics/test_cpu_gpu.py` does. To run one
-test on every device, parametrise it with `devices()` and start it with `device = on_device(device)`: the
-CUDA case is a `gpu` test that runs with `--gpu` and skips without CUDA
-(`tests/physics/test_tolerance_policy.py` is the example). A flaky CUDA comparison is a wrong kind, not a
-test to quarantine.
+depends on (volume, water level, where bodies end up). `tests/physics/test_tolerance_policy.py` holds the policy itself. A flaky
+comparison is a wrong kind, not a test to quarantine.
 
 ### The GPU job
 
 The GPU job (4090 or a pod) runs the suite in parallel with `--gpu`, minus tests
-marked `cpu_heavy`: slow tests pinned to `device="cpu"` that the CPU jobs already
+marked `cpu_heavy`: slow tests of processor work that the CPU jobs already
 run on every PR (the list is `_CPU_HEAVY` in `tests/conftest.py`). The full sound
 gate on the GPU (~12 minutes on a pod) runs in the nightly step only. Each run
 prints its 30 slowest tests; add a test to `_CPU_HEAVY` or mark it `nightly` when
@@ -352,7 +348,7 @@ pytest tests/golden --update-goldens
   A scene whose recovery copy is over 512 KB (`AUTOSAVE_SYNC_BYTES`, thousands of objects) is written on the autosave
   thread instead, newest first, so edits never wait on the disk (`tests/crash/test_autosave_thread.py`).
   Killing the app and its bake mid-bake, then recovering, bakes on from the last checkpoint
-  (`tests/crash/test_kill_app_mid_bake.py`, on the CPU and on CUDA in `gpu-tests`; docs/handoff/KILL_TEST.md).
+  (`tests/crash/test_kill_app_mid_bake.py`, on the processor and on a graphics card in `gpu-tests`; docs/handoff/KILL_TEST.md).
 * App tests (`tests/app`) play sims in the app's process and cook node geometry inline
   (`tests/app/conftest.py`), so they can look at the engine's sim and the overlays at once. The shipped defaults
   (a sim process, geometry on its own thread) run in tests marked `shipped_defaults`, tests/crash and the UI
@@ -370,7 +366,7 @@ pytest tests/golden --update-goldens
   smoke keeps its mass to 1e-4 with conservative advection (every smoke domain's); the
   MacCormack advection of the Gas Step node is not conservative (at 5 cm voxels the total dips to about 64% before recovering), so its
   test only bounds the drift.
-* Index arrays for Warp are cast with `orrunfx.core.limits.index32`, which refuses an index or a
+* Index arrays for the graphics card are cast with `orrunfx.core.limits.index32`, which refuses an index or a
   length past int32 instead of wrapping (`tests/core/test_limits.py` rejects raw `.astype(np.int32)` casts of
   mesh indices).
 * Engine code never imports the Qt app (`tests/test_layering.py`).
@@ -392,7 +388,3 @@ pytest tests/golden --update-goldens
   Sideways or zero gravity froze the fluid. Overlapping light boxes spun up to NaN.
 * Editing big scenes slowed down quadratically and the undo history would
   have used gigabytes at 10k objects; now ~200 KB per step and ~4x faster.
-
-**A test that kills the GPU context** (`tests/orrunfx_gpu_guard.py`). An illegal memory access in one kernel (CUDA
-error 700) breaks CUDA for the whole process, so later tests fail with "Failed to allocate 12 bytes". The guard checks
-the context after every test: the one that broke it fails by name, and xdist starts a new worker for the rest.

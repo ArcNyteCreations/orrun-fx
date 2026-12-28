@@ -3,7 +3,7 @@
 
 The graph evaluator runs independent *branches* side by side; this module splits the work *inside* one node.
 A point-wise job (each output row depends only on the same input row) is cut into spans of whole chunks
-(``SPAN`` rows, a multiple of ``chunks.CHUNK``, so spans line up with ChunkTable chunks) and the spans run on a
+(``SPAN`` rows, a multiple of ``lod.CHUNK``) and the spans run on a
 thread pool. numpy and the Rust core release the GIL on arrays this size, so the spans really run at once.
 
 * **The same answer, bit for bit.** Every span writes only its own rows of a preallocated output, with the
@@ -11,7 +11,6 @@ thread pool. numpy and the Rust core release the GIL on arrays this size, so the
   compare one piece, spans on one thread and spans on several).
 * **Small temporaries.** numpy's temporaries are one span long (a few MB), not one geometry long: hashing
   10M points used to make six 240 MB temporaries at once.
-* **Ready for out-of-core.** A span is the unit a streaming store (chunks.ChunkedArray) can page in and out.
 * **No deadlock.** Spans never start spans: a ``run`` called from a span worker runs inline. The row pool is
   separate from the evaluator's branch pool, so a branch waiting on its spans never blocks a branch slot.
 * **Errors.** When spans fail, spans not started yet are cancelled, every running span is waited for, and the
@@ -20,7 +19,7 @@ thread pool. numpy and the Rust core release the GIL on arrays this size, so the
 
 Small jobs (under ``MIN_ROWS``) run inline in one piece: a thread hand-off costs more than it saves there.
 With one worker (or inside a span worker) big jobs still go span by span, on the calling thread.
-Nothing here imports Qt or Warp.
+Nothing here imports Qt.
 """
 
 from __future__ import annotations
@@ -34,7 +33,7 @@ import numpy as np
 
 from . import spill
 
-CHUNK = 1 << 16  # same as chunks.CHUNK (not imported: chunks imports Warp)
+CHUNK = 1 << 16  # as lod.CHUNK
 SPAN = 4 * CHUNK  # 262,144 rows per task: ~6 MB of float64 xyz, big enough that numpy drops the GIL
 MIN_ROWS = 2 * SPAN  # below this a job runs on the calling thread
 

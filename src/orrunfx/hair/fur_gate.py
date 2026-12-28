@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Phase H8 gate: fur at film density made from guides each frame (docs/HAIR.md, "H8").
 
-    python -m orrunfx.hair.fur_gate                    # 2M fibres on CUDA, 200k on a CPU
+    python -m orrunfx.hair.fur_gate                    # 2M fibres on a graphics card, 200k on a processor
     python -m orrunfx.hair.fur_gate --fibres 500000 --json out.json
 
 On the four-legged creature of the H1 gate:

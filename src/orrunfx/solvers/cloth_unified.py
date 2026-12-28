@@ -36,13 +36,6 @@ STRAIGHT_SETS = 0.25  # s after the seams are shut over which woven cloth comes 
 SEAM_HOLDS, SEAM_SETS = 10.0, 0.15  # closed, a stitch holds this many times harder than while closing, reached over so much of the sewing time
 
 
-def _gas_sampler():
-    """A Warp kernel that samples a gas field's air velocity at points (the field lives on the gas solver's device)."""
-    from ..gas.coupling import k_sample_velocity
-
-    return k_sample_velocity
-
-
 _AVAILABLE: tuple[bool, str] | None = None
 
 
@@ -111,11 +104,11 @@ class UnifiedClothSolver(ClothScene):
 
         return c.name not in self.worn_bodies and skin_moves(c)
 
-    def build(self, scene: Scene, device: str) -> None:
+    def build(self, scene: Scene) -> None:
         why = scene_refusal(scene, self.name)
         if why is not None:
             raise ValueError(f"the unified cloth solver can't take this scene yet: {why}")
-        super().build(scene, device)
+        super().build(scene)
         from ..solid.core import SolidCore
         from ..solid.model import from_scene, outward
 
@@ -1046,13 +1039,7 @@ class UnifiedClothSolver(ClothScene):
         if field is not None and self.air_drag > 0 and self.core.m.n:
             # moving air (coupling mode "field"): the drag's c v part is implicit in the solve, its c u part comes in
             # as a force, so the cloth is pulled towards the air's velocity as its faces' drag would
-            import warp as wp
-
-            dev = field.u.device
-            pts = wp.array(self.core.positions(), dtype=wp.vec3, device=dev)
-            out = wp.zeros(self.core.m.n, dtype=wp.vec3, device=dev)
-            wp.launch(_gas_sampler(), self.core.m.n, [field.view, field.u, field.v, field.w, pts, out], device=dev)
-            self._air_u = out.numpy()
+            self._air_u = field.air_at(self.core.positions())
             f += self._drag()[:, None] * self._air_u
         else:
             self._air_u = None
@@ -1100,9 +1087,9 @@ class UnifiedClothSolver(ClothScene):
 
     # -- field parts (FS4) read from their bricks in the contact solve ----------------------------------------
     def _sync_field_parts(self) -> None:
-        """Field parts that come as bricks are contacts inside the solve (S_FIELD shapes: edge points, friction,
+        """Field parts are contacts inside the solve (S_FIELD shapes: edge points, friction,
         implicit stiffness, like the analytic colliders); their stores are packed once per shape version."""
-        fields = [(name, fc) for name, fc in sorted(self._fields.items()) if fc.bricks is not None and fc.count]
+        fields = [(name, fc) for name, fc in sorted(self._fields.items()) if fc.count]
         if not fields:
             if getattr(self, "_part_key", None):
                 self.core.set_field_parts(None, None)
@@ -1113,7 +1100,7 @@ class UnifiedClothSolver(ClothScene):
 
         key = tuple((name, fc.version, fc.count) for name, fc in fields)
         if key != getattr(self, "_part_key", None):
-            stores = [st for _, fc in fields for st in (fc.bricks() if fc.bricks is not None else [])]
+            stores = [st for _, fc in fields for st in fc.bricks()]
             self._simbricks = SimBricks(self.core.dev, stores)
             self._part_key = key
         rows, base = [], 0
@@ -1304,7 +1291,7 @@ class UnifiedClothSolver(ClothScene):
         return {k: (v[0], v[1], np.concatenate(v[2]), np.concatenate(v[3])) for k, v in loads.items()}
 
     def _after(self, dt: float, n: int) -> None:
-        """Write the cloth back into the state others read, push it out of field parts, hand reactions to the rigid solver."""
+        """Write the cloth back into the state others read, hand reactions to the rigid solver."""
         for b in self._bodies:
             self._body_dt[b] = self._body_dt.get(b, 0.0) + dt * n
         if self.model.particle_count:
@@ -1316,21 +1303,6 @@ class UnifiedClothSolver(ClothScene):
                     self._calm_pieces(np.exp(-SEW_DAMPING * dt * n))
             self.state_0.particle_q.assign(self._seen(x))
             self.state_0.particle_qd.assign(v)
-        if any(fc.bricks is None for fc in self._fields.values()) and self.model.particle_count:
-            import warp as wp
-
-            from ..coupling.field_sdf import k_field_push_free, push_args
-
-            for fc in self._fields.values():
-                if fc.bricks is not None:
-                    continue  # read from its bricks inside the contact solve (_sync_field_parts)
-                q, qd = (wp.array(np.asarray(a), dtype=wp.vec3, device="cpu") for a in (self.state_0.particle_q, self.state_0.particle_qd))
-                w, radius = (wp.array(np.asarray(a), dtype=float, device="cpu") for a in (self.model.particle_inv_mass, self.model.particle_radius))
-                wp.launch(k_field_push_free, self.model.particle_count,
-                          [q, qd, w, radius, fc.thickness, fc.friction, *push_args(fc)], device="cpu")
-                self.state_0.particle_q.assign(q.numpy())
-                self.state_0.particle_qd.assign(qd.numpy())
-            self.core.write_state(self.state_0.particle_q, self.state_0.particle_qd)
         if self._mirror_shape:
             imp = self._shape_imp_left if self._shape_imp_left is not None else self.core.shape_impulses()
             self._shape_imp_left = None

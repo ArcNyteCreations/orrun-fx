@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Prefix sums for the sims (Warp's array_scan), uint, deterministic; simkit/prims.py records the passes.
+// Prefix sums for the sims, uint, deterministic; simkit/prims.py records the passes.
 import groupscan;
 import grid;
 

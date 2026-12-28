@@ -9,7 +9,6 @@ import json
 import numpy as np
 import pytest
 
-pytest.importorskip("warp")
 
 from orrunfx.character import recipe_maps as RM  # noqa: E402
 from orrunfx.character import stores as S  # noqa: E402

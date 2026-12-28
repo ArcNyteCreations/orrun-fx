@@ -52,7 +52,7 @@ Code: `src/orrunfx/character/core/muscles.py` (numpy reference).
 - **Shape.** The path is cut into 10 round cones (tapered capsules), with radii from the stored profile. Round cones have an exact signed distance (Inigo Quilez's formula).
 - **Constant volume.** When the path shortens, the belly gets thicker. The scale is solved exactly (a quadratic) so the drawn volume always equals `restVolume`. Tendons (`tendonFraction`) keep their radius, so all the bulge goes into the belly.
 - **Activation.** Activation, from 0 to 1, pulls volume from the ends into the belly. A flexed muscle rounds out even when it does not shorten.
-- **One field.** Bones (capsules from each joint to its children, plus extra segments such as the scapula blade) and muscle segments are rows. They are folded together in row order with a polynomial smooth minimum. Each muscle's first row blends with what came before by its `blendRadius`; its other rows use a hard union. `PosedField.primitives()` returns the rows as flat arrays (`a`, `b`, `ra`, `rb`, `k`, `owner`), so the phase 3 Warp kernel evaluates exactly the same field.
+- **One field.** Bones (capsules from each joint to its children, plus extra segments such as the scapula blade) and muscle segments are rows. They are folded together in row order with a polynomial smooth minimum. Each muscle's first row blends with what came before by its `blendRadius`; its other rows use a hard union. `PosedField.primitives()` returns the rows as flat arrays (`a`, `b`, `ra`, `rb`, `k`, `owner`), so the compiled core evaluates exactly the same field.
 - **Skin stand-in.** `deform_skin` applies linear blend skinning, then moves each skin point by the change in its distance to the field. The move is full where muscle lies just under the fat layer and fades out 2 cm deeper. The skin is never allowed closer to muscle than half the fat layer. The rest pose is unchanged by construction. Phase 3 replaces this with simulated fat and sliding skin.
 
 ## The validator
@@ -124,4 +124,4 @@ splatchar render-anatomy --path out/AnatomyArm/anatomy_arm_v001/anatomy_arm.usda
 - Convergent muscles (pectoralis, latissimus) are single tapered tubes, not fans.
 - The skin response is a geometric stand-in for phase 3.
 - The stand-in arm has no hand, so its wrist is rigid. The full body has hands and feet.
-- Full body: the CPU mesher needs about 4 minutes at 1 cm voxels, because about 11,000 rows overlap near the skin. The GPU path (Warp) is the fast one.
+- Full body: the CPU mesher needs about 4 minutes at 1 cm voxels, because about 11,000 rows overlap near the skin.

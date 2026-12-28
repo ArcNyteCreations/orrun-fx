@@ -60,7 +60,7 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 | Internal damping, density, friction, thickness | Motion and contact feel | **Built**: damping, areal density, friction, thickness per material | 2 |
 | Shrinkage weft / warp, keyframable (2025.2) | Shrink or grow fabric, often animated | **Built** per garment: `shrink_weft` / `shrink_warp`, applied while sewing (a belt cinches a tunic). **Add**: per panel and keyframed over the shot | 2 |
 | Pressure (inflation) | Puffer jackets, pillows | **Built**: `Garment.pressure` in pascals pushes every face away from the garment's middle; a 30 cm pillow at 30 Pa plumps up with its fabric unstretched and seams shut (`tests/cloth/test_pressure.py`). **Add**: per-baffle pressure for quilted jackets | 2 |
-| Physical Property Creator / measured fabrics | Fit parameters to fabric test data | **Better**: fit material parameters from standard drape and stretch tests with Warp autodiff (the `optimize_params` plan) | 3 |
+| Physical Property Creator / measured fabrics | Fit parameters to fabric test data | **Better**: fit material parameters from standard drape and stretch tests with autodiff (the `optimize_params` plan) | 3 |
 | Fabric-aware strain maps (2026.0) | Show stretch against the fabric's limits | **Add**: strain, stress and fit maps in the viewport | 2 (UI) |
 | Wet / wash effects (Denim Wet Wash, 2025.1) | Wet-look fabric | **Better**: wetness as a real coupled property (heavier, stickier, darker) from the fluid solver | 4 |
 | Particle distance (mesh resolution) | Sim detail per panel | **Built**: `Garment.resolution`; materials are resolution independent. **Add**: per-panel resolution | 2 |
@@ -92,7 +92,7 @@ Versions checked: MD 2024.2, 2025.0, 2025.1, 2025.2 and 2026.0.
 
 | MD feature | What it does | Orrastra | Phase |
 | --- | --- | --- | --- |
-| CPU and GPU simulation, fitting suit, complete mode | Speed versus accuracy modes | **Built**: Warp CPU and RTX paths. **Add**: quality presets (draft, production, hero) that set substeps, iterations and resolution | 2 |
+| CPU and GPU simulation, fitting suit, complete mode | Speed versus accuracy modes | **Built**: the solver runs on any Vulkan device, a graphics card or the processor. **Add**: quality presets (draft, production, hero) that set substeps, iterations and resolution | 2 |
 | Self collision, cloth-to-cloth layers | No passing through | **Built**: always on, never through (`solid/`); per-garment contact offset (`Garment.contact_offset`). | 2 |
 | Animation recording and caching | Sim over a shot | **Built**: frame stepping, USD caches (cloth export to add). **Covered**: checkpoints, wedging | 2 |
 | Sculpt and steam / press tools (2025.0, 2026.0) | Hand-shape the drape, iron creases | **Add**: viewport cloth brushes (grab, smooth, press), which write rest-angle changes for creases | 3 |

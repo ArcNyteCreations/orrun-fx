@@ -3,8 +3,10 @@
 
 Solvers never talk to each other directly. They expose what they offer
 (colliders, reaction forces, fields) and accept what others send, and the
-Coupler moves data between them at sync points. All data are Warp arrays on
-the simulation device, so nothing is copied to the host in the hot path.
+Coupler moves data between them at sync points. All data are float32 numpy
+arrays (indices int32): each solver puts them on its own device as it needs them.
+A transform is a position and a quaternion (x, y, z, w); a velocity is linear
+and angular, in the world frame.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
-import warp as wp
+import numpy as np
 
 
 @dataclass
@@ -27,48 +29,48 @@ class BoxColliders:
     """
 
     count: int
-    transform: wp.array  # wp.transform, world pose of the box centre
-    half_extents: wp.array  # wp.vec3
-    velocity: wp.array  # wp.spatial_vector, (linear at centre, angular), world frame
-    body: wp.array  # wp.int32, body index in the source solver
-    mass: wp.array | None = None  # float per collider; None or 0 = immovable (infinite mass)
-    # Optional real shapes: each collider as a convex solid, the planes n . p <= d in its own frame (wp.vec4
-    # (nx, ny, nz, d)), collider k using planes[plane_range[k][0] : plane_range[k][0] + plane_range[k][1]].
+    transform: np.ndarray  # (count, 7), world pose of the box centre
+    half_extents: np.ndarray  # (count, 3)
+    velocity: np.ndarray  # (count, 6), at the centre
+    body: np.ndarray  # (count,), body index in the source solver
+    mass: np.ndarray | None = None  # (count,); None or 0 = immovable (infinite mass)
+    # Optional real shapes: each collider as a convex solid, the planes n . p <= d in its own frame ((n, 4):
+    # nx, ny, nz, d), collider k using planes[plane_range[k][0] : plane_range[k][0] + plane_range[k][1]].
     # Consumers that understand them collide with the true shape (fracture pieces, not their bounding boxes).
-    planes: wp.array | None = None  # wp.vec4
-    plane_range: wp.array | None = None  # wp.vec2i (start, count)
-    # Optional: what each collider does in a fire, wp.vec4 (char rate [m/s], ignition [K], heat its burning
+    planes: np.ndarray | None = None
+    plane_range: np.ndarray | None = None  # (count, 2) start, count
+    # Optional: what each collider does in a fire, (count, 4) (char rate [m/s], ignition [K], heat its burning
     # gases give per volume charred [J/m^3], char depth at which it is burned through [m]); char rate 0 =
     # does not burn. A gas solver lights the ones its hot gas reaches and burns their gases (F3c-3).
-    burn: wp.array | None = None
+    burn: np.ndarray | None = None
     # pieces that broke again (rigid/breaker.py): how many colliders at the end are parts that came later, and those gone
     late: int = 0
     gone: tuple = ()
+    names: tuple = ()  # what each is in the scene ("wall/3": piece 3 of a breakable), for joints that hold another solver's things to it
+    held: Callable[[], np.ndarray] | None = None  # which of them still hang on the world, through bonds that have not broken (count,)
 
     def first_only(self) -> BoxColliders:
         """Only the colliders there were from the start, those gone since far out of the way."""
         n = self.count - self.late
-        q = self.transform.numpy()[:n].copy()
+        q = self.transform[:n].copy()
         q[[i for i in self.gone if i < n], 2] = -1.0e4
-        d = self.transform.device
-        return BoxColliders(n, wp.array(q, dtype=wp.transform, device=d), self.half_extents[:n], self.velocity[:n], self.body[:n],
+        return BoxColliders(n, q, self.half_extents[:n], self.velocity[:n], self.body[:n],
                             self.mass[:n] if self.mass is not None else None, self.planes,
                             self.plane_range[:n] if self.plane_range is not None else None,
-                            self.burn[:n] if self.burn is not None else None)  # fmt: skip
+                            self.burn[:n] if self.burn is not None else None, names=self.names[:n])  # fmt: skip
 
 
 @dataclass
 class MeshColliders:
     """Deforming triangle meshes other solvers must stay outside of: characters' skin.
 
-    One Warp mesh holds every body (``mesh.points`` and ``mesh.velocities`` are refit by the source each
-    frame), so a consumer needs one BVH query per point: ``wp.mesh_query_point_sign_normal`` gives the
-    closest point and whether a point is inside, ``wp.mesh_eval_velocity`` the surface's velocity there.
-    Immovable: nothing pushes these bodies back (one way). ``thickness`` [m] is a skin of contact
-    around the surface; ``friction`` the Coulomb coefficient against it.
+    One mesh holds every body. Immovable: nothing pushes these bodies back (one way). ``thickness`` [m] is a skin
+    of contact around the surface; ``friction`` the Coulomb coefficient against it.
     """
 
-    mesh: wp.Mesh
+    points: np.ndarray  # (n, 3), as they are now
+    velocities: np.ndarray  # (n, 3)
+    triangles: np.ndarray  # (m, 3)
     thickness: float = 0.002
     friction: float = 0.5
 
@@ -81,31 +83,23 @@ class MeshColliders:
 class FieldColliders:
     """Solid parts given as signed distance fields (docs/FIELD_MODELING.md, FS4): no mesh in between.
 
-    Each collider is a sparse NanoVDB volume (``wp.Volume``) of the part's signed distance in its own frame
-    (metres, negative inside), held only in a narrow band round the surface and through the inside; far
-    outside, every lookup reads ``band`` (clear). ``transform`` places the own frame in the world, ``velocity``
-    is the frame's (linear at its origin, angular), so a consumer turns a point into the own frame, samples
-    distance and gradient with ``coupling.field_sdf.field_query`` and pushes out along the normal.
-    ``version`` goes up whenever a part's shape changes (damage, melting): the volumes are refilled in place,
-    so consumers need do nothing. Immovable: nothing pushes these parts back (one way). ``temperature`` [K]
-    per part is a mould's: liquid touching it gives off heat by contact (0 = no heat exchange).
+    ``bricks()`` gives each part's distance as a brick store (unified/bricks.py: its own frame, metres, negative inside),
+    made once per ``version``; consumers put them on their device with ``simkit.bricks.SimBricks``. ``transform`` places the
+    own frame in the world, ``velocity`` is the frame's at its origin. ``version`` goes up whenever a part's shape
+    changes (damage, melting). Immovable: nothing pushes these parts back (one way). ``temperature`` [K] per part is a
+    mould's: liquid touching it gives off heat by contact (0 = no heat exchange).
     """
 
     count: int
-    volumes: wp.array  # wp.uint64, one wp.Volume id per part
-    transform: wp.array  # wp.transform, own frame -> world
-    velocity: wp.array  # wp.spatial_vector, world frame
-    lower: wp.array  # wp.vec3, own-frame box of the stored band (outside it a part is never touched)
-    upper: wp.array  # wp.vec3
-    band: wp.array  # float, the distance read outside the stored band
-    temperature: wp.array  # float [K], 0 = no heat exchange
+    transform: np.ndarray  # (count, 7), own frame -> world
+    velocity: np.ndarray  # (count, 6)
+    lower: np.ndarray  # (count, 3), own-frame box outside which a part is never touched
+    upper: np.ndarray  # (count, 3)
+    temperature: np.ndarray  # (count,) [K], 0 = no heat exchange
+    bricks: Callable[[], list]
     thickness: float = 0.0  # contact skin [m] added round every part
     friction: float = 0.5
     version: int = 0
-    keep: list | None = None  # the wp.Volume objects (their ids are only valid while these live)
-    # Optional: the parts as brick stores (unified/bricks.py, own frame, metres), made on first call per version,
-    # for consumers that read bricks on their own GPU device (the Slang sims: MPM) instead of the volumes
-    bricks: Callable[[], list] | None = None
 
 
 @dataclass
@@ -115,11 +109,14 @@ class ForceBatch:
     Indexed by the receiving solver's body index.
     """
 
-    force: wp.array  # wp.vec3
-    torque: wp.array  # wp.vec3
-    # Optional (float per body): mass of fluid that has to move with the body when it accelerates
+    force: np.ndarray  # (bodies, 3)
+    torque: np.ndarray  # (bodies, 3)
+    # Optional ((bodies,)): mass of fluid that has to move with the body when it accelerates
     # (the "added mass" of its wetted part). Receivers use it to keep light or tiny bodies stable.
-    added_mass: wp.array | None = None
+    added_mass: np.ndarray | None = None
+    # Optional (n, 12): what a solver that moved the bodies itself during this sync step changed about their flight: shift [m],
+    # turn (rotation vector), and change of velocity and of spin. The receiver adds it at once, not over its next step.
+    shift: np.ndarray | None = None
 
 
 @runtime_checkable
@@ -146,9 +143,9 @@ class ForceReceiver(Protocol):
 
 @runtime_checkable
 class FieldEmitter(Protocol):
-    """Velocity fields such as wind, smoke or water flow (the gas solver gives a ``gas.coupling.GasField``)."""
+    """Moving air: ``air_at`` gives its velocity at points (n, 3)."""
 
-    def velocity_field(self): ...
+    def air_at(self, points: np.ndarray) -> np.ndarray: ...
 
 
 @runtime_checkable
@@ -163,7 +160,7 @@ class SolverAdapter(Protocol):
     name: str
     substeps: int  # substeps per frame
 
-    def build(self, scene, device: str) -> None: ...
+    def build(self, scene) -> None: ...
 
     def step(self, dt: float) -> None: ...
 
@@ -180,7 +177,6 @@ def box_planes(half) -> list[tuple[float, float, float, float]]:
 
 def hull_planes(points) -> list[tuple[float, float, float, float]]:
     """The face planes of the convex hull of ``points`` (coplanar facets merged)."""
-    import numpy as np
     from scipy.spatial import ConvexHull
 
     eq = ConvexHull(np.asarray(points, float)).equations  # n . x + off <= 0 inside
@@ -195,15 +191,14 @@ def hull_planes(points) -> list[tuple[float, float, float, float]]:
 def moving_near(cols: BoxColliders, bounds, speed: float, ahead: float) -> bool:
     """Whether any collider moving faster than ``speed`` could reach the box ``bounds`` (lo, hi) within ``ahead``
     seconds: its centre lies within its bounding radius plus that much travel of the box."""
-    import numpy as np
 
-    v = cols.velocity.numpy()
+    v = cols.velocity
     sp = np.linalg.norm(v[:, :3], axis=1)
     fast = sp > speed
     if not fast.any():
         return False
-    c = cols.transform.numpy()[fast, :3]
-    reach = np.linalg.norm(cols.half_extents.numpy()[fast], axis=1) * 2.0 + sp[fast] * ahead + 0.05
+    c = cols.transform[fast, :3]
+    reach = np.linalg.norm(cols.half_extents[fast], axis=1) * 2.0 + sp[fast] * ahead + 0.05
     lo, hi = bounds
     d = np.linalg.norm(np.maximum(0.0, np.maximum(lo - c, c - hi)), axis=1)
     return bool((d < reach).any())

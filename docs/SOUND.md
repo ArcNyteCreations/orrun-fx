@@ -3,7 +3,7 @@
 Orrastra turns its own simulations into sound: every rigid-body hit rings with the pitch, timbre, loudness and
 timing that its shape, size, material and impact speed give it. Design and plan: the
 [physical sound engine doc](https://claude.ai/artifact/8qxtN4HwM9yh4A5bav3ADc). Code: `src/orrunfx/audio/`.
-All dependencies are free and open (Warp, NumPy, SciPy); the core does not import the Qt app, so a Blender
+All dependencies are free and open (NumPy, SciPy); the core does not import the Qt app, so a Blender
 add-on can drive it (phase 6, built).
 
 ## Sounds on the timeline
@@ -21,19 +21,19 @@ Commands: `add_sound`, `set_sound`, `remove_sound`, `list_sounds`. Code: `audio/
 ## Phase 1: rigid impacts (built)
 
 ```
-rigid solver --(contacts every substep, Warp kernel)--> ContactRecorder --> events.json / .csv / markers.csv
-box size + acoustic material --> tet mesh --> FEM (Warp) --> modes (cached) --+
-                                                                              +--> modal synthesis (Warp) --> 48 kHz stems
+rigid solver --(contacts every substep)--> ContactRecorder --> events.json / .csv / markers.csv
+box size + acoustic material --> tet mesh --> FEM --> modes (cached) --+
+                                                                              +--> modal synthesis --> 48 kHz stems
 ```
 
 | Step | Module | What it does |
 | --- | --- | --- |
 | Materials | `audio/modal/materials.py` | Young's modulus, Poisson ratio, density and Rayleigh damping (alpha, beta). Seven from Zheng and James 2011, the rest from handbooks with estimated damping (marked `handbook`, to be tuned by ear). Names match the rigid material library. |
 | Tet mesh | `audio/modal/tetmesh.py` | Boxes exactly; closed triangle meshes by voxels. Kuhn split, so the mesh is conforming. |
-| FEM | `audio/modal/fem.py` | Quadratic 10-node tets (default) with consistent mass: element stiffness is a Warp kernel, assembly is SciPy. Linear tets are kept but lock badly on thin parts. |
+| FEM | `audio/modal/fem.py` | Quadratic 10-node tets (default) with consistent mass: element stiffness in NumPy, assembly in SciPy. Linear tets are kept but lock badly on thin parts. |
 | Modes | `audio/modal/model.py` | Shift-invert Lanczos for the lowest audible modes; rigid modes dropped; shapes mass-normalised; results cached on disk (`ORRUNFX_MODAL_CACHE`, default `~/.cache/orrunfx/modal`). |
 | Events | `audio/events.py` | One record per touching contact per substep, written on the device, drained per frame, grouped into `impact`, `slide` and `roll` events with both objects, both materials, position, normal, impulse, normal and slip speeds, duration. Shared with the foley tools. |
-| Synthesis | `audio/modal/synth.py` | Each mode is an exact damped two-pole resonator, one Warp thread per mode; hits start at their sub-sample time. Hertz contact time low-passes soft hits. Radiation: monopole plus dipole far field, capped by the piston limit. |
+| Synthesis | `audio/modal/synth.py` | Each mode is an exact damped two-pole resonator, rung in the compiled core; hits start at their sub-sample time. Hertz contact time low-passes soft hits. Radiation: monopole plus dipole far field, capped by the piston limit. |
 | Output | `audio/modal/render.py`, `audio/wav.py` | One stem per box plus `mix.wav`. 32-bit float in pascals at 1 m, or 24/16-bit with one shared gain (loudest peak at -1 dBFS) recorded in `report.json`. Optional listener position for distance falloff and delay. |
 
 ### Checked against theory (tests in `tests/audio/`)
@@ -176,7 +176,7 @@ The same engine makes sound for Blender rigid-body simulations.
   them. The film sound assembly reads the same `report.json`.
 
 The engine side runs without Blender too: `python -m orrunfx.audio.modal.bridge BAKE --out DIR
-[--room workshop|IR.wav] [--max-modes N] [--device cuda]`.
+[--room workshop|IR.wav] [--max-modes N]`.
 
 **Liquids.** A Mantaflow liquid domain keeps its FLIP particles in a particle system of type FLIP;
 the add-on bakes those (or any particle system on an object tagged `orrun:liquid`) frame by frame.

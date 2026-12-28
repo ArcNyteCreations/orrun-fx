@@ -45,7 +45,7 @@ jobs:
     # obelisk-2 runs in Tora's desktop session (packaging/runners/desktop-runner.ps1): the swapchain and the real
     # click need an interactive desktop, which a service (session 0) never has. Same PC and GPU as local-gpu.
     runs-on: [self-hosted, pc-ci]
-    timeout-minutes: 190  # up to 90 min waiting for the PC's GPU lock; textures: a Warp import of the helmet (~7 min) and a neural bake (~5 min) on top
+    timeout-minutes: 190  # up to 90 min waiting for the PC's GPU lock; textures: an import of the helmet (~7 min) and a neural bake (~5 min) on top
     defaults:
       run:
         shell: bash
@@ -63,7 +63,7 @@ jobs:
           uv venv --seed --python 3.13 .vkenv
           if [ -x .vkenv/Scripts/python.exe ]; then VPY=$PWD/.vkenv/Scripts/python.exe; else VPY=$PWD/.vkenv/bin/python; fi
           "$VPY" -m pip install -q -e . -e experimental/orrun-render
-          "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|warp|manifold"
+          "$VPY" -m pip list 2>/dev/null | grep -i -E "slang|pyside|numpy|manifold"
           echo "VPY=$VPY" >> "$GITHUB_ENV"
       - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
       - name: Open Image Denoise (the oidn component; the film preview's denoiser, as in the installed app)

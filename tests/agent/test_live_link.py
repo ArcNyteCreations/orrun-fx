@@ -25,7 +25,6 @@ from orrunfx.mcp.server import create_server
 def served(tmp_path):
     """A LiveServer in front of a plain engine (what the app does, minus Qt)."""
     engine = Engine()
-    engine.set_settings(device="cpu")
     calls = []
 
     def dispatch(name, args):
@@ -140,7 +139,6 @@ def test_mcp_tools_reach_the_app_and_attach_later(tmp_path):
     auto = live.AutoEngine("auto", path=path)
     assert not auto.live
     engine = Engine()
-    engine.set_settings(device="cpu")
 
     def dispatch(name, args):
         return getattr(engine, name)(**args)

@@ -37,7 +37,7 @@ else reads that list:
 | `hdri-set` | Kloofendal 48d Partly Cloudy (Pure Sky), Qwantani Dusk 2 (Pure Sky), Studio Small 09, Photo Studio Loft Hall; 2k Radiance .hdr (Poly Haven: Greg Zaal, Jarod Guest, Sergej Majboroda) | the lighting presets' HDRI worlds (`orrunfx.look.lighting.HDRIS`; partly cloudy, dusk, small studio, loft studio; `ORRUNFX_HDRI_DIR`) | CC0-1.0 | downloaded on demand | 22.8 MB |
 | `ground-textures` | 15 photo-scanned surfaces and 2 whole cliff faces, 2k JPEG colour, normal, roughness and height (Poly Haven) | what terrain and rocks are made of, drawn and built into their bricks as real depth (`orrunrender.ground`, `ORRUNFX_GROUND_DIR`); without them plain procedural ones of the same colour | CC0-1.0 | downloaded on demand | 155 MB |
 
-Already inside the app or the add-on, so not in the list: Python, NVIDIA Warp, Qt, numpy, scipy,
+Already inside the app or the add-on, so not in the list: Python, Qt, numpy, scipy,
 manifold3d (Apache-2.0, exact mesh cuts for fracture), SlangPy (`slangpy`, Apache-2.0, with the Slang compiler, Apache-2.0 WITH
 LLVM-exception; about 84 MB, our own build of 0.43.1 that lets the window run while the graphics card works,
 `packaging/slangpy/README.md`: Slang on Vulkan for the renderer, the sims' GPU kit and the mesh queries of

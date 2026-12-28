@@ -105,20 +105,3 @@ def test_a_cloth_sheet_matches_one_triangle_at_a_time(quadratic):
             assert abs(q[:4].sum()) < 1e-5 * np.abs(q[:4]).max()  # moving the hinge as a whole costs nothing
         else:
             assert p[2] == pytest.approx(SM.DIHEDRAL_C * 1e-5 * np.linalg.norm(x[b] - x[a]) / both, rel=1e-6)
-
-
-def test_constraint_colours_are_the_first_free_ones():
-    pytest.importorskip("warp")
-    from orrunfx.destruction.crumple import colour
-
-    rows = np.random.default_rng(3).integers(0, 30, (200, 4))
-    groups, used = [], []
-    for i, row in enumerate(rows.tolist()):
-        g = next((k for k, u in enumerate(used) if not u & set(row)), len(used))
-        if g == len(used):
-            groups.append([])
-            used.append(set())
-        groups[g].append(i)
-        used[g] |= set(row)
-    assert [g.tolist() for g in colour(rows, 30)] == groups
-    assert colour(rows[:0], 30) == []

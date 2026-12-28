@@ -8,8 +8,8 @@ import pytest
 from orrunfx.destruction.gate import check, run_gate
 
 
-def _gate(seconds, device):
-    engine, stats, track, _ = asyncio.run(run_gate(seconds, device, 0.05))
+def _gate(seconds):
+    engine, stats, track, _ = asyncio.run(run_gate(seconds, 0.05))
     failed = [(name, detail) for name, ok, detail in check(engine, stats, track) if not ok]
     assert not failed, failed
 
@@ -17,11 +17,9 @@ def _gate(seconds, device):
 @pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
 def test_destruction_gate_on_cpu():
-    _gate(0.75, "cpu")
+    _gate(0.75)
 
 
 @pytest.mark.gpu
 def test_destruction_gate_on_gpu():
-    from orrunfx_testing import cuda_device
-
-    _gate(1.5, cuda_device())
+    _gate(1.5)

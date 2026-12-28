@@ -117,14 +117,13 @@ def strike_hit(model: ModalModel, panel: Panel, s: Strike) -> Hit:
     return Hit(float(s.time), amp)
 
 
-def render_strikes(panel: Panel, strikes: list[Strike], seconds: float = 0.0, distance: float = 1.0,
-                   device: str = "cpu") -> tuple[np.ndarray, ModalModel]:  # fmt: skip
+def render_strikes(panel: Panel, strikes: list[Strike], seconds: float = 0.0, distance: float = 1.0) -> tuple[np.ndarray, ModalModel]:  # fmt: skip
     """Pressure (Pa at ``distance``) of the panel struck by ``strikes``; ``seconds`` 0 lets the last one ring out."""
     model = panel.model()
     hits = [strike_hit(model, panel, s) for s in strikes]
     if seconds <= 0:
         seconds = max((h.time for h in hits), default=0.0) + min(max(ring_time(model), 0.5), 8.0)
-    return ring(model, hits, int(round(seconds * SAMPLE_RATE)), SAMPLE_RATE, distance, device), model
+    return ring(model, hits, int(round(seconds * SAMPLE_RATE)), SAMPLE_RATE, distance), model
 
 
 def _describe(x: np.ndarray, model: ModalModel) -> dict:
@@ -148,12 +147,12 @@ def _write(x: np.ndarray, out_dir: Path, name: str, room: str | None, bits) -> t
 
 
 def strike_panel(panel: Panel, strikes: list[Strike], out_dir: str | Path, seconds: float = 0.0, room: str | None = None,
-                 distance: float = 1.0, bits: int | str = "float", device: str = "cpu") -> dict:  # fmt: skip
+                 distance: float = 1.0, bits: int | str = "float") -> dict:  # fmt: skip
     """Render a struck panel to ``out_dir/panel.wav`` (and ``panel_room.wav``); returns a report."""
-    x, model = render_strikes(panel, strikes, seconds, distance, device)
+    x, model = render_strikes(panel, strikes, seconds, distance)
     files, gain = _write(x, Path(out_dir), "panel", room, bits)
     report = {"files": files, "gain": gain, "panel": asdict(panel), "strikes": [asdict(s) for s in strikes],
-              "device": device, **_describe(x, model)}  # fmt: skip
+              **_describe(x, model)}  # fmt: skip
     (Path(out_dir) / "panel_report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     return report
 
@@ -161,7 +160,7 @@ def strike_panel(panel: Panel, strikes: list[Strike], out_dir: str | Path, secon
 def crumple_sheet(frames: np.ndarray, faces: np.ndarray, fps: float, material: str, thickness: float,
                   out_dir: str | Path, tail: float = 1.0, max_modes: int = 96, room: str | None = None,
                   distance: float = 1.0, settings: crumple.CrumpleSettings | None = None, bits: int | str = "float",
-                  device: str = "cpu", rest: np.ndarray | None = None) -> dict:  # fmt: skip
+                  rest: np.ndarray | None = None) -> dict:  # fmt: skip
     """Render the sound of a sheet crumpling through ``frames`` (frames, vertices, 3) to ``out_dir/crumple.wav``.
 
     Also writes ``crumple_events.json`` (every snap: time, place, energy) for foley and a report.
@@ -177,14 +176,14 @@ def crumple_sheet(frames: np.ndarray, faces: np.ndarray, fps: float, material: s
         mesh = shell.refine(mesh)
     model = shell.compute_cached(mesh, mat, thickness, max_modes, 0.45 * SAMPLE_RATE, spread=True)
     n = int(round(((len(frames) - 1) / fps + max(tail, 0.0)) * SAMPLE_RATE))
-    x = crumple.render_crumple(model, events, n, SAMPLE_RATE, distance, cfg, device)
+    x = crumple.render_crumple(model, events, n, SAMPLE_RATE, distance, cfg)
     out = Path(out_dir)
     files, gain = _write(x, out, "crumple", room, bits)
     (out / "crumple_events.json").write_text(json.dumps(events.to_dict()), encoding="utf-8")
     report = {"files": [*files, "crumple_events.json"], "gain": gain, "material": mat.name, "thickness": thickness,
               "snaps": len(events), "plastic_work_j": float(events.work.sum()),
               "vibration_j": float(events.energy.sum()), "fold_rad": float(events.fold[-1]) if len(events.fold) else 0.0,
-              "device": device, **_describe(x, model)}  # fmt: skip
+              **_describe(x, model)}  # fmt: skip
     (out / "crumple_report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
     return report
 
@@ -203,7 +202,7 @@ def load_frames(path: str | Path) -> tuple[np.ndarray, np.ndarray, float]:
 GAP = 0.4  # s between clips
 
 
-def gate(out: str | Path, device: str = "cpu", room: str | None = "workshop", bits: int | str = 24,
+def gate(out: str | Path, room: str | None = "workshop", bits: int | str = 24,
          quick: bool = False) -> dict:  # fmt: skip
     """Four clips of sheet metal, one after another, for listening. ``quick`` uses coarse meshes (for tests)."""
     out = Path(out)
@@ -215,14 +214,14 @@ def gate(out: str | Path, device: str = "cpu", room: str | None = "workshop", bi
     clips = {
         "hull_panel_struck": lambda d: strike_panel(
             hull, [Strike(0.0, (0.1, 0.05), 4.0, 0.5), Strike(0.9, (-0.35, 0.2), 2.0, 0.5),
-                   Strike(1.6, (0.0, -0.3), 6.0, 1.5, radius=0.04)], d, 3.6, room, device=device),  # fmt: skip
-        "loose_sheet_struck": lambda d: strike_panel(loose, [Strike(0.0, (0.12, 0.05), 2.0, 0.05)], d, 2.0, room, device=device),
+                   Strike(1.6, (0.0, -0.3), 6.0, 1.5, radius=0.04)], d, 3.6, room),  # fmt: skip
+        "loose_sheet_struck": lambda d: strike_panel(loose, [Strike(0.0, (0.12, 0.05), 2.0, 0.05)], d, 2.0, room),
         "foil_crumpled": lambda d: crumple_sheet(crumple.crush_frames(foil, 2.0, 24, folds=16, angle=0.9, seed=2), foil.faces,
-                                                 24, "aluminium", 0.00002, d, 0.5, modes, room, device=device),  # fmt: skip
+                                                 24, "aluminium", 0.00002, d, 0.5, modes, room),  # fmt: skip
         "steel_sheet_crushed": lambda d: crumple_sheet(crumple.crush_frames(plate, 2.5, 24, folds=10, angle=0.7, seed=4),
-                                                       plate.faces, 24, "steel", 0.001, d, 1.5, modes, room, device=device),  # fmt: skip
+                                                       plate.faces, 24, "steel", 0.001, d, 1.5, modes, room),  # fmt: skip
     }
-    report: dict = {"clips": {}, "device": device}
+    report: dict = {"clips": {}}
     parts, rows, t = [], [], 0.0
     for name, make in clips.items():
         r = make(out / name)
@@ -252,10 +251,9 @@ def gate(out: str | Path, device: str = "cpu", room: str | None = "workshop", bi
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Render the sheet-metal listening gate.")
     p.add_argument("--out", default="metal_gate")
-    p.add_argument("--device", default="cpu", help="cpu or cuda:0")
     p.add_argument("--dry", action="store_true", help="no room")
     a = p.parse_args(argv)
-    json.dump(gate(a.out, a.device, None if a.dry else "workshop"), sys.stdout, indent=1)
+    json.dump(gate(a.out, None if a.dry else "workshop"), sys.stdout, indent=1)
     print()
     return 0
 

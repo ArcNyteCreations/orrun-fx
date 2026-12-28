@@ -92,29 +92,21 @@ def trace(recipe, o, d, far: float, steps: int = 200, eps: float = 2e-5):
 
 def render(
     recipe, path=None, view="three_quarter", size: int = 512, zoom: float = 1.0, by_shape: bool = False,
-    color=(0.78, 0.79, 0.82), supersample: int = 1, gpu: bool = False, frame=None,
+    color=(0.78, 0.79, 0.82), supersample: int = 1, frame=None,
 ) -> np.ndarray:  # fmt: skip
-    """gpu=True traces and shades with the Warp field (model.gpu); same image within float32."""
     if supersample > 1:
-        big = render(recipe, None, view, size * supersample, zoom, by_shape, color, gpu=gpu, frame=frame)
+        big = render(recipe, None, view, size * supersample, zoom, by_shape, color, frame=frame)
         img = big.reshape(size, supersample, size, supersample, 3).mean((1, 3))
         if path:
             write_png(path, img ** (1 / 2.2))
         return img
     lo, hi = frame_of(recipe, frame)
     o, d, far = rays(view, lo, hi, size, zoom)
-    field = None
-    if gpu:
-        from .gpu import GpuField
-
-        field = GpuField(recipe)
-        t, hit = field.trace(o, d, far)
-    else:
-        t, hit = trace(recipe, o, d, far)
+    t, hit = trace(recipe, o, d, far)
     img = np.tile(BACKGROUND, (size * size, 1))
     if hit.any():
         p = o[hit] + t[hit, None] * d[hit]
-        n = field.gradient(p) if field else recipe.gradient(p)
+        n = recipe.gradient(p)
         fwd = d[0]
         _, up, right, *_ = camera(view, lo, hi, size, zoom)
         key = -fwd * 0.5 + up * 0.65 - right * 0.55

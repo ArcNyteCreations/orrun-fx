@@ -36,16 +36,16 @@ OBJECTS = {
 GAP = 0.4  # s of silence between clips
 
 
-def scene(name: str, device: str | None = None) -> Scene:
+def scene(name: str) -> Scene:
     from .materials import acoustic
 
     pos, he, mat, vel, _ = OBJECTS[name]
-    s = Scene(settings=Settings(fps=24.0, device=device))
+    s = Scene(settings=Settings(fps=24.0))
     s.rigid_boxes.append(RigidBox(name, pos, he, density=acoustic(mat).density, velocity=vel))
     return s
 
 
-def run(out: str, seconds: float = 1.5, device: str | None = None, bits: int | str = 24, room: str | None = "room",
+def run(out: str, seconds: float = 1.5, bits: int | str = 24, room: str | None = "room",
         objects: list[str] | None = None, max_modes: int = 96, floor_cells: int = 14) -> dict:  # fmt: skip
     out_dir = Path(out)
     report: dict = {"objects": {}}
@@ -53,7 +53,7 @@ def run(out: str, seconds: float = 1.5, device: str | None = None, bits: int | s
     for name in objects or list(OBJECTS):
         mat, floor = OBJECTS[name][2], OBJECTS[name][4]
         s = SoundSettings(bits="float", room=room, static_material=floor, max_modes=max_modes, floor_cells=floor_cells)
-        r = simulate_and_render(scene(name, device), seconds, out_dir / name, {name: mat}, s)
+        r = simulate_and_render(scene(name), seconds, out_dir / name, {name: mat}, s)
         x, rate = wav.read(out_dir / name / ("mix_room.wav" if room else "mix.wav"))
         clips.append((name, x[:, 0]))
         report["objects"][name] = {k: r[k] for k in ("impacts", "slides", "rolls", "modes", "peak_pa", "brightness_hz", "seconds")}
@@ -82,7 +82,6 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--out", default="sound_gate")
     p.add_argument("--seconds", type=float, default=1.5)
-    p.add_argument("--device", default=None, help="cpu or cuda:0 (default: the GPU when there is one)")
     p.add_argument("--dry", action="store_true", help="no room: the bare stems")
     p.add_argument("--objects", default="", help=f"comma-separated subset of: {', '.join(OBJECTS)}")
     a = p.parse_args(argv)
@@ -90,7 +89,7 @@ def main(argv: list[str] | None = None) -> int:
     unknown = sorted(set(names or []) - set(OBJECTS))
     if unknown:
         p.error(f"unknown objects {unknown}")
-    report = run(a.out, a.seconds, a.device, room=None if a.dry else "room", objects=names)
+    report = run(a.out, a.seconds, room=None if a.dry else "room", objects=names)
     json.dump(report, sys.stdout, indent=1)
     print()
     return 0

@@ -321,7 +321,7 @@ def _alone(c, keys: list):
     return d
 
 
-def _skin_now(c, fps: float, device: str) -> np.ndarray:
+def _skin_now(c, fps: float) -> np.ndarray:
     """The skin of a shot's first frame, from the person's own place and before their travel."""
     from ..scene.scene import Scene
     from ..solvers.character import CharacterSolver, root_at, root_matrix
@@ -333,7 +333,7 @@ def _skin_now(c, fps: float, device: str) -> np.ndarray:
     s.characters = [one]
     solver = CharacterSolver()
     try:
-        solver.build(s, device)
+        solver.build(s)
         x = np.asarray(solver.skin_mesh(one.name)[0], float)
     finally:
         solver.close()
@@ -578,7 +578,6 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
     """Sew the outfit on the resting person, take it to the shot's first pose, and return the new ``fit`` (its "belts": the shrinkage of those let
     out, to go with it). Raises
     :class:`Stopped` when ``tell`` returns True. A shape sewn before is used again when only the pose changed."""
-    from ..core.simulation import default_device
     from ..solvers.character import SKIN_FRICTION, character_frames
     from ..solvers.skin_folds import mittens, parted, room_for
     from ..scene.scene import PoseKey
@@ -588,7 +587,7 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
         raise ValueError(f"{r['character']!r}, who wears {r['name']!r}, is not in the scene")
     if not _objects(scene, r):
         raise ValueError(f"{r['name']!r} has no pieces left")
-    fps, device = float(scene.settings.fps), default_device(scene.settings.device)
+    fps = float(scene.settings.fps)
     key, pose = key_of(scene, r), first_pose(c)
     old = r["fit"]
     gaps: dict[str, float] = {}
@@ -597,7 +596,7 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
     half = 0.0 if sewn else (0.5 if pose else 1.0)
     if tell(0.0, "measuring the body"):
         raise Stopped
-    _, rest_frames, tris, _ = character_frames(_alone(c, []), fps, device)
+    _, rest_frames, tris, _ = character_frames(_alone(c, []), fps)
     if sewn:
         rest = old["rest"]
         gaps = dict(old.get("gaps", {}))
@@ -628,8 +627,8 @@ def fit(scene, r: dict, tell: Tell = lambda share, words: False, again: bool = F
     start, flesh = rest, None
     if pose:
         moving = _alone(c, [PoseKey(0.0, {}), PoseKey(MOVE, {j: (v[0], v[1], v[2]) for j, v in pose.items()})])
-        times, frames, tris, mu = character_frames(moving, fps, device, after=MEET)
-        goal = _skin_now(c, fps, device)
+        times, frames, tris, mu = character_frames(moving, fps, after=MEET)
+        goal = _skin_now(c, fps)
         w = np.clip((times - MOVE) / max(times[-1] - MOVE, 1e-6), 0.0, 1.0)[:, None, None]
         tris0 = tris
         frames, tris, gives = parted(frames * (1.0 - w) + goal[None] * w, tris, rest_frames[0],
@@ -654,11 +653,11 @@ def gloved_body(skin: np.ndarray, tris: np.ndarray, rest: np.ndarray) -> tuple[n
     return np.asarray(frames[0], float), outermost(rest, tris)
 
 
-def resting(c, fps: float, device: str) -> np.ndarray:
+def resting(c, fps: float) -> np.ndarray:
     """A person's skin at rest where they stand: what an outfit is first laid around."""
     from ..solvers.character import character_frames
 
-    return character_frames(_alone(c, []), fps, device)[1][0]
+    return character_frames(_alone(c, []), fps)[1][0]
 
 
 def at_rest(c) -> tuple[np.ndarray, np.ndarray]:

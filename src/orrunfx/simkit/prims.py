@@ -119,7 +119,7 @@ class RadixSort:
 
 
 class HashGrid:
-    """Warp's wp.HashGrid on simkit (shaders/hashgrid.slang): ``record_build(rec, points, n, cell_width)`` records
+    """A hash grid (shaders/hashgrid.slang): ``record_build(rec, points, n, cell_width)`` records
     the build (points: float3 packed buffer); kernels take ``HashGrid* grid`` in their push constants and get
     ``hg.info.device_address`` (push constants hold scalars and addresses only: a nested struct with addresses
     in a push-constant block faults on lavapipe)."""
@@ -158,7 +158,7 @@ class HashGrid:
 
 
 class Bvh:
-    """A linear BVH (shaders/bvh.slang) over boxes (wp.Bvh) or a triangle mesh (``Mesh``). ``info`` holds the
+    """A linear BVH (shaders/bvh.slang) over boxes or a triangle mesh (``Mesh``). ``info`` holds the
     Bvh struct kernels read through a ``Bvh*`` (a ``Mesh*`` for meshes) push-constant address."""
 
     INFO_BYTES = 56
@@ -218,19 +218,19 @@ class Bvh:
         self.info.copy_from_numpy(np.frombuffer(self._info(n), np.uint8).copy())
 
     def record_build(self, rec, lowers, uppers, n: int) -> None:
-        """Boxes as float3 packed buffers (wp.Bvh(lowers, uppers))."""
+        """Boxes as float3 packed buffers."""
         self._set(n)
         self._boxes = (lowers, uppers)
         self._record(rec, self._args(lowers, None, uppers, n, 0), n, True)
 
     def record_refit(self, rec) -> None:
-        """New boxes in the same buffers, same tree (wp.Bvh.refit)."""
+        """New boxes in the same buffers, same tree."""
         lowers, uppers = self._boxes
         self._record(rec, self._args(lowers, None, uppers, self.n, 0), self.n, False)
 
 
 class Mesh(Bvh):
-    """wp.Mesh on simkit: a BVH over triangles plus the vertex/index buffers; kernels take ``Mesh*``
+    """A triangle mesh to ask: a BVH over triangles plus the vertex/index buffers; kernels take ``Mesh*``
     (``info.device_address``). The average edge length (sign epsilon) is computed on the GPU at each build."""
 
     INFO_BYTES = 80
@@ -240,13 +240,13 @@ class Mesh(Bvh):
         return self.bvh_bytes(n) + struct.pack("<2Qfi", self._mesh[0].device_address, self._mesh[1].device_address,
                                                0.0, 0)
 
-    def record_build(self, rec, points, indices, num_tris: int) -> None:  # ty: ignore[lost-keyword-for-regular-parameter]  (wp.Mesh's own arguments)
+    def record_build(self, rec, points, indices, num_tris: int) -> None:  # ty: ignore[lost-keyword-for-regular-parameter]
         """points: float3 packed; indices: int32, 3 per triangle."""
         self._mesh = (points, indices)
         self._set(num_tris)
         self._record(rec, self._args(points, indices, None, num_tris, 1), num_tris, True)
 
     def record_refit(self, rec) -> None:
-        """Moved vertices, same triangles (wp.Mesh.refit)."""
+        """Moved vertices, same triangles."""
         points, indices = self._mesh
         self._record(rec, self._args(points, indices, None, self.n, 1), self.n, False)

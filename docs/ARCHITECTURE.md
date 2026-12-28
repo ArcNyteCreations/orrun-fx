@@ -6,8 +6,8 @@ This is the target architecture. Sections marked *later* are not part of phase 1
 
 1. **One command API.** Every action, from the Qt app, a script or an AI agent, goes through the same command API. Anything an artist can do, an agent can do over MCP.
 2. **Coupling first.** Solvers plug into a shared coupling layer that exists before any single effect is polished. A new solver joins an interaction system that already works.
-3. **Data stays on the GPU.** Heavy data lives in Warp arrays from start to finish. Python schedules kernels; it never loops over points.
-4. **Repeatable shots.** Fixed seeds, Warp's deterministic mode and versioned caches, so a re-run gives the same frames.
+3. **Data stays on the GPU.** Heavy data lives in graphics card buffers from start to finish. Python schedules shaders; it never loops over points.
+4. **Repeatable shots.** Fixed seeds, a fixed order of work and versioned caches, so a re-run gives the same frames.
 5. **Standard files.** USD for scenes, VDB for volumes, Alembic/USD for geometry caches, EXR for images.
 
 ## Layers
@@ -28,7 +28,7 @@ This is the target architecture. Sections marked *later* are not part of phase 1
  │ Solver adapters                 (orrunfx.solvers)         │
  │  rigid │ cloth and flesh │ water │ gas │ MPM │ hair        │
  ├───────────────────────────────────────────────────────────┤
- │ NVIDIA Warp (CUDA on RTX, CPU fallback) │ NanoVDB │ USD    │
+ │ Slang on Vulkan, compiled Rust core     │ NanoVDB │ USD    │
  └───────────────────────────────────────────────────────────┘
 ```
 
@@ -36,7 +36,7 @@ This is the target architecture. Sections marked *later* are not part of phase 1
 
 - One scene holds every body, particle set, mesh and grid. Each object is **owned** by exactly one solver, but every solver can read every object's public state (positions, velocities, colliders).
 - One clock advances frames. Inside a frame, the scheduler gives each solver its own substep count and interleaves them so exchanges happen at agreed sync points.
-- Frames are recorded once and replayed as one Warp graph when every solver allows it (see [PERFORMANCE.md](PERFORMANCE.md)).
+- Each solver records its frame's shaders once and sends them again every frame (`simkit/vkreplay.py`).
 
 ## Coupling interfaces
 
@@ -59,7 +59,7 @@ Coupling strength is chosen **per pair** of objects:
 
 ## Node graph
 
-- A node is a Python class with a parameter schema and a `cook` function that launches Warp kernels. An agent can add a node by writing one file.
+- A node is a Python class with a parameter schema and a `cook` function. An agent can add a node by writing one file.
 - Graphs serialize to USD (or a USD-adjacent JSON in phase 1) so scenes open in other tools.
 - Cooking is lazy and cached; dirty propagation reruns only what changed.
 
@@ -69,7 +69,7 @@ The MCP tools mirror the command API one-to-one. Initial set:
 
 `create_node`, `delete_node`, `connect`, `set_param`, `get_param`, `cook`, `step`, `reset`, `get_scene_stats`, `export_cache`, `render_preview` (later, returns an image).
 
-*Later:* `optimize_params` for differentiable art direction using Warp's autodiff.
+*Later:* `optimize_params` for differentiable art direction with Slang's autodiff.
 
 ## Front end
 
@@ -98,7 +98,7 @@ instances move a view after it is made; the Field Views node). The solvers don't
 
 ## Language split
 
-Python for the graph, nodes, coupling, UI and MCP server; Slang compute for rendering and the new sim kit, Warp kernels for the sims not yet moved (docs/plans/sims-off-warp, see repo-cleanup.md); a small Rust core (`native/orrunfx-core`, [NATIVE_CORE.md](NATIVE_CORE.md)) for measured CPU hot loops and binary file readers, each with a numpy twin. Rust, not C++, for new native code; a C++ library that is needed (OpenVDB, OpenSubdiv) is wrapped inside that core. The Rust judging round (Dec 13, 2026) kept this split: no move of the UI, graph or commands to Rust.
+Python for the graph, nodes, coupling, UI and MCP server; Slang compute for rendering and the simulations; a small Rust core (`native/orrunfx-core`, [NATIVE_CORE.md](NATIVE_CORE.md)) for measured CPU hot loops and binary file readers, each with a numpy twin. Rust, not C++, for new native code; a C++ library that is needed (OpenVDB, OpenSubdiv) is wrapped inside that core. The Rust judging round (Dec 13, 2026) kept this split: no move of the UI, graph or commands to Rust.
 
 
 ## Node graph in practice
