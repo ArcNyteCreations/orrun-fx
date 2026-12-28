@@ -61,7 +61,8 @@ it, and a GPU without room says so instead of trying.
 (`SlangViewport.pack`), and the renderer goes onto the GPU in steps, a little every frame (`SlangViewport.advance`,
 `RenderedView._rise`); the picture that was up stays until then while the camera holds still. In
 that moving view a ray past a clear film also missed an eye the film touches (black eye whites): it now looks back over the
-step it took, as film mode does (`field_trace`'s `back`). Cards are cut to 0.1 mm there, not 0.25: hairs, not dots.
+step it took, as film mode does (`field_trace`'s `back`). Cards are cut to
+0.07 mm there, not 0.25, and only where their picture is not clear: hairs, not dots.
 
 **Out of scope.** Removing the remaining short GPU waits inside renderer construction (BLAS builds, surface sample
 read back: needed before the first trace; bounded by the VRAM check); moving the real-time core into its own
