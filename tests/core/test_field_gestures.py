@@ -125,3 +125,41 @@ def test_the_shapes_list_names_every_shape_and_reorders_cutters():
     assert SH.view(f, solo="port").distance(bore)[0] < 0 and SH.view(f, solo="port").shapes() == ["port"]
     with pytest.raises(Exception, match="hidden"):
         SH.view(f, hidden={"hull"})
+
+
+def test_every_cutting_tool_outlines_what_it_will_leave(monkeypatch):
+    """What the viewport draws while a slot, loop cut, panel line or plug is dragged is what the tool then makes."""
+    from orrunfx.fields import gestures as GS
+
+    e = engine()
+    f, graph = e.field("cut"), e.scene.graph
+    a, b = ([0.3, -0.1, 3.0], DOWN), ([0.5, 0.1, 3.0], DOWN)
+    rim = GS.slot_outline(GS.slot(f, a, b, 0.04, 0.03))
+    assert np.allclose(rim[:, 2], 0.7)
+    e.field_slot("cut", *a, *b, 0.04, 0.03)
+    assert np.abs(e.field("cut").distance(rim)).max() < 1e-4  # the slot's rim lies on the slotted part's surface
+
+    e = engine()
+    ring = GS.loopcut_outline(f, graph, *a, [0.0, 1.0, 0.0])
+    assert np.allclose(ring[:, 0], 0.3) and np.allclose(np.ptp(ring, 0), [0, 0.6, 0.4])
+
+    line = GS.panel_outline(f, [a, ([0.4, 0.0, 3.0], DOWN), b])
+    assert np.allclose(line, [[0.3, -0.1, 0.7], [0.4, 0.0, 0.7], [0.5, 0.1, 0.7], [0.4, 0.0, 0.7]], atol=1e-5)
+    loop = GS.panel_outline(f, [([0.3, 0.0, 3.0], DOWN), ([0.4, 0.0, 3.0], DOWN)], loop=True)
+    assert np.allclose(loop[:, 0], 0.3, atol=1e-6) and np.allclose(np.ptp(loop, 0)[1:], [0.6, 0.4], atol=0.03)
+    assert np.abs(f.distance(loop)).max() < 1e-3
+
+    bolt = GS.plug_outlines(GS.plug_parts(f, graph, *a, "bolt", 0.05))
+    assert len(bolt) == 2 and np.allclose(np.ptp(bolt[0], 0)[:2], 0.05, atol=1e-3)
+    for name in GS.PLUGS:
+        for x in GS.plug_outlines(GS.plug_parts(f, graph, *a, name, 0.05)):
+            assert np.allclose(x[:, 2], 0.7), name  # on the face, however deep or proud the part itself is
+    ball = GS.plug_outlines(GS.plug_parts(f, graph, *a, "rivet", 0.05))[0]
+    assert np.allclose(np.ptp(ball, 0)[:2], 2 * 0.05 * np.sqrt(0.5**2 - 0.25**2), atol=1e-3)  # its rim, not its middle
+
+    traced, real = [], GS.hit
+    monkeypatch.setattr(GS, "hit", lambda *k: traced.append(1) or real(*k))
+    seen: list = []
+    rays = [a, ([0.4, 0.0, 3.0], DOWN)]
+    GS.panel_outline(f, rays, hits=seen)
+    assert np.allclose(GS.panel_outline(f, [*rays, b], hits=seen), line) and len(traced) == 3  # only the new ray

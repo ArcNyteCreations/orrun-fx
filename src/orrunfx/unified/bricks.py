@@ -60,7 +60,7 @@ from ..core.stream import FORMAT
 from . import blocks as BC
 
 KIND = "bricks"
-VERSION = 2  # 2: hero instances (priority, cover box, blend band), the bc6h/f16/r32f codecs and the C2 detail recipe
+VERSION = 3  # 3: saddle-corner edge records (EDGE_SADDLE); 2: hero instances (priority, cover box, blend band), the bc6h/f16/r32f codecs and the C2 detail recipe
 # (recipe tile channels with scale and offset, meta "recipe": singular points and crease curves). A store is written with
 # the oldest version that holds it, so stores without either stay version 1; version 1 files read as before.
 BRICK = 8
@@ -76,6 +76,8 @@ OPS = ("union", "subtract", "intersect", "replace", "offset", "paint")
 EDGE_ANGLE = 30.0  # degrees between surface normals in one cell that make it a sharp-edge cell
 EDGE_PLANES = 3  # planes stored per edge cell (an edge needs 2, a corner 3)
 EDGE_BYTES = 1 + 3 * EDGE_PLANES
+EDGE_SADDLE = 8  # header bit: a saddle corner, plane 0 combined by the record's max or min with the other two, which
+# combine the other way (a pocket's top corner max(d0, min(d1, d2)), a boss's foot min(d0, max(d1, d2)))
 EDGE_RANGE = 2.0  # plane offsets are stored in +- this many cells from the cell centre
 _CELL8 = np.array([(x, y, z) for z in (0, 1) for y in (0, 1) for x in (0, 1)], np.int64)
 _EDGES12 = np.array([(a, b) for a in range(8) for b in range(8) if a < b and bin(a ^ b).count("1") == 1], np.int64)
@@ -452,7 +454,7 @@ class BrickStore:
         scanned = getattr(model, "scanned_cell", None)
         if scanned is not None and scanned() < cell:  # stones finer than these cells would be cut as edges, and leave cracks
             kw["edges"] = None
-        token = sdf_native.BAKE_CELL.set(float(cell))  # open imported meshes read as shells this cell's size
+        token = sdf_native.BAKE_CELL.set(float(cell))  # imported sheets read as plates made for this cell
         try:
             meshes: list = []  # a cage's subdivided surface, read by the program's "mesh" node
             program = sdf_native.compile_model(model, meshes)
@@ -1460,7 +1462,7 @@ def oct_decode(q: np.ndarray) -> np.ndarray:
 def edge_distance(planes: np.ndarray, rel: np.ndarray, cell: float) -> np.ndarray:
     """Distance inside sharp-edge cells: ``planes`` (m, EDGE_BYTES) uint8, ``rel`` (m, 3) the points relative to
     their cell centres. Byte 0: bits 0-1 the plane count (2 or 3), bit 2 the combination (0 max: a convex edge
-    or corner, 1 min: a concave one). Then per plane 3 bytes: octahedral normal (2), offset (1, ``(q - 128) / 127
+    or corner, 1 min: a concave one), bit 3 a saddle corner (``EDGE_SADDLE``: ``_saddle_distance``). Then per plane 3 bytes: octahedral normal (2), offset (1, ``(q - 128) / 127
     * EDGE_RANGE`` cells). Plane ``k``: ``d_k = n_k . rel - o_k``. On and inside the surface the distance is the max
     (min) of the ``d_k``; off it (outside for max, inside for min), the distance to the nearest face, edge line or
     corner point of the planes' solid whose foot lies on that solid (see the code: with ``e_k = +-d_k``, a face
@@ -1483,6 +1485,7 @@ def edge_distance(planes: np.ndarray, rel: np.ndarray, cell: float) -> np.ndarra
             d = dk
         else:
             d = np.where(k < cnt, np.where(use_min, np.minimum(d, dk), np.maximum(d, dk)), d)
+    saddle = (planes[:, 0] & EDGE_SADDLE) > 0
     # off the surface, the distance to the planes' solid (their intersection for max, the complement's for min):
     # the nearest of its faces, edge lines and corner point whose foot lies on it, so the field stays a true
     # distance round an edge or corner instead of max/min's underestimate (0.41 cell at most a cell out of an
@@ -1521,7 +1524,26 @@ def edge_distance(planes: np.ndarray, rel: np.ndarray, cell: float) -> np.ndarra
         vd = np.where(inv, np.sqrt(_dot3(v, v)), np.inf).astype(np.float32)
         best[three] = np.minimum(best[three], vd)
     d = np.where(out & np.isfinite(best), sgn * best, d)
+    if saddle.any():
+        d = np.where(saddle, sgn * _saddle_distance(G, np.stack(ds, 1) * sgn[:, None]), d)
     return d.astype(np.float32)
+
+
+def _wedge(ei: np.ndarray, ej: np.ndarray, c: np.ndarray) -> np.ndarray:
+    """Outside the wedge where both plane values are negative (``c`` the normals' cosine): the distance to it."""
+    s2 = 1 - c * c
+    a, b = ei - c * ej, ej - c * ei
+    line = (s2 > 1e-4) & (a > 0) & (b > 0)
+    return np.where(line, np.sqrt(np.maximum((a * ei + b * ej) / np.where(line, s2, 1), 0)), np.maximum(ei, ej))
+
+
+def _saddle_distance(G: np.ndarray, e: np.ndarray) -> np.ndarray:
+    """The distance to the solid ``max(e0, min(e1, e2)) <= 0``, exact on both sides: it is the union of the wedges
+    (0, 1) and (0, 2), and its outside is the half space over plane 0 joined with the wedge over planes 1 and 2."""
+    e0, e1, e2 = e[:, 0], e[:, 1], e[:, 2]
+    return np.where(np.maximum(e0, np.minimum(e1, e2)) > 0,
+                    np.minimum(_wedge(e0, e1, G[:, 0, 1]), _wedge(e0, e2, G[:, 0, 2])),
+                    np.maximum(e0, -_wedge(-e1, -e2, G[:, 1, 2])))
 
 
 _THROUGH = 0.03  # cells: a crease on a cell face runs through the cells on both sides (and the stored planes
@@ -1538,7 +1560,8 @@ def _cross(u, v):
 def crease_through(planes: np.ndarray, margin: float = _THROUGH) -> np.ndarray:
     """Whether edge records' creases pass through their own cell (the cube +-0.5 cell round the centre, widened
     by ``margin`` cells): with 2 planes their line, with 3 any of the three rays from the corner (the part of each
-    plane pair's line where the third plane is below zero for max, above for min). A record whose crease misses
+    plane pair's line where the third plane is below zero for max, above for min; at a saddle the other way for the
+    pairs with plane 0). A record whose crease misses
     its cell is a face cell beside a crease, whose planes only sharpen the read. Code that wants the creases
     (dual contouring, F6) passes ``CREASE_SLACK``: a cell's own fit can put its crease that far outside."""
     return _crease_rays(planes, margin).any(1)
@@ -1570,7 +1593,9 @@ def _crease_rays(planes: np.ndarray, margin: float = _THROUGH) -> np.ndarray:
             t1, t2 = (-lim - pa) / su, (lim - pa) / su
             lo = np.where(par, np.where(np.abs(pa) <= lim, lo, np.inf), np.maximum(lo, np.minimum(t1, t2)))
             hi = np.where(par, hi, np.minimum(hi, np.maximum(t1, t2)))
-        g0, g1 = sg * (_dot3(n[k], p0) - o[k]), sg * _dot3(n[k], u)  # the third plane: g0 + t g1 <= 0
+        # the third plane: g0 + t g1 <= 0 (a saddle's creases with plane 0 lie where the third is above zero instead)
+        sk = np.where((pl[:, 0] & EDGE_SADDLE) > 0, -sg, sg) if k else sg
+        g0, g1 = sk * (_dot3(n[k], p0) - o[k]), sk * _dot3(n[k], u)
         par = np.abs(g1) < 1e-12
         tb = -g0 / np.where(par, 1.0, g1)
         three = cnt == 3
@@ -1587,8 +1612,8 @@ def find_edges(store: BrickStore, distance, angle: float = EDGE_ANGLE, batch: in
     from ``distance``'s gradient, at the crossings on each surface cell's 12 edges (all surface cells, to find
     candidates) and also projected from a 3^3 grid inside the cell (candidates: the cells next to one whose
     crossing normals differ by more than ``angle`` degrees, since an edge can cross a cell without touching its
-    edges' crossings). The normals are grouped into 2 or 3 planes, combined by max (convex) or min (concave),
-    whichever fits the points inside the cell better. Planes are kept only where they beat the trilinear read
+    edges' crossings). The normals are grouped into 2 or 3 planes, combined by max (convex), min (concave) or, at a
+    corner where convex and concave edges meet, one against the other two (``EDGE_SADDLE``), whichever fits the points inside the cell better. Planes are kept only where they beat the trilinear read
     (on the surface points, or just off the surface on the cell's 3^3 grid), each has a clean sample, they fit
     within 0.15 cell and agree with the corner signs. A third pass gives the cells next to an edge cell that the
     fit missed a neighbour's planes (``_borrow_planes``): where its crease runs through them (an edge near a cell
@@ -1692,12 +1717,16 @@ def save(store: BrickStore, folder: str | Path) -> Path:
         _write(folder / "instances.cover.f32", store.inst_cover.reshape(-1, 6), "<f4")
         _write(folder / "instances.band.f32", store.inst_band, "<f4")
     lo, hi = store.bounds()
-    # the oldest version that reads it: 2 only for hero instances or the half-float skin codecs (bc6h, f16)
+    # the oldest version that reads it: 2 only for hero instances or the half-float skin codecs (bc6h, f16),
+    # 3 for a saddle corner
     v2 = heroes or bool(store.recipe) or any(c.codec in BC.FLOAT_CODECS or c.encoding == "recipe"
                                              for c in store.tile_channels.values()) or \
         any(json.loads((folder / sub / "meta.json").read_text())["version"] >= 2
             for sub in refs + [ly["path"] for ly in layers])
-    meta = {"format": FORMAT, "kind": KIND, "version": 2 if v2 else 1, "name": store.name, "brick": BRICK,
+    v3 = any(len(L.edge_planes) and bool((np.asarray(L.edge_planes)[:, 0] & EDGE_SADDLE).any()) for L in store.levels) or \
+        any(json.loads((folder / sub / "meta.json").read_text())["version"] >= 3
+            for sub in refs + [ly["path"] for ly in layers])
+    meta = {"format": FORMAT, "kind": KIND, "version": 3 if v3 else 2 if v2 else 1, "name": store.name, "brick": BRICK,
             "cell": store.cell, "origin": [float(x) for x in store.origin], "band": store.band,
             "lipschitz": store.lipschitz, "dense_top": store.dense_top, "top": list(store.top),
             "top0": list(store.top0),
