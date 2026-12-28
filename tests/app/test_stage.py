@@ -312,12 +312,12 @@ def test_first_box_in_open_space_is_seen(stage, app):
 
 
 def test_round4_fixes(stage, app):
-    """Judge round 4: Ctrl+K is a Stage panel, templates sit at the top of the ☰ menu, Stage type is a step up."""
+    """Judge round 4: Ctrl+K is a Stage panel, the ☰ menu opens with File, Stage type is a step up."""
     w = stage
     assert w.palette.on_stage
     w.stage_menu.aboutToShow.emit()
     texts = [a.text() for a in w.stage_menu.actions()]
-    assert texts[0] == "New from Template" and "Floating Boxes" in texts[1:7], texts[:7]
+    assert texts[:3] == ["File", "Edit", "Add"], texts[:7]
     assert T.TOKENS["size.xs"] >= 12 and T.TOKENS["size.sm"] >= 12
 
 
@@ -470,13 +470,12 @@ def test_lens_fields_show_focus(stage):
     assert TOKENS["focus.ring"]
 
 
-def test_the_menu_button_lists_templates_at_the_top(stage):
+def test_the_menu_button_reaches_the_templates(stage):
     w = stage
     w._fill_stage_menu()
-    texts = [a.text() for a in w.stage.menu_btn.menu().actions()]
-    assert "Floating Boxes" in texts[:8], texts[:8]
-
-
+    file = next(a.menu() for a in w.stage.menu_btn.menu().actions() if a.text() == "File")
+    new = next(a.menu() for a in file.actions() if a.text() == "New from Template")
+    assert "Floating Boxes" in [a.text() for a in new.actions()]
 
 
 def test_dump_ui_gives_click_points(stage):

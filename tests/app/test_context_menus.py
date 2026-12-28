@@ -98,7 +98,7 @@ def test_a_cameras_menu_and_its_delete_take_the_whole_camera(app, w):
     w.loose.pick(key)
     assert w.loose.picked() == key and w.loose.row(key).data(0, LOOSE_ROW) == key
     w.menus.picked(QPoint(300, 200))
-    assert {"Look Through", "Camera to View", "Focal Length…", "Focus On", "Delete"} <= set(rows(w))
+    assert {"Look Through", "Align Camera to View", "Focal Length…", "Focus On", "Delete"} <= set(rows(w))
     few(w)
     w.menus.menu.close()
     w.loose.rename(key, "Wide")

@@ -124,6 +124,11 @@ def test_a_node_dropped_on_a_wire_goes_onto_it(view, engine):
     assert ("g", "geometry", "t", "geometry") not in links(engine) and item is not None
 
 
+def every_row(menu) -> list:
+    """The menu's rows and those of the menus inside it, however deep."""
+    return [r for a in menu.actions() for r in (every_row(a.menu()) if a.menu() else [a])]
+
+
 def test_a_wire_dropped_on_empty_space_offers_only_nodes_that_take_it(view, engine):
     out = view.items_by_id["t"].socket_pos("geometry", False)
     p0 = view.mapFromScene(out)
@@ -133,11 +138,11 @@ def test_a_wire_dropped_on_empty_space_offers_only_nodes_that_take_it(view, engi
     settle()
     m = view._wire_menu
     labels = [a.text() for a in m.actions() if a.isVisible() and not a.menu()]
-    subs = [a.menu() for a in m.actions() if a.menu()]
-    names = {a.text() for s in subs for a in s.actions()}
-    assert "Blast" in names and "Grid" not in names and "Fluid Solver" not in names  # takes geometry only
+    rows = every_row(m)
+    names = {a.text() for a in rows}
+    assert "Delete Geometry" in names and "Grid" not in names and "Fluid Solver" not in names  # takes geometry only
     assert not any("Paste" in t for t in labels)
-    blast = next(a for s in subs for a in s.actions() if a.text() == "Blast")
+    blast = next(a for a in rows if a.text() == "Delete Geometry")
     m.close()
     blast.trigger()
     settle()
@@ -236,7 +241,7 @@ def test_sticky_note_opens_for_writing(view, engine):
 
 def test_swap_and_align(view, engine):
     m = view.swap_menu("t")
-    blast = next(a for s in (a.menu() for a in m.actions() if a.menu()) for a in s.actions() if a.text() == "Blast")
+    blast = next(a for a in every_row(m) if a.text() == "Delete Geometry")
     blast.trigger()
     settle()
     assert engine.scene.graph["nodes"]["t"]["type"] == "blast" and ("g", "geometry", "t", "geometry") in links(engine)

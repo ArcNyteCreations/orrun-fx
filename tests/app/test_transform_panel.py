@@ -211,7 +211,7 @@ def test_search_offers_shapes_first_and_every_node(app, win):
     from orrunfx.app.palette import rank
 
     entries = win.palette_entries()
-    assert "Add array node" in {e.title for e in entries}
+    assert "Add array objects node" in {e.title for e in entries}
     for typed, first in (("cube", "Add cube"), ("sphere", "Add sphere"), ("add plane", "Add plane"), ("torus", "Add torus")):
         assert (rank(typed, entries)[0].title, rank(typed, entries)[0].category) == (first, "Shape")
     assert any(e.title == "Add sphere" for e in rank("ball", entries))
