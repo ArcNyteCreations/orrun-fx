@@ -7,7 +7,7 @@ sample. There is no UV unwrap; UVs appear only when a painted field is exported.
 ## In the app: Paint mode
 
 Show a field (a field model, an import, a Character Body), then pick **Paint** on the mode row or the Paint verb
-(BUILD group). Paint is pure Stage (UI bible v3): nothing is pinned; the glass Paint box sits on the Stage's right.
+(BUILD group). Paint is pure Stage (UI bible v3): nothing is pinned; the Paint box sits on the Stage's right.
 
 - **Drag** on the surface to paint the lit channels (Colour, Rough, Metal, Height, Glow) into the active paint
   layer, or a new one. The stroke's wet paint shows along the path; on release it is one `paint_stroke`.

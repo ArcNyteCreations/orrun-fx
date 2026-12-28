@@ -46,7 +46,8 @@ def test_light_changes_the_stage_and_its_panels():
     light = T.build_tokens("stage", appearance="light")
     assert G.luminance(G.colour(light["bg.panel"])) > 0.6  # light gray panels...
     assert G.luminance(G.colour(light["text.value"])) < 0.02  # ...with dark text
-    assert light["latch.mark"] == light["focus.ring"] == "#ff9f2e"  # the owner's amber stays
+    dark = T.build_tokens("stage")  # the owner's amber stays, deep enough to be seen on light gray
+    assert light["focus.ring"] != dark["focus.ring"] and abs(G.colour(light["focus.ring"]).hue() - G.colour(dark["focus.ring"]).hue()) < 8
 
 
 def test_light_stage_grid_reads():
@@ -109,7 +110,7 @@ def test_icons_follow_a_theme_change(app):
 
     T.set_tokens(T.build_tokens("stage"))
     b = QPushButton()
-    b.setIcon(icon("undo"))
+    b.setIcon(icon("op_knife"))
     dark = ink(b)
     T.set_tokens(T.build_tokens("stage", appearance="light"))
     recolour()

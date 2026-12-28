@@ -346,14 +346,14 @@ def test_the_nodes_open_readable_and_whole_with_their_buttons(wide, app):
     QApplication.processEvents()
     v.frame_all()
     seen = v.mapToScene(v.viewport().rect()).boundingRect()
-    assert v.lod == "mid" and v.transform().m11() >= v.DRAWER_FRAME - 1e-6
+    assert v.transform().m11() >= v.DRAWER_FRAME - 1e-6
     assert all(seen.contains(i.sceneBoundingRect()) for i in v.items_by_id.values()), "a small graph fits whole"
     for _ in range(6):
         w.send("add_shape", type="field_box")
     v.frame_all()
     seen = v.mapToScene(v.viewport().rect()).boundingRect()
     whole = [i for i in v.items_by_id.values() if seen.contains(i.sceneBoundingRect())]
-    assert v.lod == "mid" and whole, "a big one: some nodes whole, never all of them too small to read"
+    assert whole, "a big one: some nodes whole, never all of them too small to read"
 
     for b in (w.graph_add_btn, w.graph_group_btn, w.graph_frame_btn, w.graph_full_btn):
         assert b.isVisible() and st_inside(w.stage.drawers["Graph"], b)

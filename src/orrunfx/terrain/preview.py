@@ -16,7 +16,7 @@ import numpy as np
 from ..look.ground import MATERIALS as GROUND
 from .core import MATERIALS, Terrain
 
-# rock, scree, dirt, grass, sand, snow (sRGB 0..1), muted to sit on obsidian glass
+# rock, scree, dirt, grass, sand, snow (sRGB 0..1), muted to sit on the dark panels
 MATERIAL_RGB = np.array([[0.42, 0.40, 0.38], [0.55, 0.52, 0.47], [0.45, 0.36, 0.26], [0.30, 0.42, 0.22],
                          [0.78, 0.70, 0.52], [0.93, 0.95, 0.98]])
 WATER_RGB = np.array([0.16, 0.36, 0.55])

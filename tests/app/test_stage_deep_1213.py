@@ -226,7 +226,7 @@ def test_the_menu_heads_its_templates(stage):
     w = stage
     w._fill_stage_menu()
     first = w.stage_menu.actions()[0]
-    assert first.defaultWidget().text() == "NEW FROM TEMPLATE"
+    assert first.defaultWidget().text() == "New from Template"
 
 
 # -- B55, B56 (Vael)
@@ -235,7 +235,7 @@ def test_search_takes_plain_words(stage):
 
     for q in ("garment", "sew a shirt"):
         titles = [e.title for e in rank(q, stage.palette_entries())]
-        assert "Pattern window" in titles and "Dress" in titles, (q, titles)
+        assert "Pattern" in titles and "Dress" in titles, (q, titles)
     assert [e.title for e in rank("undo", stage.palette_entries())][0] == "Undo"  # exact words still lead
 
 

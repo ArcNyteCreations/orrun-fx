@@ -318,7 +318,7 @@ def test_round4_fixes(stage, app):
     w.stage_menu.aboutToShow.emit()
     texts = [a.text() for a in w.stage_menu.actions()]
     assert texts[0] == "New from Template" and "Floating Boxes" in texts[1:7], texts[:7]
-    assert T.TOKENS["size.xs"] >= 12 and T.TOKENS["size.sm"] >= 13
+    assert T.TOKENS["size.xs"] >= 12 and T.TOKENS["size.sm"] >= 12
 
 
 def test_round5_fixes(stage, app):

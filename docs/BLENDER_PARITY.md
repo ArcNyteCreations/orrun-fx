@@ -8,7 +8,7 @@ The owner wants Orrastra to reach feature parity with Blender over time. This pa
 offers, what Orrastra already has, what it lacks, and where each missing piece would sit in the Orrastra UI.
 
 **Rule from the owner: do not copy Blender exactly.** Each missing feature gets an Orrastra home that fits the Stage
-look (two glass Ls, edit box beside the object, Lens with tabbed trays, panels pinned to one edge, one bench per verb).
+look (two Ls, edit box beside the object, Lens with tabbed trays, panels pinned to one edge, one bench per verb).
 Where Orrastra does the same job in a different way, the row says "Different" and does not count as a gap.
 
 Sources:
@@ -468,7 +468,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 
 ## 5. How the UI expands
 
-Rule: fit features to Orrastra, do not copy Blender. The Stage look stays: the shot first, two glass Ls, an edit box
+Rule: fit features to Orrastra, do not copy Blender. The Stage look stays: the shot first, two Ls, an edit box
 beside the object, the Lens on request. New features arrive as trays, benches and nodes, never as a Blender-style
 properties editor with 20 icon tabs.
 
@@ -499,7 +499,7 @@ Rules for trays:
 - The filter field above the trays searches all trays. A hit lights the tray tab and scrolls to the field.
 - Trays hold nothing that the edit box already shows. The edit box keeps its few fields (name, type, a few scrub fields,
   quick actions).
-- A tray can be dragged out and pinned to one window edge, as a tab in one glass frame (section 5.2).
+- A tray can be dragged out and pinned to one window edge, as a tab in one frame (section 5.2).
 - Every field keeps the keyframe, expression and changed marks (UI_DESIGN, parameter pane).
 - Fields that need a graph (shader, modifiers) show a one-line summary and an "Open in Graph" button, not a full editor.
 

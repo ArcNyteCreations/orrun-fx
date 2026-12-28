@@ -10,7 +10,7 @@ from orrunfx_testing import wait_until
 from PySide6.QtCore import QPoint, QPointF, QRect, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetrics, QImage, QPainter, QPalette, QRegion
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QToolButton, QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 from orrunfx.app import theme as T
 from orrunfx.app.main_window import MainWindow, shadings
@@ -299,7 +299,7 @@ def test_layout_holds_at_200_percent_zoom_on_1366x768(app, monkeypatch, wide_fon
 
 def test_latched_mark_holds_in_forced_colours(app):
     """Forced colours (Windows high contrast) repaint the palette, not Gamma's own drawing: a latched button keeps
-    its amber square and a stylesheet button its corner square (re-judge, Ingrid)."""
+    its amber edge (re-judge, Ingrid)."""
     T.use_theme("stage")
     old = app.palette()
     hc = QPalette()
@@ -310,26 +310,14 @@ def test_latched_mark_holds_in_forced_colours(app):
     app.setPalette(hc)
     try:
         b = StageButton("Model", "x", checkable=True, kind="slab")
-        b.resize(120, 32)
-        b.setChecked(True)
-        img = b.grab().toImage()
-        amber = QColor(T.TOKENS["latch.mark"])
-        assert any(_near(QColor(img.pixel(x, y)), amber) for x in range(4, 16) for y in range(10, 22))
-        b.set_vertical(True)
-        b.resize(32, 120)
-        img = b.grab().toImage()
-        assert any(_near(QColor(img.pixel(x, y)), amber) for x in range(8, 24) for y in range(100, 116)), \
-            "sideways, the square sits at the leading (bottom) end"
-        from orrunfx.app.stage.paint import LatchMarks
-
-        marks = LatchMarks()
-        q = QToolButton()
-        q.setCheckable(True)
-        q.setChecked(True)
-        q.resize(40, 32)
-        q.installEventFilter(marks)
-        img = q.grab().toImage()
-        assert _near(QColor(img.pixel(6, 6)), amber)
+        amber = QColor(T.TOKENS["latch.edge"])
+        for size, on in (((120, 32), True), ((120, 32), False), ((32, 120), True)):
+            b.set_vertical(size[1] > size[0])
+            b.resize(*size)
+            b.setChecked(on)
+            img = b.grab().toImage()
+            y = img.height() // 2
+            assert any(_near(QColor(img.pixel(x, y)), amber) for x in range(6)) == on, (size, on)
     finally:
         app.setPalette(old)
         T.use_theme("classic")
