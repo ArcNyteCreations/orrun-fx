@@ -161,7 +161,7 @@ def _same_view(a, b) -> bool:
     return a is not None and len(a) == len(b) and all(np.array_equal(x, y) for x, y in zip(a, b, strict=True))
 
 
-def _same_casters(a, b) -> bool:
+def same_casters(a, b) -> bool:
     """Two frames' notes of what was drawn (raster.Raster.note): the same arrays, in the same places."""
     return a is not None and len(a) == len(b) and all(
         x[1] == y[1] and len(x[0]) == len(y[0]) and all(p is q for p, q in zip(x[0], y[0], strict=True))
@@ -222,7 +222,7 @@ class LampShadows:
         for k, v in wanted.items():
             f = self.faces.get(k) or self.faces.setdefault(k, Face(free.pop()))
             f.want = v
-        stale = [f for f in self.faces.values() if not (_same_view(f.drawn, f.want) and _same_casters(f.casters, casters))]
+        stale = [f for f in self.faces.values() if not (_same_view(f.drawn, f.want) and same_casters(f.casters, casters))]
         stale.sort(key=lambda f: f.turn)  # (stable: the strongest lamps first)
         self._turn += 1
         R, spent = self.R, 0

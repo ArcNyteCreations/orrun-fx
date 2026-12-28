@@ -160,8 +160,12 @@ def run(w, op: dict, feat: F.Feature, more: list[F.Feature], v) -> None:
             off = cv.to_local_vec(np.asarray(v, np.float64)) if isinstance(v, list) else float(v) * cv.pol / cv.s
             out = CE.extrude(c, faces, off, tag)
         elif kind == "inset":
-            out = CE.inset(c, _faces(feat, more), float(op.get("thickness", 0.0)) / cv.s, tag,
-                           depth=float(v or 0.0) * cv.pol / cv.s)  # fmt: skip
+            by, up = float(op.get("thickness", 0.0)) / cv.s, float(v or 0.0) * cv.pol / cv.s
+            if by < 0 and up < 0:
+                raise _op_error("an inset that goes outwards can only be raised, not pushed in")
+            if by < 0:  # wider than its face: a lip that needs some height to be a solid
+                up = max(up, 1e-4 * float(np.ptp(c.verts, axis=0).max()))
+            out = CE.inset(c, _faces(feat, more), by, tag, depth=up)
         elif kind == "loopcut":
             a, b = feat.info["edges"][0]
             out, _loops = CE.loopcut(c, a, b, int(op.get("count", 1)), float(op.get("slide", 0.0)), tag)

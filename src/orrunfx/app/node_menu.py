@@ -54,7 +54,7 @@ MENU: tuple = (
     ("Field Modeling", (("Primitives", "field_box field_sphere field_cylinder field_cone field_torus field_capsule field_half_space field_outline "
                                        "field_profile field_curve field_spline field_nurbs_surface field_cage field_import"),
                         ("Operations", "field_boolean field_transform field_mirror field_array field_radial field_copy_to_points field_shell field_offset "
-                                       "field_edge_bevel field_groove field_filter field_edit field_move"),
+                                       "field_edge_bevel field_groove field_filter field_edit field_move field_parts"),
                         ("Deform", "field_simple_deform field_lattice_deform field_curve_deform field_shrinkwrap field_wave field_morph"),
                         ("Surface", "field_displace field_texture_displace field_lattice field_material field_inside field_paint"),
                         ("Sculpt", "sculpt_layer sculpt_extract"),

@@ -26,6 +26,7 @@ class PhysicalModel:
     breakables: list = field(default_factory=list)
     metal_sheets: list = field(default_factory=list)
     joints: list = field(default_factory=list)
+    waiting: list = field(default_factory=list)  # joints the solvers cannot hold yet (assembly/physical.py)
     skipped: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     meshes: dict[str, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)  # world, per part

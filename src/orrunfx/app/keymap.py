@@ -17,7 +17,7 @@ from dataclasses import dataclass
 
 # editor contexts, most general first; a dotted name refines its parent (viewport.sculpt is inside viewport)
 CONTEXTS = (
-    "window", "viewport", "viewport.model", "viewport.edit", "viewport.rig", "viewport.sculpt", "viewport.pose", "viewport.paint", "viewport.groom", "viewport.cloth",
+    "window", "viewport", "viewport.model", "viewport.edit", "viewport.parts", "viewport.rig", "viewport.sculpt", "viewport.pose", "viewport.paint", "viewport.groom", "viewport.cloth",
     "node_editor", "scene_map", "timeline", "graph_editor", "pattern", "spreadsheet", "outliner", "palette",
 )  # fmt: skip
 
@@ -162,6 +162,7 @@ KEYMAP: tuple[Key, ...] = (
     K("viewport.edit", "X / Y / Z", "Constrain to Axis (while moving)", "=", "", owner="Modeling"),
     K("viewport.edit", "E", "Extrude", "=", "", owner="Modeling"),
     K("viewport.edit", "I", "Inset", "=", "", owner="Modeling", shadow=True),
+    K("viewport.edit", "I, O", "Outset (outwards instead)", "=", "", owner="Modeling"),
     K("viewport.edit", "Ctrl+B", "Bevel", "=", "", owner="Modeling"),
     K("viewport.edit", "Ctrl+R", "Loop Cut", "=", "", owner="Modeling"),
     K("viewport.edit", "V", "Rip", "=", "", owner="Modeling"),
@@ -196,6 +197,24 @@ KEYMAP: tuple[Key, ...] = (
     K("viewport.edit", "Shift+S", "Snap Pie", "=", "", owner="Modeling"),
     K("viewport.edit", ".", "Pivot Pie", "=", "", owner="Modeling", shadow=True),
     K("viewport.edit", "Ctrl+Wheel", "Paint Select Size", "", "", owner="Modeling"),
+    # Parts mode: building with panels, bolts, ribs and hinges (docs/plans/parts-tab.md)
+    K("viewport.parts", "Tab", "Object Mode", "=", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "P", "Panel Tool", "", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "K", "Split Tool", "K (Knife)", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "F", "Bolt Tool (Shift+Click: All Round)", "", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "R", "Rib Tool; Turn a Cut Square", "", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "H", "Hinge Tool", "", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "C", "Fit Check", "", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "T", "Pull Off Tool", "", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "M", "Ruler Tool", "", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "S", "Select Tool", "W", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "A", "Pick All / Nothing", "=", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "X", "Delete Parts", "=", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "Del", "Delete Parts", "X", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "[", "Turn the Next Panel or Cut Back 15°", "", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "]", "Turn the Next Panel or Cut 15°", "", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "Esc", "Cancel / Pick Nothing", "=", "", owner="Modeling", shadow=True),
+    K("viewport.parts", "0-9", "Type a Size While Drawing", "=", "", owner="Modeling", shadow=True),
     # Rig mode (R1): joints on a field model's parts, posed in the viewport (Pose keys as in Blender)
     K("viewport.rig", "Tab", "Object Mode", "=", "", owner="Rigging", shadow=True),
     K("viewport.rig", "Click", "Pick Part (Shift adds) or Joint", "=", "", owner="Rigging"),

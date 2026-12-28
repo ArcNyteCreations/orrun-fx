@@ -165,7 +165,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Blender modifier | Status | Orrastra equivalent |
 | --- | --- | --- |
 | Armature | Have | Rig bind (`rig_bind`, `rig_bind_auto`), soft weights. |
-| Array | Have | Field Array, Array node. |
+| Array | Have | Field Array (a count, or as many as fit a length), Field Radial Array (a full ring or part of one), Array node. |
 | Bevel | Have | `field_bevel`, Bevel edit tool; `field_bevel_all` for every edge, round or flat; Edit Bevel changes any of them later. |
 | Boolean | Have | Field Boolean (never fails), Boolean sculpt brush; Draw Cut stays live like BoxCutter. |
 | Build | Missing | No build-up animation. Home: Animate bench. |
@@ -190,7 +190,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Mesh Deform | Missing | |
 | Mesh Sequence Cache (Alembic, USD) | Built | File Geometry node: USD, Alembic, glTF and FBX files that move along the timeline (`INTERCHANGE.md`). USD layers and references: `COMPOSITION.md`. |
 | Mesh to Volume | Different | A field already is a volume. |
-| Mirror | Have | Field Mirror, sculpt mirror. |
+| Mirror | Have | Field Mirror (any plane, across another object, either side kept), sculpt mirror. |
 | Multiresolution | Different | Brick resolution. Sculpt works on bricks. |
 | Geometry Nodes | Have | Graph, zones, attributes, scatter. Bundles and closures are "Add" in `FEATURE_PARITY.md`. |
 | Normal Edit | Not needed | Polygon shading repair. |
@@ -374,8 +374,8 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Blender tool | Status | Orrastra note |
 | --- | --- | --- |
 | Extrude (region, manifold, individual, to cursor) | Partial | Extrude on faces. Individual and to-cursor Missing. |
-| Inset | Have | I |
-| Bevel | Have | Ctrl+B, segments, profile shapes. |
+| Inset | Have | I; O while insetting goes outwards (Outset). |
+| Bevel | Have | Ctrl+B, segments, profile shapes; `field_bevel_all` by angle, or corner points only. |
 | Loop Cut and Slide | Have | Ctrl+R, wheel count. |
 | Offset Edge Slide | Partial | Edge Slide. |
 | Knife | Have | K, closes a loop or edge to edge. |

@@ -29,10 +29,10 @@ from .. import lengths
 from ..core import scene_objects as SO
 from .theme import TOKENS
 
-MODES = ("object", "edit", "sculpt", "paint", "rig", "curve", "retopo", "land", "plant", "village", "crack")
+MODES = ("object", "edit", "sculpt", "paint", "rig", "curve", "retopo", "land", "plant", "village", "crack", "parts")
 MODE_WORDS = {"object": "Object", "edit": "Edit", "sculpt": "Sculpt", "paint": "Paint", "rig": "Rig", "curve": "Curve",
-              "retopo": "Retopo", "land": "Land", "plant": "Plant", "village": "Village", "crack": "Crack"}
-DRAW_MODES = ("curve", "retopo", "paint", "land", "plant", "village", "crack")  # win.curve_mode, win.retopo_mode (draw_modes.py), win.paint_mode, win.land_mode, win.plant_mode, win.village_mode, win.crack_mode
+              "retopo": "Retopo", "land": "Land", "plant": "Plant", "village": "Village", "crack": "Crack", "parts": "Parts"}
+DRAW_MODES = ("curve", "retopo", "paint", "land", "plant", "village", "crack", "parts")  # win.curve_mode, win.retopo_mode (draw_modes.py), win.paint_mode, win.land_mode, win.plant_mode, win.village_mode, win.crack_mode
 NOT_READY: dict[str, str] = {}  # modes still being built (none now: Sculpt M3 and Rig R1 are live)
 SELECT_KEYS = {Qt.Key.Key_1: "vertex", Qt.Key.Key_2: "edge", Qt.Key.Key_3: "face", Qt.Key.Key_4: "part"}
 DRAG_TOOLS = ("box", "lasso", "paint")
@@ -258,6 +258,7 @@ class Modal:
     shape: float = 0.5
     count: int = 1
     slide: float = 0.0
+    outset: bool = False  # inset: outwards (O)
     stage: int = 0  # loop cut: 0 = choosing the edge and count, 1 = sliding
     hover_edge: str | None = None
     op_index: int | None = None  # slide: the loop cut op it changes
@@ -1182,7 +1183,7 @@ class EditMode(QObject):
             c = self._project(at[None])[0][0]
             d0 = math.hypot(m.start.x() - c[0], m.start.y() - c[1])
             d1 = math.hypot(pos.x() - c[0], pos.y() - c[1])
-            t = max(0.0, (d0 - d1)) * self._unit_px(at) * fine
+            t = max(0.0, (d1 - d0) if m.outset else (d0 - d1)) * self._unit_px(at) * fine
             if snap:
                 t = round(t * MM) / MM
             m.value = t
@@ -1269,6 +1270,11 @@ class EditMode(QObject):
                 else:
                     self.start("cslide")
                 return True
+        if k == Qt.Key.Key_O and m.kind == "inset":  # Blender's Outset
+            m.outset = not m.outset
+            self.modal_move(m.cursor, Qt.KeyboardModifier.NoModifier)
+            self._label()
+            return True
         if k == Qt.Key.Key_C and m.kind == "bevel":
             m.profile = PROFILE_CYCLE[(PROFILE_CYCLE.index(m.profile) + 1) % len(PROFILE_CYCLE)]
             self._label()
@@ -1420,7 +1426,7 @@ class EditMode(QObject):
                 opts["shape"] = round(m.shape, 3)
             v = float(max(v, 1e-5))
         if m.kind == "inset":
-            opts = {"thickness": float(v)}
+            opts = {"thickness": -float(v) if m.outset else float(v)}
             v = 0.0
         if m.kind in ("rotate", "scale") and m.pivot is not None and self.pivot != "individual" and len(m.targets) > 1:
             opts["pivot"] = [float(x) for x in m.pivot]
@@ -1480,7 +1486,7 @@ class EditMode(QObject):
             text = (f"Bevel {m.profile} R {lengths.words(float(v))} · {seg}{shape}{typed}\n"
                     "wheel: segments · C: profile · Shift+wheel: curve shape")
         elif m.kind == "inset":
-            text = f"Inset {lengths.words(float(v))}{typed}"
+            text = f"{'Outset' if m.outset else 'Inset'} {lengths.words(float(v))}{typed} · O: {'inwards' if m.outset else 'outwards'}"
         else:
             text = f"{m.kind.title()} {lengths.words(float(v), sign=True)}{typed}"
         if self.snap_on:
@@ -1697,7 +1703,7 @@ class EditMode(QObject):
                 self._noted = False
         sel = getattr(w, "sel_layer", None)
         if sel is not None:  # the object panel and marks step aside while Edit mode has its own
-            on = self.mode not in ("edit", "sculpt", "rig", "paint")
+            on = self.mode not in ("edit", "sculpt", "rig", "paint", "parts")
             if sel.enabled != on:
                 sel.enabled = on
                 sel.sync() if on else sel.hide()
@@ -1916,7 +1922,7 @@ class EditMode(QObject):
                         c = s.centre
                         u, w = s.info.get("u"), s.info.get("v")
                         if u is not None and w is not None:
-                            t = float(v)
+                            t = -float(v) if m.outset else float(v)
                             uu = u * max(0.0, 1 - t / max(np.linalg.norm(u), 1e-9))
                             ww = w * max(0.0, 1 - t / max(np.linalg.norm(w), 1e-9))
                             polys.append((np.array([c + uu + ww, c - uu + ww, c - uu - ww, c + uu - ww]), True))

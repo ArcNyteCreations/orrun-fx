@@ -89,7 +89,7 @@ class AreaLayouts:
         e, s, p = w.edit_mode, w.sculpt_mode, w.paint_mode
         held = (e.modal, e._drag, s.stroke, s.adjust, s.joint_drag, p.stroke, p.adjust, getattr(p, "drag", None), w.cut_mode.cut, w.ops.kind)
         return any(x is not None for x in held) or any(
-            getattr(m, "drag", None) is not None for m in (w.rig_mode, w.curve_mode, w.retopo_mode)) or w.ops.box.start is not None
+            getattr(m, "drag", None) is not None for m in (w.rig_mode, w.curve_mode, w.retopo_mode, w.parts_mode)) or w.ops.box.start is not None
 
     # -- a workspace comes --------------------------------------------------------------------------------------------------
     def _wide(self) -> bool:

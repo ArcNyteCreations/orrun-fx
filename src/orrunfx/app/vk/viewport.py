@@ -868,10 +868,6 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._mesh(v, n, base=tuple(float(x) ** (1 / 2.2) for x in m.base_color), model=model,
                        keep=("sphere", (v, n)))
 
-    def traced_field(self):
-        """The LiveField drawn from its bricks right now (every view mode), or None."""
-        return self.overlay_field
-
     def _field_pixel(self) -> float:
         h = self._view_px[1] if hasattr(self, "_view_px") else max(1.0, self.view_height() * self.devicePixelRatioF())
         return 2.0 * np.tan(0.5 * self.camera.fov) / max(1.0, h)
@@ -883,10 +879,15 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._trace(lv, self.object_rgb(lv.node, _rgb("geo.display")), "geo")
         return live is not None
 
+    _places: Any = None  # where the store being traced stands, for the parts of an assembly
+
     def _trace(self, live, display, kind: str, look=None) -> None:
         """Trace one brick store (field_store.LiveField) in the current view mode, or through the film program."""
         from ..field_store import grid_step
 
+        if live.pieces:
+            self._trace_parts(live, display, kind)
+            return
         R, pixel, mode = self.raster, self._field_pixel(), self.shading
         step = grid_step(live)
         if self._film is not None:
@@ -894,23 +895,38 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             if prog == "depth":
                 ext = float(np.max(np.asarray(live.hi) - np.asarray(live.lo)))
                 texel = self._shadow_pixel or 2.0 * ext / max(1, self._film_pass.shadow_n if self._film_pass is not None else 1)
-                R.field(live, base=display, pixel=texel, mode=4,
+                R.field(live, places=self._places, base=display, pixel=texel, mode=4,
                         grid_step=step, state=st, ortho_dir=self._shadow_dir)
             else:
-                R.field(live, base=display, pixel=pixel, mode=3, grid_step=step, state=State(normals=False), look=look)
+                R.field(live, places=self._places, base=display, pixel=pixel, mode=3, grid_step=step, state=State(normals=False), look=look)
             return
         if mode == "xray":
             if self._edges_only:
                 return  # one pass draws every layer and its lines
-            R.field(live, base=self.mode_colour(kind) or display, pixel=pixel, mode=2, line=VM.wire_colour(),
+            R.field(live, places=self._places, base=self.mode_colour(kind) or display, pixel=pixel, mode=2, line=VM.wire_colour(),
                     alpha=VM.XRAY_ALPHA, edge_alpha=min(1.0, 2.0 * VM.XRAY_EDGE_ALPHA), grid_step=step,
                     state=State(blend=True, depth_test=False, depth_write=False))
         elif mode == "wire":
-            R.field(live, base=display, pixel=pixel, mode=1, line=self.mode_colour(kind) or VM.wire_colour(),
+            R.field(live, places=self._places, base=display, pixel=pixel, mode=1, line=self.mode_colour(kind) or VM.wire_colour(),
                     edge_alpha=0.3, grid_step=step)
         else:
             plain = self.mode_colour(kind)  # a view that says something with the colour hides the paint
-            R.field(live, base=plain or display, pixel=pixel, grid_step=step, paint=plain is None)
+            R.field(live, places=self._places, base=plain or display, pixel=pixel, grid_step=step, paint=plain is None)
+
+    def _trace_parts(self, live, display, kind: str) -> None:
+        """An assembly's solids, each at its places, in its material's colour: one draw for all the bolts of a kind."""
+        from ..field_store import shown_parts
+
+        for part, rgb, at in shown_parts(live, self.parts_look, None if self._alone is None else display):  # (the outline's mask is one white)
+            self._places = at
+            try:
+                self._trace(part, rgb, kind)
+            finally:
+                self._places = None
+        if self.parts_core is not None and self.parts_core.node == live.node and self._alone is None and self.shading not in ("wire", "xray"):
+            from ..field_store import CORE_RGB
+
+            self._trace(self.parts_core, CORE_RGB, kind)
 
     def mpm_lives(self) -> list:
         """[(LiveField, colour)] of each shown MPM body's surface (sand, snow, mud as bricks), packed once per frame."""
@@ -1415,6 +1431,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             name = fallback
         m = look.material(name)
         return {"rough": m.roughness, "metallic": m.metallic}
+
+    hurried: Any = staticmethod(lambda: False)  # whether a drag is redrawing the view: Lit then draws at its plain size, with a coarser shadow
+
+    unshadowed: Any = staticmethod(lambda: False)  # whether the sun casts none for now: parts pulled apart to be looked at
 
     def lit_bounds(self):
         b = self.scene_bounds()

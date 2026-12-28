@@ -74,6 +74,7 @@ The table says when each part came in. A later row may take away what an earlier
 | 57 | Terrain nodes in place: *Terrain Base* is *Terrain Land* with new settings (`size` in cells of the land itself, `gravel`, `floors`, `beds`, uneven rock and rain; `levels` and `thermal_iterations` are gone), *Terrain Detail Erode* is *Terrain Erosion* (`terrain_erode`), shapes and splines got `cover`, `levels` (heights) and `hard`; new are *Terrain Sculpt*, *River*, *Sea* and *Real Place* |
 | 58 | Stones on skin and marble in it ([PATTERNS.md](PATTERNS.md)): `characters[].hide` (the pattern's name and the choices made: areas, sizes, copied stones, single stones changed, marble) |
 | 59 | Moving wrinkles of imported faces: `characters[].wrinkles` (`strength`, `regions`, `curves`) |
+| 60 | Building by parts ([PARTS.md](PARTS.md)): the `field_parts` node, whose `parts` holds panels, bolts, ribs and hinges; the bolt, rivet and hole plugs are gone |
 
 ## Node versions
 

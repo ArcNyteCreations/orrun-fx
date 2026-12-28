@@ -34,6 +34,7 @@ struct FieldView {
     float4 look4;  // rgb: snow's light wrap per channel (subsurface), w: 1 when ``rest`` holds rest offsets
     int p_n;  // the paint (paint_view.py): how many stores it is in, 0 for none
     int3 p_pad;
+    StructuredBuffer<float4> places;  // three rows per copy: store to world, a turn and a move (a part of an assembly)
     Texture3D<int> index;
     Texture3D<float4> rest;  // level-0 slots, 4^3 texels each: offset to the material's place at rest (MPM)
     Texture3D<float> atlas;
@@ -176,6 +177,14 @@ float3 smooth_normal(float3 x, float e) {
         W += a[k] * dir[k];
     }
     float bend = abs(sum) / (4.0 * w);
+    if (bend > 0.007) {
+        // a thin sheet: that wide read comes out on its other side, so read as wide along the surface only
+        float3 T = normalize(abs(N.z) < 0.7 ? float3(-N.y, N.x, 0.0) : float3(0.0, -N.z, N.y)), B = cross(N, T);
+        float t0 = sdf_exact(x - w * T), t1 = sdf_exact(x + w * T), b0 = sdf_exact(x - w * B), b1 = sdf_exact(x + w * B);
+        float3 S = normalize(N + (T * (t1 - t0) + B * (b1 - b0)) / (2.0 * w));
+        float over = max(abs(t0 + t1), abs(b0 + b1)) / (2.0 * w);
+        N = normalize(lerp(S, N, smoothstep(0.007, 0.025, over)));
+    }
     if (bend > 0.025) return N;
     W = normalize(W);
     if (dot(W, N) < 0.998)
@@ -564,10 +573,19 @@ float wire_lines(float3 x, float3 N, float3 d, float t) {
     return l;
 }
 
-struct BoxOut { float4 pos : SV_Position; float3 wpos : TEXCOORD0; };
+// The march runs in the store's own place; what the view and the light read is in the world.
+static float3x4 place;  // of the copy being drawn, set first by both stages
+void stand(uint copy) { place = float3x4(V.places[3 * copy], V.places[3 * copy + 1], V.places[3 * copy + 2]); }
+float3 to_world(float3 x) { return mul(place, float4(x, 1.0)); }
+float3 turn_world(float3 v) { return mul((float3x3)place, v); }
+float3 turn_store(float3 v) { return mul(v, (float3x3)place); }
+float3 to_store(float3 x) { return turn_store(x - float3(place[0].w, place[1].w, place[2].w)); }
+
+struct BoxOut { float4 pos : SV_Position; float3 wpos : TEXCOORD0; nointerpolation uint copy : TEXCOORD1; };
 
 [shader("vertex")]
-BoxOut box_vs(uint vid : SV_VertexID) {
+BoxOut box_vs(uint vid : SV_VertexID, uint copy : SV_InstanceID) {
+    stand(copy);
     // the box's 36 corners from the vertex id: face f = vid / 6 (axis f / 2, side f % 2)
     uint f = vid / 6, c = vid % 6;
     const float2 q[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) };
@@ -578,13 +596,14 @@ BoxOut box_vs(uint vid : SV_VertexID) {
     p[(axis + 1) % 3] = q[c].x * side;
     p[(axis + 2) % 3] = q[c].y;
     BoxOut o;
-    o.wpos = lerp(V.lo.xyz, V.hi.xyz, p * 0.5 + 0.5);
+    o.copy = copy;
+    o.wpos = to_world(lerp(V.lo.xyz, V.hi.xyz, p * 0.5 + 0.5));
     o.pos = mul(F.view_proj, float4(o.wpos, 1.0));
     return o;
 }
 
 float depth_of(float3 x) {
-    float4 clip = mul(F.view_proj, float4(x, 1.0));
+    float4 clip = mul(F.view_proj, float4(to_world(x), 1.0));
     return clamp(clip.z / clip.w, 0.0, 1.0);
 }
 
@@ -595,12 +614,14 @@ float3 solid_colour(float3 x, float3 d, float t, float3 base) {
         Paint p = paint_at(x, N);
         if (p.ok) base = p.colour;
     }
+    N = turn_world(N);
     if (F.lighting != 0) return solid_other(F.lighting, view_normal(N), base);
-    return studio(base, N, -d, normalize(F.light.xyz));
+    return studio(base, N, turn_world(-d), normalize(F.light.xyz));
 }
 
 [shader("fragment")]
 DepthTargets field_fs(BoxOut i) {
+    stand(i.copy);
     DepthTargets t;
     float3 o = F.eye.xyz, d = normalize(i.wpos - F.eye.xyz);
     if (F.eye.w > 0.0) {
@@ -611,6 +632,8 @@ DepthTargets field_fs(BoxOut i) {
         d = normalize(V.ortho_dir.xyz);
         o = i.wpos - d * dot(V.hi.xyz - V.lo.xyz, float3(1.0)) * 2.0;
     }
+    o = to_store(o);
+    d = turn_store(d);
     float2 span = slab(o, d);
     if (span.y <= span.x) discard;
     int steps = 0;
@@ -646,9 +669,9 @@ DepthTargets field_fs(BoxOut i) {
                                    float2(3, 7), float2(7, -7) };
             float4 sum = float4(0.0);
             float front = 1e30;
-            float wide = V.pixel * (V.ortho != 0 || F.eye.w > 0.0 ? 1.0 : dot(d, -F.view[2].xyz));  // a pixel, one unit along d
+            float wide = V.pixel * (V.ortho != 0 || F.eye.w > 0.0 ? 1.0 : dot(turn_world(d), -F.view[2].xyz));  // a pixel, one unit along d
             for (int k = 0; k < 8; ++k) {
-                float3 aside = wide / 16.0 * (at[k].x * F.view[0].xyz + at[k].y * F.view[1].xyz), ok = o, dk = d;
+                float3 aside = wide / 16.0 * turn_store(at[k].x * F.view[0].xyz + at[k].y * F.view[1].xyz), ok = o, dk = d;
                 if (V.ortho != 0 || F.eye.w > 0.0) ok += aside;
                 else dk = normalize(d + aside);
                 float2 sk = slab(ok, dk);
@@ -664,7 +687,7 @@ DepthTargets field_fs(BoxOut i) {
             if (sum.w == 0.0) discard;
             float3 x = o + (tt < 0.0 ? tclose : tt) * d;
             t.color = float4(sum.rgb / sum.w, sum.w / 8.0);
-            t.normal = float4(view_normal(facing(crease_normal(x, smooth_normal(x, max(0.5 * cell0, 0.5 * V.pixel * front)), 0.0, -d), -d)),
+            t.normal = float4(view_normal(turn_world(facing(crease_normal(x, smooth_normal(x, max(0.5 * cell0, 0.5 * V.pixel * front)), 0.0, -d), -d))),
                               sum.w > 7.5 ? 1.0 : 0.0);
             if (tt >= 0.0) t.depth = depth_of(x);
             return t;
@@ -689,12 +712,12 @@ DepthTargets field_fs(BoxOut i) {
     float3 N = crease_normal(x, any(N0 != 0.0) ? N0 : smooth_normal(x, e), mode == 0 ? 0.0 : V.pixel * tt, -d);
     float3 Vv = -d;
     N = facing(N, Vv);
-    float3 Nv = view_normal(N);
+    float3 Nv = view_normal(turn_world(N));
     t.normal = float4(Nv, cover > 0.99 ? 1.0 : 0.0);
     if (mode == 1 || mode == 2) {
         float3 acc = float3(0.0);
         float acc_a = 0.0;
-        float3 L0 = normalize(F.light.xyz);
+        float3 L0 = turn_store(normalize(F.light.xyz));
         for (int layer = 0; layer < LAYERS; ++layer) {
             float l = wire_lines(x, N, d, tt);
             float shade = 0.55 + 0.45 * abs(dot(N, L0));
@@ -720,6 +743,10 @@ DepthTargets field_fs(BoxOut i) {
     paint.rough = -1.0;
     if (V.p_n > 0) paint = paint_at(x, N);
     if (paint.ok) base = paint.colour;
+    float3 xs = x;  // from here on in the world
+    x = to_world(x);
+    N = turn_world(N);
+    Vv = turn_world(Vv);
     if (mode == 3) {  // Lit: the film's key light, sky and shadow map, in linear HDR
         float3 Lk = normalize(G.key_dir.xyz);
         float3 albedo = pow(base, float3(2.2));
@@ -728,7 +755,7 @@ DepthTargets field_fs(BoxOut i) {
             rough = V.look.x;
             metallic = 0.0;
             float foot = V.pixel * max(tt, 1e-3);  // the pixel's size here: finer octaves fade out (no shimmer)
-            float3 X = rest_at(x);  // textures in the material's rest place: they move with it
+            float3 X = rest_at(xs);  // textures in the material's rest place: they move with it
             float m = 0.0, wsum = 0.0, s = V.look.y;
             for (int o = 0; o < 3; ++o, s *= 0.25) {
                 float w = smoothstep(2.0 * foot, 4.0 * foot, s) / float(1 << o);
@@ -745,7 +772,7 @@ DepthTargets field_fs(BoxOut i) {
                 float occl = 0.0;
                 for (int k = 1; k <= 4; ++k) {
                     float d = 0.01 * float(k);
-                    occl += max(d - sdf(x + N * d), 0.0) / d * exp2(-float(k));
+                    occl += max(d - sdf(to_store(x + N * d)), 0.0) / d * exp2(-float(k));
                 }
                 t.color = float4(shade_snow(albedo, rough, V.look3.x, V.look4.rgb,
                                             spark_lobe(X, foot, V.look3.z, Ns, normalize(Lk + Vv), rough, N), Ns,
