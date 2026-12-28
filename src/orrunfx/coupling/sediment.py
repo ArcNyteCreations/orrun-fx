@@ -67,13 +67,13 @@ class Sediment:
         b = water.block_bounds()
         if not mpm.n or not water.n:
             return False
-        x = mpm.read("x")[~mpm.gone()]
-        if not len(x):
+        m = mpm.block_bounds()
+        if m is None:
             return False
         if b is None:  # before the water's first call: its particles
             w = water.read("x")
             b = (w.min(0) - 3 * water.dx, w.max(0) + 3 * water.dx)
-        return bool((x.min(0) <= b[1] + reach).all() and (x.max(0) >= b[0] - reach).all())
+        return bool((m[0] <= b[1] + reach).all() and (m[1] >= b[0] - reach).all())
 
     def step(self, mpm, water, h: float) -> int:
         """Run the water ``h`` seconds with the material in it, and give the material what it got."""

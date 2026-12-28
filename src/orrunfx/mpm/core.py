@@ -494,11 +494,9 @@ class MpmCore:
         return (self.read_mat() & GONE) != 0
 
     def block_bounds(self) -> tuple[np.ndarray, np.ndarray] | None:
-        """World box round the material and the cells it touches, or None with none (like the water's, flip/core.py)."""
-        x = self.read("x")[~self.gone()]
-        if not len(x):
-            return None
-        return x.min(0) - 2.0 * self.dx, x.max(0) + 2.0 * self.dx
+        """World box round the particles on the grid, or None with none (all still wait to pour, or fell off)."""
+        x = self.read("x")[~self.gone()] if self.n else np.zeros((0, 3))
+        return (x.min(0), x.max(0)) if len(x) else None
 
     def wake(self, first: int, x: np.ndarray, v: np.ndarray, slot: int, early: np.ndarray) -> None:
         """Let the waiting particles from ``first`` on into the grid in the next ``run``, each ``early`` seconds into it at ``x`` with

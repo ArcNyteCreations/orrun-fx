@@ -70,8 +70,8 @@ def flat_material():
 def test_reverb_time_agrees_with_eyring(flat_material, alpha, scattering, size):
     s = shoebox(flat_material(alpha, scattering), size=size, src=(2, 2, 1.6), lis=(size[0] - 2, size[1] - 2, 1.5))
     est = estimate.room(s, air=False)["eyring_s"][1]
-    ir = bake(s, rays=16384, air_absorption=False)[0]
-    t30 = metrics.decay(ir.mono, FS, 1000)["t30_s"]
+    # The rays are random, and walls that hardly scatter ring 1.19 to 1.23 times as long as Eyring says: one bake in many passed 1.25
+    t30 = float(np.median([metrics.decay(bake(s, rays=16384, air_absorption=False)[0].mono, FS, 1000)["t30_s"] for _ in range(3)]))
     assert t30 == pytest.approx(est, rel=0.25), (t30, est)
 
 
