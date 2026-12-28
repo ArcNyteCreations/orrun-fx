@@ -181,7 +181,8 @@ def test_the_render_panel_starts_a_render_and_says_where_it_went(app, win, monke
     app.processEvents()
     began = []
     monkeypatch.setattr(w._final(), "start", lambda frames=None: began.append(w.engine.scene.render.width) or True)
-    p.width_box.setValue(640)  # typed, not applied: Render uses it
+    p.form.rows["width"].editor.setValue(640)
+    p.form.rows["width"].editor.editingFinished.emit()  # as Return or the click on Render does
     p.box.image.click()
     assert began == [640]
     w._final().jobs, w._final().spp = [{"frame": 1}, {"frame": 2}], 10

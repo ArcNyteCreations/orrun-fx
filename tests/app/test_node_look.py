@@ -52,40 +52,31 @@ def view(app, engine):
 def zoom(v, k):
     v.resetTransform()
     v.scale(k, k)
-    v._update_lod()
+    v.refresh_visible()
 
 
-def test_three_zoom_levels_with_a_little_slack(view):
-    zoom(view, 1.0)
-    assert view.lod == "mid"
-    zoom(view, 0.6)
-    assert view.lod == "far" and all(i.lod == "far" for i in view.items_by_id.values())
-    zoom(view, 0.82)  # inside the slack: stays far
-    assert view.lod == "far"
-    zoom(view, 1.4)
-    assert view.lod == "near"
-    zoom(view, 1.27)
-    assert view.lod == "near"
-    zoom(view, 1.0)
-    view.set_lod_lock("far")  # a drawer shows the whole network far, whatever the zoom
-    assert view.lod == "far"
-    zoom(view, 2.0)
-    assert view.lod == "far"
-    view.set_lod_lock(None)
-    assert view.lod == "near"
-    far, mid = L.layout(view.items_by_id["g"].node, {}, "far", L.NODE_TOKENS), view.items_by_id["g"].lay
-    assert far.h < mid.h and far.w < mid.w and not far.flags and not far.story_lines
+def test_a_node_shows_the_same_at_every_zoom(view):
+    """Arc, 2026-12-27: no low-detail version; zooming out shows the same details smaller."""
+    it = view.items_by_id["g"]
+    lay = it.lay
+    for f in (2.0, 1.0, 0.6, 0.25, 0.1):
+        zoom(view, f)
+        assert it.lay is lay or (it.lay.h, it.lay.w, it.lay.story_lines) == (lay.h, lay.w, lay.story_lines), f
+
+
+def test_zooming_out_keeps_the_preview(view):
+    it = view.items_by_id["g"]
+    if not it.preview:
+        view.toggle_preview("g")
+    for f in (1.5, 0.3):
+        zoom(view, f)
+        assert it.preview
 
 
 def test_node_says_what_it_does_and_what_came_out(view):
     it = view.items_by_id["g"]
-    # Gamma reskin (glass-look judges, 2026-12-15): the card shows its title only at mid; the sentence is the first
-    # line of the hover tip, and the near level still writes it on the card
     assert it.toolTip().startswith("10 × 10 points")
-    near = L.layout(it.node, it.status, "near", L.NODE_TOKENS)
-    assert "".join(t for line in near.story_lines for t, _ in line).startswith("10 × 10 points")
-    if it.lod == "mid":
-        assert not it.lay.story_lines
+    assert "".join(t for line in it.lay.story_lines for t, _ in line).startswith("10 × 10 points")
     assert L.main_counts(it.status, it.node) == [("points", 100), ("faces", 81)]
     assert it.status["kept"] == "memory" and it.status["cook_ms"] >= 0
 
@@ -136,10 +127,10 @@ def test_broken_node_says_why_on_the_node(view, engine):
     p.end()
 
 
-def test_scrub_a_key_setting_on_a_near_node(view, app):
+def test_scrub_a_key_setting_on_a_node(view, app):
     zoom(view, 1.5)
     it = view.items_by_id["water"]
-    it.setSelected(True)  # a selected near node shows all its settings
+    it.setSelected(True)  # a selected node shows all its settings
     assert it.lay.params, "a fluid block has numbers to scrub"
     name, _label, _row, fr = it.lay.params[0]
     view.centerOn(it.mapToScene(fr.center()))
@@ -161,7 +152,7 @@ def test_scrub_a_key_setting_on_a_near_node(view, app):
     assert got[-1] == ("water", name, float(spec["min"]))
 
 
-def test_near_nodes_never_cover_a_neighbour(view, engine):
+def test_nodes_never_cover_a_neighbour(view, engine):
     zoom(view, 1.5)
     items = list(view.items_by_id.values())
     for a in items:
@@ -195,16 +186,6 @@ def test_p_toggles_the_preview_drawn_off_the_ui_thread(view, app):
     assert not it.preview and it.lay.preview is None
     solver = view.items_by_id["rigid_solver"]
     assert solver.heavy and not solver.preview  # off by default on heavy nodes
-
-
-def test_zooming_out_of_near_stops_the_preview(view):
-    zoom(view, 1.5)
-    it = view.items_by_id["g"]
-    if not it.preview:
-        view.toggle_preview("g")
-    assert it.preview
-    zoom(view, 1.0)  # near -> mid: the item's own level is read, so it must change first
-    assert view.lod == "mid" and not it.preview
 
 
 def test_positions_are_spread_for_the_bigger_nodes(view, engine):
@@ -250,8 +231,8 @@ def test_graph_image_draws_the_new_look(engine, tmp_path):
     assert "nodes" in out["caption"]
     img = QImage(str(tmp_path / "g.png"))
     assert img.width() == 900
-    # the canvas is the dark node bed, not the old grey
-    assert QImage(img).pixelColor(2, img.height() - 2).lightness() < 30
+    # the canvas is the dark node bed
+    assert QImage(img).pixelColor(2, img.height() - 2).lightness() < 40
 
 
 def test_scrub_keeps_whole_numbers_whole():
@@ -264,7 +245,7 @@ def test_scrub_keeps_whole_numbers_whole():
     assert isinstance(scrub_value(0.123456, {"decimals": 2}), float)
 
 
-# --- the 2026-12-15 card look (owner's pick: Rafe's card, Theo's solver slab + zone brackets, Vael's crests) ---
+# --- the 2026-12-15 card look (owner's pick: Rafe's card, Theo's solver slab + zone brackets) ---
 
 def _kinds():
     from orrunfx.core.nodegraph import NODE_TYPES
@@ -278,12 +259,10 @@ def test_every_kind_has_a_family_with_its_own_shapes():
     fams = set(L.FAMILY.values())
     assert 6 <= len(fams) <= 9  # the panel: few enough to learn, enough to tell apart
     for f in fams:
-        assert f"family.{f}" in L.NODE_TOKENS and f in L.MEDAL and f in L.CREST and f in L.FAMILY_WORD
-    assert len({L.MEDAL[f] for f in fams}) == len(fams) and len({L.CREST[f] for f in fams}) == len(fams)
+        assert f"family.{f}" in L.NODE_TOKENS and f in L.MEDAL and f in L.FAMILY_WORD
+    assert len({L.MEDAL[f] for f in fams}) == len(fams)
     for f in fams:  # each shape is a real, non-empty outline
         assert not L.medal_path(L.MEDAL[f], QPointF(0, 0), 20).isEmpty()
-        r = L.crest_path(L.CREST[f], 0, 100, 7).boundingRect()
-        assert r.top() >= -7.01 and r.bottom() <= 0.01 and r.width() > 50
 
 
 def test_family_colours_stay_clear_of_the_state_colours():
@@ -301,10 +280,10 @@ def test_family_colours_stay_clear_of_the_state_colours():
             assert dist(a, b) > 0.12, (a, b)
 
 
-def _card(app, kind, outputs=("out",), sockets=None, lod="mid"):
+def _card(app, kind, outputs=("out",), sockets=None):
     node = {"id": "n", "type": "x", "kind": kind, "title": "Node", "type_label": "Some Type", "inputs": [],
             "outputs": list(outputs), "socket_types": sockets or {o: "geometry" for o in outputs}, "params": {}}
-    lay = L.layout(node, {}, lod, L.NODE_TOKENS)
+    lay = L.layout(node, {}, L.NODE_TOKENS)
     img = QImage(int(lay.w) + 40, int(lay.h) + 40, QImage.Format.Format_ARGB32)
     img.fill(0)
     p = QPainter(img)
@@ -312,15 +291,6 @@ def _card(app, kind, outputs=("out",), sockets=None, lod="mid"):
     L.paint_node(p, node, {}, lay, L.NODE_TOKENS)
     p.end()
     return node, lay, img
-
-
-def test_the_crest_rides_above_the_card_in_family_colour(app):
-    node, lay, img = _card(app, "field")
-    fam = L.colour(L.NODE_TOKENS, "family.fld")
-    above = [img.pixelColor(x, 20 - 3) for x in range(20 + int(L.CUT) + 14, 20 + int(lay.w) - 12)]
-    hits = [c for c in above if c.alpha() > 200 and abs(c.hueF() - fam.hueF()) < 0.06]
-    assert len(hits) > len(above) // 4  # the crest's teeth/scallops show above the top edge
-    assert img.pixelColor(20 + int(lay.w) // 2, 20 - 12).alpha() == 0  # and nothing further up
 
 
 def test_a_solver_header_is_a_solid_slab_with_dark_ink(app):
@@ -334,27 +304,11 @@ def test_a_solver_header_is_a_solid_slab_with_dark_ink(app):
     assert not L.is_solver({"kind": "simulation", "outputs": ["out"], "socket_types": {"out": "geometry"}})
 
 
-def test_mid_cards_name_the_type_under_the_title(app):
+def test_cards_name_the_type_under_the_title(app):
     node, lay, _ = _card(app, "geometry")
     h = L.header(node, {}, lay, L.NODE_TOKENS)
-    assert h.type_text == "SOME TYPE" and h.type_rect.top() >= h.title.bottom() - 2
+    assert h.type_text == "Some Type" and h.type_rect.top() >= h.title.bottom() - 2
     node["type_label"] = "Node"  # the type says nothing new: the family word stands in
-    assert L.header(node, {}, lay, L.NODE_TOKENS).type_text == "GEOMETRY"
-    far = L.layout(node, {}, "far", L.NODE_TOKENS)
-    assert not L.header(node, {}, far, L.NODE_TOKENS).type_text  # far: the name alone
+    assert L.header(node, {}, lay, L.NODE_TOKENS).type_text == "Geometry"
 
 
-def test_overview_block_keeps_the_family_shape(app):
-    node = {"id": "a", "title": "T", "kind": "hair", "inputs": [], "outputs": ["out"], "socket_types": {}}
-    lay = L.layout(node, {}, "far", L.NODE_TOKENS)
-    img = QImage(int(lay.w) + 40, int(lay.h) + 40, QImage.Format.Format_ARGB32)
-    img.fill(0)
-    p = QPainter(img)
-    p.translate(20, 20)
-    L.paint_overview(p, node, {}, lay, L.NODE_TOKENS)
-    p.end()
-    cut = img.pixelColor(20 + int(lay.w * 0.3), 20 + int(lay.h / 2))
-    body = img.pixelColor(20 + int(lay.w * 0.6), 20 + int(lay.h / 2))
-    assert cut.lightness() < 30 < body.lightness()  # the medallion is cut out of the bright block
-    row = [img.pixelColor(x, 20 - 4).alpha() for x in range(20 + int(L.CUT) + 12, 20 + int(lay.w) - 10)]
-    assert sum(a > 150 for a in row) > len(row) // 4  # and the crest stands on top

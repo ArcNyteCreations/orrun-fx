@@ -101,16 +101,14 @@ def test_render_tab_edits_the_scene_render_settings_in_one_undo_step(win, app):
     body = st.drawers["Render"].body
     assert (body is panel or body.isAncestorOf(panel)) and panel.isVisible()
     before = w.engine.scene.render.spp
-    panel.spp_box.setValue(before + 7)
-    panel.apply_btn.click()
+    row = panel.form.rows["spp"]
+    row.editor.setValue(before + 7)
+    row.editor.editingFinished.emit()
     _settle(app)
-    assert w.engine.scene.render.spp == before + 7 and panel.isVisible()  # Apply keeps the panel open
+    assert w.engine.scene.render.spp == before + 7 and panel.isVisible()
     w.undo()
     _settle(app, 10)
-    assert w.engine.scene.render.spp == before and panel.spp_box.value() == before  # the panel follows the undo
-    panel.spp_box.setValue(before + 3)
-    panel.revert_btn.click()
-    assert panel.spp_box.value() == before
+    assert w.engine.scene.render.spp == before and row.editor.value() == before  # the panel follows the undo
 
 
 def test_jobs_chip_hides_when_idle_and_lists_a_cook(win, app):

@@ -1084,11 +1084,17 @@ def a_benches(r, w):
         w._sync_jobs()
         if st.jobs_btn.isVisible():
             st.jobs_menu().close()
-    elif op == "render":  # the right stack's Render tab: edit, Apply (one undo step) or Revert
+    elif op == "render":  # the Render page: a setting changes, or goes back to its default
         p = getattr(w, "render_panel", None)
         if p is not None and p.isVisible():
-            p.spp_box.setValue(r.randint(1, 256))
-            (p.apply_btn if r.random() < 0.5 else p.revert_btn).click()
+            row = p.form.rows[r.choice(["spp", "exposure", "motion_blur", "width"])]
+            if r.random() < 0.3:
+                row.on_set(row.p.key, None)
+            elif row.p.kind == "bool":
+                row.editor.click()
+            elif row.editor.isEnabled():
+                row.editor.setValue(r.uniform(-2, 2) if row.p.kind == "float" else r.randint(16, 256))
+                row.editor.editingFinished.emit()
     elif op == "view_render":  # the render window's look and zoom (its keys and layers: tests/app/test_render_view.py)
         v = getattr(w, "render_view", None)
         if v is not None:

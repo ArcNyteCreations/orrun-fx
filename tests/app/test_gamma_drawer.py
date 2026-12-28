@@ -222,7 +222,7 @@ def test_panels_come_out_of_the_bottom_arm_and_the_sidebar_stays_beside_them(wid
     arm = st.view_l.arm_rect().toRect().translated(st.view_l.pos())
     assert d.is_open and st.side_on() and st.sidebar.isVisible()
     assert d.geometry().bottom() + 1 == st.strip_y(), "it ends at the strip of buttons, which never moves"
-    assert d.geometry().top() == arm.top() and arm.contains(d.geometry()), "the arm's own edge is up: one piece of glass"
+    assert d.geometry().top() == arm.top() and arm.contains(d.geometry()), "the arm's own edge is up: one piece"
     assert arm.left() == MARGIN == d.geometry().left(), "almost in the corner"
     side = st.sidebar.geometry().translated(st.view_l.pos())
     assert not d.geometry().intersects(side), "the settings are never covered"
@@ -380,7 +380,7 @@ def test_play_and_the_range_are_shown_once(wide, app):
         assert w.stage.play_btn.isVisible()
 
 
-def test_a_workspace_switch_leaves_no_empty_glass_and_each_keeps_its_panels(wide, app):
+def test_a_workspace_switch_leaves_no_empty_panel_and_each_keeps_its_panels(wide, app):
     """Judge, 2026-12-25: Texturing kept a raised, empty arm for seconds, and the split was gone on the way back."""
     w, st = wide, wide.stage
     w._stage_verb("Model")

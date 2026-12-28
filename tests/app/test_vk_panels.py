@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Vulkan viewport draws the Stage's glass and the Qt widgets on it (vk/chrome.py, vk/glass.py) and its labels
+"""The Vulkan viewport draws the Stage's panels, Qt widgets over a native canvas (vk/chrome.py, vk/pictures.py), and its labels
 with GPU text (vk/text.py). Runs on lavapipe (software Vulkan) in CI; the 4090 gate times it."""
 
 import numpy as np
@@ -9,6 +9,8 @@ pytest.importorskip("slangpy")
 from PySide6.QtCore import QPointF, QRectF, Qt  # noqa: E402
 from PySide6.QtGui import QColor, QFont, QImage, QPainter  # noqa: E402
 from PySide6.QtWidgets import QApplication, QLabel, QPushButton, QVBoxLayout  # noqa: E402
+
+from orrunfx.app.theme import TOKENS  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -32,30 +34,21 @@ def _settle(app, n: int = 6) -> None:
         app.processEvents()
 
 
-def _lum(rgb) -> np.ndarray:
-    c = np.asarray(rgb, np.float64) / 255.0
-    lin = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
-    return lin @ np.array([0.2126, 0.7152, 0.0722])
-
-
 def _panel(vk_app):
     from orrunfx.app.stage.components import PanelFrame
-    from orrunfx.app.stage.paint import Backdrop
     from orrunfx.app.vk.viewport import VulkanViewport
 
     vp = VulkanViewport()
     vp.resize(400, 300)
     vp.show()
-    bd = Backdrop(vp)
-    f = PanelFrame("drawer", vp)
+    f = PanelFrame(vp)
     f.setGeometry(40, 40, 240, 180)
-    f.backdrop = bd
     lay = QVBoxLayout(f)
     lay.setContentsMargins(14, 14, 14, 14)
     lab = QLabel("Density 1.25")
     lab.setStyleSheet("color: #e6eaf0")
     lay.addWidget(lab)
-    inner = PanelFrame("chrome", f)
+    inner = PanelFrame(f)
     inner.setMinimumHeight(70)
     lay.addWidget(inner)
     btn = QPushButton("Bake", inner)
@@ -65,21 +58,17 @@ def _panel(vk_app):
     return vp, f, lab, btn
 
 
-def test_stage_glass_and_its_widgets_are_drawn_in_the_frame(vk_app):
-    """A glass panel over the view: its glass (the panel and the one nested in it) is drawn by the GPU, its words
-    and buttons on top; an idle view captures nothing again, a change captures that panel once."""
+def test_stage_panels_and_their_widgets_are_drawn_in_the_frame(vk_app):
+    """A panel over the view is drawn into the frame with its words and buttons, opaque and where it lies; an idle view
+    captures nothing again, a change captures that panel once."""
     vp, f, lab, _btn = _panel(vk_app)
-    en = vp.chrome.entries[f]
-    assert [s["tier"] for s in en.shapes] == ["drawer", "chrome"]
-    nested = np.asarray(en.shapes[1]["points"])
-    assert nested[:, 1].min() > 20  # the nested glass sits under the label, in the panel's own pixels
-    bare, glass = _rgb(vp.render_to_image()), _rgb(vp.render_to_image(chrome=True))
-    out = np.abs(glass - bare).sum(-1) > 12
-    assert out[60:200, 60:260].mean() > 0.9  # the panel covers its rect
-    assert out[260:, :].mean() < 0.01 and out[:, 300:].mean() < 0.01  # and nothing else
-    rim = glass[41, 80:200].mean()
-    assert rim > glass[70, 80:200].mean() + 10  # the lit top rim is brighter than the glass under it
-    assert (glass[80:102, 50:130].max(-1) > 170).sum() > 20  # the label's light words are drawn on the glass
+    bare, got = _rgb(vp.render_to_image()), _rgb(vp.render_to_image(chrome=True))
+    assert vp._pictures.last["pictures"] == 1 and vp._pictures.last["picture_px"] >= 240 * 180
+    want = QColor(TOKENS["bg.panel"])
+    assert np.abs(got[42:50, 60:260] - [want.red(), want.green(), want.blue()]).max() <= 1  # the panel's own gray, whatever is behind
+    same = np.abs(got - bare).sum(-1) == 0
+    assert same[230:, :].all() and same[:, 290:].all() and same[:30].all()  # and nothing outside it
+    assert (got[45:120, 50:200].max(-1) > 170).sum() > 20  # the label's light words
     before = vp.chrome.captures
     _settle(vk_app, 10)
     assert vp.chrome.captures == before  # idle: nothing captured again
@@ -111,7 +100,7 @@ def test_a_change_painted_in_the_canvas_own_pass_is_still_captured(vk_app):
     vp.close()
 
 
-def test_widgets_on_the_glass_stay_real_qt_widgets(vk_app):
+def test_widgets_on_the_panels_stay_real_qt_widgets(vk_app):
     """Clicks, focus and screen readers reach the real widgets: the native surface lets the mouse through and sits
     under them."""
     from PySide6.QtGui import QAccessible
@@ -127,39 +116,6 @@ def test_widgets_on_the_glass_stay_real_qt_widgets(vk_app):
     acc = QAccessible.queryAccessibleInterface(btn)
     assert acc is not None and acc.text(QAccessible.Name) == "Bake"
     vp.close()
-
-
-@pytest.mark.parametrize("shot", [(255, 255, 255), (0, 0, 0), (128, 128, 128), (40, 160, 255), (255, 140, 20)])
-def test_text_on_glass_keeps_4_5_to_1_over_any_shot(vk_app, shot):
-    """The judges' contrast test: the bed under the words (frost thickened by the GPU luminance probe) keeps the
-    value text (#e6eaf0) at WCAG AA over white, black, grey and a bright fluid."""
-    import slangpy as spy
-
-    from orrunfx.app.glass_tokens import BED_ALPHA
-    from orrunfx.app.vk.glass import GlassCompositor, GlassLayer, GlassShape
-
-    vp = None
-    from orrunfx.app.vk.surface import render_device
-
-    _, dev = render_device()
-    w, h = 160, 120
-    U = spy.TextureUsage
-    img = np.zeros((h, w, 4), np.uint8)
-    img[..., :3], img[..., 3] = shot, 255
-    tex = dev.create_texture(format=spy.Format.rgba8_unorm, width=w, height=h, data=img,
-                             usage=U.render_target | U.shader_resource | U.copy_source)
-    pts = np.float32([(18, 8), (150, 8), (150, 104), (140, 114), (8, 114), (8, 18)])
-    g = GlassCompositor(dev)
-    enc = dev.create_command_encoder()
-    g.compose(enc, tex, [GlassLayer([GlassShape(pts, "drawer", key="t")])])
-    dev.submit_command_buffer(enc.finish())
-    dev.wait()
-    out = tex.to_numpy().reshape(h, w, 4)[30:90, 40:120, :3]
-    lum = _lum(out).max()
-    text = _lum([230, 234, 240])
-    assert (text + 0.05) / (lum + 0.05) >= 4.5, (shot, lum)
-    assert BED_ALPHA[0] < BED_ALPHA[1]
-    del vp
 
 
 def _qt_text(w, h, draw) -> np.ndarray:
@@ -200,7 +156,7 @@ def test_gpu_text_matches_qt_at_small_sizes_and_stays_sharp_large(vk_app):
     big = QFont()
     big.setPixelSize(40)
 
-    def words(p, f=small, text="Shader Check: Glass, Metal 1.25 m"):
+    def words(p, f=small, text="Shader Check: Gold, Metal 1.25 m"):
         p.setFont(f)
         p.setPen(QColor("#e6eaf0"))
         p.drawText(QRectF(6, 4, 380, 60), Qt.AlignLeft | Qt.AlignTop, text)

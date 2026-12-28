@@ -1,10 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The frame round the shot (owner's layout, 2026-12-23; docs/plans/two-ls-and-basics.md, part A).
 
-Top left: one glass L with the workspaces in whole words along the top and the tools as icons down the left. Bottom
-right: one glass L, thin along the bottom and thick up the right edge, where the object list and the settings live. In
-the view: bare controls with no panel behind them. Also the centre-third rule, focus order, 200 % zoom, forced colours,
-and the glass and the bare text holding up over a bright, busy shot."""
+Top left: one L with the workspaces in whole words along the top and the tools as icons down the left. Bottom
+right: one L, thin along the bottom and thick up the right edge, where the object list and the settings live. In
+the view: bare controls with no panel behind them. Also the centre-third rule, focus order, 200 % zoom, forced colours, and the bare text holding up over a busy shot."""
 
 import pytest
 from orrunfx_testing import wait_until
@@ -16,7 +15,7 @@ from PySide6.QtWidgets import QApplication, QToolButton, QWidget
 from orrunfx.app import theme as T
 from orrunfx.app.main_window import MainWindow, shadings
 from orrunfx.app.stage.components import StageButton
-from orrunfx.app.stage.paint import inset_polygon, l_points, luminance, paint_panel, polygon_path
+from orrunfx.app.stage.paint import l_points, luminance, polygon_path
 from orrunfx.app.stage.hud import halo_text
 from orrunfx.app.stage.window import GROUPS
 
@@ -59,37 +58,12 @@ def _region(widget) -> QRegion:
     return r.translated(widget.pos())
 
 
-def test_l_outline_cuts_only_top_left_and_bottom_right():
-    """Both Ls: every 45 degree edge faces top left or bottom right (bible: chamfers TL + BR only)."""
-    for corner in ("tl", "br"):
-        pts = l_points(600, 300, corner, 48, 46, 18)
-        diag = 0
-        for i, a in enumerate(pts):
-            b = pts[(i + 1) % len(pts)]
-            dx, dy = b.x() - a.x(), b.y() - a.y()
-            if abs(dx) > 1e-6 and abs(dy) > 1e-6:
-                diag += 1
-                assert abs(abs(dx) - abs(dy)) < 1e-6, "cuts are 45 degrees"
-                # clockwise: up-right = a top-left facet, down-left = a bottom-right facet; never the other two
-                assert (dx > 0 and dy < 0) or (dx < 0 and dy > 0), (corner, a, b)
-        assert diag == 4  # the outer corner, both ends and the inner corner
-        path = polygon_path(pts)
-        if corner == "tl":
-            assert path.contains(QPointF(300, 20)) and path.contains(QPointF(20, 200))
-            assert not path.contains(QPointF(300, 200)), "the inside of the L is the shot"
-        else:
-            assert path.contains(QPointF(300, 280)) and path.contains(QPointF(580, 100))
-            assert not path.contains(QPointF(300, 100))
-
-
-def test_inset_polygon_keeps_the_shape():
-    sq = [QPointF(0, 0), QPointF(10, 0), QPointF(10, 10), QPointF(0, 10)]
-    got = [(round(p.x(), 6), round(p.y(), 6)) for p in inset_polygon(sq, 1)]
-    assert got == [(1, 1), (9, 1), (9, 9), (1, 9)]
-    pts = l_points(400, 200, "tl", 48, 46, 18)
-    inner = polygon_path(inset_polygon(pts, 3))
-    outer = polygon_path(pts)
-    assert all(outer.contains(p) for p in inset_polygon(pts, 3)) and inner.boundingRect().width() < 400
+def test_l_outline_leaves_the_shot_open():
+    for corner, bar, leg, shot in (("tl", (300, 20), (20, 200), (300, 200)), ("br", (300, 280), (580, 100), (300, 100))):
+        path = polygon_path(l_points(600, 300, corner, 48, 46), 4)
+        assert path.contains(QPointF(*bar)) and path.contains(QPointF(*leg))
+        assert not path.contains(QPointF(*shot)), "the inside of the L is the shot"
+        assert path.boundingRect() == QRectF(0.5, 0.5, 599, 299)
 
 
 SIZES = [(1366, 768), (1600, 900), (1920, 1080), (2560, 1440), (3840, 2160)]
@@ -118,7 +92,7 @@ def test_two_ls_hold_everything_at_every_size(app, size):
             assert b.isVisible() and ml.leg.rect().contains(b.geometry())
             assert not b.text() and not b.icon().isNull() and b.toolTip() and b.accessibleName()
         assert ml.leg_w <= 46 * st._leg_cols + 8, "the left column is one icon wide"
-        # bottom right: one piece of glass, thin along the bottom, thick up the right edge to the window's top
+        # bottom right: one piece, thin along the bottom, thick up the right edge to the window's top
         assert vl.geometry().right() == v.width() - 9 and vl.geometry().bottom() == v.height() - 9 and vl.y() == 8
         assert vl.arm_h < 60 and vl.leg_w >= 300 and vl.leg_w <= v.width() // 2
         for w in (*[b for b in st.drawer_buttons.values() if b.isVisible()], *st.transport.values(), st.ruler):
@@ -380,40 +354,9 @@ def test_ruler_scrubs_and_view_modes_switch_the_view(wide, app):
 
 
 def test_frameless_view_fills_the_window(wide):
-    """No viewport frame: the shot runs edge to edge under the glass."""
+    """No viewport frame: the shot runs edge to edge under the panels."""
     v = wide.viewport
     win = wide.centralWidget()
     assert v.width() >= win.width() - 2 and v.height() >= win.height() - 2
 
 
-def test_glass_text_bed_holds_over_a_bright_busy_shot(app):
-    """Rafe's re-judge: prove the frost over a bright, busy region. White and saturated noise behind the L: the
-    text bed under the words stays dark enough for the label colour at 4.5:1 (the plain-tint fallback too)."""
-    import numpy as np
-
-    T.use_theme("stage")
-    try:
-        rng = np.random.default_rng(3)
-        w, h = 640, 320
-        noise = rng.integers(0, 256, (h // 4, w // 4, 3), dtype=np.uint8)
-        noise[::2, ::2] = 255  # pure white cells in the mix
-        rgba = np.dstack([noise, np.full(noise.shape[:2], 255, np.uint8)]).copy()
-        shot = QImage(rgba.data, w // 4, h // 4, (w // 4) * 4, QImage.Format_RGBA8888).copy()
-        pts = l_points(w, h, "tl", 48, 46, 18)
-        text = QColor(T.TOKENS["text.value"])
-        for behind in ((shot, QRectF(0, 0, shot.width(), shot.height())), None):
-            img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
-            img.fill(QColor("#ffffff"))  # a white shot under it as well
-            p = QPainter(img)
-            paint_panel(p, QRectF(0, 0, w, h), "chrome", behind=behind, shape=pts, band=3.0)
-            p.end()
-            bed = polygon_path(inset_polygon(pts, 5))
-            worst = 0.0
-            for y in range(6, h - 6, 3):
-                for x in range(6, w - 6, 3):
-                    if bed.contains(QPointF(x, y)):
-                        worst = max(worst, luminance(QColor(img.pixel(x, y))))
-            ratio = (luminance(text) + 0.05) / (worst + 0.05)
-            assert ratio >= 4.5, f"text on the bed is {ratio:.2f}:1 ({'blur' if behind else 'plain tint'})"
-    finally:
-        T.use_theme("classic")

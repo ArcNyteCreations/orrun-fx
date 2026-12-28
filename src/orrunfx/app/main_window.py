@@ -1068,7 +1068,7 @@ class MainWindow(QMainWindow):
         from PySide6.QtGui import QDesktopServices
 
         self.help_actions = [A(text, self.show_quick_start, None, None, tip="First steps and keys, here in the app")
-                             if text == "Quick start" else
+                             if text == "Quick Start" else
                              A(text, lambda _=False, u=url: QDesktopServices.openUrl(QUrl(u)), None, None,
                                tip=f"Open {text.lower()} in the browser") for text, url in SS.LEARN]
         self.act_start_screen = A("Start Screen", lambda: self.show_start_screen(), None, "file_new",
@@ -11516,12 +11516,12 @@ class MainWindow(QMainWindow):
         # under the test X server a click into a submenu of this menu was lost; File keeps the submenu too.)
         # a drawn heading: Qt's addSection shows only a line in this style, so the templates read as menu
         # items with no title (judges 12-13)
-        head = QLabel("NEW FROM TEMPLATE")
+        head = QLabel("New from Template")
         head.setObjectName("menuHeading")
-        head.setStyleSheet(f"color: {TOKENS['text.faint']}; font-size: {TOKENS['size.xs']}px; letter-spacing: 1px; "
+        head.setStyleSheet(f"color: {TOKENS['text.faint']}; font-size: {TOKENS['size.xs']}px; "
                            f"padding: {TOKENS['space.1']}px {TOKENS['space.3']}px;")
         heading = QWidgetAction(m)
-        heading.setText("New from template")  # what dump_ui and screen readers read
+        heading.setText("New from Template")  # what dump_ui and screen readers read
         heading.setDefaultWidget(head)
         heading.setEnabled(False)
         m.addAction(heading)

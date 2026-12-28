@@ -51,8 +51,8 @@ FOCUS = (("fx", "Effects", "Layout", None),
 MAX_RECENT = 6
 PLACE_SIZE = (84, 56)  # a place's picture, pixels
 DOCS = "https://github.com/ArcNyteCreations/orrun-fx/blob/main/docs/"
-LEARN = (("Quick start", DOCS + "../README.md"), ("AI agents (optional)", DOCS + "AGENTS.md"),
-         ("Interface and shortcuts", DOCS + "UI_DESIGN.md"))  # fmt: skip
+LEARN = (("Quick Start", DOCS + "../README.md"), ("AI Agents (Optional)", DOCS + "AGENTS.md"),
+         ("Interface and Shortcuts", DOCS + "UI_DESIGN.md"))  # fmt: skip
 
 
 @dataclass
@@ -395,13 +395,13 @@ class StartScreen(QWidget):
         right.addSpacing(10)
         right.addWidget(self._heading("Learn"))
         # link buttons, as wide as their words: a QLabel link spanned the column, so a click on the row (or the
-        # centre that dump_ui reports) missed the words and did nothing (judges 12-13, "Quick start")
+        # centre that dump_ui reports) missed the words and did nothing (judges 12-13, "Quick Start")
         self.learn_links: dict[str, QPushButton] = {}
         for text, url in LEARN:
             a = QPushButton(text)
             a.setObjectName("link")
             a.setCursor(Qt.PointingHandCursor)
-            if text == "Quick start":  # stays in the app
+            if text == "Quick Start":  # stays in the app
                 a.setToolTip("First steps and keys, here in the app")
                 a.clicked.connect(lambda _=False: self.quickStart.emit())
             else:

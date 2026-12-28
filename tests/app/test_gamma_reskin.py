@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Gamma Qt reskin (glass-look judges, 2026-12-15, items 1, 4 and 5).
-
-One Qt style paints every stock control from the glass tokens (no stylesheet boxes), menus have one top-left cut,
-mono shortcuts and 32 px rows, buttons with short words use tracked capitals, the top bar is joined strips, the
-edit box is one two-tone row per value, and node cards show their title only with neutral wires."""
+"""The Qt style: it paints every stock control from the theme tokens (no stylesheet boxes), menus have 32 px rows, a
+focused field wears an amber ring, and wires stay neutral until something flows."""
 
 import pytest
 from PySide6.QtCore import QPoint, QPointF, QRect, QSize
@@ -11,7 +8,6 @@ from PySide6.QtGui import QColor, QImage, QPainter, QPainterPath
 from PySide6.QtWidgets import (QApplication, QDoubleSpinBox, QMenu, QPushButton, QStyle, QStyleOptionMenuItem,
                                QWidget)
 
-from orrunfx.app import glass_tokens as G
 from orrunfx.app import theme as T
 from orrunfx.render import node_look as L
 
@@ -59,18 +55,7 @@ def test_strip_keeps_colours_fonts_and_spacing():
     assert "QLabel#y { background: blue; }" in out and "image: none" in out
 
 
-def test_caps_only_for_short_words(app):  # makes a QWidget: needs the app even when it runs first (#447)
-    from orrunfx.app.stage.gamma_style import wants_caps
-
-    assert wants_caps("Frame All", None) and wants_caps("Add", None)
-    assert not wants_caps("format1-houdini-core.orrun", None)
-    assert not wants_caps("Clay Strips on Muscle new layer", None)  # a sentence or a long name
-    w = QWidget()
-    w.setProperty("caps", False)
-    assert not wants_caps("Add", w)
-
-
-def test_menu_has_one_cut_mono_keys_and_32px_rows(gamma):
+def test_menu_is_a_gray_bed_with_32px_rows(gamma):
     m = QMenu()
     m.addAction("Save Viewport Image...\tF12")
     m.addSeparator()
@@ -84,11 +69,8 @@ def test_menu_has_one_cut_mono_keys_and_32px_rows(gamma):
     assert size.height() >= T.MIN_TARGET  # every row is a click target
     m.resize(260, 120)
     img = m.grab().toImage()
-    # the top-left corner is cut: its very corner pixel is not the bed, the top-right corner is (one cut only)
     bed = QColor(T.TOKENS["bg.header"])
-    tl, tr = img.pixelColor(1, 1), img.pixelColor(img.width() - 3, img.height() // 2)
-    assert abs(_lum(tr) - _lum(bed)) < 0.15
-    assert tl != tr
+    assert abs(_lum(img.pixelColor(img.width() - 3, img.height() // 2)) - _lum(bed)) < 0.05
 
 
 def test_focused_field_wears_the_amber_ring(gamma):
@@ -107,25 +89,13 @@ def test_focused_field_wears_the_amber_ring(gamma):
     s.close()
 
 
-def test_buttons_are_obsidian_not_flat_chips(gamma):
-    b = QPushButton("Bake")
-    b.resize(100, 32)
-    img = b.grab().toImage()
-    top, bottom = img.pixelColor(50, 6), img.pixelColor(50, 26)
-    assert _lum(top) != pytest.approx(_lum(bottom), abs=0.005)  # a lit face, not one flat fill
-    w = b.sizeHint().width()
-    b2 = QPushButton("Bake")
-    b2.setProperty("caps", False)
-    assert w >= b2.sizeHint().width()  # capitals with tracking never clip: the size grows with them
-
-
-def test_node_card_title_only_and_neutral_wires(app):  # font metrics need the app
+def test_node_card_says_it_all_and_wires_are_neutral(app):  # font metrics need the app
     node = {"id": "g", "title": "grid", "type_label": "Grid", "category": "geometry", "inputs": [], "outputs": ["geometry"],
             "flags": {"display": True, "template": False, "bypass": False},
             "summary_parts": [["10 × 10 points", True], [" on a plane", False]]}
-    mid = L.layout(node, {}, "mid", L.NODE_TOKENS)
-    assert not mid.story_lines  # the sentence is the hover tip
-    broken = L.layout(node, {"error": "node 'g': needs an input"}, "mid", L.NODE_TOKENS)
+    mid = L.layout(node, {}, L.NODE_TOKENS)
+    assert mid.story_lines and mid.flags  # everything is on the card
+    broken = L.layout(node, {"error": "node 'g': needs an input"}, L.NODE_TOKENS)
     assert broken.story_lines  # a broken node still says why on its card
     img = QImage(64, 16, QImage.Format.Format_ARGB32)
     for live, key in ((False, "wire.idle"), (True, "wire.live")):
@@ -141,12 +111,6 @@ def test_node_card_title_only_and_neutral_wires(app):  # font metrics need the a
             assert c.blue() > 200 and c.green() > 180  # cyan only while live
         else:
             assert abs(c.red() - c.blue()) < 40  # neutral grey at rest, not the type's colour
-
-
-def test_shared_tokens_drive_the_cut():
-    from orrunfx.app.stage.paint import MenuChamfer
-
-    assert MenuChamfer.CUT_ONE == G.CUT_SMALL
 
 
 _ = (QPoint, QRect)

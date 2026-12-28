@@ -1401,7 +1401,8 @@ class NodeView(QGraphicsView):
         self._shown = now
         # re-fit when the view framed everything and a resize (a drawer sliding, the window) cut some off, even
         # after the user panned (judges r12: no re-fit on resize)
-        if not self.user_view or (before is not None and before.contains(items) and not now.contains(items)):
+        lost = before is not None and (before.contains(items) and not now.contains(items) or before.intersects(items) and not now.intersects(items))
+        if not self.user_view or lost:
             self.frame_all()
 
     def set_status(self, status: dict[str, dict]) -> None:

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Gamma phase 1, materials (design bible "Orrun FX design bible (Gamma)", 2026-12-13): the glass rim, text bed
-and cut-glass chamfers, the slab and flat buttons, the 12 px and 32 px floors, and the two typefaces."""
+"""Stage materials: flat gray panels, raised boxes with a soft shadow, the slab and flat buttons, the 12 px and 32 px
+floors, and the two typefaces."""
 
 import re
 
@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication, QWidget
 from orrunfx.app import fonts
 from orrunfx.app import theme as T
 from orrunfx.app.stage.components import FLOOR_PX, StageButton, ui_font
-from orrunfx.app.stage.paint import chamfer_path, inset_path, paint_panel
+from orrunfx.app.stage.paint import colour, paint_card, paint_panel
 
 
 def _lum(c: QColor) -> float:
@@ -37,85 +37,39 @@ def stage_tokens(app):
     T.use_theme("classic")
 
 
-def _glass(w=240, h=140, shot=None, behind=True, focused=False) -> QImage:
-    """Paint glass over a flat shot of one colour (default white: the bright-scene worst case)."""
-    shot = QColor("white") if shot is None else shot
-    img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
-    img.fill(shot)
+def _panel(paint=paint_panel, shot="#ffffff", **how) -> QImage:
+    """A panel painted over a shot of one color (default white, the hardest for light words)."""
+    img = QImage(240, 140, QImage.Format_ARGB32_Premultiplied)
+    img.fill(QColor(shot))
     p = QPainter(img)
-    small = QImage(16, 16, QImage.Format_ARGB32_Premultiplied)
-    small.fill(shot)
-    paint_panel(p, QRectF(0, 0, w, h), "drawer", focused, behind=(small, QRectF(0, 0, 16, 16)) if behind else None)
+    paint(p, how.pop("rect", QRectF(0, 0, 240, 140)), **how)
     p.end()
     return img
 
 
-def test_text_on_the_bed_reads_over_a_white_shot(stage_tokens):
-    """The judges' main required change: words sit on a bed of about 88 %, readable over any scene."""
-    img = _glass()
-    bed = QColor(img.pixel(120, 70))
+def test_a_panel_is_one_flat_gray_over_any_shot(stage_tokens):
+    for shot in ("#ffffff", "#000000", "#33a0ff"):
+        img = _panel(shot=shot)
+        assert {img.pixel(x, y) for x in range(4, 236, 7) for y in range(4, 136, 7)} == {colour(stage_tokens["bg.panel"]).rgba()}
     for role in ("text.value", "text.key", "text.tertiary"):
-        assert _contrast(QColor(stage_tokens[role]), bed) >= 4.5, role
-    assert _contrast(QColor(stage_tokens["text.tertiary"]), bed) >= 6.0  # judges measured 7.7:1 on the mockup
+        assert _contrast(QColor(stage_tokens[role]), QColor(stage_tokens["bg.panel"])) >= 4.5, role
 
 
-def test_no_grain_on_the_glass(stage_tokens):
-    """Bible "No decoration": no noise on the bed. The obsidian body (owner 2026-12-20) adds broad flow bands, a
-    top gloss and one streak, so along a row the colour drifts smoothly and turns only a few times (the old frost
-    had a noise tile, which jumps up and down from pixel to pixel)."""
-    img = _glass(shot=QColor("#203040"))
-    for y in range(30, 110, 7):
-        row = [QColor(img.pixel(x, y)).lightness() for x in range(40, 200)]
-        steps = [b - a for a, b in zip(row, row[1:]) if b != a]
-        assert all(abs(d) <= 1 for d in steps), y
-        turns = sum(1 for a, b in zip(steps, steps[1:]) if (a > 0) != (b > 0))
-        assert turns <= 16, (y, turns)  # broad bands and rounding, not grain (a noise tile turns ~80 times)
+def test_a_box_of_settings_stands_off_the_panel(stage_tokens):
+    """The box that holds a group is a step lighter than the panel, with a soft shadow that is darkest under it."""
+    bg = stage_tokens["bg.panel"]
+    img = _panel(paint_card, shot=bg, rect=QRectF(20, 20, 200, 100))
+    light = [QColor(img.pixel(120, y)).lightnessF() for y in range(140)]
+    panel = QColor(bg).lightnessF()
+    assert light[70] > panel  # the box
+    assert light[121] < light[123] <= panel + 1e-3 and light[139] == pytest.approx(panel, abs=1e-3)  # the shadow fades out below it
+    assert min(light[121:125]) <= min(light[15:19])
 
 
-def test_rim_is_glass_not_steel_and_lit_from_the_top_left(stage_tokens):
-    img = _glass(shot=QColor("#101820"))
-    top, bottom = QColor(img.pixel(120, 0)), QColor(img.pixel(120, 139))
-    left, right = QColor(img.pixel(0, 70)), QColor(img.pixel(239, 70))
-    assert _lum(top) > _lum(bottom) and _lum(left) > _lum(right)
-    for c in (top, left):  # glass catching light: cool and near neutral, never a steel grey band or cyan
-        assert c.blue() >= c.red() and c.saturationF() < 0.35
-    band = QColor(img.pixel(120, 3))  # the pale band sits between the outer line and the bed
-    bed = QColor(img.pixel(120, 70))
-    assert _lum(band) > _lum(bed)
-    assert "steel" not in "".join(k for k in stage_tokens if k.startswith(("rim.", "facet.")))
-
-
-def test_chamfers_are_cut_glass_top_left_lit_bottom_right_shaded(stage_tokens):
-    img = _glass(shot=QColor("#101820"))
-    c = stage_tokens["chamfer"]
-    assert QColor(img.pixel(1, 1)) == QColor("#101820")  # the cut corners show the shot
-    assert QColor(img.pixel(238, 138)) == QColor("#101820")
-    tl = QColor(img.pixel(round(c / 2) + 2, round(c / 2) + 2))  # on the top-left facet
-    br = QColor(img.pixel(239 - round(c / 2) - 2, 139 - round(c / 2) - 2))
-    assert _lum(tl) > _lum(br)
-    assert QColor(img.pixel(238, 1)) != QColor("#101820")  # the other two corners are square
-
-
-def test_blur_falls_back_to_a_plain_tint(stage_tokens):
-    a, b = _glass(behind=False), _glass(behind=False, shot=QColor("black"))
-    ca, cb = QColor(a.pixel(120, 70)), QColor(b.pixel(120, 70))  # no backdrop: the shot barely shows through
-    assert max(abs(ca.red() - cb.red()), abs(ca.green() - cb.green()), abs(ca.blue() - cb.blue())) <= 4
-    assert QColor(a.pixel(120, 5)) != QColor("white")
-
-
-def test_focused_panel_is_white_not_cyan(stage_tokens):
-    plain, focused = _glass(shot=QColor("#101820")), _glass(shot=QColor("#101820"), focused=True)
-    diff = [QColor(focused.pixel(120, y)) for y in range(0, 12) if focused.pixel(120, y) != plain.pixel(120, y)]
-    assert diff, "focus changes the rim"
-    assert all(abs(c.red() - c.blue()) < 40 for c in diff), "no cyan on panels"
-
-
-def test_inset_path_keeps_the_45_degree_cut():
-    r = QRectF(0, 0, 200, 100)
-    inner = inset_path(r, 10, 6)
-    assert inner.boundingRect() == QRectF(6, 6, 188, 88)
-    assert not inner.contains(QRectF(6, 6, 2, 2).center())  # still cut
-    assert chamfer_path(r, 10).contains(inner.boundingRect().center())
+def test_focused_panel_has_a_white_edge(stage_tokens):
+    plain, focused = _panel(), _panel(focused=True)
+    assert QColor(focused.pixel(120, 0)).lightness() > QColor(plain.pixel(120, 0)).lightness() + 60
+    assert focused.pixel(120, 70) == plain.pixel(120, 70)
 
 
 def test_floors_12px_type_and_32px_targets(stage_tokens):
@@ -144,30 +98,13 @@ def _button(kind, **state) -> QImage:
     return img
 
 
-def test_press_is_felt_at_once(stage_tokens):
-    """Bible: the face drops a pixel, its top highlight goes dark and its fill deepens. No cyan (live data only)."""
+def test_buttons_show_pressed_and_on(stage_tokens):
+    amber = QColor(stage_tokens["latch.edge"])
     for kind in ("slab", "flat"):
-        up, down = _button(kind), _button(kind, down=True)
-        assert _lum(QColor(down.pixel(70, 16))) <= _lum(QColor(up.pixel(70, 16)))
-        for y in range(32):
-            c = QColor(down.pixel(70, y))
-            assert not (c.blue() > 150 and c.red() < 100), "pressed is never cyan"
-    slab_up, slab_down = _button("slab"), _button("slab", down=True)
-    assert _lum(QColor(slab_down.pixel(48, 2))) < _lum(QColor(slab_up.pixel(48, 1)))
-
-
-def test_latched_is_steel_with_an_amber_square(stage_tokens):
-    """Latched buttons are steel blue with an amber square in them, slab and flat alike (the owner approved the steel of
-    mockup v4 on 2026-12-23; plain grey before, 2026-12-14)."""
-    amber = QColor(stage_tokens["latch.mark"])
-    m = stage_tokens["latch.mark.size"]
-    for kind in ("slab", "flat"):
-        on, off = _button(kind, on=True), _button(kind)
-        assert QColor(on.pixel(6 + m // 2, 16)) == amber
-        assert QColor(off.pixel(6 + m // 2, 16)) != amber
-        steel = QColor(on.pixel(80, 8))
-        assert 10 < steel.blue() - steel.red() < 50 and steel.lightness() > QColor(off.pixel(80, 8)).lightness()
-    assert QColor(stage_tokens["state.warning"]).hue() - amber.hue() >= 12  # warnings are yellow, apart from amber
+        up, down, on = _button(kind), _button(kind, down=True), _button(kind, on=True)
+        assert down != up and on != up, kind
+        assert any(abs(QColor(on.pixel(48, y)).hue() - amber.hue()) < 12 and QColor(on.pixel(48, y)).saturation() > 100 for y in range(8)), kind
+    assert _lum(QColor(_button("slab", down=True).pixel(80, 6))) < _lum(QColor(_button("slab").pixel(80, 6)))
 
 
 def test_focus_is_amber_inside_white(stage_tokens, app):
@@ -227,15 +164,15 @@ def test_fonts_come_from_their_components(tmp_path, monkeypatch, app):
         c = by_id[cid]
         assert c.licence == "OFL-1.1" and c.redistribute and c.bundle
         assert "orrunfx.app.fonts" in c.modules and any(f.path == "OFL.txt" for f in c.files)
-    monkeypatch.setenv("ORRUNFX_FONT_RAJDHANI", str(tmp_path))
+    monkeypatch.setenv("ORRUNFX_FONT_INTER", str(tmp_path))
     monkeypatch.setenv("ORRUNFX_FONT_JETBRAINS_MONO", str(tmp_path / "missing"))
     (tmp_path / "broken.ttf").write_bytes(b"not a font")
     assert fonts.folders() == [tmp_path]
     assert fonts.load() == []  # a broken or missing font never stops the app
 
 
-def test_stage_fonts_are_rajdhani_and_jetbrains_mono(stage_tokens):
-    assert stage_tokens["font.ui"].startswith("Rajdhani")
+def test_stage_fonts_are_inter_and_jetbrains_mono(stage_tokens):
+    assert stage_tokens["font.ui"].startswith("Inter")
     assert "JetBrains Mono" in stage_tokens["font.mono"].split(",")[0]
     f = ui_font("size.sm")
-    assert f.families()[0] == "Rajdhani" and f.weight() == f.Weight.DemiBold
+    assert f.families()[0] == "Inter"
