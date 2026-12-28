@@ -113,7 +113,7 @@ def _padding(o: O.Outfit, p: O.Piece, out: O.Built) -> tuple[float, float]:
         trunk += thick(q)
         if q.sleeves != "none" and q.sides != "open":
             # quilting bunches up under the arm: the armhole over it is cut for half as much again (mail gives way by itself)
-            arm += 1.5 * thick(q) if q.quilt and not (p.material or "").startswith("mail") else thick(q)
+            arm += 1.5 * thick(q) + HELD / (2 * math.pi) if q.quilt and not (p.material or "").startswith("mail") else thick(q)
     return trunk, arm
 
 
@@ -154,7 +154,7 @@ def tops(o: O.Outfit, pieces: list[O.Piece], f: O.Frame, prof: O.Profile, out: O
         trunk, arm = _padding(o, p, out)
         sleeves = p.sleeve_fit or p.fit
         if (close.sleeve_fit or sleeves) != sleeves:
-            arm += HELD / (2 * math.pi)  # (a bent elbow is further round than a straight one)
+            arm += 2 * HELD / (2 * math.pi)  # (a bent elbow is much further round than a straight one)
         if close.fit != p.fit:
             trunk += HELD / (2 * math.pi)
         b = O.block(o, close, f, trunk, arm, below)

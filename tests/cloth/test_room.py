@@ -41,5 +41,5 @@ def test_the_gap_of_an_open_front_is_not_room(frame):
     x, t = tube(frame.cx, frame.cy, 0.20, frame.z_crotch, frame.z_shoulder)
     a = np.arctan2(-(x[t][:, :, 1] - frame.cy), x[t][:, :, 0] - frame.cx)
     t = t[~(np.abs(a - np.pi / 2) < np.radians(50)).any(1)]  # a third of the way round is open
-    got = girths(frame, {"a_coat": (x, t, ["front"], np.zeros(len(t), int))})["chest"]["a_coat"]
+    got = girths(frame, {"a_coat": (x, t, ["front"], np.zeros(len(t), int))})["waist"]["a_coat"]
     assert 0.60 < got / (2 * np.pi * 0.20) < 0.74

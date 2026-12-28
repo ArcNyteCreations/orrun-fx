@@ -305,7 +305,8 @@ off the mesh itself:
 **How close clothes are cut.** `outfit.EASE` says how much further round than the body each kind of cut is: 5 cm at
 the chest for a fitted top, 12 for a regular one, 20 for a loose one, and so on for the waist, hips, armhole, sleeve,
 wrist and leg, as tailors' tables give it. What is worn under a piece, and half of its own thickness, is added. Quilted sleeves, and tops held close
-by a closer one over them, get 2 cm more: they can't slide round to a bent elbow or the bust. A top is at least 2 cm
+by a closer one over them, get 2 cm more (4 in the sleeves of the latter): they can't slide round to a bent elbow or the bust. A sleeve over
+quilting gets 2 cm more too, and each armhole lies below the one under it. A top is at least 2 cm
 further round than the one it goes over (`tailor._outside`, `_round_the_sleeve`), and a top under a closer one is cut as close. On a real
 body a top's side seams turn at the waist (`Block.nip`) and go out over the hips, a sleeve narrows with the arm to the
 wrist, and a trouser leg follows the thigh, knee and calf. Above the seat the trousers go in to the waist as
