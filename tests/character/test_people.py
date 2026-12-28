@@ -115,6 +115,66 @@ def test_the_data_leaves_intimate_shapes_out():
 
 
 # -- the face ---------------------------------------------------------------------------------------------------------
+def test_eyes_are_real_ones_of_the_real_size(girl):
+    """The iris is 11.8 mm across (it was 15 on these large eyeballs), the eyeballs follow the head, and no lid cuts the cornea."""
+    from orrunfx.character import person_eyes as PE
+
+    f = F.find(girl[0])
+    rest = np.zeros((f.points, 3))
+    rest[f.ids] = f.rest
+    a = 0.7
+    turn = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    _ball, (cap, _t, _n), now, _radius = PE.places(girl[0], rest @ turn.T + [1.0, 2.0, 0.0])
+    assert 2 * np.hypot(cap[:, 0], cap[:, 1]).max() == pytest.approx(0.0118, abs=1e-4)
+    assert 0.001 < cap[:, 2].max() - f.radius < 0.003
+    for m, (_ids, centre, _lids, _least) in zip(now, f.eyes, strict=True):
+        assert np.allclose(m[:, 3], turn @ centre + [1.0, 2.0, 0.0], atol=1e-5)
+        assert np.allclose(m[:, 2], turn @ [0.0, -1.0, 0.0], atol=1e-4) and np.linalg.det(m[:, :3]) == pytest.approx(1.0)
+    for shut in (0.0, 0.5, 1.0):
+        p = f.rest + f.moves(f.vector({"eyeBlinkLeft": shut, "eyeLookUpLeft": 0.0}))
+        x = p[f.eyes[0][2]] - f.eyes[0][1]
+        r = np.linalg.norm(x, axis=1)
+        far = r - PE.clear(f.radius, np.arccos(np.clip(-x[:, 1] / r, -1, 1)))
+        assert far[f.above[0][1]].min() > 1e-4
+
+
+@pytest.mark.parametrize("age, sex", [(4, "female"), (30, "female"), (30, "male"), (80, "male")])
+def test_lips_touch_at_rest(age, sex, monkeypatch):
+    """No black slit from the front. The artists' own mouths stand 0.6 mm open and more, and only the mouth moves to shut it."""
+    spec = P.Spec(age=age, sex=sex)
+    shut = P.shape(spec)
+    monkeypatch.setattr(P, "close_lips", lambda p: p)
+    was = P.shape(spec)
+    assert P.lip_gap(was)[:, 2].max() > 6e-4
+    assert np.median(P.lip_gap(shut)[:, 2]) < 5e-5 and P.lip_gap(shut)[:, 2].max() < 2.5e-4
+    far = np.linalg.norm(shut - was, axis=1)
+    lips = was[np.asarray(P.data()["mask"]["lips"]) > 0.5].mean(0)
+    assert far.max() < 1.5e-3 and np.linalg.norm(was[far > 1e-4] - lips, axis=1).max() < 0.045
+
+
+def test_the_iris_does_not_mirror_lamps():
+    """A flat iris with a shine of its own threw the key light back as a grey veil over the whole eye, seen from the side. Only the
+    cornea in front of it and the wet white shine."""
+    pytest.importorskip("orrunrender")
+    from orrunrender.scene import Scene
+
+    from orrunfx.character import skin_eyes as SE
+    from orrunfx.render import orrun as O
+
+    radius = 0.0155
+    white, iris = SE.ball({}, radius)
+    b = O._Builder.__new__(O._Builder)
+    b.sc, b.sets, b.worn, seen = Scene(), {}, [], []
+    b.mesh = lambda name, *_a, **_k: seen.append(name)
+    O._eyes(b, "her", (white, iris), SE.cornea(radius), [np.eye(4)[:3]])
+    shine = {m.name: m.bsdf for m in b.sc.materials if m.name.startswith("her.")}
+    assert shine["her.iris"].specular_ior_level == 0.0 and shine["her.iris"].coat_weight == 0.0
+    assert shine["her.eye"].coat_weight > 0.0 and seen == ["her.cornea0"]
+    assert [f.name for f in b.sc.fields] == ["her.eye0", "her.iris0"]
+    at = np.array([[0.0, 0.0, SE._limbus_z(radius) + z] for z in (1e-5, 1e-4)])  # the iris lies over the white's flat front
+    assert (white.distance(at) > 0).all() and np.sign(iris.distance(at)).tolist() == [-1.0, 1.0]
+
+
 def test_lids_close_over_the_eyes(girl):
     face = F.find(girl[0])
     moved = face.rest + face.moves(face.vector({"eyeBlinkLeft": 1.0, "eyeBlinkRight": 1.0}))
@@ -516,3 +576,16 @@ def test_closed_lips_stay_on_the_mouth(girl):
     lip &= f.rest[:, 1] < np.percentile(f.rest[lip, 1], 35)  # the outside, not the teeth: those go with the jaw
     low = lip & (drop[:, 2] < 0.7 * drop[lip, 2].min())
     assert -0.25 * abs(drop[low, 2].mean()) < shut[low, 2].mean() <= 0.0
+
+
+def test_no_lock_swings_over_the_parting(girl):
+    """Hair lies flat along the parting of a bob (5 to 12% of it stood up there), and no guide crosses to the other side."""
+    m = H.marks_of(P.shape(P.spec_of(girl[0])))
+    for seed in (0, 2):
+        h = H.grow(girl[0], H.settings_of({"style": "bob", "seed": seed}))
+        x = h.guides[..., 0] - h.guides[:, :1, 0]
+        assert (np.sign(x[:, -1:]) * x > -0.4 * m.half).all() and len(h.guides) > 0.9 * H.GUIDES
+        p = H.HairPose(h, np.eye(4), None, h.face, np.zeros(3)).hairs()
+        by = (np.abs(p[..., 0] - h.settings["part"] * m.half) < 0.006) & (p[..., 2] > m.eye[2] + 0.7 * m.tall)
+        assert (MeshSurface(*h.surface).query(p[by][::4])[0] > 0.005).mean() < 0.01
+

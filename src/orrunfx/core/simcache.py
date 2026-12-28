@@ -79,6 +79,8 @@ def sim_dict(scene) -> dict:
     for k in SIM_IGNORED:
         d.pop(k, None)
     d = undrawn(d)
+    for c in d.get("characters") or []:
+        c.pop("wrinkles", None)  # how the skin is drawn
     if d.get("anim"):  # the render camera's keys move no sim
         from .render_camera import without
 

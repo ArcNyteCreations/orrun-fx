@@ -149,6 +149,8 @@ class ShellMap:
     # its store has no shape of its own beyond the sheet (an imported mesh with pictures): the sheet itself is drawn and the
     # store only colours it (``on_sheet``). No crossing is lost where two surfaces lie closer than the store's cells.
     sheet: bool = False
+    # (v, 3) how far each of its store's three wrinkle sets (``field_tiles.WRINKLES``) is in at each sheet vertex, 0..1
+    wrinkle: np.ndarray | None = field(default=None, repr=False)
 
     def __post_init__(self):
         self.rest = np.asarray(self.rest, np.float64).reshape(-1, 3)
@@ -245,6 +247,19 @@ class ShellMap:
         if keep_out is not None:
             h_out = h_out * keep_out
         return np.concatenate([v - n * h_in[:, None], v, v + n * h_out[:, None]])
+
+    def crease(self, gains) -> None:
+        """How far each wrinkle set is in, one row a vertex of the solver's sheet (it is subdivided as a pose is), or of
+        this one: 1 is all of it, more goes past it. None: the resting skin."""
+        if gains is None:
+            self.wrinkle = None
+            return
+        g = np.asarray(gains, np.float64).reshape(-1, 3)
+        if self.subdiv is not None and len(g) == self.subdiv.shape[1]:
+            g = self.subdiv @ g
+        if len(g) != len(self.rest):
+            raise ValueError(f"shell {self.name}: wrinkles for {len(g)} vertices; it has {len(self.rest)}")
+        self.wrinkle = np.maximum(g, 0.0)
 
     # -- posing --------------------------------------------------------------------------------------------------
     def pose(self, verts, normals=None) -> None:

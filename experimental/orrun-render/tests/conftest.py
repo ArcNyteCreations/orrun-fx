@@ -43,7 +43,7 @@ def view_dev():
 # The live view's tests. pytest-xdist (--dist loadgroup) keeps those on view_dev, and modules whose module-wide fixture
 # is slow to make, on one worker
 _VIEW = {"test_night_live", "test_ntc", "test_retile", "test_slang_ground", "test_slang_realtime", "test_slang_rt_lights"}
-_ONE_WORKER = {"test_ntc", "test_field_shell"}
+_ONE_WORKER = {"test_ntc", "test_field_shell", "test_moving_wrinkles"}
 
 
 @pytest.fixture(scope="module", autouse=True)

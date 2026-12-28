@@ -120,7 +120,7 @@ garment, gas_source and so on) has its own parameters (`SPECS`, `SCENE_SPECS`). 
 | In front | Viewport Display | Missing | X-ray view mode is planned, scene-wide. Home: Viewport display tray. |
 | Display as (bounds, wire, solid, textured) | Viewport Display | Partial | Field Views node shows a field as mesh, splats, points or strands. Home: Viewport display tray for the same choice per object. |
 | Bounds (box, sphere, cylinder...) | Viewport Display | Missing | Home: Viewport display tray. |
-| Object colour | Viewport Display | Partial | Colour view mode is planned (flat colour per object or solver). |
+| Object colour | Viewport Display | Have | Color view: own colours, per object or per solver. |
 
 ## 3. Object data, modifiers, physics, constraints, materials, world and render settings
 

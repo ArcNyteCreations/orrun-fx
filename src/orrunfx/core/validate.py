@@ -433,6 +433,7 @@ def check_character(c) -> None:
 
     from ..character.armor import settings_of as armor_of
     from ..character.hide import settings_of as hide_of
+    from ..character.wrinkles import settings_of as creases_of
     from ..character.wardrobe import settings_of as outfit_of
 
     try:
@@ -440,6 +441,7 @@ def check_character(c) -> None:
         outfit_of(c.outfit)
         armor_of(c.armor)
         hide_of(c.hide)
+        creases_of(c.wrinkles)
     except (TypeError, ValueError) as e:
         raise ValueError(f"character {c.name!r}: {e}") from None
     for x in c.speech:

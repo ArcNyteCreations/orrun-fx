@@ -194,8 +194,6 @@ class DressCommands(ArmorCommands, HideCommands):
         try:
             if skin_mm:
                 given["skin_mm"] = float(skin_mm)
-            if "age" in given or "sex" in given:  # (an older package keeps its own proportions until then)
-                given["growth"] = P.Spec.growth
             fields: dict[str, Any] = {**asdict(was), **given}
             spec = P.Spec(**fields)
             before = P.shape(was)[:, 2]

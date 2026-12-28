@@ -32,8 +32,10 @@ age and puts our skeleton in. It takes one to four minutes with the skin.
 
 **Their skin is the creator's** (docs/characters/SKIN.md): pigment and blood by part of the face and body, light freckles on pale skin,
 moles that come with the years, pores at their real width (small on children), fine lines and fingerprints, and a sheen that is not the
-same everywhere. It is made with the person, from `tone` and `age`; someone made before 2026-12-24 keeps the plain painted skin until they
-are made again. The skin nodes and the Skin page still dress creator bodies only.
+same everywhere. It is made with the person, from `tone` and `age`. The skin nodes and the Skin page still dress creator bodies only.
+
+**Their eyes** are round balls under a clear cornea, with an iris 11.8 mm across at every age, as measured ones are. The lids ride over
+the cornea when they shut.
 
 **Everyone gets a T-shirt and shorts that are part of the body**: the skin beneath is not in the file. An adult can go without
 (`base_layer=False`). Someone under 18 can't: there is no setting for it. Child shapes are drawn by artists, never scanned or
@@ -125,5 +127,5 @@ line on the right picture but does not stretch the voice.
 
 ## Not there yet
 
-Buttons and panels for these commands (the window is being rebuilt), sound while the timeline plays, outfits that
+Sound while the timeline plays, outfits that
 swing by cloth simulation.

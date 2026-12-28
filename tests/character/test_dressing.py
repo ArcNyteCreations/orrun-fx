@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import numpy as np
@@ -53,17 +52,6 @@ def test_known_heights():
     assert ages.height(10, "female") == pytest.approx(1.38, abs=0.01)
     assert ages.height(10, "male") == pytest.approx(1.39, abs=0.01)
     assert ages.height(80, "female") < ages.height(30, "female")
-
-
-def test_older_packages_keep_their_body(people, tmp_path):
-    spec = json.loads((Path(people["Kid"]).parent / "person.json").read_text())
-    del spec["growth"]
-    (tmp_path / "person.json").write_text(json.dumps(spec))
-    old = P.spec_of(tmp_path / "x.usda")
-    assert old.growth == 1
-    body = P.part_points("body")
-    was, now = P.artists_shape(old.age, old.sex)[body], P.shape(old)[body]
-    assert np.allclose(now - now.min(0), was - was.min(0), atol=1e-6)  # the same body, stood on the floor
 
 
 # -- outfits --------------------------------------------------------------------------------------------------------
@@ -314,18 +302,18 @@ def test_change_person_keeps_what_was_not_said(scene, monkeypatch):
 
     c, made = _who(scene, "Man"), []
     monkeypatch.setattr(P, "build", lambda n, spec, *a, **k: (made.append(spec) or c.package, {}))
-    old = P.Spec(age=40, sex="male", growth=1, skin_mm=0.6)
+    old = P.Spec(age=40, sex="male", skin_mm=0.6)
     monkeypatch.setattr(P, "spec_of", lambda _p: old)
     c.keys = [PoseKey(0.0, {}), PoseKey(1.0, {"l_uparm": (0.0, 40.0, 0.0)}, (1.0, 0.0, 0.0, 30.0))]
     scene.character_hair("Man", "short")
     assert "melanin" not in c.hairstyle
     scene.change_person("Man", eyes="blue")
     c = _who(scene, "Man")
-    assert made[-1].growth == 1 and made[-1].skin_mm == 0.6
+    assert made[-1].skin_mm == 0.6
     assert [k.time for k in c.keys] == [0.0, 1.0] and c.keys[1].root == pytest.approx((1.0, 0.0, 0.0, 30.0))
     scene.change_person("Man", age=8)
     c = _who(scene, "Man")
-    assert made[-1].growth == 2 and [k.time for k in c.keys] == [0.0, 1.0]
+    assert [k.time for k in c.keys] == [0.0, 1.0]
     assert 0.5 < c.keys[1].root[0] < 0.9 and c.keys[1].root[3] == pytest.approx(30.0)
     assert H.settings_of({"style": "bob"}, 80)["melanin"] == H.COLOURS["grey"][0]
     assert H.settings_of({"style": "bob"}, 8)["melanin"] == H.COLOURS["brown"][0]

@@ -26,15 +26,16 @@ jobs:
   stress:
     name: ${{ matrix.os }} stress ${{ matrix.part }}
     runs-on: ${{ matrix.os }}
-    # a quarter of the seeds, then a quarter of the whole suite in random order, on GitHub's runners only. One job for all
+    # an eighth of the seeds, then an eighth of the whole suite in random order, on GitHub's runners only. One job for all
     # of it was still busy with the first seeds after two hours (2026-12-25): with no graphics card a water surface
-    # takes tens of seconds a frame, and Windows' Mesa keeps no compiled code between runs.
-    timeout-minutes: 150
+    # takes tens of seconds a frame, and Windows' Mesa keeps no compiled code between runs. Four parts with two seeds at a
+    # time still passed their limits (2026-12-27).
+    timeout-minutes: 230
     strategy:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
-        part: [1, 2, 3, 4]
+        part: [1, 2, 3, 4, 5, 6, 7, 8]
     env:
       QT_QPA_PLATFORM: offscreen
       ORRUNFX_SIMKIT_CACHE: ${{ github.workspace }}/.shader-cache/simkit
@@ -98,15 +99,17 @@ jobs:
           SEEDS_IN: ${{ github.event.inputs.seeds }}
           STEPS_IN: ${{ github.event.inputs.steps || '300' }}
         run: |
-          # fresh seeds every night (the run number), or the ones given by hand; this part takes every fourth
+          # fresh seeds every night (the run number), or the ones given by hand; this part takes every eighth
           base=$(( GITHUB_RUN_NUMBER * 100 ))
           all="$SEEDS_IN"
           [ -z "$all" ] && all=$(seq -s, $base $((base + 23)))
-          seeds=$(echo "$all" | tr ',' '\n' | awk -v k=${{ matrix.part }} 'NR % 4 == k % 4' | paste -sd, -)
+          seeds=$(echo "$all" | tr ',' '\n' | awk -v k=${{ matrix.part }} 'NR % 8 == k % 8' | paste -sd, -)
           [ -n "$seeds" ] || { echo "no seed left for this part"; exit 0; }
           echo "seeds: $seeds"
           ORRUNFX_STRESS_SEEDS="$seeds" ORRUNFX_STRESS_STEPS="$STEPS_IN" \
-            python -m pytest -q -n auto --dist loadgroup tests/stress
+            python -m pytest -q -n 1 --durations=0 tests/stress/test_ui_monkey.py::test_monkey
+          # one at a time: a session and its sim process keep all of the machine's cores busy. The other stress tests run in
+          # the shuffled suite below, and each night in tests.yml.
       - name: Keep the shader caches (a failed or cancelled run's too)
         # saved only after a green run before, so one red night left every later one cold: all seeds timed out waiting
         # for the sim process to compile (2026-12-24)
@@ -121,7 +124,7 @@ jobs:
         if: github.event_name != 'push'
         shell: bash
         env:
-          ORRUNFX_SHARD: ${{ matrix.part }}/4
+          ORRUNFX_SHARD: ${{ matrix.part }}/8
         run: |
           python -m pip install -q pytest-randomly
           python -m pytest -q -n auto --dist loadgroup -m "not serial" --randomly-seed="$GITHUB_RUN_NUMBER"

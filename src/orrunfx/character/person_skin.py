@@ -24,9 +24,12 @@ PORES = ((8.0, 18.0), (0.35, 1.0))
 # plastic, and full unevenness with many freckles looked like dirt.
 SHEEN = {"roughness": 0.56, "oiliness": 0.5}
 # A child's skin is the evenest: at a grown-up's settings a ten year old looked blotchy and made up (judged; no measurements).
-UNEVEN = ((10.0, 25.0), (0.2, 0.7))  # (years), (unevenness)
+# At 0.7 a woman of 30 looked like clay: her forehead varied twice as much over 2.5 to 6 mm as a detailed scanned-style head's under the
+# same light (0.47 against 0.24 L*). The heads the amounts were measured on differ by 2 to 3 times, so 0.4 is still a real face.
+UNEVEN = ((10.0, 25.0), (0.2, 0.4))  # (years), (unevenness)
 DEFINITION = ((8.0, 18.0), (0.25, 1.0))  # also how much redder than the face the lips are
 MOLES = 0.9  # a year up to 30: about 25 to 30 on a grown body
+MOLE_SPREAD = 0.6  # none over 6 mm, as most people's are: at 1 a woman had one of 8 mm on her throat, a gray blot
 PART = 200_000  # points at a time
 
 
@@ -42,7 +45,7 @@ def recipe(tone: float, age: float, seed: int = 0) -> R.Skin:
     if freckles > 0:
         lay.append(R.Layer("freckles", {**R.MARK["freckles"], "density": freckles, "seed": seed}))
     if n := round(MOLES * min(age, 30.0)):
-        lay.append(R.Layer("moles", {**R.MARK["moles"], "count": n, "seed": seed}))
+        lay.append(R.Layer("moles", {**R.MARK["moles"], "count": n, "variation": MOLE_SPREAD, "seed": seed}))
     return R.Skin(tuple(lay), {"definition": float(np.interp(age, *DEFINITION)), **SHEEN})
 
 

@@ -4,6 +4,7 @@ key light and a square fill at 4 to 1, no other light, an 80 mm lens, with bounc
 
     python examples/cc4_compare/compare.py body.fbx out                 # face and cheek
     python examples/cc4_compare/compare.py body.fbx out --views face,cheek,body --spp 256
+    python examples/cc4_compare/compare.py person out --sex male --age 40    # someone made in the app instead
 
 CC4's strengths have no unit, so the first picture (the face without bounced light) sets the exposure: its mean skin
 lightness is brought to CC4's, and every other picture keeps that exposure. The body stands undressed in the file's own
@@ -81,7 +82,9 @@ def lightness(png: Path, stops: float = 0.0) -> float:
 
 def main() -> None:
     a = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    a.add_argument("file", type=Path)
+    a.add_argument("file", type=Path, help='the body, or "person" for one made in the app')
+    a.add_argument("--sex", default="female", choices=("female", "male"))
+    a.add_argument("--age", type=float, default=30.0)
     a.add_argument("out", type=Path)
     a.add_argument("--views", default="face,cheek")
     a.add_argument("--spp", type=int, default=256)
@@ -95,9 +98,12 @@ def main() -> None:
 
     a.out.mkdir(parents=True, exist_ok=True)
     e = Engine()
-    got = e.import_body(str(a.file), "body", height_m=a.height, bump=a.bump, micro_bump=a.micro_bump, skin_roughness=a.roughness)
-    print(*got["look"]["notes"], sep="\n", flush=True)
-    build(e, eyes(got["package"]))
+    if str(a.file) == "person":
+        e.new_person("body", age=a.age, sex=a.sex, height_m=a.height)
+    else:
+        got = e.import_body(str(a.file), "body", height_m=a.height, bump=a.bump, micro_bump=a.micro_bump, skin_roughness=a.roughness)
+        print(*got["look"]["notes"], sep="\n", flush=True)
+    build(e, eyes(e.scene.characters[0].package))
     e.save_scene(str(a.out / "compare.orrun"))
 
     def shot(view: str, bounced: bool, scale: float, spp: int, name: str) -> Path:

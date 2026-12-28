@@ -20,7 +20,7 @@ from .limits import index32
 
 # Each entry: {"mesh": {"points": (P,3) f4, "triangles": (T,3) i4} | None, "source": "core" | "package"}
 # An imported body with its file's textures also has "look" (character.body_look.BodyLook), and a character wearing a skin
-# (character.skin_look.SkinLook); "look_error" says why one could not be drawn.
+# (character.skin_look.SkinLook); a look with moving wrinkles gets the "face" ({shape: 0 to 1}) and "wrinkles" (settings) that crease it; "look_error" says why one could not be drawn.
 # One that wears a ready outfit has "outfit" (its pieces as cloth_view's entries) and "hidden" ((P,) points under it), or
 # "outfit_error" (why it can't wear it). Armor (character.armory) is drawn the same way and is in "outfit" too; "armor_error".
 # One with a stone hide has "hide" (character.hide_make.Worn: its stones and marble), or "hide_error".
@@ -69,6 +69,17 @@ def _add_look(entry: dict, package: str) -> None:
         return
     if look is not None:
         entry["look"] = look
+
+
+def _add_creases(entry: dict, c, t: float) -> None:
+    """The face shapes that crease the character's skin at ``t`` seconds, for a look with moving wrinkles."""
+    from ..character import face as F
+    from ..solvers.character import load_character
+
+    if getattr(entry.get("look"), "creases", False) and (face := F.find(c.package)) is not None:
+        w = F.shown_at(c, face, load_character(c), t)
+        entry["face"] = {n: float(x) for n, x in zip(face.names, w, strict=True) if x > 0.0}
+        entry["wrinkles"] = c.wrinkles
 
 
 def file_look(package: str, tris):
@@ -192,6 +203,7 @@ def gather(engine) -> dict[str, dict]:
                         _wear(entry, skins[c.name], solver.joints(c.name))
                     else:
                         _add_look(entry, getattr(c, "package", ""))
+                        _add_creases(entry, c, t)
             except Exception:  # noqa: BLE001 - a character that fails to pose draws nothing
                 pass
             try:

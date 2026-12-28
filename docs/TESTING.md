@@ -23,7 +23,7 @@ When the window never goes idle, the failure also prints the sim process's last 
 into that output; no stack there means the process was idle and the time went elsewhere (December 2026: every edit
 restarted the process, seconds each on a shared runner, until edits loaded the new scene into the running one).
 
-The sessions and bursts in `test_ui_monkey.py` (rapid undo/redo, 60 nodes, keys hammered while cooking) run on every merge to main and nightly, not on PRs (the PR tier, below); `test_monkey_coverage.py` runs on every PR. `ui-stress.yml` runs 30 fresh seeds of 300 actions on Windows and Linux nightly and on every merge to main.
+The sessions and bursts in `test_ui_monkey.py` (rapid undo/redo, 60 nodes, keys hammered while cooking) run on every merge to main and nightly, not on PRs (the PR tier, below); `test_monkey_coverage.py` runs on every PR. `ui-stress.yml` runs 24 fresh seeds of 300 actions on Windows and Linux nightly, three to a machine and one at a time.
 
 Bugs it found when it was added: a property field for an object that a queued undo had removed, a stale selection after a node edit, fast repeated adds picking the same name, the viewport drawing a scene the worker was changing, and `create_object` changing the graph and then reporting failure when the solver was cut off from the Output.
 

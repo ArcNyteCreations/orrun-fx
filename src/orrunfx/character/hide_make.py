@@ -205,17 +205,16 @@ class Worn:
         return L.dump(L.Shader([L.Lobe(V.const((1.0, 1.0, 1.0)), {"base": V.attr("tint", 3), "sss": V.const(1.0), "radius": V.const((far, 0.55 * far, 0.35 * far)),
                                                                    "roughness": V.const(0.42), "ior": V.const(1.45)})]))  # fmt: skip
 
-    def embers(self, points: np.ndarray, places: list[np.ndarray] | None = None) -> list[tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]]:
-        """The glowing eyes on a body posed at ``points``: (points, triangles, attributes) each. ``places``: where a skin's own eyes are,
-        (3, 4) from the eye's frame in metres; otherwise the body's mesh says."""
+    def embers(self, points: np.ndarray, own: tuple[np.ndarray, list[np.ndarray], float] | None = None) -> list[tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]]]:
+        """The glowing eyes on a body posed at ``points``: (points, triangles, attributes) each. ``own``: the eyes a look draws itself,
+        (the points of their cornea, where each is: (3, 4) from the eye's frame in metres, the eyeball's radius); otherwise the body's mesh says."""
         from . import embers
-        from .stores import EYE_R
 
         if self.marble["ember"] <= 0:
             return []
-        out_by = None
-        if places:
-            unit = [np.c_[np.asarray(m, float)[:3, :3] * EYE_R, np.asarray(m, float)[:3, 3]] for m in places]
+        if own is not None and own[1]:
+            unit = [np.c_[np.asarray(m, float)[:3, :3] * own[2], np.asarray(m, float)[:3, 3]] for m in own[1]]
+            out_by: list = [embers.form(own[0], own[2])] * len(unit)
         else:
             body = _body(self.package, Path(self.package).stat().st_mtime_ns)
             balls = embers.eyeballs(body)

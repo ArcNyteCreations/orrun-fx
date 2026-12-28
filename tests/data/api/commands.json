@@ -1,5 +1,5 @@
 {
- "api": "1.56",
+ "api": "1.57",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -923,6 +923,12 @@
    "speed": "optional",
    "target": "required",
    "via": "optional"
+  },
+  "character_wrinkles": {
+   "curves": "optional",
+   "name": "required",
+   "regions": "optional",
+   "strength": "optional"
   },
   "clear_animation": {
    "component": "optional",

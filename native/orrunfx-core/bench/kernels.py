@@ -257,12 +257,18 @@ def _solid_cases(scale: float) -> dict:
         e.run(5, 1e4, 1e-5, 0.45, 0.6, 0.01, 32.0, 60.0, 0.2, -1e30)
         return e.result()
 
+    k = max(int(316 * scale**0.5), 4)
+    hx, hy = (a.ravel() for a in np.meshgrid(np.linspace(0, 100, k), np.linspace(0, 100, k), indexing="ij"))
+    at = (np.arange(k - 1)[:, None] * k + np.arange(k - 1)).ravel()[:, None]
+    hilly = (np.stack([hx, hy, 3 * np.sin(hx * 0.3) * np.cos(hy * 0.2)], 1), np.concatenate([at + [0, k, k + 1], at + [0, k + 1, 1]]), np.zeros(2 * len(at), np.int64))
+
     return {
         "land_noise (1M points, 6 octaves)": lambda: land.fbm(rx, ry, 1, 300.0),
         "land_layers (1M points, 4 smooth and 5 straight grids)": lambda: land_maths.layers([hills] * 9, [True] * 4 + [False] * 5, rx / 10, ry / 10),
         "tiff_lzw (a 128 px tile of heights)": lambda: native.core("tiff_lzw").tiff_lzw(strip, len(block)),
         "Erosion (1M cells, 5 steps)": wear,
         "winding_inside (500 points, 40k triangles)": lambda: fracture.winding_inside(pts, v, f),
+        "simplify (200k triangles to 50k, 12k, 3k)": lambda: native.simplify(*hilly, [50_000, 12_500, 3_125]),
         "voxel_fill (40^3 cells, 40k triangles)": lambda: tetmesh.inside_cells(v, f, lo, h, grid),
         "quad_positions (20k vertices, 10 sweeps)": sweeps,
         "rock_waves (1M points, 4 octaves)": lambda: noise._waves(rock, waves),

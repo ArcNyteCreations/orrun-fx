@@ -470,7 +470,15 @@ def test_ember_eyes_glow_in_the_iris_and_turn_with_the_eye(ana):
     at = [E.placed(b.points, b.points @ turn.T + 0.3, x) for x in balls]
     for (_ids, mid, r), m in zip(balls, at, strict=True):
         assert np.allclose(m[:, 3], turn @ mid + 0.3, atol=1e-4) and np.allclose(m[:, 2] / r, turn @ [0, -1, 0], atol=1e-3)
-    p, t, a = E.meshes(at, 1.0, 0)[0]
+    from orrunfx.character import skin_eyes
+    from orrunfx.character.stores import EYE_R
+
+    for radius in (EYE_R, 0.0118):  # over the cornea of the eyes a look draws itself, everywhere
+        cap = skin_eyes.cornea(radius)[0]
+        p, t, a = E.meshes([np.c_[radius * np.eye(3), np.zeros(3)]], 1.0, 0, [E.form(cap, radius)])[0]
+        tilt, far = (lambda x: np.arctan2(np.linalg.norm(x[:, :2], axis=1), x[:, 2])), (lambda x: np.linalg.norm(x, axis=1))
+        i = np.argsort(tilt(p))
+        assert (np.interp(tilt(cap), tilt(p)[i], far(p)[i]) > far(cap)).all() and far(p).min() > radius
     assert len(p) == len(a["glow"]) and a["glow"].max() > 1 and (a["glow"][:, 0] >= a["glow"][:, 2]).all() and t.max() < len(p)
 
 
