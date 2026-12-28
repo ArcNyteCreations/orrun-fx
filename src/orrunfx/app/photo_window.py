@@ -341,7 +341,7 @@ class PhotoWindow(QWidget):
         self.picker.activated.connect(lambda _i: self.show_photo(self.picker.currentData()))
         self.open_btn = self._button("Open Photo…", "photoOpen", "Bring in a photo; a camera is made for it and the photo shows behind the view", self.open_photo)
         self.shows = QComboBox()
-        self.shows.setAccessibleName("Shows")
+        self.shows.setAccessibleName("Contains")
         for word, what in (("Photo", "photo"), ("Depth", "depth"), ("Land Over Photo", "both")):
             self.shows.addItem(word, what)
         self.shows.setToolTip("Depth: how near each place is, white is near. Land Over Photo: judge the match by how the land's folds lie on the photo")
@@ -381,7 +381,7 @@ class PhotoWindow(QWidget):
         v.addWidget(self.length_row)
         self.known = QListWidget()
         self.known.setObjectName("photoKnown")
-        self.known.setAccessibleName("Points and lines")
+        self.known.setAccessibleName("Points and Lines")
         self.known.setMinimumHeight(120)
         self.known.currentRowChanged.connect(lambda _i: self._show_weight())
         v.addWidget(self.known, 1)
@@ -391,7 +391,7 @@ class PhotoWindow(QWidget):
         v.addWidget(self.weight)
         row = QHBoxLayout()
         row.addWidget(self._button("Remove", "photoForget", "Forget the picked point or line", self.forget))
-        row.addWidget(self._button("Clear", "photoClear", "Forget all points and lines", lambda: self._send("photo_known", points=[], lines=[], zero=[], length={})))
+        row.addWidget(self._button("Clear", "photoClear", "Clears all points and lines", lambda: self._send("photo_known", points=[], lines=[], zero=[], length={})))
         v.addLayout(row)
         v.addWidget(self._faint("REFINE"))
         self.refine: dict[str, QCheckBox] = {}
@@ -434,7 +434,7 @@ class PhotoWindow(QWidget):
         row = QHBoxLayout()
         self.outline_name = QLineEdit()
         self.outline_name.setObjectName("photoOutlineName")
-        self.outline_name.setPlaceholderText("Snow, shoreline, tree line…")
+        self.outline_name.setPlaceholderText("Outline Type…")
         self.outline_name.setMaxLength(60)
         row.addWidget(self.outline_name, 1)
         row.addWidget(self._button("New", "photoNewOutline", "Start another outline", self.new_outline))
@@ -474,7 +474,7 @@ class PhotoWindow(QWidget):
         self.cut_btn.setToolTip("Outlines to cut out of this one: trace nearby bushes, then leave them out of the snow")
         self.cut_btn.setMenu(QMenu(self.cut_btn))
         v.addWidget(self.cut_btn)
-        v.addWidget(self._button("Start Clicks Over", "photoClicksOver", "Forget this outline's clicks and trace afresh", self.clicks_over))
+        v.addWidget(self._button("Clear Clicks", "photoClicksOver", "Forget this outline's clicks and trace afresh", self.clicks_over))
         v.addWidget(self._faint("ON THE LAND"))
         self.map_name = QLineEdit()
         self.map_name.setObjectName("photoMapName")
@@ -484,11 +484,11 @@ class PhotoWindow(QWidget):
         self.soft.setPrefix("Soft edge ")
         self.close_gaps = _spin("photoGaps", 0.0, 1000.0, 3.0, "Gaps the photo can't see into (behind a bush, a dip) are filled up to this wide", " m", 1)
         self.close_gaps.setPrefix("Fill gaps under ")
-        self.front = QCheckBox("Leave Out What Stands in Front")
+        self.front = QCheckBox("Exclude Foreground")
         self.front.setToolTip("People and trees between the camera and the land, told by the depth")
         for w in (self.map_name, self.soft, self.close_gaps, self.front):
             v.addWidget(w)
-        self.paint_btn = self._button("Put on the Land", "photoPaint", "Paints this outline on the terrain, as the matched camera sees it", self.paint)
+        self.paint_btn = self._button("Project onto Terrain", "photoPaint", "Paints this outline on the terrain, as the matched camera sees it", self.paint)
         v.addWidget(self.paint_btn)
         self.way = "click"
         return page

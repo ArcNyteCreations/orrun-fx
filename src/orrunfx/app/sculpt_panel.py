@@ -112,9 +112,9 @@ class SculptPanel(GlassFrame):
         self.extract_btn = StageButton("Extract", "Make a shell part from the masked area (or slice it out)")
         self.extract_btn.setObjectName("sculptExtractMenu")
         em = QMenu(self)
-        em.addAction("Extract a Shell", lambda: mode.extract("extract"))
-        em.addAction("Slice Out As a New Part", lambda: mode.extract("slice_out"))
-        em.addAction("Slice and Cut It Away", lambda: mode.extract("slice"))
+        em.addAction("Extract Mask", lambda: mode.extract("extract"))
+        em.addAction("Slice to New Object", lambda: mode.extract("slice_out"))
+        em.addAction("Slice and Remove", lambda: mode.extract("slice"))
         self.extract_btn.setMenu(em)
         row.addWidget(self.mask_btn, 1)
         row.addWidget(self.gesture_btn, 1)
@@ -328,9 +328,9 @@ class SculptPanel(GlassFrame):
             m.addAction(word, lambda k=k: self.mode.mask_filter(k))
         m.addSeparator()
         m.addAction("Mask from Cavity", lambda: self.mode.mask_from("cavity"))
-        m.addAction("Mask Faces Toward the View", lambda: self.mode.mask_from("slope"))
+        m.addAction("Mask by View Normal", lambda: self.mode.mask_from("slope"))
         m.addSeparator()
-        m.addAction("Show All Face Sets", self.mode.show_all)
+        m.addAction("Reveal All Face Sets", self.mode.show_all)
         return m
 
     def gesture_menu(self) -> QMenu:

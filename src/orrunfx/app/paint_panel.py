@@ -352,7 +352,7 @@ class PaintPanel(GlassFrame):
                 w.hide()
                 w.deleteLater()
         rows = self.mode.rows
-        new = StageButton("New paint layer (next stroke)", "The next stroke starts a new paint layer on top  (N)",
+        new = StageButton("New Paint Layer", "The next stroke starts a new paint layer on top  (N)",
                           checkable=True)  # fmt: skip
         new.setObjectName("paintLayerNew")
         new.setChecked(self.mode.layer is None)
@@ -446,19 +446,19 @@ class PaintPanel(GlassFrame):
 
         fill_smart()
         sm.aboutToShow.connect(fill_smart)
-        gm = m.addMenu("Generator Mask on the Active Layer")
+        gm = m.addMenu("Add Generator Mask")
         for k, (about, _d) in GENERATORS.items():
             if k == "id":
                 continue
             a = gm.addAction(k.replace("_", " ").title(), lambda k=k: self._generator(k))
             a.setToolTip(about)
-        fm = m.addMenu("Filter on Everything Below")
+        fm = m.addMenu("Add Filter Layer")
         for k, word in FILTER_WORDS.items():
             fm.addAction(word, lambda k=k: mode.send("paint_add_filter", op=k))
         m.addSeparator()
         m.addAction("Free Materials…", self.free_materials)
         m.addAction("Image Fill (Triplanar)…", lambda: self._image_fill("triplanar"))
-        m.addAction("Material Folder (PBR Maps)…", self._material_folder)
+        m.addAction("PBR Texture Folder…", self._material_folder)
         m.addAction("Save Active As Smart Material…", self._save_smart)
         return m
 
@@ -507,16 +507,16 @@ class PaintPanel(GlassFrame):
                     lambda: mode.send("paint_set_layer", index=p, changes={"enabled": not row["enabled"]}))
         m.addAction("Move Up", lambda: self._move(p, +1))
         m.addAction("Move Down", lambda: self._move(p, -1))
-        m.addAction("Put in a New Folder", lambda: mode.send("paint_add_folder", name="Folder", layers=[p]))
+        m.addAction("Group into Folder", lambda: mode.send("paint_add_folder", name="Folder", layers=[p]))
         m.addAction("Rename…", lambda: self._rename(p, row["name"]))
         m.addAction("Duplicate", lambda: mode.send("paint_duplicate_layer", index=p))
         m.addSeparator()
-        m.addAction("Show Alone", lambda: mode.send("paint_show", show="layer", layer=p))
-        a = m.addAction("Show Its Mask", lambda: mode.send("paint_show", show="mask", layer=p))
+        m.addAction("Isolate Layer", lambda: mode.send("paint_show", show="layer", layer=p))
+        a = m.addAction("Show Mask", lambda: mode.send("paint_show", show="mask", layer=p))
         a.setEnabled(row["masks"] > 0)
-        a = m.addAction("Show Everything", lambda: mode.send("paint_show", show="picture"))
+        a = m.addAction("Show All Layers", lambda: mode.send("paint_show", show="picture"))
         a.setEnabled(mode.show != "picture")
-        mf = m.addMenu("Filter Its Mask")
+        mf = m.addMenu("Add Mask Filter")
         mf.setEnabled(row["masks"] > 0)
         for k, word in FILTER_WORDS.items():
             if k != "hue":
@@ -611,7 +611,7 @@ class AISetup(DLG.GlassDialog):
         self.send_ok.setChecked(bool(cur.get("send_ok")))
         self.url.textEdited.connect(lambda _=None: self.send_ok.setChecked(False))  # consent is for one address
         form.addRow("Name", self.name)
-        form.addRow("Kind", self.kind)
+        form.addRow("Type", self.kind)
         form.addRow("URL", self.url)
         form.addRow("ComfyUI workflow (API JSON)", self.workflow)
         form.addRow("Key variable (env)", self.key_env)

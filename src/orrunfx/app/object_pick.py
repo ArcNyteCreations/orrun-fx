@@ -278,7 +278,7 @@ class Picks:
             more = sub.addMenu("Other Joints")
             for j in rest:
                 more.addAction(joint_word(j), lambda j=j: self.attach(kids, to, j, **how)).setToolTip(tip)
-        sub.addAction("The Whole Character", lambda: self.attach(kids, to, **how)).setToolTip(tip)
+        sub.addAction("Whole Character", lambda: self.attach(kids, to, **how)).setToolTip(tip)
 
     def curves(self, kids: list[str]) -> list[str]:
         """The objects made from a curve, for Follow Path."""
@@ -356,7 +356,7 @@ class Picks:
                 for n in names:
                     sub.addAction(n, lambda n=n, move=move: self.win.send("group_objects", objects=keys, name=n, move=move))
         if mine:
-            sub = m.addMenu("Take Out of")
+            sub = m.addMenu("Remove From")
             for n in (n for n in names if n in mine):
                 sub.addAction(n, lambda n=n: self.win.send("ungroup_objects", objects=keys, name=n))
             sub.addSeparator()

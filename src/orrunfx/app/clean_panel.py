@@ -117,7 +117,7 @@ def run(win, name: str, paths: list[str], span: tuple[float, float] | None, ask:
 
 def fill(win, menu: QMenu, paths: list[str], span: tuple[float, float] | None) -> QMenu:
     """The Clean Up menu for channels and a stretch of frames."""
-    sub = menu.addMenu("Clean Up")
+    sub = menu.addMenu("Decimate")
     sub.setToolTipsVisible(True)
     owners = {p.rpartition("/")[0] for p in paths}
     person = len(owners) == 1 and next(iter(owners)) in {c.name for c in win.engine.scene.characters}
@@ -230,7 +230,7 @@ class ModifierPanel(QScrollArea):
         lay.setContentsMargins(8, 8, 8, 8)
         lay.setSpacing(8)
         if ed.node is None or chan is None:
-            hint = QLabel("Choose a keyed channel")
+            hint = QLabel("Select a keyed channel")
             hint.setWordWrap(True)
             lay.addWidget(hint)
         else:
@@ -299,10 +299,10 @@ class ModifierPanel(QScrollArea):
         on.clicked.connect(lambda yes_: change("mute", not yes_))
         head.addWidget(on, 1)
         if len(mods) > 1:
-            up = _button("↑", "Work earlier: they work from first to last", lambda: self._send(path, [*mods[:i - 1], m, mods[i - 1], *mods[i + 1:]]))
+            up = _button("↑", "Moves this modifier earlier in the stack", lambda: self._send(path, [*mods[:i - 1], m, mods[i - 1], *mods[i + 1:]]))
             up.setEnabled(i > 0)
             head.addWidget(up)
-        head.addWidget(_button("×", "Remove it", lambda: self._send(path, [*mods[:i], *mods[i + 1:]])))
+        head.addWidget(_button("×", "Remove", lambda: self._send(path, [*mods[:i], *mods[i + 1:]])))
         lay.addLayout(head)
         for key in M.FIELDS[t]:
             lay.addWidget(self._row(m, t, key, change))
@@ -312,7 +312,7 @@ class ModifierPanel(QScrollArea):
         ml.setSpacing(4)
         for key in STRETCH:
             ml.addWidget(self._row(m, t, key, change))
-        b = _button("Influence and Range", "How much of it, and between which frames", lambda: None)
+        b = _button("Influence and Frame Range", "Influence, and the frame range it covers", lambda: None)
         b.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
         b.setCheckable(True)
         b.setChecked((path, i) in self.opened)

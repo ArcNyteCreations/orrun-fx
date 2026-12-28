@@ -420,7 +420,7 @@ class WeightPaint(QObject):
         """The painting tools, in place of the controls' rows."""
         from .pose_page import _button, _faint, _head
 
-        page.lay.addWidget(_head("Skin weights"))
+        page.lay.addWidget(_head("Skin Weights"))
         page.lay.addWidget(_faint("Blue skin doesn't follow the picked bone, red follows it all the way. Drag on the body to paint."))
         self.tree.fill(self.rows(), self.joint, shut=[j for j in self.net.joints if j.endswith("_wrist")])
         page.lay.addWidget(self.tree)
@@ -448,7 +448,7 @@ class WeightPaint(QObject):
             self.sliders[what] = s, n
         page.lay.addWidget(box)
         self.checks = {}
-        for what, word, tip in (("mirror", "Both sides", "Paint the other side at the same time (X)"),
+        for what, word, tip in (("mirror", "X-Axis Mirror", "Paint the other side at the same time (X)"),
                                 ("through", "Through", "Reach skin that is near but not joined on, as the far side of a thin ear"),
                                 ("clothes", "Clothes", "Show what they wear over the skin")):  # fmt: skip
             c = QCheckBox(word)
@@ -456,7 +456,7 @@ class WeightPaint(QObject):
             c.setToolTip(tip)
             c.toggled.connect(lambda on, what=what: self.set(what, on))
             self.checks[what] = c
-        lock = QCheckBox("Lock this bone")
+        lock = QCheckBox("Lock Weights")
         lock.setObjectName("weights_lock")
         lock.setToolTip("No stroke or tool changes what it carries")
         lock.setChecked(self.joint in self.locks())

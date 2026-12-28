@@ -400,7 +400,7 @@ class StoryWindow(QWidget):
             box.setLayout(row)
             row.setContentsMargins(0, 0, 0, 0)
             self.moves_of = QComboBox()
-            self.moves_of.setAccessibleName("Setting that changes over time")
+            self.moves_of.setAccessibleName("Animated setting")
             for k in movable:
                 self.moves_of.addItem(table[k].spec.label, k)
             self.moves_of.currentIndexChanged.connect(lambda _i: self._load_moves())
@@ -412,7 +412,7 @@ class StoryWindow(QWidget):
             row.addWidget(self.moves, 2)
             self.form_lay.addWidget(box)
         if got is None:
-            look = QPushButton("How Subtitles Look")
+            look = QPushButton("Subtitle Style")
             look.setCheckable(True)
             look.setChecked(self.looks)
             look.toggled.connect(self._look)

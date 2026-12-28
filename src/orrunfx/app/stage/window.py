@@ -198,7 +198,7 @@ class Drawer(GlassFrame):
         self.tab_gap.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
         self.tab_gap.hide()
         head.addWidget(self.tab_gap)
-        self.title = QLabel(panel_word(name) if side == "bottom" else name)  # the word its button on the arm has
+        self.title = QLabel(panel_word(name))  # the word its button on the arm has
         self.title.setObjectName("drawerTitle")
         tf = ui_font("size.md", bold=True)
         self.title.setFont(tf)
@@ -617,7 +617,7 @@ class PinFrame(GlassFrame):
 
 
 # tab words where the drawer's name is not what the boards print
-TAB_WORDS = {"Graph": "Nodes"}
+TAB_WORDS = {"Graph": "Node Editor", "Curves": "Graph Editor", "Map": "Scene Map", "Lens": "Properties", "Find": "Outliner"}
 
 
 MODE_ROW = (
@@ -637,7 +637,7 @@ MODE_ROW = (
 )
 
 # the bottom arm's panel buttons: drawer -> (icon, the name people look for)
-ARM_ICONS = {"Library": ("file_folder", "Library"), "Graph": ("nodetree", "Nodes"), "Map": ("view_ortho", "Map"),
+ARM_ICONS = {"Library": ("file_folder", "Library"), "Graph": ("nodetree", "Node Editor"), "Map": ("view_ortho", "Scene Map"),
              "Timeline": ("time", "Timeline"), "Pattern": ("mod_cloth", "Pattern")}
 
 
@@ -1001,7 +1001,7 @@ class StageChrome(QObject):
         self.nav_buttons: dict[str, HudButton] = {}
         for key, glyph, tip, word in (("zoom", "viewzoom", "Drag to zoom  (wheel)", "Zoom"),
                                       ("pan", "view_pan", "Drag to pan  (right-drag, or Shift+middle-drag)", "Pan"),
-                                      ("frame", "zoom_all", "Frame everything  (F)", "Frame all")):
+                                      ("frame", "zoom_all", "Frame everything  (F)", "Frame All")):
             b = HudButton("", tip, glyph, disc=True, parent=host)
             b.setAccessibleName(word)
             self.nav_buttons[key] = b

@@ -121,7 +121,7 @@ def _one(win, key: str, c: dict, i: int, many: int) -> QWidget:
     on.clicked.connect(lambda yes: change("mute", not yes))
     head.addWidget(on, 1)
     if many > 1:
-        up = _tool("↑", "Work earlier: they work from first to last", lambda: send(index=i - 1))
+        up = _tool("↑", "Moves this modifier earlier in the stack", lambda: send(index=i - 1))
         up.setEnabled(i > 0)
         head.addWidget(up)
     head.addWidget(_tool("×", "Remove it; it goes back to its own place", lambda: win._graph_edit("remove_constraint", object=key, constraint=c["id"])))
@@ -287,7 +287,7 @@ def _part(win, c: dict, change) -> QHBoxLayout:
     joints = win.ops.joints(c["values"]["target"])
     if joints:
         box = _combo()
-        box.addItem("The whole character", "")
+        box.addItem("Whole Character", "")
         near = common_joints(joints)
         for j in dict.fromkeys([*([now] if now else []), *near, *joints]):
             box.addItem(joint_word(j), j)

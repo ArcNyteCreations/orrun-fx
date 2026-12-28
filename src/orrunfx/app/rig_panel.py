@@ -156,7 +156,7 @@ class RigPanel(GlassFrame):
         self.mirror_btn.clicked.connect(self.mode.mirror)
         self.ikfk_btn = StageButton("IK/FK", "Flip the picked bone's chain between IK and FK, keeping the pose (F)")
         self.ikfk_btn.clicked.connect(self.mode.ik_fk)
-        self.autobind_btn = StageButton("Auto bind", "Bind every free part to the bone holding most of it (A)")
+        self.autobind_btn = StageButton("Automatic Weights", "Bind every free part to the bone holding most of it (A)")
         self.autobind_btn.clicked.connect(self.mode.auto_bind)
         for b in (self.bone_btn, self.ik_btn, self.mirror_btn, self.ikfk_btn, self.autobind_btn):
             bone_acts.addWidget(b)

@@ -1055,7 +1055,7 @@ class SceneDopePanel(QWidget):
         self.search.textChanged.connect(self._search)
         tools.addWidget(self.search)
         self.only_btn = QToolButton()
-        self.only_btn.setText("Only selected")
+        self.only_btn.setText("Only Show Selected")
         self.only_btn.setCheckable(True)
         self.only_btn.setObjectName("dopeOnlySelected")
         self.only_btn.setToolTip("Show the selected node's keys alone")

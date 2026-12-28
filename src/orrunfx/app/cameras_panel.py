@@ -44,7 +44,7 @@ class CamerasPanel(QWidget):
         lay.addWidget(self.tabs)
         self.tabs.addTab(self._cameras_tab(), "Cameras")
         self.form = OptionForm(VO.OPTIONS, VO.of(window.engine.scene), self._set_view, name="cameraViewOptions")
-        self.tabs.addTab(self.form, "The view")
+        self.tabs.addTab(self.form, "View")
         self.view._tell = self.reload
         self.reload()
 
@@ -66,7 +66,7 @@ class CamerasPanel(QWidget):
             self.shot.setItemData(self.shot.count() - 1, s.help, Qt.ItemDataRole.ToolTipRole)
         self.shot.currentIndexChanged.connect(lambda _i: self.shot_help.setText(SHOTS[self.shot.currentData()].help))
         row.addWidget(self.shot, 1)
-        row.addWidget(self._button("New camera", "cameraNew", "Adds this shot round the selected object, or the whole scene, as nodes you can change", self.new_camera))
+        row.addWidget(self._button("New Camera", "cameraNew", "Adds this shot round the selected object, or the whole scene, as nodes you can change", self.new_camera))
         v.addLayout(row)
         self.shot_help = QLabel(SHOTS[self.shot.currentData()].help)
         self.shot_help.setObjectName("faint")
@@ -83,20 +83,20 @@ class CamerasPanel(QWidget):
         self.note.setWordWrap(True)
         v.addWidget(self.note)
         g = QGridLayout()
-        self.look = self._button("Look through", "cameraLook", "See the shot as this camera does  (Num 0 for the one in use; double-click a camera)", self.look_through)
+        self.look = self._button("View Through Camera", "cameraLook", "See the shot as this camera does  (Num 0 for the one in use; double-click a camera)", self.look_through)
         self.look.setCheckable(True)
         self.use = self._button("Use", "cameraUse", "Renders and exports look through this camera", lambda: self._send("use_camera"))
-        self.cut = self._button("Cut here", "cameraCut", "Cut to this camera at the playhead: a marker with its name", lambda: self._send("cut_to_camera", frame=int(self.view.frame())))
-        self.place = self._button("Move to view", "cameraToView", "Put the camera where the view is  (Ctrl+Alt+Num 0)", self.to_view)
+        self.cut = self._button("Bind Camera to Marker", "cameraCut", "Cut to this camera at the playhead: a marker with its name", lambda: self._send("cut_to_camera", frame=int(self.view.frame())))
+        self.place = self._button("Align Camera to View", "cameraToView", "Put the camera where the view is  (Ctrl+Alt+Num 0)", self.to_view)
         for i, b in enumerate((self.look, self.use, self.cut, self.place)):
             g.addWidget(b, i // 2, i % 2)
         v.addLayout(g)
-        self.lock = QCheckBox("Moving the view moves the camera")
+        self.lock = QCheckBox("Lock Camera to View")
         self.lock.setObjectName("cameraLock")
         self.lock.setToolTip("While looking through a camera, orbit, pan and zoom move it (Blender's Lock Camera to View)")
         self.lock.toggled.connect(self._locked)
         v.addWidget(self.lock)
-        made = QLabel("MADE OF")
+        made = QLabel("COMPONENTS")
         made.setObjectName("faint")
         made.setToolTip("Each part is a node: a click shows its settings in the Lens, or adds the part when the camera has none")
         v.addWidget(made)
@@ -109,10 +109,10 @@ class CamerasPanel(QWidget):
             self.parts[kind] = b
             parts.addWidget(b, i // 3, i % 3)
         v.addLayout(parts)
-        self.takes = self._button("Render takes", "cameraTakes", "Render the play range once through each camera that has Render As Its Own Take on, from the same simulation",
+        self.takes = self._button("Render Takes", "cameraTakes", "Render the play range once through each camera that has Render As Its Own Take on, from the same simulation",
                                   lambda: self.win.render_takes())
         v.addWidget(self.takes)
-        v.addWidget(self._button("Match photo…", "cameraPhoto", "Find the camera that took a photo, and paint what is traced in it on the land", lambda: self.win.show_match_photo()))
+        v.addWidget(self._button("Match Photo…", "cameraPhoto", "Find the camera that took a photo, and paint what is traced in it on the land", lambda: self.win.show_match_photo()))
         return page
 
     # -- what is picked --------------------------------------------------------------------------------------------------

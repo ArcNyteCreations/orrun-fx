@@ -10,7 +10,7 @@ RIG: dict[str, Any] = {  # posing a character on the body (rig_controls, rig_len
     "tool": "Pose",
     "tool_tip": "Pose the selected character: drag any joint and the whole body follows, never past what it allows. "
                 "Click a joint to pin it in place (filled green), click again to let it go",
-    "whole": "Whole body",
+    "whole": "Whole Body",
     "whole_tip": "Dragging moves the whole body: hips, back and legs help, pinned joints and planted feet stay, and the "
                  "weight stays over the feet. Off: only the limb you drag",
     "live": "Fill in-betweens",
@@ -142,13 +142,13 @@ DOPE: dict[str, Any] = {  # the Dope Sheet (scene_dope.py)
 
 FEATHERS = {  # Add > Feathers
     "menu": "Feathers",
-    "cover": "On the Picked Shape",
+    "cover": "Cover Active Shape",
     "cover_entry": "Add feathers to the picked shape",
     "cover_tip": "Cover the picked shape with feathers that lie on each other and never cut through",
     "wing": "Wing",
     "wing_entry": "Add wing",
     "wing_tip": "A wing of feathers that opens and closes with Fold on its Main Feathers node",
-    "other_wing": "Wing for the Other Side",
+    "other_wing": "Mirrored Wing",
     "other_wing_entry": "Add wing for the other side",
     "other_wing_tip": "The other wing of a pair",
 }

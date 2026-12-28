@@ -3,7 +3,7 @@
 you can do with it (go in, unpack, package as an asset; save or put back an asset being edited).
 
 A promoted setting is the inner node's own field: changing it here changes that node (one undo step, like any
-setting). Drag a setting's name from a node's Lens onto the subnet (in the Graph, or onto the path bar inside
+setting). Drag a setting's name from a node's Lens onto the subnet (in the Node Editor, or onto the path bar inside
 it) to promote it; right-click a promoted name to move it to a group, rename it or take it off.
 """
 
@@ -56,7 +56,7 @@ def fill(mw, net: str) -> None:
     row.addWidget(ed, 1)
     name.body_layout.addLayout(row)
     acts = QHBoxLayout()
-    go = QPushButton("Go inside")
+    go = QPushButton("Enter Subnet")
     go.setObjectName("subnetEnter")
     go.clicked.connect(lambda _=False: mw.node_view.enter(net))
     acts.addWidget(go)
@@ -66,7 +66,7 @@ def fill(mw, net: str) -> None:
         save.setObjectName("assetSave")
         save.setToolTip(f"This node uses {asset.get('label', 'the asset')} v{v + 1}; other nodes keep v{v}")
         save.clicked.connect(lambda _=False: mw._graph_edit("finish_asset_edit", net=net, save=True))
-        back = QPushButton("Put back")
+        back = QPushButton("Revert to Default")
         back.setObjectName("assetPutBack")
         back.setToolTip(f"Undo every change made inside: the node goes back to v{v} as it was")
         back.clicked.connect(lambda _=False: mw._graph_edit("finish_asset_edit", net=net, save=False))
@@ -131,7 +131,7 @@ def _window_parts(mw, graph: dict, net: str) -> None:
     """Buttons that add a part to a window, and what is in it, to move up and down or take out. ``graph`` is the one
     fill() looked at: the engine's own may be another by now (an edit on the worker's thread)."""
     win = next(k for k in sorted(NETS.inside(graph, net)) if graph["nodes"].get(k, {}).get("type") == "window")
-    panel = PropPanel("In the window")
+    panel = PropPanel("Node Interface")
     add = QGridLayout()
     for n, (part, (_type, label)) in enumerate(WP.PARTS.items()):
         b = QPushButton(f"+ {label}")
@@ -171,7 +171,7 @@ def _window_parts(mw, graph: dict, net: str) -> None:
             row.addWidget(b)
         b = QPushButton("×")
         b.setObjectName(f"windowRemove_{n}")
-        b.setToolTip("Take it out")
+        b.setToolTip("Remove")
         b.setFixedWidth(26)
         b.clicked.connect(lambda _=False, k=k: mw._graph_edit("take_from_window", node=k))
         row.addWidget(b)

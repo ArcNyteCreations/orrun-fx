@@ -35,7 +35,7 @@ def link(window, obj: dict) -> None:
     if obj.get("kind") != "character":
         return
     panel = PropPanel("Pose")
-    b = QPushButton("Pose this character")
+    b = QPushButton("Pose Mode")
     b.setObjectName("rig_open")
     b.setToolTip("The Pose page: controls on the body, joints, hands and feet by numbers, in-betweens and the pose library")
     b.clicked.connect(lambda _=False: window.pose_character(window.selected))

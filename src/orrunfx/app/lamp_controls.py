@@ -141,14 +141,14 @@ class LampControls(QWidget):
         return p
 
     def _flaps(self) -> PropPanel:
-        p = PropPanel("Flaps", False)
+        p = PropPanel("Barn Doors", False)
         form = _form()
         self._rows(form, "lamp", FLAP_FIELDS, LIGHT_LIMITS, self.panel._lamp, self.panel._set)
         p.body_layout.addLayout(form)
         return p
 
     def _rays(self) -> PropPanel:
-        p = PropPanel("What It Lights", False)
+        p = PropPanel("Light Linking", False)
         form = _form()
         self._rows(form, "lamp", RAY_FIELDS, LIGHT_LIMITS, self.panel._lamp, self.panel._set)
         self.shadow = self._check("Cast shadow", "Off, its light goes through everything", "lampShadow", "cast_shadow")
@@ -193,7 +193,7 @@ class LampControls(QWidget):
         self.blocker_box = QWidget()
         form = _form(self.blocker_box)
         form.setContentsMargins(0, 0, 0, 0)
-        self.blocker_on = QCheckBox("On")
+        self.blocker_on = QCheckBox("Enabled")
         self.blocker_on.toggled.connect(lambda on: self._set_blocker(enabled=bool(on)))
         form.addRow(self.blocker_on)
         self.kind = QComboBox()
@@ -201,13 +201,13 @@ class LampControls(QWidget):
         for k in BLOCKER_KINDS:
             self.kind.addItem(k.capitalize(), k)
         self.kind.activated.connect(lambda _i: self._set_blocker(kind=self.kind.currentData()))
-        form.addRow("Kind", self.kind)
+        form.addRow("Type", self.kind)
         self.works_on = QComboBox()
         self.works_on.setObjectName("lampBlockerLamp")
         self.works_on.setMinimumWidth(90)
         self.works_on.setToolTip("The lamp it holds back. An AI or a script can name several (set_blocker)")
         self.works_on.activated.connect(lambda _i: self._works_on())
-        form.addRow("Works on", self.works_on)
+        form.addRow("Affects", self.works_on)
         self.tint = Swatch("Tint", "The color of the light that comes through", lambda rgb: self._set_blocker(color=rgb))
         form.addRow("Tint", self.tint)
         self._rows(form, "blocker", BLOCKER_FIELDS, BLOCKER_LIMITS, self.blocker, self._set_blocker)
@@ -215,7 +215,7 @@ class LampControls(QWidget):
         return p
 
     def _portals(self) -> PropPanel:
-        p = PropPanel("Portals in a Building", False)
+        p = PropPanel("Light Portals", False)
         p.toggle.setToolTip("Light portals in the windows and gateways, so that daylight finds its way in: rooms render with less noise")
         row = QHBoxLayout()
         self.building = QComboBox()
@@ -352,7 +352,7 @@ class LampControls(QWidget):
                 self.building.setCurrentIndex(self.building.count() - 1)
         self.portals_btn.setEnabled(self.building.count() > 0)
         self.works_on.clear()
-        self.works_on.addItem("Every lamp", [])
+        self.works_on.addItem("All Lights", [])
         for li in d.get("lights", []):
             self.works_on.addItem(li["name"], [li["name"]])
         self._show_blocker()

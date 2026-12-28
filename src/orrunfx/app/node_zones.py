@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Zones in the Graph (node networks N4, core/zones.py).
+"""Zones in the Node Editor (node networks N4, core/zones.py).
 
 A zone is drawn as one tinted region behind its start, the nodes it runs and its end, with a header line that
 says what it does and how its last cook went: ``FOR EACH PIECE · 384 runs · 0.9 ms each · the nodes inside run

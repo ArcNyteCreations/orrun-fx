@@ -132,7 +132,7 @@ class NightTab(QWidget):
         holder = QWidget()
         v = QVBoxLayout(holder)
         v.setContentsMargins(0, 4, 0, 4)
-        self.on_box = QCheckBox("Night sky")
+        self.on_box = QCheckBox("Night Sky")
         self.on_box.setObjectName("nightOn")
         self.on_box.setToolTip("Stars, a milky band and moons, drawn behind everything on top of the world")
         self.on_box.toggled.connect(lambda on: self._night(enabled=bool(on)))
@@ -198,7 +198,7 @@ class NightTab(QWidget):
         self.name_edit.setObjectName("nightMoonName")
         self.name_edit.editingFinished.connect(self._rename)
         form.addRow("Name", self.name_edit)
-        self.moon_on = QCheckBox("Up")
+        self.moon_on = QCheckBox("Visible")
         self.moon_on.setToolTip("Off hides it and its light, and keeps its settings")
         self.moon_on.toggled.connect(lambda on: self._moon(enabled=bool(on)))
         form.addRow("", self.moon_on)
@@ -233,11 +233,11 @@ class NightTab(QWidget):
         form.addRow("Sky", self.catalog)
         self._rows(form, "night", STAR_FIELDS + BAND_FIELDS, NIGHT_LIMITS, self._night)
         self._colour(form, "night", "milky_way_color", "Band color", "The color of the milky band", self._night)
-        self.below = QCheckBox("Below horizon")
+        self.below = QCheckBox("Show Below Horizon")
         self.below.setToolTip("For a scene in space, or high up: stars and moons are drawn below as well")
         self.below.toggled.connect(lambda on: self._night(below_horizon=bool(on)))
         form.addRow(self.below)
-        self.fade = QCheckBox("Fade by day")
+        self.fade = QCheckBox("Fade in Daylight")
         self.fade.setToolTip("Stars go out as a physical sky's sun comes up")
         self.fade.toggled.connect(lambda on: self._night(fade_in_daylight=bool(on)))
         form.addRow(self.fade)
@@ -247,7 +247,7 @@ class NightTab(QWidget):
     def _place(self) -> PropPanel:
         from .lighting_panel import _spin
 
-        p = PropPanel("Real Sky", open_=False)
+        p = PropPanel("Date and Location", open_=False)
         form = _form()
         self.lat = _spin(-90.0, 90.0, 1.0, 3, "°", "North is positive")
         self.lon = _spin(-180.0, 180.0, 1.0, 3, "°", "East is positive")
@@ -261,7 +261,7 @@ class NightTab(QWidget):
         for word, w in (("Latitude", self.lat), ("Longitude", self.lon), ("Date", self.date), ("Clock", self.time), ("Ahead of UTC", self.zone)):
             w.setAccessibleName(word)
             form.addRow(word, w)
-        self.place_btn = QPushButton("Set This Sky")
+        self.place_btn = QPushButton("Apply Sky")
         self.place_btn.setObjectName("nightPlace")
         self.place_btn.setToolTip("The sun, the Moon with its phase, and the stars as they stand there at that moment.\n"
                                   "It replaces the look's lamps and sweep the first time")

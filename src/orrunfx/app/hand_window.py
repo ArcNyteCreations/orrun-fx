@@ -159,7 +159,7 @@ class HandWindow(DLG.GlassDialog):
                 g.addButton(b)
                 tools.addWidget(b)
         tools.addStretch(1)
-        self.both = QCheckBox("Both hands")
+        self.both = QCheckBox("X-Axis Mirror")
         self.both.setToolTip("What one hand does, the other does too")
         tools.addWidget(self.both)
         left.addLayout(tools)

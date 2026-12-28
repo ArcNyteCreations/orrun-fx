@@ -89,9 +89,9 @@ def section(win, joint: str, lay: QVBoxLayout) -> None:
     rows = win.engine.bone_constraints(name, joint)["constraints"]
     for i, c in enumerate(rows):
         lay.addWidget(_One(win, name, c, i, len(rows)))
-    add = QPushButton("Add constraint")
+    add = QPushButton("Add Constraint")
     add.setObjectName("rig_constrain")
-    add.setAccessibleName("Add constraint")
+    add.setAccessibleName("Add Constraint")
     add.setToolTip(f"Let the {CT.label(joint).lower()} follow, point at, or stay within something, on top of its keys")
     menu = QMenu(add)
     fill_add(win, menu, joint)
@@ -127,7 +127,7 @@ class _One(QWidget):
         on.clicked.connect(lambda yes: self.set(mute=not yes))
         head.addWidget(on, 1)
         if many > 1:
-            up = _tool("↑", "Work earlier: they work from first to last", lambda: self.send(index=i - 1))
+            up = _tool("↑", "Moves this modifier earlier in the stack", lambda: self.send(index=i - 1))
             up.setEnabled(i > 0)
             head.addWidget(up)
         head.addWidget(_tool("×", "Remove it; the bone goes back to its keys", self.remove))
@@ -238,7 +238,7 @@ class _One(QWidget):
         if kind == "limits":
             return self.limits(s, v or [None] * 3)
         if kind == "matrix":
-            here = QPushButton("Hang on from here")
+            here = QPushButton("Add Spline IK Chain")
             here.setToolTip("From this frame's place of both: it stays where it is now, and goes along from here on (Blender: Set Inverse)")
             here.clicked.connect(lambda: self.win._graph_edit("set_bone_constraint", name=self.name, constraint=self.c["id"], fit=True, frame=self.frame()))
             clear = QPushButton("Clear")
@@ -370,7 +370,7 @@ class _One(QWidget):
             line.addWidget(self.number(t.get("weight", 1.0), 0.0, 1.0, lambda x, i=i: put([*ts[:i], {**ts[i], "weight": x}, *ts[i + 1 :]]), 2, "Weight"))
             line.addWidget(_tool("×", "Let go of this bone", lambda i=i: put([*ts[:i], *ts[i + 1 :]])))
             lay.addLayout(line)
-        more = QPushButton("Add bone")
+        more = QPushButton("Add Bone")
         more.setObjectName(f"bone_{self.c['id']}_add_bone")
         more.clicked.connect(lambda: put([*ts, {"bone": self.first()}]))
         lay.addWidget(more)
@@ -410,10 +410,10 @@ class Made(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(4)
         self.lay = lay
-        turn = QCheckBox("Turns with the bone before")
+        turn = QCheckBox("Inherit Rotation")
         turn.setToolTip("Off: it keeps facing the way it does while the bone it hangs on turns")
         self.add(turn, "rotation")
-        skin = QCheckBox("Moves the skin")
+        skin = QCheckBox("Deform")
         skin.setToolTip("Off: the skin there goes with the bones beside it")
         self.add(skin, "deform")
         for b, k in ((turn, "rotation"), (skin, "deform")):
@@ -424,7 +424,7 @@ class Made(QWidget):
             size.addItem(w, k)
         size.setCurrentIndex(size.findData(self.v["scale"]))
         size.activated.connect(lambda _i: self.set("scale", size.currentData()))
-        self.row("Takes size", "How much of the size of the bone before it takes", size, "scale")
+        self.row("Inherit Scale", "How much of the size of the bone before it takes", size, "scale")
         self.row("Bendy", "In how many pieces its skin bends; 1: it stays straight", self.box("segments", 1.0, 0), "segments")
         if self.v["segments"] > 1:
             for k, (word_, tip, step) in BENDY.items():
@@ -488,7 +488,7 @@ class Made(QWidget):
         if mine is None:
             if sum(i in {int(j) for j in lim._dof_joint} for i in line_through(lim, self.joint)) < 2:
                 return
-            b = QPushButton("Bend along a curve")
+            b = QPushButton("Add Spline IK")
             b.setObjectName("bone_curve_add")
             b.setToolTip("A few points to drag bend this whole run of bones: a tail, a tentacle, a neck or a back")
             b.clicked.connect(lambda: self.win._graph_edit("add_bone_curve", name=self.name, joint=self.joint))
@@ -506,8 +506,8 @@ class Made(QWidget):
         n.editingFinished.connect(lambda: again(points=int(n.value())) if int(n.value()) != len(mine["points"]) else None)
         off = _tool("×", "Take the curve off; the bones go back to their pose", lambda: self.win._graph_edit("remove_bone_curve", name=self.name, curve=mine["id"]))
         off.setObjectName("bone_curve_remove")
-        self.row("Curve points", "How many points bend this run of bones; drag them in the view", n, "curve_points", off)
-        long = QCheckBox("Stretches to the last point")
+        self.row("Control Points", "How many points bend this run of bones; drag them in the view", n, "curve_points", off)
+        long = QCheckBox("Stretch to End")
         long.setToolTip("Off: the bones keep their lengths")
         long.setChecked(mine["stretch"])
         long.clicked.connect(lambda x: again(stretch=bool(x)))

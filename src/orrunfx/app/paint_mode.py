@@ -33,7 +33,7 @@ from .sculpt_mode import col
 
 PAINT_NOTE = "Paint · drag on the surface · E eraser · I pick color · F radius · X mirror · S smudge · Shift-click line · Tab: Object"
 TIP_WORDS = {"round": "Round", "square": "Square", "spatter": "Spatter", "grain": "Grain", "chalk": "Chalk"}
-CHANNEL_WORDS = {"color": "Color", "roughness": "Rough", "metal": "Metal", "height": "Height", "emission": "Glow"}
+CHANNEL_WORDS = {"color": "Color", "roughness": "Roughness", "metal": "Metallic", "height": "Height", "emission": "Emission"}
 TOOLS = {"paint": "Brush", "erase": "Eraser", "pick": "Pick", "smudge": "Smudge", "soften": "Soften", "clone": "Clone",
          "path": "Path", "fill": "Fill"}
 MOVERS = ("smudge", "soften", "clone")  # they move the paint already there

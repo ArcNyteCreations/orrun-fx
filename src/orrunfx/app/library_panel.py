@@ -186,7 +186,7 @@ class SaveDialog(DLG.GlassDialog):
         self.licence.setCurrentText(now.get("licence", ""))
         self.source = QLineEdit(now.get("source", "") if now.get("source") != "My library" else "")
         self.source.setPlaceholderText("Who made it, or a link")
-        self.look = QCheckBox("Look reference only: never placed or shared")
+        self.look = QCheckBox("Reference Only")
         self.look.setChecked(bool(now.get("look_only")))
         for label, w in (("Name", self.name), ("Tags", self.tags), ("About", self.about), ("License", self.licence),
                          ("Source", self.source), ("", self.look)):

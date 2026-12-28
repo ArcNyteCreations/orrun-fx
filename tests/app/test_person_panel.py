@@ -65,8 +65,8 @@ def item(box, name):
 
 def test_with_nobody_the_page_asks_who_to_make(empty):
     p = empty.person_panel
-    assert p.isVisible() and p.name is None and p.make_btn.text() == "Add person"
-    assert "Add person" in p.note.text() and not any(p.tabs.isTabEnabled(i) for i in range(1, 5))
+    assert p.isVisible() and p.name is None and p.make_btn.text() == "Add Person"
+    assert "Add Person" in p.note.text() and not any(p.tabs.isTabEnabled(i) for i in range(1, 5))
     p.new_name.setText("")
     assert not p.make_btn.isEnabled() and "name" in p.make_btn.toolTip()
 

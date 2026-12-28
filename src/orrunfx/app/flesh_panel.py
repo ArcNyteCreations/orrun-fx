@@ -153,13 +153,13 @@ class FleshPanel(QWidget):
 
     # -- building -------------------------------------------------------------------------------------------------
     def _setup_rows(self, lay) -> None:
-        self.setup_btn = _button("Put in muscles", "Fit real bones and muscles inside this body and fill it with tissue. The first time takes a few minutes",
+        self.setup_btn = _button("Add Muscles", "Fit real bones and muscles inside this body and fill it with tissue. The first time takes a few minutes",
                                  self.next_step, primary=True)
         self.setup_btn.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         lay.addWidget(self.setup_btn)
         row = QHBoxLayout()
         row.setSpacing(4)
-        self.draft_btn, self.final_btn = QPushButton("Quick"), QPushButton("Best")
+        self.draft_btn, self.final_btn = QPushButton("Preview"), QPushButton("Final")
         for b, q, tip in ((self.final_btn, "final", "For the shot, and to judge how a body bends"),
                           (self.draft_btn, "draft", "About four times quicker and coarser: joints fold less cleanly")):
             b.setCheckable(True)
@@ -174,7 +174,7 @@ class FleshPanel(QWidget):
         lay.addLayout(row)
 
     def _layer_rows(self, lay) -> None:
-        self.layers_head = _head("Look inside")
+        self.layers_head = _head("X-Ray")
         lay.addWidget(self.layers_head)
         row = QHBoxLayout()
         row.setSpacing(4)
@@ -216,7 +216,7 @@ class FleshPanel(QWidget):
         return g
 
     def _feel_rows(self, lay) -> None:
-        lay.addWidget(_head("Whole body"))
+        lay.addWidget(_head("Whole Body"))
         grid = self._grid()
         self.sliders: dict[str, QSlider] = {}
         self.values: dict[str, QLabel] = {}
@@ -227,19 +227,19 @@ class FleshPanel(QWidget):
             s.valueChanged.connect(lambda x, k=k: self._slid(k, x))
             s.sliderReleased.connect(lambda k=k: self._set_slider(k))
         lay.addLayout(grid)
-        self.floor_box = QCheckBox("The floor flattens what lies on it")
+        self.floor_box = QCheckBox("Floor Contact")
         self.floor_box.toggled.connect(lambda x: None if self._loading else self._send("flesh_set", settings={"floor": bool(x)}))
         lay.addWidget(self.floor_box)
 
     def _part_rows(self, lay) -> None:
-        lay.addWidget(_head("One muscle or bone"))
+        lay.addWidget(_head("Muscle or Bone"))
         self.part_box = QComboBox()
         self.part_box.addItem("Click one, or pick here", None)
         for n in [*SOFT, *sorted(OWN, key=plain)]:
             self.part_box.addItem(plain(n), n)
         self.part_box.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.part_box.setMinimumContentsLength(16)
-        self.part_box.setAccessibleName("One muscle")
+        self.part_box.setAccessibleName("Muscle")
         self.part_box.activated.connect(lambda i: (self.pick(self.part_box.itemData(i)), self.face_part()))
         lay.addWidget(self.part_box)
         self.part_about = _faint()
@@ -253,12 +253,12 @@ class FleshPanel(QWidget):
             s.valueChanged.connect(lambda _x, k=k: self._part_slid(k))
             s.sliderReleased.connect(lambda k=k: self._set_part(k))
         lay.addLayout(grid)
-        self.both = QCheckBox("Left and right together")
+        self.both = QCheckBox("X-Axis Mirror")
         self.both.setChecked(True)
         lay.addWidget(self.both)
         row = QHBoxLayout()
         self.part_pose = _button("Pose this joint", "Go to posing with the joint this muscle moves picked", self.pose_part)
-        self.usual_btn = _button("Back to usual", "This part follows the whole-body sliders again",
+        self.usual_btn = _button("Reset to Defaults", "Clears this part's own values, so it follows the whole-body sliders again",
                                  lambda: self._send("flesh_part", part=self.part, values=None, both=self.both.isChecked()))
         row.addWidget(self.part_pose)
         row.addWidget(self.usual_btn)
@@ -297,9 +297,9 @@ class FleshPanel(QWidget):
 
     def _test_rows(self, lay) -> None:
         top = QHBoxLayout()
-        top.addWidget(_head("Test poses"))
+        top.addWidget(_head("Test Poses"))
         top.addStretch(1)
-        self.test_btn = _button("Try all", "Play every hard pose and look for folds, holes and spikes; nothing in the scene changes", lambda: self.test(None))
+        self.test_btn = _button("Test All", "Play every hard pose and look for folds, holes and spikes; nothing in the scene changes", lambda: self.test(None))
         top.addWidget(self.test_btn)
         lay.addLayout(top)
         self.tests: dict[str, tuple] = {}
@@ -309,22 +309,22 @@ class FleshPanel(QWidget):
             dot, said = _Dot(), QLabel(label)
             see = _button("Show", f"See the body in this pose, with what is wrong lit up: {label.lower()}", lambda m=m: self.see(m))
             see.setCheckable(True)
-            run = _button("Try", f"Play this pose and look for faults: {label.lower()}", lambda m=m: self.test([m]))
+            run = _button("Test", f"Play this pose and look for faults: {label.lower()}", lambda m=m: self.test([m]))
             row.addWidget(dot)
             row.addWidget(said, 1)
             row.addWidget(see)
             row.addWidget(run)
             lay.addLayout(row)
             what = _faint()
-            fix = _button("Fix", "", lambda m=m: self.fix(m))
+            fix = _button("Repair", "", lambda m=m: self.fix(m))
             under = QHBoxLayout()
             under.setContentsMargins(16, 0, 0, 0)
             under.addWidget(what, 1)
             under.addWidget(fix)
             lay.addLayout(under)
             self.tests[m] = (dot, what, see, fix, run)
-        self.bake_btn = _button("Bake the shot", "Work the whole shot out with muscles, fat and skin, like any other simulation", lambda: self.win.bake())
-        self.remove_btn = _button("Switch off", "Back to the plain skin; the fitted bones and muscles are kept for next time", lambda: self._send("flesh_remove"))
+        self.bake_btn = _button("Bake All Frames", "Work the whole shot out with muscles, fat and skin, like any other simulation", lambda: self.win.bake())
+        self.remove_btn = _button("Disable", "Back to the plain skin; the fitted bones and muscles are kept for next time", lambda: self._send("flesh_remove"))
         end = QHBoxLayout()
         end.addWidget(self.bake_btn)
         end.addStretch(1)
@@ -385,8 +385,8 @@ class FleshPanel(QWidget):
             self.step = "setup" if not on or not d["built"] or d["quality"] != self.quality() else "test" if len(found) < len(MOVES) else "bake"
             if on and d["quality"] == "custom" and d["built"] and self.sender() not in (self.draft_btn, self.final_btn):
                 self.step = "test" if len(found) < len(MOVES) else "bake"
-            self.setup_btn.setText({"setup": "Switch the muscles on" if not on and fitted else "Put in muscles" if not on else "Put them in again" if not d["built"] else f"Change to {'best' if self.quality() == 'final' else 'quick'}",
-                                    "test": "Try the test poses", "bake": "Bake the shot"}[self.step])
+            self.setup_btn.setText({"setup": "Switch the muscles on" if not on and fitted else "Add Muscles" if not on else "Put them in again" if not d["built"] else f"Change to {'best' if self.quality() == 'final' else 'quick'}",
+                                    "test": "Try the test poses", "bake": "Bake All Frames"}[self.step])
             self.setup_btn.setEnabled(can)
             for b in (self.draft_btn, self.final_btn):
                 b.setEnabled(can)

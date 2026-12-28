@@ -62,7 +62,7 @@ def test_strip_keeps_colours_fonts_and_spacing():
 def test_caps_only_for_short_words(app):  # makes a QWidget: needs the app even when it runs first (#447)
     from orrunfx.app.stage.gamma_style import wants_caps
 
-    assert wants_caps("Frame all", None) and wants_caps("Add", None)
+    assert wants_caps("Frame All", None) and wants_caps("Add", None)
     assert not wants_caps("format1-houdini-core.orrun", None)
     assert not wants_caps("Clay Strips on Muscle new layer", None)  # a sentence or a long name
     w = QWidget()

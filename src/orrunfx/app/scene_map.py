@@ -610,7 +610,7 @@ class MiniMap(QWidget):
 
 MAP_CARD_MODES = (("plan", "PLAN", "From above"), ("side", "SIDE", "Elevation"),
                   ("height", "HEIGHT", "Shaded by height"), ("flow", "FLOW", "Where water runs"))
-MAP_CARD_OFF = "Needs a terrain: add a Terrain node in the Graph ({what} reads its heightfield)"
+MAP_CARD_OFF = "Needs a terrain: add a Terrain node in the Node Editor ({what} reads its heightfield)"
 MAP_CARD_TERRAIN = ("height", "flow")  # the modes that need a terrain
 
 

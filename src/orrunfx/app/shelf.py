@@ -60,7 +60,7 @@ TOOLS: tuple[Tool, ...] = (
     Tool("View", "solid", "Solid", "shading_solid", "Solid shading: fast  (Z)"),
     Tool("View", "lit", "Lit", "shading_rendered", "Lit shading: the film look  (Z)"),
     Tool("View", "debug", "Debug", "shading_wire", "Debug shading: particles by speed  (Z)"),
-    Tool("View", "frame", "Frame all", "zoom_all", "Fit everything in the view  (F)"),
+    Tool("View", "frame", "Frame All", "zoom_all", "Fit everything in the view  (F)"),
 )
 
 

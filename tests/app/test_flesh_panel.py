@@ -94,7 +94,7 @@ def test_from_a_person_to_mended_flesh(w, monkeypatch):
     w._stage_verb("Muscles")  # one click
     p = w.flesh_panel
     QApplication.instance().processEvents()
-    assert p.isVisible() and p.setup_btn.text() == "Put in muscles"
+    assert p.isVisible() and p.setup_btn.text() == "Add Muscles"
     click(w, p.setup_btn)  # and the second: the flesh is in
     ann = w.engine.scene.find("Ann")
     assert ann.tier == "tissue"

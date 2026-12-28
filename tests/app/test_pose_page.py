@@ -345,7 +345,7 @@ def test_the_right_click_rows_change_what_leads_an_arm(w, app):
     next(a for a in along.actions() if a.text() == w.pose_page.followed("r_arm")["root"]).trigger()
     settle(w, app, lambda: r.follows["r_arm"] == "root")
     w.menus.pose_joint("r_wrist", QPoint(300, 200))
-    row("Led by Its Joints (FK)").trigger()
+    row("Use FK").trigger()
     settle(w, app, lambda: r.led["r_arm"] == 0.0)
     w.menus.menu.close()
 
@@ -455,7 +455,7 @@ def test_how_a_bone_gives_way_in_a_chain(w, app):
 def test_nobody_selected_says_what_to_do(w, app):
     w.select(None)
     w.pose_page.reload()
-    assert w.pose_page.who.text() == "Pose" and [b.text() for b in w.pose_page.findChildren(QPushButton)][-1] == "Make a person"
+    assert w.pose_page.who.text() == "Pose" and [b.text() for b in w.pose_page.findChildren(QPushButton)][-1] == "Add Person"
 
 
 def test_constraints_on_the_picked_bone(w, app):

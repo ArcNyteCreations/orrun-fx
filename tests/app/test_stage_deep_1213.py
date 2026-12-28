@@ -126,7 +126,7 @@ def test_a_and_h_frame_all_and_cut_off_graphs_show_cues(app):
 
 
 def test_the_graph_drawer_has_a_frame_all_button(stage):
-    assert stage.graph_frame_btn.text() == "Frame all"
+    assert stage.graph_frame_btn.text() == "Frame All"
     stage.node_view.user_view = True
     stage.graph_frame_btn.click()
     assert not stage.node_view.user_view

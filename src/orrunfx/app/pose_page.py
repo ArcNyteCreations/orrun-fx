@@ -208,7 +208,7 @@ class PosePage(QWidget):
         if name is None:
             self.who.setText("Pose")
             self.lay.addWidget(_faint("Select a character to pose it. Every joint gets a control on the body: drag it, or pick it and turn its rings."))
-            self.lay.addWidget(_button("Make a person", "The Person page: make someone to pose", lambda: self.win.show_person(True)))
+            self.lay.addWidget(_button("Add Person", "The Person page: make someone to pose", lambda: self.win.show_person(True)))
         else:
             self.who.setText(name)
             self._tools()
@@ -276,7 +276,7 @@ class PosePage(QWidget):
         breath = _button("Breathing…", "How they breathe, on top of any pose: asleep to gasping, held breaths, sighs", lambda: self.win.show_breath(rig.name or self.win.selected), "rig_breath")
         paint = _button("Skin Weights", "Show which skin follows which bone, blue to red, and paint it", self.win.weights.toggle, "rig_weights", rig.painting())
         paint.setEnabled(rig.on)
-        drives = _button("Shapes and Drivers…", "Shapes added to the skin, and what moves by itself when something else does", lambda: self.win.show_drivers(rig.name or self.win.selected), "rig_drivers")
+        drives = _button("Shape Keys and Drivers…", "Shapes added to the skin, and what moves by itself when something else does", lambda: self.win.show_drivers(rig.name or self.win.selected), "rig_drivers")
         hands.setEnabled(rig.lim is None or any(CT.has_hand(rig.lim, s) for s in "lr"))
         self._row(head, hands)
         self._row(breath, paint)
@@ -309,10 +309,10 @@ class PosePage(QWidget):
             self.groups[g] = b
         self.lay.addLayout(grid)
         mine = rig.info[rig.part].group if rig.part in rig.info else None
-        only = _button("Only this part", f"Hide every control but those of: {(mine or 'the picked joint').lower()}",
+        only = _button("Isolate Selected Part", f"Hide every control but those of: {(mine or 'the picked joint').lower()}",
                        lambda: self._setup(hidden=[g for g in groups if g != mine]), "rig_solo")
         only.setEnabled(mine is not None and len(groups) > 1)
-        every_ = _button("Show all", "Show every control again", lambda: self._setup(hidden=[], solo=""), "rig_show_all")
+        every_ = _button("Show All", "Show every control again", lambda: self._setup(hidden=[], solo=""), "rig_show_all")
         every_.setEnabled(bool(hidden or obj.get("rig", {}).get("solo")))
         self._row(only, every_)
         own = _button("My Groups", "Groups of controls of your own, to show, hide or work on alone", None, "rig_my_groups")
@@ -519,7 +519,7 @@ class PosePage(QWidget):
         if own is None or not own.group.endswith("leg") or not CT.has_foot(lim, side):
             return
         self.lay.addWidget(_head(f"{CT.SIDES[side]} foot"))
-        s = self._slider("foot_roll", "Roll the foot: on its heel, flat, up on its toes", *CT.ROLL, lambda q, v: CT.set_roll(lim, q, side, v))
+        s = self._slider("foot_roll", "Rolls the foot from heel to toe", *CT.ROLL, lambda q, v: CT.set_roll(lim, q, side, v))
         self._row(QLabel("Heel"), s, QLabel("Toes"), NumberBox(s, words=lambda x: f"{x}°"), stretch=False)
 
     def _choice(self, words: dict, now: str, name: str, run) -> None:
@@ -549,7 +549,7 @@ class PosePage(QWidget):
         s.setAccessibleName(tip)
         s.sliderReleased.connect(lambda: rig.lead(limb, s.value() / 100.0))
         s.valueChanged.connect(lambda v: None if s.isSliderDown() else rig.lead(limb, v / 100.0))
-        ease = _button("Ease in", "Go there gradually from the key before, instead of at this frame", lambda: rig.lead(limb, rig.led[limb], ease=True), "rig_lead_ease")
+        ease = _button("Blend In", "Go there gradually from the key before, instead of at this frame", lambda: rig.lead(limb, rig.led[limb], ease=True), "rig_lead_ease")
         self._row(QLabel("FK"), s, QLabel("IK"), NumberBox(s, words=lambda x: f"{x}%"), ease, stretch=False)
         self._stretch(obj, limb)
         if led <= 0.0:
@@ -559,7 +559,7 @@ class PosePage(QWidget):
             follows.addItem(word, key)
         follows.setCurrentIndex(max(0, follows.findData(rig.follows[limb])))
         follows.activated.connect(lambda _i: rig.lead(limb, follows=follows.currentData()))
-        self._row(QLabel("Goes along with"), follows, stretch=False)
+        self._row(QLabel("Child Of"), follows, stretch=False)
 
     def _stretch(self, obj: dict, limb: str) -> None:
         """Arms and legs that become longer than they are, for a cartoon or a creature: off, as bodies are, until it is asked for."""
@@ -567,9 +567,9 @@ class PosePage(QWidget):
 
         most = float(obj.get("rig", {}).get("limbs", {}).get(limb, {}).get("stretch", 1.0))
         send = lambda **kw: self.win._graph_edit("limb_ik", name=self.win.rig.name, limb=limb, frame=float(self.win.slider.value()), **kw)  # noqa: E731
-        may = QCheckBox("May stretch")
+        may = QCheckBox("Stretch")
         may.setObjectName("rig_stretch")
-        may.setAccessibleName("May stretch")
+        may.setAccessibleName("Stretch")
         may.setToolTip("Longer than it is when its hand or foot is led out of reach. Real arms and legs don't: leave this off for them")
         may.setChecked(most > 1.0)
         may.clicked.connect(lambda on: send(stretch=2.0 if on else 1.0))
@@ -607,7 +607,7 @@ class PosePage(QWidget):
     def _whole(self) -> None:
         """Where the ring on the ground has the whole person."""
         rig = self.win.rig
-        self.lay.addWidget(_head("The whole person"))
+        self.lay.addWidget(_head("Whole Character"))
         self.lay.addWidget(_faint("Drag the ring on the ground: its arrows slide them, the ring turns them, the arrow beside it lifts them."))
         boxes = []
         for i, (key, word) in enumerate((("x", "X "), ("y", "Y "), ("z", "Z "), ("turn", "Turn "))):
@@ -664,7 +664,7 @@ class PosePage(QWidget):
         self._row(*row, keeps)
 
     def _limits(self, obj: dict) -> None:
-        self.lay.addWidget(_head("At the body's limits"))
+        self.lay.addWidget(_head("At Joint Limits"))
         self._choice(LIMIT_WORDS, obj.get("limits", "warn"), "limits", lambda m: self._setup(limits=m))
 
     # ---------------------------------------------------------------- following

@@ -420,7 +420,7 @@ class RigMode(QObject, BoneTools):
         else:
             def fill(m) -> None:
                 if len(more) > 1:
-                    m.addAction("All of Them", lambda: ops.join([*more, key]))
+                    m.addAction("All", lambda: ops.join([*more, key]))
                     m.addSeparator()
                 for k in more:
                     m.addAction(ops.label(k), lambda k=k: ops.join([k, key]))

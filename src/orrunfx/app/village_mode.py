@@ -323,16 +323,16 @@ class VillageBox(_Box):
             self.boxes[key] = s
         self.cover = QComboBox()
         self.cover.addItems([AS_IT_COMES, *COVERS])
-        self.cover.setAccessibleName("Roof cover")
+        self.cover.setAccessibleName("Roof Material")
         self.cover.textActivated.connect(lambda t: mode.set("cover", None if t == AS_IT_COMES else t))
-        grid.addWidget(QLabel("Roof cover"), len(self.boxes), 0)
+        grid.addWidget(QLabel("Roof Material"), len(self.boxes), 0)
         grid.addWidget(self.cover, len(self.boxes), 1)
         self.lay.addWidget(self.body)
         row = QHBoxLayout()
-        self.back = QPushButton("As it was")
+        self.back = QPushButton("Restore")
         self.back.setToolTip("Takes back everything changed by hand on this building, its place too")
         self.back.clicked.connect(lambda _=False: mode.as_it_was())
-        self.out = QPushButton("Take it out")
+        self.out = QPushButton("Remove")
         self.out.setToolTip("Leaves this building out of the village  (Delete)")
         self.out.clicked.connect(lambda _=False: mode.remove())
         row.addWidget(self.back)
@@ -390,7 +390,7 @@ def lens(window, node: str) -> PropPanel | None:
     if at is None:
         return None
     panel = PropPanel("Buildings")
-    b = QPushButton("Edit buildings in the shot")
+    b = QPushButton("Edit Buildings")
     b.setObjectName("villageEdit")
     b.setToolTip("Village mode: pick, move, turn, change or take out single buildings")
 

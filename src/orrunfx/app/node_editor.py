@@ -7,7 +7,7 @@ zoom, only smaller; hold I for a node's info card.
 
 Networks (N3, core/nets.py): the view shows one level of the one graph. A subnet is one node there; Enter dives
 into it (or into an asset, read only until E edits it in place), U goes back up, and the path bar on top says
-where you are. F1 over a node opens its help card. In the Graph's full view the shot sits in an inset that
+where you are. F1 over a node opens its help card. In the Node Editor's full view the shot sits in an inset that
 follows the display flag (app/node_nets.py draws the bar, the card and the inset).
 
 The editor only draws what ``describe_graph`` and ``get_node_status`` return and reports what the user did (wire
@@ -524,7 +524,7 @@ class NodeItem(QGraphicsItem):
         self.setCursor(Qt.CursorShape.PointingHandCursor if f else Qt.CursorShape.SizeHorCursor if prm else Qt.CursorShape.ArrowCursor)
         if f and "flags" in self.node:
             on = self.flags.get(f)
-            self.setToolTip(f"{self.FLAG_TIPS[f]}. {'On' if on else 'Off'}: click to turn it {'off' if on else 'on'}")
+            self.setToolTip(f"{self.FLAG_TIPS[f]}. {'Enabled' if on else 'Off'}: click to turn it {'off' if on else 'on'}")
         elif prm:
             spec = self.lay.specs.get(prm, {})
             unit = f" ({spec['unit']})" if spec.get("unit") else ""
@@ -1297,7 +1297,7 @@ class NodeView(QGraphicsView):
         rec = self.subnet_record()
         if rec and rec.get("asset") and self.asset_look is None:
             v = rec["asset"].get("version", 1)
-            out += [("save", f"Save as v{v + 1}", False), ("putback", "Put back", False)]
+            out += [("save", f"Save as v{v + 1}", False), ("putback", "Revert to Default", False)]
         if self.full_view:
             out.append(("full", "Drawer", True))
         return out
@@ -2766,15 +2766,15 @@ class NodeView(QGraphicsView):
         m.addAction(wa)
         m.search = search
         groups, hits = [], []
-        for category, cat in (("source", "Objects"), ("modify", "Modify"), ("geometry", "Geometry"),
-                                ("attribute", "Attributes and groups"), ("curve", "Curves and edges"), ("copies", "Copies"),
-                                ("value", "Values and maths"), ("texture", "Textures"), ("nearby", "Look at geometry"),
-                                ("camera", "Cameras"), ("scene", "Scene info, bones and sound"), ("text", "Text"), ("function", "Functions, lists and bundles"),
-                                ("material", "Materials"), ("skin", "Skin and peoples"), ("hair", "Hair and fur"),
-                                ("field", "Fields (hard surface)"), ("paint", "Paint"), ("terrain", "Terrain"), ("village", "Villages and buildings"),
-                                ("asset", "Subnets and assets"),
-                                ("simulation", "Loops and simulation"), ("particles", "Particles and forces"),
-                                ("gas", "Gas"), ("effects", "Energy and light effects"), ("windows", "Windows in the scene"), ("solver", "Solvers"), ("output", "Output")):
+        for category, cat in (("source", "Object"), ("modify", "Modify"), ("geometry", "Geometry"),
+                                ("attribute", "Attribute"), ("curve", "Curve"), ("copies", "Instances"),
+                                ("value", "Math"), ("texture", "Texture"), ("nearby", "Sample"),
+                                ("camera", "Camera"), ("scene", "Scene Input"), ("text", "Text"), ("function", "Function and List"),
+                                ("material", "Shader"), ("skin", "Character Skin"), ("hair", "Hair and Fur"),
+                                ("field", "Field Modeling"), ("paint", "Paint"), ("terrain", "Terrain"), ("village", "Building"),
+                                ("asset", "Subnet and Asset"),
+                                ("simulation", "Zones"), ("particles", "Particles and Forces"),
+                                ("gas", "Volume"), ("effects", "Effects"), ("windows", "Interface Windows"), ("solver", "Solver"), ("output", "Output")):
             group = [(k, t) for k, t in types.items() if menu_of(k, t["category"]) == category]
             if category == "simulation" and kind is None and pick is None:
                 # a zone is its start and end added together (N4); the start and end alone are not listed

@@ -70,7 +70,7 @@ class BenchWindow(QWidget):
             self.stack.addWidget(body)
             body.show()
         tabs.addStretch(1)
-        self.back_btn = StageButton("Back to the shot", "Close this window: its panels go back into the Stage")
+        self.back_btn = StageButton("Dock All Panels", "Close this window: its panels go back into the Stage")
         self.back_btn.setObjectName("benchWindowBack")
         self.back_btn.clicked.connect(self.close)
         tabs.addWidget(self.back_btn)

@@ -113,7 +113,7 @@ def build(window, node: str) -> PropPanel | None:
     rows = SH.rows(f, window.engine.scene.graph)
     if len(rows) < 2:
         return None
-    panel = PropPanel("Shapes")
+    panel = PropPanel("Shape Keys")
     window.shape_list = ShapeList(window, node, rows)
     panel.body_layout.addWidget(window.shape_list)
     tip = QLabel("Hide and Solo change only the view. Drag a cutter to change which cuts first; double-click "

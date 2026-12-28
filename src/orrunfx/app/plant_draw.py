@@ -285,7 +285,7 @@ class PlantBox(_Box):
             row.addWidget(b)
             self.tools[key] = b
         row.addStretch(1)
-        self.clear = QPushButton("Undo all shaping")
+        self.clear = QPushButton("Clear Shaping")
         self.clear.setToolTip("Takes away every branch drawn and every cut made on this plant")
         self.clear.clicked.connect(lambda _=False: mode.clear())
         row.addWidget(self.clear)

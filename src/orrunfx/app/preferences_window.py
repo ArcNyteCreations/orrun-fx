@@ -200,7 +200,7 @@ class Colours(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.finder = QLineEdit()
-        self.finder.setPlaceholderText("Find a color")
+        self.finder.setPlaceholderText("Search Colors")
         self.finder.setMaximumWidth(420)
         self.finder.setClearButtonEnabled(True)
         self.finder.textChanged.connect(self._filter)

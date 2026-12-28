@@ -154,7 +154,7 @@ def test_the_node_editor_answers_a_right_click(app, w):
     one = next(i for i in v.items_by_id.values() if "flags" in i.node)
     v.centerOn(one)
     v.on_context(v.mapFromScene(one.sceneBoundingRect().center()))
-    assert v.selected_nodes() == [one.node["id"]] and {"Show in View", "Mute", "Swap For…", "Delete"} <= set(rows(w))
+    assert v.selected_nodes() == [one.node["id"]] and {"Show in View", "Mute", "Replace with…", "Delete"} <= set(rows(w))
     few(w)
     v.on_context(v.mapFromScene(v.items_rect().topLeft() - QPointF(300, 300)))
     assert {"Add Node…", "Paste", "Find Node…"} <= set(rows(w))

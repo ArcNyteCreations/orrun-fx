@@ -323,7 +323,7 @@ class LensTrays(QWidget):
 
     def _custom(self, lay, custom: dict) -> None:
         """Custom properties: one row each (number or text) with a remove button, and an Add row."""
-        panel = PropPanel("Custom properties")
+        panel = PropPanel("Custom Properties")
         grid = QGridLayout()
         for i, (k, v) in enumerate(sorted(custom.items())):
             grid.addWidget(QLabel(k), i, 0)

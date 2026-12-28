@@ -410,7 +410,7 @@ class StartScreen(QWidget):
             right.addWidget(a, 0, Qt.AlignLeft)
             self.learn_links[text] = a
         right.addStretch(1)
-        self.show_at_start = QCheckBox("Show at startup")
+        self.show_at_start = QCheckBox("Show at Startup")
         self.show_at_start.setChecked(show_at_start)
         right.addWidget(self.show_at_start)
         body.addWidget(right_w)

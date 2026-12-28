@@ -85,7 +85,7 @@ class AskPictures(DLG.GlassDialog):
         super().__init__(parent)
         self.set_art("shading_texture")
         self.setObjectName("placingPictures")
-        self.setWindowTitle("Front and Side Pictures")
+        self.setWindowTitle("Front and Side Images")
         self._start = start
         lay = QVBoxLayout(self)
         says = QLabel("Every picture comes out the same height and stands behind the middle, turned to its view. Crop them alike: feet on the lower edge, top of the head on the upper one.")
@@ -172,7 +172,7 @@ class PlacingUI:
         """Add > Image and Add > Cable. ``action`` makes the window's actions."""
         w = self.win
         w.act_add_reference = action("Reference…", lambda: self.add_picture(), None, "shading_texture", tip="A picture, sequence or video in the scene to model against. No render shows it")
-        w.act_add_background = action("Background…", lambda: self.add_picture(background=True), None, "shading_texture", tip="The same, kept behind everything and seen from its front only")
+        w.act_add_background = action("Background Image…", lambda: self.add_picture(background=True), None, "shading_texture", tip="The same, kept behind everything and seen from its front only")
         w.act_add_sides = action("Front and Side…", lambda: self.add_sides(), None, "shading_texture", tip="Pictures of the same thing from several sides, all the same height, each turned to its view")
         w.act_add_rope, w.act_add_cable, w.act_add_chain = (
             action(k.capitalize(), partial(self._add_cable, k), None, "outliner_data_curve",
@@ -184,7 +184,7 @@ class PlacingUI:
         """Drop and Settle, Drop Copies and Hang on Cable, for the Object menu."""
         return (action("Drop and Settle…", lambda: self.settle(), None, "rigid_body", tip="The picked objects fall, knock into each other and come to rest where they land"),
                 action("Drop Copies…", lambda: self.drop_copies(), None, "rigid_body", tip="Makes a pile: copies of the picked objects fall onto the one picked last"),
-                action("Hang on Cable…", lambda: self.hang(), None, "outliner_data_curve", tip="Hangs the picked objects, or bulbs, flags or washing, along a picked cable"))
+                action("Attach Cable…", lambda: self.hang(), None, "outliner_data_curve", tip="Hangs the picked objects, or bulbs, flags or washing, along a picked cable"))
 
     def _ask(self, key: str, dialog: Ask) -> dict | None:
         self.dialog = dialog

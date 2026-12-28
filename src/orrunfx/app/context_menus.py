@@ -247,7 +247,7 @@ class ContextMenus:
                 put(**{what: got})
 
         kind = li.get("kind", "point")
-        self.row(m, "Light Is On", lambda: put(enabled=not li.get("enabled", True)), None, "Whether it shines", bool(li.get("enabled", True)))
+        self.row(m, "Enable Light", lambda: put(enabled=not li.get("enabled", True)), None, "Whether it shines", bool(li.get("enabled", True)))
         unit = "W/m²" if kind == "sun" else "W"
         self.row(m, "Power…", lambda: ask("Power…", "power", 0.0, 1e9, unit), "light_sun", "How strong it is")
         word, suffix, lo, hi = SIZE_WORDS[kind]
@@ -408,9 +408,9 @@ class ContextMenus:
     def fill_rig(self, m) -> None:
         """What the body's rig itself is made of."""
         w, r = self.win, self.win.rig
-        self.row(m, "Paint Skin Weights", lambda: w.weights.toggle(True), "brush_data", "Which bones carry which skin, blue to red, with a brush")
-        self.row(m, "Shapes and Drivers…", lambda: w.show_drivers(r.name), "pose_hlt", "Shapes added to the skin, and what moves by itself when something else does")
-        self.row(m, "Joints and Motions…", lambda: w.show_creature(r.name), "armature_data", "A creature's joints, to move, and the motions a rigged file brought")
+        self.row(m, "Weight Paint", lambda: w.weights.toggle(True), "brush_data", "Which bones carry which skin, blue to red, with a brush")
+        self.row(m, "Shape Keys and Drivers…", lambda: w.show_drivers(r.name), "pose_hlt", "Shapes added to the skin, and what moves by itself when something else does")
+        self.row(m, "Rig and Actions…", lambda: w.show_creature(r.name), "armature_data", "A creature's joints, to move, and the motions a rigged file brought")
 
     def pose_joint(self, part: str | None, at: QPoint) -> None:
         """One joint of the body being posed, picked on the body or in the joint list; None: the body."""
@@ -454,7 +454,7 @@ class ContextMenus:
         r = self.win.rig
         end, led = "Hand" if limb.endswith("arm") else "Foot", r.led[limb]
         self.row(m, f"Led by Its {end} (IK)", lambda: r.lead(limb, 1.0), None, f"The {end.lower()} stays where it is while the body moves", led >= 0.5)
-        self.row(m, "Led by Its Joints (FK)", lambda: r.lead(limb, 0.0), None, f"The {end.lower()} moves with the body", led < 0.5)
+        self.row(m, "Use FK", lambda: r.lead(limb, 0.0), None, f"The {end.lower()} moves with the body", led < 0.5)
         if led > 0.0:
             page = self.win.pose_page
             self.sub(m, "Goes Along With", None, lambda s: [self.row(s, word, lambda k=k: r.lead(limb, follows=k), on=k == r.follows[limb])
@@ -510,7 +510,7 @@ class ContextMenus:
         self.row(m, "Find Node…", view.findRequested.emit, "viewzoom", "Find Node  (Ctrl+F)")
         self.row(m, "Frame All", lambda: view.frame_all(whole=True), "zoom_all", "Frame All  (Home)")
         if view.current_net is not None or locked:
-            self.row(m, "Go Up", view.go_up, None, "Go Up  (U)")
+            self.row(m, "Exit Subnet", view.go_up, None, "Go Up  (U)")
         self.show(m, at)
 
     def node_part(self, view, item, sp: QPointF) -> QMenu:
@@ -532,8 +532,8 @@ class ContextMenus:
         elif isinstance(item, D.BoxItem):
             m = self.new(item.box.get("title") or "Network Box", "nodetree")
             self.row(m, "Rename", lambda: view.rename_box(item), "greasepencil")
-            self.row(m, "Folded", lambda: view.request("set_network_box", {"box": item.id, "folded": not item.folded}), on=item.folded)
-            self.row(m, "Delete the Box, Keep Its Nodes", drop, "trash")
+            self.row(m, "Minimize", lambda: view.request("set_network_box", {"box": item.id, "folded": not item.folded}), on=item.folded)
+            self.row(m, "Dissolve Network Box", drop, "trash")
         else:
             m, real = self.new("Wire", "nodetree"), item.edge.get("real", item.edge)
             self.row(m, "Add Reroute", lambda: item.add_dot(sp), "add", "A dot to bend the wire round")
@@ -554,7 +554,7 @@ class ContextMenus:
                                              ("template", "Show as Wire", "W", "A wire drawing of it stays in the view")):
                     self.row(m, word, lambda flag=flag: view.flagToggled.emit(one, flag), None, f"{tip}  ({key})", bool(item.flags.get(flag)))
             if item.node.get("subnet") or str(item.node.get("type", "")).startswith("asset."):
-                self.row(m, "Go Inside", lambda: view.dive(one), None, "Go Inside  (Enter)")
+                self.row(m, "Enter Subnet", lambda: view.dive(one), None, "Go Inside  (Enter)")
         self.row(m, "Frame Selected", view.frame_selected, "zoom_all", "Frame Selected  (F)")
         if n == 1:
             self.row(m, "Help", lambda: view.show_help(one), "info", "Help  (F1)")
@@ -564,11 +564,11 @@ class ContextMenus:
         self.row(m, "Copy", view.copy_selected, None, "Copy  (Ctrl+C)")
         self.row(m, "Duplicate", view.duplicate, "tool_duplicate", "Duplicate  (Shift+D)")
         if n > 1:
-            self.sub(m, "Arrange", None, lambda s: (self.row(s, "Along the Wires", view.tidy, None, "Along the Wires  (L)"),
-                                                    self.row(s, "In a Row", lambda: view.align("row")),
-                                                    self.row(s, "In a Column", lambda: view.align("column"))))
+            self.sub(m, "Arrange", None, lambda s: (self.row(s, "By Connections", view.tidy, None, "Along the Wires  (L)"),
+                                                    self.row(s, "Align Horizontally", lambda: view.align("row")),
+                                                    self.row(s, "Align Vertically", lambda: view.align("column"))))
         else:
-            self.row(m, "Swap For…", lambda: self._swap(view, one), None, "Another node in its place, its wires kept  (Shift+S)")
+            self.row(m, "Replace with…", lambda: self._swap(view, one), None, "Another node in its place, its wires kept  (Shift+S)")
         self.sub(m, "Package", "object_group", lambda s: self.fill_package(s, view, sel))
         self.put(m, None)
         self.row(m, "Delete", lambda: self.win._graph_edit("delete_nodes", nodes=sel), "trash", "Delete  (X)")

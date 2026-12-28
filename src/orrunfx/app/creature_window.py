@@ -66,7 +66,7 @@ class CreatureWindow(DLG.GlassDialog):
         self.win = win
         self.setObjectName("creature_window")
         self.setModal(False)
-        self.setWindowTitle("Make It Posable")
+        self.setWindowTitle("Create Rig")
         self.name: str | None = None
         self.made: Any = None  # its joints, when it was made from a ready skeleton
         self.motions: list[dict] = []
@@ -153,7 +153,7 @@ class CreatureWindow(DLG.GlassDialog):
         self.v.addStretch(1)
         self.scroller.setWidget(page)
         self.scroller.verticalScrollBar().setValue(at)
-        self.setWindowTitle(f"{self.name}: bones" if self.made or self.motions else "Make It Posable")
+        self.setWindowTitle(f"{self.name}: bones" if self.made or self.motions else "Create Rig")
         if self.moving:
             self._show_rest()
         self.win._refresh_handles()
@@ -195,7 +195,7 @@ class CreatureWindow(DLG.GlassDialog):
         g.addWidget(pick, 0, 2)
         kind = _combo("creature_kind", "The skeleton that is laid in it")
         if not self.source.startswith(NODE):
-            kind.addItem("The bones it came with", OWN)
+            kind.addItem("Imported Bones", OWN)
         for k, (word, _about) in KINDS.items():
             kind.addItem(word, k)
         kind.setCurrentIndex(max(kind.findData(self.skeleton), 0))
@@ -217,7 +217,7 @@ class CreatureWindow(DLG.GlassDialog):
         tall.setRange(0.0, 200.0)
         tall.setDecimals(3)
         tall.setSuffix(" m")
-        tall.setSpecialValueText("As it is")
+        tall.setSpecialValueText("Original")
         tall.setValue(self.tall)
         tall.setAccessibleName("Height")
         tall.valueChanged.connect(lambda v: setattr(self, "tall", 0.0 if v < 0.005 else float(v)))
@@ -226,13 +226,13 @@ class CreatureWindow(DLG.GlassDialog):
         g.setColumnStretch(1, 1)
         self.v.addLayout(g)
         if self.skeleton != OWN:
-            m = QCheckBox("Grow muscles on the bones")
+            m = QCheckBox("Generate Muscles")
             m.setObjectName("creature_muscles")
             m.setChecked(self.muscles)
             m.toggled.connect(lambda on: setattr(self, "muscles", bool(on)))
             self.v.addWidget(m)
             self.v.addWidget(_faint("It must stand as the skeleton does: legs on the ground and apart, arms or wings held away from the body."))
-        go = _button("Make It Posable", "Lay the skeleton in the mesh and work its skin out; up to a minute", self.make, "creature_make")
+        go = _button("Create Rig", "Lay the skeleton in the mesh and work its skin out; up to a minute", self.make, "creature_make")
         go.setEnabled(self.source != FILE or bool(self.file))
         self._row(go)
 
@@ -245,7 +245,7 @@ class CreatureWindow(DLG.GlassDialog):
 
     def choose(self, path: str | None = None) -> None:
         if path is None:
-            path, _ = QFileDialog.getOpenFileName(self, "Make It Posable", "", MESHES)
+            path, _ = QFileDialog.getOpenFileName(self, "Create Rig", "", MESHES)
         if path:
             self.file = path
             self._take(FILE)
@@ -270,19 +270,19 @@ class CreatureWindow(DLG.GlassDialog):
 
     # -- a rigged file's own motions ----------------------------------------------------------------------------------------
     def _own_motions(self) -> None:
-        self.v.addWidget(_head("Its own motions"))
+        self.v.addWidget(_head("Actions"))
         times = QSpinBox()
         times.setObjectName("creature_repeat")
         times.setRange(1, 200)
         times.setSuffix(" times")
-        times.setAccessibleName("How many times over")
+        times.setAccessibleName("Repeat")
         box = _combo("creature_motion", "The motions that came with the file")
         for m in self.motions:
             box.addItem(f"{m['name']}  ({m['seconds']:.1f} s)", m["name"])
         play = _button("Play from Here", "Key this motion from the playhead on", None, "creature_play")
         play.clicked.connect(lambda: self.win._graph_edit("play_own_motion", name=self.name, motion=box.currentData(), start=float(self.win.slider.value()), repeat=times.value()))
         self._row(box, times, play)
-        self._row(_button("Pose It", "Controls on its bones, to drag and key", self.pose, "creature_pose"))
+        self._row(_button("Pose Mode", "Controls on its bones, to drag and key", self.pose, "creature_pose"))
 
     def pose(self) -> None:
         self._stop_moving()
@@ -292,8 +292,8 @@ class CreatureWindow(DLG.GlassDialog):
     def _fit(self) -> None:
         self.v.addWidget(_head("Joints"))
         self.v.addWidget(_faint("Look at the bones in the body. Drag a dot that sits wrong, then work the skin out again."))
-        move = _button("Move Joints", "Show the body at rest with a dot on every joint, to drag", self.set_moving, "creature_move", self.moving)
-        same = QCheckBox("Both sides")
+        move = _button("Edit Joints", "Show the body at rest with a dot on every joint, to drag", self.set_moving, "creature_move", self.moving)
+        same = QCheckBox("X-Axis Mirror")
         same.setObjectName("creature_mirror")
         same.setToolTip("The same joint on the other side goes along")
         same.setChecked(self.mirror)
@@ -323,14 +323,14 @@ class CreatureWindow(DLG.GlassDialog):
             self.xyz.append(s)
         self.v.addLayout(row)
         self._numbers()
-        again = _button("Work Out the Skin", "Fit the skin, the limits and the muscles to the joints where they are now", lambda: self._go("fit_creature"), "creature_fit")
+        again = _button("Automatic Weights", "Fit the skin, the limits and the muscles to the joints where they are now", lambda: self._go("fit_creature"), "creature_fit")
         again.setEnabled(bool(self.made["moved"]))
-        self._row(again, _button("Pose It", "Controls on its bones, to drag and key", self.pose, "creature_pose"))
+        self._row(again, _button("Pose Mode", "Controls on its bones, to drag and key", self.pose, "creature_pose"))
         other = _combo("creature_other", "Another skeleton")
         for k, (word, _about) in KINDS.items():
             other.addItem(word, k)
         other.setCurrentIndex(max(other.findData(self.made["template"]), 0))
-        self._row(other, _button("Start Over with This", "Lay this skeleton in the same mesh; joints that were moved go back",
+        self._row(other, _button("Reset", "Lay this skeleton in the same mesh; joints that were moved go back",
                                  lambda: self._go("fit_creature", template=other.currentData()), "creature_again"))  # fmt: skip
 
     def _go(self, command: str, **args) -> None:
