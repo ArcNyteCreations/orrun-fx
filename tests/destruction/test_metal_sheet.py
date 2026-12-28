@@ -119,11 +119,11 @@ def test_a_still_plate_sleeps_and_a_falling_block_wakes_it_before_it_lands():
     sim.step(16)
     assert metal.asleep, "the block 4 m up does not keep the plate awake"
     awake = Simulation(Scene.from_dict({**s.to_dict(), "settings": {**s.to_dict()["settings"], "sleep": False}}))
-    sim.step(14)  # the block lands at about 0.95 s
-    awake.step(30)
+    sim.step(7)  # the block has just landed and turned round. Its flight after that magnifies rounding: 0.03 mm in the
+    awake.step(23)  # start height moves it 0.6 mm here and 27 mm seven frames later, asleep or not
     assert metal.frames_asleep > 0
     np.testing.assert_allclose(sim.solvers["rigid"].body_transforms()[0, :3],
-                               awake.solvers["rigid"].body_transforms()[0, :3], atol=0.01)
+                               awake.solvers["rigid"].body_transforms()[0, :3], atol=0.002)
     assert metal.stats()["sheets"]["plate"]["max_fold"] == pytest.approx(
         awake.solvers["metal"].stats()["sheets"]["plate"]["max_fold"], rel=0.2, abs=1e-3)
 
