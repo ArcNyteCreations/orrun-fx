@@ -6,30 +6,27 @@ import json
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.audio.events import ContactRecorder, EventList, EventSettings, SoundEvent, events_from_records
 from orrunfx.scene.scene import RigidBox, Scene, Settings
 from orrunfx.solvers.rigid_slang import SlangRigidSolver
 
-DEVICES = ["cpu"] + (["cuda:0"] if wp.is_cuda_available() else [])
 SUB = 48
 DT = 1 / 24 / SUB
 G = 9.81
 pytestmark = pytest.mark.usefixtures("vulkan")  # the rigid solver runs on the sims' Vulkan device
 
 
-def run(boxes, seconds, device="cpu", capacity=1 << 16):
-    s = Scene(settings=Settings(device=device))
+def run(boxes, seconds, capacity=1 << 16):
+    s = Scene(settings=Settings(device="cpu"))
     s.rigid_boxes += boxes
     r = SlangRigidSolver(substeps=SUB)
-    r.build(s, device)
+    r.build(s, "cpu")
     rec = ContactRecorder(r, capacity=capacity).attach()
-    with wp.ScopedDevice(device):
-        for _ in range(int(round(seconds * 24))):
-            for _ in range(SUB):
-                r.step(DT)
-            rec.drain()
+    for _ in range(int(round(seconds * 24))):
+        for _ in range(SUB):
+            r.step(DT)
+        rec.drain()
     return r, rec
 
 
@@ -97,9 +94,8 @@ def test_box_dropped_on_a_resting_box_reports_the_full_impulse():
     assert h.local_a[2] == pytest.approx(0.05, abs=0.01) and h.local_b[2] == pytest.approx(-0.05, abs=0.01)
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_recorder_runs_on_every_device_and_counts_overflow(device):
-    r, rec = run([RigidBox("rest", (0, 0, 0.05), (0.05, 0.05, 0.05))], 2 / 24, device, capacity=8)
+def test_recorder_runs_records_and_counts_overflow():
+    r, rec = run([RigidBox("rest", (0, 0, 0.05), (0.05, 0.05, 0.05))], 2 / 24, capacity=8)
     assert len(rec.records) == 16 and rec.dropped > 0
     rec.reset()
     assert len(rec.records) == 0 and rec.dropped == 0

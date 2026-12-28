@@ -26,7 +26,9 @@ def rendered(tmp_path_factory):
     out = tmp_path_factory.mktemp("sound")
     e = Engine(bar_scene())
     before = e.describe_scene()
-    report = e.render_sound(1.0, str(out), materials={"bar": "steel"}, floor=False)
+    with pytest.MonkeyPatch.context() as m:  # this fixture outlives conftest's per-test cache: never the user's own
+        m.setenv("ORRUNFX_MODAL_CACHE", str(tmp_path_factory.mktemp("modal-cache")))
+        report = e.render_sound(1.0, str(out), materials={"bar": "steel"}, floor=False)
     assert e.describe_scene() == before and e.sim is None  # the engine's own scene and sim are untouched
     return out, report
 

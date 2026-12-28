@@ -25,7 +25,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-import warp as wp
+
+from ...core import native
 
 from .materials import AcousticMaterial
 from .model import ModalModel
@@ -168,41 +169,6 @@ def _shell_radiation(model: ModalModel, distance: float, rho: float, c: float) -
 # -- the kernel -----------------------------------------------------------------------
 
 
-@wp.kernel
-def _ring(
-    coef_r: wp.array[wp.float64], coef_c: wp.array[wp.float64], weight: wp.array[wp.float64],
-    hit_sample: wp.array[wp.int32], init0: wp.array2d[wp.float64], init1: wp.array2d[wp.float64],
-    n_hits: int, damp: wp.array[wp.float32], drive: wp.array[wp.float32], drive_gain: wp.array[wp.float64],
-    has_drive: int, n_samples: int, out: wp.array[wp.float32],
-):  # fmt: skip
-    k = wp.tid()
-    a1 = wp.float64(2.0) * coef_c[k]  # 2 r cos(theta)
-    a2 = coef_r[k] * coef_r[k]
-    w = weight[k]
-    g = drive_gain[k]
-    y0 = wp.float64(0.0)  # q at the current sample
-    y1 = wp.float64(0.0)  # q one sample earlier
-    h = int(0)
-    for n in range(n_samples):
-        while h < n_hits and hit_sample[h] <= n:
-            y0 = y0 + init0[h, k]
-            y1 = y1 + init1[h, k]
-            h = h + 1
-        f = wp.float64(0.0)
-        if has_drive == 1:
-            f = g * wp.float64(drive[n])
-        if wp.abs(y0) < wp.float64(1.0e-30) and wp.abs(y1) < wp.float64(1.0e-30) and f == wp.float64(0.0):
-            # decayed to nothing: the mode stays silent (and costs nothing) until the next hit
-            y0 = wp.float64(0.0)
-            y1 = wp.float64(0.0)
-            continue
-        wp.atomic_add(out, n, wp.float32(w * y0))
-        d = wp.float64(damp[n])  # extra decay over this sample while the object is held by a contact
-        y2 = d * (a1 * y0 - d * a2 * y1) + f
-        y1 = y0
-        y0 = y2
-
-
 @dataclass
 class Hit:
     time: float  # s
@@ -237,17 +203,16 @@ def contact_decay(intervals, n_samples: int, rate: int, rate_per_s: float) -> np
 
 
 def ring(model: ModalModel, hits: list[Hit], n_samples: int, rate: int = SAMPLE_RATE, distance: float = 1.0,
-         device: str = "cpu", decay: np.ndarray | None = None, drives: list[Drive] | None = None) -> np.ndarray:  # fmt: skip
+         decay: np.ndarray | None = None, drives: list[Drive] | None = None) -> np.ndarray:  # fmt: skip
     """Pressure (Pa, float32, ``n_samples``) of ``model`` struck by ``hits`` and pushed by ``drives``.
 
     ``decay`` (from :func:`contact_decay`) adds damping while the object is in contact.
     """
     K = model.count
-    out = wp.zeros(max(n_samples, 1), dtype=wp.float32, device=device)
     hits = sorted((h for h in hits if 0.0 <= h.time < n_samples / rate), key=lambda h: h.time)
     drives = [d for d in (drives or []) if np.any(d.force)]
     if K == 0 or (not hits and not drives) or n_samples <= 0:
-        return out.numpy()[:n_samples]
+        return np.zeros(max(n_samples, 0), np.float32)
     T = 1.0 / rate
     w = model.omega
     xi = model.damping
@@ -255,16 +220,12 @@ def ring(model: ModalModel, hits: list[Hit], n_samples: int, rate: int = SAMPLE_
     sigma = xi * w
     r = np.exp(-sigma * T)
     c = r * np.cos(wd * T)
-    dev = device
-    f64 = lambda a: wp.array(np.ascontiguousarray(a, dtype=np.float64), dtype=wp.float64, device=dev)  # noqa: E731
-    coef_r, coef_c, weight = f64(r), f64(c), f64(radiation_weights(model, distance))
-    if decay is None:
-        decay = np.ones(n_samples, dtype=np.float32)
+    decay = np.ones(n_samples) if decay is None else np.asarray(decay, np.float64)
     if len(decay) < n_samples:
         raise ValueError("decay must have one value per output sample")
-    damp = wp.array(np.ascontiguousarray(decay[:n_samples], dtype=np.float32), dtype=wp.float32, device=dev)
-    zeros_k = f64(np.zeros(K))
-    no_drive = wp.zeros(1, dtype=wp.float32, device=dev)
+    modes = r, c, np.ascontiguousarray(radiation_weights(model, distance), np.float64)
+    ring_modes, damp = native.core("ring_modes").ring_modes, np.ascontiguousarray(decay[:n_samples])
+    out = np.zeros(n_samples)
     if hits:
         t = np.array([h.time for h in hits])
         n0 = np.ceil(t * rate - 1e-9).astype(np.int64)
@@ -276,29 +237,16 @@ def ring(model: ModalModel, hits: list[Hit], n_samples: int, rate: int = SAMPLE_
 
         amp = np.stack([h.amplitudes * h.gain for h in hits])  # (H, K)
         keep = n0 < n_samples
-        wp.launch(
-            _ring, K,
-            [coef_r, coef_c, weight, wp.array(n0[keep].astype(np.int32), dtype=wp.int32, device=dev),
-             wp.array((amp * q(delta))[keep], dtype=wp.float64, ndim=2, device=dev),
-             wp.array((amp * q(delta - T))[keep], dtype=wp.float64, ndim=2, device=dev),
-             int(keep.sum()), damp, no_drive, zeros_k, 0, int(n_samples), out],
-            device=dev,
-        )  # fmt: skip
+        out += ring_modes(*modes, n0[keep], (amp * q(delta))[keep], (amp * q(delta - T))[keep], damp)
     # a force f held for one sample is an impulse f*T: one sample later the mode has moved by f*T*r*sin(wd T)/wd
     b = T * r * np.sin(wd * T) / wd
-    none_i = wp.zeros(1, dtype=wp.int32, device=dev)
-    none_2d = wp.zeros((1, K), dtype=wp.float64, device=dev)
+    none = np.zeros((0, K))
     for d in drives:
         if len(d.force) < n_samples:
             raise ValueError("a drive needs one force value per output sample")
-        wp.launch(
-            _ring, K,
-            [coef_r, coef_c, weight, none_i, none_2d, none_2d, 0, damp,
-             wp.array(np.ascontiguousarray(d.force[:n_samples], dtype=np.float32), dtype=wp.float32, device=dev),
-             f64(d.gains * d.gain * b), 1, int(n_samples), out],
-            device=dev,
-        )  # fmt: skip
-    return out.numpy()
+        force = np.ascontiguousarray(d.force[:n_samples], np.float64)
+        out += ring_modes(*modes, np.zeros(0, np.int64), none, none, damp, force, d.gains * d.gain * b)
+    return out.astype(np.float32)
 
 
 # -- contact click (acceleration noise) -------------------------------------------------

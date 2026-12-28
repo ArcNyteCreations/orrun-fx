@@ -573,7 +573,7 @@ def events_from_motion(scene: BakedScene, cfg: MotionSettings | None = None) -> 
 # liquids
 # ---------------------------------------------------------------------------------------------
 
-def liquid_sound(scene: BakedScene, seed: int = 0, device: str = "cpu", splash_speed: float = 0.2):
+def liquid_sound(scene: BakedScene, seed: int = 0, splash_speed: float = 0.2):
     """Bubbles of the baked liquid, plus a plop and a splash event for each object plunging in.
 
     Returns ``(bubbles, splash events)``. Times are seconds from the bake's first frame.
@@ -585,8 +585,7 @@ def liquid_sound(scene: BakedScene, seed: int = 0, device: str = "cpu", splash_s
         return Bubbles(), []
     sp = q.measured_spacing()
     cfg = entrainment_at(sp, seed)
-    ext = np.ptp(q.x, axis=0) + 4 * sp
-    parts = Particles(sp, ext, device)
+    parts = Particles(sp)
     rec = None
     dt = 1.0 / scene.fps
     for k in range(1, scene.frames):
@@ -650,7 +649,7 @@ def voxel_size(vertices, cfg: BridgeSettings) -> float:
     return float(min(h, max(ext.min(), 1e-9)))
 
 
-def object_model(o: BakedObject, cfg: BridgeSettings, rate: int, device: str = "cpu"):
+def object_model(o: BakedObject, cfg: BridgeSettings, rate: int):
     """The modal model of one baked object (in its own frame), or None if it cannot ring."""
     from . import shell, tetmesh
     from .model import compute_cached
@@ -662,11 +661,10 @@ def object_model(o: BakedObject, cfg: BridgeSettings, rate: int, device: str = "
     mesh = tetmesh.voxelize(o.vertices, o.faces, voxel_size(o.vertices, cfg))
     if len(mesh.tets) == 0:
         return None
-    return compute_cached(mesh, mat, cfg.max_modes, 0.45 * rate, device)
+    return compute_cached(mesh, mat, cfg.max_modes, 0.45 * rate)
 
 
-def render_bake(scene: BakedScene, out_dir: str | Path, s=None, cfg: BridgeSettings | None = None,
-                device: str = "cpu") -> dict:  # fmt: skip
+def render_bake(scene: BakedScene, out_dir: str | Path, s=None, cfg: BridgeSettings | None = None) -> dict:  # fmt: skip
     """Render a sound bake: one stem per sounding object, mix, events and report (like render_sound)."""
     from .render import SoundSettings, render, write_stems
 
@@ -680,7 +678,7 @@ def render_bake(scene: BakedScene, out_dir: str | Path, s=None, cfg: BridgeSetti
     for o in scene.objects:
         if o.name not in involved:
             continue
-        m = object_model(o, cfg, s.rate, device)
+        m = object_model(o, cfg, s.rate)
         if m is None or m.count == 0:
             skipped.append(o.name)
             continue
@@ -699,15 +697,15 @@ def render_bake(scene: BakedScene, out_dir: str | Path, s=None, cfg: BridgeSetti
     events_for.events = swapped
     t2 = time.perf_counter()
     duration = scene.seconds + s.tail
-    stems = render(events_for, models, masses, s, duration, device) if models else {}
-    water, splashes = liquid_sound(scene, device=device) if scene.liquid is not None and s.liquid else (None, [])
+    stems = render(events_for, models, masses, s, duration) if models else {}
+    water, splashes = liquid_sound(scene) if scene.liquid is not None and s.liquid else (None, [])
     if water is not None and len(water):
         from .bubbles import render_bubbles
 
         n = max([len(x) for x in stems.values()] + [int(np.ceil(duration * s.rate)),
                                                      int(np.ceil((water.time.max(initial=0.0) + 0.5) * s.rate))])  # fmt: skip
         stems = {k: np.pad(v, (0, n - len(v))) for k, v in stems.items()}
-        stems[scene.liquid.name] = render_bubbles(water, n, s.rate, s.distance, s.water_to_air, device=device)
+        stems[scene.liquid.name] = render_bubbles(water, n, s.rate, s.distance, s.water_to_air)
     events.events = sorted(list(events.events) + splashes, key=lambda e: e.time)
     t3 = time.perf_counter()
     out = Path(out_dir)
@@ -732,7 +730,7 @@ def render_bake(scene: BakedScene, out_dir: str | Path, s=None, cfg: BridgeSetti
         "materials": {o.name: material_name(o) for o in scene.objects},
         "silent": skipped, "modes": {n: m.count for n, m in models.items()},
         "peak_pa": {n: float(np.abs(x).max(initial=0.0)) for n, x in stems.items()},
-        "timing": {"events": t1 - t0, "modes": t2 - t1, "render": t3 - t2}, "device": device,
+        "timing": {"events": t1 - t0, "modes": t2 - t1, "render": t3 - t2},
         "settings": {"rate": s.rate, "room": s.room, "motion": asdict(cfg.motion), "max_modes": cfg.max_modes},
     }  # fmt: skip
     (out / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
@@ -747,7 +745,6 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--out", required=True)
     p.add_argument("--room", default="", help="booth, room, workshop, hangar, or a baked impulse-response .wav")
     p.add_argument("--max-modes", type=int, default=64)
-    p.add_argument("--device", default="cpu")
     p.add_argument("--tail", type=float, default=2.0, help="seconds of ringing after the last frame")
     a = p.parse_args(argv)
     from .room import check
@@ -756,7 +753,7 @@ def main(argv: list[str] | None = None) -> int:
         check(a.room)
         scene = BakedScene.load(a.bake)
         report = render_bake(scene, a.out, SoundSettings(room=a.room or None, tail=a.tail),
-                             BridgeSettings(max_modes=a.max_modes), a.device)  # fmt: skip
+                             BridgeSettings(max_modes=a.max_modes))  # fmt: skip
     except (ValueError, KeyError, OSError) as e:
         print(f"error: {e.args[0] if e.args else e}", file=sys.stderr)
         return 2

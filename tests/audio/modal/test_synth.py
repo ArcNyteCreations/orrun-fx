@@ -3,11 +3,9 @@
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.audio.modal import materials, model, synth, tetmesh
 
-DEVICES = ["cpu"] + (["cuda:0"] if wp.is_cuda_available() else [])
 RATE = 48_000
 STEEL = materials.acoustic("steel")
 
@@ -23,11 +21,10 @@ def one_mode(m: model.ModalModel, k: int) -> model.ModalModel:
                             m.surface_points, m.surface_normals, m.mass, m.centroid, m.size)  # fmt: skip
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_single_mode_matches_damped_sine_exactly(bar, device):
+def test_single_mode_matches_damped_sine_exactly(bar):
     m = one_mode(bar, 0)
     t0 = 0.01 + 0.3 / RATE  # between samples
-    out = synth.ring(m, [synth.Hit(t0, np.array([0.7]))], 4800, RATE, 1.0, device)
+    out = synth.ring(m, [synth.Hit(t0, np.array([0.7]))], 4800, RATE, 1.0)
     t = np.arange(4800) / RATE
     w, xi = m.omega[0], m.damping[0]
     wd = w * np.sqrt(1 - xi**2)
@@ -51,27 +48,17 @@ def test_pitch_and_decay_read_back_from_the_signal(bar):
     assert decay == pytest.approx(m.damping[0] * m.omega[0], rel=0.1)
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_linear_and_superposed(bar, device):
+def test_linear_and_superposed(bar):
     amp = synth.excitation(bar, bar.surface_points[0], (0, 0, 1), 0.01)
     h1 = synth.Hit(0.001, amp)
     h2 = synth.Hit(0.0173, amp * -0.4)
-    a = synth.ring(bar, [h1], 2400, RATE, device=device)
-    b = synth.ring(bar, [h2], 2400, RATE, device=device)
-    both = synth.ring(bar, [h2, h1], 2400, RATE, device=device)  # unsorted on purpose
-    double = synth.ring(bar, [synth.Hit(0.001, 2 * amp)], 2400, RATE, device=device)
+    a = synth.ring(bar, [h1], 2400, RATE)
+    b = synth.ring(bar, [h2], 2400, RATE)
+    both = synth.ring(bar, [h2, h1], 2400, RATE)  # unsorted on purpose
+    double = synth.ring(bar, [synth.Hit(0.001, 2 * amp)], 2400, RATE)
     scale = np.abs(both).max()
     assert np.abs(both - (a + b)).max() <= 1e-5 * scale
     assert np.abs(double - 2 * a).max() <= 1e-5 * scale
-
-
-def test_devices_agree(bar):
-    if len(DEVICES) < 2:
-        pytest.skip("needs a CUDA device")
-    hits = [synth.Hit(0.002 * i, synth.excitation(bar, bar.surface_points[i], (0, 0, 1), 0.01)) for i in range(20)]
-    a = synth.ring(bar, hits, 9600, RATE, device="cpu")
-    b = synth.ring(bar, hits, 9600, RATE, device="cuda:0")
-    assert np.abs(a - b).max() <= 1e-4 * np.abs(a).max()
 
 
 def test_hits_outside_the_clip_and_empty_input_are_silent(bar):

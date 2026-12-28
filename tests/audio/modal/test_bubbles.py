@@ -5,7 +5,6 @@ import json
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.audio.modal import bubbles as B
 from orrunfx.audio.modal import reference
@@ -13,7 +12,6 @@ from orrunfx.audio.modal.render import SoundSettings, simulate_and_render
 from orrunfx.scene import presets
 
 RATE = 48_000
-DEVICES = ["cpu"] + (["cuda:0"] if wp.is_cuda_available() else [])
 
 
 def test_minnaert_frequency_matches_the_textbook():
@@ -46,18 +44,17 @@ def test_radius_distribution_follows_both_power_laws():
     assert len(B.sample_radii(0, np.random.default_rng(0))) == 0
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_one_bubble_rings_at_its_pitch_and_decays_and_rises(device):
+def test_one_bubble_rings_at_its_pitch_and_decays_and_rises():
     r = 2e-3
     b = B.Bubbles(np.array([0.01]), np.array([r]), np.zeros((1, 3)), np.array([0.01]))
-    x = B.render_bubbles(b, RATE // 4, RATE, device=device, chirp=0.0)
+    x = B.render_bubbles(b, RATE // 4, RATE, chirp=0.0)
     found = reference.partials(x, RATE, max_partials=1)
     assert found[0].hz == pytest.approx(B.minnaert_hz(r), rel=0.01)
     assert found[0].decay == pytest.approx(B.bubble_decay(r), rel=0.1)
     assert np.abs(x).max() == pytest.approx(0.03 * B.bubble_pressure_amplitude(r, 0.01), rel=0.05)
     assert not x[: int(0.01 * RATE)].any()
     # with the chirp on, the pitch late in the ring is higher than at the start
-    y = B.render_bubbles(b, RATE // 4, RATE, device=device, chirp=0.5)
+    y = B.render_bubbles(b, RATE // 4, RATE, chirp=0.5)
     zc = lambda s: np.nonzero(np.diff(np.signbit(s)))[0]  # noqa: E731
     z = zc(y[int(0.01 * RATE) :])
     early, late = np.diff(z[:20]).mean(), np.diff(z[-20:]).mean()

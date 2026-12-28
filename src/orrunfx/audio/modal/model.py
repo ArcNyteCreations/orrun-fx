@@ -83,7 +83,7 @@ class ModalModel:
 
 
 def compute(mesh: TetMesh, material: AcousticMaterial, max_modes: int = 64, max_hz: float = SAMPLE_RATE / 2,
-            device: str = "cpu", order: int = 2) -> ModalModel:  # fmt: skip
+            order: int = 2) -> ModalModel:  # fmt: skip
     """Modes of ``mesh`` made of ``material``: up to ``max_modes`` audible modes below ``max_hz``.
 
     Modes that ring out instantly (damping ratio >= 1) are dropped as well.
@@ -91,7 +91,7 @@ def compute(mesh: TetMesh, material: AcousticMaterial, max_modes: int = 64, max_
     if max_modes < 1:
         raise ValueError("max_modes must be at least 1")
     mu, lam = material.lame()
-    sysm = fem.assemble(mesh, mu, lam, material.density, order, device)
+    sysm = fem.assemble(mesh, mu, lam, material.density, order)
     K, Mm = sysm.K, sysm.M
     ndof = K.shape[0]
     k = min(max_modes + 6, ndof - 2)
@@ -136,7 +136,7 @@ def cache_key(mesh: TetMesh, material: AcousticMaterial, max_modes: int, max_hz:
 
 
 def compute_cached(mesh: TetMesh, material: AcousticMaterial, max_modes: int = 64, max_hz: float = SAMPLE_RATE / 2,
-                   device: str = "cpu", directory: Path | None = None, order: int = 2) -> ModalModel:  # fmt: skip
+                   directory: Path | None = None, order: int = 2) -> ModalModel:  # fmt: skip
     """``compute`` with an on-disk cache: the same mesh and material are solved once."""
     d = Path(directory) if directory else cache_dir()
     path = d / f"{cache_key(mesh, material, max_modes, max_hz, order)}.npz"
@@ -145,7 +145,7 @@ def compute_cached(mesh: TetMesh, material: AcousticMaterial, max_modes: int = 6
             return ModalModel.load(path)
         except Exception:  # noqa: BLE001  a damaged cache file is recomputed
             path.unlink(missing_ok=True)
-    model = compute(mesh, material, max_modes, max_hz, device, order)
+    model = compute(mesh, material, max_modes, max_hz, order)
     d.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp.npz")
     model.save(tmp)

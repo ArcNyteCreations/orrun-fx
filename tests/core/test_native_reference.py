@@ -101,7 +101,8 @@ def _kernels() -> set[str]:
 
 
 # Sculpt, the FBX reader and the joint limits: tests/sculpt, tests/interchange/test_fbx.py, tests/anatomy/test_rig_limits.py
-OWN_TESTS = {"PoseLimits", "cone_fold", "SculptStroke", "sculpt_changed", "sculpt_correction", "sculpt_correction_stats", "sculpt_layer_distance", "fbx_scene"}
+OWN_TESTS = {"PoseLimits", "cone_fold", "SculptStroke", "sculpt_changed", "sculpt_correction", "sculpt_correction_stats", "sculpt_layer_distance", "fbx_scene",
+             "ring_modes", "ring_bubbles", "water_folding"}  # fmt: skip
 
 
 def test_every_kernel_is_listed_used_and_checked():
