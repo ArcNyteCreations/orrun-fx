@@ -961,7 +961,7 @@ def create_window(kind: str = 'status', look: str | None = None, title: str | No
 
 def add_to_window(window: str, part: str, params: dict | None = None, at: int | None = None) -> dict:
     """
-    Add a part (see list_windows) to a window: ``window`` is its node, its subnet, or the node of columns in it, ``params`` the part's settings, ``at``
+    Add a part (see list_windows) to a window: ``window`` is its node, its subnet, or the node of columns or a group in it, ``params`` the part's settings, ``at``
     its place from the top, from 0 (none: last). One undo step.
 
     [group: windows; changes the scene (undoable)]
@@ -969,14 +969,14 @@ def add_to_window(window: str, part: str, params: dict | None = None, at: int | 
 
 def move_in_window(node: str, to: int) -> dict:
     """
-    Move a part of a window (or of its columns) to place ``to`` from the top, from 0. One undo step.
+    Move a part of a window (or of columns or a group in it) to place ``to`` from the top, from 0. One undo step.
 
     [group: windows; changes the scene (undoable)]
     """
 
 def take_from_window(node: str) -> dict:
     """
-    Take a part out of a window (or its columns). A window's own part is deleted, columns with what only they hold; any other
+    Take a part out of a window (or columns or a group in it). A window's own part is deleted, columns and groups with what only they hold; any other
     geometry is only unwired, and stays. One undo step.
 
     [group: windows; changes the scene (undoable)]
@@ -2719,7 +2719,9 @@ def field_import(path: str, name: str = '', scale: float = 1.0, detail: float = 
     Bring a textured prop in as a Field Import node and show it: a glTF, USD, Alembic or FBX file (base
     colour, metal + roughness and normal maps come along) or a saved brick store folder. The prop is baked into
     bricks with surface tiles now (minutes for a big prop, then cached), which Rendered shades with.
-    ``scale`` turns the file's units into metres; ``detail`` is tile texels per texture texel. One undo step.
+    ``scale`` turns the file's units into metres; ``detail`` is tile texels per texture texel. ``repaired`` in the
+    answer says what was read differently from the file so that it has an inside (small open caps closed, inside-out
+    pieces turned, single sheets made thin plates); the file isn't changed. One undo step.
 
     [group: edit; changes the scene (undoable)]
     """

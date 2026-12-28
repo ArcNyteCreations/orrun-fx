@@ -9,7 +9,8 @@ What a store holds and how it is read:
 
 - **Levels** ``L{l}.coord.i32`` / ``key.u64`` / ``sdf.u8``; the dense top's box (meta ``top0``, ``top``) clamps
   corners past it. **Sharp edges** ``L0.edge_cell.u32`` / ``L0.edge_planes.u8``: inside those cells the distance
-  is the max (convex) or min (concave) of up to three planes instead of trilinear (``field.edge_distance``).
+  is the max (convex) or min (concave) of up to three planes, or both at a saddle corner, instead of trilinear
+  (``field.edge_distance``).
 - **Tiles** ``L{l}.facing.u8``, ``tile_first.u32`` and one block file per channel (``.bc7`` / ``.bc5`` / ``.bc4``).
   The renderer shades ``colour``, ``roughmetal``, ``occlusion`` and ``normal``; other channels are kept, unread.
 - **Edit layers** (``layers/NN-name``, meta ``layers``): shape ops union, subtract, intersect, replace and offset
@@ -37,7 +38,7 @@ from . import field_tiles as FT
 
 FORMAT = "orrunfx.stream/1"
 KIND = "bricks"
-VERSION = 2  # the newest store version this reader knows (2: hero instances, bc6h/f16 tiles; C1)
+VERSION = 3  # the newest store version this reader knows (3: saddle-corner edge records; 2: hero instances, bc6h/f16 tiles)
 SHAPE_OPS = ("union", "subtract", "intersect", "replace", "offset")
 KEEP = 1.8  # U1 keeps a brick below the top when a corner is within this many cells of the surface
 _BC_BYTES = {"bc7": 16, "bc5": 16, "bc4": 8, "bc6h": 16, "f16": 96, "r32f": 64}  # FR6: skin, recipe

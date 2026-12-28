@@ -270,11 +270,18 @@ class Modal:
     spin_axis: np.ndarray | None = None
     face: str | None = None  # the field knife: the flat face it cuts (points land on its plane)
     plane: tuple | None = None  # (point, normal) of that face
+    at: np.ndarray | None = None  # knife: the world point under the cursor, where the next click lands
+    closes: bool = False  # the field knife: the cursor is on the first point, so a click closes the loop and cuts
+    region: np.ndarray | None = None  # the field knife: what it cuts out as drawn, outlined in the world
+    refusal: str = ""  # ... or why it can't cut that
 
 
 EDIT_NOTE = ("Edit mode · 1 2 3 4 vertex edge face part · G R S move rotate scale · E I Ctrl+B Ctrl+R extrude inset "
              "bevel loop cut · K knife · M merge · Ctrl+E edge · O proportional · Tab: Object mode")
 
+
+KNIFE_NOTE = ("Knife · click along a flat face · the first point again closes a loop and cuts · Enter cuts an "
+              "edge-to-edge line · Backspace: undo a point · Esc: cancel")
 
 EDGE_RAIL_GAP = 3.0  # px each side of a selected edge to its thin orange rails (the edge itself stays visible)
 
@@ -407,6 +414,7 @@ class EditMode(QObject):
             raise ValueError(f"unknown mode {mode!r}")
         if mode != "object" and mode not in NOT_READY:
             self.win.cut_mode.cancel()  # a live cutter does not follow into another mode
+            self.view.drop_plug_outline()  # nor what a plug would leave
         if mode in NOT_READY:
             self.win.notice(NOT_READY[mode], 5000)
             return False
@@ -837,6 +845,7 @@ class EditMode(QObject):
         edge-to-edge line), or on a poly cage click corners and edges to cut across faces; Esc gives up."""
         pos = QPointF(self.view.mapFromGlobal(self.view.cursor().pos()))
         self.modal = Modal("knife", [], pos, pos)
+        self._stage_note(KNIFE_NOTE)
         self.view.setFocus()
         self._label()
         self._repaint()
@@ -904,21 +913,52 @@ class EditMode(QObject):
         if m.plane is None:
             return False
         p0, nrm = m.plane
+        q = self._ray_on(pos, p0, nrm)
+        if q is None:
+            return False
+        if self._on_first(m, pos):  # the loop closes and cuts
+            m.path.append((m.face, None, m.path[0][2]))
+            self.confirm()
+            return True
+        m.path.append((m.face, None, q))
+        self._knife_aim(m, pos)
+        self._label()
+        return True
+
+    def _ray_on(self, pos: QPointF, at, nrm) -> np.ndarray | None:
+        """Where the cursor's ray meets the plane through ``at`` square to ``nrm``."""
         o, d = self.view._ray(pos)
         o, d = np.asarray(o, float), np.asarray(d, float)
         den = float(d @ nrm)
-        if abs(den) < 1e-9:
+        return None if abs(den) < 1e-9 else o + float((at - o) @ nrm) / den * d
+
+    def _on_first(self, m: Modal, pos: QPointF) -> bool:
+        """The cursor is back on the field knife's first point, with enough points for a loop."""
+        if m.face is None or len(m.path) < 3:
             return False
-        q = o + float((p0 - o) @ nrm) / den * d
-        if len(m.path) >= 3:  # back on the first point: the loop closes and cuts
-            xy, _ = self._project(np.asarray([m.path[0][2]]))
-            if math.hypot(xy[0][0] - pos.x(), xy[0][1] - pos.y()) < 12:
-                m.path.append((m.face, None, m.path[0][2]))
-                self.confirm()
-                return True
-        m.path.append((m.face, None, q))
-        self._label()
-        return True
+        xy, _ = self._project(np.asarray([m.path[0][2]]))
+        return math.hypot(xy[0][0] - pos.x(), xy[0][1] - pos.y()) < 12
+
+    def _knife_aim(self, m: Modal, pos: QPointF) -> None:
+        """Where the next click lands, and what the knife cuts out as drawn: the closed loop with the cursor on the
+        first point, else the open line's side (what Return cuts; after one click, the line to the cursor)."""
+        m.at, m.closes, m.region, m.refusal = None, self._on_first(m, pos), None, ""
+        if not m.path:
+            return
+        on_face = m.face is not None and m.plane is not None
+        p0, nrm = m.plane if on_face else (m.path[-1][2], np.asarray(self.view.camera.basis()[0], float))
+        m.at = m.path[0][2] if m.closes else self._ray_on(pos, p0, nrm)
+        f = self.field()
+        if not on_face or f is None or m.at is None:
+            return
+        from ..fields import edit as ED
+        from ..fields.model import FieldError
+
+        pts = [q for _, _, q in m.path]
+        try:
+            m.region = ED.knife_outline(f.recipe(), m.face, [*pts, m.at] if m.closes or len(pts) < 2 else pts)
+        except FieldError as e:
+            m.refusal = str(e)
 
     def _spin_hinge(self, m: Modal, pos: QPointF) -> None:
         """Spin turns about the selected face's side nearest the cursor (a hinge); X Y Z pick a world axis."""
@@ -1082,6 +1122,7 @@ class EditMode(QObject):
             self._label()
             return
         if m.kind == "knife":
+            self._knife_aim(m, pos)
             self._label()
             return
         if m.kind == "crease":
@@ -1205,6 +1246,7 @@ class EditMode(QObject):
             m.path.pop()
             if not m.path:
                 m.face = m.plane = None
+            self._knife_aim(m, m.cursor)
             self._label()
             return True
         if m.typed and t.lower() in ("m", "c") and m.kind not in NOT_LENGTHS and lengths.begun(m.typed + t.lower()):
@@ -1235,6 +1277,8 @@ class EditMode(QObject):
             self._label()
             return True
         if t and (t.isdigit() or t in "-.,"):
+            if m.kind == "knife":  # takes no numbers: its points are the clicks
+                return True
             if t == "-" and m.typed.startswith("-"):
                 m.typed = m.typed[1:]
             elif t == "-":
@@ -1419,10 +1463,9 @@ class EditMode(QObject):
         elif m.kind in ("slide", "cslide"):
             text = f"Edge slide {float(v):+.2f}{typed}"
         elif m.kind == "knife":
-            where = ("click on the face · first point again closes a loop" if m.face is not None or not m.path
-                     else "click corners and edges")  # fmt: skip
-            text = (f"Knife: {len(m.path)} point{'s' if len(m.path) != 1 else ''}  ({where} · "
-                    "Backspace: undo a point · Return: cut · Esc: cancel)")  # fmt: skip
+            text = "Knife: click to close the loop and cut" if m.closes else f"Knife: {_n(len(m.path), 'point')}"
+            if m.refusal and len(m.path) > 1:
+                text += f"\nCan't cut yet: {m.refusal}"
         elif m.kind == "crease":
             text = f"Crease {float(v):.2f}  (0 smooth, 1 sharp){typed}"
         elif m.kind == "spin":
@@ -1454,8 +1497,14 @@ class EditMode(QObject):
 
     label: tuple | None = None
 
+    def _stage_note(self, text: str) -> None:
+        st = getattr(self.win, "stage", None)
+        if st is not None and self._noted:
+            st.set_note(text)
+
     def _clear_label(self) -> None:
         self.label = None
+        self._stage_note(EDIT_NOTE)
         if self.overlay is not None:
             self._repaint()
 
@@ -1853,16 +1902,7 @@ class EditMode(QObject):
             if s is not None:
                 self._mark(p, s, hover=True)
         elif m.kind == "knife":
-            pts = [q for _, _, q in m.path]
-            if pts:
-                xy, z = self._project(np.asarray(pts))
-                if (z > 0.01).all():
-                    line = [QPointF(float(a), float(b)) for a, b in xy] + [m.cursor]
-                    for pen_ in (QPen(_col("edit.keyline"), 4), QPen(_col("edit.select"), 2)):
-                        p.setPen(pen_)
-                        p.drawPolyline(QPolygonF(line))
-                    for q in line[:-1]:
-                        p.fillRect(QRectF(q.x() - 3, q.y() - 3, 6, 6), _col("edit.select"))
+            self._paint_knife(p, m)
         else:
             for name in m.targets:
                 s = self._resolve_shown(name)
@@ -1911,6 +1951,43 @@ class EditMode(QObject):
         for pts, closed in polys:
             self._poly(p, Shown("", "", "", pts, closed, pts[0], None, True), QPen(_col("edit.keyline"), 4))
             self._poly(p, Shown("", "", "", pts, closed, pts[0], None, True), pen)
+
+    def _paint_knife(self, p: QPainter, m: Modal) -> None:
+        """What the knife cuts out as drawn (filled, dashed round it), the line so far, its points and the piece to
+        the cursor. In world points, so every open view shows it in its place."""
+        if not m.path:
+            return
+        keyline, orange = _col("edit.keyline"), _col("edit.select")
+
+        def screen(pts):
+            xy, z = self._project(np.asarray(pts, float))
+            return [QPointF(float(a), float(b)) for a, b in xy] if (z > 0.01).all() else []
+
+        if m.region is not None and (edge := screen(m.region)):
+            p.setPen(QPen(keyline, 3))
+            p.setBrush(QBrush(_col("edit.select.fill")))
+            p.drawPolygon(QPolygonF(edge))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(orange, 1.25, Qt.PenStyle.DashLine))
+            p.drawPolygon(QPolygonF(edge))
+        line = screen([q for _, _, q in m.path])
+        if not line:
+            return
+        aim = screen([m.at]) if m.at is not None else []
+        for pen_ in (QPen(keyline, 4), QPen(orange, 2)):
+            p.setPen(pen_)
+            p.drawPolyline(QPolygonF(line))
+        for pen_ in (QPen(keyline, 3), QPen(orange, 1.25)):  # not placed yet: thinner
+            p.setPen(pen_)
+            p.drawPolyline(QPolygonF([line[-1], *aim]))
+        for q in line:
+            p.fillRect(QRectF(q.x() - 4.5, q.y() - 4.5, 9, 9), keyline)
+            p.fillRect(QRectF(q.x() - 3, q.y() - 3, 6, 6), orange)
+        if m.face is not None and len(line) >= 3:  # the point that closes the loop
+            r = 9 if m.closes else 7
+            for pen_ in (QPen(keyline, 4), QPen(orange, 2 if m.closes else 1.25)):
+                p.setPen(pen_)
+                p.drawEllipse(line[0], r, r)
 
     def _cut_rings(self, s: Shown, count: int, slide: float) -> list[tuple[np.ndarray, bool]]:
         """Where a loop cut across this box edge would run: one ring of four edges per cut."""

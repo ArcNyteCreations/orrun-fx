@@ -47,6 +47,7 @@ BOOTS = ("knight",)  # these wear a pair of boots with it, from the ready outfit
 WIDEST_SEAM, DEEPEST, STRETCHED = 0.012, 0.005, 0.05  # (seam: past the cloth's own thickness, as padded edges lie side by side) [m], [m], share at the 99th percentile
 STRETCHED_BELT = 0.10
 BELT_FALLS = 0.12  # [m] how far a belt may settle from where it was laid: further, it has slid off the hips
+CAUGHT = 10  # edges of another garment through the seams: a sleeve left outside has 30 and more, a fold that dips into a padded seam up to 3 (12-27)
 SHOWS = 4e-4  # [m2] covered skin seen through the cloth, on average from thirteen sides: a patch of 2 by 2 cm
 
 
@@ -185,8 +186,9 @@ def showing(tuck, skin: np.ndarray, cloth: np.ndarray, cloth_tris: np.ndarray, p
 
 def verdict(name: str, m: dict) -> list[str]:
     most = most_stretch(name)
+    out = [other for other, edges in m.get("caught", {}).items() if edges >= CAUGHT]
     return [w for w, bad in ((f"seam {m['gap_mm']} mm open", m["gap_mm"] - m["thick_mm"] > 1e3 * WIDEST_SEAM), (f"{m['deep_mm']} mm in the skin", m["deep_mm"] > 1e3 * DEEPEST),
-                             (f"stretched {m['stretch'][1]} %", m["stretch"][1] > 100 * most), (f"{', '.join(m.get('caught', {}))} hangs out of its seams", m.get("caught")),
+                             (f"stretched {m['stretch'][1]} %", m["stretch"][1] > 100 * most), (f"{', '.join(out)} hangs out of its seams", out),
                              (f"fell {m.get('fell_mm')} mm", m.get("fell_mm", 0.0) > 1e3 * BELT_FALLS)) if bad]  # fmt: skip
 
 

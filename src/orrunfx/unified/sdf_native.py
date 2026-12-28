@@ -32,7 +32,7 @@ MAX_IMAGE = 512 * 512  # an image deform with more pixels than this stays with t
 
 BAKE_CELL: ContextVar[float | None] = ContextVar("bake_cell", default=None)
 """The cell size a brick store is being baked at (set by ``BrickStore.from_field``): shapes whose look depends on
-it read it (an open imported mesh is a shell some cells thick, so every bake sees it)."""
+it read it (a sheet in an imported mesh is a plate some cells thick, so every bake sees it)."""
 
 
 def _core():
@@ -55,19 +55,10 @@ def _xf(t: dict | None):
 
 
 def _external_meshes(n: dict) -> list | None:
-    """The triangles behind an ``external`` shape (an import's part meshes), or None."""
+    """The meshes behind an ``external`` shape (an import's parts, ``mesh_repair.Repaired``), or None."""
     from ..fields.core.recipe import EXTERNALS
 
     return getattr(EXTERNALS.get(n["ref"]), "meshes", None) or None
-
-
-def _external_halves(n: dict, count: int) -> list[float]:
-    """Per part mesh of an ``external`` shape: the half thickness it is read as a shell of (open meshes, at the
-    cell being baked: ``core/import_nodes.shell_half``), 0 for closed ones."""
-    from ..fields.core.recipe import EXTERNALS
-
-    fn = getattr(EXTERNALS.get(n["ref"]), "shell_halves", None)
-    return list(fn()) if fn is not None else [0.0] * count
 
 
 def _flat(a) -> list:
@@ -227,17 +218,13 @@ def compile_model(model, meshes: list | None = None) -> str | None:
                 out.append(e)
                 e = {"kind": "offset", "child": len(out) - 1, "amount": rnd}
         elif k == "external":  # an imported prop: the union of its parts' triangles (core/import_nodes.py)
+            from ..fields.core.recipe import EXTERNALS
+
             ms = meshes if meshes is not None else []
-            kids = []
-            parts = _external_meshes(n) or []
-            for (V, T), half in zip(parts, _external_halves(n, len(parts)), strict=True):
-                ms.append((np.ascontiguousarray(V, np.float64), np.ascontiguousarray(T, np.int64)))
-                out.append({"kind": "mesh", "mesh": len(ms) - 1, "xf": None})
-                if half > 0:  # an open mesh has no inside: a thin shell around its triangles (half in world units)
-                    out.append({"kind": "shell", "child": len(out) - 1, "half": float(half) / scales.get(nid, 1.0)})
-                kids.append(len(out) - 1)
+            cell = EXTERNALS[n["ref"]].cell() / scales.get(nid, 1.0)  # its plates are cells thick in world units
+            kids = [m.nodes(out, ms, cell) for m in _external_meshes(n) or []]
             if len(kids) == 1:
-                e = out.pop()
+                e = out.pop()  # the last one it added
             else:
                 e = {"kind": "union", "children": kids, "blend": "sharp", "radius": 0.0, "margin": 1e-5}
         elif k == "box":
@@ -347,8 +334,8 @@ def compiled(model):
     from ..fields.core.recipe import EXTERNALS
 
     for n in _recipe(model).nodes.values():
-        if n["kind"] == "external" and any(getattr(EXTERNALS.get(n["ref"]), "open", None) or ()):
-            return None  # an open mesh is a shell as thick as the cell being baked: a kept program would fix that
+        if n["kind"] == "external" and getattr(EXTERNALS.get(n["ref"]), "thin", False):
+            return None  # a sheet is a plate as thick as the cell being baked: a kept program would fix that
     meshes: list = []
     program = compile_model(model, meshes)
     if program is None:

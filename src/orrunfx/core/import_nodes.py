@@ -29,7 +29,7 @@ from .field_nodes import FIELD_OUT
 from .nodegraph import GraphError, node
 from .params import ParamSpec
 
-VERSION = 1  # of the import (cache key): bump when import_parts' output changes
+VERSION = 2  # of the import (cache key): bump when import_parts' output changes
 EXTS = (".gltf", ".glb")
 ALL_EXTS = (*EXTS, ".usd", ".usda", ".usdc", ".usdz", ".abc", ".fbx")  # the rest go through interchange/props.py
 MAX_BYTES = 2 << 30  # a prop's files together
@@ -88,7 +88,9 @@ def content_key(path: str | Path, scale: float, detail: float) -> str:
 
 
 def _hash(files: list[Path], scale: float, detail: float) -> str:
-    h = hashlib.sha256(f"v{VERSION}-s{float(scale)!r}-d{float(detail)!r}".encode())
+    from ..unified import bricks as B
+
+    h = hashlib.sha256(f"v{VERSION}-b{B.VERSION}-s{float(scale)!r}-d{float(detail)!r}".encode())
     total = 0
     for p in files:
         total += p.stat().st_size
@@ -164,12 +166,13 @@ def import_store(path: str | Path, scale: float = 1.0, detail: float = 0.75, log
             progress.report(0, 3, f"reading {path.name}")
             maps = _turned(M.load_maps(path), scale)
             progress.report(1, 3, f"baking {path.name} into bricks and surface tiles")
-            st = M.import_parts(maps, step=float(detail), log=log)
+            repairs = M.import_repairs(maps, float(detail))
+            st = M.import_parts(maps, step=float(detail), log=log, repairs=repairs)
             st.name = name
             progress.report(2, 3, "saving the import")
             tmp = folder.with_name(folder.name + f".part{os.getpid()}")
             B.save(st, tmp)
-            _save_meshes(tmp / MESHES, [(pt.points, pt.tris) for pt in maps["colour"]])
+            save_meshes(tmp / MESHES, repairs)
             try:
                 tmp.rename(folder)
             except OSError:  # another process saved it first: use theirs
@@ -182,90 +185,80 @@ def import_store(path: str | Path, scale: float = 1.0, detail: float = 0.75, log
     return st, key
 
 
-MESHES = "meshes.npz"  # beside an import's store: each part's welded triangles (its exact distance)
+MESHES = "meshes.npz"  # beside an import's store: each part's triangles, repaired (its exact distance)
 
 
-def _save_meshes(path: Path, parts: list) -> None:
-    from ..unified import meshsdf
-
-    arrays = {}
-    for i, (P, T) in enumerate(parts):
-        V, W = meshsdf.weld(P, T)
-        arrays[f"V{i}"], arrays[f"T{i}"] = V, W.astype(np.int64)
+def save_meshes(path: Path, parts: list) -> None:
+    arrays: dict = {f"{i}.{k}": a for i, r in enumerate(parts) for k, a in r.arrays().items()}
     np.savez(path, **arrays)
 
 
-def load_meshes(folder: Path) -> list[tuple[np.ndarray, np.ndarray]] | None:
-    """An import's part meshes (welded points, triangles), or None for a store saved without them."""
+def load_meshes(folder: Path) -> list | None:
+    """An import's parts (``mesh_repair.Repaired``), or None for a store saved without them."""
+    from ..unified.mesh_repair import Repaired
+
     p = Path(folder) / MESHES
     if not p.is_file():
         return None
+    parts: dict[int, dict] = {}
     with np.load(p) as z:
-        n = len([k for k in z.files if k.startswith("V")])
-        return [(np.asarray(z[f"V{i}"], np.float64), np.asarray(z[f"T{i}"], np.int64)) for i in range(n)]
+        for k in z.files:
+            i, name = k.split(".", 1)
+            parts.setdefault(int(i), {})[name] = z[k]
+    return [Repaired.load(parts[i]) for i in sorted(parts)]
 
 
-SHELL_CELLS = 1.25  # an open mesh's shell half thickness, in cells of the bake: 0.75 and 1.0 showed dashes (both walls in one cell), 1.5 swells
-SHELL_VIEW_CELLS = 256  # outside a bake: cells across the prop, as the view's full bake (field_store.VIEW_CELLS)
+def repaired(store) -> str:
+    """One line on what an import's meshes needed to have an inside, or nothing."""
+    from ..unified.mesh_repair import said
 
-
-def is_open(T: np.ndarray) -> bool:
-    """True when a welded mesh has an edge with only one triangle: it has no inside to sign its distance by."""
-    T = np.asarray(T, np.int64).reshape(-1, 3)
-    e = np.sort(np.concatenate([T[:, [0, 1]], T[:, [1, 2]], T[:, [2, 0]]]), 1)
-    _, cnt = np.unique(e, axis=0, return_counts=True)
-    return bool((cnt == 1).any())
+    return said((load_meshes(store.folder) if store.folder is not None else None) or [])
 
 
 class StoreShape:
-    """An imported store as an ``external`` recipe shape: its distance, bounds and Lipschitz bound. With the
-    import's ``meshes`` the distance is the exact distance to their triangles (what the store was baked from; the
-    compiled core reads them as "mesh" nodes, ``sdf_native``); without, the store's own trilinear read.
-
-    An OPEN mesh (an edge with one triangle: most game props, like the SciFi Helmet's 18 open edge loops) has no
-    inside, and signing its distance by the nearest face's side made phantom sheets across the openings that
-    buried detail in the shape-only view (13% of its surface 2+ cm off the mesh). It is read as a shell instead,
-    ``SHELL_CELLS`` (1.25) cells of the bake thick on each side (``sdf_native.BAKE_CELL``): every surface stays, nothing
-    is added, at the cost of the shell's swelling and of being hollow when cut. Closed meshes keep their sign."""
+    """An imported store as an ``external`` recipe shape: its distance, bounds and Lipschitz bound. With the import's
+    ``meshes`` (``mesh_repair.Repaired``, one for each part) the distance is the exact distance to their pieces, what the
+    store was baked from (the compiled core reads them as "mesh" nodes, ``sdf_native``); without, the store's own
+    trilinear read. A sheet is read as a plate some cells of the bake thick (``sdf_native.BAKE_CELL``)."""
 
     def __init__(self, store, key: str, meshes: list | None = None):
         self.store = store
         self.ref = "import-" + key
-        self.meshes = meshes
-        self.open = [is_open(T) for _V, T in meshes] if meshes else []
-        self._dist = None
+        self.meshes = [m for m in meshes or () if m]
+        self._dist: tuple = (None, None)  # (cell, the parts' distances at that cell)
         self.unpainted: FieldModel | None = None  # Field Paint's result: the field before the paint (view_bricks)
         self.parts: list[StoreShape] = []  # a group's variants, held so that another group reuses them
 
-    def shell_halves(self) -> list[float]:
-        """Per part mesh: the half thickness of its shell at the cell being baked (0 for closed meshes)."""
+    @property
+    def thin(self) -> bool:
+        """Whether part of it is as thick as the cell being baked."""
+        return any(m.thin for m in self.meshes)
+
+    def cell(self) -> float:
+        """The cell its plates are made for: the one being baked, else the view's."""
         from ..unified.sdf_native import BAKE_CELL
+
+        from ..unified.mesh_repair import VIEW_CELLS
 
         cell = BAKE_CELL.get()
         if cell is None:
             lo, hi = self.store.bounds()
-            cell = float(np.max(np.asarray(hi) - np.asarray(lo))) / SHELL_VIEW_CELLS
-        return [SHELL_CELLS * cell if o else 0.0 for o in self.open]
+            cell = float(np.max(np.asarray(hi) - np.asarray(lo))) / VIEW_CELLS
+        return float(cell)
 
     def distance(self, p):
         p = np.asarray(p, np.float64)
         if not self.meshes:
             return self.store.distance(p)
-        if self._dist is None:
-            from ..unified import meshsdf
-
-            self._dist = [meshsdf.distance(V, T)[0] for V, T in self.meshes]
-        out = None
-        for d, half in zip(self._dist, self.shell_halves(), strict=True):
-            e = d(p)
-            if half > 0:
-                e = np.abs(e) - half
-            out = e if out is None else np.minimum(out, e)
-        return out
+        cell = self.cell() if self.thin else 0.0
+        got = self._dist  # read once: another thread may be reading it at another cell
+        if got[0] != cell:
+            got = self._dist = (cell, [m.distance(cell) for m in self.meshes])
+        return np.min([d(p) for d in got[1]], axis=0)
 
     def bounds(self):
         lo, hi = self.store.bounds()
-        pad = 2.0 * self.store.cell + max(self.shell_halves(), default=0.0)  # an open mesh's shell sticks out
+        pad = 2.0 * self.store.cell + (max(m.reach(self.cell()) for m in self.meshes) if self.thin else 0.0)
         return np.asarray(lo, np.float64) - pad, np.asarray(hi, np.float64) + pad
 
     def lipschitz(self) -> float:
@@ -378,7 +371,9 @@ def has_ground(store) -> bool:
       summary="A textured prop (glTF or GLB) with its textures as surface tiles")  # fmt: skip
 def _field_import(ctx, inputs, p):
     """A textured prop in as a field: its shape as bricks and its textures as surface tiles, which Rendered and
-    pictures shade with (also when the prop is moved or joined to other imports). The first import of a file
+    pictures shade with (also when the prop is moved or joined to other imports). Pieces with no inside of their own
+    are read so that they have one (``unified/mesh_repair.py``): small open caps are closed, inside-out pieces turned,
+    single sheets made thin plates behind their face; the file isn't changed. The first import of a file
     bakes it (minutes for a big prop); after that it opens from the import cache."""
     path = str(p["path"]).strip()
     if not path:

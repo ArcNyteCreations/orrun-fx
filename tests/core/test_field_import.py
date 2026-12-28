@@ -111,22 +111,18 @@ def _off(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return cKDTree(b).query(a)[0]
 
 
-@pytest.mark.parametrize("shell", [True, False])
-def test_an_open_mesh_is_viewed_as_a_shell_without_phantom_sheets(tmp_path, cache, monkeypatch, shell):
-    """An open box (no lid: open edges, like most game props) has no inside. Signed by the nearest face's side it
-    grew sheets off its rim (the SciFi Helmet's shape-only view: 13% of its surface 2+ cm off the mesh); read as a
-    shell a bake cell or so thick, its view keeps every wall and adds nothing. ``shell=False`` checks the test
-    sees the old fault."""
+def test_an_open_mesh_is_viewed_as_plates_without_phantom_sheets(tmp_path, cache):
+    """An open box (no lid: open edges, like most game props) has no inside. Signed by the nearest face's side it grew
+    sheets off its rim; read as plates its view keeps every wall, on the wall, and adds nothing but their thickness."""
     from orrunfx.core.field_nodes import view_bricks
+    from orrunfx.unified import mesh_repair as MR
     from orrunfx.unified.views import surface
     from orrunfx_gltf import box_mesh
 
-    if not shell:
-        monkeypatch.setattr(IN.StoreShape, "shell_halves", lambda self: [0.0] * len(self.open))
     e = Engine()
-    e.field_import(str(write_prop(tmp_path / "cup", open_top=True)), name="cup")
+    o = e.field_import(str(write_prop(tmp_path / "cup", open_top=True)), name="cup")
+    assert o["repaired"] == "1 sheet read as a thin plate"
     f = e.field("cup")
-    assert IN.is_open(IN.load_meshes(IN.store_of(f).folder)[0][1])
     st = view_bricks(f, 48, False)
     P = surface(st).P
     V, _N, _UV, T = box_mesh(0.2, open_top=True)
@@ -138,26 +134,21 @@ def test_an_open_mesh_is_viewed_as_a_shell_without_phantom_sheets(tmp_path, cach
     T = T.astype(np.int64)
     S = V[T[t, 0]] + u[:, :1] * (V[T[t, 1]] - V[T[t, 0]]) + u[:, 1:] * (V[T[t, 2]] - V[T[t, 0]])
     cell = float(st.cell)
-    far = (IN.SHELL_CELLS + 1.0) * cell  # the shell's own offset and a cell of slack
-    phantom = float((_off(P, S) > far).mean())  # view surface away from every wall
-    missing = float((_off(S, P) > far).mean())  # walls the view lost
-    if shell:
-        assert phantom < 1e-3 and missing == 0.0, (phantom, missing)  # (a few points round the rim's corners)
-    else:
-        assert phantom > 0.01 or missing > 0.01, (phantom, missing)
+    phantom = float((_off(P, S) > (MR.PLATE_CELLS + 1.0) * cell).mean())  # view surface away from every wall
+    missing = float((_off(S, P) > cell).mean())  # walls the view lost
+    assert phantom < 1e-3 and missing == 0.0, (phantom, missing)  # (a few points round the rim's corners)
 
 
 def test_a_closed_mesh_keeps_its_inside(tmp_path, cache):
-    """The checker box is closed: no shell, so its view is a solid box (the centre inside)."""
+    """The checker box is closed: nothing to repair, and its view is a solid box (the centre inside)."""
     from orrunfx.fields.core.recipe import EXTERNALS
 
     from orrunfx.core.field_nodes import view_bricks
 
     e = Engine()
-    e.field_import(str(write_prop(tmp_path / "prop")))
+    assert e.field_import(str(write_prop(tmp_path / "prop")))["repaired"] == ""
     f = e.field("prop")
-    shape = EXTERNALS[f.nodes[f.root]["ref"]]
-    assert shape.open == [False] and shape.shell_halves() == [0.0]
+    assert not EXTERNALS[f.nodes[f.root]["ref"]].thin
     st = view_bricks(f, 32, False)
     assert st.sample_sdf(np.zeros((1, 3)))[0] < -0.05
 

@@ -30,8 +30,8 @@ from . import gen as GN
 
 HASH_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 MANIFEST = "orrunfx-brick-store"
-MANIFEST_VERSION = 2  # 2: per-chunk summaries for out-of-core readers (1 still opens)
-READS = (1, 2)
+MANIFEST_VERSION = 3  # 3: edge records may be saddle corners; 2: per-chunk summaries for out-of-core readers
+READS = (1, 2, 3)
 _SUMMARY: dict[str, list] = {}  # chunk digest -> [bricks, bytes, lo, hi, near]; chunks are immutable
 _SUMMARY_MAX = 1 << 20
 

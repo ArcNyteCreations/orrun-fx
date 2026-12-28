@@ -103,7 +103,7 @@ def pack(store) -> dict:
             recs[:, k, 3] = (pl[:, 3 + 3 * k].astype(np.float32) - 128) / 127 * np.float32(EDGE_RANGE * store.cell)
         recs[:, 3, 0] = ec % (BRICK ** 3)  # the cell in its brick (z*64 + y*8 + x)
         recs[:, 3, 1] = pl[:, 0] & 3  # planes used
-        recs[:, 3, 2] = (pl[:, 0] >> 2) & 1  # 1: min (concave), 0: max (convex)
+        recs[:, 3, 2] = (pl[:, 0] >> 2) & 3  # bit 0: min (concave) or max (convex), bit 1: a saddle corner (EDGE_SADDLE)
         recs[:, 3, 3] = crease_through(pl, CREASE_SLACK)  # 0: a face cell beside a crease (no line for Wire)
     rest = None  # MPM: level-0 rest offsets (orrunfx.mpm.surface.REST_CHANNEL), 4^3 texels per slot
     ch = store.voxel_channels.get("rest_offset")
@@ -176,10 +176,11 @@ def read_packed(packed: dict, p: np.ndarray) -> np.ndarray:
                 if not hit:
                     continue
                 j = hit[0]
-                cnt, use_min = int(recs[4 * j + 3, 1]), recs[4 * j + 3, 2] > 0.5
+                cnt, how = int(recs[4 * j + 3, 1]), int(recs[4 * j + 3, 2])
+                op, other = (min, max) if how & 1 else (max, min)
                 rel = p[idx[k]] - (np.asarray(packed["origin"]) + (b[idx[k]] * 8 + i0[k] + 0.5) * c)
                 dk = [float(recs[4 * j + q, :3] @ rel - recs[4 * j + q, 3]) for q in range(cnt)]
-                d[k] = min(dk) if use_min else max(dk)
+                d[k] = op(dk[0], other(dk[1:])) if how & 2 else op(dk)
         out[idx] = d
         done[idx] = True
     return out

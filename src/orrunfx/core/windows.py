@@ -73,6 +73,8 @@ LOOKS = {
                     "scooped", "ornate", "middle", "EB Garamond", "Cinzel", wide=1.1),
     "sci-fi": Look((0.03, 0.85, 0.75), (0.6, 1.0, 0.93), (0.75, 1.0, 0.95), (0.08, 0.42, 0.4), (0.25, 1.0, 0.25), (1.0, 0.12, 0.06), (1.0, 0.6, 0.08), (0.001, 0.02, 0.022), (0.003, 0.05, 0.05),
                    "cut", "corners", "bar", "Rajdhani", "Rajdhani Bold", wide=1.3, lines=0.35, bar="parts", flicker=0.04),
+    "amber": Look((1.0, 0.4, 0.05), (1.0, 0.68, 0.34), (1.0, 0.78, 0.45), (0.42, 0.2, 0.06), (0.75, 0.8, 0.16), (1.0, 0.085, 0.025), (1.0, 0.82, 0.5), (0.007, 0.0035, 0.0012), (0.016, 0.007, 0.002),
+                  "two cut", "corners", "bar", "Rajdhani", "Rajdhani Bold", wide=1.2, lines=0.1, bar="parts"),
     "warning": Look((1.0, 0.045, 0.02), (1.0, 0.66, 0.55), (1.0, 0.3, 0.18), (0.55, 0.1, 0.06), _GOOD, (1.0, 0.09, 0.05), (1.0, 0.5, 0.05), (0.05, 0.002, 0.001), (0.12, 0.006, 0.003),
                     "cut", "stripes", "middle", "Rajdhani", "Rajdhani Bold", wide=1.4, lines=0.2, bar="slanted", flicker=0.1),
 }  # fmt: skip
@@ -856,19 +858,31 @@ class ShapePart(Part):
 
 
 PARTS = {"text": TextPart, "list": ListPart, "bar": BarPart, "icon": IconPart, "line": LinePart, "buttons": ButtonsPart, "side": SidePart, "shape": ShapePart}
+SCREENS = ("graph", "log", "drawing", "lamps", "group")  # (window_screens.py)
+
+
+def _part(kind: str):
+    if kind in SCREENS:
+        from .window_screens import PARTS as more
+
+        return more[kind]
+    return PARTS[kind]
 
 
 def make(st: Style, d: dict, wide: float) -> Part:
     if d["kind"] == "shape":
         return ShapePart(st, d["d"], wide)
-    return _made(json.dumps(d), st.look, st.size, st.halo, tuple(st.own), st.writing, wide)
+    text = json.dumps(d)
+    if '"time": ' in text:  # (it runs: this frame's is no use to the next. In a text the quotes would have a backslash)
+        return _part(d["kind"])(Style(st.look, st.size, st.halo, tuple(st.own), st.writing), d["d"], wide)
+    return _made(text, st.look, st.size, st.halo, tuple(st.own), st.writing, wide)
 
 
 @lru_cache(maxsize=256)
 def _made(d: str, look: Look, size: float, halo: float, own: tuple, writing: str, wide: float) -> Part:
     """A part, laid out. Parts that stay the same while another one moves are kept from frame to frame."""
     got = json.loads(d)
-    return PARTS[got["kind"]](Style(look, size, halo, own, writing), got["d"], wide)
+    return _part(got["kind"])(Style(look, size, halo, own, writing), got["d"], wide)
 
 
 def spread(weights: list, u: float, together: bool = False) -> list[float]:
@@ -906,7 +920,7 @@ def item(g: Geometry | None) -> dict | None:
     if g.has_attrib("detail", NOTE):
         try:
             d = json.loads(str(g.read("detail", NOTE)[0]))
-            if d["kind"] in PARTS and d["sum"] == (_sum(g) if g.count("point") else 0):
+            if d["kind"] in (*PARTS, *SCREENS) and d["sum"] == (_sum(g) if g.count("point") else 0):
                 return {"kind": d["kind"], "d": d["d"]}
         except (ValueError, KeyError, TypeError, IndexError):
             pass

@@ -586,19 +586,18 @@ def _grow_on_cap(w: _Work, feat: F.Feature, src: dict, opid: str, depth: float, 
     w.join(opid, opid, cut)
 
 
-def _knife(w: _Work, feat: F.Feature, opid: str, path: list[np.ndarray]) -> None:
-    """Cut a flat face along ``path`` (points on it; a closed loop when the last point is back on the first, else
-    an open line from edge to edge). The region the cut fences off becomes a prism of its own (``opid``, caps
-    ``+z``/``-z`` and sides ``s0``...) standing in a matching hole through the shape, so its cap is a face like
-    any other: push it in for a pocket, out for a boss, inset, extrude or bevel it. The rest of the face keeps its
-    name. On a box face an open line splits off the smaller side; on a knife prism's cap the loop must be closed."""
+def _knife_region(r, feat: F.Feature, path: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray, float]:
+    """The region a knife ``path`` fences off on a flat face: its counter-clockwise outline in the prism's own
+    frame, that frame's axes in the shape's frame (columns, the last square to the face) and the shape's depth
+    along it. On a box face an open line splits off the smaller side; on a knife prism's cap the loop must be
+    closed."""
     ref = feat.refs[0]
     if ref.get("inside"):
         raise OpError(f"{feat.name} is the inside of a cut: knife the face it was cut into instead")
     shape, role = ref["shape"], ref["face"]
-    n = w.r.nodes[shape]
+    n = r.nodes[shape]
     R, t, s = F.frame(n)
-    _, off = F.placement(w.r, shape)
+    _, off = F.placement(r, shape)
     if n["kind"] == "box" and role in F.BOX_FACES:
         if float(n.get("round", 0.0)) > 0:
             raise OpError(f"{shape} has a corner radius: a knife needs a sharp-edged face")
@@ -633,8 +632,30 @@ def _knife(w: _Work, feat: F.Feature, opid: str, path: list[np.ndarray]) -> None
             raise OpError("on a knife cut's cap the knife draws a closed loop (click the first point again)")
         poly = _split_rect(pts, hx, hy)
     _simple(poly)
-    if _area(poly) < 0:
-        poly = poly[::-1]
+    return (poly[::-1] if _area(poly) < 0 else poly), L, depth
+
+
+def knife_outline(r, name: str, path) -> np.ndarray:
+    """What a knife ``path`` on face ``name`` would cut out, before it is cut: the region's outline on the face,
+    world points (n, 3). Raises OpError or FeatureError with the reason when that path can't cut."""
+    feat = F.resolve(r, name)
+    poly, L, depth = _knife_region(r, feat, [np.asarray(p, np.float64) for p in path])
+    ref = feat.refs[0]
+    R, t, s = F.frame(r.nodes[ref["shape"]])
+    _, off = F.placement(r, ref["shape"])
+    z = (0.5 if ref["face"][0] == "+" else -0.5) * depth
+    return off + t + s * np.column_stack([poly, np.full(len(poly), z)]) @ (R @ L).T
+
+
+def _knife(w: _Work, feat: F.Feature, opid: str, path: list[np.ndarray]) -> None:
+    """Cut a flat face along ``path`` (points on it; a closed loop when the last point is back on the first, else
+    an open line from edge to edge). The region the cut fences off becomes a prism of its own (``opid``, caps
+    ``+z``/``-z`` and sides ``s0``...) standing in a matching hole through the shape, so its cap is a face like
+    any other: push it in for a pocket, out for a boss, inset, extrude or bevel it. The rest of the face keeps its
+    name."""
+    poly, L, depth = _knife_region(w.r, feat, path)
+    shape, role = feat.refs[0]["shape"], feat.refs[0]["face"]
+    R, t, s = F.frame(w.r.nodes[shape])
     Rw = R @ L
     xf = {"translate": [float(v) for v in t], "rotate": _euler(Rw)}
     if s != 1.0:
