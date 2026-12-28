@@ -604,13 +604,11 @@ class FieldCommands:
         size = float(np.max(hi - lo))
         if not np.isfinite(size) or size <= 0:
             raise _err(f"node {node!r} has an empty or endless field: nothing to collide with")
-        from ..solvers.field_collider import MAX_VOXELS, RESOLUTION
-        from ..unified.bricks import BRICK
+        from ..solvers.field_collider import RESOLUTION, too_fine
 
         c = float(cell) or size / RESOLUTION
-        a, b, d = (hi - lo) / c
-        if 2 * (a * b + b * d + d * a) * 2 * BRICK > MAX_VOXELS:  # two bricks deep all over a box as large as the part
-            raise _err(f"cell {c:.4g} m is too fine for a part {size:.3g} m across; give a coarser cell")
+        if why := too_fine(hi - lo, c):
+            raise _err(why)
         name = name or f"{node}_collider"
         if name in self.scene.object_names():
             raise _err(f"an object is already called {name!r}; give another name")

@@ -132,7 +132,7 @@ def test_a_night_runs_obelisk_one_at_a_time_and_ends_in_time():
     gh = FakeActions(_utc(2026, 12, 22, 11), {"tests": 200, "gpu-tests": 180, "slang-render": 143, "vk-viewport": 5})
     said = _night(gh)
     names = [x[0] for x in gh.log]
-    assert names[:5] == [*(s.name for s in n.HOSTED), "cloth-checks"] and names[5:8] == ["vk-viewport", "gpu-tests", "slang-render"]
+    assert names[:4] == [*(s.name for s in n.HOSTED), "cloth-checks"] and names[4:7] == ["vk-viewport", "gpu-tests", "slang-render"]
     pc = [r for r in gh.runs if r["name"] not in {s.name for s in (*n.HOSTED, n.CLOTH)}]
     for a, b in zip(pc, pc[1:]):
         assert dt.datetime.fromisoformat(b["created_at"]) >= a["end"]
@@ -151,7 +151,7 @@ def test_sunday_gives_obelisk_to_the_long_soak_and_monday_adds_the_weeklies():
     sunday, monday = FakeActions(_utc(2026, 12, 27, 11), {"gpu-tests": 325, "vk-viewport": 5}), FakeActions(_utc(2026, 12, 28, 11))
     _night(sunday)
     _night(monday)
-    assert [x[0] for x in sunday.log][4:] == ["cloth-checks", "vk-viewport", "gpu-tests"] and n.CLOTH_SUNDAY.inputs == {"what": "all"}
+    assert [x[0] for x in sunday.log][3:] == ["cloth-checks", "vk-viewport", "gpu-tests"] and n.CLOTH_SUNDAY.inputs == {"what": "all"}
     assert {s.name for s in n.MONDAY} <= {x[0] for x in monday.log}
     assert not any(r["cancelled"] for r in sunday.runs)
 
@@ -162,7 +162,7 @@ def test_a_second_start_repeats_nothing_and_a_broken_workflow_costs_only_itself(
     with pytest.raises(RuntimeError, match="never started: mutation"):  # red, so the doctor tries again
         _night(gh)
     first = [x[0] for x in gh.log]
-    assert "slang-render" in first and "mutation" not in first and len(first) == 8
+    assert "slang-render" in first and "mutation" not in first and len(first) == 7
     with pytest.raises(RuntimeError):
         _night(gh)
     assert [x[0] for x in gh.log] == first

@@ -77,8 +77,8 @@ def process_rss() -> int:
 
 
 def free_vram_mb(adapter: str | None = None) -> tuple[float, float] | None:
-    """(free, total) MB of the GPU named ``adapter`` (or the only one), from ``nvidia-smi``; None where that can't
-    tell (no NVIDIA tool, two GPUs and no name match). Runs a program: call it off the window's thread."""
+    """(free, total) MB of the GPU named ``adapter`` (the only one when no name is given), from ``nvidia-smi``; None where
+    that can't tell (no NVIDIA tool, no GPU of that name: another card's memory says nothing about this one). Runs a program: call it off the window's thread."""
     exe = shutil.which("nvidia-smi")
     if exe is None:
         return None
@@ -97,7 +97,7 @@ def free_vram_mb(adapter: str | None = None) -> tuple[float, float] | None:
             except ValueError:
                 continue
     named = [r for r in rows if adapter and r[0] and (r[0] in adapter or adapter in r[0])]
-    pick = named[0] if named else (rows[0] if len(rows) == 1 else None)
+    pick = named[0] if named else (rows[0] if len(rows) == 1 and not adapter else None)
     return None if pick is None else (pick[1], pick[2])
 
 

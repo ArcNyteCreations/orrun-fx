@@ -6,10 +6,10 @@ and a mould with a temperature takes heat from liquid touching it."""
 import numpy as np
 import pytest
 
-pytest.importorskip("orrunfx.fields.core.gpu")
+pytest.importorskip("slangpy")
 
 from orrunfx.core.commands import CommandError, Engine
-from orrunfx.fields.model import FieldModel
+from orrunfx.fields.model import FieldError, FieldModel
 from orrunfx.scene.scene import (
     FieldCollider,
     LiquidBody,
@@ -19,6 +19,7 @@ from orrunfx.scene.scene import (
     Panel,
     Scene,
 )
+from orrunfx.solvers.field_collider import FieldColliderSolver
 
 SKIN = 0.004  # collision thickness of the parts in these tests [m]
 
@@ -28,7 +29,6 @@ def exact(f: FieldModel, p: np.ndarray) -> np.ndarray:
     from orrunfx.unified.sdf_native import distance
 
     return distance(f)(np.asarray(p, np.float64).reshape(-1, 3))
-
 
 
 # -- liquid -------------------------------------------------------------------------------------------------
@@ -178,6 +178,10 @@ def test_command_checks_and_scene_round_trip(tmp_path):
         e.field_collider("ball", part="blade")
     with pytest.raises(CommandError, match="too fine"):
         e.field_collider("ball", cell=1e-5)
+    e.scene.add(FieldCollider("fine", "ball", cell=1e-5))  # by a file or a script, past the command's own check
+    with pytest.raises(FieldError, match="too fine"):
+        FieldColliderSolver().build(e.scene)
+    e.scene.field_colliders.clear()
     e.field_collider("ball", name="rock", temperature=300.0, position=[0, 0, 1])
     with pytest.raises(CommandError, match="already"):
         e.field_collider("ball", name="rock")

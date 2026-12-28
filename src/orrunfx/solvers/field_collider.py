@@ -57,6 +57,16 @@ def start_place(c: FieldCollider) -> tuple:
     return c.position, _quat_from_euler(c.rotation)
 
 
+def too_fine(size: np.ndarray, cell: float) -> str | None:
+    """Why a part this large can't have cells this small; None where it can."""
+    from ..unified.bricks import BRICK
+
+    a, b, d = np.asarray(size, float) / cell
+    if 2 * (a * b + b * d + d * a) * 2 * BRICK <= MAX_VOXELS:  # two bricks deep all over a box as large as the part
+        return None
+    return f"cell {cell:.4g} m is too fine for a part {float(np.max(size)):.3g} m across; give a coarser cell"
+
+
 class FieldColliderSolver:
     substeps = 0  # driven by time, not stepped
 
@@ -99,6 +109,8 @@ class FieldColliderSolver:
             raise FieldError("the field is empty or unbounded: nothing to collide with")
         if not parts.stores[i]:
             parts.cells[i] = float(c.cell) if c.cell > 0 else size / RESOLUTION
+        if why := too_fine(hi - lo, parts.cells[i]):
+            raise FieldError(why)
         store = BrickStore.from_field(f, parts.cells[i], edges=None, name=c.name)
         slo, shi = store.bounds()
         self._cols.lower[i], self._cols.upper[i] = np.minimum(slo, lo - self._pad[i]), np.maximum(shi, hi + self._pad[i])

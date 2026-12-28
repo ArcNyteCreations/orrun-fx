@@ -44,6 +44,8 @@ def edges_cut(armor, frames, only=None, step: int = 1) -> dict:
         if p.weights is not None or only is not None and p.group not in only:
             continue
         t = p.solid.tris[p.solid.parts <= 1]
+        if not len(t):  # straps and rivets only
+            continue
         u, inv = np.unique(t, return_inverse=True)
         plates.append((i, p.solid.points[u] @ frames[i, :3, :3].T + frames[i, :3, 3], inv.reshape(-1, 3)))
     a = np.concatenate([x[t].reshape(-1, 3) for _, x, t in plates])[::step]
