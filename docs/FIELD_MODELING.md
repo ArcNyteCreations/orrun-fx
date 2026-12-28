@@ -598,6 +598,11 @@ already live in the crumple solver's mesh), hits on wood weakening its glue, cha
 The AI is an optional helper throughout: every node and parameter works from the UI alone, and agents use the
 same nodes through `create_node` and `set_node_param`.
 
+## Hard surface by parts
+
+Panels with a thickness, set gaps, bolts that cut their own holes, ribs and hinges have their own workspace: [PARTS.md](PARTS.md).
+The bolt, rivet and hole plugs are gone; vents, handles and the other plugs stay.
+
 ## Seams, deforms and filters (modeling build, 2026-12-21)
 
 Plan and acceptance: docs/plans/modeling-build.md. Every op below keeps the field a distance bound (sampled

@@ -162,6 +162,7 @@ KEYMAP: tuple[Key, ...] = (
     K("viewport.edit", "X / Y / Z", "Constrain to Axis (while moving)", "=", "", owner="Modeling"),
     K("viewport.edit", "E", "Extrude", "=", "", owner="Modeling"),
     K("viewport.edit", "I", "Inset", "=", "", owner="Modeling", shadow=True),
+    K("viewport.edit", "I, O", "Outset (outwards instead)", "=", "", owner="Modeling"),
     K("viewport.edit", "Ctrl+B", "Bevel", "=", "", owner="Modeling"),
     K("viewport.edit", "Ctrl+R", "Loop Cut", "=", "", owner="Modeling"),
     K("viewport.edit", "V", "Rip", "=", "", owner="Modeling"),

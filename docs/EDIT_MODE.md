@@ -43,7 +43,7 @@ ticks, parts corner brackets.
 | Rotate, Scale | R, S (axis keys, typed degrees or factor) | parts; on a cage also faces, edges, corners | R on the outer face of an extrude tilts the block it made (a grip's rake); pivot pie: `.` |
 | Proportional | O on/off, Shift+O falloff curve; wheel or Page Up/Down sets the size while moving | cage faces, edges, corners | smooth, sphere, root, sharp, linear, constant |
 | Extrude | E, typed length (0.02, 5mm, 5cm) | faces | negative depth cuts a pocket; extruding the face an inset made deepens that op |
-| Inset | I, typed length | flat faces | the new face is selected, ready for E |
+| Inset | I, typed length; O goes outwards (Outset) | flat faces | the new face is selected, ready for E |
 | Bevel | Ctrl+B, typed radius; wheel segments; Shift+wheel curve shape; C cycles Round, Chamfer, Smooth, Curve (the next bevel keeps it) | field edges | segments 0 = exact; a cage edge softens by crease weight instead |
 | Loop Cut | Ctrl+R, aim by hover (or the selected edge), wheel count, Enter places, Enter or click keeps centred | box edges | |
 | Knife | K, click on a flat face: back on the first point closes a loop and cuts, Enter cuts an edge-to-edge line; Backspace drops a point | box faces, knife caps; on a cage, click corners and edges | the cut-out region becomes its own part (`<op id>`, caps `+z`/`-z`, sides `s0`...) whose cap comes selected: E, G, I, Ctrl+B work on it |
