@@ -385,7 +385,6 @@ jobs:
       - name: Timing-sensitive tests of the compiled core (merge queue)
         # these ran in a job of their own until 2026-12-26, beside main jobs without the core
         if: env.RUN_TESTS == 'true' && github.event_name == 'merge_group' && needs.where.outputs.nativecore == 'true'
-        env:
         run: python -m pytest -q $PYTEST_CI -m serial tests/core tests/test_scene.py tests/sculpt tests/app/test_sculpt_mode.py tests/app/test_modeling_modes.py tests/interchange tests/terrain tests/rocks || { rc=$?; [ $rc = 5 ] || exit $rc; }
         shell: bash
       - name: Where a test process hung or crashed (its last test and every thread's stack)
