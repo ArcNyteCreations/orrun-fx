@@ -47,7 +47,7 @@ class Suite(NamedTuple):
 
 
 HOSTED = (Suite("tests", minutes=140), Suite("ui-stress", minutes=200), Suite("sim-kernels", minutes=90),
-          Suite("mutation", minutes=5))
+          Suite("mutation", minutes=5), Suite("ui-freezes", minutes=30))
 CLOTH = Suite("cloth-checks", {"what": "tests"}, 45)  # the cloth tests that take minutes on a processor
 CLOTH_SUNDAY = CLOTH._replace(inputs={"what": "all"}, minutes=300)  # and every costume, sewn and measured
 MONDAY = tuple(Suite(s, minutes=30) for s in ("supply-chain", "components", "components-clean-install", "gpu-image"))

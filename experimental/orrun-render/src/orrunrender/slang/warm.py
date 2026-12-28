@@ -51,15 +51,18 @@ def colour_key(view: str, display: str) -> tuple[str, str]:
     return ("AgX", "sRGB") if v in ("AgX", "Standard") and display == "sRGB" else (v, display)
 
 
-def warm(dev, kind: int = 0, view: str = "AgX", display: str = "sRGB") -> dict[str, float]:
-    """Make every pipeline of ``PROGRAMS`` on ``dev`` (and the display pass of an OCIO view); seconds for each."""
+def warm(dev, kind: int = 0, view: str = "AgX", display: str = "sRGB", tell=None) -> dict[str, float]:
+    """Make every pipeline of ``PROGRAMS`` on ``dev`` (and the display pass of an OCIO view); seconds for each. ``tell(k, n)``
+    hears how many of them are made."""
     from . import ntc
     from .realtime import ocio_display_program
     from .renderer import GROUND, shared_kernel
 
     mode = (ntc.mode_for(dev) if int(kind) & 1 else 0) + (GROUND if int(kind) & 2 else 0)
     out = {}
-    for file, entry, tiles in PROGRAMS:
+    for k, (file, entry, tiles) in enumerate(PROGRAMS):
+        if tell is not None:
+            tell(k, len(PROGRAMS))
         t = time.perf_counter()
         shared_kernel(dev, file, [entry], mode if tiles else 0)[1].pipeline  # noqa: B018 - made on first use
         out[entry] = round(time.perf_counter() - t, 3)
@@ -87,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
         cache.mkdir(parents=True, exist_ok=True)
     dev = make_device("vulkan", luid=b.luid, cache=cache)
     try:
-        print("WARM " + json.dumps(warm(dev, kind, view, display)), flush=True)
+        print("WARM " + json.dumps(warm(dev, kind, view, display, lambda k, n: print(f"AT {k} {n}", flush=True))), flush=True)
     finally:
         dev.close()
     return 0

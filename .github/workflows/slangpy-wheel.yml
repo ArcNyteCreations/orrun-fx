@@ -15,7 +15,7 @@ permissions:
 
 concurrency:
   group: slangpy-wheel-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name != 'push' }}
 
 jobs:
   version:
@@ -47,7 +47,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest]
-        python: [cp312, cp313]
+        python: ["3.12", "3.13"]
     defaults:
       run:
         shell: bash
@@ -73,7 +73,7 @@ jobs:
           git -C slangpy apply --ignore-whitespace ../orrun/packaging/slangpy/release-lock.patch
       - name: Build the wheel
         env:
-          CIBW_BUILD: ${{ matrix.python }}-*
+          PY: ${{ matrix.python }}
           CIBW_ARCHS: auto64
           CIBW_SKIP: "*-musllinux*"
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_34
@@ -82,7 +82,10 @@ jobs:
           CIBW_TEST_COMMAND: python -c "import slangpy; print(slangpy.__file__)"
           CIBW_BUILD_VERBOSITY: 1
           CL: -wd4864  # (Windows; Git Bash takes a / for a path) newer compilers warn about nanobind's headers, and SlangPy's build takes warnings as errors
-        run: python -m pip install -q cibuildwheel==3.4.1 && python -m cibuildwheel --output-dir "$GITHUB_WORKSPACE/wheels" slangpy
+        run: |
+          set -euo pipefail
+          python -m pip install -q cibuildwheel==3.4.1
+          CIBW_BUILD="cp${PY//./}-*" python -m cibuildwheel --output-dir "$GITHUB_WORKSPACE/wheels" slangpy
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: slangpy-${{ matrix.os }}-${{ matrix.python }}
@@ -101,11 +104,11 @@ jobs:
           python-version: "3.13"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          name: slangpy-ubuntu-latest-cp313
+          name: slangpy-ubuntu-latest-3.13
           path: wheels
       - run: |
           set -euo pipefail
-          sudo apt-get update -q && sudo apt-get install -yq mesa-vulkan-drivers libvulkan1
+          sudo apt-get update -q -o Acquire::Retries=3 && sudo apt-get install -yq -o Acquire::Retries=3 mesa-vulkan-drivers libvulkan1
           python -m pip install -q wheels/*.whl
           python packaging/slangpy/stress.py 60
 

@@ -533,10 +533,10 @@ def rig_limits(package: str, mode: str = "warn"):
     with _LIMITS_LOCK:  # the sim thread and the UI ask for it; build each once
         lim = _LIMITS.pop(key, None)
         if lim is None:
-            from ..character.core.package import read_character
+            from ..character.core.package import held_character
             from ..character.core.rig.limits import JointLimits
 
-            lim = JointLimits(read_character(path))
+            lim = JointLimits(held_character(path))
         _LIMITS[key] = lim  # most recently used last
         while len(_LIMITS) > LIMITS_KEPT:
             _LIMITS.pop(next(iter(_LIMITS)))
@@ -576,23 +576,10 @@ _PAINTED: dict = {}
 
 
 def _package(c: Character):
-    """The Character as its package has it (cached by path and file time)."""
-    import os
+    """The Character as its package has it."""
+    from ..character.core.package import held_character
 
-    from ..character.core.package import read_character
-
-    path = os.path.abspath(c.package)
-    key = (path, os.path.getmtime(path))
-    ch = _PACKAGES.get(key)
-    if ch is None:
-        ch = read_character(path)
-        if len(_PACKAGES) > 8:
-            _PACKAGES.clear()
-        _PACKAGES[key] = ch
-    return ch
-
-
-_PACKAGES: dict = {}
+    return held_character(c.package)
 
 
 def check_character(c: Character) -> dict:

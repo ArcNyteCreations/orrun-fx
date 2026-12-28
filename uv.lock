@@ -5,8 +5,14 @@ resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.14' and platform_python_implementation == 'PyPy'",
-    "python_full_version == '3.13.*'",
-    "python_full_version == '3.12.*'",
+    "(python_full_version == '3.13.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.13.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (python_full_version == '3.13.*' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
+    "(python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'win32')",
+    "(python_full_version == '3.12.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.12.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (python_full_version == '3.12.*' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
+    "(python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'win32')",
     "python_full_version < '3.12'",
 ]
 
@@ -84,8 +90,14 @@ resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.14' and platform_python_implementation == 'PyPy'",
-    "python_full_version == '3.13.*'",
-    "python_full_version == '3.12.*'",
+    "(python_full_version == '3.13.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.13.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (python_full_version == '3.13.*' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
+    "(python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'win32')",
+    "(python_full_version == '3.12.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.12.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (python_full_version == '3.12.*' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
+    "(python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'win32')",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/63/8f/2fde0455ca6da60fbb9a6f0e0d6b90f969ebd017207ffe83f4b5991513aa/av-19.1.0.tar.gz", hash = "sha256:ad3b5d28670c1fe1ea8d4754f723ed9a05748fc882ff1af41455c9c76e6262b8", size = 4253410, upload-time = "2026-12-12T07:07:55.14Z" }
 wheels = [
@@ -1411,8 +1423,14 @@ resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.14' and platform_python_implementation == 'PyPy'",
-    "python_full_version == '3.13.*'",
-    "python_full_version == '3.12.*'",
+    "(python_full_version == '3.13.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.13.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (python_full_version == '3.13.*' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
+    "(python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'win32')",
+    "(python_full_version == '3.12.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.12.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (python_full_version == '3.12.*' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
+    "(python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'win32')",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/dc/76/3af777226b63a5e64a6b36b1ec5855c14e2b94a37096d4760e595fc43511/networkx-3.7.tar.gz", hash = "sha256:fd77a511bd90f39f3d016351345b52cf5319b813bdca01de3f755d3cca62e96a", size = 1866482, upload-time = "2026-09-21T16:45:16.974Z" }
 wheels = [
@@ -1509,8 +1527,14 @@ resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.14' and platform_python_implementation == 'PyPy'",
-    "python_full_version == '3.13.*'",
-    "python_full_version == '3.12.*'",
+    "(python_full_version == '3.13.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.13.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (python_full_version == '3.13.*' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
+    "(python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'win32')",
+    "(python_full_version == '3.12.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.12.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (python_full_version == '3.12.*' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
+    "(python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'win32')",
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/4e/3a/8770c288c47f0b5c2a786d3c20e79f66fd245f2d42cd232d7cd5e00e83e5/numpy-2.5.5.tar.gz", hash = "sha256:5cddc243c75114ba845f01b1f87aca1572dbf7b6c2d88636ed3e1d2bccd7f1bf", size = 20873892, upload-time = "2026-11-15T21:32:28.607Z" }
 wheels = [
@@ -1917,7 +1941,11 @@ dependencies = [
     { name = "pyside6-essentials" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "slangpy" },
+    { name = "slangpy", version = "0.43.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-manylinux_2_34_x86_64.whl" }, marker = "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-win_amd64.whl" }, marker = "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
+    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-manylinux_2_34_x86_64.whl" }, marker = "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-win_amd64.whl" }, marker = "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
     { name = "usd-core" },
     { name = "warp-lang" },
 ]
@@ -1969,7 +1997,11 @@ requires-dist = [
     { name = "pytest-xdist", marker = "extra == 'dev'", specifier = ">=3.6" },
     { name = "pyyaml", marker = "extra == 'dev'" },
     { name = "scipy", specifier = ">=1.11" },
-    { name = "slangpy", specifier = "==0.43.1" },
+    { name = "slangpy", marker = "(python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = "==0.43.1" },
+    { name = "slangpy", marker = "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-manylinux_2_34_x86_64.whl" },
+    { name = "slangpy", marker = "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-manylinux_2_34_x86_64.whl" },
+    { name = "slangpy", marker = "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-win_amd64.whl" },
+    { name = "slangpy", marker = "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-win_amd64.whl" },
     { name = "torch", marker = "extra == 'train'", specifier = ">=2.4" },
     { name = "usd-core", specifier = ">=26.3" },
     { name = "usd-core", marker = "extra == 'usd'" },
@@ -1987,7 +2019,11 @@ dependencies = [
     { name = "opencolorio" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "slangpy" },
+    { name = "slangpy", version = "0.43.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32')" },
+    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-manylinux_2_34_x86_64.whl" }, marker = "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-win_amd64.whl" }, marker = "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
+    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-manylinux_2_34_x86_64.whl" }, marker = "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-win_amd64.whl" }, marker = "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
 ]
 
 [package.optional-dependencies]
@@ -2017,7 +2053,11 @@ requires-dist = [
     { name = "pytest-timeout", marker = "extra == 'dev'" },
     { name = "pytest-xdist", marker = "extra == 'dev'" },
     { name = "scipy", specifier = ">=1.11" },
-    { name = "slangpy", specifier = "==0.43.1" },
+    { name = "slangpy", marker = "(python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = "==0.43.1" },
+    { name = "slangpy", marker = "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-manylinux_2_34_x86_64.whl" },
+    { name = "slangpy", marker = "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-manylinux_2_34_x86_64.whl" },
+    { name = "slangpy", marker = "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-win_amd64.whl" },
+    { name = "slangpy", marker = "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-win_amd64.whl" },
 ]
 provides-extras = ["bench", "dev"]
 
@@ -3027,8 +3067,14 @@ resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
     "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy'",
     "python_full_version >= '3.14' and platform_python_implementation == 'PyPy'",
-    "python_full_version == '3.13.*'",
-    "python_full_version == '3.12.*'",
+    "(python_full_version == '3.13.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.13.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (python_full_version == '3.13.*' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
+    "(python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'win32')",
+    "(python_full_version == '3.12.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.12.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (python_full_version == '3.12.*' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+    "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
+    "(python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'win32')",
 ]
 dependencies = [
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" } },
@@ -3131,9 +3177,17 @@ wheels = [
 name = "slangpy"
 version = "0.43.1"
 source = { registry = "https://pypi.org/simple" }
+resolution-markers = [
+    "python_full_version >= '3.15' and platform_python_implementation != 'PyPy'",
+    "python_full_version == '3.14.*' and platform_python_implementation != 'PyPy'",
+    "python_full_version >= '3.14' and platform_python_implementation == 'PyPy'",
+    "(python_full_version == '3.13.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.13.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (python_full_version == '3.13.*' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "(python_full_version == '3.12.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version == '3.12.*' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (python_full_version == '3.12.*' and sys_platform != 'linux' and sys_platform != 'win32')",
+    "python_full_version < '3.12'",
+]
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
-    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.12' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.12' and platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32') or (python_full_version >= '3.12' and sys_platform != 'linux' and sys_platform != 'win32')" },
     { name = "typing-extensions" },
 ]
 wheels = [
@@ -3154,6 +3208,98 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/7a/c4/8fb2eddbe74c4604573c7e2e6e6d6992a3e8432bf27b11a197938fa13f39/slangpy-0.43.1-cp314-cp314-manylinux_2_34_x86_64.whl", hash = "sha256:b1fa32b60f867f085e1b626232561d785f69d78950d929c2a9d704da80e2a1dd", size = 91832185, upload-time = "2026-07-16T01:22:56.887Z" },
     { url = "https://files.pythonhosted.org/packages/67/ee/27fc0b30d3e081bcf0bae81886eecd9a2f70c004e6925f49f3d5f4d46a03/slangpy-0.43.1-cp314-cp314-win_amd64.whl", hash = "sha256:841b3eaa19aff4c40b9bab8e17f9ef17e7d69df4fea59ddf81aaf0398f8cb4d5", size = 87083543, upload-time = "2026-07-16T01:23:01.301Z" },
 ]
+
+[[package]]
+name = "slangpy"
+version = "0.43.1+orrastra.p22d8388b"
+source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-manylinux_2_34_x86_64.whl" }
+resolution-markers = [
+    "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+]
+dependencies = [
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" } },
+    { name = "typing-extensions" },
+]
+wheels = [
+    { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-manylinux_2_34_x86_64.whl", hash = "sha256:359143c259c67070483d48b4d170896650c3a434aab1e967d781d901000a7cd5" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=1.26.0" },
+    { name = "slangpy-torch", marker = "extra == 'torch'", specifier = "==0.7.0" },
+    { name = "typing-extensions" },
+]
+provides-extras = ["torch"]
+
+[[package]]
+name = "slangpy"
+version = "0.43.1+orrastra.p22d8388b"
+source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-win_amd64.whl" }
+resolution-markers = [
+    "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
+]
+dependencies = [
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" } },
+    { name = "typing-extensions" },
+]
+wheels = [
+    { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-win_amd64.whl", hash = "sha256:8a86fcedae804e7d87957d04c051e756cbcbb5e7bc7cec9b2f64a96a9f84142e" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=1.26.0" },
+    { name = "slangpy-torch", marker = "extra == 'torch'", specifier = "==0.7.0" },
+    { name = "typing-extensions" },
+]
+provides-extras = ["torch"]
+
+[[package]]
+name = "slangpy"
+version = "0.43.1+orrastra.p22d8388b"
+source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-manylinux_2_34_x86_64.whl" }
+resolution-markers = [
+    "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
+]
+dependencies = [
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" } },
+    { name = "typing-extensions" },
+]
+wheels = [
+    { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-manylinux_2_34_x86_64.whl", hash = "sha256:df48b948482644d2fb54b93ad4b6776293a36d7ee67e5569f9af46f7bf2e474b" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=1.26.0" },
+    { name = "slangpy-torch", marker = "extra == 'torch'", specifier = "==0.7.0" },
+    { name = "typing-extensions" },
+]
+provides-extras = ["torch"]
+
+[[package]]
+name = "slangpy"
+version = "0.43.1+orrastra.p22d8388b"
+source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-win_amd64.whl" }
+resolution-markers = [
+    "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
+]
+dependencies = [
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" } },
+    { name = "typing-extensions" },
+]
+wheels = [
+    { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-win_amd64.whl", hash = "sha256:9bac312b7b567d02a32a97c1174bf81ef23a31b0376a223208ad23c2c52bf5ac" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=1.26.0" },
+    { name = "slangpy-torch", marker = "extra == 'torch'", specifier = "==0.7.0" },
+    { name = "typing-extensions" },
+]
+provides-extras = ["torch"]
 
 [[package]]
 name = "sortedcontainers"

@@ -1,6 +1,6 @@
 """Freeze finder: runs the real window (offscreen), does things, a second process samples stacks whenever the
 window's event loop hasn't turned for FZ_THR s. python fz.py OUTDIR scenario [scenario...]"""
-import os, sys, time, json, mmap, struct, subprocess, tempfile, traceback, threading
+import os, sys, time, json, mmap, struct, subprocess, tempfile, traceback
 os.name == "nt" or os.environ.setdefault("QT_QPA_PLATFORM", "offscreen"); os.environ.setdefault("ORRUNFX_NO_UPDATE_CHECK", "1")
 os.environ.setdefault("ORRUNFX_STALL_S", "0")
 here = os.path.dirname(os.path.abspath(__file__)); out = os.path.abspath(sys.argv[1]); os.makedirs(out, exist_ok=True)
@@ -32,10 +32,11 @@ def main():
     names = sys.argv[2:]
     def script():
         yield from S.quiet(120)
-        for n in names:
-            yield from S.fresh()
-            for lab, act, wait in getattr(scen, "s_" + n)(S):
-                yield ("step", f"{n}: {lab}", act, wait)
+        for first in ("first: ", "") if os.environ.get("FZ_TWICE") == "1" else ("",):  # (gate.py leaves the first round out)
+            for n in names:
+                yield from S.fresh()
+                for lab, act, wait in getattr(scen, "s_" + n)(S):
+                    yield ("step", f"{first}{n}: {lab}", act, wait)
     gen = script(); st = {"step": None}
     def tick():
         try:

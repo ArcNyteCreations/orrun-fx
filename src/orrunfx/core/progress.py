@@ -31,6 +31,54 @@ def check() -> None:
         raise Stopped("stopped")
 
 
+def stopped() -> bool:
+    """Whether the caller no longer wants the work: for a loop that has to tidy up before it calls :func:`check`."""
+    stop = getattr(_local, "stop", None)
+    return stop is not None and stop()
+
+
+class Steps:
+    """The steps of a job, by name. ``next()`` begins each: it stops there when the work is not wanted any more, and says which
+    of how many it is. Work inside a step may report what it counts; :func:`where` tells the listener the step."""
+
+    def __init__(self, names: list[str]):
+        self.names, self.k = names, 0
+
+    def next(self) -> None:
+        check()
+        self.k += 1
+        at_step(self.k, len(self.names), self.names[self.k - 1])
+
+
+def at_step(k: int, n: int, name: str) -> None:
+    """The work of this thread is at step ``k`` of ``n``."""
+    _local.step = (k, n, name)
+    report(k - 1, n, name)
+
+
+@contextmanager
+def node_steps(n: int) -> Iterator[Callable[[str], None]]:
+    """For a cook of ``n`` nodes: call what this gives with each node's name as it begins."""
+    k, tell = 0, getattr(_local, "nodes", False) and where() is None
+
+    def begin(name: str) -> None:
+        nonlocal k
+        k += 1
+        if tell:
+            at_step(k, n, name)
+
+    try:
+        yield begin
+    finally:
+        if tell:
+            _local.step = None
+
+
+def where() -> tuple[int, int, str] | None:
+    """The step this thread's work is at: which, of how many, its name."""
+    return getattr(_local, "step", None)
+
+
 def carried(fn: Callable) -> Callable:
     """``fn`` for another thread of the same work: it stops there when the work of this thread is stopped."""
     stop = getattr(_local, "stop", None)
@@ -56,13 +104,16 @@ def report(done: int, total: int, message: str = "") -> None:
 
 
 @contextmanager
-def reporting(fn: Reporter | None, stop: Callable[[], bool] | None = None) -> Iterator[None]:
+def reporting(fn: Reporter | None, stop: Callable[[], bool] | None = None, nodes: bool = False) -> Iterator[None]:
     """Send this thread's reports to fn (None: to nobody) until the block ends. ``stop``: true once the work is not wanted any
-    more (without one, whatever stopped it before still does)."""
-    prev, was = current(), getattr(_local, "stop", None)
+    more (without one, whatever stopped it before still does). ``nodes``: the nodes a scene cooks are steps too, when the
+    work names none of its own."""
+    prev, was, step, had = current(), getattr(_local, "stop", None), where(), getattr(_local, "nodes", False)
+    _local.nodes = nodes
     _local.fn = fn
+    _local.step = None
     _local.stop = stop or was
     try:
         yield
     finally:
-        _local.fn, _local.stop = prev, was
+        _local.fn, _local.stop, _local.step, _local.nodes = prev, was, step, had

@@ -28,12 +28,10 @@ while True:
             stacks.append((round(time.time() - b, 2), [["err", 0, 0, [repr(e)[:200], ""]]]))
         time.sleep(gap)
     else:
-        if seen is not None and stacks is not None:
-            pass
         time.sleep(.01)
     nb, _ = rd()
     nb = nb if nb >= 0 else time.time()  # the run ended during this stop
     if seen is not None and nb != seen[0]:
-        o.write(json.dumps({"label": seen[1], "s": round(m_next(seen[0], nb), 3) if False else round(nb - seen[0], 3), "stacks": stacks}) + "\n")
+        o.write(json.dumps({"label": seen[1], "s": round(nb - seen[0], 3), "stacks": stacks}) + "\n")
         seen = None; stacks = []
     if not (os.path.exists(f"/proc/{pid}") if os.name == "posix" else True): break

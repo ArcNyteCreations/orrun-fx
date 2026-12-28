@@ -9,7 +9,18 @@ description = "Orrastra Render (experimental): a GPU path tracer for the unified
 readme = "README.md"
 license = "GPL-3.0-or-later"
 requires-python = ">=3.11"
-dependencies = ["numpy", "scipy>=1.11", "slangpy==0.43.1", "opencolorio==2.6.0"]  # slangpy: the renderer (orrunrender.slang); scipy: shell maps
+dependencies = [
+  "numpy",
+  "scipy>=1.11",  # shell maps
+  "opencolorio==2.6.0",
+  # Slang on Vulkan: the renderer, the sims' GPU kit and mesh queries. Our build of 0.43.1 (packaging/slangpy/README.md) lets the
+  # window run while the graphics card works; other systems get the stock one.
+  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64' and python_version == '3.12'",
+  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-manylinux_2_34_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.12'",
+  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64' and python_version == '3.13'",
+  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-manylinux_2_34_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.13'",
+  "slangpy==0.43.1 ; (python_version != '3.12' and python_version != '3.13') or (sys_platform != 'win32' and sys_platform != 'linux') or (platform_machine != 'AMD64' and platform_machine != 'x86_64')",
+]
 
 [project.optional-dependencies]
 # Cycles benchmark: Blender's Python module (its wheels need the matching Python, e.g. bpy 5.3 = Python 3.13)
@@ -19,6 +30,9 @@ dev = ["pytest", "pytest-timeout", "pytest-xdist", "OpenEXR", "pillow"]  # OpenE
 [project.scripts]
 orrunrender = "orrunrender.cli:main"
 orrunrender-bench = "orrunrender.bench.run:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true  # our slangpy build
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/orrunrender"]  # includes data/cie.npz

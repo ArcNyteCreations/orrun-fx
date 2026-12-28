@@ -1,5 +1,5 @@
 """Another thread compiles / waits on the GPU: how long does this thread stand still? (what a window's thread would feel)"""
-import threading, time, sys, os
+import threading, time
 import slangpy as spy
 print(spy.__file__)
 def work(i, n=14):  # a compute program heavy enough to take the driver a while

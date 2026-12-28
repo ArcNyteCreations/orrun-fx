@@ -26,6 +26,8 @@ from .snapshot import Snapshot, snapshot  # noqa: F401 - Snapshot is imported fr
 REPORTS = ("bake", "flesh_setup", "flesh_test", "fit_outfit", "terrain_start")  # commands whose progress the window shows (progress.report from the engine)
 
 
+STOPPED = "Stopped. Nothing was changed"  # how the message of a command ends that the artist stopped
+
 # edits after which an unsimulated scene is drawn again, so the 3D view shows the change at once
 PREVIEW_AFTER = {"new_scene", "load_scene", "create_object", "delete_object", "set_param", "undo", "redo",
                  "translate_object", "dress", "fit_outfit", "take_off_outfit", "load_outfit", *PATTERN_COMMANDS}
@@ -55,11 +57,15 @@ class SimWorker(QObject):
     commandDone = Signal(str, object)  # command name, result
     failed = Signal(str)
     agentDone = Signal(str, object, str)  # command name, result, error ("" when it worked)
+    agentOpened = Signal(str)  # an agent opened another scene (its file, "" without one): comes before agentDone
     agentProgress = Signal(int, int, str)  # done, total, message of the agent's running command
     # the sim process died at frame (first) and play carries on from frame (second, -1 when it could not
     # restart); the third is a file with the process's last log lines. The app itself is fine.
     simCrashed = Signal(int, int, str)
-    progressed = Signal(str, int, int, str)  # the artist's long command (bake): name, done, total, message
+    progressed = Signal(str, int, int, str)  # the artist's long command (REPORTS): name, done, total, message
+    began = Signal(str, object)  # the worker takes up a command of the artist's: name, arguments
+    at = Signal(str, int, int, str, object)  # how far it is: name, done, total, message, step (progress.where)
+    bodyShaped = Signal(str, object, object)  # an import's body has its skeleton: name, points, triangles
 
     def __init__(self, engine: Engine, sim_process: bool | None = None):
         super().__init__()
@@ -109,10 +115,11 @@ class SimWorker(QObject):
     @Slot(str, dict)
     def run_command(self, name: str, args: dict) -> None:
         self.unwanted = ""
+        self.began.emit(name, args)
         try:
             result = self._run(name, args)
         except progress.Stopped:
-            self.failed.emit(f"{name}: Stopped. Nothing was changed")
+            self.failed.emit(f"{name}: {STOPPED}")
             return
         except Exception as e:  # report to the UI instead of killing the thread
             self.failed.emit(f"{name}: {e}")
@@ -127,6 +134,7 @@ class SimWorker(QObject):
         only once the change is in the scene; the UI hears about it the same way as for its own commands.
         """
         self.engine.actor = "Agent"
+        opened = self.engine.opened
         self.agent_progress = {"command": name, "done": 0, "total": 0, "message": ""}
         try:
             with progress.reporting(self._agent_report):
@@ -138,6 +146,8 @@ class SimWorker(QObject):
         finally:
             self.engine.actor = ""
             self.agent_progress = None
+        if self.engine.opened != opened:
+            self.agentOpened.emit(str(self.engine.scene_path or ""))
         self.agentDone.emit(name, result, "")
         reply.set_result(result)
 
@@ -316,6 +326,21 @@ class SimWorker(QObject):
         except SimError as e:
             raise RuntimeError(str(e)) from None
 
+    def _tell(self, name: str) -> progress.Reporter:
+        """Passes a command's reports to the window: all of a REPORTS command's, and a few a second for the progress card."""
+        at, said = 0.0, None  # when it last told the window, and which step
+
+        def tell(done: int, total: int, message: str) -> None:
+            if name in REPORTS:
+                self.progressed.emit(name, done, total, message)
+            nonlocal at, said
+            now, step = time.monotonic(), progress.where()
+            if step != said and (step is None or said is None or step[1] < 20) or now - at >= 0.1:
+                at, said = now, step
+                self.at.emit(name, done, total, message, step)
+
+        return tell
+
     def _show(self, snap: Snapshot) -> None:
         self.frameReady.emit(prepare(self.engine.scene, snap))
 
@@ -353,9 +378,10 @@ class SimWorker(QObject):
             return result
         # frames a command steps on its own (contact_sheet) play in the viewport like a cook
         self.engine.frame_hook = lambda: self._show(snapshot(self.engine))
+        self.engine.body_hook = self.bodyShaped.emit
         report = None
-        if name in REPORTS and progress.current() is None:  # the artist's long command says how far it is
-            report = progress.reporting(lambda d, t, m: self.progressed.emit(name, d, t, m), lambda: self.unwanted == name)
+        if progress.current() is None:  # the artist's command says how far it is
+            report = progress.reporting(self._tell(name), lambda: self.unwanted == name, nodes=name not in REPORTS)
         try:
             if report is not None:
                 with report:
@@ -363,7 +389,7 @@ class SimWorker(QObject):
             else:
                 result = getattr(self.engine, name)(**args)
         finally:
-            self.engine.frame_hook = None
+            self.engine.frame_hook = self.engine.body_hook = None
         if self.engine.sim is not None and (name in ("build", "reset") or LIVE.get(name, lambda a: False)(args)):
             self._show(snapshot(self.engine))
         elif self.engine.sim is None and (name in PREVIEW_AFTER or LIVE.get(name, lambda a: False)(args)):

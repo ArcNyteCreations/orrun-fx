@@ -244,9 +244,16 @@ class CreatorCommands(SkinCommands):
             raise _err(f"skin_mm must be {lo} to {hi}, or 0")
         if not (0 <= bump <= 10 and 0 <= micro_bump <= 10 and -1 <= skin_roughness <= 1):
             raise _err("bump and micro_bump must be 0 to 10, skin_roughness -1 to 1")
+        at = np.asarray(position or [0.0, 0.0, 0.0], np.float32)
+        hook = getattr(self, "body_hook", None)
+
+        def shaped(p, f):
+            if hook is not None:  # the app draws it plain until the rest is in
+                hook(name, np.asarray(p, np.float32) + at, np.ascontiguousarray(f, np.int64))
+
         try:
             package, report = import_package(path, name, characters_dir(), up, float(height_m), bool(look),
-                                             float(skin_mm), float(bump), float(micro_bump), float(skin_roughness))
+                                             float(skin_mm), float(bump), float(micro_bump), float(skin_roughness), shaped)
         except NotABody as e:
             raise _err(f"{Path(path).name}: {e}") from None
         except (ValueError, OSError) as e:

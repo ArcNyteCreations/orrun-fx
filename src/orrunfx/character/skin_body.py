@@ -186,9 +186,9 @@ class SkinBody:
     """One body, ready to wear skins."""
 
     def __init__(self, package: str | Path, detail_mm: float = DETAIL_MM):
-        from .core.package import read_character
+        from .core.package import held_character
 
-        self.ch = read_character(str(package))
+        self.ch = held_character(package)
         if not is_creator_body(self.ch):
             raise ValueError("skin nodes need a character made in the creator (an imported body has its file's skin)")
         lo, hi = DETAIL_RANGE
@@ -439,11 +439,11 @@ def body(package: str, detail_mm: float = DETAIL_MM) -> SkinBody:
 @lru_cache(maxsize=16)
 def _vertex_points(package: str, _stamp: int) -> tuple[CharacterSource, R.Points]:
     """The mesh's own points, for the live view's colours."""
-    from .core.package import read_character
+    from .core.package import held_character
 
     from .stores import _vertex_probe
 
-    src = source_of(read_character(package), levels=1)
+    src = source_of(held_character(package), levels=1)
     n = len(src.mesh_points)
     face, bary = _vertex_probe(src)
     p, nrm = src.surface.points[:n], src.vertex_normals[:n]

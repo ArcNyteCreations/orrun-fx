@@ -43,6 +43,7 @@ def parallel_safe(type_name: str) -> None:
 
 # after parallel_safe: importing the node library calls it, also when this module is the first one imported
 from . import nodegraph as G  # noqa: E402
+from . import progress  # noqa: E402
 from .nodecache import NodeCache, fully_keyed, goes_to_disk  # noqa: E402
 
 # modules whose node cooks are pure numpy / Rust work on their own copies: safe to run side by side
@@ -266,33 +267,39 @@ class Evaluator:
             if k in hit:
                 finish(k)
 
-        while ready_par or ready_ser or running:
-            if self.cancel is not None and self.cancel.is_set():
-                ready_par.clear()
-                ready_ser.clear()  # what is cancelled never runs
-            first_fail = min(failed) if failed else len(plan)
-            while ready_par and ready_par[0] >= first_fail:  # past a failure: never runs (serial order)
-                ready_par.clear()
-            while ready_ser and ready_ser[0] >= first_fail:
-                ready_ser.clear()
-            if ready_par and not running and not ready_ser and len(ready_par) == 1:
-                ready_ser.append(heapq.heappop(ready_par))  # a lone node (a chain): no hand-off to the pool
-            while ready_par and running < self.workers:  # the pool may be bigger: hold to this cook's share
-                i = heapq.heappop(ready_par)
-                if i >= first_fail:
-                    continue
-                running += 1
-                pool.submit(cook, plan[i]).add_done_callback(lambda f: done_q.put(f.result()))
-            if ready_ser:  # nodes that must cook on this thread, smallest index first, one per loop
-                settle(cook(plan[heapq.heappop(ready_ser)]))
-            elif running:
-                settle(done_q.get())
-                running -= 1
-            while running and not done_q.empty():
-                settle(done_q.get())
-                running -= 1
+        with progress.node_steps(len(waiting)) as begin:
+            while ready_par or ready_ser or running:
+                if self.cancel is not None and self.cancel.is_set() or progress.stopped():
+                    ready_par.clear()
+                    ready_ser.clear()  # what is cancelled never runs
+                first_fail = min(failed) if failed else len(plan)
+                while ready_par and ready_par[0] >= first_fail:  # past a failure: never runs (serial order)
+                    ready_par.clear()
+                while ready_ser and ready_ser[0] >= first_fail:
+                    ready_ser.clear()
+                if ready_par and not running and not ready_ser and len(ready_par) == 1:
+                    ready_ser.append(heapq.heappop(ready_par))  # a lone node (a chain): no hand-off to the pool
+                while ready_par and running < self.workers:  # the pool may be bigger: hold to this cook's share
+                    i = heapq.heappop(ready_par)
+                    if i >= first_fail:
+                        continue
+                    running += 1
+                    begin(self.g.type_of(plan[i]).label)
+                    pool.submit(cook, plan[i]).add_done_callback(lambda f: done_q.put(f.result()))
+                if ready_ser:  # nodes that must cook on this thread, smallest index first, one per loop
+                    i = heapq.heappop(ready_ser)
+                    begin(self.g.type_of(plan[i]).label)
+                    settle(cook(plan[i]))
+                elif running:
+                    settle(done_q.get())
+                    running -= 1
+                while running and not done_q.empty():
+                    settle(done_q.get())
+                    running -= 1
 
         self.wall = time.perf_counter() - t0
+        if len(timings) < len(plan) and not failed:
+            progress.check()
         if self.cancel is not None and self.cancel.is_set() and len(timings) < len(plan):
             raise CookCancelled("cook cancelled")
         if failed:

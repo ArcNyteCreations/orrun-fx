@@ -82,6 +82,32 @@ def test_open_a_scene_file(tmp_path):
     w.close()
 
 
+def test_a_scene_an_agent_opens_is_drawn_and_saved_to_its_own_file(tmp_path):
+    """An agent's load_scene left the last scene's frames, and the new one undrawn until Play (Obelisk, 2026-12-28)."""
+    from concurrent.futures import Future
+
+    from PySide6.QtWidgets import QApplication
+
+    from orrunfx.app.main_window import MainWindow
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.new_scene(preset="dam_break", spacing=0.1, device="cpu")
+    paths = [tmp_path / "first.orrun", tmp_path / "second.orrun"]
+    for p in paths:
+        e.save_scene(str(p))
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    w.open_path(str(paths[0]))
+    wait_until(lambda: not (w.pending or w.busy) and 0 in w.frames, 120, pump=app.processEvents)
+    old = w.frames[0]
+    w.agentCommand.emit("load_scene", {"path": str(paths[1])}, Future())
+    wait_until(lambda: w.scene_path == str(paths[1]), 120, pump=app.processEvents, what="the window never followed the agent")
+    wait_until(lambda: not (w.pending or w.busy) and w.frames.get(0) is not None and w.frames[0] is not old, 120, pump=app.processEvents,
+               what="the opened scene was never drawn")
+    w.close()
+
+
 def test_windowed_exe_without_streams_logs_to_a_file(tmp_path, monkeypatch):
     """A windowed orrunfx.exe has no stdout or stderr; Warp writes to them while it starts."""
     import sys

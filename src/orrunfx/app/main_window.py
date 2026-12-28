@@ -120,7 +120,7 @@ from ..scene.scene import RIVER_FLOWS
 from ..hair.nodes import BRUSHES as GROOM_BRUSHES
 from . import matcap as MC
 from .quick_menus import QuickMenu
-from . import fabric_panel, look_panel, rig_lens, slider_field
+from . import fabric_panel, look_panel, rig_lens, slider_field, start_picture
 from . import start_screen as SS
 from . import workspaces as WS
 from .area_layouts import AreaLayouts
@@ -184,7 +184,7 @@ from .widgets import Area, AreaHeader, ChoiceBox, EditorFocus, LinesEdit, Placeh
 from .geo_jobs import GeoJobs
 from .ladder import LadderDrag
 from .setting_fields import SettingFields
-from .worker import SimWorker, Snapshot
+from .worker import STOPPED, SimWorker, Snapshot
 from .stage import dialogs as DLG
 from .loose_objects import LOOSE_ROW, LooseObjects, is_lamp
 from .context_menus import ContextMenus
@@ -828,6 +828,8 @@ class MainWindow(QMainWindow):
         self.baked = None  # the last bake's frames (core/baked.py), read from its file as the playhead meets them
         self.pending = 0  # commands sent to the worker and not yet answered
         self._refreshed = (0.0, float("-inf"))  # what the last _refresh_scene took, and when it ended
+        self._windows_due: dict = {}  # side windows to fill again (_window_soon)
+        self._windows_timer = QTimer(self, singleShot=True, timeout=self._fill_windows)
         self._refresh_soon = QTimer(self, singleShot=True, timeout=self._refresh_now)
         self._log_scroll = QTimer(self, singleShot=True, timeout=lambda: self.log.scrollToBottom())
         self._added_last: tuple[str, dict] | None = None  # the last shape added while the refresh waits
@@ -912,9 +914,14 @@ class MainWindow(QMainWindow):
         self.worker.failed.connect(self._on_failed)
         self.agentCommand.connect(self.worker.run_agent)
         self.worker.agentDone.connect(self._on_agent_done)
+        self.worker.agentOpened.connect(self._on_agent_opened)
         # a MainWindow slot, so Qt queues it onto the UI thread (a bare lambda would run in the worker)
         self.worker.agentProgress.connect(self._on_agent_progress)
         self.worker.progressed.connect(self._on_progress)
+        self.progress_card = None  # (stage only) the jobs that take a while, over the view
+        self.worker.began.connect(self._on_began)
+        self.worker.at.connect(self._on_at)
+        self.worker.bodyShaped.connect(self._on_body_shaped)
         self.worker.simCrashed.connect(self._on_sim_crashed)
         self.thread.start()
         # agents (Claude, Hermes) share this scene over the live link; start_agent_link opens it
@@ -925,11 +932,13 @@ class MainWindow(QMainWindow):
         self.play_timer.setInterval(PLAY_MIN_MS)
         self.play_timer.timeout.connect(self._tick)
 
+        start_picture.say("Starting the graphics card")
         self.viewport = make_viewport()
         EditorFocus.install(self.viewport, (Qt.Key_F,))
         self._build_status()
         self._build_actions()
         self._build_topbar()
+        start_picture.say("Building the panels")
         self._build_docks()
         central = QWidget()
         central.setObjectName("central")
@@ -1021,6 +1030,7 @@ class MainWindow(QMainWindow):
         self._stage_timer.setInterval(200)
         self._stage_timer.timeout.connect(self._stage_sync)
         if self.layout_mode == "stage":
+            start_picture.say("Setting out your layout")
             self._enter_stage()
 
     # -- actions (menus, shortcuts and the palette share them) ------------------------------
@@ -4384,6 +4394,61 @@ class MainWindow(QMainWindow):
         self.notice(f"Simulation crashed at frame {frame}; log: {log}", 12000)
         self._log("error", f"simulation crashed at frame {frame} (resumed from {resumed})", {"log": log})
 
+    # commands with no row on the progress card: they show their own progress, or are a frame of play
+    OWN_PROGRESS = ("step", "reset", "bake", "terrain_start", "fit_outfit", "flesh_setup", "flesh_test")
+
+    def _on_began(self, name: str, args: dict) -> None:
+        """The worker took up a command: it gets a row on the progress card if it takes a while."""
+        if self.progress_card is None or name in self.OWN_PROGRESS:
+            return
+        words = f"Importing {Path(args['path']).name}" if name == "import_body" else self.in_words(work_word(name, args))
+        self.progress_card.start("command", words)
+        self._begun = (name, words)
+
+    def _on_at(self, name: str, done: int, total: int, message: str, step) -> None:
+        """How far the command is. One that names its steps can be stopped between them."""
+        card = self.progress_card
+        if card is None or name != self._begun[0]:
+            return
+        if step is not None:
+            card.allow_stop("command", lambda: self.worker.stop_command(name))
+        card.say("command", done, total, message, step)
+
+    def _progress_spot(self) -> tuple[int, int]:
+        """Where the progress card stands: the middle of the shot, over the hint line."""
+        st = self.stage
+        shot = st.shot_rect()
+        return shot.left() + shot.width() // 2, st.free_floor() - st.hint_label.sizeHint().height() - 12
+
+    def _command_over(self, name: str, how: str) -> None:
+        """The command the worker was at ended: ``how`` is "done", "stopped" or "failed"."""
+        if self.progress_card is not None and name == self._begun[0]:
+            words = self._begun[1]
+            self.progress_card.end("command", f"{words}: {how}")
+        if name == "import_body" and how != "done" and self.viewport.coming:
+            self.viewport.coming = {}
+            self.viewport.update()
+
+    def _on_body_shaped(self, name: str, points, triangles) -> None:
+        """An import's body has its shape and skeleton: it shows, plain, while its skin and clothes are read."""
+        self.viewport.coming = {name: {"mesh": {"points": points, "triangles": triangles}, "source": "coming"}}
+        self.viewport.update()
+
+    def _sync_rendered_progress(self) -> None:
+        """Rendered's first picture on the progress card."""
+        card, at = self.progress_card, getattr(self.viewport, "rendered_progress", lambda: None)()
+        if card is None:
+            return
+        if at is not None:
+            if not card.running("rendered"):
+                card.start("rendered", "Starting Rendered", self.viewport.cancel_rendered)
+            done, total, step = at
+            card.say("rendered", done, total, "", step)
+        elif card.running("rendered"):
+            card.end("rendered", "Rendered is up" if self.viewport.shading == "rendered" and self.viewport.rendered_status() is None else "")
+
+    _begun: tuple[str, str] = ("", "")  # the command the worker is at, and its words on the card
+
     def _on_progress(self, name: str, done: int, total: int, message: str) -> None:
         """A long command's progress (bake): the status names the frame, the timeline bar fills."""
         if name in FLESH_COMMANDS and getattr(self, "flesh_panel", None) is not None:
@@ -4486,6 +4551,18 @@ class MainWindow(QMainWindow):
 
     def _on_agent_progress(self, done: int, total: int, message: str) -> None:
         self.agent_panel.set_progress(done, total, message)
+
+    def _on_agent_opened(self, path: str) -> None:
+        """An agent opened another scene: as from the menu, nothing of the last one stays, Save writes to this file and it is drawn."""
+        self.stop()
+        self.cancel_cook()
+        self.preset = None
+        for a in self.preset_actions.values():
+            a.setChecked(False)
+        self._clear_cache()
+        self.scene_path = path or None
+        self.recovered_from = None
+        self.send("build")
 
     def _on_agent_done(self, name: str, result, error: str) -> None:
         self.agent_panel.set_progress(0, 0, "")
@@ -5578,7 +5655,6 @@ class MainWindow(QMainWindow):
             name = stem
             while name in taken:
                 name, n = f"{stem}{n}", n + 1
-            self.notice(f"Importing {_P(path).name}: fitting our skeleton, then its textures (2 to 5 minutes)", 8000)
             self.send("import_body", path=path, name=name)
 
     def edit_sliders(self, name: str, values: dict, final: bool) -> None:
@@ -6374,7 +6450,20 @@ class MainWindow(QMainWindow):
         self._select_after = name
         self._scene_changed(target)
 
+    def _window_soon(self, key: str, fill) -> None:
+        """Fill an open side window again: at once after a single edit, at most every ``REFRESH_REST`` while more are waiting."""
+        self._windows_due[key] = fill
+        if not self.pending or not self._windows_timer.isActive():
+            self._windows_timer.start(int(self.REFRESH_REST * 1000) if self.pending else 0)
+
+    def _fill_windows(self) -> None:
+        due, self._windows_due = self._windows_due, {}
+        for fill in due.values():
+            fill()
+
     def _on_done(self, name: str, result, origin: str = "UI") -> None:
+        if origin == "UI":
+            self._command_over(name, "done")
         self.pending = max(0, self.pending - 1)
         if self._resim is not None:
             self._resim["after"] = max(0, self._resim["after"] - 1)
@@ -6412,6 +6501,7 @@ class MainWindow(QMainWindow):
             # the file matches the scene as of this step
             self._saved_top = self.engine.saved_step if name == "save_scene" else self._undo_top()
         if name in ("load_scene", "new_scene"):
+            self.viewport.coming = {}
             self._history_queued = {"undo": 0, "redo": 0}  # another history: nothing waits on the old one
             baked = (result.get("baked") if isinstance(result, dict) else None) or {}
             self._baked_frames, self._baked_gas = baked.get("frames", 0), baked.get("gas_frames", 0)
@@ -6499,11 +6589,12 @@ class MainWindow(QMainWindow):
                                              or changes_scene(name) and name != "step"):
             self.head_window.on_done(name)
         if self.breath_window is not None and self.breath_window.isVisible() and (changes_scene(name) and name != "step" or name in ("undo", "redo", "new_scene", "load_scene")):
-            self.breath_window.pick(self.breath_window.name)
+            self._window_soon("breath", lambda: self.breath_window.pick(self.breath_window.name))
         if self.driver_window is not None and self.driver_window.isVisible() and (changes_scene(name) and name != "step" or name in ("undo", "redo", "new_scene", "load_scene")):
-            self.driver_window.reload()
+            self._window_soon("driver", self.driver_window.reload)
         if self.creature_window is not None and self.creature_window.isVisible() and (changes_scene(name) and name != "step" or name in ("undo", "redo", "new_scene", "load_scene")):
-            self.creature_window.on_done(name, result)
+            self.creature_window.took(name, result)
+            self._window_soon("creature", self.creature_window.reload)
         if changes_scene(name) or name in ("undo", "redo", "new_scene", "load_scene"):
             self.sound.refresh()
         if name in STRIP_COMMANDS and name not in STRIP_READS:
@@ -6857,6 +6948,8 @@ class MainWindow(QMainWindow):
         return out
 
     def _on_failed(self, message: str, origin: str = "UI") -> None:
+        if origin == "UI":
+            self._command_over(message.split(":", 1)[0], "stopped, nothing was changed" if message.endswith(STOPPED) else "failed")
         self.pending = max(0, self.pending - 1)
         if self._resim is not None:
             self._resim["after"] = max(0, self._resim["after"] - 1)
@@ -6930,8 +7023,9 @@ class MainWindow(QMainWindow):
         self.stop()
         if self.cooking is not None:
             self._end_cook()
-        self.status_left.setText(f"⚠ {message}")
-        self._log("error", message, {})
+        stopped = message.endswith(STOPPED)  # by the artist's own Cancel: no error
+        self.status_left.setText(STOPPED if stopped else f"⚠ {message}")
+        self._log("UI" if stopped else "error", message, {})
         if not (message.startswith("build:") and self._drawn_of is self.engine.scene.graph):  # (nothing to simulate: the shot is up to date)
             self._refresh_scene()  # a refused command changes nothing, but never let the views drift from the engine
 
@@ -11038,6 +11132,9 @@ class MainWindow(QMainWindow):
             self.stage = StageChrome(self.viewport, self._stage_verb, self.toggle_drawer, self.open_palette,
                                      self.stage_menu)
             self.stage.on_place = self._stage_placed
+            from .progress_card import ProgressCard
+
+            self.progress_card = ProgressCard(self.stage.host, self._progress_spot, self)
             self.stage.on_split = self.split_drawer
             self.area_layouts = AreaLayouts(self)
             self.stage.undo_btn.clicked.connect(self.undo)
@@ -11716,6 +11813,7 @@ class MainWindow(QMainWindow):
         from .stage.jobs import jobs_now
 
         self.stage.set_jobs(jobs_now(self))
+        self._sync_rendered_progress()
 
     # -- Stage selection: the marks round what is selected and what is under the mouse -----------------------
     def _stage_edit_sync(self) -> None:

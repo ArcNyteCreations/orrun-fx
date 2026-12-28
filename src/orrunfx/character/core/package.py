@@ -22,8 +22,10 @@ from __future__ import annotations
 import datetime as _dt
 import hashlib
 import json
+import os
 import re
 import shutil
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -373,6 +375,30 @@ def load_versions(char_dir: Path) -> list[dict]:
     return list(data.get("versions", []))
 
 
+def _write_versions(char_dir: Path, character: str, versions: list[dict]) -> None:
+    vt = char_dir / "versions.json.tmp"
+    vt.write_text(
+        json.dumps({"format": C.FORMAT, "formatVersion": C.FORMAT_VERSION, "character": character, "versions": versions}, indent=1),
+        encoding="utf-8",
+    )
+    vt.replace(char_dir / "versions.json")
+
+
+def unpublish(root: str | Path) -> None:
+    """Take back a version just published (its root layer), as if it was never made: the work after it was stopped."""
+    vdir = Path(root).parent
+    char_dir = vdir.parent
+    data = json.loads((char_dir / "versions.json").read_text(encoding="utf-8"))
+    left = [v for v in load_versions(char_dir) if v["version"] != vdir.name]
+    shutil.rmtree(vdir, ignore_errors=True)
+    if left:
+        _write_versions(char_dir, data["character"], left)
+    else:
+        (char_dir / "versions.json").unlink()
+        if not any(char_dir.iterdir()):
+            char_dir.rmdir()
+
+
 def publish(
     ch: Character, out_root: str | Path, note: str = "", allow_breaking: bool = True, date: str | None = None
 ) -> Published:
@@ -413,15 +439,7 @@ def publish(
             "files": sorted([root_file] + [f"{n}.usda" for n in layers]),
         }
     )
-    vt = char_dir / "versions.json.tmp"
-    vt.write_text(
-        json.dumps(
-            {"format": C.FORMAT, "formatVersion": C.FORMAT_VERSION, "character": ch.name, "versions": versions},
-            indent=1,
-        ),
-        encoding="utf-8",
-    )
-    vt.replace(char_dir / "versions.json")
+    _write_versions(char_dir, ch.name, versions)
     return Published(vdir / root_file, version, number, breaking)
 
 
@@ -447,6 +465,37 @@ def _skeleton_from_stage(stage: Usd.Stage) -> tuple[Skeleton, list[str]]:
     bind = np.array([np.array(m, np.float64).T for m in skel.GetBindTransformsAttr().Get()])
     collar = prim.GetAttribute(f"{C.IO}:collar")
     return Skeleton(names, parents, bind, float(collar.Get()) if collar else 0.0), paths
+
+
+_HELD: dict[tuple[str, int], Character] = {}
+_HELD_LOCK = threading.Lock()
+_READING: dict[tuple[str, int], threading.Lock] = {}
+HELD = 8
+
+
+def held_character(path: str | Path) -> Character:
+    """``read_character`` of a file, read once for everyone who only looks: DON'T change what it returns. Reading takes a tenth of
+    a second with Python's lock held, and the skin, the joint limits, the panels and the solver all ask at the same moment."""
+    full = os.path.abspath(path)
+    key = (full, os.stat(full).st_mtime_ns)
+    with _HELD_LOCK:
+        if (ch := _HELD.get(key)) is not None:
+            return ch
+        mine = _READING.setdefault(key, threading.Lock())
+    with mine:  # someone is reading it: theirs will do
+        with _HELD_LOCK:
+            if (ch := _HELD.get(key)) is not None:
+                return ch
+        try:
+            ch = read_character(full)
+        finally:
+            with _HELD_LOCK:
+                _READING.pop(key, None)
+        with _HELD_LOCK:
+            _HELD[key] = ch
+            while len(_HELD) > HELD:
+                _HELD.pop(next(iter(_HELD)))
+    return ch
 
 
 def read_character(path: str | Path | Usd.Stage) -> Character:

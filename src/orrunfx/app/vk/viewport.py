@@ -216,6 +216,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         R.end()
         self._paint_2d(enc, col, width)
         self._last_raster = R
+        self.drew = True
         return col
 
     def _paint_view(self, enc, k: float, height: int, whole: bool) -> None:
@@ -1344,6 +1345,11 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if self._film_pass is not None:
             self._film_pass.look = self.render_look()
         self.update()
+
+    def rendered_progress(self) -> tuple[int, int, tuple[int, int, str]] | None:
+        """How far Rendered's first picture is (RenderedView.progress), None when none is being made."""
+        r = self._rendered
+        return r.progress() if r is not None and self.shading == "rendered" else None
 
     def cancel_rendered(self) -> bool:
         """Esc while Rendered prepares its scene: back to Solid (the window's buttons follow); the job is dropped."""

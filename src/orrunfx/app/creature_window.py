@@ -105,14 +105,13 @@ class CreatureWindow(DLG.StageDialog):
         self._stop_moving()
         super().hideEvent(e)
 
-    def on_done(self, command: str, result) -> None:
+    def took(self, command: str, result) -> None:
         """A command came back: the creature it made is the one shown now."""
         if command in ("make_creature", "import_rigged") and isinstance(result, dict):
             self.win.select(result["name"])
             notes = ". ".join(result.get("notes") or [])
             self.win.notice(f"{result['name']} can be posed" + (f". {notes}" if notes else ""), 8000)
             self.name = result["name"]
-        self.reload()
 
     def _ask(self) -> None:
         e = self.win.engine

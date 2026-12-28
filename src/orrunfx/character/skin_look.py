@@ -104,11 +104,11 @@ def _kept(file: str, _stamp: int) -> R.Skin:
 
 @lru_cache(maxsize=64)
 def _wearable(package: str, _stamp: int) -> int:
-    from .core.package import read_character
+    from .core.package import held_character
 
     from .skin_body import is_creator_body
 
-    ch = read_character(package)
+    ch = held_character(package)
     return len(ch.body.points) if is_creator_body(ch) else 0
 
 

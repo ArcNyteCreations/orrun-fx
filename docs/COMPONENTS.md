@@ -39,7 +39,8 @@ else reads that list:
 
 Already inside the app or the add-on, so not in the list: Python, NVIDIA Warp, Qt, numpy, scipy,
 manifold3d (Apache-2.0, exact mesh cuts for fracture), SlangPy (`slangpy`, Apache-2.0, with the Slang compiler, Apache-2.0 WITH
-LLVM-exception; about 84 MB: Slang on Vulkan for the renderer, the sims' GPU kit and the mesh queries of
+LLVM-exception; about 84 MB, our own build of 0.43.1 that lets the window run while the graphics card works,
+`packaging/slangpy/README.md`: Slang on Vulkan for the renderer, the sims' GPU kit and the mesh queries of
 `orrunfx.unified.meshquery`), OpenUSD (`usd-core`, Tomorrow Open Source Technology
 License 1.0, a modified Apache-2.0: writes the cache export as .usda or .usdc and reads USD files) and
 OpenColorIO (`opencolorio`, BSD-3-Clause, about 10 MB: the renderer's colour views, ACES 2.0 and AgX, with the

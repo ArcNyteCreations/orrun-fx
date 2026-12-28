@@ -141,7 +141,7 @@ def s_bignodes(S):
     w = S.w
     for i in range(10):
         yield f"30 nodes #{i}", lambda i=i: [w._graph_edit("create_node", type="field_sphere", name=f"n{i}_{j}", pos=[j * 180, i * 200]) for j in range(30)], None
-    yield "one edit in 300", lambda: w._graph_edit("set_node_param", node="n0_0", param="radius", value=.4), None
+    yield "one edit in 300", lambda: w._graph_edit("set_node_param", name="n0_0", param="radius", value=.4), None
     yield "undo in 300", w.undo, None
 def s_manyobjects(S):
     w = S.w
@@ -154,7 +154,6 @@ def s_menus(S):
     w = S.w
     yield "box", lambda: w.add_shape("field_box"), None
     skip = ("quit", "exit", "close", "render final", "update", "install")
-    seen = set()
     for k in sorted(k for k in vars(w) if k.startswith("act_")):
         a = getattr(w, k)
         if not hasattr(a, "trigger") or any(x in a.text().lower() for x in skip): continue
