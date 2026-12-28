@@ -17,6 +17,10 @@ import re
 from dataclasses import replace
 from pathlib import Path
 
+from ..core import progress
+
+FITTING, STORING = "Fitting the skin's colour", "Storing the skin's colour"  # the steps whoever waits is told
+
 HAIR_SRGB = (30.0, 25.0, 25.0)  # dark hair (brows, beard) as seen in a scan's colour map
 HAIR_COST = 2.0  # dE a unit of hair coverage must save before a texel counts as part hair
 HAIR_HOOD = 0.1  # mean hair cover a 1.5 mm patch needs before its samples count as hair
@@ -221,7 +225,9 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
     cov = np.zeros(len(T))
     pick = np.zeros(len(T), np.int64)
     d0 = np.zeros(len(T))  # the no-hair fit's distances (set by the first coverage)
-    for a in np.linspace(0.0, 0.8, 9):
+    parts = 13
+    for n, a in enumerate(np.linspace(0.0, 0.8, 9)):
+        progress.step(FITTING, n, parts)
         # this much hair costs HAIR_COST * a whatever the skin fit: samples already cheaper need no search
         i = np.nonzero(best > HAIR_COST * a)[0]
         S = (T[i] - a * H) / (1.0 - a)
@@ -240,6 +246,7 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
         best[w], cov[w], pick[w] = cost[b], a, k[b]
     res = best - HAIR_COST * cov
     n_bad = 0
+    progress.step(FITTING, 9, parts)
     if pts is not None:
         # texels neither skin nor skin + hair fit (dense brow centres, specks): the skin there is the nearest well
         # fitted skin, and what is darker than that skin is hair (coverage from linear luminance)
@@ -267,6 +274,7 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
         # lone hair texels (dark pores, shading on darker skin) are skin: hair needs a hairy 1.5 mm patch
         lone = (cov > 0.0) & (_hood(pp, cov, 1.5e-3) < HAIR_HOOD)
         cov[lone] = 0.0
+        progress.step(FITTING, 10, parts)
         # hair only in connected patches of HAIR_LEAST_CM2 or more where at least a tenth of the samples have
         # HAIR_MIN_COV: a few dark specks on a shaved scalp are marks in the scan, and faint cover is the cheapest way
         # to nudge an out-of-gamut colour (Lee's scalp: 5 cm^2 patches all at 0.2; brows and beard reach 0.4-0.8)
@@ -286,6 +294,7 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
             q = SO.xyz_to_lab(np.clip(S, 0.0, 1.0) @ M709.T)
             _d, k = cKDTree(feat[sub, :3]).query(q, workers=-1)
             pick[lone] = sub[k]
+        progress.step(FITTING, 11, parts)
         # blood and epidermis change over millimetres in real skin, but a colour the model can't quite make has
         # near-equal fits far apart in blood/thickness, and neighbours jump between them (red blotches): refit
         # every sample with its blood and thickness pulled toward their 2 mm local means; melanin stays free
@@ -293,6 +302,7 @@ def skin_fit(rgb255, log=print, grid=None, pts=None):
         ofs = np.full(3, SMOOTH_MM * 5e-4)
         lb_s = 0.5 * (_hood(pp, lb, SMOOTH_MM * 1e-3) + _hood(pp + ofs, lb, SMOOTH_MM * 1e-3))
         le_s = 0.5 * (_hood(pp, le, SMOOTH_MM * 1e-3) + _hood(pp + ofs, le, SMOOTH_MM * 1e-3))
+        progress.step(FITTING, 12, parts)
         S = (T - cov[:, None] * H) / (1.0 - cov[:, None])
         q = np.c_[SO.xyz_to_lab(np.clip(S, 0.0, 1.0) @ M709.T), EPI_W * le_s, BLOOD_W * lb_s]
         f5 = np.c_[feat[:, :4], BLOOD_W * np.log(P[:, 2])]
@@ -711,10 +721,13 @@ def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str =
     fit, cov = skin_fit(V, log, pts=P)
     sk = SO.Skin()
     chs = S.skin_channels(sk, "f16", r)
+    progress.step(STORING, 0, 3)
     pts = P.astype(np.float64) + origin
     f = D
     st.bake_tiles(chs["skin_epi"], pts, f, fit[:, [0, 1, 4]], coarser=coarser)
+    progress.step(STORING, 1, 3)
     st.bake_tiles(chs["skin_derm"], pts, f, fit[:, [2, 3, 5]], coarser=coarser)
+    progress.step(STORING, 2, 3)
     head = _head_mask(pts, lo, hi)
     nose = None
     if face:

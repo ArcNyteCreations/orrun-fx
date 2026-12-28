@@ -809,15 +809,15 @@ class _Nearby:
 def _clear_depth(v, tris, n, sign: float, hmax, share: float = None) -> np.ndarray:
     """Per-vertex layer depth on the ``sign`` side (+1 out, -1 in): at most ``hmax`` and ``share`` of the clear room
     (``_clear_depth``), so two parts' shells never meet."""
+    from orrunfx.core import native
+
     share = FREE_SHARE if share is None else share
     v = np.asarray(v, np.float64)
     n = np.asarray(n, np.float64)
     tris = np.asarray(tris, np.int64)
     hi = np.asarray(hmax, np.float64).copy()
     lo = np.zeros(len(v))
-    corners = v[tris]
-    mid = corners.mean(1)
-    near = _Nearby(mid, np.linalg.norm(corners - mid[:, None], axis=2).max(1))
+    sheet = native.core("MeshBvh").MeshBvh(np.ascontiguousarray(v), np.ascontiguousarray(tris))
     # the smallest cosine between the vertex normal and its faces' normals: at a kink of a coarse sheet the
     # probe's own one-ring comes nearer than r, and counts as its own (a fold sharper than 120 degrees is a fold)
     fn = np.cross(v[tris[:, 1]] - v[tris[:, 0]], v[tris[:, 2]] - v[tris[:, 0]])
@@ -831,7 +831,8 @@ def _clear_depth(v, tris, n, sign: float, hmax, share: float = None) -> np.ndarr
     for k in range(20):
         h = hi[todo] if k == 0 else 0.5 * (lo[todo] + hi[todo])
         r = h / share
-        ok = _clear(v[todo] + n[todo] * (sign * r)[:, None], r, corners, near, cm[todo])
+        # clear: no triangle comes nearer the probe than 0.98 r cm
+        ok = ~(np.abs(sheet.query(v[todo] + n[todo] * (sign * r)[:, None])[0]) < 0.98 * r * cm[todo])
         if k == 0:  # the full depth is clear: done
             out[todo[ok]] = hi[todo[ok]]
             todo = todo[~ok]
@@ -840,16 +841,6 @@ def _clear_depth(v, tris, n, sign: float, hmax, share: float = None) -> np.ndarr
         hi[todo[~ok]] = h[~ok]
     out[todo] = lo[todo]
     return out
-
-
-def _clear(q, r, corners, nearby, cmin=1.0) -> np.ndarray:
-    """True where no triangle comes nearer the probe ``q`` than ``0.98 r cmin``."""
-    r = 0.98 * r * cmin
-    near = np.full(len(q), np.inf)
-    for qi, ti in nearby.pairs(q, r):
-        a, b, c = corners[ti, 0], corners[ti, 1], corners[ti, 2]
-        np.minimum.at(near, qi, np.linalg.norm(closest_point_triangle(q[qi], a, b, c) - q[qi], axis=1))
-    return ~(near < r)
 
 
 def _locate(P, X):

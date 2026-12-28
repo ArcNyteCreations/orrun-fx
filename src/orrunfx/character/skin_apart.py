@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..core import native
+from ..core import native, progress
 
 GAP = 3.0  # cells of air kept between two surfaces
 THICK = 3.0  # cells of flesh kept between the two sides of a thin part (a lid, the wing of the nose)
@@ -93,12 +93,16 @@ def _run_through(q: np.ndarray, p: np.ndarray, tris: np.ndarray) -> np.ndarray:
     return winding_inside(q, np.concatenate([p, box]), np.concatenate([tris, walls]))
 
 
+HOLDING = "Holding touching skin apart"  # the step whoever waits is told
+
+
 def hold_apart(points: np.ndarray, tris: np.ndarray, cell: float) -> np.ndarray | None:
     """``points`` (welded: a place has one number) with the surfaces of ``tris`` at least some cells of ``cell`` metres from
     each other, or None where they are already. ``TooFine``: too much of it touches at this ``cell``."""
     import scipy.sparse as sp
     from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
+    progress.step(HOLDING, 0, ROUNDS + 1)
     p0 = np.asarray(points, np.float64)
     tris = np.asarray(tris, np.int64)
     fn = np.cross(p0[tris[:, 1]] - p0[tris[:, 0]], p0[tris[:, 2]] - p0[tris[:, 0]])
@@ -165,7 +169,8 @@ def hold_apart(points: np.ndarray, tris: np.ndarray, cell: float) -> np.ndarray 
     among = np.nonzero(free[tris[of]].any(1))[0]
     u, p = np.zeros(3 * m), p0
     have: dict[str, np.ndarray] = {}
-    for _ in range(ROUNDS):
+    for k in range(ROUNDS):
+        progress.step(HOLDING, k + 1, ROUNDS + 1)
         a, b, way, need = pairs(p, among)
         if not len(a) or np.percentile(need, 98) < 0.25 * cell:
             break

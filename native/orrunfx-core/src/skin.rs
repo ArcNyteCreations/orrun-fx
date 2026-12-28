@@ -177,7 +177,7 @@ pub fn skin_follow<'py>(
         if p.as_array().ncols() != DIMS || rgb.as_array().dim() != (n, 3) {
             return Err(bad("p (n, 6) and rgb (n, 3)"));
         }
-        if r < 4 || r % 4 != 0 || r > 4096 || n % (r * r) != 0 {
+        if r < 4 || !r.is_multiple_of(4) || r > 4096 || !n.is_multiple_of(r * r) {
             return Err(bad("whole tiles of r x r texels, r a multiple of 4"));
         }
         if axes.len() != DIMS

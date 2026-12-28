@@ -42,7 +42,7 @@ impl Grid {
 
     fn new(x: &[f64], side: f64) -> Option<Grid> {
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-        for p in x.chunks_exact(3) {
+        for p in x.as_chunks::<3>().0 {
             for k in 0..3 {
                 lo[k] = lo[k].min(p[k]);
                 hi[k] = hi[k].max(p[k]);

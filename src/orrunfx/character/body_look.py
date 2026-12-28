@@ -24,6 +24,7 @@ from typing import Any
 
 import numpy as np
 
+from ..core import progress
 from .skin_apart import TooFine, hold_apart
 
 FOLDER = "look"
@@ -502,6 +503,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
             st, steps = _bake_skin(apart, tris, look, sel, skin_mm or SKIN_MM, log, wear)
             add("skin", "skin", st, sel, steps)
         for i, k in enumerate(kinds):
+            progress.step("Storing eyes, clothes and other parts", i, len(kinds))
             sel = np.nonzero((look.material == i) & ok)[0]
             if k == "part" and len(sel) and (cloth := plain_cloth(look.materials[i])) is not None:
                 ids, inv = np.unique(rep[tris[sel]], return_inverse=True)
@@ -513,6 +515,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
         if not parts:
             raise ValueError("every part of the file is see-through")
         for i, k in enumerate(kinds):
+            progress.step("Storing hair and other sheets", i, len(kinds))
             sel = np.nonzero((look.material == i) & ok)[0]
             if k not in ("sheet", "clear") or not len(sel):
                 continue
@@ -520,6 +523,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
             got, says = _sheet(points, tris, look, sel, tmp / f"sheet{n}.png" if k == "sheet" else None)
             arrays.update({f"{a}{n}": x for a, x in got.items()})
             parts.append({"name": look.materials[i].name or f"part {i}", "kind": k, **says, "steps": 0, "bricks": 0})
+        progress.step("Saving the look")
         np.savez(tmp / "mesh.npz", rest=points, rgb=_live_colours(points, tris, look, kinds),
                  shown=np.nonzero(np.isin(kind_of, ("skin", "part")))[0].astype(np.int32), **arrays)  # fmt: skip
         version = VERSION if any("wrinkles" in p for p in parts) else 3 if "apart" in arrays or any(p["kind"] in ("sheet", "clear") or "exact" in p for p in parts) else 2 if any("shell" in p for p in parts) else 1

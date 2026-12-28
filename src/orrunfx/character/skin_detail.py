@@ -18,7 +18,8 @@ from functools import lru_cache
 
 import numpy as np
 
-from ..core import native
+from ..core import native, progress
+from ..core.memguard import system_memory
 from . import scan_skin as SS
 from . import skin_optics as SO
 
@@ -29,11 +30,18 @@ CREASED = 3.8  # what a texel with moving wrinkles takes, beside one without
 MOST_TEXELS = 160e6  # surface texels of a whole skin: about 1.3 GB of normals and roughness on the graphics card
 FILL = 1.6  # stored texels for each one on the skin: tiles overhang the surface and turn corners twice
 CHUNK = 2_000_000  # samples a thread works on at a time
-THREADS = min(6, os.cpu_count() or 1)  # about 0.5 GB each
+THREAD_GB = 0.75  # of memory a thread takes at that
+LEAVE_GB = 4.0  # for the rest of the import and the computer
 PIECE = 1.05  # parts whose tiles come within this of each other's share a store
 HAIRY = 0.05  # hair cover from which a texel's colour is hair, not skin
 FIT_ITERS = 8
 CREASE = ("wrinkle1", "wrinkle2", "wrinkle3")  # orrunrender.field_tiles.WRINKLES, with their "_colour"
+
+
+def _threads() -> int:
+    """How many chunks are worked on at once: one a processor thread, fewer where the memory is short."""
+    free = system_memory()[1] / 2**30
+    return int(np.clip((free - LEAVE_GB) / THREAD_GB, 1, os.cpu_count() or 1))
 
 
 @dataclass
@@ -231,6 +239,9 @@ def _kept(st, new, chans) -> list:
     return out
 
 
+DETAIL = "Storing the skin's fine detail"  # the step whoever waits is told
+
+
 def refine(
     st,
     maps: dict,
@@ -270,6 +281,7 @@ def refine(
     L0 = st.levels[0]
     out = []
     for g, q in enumerate(pieces):
+        progress.step(DETAIL, 100 * g, 100 * len(pieces))
         mine = np.unique(b_of[np.isin(material[t_of], q.materials)])
         c = L0.coord[mine].astype(np.int64)
         ring = np.array([(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1)])
@@ -296,6 +308,7 @@ def refine(
 
         def one(a: int, mine=mine, tt=tt, bb=bb, new=new, chans=chans, q=q, spacing=spacing, step=step,
                 mine_creased=mine_creased, r_tint=r_tint):  # fmt: skip
+            progress.check()
             some = mine[a : a + step]
             i0, i1 = np.searchsorted(bb, [some[0], some[-1] + 1])
             use = np.unique(tt[i0:i1])
@@ -361,8 +374,12 @@ def refine(
             made["skin_derm"] = new.encode_texels(chans["skin_derm"], fit[:, [2, 3, 5]].reshape(-1, t.r * t.r, 3))
             return t.keys, made
 
-        with ThreadPoolExecutor(THREADS) as pool:
-            done = [x for x in pool.map(one, range(0, len(mine), step)) if x is not None]
+        with ThreadPoolExecutor(_threads()) as pool:
+            done, starts = [], range(0, len(mine), step)
+            for i, x in enumerate(pool.map(progress.carried(one), starts)):
+                progress.step(DETAIL, 100 * g + 100 * (i + 1) // len(starts), 100 * len(pieces))
+                if x is not None:
+                    done.append(x)
         blocks = {k: [m[k] for _w, m in done] for k in chans}
         where = [w for w, _m in done]
         keys = np.concatenate(where)
