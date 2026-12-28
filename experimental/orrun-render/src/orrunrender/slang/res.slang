@@ -383,7 +383,7 @@ struct SceneRes
 ParameterBlock<SceneRes> R;
 
 // The world (scene.Sky): g_sky[0].x kind 0 = the constant environment (the frame's env), 1 = the ground/horizon/zenith
-// gradient of orrunfx.look.World (Cycles' world in render/blender_look.py: horizon + (zenith - horizon) max(z, 0)^0.6
+// gradient of orrunfx.look.World (as Cycles' gradient world: horizon + (zenith - horizon) max(z, 0)^0.6
 // + (ground - horizon) max(-z, 0)^0.35, z = the direction's world Z); rows 1-3 its zenith, horizon, ground radiance.
 float3 sky_weights(float z)
 {

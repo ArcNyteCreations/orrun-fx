@@ -109,8 +109,7 @@ one is started on the tag, and the release job fails until it has passed (then r
 the GPU nightly runs these 4 more times without reruns and every run must pass. Marker `look_still`: a test that
 draws a still with `orrunfx_testing.look_still(name, image)`; the GPU nightly collects them, uploads them to
 the rolling `look-tests` pre-release and rewrites the "Look check: gpu-nightly" issue (label `look-judge`,
-`orrunfx.cloud.look_judge`). `pyro-look.yml` and `pod-crash-gate.yml` run nightly on the local 4090 and post
-their stills the same way. A judge round reads the newest `look-judge` issues before a release and logs its
+`orrunfx.cloud.look_judge`). `pod-crash-gate.yml` runs nightly on the local 4090 too. A judge round reads the newest `look-judge` issues before a release and logs its
 verdict as a decision file. The kill test runs on CUDA too (docs/handoff/KILL_TEST.md).
 
 On pull requests the audio and Blender jobs run only when code they test (or code it imports) changes,

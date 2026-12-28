@@ -16,8 +16,7 @@ anything may depend on it, including the experimental renderer, without the app 
 | `LIBRARY` | a look for every physical material name the solvers use (cotton, leather, sheet_steel, concrete, glass, skin, …) | base colours are typical measured albedos |
 
 `studio_look()` is the viewport's studio (warm key sun, grey sky, dark floor). The Lit viewport draws with it
-(`FilmPipeline.look`); `orrunfx-blender cache.usda --look studio` renders the same lights and sky in Cycles,
-and `--look my_look.json` takes any saved look (`Look.to_json`).
+(`FilmPipeline.look`), and so does Render when a scene has no lights of its own.
 
 Colours are linear in the working space. `display_rgb()` gives the sRGB-encoded value the Lit shaders take.
 

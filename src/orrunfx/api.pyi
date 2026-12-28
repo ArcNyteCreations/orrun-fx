@@ -1848,10 +1848,10 @@ def groom_clear(node: str) -> dict:
 
 def export_hair(node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
     """
-    Write a node's fibres (Groom Hair, Fiber Solver...) to USD for Cycles: round fibres as BasisCurves
+    Write a node's fibres (Groom Hair, Fiber Solver...) to USD: round fibres as BasisCurves
     with melanin per curve (Principled Hair), feathers and scales as ribbon meshes. path ends in .usda (or
     .usdc with usd-core). A still groom writes one frame; give start and end (frames) to write a simulated
-    one as time samples. Render it with orrunfx-blender.
+    one as time samples.
 
     [group: hair; changes the scene (undoable)]
     """
@@ -2050,8 +2050,8 @@ def export_gas_sequence(folder: str, end: int, every: int = 1, frames: list[int]
     """
     Step on to frame ``end`` and write every ``every``-th frame (or only the listed ``frames``) as
     ``gas_####.vdb`` in ``folder``, plus
-    ``pyro.json`` (domain box, air temperature, fps, the files): the input for ``orrunfx-blender`` (pass the
-    folder), which shades it with flame and soot in Cycles. Starts from the current frame.
+    ``pyro.json`` (domain box, air temperature, fps, the files), for any renderer that reads OpenVDB. Starts from
+    the current frame.
 
     [group: gas; reads only]
     """
@@ -2059,7 +2059,7 @@ def export_gas_sequence(folder: str, end: int, every: int = 1, frames: list[int]
 def export_baked_gas(folder: str, start: int = 1, end: int = 0, every: int = 1) -> dict:
     """
     Copy the baked smoke and fire frames ``start``..``end`` (0 = the last baked; every ``every``-th) into
-    ``folder`` as ``gas_####.vdb`` plus ``pyro.json``, the input for ``orrunfx-blender``. Reads what ``bake``
+    ``folder`` as ``gas_####.vdb`` plus ``pyro.json``, for any renderer that reads OpenVDB. Reads what ``bake``
     wrote, so this process's own sim never steps (unlike export_gas_sequence). Bake a scene with gas first.
 
     [group: gas; reads only]

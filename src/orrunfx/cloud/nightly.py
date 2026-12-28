@@ -55,9 +55,8 @@ VIEWPORT = Suite("vk-viewport", minutes=10)
 GPU_TESTS = Suite("gpu-tests", {"nightly": "true", "target": "obelisk"}, 150)
 GPU_TESTS_SUNDAY = GPU_TESTS._replace(minutes=320)  # the 2-hour soaks and fuzz x100
 RENDER = Suite("slang-render", {"nightly": "true", "target": "obelisk"}, 145)
-LOOKS = (Suite("pyro-look", {"render_minutes": "999"}, 35),  # 999: wait for the PC, never a pod
-         Suite("pod-crash-gate", {"render_minutes": "999", "night": "false"}, 35))
-BY_NAME = {s.name: s for s in (*HOSTED, CLOTH, *MONDAY, VIEWPORT, GPU_TESTS, RENDER, *LOOKS)}
+POD_CRASH = Suite("pod-crash-gate", {"render_minutes": "999"}, 35)  # 999: wait for the PC, never a pod
+BY_NAME = {s.name: s for s in (*HOSTED, CLOTH, *MONDAY, VIEWPORT, GPU_TESTS, RENDER, POD_CRASH)}
 
 
 def hosted(day: _dt.date) -> list[Suite]:
@@ -65,10 +64,9 @@ def hosted(day: _dt.date) -> list[Suite]:
 
 
 def on_obelisk(day: _dt.date) -> list[Suite]:
-    """Tonight's Obelisk order, most important first. All of it is more than six hours, so the two look gates
-    take turns at going first, and what no longer fits is left out (``run`` says so)."""
-    first = day.toordinal() % 2
-    return [VIEWPORT, GPU_TESTS_SUNDAY if day.weekday() == 6 else GPU_TESTS, RENDER, LOOKS[first], LOOKS[1 - first]]
+    """Tonight's Obelisk order, most important first. What no longer fits is left out
+    (``run`` says so)."""
+    return [VIEWPORT, GPU_TESTS_SUNDAY if day.weekday() == 6 else GPU_TESTS, RENDER, POD_CRASH]
 
 
 # ------------------------------------------------------------------------------------------------- the clock

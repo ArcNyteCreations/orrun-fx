@@ -42,7 +42,7 @@ of the light, times one minus the gas's transmittance towards it); interleaved g
 and a soft roll-off of bright fire in the flat views. Against the film path tracer (48 px, 128 spp, sun + uniform
 sky): soot 5% brighter, smoke 4% brighter. Gates in `tests/app/test_vk_gas_volume.py`: smoke at least half the
 floor's radiance and 1.5x soot, the shadow takes the key's share off behind thick smoke, fire lights smoke it
-cannot be seen through. The Blender export (`blender_pyro.py`) still draws soot only.
+cannot be seen through.
 
 ### Small flames
 
@@ -365,10 +365,7 @@ upres trained on our own sims, NanoVDB quantized caches, and art direction with 
    domain wind; cloth samples the gas velocity. Mesh colliders (characters) in gas come later.
 4. **Preset nodes (built):** twelve presets, Gas Domain/Source/Pyro Preset/Gas Solver nodes, MCP commands,
    app panels and palette entries.
-5. **Look (built):** `export_baked_gas` (File > Export > Smoke and Fire Sequence: copies the VDBs the bake process wrote, nothing steps in the app) or `export_gas_sequence` (steps the open scene) writes `gas_####.vdb` + `pyro.json`; `orrunfx-blender <folder>` runs
-   `render/blender_pyro.py`: soot as a warm grey forward-scattering volume, fire as Cycles blackbody emission at the
-   simulated temperature (air temperature added back) scaled by `flame`. The `pyro-look` workflow simulates
-   campfire, explosion and smoke column at detail 2 on the RTX 4090 (RunPod fallback) and renders 1080p stills.
+5. **Look (built):** `export_baked_gas` (File > Export > Smoke and Fire Sequence: copies the VDBs the bake process wrote, nothing steps in the app) or `export_gas_sequence` (steps the open scene) writes `gas_####.vdb` + `pyro.json`, for any renderer that reads OpenVDB.
 
 ### Shading gotcha
 

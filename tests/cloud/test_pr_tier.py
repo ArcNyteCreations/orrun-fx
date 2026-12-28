@@ -206,8 +206,8 @@ def test_changes_log_files_are_not_hand_edited_tables():
 
 def test_look_judge_issue_body_links_every_still():
     from orrunfx.cloud import look_judge
-    md = look_judge.body("o/r", "pyro-look", "c" * 40, "77", ["pyro-look-77-a.png", "pyro-look-77-b.png"], "fire")
-    assert "https://github.com/o/r/releases/download/look-tests/pyro-look-77-a.png" in md
+    md = look_judge.body("o/r", "gpu-nightly", "c" * 40, "77", ["gpu-nightly-77-a.png", "gpu-nightly-77-b.png"], "fire")
+    assert "https://github.com/o/r/releases/download/look-tests/gpu-nightly-77-a.png" in md
     assert "actions/runs/77" in md and "cccccccccccc" in md and "Look for: fire" in md
 
 
@@ -230,10 +230,8 @@ def test_look_still_saves_only_when_collecting(tmp_path, monkeypatch):
 
 
 def test_hand_run_gates_run_nightly_without_a_person():
-    for name in ("pyro-look.yml", "pod-crash-gate.yml", "gpu-tests.yml"):
+    for name in ("pod-crash-gate.yml", "gpu-tests.yml"):
         assert name.removesuffix(".yml") in nightly.BY_NAME, name
-        if name != "gpu-tests.yml":
-            assert "look_judge" in (ROOT / ".github/workflows" / name).read_text(encoding="utf-8"), name
 
 
 def test_shards_cover_every_module_once_and_balance():

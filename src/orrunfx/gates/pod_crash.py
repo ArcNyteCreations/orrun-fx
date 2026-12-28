@@ -21,8 +21,7 @@ Debris drives the cloth one way (baked from pass 1), so the suit cannot push hul
 smoke arrive with their own solver.
 
 Writes ``out/manifest.json`` (objects, triangles, camera), one ``out/frames/fNNNN.npz`` per rendered frame
-(hull transforms, liquid points, cloth and body points) and ``out/report.json`` (the checks). Render the
-frames with ``orrunfx.gates.pod_crash_render`` inside Blender.
+(hull transforms, liquid points, cloth and body points) and ``out/report.json`` (the checks).
 """
 
 from __future__ import annotations

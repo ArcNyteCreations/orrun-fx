@@ -25,7 +25,7 @@ def test_only_the_nightly_workflow_and_the_doctor_have_a_schedule():
     assert {p.name for p in FOLDER.glob("*.yml") if "schedule" in _workflow(p.name)[1]} == {"nightly.yml", "ci-doctor.yml"}
 
 
-@pytest.mark.parametrize("suite", [*n.HOSTED, n.CLOTH, *n.MONDAY, n.VIEWPORT, n.GPU_TESTS, n.RENDER, *n.LOOKS], ids=lambda s: s.name)
+@pytest.mark.parametrize("suite", [*n.HOSTED, n.CLOTH, *n.MONDAY, n.VIEWPORT, n.GPU_TESTS, n.RENDER, n.POD_CRASH], ids=lambda s: s.name)
 def test_every_listed_workflow_can_be_started_with_its_inputs(suite):
     wf, on = _workflow(suite.file)
     assert wf["name"] == suite.name
@@ -80,9 +80,7 @@ def test_the_important_obelisk_runs_fit_every_night():
         plan = n.on_obelisk(day)
         need = 2 if day.weekday() == 6 else 4  # Sundays: the long soak takes the night
         assert sum(s.minutes for s in plan[:need]) <= 350, day
-        assert len({s.name for s in plan}) == 5
-    looks = {n.on_obelisk(dt.date(2026, 12, 22) + dt.timedelta(days=k))[3].name for k in (0, 1)}
-    assert looks == {s.name for s in n.LOOKS}
+        assert len({s.name for s in plan}) == 4
 
 
 class FakeActions:
@@ -131,7 +129,7 @@ def _night(gh):
 
 
 def test_a_night_runs_obelisk_one_at_a_time_and_ends_in_time():
-    gh = FakeActions(_utc(2026, 12, 22, 11), {"tests": 200, "gpu-tests": 150, "slang-render": 143, "vk-viewport": 5})
+    gh = FakeActions(_utc(2026, 12, 22, 11), {"tests": 200, "gpu-tests": 180, "slang-render": 143, "vk-viewport": 5})
     said = _night(gh)
     names = [x[0] for x in gh.log]
     assert names[:5] == [*(s.name for s in n.HOSTED), "cloth-checks"] and names[5:8] == ["vk-viewport", "gpu-tests", "slang-render"]
@@ -139,7 +137,7 @@ def test_a_night_runs_obelisk_one_at_a_time_and_ends_in_time():
     for a, b in zip(pc, pc[1:]):
         assert dt.datetime.fromisoformat(b["created_at"]) >= a["end"]
     assert gh.now <= _utc(2026, 12, 22, 16, 51) and not any(r["cancelled"] for r in gh.runs)
-    assert any("left out tonight" in s for s in said)  # one of the two look gates
+    assert any("left out tonight" in s for s in said)  # the pod crash
 
 
 def test_what_is_still_going_at_the_end_is_cancelled():
@@ -164,7 +162,7 @@ def test_a_second_start_repeats_nothing_and_a_broken_workflow_costs_only_itself(
     with pytest.raises(RuntimeError, match="never started: mutation"):  # red, so the doctor tries again
         _night(gh)
     first = [x[0] for x in gh.log]
-    assert "slang-render" in first and "mutation" not in first and len(first) == 9
+    assert "slang-render" in first and "mutation" not in first and len(first) == 8
     with pytest.raises(RuntimeError):
         _night(gh)
     assert [x[0] for x in gh.log] == first

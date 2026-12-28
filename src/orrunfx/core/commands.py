@@ -2514,8 +2514,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     def export_gas_sequence(self, folder: str, end: int, every: int = 1, frames: list[int] | None = None) -> dict:
         """Step on to frame ``end`` and write every ``every``-th frame (or only the listed ``frames``) as
         ``gas_####.vdb`` in ``folder``, plus
-        ``pyro.json`` (domain box, air temperature, fps, the files): the input for ``orrunfx-blender`` (pass the
-        folder), which shades it with flame and soot in Cycles. Starts from the current frame."""
+        ``pyro.json`` (domain box, air temperature, fps, the files), for any renderer that reads OpenVDB. Starts from
+        the current frame."""
         import json
 
         _check(V.check_int, end, "end", 1, 10**6)
@@ -3812,7 +3812,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     @_guarded(mutates=False)
     def export_baked_gas(self, folder: str, start: int = 1, end: int = 0, every: int = 1) -> dict:
         """Copy the baked smoke and fire frames ``start``..``end`` (0 = the last baked; every ``every``-th) into
-        ``folder`` as ``gas_####.vdb`` plus ``pyro.json``, the input for ``orrunfx-blender``. Reads what ``bake``
+        ``folder`` as ``gas_####.vdb`` plus ``pyro.json``, for any renderer that reads OpenVDB. Reads what ``bake``
         wrote, so this process's own sim never steps (unlike export_gas_sequence). Bake a scene with gas first."""
         import json
 

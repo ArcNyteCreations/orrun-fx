@@ -65,15 +65,14 @@ def test_every_pod_workflow_runs_the_guard_before_starting_a_pod():
         assert text.index("orrunfx.cloud.pod_guard") < text.index("runpod start-runner"), p.name
 
 
-@pytest.mark.parametrize("name", ["pyro-look.yml", "pod-crash-gate.yml"])
-def test_pod_gates_do_not_start_on_branch_pushes(name):
+def test_the_pod_gate_does_not_start_on_branch_pushes():
     from pathlib import Path
 
     import yaml
 
-    data = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github" / "workflows" / name).read_text(encoding="utf-8"))
+    data = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github" / "workflows" / "pod-crash-gate.yml").read_text(encoding="utf-8"))
     on = data.get("on", data.get(True))
-    # a push starts them on main only, or (since 2026-12-20, pyro-look and pod-crash-gate) never: nightly instead
+    # a push starts them on main only, or (since 2026-12-20) never: nightly instead
     assert "push" not in on or on["push"]["branches"] == ["main"]
 
 

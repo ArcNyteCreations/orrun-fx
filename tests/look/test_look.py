@@ -10,7 +10,7 @@ import pytest
 
 from orrunfx import look as L
 from orrunfx.cloth import materials as cloth_materials
-from orrunfx.destruction import crumple, materials
+from orrunfx.destruction import sheets, materials
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -59,7 +59,7 @@ def test_json_round_trip_and_unknown_fields_are_ignored(tmp_path):
 
 
 def test_every_physical_material_the_solvers_name_has_a_look():
-    names = set(cloth_materials.SHEETS) | set(cloth_materials.RIGIDS) | set(materials.DUST) | set(crumple.SHEETS)
+    names = set(cloth_materials.SHEETS) | set(cloth_materials.RIGIDS) | set(materials.DUST) | set(sheets.SHEETS)
     missing = sorted(n for n in names if n not in L.LIBRARY)
     assert not missing, f"add these to orrunfx.look.LIBRARY: {missing}"
 
@@ -88,16 +88,6 @@ def test_bad_kinds_are_refused():
         L.World(kind="skybox")
     with pytest.raises(ValueError):
         L.Look(working_space="P3")
-
-
-def test_blender_inputs_match_principled_v2_and_the_bpy_side():
-    """The Cycles export runs in Blender's own Python, so it keeps its own copy of the table."""
-    m = L.material("skin").blender_inputs()
-    assert m["Base Color"][3] == 1.0 and m["Subsurface Weight"] == 1.0
-    src = (ROOT / "src/orrunfx/render/blender_look.py").read_text()
-    tree = ast.parse(src)
-    table = next(n.value for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "BLENDER_INPUTS")
-    assert ast.literal_eval(table) == L.BLENDER_INPUTS
 
 
 def test_colour_helpers():

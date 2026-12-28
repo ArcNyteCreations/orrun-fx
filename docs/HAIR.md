@@ -188,11 +188,6 @@ Built. `export_hair(node, path, start=None, end=None)` (MCP group `hair`) writes
   starts past a bare quill and narrows to the tip; a scale is broad with a rounded tip.
 - A simulated groom (Fiber Solver) is written as time samples over `start..end`.
 
-`orrunfx-blender groom.usda` imports it with Blender's USD importer. Curves become Blender hair curves, with
-the primvars kept as curve attributes. The curves get **Principled Hair (Chiang, melanin parametrization)**,
-with Melanin and Melanin Redness read from each curve's attributes and a little random colour. Ribbons get a
-Principled BSDF coloured from `displayColor`. A groom on its own is framed by its bounds, with no glass tank.
-
 Gate:
 - the export matches the groom exactly: counts, points within 1 µm, widths and melanin;
 - a feather ribbon has zero width at the quill and full kind width mid-vane;

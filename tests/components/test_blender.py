@@ -7,8 +7,7 @@ from dataclasses import replace
 
 import pytest
 
-from orrunfx.components import manifest, store
-from orrunfx.render import blender
+from orrunfx.components import blender, manifest, store
 
 from .conftest import make_zip
 
@@ -31,7 +30,7 @@ def test_the_manifest_entry_is_the_official_build():
     win = files[("windows",)]
     assert win.url == f"https://download.blender.org/release/Blender5.3/blender-{c.version}-windows-x64.zip"
     assert win.checksums.endswith(f"blender-{c.version}.sha256") and not win.sha256
-    assert c.locate == "orrunfx.render.blender:installed" and not c.bundle
+    assert c.locate == "orrunfx.components.blender:installed" and not c.bundle
 
 
 def test_download_checks_the_published_sha256_and_sets_the_variable(server, home):

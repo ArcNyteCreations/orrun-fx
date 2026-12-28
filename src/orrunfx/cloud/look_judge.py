@@ -6,8 +6,8 @@ stills on the 4090 every night; this keeps one open issue per check, titled "Loo
 links the newest stills (on the rolling ``look-tests`` pre-release), the commit and the run. A judge round reads
 the newest one before a release (docs/handoff/PRE_RELEASE.md 2.6) and logs its verdict as a decision file.
 
-    python -m orrunfx.cloud.look_judge post --repo OWNER/NAME --name pyro-look --sha SHA --run RUN_ID \\
-        --asset pyro-look-123-campfire_0008.png [--asset ...] [--note "what to look for"]
+    python -m orrunfx.cloud.look_judge post --repo OWNER/NAME --name gpu-nightly --sha SHA --run RUN_ID \\
+        --asset gpu-nightly-123-campfire_0008.png [--asset ...] [--note "what to look for"]
 
 Environment: ``GITHUB_TOKEN`` with issues: write.
 """

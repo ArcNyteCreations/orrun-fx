@@ -1,10 +1,7 @@
 # Phase-2 gate shot: the cryo pod crash (docs/ROADMAP.md, docs/GATES.md). Simulates the hull and cryo liquid
-# (rigid bodies + Water) and the strapped-in pilot's suit on an RTX 4090, renders the shot in Blender Cycles and
-# uploads the frames, a movie and the gate report. Runs on the free local RTX 4090 when it is idle; when it is
-# busy a render expected to take over 30 minutes (input render_minutes) waits for it, a shorter one starts its
-# own RunPod 4090 pod at once. Runs nightly (waiting for the local 4090), on pushes that touch the gate's code,
-# or when dispatched; nobody runs it by hand (owner 2026-12-14). Its previews go to the "Look check:
-# pod-crash-gate" issue for a judge round (orrunfx.cloud.look_judge); the numeric gate fails the run by itself.
+# (rigid bodies + Water) and the strapped-in pilot's suit on an RTX 4090; the numbers in its report pass or fail the
+# run. Runs nightly on the free local RTX 4090 (nightly.yml), or when dispatched: busy, a run expected to take over 30
+# minutes (input render_minutes) waits for it, a shorter one starts its own RunPod 4090 pod at once.
 name: pod-crash-gate
 
 on:
@@ -18,23 +15,13 @@ on:
       resolution:
         description: Suit mesh size in metres
         default: "0.03"
-      samples:
-        description: Cycles samples per pixel
-        default: "128"
-      frames:
-        description: Frames to render (one frame such as 36, or all, 0-72, 0-72x2). Single test frames by default (Tora, Dec 12)
-        default: "36"
       render_minutes:
-        description: Expected minutes for sim + render (over 30 waits for the local 4090 when it is busy)
+        description: Expected minutes for the simulation (over 30 waits for the local 4090 when it is busy)
         default: "25"
       force_cloud:
         description: Skip the local RTX 4090 and use RunPod
         type: boolean
         default: false
-      night:
-        description: Night look (moonlight; the wreck fire and the cryo gel light the scene)
-        type: boolean
-        default: true
 
 permissions:
   contents: read
@@ -134,9 +121,6 @@ jobs:
     env:
       SPACING: ${{ inputs.spacing || '0.02' }}
       RESOLUTION: ${{ inputs.resolution || '0.03' }}
-      SAMPLES: ${{ inputs.samples || '128' }}
-      NIGHT: ${{ inputs.night }}  # moonlight version: by hand (pushes no longer start this gate)
-      FRAMES: ${{ inputs.frames || '36' }}  # single test frame (mid-crash, fire burning) unless asked
       PYTHONUNBUFFERED: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -161,28 +145,6 @@ jobs:
           fi
           echo "VPY=$VPY" >> "$GITHUB_ENV"
       - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
-      - name: Find Blender
-        run: |
-          BL=$(command -v blender || true)
-          if [ -z "$BL" ] && [ -d "/c/Program Files" ]; then
-            BL=$(ls -d "/c/Program Files/Blender Foundation"/Blender*/blender.exe \
-                 "/c/Program Files (x86)/Steam/steamapps/common/Blender/blender.exe" \
-                 "/c/Users/$USERNAME/AppData/Local/Programs"/Blender*/blender.exe 2>/dev/null | sort -V | tail -n1 || true)
-          fi
-          if [ -z "$BL" ] && command -v powershell >/dev/null; then
-            BL=$(powershell -NoProfile -Command "(Get-ChildItem -Path 'C:\Program Files','C:\Users\$env:USERNAME','D:\' -Filter blender.exe -Recurse -Depth 5 -ErrorAction SilentlyContinue | Select-Object -First 1).FullName" | tr -d '\r')
-          fi
-          if [ -z "$BL" ] && [ "$(uname -s)" = "Linux" ]; then
-            apt-get install -y -qq -o Acquire::Retries=3 xz-utils libegl1 libgl1 libxi6 libxrender1 libxkbcommon0 libxxf86vm1 libxfixes3 libsm6 libice6 libgomp1 >/dev/null
-            ver=$(curl -fsSL https://download.blender.org/release/Blender5.3/ | grep -o 'blender-5\.3\.[0-9]*-linux-x64\.tar\.xz' | sort -uV | tail -n1)
-            echo "Downloading $ver"
-            curl -fsSL "https://download.blender.org/release/Blender5.3/$ver" | tar -xJ -C /opt
-            BL=$(ls /opt/blender-5.3*/blender | tail -n1)
-          fi
-          echo "Blender: $BL"
-          test -n "$BL"
-          "$BL" --version | head -n1
-          echo "BL=$BL" >> "$GITHUB_ENV"
       - name: Simulate the shot (CUDA)
         id: sim
         timeout-minutes: 55
@@ -192,81 +154,15 @@ jobs:
             | grep --line-buffered -v "^Module\|it/s\]$"
           echo "gate=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           test -f out/shot/manifest.json
-      - name: Render (Cycles, OptiX)
-        run: |
-          "$BL" --background --factory-startup --python src/orrunfx/gates/pod_crash_render.py -- \
-            --shot out/shot --out out/shot/renders --samples "$SAMPLES" --res 1920x1080 --frames "$FRAMES" \
-            $([[ "$FRAMES" =~ [-a-z] ]] && echo --movie) \
-            $([ "$NIGHT" = "true" ] && echo --night) 2>&1 \
-            | grep "Orrastra\|Error\|error" | tail -n 120
-          ls out/shot/renders | head
-      - name: Previews into the log
-        run: '"$VPY" -m orrunfx.gates.contact_sheet out/shot/renders --print-base64'
-      - name: Copy to the PC's render folder
-        if: runner.os == 'Windows'
-        run: |
-          # full frames go to C:\orrun_data (no big data in OneDrive); only the movie and previews go to NewBeginnings
-          dest="/c/orrun_data/renders/pod_crash_gate/${{ github.run_id }}"
-          mkdir -p "$dest" && cp -r out/shot/renders out/shot/report.json "$dest/" && echo "Copied frames to $dest"
-          nb="$(cygpath "$USERPROFILE")/OneDrive/Desktop/NewBeginnings"
-          if [ -d "$nb" ]; then
-            small="$nb/orrun_renders/pod_crash_gate/${{ github.run_id }}"
-            mkdir -p "$small"
-            cp out/shot/renders/*.jpg out/shot/report.json "$small/" && cp out/shot/renders/shot.mp4 "$small/" 2>/dev/null || true
-            echo "Copied the movie and previews to $small"
-          fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: pod-crash-gate-${{ github.run_id }}
-          path: |
-            out/shot/renders/
-            out/shot/report.json
+          path: out/shot/report.json
           retention-days: 14
       - name: Gate result
         run: |
           cat out/shot/report.json
           test "${{ steps.sim.outputs.gate }}" = "0"
-
-  # Previews go to the rolling "look-tests" pre-release and the look-judge issue (a judge round reads it).
-  publish:
-    needs: gate
-    if: always() && needs.gate.result != 'skipped' && needs.gate.result != 'cancelled'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10  # download and upload a few MB
-    permissions:
-      contents: write
-      issues: write  # the look-judge issue
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
-        continue-on-error: true  # a gate that died before rendering left no previews; the steps below then skip
-        with:
-          name: pod-crash-gate-${{ github.run_id }}
-          path: shot
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          RUN: ${{ github.run_id }}
-        run: |
-          mkdir -p stills
-          for f in shot/renders/*.jpg; do [ -e "$f" ] && cp "$f" "stills/pod-crash-gate-$RUN-$(basename "$f")"; done
-          ls stills | grep -q . || { echo "::warning::no previews to publish"; exit 0; }
-          gh release view look-tests -R "$REPO" >/dev/null 2>&1 || \
-            gh release create look-tests -R "$REPO" --prerelease --title "Look tests" \
-              --notes "Stills from the look-test workflows (not a software release). Asset names start with the workflow and run id."
-          gh release upload look-tests -R "$REPO" --clobber stills/*
-      - name: Post the stills for a judge round (look-judge issue)
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          PYTHONPATH: src
-        run: |
-          args=$(cd stills 2>/dev/null && for f in *; do [ -e "$f" ] && printf -- '--asset %s ' "$f"; done; true)  # a glob with no match must not fail the step (bash -e)
-          [ -n "$args" ] || exit 0
-          python3 -m orrunfx.cloud.look_judge post --repo "${{ github.repository }}" --name pod-crash-gate \
-            --sha "${{ github.sha }}" --run "${{ github.run_id }}" \
-            --note "gate result ${{ needs.gate.result }}; the crash reads as real: hull, cryo liquid, suit cloth, dust and fire, no popping, NaN or black frames" $args
 
   cleanup:
     needs: [start, gate]
