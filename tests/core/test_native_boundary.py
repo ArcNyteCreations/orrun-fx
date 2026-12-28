@@ -53,6 +53,17 @@ calls = {
                                                        [np.zeros((1, 3), np.int32)], [np.zeros((2, 512), np.uint8)],
                                                        [0.0, 0.0, 0.0], 1.0, 4.0, True, [0, 0, 0], [1, 1, 1], 4.0,
                                                        0.8, 0.98, 1000, 64),
+    "skin_follow part of a tile": lambda: c.skin_follow(np.ones((5, 6)), np.zeros((5, 3), np.float32), 4, 2, [[0.1, 1.0]] * 6,
+                                                         np.zeros(192, np.float32), 4.0, [1.0, 1.0, 1.0]),
+    "skin_follow short table": lambda: c.skin_follow(np.ones((16, 6)), np.zeros((16, 3), np.float32), 4, 2, [[0.1, 1.0]] * 6,
+                                                     np.zeros(191, np.float32), 4.0, [1.0, 1.0, 1.0]),
+    "facing_normals vertex out of range": lambda: c.facing_normals(
+        np.array([[0, 1, 9]], np.int64), np.ones((3, 3)), np.ones((3, 4)), np.zeros(1, np.int64), np.ones((1, 3)),
+        np.zeros((1, 3), np.float32), np.zeros(1, np.int64)),
+    "facing_near not a number": lambda: c.facing_near(np.full((2, 3), np.nan), np.zeros((2, 3)), 4, 0.1),
+    "facing_near far apart": lambda: c.facing_near(np.array([[0.0, 0, 0], [1e9, 0, 0]]), np.zeros((2, 3)), 4, 1e-3),
+    "wish_equations vertex out of range": lambda: c.wish_equations(np.full((1, 6), 7, np.int64), np.ones((1, 6)), np.ones((1, 3)),
+                                                                   np.ones(1), np.ones(1), 3),
     "tile_lsq texel in another tile": lambda: c.tile_lsq(np.array([[0, 1, 2, 16]], np.int32),
                                                           np.full((1, 4), 0.25, np.float32), np.zeros((1, 3), np.float32),
                                                           np.zeros((32, 3), np.float32), 16, 5, 0.1),
@@ -132,7 +143,7 @@ def test_hostile_sizes_raise_value_error_not_panic_or_abort():
     r = subprocess.run([sys.executable, "-c", HOSTILE], capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, f"the core aborted or panicked (rc {r.returncode}):\n{r.stdout}\n{r.stderr[-2000:]}"
     lines = r.stdout.strip().splitlines()
-    assert len(lines) == 46, r.stdout
+    assert len(lines) == 52, r.stdout
     for line in lines:
         assert line.endswith("-> ValueError"), line
 

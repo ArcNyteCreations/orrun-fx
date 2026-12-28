@@ -75,7 +75,7 @@ def walk(value: Any, change: Callable[[str], str]) -> Any:
 
 def closure(path: str | Path) -> tuple[list[Path], list[str]]:
     """(``path`` and every file it reads, those that are not on this computer): a glTF's buffers and pictures, an OBJ's materials and their pictures, a USD
-    layer's layers and textures, everything in a brick store folder. ``path`` comes first."""
+    layer's layers and textures, a character's skin, face and hair with it, everything in a brick store folder. ``path`` comes first."""
     p = Path(path)
     if p.is_dir():
         return [p / "meta.json", *sorted(f for f in p.rglob("*") if f.is_file() and f != p / "meta.json")], []
@@ -88,7 +88,7 @@ def closure(path: str | Path) -> tuple[list[Path], list[str]]:
     elif ext == ".obj":
         out += _obj_files(p)
     elif ext in USD:
-        out += _usd_files(p)
+        out += _usd_files(p) + _character_files(p)
     seen: dict[str, Path] = {}
     absent: dict[str, None] = {}
     for f in out:
@@ -134,6 +134,28 @@ def _usd_files(p: Path) -> list[Path]:
     layers, assets, missing = UsdUtils.ComputeAllDependencies(str(p))
     return [Path(x) for x in [*(ly.realPath for ly in layers), *map(str, assets),
                               *(os.path.join(p.parent, str(m)) for m in missing)] if x]
+
+
+def _character_files(p: Path) -> list[Path]:
+    """What a character package keeps beside its USD layers, which name none of it: the baked skin, the face shapes, who it is."""
+    from pxr import Sdf
+
+    from ..character.body_look import FOLDER, MARK
+    from ..character.core import conventions as C
+
+    root = Sdf.Layer.FindOrOpen(str(p))
+    if root is None or not any(a.default == C.FORMAT for r in root.rootPrims for a in r.attributes if a.name == f"{C.NS}:format"):
+        return []  # somebody's own USD file: only what it names comes along
+    d = p.parent
+
+    out = sorted(f for f in d.rglob("*") if f.is_file() and ".tmp" not in f.name and not any(x.endswith(".tmp") for x in f.relative_to(d).parts))
+    if (d / MARK).is_file():  # what is gone of its skin is said
+        says = d / FOLDER / "look.json"
+        try:
+            out += [d / FOLDER / f for f in json.loads(says.read_text(encoding="utf-8"))["files"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            out.append(says)
+    return out
 
 
 class Collector:

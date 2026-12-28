@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import sys
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -145,6 +146,43 @@ def _tile_lsq():
     idx = idx + (t * r * r).astype(np.int32)[:, None]
     c = rng.uniform(0, 255, (n, 3)).astype(np.float32)
     return Q.lsq(idx, w, c, np.full((20 * r * r, 3), 128, np.float32), 30, 0.02, r * r)
+
+
+def _skin_follow():
+    rng = np.random.default_rng(11)
+    axes = [np.geomspace(0.005, 0.35, 5), np.linspace(0, 1, 3), np.geomspace(0.002, 0.6, 5), np.array([0.6, 0.8, 1.0]),
+            np.geomspace(0.01, 0.1, 3), np.array([0.7, 1.9])]  # fmt: skip
+    g = np.meshgrid(*[np.log(a) if k in (0, 2, 4) else a for k, a in enumerate(axes)], indexing="ij")
+    lab = np.stack([20 - 14 * g[0] - 3 * g[2] - 4 * g[5], 14 + 5 * g[2] + g[0] - g[3], 12 + 3 * g[0] + 2 * g[1] - g[4]], -1)
+    p = np.stack([rng.uniform(a[0], a[-1], 3 * 64) for a in axes], 1)
+    rgb = rng.uniform([150, 90, 60], [240, 190, 170], (3 * 64, 3)).astype(np.float32)
+    return native.core("skin_follow").skin_follow(p, rgb, 8, 2, [a.tolist() for a in axes], lab.astype(np.float32).ravel(), 4.0,
+                                                  [0.9505, 1.0, 1.089])  # fmt: skip
+
+
+def _facing_normals():
+    from orrunfx.unified import materials as UM
+
+    rng = np.random.default_rng(12)
+    part = _tile_part()
+    n = np.array([0.0, 0.0, 1.0]) + rng.uniform(-0.3, 0.3, (len(part.points), 3))
+    part = replace(part, normals=n / np.linalg.norm(n, axis=1, keepdims=True))
+    m = 300
+    return UM.facing_normals(part, rng.integers(0, len(part.tris), m), rng.dirichlet([1, 1, 1], m),
+                             rng.uniform(0, 255, (m, 3)).astype(np.float32), rng.integers(0, 6, m), "normal-axis")  # fmt: skip
+
+
+def _facing_near():
+    rng = np.random.default_rng(13)
+    x = rng.uniform(0, 1, (400, 3))
+    t = rng.normal(size=(400, 3))
+    return list(native.core("facing_near").facing_near(x, 0.2 * t / np.linalg.norm(t, axis=1, keepdims=True), 4, 0.3))
+
+
+def _wish_equations():
+    rng = np.random.default_rng(14)
+    return list(native.core("wish_equations").wish_equations(
+        rng.integers(-1, 12, (60, 6)), rng.uniform(-1, 1, (60, 6)), rng.normal(size=(60, 3)), rng.uniform(0, 1, 60), rng.uniform(0.1, 1, 60), 12))
 
 
 def _tile_part():
@@ -431,6 +469,10 @@ CALLS = {
     "brick_apron": lambda t: _apron(),
     "brick_edges": lambda t: _edges(),
     "tile_lsq": lambda t: _tile_lsq(),
+    "skin_follow": lambda t: _skin_follow(),
+    "facing_normals": lambda t: _facing_normals(),
+    "facing_near": lambda t: _facing_near(),
+    "wish_equations": lambda t: _wish_equations(),
     "tile_raster": lambda t: _tile_raster(),
     "tile_fit_prep": lambda t: _tile_fit_prep(),
     "tile_dilate": lambda t: _tile_dilate(),

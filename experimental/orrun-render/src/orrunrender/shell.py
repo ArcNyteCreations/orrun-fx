@@ -75,8 +75,10 @@ def prism_tets(tris: np.ndarray, nv: int, layers: int = 2) -> np.ndarray:
 
 
 def _edges(tris: np.ndarray) -> np.ndarray:
-    e = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
-    return np.unique(np.sort(e, axis=1), axis=0)
+    """(e, 2) each edge of the triangles once, sorted."""
+    from orrunfx.core import native
+
+    return native.unique_pairs(tris.ravel(), np.roll(tris, -1, 1).ravel())
 
 
 def tet_maps(Y: np.ndarray, X: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -132,7 +134,6 @@ class ShellMap:
     # the sheet is an open mesh (or touches itself) and trims its stores: what they have over its openings isn't drawn,
     # so the renderer doesn't ask that the shell holds all of their surface
     trims: bool = False
-    depths: tuple | None = field(default=None, repr=False)  # the layers' measured depths (``build``)
     subdiv: LinOp | None = field(default=None, repr=False)  # Loop operator coarse -> fine (``build``), or None
     # the sheet at the previous / next frame (v, 3), for motion vectors (Vector pass, denoiser); None = as now
     prev: np.ndarray | None = field(default=None, repr=False)
@@ -202,7 +203,7 @@ class ShellMap:
     # -- construction ------------------------------------------------------------------------------------------
     @classmethod
     def build(cls, rest, tris, inner: float = INNER, outer: float = OUTER, normals=None, name: str = "shell",
-              subdivide: int = SUBDIVIDE, least: float = 0.0, depths=None):
+              subdivide: int = SUBDIVIDE, least: float = 0.0):
         """A shell with per-vertex thickness from ``auto_thickness`` (at most ``inner`` / ``outer``) over the sheet
         Loop-subdivided ``subdivide`` times. The posed sheet goes through the same subdivision (``pose`` takes the
         solver's own vertices), so the tets are finer than the solver's sheet: a piecewise-linear map kinks the
@@ -211,8 +212,7 @@ class ShellMap:
         Each step also makes 4x the tets, and a ray's cost grows with the tets it crosses (posed finger, CPU:
         2-3x a plain store at 0 steps, 5-7x at 1, 14-27x at 2, for 0.5-1 mm layers): 1 by default, 2 for macro
         hero stores. ``least``: a layer is never thinner than this, also where the sheet touches itself (closed lips,
-        eyelids), which has no clear room at all: the shells overlap there by that much.
-        ``depths``: the ``depths`` of a shell built from the same sheet before, instead of measuring them again."""
+        eyelids), which has no clear room at all: the shells overlap there by that much."""
         rest = np.asarray(rest, np.float64).reshape(-1, 3)
         tris = np.asarray(tris, np.int64).reshape(-1, 3)
         S = None
@@ -221,12 +221,8 @@ class ShellMap:
             S = Sk if S is None else Sk @ S
         fine = rest if S is None else S @ rest
         n = vertex_normals(fine, tris) if normals is None or S is not None else np.asarray(normals, np.float64)
-        if depths is not None and all(np.shape(h) == (len(fine),) and np.isfinite(h).all() for h in depths):
-            h_in, h_out = depths
-        else:
-            h_in, h_out = auto_thickness(fine, tris, n.reshape(-1, 3), inner, outer)
+        h_in, h_out = auto_thickness(fine, tris, n.reshape(-1, 3), inner, outer)
         sh = cls(fine, tris, np.maximum(h_in, least), np.maximum(h_out, least), n, name)
-        sh.depths = (h_in, h_out)
         sh.subdiv = S
         return sh
 
@@ -809,15 +805,15 @@ class _Nearby:
 def _clear_depth(v, tris, n, sign: float, hmax, share: float = None) -> np.ndarray:
     """Per-vertex layer depth on the ``sign`` side (+1 out, -1 in): at most ``hmax`` and ``share`` of the clear room
     (``_clear_depth``), so two parts' shells never meet."""
+    from orrunfx.core import native
+
     share = FREE_SHARE if share is None else share
     v = np.asarray(v, np.float64)
     n = np.asarray(n, np.float64)
     tris = np.asarray(tris, np.int64)
     hi = np.asarray(hmax, np.float64).copy()
     lo = np.zeros(len(v))
-    corners = v[tris]
-    mid = corners.mean(1)
-    near = _Nearby(mid, np.linalg.norm(corners - mid[:, None], axis=2).max(1))
+    sheet = native.core("MeshBvh").MeshBvh(np.ascontiguousarray(v), np.ascontiguousarray(tris))
     # the smallest cosine between the vertex normal and its faces' normals: at a kink of a coarse sheet the
     # probe's own one-ring comes nearer than r, and counts as its own (a fold sharper than 120 degrees is a fold)
     fn = np.cross(v[tris[:, 1]] - v[tris[:, 0]], v[tris[:, 2]] - v[tris[:, 0]])
@@ -831,7 +827,8 @@ def _clear_depth(v, tris, n, sign: float, hmax, share: float = None) -> np.ndarr
     for k in range(20):
         h = hi[todo] if k == 0 else 0.5 * (lo[todo] + hi[todo])
         r = h / share
-        ok = _clear(v[todo] + n[todo] * (sign * r)[:, None], r, corners, near, cm[todo])
+        # clear: no triangle comes nearer the probe than 0.98 r cm
+        ok = ~(np.abs(sheet.query(v[todo] + n[todo] * (sign * r)[:, None])[0]) < 0.98 * r * cm[todo])
         if k == 0:  # the full depth is clear: done
             out[todo[ok]] = hi[todo[ok]]
             todo = todo[~ok]
@@ -840,16 +837,6 @@ def _clear_depth(v, tris, n, sign: float, hmax, share: float = None) -> np.ndarr
         hi[todo[~ok]] = h[~ok]
     out[todo] = lo[todo]
     return out
-
-
-def _clear(q, r, corners, nearby, cmin=1.0) -> np.ndarray:
-    """True where no triangle comes nearer the probe ``q`` than ``0.98 r cmin``."""
-    r = 0.98 * r * cmin
-    near = np.full(len(q), np.inf)
-    for qi, ti in nearby.pairs(q, r):
-        a, b, c = corners[ti, 0], corners[ti, 1], corners[ti, 2]
-        np.minimum.at(near, qi, np.linalg.norm(closest_point_triangle(q[qi], a, b, c) - q[qi], axis=1))
-    return ~(near < r)
 
 
 def _locate(P, X):

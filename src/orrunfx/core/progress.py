@@ -55,6 +55,12 @@ def report(done: int, total: int, message: str = "") -> None:
             pass
 
 
+def step(name: str, done: int = 0, total: int = 1) -> None:
+    """``done`` of ``total`` parts of the step ``name`` are finished; :class:`Stopped` when the work is no longer wanted."""
+    check()
+    report(done, total, name)
+
+
 @contextmanager
 def reporting(fn: Reporter | None, stop: Callable[[], bool] | None = None) -> Iterator[None]:
     """Send this thread's reports to fn (None: to nobody) until the block ends. ``stop``: true once the work is not wanted any
