@@ -28,6 +28,7 @@ REBUILT = ("vt", "tv", "ee", "shape_grid")  # filled again before every use, or 
 ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_detect_tris", "sd_sort",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir", "nt_left",
            "nt_trial", "nt_energy", "nt_tri", "sd_advance", "sd_body_on")
+METAL_ENTRIES = ("sd_yield",)
 COARSE_ENTRIES = ("nt_co_sum", "nt_co_solve", "nt_co_add", "nt_co_probe")
 RIDE_ENTRIES = ("nt_ride_points", "nt_ride_grad", "nt_ride_spread", "nt_ride_matvec", "nt_ride_update", "nt_ride_move",
                 "nt_ride_place", "nt_ride_energy", "nt_ride_shapes")  # built only for cloth that carries rigid pieces
@@ -36,7 +37,7 @@ RIDE_ENTRIES = ("nt_ride_points", "nt_ride_grad", "nt_ride_spread", "nt_ride_mat
 FIELDS = (
     ("x", "p"), ("xs", "p"), ("v", "p"), ("vprev", "p"), ("y", "p"), ("xd", "p"), ("xc1", "p"), ("xc2", "p"),
     ("mass", "p"), ("fext", "p"), ("kin_a", "p"), ("kin_b", "p"), ("sub", "p"), ("vadj_ptr", "p"), ("vadj", "p"),
-    ("vadj_kind", "p"), ("tri", "p"), ("tri_p", "p"), ("tri_lock", "p"), ("hinge", "p"), ("hinge_p", "p"), ("hinge_q", "p"), ("tet", "p"), ("tet_p", "p"),
+    ("vadj_kind", "p"), ("tri", "p"), ("tri_p", "p"), ("tri_lock", "p"), ("tri_m", "p"), ("hinge", "p"), ("hinge_p", "p"), ("hinge_q", "p"), ("tet", "p"), ("tet_p", "p"),
     ("tet_f", "p"), ("act", "p"), ("swell", "p"), ("rest", "p"), ("mate", "p"),
     ("spring", "p"), ("spring_p", "p"), ("spring_d", "p"), ("pin_of", "p"), ("pin_p", "p"), ("pin_d", "p"),
     ("shape", "p"), ("touch", "p"), ("shape_grid", "p"), ("cmesh", "p"), ("cmesh_vel", "p"), ("cmesh_fric", "p"),
@@ -197,6 +198,7 @@ class SolidCore:
         if len(m.tet_f) != len(m.tet):  # tets filled in by hand: plain tissue
             m.tet_f = np.zeros((len(m.tet), 8), np.float32)
         self._buf("tri_lock", self._locks(), np.float32)
+        self._buf("tri_m", self._metal(), np.float32)
         for k in ("tri", "tri_p", "hinge", "hinge_p", "hinge_q", "tet", "tet_p", "tet_f", "spring", "spring_p"):
             arr = getattr(m, k)
             self._buf(k, arr, np.int32 if arr.dtype.kind in "iu" else np.float32)
@@ -276,6 +278,16 @@ class SolidCore:
             self._buf(k, np.zeros(4), np.float32)
         self.n_coarse = 0
         self.info = buffer(self.dev, 12 * 128)
+
+    def _metal(self) -> np.ndarray:
+        """Per triangle what it yields at (SolidModel.add_metal); zeros for everything that is not metal."""
+        m, count = self.m, max(len(self.m.tri), 1)
+        out = np.zeros((count, 4), np.float32)
+        out[: len(m.tri_m)] = m.tri_m
+        self.metal = bool((out[:, 0] > 0).any())
+        if self.metal:
+            Kernels.get(self.rp, "solid.slang", METAL_ENTRIES)
+        return out
 
     def _locks(self) -> np.ndarray:
         m = self.m
@@ -377,6 +389,7 @@ class SolidCore:
         self._buf("vadj", vadj, np.int32)
         self._buf("vadj_kind", vkind, np.int32)
         self._buf("tri_lock", self._locks(), np.float32)
+        self._buf("tri_m", self._metal(), np.float32)
         for k in ("tri", "tri_p", "hinge", "hinge_p"):
             self._buf(k, getattr(m, k), np.int32 if getattr(m, k).dtype.kind in "iu" else np.float32)
         self.edges, vptr, vedge = edges_of(m.tri, m.n)
@@ -765,6 +778,11 @@ class SolidCore:
     def _record_close(self, rec, h: float, s: int, n: int) -> None:
         rec.dispatch(self.k["sd_react"], n, self._push(h, s, 0, n))
         rec.dispatch(self.k["sd_end"], n, self._push(h, s, 0, n))
+        if self.metal:
+            nt, nh = len(self.m.tri), len(self.m.hinge)
+            rec.dispatch(self.k["sd_yield"], nt, self._push(h, s, 0, nt, 0))
+            if nh:
+                rec.dispatch(self.k["sd_yield"], nh, self._push(h, s, 0, nh, 1))
 
     def _record_redetect(self, rec, h: float, s: int, n: int, nt: int, ne: int) -> None:
         """Contacts and bounds again, round where the solve has got to."""

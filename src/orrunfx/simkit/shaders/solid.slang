@@ -54,9 +54,11 @@ struct Solid
     int* tri;          // 3 per triangle
     float* tri_p;      // 8 per triangle: Dm^-1 (4), area, mu, lambda, damping
     float* tri_lock;   // 2 per triangle: the most it stretches in any direction (1 = its own size), and how hard it stops there [N/m] (0: never)
+    float* tri_m;      // 4 per triangle of metal: what it yields at [N/m] (0: not metal), how much more per unit of lasting stretch, that so far, pad
     int* hinge;        // 4 per hinge: opposite 0, opposite 1, edge start, edge end
     float* hinge_p;    // 4 per hinge: rest angle, rest length, stiffness, damping
-    float* hinge_q;    // 6 per hinge: quadratic bending (Bergou 2006) cot weights K (4, hinge order), c = D / (A0 + A1), beta [s];
+    float* hinge_q;    // 6 per hinge, c = 0: share of its stiffness lost past an angle, that angle, 1 = metal (the fold stays), folded so far;
+                       // else quadratic bending (Bergou 2006) cot weights K (4, hinge order), c = D / (A0 + A1), beta [s];
                        // with c = 0 the first two are buckling: the share of the stiffness lost past an angle, and that angle
     int* tet;          // 4 per tet
     float* tet_p;      // 13 per tet: Dm^-1 (9, row major), rest volume, mu, lambda, damping
@@ -237,6 +239,84 @@ bool locked(float* q, float3 f0, float3 f1, out float2 v, out float3 u, out floa
     return true;
 }
 
+// Metal in its own plane: linear elastic in the principal stretches, and past its yield stress (von Mises, plane stress) it
+// flows. The yielding is part of the energy (Simo and Hughes 1998, 3.3), so a hit feels the metal give within the same solve;
+// sd_yield makes it last. Per unit of rest area, stresses in N/m.
+struct Metal
+{
+    float2 v;          // the first principal direction in the sheet; the second is (-v.y, v.x)
+    float3 u0, u1, n;  // both in space, and the normal
+    float2 s;          // the principal stretches
+    float2 t;          // the stresses along them
+    float on, off;     // how stiff it is along them, and one across the other
+    float e;           // energy
+    float flow;        // lasting stretch this step adds
+};
+
+Metal metal_at(float* p, float* q, float3 f0, float3 f1)
+{
+    Metal m;
+    // C - 1, so that the small strains of metal keep their digits
+    float a = dot(f0, f0) - 1.0, b = dot(f0, f1), c = dot(f1, f1) - 1.0;
+    float half = 0.5 * (a - c), root = sqrt(half * half + b * b), mid = 0.5 * (a + c);
+    m.v = root > 1e-9 ? normalize(half >= 0.0 ? float2(half + root, b) : float2(b, root - half)) : float2(1.0, 0.0);
+    m.s = sqrt(max(float2(mid + root, mid - root) + 1.0, float2(1e-6)));
+    float2 st = (float2(mid + root, mid - root)) / (m.s + 1.0);  // stretch - 1
+    m.u0 = (m.v.x * f0 + m.v.y * f1) / m.s.x;
+    m.u1 = (-m.v.y * f0 + m.v.x * f1) / m.s.y;
+    m.n = cross(m.u0, m.u1);
+    // sum and difference of the principal values come apart: stiffness 2 (mu + lambda) and 2 mu
+    float kp = 2.0 * (p[5] + p[6]), kq = 2.0 * p[5];
+    const float R = 0.70710678;
+    float tp = kp * R * (st.x + st.y), tq = kq * R * (st.x - st.y);
+    float y0 = q[0] + q[1] * q[2], g = 0.0, ep = 0.0;
+    float xp = kp, xq = kq;  // stress over strain, not its slope: see fold_moment
+    if (0.5 * tp * tp + 1.5 * tq * tq > y0 * y0)
+    {
+        // how far it flows (g): the stress comes back onto the yield surface, which grows as it hardens. Newton on
+        // sqrt(phi) - y, nearly straight in g
+        for (int it = 0; it < 12; it++)
+        {
+            float dp = 1.0 + g * kp / 3.0, dq = 1.0 + g * kq;
+            float sp = tp / dp, sq = tq / dq;
+            float phi = sqrt(0.5 * sp * sp + 1.5 * sq * sq);  // von Mises stress
+            float dphi = -(0.5 * sp * sp * kp / 3.0 / dp + 1.5 * sq * sq * kq / dq) / max(phi, 1e-20);
+            float miss = phi - (y0 + q[1] * (2.0 / 3.0) * g * phi);
+            float slope = dphi * (1.0 - q[1] * (2.0 / 3.0) * g) - q[1] * (2.0 / 3.0) * phi;
+            float d = miss / min(slope, -1e-20);
+            g = max(g - d, 0.0);
+            if (abs(d) <= 1e-6 * g) break;
+        }
+        tp /= 1.0 + g * kp / 3.0;
+        tq /= 1.0 + g * kq;
+        float phi = sqrt(0.5 * tp * tp + 1.5 * tq * tq);
+        ep = (2.0 / 3.0) * g * phi;
+        xp = 1.0 / (1.0 / kp + g / 3.0);
+        xq = 1.0 / (1.0 / kq + g);
+    }
+    m.t = float2(tp + tq, tp - tq) * R;
+    m.on = 0.5 * (xp + xq);
+    m.off = 0.5 * (xp - xq);
+    m.e = 0.5 * (tp * tp / kp + tq * tq / kq) + y0 * ep + 0.5 * q[1] * ep * ep;
+    m.flow = ep;
+    return m;
+}
+
+// its Hessian applied to dF = [a0 a1], without the parts that would push it over (compressed sheets buckle)
+void metal_hf(Metal m, float3 a0, float3 a1, out float3 r0, out float3 r1)
+{
+    float3 w0 = m.v.x * a0 + m.v.y * a1, w1 = -m.v.y * a0 + m.v.x * a1;
+    float d00 = dot(m.u0, w0), d11 = dot(m.u1, w1), d10 = dot(m.u1, w0), d01 = dot(m.u0, w1);
+    float gap = m.s.x - m.s.y;
+    float skewed = gap > 1e-5 ? (m.t.x - m.t.y) / gap : m.on - m.off;
+    float turn = max((m.t.x + m.t.y) / (m.s.x + m.s.y), 0.0);
+    float sy = 0.5 * max(skewed, 0.0) * (d10 + d01), an = 0.5 * turn * (d10 - d01);
+    float3 g0 = (m.on * d00 + m.off * d11) * m.u0 + (sy + an) * m.u1 + max(m.t.x / m.s.x, 0.0) * dot(m.n, w0) * m.n;
+    float3 g1 = (m.off * d00 + m.on * d11) * m.u1 + (sy - an) * m.u0 + max(m.t.y / m.s.y, 0.0) * dot(m.n, w1) * m.n;
+    r0 = m.v.x * g0 - m.v.y * g1;
+    r1 = m.v.y * g0 + m.v.x * g1;
+}
+
 void membrane(Solid* s, int t, int o, float h, inout float3 f, inout float3x3 H)
 {
     int v0 = s.tri[3 * t], v1 = s.tri[3 * t + 1], v2 = s.tri[3 * t + 2];
@@ -267,6 +347,18 @@ void membrane(Solid* s, int t, int o, float h, inout float3 f, inout float3x3 H)
     float3 dJ = g0 * d0 + g1 * d1;
     float3 w = f1 * d0 - f0 * d1;
     float3x3 hess = eye3(mu * (d0 * d0 + d1 * d1) + r * dot(w, w)) + c1 * outer(dJ, dJ) - r * outer(w, w);
+    if (s.tri_m[4 * t] > 0.0)
+    {
+        Metal m = metal_at(p, s.tri_m + 4 * t, f0, f1);
+        float2 d = float2(m.v.x * d0 + m.v.y * d1, -m.v.y * d0 + m.v.x * d1);
+        force = -(m.t.x * d.x * m.u0 + m.t.y * d.y * m.u1);
+        for (int c = 0; c < 3; c++)
+        {
+            float3 ax = float3(c == 0 ? 1.0 : 0.0, c == 1 ? 1.0 : 0.0, c == 2 ? 1.0 : 0.0), r0, r1;
+            metal_hf(m, d0 * ax, d1 * ax, r0, r1);
+            hess[c] = d0 * r0 + d1 * r1;
+        }
+    }
     float2 lv;
     float3 lu;
     float ll, lT;
@@ -318,13 +410,16 @@ float hinge_angle(float3 x0, float3 x1, float3 x2, float3 x3, out bool ok)
 // Returns the moment; k becomes the stiffness it bends on with, e the energy
 float fold_moment(float* q, float d, inout float k, out float e)
 {
+    if (q[2] > 0.0) d -= 6.283185307179586 * round(d / 6.283185307179586);  // metal folded nearly shut
     float past = abs(d) - q[1];
     e = 0.5 * k * d * d;
     float m = k * d;
     if (q[0] <= 0.0 || past <= 0.0) return m;
     e -= 0.5 * k * q[0] * past * past;
     m -= k * q[0] * past * sign(d);
-    k *= 1.0 - q[0];
+    // Metal that yields has next to no slope: a first guess that lands past the yield point would find nothing to bring it back,
+    // and the fold would stay. Moment over angle always does.
+    k = q[2] > 0.0 ? m / d : k * (1.0 - q[0]);
     return m;
 }
 
@@ -1868,6 +1963,49 @@ void sd_end(uint3 tid: SV_DispatchThreadID)
     }
 }
 
+// end of substep: metal that gave keeps its new shape (iter 0: triangles, 1: folds)
+[shader("compute")][numthreads(64, 1, 1)]
+void sd_yield(uint3 tid: SV_DispatchThreadID)
+{
+    int e = int(tid.x);
+    if (e >= pc.count) return;
+    Solid* s = pc.s;
+    if (pc.iter == 0)
+    {
+        float* q = s.tri_m + 4 * e;
+        if (q[0] <= 0.0) return;
+        float* p = s.tri_p + 8 * e;
+        float3 x0 = ld(s.x, s.tri[3 * e]);
+        float3 x01 = ld(s.x, s.tri[3 * e + 1]) - x0, x02 = ld(s.x, s.tri[3 * e + 2]) - x0;
+        Metal m = metal_at(p, q, x01 * p[0] + x02 * p[2], x01 * p[1] + x02 * p[3]);
+        if (m.flow <= 0.0) return;
+        // the rest shape moves so that what stretch is left gives just the stress it holds
+        float mu = p[5], lm = p[6], det = 4.0 * mu * (mu + lm);
+        float2 el = 1.0 + float2((2.0 * mu + lm) * m.t.x - lm * m.t.y, (2.0 * mu + lm) * m.t.y - lm * m.t.x) / det;
+        float2 g = el / m.s;
+        float a = g.x * m.v.x * m.v.x + g.y * m.v.y * m.v.y, b = (g.x - g.y) * m.v.x * m.v.y;
+        float c = g.x * m.v.y * m.v.y + g.y * m.v.x * m.v.x;
+        float4 D = float4(p[0], p[1], p[2], p[3]);
+        p[0] = D.x * a + D.y * b;
+        p[1] = D.x * b + D.y * c;
+        p[2] = D.z * a + D.w * b;
+        p[3] = D.z * b + D.w * c;
+        q[2] += m.flow;
+        return;
+    }
+    float* q = s.hinge_q + 6 * e;
+    if (q[4] > 0.0 || q[2] <= 0.0 || s.hinge[4 * e] < 0 || s.hinge[4 * e + 1] < 0) return;
+    float* p = s.hinge_p + 4 * e;
+    bool ok;
+    float d = hinge_angle(ld(s.x, s.hinge[4 * e]), ld(s.x, s.hinge[4 * e + 1]), ld(s.x, s.hinge[4 * e + 2]), ld(s.x, s.hinge[4 * e + 3]), ok) - p[0];
+    d -= 6.283185307179586 * round(d / 6.283185307179586);
+    float past = abs(d) - q[1];
+    if (!ok || past <= 0.0) return;
+    p[0] += q[0] * past * sign(d);
+    q[1] += (1.0 - q[0]) * past;
+    q[3] += q[0] * past;
+}
+
 // reactions on analytic colliders: the contact force each vertex felt, given back to the shape (equal, opposite)
 // what one vertex gives back to a body of another solver is capped at the contact's linear-penalty force at full
 // depth (k r, x2): a vertex squeezed between that body and something fixed (a crate landing on cloth on the floor)
@@ -2267,6 +2405,19 @@ void nt_tri(uint3 tid: SV_DispatchThreadID)
     float3 lu;
     float ll, lT;
     bool lock = locked(s.tri_lock + 2 * e, f0, f1, lv, lu, ll, lT);
+    if (s.tri_m[4 * e] > 0.0)  // convex as it is built
+    {
+        Metal m = metal_at(p, s.tri_m + 4 * e, f0, f1);
+        float* mh = s.tri_h + 21 * e;
+        for (int c = 0; c < 6; c++)
+        {
+            float3 a0 = float3(0.0), a1 = float3(0.0), r0, r1;
+            if (c < 3) a0[c] = 1.0; else a1[c - 3] = 1.0;
+            metal_hf(m, a0, a1, r0, r1);
+            for (int r = 0; r <= c; r++) mh[sym6(r, c)] = r < 3 ? r0[r] : r1[r - 3];
+        }
+        return;
+    }
     float A[6][6];
     float V[6][6];
     for (int c = 0; c < 6; c++)
@@ -2732,6 +2883,7 @@ float vertex_energy(Solid* s, int v, float* X, bool start)
             float mu = p[5], lnh = p[6] + p[5];
             float al = 1.0 + mu / (sign(lnh) * max(abs(lnh), 1e-6));
             float psi = 0.5 * mu * (dot(f0, f0) + dot(f1, f1) - 2.0) + 0.5 * lnh * (J - al) * (J - al);
+            if (s.tri_m[4 * el] > 0.0) psi = metal_at(p, s.tri_m + 4 * el, f0, f1).e;
             float2 lv;
             float3 lu;
             float ll, lT;

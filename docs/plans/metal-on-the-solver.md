@@ -35,3 +35,12 @@ The same marks as today, on the new solver, with none loosened:
 
 ## Order
 Measure the old engine (times and shapes) and keep the numbers; blade stiffness; lasting bends; welds and rams; bolts; tearing; switch and delete.
+
+## Measured
+Steel held at one end, straight in the new solver, on a processor (8 small steps a frame, 4 Newton steps; mean sag over 6 frames against beam theory):
+| | theory | 40 to 200 CG rounds, no coarse level | 100 rounds, 64 coarse nodes |
+|---|---|---|---|
+| blade, 0.72 m, 6 mm | 3.34 mm | 116 to 12 mm | 3.26 mm |
+| strip, 0.5 m, 2 mm | 5.42 mm | 104 to 7.8 mm | 6.38 mm |
+
+So metal needs the coarse level on, and then no more small steps than cloth. The old engine takes 6,144 a frame for the blade.
