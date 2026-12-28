@@ -63,7 +63,7 @@ def test_a_big_card_is_cut_coarser_and_a_clear_one_is_gone(brow, tmp_path):
 
 
 def test_the_moving_view_draws_the_cut_card_and_the_film_the_whole(brow):
-    pytest.importorskip("slangpy")
+    pytest.importorskip("orrunrender")
     from orrunrender.scene import Camera, Scene
     from orrunrender.slang.film_preview import _drawn
     from orrunrender.slang.renderer import core_scene
@@ -86,7 +86,7 @@ def test_the_moving_view_draws_the_cut_card_and_the_film_the_whole(brow):
 @pytest.mark.parametrize("view", [False, True])
 def test_a_built_shot_has_the_card_whole_and_cut_out_for_the_view(brow, monkeypatch, view):
     """Through all of ``build_scene``, which gives the card its graph and says that its holes are only known there."""
-    pytest.importorskip("slangpy")
+    pytest.importorskip("orrunrender")
     from dataclasses import replace
 
     from orrunrender.slang.renderer import core_scene

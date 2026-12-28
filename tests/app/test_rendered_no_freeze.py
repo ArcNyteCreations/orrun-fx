@@ -460,10 +460,8 @@ def test_a_failed_first_compile_says_why_and_is_tried_again(vk_app, monkeypatch)
 
 def _rising(monkeypatch, steps: int):
     """A RenderedView whose renderers take ``steps`` looks to be ready, and all of those it made."""
-    pytest.importorskip("slangpy")
+    import sys
     from types import SimpleNamespace as NS
-
-    from orrunrender.slang import viewport as SV
 
     from orrunfx.app.vk import rendered as RD
 
@@ -493,7 +491,9 @@ def _rising(monkeypatch, steps: int):
         set_view = set_grade = retile = lambda self, *_a, **_k: None
         film_busy = lambda self: False  # noqa: E731
 
-    monkeypatch.setattr(SV, "SlangViewport", Slow)
+    for name in ("orrunrender", "orrunrender.slang"):  # (the main suite has no renderer, and these need none)
+        monkeypatch.setitem(sys.modules, name, NS(__path__=[]))
+    monkeypatch.setitem(sys.modules, "orrunrender.slang.viewport", NS(SlangViewport=Slow))
     monkeypatch.setattr(RD, "scene_camera", lambda camera, *_a: camera)
     monkeypatch.setattr(RD, "_camera_of", lambda viewport, *_a: viewport.camera)
     monkeypatch.setattr(RD, "grade_of", lambda *_a: (0.0, ()))
