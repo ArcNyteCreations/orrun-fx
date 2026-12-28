@@ -883,6 +883,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._trace(lv, self.object_rgb(lv.node, _rgb("geo.display")), "geo")
         return live is not None
 
+    parts_look: Any = None  # Parts mode's: what is seen through, lifted off or swung open
+    parts_core: Any = None  # and the hull behind the parts (a LiveField)
     _place: Any = None  # where the store being traced stands, for a part of an assembly
 
     def _trace(self, live, display, kind: str, look=None) -> None:
@@ -918,10 +920,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def _trace_parts(self, live, display, kind: str) -> None:
         """An assembly's solids one by one, each at its place, in its material's colour."""
-        look = getattr(self, "parts_look", None)  # the Parts tools': what is picked, seen through or pulled apart
+        look = self.parts_look
         for part in live.pieces:
-            for M, owner in zip(part.places, part.owners, strict=True):
-                got = look(owner, part.kind, part.colour) if look is not None else (part.colour, None)
+            for M, who in zip(part.places, part.owners, strict=True):
+                got = look(who, part.kind, part.colour) if look is not None else (part.colour, None)
                 if got is None:
                     continue
                 rgb, move = got if self._alone is None else (display, got[1])  # the outline's mask is one white
@@ -930,6 +932,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     self._trace(part.live, rgb, kind)
                 finally:
                     self._place = None
+        if self.parts_core is not None and self._alone is None and self.shading not in ("wire", "xray"):
+            from ..parts_mode import CORE_RGB
+
+            self._trace(self.parts_core, CORE_RGB, kind)
 
     def mpm_lives(self) -> list:
         """[(LiveField, colour)] of each shown MPM body's surface (sand, snow, mud as bricks), packed once per frame."""

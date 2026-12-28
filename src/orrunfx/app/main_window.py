@@ -105,6 +105,7 @@ from ..character.acting_commands import ACT_EDITS
 from ..character.anim_tools import REST, TOOL_COMMANDS, TOOL_READS
 from ..character.control_commands import CONTROL_COMMANDS, CONTROL_READS
 from ..character.skin_commands import SKIN_EDITS, SKIN_READS
+from ..assembly.commands import PARTS_COMMANDS, PARTS_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..rig.part_commands import RIG_PART_COMMANDS
 from ..vehicle.commands import VEHICLE_COMMANDS, VEHICLE_READS
@@ -934,6 +935,10 @@ class MainWindow(QMainWindow):
 
         self.village_mode = VillageMode(self)  # Village mode: single buildings picked, moved and changed in the shot
         self.village_mode.attach()
+        from .parts_mode import PartsMode
+
+        self.parts_mode = PartsMode(self)  # Parts mode: panels, bolts, ribs and hinges built on a hull
+        self.parts_mode.attach()
         from .crack_mode import CrackMode
 
         self.crack_mode = CrackMode(self)  # Crack mode: draw where a breakable breaks
@@ -6589,6 +6594,13 @@ class MainWindow(QMainWindow):
             self.village_mode.on_done(name, result)
         if name in ("crack_along", "undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
             self.crack_mode.on_done(name, result)
+        if name in PARTS_COMMANDS and name not in PARTS_READS:
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            self._scene_changed(self.slider.value())
+        if name in PARTS_COMMANDS or name in ("undo", "redo", "set_node_param", "delete_node", "connect", "disconnect", "load_scene", "new_scene"):
+            self.parts_mode.on_done(name, result)
         if name in PLANT_COMMANDS and name not in PLANT_READS or name in VILLAGE_COMMANDS and name not in VILLAGE_READS:  # plants, villages, own maps and what was drawn on the land
             self._refresh_scene()
             self._update_undo_buttons()
@@ -6790,6 +6802,8 @@ class MainWindow(QMainWindow):
             self.plant_mode.on_failed(message)
         if message.startswith("building_change:"):
             self.village_mode.on_failed(message)
+        if message.split(":", 1)[0] in PARTS_COMMANDS:
+            self.parts_mode.on_failed(message)
         if message.startswith("crack_along:"):
             self.crack_mode.on_failed(message)
         if message.startswith("terrain_start:"):
@@ -10873,6 +10887,9 @@ class MainWindow(QMainWindow):
             from .plant_draw import PlantBox
 
             self.plant_mode.panel = PlantBox(self.viewport, self.plant_mode, self.stage)
+            from .parts_box import PartsBox
+
+            self.parts_mode.panel = PartsBox(self.viewport, self.parts_mode, self.stage)
             from .village_mode import VillageBox
 
             self.village_mode.panel = VillageBox(self.viewport, self.village_mode, self.stage)
@@ -10882,7 +10899,7 @@ class MainWindow(QMainWindow):
 
             self.paint_mode.panel = PaintPanel(self.viewport, self.paint_mode, self.stage)
             for box in (self.edit_panel, self.sculpt_panel, self.rig_panel, self.curve_mode.panel, self.retopo_mode.panel,
-                        self.paint_mode.panel, self.land_mode.panel, self.plant_mode.panel, self.village_mode.panel):  # a mode's settings are the sidebar's Tool page, never a card on the shot
+                        self.paint_mode.panel, self.land_mode.panel, self.plant_mode.panel, self.village_mode.panel, self.parts_mode.panel):  # a mode's settings are the sidebar's Tool page, never a card on the shot
                 self.stage.sidebar.adopt(box)
             self.stage.on_mode = self.edit_mode.set_mode
             self.viewport.on_hover = self._stage_hover

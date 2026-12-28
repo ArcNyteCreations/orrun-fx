@@ -218,7 +218,11 @@ def repair(b: Build, f: dict) -> None:
         i, j = _facing(b, k, f["other"])
         E.align(b, k, i, *E.plane(b, f["other"], j))
     elif kind == "not held":
-        E.ring(b, k)
+        try:
+            E.ring(b, k)
+        except S.AssemblyError:  # nothing behind it yet: its ribs too
+            E.ribs_behind(b, [k])
+            E.ring(Build(b.hull, a), k)
     elif kind == "swing":
         p = b.panels[k]
         p["hinge"]["limit"] = max(1.0, float(f["limit"]))

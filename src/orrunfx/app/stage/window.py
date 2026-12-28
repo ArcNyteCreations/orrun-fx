@@ -61,6 +61,8 @@ class Verb:
 # by their mode and their bench (stage/bench.py).
 VERBS: tuple[Verb, ...] = (
     Verb("Model", "Layout", "Build the scene: Add puts objects in; select one to see its settings", group="Modeling"),
+    Verb("Parts", "Layout", "Build from real parts on a hull: panels with a thickness and set gaps, bolts that cut their own holes, "
+                            "ribs, hinges and a fit check", group="Parts", mode="parts"),
     Verb("Sculpt", "Layout", "Sculpt mode: brushes on any field, tissues on a Character Body  (F radius, Shift+F "
                              "strength, Ctrl inverts, Shift smooths)", group="Sculpting", mode="sculpt"),
     Verb("Paint", "Layout", "Paint mode: brushes, layers, folders and smart materials on any field  (E eraser, "
@@ -88,7 +90,7 @@ VERBS: tuple[Verb, ...] = (
          ("Timeline",), "Rendering"),
 )
 # the workspaces along the top, in Blender's order and in whole words
-GROUPS = ("Layout", "Modeling", "Sculpting", "Texturing", "Rigging", "Animation", "Simulation", "World", "Rendering")
+GROUPS = ("Layout", "Modeling", "Parts", "Sculpting", "Texturing", "Rigging", "Animation", "Simulation", "World", "Rendering")
 TAB_LEAD = {"Simulation": "Simulate", "Rendering": "Render"}  # the verb a tab opens first, where it is not its first one
 
 # Drawers: name -> (side, what it holds). Their keys are rows in keymap.py. "side" is a tab of the right sidebar;
@@ -153,7 +155,7 @@ LOW_LEAST = 420  # px each of two panels in the bottom arm keeps: room for the t
 PAD = 6  # px from the L's outline to its controls: the rim (3 px) and a little air
 
 # leg icons at small widths (Blender's GPL set, icons.py); every icon button keeps its word as its name
-VERB_ICONS = {"Model": "mesh_cube", "Sculpt": "sculptmode_hlt", "Dress": "mod_cloth", "Groom": "outliner_data_curve",
+VERB_ICONS = {"Model": "mesh_cube", "Parts": "parts_panel", "Sculpt": "sculptmode_hlt", "Dress": "mod_cloth", "Groom": "outliner_data_curve",
               "Rig": "armature_data", "Animate": "keyframe_hlt", "Simulate": "physics", "Paint": "tpaint_hlt",
               "Light": "radiobut_on", "Render": "render_animation", "Terrain": "mesh_grid", "Layout": "outliner",
               "Muscles": "mod_simpledeform", "Pose": "pose_hlt"}
@@ -628,6 +630,7 @@ MODE_ROW = (
                               "strength, Ctrl inverts, Shift smooths)"),
     ("paint", "Paint Mode", "Paint mode: brushes, layers, folders and smart materials on any field  (E eraser, I pick "
                             "colour, F radius, X mirror)"),
+    ("parts", "Parts Mode", "Parts mode: panels, bolts, ribs and hinges that fit, on a hull  (P panel, K split, F bolt, R rib, H hinge, C check)"),
     ("rig", "Rig Mode", "Rig mode: hinges, pistons and gears on the parts; drag to pose, I to key, P for physical"),
     ("curve", "Curve Mode", "Curve mode: click points of a Field Spline, drag points and handles; E extrude, C close"),
     ("retopo", "Retopo Mode", "Retopo mode: four clicks on the surface make a quad; R relax, M mirror, U UV layout"),
