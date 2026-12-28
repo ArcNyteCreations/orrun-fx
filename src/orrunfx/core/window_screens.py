@@ -74,19 +74,41 @@ def dashes(P, on: float, off: float, shift: float, closed: bool = False) -> list
 def _noise(x: np.ndarray, seed: int) -> np.ndarray:
     """Smooth random values from -1 to 1, one new one at every whole number."""
     i = np.floor(x).astype(np.int64)
-    lo, hi = int(np.min(i)), int(np.max(i)) + 2
-    v = np.array([2.0 * X._rand("noise", seed, k) - 1.0 for k in range(lo, hi)])
+    each, of = np.unique(np.r_[i, i + 1], return_inverse=True)
+    v = np.array([2.0 * X._rand("noise", seed, int(k)) - 1.0 for k in each])[of]
     f = x - i
     f = f * f * (3.0 - 2.0 * f)
-    return v[i - lo] * (1.0 - f) + v[i - lo + 1] * f
+    return v[: len(i)] * (1.0 - f) + v[len(i) :] * f
+
+
+def _turns(d: dict, t: np.ndarray) -> np.ndarray:
+    """How many times the signal has come round at times ``t``: with a keyed rate, what it adds up to."""
+    hz, past = max(d["rate"], 0.0) / 60.0, d.get("past")
+    if not past:
+        return t * hz
+    at = np.asarray(past["at"])
+    return np.interp(t, at, past["turns"]) + np.minimum(t - at[0], 0.0) * past["rate"][0] / 60.0
+
+
+def _when(d: dict, x: np.ndarray) -> np.ndarray:
+    """The times at which the signal has come round ``x`` times."""
+    hz, past = max(d["rate"], 0.0) / 60.0, d.get("past")
+    if not past:
+        return x / hz if hz > 0 else np.full(np.shape(x), np.inf)
+    got = np.interp(x, past["turns"], past["at"])
+    first = max(past["rate"][0], 1e-9) / 60.0
+    return got + np.minimum(x - past["turns"][0], 0.0) / first
+
+
+def _was(d: dict, name: str, t: np.ndarray):
+    return np.interp(t, d["past"]["at"], d["past"][name]) if d.get("past") else d[name]
 
 
 def signal(d: dict, t: np.ndarray) -> np.ndarray:
     """What a graph shows at times ``t`` [s]."""
-    kind, amount, seed = d["signal"], d["amount"], int(d["seed"])
-    hz = max(d["rate"], 0.0) / 60.0
-    y = d["value"] + d["drift"] * t / 60.0
-    x = t * hz
+    kind, amount, seed = d["signal"], _was(d, "amount", t), int(d["seed"])
+    y = _was(d, "value", t) + d["drift"] * t / 60.0
+    x = _turns(d, t)
     if kind == "wave":
         y = y + amount * np.sin(2.0 * np.pi * x)
     elif kind == "noise":
@@ -94,11 +116,10 @@ def signal(d: dict, t: np.ndarray) -> np.ndarray:
     elif kind == "breath":
         f = x - np.floor(x)
         y = y + amount * np.where(f < 0.4, 0.5 - 0.5 * np.cos(np.pi * f / 0.4), (0.5 + 0.5 * np.cos(np.pi * np.minimum((f - 0.4) / 0.45, 1.0))))
-    elif kind == "heartbeat" and hz > 0:
-        takes = min(BEAT_TAKES, 1.0 / hz)
+    elif kind == "heartbeat":
         beat = np.floor(x)
         each, of = np.unique(beat, return_inverse=True)
-        s = ((x - beat) - _late(d, each)[of]) / hz / takes  # through this beat, from 0
+        s = ((x - beat) - _late(d, each)[of]) / _share(d, beat)  # through this beat, from 0
         y = y + amount * sum(h * np.exp(-0.5 * ((s - at) / w) ** 2) for at, w, h in BEAT)
     elif kind == "typed" and d["numbers"]:
         v = np.asarray(d["numbers"], float)
@@ -107,23 +128,40 @@ def signal(d: dict, t: np.ndarray) -> np.ndarray:
         i = k.astype(np.int64) % n
         y = y + amount * (v[i] * (1.0 - (k - np.floor(k))) + v[(i + 1) % n] * (k - np.floor(k)))
     if d["rough"]:
-        y = y + 0.12 * d["rough"] * (abs(amount) or 1.0) * _noise(t * max(6.0, 6.0 * hz), seed + 1)
+        y = y + 0.12 * d["rough"] * np.where(amount == 0.0, 1.0, np.abs(amount)) * _noise(np.maximum(t, 0.0) * 6.0 if d.get("past") else t * max(6.0, d["rate"] / 10.0), seed + 1)
     return y
+
+
+def _share(d: dict, beat: np.ndarray) -> np.ndarray:
+    """How much of the time between two heartbeats one takes."""
+    hz = _was(d, "rate", _when(d, beat)) / 60.0 if d.get("past") else d["rate"] / 60.0
+    return np.clip(BEAT_TAKES * np.broadcast_to(hz, beat.shape), 1e-6, 1.0)
 
 
 def _late(d: dict, beat: np.ndarray) -> np.ndarray:
     """How much later each heartbeat comes, as a share of the time between two."""
-    return 0.35 * d["rough"] * np.array([X._rand("beat", int(d["seed"]), int(k)) for k in beat])
+    room = np.minimum(0.35 * d["rough"], 1.0 - 0.7 * _share(d, beat))  # (the whole beat fits)
+    return room * np.array([X._rand("beat", int(d["seed"]), int(k)) for k in beat])
 
 
 def _beats(d: dict, a: float, b: float) -> np.ndarray:
     """Moments from ``a`` to ``b`` at which a heartbeat has its corners: a tip is far shorter than the time between two."""
-    hz = d["rate"] / 60.0
-    if hz <= 0 or (b - a) * hz > MOST:
+    first, last = _turns(d, np.array([a, b]))
+    if last - first > MOST or last <= first:
         return np.zeros(0)
-    beat = np.arange(np.floor(a * hz) - 1, np.floor(b * hz) + 1)
+    beat = np.arange(np.floor(first) - 1, np.floor(last) + 1)
     at = np.unique(np.concatenate([m + w * np.linspace(-3.0, 3.0, 13) for m, w, _h in BEAT]))
-    t = ((beat + _late(d, beat)) / hz)[:, None] + at * min(BEAT_TAKES, 1.0 / hz)
+    t = _when(d, (beat + _late(d, beat))[:, None] + at * _share(d, beat)[:, None])
+    return t[(t > a) & (t < b)]
+
+
+def _typed(d: dict, a: float, b: float) -> np.ndarray:
+    """Moments from ``a`` to ``b`` at which a typed number is reached, so that none is passed over."""
+    n = len(d["numbers"])
+    first, last = _turns(d, np.array([a, b])) * n
+    if not n or last - first > 4 * SAMPLES[1] or last <= first:
+        return np.zeros(0)
+    t = _when(d, np.arange(np.ceil(first), np.floor(last) + 1) / n)
     return t[(t > a) & (t < b)]
 
 
@@ -155,18 +193,23 @@ class GraphPart(X.Part):
         t = np.r_[t1 - span, np.arange(np.ceil((t1 - span) / dt + 1e-6), np.floor(t1 / dt - 1e-6) + 1) * dt, t1]  # (the same moments from frame to frame, so it slides and doesn't shimmer)
         if d["signal"] == "heartbeat":
             t = np.unique(np.r_[t, _beats(d, t1 - span, t1)])
+        elif d["signal"] == "typed":
+            t = np.unique(np.r_[t, _typed(d, t1 - span, t1)])
         v = signal(d, t)
         top = y - self.row
         at_x = lambda s: wide * (s - (t1 - span)) / span  # noqa: E731
         at_y = lambda w: -self.plot * (1.0 - np.clip((np.asarray(w, float) - lo) / (hi - lo), 0.0, 1.0))  # noqa: E731
         low, high = (d["low"], d["top"]) if d["marks"] else (-np.inf, np.inf)
         out_of = (v < low) | (v > high)
-        now = d["value"] + d["drift"] * t1 / 60.0
+        now = float(signal({**d, "rough": 0.0}, np.array([t1]))[0]) if d["signal"] == "typed" else d["value"] + d["drift"] * t1 / 60.0
         wrong = now < low or now > high
         if self.row:
             room = 0.0
             if d["show"]:
-                w = X.words(st, f"{now:,.{d['decimals']}f}" + (f" {d['unit']}" if d["unit"] else ""), 0.0, d["size"], bold=True)
+                said = f"{now:,.{d['decimals']}f}" + (f" {d['unit']}" if d["unit"] else "")
+                w = X.words(st, said, 0.0, d["size"], bold=True)
+                if w.wide > wide:
+                    w = X.words(st, said, 0.0, d["size"] * wide / w.wide, bold=True)
                 room = w.wide + 0.4 * st.size
                 X.write(out, st, w, x + wide - w.wide, y, "bad" if wrong else d["colour"], d["own"], come, "fade", part="graph")
             if d["label"]:
@@ -243,20 +286,21 @@ class LogPart(X.Part):
         since = (gone - last) * every  # s since the newest came
         slide = min(1.0, since / min(0.2, 0.5 * every))
         slide = 1.0 - (1.0 - slide) ** 3
+        there = last <= int(d["before"])  # what is there at the start has come long ago
+        if there:
+            slide = 1.0
         size = d["size"] * self.fit
         for i in range(max(0, last - seen - 1), last):
             if i >= many and not d["again"]:
                 continue
             place = last - i  # 1: the newest
-            up = place - 1.0 + slide  # lines above the foot, while it moves up
-            if up > seen + 1e-9:
-                continue
+            up = min(max(place - 1.0 + slide, 1.0), seen)  # lines above the foot, while it moves up; none leaves the log's room
             row = self.rows[i % many]
             role = SIGNS.get(row[0], d["colour"])
             row = row[1:].strip() if row[0] in SIGNS else row
             newest = place == 1
-            edge = float(np.clip(seen + 1.0 - up, 0.0, 1.0)) if up > seen else 1.0
-            level = u * edge * (1.0 if newest else 1.0 - 0.6 * (place - 1) / max(seen - 1, 1)) * (slide if newest else 1.0)
+            edge = max(1.0 - 2.0 * slide, 0.0) if place > seen else 1.0  # (gone before the next is in its place)
+            level = u * edge * (1.0 if newest else max(1.0 - 0.6 * (place - 1) / max(seen - 1, 1), 0.4)) * (max(2.0 * slide - 1.0, 0.0) if newest else 1.0)
             if level <= 0.0:
                 continue
             top = y - self.high + up * self.step
@@ -267,8 +311,40 @@ class LogPart(X.Part):
             for j, c in enumerate(cells):
                 w = X.words(st, c, 0.0, size)
                 left = x + self.mark * self.fit if j == 0 else x + self.wide - sum(X.words(st, q, 0.0, size).wide + self.gap * self.fit for q in cells[j:]) + self.gap * self.fit
-                share = min(1.0, since / max(min(0.6, 0.8 * every), 1e-6)) if newest and d["types"] else 1.0
+                share = min(1.0, since / max(min(0.6, 0.8 * every), 1e-6)) if newest and d["types"] and not there else 1.0
                 X.write(out, st, w, left, top - 0.5 * (self.step - w.high), role, d["own"], share, "letters", level, "log", halo=None if newest else 0.0)
+
+
+def inside(P: np.ndarray, room, closed: bool = False) -> list[tuple[float, np.ndarray, bool]]:
+    """The pieces of a line that lie in a box from 0, 0 to ``room``: how far along each begins, its points, whether it closes."""
+    P, room = np.asarray(P, float), np.asarray(room, float)
+    if ((P >= 0.0) & (P <= room)).all():
+        return [(0.0, P, closed)]
+    if closed:
+        P = np.concatenate([P, P[:1]])
+    got: list = []
+    far = 0.0
+    for a, b in zip(P[:-1], P[1:], strict=True):
+        way = b - a
+        lo, hi = 0.0, 1.0
+        for k in (0, 1):
+            if way[k] == 0.0:
+                if not 0.0 <= a[k] <= room[k]:
+                    hi = -1.0
+            else:
+                s = sorted((-a[k] / way[k], (room[k] - a[k]) / way[k]))
+                lo, hi = max(lo, s[0]), min(hi, s[1])
+        long = float(np.linalg.norm(way))
+        if hi > lo:
+            if lo == 0.0 and got and got[-1][2]:
+                got[-1][1].append(a + way * hi)
+            else:
+                got.append([far + lo * long, [a + way * lo, a + way * hi], False])
+            got[-1][2] = hi == 1.0  # (the next one goes on from here)
+        elif got:
+            got[-1][2] = False
+        far += long
+    return [(s, np.clip(np.array(q), 0.0, room), False) for s, q, _on in got]
 
 
 DRAWS = {"size": 2, "line": 4, "loop": 6, "area": 6, "flow": 4, "circle": 3, "dot": 3, "text": 3, "thick": 1, "at": 0}
@@ -349,7 +425,8 @@ class DrawingPart(X.Part):
         room = np.array(self.size)
         thick, turn, shift = 1.0, np.eye(2), np.zeros(2)
         unit = d["thick"] * 0.045 * st.size
-        on = (d["time"] * d["blinks"]) % 1.0 < 0.6
+        on = d["blink"] % 1.0 < 0.6
+        box = X.rect(0.0, 0.0, room[0] * k, room[1] * k)
         n = len(self.does)
         for i, (what, role, bright, blink, v, text) in enumerate(self.does):
             if what == "thick":
@@ -364,40 +441,42 @@ class DrawingPart(X.Part):
             if level <= 0.0:
                 continue
             c = st.colour(role)
-            place = lambda P: np.clip(np.asarray(P, float).reshape(-1, 2) @ turn + shift, 0.0, room) * k  # noqa: E731, B023 - (used at once)
+            P = (np.asarray(v if what in ("line", "loop", "area", "flow") else v[:2], float).reshape(-1, 2) @ turn + shift) * k
             wide = thick * unit
             if what in ("line", "loop"):
-                P = place(v)
-                stroke(out, "text", P, wide, c, level, base, "drawing", what == "loop")
-                if st.halo > 0:
-                    stroke(out, "halo", P, wide + 0.4 * st.halo * st.size, c, 0.18 * level, base, "drawing", what == "loop")
+                for _far, q, closed in inside(P, room * k, what == "loop"):
+                    stroke(out, "text", q, wide, c, level, base, "drawing", closed)
+                    if st.halo > 0:
+                        stroke(out, "halo", q, wide + 0.4 * st.halo * st.size, c, 0.18 * level, base, "drawing", closed)
             elif what == "area":
-                P = place(v)
                 if (P[:, 0] * np.roll(P[:, 1], -1) - np.roll(P[:, 0], -1) * P[:, 1]).sum() < 0:  # (typed the other way round)
                     P = P[::-1]
-                area = X._M().CrossSection([P * X.K])
+                area = X._M().CrossSection([P * X.K]) ^ box
                 out.area("bars", area, c, 0.35 * level, base, part="drawing")
             elif what == "flow":
-                P = place(v)
-                stroke(out, "bars", P, 0.5 * wide, c, 0.25 * level, base, "drawing")
-                for q in dashes(P, 0.28 * st.size, 0.3 * st.size, d["time"] * d["speed"] * st.size):
-                    stroke(out, "text", q, 1.3 * wide, c, level, base, "drawing")
+                for far, piece, _closed in inside(P, room * k):
+                    stroke(out, "bars", piece, 0.5 * wide, c, 0.25 * level, base, "drawing")
+                    for q in dashes(piece, 0.28 * st.size, 0.3 * st.size, d["flow"] * st.size - far):
+                        stroke(out, "text", q, 1.3 * wide, c, level, base, "drawing")
             elif what in ("circle", "dot"):
-                mid, r = place(v[:2])[0], max(v[2], 0.0) * k
+                r = max(v[2], 0.0) * k
                 if r <= 0.0:
                     continue
                 a = 2.0 * np.pi * np.arange(40) / 40
-                ring = np.clip(mid + r * np.c_[np.cos(a), np.sin(a)], 0.0, room * k)
+                ring = P[0] + r * np.c_[np.cos(a), np.sin(a)]
                 if what == "circle":
-                    stroke(out, "text", ring, wide, c, level, base, "drawing", True)
+                    for _far, q, closed in inside(ring, room * k, True):
+                        stroke(out, "text", q, wide, c, level, base, "drawing", closed)
                 else:
-                    out.add("bars", ring + base, np.c_[np.zeros(38, int), np.arange(1, 39), np.arange(2, 40)], c, level, part="drawing")
+                    out.area("bars", X._M().CrossSection([ring * X.K]) ^ box, c, level, base, part="drawing")
             elif text:
-                P = place(v[:2])[0]
+                P = np.clip(P[0], 0.0, room * k)
                 s = max(v[2], 1e-3) * d["letters"]
                 w = X.words(st, text, 0.0, s)
                 free = room[0] * k - P[0]
-                if w.wide > free > 0:
+                if free < 0.02 * st.size:  # (it lies past the edge)
+                    continue
+                if w.wide > free:
                     w = X.words(st, text, 0.0, s * free / w.wide)
                 y0 = float(np.clip(P[1] + 0.5 * w.high, min(w.high, self.high), self.high))
                 X.write(out, st, w, base[0] + P[0], base[1] + y0, role, None, 1.0, "fade", level, "drawing")
@@ -437,7 +516,7 @@ class CellsPart(X.Part):
         cross = X._M().CrossSection([np.array([[-0.5 * w, -0.5 * h + line], [-0.5 * w, -0.5 * h], [-0.5 * w + line, -0.5 * h], [0.5 * w, 0.5 * h - line], [0.5 * w, 0.5 * h], [0.5 * w - line, 0.5 * h]]) * X.K])
         made = {"fill": X.faces(whole), "frame": X.faces(frame), "dot": X.faces(dot), "cross": X.faces(cross)}
         put: dict[tuple, list] = {}
-        on = (d["time"] * d["blinks"]) % 1.0 < 0.6
+        on = d.get("blink", 0.0) % 1.0 < 0.6
         total = len(self.rows) * self.cols
         for r, row in enumerate(self.rows):
             for c, ch in enumerate(row):
@@ -469,7 +548,7 @@ class GroupPart(X.Part):
 
     def __init__(self, st: X.Style, d: dict, wide: float):
         self.st, self.d, self.wide = st, d, wide
-        pad = d["padding"] * st.size
+        pad = min(d["padding"] * st.size, 0.45 * wide)
         self.left = {"none": 0.0, "side": pad}.get(d["frame"], pad)
         self.right = 0.0 if d["frame"] in ("none", "side") else pad
         self.edge = 0.0 if d["frame"] in ("none", "side") else pad

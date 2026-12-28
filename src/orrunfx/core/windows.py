@@ -872,10 +872,13 @@ def _part(kind: str):
 def make(st: Style, d: dict, wide: float) -> Part:
     if d["kind"] == "shape":
         return ShapePart(st, d["d"], wide)
-    return _made(json.dumps(d), st.look, st.size, st.halo, tuple(st.own), st.writing, wide)
+    text = json.dumps(d)
+    if '"time": ' in text:  # (it runs: this frame's is no use to the next. In a text the quotes would have a backslash)
+        return _part(d["kind"])(Style(st.look, st.size, st.halo, tuple(st.own), st.writing), d["d"], wide)
+    return _made(text, st.look, st.size, st.halo, tuple(st.own), st.writing, wide)
 
 
-@lru_cache(maxsize=1024)
+@lru_cache(maxsize=256)
 def _made(d: str, look: Look, size: float, halo: float, own: tuple, writing: str, wide: float) -> Part:
     """A part, laid out. Parts that stay the same while another one moves are kept from frame to frame."""
     got = json.loads(d)

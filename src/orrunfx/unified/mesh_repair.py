@@ -376,7 +376,7 @@ def repair(points: np.ndarray, tris: np.ndarray, cell: float) -> Repaired:
     _, at = connected_components(coo_matrix((np.ones(len(a), np.int8), (a, len(loose) + b)), (len(loose) + len(V),) * 2), directed=False)
     of[loose] = k + at[:len(loose)]
     of = np.unique(of, return_inverse=True)[1].reshape(-1)
-    k = int(of.max()) + 1
+    k = int(np.max(of)) + 1
     p = np.repeat(of, 3)
     _, inv, own = np.unique(side * k + p, return_inverse=True, return_counts=True)
     rim = own[inv.reshape(-1)] == 1  # the sides where a piece ends, also when it ends on another piece

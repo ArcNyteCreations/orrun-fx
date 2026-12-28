@@ -46,7 +46,8 @@ too wide: a mesh, a Text to Shape, a chart of your own.
 
 ## Screens
 
-Parts for a screen that shows something going on. They move with the scene's time, a frame always looks the same, and *Speed* 0 holds them still.
+Parts for a screen that shows something going on. They move with the scene's time, a frame always looks the same. Key *Speed* down to 0 and
+a part stops where it is; key a graph's *Value*, *Amount* or *Rate* and it shows how that went in its last seconds.
 Start from what the screen has to tell someone; **Add > Windows > Monitor** is one to change.
 
 | Part | Shows |

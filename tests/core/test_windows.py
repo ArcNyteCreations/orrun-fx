@@ -629,3 +629,109 @@ def test_a_monitor_is_quick():
         e.geometry(node, frame=f)
         times.append(time.perf_counter() - t)
     assert_fast(sorted(times)[3], 0.3, "a frame of the ready monitor")
+
+
+def keyed(kind, frame, keys, **p):
+    """A running part whose settings have keys, as a scene cooks it."""
+    from orrunfx.core.animation import evaluate_keys
+    from orrunfx.core.nodegraph import Ctx, node_type
+
+    t = node_type(f"window_{kind}")
+    now = {**t.defaults, **p, **{k: evaluate_keys(v, frame) for k, v in keys.items()}}
+    return X.item(t.cook(Ctx("n", float(frame), 24.0, keys=keys), {s.name: [] if s.multi else None for s in t.inputs}, now)["geometry"])["d"]
+
+
+LINEAR = lambda *k: [[f, v, "linear"] for f, v in k]  # noqa: E731
+
+
+def test_a_part_that_slows_down_stops_where_it_is():
+    keys = {"speed": LINEAR((0, 1.0), (240, 1.0), (250, 0.0))}
+    for kind in SCREENS:
+        t = [keyed(kind, f, keys, **SCREENS[kind]).get("time") for f in (240, 245, 250, 400)]
+        if kind != "lamps":  # (which only blink)
+            assert t[0] == pytest.approx(10.0) and t[1] > t[0] and t[2] == pytest.approx(10.0 + 5 / 24) == t[3]
+    d = [keyed("drawing", f, {"flow": LINEAR((0, 1.0), (24, 3.0))}, **SCREENS["drawing"])["flow"] for f in (24, 48)]
+    assert d == pytest.approx([2.0, 5.0])
+
+
+def test_a_keyed_graph_keeps_its_past():
+    """What it drew for a moment stays that, whatever its settings are later."""
+    from orrunfx.core import window_screens as SCR
+
+    keys = {"rate": LINEAR((100, 60.0), (140, 150.0)), "value": LINEAR((100, 36.0), (101, 39.0)), "amount": LINEAR((110, 1.0), (140, 2.0))}
+    t = np.linspace(0.5, 100 / 24, 400)
+    for kind in ("heartbeat", "wave", "breath", "noise"):
+        a, b = (SCR.signal(keyed("graph", f, keys, signal=kind), t) for f in (110, 190))
+        assert np.abs(a - b).max() < 0.02, kind
+    late = keyed("graph", 190, keys)
+    assert late["past"]["value"][-1] == 39.0 and SCR.signal(late, np.array([1.0]))[0] < 38.0
+    # a rate that only gets keys of its own value changes nothing
+    plain, same = running("graph", 190)["d"], keyed("graph", 190, {"rate": LINEAR((0, 60.0), (9, 60.0))})
+    assert same == plain
+    # a wire over the keys: nobody knows its past, and it is no crash
+    assert keyed("graph", 50, {"value": LINEAR((0, 1.0), (100, 2.0))}, value=1.5)["past"]
+
+
+def test_speed_keys_make_a_part_run():
+    e = Engine()
+    e.new_scene()
+    r = e.create_window("empty", title="")
+    n = e.add_to_window(r["net"], "graph", {"speed": 0.0})["node"]
+    time = lambda: [X.item(e.geometry(n, frame=f))["d"]["time"] for f in (1, 20, 40)]  # noqa: E731
+    assert time() == [0.0] * 3
+    e.set_keyframe(n, "speed", frame=1, value=1.0)
+    fps = 20 / time()[1]
+    assert time() == pytest.approx([1 / fps, 20 / fps, 40 / fps])
+
+
+def test_a_log_begins_full_and_keeps_to_its_room():
+    d = {"rows": "aa\\nbb\\ncc\\ndd", "clock": False, "seen": 3}
+    assert "text" in drawn(running("log", 0, **{**d, "before": 1, "speed": 0.0}))[0]
+    for f in range(0, 60):
+        got, high = drawn(running("log", f, **d, before=3))
+        P = got["text"].P
+        assert P[:, 1].max() < 1e-6 and P[:, 1].min() > -high - 1e-6
+
+
+def test_a_line_past_the_edge_keeps_its_way():
+    for a in (30, 45, 80):
+        P = drawn(running("drawing", 1, drawing=f"size 100 40\\nat 50 0 {a}\\nline main 0 0 90 0"))[0]["text"].P[:, :2]
+        way = np.linalg.svd(P - P.mean(0))[2][0]
+        assert np.degrees(np.arctan2(*np.abs(way[::-1]))) == pytest.approx(a, abs=1.0)
+    from orrunfx.core.window_screens import inside
+
+    got = inside([(-5, 5), (5, 5), (5, 20), (8, 20), (8, 5)], (10, 10), True)
+    assert [len(q) for _f, q, _c in got] == [3, 3] and [round(f, 6) for f, _q, _c in got] == [5.0, 38.0]
+    assert drawn(running("drawing", 1, drawing="size 100 40\\ntext main 100 20 1 Over"))[0].get("text") is None
+
+
+def test_a_graph_shows_what_was_typed():
+    d = running("graph", 30, signal="typed", numbers="36 37 38", show=True, marks=True, low=30.0, top=39.0, least=30.0, most=40.0)
+    got = drawn(d)[0]["text"]
+    assert not np.any(np.all(np.isclose(got.colour, X.LOOKS["amber"].bad), axis=1))
+    many = " ".join("9" if i == 77 else "0" for i in range(200))
+    P = drawn(running("graph", 200, signal="typed", numbers=many, label="", least=0.0, most=10.0, rate=60.0))[0]["text"].P
+    assert P[:, 1].max() > -0.12 * 2.5 * 0.045
+    for bad in ("0 nan 1", "1e400", "inf"):
+        with pytest.raises(GraphError, match="too large or is none"):
+            running("graph", 1, signal="typed", numbers=bad)
+
+
+def test_wide_limits_stay_quick_and_whole():
+    drawn(running("graph", 50, signal="noise", rate=1e5, span=1e6, rough=1.0))
+    from orrunfx.core import window_screens as SCR
+
+    for rough in (0.0, 1.0, 5.0, 10.0):
+        t = np.linspace(20.0, 28.0, 8001)
+        v = SCR.signal({**running("graph", 700)["d"], "rough": rough}, t) if not rough else SCR.signal({**running("graph", 700)["d"], "rough": rough}, t) - SCR.signal({**running("graph", 700)["d"], "rough": rough, "signal": "steady"}, t)
+        up = (v[1:] > 0.6) & (v[:-1] <= 0.6)
+        assert up.sum() == 8, rough
+
+
+def test_nothing_wide_leaves_its_part():
+    P = drawn(running("graph", 5, show=True, value=1234567.0, unit="long people"), 0.2)[0]["text"].P
+    assert P[:, 0].min() > -1e-6
+    for room in (1.0, 20.0, 50.0):
+        g = cook("window_group", {"items": [part("lamps", rows="####")]}, padding=room)["geometry"]
+        for m in drawn(X.item(g))[0].values():
+            assert m.P[:, 0].min() > -1e-6 and m.P[:, 0].max() < 0.8 + 1e-6
