@@ -33,7 +33,7 @@ def _edges(faces: np.ndarray):
     f = np.asarray(faces, np.int64)
     he = np.stack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]], 1).reshape(-1, 2)
     opp = f[:, [2, 0, 1]].reshape(-1)
-    n = int(f.max(initial=0)) + 1
+    n = int(np.max(f, initial=0)) + 1
     key = he.min(1) * n + he.max(1)  # one number an edge: numpy sorts those without Python's lock, pairs not
     order = np.argsort(key, kind="stable")
     key = key[order]
