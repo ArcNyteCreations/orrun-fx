@@ -1795,6 +1795,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
                 keep()
         # Glass Samples: the pixels that show glass go on, from where the frame stopped
         more = int(g["glass_samples"]) - spp
+        step = 8 if more <= 64 else 32  # few pixels, so a longer step: by the count alone, so a resume steps the same
         while more > r.glass_done and not late:
             if cancelled is not None and cancelled():
                 keep()
@@ -1802,7 +1803,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
             if settings.time_limit > 0.0 and spent() >= most:
                 notes.append(f"time limit: the glass stopped {r.glass_done} of {more} extra samples in")
                 break
-            if not r.render_glass(min(8, more - r.glass_done), seed=int(settings.seed), first=spp):
+            if not r.render_glass(min(step, more - r.glass_done), seed=int(settings.seed), first=spp):
                 if progress is not None:  # no glass here: this tile is finished
                     progress((i + 1) * total // len(tiles), total)
                 break
