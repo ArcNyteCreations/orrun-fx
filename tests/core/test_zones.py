@@ -387,6 +387,14 @@ def test_copy_mode_without_input_is_empty():
     assert out["geometry"].count("point") == 0
 
 
+def test_create_zone_refuses_a_place_that_is_no_place():
+    from orrunfx.core.commands import CommandError, Engine
+
+    for pos in ([None, None], [1.0], ["a", 2.0]):
+        with pytest.raises(CommandError, match="pos is"):
+            Engine().create_zone("repeat", pos=pos)
+
+
 def test_create_zone_twice_gets_unique_ends():
     from orrunfx.core.commands import Engine
 

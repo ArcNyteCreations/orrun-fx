@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Curve nodes (docs/EFFECTS.md): Curve Shape, Resample Curve, Trim Curve, Curve to Points, Curve to Tube, Shell, Lightning and Follow
+"""Curve nodes (docs/EFFECTS.md): Curve Shape, Resample Curve, Trim Curve, Curve to Points, Curve to Mesh, Shell, Lightning and Follow
 Curve. A curve is an open polyline of a geometry, so every point node works on it too; renders draw it round."""
 
 from __future__ import annotations
@@ -287,7 +287,7 @@ def _tube(ctx, inputs, p, shape: np.ndarray | None = None, ring_closed: bool = T
     return {"geometry": out}
 
 
-@node("curve_tube", "Curve to Tube", "attribute", "attribute", inputs=[GEO_IN, Socket("outline", "geometry")], outputs=[GEO_OUT],
+@node("curve_tube", "Curve to Mesh", "attribute", "attribute", inputs=[GEO_IN, Socket("outline", "geometry")], outputs=[GEO_OUT],
       params={"radius": ParamSpec("Radius", "m", 0.0, 1e6, 0.0, 0.5, 0.001, 4, help="Of the tube (times pscale where the points have one)"),
               "sides": ParamSpec("Sides", "", 3, 256, 3, 32, 1, 0, integer=True, help="Round it"),
               "twist": ParamSpec("Twist", "°", -1e6, 1e6, -360.0, 360.0, 1.0, 1, help="From one end to the other")},

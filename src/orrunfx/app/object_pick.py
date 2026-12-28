@@ -320,7 +320,7 @@ class Picks:
             for k in names[:60]:
                 sub.addAction(self._word(k), lambda k=k, t=t: self.constrain(kids, t, k)).setToolTip(tip)
             if not names:
-                sub.addAction("Add a Curve First (Add > Curve)" if t == "follow_path" else "No Other Object").setEnabled(False)
+                sub.addAction("Add a Curve First (Add > Node > Curve > Primitives)" if t == "follow_path" else "No Other Object").setEnabled(False)
             if t == "locked_track" or t == "follow_path":
                 m.addSeparator()
         m.addSeparator()
@@ -393,6 +393,66 @@ class Picks:
             a = m.addAction(word, lambda k=k: setattr(self, "pivot_at", k))
             a.setCheckable(True)
             a.setChecked(self.pivot_at == k)
+
+    def _shapes_for(self, what: str) -> list[str] | None:
+        """The picked shapes, or None with the reason said."""
+        if self.picked(what) is None:
+            return None
+        sims = self.win.engine.scene.object_names()
+        keys = [k for k in self.several() if k not in sims]
+        if not keys:
+            self.win.notice(f"{self.label(self.several()[-1])} is moved by the simulation: it starts at its own settings, so there is nothing to {what}", 6000)
+            return None
+        return keys
+
+    def _origin_rows(self, m: QMenu, rows, what: str, command: str, arg: str) -> None:
+        m.clear()
+        m.setToolTipsVisible(True)
+
+        def run(value) -> None:
+            keys = self._shapes_for(what)
+            if keys is not None:
+                self.win._graph_edit(command, objects=keys, frame=float(self.win.slider.value()), **{arg: value})
+
+        for row in rows:
+            if row is None:
+                m.addSeparator()
+                continue
+            word, tip, value = row
+            m.addAction(word.replace("&", "&&"), lambda value=value: run(value)).setToolTip(tip)
+
+    def fill_apply(self, m: QMenu) -> None:
+        """Ctrl+A, in Blender's order."""
+        self._origin_rows(m, (("Location", "Its origin goes to the world's origin", "location"),
+                              ("Rotation", "Its rotation reads 0", "rotation"), ("Scale", "Its scale reads 1", "scale"), None,
+                              ("All Transforms", "Location, rotation and scale", "all"),
+                              ("Rotation & Scale", "Its location stays", ["rotation", "scale"])), "apply", "apply_transforms", "what")
+
+    def fill_origin(self, m: QMenu) -> None:
+        self._origin_rows(m, (("Origin to Geometry", "The middle of its box", "geometry"),
+                              ("Origin to Center of Mass (Volume)", "The middle of its volume", "mass"),
+                              ("Origin to World Origin", "0, 0, 0", "world")), "set the origin of", "set_origins", "to")
+
+    def fill_snap(self, m: QMenu) -> None:
+        """Shift+S: where the selection goes."""
+        from . import handles_view as HV
+
+        m.clear()
+        m.setToolTipsVisible(True)
+
+        def run(to: str) -> None:
+            if self.picked("snap") is None:
+                return
+            keys = self.several()
+            if to == "active" and len(keys) < 2:
+                self.win.notice("Select what should move first, then Shift+click the object it goes to", 6000)
+                return
+            self.win._graph_edit("snap_objects", objects=keys, to=to, step=float(HV.SNAP_STEP), frame=float(self.win.slider.value()))
+
+        for word, tip, to in (("Selection to Grid", f"Each origin on the nearest {HV.SNAP_STEP:g} m (Preferences > Editing > Snap Distance)", "grid"),
+                              ("Selection to World Origin", "Each origin at 0, 0, 0", "world"),
+                              ("Selection to Active", "Each origin where the last one picked has its own", "active")):
+            m.addAction(word, lambda to=to: run(to)).setToolTip(tip)
 
     def popup(self, fill) -> None:
         """One of the menus above, at the mouse."""

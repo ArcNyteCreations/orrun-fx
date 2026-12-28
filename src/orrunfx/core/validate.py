@@ -15,6 +15,7 @@ import re
 from dataclasses import fields
 from typing import Any
 
+from .. import lengths
 from . import params as P
 
 SOLVERS = ("rigid", "liquid", "cloth", "anim", "gas", "character", "metal", "hair", "field", "weather", "force")
@@ -118,6 +119,7 @@ def validate_scene(scene, known: set | None = None) -> None:
         P.validate("settings", k, getattr(s, k))
     check_int(s.seed, "seed", 0, MAX_SEED)
     check_device(s.device)
+    check_choice(s.length_unit, tuple(lengths.NAMES), "length unit")
     check_engine_settings({f.name: getattr(s, f.name) for f in fields(s)})
     if getattr(scene, "render", None) is not None:
         from .render_commands import check_render_settings

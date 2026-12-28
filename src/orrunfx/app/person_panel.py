@@ -163,8 +163,8 @@ class PersonPanel(QWidget):
         self.tabs.setUsesScrollButtons(False)
         self.tabs.tabBar().setExpanding(True)
         outer.addWidget(self.tabs, 1)
-        for word, page in (("Body", self._body()), ("Clothes", self._clothes()), ("Hair", self._hair()), ("Animation", self._moves()), ("Face", self._face()),
-                           ("Armor", self._armor()), ("Stones", self._hide())):
+        for word, page in (("Body", self._body()), ("Face", self._face()), ("Hair", self._hair()), ("Clothes", self._clothes()), ("Armor", self._armor()),
+                           ("Stones", self._hide()), ("Animation", self._moves())):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)

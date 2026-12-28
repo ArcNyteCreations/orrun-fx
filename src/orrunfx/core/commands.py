@@ -27,6 +27,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
+from .. import lengths
 from ..anim import keys as _K
 from ..audio.commands import (
     ACOUSTICS_COMMANDS,
@@ -117,6 +118,7 @@ from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .effect_commands import EFFECT_COMMANDS, EFFECT_READS, EffectCommands
 from .object_commands import OBJECT_COMMANDS, OBJECT_READS, ObjectCommands
 from .attach_commands import ATTACH_COMMANDS, ATTACH_READS, AttachCommands
+from .origin_commands import ORIGIN_COMMANDS, OriginCommands
 from ..audio.strip_commands import STRIP_COMMANDS, STRIP_READS, StripCommands
 from .constraint_commands import CONSTRAINT_COMMANDS, CONSTRAINT_READS, ConstraintCommands
 from .move_commands import MOVE_COMMANDS, MoveCommands
@@ -548,7 +550,7 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, ConstraintCommands, StripCommands,PlacingCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FeatherCommands, FieldCommands, FieldGestureCommands,
+class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, OriginCommands, ConstraintCommands, StripCommands,PlacingCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FeatherCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, RigPartCommands, PartsCommands, VehicleCommands, AnimCommands, CleanCommands, AnimTools, ControlCommands,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, VillageCommands, RenderCommands, CameraCommands, PhotoCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands, StoryCommands, SettingCommands, ViewCommands):
@@ -981,13 +983,16 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             _check(V.check_device, values["device"])
         if "repeatable" in values and not isinstance(values["repeatable"], bool):
             raise CommandError("repeatable is true (bit-identical re-runs) or false (fast)")
+        if "length_unit" in values and values["length_unit"] not in lengths.NAMES:
+            raise CommandError(f"length_unit is one of {', '.join(k or repr(k) for k in lengths.NAMES)}, got {values['length_unit']!r}")
         _check(V.check_engine_settings, values)
         self._checkpoint("change settings")
         scene = Scene.from_dict(self.scene.to_dict())  # publish a new object; never change the drawn one
         for k, v in values.items():
             setattr(scene.settings, k, _coerce(v))
         self.scene = scene
-        self._invalidate()
+        if set(values) - {"length_unit"}:  # how lengths are shown changes no result
+            self._invalidate()
         return self.describe_scene()["settings"]
 
     @_guarded(mutates=True)
@@ -4342,6 +4347,8 @@ for _name in WINDOW_COMMANDS:  # windows in the scene (docs/WINDOWS.md)
     setattr(Engine, _name, _guarded(mutates=_name not in WINDOW_READS)(getattr(Engine, _name)))
 for _name in OBJECT_COMMANDS:  # whole objects: name, show, move, copy, key (docs/SCENE_OBJECTS.md)
     setattr(Engine, _name, _guarded(mutates=_name not in OBJECT_READS)(getattr(Engine, _name)))
+for _name in ORIGIN_COMMANDS:  # Blender's Apply, Set Origin and Snap (docs/SCENE_OBJECTS.md)
+    setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in ATTACH_COMMANDS:  # objects that move with others, groups, several at once (docs/ATTACH.md)
     setattr(Engine, _name, _guarded(mutates=_name not in ATTACH_READS)(getattr(Engine, _name)))
 for _name in CONSTRAINT_COMMANDS:  # objects that aim at, travel along or trail behind something (docs/CONSTRAINTS.md)
@@ -4437,7 +4444,7 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_object_props", "get_object_props", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
-    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *CONSTRAINT_COMMANDS,*PLACING_COMMANDS,
+    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *ORIGIN_COMMANDS, *CONSTRAINT_COMMANDS,*PLACING_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *FEATHER_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",

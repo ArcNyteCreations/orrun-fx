@@ -42,6 +42,8 @@ class AttachCommands:
     _kind_of: Any
     _object_channels: Any
     _set_look: Any
+    _origin_of: Any
+    _chain: Any
     _shape: Any
     _middle: Any
     _transform_node: Any
@@ -673,8 +675,16 @@ class AttachCommands:
         p = (self._places(frame).carried(key) @ self._own(key, frame))[:3, 3]
         return p, p
 
+    def _pivot_box(self, key: str, frame: float) -> tuple[np.ndarray, np.ndarray]:
+        """An object's box, or its origin where one was set (Set Origin, Apply)."""
+        if key not in self.scene.object_names() and self._child(key)[1] == "shape" and any(
+                self.scene.graph["nodes"][k]["params"].get("applied") for k in self._chain(self._shape(key)[1])):
+            p = self._origin_of(key, frame)
+            return p, p
+        return self.object_box(key, frame)
+
     def _shared_middle(self, keys: list[str], frame: float) -> np.ndarray:
-        boxes = [self.object_box(k, frame) for k in keys]
+        boxes = [self._pivot_box(k, frame) for k in keys]
         return 0.5 * (np.min([b[0] for b in boxes], 0) + np.max([b[1] for b in boxes], 0))
 
     def pivot_of(self, objects: list[str], pivot: Any, frame: float = 0.0) -> np.ndarray | None:

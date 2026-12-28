@@ -431,11 +431,10 @@ class GammaStyle(QProxyStyle):
         checkable = opt.checkType != QStyleOptionMenuItem.CheckType.NotCheckable
         if checkable:  # a square: amber when on (the latch), an empty field square when off
             check_box(p, QRectF(x, r.center().y() - 6, 12, 12), bool(opt.checked), enabled=enabled)
-        if not opt.icon.isNull():
+        elif not opt.icon.isNull():  # one mark a row, as in Blender: a box to tick stands where the icon would
             mode = QIconMode(enabled, selected)
-            ix = x + (14 if checkable else 0)
             pm = opt.icon.pixmap(QSize(16, 16), _dpr(w), mode)
-            p.drawPixmap(QRectF(ix, r.center().y() - 8, 16, 16).toRect(), pm)
+            p.drawPixmap(QRectF(x, r.center().y() - 8, 16, 16).toRect(), pm)
         if checkable or opt.maxIconWidth > 0 or not opt.icon.isNull():
             x += max(icon_w, 14) + 8
         label, _, keys = opt.text.partition("\t")

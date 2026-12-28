@@ -100,7 +100,7 @@ def test_body_sends_only_what_changed(page, monkeypatch):
 
 def test_clothes_are_one_click_and_follow_undo(page):
     w, p = page, page.person_panel
-    p.tabs.setCurrentIndex(1)
+    p.tabs.setCurrentIndex(3)
     n = undo_steps(w)
     outfit = next(o for o in w.engine.list_outfits()["outfits"])
     p.outfits.itemClicked.emit(item(p.outfits, outfit))
@@ -129,7 +129,7 @@ def test_every_armor_control_is_one_command(page):
     from orrunfx.character import armor as A
 
     w, p = page, page.person_panel
-    p.tabs.setCurrentIndex(5)
+    p.tabs.setCurrentIndex(4)
     assert p.armors.currentItem().data(Qt.ItemDataRole.UserRole) == "none" and not p.armor_box.isVisible()
     n = undo_steps(w)
     p.armors.itemClicked.emit(item(p.armors, "shoulder guard"))
@@ -228,7 +228,7 @@ def test_hair_and_beard(page):
 
 def test_motions_filter_play_and_lengthen_the_range(page):
     w, p = page, page.person_panel
-    p.tabs.setCurrentIndex(3)
+    p.tabs.setCurrentIndex(6)
     p.finder.setText("wave")
     shown = [p.motions.item(i) for i in range(p.motions.count()) if not p.motions.item(i).isHidden()]
     assert 0 < len(shown) < p.motions.count() and p.motions.currentItem() in shown
@@ -249,7 +249,7 @@ def test_motions_filter_play_and_lengthen_the_range(page):
 
 def test_walk_there_waits_for_one_click(page, monkeypatch):
     w, p, v = page, page.person_panel, page.viewport
-    p.tabs.setCurrentIndex(3)
+    p.tabs.setCurrentIndex(6)
     b = p.go["character_walk_to"]
     b.click()
     assert p.asked == "character_walk_to" and b.isChecked() and "Click the place" in p.note.text()
@@ -293,7 +293,7 @@ def test_the_view_knows_what_is_under_the_mouse(page):
 
 def test_the_face_tab_opens_the_head_window(page):
     w, p = page, page.person_panel
-    p.tabs.setCurrentIndex(4)
+    p.tabs.setCurrentIndex(1)
     assert p.head_btn.isVisible()
     p.head_btn.click()
     assert w.head_window.isVisible() and w.head_window.name == "Man"
@@ -331,7 +331,7 @@ def test_a_waiting_direction_never_goes_to_someone_else_or_keeps_the_mouse(page,
     w, p, v, sent = page, page.person_panel, page.viewport, []
     w.send("create_object", kind="rigid_box", name="box", position=[1, -1, 0.25], half_extents=[0.3, 0.3, 0.25])
     go(w)
-    p.tabs.setCurrentIndex(3)
+    p.tabs.setCurrentIndex(6)
     p.go["character_walk_to"].click()
     p.target.setCurrentIndex(p.target.findData("box"))
     monkeypatch.setattr(p, "send", lambda c, word, **a: sent.append((c, a)))
@@ -373,7 +373,7 @@ def test_an_answer_goes_to_who_it_was_asked_for(page, package, monkeypatch):
     monkeypatch.setattr(w, "notice", lambda text, *a: said.append(text))
     monkeypatch.setattr(w, "send", lambda c, **a: sent.append((c, a)))
     p.pick("Man")
-    p.tabs.setCurrentIndex(3)
+    p.tabs.setCurrentIndex(6)
     p.play()
     w.select("Bob")
     assert sent[0][1]["name"] == "Man" and p.name == "Bob" and p.note.text().startswith("Man: ")
@@ -420,7 +420,7 @@ def test_describe_outfit_cuts_then_fits(page, monkeypatch, tmp_path):
 
     monkeypatch.setattr(W, "_run", run)
     w, p = page, page.person_panel
-    p.tabs.setCurrentIndex(1)
+    p.tabs.setCurrentIndex(next(i for i in range(p.tabs.count()) if p.tabs.tabText(i) == "Clothes"))
     assert not p.describe_btn.isEnabled() and not p.refit_btn.isVisible() and "Nothing sewn" in p.sewn_note.text()
     p.words.setText("a wool tunic with long sleeves and a crown")
     p.describe_btn.click()

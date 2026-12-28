@@ -446,7 +446,7 @@ class TerrainBuildPanel(QWidget):
         self.start_box.setVisible(not has or self.other_btn.isChecked())
         self._sync_settings()
         if not has:
-            self.status.setText(f"The land can't be made: {self.watch.error}" if self.watch.error else "No land yet. Pick one below: it is there in a moment, and every part of it can be changed.")
+            self.status.setText(f"The terrain can't be made: {self.watch.error}" if self.watch.error else "No terrain yet. Pick one below: it is there in a moment, and every part of it can be changed.")
             return
         text = f"{_metres(round(self.land_width()))} across"
         if pv is None or pv.rough:

@@ -139,7 +139,7 @@ class PlantPanel(PropPanel):
             self.shape_btn.clicked.connect(lambda _=False: shape(node))
             self.body_layout.addWidget(self.shape_btn)
         self.wind_btn = QPushButton("Wind Animation")
-        self.wind_btn.setToolTip("This plant sways in the scene's Wind, Fan, Whirlwind and Turbulence forces; without one, in a light breeze of its own")
+        self.wind_btn.setToolTip("This plant sways in the scene's Wind, Fan, Vortex and Turbulence forces; without one, in a light breeze of its own")
         self.wind_btn.clicked.connect(lambda _=False: send("plants_wind", node=node))
         self.body_layout.addWidget(self.wind_btn)
         self.find_edit = QLineEdit(find[0])
