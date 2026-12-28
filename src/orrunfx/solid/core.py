@@ -24,12 +24,13 @@ LIST = 16  # contacts a vertex, triangle or edge can list to start with; they gr
 MOST_LISTED = 128
 LOOK_EVERY = 0.02  # [s] of the shot between looks at whether they are long enough
 MATES = 4  # points a vertex can be sewn to (solid.slang)
-REBUILT = ("vt", "tv", "ee", "shape_grid")  # filled again before every use, or never changed: no checkpoint keeps them
+REBUILT = ("vt", "tv", "ee", "shape_grid", "co_ap")  # filled again before every use, or never changed: no checkpoint keeps them
 ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_detect_tris", "sd_sort",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir", "nt_left",
            "nt_trial", "nt_energy", "nt_tri", "sd_advance", "sd_body_on")
 METAL_ENTRIES = ("sd_yield",)
-COARSE_ENTRIES = ("nt_co_sum", "nt_co_solve", "nt_co_add", "nt_co_probe")
+COARSE_ENTRIES = ("nt_co_sum", "nt_co_solve", "nt_co_add", "nt_co_rows", "nt_co_many")
+COARSE_ROWS = 4_000_000  # rows of A P worked out in one go (12 bytes each)
 RIDE_ENTRIES = ("nt_ride_points", "nt_ride_grad", "nt_ride_spread", "nt_ride_matvec", "nt_ride_update", "nt_ride_move",
                 "nt_ride_place", "nt_ride_energy", "nt_ride_shapes")  # built only for cloth that carries rigid pieces
 
@@ -47,7 +48,7 @@ FIELDS = (
     ("cmesh_imp", "p"), ("stat", "p"), ("rad", "p"), ("drag", "p"), ("air", "p"), ("nr", "p"), ("nz", "p"), ("np", "p"),
     ("nap", "p"), ("ndx", "p"), ("minv", "p"), ("partial", "p"), ("scal", "p"), ("nx0", "p"), ("tri_h", "p"),
     ("react_v", "p"), ("part", "p"), ("bricks", "p"), ("ride", "p"), ("rb", "p"),
-    ("co_vi", "p"), ("co_vw", "p"), ("co_ptr", "p"), ("co_list", "p"), ("co_inv", "p"), ("co_r", "p"), ("co_z", "p"), ("co_c", "p"),
+    ("co_vi", "p"), ("co_vw", "p"), ("co_ptr", "p"), ("co_list", "p"), ("co_inv", "p"), ("co_r", "p"), ("co_z", "p"), ("co_c", "p"), ("co_ap", "p"),
     ("n", "i"), ("n_tri", "i"), ("n_edge", "i"), ("n_shape", "i"), ("n_cmesh", "i"), ("self_contact", "i"),
     ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("n_part", "i"), ("carry", "i"), ("lists", "i"),
     ("n_ride", "i"), ("planes", "i"), ("n_rpt", "i"), ("n_coarse", "i"),
@@ -274,7 +275,7 @@ class SolidCore:
         self.n_ride = self.n_rpt = 0
         self.n_cmesh_pts = 0
         self.grid: dict[str, Any] | None = None
-        for k in ("co_vi", "co_vw", "co_ptr", "co_list", "co_inv", "co_r", "co_z", "co_c"):
+        for k in ("co_vi", "co_vw", "co_ptr", "co_list", "co_inv", "co_r", "co_z", "co_c", "co_ap"):
             self._buf(k, np.zeros(4), np.float32)
         self.n_coarse = 0
         self.info = buffer(self.dev, 12 * 128)
@@ -304,7 +305,7 @@ class SolidCore:
         if not k:
             return
         Kernels.get(self.rp, "solid.slang", COARSE_ENTRIES)
-        for name, size in (("co_inv", 9 * k * k), ("co_c", 9 * k * k), ("co_r", 3 * k), ("co_z", 3 * k)):
+        for name, size in (("co_inv", 9 * k * k), ("co_c", 9 * k * k), ("co_r", 3 * k), ("co_z", 3 * k), ("co_ap", 3 * self.m.n * self._coarse_columns())):
             self._buf(name, np.zeros(size), np.float32)
         self._coarse_lists(ids, w)
 
@@ -362,9 +363,14 @@ class SolidCore:
         d = np.diag(C).copy()
         d = np.where(d > 0, d, d.max(initial=0.0) or 1.0)  # a node with nothing free to move: its push is 0
         s = 1.0 / np.sqrt(d)
-        e, V = np.linalg.eigh(C * s[:, None] * s)
-        self.b["co_inv"].copy_from_numpy(((V * s[:, None]) / np.maximum(e, 1e-5) @ (V * s[:, None]).T).astype(np.float32).ravel())
+        C = C * s[:, None] * s
+        C[np.diag_indices_from(C)] += 1e-5  # areas that hang on nothing
+        self.b["co_inv"].copy_from_numpy((np.linalg.inv(C) * s[:, None] * s).astype(np.float32).ravel())
         self._coarse_h, self._coarse_age = h, 0.0
+
+    def _coarse_columns(self) -> int:
+        """How many columns of the coarse matrix are worked out in one go."""
+        return max(1, min(3 * self.n_coarse, COARSE_ROWS // max(self.m.n, 1)))
 
     def _coarse_matrix(self, h: float) -> None:
         """P^T A P with the Hessian the last Newton step left behind."""
@@ -372,10 +378,10 @@ class SolidCore:
         rec = self._recs.get(key)
         if rec is None:
             rec = self.rp.record()
-            for c in range(3 * k):
-                rec.dispatch(self.k["nt_co_probe"], n, self._push(h, 0, 0, n, c))
-                rec.dispatch(self.k["nt_matvec"], n, self._push(h, 0, 0, n))
-                rec.dispatch(self.k["nt_co_sum"], 64 * k, self._push(h, 0, 0, k, c))
+            for c in range(0, 3 * k, some := self._coarse_columns()):
+                some = min(some, 3 * k - c)
+                rec.dispatch(self.k["nt_co_rows"], n * some, self._push(h, 0, c, n, some))
+                rec.dispatch(self.k["nt_co_many"], 64 * k * some, self._push(h, 0, c, n, some))
             rec.end()
             self._recs[key] = rec
         rec.submit()
@@ -685,6 +691,7 @@ class SolidCore:
         self.n_coarse, self._coarse_h, self._coarse_age = level  # its nodes and matrix are among the buffers below
         if self.n_coarse:
             Kernels.get(self.rp, "solid.slang", COARSE_ENTRIES)
+            self._buf("co_ap", np.zeros(3 * self.m.n * self._coarse_columns()), np.float32)
         if self.n_ride:
             Kernels.get(self.rp, "solid.slang", RIDE_ENTRIES)
         index = list(getattr(self, "ckpt_index", []))
@@ -847,7 +854,7 @@ class SolidCore:
 
         def coarse(it):
             if nc:
-                rec.dispatch(k["nt_co_sum"], 64 * nc, self._push(h, s, 0, nc, -1))
+                rec.dispatch(k["nt_co_sum"], 64 * nc, self._push(h, s, 0, nc))
                 rec.dispatch(k["nt_co_solve"], 3 * nc, self._push(h, s, 0, 3 * nc))
                 rec.dispatch(k["nt_co_add"], n, self._push(h, s, 0, n, it))
 

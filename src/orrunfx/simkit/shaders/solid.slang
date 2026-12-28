@@ -11,6 +11,7 @@
 // coupling impulses). Rigid pieces: host side, orrunfx/solid/rigid.py. Every kernel reaches the model through one pointer
 // (push constants hold scalars and addresses only, so a recorded frame replays with simkit.vkreplay).
 import bvh;
+import grid;
 import scatter;
 import bricks;
 
@@ -127,7 +128,8 @@ struct Solid
     float* co_inv;     // the inverse of the coarse matrix, 3 rows and columns per node
     float* co_r;       // 3 per node
     float* co_z;
-    float* co_c;       // the coarse matrix, column by column (nt_co_sum iter >= 0)
+    float* co_c;       // the coarse matrix, column by column (nt_co_many)
+    float* co_ap;      // A P for some of its columns (nt_co_rows)
     int n;             // vertices
     int n_tri;
     int n_edge;
@@ -2134,7 +2136,9 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
 // products are built from the same Jacobians), block-Jacobi preconditioner = each vertex's VBD block, OGC
 // truncation of every vertex's step. Sums are per-group trees then one fixed-order pass: bit-identical reruns.
 
-float3 pv(Solid* s, int i) { return ld(s.np, i); }
+static int co_col = -1;  // >= 0: not the search direction but this column of the coarse level's P (nt_co_rows)
+float3 co_column(Solid* s, int v);
+float3 pv(Solid* s, int i) { return co_col < 0 ? ld(s.np, i) : co_column(s, i); }
 
 // (A p) for vertex v, the elastic and contact parts (inertia, drag, pins and colliders are diagonal: in Ap_diag)
 float3 Ap_elastic(Solid* s, int v)
@@ -2572,6 +2576,18 @@ void nt_sum(uint3 tid: SV_DispatchThreadID)
     }
 }
 
+// row v of A times p, where nothing rides; q: p at v
+float3 Ap_row(Solid* s, int v, float3 q)
+{
+    float h = pc.h;
+    float m = s.mass[v];
+    float diag = m / (h * h) + s.drag[v] / h + (s.grid_dx > 0.0 ? s.grid_drag * m / h : 0.0);
+    float3 a = diag * q + Ap_elastic(s, v);
+    // pins and colliders act on this vertex alone: their 3x3 blocks, the same ones accum() builds
+    float* hb = s.body_h + 9 * v;
+    return a + float3(dot(float3(hb[0], hb[1], hb[2]), q), dot(float3(hb[3], hb[4], hb[5]), q), dot(float3(hb[6], hb[7], hb[8]), q));
+}
+
 // Ap and partial p.Ap
 [shader("compute")][numthreads(64, 1, 1)]
 void nt_matvec(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
@@ -2585,13 +2601,7 @@ void nt_matvec(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid
         float3 a = float3(0.0);
         if (is_free(s, v))
         {
-            float h = pc.h;
-            float m = s.mass[v];
-            float diag = m / (h * h) + s.drag[v] / h + (s.grid_dx > 0.0 ? s.grid_drag * m / h : 0.0);
-            a = diag * q + Ap_elastic(s, v);
-            // pins and colliders act on this vertex alone: their 3x3 blocks, the same ones accum() builds
-            float* hb = s.body_h + 9 * v;
-            a += float3(dot(float3(hb[0], hb[1], hb[2]), q), dot(float3(hb[3], hb[4], hb[5]), q), dot(float3(hb[6], hb[7], hb[8]), q));
+            a = Ap_row(s, v, q);
             for (int k = 0; k < (s.n_ride > 0 ? 2 : 0); k++)  // but a ridden piece moves too
             {
                 int piece = int(s.touch[TOUCH * v + TOUCH_ONE * k]) - 1;
@@ -2663,7 +2673,7 @@ bool co_on(Solid* s, int v) { return is_free(s, v) && s.pin_of[v] < 0 && !held(s
 
 groupshared float3 g_co[64];
 
-// one group per node: P^T r into co_r (iter -1), or P^T A p into column iter of the coarse matrix
+// one group per node: P^T r into co_r
 [shader("compute")][numthreads(64, 1, 1)]
 void nt_co_sum(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
 {
@@ -2674,7 +2684,7 @@ void nt_co_sum(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
         for (int j = s.co_ptr[k] + int(gi); j < s.co_ptr[k + 1]; j += 64)
         {
             int e = s.co_list[j], v = e >> 2;
-            if (co_on(s, v)) t += s.co_vw[e] * ld(pc.iter < 0 ? s.nr : s.nap, v);
+            if (co_on(s, v)) t += s.co_vw[e] * ld(s.nr, v);
         }
     g_co[gi] = t;
     GroupMemoryBarrierWithGroupSync();
@@ -2683,7 +2693,7 @@ void nt_co_sum(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
         if (gi < w) g_co[gi] += g_co[gi + w];
         GroupMemoryBarrierWithGroupSync();
     }
-    if (gi == 0 && k < pc.count) st(pc.iter < 0 ? s.co_r : s.co_c + 3 * s.n_coarse * pc.iter, k, g_co[0]);
+    if (gi == 0 && k < pc.count) st(s.co_r, k, g_co[0]);
 }
 
 [shader("compute")][numthreads(64, 1, 1)]
@@ -2718,18 +2728,50 @@ void nt_co_add(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid
     reduce_store(s, gi, gid.x, val);
 }
 
-// p = column iter of P
-[shader("compute")][numthreads(64, 1, 1)]
-void nt_co_probe(uint3 tid: SV_DispatchThreadID)
+// The coarse matrix C = P^T A P, many columns in one go: they need nothing from each other, and a card works through a hundred
+// thousand rows as fast as through a few thousand. ``off``: the first column, ``iter``: how many.
+float3 co_column(Solid* s, int v)
 {
-    int v = int(tid.x);
-    if (v >= pc.count) return;
-    Solid* s = pc.s;
     float3 p = 0.0;
     if (co_on(s, v))
         for (int q = 0; q < 4; q++)
-            if (s.co_vi[4 * v + q] == pc.iter / 3) p[pc.iter % 3] = s.co_vw[4 * v + q];
-    st(s.np, v, p);
+            if (s.co_vi[4 * v + q] == co_col / 3) p[co_col % 3] = s.co_vw[4 * v + q];
+    return p;
+}
+
+// A P: thread = vertex + count * column. The pieces that ride along stand still here
+[shader("compute")][numthreads(64, 1, 1)]
+void nt_co_rows(uint3 gid: SV_GroupID, uint gi: SV_GroupIndex)
+{
+    uint i = group_flat(gid) * 64 + gi;
+    if (i >= uint(pc.count) * uint(pc.iter)) return;
+    Solid* s = pc.s;
+    int v = int(i % uint(pc.count));
+    co_col = pc.off + int(i / uint(pc.count));
+    st(s.co_ap, int(i), co_on(s, v) ? Ap_row(s, v, co_column(s, v)) : float3(0.0));
+}
+
+// P^T (A P): one group per node and column. count: vertices
+[shader("compute")][numthreads(64, 1, 1)]
+void nt_co_many(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
+{
+    Solid* s = pc.s;
+    int g = int(group_flat(gid)), k = g % s.n_coarse, c = g / s.n_coarse;
+    float3 t = 0.0;
+    if (c < pc.iter)
+        for (int j = s.co_ptr[k] + int(gi); j < s.co_ptr[k + 1]; j += 64)
+        {
+            int e = s.co_list[j];
+            t += s.co_vw[e] * ld(s.co_ap, c * pc.count + (e >> 2));
+        }
+    g_co[gi] = t;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint w = 32; w > 0; w >>= 1)
+    {
+        if (gi < w) g_co[gi] += g_co[gi + w];
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (gi == 0 && c < pc.iter) st(s.co_c + 3 * s.n_coarse * (pc.off + c), k, g_co[0]);
 }
 
 // line search trial: x = x0 + alpha dx (alpha in pc.omega), each vertex truncated to its OGC bound, unless an
