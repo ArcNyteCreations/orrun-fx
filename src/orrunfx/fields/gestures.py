@@ -459,13 +459,8 @@ def plug_outlines(plug: dict) -> list[np.ndarray]:
             loop = np.concatenate([end, end * [1, -1, -1]])
         elif t == "field_box":
             loop = np.array([[1, 1, 0], [-1, 1, 0], [-1, -1, 0], [1, -1, 0]]) * 0.5 * np.asarray(p["size"], float)
-        elif t == "field_outline":
-            b = 2 * np.pi * np.arange(int(p["sides"])) / int(p["sides"]) + np.pi / 2
-            loop = 0.5 * float(p["size"][0]) * np.stack([np.cos(b), np.sin(b), 0 * b], 1)
-        elif t == "field_sphere":  # the ring where the ball passes through the face
-            loop = circle * float(np.sqrt(max(float(p["radius"]) ** 2 - float((c - at) @ n) ** 2, 0.0)))
         else:
-            loop = circle * float(p.get("radius", max(p.get("top_radius", 0.0), p.get("bottom_radius", 0.0))))
+            loop = circle * float(p["radius"])
         flat = c + loop @ R.T
         out.append(flat - np.outer((flat - at) @ n, n))
     return out

@@ -136,7 +136,7 @@ def test_the_pull_tool_drags_a_face_out_in_the_viewport(app, window):
 
     def hover():
         v.mouseMoveEvent(QMouseEvent(QEvent.Type.MouseMove, at, v.mapToGlobal(at), Qt.NoButton, Qt.NoButton, Qt.NoModifier))
-        assert len(v.field_preview) == 2  # the bolt's washer and head
+        assert len(v.field_preview) == 6  # the vent's panel and its five slots
 
     hover()
     v.leaveEvent(QEvent(QEvent.Type.Leave))
