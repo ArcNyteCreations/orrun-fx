@@ -85,10 +85,10 @@ def write(folder: Path, v: np.ndarray, f: np.ndarray) -> dict[str, Path]:
     for k in ("skin", "part"):
         img[kind == k] = colour_at(at[kind == k], k)
     img = np.clip(np.round(img), 0, 255).astype(np.uint8)
-    write_png(folder / "all colors.png", img)
+    write_png(folder / "all colours.png", img)
     glass = np.concatenate([img, np.full((*t.shape, 1), 40, np.uint8)], -1)
     write_png(folder / "glass.png", glass)
-    maps = ["all colors.png"] * 3 + ["glass.png"]
+    maps = ["all colours.png"] * 3 + ["glass.png"]
     y_up = np.stack([v[:, 0], v[:, 2], -v[:, 1]], 1)
     out = {}
     # OBJ + MTL, with an artist's own absolute path on one map

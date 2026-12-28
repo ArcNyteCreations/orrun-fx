@@ -459,7 +459,7 @@ class StoryWindow(QWidget):
 
     def _renamed(self) -> None:
         got = self.item()
-        if got is not None and self.name is not None and self.name.text() != got[1]["name"]:
+        if got is not None and self.name is not None and self.name.text() != got[1].get("name", self.name.text()):
             self.do(self.editor.change, self.selected, name=self.name.text())
 
     def _write(self) -> None:

@@ -245,7 +245,7 @@ def test_reader_oddities(tmp_path):
     D.write_png(tmp_path / "a map.png", img)
     (tmp_path / "m.mtl").write_text("newmtl one\nKd 1 1 1\nmap_Kd -s 1 1 1 -bm 0.5 a map.png\nmap_Bump gray.png\n"
                                     "newmtl two\nKd 0.5 0.25 1\nNs 98\nmap_Kd //server/share/gone.png\n")  # fmt: skip
-    D.write_png(tmp_path / "grey.png", np.full((4, 4, 3), 90, np.uint8))
+    D.write_png(tmp_path / "gray.png", np.full((4, 4, 3), 90, np.uint8))
     (tmp_path / "m.obj").write_text("mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
                                     "usemtl one\nf -4/-4 -3/-3 -2/-2 -1/-1\nusemtl two\nf 1 2 3\n")  # fmt: skip
     r = LR.read_look(tmp_path / "m.obj")

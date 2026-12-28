@@ -103,7 +103,7 @@ class SidebarTabs(QTabBar):
 
     def minimumTabSizeHint(self, i: int) -> QSize:  # a wide font: the tabs share the room there is
         h = self.tabSizeHint(i)
-        return QSize(h.width() // 2, h.height())
+        return QSize(max(h.width() // 3, min(h.width(), 28)), h.height())
 
     def paintEvent(self, _e) -> None:  # the style keeps more air round a label than there is, and cut the words
         p = QStylePainter(self)

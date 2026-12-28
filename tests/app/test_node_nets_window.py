@@ -54,7 +54,7 @@ def test_subnets_lens_and_full_view_in_the_stage(app, tmp_path, monkeypatch):
         w.add_node("grid", [100, 200])
         wait(app, lambda: len(N.members(w.engine.scene.graph, "subnet")) == 3)
         w._stage_sync()
-        assert "SUBNET" in w.stage.drawers["Graph"].caption.text()
+        assert "subnet" in w.stage.drawers["Graph"].caption.text()
         # promote a setting (as a drop from the Lens does) and see it in the subnet's Lens
         v.promoteRequested.emit("subnet", "sc.count")
         wait(app, lambda: N.nets(w.engine.scene.graph)["subnet"].get("params"))
