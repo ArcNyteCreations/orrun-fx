@@ -44,3 +44,19 @@ Steel held at one end, straight in the new solver, on a processor (8 small steps
 | strip, 0.5 m, 2 mm | 5.42 mm | 104 to 7.8 mm | 6.38 mm |
 
 So metal needs the coarse level on, and then no more small steps than cloth. The old engine takes 6,144 a frame for the blade.
+
+Lasting shape (tests/solid/test_metal.py): a strip pulled 5.6 % longer keeps all but stress / E of it and gets narrower as metal does (1 %); bent at
+0.8 of its plastic moment it springs back to zero, at 1.2 it keeps a 51 mm bend.
+
+The 32 kg ram at 6 m/s on the 0.6 m plate, 2 mm steel (the old test's scene; lavapipe, 1.9 s a frame at 24 small steps):
+- Old engine: dent 8 to 10 cm, triangles stretched 42 %, which is past where the steel tears (25 %). By the ram's energy it should be about 2 cm.
+- New, contact 1e4 N/m (cloth's): the ram goes through. 1e6: dent about 3 cm, the ram leaves at about 1 m/s. 1e7: the ram is thrown up 1 to 2 m.
+- So the ram can't be moved by its solver and pushed back a step later, as cloth does it: with a contact as hard as metal needs, it is given more than
+  it brought. It has to be solved with the plate, as buckles are with a belt (`n_ride`, `TOUCH`), and its solver told the impulse afterwards.
+- The old engine lets a 4 kg block set down on the plate fall through it to the floor; `test_soft_touch_leaves_no_dent` only looks at the dent. The new
+  test must also ask that the block stays up.
+
+## Next
+1. Rams as pieces solved with the sheets (all two-way bodies near a sheet), and the ram test again: no energy gained at any contact stiffness.
+2. The adapter: `solvers/metal_shell.py` on SolidCore, `SHEETS` moved out of `destruction/crumple.py` (assembly/physical.py imports it).
+3. Welds, bolts, tearing; then delete crumple.py and tear.py.
