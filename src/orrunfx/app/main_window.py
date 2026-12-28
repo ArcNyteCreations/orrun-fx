@@ -7548,8 +7548,8 @@ class MainWindow(QMainWindow):
             return
         cam, w, h = v.camera, v.width(), v.view_height()
         room = QRect(v.mapFrom(self.stage.host, self.stage.picture_rect().topLeft()), self.stage.picture_rect().size())
-        if self.map_card.isVisible():
-            card = v.mapFromGlobal(self.map_card.mapToGlobal(self.map_card.rect().topLeft())).x()
+        if (map_card := getattr(self, "map_card", None)) is not None and map_card.isVisible():  # made when Terrain first opens
+            card = v.mapFromGlobal(map_card.mapToGlobal(map_card.rect().topLeft())).x()
             if card > room.left() + 0.4 * room.width():
                 room.setRight(min(room.right(), card - 8))
         if room.width() < 80 or room.height() < 80:
