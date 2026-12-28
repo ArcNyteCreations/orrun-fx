@@ -645,7 +645,7 @@ float3 mat_sigma(Hit h)
 // what a look made of nodes lets straight through
 Col mg_through(Hit h, float3 o, float3 d, float came, MgPath path, float4 lam)
 {
-    return mg_col(mg_cover(mg_in(h, o, d, came, path), 0.0).through, lam);
+    return mg_col(mg_pass_of(mg_in(h, o, d, came, path)), lam);
 }
 #if !FEAT_SPEC && FEAT_MAT && MG_MANY > 1
 #define MG_TOGETHER 1

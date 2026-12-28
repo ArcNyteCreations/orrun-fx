@@ -124,3 +124,15 @@ def pictures():
 def test_ball_is_as_bright_as_in_cycles(pictures, name):
     got, want = np.array(MAKE.summary(pictures[name])), np.array(REF["cases"][name])
     assert got == pytest.approx(want, rel=0.05, abs=0.004), f"{name}: {np.round(got, 4).tolist()} / {np.round(want, 4).tolist()}"
+
+
+def test_only_looks_that_let_light_through_stand_in_the_see_through_step():
+    """A look's code stands again wherever it is called, with its rays (Bevel, AO): an opaque one stays out of mg_through."""
+    from orrunrender import matgraph
+
+    def graph(name, passes):
+        return SimpleNamespace(material=None, graph=matgraph.MatGraph(f"// {name} @", 1, np.zeros(0), passes=passes))
+
+    _, code, which = matgraph.program(SimpleNamespace(materials=[graph("metal", False), graph("veil", True)]))
+    through = code.split("float3 mg_pass_of")[1].split("void mg_lobe(")[0]
+    assert f"mg_cover_{which[1]}(" in through and f"mg_cover_{which[0]}(" not in through
