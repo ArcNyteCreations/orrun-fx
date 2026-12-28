@@ -39,6 +39,7 @@ mod phasor;
 mod quadfield;
 mod sculpt;
 mod sdf;
+mod simplify;
 mod solidmesh;
 mod tiles;
 mod warp;
@@ -458,6 +459,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(concat::concat_offset_i64, m)?)?;
     m.add_class::<gen::BrickGen>()?;
     m.add_class::<meshq::MeshBvh>()?;
+    m.add_function(wrap_pyfunction!(simplify::simplify, m)?)?;
     m.add_class::<sculpt::SculptStroke>()?;
     m.add_function(wrap_pyfunction!(sculpt::sculpt_correction, m)?)?;
     m.add_function(wrap_pyfunction!(sculpt::sculpt_correction_stats, m)?)?;

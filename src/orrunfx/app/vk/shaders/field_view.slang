@@ -668,13 +668,13 @@ DepthTargets field_fs(BoxOut i) {
                 }
                 t.color = float4(shade_snow(albedo, rough, V.look3.x, V.look4.rgb,
                                             spark_lobe(X, foot, V.look3.z, Ns, normalize(Lk + Vv), rough, N), Ns,
-                                            Vv, Lk, G.key_col.rgb, sh, clamp(1.0 - occl, 0.5, 1.0)), cover);
+                                            Vv, Lk, G.key_col.rgb, sh, x, clamp(1.0 - occl, 0.5, 1.0)), cover);
                 return t;
             }
         }
         if (paint.ok && paint.rough >= 0.0) { rough = paint.rough; metallic = paint.metal; }
         wet_surface(albedo, rough, N, x, wet_at(x, N) * (1.0 - metallic));
-        t.color = float4(shade_m(albedo, rough, metallic, N, Vv, Lk, G.key_col.rgb, shadow_at(x, N, Lk)), cover);
+        t.color = float4(shade_m(albedo, rough, metallic, N, Vv, Lk, G.key_col.rgb, shadow_at(x, N, Lk), x), cover);
         if (paint.ok) t.color.rgb += paint.glow;
         return t;
     }

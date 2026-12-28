@@ -83,6 +83,19 @@ class ForceSolver:
             out[b.first_body : b.first_body + len(b.fracture.pieces)] = yes[b.name]
         return out
 
+    def _rows_now(self, n: int) -> np.ndarray:
+        """The rows of all ``n`` bodies the rigid solver hands over. Past those it began with is its room for pieces of
+        pieces (``Breakable.breaks``): each has the row of the breakable it came off, and what isn't used yet has none."""
+        if n <= len(self._rows):
+            return self._rows[:n]
+        out = np.concatenate([self._rows, np.zeros(n - len(self._rows), np.int64)])
+        rigid = self._t.solvers["rigid"]
+        if getattr(rigid, "breaker", None) is not None:
+            for b, k in rigid.breaker.owner.items():
+                if b >= len(self._rows):
+                    out[b] = self._rows[rigid.breakables[k].first_body]
+        return out
+
     # -- clock ---------------------------------------------------------------------------------------------------------
     def reset(self) -> None:
         self.time, self._dt = 0.0, self._first
@@ -136,7 +149,7 @@ class ForceSolver:
         safe = np.maximum(mass, 1e-12)
         sq = half**2
         inertia = safe / 3.0 * (sq.sum(1) - sq.max(1))  # the smallest
-        rows = self._rows[:n]
+        rows = self._rows_now(n)
         eight = np.repeat(rows, 8)
         slipping = vel[:, None, :3] + np.cross(vel[:, None, 3:6], arm)
         if self.field.has_air(who):

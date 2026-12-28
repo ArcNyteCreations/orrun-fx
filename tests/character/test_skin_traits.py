@@ -333,11 +333,13 @@ def test_the_live_view_shows_the_tone_and_old_characters_stay_as_they_were():
     assert CV.gather(e)["dark"]["look"].rgb.mean() > rgb.mean() + 60
 
 
-def test_the_store_holds_what_was_asked(body):
+def test_the_store_holds_what_was_asked(body, tmp_path, monkeypatch):
     """A coarse bake: the skin's tiles are the recipe's values, an unchanged skin comes from the cache, and a cache that
     lost its files is baked again."""
     import shutil
 
+    # a cache of its own: from another test's bake the store would read its files in place, which Windows won't delete then
+    monkeypatch.setenv("ORRUNFX_SKIN_CACHE", str(tmp_path))
     b = SB.SkinBody(body[0], 4.0)
     skin = R.Skin((tone(tone=0.6),))
     st = b.store(skin)

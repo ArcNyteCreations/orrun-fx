@@ -258,6 +258,18 @@ def test_cook_can_be_cancelled(app, window):
     assert window.engine.sim.frame < 40
 
 
+def test_next_frame_past_the_simulated_ones_can_be_cancelled(app, window):
+    window.slider.blockSignals(True)
+    window.slider.setValue(39)  # nothing is simulated yet: the next frame needs 40 of them
+    window.slider.blockSignals(False)
+    window.step(1)
+    assert window.cooking is not None and window.cooking["target"] == 40
+    wait(app, lambda: len(window.frames) >= 2)
+    window.cancel_cook()
+    wait(app, lambda: not window.busy)
+    assert window.engine.sim.frame < 40
+
+
 def test_palette_runs_window_actions(app, window):
     window.open_palette()
     titles = [e.title for e in window.palette_entries()]
