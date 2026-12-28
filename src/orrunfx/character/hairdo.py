@@ -77,7 +77,7 @@ OFF_BODY = 6e-3  # metres from the shoulders' skin or cloth to the guides on the
 DEEP, CLEAR = 0.045, 0.001  # [m] how deep in the neck a guide is still found, how far off the skin it is put
 RIM = 0.02  # [m] the same at the edge of the patch, which only covers the back: beside it lies hair in front of the neck
 CARRIERS = 10  # skin points that carry a brow hair or a lash
-LASH = 0.6  # melanin a lash has at least
+LASH = 0.93  # melanin a lash has at least
 GREY_AGE = 68  # brows nobody chose a colour for
 SETTLE = 24  # frames the hair falls into place before the first one
 
@@ -361,6 +361,35 @@ def _scatter(points, tris, density, count: int, rng) -> np.ndarray:
     return (1 - a)[:, None] * q[f, 0] + (a * (1 - b))[:, None] * q[f, 1] + (a * b)[:, None] * q[f, 2]
 
 
+def _tidy(guides, m: Marks, s: dict) -> np.ndarray:
+    """(G,) the guides to keep of hair that hangs from a parting. A few that start on it swing over to the other side: one lock
+    across the forehead, or standing up on the crown. Their hairs go the way of the guides around them instead."""
+    keep = np.ones(len(guides), bool)
+    if s["style"] in TIED or s["style"] in CUT:
+        return keep
+    x = guides[:, :, 0] - guides[:, :1, 0]
+    keep &= (np.sign(x[:, -1:]) * x > -0.25 * m.half).all(1)  # sets out one way and hangs on the other
+    if not s["fringe"]:
+        rel = (guides[:, 3:] - m.eye) / [m.half, 1.0, m.tall]
+        keep &= ~((rel[..., 1] < 0.0) & (np.abs(rel[..., 0]) < 1.4) & (rel[..., 2] < 0.60) & (rel[..., 2] > -0.3)).any(1)
+    return keep if keep.mean() > 0.5 else np.ones(len(guides), bool)
+
+
+def _flat_parting(guides, m: Marks, surface, s: dict) -> np.ndarray:
+    """Hair lies on the head along its parting and gets its full lift 2 to 3 cm away from it; with all of it at once, locks stand up there."""
+    if s["style"] in TIED or s["style"] in CUT:
+        return guides
+    out = guides.copy()
+    q = out[:, 1:].reshape(-1, 3)
+    away = np.abs(q[:, 0] - s["part"] * m.half) / m.half
+    on = np.flatnonzero((away < 1.0) & (q[:, 2] > m.eye[2] + 0.55 * m.tall))
+    d, n, _ = surface.query(q[on])
+    most = m.tall * (0.015 + 0.10 * _step(away[on], 0.0, 1.0)) + 1.0 * _step(away[on], 0.8, 1.0)
+    q[on] -= np.maximum(d - most, 0.0)[:, None] * n
+    out[:, 1:] = q.reshape(out[:, 1:].shape)
+    return out
+
+
 def _spaced(p: np.ndarray, count: int) -> np.ndarray:
     """Indices of ``count`` points far from each other."""
     out = [0]
@@ -374,7 +403,7 @@ def _spaced(p: np.ndarray, count: int) -> np.ndarray:
 def _brows(coarse, m: Marks, surface, age: float, rng, shape: str = "natural"):
     """(hairs (F, M, 3), widths): two brows along the ridge the brow shapes move."""
     arched, wide, many, longer = BROWS[shape]
-    per = round(260 * many)
+    per = round(330 * many)
     out = []
     for sx in (-1.0, 1.0):
         t = rng.beta(1.1, 1.35, per)
@@ -397,7 +426,7 @@ def _brows(coarse, m: Marks, surface, age: float, rng, shape: str = "natural"):
                    + (0.35 * np.sin(np.pi * 0.62 * u)[None, :, None] * long[:, None, None]) * n[:, None] * 0.55
                    + (u**2)[None, :, None] * droop[:, None])  # fmt: skip
     hairs = np.concatenate(out)
-    return hairs, np.full(len(hairs), 5.0e-5 if age >= 14 else 4.0e-5)
+    return hairs, np.full(len(hairs), 5.75e-5 if age >= 14 else 4.6e-5)
 
 
 def _beard(coarse, m: Marks, sp, st, surface, s: dict, rng):
@@ -478,7 +507,7 @@ def _lashes(coarse, m: Marks, rng):
         rel = x[mine] - centre
         out_by = np.linalg.norm(rel, axis=1) / radius
         root = rel[out_by < np.quantile(out_by, 0.4)]
-        for upper, count in ((True, 95), (False, 55)):
+        for upper, count in ((True, 160), (False, 55)):
             r = root[(root[:, 2] > np.median(root[:, 2])) == upper]
             r = r[np.argsort(r[:, 0])]
             lo, hi = r[0, 0], r[-1, 0]
@@ -494,7 +523,7 @@ def _lashes(coarse, m: Marks, rng):
             u = np.linspace(0, 1, 6)
             out.append(centre + p[:, None] + long[:, None, None] * (u[None, :, None] * forward[:, None] + (u**2)[None, :, None] * curl))
     hairs = np.concatenate(out)
-    return hairs, np.full(len(hairs), 7.0e-5)
+    return hairs, np.tile(np.repeat([1.05e-4, 6.5e-5], [160, 55]), 2)  # the lower ones are finer
 
 
 def _resample(h: np.ndarray, n: int) -> np.ndarray:
@@ -578,6 +607,8 @@ def _grow(package: str, _stamp: int, settings: str) -> Hairdo:
             deep, out, _ = on.query(q)
             guides[:, 1:] = (q + (np.maximum(0.004 * m.tall - deep, 0.0) * (deep > -0.25 * m.tall))[:, None] * out).reshape(GUIDES, N - 1, 3)
         roots = rooted(s["count"])
+        tidy = _tidy(guides, m, s)
+        g_root, guides = g_root[tidy], _flat_parting(guides[tidy], m, surface, s)
         # the guides near a hair's root that go its way, so none is torn over the parting
         dist, near = KDTree(g_root).query(roots, k=6)
         goes = _unit(guides[:, N // 2] - guides[:, 0])

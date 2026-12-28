@@ -911,3 +911,31 @@ def test_a_clear_card_crossing_the_skin_draws_no_line(tmp_path):
     got = np.asarray(r.render(16), float)[..., 1]
     r.close()
     assert got.min() > 0.3 * np.median(got)
+
+
+@pytest.mark.parametrize(("other", "left"), [("Brows_Transparency", []), ("Std_Eyelash", []), ("Std_Nails", [0.015, 0.0, -1.6])])
+def test_a_body_with_hair_of_its_own_grows_none_from_dark_skin(monkeypatch, other, left):
+    """A tear duct, the corners of the lips and the feet were taken for stubble, and painted brows got strokes on top."""
+    from types import SimpleNamespace
+
+    from orrunfx.character import scan_skin as SS
+
+    eyes = np.array([0.0, -0.1, 1.6])
+    marks = eyes + np.array([[0.03, 0.0, 0.015], [0.015, 0.0, 0.0], [0.1, 0.1, -1.6]])  # a brow, a tear duct, a foot
+    st = SimpleNamespace(hair_cov=(marks, np.ones(3), 1e-6), scan_info={"eye_c": eyes})
+    monkeypatch.setattr(BL, "_skin_maps", lambda *a: ({}, 0))
+    monkeypatch.setattr(SS, "import_scan", lambda *a, **k: st)
+    look = SimpleNamespace(materials=[SimpleNamespace(name="Std_Skin_Head", normal=None), SimpleNamespace(name=other, normal=None)],
+                           material=np.zeros(3, int))  # fmt: skip
+    got, _steps = BL._bake_skin(None, None, look, np.arange(3), 1.0, None)
+    np.testing.assert_allclose(got.hair_cov[0][:, 2] - 1.6, left, atol=1e-9)
+    assert len(got.hair_cov[1]) == len(left)
+
+
+def test_a_grey_jpeg_with_a_few_tinted_pixels_is_still_an_opacity_picture():
+    img = np.full((64, 64, 4), 255, np.uint8)
+    img[..., :3] = 80
+    img[5, 5, :3] = (80, 91, 82)
+    assert (LR.solid_of(img)[10:] == 80).all()
+    img[:32, :, 0] = 160  # a colour picture: its red says nothing
+    assert (LR.solid_of(img) == 255).all()

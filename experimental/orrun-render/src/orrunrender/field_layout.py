@@ -12,14 +12,16 @@ from . import field_tiles as FT
 
 SEAM = 1.0  # FR2 default facing pick (field_tiles.seam_weight); chosen by the seam measurement
 CHANNELS = ("colour", "roughmetal", "occlusion", "normal")  # the order of an instance's r / t0 rows
-# FR6 float channels (f16 / f32 / raw tiles): skin, the detail recipe, then the OpenPBR extras (field_tiles.PHYSICAL)
+# FR6 float channels (f16 / f32 / raw tiles): skin, the detail recipe, then the OpenPBR extras (field_tiles.PHYSICAL) and
+# the moving wrinkles (field_tiles.WRINKLES)
 FCHANNELS = ("skin_epi", "skin_derm", "ridge_phase", "ridge_depth", "pores", "tension_dir", "relief",
-             "emission", "openpbr_mask", "aniso")
+             "emission", "openpbr_mask", "aniso", *FT.WRINKLES)
 RECIPE_CH = FCHANNELS[2:7]
-NF = 10  # float channel slots an instance (slang/film.py NF, field.slang NF)
+NF = 16  # float channel slots an instance (slang/film.py NF, field.slang NF)
 K_EMISSION = FCHANNELS.index("emission")  # field.slang K_EMISSION
 K_MASK = FCHANNELS.index("openpbr_mask")  # field.slang K_MASK
 K_ANISO = FCHANNELS.index("aniso")  # field.slang K_ANISO
+K_WRINKLE = FCHANNELS.index(FT.WRINKLES[0])  # field.slang K_WRINKLE
 FILTERS = {name: k for k, name in enumerate(FT.FILTERS)}
 FILTER = FT.FILTER
 MAX_HEROES = 8

@@ -27,7 +27,7 @@ from .skin_apart import TooFine, hold_apart
 
 FOLDER = "look"
 MARK = "has_look"  # a file beside the folder: a package that lost its look folder says so
-VERSION = 3  # 2: skin parts that share one shell (``shell``, ``own``). 3: see-through sheets, ``apart``, ``exact``. Written only when a look has them
+VERSION = 4  # 2: skin parts that share one shell (``shell``, ``own``). 3: see-through sheets, ``apart``, ``exact``. 4: ``wrinkles``. Written only when a look has them
 SKIN_MM = 1.0  # skin cell and texel; a whole body at 1 mm is ~43,000 bricks and needs ~5 GB while it bakes
 AUTO = 0.0  # skin_mm: 1 mm cells with texels as fine as the file's own pictures (``skin_detail``)
 SKIN_MM_RANGE = (0.3, 4.0)
@@ -43,6 +43,7 @@ SHELL_LEAST = 3e-4  # metres: the shell's layers where skin touches skin (eyelid
 NOT_SKIN = re.compile(
     r"eye|cornea|iris|sclera|pupil|teeth|tooth|tongue|gum|mouth|lash|hair|brow|beard|tear|occlu|cloth|shirt|pant|short|"
     r"brief|underwear|bra\b|bikini|sock|shoe|boot|dress|skirt|glove|jacket|hat\b|glass|jewel|belt|metal|lens|nail", re.I)
+HAIR_CARDS = re.compile("brow|beard|stubble|lash|hair|scalp", re.I)
 CLOTH = re.compile(r"cloth|shirt|pant|short|sock|dress|skirt|jacket|trouser|blouse|sweater|hoodie", re.I)
 IS_SKIN = re.compile(r"skin|body|head|face|torso|arm|leg|hand|foot|feet|limb|human", re.I)
 SAYS_SKIN = re.compile(r"(?<![a-z])skin(?![a-z])", re.I)  # the word itself outweighs a word that hides in a name
@@ -221,6 +222,12 @@ def _bake_skin(points, tris, look, sel, cell_mm, log, wear=None):
                         recipe=not relief and wear is None, keep_normals=True)  # fmt: skip
     if wear is not None:
         wear(st)
+    names = [m.name or "" for m in look.materials]
+    if any(HAIR_CARDS.search(n) for n in names):
+        # its hair is in the file: what is dark on the skin is skin (a tear duct, a lip's corner, a sole) or painted on
+        # (brows), and grows none
+        p, cover, a_s = st.hair_cov
+        st.hair_cov = (p[:0], cover[:0], a_s)
     return st, steps
 
 
@@ -236,14 +243,14 @@ def _bake_pieces(points, tris, look, sel, skin_mm, log) -> tuple[list, int, list
     if skin_mm:
         pieces, notes = [SD.Piece([int(i) for i in used], SD.BASE_R, SD.BASE_R, 0.0)], []
     if all(q.r == SD.BASE_R for q in pieces) and not look.skin_roughness and not any(
-            look.materials[i].rough_mapped or look.materials[i].shine is not None for i in used):
+            look.materials[i].rough_mapped or look.materials[i].shine is not None or look.materials[i].creases is not None for i in used):
         return None
     st, steps = _bake_skin(points, tris, look, sel, cell, log)
     maps, _steps = _skin_maps(points, tris, look, sel)
     back = np.asarray(SS.Y_UP_TO_Z_UP).T
     maps = {k: [replace(pt, points=pt.points @ back, normals=pt.normals @ back) for pt in v] for k, v in maps.items()}
     stores = SD.refine(st, maps, used, pieces, [look.materials[i].rough_mapped for i in used], look.skin_roughness, log,
-                       [look.materials[i].shine for i in used])
+                       [look.materials[i].shine for i in used], [look.materials[i].creases for i in used])
     names = ["skin" if len(pieces) == 1 else f"skin {' '.join(look.materials[i].name for i in q.materials)}".strip() for q in pieces]
     return [(s, np.isin(look.material[sel], q.materials), n) for s, q, n in zip(stores, pieces, names, strict=True)], steps, notes
 
@@ -482,6 +489,11 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
                     parts[k]["shell"] = 0
                     if k:
                         del arrays[f"ids{k}"], arrays[f"tris{k}"]
+            if (creased := _crease_points(look, rep, tris, sel)) is not None:
+                parts[0]["wrinkles"], more = creased
+                arrays.update(more)
+                notes.append("its skin creases as its face moves; the edges of the creases are " + (
+                    "Character Creator's own" if parts[0]["wrinkles"].pop("own_masks") else "ours (Character Creator isn't on this computer)"))
         elif len(sel):
             st, steps = _bake_skin(apart, tris, look, sel, skin_mm or SKIN_MM, log, wear)
             add("skin", "skin", st, sel, steps)
@@ -506,7 +518,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
             parts.append({"name": look.materials[i].name or f"part {i}", "kind": k, **says, "steps": 0, "bricks": 0})
         np.savez(tmp / "mesh.npz", rest=points, rgb=_live_colours(points, tris, look, kinds),
                  shown=np.nonzero(np.isin(kind_of, ("skin", "part")))[0].astype(np.int32), **arrays)  # fmt: skip
-        version = VERSION if "apart" in arrays or any(p["kind"] in ("sheet", "clear") or "exact" in p for p in parts) else 2 if any("shell" in p for p in parts) else 1
+        version = VERSION if any("wrinkles" in p for p in parts) else 3 if "apart" in arrays or any(p["kind"] in ("sheet", "clear") or "exact" in p for p in parts) else 2 if any("shell" in p for p in parts) else 1
         doc = {"version": version, "topology": topology(tris), "points": len(points), "parts": parts,
                "notes": notes + look.notes, "skin_mm": skin_mm,
                "files": {p.relative_to(tmp).as_posix(): p.stat().st_size for p in sorted(tmp.rglob("*")) if p.is_file()}}
@@ -519,6 +531,32 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
         shutil.rmtree(tmp, ignore_errors=True)
         raise
     return {"parts": [f"{p['name']} ({p['kind']})" for p in parts], "notes": doc["notes"]}
+
+
+def _crease_points(look, rep, tris, sel) -> tuple[dict, dict] | None:
+    """Where the moving wrinkles are on the skin triangles ``sel``: (what look.json says of them, arrays); None without any.
+    One head has them: a second material's are left out."""
+    from . import wrinkles as W
+
+    i = next((int(i) for i in np.unique(look.material[sel]) if look.materials[i].creases is not None), None)
+    if i is None:
+        return None
+    from ..unified.colour import bilinear
+
+    c = look.materials[i].creases
+    ids, inv = np.unique(rep[tris[sel]], return_inverse=True)  # the part's points, as ``add`` numbers them
+    inv = inv.reshape(-1, 3)
+    here = look.material[sel] == i
+    at, uv = inv[here].reshape(-1), look.uv[sel][here].reshape(-1, 2)
+    count = np.maximum(np.bincount(at, minlength=len(ids)), 1)
+    mean = lambda x: np.bincount(at, x, len(ids)) / count  # noqa: E731  (a point on a seam has several places in the picture)
+    own = W.installed_masks()
+    rules = list(c.rules)
+    masks = np.stack([mean(W.region(r, uv, own)) for r in rules], 1)
+    flow = np.stack([np.ones(len(ids)) if f is None else mean(bilinear(f[..., None], uv)[:, 0] / 255.0) for f in c.flows], 1)
+    on = np.nonzero(masks.max(1) > 0.0)[0]
+    says = {"rules": [r.key for r in rules], "weights": [round(c.strength * c.rules[r], 5) for r in rules], "own_masks": own is not None}
+    return says, {"crease_at": on.astype(np.int32), "crease_masks": masks[on].astype(np.float32), "crease_flow": flow[on].astype(np.float32)}
 
 
 # -- reading back ---------------------------------------------------------------------------------------------------
@@ -609,6 +647,12 @@ class BodyLook:
         """The skin parts whose roughness is the file's own: it says all of the shine, so no oily coat goes on top."""
         return {p["name"] for p in self.doc["parts"] if p.get("file_roughness")}
 
+    def eyes(self, posed: np.ndarray):
+        """The real eyes of a person made by age (``person_eyes.places``), to draw in place of the "eyes" part, or None."""
+        from .person_eyes import places
+
+        return places(self.folder, posed)
+
     def _shell(self, k: int, part: dict, shell_map):
         """Part ``k``'s shell at rest. Measuring its room takes half a minute on a whole body, so the layers' depths are
         kept in the look folder (left out where it can't be written)."""
@@ -643,11 +687,31 @@ class BodyLook:
             self._bared[key] = ~hidden[ids[KDTree(self.baked(self.doc["parts"][k])[ids]).query(mid, workers=-1)[1]]]
         return self._bared[key]
 
-    def posed_parts(self, posed: np.ndarray, shell_map, hidden=None) -> list[tuple[str, str, Any, Any]]:
+    @property
+    def creases(self) -> bool:
+        """Whether its skin has moving wrinkles."""
+        return any("wrinkles" in p for p in self.doc["parts"])
+
+    def crease_gains(self, part: dict, points: int, face: dict | None, settings: dict | None) -> np.ndarray | None:
+        """(points, 3) how far each wrinkle skin of ``part`` is in at its points for the face shapes ``face``; None at rest."""
+        from . import wrinkles as W
+
+        if "wrinkles" not in part or not face:
+            return None
+        rules = [W.Rule.of(k) for k in part["wrinkles"]["rules"]]
+        a = W.amounts(rules, np.asarray(part["wrinkles"]["weights"]), face, settings)
+        if not a.any():
+            return None
+        out = np.zeros((points, W.SETS))
+        out[self.arrays["crease_at"]] = W.gains(rules, a, self.arrays["crease_masks"], self.arrays["crease_flow"], settings)
+        return out
+
+    def posed_parts(self, posed: np.ndarray, shell_map, hidden=None, face=None, wrinkles=None) -> list[tuple[str, str, Any, Any]]:
         """[(name, "skin" or "part", rest store, shell posed to ``posed``)], and for a plain garment (name, "cloth",
         linear colour, (points, triangles)). See-through parts are (name, "sheet" or "clear", {"picture": Path, "roughness",
         "repeats"}, (points, triangles, normals, picture coordinates or None)). ``shell_map``: ``orrunrender.shell.ShellMap`` (the caller's: character code
-        doesn't import the renderer). ``hidden``: (P,) points under an outfit, whose part of all this is left out."""
+        doesn't import the renderer). ``hidden``: (P,) points under an outfit, whose part of all this is left out. ``face``: the face shapes
+        ({name: 0 to 1}) that crease its skin, by the character's ``wrinkles`` settings."""
         import copy
 
         if len(posed) != len(self.rest):
@@ -682,6 +746,7 @@ class BodyLook:
                     whole[j] = None
                     continue
                 sh.pose(np.asarray(posed, np.float64)[self.arrays[f"ids{j}"]])
+                sh.crease(self.crease_gains(self.doc["parts"][j], len(self.arrays[f"ids{j}"]), face, wrinkles))
                 if bare is not None:
                     sh.keep_tets(bare)
                 if p.get("on_mesh"):  # its stores have no shape beyond the mesh: draw the mesh, as Blender does

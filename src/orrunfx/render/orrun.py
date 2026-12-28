@@ -643,7 +643,7 @@ def _characters(b: _Builder) -> None:
         if m and len(m["triangles"]):
             if hide is not None and hide.stones is not None:
                 _stones(b, name, hide, m["points"], c.get("hidden"))
-            if c.get("look") is not None and _character_look(b, name, c["look"], m["points"], c.get("hidden"), hide):
+            if c.get("look") is not None and _character_look(b, name, c["look"], m["points"], c.get("hidden"), hide, c.get("face"), c.get("wrinkles")):
                 continue
             if c.get("look_error"):
                 b.notes.append(f"{name}: drawn without its own look ({c['look_error']})")
@@ -657,9 +657,9 @@ def _characters(b: _Builder) -> None:
                 _embers(b, name, hide, m["points"])
 
 
-def _embers(b: _Builder, name: str, hide, points, places=None) -> None:
-    """Eyes that glow (``character.embers``), just over the eyeballs a body has."""
-    made = hide.embers(points, places)
+def _embers(b: _Builder, name: str, hide, points, own=None) -> None:
+    """Eyes that glow (``character.embers``), just over the eyeballs a body has, or its look draws (``own``: ``Worn.embers``)."""
+    made = hide.embers(points, own)
     if hide.marble["ember"] > 0 and not made:
         b.notes.append(f"{name}: no glowing eyes, no eyeballs were found on this body")
     for j, (p, t, attrs) in enumerate(made):
@@ -709,6 +709,27 @@ def is_scan_skin(store) -> bool:
 EYE = ("eye", "iris", "sclera")
 
 
+def _eyes(b: _Builder, name: str, ball, cap, places) -> None:
+    """Eyeballs with their irises (``ball``, the two stores of ``skin_eyes.ball``) and a clear cornea over each (``cap``), at
+    ``places`` (3x4 to world)."""
+    from orrunrender.principled import Principled
+
+    wet = Principled(roughness=0.35, ior=1.376, coat_weight=0.6, coat_roughness=0.06, coat_ior=1.336)
+    parts = []
+    for st, what, bsdf in zip(ball, ("eye", "iris"), (wet, Principled(specular_ior_level=0.0)), strict=True):
+        b.worn.append(st)
+        if (id(st), True) not in b.sets:
+            b.sets[(id(st), True)] = brickset_from_store(st, tiles=True)
+        parts.append((what, b.sets[(id(st), True)], b.sc.add_material(albedo=(0.7, 0.65, 0.6), name=f"{name}.{what}", bsdf=bsdf)))
+    clear = b.sc.add_material(albedo=(1.0, 1.0, 1.0), name=f"{name}.cornea", bsdf=Principled(
+        roughness=0.0, ior=1.376, transmission_weight=1.0, thin_walled=True))
+    P, T, N = cap
+    for j, m in enumerate(places):
+        for what, bricks, mat in parts:
+            b.sc.add_field(f"{name}.{what}{j}"[:NAME_LIMIT], bricks, material=mat, matrix=m)
+        b.mesh(f"{name}.cornea{j}", P @ m[:, :3].T + m[:, 3], T, clear, normals=N @ m[:, :3].T)
+
+
 def _worn_skin(b: _Builder, name: str, look, points, hidden=None, hide=None) -> bool:
     """A creator character in its skin (``character.skin_look.SkinLook``): the baked rest store posed by a shell."""
     from orrunrender.principled import Principled
@@ -737,26 +758,18 @@ def _worn_skin(b: _Builder, name: str, look, points, hidden=None, hide=None) -> 
     if places:
         from ..character.skin_eyes import cornea
 
-        b.worn.append(ball)
+        from ..character.stores import EYE_R
 
-        if (id(ball), True) not in b.sets:
-            b.sets[(id(ball), True)] = brickset_from_store(ball, tiles=True)
-        eye = b.sc.add_material(albedo=(0.7, 0.65, 0.6), name=f"{name}.eye", bsdf=Principled(
-            roughness=0.35, ior=1.376, coat_weight=0.6, coat_roughness=0.06, coat_ior=1.336))
-        clear = b.sc.add_material(albedo=(1.0, 1.0, 1.0), name=f"{name}.cornea", bsdf=Principled(
-            roughness=0.0, ior=1.376, transmission_weight=1.0, thin_walled=True))
-        P, T, N = cornea()
-        for j, m in enumerate(places):
-            b.sc.add_field(f"{name}.eye{j}"[:NAME_LIMIT], b.sets[(id(ball), True)], material=eye, matrix=m)
-            b.mesh(f"{name}.cornea{j}", P @ m[:, :3].T + m[:, 3], T, clear, normals=N @ m[:, :3].T)
+        cap = cornea()
+        _eyes(b, name, ball, cap, places)
         if hide is not None:
-            _embers(b, name, hide, points, places)
+            _embers(b, name, hide, points, (cap[0], places, EYE_R))
     return True
 
 
-def _character_look(b: _Builder, name: str, look, points, hidden=None, hide=None) -> bool:
+def _character_look(b: _Builder, name: str, look, points, hidden=None, hide=None, face=None, wrinkles=None) -> bool:
     """An imported body in its file's own look (``character.body_look.BodyLook``): each part's rest store posed by a
-    shell over the posed skin. False (and a note) when the look can't be read: the plain body is drawn."""
+    shell over the posed skin, creased by the ``face`` shapes and its ``wrinkles`` settings. False (and a note) when the look can't be read: the plain body is drawn."""
     from orrunrender.principled import Principled
     from orrunrender.shell import ShellMap
     from orrunrender.skin import SkinParams
@@ -766,15 +779,20 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None, hide=None
     if isinstance(look, SkinLook):
         return _worn_skin(b, name, look, points, hidden, hide)
     try:
-        parts = look.posed_parts(points, ShellMap, hidden)
+        parts = look.posed_parts(points, ShellMap, hidden, face, wrinkles)
     except (OSError, ValueError, KeyError) as e:
         b.notes.append(f"{name}: drawn without its textures ({e})")
         return False
     has = lambda word, *kinds: any(word in p.lower() and k in kinds for p, k, *_ in parts)  # noqa: E731
     cornea, brows = has("cornea", "clear"), has("brow", "sheet")
+    own = look.eyes(points)
+    if own is not None:
+        _eyes(b, name, *own[:3])
     for j, (part, kind, store, shell) in enumerate(parts):
         if kind in ("sheet", "clear"):
             _sheet(b, f"{name}.{part}", kind, store, *shell)
+            continue
+        if own is not None and part == "eyes":
             continue
         if kind == "cloth":
             pts, normals = creased(*shell)
@@ -804,7 +822,7 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None, hide=None
             _scan_hair(b, bare, np.eye(4), shell, brows=not brows)
         b._grow(shell.posed_shell)
     if hide is not None:
-        _embers(b, name, hide, points)
+        _embers(b, name, hide, points, own and (own[1][0], own[2], own[3]))
     return True
 
 
