@@ -1810,29 +1810,30 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                   force_per_metre: float = 0.0, fasteners: int = 0, spacing: float = 0.0,
                   stiffness: float = 0.0, enabled: bool = True, pass_through: bool = False,
                   limited: bool = False, lower: float = 0.0, upper: float = 0.0, motor_speed: float = 0.0,
-                  motor_force: float = 0.0, damping: float = 0.0) -> dict:
-        """Join two rigid parts (rigid boxes or breakables; "world" holds a part in place; "wall/12" names one
-        piece of a breakable). kind: weld (a seam along where they touch that tears at force_per_metre N/m), bolt
+                  motor_force: float = 0.0, damping: float = 0.0, diameter: float = 0.0) -> dict:
+        """Join two parts (rigid boxes or breakables; "world" holds a part in place; "wall/12" names one
+        piece of a breakable). A metal sheet is held by bolts or nails: to the world, a solid or another sheet. kind: weld (a seam along where they touch that tears at force_per_metre N/m), bolt
         or nail (fasteners spread along the contact, each holding break_force N; they pop one by one), glue,
         fixed, hinge (turns about axis), ball, slider (moves along axis), piston (moves and turns), spring (stiffness
         N/m, damping N s/m). point (world) places it; omitted, it goes where the parts meet. Strength 0 never breaks.
         limited: a hinge turns only from lower to upper degrees, a slider or piston goes that many metres (as a moves seen
         from b, 0 at the start). motor_force (N, or N m for a hinge) above 0 drives it at motor_speed (m/s or deg/s) no
-        harder than that; speed 0 is a brake. pass_through: a and b go through each other while it holds."""
+        harder than that; speed 0 is a brake. pass_through: a and b go through each other while it holds. diameter: of each
+        bolt or nail, in metres (0 = 12 mm)."""
         if any(j.name == name for j in self.scene.joints):
             raise CommandError(f"joint {name!r} already exists")
         args = {"name": name, "a": a, "b": b, "kind": kind, "point": point, "break_force": break_force,
                 "break_torque": break_torque, "force_per_metre": force_per_metre, "fasteners": fasteners,
                 "spacing": spacing, "stiffness": stiffness, "enabled": enabled, "pass_through": pass_through,
                 "limited": limited, "lower": lower, "upper": upper, "motor_speed": motor_speed,
-                "motor_force": motor_force, "damping": damping}
+                "motor_force": motor_force, "damping": damping, "diameter": diameter}
         if axis is not None:
             args["axis"] = axis
         try:
             j = joint_from_dict(args)
-            from ..destruction.joints import check
+            from ..solvers.metal_bolts import check_joint
 
-            check(j)
+            check_joint(self.scene, j)
         except (TypeError, ValueError) as e:
             raise CommandError(str(e)) from None
         self._checkpoint(f"add joint {name}")
@@ -1844,7 +1845,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     def set_joint(self, name: str, settings: dict) -> dict:
         """Change a joint's settings, by the names add_joint takes, e.g. {"limited": true, "lower": 0, "upper": 90}. A joint
         made a spring without a stiffness gets 10,000 N/m."""
-        from ..destruction.joints import check
+        from ..solvers.metal_bolts import check_ends, check_joint
 
         old = next((j for j in self.scene.joints if j.name == name), None)
         if old is None:
@@ -1855,13 +1856,10 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         values = {**asdict(old), **settings}
         if values["kind"] == "spring" and not values["stiffness"] and "stiffness" not in settings:
             values["stiffness"] = 1.0e4
-        parts = {o.name for o in (*self.scene.rigid_boxes, *self.scene.breakables)}
         try:
             new = joint_from_dict(values)
-            check(new)
-            for end in (new.a, new.b):
-                if end != "world" and end.split("/")[0] not in parts:
-                    raise ValueError(f"no rigid box or breakable named {end.split('/')[0]!r}")
+            check_joint(self.scene, new)
+            check_ends(self.scene, new)
         except (TypeError, ValueError, AttributeError) as e:
             raise CommandError(str(e)) from None
         self._checkpoint(f"change joint {name}")
@@ -1894,12 +1892,19 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         self._invalidate()
         return [asdict(j) for j in self.scene.joints]
 
+    def holds_sheet(self, joint) -> bool:
+        """Whether this joint holds a metal sheet."""
+        from ..solvers.metal_bolts import holds_sheet
+
+        return holds_sheet(self.scene, joint)
+
     @_guarded(mutates=False)
     def list_joints(self) -> list[dict]:
         """Every joint, with how many of its bonds have broken once the scene runs."""
         stats = {}
-        if self.sim is not None and "rigid" in self.sim.solvers:
-            stats = self.sim.solvers["rigid"].stats().get("joints", {})
+        for k in ("rigid", "metal"):
+            if self.sim is not None and k in self.sim.solvers:
+                stats |= self.sim.solvers[k].stats().get("joints", {})
         return [{**asdict(j), **({"bonds": stats[j.name]["bonds"], "broken": stats[j.name]["broken"]}
                                  if j.name in stats else {})} for j in self.scene.joints]
 
@@ -1938,7 +1943,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         for none) that breaks at ``joint_strength`` N (0 never). prefix goes before every name (unset: the node's
         name and an underscore, so parts never clash with the material nodes they are named after). From a Field Parts
         node: metal panels as sheets of their real thickness, ribs held to the world, and its own bolts and hinges as the
-        joints ("waiting" until the metal solver can hold a sheet by one); resolution, pieces and joint are not used."""
+        joints (hinges stay "waiting" until the metal solver can hold a sheet by one); resolution, pieces and joint are not used."""
         from ..fields.model import FieldError, FieldModel
         from ..fields.physical import to_physical
 

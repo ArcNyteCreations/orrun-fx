@@ -87,7 +87,7 @@ for an easier, more local break.
 | pine | 500 | 9 GPa | 60 MPa (4.8 across the grain) | splinter | wood, 10:1 splinters | wood |
 | steel (solid) | 7850 | 200 GPa | 600 MPa | ductile | voronoi | steel |
 | plasterboard | 700 | 2 GPa | 1 MPa | brittle | concrete | plastic |
-| sheet_steel, aluminium, titanium | | | | ductile | (crumple, phase D4) | |
+| sheet_steel, aluminium, titanium | | | | ductile | metal sheets (part 5) | |
 
 Oak and pine glue by the grain (`cross_grain`): a facet whose face runs along the fibres splits at a tenth of the
 strength of one that cuts across them, so wood cracks open along the grain first (docs/FIELD_MODELING.md, F3b).
@@ -153,36 +153,31 @@ material of its structural material (or its `sound_material`); impacts, slides a
 pieces move, plus a ground slab that rings too. A 20-piece concrete wall hit by a steel block renders 2 s
 (25 impacts, 50 slides, 18 stems) in about 30 s on a CPU.
 
-### 5. Metal sheets that dent and fold (`destruction/crumple.py`, `solvers/metal_shell.py`, D4)
+### 5. Metal sheets that dent, fold and tear (`solvers/metal_shell.py`, D4)
 
 Hull plating is a `metal_sheet`: a flat plate (`size`, `thickness`, `material` sheet_steel, aluminium or
-titanium) meshed into triangles `resolution` across, placed by `position` and `rotation`. Its own solver,
-`metal`, is an XPBD thin shell (Macklin 2016 compliance form, with accumulated multipliers so the stiffness
-does not depend on the iteration count):
+titanium) meshed into triangles `resolution` across, placed by `position` and `rotation`, or a thin part modeled with
+fields (`shape="mesh"`). The app's one solid solver (`orrunfx.solid`, `SolidModel.add_metal`) runs it, the same that runs cloth
+and flesh:
 
-- **Stretch:** each edge holds its length with compliance `1 / (E t)`; past 1 % strain its rest length
-  follows (the sheet stretches for good).
-- **Bend:** each pair of triangles holds its fold angle (discrete shells). The raw discrete-shell stiffness is
-  2.8 times too stiff on real triangle meshes, so every sheet is bent onto cylinders in three directions at
-  build time and each hinge is scaled until the mesh stores the plate's own energy `D kappa^2 A / 2`. The same
-  bends give each hinge's angle per unit curvature, so a hinge yields exactly where the plate reaches its yield
-  curvature `2 sigma_y / (E t)`; past it the rest angle follows (the dent stays) and the plastic work is
-  counted.
+- **Stretch and bend** follow the metal's own stiffness and thickness. Below its yield stress it springs back; past it the new
+  shape stays, in its plane and in its folds, and the metal hardens on the way to its strongest.
 - **Welds:** `welded` edges (all, none, or any of left, right, top, bottom) clamp their two outer rows of
-  vertices (one row alone acts as a hinge). Each welded vertex lets go when its force passes
+  vertices (one row alone acts as a hinge). Each welded vertex lets go when it is pulled past
   `weld_strength` N per metre of seam (0 = never), so a hard hit tears a plate out of its frame.
-- **Steps:** 192 substeps a frame and 16 iterations; small steps converge better than more iterations.
-  Positions are kept about the sheets' middle so float32 keeps sub-micron steps.
+- **Bolts and nails** (`solvers/metal_bolts.py`): a `joint` of kind bolt or nail holds a sheet to the world, a rigid box, a
+  breakable, an animated box or another sheet, at its `point` or spread along where the two meet. It holds the points under its
+  head (`diameter`, 0 = 12 mm) and lets go when the sheet pulls it harder than `break_force` N. Joints at one point are one bolt, so
+  one through two plates into a rib is two joints.
+- **Steps:** 8 small steps a frame, and 96 while something hits it: a ram is stopped within a few thousandths of a second.
 
-Checked against theory: a clamped 2 mm steel strip sags under its own weight within 30 % of plate theory, and
-stays elastic; a 62 kg steel block at 6 m/s leaves a dent that stays, and the steel hardens as it stretches (yield 250 MPa rising to 400 MPa at 25 % strain) so the dent spreads into a funnel instead of a tight cup.
+What hits a sheet is solved together with it, both ways at once: the metal solver moves its own copy of the solid through the
+step and hands back what the sheet changed about its flight. A solid that a sheet starts inside of, or that holds its held points
+(a blade's tang in its grip), belongs to it. Animated boxes and solids fixed to the world push sheets and give no way.
 
-Rigid boxes and breakable pieces hit the sheets through the coupler (rule `rigid -> metal`, lagged two-way,
-added on its own when a scene has sheets): the sheet is pushed out of the boxes with friction, and the force
-it took goes back to the rigid bodies next sync step, so a plate slows a ram. Animated boxes push one way.
-Mesh sheets (thin metal parts from fields, `shape="mesh"`) are stiff enough that this hand-off fed energy in,
-so there the touching solids also move inside the sheet's small steps and feel each push at once; the sheet
-adds back to each solid what its own solver has not felt yet (docs/FIELD_MODELING.md, F3c-2).
+Checked against theory: a clamped blade sags as a beam does, a 32 kg ram at 6 m/s dents a 2 mm plate about as deep as its energy says (1.6 to
+1.9 cm against 2), and bolts hold and break within the load they carry.
+
 `destruction_sound` adds a crumple stem per dented sheet (`sheet_<name>/crumple.wav`): the sound engine's
 crumple synthesis (`audio/modal/crumple.py`) turns the fold history into snaps that ring the plate's own modes.
 Caches write each sheet as an animated, double-sided `Mesh` (`customData orrunfx = "metal_sheet"`, with
@@ -260,14 +255,14 @@ ripples where it is struck. The hits are kept on the node, so every replay and r
 use Find Hits Again (dust and explosions are made anew instead). Cloth, water and soft bodies are not looked at. The speed of
 a simulated thing is that of the frame before, about 0.2 m/s low for something falling.
 
-**Tearing metal** (`destruction/tear.py`, after Pfaff et al. 2014, written from the paper). Where a sheet is stretched
-near what the metal bears and still pulled, its triangles are split; past it the sheet opens along the edge nearest to
-square with the pull. A 40 m/s slug rips through a 2 mm plate and leaves slower; at 6 m/s it only dents it. Sheets that
-can tear take 768 small steps a frame, so they cost more than ones that cannot.
+**Tearing metal** (`solid/tear.py`, the code that tears cloth). Where a triangle still flows and has stretched past what the metal
+bears, the sheet opens along the edge nearest to square with the pull. Metal gives in a band about as narrow as it is thick, so a
+wide triangle must rip sooner than the metal itself: by Germanischer Lloyd's rupture strain for plates in ship collisions, 0.056 + 0.54 x
+thickness / side, as a share of mild steel's 0.25. A 13.5 kg slug at 40 m/s goes through a 1.5 mm plate and keeps 26 to 28 m/s, on
+triangles of 25 and 12.5 mm alike (the BRL formula for steel plate says about 33); at 20 m/s it dents it and bounces.
 
 A crack runs on from its tip more easily than a new one starts, and new ones start well apart, so a plate opens in a few
-long cracks with folded flaps. Metal that can tear does not ring on after a hit: each part's shaking dies out within a few
-frames, while its flight and spin are left alone. Crumbs of under 12 triangles are not drawn. Final renders draw a bent
+long cracks with folded flaps. Crumbs of under 12 triangles are not drawn. Final renders draw a bent
 sheet on the smooth surface through its corners (Loop subdivision), so it has no flat facets.
 
 Parts that start slightly inside a neighbour (cracks are rough) ease out at 0.1 m/s at most, so nothing is thrown from a hole

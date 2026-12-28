@@ -7,8 +7,7 @@ tears or breaks.
 * each modelled bolt is one joint where it stands, as strong as a bolt of its size (class 8.8);
 * a hinge is a joint about its line, with its limits counted from where the panel is now.
 
-A joint cannot hold a MetalSheet yet (that comes with the metal solver's move). Until then those joints are in ``waiting``:
-right, but not put in the scene."""
+A hinge cannot hold a MetalSheet yet. Until then hinges are in ``waiting``: right, but not put in the scene."""
 
 from __future__ import annotations
 
@@ -17,6 +16,7 @@ import numpy as np
 from ..fields.model import FieldError
 from ..fields.physical import PhysicalModel
 from . import edit as E
+from . import spec as S
 from .build import Build, layers, normals, on_hull
 from .fit import _rim
 
@@ -51,7 +51,9 @@ def middle(b: Build, key: str, spacing: float) -> tuple[np.ndarray, np.ndarray]:
     tris = Delaunay(flat).simplices
     a, c, d = (pts[tris[:, i]] for i in range(3))
     size = np.linalg.norm(np.cross(c - a, d - a), axis=1)
-    tris = tris[(size > 0.02 * spacing**2) & (g.depth(on_hull(hull, (a + c + d) / 3)) > 0)]
+    e, h = flat[tris[:, 1]] - flat[tris[:, 0]], flat[tris[:, 2]] - flat[tris[:, 0]]
+    seen = np.abs(e[:, 0] * h[:, 1] - e[:, 1] * h[:, 0])  # a curved rim is straight seen from above: slivers there would cut across its curve
+    tris = tris[(np.minimum(size, seen) > 0.02 * spacing**2) & (g.depth(on_hull(hull, (a + c + d) / 3)) > 0)]
     used, tris = np.unique(tris, return_inverse=True)
     return pts[used], tris.reshape(-1, 3)
 
@@ -122,9 +124,9 @@ def to_physical(b: Build, prefix: str = "") -> PhysicalModel:
         if not h["panel"] or not behind or b.panels[h["panel"]]["off"]:
             continue  # it holds nothing: the fit check says so
         for k in behind:
-            out.waiting.append(Joint(name=f"{prefix}{x['id']}+{k}", a=prefix + h["panel"], b=prefix + k, kind="bolt", fasteners=1,
-                                     point=_triple(h["at"]), axis=_triple(h["n"]), break_force=bolt_force(x["size"]),
-                                     pass_through=True))
+            out.joints.append(Joint(name=f"{prefix}{x['id']}+{k}", a=prefix + h["panel"], b=prefix + k, kind="bolt", fasteners=1,
+                                    point=_triple(h["at"]), axis=_triple(h["n"]), break_force=bolt_force(x["size"]),
+                                    diameter=0.001 * S.SIZES[x["size"]].d))
     for k, p in b.panels.items():
         if p["hinge"] is None or p["off"]:
             continue
@@ -135,7 +137,6 @@ def to_physical(b: Build, prefix: str = "") -> PhysicalModel:
                                  point=_triple(at), axis=_triple(d), limited=True, lower=-float(p["open"]),
                                  upper=float(p["hinge"]["limit"] - p["open"]), pass_through=True))
     if out.waiting:
-        n = sum(j.kind == "bolt" for j in out.waiting)
-        out.notes.append(f"{n} bolts and {len(out.waiting) - n} hinges are ready but not in the scene yet: the metal solver cannot hold a "
-                         "panel by a joint so far, so the panels are loose")
+        out.notes.append(f"{len(out.waiting)} hinges are ready but not in the scene yet: the metal solver cannot hold a panel by a hinge so far, "
+                         "so only its bolts hold it")
     return out

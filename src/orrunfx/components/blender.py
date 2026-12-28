@@ -7,6 +7,7 @@ import glob
 import os
 import shutil
 import sys
+from collections.abc import Mapping
 from pathlib import Path
 
 
@@ -15,9 +16,9 @@ def _version_key(path: str) -> tuple:
     return tuple(int(p) for d in digits for p in d.split(".") if p) or (0,)
 
 
-def candidates(env: dict | None = None, platform: str | None = None) -> list[str]:
+def candidates(env: Mapping[str, str] | None = None, platform: str | None = None) -> list[str]:
     """Places Blender usually lives, best first (newest version first within a folder)."""
-    env = os.environ if env is None else env
+    env = dict(os.environ) if env is None else env
     platform = platform or sys.platform
     out: list[str] = []
     if env.get("ORRUNFX_BLENDER"):

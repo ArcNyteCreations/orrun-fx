@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import replace
+from typing import Any
 
 import numpy as np
 import warp as wp
@@ -34,6 +35,7 @@ CONTACT = 1.0e6  # N/m; the dent does not depend on it (docs/plans/metal-on-the-
 WELD = 2.0e-4  # m a weld that can let go gives before it does
 HOLD_REACH = 0.03  # m from a solid that a held point still belongs to it
 HIT_WAY = 0.005  # m a fast body may move in one small step where metal can tear: it rips under the edge of what hits it
+GRID_POINTS = 100_000  # at most about this many in one solid's distance grid
 MOST_PIECES = 48  # bodies solved together with the sheets at once; the nearest ones
 SCRAP = 12  # triangles: smaller torn off parts are crumbs: still there, but neither drawn nor counted
 SPARE = 1.0  # points a sheet that can tear has in store, as a share of its own
@@ -153,7 +155,9 @@ class MetalSheetSolver:
         self.name = name
         self.substeps = substeps
         self.sheets: list[MetalSheet] = []
-        self.core = None
+        self.core: Any = None  # SolidCore, once there are sheets
+        self._x0: Any = None  # where the bodies start, once they are known
+        self._q0: Any = None
 
     def build(self, scene: Scene, device: str) -> None:
         from ..destruction.build import floor_height
@@ -163,7 +167,7 @@ class MetalSheetSolver:
         self.device = device
         self.sheets = [m for m in scene.metal_sheets if m.solver == self.name]
         self.gravity = np.asarray(scene.settings.gravity, float)
-        m = SolidModel(np.zeros((0, 3)), np.zeros(0), self_contact=False, gravity=tuple(self.gravity), mu=0.4)
+        m: Any = SolidModel(np.zeros((0, 3)), np.zeros(0), self_contact=False, gravity=tuple(self.gravity), mu=0.4)
         self.ranges: dict[str, tuple[int, int, int, int]] = {}  # name -> first point, points, first triangle, triangles
         self.folds: dict[str, tuple[int, int]] = {}
         self.faces: dict[str, np.ndarray] = {}
@@ -245,12 +249,12 @@ class MetalSheetSolver:
 
         if self.core is not None:
             self.core.close()
-        self._cols: dict[str, BoxColliders] = {}
+        self._cols: dict[str, Any] = {}  # BoxColliders
         self._order: list[str] = []
         self._start_of: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         self._pieces: list[int] = []  # rows of the colliders that are solved with the sheets now
-        self._shift: np.ndarray | None = None
-        self._x0: np.ndarray | None = None
+        self._shift: Any = None
+        self._x0 = None
         self._hulls: dict[int, int] = {}
         self._grids: list[np.ndarray] = []
         self.asleep, self._quiet, self.frames_asleep = False, 0.0, 0
@@ -738,4 +742,6 @@ def _hull_grid(planes: np.ndarray) -> np.ndarray:
     p = pts[tris]
     out = np.einsum("ij,ij->i", np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), hull.equations[:, :3]) < 0
     tris[out] = tris[out][:, ::-1]
-    return distance_grid(pts, tris, 24)
+    size = np.ptp(pts, 0)
+    cell = max(min(size.max() / 24, size.min() / 8), float(np.prod(size) / GRID_POINTS) ** (1 / 3))  # a long bar's faces need fine cells
+    return distance_grid(pts, tris, math.ceil(size.max() / cell))

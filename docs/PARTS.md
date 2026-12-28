@@ -53,7 +53,8 @@ shape is meant (pressed, cast), **Keep** marks the part as formed and the warnin
 
 Parts describes and does not simulate. `field_to_physical` hands each panel to the metal sheet solver as its middle surface,
 thickness and material, each rib as a solid, and each bolt and hinge as a joint with its place and strength (class 8.8 steel on the ISO
-stress area). Joints that name a sheet come back under `waiting` until the solvers take them. **Pull Off** only hides a panel.
+stress area). The metal solver holds each panel by its bolts, and a bolt pulled past its strength lets go. Hinges come back under `waiting`
+until it can hold a sheet by one too. **Pull Off** only hides a panel.
 
 ## By script
 

@@ -6216,7 +6216,7 @@ class MainWindow(QMainWindow):
             if j.kind == "weld":
                 keys += ["force_per_metre", "spacing"]
             elif j.kind in ("bolt", "nail"):
-                keys += ["fasteners", "spacing", "break_force", "break_torque"]
+                keys += ["fasteners", "spacing", "diameter", "break_force", *["break_torque"] * (not self.engine.holds_sheet(j))]
             else:
                 keys += ["pass_through"] * (j.kind not in ("fixed", "glue"))
                 if j.kind in ("hinge", "slider", "piston"):

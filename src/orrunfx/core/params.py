@@ -881,6 +881,7 @@ SCENE_SPECS: dict[str, dict[str, ParamSpec]] = {
                                      help="Force on each meter of weld that tears it; 0 never lets go"),
         "fasteners": ParamSpec("Count", "", 0, 10000, 0, 24, 1, 0, integer=True, help="Bolts or nails; 0 = by Spacing, else 4"),
         "spacing": ParamSpec("Spacing", "m", 0.0, 100.0, 0.0, 1.0, 0.01, 3, help="Between bolts, nails or bits of weld; 0 = automatic"),
+        "diameter": ParamSpec("Diameter", "m", 0.0, 1.0, 0.0, 0.05, 0.001, 4, help="How thick each bolt or nail is; 0 = 12 mm"),
         "limited": ParamSpec("Limits", toggle=True, help="Stop it at Lowest and Highest"),
         "lower": ParamSpec("Lowest", "° or m", -1e4, 1e4, -180.0, 180.0, 0.1, 3,
                            help="Hinge: degrees it may turn back; slider or piston: meters it may go back. 0 is where it starts"),

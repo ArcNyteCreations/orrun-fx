@@ -79,7 +79,10 @@ Done: `solvers/metal_shell.py` runs on SolidCore, bodies near a sheet are solved
 5. destruction/sound.py and the USD cache read the old engine's insides (`core.dent`, edges): give them a read-out of the adapter.
 6. The dent mark (2 cm out of plane) becomes the energy balance. test_soft_touch must also ask that the block stays up.
 7. Turn and spin of a body whose centre of mass is not its frame's origin (fracture pieces) in `_moved_by`.
-8. Bolts, tearing; then crumple.py, tear.py and their tests go. A hit costs 13 s a frame on lavapipe: measure on MoonHome against the old engine.
+8. Bolts, tearing; then crumple.py, tear.py and their tests go. A hit costs 13 s a frame on lavapipe: measure on MoonHome.
+
+All done 2026-12-28 but the time on MoonHome. 7 is not needed: a fresh piece's middle is its frame's origin (within 1e-8 m); only parts of a
+piece that broke again are off. Hinges cannot hold a sheet yet; the Parts tool leaves them out and says so.
 
 ## Also in this PR (Arc asked why it is still here, 2026-12-28)
 

@@ -135,7 +135,6 @@
  "src/orrunfx/coupling/field_sdf.py": 22,
  "src/orrunfx/coupling/scheduler.py": 1,
  "src/orrunfx/destruction/build.py": 3,
- "src/orrunfx/destruction/crumple.py": 55,
  "src/orrunfx/destruction/fracture.py": 2,
  "src/orrunfx/destruction/gate.py": 1,
  "src/orrunfx/destruction/sound.py": 5,

@@ -15,17 +15,34 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..destruction.joints import M12, check
 from ..scene.scene import Joint, Scene
 
 KINDS = ("bolt", "nail")
-M12 = 0.012  # m, a bolt that says no size
 STEEL = 7850.0
 
 
 def of_sheets(scene: Scene) -> list[Joint]:
     """The joints that hold a metal sheet."""
-    names = {s.name for s in scene.metal_sheets}
-    return [j for j in scene.joints if names & {j.a.split("/")[0], j.b.split("/")[0]}]
+    return [j for j in scene.joints if holds_sheet(scene, j)]
+
+
+def holds_sheet(scene: Scene, j: Joint) -> bool:
+    return not {s.name for s in scene.metal_sheets}.isdisjoint((j.a.split("/")[0], j.b.split("/")[0]))
+
+
+def check_joint(scene: Scene, j: Joint) -> None:
+    check(j)
+    if j.kind not in KINDS and holds_sheet(scene, j):
+        raise ValueError(f"joint {j.name!r}: a metal sheet is held by a bolt or a nail, not by a {j.kind}")
+
+
+def check_ends(scene: Scene, j: Joint) -> None:
+    """The parts a joint names are there. An animated box holds only metal sheets: solids it pushes."""
+    there = {o.name for o in (*scene.rigid_boxes, *scene.breakables, *scene.metal_sheets, *(scene.animated_boxes if holds_sheet(scene, j) else ()))}
+    for end in (j.a, j.b):
+        if end != "world" and end.split("/")[0] not in there:
+            raise ValueError(f"joint {j.name!r}: no solid or metal sheet named {end.split('/')[0]!r}")
 
 
 @dataclass
@@ -95,16 +112,12 @@ def _places(scene: Scene, j: Joint, one: str, other: str, points: dict[str, np.n
 
 def plan(scene: Scene, points: dict[str, np.ndarray], thick: dict[str, float], side: dict[str, float]) -> list[Bolt]:
     """The bolts of the scene. ``points``, ``thick``, ``side``: each sheet's points in the world, thickness and mesh width."""
-    from ..destruction.joints import check
-
     still = anchored(scene)
     made = []  # (joint, place, sheet -> points, solid or None)
     for j in of_sheets(scene):
         if not j.enabled:
             continue
-        check(j)
-        if j.kind not in KINDS:
-            raise ValueError(f"joint {j.name!r}: a metal sheet is held by a bolt or a nail, not by a {j.kind}")
+        check_joint(scene, j)
         sheets = [e for e in (j.a, j.b) if e in points]
         if not sheets:
             raise ValueError(f"joint {j.name!r}: a metal sheet has no pieces to name")
