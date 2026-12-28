@@ -115,6 +115,34 @@ def main(out: str | None) -> int:
         vp._show_frame()  # drawn to the end and read back: more than a frame on screen costs
         took.append(1000.0 * (time.perf_counter() - t))
     assert m.drag is not None, "nothing was being dragged"
+
+    def still(frames=8):
+        """One view drawn again and again: ms in all, on the graphics card, and draws."""
+        vp.timing, wall, card = True, [], []
+        for _ in range(frames):
+            t = time.perf_counter()
+            vp._show_frame()
+            wall.append(1000.0 * (time.perf_counter() - t))
+            card.append(vp.gpu_ms()[0])
+        vp.timing = False
+        return [round(float(np.median(wall[2:])), 1), round(float(np.median(card[2:])), 1)]
+
+    def one_by_one(live, places=None, **kw):
+        for at in places or [None]:
+            field(live, places=None if at is None else [at], **kw)
+
+    field, look = vp.raster.field, vp.parts_look
+    said["still_ms"] = still()
+    vp.raster.field = one_by_one
+    said["still_one_by_one_ms"] = still()
+    vp.raster.field = field
+    vp.parts_look = lambda *a: None
+    said["still_hull_only_ms"] = still()
+    vp.raster.field = lambda *a, **kw: None
+    said["still_nothing_ms"] = still()
+    vp.raster.field, vp.parts_look = field, look
+    was, vp.shading = vp.shading, "solid"
+    said["still_solid_ms"], vp.shading = still(), was
     said |= {"drag_ms": round(float(np.median(took[2:])), 1), "drag_worst_ms": round(max(took[2:]), 1), "dragging": m.drag.get("what")}
 
     fine = [view.bake(q, True, 0.001) for q in pieces()]

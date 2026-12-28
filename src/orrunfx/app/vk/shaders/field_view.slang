@@ -157,6 +157,14 @@ float3 smooth_normal(float3 x, float e) {
     float a = sdf_exact(x + w * float3(1, -1, -1)), b = sdf_exact(x + w * float3(-1, -1, 1));
     float c = sdf_exact(x + w * float3(-1, 1, -1)), g = sdf_exact(x + w * float3(1, 1, 1));
     float bend = abs(a + b + c + g) / (4.0 * w);
+    if (bend > 0.007) {
+        // a thin sheet: that wide read comes out on its other side, so read as wide along the surface only
+        float3 T = normalize(abs(N.z) < 0.7 ? float3(-N.y, N.x, 0.0) : float3(0.0, -N.z, N.y)), B = cross(N, T);
+        float t0 = sdf_exact(x - w * T), t1 = sdf_exact(x + w * T), b0 = sdf_exact(x - w * B), b1 = sdf_exact(x + w * B);
+        float3 S = normalize(N + (T * (t1 - t0) + B * (b1 - b0)) / (2.0 * w));
+        float over = max(abs(t0 + t1), abs(b0 + b1)) / (2.0 * w);
+        N = normalize(lerp(S, N, smoothstep(0.007, 0.025, over)));
+    }
     if (bend > 0.025) return N;
     float3 W = normalize(float3(1, -1, -1) * a + float3(-1, -1, 1) * b + float3(-1, 1, -1) * c + float3(1, 1, 1) * g);
     return normalize(lerp(W, N, smoothstep(0.007, 0.025, bend)));
