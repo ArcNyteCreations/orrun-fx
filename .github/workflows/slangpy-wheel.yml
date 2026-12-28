@@ -81,6 +81,7 @@ jobs:
           CIBW_ENVIRONMENT: BUILD_RELEASE_WHEEL=1 SLANGPY_VERSION_OVERRIDE=${{ needs.version.outputs.version }}
           CIBW_TEST_COMMAND: python -c "import slangpy; print(slangpy.__file__)"
           CIBW_BUILD_VERBOSITY: 1
+          CL: /wd4864  # (Windows) newer compilers warn about nanobind's headers, and SlangPy's build takes warnings as errors
         run: python -m pip install -q cibuildwheel==3.4.1 && python -m cibuildwheel --output-dir "$GITHUB_WORKSPACE/wheels" slangpy
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
