@@ -58,7 +58,7 @@ def _net(item: dict, what: str) -> None:
 def check_box(b: Any, nodes: dict) -> dict:
     """A network box as stored, checked. Node ids that are gone are dropped (a box never blocks a load)."""
     if not isinstance(b, dict) or not isinstance(b.get("id"), str) or not b["id"]:
-        raise G.GraphError("a network box is {id, title, nodes, rect, colour, folded}")
+        raise G.GraphError("a network box is {id, title, nodes, rect, color, folded}")
     what = f"box {b['id']!r}"
     out = {"id": b["id"], "title": _text(b.get("title", ""), f"{what} title"),
            "nodes": [k for k in b.get("nodes", []) if isinstance(k, str) and k in nodes],
@@ -75,7 +75,7 @@ def check_box(b: Any, nodes: dict) -> dict:
 
 def check_note(n: Any) -> dict:
     if not isinstance(n, dict) or not isinstance(n.get("id"), str) or not n["id"]:
-        raise G.GraphError("a sticky note is {id, text, rect, colour}")
+        raise G.GraphError("a sticky note is {id, text, rect, color}")
     what = f"note {n['id']!r}"
     out = {"id": n["id"], "text": _text(n.get("text", ""), f"{what} text"), "rect": _rect(n.get("rect"), what),
            "colour": _choice(n.get("colour", "paper"), NOTE_COLOURS, f"{what} colour")}

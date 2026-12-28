@@ -21,21 +21,21 @@ ALL: dict[str, tuple[float, float, float, str]] = {
     "gap": (1.0, 0.2, 4.0, "Times the pattern's own gap"),
     "even": (0.0, 0.0, 1.0, "0: sizes as mixed as in the pattern, 1: all alike"),
     "small_edge": (0.55, 0.2, 1.0, "How large they are at the area's edge, against its middle"),
-    "edge": (0.03, 0.0, 0.2, "Metres from the edge over which they grow to full size"),
+    "edge": (0.03, 0.0, 0.2, "Meters from the edge over which they grow to full size"),
     "cover": (1.0, 0.05, 1.0, "The share of places that hold a stone"),
 }
 # what the whole hide has one of
 WHOLE: dict[str, tuple[float, float, float, str]] = {
     "corner": (12.0, 2.0, 20.0, "2: round outlines, 20: sharp corners"),
     "full": (3.6, 2.0, 6.0, "2: domed, more: a flatter top with steeper sides"),
-    "vivid": (0.6, 0.0, 1.0, "0: the pattern's colours as they are, 1: rich ones, with amber, rose and slate among them"),
+    "vivid": (0.6, 0.0, 1.0, "0: the pattern's colors as they are, 1: rich ones, with amber, rose and slate among them"),
     "agate": (0.35, 0.0, 1.0, "How strongly bands run through the stones"),
-    "band": (0.004, 0.0005, 0.05, "Metres from band to band"),
+    "band": (0.004, 0.0005, 0.05, "Meters from band to band"),
     "gloss": (0.25, 0.0, 1.0, "0: dull, 1: polished"),
     "clear": (0.2, 0.0, 1.0, "How far light goes into them"),
     "rough": (0.45, 0.0, 1.0, "0: smooth tops, 1: worn and dented"),
-    "mixed": (0.7, 0.0, 1.0, "0: all of one colour, 1: as many colours as in the picture"),
-    "detail": (0.0, 0.0004, 0.004, "Metres of the field's cells; 0: by the stones' size"),
+    "mixed": (0.7, 0.0, 1.0, "0: all of one color, 1: as many colors as in the picture"),
+    "detail": (0.0, 0.0004, 0.004, "Meters of the field's cells; 0: by the stones' size"),
 }
 # where on the body, with what each area has besides: from and to (along it, 0 to 1) and how wide it is (degrees round a limb;
 # for the back, the share of its width)
@@ -62,7 +62,7 @@ MARBLE: dict[str, tuple[float, float, float, str]] = {
     "amount": (0.0, 0.0, 1.0, "0: the skin as it is, 1: all marble"),
     "veins": (0.3, 0.0, 1.0, "Tiny darker veins; they should hardly be seen"),
     "vein_places": (0.25, 0.0, 1.0, "The share of the skin that has veins; the rest is clean"),
-    "scale": (0.05, 0.005, 0.5, "Metres from vein to vein"),
+    "scale": (0.05, 0.005, 0.5, "Meters from vein to vein"),
     "grooves": (0.92, 0.0, 1.0, "How dark the skin is in the grooves between stones"),
     "clear": (0.8, 0.0, 1.0, "How far light goes into the skin"),
     "eyes": (0.0, 0.0, 1.0, "Bright color round the eyes, running out into the marble"),
@@ -110,7 +110,7 @@ def area_table(area: str) -> dict:
 def _dabs(what: str, v) -> list[list[float]]:
     a = np.asarray(v if len(v) else np.zeros((0, 4)), float)
     if a.ndim != 2 or a.shape[1] != 4 or not np.isfinite(a).all() or (a[:, 3] <= 0).any() or (a[:, 3] > 0.5).any():
-        raise ValueError(f"{what} is a list of [x, y, z, radius] in metres on the resting body")
+        raise ValueError(f"{what} is a list of [x, y, z, radius] in meters on the resting body")
     if len(a) > MOST_DABS:
         raise ValueError(f"{what}: more than {MOST_DABS:,} dabs")
     return a.tolist()
@@ -198,7 +198,7 @@ def _edit(e: dict) -> dict:
         if "move" in e:
             out["move"] = [_number("move", x, -0.2, 0.2) for x in e["move"]]
             if len(out["move"]) != 2:
-                raise ValueError("move is how far along and across, in metres")
+                raise ValueError("move is how far along and across, in meters")
         if "colour" in e:
             out["colour"] = _colour("colour", e["colour"])
     return out

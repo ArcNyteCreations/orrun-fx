@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import zipfile
 import zlib
 from dataclasses import dataclass, replace
@@ -127,7 +128,7 @@ def sort_parts(points, tris, look, person: bool = True) -> tuple[list[str], list
             off = float(np.median(lab[:, 0] - feat[fit, 0]))
             if np.median(d) > SKIN_FIT_DE:
                 skin = False
-                notes.append(f"{m.name or 'the body'}: its colours are no skin's, so it is kept as a textured surface")
+                notes.append(f"{m.name or 'the body'}: its colors are no skin's, so it is kept as a textured surface")
             elif abs(off) > 8.0:
                 notes.append(f"{m.name or 'the body'}: {'paler' if off > 0 else 'darker'} than our skin model goes, so "
                              f"it renders a little {'darker' if off > 0 else 'lighter'} than the file")
@@ -666,7 +667,7 @@ class BodyLook:
             pass
         sh = shell_map.build(rest, tris, name=part["name"], subdivide=part["steps"], least=SHELL_LEAST, depths=depths)
         if depths is None:
-            tmp = self.folder / f"shell{k}.{os.getpid()}.tmp.npz"
+            tmp = self.folder / f"shell{k}.{os.getpid()}.{threading.get_ident()}.tmp.npz"
             try:
                 np.savez(tmp, h_in=sh.depths[0], h_out=sh.depths[1])
                 os.replace(tmp, kept)

@@ -24,8 +24,8 @@ BOX_TINT = {"none": "box.title", "geometry": "wire.geometry", "objects": "wire.o
             "red": "nodecard.error"}
 # text that must stay readable (tests/app/test_node_decor.py): (text, background, ratio)
 DECOR_CONTRAST = [("note.text", "note.paper", 7.0), ("note.text", "note.amber", 7.0), ("note.text", "note.cyan", 7.0),
-                  ("note.text", "note.grey", 7.0), ("box.title", "nodecard.bottom", 4.5),
-                  ("box.count", "nodecard.bottom", 4.5)]
+                  ("note.text", "note.grey", 7.0), ("box.title", "nodecard.body", 4.5),
+                  ("box.count", "nodecard.body", 4.5)]
 
 TAB_H = 22.0  # the box's name tab, above its top edge
 BAR_H = 34.0  # a folded box
@@ -137,7 +137,7 @@ class BoxItem(QGraphicsItem):
 
     def tab_text(self) -> tuple[str, str]:
         n = len(self.members)
-        return (self.box["title"] or "Box").upper(), f"{n} node{'s' if n != 1 else ''}"
+        return self.box["title"] or "Box", f"{n} node{'s' if n != 1 else ''}"
 
     def tab_width(self) -> float:
         title, count = self.tab_text()

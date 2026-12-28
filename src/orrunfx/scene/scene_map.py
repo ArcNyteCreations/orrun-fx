@@ -366,13 +366,13 @@ def parse_query(text: str) -> Query:
             try:
                 q.near.append((name, float(dist) if dist else NEAR_DEFAULT))
             except ValueError:
-                q.errors.append(f"near:{val}: the distance must be metres, as near:{name},5")
+                q.errors.append(f"near:{val}: the distance must be meters, as near:{name},5")
                 q.near.append((name, NEAR_DEFAULT))
         else:
             try:
                 setattr(q, key, float(val.rstrip("m")))
             except ValueError:
-                q.errors.append(f"{tok}: {key} takes metres, as {key}:20")
+                q.errors.append(f"{tok}: {key} takes meters, as {key}:20")
     return q
 
 

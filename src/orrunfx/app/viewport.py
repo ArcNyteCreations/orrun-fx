@@ -238,6 +238,8 @@ class ViewportControls(ViewPanes):
     """Display toggles and camera views shared by the software and GPU viewports."""
 
     TOOLS = ("select", "move", "add", "groom", "field")
+    parts_look: Any = None  # Parts mode's: what is seen through, lifted off or swung open
+    parts_core: Any = None  # and the base shape behind the parts (a LiveField)
 
     if TYPE_CHECKING:  # set by the window or the widget class this mixes into
         scene: Any
@@ -337,7 +339,7 @@ class ViewportControls(ViewPanes):
         # strength) when F / Shift+F change it
         self.groom_brush = lambda: (0.03, 1.0)
         self.on_groom_brush = None
-        self.groom_curves = lambda: False  # whether strokes go into a Curve Brush: they may start on a curve itself
+        self.groom_curves = lambda: False  # whether strokes go into a Groom Curves: they may start on a curve itself
         self.groom_hover: np.ndarray | None = None  # where the brush circle sits on the skin
         self.brush_ring: np.ndarray | None = None  # (line pairs) the circle of a brush that draws its own (weight_paint.py)
         self._groom_adjust = None  # ("radius" | "strength", start x, start value, current value) during F / Shift+F
@@ -424,6 +426,7 @@ class ViewportControls(ViewPanes):
         self._copy_hit: tuple | None = None  # the same for the ray looked at last
         self.outlined_each: tuple = ()  # the same, one set of names for each selected thing
         self.plain = False  # True while the view is taken as pictures: no handles, camera frames or names over it
+        self.settle_pictures = True  # a picture waits for a changed Rendered shot, however long that takes; view_image says no
         self.picture_area = None  # set by the Stage: () -> QRect of the view that nothing covers
         self.picture_ratio = None  # set by the window: () -> width / height of a render to outline in the free view, or None
         self.camera_picture = lambda: None  # (h, w, 4) uint8: the picture behind the camera in use
@@ -499,7 +502,7 @@ class ViewportControls(ViewPanes):
     def set_color_by(self, by: str) -> None:
         """Color mode: everything's own colour, one shade per object, or one colour per solver."""
         if by not in VM.COLOR_BY:
-            raise ValueError(f"unknown colour grouping {by!r}")
+            raise ValueError(f"unknown color grouping {by!r}")
         self.color_by = by
         self.update()
 
@@ -514,7 +517,7 @@ class ViewportControls(ViewPanes):
 
     def mode_colour(self, kind: str, name: str | None = None) -> tuple | None:
         """The flat colour a view mode gives an object of this kind, or None to draw it in its own colours: Color's
-        object or solver colour (None by Own Colours), Wire's edge colour, Heatmap's no-data grey."""
+        object or solver colour (None by Material), Wire's edge colour, Heatmap's no-data grey."""
         if self.shading == "color":
             if self.color_by != "solver" and (own := MK.colour_of(self.scene, name)) is not None:
                 return own
@@ -1399,6 +1402,8 @@ class ViewportControls(ViewPanes):
                 self.update()
         if not e.buttons():
             self._hover_soon(e.position())
+            if self.tool == "field" and self.field_kind == "plug" and self.on_field_drag:  # a click places it: show it first
+                self._plug_hover(e.position())
         if self._tool_drag is not None:
             self._tool_move(e)
             return
@@ -1427,6 +1432,10 @@ class ViewportControls(ViewPanes):
         """What a picture of the view is made from, to tell whether the one on screen shows it."""
         return (self.scene, self.snapshot, self.overlay_field, self.overlay_frame, self.overlay_display,
                 tuple(self.overlay_effects), tuple(self.overlay_object_fields), tuple(self.overlay_templates))
+
+    def traced_field(self):
+        """The LiveField drawn from its bricks right now (every view mode), or None."""
+        return self.overlay_field
 
     def shown_fields(self) -> list:
         """The LiveFields drawn as solid things: the active one and the scene's other objects."""
@@ -1710,7 +1719,7 @@ class ViewportControls(ViewPanes):
         return out, near
 
     def paint_field_label(self, p) -> None:
-        """The live dimensions of a field tool drag (BoxCutter-style): a small glass tag beside the cursor."""
+        """The live dimensions of a field tool drag (BoxCutter-style): a small tag beside the cursor."""
         lab = self.field_label
         if not lab:
             return
@@ -1737,6 +1746,21 @@ class ViewportControls(ViewPanes):
         p.setPen(QColor(TOKENS["text"]))
         for i, t in enumerate(lines):
             p.drawText(QRectF(bx + 6, by + 3 + i * fm.height(), tw, fm.height()), Qt.AlignLeft | Qt.AlignVCenter, t)
+
+    def _plug_hover(self, pos) -> None:
+        from .field_store import pick as pick_field
+
+        o, d = self._ray(pos)
+        if self.overlay_field is not None and pick_field(self.overlay_field, o, d)[0] is not None:
+            self.on_field_drag("plug", {"origin": list(map(float, o)), "direction": list(map(float, d))})
+        else:
+            self.drop_plug_outline()
+
+    def drop_plug_outline(self) -> None:
+        """Take the hovering plug's outline off the part (another tool's, and a drag's own, stay)."""
+        if self.tool == "field" and self.field_kind == "plug" and self.field_drag is None and self.field_preview is not None:
+            self.field_preview = None
+            self.update()
 
     def _field_move(self, e):
         """A field tool drag: pull and bevel read how far the mouse went (metres at the surface's depth; up
@@ -1815,7 +1839,7 @@ class ViewportControls(ViewPanes):
                 "point": np.asarray(o, float) + best[3] * np.asarray(d, float)}  # fmt: skip
 
     def groom_hit(self, o, d) -> np.ndarray | None:
-        """Where the Groom brush is: on the skin; for a Curve Brush, on the nearest curve under the mouse, and once a stroke
+        """Where the Groom brush is: on the skin; for a Groom Curves, on the nearest curve under the mouse, and once a stroke
         has begun, on the plane through its start that faces the view (so grass can be pulled through the air)."""
         if not self.groom_curves():
             return self.skin_hit(o, d)
@@ -2114,6 +2138,7 @@ class ViewportControls(ViewPanes):
             t.start(40)
 
     def leaveEvent(self, e):
+        self.drop_plug_outline()
         t = getattr(self, "_hover_timer", None)
         if t is not None:
             t.stop()
@@ -2159,13 +2184,15 @@ class Viewport(ViewportControls, QWidget):
     # -- drawing --------------------------------------------------------------------------
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.fillRect(self.rect(), QColor(TOKENS["bg.app"]))
-        for _v in self.each_view():
-            self._paint_view(p)
-        self.paint_cameras(p)
-        self.paint_field_label(p)
-        p.end()
+        try:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.fillRect(self.rect(), QColor(TOKENS["bg.app"]))
+            for _v in self.each_view():
+                self._paint_view(p)
+            self.paint_cameras(p)
+            self.paint_field_label(p)
+        finally:  # a painter left open by an error takes the app down with it
+            p.end()
         self.painted()
 
     def _paint_view(self, p) -> None:
@@ -2222,16 +2249,31 @@ class Viewport(ViewportControls, QWidget):
         shaded surface (soft_field.py). The GPU view traces the same bricks; neither meshes the field."""
         from ..unified.views import surface
         from . import soft_field as SF
+        from .field_store import CORE_RGB, shown_parts
 
-        pts = live.field.cached(("soft_view", id(live.store)), lambda: surface(live.store))
-        if not len(pts.P) or w < 1 or h < 1:
+        rgb = (colour.redF(), colour.greenF(), colour.blueF())
+        solids = [(live, rgb, [np.eye(4)])]
+        if live.pieces:  # an assembly has no store of its own: each of its parts, where it stands
+            solids = shown_parts(live, self.parts_look)
+            if self.parts_core is not None and self.parts_core.node == live.node:
+                solids.append((self.parts_core, CORE_RGB, [np.eye(4)]))
+        shown = [(one.field.cached(("soft_view", id(one.store)), lambda one=one: surface(one.store)), c, at) for one, c, at in solids]
+        shown = [(s, c, at) for s, c, at in shown if len(s.P)]
+        width = SF.even_width([(len(s.P) * len(at), s.cell) for s, _, at in shown])
+        P, N, cell, tint = [], [], [], []
+        for s, c, places in shown:
+            some, wide = SF.thinned(s.P, s.N, s.cell, width)
+            for M in places:
+                P.append(s.P[some] @ M[:3, :3].T + M[:3, 3])
+                N.append(s.N[some].astype(float) @ M[:3, :3].T)
+                cell.append(np.full(len(some), wide))
+                tint.append(np.tile(np.asarray(c, float), (len(some), 1)))
+        if not P or w < 1 or h < 1:
             return
-        some, bigger = SF.thinned(len(pts.P))
-        N = pts.N[some].astype(float)
-        shade, on = SF.splat(self.camera, pts.P[some], N, self.solid_shade(N, 0.35, 1.0), pts.cell * bigger, w, h)
+        P, N, cell, tint = (np.concatenate(v) for v in (P, N, cell, tint))
+        lit = 0.35 + 0.65 * np.clip(self.solid_shade(N, 0.35, 1.0), 0.0, 1.0)
+        lit, on = SF.splat(self.camera, P, N, lit[:, None] * tint, cell, w, h)
         rgba = np.zeros((h, w, 4), np.uint8)
-        rgb = np.array([colour.redF(), colour.greenF(), colour.blueF()])
-        lit = np.clip(0.35 + 0.65 * np.clip(shade, 0.0, 1.0), 0.0, 1.0)[..., None] * rgb
         rgba[..., :3] = np.round(lit * 255)
         rgba[..., 3] = np.where(on, round(colour.alphaF() * 255), 0)
         p.drawImage(0, 0, QImage(rgba.data, w, h, 4 * w, QImage.Format.Format_RGBA8888))

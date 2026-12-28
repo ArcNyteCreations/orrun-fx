@@ -8,7 +8,7 @@ The owner wants Orrastra to reach feature parity with Blender over time. This pa
 offers, what Orrastra already has, what it lacks, and where each missing piece would sit in the Orrastra UI.
 
 **Rule from the owner: do not copy Blender exactly.** Each missing feature gets an Orrastra home that fits the Stage
-look (two glass Ls, edit box beside the object, Lens with tabbed trays, panels pinned to one edge, one bench per verb).
+look (two Ls, edit box beside the object, Lens with tabbed trays, panels pinned to one edge, one bench per verb).
 Where Orrastra does the same job in a different way, the row says "Different" and does not count as a gap.
 
 Sources:
@@ -165,7 +165,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Blender modifier | Status | Orrastra equivalent |
 | --- | --- | --- |
 | Armature | Have | Rig bind (`rig_bind`, `rig_bind_auto`), soft weights. |
-| Array | Have | Field Array, Array node. |
+| Array | Have | Field Array (a count, or as many as fit a length), Field Radial Array (a full ring or part of one), Array node. |
 | Bevel | Have | `field_bevel`, Bevel edit tool; `field_bevel_all` for every edge, round or flat; Edit Bevel changes any of them later. |
 | Boolean | Have | Field Boolean (never fails), Boolean sculpt brush; Draw Cut stays live like BoxCutter. |
 | Build | Missing | No build-up animation. Home: Animate bench. |
@@ -190,7 +190,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Mesh Deform | Missing | |
 | Mesh Sequence Cache (Alembic, USD) | Built | File Geometry node: USD, Alembic, glTF and FBX files that move along the timeline (`INTERCHANGE.md`). USD layers and references: `COMPOSITION.md`. |
 | Mesh to Volume | Different | A field already is a volume. |
-| Mirror | Have | Field Mirror, sculpt mirror. |
+| Mirror | Have | Field Mirror (any plane, across another object, either side kept), sculpt mirror. |
 | Multiresolution | Different | Brick resolution. Sculpt works on bricks. |
 | Geometry Nodes | Have | Graph, zones, attributes, scatter. Bundles and closures are "Add" in `FEATURE_PARITY.md`. |
 | Normal Edit | Not needed | Polygon shading repair. |
@@ -241,7 +241,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Particles: emitter | Partial | Particle Source node. |
 | Particles: hair | Have | Hair and groom. |
 | Particles: render as (object, collection, path, halo) | Partial | Copy to Points covers instances. |
-| Particles: boids | Have | Flock (Boids), Boids Fight ([EFFECTS.md](EFFECTS.md#flocks)). |
+| Particles: boids | Have | Boids, Boids Fight ([EFFECTS.md](EFFECTS.md#flocks)). |
 | Particles: children, physics types (keyed, fluid) | Missing | |
 | Force fields: wind, vortex, drag, force (point) | Have | Wind, Vortex, Drag, Point Force, Fan nodes. |
 | Force fields: turbulence, magnetic, harmonic, charge, Lennard-Jones, texture, curve guide, boid, smoke flow, fluid flow | Missing | Home: Physics tray, "Add force" list. |
@@ -374,8 +374,8 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 | Blender tool | Status | Orrastra note |
 | --- | --- | --- |
 | Extrude (region, manifold, individual, to cursor) | Partial | Extrude on faces. Individual and to-cursor Missing. |
-| Inset | Have | I |
-| Bevel | Have | Ctrl+B, segments, profile shapes. |
+| Inset | Have | I; O while insetting goes outwards (Outset). |
+| Bevel | Have | Ctrl+B, segments, profile shapes; `field_bevel_all` by angle, or corner points only. |
 | Loop Cut and Slide | Have | Ctrl+R, wheel count. |
 | Offset Edge Slide | Partial | Edge Slide. |
 | Knife | Have | K, closes a loop or edge to edge. |
@@ -468,7 +468,7 @@ and relation wires in the Graph (coupling). There is no general "constraint on a
 
 ## 5. How the UI expands
 
-Rule: fit features to Orrastra, do not copy Blender. The Stage look stays: the shot first, two glass Ls, an edit box
+Rule: fit features to Orrastra, do not copy Blender. The Stage look stays: the shot first, two Ls, an edit box
 beside the object, the Lens on request. New features arrive as trays, benches and nodes, never as a Blender-style
 properties editor with 20 icon tabs.
 
@@ -499,7 +499,7 @@ Rules for trays:
 - The filter field above the trays searches all trays. A hit lights the tray tab and scrolls to the field.
 - Trays hold nothing that the edit box already shows. The edit box keeps its few fields (name, type, a few scrub fields,
   quick actions).
-- A tray can be dragged out and pinned to one window edge, as a tab in one glass frame (section 5.2).
+- A tray can be dragged out and pinned to one window edge, as a tab in one frame (section 5.2).
 - Every field keeps the keyframe, expression and changed marks (UI_DESIGN, parameter pane).
 - Fields that need a graph (shader, modifiers) show a one-line summary and an "Open in Graph" button, not a full editor.
 

@@ -347,18 +347,12 @@ def test_a_still_mesh_keeps_its_gpu_buffers(vk_app, monkeypatch):
     vp.close()
 
 
-def test_backdrop_copies_and_device_loss_rebuild(vk_app):
-    """The glass stage gets small copies of the frame (backdrop_sink); a lost device is rebuilt and the next
-    picture comes from the new one."""
+def test_device_loss_rebuild(vk_app):
+    """A lost device is rebuilt and the next picture comes from the new one."""
     from orrunfx.scene.presets import fluid_tank_gate
 
     vp = _view(size=(320, 240))
     vp.set_scene(fluid_tank_gate())
-    got = []
-    vp.backdrop_sink = got.append
-    vp.repaint()
-    vk_app.processEvents()
-    assert got and got[-1].width() == max(2, round(320 * vp.devicePixelRatioF()) // 16)
     before = vp.render_to_image(64, 48)
     vp._rebuild()  # what a device-lost error triggers
     after = vp.render_to_image(64, 48)
@@ -649,3 +643,40 @@ def test_lit_draws_the_moon_where_it_stands(vk_app):
     ys, xs = np.nonzero(lum > 120)
     assert len(xs) > 200 and abs(xs.mean() - x) < 3 and abs(ys.mean() - y) < 3
     vp.close()
+
+
+def test_the_edges_of_a_cut_are_smooth_and_clean_in_solid(vk_app):
+    """A knife cut pulled out of a box, up close: its edges are stepped through in-between shades, and no pixel along them
+    or round its corners is lighter or darker than all the pixels about it (bright dashes, a crack and dots before)."""
+    from types import SimpleNamespace
+
+    from PySide6.QtGui import QImage
+
+    from orrunfx.app import field_store as GF
+    from orrunfx.core.commands import Engine
+    from orrunfx.fields import features as Fe
+
+    e = Engine()
+    e.create_node("field_box", "crate", {"size": [0.4, 0.3, 0.3], "center": [0, 0, 0.15]})
+    loop = [[-0.1512, 0.15, 0.0531], [0.1507, 0.15, 0.0522], [0.1498, 0.15, 0.2513], [-0.1523, 0.15, 0.2391]]
+    got = e.field_edit_op("crate", "knife", "crate.+y", path=[*loop, loop[0]])
+    r = e.field(got["node"]).recipe()
+    cap = next(c for c in (f"{got['row']['id']}.+z", f"{got['row']['id']}.-z") if Fe.resolve(r, c).normal[1] > 0.99)
+    e.field_edit_op(got["node"], "move", cap, 0.0613)
+    vp = _view(size=(900, 600))
+    vp.set_scene(SimpleNamespace(tank=None, rigid_boxes=[], liquid_bodies=[]))
+    vp.show_grid = False
+    vp.overlay_field = GF.live_field("n", e.field(got["node"]))
+    vp.camera.target, vp.camera.distance = np.array([0.1498, 0.15, 0.2513]), 0.36
+    vp.camera.yaw, vp.camera.pitch = -1.15, 0.5
+    vp.set_shading("solid")
+    img = vp.render_to_image(900, 600).convertToFormat(QImage.Format.Format_RGB888)
+    vp.close()
+    a = np.frombuffer(img.constBits(), np.uint8).reshape(600, -1)[:, :2700].reshape(600, 900, 3).astype(int)
+    near = np.stack([np.roll(a, (i, j), (0, 1)) for i in (-1, 0, 1) for j in (-1, 0, 1) if i or j])
+    out = np.maximum(near.min(0) - a, a - near.max(0)).max(2)[1:-1, 1:-1]
+    assert (out > 8).sum() == 0
+    g = a.sum(2)[200:420, 300:900] / 3.0  # the lit top of the pulled-out part against the dark face
+    lo, hi = np.percentile(g, 5), np.percentile(g, 95)
+    between = ((g > lo + 0.2 * (hi - lo)) & (g < lo + 0.8 * (hi - lo))).sum()
+    assert hi - lo > 80 and between > 300

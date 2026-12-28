@@ -48,7 +48,7 @@ the camera moved away, wires covered them, and Color showed them gray.
   (Garland and Heckbert 1997), with open edges and colour borders held and sharp edges kept sharp. Each level knows how far it strays,
   and a copy gets the lightest one within half a pixel. A lamp's
   shadow view chooses for itself, as fine as it sees them, so its map doesn't depend on where the camera was. The grid joining is gone; trunks use the same method.
-- **Color** shows everything's own colour without light (*Own Colours*); by object and by solver are still in Color Options.
+- **Color** shows everything's own colour without light (*Material*); by object and by solver are still in Color Options.
 
 Checked on the pod, 1200 x 700, against drawing every copy at its finest: pixels off by more than 24 of 255 went from 3.0 % to 0.8 %,
 with 0.55 million triangles in place of 3.3 million. Tests: `tests/core/test_copies_draw.py`, `tests/app/test_selection_outline.py`.

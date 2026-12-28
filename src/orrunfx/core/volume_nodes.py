@@ -21,7 +21,7 @@ from .value_geo_nodes import GEO, _WHERE, geo_node
 from .value_nodes import choice, free, place, vec3
 from .values import Matrix
 
-VOXEL = (ParamSpec("Voxel size", "m", 0.0005, 1000.0, 0.01, 0.5, 0.005, 4, help="Edge of one voxel: half the size is 8 times the voxels"), 0.05)
+VOXEL = (ParamSpec("Voxel Size", "m", 0.0005, 1000.0, 0.01, 0.5, 0.005, 4, help="Edge of one voxel: half the size is 8 times the voxels"), 0.05)
 CHANNEL = ParamSpec("Channel", text=True, max_len=60, help="The volume's value to use: density, distance, temperature or your own")
 _VOLUME = Socket("volume", "geometry")
 
@@ -33,9 +33,9 @@ def one_name(text: str) -> str:
     return got[0]
 
 
-@geo_node("volume_from_shape", "Shape to Volume", {"radius": VN.num("Radius", 0.1, 0.0, unit="m", help="The ball round each point; points only")},
+@geo_node("volume_from_shape", "Mesh to Volume", {"radius": VN.num("Radius", 0.1, 0.0, unit="m", help="The ball round each point; points only")},
           {"source": (choice("From", ("faces", "points"), help="faces: a closed shape; points: a ball round each point"), "faces"),
-           "make": (choice("Make", ("fog", "distance", "both"), help="fog: a density inside; distance: how far the surface is, less than 0 inside"), "fog"),
+           "make": (choice("Output", ("fog", "distance", "both"), help="fog: a density inside; distance: how far the surface is, less than 0 inside"), "fog"),
            "voxel": VOXEL, "density": (VN.num("Density", 1.0, 0.0, soft=(0.0, 20.0)).spec, 1.0),
            "fade": (VN.num("Fade", 0.1, 0.0, unit="m", help="The density grows from 0 at the surface to all of it this far inside").spec, 0.1),
            "band": (VN.whole("Band", 3, 1, 100, (1, 10), help="How many voxels of distance to keep on both sides of the surface").spec, 3)},
@@ -65,9 +65,9 @@ def _from_shape(G_, S, p, ctx):
     return G.build((-0.5 * dx,) * 3, dx, ijk, got, outside={"distance": band} if make != "fog" else None)
 
 
-@geo_node("volume_from_value", "Value to Volume", {"value": free("any", lambda: V.lit(1.0)), "where": _WHERE},
-          {"channel": (CHANNEL, "density"), "low": (vec3("Low corner", unit="m").spec, (-1.0, -1.0, -1.0)), "high": (vec3("High corner", unit="m").spec, (1.0, 1.0, 1.0)),
-           "voxel": VOXEL, "above": (VN.num("Keep above", 0.0, help="Voxels with no more than this are left out").spec, 0.0)},
+@geo_node("volume_from_value", "Volume Cube", {"value": free("any", lambda: V.lit(1.0)), "where": _WHERE},
+          {"channel": (CHANNEL, "density"), "low": (vec3("Min Corner", unit="m").spec, (-1.0, -1.0, -1.0)), "high": (vec3("Max Corner", unit="m").spec, (1.0, 1.0, 1.0)),
+           "voxel": VOXEL, "above": (VN.num("Threshold", 0.0, help="Voxels with no more than this are left out").spec, 0.0)},
           geos=(), category="gas", summary="{channel} in a box, {voxel} voxels")  # fmt: skip
 def _from_value(G_, S, p, ctx):
     """A volume in a box from any value: noise for clouds, a formula for a field. Voxels that hold nothing cost nothing."""
@@ -110,8 +110,8 @@ def _outside(grid: G.Grid, v, size: int) -> np.ndarray:
     return grid.outside(v.args[0], size) if v.op == "attr" else np.zeros(size)
 
 
-@geo_node("volume_sample", "Value in Volume", {"value": free("any"), "position": place(), "voxel": free("vector")},
-          {"channel": (CHANNEL, "density"), "how": (choice("Read", ("smooth", "nearest", "cubic"), help="smooth: mixed between the 8 voxels round the place"), "smooth")},
+@geo_node("volume_sample", "Sample Volume", {"value": free("any"), "position": place(), "voxel": free("vector")},
+          {"channel": (CHANNEL, "density"), "how": (choice("Interpolation Mode", ("smooth", "nearest", "cubic"), help="smooth: mixed between the 8 voxels round the place"), "smooth")},
           geos=(TARGET,), outs=outs("value", "inside"), category="value", summary="{channel} of a volume, {how}")  # fmt: skip
 def _sample(G_, S, p, ctx):
     """Reads a volume at any place: density for a mask, distance to keep points off a shape, flow to carry them. Wire voxel to ask
@@ -150,7 +150,7 @@ def _channel(grid: G.Grid, text: str):
     return V.attr(name, 1 if a.ndim == 1 else a.shape[1])
 
 
-@geo_node("volume_slope", "Volume Slopes", {"value": free("any"), "position": place()}, {"channel": (CHANNEL, "density")}, geos=(TARGET,),
+@geo_node("volume_slope", "Volume Gradient", {"value": free("any"), "position": place()}, {"channel": (CHANNEL, "density")}, geos=(TARGET,),
           outs=outs("gradient", "curl", "divergence", "laplacian"), category="value", summary="How {channel} changes from place to place")  # fmt: skip
 def _slope(G_, S, p, ctx):
     """How a volume changes round a place: the way up (gradient) for a number; swirl (curl) and outflow (divergence) for a flow; and
@@ -205,9 +205,9 @@ def _kept(g: Geometry, keep: np.ndarray, who: str) -> Geometry:
 
 
 @geo_node("volume_clip", "Clip Volume", {"where": _WHERE},
-          {"box": (ParamSpec("Only a box", toggle=True, help="Keep only voxels between the corners"), False),
-           "low": (vec3("Low corner", unit="m").spec, (-1.0, -1.0, -1.0)), "high": (vec3("High corner", unit="m").spec, (1.0, 1.0, 1.0)),
-           "channel": (CHANNEL, "density"), "least": (VN.num("Drop under", 0.0, 0.0, help="Voxels whose channel is no more than this, plus or minus, go; 0 keeps all").spec, 0.0)},
+          {"box": (ParamSpec("Limit to Box", toggle=True, help="Keep only voxels between the corners"), False),
+           "low": (vec3("Min Corner", unit="m").spec, (-1.0, -1.0, -1.0)), "high": (vec3("Max Corner", unit="m").spec, (1.0, 1.0, 1.0)),
+           "channel": (CHANNEL, "density"), "least": (VN.num("Threshold", 0.0, 0.0, help="Voxels whose channel is no more than this, plus or minus, go; 0 keeps all").spec, 0.0)},
           category="gas", summary="Keeps some voxels[ in a box{?box}][, where {channel} is over {least}{?least}]")  # fmt: skip
 def _clip(G_, S, p, ctx):
     """Throws voxels away: outside a box, where a value says no, or where a channel is next to nothing."""
@@ -227,7 +227,7 @@ def _clip(G_, S, p, ctx):
 
 @geo_node("volume_combine", "Combine Volumes", options={
     "how": (choice("Keep", ("either", "both", "first only"), help="either: voxels of one or the other; both: only where they overlap; first only: the first less the second"), "either"),
-    "mix": (choice("Values", ("first", "add", "multiply", "largest", "smallest"), help="Where both have voxels"), "first")},
+    "mix": (choice("Operation", ("first", "add", "multiply", "largest", "smallest"), help="Where both have voxels"), "first")},
           geos=(GEO, _VOLUME), category="gas", summary="Voxels of {how}, values: {mix}")  # fmt: skip
 def _combine(G_, S, p, ctx):
     """Joins two volumes, keeps their overlap, or cuts one out of the other. A second volume with other voxels is read at the first
@@ -275,10 +275,10 @@ def _combine(G_, S, p, ctx):
     return out
 
 
-@geo_node("volume_place", "Move Volume", {"matrix": VN.matrix()},
-          {"move": (vec3("Move", unit="m").spec, (0.0, 0.0, 0.0)), "turn": (VN.turn("Turn").spec, (0.0, 0.0, 0.0)),
+@geo_node("volume_place", "Transform Volume", {"matrix": VN.matrix()},
+          {"move": (vec3("Translation", unit="m").spec, (0.0, 0.0, 0.0)), "turn": (VN.turn("Rotation").spec, (0.0, 0.0, 0.0)),
            "scale": (VN.num("Scale", 1.0, 0.0001, soft=(0.1, 4.0)).spec, 1.0),
-           "voxel": (ParamSpec("New voxel size", "m", 0.0, 1000.0, 0.0, 0.5, 0.005, 4, help="0 keeps the voxels it has where it can"), 0.0)},
+           "voxel": (ParamSpec("Voxel Size", "m", 0.0, 1000.0, 0.0, 0.5, 0.005, 4, help="0 keeps the voxels it has where it can"), 0.0)},
           category="gas", summary="Moved {move:pos}, turned {turn:pos}, scaled {scale}[, into {voxel} voxels{?voxel}]")  # fmt: skip
 def _place(G_, S, p, ctx):
     """Moves, turns and scales a volume, or gives it new voxels. A turn, or a scale that isn't the same all ways, reads the volume
@@ -287,7 +287,7 @@ def _place(G_, S, p, ctx):
     grid = _grid(g, ctx)
     M = U.Here(Geometry(), "detail", ctx).read(S["matrix"])[0][0].astype(float)
     own = np.eye(4)
-    q = VN.setting(VN.turn("Turn"), p["turn"])
+    q = VN.setting(VN.turn("Rotation"), p["turn"])
     own[:3, :3], own[:3, 3] = turns(np.array([q.args[0]]))[0] * p["scale"], p["move"]
     M = own @ M
     A = M[:3, :3]
@@ -337,7 +337,7 @@ def _into(g: Geometry, grid, M: np.ndarray, dx: float) -> Geometry:
     return G.build((-0.5 * dx,) * 3, dx, ijk, got, keep=g)
 
 
-@geo_node("volume_outside", "Volume Outside", options={"channel": (CHANNEL, "density"), "number": (VN.num("Value", 0.0, soft=(-1.0, 1.0)).spec, 0.0)},
+@geo_node("volume_outside", "Set Volume Background", options={"channel": (CHANNEL, "density"), "number": (VN.num("Value", 0.0, soft=(-1.0, 1.0)).spec, 0.0)},
           category="gas", summary="{channel} is {number} where there are no voxels")  # fmt: skip
 def _set_outside(G_, S, p, ctx):
     """Says what a channel is where the volume has no voxels, for nodes that read it there."""
@@ -347,12 +347,12 @@ def _set_outside(G_, S, p, ctx):
     return g
 
 
-@geo_node("volume_points", "Points in Volume", options={
-    "how": (choice("Place", ("random", "even"), help="random: more points where the volume is denser; even: a regular grid of points where it is over the least"), "random"),
+@geo_node("volume_points", "Distribute Points in Volume", options={
+    "how": (choice("Mode", ("random", "even"), help="random: more points where the volume is denser; even: a regular grid of points where it is over the least"), "random"),
     "channel": (CHANNEL, "density"), "amount": (VN.num("Points per m³", 1000.0, 0.0, soft=(0.0, 100_000.0), step=10.0, dec=1,
-                                                       help="Points in a cubic metre where the channel is 1").spec, 1000.0),
+                                                       help="Points in a cubic meter where the channel is 1").spec, 1000.0),
     "seed": (VN.whole("Seed", 0, 0).spec, 0), "spacing": (vec3("Spacing", (0.1, 0.1, 0.1), soft=(0.01, 1.0), unit="m").spec, (0.1, 0.1, 0.1)),
-    "least": (VN.num("Over", 0.1, help="For even: only where the channel is over this").spec, 0.1)},
+    "least": (VN.num("Threshold", 0.1, help="For even: only where the channel is over this").spec, 0.1)},
           category="gas", summary="{how} points by {channel}")  # fmt: skip
 def _points(G_, S, p, ctx):
     """Scatters points through a volume, not only on its skin: dust in a beam, sparks in smoke, bubbles in water."""

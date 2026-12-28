@@ -17,14 +17,17 @@ they come back once frames run well under the budget. The 1080p30 gate is measur
 from __future__ import annotations
 
 import copy
+import threading
 import time
+from concurrent.futures import Future, wait
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass
 
 import numpy as np
 
 from .film_preview import camera_key
 from .realtime import CACHE_RAYS, STILL_CACHE_WEIGHT, RealtimeFrame
-from .renderer import SlangRenderer, core_scene, shared_device
+from .renderer import SlangRenderer, core_scene, drain, shared_device
 
 TARGET_FPS = 30.0
 WARM_FRAMES = 32  # cache updates before the first frame (as the scene loads)
@@ -49,9 +52,24 @@ class FrameInfo:
     film_spp: int = 0  # still: the film preview's samples behind the picture shown (0: the real-time frame)
 
 
-def _cam_key(cam) -> tuple:
+def view_key(cam) -> tuple:
+    """What a camera sees by: two alike draw the same view."""
     return (tuple(np.round(np.asarray(cam.position, np.float64), 9)), tuple(np.round(np.asarray(cam.target, np.float64), 9)),
             tuple(cam.up), float(cam.fov_deg), int(cam.width), int(cam.height), camera_key(cam.shot) if getattr(cam, "shot", None) is not None else None)
+
+
+def _aside(job) -> Future:
+    """``job()`` on a thread of its own."""
+    got: Future = Future()
+
+    def run() -> None:
+        try:
+            got.set_result(job())
+        except BaseException as e:  # noqa: BLE001 - whoever asks for the result gets it
+            got.set_exception(e)
+
+    threading.Thread(target=run, name="rendered-step", daemon=True).start()
+    return got
 
 
 class SlangViewport:
@@ -62,7 +80,10 @@ class SlangViewport:
 
     def __init__(self, scene, api: str | None = None, device=None, target_fps: float = TARGET_FPS, lod: bool = True,
                  view: str = "agx", exposure: float = 0.0, warm: int = WARM_FRAMES, renderer_kw: dict | None = None,
-                 film_preview=False, film_scene=None, display: str = "sRGB", wait: bool = True):
+                 film_preview=False, film_scene=None, display: str = "sRGB", wait: bool = True, packed=None,
+                 later: bool = False):
+        """``packed``: ``SlangViewport.pack``'s of this scene. ``later``: nothing is on the GPU yet; ``advance`` makes the view
+        ready a little at a time, and until it says so nothing else of it can be used but ``release``."""
         view_name(view)  # refuses an unknown view
         self._display = display
         self._grade = None
@@ -77,35 +98,73 @@ class SlangViewport:
         self._fast = 0
         self.r = self.rf = None
         self._wait = bool(wait)  # False: warm frames are submitted, not waited for (an app's window must not block)
-        self._core(scene, view, exposure, warm)
+        self.film = film_preview if film_preview and not isinstance(film_preview, (bool, dict)) else None
+        self._aside: Future | None = None  # the step running on a thread of its own
+        self._todo = self._steps(scene, view, exposure, warm, film_preview, film_scene, packed)
+        if not later:
+            self._todo = drain(self._todo)
+
+    @staticmethod
+    def pack(scene, device, api: str | None = None, lod: bool = True, renderer_kw: dict | None = None) -> tuple:
+        """The part of making a view of ``scene`` that needs no GPU, on any thread: decoding a painted person's tiles is most of
+        a minute. Not for ``textures="neural"``, which bakes on the GPU."""
+        sc = copy.copy(scene)
+        sc.camera = copy.copy(scene.camera)
+        rt_scene, cut = core_scene(sc)
+        return sc, rt_scene, cut, SlangRenderer(rt_scene, api or "vulkan", device=device, field_lod=lod, start=False, **(renderer_kw or {}))
+
+    def advance(self, seconds: float) -> bool:
+        """Go on making the view (``later``) for about so long. True once it can be used."""
+        until = time.perf_counter() + seconds
+        while self._todo is not None:
+            got = None
+            if self._aside is not None:
+                try:
+                    got = self._aside.result(max(until - time.perf_counter(), 0.0))
+                except FutureTimeout:
+                    return False
+                self._aside = None
+            try:
+                job = self._todo.send(got)
+            except StopIteration:
+                self._todo = None
+                return True
+            if job is not None:
+                self._aside = _aside(job)
+            elif time.perf_counter() >= until:
+                return False
+        return True
+
+    def _steps(self, scene, view: str, exposure: float, warm: int, film_preview, film_scene, packed):
+        yield from self._core_steps(scene, view, exposure, warm, packed)
         # film_preview: a still view is handed to film mode (subsurface, relief, lamps: the final look) in a worker
         # process with its own device, and its denoised pictures replace the real-time frames as they come (True, a
         # dict: FilmPreview's keywords, e.g. the app's worker ``command``, or another view's ``take_film``)
-        self.film = None
         self._film_shown = None
         self._film_due = None  # when a new scene may go to the preview, until it does
         self._film_held = False  # a quick picture is up: the preview still has the scene before it
-        if film_preview and not isinstance(film_preview, (bool, dict)):
-            self.film = film_preview
+        if self.film is not None:
             self._film_scene(film_scene if film_scene is not None else self.scene)
         elif film_preview:
             from .film_preview import FilmPreview
 
-            kw = {k: v for k, v in (renderer_kw or {}).items() if k in ("textures", "texture_budget", "ntc_settings")}
+            kw = {k: v for k, v in self._kw.items() if k in ("textures", "texture_budget", "ntc_settings")}
             opts = dict(film_preview) if isinstance(film_preview, dict) else {}
-            self.film = FilmPreview(film_scene if film_scene is not None else self.scene, api or "vulkan",
+            self.film = FilmPreview(film_scene if film_scene is not None else self.scene, self._api,
                                     renderer_kw=kw, **opts)
 
     def _core(self, scene, view: str, exposure: float, warm: int) -> None:
         """Make the real-time core for ``scene`` (its camera keeps this view's size once one is set)."""
-        self.scene = copy.copy(scene)
-        self.scene.camera = copy.copy(scene.camera)
+        drain(self._core_steps(scene, view, exposure, warm))
+
+    def _core_steps(self, scene, view: str, exposure: float, warm: int, packed: tuple | None = None):
         t0 = time.perf_counter()
         self.r = self.rf = None  # the old core's GPU memory goes before the new one's
         # the real-time core draws what it can (no smoke or fire: those go to the film preview only)
-        self._rt_scene, self.cut = core_scene(self.scene)
-        self.r = SlangRenderer(self._rt_scene, self._api, device=self.dev, field_lod=self._lod, **self._kw)
-        self.rf = RealtimeFrame(self.r, view=view, exposure=exposure, display=self._display)
+        self.scene, self._rt_scene, self.cut, self.r = packed or self.pack(scene, self.dev, self._api, self._lod, self._kw)
+        yield from self.r.start_steps()
+        self.rf = RealtimeFrame(self.r, view=view, exposure=exposure, display=self._display, start=False)
+        yield from self.rf.start_steps()
         if self._grade is not None:
             self.rf.set_grade(self._grade)
         self._cam = None
@@ -200,6 +259,11 @@ class SlangViewport:
         """The last frame: an RGBA8 texture on the device (the surface copies it into the swapchain image)."""
         return self.rf.img
 
+    @property
+    def drawn_camera(self) -> tuple | None:
+        """The camera of the last frame (``view_key``)."""
+        return self._cam
+
     def set_camera(self, camera) -> None:
         """The view's camera; a new size resizes the frame (per-pixel buffers only)."""
         if (int(camera.width), int(camera.height)) != (self.width, self.height):
@@ -212,7 +276,7 @@ class SlangViewport:
 
     def moves(self, camera) -> bool:
         """Whether the next frame is one of a moving view: something moved, or ``camera`` is another."""
-        return self._moved or (int(camera.width), int(camera.height)) != (self.width, self.height) or _cam_key(camera) != self._cam
+        return self._moved or (int(camera.width), int(camera.height)) != (self.width, self.height) or view_key(camera) != self._cam
 
     def rest(self) -> None:
         """Leave the GPU to others for now: the film preview stops until the next frame asks for it again."""
@@ -242,7 +306,7 @@ class SlangViewport:
 
     def encode(self, enc) -> FrameInfo:
         """Record the next frame into ``enc`` (moving or still); the caller submits it (with its present)."""
-        key = _cam_key(self.scene.camera)
+        key = view_key(self.scene.camera)
         moving = self._moved or key != self._cam
         self._cam, self._moved = key, False
         self._seed += 1
@@ -312,12 +376,18 @@ class SlangViewport:
         whatever still holds the view keeps it until Python's next collection, and SlangPy then frees it inside
         some later device call, with Python's lock held (a painted object is gigabytes)."""
         self.close()
+        if self._todo is not None:
+            if self._aside is not None:
+                wait([self._aside])  # it reads the renderer
+            self._todo.close()
         dev, r, rf = self.dev, self.r, self.rf
         self.__dict__.clear()
         self.film = None  # closing again does nothing
-        r.close()
-        r.__dict__.clear()
-        rf.__dict__.clear()
+        if r is not None:
+            r.close()
+            r.__dict__.clear()
+        if rf is not None:
+            rf.__dict__.clear()
         dev.wait()
 
     def frame(self) -> FrameInfo:

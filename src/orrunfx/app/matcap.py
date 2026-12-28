@@ -39,8 +39,8 @@ class MatCap:
 MATCAPS: dict[str, MatCap] = {m.name: m for m in (
     MatCap("Clay", (0.5, 0.42, 0.35), wrap=0.15, spec=0.08, gloss=12, rim=0.10,
            tip="Warm matte clay: the default for reading form"),
-    MatCap("Studio Grey", (0.5, 0.51, 0.54), wrap=0.05, spec=0.22, gloss=32, rim=0.14,
-           tip="Neutral grey plastic with a soft highlight"),
+    MatCap("Studio Gray", (0.5, 0.51, 0.54), wrap=0.05, spec=0.22, gloss=32, rim=0.14,
+           tip="Neutral gray plastic with a soft highlight"),
     MatCap("Red Wax", (0.45, 0.03, 0.02), wrap=0.3, spec=0.55, gloss=90, rim=0.06,
            tint_subsurface=(0.9, 0.18, 0.08), tip="Glossy red wax: small dents and bumps catch the light"),
     MatCap("Chrome", (0.55, 0.56, 0.58), wrap=0.0, fill=0.0, ambient=0.0, spec=0.9, gloss=200, rim=0.0, mirror=1.0,
@@ -53,7 +53,7 @@ MATCAPS: dict[str, MatCap] = {m.name: m for m in (
            tip="Soft skin tone for characters"),
     MatCap("Toon", (0.45, 0.47, 0.52), wrap=0.0, fill=0.0, ambient=0.18, spec=0.6, gloss=160, rim=0.0, bands=3,
            tip="Flat light bands, like a cel-shaded drawing"),
-    MatCap("Normals", (0.5, 0.5, 0.5), normals=True, tip="Colour = surface direction: flipped faces stand out"),
+    MatCap("Normals", (0.5, 0.5, 0.5), normals=True, tip="Color = surface direction: flipped faces stand out"),
 )}
 DEFAULT = "Clay"
 NAMES = tuple(MATCAPS)

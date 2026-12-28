@@ -145,7 +145,7 @@ def leather_of(v) -> tuple[float, float, float]:
 
 def _rgb(v) -> tuple[float, float, float]:
     if not isinstance(v, (list, tuple)) or len(v) != 3 or any(isinstance(x, bool) or not isinstance(x, (int, float)) or not 0 <= x <= 1 for x in v):
-        raise ValueError("a colour is a name or three numbers from 0 to 1")
+        raise ValueError("a color is a name or three numbers from 0 to 1")
     r, g, b = (float(x) for x in v)
     return r, g, b
 

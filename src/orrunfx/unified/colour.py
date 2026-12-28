@@ -603,7 +603,7 @@ def _fill_pinholes(img: np.ndarray, hit: np.ndarray) -> np.ndarray:
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m orrunfx.unified.colour", description=__doc__.split("\n\n")[0])
-    ap.add_argument("gltf", help="a .gltf with base-colour textures")
+    ap.add_argument("gltf", help="a .gltf with base-color textures")
     ap.add_argument("--out", help="write the JSON here")
     ap.add_argument("--test", type=int, default=1_000_000)
     a = ap.parse_args(argv)

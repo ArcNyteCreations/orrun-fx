@@ -219,6 +219,29 @@ def slot(f: FieldModel, a_ray: tuple, b_ray: tuple, width: float, depth: float) 
             "size": [length + w, w, 2.0 * deep], "corner_radius": 0.5 * w}
 
 
+def slot_outline(cut: dict) -> np.ndarray:
+    """The rim of a ``slot`` on the surface: its rounded box seen square on, a closed loop of world points."""
+    L, w = cut["size"][:2]
+    a = np.linspace(-0.5 * np.pi, 0.5 * np.pi, 13)
+    end = 0.5 * w * np.stack([np.cos(a), np.sin(a), 0 * a], 1) + [0.5 * (L - w), 0, 0]
+    return np.asarray(cut["center"]) + np.concatenate([end, end * [-1, -1, 1]]) @ _frame(cut).T
+
+
+def loopcut_outline(f: FieldModel, graph: dict, origin, direction, stroke_dir) -> np.ndarray:
+    """The ring round the box where ``loopcut`` would split it: its four corners in the world."""
+    node, first, second = loopcut(f, graph, origin, direction, stroke_dir)
+    p = graph["nodes"][node]["params"]
+    R, size = _frame(p), np.asarray(first["size"], np.float64)
+    c = np.asarray(first["center"], np.float64)
+    ax = int(np.argmax(np.abs(R.T @ (np.asarray(second["center"], np.float64) - c))))
+    u, v = (i for i in range(3) if i != ax)
+    ring = np.zeros((4, 3))
+    ring[:, ax] = 0.5 * size[ax]
+    ring[:, u] = np.array([1, -1, -1, 1]) * 0.5 * size[u]
+    ring[:, v] = np.array([1, 1, -1, -1]) * 0.5 * size[v]
+    return c + _polarity(f, hit(f, origin, direction)[1])[1] + ring @ R.T
+
+
 def loopcut(f: FieldModel, graph: dict, origin, direction, stroke_dir) -> tuple[str, dict, dict]:
     """Split the box under the ray in two along the line the stroke draws, where the ray meets it: returns the box node, its
     new parameters (the first half) and the second half's parameters (a new box beside it)."""
@@ -315,7 +338,7 @@ def draw_cut(f: FieldModel, graph: dict, origin, direction, shape: str, points, 
             extra = {"points": json.dumps([[round(float(a * w), 9), round(float(b * h), 9)] for a, b in custom or []])}
     elif shape in ("circle", "ngon"):
         if len(uv) != 2:
-            raise FieldError(f"a {shape} is drawn from its centre to its rim: two points")
+            raise FieldError(f"a {shape} is drawn from its center to its rim: two points")
         r = float(np.linalg.norm(uv[1] - uv[0]))
         w = h = 2 * r
         mid = uv[0]
@@ -369,21 +392,12 @@ def draw_cut(f: FieldModel, graph: dict, origin, direction, shape: str, points, 
 # ---------------------------------------------------------------- F4b: plugs
 
 # A plug is a small detail part dropped onto a face: parts laid out in the face's frame, in units of the plug's
-# size (x, y across the face, z out of it), each adding material or cutting it. Names come from the library.
+# size (x, y across the face, z out of it), each adding material or cutting it. Names come from the library. Bolts and their holes are real parts (orrunfx/assembly).
 PLUGS: dict[str, dict] = {
     "vent": {"help": "A grille: a shallow recessed panel (4% of its size deep) with five slots in its floor",
              "parts": [("field_box", "cut", {"size": [1.0, 0.7, 0.08], "corner_radius": 0.02}, [0, 0, 0]),
                        *[("field_box", "cut", {"size": [0.8, 0.07, 0.16], "corner_radius": 0.035},
                           [0, y, -0.06]) for y in (-0.24, -0.12, 0.0, 0.12, 0.24)]]},
-    "bolt": {"help": "A hex bolt head on a round washer",
-             "parts": [("field_cylinder", "add", {"radius": 0.5, "height": 0.12}, [0, 0, 0.06]),
-                       ("field_outline", "add", {"shape": "ngon", "sides": 6, "size": [0.7, 0.7, 0.3]},
-                        [0, 0, 0.27])]},
-    "rivet": {"help": "A round-headed rivet", "parts": [("field_sphere", "add", {"radius": 0.5}, [0, 0, -0.25])]},
-    "hole": {"help": "A drilled hole with a chamfered rim (counter-sunk)",
-             "parts": [("field_cylinder", "cut", {"radius": 0.3, "height": 4.0}, [0, 0, -1.9]),
-                       ("field_cone", "cut", {"bottom_radius": 0.3, "top_radius": 0.5, "height": 0.2},
-                        [0, 0, -0.1])]},
     "panel": {"help": "A raised access panel with rounded corners and four screws",
               "parts": [("field_box", "add", {"size": [1.0, 0.7, 0.06], "corner_radius": 0.02}, [0, 0, 0.03]),
                         *[("field_cylinder", "cut", {"radius": 0.03, "height": 0.1}, [x, y, 0.06])
@@ -393,8 +407,7 @@ PLUGS: dict[str, dict] = {
                          *[("field_cylinder", "add", {"radius": 0.06, "height": 0.3}, [x, 0, 0.15])
                            for x in (-0.4, 0.4)]]},
 }
-_SCALED = {"size": "all", "radius": 1, "height": 1, "length": 1, "corner_radius": 1, "bottom_radius": 1,
-           "top_radius": 1}
+_SCALED = {"size": "all", "radius": 1, "height": 1, "length": 1, "corner_radius": 1}
 
 
 def plug_parts(f: FieldModel, graph: dict, origin, direction, plug: str, size: float, spin: float = 0.0,
@@ -428,7 +441,29 @@ def plug_parts(f: FieldModel, graph: dict, origin, direction, plug: str, size: f
         p["center"] = [float(c) for c in at + F @ (np.asarray(pos, float) * size)]
         p["rotation"] = G._euler_xyz(R)
         out.append((t, op, p))
-    return {"face": fr["shape"], "at": at, "parts": out}
+    return {"face": fr["shape"], "at": at, "normal": fr["normal"], "parts": out}
+
+
+def plug_outlines(plug: dict) -> list[np.ndarray]:
+    """The parts of a ``plug_parts`` answer, each outlined where it meets the face: closed loops of world points."""
+    at, n = np.asarray(plug["at"], np.float64), np.asarray(plug["normal"], np.float64)
+    a = 2 * np.pi * np.arange(32) / 32
+    circle = np.stack([np.cos(a), np.sin(a), 0 * a], 1)
+    out = []
+    for t, _op, p in plug["parts"]:
+        c, R = np.asarray(p["center"], np.float64), _frame(p)
+        if t == "field_capsule":  # lies along its own Z
+            half = 0.5 * float(p["length"])
+            r = float(p["radius"])
+            end = np.stack([0 * a[:17], r * np.cos(a[:17]), half + r * np.sin(a[:17])], 1)
+            loop = np.concatenate([end, end * [1, -1, -1]])
+        elif t == "field_box":
+            loop = np.array([[1, 1, 0], [-1, 1, 0], [-1, -1, 0], [1, -1, 0]]) * 0.5 * np.asarray(p["size"], float)
+        else:
+            loop = circle * float(p["radius"])
+        flat = c + loop @ R.T
+        out.append(flat - np.outer((flat - at) @ n, n))
+    return out
 
 
 # ---------------------------------------------------------------- F4b: single-edge bevels
@@ -478,6 +513,36 @@ def _subtree(nodes: dict, nid: str) -> set:
 
 
 # ---------------------------------------------------------------- F4b: panel lines
+
+
+def panel_outline(f: FieldModel, rays: list, loop: bool = False, n: int = 128, hits: list | None = None) -> np.ndarray:
+    """Where a panel line would run, a closed loop of world points: a stroke there and back again, or for a
+    ``loop`` the part's outermost outline in the plane that cuts it. ``hits`` keeps a stroke's points between calls
+    (one per ray, None off the part), so a growing stroke only traces its new rays."""
+    if not loop:
+        hits = [] if hits is None else hits
+        for o, d in rays[len(hits):]:
+            try:
+                hits.append(hit(f, o, d)[0])
+            except FieldError:
+                hits.append(None)
+        pts = [p for p in hits if p is not None]
+        return np.asarray(pts + pts[-2:0:-1], np.float64).reshape(-1, 3)
+    p = panel_guides(f, [rays[0], rays[-1]], True)[0][1]
+    R, at = _frame(p), np.asarray(p["center"], np.float64)
+    lo, hi = (np.asarray(v, np.float64) for v in f.bounds())
+    mid = 0.5 * (lo + hi)
+    mid = mid - ((mid - at) @ R[:, 2]) * R[:, 2]
+    a = 2 * np.pi * np.arange(n) / n
+    out = np.outer(np.cos(a), R[:, 0]) + np.outer(np.sin(a), R[:, 1])
+    far = float(np.linalg.norm(hi - lo))
+    t, L = np.full(n, far), max(f.lipschitz(), 1.0)
+    for _ in range(200):  # walk in from outside, each point as far as its distance allows
+        d = f.distance(mid + t[:, None] * out)
+        if not (np.abs(d) > 1e-4 * far)[t > 0].any():
+            break
+        t = np.maximum(t - d / L, 0.0)
+    return (mid + t[:, None] * out)[t > 0]
 
 
 def panel_guides(f: FieldModel, rays: list, loop: bool = False) -> list[tuple[str, dict]]:

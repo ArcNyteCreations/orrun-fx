@@ -38,6 +38,7 @@ class Probe:
             self.r = FilmRenderer(scene, **kw)
         self.kinds = np.zeros(0, np.int32)
         prog = ("probe_field.slang", "probe_field_main") if posed else ("probe.slang", "probe_main")
+        self.posed = posed
         self.kernel = self.r.dev.create_compute_kernel(self.r.load_program(prog[0], [prog[1]]))
 
     def blocked(self, origins, dirs, tmin: float = 0.0, tmax: float = 1.0e30) -> np.ndarray:
@@ -45,7 +46,8 @@ class Probe:
         self.trace(origins, dirs, tmin, tmax, shadow=True)
         return self.kinds != 0
 
-    def trace(self, origins, dirs, tmin: float = 0.0, tmax: float = 1.0e30, shadow: bool = False):
+    def trace(self, origins, dirs, tmin: float = 0.0, tmax: float = 1.0e30, shadow: bool = False,
+              back: float = 0.0):
         dev = self.r.dev
         o, d = _f4(origins), _f4(dirs)
         n = len(o)
@@ -59,7 +61,8 @@ class Probe:
         with enc.begin_compute_pass() as pe:
             cur = spy.ShaderCursor(pe.bind_pipeline(self.kernel.pipeline))
             cur["R"] = self.r.res
-            cur["g_probe"] = {"n": n, "tmin": float(tmin), "tmax": float(tmax), "shadow": int(bool(shadow))}
+            cur["g_probe"] = {"n": n, "tmin": float(tmin), "tmax": float(tmax),
+                              **({"back": float(back)} if self.posed else {"shadow": int(bool(shadow))})}
             for k, v in bufs.items():
                 cur["P"][k] = v
             pe.dispatch([DISPATCH_W, (n + DISPATCH_W - 1) // DISPATCH_W, 1])

@@ -24,6 +24,8 @@ use crate::warp::{Band, Deform, Nurbs, Sweep, Weld};
 const PAR_MIN: usize = 8_192;
 /// The recipe culls children only for batches of at least this many points.
 const CULL_MIN: usize = 256;
+/// Points in one run of a big evaluation: well over CULL_MIN, so that far parts are skipped as in one piece.
+const RUN: usize = 4_096;
 const SQRT_HALF: f64 = std::f64::consts::FRAC_1_SQRT_2;
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -529,8 +531,18 @@ impl Program {
     }
 
     /// Distances at `p` as the recipe gives them for one call with this batch.
+    ///
+    /// Many points are shared out over the processors in runs, each run through the whole recipe: a recipe of many
+    /// small parts (a panel and its bolt holes) has few points left at each part, too few to share out there.
     pub fn eval(&self, p: &[[f64; 3]]) -> Vec<f64> {
-        self.node(self.root, p)
+        if p.len() < 2 * RUN {
+            return self.node(self.root, p);
+        }
+        let mut out = vec![0.0; p.len()];
+        out.par_chunks_mut(RUN)
+            .zip(p.par_chunks(RUN))
+            .for_each(|(o, q)| o.copy_from_slice(&self.node(self.root, q)));
+        out
     }
 
     fn node(&self, i: usize, p: &[[f64; 3]]) -> Vec<f64> {

@@ -18,12 +18,12 @@ STORE_DT = np.dtype([("cell", "<f4"), ("base", "<i4"), ("levels", "<i4"), ("top_
 
 
 def edge_records(lv) -> tuple[np.ndarray, np.ndarray]:
-    """A level's sharp-edge records as the device reads them: header (count | concave << 2) and 3 planes
+    """A level's sharp-edge records as the device reads them: header (count | concave << 2 | saddle << 3) and 3 planes
     (unit normal, offset in cells) per record, in edge-cell order."""
     from orrunfx.unified.bricks import EDGE_PLANES, EDGE_RANGE, oct_decode
 
     rec = np.asarray(getattr(lv, "edge_planes", np.zeros((0, 10))), np.uint8).reshape(-1, 1 + 3 * EDGE_PLANES)
-    head = ((rec[:, 0] & 3) | (((rec[:, 0] >> 2) & 1) << 2)).astype(np.int32)
+    head = (rec[:, 0] & 15).astype(np.int32)
     pl = np.zeros((len(rec), EDGE_PLANES, 4), np.float32)
     for k in range(EDGE_PLANES):
         pl[:, k, :3] = oct_decode(rec[:, 1 + 3 * k:3 + 3 * k])

@@ -217,7 +217,7 @@ def test_help_cards_for_every_node_type():
         g.validate()
         assert t in {tp for _k, tp, _p in ex["nodes"]}
     c = node_help.card("scatter")
-    assert c["sentence"] == "100 points scattered over the surface" and c["example"]["reads"] == "Grid → Scatter"
+    assert c["sentence"] == "100 points scattered over the surface" and c["example"]["reads"] == "Grid → Distribute Points on Faces"
     e = Engine()
     assert e.node_help("scatter")["type"] == "scatter"
     made = e.add_node_example("scatter", [10, 20])["nodes"]

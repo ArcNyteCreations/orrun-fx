@@ -61,7 +61,7 @@ def spots(w):
 def test_it_asks_in_order_and_a_click_lands_on_the_skin(app, win):
     mw = win.match_window
     at = {"a": B.places(**B.KEEP), "b": B.places(**B.TAKE)}
-    assert mw.current() == "neck_notch" and "Neck notch" in mw.prompt.text() and "body that stays" in mw.prompt.text()
+    assert mw.current() == "neck_notch" and "Neck notch" in mw.prompt.text() and "target body" in mw.prompt.text()
     click(app, win, "a", at["a"]["neck_notch"])
     assert "source body" in mw.prompt.text() and not mw.check_btn.isEnabled()
     click(app, win, "a", at["a"]["navel"])  # the wrong body: nothing moves, and the window says where to click

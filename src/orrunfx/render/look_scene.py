@@ -213,7 +213,7 @@ def copies_colours(geo, given: dict, count: int, most: int = 256) -> dict[str, n
 
 # -- into a scene -----------------------------------------------------------------------------------------------------------------
 def lamp_rows(scene) -> tuple[list, dict]:
-    """The scene's lamps for matgraph.slang mg_lamp, and the values Lamp Info reads."""
+    """The scene's lamps for matgraph.slang mg_lamp, and the values Light Info reads."""
     rows, given = [], {}
     for la in scene.lamps:
         c = np.asarray(la.color, float) * la.power
@@ -376,7 +376,7 @@ def pass_graphs(s: L.Shader, sizes: dict, rows: list, field: bool, given: dict) 
 
 
 def line_style(d: dict, owner: str, height: int, groups: dict, gain: float = 1.0):
-    """Drawn Lines' settings for the renderer; ``groups``: {what counts as one thing: its number}, added to here.
+    """Outlines' settings for the renderer; ``groups``: {what counts as one thing: its number}, added to here.
     ``gain`` undoes the shot's exposure."""
     from orrunrender.controls import LineStyle
 

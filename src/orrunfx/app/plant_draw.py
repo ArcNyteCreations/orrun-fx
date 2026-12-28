@@ -285,15 +285,15 @@ class PlantBox(_Box):
             row.addWidget(b)
             self.tools[key] = b
         row.addStretch(1)
-        self.clear = QPushButton("Undo all shaping")
+        self.clear = QPushButton("Clear Shaping")
         self.clear.setToolTip("Takes away every branch drawn and every cut made on this plant")
         self.clear.clicked.connect(lambda _=False: mode.clear())
         row.addWidget(self.clear)
         self.lay.addLayout(row)
         nums = QHBoxLayout()
         self.boxes: dict[str, tuple[QLabel, QDoubleSpinBox]] = {}
-        for key, word, tip, hi, step, fn in (("size", "Radius", "Radius of the trimmer, metres  ([ and ])", 100.0, 0.05, mode.set_size),
-                                             ("shoots", "Side shoots", "Of drawn branches: 0 bare, 1 as many as the species would have", 1.0, 0.1, mode.set_shoots)):  # fmt: skip
+        for key, word, tip, hi, step, fn in (("size", "Radius", "Radius of the trimmer, meters  ([ and ])", 100.0, 0.05, mode.set_size),
+                                             ("shoots", "Side Shoots", "Of drawn branches: 0 bare, 1 as many as the species would have", 1.0, 0.1, mode.set_shoots)):  # fmt: skip
             t, s = QLabel(word), QDoubleSpinBox()
             s.setRange(0.01 if key == "size" else 0.0, hi)
             s.setSingleStep(step)

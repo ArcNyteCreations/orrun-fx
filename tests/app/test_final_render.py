@@ -32,47 +32,43 @@ def _tank(app):
     return w
 
 
-def test_render_menu_and_settings_dialog(app, tmp_path):
-    from orrunfx.app.final_render import RenderSettingsDialog
+def test_render_menu_and_the_render_page(app, tmp_path):
+    """Every setting on the page is in the scene at once, as one undo step; a refused one goes back."""
+    from orrunfx.app.final_render import RenderPage
 
     w = MainWindow(end_frame=4)
-    texts = [a.text() for a in w.render_menu.actions()]
-    assert texts[:4] == ["Render Image", "Render Animation", "Render Settings…", "Stop Render"]
+    texts = [a.text() for a in w.render_menu.actions() if not a.isSeparator()]
+    assert texts[:2] == ["Render Image", "Render Animation"] and "Stop Render" in texts
     assert w.act_render_image.shortcut().toString() == "F12"
     assert not w.stop_render()  # nothing running: Esc falls through to the other jobs
-    d = RenderSettingsDialog(w)
-    d.width_box.setValue(320)
-    d.spp_box.setValue(16)
-    d.output_edit.setText(str(tmp_path / "shot_####.exr"))
-    d._lock()  # fixed camera from the view
-    d.blur_box.setChecked(True)
-    d.shutter_box.setValue(0.25)
-    d.view_combo.setCurrentText("ACES 2.0")
-    d.display_combo.setCurrentText("Display P3")
-    assert d.noise_box.text() == "Off" and d.min_box.text() == "Automatic"  # format 16 settings start off
-    d.noise_box.setValue(0.01)  # Cycles' sampling and clamping settings
-    d.min_box.setValue(32)
-    d.time_box.setValue(90.0)
-    d.clamp_i_box.setValue(10.0)
-    assert d.glare_box.text() == "Off"  # format 27
-    d.glare_box.setValue(0.2)
-    d.streak_box.setValue(6)
-    d.apply()
-    assert (w.engine.scene.render.glare, w.engine.scene.render.glare_streaks) == (0.2, 6)
-    rs = w.engine.scene.render
-    assert (rs.noise_threshold, rs.min_samples, rs.time_limit, rs.clamp_direct, rs.clamp_indirect) == (
-        0.01, 32, 90.0, 0.0, 10.0)
-    assert (rs.width, rs.spp) == (320, 16) and rs.camera is not None and "fov" in rs.camera
-    assert (rs.motion_blur, rs.shutter, rs.view, rs.display) == (True, 0.25, "ACES 2.0", "Display P3")
+    page = RenderPage(w)
+    say, rs = page.form._set, lambda: w.engine.scene.render
+    for k, v in {"width": 320, "spp": 16, "output": str(tmp_path / "shot_####.exr"), "motion_blur": True, "shutter": 0.25,
+                 "view": "ACES 2.0", "display": "Display P3", "noise_threshold": 0.01, "min_samples": 32, "time_limit": 90.0,
+                 "clamp_indirect": 10.0, "glare": 0.2, "glare_streaks": 6}.items():
+        say(k, v)
+        assert getattr(rs(), k) == v, k
+    assert rs().camera is None
+    page.lock_btn.click()  # fixed camera from the view
+    assert rs().camera is not None and "fov" in rs().camera
+    w.engine.undo()
+    assert rs().camera is None
+    w.engine.undo()
+    page.reload()
+    assert rs().glare_streaks != 6 and page.form.values()["glare_streaks"] == rs().glare_streaks and rs().glare == 0.2
     exr, png = w._final().outputs(7)
     assert exr == str(tmp_path / "shot_0007.exr") and png.endswith("shot_0007.png")
-    d = RenderSettingsDialog(w)
-    d.output_edit.setText("shot.txt")  # refused: the notice says why and nothing changes
-    d.apply()
-    assert w.engine.scene.render.output.endswith(".exr") and ".exr" in w.notice_label.text()
-    w.engine.undo()
-    assert w.engine.scene.render.spp == 256
+    say("output", "shot.txt")  # refused: the notice says why and the page shows the scene's again
+    assert rs().output.endswith(".exr") and ".exr" in w.notice_label.text() and page.form.values()["output"] == rs().output
     w.close()
+
+
+def test_the_page_starts_at_the_scenes_defaults():
+    from orrunfx.core import render_options as RO
+    from orrunfx.scene.scene import RenderSettings
+
+    rs = RenderSettings()
+    assert {k: o.default for k, o in RO.FIELDS.items()} == {k: getattr(rs, k) for k in RO.FIELDS}
 
 
 def test_render_animation_needs_cooked_frames(app):

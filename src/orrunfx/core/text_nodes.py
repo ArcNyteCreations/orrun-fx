@@ -29,7 +29,7 @@ def one(v, what: str = "this") -> float:
     """A value that is one number for everything, as a text needs it."""
     c = V.constant(v)
     if c is None:
-        raise V.ValueError_(f"{what} changes from point to point, and a text is one for all of them; read one point with Value at Number")
+        raise V.ValueError_(f"{what} changes from point to point, and a text is one for all of them; read one point with Sample Index")
     return float(c[0])
 
 
@@ -54,15 +54,15 @@ def typed(text: str) -> str:
     return re.sub(r"\\([nt\\])", lambda m: {"n": "\n", "t": "\t", "\\": "\\"}[m[1]], text)
 
 
-@value_node("text_text", "Text", options={"text": (LinesSpec("Text", text=True, max_len=20_000, help="\\n starts a new line, \\t is a tab"), "")},
+@value_node("text_text", "String", options={"text": (LinesSpec("Text", text=True, max_len=20_000, help="\\n starts a new line, \\t is a tab"), "")},
             outs=(TEXT,), category="text", summary="A text[: {text}]")  # fmt: skip
 def _text(S, p, ctx):
     """A text to use in more than one place, or to put together with others."""
     return typed(p["text"])
 
 
-@node("text_join", "Join Texts", "text", "attribute", inputs=[Socket("texts", "text", multi=True), Socket("list", "geometry")], outputs=[TEXT],
-      params={"between": ParamSpec("Between", text=True, max_len=200, help="What goes between two texts; \\n for a new line"),
+@node("text_join", "Join Strings", "text", "attribute", inputs=[Socket("texts", "text", multi=True), Socket("list", "geometry")], outputs=[TEXT],
+      params={"between": ParamSpec("Delimiter", text=True, max_len=200, help="What goes between two texts; \\n for a new line"),
               "name": ParamSpec("Attribute", text=True, max_len=60, help="The points' text, when a list is wired in")},
       defaults={"between": "", "name": "text"}, summary="One text after another")  # fmt: skip
 def _join(ctx, inputs, p):
@@ -116,8 +116,8 @@ def filled(form: str, numbers: list[tuple[str, float]], texts: list[str]) -> str
     return _SPEC.sub(put, form)
 
 
-@node("text_format", "Fill In Text", "text", "attribute", inputs=[Socket("form", "text"), *(Socket(k, "value") for k in "abcd"), Socket("texts", "text", multi=True)],
-      outputs=[TEXT], params={"form": LinesSpec("Text", text=True, max_len=20_000, help="{} takes the next thing wired in, {a} the value at a; {a:.2f} with two decimals")},
+@node("text_format", "Format String", "text", "attribute", inputs=[Socket("form", "text"), *(Socket(k, "value") for k in "abcd"), Socket("texts", "text", multi=True)],
+      outputs=[TEXT], params={"form": LinesSpec("Format", text=True, max_len=20_000, help="{} takes the next thing wired in, {a} the value at a; {a:.2f} with two decimals")},
       defaults={"form": "{}"}, summary="A text with values filled in")  # fmt: skip
 def _format(ctx, inputs, p):
     """Writes values and texts into a text: Frame {a:04} or {a:.1f} m. For labels, counters and file names."""
@@ -132,10 +132,10 @@ def _format(ctx, inputs, p):
 EDITS = ("upper case", "lower case", "backwards", "trim", "part", "replace")
 
 
-@value_node("text_change", "Change Text", {"text": _TEXT, "find": words("Find", help="For replace: what goes out. For trim: the letters to take off, besides spaces"), "with": words("With", help="For replace: what comes in")},
+@value_node("text_change", "Edit String", {"text": _TEXT, "find": words("Search", help="For replace: what goes out. For trim: the letters to take off, besides spaces"), "with": words("Replace With", help="For replace: what comes in")},
             {"change": (choice("Change", EDITS), "upper case"), "start": (whole("Start", 0, help="For part: the first letter, from 0").spec, 0),
              "length": (whole("Length", 10, 0, help="For part").spec, 10), "ends": (choice("Ends", ("both", "start", "end"), help="For trim"), "both"),
-             "spaces": (ParamSpec("Spaces too", toggle=True, help="For trim: also take off spaces and new lines"), True)},
+             "spaces": (ParamSpec("Trim Spaces", toggle=True, help="For trim: also take off spaces and new lines"), True)},
             outs=(TEXT,), category="text", summary="{change}")  # fmt: skip
 def _change(S, p, ctx):
     """Changes a text: big or small letters, backwards, trimmed at its ends, a part of it, or one thing replaced by another."""
@@ -163,7 +163,7 @@ def _change(S, p, ctx):
     return t[a:b]
 
 
-@value_node("text_find", "Look in Text", {"text": _TEXT, "find": words("Find")}, {"from": (choice("From", ("start", "end")), "start")},
+@value_node("text_find", "Find in String", {"text": _TEXT, "find": words("Search")}, {"from": (choice("From", ("start", "end")), "start")},
             outs=("length", "first", "count", "has", "starts", "ends", "same"), category="text", summary="How long it is and what is in it")  # fmt: skip
 def _find(S, p, ctx):
     """How long a text is, where another text is in it and how often, and whether it starts with it, ends with it or is the same."""
@@ -174,7 +174,7 @@ def _find(S, p, ctx):
     return (whole_(len(t)), whole_(max(first, 0)), whole_(t.count(k) if k else 0), sure(k in t), sure(t.startswith(k)), sure(t.endswith(k)), sure(t == k))
 
 
-@value_node("text_tags", "Has Tag", {"filter": words("Wanted", help="Tags with commas between: any of them will do. + asks for all, ! for none: wood+wet, !broken"),
+@value_node("text_tags", "Tag Filter", {"filter": words("Filter", help="Tags with commas between: any of them will do. + asks for all, ! for none: wood+wet, !broken"),
                                      "tags": words("Tags", help="The thing's own tags, with commas between")}, category="text", summary="Whether the tags fit[: {filter}]")  # fmt: skip
 def _tags(S, p, ctx):
     """Whether tags fit what is wanted: any of a, b, c; all of a+b; not !a. Nothing wanted fits everything."""
@@ -191,7 +191,7 @@ _DIGITS = "0123456789abcdefghijklmnopqrstuvwxyz"
 _NUMBER = re.compile(r"-?(?:inf(?:inity)?|nan|(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)", re.IGNORECASE)
 
 
-@value_node("text_number", "Text to Number", {"text": _TEXT}, {"whole": (ParamSpec("Whole number", toggle=True), False), "base": (whole("Base", 10, 2, 36, help="For whole numbers: 16 reads ff as 255").spec, 10)},
+@value_node("text_number", "String to Value", {"text": _TEXT}, {"whole": (ParamSpec("Whole Number", toggle=True), False), "base": (whole("Base", 10, 2, 36, help="For whole numbers: 16 reads ff as 255").spec, 10)},
             outs=("value", "length"), category="text", summary="The number at the start of a text")  # fmt: skip
 def _number(S, p, ctx):
     """Reads the number a text starts with, and says how many letters it took: 0 when there is none."""
@@ -207,8 +207,8 @@ def _number(S, p, ctx):
     return V.const(x if x == x else 0.0, "number"), V.const(float(len(m[0])) if m else 0.0, "integer")
 
 
-@value_node("text_from_number", "Number to Text", {"value": num("Value", 0.0, soft=(-100.0, 100.0))}, {
-    "whole": (ParamSpec("Whole number", toggle=True), False), "decimals": (whole("Decimals", 2, 0, 20).spec, 2), "base": (whole("Base", 10, 2, 36, help="For whole numbers").spec, 10),
+@value_node("text_from_number", "Value to String", {"value": num("Value", 0.0, soft=(-100.0, 100.0))}, {
+    "whole": (ParamSpec("Whole Number", toggle=True), False), "decimals": (whole("Decimals", 2, 0, 20).spec, 2), "base": (whole("Base", 10, 2, 36, help="For whole numbers").spec, 10),
     "digits": (whole("Digits", 0, 0, 64, help="For whole numbers: at least this many, with zeros in front").spec, 0)}, outs=(TEXT,), category="text", summary="A number as text")  # fmt: skip
 def _from_number(S, p, ctx):
     """Writes a number, with as many decimals as you like, or whole in any base with zeros in front."""
@@ -224,7 +224,7 @@ def _from_number(S, p, ctx):
     return ("-" if x <= -1 else "") + out.rjust(room, "0")
 
 
-@geo_node("text_split", "Split Text", {"text": _TEXT, "at": words("At", ",", help="What stands between the parts; empty: every letter by itself; \\n for lines")}, geos=(), outs=(Socket("list", "geometry"),),
+@geo_node("text_split", "Split String", {"text": _TEXT, "at": words("Delimiter", ",", help="What stands between the parts; empty: every letter by itself; \\n for lines")}, geos=(), outs=(Socket("list", "geometry"),),
           category="text", summary="A point for each part")  # fmt: skip
 def _split(G, S, p, ctx):
     """Cuts a text into parts: a list, as points that each carry their part as text."""
@@ -235,8 +235,8 @@ def _split(G, S, p, ctx):
     return listed(parts)
 
 
-@geo_node("text_from_points", "Text at Number", {"index": whole("Number", 0, help="Which point, from 0")}, {
-    "name": (ParamSpec("Attribute", text=True, max_len=60, help="The points' text"), "text"), "on": (choice("On", CLASSES), "point")}, outs=(TEXT, Socket("exists", "value")),
+@geo_node("text_from_points", "Sample String", {"index": whole("Index", 0, help="Which point, from 0")}, {
+    "name": (ParamSpec("Attribute", text=True, max_len=60, help="The points' text"), "text"), "on": (choice("Domain", CLASSES), "point")}, outs=(TEXT, Socket("exists", "value")),
           category="text", summary="{name} of one {on}")  # fmt: skip
 def _from_points(G, S, p, ctx):
     """The text of one point, face or of the whole geometry: an item of a list, a name, a file from a table."""
@@ -264,8 +264,8 @@ def _file(S, p, ctx):
 NAMES = ("attributes", "groups", "materials", "volume channels", "pieces")
 
 
-@geo_node("text_names", "Names", options={"of": (choice("Of", NAMES), "attributes"), "on": (choice("On", ("anything", *CLASSES), help="For attributes and groups"), "anything"),
-                                          "type": (choice("Type", ("anything", "number", "integer", "vector", "colour or four", "text"), help="For attributes"), "anything")},
+@geo_node("text_names", "Get Attribute Names", options={"of": (choice("Of", NAMES), "attributes"), "on": (choice("Domain", ("anything", *CLASSES), help="For attributes and groups"), "anything"),
+                                          "type": (choice("Type", ("anything", "number", "integer", "vector", "color or four", "text"), help="For attributes"), "anything")},
           outs=(Socket("list", "geometry"), Socket("count", "value")), category="text", copies=True, summary="A list of the {of}")  # fmt: skip
 def _names(G, S, p, ctx):
     """What a geometry has, by name, as a list of texts: its attributes, groups, materials, a volume's channels or its pieces."""
@@ -276,7 +276,7 @@ def _names(G, S, p, ctx):
     g, of = G["geometry"], p["of"]
     classes = CLASSES if p["on"] == "anything" else (p["on"],)
     if of == "attributes":
-        size = {"number": ("float", 1), "integer": ("int", 1), "vector": ("float", 3), "colour or four": ("float", 4), "text": ("string", 1)}
+        size = {"number": ("float", 1), "integer": ("int", 1), "vector": ("float", 3), "color or four": ("float", 4), "text": ("string", 1)}
         got = [i.name for i in g.attrib_info() if i.cls in classes and (p["type"] == "anything" or (i.type, i.size) == size[p["type"]])]
     elif of == "groups":
         got = [k for c in classes if c != "detail" for k in g.groups.get(c, {})]
@@ -295,21 +295,21 @@ FONT_HELP = "A .ttf, .otf, .ttc or .woff file, or one that comes with the app: I
 
 # -- text as shapes -----------------------------------------------------------------------------------------------------------------
 @geo_node("text_shape", "Text to Shape", {"text": words("Text", "Text", "\\n starts a new line", 20_000), "size": num("Size", 1.0, 1e-4, 1e5, (0.05, 5.0), unit="m", help="How high a line is")}, {
-    "make": (choice("Make", ("solid", "faces", "curves")), "solid"), "deep": (num("Depth", 0.1, 0.0, 1e4, (0.0, 1.0), unit="m", help="For solid").spec, 0.1),
+    "make": (choice("Output", ("solid", "faces", "curves")), "solid"), "deep": (num("Depth", 0.1, 0.0, 1e4, (0.0, 1.0), unit="m", help="For solid").spec, 0.1),
     "font": (ParamSpec("Font", text=True, max_len=4096, help=FONT_HELP), ""),
-    "across": (choice("Line up", ("left", "middle", "right", "justify", "spread")), "left"), "up": (choice("Height 0 at", ("first line", "top", "middle", "last line", "bottom")), "first line"),
-    "spacing": (num("Letter spacing", 1.0, 0.0, 100.0, (0.5, 2.0)).spec, 1.0), "words": (num("Word spacing", 1.0, 0.0, 100.0, (0.5, 2.0)).spec, 1.0), "lines": (num("Line spacing", 1.0, 0.0, 100.0, (0.5, 2.0)).spec, 1.0),
-    "width": (num("Box width", 0.0, 0.0, 1e6, (0.0, 10.0), unit="m", help="Lines break to fit; 0: they don't").spec, 0.0), "height": (num("Box height", 0.0, 0.0, 1e6, (0.0, 10.0), unit="m", help="0: as high as it needs").spec, 0.0),
-    "over": (choice("Too much text", ("overflow", "shrink", "cut"), help="When the box is too low"), "overflow"), "pivot": (choice("Pivot", tuple(L.PIVOTS), help="The point of each letter to turn it about"), "middle"),
+    "across": (choice("Align X", ("left", "middle", "right", "justify", "spread")), "left"), "up": (choice("Align Y", ("first line", "top", "middle", "last line", "bottom")), "first line"),
+    "spacing": (num("Character Spacing", 1.0, 0.0, 100.0, (0.5, 2.0)).spec, 1.0), "words": (num("Word Spacing", 1.0, 0.0, 100.0, (0.5, 2.0)).spec, 1.0), "lines": (num("Line Spacing", 1.0, 0.0, 100.0, (0.5, 2.0)).spec, 1.0),
+    "width": (num("Box Width", 0.0, 0.0, 1e6, (0.0, 10.0), unit="m", help="Lines break to fit; 0: they don't").spec, 0.0), "height": (num("Box Height", 0.0, 0.0, 1e6, (0.0, 10.0), unit="m", help="0: as high as it needs").spec, 0.0),
+    "over": (choice("Overflow", ("overflow", "shrink", "cut"), help="When the box is too low"), "overflow"), "pivot": (choice("Pivot", tuple(L.PIVOTS), help="The point of each letter to turn it about"), "middle"),
     "kerning": (ParamSpec("Kerning", toggle=True, help="Close the gaps in pairs like AV, as the font asks"), True), "smooth": (whole("Smoothness", 8, 1, 64, help="Steps in each bend").spec, 8),
-    "marks": (ParamSpec("Read marks", toggle=True, help="[b]bold[/b], [i]italic[/i], [u]underlined[/u], [sc]Small Capitals[/sc], [c1] to [c9] a number kept as the attribute style, [k=0.1] more room, [/] ends the last"), False),
-    "slant": (num("Slant", 0.0, -5.0, 5.0, (-1.0, 1.0), help="Leans the letters").spec, 0.0), "thicker": (num("Thicker", 0.0, -1e4, 1e4, (-0.05, 0.05), unit="m", help="Grows each letter's outline on all sides; below 0: thinner").spec, 0.0),
-    "edge": (num("Rounded edge", 0.0, 0.0, 1e4, (0.0, 0.1), unit="m", help="For solid: the sides swell out this far in a quarter circle").spec, 0.0), "edge_steps": (whole("Edge steps", 4, 1, 64).spec, 4),
-    "bold_font": (ParamSpec("Bold font", text=True, max_len=4096, help="For [b]; empty: the font's own bold, or made from it"), ""),
-    "italic_font": (ParamSpec("Italic font", text=True, max_len=4096, help="For [i]; empty: made from the font"), ""),
-    "both_font": (ParamSpec("Bold italic font", text=True, max_len=4096, help="For both; empty: made from the others"), ""),
-    "small": (num("Small capitals", 0.75, 0.01, 10.0, (0.5, 1.0), help="How big beside capitals").spec, 0.75),
-    "line_at": (num("Underline height", 0.0, -10.0, 10.0, (-0.2, 0.8), help="In lines, from its usual place").spec, 0.0), "line_thick": (num("Underline thickness", 0.05, 1e-4, 10.0, (0.01, 0.2), help="In lines").spec, 0.05)},
+    "marks": (ParamSpec("Read Markup", toggle=True, help="[b]bold[/b], [i]italic[/i], [u]underlined[/u], [sc]Small Capitals[/sc], [c1] to [c9] a number kept as the attribute style, [k=0.1] more room, [/] ends the last"), False),
+    "slant": (num("Shear", 0.0, -5.0, 5.0, (-1.0, 1.0), help="Leans the letters").spec, 0.0), "thicker": (num("Offset", 0.0, -1e4, 1e4, (-0.05, 0.05), unit="m", help="Grows each letter's outline on all sides; below 0: thinner").spec, 0.0),
+    "edge": (num("Bevel Depth", 0.0, 0.0, 1e4, (0.0, 0.1), unit="m", help="For solid: the sides swell out this far in a quarter circle").spec, 0.0), "edge_steps": (whole("Bevel Resolution", 4, 1, 64).spec, 4),
+    "bold_font": (ParamSpec("Bold Font", text=True, max_len=4096, help="For [b]; empty: the font's own bold, or made from it"), ""),
+    "italic_font": (ParamSpec("Italic Font", text=True, max_len=4096, help="For [i]; empty: made from the font"), ""),
+    "both_font": (ParamSpec("Bold Italic Font", text=True, max_len=4096, help="For both; empty: made from the others"), ""),
+    "small": (num("Small Caps", 0.75, 0.01, 10.0, (0.5, 1.0), help="How big beside capitals").spec, 0.75),
+    "line_at": (num("Underline Position", 0.0, -10.0, 10.0, (-0.2, 0.8), help="In lines, from its usual place").spec, 0.0), "line_thick": (num("Underline Thickness", 0.05, 1e-4, 10.0, (0.01, 0.2), help="In lines").spec, 0.05)},
           geos=(), outs=(GEO, Socket("rest", "text")), category="geometry", cls="geometry", copies=True, summary="A {make} text, {size} high")  # fmt: skip
 def _shape(G, S, p, ctx):
     """Makes a text a shape: solid letters, flat faces or curves. Each letter is a light copy with its number, line, word and pivot, so
@@ -333,8 +333,8 @@ def styles_of(font: str, how, bold: str = "", italic: str = "", both: str = "", 
     return L.Styles(how, thick, L.face(italic) if italic.strip() else None, L.face(both) if both.strip() else None, small)
 
 
-@geo_node("text_along_curve", "Text along Curve", {"start": num("Start", 0.0, soft=(-1.0, 1.0), unit="m", help="How far along the curve the text's 0 lies"), "up": VN.vec3("Up", (0.0, 0.0, 1.0), help="Which way the letters stand")}, {
-    "across": (choice("Line up", ("start", "middle", "end"), help="Where on the curve the text's 0 lies"), "start")},
+@geo_node("text_along_curve", "Text Along Curve", {"start": num("Start", 0.0, soft=(-1.0, 1.0), unit="m", help="How far along the curve the text's 0 lies"), "up": VN.vec3("Up", (0.0, 0.0, 1.0), help="Which way the letters stand")}, {
+    "across": (choice("Align X", ("start", "middle", "end"), help="Where on the curve the text's 0 lies"), "start")},
           geos=(GEO, Socket("curve", "geometry")), category="geometry", cls="geometry", copies=True, summary="Letters along a curve")  # fmt: skip
 def _along(G, S, p, ctx):
     """Lays a text's letters (or any copies) along a curve: how far right a letter is becomes how far along it stands, how high it
@@ -344,7 +344,7 @@ def _along(G, S, p, ctx):
     if c is None:
         raise GeometryError("nothing is wired into 'curve'")
     if not I.is_copy(g).any():
-        raise GeometryError("it needs copies: a Text to Shape, or Split into Copies")
+        raise GeometryError("it needs copies: a Text to Shape, or Split to Instances")
     if not c.count("prim"):
         raise GeometryError("there is no curve in what is wired into 'curve'")
     Q = np.asarray(c.P[c.prim_points(0)], float)
@@ -391,7 +391,7 @@ def ctx_wired(got: str, typed_in: str) -> bool:
 
 
 # -- telling people -----------------------------------------------------------------------------------------------------------------
-@geo_node("text_warning", "Warn", {"show": VN.yes("Show", False), "message": words("Message", "Check this")}, {"level": (choice("Level", ("note", "error"), help="error: what comes after doesn't cook"), "note")},
+@geo_node("text_warning", "Warning", {"show": VN.yes("Show", False), "message": words("Message", "Check this")}, {"level": (choice("Level", ("note", "error"), help="error: what comes after doesn't cook"), "note")},
           category="text", copies=True, summary="Says so when something is off")  # fmt: skip
 def _warning(G, S, p, ctx):
     """Passes the geometry on, and says something about it when show is yes: too many points, a missing file. For setups others use."""

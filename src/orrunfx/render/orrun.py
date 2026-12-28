@@ -61,6 +61,7 @@ class FieldItem:
     land: bool = False  # terrain: the ground is there already
     matrix: Any = None  # (4, 4) where the store stands, for a field that moves as a whole (core/move_nodes.py)
     near: tuple | None = None  # its matrices a frame before and a frame after, for motion blur
+    owner: str = ""  # of one part of an assembly: the node it belongs to, whose look it takes
 
 
 @dataclass
@@ -289,7 +290,7 @@ class _Builder:
         self.asked = 0
         self.pieces = 0
         self.looks: dict[int, tuple] = {}  # material -> (its look, attribute sizes, on a field, the object's values)
-        self.cards: set[int] = set()  # materials of see-through cards, which only a look can draw
+        self.cards: set[int] = set()  # materials of see-through cards, whose holes only the look knows (look_scene.finish)
         self.owners: dict[int, str] = {}  # material with a look -> the object that has it (drawn lines go round each object)
         self.line_groups: dict = {}  # what drawn lines count as one thing -> its number
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
@@ -828,7 +829,8 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None, hide=None
 
 def _sheet(b: _Builder, name: str, kind: str, says: dict, pts, tris, normals, uv) -> None:
     """A see-through part of an imported body: a clear film (cornea, tears), or a card with a picture of colour and opacity
-    (lashes, brows), or a shade that only takes light away (round the eyes). The moving view, which reads no pictures, leaves the cards out."""
+    (lashes, brows), or a shade that only takes light away (round the eyes). The moving view, which reads no pictures, has the cards
+    cut out by theirs (``cards.cut_out``) and leaves the shade out."""
     from orrunrender.principled import Principled
 
     if kind == "clear":
@@ -850,6 +852,7 @@ def _sheet(b: _Builder, name: str, kind: str, says: dict, pts, tris, normals, uv
         text = L.dump(L.Shader([], through=V.to(at, 3)))
         b.mesh(name, pts, tris, b.sc.add_material(name=name), look=text, attrs={"uv": uv}, normals=normals)
         b.cards.add(b.sc.meshes[-1].material)
+        b.sc.meshes[-1].moving = []
         return
     cover = at[3]
     lobe = L.Lobe(V.to(cover, 3), {"base": V.to(at, 3), "roughness": V.const(max(says["roughness"], 0.05)), "ior": V.const(1.5),
@@ -857,6 +860,10 @@ def _sheet(b: _Builder, name: str, kind: str, says: dict, pts, tris, normals, uv
     text = L.dump(L.Shader([lobe], through=V.to(1.0 - cover, 3)))
     b.mesh(name, pts, tris, b.sc.add_material(name=name), look=text, attrs={"uv": uv}, normals=normals)
     b.cards.add(b.sc.meshes[-1].material)
+    if b.shot.view:
+        from .cards import cut_out
+
+        b.sc.meshes[-1].moving = cut_out(pts, tris, uv, src, 0 if says["repeats"] else 1)
 
 
 def creased(points, tris, degrees: float = 60.0) -> tuple[np.ndarray, np.ndarray]:
@@ -960,7 +967,8 @@ def _fields(b: _Builder) -> None:
                     b.field(f"{f.name}.{j}", st, mat, matrix=m, tiles=True, look=f.look)
             continue
         own, colour = f.material or "clay", None if f.material else _linear(f.colour)
-        mat = b.object_material(f.name, own, colour, f.roughness)
+        # a look put on the node of an assembly is every part's
+        mat = b.object_material(f.owner or f.name, own, colour, f.roughness)
         if mat is None:
             mat = b.material(own, colour=colour, roughness=f.roughness)
         b.field(f.name, f.store, mat, matrix=f.matrix, look=f.look)
@@ -1717,7 +1725,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
             keep()
         times.append(spent())
 
-    see, quality = {"colour and normals": "both", "colour": "albedo", "nothing": "none"}[g["denoise_guides"]], g["denoise_quality"]
+    see, quality = {"color and normals": "both", "colour": "albedo", "nothing": "none"}[g["denoise_guides"]], g["denoise_quality"]
 
     def renderer(sc, tile: bool):
         r = kept.renderer(sc, layers_wanted, spectral, lambda: FilmRenderer(sc, "vulkan", device=device or _card(), passes=layers_wanted, spectral=spectral, guides=True))
@@ -1962,7 +1970,7 @@ def _tagged(path, tag: str):
 
 
 def extra_passes(scene, spp: int, seed: int = 0, device=None) -> dict[str, np.ndarray]:
-    """The Extra Pass nodes' pictures: the scene once more with those values as its only light, seen straight on."""
+    """The AOV Output nodes' pictures: the scene once more with those values as its only light, seen straight on."""
     from orrunrender.scene import Material
     from orrunrender.slang import FilmRenderer
 
@@ -2203,7 +2211,27 @@ def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list
                           land=any(getattr(st, "terrain_tile", None) is not None for st, _m in parts))]
     f, matrix = unmoved(f)  # what Move carries is baked once and placed, not baked again at every frame
     near = field_near(engine, node, frame) if matrix is not None else None
+    solids = assembly_items(f, node, matrix, near=near)
+    if solids is not None:
+        return solids
     return [FieldItem(node, store=view_bricks(f, field_cells, True), matrix=matrix, near=near)]
+
+
+def assembly_items(f, node: str, matrix=None, colour=None, near: tuple | None = None) -> list[FieldItem] | None:
+    """The parts of a Field Parts assembly, each its own bricks in its own material; None for any other field. ``colour``:
+    of a shape beside the parts. ``matrix`` and ``near``: where Move has them, and a frame before and after."""
+    from ..assembly.view import items
+
+    got = items(f, node)
+    if got is None:
+        return None
+    more = {} if colour is None else {"colour": colour}
+
+    def put(by, M):
+        return M if by is None else np.asarray(by, float) @ M
+
+    return [FieldItem(name, store=store, matrix=put(matrix, M), material=look, near=None if near is None else tuple(put(m, M) for m in near),
+                      owner=node, **more) for name, store, M, look in got]
 
 
 def field_near(engine, node: str, frame: float) -> tuple | None:

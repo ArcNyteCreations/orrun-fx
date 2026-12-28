@@ -1,34 +1,32 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The Gamma Qt style: one painter for every stock Qt control in Stage (glass-look judges, 2026-12-15, item 1).
+"""The Qt style of the Stage theme: one painter for every stock Qt control (Arc, 2026-12-27: neutral grays, boxed groups,
+drag sliders with a number that can be typed).
 
-The judges found the "web app" look on the Qt side: identical flat rounded chips with a grey 1 px border, flat
-fills, one font weight. Stylesheets draw that look, so in Stage the stylesheet keeps only colours, fonts and
-spacing (theme.strip_painted) and this proxy over Fusion paints the controls from the same tokens and geometry as
-the GPU glass (glass_tokens.py):
+The stylesheet keeps only colours, fonts and spacing (theme.strip_painted); this proxy over Fusion paints the controls:
 
-- buttons: polished obsidian with one top-left cut (CUT_SMALL) and a lit 1 px edge; flat buttons (icon, ghost,
-  menu, tabs) have no face until hovered; labels are tracked capitals (the v3 mockup's type)
-- menus and tooltips: an obsidian bed, one top-left cut, a dark keyline and a lit 1 px rim; no radius, no shadow;
-  section headers in tracked capitals, shortcuts right-aligned in dim mono; rows are 32 px click targets
-- fields (line edits, spin boxes, combo boxes): the edit box's field bed and edge; numbers right-aligned mono
-- scroll bars: an 8 px square thumb, no arrows; check boxes: a square with the amber latch square inside
+- buttons: a flat gray face with small round corners; icon buttons, menus and tabs have none until hovered; what is on
+  has an amber edge and a warm fill
+- fields: a dark bed with a fine edge, amber while they have the keyboard; a number field with a usual range has a slider
+  in front of it (slider_field.py)
+- menus and tooltips: one flat gray; section names in the tertiary tone, shortcuts at the right
+- check boxes: amber with a dark tick; radio buttons: round
 
-Lines sit on the device pixel grid (glass_tokens.snap). Latch squares and focus rings on buttons stay with
-glass.LatchMarks, so every button latches and focuses one way. Colours always come from theme.TOKENS at paint
-time, so Light glass and custom themes reach this painter as they reach the GPU glass.
+Colours always come from theme.TOKENS at paint time, so Light and custom themes reach every control.
 """
 
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
-from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QLinearGradient, QPainter, QPainterPath, QPalette, QPen
+from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPalette, QPen
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
     QComboBox,
+    QDoubleSpinBox,
     QLineEdit,
     QProxyStyle,
     QPushButton,
+    QSpinBox,
     QStyle,
     QStyleFactory,
     QStyleOption,
@@ -39,9 +37,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import glass_tokens as G
 from ..theme import MIN_TARGET, TOKENS
-from .glass import colour, cut_path, paint_obsidian
+from ..slider_field import KNOB, fraction, knob_x, shown_range, slider, split
+from .paint import colour, paint_button, paint_latch, round_path
 
 PE = QStyle.PrimitiveElement
 CE = QStyle.ControlElement
@@ -56,20 +54,15 @@ A = Qt.AlignmentFlag
 # buttons with no face until hovered: icon buttons, text links, menu titles, tabs and the panel headers
 FLAT = {"icon", "ghost", "menu", "tab", "propTab", "panelHeader", "tool", "palette", "stageFlat"}
 MENU_ROW = MIN_TARGET  # every menu row is a click target (bible "Targets")
-CAPS_MAX = 22  # longer button texts are sentences or names: they keep their case
-TRACK = 1.0  # px of letter spacing on capitals
+
+
+def snap(x: float, dpr: float) -> float:
+    """A line position in logical px on the device pixel grid (crisp 1 px lines)."""
+    return round(x * dpr) / dpr
 
 
 def _c(key: str) -> QColor:
     return colour(str(TOKENS[key]))
-
-
-def caps_font(f: QFont) -> QFont:
-    """The button and header type: the same face and size in tracked capitals (v3 mockup)."""
-    f = QFont(f)
-    f.setCapitalization(QFont.Capitalization.AllUppercase)
-    f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, TRACK)
-    return f
 
 
 def mono_font(size: int) -> QFont:
@@ -81,87 +74,87 @@ def mono_font(size: int) -> QFont:
     return f
 
 
-def wants_caps(text: str, w: QWidget | None) -> bool:
-    """Short words on buttons go to capitals; names, paths and sentences keep their case. A widget can say
-    either way with the ``caps`` property."""
-    if w is not None:
-        v = w.property("caps")
-        if v is not None:
-            return bool(v)
-    t = text.replace("&", "").strip()
-    return 0 < len(t) <= CAPS_MAX and len(t.split()) <= 3 and not any(ch in t for ch in "._/\\:@")
-
-
 def _snap_rect(r: QRectF, dpr: float) -> QRectF:
     """A 1 px outline's rectangle with its lines on device pixel centres."""
     h = 0.5 / dpr
-    return QRectF(G.snap(r.left(), dpr) + h, G.snap(r.top(), dpr) + h,
-                  G.snap(r.width(), dpr) - 2 * h, G.snap(r.height(), dpr) - 2 * h)
+    return QRectF(snap(r.left(), dpr) + h, snap(r.top(), dpr) + h,
+                  snap(r.width(), dpr) - 2 * h, snap(r.height(), dpr) - 2 * h)
 
 
 def _dpr(w: QWidget | None) -> float:
     return float(w.devicePixelRatioF()) if w is not None else 1.0
 
 
-def lit_rim(p: QPainter, path: QPainterPath, r: QRectF, cut: float) -> None:
-    """The Qt side of the glass rim (judges: lit 1 px rim): a dark keyline on the outline, then one lit line
-    just inside it, bright at the top-left cut and fading along the top and down the left."""
+def pop_up_bed(p: QPainter, r: QRectF, radius: float) -> QPainterPath:
+    """A menu or tooltip body."""
+    path = round_path(r, radius)
     p.save()
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(QPen(_c("obsidian.keyline"), G.RIM_PX))
+    p.fillPath(path, _c("bg.header"))
+    p.setPen(QPen(_c("panel.edge"), 1.0))
     p.drawPath(path)
-    p.setPen(QPen(_c("obsidian.edge"), G.RIM_PX))
-    p.drawPath(cut_path(r.adjusted(1, 1, -1, -1), max(0.0, cut - 0.4)))
-    c = max(0.0, min(cut, r.width() / 2, r.height() / 2))
-    lip = QPainterPath(QPointF(r.left() + 1, r.bottom() - 2))
-    lip.lineTo(r.left() + 1, r.top() + 1 + c)
-    lip.lineTo(r.left() + 1 + c, r.top() + 1)
-    lip.lineTo(r.right() - 2, r.top() + 1)
-    reach = min(max(r.width(), r.height()), 260.0)
-    g = QLinearGradient(r.topLeft(), r.topLeft() + QPointF(reach, reach))
-    on = _c("obsidian.lit")
-    off = QColor(on)
-    off.setAlphaF(0.06)
-    g.setColorAt(0.0, on)
-    g.setColorAt(1.0, off)
-    p.setPen(QPen(QBrush(g), G.RIM_PX))
-    p.drawPath(lip)
     p.restore()
-
-
-def obsidian_bed(p: QPainter, r: QRectF, cut: float) -> QPainterPath:
-    """A menu or tooltip body: the obsidian gradient, opaque (pop-ups cannot blur the shot), then the lit rim."""
-    path = cut_path(r, cut)
-    p.save()
-    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    g = QLinearGradient(r.topLeft(), r.bottomLeft())
-    top = _c("glass.menu")
-    g.setColorAt(0.0, top)
-    g.setColorAt(1.0, _c("obsidian.bottom") if top.lightness() < 128 else top.darker(108))
-    p.fillPath(path, QBrush(g))
-    p.restore()
-    lit_rim(p, path, r, cut)
     return path
 
 
-def field_bed(p: QPainter, r: QRectF, focused: bool, enabled: bool = True, dpr: float = 1.0) -> None:
-    """A text field: the edit box's dark bed and its edge (the edge is what says "you can type here"); focus is
-    the amber ring inside white, as on every control."""
+def field_bed(p: QPainter, r: QRectF, focused: bool, enabled: bool = True, dpr: float = 1.0, hover: bool = False) -> None:
+    """A field you type in: a dark bed with a fine edge, lighter under the pointer and amber while it has the keys."""
     p.save()
-    s = _snap_rect(r, dpr)
-    p.fillRect(s, _c("field.bed"))
-    edge = _c("field.edge")
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    path = round_path(_snap_rect(r, dpr), float(TOKENS["radius"]))
+    bed, edge = _c("field.bed"), _c("focus.ring" if focused else "field.edge" if hover and enabled else "field.line")
     if not enabled:
-        edge.setAlphaF(edge.alphaF() * 0.45)
-    p.setPen(QPen(edge, 1.0 / dpr if dpr > 1 else 1.0))
+        bed.setAlphaF(bed.alphaF() * 0.5)
+        edge.setAlphaF(edge.alphaF() * 0.5)
+    p.fillPath(path, bed)
+    p.setPen(QPen(edge, 1.5 if focused else 1.0))
     p.setBrush(Qt.BrushStyle.NoBrush)
-    p.drawRect(s)
+    p.drawPath(path)
+    p.restore()
+
+
+def slider_track(p: QPainter, r: QRectF, part: float, enabled: bool = True, hot: bool = False, zero: float = 0.0) -> None:
+    """A drag slider in ``r``: a thin round groove, filled from ``zero`` to the round knob at ``part`` (both 0..1)."""
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    if not enabled:
+        p.setOpacity(0.4)
+    y, x, x0 = r.center().y(), knob_x(r, part), knob_x(r, zero)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(_c("slider.track"))
+    p.drawRoundedRect(QRectF(r.left(), y - 2, r.width(), 4), 2, 2)
+    p.setBrush(_c("slider.fill"))
+    a, b = (r.left() if zero <= 0.0 else min(x, x0)), max(x, x0)
+    p.drawRoundedRect(QRectF(a, y - 2, max(0.0, b - a), 4), 2, 2)
+    p.setBrush(_c("focus.outline" if hot else "slider.knob"))
+    p.setPen(QPen(_c("slider.knob.edge"), 1.0))
+    p.drawEllipse(QPointF(x, y), KNOB + (0.5 if hot else 0.0), KNOB + (0.5 if hot else 0.0))
+    p.restore()
+
+
+def check_box(p: QPainter, box: QRectF, on: bool, partly: bool = False, enabled: bool = True, focused: bool = False) -> None:
+    """A check box: amber with a dark tick when it is on."""
+    p.save()
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    if not enabled:
+        p.setOpacity(0.45)
+    b = box.adjusted(0.5, 0.5, -0.5, -0.5)
+    path = round_path(b, 3.0)
+    p.fillPath(path, _c("latch.mark" if on or partly else "field.bed"))
+    p.setPen(QPen(_c("latch.mark" if on or partly else "field.edge"), 1))
+    p.drawPath(path)
+    p.setPen(QPen(_c("button.main.ink"), 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
+    w, h = b.width(), b.height()
+    if on:
+        tick = QPainterPath(QPointF(b.left() + w * 0.24, b.top() + h * 0.54))
+        tick.lineTo(b.left() + w * 0.43, b.top() + h * 0.73)
+        tick.lineTo(b.left() + w * 0.77, b.top() + h * 0.29)
+        p.drawPath(tick)
+    elif partly:
+        p.drawLine(QPointF(b.left() + w * 0.25, b.center().y()), QPointF(b.right() - w * 0.25, b.center().y()))
     if focused:
-        p.setPen(QPen(_c("focus.outline"), 1.5))
-        p.drawRect(s.adjusted(1, 1, -1, -1))
         p.setPen(QPen(_c("focus.ring"), 1.5))
-        p.drawRect(s.adjusted(2.5, 2.5, -2.5, -2.5))
+        p.drawPath(round_path(box.adjusted(-2, -2, 2, 2), 4.0))
     p.restore()
 
 
@@ -245,17 +238,7 @@ class GammaStyle(QProxyStyle):
     @_safe
     def sizeFromContents(self, ct, opt, size: QSize, w=None) -> QSize:
         s = super().sizeFromContents(ct, opt, size, w)  # ty: ignore[invalid-argument-type]
-        if ct in (CT.CT_PushButton, CT.CT_ToolButton) and opt is not None:
-            text = getattr(opt, "text", "") or ""
-            if text and wants_caps(text, w) and w is not None:
-                f = w.font()
-                grow = (QFontMetrics(caps_font(f)).horizontalAdvance(text.replace("&", ""))
-                        - QFontMetrics(f).horizontalAdvance(text.replace("&", "")))
-                s.setWidth(s.width() + max(0, int(grow) + 6))
-        elif ct == CT.CT_TabBarTab and w is not None and getattr(opt, "text", ""):  # the words are drawn in capitals
-            f = w.font()
-            s.setWidth(s.width() + max(0, QFontMetrics(caps_font(f)).horizontalAdvance(opt.text) - QFontMetrics(f).horizontalAdvance(opt.text)) + 4)
-        elif ct == CT.CT_MenuItem and isinstance(opt, QStyleOptionMenuItem):
+        if ct == CT.CT_MenuItem and isinstance(opt, QStyleOptionMenuItem):
             if opt.menuItemType == QStyleOptionMenuItem.MenuItemType.Separator:
                 s.setHeight(24 if opt.text else 9)
             else:
@@ -272,21 +255,21 @@ class GammaStyle(QProxyStyle):
             self._button(p, r, st, w)
             return
         if pe == PE.PE_FrameFocusRect:
-            return  # focus is the amber ring (LatchMarks, fields), never a dotted box
+            return  # focus is the amber ring (FocusMarks, fields), never a dotted box
         if pe == PE.PE_PanelMenu:
-            obsidian_bed(p, r.adjusted(0.5, 0.5, -0.5, -0.5), float(G.CUT_SMALL))
+            pop_up_bed(p, r.adjusted(0.5, 0.5, -0.5, -0.5), float(TOKENS["radius.area"]))
             return
         if pe == PE.PE_FrameMenu:
             return  # the bed drew its rim
         if pe == PE.PE_PanelTipLabel:
-            obsidian_bed(p, r.adjusted(0.5, 0.5, -0.5, -0.5), 0.0)
+            pop_up_bed(p, r.adjusted(0.5, 0.5, -0.5, -0.5), 0.0)
             return
         if pe == PE.PE_PanelLineEdit:
             if isinstance(w, QLineEdit) and not w.hasFrame():
                 return
             if isinstance(w, QLineEdit) and isinstance(w.parentWidget(), (QAbstractSpinBox, QComboBox)):
                 return  # the spin box or combo box drew the bed
-            field_bed(p, r, bool(st & S.State_HasFocus), bool(st & S.State_Enabled), _dpr(w))
+            field_bed(p, r, bool(st & S.State_HasFocus), bool(st & S.State_Enabled), _dpr(w), bool(st & S.State_MouseOver))
             return
         if pe == PE.PE_FrameLineEdit:
             return
@@ -323,68 +306,48 @@ class GammaStyle(QProxyStyle):
             isinstance(w, QPushButton) and w.isFlat())
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        if name == "panelHeader":  # a section header: a quiet band the panel wide (mockup v4)
-            s = _snap_rect(r, _dpr(w))
-            p.fillRect(s, _c("band.head"))
+        if name == "panelHeader":  # the title of a group: words on its box, lit under the pointer
             if hover:
-                p.fillRect(s, _c("flat.hover"))
+                p.fillPath(round_path(r, float(TOKENS["radius"])), _c("flat.hover"))
         elif flat:
-            s = _snap_rect(r, _dpr(w))
+            face = round_path(_snap_rect(r, _dpr(w)), float(TOKENS["radius"]))
             if on and not down:
-                p.fillRect(s, _c("latch.fill"))
-            elif down:
-                p.fillRect(s, _c("flat.down"))
-            elif hover:
-                p.fillRect(s, _c("flat.hover"))
-                p.setPen(QPen(_c("flat.hover.edge"), 1))
-                p.drawLine(s.bottomLeft(), s.bottomRight())
+                paint_latch(p, face, r)
+            elif down or hover:
+                p.fillPath(face, _c("flat.down" if down else "flat.hover"))
         else:
             body = r.adjusted(0.5, 0.5 + (1 if down else 0), -0.5, -0.5)
             role = w.property("role") if isinstance(w, QPushButton) and st & S.State_Enabled else None
             if role in ("main", "danger"):  # a pop-up's button that goes ahead, or can't be taken back
                 fill = _c(f"button.{role}")
-                path = cut_path(body, float(G.CUT_SMALL))
+                path = round_path(body, float(TOKENS["radius"]))
                 p.fillPath(path, fill.darker(118) if down else fill.lighter(112) if hover else fill)
                 p.setPen(QPen(_c("focus.outline") if st & S.State_HasFocus else fill.lighter(130), 1))
                 p.drawPath(path)
                 p.restore()
                 return
-            paint_obsidian(p, body, float(G.CUT_SMALL), down=down, hover=hover, latched=on)
+            paint_button(p, body, float(TOKENS["radius"]), down=down, hover=hover, latched=on)
         p.restore()
 
     def _check(self, p: QPainter, r: QRectF, st) -> None:
         side = min(r.width(), r.height(), 14.0)
-        box = QRectF(r.center().x() - side / 2, r.center().y() - side / 2, side, side)
-        p.save()
-        p.fillRect(box, _c("field.bed"))
-        p.setPen(QPen(_c("field.edge" if st & S.State_Enabled else "text.disabled"), 1))
-        p.drawRect(box.adjusted(0.5, 0.5, -0.5, -0.5))
-        if st & S.State_On:
-            from .glass import latch_square
-
-            latch_square(p, box.adjusted(3, 3, -3, -3))
-        elif st & S.State_NoChange:
-            p.fillRect(QRectF(box.left() + 3, box.center().y() - 1, box.width() - 6, 2), _c("latch.mark"))
-        if st & S.State_HasFocus:
-            p.setPen(QPen(_c("focus.ring"), 1.5))
-            p.drawRect(box.adjusted(-2, -2, 2, 2))
-        p.restore()
+        check_box(p, QRectF(r.center().x() - side / 2, r.center().y() - side / 2, side, side), bool(st & S.State_On),
+                  bool(st & S.State_NoChange), bool(st & S.State_Enabled), bool(st & S.State_HasFocus))
 
     def _radio(self, p: QPainter, r: QRectF, st) -> None:
-        side = min(r.width(), r.height(), 14.0)
-        c = r.center()
+        half = min(r.width(), r.height(), 14.0) / 2 - 0.5
+        on, enabled = bool(st & S.State_On), bool(st & S.State_Enabled)
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        diamond = QPainterPath(QPointF(c.x(), c.y() - side / 2))  # a diamond: square, like every Gamma mark
-        diamond.lineTo(c.x() + side / 2, c.y())
-        diamond.lineTo(c.x(), c.y() + side / 2)
-        diamond.lineTo(c.x() - side / 2, c.y())
-        diamond.closeSubpath()
-        p.fillPath(diamond, _c("field.bed"))
-        p.setPen(QPen(_c("field.edge" if st & S.State_Enabled else "text.disabled"), 1))
-        p.drawPath(diamond)
-        if st & S.State_On:
-            p.fillRect(QRectF(c.x() - 3, c.y() - 3, 6, 6), _c("latch.mark"))
+        if not enabled:
+            p.setOpacity(0.45)
+        p.setBrush(_c("latch.mark" if on else "field.bed"))
+        p.setPen(QPen(_c("focus.ring" if st & S.State_HasFocus else "latch.mark" if on else "field.edge"), 1))
+        p.drawEllipse(r.center(), half, half)
+        if on:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(_c("button.main.ink"))
+            p.drawEllipse(r.center(), 2.5, 2.5)
         p.restore()
 
     # -- controls ------------------------------------------------------------------------------------------------
@@ -394,17 +357,11 @@ class GammaStyle(QProxyStyle):
             self._menu_item(opt, p, w)
             return
         if ce in (CE.CE_PushButtonLabel, CE.CE_ToolButtonLabel):
-            text = getattr(opt, "text", "") or ""
             p.save()
-            if text and wants_caps(text, w):
-                f = caps_font(p.font() if w is None else w.font())
-                p.setFont(f)
-                if hasattr(opt, "font"):
-                    opt.font = f
             st = opt.state
             if w is not None and w.objectName() == "panelHeader":
                 pal = QPalette(opt.palette)  # section headers: the key tone, whether open or shut
-                pal.setColor(QPalette.ColorRole.ButtonText, _c("text.key"))
+                pal.setColor(QPalette.ColorRole.ButtonText, _c("text.value"))
                 opt.palette = pal
             elif st & S.State_Enabled and isinstance(w, QPushButton) and (role := w.property("role")) in ("main", "danger"):
                 pal = QPalette(opt.palette)
@@ -421,17 +378,12 @@ class GammaStyle(QProxyStyle):
             st = opt.state
             r = QRectF(opt.rect)
             p.save()
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            face = round_path(r.adjusted(1, 1, -1, -1), float(TOKENS["radius"]))
             if st & S.State_Selected:
-                p.fillRect(r, _c("latch.fill"))
-                p.fillRect(QRectF(r.left(), r.bottom() - 1, r.width(), 2), _c("text.value"))
+                paint_latch(p, face, r)
             elif st & S.State_MouseOver:
-                p.fillRect(r, _c("flat.hover"))
-            p.restore()
-            return
-        if ce == CE.CE_TabBarTabLabel:
-            p.save()
-            p.setFont(caps_font(p.font()))
-            super().drawControl(ce, opt, p, w)
+                p.fillPath(face, _c("flat.hover"))
             p.restore()
             return
         if ce in (CE.CE_ProgressBarGroove,):
@@ -453,9 +405,9 @@ class GammaStyle(QProxyStyle):
         st = opt.state
         p.save()
         if opt.menuItemType == T.Separator:
-            if opt.text:  # a section: tracked capitals in the tertiary tone over a hairline
-                f = caps_font(opt.font)
-                f.setPixelSize(max(12, f.pixelSize() - 1))
+            if opt.text:  # a section: its name in the tertiary tone
+                f = QFont(opt.font)
+                f.setWeight(QFont.Weight.DemiBold)
                 p.setFont(f)
                 p.setPen(_c("text.tertiary"))
                 p.drawText(r.adjusted(10, 0, -10, -4), int(A.AlignLeft | A.AlignBottom), opt.text)
@@ -472,20 +424,13 @@ class GammaStyle(QProxyStyle):
         enabled = bool(st & S.State_Enabled)
         selected = bool(st & S.State_Selected) and enabled
         if selected:  # the row under the pointer: a quiet white wash and a 2 px bar at its leading edge
-            p.fillRect(r, _c("accent.soft"))
-            p.fillRect(QRectF(r.left(), r.top(), 2, r.height()), _c("text.value"))
+            p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+            p.fillPath(round_path(r, float(TOKENS["radius"])), _c("bg.button"))
         x = r.left() + 10
         icon_w = max(16, opt.maxIconWidth)
         checkable = opt.checkType != QStyleOptionMenuItem.CheckType.NotCheckable
         if checkable:  # a square: amber when on (the latch), an empty field square when off
-            box = QRectF(x, r.center().y() - 5, 10, 10)
-            if opt.checked:
-                from .glass import latch_square
-
-                latch_square(p, box)
-            else:
-                p.setPen(QPen(_c("field.edge"), 1))
-                p.drawRect(box.adjusted(0.5, 0.5, -0.5, -0.5))
+            check_box(p, QRectF(x, r.center().y() - 6, 12, 12), bool(opt.checked), enabled=enabled)
         if not opt.icon.isNull():
             mode = QIconMode(enabled, selected)
             ix = x + (14 if checkable else 0)
@@ -515,8 +460,12 @@ class GammaStyle(QProxyStyle):
     @_safe
     def drawComplexControl(self, cc, opt, p, w=None) -> None:
         if cc == CC.CC_SpinBox:
-            field_bed(p, QRectF(opt.rect), bool(opt.state & S.State_HasFocus), bool(opt.state & S.State_Enabled),
-                      _dpr(w))
+            on, hot = bool(opt.state & S.State_Enabled), bool(opt.state & S.State_MouseOver)
+            parts = split(opt.rect, w)
+            if parts is not None:
+                lo, hi = shown_range(w) or (0.0, 1.0)
+                slider_track(p, QRectF(parts[0]), fraction(w), on, bool(getattr(w, "dragging", False)), -lo / (hi - lo) if lo < 0.0 < hi else 0.0)
+            field_bed(p, QRectF(opt.rect if parts is None else parts[1]), bool(opt.state & S.State_HasFocus) and not getattr(w, "dragging", False), on, _dpr(w), hot)
             return
         if cc == CC.CC_ComboBox:
             st = opt.state
@@ -524,11 +473,16 @@ class GammaStyle(QProxyStyle):
                 field_bed(p, QRectF(opt.rect), bool(st & S.State_HasFocus), bool(st & S.State_Enabled), _dpr(w))
             else:  # a pick list reads as a flat button with a chevron, not a field
                 r = QRectF(opt.rect)
-                field_bed(p, r, bool(st & S.State_HasFocus), bool(st & S.State_Enabled), _dpr(w))
+                field_bed(p, r, bool(st & S.State_HasFocus), bool(st & S.State_Enabled), _dpr(w), bool(st & S.State_MouseOver))
                 if st & S.State_MouseOver and st & S.State_Enabled:
                     p.fillRect(r.adjusted(1, 1, -1, -1), _c("flat.hover"))
             arrow = QRectF(self.subControlRect(cc, opt, SC.SC_ComboBoxArrow, w))
             chevron(p, arrow.center(), 8.0, True, _c("text.key" if opt.state & S.State_Enabled else "text.disabled"))
+            return
+        if cc == CC.CC_Slider and isinstance(opt, QStyleOptionSlider) and opt.orientation == Qt.Orientation.Horizontal:
+            part = QStyle.sliderPositionFromValue(opt.minimum, opt.maximum, opt.sliderPosition, 10000, opt.upsideDown) / 10000
+            zero = -opt.minimum / (opt.maximum - opt.minimum) if opt.minimum < 0 < opt.maximum else 0.0
+            slider_track(p, QRectF(opt.rect), part, bool(opt.state & S.State_Enabled), bool(opt.state & S.State_Sunken), zero)
             return
         if cc == CC.CC_ScrollBar and isinstance(opt, QStyleOptionSlider):
             slider = QRectF(self.subControlRect(cc, opt, SC.SC_ScrollBarSlider, w))
@@ -536,7 +490,8 @@ class GammaStyle(QProxyStyle):
                 hot = opt.state & S.State_MouseOver or opt.activeSubControls & SC.SC_ScrollBarSlider
                 col = _c("field.edge")
                 col.setAlphaF(0.85 if hot else 0.5)
-                p.fillRect(slider.adjusted(1, 1, -1, -1), col)
+                p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+                p.fillPath(round_path(slider.adjusted(1, 1, -1, -1), 3.0), col)
             return
         super().drawComplexControl(cc, opt, p, w)
 
@@ -547,7 +502,8 @@ class GammaStyle(QProxyStyle):
             if sc in (SC.SC_SpinBoxUp, SC.SC_SpinBoxDown):
                 return QRect()
             if sc == SC.SC_SpinBoxEditField:
-                return r.adjusted(6, 1, -6, -1)
+                parts = split(r, w)
+                return (r if parts is None else parts[1]).adjusted(6, 1, -6, -1)
             if sc == SC.SC_SpinBoxFrame:
                 return r
         if cc == CC.CC_ComboBox:
@@ -593,6 +549,10 @@ class GammaStyle(QProxyStyle):
             arg.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)  # with arrows, the sheet leaves the number no width
             arg.setAlignment(A.AlignRight | A.AlignVCenter)  # numbers line up on the right (two-tone rows)
             arg.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+            if isinstance(arg, (QSpinBox, QDoubleSpinBox)) and shown_range(arg) is None and arg.property("plain") is None:
+                lo, hi = arg.minimum(), arg.maximum()
+                if (lo, hi) in ((0.0, 1.0), (0.0, 100.0)) and (hi == 1.0 and isinstance(arg, QDoubleSpinBox) or arg.suffix().strip() == "%"):
+                    slider(arg, lo, hi)  # a share of something is dragged, as Blender's are
         elif isinstance(arg, (QComboBox, QToolButton, QPushButton)):
             arg.setAttribute(Qt.WidgetAttribute.WA_Hover, True)
             if arg.objectName() == "panelHeader":  # a section header runs the panel's width (no clipped words)

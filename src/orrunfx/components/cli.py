@@ -99,7 +99,7 @@ def cmd_install(m: Manifest, comps: list[Component], accept: bool) -> int:
     need = [c for c in comps if c.accept_licence and not accept]
     if need:
         for c in need:
-            print(f"{c.id}: read {c.licence_url}; pass --accept-licences to accept the {c.licence} licence")
+            print(f"{c.id}: read {c.licence_url}; pass --accept-licenses to accept the {c.licence} licence")
         return 2
     cancel = threading.Event()
     try:
@@ -201,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("ids", nargs="*")
     p.add_argument("--required", action="store_true", help="every required component")
     p.add_argument("--all", action="store_true", help="everything for this platform")
-    p.add_argument("--accept-licences", action="store_true", help="accept licences that ask for it")
+    p.add_argument("--accept-licenses", "--accept-licences", dest="accept_licences", action="store_true", help="accept licenses that ask for it")
     p.add_argument("--missing", action="store_true", help="only those not installed yet at the listed version")
     p = sub.add_parser("uninstall")
     p.add_argument("id")

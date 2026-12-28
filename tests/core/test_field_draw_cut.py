@@ -105,17 +105,9 @@ def e_plugs():
     return list(Engine().field_plugs()["plugs"])
 
 
-def test_a_bolt_stands_on_the_face_and_a_hole_goes_through():
-    e = engine()
-    e.field_plug("plate", [0.1, 0.05, 3.0], DOWN, "bolt", size=0.1)
-    f = e.field(e.scene.graph["display"])
-    assert f.distance(np.array([[0.1, 0.05, TOP + 0.03]]))[0] < 0  # the hex head sits on the plate
-    e = engine()
-    e.field_plug("plate", [0.1, 0.05, 3.0], DOWN, "hole", size=0.1)
-    f = e.field(e.scene.graph["display"])
-    assert f.distance(np.array([[0.1, 0.05, 0.5]]))[0] > 0  # drilled right through the 40 cm plate
+def test_a_plug_that_is_not_in_the_library_is_refused():
     with pytest.raises(CommandError, match="no plug"):
-        e.field_plug("plate", [0.1, 0.05, 3.0], DOWN, "teapot")
+        engine().field_plug("plate", [0.1, 0.05, 3.0], DOWN, "bolt")
 
 
 def test_repeat_wraps_the_part_in_a_mirror_array_or_radial_node():

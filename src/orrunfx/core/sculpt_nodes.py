@@ -95,7 +95,7 @@ def _body_field(name: str, body) -> FieldModel:
       params={"template": ParamSpec("Body", choices=TEMPLATES, help=TEMPLATE_HELP),
               "pose": ParamSpec("Pose", text=True, max_len=200_000,
                                 help='Joint turns from rest, {"joint": [x, y, z] degrees} (joint-local XYZ)'),
-              "lengths": ParamSpec("Bone lengths", text=True, max_len=100_000,
+              "lengths": ParamSpec("Bone Lengths", text=True, max_len=100_000,
                                    help='Bones made longer or shorter, {"joint": scale}: a joint\'s bone runs to its '
                                         "children, and sculpt layers stretch with it"),
               "activations": ParamSpec("Flex", text=True, max_len=200_000,
@@ -138,12 +138,12 @@ def _character_body(ctx, inputs, p):
                                    help="How much of the layer shows (key it, or drive it, to make a blend shape)"),
               "cell": ParamSpec("Detail", "m", 0.0, 0.1, 0.0, 0.01, 0.0001, 5,
                                 help="Grid cell of the layer (0: automatic)"),
-              "driver": ParamSpec("Driver joint", text=True, max_len=200,
+              "driver": ParamSpec("Driver Joint", text=True, max_len=200,
                                   help="Pose corrective: the joint whose angle blends in the strokes sculpted with a "
                                        "key (0 at rest, full at the key)"),
-              "frames": ParamSpec("Rest frames", text=True, max_len=5_000_000,
+              "frames": ParamSpec("Rest Frames", text=True, max_len=5_000_000,
                                   help="The bones and muscles the layer rides, as they were when it was made"),
-              "gens": ParamSpec("Stored bricks", text=True, max_len=100_000,
+              "gens": ParamSpec("Stored Bricks", text=True, max_len=100_000,
                                 help="The brick generations the strokes made (content hashes), kept by undo and "
                                      "saved beside the scene so the layer opens without replaying; set by Sculpt "
                                      "mode, ignored when anything upstream changed")},

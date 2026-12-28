@@ -43,7 +43,7 @@ ticks, parts corner brackets.
 | Rotate, Scale | R, S (axis keys, typed degrees or factor) | parts; on a cage also faces, edges, corners | R on the outer face of an extrude tilts the block it made (a grip's rake); pivot pie: `.` |
 | Proportional | O on/off, Shift+O falloff curve; wheel or Page Up/Down sets the size while moving | cage faces, edges, corners | smooth, sphere, root, sharp, linear, constant |
 | Extrude | E, typed length (0.02, 5mm, 5cm) | faces | negative depth cuts a pocket; extruding the face an inset made deepens that op |
-| Inset | I, typed length | flat faces | the new face is selected, ready for E |
+| Inset | I, typed length; O goes outwards (Outset) | flat faces | the new face is selected, ready for E |
 | Bevel | Ctrl+B, typed radius; wheel segments; Shift+wheel curve shape; C cycles Round, Chamfer, Smooth, Curve (the next bevel keeps it) | field edges | segments 0 = exact; a cage edge softens by crease weight instead |
 | Loop Cut | Ctrl+R, aim by hover (or the selected edge), wheel count, Enter places, Enter or click keeps centred | box edges | |
 | Knife | K, click on a flat face: back on the first point closes a loop and cuts, Enter cuts an edge-to-edge line; Backspace drops a point | box faces, knife caps; on a cage, click corners and edges | the cut-out region becomes its own part (`<op id>`, caps `+z`/`-z`, sides `s0`...) whose cap comes selected: E, G, I, Ctrl+B work on it |
@@ -68,7 +68,9 @@ millimetres, and stay parametric primitives: exact, named and fast. That was the
 The **knife** cuts a flat face along a line of clicks. A closed loop fences off a region; an open line from edge
 to edge splits off the smaller side. The region becomes a prism standing in a matching hole through the part, so
 its cap is a face like any other: push it in for a pocket or a port, out for a boss, inset, extrude or bevel it.
-The rest of the face keeps its name.
+The rest of the face keeps its name. While you click, every point stays on the face with a line to the cursor, and
+the region about to be cut out is filled: what Enter cuts for an open line (its ends carried on to the face's edges),
+or the loop once the cursor is back on the ringed first point. If that path can't cut, the tag says why.
 
 A **cage** is the opt-in tool for free-form shapes with no named face to grab (a tapered grip, a blend between
 parts): a polygon cage smoothed three times (Catmull-Clark) with per-edge crease weights, whose distance field is

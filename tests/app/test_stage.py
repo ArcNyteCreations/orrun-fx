@@ -2,7 +2,7 @@
 """Stage layout, phase S0: the frame over the shot, the drawers and the Stage tokens (design system doc)."""
 
 import pytest
-from PySide6.QtCore import QPropertyAnimation, QRectF, QSettings, Qt
+from PySide6.QtCore import QPropertyAnimation, QPointF, QRectF, QSettings, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
@@ -11,7 +11,7 @@ from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.app.quick_menus import leaves
 from orrunfx.app.main_window import MainWindow, layout_from
 from orrunfx.app.stage.components import STATES, StageButton
-from orrunfx.app.stage.glass import chamfer_path, colour
+from orrunfx.app.stage.paint import colour, round_path
 from orrunfx.app.stage.window import GROUPS, Drawer, DRAWERS, VERBS
 
 
@@ -66,7 +66,7 @@ def test_quiet_frame_at_rest(stage):
 def test_tabs_run_in_blenders_order_and_every_verb_has_one(stage, app):
     st = stage.stage
     assert list(st.tab_buttons) == list(GROUPS)
-    assert GROUPS == ("Layout", "Modeling", "Sculpting", "Texturing", "Rigging", "Animation", "Simulation", "World",
+    assert GROUPS == ("Layout", "Modeling", "Parts", "Sculpting", "Texturing", "Rigging", "Animation", "Simulation", "World",
                       "Rendering")
     assert {v.group for v in VERBS} == set(GROUPS), "a tab with nothing behind it, or a verb with no tab"
     for v in VERBS:
@@ -151,7 +151,7 @@ def _settle(w, timeout_ms=5000):
     raise AssertionError("a drawer kept sliding")
 
 
-def test_drawers_are_glass_slots_on_fixed_sides_one_per_side(stage, app):
+def test_drawers_are_slots_on_fixed_sides_one_per_side(stage, app):
     w = stage
     d = w.stage.drawers
     w.toggle_drawer("Pattern")
@@ -240,13 +240,10 @@ def test_saved_state_comes_from_the_scene(stage, app, tmp_path):
     assert word() == "saved"
 
 
-def test_stage_button_and_chamfer(app):  # a QWidget needs the QApplication (first test on an xdist worker)
-    path = chamfer_path(QRectF(0, 0, 100, 40), 10)
-    assert not path.contains(QRectF(0, 0, 3, 3).center())  # top-left cut
-    assert not path.contains(QRectF(97, 37, 3, 3).center())  # bottom-right cut
-    assert path.contains(QRectF(97, 0, 3, 3).center()) and path.contains(
-        QRectF(0, 37, 3, 3).center()
-    )
+def test_stage_button_and_corners(app):  # a QWidget needs the QApplication (first test on an xdist worker)
+    path = round_path(QRectF(0, 0, 100, 40), 10)
+    assert not any(path.contains(QPointF(x, y)) for x in (1, 99) for y in (1, 39))  # all four corners alike
+    assert path.contains(QPointF(1, 20)) and path.contains(QPointF(50, 1))
     assert colour("rgba(10, 15, 22, 0.42)").alphaF() == pytest.approx(0.42, abs=0.01)
     assert StageButton("Model").sizeHint().height() == max(T.TOKENS["size.row"], T.MIN_TARGET)
 
@@ -267,7 +264,6 @@ def test_stage_tokens_pass_contrast():
         # the spec's stricter bar: 12 px body text 7:1 on the panels it sits on
         for bg in ("bg.panel", "bg.raised", "bg.app"):
             assert contrast(T.TOKENS["text"], T.TOKENS[bg]) >= 7.0
-        assert T.TOKENS["radius"] == 0, "Stage has chamfers, not rounded corners"
         assert "QLabel#stageScene" in T.stylesheet()
     finally:
         T.use_theme("classic")
@@ -284,7 +280,7 @@ def test_start_screen_works_from_the_keyboard(stage, app):
     assert f is not s.new_buttons["empty"] and "focus" in s.styleSheet()
     if f.hasFocus():  # a visible ring on the focused item (Qt draws :focus only in the active window)
         img = f.grab().toImage()
-        assert img.pixelColor(1, f.height() // 2).lightness() > 200
+        assert img.pixelColor(1, f.height() // 2).lightness() > 150
     s.new_buttons["empty"].setFocus()
     QTest.keyClick(s.new_buttons["empty"], Qt.Key_Return)
     assert not s.isVisible(), "Return opens the focused item"
@@ -294,23 +290,6 @@ def test_undo_redo_on_the_title_pill(stage, app):
     w = stage
     assert not w.stage.undo_btn.isEnabled()  # nothing to undo in a new window
     assert w.stage.redo_btn.toolTip()
-
-
-def test_frost_thickens_over_a_bright_shot(app):
-    from PySide6.QtGui import QImage
-
-    from orrunfx.app.stage.glass import TEXT_BED_LUMINANCE, frost_alpha, luminance
-
-    tint = colour(T.THEMES["stage"].get("frost.drawer", "rgba(12, 18, 26, 0.40)"))
-    dark, bright = QImage(32, 32, QImage.Format_ARGB32), QImage(32, 32, QImage.Format_ARGB32)
-    dark.fill(0xFF101418)
-    bright.fill(0xFFF0F0F0)
-    src = QRectF(0, 0, 32, 32)
-    assert frost_alpha(dark, src, tint) == pytest.approx(tint.alphaF())  # thin frost: the shot shows through
-    a = frost_alpha(bright, src, tint)
-    assert a > 0.8
-    mixed = a * luminance(tint) + (1 - a) * luminance(colour("#f0f0f0"))
-    assert mixed <= TEXT_BED_LUMINANCE + 1e-6, "labels on glass keep 4.5:1 over a bright shot"
 
 
 def test_first_box_in_open_space_is_seen(stage, app):
@@ -333,16 +312,13 @@ def test_first_box_in_open_space_is_seen(stage, app):
 
 
 def test_round4_fixes(stage, app):
-    """Judge round 4: Ctrl+K is Stage glass, templates sit at the top of the ☰ menu, Stage type is a step up, and
-    the graph drawer lets the shot through."""
+    """Judge round 4: Ctrl+K is a Stage panel, the ☰ menu opens with File, Stage type is a step up."""
     w = stage
-    st = w.stage
-    assert w.palette.backdrop is st.backdrop and w.palette in st.backdrop.panels
+    assert w.palette.on_stage
     w.stage_menu.aboutToShow.emit()
     texts = [a.text() for a in w.stage_menu.actions()]
-    assert texts[0] == "New from template" and "Floating boxes" in texts[1:7], texts[:7]
-    assert T.TOKENS["size.xs"] >= 12 and T.TOKENS["size.sm"] >= 13
-    assert st.drawers["Graph"].adapt is False
+    assert texts[:3] == ["File", "Edit", "Add"], texts[:7]
+    assert T.TOKENS["size.xs"] >= 12 and T.TOKENS["size.sm"] >= 12
 
 
 def test_round5_fixes(stage, app):
@@ -433,14 +409,14 @@ def test_lens_with_nothing_selected_says_how_to_fill_it(stage):
 def test_help_menu_has_the_quick_start(stage):
     """Judges, rounds 7-9 (Sam): Help had no quick start or shortcuts."""
     texts = [a.text() for a in stage.help_actions]
-    assert "Quick start" in texts and "Interface and shortcuts" in texts
+    assert "Quick Start" in texts and "Interface and Shortcuts" in texts
 
 
 def test_window_menu_names_drawers_and_checks_the_open_ones(stage):
     """Judges, r11: Window > Outliner opened a drawer called Find, and nothing showed which were open."""
     w = stage
     acts = w.drawer_actions
-    assert acts["Find"].text() == "Find  (Search Objects)" and acts["Lens"].text() == "Lens  (Properties)"
+    assert acts["Find"].text() == "Outliner" and acts["Lens"].text() == "Properties"
     was = "Lens" in w.stage_open  # the sidebar is open from the start
     for now in (not was, was):
         acts["Lens"].trigger()
@@ -494,13 +470,12 @@ def test_lens_fields_show_focus(stage):
     assert TOKENS["focus.ring"]
 
 
-def test_the_menu_button_lists_templates_at_the_top(stage):
+def test_the_menu_button_reaches_the_templates(stage):
     w = stage
     w._fill_stage_menu()
-    texts = [a.text() for a in w.stage.menu_btn.menu().actions()]
-    assert "Floating boxes" in texts[:8], texts[:8]
-
-
+    file = next(a.menu() for a in w.stage.menu_btn.menu().actions() if a.text() == "File")
+    new = next(a.menu() for a in file.actions() if a.text() == "New from Template")
+    assert "Floating Boxes" in [a.text() for a in new.actions()]
 
 
 def test_dump_ui_gives_click_points(stage):

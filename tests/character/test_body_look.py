@@ -105,16 +105,16 @@ def test_baked_colours_match_the_source_texture(baked):
     body = np.nonzero(m < 2)[0][::7]
     want = D.colour_at(mid[body], "skin")
     off = np.abs(skin.sample("colour", mid[body], n[body])[:, :3] - want).mean(1)
-    print("skin colour, of 255:", off.mean(), np.percentile(off, 99))
+    print("skin color, of 255:", off.mean(), np.percentile(off, 99))
     assert off.mean() < 3.0  # T3
     epi, derm = (skin.sample(k, mid[body], n[body]) for k in ("skin_epi", "skin_derm"))
     P = np.c_[epi[:, 0], epi[:, 1], derm[:, 0], derm[:, 1], epi[:, 2], derm[:, 2]]
     de = np.linalg.norm(SO.lab(P) - SS.srgb_to_lab(want), axis=1)
-    print("skin values as colour, dE:", de.mean(), np.percentile(de, 99))
+    print("skin values as color, dE:", de.mean(), np.percentile(de, 99))
     assert de.mean() < 3.0  # T4
     b = np.nonzero(m == 2)[0]
     off = np.abs(buttons.sample("colour", mid[b], n[b])[:, :3] - D.colour_at(mid[b], "part")).mean(1)
-    print("part colour, of 255:", off.mean())
+    print("part color, of 255:", off.mean())
     assert off.mean() < 3.0
     rough = buttons.sample("roughmetal", mid[b], n[b])
     assert abs(rough[:, 0].mean() - 51) < 2 and rough[:, 1].max() < 2
@@ -145,7 +145,7 @@ def test_the_look_follows_a_pose(baked):
         off = np.abs(parts[0][2].sample("colour", back[ok]) - parts[0][2].sample("colour", rest[ok])).mean(1)
         # skin touching skin (lids, lips, toes) lies in two places of the shell at once, held apart at rest: either may answer
         again = np.linalg.norm(sh.to_posed(back[ok]) - at[ok], axis=1)
-        print(name, "found", ok.mean(), "elsewhere", (away > 1e-4).mean(), "mm off p99", 1e3 * np.nanpercentile(again, 99), "colour off", off.mean())
+        print(name, "found", ok.mean(), "elsewhere", (away > 1e-4).mean(), "mm off p99", 1e3 * np.nanpercentile(again, 99), "color off", off.mean())
         assert ok.mean() > 0.998 and (away > 1e-4).mean() < 0.03 and np.nanpercentile(again, 99) < 1e-4 and off.mean() < 0.5  # T5
     assert (look.folder / "shell0.npz").is_file()
     again = BL.BodyLook(look.folder).posed_parts(v, shell.ShellMap)
@@ -243,9 +243,9 @@ def test_reader_oddities(tmp_path):
     """Missing maps, spaces and options in names, counting back, no coordinates: read or noted, never a crash."""
     img = np.zeros((4, 4, 3), np.uint8) + np.uint8([200, 100, 50])
     D.write_png(tmp_path / "a map.png", img)
-    (tmp_path / "m.mtl").write_text("newmtl one\nKd 1 1 1\nmap_Kd -s 1 1 1 -bm 0.5 a map.png\nmap_Bump grey.png\n"
+    (tmp_path / "m.mtl").write_text("newmtl one\nKd 1 1 1\nmap_Kd -s 1 1 1 -bm 0.5 a map.png\nmap_Bump gray.png\n"
                                     "newmtl two\nKd 0.5 0.25 1\nNs 98\nmap_Kd //server/share/gone.png\n")  # fmt: skip
-    D.write_png(tmp_path / "grey.png", np.full((4, 4, 3), 90, np.uint8))
+    D.write_png(tmp_path / "gray.png", np.full((4, 4, 3), 90, np.uint8))
     (tmp_path / "m.obj").write_text("mtllib m.mtl\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\n"
                                     "usemtl one\nf -4/-4 -3/-3 -2/-2 -1/-1\nusemtl two\nf 1 2 3\n")  # fmt: skip
     r = LR.read_look(tmp_path / "m.obj")

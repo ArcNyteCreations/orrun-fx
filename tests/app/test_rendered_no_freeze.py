@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -97,7 +98,7 @@ def test_film_preview_never_blocks_its_caller(monkeypatch):
     from orrunrender.slang import film_preview as FP
 
     monkeypatch.setattr(FP, "CLOSE_WAIT_S", 0.5)
-    big = {"bricks": np.zeros(32 << 20, np.uint8)}  # far more than a pipe holds
+    big = SimpleNamespace(meshes=[], bricks=np.zeros(32 << 20, np.uint8))  # far more than a pipe holds
     t0 = time.perf_counter()
     fp = FP.FilmPreview(big, command=[sys.executable, "-c", "import time; time.sleep(120)"])
     fp.set_scene(big)
@@ -279,6 +280,55 @@ def test_entering_rendered_prepares_the_shot_off_the_window_thread(vk_app, monke
     vp.close()
 
 
+def test_a_picture_of_the_view_never_builds_the_shot_on_the_window(vk_app, monkeypatch):
+    """An agent's look at the view right after a person was imported built all of them on the window's thread: two and a half
+    minutes without an answer. It gets what the view shows and is told so; only a film's frames wait."""
+    from orrunfx.app.view_image import view_image
+    from orrunfx.app.vk import rendered as RD
+
+    monkeypatch.setattr(RD, "can_warm", lambda: False)
+    monkeypatch.setattr(RD, "free_vram_mb", lambda adapter=None: None)
+    _no_renderer(monkeypatch, [])
+    go, on = threading.Event(), []
+
+    def held(self, build, width, height, **_):
+        on.append(threading.current_thread() is threading.main_thread())
+        assert on[-1] or go.wait(60)
+        return None, [], "held"
+
+    monkeypatch.setattr(RD.RenderedView, "_make", held)
+    vp = _tank_view()
+    assert vp.picture_behind() is None
+    vp.set_shading("rendered")
+    assert not view_image(vp, 64, 48).isNull()
+    assert on in ([], [False]) and "plain view" in vp.picture_behind()
+    wait_until(lambda: on, 60, pump=vk_app.processEvents)
+    go.set()
+    wait_until(lambda: vp.rendered_status() == "held", 60, pump=vk_app.processEvents)
+    assert vp.picture_behind() is None and on == [False]
+    vp.hidden = {"something"}  # another shot
+    view_image(vp, 64, 48, whole=True)
+    assert on == [False, True] and vp.settle_pictures and not vp.plain
+    vp.set_shading("solid")
+    vp.close()
+
+
+def test_a_shot_that_is_back_to_the_one_drawn_is_not_still_being_prepared(monkeypatch):
+    """Hidden and shown again, or a frame on and back: what was on its way for the other shot is dropped."""
+    from types import SimpleNamespace as NS
+
+    from orrunfx.app.vk import rendered as RD
+
+    view, key = RD.RenderedView(None), ("shot",)
+    view.scene_spec = lambda *_a: (key, None, 0.0, 0.0)
+    view.sv = NS(set_view=lambda *_a: None, set_grade=lambda *_a: None, set_camera=lambda _c: None, encode=lambda _e: "drawn", image_texture="picture")
+    view.key, view._wait = key, (("other",), 0.0)
+    assert view.behind
+    monkeypatch.setattr(RD, "scene_camera", lambda *_a: None)
+    assert view.encode(None, NS(camera=NS(pose=None), scene=None), 8, 8) == "picture" and not view.behind
+    view.sv = None
+
+
 def test_esc_cancels_rendered_while_it_prepares(vk_app, monkeypatch):
     from PySide6.QtCore import QEvent, Qt
     from PySide6.QtGui import QKeyEvent
@@ -407,3 +457,83 @@ def test_a_failed_first_compile_says_why_and_is_tried_again(vk_app, monkeypatch)
         assert RD.shared_warmer().started == n and not made
         vp.set_shading("solid")
     vp.close()
+
+
+def _rising(monkeypatch, steps: int):
+    """A RenderedView whose renderers take ``steps`` looks to be ready, and all of those it made."""
+    import sys
+    from types import SimpleNamespace as NS
+
+    from orrunfx.app.vk import rendered as RD
+
+    made = []
+
+    class Slow:
+        def __init__(self, sc, packed=None, **_kw):
+            self.name, self.left, self.film, self.gone, self.packed = sc, steps, None, False, packed
+            self.image_texture, self.drawn_camera = f"picture of {sc}", None
+            made.append(self)
+
+        def advance(self, seconds):
+            self.left = 0 if seconds > 60 else self.left - 1
+            if self.name == "broken":
+                raise RuntimeError("no room")
+            return self.left <= 0
+
+        def release(self):
+            self.gone = True
+
+        def set_camera(self, cam):
+            self.drawn_camera = cam
+
+        def encode(self, _enc):
+            return NS(still_n=RD.STILL_FRAMES, moving=False, film_spp=0)
+
+        set_view = set_grade = retile = lambda self, *_a, **_k: None
+        film_busy = lambda self: False  # noqa: E731
+
+    for name in ("orrunrender", "orrunrender.slang"):  # (the main suite has no renderer, and these need none)
+        monkeypatch.setitem(sys.modules, name, NS(__path__=[]))
+    monkeypatch.setitem(sys.modules, "orrunrender.slang.viewport", NS(SlangViewport=Slow))
+    monkeypatch.setattr(RD, "scene_camera", lambda camera, *_a: camera)
+    monkeypatch.setattr(RD, "_camera_of", lambda viewport, *_a: viewport.camera)
+    monkeypatch.setattr(RD, "grade_of", lambda *_a: (0.0, ()))
+    monkeypatch.setattr(RD, "render_options", lambda *_a: {})
+    view, vp = RD.RenderedView(None, film_preview=False, results=object()), NS(camera="here", scene=None)
+    view.scene_spec = lambda *_a: (("shot", vp.shot), None, 0.0, 0.0)
+    return view, vp, made
+
+
+def test_a_renderer_goes_onto_the_gpu_a_little_every_frame(monkeypatch):
+    """The window draws its frames meanwhile: the plain view at first, then the picture that was up while nobody moves."""
+    view, vp, made = _rising(monkeypatch, 3)
+    vp.shot = "one"
+    view._ready = (("shot", "one"), "one", [], None, 0.0, None, "packed")
+    draw = lambda: view.encode(None, vp, 8, 8)  # noqa: E731
+    assert draw() is None and "graphics card" in view.status and view.preparing and view.behind and view.converging()
+    assert draw() == "picture of one" and view.status is None and not view.preparing and not view.behind and not view.converging()
+    assert made[0].packed == "packed"
+
+    vp.shot = "two"
+    view._ready = (("shot", "two"), "two", [], None, 0.0, None, "packed")
+    made[0].left = 0
+    assert draw() == "picture of one" and view.shows_last and made[0].gone and view.sv is None
+    vp.camera = "there"
+    view._rising[0].left = 5
+    assert draw() is None and not view.shows_last  # that picture is of another place
+    vp.camera = "here"
+    assert draw() == "picture of one"
+    assert view.encode(None, vp, 8, 8, sync=True) == "picture of two" and view._last is None  # a film's frame waits for its shot
+
+
+def test_leaving_rendered_or_a_failure_lets_go_of_a_renderer_on_its_way(monkeypatch):
+    view, vp, made = _rising(monkeypatch, 9)
+    vp.shot = "one"
+    view._ready = (("shot", "one"), "one", [], None, 0.0, None, "packed")
+    assert view.encode(None, vp, 8, 8) is None
+    view.drop()
+    assert made[0].gone and not view.preparing and not view.behind and not view.converging() and view.status is None
+    vp.shot = "broken"
+    view._ready = (("shot", "broken"), "broken", [], None, 0.0, None, "packed")
+    assert view.encode(None, vp, 8, 8) is None
+    assert made[1].gone and view.failed == ("shot", "broken") and "no room" in view.status and not view.preparing

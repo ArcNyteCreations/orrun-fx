@@ -86,13 +86,14 @@ def test_map_card_goes_with_the_bench(app, win):
 
 def _small(win, app, name="hills"):
     """A landform small enough for a test, picked by its picture as a person does."""
+    from orrunfx.app.widgets import choice_name
     from orrunfx.terrain import presets as TP
 
     kept = TP.PRESETS[name]
     TP.PRESETS[name] = {**kept, "world": {**kept["world"], "size": 97, "cell": 60.0}}
     try:
         g = win.terrain_panel.gallery
-        at = next(g.item(i) for i in range(g.count()) if g.item(i).text() == kept["label"])
+        at = next(g.item(i) for i in range(g.count()) if g.item(i).text() == choice_name(kept["label"]))
         g.itemClicked.emit(at)
         wait_until(lambda: not win.busy and win.terrain_watch.terrain is not None, 60, pump=app.processEvents)
         win._graph_edit("set_node_param", name="terrain_build", param="cell", value=60.0)  # and built coarsely: software drawing is slow

@@ -17,14 +17,16 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
 from ..character import controls as CT
 from ..character import drivers as DR
 from ..character import skin_shapes as SS
-from .pose_page import _button, _combo, _faint, _head
+from .pose_page import _button, _combo, _faint
+from .slider_field import NumberBox
 from .stage import dialogs as DLG
+from .widgets import box_up, section_head
 
 GOES_BY = {"turn": "How far a joint turns", "distance": "How far apart two things are", "angle": "How differently two are turned", "place": "Where something is",
            "channel": "Something else on this body", "frame": "The frame number"}  # fmt: skip
-MOVES = {"shape": "Skin shape", "face": "Face", "turn": "Joint", "breath": "Breathing", "ik": "Led by hand or foot", "stretch": "Limb length",
-         "constraint": "Bone constraint", "muscle": "Muscle", "object": "Thing in the scene"}  # fmt: skip
-SIDES = {"all": "All round", "front": "Front", "back": "Back", "outside": "Outside", "inside": "Inside", "up": "Top", "down": "Underneath"}
+MOVES = {"shape": "Skin Shape", "face": "Face", "turn": "Joint", "breath": "Breathing", "ik": "Led by Hand or Foot", "stretch": "Limb Length",
+         "constraint": "Bone Constraint", "muscle": "Muscle", "object": "Thing in the scene"}  # fmt: skip
+SIDES = {"all": "All Round", "front": "Front", "back": "Back", "outside": "Outside", "inside": "Inside", "up": "Top", "down": "Underneath"}
 HOWS = {"sum": "Added up", "average": "Average", "min": "The smallest", "max": "The largest", "expression": "A formula"}
 MIXES = {"replace": "Instead of its keys", "add": "Added to its keys", "multiply": "Times its keys"}
 UNITS = {"turn": "°", "angle": "°", "distance": " m", "place": " m"}
@@ -57,13 +59,13 @@ def _number(name: str, tip: str, v: float, done, suffix: str = "") -> QDoubleSpi
     return b
 
 
-class DriverWindow(DLG.GlassDialog):
+class DriverWindow(DLG.StageDialog):
     def __init__(self, win):
         super().__init__(win, "pose_hlt")
         self.win = win
         self.setObjectName("driver_window")
         self.setModal(False)
-        self.setWindowTitle("Shapes and Drivers")
+        self.setWindowTitle("Shape Keys and Drivers")
         self.name: str | None = None
         self.c: Any = None
         self.shapes: dict = {}
@@ -118,7 +120,7 @@ class DriverWindow(DLG.GlassDialog):
         self.note.setText(why)
         self.note.setVisible(bool(why))
         self.scroller.setVisible(not why)
-        self.setWindowTitle(f"{self.name}: shapes and drivers" if not why else "Shapes and Drivers")
+        self.setWindowTitle(f"{self.name}: Shape Keys and Drivers" if not why else "Shape Keys and Drivers")
         self.sliders, self.says = {}, {}
         if why:
             return
@@ -129,16 +131,17 @@ class DriverWindow(DLG.GlassDialog):
         self.v.setSpacing(8)
         self._shapes()
         self._adding()
-        self.v.addWidget(_head("What moves what"))
+        self.v.addWidget(section_head("Drivers"))
         if not self.drivers:
             self.v.addWidget(_faint("Nothing yet. A driver lets one thing move another by itself: a bent elbow swells the biceps, a turned wrist opens a box."))
         for d in self.drivers:
             self._card(d)
         row = QHBoxLayout()
-        row.addWidget(_button("Add a Driver", "Let one thing move another; start from the joint you picked", self.add, "driver_add"))
+        row.addWidget(_button("Add Driver", "Let one thing move another; start from the joint you picked", self.add, "driver_add"))
         row.addStretch(1)
         self.v.addLayout(row)
         self.v.addStretch(1)
+        box_up(self.v)
         self.scroller.setWidget(page)
         self.scroller.verticalScrollBar().setValue(at)
 
@@ -157,7 +160,7 @@ class DriverWindow(DLG.GlassDialog):
 
     # -- the skin's shapes --------------------------------------------------------------------------------------------------
     def _shapes(self) -> None:
-        self.v.addWidget(_head("Shapes of the skin"))
+        self.v.addWidget(section_head("Shape Keys"))
         if not self.shapes:
             self.v.addWidget(_faint("None yet. Add a swell below, or model one on the body in any program."))
             return
@@ -176,10 +179,11 @@ class DriverWindow(DLG.GlassDialog):
             s.sliderReleased.connect(partial(self._slid, n))
             s.valueChanged.connect(lambda _x, n=n, s=s: None if s.isSliderDown() else self._slid(n))
             g.addWidget(s, i, 1)
+            g.addWidget(NumberBox(s, words=lambda x: f"{x}%"), i, 2)
             key = _button("Keyed" if got["keyed"] else "Key", f"Key {n} at the playhead", partial(self._slid, n, True), f"shape_key_{n}")
             key.setEnabled(not led)
-            g.addWidget(key, i, 2)
-            g.addWidget(_button("Remove", f"Take {n} off, with its keys and drivers", partial(self._go, "remove_skin_shape", shape=n), f"shape_remove_{n}"), i, 3)
+            g.addWidget(key, i, 3)
+            g.addWidget(_button("Remove", f"Take {n} off, with its keys and drivers", partial(self._go, "remove_skin_shape", shape=n), f"shape_remove_{n}"), i, 4)
         self.v.addLayout(g)
 
     def _slid(self, n: str, key: bool = False, *_a) -> None:
@@ -211,19 +215,19 @@ class DriverWindow(DLG.GlassDialog):
         name = QLineEdit(self.bump["name"])
         name.setObjectName("bump_name")
         name.setPlaceholderText("Name")
-        name.setAccessibleName("What the shape is called")
+        name.setAccessibleName("Shape key name")
         name.editingFinished.connect(lambda: self.bump.update(name=name.text().strip()))
-        for i, (word, w) in enumerate((("Swell at", joint), ("Side", side), ("Out by", push), ("Reaches", reach))):
+        for i, (word, w) in enumerate((("Location", joint), ("Side", side), ("Distance", push), ("Radius", reach))):
             g.addWidget(QLabel(word), i // 2, 2 * (i % 2))
             g.addWidget(w, i // 2, 2 * (i % 2) + 1)
         self.v.addLayout(g)
         row = QHBoxLayout()
         row.addWidget(name, 1)
-        row.addWidget(_button("Add Shape", "Add this swell as a shape; a slider or a driver shows it", self.add_bump, "bump_add"))
+        row.addWidget(_button("Add Shape Key", "Add this swell as a shape; a slider or a driver shows it", self.add_bump, "bump_add"))
         self.v.addLayout(row)
         row = QHBoxLayout()
         row.addWidget(_button("Save Body to Model On…", "Writes the body as it stands at this frame as an .obj file, for Blender or any other program", self.save_body, "shape_save_body"))
-        row.addWidget(_button("Shape from File…", "Reads that file back with your changes, as a shape", self.load_body, "shape_from_file"))
+        row.addWidget(_button("Import Shape Key…", "Reads that file back with your changes, as a shape", self.load_body, "shape_from_file"))
         row.addStretch(1)
         self.v.addLayout(row)
 
@@ -349,7 +353,7 @@ class DriverWindow(DLG.GlassDialog):
         self.v.addSpacing(8)
         k = d["id"]
         row = QHBoxLayout()
-        on = QCheckBox("When")
+        on = QCheckBox("Enabled")
         on.setObjectName(f"{k}_on")
         on.setToolTip("Whether this driver works")
         on.setChecked(not d["mute"])
@@ -403,12 +407,12 @@ class DriverWindow(DLG.GlassDialog):
         elif r["kind"] == "place":
             what += [combo("of", "What", self._places(), r["of"], lambda x: put(of=x)),
                      combo("axis", "Which way", (("x", "Sideways (X)"), ("y", "Back (Y)"), ("z", "Up (Z)")), r["axis"], lambda x: put(axis=x)),
-                     combo("space", "Measured from", (("world", "In the scene"), ("body", "From the body")), r["space"], lambda x: put(space=x))]  # fmt: skip
+                     combo("space", "Measured from", (("world", "In the Scene"), ("body", "From the body")), r["space"], lambda x: put(space=x))]  # fmt: skip
         elif r["kind"] == "channel":
             rows = [x for m in ("shape", "face", "breath", "ik", "stretch", "constraint", "muscle") for x in self._targets(m)]
             what += [combo("channel", "Which", rows, r["channel"], lambda x: put(channel=x))]
         if len(d["reads"]) > 1:
-            what.append(_button("×", "Don't go by this", lambda: self._set(d, reads=[x for n, x in enumerate(d["reads"]) if n != i]), f"{k}_off"))
+            what.append(_button("×", "Remove Variable", lambda: self._set(d, reads=[x for n, x in enumerate(d["reads"]) if n != i]), f"{k}_off"))
         self._line(*what)
 
     def _to(self, d: dict) -> None:
@@ -439,7 +443,7 @@ class DriverWindow(DLG.GlassDialog):
                     _button("Here", "The number as it is at the playhead", lambda put=put: put(x=d["reads_now"]), f"{k}_here{i}"),
                     QLabel("it is"), _number(f"{k}_is{i}", "What it gives there", b, lambda v, put=put: put(y=v))]  # fmt: skip
             if len(pts) > 2:
-                what.append(_button("×", "Take this point off", lambda i=i: self._set(d, map=[p for n, p in enumerate(pts) if n != i]), f"{k}_point{i}_off"))
+                what.append(_button("×", "Remove Point", lambda i=i: self._set(d, map=[p for n, p in enumerate(pts) if n != i]), f"{k}_point{i}_off"))
             self._line(*what, QLabel())
         if not pts:
             self._line(_faint("It gives the number as it reads it."))
@@ -451,7 +455,7 @@ class DriverWindow(DLG.GlassDialog):
             y = DR.mapped(pts, x) if pts else x
             self._set(d, map=[*pts, [x, y]])
 
-        self._line(_button("Add a Point", "One more number, at the playhead", more, f"{k}_point"), QLabel())
+        self._line(_button("Add Point", "Adds a point at the current frame", more, f"{k}_point"), QLabel())
 
     def _more(self, d: dict) -> None:
         k = d["id"]
@@ -470,11 +474,11 @@ class DriverWindow(DLG.GlassDialog):
                 self._set(d, how=h, **({"expression": d.get("expression") or " + ".join(r["name"] for r in d["reads"])} if h == "expression" else {}))
 
         how.activated.connect(way)
-        self._line(QLabel("Goes"), mix, QLabel("Several are"), how)
+        self._line(QLabel("Mode"), mix, QLabel("combined by"), how)
         if d["how"] == "expression":
             text = QLineEdit(d.get("expression", ""))
             text.setObjectName(f"{k}_expression")
-            text.setAccessibleName("The formula")
+            text.setAccessibleName("Expression")
             text.setToolTip("A formula over " + ", ".join(f"{r['name']} ({GOES_BY[r['kind']].lower()})" for r in d["reads"]) + "; F is the frame. For example: a * 0.5 + sin(F / 10)")
             text.editingFinished.connect(lambda: self._set(d, expression=text.text()) if text.text() != d.get("expression") else None)
             self._line(text)
@@ -483,7 +487,7 @@ class DriverWindow(DLG.GlassDialog):
             names = {r["name"] for r in d["reads"]}
             self._set(d, reads=[*d["reads"], {**d["reads"][-1], "name": next(x for x in "abcdefghijklmnop" if x not in names)}])
 
-        b = _button("Go by One More Thing", "Several things together: added up, the largest, or a formula", also, f"{k}_also")
+        b = _button("Add Input Variable", "Several things together: added up, the largest, or a formula", also, f"{k}_also")
         b.setEnabled(0 < len(d["reads"]) < 16)
         self._line(b, QLabel())
         self.v = keep

@@ -184,7 +184,7 @@ def _machined(name, colour, rough, aniso, grooves, strength, spread=0.06):
 def _brushed_aluminium():
     g = {"pattern": "linear", "axis": [1.0, 0.0, 0.0], "pitch": 0.0012, "streak": 0.05, "seed": 51, "bands": 0.4,
          "band": 4.0}  # fmt: skip
-    return [_machined("Brushed aluminium", (0.96, 0.965, 0.97), 0.34, 0.8, g, 0.05, spread=0.1)]
+    return [_machined("Brushed aluminum", (0.96, 0.965, 0.97), 0.34, 0.8, g, 0.05, spread=0.1)]
 
 
 def _turned_steel():
@@ -196,7 +196,7 @@ def _turned_steel():
 def _milled_aluminium():
     g = {"pattern": "milled", "axis": [0.0, 0.0, 1.0], "feed": [1.0, 0.0, 0.0], "radius": 0.04, "pitch": 0.002,
          "streak": 0.03, "seed": 53}  # fmt: skip
-    return [_machined("Face-milled aluminium", (0.95, 0.955, 0.96), 0.3, 0.5, g, 0.06)]
+    return [_machined("Face-milled aluminum", (0.95, 0.955, 0.96), 0.3, 0.5, g, 0.06)]
 
 
 def _weld_bead():
@@ -207,11 +207,11 @@ def _weld_bead():
 
 SMART_MATERIALS = {
     "brushed_aluminium": (
-        "Brushed aluminium: highlight stretched along the brushing, fine streaks",
+        "Brushed aluminum: highlight stretched along the brushing, fine streaks",
         _brushed_aluminium,
     ),
-    "turned_steel": ("Lathe-turned steel: ring marks about an axis (set the axis and centre)", _turned_steel),
-    "milled_aluminium": ("Face-milled aluminium: overlapping cutter arcs along the feed", _milled_aluminium),
+    "turned_steel": ("Lathe-turned steel: ring marks about an axis (set the axis and center)", _turned_steel),
+    "milled_aluminium": ("Face-milled aluminum: overlapping cutter arcs along the feed", _milled_aluminium),
     "weld_bead": ("Weld bead look: ripples across the travel direction (the bead shape is a sculpt)", _weld_bead),
     "skin_base": ("Skin tone with mottling, redness in creases, pores and oily convex areas", _skin_base),
     "painted_metal_worn": (

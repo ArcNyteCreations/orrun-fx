@@ -37,14 +37,14 @@ RELIEF = {"concrete": Relief(0.16, 0.45), "voronoi": Relief(0.10, 0.5), "stone":
 #: Parts of a broken face by interior look: (name, linear colour, roughness). The first is the ground the rest sit in.
 PARTS = {
     "concrete_broken": (("paste", (0.50, 0.485, 0.455), 0.95), ("paste dark", (0.40, 0.385, 0.36), 0.95),
-                        ("stone grey", (0.27, 0.265, 0.26), 0.75), ("stone brown", (0.31, 0.235, 0.17), 0.75),
+                        ("stone gray", (0.27, 0.265, 0.26), 0.75), ("stone brown", (0.31, 0.235, 0.17), 0.75),
                         ("stone pale", (0.60, 0.57, 0.52), 0.7)),
     "brick_broken": (("clay", (0.46, 0.165, 0.085), 0.95), ("clay dark", (0.33, 0.11, 0.06), 0.95),
                      ("grit", (0.55, 0.42, 0.33), 0.85)),
     "granite_broken": (("feldspar", (0.52, 0.49, 0.46), 0.7), ("quartz", (0.36, 0.36, 0.37), 0.5),
                        ("mica", (0.06, 0.06, 0.065), 0.45), ("pink", (0.50, 0.36, 0.31), 0.7)),
     "stone": (("bed", (0.46, 0.44, 0.40), 0.9), ("bed dark", (0.36, 0.34, 0.31), 0.9)),
-    "gypsum": (("gypsum", (0.80, 0.79, 0.76), 0.95), ("gypsum grey", (0.68, 0.67, 0.65), 0.95)),
+    "gypsum": (("gypsum", (0.80, 0.79, 0.76), 0.95), ("gypsum gray", (0.68, 0.67, 0.65), 0.95)),
     "oak_split": (("early wood", (0.56, 0.38, 0.205), 0.7), ("late wood", (0.36, 0.215, 0.10), 0.65)),
     "cast_iron_broken": (("grain", (0.20, 0.20, 0.205), 0.55), ("grain dark", (0.12, 0.12, 0.125), 0.6)),
     "steel_torn": (("torn", (0.42, 0.415, 0.41), 0.45),),

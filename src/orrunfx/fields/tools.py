@@ -12,7 +12,7 @@ FIELD_TOOLS: dict[str, tuple[str, str, str]] = {
     "slot": ("Slot", "Drag across a face to cut a slot along the stroke (width and depth in the Lens)", "mesh_plane"),
     "loopcut": ("Loop Cut", "Drag along a box's face: it splits in two along the stroke, so each half "
                             "pulls on its own", "split_horizontal"),
-    "draw": ("Draw Cut", "Drag a shape out on a face (box: corner to corner; circle and n-gon: centre to rim; "
+    "draw": ("Draw Cut", "Drag a shape out on a face (box: corner to corner; circle and n-gon: center to rim; "
                          "lasso: draw round it; C the next shape). Then it stays live: move to set the depth, "
                          "single letters change it, click or Space confirms. L changes the last one again", "mod_mask"),
     "edgebevel": ("Bevel Edge", "Drag away from one straight edge to round or chamfer just that edge (C switches; "
@@ -21,7 +21,7 @@ FIELD_TOOLS: dict[str, tuple[str, str, str]] = {
                                 "round and flat, Delete takes it away", "mod_simpledeform"),
     "panel": ("Panel Line", "Drag along the surface to cut a panel line that follows the stroke (or runs right "
                             "round the part, in Loop mode)", "greasepencil"),
-    "plug": ("Plug", "Click a face to drop the chosen plug there (vent, bolt, rivet, hole, panel, handle), lined "
+    "plug": ("Plug", "Click a face to drop the chosen plug there (vent, panel, handle), lined "
                      "up with the face; its parts stay ordinary nodes", "snap_midpoint"),
 }  # fmt: skip
 

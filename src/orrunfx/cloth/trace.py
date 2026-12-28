@@ -190,7 +190,7 @@ def trace(rgb: np.ndarray, width: float, threshold: float | None = None, detail:
     from scipy import ndimage
 
     if not (width > 0):
-        raise TraceError("width must be the picture's real width in metres, more than 0")
+        raise TraceError("width must be the picture's real width in meters, more than 0")
     h, w, _ = rgb.shape
     if min(h, w) < 16:
         raise TraceError("the picture is too small to trace (at least 16 pixels each way)")
@@ -201,7 +201,7 @@ def trace(rgb: np.ndarray, width: float, threshold: float | None = None, detail:
     labels, n = ndimage.label(mask)
     notes: list[str] = []
     if n == 0:
-        raise TraceError("found no pieces: the picture looks like one colour (pieces must differ from the "
+        raise TraceError("found no pieces: the picture looks like one color (pieces must differ from the "
                          "background round its border)")  # fmt: skip
     areas = ndimage.sum(mask, labels, range(1, n + 1)) * mpp * mpp
     order = [i + 1 for i in np.argsort(-areas) if areas[i] >= min_area]

@@ -2,7 +2,7 @@
 """Nodes for plants, the climate they live in, and the signs of life round them (docs/PLANTS.md).
 
 A ``plant`` wire carries a recipe: a species (numbers only), its age and seed, and what was cut from it. Nothing is grown
-until Grow Plant or a scatter of plants asks. A ``climate`` wire carries areas of climate and the time of year."""
+until Generate Plant or a scatter of plants asks. A ``climate`` wire carries areas of climate and the time of year."""
 
 from __future__ import annotations
 
@@ -161,12 +161,12 @@ def need_plant(ctx, G, name="plant") -> Recipe:
 
 # -- making a plant --------------------------------------------------------------------------------------------------
 @geo_node("plant", "Plant", options={"species": pick("Species", presets(), "oak"), "age": num("Age", 0.0, 0.0, 10_000.0, (0.0, 200.0), "yr", "0: a grown one of its kind", 1.0, 2),
-          "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000), "Another seed, another plant of the same kind"), "vigour": num("Vigour", 1.0, 0.05, 1.5, (0.3, 1.2), help="Size for its age: poor ground gives small trees"),
-          "alone": num("Room round it", 0.2, 0.0, 1.0, (0.0, 1.0), help="0 grew in a dense wood: tall and narrow; 1 alone in the open: wide and low"),
-          "settings": text("Own settings", "", 'Any setting that differs from the species, as JSON: {"leaf.length": 0.2} (the Plant panel writes them)', 200_000)},
+          "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000), "Another seed, another plant of the same kind"), "vigour": num("Vigor", 1.0, 0.05, 1.5, (0.3, 1.2), help="Size for its age: poor ground gives small trees"),
+          "alone": num("Free Space", 0.2, 0.0, 1.0, (0.0, 1.0), help="0 grew in a dense wood: tall and narrow; 1 alone in the open: wide and low"),
+          "settings": text("Custom Settings", "", 'Any setting that differs from the species, as JSON: {"leaf.length": 0.2} (the Plant panel writes them)', 200_000)},
           geos=(), outs=(PLANT,), category="plants", cls="geometry", wanted=False, summary="{species}, {age}")  # fmt: skip
 def _plant(G, S, p, ctx):
-    """A plant to start from. Every number that makes it an oak or a fern can be changed, here or with Change Plant."""
+    """A plant to start from. Every number that makes it an oak or a fern can be changed, here or with Edit Plant."""
 
     def make():
         s = preset(p["species"])
@@ -177,8 +177,8 @@ def _plant(G, S, p, ctx):
     return said(ctx, make)
 
 
-@geo_node("plant_change", "Change Plant", options={"setting": pick("Setting", SETTINGS, "leaf.length", "Which of its numbers. A last number is the level of branch or the place in a list"),
-          "how": pick("How", ("set to", "times", "plus"), "times"), "value": num("Value", 1.0, -1e6, 1e6, (0.0, 2.0), dec=4), "colour": vec("Colour", (0.1, 0.2, 0.05), help="For settings that are colours", soft=(0.0, 1.0), lo=0.0),
+@geo_node("plant_change", "Edit Plant", options={"setting": pick("Setting", SETTINGS, "leaf.length", "Which of its numbers. A last number is the level of branch or the place in a list"),
+          "how": pick("Mode", ("set to", "times", "plus"), "times"), "value": num("Value", 1.0, -1e6, 1e6, (0.0, 2.0), dec=4), "colour": vec("Color", (0.1, 0.2, 0.05), help="For settings that are colors", soft=(0.0, 1.0), lo=0.0),
           "word": text("Word", "", "For settings that are a choice, such as leaf.outline", 60)},
           geos=(PLANT,), outs=(PLANT,), category="plants", cls="geometry", summary="{setting} {how} {value}")  # fmt: skip
 def _change(G, S, p, ctx):
@@ -201,7 +201,7 @@ def _change(G, S, p, ctx):
     return said(ctx, make)
 
 
-@geo_node("plant_blend", "Blend Plants", options={"mix": num("Mix", 0.5, 0.0, 1.0, (0.0, 1.0), help="0 the first plant, 1 the second"), "name": text("Name", "", "What the new kind is called", 60)},
+@geo_node("plant_blend", "Blend Plants", options={"mix": num("Blending Mode", 0.5, 0.0, 1.0, (0.0, 1.0), help="0 the first plant, 1 the second"), "name": text("Name", "", "What the new kind is called", 60)},
           geos=(Socket("a", "plant"), Socket("b", "plant")), outs=(PLANT,), category="plants", cls="geometry", summary="{mix} of the way from one to the other")  # fmt: skip
 def _blend(G, S, p, ctx):
     """A species between two others: every number is mixed; choices such as the bark's kind come from the nearer one."""
@@ -243,8 +243,8 @@ def blend(a: Species, b: Species, t: float, name: str = "") -> Species:
     return s
 
 
-@geo_node("plant_trim", "Trim Plant", options={"cuts": text("Cuts", "", "Balls cut out of it, as JSON [[x, y, z, radius], ...] in the plant's own metres (the Trim brush writes them)", 2_000_000),
-          "below": num("Eaten below", 0.0, 0.0, 100.0, (0.0, 3.0), "m", "A browse line: leaves and twigs lower than this are gone"), "above": num("Topped at", 0.0, 0.0, 1000.0, (0.0, 30.0), "m", "0: not topped")},
+@geo_node("plant_trim", "Trim Plant", options={"cuts": text("Cuts", "", "Balls cut out of it, as JSON [[x, y, z, radius], ...] in the plant's own meters (the Trim brush writes them)", 2_000_000),
+          "below": num("Browse Height", 0.0, 0.0, 100.0, (0.0, 3.0), "m", "A browse line: leaves and twigs lower than this are gone"), "above": num("Max Height", 0.0, 0.0, 1000.0, (0.0, 30.0), "m", "0: not topped")},
           geos=(PLANT,), outs=(PLANT,), category="plants", cls="geometry", summary="Trimmed")  # fmt: skip
 def _trim(G, S, p, ctx):
     """Cuts branches away by hand, at a browse line or at the top. A plant that competes for light fills the gap."""
@@ -259,9 +259,9 @@ def _trim(G, S, p, ctx):
     return said(ctx, make)
 
 
-@geo_node("plant_branches", "Draw Branches", options={"lines": text("Lines", "", "Branches as JSON [[[x, y, z], ...], ...] in the plant's own metres, each from the wood out (the Branch brush writes them)", 2_000_000),
-          "shoots": num("Side shoots", 1.0, 0.0, 1.0, (0.0, 1.0), help="0 bare, 1 as many as the species would have"),
-          "only": flag("Only these", False, "On: the plant has no other wood, and the first line is its trunk")},
+@geo_node("plant_branches", "Draw Branches", options={"lines": text("Lines", "", "Branches as JSON [[[x, y, z], ...], ...] in the plant's own meters, each from the wood out (the Branch brush writes them)", 2_000_000),
+          "shoots": num("Side Shoots", 1.0, 0.0, 1.0, (0.0, 1.0), help="0 bare, 1 as many as the species would have"),
+          "only": flag("Only Drawn Branches", False, "On: the plant has no other wood, and the first line is its trunk")},
           geos=(PLANT, Socket("curves", "geometry")), outs=(PLANT,), category="plants", cls="geometry", wanted=False, summary="Branches by hand")  # fmt: skip
 def _branches(G, S, p, ctx):
     """Adds branches where you draw them: by hand, or along curves from any node. They start at the nearest wood, get the
@@ -287,8 +287,8 @@ def _branches(G, S, p, ctx):
 
 @geo_node("plant_season", "Plant Season", options={"by": pick("From", ("climate", "hand"), "climate", "climate: from the climate and the date wired in; hand: from the numbers below"),
           "place": vec("Place", (0.0, 0.0, 0.0), "m", "Where it stands, for a climate with areas", (-1000.0, 1000.0)),
-          **{k: num(label, d, 0.0, 1.0, (0.0, 1.0), help=h) for k, label, d, h in (("open", "Leaves open", 1.0, ""), ("left", "Leaves left", 1.0, ""), ("turned", "Turned", 0.0, "Autumn colour"),
-          ("flower", "In flower", 0.0, ""), ("fruit", "In fruit", 0.0, ""), ("dry", "Dried out", 0.0, ""), ("health", "Health", 1.0, ""))}},
+          **{k: num(label, d, 0.0, 1.0, (0.0, 1.0), help=h) for k, label, d, h in (("open", "Leaf Opening", 1.0, ""), ("left", "Leaves Remaining", 1.0, ""), ("turned", "Turned", 0.0, "Autumn color"),
+          ("flower", "Flowering", 0.0, ""), ("fruit", "Fruiting", 0.0, ""), ("dry", "Dryness", 0.0, ""), ("health", "Health", 1.0, ""))}},
           geos=(PLANT, CLIMATE), outs=(PLANT,), category="plants", cls="geometry", summary="Season from {by}")  # fmt: skip
 def _season(G, S, p, ctx):
     """What time of year it is for the plant: buds, blossom, leaf, fruit, autumn colour, bare twigs."""
@@ -306,10 +306,10 @@ def _season(G, S, p, ctx):
     return said(ctx, make)
 
 
-@geo_node("grow_plant", "Grow Plant", options={"level": pick("Detail", LEVELS, "near", "close: every leaf finely made; near; middle; far"), "trunk": flag("Trunk as field model", True, "Thick wood comes out of 'trunk' with real bark in its shape; the geometry has the rest"),
-          "cell": num("Trunk detail", 0.008, 0.001, 1.0, (0.003, 0.05), "m", "Size of the trunk's bricks' cells", 0.001, 4), "leaves": whole("Leaves at most", 0, 0, 2_000_000, (0, 100_000), "0: what the detail level has. Fewer leaves are larger ones, with the same area in all"),
-          "sides": whole("Sides of twigs", 0, 0, 64, (0, 16), "0: what the detail level has"),
-          "full": pick("Every leaf", ("in finals", "always", "never"), "in finals", "All its leaves at their true size, where Detail is close or near and Leaves at most is 0")},
+@geo_node("grow_plant", "Generate Plant", options={"level": pick("Detail", LEVELS, "near", "close: every leaf finely made; near; middle; far"), "trunk": flag("Trunk as Field Model", True, "Thick wood comes out of 'trunk' with real bark in its shape; the geometry has the rest"),
+          "cell": num("Trunk Detail", 0.008, 0.001, 1.0, (0.003, 0.05), "m", "Size of the trunk's bricks' cells", 0.001, 4), "leaves": whole("Max Leaves", 0, 0, 2_000_000, (0, 100_000), "0: what the detail level has. Fewer leaves are larger ones, with the same area in all"),
+          "sides": whole("Sides of Twigs", 0, 0, 64, (0, 16), "0: what the detail level has"),
+          "full": pick("Full Leaves", ("in finals", "always", "never"), "in finals", "All its leaves at their true size, where Detail is close or near and Leaves at most is 0")},
           geos=(PLANT,), outs=(GEO, FIELD, Socket("wood", "geometry")), category="plants", cls="geometry", copies=True, summary="{level}")  # fmt: skip
 def _grow(G, S, p, ctx):
     """Grows the plant: its leaves, flowers and thin wood as geometry with looks, its trunk and limbs as a field model with real
@@ -381,7 +381,7 @@ def wood_curves(sk: Skeleton | None) -> Geometry:
     return g
 
 
-@geo_node("plant_vine", "Vine on a Path", geos=(PLANT, Socket("path", "geometry")), outs=(PLANT,), category="plants", cls="geometry", summary="Climbs along a curve")
+@geo_node("plant_vine", "Vine on Path", geos=(PLANT, Socket("path", "geometry")), outs=(PLANT,), category="plants", cls="geometry", summary="Climbs along a curve")
 def _vine(G, S, p, ctx):
     """Lets a vine climb along a curve: up a trunk, over a wall, along a rope."""
     r, g = need_plant(ctx, G), G.get("path")
@@ -414,8 +414,8 @@ def weather_in(G) -> Weather:
     return w if isinstance(w, Weather) else Weather(({"climate": "temperate"},), 0.5)
 
 
-_CLIMATE = {"kind": pick("Climate", C.KINDS, "temperate"), "own": flag("Own numbers", help="Use the numbers below in place of the kind's"), "warm": num("Mean of the year", 10.0, -80.0, 80.0, (-20.0, 35.0), "°C", step=0.5, dec=1),
-            "swing": num("Summer above it", 9.0, 0.0, 80.0, (0.0, 25.0), "°C", step=0.5, dec=1), "wet": num("Moisture", 0.6, 0.0, 1.0, (0.0, 1.0), help="0 desert, 1 swamp"), "wet_swing": num("Wetter in summer", 0.0, -1.0, 1.0, (-0.5, 0.5), help="Below 0: dry summers"),
+_CLIMATE = {"kind": pick("Climate", C.KINDS, "temperate"), "own": flag("Custom Values", help="Use the numbers below in place of the kind's"), "warm": num("Mean Temperature", 10.0, -80.0, 80.0, (-20.0, 35.0), "°C", step=0.5, dec=1),
+            "swing": num("Summer Offset", 9.0, 0.0, 80.0, (0.0, 25.0), "°C", step=0.5, dec=1), "wet": num("Moisture", 0.6, 0.0, 1.0, (0.0, 1.0), help="0 desert, 1 swamp"), "wet_swing": num("Summer Moisture Offset", 0.0, -1.0, 1.0, (-0.5, 0.5), help="Below 0: dry summers"),
             "latitude": num("Latitude", 50.0, -90.0, 90.0, (-90.0, 90.0), "°", "Day length; below 0 the seasons are turned round", 1.0, 1)}  # fmt: skip
 
 
@@ -426,9 +426,9 @@ def _numbers(p) -> dict:
     return out
 
 
-@geo_node("climate", "Climate", options={**_CLIMATE, "by_height": num("Colder with height", 6.5, 0.0, 100.0, (0.0, 12.0), "°C/km", "0: height makes no difference", 0.5, 1), "ground": num("Given at height", 0.0, -20_000.0, 20_000.0, (0.0, 3000.0), "m", step=10.0, dec=0),
-          "by_sun": num("Warmer on sunny slopes", 0.0, 0.0, 30.0, (0.0, 5.0), "°C", step=0.1, dec=1), "month": whole("Month", 7, 1, 12, (1, 12)), "day": num("Day", 1.0, 1.0, 31.0, (1.0, 31.0), step=1.0, dec=1),
-          "year_days": num("Days in a year", 365.25, 1.0, 1e5, (100.0, 1000.0), help="For other worlds", step=1.0), "tilt": num("Tilt of the world", 23.44, 0.0, 90.0, (0.0, 45.0), "°", "0: no seasons in day length", 0.5)},
+@geo_node("climate", "Climate", options={**_CLIMATE, "by_height": num("Altitude Cooling", 6.5, 0.0, 100.0, (0.0, 12.0), "°C/km", "0: height makes no difference", 0.5, 1), "ground": num("Reference Height", 0.0, -20_000.0, 20_000.0, (0.0, 3000.0), "m", step=10.0, dec=0),
+          "by_sun": num("Sun Exposure", 0.0, 0.0, 30.0, (0.0, 5.0), "°C", step=0.1, dec=1), "month": whole("Month", 7, 1, 12, (1, 12)), "day": num("Day", 1.0, 1.0, 31.0, (1.0, 31.0), step=1.0, dec=1),
+          "year_days": num("Days in a Year", 365.25, 1.0, 1e5, (100.0, 1000.0), help="For other worlds", step=1.0), "tilt": num("Axial Tilt", 23.44, 0.0, 90.0, (0.0, 45.0), "°", "0: no seasons in day length", 0.5)},
           geos=(), outs=(CLIMATE,), category="plants", cls="terrain", wanted=False, summary="{kind}, day {day} of month {month}")  # fmt: skip
 def _climate(G, S, p, ctx):
     """What it is like here, as plain data, and the date. Plants, snow and dry grass follow it; nothing is simulated. Animate the
@@ -439,8 +439,8 @@ def _climate(G, S, p, ctx):
     return said(ctx, lambda: Weather(({"climate": C.climate(c)},), when, C.Year(p["year_days"], p["tilt"])))
 
 
-@geo_node("climate_area", "Climate Area", options={**_CLIMATE, "shape": pick("Area", ("circle", "outline", "map"), "circle", "map: wherever your own map is strong"), "at": vec("Middle", (0.0, 0.0, 0.0), "m", "x, y", (-1000.0, 1000.0)),
-          "size": num("Radius", 100.0, 0.0, 1e6, (1.0, 5000.0), "m", step=1.0, dec=1), "outline": text("Outline", "", '"x y; x y; x y" in metres', 400_000), "soft": num("Soft edge", 50.0, 0.0, 1e6, (0.0, 1000.0), "m", "Over this much one climate becomes the other", 1.0, 1)},
+@geo_node("climate_area", "Climate Area", options={**_CLIMATE, "shape": pick("Shape", ("circle", "outline", "map"), "circle", "map: wherever your own map is strong"), "at": vec("Center", (0.0, 0.0, 0.0), "m", "x, y", (-1000.0, 1000.0)),
+          "size": num("Radius", 100.0, 0.0, 1e6, (1.0, 5000.0), "m", step=1.0, dec=1), "outline": text("Outline", "", '"x y; x y; x y" in meters', 400_000), "soft": num("Falloff", 50.0, 0.0, 1e6, (0.0, 1000.0), "m", "Over this much one climate becomes the other", 1.0, 1)},
           geos=(CLIMATE, Socket("map", "own_map")), outs=(CLIMATE,), category="plants", cls="terrain", summary="{kind} in a {shape}")  # fmt: skip
 def _climate_area(G, S, p, ctx):
     """Another climate in a part of the land. Areas blend into each other at their edges."""
@@ -491,28 +491,28 @@ def now_of(ctx, w: Weather, by_camera: bool, fine: float, leaves: str = "never")
     return Now(list(w.areas), w.when, w.year, eye, fine, w.map, whole=leaves == "always" or leaves == "in finals" and bool(ctx.final))
 
 
-_MANY = {"by_camera": flag("Simpler far away", True, "Plants far from the render camera are made more simply"), "fine": num("Detail", 1.0, 0.05, 20.0, (0.25, 4.0), help="Above 1, more detail further away"),
-         "leaves": pick("Every leaf up close", ("in finals", "always", "never"), "in finals", "Trees near the render camera have all their leaves; else fewer, larger ones stand for them"), **box_param()}
+_MANY = {"by_camera": flag("Level of Detail", True, "Plants far from the render camera are made more simply"), "fine": num("Detail", 1.0, 0.05, 20.0, (0.25, 4.0), help="Above 1, more detail further away"),
+         "leaves": pick("Full Leaves Up Close", ("in finals", "always", "never"), "in finals", "Trees near the render camera have all their leaves; else fewer, larger ones stand for them"), **box_param()}
 
 
-@geo_node("grow_plants", "Scatter Plants", options={"name": text("Layer name", "trees", "", 60), "shares": text("Shares", "", "How many of each plant, in the order they are wired: 3, 1. Empty: all the same"),
-          "per_ha": num("Plants a hectare", 300.0, 0.0, 1e9, (0.0, 5000.0), help="A grown wood has 200 to 1,200 trees; shrubs, 1,000 to 10,000", step=10.0, dec=1), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)),
-          "patch": num("In patches of", 0.0, 0.0, 100.0, (0.0, 4.0), "m", "For grass and other low plants: squares this wide are laid side by side; 0: every plant by itself"), "tufts": num("Plants a m² in them", 22.0, 0.0, 10_000.0, (1.0, 200.0), step=1.0, dec=1),
-          "seen_to": num("Small plants to", 0.0, 0.0, 1e6, (0.0, 1000.0), "m", "Fades them out by this distance from the camera; 0: never", 1.0, 0), "smallest": num("Smallest", 0.45, 0.02, 10.0, (0.05, 1.0), help="Share of a grown one's size"), "largest": num("Largest", 1.0, 0.02, 10.0, (0.05, 1.5)),
-          "room": num("Room of its own", 0.5, 0.0, 10.0, (0.0, 1.5), help="1: crowns just touch"), "patches": num("Kinds gather in", 20.0, 0.0, 1e5, (0.0, 200.0), "m", "The same species grows together in patches this large"), "clump": num("Clumps", 0.0, 0.0, 1.0, (0.0, 1.0)), "clump_size": num("Clump size", 15.0, 0.01, 1e5, (1.0, 100.0), "m"),
-          "lean": num("Lean", 2.0, 0.0, 90.0, (0.0, 20.0), "°"), "seeds": whole("Shapes of each", 3, 1, 1000, (1, 12), "How many different plants of the same age and kind"), "ages": whole("Ages of each", 3, 1, 100, (1, 8)), "spread": num("Seasons differ by", 7.0, 0.0, 100.0, (0.0, 20.0), "days"),
+@geo_node("grow_plants", "Scatter Plants", options={"name": text("Layer Name", "trees", "", 60), "shares": text("Weights", "", "How many of each plant, in the order they are wired: 3, 1. Empty: all the same"),
+          "per_ha": num("Plants per Hectare", 300.0, 0.0, 1e9, (0.0, 5000.0), help="A grown wood has 200 to 1,200 trees; shrubs, 1,000 to 10,000", step=10.0, dec=1), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)),
+          "patch": num("Patch Area", 0.0, 0.0, 100.0, (0.0, 4.0), "m", "For grass and other low plants: squares this wide are laid side by side; 0: every plant by itself"), "tufts": num("Plants per m² in Patches", 22.0, 0.0, 10_000.0, (1.0, 200.0), step=1.0, dec=1),
+          "seen_to": num("Small Plant Distance", 0.0, 0.0, 1e6, (0.0, 1000.0), "m", "Fades them out by this distance from the camera; 0: never", 1.0, 0), "smallest": num("Scale Min", 0.45, 0.02, 10.0, (0.05, 1.0), help="Share of a grown one's size"), "largest": num("Scale Max", 1.0, 0.02, 10.0, (0.05, 1.5)),
+          "room": num("Avoid Overlap", 0.5, 0.0, 10.0, (0.0, 1.5), help="1: crowns just touch"), "patches": num("Species Patches", 20.0, 0.0, 1e5, (0.0, 200.0), "m", "The same species grows together in patches this large"), "clump": num("Clumps", 0.0, 0.0, 1.0, (0.0, 1.0)), "clump_size": num("Clump Size", 15.0, 0.01, 1e5, (1.0, 100.0), "m"),
+          "lean": num("Lean", 2.0, 0.0, 90.0, (0.0, 20.0), "°"), "seeds": whole("Shape Variants", 3, 1, 1000, (1, 12), "How many different plants of the same age and kind"), "ages": whole("Age Variants", 3, 1, 100, (1, 8)), "spread": num("Season Variation", 7.0, 0.0, 100.0, (0.0, 20.0), "days"),
           **_MANY, "by_hand": (HAND, "")},
           geos=(PLANTS, *GROUND, CLIMATE, RULES, MAPS, BEFORE), category="plants", copies=True, wanted=False, summary="{name}: {per_ha} a hectare")  # fmt: skip
 def _grow_plants(G, S, p, ctx):
     """Scatters plants where the climate lets them live. Each has its own size, health and time of year; those that look alike
-    share a shape, so a forest stays light. Rules and earlier layers work as in Scatter Things."""
+    share a shape, so a forest stays light. Rules and earlier layers work as in Scatter Objects."""
 
     def make():
         ps = [r for r in G["plants"] or [] if isinstance(r, Recipe)]
         if not ps:
             raise PlantError("wire one plant or more into 'plants'")
         if any(r.cuts or r.limbs or r.below > 0 or r.above > 0 for r in ps):
-            raise PlantError("trimmed plants and drawn branches are one plant's own: grow it with Grow Plant and wire that into Scatter Things")
+            raise PlantError("trimmed plants and drawn branches are one plant's own: grow it with Generate Plant and wire that into Scatter Objects")
         w = [float(v) for v in p["shares"].replace(",", " ").split()] or [1.0] * len(ps)
         where, near, own = rules_in(G["rules"])
         L = Layer(p["name"].strip() or "plants", p["per_ha"] * 1e-4, seed=p["seed"], weights=tuple(w), where=where, near=near, room=p["room"], patches=p["patches"], clump=p["clump"], clump_size=p["clump_size"],
@@ -538,7 +538,7 @@ def _stand(G, ctx, p, mixes, own=()):
 
 
 @geo_node("plant_community", "Plant Community", options={"kind": pick("Community", COMMUNITIES, "broadleaf forest"), "density": num("Density", 1.0, 0.0, 100.0, (0.0, 2.0), help="1: as it is found in nature"), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)),
-          "layers": text("Layers", "", "Only these of its layers, such as: trees, grass. Empty: all", 400), "grass_to": num("Low plants to", 140.0, 0.0, 1e6, (0.0, 1000.0), "m", "Distance from the camera by which grass has faded out; 0: never", 1.0, 0), **_MANY, "by_hand": (HAND, "")},
+          "layers": text("Layers", "", "Only these of its layers, such as: trees, grass. Empty: all", 400), "grass_to": num("Small Plant Distance", 140.0, 0.0, 1e6, (0.0, 1000.0), "m", "Distance from the camera by which grass has faded out; 0: never", 1.0, 0), **_MANY, "by_hand": (HAND, "")},
           geos=(*GROUND, CLIMATE, RULES, MAPS, BEFORE), category="plants", copies=True, wanted=False, summary="{kind}")  # fmt: skip
 def _community(G, S, p, ctx):
     """A whole plant community at once: trees, young trees, shrubs, the forest floor and grass, laid in that order. For your own
@@ -572,11 +572,11 @@ def _joined(pieces) -> Geometry:
     return Geometry.merge(gs) if len(gs) > 1 else gs[0] if gs else Geometry()
 
 
-@geo_node("dead_wood", "Dead Wood", options={"kind": pick("Kind", ("fallen tree", "stump", "standing dead tree", "broken branch"), "fallen tree"), "how": pick("Came down", SG.HOWS, "uprooted", "uprooted with its roots, snapped off in a storm, or cut"),
-          "by": pick("Age from", ("stage", "years"), "stage"), "stage": whole("Stage of rot", 1, 1, 5, (1, 5), "1 just down, 2 twigs gone, 3 bark coming off and moss, 4 soft and sinking, 5 a mossy bank"), "years": num("Years dead", 5.0, 0.0, 10_000.0, (0.0, 100.0), "yr", step=1.0, dec=1),
-          "warm": num("Climate's mean", 10.0, -40.0, 50.0, (-10.0, 30.0), "°C", "Wood rots faster where it is warm"), "break_at": num("Broke at", 0.0, 0.0, 200.0, (0.0, 10.0), "m", "Height of the break or cut; 0: by chance"), "hung": num("Leans", 0.0, 0.0, 80.0, (0.0, 60.0), "°", "It hangs in its neighbours instead of lying flat"),
-          "top": num("Top gone", 0.0, 0.0, 0.95, (0.0, 0.9), help="Of a standing dead tree"), "charred": num("Burnt", 0.0, 0.0, 1.0, (0.0, 1.0)), "branch": num("Branch radius", 0.03, 0.002, 1.0, (0.01, 0.15), "m", dec=3),
-          "grown_over": flag("Things grow on it", True, "Bracket fungus, moss and young trees, as its stage has them")},
+@geo_node("dead_wood", "Dead Wood", options={"kind": pick("Type", ("fallen tree", "stump", "standing dead tree", "broken branch"), "fallen tree"), "how": pick("Fall Type", SG.HOWS, "uprooted", "uprooted with its roots, snapped off in a storm, or cut"),
+          "by": pick("Age Mode", ("stage", "years"), "stage"), "stage": whole("Decay Stage", 1, 1, 5, (1, 5), "1 just down, 2 twigs gone, 3 bark coming off and moss, 4 soft and sinking, 5 a mossy bank"), "years": num("Years Dead", 5.0, 0.0, 10_000.0, (0.0, 100.0), "yr", step=1.0, dec=1),
+          "warm": num("Mean Temperature", 10.0, -40.0, 50.0, (-10.0, 30.0), "°C", "Wood rots faster where it is warm"), "break_at": num("Break Height", 0.0, 0.0, 200.0, (0.0, 10.0), "m", "Height of the break or cut; 0: by chance"), "hung": num("Leans", 0.0, 0.0, 80.0, (0.0, 60.0), "°", "It hangs in its neighbours instead of lying flat"),
+          "top": num("Broken Top", 0.0, 0.0, 0.95, (0.0, 0.9), help="Of a standing dead tree"), "charred": num("Charred", 0.0, 0.0, 1.0, (0.0, 1.0)), "branch": num("Branch Radius", 0.03, 0.002, 1.0, (0.01, 0.15), "m", dec=3),
+          "grown_over": flag("Overgrown", True, "Bracket fungus, moss and young trees, as its stage has them")},
           geos=(PLANT,), outs=(GEO,), category="plants", cls="geometry", copies=True, summary="{kind}, stage {stage}")  # fmt: skip
 def _dead(G, S, p, ctx):
     """Fallen trees fresh or old, stumps, dead trees still standing and branches on the ground, from any plant with wood. It lies
@@ -636,9 +636,9 @@ def on_it(g: Geometry, grows: dict, seed: int) -> Geometry:
     return Geometry.merge(out) if len(out) > 1 else g
 
 
-@geo_node("life_sign", "Sign of Life", options={"kind": pick("Kind", ("leaf litter", "burrow", "nest", "footprint"), "leaf litter"), "size": num("Size", 0.0, 0.0, 100.0, (0.0, 2.0), "m", "Width of the litter, radius of the hole or nest, length of the print; 0: usual", dec=3),
-          "cover": num("Cover", 0.8, 0.0, 4.0, (0.0, 1.5), help="Of the litter; above 1 leaves lie on each other"), "animal": pick("Print of", SG.MARKS, "paw"), "deep": num("Depth", 0.02, 0.0, 1.0, (0.0, 0.1), "m", "Of the print", dec=3),
-          "ground": vec("Ground's colour", (0.11, 0.075, 0.045), help="For earth and prints", soft=(0.0, 1.0), lo=0.0, hi=1.0), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
+@geo_node("life_sign", "Animal Signs", options={"kind": pick("Type", ("leaf litter", "burrow", "nest", "footprint"), "leaf litter"), "size": num("Size", 0.0, 0.0, 100.0, (0.0, 2.0), "m", "Width of the litter, radius of the hole or nest, length of the print; 0: usual", dec=3),
+          "cover": num("Cover", 0.8, 0.0, 4.0, (0.0, 1.5), help="Of the litter; above 1 leaves lie on each other"), "animal": pick("Animal", SG.MARKS, "paw"), "deep": num("Depth", 0.02, 0.0, 1.0, (0.0, 0.1), "m", "Of the print", dec=3),
+          "ground": vec("Ground Color", (0.11, 0.075, 0.045), help="For earth and prints", soft=(0.0, 1.0), lo=0.0, hi=1.0), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
           geos=(PLANT,), outs=(GEO,), category="plants", cls="geometry", wanted=False, summary="{kind}")  # fmt: skip
 def _sign(G, S, p, ctx):
     """Small things that show a place is lived in: fallen leaves of the plant wired in, a burrow with its earth, a nest, a
@@ -659,8 +659,8 @@ def _sign(G, S, p, ctx):
     return said(ctx, make)
 
 
-@geo_node("footprints", "Footprints on a Line", options={"stride": num("Stride", 0.6, 0.02, 20.0, (0.1, 2.0), "m"), "side": num("Feet apart", 0.08, 0.0, 5.0, (0.0, 0.5), "m"), "feet": pick("Feet", ("2", "4"), "4"), "times": whole("Animals", 1, 1, 100, (1, 10)),
-          "wander": num("Off the line", 0.1, 0.0, 10.0, (0.0, 1.0), "m"), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
+@geo_node("footprints", "Footprints on Path", options={"stride": num("Stride", 0.6, 0.02, 20.0, (0.1, 2.0), "m"), "side": num("Stance Width", 0.08, 0.0, 5.0, (0.0, 0.5), "m"), "feet": pick("Feet", ("2", "4"), "4"), "times": whole("Animals", 1, 1, 100, (1, 10)),
+          "wander": num("Random Offset", 0.1, 0.0, 10.0, (0.0, 1.0), "m"), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
           geos=(Socket("line", "geometry"), Socket("print", "geometry", multi=True), *GROUND), category="plants", copies=True, summary="Steps of {stride}")  # fmt: skip
 def _footprints(G, S, p, ctx):
     """Puts prints where feet came down along a trail or any curve, left and right in turn."""
@@ -671,7 +671,7 @@ def _footprints(G, S, p, ctx):
     def make():
         things = [g for g in G["print"] or [] if g is not None and g.count("point")]
         if not things:
-            raise PlantError("wire a print in (Sign of Life makes them)")
+            raise PlantError("wire a print in (Animal Signs makes them)")
         line = I.real(G["line"])
         try:
             ground = ground_of(G)
@@ -708,10 +708,10 @@ class _OnLine:
 
 
 # -- motion ----------------------------------------------------------------------------------------------------------
-@geo_node("plant_wind", "Wind in Plants", options={"speed": num("Wind", 5.0, 0.0, 100.0, (0.0, 25.0), "m/s", "The node's own wind, on top of the forces wired in: 2 a light breeze, 5 leaves and twigs move, 10 whole branches, 20 a storm", 0.5, 1), "way": num("Blows towards", 0.0, -36000.0, 36000.0, (-180.0, 180.0), "°", "From +x, turning left", 1.0, 0),
-          "gusts": num("Gusts", 0.5, 0.0, 1.0, (0.0, 1.0)), "gust_size": num("Between gusts", 30.0, 0.1, 1e5, (2.0, 200.0), "m", step=1.0, dec=1), "bend": num("Bend", 1.0, 0.0, 10.0, (0.0, 3.0), help="How much whole plants give"), "branches": num("Branches", 1.0, 0.0, 10.0, (0.0, 3.0)),
-          "leaves": num("Leaves", 1.0, 0.0, 10.0, (0.0, 3.0), help="Flutter"), "poses": whole("Shared poses", 4, 1, 64, (1, 12), "How many moments of its sway each shape has at once. More looks livelier and takes longer"),
-          "own_within": num("Own pose within", 8.0, 0.0, 1e4, (0.0, 50.0), "m", "Plants this near the camera each move on their own"), "most_own": whole("Own poses at most", 60, 0, 100_000, (0, 500))},
+@geo_node("plant_wind", "Plant Wind", options={"speed": num("Wind", 5.0, 0.0, 100.0, (0.0, 25.0), "m/s", "The node's own wind, on top of the forces wired in: 2 a light breeze, 5 leaves and twigs move, 10 whole branches, 20 a storm", 0.5, 1), "way": num("Wind Direction", 0.0, -36000.0, 36000.0, (-180.0, 180.0), "°", "From +x, turning left", 1.0, 0),
+          "gusts": num("Gusts", 0.5, 0.0, 1.0, (0.0, 1.0)), "gust_size": num("Gust Size", 30.0, 0.1, 1e5, (2.0, 200.0), "m", step=1.0, dec=1), "bend": num("Bend", 1.0, 0.0, 10.0, (0.0, 3.0), help="How much whole plants give"), "branches": num("Branches", 1.0, 0.0, 10.0, (0.0, 3.0)),
+          "leaves": num("Leaves", 1.0, 0.0, 10.0, (0.0, 3.0), help="Flutter"), "poses": whole("Shared Poses", 4, 1, 64, (1, 12), "How many moments of its sway each shape has at once. More looks livelier and takes longer"),
+          "own_within": num("Unique Pose Distance", 8.0, 0.0, 1e4, (0.0, 50.0), "m", "Plants this near the camera each move on their own"), "most_own": whole("Max Unique Poses", 60, 0, 100_000, (0, 500))},
           geos=(GEO, Socket("forces", "objects", multi=True)), category="plants", copies=True, time_dependent=True, summary="{speed} towards {way}")  # fmt: skip
 def _wind(G, S, p, ctx):
     """Wind through plants: trunks bend from the foot, branches sway, leaves flutter, and gusts run over the land. Works on
@@ -728,15 +728,15 @@ def _wind(G, S, p, ctx):
                 0.25 / max(ctx.fps, 1e-6) if ctx.final else 0.0)
 
 
-@geo_node("plant_react", "Plants React", options={"reach": num("Within", 1.5, 0.0, 1e5, (0.1, 20.0), "m"), "how": pick("They lean", ("away", "towards", "not at all"), "away"), "most": num("At most", 40.0, 0.0, 90.0, (0.0, 90.0), "°", step=1.0, dec=0),
-          "soft": num("Soft edge", 0.6, 0.0, 1.0, (0.0, 1.0))}, geos=(GEO, Socket("by", "geometry")), category="plants", copies=True, summary="{how} within {reach}")  # fmt: skip
+@geo_node("plant_react", "Plant Collision", options={"reach": num("Distance", 1.5, 0.0, 1e5, (0.1, 20.0), "m"), "how": pick("Reaction", ("away", "towards", "not at all"), "away"), "most": num("Max", 40.0, 0.0, 90.0, (0.0, 90.0), "°", step=1.0, dec=0),
+          "soft": num("Falloff", 0.6, 0.0, 1.0, (0.0, 1.0))}, geos=(GEO, Socket("by", "geometry")), category="plants", copies=True, summary="{how} within {reach}")  # fmt: skip
 def _react(G, S, p, ctx):
     """Plants that notice someone: they lean away from (or towards) whatever is wired into 'by', a character, an animal, a light,
     and each one's ``near`` (0 to 1) can drive its look, so leaves can glow or change colour as someone comes."""
     from ..plants.motion import react
 
     g, by = G["geometry"], G.get("by")
-    I.need_copies(g, "Plants React")
+    I.need_copies(g, "Plant Collision")
     if by is None or not g.count("point"):
         return g
     B = np.asarray(I.real(by).P, float)
@@ -745,11 +745,11 @@ def _react(G, S, p, ctx):
     return react(g, B, p["reach"], 0.0 if p["how"] == "not at all" else p["most"], "towards" if p["how"] == "towards" else "away", p["soft"])[0]
 
 
-@geo_node("plant_spores", "Drifting Spores", options={"number": whole("How many", 400, 0, 1_000_000, (0, 5000), "In the air at once"), "size": num("Size", 0.008, 0.0, 100.0, (0.001, 0.1), "m", "Across, at its widest", dec=4), "vary": num("Sizes differ", 0.5, 0.0, 3.0, (0.0, 1.5)),
-          "life": num("Lives for", 8.0, 0.01, 1e5, (1.0, 60.0), "s", dec=1), "rise": num("Rises", 0.15, -100.0, 100.0, (-1.0, 1.0), "m/s", "Below 0 it sinks, as pollen and falling leaves do"), "wander": num("Wanders", 0.5, 0.0, 1e4, (0.0, 3.0), "m", "How far eddies carry it off its way"),
-          "eddy": num("Eddies", 1.5, 0.01, 1e5, (0.1, 10.0), "m", "Their size: motes closer together than this drift together"), "wind": num("Wind", 0.3, 0.0, 100.0, (0.0, 5.0), "m/s"), "way": num("Blows towards", 0.0, -36000.0, 36000.0, (-180.0, 180.0), "°", "From +x, turning left", 1.0, 0),
-          "high": num("Leaves from above", 0.3, 0.0, 1.0, (0.0, 1.0), help="Share of the plant's height that lets nothing go"), "colour": vec("Colour", (0.55, 1.0, 0.75), soft=(0.0, 1.0), lo=0.0, hi=1.0), "glow": num("Glow", 6.0, 0.0, 1e6, (0.0, 30.0), help="0: only the light that falls on it"),
-          "tumble": num("Tumbles", 0.0, 0.0, 100.0, (0.0, 2.0), "/s", "Turns a second, for leaves and seeds"), "keep": flag("With the plants", True, "Off: only what drifts"), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
+@geo_node("plant_spores", "Drifting Spores", options={"number": whole("Count", 400, 0, 1_000_000, (0, 5000), "In the air at once"), "size": num("Size", 0.008, 0.0, 100.0, (0.001, 0.1), "m", "Across, at its widest", dec=4), "vary": num("Random Size", 0.5, 0.0, 3.0, (0.0, 1.5)),
+          "life": num("Lifetime", 8.0, 0.01, 1e5, (1.0, 60.0), "s", dec=1), "rise": num("Rise Speed", 0.15, -100.0, 100.0, (-1.0, 1.0), "m/s", "Below 0 it sinks, as pollen and falling leaves do"), "wander": num("Turbulence", 0.5, 0.0, 1e4, (0.0, 3.0), "m", "How far eddies carry it off its way"),
+          "eddy": num("Eddy Size", 1.5, 0.01, 1e5, (0.1, 10.0), "m", "Their size: motes closer together than this drift together"), "wind": num("Wind", 0.3, 0.0, 100.0, (0.0, 5.0), "m/s"), "way": num("Wind Direction", 0.0, -36000.0, 36000.0, (-180.0, 180.0), "°", "From +x, turning left", 1.0, 0),
+          "high": num("Emission Height", 0.3, 0.0, 1.0, (0.0, 1.0), help="Share of the plant's height that lets nothing go"), "colour": vec("Color", (0.55, 1.0, 0.75), soft=(0.0, 1.0), lo=0.0, hi=1.0), "glow": num("Emission", 6.0, 0.0, 1e6, (0.0, 30.0), help="0: only the light that falls on it"),
+          "tumble": num("Tumble Speed", 0.0, 0.0, 100.0, (0.0, 2.0), "/s", "Turns a second, for leaves and seeds"), "keep": flag("Follow Plants", True, "Off: only what drifts"), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
           geos=(GEO, Socket("thing", "geometry")), category="plants", copies=True, timed=lambda p: p.get("number", 1) > 0, summary="{number} in the air")  # fmt: skip
 def _spores(G, S, p, ctx):
     """Spores, pollen, fluff or lights that leave plants and drift on the air, each fading in and out. Wire anything into 'thing'

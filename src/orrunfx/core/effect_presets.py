@@ -67,7 +67,7 @@ def _force_field(at, size) -> Recipe:
                                        "ring_speed": 1.4 * size, "ring_width": 0.05 * size, "ring_strength": 8.0}, "ball")
     r.wire(hits, "geometry", "shield", "hits")
     r.show("shield")
-    r.sliders = [("ball.center", "Center"), ("ball.radius", "Size"), ("shield.colour", "Colour"), ("shield.brightness", "Brightness"),
+    r.sliders = [("ball.center", "Center"), ("ball.radius", "Size"), ("shield.colour", "Color"), ("shield.brightness", "Brightness"),
                  ("shield.pattern", "Pattern"), ("shield.scale", "Pattern size"), ("shield.rim", "Rim"),
                  ("shield.distortion", "Distortion"), ("hits_source.rate", "Hits a second")]
     return r
@@ -92,7 +92,7 @@ def _beam(at, size) -> Recipe:
     r.add("sparks_streaks", "particle_streaks", {"length": 0.025, "points": 3}, end)
     r.add("sparks_glow", "glow_look", {"strength": 60.0, "radius": 0.0}, "sparks_streaks", **same("core_glow", "colour"))
     r.show("core_glow", "shell", "arcs_glow", "sparks_glow")
-    r.sliders = [("core.start", "From"), ("core.end", "To"), ("core_glow.colour", "Colour"), ("core_glow.strength", "Brightness"),
+    r.sliders = [("core.start", "From"), ("core.end", "To"), ("core_glow.colour", "Color"), ("core_glow.strength", "Brightness"),
                  ("core.radius", "Thickness"), ("shell.brightness", "Shell"), ("arcs.branches", "Arcs"), ("sparks_source.rate", "Sparks a second")]
     return r
 
@@ -104,7 +104,7 @@ def _lightning(at, size) -> Recipe:
     r.add("bolt_glow", "glow_look", {"colour": (0.45, 0.6, 1.0), "strength": 120.0, "radius": 0.0}, "bolt",
           strength="value * (0.3 + 0.7 * rand(floor(F), 3))")
     r.show("bolt_glow")
-    r.sliders = [("bolt.start", "From"), ("bolt.end", "To"), ("bolt_glow.colour", "Colour"), ("bolt.radius", "Thickness"),
+    r.sliders = [("bolt.start", "From"), ("bolt.end", "To"), ("bolt_glow.colour", "Color"), ("bolt.radius", "Thickness"),
                  ("bolt.jagged", "Jagged"), ("bolt.branches", "Branches"), ("bolt.strikes", "Strikes a second"), ("bolt.seed", "Seed")]
     return r
 
@@ -126,7 +126,7 @@ def _portal(at, size) -> Recipe:
     r.add("frame_lens", "energy_surface", {"brightness": 0.0, "rim": 0.0, "lens": 16.0, "scale": 0.2 * size, "change": 1.0}, "frame")
     r.show("door", "edge_glow", "sparks_glow", "frame_lens")
     r.sliders = [("door.position", "Position"), ("door.direction", "Faces"), ("door.size", "Size"), ("door.to_position", "Shows position"),
-                 ("door.to_direction", "Shows direction"), ("edge_glow.colour", "Edge colour"), ("edge_glow.strength", "Edge brightness"),
+                 ("door.to_direction", "Shows direction"), ("edge_glow.colour", "Edge color"), ("edge_glow.strength", "Edge brightness"),
                  ("edge_wobble.strength", "Edge wobble"), ("frame_lens.lens", "Frame bends light"), ("frame_lens.distortion", "Frame shimmer"),
                  ("sparks_source.rate", "Sparks a second")]
     return r
@@ -153,7 +153,7 @@ def _shockwave(at, size) -> Recipe:
     r.add("dust_glow", "glow_look", {"strength": 25.0, "radius": 0.0}, "dust_streaks", **same("wave", "colour"))
     r.show("wave", "ring_glow", "dust_glow")
     r.sliders = [("ball.center", "Center"), ("timing.size", "Size"), ("timing.start", "Start frame"), ("timing.duration", "Duration"),
-                 ("timing.strength", "Strength"), ("wave.colour", "Colour")]
+                 ("timing.strength", "Strength"), ("wave.colour", "Color")]
     return r
 
 
@@ -180,8 +180,8 @@ def _spell(at, size) -> Recipe:
     r.add("motes_glow", "glow_look", {"strength": 18.0, "radius": 0.0, "end_colour": (0.1, 0.3, 1.0)}, "motes_streaks",
           **same("marks_glow", "colour"))
     r.show("marks_glow", "motes_glow")
-    r.sliders = [("circle.position", "Position"), ("circle.radius", "Size"), ("marks_glow.colour", "Colour"),
-                 ("marks_glow.strength", "Circle brightness"), ("motes_glow.strength", "Sparks brightness"), ("motes_glow.end_colour", "End colour"),
+    r.sliders = [("circle.position", "Position"), ("circle.radius", "Size"), ("marks_glow.colour", "Color"),
+                 ("marks_glow.strength", "Circle brightness"), ("motes_glow.strength", "Sparks brightness"), ("motes_glow.end_colour", "End color"),
                  ("motes_source.rate", "Sparks a second"), ("motes_air.strength", "Wildness")]
     return r
 
@@ -224,7 +224,7 @@ def _flock(at, size) -> Recipe:
     r.wire("dart_look", "geometry", "copies", "things")
     r.add("output", "effect_output", {}, "copies")
     r.sliders = [("path.position", "Center"), ("path.radius", "Path radius"), ("path_wavy.strength", "Path waves"), ("boids.count", "How many"),
-                 ("copies.scale", "Size of each"), ("paint.colour", "Colour"), ("steer.air_speed_max", "Max speed"),
+                 ("copies.scale", "Size of each"), ("paint.colour", "Color"), ("steer.air_speed_max", "Max speed"),
                  ("steer.air_personal_space", "Personal space"), ("steer.path_width", "Path width"), ("steer.together", "Stay together"),
                  ("steer.wander", "Wander")]
     return r
@@ -248,7 +248,7 @@ def sparks_at_hits(found: str, params: dict, size: float) -> Recipe:
     r.show("glow")
     r.sliders = [("hits.of", "What hits"), ("hits.against", "What it hits"), ("hits.least_speed", "Least speed"), ("burst.count", "Sparks a hit"),
                  ("burst.bounce", "Bounce"), ("burst.along", "Along"), ("burst.spread", "Random speed"), ("burst.life", "Life"),
-                 ("glow.colour", "Colour"), ("glow.end_colour", "End colour"), ("glow.strength", "Brightness")]
+                 ("glow.colour", "Color"), ("glow.end_colour", "End color"), ("glow.strength", "Brightness")]
     return r
 
 

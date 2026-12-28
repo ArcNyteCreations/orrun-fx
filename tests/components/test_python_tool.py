@@ -69,7 +69,7 @@ def test_corrupt_model_file_is_refused(hub_env, tmp_path):
 
 def test_gated_repo_explains_what_to_do(hub_env, tmp_path):
     hub_env.status["api/models/stabilityai/sa3/revision/main"] = 401
-    with pytest.raises(hf.HubError, match="accept its licence"):
+    with pytest.raises(hf.HubError, match="accept its license"):
         hf.plan("stabilityai/sa3")
 
 

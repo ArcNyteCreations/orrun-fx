@@ -50,18 +50,18 @@ def panel(win, key: str, default: str | None) -> PropPanel:
         pick.addItem(m.capitalize(), m)
     pick.setCurrentIndex(max(0, pick.findData(look.get("material"))))
     pick.activated.connect(lambda _i: win.ops.look(key, material=pick.currentData()) if pick.currentData() else win.ops.look(key, clear=True))
-    row("Preset", "A ready-made material, which brings its own colour. Default: the look it came with", pick)
+    row("Preset", "A ready-made material, which brings its own color. Default: the look it came with", pick)
 
     now = win.viewport.object_rgb(key, _own_rgb(win, key, default))
     colour = QColor.fromRgbF(*now)
     swatch = widgets["colour"] = QToolButton()
     swatch.setObjectName("lookSwatch")
-    swatch.setAccessibleName("Colour")
+    swatch.setAccessibleName("Color")
     swatch.setFixedSize(34, 26)
     swatch.setCursor(Qt.CursorShape.PointingHandCursor)
     swatch.setStyleSheet(f"QToolButton#lookSwatch {{ background: {colour.name()}; border: 1px solid rgba(255,255,255,60); border-radius: 3px; }}")
     text = widgets["hex"] = QLineEdit(colour.name())
-    text.setAccessibleName("Colour as #RRGGBB")
+    text.setAccessibleName("Color as #RRGGBB")
 
     def put(c: QColor) -> None:
         if c.isValid() and c.name() != colour.name():
@@ -75,12 +75,12 @@ def panel(win, key: str, default: str | None) -> PropPanel:
             put(c)
         else:
             text.setText(colour.name())
-            win.notice(f"{said or 'Nothing'} is no colour: type #RRGGBB, or a name such as red", 4000)
+            win.notice(f"{said or 'Nothing'} is no color: type #RRGGBB, or a name such as red", 4000)
 
-    swatch.clicked.connect(lambda: put(pick_colour(colour, win, "Object colour")))
+    swatch.clicked.connect(lambda: put(pick_colour(colour, win, "Object color")))
     text.editingFinished.connect(typed)
     text.returnPressed.connect(lambda: _to_the_view(text))
-    row("Colour", "Its colour in the view and in the render: click the box to pick one, or type #RRGGBB or a name such as red", swatch, text)
+    row("Color", "Its color in the view and in the render: click the box to pick one, or type #RRGGBB or a name such as red", swatch, text)
 
     for word, prop, tip in (("Roughness", "roughness", "0 is a mirror-smooth surface, 1 is chalky"),
                             ("Metallic", "metallic", "1 is bare metal, 0 is anything else")):

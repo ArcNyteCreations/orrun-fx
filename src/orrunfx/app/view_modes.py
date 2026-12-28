@@ -41,9 +41,9 @@ HEAT_QUANTITIES = {
     "smoke": ("Smoke", "", "Smoke by its density"),
     "temperature": ("Temperature", "\u00b0C", "Heat or cold the sims leave on models, hot liquid and gas, in degrees C"),
 }
-COLOR_BY = {"own": ("Own Colours", "Everything in its own colour, look or paint, with no light on it"),
-            "object": ("By Object", "Each object its own shade of its solver's colour"),
-            "solver": ("By Solver", "One colour per solver, as Find's icons show it")}
+COLOR_BY = {"own": ("Material", "Everything in its own color, look or paint, with no light on it"),
+            "object": ("Object", "Each object its own shade of its solver's color"),
+            "solver": ("Solver", "One color per solver, as the Outliner's icons show it")}
 
 # viridis (matplotlib, CC0), ten even stops: perceptually even and readable with every common colour blindness
 VIRIDIS = np.array([[0x44, 0x01, 0x54], [0x48, 0x28, 0x78], [0x3E, 0x49, 0x89], [0x31, 0x68, 0x8E],
@@ -119,7 +119,7 @@ def distance(rgb1, rgb2) -> float:
 @lru_cache(maxsize=1)
 def _signals() -> tuple:
     """The signal colours themselves: Stage Dark's cyan and amber. Light deepens the same hues only so they read on
-    pale glass; the stage under a view mode is the same in both, so both appearances keep away from these."""
+    light panels; the stage under a view mode is the same in both, so both appearances keep away from these."""
     from .theme import build_tokens
 
     t = build_tokens("stage", appearance="dark")

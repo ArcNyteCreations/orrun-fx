@@ -14,15 +14,15 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QVBoxLayout, QWi
 from ..core.params import ParamSpec
 from ..rig import spec as S
 from .rig_mode import STATE_GLYPH
-from .stage.components import GlassFrame, StageButton, ui_font
+from .stage.components import PanelFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
 from .theme import TOKENS
 
 MAX_ROWS = 10
 ANGLE = ParamSpec("Angle", "°", -100000, 100000, -180, 180, 1.0, 1)
 LENGTH = ParamSpec("Length", "mm", -100000, 100000, -500, 500, 1.0, 1)
-LIMIT_FORCE = ParamSpec("Motor limit", "kN", 0, 1e7, 0, 500, 1.0, 1)
-BREAK_FORCE = ParamSpec("Break force", "kN", 0, 1e7, 0, 500, 1.0, 1)
+LIMIT_FORCE = ParamSpec("Motor Limit", "kN", 0, 1e7, 0, 500, 1.0, 1)
+BREAK_FORCE = ParamSpec("Break Force", "kN", 0, 1e7, 0, 500, 1.0, 1)
 STIFFNESS = ParamSpec("Stiffness", "kN/m", 0, 1e7, 0, 500, 1.0, 2)
 DAMPING = ParamSpec("Damping", "N s/m", 0, 1e8, 0, 5000, 10.0, 1)
 PRELOAD = ParamSpec("Preload", "N", -1e8, 1e8, -5000, 5000, 10.0, 1)
@@ -35,21 +35,18 @@ def _rgb(key: str) -> str:
     return str(TOKENS[key])
 
 
-class RigPanel(GlassFrame):
+class RigPanel(PanelFrame):
     """The Rig mode box. ``sync()`` re-reads the mode and places the box."""
 
     def __init__(self, viewport: QWidget, mode, stage=None):
-        super().__init__("chrome", viewport)
+        super().__init__(viewport)
         self.setObjectName("stageRigModeBox")
         self.setFixedWidth(BOX_W + 40)
         self.viewport = viewport
         self.mode = mode
         self.stage = stage
-        if stage is not None:
-            self.backdrop = stage.backdrop
-            stage.backdrop.panels.append(self)
         lay = QVBoxLayout(self)
-        rim = int(TOKENS["rim.width"]) + 3
+        rim = int(TOKENS["space.2"])
         lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
         lay.setSpacing(int(TOKENS["space.1"]))
         head = QHBoxLayout()
@@ -133,7 +130,7 @@ class RigPanel(GlassFrame):
         acts.setSpacing(int(TOKENS["space.1"]))
         self.bind_btn = StageButton("Bind", "The picked parts move together as one body (B)")
         self.bind_btn.clicked.connect(self.mode.bind)
-        self.parent_btn = StageButton("Parent to…", "The picked parts go where another part or bone goes; a joint they have stays (Ctrl+P)")
+        self.parent_btn = StageButton("Parent To…", "The picked parts go where another part or bone goes; a joint they have stays (Ctrl+P)")
         self.parent_btn.setObjectName("rigParent")
         self.parent_btn.clicked.connect(self.mode.parent)
         self.joint_btn = StageButton("Joint", "Then click a pin, a seam or a face: the joint snaps to it (J)", checkable=True)
@@ -156,7 +153,7 @@ class RigPanel(GlassFrame):
         self.mirror_btn.clicked.connect(self.mode.mirror)
         self.ikfk_btn = StageButton("IK/FK", "Flip the picked bone's chain between IK and FK, keeping the pose (F)")
         self.ikfk_btn.clicked.connect(self.mode.ik_fk)
-        self.autobind_btn = StageButton("Auto bind", "Bind every free part to the bone holding most of it (A)")
+        self.autobind_btn = StageButton("Automatic Weights", "Bind every free part to the bone holding most of it (A)")
         self.autobind_btn.clicked.connect(self.mode.auto_bind)
         for b in (self.bone_btn, self.ik_btn, self.mirror_btn, self.ikfk_btn, self.autobind_btn):
             bone_acts.addWidget(b)

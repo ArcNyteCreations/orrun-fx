@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The one frame of every pop-up window (docs/UI_DESIGN.md, "Pop-up windows"): obsidian glass with a cut corner, a title row
+"""The one frame of every pop-up window (docs/UI_DESIGN.md, "Pop-up windows"): a gray panel with round corners, a title row
 that drags it, and buttons where the one that goes ahead is filled and one that can't be taken back is red. Return goes ahead,
 Esc closes. ``tell``, ``confirm``, ``choose``, ``ask_name`` and ``ask_number`` are the small questions the app asks; file pickers
 stay the system's own.
@@ -9,7 +9,7 @@ from __future__ import annotations
 
 
 from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter, QPolygon, QRegion
+from PySide6.QtGui import QColor, QCursor, QFontMetrics, QPainter, QRegion
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QApplication,
@@ -28,11 +28,10 @@ from PySide6.QtWidgets import (
 
 from ..icons import icon
 from ..theme import TOKENS
-from .glass import chamfer_path, colour, glass_rim, obsidian_on, paint_obsidian_body
+from .paint import colour, paint_panel, round_path
 
 HEAD = 38  # px of the title row
 EDGE = 7  # px at the border that resize the window
-CUT = 10
 Role = QDialogButtonBox.ButtonRole
 Std = QDialogButtonBox.StandardButton
 _AHEAD = (Role.AcceptRole, Role.YesRole, Role.ApplyRole)
@@ -57,7 +56,7 @@ def dress(box: QDialogButtonBox) -> None:
         main.setDefault(True)
 
 
-class GlassDialog(QDialog):
+class StageDialog(QDialog):
     """A dialog in the app's own frame. Lay it out as any QDialog: the title row is outside its contents."""
 
     def __init__(self, parent: QWidget | None = None, art: str = "", framed: bool = True):
@@ -113,8 +112,7 @@ class GlassDialog(QDialog):
     def resizeEvent(self, e) -> None:
         super().resizeEvent(e)
         if self.framed:
-            w, h, c = self.width(), self.height(), CUT
-            self.setMask(QRegion(QPolygon([QPoint(c, 0), QPoint(w, 0), QPoint(w, h - c), QPoint(w - c, h), QPoint(0, h), QPoint(0, c)])))
+            self.setMask(QRegion(round_path(QRectF(self.rect()).adjusted(0, 0, 1, 1)).toFillPolygon().toPolygon()))
             self._place_head()
 
     def paintEvent(self, e) -> None:
@@ -122,16 +120,8 @@ class GlassDialog(QDialog):
             super().paintEvent(e)
             return
         p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        path = chamfer_path(r, CUT)
-        body = colour(str(TOKENS["glass.menu"]))
-        body.setAlpha(255)  # nothing is behind a window of its own
-        p.fillPath(path, body)
-        if obsidian_on():
-            paint_obsidian_body(p, path, r)
-        p.fillRect(QRectF(4, 4, self.width() - 8, HEAD - 5), colour(str(TOKENS["band.head"])))
-        glass_rim(p, r, CUT, self.isActiveWindow())
+        paint_panel(p, QRectF(self.rect()))
+        p.fillRect(QRectF(1, HEAD - 2, self.width() - 2, 1), colour(str(TOKENS["flat.rule"])))
         p.end()
 
     def changeEvent(self, e) -> None:
@@ -211,7 +201,7 @@ def words_label(text: str, rich: bool = False) -> QLabel:
     return lab
 
 
-class Message(GlassDialog):
+class Message(StageDialog):
     """A few words and the buttons: ``rows`` is (key, label, "main" | "danger" | "" | "cancel"). ``picked`` is the key pressed."""
 
     def __init__(self, parent, title: str, words: str, rows: list[tuple[str, str, str]], art: str = "info", rich: bool = False):
@@ -273,7 +263,7 @@ def tell(parent, title: str, words: str, rich: bool = False, art: str = "info", 
     return d
 
 
-class NameBox(GlassDialog):
+class NameBox(StageDialog):
     """One line (or a few, ``tall``) of text. ``done_with`` gets it; an empty one can't go ahead unless ``empty``."""
 
     done_with = Signal(str)
@@ -332,7 +322,7 @@ def ask_name(parent, title: str, label: str, text: str = "", go: str = "OK", wor
     return got
 
 
-class NumberBox(GlassDialog):
+class NumberBox(StageDialog):
     def __init__(self, parent, title: str, label: str, value: float, lo: float, hi: float, decimals: int = 2, suffix: str = "", go: str = "Set",
                  words: str = "", step: float | None = None):
         super().__init__(parent, "options")
@@ -375,7 +365,7 @@ def ask_number(parent, title: str, label: str, value: float, lo: float, hi: floa
     return got
 
 
-class ColourDialog(GlassDialog):
+class ColourDialog(StageDialog):
     """Qt's colour picker in the app's frame, with its numbers in sight (the arrows ate them) and nothing chosen yet."""
 
     currentColorChanged = Signal(QColor)
@@ -384,7 +374,7 @@ class ColourDialog(GlassDialog):
     def __init__(self, start: QColor | None, parent=None, title: str = "", words: str = "Select"):
         super().__init__(parent, "color")
         self.setObjectName("colourDialog")
-        self.setWindowTitle(title or "Colour")
+        self.setWindowTitle(title or "Color")
         self.inner = QColorDialog(self)
         self.inner.setWindowFlags(Qt.WindowType.Widget)
         self.inner.setOptions(QColorDialog.ColorDialogOption.NoButtons | QColorDialog.ColorDialogOption.DontUseNativeDialog)
@@ -427,4 +417,4 @@ def at_mouse(d: QWidget) -> None:
     d.move(max(room.left(), min(at.x() - 40, room.right() - d.width())), max(room.top(), min(at.y() - 20, room.bottom() - d.height())))
 
 
-__all__ = ["ColourDialog", "GlassDialog", "Message", "NameBox", "NumberBox", "ask_name", "ask_number", "ask_save", "at_mouse", "choose", "confirm", "dress", "tell"]
+__all__ = ["ColourDialog", "StageDialog", "Message", "NameBox", "NumberBox", "ask_name", "ask_number", "ask_save", "at_mouse", "choose", "confirm", "dress", "tell"]

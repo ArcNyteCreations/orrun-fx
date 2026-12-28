@@ -33,7 +33,7 @@ def _bounds(f) -> tuple[np.ndarray, np.ndarray]:
               "factor": ParamSpec("Factor", "", -0.95, 20.0, -0.9, 3.0, 0.01, 3,
                                   help="Taper: size change from one end to the other; stretch: length change"),
               "axis": _AXIS,
-              "toward": ParamSpec("Bend toward", choices=tuple(_AXES), help="The axis a bend curls toward")},
+              "toward": ParamSpec("Bend Direction", choices=tuple(_AXES), help="The axis a bend curls toward")},
       defaults={"mode": "bend", "angle": 45.0, "factor": 0.5, "axis": "x", "toward": "z"},
       summary="{mode} along {axis}")  # fmt: skip
 def _simple(ctx, inputs, p):
@@ -63,7 +63,7 @@ def _simple(ctx, inputs, p):
               "wavelength": _len("Wavelength", "Length of one wave", 1e-4, (0.01, 1.0)),
               "phase": ParamSpec("Phase", "°", -3600.0, 3600.0, -180.0, 180.0, 1.0, 1, help="Slides the wave along"),
               "axis": _AXIS,
-              "toward": ParamSpec("Moves along", choices=tuple(_AXES), help="The direction the wave pushes")},
+              "toward": ParamSpec("Direction", choices=tuple(_AXES), help="The direction the wave pushes")},
       defaults={"amplitude": 0.02, "wavelength": 0.2, "phase": 0.0, "axis": "x", "toward": "z"},
       summary="Waves {amplitude} high, {wavelength} long")  # fmt: skip
 def _wave(ctx, inputs, p):
@@ -92,7 +92,7 @@ def _points(ctx, text: str, count: int) -> list:
 @node("field_lattice_deform", "Field Lattice", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
       params={"counts": ParamSpec("Points", "", 2, 4, 2, 4, 1, 0, vector=True,
                                   help="Lattice points along x, y and z (2 to 4)"),
-              "offsets": ParamSpec("Moves", text=True, max_len=20_000,
+              "offsets": ParamSpec("Offsets", text=True, max_len=20_000,
                                    help="How far each lattice point moved, as JSON [[x, y, z], ...], x fastest. "
                                         "Empty: the lattice at rest"),
               "margin": _len("Margin", "Room around the part inside the lattice box", 0.0, (0.0, 0.1))},
@@ -119,8 +119,8 @@ def _lattice(ctx, inputs, p):
               "scale": _len("Size", "Noise feature size, or the width the image covers", 1e-4, (0.005, 1.0)),
               "octaves": ParamSpec("Detail", "", 1, 6, 1, 6, 1, 0, integer=True, help="Noise layers (finer each)"),
               "seed": ParamSpec("Seed", "", 0, 1_000_000, 0, 100, 1, 0, integer=True, help="Another noise"),
-              "image": ParamSpec("Image", text=True, help="Height map file (grey: white is high)"),
-              "axis": ParamSpec("Project along", choices=tuple(_AXES), help="The image is projected along this")},
+              "image": ParamSpec("Image", text=True, help="Height map file (gray: white is high)"),
+              "axis": ParamSpec("Projection Axis", choices=tuple(_AXES), help="The image is projected along this")},
       defaults={"source": "noise", "amplitude": 0.002, "scale": 0.05, "octaves": 3, "seed": 0, "image": "",
                 "axis": "z"},
       summary="{source} relief {amplitude} deep")  # fmt: skip
@@ -163,17 +163,19 @@ _FILTER_CACHE: dict = {}  # (input key, params) -> (field node, band store): a f
 
 
 _FILTER_PARAMS = {
-    "filter": ParamSpec("Filter", choices=("fillet", "round", "chamfer", "chamfer_inside", "smooth", "laplacian", "gaussian",
+    "filter": ParamSpec("Filter", choices=("fillet", "round", "chamfer", "chamfer_inside", "chamfer_corners", "smooth", "laplacian", "gaussian",
                                            "median", "redistance"),
                         help="fillet: round inside corners only; round: outside corners only; chamfer: a flat bevel "
                              "with sharp edges on every outside edge; chamfer_inside: the same across every inside "
-                             "corner; smooth: mean-curvature flow; laplacian / gaussian: blurs; median: removes "
+                             "corner; chamfer_corners: only the points where edges meet, the edges stay sharp; smooth: mean-curvature flow; laplacian / gaussian: blurs; median: removes "
                              "specks; redistance: re-measure the distance (field health)"),
     "radius": _len("Radius", "Fillet or round radius, the bevel's width along each face, or the blur size", 0.0,
                    (0.001, 0.05)),
+    "angle": ParamSpec("Angle", "°", 0.0, 180.0, 0.0, 180.0, 1.0, 1,
+                       help="Flat bevels only: edges that turn by less than this stay as they are (0: every edge; a box's turn by 90)"),
     "steps": ParamSpec("Steps", "", 1, 200, 1, 40, 1, 0, integer=True, help="Smooth / laplacian passes"),
-    "cell": _len("Cell", "Grid spacing (0: the part's size / 128)", 0.0, (0.0, 0.01))}  # fmt: skip
-_FILTER_DEFAULTS = {"filter": "fillet", "radius": 0.01, "steps": 8, "cell": 0.0}
+    "cell": _len("Cell Size", "Grid spacing (0: the part's size / 128)", 0.0, (0.0, 0.01))}  # fmt: skip
+_FILTER_DEFAULTS = {"filter": "fillet", "radius": 0.01, "angle": 0.0, "steps": 8, "cell": 0.0}
 
 
 def _corrected(ctx, inputs, p):
@@ -211,7 +213,7 @@ def _corrected(ctx, inputs, p):
       params=_FILTER_PARAMS, defaults=_FILTER_DEFAULTS, summary="{filter}[ {radius}]")  # fmt: skip
 def _filter(ctx, inputs, p):
     """Fillet every inside corner at once (the OpenVDB rule), round outside corners, cut a flat bevel on every outside
-    edge (chamfer) or across every inside corner (chamfer_inside), smooth, blur, de-speck or re-measure the field.
+    edge (chamfer), across every inside corner (chamfer_inside) or only where edges meet (chamfer_corners), smooth, blur, de-speck or re-measure the field.
     Fillets and bevels are measured to the surface itself: a bevel's own edges are sharp, and every other corner stays
     exactly as sharp as it was. Cell sets the grid (finer is slower: the grid is at most 768 cells on a side)."""
     from ..fields import bevels as BV
@@ -224,7 +226,23 @@ def _filter(ctx, inputs, p):
     f = _need(ctx, inputs)
     lo, hi = _bounds(f)
     cell = float(p["cell"]) or float(np.max(hi - lo)) / 128
-    key = (2, f.key(), kind, radius, int(p["steps"]), cell)
+    if kind == "chamfer_corners":
+        try:
+            cuts = BV.corner_cuts(FL.Fast(f), cell, radius, float(p["angle"])) if radius > 0 else []
+        except ValueError as e:
+            raise GraphError(f"node {ctx.node_id!r}: {e}") from None
+        if not cuts:
+            return {"field": f}
+        if len(cuts) > 500:
+            raise GraphError(f"node {ctx.node_id!r}: {len(cuts)} corners; 500 is the most")
+        parts, name = {}, ctx.node_id
+        for i, (x, plane) in enumerate(cuts):  # what is past the plane, near this corner only
+            parts[f"{name}:p{i}"] = {"kind": "halfspace", "normal": (-plane[:3]).tolist(), "offset": -float(plane[3])}
+            parts[f"{name}:s{i}"] = {"kind": "sphere", "radius": 1.05 * radius, "transform": {"translate": x.tolist()}}
+            parts[f"{name}:c{i}"] = {"kind": "intersect", "children": [f"{name}:p{i}", f"{name}:s{i}"]}
+        cutters = [f"{name}:c{i}" for i in range(len(cuts))]
+        return _build(ctx, {"kind": "subtract", "children": [f.root, *cutters]}, [f], parts)
+    key = (3, f.key(), kind, radius, float(p["angle"]), int(p["steps"]), cell)
     made = _FILTER_CACHE.get(key)
     if made is None:
         reach = 0.0  # neither a fillet nor a bevel leaves the shape's own box
@@ -233,7 +251,7 @@ def _filter(ctx, inputs, p):
                 store, op = FL.rounded(FL.Fast(f), kind, cell, radius)
                 stores = [store]
             elif kind in ("chamfer", "chamfer_inside"):
-                stores, op = BV.chamfered(FL.Fast(f), kind == "chamfer_inside", cell, radius)
+                stores, op = BV.chamfered(FL.Fast(f), kind == "chamfer_inside", cell, radius, float(p["angle"]))
             else:
                 i0, base, out = FL.apply(f, kind, cell, radius, int(p["steps"]))
                 reach = 2 * radius + 6 * cell

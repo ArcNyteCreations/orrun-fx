@@ -83,7 +83,7 @@ RED = [0.85, 0.05, 0.04]
 def test_fill_paints_the_face_under_the_click(tools):
     front, top = tools["front_top"]
     assert tools["fill_btn"] and front == pytest.approx([0.1, 0.2, 0.8], abs=0.03)
-    assert top == pytest.approx([0.5, 0.5, 0.5], abs=0.03), "the face round the edge keeps its colour"
+    assert top == pytest.approx([0.5, 0.5, 0.5], abs=0.03), "the face round the edge keeps its color"
 
 
 def test_shift_click_steady_and_copies(tools):

@@ -234,7 +234,7 @@ def colour(look: dict) -> None:
             return
         except (AttributeError, TypeError, ValueError):
             continue
-    print("blender_look: this Blender cannot render in ACEScg; colours stay in Rec.709")
+    print("blender_look: this Blender cannot render in ACEScg; colors stay in Rec.709")
 
 
 def apply(look: dict) -> dict:

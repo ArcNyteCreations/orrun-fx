@@ -331,7 +331,7 @@ def test_the_weight_map_reads_in_greyscale():
     iso-contour stands 3:1 or more off the ramp behind it."""
     w = np.linspace(0.0, 1.0, 101)
     rgb = W.ramp(w)
-    assert np.allclose(rgb[:, 0], rgb[:, 1]) and np.allclose(rgb[:, 1], rgb[:, 2]), "grey: no colour carries it"
+    assert np.allclose(rgb[:, 0], rgb[:, 1]) and np.allclose(rgb[:, 1], rgb[:, 2]), "gray: no color carries it"
     Y = W.luminance(rgb)
     assert (np.diff(Y) > 0).all()
     assert (Y[-1] + 0.05) / (Y[0] + 0.05) >= 10.0

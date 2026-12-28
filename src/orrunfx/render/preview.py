@@ -648,7 +648,7 @@ def _image(bgr: np.ndarray):
 
 # -- the node graph -----------------------------------------------------------------------------------------
 def render_graph(graph: dict, width: int = 1536, path=None, status: dict | None = None) -> dict:
-    """The node graph as the node editor draws it (render/node_look.py, mid level): each node with its sentence,
+    """The node graph as the node editor draws it (render/node_look.py): each node with its sentence,
     sockets, counts and cook time, wires sized by what they carry, and problems in red on the node.
 
     ``graph`` is what ``describe_graph`` returns; ``status`` is ``get_node_status()["nodes"]`` (optional)."""
@@ -677,7 +677,7 @@ def render_graph(graph: dict, width: int = 1536, path=None, status: dict | None 
     for i, n in enumerate(nodes):
         xy = n.get("pos") or n.get("position") or (110.0 * (i % 5), 70.0 * (i // 5))
         pos[n["id"]] = QPointF(float(xy[0]) * L.SPREAD[0], float(xy[1]) * L.SPREAD[1])
-        lays[n["id"]] = L.layout(n, status.get(n["id"], {}), "mid", tokens)
+        lays[n["id"]] = L.layout(n, status.get(n["id"], {}), tokens)
     if pos:
         boxes = [QRectF(at.x(), at.y(), lays[k].w, lays[k].h) for k, at in pos.items()]
         r = boxes[0]
@@ -712,7 +712,7 @@ def render_graph(graph: dict, width: int = 1536, path=None, status: dict | None 
         st = dict(status.get(nid, {}))
         if nid in issues and not st.get("error"):
             st["error"] = issues[nid]
-            lays[nid] = L.layout(n, st, "mid", tokens)
+            lays[nid] = L.layout(n, st, tokens)
         p.save()
         p.translate(pos[nid])
         L.paint_node(p, n, st, lays[nid], tokens)

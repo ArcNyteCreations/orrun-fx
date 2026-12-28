@@ -163,7 +163,13 @@ def test_a_render_with_the_page_open_uses_what_is_typed_there(win):
     p.reload()
     before = win.engine.scene.render
     assert p.commit() and win.engine.scene.render == before  # nothing typed: nothing changes, and it renders
-    p.spp_box.setValue(33)
+    box = p.form.rows["spp"].editor
+    win.activateWindow()
+    box.setFocus()
+    go(win)
+    if not box.hasFocus():
+        pytest.skip("no focus without an active window on this platform")
+    box.setValue(33)  # the box still has the keyboard
     assert p.commit()
     go(win)
     assert win.engine.scene.render.spp == 33

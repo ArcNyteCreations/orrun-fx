@@ -133,10 +133,10 @@ def _check(op: dict, i: int) -> None:
         if isinstance(v, list):
             _vec(v, "value", i)
         elif not _num(v):
-            raise FieldError(f"op {i + 1}: value must be a number of metres (or [x, y, z])")
+            raise FieldError(f"op {i + 1}: value must be a number of meters (or [x, y, z])")
     elif kind in ("inset", "bevel"):
         if not _num(v):
-            raise FieldError(f"op {i + 1}: value must be a number of metres")
+            raise FieldError(f"op {i + 1}: value must be a number of meters")
     _check_cage(op, kind, k, v, i)
     if kind == "bevel":
         if not (isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0):
@@ -148,8 +148,8 @@ def _check(op: dict, i: int) -> None:
             raise FieldError(f"op {i + 1}: segments must be a whole number from 0 (exact) to {MAX_SEGMENTS}")
         if not 0.0 <= float(op.get("shape", 0.5)) <= 1.0:
             raise FieldError(f"op {i + 1}: profile shape must be from 0 to 1")
-    if kind == "inset" and not float(op.get("thickness", 0.0)) >= 0:
-        raise FieldError(f"op {i + 1}: inset thickness must be 0 or more")
+    if kind == "inset" and not _num(op.get("thickness", 0.0)):
+        raise FieldError(f"op {i + 1}: inset thickness must be a number of metres (below 0: outwards)")
     if kind == "loopcut":
         c = op.get("count", 1)
         if not (isinstance(c, int) and not isinstance(c, bool) and 1 <= c <= 64):
@@ -188,7 +188,7 @@ def _check_cage(op: dict, kind: str, k: str, v, i: int) -> None:
 
         if not isinstance(fo, dict) or not _num(fo.get("radius", 0.0)) or float(fo.get("radius", 0.0)) < 0 \
                 or fo.get("curve", "smooth") not in FALLOFFS:  # fmt: skip
-            raise FieldError(f"op {i + 1}: falloff is {{radius: metres, curve: {'/'.join(FALLOFFS)}, connected}}")
+            raise FieldError(f"op {i + 1}: falloff is {{radius: meters, curve: {'/'.join(FALLOFFS)}, connected}}")
         if kind not in ("move", "rotate", "scale"):
             raise FieldError(f"op {i + 1}: proportional editing (falloff) goes with move, rotate and scale")
     if kind == "cage":
@@ -217,13 +217,13 @@ def _check_cage(op: dict, kind: str, k: str, v, i: int) -> None:
     elif kind == "merge":
         if k == "part":
             if not (_num(v) and float(v) > 0):
-                raise FieldError(f"op {i + 1}: merge by distance needs a distance in metres above 0")
+                raise FieldError(f"op {i + 1}: merge by distance needs a distance in meters above 0")
         else:
             at = op.get("at", "centre")
             if isinstance(at, list):
                 _vec(at, "at", i)
             elif at not in MERGE_AT:
-                raise FieldError(f"op {i + 1}: at must be centre, first, last or a point [x, y, z]")
+                raise FieldError(f"op {i + 1}: at must be center, first, last or a point [x, y, z]")
     elif kind == "spin":
         if not (_num(v) and 0 < abs(float(v)) < 360):
             raise FieldError(f"op {i + 1}: spin turns by more than 0 and less than 360 degrees")
@@ -502,6 +502,8 @@ def _grow_on_face(w: _Work, feat: F.Feature, opid: str, depth: float, inset: flo
     """Extrude (inset 0) or inset-and-extrude a flat face: a new box or cylinder in the face's own frame,
     joined on top (out) or cut in (``depth`` < 0). ``depth`` 0 makes the inset face itself, ready to pull."""
     ref = feat.refs[0]
+    if inset < 0 and depth < 0:
+        raise OpError("an inset that goes outwards can only be raised, not pushed in")
     if not feat.info.get("flat"):
         raise NeedsCage(f"{feat.name} is curved: extruding it {CAGE_ONLY}")
     if ref.get("inside"):
@@ -586,19 +588,18 @@ def _grow_on_cap(w: _Work, feat: F.Feature, src: dict, opid: str, depth: float, 
     w.join(opid, opid, cut)
 
 
-def _knife(w: _Work, feat: F.Feature, opid: str, path: list[np.ndarray]) -> None:
-    """Cut a flat face along ``path`` (points on it; a closed loop when the last point is back on the first, else
-    an open line from edge to edge). The region the cut fences off becomes a prism of its own (``opid``, caps
-    ``+z``/``-z`` and sides ``s0``...) standing in a matching hole through the shape, so its cap is a face like
-    any other: push it in for a pocket, out for a boss, inset, extrude or bevel it. The rest of the face keeps its
-    name. On a box face an open line splits off the smaller side; on a knife prism's cap the loop must be closed."""
+def _knife_region(r, feat: F.Feature, path: list[np.ndarray]) -> tuple[np.ndarray, np.ndarray, float]:
+    """The region a knife ``path`` fences off on a flat face: its counter-clockwise outline in the prism's own
+    frame, that frame's axes in the shape's frame (columns, the last square to the face) and the shape's depth
+    along it. On a box face an open line splits off the smaller side; on a knife prism's cap the loop must be
+    closed."""
     ref = feat.refs[0]
     if ref.get("inside"):
         raise OpError(f"{feat.name} is the inside of a cut: knife the face it was cut into instead")
     shape, role = ref["shape"], ref["face"]
-    n = w.r.nodes[shape]
+    n = r.nodes[shape]
     R, t, s = F.frame(n)
-    _, off = F.placement(w.r, shape)
+    _, off = F.placement(r, shape)
     if n["kind"] == "box" and role in F.BOX_FACES:
         if float(n.get("round", 0.0)) > 0:
             raise OpError(f"{shape} has a corner radius: a knife needs a sharp-edged face")
@@ -633,8 +634,30 @@ def _knife(w: _Work, feat: F.Feature, opid: str, path: list[np.ndarray]) -> None
             raise OpError("on a knife cut's cap the knife draws a closed loop (click the first point again)")
         poly = _split_rect(pts, hx, hy)
     _simple(poly)
-    if _area(poly) < 0:
-        poly = poly[::-1]
+    return (poly[::-1] if _area(poly) < 0 else poly), L, depth
+
+
+def knife_outline(r, name: str, path) -> np.ndarray:
+    """What a knife ``path`` on face ``name`` would cut out, before it is cut: the region's outline on the face,
+    world points (n, 3). Raises OpError or FeatureError with the reason when that path can't cut."""
+    feat = F.resolve(r, name)
+    poly, L, depth = _knife_region(r, feat, [np.asarray(p, np.float64) for p in path])
+    ref = feat.refs[0]
+    R, t, s = F.frame(r.nodes[ref["shape"]])
+    _, off = F.placement(r, ref["shape"])
+    z = (0.5 if ref["face"][0] == "+" else -0.5) * depth
+    return off + t + s * np.column_stack([poly, np.full(len(poly), z)]) @ (R @ L).T
+
+
+def _knife(w: _Work, feat: F.Feature, opid: str, path: list[np.ndarray]) -> None:
+    """Cut a flat face along ``path`` (points on it; a closed loop when the last point is back on the first, else
+    an open line from edge to edge). The region the cut fences off becomes a prism of its own (``opid``, caps
+    ``+z``/``-z`` and sides ``s0``...) standing in a matching hole through the shape, so its cap is a face like
+    any other: push it in for a pocket, out for a boss, inset, extrude or bevel it. The rest of the face keeps its
+    name."""
+    poly, L, depth = _knife_region(w.r, feat, path)
+    shape, role = feat.refs[0]["shape"], feat.refs[0]["face"]
+    R, t, s = F.frame(w.r.nodes[shape])
     Rw = R @ L
     xf = {"translate": [float(v) for v in t], "rotate": _euler(Rw)}
     if s != 1.0:

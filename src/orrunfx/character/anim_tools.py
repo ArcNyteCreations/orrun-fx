@@ -163,7 +163,7 @@ def _point(name: str, v) -> np.ndarray:
     except (TypeError, ValueError):
         p = np.zeros(0)
     if p.shape != (3,) or not np.isfinite(p).all():
-        raise _err(f"{name}: [x, y, z] in metres, got {v!r}")
+        raise _err(f"{name}: [x, y, z] in meters, got {v!r}")
     return p
 
 

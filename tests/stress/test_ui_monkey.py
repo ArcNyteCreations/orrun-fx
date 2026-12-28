@@ -1089,7 +1089,7 @@ def a_benches(r, w):
         return
     op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map", "terrain",
                    "window", "jobs", "render", "view_render", "light", "flesh", "person"])
-    if op == "window":  # the frame's "Send to a window", its tabs, and back to the shot
+    if op == "window":  # the frame's "Send to a Window", its tabs, and back to the shot
         bw = getattr(w, "bench_window", None)
         if bw is None:
             w._send_to_window()
@@ -1101,11 +1101,26 @@ def a_benches(r, w):
         w._sync_jobs()
         if st.jobs_btn.isVisible():
             st.jobs_menu().close()
-    elif op == "render":  # the right stack's Render tab: edit, Apply (one undo step) or Revert
+    elif op == "render":  # the Render page: a setting changes, or goes back to its default
         p = getattr(w, "render_panel", None)
         if p is not None and p.isVisible():
-            p.spp_box.setValue(r.randint(1, 256))
-            (p.apply_btn if r.random() < 0.5 else p.revert_btn).click()
+            row = p.form.rows[r.choice(["spp", "film_exposure", "motion_blur", "width"])]
+            roll = r.random()
+            if roll < 0.1:
+                p.free_btn.click()
+            elif roll < 0.2:
+                p._set_format(r.choice([".exr", ".png", ".mp4"]))
+            elif roll < 0.3:
+                own = r.choice([p.exposure, p.fps])
+                own.setValue(r.choice([0.0, 1.0, 24.0]))
+                own.editingFinished.emit()
+            elif roll < 0.5:
+                row.on_set(row.p.key, None)
+            elif row.p.kind == "bool":
+                row.editor.click()
+            elif row.editor.isEnabled():
+                row.editor.setValue(r.uniform(-2, 2) if row.p.kind == "float" else r.randint(16, 256))
+                row.editor.editingFinished.emit()
     elif op == "view_render":  # the render window's look and zoom (its keys and layers: tests/app/test_render_view.py)
         v = getattr(w, "render_view", None)
         if v is not None:
@@ -2431,6 +2446,48 @@ def a_land_draw(r, w):
             return
 
 
+def a_parts(r, w):
+    """The Parts workspace: on a small hull, panels, cuts, bolts, ribs and hinges drawn anywhere, settings, every button, pulling
+    apart, keys and undo, while the rest of the app goes on."""
+    from orrunfx.app.parts_mode import TOOLS
+
+    m, vp = w.parts_mode, w.viewport
+    if not m.active:
+        if "mk_hull" not in w.engine.scene.graph["nodes"]:
+            w._graph_edit("create_node", type="field_box", name="mk_hull", params={"size": [1.0, 0.8, 0.4]})
+            return
+        w.pick_node("mk_hull")
+        w._stage_verb("Parts")
+        return
+    step = r.choice(["tool", "drag", "drag", "drag", "click", "click", "key", "typed", "button", "button", "number", "apart", "undo", "leave"])
+    q = QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height())))
+    mods = r.choice([Qt.NoModifier, Qt.NoModifier, Qt.ShiftModifier])
+    if step == "tool":
+        m.choose(r.choice(list(TOOLS)))
+    elif step in ("drag", "click"):
+        q1 = q + (QPoint(r.randint(-160, 160), r.randint(-160, 160)) if step == "drag" else QPoint(0, 0))
+        QTest.mousePress(vp, Qt.LeftButton, mods, q)
+        QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseMove, QPointF(q1), QPointF(vp.mapToGlobal(q1)), Qt.NoButton, Qt.LeftButton, mods))
+        QTest.mouseRelease(vp, Qt.LeftButton, mods, q1)
+    elif step == "key":
+        QTest.keyClick(vp, r.choice([Qt.Key_X, Qt.Key_A, Qt.Key_R, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Escape]))
+    elif step == "typed":
+        for k in r.choice([(Qt.Key_2, Qt.Key_0, Qt.Key_0, Qt.Key_Return), (Qt.Key_9, Qt.Key_X, Qt.Key_4, Qt.Key_Return), (Qt.Key_Period, Qt.Key_Backspace, Qt.Key_Return)]):
+            QTest.keyClick(vp, k)
+    elif step == "button":
+        some = [b for b in m.panel.buttons.values() if b.isVisible() and b.isEnabled()]
+        if some:
+            r.choice(some).click()
+    elif step == "number":
+        m.change({r.choice({"panel": ["t", "corner", "edge", "slope", "lift"], "rib": ["w", "depth"]}.get(m.settings_for(), ["length"])): r.choice([0.0, 0.002, 0.01, 0.2])})
+    elif step == "apart":
+        m.pull_apart(r.choice([0.0, 0.4, 1.0])) if r.random() < 0.6 else m.toggle_only()
+    elif step == "undo":
+        w.act_undo.trigger()
+    elif step == "leave" and r.random() < 0.5:
+        w.edit_mode.set_mode("object")
+
+
 def a_village(r, w):
     """Village mode: a small village, its buildings picked, dragged, turned, changed on the page and taken out, and undo."""
     g = w.engine.scene.graph
@@ -2664,25 +2721,23 @@ MENU_ACTIONS = (
 
 
 def a_node_look(r, w):
-    """Node look (N1): zoom through far, mid and near, scrub a key setting on a near node, hold I for the info
-    card, press P for the preview, and lock the drawer level, as someone reading a network would."""
+    """Node look (N1): zoom in and out, scrub a key setting on a node, hold I for the info
+    card and press P for the preview, as someone reading a network would."""
     v = w.node_view
     items = list(v.items_by_id.values())
-    op = r.choice(["zoom", "zoom", "scrub", "type", "info", "preview", "lock"])
+    op = r.choice(["zoom", "zoom", "scrub", "type", "info", "preview"])
     if op == "zoom":
         v.resetTransform()
-        k = r.choice([0.5, 0.7, 1.0, 1.4, 2.0])
+        k = r.choice([0.15, 0.5, 1.0, 1.4, 2.0])
         v.scale(k, k)
-        v._update_lod()
     elif not items:
         return
     elif op in ("scrub", "type"):
         v.resetTransform()
         v.scale(1.5, 1.5)
-        v._update_lod()
         it = r.choice(items)
-        it.setSelected(True)  # a selected near node shows its settings
-        v._fit_near()
+        it.setSelected(True)  # a selected node shows all its settings
+        v._fit_all()
         if not it.lay.params:
             return
         name, _label, _row, fr = r.choice(it.lay.params)
@@ -2702,10 +2757,8 @@ def a_node_look(r, w):
         v.show_info(it.node["id"])
         v.viewport().repaint()
         v.show_info(None)
-    elif op == "preview":
-        v.toggle_preview(r.choice(items).node["id"])
     else:
-        v.set_lod_lock(r.choice(["far", None, None]))
+        v.toggle_preview(r.choice(items).node["id"])
 
 
 def a_networks(r, w):
@@ -3307,6 +3360,7 @@ ACTIONS.append((a_story, 4))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 ACTIONS.append((a_cameras, 4))  # Film cameras (docs/plans/film-camera.md)
 ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)
+ACTIONS.append((a_parts, 3))  # the Parts workspace (docs/PARTS.md)
 ACTIONS.append((a_village, 2))  # Village mode (docs/VILLAGES.md)
 ACTIONS.append((a_several_objects, 4))  # Attach, group, select several (docs/ATTACH.md)
 ACTIONS.append((a_motion, 4))  # docs/plans/motion-cleanup.md
@@ -3652,6 +3706,25 @@ def test_cameras_mixed_with_everyday_steps(app, window, errors, seed):
         f = r.choices([a_cameras, a_undo_burst, a_timeline, a_click_viewport, a_drag_viewport, a_wheel, a_select], [8, 1, 2, 2, 2, 1, 1])[0]
         try:
             f(r, window)
+        except Exception:
+            errors.items.append(f"step {i} {f.__name__}:\n{traceback.format_exc()}")
+        pump(app, 0.0)
+        assert not errors.items, errors.items[0]
+    window.stop()
+    settle(app, window)
+    assert not errors.items, errors.items[0]
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_parts_mixed_with_everyday_steps(app, window, errors, seed):
+    r = random.Random(seed)
+    for i in range(25):
+        f = r.choices([a_parts, a_undo_burst, a_click_viewport, a_drag_viewport, a_wheel, a_select], [14, 1, 1, 1, 1, 1])[0]
+        try:
+            f(r, window)
+            if f is a_parts and r.random() < 0.6:
+                settle(app, window)
+                window.parts_mode.wait()
         except Exception:
             errors.items.append(f"step {i} {f.__name__}:\n{traceback.format_exc()}")
         pump(app, 0.0)

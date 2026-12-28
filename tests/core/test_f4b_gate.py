@@ -47,11 +47,8 @@ def sci_fi_panel() -> Session:
       points=[[0.18, 0.08, top], [0.22, 0.08, top]], depth=0.006)  # a round port
     s("field_draw_cut", node=s.shown, origin=[0.18, -0.08, 1.0], direction=DOWN, shape="ngon",
       points=[[0.18, -0.08, top], [0.21, -0.08, top]], depth=0.01, mode="join", sides=6)  # a hex boss
-    s("field_plug", node=s.shown, origin=[0.18, -0.08, 1.0], direction=DOWN, plug="bolt", size=0.03)
     s("field_panel_line", node=s.shown, points=[[[0.1, -0.19, 1.0], DOWN], [[0.1, 0.19, 1.0], DOWN]], width=0.002,
       depth=0.002)
-    for x, y in ((-0.27, -0.17), (-0.27, 0.17), (0.27, 0.17), (0.27, -0.17)):
-        s("field_plug", node=s.shown, origin=[x, y, 1.0], direction=DOWN, plug="rivet", size=0.012)
     return s
 
 
@@ -70,7 +67,8 @@ def gun_receiver() -> Session:
     s("field_panel_line", node=s.shown, points=[[[-0.12, -1.0, 0.02], [0, 1, 0]], [[0.12, -1.0, 0.02], [0, 1, 0]]],
       width=0.0015, depth=0.001)
     for x in (-0.11, 0.1):
-        s("field_plug", node=s.shown, origin=[x, -1.0, 0.02], direction=[0, 1, 0], plug="hole", size=0.008)  # pins
+        s("field_draw_cut", node=s.shown, origin=[x, -1.0, 0.02], direction=[0, 1, 0], shape="circle",
+          points=[[x, side, 0.02], [x + 0.0024, side, 0.02]], depth=0.2)  # pins
     s("field_draw_cut", node=s.shown, origin=[0.12, -1.0, 0.045], direction=[0, 1, 0], shape="lasso",
       points=[[0.10, side, 0.035], [0.135, side, 0.035], [0.135, side, 0.055]], depth=0.003)  # a lightening cut
     return s

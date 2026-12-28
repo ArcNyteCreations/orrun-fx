@@ -26,6 +26,14 @@ const RANGE: f64 = 2.0;
 const NS: usize = 39; // 12 edge crossings + 27 inner samples
 /// Cells: a crease on a cell face runs through the cells on both sides (numpy `_THROUGH`).
 const THROUGH: f64 = 0.03;
+/// Header bit of a saddle corner (3 planes): plane 0 combined by the record's max or min with the other two, which
+/// combine the other way. A pocket's top corner is `max(d0, min(d1, d2))`, a boss's foot `min(d0, max(d1, d2))`.
+const SADDLE: u8 = 8;
+/// The faces at a corner lie at least 20 degrees apart: closer planes are one curved face (a chamfer round a bend),
+/// fitted by two of its tangent planes, and there is no corner there
+const FACE_COS: f32 = 0.94;
+/// Two neighbours' copies of one plane agree within this many offset steps (0.016 cell each), moving included.
+const SAME_STEPS: i32 = 5;
 
 const E12: [(usize, usize); 12] = [
     (0, 1),
@@ -207,6 +215,9 @@ pub fn edge_distance(pl: &[u8], rel: F3, cell: f64) -> f32 {
         }
     }
     let sgn: f32 = if use_min { -1.0 } else { 1.0 };
+    if pl[0] & SADDLE != 0 {
+        return sgn * saddle_distance(ns, ds.map(|x| sgn * x));
+    }
     let used = |k: usize| k < cnt;
     let mut e = [0f32; PLANES];
     let mut e0 = [0f32; PLANES];
@@ -283,6 +294,31 @@ pub fn edge_distance(pl: &[u8], rel: F3, cell: f64) -> f32 {
         sgn * best
     } else {
         d
+    }
+}
+
+/// Outside the wedge where both plane values are negative (`c` the normals' cosine): the distance to it.
+#[inline]
+fn wedge(ei: f32, ej: f32, c: f32) -> f32 {
+    let s2 = 1.0 - c * c;
+    let (a, b) = (ei - c * ej, ej - c * ei);
+    if s2 > 1e-4 && a > 0.0 && b > 0.0 {
+        maxf((a * ei + b * ej) / s2, 0.0).sqrt()
+    } else {
+        maxf(ei, ej)
+    }
+}
+
+/// The distance to the solid `max(e0, min(e1, e2)) <= 0`, exact on both sides: it is the union of the wedges (0, 1)
+/// and (0, 2), and its outside is the half space over plane 0 joined with the wedge over planes 1 and 2.
+fn saddle_distance(n: [F3; PLANES], e: F3) -> f32 {
+    if maxf(e[0], minf(e[1], e[2])) > 0.0 {
+        minf(
+            wedge(e[0], e[1], dot3f(n[0], n[1])),
+            wedge(e[0], e[2], dot3f(n[0], n[2])),
+        )
+    } else {
+        maxf(e[0], -wedge(-e[1], -e[2], dot3f(n[1], n[2])))
     }
 }
 
@@ -666,6 +702,7 @@ pub fn find(
     let mut all: Vec<(u32, [u8; BYTES])> = found.iter().map(|x| (x.0, x.1)).collect();
     all.extend(more);
     all.sort_unstable_by_key(|x| x.0);
+    settle_corners(st, &cx, a, l0, &g3, &mut all);
     let cid = all.iter().map(|x| x.0).collect();
     let mut planes = Vec::with_capacity(all.len() * BYTES);
     for (_, p) in &all {
@@ -827,8 +864,14 @@ fn crease_rays(pl: &[u8]) -> [bool; 3] {
                 hi = npmin(hi, npmax(t1, t2));
             }
         }
-        let g0 = sg * (dot3(n[k], p0) - o[k]);
-        let g1 = sg * dot3(n[k], u);
+        // a saddle's creases with plane 0 lie where the third plane is above zero, not below
+        let sk = if pl[0] & SADDLE != 0 && k != 0 {
+            -sg
+        } else {
+            sg
+        };
+        let g0 = sk * (dot3(n[k], p0) - o[k]);
+        let g1 = sk * dot3(n[k], u);
         let par = g1.abs() < 1e-12;
         let tb = -g0 / if par { 1.0 } else { g1 };
         if three && par && g0 > THROUGH {
@@ -1007,7 +1050,7 @@ fn borrow_planes(
             .map(|r| {
                 let i0 = grp[r];
                 let i1 = if r + 1 < grp.len() { grp[r + 1] } else { hi };
-                let mut best: Option<(f64, [u8; BYTES])> = None;
+                let mut best: Option<Judged> = None;
                 let ng = seq_sum((0..NS).map(|j| if sm.a[r * NS + j] { 1.0 } else { 0.0 }));
                 let etri = seq_sum((0..NS).map(|j| {
                     let w = if sm.a[r * NS + j] { 1.0 } else { 0.0 };
@@ -1023,17 +1066,262 @@ fn borrow_planes(
                 };
                 for pi in i0..i1 {
                     let (_, si, ni, _, _) = pairs[pi];
-                    if let Some((err, enc)) = borrow_one(st, cell, &sm, &tgt, &found[si].1, nbr[ni])
-                    {
-                        if best.is_none_or(|(e, _)| err < e) {
-                            best = Some((err, enc));
+                    if let Some(got) = borrow_one(st, cell, &sm, &tgt, &found[si].1, nbr[ni]) {
+                        if best.is_none_or(|b| got.err < b.err) {
+                            best = Some(got);
                         }
                     }
                 }
-                best.map(|(_, enc)| (pairs[i0].0 as u32, enc))
+                // no neighbour's planes fit well: a corner whose own cells show only a sliver of one of its faces.
+                // Its three planes are in the neighbours, two here and two there
+                if best.is_none_or(|b| b.worst > 0.05 * cell) {
+                    let near: Vec<_> = pairs[i0..i1]
+                        .iter()
+                        .map(|p| (&found[p.1].1, nbr[p.2]))
+                        .collect();
+                    if let Some(pl) = three_planes(&near).filter(three_faces) {
+                        for enc in three_ways(&pl) {
+                            if let Some(got) = judge(st, cell, &sm, &tgt, &enc) {
+                                if best.is_none_or(|b| got.err < b.err) {
+                                    best = Some(got);
+                                }
+                            }
+                        }
+                    }
+                }
+                best.map(|b| (pairs[i0].0 as u32, b.enc))
             })
             .collect();
         out.extend(res.into_iter().flatten());
+    }
+    out
+}
+
+/// A record that fits a pass-3 target cell, with its mean and worst error on the cell's surface samples.
+#[derive(Clone, Copy)]
+struct Judged {
+    err: f64,
+    worst: f64,
+    enc: [u8; BYTES],
+}
+
+/// Pass 4: each corner a record holds goes to the cell it lies in. That cell's own samples can miss a sliver of the
+/// third face, so its fit settled for two planes or none. The corner's record, moved there, replaces that where it
+/// reads the surface points round the corner better by half. `all` is (cell id, record), sorted by id.
+fn settle_corners(
+    st: &Shape<'_>,
+    cx: &Ctx<'_>,
+    a: &EdgeArgs,
+    l0: &[[i64; 3]],
+    g3: &[V3],
+    all: &mut Vec<(u32, [u8; BYTES])>,
+) {
+    let cell = cx.cell;
+    let nbr = neigh26();
+    // (target id, its centre, the moved record, the corner)
+    let mut todo: Vec<(u32, V3, [u8; BYTES], V3)> = Vec::new();
+    for (id, rec) in all.iter() {
+        if rec[0] & 3 != 3 || !three_faces(rec) {
+            continue;
+        }
+        let (b, lc) = ((id / 512) as usize, (id % 512) as i64);
+        let at = [
+            l0[b][0] * BRICK + (lc & 7),
+            l0[b][1] * BRICK + (lc >> 3 & 7),
+            l0[b][2] * BRICK + (lc >> 6),
+        ];
+        let mut n = [[0.0; 3]; 3];
+        let mut o = [0.0; 3];
+        for c in 0..PLANES {
+            let d = oct_decode([rec[1 + 3 * c], rec[2 + 3 * c]]);
+            n[c] = [d[0] as f64, d[1] as f64, d[2] as f64];
+            o[c] = (rec[3 + 3 * c] as f64 - 128.0) / 127.0 * RANGE;
+        }
+        let (x, det) = solve3(n, o);
+        if det.abs() < 1e-3 {
+            continue;
+        }
+        for off in &nbr {
+            // the corner lies in the cell `off` away (or on its face: both sides hold it)
+            if !(0..3).all(|k| (x[k] - off[k] as f64).abs() <= 0.52) {
+                continue;
+            }
+            let t = [at[0] + off[0], at[1] + off[1], at[2] + off[2]];
+            let (row, _) = st
+                .ix
+                .find(st.top0, st.dims, 0, [t[0] >> 3, t[1] >> 3, t[2] >> 3]);
+            if row == crate::bricks::NONE {
+                continue;
+            }
+            let tid = row * 512 + (((t[2] & 7) * 64 + (t[1] & 7) * 8 + (t[0] & 7)) as u32);
+            if let Ok(i) = all.binary_search_by_key(&tid, |r| r.0) {
+                if all[i].1[0] & 3 == 3 {
+                    continue;
+                }
+            }
+            let mut enc = *rec;
+            if !(0..PLANES).all(|c| match moved_plane(rec, c, *off) {
+                Some(p) => {
+                    enc[1 + 3 * c..4 + 3 * c].copy_from_slice(&p);
+                    true
+                }
+                None => false,
+            }) {
+                continue;
+            }
+            let mut ctr = [0.0; 3];
+            let mut corner = [0.0; 3];
+            for k in 0..3 {
+                ctr[k] = cx.origin[k] + (t[k] as f64 + 0.5) * cell;
+                corner[k] = cx.origin[k] + (at[k] as f64 + 0.5 + x[k]) * cell;
+            }
+            todo.push((tid, ctr, enc, corner));
+        }
+    }
+    if todo.is_empty() {
+        return;
+    }
+    // the surface round each corner: a grid 0.4 cell wide, projected
+    let mut p: Vec<V3> = Vec::with_capacity(todo.len() * g3.len());
+    for (_, _, _, c) in &todo {
+        p.extend(g3.iter().map(|g| {
+            let w = 0.8 * cell;
+            [c[0] + g[0] * w, c[1] + g[1] * w, c[2] + g[2] * w]
+        }));
+    }
+    for _ in 0..2 {
+        let (n, _) = cx.grad(&p);
+        let d = cx.dist(&p);
+        for (q, (n, d)) in p.iter_mut().zip(n.iter().zip(&d)) {
+            *q = [q[0] - d * n[0], q[1] - d * n[1], q[2] - d * n[2]];
+        }
+    }
+    let on = cx.dist(&p);
+    // and the target cell's own corners: a second edge near by must not be read by this corner's planes
+    let half = |ctr: &V3, i: usize| -> V3 {
+        let o = c8(i);
+        std::array::from_fn(|k| ctr[k] + (o[k] as f64 - 0.5) * cell)
+    };
+    let ends: Vec<V3> = todo
+        .iter()
+        .flat_map(|(_, ctr, _, _)| (0..8).map(move |i| half(ctr, i)))
+        .collect();
+    let ends_d = cx.dist(&ends);
+    let mut best: Vec<(u32, f64, [u8; BYTES])> = Vec::new();
+    for (i, (tid, ctr, enc, _)) in todo.iter().enumerate() {
+        if !(0..8).all(|k| {
+            let r = sub(ends[8 * i + k], *ctr);
+            let r = [r[0] as f32, r[1] as f32, r[2] as f32];
+            corner_agrees(edge_distance(enc, r, cell), ends_d[8 * i + k], cell)
+        }) {
+            continue;
+        }
+        let own = all
+            .binary_search_by_key(tid, |r| r.0)
+            .ok()
+            .map(|j| all[j].1);
+        let (mut was, mut now, mut worst, mut m) = (0.0, 0.0, 0.0f64, 0);
+        for j in i * g3.len()..(i + 1) * g3.len() {
+            let r = sub(p[j], *ctr);
+            if on[j].abs() > 0.02 * cell || r.iter().any(|x| x.abs() > 0.5 * cell) {
+                continue;
+            }
+            let r = [r[0] as f32, r[1] as f32, r[2] as f32];
+            let e = edge_distance(enc, r, cell).abs() as f64;
+            was += match &own {
+                Some(o) => edge_distance(o, r, cell).abs() as f64,
+                None => st.level(p[j], 0, a.far).abs() as f64,
+            };
+            now += e;
+            worst = maxd(worst, e);
+            m += 1;
+        }
+        if m > 0 && worst < 0.1 * cell && now < 0.5 * was {
+            best.push((*tid, now / m as f64, *enc));
+        }
+    }
+    best.sort_by(|x, y| x.0.cmp(&y.0).then(x.1.total_cmp(&y.1)));
+    best.dedup_by_key(|x| x.0);
+    for (tid, _, enc) in best {
+        match all.binary_search_by_key(&tid, |r| r.0) {
+            Ok(i) => all[i].1 = enc,
+            Err(i) => all.insert(i, (tid, enc)),
+        }
+    }
+}
+
+/// Plane `c` of a record moved by `off` cells: its normal and offset (cells), None past the offset's range.
+fn moved_plane(rec: &[u8; BYTES], c: usize, off: [i64; 3]) -> Option<[u8; 3]> {
+    let d = oct_decode([rec[1 + 3 * c], rec[2 + 3 * c]]);
+    let n = [d[0] as f64, d[1] as f64, d[2] as f64];
+    let o = (rec[3 + 3 * c] as f64 - 128.0) / 127.0 * RANGE
+        - dot3(n, [off[0] as f64, off[1] as f64, off[2] as f64]);
+    let q = (o / RANGE * 127.0).round_ties_even() + 128.0;
+    (1.0..=255.0)
+        .contains(&q)
+        .then_some([rec[1 + 3 * c], rec[2 + 3 * c], q as u8])
+}
+
+/// The planes neighbours' records hold, moved to the target cell, where they are exactly three different ones (as a
+/// record's plane bytes with an empty header).
+fn three_planes(near: &[(&[u8; BYTES], [i64; 3])]) -> Option<[u8; BYTES]> {
+    let mut got: Vec<[u8; 3]> = Vec::new();
+    for (rec, off) in near {
+        for c in 0..(rec[0] & 3) as usize {
+            let Some(p) = moved_plane(rec, c, *off) else {
+                continue;
+            };
+            let n = oct_decode([p[0], p[1]]);
+            let same = |q: &[u8; 3]| {
+                dot3f(oct_decode([q[0], q[1]]), n) > 0.999
+                    && (q[2] as i32 - p[2] as i32).abs() <= SAME_STEPS
+            };
+            if !got.iter().any(same) {
+                if got.len() == PLANES {
+                    return None;
+                }
+                got.push(p);
+            }
+        }
+    }
+    if got.len() < PLANES {
+        return None;
+    }
+    let mut enc = [0u8; BYTES];
+    for (c, p) in got.iter().enumerate() {
+        enc[1 + 3 * c..4 + 3 * c].copy_from_slice(p);
+    }
+    Some(enc)
+}
+
+/// Whether a record's three planes are three faces, not two tangent planes of one curved face.
+fn three_faces(planes: &[u8; BYTES]) -> bool {
+    let n = |c: usize| oct_decode([planes[1 + 3 * c], planes[2 + 3 * c]]);
+    [(0, 1), (0, 2), (1, 2)]
+        .iter()
+        .all(|&(i, j)| dot3f(n(i), n(j)) < FACE_COS)
+}
+
+/// Every way three planes meet: their max or min, and the saddles (each plane in turn against the other two).
+fn three_ways(planes: &[u8; BYTES]) -> Vec<[u8; BYTES]> {
+    let mut out = Vec::with_capacity(8);
+    for op in [0u8, 4] {
+        let mut e = *planes;
+        e[0] = 3 | op;
+        out.push(e);
+    }
+    if !three_faces(planes) {
+        return out;
+    }
+    for k in 0..PLANES {
+        for op in [0u8, 4] {
+            let mut e = *planes;
+            e[0] = 3 | op | SADDLE;
+            for c in 0..3 {
+                e.swap(1 + c, 1 + 3 * k + c);
+            }
+            out.push(e);
+        }
     }
     out
 }
@@ -1058,23 +1346,11 @@ fn borrow_one(
     t: &Target<'_>,
     src: &[u8; BYTES],
     off: [i64; 3],
-) -> Option<(f64, [u8; BYTES])> {
+) -> Option<Judged> {
     let mut enc = *src;
-    let offf = [off[0] as f64, off[1] as f64, off[2] as f64];
     let cnt = (enc[0] & 3) as usize;
-    let mut qok = true;
-    for c in 0..PLANES {
-        let d = oct_decode([enc[1 + 3 * c], enc[2 + 3 * c]]);
-        let nc = [d[0] as f64, d[1] as f64, d[2] as f64];
-        let oc = (enc[3 + 3 * c] as f64 - 128.0) / 127.0 * RANGE - dot3(nc, offf);
-        let q = (oc / RANGE * 127.0).round_ties_even() + 128.0;
-        if cnt > c {
-            qok &= (1.0..=255.0).contains(&q);
-            enc[3 + 3 * c] = q.clamp(1.0, 255.0) as u8;
-        }
-    }
-    if !qok {
-        return None;
+    for c in 0..cnt {
+        enc[3 + 3 * c] = moved_plane(src, c, off)?[2];
     }
     let full = judge(st, cell, sm, t, &enc);
     // a corner's record where only one of its creases runs through the cell becomes that crease's two planes
@@ -1084,6 +1360,9 @@ fn borrow_one(
         let keep = [if k == 0 { 1 } else { 0 }, if k == 2 { 1 } else { 2 }];
         let mut red = [0u8; BYTES];
         red[0] = 2 | (enc[0] & 4);
+        if enc[0] & SADDLE != 0 && k == 0 {
+            red[0] ^= 4; // a saddle's planes 1 and 2 meet the other way round
+        }
         for (c, &kp) in keep.iter().enumerate() {
             red[1 + 3 * c..4 + 3 * c].copy_from_slice(&enc[1 + 3 * kp..4 + 3 * kp]);
         }
@@ -1098,6 +1377,14 @@ fn borrow_one(
     full
 }
 
+/// Whether a record's distance `cd` at a cell corner fits the shape's own `v` there: the same side, about as far.
+fn corner_agrees(cd: f32, v: f64, cell: f64) -> bool {
+    let (ac, av) = (cd.abs() as f64, v.abs());
+    (av < 0.1 * cell || ((cd < 0.0) == (v < 0.0)))
+        && ac > av - 0.2 * cell
+        && ac < 3f64.sqrt() * av + 0.2 * cell
+}
+
 /// A moved record judged in the target cell: its mean error on the target's surface samples where it fits.
 #[allow(clippy::needless_range_loop)]
 fn judge(
@@ -1106,7 +1393,7 @@ fn judge(
     sm: &Samples,
     t: &Target<'_>,
     enc: &[u8; BYTES],
-) -> Option<(f64, [u8; BYTES])> {
+) -> Option<Judged> {
     let enc = *enc;
     let (r, base, vals) = (t.r, t.base, t.vals);
     let ctr = sm.ctr[r];
@@ -1133,13 +1420,7 @@ fn judge(
         for k in 0..3 {
             rel[k] = (st.origin[k] + ((base[k] + o[k]) as f64) * cell - ctr[k]) as f32;
         }
-        let cd = edge_distance(&enc, rel, cell);
-        let v = vals[i];
-        let (ac, av) = (cd.abs() as f64, v.abs());
-        let ok = (av < 0.1 * cell || ((cd < 0.0) == (v < 0.0)))
-            && ac > av - 0.2 * cell
-            && ac < 3f64.sqrt() * av + 0.2 * cell;
-        if !ok {
+        if !corner_agrees(edge_distance(&enc, rel, cell), vals[i], cell) {
             return None;
         }
     }
@@ -1159,7 +1440,11 @@ fn judge(
     {
         return None;
     }
-    Some((err, enc))
+    Some(Judged {
+        err,
+        worst: wst,
+        enc,
+    })
 }
 
 /// find_edges._better_off_surface for one record: whether it reads the source better than trilinear by half on
@@ -1298,43 +1583,36 @@ fn fit(
             r
         })
         .collect();
-    let mut errs = [0.0; 2];
-    let mut worst = [0.0; 2];
-    let mut cds = [[0f32; 8]; 2];
-    let mut score = [0.0; 2];
-    for op in 0..2usize {
-        let mut e = enc;
-        e[0] |= (op as u8) << 2;
+    let tries = if third {
+        three_ways(&enc)
+    } else {
+        let mut min = enc;
+        min[0] |= 4;
+        vec![enc, min]
+    };
+    let mut best: Option<(f64, f64, f64, [f32; 8])> = None;
+    for e in tries {
         let aw: Vec<f64> = (0..NS)
             .map(|j| (edge_distance(&e, rel[j], cell).abs() as f64) * gw[j])
             .collect();
-        errs[op] = seq_sum(aw.iter().copied()) / ng;
-        let mut wm = aw[0];
-        for &x in &aw[1..] {
-            wm = if wm.is_nan() || x.is_nan() {
-                f64::NAN
-            } else if x > wm {
-                x
-            } else {
-                wm
-            };
-        }
-        worst[op] = wm;
+        let err = seq_sum(aw.iter().copied()) / ng;
+        let wst = aw[1..].iter().fold(aw[0], |m, &x| npmax(m, x));
+        let mut cd = [0f32; 8];
         let mut wrong = 0i64;
         for i in 0..8 {
-            cds[op][i] = edge_distance(&e, crel[i], cell);
-            if ((cds[op][i] < 0.0) != (vals[i] < 0.0)) && vals[i].abs() >= 0.1 * cell {
+            cd[i] = edge_distance(&e, crel[i], cell);
+            if ((cd[i] < 0.0) != (vals[i] < 0.0)) && vals[i].abs() >= 0.1 * cell {
                 wrong += 1;
             }
         }
-        score[op] = errs[op] + wrong as f64 * cell;
+        let score = err + wrong as f64 * cell;
+        if best.is_none_or(|b| score < b.0) {
+            best = Some((score, err, wst, cd));
+            enc = e;
+        }
     }
-    let use_min = score[1] < score[0];
-    enc[0] |= (use_min as u8) << 2;
-    let u = use_min as usize;
-    let (err, wst) = (errs[u], worst[u]);
+    let (_, err, wst, cd) = best?;
     let etri = seq_sum((0..NS).map(|j| (st.level(p[j], 0, a.far).abs() as f64) * gw[j])) / ng;
-    let cd = cds[u];
     let mut agree = true;
     for i in 0..8 {
         let v = vals[i];
@@ -1490,6 +1768,40 @@ mod tests {
         assert!(median(&[1.0, f64::NAN]).is_nan());
         assert_eq!(argmin(&[2.0, 1.0, 1.0]), 1);
         assert_eq!(argmax(&[1.0, f64::NAN, 3.0]), 1);
+    }
+
+    /// A right-angled pocket corner: on the axes' far side of each piece the distance is the known one.
+    #[test]
+    fn saddle_corner_distance_is_exact() {
+        let mut pl = [0u8; BYTES];
+        // max(z, min(x, y)): a block under z = 0 without the quarter x > 0, y > 0
+        for (k, n) in [[0.0, 0.0, 1.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]]
+            .iter()
+            .enumerate()
+        {
+            let q = oct_encode(*n);
+            pl[1 + 3 * k..4 + 3 * k].copy_from_slice(&[q[0], q[1], 128]);
+        }
+        let r2 = 2f32.sqrt();
+        for (p, d) in [
+            ([-0.3, -0.3, 0.2], 0.2),
+            ([-0.3, -0.3, -0.2], -0.2),
+            ([-0.1, -0.1, -0.4], -0.1 * r2), // inside, nearest the concave edge of the pocket
+            ([0.1, 0.3, -0.4], 0.1),         // in the pocket, nearest a wall
+            ([0.3, 0.3, 0.3], 0.3 * r2),     // over the pocket, nearest a rim
+            ([0.2, -0.3, 0.1], 0.1),
+        ] {
+            pl[0] = 3 | SADDLE;
+            assert!((edge_distance(&pl, p, 1.0) - d).abs() < 1e-5, "{p:?}");
+            let mut inv = pl; // the complement: every normal turned, min for max
+            inv[0] |= 4;
+            for k in 0..3 {
+                let n = oct_decode([pl[1 + 3 * k], pl[2 + 3 * k]]);
+                let q = oct_encode([-n[0] as f64, -n[1] as f64, -n[2] as f64]);
+                inv[1 + 3 * k..3 + 3 * k].copy_from_slice(&q);
+            }
+            assert!((edge_distance(&inv, p, 1.0) + d).abs() < 1e-5, "{p:?}");
+        }
     }
 
     #[test]

@@ -56,7 +56,7 @@ def rest(app, w):
 
 def lined(w) -> int:
     """How many pixels of the view have the outline's colour."""
-    from orrunfx.app.stage.glass import colour
+    from orrunfx.app.stage.paint import colour
     from orrunfx.app.theme import TOKENS
 
     c = colour(str(TOKENS["sel.outline"]))

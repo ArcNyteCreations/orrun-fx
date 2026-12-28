@@ -13,17 +13,19 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
 
 from ..character import breath as B
-from .pose_page import _button, _faint, _head
+from .pose_page import _button, _faint
+from .slider_field import NumberBox
 from .stage import dialogs as DLG
 from .theme import TOKENS
+from .widgets import box_up, section_head
 
 BEFORE, AFTER = 4.0, 10.0  # [s] of the picture
 HOLD = 3.0  # [s] a new held breath lasts
 # dial -> (label, tip, slider units for 1)
 KEYED = {"speed": ("Speed", "How often they breathe, beside what the effort asks for", 100), "depth": ("Depth", "How deep each breath is", 100),
-         "chest": ("Belly or chest", "Left: all in the belly. Middle: as people do. Right: all in the chest", 100)}  # fmt: skip
-PLAIN = {"uneven": ("Unevenness", "How much one breath differs from the next", 100), "body": ("Shows on the body", "How far ribs, belly and shoulders move", 100),
-         "face": ("Shows on the face", "How far the mouth opens and the nostrils flare when they breathe hard", 100)}  # fmt: skip
+         "chest": ("Belly or Chest", "-100%: all in the belly. 0: as people do. 100%: all in the chest", 100)}  # fmt: skip
+PLAIN = {"uneven": ("Unevenness", "How much one breath differs from the next", 100), "body": ("Body Movement", "How far ribs, belly and shoulders move", 100),
+         "face": ("Face Movement", "How far the mouth opens and the nostrils flare when they breathe hard", 100)}  # fmt: skip
 
 
 class Lungs(QWidget):
@@ -73,7 +75,7 @@ class Lungs(QWidget):
         p.drawLine(QPointF(x(self.now), 0), QPointF(x(self.now), h))
 
 
-class BreathWindow(DLG.GlassDialog):
+class BreathWindow(DLG.StageDialog):
     def __init__(self, win):
         super().__init__(win, "pose_hlt")
         self.win = win
@@ -83,7 +85,7 @@ class BreathWindow(DLG.GlassDialog):
         self.name: str | None = None
         self.got: dict = {}
         self.sliders: dict[str, QSlider] = {}
-        self.values: dict[str, QLabel] = {}
+        self.values: dict[str, NumberBox] = {}
         self.keys: dict[str, Any] = {}
         self._build()
         self.resize(560, 640)
@@ -99,8 +101,8 @@ class BreathWindow(DLG.GlassDialog):
         lay.addWidget(self.page, 1)
         v = QVBoxLayout(self.page)
         v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(8)
-        self.on = QCheckBox("Breathes")
+        v.setSpacing(4)
+        self.on = QCheckBox("Breathing")
         self.on.setObjectName("breath_on")
         self.on.setToolTip("Ribs, belly, shoulders, muscles, fat and clothes move with every breath, on top of any pose or motion")
         self.on.clicked.connect(lambda x: self._send(on=bool(x)))
@@ -113,7 +115,7 @@ class BreathWindow(DLG.GlassDialog):
         v.addLayout(row)
         self.lungs = Lungs()
         v.addWidget(self.lungs)
-        v.addWidget(_head("How hard they breathe"))
+        v.addWidget(section_head("Exertion"))
         g = QGridLayout()
         g.setColumnStretch(1, 1)
         g.setHorizontalSpacing(8)
@@ -128,7 +130,7 @@ class BreathWindow(DLG.GlassDialog):
         row.addStretch(1)
         v.addLayout(row)
         row = QHBoxLayout()
-        self.running = QCheckBox("Running tires them")
+        self.running = QCheckBox("Exertion from Running")
         self.running.setObjectName("breath_running")
         self.running.setToolTip("How fast and how long they have been going raises the effort by itself, and standing still brings it down again")
         self.running.clicked.connect(lambda x: self._send(running=bool(x)))
@@ -136,22 +138,22 @@ class BreathWindow(DLG.GlassDialog):
         row.addSpacing(12)
         g = QGridLayout()
         g.setColumnStretch(1, 1)
-        self._row(g, 0, "tiring", "How soon", "Left: as in life, about a minute of running. Right: within seconds, for a short shot", 0, 100)
+        self._row(g, 0, "tiring", "Rate", "Left: as in life, about a minute of running. Right: within seconds, for a short shot", 0, 100)
         row.addLayout(g, 1)
         v.addLayout(row)
-        v.addWidget(_head("At the playhead"))
+        v.addWidget(section_head("At Current Frame"))
         row = QHBoxLayout()
         row.setSpacing(4)
-        self.hold_full = _button("Hold breath", f"They breathe in and hold it from here, for {HOLD:g} seconds", lambda: self._mark("full"), "breath_hold")
-        self.hold_empty = _button("Hold, lungs empty", f"They breathe out and wait from here, for {HOLD:g} seconds", lambda: self._mark("empty"), "breath_hold_empty")
-        self.sigh = _button("Sigh", "One deep breath, let go slowly", lambda: self._mark("sigh"), "breath_sigh")
-        self.end = _button("Hold until here", "The held breath before the playhead lasts until the playhead", self._until, "breath_until")
-        self.off = _button("Take off", "Take the held breath or the sigh at the playhead away", self._take_off, "breath_take_off")
+        self.hold_full = _button("Hold Breath", f"They breathe in and hold it from here, for {HOLD:g} seconds", lambda: self._mark("full"), "breath_hold")
+        self.hold_empty = _button("Hold Breath (Empty Lungs)", f"They breathe out and wait from here, for {HOLD:g} seconds", lambda: self._mark("empty"), "breath_hold_empty")
+        self.sigh = _button("Sigh", "One deep breath, released slowly", lambda: self._mark("sigh"), "breath_sigh")
+        self.end = _button("Hold to Current Frame", "The held breath before the playhead lasts until the playhead", self._until, "breath_until")
+        self.off = _button("Remove", "Take the held breath or the sigh at the playhead away", self._take_off, "breath_take_off")
         for b in (self.hold_full, self.hold_empty, self.sigh, self.end, self.off):
             row.addWidget(b)
         row.addStretch(1)
         v.addLayout(row)
-        v.addWidget(_head("The way they breathe"))
+        v.addWidget(section_head("Breathing Style"))
         g = QGridLayout()
         g.setColumnStretch(1, 1)
         g.setHorizontalSpacing(8)
@@ -159,16 +161,17 @@ class BreathWindow(DLG.GlassDialog):
             _usual, lo, hi = {**B.DIALS, **B.PLAIN}[k]
             self._row(g, i, k, label, tip, round(lo * n), round(hi * n), key=k in KEYED)
         v.addLayout(g)
-        self.hands = QCheckBox("Hands rest on something")
+        self.hands = QCheckBox("Hands Resting")
         self.hands.setObjectName("breath_hands")
         self.hands.setToolTip("The hands stay where they are while the shoulders rise: hands on knees, on a wall, on a table")
         self.hands.clicked.connect(lambda x: self._send(hands=bool(x)))
         row = QHBoxLayout()
         row.addWidget(self.hands)
         row.addStretch(1)
-        row.addWidget(_button("As usual", "Speed, depth and the rest back to a usual person's", self._usual, "breath_usual"))
+        row.addWidget(_button("Reset", "Speed, depth and the rest back to a usual person's", self._usual, "breath_usual"))
         v.addLayout(row)
         v.addStretch(1)
+        box_up(v)
 
     def _row(self, g: QGridLayout, i: int, k: str, label: str, tip: str, lo: int, hi: int, key: bool = False) -> None:
         g.addWidget(QLabel(label), i, 0)
@@ -181,8 +184,7 @@ class BreathWindow(DLG.GlassDialog):
         s.sliderReleased.connect(lambda: self._send(**{k: self._value(k)}))
         g.addWidget(s, i, 1)
         self.sliders[k] = s
-        n = self.values[k] = QLabel()
-        n.setMinimumWidth(64)
+        n = self.values[k] = NumberBox(s, lambda v: self._ticks(k, v), width=84)
         g.addWidget(n, i, 2)
         if key:
             b = self.keys[k] = _button("Key", f"Key {label.lower()} at the playhead, so that it changes through the shot", lambda _on=False: self._key(k), f"breath_key_{k}", False)
@@ -193,13 +195,18 @@ class BreathWindow(DLG.GlassDialog):
         x = self.sliders[k].value() / 100
         return float(np.exp(x * np.log(20.0))) if k == "tiring" else x
 
+    @staticmethod
+    def _ticks(k: str, v: float) -> float:
+        """The slider's value for a typed number: a share in percent, or how many times the usual."""
+        return v if k in ("uneven", "effort", "chest") else 100 * (np.log(max(v, 1e-6)) / np.log(20.0) if k == "tiring" else v)
+
     def _text(self, k: str) -> str:
         v = self._value(k)
         if k == "effort":
             return B.word(v)
         if k == "chest":
-            return "Usual" if abs(v) < 0.005 else f"{abs(v):.0%} {'chest' if v > 0 else 'belly'}"
-        return f"{v:.0%}" if k == "uneven" else "Usual" if abs(v - 1) < 0.005 else f"{v:.2g} times"
+            return f"{v:+.0%}" if abs(v) >= 0.005 else "0%"  # signed, so that typing over it means what it shows
+        return f"{v:.0%}" if k == "uneven" else "Default" if abs(v - 1) < 0.005 else f"{v:.2g} times"
 
     def _slid(self, k: str) -> None:
         self.values[k].setText(self._text(k))
@@ -269,7 +276,7 @@ class BreathWindow(DLG.GlassDialog):
             self.note.setText("Pick a person to set how they breathe.")
         self.page.setVisible(c is not None)
         self.note.setVisible(c is None)
-        self.setWindowTitle(f"{self.name}: breathing" if c is not None else "Breathing")
+        self.setWindowTitle(f"{self.name}: Breathing" if c is not None else "Breathing")
         if c is None:
             return
         got, s = self.got, self.got["settings"]

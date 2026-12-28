@@ -155,7 +155,7 @@ class ChainCommands:
             except (TypeError, ValueError):
                 v = np.full(3, np.nan)
             if not np.isfinite(v).all() or np.abs(v).max() > 1e5:
-                raise _err("to and by are three numbers, in metres")
+                raise _err("to and by are three numbers, in meters")
             if to is not None:
                 v = v - M[:3, 3] - M[:3, :3] @ ln.handles(pull)[point - 1]
             want = pull[point - 1] + ln.turn.T @ M[:3, :3].T @ v

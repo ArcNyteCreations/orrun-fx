@@ -44,32 +44,32 @@ MOON_FIELDS = (
     ("light", "Light", 0.1, 3, "", "How much light it throws on the scene (W/m²): 3 is a full key light, 0 none"),
     ("brightness", "Brightness", 0.1, 2, "", "How bright its face is drawn. The light it throws has its own setting"),
     ("glow", "Glow", 0.05, 2, "", "The soft halo round it"),
-    ("glow_size", "Glow size", 0.5, 2, "°", "How wide the halo is"),
-    ("dark_side", "Dark side", 0.01, 3, "", "How much of the part in shadow shows"),
+    ("glow_size", "Glow Size", 0.5, 2, "°", "How wide the halo is"),
+    ("dark_side", "Dark Side", 0.01, 3, "", "How much of the part in shadow shows"),
     ("contrast", "Contrast", 0.05, 2, "", "How strong the marks on its face are"),
     ("relief", "Relief", 0.05, 2, "", "How deep its craters and hills look along the edge of the shadow"),
     ("roll", "Roll", 5.0, 1, "°", "Turns its whole face round"),
-    ("surface_turn", "Other side", 5.0, 1, "°", "Turns the globe, to show another side of it"),
+    ("surface_turn", "Other Side", 5.0, 1, "°", "Turns the globe, to show another side of it"),
     ("seed", "Variant", 1.0, 0, "", "Another surface of the same kind"),
 )
 STAR_FIELDS = (
     ("density", "Amount", 0.1, 2, "", "How many stars: 1 is a real sky"),
     ("brightness", "Brightness", 0.1, 2, "", "How bright the stars and the milky band are"),
-    ("faintest", "Faintest", 0.5, 1, "", "The faintest star shown: 3 a city, 6 the best the eye does, 8 every one there is"),
-    ("size", "Star size", 0.01, 3, "°", "How wide a star is drawn (never under a pixel)"),
-    ("saturation", "Colour", 0.1, 2, "", "How strong the stars' colours are"),
+    ("faintest", "Magnitude Limit", 0.5, 1, "", "The faintest star shown: 3 a city, 6 the best the eye does, 8 every one there is"),
+    ("size", "Star Size", 0.01, 3, "°", "How wide a star is drawn (never under a pixel)"),
+    ("saturation", "Color", 0.1, 2, "", "How strong the stars' colors are"),
     ("twinkle", "Twinkle", 0.05, 2, "", "How much they flicker"),
     ("haze", "Haze", 0.05, 2, "", "How much the air dims and reddens what is low"),
-    ("turn", "Sky turn", 5.0, 1, "°", "Turns the whole sky round its pole, as the hours do"),
-    ("turn_speed", "Turning", 0.01, 4, "°/s", "How fast the sky turns while the shot plays. The real one does 0.0042"),
+    ("turn", "Sky Rotation", 5.0, 1, "°", "Turns the whole sky round its pole, as the hours do"),
+    ("turn_speed", "Rotation Speed", 0.01, 4, "°/s", "How fast the sky turns while the shot plays. The real one does 0.0042"),
     ("latitude", "Latitude", 1.0, 2, "°", "How high the pole stands: 90 at the north pole, 0 at the equator"),
     ("seed", "Variant", 1.0, 0, "", "Another invented sky"),
 )
 BAND_FIELDS = (
-    ("milky_way", "Milky band", 0.1, 2, "", "How bright the band is; 0 takes it away"),
+    ("milky_way", "Milky Way", 0.1, 2, "", "How bright the band is; 0 takes it away"),
     ("milky_way_dust", "Dust", 0.1, 2, "", "The dark lanes in it"),
-    ("milky_way_tilt", "Band tilt", 5.0, 1, "°", "How steep it stands (an invented sky)"),
-    ("milky_way_turn", "Band turn", 5.0, 1, "°", "Where it crosses the sky (an invented sky)"),
+    ("milky_way_tilt", "Milky Way Tilt", 5.0, 1, "°", "How steep it stands (an invented sky)"),
+    ("milky_way_turn", "Milky Way Rotation", 5.0, 1, "°", "Where it crosses the sky (an invented sky)"),
 )
 
 
@@ -132,7 +132,7 @@ class NightTab(QWidget):
         holder = QWidget()
         v = QVBoxLayout(holder)
         v.setContentsMargins(0, 4, 0, 4)
-        self.on_box = QCheckBox("Night sky")
+        self.on_box = QCheckBox("Night Sky")
         self.on_box.setObjectName("nightOn")
         self.on_box.setToolTip("Stars, a milky band and moons, drawn behind everything on top of the world")
         self.on_box.toggled.connect(lambda on: self._night(enabled=bool(on)))
@@ -198,7 +198,7 @@ class NightTab(QWidget):
         self.name_edit.setObjectName("nightMoonName")
         self.name_edit.editingFinished.connect(self._rename)
         form.addRow("Name", self.name_edit)
-        self.moon_on = QCheckBox("Up")
+        self.moon_on = QCheckBox("Visible")
         self.moon_on.setToolTip("Off hides it and its light, and keeps its settings")
         self.moon_on.toggled.connect(lambda on: self._moon(enabled=bool(on)))
         form.addRow("", self.moon_on)
@@ -210,9 +210,9 @@ class NightTab(QWidget):
         self.surface.setToolTip("What its face looks like. Ours is NASA's map; the others are made up, and Variant gives another")
         self.surface.activated.connect(lambda _i: self._moon(surface=self.surface.currentData()))
         form.addRow("Surface", self.surface)
-        self._colour(form, "moon", "color", "Colour", "The colour of its face", self._moon)
-        self._colour(form, "moon", "color2", "Second colour", "Its darker plains, bands, cracks or lava (not on our Moon)", self._moon)
-        self._colour(form, "moon", "light_color", "Light colour", "The colour of the light it throws on the scene", self._moon)
+        self._colour(form, "moon", "color", "Color", "The color of its face", self._moon)
+        self._colour(form, "moon", "color2", "Second color", "Its darker plains, bands, cracks or lava (not on our Moon)", self._moon)
+        self._colour(form, "moon", "light_color", "Light color", "The color of the light it throws on the scene", self._moon)
         self._rows(form, "moon", MOON_FIELDS, MOON_LIMITS, self._moon)
         p.body_layout.addWidget(self.moon_box)
         return p
@@ -227,17 +227,18 @@ class NightTab(QWidget):
         self.catalog.setObjectName("nightCatalog")
         for k, word in CATALOGS.items():
             self.catalog.addItem(word, k)
-        self.catalog.setMinimumWidth(90)
+        self.catalog.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)  # its longest name needn't fit
+        self.catalog.setMinimumContentsLength(8)
         self.catalog.setToolTip("A sky of your own world, or the stars we see from Earth")
         self.catalog.activated.connect(lambda _i: self._night(catalog=self.catalog.currentData()))
         form.addRow("Sky", self.catalog)
         self._rows(form, "night", STAR_FIELDS + BAND_FIELDS, NIGHT_LIMITS, self._night)
-        self._colour(form, "night", "milky_way_color", "Band colour", "The colour of the milky band", self._night)
-        self.below = QCheckBox("Below horizon")
+        self._colour(form, "night", "milky_way_color", "Milky Way Color", "The color of the milky band", self._night)
+        self.below = QCheckBox("Below Horizon")
         self.below.setToolTip("For a scene in space, or high up: stars and moons are drawn below as well")
         self.below.toggled.connect(lambda on: self._night(below_horizon=bool(on)))
         form.addRow(self.below)
-        self.fade = QCheckBox("Fade by day")
+        self.fade = QCheckBox("Fade in Daylight")
         self.fade.setToolTip("Stars go out as a physical sky's sun comes up")
         self.fade.toggled.connect(lambda on: self._night(fade_in_daylight=bool(on)))
         form.addRow(self.fade)
@@ -247,7 +248,7 @@ class NightTab(QWidget):
     def _place(self) -> PropPanel:
         from .lighting_panel import _spin
 
-        p = PropPanel("Real Sky", open_=False)
+        p = PropPanel("Time and Place", open_=False)
         form = _form()
         self.lat = _spin(-90.0, 90.0, 1.0, 3, "°", "North is positive")
         self.lon = _spin(-180.0, 180.0, 1.0, 3, "°", "East is positive")
@@ -261,7 +262,7 @@ class NightTab(QWidget):
         for word, w in (("Latitude", self.lat), ("Longitude", self.lon), ("Date", self.date), ("Clock", self.time), ("Ahead of UTC", self.zone)):
             w.setAccessibleName(word)
             form.addRow(word, w)
-        self.place_btn = QPushButton("Set This Sky")
+        self.place_btn = QPushButton("Apply Sky")
         self.place_btn.setObjectName("nightPlace")
         self.place_btn.setToolTip("The sun, the Moon with its phase, and the stars as they stand there at that moment.\n"
                                   "It replaces the look's lamps and sweep the first time")

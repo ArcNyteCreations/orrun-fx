@@ -294,7 +294,7 @@ class CutMode(QObject):
             return
         self._end()
         self.view.overlay_field = self._part  # at once: the next shape is drawn on the part, not on the preview
-        self.win.status_left.setText("Cut given up")
+        self.win.status_left.setText("Knife canceled")
         self.win._refresh_flags()
 
     def scene_changed(self) -> None:

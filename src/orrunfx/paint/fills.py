@@ -129,7 +129,7 @@ def text_image(t: dict) -> str:
     if not 8 <= size <= 1024:
         raise ValueError("size_px must be 8 to 1024")
     _qt_app()  # fonts need one: without it Qt ends the process
-    font = QFont(str(t.get("font", "Rajdhani")))
+    font = QFont(str(t.get("font", "Inter")))
     font.setPixelSize(size)
     fm = QFontMetrics(font)
     lines = words.split("\n")
@@ -169,7 +169,7 @@ def evaluate(samples, ch: str, spec: dict) -> tuple[np.ndarray, np.ndarray | Non
         img = _image(q["image"])
         scale = float(q.get("scale", 0.5))
         if not scale > 0:
-            raise ValueError("triplanar scale (metres a tile) must be above 0")
+            raise ValueError("triplanar scale (meters a tile) must be above 0")
         sharp = float(q.get("sharpness", 4.0))
         off = _vec(q.get("offset"), "offset", (0.0, 0.0, 0.0))
         w = np.abs(N) ** sharp

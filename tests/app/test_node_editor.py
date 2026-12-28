@@ -138,8 +138,7 @@ def browse(menu):
     out = []
     for a in menu.actions():
         if a.menu() is not None:
-            out.append(a.text().split("   ")[0])
-            out += [b.text() for b in a.menu().actions()]
+            out += [a.text(), *browse(a.menu())]
         elif a.isVisible() and a.text():
             out.append(a.text())
     return out
@@ -153,9 +152,13 @@ def test_add_menu_lists_every_node_type(view, engine):
     view.addRequested.connect(lambda t, pos: asked.append((t, pos)))
     menu = view.add_menu(QPointF(120, 40))
     titles = browse(menu)
-    assert titles.index("Objects") < titles.index("Array") < titles.index("Rigid Solver") < titles.index("Output")
-    sub = next(a.menu() for a in menu.actions() if a.menu() is not None and "Array" in browse(a.menu()))
-    next(a for a in sub.actions() if a.text() == "Array").trigger()
+    assert {t["label"] for k, t in view.node_types.items() if k in ("array", "rigid_solver", "output")} <= set(titles)
+
+    def find(m):
+        return next((hit for a in m.actions() if a.menu() is not None for hit in [next((b for b in a.menu().actions() if b.text() == "Array Objects"), None)
+                     or find(a.menu())] if hit is not None), None)
+
+    find(menu).trigger()
     spot = view.free_spot(QPointF(120, 40))
     assert asked == [("array", [round(v) for v in to_graph(spot)])]  # graph units (the editor spreads them)
 

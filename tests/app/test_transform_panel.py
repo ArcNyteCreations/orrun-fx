@@ -55,7 +55,7 @@ def test_a_shape_is_placed_by_typing(app, win):
     assert now["location"] == pytest.approx([2.0, *at["location"][1:]]) and now["rotation"] == pytest.approx([0, 0, 30.0])
     assert now["scale"] == pytest.approx([2.0] * 3)
     lo, hi = w.engine.field(w.ops.end(key)).bounds()
-    assert 0.5 * (lo[0] + hi[0]) == pytest.approx(2.0, abs=0.05), "it turned and grew about its own centre"
+    assert 0.5 * (lo[0] + hi[0]) == pytest.approx(2.0, abs=0.05), "it turned and grew about its own center"
     assert w.ops.current() == (key, True), "it stays picked"
     # its own size is under the Transform, though a transform step now ends its chain
     size = next(k for k in w._lens_spins if k[1] == "size" and k[2] == "x")
@@ -181,7 +181,8 @@ def test_the_render_panel_starts_a_render_and_says_where_it_went(app, win, monke
     app.processEvents()
     began = []
     monkeypatch.setattr(w._final(), "start", lambda frames=None: began.append(w.engine.scene.render.width) or True)
-    p.width_box.setValue(640)  # typed, not applied: Render uses it
+    p.form.rows["width"].editor.setValue(640)
+    p.form.rows["width"].editor.editingFinished.emit()  # as Return or the click on Render does
     p.box.image.click()
     assert began == [640]
     w._final().jobs, w._final().spp = [{"frame": 1}, {"frame": 2}], 10
@@ -210,7 +211,7 @@ def test_search_offers_shapes_first_and_every_node(app, win):
     from orrunfx.app.palette import rank
 
     entries = win.palette_entries()
-    assert "Add array node" in {e.title for e in entries}
+    assert "Add array objects node" in {e.title for e in entries}
     for typed, first in (("cube", "Add cube"), ("sphere", "Add sphere"), ("add plane", "Add plane"), ("torus", "Add torus")):
         assert (rank(typed, entries)[0].title, rank(typed, entries)[0].category) == (first, "Shape")
     assert any(e.title == "Add sphere" for e in rank("ball", entries))

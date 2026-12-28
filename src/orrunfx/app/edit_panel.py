@@ -19,7 +19,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QVBoxLayo
 
 from .. import lengths
 from ..core.params import ParamSpec
-from .stage.components import GlassFrame, StageButton, ui_font
+from .stage.components import PanelFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
 from .theme import TOKENS
 
@@ -27,8 +27,8 @@ GLYPH = {"ok": "✓", "moved": "↷", "red": "✕", "blocked": "⊘", "off": "�
 STATE_COLOUR = {"ok": "text.dim", "moved": "state.warning", "red": "state.error", "blocked": "state.error",
                 "off": "text.faint", "rolled back": "text.faint"}  # fmt: skip
 OP_WORDS = {"move": "Move", "rotate": "Rotate", "scale": "Scale", "extrude": "Extrude", "inset": "Inset",
-            "bevel": "Bevel", "loopcut": "Loop cut", "rip": "Rip", "fill": "Grid fill", "delete": "Delete",
-            "cage": "Cage", "knife": "Knife", "bridge": "Bridge", "slide": "Edge slide", "merge": "Merge",
+            "bevel": "Bevel", "loopcut": "Loop Cut", "rip": "Rip", "fill": "Grid Fill", "delete": "Delete",
+            "cage": "Cage", "knife": "Knife", "bridge": "Bridge", "slide": "Edge Slide", "merge": "Merge",
             "dissolve": "Dissolve", "spin": "Spin", "crease": "Crease"}  # fmt: skip
 # the value each op's scrub field shows: (label, unit, factor from the stored value, spec)
 VALUE = {
@@ -53,21 +53,18 @@ def _short(name: str, most: int = 22) -> str:
     return name if len(name) <= most else name[: most // 2 - 1] + "…" + name[-(most // 2 - 1):]
 
 
-class EditPanel(GlassFrame):
+class EditPanel(PanelFrame):
     """The Edit mode box. ``sync()`` re-reads the mode's selection and the node's ops and places the box."""
 
     def __init__(self, viewport: QWidget, mode, stage=None):
-        super().__init__("chrome", viewport)
+        super().__init__(viewport)
         self.setObjectName("stageEditModeBox")
         self.setFixedWidth(BOX_W + 40)
         self.viewport = viewport
         self.mode = mode
         self.stage = stage
-        if stage is not None:
-            self.backdrop = stage.backdrop
-            stage.backdrop.panels.append(self)
         lay = QVBoxLayout(self)
-        rim = int(TOKENS["rim.width"]) + 3
+        rim = int(TOKENS["space.2"])
         lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
         lay.setSpacing(int(TOKENS["space.1"]))
         head = QHBoxLayout()

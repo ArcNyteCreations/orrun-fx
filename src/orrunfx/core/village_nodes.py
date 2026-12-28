@@ -32,9 +32,9 @@ from .value_geo_nodes import GEO, geo_node
 SETTLEMENT, BUILDINGS, VILLAGE, STYLE = Socket("people", "settlement"), Socket("buildings", "buildings"), Socket("village", "village"), Socket("style", "building_style")
 TERRAIN = Socket("terrain", "terrain")
 AGE = {"age": num("Age", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 new, 0.2 lived in, 0.4 worn, 0.7 abandoned, 1 a ruin"), "cause": pick("Cause", VA.CAUSES, "time", "What ruined it: time rots the wood first, fire takes roof and floors and leaves the walls, an attack opens breaches"),
-       "keep": text("Looked after", "", f"What is kept whole, whatever the age: {', '.join(VA.KEEP)}", 200)}  # fmt: skip
+       "keep": text("Maintenance", "", f"What is kept whole, whatever the age: {', '.join(VA.KEEP)}", 200)}  # fmt: skip
 WORK = {w: "serving" if w == "faith" else w for w in VP.WORK}  # the work, and its setting (faith is a setting of its own)
-OPEN = num("Doors and shutters open", 0.25, 0.0, 1.0, (0.0, 1.0), help="How many stand open")
+OPEN = num("Open Doors and Shutters", 0.25, 0.0, 1.0, (0.0, 1.0), help="How many stand open")
 
 
 @dataclass(frozen=True)
@@ -61,15 +61,15 @@ def _need(ctx, G, name, cls, what):
 
 
 # -- the three steps --------------------------------------------------------------------------------------------------------------
-@geo_node("village_people", "Village People", options={
+@geo_node("village_people", "Village Population", options={
           "people": pick("People", VP.PEOPLES, "human", "Doors, ceilings, stairs, beds and the style of building follow from who they are"), "size": pick("Size", VP.SIZES, "village"),
-          "count": whole("How many people", 120, 1, 200_000, (10, 2000), "A house holds a household; the shared buildings follow from the number"),
-          **{k: num("Serving the faith" if w == "faith" else w.capitalize(), 1.0 if w == "farming" else 0.0, 0.0, 1.0, (0.0, 1.0), help="How many of them live from it, against the other kinds of work") for w, k in WORK.items()},
-          "wealth": num("Wealth", 0.4, 0.0, 1.0, (0.0, 1.0)), "evenness": num("Shared evenly", 0.6, 0.0, 1.0, (0.0, 1.0), help="0: a few rich houses and many poor ones; 1: all alike"),
-          "variety": num("Variety", 0.5, 0.0, 1.0, (0.0, 1.0), help="0: every house by the same hand; 1: each with its own style, colours, timber and roof. Towns show it most"),
+          "count": whole("Population", 120, 1, 200_000, (10, 2000), "A house holds a household; the shared buildings follow from the number"),
+          **{k: num("Clergy" if w == "faith" else w.capitalize(), 1.0 if w == "farming" else 0.0, 0.0, 1.0, (0.0, 1.0), help="How many of them live from it, against the other kinds of work") for w, k in WORK.items()},
+          "wealth": num("Wealth", 0.4, 0.0, 1.0, (0.0, 1.0)), "evenness": num("Wealth Equality", 0.6, 0.0, 1.0, (0.0, 1.0), help="0: a few rich houses and many poor ones; 1: all alike"),
+          "variety": num("Variety", 0.5, 0.0, 1.0, (0.0, 1.0), help="0: every house by the same hand; 1: each with its own style, colors, timber and roof. Towns show it most"),
           "leader": pick("Leader", VP.LEADERS, "elder"), "threat": num("Threat", 0.2, 0.0, 1.0, (0.0, 1.0), help="Watchtowers from 0.35, a palisade or a wall with them, barracks from 0.7"), "faith": pick("Faith", VP.FAITHS, "shrine"),
           "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)),
-          "tall": num("Body height", 0.0, 0.0, 4.0, (0.0, 2.6), "m", "0: as this people is. Doors, storeys, stairs and furniture are measured by it"), "household": num("In a house", 0.0, 0.0, 200.0, (0.0, 20.0), help="0: as this people is", step=1.0, dec=1)},
+          "tall": num("Body Height", 0.0, 0.0, 4.0, (0.0, 2.6), "m", "0: as this people is. Doors, storeys, stairs and furniture are measured by it"), "household": num("People per House", 0.0, 0.0, 200.0, (0.0, 20.0), help="0: as this people is", step=1.0, dec=1)},
           geos=(STYLE,), outs=(SETTLEMENT,), category="village", cls="geometry", wanted=False, summary="{count} {people}, a {size}")  # fmt: skip
 def _people(G, S, p, ctx):
     """Who lives here: what they work at, how rich they are, who leads them, what they fear and believe. What they build follows from it."""
@@ -87,18 +87,18 @@ def _people(G, S, p, ctx):
     return said(ctx, make)
 
 
-@geo_node("village_buildings", "What They Build", options={
-          "rules": text("Own rules", "", 'Rows of the table that replace or add to the usual ones, as JSON: [{"kind": "tavern", "why": "...", "per": 200, "least": 1, "when": "count>80", "near": [["road", 1]]}]', 200_000),
-          "only": flag("Own rules alone", False, "Leave the usual table out"),
-          "without": text("Leave out", "", "Kinds or single names that are not built: mill, tavern 2", 2000),
+@geo_node("village_buildings", "Village Buildings", options={
+          "rules": text("Custom Rules", "", 'Rows of the table that replace or add to the usual ones, as JSON: [{"kind": "tavern", "why": "...", "per": 200, "least": 1, "when": "count>80", "near": [["road", 1]]}]', 200_000),
+          "only": flag("Custom Rules Only", False, "Leave the usual table out"),
+          "without": text("Exclude", "", "Kinds or single names that are not built: mill, tavern 2", 2000),
           "changes": text("Changes", "", 'What you changed on single buildings, by name, as JSON: {"house 2": {"wealth": 0.9, "pinned": [12, 5, 90], "roof": "hip"}}', 2_000_000),
-          "extra": text("Added", "", 'More buildings, as JSON: [{"kind": "watchtower", "name": "old tower", "pinned": [40, 0, 0]}]', 2_000_000)},
+          "extra": text("Extra Buildings", "", 'More buildings, as JSON: [{"kind": "watchtower", "name": "old tower", "pinned": [40, 0, 0]}]', 2_000_000)},
           geos=(SETTLEMENT,), outs=(BUILDINGS,), category="village", cls="geometry", summary="the list, each with its why")  # fmt: skip
 def _buildings(G, S, p, ctx):
     """The list of buildings these people need, each with the reason. Change the table, single buildings, or add your own."""
 
     def make():
-        s = _need(ctx, G, "people", VP.Settlement, "Village People")
+        s = _need(ctx, G, "people", VP.Settlement, "Village Population")
         own = tuple(VP.rule_from(r) for r in from_json(p["rules"], "the rules", []))
         for r in own:
             if r.kind not in VD.KINDS:
@@ -166,17 +166,17 @@ class VillageMap:
 
 
 @geo_node("village_layout", "Village Layout", options={
-          "middle": vec("Middle", (0.0, 0.0, 0.0), "m", "Where its middle is (x, y), when Find a good spot is off", (-1000.0, 1000.0)), "find": flag("Find a good spot", True, "Looks for flat ground near water"),
-          "wall": pick("Wall round it", ("as they need", "none", "palisade", "wall"), "as they need"), "fields": flag("Fields", True, "Ploughed and sown strips round it, where they farm"), "yards": flag("Yards", True, "Fenced yards behind the houses"),
-          "spread": num("Room between", 1.0, 0.3, 4.0, (0.5, 2.0), help="1: the usual room between buildings"), "seed": whole("Seed", 0, 0, 2**31 - 1, (0, 1000), "Another seed, the same buildings on other spots; 0: the people's own"),
-          "flat": num("Flat ground", 0.0, 0.0, 1e5, (0.0, 2000.0), "m", "Width of flat ground to use where no terrain is wired in; 0: as much as it needs", 10.0, 0), **{k: v for k, v in box_param().items() if k == "size"}},
+          "middle": vec("Center", (0.0, 0.0, 0.0), "m", "Where its middle is (x, y), when Find a good spot is off", (-1000.0, 1000.0)), "find": flag("Find Location", True, "Looks for flat ground near water"),
+          "wall": pick("Village Wall", ("as they need", "none", "palisade", "wall"), "as they need"), "fields": flag("Fields", True, "Ploughed and sown strips round it, where they farm"), "yards": flag("Yards", True, "Fenced yards behind the houses"),
+          "spread": num("Building Spacing", 1.0, 0.3, 4.0, (0.5, 2.0), help="1: the usual room between buildings"), "seed": whole("Seed", 0, 0, 2**31 - 1, (0, 1000), "Another seed, the same buildings on other spots; 0: the people's own"),
+          "flat": num("Flatten Ground", 0.0, 0.0, 1e5, (0.0, 2000.0), "m", "Width of flat ground to use where no terrain is wired in; 0: as much as it needs", 10.0, 0), **{k: v for k, v in box_param().items() if k == "size"}},
           geos=(BUILDINGS, TERRAIN), outs=(VILLAGE, Socket("land", "terrain"), Socket("built", "own_map"), Socket("fields", "own_map"), Socket("ways", "geometry")), category="village", cls="geometry", summary="streets, buildings, yards and fields")  # fmt: skip
 def _layout(G, S, p, ctx):
     """Puts every building on a spot that suits it, joins it to the others by the easiest path and levels the ground under both. 'land' is
     your terrain with that done to it; 'built' and 'fields' are maps, so that trees and grass keep off the houses."""
 
     def make():
-        b = _need(ctx, G, "buildings", Buildings, "What They Build")
+        b = _need(ctx, G, "buildings", Buildings, "Village Buildings")
         t = G.get("terrain")
         if t is None:
             half = 0.5 * p["flat"] if p["flat"] > 0 else 60.0 * math.sqrt(len(b.needs)) + 400.0
@@ -207,12 +207,12 @@ def _ways(o) -> Geometry:
 
 @geo_node("village_build", "Build Village", options={
           "detail": pick("Detail", VT.LEVELS, "by distance", "by distance: stones and straw near the camera, plain walls and roofs far from it; hero: rooms, furniture and all, for a few houses"),
-          "near": num("Stones to", VT.NEAR, 0.0, 1e6, (0.0, 1000.0), "m", "Buildings closer than this to the camera show every stone", 5.0, 0), "from_camera": flag("From the camera", True, "Off: from the middle of the village, so that nothing changes as the camera moves"),
-          "inside": text("One goes into", "", "Names of buildings with their rooms made and furnished: tavern 1, house 3", 2000), **AGE,
-          "uneven": num("Ages differ", 0.3, 0.0, 1.0, (0.0, 1.0), help="0: all as old; 1: some new among ruins"), "open": OPEN, "fine": num("Fineness", 1.0, 0.1, 4.0, (0.3, 2.0), help="How finely the stones, boards and straw are made", dec=2),
+          "near": num("Stone Detail Distance", VT.NEAR, 0.0, 1e6, (0.0, 1000.0), "m", "Buildings closer than this to the camera show every stone", 5.0, 0), "from_camera": flag("Use Camera", True, "Off: from the middle of the village, so that nothing changes as the camera moves"),
+          "inside": text("Interior Building", "", "Names of buildings with their rooms made and furnished: tavern 1, house 3", 2000), **AGE,
+          "uneven": num("Age Variation", 0.3, 0.0, 1.0, (0.0, 1.0), help="0: all as old; 1: some new among ruins"), "open": OPEN, "fine": num("Detail Scale", 1.0, 0.1, 4.0, (0.3, 2.0), help="How finely the stones, boards and straw are made", dec=2),
           "ground": pick("Ground", ("patch", "whole", "none"), "patch", "patch: the trodden earth of streets and yards on top of your land; whole: all the ground of the village; none"),
-          "props": flag("Things about", True, "Casks, wood, troughs and benches at the houses"), "furnished": flag("Furnished", True, "Rooms one goes into get their furniture"),
-          "models": flag("Library models", False, "Jars, bowls, plates and barrels are the Library's scanned ones where those are on this computer (Library > Get missing models fetches them)")},
+          "props": flag("Props", True, "Casks, wood, troughs and benches at the houses"), "furnished": flag("Furnished", True, "Rooms one goes into get their furniture"),
+          "models": flag("Library Models", False, "Jars, bowls, plates and barrels are the Library's scanned ones where those are on this computer (Library > Get missing models fetches them)")},
           geos=(VILLAGE,), category="village", cls="geometry", copies=True, summary="{detail}, age {age}")  # fmt: skip
 def _build_village(G, S, p, ctx):
     """Builds the whole village as copies of a few hundred shapes. Each piece knows its building (the point attribute ``building``)."""
@@ -255,16 +255,16 @@ _LISTS = {"ground": VS.WALLS, "upper": VS.WALLS, "gable": VS.WALLS, "inner": ("f
 STYLE_SETTINGS = [f.name for f in fields(VS.Style) if f.name != "name"]
 
 
-@geo_node("building_style", "Building Style", options={"base": pick("Start from", VS.STYLES, "timber and stone"), "name": text("Name", "", "What you call it", 60),
-          "settings": text("Own settings", "", 'What differs from it, as JSON: {"cover": "slate", "pitch": 40, "wash": [0.6, 0.3, 0.2]}. Settings: ' + ", ".join(STYLE_SETTINGS), 20_000)},
+@geo_node("building_style", "Building Style", options={"base": pick("Base Style", VS.STYLES, "timber and stone"), "name": text("Name", "", "What you call it", 60),
+          "settings": text("Custom Settings", "", 'What differs from it, as JSON: {"cover": "slate", "pitch": 40, "wash": [0.6, 0.3, 0.2]}. Settings: ' + ", ".join(STYLE_SETTINGS), 20_000)},
           geos=(Socket("style", "building_style"),), outs=(STYLE,), category="village", cls="geometry", wanted=False, summary="{base}")  # fmt: skip
 def _style(G, S, p, ctx):
     """How a people builds: walls, timber pattern, roof, windows, doors, colours. Start from one of nine and change what you like."""
     return said(ctx, lambda: VS.own(G.get("style") or p["base"], **{**from_json(p["settings"], "the style's settings", {}), **({"name": p["name"].strip()} if p["name"].strip() else {})}))
 
 
-@geo_node("building_style_change", "Change Building Style", options={"setting": pick("Setting", STYLE_SETTINGS, "cover"), "word": text("Word", "", "For settings that are a choice, such as cover: slate", 60), "value": num("Value", 1.0, -10.0, 100.0, (0.0, 60.0), help="For settings that are a number, such as pitch"),
-          "colour": vec("Colour", (0.6, 0.55, 0.42), help="For settings that are a colour", soft=(0.0, 1.0), lo=0.0)},
+@geo_node("building_style_change", "Edit Building Style", options={"setting": pick("Setting", STYLE_SETTINGS, "cover"), "word": text("Word", "", "For settings that are a choice, such as cover: slate", 60), "value": num("Value", 1.0, -10.0, 100.0, (0.0, 60.0), help="For settings that are a number, such as pitch"),
+          "colour": vec("Color", (0.6, 0.55, 0.42), help="For settings that are a color", soft=(0.0, 1.0), lo=0.0)},
           geos=(STYLE,), outs=(STYLE,), category="village", cls="geometry", summary="{setting}")  # fmt: skip
 def _style_change(G, S, p, ctx):
     """Changes one setting of a style. The value can be animated or come from an expression."""
@@ -292,14 +292,14 @@ def designed(p: dict, style=None) -> VD.Design:
 
 
 @geo_node("building", "Building", options={
-          "kind": pick("Kind", VD.KINDS, "cottage"), "people": pick("People", VP.PEOPLES, "human", "Doors, ceilings, stairs and furniture are made to their size"), "wealth": num("Wealth", 0.5, 0.0, 1.0, (0.0, 1.0)), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)),
-          "wide": num("Width", 0.0, 0.0, 60.0, (0.0, 20.0), "m", "0: as it comes"), "deep": num("Depth", 0.0, 0.0, 60.0, (0.0, 20.0), "m", "0: as it comes"), "storeys": whole("Storeys", 0, 0, 12, (0, 6), "0: as it comes"),
-          "roof": pick("Roof", ("as it comes", *VS.ROOFS), "as it comes"), "cover": pick("Roof cover", ("as it comes", *VS.COVERS), "as it comes"), "pitch": num("Roof pitch", 0.0, 0.0, 75.0, (0.0, 70.0), "°", "0: what suits the cover", 1.0, 0),
+          "kind": pick("Type", VD.KINDS, "cottage"), "people": pick("People", VP.PEOPLES, "human", "Doors, ceilings, stairs and furniture are made to their size"), "wealth": num("Wealth", 0.5, 0.0, 1.0, (0.0, 1.0)), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)),
+          "wide": num("Width", 0.0, 0.0, 60.0, (0.0, 20.0), "m", "0: as it comes"), "deep": num("Depth", 0.0, 0.0, 60.0, (0.0, 20.0), "m", "0: as it comes"), "storeys": whole("Stories", 0, 0, 12, (0, 6), "0: as it comes"),
+          "roof": pick("Roof", ("as it comes", *VS.ROOFS), "as it comes"), "cover": pick("Roofing", ("as it comes", *VS.COVERS), "as it comes"), "pitch": num("Roof Pitch", 0.0, 0.0, 75.0, (0.0, 70.0), "°", "0: what suits the cover", 1.0, 0),
           **{k: pick(n, _AUTO, "as it comes") for k, n in (("wing", "Wing"), ("shed", "Lean-to"), ("loft", "Loft"), ("chimney", "Chimney"))},
           "detail": pick("Detail", ("hero", "village", "far"), "village", "hero: rooms, stairs and furniture inside; village: every stone outside; far: plain walls and roofs"), "furnished": flag("Furnished", True, "With Detail at hero"),
-          "models": flag("Library models", False, "Jars, bowls, plates and barrels are the Library's scanned ones where those are on this computer (Library > Get missing models fetches them)"),
-          "fine": num("Fineness", 1.0, 0.1, 4.0, (0.3, 2.0)), "open": num("Doors and shutters", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 shut, 1 wide open; can be animated"), **AGE,
-          "at": vec("At", (0.0, 0.0, 0.0), "m", "Where it stands; with a terrain wired in, Z is how far over its ground", (-100.0, 100.0)), "turn": num("Turned", 0.0, -360.0, 360.0, (-180.0, 180.0), "°", "0: its front looks along -Y", 1.0, 1)},
+          "models": flag("Library Models", False, "Jars, bowls, plates and barrels are the Library's scanned ones where those are on this computer (Library > Get missing models fetches them)"),
+          "fine": num("Detail Scale", 1.0, 0.1, 4.0, (0.3, 2.0)), "open": num("Doors and Shutters", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 shut, 1 wide open; can be animated"), **AGE,
+          "at": vec("At", (0.0, 0.0, 0.0), "m", "Where it stands; with a terrain wired in, Z is how far over its ground", (-100.0, 100.0)), "turn": num("Rotation", 0.0, -360.0, 360.0, (-180.0, 180.0), "°", "0: its front looks along -Y", 1.0, 1)},
           geos=(STYLE, TERRAIN), outs=(GEO, Socket("plan", "geometry")), category="village", cls="geometry", copies=True, wanted=False, summary="{kind}, {people}, age {age}")  # fmt: skip
 def _building(G, S, p, ctx):
     """One building: planned room by room for the people it is for, then built of single stones, beams and bundles of straw. The outside is
@@ -393,11 +393,11 @@ def _made(k) -> Geometry:
 
 
 @geo_node("building_wall", "Building Wall", options={
-          "kind": pick("Made of", VS.WALLS, "rubble"), "length": num("Length", 4.0, 0.2, 100.0, (0.5, 12.0), "m"), "height": num("Height", 2.6, 0.2, 40.0, (0.5, 8.0), "m"), "thick": num("Thickness", 0.0, 0.0, 6.0, (0.0, 1.5), "m", "0: what is usual for it"),
-          "pattern": pick("Timber pattern", VS.PATTERNS, "arched", "For timber frames"),
-          "windows": whole("Windows", 1, 0, 40, (0, 6)), "window": pick("Window", VS.WINDOWS, "bars"), "window_wide": num("Window width", 0.8, 0.1, 6.0, (0.2, 2.0), "m"), "window_high": num("Window height", 0.9, 0.1, 6.0, (0.2, 2.0), "m"), "sill": num("Sill at", 1.0, 0.0, 30.0, (0.2, 2.0), "m"),
-          "panes_across": whole("Panes across", 2, 1, 12, (1, 5)), "panes_up": whole("Panes up", 2, 1, 12, (1, 5)), "shutters": pick("Shutters", ("none", "left", "right", "both"), "both"), "arch": num("Arched heads", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 straight, 1 half circles"),
-          "doors": whole("Doors", 1, 0, 10, (0, 2)), "door": pick("Door", VS.DOORS, "plank"), "door_wide": num("Door width", 0.9, 0.3, 6.0, (0.6, 2.5), "m"), "door_high": num("Door height", 1.95, 0.5, 8.0, (1.2, 3.0), "m"), "leaves": whole("Door leaves", 1, 1, 2, (1, 2)),
+          "kind": pick("Material", VS.WALLS, "rubble"), "length": num("Length", 4.0, 0.2, 100.0, (0.5, 12.0), "m"), "height": num("Height", 2.6, 0.2, 40.0, (0.5, 8.0), "m"), "thick": num("Thickness", 0.0, 0.0, 6.0, (0.0, 1.5), "m", "0: what is usual for it"),
+          "pattern": pick("Timber Pattern", VS.PATTERNS, "arched", "For timber frames"),
+          "windows": whole("Windows", 1, 0, 40, (0, 6)), "window": pick("Window", VS.WINDOWS, "bars"), "window_wide": num("Window Width", 0.8, 0.1, 6.0, (0.2, 2.0), "m"), "window_high": num("Window Height", 0.9, 0.1, 6.0, (0.2, 2.0), "m"), "sill": num("Sill At", 1.0, 0.0, 30.0, (0.2, 2.0), "m"),
+          "panes_across": whole("Panes Across", 2, 1, 12, (1, 5)), "panes_up": whole("Panes Up", 2, 1, 12, (1, 5)), "shutters": pick("Shutters", ("none", "left", "right", "both"), "both"), "arch": num("Arched Heads", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 straight, 1 half circles"),
+          "doors": whole("Doors", 1, 0, 10, (0, 2)), "door": pick("Door", VS.DOORS, "plank"), "door_wide": num("Door Width", 0.9, 0.3, 6.0, (0.6, 2.5), "m"), "door_high": num("Door Height", 1.95, 0.5, 8.0, (1.2, 3.0), "m"), "leaves": whole("Door Leaves", 1, 1, 2, (1, 2)),
           "open": num("Open", 0.0, 0.0, 1.0, (0.0, 1.0), help="Doors and shutters: 0 shut, 1 wide open"), "gable": num("Gable", 0.0, 0.0, 30.0, (0.0, 5.0), "m", "How much higher its middle is"), "broken": num("Broken", 0.0, 0.0, 1.0, (0.0, 1.0), help="How much of its top has fallen"),
           "moss": num("Moss", 0.4, 0.0, 1.5, (0.0, 1.0)), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
           geos=(), category="village", cls="geometry", copies=True, wanted=False, summary="{kind}, {length} m")  # fmt: skip
@@ -453,9 +453,9 @@ def _wall(G, S, p, ctx):
 
 
 @geo_node("building_roof", "Building Roof", options={
-          "shape": pick("Shape", tuple(r for r in VS.ROOFS if r != "flat"), "gable"), "cover": pick("Cover", VS.COVERS, "thatch"), "wide": num("Width", 7.0, 0.5, 100.0, (2.0, 20.0), "m"), "deep": num("Depth", 4.8, 0.5, 100.0, (2.0, 20.0), "m"), "high": num("Walls end at", 2.4, 0.0, 60.0, (0.0, 10.0), "m"),
-          "pitch": num("Pitch", 0.0, 0.0, 75.0, (0.0, 70.0), "°", "0: what suits the cover", 1.0, 0), "eave": num("Eaves", 0.5, 0.0, 4.0, (0.0, 1.2), "m", "How far down past the walls"), "verge": num("Gable ends", 0.3, 0.0, 4.0, (0.0, 1.0), "m", "How far past the gables"),
-          "gutter": flag("Gutters", False), "lost": num("Fallen in", 0.0, 0.0, 1.0, (0.0, 1.0), help="How much of it has fallen"), "moss": num("Moss", 0.5, 0.0, 1.5, (0.0, 1.0)), "colour": vec("Colour times", (1.0, 1.0, 1.0), soft=(0.0, 2.0), lo=0.0), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
+          "shape": pick("Shape", tuple(r for r in VS.ROOFS if r != "flat"), "gable"), "cover": pick("Cover", VS.COVERS, "thatch"), "wide": num("Width", 7.0, 0.5, 100.0, (2.0, 20.0), "m"), "deep": num("Depth", 4.8, 0.5, 100.0, (2.0, 20.0), "m"), "high": num("Wall Height", 2.4, 0.0, 60.0, (0.0, 10.0), "m"),
+          "pitch": num("Pitch", 0.0, 0.0, 75.0, (0.0, 70.0), "°", "0: what suits the cover", 1.0, 0), "eave": num("Eaves", 0.5, 0.0, 4.0, (0.0, 1.2), "m", "How far down past the walls"), "verge": num("Gable Overhang", 0.3, 0.0, 4.0, (0.0, 1.0), "m", "How far past the gables"),
+          "gutter": flag("Gutters", False), "lost": num("Collapsed", 0.0, 0.0, 1.0, (0.0, 1.0), help="How much of it has fallen"), "moss": num("Moss", 0.5, 0.0, 1.5, (0.0, 1.0)), "colour": vec("Color Gain", (1.0, 1.0, 1.0), soft=(0.0, 2.0), lo=0.0), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
           geos=(), category="village", cls="geometry", copies=True, wanted=False, summary="{cover}, {wide} by {deep} m")  # fmt: skip
 def _roof(G, S, p, ctx):
     """A roof with its rafters, battens and cover: straw in bundles, or single slates, tiles, shingles and boards."""
@@ -477,8 +477,8 @@ def _roof(G, S, p, ctx):
 
 
 @geo_node("building_stairs", "Building Stairs", options={
-          "shape": pick("Shape", ("straight", "L", "U", "winding"), "straight"), "rise": num("Goes up", 2.6, 0.2, 60.0, (0.5, 6.0), "m"), "wide": num("Width", 0.95, 0.3, 10.0, (0.6, 2.5), "m"), "step": num("Step height", 0.185, 0.05, 0.6, (0.12, 0.26), "m", "The steps are made even, close to this"), "going": num("Step depth", 0.25, 0.08, 1.5, (0.18, 0.4), "m"),
-          "made": pick("Made of", ("wood", "stone"), "wood"), "risers": flag("Boards between steps", True), "rail": pick("Rail", ("none", "left", "right", "both"), "right"), "rail_high": num("Rail height", 0.9, 0.2, 3.0, (0.6, 1.2), "m"), "post": num("Posts every", 1.0, 0.15, 10.0, (0.3, 2.0), "m"), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
+          "shape": pick("Shape", ("straight", "L", "U", "winding"), "straight"), "rise": num("Total Rise", 2.6, 0.2, 60.0, (0.5, 6.0), "m"), "wide": num("Width", 0.95, 0.3, 10.0, (0.6, 2.5), "m"), "step": num("Step Height", 0.185, 0.05, 0.6, (0.12, 0.26), "m", "The steps are made even, close to this"), "going": num("Step Depth", 0.25, 0.08, 1.5, (0.18, 0.4), "m"),
+          "made": pick("Material", ("wood", "stone"), "wood"), "risers": flag("Risers", True), "rail": pick("Rail", ("none", "left", "right", "both"), "right"), "rail_high": num("Rail Height", 0.9, 0.2, 3.0, (0.6, 1.2), "m"), "post": num("Post Spacing", 1.0, 0.15, 10.0, (0.3, 2.0), "m"), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
           geos=(), category="village", cls="geometry", copies=True, wanted=False, summary="{shape}, {rise} m up")  # fmt: skip
 def _stairs(G, S, p, ctx):
     """Stairs of any height: straight, turning a corner, doubling back, or winding round a post."""
@@ -601,7 +601,7 @@ def _handrail(k, run, high, post) -> None:
 
 
 @geo_node("building_fence", "Building Fence", options={
-          "kind": pick("Kind", ("wattle", "rail", "wall", "mud", "pickets"), "wattle"), "high": num("Height", 1.05, 0.1, 10.0, (0.4, 2.5), "m"), "post": num("Posts every", 2.2, 0.3, 20.0, (0.8, 4.0), "m"), "rails": whole("Rails", 2, 1, 12, (1, 5)),
+          "kind": pick("Type", ("wattle", "rail", "wall", "mud", "pickets"), "wattle"), "high": num("Height", 1.05, 0.1, 10.0, (0.4, 2.5), "m"), "post": num("Post Spacing", 2.2, 0.3, 20.0, (0.8, 4.0), "m"), "rails": whole("Rails", 2, 1, 12, (1, 5)),
           "length": num("Length", 8.0, 0.3, 1000.0, (1.0, 30.0), "m", "Used when no curve is wired in"), "moss": num("Moss", 0.4, 0.0, 1.5, (0.0, 1.0)), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
           geos=(Socket("curve", "geometry"),), category="village", cls="geometry", copies=True, wanted=False, summary="{kind}")  # fmt: skip
 def _fence(G, S, p, ctx):
@@ -630,7 +630,7 @@ def _furniture():
     return {n: getattr(F, n) for n in ("table", "bench", "stool", "chair", "bed", "chest", "shelf", "cupboard", "cask", "sacks", "crate", "hay", "manger", "stall", "anvil", "bellows", "trough", "loom", "counter", "altar", "pew", "rack", "millstones", "bunk") if hasattr(F, n)}
 
 
-@geo_node("building_furniture", "Furniture", options={"kind": pick("Piece", tuple(_furniture()), "table"), "tall": num("For people of", 1.72, 0.3, 6.0, (0.8, 2.6), "m", "It is made to their size"), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
+@geo_node("building_furniture", "Furniture", options={"kind": pick("Piece", tuple(_furniture()), "table"), "tall": num("Person Height", 1.72, 0.3, 6.0, (0.8, 2.6), "m", "It is made to their size"), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
           geos=(), category="village", cls="geometry", copies=True, wanted=False, summary="{kind}")  # fmt: skip
 def _piece(G, S, p, ctx):
     """One piece of furniture or a thing that stands about in a house, forge, mill or byre."""
@@ -648,8 +648,8 @@ def _piece(G, S, p, ctx):
 
 
 @geo_node("building_floor", "Building Floor", options={
-          "pattern": pick("Pattern", VT.PATTERNS, "flags"), "wide": num("Width", 3.0, 0.1, 200.0, (0.5, 12.0), "m"), "deep": num("Depth", 3.0, 0.1, 200.0, (0.5, 12.0), "m"), "tile": num("Tile", 0.30, 0.03, 5.0, (0.1, 1.0), "m", "How long a tile or board is"), "ratio": num("Narrower by", 1.0, 1.0, 12.0, (1.0, 6.0), help="How many times longer than wide: 1 square tiles, 4 boards"),
-          "gap": num("Joints", 0.004, 0.0, 0.2, (0.0, 0.03), "m", step=0.001, dec=4), "thick": num("Thickness", 0.03, 0.002, 1.0, (0.01, 0.12), "m", step=0.005, dec=3), "uneven": num("Uneven", 0.3, 0.0, 1.0, (0.0, 1.0)), "made": pick("Made of", ("stone", "clay", "wood"), "stone"), "colour": vec("Colour times", (1.0, 1.0, 1.0), soft=(0.0, 2.0), lo=0.0),
+          "pattern": pick("Pattern", VT.PATTERNS, "flags"), "wide": num("Width", 3.0, 0.1, 200.0, (0.5, 12.0), "m"), "deep": num("Depth", 3.0, 0.1, 200.0, (0.5, 12.0), "m"), "tile": num("Tile", 0.30, 0.03, 5.0, (0.1, 1.0), "m", "How long a tile or board is"), "ratio": num("Aspect", 1.0, 1.0, 12.0, (1.0, 6.0), help="How many times longer than wide: 1 square tiles, 4 boards"),
+          "gap": num("Joint Width", 0.004, 0.0, 0.2, (0.0, 0.03), "m", step=0.001, dec=4), "thick": num("Thickness", 0.03, 0.002, 1.0, (0.01, 0.12), "m", step=0.005, dec=3), "uneven": num("Randomness", 0.3, 0.0, 1.0, (0.0, 1.0)), "made": pick("Material", ("stone", "clay", "wood"), "stone"), "colour": vec("Color Gain", (1.0, 1.0, 1.0), soft=(0.0, 2.0), lo=0.0),
           "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000))},
           geos=(), category="village", cls="geometry", copies=True, wanted=False, summary="{pattern}")  # fmt: skip
 def _floor(G, S, p, ctx):

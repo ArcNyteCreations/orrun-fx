@@ -74,7 +74,7 @@ def curve_form(ctx_id: str, p: dict) -> tuple[int, str | list[float]]:
               "height": _len("Height", "Rectangle profile height", 1e-5, (0.001, 0.2)),
               "round": _len("Corner", "Rounds the rectangle's corners", 0.0, (0.0, 0.02)),
               "shape": ParamSpec("Shape", text=True, max_len=40_000,
-                                 help="Custom profile: a closed 2D outline [[u, v], ...] in metres"),
+                                 help="Custom profile: a closed 2D outline [[u, v], ...] in meters"),
               "taper": ParamSpec("Taper", "", 0.0, 10.0, 0.0, 2.0, 0.01, 3,
                                  help="Profile scale at the end (1: none, 0: to a point)"),
               "twist": ParamSpec("Twist", "°", -36_000.0, 36_000.0, -720.0, 720.0, 1.0, 1,

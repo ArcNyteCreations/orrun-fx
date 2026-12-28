@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Feather nodes (docs/FEATHERS.md): make a feather, mix several on a body, drive a wing, keep them apart, make their barbs.
 
-A feather on a wire is an open curve with ``N`` (the way its face looks), so Hair Roots, Groom Fibres, the groom brushes, the curve
-nodes and the Fibre Solver all work on it. What Feather Types writes on it is plain numbers, which those keep: ``type_<name>`` (its
+A feather on a wire is an open curve with ``N`` (the way its face looks), so Hair Roots, Groom Hair, the groom brushes, the curve
+nodes and the Fiber Solver all work on it. What Feather Types writes on it is plain numbers, which those keep: ``type_<name>`` (its
 share of each type), ``cup``, ``flip``, and on its points how far the vane reaches to each side (``vane_left``, ``vane_right``, metres).
 """
 
@@ -77,14 +77,14 @@ def _name(ctx, text: str, fallback: str) -> str:
 
 # -- one feather ------------------------------------------------------------------------------------------------------------------------
 _BARBS = {
-    "density": ParamSpec("Barbs per cm", "", 0.0, 60.0, 0.0, 30.0, 0.5, 1, help="Along the shaft, on each side; 0 uses the kind's"),
-    "barb_points": ParamSpec("Barb points", "", 3, 32, 3, 16, 1, 0, integer=True, help="How many points bend each barb"),
-    "barb_angle": ParamSpec("Barb angle", "deg", 0.0, 90.0, 0.0, 90.0, 1.0, 1,
+    "density": ParamSpec("Barbs per Cm", "", 0.0, 60.0, 0.0, 30.0, 0.5, 1, help="Along the shaft, on each side; 0 uses the kind's"),
+    "barb_points": ParamSpec("Barb Points", "", 3, 32, 3, 16, 1, 0, integer=True, help="How many points bend each barb"),
+    "barb_angle": ParamSpec("Barb Angle", "deg", 0.0, 90.0, 0.0, 90.0, 1.0, 1,
                             help="Between a barb and the shaft where they part; 0 uses the kind's"),
-    "barb_curve": _share("Barb curve", "How far barbs bend towards the tip (0 straight)"),
+    "barb_curve": _share("Barb Curve", "How far barbs bend towards the tip (0 straight)"),
     "down": _share("Down", "Share of the vane, from its base, that is loose down"),
     "cup": ParamSpec("Cup", "", -1.0, 4.0, -1.0, 2.0, 0.05, 2, help="How far the vane curves down to its edges; -1 uses the kind's"),
-    "shaft": ParamSpec("Shaft radius", "mm", 0.0, 20.0, 0.0, 3.0, 0.05, 2, help="At the root; 0 uses the kind's"),
+    "shaft": ParamSpec("Shaft Radius", "mm", 0.0, 20.0, 0.0, 3.0, 0.05, 2, help="At the root; 0 uses the kind's"),
 }  # fmt: skip
 
 
@@ -115,28 +115,28 @@ def _drawn(g: Geometry) -> tuple[list, list]:
 
 @node("feather_shape", "Feather Shape", "hair", "hair", inputs=[Socket("curves", GEO)], outputs=[Socket("type", GEO)],
       params={"name": ParamSpec("Name", text=True, max_len=31, help="What Feather Types and Feather Paint call it; empty for the kind's name"),
-              "kind": ParamSpec("Kind", choices=tuple(KIND), help="contour: body feathers; flight: the long ones of a wing; covert: the rows "
+              "kind": ParamSpec("Type", choices=tuple(KIND), help="contour: body feathers; flight: the long ones of a wing; covert: the rows "
                                 "over their roots; tail; down: soft, with loose barbs. Settings left at their first value are the kind's"),
               "length": ParamSpec("Length", "m", 0.0, 10.0, 0.0, 0.5, 0.005, help="0 uses the kind's (or the size it is drawn at)"),
               "width": ParamSpec("Width", "", 0.0, 4.0, 0.0, 1.0, 0.01, 2, help="Of the whole vane, as a share of the length; 0 uses the kind's"),
               "balance": _share("Balance", "Share of the width on the left of the shaft (0.5: both sides alike)"),
-              "widest": _share("Widest at", "Where along the vane it is widest (0 base, 1 tip)"),
+              "widest": _share("Widest At", "Where along the vane it is widest (0 base, 1 tip)"),
               "tip": _share("Tip", "0 pointed, 1 blunt"),
               "base": _share("Base", "0 narrow, 1 full"),
               "quill": _share("Quill", "Share of the shaft that is bare at the root", hi=0.9),
               "bow": ParamSpec("Bow", "deg", -180.0, 180.0, -45.0, 45.0, 1.0, 1, help="How far the shaft bends sideways over its length; "
                                "0 uses the kind's"),
               **_BARBS,
-              "colour": _rgb("Colour", "Of the vane"),
-              "tip_colour": _rgb("Tip colour", "At the end of the vane"),
-              "tip_share": ParamSpec("Tip share", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="How much of the vane has the tip colour"),
-              "bar_colour": _rgb("Bar colour", "Of the bands across the vane"),
+              "colour": _rgb("Color", "Of the vane"),
+              "tip_colour": _rgb("Tip Color", "At the end of the vane"),
+              "tip_share": ParamSpec("Tip Share", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="How much of the vane has the tip color"),
+              "bar_colour": _rgb("Bar Color", "Of the bands across the vane"),
               "bars": ParamSpec("Bars", "", 0.0, 200.0, 0.0, 20.0, 0.5, 1, help="How many bands cross the vane"),
-              "bar_width": ParamSpec("Bar width", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="How much of the vane they cover"),
-              "edge_colour": _rgb("Edge colour", "Along the rim"),
-              "edge_share": ParamSpec("Edge share", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="How wide the rim's colour is"),
-              "shaft_colour": _rgb("Shaft colour", "Of the shaft"),
-              "down_colour": _rgb("Down colour", "Of loose barbs")},
+              "bar_width": ParamSpec("Bar Width", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="How much of the vane they cover"),
+              "edge_colour": _rgb("Edge Color", "Along the rim"),
+              "edge_share": ParamSpec("Edge Share", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="How wide the rim's color is"),
+              "shaft_colour": _rgb("Shaft Color", "Of the shaft"),
+              "down_colour": _rgb("Down Color", "Of loose barbs")},
       defaults={"name": "", "kind": "contour", "length": 0.0, "width": 0.0, "balance": -1.0, "widest": -1.0, "tip": -1.0, "base": -1.0,
                 "quill": -1.0, "bow": 0.0, "density": 0.0, "barb_points": 9, "barb_angle": 0.0, "barb_curve": -1.0, "down": -1.0,
                 "cup": -1.0, "shaft": 0.0, "colour": (0.42, 0.32, 0.24), "tip_colour": (0.2, 0.14, 0.1), "tip_share": 0.12,
@@ -171,15 +171,15 @@ def _feather_shape(ctx, inputs, p):
       params={"image": ParamSpec("Image", text=True, max_len=4096, help="A picture of one feather on a plain backdrop, or cut out (PNG with "
                                  "a see-through background)"),
               "name": ParamSpec("Name", text=True, max_len=31, help="What Feather Types and Feather Paint call it; empty for the file's name"),
-              "kind": ParamSpec("Kind", choices=tuple(KIND), help="Settings left at their first value are this kind's; the outline, shaft and "
-                                "colours are the picture's"),
+              "kind": ParamSpec("Type", choices=tuple(KIND), help="Settings left at their first value are this kind's; the outline, shaft and "
+                                "colors are the picture's"),
               "length": ParamSpec("Length", "m", 0.0, 10.0, 0.0, 0.5, 0.005, help="Of the real feather; 0 uses the kind's"),
-              "threshold": ParamSpec("Threshold", "", 0.0, 2.0, 0.0, 1.0, 0.01, 2, help="How far a colour must be from the backdrop's to be "
+              "threshold": ParamSpec("Threshold", "", 0.0, 2.0, 0.0, 1.0, 0.01, 2, help="How far a color must be from the backdrop's to be "
                                      "the feather; 0 finds it by itself"),
-              "shadow": ParamSpec("Leave out shadow", toggle=True, help="A mere darkening of the backdrop is the feather's shadow. Turn it off "
-                                  "for a grey feather on white"),
-              "turn_round": ParamSpec("Turn round", toggle=True, help="The quill is at the other end"),
-              "middle": ParamSpec("Shaft in the middle", toggle=True, help="Don't look for the shaft; run it half-way between the edges"),
+              "shadow": ParamSpec("Leave Out Shadow", toggle=True, help="A mere darkening of the backdrop is the feather's shadow. Turn it off "
+                                  "for a gray feather on white"),
+              "turn_round": ParamSpec("Invert", toggle=True, help="The quill is at the other end"),
+              "middle": ParamSpec("Shaft in the Middle", toggle=True, help="Don't look for the shaft; run it half-way between the edges"),
               **_BARBS},
       defaults={"image": "", "name": "", "kind": "flight", "length": 0.0, "threshold": 0.0, "shadow": True, "turn_round": False,
                 "middle": False, "density": 0.0, "barb_points": 9, "barb_angle": 0.0, "barb_curve": -1.0, "down": -1.0, "cup": -1.0,
@@ -247,7 +247,7 @@ class Coat:
         self.prim = np.flatnonzero(~np.asarray(g.prim_closed, bool) & (size >= 2))
         self.size = size[self.prim]
         if not len(self.prim) and g.count("prim"):
-            raise _fail(ctx, f"the {what} are not curves (Groom Fibres, Feathers Between and Main Feathers make them)")
+            raise _fail(ctx, f"the {what} are not curves (Groom Hair, Feathers Between and Main Feathers make them)")
         self.N = np.asarray(g.read("point", "N"), float) if g.has_attrib("point", "N") else None
 
     def __len__(self) -> int:
@@ -320,7 +320,7 @@ def _types(ctx, got) -> list[F.FeatherType]:
 
 
 def _vane(c: Coat, K: int, L: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """((S, 2, K) reach to the left and right in metres, (S,) cup) as Feather Types wrote them; else a plain feather's (Groom Fibres)."""
+    """((S, 2, K) reach to the left and right in metres, (S,) cup) as Feather Types wrote them; else a plain feather's (Groom Hair)."""
     left, right = c.along("vane_left", K), c.along("vane_right", K)
     if left is not None and right is not None:
         return np.stack([left, right], 1), c.number("cup", 0.0)
@@ -382,12 +382,12 @@ def _stroke_reach(ctx, g: Geometry | None, names: list[str], root: np.ndarray, s
                                 "their amounts; layer: the first type on layer 0, the second on layer 1 (the rows of Feathers Between)"),
               "amounts": ParamSpec("Amounts", text=True, max_len=1024, help="How much of each: 1, 1, 2 in the order they are wired, or flight 2, "
                                    "covert 1; empty for even shares"),
-              "painted": ParamSpec("Only where painted", toggle=True, help="Feathers no stroke has reached are left out"),
+              "painted": ParamSpec("Only Where Painted", toggle=True, help="Feathers no stroke has reached are left out"),
               "size": ParamSpec("Size", "", 0.01, 100.0, 0.1, 3.0, 0.05, 2, help="Times the type's own length"),
-              "size_variation": ParamSpec("Size variation", "", 0.0, 0.9, 0.0, 0.5, 0.01, 2, help="Each feather's length varies by up to this share"),
-              "own_length": ParamSpec("Keep length", toggle=True, help="Feathers stay as long as they come in (a wing's); the type gives the rest"),
-              "bend": ParamSpec("Shaft bend", "", 0.0, 2.0, 0.0, 1.0, 0.05, 2, help="How much of the type's own bend they take on"),
-              "mirror": ParamSpec("Mirror across X", toggle=True, help="Feathers with their roots on the -X side are turned left for right"),
+              "size_variation": ParamSpec("Size Variation", "", 0.0, 0.9, 0.0, 0.5, 0.01, 2, help="Each feather's length varies by up to this share"),
+              "own_length": ParamSpec("Keep Length", toggle=True, help="Feathers stay as long as they come in (a wing's); the type gives the rest"),
+              "bend": ParamSpec("Shaft Bend", "", 0.0, 2.0, 0.0, 1.0, 0.05, 2, help="How much of the type's own bend they take on"),
+              "mirror": ParamSpec("Mirror Across X", toggle=True, help="Feathers with their roots on the -X side are turned left for right"),
               "seed": _seed()},
       defaults={"pick": "chance", "amounts": "", "painted": False, "size": 1.0, "size_variation": 0.1, "own_length": False, "bend": 1.0,
                 "mirror": False, "seed": 0},
@@ -395,7 +395,7 @@ def _stroke_reach(ctx, g: Geometry | None, names: list[str], root: np.ndarray, s
 def _feather_types(ctx, inputs, p):
     """Gives each feather its type and that type's size and bend. A number on the skin's points with a type's name (a map, painted or worked
     out) says where that type may grow; strokes from Feather Paint come on top. Every type has a name; wire any number in."""
-    g = _wired(ctx, inputs, "feathers", "feathers (Groom Fibres, Feathers Between)")
+    g = _wired(ctx, inputs, "feathers", "feathers (Groom Hair, Feathers Between)")
     types = _types(ctx, inputs.get("types"))
     if not types:
         raise _fail(ctx, "wire Feather Shape or Trace Feather into Types")
@@ -569,18 +569,18 @@ def _feathers(P: np.ndarray, N: np.ndarray, **prims) -> Geometry:
       params={"count": ParamSpec("Feathers", "", 1, 200, 1, 20, 1, 0, integer=True, help="How many main feathers; the rest are worked out from them"),
               "fold": ParamSpec("Fold", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="0 spread, 1 folded; key it to open and close the wing"),
               "spread": ParamSpec("Spread", "", 0.0, 3.0, 0.0, 1.5, 0.01, 2, help="How far the fan opens"),
-              "inner_angle": ParamSpec("Inner angle", "deg", -180.0, 180.0, 0.0, 180.0, 1.0, 1, help="Where the first feather points: 0 outward "
+              "inner_angle": ParamSpec("Inner Angle", "deg", -180.0, 180.0, 0.0, 180.0, 1.0, 1, help="Where the first feather points: 0 outward "
                                        "along the arm, 90 straight back"),
-              "outer_angle": ParamSpec("Outer angle", "deg", -180.0, 180.0, 0.0, 180.0, 1.0, 1, help="Where the last feather points"),
-              "folded_angle": ParamSpec("Folded angle", "deg", -180.0, 180.0, 0.0, 180.0, 1.0, 1, help="Where they all point when it is folded"),
-              "inner_length": ParamSpec("Inner length", "m", 0.001, 100.0, 0.02, 1.0, 0.005, help="Of the first feather"),
-              "outer_length": ParamSpec("Outer length", "m", 0.001, 100.0, 0.02, 1.0, 0.005, help="Of the last feather"),
-              "first": ParamSpec("First at", "", 0.0, 0.95, 0.0, 0.95, 0.01, 2, help="Share of the arm where the first feather stands"),
+              "outer_angle": ParamSpec("Outer Angle", "deg", -180.0, 180.0, 0.0, 180.0, 1.0, 1, help="Where the last feather points"),
+              "folded_angle": ParamSpec("Folded Angle", "deg", -180.0, 180.0, 0.0, 180.0, 1.0, 1, help="Where they all point when it is folded"),
+              "inner_length": ParamSpec("Inner Length", "m", 0.001, 100.0, 0.02, 1.0, 0.005, help="Of the first feather"),
+              "outer_length": ParamSpec("Outer Length", "m", 0.001, 100.0, 0.02, 1.0, 0.005, help="Of the last feather"),
+              "first": ParamSpec("First At", "", 0.0, 0.95, 0.0, 0.95, 0.01, 2, help="Share of the arm where the first feather stands"),
               "bend": ParamSpec("Bend", "deg", -180.0, 180.0, -45.0, 45.0, 1.0, 1, help="How far each bows back along its length"),
               "droop": ParamSpec("Droop", "deg", -180.0, 180.0, -45.0, 45.0, 1.0, 1, help="How far each bends down along its length"),
               "up": ParamSpec("Up", "", -1.0, 1.0, -1.0, 1.0, 0.05, vector=True, help="Where the wing's upper side looks"),
-              "other_side": ParamSpec("Other side", toggle=True, help="Feathers trail on the other side of the arm (the other wing)"),
-              "arm_size": ParamSpec("Arm size", "", 0.001, 1000.0, 0.1, 5.0, 0.05, 2, help="Of the plain arm that is there when none is wired "
+              "other_side": ParamSpec("Other Side", toggle=True, help="Feathers trail on the other side of the arm (the other wing)"),
+              "arm_size": ParamSpec("Arm Size", "", 0.001, 1000.0, 0.1, 5.0, 0.05, 2, help="Of the plain arm that is there when none is wired "
                                     "(1: 40 cm from shoulder to tip)")},
       defaults={"count": 7, "fold": 0.0, "spread": 1.0, "inner_angle": 95.0, "outer_angle": 18.0, "folded_angle": 88.0, "inner_length": 0.16,
                 "outer_length": 0.3, "first": 0.12, "bend": 12.0, "droop": 10.0, "up": (0.0, 0.0, 1.0), "other_side": False, "arm_size": 1.0},
@@ -624,14 +624,14 @@ def _main_feathers(ctx, inputs, p):
 
 @node("feathers_between", "Feathers Between", "hair", "hair", inputs=[Socket("main", GEO), Socket("arm", GEO)], outputs=[Socket("feathers", GEO)],
       params={"count": ParamSpec("Feathers", "", 2, 5000, 2, 80, 1, 0, integer=True, help="In the first row, main ones' places included"),
-              "rows": ParamSpec("Cover rows", "", 0, 12, 0, 6, 1, 0, integer=True, help="Rows of shorter feathers over the roots of the first"),
-              "row_length": ParamSpec("Row length", "", 0.05, 1.0, 0.2, 1.0, 0.01, 2, help="Each row's length as a share of the row under it"),
-              "row_count": ParamSpec("Row feathers", "", 0.2, 5.0, 0.5, 2.0, 0.05, 2, help="Each row's number as a share of the row under it"),
-              "row_shift": ParamSpec("Row shift", "m", -1.0, 1.0, 0.0, 0.05, 0.001, 4, help="How far each row's roots stand towards the front of the "
+              "rows": ParamSpec("Cover Rows", "", 0, 12, 0, 6, 1, 0, integer=True, help="Rows of shorter feathers over the roots of the first"),
+              "row_length": ParamSpec("Row Length", "", 0.05, 1.0, 0.2, 1.0, 0.01, 2, help="Each row's length as a share of the row under it"),
+              "row_count": ParamSpec("Row Feathers", "", 0.2, 5.0, 0.5, 2.0, 0.05, 2, help="Each row's number as a share of the row under it"),
+              "row_shift": ParamSpec("Row Shift", "m", -1.0, 1.0, 0.0, 0.05, 0.001, 4, help="How far each row's roots stand towards the front of the "
                                      "one under it"),
-              "row_rise": ParamSpec("Row rise", "m", 0.0, 1.0, 0.0, 0.02, 0.0005, 4, help="And above it; too little, and the rows crowd each other when the wing folds"),
+              "row_rise": ParamSpec("Row Rise", "m", 0.0, 1.0, 0.0, 0.02, 0.0005, 4, help="And above it; too little, and the rows crowd each other when the wing folds"),
               "variation": ParamSpec("Variation", "", 0.0, 1.0, 0.0, 0.3, 0.01, 2, help="Small random differences in length and direction"),
-              "underside": ParamSpec("Outer on top", toggle=True, help="Of two in a row the outer one lies on top, not the inner one"),
+              "underside": ParamSpec("Outer on Top", toggle=True, help="Of two in a row the outer one lies on top, not the inner one"),
               "seed": _seed()},
       defaults={"count": 24, "rows": 2, "row_length": 0.55, "row_count": 1.0, "row_shift": 0.002, "row_rise": 0.005, "variation": 0.05,
                 "underside": False, "seed": 0},
@@ -701,13 +701,13 @@ def _nudged(P, N, side, up):
 
 @node("follow_feathers", "Follow Main Feathers", "hair", "hair", inputs=[Socket("feathers", GEO), Socket("rest", GEO), Socket("main", GEO)],
       outputs=[Socket("feathers", GEO)],
-      params={"near": ParamSpec("Main feathers each", "", 1, 32, 1, 12, 1, 0, integer=True, help="How many of the nearest main ones move a feather"),
-              "roots": ParamSpec("Move roots", toggle=True, help="Off: roots stay where they come in (feathers that already sit on a moving skin)")},
+      params={"near": ParamSpec("Main Feathers Each", "", 1, 32, 1, 12, 1, 0, integer=True, help="How many of the nearest main ones move a feather"),
+              "roots": ParamSpec("Move Roots", toggle=True, help="Off: roots stay where they come in (feathers that already sit on a moving skin)")},
       defaults={"near": 4, "roots": True},
       summary="Feathers follow the main ones")  # fmt: skip
 def _follow_feathers(ctx, inputs, p):
     """Carries any number of feathers along with a few main ones: where those were goes into Rest, where they are now into Main (keyed, posed,
-    or out of the Fibre Solver). Each goes by the nearest, turns and bends with them, and keeps its length."""
+    or out of the Fiber Solver). Each goes by the nearest, turns and bends with them, and keeps its length."""
     c = Coat(ctx, _wired(ctx, inputs, "feathers", "the feathers to carry"))
     a = Coat(ctx, _wired(ctx, inputs, "rest", "the main feathers where they were"), "main feathers")
     b = Coat(ctx, _wired(ctx, inputs, "main", "the main feathers where they are now"), "main feathers")
@@ -728,8 +728,8 @@ def _follow_feathers(ctx, inputs, p):
       params={"gap": ParamSpec("Gap", "mm", 0.0, 100.0, 0.0, 5.0, 0.05, 2, help="Kept between feathers that lie on each other"),
               "side": ParamSpec("Side", choices=("right over left", "left over right"), help="Which lies on top of two that stand side by side "
                                 "(seen with their tips down)"),
-              "max_lift": ParamSpec("Max lift", "deg", 1.0, 80.0, 5.0, 60.0, 1.0, 1, help="No feather rises further than this from where it was"),
-              "passes": ParamSpec("Passes", "", 1, 8, 1, 4, 1, 0, integer=True, help="How often they are laid again; more for very crowded ones"),
+              "max_lift": ParamSpec("Max Lift", "deg", 1.0, 80.0, 5.0, 60.0, 1.0, 1, help="No feather rises further than this from where it was"),
+              "passes": ParamSpec("Iterations", "", 1, 8, 1, 4, 1, 0, integer=True, help="How often they are laid again; more for very crowded ones"),
               "smooth": ParamSpec("Sharing", "", 0, 10, 0, 6, 1, 0, integer=True, help="How long crowded feathers give way to each other before they are "
                                   "laid; 0 only ever lifts the upper one")},
       defaults={"gap": 0.4, "side": "right over left", "max_lift": 35.0, "passes": 4, "smooth": 6},
@@ -826,26 +826,26 @@ def feather_look(rough: float, through: float, shine: float, picture: tuple | No
 @node("feather_strands", "Feather Strands", "hair", "hair", inputs=[Socket("feathers", GEO), Socket("types", GEO, multi=True), Socket("body", GEO)],
       outputs=[Socket("geometry", GEO)],
       params={"make": ParamSpec("Make", choices=("texture", "ribbons", "curves", "sheets"), help="texture: each feather is a bent sheet with "
-                                "a detailed picture of its colours and an alpha channel for the gaps; ribbons: every barb as a thin flat strip, for the view and "
+                                "a detailed picture of its colors and an alpha channel for the gaps; ribbons: every barb as a thin flat strip, for the view and "
                                 "renders; curves: every barb as a line with a width, for other nodes and programs; sheets: one plain surface "
                                 "for each feather"),
-              "texture_size": ParamSpec("Texture size", "px", 128, 4096, 512, 3072, 128, 0, integer=True, help="Pixels along each feather's picture. A "
+              "texture_size": ParamSpec("Texture Size", "px", 128, 4096, 512, 3072, 128, 0, integer=True, help="Pixels along each feather's picture. A "
                                 "traced feather uses its photo as it is"),
-              "shown": ParamSpec("Shown in view", "", 0.02, 1.0, 0.05, 1.0, 0.05, 2, help="Share of the barbs made for the view, each wider to cover the "
+              "shown": ParamSpec("Shown in View", "", 0.02, 1.0, 0.05, 1.0, 0.05, 2, help="Share of the barbs made for the view, each wider to cover the "
                                  "same; the final render makes them all"),
-              "points": ParamSpec("Barb points", "", 0, 32, 0, 16, 1, 0, integer=True, help="On each barb; 0 uses the type's (fewer in the view)"),
+              "points": ParamSpec("Barb Points", "", 0, 32, 0, 16, 1, 0, integer=True, help="On each barb; 0 uses the type's (fewer in the view)"),
               "fill": ParamSpec("Fill", "", 0.05, 1.5, 0.1, 1.0, 0.05, 2, help="Width of each barb: at 1 neighbours touch"),
               "tilt": ParamSpec("Tilt", "", 0.0, 2.0, 0.0, 1.0, 0.05, 2, help="Each barb turned a little, as roof tiles are, so light shows the lines"),
               "splits": ParamSpec("Splits", "", 0.0, 20.0, 0.0, 6.0, 0.1, 1, help="How many splits open in each side of a vane, on average"),
-              "split_size": ParamSpec("Split size", "", 0.0, 2.0, 0.0, 1.0, 0.05, 2, help="How far they open"),
-              "split_depth": ParamSpec("Split depth", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2, help="How far in from the edge they go"),
+              "split_size": ParamSpec("Split Size", "", 0.0, 2.0, 0.0, 1.0, 0.05, 2, help="How far they open"),
+              "split_depth": ParamSpec("Split Depth", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2, help="How far in from the edge they go"),
               "ruffle": ParamSpec("Ruffle", "", 0.0, 5.0, 0.0, 1.0, 0.05, 2, help="Barbs out of line along the vane"),
-              "ruffle_up": ParamSpec("Ruffle up", "", 0.0, 5.0, 0.0, 1.0, 0.05, 2, help="Barbs out of line above and below it"),
+              "ruffle_up": ParamSpec("Ruffle Up", "", 0.0, 5.0, 0.0, 1.0, 0.05, 2, help="Barbs out of line above and below it"),
               "fluff": ParamSpec("Fluff", "", 0.0, 3.0, 0.0, 2.0, 0.05, 2, help="How far loose down stands off"),
               "gaps": ParamSpec("Gaps", "", 0.0, 2.0, 0.0, 1.5, 0.05, 2, help="How far the tiny side fibres of the barbs (barbules) have let go of "
                                 "each other: 0 a closed vane, 0.5 a worn one, more: air between all of them. Renders show it"),
-              "barbules": ParamSpec("Barbules per mm", "", 1.0, 100.0, 5.0, 40.0, 1.0, 0, help="Side fibres along each barb; real feathers have 15 to 40"),
-              "colour_variation": ParamSpec("Colour variation", "", 0.0, 1.0, 0.0, 0.5, 0.01, 2, help="How much brightness differs from feather to feather"),
+              "barbules": ParamSpec("Barbules per Mm", "", 1.0, 100.0, 5.0, 40.0, 1.0, 0, help="Side fibres along each barb; real feathers have 15 to 40"),
+              "colour_variation": ParamSpec("Color Variation", "", 0.0, 1.0, 0.0, 0.5, 0.01, 2, help="How much brightness differs from feather to feather"),
               "roughness": ParamSpec("Roughness", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="Of the feather's own look (a material on the object replaces it)"),
               "translucency": ParamSpec("Translucency", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="How much light comes through"),
               "sheen": ParamSpec("Sheen", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="Soft light at grazing angles"),

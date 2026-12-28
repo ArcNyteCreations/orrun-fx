@@ -39,7 +39,7 @@ from ..character.match import points as PT
 from .theme import TOKENS
 from .ui_results import UiResults
 
-SIDE_NAMES = {"a": "Body that stays", "b": "Source body"}
+SIDE_NAMES = {"a": "Target Body", "b": "Source Body"}
 CLICK_SLOP = 4  # px a press may move and still be a click
 DOT = 9  # px, a dot's radius
 COARSE = 4  # one ray per this many pixels while the view moves
@@ -332,10 +332,10 @@ class MatchPoints(QWidget):
         self.picker.activated.connect(lambda _i: self.show_match(self.picker.currentText()))
         self.new_btn = QPushButton("New Match…")
         self.new_btn.clicked.connect(lambda: self.new_match())
-        self.colour_btn = QPushButton("Colours")
+        self.colour_btn = QPushButton("Colors")
         self.colour_btn.setCheckable(True)
         self.colour_btn.setChecked(True)
-        self.colour_btn.setToolTip("The bodies' own colour maps, or plain grey to see the shape better")
+        self.colour_btn.setToolTip("The bodies' own color maps, or plain gray to see the shape better")
         self.colour_btn.toggled.connect(self._set_colour)
         self.match_undo_btn, self.match_redo_btn = QPushButton("Undo"), QPushButton("Redo")
         self.match_undo_btn.clicked.connect(lambda: win.act_undo.trigger())
@@ -404,9 +404,9 @@ class MatchPoints(QWidget):
         self.check_btn.setToolTip("Match the bodies from your points and measure how far off the fold under the breast lands")
         self.check_btn.clicked.connect(lambda: self._work("match_check", "Matching the bodies (about a minute, longer for a very dense sculpt)…"))
         self.part = QComboBox()
-        self.part.addItem("Whole breasts", "breasts")
-        self.part.addItem("Nipples only", "nipples")
-        self.part.setAccessibleName("What to move")
+        self.part.addItem("Whole Breasts", "breasts")
+        self.part.addItem("Nipples Only", "nipples")
+        self.part.setAccessibleName("Affect")
         self.part.setToolTip("Nipples only moves 4 cm of skin round each one; the body keeps its own breasts")
         self.nipple_size = QSpinBox()
         self.nipple_size.setRange(40, 125)
@@ -414,10 +414,10 @@ class MatchPoints(QWidget):
         self.nipple_size.setSingleStep(5)
         self.nipple_size.setPrefix("Size ")
         self.nipple_size.setSuffix(" %")
-        self.nipple_size.setAccessibleName("Nipple size")
+        self.nipple_size.setAccessibleName("Nipple Size")
         self.nipple_size.setToolTip("How large the nipples come out, next to the source's own")
         self.nipple_size.setEnabled(False)
-        self.smooth = QCheckBox("Smooth the body")
+        self.smooth = QCheckBox("Smooth Body")
         self.smooth.setToolTip("Rounds the whole body's coarse triangles, so its skin matches the moved part. "
                                "Fingers, toes and ears stay as they are. "
                                "The new file has up to 16 times as many")
@@ -477,7 +477,7 @@ class MatchPoints(QWidget):
         self.picker.setEnabled(bool(names))
         self.spots.clear()
         if m is None:
-            self.prompt.setText("Reading the bodies…" if self._starting else
+            self.prompt.setText("Loading bodies…" if self._starting else
                                 "Start with New Match: pick the body that stays, then the one a shape comes from.")
             for v in self.views.values():
                 v.dots = {}
@@ -612,7 +612,7 @@ class MatchPoints(QWidget):
         while f"match{k}" in used:
             k += 1
         self._starting = f"match{k}"
-        self.prompt.setText("Reading the bodies…")
+        self.prompt.setText("Loading bodies…")
         self.win.send("match_start", name=self._starting, keep=keep, take=take)
 
     def _work(self, command: str, text: str, **args) -> None:

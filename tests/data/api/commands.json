@@ -1,5 +1,5 @@
 {
- "api": "1.55",
+ "api": "1.56",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -1402,6 +1402,7 @@
    "radius": "required"
   },
   "field_bevel_all": {
+   "angle": "optional",
    "kind": "optional",
    "node": "required",
    "width": "required"
@@ -2626,6 +2627,117 @@
    "radius": "optional",
    "thickness": "required",
    "width": "required"
+  },
+  "parts_add": {
+   "node": "required"
+  },
+  "parts_bolt": {
+   "at": "required",
+   "head": "optional",
+   "length": "optional",
+   "node": "required",
+   "sink": "optional",
+   "size": "optional"
+  },
+  "parts_bolt_ring": {
+   "count": "optional",
+   "edges": "optional",
+   "head": "optional",
+   "node": "required",
+   "part": "required",
+   "sink": "optional",
+   "size": "optional",
+   "spacing": "optional"
+  },
+  "parts_check": {
+   "node": "required",
+   "swing": "optional"
+  },
+  "parts_fix": {
+   "finding": "optional",
+   "node": "required"
+  },
+  "parts_hinge": {
+   "at": "optional",
+   "edge": "optional",
+   "limit": "optional",
+   "node": "required",
+   "off": "optional",
+   "part": "required",
+   "together": "optional"
+  },
+  "parts_lay_over": {
+   "clearance": "optional",
+   "node": "required",
+   "part": "required"
+  },
+  "parts_list": {
+   "node": "required"
+  },
+  "parts_mirror": {
+   "across": "optional",
+   "axis": "optional",
+   "node": "required",
+   "normal": "optional",
+   "parts": "required",
+   "point": "optional"
+  },
+  "parts_move": {
+   "alone": "optional",
+   "edge": "optional",
+   "node": "required",
+   "part": "required",
+   "to": "required"
+  },
+  "parts_open": {
+   "angle": "required",
+   "node": "required",
+   "part": "required"
+  },
+  "parts_panel": {
+   "corners": "optional",
+   "end": "optional",
+   "node": "required",
+   "settings": "optional",
+   "snap": "optional",
+   "start": "optional",
+   "step": "optional",
+   "turn": "optional"
+  },
+  "parts_remove": {
+   "node": "required",
+   "parts": "required"
+  },
+  "parts_rib": {
+   "end": "required",
+   "node": "required",
+   "settings": "optional",
+   "start": "required"
+  },
+  "parts_ribs_behind": {
+   "depth": "optional",
+   "material": "optional",
+   "node": "required",
+   "parts": "optional",
+   "w": "optional"
+  },
+  "parts_ruler": {
+   "end": "required",
+   "node": "optional",
+   "start": "required",
+   "third": "optional"
+  },
+  "parts_set": {
+   "node": "required",
+   "parts": "required",
+   "values": "required"
+  },
+  "parts_split": {
+   "at": "required",
+   "node": "required",
+   "part": "required",
+   "turn": "optional",
+   "way": "optional"
   },
   "paste_nodes": {
    "at": "optional",

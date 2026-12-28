@@ -166,13 +166,13 @@ def checked(v: Any) -> dict:
         for j, x in _dict("rig look", v["look"]).items():
             x = _dict(f"rig look of {j}", x)
             if set(x) - {"shape", "size", "colour"}:
-                raise ValueError(f"rig look of {j}: shape, size and colour, got {sorted(x)}")
+                raise ValueError(f"rig look of {j}: shape, size and color, got {sorted(x)}")
             if x.get("shape", "ring") not in SHAPES:
                 raise ValueError(f"rig look of {j}: a shape is one of {', '.join(SHAPES)}, got {x['shape']!r}")
             if not 0.05 <= float(x.get("size", 1.0)) <= 20:
                 raise ValueError(f"rig look of {j}: size is 0.05 to 20 times the usual, got {x['size']!r}")
             if x.get("colour") and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(x["colour"])):
-                raise ValueError(f"rig look of {j}: a colour is #rrggbb, got {x['colour']!r}")
+                raise ValueError(f"rig look of {j}: a color is #rrggbb, got {x['colour']!r}")
             out["look"][str(j)] = {k: float(y) if k == "size" else str(y) for k, y in x.items() if y}
     if v.get("breath"):
         from .breath import checked as breathing

@@ -242,6 +242,35 @@ def ground_textures(dev, ca: list, nr: list) -> tuple:
     return (*out, dev.create_sampler(min_filter=f, mag_filter=f, mip_filter=f, address_u=w, address_v=w))
 
 
+def drain(steps):
+    """Runs work that comes in steps (``SlangViewport.advance``) to its end, here and now, and gives what it returns. A step is
+    None (a place to stop and let a window answer) or a function to run, on any thread, whose result goes back in."""
+    got = None
+    while True:
+        try:
+            job = steps.send(got)
+        except StopIteration as e:
+            return e.value
+        got = job() if job is not None else None
+
+
+UPLOAD = 64 << 20  # bytes sent to the GPU in one step
+
+
+def upload_steps(dev, a: np.ndarray):
+    """A buffer holding ``a``, in steps: a painted person is gigabytes, too much for a window to stand still for."""
+    raw = np.ascontiguousarray(a).reshape(-1).view(np.uint8)
+    if raw.nbytes <= UPLOAD:
+        return dev.create_buffer(usage=BUF, data=raw)
+    buf = dev.create_buffer(usage=BUF, size=raw.nbytes)
+    for at in range(0, raw.nbytes, UPLOAD):
+        yield
+        enc = dev.create_command_encoder()
+        enc.upload_buffer_data(buf, at, raw[at:at + UPLOAD])
+        dev.submit_command_buffer(enc.finish())
+    return buf
+
+
 def _build(device, desc, kind):
     sizes = device.get_acceleration_structure_sizes(desc)
     scratch = device.create_buffer(size=max(sizes.scratch_size, 256), usage=spy.BufferUsage.unordered_access)
@@ -466,6 +495,8 @@ def core_scene(scene):
     import copy
     from dataclasses import replace
 
+    from ..scene import Material, Mesh
+
     sc = copy.copy(scene)
     notes = []
     if sc.volumes:
@@ -485,6 +516,15 @@ def core_scene(scene):
         sc.materials = mats
         sc.fields = [replace(f, material=unlit[f.material]) if f.material in unlit else f for f in sc.fields]
         notes.append("glowing field surfaces: unlit while the view moves")
+    if any(m.moving is not None for m in sc.meshes):  # cards with holes in a picture: cut out
+        sc.materials, meshes = list(sc.materials), []
+        for m in sc.meshes:
+            if m.moving is None:
+                meshes.append(m)
+            for corners, colour in m.moving or ():
+                meshes.append(Mesh(m.name, corners.reshape(-1, 3), np.arange(3 * len(corners)).reshape(-1, 3), len(sc.materials)))
+                sc.materials.append(Material(albedo=colour))
+        sc.meshes = meshes
     if any(m.seen is not None for m in sc.meshes):  # no graphs here: things that share one differ by their colour as a whole
         mats, own = list(sc.materials), {}
         for m in sc.meshes:
@@ -622,8 +662,9 @@ class SlangRenderer:
                  field_seam: float | None = None, field_ao: bool = False, field_filter: str | None = None,
                  field_lod: bool = False, field_lod_px: float = 1.0, textures: str = "full",
                  texture_budget: int | None = None, ntc_settings=None, log=lambda _s: None, still: bool = False,
-                 room: bool = False):
-        """``room``: keep room for every store's tiles at ``QUICK_R`` texels a side too, so that ``retile`` can show a
+                 room: bool = False, start: bool = True):
+        """``start``: False only packs the scene, which needs no GPU and may be done on any thread (unless ``textures`` is
+        "neural"): ``drain(r.start_steps())`` then makes it ready to draw. ``room``: keep room for every store's tiles at ``QUICK_R`` texels a side too, so that ``retile`` can show a
         coarser picture of the paint at once and go back to the fine tiles (1/16 more texels for 32 a side).
         ``textures``: the surface tiles' memory tier. "full" (the default): texel tiles, 14 bytes a texel.
         "neural": every store's colour, roughness/metal, occlusion and normal tiles as neural texture compression
@@ -659,7 +700,7 @@ class SlangRenderer:
         self.timings: dict[str, float] = {}
         t_dev = time.perf_counter()
         self._own_dev = device is None  # a device made here is closed with the renderer (close() / garbage)
-        self.dev = dev = device or make_device(api)
+        self.dev = device or make_device(api)
         self.timings["device_s"] = time.perf_counter() - t_dev
         self.keep: list = []
         cam = scene.camera
@@ -668,8 +709,6 @@ class SlangRenderer:
         # -- neural texture tier (ntc.py): which stores' tiles go neural -------------------------------------------
         t0 = time.perf_counter()
         self.ntc_models, self.ntc_wanted = self._ntc_pick(scene, textures, texture_budget, ntc_settings, log)
-        self.ntc_mode = ((NTC.mode_for(dev) if self.ntc_models else 0)
-                         + (GROUND if any(f.bricks.ground is not None for f in scene.fields) else 0))
         self.timings["ntc_s"] = time.perf_counter() - t0
 
         # -- bricks, page tables, tiles (host side: numpy packing, then upload) ----------------------------------
@@ -872,7 +911,7 @@ class SlangRenderer:
             **NTC.pack([self.ntc_models[k] for k in ntc_order]),
         }
         gd = GD.pack([gd_of[k] for k in gd_order], [int(st_rows[stores[k]]["base"]) for k in gd_order])
-        self._ground_textures(gd.pop("textures"), gd.pop("res"))
+        ground = gd.pop("textures"), gd.pop("res")  # (start_steps loads them)
         arrays.update(gd)
         # materials
         ms = scene.materials
@@ -917,13 +956,32 @@ class SlangRenderer:
         self.timings["pack_s"] = time.perf_counter() - t0
         self.nbytes = int(sum(a.nbytes for a in arrays.values()))
         self.np_store = arrays["g_store"]
+        # what start_steps puts on the GPU
+        self._packed = (arrays, ground, st_boxes, mats, lv_boxes, st_lo, st_hi)
+        self._field_flags = {"g_lod": int(bool(field_lod) and bool(lv_boxes)), "g_lod_px": float(field_lod_px),
+                             "g_smooth": 1 if field_normals == "smooth" else 0,
+                             "g_seam": float(G.SEAM if field_seam is None else field_seam),
+                             "g_ao": 1 if field_ao else 0,
+                             "g_filt": G.FILTERS[field_filter or G.FILTER]}
+        if start:
+            drain(self.start_steps())
 
+    def start_steps(self):
+        """The GPU's part of making this renderer, once, in steps (``drain``) on the thread that draws."""
+        (arrays, ground, st_boxes, mats, lv_boxes, st_lo, st_hi), self._packed = self._packed, None
+        dev, scene, stores = self.dev, self.scene, self.stores
+        self.ntc_mode = ((NTC.mode_for(dev) if self.ntc_models else 0)
+                         + (GROUND if any(f.bricks.ground is not None for f in scene.fields) else 0))
+        self._ground_textures(*ground)
         t0 = time.perf_counter()
-        self.bufs = {k: dev.create_buffer(usage=BUF, data=np.ascontiguousarray(v).reshape(-1).view(np.uint8))
-                     for k, v in arrays.items()}
+        self.bufs = {}
+        for k in list(arrays):
+            self.bufs[k] = yield from upload_steps(dev, arrays[k])
+        yield
         self.timings["upload_s"] = time.perf_counter() - t0
         t0 = time.perf_counter()
         self._accel(scene, st_boxes, stores, mats, lv_boxes)
+        yield
         # FR8: strand pieces, one BLAS under their own TLAS (masked off when the scene has none)
         hb, hbuf = _aabb_blas(dev, st_lo, st_hi)
         self.hair_tlas, hil = _tlas(dev, [hb], [np.eye(4)[:3]], mask=0xFF if self.n_pieces else 0)
@@ -937,12 +995,8 @@ class SlangRenderer:
             self.shell_blas.append(_aabb_blas(dev, np.zeros((1, 3)), np.ones((1, 3))))
         self._shell_tlas()
         self.timings["bvh_s"] = time.perf_counter() - t0
-        self.flags = {"g_lod": int(bool(field_lod) and bool(lv_boxes)), "g_lod_px": float(field_lod_px),
-                      "g_smooth": 1 if field_normals == "smooth" else 0,
-                      "g_seam": float(G.SEAM if field_seam is None else field_seam),
-                      "g_ao": 1 if field_ao else 0,
-                      "g_filt": G.FILTERS[field_filter or G.FILTER],
-                      "g_mm_unit": 1.0e-3 / float(getattr(scene, "unit_scale", 1.0)), "g_px_angle": 0.0,
+        yield
+        self.flags = {**self._field_flags, "g_mm_unit": 1.0e-3 / float(getattr(scene, "unit_scale", 1.0)), "g_px_angle": 0.0,
                       "g_n_hero": 0, "g_n_inst": len(scene.fields), "g_mo_inst": -1, "g_so_inst": -1, "g_has_vn": 0, "g_cp_first": 0, "g_cp_mo": 0, "g_use_passes": 0, "g_use_guides": 0,
                       "g_thin": int(any(_thin(scene.materials[me.material]) for me in scene.meshes))}  # glass panes
         self.flags["g_cp_first"] = getattr(self, "_first_tri", 0)

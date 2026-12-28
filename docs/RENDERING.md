@@ -80,7 +80,7 @@ position, color, size, cone and shadow; the Rendered view, once still, and every
   at the same samples. *Portals in a Building* (`add_portals`) puts one in every opening.
 - **Solo**: shows one lamp alone in the view. It is not saved and renders ignore it.
 
-The **Window Room** node draws a furnished room behind a flat window, another one for every window, without any geometry.
+The **Interior Room** node draws a furnished room behind a flat window, another one for every window, without any geometry.
 
 ## Large stills and stopped renders
 
@@ -94,7 +94,7 @@ together, so they leave no seams. Code: `render/tiles.py`.
 
 The denoiser (Open Image Denoise) looks at two pictures beside the render: the colour and the direction of what each pixel shows.
 Clear glass and mirrors (roughness up to 0.1) are looked through, to what is behind or in them, so it doesn't smear that. A
-spectral render still stops at the glass. For the saved file the two are cleaned first (*Denoiser cleans those*); the viewport
+spectral render still stops at the glass. For the saved file the two are cleaned first (*Denoise Prefilter*); the viewport
 cleans everything at once, which is quicker. It works on one frame at a time: with too few samples a movie can still flicker.
 
 ## Rendering in Blender (compositing and reference)

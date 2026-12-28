@@ -21,7 +21,7 @@ HERE = Path(__file__).resolve().parent
 BLENDER = [
     "Tab", "3", "click top", "I", "6", "m", "m", "Enter", "E", "-", "4", "m", "m", "Enter",  # inset and sink the step
     "click end", "E", "4", "0", "m", "m", "Enter",  # raise the block
-    "Ctrl+R", "click (place, aimed by hover)", "right-click (keep centred)",  # loop cut
+    "Ctrl+R", "click (place, aimed by hover)", "right-click (keep centered)",  # loop cut
     "2", "click edge", "Shift+click edge", "Ctrl+B", "2", "m", "m", "Enter",  # chamfer two edges
 ]
 

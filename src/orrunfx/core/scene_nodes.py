@@ -32,7 +32,7 @@ def constant(m: np.ndarray) -> Matrix:
 
 
 # -- the camera ---------------------------------------------------------------------------------------------------------------------
-@value_node("scene_camera", "Render Camera", options={"near": (num("Near", 0.1, 1e-6, unit="m", help="Where the view matrix starts").spec, 0.1),
+@value_node("scene_camera", "Active Camera", options={"near": (num("Near", 0.1, 1e-6, unit="m", help="Where the view matrix starts").spec, 0.1),
                                                       "far": (num("Far", 1000.0, 1e-3, unit="m", help="Where the view matrix ends").spec, 1000.0)},
             outs=("place", "position", "toward", "lens", "angle", "sensor", "aspect", "target_distance", "view"),
             summary="Where the camera is and what it sees")  # fmt: skip
@@ -72,7 +72,7 @@ def _final(S, p, ctx):
 _BONE_OUTS = ("place", "moved", "local", "rest", "head", "tail", "length", "exists")
 
 
-@geo_node("scene_bone", "Bone", options={"bone": (ParamSpec("Bone", text=True, max_len=200, help="The bone's or body's name in the rig"), "")},
+@geo_node("scene_bone", "Bone Info", options={"bone": (ParamSpec("Bone", text=True, max_len=200, help="The bone's or body's name in the rig"), "")},
           geos=(Socket("field", "field"),), outs=tuple(Socket(k, "value") for k in _BONE_OUTS), category="value", texts=("bone",), summary="Where a bone is[: {bone}]")  # fmt: skip
 def _bone(G, S, p, ctx):
     """Where a bone of a rig is now. place is its matrix, moved how it moved since rest, local what its own joint does, rest where it
@@ -162,10 +162,10 @@ def loudness(x: np.ndarray, rate: int, at: np.ndarray, low: np.ndarray, high: np
     return out
 
 
-@value_node("value_sound", "Sound Level", {"seconds": VN.free("number"), "low": num("Low", 0.0, 0.0, 1e5, (20.0, 2000.0), 1.0, 1, "Hz"), "high": num("High", 10000.0, 0.0, 1e5, (20.0, 10000.0), 1.0, 1, "Hz")},
+@value_node("value_sound", "Sample Sound Frequencies", {"seconds": VN.free("number"), "low": num("Low", 0.0, 0.0, 1e5, (20.0, 2000.0), 1.0, 1, "Hz"), "high": num("High", 10000.0, 0.0, 1e5, (20.0, 10000.0), 1.0, 1, "Hz")},
             {"file": _FILE("A .wav file"), "channel": (VN.whole("Channel", 0, 0, 64, (0, 8), help="0 mixes all of them; 1 is the first").spec, 0),
-             "size": (choice("Samples", FFT, help="More hears pitches finer, fewer hears beats sooner"), "4096"),
-             "window": (choice("Window", WINDOWS), "hann"), "start": (num("Starts at", 0.0, unit="s", help="When in the shot the sound begins").spec, 0.0)},
+             "size": (choice("FFT Size", FFT, help="More hears pitches finer, fewer hears beats sooner"), "4096"),
+             "window": (choice("Window Function", WINDOWS), "hann"), "start": (num("Start", 0.0, unit="s", help="When in the shot the sound begins").spec, 0.0)},
             texts=("file",), summary="{low} to {high} Hz[ of {file}]", time_dependent=True)  # fmt: skip
 def _sound(S, p, ctx):
     """How loud a sound is between two pitches, now or at the seconds you wire in: make things move to music. Wire a different low and
@@ -204,9 +204,9 @@ def _image_info(S, p, ctx):
     return V.const(w, "integer"), V.const(h, "integer"), w / h, V.const(1.0 if (a[..., 3] < 1.0).any() else 0.0, "yes/no")
 
 
-@geo_node("file_table", "Import Table", options={"file": _FILE("A .csv file; #### stands for the frame's number"),
-                                                 "between": (choice("Between cells", ("comma", "semicolon", "tab", "space")), "comma"),
-                                                 "place": (ParamSpec("Place from", text=True, max_len=200, help="Three columns that say where the points are, like x y z; empty: all at 0"), "x y z")},
+@geo_node("file_table", "Import CSV", options={"file": _FILE("A .csv file; #### stands for the frame's number"),
+                                                 "between": (choice("Delimiter", ("comma", "semicolon", "tab", "space")), "comma"),
+                                                 "place": (ParamSpec("Position Columns", text=True, max_len=200, help="Three columns that say where the points are, like x y z; empty: all at 0"), "x y z")},
           geos=(), category="geometry", cls="geometry", texts=("file",), summary="A point for each row[ of {file}]", time_dependent=True)  # fmt: skip
 def _table(G, S, p, ctx):
     """Reads a table: a point for each row, and each column of numbers an attribute named by the table's first row. Make charts, place
@@ -224,8 +224,8 @@ def _table(G, S, p, ctx):
 
 
 @geo_node("file_shape", "Import Shape", options={"file": _FILE("A .ply, .stl or .obj file; #### stands for the frame's number"),
-                                                 "up": (choice("Up in the file", ("z", "y"), help="y: turned so that it stands up here"), "z"),
-                                                 "scale": (num("Scale", 1.0, 1e-6, 1e6, (0.001, 10.0), help="0.001 for a file in millimetres").spec, 1.0)},
+                                                 "up": (choice("Up Axis", ("z", "y"), help="y: turned so that it stands up here"), "z"),
+                                                 "scale": (num("Scale", 1.0, 1e-6, 1e6, (0.001, 10.0), help="0.001 for a file in millimeters").spec, 1.0)},
           geos=(), category="geometry", cls="geometry", texts=("file",), summary="Reads a shape[, {file}]", time_dependent=True)  # fmt: skip
 def _shape(G, S, p, ctx):
     """Reads points and faces from a PLY, STL or OBJ file, with their colours, uv, normals, materials and the numbers they carry. An

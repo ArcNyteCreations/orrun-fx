@@ -3,11 +3,11 @@
 
 - an edit updates items in place (same items as a fresh build would make, only the changed ones touched)
 - statuses touch only the nodes whose status changed
-- the near level's room below each node matches the all-pairs scan it replaced; nodes off screen are laid out
+- the room below each node matches the all-pairs scan it replaced; nodes off screen are laid out
   when they come into view or when something reads their layout
 - a press records only the selection; selected_nodes keeps graph order
 - card pictures: reused while panning, scaled while the wheel turns, drawn sharp once it rests; far out
-  (under 40 %) a card is a family-coloured block
+  it is the same card, only smaller
 
 Speed at 50k nodes is checked in tests/huge/test_node_editor_50k.py.
 """
@@ -152,21 +152,21 @@ def test_statuses_touch_only_what_changed(app, tpl, monkeypatch):
 
 
 def _rooms_all_pairs(v) -> dict:
-    """The near level's room below each node as the editor worked it out before the scene index: every pair."""
+    """The room below each node as the editor worked it out before the scene index: every pair."""
     items = list(v.items_by_id.values())
     out = {}
     for it in items:
         if it.isSelected():
             continue
-        base = L.layout(it.node, it.status, "near", NE._tokens(), it.ntype, room=0.0).h
-        x0, x1, top = it.x() - 12, it.x() + L.W["near"] + 12, it.y() + base
+        base = L.layout(it.node, it.status, NE._tokens(), it.ntype, room=0.0).h
+        x0, x1, top = it.x() - 12, it.x() + L.W + 12, it.y() + base
         below = [o.y() for o in items if o is not it and o.y() >= it.y() + 1
-                 and o.x() < x1 and o.x() + L.W["near"] > x0]
+                 and o.x() < x1 and o.x() + L.W > x0]
         out[it.node["id"]] = max(0.0, min(below) - top - 16) if below else math.inf
     return out
 
 
-def test_near_rooms_match_the_all_pairs_scan_and_off_screen_nodes_lay_out_lazily(app, tpl):
+def test_rooms_match_the_all_pairs_scan_and_off_screen_nodes_lay_out_lazily(app, tpl):
     g, st = B.build(600, tpl)
     rnd = random.Random(7)
     for n in g["nodes"]:  # jittered: rooms of every size, overlaps in x
@@ -174,14 +174,13 @@ def test_near_rooms_match_the_all_pairs_scan_and_off_screen_nodes_lay_out_lazily
     v = make_view(tpl, g, st)
     v.resetTransform()
     v.scale(1.5, 1.5)
-    v._update_lod()
-    assert v.lod == "near"
+    v.refresh_visible()
     stale = [it for it in v.items_by_id.values() if it.stale]
     assert len(stale) > len(v.items_by_id) // 2, "nodes off screen wait"
     want = _rooms_all_pairs(v)
     for k, it in v.items_by_id.items():
         lay = it.lay  # reading the layout lays a stale node out
-        assert not it.stale and lay.lod == "near"
+        assert not it.stale and lay.h > 0
         assert it.room == want[k], k
     v.close()
 
@@ -190,8 +189,8 @@ def test_hidden_view_lays_everything_out(app, tpl):
     g, st = B.build(120, tpl)
     v = make_view(tpl, g, st, show=False)
     v.scale(1.5, 1.5)
-    v._update_lod()
-    assert v.lod == "near" and not any(it.stale for it in v.items_by_id.values())
+    v.refresh_visible()
+    assert not any(it.stale for it in v.items_by_id.values())
 
 
 def _mouse(v, kind, pos, button, buttons):
@@ -236,50 +235,29 @@ def test_card_pictures_reused_scaled_while_zooming_and_sharp_after(app, tpl, mon
     item = next(iter(v.items_by_id.values()))
     drawn = []
     real = NE.NodeItem.paint_card
-    monkeypatch.setattr(NE.NodeItem, "paint_card", lambda self, p, ov: (drawn.append(ov), real(self, p, ov)))
+    monkeypatch.setattr(NE.NodeItem, "paint_card", lambda self, p: (drawn.append(1), real(self, p)))
     NE.CARDS.drop(item)
     _paint(v, item, 1.0)
     _paint(v, item, 1.0)
-    assert drawn == [False], "panning reuses the picture"
+    assert len(drawn) == 1, "panning reuses the picture"
     _paint(v, item, 1.1, zooming=True)
-    assert drawn == [False], "while the wheel turns the last picture is scaled"
+    assert len(drawn) == 1, "while the wheel turns the last picture is scaled"
     _paint(v, item, 1.1)
-    assert drawn == [False, False], "once it rests the card is drawn sharp"
+    assert len(drawn) == 2, "once it rests the card is drawn sharp"
     _paint(v, item, 3.0, zooming=True)
     assert len(drawn) == 3, "a picture from much further out is drawn again, not blown up"
     item.update()
     _paint(v, item, 3.0)
     assert len(drawn) == 4, "a changed card is drawn again"
-    _paint(v, item, NE.OVERVIEW * 0.9)
-    assert drawn[-1] is True, "far out the card is the overview block"
+    _paint(v, item, 0.15)
+    assert len(drawn) == 5, "far out it is the same card, drawn small"
     v.close()
-
-
-def test_overview_block_has_no_words(app):
-    node = {"id": "a", "title": "Some long title", "kind": "geometry", "inputs": ["geometry"], "outputs": ["geometry"],
-            "flags": {"display": True}}
-    lay = L.layout(node, {}, "far", L.NODE_TOKENS)
-    img = QImage(int(lay.w) + 40, int(lay.h) + 40, QImage.Format.Format_ARGB32_Premultiplied)
-    img.fill(0)
-    p = QPainter(img)
-    p.translate(20, 20)
-    texts = []
-    real = p.drawText
-    p.drawText = lambda *a: (texts.append(a), real(*a))  # noqa: B023 - not called: the block draws no text
-    L.paint_overview(p, node, {"error": "x"}, lay, L.NODE_TOKENS, L.State(selected=True))
-    p.end()
-    assert not texts
-    fam = L.colour(L.NODE_TOKENS, f"family.{L.family(node)}")
-    c = img.pixelColor(20 + 60, 20 + 12)  # the header band
-    assert abs(c.hue() - fam.hue()) <= 12 or fam.saturation() < 40
 
 
 def test_equal_cards_share_one_layout(app, tpl):
     g, st = B.build(64, tpl)
-    v = make_view(tpl, g, st)
-    lays = {id(it.lay) for it in v.items_by_id.values()}
-    assert len(lays) < 16, "mid cards with the same ports share a layout"
-    v.close()
+    lays = {id(L.bare_layout(n, L.NODE_TOKENS)) for n in g["nodes"]}
+    assert len(lays) < 16, "cards with the same ports share a layout until they are on screen"
 
 
 def test_selecting_a_node_keeps_a_selected_wire_and_a_dropped_folded_box_shows_its_wires(app, tpl):

@@ -1,17 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """How a node looks (node networks N1, approved 2026-12-14): one painter for the node editor and graph_image.
 
-A node is an obsidian card with one cut corner (top left). Its family (seven: geometry, modify, field, emitter,
-simulate, hair, output) shows as a colour AND a shape: a crest standing on the top edge, a medallion round the
-icon, a glowing stripe down the left and a wash across the header; a solver's header is a solid slab (node-look
+A node is a gray card with round corners and a soft shadow. Its family (seven: geometry, modify, field, emitter,
+simulate, hair, output) shows as a colour AND a shape: a medallion round the
+icon, a stripe down the left and a wash across the header; a solver's header is a solid slab (node-look
 judges 2026-12-15). The name sits over the type in family-coloured caps, with B T D flags as small letter slabs (on = latch grey + amber square, like
 every Gamma button). Below the header it says what it does in a sentence written from its own settings
 (core/node_story.py), lists its sockets (the shape says the kind: circle geometry, square objects, diamond
 field, hexagon solver, ring coupling), and ends in a footer with what came out (cyan numbers), its cook time
 and a cache lamp (filled = memory, ring = disk, amber = cooking, red = broken).
 
-Three zoom levels: ``far`` (icon, name, sockets, the one number that matters), ``mid`` (the default: sentence,
-socket names, counts, time) and ``near`` (also up to three key settings to drag and a preview of the result).
+Up to three key settings to drag and a preview of the result sit in between. A node looks the same at every zoom,
+only smaller (owner, 2026-12-27): there is no simpler version for far out.
 
 Only QtGui and QtCore: the engine's ``graph_image`` draws with it off-screen (layering: render never imports
 the app). Values are from the mockup renderer (judges/2026-12-14/node-graph/src/page.html).
@@ -29,26 +29,25 @@ from PySide6.QtGui import (QBrush, QColor, QFont, QFontMetricsF, QImage, QLinear
 # -- tokens ------------------------------------------------------------------------------------------------
 # The app merges these into theme.TOKENS (theme.py), so CONTRAST_PAIRS and every theme see the same values.
 NODE_TOKENS = {
-    "nodecard.top": "#152030", "nodecard.mid": "#0e151d", "nodecard.bottom": "#0b1118",  # obsidian body
-    "nodecard.rim": "rgba(235, 245, 255, 0.16)", "nodecard.rim.lit": "rgba(235, 245, 255, 0.40)",
-    "nodecard.glint": "rgba(235, 248, 255, 0.10)",  # a thin highlight just inside the lit edges
-    "nodecard.rule": "rgba(255, 255, 255, 0.06)", "nodecard.footer": "rgba(0, 0, 0, 0.25)",
+    "nodecard.body": "#383838",
+    "nodecard.rim": "#4a4a4a",
+    "nodecard.rule": "#454545", "nodecard.footer": "rgba(0, 0, 0, 0.12)",
     "nodecard.shadow": "rgba(0, 0, 0, 0.60)", "nodecard.select": "#ffffff",
-    "nodecard.value": "#f2f7fa", "nodecard.key": "#b6c6cf", "nodecard.tertiary": "#9bb0bc",
-    "nodecard.flag.off": "#8b95a1", "nodecard.flag.edge": "rgba(235, 245, 255, 0.14)",
-    "nodecard.flag.on": "#3a444c", "nodecard.flag.bypass": "#5b4a12", "nodecard.flag.mark": "#ff9f2e",
+    "nodecard.value": "#f2f2f2", "nodecard.key": "#cbcbcb", "nodecard.tertiary": "#b0b0b0",
+    "nodecard.flag.off": "#b0b0b0", "nodecard.flag.edge": "#4f4f4f",
+    "nodecard.flag.on": "#4a3b28", "nodecard.flag.bypass": "#5b4a12", "nodecard.flag.mark": "#ff9f2e",
     "nodecard.signal": "#38e0ff",  # live numbers: counts and wire pills
-    "nodecard.ok": "#41e29a", "nodecard.cooking": "#ffb347", "nodecard.error": "#ff5c60",
+    "nodecard.ok": "#41e29a", "nodecard.cooking": "#ffb347", "nodecard.error": "#ff8f8f",
     "nodecard.warning": "#ffd23f",
-    "nodecard.field.bed": "rgba(0, 0, 0, 0.45)", "nodecard.field.edge": "rgba(135, 152, 164, 0.55)",
-    "nodecard.field.fill": "rgba(255, 255, 255, 0.10)", "nodecard.preview": "#05090d",
-    "nodecard.pill": "rgba(5, 9, 13, 0.92)", "nodecard.pill.edge": "rgba(235, 245, 255, 0.18)",
+    "nodecard.field.bed": "#232323", "nodecard.field.edge": "#4f4f4f",
+    "nodecard.field.fill": "#5a4526", "nodecard.preview": "#212121",
+    "nodecard.pill": "rgba(28, 28, 28, 0.94)", "nodecard.pill.edge": "#4f4f4f",
     # seven families (node-look judges 2026-12-15: Rafe's card, Theo's landmarks, Vael's crests). A family shows
     # as a colour AND a shape: the crest on the top edge, the medallion round the icon. Modify and hair are
     # nudged from Rafe's mockup away from the cyan (live) and amber (latched) state colours.
     "family.geo": "#3fd494", "family.mod": "#9eb5d0", "family.fld": "#c48cff", "family.emi": "#ff6bb0",
     "family.sim": "#5c7cff", "family.hair": "#bca275", "family.out": "#eef2f7",
-    "nodecard.slab.ink": "#070a0e", "nodecard.slab.sub": "#1d2530", "nodecard.medal.cut": "#06080c",
+    "nodecard.slab.ink": "#0c0c0c", "nodecard.slab.sub": "#1e1e1e", "nodecard.medal.cut": "#1c1c1c",
     # wires and sockets by data type
     "wire.geometry": "#4cb8ff", "wire.objects": "#00d6a3", "wire.solver": "#8a8aff", "wire.coupling": "#c7a363",
     "wire.field": "#e8913a", "wire.terrain": "#8fcf5a", "wire.terrain_feature": "#d9c27a", "wire.terrain_focus": "#c2e85a",
@@ -58,16 +57,16 @@ NODE_TOKENS = {
     "wire.other": "#a1a1a1",
     # Gamma reskin (glass-look judges, 2026-12-15): wires are neutral; cyan only while data flows (cooking); the
     # data type stays on the socket shapes and colours at each end
-    "wire.idle": "rgba(196, 210, 222, 0.62)", "wire.live": "#38e0ff", "wire.halo": "rgba(5, 9, 13, 0.85)",
-    "font.label": "Rajdhani, 'Segoe UI', sans-serif",
-    "font.readout": "'JetBrains Mono', 'Cascadia Mono', Consolas, 'DejaVu Sans Mono', monospace",
+    "wire.idle": "rgba(205, 205, 205, 0.62)", "wire.live": "#38e0ff", "wire.halo": "rgba(28, 28, 28, 0.85)",
+    "font.label": "Inter, 'Segoe UI Variable Text', 'Segoe UI', sans-serif",
+    "font.readout": "Inter, 'Segoe UI Variable Text', 'Segoe UI', sans-serif",
 }
 
 # network boxes, sticky notes and wire dots (app/node_decor.py; node networks N2)
 DECOR_TOKENS = {
-    "box.edge": "rgba(235, 245, 255, 0.12)", "box.fill": "rgba(120, 160, 200, 0.035)",
-    "box.tab": "rgba(120, 160, 200, 0.08)", "box.title": "#b6c6cf", "box.count": "#9bb0bc",
-    "box.bar": "#0e151d",  # a folded box's body
+    "box.edge": "rgba(255, 255, 255, 0.14)", "box.fill": "rgba(255, 255, 255, 0.03)",
+    "box.tab": "rgba(255, 255, 255, 0.07)", "box.title": "#cbcbcb", "box.count": "#b0b0b0",
+    "box.bar": "#383838",  # a folded box's body
     "note.paper": "#e9dfb8", "note.amber": "#f2cf94", "note.cyan": "#c4e3ec", "note.grey": "#cfd5da",
     "note.text": "#1b1f22", "note.shadow": "rgba(0, 0, 0, 0.50)",
     "dot.edge": "rgba(0, 0, 0, 0.75)",
@@ -80,30 +79,28 @@ DECOR_TOKENS = {
 }  # fmt: skip
 # text on the card that must stay readable: (text, background, ratio), checked in tests/app/test_design_system.py
 NODE_CONTRAST = [
-    ("nodecard.value", "nodecard.bottom", 4.5), ("nodecard.key", "nodecard.bottom", 4.5),
-    ("nodecard.tertiary", "nodecard.bottom", 4.5), ("nodecard.signal", "nodecard.bottom", 4.5),
-    ("nodecard.error", "nodecard.bottom", 4.5), ("nodecard.flag.off", "nodecard.top", 4.5),
+    ("nodecard.value", "nodecard.body", 4.5), ("nodecard.key", "nodecard.body", 4.5),
+    ("nodecard.tertiary", "nodecard.body", 4.5), ("nodecard.signal", "nodecard.body", 4.5),
+    ("nodecard.error", "nodecard.body", 4.5), ("nodecard.flag.off", "nodecard.body", 4.5),
     ("nodecard.value", "nodecard.flag.on", 4.5), ("nodecard.value", "nodecard.flag.bypass", 4.5),
-    ("nodecard.flag.mark", "nodecard.flag.on", 3.0), ("nodecard.ok", "nodecard.bottom", 3.0),
-    ("nodecard.cooking", "nodecard.bottom", 3.0), ("nodecard.warning", "nodecard.bottom", 4.5),
+    ("nodecard.flag.mark", "nodecard.flag.on", 3.0), ("nodecard.ok", "nodecard.body", 3.0),
+    ("nodecard.cooking", "nodecard.body", 3.0), ("nodecard.warning", "nodecard.body", 4.5),
 ]
 
-LODS = ("far", "mid", "near")
 # Node positions in a scene are in graph units, laid out (auto_layout, _free_spot) for the small
 # boxes of the first editor. These nodes are bigger, so drawings spread the same layout by these factors (the
 # editor divides again when it reports a move).
-SPREAD = (2.0, 2.4)
+SPREAD = (2.0, 3.7)  # tall enough that a node keeps its settings with another right under it
 # a node's kind (its category; a source node's kind is "object") -> one of seven families
 FAMILY = {"geometry": "geo", "terrain": "geo", "modify": "mod", "attribute": "mod", "value": "mod", "text": "mod", "windows": "geo", "material": "fld", "field": "fld", "paint": "fld", "object": "emi", "collider": "emi",
           "particles": "emi", "effects": "emi", "plants": "geo", "village": "geo", "scatter": "geo", "gas": "sim", "zone": "sim", "simulation": "sim", "solver": "sim", "hair": "hair", "camera": "mod", "skin": "fld",
           "output": "out", "asset": "out", "subnet": "out"}
 FAMILY_WORD = {"geo": "Geometry", "mod": "Modify", "fld": "Field", "emi": "Emitter", "sim": "Simulate", "hair": "Hair",
                "out": "Output"}
-# the medallion round the icon, and the crest on the top edge: the family as a shape, so colour never carries
+# the medallion round the icon: the family as a shape, so colour never carries
 # it alone (colour-blind people, the 50k overview where the words are gone)
 MEDAL = {"geo": "square", "mod": "circle", "fld": "diamond", "emi": "triangle", "sim": "hexagon", "hair": "capsule",
          "out": "octagon"}
-CREST = {"geo": "slab", "mod": "teeth", "fld": "scallop", "emi": "saw", "sim": "tier", "hair": "comb", "out": "arrow"}
 UNIT_WORD = {"points": "pts", "faces": "faces", "pieces": "pieces", "objects": "objects", "solvers": "solvers"}
 UNIT_ONE = {"points": "pt", "faces": "face", "pieces": "piece", "objects": "object", "solvers": "solver"}
 
@@ -112,23 +109,22 @@ def unit_word(kind: str, n: float) -> str:
     return (UNIT_ONE if n == 1 else UNIT_WORD).get(kind, kind)
 
 # sizes in scene units (1 unit = 1 px at 100 %). Text never goes under 12 px at 100 % (Gamma floor).
-W = {"far": 172.0, "mid": 232.0, "near": 232.0}
-CUT = 9.0  # the one cut corner, top left
-HEAD = {"far": 30.0, "mid": 42.0, "near": 42.0}  # mid/near: the name over the type in family colour
-ROW = {"far": 11.0, "mid": 19.0, "near": 19.0}  # socket rows
+W = 232.0
+CORNER = 6.0  # the card's round corners
+HEAD = 42.0  # the name over the type in family colour
+ROW = 19.0  # socket rows
 FOOT = 22.0
 PAD = 10.0
-SOCKET = 14.0  # big enough that the shape (circle, square, diamond, hexagon, ring) reads at mid zoom
+SOCKET = 14.0  # big enough that the shape (circle, square, diamond, hexagon, ring) reads zoomed out
 FLAG_W, FLAG_H, FLAG_GAP = 15.0, 18.0, 2.0
 SCRUB_H = 26.0
 PREVIEW_H = 88.0
-STORY_LINES = {"far": 0, "mid": 0, "near": 2}  # title only at mid; the sentence is the hover card (Gamma reskin)
-ERROR_LINES = 2  # a broken node still says why, in red, at every level but far
-STRIPE = 5.0  # the family stripe down the left side
+STORY_LINES = 2
+ERROR_LINES = 2  # a broken node still says why, in red
+STRIPE = 3.0  # the family stripe down the left side
 MEDAL_D = 22.0  # the medallion's size (the icon inside is 13)
-CREST_H = {"far": 5.0, "mid": 7.0, "near": 7.0}
 SIZES = {"title": 16, "type": 12, "story": 14, "io": 13, "foot": 12, "flag": 12, "param": 13, "field": 12,
-         "pill": 12, "far.title": 16, "far.foot": 14}
+         "pill": 12}
 
 
 _COLOURS: dict[str, QColor] = {}  # token text -> parsed colour (painting asks for the same few dozen per card)
@@ -167,7 +163,7 @@ def _make_font(spec: str, size: float, mono: bool, bold: bool) -> QFont:
     f.setFamilies([x for x in fams if x and x not in ("sans-serif", "monospace")])
     f.setStyleHint(QFont.StyleHint.Monospace if mono else QFont.StyleHint.SansSerif)
     f.setPixelSize(max(1, int(round(size))))
-    f.setWeight(QFont.Weight.Bold if bold else QFont.Weight.DemiBold if not mono else QFont.Weight.Normal)
+    f.setWeight(QFont.Weight.DemiBold if bold else QFont.Weight.Normal)
     return f
 
 
@@ -211,69 +207,6 @@ def medal_path(shape: str, c: QPointF, d: float) -> QPainterPath:
         path.addPolygon(QPolygonF([QPointF(x + px * r, y + py * r) for px, py in pts]))
         path.closeSubpath()
     return path
-
-
-def crest_path(kind: str, x0: float, x1: float, h: float) -> QPainterPath:
-    """The crest (Vael): the family's shape standing on the card's top edge (y = 0 up to -h), x0..x1."""
-    w = max(1.0, x1 - x0)
-    pts: list[tuple[float, float]] = [(x0, 0.0)]
-    if kind == "slab":
-        pts += [(x0, -h), (x1, -h)]
-    elif kind == "teeth":
-        n = max(3, round(w / 22))
-        t = w / n
-        for i in range(n):
-            a = x0 + i * t
-            pts += [(a, -h), (a + t * 0.55, -h), (a + t * 0.55, 0.0), (a + t, 0.0)]
-    elif kind == "saw":
-        n = max(3, round(w / 18))
-        t = w / n
-        for i in range(n):
-            a = x0 + i * t
-            pts += [(a + t * 0.5, -h), (a + t, 0.0)]
-    elif kind == "tier":
-        m = w * 0.18
-        pts += [(x0, -h * 0.45), (x0 + m, -h * 0.45), (x0 + m, -h), (x1 - m, -h), (x1 - m, -h * 0.45),
-                (x1, -h * 0.45)]
-    elif kind == "comb":
-        n = max(6, round(w / 7))
-        t = w / n
-        for i in range(n):
-            a = x0 + i * t
-            pts += [(a + t * 0.3, -h), (a + t * 0.6, -h), (a + t * 0.9, 0.0)]
-    elif kind == "arrow":
-        pts += [(x0, -h), (x1 - h * 2.5, -h)]
-    if kind == "scallop":  # waves: curves, not a polygon
-        n = max(3, round(w / 26))
-        t = w / n
-        path = QPainterPath(QPointF(x0, 0.0))
-        for i in range(n):
-            a = x0 + i * t
-            path.quadTo(QPointF(a + t / 2, -h * 1.9), QPointF(a + t, 0.0))
-        path.closeSubpath()
-        return path
-    pts.append((x1, 0.0))
-    path = QPainterPath()
-    path.addPolygon(QPolygonF([QPointF(x, y) for x, y in pts]))
-    path.closeSubpath()
-    return path
-
-
-def paint_crest(p: QPainter, node: dict, lay: Layout, t: dict, h: float, glow: bool = True) -> None:
-    fam = colour(t, f"family.{family(node)}")
-    path = crest_path(CREST[family(node)], CUT + 10, lay.w - 8, h)
-    if glow:
-        halo = QColor(fam)
-        halo.setAlphaF(0.30)
-        p.setPen(QPen(halo, 3.0))
-        p.setBrush(Qt.BrushStyle.NoBrush)
-        p.drawPath(path)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.fillPath(path, fam)
-    lit = QColor(255, 255, 255, 120)
-    p.setPen(QPen(lit, 0.8))
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.drawPath(path)
 
 
 def paint_medal(p: QPainter, node: dict, c: QPointF, t: dict, d: float = MEDAL_D, slab: bool = False) -> None:
@@ -519,9 +452,8 @@ def paint_socket(p: QPainter, kind: str, c: QPointF, tokens: dict, faded: bool =
 # -- layout ------------------------------------------------------------------------------------------------
 @dataclass
 class Layout:
-    """Where everything on one node goes at one zoom level, in the node's own coordinates."""
+    """Where everything on one node goes, in the node's own coordinates."""
 
-    lod: str
     w: float
     h: float
     head: QRectF
@@ -600,77 +532,81 @@ def key_params(node: dict, ntype: dict | None, limit: int = 3) -> list[str]:
     return out
 
 
-def layout(node: dict, status: dict, lod: str, tokens: dict, ntype: dict | None = None,
+def layout(node: dict, status: dict, tokens: dict, ntype: dict | None = None,
            preview: bool = False, room: float = math.inf) -> Layout:
-    """``room``: how much taller than its mid self a near node may grow (the editor gives each node the free
-    space below it, so settings and the preview never cover a neighbour; a selected node gets all it needs).
+    """One look at every zoom (owner, 2026-12-27: zoomed out shows the same details, smaller).
 
-    Far and mid cards of nodes that are not broken depend only on their ports and flags, so equal ones share one
-    Layout (a 50k-node graph opens with a few dozen layouts, not 50k). A Layout is never changed after this."""
-    specs = (ntype or {}).get("params", {})
+    ``room``: how much taller than its barest self a node may grow (the editor gives each node the free space
+    below it, so settings and the preview never cover a neighbour; a selected node gets all it needs)."""
     kinds = node.get("socket_types", {})  # a zone's pairing socket is drawn as the zone, not as a row (N4)
     ins = [n for n in node.get("inputs", []) if kinds.get(n) != "zone"]
     outs = [n for n in node.get("outputs", []) if kinds.get(n) != "zone"]
-    key = None
-    if lod != "near" and not (status.get("error") or status.get("upstream_error")):
-        key = (lod, "flags" in node, tuple(ins), tuple(outs), id(specs))
-        hit = _LAYOUTS.get(key)
-        if hit is not None and hit[0] is specs:
-            return hit[1]
-    lay = _layout(node, status, lod, tokens, ntype, preview, room, specs, ins, outs)
-    if key is not None:
-        if len(_LAYOUTS) > 4096:
-            _LAYOUTS.clear()
-        _LAYOUTS[key] = (specs, lay)
-    return lay
-
-
-_LAYOUTS: dict[tuple, tuple] = {}
-
-
-def _layout(node: dict, status: dict, lod: str, tokens: dict, ntype: dict | None, preview: bool, room: float,
-            specs: dict, ins: list, outs: list) -> Layout:
-    w = W[lod]
-    head = QRectF(0, 0, w, HEAD[lod])
+    specs = (ntype or {}).get("params", {})
+    head = QRectF(0, 0, W, HEAD)
     y = head.bottom()
-    lay = Layout(lod, w, 0.0, head, None, row=ROW[lod], specs=specs)
-    x = w - 6.0
-    if "flags" in node and lod != "far":  # far: no flags, the name gets the room (Q W R still work)
+    lay = Layout(W, 0.0, head, None, row=ROW, specs=specs)
+    x = W - 6.0
+    if "flags" in node:
         for f in ("display", "template", "bypass"):
             x -= FLAG_W
-            lay.flags[f] = QRectF(x, (HEAD[lod] - FLAG_H) / 2 + 1, FLAG_W, FLAG_H)
+            lay.flags[f] = QRectF(x, (HEAD - FLAG_H) / 2 + 1, FLAG_W, FLAG_H)
             x -= FLAG_GAP
-    if lod != "far":
-        fm = QFontMetricsF(font(tokens, SIZES["story"]))
-        fmb = QFontMetricsF(font(tokens, SIZES["story"], bold=True))
-        parts = story_parts(node, status)
-        broken = bool(status.get("error") or status.get("upstream_error"))
-        most = max(STORY_LINES[lod], ERROR_LINES if broken else 0)
-        lines = wrap(parts, w - 2 * PAD, fm, fmb, most) if parts and most else []
+    parts = story_parts(node, status)
+    broken = bool(status.get("error") or status.get("upstream_error"))
+    lines: list = []
+    lh = 0.0
+    if parts:
+        fm = _metrics(tokens, "story")
+        lines = wrap(parts, W - 2 * PAD, fm, _metrics(tokens, "story", bold=True), ERROR_LINES if broken else STORY_LINES)
         lh = fm.height() * 1.08
-        lay.story = QRectF(PAD, y + (6 if lines else 0), w - 2 * PAD, lh * len(lines))
-        lay.story_lines = lines
-        y = lay.story.bottom() + (2 if lines else 0)
-    if lod == "near":
-        fits = 3 if math.isinf(room) else max(0, min(3, int(room // SCRUB_H)))
-        for k in key_params(node, ntype, limit=fits) if fits else ():
-            spec = (ntype or {}).get("params", {}).get(k, {})
-            r = QRectF(PAD, y + 4, w - 2 * PAD, SCRUB_H - 4)
-            lay.params.append((k, spec.get("label", k), r, QRectF(r.right() - 104, r.top() + 1, 104, r.height() - 2)))
-            y = r.bottom()
-        if preview and room - len(lay.params) * SCRUB_H >= PREVIEW_H + 6:
-            lay.preview = QRectF(PAD, y + 6, w - 2 * PAD, PREVIEW_H)
-            y = lay.preview.bottom()
-    rows = max(len(ins), len(outs))
-    lay.io_top = y + (5 if lod != "far" else 3)
+    lay.story = QRectF(PAD, y + (6 if lines else 0), W - 2 * PAD, lh * len(lines))
+    lay.story_lines = lines
+    y = lay.story.bottom() + (2 if lines else 0)
+    fits = 3 if math.isinf(room) else max(0, min(3, int(room // SCRUB_H)))
+    for k in key_params(node, ntype, limit=fits) if fits else ():
+        r = QRectF(PAD, y + 4, W - 2 * PAD, SCRUB_H - 4)
+        lay.params.append((k, specs.get(k, {}).get("label", k), r, QRectF(r.right() - 104, r.top() + 1, 104, r.height() - 2)))
+        y = r.bottom()
+    if preview and room - len(lay.params) * SCRUB_H >= PREVIEW_H + 6:
+        lay.preview = QRectF(PAD, y + 6, W - 2 * PAD, PREVIEW_H)
+        y = lay.preview.bottom()
+    lay.io_top = y + 5
     for i, n in enumerate(ins):
         lay.inputs[n] = QPointF(0.0, lay.io_top + (i + 0.5) * lay.row)
     for i, n in enumerate(outs):
-        lay.outputs[n] = QPointF(w, lay.io_top + (i + 0.5) * lay.row)
-    y = lay.io_top + rows * lay.row
-    lay.foot = QRectF(0, y + (6 if lod != "far" else 3), w, FOOT if lod != "far" else FOOT + 2)
+        lay.outputs[n] = QPointF(W, lay.io_top + (i + 0.5) * lay.row)
+    y = lay.io_top + max(len(ins), len(outs)) * lay.row
+    lay.foot = QRectF(0, y + 6, W, FOOT)
     lay.h = lay.foot.bottom()
     return lay
+
+
+_BARE: dict[tuple, Layout] = {}
+
+
+def bare_layout(node: dict, tokens: dict) -> Layout:
+    """The card with its name and ports only: what an item holds until it is on screen. Equal cards share one
+    (a 50k-node graph opens with a few dozen). A Layout is never changed after this."""
+    key = ("flags" in node, *(tuple(n for n in node.get(k, []) if node.get("socket_types", {}).get(n) != "zone")
+                              for k in ("inputs", "outputs")))
+    got = _BARE.get(key)
+    if got is None:
+        plain = {k: v for k, v in node.items() if k not in ("params", "summary_parts")}
+        got = _BARE[key] = layout(plain, {}, tokens)
+    return got
+
+
+_METRICS: dict[tuple, QFontMetricsF] = {}
+
+
+def _metrics(tokens: dict, size: str, bold: bool = False) -> QFontMetricsF:
+    """Font measures, kept: every node is laid out with its sentence, thousands at a time in a big graph."""
+    f = font(tokens, SIZES[size], bold=bold)
+    key = (f.key(), bold)
+    got = _METRICS.get(key)
+    if got is None:
+        got = _METRICS[key] = QFontMetricsF(f)
+    return got
 
 
 def story_parts(node: dict, status: dict) -> list:
@@ -693,11 +629,8 @@ def _reason(err: str, node_id: str) -> str:
 
 def card_path(lay: Layout, grow: float = 0.0) -> QPainterPath:
     g = grow
-    c = CUT + g * 0.41
     path = QPainterPath()
-    path.addPolygon(QPolygonF([QPointF(c - g, -g), QPointF(lay.w + g, -g), QPointF(lay.w + g, lay.h + g),
-                               QPointF(-g, lay.h + g), QPointF(-g, c - g)]))
-    path.closeSubpath()
+    path.addRoundedRect(QRectF(-g, -g, lay.w + 2 * g, lay.h + 2 * g), CORNER + g, CORNER + g)
     return path
 
 
@@ -711,7 +644,7 @@ class State:
     flash: bool = False
     cooking: bool = False
     wire_kind: str | None = None  # a wire of this type is being drawn: matching inputs ring, others fade
-    preview_image: QImage | None = None  # a QImage of the result, near level only
+    preview_image: QImage | None = None  # a QImage of the result
     preview_pending: bool = False
     scrub: dict = field(default_factory=dict)  # param -> value shown while dragged
 
@@ -727,30 +660,18 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
     p.setRenderHint(QPainter.RenderHint.TextAntialiasing)
     body = card_path(lay)
-    # no drop shadow (glass tokens: no radius, no shadow): a dark keyline holds the card off the canvas instead
-    p.setPen(QPen(colour(t, "nodecard.shadow"), 1.0))
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.drawPath(card_path(lay, 1.0))
+    p.setPen(Qt.PenStyle.NoPen)  # a soft shadow holds the card off the canvas
+    shade = colour(t, "nodecard.shadow")
+    shade.setAlphaF(shade.alphaF() / 3)
+    for d in (3.0, 2.0, 1.0):
+        p.fillPath(card_path(lay, d).translated(0, 1.5), shade)
     if node.get("subnet"):  # a subnet: a network behind the card, drawn as a second card a step back (N3)
         back = card_path(lay).translated(5, 5)
-        p.fillPath(back, colour(t, "nodecard.bottom"))
+        p.fillPath(back, colour(t, "nodecard.body"))
         p.setPen(QPen(colour(t, "nodecard.rim"), 1))
         p.drawPath(back)
-    paint_crest(p, node, lay, t, CREST_H[lay.lod])  # the type stays readable on a bypassed card
     p.setOpacity(0.55 if bypassed else 1.0)
-    g = QLinearGradient(0, 0, 0, lay.h)
-    g.setColorAt(0.0, colour(t, "nodecard.top"))
-    g.setColorAt(min(0.38, 60.0 / max(lay.h, 1)), colour(t, "nodecard.mid"))
-    g.setColorAt(1.0, colour(t, "nodecard.bottom"))
-    p.fillPath(body, QBrush(g))
-    # obsidian: a soft sheen across the upper part, and a glint just inside the lit edges
-    sheen = QLinearGradient(0, 0, lay.w * 0.6, lay.h * 0.5)
-    hi = colour(t, "nodecard.glint")
-    sheen.setColorAt(0.0, hi)
-    clear = QColor(hi)
-    clear.setAlphaF(0.0)
-    sheen.setColorAt(1.0, clear)
-    p.fillPath(body, QBrush(sheen))
+    p.fillPath(body, colour(t, "nodecard.body"))
     # footer bed
     if lay.foot is not None:
         p.save()
@@ -764,10 +685,7 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
     p.save()
     p.setClipPath(body)
     if slab:
-        sg = QLinearGradient(0, 0, 0, lay.head.bottom())
-        sg.setColorAt(0.0, QColor(fam).lighter(112))
-        sg.setColorAt(1.0, fam)
-        p.fillRect(lay.head, QBrush(sg))
+        p.fillRect(lay.head, fam)
     else:
         wash = QLinearGradient(0, 0, lay.w, 0)
         a, b = QColor(fam), QColor(fam)
@@ -777,38 +695,17 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
         wash.setColorAt(0.85, b)
         p.fillRect(lay.head, QBrush(wash))
     p.restore()
-    if lay.lod != "far":
-        line = QColor(fam) if not slab else colour(t, "nodecard.shadow")
-        line.setAlphaF(0.45 if not slab else 0.9)
-        p.setPen(QPen(line, 1))
-        p.drawLine(QPointF(0, lay.head.bottom()), QPointF(lay.w, lay.head.bottom()))
-    # rim: dim all round, lit along the top and the left (and the cut)
+    line = QColor(fam) if not slab else colour(t, "nodecard.shadow")
+    line.setAlphaF(0.45 if not slab else 0.9)
+    p.setPen(QPen(line, 1))
+    p.drawLine(QPointF(0, lay.head.bottom()), QPointF(lay.w, lay.head.bottom()))
     p.setBrush(Qt.BrushStyle.NoBrush)
+    p.save()
+    p.setClipPath(body)
+    p.fillRect(QRectF(0, 0, STRIPE, lay.h), fam)  # the family's colour down the left side; its shape is the medallion
+    p.restore()
     p.setPen(QPen(colour(t, "nodecard.rim"), 1))
     p.drawPath(body)
-    p.setPen(QPen(colour(t, "nodecard.rim.lit"), 1))
-    p.drawPolyline(QPolygonF([QPointF(0.5, lay.h - 0.5), QPointF(0.5, CUT), QPointF(CUT, 0.5),
-                              QPointF(lay.w - 0.5, 0.5)]))
-    glint = colour(t, "nodecard.glint")
-    glint.setAlphaF(min(1.0, glint.alphaF() * 2.2))
-    p.setPen(QPen(glint, 1))
-    p.drawPolyline(QPolygonF([QPointF(1.5, lay.h * 0.6), QPointF(1.5, CUT + 0.6), QPointF(CUT + 0.6, 1.5),
-                              QPointF(lay.w * 0.7, 1.5)]))
-    # the family stripe down the left side, with a soft glow (Rafe); the crest, the medallion and the stripe
-    # all carry the family, so colour never carries it alone
-    edge = QPainterPath()
-    edge.addPolygon(QPolygonF([QPointF(0, CUT), QPointF(STRIPE, CUT - STRIPE), QPointF(STRIPE, lay.h),
-                               QPointF(0, lay.h)]))
-    edge.closeSubpath()
-    halo = QColor(fam)
-    halo.setAlphaF(0.22)
-    p.setPen(QPen(halo, 5.0))
-    p.drawLine(QPointF(-1.0, CUT + 2), QPointF(-1.0, lay.h - 1))
-    sg = QLinearGradient(0, 0, 0, lay.h)
-    sg.setColorAt(0.0, fam)
-    dim = QColor(fam).darker(190)
-    sg.setColorAt(1.0, dim)
-    p.fillPath(edge, QBrush(sg))
     _paint_header(p, node, status, lay, t, fam, show_off=st.hover or st.selected, slab=slab)
     if lay.story_lines:
         _paint_story(p, lay, t, error=broken or bool(status.get("upstream_error")), bypassed=bypassed)
@@ -837,48 +734,10 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
     p.restore()
 
 
-def paint_overview(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict, st: State | None = None) -> None:
-    """A card seen from far out (under 40 % zoom): a block of its family's colour with the family's medallion
-    cut out of it and its crest on top, no words (they would be 4 px), so families read by colour and by
-    shape. Broken, selected, flashing and cooking still show, drawn thick enough to see at that zoom."""
-    st = st or State()
-    t = tokens
-    fam = colour(t, f"family.{family(node)}")
-    body = card_path(lay)
-    p.save()
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    if node.get("flags", {}).get("bypass"):
-        p.setOpacity(0.55)
-    paint_crest(p, node, lay, t, 9.0, glow=False)
-    g = QLinearGradient(0, 0, 0, lay.h)
-    g.setColorAt(0.0, QColor(fam).lighter(108))
-    g.setColorAt(1.0, QColor(fam).darker(135))
-    p.fillPath(body, QBrush(g))
-    p.save()
-    p.setClipPath(body)
-    if node.get("flags", {}).get("display"):  # the node the shot shows: a dark block at the right end
-        p.fillRect(QRectF(lay.w - 26, 0, 26, lay.h), colour(t, "nodecard.flag.on"))
-    if st.cooking:
-        p.fillRect(QRectF(0, lay.h - 10, lay.w, 10), colour(t, "nodecard.signal"))
-    p.restore()
-    d = min(lay.h * 0.62, 40.0)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(colour(t, "nodecard.medal.cut"))
-    p.drawPath(medal_path(MEDAL[family(node)], QPointF(lay.w * 0.3, lay.h / 2), d))
-    p.setBrush(Qt.BrushStyle.NoBrush)
-    p.setPen(QPen(colour(t, "nodecard.shadow"), 2))
-    p.drawPath(body)
-    p.setOpacity(1.0)
-    if status.get("error"):
-        p.setPen(QPen(colour(t, "nodecard.error"), 6))
-        p.drawPath(card_path(lay, 0.0))
-    if st.selected:
-        p.setPen(QPen(colour(t, "nodecard.select"), 6))
-        p.drawPath(card_path(lay, 5.0))  # inside the item's bounds (10 units above the card)
-    if st.flash:
-        p.setPen(QPen(colour(t, "nodecard.flag.mark"), 8))
-        p.drawPath(card_path(lay, 5.0))
-    p.restore()
+def paint_blank(p: QPainter, node: dict, lay: Layout, tokens: dict) -> None:
+    """The bare card, for the moment before its picture is drawn (a big graph zoomed out draws over a few repaints)."""
+    p.fillRect(QRectF(0, 0, lay.w, lay.h), colour(tokens, "nodecard.body"))
+    p.fillRect(lay.head, colour(tokens, f"family.{family(node)}"))
 
 
 @dataclass
@@ -907,19 +766,17 @@ def header(node: dict, status: dict, lay: Layout, t: dict) -> Header:
     if status.get("time_dependent"):
         clock = QPointF(right - 6, h.center().y() + 1)
         right -= 16
-    fm = QFontMetricsF(font(t, SIZES["far.title" if lay.lod == "far" else "title"], bold=True))
+    fm = QFontMetricsF(font(t, SIZES["title"], bold=True))
     w = max(0.0, right - x0)
     title = fm.elidedText(node.get("title", ""), Qt.TextElideMode.ElideRight, w)
-    if lay.lod == "far":
-        return Header(QRectF(x0, h.top(), w, h.height()), title, None, "", version, clock)
-    # mid and near: the name on top, under it the type (or the family when the name is the type) in caps
+    # the name on top, under it the type (or the family when the name is the type) in caps
     type_txt = node.get("type_label") or ""
     if not type_txt or type_txt == node.get("title"):
         type_txt = FAMILY_WORD[family(node)]
     ym = QFontMetricsF(font(t, SIZES["type"], bold=True))
     top = QRectF(x0, h.top() + 3, w, h.height() * 0.55)
     sub = QRectF(x0, top.bottom() - 2, w, h.bottom() - top.bottom())
-    return Header(top, title, sub, ym.elidedText(type_txt.upper(), Qt.TextElideMode.ElideRight, w), version, clock)
+    return Header(top, title, sub, ym.elidedText(type_txt, Qt.TextElideMode.ElideRight, w), version, clock)
 
 
 def _paint_header(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, fam: QColor,
@@ -927,8 +784,7 @@ def _paint_header(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, f
     """show_off: draw the B T D flags that are off too (hover or selected); at rest only the flags that are on
     show, as small latched squares (glass-look judges: chip-like B T D read as a flow builder)."""
     h = lay.head
-    paint_medal(p, node, QPointF(STRIPE + 6 + MEDAL_D / 2, h.center().y()), t, MEDAL_D * (0.85 if lay.lod == "far" else 1.0),
-                slab=slab)
+    paint_medal(p, node, QPointF(STRIPE + 6 + MEDAL_D / 2, h.center().y()), t, MEDAL_D, slab=slab)
     hd = header(node, status, lay, t)
     if hd.version is not None:
         p.setFont(font(t, SIZES["type"], mono=True))
@@ -945,12 +801,11 @@ def _paint_header(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, f
         p.drawLine(c, c + QPointF(2.6, 1.2))
     if hd.type_rect is not None:
         f = font(t, SIZES["type"], bold=True)
-        f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 112)
         p.setFont(f)
         tc = colour(t, "nodecard.slab.sub") if slab else QColor(fam).lighter(118)
         p.setPen(tc)
         p.drawText(hd.type_rect, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft, hd.type_text)
-    p.setFont(font(t, SIZES["far.title" if lay.lod == "far" else "title"], bold=True))
+    p.setFont(font(t, SIZES["title"], bold=True))
     p.setPen(colour(t, "nodecard.slab.ink" if slab else "nodecard.value"))
     p.drawText(hd.title, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, hd.title_text)
     flags = node.get("flags", {})
@@ -961,8 +816,7 @@ def _paint_header(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, f
             continue
         if on:
             p.fillRect(r, colour(t, "nodecard.flag.bypass" if f == "bypass" else "nodecard.flag.on"))
-            p.fillRect(QRectF(r.left() + 1.5, r.top() + 1.5, 4, 4), colour(t, "nodecard.flag.mark"))
-        p.setPen(QPen(colour(t, "nodecard.flag.edge"), 1))
+        p.setPen(QPen(colour(t, "nodecard.flag.mark" if on else "nodecard.flag.edge"), 1))
         p.setBrush(Qt.BrushStyle.NoBrush)
         p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
         p.setFont(ff)
@@ -976,7 +830,7 @@ def _paint_story(p: QPainter, lay: Layout, t: dict, error: bool, bypassed: bool)
     lh = fm.height() * 1.08
     plain = colour(t, "nodecard.error" if error else "nodecard.tertiary" if bypassed else "nodecard.key")
     strong = colour(t, "nodecard.error" if error else "nodecard.value")
-    assert lay.story is not None  # only called when the level shows the sentence
+    assert lay.story is not None  # only called with a sentence to draw
     y = lay.story.top()
     for line in lay.story_lines:
         x = lay.story.left()
@@ -1039,8 +893,6 @@ def _paint_io(p: QPainter, node: dict, lay: Layout, t: dict, st: State) -> None:
             if is_in and st.wire_kind is not None:
                 ring, fade = kind == st.wire_kind, kind != st.wire_kind
             paint_socket(p, kind, c, t, faded=fade, ring=ring)
-            if lay.lod == "far":
-                continue
             p.setPen(colour(t, "nodecard.tertiary"))
             r = QRectF(PAD + 2, c.y() - lay.row / 2, lay.w - 2 * PAD - 4, lay.row)
             text = node.get("socket_labels", {}).get(n, n)  # a subnet's sockets name the inner socket (N3)
@@ -1049,17 +901,16 @@ def _paint_io(p: QPainter, node: dict, lay: Layout, t: dict, st: State) -> None:
 
 
 def _paint_footer(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, st: State) -> None:
-    assert lay.foot is not None  # every level has a footer
+    assert lay.foot is not None
     r = lay.foot.adjusted(PAD, 0, -PAD, 0)
-    far = lay.lod == "far"
-    num_f = font(t, SIZES["far.foot" if far else "foot"], mono=True)
-    unit_f = font(t, SIZES["far.foot" if far else "foot"])
+    num_f = font(t, SIZES["foot"], mono=True)
+    unit_f = font(t, SIZES["foot"])
     nm, um = QFontMetricsF(num_f), QFontMetricsF(unit_f)
     x = r.left()
     base = r.center().y() + nm.ascent() / 2 - 1
     broken = bool(status.get("error") or status.get("upstream_error"))
     counts = [] if broken else main_counts(status, node)
-    for k, v in counts[:1] if far else counts:
+    for k, v in counts:
         p.setFont(num_f)
         p.setPen(colour(t, "nodecard.signal" if st.cooking else "nodecard.value"))  # cyan only while it cooks
         s = short_count(v)
@@ -1083,7 +934,7 @@ def _paint_footer(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, s
         return
     ms = status.get("cook_ms")
     cooking = st.cooking
-    text = "cooking…" if cooking else (_ms(ms) if ms is not None and not far else "")
+    text = "cooking…" if cooking else (_ms(ms) if ms is not None else "")
     p.setFont(num_f if not cooking else unit_f)
     tw = QFontMetricsF(p.font()).horizontalAdvance(text)
     if text:
@@ -1113,10 +964,10 @@ def _ms(ms: float) -> str:
 
 # -- wires -------------------------------------------------------------------------------------------------
 def paint_wire(p: QPainter, path: QPainterPath, kind: str, tokens: dict, *, count: int | None = None,
-               faint: bool = False, selected: bool = False, live: bool = False, overview: bool = False) -> None:
+               faint: bool = False, selected: bool = False, live: bool = False, light: bool = False) -> None:
     """A wire: neutral grey at rest, signal cyan only while data flows down it (live: its target cooks), white
     when selected. Its width says how much it carries; coupling is dashed (Gamma reskin, glass-look judges).
-    ``overview`` (zoomed far out): no dark edge under it, which would be under a pixel wide there."""
+    ``light`` (zoomed far out): no dark edge under it, which would be under a pixel wide there."""
     if selected:
         col = colour(tokens, "nodecard.value")
     elif live:
@@ -1131,7 +982,7 @@ def paint_wire(p: QPainter, path: QPainterPath, kind: str, tokens: dict, *, coun
     under = QColor(0, 0, 0, 110 if faint else 150)
     p.setPen(QPen(under, w + 2.5, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
     p.setBrush(Qt.BrushStyle.NoBrush)
-    if kind != "coupling" and not overview:
+    if kind != "coupling" and not light:
         p.drawPath(path)
     pen = QPen(col, w if kind != "coupling" else 2.0, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap)
     if kind == "coupling":
@@ -1338,7 +1189,7 @@ def paint_info_card(p: QPainter, at: QPointF, node: dict, info: dict, tokens: di
     if bounds is not None:
         box.moveLeft(max(bounds.left() + 4, min(box.left(), bounds.right() - box.width() - 4)))
         box.moveTop(max(bounds.top() + 4, min(box.top(), bounds.bottom() - box.height() - 4)))
-    lay = Layout("mid", box.width(), box.height(), QRectF(), None)
+    lay = Layout(box.width(), box.height(), QRectF(), None)
     p.save()
     p.translate(box.topLeft())
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -1347,10 +1198,10 @@ def paint_info_card(p: QPainter, at: QPointF, node: dict, info: dict, tokens: di
         sh = colour(t, "nodecard.shadow")
         sh.setAlphaF(a)
         p.fillPath(card_path(lay, i * 0.6).translated(0, i * 0.8), sh)
-    bg = colour(t, "nodecard.bottom")
+    bg = colour(t, "nodecard.body")
     bg.setAlphaF(1.0)  # solid: graph text must not show through the card
     p.fillPath(body, bg)
-    p.setPen(QPen(colour(t, "nodecard.rim.lit"), 1))
+    p.setPen(QPen(colour(t, "nodecard.rim"), 1))
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawPath(body)
     paint_icon(p, icon_name(node), QPointF(12, 12), colour(t, f"family.{family(node)}"))
@@ -1365,9 +1216,7 @@ def paint_info_card(p: QPainter, at: QPointF, node: dict, info: dict, tokens: di
     for r in lines:
         if r[0] == "head":
             y += 6
-            f = QFont(hf)
-            f.setLetterSpacing(QFont.SpacingType.PercentageSpacing, 114)
-            p.setFont(f)
+            p.setFont(hf)
             p.setPen(colour(t, "nodecard.tertiary"))
             p.drawText(QRectF(12, y, inner, lh), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, r[1])
         elif r[0] == "error":

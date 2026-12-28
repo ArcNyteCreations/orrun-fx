@@ -70,7 +70,7 @@ static const float COUPLE_BLOOD = 0.25;
 
 
 // page table (docs/BRICK_LAYOUT.md); edge slots and records are global (store bases added)
-// sharp-edge records (FR3): header (count | concave << 2), 3 planes (unit normal, offset in cells)
+// sharp-edge records (FR3): header (count | concave << 2 | saddle << 3), 3 planes (unit normal, offset in cells)
 // FR2 tiles
 
 // --- page table (docs/BRICK_LAYOUT.md) ------------------------------------------------------------------------
@@ -282,6 +282,15 @@ float2 edge_planes_value(int e, float3 rel)
     int concave = (h >> 2) & 1;
     float best = plane_at(e, 0, rel);
     int kb = 0;
+    if ((h & 8) != 0)  // a saddle corner: plane 0 against the other two, which combine the other way
+    {
+        float v = plane_at(e, 1, rel);
+        float v2 = plane_at(e, 2, rel);
+        int k = 1;
+        if ((concave == 1 && v2 > v) || (concave == 0 && v2 < v)) { v = v2; k = 2; }
+        if ((concave == 1 && v < best) || (concave == 0 && v > best)) { best = v; kb = k; }
+        return float2(best, float(kb));
+    }
     for (int k = 1; k < 3; k++)
     {
         if (k < cnt)
@@ -354,12 +363,32 @@ float solid_distance(int e, int cnt, float3 rel, float sg)
     return best;
 }
 
+// outside the wedge where both plane values are negative (c: the normals' cosine): the distance to it
+float wedge_distance(float ei, float ej, float c)
+{
+    float s2 = 1.0 - c * c;
+    float a = ei - c * ej, b = ej - c * ei;
+    if (s2 > 1.0e-4 && a > 0.0 && b > 0.0) return sqrt(max((a * ei + b * ej) / s2, 0.0));
+    return max(ei, ej);
+}
+
+// a saddle corner's distance, exact on both sides (bricks._saddle_distance); sg -1 for a min record
+float saddle_distance(int e, float3 rel, float sg)
+{
+    float3 v = sg * float3(plane_at(e, 0, rel), plane_at(e, 1, rel), plane_at(e, 2, rel));
+    float3 n0 = pn(e, 0), n1 = pn(e, 1), n2 = pn(e, 2);
+    if (max(v.x, min(v.y, v.z)) > 0.0)
+        return sg * min(wedge_distance(v.x, v.y, dot(n0, n1)), wedge_distance(v.x, v.z, dot(n0, n2)));
+    return sg * max(v.x, -wedge_distance(-v.y, -v.z, dot(n1, n2)));
+}
+
 float2 edge_value(int e, float3 rel)
 {
     int h = R.g_e_head[e];
     int cnt = max(h & 3, 1);
     int concave = (h >> 2) & 1;
     float2 pv = edge_planes_value(e, rel);
+    if ((h & 8) != 0) return float2(saddle_distance(e, rel, concave == 1 ? -1.0 : 1.0), pv.y);
     if ((pv.x > 0.0) == (concave == 1)) return pv;
     float sg = concave == 1 ? -1.0 : 1.0;
     return float2(sg * solid_distance(e, cnt, rel, sg), pv.y);
@@ -493,10 +522,15 @@ struct BrickHit
     int k;       // plane active at the hit
 };
 
+// A wall lying on the face between two cells: each may place it a hair inside the other, and then the ray crosses it in
+// neither and runs on through the solid (a black spot at a cut's corner). So a sharp-edge cell also takes a surface up
+// to this many cells before or past its own stretch of the ray, where the ray goes in through it.
+static const float FACE_GAP = 0.05;
+
 // FR6: in a brick with relief (g_b_dh) the surface is d - h = 0 (h <= 0 down to -H): cells within H inside the
 // surface are marched too (steps |g| / (1 + L) along the ray, at least RECIPE_MIN_STEP cells, bisection at the first
 // sign change).
-BrickHit walk_brick(int inst, int b, float3 o, float3 d, float tn, float tf)
+BrickHit walk_brick(int inst, int b, float3 o, float3 d, float tmin, float tn, float tf)
 {
     BrickHit r;
     r.disp = 0;
@@ -516,6 +550,7 @@ BrickHit walk_brick(int inst, int b, float3 o, float3 d, float tn, float tf)
     int sy = d.y < 0.0 ? -1 : 1;
     int sz = d.z < 0.0 ? -1 : 1;
     float t = tn;
+    float gap = FACE_GAP * 1.0e4 * eps;
     for (int steps = 0; steps < 25; steps++)
     {
         float tx = 1.0e30, ty = 1.0e30, tz = 1.0e30;
@@ -540,11 +575,23 @@ BrickHit walk_brick(int inst, int b, float3 o, float3 d, float tn, float tf)
             if (t_exit > t)
             {
                 float3 ctr = float3(float(cx) + 0.5, float(cy) + 0.5, float(cz) + 0.5);
-                float2 er = edge_root(e, o + d * t - ctr, o + d * t_exit - ctr);
+                float ta = t - gap > tmin ? t - gap : t;  // never back over the ray's own start
+                float tb = t_exit + gap;
+                float2 er = float2(-1.0, 0.0);
+                float th = 0.0;
+                for (int go = 0; go < 2; go++)
+                {
+                    er = edge_root(e, o + d * ta - ctr, o + d * tb - ctr);
+                    th = ta + er.x * (tb - ta);
+                    if (er.x < 0.0 || (th >= t && th <= t_exit) || dot(pn(e, int(er.y)), d) < 0.0) break;
+                    er.x = -1.0;  // leaving the surface it started on: only the cell's own stretch counts
+                    ta = t;
+                    tb = t_exit;
+                }
                 if (er.x >= 0.0)
                 {
                     float3 cf = float3(cx, cy, cz);
-                    r.t = t + er.x * (t_exit - t);
+                    r.t = th;
                     r.p = cf + clamp(o + d * r.t - cf, 0.0, 1.0);
                     r.cell = int3(cx, cy, cz);
                     r.e = e;
@@ -611,7 +658,7 @@ BrickHit brick_candidate(int inst, uint prim, float3 ol, float3 dl, float tmin, 
     h.cell = int3(0);
     h.e = -1;
     h.k = 0;
-    if (tn < tf) h = walk_brick(inst, b, oc, dc, tn, tf);
+    if (tn < tf) h = walk_brick(inst, b, oc, dc, tmin, tn, tf);
     return h;
 }
 
@@ -811,10 +858,17 @@ FieldHit field_finish(FieldHit fh, BrickHit best, int best_b, float3 d)
 }
 
 // Nearest field crossing in (tmin, tmax) along o + t d (the FR1 core: field instances, FR9 shells).
-FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
+// back: how far before o posed bodies are looked for, as scene.slang's g_sheet_back: a ray that passed a clear film
+// (a cornea) goes on a little behind it, and an eye the film all but touches lay in that gap
+FieldHit field_trace(float3 o, float3 d, float tmin, float tmax, float back = 0.0)
 {
     FieldHit fh = field_plain(o, d, tmin, tmax, MASK_PLAIN, -1);
-    if (R.g_n_shells > 0) fh = shell_trace(fh, o, d, tmin);  // FR9: posed bodies
+    if (R.g_n_shells > 0)  // FR9: posed bodies
+    {
+        fh.t += back;
+        fh = shell_trace(fh, o - d * back, d, tmin);
+        fh.t -= back;
+    }
     return fh;
 }
 

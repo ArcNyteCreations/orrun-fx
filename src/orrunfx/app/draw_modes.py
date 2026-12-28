@@ -13,7 +13,7 @@ pixels of a cage vertex reuse it), drag a vertex to move it, X deletes the face 
 mirrors across X, O repeats it round an axis (Shift+O picks the axis), U opens the UV layout of the Field Quad Remesh in the scene.
 
 Both send commands only (curve_* / retopo_* / uv_report), so an agent sees and undoes the same edits. Their boxes
-are glass panels on the Stage's right edge, as in Sculpt mode (UI bible: Sculpt and Model are pure Stage).
+are panels on the Stage's right edge, as in Sculpt mode (UI bible: Sculpt and Model are pure Stage).
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ from PySide6.QtGui import QPainter, QPen
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QVBoxLayout, QWidget
 
 from .sculpt_mode import col, hit
-from .stage.components import GlassFrame, StageButton, ui_font
+from .stage.components import PanelFrame, StageButton, ui_font
 from .theme import TOKENS
 
 CURVE_NOTE = ("Curve · click to add points · drag points and handles · E extrude · S subdivide · X delete · "
@@ -832,17 +832,14 @@ def _fit(box: QWidget) -> None:
         box.setFixedHeight(hh)
 
 
-class _Box(GlassFrame):
+class _Box(PanelFrame):
     def __init__(self, viewport: QWidget, stage, name: str, width: int):
-        super().__init__("chrome", viewport)
+        super().__init__(viewport)
         self.setObjectName(name)
         self.viewport, self.stage = viewport, stage
-        if stage is not None:
-            self.backdrop = stage.backdrop
-            stage.backdrop.panels.append(self)
         self.setFixedWidth(width)
         lay = QVBoxLayout(self)
-        rim = int(TOKENS["rim.width"]) + 3
+        rim = int(TOKENS["space.2"])
         lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
         lay.setSpacing(int(TOKENS["space.1"]))
         self.lay = lay

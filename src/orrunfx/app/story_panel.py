@@ -37,8 +37,8 @@ from .widgets import icon_button
 from .stage import dialogs as DLG
 
 SUBTITLE_ITEM = {
-    "start": Option("Time", n("Starts at", "s", -O.LONG, O.LONG, (0.0, 60.0), 0.1, 3, "Of the card it stays with, or of the story"), 0.0),
-    "seconds": Option("Time", n("Shows for", "s", 0.001, O.LONG, (0.1, 20.0), 0.1, 3), 2.0),
+    "start": Option("Time", n("Start", "s", -O.LONG, O.LONG, (0.0, 60.0), 0.1, 3, "Of the card it stays with, or of the story"), 0.0),
+    "seconds": Option("Time", n("Shows For", "s", 0.001, O.LONG, (0.1, 20.0), 0.1, 3), 2.0),
 }  # fmt: skip
 PREVIEW, PLAYING = 540, 360  # px, how high the frame is drawn
 STORIES = f"Stories (*{M.ENDING})"
@@ -400,7 +400,7 @@ class StoryWindow(QWidget):
             box.setLayout(row)
             row.setContentsMargins(0, 0, 0, 0)
             self.moves_of = QComboBox()
-            self.moves_of.setAccessibleName("Setting that changes over time")
+            self.moves_of.setAccessibleName("Animated Setting")
             for k in movable:
                 self.moves_of.addItem(table[k].spec.label, k)
             self.moves_of.currentIndexChanged.connect(lambda _i: self._load_moves())
@@ -412,7 +412,7 @@ class StoryWindow(QWidget):
             row.addWidget(self.moves, 2)
             self.form_lay.addWidget(box)
         if got is None:
-            look = QPushButton("How Subtitles Look")
+            look = QPushButton("Subtitle Style")
             look.setCheckable(True)
             look.setChecked(self.looks)
             look.toggled.connect(self._look)
@@ -459,7 +459,7 @@ class StoryWindow(QWidget):
 
     def _renamed(self) -> None:
         got = self.item()
-        if got is not None and self.name is not None and self.name.text() != got[1]["name"]:
+        if got is not None and self.name is not None and self.name.text() != got[1].get("name", self.name.text()):
             self.do(self.editor.change, self.selected, name=self.name.text())
 
     def _write(self) -> None:

@@ -26,6 +26,7 @@ class PhysicalModel:
     breakables: list = field(default_factory=list)
     metal_sheets: list = field(default_factory=list)
     joints: list = field(default_factory=list)
+    waiting: list = field(default_factory=list)  # joints the solvers cannot hold yet (assembly/physical.py)
     skipped: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     meshes: dict[str, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict)  # world, per part
@@ -209,7 +210,7 @@ def to_physical(f: FieldModel, *, prefix: str = "", resolution: int = 80, pieces
             sheet = _sheet(name, t, pf, V, cell, ext)
             if sheet is None and t["form"] == "shell":
                 out.skipped.append(name)
-                out.notes.append(f"{name}: only metals (steel, spring steel, sheet steel, aluminium, titanium) "
+                out.notes.append(f"{name}: only metals (steel, spring steel, sheet steel, aluminum, titanium) "
                                  "bend as shells so far; skipped")
                 continue
             if sheet is not None:

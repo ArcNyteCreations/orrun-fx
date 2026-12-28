@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
 
 from .icons import pixmap
 from .skin_page import SkinPage
+from .slider_field import NumberBox
 from .widgets import PropPanel
 from .stage import dialogs as DLG
 
@@ -79,9 +80,7 @@ class SliderRow:
         self.slider.setToolTip(f"{spec['label']}: 0 is average, each step of 1 is one standard deviation of "
                                "the population. Double-click to reset")  # fmt: skip
         self.slider.setAccessibleName(spec["label"])
-        self.reading = _label("", "mono")
-        self.reading.setMinimumWidth(64)
-        self.reading.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.reading = NumberBox(self.slider, self._ticks)
         grid.addWidget(self.label, row, 0)
         grid.addWidget(self.slider, row, 1)
         grid.addWidget(self.reading, row, 2)
@@ -102,6 +101,13 @@ class SliderRow:
             self.reading.setText(f"{cm:.1f} cm")
         else:
             self.reading.setText(f"{self.value:+.2f} σ")
+
+    def _ticks(self, typed: float) -> float:
+        """The slider's own value for a typed length (metres), or for the plain number."""
+        s, per = self.spec, float(self.spec.get("cm_per_unit", 0.0))
+        if s.get("cm") is None or per == 0.0:
+            return typed * STEPS
+        return (s.get("value", 0.0) + (100 * typed - s["cm"]) / per) * STEPS
 
     def _moved(self, _v: int) -> None:
         self._show()
@@ -226,7 +232,7 @@ class CreatePanel(QWidget):
         row.addWidget(apply)
         presets.body_layout.addLayout(row)
         v.addWidget(presets)
-        sliders = PropPanel("Shape" if panel == "body" else "Face shape")
+        sliders = PropPanel("Shape" if panel == "body" else "Face Shape")
         grid = QGridLayout()
         grid.setHorizontalSpacing(8)
         grid.setVerticalSpacing(4)
@@ -261,14 +267,14 @@ class CreatePanel(QWidget):
         self.tier_note = _label("", "faint", wrap=True)
         box.body_layout.addWidget(self.tier_note)
         v.addWidget(box)
-        table = PropPanel("What each tier gives")
+        table = PropPanel("Tier Comparison")
         self.tier_grid = QGridLayout()
         self.tier_grid.setHorizontalSpacing(10)
         self.tier_grid.setVerticalSpacing(3)
         table.body_layout.addLayout(self.tier_grid)
         v.addWidget(table)
         pub = QHBoxLayout()
-        self.promote_btn = _button("Promote to hero", lambda: self.name and self.promoteRequested.emit(self.name),
+        self.promote_btn = _button("Promote to Hero", lambda: self.name and self.promoteRequested.emit(self.name),
                                    tip="Give this character the hero tier and publish it at hero settings")
         self.publish_btn = _button("Publish", lambda: self.name and self.publishRequested.emit(self.name),
                                    primary=True, tip="Write the character package at its tier's settings")
@@ -283,7 +289,7 @@ class CreatePanel(QWidget):
         v = QVBoxLayout(page)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
-        box = PropPanel("Make background characters")
+        box = PropPanel("Crowd Variations")
         g = QGridLayout()
         g.setHorizontalSpacing(8)
         g.setVerticalSpacing(4)
@@ -324,14 +330,14 @@ class CreatePanel(QWidget):
             g.addWidget(b, r, 3)
             self.batch_ranges[sid] = (a, b)
         box.body_layout.addLayout(g)
-        self.batch_btn = _button("Make batch", self._batch, primary=True,
+        self.batch_btn = _button("Generate Batch", self._batch, primary=True,
                                  tip="Background characters with shapes drawn from these ranges; one undo step")
         row = QHBoxLayout()
         row.addStretch(1)
         row.addWidget(self.batch_btn)
         box.body_layout.addLayout(row)
         v.addWidget(box)
-        sheet = PropPanel("Contact sheet")
+        sheet = PropPanel("Contact Sheet")
         self.batch_list = QListWidget()
         self.batch_list.setMinimumHeight(140)
         self.batch_list.setToolTip("The last batch. Pick one to reroll it or promote it to hero")
@@ -339,7 +345,7 @@ class CreatePanel(QWidget):
         act = QHBoxLayout()
         self.reroll_btn = _button("Reroll", lambda: self._on_member(self.rerollRequested),
                                   tip="Replace the picked character with a new draw from the same ranges")
-        self.member_promote_btn = _button("Promote to hero", lambda: self._on_member(self.promoteRequested))
+        self.member_promote_btn = _button("Promote to Hero", lambda: self._on_member(self.promoteRequested))
         act.addWidget(self.reroll_btn)
         act.addWidget(self.member_promote_btn)
         act.addStretch(1)
@@ -449,10 +455,10 @@ class CreatePanel(QWidget):
             signal.emit(it.data(Qt.UserRole))
 
 
-class NewCharacterDialog(DLG.GlassDialog):
+class NewCharacterDialog(DLG.StageDialog):
     """New Character: a name, hero or background, where the shape starts, and the final output."""
 
-    STARTS = (("base", "Base body", "The average body: shape it with the sliders"),
+    STARTS = (("base", "Base Body", "The average body: shape it with the sliders"),
               ("random", "Random", "A random body from the population; the seed repeats it"),
               ("preset", "Preset", "Start from a saved body preset"))  # fmt: skip
 
