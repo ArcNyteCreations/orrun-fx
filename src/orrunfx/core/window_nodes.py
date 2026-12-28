@@ -251,7 +251,7 @@ def _w_lamps(G, S, p, ctx):
 @geo_node("window_group", "Window Group", {"title": words("Title", "", "Empty: none")}, {
     "frame": (choice("Frame", SCR.FRAMES), "corners"), "size": (num("Title size", 0.9, 0.05, 50.0, (0.5, 3.0), help="Beside the window's text size").spec, 0.9), "padding": (num("Room at the edges", 0.5, 0.0, 100.0, (0.0, 3.0), help="Beside the window's text size").spec, 0.5),
     "gap": (num("Room between parts", 0.35, 0.0, 100.0, (0.0, 3.0), help="Beside the window's text size").spec, 0.35), "least": (num("Least height", 0.0, 0.0, 1000.0, (0.0, 30.0), help="Beside the window's text size; for groups that stand beside each other").spec, 0.0), **_role(d="dim")},
-          geos=(Socket("items", "geometry", multi=True),), category="windows", cls="geometry", wanted=False, summary="Group {title}")  # fmt: skip
+          geos=(Socket("items", "geometry", multi=True),), category="windows", cls="geometry", wanted=False, summary="Group[ {title}]")  # fmt: skip
 def _w_group(G, S, p, ctx):
     """Puts parts under one another in a frame of their own. In columns, groups make a screen with several fields."""
     return X.alone("group", {"items": _held(G), "title": fine(_said(S, p, "title")).strip(), "frame": p["frame"], "size": float(p["size"]), "padding": float(p["padding"]), "gap": float(p["gap"]), "least": float(p["least"]), "colour": p["colour"], "own": _own(p)})
