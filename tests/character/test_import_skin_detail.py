@@ -990,3 +990,16 @@ def test_a_grey_jpeg_with_a_few_tinted_pixels_is_still_an_opacity_picture():
     assert (LR.solid_of(img)[10:] == 80).all()
     img[:32, :, 0] = 160  # a colour picture: its red says nothing
     assert (LR.solid_of(img) == 255).all()
+
+
+def test_reading_and_combining_the_pictures_stops_when_asked(tmp_path):
+    """The longest part of an import before the skin itself: it names its step, and Cancel is heard between pictures."""
+    look = LR.FileLook(np.zeros(0, int), np.zeros((0, 3, 2)), [material(n, 16) for n in NAMES], [])
+    heard = []
+    with pytest.raises(progress.Stopped), progress.reporting(lambda *h: heard.append(h), lambda: len(heard) == 1):
+        CC.finish(look, tmp_path / "b.obj")
+    assert heard == [(0, 2, "Combining its pictures")]
+    images = LR._Images(tmp_path)
+    with pytest.raises(progress.Stopped), progress.reporting(None, lambda: True):
+        images.file("skin.png")
+    assert not images.notes

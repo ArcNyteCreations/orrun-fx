@@ -308,16 +308,18 @@ pub fn tile_dilate<'py>(
         let mut im: Vec<f32> = Vec::new();
         im.try_reserve_exact(count(&[t, ry, rx, c], "tile_dilate")?)
             .map_err(|_| PyValueError::new_err("tile_dilate: out of memory"))?;
-        im.extend(img.as_array().iter().copied());
-        let mut fl: Vec<bool> = filled.as_array().iter().copied().collect();
+        let mut fl: Vec<bool> = Vec::new();
+        let (ia, fa) = (img.as_array(), filled.as_array());
         let n = ry * rx;
-        if n > 0 && c > 0 {
-            py.detach(|| {
+        py.detach(|| {
+            im.extend(ia.iter().copied());
+            fl.extend(fa.iter().copied());
+            if n > 0 && c > 0 {
                 im.par_chunks_mut(n * c)
                     .zip(fl.par_chunks_mut(n))
                     .for_each(|(a, f)| dilate_tile(a, f, ry, rx, c));
-            });
-        }
+            }
+        });
         Ok((
             Array4::from_shape_vec((t, ry, rx, c), im)
                 .expect("shape")

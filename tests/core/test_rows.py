@@ -216,3 +216,11 @@ def test_scatter_does_not_depend_on_threads_or_spans(small_spans):
     # every point lies on the plane of its source triangle's prim (prims here are triangles)
     a, b, c = (g.P[g.vertex_point[g.prim_start[src] + k]] for k in range(3))
     assert np.allclose(np.einsum("ij,ij->i", ref.P - a, np.cross(b - a, c - a)), 0, atol=1e-9)
+
+
+def test_each_and_distinct_answer_as_numpy():
+    a = np.random.default_rng(0).integers(0, 50, (300, 3))
+    assert np.array_equal(rows.each(a, 7), np.repeat(a, 7, 0))
+    assert np.array_equal(rows.each(a[:0], 7), np.repeat(a[:0], 7, 0))
+    assert np.array_equal(rows.distinct(a[:, 0]), np.unique(a[:, 0]))
+    assert len(rows.distinct(a[:0, 0])) == 0
