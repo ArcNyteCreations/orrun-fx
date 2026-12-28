@@ -14,12 +14,13 @@ from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QFileDialog, QGridLayou
 from ..character.creature_commands import KINDS, LIBRARY, NODE
 from ..core import character_view as CV
 from . import handles_view as HV
-from .pose_page import _button, _combo, _faint, _head
+from .pose_page import _button, _combo, _faint
 from .stage import dialogs as DLG
+from .widgets import box_up, section_head
 
 OWN = "own"
 FILE = "file"
-TURNS = {0: "The front", 180: "The back", 90: "Its left", 270: "Its right"}
+TURNS = {0: "Front", 180: "Back", 90: "Left", 270: "Right"}
 MESHES = "Meshes (*.obj *.glb *.gltf *.fbx *.usd *.usda *.usdc *.usdz *.abc)"
 DOT = 9.0
 
@@ -151,9 +152,10 @@ class CreatureWindow(DLG.StageDialog):
             self.v.addWidget(_faint(f"{self.name} has bones already. Pick something else below to make it posable."))
         self._new()
         self.v.addStretch(1)
+        box_up(self.v)
         self.scroller.setWidget(page)
         self.scroller.verticalScrollBar().setValue(at)
-        self.setWindowTitle(f"{self.name}: bones" if self.made or self.motions else "Create Rig")
+        self.setWindowTitle(f"{self.name}: Rig" if self.made or self.motions else "Create Rig")
         if self.moving:
             self._show_rest()
         self.win._refresh_handles()
@@ -178,7 +180,7 @@ class CreatureWindow(DLG.StageDialog):
             self.skeleton = "quadruped"
 
     def _new(self) -> None:
-        self.v.addWidget(_head("Make something else posable" if self.made or self.motions else "What to make posable"))
+        self.v.addWidget(section_head("Create Rig"))
         g = QGridLayout()
         g.setHorizontalSpacing(12)
         rows = self._sources()
@@ -270,7 +272,7 @@ class CreatureWindow(DLG.StageDialog):
 
     # -- a rigged file's own motions ----------------------------------------------------------------------------------------
     def _own_motions(self) -> None:
-        self.v.addWidget(_head("Actions"))
+        self.v.addWidget(section_head("Actions"))
         times = QSpinBox()
         times.setObjectName("creature_repeat")
         times.setRange(1, 200)
@@ -290,7 +292,7 @@ class CreatureWindow(DLG.StageDialog):
 
     # -- joints that sit wrong ----------------------------------------------------------------------------------------------
     def _fit(self) -> None:
-        self.v.addWidget(_head("Joints"))
+        self.v.addWidget(section_head("Joints"))
         self.v.addWidget(_faint("Look at the bones in the body. Drag a dot that sits wrong, then work the skin out again."))
         move = _button("Edit Joints", "Show the body at rest with a dot on every joint, to drag", self.set_moving, "creature_move", self.moving)
         same = QCheckBox("X-Axis Mirror")

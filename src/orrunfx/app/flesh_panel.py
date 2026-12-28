@@ -34,16 +34,10 @@ from ..flesh.commands import FLESH_COMMANDS, SLIDERS
 from ..flesh.parts import OWN, limits, other_side, usual
 from ..flesh.words import about, joint_of, plain
 from .slider_field import NumberBox
-from .widgets import box_up
+from .widgets import box_up, section_head
 from .theme import TOKENS
 
 STEPS = 100  # of a slider
-
-
-def _head(text: str) -> QLabel:
-    h = QLabel(text)
-    h.setObjectName("sectionHead")
-    return h
 
 
 def _faint(text: str = "") -> QLabel:
@@ -174,7 +168,7 @@ class FleshPanel(QWidget):
         lay.addLayout(row)
 
     def _layer_rows(self, lay) -> None:
-        self.layers_head = _head("X-Ray")
+        self.layers_head = section_head("X-Ray")
         lay.addWidget(self.layers_head)
         row = QHBoxLayout()
         row.setSpacing(4)
@@ -216,7 +210,7 @@ class FleshPanel(QWidget):
         return g
 
     def _feel_rows(self, lay) -> None:
-        lay.addWidget(_head("Whole Body"))
+        lay.addWidget(section_head("Whole Body"))
         grid = self._grid()
         self.sliders: dict[str, QSlider] = {}
         self.values: dict[str, QLabel] = {}
@@ -232,7 +226,7 @@ class FleshPanel(QWidget):
         lay.addWidget(self.floor_box)
 
     def _part_rows(self, lay) -> None:
-        lay.addWidget(_head("Muscle or Bone"))
+        lay.addWidget(section_head("Muscle or Bone"))
         self.part_box = QComboBox()
         self.part_box.addItem("Select a muscle or bone", None)
         for n in [*SOFT, *sorted(OWN, key=plain)]:
@@ -296,7 +290,7 @@ class FleshPanel(QWidget):
             return {}
 
     def _test_rows(self, lay) -> None:
-        lay.addWidget(_head("Test Poses"))
+        lay.addWidget(section_head("Test Poses"))
         top = QHBoxLayout()
         top.addStretch(1)
         self.test_btn = _button("Test All", "Play every hard pose and look for folds, holes and spikes; nothing in the scene changes", lambda: self.test(None))

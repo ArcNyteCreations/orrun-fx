@@ -222,7 +222,7 @@ SEQUENCE = _last({
     **_CARD,
     "first": Option("Time", whole("First Number", 0, 10**9, (0, 1000)), 0, "Frame Start"),
     "last": Option("Time", whole("Last Number", 0, 10**9, (0, 1000)), 0, "Frame End"),
-    "pictures_a_second": Option("Time", n("Pictures a Second", "", 0.01, 1000.0, (1.0, 60.0), 1.0, 3), 24.0, "Frame Rate"),
+    "pictures_a_second": Option("Time", n("Frame Rate", "", 0.01, 1000.0, (1.0, 60.0), 1.0, 3), 24.0, "Frame Rate"),
     **_SPEED, **_SHAPE, **_BACK, **_COLOUR, **_CHANGE, **_FADES,
 })  # fmt: skip
 TITLE = _last({
@@ -253,7 +253,7 @@ SOUND = {
 STORY = {
     "width": Option("Video", whole("Width", 16, 16384, (640, 3840)), 1920, "Resolution X"),
     "height": Option("Video", whole("Height", 16, 16384, (360, 2160)), 1080, "Resolution Y"),
-    "fps": Option("Video", n("Pictures a Second", "", 1.0, 240.0, (12.0, 60.0), 1.0, 3), 24.0, "Frame Rate"),
+    "fps": Option("Video", n("Frame Rate", "", 1.0, 240.0, (12.0, 60.0), 1.0, 3), 24.0, "Frame Rate"),
     "output": Option("Video", words("Video File", "Beside the story: .mp4, .mov, .mkv, .webm, or pictures like film_####.png", 4096), "", "Output Path"),
     "samples": Option("Shots", whole("Samples", 0, 65536, (0, 1024), "Of every scene; 0: each scene's own"), 0, "Samples"),
     "draft_height": Option("Shots", whole("Draft Height", 64, 2160, (180, 720)), 360, "Proxy size"),

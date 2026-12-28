@@ -13,18 +13,19 @@ from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import QCheckBox, QGridLayout, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
 
 from ..character import breath as B
-from .pose_page import _button, _faint, _head
+from .pose_page import _button, _faint
 from .slider_field import NumberBox
 from .stage import dialogs as DLG
 from .theme import TOKENS
+from .widgets import box_up, section_head
 
 BEFORE, AFTER = 4.0, 10.0  # [s] of the picture
 HOLD = 3.0  # [s] a new held breath lasts
 # dial -> (label, tip, slider units for 1)
 KEYED = {"speed": ("Speed", "How often they breathe, beside what the effort asks for", 100), "depth": ("Depth", "How deep each breath is", 100),
-         "chest": ("Belly or chest", "Left: all in the belly. Middle: as people do. Right: all in the chest", 100)}  # fmt: skip
-PLAIN = {"uneven": ("Unevenness", "How much one breath differs from the next", 100), "body": ("Shows on the body", "How far ribs, belly and shoulders move", 100),
-         "face": ("Shows on the face", "How far the mouth opens and the nostrils flare when they breathe hard", 100)}  # fmt: skip
+         "chest": ("Belly or Chest", "Left: all in the belly. Middle: as people do. Right: all in the chest", 100)}  # fmt: skip
+PLAIN = {"uneven": ("Unevenness", "How much one breath differs from the next", 100), "body": ("Body Movement", "How far ribs, belly and shoulders move", 100),
+         "face": ("Face Movement", "How far the mouth opens and the nostrils flare when they breathe hard", 100)}  # fmt: skip
 
 
 class Lungs(QWidget):
@@ -100,7 +101,7 @@ class BreathWindow(DLG.StageDialog):
         lay.addWidget(self.page, 1)
         v = QVBoxLayout(self.page)
         v.setContentsMargins(0, 0, 0, 0)
-        v.setSpacing(8)
+        v.setSpacing(4)
         self.on = QCheckBox("Breathing")
         self.on.setObjectName("breath_on")
         self.on.setToolTip("Ribs, belly, shoulders, muscles, fat and clothes move with every breath, on top of any pose or motion")
@@ -114,7 +115,7 @@ class BreathWindow(DLG.StageDialog):
         v.addLayout(row)
         self.lungs = Lungs()
         v.addWidget(self.lungs)
-        v.addWidget(_head("Breathing intensity"))
+        v.addWidget(section_head("Exertion"))
         g = QGridLayout()
         g.setColumnStretch(1, 1)
         g.setHorizontalSpacing(8)
@@ -137,10 +138,10 @@ class BreathWindow(DLG.StageDialog):
         row.addSpacing(12)
         g = QGridLayout()
         g.setColumnStretch(1, 1)
-        self._row(g, 0, "tiring", "How soon", "Left: as in life, about a minute of running. Right: within seconds, for a short shot", 0, 100)
+        self._row(g, 0, "tiring", "Rate", "Left: as in life, about a minute of running. Right: within seconds, for a short shot", 0, 100)
         row.addLayout(g, 1)
         v.addLayout(row)
-        v.addWidget(_head("At Current Frame"))
+        v.addWidget(section_head("At Current Frame"))
         row = QHBoxLayout()
         row.setSpacing(4)
         self.hold_full = _button("Hold Breath", f"They breathe in and hold it from here, for {HOLD:g} seconds", lambda: self._mark("full"), "breath_hold")
@@ -152,7 +153,7 @@ class BreathWindow(DLG.StageDialog):
             row.addWidget(b)
         row.addStretch(1)
         v.addLayout(row)
-        v.addWidget(_head("Breathing style"))
+        v.addWidget(section_head("Breathing Style"))
         g = QGridLayout()
         g.setColumnStretch(1, 1)
         g.setHorizontalSpacing(8)
@@ -170,6 +171,7 @@ class BreathWindow(DLG.StageDialog):
         row.addWidget(_button("Reset", "Speed, depth and the rest back to a usual person's", self._usual, "breath_usual"))
         v.addLayout(row)
         v.addStretch(1)
+        box_up(v)
 
     def _row(self, g: QGridLayout, i: int, k: str, label: str, tip: str, lo: int, hi: int, key: bool = False) -> None:
         g.addWidget(QLabel(label), i, 0)
@@ -274,7 +276,7 @@ class BreathWindow(DLG.StageDialog):
             self.note.setText("Pick a person to set how they breathe.")
         self.page.setVisible(c is not None)
         self.note.setVisible(c is None)
-        self.setWindowTitle(f"{self.name}: breathing" if c is not None else "Breathing")
+        self.setWindowTitle(f"{self.name}: Breathing" if c is not None else "Breathing")
         if c is None:
             return
         got, s = self.got, self.got["settings"]

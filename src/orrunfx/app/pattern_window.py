@@ -34,6 +34,7 @@ from ..character.hide import FIRST_AREAS, HEAD_AREAS
 from ..photo import models
 from .photo_window import PHOTOS, Sheet, _path, _spin
 from .ui_results import UiResults
+from .widgets import box_up, section_head
 
 TOOLS = (
     ("look", "Look", "Drag to move the picture, wheel to zoom", ""),
@@ -141,15 +142,15 @@ class PatternWindow(QWidget):
     def _side(self) -> QWidget:
         page = QWidget()
         v = QVBoxLayout(page)
-        v.addWidget(self._faint("READ THE PICTURE"))
+        v.addWidget(section_head("Detect Stones"))
         self.name_ = QLineEdit()
         self.name_.setObjectName("patternName")
         self.name_.setAccessibleName("Name")
         self.name_.setPlaceholderText("Name of the pattern")
         v.addWidget(self.name_)
         self.about_px = _spin("patternPixels", 0.0, 2000.0, 0.0, "About how many pixels of the picture a stone is across. Leave it at the least to have it found", " px", 0)
-        self.about_px.setPrefix("Stone size ")
-        self.about_px.setSpecialValueText("Stone size: automatic")
+        self.about_px.setPrefix("Stone Size ")
+        self.about_px.setSpecialValueText("Stone Size: Auto")
         v.addWidget(self.about_px)
         row = QHBoxLayout()
         self.read_btn = self._button("Detect Stones", "primary", "Outlines every stone in the circled area. Takes a minute or two", self.read)
@@ -161,7 +162,7 @@ class PatternWindow(QWidget):
         self.bar.setRange(0, 100)
         self.bar.setAccessibleName("Reading")
         v.addWidget(self.bar)
-        v.addWidget(self._faint("TOOLS"))
+        v.addWidget(section_head("Tools"))
         g = QGridLayout()
         self.tools: dict[str, QPushButton] = {}
         group = QButtonGroup(page)
@@ -176,12 +177,12 @@ class PatternWindow(QWidget):
         v.addWidget(self.keep_btn)
         self.counts = self._faint()
         v.addWidget(self.counts)
-        v.addWidget(self._faint("ON A BODY"))
+        v.addWidget(section_head("Apply to Character"))
         self.across = _spin("patternAcross", 1.0, 500.0, 14.0, "How far a usual stone is across on a body", " mm", 1)
-        self.across.setPrefix("A stone is ")
+        self.across.setPrefix("Stone Size ")
         self.across.valueChanged.connect(lambda x: self._say("across", x / 1000))
         self.gap = _spin("patternGap", 0.0, 100.0, 8.0, "How wide the seams between stones are, in hundredths of a stone", " %", 1)
-        self.gap.setPrefix("Seams ")
+        self.gap.setPrefix("Seam Width ")
         self.gap.valueChanged.connect(lambda x: self._say("gap", x / 100))
         v.addWidget(self.across)
         v.addWidget(self.gap)
@@ -190,13 +191,14 @@ class PatternWindow(QWidget):
         self.who.setToolTip("Who the stones go on")
         self.who.activated.connect(lambda _i: self.reload())
         v.addWidget(self.who)
-        self.grow_btn = self._button("Generate Strips", "patternGrow", "New stones like these over the person's arms and legs. The Person panel's Hide page has every area", self.grow)
+        self.grow_btn = self._button("Generate Strips", "patternGrow", "New stones like these over the person's arms and legs. The Person page's Stones tab has every area", self.grow)
         v.addWidget(self.grow_btn)
         self.copy_btn = self._button("Copy Onto the Face", "patternCopy", "The picture's own stones on the same places of the face. Pin the eyes, the nose and the chin first", self.copy)
         v.addWidget(self.copy_btn)
         self.pins_btn = self._button("Clear Pins", "patternPinsClear", "Forget the places of the face", self.clear_pins)
         v.addWidget(self.pins_btn)
         v.addStretch(1)
+        box_up(v)
         return page
 
     # -- what is shown --------------------------------------------------------------------------------------------------------
@@ -259,11 +261,11 @@ class PatternWindow(QWidget):
         if self.tool == "pin":
             left = [n for n in PINS if n not in self.pins]
             if not left:
-                return "All places are pinned: press Copy onto the Face."
-            more = "" if len(self.pins) < FEWEST_PINS else " Or press Copy onto the Face now."
+                return "All places are pinned: press Copy Onto the Face."
+            more = "" if len(self.pins) < FEWEST_PINS else " Or press Copy Onto the Face now."
             return f"Click the {left[0]}. Left and right are the face's own.{more}"
         if self.tool == "look" and self.pattern is None:
-            return "Circle the part that has the pattern, then press Read Stones."
+            return "Circle the part that has the pattern, then press Detect Stones."
         return next(t[2] for t in TOOLS if t[0] == self.tool) + "."
 
     def _draw_marks(self) -> None:
@@ -511,7 +513,7 @@ class PatternWindow(QWidget):
         """A command finished that may have touched a person or a pattern."""
         if name == "character_hide" and self._asked:
             self._asked = ""
-            self.said.setText(f"{result['name']} now has {result.get('stones', 0)} stones. The Person panel's Hide page changes each area.")
+            self.said.setText(f"{result['name']} now has {result.get('stones', 0)} stones. The Person page's Stones tab changes each area.")
         self.reload()
 
     def on_failed(self, message: str) -> None:

@@ -35,7 +35,7 @@ from .joint_tree import JointTree, Row
 from .names import RIG as NAMES
 from .rig_controls import side_token
 from .slider_field import NumberBox
-from .widgets import box_up
+from .widgets import box_up, section_head
 from .theme import TOKENS
 
 HAND_WORDS = {"thumb": "Thumb", "index": "Index", "middle": "Middle", "ring": "Ring", "pinky": "Little"}
@@ -48,12 +48,6 @@ FOLLOWS = {"world": "World", "root": "Hips", "c_spine3": "Chest", "c_head": "Hea
 LOOKS = {"": "Usual Shape", "ring": "Ring", "body": "Wide Ring", "box": "Box", "dot": "Dot", "diamond": "Diamond", "cross": "Cross", "arrow": "Arrow"}
 COLOURS = {"": "By Side", **{str(TOKENS[f"rig.pick.{c.lower()}"]): c for c in ("Cyan", "Amber", "Green", "Pink", "Blue")}}
 MAP_H = 210
-
-
-def _head(text: str) -> QLabel:
-    h = QLabel(text)
-    h.setObjectName("sectionHead")
-    return h
 
 
 def _faint(text: str = "") -> QLabel:
@@ -273,7 +267,7 @@ class PosePage(QWidget):
             b.setEnabled(rig.on)
         self._row(self.on_btn, acts[0])
         self._row(*acts[1:])
-        head = _button("Head…", "The face in a window of its own: dots, sliders, expressions and talking", lambda: self.win.show_head(rig.name or self.win.selected), "rig_head")
+        head = _button("Head…", "The face in a window of its own: dots, sliders, expressions and talking", lambda: self.win.showsection_head(rig.name or self.win.selected), "rig_head")
         hands = _button("Hands…", "The hands in a window of their own: a dot on every knuckle, sliders and ready shapes", lambda: self.win.show_hand(), "rig_hands")
         breath = _button("Breathing…", "How they breathe, on top of any pose: asleep to gasping, held breaths, sighs", lambda: self.win.show_breath(rig.name or self.win.selected), "rig_breath")
         paint = _button("Skin Weights", "Show which skin follows which bone, blue to red, and paint it", self.win.weights.toggle, "rig_weights", rig.painting())
@@ -419,7 +413,7 @@ class PosePage(QWidget):
     def _joint(self, obj: dict) -> None:
         rig, lim = self.win.rig, self.win.rig.lim
         own = rig.info.get(rig.part)
-        self.lay.addWidget(_head(own.label if own is not None else "Joint"))
+        self.lay.addWidget(section_head(own.label if own is not None else "Joint"))
         if own is None:
             self.lay.addWidget(_faint("Click a control on the body, a dot or a name above. A second click on the body holds that joint in place."))
             return
@@ -520,7 +514,7 @@ class PosePage(QWidget):
         own = rig.info.get(rig.part)
         if own is None or not own.group.endswith("leg") or not CT.has_foot(lim, side):
             return
-        self.lay.addWidget(_head(f"{CT.SIDES[side]} Foot"))
+        self.lay.addWidget(section_head(f"{CT.SIDES[side]} Foot"))
         s = self._slider("foot_roll", "Rolls the foot from heel to toe", *CT.ROLL, lambda q, v: CT.set_roll(lim, q, side, v))
         self._row(QLabel("Heel"), s, QLabel("Toes"), NumberBox(s, words=lambda x: f"{x}°"), stretch=False)
 
@@ -540,7 +534,7 @@ class PosePage(QWidget):
             return
         word, end = RS.limb_word(limb, rig.limbs), "hand" if limb.endswith("arm") else "foot"
         led = rig.led[limb]
-        self.lay.addWidget(_head(f"{word.capitalize()} IK/FK"))
+        self.lay.addWidget(section_head(f"{word.capitalize()} IK/FK"))
         self._choice({k: (w.format(end=end), tip.format(end=end)) for k, (w, tip) in LEAD_WORDS.items()}, led, "lead", lambda v: rig.lead(limb, v))
         tip = f"How much of each from here on: 0 its joints (FK), 100 its {end} (IK)"
         s = QSlider(Qt.Orientation.Horizontal)
@@ -609,7 +603,7 @@ class PosePage(QWidget):
     def _whole(self) -> None:
         """Where the ring on the ground has the whole person."""
         rig = self.win.rig
-        self.lay.addWidget(_head("Whole Character"))
+        self.lay.addWidget(section_head("Whole Character"))
         self.lay.addWidget(_faint("Drag the ring on the ground: its arrows slide them, the ring turns them, the arrow beside it lifts them."))
         boxes = []
         for i, (key, word) in enumerate((("x", "X "), ("y", "Y "), ("z", "Z "), ("turn", "Turn "))):
@@ -634,7 +628,7 @@ class PosePage(QWidget):
         rig = self.win.rig
         joint = rig.joint_of(rig.part) if rig.part else None
         if joint is not None and joint in rig.lim.sk.joints:
-            self.lay.addWidget(_head("Constraints"))
+            self.lay.addWidget(section_head("Constraints"))
             bone_panel.section(self.win, joint, self.lay)
             self._in_chain(joint)
             bone_panel.made(self.win, joint, self.lay)
@@ -666,7 +660,7 @@ class PosePage(QWidget):
         self._row(*row, keeps)
 
     def _limits(self, obj: dict) -> None:
-        self.lay.addWidget(_head("Joint Limits"))
+        self.lay.addWidget(section_head("Joint Limits"))
         self._choice(LIMIT_WORDS, obj.get("limits", "warn"), "limits", lambda m: self._setup(limits=m))
 
     # ---------------------------------------------------------------- following

@@ -17,6 +17,7 @@ from ..character.controls import bare, label
 from .joint_tree import JointTree, Row
 from .slider_field import NumberBox
 from .stage import dialogs as DLG
+from .widgets import section_head
 
 HOW = {"add": ("Add", "Drag: this bone carries more of the skin"), "subtract": ("Take away", "Drag: this bone carries less (Ctrl while you add)"),
        "set": ("Set", "Drag: this bone carries exactly the share below"), "smooth": ("Smooth", "Drag: evens out all the bones there (Shift, whatever the brush)")}  # fmt: skip
@@ -418,9 +419,9 @@ class WeightPaint(QObject):
 
     def section(self, page) -> None:
         """The painting tools, in place of the controls' rows."""
-        from .pose_page import _button, _faint, _head
+        from .pose_page import _button, _faint
 
-        page.lay.addWidget(_head("Skin Weights"))
+        page.lay.addWidget(section_head("Skin Weights"))
         page.lay.addWidget(_faint("Blue skin doesn't follow the picked bone, red follows it all the way. Drag on the body to paint."))
         self.tree.fill(self.rows(), self.joint, shut=[j for j in self.net.joints if j.endswith("_wrist")])
         page.lay.addWidget(self.tree)
@@ -464,7 +465,7 @@ class WeightPaint(QObject):
         page._row(self.checks["mirror"], self.checks["through"])
         page._row(self.checks["clothes"], lock)
         for own, head in ((True, "This bone"), (False, "The whole body")):
-            page.lay.addWidget(_head(head))
+            page.lay.addWidget(section_head(head))
             row = [_button(word, tip, lambda t=t: self.run(t), f"weights_tool_{t}") for t, (word, tip, mine, _a) in MORE.items() if mine == own]
             row.append(_button("Undo all painting" if not own else "As it came", "Back to the weights the body came with", (lambda own=own: self._run("restore", {"joint": self.joint} if own else {})),
                                "weights_restore" if own else "weights_restore_all"))  # fmt: skip

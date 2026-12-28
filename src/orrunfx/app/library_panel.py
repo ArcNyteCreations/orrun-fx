@@ -58,7 +58,7 @@ from .stage import dialogs as DLG
 MIME = "application/x-orrunfx-library"  # a library ref, dragged out of the panel
 ICONS = {"object": "object_data", "model": "outliner_ob_mesh", "material": "shading_texture", "lighting": "radiobut_on",
          "sky": "shading_rendered", "effect": "particles", "terrain": "mesh_grid", "plant": "outliner_data_curve", "building": "mesh_cube", "scene": "scene_data", "node": "nodetree"}
-VIEWS = (("All", ""), ("Favourites", "favourites"), ("Recent", "recent"), ("My library", "mine"))
+VIEWS = (("All", ""), ("Favorites", "favourites"), ("Recent", "recent"), ("My Library", "mine"))
 WEB = 60  # free materials listed for one search
 SIZES = (84, 200)  # tile width in px, smallest and largest
 KEPT = 600  # pictures kept in memory
@@ -336,7 +336,7 @@ class LibraryPanel(QWidget):
         self.res.addItems(["1k", "2k", "4k", "8k"])
         self.res.setCurrentText("2k")
         self.res.setAccessibleName("Texture Size")
-        self.library_like_btn = _tool("libraryLike", "Favourite", "Keep it under Favourites", self.like)
+        self.library_like_btn = _tool("libraryLike", "Favorite", "Keep it under Favorites", self.like)
         self.library_like_btn.setCheckable(True)
         row.addWidget(self.library_add_btn)
         row.addWidget(self.version)
@@ -642,7 +642,7 @@ class LibraryPanel(QWidget):
         a.setEnabled(self.library_add_btn.isEnabled())
         if r["kind"] == "scene" and r["saved"]:
             m.addAction("Add to This Scene", lambda: self.place(r["ref"], [0.0, 0.0, 0.0]))
-        m.addAction("Remove From Favourites" if r["ref"] in self.liked else "Favourite", self.like)
+        m.addAction("Remove From Favorites" if r["ref"] in self.liked else "Favorite", self.like)
         if r["saved"]:
             mine = r["writable"]
             m.addSeparator()

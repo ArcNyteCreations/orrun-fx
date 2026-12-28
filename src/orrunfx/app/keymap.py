@@ -137,7 +137,7 @@ KEYMAP: tuple[Key, ...] = (
     K("viewport", "Ctrl+J", "Join", "="),
     K("viewport", "Tab", "Edit Mode", "=", owner="Modeling"),
     K("viewport", "Ctrl+Tab", "Mode Pie", "=", owner="Modeling"),
-    K("viewport", "Q", "Quick Favourites", "=", status="planned"),
+    K("viewport", "Q", "Quick Favorites", "=", status="planned"),
     # model: Blender's subdivision levels win over the workspace keys while the mouse is in the viewport
     K("viewport.model", "Ctrl+1", "Subdivision Level 1", "=", status="planned", owner="Modeling", shadow=True),
     K("viewport.model", "Ctrl+2", "Subdivision Level 2", "=", status="planned", owner="Modeling", shadow=True),

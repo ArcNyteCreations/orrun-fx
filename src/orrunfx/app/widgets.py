@@ -32,11 +32,18 @@ from ..core.params import choice_name
 from .icons import icon, pixmap
 
 
+def section_head(text: str) -> QLabel:
+    """The heading of a group of settings; ``box_up`` makes it the title of a box."""
+    h = QLabel(text)
+    h.setObjectName("sectionHead")
+    return h
+
+
 def box_up(lay: QVBoxLayout) -> None:
     """Put what stands under each heading (a label named sectionHead) of a page in a group box of its own."""
-    items = [lay.takeAt(0) for _ in range(lay.count())]
+    items = [(lay.stretch(0), lay.takeAt(0)) for _ in range(lay.count())]
     box: PropPanel | None = None
-    for it in items:
+    for stretch, it in items:
         w, inner = it.widget(), it.layout()
         if isinstance(w, QLabel) and w.objectName() == "sectionHead":
             box = PropPanel(w.text())
@@ -49,7 +56,9 @@ def box_up(lay: QVBoxLayout) -> None:
         elif inner is not None:
             (box.body_layout if box is not None else lay).addLayout(inner)
         elif w is not None:
-            (box.body_layout if box is not None else lay).addWidget(w)
+            (box.body_layout if box is not None else lay).addWidget(w, stretch)
+            if box is not None and stretch:  # a list that takes the room left: so does its box
+                lay.setStretchFactor(box, stretch)
 
 
 def card(title: str, open_: bool = True) -> tuple[PropPanel, QFormLayout]:

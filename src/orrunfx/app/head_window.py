@@ -34,12 +34,13 @@ from PySide6.QtWidgets import (
 
 from ..character import face as F
 from ..character import face_rig as FR
-from .pose_page import _button, _faint, _head
+from .pose_page import _button, _faint
 from .slider_field import NumberBox
 from .stage import dialogs as DLG
 from .stage.paint import colour as qcolor
 from .theme import TOKENS
 from .ui_results import UiResults
+from .widgets import PropPanel
 
 SIZE = 380  # px of the picture
 REACH = 34.0  # px a dot travels from the middle to the end of a way
@@ -258,20 +259,19 @@ class HeadWindow(DLG.StageDialog):
 
     def _sliders(self) -> QWidget:
         """A row for every shape: those with a left and a right have one slider each, as they lie on the picture."""
-        inner, g = QWidget(), QGridLayout()
-        g.setContentsMargins(0, 0, 8, 0)
-        g.setHorizontalSpacing(8)
-        g.setVerticalSpacing(4)
-        g.setColumnStretch(1, 1)
-        g.setColumnStretch(2, 1)
-        inner.setLayout(g)
+        inner = QWidget()
+        page = QVBoxLayout(inner)
+        page.setContentsMargins(0, 0, 8, 0)
+        page.setSpacing(4)
         self.sliders: dict[str, QSlider] = {}
-        r = 0
         for group, shapes in FR.SLIDERS.items():
-            if r:
-                g.setRowMinimumHeight(r, 8)
-                r += 1
-            g.addWidget(_head(group), r, 0)
+            box, g, r = PropPanel(group), QGridLayout(), 0
+            g.setHorizontalSpacing(8)
+            g.setVerticalSpacing(4)
+            g.setColumnStretch(1, 1)
+            g.setColumnStretch(2, 1)
+            box.body_layout.addLayout(g)
+            page.addWidget(box)
             if group == "Brows":
                 for col, word in ((1, "Right"), (2, "Left")):
                     lab = _faint(word)
@@ -293,7 +293,7 @@ class HeadWindow(DLG.StageDialog):
                     g.addWidget(s, r, col, 1, 1 if pair else 2)
                     self.sliders[name] = s
                 r += 1
-        g.setRowStretch(r, 1)
+        page.addStretch(1)
         area = QScrollArea()
         area.setObjectName("face_sliders")
         area.setWidgetResizable(True)
@@ -405,7 +405,7 @@ class HeadWindow(DLG.StageDialog):
             self._let_go()
             self.picked = None
         self.name = name
-        self.setWindowTitle(f"{name}: head" if name else "Head")
+        self.setWindowTitle(f"{name}: Head" if name else "Head")
         self.reload()
 
     def reload(self) -> None:

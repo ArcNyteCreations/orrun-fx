@@ -17,12 +17,13 @@ from PySide6.QtWidgets import QButtonGroup, QCheckBox, QGridLayout, QHBoxLayout,
 
 from ..character import controls as CT
 from .head_window import TILE, Tile, _image
-from .pose_page import HAND_WORDS, _button, _faint, _head
+from .pose_page import HAND_WORDS, _button, _faint
 from .slider_field import NumberBox
 from .stage import dialogs as DLG
 from .stage.paint import colour as qcolor
 from .theme import TOKENS
 from .ui_results import UiResults
+from .widgets import PropPanel, box_up, section_head
 
 SIZE = 380  # px of the picture
 TURN = 0.8  # degrees a knuckle turns for a pixel of the mouse
@@ -164,11 +165,18 @@ class HandWindow(DLG.StageDialog):
         tools.addWidget(self.both)
         left.addLayout(tools)
         row.addLayout(left)
-        g = QGridLayout()
-        g.setColumnStretch(1, 1)
-        g.setHorizontalSpacing(8)
-        g.setVerticalSpacing(8)
-        g.addWidget(_head("Fingers"), 0, 0)
+        right = QVBoxLayout()
+
+        def group(title: str) -> QGridLayout:
+            g = QGridLayout()
+            g.setColumnStretch(1, 1)
+            g.setHorizontalSpacing(8)
+            box = PropPanel(title)
+            box.body_layout.addLayout(g)
+            right.addWidget(box)
+            return g
+
+        g = group("Fingers")
         self.sliders: dict[str, QSlider] = {}
         rows = [("curl", "Curl", "Every finger, flat to this body's tight fist"), *((f, HAND_WORDS[f], f"{HAND_WORDS[f]}: flat to closed") for f in CT.HAND),
                 ("spread", "Spread", "Fingers together to wide apart")]  # fmt: skip
@@ -177,17 +185,16 @@ class HandWindow(DLG.StageDialog):
             s = self._slider(key, tip, 0, 100)
             g.addWidget(s, i, 1)
             g.addWidget(NumberBox(s, words=lambda x: f"{x}%"), i, 2)
-        n = len(rows) + 1
-        g.addWidget(_head("Wrist"), n, 0)
-        for i, (key, word, tip) in enumerate((("flexion", "Bend", "Back to forward"), ("radial_deviation", "Tilt", "To the little finger or to the thumb")), n + 1):
+        g = group("Wrist")
+        for i, (key, word, tip) in enumerate((("flexion", "Bend", "Back to forward"), ("radial_deviation", "Tilt", "To the little finger or to the thumb"))):
             g.addWidget(QLabel(word), i, 0)
             s = self._slider(key, f"Wrist: {tip.lower()}", -100, 100)
             g.addWidget(s, i, 1)
             g.addWidget(NumberBox(s, words=lambda x: f"{x}%"), i, 2)
-        g.setRowStretch(n + 3, 1)
-        row.addLayout(g, 1)
+        right.addStretch(1)
+        row.addLayout(right, 1)
         v.addLayout(row)
-        v.addWidget(_head("Ready shapes"))
+        v.addWidget(section_head("Hand Poses"))
         shelf = QGridLayout()
         shelf.setSpacing(4)
         for i, shape in enumerate(CT.SHAPES):
@@ -203,6 +210,7 @@ class HandWindow(DLG.StageDialog):
         shelf.setColumnStretch(COLUMNS, 1)
         v.addLayout(shelf)
         v.addStretch(1)
+        box_up(v)
 
     def _slider(self, key: str, tip: str, lo: int, hi: int) -> QSlider:
         s = QSlider(Qt.Orientation.Horizontal)
@@ -239,7 +247,7 @@ class HandWindow(DLG.StageDialog):
         self.note.setVisible(not ok)
         for s, b in self.side_btns.items():
             b.setChecked(s == self.side)
-        self.setWindowTitle(f"{rig.name}: {CT.SIDES[self.side].lower()} hand" if ok else "Hand")
+        self.setWindowTitle(f"{rig.name}: {CT.SIDES[self.side]} Hand" if ok else "Hand")
         if not ok:
             self.note.setText("This body has no fingers to pose." if rig.on and rig.lim is not None else "Pick a person and switch the pose controls on to work on their hands.")
             self.lim = None

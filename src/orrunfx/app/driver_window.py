@@ -17,9 +17,10 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog,
 from ..character import controls as CT
 from ..character import drivers as DR
 from ..character import skin_shapes as SS
-from .pose_page import _button, _combo, _faint, _head
+from .pose_page import _button, _combo, _faint
 from .slider_field import NumberBox
 from .stage import dialogs as DLG
+from .widgets import box_up, section_head
 
 GOES_BY = {"turn": "How far a joint turns", "distance": "How far apart two things are", "angle": "How differently two are turned", "place": "Where something is",
            "channel": "Something else on this body", "frame": "The frame number"}  # fmt: skip
@@ -119,7 +120,7 @@ class DriverWindow(DLG.StageDialog):
         self.note.setText(why)
         self.note.setVisible(bool(why))
         self.scroller.setVisible(not why)
-        self.setWindowTitle(f"{self.name}: shapes and drivers" if not why else "Shape Keys and Drivers")
+        self.setWindowTitle(f"{self.name}: Shape Keys and Drivers" if not why else "Shape Keys and Drivers")
         self.sliders, self.says = {}, {}
         if why:
             return
@@ -130,7 +131,7 @@ class DriverWindow(DLG.StageDialog):
         self.v.setSpacing(8)
         self._shapes()
         self._adding()
-        self.v.addWidget(_head("Drivers"))
+        self.v.addWidget(section_head("Drivers"))
         if not self.drivers:
             self.v.addWidget(_faint("Nothing yet. A driver lets one thing move another by itself: a bent elbow swells the biceps, a turned wrist opens a box."))
         for d in self.drivers:
@@ -140,6 +141,7 @@ class DriverWindow(DLG.StageDialog):
         row.addStretch(1)
         self.v.addLayout(row)
         self.v.addStretch(1)
+        box_up(self.v)
         self.scroller.setWidget(page)
         self.scroller.verticalScrollBar().setValue(at)
 
@@ -158,7 +160,7 @@ class DriverWindow(DLG.StageDialog):
 
     # -- the skin's shapes --------------------------------------------------------------------------------------------------
     def _shapes(self) -> None:
-        self.v.addWidget(_head("Shape Keys"))
+        self.v.addWidget(section_head("Shape Keys"))
         if not self.shapes:
             self.v.addWidget(_faint("None yet. Add a swell below, or model one on the body in any program."))
             return
@@ -215,7 +217,7 @@ class DriverWindow(DLG.StageDialog):
         name.setPlaceholderText("Name")
         name.setAccessibleName("Shape key name")
         name.editingFinished.connect(lambda: self.bump.update(name=name.text().strip()))
-        for i, (word, w) in enumerate((("Swell at", joint), ("Side", side), ("Out by", push), ("Reaches", reach))):
+        for i, (word, w) in enumerate((("Location", joint), ("Side", side), ("Distance", push), ("Radius", reach))):
             g.addWidget(QLabel(word), i // 2, 2 * (i % 2))
             g.addWidget(w, i // 2, 2 * (i % 2) + 1)
         self.v.addLayout(g)

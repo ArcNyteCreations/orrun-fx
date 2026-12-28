@@ -37,6 +37,7 @@ from ..core.photo_commands import NODE, PHOTO_READS, data_of
 from ..photo import models
 from .theme import TOKENS
 from .ui_results import UiResults
+from .widgets import box_up, section_head
 
 PHOTOS = "Pictures (*.jpg *.jpeg *.png *.tif *.tiff *.webp *.bmp)"
 SLOP = 4  # px a press may move and still be a click
@@ -342,9 +343,9 @@ class PhotoWindow(QWidget):
         self.open_btn = self._button("Open Photo…", "photoOpen", "Bring in a photo; a camera is made for it and the photo shows behind the view", self.open_photo)
         self.shows = QComboBox()
         self.shows.setAccessibleName("Contains")
-        for word, what in (("Photo", "photo"), ("Depth", "depth"), ("Land Over Photo", "both")):
+        for word, what in (("Photo", "photo"), ("Depth", "depth"), ("Terrain Over Photo", "both")):
             self.shows.addItem(word, what)
-        self.shows.setToolTip("Depth: how near each place is, white is near. Land Over Photo: judge the match by how the land's folds lie on the photo")
+        self.shows.setToolTip("Depth: how near each place is, white is near. Terrain Over Photo: judge the match by how the land's folds lie on the photo")
         self.shows.activated.connect(lambda _i: self.reload())
         self.fit_btn = self._button("Fit", "photoFit", "The whole photo", lambda: self.sheet.fit())
         self.photo_undo_btn = self._button("Undo", "photoUndo", "Undo (Ctrl+Z)", lambda: self.win.act_undo.trigger())
@@ -359,6 +360,7 @@ class PhotoWindow(QWidget):
     def _camera_tab(self) -> QWidget:
         page = QWidget()
         v = QVBoxLayout(page)
+        v.addWidget(section_head("Points and Lines"))
         g = QGridLayout()
         self.tools: dict[str, QPushButton] = {}
         for i, (key, word, tip) in enumerate(TOOLS):
@@ -393,7 +395,7 @@ class PhotoWindow(QWidget):
         row.addWidget(self._button("Remove", "photoForget", "Forget the picked point or line", self.forget))
         row.addWidget(self._button("Clear", "photoClear", "Clears all points and lines", lambda: self._send("photo_known", points=[], lines=[], zero=[], length={})))
         v.addLayout(row)
-        v.addWidget(self._faint("REFINE"))
+        v.addWidget(section_head("Refine"))
         self.refine: dict[str, QCheckBox] = {}
         for word, key, on, tip in (("Focal Length", "focal length", True, "Finds the lens too"), ("Optical Center", "optical center", False, "For a cropped or shifted photo; needs more points"),
                                    ("Radial Distortion", "distortion", False, "For a lens that bends straight lines; needs points near the corners")):
@@ -403,7 +405,7 @@ class PhotoWindow(QWidget):
             c.setToolTip(tip)
             self.refine[key] = c
             v.addWidget(c)
-        v.addWidget(self._faint("GO BY THE LAND"))
+        v.addWidget(section_head("Terrain"))
         self.skyline = QCheckBox("Match the Skyline")
         self.skyline.setToolTip("Turns the camera until the terrain ends where the photo's sky begins. An outline named Sky is used when there is one")
         self.around = QCheckBox("Try Every Direction")
@@ -415,16 +417,18 @@ class PhotoWindow(QWidget):
         self.may_move.setChecked(True)
         self.may_move.setToolTip("Off keeps it exactly where it stands")
         self.near = _spin("photoNear", 0.01, 1e5, 30.0, "How well the camera's place is known, when it goes by the land", " m")
-        self.near.setPrefix("about ")
+        self.near.setPrefix("Within ")
         for x in (self.skyline, self.around, self.shore, self.may_move, self.near):
             v.addWidget(x)
         self.solve_btn = self._button("Solve Camera", "photoSolve", "Finds the camera that took the photo and sets it", self.solve)
+        box_up(v)
         v.addWidget(self.solve_btn)
         return page
 
     def _trace_tab(self) -> QWidget:
         page = QWidget()
         v = QVBoxLayout(page)
+        v.addWidget(section_head("Outlines"))
         self.outlines = QListWidget()
         self.outlines.setObjectName("photoOutlines")
         self.outlines.setAccessibleName("Outlines")
@@ -440,7 +444,7 @@ class PhotoWindow(QWidget):
         row.addWidget(self._button("New", "photoNewOutline", "Start another outline", self.new_outline))
         row.addWidget(self._button("Remove", "photoRemoveOutline", "Forget this outline; what it laid on the land stays", self.remove_outline))
         v.addLayout(row)
-        v.addWidget(self._faint("TRACE BY"))
+        v.addWidget(section_head("Trace"))
         g = QGridLayout()
         self.ways: dict[str, QPushButton] = {}
         for i, (key, word, tip) in enumerate((("click", "Click", "Click the thing; Shift+click what doesn't belong"), ("box", "Box", "Drag a box round the thing"),
@@ -475,7 +479,7 @@ class PhotoWindow(QWidget):
         self.cut_btn.setMenu(QMenu(self.cut_btn))
         v.addWidget(self.cut_btn)
         v.addWidget(self._button("Clear Clicks", "photoClicksOver", "Forget this outline's clicks and trace afresh", self.clicks_over))
-        v.addWidget(self._faint("ON THE LAND"))
+        v.addWidget(section_head("Project Onto Terrain"))
         self.map_name = QLineEdit()
         self.map_name.setObjectName("photoMapName")
         self.map_name.setPlaceholderText("Map: the outline's name")
@@ -490,6 +494,7 @@ class PhotoWindow(QWidget):
             v.addWidget(w)
         self.paint_btn = self._button("Project Onto Terrain", "photoPaint", "Paints this outline on the terrain, as the matched camera sees it", self.paint)
         v.addWidget(self.paint_btn)
+        box_up(v)
         self.way = "click"
         return page
 
@@ -533,7 +538,7 @@ class PhotoWindow(QWidget):
         if node is None or not data:
             for s in (self.sheet, self.land):
                 s.points, s.lines, s.rings, s.clicks, s.pending = [], [], [], [], None
-                s.show_picture(None, (0, 0), "Open a photo to begin" if s is self.sheet else "The land shows here through the photo's camera")
+                s.show_picture(None, (0, 0), "Open a photo to begin" if s is self.sheet else "The terrain shows here through the photo's camera")
             self._shown.clear()
             self.known.clear()
             self.outlines.clear()
