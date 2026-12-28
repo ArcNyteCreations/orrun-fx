@@ -41,7 +41,7 @@ def section_head(text: str) -> QLabel:
 
 def box_up(lay: QVBoxLayout) -> None:
     """Put what stands under each heading (a label named sectionHead) of a page in a group box of its own."""
-    items = [(lay.stretch(0), lay.takeAt(0)) for _ in range(lay.count())]
+    items = [(lay.stretch(0), it) for _ in range(lay.count()) if (it := lay.takeAt(0)) is not None]
     box: PropPanel | None = None
     for stretch, it in items:
         w, inner = it.widget(), it.layout()

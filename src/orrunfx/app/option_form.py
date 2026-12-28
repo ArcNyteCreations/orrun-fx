@@ -123,7 +123,7 @@ class OptionForm(QWidget):
         for g, box in self.boxes.items():
             box.setVisible(hits[g])
             if text or self._was_open is not None:
-                box.toggle.setChecked(bool(text) or self._was_open[g])
+                box.toggle.setChecked(bool(text) or (self._was_open or {}).get(g, True))
         if not text:
             self._was_open = None
 

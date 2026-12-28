@@ -8,7 +8,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from PySide6.QtCore import QRectF, Qt
-from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QAbstractButton, QApplication, QWidget
 
@@ -65,11 +65,14 @@ _MADE: dict[int, tuple[str, str, str, int]] = {}  # an icon's key -> what it was
 def recolour() -> None:
     """After a theme change: every button and menu entry gets its icon again in the new colours."""
     for w in QApplication.allWidgets():
-        kind = QAbstractButton if isinstance(w, QAbstractButton) else None
-        for cls, x in ([(kind, w)] if kind else []) + [(QAction, a) for a in QWidget.actions(w)]:
-            spec = _MADE.get(cls.icon(x).cacheKey())  # through the class: some of our widgets have an ``icon`` of their own
+        if isinstance(w, QAbstractButton):  # through the class: some of our widgets have an ``icon`` of their own
+            spec = _MADE.get(QAbstractButton.icon(w).cacheKey())
             if spec is not None:
-                cls.setIcon(x, icon(*spec))
+                QAbstractButton.setIcon(w, icon(*spec))
+        for a in QWidget.actions(w):
+            spec = _MADE.get(a.icon().cacheKey())
+            if spec is not None:
+                a.setIcon(icon(*spec))
 
 
 @lru_cache(maxsize=256)

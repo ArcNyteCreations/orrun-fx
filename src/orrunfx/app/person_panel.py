@@ -388,7 +388,7 @@ class PersonPanel(QWidget):
             c.activated.connect(lambda _i, k=k, c=c: self._armor_set(k, c.currentData()))
             rowed(k, lambda c=c, text=text, tip=tip: self._row(g, text, c, tip))
         self.armor_num: dict[str, QSlider] = {}
-        self.armor_val: dict[str, QLabel] = {}
+        self.armor_val: dict[str, NumberBox] = {}
         self._armor_worn: list[dict] = []  # the settings of the pieces shown
         for k, (text, tip) in ARMOR_NUMBERS.items():
             lo, hi = A.LIMITS.get(k, (1, 7))

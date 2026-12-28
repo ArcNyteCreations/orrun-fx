@@ -642,7 +642,7 @@ class LibraryPanel(QWidget):
         a.setEnabled(self.library_add_btn.isEnabled())
         if r["kind"] == "scene" and r["saved"]:
             m.addAction("Add to This Scene", lambda: self.place(r["ref"], [0.0, 0.0, 0.0]))
-        m.addAction("Remove From Favorites" if r["ref"] in self.liked else "Favorite", self.like)
+        m.addAction("Remove from Favorites" if r["ref"] in self.liked else "Favorite", self.like)
         if r["saved"]:
             mine = r["writable"]
             m.addSeparator()

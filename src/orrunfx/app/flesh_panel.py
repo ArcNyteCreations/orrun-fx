@@ -213,7 +213,7 @@ class FleshPanel(QWidget):
         lay.addWidget(section_head("Whole Body"))
         grid = self._grid()
         self.sliders: dict[str, QSlider] = {}
-        self.values: dict[str, QLabel] = {}
+        self.values: dict[str, NumberBox] = {}
         for i, (k, (label, *_rest, tip)) in enumerate(SLIDERS.items()):
             _lab, s, v = self._slider_row(grid, i, label, tip)
             self.sliders[k], self.values[k] = s, v
@@ -239,7 +239,7 @@ class FleshPanel(QWidget):
         self.part_about = _faint()
         lay.addWidget(self.part_about)
         grid = self._grid()
-        self.part_rows: dict[str, tuple[QLabel, QSlider, QLabel]] = {}
+        self.part_rows: dict[str, tuple[QLabel, QSlider, NumberBox]] = {}
         for i, (k, (label, tip)) in enumerate(PART_WORDS.items()):
             self.part_rows[k] = self._slider_row(grid, i, label, tip)
             s = self.part_rows[k][1]

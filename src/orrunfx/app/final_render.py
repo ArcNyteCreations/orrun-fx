@@ -26,7 +26,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, QTimer, Signal
-from PySide6.QtWidgets import QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractSpinBox, QLineEdit, QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
 
 from ..core import render_options as RO
 from ..core import scene_view
@@ -615,8 +615,8 @@ class RenderPage(QWidget):
     def commit(self) -> bool:
         """Before a render: a number still being typed counts. False: it was refused (and said)."""
         w = QApplication.focusWidget()
-        if w is not None and self.isAncestorOf(w) and hasattr(w, "editingFinished"):
-            if hasattr(w, "interpretText"):
+        if isinstance(w, (QAbstractSpinBox, QLineEdit)) and self.isAncestorOf(w):
+            if isinstance(w, QAbstractSpinBox):
                 w.interpretText()
             w.editingFinished.emit()
         return self.form.values() == self._scene()

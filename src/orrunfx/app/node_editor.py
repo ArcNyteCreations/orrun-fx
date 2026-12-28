@@ -214,7 +214,7 @@ class _CardCache:
                 p.restore()
                 return
         if getattr(view, "over_budget", bool)():  # a big graph zoomed out: this repaint has drawn enough new cards
-            view.cards_owed = True  # the rest follow in the next repaints, so the wheel and a pan never wait for them
+            setattr(view, "cards_owed", True)  # noqa: B010 - the rest follow in the next repaints, so the wheel and a pan never wait for them
             p.save()
             p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
             if hit is not None:

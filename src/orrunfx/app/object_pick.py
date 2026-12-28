@@ -356,7 +356,7 @@ class Picks:
                 for n in names:
                     sub.addAction(n, lambda n=n, move=move: self.win.send("group_objects", objects=keys, name=n, move=move))
         if mine:
-            sub = m.addMenu("Remove From")
+            sub = m.addMenu("Remove from")
             for n in (n for n in names if n in mine):
                 sub.addAction(n, lambda n=n: self.win.send("ungroup_objects", objects=keys, name=n))
             sub.addSeparator()

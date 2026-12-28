@@ -188,8 +188,8 @@ class NumberBox(QLineEdit):
         if words is not None:
             self._follow()
 
-    def setText(self, text: str) -> None:  # noqa: N802 - Qt's name
-        self._said = text
+    def setText(self, arg__1: str | None, /) -> None:  # noqa: N802 - Qt's name
+        self._said = text = arg__1 or ""
         if not (self.hasFocus() and self.isModified()):
             super().setText(text)
             self.setCursorPosition(0)

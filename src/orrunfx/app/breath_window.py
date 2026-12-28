@@ -85,7 +85,7 @@ class BreathWindow(DLG.StageDialog):
         self.name: str | None = None
         self.got: dict = {}
         self.sliders: dict[str, QSlider] = {}
-        self.values: dict[str, QLabel] = {}
+        self.values: dict[str, NumberBox] = {}
         self.keys: dict[str, Any] = {}
         self._build()
         self.resize(560, 640)
