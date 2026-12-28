@@ -748,6 +748,61 @@ def test_film_guides_from_its_own_samples_match_the_first_hit_pass():
         r.close()
 
 
+def test_film_guides_look_through_clear_glass_and_into_mirrors():
+    """The denoiser is told what is seen through glass and in a mirror, not that a pane is in the way: a red wall behind a
+    clear plate and a green one in a mirror are red and green in the guides, with those walls' normals. Frosted glass
+    shows no picture, so there the guide is the glass."""
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.slang import FilmRenderer
+
+    def guides(rough, metal, thin=False):
+        s = Scene(camera=Camera(position=(0, -4, 0), target=(0, 0, 0), fov_deg=20, width=16, height=16),
+                  environment=(0.5, 0.5, 0.5), max_bounces=8)
+        f = np.array([[0, 1, 2], [0, 2, 3]])
+        s.add_mesh("red", np.array([[-3, 2, -3], [3, 2, -3], [3, 2, 3], [-3, 2, 3]], float), f, s.add_material(albedo=(0.8, 0.1, 0.1)))
+        s.add_mesh("green", np.array([[-9, -9, -9], [9, -9, -9], [9, -9, 9], [-9, -9, 9]], float), f, s.add_material(albedo=(0.1, 0.8, 0.1)))
+        pane = s.add_material(albedo=(1.0, 1.0, 1.0), bsdf=Principled(metallic=1.0, roughness=rough) if metal else
+                              Principled(transmission_weight=1.0, roughness=rough, ior=1.5, thin_walled=thin))
+        c = np.array([[x, y, z] for z in (-1, 1) for y in (-0.1, 0) for x in (-1, 1)], float)
+        q = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+        s.add_mesh("pane", c, np.array([t for a, b, cc, d in q for t in ((a, b, cc), (a, cc, d))]), pane)
+        with FilmRenderer(s, "vulkan", guides=True) as r:
+            r.render(64, seed=3, _image=False)
+            alb, nrm = r.guides()
+        return alb[4:12, 4:12].mean((0, 1)), nrm[4:12, 4:12].mean((0, 1))
+
+    red, facing = guides(0.0, False)
+    assert red[0] > 0.6 and red[1] < 0.25  # (a few percent is the green wall, mirrored in the pane)
+    assert facing[1] < -0.8
+    window, facing = guides(0.0, False, thin=True)
+    assert window[0] > 0.6 and window[1] < 0.25 and facing[1] < -0.8, (window, facing)
+    green, away = guides(0.0, True)
+    assert np.allclose(green, (0.1, 0.8, 0.1), atol=0.05)
+    assert away[1] > 0.95  # the mirrored wall faces the other way from the mirror
+    frosted, _ = guides(0.5, False)
+    assert frosted.min() > 0.8
+
+
+def test_oidn_cleans_noisy_guides_first():
+    """``prefilter="accurate"``: noise in the guides stays out of the picture, where trusting them prints it."""
+    from orrunrender import oidn
+
+    if not oidn.available():
+        if os.environ.get("ORRUNFX_REQUIRE_OIDN"):
+            pytest.fail(f"CI must install the oidn component: {oidn.why_not()}")
+        pytest.skip(oidn.why_not() or "no Open Image Denoise")
+    rng = np.random.default_rng(1)
+    want = np.full((96, 96, 3), 0.2)
+    want[:, 48:] = 0.6
+    noisy = [np.clip(want + rng.normal(0.0, 0.15, want.shape), 0.0, 1.0).astype(np.float32) for _ in range(2)]
+    nrm = np.zeros((96, 96, 3), np.float32)
+    err = {k: np.abs(oidn.denoise(noisy[0], noisy[1], nrm, prefilter=k) - want).mean() for k in ("accurate", "none")}
+    assert err["accurate"] < 0.5 * err["none"], err
+    with pytest.raises(ValueError, match="prefilter"):
+        oidn.denoise(noisy[0], prefilter="some")
+
+
 def test_film_denoised_with_oidn_is_nearer_the_converged_picture():
     """Film mode's denoiser (Open Image Denoise, the ``oidn`` component; CI installs it): 4 spp denoised is much
     nearer a 256 spp render than 4 spp raw, keeps the mean (no energy lost), and its guides are sane."""

@@ -206,6 +206,7 @@ these existed.
 | Sampling: New noise every frame | `animate_seed` | The seed changes with the frame, so noise doesn't stick to the screen | off | Animate Seed |
 | Sampling: Denoiser quality | `denoise_quality` | high, balanced, fast | high | Quality |
 | Sampling: Denoiser sees | `denoise_guides` | What else it looks at to keep edges and textures. colour and normals, colour, nothing | colour and normals | Passes |
+| Sampling: Denoise Prefilter | `denoise_prefilter` | Accurate cleans what it looks at first, by itself; fast along with the picture; none trusts it as it is. accurate, fast, none | accurate | Prefilter |
 | Sampling: Viewport samples | `view_samples` | How far a still view goes on; 0: 1,024 | 0 | Viewport Max Samples |
 | Sampling: Denoise the viewport | `view_denoise` | As it says | on | Viewport Denoise |
 | Light paths: Matte bounces | `bounces_diffuse` | -1: only the total counts | -1 | Diffuse |

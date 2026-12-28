@@ -19,6 +19,7 @@ import numpy as np
 _DEVICE_TYPES = {"default": 0, "cpu": 1, "sycl": 2, "cuda": 3, "hip": 4, "metal": 5}
 _QUALITY = {"default": 0, "fast": 4, "balanced": 5, "high": 6}
 _FLOAT3 = 3
+PREFILTERS = ("accurate", "fast", "none")
 
 _lock = threading.RLock()
 _lib: ctypes.CDLL | None = None
@@ -130,15 +131,27 @@ def _device(kind: str) -> int:
 
 
 def denoise(color: np.ndarray, albedo: np.ndarray | None = None, normal: np.ndarray | None = None, *,
-            hdr: bool = True, quality: str = "high", clean_aux: bool = False, device: str = "default") -> np.ndarray:
+            hdr: bool = True, quality: str = "high", prefilter: str = "fast", device: str = "default") -> np.ndarray:
     """The ``RT`` filter on ``color`` (h, w, 3), linear radiance when ``hdr``. ``albedo`` (0-1) and ``normal``
-    (-1..1, any fixed space) are the first hit's, averaged over the pixel like the colour; ``clean_aux`` says they
-    are noise-free. Returns (h, w, 3) float32."""
+    (-1..1, any fixed space) are the guides, averaged over the pixel like the colour. ``prefilter`` as in Blender:
+    accurate cleans the guides by themselves first and then trusts them (finals), fast cleans them along with the
+    picture, none trusts them as they are. Returns (h, w, 3) float32."""
+    if prefilter not in PREFILTERS:
+        raise ValueError(f"prefilter is {prefilter!r}, one of {PREFILTERS}")
+    normal = normal if albedo is not None else None
+    if prefilter == "accurate" and albedo is not None:
+        albedo = _filter({"albedo": albedo}, quality=quality, device=device)
+        normal = None if normal is None else _filter({"normal": normal}, quality=quality, device=device)
+    return _filter({"color": color, "albedo": albedo, "normal": normal}, hdr=hdr, clean_aux=prefilter != "fast",
+                   quality=quality, device=device)
+
+
+def _filter(imgs: dict[str, np.ndarray | None], *, quality: str, device: str, hdr: bool = False,
+            clean_aux: bool = False) -> np.ndarray:
     lib = _load()
     if lib is None:
         raise DenoiseError(_lib_error or "Open Image Denoise not found")
-    h, w = color.shape[:2]
-    imgs = {"color": color, "albedo": albedo, "normal": normal if albedo is not None else None}
+    h, w = next(a.shape[:2] for a in imgs.values() if a is not None)
     with _lock:  # one OIDN device per kind, shared; filters run one at a time
         dev = _device(device)
         nbytes = h * w * 12
@@ -156,11 +169,12 @@ def denoise(color: np.ndarray, albedo: np.ndarray | None = None, normal: np.ndar
                 if a is not None:
                     data = np.ascontiguousarray(np.asarray(a, np.float32)[..., :3])
                     if data.shape != (h, w, 3):
-                        raise DenoiseError(f"{name} is {data.shape}, colour is {(h, w, 3)}")
+                        raise DenoiseError(f"{name} is {data.shape}, not {(h, w, 3)}")
                     lib.oidnWriteBuffer(buf, 0, nbytes, data.ctypes.data)
                 lib.oidnSetFilterImage(flt, name.encode(), buf, _FLOAT3, w, h, 0, 0, 0)
-            lib.oidnSetFilterBool(flt, b"hdr", hdr)
-            lib.oidnSetFilterBool(flt, b"cleanAux", clean_aux)
+            if imgs.get("color") is not None:
+                lib.oidnSetFilterBool(flt, b"hdr", hdr)
+                lib.oidnSetFilterBool(flt, b"cleanAux", clean_aux)
             lib.oidnSetFilterInt(flt, b"quality", _QUALITY[quality])
             lib.oidnCommitFilter(flt)
             lib.oidnExecuteFilter(flt)

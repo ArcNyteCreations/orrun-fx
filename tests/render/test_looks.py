@@ -109,6 +109,24 @@ def test_a_named_look_dresses_what_uses_that_material(engine):
     assert m.emission == pytest.approx((3.0, 1.5, 0.0)) and b.sc.materials[b.sc.meshes[0].material] is m
 
 
+def test_the_denoiser_sees_a_look_that_only_glows(engine):
+    """A screen's glow is its colour in the denoiser's guides, and its faces keep their directions."""
+    from orrunrender.slang import FilmRenderer
+
+    engine.create_node("sphere_mesh", "ball", {})
+    engine.create_node("look_lobe", "glow", {"kind": "glow", "colour": [1.0, 0.5, 0.0], "strength": 3.0})
+    engine.create_node("look_output", "out", {})
+    engine.connect("ball", "geometry", "out", "geometry")
+    engine.connect("glow", "shader", "out", "shader")
+    engine.set_node_flag("out", "display", True)
+    with FilmRenderer(scene_of(engine)[0], "vulkan", guides=True) as r:
+        on = r.render(4, seed=1)[..., 0] > 2.99
+        alb, nrm = r.guides()
+    assert on.sum() > 20
+    assert np.allclose(alb[on], (3.0 / 4.0, 1.5 / 4.0, 0.0), atol=0.02)
+    assert np.linalg.norm(nrm[on], axis=-1).min() > 0.6  # (a pixel at the rim holds many directions)
+
+
 def test_a_look_survives_merge_and_save(engine, tmp_path):
     ball_with_look(engine)
     engine.create_node("box_mesh", "box", {})
