@@ -142,6 +142,8 @@ class MapCanvas(QWidget):
             lo, hi = np.minimum(lo, shot["eye"]), np.maximum(hi, shot["eye"])
             if self.compact and float(np.max((hi - lo)[:2])) > MINIMAP_SPAN:  # a big set: the area round the camera
                 lo, hi = shot["eye"] - MINIMAP_SPAN / 2, shot["eye"] + MINIMAP_SPAN / 2
+        if float(np.max(hi - lo)) < 1e-3:  # a single point (only the camera, before the land is ready): the area round it
+            lo, hi = lo - MINIMAP_SPAN / 2, hi + MINIMAP_SPAN / 2
         self.cam.fit(lo, hi, max(1, self.width()), max(1, self.height()), margin=0.82)
         self.framed = True
         self.update()

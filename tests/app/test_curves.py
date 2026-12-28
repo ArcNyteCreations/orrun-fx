@@ -21,7 +21,7 @@ def app():
     return QApplication.instance() or QApplication([])
 
 
-def wait(app, cond, timeout=120):
+def wait(app, cond, timeout=500):  # the first frame compiles the water's shaders: minutes on some of GitHub's Windows machines
     wait_until(cond, timeout, pump=app.processEvents)
 
 

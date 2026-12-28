@@ -12,6 +12,7 @@ from PySide6.QtGui import QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QWidget
 
+from orrunfx_testing import wait_until
 from orrunfx.app import start_screen as SS
 from orrunfx.app.main_window import MainWindow
 
@@ -88,7 +89,7 @@ def test_places_are_picture_tiles_that_open(app, tmp_path):
             if max(map(wide, t.lines)) <= t.width() - 6:  # Windows test machines draw in a font too wide for this
                 assert " ".join(t.text().split()) == PLACES[key].label  # the whole name shows
         scr.new_buttons["cottage_interior"].click()
-        app.processEvents()
+        wait_until(lambda: not w.busy, 120, pump=app.processEvents)
         assert not scr.isVisible() and w.preset == "cottage_interior" and "hearth" in w.engine.scene.graph["nodes"]
     finally:
         w.close()

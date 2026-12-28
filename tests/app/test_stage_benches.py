@@ -258,8 +258,8 @@ def test_small_windows_never_pin(win, app):
 def test_camera_reframes_the_subject_into_the_shot_not_cropped(win, app):
     w = win
     w.load_preset("destruction_gate")
-    _settle(app, 20)
     vp = w.viewport
+    wait_until(lambda: not w.busy and vp.scene_bounds() is not None, 120, pump=app.processEvents)
     vp.frame_all()
     _settle(app)
     lo, hi = vp.scene_bounds()
