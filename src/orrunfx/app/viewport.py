@@ -424,6 +424,7 @@ class ViewportControls(ViewPanes):
         self._copy_hit: tuple | None = None  # the same for the ray looked at last
         self.outlined_each: tuple = ()  # the same, one set of names for each selected thing
         self.plain = False  # True while the view is taken as pictures: no handles, camera frames or names over it
+        self.settle_pictures = True  # a picture waits for a changed Rendered shot, however long that takes; view_image says no
         self.picture_area = None  # set by the Stage: () -> QRect of the view that nothing covers
         self.picture_ratio = None  # set by the window: () -> width / height of a render to outline in the free view, or None
         self.camera_picture = lambda: None  # (h, w, 4) uint8: the picture behind the camera in use

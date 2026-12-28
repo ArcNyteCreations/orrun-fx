@@ -14,6 +14,7 @@ import json
 import os
 import re
 import shutil
+import threading
 import zipfile
 import zlib
 from dataclasses import dataclass, replace
@@ -666,7 +667,7 @@ class BodyLook:
             pass
         sh = shell_map.build(rest, tris, name=part["name"], subdivide=part["steps"], least=SHELL_LEAST, depths=depths)
         if depths is None:
-            tmp = self.folder / f"shell{k}.{os.getpid()}.tmp.npz"
+            tmp = self.folder / f"shell{k}.{os.getpid()}.{threading.get_ident()}.tmp.npz"
             try:
                 np.savez(tmp, h_in=sh.depths[0], h_out=sh.depths[1])
                 os.replace(tmp, kept)

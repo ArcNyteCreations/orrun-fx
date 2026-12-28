@@ -22,16 +22,17 @@ from PySide6.QtGui import QImage
 from PySide6.QtWidgets import QWidget
 
 
-def view_image(viewport: Any, width: int | None = None, height: int | None = None, plain: bool = False) -> QImage:
+def view_image(viewport: Any, width: int | None = None, height: int | None = None, plain: bool = False, whole: bool = False) -> QImage:
     """The viewport's picture as a QImage (at ``width`` x ``height`` when the viewport can render to a size;
-    otherwise its own size, for the caller to scale). ``plain``: the shot alone, without handles or the selection's line."""
-    if not plain or getattr(viewport, "plain", True):  # (a view without the switch draws nothing over the shot)
-        return _taken(viewport, width, height)
-    viewport.plain = True
+    otherwise its own size, for the caller to scale). ``plain``: the shot alone, without handles or the selection's line.
+    ``whole``: Rendered makes a changed shot ready first, and the window stops for as long as that takes (minutes for a person just
+    imported): for the frames of a film only. Otherwise it is the view as it is, which ``picture_behind`` may say is not there yet."""
+    was = getattr(viewport, "plain", False), getattr(viewport, "settle_pictures", True)
+    viewport.plain, viewport.settle_pictures = was[0] or plain, whole
     try:
         return _taken(viewport, width, height)
     finally:
-        viewport.plain = False
+        viewport.plain, viewport.settle_pictures = was
 
 
 def _taken(viewport: Any, width: int | None, height: int | None) -> QImage:

@@ -137,7 +137,7 @@ class WedgeRun(QObject):
             w.slider.blockSignals(False)
             self.state = "capture"
         elif self.state == "capture":  # one tick later, so the viewport has drawn the frame
-            shot = w.view_thumbnail()  # a QImage from the GL viewport, a QPixmap from the software one
+            shot = w.view_thumbnail(whole=True)  # a QImage from the GL viewport, a QPixmap from the software one
             p.shots.append((p.values[self.i], shot.toImage() if isinstance(shot, QPixmap) else shot))
             self.i += 1
             self.progress.emit(self.i, len(p.values))

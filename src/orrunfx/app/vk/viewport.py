@@ -275,7 +275,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.painted()
 
     def render_to_image(self, width=None, height=None, chrome: bool = False):
-        self._picture = True  # a picture asked for: Rendered builds a changed scene now instead of in the background
+        self._picture = True  # a picture asked for: nothing on its way is left out, but a changed Rendered shot only with `settle_pictures`
         try:
             img = super().render_to_image(width, height, chrome)
         finally:
@@ -1345,7 +1345,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         now = time.monotonic()
         for v in self.view_list:
             r, shading = (self._rendered, self.shading) if v is self.view_now else (v._rendered, v.shading)
-            if shading == "rendered" and r is not None and r.sv is not None and r.converging() and now >= r.rest_until:
+            if shading == "rendered" and r is not None and r.converging() and now >= r.rest_until:
                 return True
         return False
 
@@ -1377,7 +1377,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         R = self.raster
         col, nrm, dep = self.targets
         R.end()
-        tex = self._rendered.encode(enc, self, width, height, sync=getattr(self, "_picture", False))
+        tex = self._rendered.encode(enc, self, width, height, sync=getattr(self, "_picture", False) and self.settle_pictures)
         if tex is None:
             R.begin(enc, col, nrm, dep, load=True)
             return False
@@ -1615,6 +1615,13 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
     def _overlay_2d(self) -> bool:
         return bool(len(self.view_list) > 1 or self.looking_through() or self.camera_names() or MK.labels(self.scene, self.snapshot, self.unseen) or self.shader_check or self.field_label
                     or self.rendered_status() or (self.picture_ratio is not None and self.picture_ratio()))
+
+    def picture_behind(self) -> str | None:
+        """What a picture of the view shows while Rendered is not there yet, or None when it shows the shot as it is."""
+        r = self._rendered
+        if self.shading != "rendered" or r is None or not r.behind:
+            return None
+        return "Rendered is still being prepared: this is " + ("the plain view" if r.sv is None and not r.shows_last else "the shot before the last change")
 
     def rendered_status(self) -> str | None:
         """The line over Rendered while its scene is prepared, or why it couldn't start (None otherwise)."""
