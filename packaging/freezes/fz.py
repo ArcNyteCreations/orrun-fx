@@ -45,7 +45,7 @@ def main():
                 el = time.time() - t0
                 done = S.idle() if wait is None else (wait() if callable(wait) else el >= wait)
                 if not (done and el > .4 or el > S.limit): return
-                b = beats[n0:]; gaps = [y - x for x, y in zip(b, b[1:])]
+                b = beats[n0:] + [time.time()]; gaps = [y - x for x, y in zip(b, b[1:])]
                 res.write(json.dumps({"label": lab, "took": round(el, 2), "worst": round(max(gaps, default=0), 3),
                     "over100": sum(g > .1 for g in gaps), "frozen": round(sum(g for g in gaps if g > .1), 2), "timeout": not done}) + "\n")
                 print(lab, "took", round(el, 1), "worst", round(max(gaps, default=0), 2), "frozen", round(sum(g for g in gaps if g > .1), 1), "" if done else "TIMEOUT", flush=True)

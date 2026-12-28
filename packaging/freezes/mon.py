@@ -32,6 +32,7 @@ while True:
             pass
         time.sleep(.01)
     nb, _ = rd()
+    nb = nb if nb >= 0 else time.time()  # the run ended during this stop
     if seen is not None and nb != seen[0]:
         o.write(json.dumps({"label": seen[1], "s": round(m_next(seen[0], nb), 3) if False else round(nb - seen[0], 3), "stacks": stacks}) + "\n")
         seen = None; stacks = []
