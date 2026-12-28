@@ -290,15 +290,9 @@ class VkSurfaceWidget(QWidget):
             p.drawImage(QRect(0, 0, self.width(), self.height()), self._readback_img)
             p.end()
         if self._own_paint:  # the frame just read back: Qt paints the children over it in this same pass, and
-            self._own_paint = False  # nothing in them changed (chrome.quiet until the pass is over)
-            self.chrome.quiet = True
-            QTimer.singleShot(0, self, self._unquiet)
+            self._own_paint = False  # chrome.check finds which of them changed
         else:  # Qt repainted the canvas's area (shown, uncovered): a fresh frame
             self.request_frame()
-
-    def _unquiet(self) -> None:
-        self.chrome.quiet = False
-        self.chrome.verify_quiet(self.devicePixelRatioF())
 
     def _lost(self, exc: Exception) -> bool:
         s = str(exc).lower()

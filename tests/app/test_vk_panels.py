@@ -78,25 +78,31 @@ def test_stage_panels_and_their_widgets_are_drawn_in_the_frame(vk_app):
     vp.close()
 
 
-def test_a_change_painted_in_the_canvas_own_pass_is_still_captured(vk_app):
-    """Readback mode: Qt repaints the children with the canvas's own frame (quiet), so marks there are held and
-    checked by picture: a button that changed in that same pass is captured (the view-mode leg kept showing Lit),
-    an unchanged one is not (no idle loop)."""
+def test_a_repaint_is_a_change_only_when_the_picture_changed(vk_app):
+    """The canvas's own readback pass repaints every child, and a mode's overlay repaints after each frame: an
+    unchanged picture asks for no frame (no idle loop), a changed one is captured (the view-mode leg kept showing
+    Lit)."""
     vp, f, lab, _btn = _panel(vk_app)
     vp.render_to_image(chrome=True)
     _settle(vk_app, 10)
     before = vp.chrome.captures
-    vp.chrome.quiet = True
-    f.repaint()  # painted with the canvas, nothing changed
-    vp._unquiet()
+    f.repaint()  # nothing changed
     _settle(vk_app)
     assert vp.chrome.captures == before
-    vp.chrome.quiet = True
     lab.setText("Density 9.99 up")  # longer: without fonts (Windows, offscreen) every letter is the same box
-    lab.repaint()  # changed, and painted in the canvas's own pass
-    vp._unquiet()
+    lab.repaint()
     _settle(vk_app)
     assert vp.chrome.captures == before + 1
+    vp.close()
+
+
+def test_a_child_sent_to_the_back_stays_over_the_native_surface(vk_app):
+    """Qt never repaints a widget stacked under the native surface, so a mode's overlay that sends itself under the
+    panels showed nothing the user drew (the knife's points and line)."""
+    vp, f, _lab, _btn = _panel(vk_app)
+    f.lower()
+    assert vp.children().index(vp._native) < vp.children().index(f)
+    assert not f.visibleRegion().isEmpty()
     vp.close()
 
 
