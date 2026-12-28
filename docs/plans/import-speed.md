@@ -15,7 +15,7 @@ for a character. **Out of scope.** Coarser skin or smaller pictures; reading the
 ## What changed
 - `skin_follow`, `facing_normals`, `facing_near` and `wish_equations` are compiled; the numpy versions are gone.
 - The 1 mm skin that the fine skin is cut from bakes only the tiles that are read, and none of their coarser levels.
-- `skin_detail` uses as many threads as the free memory allows (it was held to 6).
+- `skin_detail` works on up to 8 chunks at once, fewer where the memory is short (more are hardly faster and hold up the window).
 - `ShellMap` measures its room with the compiled mesh query and finds its edges with `unique_pairs`: the same shells to the last bit. The depths it kept on disk
   between runs are gone: measuring them again now takes less than a second.
 - Holding touching skin apart solves to 1e-8 instead of 1e-4 (see Results).

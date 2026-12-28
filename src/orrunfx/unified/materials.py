@@ -594,7 +594,7 @@ def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: i
     cell = import_cell(maps, step, r)
     assembly = B.BrickStore(np.zeros(3), cell, dense_top=False, name="assembly")
     for j, part in enumerate(parts):
-        progress.report(j, len(parts), f"part {j + 1} of {len(parts)}")
+        progress.report(j, len(parts), f"part {j + 1} of {len(parts)}" if len(parts) > 1 else "")
         progress.check()
         st = part_store(part, cell, name=part.name or f"part{j}", seed=j, edges=edges, repaired=repairs[j] if repairs else None)
         origin = st.origin

@@ -31,6 +31,7 @@ MOST_TEXELS = 160e6  # surface texels of a whole skin: about 1.3 GB of normals a
 FILL = 1.6  # stored texels for each one on the skin: tiles overhang the surface and turn corners twice
 CHUNK = 2_000_000  # samples a thread works on at a time
 THREAD_GB, CREASED_GB = 0.75, 1.5  # of memory a thread takes at that, and with three wrinkle skins beside the resting one
+WORKERS = 8  # more are hardly faster (32 processor threads: 30 s with 8, 26 with 16, 30 with 32) and hold up the app's window
 LEAVE_GB = 4.0  # for the rest of the import and the computer
 PIECE = 1.05  # parts whose tiles come within this of each other's share a store
 HAIRY = 0.05  # hair cover from which a texel's colour is hair, not skin
@@ -39,9 +40,9 @@ CREASE = ("wrinkle1", "wrinkle2", "wrinkle3")  # orrunrender.field_tiles.WRINKLE
 
 
 def _threads(each: float = THREAD_GB) -> int:
-    """How many chunks are worked on at once: one a processor thread, fewer where the memory is short."""
+    """How many chunks are worked on at once: fewer where the memory is short. The compiled steps in them use every processor."""
     free = system_memory()[1] / 2**30
-    return int(np.clip((free - LEAVE_GB) / each, 1, os.cpu_count() or 1))
+    return int(np.clip((free - LEAVE_GB) / each, 1, min(WORKERS, os.cpu_count() or 1)))
 
 
 @dataclass
