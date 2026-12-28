@@ -1264,6 +1264,8 @@ class SlangRenderer:
     def _shell_arrays(self, scene) -> dict:
         """Shells carrying instances (``FieldInstance.shell``, a ``shell.ShellMap``; instances sharing one ShellMap
         are its group, placed in its rest world by their matrices), checked to hold their stores' surfaces."""
+        from orrunrender import field_tiles as FT
+
         self.shells: list = []
         groups: dict[int, list[int]] = {}
         for i, inst in enumerate(scene.fields):
@@ -1314,15 +1316,24 @@ class SlangRenderer:
         self._sv_a = np.zeros((nvv, 3, 4), np.float32)
         for k, v0 in enumerate(self._sh_v0):
             self._pose_rows(k, self._sh_now[k], verts=v0 not in self._sh_v0[:k])
-        rest = np.zeros((nvv if on.any() else 1, 4), np.float32)  # a sheet's hit is placed at rest by its vertices
-        if on.any():
+        creases = any(FT.WRINKLES[0] in i.bricks.channels for i in scene.fields if getattr(i, "shell", None) is not None)
+        rest = np.zeros((nvv if on.any() or creases else 1, 4), np.float32)  # a sheet's hit is placed at rest by its vertices
+        if on.any() or creases:
             for sh, v0 in zip(self.shells, self._sh_v0, strict=True):
                 rest[v0:v0 + len(sh.rest_shell), :3] = sh.rest_shell
-        return {"g_inst_shell": ish, "g_sh_tet0": np.asarray(t0 or [0], np.int32), "g_sh_on": on,
+        self._sv_wr = np.zeros((nvv if creases else 1, 4), np.float32)
+        for sh, v0 in zip(self.shells, self._sh_v0, strict=True):
+            self._wrinkle_rows(sh, v0)
+        return {"g_sv_wr": self._sv_wr, "g_inst_shell": ish, "g_sh_tet0": np.asarray(t0 or [0], np.int32), "g_sh_on": on,
                 "g_tet_v": np.concatenate(tv).astype(np.int32) if tv else np.zeros((1, 4), np.int32),
                 "g_tet_m": self._tet_m, "g_sv_x": self._sv["x"], "g_sv_a": self._sv_a,
                 "g_sv_prev": self._sv["prev"], "g_sv_next": self._sv["next"],
                 "g_sv_mo": np.zeros((1, 4), np.float32), "g_sv_rest": rest}
+
+    def _wrinkle_rows(self, sh, v0: int) -> None:
+        if len(self._sv_wr) > 1:  # (a sheet's hit reads the middle layer, a tet between layers any of its corners)
+            g = sh.wrinkle
+            self._sv_wr[v0:v0 + len(sh.rest_shell), :3] = 0.0 if g is None else np.tile(g, (len(sh.rest_shell) // len(g), 1))
 
     def _pose_rows(self, k: int, ps: np.ndarray, prev=None, next=None, verts: bool = True) -> None:
         sh = self.shells[k]
@@ -1372,8 +1383,9 @@ class SlangRenderer:
             sh.posed, sh.posed_normals = was
             raise
         self._sh_last[k], self._sh_now[k] = self._sh_now[k], ps
+        self._wrinkle_rows(sh, self._sh_v0[k])
         for name, arr in (("g_tet_m", self._tet_m), ("g_sv_x", self._sv["x"]), ("g_sv_a", self._sv_a),
-                          ("g_sv_prev", self._sv["prev"]), ("g_sv_next", self._sv["next"])):
+                          ("g_sv_prev", self._sv["prev"]), ("g_sv_next", self._sv["next"]), ("g_sv_wr", self._sv_wr)):
             self.bufs[name].copy_from_numpy(np.ascontiguousarray(arr).reshape(-1).view(np.uint8))
         self.shell_blas[k] = _aabb_blas(self.dev, *self._tet_boxes(k))
         self._shell_tlas()

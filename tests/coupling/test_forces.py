@@ -400,6 +400,35 @@ def test_a_breakable_in_one_piece_is_blown_as_one_box(vulkan):
     assert n > 30 and 0.8 < cut / whole < 1.25, (cut, whole)
 
 
+def test_pieces_of_pieces_feel_what_their_breakable_feels(vulkan):
+    """A breakable that breaks again keeps room for more bodies than it starts with. The wind stopped such a scene with an
+    internal error; now every later piece has the weights of what it came off. (ui-stress seed 47602.)"""
+    from orrunfx.scene.scene import Breakable
+
+    def drop(name, x):
+        return Breakable(name, (x, 0, 1.2), (0.2,) * 3, material="concrete", pieces=12, strength=0.2, breaks=2, anchored=False, velocity=(0, 0, -12.0))
+
+    gale = wind(20.0)
+    gale.weights = "calm 0"
+    sim = Simulation(scene(gale, breakables=[drop("calm", -2.0), drop("blown", 2.0)]))
+    for _ in range(8):
+        sim.step()
+    f, r = sim.solvers["force"], sim.solvers["rigid"]
+    n, began = r.core.nb, len(f._rows)
+    assert n > began and r.breaker.cuts, "nothing broke twice"
+    rows, own = f._rows_now(n), r.breaker.owner
+    late = [b for b in own if b >= began]
+    assert {r.breakables[own[b]].name for b in late} == {"calm", "blown"}
+    for b in late:
+        assert rows[b] == f.field.row(r.breakables[own[b]].name)
+    c = f._t.cols
+    q, half, m = c.transform.numpy(), c.half_extents.numpy(), c.mass.numpy()
+    F_, _ = f.on_bodies(q, half, np.zeros((len(q), 6)), m)
+    calm = [b for b in late if r.breakables[own[b]].name == "calm" and m[b] > 0]
+    blown = [b for b in late if r.breakables[own[b]].name == "blown" and m[b] > 0]
+    assert calm and blown and np.abs(F_[calm]).max() == 0.0 and F_[blown, 0].max() > 0.0
+
+
 def test_a_magnet_pulls_only_what_it_names():
     a, b = (ForceObject(n, type="magnet", strength=1.3, radius=0.1, reach=2.0, pulls=p) for n, p in (("a", "sand"), ("b", "")))
     sand, iron, mud = MpmBody("sand"), RigidBox("i", (0, 0, 0), (0.1,) * 3, density=7870.0), MpmBody("mud")

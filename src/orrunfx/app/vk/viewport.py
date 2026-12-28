@@ -900,7 +900,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             prog, st = self._film[0], self._film[1]
             if prog == "depth":
                 ext = float(np.max(np.asarray(live.hi) - np.asarray(live.lo)))
-                R.field(live, places=self._places, base=display, pixel=2.0 * ext / max(1, self._film_pass.shadow_n if self._film_pass is not None else 1), mode=4,
+                texel = self._shadow_pixel or 2.0 * ext / max(1, self._film_pass.shadow_n if self._film_pass is not None else 1)
+                R.field(live, places=self._places, base=display, pixel=texel, mode=4,
                         grid_step=step, state=st, ortho_dir=self._shadow_dir)
             else:
                 R.field(live, places=self._places, base=display, pixel=pixel, mode=3, grid_step=step, state=State(normals=False), look=look)
@@ -1067,7 +1068,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                             wait=getattr(self, "_picture", False)):
             self.update()  # (a better choice for this camera is on its way)
         display = _rgb("geo.display")
-        c = self._colour(display, "geo")
+        c = self._colour(display, "geo", m.label)
         kw: dict[str, Any] = {"base": c, "own": tuple(c) == tuple(display), "name": "overlay_copies" + tag}
         if lit:
             prog, st, rough, metal = self._film
@@ -1098,7 +1099,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         else:
             inside = None
         for first, n, rgb in runs or [(0, count // 3, None)]:
-            self._mesh(m.points, nrm, m.tris, base=self._colour(rgb or display, "geo"), state=st, first=3 * first,
+            self._mesh(m.points, nrm, m.tris, base=self._colour(rgb or display, "geo", m.label), state=st, first=3 * first,
                        count=3 * n, inside=inside, keep=keep, fine=m.fine)
 
     def _draw_light_sheets(self, hits=None) -> None:
@@ -1154,7 +1155,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     self._thick(O.crosses(pts, cross), (*col, 1.0), 1.5)
             else:
                 self._thick(O.crosses(e.crosses, cross), (*_rgb("geo.points"), 1.0), 1.5)
-            self._thick(e.edges, (*_rgb("geo.wire"), 0.9), 1.0)
+            self._thick(O.shown_edges(e, self.shading), (*_rgb("geo.wire"), 0.9), 1.0)
             self._thick(e.boxes, (*_rgb("geo.points"), 1.0), 1.5)
             if len(e.fibres):
                 eye = self.camera.eye()
@@ -1183,7 +1184,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._thick(pts, (*col, 1.0), 1.0)
         r, g, b = _rgb("geo.wire")
         if self.traced_field() is None:
-            self._thick(m.edges, (r, g, b, 0.9), 1.0, keep=("overlay_wires", (m.edges,)))
+            edges = O.shown_edges(m, self.shading)
+            self._thick(edges, (r, g, b, 0.9), 1.0, keep=("overlay_wires", (edges,)))
         r, g, b = _rgb("select")
         self._thick(self.groom_preview(), (r, g, b, 1.0), 2.5, depth=False)
         self._thick(self.cloth_preview(), (r, g, b, 1.0), 2.0, depth=False)
@@ -1289,6 +1291,14 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     if lv is not None and lv.node in self._alone:
                         self._trace(lv, (1.0, 1.0, 1.0), "geo")
                 for i, m in enumerate((None if traced else self.overlay_display, *self.overlay_effects)):
+                    if m is not None and m.label in self._alone and m.copies is not None:
+                        one = self.picked_copy
+                        c = m.copies
+                        picked = c.alone(c.beside(one[1])) if one is not None and one[0] == m.label and one[1] < len(c.M) else m.picked
+                        if picked is not None:
+                            R.copies(c, picked, name="overlay_copies" + (f"_{i}" if i else ""), chosen=f"outlined_copies_{i}")
+                        if one is not None and one[0] == m.label:
+                            continue
                     if m is not None and m.label in self._alone and len(m.tris):
                         self._mesh(m.points, O.shading_normals(m), m.tris, base=(1.0, 1.0, 1.0), keep=(f"outlined_{i}", (m.points, m.tris)))
                 if R.draws == before:
@@ -1452,11 +1462,12 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 for name, rec in snap.mpm.items()
                 if name not in self.undrawn and len(rec[0]) and name not in surf]
 
-    def _film_draw(self, prog: str, state, look=None, shadow_dir=None) -> None:
-        """The scene's surfaces through a film program: "depth" (the shadow map) or "lit" (HDR)."""
+    def _film_draw(self, prog: str, state, look=None, shadow_dir=None, shadow_pixel: float | None = None) -> None:
+        """The scene's surfaces through a film program: "depth" (a shadow map: ``shadow_dir`` for parallel
+        rays, ``shadow_pixel`` how wide a texel of a lamp's is) or "lit" (HDR)."""
         plastic = look.material("plastic").roughness if look is not None else 0.5
         self._film = (prog, state, plastic, 0.0)
-        self._shadow_dir = shadow_dir
+        self._shadow_dir, self._shadow_pixel = shadow_dir, shadow_pixel
         try:
             if self.show_bodies:
                 self._draw_boxes()
@@ -1507,7 +1518,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         mode = self.shading
         alpha = VM.XRAY_ALPHA if mode == "xray" else 1.0
         if mode in ("wire", "color"):
-            return 2, self.mode_colour(kind) or VM.wire_colour(), (0.0, 1.0), alpha, \
+            return 2, self.mode_colour(kind), (0.0, 1.0), alpha, \
                 VM.WIRE_POINT if mode == "wire" else 1.0
         if mode == "heatmap":
             vals, rng = self.heat()

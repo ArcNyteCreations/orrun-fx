@@ -20,6 +20,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 import zlib
 from dataclasses import asdict, fields, replace
 from pathlib import Path
@@ -331,6 +332,13 @@ def _is_device(value: Any) -> bool:
     return not (stat.S_ISREG(mode) or stat.S_ISDIR(mode))
 
 
+def _raised_at(e: BaseException) -> str:
+    """" (at liquid.py:496)": the line of ours an unexpected error came from. The message is all that reaches a bug report
+    or a test's log."""
+    at = [f for f in traceback.extract_tb(e.__traceback__) if "orrunfx" in f.filename]
+    return f" (at {os.path.basename(at[-1].filename)}:{at[-1].lineno})" if at else ""
+
+
 BAKE_LOG = logging.getLogger("orrunfx.bake")  # the app writes it to its log file (app/errors.py)
 
 
@@ -379,7 +387,7 @@ def _guarded(mutates: bool):
                 except CommandError:
                     raise
                 except Exception as e:
-                    raise InternalError(f"internal error in {method.__name__}: {type(e).__name__}: {e}") from e
+                    raise InternalError(f"internal error in {method.__name__}: {type(e).__name__}: {e}{_raised_at(e)}") from e
             if self._before is not None:  # a command calling another command
                 return method(self, *args, **kwargs)
             before = self._before = self._snap()
@@ -404,7 +412,7 @@ def _guarded(mutates: bool):
                     raise
                 if isinstance(e, ValueError):  # a limit caught by the final scene check
                     raise CommandError(str(e)) from None
-                raise InternalError(f"internal error in {method.__name__}: {type(e).__name__}: {e}") from e
+                raise InternalError(f"internal error in {method.__name__}: {type(e).__name__}: {e}{_raised_at(e)}") from e
             finally:
                 self._before = None
 

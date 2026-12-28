@@ -25,7 +25,7 @@ from ..volume import moves as volume_moves
 from .backend import is_cpu_adapter
 from .renderer import AS_IN, DISPATCH_W, QUICK_R, SlangRenderer, _aabb_blas, _build, _tlas, kept_pipeline, kept_program
 
-NF = 10  # float channel slots per instance (field_layout.NF)
+NF = 16  # float channel slots per instance (field_layout.NF)
 SCENE_MASK, SHELL_MASK, HERO_MASK, LAMP_MASK = 0x01, 0x02, 0x04, 0x08  # field.slang (SHELL = MASK_SHELL)
 MOTRI_MASK = 0x10  # motion blur: moving mesh triangles (field.slang)
 SOLID_MASK = 0x20  # motion blur: moving solid pieces, each in its cell (scene.slang solid_hit)
@@ -764,11 +764,11 @@ class FilmRenderer(SlangRenderer):
                     t0s.append(n3)
                     pad = np.zeros((len(vals), 3))
                     pad[:, :min(vals.shape[1], 3)] = vals[:, :3]
-                    f3.append(pad)
+                    f3.append(pad.astype(np.float16))  # as it is uploaded: these are most of the memory
                     n3 += len(vals)
                     if self.room and ch.r > QUICK_R and name not in G.RECIPE_CH and name not in ("skin_epi", "skin_derm"):
                         self._room_at.setdefault(si, {})[name] = n3
-                        f3.append(np.zeros((lv.ntiles * QUICK_R**2, 3)))
+                        f3.append(np.zeros((lv.ntiles * QUICK_R**2, 3), np.float16))
                         n3 += len(f3[-1])
             st_r[si] = rs + [0] * (NF - len(rs))
             st_t0[si] = t0s + [0] * (NF - len(t0s))

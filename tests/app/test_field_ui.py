@@ -295,7 +295,7 @@ def test_a_click_takes_the_nearest_mesh_whichever_object_is_displayed(app):
 
     def sheet(z, label, shapes=None):
         pts = np.array([[-1.0, -1.0, z], [3.0, -1.0, z], [-1.0, 3.0, z]])
-        return SimpleNamespace(points=pts, tris=np.array([[0, 1, 2]]), label=label, tri_shape=shapes)
+        return SimpleNamespace(points=pts, tris=np.array([[0, 1, 2]]), label=label, tri_shape=shapes, copies=None)
 
     o, down = np.array([0.0, 0.0, 5.0]), np.array([0.0, 0.0, -1.0])
 

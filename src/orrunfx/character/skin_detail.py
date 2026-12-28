@@ -24,6 +24,7 @@ from . import skin_optics as SO
 BASE_R = 8  # texels a tile side of the 1 mm store
 MOST_R = 64  # 0.125 mm, the most the tile fit takes: finer pictures are averaged down to it
 FULL_COLOUR_MM = 0.15  # pictures this fine keep every texel of their colour; coarser ones every other
+CREASED = 3.8  # what a texel with moving wrinkles takes, beside one without
 MOST_TEXELS = 160e6  # surface texels of a whole skin: about 1.3 GB of normals and roughness on the graphics card
 FILL = 1.6  # stored texels for each one on the skin: tiles overhang the surface and turn corners twice
 CHUNK = 2_000_000  # samples a thread works on at a time
@@ -31,6 +32,7 @@ THREADS = min(6, os.cpu_count() or 1)  # about 0.5 GB each
 PIECE = 1.05  # parts whose tiles come within this of each other's share a store
 HAIRY = 0.05  # hair cover from which a texel's colour is hair, not skin
 FIT_ITERS = 8
+CREASE = ("wrinkle1", "wrinkle2", "wrinkle3")  # orrunrender.field_tiles.WRINKLES, with their "_colour"
 
 
 @dataclass
@@ -78,13 +80,14 @@ def plan(points, tris, look, sel, cell: float) -> tuple[list[Piece], list[str]]:
     def texels(mm: float, slack: float) -> int:
         return int(np.clip(4 * np.ceil(side / (mm * slack) / 4 - 0.05), BASE_R, MOST_R)) if mm > 0 else BASE_R
 
+    creased = {i: look.materials[i].creases is not None for _mm, i, _a in found}  # (they get a piece of their own)
     slack = 1.0
-    while sum(a * 1e6 * FILL * (texels(mm, slack) / side) ** 2 for mm, _i, a in found) > MOST_TEXELS:
+    while sum(a * (CREASED if creased[i] else 1.0) * 1e6 * FILL * (texels(mm, slack) / side) ** 2 for mm, i, a in found) > MOST_TEXELS:
         slack *= 1.05
     out: list[Piece] = []
     for mm, i, _a in sorted(found, key=lambda x: (x[0] <= 0, x[0])):
         r = texels(mm, slack)
-        near = next((q for q in out if q.r <= PIECE * r), None)
+        near = next((q for q in out if q.r <= PIECE * r and creased[q.materials[0]] == creased[i]), None)
         if near is not None:
             near.materials.append(i)
             continue
@@ -162,6 +165,12 @@ def _follow(P: np.ndarray, rgb: np.ndarray, r: int, rounds: int) -> np.ndarray:
 
 
 # -- pieces ---------------------------------------------------------------------------------------------------------
+def _linear(rgb: np.ndarray) -> np.ndarray:
+    from .look_read import _to_linear
+
+    return _to_linear(np.asarray(rgb, np.float32) / 255.0)
+
+
 def carve(st, bricks: np.ndarray):
     """The part of ``st`` with the level-0 bricks numbered ``bricks``: the same shape there, no tiles."""
     from ..unified import bricks as B
@@ -265,11 +274,14 @@ def refine(
     rougher: float = 0.0,
     log=lambda _s: None,
     shine: list | None = None,
+    creases: list | None = None,
 ) -> list:
     """One store for each of ``pieces``, cut from ``st`` (``import_scan`` of the whole skin) with surface tiles as fine as
     the piece asks. ``maps``: the parts ``import_scan`` took, in the store's own axes; ``of``: each part's material;
     ``rough_from_file``: whether a part's roughness is a picture (else the store's own values are kept); ``rougher`` is added to it.
-    ``shine``: each part's picture of how much of its specular is left (None: all), kept as what is missing in the metal channel, which skin has no use for."""
+    ``shine``: each part's picture of how much of its specular is left (None: all), kept as what is missing in the metal channel, which skin has no use for.
+    ``creases``: each part's moving wrinkles (``wrinkles.Creases``) or None. What each of their skins changes is kept beside the skin itself
+    (``orrunrender.field_tiles.WRINKLES``): its bump and roughness as finely as the skin's, its colour at half that."""
     from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
 
     from ..character import stores as S
@@ -303,6 +315,12 @@ def refine(
             "colour": B.TileChannel("colour", "bc7", q.r_skin, "srgb", (128.0, 128.0, 128.0)),
         }
         chans.update({k: v for k, v in S.skin_channels(SO.Skin(), "f16", q.r_skin).items() if k != "skin_surface"})
+        mine_creased = creases is not None and any(c is not None and of[j] in q.materials for j, c in enumerate(creases))
+        r_tint = max(BASE_R, 4 * int(np.ceil(q.r / 8)))
+        if mine_creased:
+            for k in range(3):
+                chans[CREASE[k]] = B.TileChannel(CREASE[k], "f16", q.r, "physical", (0.0, 0.0, 0.0))
+                chans[CREASE[k] + "_colour"] = B.TileChannel(CREASE[k] + "_colour", "f16", r_tint, "physical", (0.0, 0.0, 0.0))
         spacing = side / q.r / 2
         step = max(1, int(CHUNK / (1.5 * (2 * q.r) ** 2)))
         on = np.isin(b_of, mine)
@@ -310,11 +328,14 @@ def refine(
         order = np.argsort(bb, kind="stable")
         tt, bb = tt[order], bb[order]
 
-        def one(a: int, mine=mine, tt=tt, bb=bb, new=new, chans=chans, q=q, spacing=spacing, step=step):
+        def one(a: int, mine=mine, tt=tt, bb=bb, new=new, chans=chans, q=q, spacing=spacing, step=step,
+                mine_creased=mine_creased, r_tint=r_tint):  # fmt: skip
             some = mine[a : a + step]
             i0, i1 = np.searchsorted(bb, [some[0], some[-1] + 1])
             use = np.unique(tt[i0:i1])
             P, D, V = [], [], {"normal": [], "orm": [], "colour": []}
+            bent: list[list] = [[], [], []]  # each wrinkle skin's change of bump and roughness
+            tint: list[list] = [[], [], []]  # ... and of colour
             for j, pt in enumerate(parts):
                 u = use[(use >= first[j]) & (use < first[j + 1])] - first[j]
                 if not len(u):
@@ -339,6 +360,17 @@ def refine(
                 if shine is not None and shine[j] is not None:
                     lost = np.repeat(255 - shine[j][..., None], 3, -1)
                     V["orm"][-1][:, 1] = raster([replace(cut, texture=lost)], spacing, st.origin)[2][in_][:, 0]
+                for k in range(3) if mine_creased else ():
+                    skin = None if creases is None or creases[j] is None else creases[j].skins[k]
+                    if skin is None:
+                        bent[k].append(np.zeros((int(in_.sum()), 3), np.float32))
+                        tint[k].append(np.zeros((int(in_.sum()), 3), np.float32))
+                        continue
+                    read = lambda tex: raster([replace(cut, texture=tex)], spacing, st.origin)[2][in_]  # noqa: B023, E731
+                    n = UM.facing_normals(src, t[in_], w[in_], read(skin.normal), d[in_], "normal-axis") - V["normal"][-1]
+                    rough = read(skin.orm)[:, 1:2] - read(maps["orm"][j].texture)[:, 1:2]
+                    bent[k].append(np.concatenate([n[:, :2] / 127.5, rough / 255.0], 1).astype(np.float32))
+                    tint[k].append((_linear(read(skin.colour)) - _linear(V["colour"][-1])).astype(np.float32))
                 P.append(p[in_])
                 D.append(d[in_])
             if not P:
@@ -351,6 +383,10 @@ def refine(
                 tiles[name] = t = Tiles(side, r).fit(p, d, np.concatenate(V[key]).astype(np.float32), iters=FIT_ITERS)
                 if name != "colour":
                     made[name] = new.encode_texels(chans[name], t.img)
+            for k in range(3) if mine_creased else ():
+                for name, vals, r in ((CREASE[k], bent[k], q.r), (CREASE[k] + "_colour", tint[k], r_tint)):
+                    t = Tiles(side, r).fit(p, d, 127.5 * (np.concatenate(vals) + 1.0), iters=FIT_ITERS)  # (it keeps to 0..255)
+                    made[name] = new.encode_texels(chans[name], t.img / 127.5 - 1.0)
             t = tiles["colour"]
             tp, tf = _texel_points(t, p, d, side)
             fit, shown = _skin_values(st, cover, tp + st.origin, tf, t.img.reshape(-1, 3), t.r)

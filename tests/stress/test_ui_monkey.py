@@ -18,6 +18,7 @@ import tempfile
 import time
 import numpy as np
 import traceback
+import warnings
 from pathlib import Path
 
 import pytest
@@ -44,6 +45,7 @@ TEST_BODY = Path(__file__).parents[1] / "data" / "insideout" / "TestBody"  # a r
 HAVE_USD = importlib.util.find_spec("pxr") is not None
 SEEDS = [int(s) for s in os.environ.get("ORRUNFX_STRESS_SEEDS", "1,2,3").split(",")]
 STEPS = int(os.environ.get("ORRUNFX_STRESS_STEPS", "120"))
+SESSION_S = 2400.0  # a session starts no new steps after this: a few build scenes that take a graphics card
 PRESET_OPTS = dict(spacing=0.1, device="cpu")
 
 
@@ -80,10 +82,12 @@ def pump(app, seconds=0.0):
         time.sleep(0.005)
 
 
-def settle(app, w, timeout=600):
+def settle(app, w, timeout=600, cancel_cooks=True):
     # A hang detector, not a speed limit: ``timeout`` runs from the last thing that got done. Seeds share 4 CPUs on a
     # CI runner without a graphics card, where the 200 commands a session leaves behind take longer than any one
     # limit (2026-12-25). A real hang still fails here, and says what the window was waiting for.
+    # ``cancel_cooks``: a cook gets one frame, then is cancelled as with Esc. An edit with the playhead at frame 46 cooks
+    # 46 frames again, each up to two minutes there, and every one counts as progress: 70 minutes in all (2026-12-27).
     end, last = time.time() + timeout, None
     while w.busy or w.pending:
         live = getattr(w.worker, "live", None)
@@ -101,6 +105,8 @@ def settle(app, w, timeout=600):
                 print(f"sim process (alive {live.alive}, frame {live.frame}), last output:\n{live.log}", file=sys.stderr)
             pytest.fail(f"the window got nothing done for {timeout} s: {w.pending} command(s) still unanswered; "
                         f"working on {getattr(w, '_work', None)!r}; cooking {w.cooking!r}\nactivity: {activity}")
+        if cancel_cooks and w.cooking is not None and w.last_cooked > 0:
+            w.cancel_cook()
         app.processEvents()
         time.sleep(0.01)
     pump(app)
@@ -805,8 +811,18 @@ def a_window(r, w):
             w.act_field_collider.trigger()
         else:  # its shape as water, as a tap or as a drain
             r.choice([w.act_field_water, w.act_field_pour, w.act_field_drain, *w.field_smoke_menu.actions()]).trigger()
-            if r.random() < 0.15:  # (plays the whole shot)
-                w.effect_at_hits(r.choice(["sparks", "dust"]))
+            if r.random() < 0.15:
+                # this plays the shot inside one command. Three seconds of water passed the 600 s limit without a graphics
+                # card (nightly, 2026-12-27), so only half a second here, the menu's shortest
+                end, at = w.slider.maximum(), w.slider.value()
+                w.slider.blockSignals(True)
+                w.slider.setMaximum(min(end, 6))
+                try:
+                    w.effect_at_hits(r.choice(["sparks", "dust"]))
+                finally:
+                    w.slider.setMaximum(end)
+                    w.slider.setValue(at)
+                    w.slider.blockSignals(False)
     elif op == "field_pick":  # F4: click a field surface (or nothing) to select the node that made it
         g = w.engine.scene.graph or {"nodes": {}}
         w.pick_node(r.choice([*list(g["nodes"])[:8], "no_such_node"]))
@@ -823,7 +839,8 @@ def a_window(r, w):
             if live is not None:
                 c = (np.asarray(live.lo) + np.asarray(live.hi)) / 2
                 fd = {"node": live.node, "origin": [float(c[0]), float(c[1]), 5.0], "direction": [0.0, 0.0, -1.0],
-                      "amount": r.uniform(-0.05, 0.05),
+                      "amount": r.uniform(-0.05, 0.05), "press": (400.0, 300.0),
+                      "cursor": (400.0 + r.choice([1.0, 60.0]), 300.0),  # a click, or a drag
                       "end": ([float(c[0]) + 0.1, float(c[1]), 5.0], [0.0, 0.0, -1.0])}
                 if kind == "draw":  # points on the top of the field's box (a miss is refused, never a crash)
                     top = float(live.hi[2])
@@ -1107,7 +1124,8 @@ def a_benches(r, w):
             k = r.random()
             if k < 0.4 and p.preset_buttons:
                 p.preset_group.setCurrentIndex(r.randrange(p.preset_group.count()))
-                p.preset_buttons[r.choice(list(p.preset_buttons))].click()
+                if p.preset_buttons:  # the group of your own presets is empty until one is saved
+                    p.preset_buttons[r.choice(list(p.preset_buttons))].click()
             elif k < 0.6:
                 p.findChild(QPushButton, "lightingAdd").click()
             elif k < 0.65 and p.light_name:  # what is on the lamp, blockers, Solo
@@ -1779,6 +1797,8 @@ def a_pose(r, w):
                 h.how.setValue(r.randint(0, 100))
                 h.tiles[r.choice(list(h.tiles))].click()
             else:
+                h.crease_at.setCurrentIndex(r.randrange(h.crease_at.count()))
+                r.choice([h.crease, h.crease_one, h.crease_curve]).setValue(r.randint(0, 200))
                 r.choice([h.rest, h.blink, h.refresh, h.close, h.drop_btn.click])()
     elif op == "hand":
         w.show_hand(r.choice(["l", "r", None]))
@@ -3575,7 +3595,11 @@ def run_monkey(app, w, errors, seed, steps):
     r = random.Random(seed)
     funcs, weights = zip(*ACTIONS, strict=True)
     log = []
+    began = time.monotonic()
     for i in range(steps):
+        if time.monotonic() - began > SESSION_S:  # everything below still checks what it did
+            warnings.warn(f"seed {seed} did {i} of {steps} steps in {SESSION_S / 60:.0f} minutes", stacklevel=1)
+            break
         f = r.choices(funcs, weights)[0]
         log.append(f.__name__)
         try:
@@ -3605,7 +3629,10 @@ def run_monkey(app, w, errors, seed, steps):
         raise AssertionError(f"seed {seed}, after {' → '.join(log[-20:])}: {e}\nactivity: {activity}") from None
 
 
-@pytest.mark.timeout(2400)  # settle finds hangs; CI's 600 s ended the whole test process while shaders compiled
+# settle finds hangs (nothing done for 600 s). This is for a whole session: SESSION_S, then the queue it left. On GitHub's
+# machines without a graphics card one in 48 passed 70 minutes while every step still got on (2026-12-27), before
+# ``cancel_cooks``.
+@pytest.mark.timeout(4200)
 @pytest.mark.parametrize("seed", SEEDS)
 def test_monkey(app, window, errors, seed):
     run_monkey(app, window, errors, seed, STEPS)
@@ -3718,21 +3745,21 @@ def test_village_mode_mixed_with_everyday_steps(app, window, errors, seed):
 def test_every_effect_added_scrubbed_and_undone(app, window, errors):
     from orrunfx.core.effect_presets import EFFECTS
 
-    w = window
+    w = window  # the scrubbed frames are simulated here: no cook is cancelled
     for kind in EFFECTS:
         w.add_effect(kind)
-        settle(app, w)
+        settle(app, w, cancel_cooks=False)
         for f in (6, 2, 10):
             w.slider.setValue(f)
         w.undo()
-        settle(app, w)  # (Redo looks at what is undone already)
+        settle(app, w, cancel_cooks=False)  # (Redo looks at what is undone already)
         w.redo()
-        settle(app, w)
+        settle(app, w, cancel_cooks=False)
     assert len(w.engine.effect_outputs()) == len(EFFECTS)
     check_consistent(w)
     for _ in EFFECTS:
         w.undo()
-        settle(app, w)
+        settle(app, w, cancel_cooks=False)
     assert not w.engine.effect_outputs()
     check_consistent(w)
 
@@ -3816,6 +3843,19 @@ def test_scan_skin_import_and_adjust_in_the_window(app, window, errors):
     assert nodes["scan"]["type"] == "scan_skin_import"
     assert any(n["type"] == "skin_adjust" for n in nodes.values())
     check_consistent(w)
+
+
+def test_settling_cancels_the_cook_an_edit_left(app, window):
+    w = window
+    w.cook_to(2)
+    settle(app, w, cancel_cooks=False)
+    assert w.last_cooked == 2
+    w.slider.blockSignals(True)
+    w.slider.setValue(w.end_frame)
+    w.slider.blockSignals(False)
+    w._scene_changed(w.end_frame)  # as every edit does: with auto-cook on, all frames up to the playhead again
+    settle(app, w)
+    assert 0 < w.last_cooked < w.end_frame and w.cooking is None
 
 
 def test_hammering_keys_while_cooking(app, window, errors):

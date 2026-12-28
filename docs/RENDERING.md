@@ -69,8 +69,8 @@ their difference. Exposure and view change what you see, never the file. Code: `
 
 ## Lamps
 
-Everything here is per lamp, in **Light > Lamps** and in `set_light`, `add_blocker` and `add_portals`. The Lit view shows position,
-colour and size only; the Rendered view, once still, and every render show all of it.
+Everything here is per lamp, in **Light > Lamps** and in `set_light`, `add_blocker` and `add_portals`. The Lit view shows every lamp's
+position, color, size, cone and shadow; the Rendered view, once still, and every render show all of it.
 
 - **Gel**: a colour filter. **Pattern**: light through a window, leaves, blinds or your own picture. **IES**: a real fitting's light profile.
 - **Flaps**: four barn doors, for point, spot and area lamps (a sun takes neither flaps nor an IES file).

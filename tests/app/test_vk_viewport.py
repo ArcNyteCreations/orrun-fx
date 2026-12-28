@@ -429,8 +429,9 @@ def test_character_shows_its_files_colours(vk_app):
     vp.camera.yaw, vp.camera.pitch = -np.pi / 2, 0.0
     vp.frame_all()
     got = {}
-    for mode in ("solid", "lit", "color"):
-        vp.set_shading(mode)
+    for mode in ("solid", "lit", "color", "object"):
+        vp.set_shading("color" if mode == "object" else mode)
+        vp.set_color_by("object" if mode == "object" else "own")
         a = _rgb(vp.render_to_image(400, 300))
         got[mode] = a
     # by hue: Lit is darker than Solid
@@ -440,7 +441,7 @@ def test_character_shows_its_files_colours(vk_app):
              for m, a in got.items()}  # fmt: skip
     print(reds, blues)
     assert min(reds["solid"], reds["lit"]) > 2000 and min(blues["solid"], blues["lit"]) > 300
-    assert reds["color"] < 500
+    assert reds["color"] > 2000 and blues["color"] > 300 and reds["object"] < 500  # its own colours, or one for telling it apart
     vp.close()
 
 

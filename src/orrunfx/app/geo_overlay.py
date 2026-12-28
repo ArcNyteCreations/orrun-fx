@@ -42,6 +42,7 @@ class OverlayMesh:
     points: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))
     fine: bool = False  # leaves and the like: drawn without wires and outlines
     edges: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # pairs of points
+    open_edges: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # those of curves among faces
     crosses: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # loose point positions
     cross_rgb: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # their Cd (or none)
     boxes: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.float32))  # box edges, pairs
@@ -264,6 +265,9 @@ def _draw_first(m: OverlayMesh, geo: Geometry, rgb) -> None:
             m.edges = prim_edges(geo, len(P), ~own)
         elif not m.fine:
             m.edges = prim_edges(geo, len(P), None if own is None else ~own)
+        curves = ~np.asarray(geo.prim_closed, bool) if own is None else ~np.asarray(geo.prim_closed, bool) & ~own
+        if len(m.tris) and len(m.edges) and curves.any():
+            m.open_edges = prim_edges(geo, len(P), curves)
     used = np.zeros(geo.count("point"), dtype=bool)
     if len(geo.vertex_point):
         used[geo.vertex_point] = True
@@ -615,6 +619,11 @@ def far_first(meshes, eye) -> list:
     held = [m for m in meshes if m is not None and m.sheets]
     held.sort(key=lambda m: -float(np.linalg.norm(m.sheets[0][0].mean(0) - np.asarray(eye, float))))
     return [s for m in held for s in m.sheets]
+
+
+def shown_edges(m: OverlayMesh, shading: str) -> np.ndarray:
+    """The edges a view mode draws of ``m``: those of faces belong to Wire and X-ray, a curve's always show."""
+    return m.edges if shading in ("wire", "xray") or not len(m.tris) else m.open_edges
 
 
 def prim_edges(geo: Geometry, npts: int, only: np.ndarray | None = None) -> np.ndarray:

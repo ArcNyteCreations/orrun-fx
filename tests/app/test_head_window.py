@@ -157,6 +157,27 @@ def test_talking_and_eyes(h, app, monkeypatch):
     assert h.busy and not h.say_btn.isEnabled()
 
 
+def test_wrinkles_have_a_tab_when_the_body_has_them(h, app, monkeypatch):
+    from types import SimpleNamespace
+
+    from orrunfx.character import body_look
+
+    at = h.tabs.indexOf(h.creases)
+    assert not h.tabs.isTabVisible(at)  # people made in the app have none
+    monkeypatch.setattr(body_look, "reopen", lambda folder: SimpleNamespace(creases=True))
+    h.win.send("character_wrinkles", name="Ann", strength=1.5, regions={"blink": 0.5})
+    settle(h, app, lambda: h.crease.value() == 150)
+    assert h.tabs.isTabVisible(at)
+    h.crease_at.setCurrentIndex(h.crease_at.findData("blink"))
+    assert h.crease_one.value() == 50
+    sent = []
+    monkeypatch.setattr(h.win, "send", lambda c, **a: sent.append((c, a)))
+    h.crease.setValue(200)
+    h.crease_one.setValue(100)
+    assert sent == [("character_wrinkles", {"name": "Ann", "strength": 2.0}),
+                    ("character_wrinkles", {"name": "Ann", "regions": {"blink": 1.0}})]  # fmt: skip
+
+
 def test_nobody_with_a_face_says_what_to_do(h, app):
     h.win.send("new_scene")
     settle(h, app, lambda: not h.win.engine.scene.characters)

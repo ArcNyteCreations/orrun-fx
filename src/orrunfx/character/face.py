@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from ..core.limits import index32
+from .person_eyes import clear
 from .embers import OVER
 
 FILE = "face.npz"
@@ -24,11 +25,13 @@ LID_GAP = 2e-4  # metres a lid stays off the eyeball
 LID_OVER = 1.04  # of the eyeball's radius: the lids ride over the cornea too, and over glowing eyes (``embers.OVER``)
 
 
-def save(package: str | Path, names: list[str], mesh) -> None:
+def save(package: str | Path, names: list[str], mesh, cornea: bool = False) -> None:
     arrays: dict[str, Any] = {"version": VERSION, "names": np.array(names), "ids": index32(mesh.face_ids, "face points"),
               "moves": mesh.face.astype(np.float32), "points": len(mesh.points)}  # fmt: skip
     for k, ((ids, centre, radius), lids) in enumerate(zip(mesh.eyes, mesh.lids, strict=True)):
         arrays |= {f"eye{k}": ids.astype(np.int32), f"centre{k}": centre, f"radius{k}": radius, f"lids{k}": lids.astype(np.int32)}
+    if cornea:
+        arrays["cornea"] = True
     arrays["rest"] = mesh.points.astype(np.float32)
     np.savez_compressed(Path(package).parent / FILE, **arrays)
 
@@ -43,6 +46,7 @@ class Face:
             rest = z["rest"].astype(np.float64)
             eyes = [(z[f"eye{k}"], z[f"centre{k}"], float(z[f"radius{k}"]), z[f"lids{k}"]) for k in (0, 1)]
             ids = z["ids"]
+            extra = set(z.files)
             self.ids = np.unique(np.concatenate([ids, *(e[0] for e in eyes), *(e[3] for e in eyes)]))
             shapes = np.zeros((len(self.names), len(self.ids), 3), np.float32)
             shapes[:, np.searchsorted(self.ids, ids)] = z["moves"]
@@ -50,17 +54,18 @@ class Face:
         self.rest = rest[self.ids]
         self.points = len(rest)
         self.tall = float(np.ptp(rest[:, 2]))
-        self.eyes, self.over = [], []  # over: how far out a lid that comes down goes, and the eyeball's radius
+        self.cornea = bool("cornea" in extra)  # a real one, of a known shape, which the lids ride over
+        self.radius = eyes[0][2]
+        self.eyes = []
+        self.above: list[Any] = []  # for each eye, how far out its lids stay as they move: (eyeball radius, which lie outside it, the least of those)
         for e, c, r, lids in eyes:
-            at = np.searchsorted(self.ids, lids)
-            ball = np.searchsorted(self.ids, e)
+            at, ball = np.searchsorted(self.ids, lids), np.searchsorted(self.ids, e)
+            out = np.linalg.norm(self.rest[at] - c, axis=1)
             proud = float(np.clip(np.linalg.norm(self.rest[ball] - c, axis=1).max() / r - 1, 0, 0.15)) if len(ball) and r > 0 else 0.0
             over = max(LID_OVER, OVER * (1 + proud)) * r + LID_GAP
-            least = np.minimum(np.linalg.norm(self.rest[at] - c, axis=1), over)
+            self.eyes.append((ball, c, at, np.minimum(out, over)))
             # (what lay deeper stays deeper, so the inner side of a lid doesn't show through the outer one)
-            above = over + 0.25 * np.clip(np.linalg.norm(self.rest[at] - c, axis=1) - r, 0, 0.1 * r)
-            self.eyes.append((ball, c, at, least))
-            self.over.append((above, r))
+            self.above.append((r, out > r, over + 0.25 * np.clip(out - r, 0, 0.1 * r)))
 
     def mouth(self):
         """The sizes of the shapes and what they do to the lips (audio/voice/mouth.py), for speech made on another head."""
@@ -99,7 +104,7 @@ class Face:
         jaw, shut = self.index["jawOpen"], self.index["mouthClose"]
         w[shut] = min(w[shut], w[jaw])
         out = (np.asarray(w, np.float32) @ self.shapes).reshape(-1, 3).astype(np.float64)
-        for k, ((ball, c, lids, least), (above, size)) in enumerate(zip(self.eyes, self.over, strict=True)):
+        for k, (ball, c, lids, least) in enumerate(self.eyes):
             side, sign = ("Left", 1.0) if k == 0 else ("Right", -1.0)
             look = {d: w[self.index[f"eyeLook{d}{side}"]] * TURN[d] for d in TURN}
             yaw = np.radians(sign * (look["Out"] - look["In"]))  # towards +X, the person's left
@@ -107,8 +112,13 @@ class Face:
             out[ball] = (self.rest[ball] - c) @ _gaze(yaw, pitch).T + c - self.rest[ball]
             x = self.rest[lids] + out[lids] - c
             r = np.linalg.norm(x, axis=1)
-            # a lid that comes down goes over the cornea, however close to the ball it rested
-            least = np.maximum(least, above * np.minimum(np.linalg.norm(out[lids], axis=1) / max(0.25 * size, 1e-9), 1))
+            size, outer, above = self.above[k]
+            if self.cornea:
+                pupil = _gaze(yaw, pitch) @ np.array([0.0, -1.0, 0.0])
+                away = np.arccos(np.clip(x @ pupil / np.maximum(r, 1e-9), -1.0, 1.0))
+                least = np.where(outer, np.maximum(least, clear(size, away) + LID_GAP), least)  # (glowing eyes fit in the gap)
+            else:  # a lid that comes down goes over the cornea, however close to the ball it rested
+                least = np.maximum(least, above * np.minimum(np.linalg.norm(out[lids], axis=1) / max(0.25 * size, 1e-9), 1))
             out[lids] += x * (np.maximum(least / np.maximum(r, 1e-9), 1.0) - 1.0)[:, None]
         return out
 
@@ -172,17 +182,24 @@ def weights_at(c, face: Face, t: float) -> np.ndarray:
     return face.vector(out)
 
 
+def shown_at(c, face: Face, ch, t: float) -> np.ndarray:
+    """The weight of every shape at ``t`` seconds, with what breathing hard does to the face."""
+    from . import breath
+
+    w = weights_at(c, face, t)
+    for n, v in breath.face_weights(c, ch, t).items():
+        if n in face.index:
+            w[face.index[n]] = max(w[face.index[n]], v) if n == "jawOpen" else min(1.0, w[face.index[n]] + v)
+    return w
+
+
 def moves_at(c, face: Face, ch, t: float) -> np.ndarray | None:
     """(len(ids), 3) moves at rest of the face at ``t`` seconds, with what breathing hard does to it; None when it is still."""
     from . import breath
 
-    more = breath.face_weights(c, ch, t)
-    if not (plays(c) or more) and not breath.settings(c):
+    if not plays(c) and not breath.settings(c):
         return None
-    w = weights_at(c, face, t)
-    for n, v in more.items():
-        if n in face.index:
-            w[face.index[n]] = max(w[face.index[n]], v) if n == "jawOpen" else min(1.0, w[face.index[n]] + v)
+    w = shown_at(c, face, ch, t)
     nose = breath.nostrils(c, ch, face, t)
     if not w.any():
         return nose

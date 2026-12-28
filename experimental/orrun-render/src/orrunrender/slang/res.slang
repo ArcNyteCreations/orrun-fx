@@ -370,6 +370,7 @@ struct SceneRes
     StructuredBuffer<float4> g_sv_next;
     StructuredBuffer<float4> g_sv_mo;    // motion blur: moving shell vertices' keys over the shutter (w of g_sv_x > 0)
     StructuredBuffer<float4> g_sv_rest;  // per shell vertex: rest position (a moving tet's map is rebuilt from it)
+    StructuredBuffer<float4> g_sv_wr;    // per shell vertex: how far each of the three wrinkle sets is in (one row: none)
     RWStructuredBuffer<float4> g_accum;
     uint g_dispatch_w;
     // FR5 levels of detail (viewport camera rays): coarser levels' rows come after every level-0 row
