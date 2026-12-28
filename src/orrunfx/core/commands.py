@@ -1829,7 +1829,9 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         steel stays whole for now), meshed at ``resolution`` cells along the part's longest side. Where parts
         overlap the stiffer material keeps the overlap. Parts that touch are joined by a ``joint`` joint ("none"
         for none) that breaks at ``joint_strength`` N (0 never). prefix goes before every name (unset: the node's
-        name and an underscore, so parts never clash with the material nodes they are named after)."""
+        name and an underscore, so parts never clash with the material nodes they are named after). From a Field Parts
+        node: metal panels as sheets of their real thickness, ribs held to the world, and its own bolts and hinges as the
+        joints ("waiting" until the metal solver can hold a sheet by one); resolution, pieces and joint are not used."""
         from ..fields.model import FieldError, FieldModel
         from ..fields.physical import to_physical
 
@@ -1850,9 +1852,17 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         f = out.get("field")
         if not isinstance(f, FieldModel):
             raise CommandError(f"node {node!r} does not output a field")
+        from ..assembly.nodes import assembly_of
+
+        parts = assembly_of(f)
         try:
-            model = to_physical(f, prefix=prefix, resolution=resolution, pieces=pieces, joint=joint,
-                                joint_strength=float(joint_strength))
+            if parts is not None and (parts.panels or parts.ribs):  # built by parts: it knows its thicknesses, bolts and hinges
+                from ..assembly.physical import to_physical as parts_to_physical
+
+                model = parts_to_physical(parts, prefix)
+            else:
+                model = to_physical(f, prefix=prefix, resolution=resolution, pieces=pieces, joint=joint,
+                                    joint_strength=float(joint_strength))
         except FieldError as e:
             raise CommandError(str(e)) from None
         taken = set(self.scene.object_names()) | set(graph["nodes"])
@@ -1869,7 +1879,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                            "grain": b.grain} for b in model.breakables],
                 "sheets": [{"name": m.name, "material": m.material, "thickness": m.thickness,
                             "vertices": len(m.points), "held": len(m.weld_points)} for m in model.metal_sheets],
-                "joints": [j.name for j in model.joints], "skipped": model.skipped, "notes": model.notes}
+                "joints": [j.name for j in model.joints], "waiting": [asdict(j) for j in model.waiting], "skipped": model.skipped, "notes": model.notes}
 
     @_guarded(mutates=True)
     def field_to_hardware(self, node: str = "", name: str = "", attach="back", resolution: int = 128,
