@@ -97,9 +97,9 @@ exact to the smoothed surface, box-modelled as in Blender.
   node: its shape is the exact distance to its triangles, its base colour, roughness + metal, occlusion and normal
   maps become surface tiles that Rendered shades with (also when the prop is moved or joined to other imports; a cut
   or blend shows the display colour for now). The first import of a file bakes it, later ones open the cache.
-  An **open** mesh (edges with one triangle, as most game props have) has no inside: its shape is read as a thin
-  shell about 1.25 bake cells thick on each side of its triangles, so the shape-only view keeps every wall and grows no sheets
-  across the openings (a cut through it shows the hollow shell). Closed meshes stay solid.
+  Pieces with **no inside of their own** are read so that they have one (`unified/mesh_repair.py`), or their field grows stalks and
+  sheets past their open edges: open caps only a few cells across (bolt heads) are closed, inside-out pieces turned, and
+  single sheets read as plates about 2 bake cells thick behind their face. The import says what it repaired; the file isn't changed. Closed meshes stay solid.
 - The **Field Cage** node takes a cage as JSON or from mesh geometry (crease edges in the point group
   `crease`).
 

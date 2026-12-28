@@ -452,7 +452,7 @@ class BrickStore:
         scanned = getattr(model, "scanned_cell", None)
         if scanned is not None and scanned() < cell:  # stones finer than these cells would be cut as edges, and leave cracks
             kw["edges"] = None
-        token = sdf_native.BAKE_CELL.set(float(cell))  # open imported meshes read as shells this cell's size
+        token = sdf_native.BAKE_CELL.set(float(cell))  # imported sheets read as plates made for this cell
         try:
             meshes: list = []  # a cage's subdivided surface, read by the program's "mesh" node
             program = sdf_native.compile_model(model, meshes)

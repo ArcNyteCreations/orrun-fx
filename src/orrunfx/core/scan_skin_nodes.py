@@ -21,7 +21,7 @@ from .field_nodes import FIELD_IN, FIELD_OUT, _need
 from .nodegraph import GraphError, node
 from .params import ParamSpec
 
-VERSION = 1  # of the node's cache key
+VERSION = 2  # of the node's cache key
 EXTS = (".obj", ".gltf", ".glb")
 _LOCK = threading.Lock()
 
@@ -78,6 +78,7 @@ def import_scan_store(path: str | Path, scale: float = 1.0, detail: float = 0.2,
     from ..character import scan_skin as SS
     from . import import_nodes as IN
     from . import progress
+    from ..unified.mesh_repair import repair
 
     path = Path(path)
     if path.suffix.lower() not in EXTS or not path.is_file():
@@ -106,7 +107,7 @@ def import_scan_store(path: str | Path, scale: float = 1.0, detail: float = 0.2,
             progress.report(2, 3, "saving the import")
             tmp = folder.with_name(folder.name + f".part{os.getpid()}")
             SS.save_scan(st, tmp)
-            IN._save_meshes(tmp / IN.MESHES, [st.scan_mesh])
+            IN.save_meshes(tmp / IN.MESHES, [repair(*st.scan_mesh, st.cell)])
             try:
                 tmp.rename(folder)
             except OSError:

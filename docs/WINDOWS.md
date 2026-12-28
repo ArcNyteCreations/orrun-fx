@@ -1,10 +1,10 @@
 # Windows in the scene
 
-Glowing game windows that stand in the 3D scene: status, level up, skills, quests, items, warnings, a question with buttons. They are
+Glowing game windows that stand in the 3D scene: status, level up, skills, quests, items, warnings, a question with buttons, a machine's screen. They are
 sheets of light, so they light what is near and show in the Lit view, the Rendered view and final renders. (For the app on
 Microsoft Windows see [WINDOWS_APP.md](WINDOWS_APP.md).)
 
-**Add > Windows** adds one, in one of five looks: modern, system, fantasy, sci-fi, warning. It is a subnet of ordinary nodes with the
+**Add > Windows** adds one, in one of six looks: modern, system, fantasy, sci-fi, amber, warning. It is a subnet of ordinary nodes with the
 settings you need most on it. The Lens lists what is in the window, with buttons to add a part, move one up or down, or take one out.
 
 ```python
@@ -44,6 +44,34 @@ position goes beside the ones already there.
 nothing. **Columns** puts parts side by side. Any other geometry wired into the window's **Items** is placed as it is, and made smaller if it is
 too wide: a mesh, a Text to Shape, a chart of your own.
 
+## Screens
+
+Parts for a screen that shows something going on. They move with the scene's time, a frame always looks the same. Key *Speed* down to 0 and
+a part stops where it is; key a graph's *Value*, *Amount* or *Rate* and it shows how that went in its last seconds.
+Start from what the screen has to tell someone; **Add > Windows > Monitor** is one to change.
+
+| Part | Shows |
+|---|---|
+| **Graph** | The last seconds of a value: a heartbeat, breath, wave, noise, steady, or your own numbers. *Drift* lets it creep, *Show Limits* marks where it should be, and outside them it turns to the bad color |
+| **Log** | Lines that come one after another. In front of a line: `!` bad, `+` good, `*` gold, `~` dim |
+| **Drawing** | A plan of typed lines, below |
+| **Lamps** | One lamp for each letter: `#` on, `o` empty, `.` a point, `x` crossed out, `!` blinks, `+` good, `*` gold. Key *Off Fraction* and they die one by one |
+| **Group** | Parts under one another, with a title and a frame. Groups in **Columns** make a screen with several fields |
+
+A drawing has one thing on each line, with a color of the look and places as x y, 0 0 at the bottom left:
+
+```
+size 100 40                      how wide and high the places go
+loop main 5 5 45 5 45 35 5 35    a closed line; line is an open one, area is filled
+flow good 45 20 95 20            a line something runs along
+circle bad! 70 20 6              middle and size; dot is filled; ! blinks
+text dim@0.5 80 20 1 Pump        place, size, words; @0.5 is half as bright
+at 50 20 {a}                     what follows is placed here and turned by a; at alone ends it
+thick 2                          lines from here on
+```
+
+Another font on the window writes all of it in other letters, so a screen can be made in plain words first and then in an alien script.
+
 ## Moving
 
 - *Opens at frame* and *Closes at frame* start it by itself; 0 means it is simply there. *Opens by*: unfold, roll down, grow, fade, scan, tiles, glitch.
@@ -74,5 +102,5 @@ change the shape on the way, with a Transform for example, the note no longer fi
 Windows are for pictures: they can't be clicked. Texts run left to right and use the letters the font has; the app brings Inter, Rajdhani, Cinzel and EB
 Garamond (Latin), and any font file works for other scripts. The Lit and Solid views leave out the soft glow, which only the renders show.
 
-Code: `core/windows.py` (layout, opening), `core/window_nodes.py`, `core/window_presets.py`, `core/window_commands.py`, `core/window_icons.py`.
+Code: `core/windows.py` (layout, opening), `core/window_screens.py` (what runs), `core/window_nodes.py`, `core/window_presets.py`, `core/window_commands.py`, `core/window_icons.py`.
 Plan and research: [plans/scene-windows.md](plans/scene-windows.md).

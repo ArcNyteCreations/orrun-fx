@@ -140,21 +140,25 @@ def _window_parts(mw, graph: dict, net: str) -> None:
         b.clicked.connect(lambda _=False, part=part: mw._graph_edit("add_to_window", window=win, part=part))
         add.addWidget(b, n // 2, n % 2)
     g = G.Graph(graph)
-    listed = []  # (node, its place, how many are beside it, whether it stands in columns)
-    for i, k in enumerate(held := items_of(graph, win)):
-        listed.append((k, i, len(held), False))
-        if graph["nodes"][k]["type"] == "window_columns":
-            inner = items_of(graph, k)
-            listed += [(q, j, len(inner), True) for j, q in enumerate(inner)]
-    for n, (k, i, many, inside) in enumerate(listed):
+    listed = []  # (node, its place, how many are beside it, how deep it stands in columns and groups)
+
+    def walk(into: str, deep: int) -> None:
+        held = items_of(graph, into)
+        for i, k in enumerate(held):
+            listed.append((k, i, len(held), deep))
+            if graph["nodes"][k]["type"] in WP.HOLDERS:
+                walk(k, deep + 1)
+
+    walk(win, 0)
+    for n, (k, i, many, deep) in enumerate(listed):
         row = QHBoxLayout()
-        lab = QLabel(f"{'    ' if inside else ''}{g.type_of(k).label.removeprefix('Window ')} · {k.removeprefix(net + '_')}")
+        lab = QLabel(f"{'    ' * deep}{g.type_of(k).label.removeprefix('Window ')} · {k.removeprefix(net + '_')}")
         lab.setObjectName("faint")
         row.addWidget(lab, 1)
-        if graph["nodes"][k]["type"] == "window_columns":
+        if graph["nodes"][k]["type"] in WP.HOLDERS:
             more = QPushButton("+")
             more.setObjectName(f"windowInto_{n}")
-            more.setToolTip("Add a part to these columns")
+            more.setToolTip("Add a part in here")
             more.setFixedWidth(26)
             menu = QMenu(more)
             for part, (_type, label) in WP.PARTS.items():

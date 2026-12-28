@@ -6559,8 +6559,9 @@ class MainWindow(QMainWindow):
             self.notice("  ·  ".join([f"Imported {result['node'] or result['camera']} as {what}{cam}{past}",
                                       *result["notes"][:3]]), 10000)
         if name == "field_import" and isinstance(result, dict) and result.get("node"):
+            did = f"  ·  Repaired: {result['repaired']} (your file is unchanged)" if result.get("repaired") else ""
             self.notice(f"Imported {result['node']}: {result['bricks']:,} bricks, {result['tiles']:,} surface tiles "
-                        "(Rendered shows its textures)", 8000)
+                        f"(Rendered shows its textures){did}", 12000 if did else 8000)
         if name == "field_import_scan" and isinstance(result, dict) and result.get("node"):
             self.notice(f"Imported {result['node']} as skin: hair on {result['hair_share']:.1%} of it; "
                         "Skin Adjust tans, flushes or ages it", 8000)

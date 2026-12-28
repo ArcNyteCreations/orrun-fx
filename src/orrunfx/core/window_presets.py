@@ -13,10 +13,12 @@ from .effect_presets import Recipe
 from .windows import LOOKS
 
 PARTS = {"text": ("window_text", "Text"), "list": ("window_list", "List"), "bar": ("window_bar", "Bar"), "icon": ("window_icon", "Icon"), "line": ("window_line", "Line"), "buttons": ("window_buttons", "Buttons"),
-         "columns": ("window_columns", "Columns")}
+         "columns": ("window_columns", "Columns"), "graph": ("window_graph", "Graph"), "log": ("window_log", "Log"), "drawing": ("window_drawing", "Drawing"), "lamps": ("window_lamps", "Lamps"), "group": ("window_group", "Group")}
+HOLDERS = ("window", "window_columns", "window_group")  # what parts can be put into
 # what of each part stands on the subnet
-SLIDERS = {"window_text": (("text", "Text"), ("size", "Text size")), "window_list": (("rows", "Rows"),), "window_bar": (("label", "Label"), ("value", "Value"), ("most", "Full at"), ("colour", "Color")),
-           "window_icon": (("icon", "Icon"), ("colour", "Color"), ("size", "Icon size")), "window_line": (("kind", "Line"),), "window_buttons": (("labels", "Buttons"), ("picked", "Picked"))}  # fmt: skip
+SLIDERS = {"window_text": (("text", "Text"), ("size", "Text Size")), "window_list": (("rows", "Rows"),), "window_bar": (("label", "Label"), ("value", "Value"), ("most", "Full at"), ("colour", "Color")),
+           "window_icon": (("icon", "Icon"), ("colour", "Color"), ("size", "Icon Size")), "window_line": (("kind", "Line"),), "window_buttons": (("labels", "Buttons"), ("picked", "Picked")), "window_graph": (("label", "Label"), ("signal", "Signal"), ("value", "Value"), ("rate", "Rate")), "window_log": (("rows", "Rows"), ("every", "Interval")),
+           "window_drawing": (("drawing", "Drawing"),), "window_lamps": (("rows", "Rows"), ("out", "Off Fraction")), "window_group": (("title", "Title"),)}  # fmt: skip
 SURFACE = {"colour": (1.0, 1.0, 1.0), "colour2": (1.0, 1.0, 1.0), "amount": 0.0, "rim": 0.0, "change": 0.0, "flow": (0.0, 0.0, 0.0), "scale": 0.05, "tinted": True}
 # each layer's brightness beside the frame's, and how much it hides
 LAYERS = {"panel": (0.35, 0.8), "glow": (0.3, 0.0), "frame": (1.0, 0.9), "bars": (0.8, 0.95), "text": (1.0, 1.0)}
@@ -40,6 +42,11 @@ class Window(Recipe):
         for k, type_, p in parts:
             self.into(key, k, type_, p)
         self.wire(key, "geometry", "window", "items")
+
+    def group(self, key: str, where: str, *parts, **params) -> None:
+        self.into(where, key, "window_group", params)
+        for k, type_, p in parts:
+            self.into(key, k, type_, p)
 
 
 def _status(w: Window) -> None:
@@ -94,6 +101,15 @@ def _choice(w: Window) -> None:
     w.part("buttons", "window_buttons", labels="Yes | No", picked=1)
 
 
+def _monitor(w: Window) -> None:
+    w.add("fields", "window_columns", {"widths": "1.2 1", "gap": 0.6})
+    w.group("signs", "fields", ("heart", "window_graph", {"label": "Heart", "rough": 0.3, "grid": 2}), ("air", "window_graph", {"label": "Air", "signal": "breath", "rate": 14.0, "least": -0.1, "most": 1.1, "high": 1.6, "fill": True}),
+            ("heat", "window_graph", {"label": "Heat", "signal": "noise", "value": 36.8, "amount": 0.1, "rate": 20.0, "drift": 1.5, "span": 60.0, "least": 35.0, "most": 39.0, "marks": True, "low": 36.0, "top": 37.5, "show": True, "decimals": 1, "unit": "C", "high": 1.6}), title="Patient")  # fmt: skip
+    w.group("machine", "fields", ("loop", "window_drawing", {"drawing": "size 100 44\\nloop main 4 8 28 8 28 36 4 36\\nloop main 72 8 96 8 96 36 72 36\\nflow good 28 30 72 30\\nflow gold 72 14 28 14\\ntext text 8 22 0.8 Pump\\ntext text 76 22 0.8 Bed"}),
+            ("rooms", "window_lamps", {"rows": "####.####.####\\n##!#.#o##.####", "shape": 0.7}), ("news", "window_log", {"rows": "Pump | 1.2 bar\\n+Filter | clean\\nBed 4 | empty\\n!Bed 7 | too warm\\nDoor | shut", "seen": 4, "before": 4, "size": 0.8}), title="Ward")  # fmt: skip
+    w.wire("fields", "geometry", "window", "items")
+
+
 @dataclass(frozen=True)
 class Ready:
     label: str
@@ -113,6 +129,7 @@ WINDOWS = {
     "message": Ready("Message", "A short note with a sign", "Notice", _message, 0.9),
     "warning": Ready("Warning", "A red alert with a bar for the time left", "Warning", _warning, 0.9, "warning"),
     "choice": Ready("Choice", "A question with buttons", "Choose", _choice, 0.75),
+    "monitor": Ready("Monitor", "Running graphs, pipes that flow, lamps and a log: a machine's or a doctor's screen", "Monitor", _monitor, 1.4, "amber"),
     "empty": Ready("Empty", "A window to fill in yourself", "Window", lambda w: None, 0.8),
 }
 

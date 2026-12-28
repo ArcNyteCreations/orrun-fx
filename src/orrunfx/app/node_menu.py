@@ -111,7 +111,7 @@ MENU: tuple = (
     ("Camera", (("", "camera_output camera_body camera_lens camera_focus camera_rig camera_operator camera_move camera_shake camera_impact camera_stereo "
                      "photo_match"),)),
     ("Effects", (("", "effect_output effect_timing lightning shell black_hole star_sky portal energy_surface glow_look gas_glow gas_node_glow"),)),
-    ("Interface Windows", (("", "window window_text window_list window_bar window_icon window_line window_buttons window_columns"),)),
+    ("Interface Windows", (("", "window window_text window_list window_bar window_icon window_line window_buttons window_columns window_group window_graph window_log window_drawing window_lamps"),)),
 )
 OTHER = "Subnet and Asset"
 
