@@ -4,7 +4,7 @@ The Lit viewport, the Cycles export and Orrastra Render read the same materials,
 settings, so a scene looks the same in each. That is the fix for the EEVEE-versus-Cycles gap: one set of
 numbers, not three renderers each with its own idea of the scene.
 
-`src/orrunfx/look/` is plain data (dataclasses + JSON, no GL, Qt, Warp, Blender or experimental imports), so
+`src/orrunfx/look/` is plain data (dataclasses + JSON, no GL, Qt, Blender or experimental imports), so
 anything may depend on it, including the experimental renderer, without the app depending back.
 
 | Piece | What it holds | Units / names |

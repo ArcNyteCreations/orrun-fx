@@ -190,7 +190,7 @@ def _job(conclusion="failure", failed_step=None, **kw):
     ("Run docker/build-push-action@v6", "", "infra"),
     ("Tests, UI tests and phase-1 gate (CPU, in parallel)", "FAILED tests/x.py::t", "tests"),
     ("Tests, UI tests and phase-1 gate (CPU, in parallel)", "##[error]Process completed with exit code 137.", "infra"),
-    ("Full test suite (CPU + CUDA)", "", "tests"),
+    ("Full test suite, with the tests that need a graphics card", "", "tests"),
     (None, "The runner has received a shutdown signal.", "infra"),
 ])
 def test_failure_cause(step, log, cause):
@@ -619,7 +619,7 @@ def test_log_redirects_to_another_host_drop_the_token():
 
 
 def test_a_pod_with_a_broken_gpu_is_an_outside_cause():
-    job = _job(id=3, failed_step="Full test suite (CPU + CUDA)")
+    job = _job(id=3, failed_step="Full test suite, with the tests that need a graphics card")
     for log in ("Warp CUDA error 999: unknown error (in function init_cuda_driver)",
                 "RuntimeError: Invalid device identifier: cuda:0"):
         assert d.failure_cause(job, log) == "infra"

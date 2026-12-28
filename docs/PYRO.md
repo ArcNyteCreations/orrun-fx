@@ -10,14 +10,13 @@ Code: `src/orrunfx/gas/` (engine) and `src/orrunfx/solvers/gas.py` (the adapter 
 
 The engine runs on the **simkit** (Slang compute on Vulkan, `gas/vk.py` + `simkit/shaders/gas.slang`), so smoke and
 fire need a Vulkan graphics driver, and the app says so where there is none. The microsolver nodes
-(`core/gas_nodes.py`) run its steps one at a time. The host side (tiles, sleep and wake) is `gas/tiles.py`. The Warp
-engine it was ported from is gone; `tests/gas/test_vk_twin.py` (smoke columns with both advection schemes, closed walls,
-wind, shapes, fire with turbulence) and `test_gas_nodes.py` (every node and setting) hold this one to the answers that
-engine gave, saved in `tests/data/gas`: fields agree to float rounding and the pressure solve takes the same number of
+(`core/gas_nodes.py`) run its steps one at a time. The host side (tiles, sleep and wake) is `gas/tiles.py`. `tests/gas/test_vk_twin.py` (smoke columns with both advection schemes, closed walls,
+wind, shapes, fire with turbulence) and `test_gas_nodes.py` (every node and setting) hold it to the answers of the
+engine it was ported from, saved in `tests/data/gas`: fields agree to float rounding and the pressure solve takes the same number of
 iterations. Each step records every kernel into one
 command buffer; the conjugate-gradient loop runs on the GPU in blocks of 4 guarded iterations (a flag stops the
-rest once converged), so a step reads back one flag, not every residual. Cloth that reads the gas's wind
-gets a Warp copy of the velocity per gas step (`velocity_field`).
+rest once converged), so a step reads back one flag, not every residual. Cloth and hair
+read the gas's wind where it lies (`GasSolver.air_at`).
 
 ### Drawn as a volume
 
@@ -355,7 +354,7 @@ implemented from the paper only.
 Already: GPU sparse solve from the start, multigrid projection, physically scaled buoyancy, bit-repeatable
 runs, one engine shared with storms and spells. Planned in later phases: flow-map advection (vortices that
 last), combustion with real heat release and expansion, two-way coupling with debris and cloth, learned
-upres trained on our own sims, NanoVDB quantized caches, and art direction with Warp's autodiff.
+upres trained on our own sims, NanoVDB quantized caches, and art direction with autodiff.
 
 ## Phases
 

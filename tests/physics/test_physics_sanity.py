@@ -31,7 +31,7 @@ def test_free_fall_matches_analytic():
 @pytest.mark.usefixtures("vulkan")
 def test_momentum_is_conserved_without_gravity():
     e = Engine()
-    e.set_settings(device="cpu", gravity=[0, 0, 0])
+    e.set_settings(gravity=[0, 0, 0])
     e.create_object("rigid_box", "b", position=[0, 0, 10], half_extents=[0.1, 0.1, 0.1], velocity=[1, 2, 0])
     e.step(24)
     assert e.get_scene_stats()["rigid"]["bodies"]["b"]["position"] == pytest.approx([1, 2, 10], abs=1e-3)

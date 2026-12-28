@@ -44,4 +44,4 @@ def test_solver_provides_colliders():
 
 def test_needs_keys():
     with pytest.raises(ValueError):
-        AnimatedSolver().build(Scene(animated_boxes=[AnimatedBox("x", (1, 1, 1))]), "cpu")
+        AnimatedSolver().build(Scene(animated_boxes=[AnimatedBox("x", (1, 1, 1))]))

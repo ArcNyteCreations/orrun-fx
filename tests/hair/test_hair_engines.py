@@ -113,7 +113,7 @@ def test_a_rewound_hood_over_hair_runs_again_like_the_first_time():
     from orrunfx.solvers.hair import HairSolver
 
     s = HairSolver()
-    s.device, s.fps = "cpu", 24.0
+    s.fps = 24.0
     s.objects = [SimpleNamespace(name="mane", substeps=1)]
     p = FibreParams(hold=0.3)
     s._grooms = {"mane": (tuft(), None)}

@@ -4,7 +4,7 @@
 The scene is the single source of truth that every solver adapter builds from.
 It holds plain Python data (no GPU arrays): settings, static colliders and
 simulated objects, each tagged with the solver that owns it. Solver adapters
-turn their objects into Warp arrays when the simulation is built.
+turn their objects into their own arrays when the simulation is built.
 
 Phase 1 stores scenes as JSON; USD comes later.
 

@@ -73,7 +73,7 @@ Gate (agent half of experiment 1): all five done through MCP with no human edits
 
 - Dual contouring puts one vertex per cell. Where a curved cut meets a flat face (the rim of a drilled hole), about 0.05% of vertices land 1 to 3 pixels off at the 1/200 voxel (up to 6 at 1/100). The fix is the iterative refinement of Carrera et al. 2026 or a vertex split per cell.
 - Crease rows about double the surfel count on hard-surface props. That is cheap next to a body, but it should be reduced with fewer, longer rows on straight edges.
-- Cage fields are exact distances to the subdivided cage, so cost grows with subdivision level. Rendering a level 3 helmet takes about 10 s on CPU. A baked sparse grid or a Warp kernel is the next speed step.
+- Cage fields are exact distances to the subdivided cage, so cost grows with subdivision level. Rendering a level 3 helmet takes about 10 s on CPU. A baked sparse grid is the next speed step.
 - Displacement (`knurl`) breaks the distance property a little. Sphere tracing slows down by 10%, and the thickness check reads the knurl's peaks as thin walls if it is very deep.
 - No Blender front end yet. Tora skipped the hands-on comfort test (experiment 1a), so no human has modeled with this. Proposed front end if one is built: Blender's own mesh tools as the cage editor and Boolean modifiers as the operations, read into a recipe.
 - Experiment 5 (live speed on a 4090) is done: see "GPU speed" below. Experiment 3 was replaced by the mesh and UV checks below; Substance itself was not opened.
@@ -135,50 +135,6 @@ Thin walls: a 1 mm shell exported at 1.5 mm breaks into 4,313 pieces; 0.5 mm int
 | "Clean meshes for Substance" | **True for painting, not for games or rigs.** The dense mesh gets automatic UVs in seconds and is fine to paint. Low-poly, animation-ready topology still needs retopology, which this does not solve. |
 
 Bottom line: this is a real improvement for robust, AI-driven hard-surface props that end up as splats or painted high-poly meshes. It is not yet a replacement for polygon modeling by hand. The three gaps that decide that are GPU speed, edge-level tools (bevel, loop cut), and a sparse contourer for fine detail.
-
-## GPU speed (experiment 5, 12 December 2026)
-
-`model/gpu.py` compiles the recipe to a flat program for a small stack machine that each GPU thread runs
-for its own point (Warp). It covers primitives, booleans with every blend, shell, offset, mirror,
-array, radial, transforms and edge nodes (bevels and fillets); cages, profiles, groove and displace stay on
-the CPU. It matches
-the CPU field to 1e-8 m. `model_render` and `model_export_mesh` take `gpu=true`.
-
-Run by `scripts/field_gpu_bench.py` in the `gpu-field` workflow, on this run's own RunPod RTX 4090. The
-benchmark records the GPU's load before, during and after: only the benchmark's own process was on the
-card (0% use, 1 MiB in use beforehand).
-
-| Cutters | Field, 1M points (GPU) | Field, 1M points (pod CPU) | 512 px preview (GPU) | 512 px preview (pod CPU) | 1.5 mm mesh (GPU sampling) |
-|---|---|---|---|---|---|
-| 10 | 4 ms | 0.57 s | 32 ms | 1.1 s | 0.63 s |
-| 100 | 6 ms | 1.8 s | 43 ms | 3.9 s | 0.67 s |
-| 400 | 12 ms | 3.5 s | 78 ms | 7.3 s | 1.33 s |
-
-Against Blender 5.3 Manifold booleans re-evaluating the same 400 cutters in 0.24 s (measured on the
-cloud CPU, not on the pod, so the comparison is rough): the GPU preview is about 3 times faster, and the
-evaluation alone about 20 times. The mesh export is still slower than Blender (1.3 s against 0.26 s)
-because dual contouring runs in numpy on the CPU; only the field sampling is on the GPU. The preview time
-includes shading on the CPU and copies to and from the card, so the kernels alone are faster still.
-
-Verdict: the speed objection to field modeling goes away on a GPU. Interactive editing of hundreds of
-cutters is comfortably real-time; meshing for export would need dual contouring on the GPU too.
-
-**Dual contouring on the GPU** (`contour_gpu`, `model_export_mesh gpu=true`). The grid sampling, the
-sign-change test and the vertex placement (exact edge crossings by bisection, normals, the QEF solve)
-run in Warp kernels; only the quad assembly stays in numpy. It gives the same mesh as the CPU mesher
-(same triangle count and volume to 1e-4, closed and oriented). Second 4090 run (run 48933825421, again
-only the benchmark's own process on the card, 0% use before):
-
-| Cutters | 1.5 mm mesh, all GPU | 1.5 mm mesh, GPU sampling + CPU contour | 1.5 mm mesh, pod CPU | 0.5 mm mesh, all GPU |
-|---|---|---|---|---|
-| 10 | 0.08 s (185k tris) | 0.51 s | 1.07 s | 1.27 s (1.7M tris) |
-| 100 | 0.14 s (256k tris) | 0.67 s | 3.28 s | 1.54 s (2.3M tris) |
-| 400 | 0.40 s (380k tris) | 0.90 s | 10.9 s | 3.43 s (3.4M tris) |
-
-At 400 cutters the export is 27 times faster than the pod CPU and now close to Blender Manifold (0.26 s),
-though Blender's mesh is 1,180 triangles of flat panels and ours is 380k triangles of exact, sharp-edged
-surface ready for splats or baking. The worst vertex is 0.66 mm off the surface at the 1.5 mm voxel,
-the same as the CPU mesher (sharp corners within one cell).
 
 ## Gestures: edit what you see (12 December 2026)
 

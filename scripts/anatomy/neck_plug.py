@@ -145,7 +145,7 @@ def main() -> None:
     r.save(out / "neck_plug.splatmodel.json")
 
     # collider for the skin: capped cylinders (exact, flat caps; a round cone would bulge past a short,
-    # wide housing). The recipe itself also runs in Warp: orrunfx.fields.core.gpu.field (a wp.func).
+    # wide housing).
     def cyl(z0, z1, radius):
         a, b = origin + R @ np.array([0, 0, z0]), origin + R @ np.array([0, 0, z1])
         return {"kind": "cylinder", "a": [float(v) for v in a], "b": [float(v) for v in b], "radius": radius}

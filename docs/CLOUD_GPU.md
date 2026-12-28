@@ -44,7 +44,7 @@ but never run code on it.
 ## Prebuilt pod image (fast boot)
 
 A plain CUDA pod spends ~14 paid minutes before a job starts (about 8 to boot, install system
-packages and register the runner, about 6 to pip-install Warp and Qt). The prebuilt images
+packages and register the runner, about 6 to install the Python packages). The prebuilt images
 have the GitHub runner, all Python dependencies (in `/opt/venv`) and Blender already inside, so a
 job only checks out the code and installs Orrastra itself (`pip install --no-deps -e .`, seconds).
 

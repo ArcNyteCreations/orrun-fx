@@ -1,6 +1,6 @@
 # Compiled core (Rust)
 
-Orrastra stays a Python app: Qt (PySide6) for the UI, Warp kernels for the GPU and the sims, Python for
+Orrastra stays a Python app: Qt (PySide6) for the UI, Slang shaders for the GPU and the sims, Python for
 scripting, nodes, agents and MCP. The compiled core is a small Rust library beside it, for the CPU loops that
 Python and numpy do badly. It lives in `native/orrunfx-core` and is imported as `orrunfx_core`. Python code
 never imports it directly: it goes through `orrunfx.core.native`.
@@ -50,8 +50,7 @@ binding system.
   arrays their caller owns for the call; never hand a kernel a buffer the UI or a stream thread is writing,
   copy it first. `segment_reduce_into`, `unit_rows` and `concat_*` write into the caller's array.
 - **No `unsafe`.** If a library ever forces it, it needs a `// SAFETY:` note and a review.
-- **The core is CPU-side.** GPU work stays in Warp kernels. When the core needs a Warp array, it reads it as a
-  numpy view (CPU) or receives its pointer (`__cuda_array_interface__`); it does not launch CUDA.
+- **The core is CPU-side.** GPU work stays in Slang shaders; the core reads and writes numpy arrays only.
 
 ## Build
 
@@ -118,6 +117,7 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `brick_rows` (1M finds, hard object, 256 cells) | `bricks.Level.find` (every brick lookup by coord) | 6.9 vs 87 ms |
 | `BrickGen` (hard object, 256 cells: a generation + 16 sculpt dabs) | `gen.new_gen`, `BrickGen.edit` (brick objects, docs/BRICK_EDITS.md) | 18 vs 154 ms |
 | `winding_inside` (500 points, 40k triangles) | `fracture.winding_inside` (fracture seeds); same answers off the surface | 66 vs 4762 ms |
+| `MeshBvh` | `unified.meshquery`: closest points, rays, winding numbers and triangles that cut each other, for the character skin, clothes under its folds, hits on objects and hair growth | |
 | `voxel_fill` (40^3 cells, 40k triangles) | `tetmesh.voxelize` (solids for modal sound) | 5.8 vs 1894 ms |
 | `quad_positions` (20k vertices, 10 sweeps) | `quadmesh.solve` (retopology's position field) | 49 vs 609 ms |
 | `rock_waves` (1M points, 4 octaves) | `rocks.noise` (rocks and terrain cliffs) | 125 vs 1561 ms |
@@ -131,11 +131,11 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `land_layers` (1M points, 9 grids) | `terrain.fmath.layers` (worked-out land read between its samples) | 119 ms |
 | `tiff_lzw` (a 128 px tile of heights) | `terrain.geotiff` (survey files) | 0.2 ms |
 | `Erosion` (1M cells, 5 steps) | `terrain.erosion`, `heightmap`, `metrics` (rivers cut, carry and lay down; slopes slide; lakes fill) | 1012 ms |
-| `PoseLimits` (a centaur's 2,000 poses; one pose) | `character.core.rig.limits` (ligaments, muscles at full stretch, bone on bone) | 5.6 vs 24 ms on Warp; 0.008 vs 0.13 ms |
-| `cone_fold` (200k points, a centaur's 2,230 cones) | `character.core.rig.field_eval` (a creature's skin grown from its bones) | 303 vs 1144 ms on Warp |
-| `ring_modes` (64 modes, 4 s, 300 strikes and a drive) | `audio.modal.synth` (struck and scraped things) | 34 vs 39 ms on Warp |
-| `ring_bubbles` (60k bubbles, 4 s) | `audio.modal.bubbles` (water) | 139 vs 342 ms on Warp |
-| `water_folding` (100k particles) | `audio.modal.bubbles` (where water traps air) | 44 vs 168 ms on Warp |
+| `PoseLimits` (a centaur's 2,000 poses; one pose) | `character.core.rig.limits` (ligaments, muscles at full stretch, bone on bone) | 5.6 vs 24 ms before; 0.008 vs 0.13 ms |
+| `cone_fold` (200k points, a centaur's 2,230 cones) | `character.core.rig.field_eval` (a creature's skin grown from its bones) | 303 vs 1144 ms before |
+| `ring_modes` (64 modes, 4 s, 300 strikes and a drive) | `audio.modal.synth` (struck and scraped things) | 34 vs 39 ms before |
+| `ring_bubbles` (60k bubbles, 4 s) | `audio.modal.bubbles` (water) | 139 vs 342 ms before |
+| `water_folding` (100k particles) | `audio.modal.bubbles` (where water traps air) | 44 vs 168 ms before |
 
 Measured on a 4-core cloud machine, best of 5 runs. `python native/orrunfx-core/bench/kernels.py` prints
 the compiled times again, with a single-thread column and the machine and its load (the numpy times are from before the
@@ -163,7 +163,7 @@ frame cache file (`src/orrunfx/core/framecache.py`, Rust side `native/orrunfx-co
 **Solver checkpoints** (`src/orrunfx/core/checkpoint.py`) go into the same file: while recording to a file,
 the whole sim state is saved with a frame at most every `CHECKPOINT_SECONDS` (30 s). A checkpoint walks the
 scheduler, coupler and every solver (and the Orrastra objects they hold) and keeps every
-Warp array, numpy array and plain number by its attribute path, so solvers need no checkpoint code. Arrays
+numpy array and plain number by its attribute path, so solvers need no checkpoint code. Arrays
 that did not change since the last checkpoint are not written again. `Engine.recover` builds the sim, cooks
 one frame and writes the last checkpoint back: the run carries on **bit for bit** as if it never stopped
 (tested on rigid bodies with sleeping islands, Water, cloth, metal sheets, gas with growing tiles, and
@@ -177,7 +177,7 @@ it derives from its arrays.
 process (`core/simworker.py`; the installed app runs a copy of itself with `--simworker`). It streams every
 frame and checkpoint to the crash-safe frame cache, so:
 
-- **a solver crash** (a segfault, an access violation, a CUDA fault) ends only the bake. The app and the
+- **a solver crash** (a segfault, an access violation, a lost graphics device) ends only the bake. The app and the
   open scene stay up, the result says `crashed` with the log tail, and baking again carries on from the last
   checkpoint, bit for bit;
 - **running out of memory** never happens silently. `core/memguard.py` checks once a frame for free RAM
@@ -210,7 +210,7 @@ Known gap: agent tools that step on their own (`contact_sheet`, `scene_image` of
 still build a sim in the app's process. `Engine.cancel_bake()` stops a running bake from any
 thread; baking again carries on from its last checkpoint. After a crash of the whole app, recovering the scene
 moves the bake cache to the new session (`recovery.adopt_cache`), so baking again carries on there too
-(`tests/crash/test_kill_app_mid_bake.py`, on the CPU and on CUDA in `gpu-tests`; docs/handoff/KILL_TEST.md).
+(`tests/crash/test_kill_app_mid_bake.py`, on the processor and on a graphics card in `gpu-tests`; docs/handoff/KILL_TEST.md).
 
 A frame carries at most `ORRUNFX_VIEW_POINTS` (2M) particles of a body to the viewport: past it every k-th particle.
 Solvers and caches keep every particle.
@@ -375,16 +375,16 @@ a whole town of models and live sims, with a character being rigged that interac
 | --- | --- | --- |
 | 0 | Python fixes: numpy fast paths (Transform, `add_prims`, promote) | 20 nodes on 1M points: 9.25 s before, 1.5 s after. The CI version (250k points) went from 1.09 s to 0.41 s |
 | 1 | This crate, its fallback, parity tests, and CI on Linux and Windows | each kernel at least 1.5x its numpy twin; same bits; wheel under 2 MB |
-| 2 | Scale core: crash-safe frame cache (done above), solver checkpoints and resume, data in 64K-element chunks (no array near Warp's 2^31 limit), copy-on-write attribute columns, streaming disk to RAM to VRAM under a memory budget | kill anywhere loses at most one frame; cache write at least 1 GB/s; the 1M chain in 0.5 s or less (done: 0.47 s with copy-on-write geometry, below) |
+| 2 | Scale core: crash-safe frame cache (done above), solver checkpoints and resume, data in 64K-element chunks (no array near a 32-bit index's limit), copy-on-write attribute columns, streaming disk to RAM to VRAM under a memory budget | kill anywhere loses at most one frame; cache write at least 1 GB/s; the 1M chain in 0.5 s or less (done: 0.47 s with copy-on-write geometry, below) |
 | 3 | Level of detail (data side done: `core/lod.py`) and the viewport: chunk bounds and a cluster hierarchy, per-view LOD budgets, render culling that never touches sim data, then the wgpu/Vulkan viewport after a 4090 spike (ported pass by pass from `gl_film.py`, see the UI and renderer threads) | per-view frame time on the town scene; FLIP gate against the GL viewport |
 | 4 | Solvers in their own processes with a memory budget guard, so one solver crash or out-of-memory never takes down the app. Done: `bake` in a worker process with the memory guard, and interactive play in its own process (`livesim`, not yet wired into the viewport) | kill a solver mid-step, the app and the scene survive (tests/crash/test_bake.py) |
 | 5 | Big sims on one GPU: simulate coarse and carry fine detail (splats bound to coarse sim cells, moved only where seen), sleeping by activity not visibility, out-of-core chunks | town scene sims on one 4090 within its VRAM |
-| 6 | CPU algorithms picked by profiling (field mesher, pattern triangulation, fracture preparation, splat sorting) and the gas host loop as Warp graphs | each at least 3x on its own benchmark |
+| 6 | CPU algorithms picked by profiling (field mesher, pattern triangulation, fracture preparation, splat sorting) and the gas host loop | each at least 3x on its own benchmark |
 
 North star: the core and the node-graph evaluator run headless with no Qt, as a small CLI and MCP engine
 for pods, render farms and agents.
 
-Not planned: a UI in Rust, rewriting Warp kernels, or porting the sims. The study found Python wasn't their
+Not planned: a UI in Rust, or moving the sims' shaders into it. The study found Python wasn't their
 bottleneck.
 
 ## Brick core (unified field)

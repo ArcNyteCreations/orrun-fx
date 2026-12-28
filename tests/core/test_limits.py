@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""int32 limits for arrays sent to Warp/Newton (backlog B36): checked casts, and no raw cast of mesh indices."""
+"""int32 limits for arrays sent to a graphics card (backlog B36): checked casts, and no raw cast of mesh indices."""
 
 import re
 from pathlib import Path

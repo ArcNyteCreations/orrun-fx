@@ -46,7 +46,7 @@ class Suite(NamedTuple):
         return f"{self.name}.yml"
 
 
-HOSTED = (Suite("tests", minutes=140), Suite("ui-stress", minutes=200), Suite("sim-kernels", minutes=90),
+HOSTED = (Suite("tests", minutes=140), Suite("ui-stress", minutes=200),
           Suite("mutation", minutes=5))
 CLOTH = Suite("cloth-checks", {"what": "tests"}, 45)  # the cloth tests that take minutes on a processor
 CLOTH_SUNDAY = CLOTH._replace(inputs={"what": "all"}, minutes=300)  # and every costume, sewn and measured

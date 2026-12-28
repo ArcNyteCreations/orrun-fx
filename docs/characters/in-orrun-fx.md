@@ -71,7 +71,7 @@ also advanced at each frame's end so a cached frame holds that frame's skin. Res
 
 ## Colliders (M3)
 
-The skin of every character is one Warp mesh, refit each frame with the skin's velocity, offered to
+The skin of every character is one mesh, new each frame with the skin's velocity, offered to
 other solvers as `MeshColliders` (`orrunfx.coupling.interfaces`). Coupling rules:
 
 | Rule | Mode | Effect |

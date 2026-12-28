@@ -13,7 +13,7 @@ class FakeSolver:
         self.received_colliders = []
         self.received_forces = []
 
-    def build(self, scene, device): ...
+    def build(self, scene): ...
     def reset(self): self.log.append(f"{self.name}.reset")
     def stats(self): return {}
     def step(self, dt): self.log.append(f"{self.name}.step")

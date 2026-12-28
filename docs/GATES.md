@@ -44,7 +44,7 @@ carries the suit every frame (< 1.5 cm); hull debris passes the cloth (< 5 cm; w
 **Output:** `shot/manifest.json`, one `shot/frames/fNNNN.npz` per 24 fps frame (hull transforms, liquid points,
 body and cloth points), `shot/report.json`.
 
-**On the 4090:** the `pod-crash-gate` workflow simulates on CUDA and uploads the report.
+**On the 4090:** the `pod-crash-gate` workflow simulates on the graphics card and uploads the report.
 
 **Not covered yet:** the suit cannot push debris back (one-way, baked); the pilot is rigid on the bed (no
 ragdoll) and the liquid sees only a box for the pilot; only the glass is pre-fractured (the

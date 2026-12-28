@@ -3,7 +3,7 @@
 next launch recovers the scene, and baking again carries on from the bake's last checkpoint, not from frame 0.
 
 The child is the real app window (offscreen) with the shipped defaults; this test is the next launch. It runs on
-the CPU (Linux and Windows full runs) and on CUDA (``gpu-tests`` on the 4090, every merge and nightly), so nobody
+the processor (Linux and Windows full runs) and on a graphics card (``gpu-tests`` on the 4090), so nobody
 runs it by hand (docs/handoff/KILL_TEST.md).
 """
 

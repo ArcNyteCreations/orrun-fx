@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Modal synthesis: contact impulses ring the modes; a Warp kernel writes the samples.
+"""Modal synthesis: contact impulses ring the modes; the compiled core writes the samples.
 
 **Excitation.** An impulse ``J`` (N*s) along direction ``d`` at surface vertex ``v``
 starts mode ``k`` with velocity ``phi_k[v] . d * J`` (mass-normalised shapes). A
@@ -9,7 +9,7 @@ pulse's spectrum ``|cos(w tau / 2) / (1 - (w tau / pi)^2)|``, so soft or slow
 hits sound duller, as they do in life.
 
 **Ringing.** Each mode is a damped oscillator,
-``q(t) = A exp(-xi w t) sin(w_d t) / w_d``. The kernel runs one thread per mode
+``q(t) = A exp(-xi w t) sin(w_d t) / w_d``. The core rings one mode at a time
 through the samples as an exact two-pole recurrence; hits add the free response
 at their sub-sample onset, so timing is exact and nothing is aliased.
 

@@ -145,12 +145,12 @@ jobs:
           fi
           echo "VPY=$VPY" >> "$GITHUB_ENV"
       - uses: ./.github/actions/native-core  # compiled core, required (docs/plans/native-core-in-ci.md)
-      - name: Simulate the shot (CUDA)
+      - name: Simulate the shot
         id: sim
         timeout-minutes: 55
         run: |
           set +e
-          "$VPY" -m orrunfx.gates.pod_crash --out out/shot --device cuda:0 --spacing "$SPACING" --resolution "$RESOLUTION" 2>&1 \
+          "$VPY" -m orrunfx.gates.pod_crash --out out/shot --spacing "$SPACING" --resolution "$RESOLUTION" 2>&1 \
             | grep --line-buffered -v "^Module\|it/s\]$"
           echo "gate=${PIPESTATUS[0]}" >> "$GITHUB_OUTPUT"
           test -f out/shot/manifest.json

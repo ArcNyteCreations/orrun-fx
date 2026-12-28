@@ -61,7 +61,6 @@ async def call(client, name, args):
 def test_every_recipe_in_the_guide_runs_through_mcp():
     async def run():
         async with Client(create_server()) as c:
-            await call(c, "set_settings", {"params": {"device": "cpu"}})
             for name, args in recipe_calls():
                 if name == "step":
                     args = {"frames": 1}  # the recipes' long runs are covered by the gate test below
@@ -70,8 +69,6 @@ def test_every_recipe_in_the_guide_runs_through_mcp():
                 if name == "dress":
                     args["resolution"] = 0.08  # every later step sews it again: at full detail this test ran into its time limit
                 await call(c, name, args)
-                if name == "new_scene":
-                    await call(c, "set_settings", {"params": {"device": "cpu"}})
             graph = await call(c, "describe_graph", {})
             return {n["id"] for n in graph["nodes"]}
 

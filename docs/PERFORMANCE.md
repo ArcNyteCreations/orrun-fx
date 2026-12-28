@@ -4,19 +4,9 @@ How Orrastra stays fast, and the numbers behind each choice.
 
 ## Fast or repeatable runs
 
-`Settings.repeatable` (default off) chooses between fast runs and bit-identical re-runs. Repeatable CUDA
-runs make Warp record every atomic scatter and read a count back to the host after each launch, so
-the CPU waits for the GPU about a thousand times a frame. Use repeatable for film caches, renders and
-regression tests; leave it off while working. Code: `core/determinism.py`. (Timings: 24 frames of three boxes in a tank of
-4,500 particles of the old Warp fluid and rigid engines, both gone since, on an RTX 4090 and i9-14900KF. They show what
-repeatable runs cost the solvers that still run on Warp.)
-
-| Run | 24 frames | Per frame |
-| --- | ---: | ---: |
-| 4090, before the switch (always repeatable) | 32.15 s | 1,340 ms |
-| 4090, repeatable | 10.90 s | 454 ms |
-| 4090, fast | 3.05 s | 127 ms |
-| CPU, fast | 14.79 s | 616 ms |
+`Settings.repeatable` (default off) says what may be left out while working. Off, a part of the shot that no view can see may wait. On,
+everything is simulated whatever the views show, so a re-run is the same: use it for film caches, renders and regression tests.
+The shaders themselves run in a fixed order either way.
 
 ## Geometry cooks and the compiled core
 

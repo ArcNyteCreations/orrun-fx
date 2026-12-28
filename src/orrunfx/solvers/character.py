@@ -9,7 +9,7 @@ Either way it runs one frame per scene frame, at the scene's frame rate.
 It is a time-driven solver (``substeps = 0``): the scheduler calls :meth:`advance_to` and the
 character catches up to that time. Other solvers do not push it (one way, like keyframed colliders).
 
-Colliders (phase M3): the simulated skin, as one Warp mesh refit every frame, is a
+Colliders (phase M3): the simulated skin, as one mesh, new every frame, is a
 :class:`MeshColliders` for water (rule character -> liquid, one way). Rigid bodies couple the other
 way round (rule rigid -> character, lagged): the character takes their boxes and hands back contact
 forces from the skin, so a box can land and rest on a shoulder. Cloth reads the character's posed skin

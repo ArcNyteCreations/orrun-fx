@@ -4,7 +4,7 @@
 A substep is one recorded command buffer: fibres, hair touching hair, cloth over hair, wet hair. The kernels read one
 struct (``_info``) with every address and number, written before each step, so a recording is made again only when a
 part of the pass is switched on or its buffers' sizes change. Air is sampled where the gas keeps it
-(shaders/hair_gas.slang), a Warp liquid is copied over.
+(shaders/hair_gas.slang), a liquid is copied over.
 """
 
 from __future__ import annotations
@@ -38,7 +38,7 @@ UNIT = 2.0**30
 
 
 class SimArray:
-    """An array on the sims' device that reads like a Warp array: ``numpy``, ``assign``, ``shape``. ``keep``: state a
+    """An array on the sims' device read by name: ``numpy``, ``assign``, ``shape``. ``keep``: state a
     checkpoint has to hold (scratch and constants are left out)."""
 
     def __init__(self, dev, data, width: int, keep: bool = True):

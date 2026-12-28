@@ -2,7 +2,7 @@
 """The runtime brick index every reader shares (docs/BRICK_LAYOUT.md): numpy reference.
 
 A brick store on disk (stream/1, ``bricks.save``) keeps each level's bricks sorted by Morton key. Readers used to
-find a brick by binary search over those keys, once per level, written separately in GLSL, Warp, numpy and Rust.
+find a brick by binary search over those keys, once per level, written separately in GLSL, Slang, numpy and Rust.
 This index replaces those searches with a page-table walk that is the same in every language:
 
 * ``top`` (u32, one entry per brick of the top level's grid ``top0 .. top0 + dims - 1``, x fastest): the row of
@@ -18,7 +18,7 @@ This index replaces those searches with a page-table walk that is the same in ev
 ``find(level, coord)`` walks top -> level and returns the row, or NONE with the level the walk stopped at (the
 finest stored ancestor: the level to read instead, since a brick missing at level l holds no surface there).
 The compiled core builds the same arrays (``brick_index``, same bits); ``golden`` writes the vectors that the
-GLSL, Warp, numpy and Rust readers check themselves against (tests/data/unified/brick-layout).
+GLSL, Slang, numpy and Rust readers check themselves against (tests/data/unified/brick-layout).
 """
 
 from __future__ import annotations

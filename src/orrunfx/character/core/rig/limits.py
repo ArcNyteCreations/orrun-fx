@@ -175,13 +175,13 @@ class JointLimits:
                 near.append(np.linalg.norm(x - pos[j], axis=1) - radii < ARTICULAR * reach)
             keep &= ~np.concatenate(near)
             at = 0
-            bones = []
+            clear = []
             for j, p, samples, radii, rows in self._bones:
                 m = keep[at : at + len(samples)]
                 at += len(samples)
                 if m.any():
-                    bones.append((j, p, samples[m], radii[m], rows))
-            self._bones = bones
+                    clear.append((j, p, samples[m], radii[m], rows))
+            self._bones = clear
         self._core = None  # the compiled limits, made on first use
         self.soft = None
         if soft_tissue is None:

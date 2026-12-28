@@ -79,6 +79,7 @@ The table says when each part came in. A later row may take away what an earlier
 | 63 | One cloth solver ([CLOTH.md](CLOTH.md)): `settings.cloth_backend` and the `pin` and `group` of garments, straps and hardware are gone |
 | 64 | How the denoiser's guides are cleaned: render option `denoise_prefilter` (`accurate`, `fast`, `none`) |
 | 66 | Bolts and nails hold metal sheets ([DESTRUCTION.md](DESTRUCTION.md)): `joints[].diameter` |
+| 67 | `settings.device` is gone: it chose where NVIDIA Warp ran, and nothing uses Warp any more |
 
 ## Node versions
 

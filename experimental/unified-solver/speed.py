@@ -17,7 +17,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 from orrunfx.solid.checks import crossings  # noqa: E402
 
 FRAMES = int(os.environ.get("FRAMES", "48"))
-DEVICE = os.environ.get("DEVICE", "cuda:0")
 # nodes of the coarse level (0 = none), rounds of the linear solve
 WAYS = {"60 rounds": (0, 60), "30 rounds, coarse level": (48, 30), "15 rounds, coarse level": (48, 15), "8 rounds, coarse level": (48, 8)}
 

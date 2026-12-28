@@ -653,7 +653,7 @@ class GasDomainSolver:
             self.gas.close()
 
     def state_arrays(self) -> list:
-        return []  # not Warp: unstable_solvers reads nonfinite() instead
+        return []  # unstable_solvers reads nonfinite() instead
 
     def write_vdb(self, path: str | Path) -> Path:
         """This frame's gas as one OpenVDB file: density, temperature (kelvin above ambient), fuel and flame when

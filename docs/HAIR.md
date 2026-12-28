@@ -273,8 +273,8 @@ Gate (`tests/hair/test_scales.py`, a 20 × 20 cm patch of 300 scales):
 
 A 10 cm sphere with 400 scales also comes out with 0 crossings at rest. Squashing it 15% toward its centre
 leaves 4 plates crowded, where the flow converges at a pole, and 3 crossings. That pose is beyond what skin
-does. Speed is about 1 s for 300 scales and 9 s for 600 on the CPU (plain Python loops), so a Warp port is
-needed before film counts.
+does. Speed is about 1 s for 300 scales and 9 s for 600 on the CPU (plain Python loops), so a port to the
+compiled core is needed before film counts.
 
 **Still to do in H6.** Manes as long heavy clumps move to H7, because a clump that holds together needs the
 hair-hair grid. Feather barbs as splats wait for the renderer's ribbon flag.
@@ -363,7 +363,7 @@ Gates (tests/hair/test_hair_cloth.py): a sheet rising at 0.5 m/s through hanging
 lets no free point through until it reaches the roots. A 60 cm square dropped over a head of 25 cm hair drapes
 over it; under 5% of the fibre points hanging beside it end up through it (3.6% measured, about 30% without the
 contact). "Through" means the fibre, walked from its root, crosses the cloth an odd number of times. The hood is
-chaotic (a 0.1 micrometre nudge moves the result several times over, on the CPU as on CUDA), so each hood gate
+chaotic (a 0.1 micrometre nudge moves the result several times over, on a processor as on a graphics card), so each hood gate
 runs four fixed nudged seeds and every one must pass (#365). The earlier measure (which side of the nearest face a
 point is on) misread folds: in one run 43 of 45 "through" points were still under the cloth, and it missed real ones.
 
@@ -473,8 +473,8 @@ frame and never stored.
   from the simulated guides every frame. The viewport shows up to 60,000 of those fibres, coloured, wetted and
   singed by their nearest guide. `HairSolver.fur(name, shown=None)` gives all of them.
 
-Gate `python -m orrunfx.hair.fur_gate` runs on the H1 creature. It uses 2 million fibres on CUDA and 200,000 on
-a CPU. Numbers measured on a CPU with numpy:
+Gate `python -m orrunfx.hair.fur_gate` runs on the H1 creature. It uses 2 million fibres on a graphics card and 200,000 on
+a processor. Numbers measured on a CPU with numpy:
 
 | Measure | Result | Limit |
 |---|---|---|
@@ -507,6 +507,6 @@ splats (`fibre_gaussians`); a GPU path straight into the renderer's buffers, whi
 
 ## Licences and outside tools
 
-H1 to H3 use only numpy, scipy and Warp, already dependencies. The Augmented Mass-Spring
+H1 to H3 use only numpy, scipy and Slang, already dependencies. The Augmented Mass-Spring
 paper is followed from its text (no code used). Blender (H4) is already in
 `components.toml`. Any new tool gets a `components.toml` entry in the phase that adds it.

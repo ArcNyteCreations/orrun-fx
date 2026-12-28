@@ -108,7 +108,7 @@ HEALTH_ISSUE = "CI health"
 CRASH_EXIT = re.compile(r"exit code (137|139|134|143|-1073741819|3221225477)\b")
 LOST_RUNNER = re.compile(r"runner has received a shutdown signal|lost communication with the server|"
                          r"The operation was canceled|runner .* did not connect|No space left on device|"
-                         # a rented pod with a broken GPU (nvidia-smi looks fine; Warp can't open the device)
+                         # a rented pod with a broken GPU (nvidia-smi looks fine; CUDA can't open the device)
                          r"CUDA error 999|Invalid device identifier: cuda", re.I)
 # Steps that set the machine up rather than test our code: their failure is the outside world's fault.
 INFRA_STEP = re.compile(r"set up|checkout|setup-python|setup-uv|install|system librar|apt|fetch|download|cache|"

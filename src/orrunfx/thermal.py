@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Surface heat of models, for the Heatmap view (docs/plans/sim-heat-map.md).
 
-Numpy only: no Warp, no Qt, so the sim process and the tests use it alike. Every model carries *surface samples*
+Numpy only: no Qt, so the sim process and the tests use it alike. Every model carries *surface samples*
 (points on its skin). Each sample is a thin skin of the material that relaxes toward what touches it:
 
     C dT/dt = h (T_env - T),     C = rho c delta  [J/(m^2 K)],     tau = C / h

@@ -49,7 +49,7 @@ struct Push
 
 // ---------------------------------------------------------------------------------------------------------------
 // grid access (gas/grid.py)
-float wlerp(float a, float b, float t) { return a * (1.0 - t) + b * t; }  // wp.lerp
+float wlerp(float a, float b, float t) { return a * (1.0 - t) + b * t; }
 
 float3 wind(Grid* g) { return float3(g.wx, g.wy, g.wz); }
 float3 origin(Grid* g) { return float3(g.ox, g.oy, g.oz); }

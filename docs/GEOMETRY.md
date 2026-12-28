@@ -15,7 +15,7 @@ Code: `orrunfx/core/geometry.py` (the data), `orrunfx/core/geo_nodes.py` (the no
 | **prim** | A polygon (closed) or polyline (open) made of vertices | `name`, `piece`, `material` |
 | **detail** | One set of values for the whole geometry | `wind`, `frame` |
 
-Attribute types: `float` and `int` with 1 to 4 values (`P`, `v`, `N` are float with 3), and `string`. Values are NumPy arrays, one row per element, so nodes run vectorised and can hand the same buffers to Warp kernels.
+Attribute types: `float` and `int` with 1 to 4 values (`P`, `v`, `N` are float with 3), and `string`. Values are NumPy arrays, one row per element, so nodes run vectorised and can hand the same buffers to the compiled core and the graphics card.
 
 **Groups** are named subsets of points, vertices or prims (boolean masks). Every group field takes a group name, element numbers (`0-9 20 40-60:2`) or `!name` for everything outside a group; several words are joined.
 

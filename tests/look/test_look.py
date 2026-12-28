@@ -99,7 +99,7 @@ def test_colour_helpers():
 
 
 def test_look_is_plain_data():
-    """Every renderer may import it, so it must not pull in GL, Qt, Warp, Blender or the experimental tree."""
+    """Every renderer may import it, so it must not pull in GL, Qt, Blender or the experimental tree."""
     src = (ROOT / "src/orrunfx/look/__init__.py").read_text()
     mods = {a.name.split(".")[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import) for a in n.names}
     mods |= {n.module.split(".")[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ImportFrom) and n.module}

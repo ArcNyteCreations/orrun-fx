@@ -2,7 +2,6 @@
 """Rigid bodies and breakables on the sims' own GPU device (orrunfx/rigid, Slang on Vulkan).
 
 Bodies are ordered: rigid boxes first, then the pieces of each breakable in turn.
-Warp arrays appear only where coupled solvers expect them (``colliders``).
 """
 
 from __future__ import annotations
@@ -32,7 +31,7 @@ FROZEN = 2
 
 
 class _View:
-    """A solver array other code reads (``numpy``) or sets (``assign``), like a Warp array."""
+    """A solver array other code reads (``numpy``) or sets (``assign``)."""
 
     def __init__(self, get, put=None):
         self.numpy = get

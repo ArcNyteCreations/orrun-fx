@@ -27,7 +27,7 @@ node cooking its inner graph) runs on that thread, so the pool never waits on it
 
 Only node types whose cook is known to be safe side by side: everything in `core/geo_nodes.py`
 (`PARALLEL_MODULES`), plus types added with `evaluator.parallel_safe(name)`. A node is safe when it never
-changes its inputs (copy first: `Geometry.copy` is copy-on-write) and touches no shared state (Warp devices,
+changes its inputs (copy first: `Geometry.copy` is copy-on-write) and touches no shared state (the graphics device,
 global RNGs, files). Other nodes (fields, hair, assets, objects and solvers) cook on the calling thread, one at
 a time, in plan order, while pool nodes run beside them.
 
@@ -147,7 +147,7 @@ downstream (numpy, the Rust core, the disk node cache, pickling) sees a plain `n
   `ORRUNFX_SPILL_DIR` (default the user's cache folder), `ORRUNFX_SPILL_RESERVE_GB` (RAM kept free, default the
   larger of 2 GB and a tenth of RAM), `ORRUNFX_SPILL_MIN_MB` (default 64). `spill.stats()` counts what spilled.
 - **Size limit.** Geometry stays capped at 50 million elements (the typo guard) except for nodes that write
-  every output span by span into spill: Scatter v2 goes to 2^31 - 1 points (Warp's per-array cap). Too much for
+  every output span by span into spill: Scatter v2 goes to 2^31 - 1 points (what a 32-bit index can name). Too much for
   RAM and disk fails cleanly in spill.
 - **Containers.** Free RAM is capped by the cgroup limit, and big RAM arrays handed out but not yet written count
   as used. The default spill folder is the user's cache folder (`.../orrastra/spill`), never `/tmp`, which is

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-//! Closest-point and ray queries on a triangle mesh's BVH (mesh.rs), for the character skin, prop baking and hair
-//! growth (orrunfx/unified/meshquery.py; numpy twin there: the same answers up to ties between equally near
-//! triangles). They replaced Warp's wp.Mesh queries: everything but the simulations is off Warp.
+//! Closest points, rays, winding numbers and triangles that cut each other, on a triangle mesh's BVH (mesh.rs): for the
+//! character skin, clothes tucked under a skin's folds, hits on objects, prop baking and hair growth
+//! (orrunfx/unified/meshquery.py).
 
 use std::sync::Arc;
 

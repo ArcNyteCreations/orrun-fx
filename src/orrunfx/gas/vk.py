@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The gas engine on the sims' Vulkan device (``simkit/shaders/gas.slang``): a fixed chain of steps (``VkGasSolver.step``),
-which the gas nodes (core/gas_nodes.py) also run one at a time. docs/PYRO.md describes the methods. No Warp in here.
+which the gas nodes (core/gas_nodes.py) also run one at a time. docs/PYRO.md describes the methods.
 
 Tile bookkeeping is the shared host code (``gas.tiles``). A step is planned on the host as a list of dispatches,
 each with its own argument record in an arena, recorded into one command buffer and submitted. The host reads

@@ -56,7 +56,7 @@ def still(sewn, monkeypatch):
     """Nobody moves: the skin at rest stands in for the simulated flesh too (a minute a time on a processor)."""
     from orrunfx.solvers import character as C
 
-    def frames(c, fps, device, after=1.0):
+    def frames(c, fps, after=1.0):
         assert not c.keys
         x, t = A.rest_body(c)
         return np.zeros(1), x[None].astype(np.float32), t, 0.5

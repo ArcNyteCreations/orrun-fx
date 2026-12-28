@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Boolean combine modes from hg_sdf (columns, stairs, pipe, engrave, groove, tongue): the numpy recipe, the
-compiled core and the Warp program agree, every mode stays 1-Lipschitz (tracing never overshoots), and the seam is as
+compiled core agree, every mode stays 1-Lipschitz (tracing never overshoots), and the seam is as
 wide as its radius (docs/plans/modeling-build.md part D, acceptance 3 and 4)."""
 
 from __future__ import annotations

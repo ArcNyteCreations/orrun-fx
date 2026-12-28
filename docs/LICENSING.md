@@ -26,7 +26,7 @@ not on the list is a decision for the owner, not a policy edit.
 ## Result (Dec 14, 2026, rc.1 candidate dependencies from uv.lock)
 
 About 110 parts ship: ~70 Python distributions, 29 Rust crates, 4 bundled components, CPython, the PyInstaller
-bootloader and Qt. All pass the policy except one licence accepted with a note (Warp's NVIDIA parts, below).
+bootloader and Qt. All pass the policy.
 
 | Licence family | Examples | Count (approx.) |
 | --- | --- | --- |
@@ -38,22 +38,17 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
 | GPL-3.0 | pedalboard (GPL-3.0-only), praat-parselmouth | 3 |
 | OFL-1.1 | Inter, JetBrains Mono (bundled fonts) | 2 |
 | Other free | CPython (Python-2.0), typing_extensions (PSF-2.0), OpenUSD (TOST-1.0), PyInstaller bootloader (GPL-2.0+ with bootloader exception), pydantic-monty (code mode's script sandbox: MIT; its worker `monty.exe` MIT AND Python-2.0.1 AND Apache-2.0, shipped beside orrunfx.exe; added Dec 18) | 5 |
-| **Not free, accepted with a note** | warp-lang's NVIDIA parts | 1 |
 
 ### Findings and what was done
 
-1. **Warp links NVIDIA's non-free CUDA libraries.** The `warp-lang` wheel is Apache-2.0, but its native library
-   statically links NVRTC, libmathdx and CUDA runtime parts, which NVIDIA licenses under its own EULA
-   (redistributable, not free; the texts are in the wheel's `licenses/` folder and in the notices). Shipping
-   GPL code combined with them needs a permission from the GPL code's copyright holders; reading them as a GPL
-   "System Library" is a weak argument. **Decided (owner, Dec 14, with the original author's agreement):** add
-   the section 7 permission in `LICENSE-CUDA-EXCEPTION.txt` (the FSF's template wording for linking exceptions).
-2. **GPL-only libraries cannot share a process with those NVIDIA parts.** Our permission covers only our code.
+1. **NVIDIA's non-free CUDA libraries no longer ship.** They came in with NVIDIA Warp, which left the app in December 2026.
+   The section 7 permission of `LICENSE-CUDA-EXCEPTION.txt` (owner, Dec 14, with the original author's agreement) stays: it
+   lets anyone run the app beside a CUDA build of PyTorch, which some optional tools bring along.
+2. **GPL-only libraries stay out of a process with such parts.** Our permission covers only our code.
    pedalboard (Spotify, bundles JUCE; GPL-3.0-only) and Praat (praat-parselmouth; GPL-3.0-or-later) are used by
-   the creature voice effects. **Done:** voice FX runs in its own process (`orrunfx.exe --voicefx`,
-   `src/orrunfx/audio/voice/fxworker.py`). `fx.apply` hands the take over whenever Warp is loaded,
-   the voice FX process refuses to import Warp, and pedalboard/Praat refuse to load in a process that
-   has Warp. The app self-test (`voice_fx`) and `tests/audio/voice/test_fx_isolation.py` check it.
+   the creature voice effects, which run in their own process (`orrunfx.exe --voicefx`,
+   `src/orrunfx/audio/voice/fxworker.py`). That process refuses to import PyTorch, and pedalboard and Praat refuse to load
+   beside it. The app self-test (`voice_fx`) and `tests/audio/voice/test_fx_isolation.py` check it.
 3. **Qt (LGPL-3.0).** PySide6 is taken under LGPL-3.0. Qt stays separate DLLs in the app folder, unmodified,
    so users can replace them (LGPL-3 section 4). The notices carry the LGPL text, where Qt's source is and the
    list of Qt's own third-party parts. PySide6's wheel ships no licence file, so the standard LGPL-3.0 text from

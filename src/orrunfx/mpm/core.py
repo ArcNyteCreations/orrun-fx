@@ -2,7 +2,7 @@
 """The MPM solver on the sims' Vulkan device (``simkit/shaders/mpm.slang``): particle and grid buffers, one
 recorded call (colliders' BVH, a copy of the particles, K substeps) replayed with ``simkit.vkreplay``.
 
-No Warp in here: the adapter (``solvers/mpm.py``) moves colliders in and reaction impulses out as numpy, a few
+The adapter (``solvers/mpm.py``) moves colliders in and reaction impulses out as numpy, a few
 kilobytes per handover. Every result repeats bit for bit on the same GPU (fixed-point scatter; the block pool's
 slot order never reaches a number).
 

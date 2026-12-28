@@ -49,7 +49,7 @@ the phase plan: [PYRO.md](PYRO.md). Next: combustion, then coupling, preset node
 
 ## Phase 4: Liquids, grains and scale
 
-- FLIP/APIC in Warp, then Adaptive Phase-Field-FLIP for spray and air; MPM Lite for sand, snow and mud.
+- FLIP/APIC, then Adaptive Phase-Field-FLIP for spray and air; MPM Lite for sand, snow and mud.
 - MPM as the shared medium where materials mix.
 - CPU and tiled paths (MSBG) for shots beyond 24 GB GPU memory.
 
@@ -60,7 +60,7 @@ the phase plan: [PYRO.md](PYRO.md). Next: combustion, then coupling, preset node
 - Storm: large-scale wind fields, rain particles, cloud volumes.
 - Lightning: procedural branching bolts with emission and flash lighting.
 - **Spell preset library:** ready-made node networks for common magic and VFX effects, built from the solvers above.
-- Differentiable art direction (`optimize_params`) using Warp autodiff.
+- Differentiable art direction (`optimize_params`) using autodiff.
 
 **Gate:** the full Orrun crash shot: impact, fire, smoke, storm and lightning, rendered in Cycles.
 
@@ -76,7 +76,7 @@ Space shots (nebulae, planets, star fields) are mostly volumes and lights, so th
 
 ## Physical sound track (approved December 2026)
 
-Sims make their own sound: modal synthesis (finite elements in Warp) driven by contacts recorded every substep, rendered on the GPU into 48 kHz stems per object. Free and open dependencies only. Details: [SOUND.md](SOUND.md) and the [design doc](https://claude.ai/artifact/8qxtN4HwM9yh4A5bav3ADc).
+Sims make their own sound: modal synthesis (finite elements) driven by contacts recorded every substep, rendered on the GPU into 48 kHz stems per object. Free and open dependencies only. Details: [SOUND.md](SOUND.md) and the [design doc](https://claude.ai/artifact/8qxtN4HwM9yh4A5bav3ADc).
 
 1. **Rigid impacts (built):** acoustic material library, tet meshes, quadratic-element modes (bar and plate pitches within 1.5% of theory), sub-sample impulse events shared with the foley tools, GPU modal synthesis, stems and REAPER/CSV markers, MCP group `sound`, sound gate (five materials). **Gate:** pitches within 2% of textbook values, hits within one or two samples of contact time, and Tora approves the gate stems by ear.
 2. **Clicks, floor, friction, tuning tools (built):** loss factors so wood knocks and metal rings, contact damping, the contact click (acceleration noise), a floor that thuds, slide and roll sound, a preview room, tools that fit a material's damping from real recordings, and a one-at-a-time gate. Fracture bursts wait for the destruction solver.
@@ -121,9 +121,9 @@ Also approved (proposed by Claude):
 
 Orrastra installs and runs like any Windows program: an installer, a Start menu entry, a desktop icon, double-click to open `.orrun` scene files. Users never see Python.
 
-- **Bundling:** the app ships with its own embedded Python, Warp, Newton and Qt, built into a native `orrunfx.exe` (Nuitka, with PyInstaller as the fallback). No separate Python install needed.
+- **Bundling:** the app ships with its own embedded Python and Qt, built into a native `orrunfx.exe` (Nuitka, with PyInstaller as the fallback). No separate Python install needed.
 - **Installer:** a signed Windows installer (Inno Setup first, MSIX later) that adds Start menu and desktop shortcuts, the `.orrun` file association and an uninstaller.
-- **GPU:** uses the NVIDIA driver already on the PC; no CUDA toolkit install needed. A clear message if no RTX card is found, then CPU mode.
+- **GPU:** uses the graphics driver already on the PC (Vulkan); nothing else to install. A clear message if no card is found.
 - **Updates:** versioned releases on GitHub with an in-app "new version available" check.
 - **Outside tools and models:** one list ([COMPONENTS.md](COMPONENTS.md)) drives the installer (ships what licences allow), a Components window with a progress bar per download (opens on first run and from Help), and a drift test that fails when code downloads something the list does not name. **Done** for Steam Audio, uv, Blender, the typefaces and the film audio models (hidden while that work is paused). ComfyUI and the SDXL painting set were dropped before 0.1 (the AI painter will run inside Orrastra). Next: installing the InsideOut extension into Blender from the same window.
 - **From phase 1:** every merged PR builds an installer in CI, so the app is always installable and packaging problems surface early, not at the end. **Done:** see [WINDOWS_APP.md](WINDOWS_APP.md); PyInstaller first, Nuitka and signing later.

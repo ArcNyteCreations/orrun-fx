@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Hair H2: the fibre solver (Warp, CPU here; the 20k-guide speed check runs in GPU CI)."""
+"""Hair H2: the fibre solver (the 20k-guide speed check runs in GPU CI)."""
 
 import numpy as np
 import pytest

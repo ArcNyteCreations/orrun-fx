@@ -13,9 +13,9 @@ from pitch: a large creature is lower *and* has a longer tract. Three engines, b
 
 ``pedalboard`` (Spotify, GPL-3) adds the rest (filters, saturation, compression, chorus, a sub-octave layer for weight).
 
-pedalboard and Praat are GPL-only, and Warp's native library carries NVIDIA parts under NVIDIA's licence, so the
-two never share a process (docs/LICENSING.md): when Warp or Newton is loaded, ``apply`` runs the chain in a
-voice FX process of its own (fxworker.py), which refuses to import them.
+pedalboard and Praat are GPL-only, and PyTorch's CUDA builds carry NVIDIA parts under NVIDIA's licence, so the
+two never share a process (docs/LICENSING.md): ``apply`` runs the chain in a voice FX process of its own (fxworker.py),
+which refuses to import PyTorch.
 
 A chain is plain JSON, so a character's voice lives in the film folder, not in code::
 

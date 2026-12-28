@@ -90,7 +90,7 @@ def test_fire_with_turbulence_and_a_box_source_matches_warp():
 
 @pytest.mark.parametrize(("name", "closed", "wind"), [("closed_walls", ALL & ~HI_Z, (0.0, 0.0, 0.0)), ("wind", LO_Z, (0.4, 0.0, 0.0))])
 def test_walls_and_wind_match_warp(name, closed, wind, gas_runner):
-    # A box closed on every side with wind blowing into the walls has no solution (the Warp twin's pressure solve
+    # A box closed on every side with wind blowing into the walls has no solution (the old solver's pressure solve
     # stalls too), so walls and wind are two cases: closed except the top, then floor only with a cross wind.
     st = GasSettings(lo=(-0.3, -0.3, 0), hi=(0.3, 0.3, 0.6), dx=0.03, closed=closed, scalar_advection="conservative",
                      wind=wind)

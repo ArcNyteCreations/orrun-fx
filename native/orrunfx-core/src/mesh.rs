@@ -391,10 +391,16 @@ impl Mesh {
         let mut tn = 0.0f64;
         let mut tf = tmax;
         for k in 0..3 {
+            if inv[k].is_infinite() {
+                // along the slab, its planes included: one plane alone would give 0 * inf
+                if o[k] < lo[k] || o[k] > hi[k] {
+                    return f64::INFINITY;
+                }
+                continue;
+            }
             let t0 = (lo[k] - o[k]) * inv[k];
             let t1 = (hi[k] - o[k]) * inv[k];
             let (a, b) = if t0 <= t1 { (t0, t1) } else { (t1, t0) };
-            // NaN (0 * inf: the ray lies in a slab plane) keeps the slab open
             if a > tn {
                 tn = a;
             }
@@ -650,5 +656,19 @@ mod tests {
         assert!((th - 1.0).abs() < 1e-12 && ti < 2 && u >= 0.0 && v >= 0.0);
         assert!(m.ray([0.25, 0.5, -1.0], [0.0, 0.0, -1.0], 10.0).is_none());
         assert!(m.ray([0.25, 0.5, -1.0], [0.0, 0.0, 1.0], 0.5).is_none());
+    }
+
+    #[test]
+    fn a_ray_through_a_corner_or_along_a_side_still_meets_the_mesh() {
+        let m = cube();
+        for x in [0.0, 0.5, 1.0] {
+            for y in [0.0, 0.5, 1.0] {
+                let (t, _, _, _) = m.ray([x, y, -1.0], [0.0, 0.0, 1.0], 10.0).unwrap();
+                assert!((t - 1.0).abs() < 1e-12);
+                let (t, _, _, _) = m.ray([x, y, 3.0], [0.0, 0.0, -1.0], 10.0).unwrap();
+                assert!((t - 2.0).abs() < 1e-12);
+            }
+        }
+        assert!(m.ray([1.1, 0.5, -1.0], [0.0, 0.0, 1.0], 10.0).is_none());
     }
 }

@@ -159,7 +159,7 @@ changes the UI.
 | **F5 Splat output** | Field to Splats node on top of the crease-aware surfel export (`model_to_splats`): colour and roughness per `shape`, splats written for the splat pipeline and the renderer. | A filleted part renders as splats with edges as sharp as the mesh at the same pixel size. |
 | **F6 Clean topology** (built, see "F6" below) | Well-made quad meshes from a field, for animation, UVs and hand editing, not a dense triangle soup. A cross field (the directions quads should follow) comes from the field itself: exact principal curvature directions from its second derivatives, snapped to sharp edges and to the boundaries between `shape` regions, which the field knows exactly. Quads are then laid out along that cross field (field-aligned parametrisation, after Instant Meshes, BSD-3, and QuadriFlow, MIT; our own code, checked against theirs as a baseline), vertices are projected back onto the exact surface, and sharp edges and seams become edge loops. Controls: target face count or edge length, density by curvature, loops kept around chosen shapes (holes, bolts). UV seams placed on sharp edges and shape boundaries, then unwrapped. | On the gate set (filleted hull with bores, L bracket with chamfers, pod hatch with panel lines, a revolved knob): at least 95% quads and 90% of vertices with four edges; at least 98% of every sharp edge's length lies on mesh edges; distance to the true surface under 0.2% of the part's size (95th percentile); 95% of quad corners between 60° and 120°; no flipped or degenerate faces; UV stretch within 10% for 95% of the area; and a 5,000-quad result from a 400-cell field in under 30 s using under 2 GB. Blender's QuadriFlow remesher and Instant Meshes run on the same set as references. |
 | **F6b Regular quads** | F6 kept, made as regular as QuadriFlow on smooth and flat areas: singularities placed on caps and round bores, whole-number edge counts between parallel creases, 3/5 pairs cancelled off creases (see "F6" below). | Valence 4 at least 97% on all four gate parts (knob 96%); no 3/5 pair on a flat face; a full loop round every bore; one singular point at most at a cap centre; corners 60-120 at 98%; no triangles; F6's sharp, distance, flip, closedness and time lines kept. |
-| **F7 Scale and quality** | Narrow-band meshing on the GPU (Warp, reusing `model/gpu.py`); adaptive cells (fewer faces on flat areas); split vertices in cells crossed twice (thin walls); mesh to field (import a model and keep editing it with fields); crack fields for glass (curved conchoidal shards), concrete and stone, and shards colliding by their own fields instead of convex hulls. | Hero mesh at 1024 effective cells under 5 s on the 4090 in under 4 GB of GPU memory; cloth drapes over a field with no mesh in between. |
+| **F7 Scale and quality** | Narrow-band meshing in the compiled core; adaptive cells (fewer faces on flat areas); split vertices in cells crossed twice (thin walls); mesh to field (import a model and keep editing it with fields); crack fields for glass (curved conchoidal shards), concrete and stone, and shards colliding by their own fields instead of convex hulls. | Hero mesh at 1024 effective cells under 5 s on the 4090 in under 4 GB of GPU memory; cloth drapes over a field with no mesh in between. |
 
 ### Fields and the brick store (unified field U1)
 
@@ -383,7 +383,7 @@ tests/unified/test_quadmesh.py, `python -m orrunfx.unified.quadmesh` writes docs
   size: a conformal scale field (the harmonic partner of the cross field's angle), so rings of quads round a
   revolve keep their count instead of growing a seam of 3/5 vertices; `conformal` 0 turns it off.
 - Positions: 4-PoSy lattice on a cluster hierarchy, coarse to fine, crease vertices held on lattice lines through
-  the crease; the sweep runs as a Warp kernel (CPU here, same float64 order as the numpy reference, tested equal).
+  the crease; the sweep runs in the compiled core (same float64 order as the numpy reference, tested equal).
 - Extraction and cleanup: lattice graph, faces by angular walk, doublets and odd faces merged, leftover triangles
   paired by walking quad strips to each other, flipped and needle faces collapsed, then tangential relaxation with
   Newton projection onto the exact surface and crease snapping. Layout `auto` uses half the vertices and one
@@ -455,7 +455,7 @@ hull bores and flat sides, hatch panel-line crossing.
   (brick-grid lines about 16 across, sharp creases where edge planes meet, outlines, on up to 4 layers); X-ray
   (every layer, see-through); and Lit (the film's key light, sky and shadow map, and the shadow map's depth pass).
   Picking and the groom skin march the same bricks on the CPU (`ray_hit`). The mesher (`fields/mesh.py`) runs only
-  for export: Field to Mesh, Blender, USD. Rendered is Orrastra Render's Warp view (FR5). Tests: the packed textures
+  for export: Field to Mesh, Blender, USD. Rendered is Orrastra Render's own view (FR5). Tests: the packed textures
   read like the store; the traced pixels match the CPU march (IoU > 0.97); with the mesher patched to raise,
   every view mode draws cage, surface pattern, damage and scatter recipes. Still to do: per-part material
   colours in Solid (the old mesh coloured faces by Field Material) and the Inside rings on cut faces.
@@ -613,7 +613,7 @@ Plan and acceptance: docs/plans/modeling-build.md. Every op below keeps the fiel
 `seam` on Field Boolean: sharp, round, chamfer, smooth (as before) and the hg_sdf modes **columns** (round flutes
 along the seam), **stairs** (flat steps), **pipe** (a tube along the seam), **engrave** (a V cut), **groove** (a
 channel) and **tongue** (a raised rib); `radius` sizes them, `steps` (default 4) counts columns and stairs. numpy
-(`fields/core/sdf.py`), Warp and the Rust core agree within 1e-5 m (`tests/unified/test_combine_modes.py`).
+(`fields/core/sdf.py`) and the Rust core agree within 1e-5 m (`tests/unified/test_combine_modes.py`).
 
 ### Deforms
 
@@ -630,7 +630,6 @@ local stretch, so it stays a bound. Nodes (`core/deform_nodes.py`):
 | Field Curve Deform | bend a field along a Field Spline (docs/CURVES.md) |
 
 The compiled core evaluates these, sweeps, welds and NURBS surfaces (docs/NATIVE_CORE.md); numpy stays the reference.
-The Warp evaluator still falls back to numpy for them.
 
 ### Field Filter and field health
 

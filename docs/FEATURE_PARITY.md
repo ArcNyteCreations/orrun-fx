@@ -27,7 +27,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Procedural node graph with lazy cooking | Every step is a node; only dirty nodes re-cook | **Covered** (core cook engine) | 1 |
 | Attributes on points, prims, vertices, detail | Any data on any element, flowing between nodes | **Covered**: typed point / vertex / prim / detail attributes ([GEOMETRY.md](GEOMETRY.md)) | 2 |
 | Groups | Named subsets of points or prims used by any node | **Covered**: point, vertex and prim groups; numbers and `!name` in group fields | 2 |
-| Wrangles (VEX snippets) | Write a few lines of code per point inside a node | **Better**: Warp kernel wrangle node, compiled to GPU, plus "describe it in words" so an agent writes the kernel | 2 |
+| Wrangles (VEX snippets) | Write a few lines of code per point inside a node | **Better**: a wrangle node compiled for the GPU, plus "describe it in words" so an agent writes the kernel | 2 |
 | VOPs (visual programming) | Node-based version of wrangles | **Add** later; agents and wrangles cover most use first | 4 |
 | For-each loops and compile blocks | Run a sub-network per piece, fast | **Add**: for-each subnet node | 2 |
 | Subnets and Digital Assets (HDAs) | Package a network as one reusable node with its own UI | **Covered**: assets with promoted parameters, versions with upgrade, help text, shareable `.orrunasset` files and stored in each scene ([ASSETS.md](ASSETS.md)). Custom parameter layouts and editing an asset in place come next | 2 to 3 |
@@ -100,7 +100,7 @@ Versions checked: Houdini 22 (July 2026) and 21, Nuke 17.1 (August 2026), Blende
 | Pyro Burst and Trail presets, Thruster (H21) | Ready-made explosions, trails, rocket exhaust | **Covered** by the preset library; **Add** thruster preset for the pod | 3, 5 |
 | Upres and ML upres (ML Smoke, ML Fire, H21) | Add detail to a low-res sim | **Add**: wavelet / flow-map upres first, learned upres later | 3, 5 |
 | Pyro Bake Volume (shading prep) | Turn sim fields into render-ready density, emission | **Add** | 3 |
-| GPU Pyro in Copernicus (H22) | Fast 2D/3D GPU pyro | **Better**: our pyro is GPU from the start (Warp), with flow-map advection for longer-lived detail | 3 |
+| GPU Pyro in Copernicus (H22) | Fast 2D/3D GPU pyro | **Better**: our pyro is GPU from the start (Slang), with flow-map advection for longer-lived detail | 3 |
 | Minimal OpenCL / gas microsolvers | Build your own solver from small steps | **Add**: "gas" building-block nodes (advect, project, diffuse, buoyancy) for custom effects such as spells | 3 |
 | Collision with moving geometry | Smoke flows around moving bodies | **Covered**: smoke samples collider velocity | 3 |
 | Volume compression (Zibra, H21) | Shrink VDB caches | **Add**: NanoVDB quantization and lossy compression option | 3 |

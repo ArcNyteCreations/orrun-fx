@@ -90,14 +90,14 @@ Remove-Item Env:ORRUNFX_SELFTEST_FRAMES
 Row "self-test passed" ([bool]$r.ok) "version $($r.version)"
 $bundled = @("steam-audio", "uv") | Where-Object { $r.checks.components.result.$_.where -ne "bundled" }
 Row "installer shipped Steam Audio and uv" ($bundled.Count -eq 0) "$($bundled -join ', ')"
-foreach ($c in "components", "warp", "simulate", "render", "window", "voice_fx", "self_contained") { Row "check $c" ([bool]$r.checks.$c.ok) "" }
+foreach ($c in "components", "simulate", "render", "window", "voice_fx", "self_contained") { Row "check $c" ([bool]$r.checks.$c.ok) "" }
 Row "starter scene played $Frames frames on the CPU" ([int]$r.checks.simulate.result.frame -ge $Frames) "frame $($r.checks.simulate.result.frame) $($r.checks.simulate.result.skipped) $($r.checks.simulate.error)"
 Row "voice FX ran in its own process" ([bool]$r.checks.voice_fx.result.isolated) "engine $($r.checks.voice_fx.result.engine)"
 $pc = ($r.checks.window.result.pc_checks | ForEach-Object { $_ -join ": " }) -join " / "
-if ($r.checks.warp.result.cuda) {
-    Row "start screen names the GPU" ($pc -match "GPU: ") $pc
+if ($r.checks.window.result.graphics.kind -eq "vulkan") {
+    Row "start screen names the GPU" ($pc -match "Graphics: ") $pc
 } else {
-    Row "start screen explains the missing GPU" ($pc -match "No CUDA GPU. You can carry on") $pc
+    Row "start screen explains the missing GPU" ($pc -match "No Vulkan GPU. You can carry on") $pc
 }
 $offered = @($r.checks.components.result.PSObject.Properties.Name)
 $shown = @($r.hidden_components | Where-Object { $offered -contains $_ })

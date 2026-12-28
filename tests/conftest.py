@@ -73,7 +73,7 @@ def gas_runner(vulkan):
 
 def pytest_addoption(parser):
     parser.addoption("--nightly", action="store_true", help="run heavy nightly tests (soak, huge scenes, agent)")
-    parser.addoption("--gpu", action="store_true", help="run CUDA-only tests")
+    parser.addoption("--gpu", action="store_true", help="run tests that need a graphics card")
     parser.addoption("--update-goldens", action="store_true", help="rewrite golden images from this run")
 
 

@@ -12,8 +12,7 @@ ground plane (z = 0, when a body asks for it and there is no tank), and the coup
 - anim -> liquid, field -> liquid, character -> liquid, one way: animated boxes, field parts (as bricks) and
   characters' skin push the water.
 
-Called once per coupling handover; each call takes the substeps its CFL limit needs. Nothing here is Warp but the
-force batches handed back.
+Called once per coupling handover; each call takes the substeps its CFL limit needs.
 """
 
 from __future__ import annotations

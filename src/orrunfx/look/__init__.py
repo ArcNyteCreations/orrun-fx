@@ -2,7 +2,7 @@
 
 The Lit viewport, the Cycles export and Orrastra Render all read the same definitions, so a scene looks the
 same in each of them (the EEVEE-versus-Cycles mismatch is what this avoids). Plain data only: dataclasses,
-tuples and JSON, with no GL, Warp, Blender or experimental imports, so any of them can depend on it.
+tuples and JSON, with no GL, Blender or experimental imports, so any of them can depend on it.
 
 Names follow Blender's Principled BSDF (v2, Blender 4 and later) so the Cycles export is one to one:
 ``base_color`` is the "Base Color" input, ``subsurface_radius`` is "Subsurface Radius", and so on. Units are

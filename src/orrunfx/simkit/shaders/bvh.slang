@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Bounding volume hierarchies for the sims (Warp's wp.Bvh / wp.Mesh queries): a linear BVH (Karras 2012) built
+// Bounding volume hierarchies for the sims: a linear BVH (Karras 2012) built
 // and refitted on the GPU by bvh_build.slang (simkit.prims.Bvh / Mesh), deterministic (integer sort, exact
 // min/max). Queries, ported from warp/native/bvh.h, mesh.h, intersect.h (Apache-2.0, NVIDIA):
 //     BvhQuery q = bvh_query_aabb(bvh, lo, hi); int k; while (q.next(k)) { ... }   // candidate set, any order
@@ -201,11 +201,11 @@ public struct MeshPointHit
 {
     public bool hit;
     public int face;
-    public float u, v;     // barycentrics of vertices 0 and 1 (Warp's convention)
+    public float u, v;     // barycentrics of vertices 0 and 1
     public float sign;     // +1 outside, -1 inside (sign_normal only)
 };
 
-// closest point within max_dist (wp.mesh_query_point_no_sign)
+// closest point within max_dist
 public MeshPointHit mesh_query_point_no_sign(Mesh m, float3 point, float max_dist)
 {
     MeshPointHit r;
@@ -253,7 +253,7 @@ public MeshPointHit mesh_query_point_no_sign(Mesh m, float3 point, float max_dis
 float3 safe_normalize(float3 a) { float l = length(a); return l > 0.0 ? a / l : float3(0.0); }
 
 // closest point within max_dist, inside/outside from the angle-weighted pseudo-normal of the closest feature
-// (wp.mesh_query_point_sign_normal; ``epsilon`` relative to the average edge length)
+// (``epsilon`` relative to the average edge length)
 public MeshPointHit mesh_query_point_sign_normal(Mesh m, float3 point, float max_dist, float epsilon = 1e-3)
 {
     MeshPointHit r;
@@ -357,7 +357,7 @@ float ray_box(float3 o, float3 rcp, float3 lo, float3 hi, float tmax)
     return a <= b ? a : -1.0;
 }
 
-// first hit along start + t dir, t in [0, max_t) (wp.mesh_query_ray)
+// first hit along start + t dir, t in [0, max_t)
 public MeshRayHit mesh_query_ray(Mesh m, float3 start, float3 dir, float max_t)
 {
     MeshRayHit r;

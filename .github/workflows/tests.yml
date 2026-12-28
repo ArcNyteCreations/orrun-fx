@@ -307,14 +307,6 @@ jobs:
       - name: PyTorch, CPU build (only the drape network's training tests use it; the app never does)
         if: needs.where.outputs.code == 'true'
         run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - name: Warp kernel cache
-        # compiled CPU kernels; Warp keys every module by its source hash, so stale entries are never used
-        if: needs.where.outputs.code == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: ${{ runner.temp }}/warp-cache
-          key: warp-${{ runner.os }}-py${{ matrix.python }}-${{ hashFiles('src/**/*.py', 'pyproject.toml') }}
-          restore-keys: warp-${{ runner.os }}-py${{ matrix.python }}-
       - name: Which processor this machine has (Mesa's compiled code only fits the type it was made on)
         id: machine
         if: env.RUN_TESTS == 'true'
@@ -355,7 +347,6 @@ jobs:
         # living workers' coverage files ("no such table: context", 13,544 errors on 2026-12-24).
         if: env.RUN_TESTS == 'true'
         env:
-          WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
           COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-append --cov-report={0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
           # main's 3.13 run records every test's time for the PR tier's map (below)
           ORRUNFX_DURATIONS_OUT: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
@@ -386,7 +377,6 @@ jobs:
         # not on PRs or the merge queue: speed limits only warn there, so the run proved nothing (nightly enforces them)
         if: env.RUN_TESTS == 'true' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)
         env:
-          WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
           ORRUNFX_DURATIONS_OUT: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
           COV: ${{ matrix.python == '3.13' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name) && format('--cov=orrunfx --cov-append --cov-report={0}', github.ref == 'refs/heads/main' && ' --cov-context=test' || '') || '' }}
         # exit 5 = no test in the selection is a timing test
@@ -396,7 +386,6 @@ jobs:
         # these ran in a job of their own until 2026-12-26, beside main jobs without the core
         if: env.RUN_TESTS == 'true' && github.event_name == 'merge_group' && needs.where.outputs.nativecore == 'true'
         env:
-          WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
         run: python -m pytest -q $PYTEST_CI -m serial tests/core tests/test_scene.py tests/sculpt tests/app/test_sculpt_mode.py tests/app/test_modeling_modes.py tests/interchange tests/terrain tests/rocks || { rc=$?; [ $rc = 5 ] || exit $rc; }
         shell: bash
       - name: Where a test process hung or crashed (its last test and every thread's stack)
@@ -543,13 +532,6 @@ jobs:
           path: .shader-cache
           key: shaders-v2-${{ runner.os }}--read
           restore-keys: shaders-v2-${{ runner.os }}-
-      - name: Warp kernel cache
-        if: needs.where.outputs.code == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: ${{ runner.temp }}/warp-cache
-          key: warp-${{ runner.os }}-py${{ matrix.python }}-${{ hashFiles('src/**/*.py', 'pyproject.toml') }}
-          restore-keys: warp-${{ runner.os }}-py${{ matrix.python }}-
       - name: Hide Vulkan as well as CUDA, fewer workers (PC runner)
         # NVIDIA's Windows driver crashes a process that opens a Vulkan device while CUDA is hidden, as the test steps
         # below hide it (issue 665). With a missing driver file those tests skip, as on GitHub's Windows machines.
@@ -573,7 +555,6 @@ jobs:
       - name: Tests, UI tests and phase-1 gate (CPU, in parallel)
         if: env.RUN_TESTS == 'true'
         env:
-          WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
           ORRUNFX_DURATIONS_OUT: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
           # CPU check: on the PC hide the RTX 4090, so xdist workers don't each open a CUDA context
           # beside the GPU runner's job, and the PC runs the same CPU paths as GitHub's Windows machines.
@@ -584,7 +565,6 @@ jobs:
       - name: Timing-sensitive tests (alone, so other tests cannot slow them)
         if: env.RUN_TESTS == 'true' && !contains(fromJSON('["pull_request", "merge_group"]'), github.event_name)  # PRs, queue: limits only warn
         env:
-          WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
           ORRUNFX_DURATIONS_OUT: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && github.ref == 'refs/heads/main' && matrix.python == '3.13' && format('{0}/durations', runner.temp) || '' }}
           CUDA_VISIBLE_DEVICES: ${{ runner.environment == 'self-hosted' && '-1' || '' }}
           QUICK: ${{ github.event_name == 'pull_request' && 'not slow and ' || '' }}
@@ -593,7 +573,6 @@ jobs:
         # these ran in a job of their own until 2026-12-26, beside main jobs without the core
         if: env.RUN_TESTS == 'true' && github.event_name == 'merge_group' && needs.where.outputs.nativecore == 'true'
         env:
-          WARP_CACHE_PATH: ${{ runner.temp }}/warp-cache
           CUDA_VISIBLE_DEVICES: ${{ runner.environment == 'self-hosted' && '-1' || '' }}
           QUICK: ${{ github.event_name == 'pull_request' && 'not slow and ' || '' }}
         run: python -m pytest -q $PYTEST_CI -m "${QUICK}serial" tests/core tests/test_scene.py tests/sculpt tests/app/test_sculpt_mode.py tests/app/test_modeling_modes.py tests/interchange tests/terrain tests/rocks || { rc=$?; [ $rc = 5 ] || exit $rc; }

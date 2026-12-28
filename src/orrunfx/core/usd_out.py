@@ -6,7 +6,7 @@ writes the file: text for .usda, the binary crate format for .usdc and .usd. A 2
 60 ms as text and 5 ms as .usdc, against about 380 ms for Python f-strings (B44).
 
 Types are named as in a .usda file ("point3f[]", "uniform token", "quatf"...). Quaternions are passed as
-(x, y, z, w), the order Warp and our arrays use; USD's own text shows them as (w, x, y, z).
+(x, y, z, w), the order our arrays use; USD's own text shows them as (w, x, y, z).
 """
 
 from __future__ import annotations

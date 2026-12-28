@@ -13,7 +13,7 @@ Coupling (rules added by Simulation unless the scene says otherwise):
 The tank is five static boxes; without one, the ground (z = 0) holds the material when the domain says so.
 
 Called once per coupling handover (``substeps`` = the others' count, set by Simulation); each call takes the
-substeps the explicit limit needs (orrunfx.mpm.core). Nothing here is Warp but the force batches handed back.
+substeps the explicit limit needs (orrunfx.mpm.core).
 """
 
 from __future__ import annotations
@@ -525,7 +525,7 @@ class MpmSolver:
                 "pool_grows": int(c.grows)}
 
     def state_arrays(self) -> list:
-        return []  # not Warp: unstable_solvers reads nonfinite() instead
+        return []  # unstable_solvers reads nonfinite() instead
 
     def nonfinite(self) -> int:
         x = self.c.read("x")

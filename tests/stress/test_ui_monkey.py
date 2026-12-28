@@ -656,7 +656,7 @@ def a_window(r, w):
         if pick == "reset":
             p.reset_all()
         else:
-            key = r.choice([k for k in p.settings if k not in ("paths.autosave", "paths.logs", "system.device",
+            key = r.choice([k for k in p.settings if k not in ("paths.autosave", "paths.logs",
                                                                 "theme.colours", "components.home", "save.auto_save")])
             s = p.setting(key)
             if s.kind == "bool":

@@ -7,7 +7,6 @@
    -9.81
   ],
   "seed": 0,
-  "device": null,
   "repeatable": false,
   "sleep": true,
   "rigid_substeps": 0,

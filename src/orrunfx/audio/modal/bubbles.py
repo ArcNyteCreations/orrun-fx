@@ -6,14 +6,14 @@ Minnaert frequency (about 3.3 kHz x mm / r) for a few milliseconds, and its pitc
 rises a little as it nears the surface. A pour, a splash or a drip is thousands of
 them.
 
-1. :class:`BubbleRecorder` reads the fluid particles once per frame (a Warp kernel over
-   the solver's own neighbour grid) and scores each one for trapped air in the style of
+1. :class:`BubbleRecorder` reads the fluid particles once per frame (with the
+   compiled core's neighbour grid) and scores each one for trapped air in the style of
    Ihmsen et al. 2012: neighbours rushing towards each other (folding water) and fast
    moving water near the surface trap air. Scores become a bubble count per frame.
 2. Each new bubble gets a radius from the power law measured under breaking waves
    (Deane and Stokes 2002: r^-3/2 below the 1 mm Hinze scale, r^-10/3 above), a random
    time within the frame, and a position.
-3. :func:`render_bubbles` rings every bubble in a Warp kernel: Minnaert pitch with the
+3. :func:`render_bubbles` rings every bubble in the compiled core: Minnaert pitch with the
    surface-tension correction, damping from van den Doel 2005, a rising chirp, and a
    level from the bubble's volume pulsation.
 
