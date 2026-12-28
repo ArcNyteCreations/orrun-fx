@@ -40,10 +40,6 @@ class Settings:
     gravity: Vec3 = (0.0, 0.0, -9.81)  # Z up, metres
     seed: int = 0
     device: str | None = None  # None = best available ("cuda:0" on RTX, else "cpu")
-    # cloth solver: "zozo" (ZOZO contact solver, the hero backend), "vbd" (Newton VBD, fast, two-way with
-    # rigid bodies) or "auto" (ZOZO when it is installed and the scene suits it, else VBD)
-    # Per contact group (cloth/groups.py): a pin on an item or this scene-wide setting forces a tier, "auto" picks.
-    cloth_backend: str = "auto"
     # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
     # on the GPU while working. See core/determinism.py.
     repeatable: bool = False
@@ -222,6 +218,8 @@ class Panel:
     row around the body's parts instead, as for trousers (see ``pattern.arrange``).
     ``spine`` (each: v, x, y, z) rolls the panel around a bent tube of ``wrap_radius`` whose centre line
     goes through those points, as for a sleeve on an arm bent at the elbow (``pattern.spine_points``).
+    ``wide`` (each: v, times) starts the rows of a rolled panel that many times wider than they are cut, so that
+    it goes nearly all round what is worn under it; sewing draws it in.
     ``path`` (world x, y points) lays every row along that line by arc length from the outline's
     leftmost u instead, keeping the height ``place`` gives: a belt that winds round and overlaps itself.
     ``holes`` (each: u, v, size) punches square holes through the panel, as a belt's for a buckle's prong.
@@ -234,7 +232,7 @@ class Panel:
     ``width`` across and ``length`` along v, and sew its sides shut: a fitted waist with no seam there.
     ``folds`` (each: u0, v0, u1, v1, angle) are straight internal lines the mesh follows, with the panel
     resting folded along them by ``angle`` degrees (the part left of the line, looking from (u0, v0) to
-    (u1, v1), turns towards the panel's local +z): a turned-back cuff, a lapel, a pressed crease (ZOZO).
+    (u1, v1), turns towards the panel's local +z): a turned-back cuff, a lapel, a pressed crease.
     ``layer`` overrides its garment's layer for this panel alone, as for a patch pocket over a front.
     """
 
@@ -248,6 +246,7 @@ class Panel:
     cone_apex: float | None = None
     rings: list[tuple[float, ...]] | None = None
     spine: list[tuple[float, float, float, float]] | None = None
+    wide: list[tuple[float, float]] | None = None
     path: list[tuple[float, float]] | None = None
     holes: list[tuple[float, float, float]] | None = None  # (u, v, size): square holes, e.g. for a prong
     curves: list[tuple[float, float, float, float, float]] | None = None  # (edge, c1u, c1v, c2u, c2v): Bézier edges
@@ -334,7 +333,7 @@ class Tack:
 
     a: str
     b: str
-    stiffness: float = 2.0e3  # N/m while sewing (VBD); ZOZO closes it like a seam
+    stiffness: float = 2.0e3  # N/m while sewing
 
 
 @dataclass
@@ -345,8 +344,6 @@ class Garment:
     resolution: float = 0.02  # target triangle edge length [m]
     sew_time: float = 0.5  # seconds at the start with frictionless contact so seams can close
     solver: str = "cloth"
-    pin: str = ""  # cloth solver for this item's whole contact group: vbd, zozo or nedo ("": auto, cloth/groups.py)
-    group: str = ""  # contact group name: items sharing one always share a solver ("": found from where they sit)
     # rest size factors reached by the end of sewing (Marvelous Designer's shrinkage): weft across
     # the pattern (u), warp along it (v). A belt cut loose enough to start clear of the layers
     # under it shrinks across to cinch them.
@@ -354,13 +351,13 @@ class Garment:
     shrink_warp: float = 1.0
     tacks: list[Tack] = field(default_factory=list)
     # inflation pressure [Pa] pushing every face outward (away from the garment's middle): a closed
-    # garment puffs up like a pillow or a puffer jacket's baffles (ZOZO only)
+    # garment puffs up like a pillow or a puffer jacket's baffles
     pressure: float = 0.0
     # layer order (Marvelous Designer's layers): 0 next to the body, higher numbers outside. A garment
     # starts clear of every lower layer under it (pushed out where its placement cut into one), and the
     # solver keeps the layers in order from there
     layer: int = 0
-    # cloth thickness the contact keeps around this garment [m] (ZOZO's contact offset): stacked layers
+    # cloth thickness the contact keeps around this garment [m] (the contact offset): stacked layers
     # sit this far apart, as thick wool over a shirt does. 0: the solver's thin default
     contact_offset: float = 0.0
     fasteners: list[Fastener] = field(default_factory=list)  # rivets, grommets, studs, spikes
@@ -372,6 +369,26 @@ class Garment:
     # real cloth, lower rips sooner, 0: never), and the names of boxes whose long edge cuts it, comma separated
     tear: float = 0.0
     cut_by: str = ""
+    # how a final render draws it (cloth/finish.py, format 62): Blender's Solidify
+    # (thickness [m], 0 = the fabric's own; offset -1 in to 1 out; rim = rolled hems) and Subdivision Surface, and the
+    # stitches' thread
+    solidify: bool = True
+    solid_thickness: float = 0.0
+    solid_offset: float = 0.0
+    solid_rim: bool = True
+    subdivisions: int = 2
+    render_stitches: bool = True
+    # drawn on the finished cloth: quilting {"spacing" [m], "pattern": channels}, and strips bound round edges
+    # [{"panel", "edge", "width" [m], "material"}]
+    quilt: dict | None = None
+    bindings: list[dict] = field(default_factory=list)
+    # what closes it (cloth/closures.py): [{"name", "kind": buttons ("fasteners": names) or zipper ("a", "a_edge", "b", "b_edge"),
+    # "opens", "closes": [from, to] seconds or None, "first": the end that opens first}]
+    closures: list[dict] = field(default_factory=list)
+    # how wide a strip along its closures is stiffened from inside, as tailors do with interfacing [m] (0 = none)
+    interfacing: float = 0.0
+    # the rings of a mail garment (cloth/mail.py): {"inner", "wire"} [m]; None = the ordinary ring
+    rings: dict | None = None
 
 
 @dataclass
@@ -391,8 +408,6 @@ class Strap:
     across: Vec3 | None = None  # default: horizontal, perpendicular to the strap
     resolution: float = 0.01
     solver: str = "cloth"
-    pin: str = ""  # cloth solver for this item's whole contact group: vbd, zozo or nedo ("": auto, cloth/groups.py)
-    group: str = ""  # contact group name: items sharing one always share a solver ("": found from where they sit)
     path: tuple[Vec3, ...] = ()
     holes: tuple[tuple[float, float], ...] = ()  # (distance from start, size): square holes on the centre line
     tear: float = 0.0  # as a garment's
@@ -424,8 +439,6 @@ class Hardware:
     density: float | None = None  # overrides the material's density [kg/m^3]
     velocity: Vec3 = (0.0, 0.0, 0.0)
     solver: str = "cloth"
-    pin: str = ""  # cloth solver for this item's whole contact group: vbd, zozo or nedo ("": auto, cloth/groups.py)
-    group: str = ""  # contact group name: items sharing one always share a solver ("": found from where they sit)
     shape: str = "box"
     bar: float = 0.004  # frame: width of its bars [m]
     slots: int = 1  # frame: 1 (a loop) or 2 (a slide with a centre bar)
@@ -557,7 +570,7 @@ class Snap:
     (``b_where`` empty: the point of it nearest the first half). With ``engage_time`` the snap shuts at
     that time [s]; without, it shuts by itself the first time its halves come within ``distance`` of
     each other. The halves are then drawn together at a steady pace and held with ``stiffness`` [N/m].
-    ``release_time`` opens it again. Solved on the ZOZO backend.
+    ``release_time`` opens it again.
     """
 
     name: str
@@ -599,7 +612,7 @@ class HairObject:
     ``stiffness`` scales Young's modulus, ``substeps`` per frame. ``hair_friction``/``hair_volume``/
     ``hair_squash`` are hair touching hair (H7a). ``represents``: real hairs per guide (H7c-2).
     ``fur``: film-density fibres made from the simulated guides every frame (H8), shown in the viewport.
-    ``cloth_rests_on_hair``: under a two-way (lagged) VBD cloth, the cloth also collides with the hair's volume
+    ``cloth_rests_on_hair``: under a two-way (lagged) cloth, the cloth also collides with the hair's volume
     (a shell round the outermost fibres, remade at every handover), so a hood rests on the hair instead of
     draping between guides onto the skin (#365). Hair Object version 2 turns it on; version 1 and hair saved
     before it keep it off.
@@ -618,7 +631,7 @@ class HairObject:
     represents: float = 1.0  # real hairs per simulated guide: scales what the hair pushes on other solvers
     dry_time: float = 1200.0  # s for wet hair to dry in air (H7d, water -> hair "field")
     fur: int = 0  # render fibres made from the guides each frame for the viewport and renders (H8); 0 = guides only
-    cloth_rests_on_hair: bool = False  # two-way VBD cloth collides with the hair's volume (Hair Object v2 sets it)
+    cloth_rests_on_hair: bool = False  # two-way cloth collides with the hair's volume (Hair Object v2 sets it)
     groom: str = ""  # key of the cooked groom (fibres + body) in memory (hair/cooked.py); a regroom changes it
     solver: str = "hair"
 
@@ -686,6 +699,8 @@ class Character:
     # format 59 (docs/plans/wrinkle-maps.md): how strongly an imported face's moving wrinkles show (character.wrinkles.settings_of);
     # {}: as its file has them
     wrinkles: dict[str, Any] = field(default_factory=dict)
+    # format 62 (docs/plans/sewn-costumes.md): how far [m] the arms are held clear of the body (character/clothed_arms.py); 0: as animated
+    arm_room: float = 0.0
     fps: float = 24.0
 
     def __post_init__(self) -> None:
@@ -1410,6 +1425,12 @@ class Scene:
     # channels and channels of owners that keep none themselves, frames at settings.fps. None: nothing.
     # Every owner's channels are read together through orrunfx.scene.anim_store.scene_store.
     anim: dict[str, Any] | None = None
+    # Sewn outfits worn by people (format 62, cloth/worn.py): who wears which pieces, the spec they were cut from, and
+    # the draped shapes a shot starts with.
+    outfits: list[dict] = field(default_factory=list)
+    # The user's own body guides (format 62, cloth/arrange.py): {"name", "character", "start", "end" (joints), "radius",
+    # "depth", "points"}, a cylinder between two joints that panels are put on, beside the ones every body has.
+    body_guides: list[dict] = field(default_factory=list)
 
     # -- object access ----------------------------------------------------
     def _lists(self) -> dict[type, list]:
@@ -1457,10 +1478,20 @@ class Scene:
 
     def remove(self, name: str) -> None:
         obj = self.find(name)
+        rooms = {}
+        if self.outfits:
+            from ..cloth.worn import make_room, room_worn, tidy
+
+            rooms = {r["character"]: room_worn(self, r["character"]) for r in self.outfits if r["character"] != name}
         self._lists()[type(obj)].remove(obj)
         self.attachments = [a for a in self.attachments if name not in (a.object, a.target)]
         self.snaps = [sn for sn in self.snaps if name not in (sn.a, sn.b)]  # a snap goes with either half
         self.joints = [j for j in self.joints if name not in (j.a.split("/")[0], j.b.split("/")[0])]
+        self.body_guides = [x for x in self.body_guides if x.get("character") != name]
+        if self.outfits:
+            tidy(self)
+        for who, room in rooms.items():  # arms held out for a coat come down with it
+            make_room(self, who, room)
 
     def colliders(self) -> list:
         """Objects other solvers see as colliders, in a fixed order: rigid boxes, then animated boxes."""
@@ -1531,6 +1562,8 @@ class Scene:
             compose=json.loads(json.dumps(data["compose"])) if data.get("compose") else None,
             graph=json.loads(json.dumps(data["graph"])) if data.get("graph") else None,
             anim=_anim_store(data.get("anim")),
+            outfits=json.loads(json.dumps(data["outfits"])) if data.get("outfits") else [],
+            body_guides=[dict(x) for x in data.get("body_guides", [])],
         )
 
     def save(self, path: str | Path) -> None:
@@ -1705,7 +1738,7 @@ def attachment_from_dict(d: dict) -> Attachment:
 def panel_from_dict(d: dict) -> Panel:
     d = dict(d)
     d["outline"] = [tuple(p) for p in d["outline"]]
-    lists = ("outline", "rings", "spine", "path", "holes", "curves", "folds", "darts", "inner_darts", "notches")
+    lists = ("outline", "rings", "spine", "wide", "path", "holes", "curves", "folds", "darts", "inner_darts", "notches")
     for k in lists[1:]:
         if d.get(k) is not None:
             d[k] = [tuple(r) for r in d[k]]

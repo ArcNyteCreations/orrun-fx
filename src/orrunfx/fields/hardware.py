@@ -10,7 +10,7 @@ metres in the piece's own frame, placed at a position. A field gives that direct
   steel, brass and wood apart on one piece;
 * the piece's physical material is the cloth solver's rigid material nearest its parts' (by volume share);
 * a light collision copy, the same field meshed again as coarsely as it takes to stay under the triangle
-  budget (contact solvers such as ZOZO pay per triangle), still closed.
+  budget (contact solvers pay per triangle), still closed.
 """
 
 from __future__ import annotations

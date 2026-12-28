@@ -8,7 +8,6 @@
   ],
   "seed": 0,
   "device": null,
-  "cloth_backend": "auto",
   "repeatable": false,
   "sleep": false,
   "rigid_substeps": 0,

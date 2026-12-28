@@ -90,7 +90,7 @@ LIBRARY: dict[str, AcousticMaterial] = {m.name: m for m in _STEAM + _MORE}
 # Physical preset names (cloth library, sim-ready structural presets) -> acoustic material.
 ALIASES: dict[str, str] = {
     # structural presets (docs/SIM_READY_MODELING.md)
-    "sheet_steel": "metal_thin", "structural_steel": "metal", "steel": "metal", "steel_plate": "metal",
+    "sheet_steel": "metal_thin", "mail": "metal_thin", "mail_light": "metal_thin", "structural_steel": "metal", "steel": "metal", "steel_plate": "metal",
     "aluminium_sheet": "metal_thin", "aluminium": "metal", "aluminum": "metal", "cast_iron": "metal",
     "brass": "metal", "titanium": "metal", "timber": "wood", "oak": "wood", "pine": "wood",
     "drywall": "plasterboard", "wall_drywall_stud": "plasterboard", "plastic": "generic", "stone": "rock",

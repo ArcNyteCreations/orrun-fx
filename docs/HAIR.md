@@ -354,8 +354,7 @@ free rod's bending matrix is near singular; rooted fibres are not affected.
 
 **H7c, cloth over hair, one way (built).** Couple the cloth solver into the hair solver
 (`set_coupling cloth hair one_way`). At every handover the cloth hands over its garments and straps as one mesh
-(`surface()` on both cloth adapters, read only: points, velocities, triangles, collision thickness; ZOZO's
-velocity is the change between its last two frames). Between handovers the mesh moves on with those velocities.
+(`surface()`, read only: points, velocities, triangles, collision thickness). Between handovers the mesh moves on with those velocities.
 After each fibre substep (`hair/cloth_contact.py`), every free fibre point near the cloth is checked:
 
 - *Crossing.* A ray from where the point started the substep, carried along with the cloth's own motion there (a
@@ -375,25 +374,22 @@ point is on) misread folds: in one run 43 of 45 "through" points were still unde
 
 Known limit (one way): the cloth presses down to the skin, where real cloth would rest on the hair. Between guides
 (150 guides on a head are about 3 cm apart) it reaches the skin and slides under a guide's pinned root, and that
-whole fibre is outside. H7c-2 makes it two-way: on the VBD cloth a lagged per-vertex
-force from the hair (the cloth thread adds the hook); on ZOZO, which runs whole frames, a second pass against the
-hair's volume as an animated collision mesh.
+whole fibre is outside. H7c-2 makes it two-way: a lagged per-vertex force from the hair,
+and the hair's volume as a moving collision mesh.
 
-**H7c-2, cloth resting on the hair, two way (built, VBD cloth).** Make the rule lagged
+**H7c-2, cloth resting on the hair, two way (built).** Make the rule lagged
 (`set_coupling cloth hair lagged`). Every push also records the momentum the fibre point lost against the cloth,
 counting only the speed it came in with (relative to the cloth, before the push) and the friction, never the
 position fix, so an overlap found late is not fired back into the cloth as a kick. It is spread on the triangle's
 corners, and the mean over the handover goes back to the cloth (`HairSolver.surface_forces` ->
-`ClothSolver.set_surface_forces("hair", forces)`), which adds it as an outside force until the next handover.
+`set_surface_forces("hair", forces)`), which adds it as an outside force until the next handover.
 Resting hair hands the cloth its weight, m g. A guide stands for many real hairs, so the Hair Object's
-"Hairs per guide" (`represents`, default 1) scales what it pushes: 150 guides for a head's ~90k hairs is 600. ZOZO cannot take forces mid-frame: the Coupler catches its
-`NotImplementedError`, keeps the rule one way and warns once (the two-pass ZOZO route is still to come).
+"Hairs per guide" (`represents`, default 1) scales what it pushes: 150 guides for a head's ~90k hairs is 600.
 The momentum alone does not hold a hood up: guides are centimetres apart and the cloth drapes between them onto
-the skin (#365). So two way, the VBD cloth also collides with the hair's **volume**: at every handover each Hair
-Object hands over a closed shell round its fibres (`HairSolver.volume_hulls`, the `hair/hull.py` shell also used
-for ZOZO's second pass: an icosphere whose every vertex sits 2 mm outside the farthest fibre point within 12
+the skin (#365). So two way, the cloth also collides with the hair's **volume**: at every handover each Hair
+Object hands over a closed shell round its fibres (`HairSolver.volume_hulls`, the `hair/hull.py` shell: an icosphere whose every vertex sits 2 mm outside the farthest fibre point within 12
 degrees of it, never inside the scalp) with its velocities, and the cloth keeps a static mesh shape whose points,
-bounds and BVH are moved to it (`ClothVBDSolver.set_volume_collider`). Limits: to the cloth the hair is a firm
+bounds and BVH are moved to it (`set_volume_collider`). Limits: to the cloth the hair is a firm
 shell (it does not squash under a heavy hood), and the shell is star-shaped about the body's centre (heads, manes,
 bodies of fur; a strand curling back behind itself is wrapped by its outer turn). The Hair Object node does this
 (`cloth_rests_on_hair`).
@@ -444,16 +440,6 @@ Gates (tests/hair/test_hair_wet.py):
 - Slow test: hair dipped into a simulated pool gets wet below the waterline and stays dry above it.
 
 Known limits: the water is not pushed aside by the hair and does not lose the water the hair carries away.
-
-**H7c-2 for ZOZO, hair side (built).** ZOZO runs whole frames and needs its colliders when its session is built,
-so hair pushes back on it over the whole shot in two passes. Pass 1 runs the cloth with the hair one way. The
-hair's volume is then baked for every frame (`bake_hair_hull object path frames`, `hair/hull.py`). Pass 2 reruns
-ZOZO with that hull as one more animated collider.
-The hull is a closed icosphere shell with one topology for every frame and no zero-area triangles. It is
-star-shaped about the body's centre: each vertex sits just outside the farthest fibre point within 12 degrees of
-its direction, and never inside the scalp.
-Still to come, from the cloth thread when it resumes: a per-frame points field on MeshCollider and the ZOZO
-keying that reads it.
 
 ### H8: fur at film density
 

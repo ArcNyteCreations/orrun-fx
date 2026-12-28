@@ -115,7 +115,7 @@ def test_liquid_out_of_view_freezes_and_catches_up():
 
 
 def two_curtains() -> Scene:
-    s = Scene(settings=Settings(device="cpu", cloth_backend="vbd"), tank=Tank((-2, -2, 0), (102, 2, 4)))
+    s = Scene(settings=Settings(device="cpu"), tank=Tank((-2, -2, 0), (102, 2, 4)))
     for name, x in (("a", 0.0), ("b", 100.0)):
         outline = [(0.0, 0.0), (0.3, 0.0), (0.3, 0.3), (0.0, 0.3)]
         s.garments.append(Garment(name, [Panel("p", outline, position=(x, 0.0, 1.0), rotation=(30.0, 0.0, 0.0),
@@ -124,6 +124,7 @@ def two_curtains() -> Scene:
     return s
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_cloth_out_of_view_freezes_per_piece():
     sim, ref = Simulation(two_curtains()), Simulation(two_curtains())
     c = sim.solvers["cloth"]
@@ -134,12 +135,15 @@ def test_cloth_out_of_view_freezes_per_piece():
     sim.step(1)
     ref.step(1)
     assert set(c.frozen) == {"b"}
-    b0 = c.state_0.particle_q.numpy()[rng["b"]].copy()
+    x0 = c.state_0.particle_q.numpy().copy()
+    b0 = x0[rng["b"]]
     for s in (sim, ref):
         s.step(3)
     x, xr = c.state_0.particle_q.numpy(), ref.solvers["cloth"].state_0.particle_q.numpy()
     np.testing.assert_array_equal(x[rng["b"]], b0)  # curtain B hangs where it was
-    np.testing.assert_allclose(x[rng["a"]], xr[rng["a"]], atol=1e-5)  # curtain A swings as without views
+    # curtain A swings as without views (a nudge of a micrometre moves its folds by millimetres four frames on)
+    np.testing.assert_allclose(x[rng["a"]], xr[rng["a"]], atol=0.01)
+    assert np.abs(x[rng["a"]] - x0[rng["a"]]).max() > 0.03
     sim.set_views([])
     sim.step(2)
     assert not c.frozen and np.abs(c.state_0.particle_q.numpy()[rng["b"]] - b0).max() > 1e-3

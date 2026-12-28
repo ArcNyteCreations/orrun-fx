@@ -1,13 +1,13 @@
 # Orrastra Drape: our own fast neural cloth
 
-ZOZO makes film-quality cloth, but sewing and settling a garment takes it from tens of seconds to minutes.
+The cloth solver makes film-quality cloth, but sewing and settling a garment takes it from tens of seconds to minutes.
 Orrastra Drape is a small neural network that shows the same garment draped in well under a second, so the
-pattern window can preview every edit at once. ZOZO still makes the final cloth.
+pattern window can preview every edit at once. The cloth solver still makes the final cloth.
 
 It is ours from end to end:
 
 - **Trained only on our own simulations.** `orrunfx-drape gen` drafts random garments with the outfit
-  code (cloth/outfit.py), sews and settles each on a mannequin with ZOZO, and saves the result. No outside
+  code (cloth/outfit.py), sews and settles each on a mannequin with our cloth solver, and saves the result. No outside
   dataset, no outside model, no licence to track.
 - **Small.** About 0.3 to 1.3 MB of weights, depending on the size picked when training.
 - **No PyTorch in the app.** PyTorch trains the network (on the 4090 or a pod). The app runs it with
@@ -36,7 +36,7 @@ never shows cloth through the character.
 ## Making data and training
 
 ```
-orrunfx-drape gen DATA --start 0 --count 2000 --backend zozo --seconds 3 --steps 8
+orrunfx-drape gen DATA --start 0 --count 2000 --seconds 3 --steps 8
 orrunfx-drape train DATA drape.npz --iterations 20000 --latent 64 --passes 8
 orrunfx-drape eval drape.npz DATA
 orrunfx-drape info drape.npz
@@ -47,7 +47,7 @@ orrunfx-drape info drape.npz
   kept. A sample whose seams did not close (wider than 15 mm) is kept but marked not ok, and training
   leaves it out.
 - Every 20th sample is held out. `eval` drapes them with the network and reports the mean distance to
-  ZOZO's result, the widest seam gap after clean-up and the time per drape.
+  the solver's result, the widest seam gap after clean-up and the time per drape.
 - Training writes a checkpoint (`drape.npz.ckpt`) every 1000 iterations; running the same command again
   resumes from it.
 - Training needs `pip install -e .[train]` (with a CUDA build of PyTorch on the 4090).
@@ -59,7 +59,6 @@ runs on the PC, and for how long).
 
 | Machine | Speed |
 | --- | --- |
-| Data, VBD on the CPU (tests only) | about 35 to 60 s per sample (1 s simulated, 500 to 1100 vertices) |
 | Network on the CPU, numpy | about 0.3 s (width 32) to 0.7 s (width 64) per drape of 1100 vertices; the clean-up adds about 35 ms |
 
 ## Phases
@@ -67,9 +66,9 @@ runs on the PC, and for how long).
 | Phase | What | State |
 | --- | --- | --- |
 | N1 | Data generator, network (numpy and PyTorch, checked to agree), training, clean-up, eval, GPU workflow | done |
-| N2 | First real dataset (about 2000 ZOZO drapes, overnight on the 4090), first trained network, accuracy report against ZOZO; ship the weights in the installer (`components.toml`) | next |
+| N2 | First real dataset (about 2000 drapes, overnight on the 4090), first trained network, accuracy report against the solver; ship the weights in the installer (`components.toml`) | next |
 | N3 | Instant preview in the app: an engine command and MCP tool that drape a garment with the network, used by the pattern window on every edit; a GPU path to bring a drape under 50 ms | |
-| N4 | Train from my sims: fine-tune on a user's own ZOZO runs (their bodies, fabrics, garments); real character bodies and layered garments in the data | |
+| N4 | Train from my sims: fine-tune on a user's own runs (their bodies, fabrics, garments); real character bodies and layered garments in the data | |
 
 ## Limits for now
 

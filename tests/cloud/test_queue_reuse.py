@@ -51,7 +51,7 @@ def _check(gh, capsys, what="tests", ref=REF, tree=TREE):
 
 
 def test_the_same_code_that_passed_is_reused(capsys):
-    assert _check(FakeGitHub(), capsys) == {"run": "7", "zozo": "false", "blender": "false", "native": "false"}
+    assert _check(FakeGitHub(), capsys) == {"run": "7", "blender": "false", "native": "false"}
     assert _check(FakeGitHub(), capsys, "installer") == {"installer": "false"}
 
 
@@ -174,7 +174,7 @@ def test_the_workflows_reuse_in_the_merge_queue_only():
         assert "github.event_name == 'merge_group'" in step["if"] and "||" not in step["if"]
     # the names queue_reuse looks for are the jobs' names, and the required checks still report
     assert (tests["linux-result"]["name"], tests["windows-result"]["name"]) == (qr.LINUX, qr.WINDOWS)
-    assert {tests["zozo"]["name"], tests["blender"]["name"], tests["rust"]["name"]} == set(qr.WHOLE_JOBS.values())
+    assert {tests["blender"]["name"], tests["rust"]["name"]} == set(qr.WHOLE_JOBS.values())
     assert app["installer"]["name"] == qr.INSTALLER
     for name, system in (("test", "linux"), ("test-windows", "windows")):
         job = tests[name]

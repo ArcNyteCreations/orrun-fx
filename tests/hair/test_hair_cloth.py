@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Hair H7c: cloth over hair. Fibres stay on their side of a garment and are swept and pressed by it (one way),
-and with a lagged rule hold it up (two way, VBD cloth)."""
+and with a lagged rule hold it up (two way)."""
 
 import numpy as np
 import pytest
@@ -131,9 +131,6 @@ def _hood(contact: bool, mode: str = "one_way", represents: float = 1.0) -> Engi
                                                    position=(0, 0, 1.16))], [], resolution=0.015))
     if contact:
         e.set_coupling("cloth", "hair", mode)
-    # the hair's contact with VBD cloth is what these gates hold to; on a machine with ZOZO, "auto" would pick it
-    # for one way, and two ZOZO sessions can't run at once (the nightly's repeat runs clashed on its lock)
-    e.scene.settings.cloth_backend = "vbd"
     e._invalidate()
     return e
 
@@ -256,7 +253,7 @@ def _inside(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), depth: float, out: wp.a
 
 @pytest.mark.slow
 def test_two_way_cloth_rests_on_the_hairs_volume_as_it_moves():
-    """#365: two way, the VBD cloth collides with a shell round the hair (hair/hull.py) that the hair hands over
+    """#365: two way, the cloth collides with a shell round the hair (hair/hull.py) that the hair hands over
     at every handover, so the hood lies on the hair, not on the skin between guides: no cloth point is inside the
     shell by more than a millimetre, and the shell moves with the hair (velocities for the cloth's friction)."""
     e = _hood(True, "lagged", 600.0)
@@ -264,8 +261,7 @@ def test_two_way_cloth_rests_on_the_hairs_volume_as_it_moves():
     cloth, hair = e.sim.solvers["cloth"], e.sim.solvers["hair"]
     assert list(cloth._hair_volumes) == ["mane"]
     (pts, vel), = hair.volume_hulls().values()
-    shape, mesh = cloth._hair_volumes["mane"]
-    assert np.allclose(mesh.mesh.points.numpy(), pts, atol=0.02)  # the last handover's shell, a step behind
+    assert np.allclose(cloth._bodies[cloth._hair_body("mane")][3], pts, atol=0.02)  # the last handover's shell, a step behind
     assert np.isfinite(vel).all() and np.abs(vel).max() > 0.0
     from orrunfx.hair.hull import HairHull
 

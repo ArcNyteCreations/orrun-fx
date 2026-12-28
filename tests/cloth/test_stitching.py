@@ -181,20 +181,15 @@ def test_usd_export_has_cloth_stitches_and_fasteners(tmp_path):
     assert len(rivet.GetPointsAttr().Get(1)) > 10
 
 
-@pytest.mark.zozo
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
-def test_rivets_hold_a_layer_on_zozo():
+def test_rivets_hold_a_layer(vulkan):
     """A loose patch riveted to a hung panel stays on it; without the rivets it falls away."""
     from orrunfx.core.simulation import Simulation
     from orrunfx.scene.scene import Attachment, Scene
-    from orrunfx.solvers import cloth_zozo as Z
-
-    if not Z.available()[0]:
-        pytest.skip("ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
 
     def drop(rivets: bool) -> float:
         s = Scene()
-        s.settings.cloth_backend = "zozo"
         big = Panel("panel", [(0, 0), (0.2, 0), (0.2, 0.2), (0, 0.2)], position=(-0.1, 0.0, 1.0), rotation=(90, 0, 0))
         patch = Panel("patch", [(0, 0), (0.1, 0), (0.1, 0.1), (0, 0.1)], position=(-0.05, 0.006, 1.05),
                       rotation=(90, 0, 0), material="leather")  # fmt: skip
@@ -209,7 +204,7 @@ def test_rivets_hold_a_layer_on_zozo():
             o = c.objects["g"]
             a, b = o["panel_ranges"]["patch"]
             sim.step(24)
-            x = c._x[o["start"] : o["start"] + o["count"]]
+            x = c.positions("g")
             return float(x[a:b, 2].mean())
         finally:
             sim.close()

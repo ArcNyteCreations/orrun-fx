@@ -42,7 +42,6 @@ jobs:
       # merge queue: the PR run that already passed on exactly this code; empty = test as usual (cloud/queue_reuse.py)
       reuse: ${{ steps.reuse.outputs.run }}
       audio: ${{ steps.files.outputs.audio }}
-      zozo: ${{ steps.reuse.outputs.zozo || steps.files.outputs.zozo }}
       blender: ${{ steps.reuse.outputs.blender || steps.files.outputs.blender }}
       native: ${{ steps.reuse.outputs.native || steps.files.outputs.native }}
       nativecore: ${{ steps.files.outputs.nativecore }}
@@ -104,7 +103,7 @@ jobs:
           # 2026-12-20: "stop running five million tests for things that don't need it"). The queue's files are the
           # diff from main to the queue's commit (this PR and any ahead of it).
           if [ "${{ github.event_name }}" != "pull_request" ] && [ "${{ github.event_name }}" != "merge_group" ]; then
-            printf 'code=true\naudio=true\nzozo=true\nblender=true\nnative=true\nnativecore=true\n' >> "$GITHUB_OUTPUT"; exit 0
+            printf 'code=true\naudio=true\nblender=true\nnative=true\nnativecore=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
           # the change's files, one jq expression per file (PR files API, or main...queue commit for the merge queue;
           # a compare lists at most 300 files: more fails, and everything runs)
@@ -120,12 +119,12 @@ jobs:
           # system runs the CI tests (tests/cloud) to prove the workflows still start; the merge queue and the
           # nightly still run everything. Saves about 25 jobs per bump.
           if [ "$DEPS_ACTIONS" = true ]; then
-            printf 'code=true\naudio=false\nzozo=false\nblender=false\nnative=false\nnativecore=false\n' >> "$GITHUB_OUTPUT"; exit 0
+            printf 'code=true\naudio=false\nblender=false\nnative=false\nnativecore=false\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
           # No file list (API rate limit, outage): run everything rather than fail the required checks.
           if ! files=$(changed_files '.filename'); then
             echo "::warning::Could not list the change's files (GitHub API); running every job."
-            printf 'code=true\naudio=true\nzozo=true\nblender=true\nnative=true\nnativecore=true\n' >> "$GITHUB_OUTPUT"; exit 0
+            printf 'code=true\naudio=true\nblender=true\nnative=true\nnativecore=true\n' >> "$GITHUB_OUTPUT"; exit 0
           fi
           # experimental/ (Orrastra Render) has its own renderer-* workflows and nothing imports it.
           if [ -n "$files" ] && ! echo "$files" | grep -qvE '(\.md$|^docs/|^LICENSE|^experimental/|^\.github/workflows/renderer-)'; then
@@ -133,17 +132,16 @@ jobs:
           else
             echo "code=true" >> "$GITHUB_OUTPUT"
           fi
-          # On PRs the audio, ZOZO and Blender jobs run only when code they test (or code it imports) changes;
+          # On PRs the audio and Blender jobs run only when code they test (or code it imports) changes;
           # 2026-12-12 audit: 65% of the audio jobs' time went to PRs that touched no audio code. Main and the
           # nightly run all of them. A skipped required job counts as passed. Shared test setup runs them all.
           shared='^pyproject\.toml$|^\.github/workflows/tests\.yml$|^tests/conftest\.py$|^tests/orrunfx_testing\.py$|^src/orrunfx/__init__\.py$'
           want() { if [ -z "$files" ] || echo "$files" | grep -qE "$1|$shared"; then echo "$2=true"; else echo "$2=false"; fi >> "$GITHUB_OUTPUT"; }
           want '^(src/orrunfx|tests)/(audio|core|scene|agent|solvers|mcp|cloth|fields|rigid|flesh|destruction)/|^src/orrunfx/simkit/(shaders/rigid|shaders/bvh|prims|vkreplay|readback)|^src/orrunfx/(anim/|character/motion\.py$)' audio
-          want '^(src/orrunfx|tests)/(cloth|solvers|core|scene|coupling|agent|fields|flesh)/|^src/orrunfx/hair/(hull|cloth_contact|gate)\.py$|zozo|^src/orrunfx/character/core/(rig/|data/)|^src/orrunfx/(anim/|character/motion\.py$)' zozo
           want '^(src/orrunfx|tests)/(render|scene|look|hair|gas|weather|core|coupling|interchange)/|blender|^src/orrunfx/(anim/|character/(motion|hairdo|face|person|person_eyes|person_skin|ages|outfits|wardrobe|dressing|body_look|hide_make|stone_field|embers|marble)\.py$)' blender
           want '^native/|^\.github/workflows/tests\.yml$' native
           want '^native/|^(src/orrunfx|tests)/(core|sculpt|unified|interchange)/|^tests/test_scene\.py$|^src/orrunfx/(fields|terrain|rocks)/|^tests/(terrain|rocks)/|^src/orrunfx/app/(sculpt_|main_window\.py|geo_jobs\.py|field_store\.py)|^src/orrunfx/app/draw_modes\.py$|^tests/app/(test_sculpt_mode|sculpt_bench|test_modeling_modes|modeling_bench)\.py$' nativecore
-          grep -E '^(audio|zozo|blender|native|nativecore)=' "$GITHUB_OUTPUT" || true
+          grep -E '^(audio|blender|native|nativecore)=' "$GITHUB_OUTPUT" || true
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
       - id: reuse
         name: Did the PR's own checks already pass on exactly this code? (merge queue)
@@ -839,50 +837,6 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
-  zozo:
-    # The ZOZO contact solver is a core cloth backend: build its CPU backend from a pinned commit and run
-    # the ZOZO tests (stiff leather against the elastica, a buckle on a strap, the cloth gate).
-    name: ZOZO cloth backend (CPU)
-    needs: where
-    if: needs.where.outputs.code == 'true' && needs.where.outputs.zozo == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30  # usually 8-11 minutes
-    env:
-      ZOZO_COMMIT: 950c2ff28af056ed07ce277ff2f9f6e071d9de15  # keep in step with zozo-release.yml
-      ORRUNFX_ZOZO_ROOT: ${{ github.workspace }}/zozo
-      CARGO_TARGET_DIR: ${{ github.workspace }}/zozo/target/cpu
-      QT_QPA_PLATFORM: offscreen
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
-        with:
-          python-version: "3.13"
-          cache: pip
-      - name: Fetch ZOZO
-        run: |
-          git init -q zozo
-          git -C zozo fetch -q --depth 1 https://github.com/st-tech/ppf-contact-solver.git "$ZOZO_COMMIT"
-          git -C zozo checkout -q FETCH_HEAD
-          # Orrastra's own ZOZO build: upstream plus our patches (zozo-release.yml ships the same)
-          for p in packaging/zozo/*.patch; do git -C zozo apply --whitespace=nowarn "$GITHUB_WORKSPACE/$p"; done
-      - name: Cache ZOZO build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            zozo/target
-          key: zozo-cpu-${{ env.ZOZO_COMMIT }}-${{ hashFiles('packaging/zozo/*.patch') }}
-      - name: Build ZOZO (CPU backend)
-        run: cd zozo && cargo build --release --features cpu
-      - name: Install
-        run: python -m pip install -e ".[dev,zozo]"
-      - uses: ./.github/actions/native-core  # the compiled core, required: every test runs on it (docs/NATIVE_CORE.md)
-        env:
-          VPY: python
-      - name: ZOZO tests
-        run: python -m pytest -q --reruns 1 --timeout=900 -m zozo tests/cloth tests/solvers tests/character  # ZOZO tests live here; tests/app needs Qt libs these jobs lack
-
   blender:
     # Final renders go through Blender: build a scene from a small cache and render a frame with Cycles
     # on the CPU, using Blender as a Python module (bpy wheels exist for one Python version per release).
@@ -969,7 +923,7 @@ jobs:
     # every finished tests run also wakes it (watchdog, retries, flaky quarantine, the ci-broken issue).
     # A dispatch, not workflow_run (tests/cloud/test_runner_security.py). Fork PRs get a read-only token.
     name: wake the CI doctor
-    needs: [where, test, test-windows, windows-times, linux-result, windows-result, zozo, blender, audio, rust, linux-maps]
+    needs: [where, test, test-windows, windows-times, linux-result, windows-result, blender, audio, rust, linux-maps]
     if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -744,7 +744,7 @@ character, the slide after resampling to the scene rate, a root row in the Dope 
 
 `orrunfx.character.core.rig.body_query.BodyQuery(...).query(points)` returns, for each point: distance,
 normal, velocity, layer (skin, fat, muscle, organ, bone) and owner; a Warp function
-`body_query_point` does the same inside other solvers' kernels. Cloth (ZOZO moving colliders,
+`body_query_point` does the same inside other solvers' kernels. Cloth (moving colliders,
 docs/characters/in-orrun-fx.md M3), hair strands, the field modeler's colliders (FS4) and destruction
 read it. Velocities come from the rig and the muscle sim, so cloth and hair are pushed by a flexing
 muscle, not only by bones. Until A9, the same field is `BodyField(ch).at_pose(world)` (numpy `sdf`,

@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Size limits for arrays handed to Warp and Newton, checked before the cast instead of after the crash.
+"""Size limits for arrays handed to Warp, checked before the cast instead of after the crash.
 
 Warp indexes an array with a signed 32-bit int, so one array holds at most ``WARP_MAX_ELEMENTS`` scalars, and
 mesh indices travel as int32. A flattened triangle index array has 3 entries per triangle, so it overflows at
 about 715 million triangles even though each index alone still fits. ``numpy.astype(np.int32)`` wraps
 silently past 2**31 - 1; the result is a corrupt mesh or a kernel reading out of bounds, not an error.
 
-Every index array that goes to Warp or Newton is cast with :func:`index32`, which raises a clear
+Every index array that goes to Warp is cast with :func:`index32`, which raises a clear
 :class:`SizeLimitError` instead. ``tests/core/test_limits.py`` fails on a raw ``.astype(np.int32)`` of a mesh
 index array in the solvers.
 """

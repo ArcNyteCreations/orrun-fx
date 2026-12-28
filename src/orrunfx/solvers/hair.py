@@ -207,7 +207,7 @@ class HairSolver:
 
     def volume_hulls(self) -> dict[str, tuple[np.ndarray, np.ndarray]]:
         """Two-way (rule cloth <-> hair, lagged): each Hair Object's volume as a closed shell (hair/hull.py, the
-        same topology every call), name -> (points (V, 3), velocities (V, 3)), for a VBD cloth to rest on, so a
+        same topology every call), name -> (points (V, 3), velocities (V, 3)), for cloth to rest on, so a
         hood lies on the hair instead of draping between guides onto the skin and cutting under their roots
         (#365). Objects with ``cloth_rests_on_hair`` off (Hair Object version 1) are left out."""
         from ..hair.hull import HairHull, roots_centre

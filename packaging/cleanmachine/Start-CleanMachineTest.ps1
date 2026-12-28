@@ -25,7 +25,7 @@ Copy-Item $Installer (Join-Path $work "setup.exe")
 Copy-Item (Join-Path $PSScriptRoot "clean-machine-test.ps1") $work
 
 # The sandbox sees $work as C:\clean (writable, so results come back). vGPU off: no GPU at all, like a
-# laptop without NVIDIA; networking on, so the Components window can download ZOZO.
+# laptop without NVIDIA; networking on, so the Components window can download components.
 @"
 <Configuration>
   <VGpu>Disable</VGpu>

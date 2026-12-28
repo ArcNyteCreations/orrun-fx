@@ -52,7 +52,7 @@ def _falling_strap():
     sc.add(Strap("flag", start=(-0.3, 0.0, 0.9), end=(0.3, 0.0, 0.9), width=0.3, material="cotton", resolution=0.05))
     sc.attachments.append(Attachment("flag", "start", "world"))
     sc.coupling = [{"source": "gas", "target": "cloth", "mode": "field"}]
-    return Simulation(sc, cloth_backend="auto")
+    return Simulation(sc)
 
 
 def test_a_swinging_sheet_pushes_the_air_down():

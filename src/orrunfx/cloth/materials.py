@@ -46,15 +46,36 @@ class SheetMaterial:
     bend_warp_scale: float = 1.0
     # buckling (Marvelous Designer's buckling ratio): once the cloth bends past ``buckle_curvature`` [1/m]
     # it bends on at ``buckle_ratio`` of its stiffness, so a fold that has started gives way into fine
-    # wrinkles. 1.0 is off. ZOZO only (Orrastra's ZOZO build).
+    # wrinkles. 1.0 is off.
     buckle_ratio: float = 1.0
     buckle_curvature: float = 0.0
     # how much longer a pull makes it before it rips (0.12 = 12 %), for garments and straps with Tear on: typical elongation at
     # break of a strip test, warp and weft alike
     tear_strain: float = 0.15
+    # how far a pull straightens the threads (0.03 = 3 %): past it woven cloth gives ``STIFFENS`` times less, so a tight place
+    # hands its pull on to the cloth around it. 0: never, as knits, leather and rubber.
+    straight: float = 0.03
     # how thick the cloth looks in a hero render [m] (cloth.hero's shell); 0 = ``thickness``. Render only:
     # the shell stays within thickness / 2 + the garment's contact_offset, and collision keeps ``thickness``
     render_thickness: float = 0.0
+    # cloth that gives freely and then locks, as linked rings do (cloth/mail.py): it opens to ``open_weft`` and
+    # ``open_warp`` times the size it was cut, closes up with hardly any force, and ``lock`` is the most it stretches past
+    # that. 0 is ordinary cloth.
+    lock: float = 0.0
+    open_weft: float = 1.0
+    open_warp: float = 1.0
+
+
+def _mail(name: str, metal: str, density: float) -> SheetMaterial:
+    from . import mail
+
+    u, v = mail.states(round(mail.INNER / mail.WIRE, 3)).opens
+    return SheetMaterial(name, round(mail.weight(density=density), 1), 0.5, 1.0e-5, poisson=0.2, friction=0.3,
+                         thickness=0.004, look=metal, lock=LOCKS, open_weft=round(u / (1 + LOCKS), 3), open_warp=round(max(v / (1 + LOCKS), 1.0), 3))  # fmt: skip
+
+
+LOCKS = 0.05
+STIFFENS = 4.0
 
 
 @dataclass(frozen=True)
@@ -74,11 +95,13 @@ SHEETS: dict[str, SheetMaterial] = {
         SheetMaterial("wool", 0.30, 6.0e3, 4.0e-5, friction=0.6, thickness=0.003, tear_strain=0.3, look="wool"),
         SheetMaterial("canvas", 0.35, 3.0e4, 8.0e-5, friction=0.6, thickness=0.003, tear_strain=0.15, look="canvas"),
         SheetMaterial("denim", 0.40, 2.0e4, 5.0e-5, friction=0.6, thickness=0.003, tear_strain=0.2, look="denim"),
-        SheetMaterial("spandex", 0.20, 5.0e2, 5.0e-6, friction=0.6, tear_strain=1.5, look="spandex"),
+        SheetMaterial("spandex", 0.20, 5.0e2, 5.0e-6, friction=0.6, tear_strain=1.5, straight=0.0, look="spandex"),
         SheetMaterial("cryosuit_shell", 0.35, 3.0e4, 5.0e-5, friction=0.4, thickness=0.003, tear_strain=0.25, look="coated_nylon"),
         SheetMaterial("nylon_webbing", 0.60, 2.0e5, 2.0e-4, friction=0.4, thickness=0.003, tear_strain=0.2, look="nylon_webbing"),
-        SheetMaterial("leather", 1.20, 1.0e5, 5.0e-4, damping=2.0e-2, friction=0.6, thickness=0.003, tear_strain=0.4, look="leather"),
-        SheetMaterial("rubber", 1.50, 2.0e4, 1.0e-5, damping=5.0e-2, friction=0.9, thickness=0.003, tear_strain=3.0, look="rubber"),
+        SheetMaterial("leather", 1.20, 1.0e5, 5.0e-4, damping=2.0e-2, friction=0.6, thickness=0.003, tear_strain=0.4, straight=0.0, look="leather"),
+        SheetMaterial("rubber", 1.50, 2.0e4, 1.0e-5, damping=5.0e-2, friction=0.9, thickness=0.003, tear_strain=3.0, straight=0.0, look="rubber"),
+        _mail("mail", "steel", 7850.0),
+        _mail("mail_light", "aluminium", 2700.0),
     ]
 }
 
@@ -94,6 +117,13 @@ RIGIDS: dict[str, RigidMaterial] = {
         RigidMaterial("leather", 900.0, 0.6, look="leather"),  # moulded leather goods (sheaths, pouches)
     ]
 }
+
+
+def check_bending(m: SheetMaterial) -> None:
+    if m.bend_weft_scale <= 0 or m.bend_warp_scale <= 0:
+        raise ValueError(f"material {m.name!r}: bending scales must be positive")
+    if not 0 < m.buckle_ratio <= 1 or m.buckle_curvature < 0:
+        raise ValueError(f"material {m.name!r}: buckle_ratio must be in (0, 1] and buckle_curvature >= 0")
 
 
 def membrane_lame(m: SheetMaterial) -> tuple[float, float]:

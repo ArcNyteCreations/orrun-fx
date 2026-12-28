@@ -4,7 +4,7 @@
 A garment is made the way a tailor makes it: flat panels cut from cloth and
 sewn along their edges. Each panel's flat 2D shape is the cloth's rest shape,
 so the sim never tries to restore wrinkles or stretch from a draped mesh
-(the NeDO tests showed draped rest shapes overstretch). Panels are placed in
+(draped rest shapes overstretch). Panels are placed in
 3D around the body, optionally curved around it, and the seams pull them
 together during the first frames, as in Marvelous Designer.
 
@@ -194,6 +194,11 @@ def fold_sides(uv: np.ndarray, folds) -> list[np.ndarray]:
         d = b - a
         out.append((d[0] * (uv[:, 1] - a[1]) - d[1] * (uv[:, 0] - a[0])) > 1e-6 * float(np.linalg.norm(d)))
     return out
+
+
+def stitched(line) -> bool:
+    """Whether an internal line is where another piece's edge is stitched on (both its angles 0): it is meshed as that edge is, ends too."""
+    return len(line) == 6 and line[4] == line[5] == 0.0
 
 
 def folded_rest(uv: np.ndarray, folds) -> np.ndarray:
@@ -405,16 +410,20 @@ def _mesh_outline(outline, h: float, edge_counts: list[int] | None = None, holes
             raise ValueError("a fold line is (u0, v0, u1, v1, degrees) or (u0, v0, u1, v1, degrees at start, degrees at end)")
         snapped.append((float(a[0]), float(a[1]), float(b[0]), float(b[1]), *(float(d) for d in line[4:])))
         L = float(np.linalg.norm(b - a))
-        n = max(2, int(math.ceil(L / (0.5 * h))))
-        t = np.linspace(0.0, 1.0, n + 1)[1:-1]
-        on = a + t[:, None] * (b - a)
+        if stitched(line):  # a point under every point of the edge sewn on along it, corners included
+            on = a + np.linspace(0.0, 1.0, default_edge_counts([a, b], h)[0] + 1)[:, None] * (b - a)
+            taken = np.concatenate([bpts, *fold_pts])
+            on = on[np.linalg.norm(on[:, None] - taken[None], axis=2).min(1) > 1e-9]
+        else:
+            n = max(2, int(math.ceil(L / (0.5 * h))))
+            on = a + np.linspace(0.0, 1.0, n + 1)[1:-1, None] * (b - a)
         if not _inside(on, shape).all():
             raise ValueError(f"fold line {tuple(line[:4])} leaves the panel")
-        if not len(on):
+        if not len(on) and not stitched(line):
             raise ValueError(f"fold line {tuple(line[:4])} is too short for the resolution")
         fold_pts.append(on)
         if len(inner):
-            inner = inner[_dist_to_segment(inner, a, b) > 0.4 * h]
+            inner = inner[_dist_to_segment(inner, a, b) > (0.55 if stitched(line) else 0.4) * h]
     holes = [(float(u), float(v), float(d)) for u, v, d in holes]
     hole_edge, hole_ring = _hole_points(holes)
     for (u, v, d), ring in zip(holes, hole_ring, strict=True):
@@ -460,7 +469,9 @@ def _mesh_outline(outline, h: float, edge_counts: list[int] | None = None, holes
     e1, e2 = uv[tri[:, 1]] - uv[tri[:, 0]], uv[tri[:, 2]] - uv[tri[:, 0]]
     flip = (e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) < 0
     tri[flip] = tri[flip][:, [0, 2, 1]]
-    tri = tri[np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) > 1e-14 * h * h]
+    # points along a slanted straight edge are in line only to rounding, so Delaunay can lay a triangle with no area on them
+    long = np.maximum((e1 * e1).sum(1), (e2 * e2).sum(1))
+    tri = tri[np.abs(e1[:, 0] * e2[:, 1] - e1[:, 1] * e2[:, 0]) > 1e-9 * long]
 
     # every outline segment must be a triangle edge
     have = {tuple(sorted(e)) for t in tri for e in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0]))}
@@ -471,10 +482,12 @@ def _mesh_outline(outline, h: float, edge_counts: list[int] | None = None, holes
                 f"meshing lost outline segment {i}-{j}; use a finer resolution or fewer forced edge points"
             )
     if fold_pts:
-        start = len(uv) - sum(len(f) for f in fold_pts)
+        start = len(uv) - sum(len(f) for f in (*fold_pts, *dart_pts))
         for line, on in zip(snapped, fold_pts, strict=True):
             ids = list(range(start, start + len(on)))
             start += len(on)
+            if stitched(line):  # its points hold the stitches; nothing bends along it, so an edge may cross it
+                continue
             # an end on the outline is an outline point now; an end inside the panel is left open
             ends = []
             for k in (0, 2):
@@ -544,6 +557,51 @@ def _grid_lines(lo: float, hi: float, h: float, keep: list[float]) -> np.ndarray
     keep = [k for k in keep if lo < k < hi]
     near = [any(abs(e - k) < 0.35 * h for k in keep) and lo < e < hi for e in even]
     return np.unique(np.concatenate([even[~np.array(near, bool)], keep]))
+
+
+def clipped(mesh, garment, scene) -> list[tuple[int, np.ndarray]]:
+    """What a pouch or a ring clips onto: (panel, the points of its edges) for each piece of hardware on ``garment``."""
+    hard, names = {h.name for h in scene.hardware}, [p.name for p in garment.panels]
+    held: dict[tuple[str, int], list[int]] = {}
+    for a in scene.attachments:
+        at = a.where.split(":")
+        if a.object != garment.name or a.target not in hard or len(at) < 2 or at[0] not in names or not at[1].isdigit():
+            continue
+        k = names.index(at[0])
+        points = mesh.panel_edges[k][int(at[1])]
+        held.setdefault((a.target, k), []).extend(points if len(at) == 2 else [points[int(at[2])]])
+    return [(k, np.array(v, int)) for (_, k), v in held.items()]
+
+
+def shrunk(mesh, garment, clips=()) -> np.ndarray:
+    """The garment's rest points after its shrinking. A punched hole keeps the size it was cut, and so does the cloth right round it (a
+    buckle's prong has to fit through), and the cloth between the points one stiff thing holds (``clips``: ``clipped``), which can't
+    come closer: the rest of that panel shrinks a little more instead, so its size comes out as asked."""
+    out, offs = np.array(mesh.rest, float), [*mesh.panel_offset, len(mesh.rest)]
+    for i, (p, lo, hi) in enumerate(zip(garment.panels, offs[:-1], offs[1:], strict=True)):
+        for axis, by in ((0, garment.shrink_weft), (1, garment.shrink_warp)):
+            x = out[lo:hi, axis]
+            if by == 1.0 or not len(x):
+                continue
+            a, b = float(x.min()), float(x.max())
+            keep: list[list[float]] = []
+            stiff = [(max(float(h[axis]) - 1.5 * float(h[2]), a), min(float(h[axis]) + 1.5 * float(h[2]), b)) for h in p.holes or ()]
+            stiff += [(float(mesh.rest[at, axis].min()), float(mesh.rest[at, axis].max())) for k, at in clips if k == i]
+            for s, e in sorted(q for q in stiff if q[1] > q[0]):
+                if keep and s <= keep[-1][1]:
+                    keep[-1][1] = max(e, keep[-1][1])
+                else:
+                    keep.append([s, e])
+            kept = sum(e - s for s, e in keep)
+            rest = (by * (b - a) - kept) / (b - a - kept) if kept < b - a else 0.0
+            if by >= 1.0 or rest < 0.5 * by:  # (grows, or too little left to shrink)
+                out[lo:hi, axis] = by * x
+                continue
+            knots = np.array([a, *(k for se in keep for k in se), b])
+            grow = np.array([rest if j % 2 == 0 else 1.0 for j in range(len(knots) - 1)])
+            at = np.concatenate([[0.0], np.cumsum(grow * np.diff(knots))])
+            out[lo:hi, axis] = by * a + np.interp(x, knots, at)
+    return out
 
 
 def strip_mesh(width: float, length: float, h: float, holes=()) -> PanelMesh:
@@ -786,8 +844,10 @@ def arrange(uv: np.ndarray, panel) -> np.ndarray:
     With ``spine`` the panel goes round a bent tube instead (see ``spine_points``); with ``path`` each
     row runs along that line by arc length.
     The height of each point still comes from ``place``. Trousers use this to start each leg rolled
-    around its own leg and the top rolled around the hips.
+    around its own leg and the top rolled around the hips. With ``wide`` a rolled panel starts wider than it is cut.
     """
+    if getattr(panel, "wide", None):
+        uv = _widened(uv, panel.wide, getattr(panel, "cone_apex", None))
     if getattr(panel, "spine", None):
         return spine_points(uv, panel.spine, panel.wrap_radius, panel.rotation)
     pos = place(uv, panel.position, panel.rotation, panel.wrap_radius, getattr(panel, "cone_apex", None))
@@ -814,6 +874,15 @@ def arrange(uv: np.ndarray, panel) -> np.ndarray:
         p1 = ring_points(uv[sel, 0], lo, hi - lo, rings[j][1:])
         out[sel, :2] = p0 * (1 - w) + p1 * w
     return out
+
+
+def _widened(uv: np.ndarray, wide, apex: float | None) -> np.ndarray:
+    """Pattern points spread out along their rows; on a cone the rows run round its apex."""
+    w = np.interp(uv[:, 1], *np.asarray(wide, float).T)
+    if apex is None:
+        return np.column_stack([uv[:, 0] * w, uv[:, 1]])
+    far, turn = np.hypot(uv[:, 0], apex - uv[:, 1]), w * np.arctan2(uv[:, 0], apex - uv[:, 1])
+    return np.column_stack([far * np.sin(turn), apex - far * np.cos(turn)])
 
 
 def euler_from_matrix(m) -> tuple[float, float, float]:

@@ -594,11 +594,18 @@ def _sheets(b: _Builder) -> None:
 
 
 def _cloth(b: _Builder) -> None:
+    from ..cloth.finish import slab
+    from ..cloth.materials import sheet
+
     cloth = getattr(b.shot.snap, "cloth", None) or {}
     for name, c in cloth.items():
         if name in b.shot.hidden or c.get("of") in b.shot.hidden:
             continue
         tris = np.asarray(c["triangles"], np.int64)
+        g = next((g for g in b.shot.scene.garments if g.name == name), None) if c.get("kind") == "garment" else None
+        is_mail = g is not None and any(sheet(p.material).lock for p in g.panels)
+        if g is not None and (g.solidify or g.subdivisions or g.render_stitches or is_mail or g.quilt or g.bindings or g.closures) and _finished_cloth(b, name, g, c):
+            continue
         for panel, fabric, ids in c["panels"]:
             ids = np.asarray(ids, np.int64)
             if len(ids):
@@ -607,16 +614,75 @@ def _cloth(b: _Builder) -> None:
                 rough = (c.get("rough") or {}).get(panel)
                 mat = b.object_material(name, fabric or "cotton", colour=own, roughness=rough)
                 label = f"{name}.{panel}" if panel else name
+                pts, faces = c["points"], tris[ids]
+                if c.get("kind") == "strap":
+                    pts, faces = slab(pts, faces, sheet(fabric or "leather").thickness)
                 if mat is None and c.get("finish") and str(fabric).startswith("armor_"):  # plate: its marks are a look's
                     from ..character import armor_look
 
                     b.mesh(label, c["points"], tris[ids], b.sc.add_material(name=label), look=armor_look.text(c["finish"]),
                            attrs=armor_look.attrs(c["rest"], c["normals"], own, float(rough or 0.0)), normals=c["normals"])
                     continue
-                b.mesh(label, c["points"], tris[ids], b.material(fabric or "cotton", colour=own, roughness=rough) if mat is None else mat,
+                b.mesh(label, pts, faces, b.material(fabric or "cotton", colour=own, roughness=rough) if mat is None else mat,
                        attrs=None if c.get("normals") is None else {"N": np.asarray(c["normals"], np.float32)}, normals=c.get("normals"))
         for j, (fpts, ftris, frgb) in enumerate(c.get("fasteners", ())):  # buttons, zips: their own linear colour
             b.mesh(f"{name}.fastener{j}", fpts, ftris, b.material("plastic", colour=frgb))
+
+
+def _woven(b: _Builder, label: str, pts, tris, uv, mat: int) -> None:
+    """Cloth with its threads (cloth/fabric_look.py), in the colour and roughness of its material ``mat``; plain where that isn't woven or has
+    a look of its own."""
+    from ..cloth import fabric_look
+
+    m = b.sc.materials[mat]
+    if m.name not in fabric_look.WOVEN or mat in b.looks or b.named(mat) or m.bsdf is None:
+        b.mesh(label, pts, tris, mat)
+        return
+    p, n = creased(pts, tris)
+    b.mesh(label, p, np.arange(len(p)).reshape(-1, 3), b.sc.add_material(name=label), look=fabric_look.text(m.name),
+           attrs=fabric_look.attrs(np.asarray(uv)[np.asarray(tris).ravel()], n, m.albedo, float(m.bsdf.roughness)), normals=n)
+
+
+def _untorn(g, c: dict) -> np.ndarray | None:
+    """A garment's own points. One that can tear brings as many again, kept for rips (ClothScene ``spare``); None once it has ripped."""
+    x = np.asarray(c["points"], float)
+    if g.tear <= 0:
+        return x
+    n = len(x) // 2
+    return None if np.asarray(c["triangles"]).max(initial=0) >= n else x[:n]
+
+
+def _finished_cloth(b: _Builder, name: str, g, c: dict) -> bool:
+    """A garment smoothed, with its thickness, stitches and fasteners (cloth/finish.py)."""
+    from ..cloth.finish import finished
+
+    try:
+        worn = next((r["pieces"] for r in getattr(b.shot.scene, "outfits", None) or [] if name in r["pieces"]), ())
+        cloth = b.shot.snap.cloth
+        over = [(q, x) for q in b.shot.scene.garments if q.name in worn and q.layer > g.layer and q.name in cloth and q.name not in b.shot.hidden
+                if (x := _untorn(q, cloth[q.name])) is not None]
+        x = _untorn(g, c)
+        if x is None:
+            return False  # ripped: its pattern no longer tells which points meet
+        d = finished(g, x, over)
+    except (ValueError, IndexError) as e:  # a frame made from another cut of the pattern
+        b.notes.append(f"{name}: drawn as a plain sheet ({e})")
+        return False
+    for i, p in enumerate(g.panels):
+        ids = np.flatnonzero(d.panel == i)
+        if len(ids):
+            own = b.object_material(name, p.material or "cotton")
+            _woven(b, f"{name}.{p.name}", d.points, d.triangles[ids], d.uv, b.material(p.material or "cotton") if own is None else own)
+    for j, (pts, tris, rgb) in enumerate(d.threads):
+        b.mesh(f"{name}.thread{j}", pts, tris, b.material("cotton", colour=rgb))
+    for j, (pts, tris, rgb, look) in enumerate(d.fasteners):
+        b.mesh(f"{name}.fastener{j}", pts, tris, b.material(look) if look in ("brass", "steel", "copper") else b.material("plastic", colour=rgb))
+    for nm, pts, tris, material in d.trims:
+        b.mesh(f"{name}.{nm}", pts, tris, b.material(material))
+    for nm, pts, tris, metal, at in d.rings:
+        own = b.object_material(name, metal)
+        b.mesh(f"{name}.{nm}", pts, tris, b.material(metal) if own is None else own, copies=at)
+    return True
 
 
 def _characters(b: _Builder) -> None:

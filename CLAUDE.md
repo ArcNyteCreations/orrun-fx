@@ -36,8 +36,8 @@
   or for work another thread is waiting on.
 - **Push once per finished step, not every small commit.** Each push starts a full CI run and cancels the last
   one (17% of PR test time was cancelled runs). Batch commits locally, run the tests you touched, push once.
-- On PRs the audio, ZOZO and Blender jobs run only when code they test changes (`where` job in tests.yml).
-  If a new module is imported by audio, cloth/solvers or render code, add it to that job's pattern there.
+- On PRs the audio and Blender jobs run only when code they test changes (`where` job in tests.yml).
+  If a new module is imported by audio or render code, add it to that job's pattern there.
 - **Work lean (docs/AGENT_WORKFLOW.md).** Most agent tokens are context re-sent every turn, so keep it small:
   grep first and read line ranges, never re-read an unchanged file; long test/build/CI output is trimmed by the
   repo hook (full log path printed; add `#full` to a command to skip it); wait on CI with `gh run watch`, not

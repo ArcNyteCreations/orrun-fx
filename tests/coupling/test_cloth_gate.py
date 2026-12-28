@@ -25,7 +25,7 @@ def test_the_unified_solver_ran_it(gate_run, vulkan):
     cloth = gate_run[0].sim.solvers["cloth"]
     assert type(cloth).__name__ == "UnifiedClothSolver"
     # the hem catches on a strap's riveted end when the torso stops at 1.9 s; it must not go through
-    assert crossings(cloth.positions(), cloth.core.m.tri) == 0
+    assert crossings(cloth.positions(), cloth.core.m.tri, sewn=cloth.core.m.sewn) == 0
 
 
 def test_check_count(gate_run):

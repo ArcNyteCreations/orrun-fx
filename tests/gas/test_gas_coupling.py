@@ -115,12 +115,8 @@ def test_attach_to_unknown_body_is_refused():
         Simulation(sc)
 
 
-@pytest.mark.parametrize("unified", [False, True])
-def test_cloth_blows_in_the_gas_wind(unified):
-    from orrunfx.solvers import cloth_unified
-
-    if unified and not cloth_unified.available()[0]:
-        pytest.skip(cloth_unified.available()[1])
+@pytest.mark.usefixtures("vulkan")
+def test_cloth_blows_in_the_gas_wind():
     def run(rule):
         sc = Scene(settings=Settings(device="cpu"))
         sc.add(GasDomain("air", lo=(-0.6, -0.6, 0.0), hi=(0.6, 0.6, 1.2), voxel_size=0.1, wind=(4.0, 4.0, 0.0)))
@@ -131,8 +127,7 @@ def test_cloth_blows_in_the_gas_wind(unified):
             sc.coupling = [{"source": "gas", "target": "cloth", "mode": "field"}]
         else:
             sc.sim_scene = {"off": ["cloth_air"]}  # else cloth feels the scene's gas without a rule
-        sim = Simulation(sc, cloth_backend="auto" if unified else "vbd")
-        assert type(sim.solvers["cloth"]).__name__ == ("UnifiedClothSolver" if unified else "ClothSolver")
+        sim = Simulation(sc)
         sim.step(10)
         x = sim.solvers["cloth"].state_0.particle_q.numpy()
         return np.abs(x[:, :2]).max()

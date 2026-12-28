@@ -33,7 +33,3 @@ re-indexed every attribute through a boolean mask, even when the group was "ever
 What is left is mostly whole-geometry copies in every node (40% of the 1M cook). Phase 2 of the core adds
 copy-on-write attributes for that.
 
-## Next
-
-- Cloth: VBD steps read the clock on the host (sewing, keyframed bodies), so cloth scenes step directly.
-  Moving that time onto the device would let them replay too. ZOZO runs in its own process.

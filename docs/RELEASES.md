@@ -32,7 +32,7 @@ A pre-release ends in `-rc.N` (or `-beta.N`, `-alpha.N`).
 | **stable** | releases not marked pre-release (`v1.0.0`, ...) | stable builds, by default |
 
 Both are GitHub releases of this repository: a pre-release is published with GitHub's "pre-release" flag, a stable
-one as "latest". Other tags in the same repository (the ZOZO solver builds, `zozo-...`) are not app releases and
+one as "latest". Other tags in the same repository (the old `zozo-...` solver builds) are not app releases and
 are ignored. A release whose tag and pre-release flag disagree is ignored too.
 
 The first release candidate, `0.1.0-rc.1`, is on the **preview** channel. An LTS line comes with 1.0
@@ -61,7 +61,7 @@ Pushing the tag is the decision to release; nobody and no agent pushes a `v*` ta
 3. Tag that main commit and push the tag: `git tag v0.1.0-rc.1 <sha> && git push origin v0.1.0-rc.1`.
 4. `.github/workflows/windows-app.yml` runs on the tag. Job **installer**: builds `orrunfx.exe`, self-tests it,
    builds the installer, attests it (build provenance and SBOM, Sigstore), installs it silently, self-tests the
-   installed app, downloads ZOZO through it, uninstalls and checks nothing is left. Job **release** (only if all of
+   installed app, downloads a component through it, uninstalls and checks nothing is left. Job **release** (only if all of
    that passed, and only for a tag on main): first checks that the full runs (tests, gpu-tests, ui-stress) passed
    on the tagged commit (`python -m orrunfx.cloud.full_runs check`; a missing one is started on the tag and the job
    fails until it is green, then re-run the job), then checks the files against `SHA256SUMS.txt`, writes the notes and
