@@ -262,7 +262,7 @@ _add(_studio("product", "Product sweep",
               Lamp("strip_left", az=75.0, el=15.0, dist=1.2, size=0.2, size_y=1.0, spread=90.0, e=1.5, aim=0.5),
               Lamp("strip_right", az=-75.0, el=15.0, dist=1.2, size=0.2, size_y=1.0, spread=90.0, e=1.5, aim=0.5)],
              backdrop=(0.85, 0.85, 0.85)))
-_add(_studio("skypanel", "SkyPanel key (real numbers)",
+_add(_studio("skypanel", "SkyPanel Key",
              "An ARRI SkyPanel S60 at daylight 5600 K, about 1900 lux on the face (680 lux at 5 m, maker's figure, "
              "at 3 m), with a 3200 K practical rim.",
              [Lamp("key", az=35.0, el=20.0, dist=1.7, size=0.37, size_y=0.17, kelvin=5600.0, e=2.77),
