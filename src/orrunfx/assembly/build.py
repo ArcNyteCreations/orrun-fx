@@ -116,7 +116,7 @@ def normals(hull: FieldModel, x) -> np.ndarray:
     g = np.asarray(hull.gradient(np.asarray(x, float).reshape(-1, 3)), float)
     n = np.linalg.norm(g, axis=1, keepdims=True)
     if np.any(n < 1e-9):
-        raise S.AssemblyError("the hull has no clear outside there")
+        raise S.AssemblyError("the base shape has no clear outside there")
     return g / n
 
 
@@ -156,7 +156,7 @@ class Build:
         m = np.cross(q - pts, normals(self.hull, mid))
         size = np.linalg.norm(m, axis=1, keepdims=True)
         if np.any(size < 1e-9):
-            raise S.AssemblyError("an edge of the outline runs straight into the hull")
+            raise S.AssemblyError("an edge of the outline runs straight into the base shape")
         return m / size, 0.5 * (pts + q)
 
     def _box(self, pts: np.ndarray, m: np.ndarray, c: np.ndarray, x, up: float, down: float) -> Region:
@@ -279,7 +279,7 @@ class Build:
         lean = np.tan(np.radians(p["slope"])) if p else 0.0
         for i in range(len(g.m)):
             m, c = g.m[i], g.c[i]
-            if lean:
+            if p and lean:
                 a, b = (np.asarray(p["corners"][j % len(p["corners"])], float) for j in (i, i + 1))
                 at = on_hull(self.hull, 0.5 * (a + b))
                 n = normals(self.hull, at)[0]
@@ -291,9 +291,10 @@ class Build:
                 m = m / np.linalg.norm(m)
             nodes[f"edge{i}"] = {"kind": "halfspace", "normal": m.tolist(), "offset": float(c)}
             kids.append(f"edge{i}")
-        nodes["outline"] = {"kind": "intersect", "children": kids}
+        out: dict = {"kind": "intersect", "children": kids}
+        nodes["outline"] = out
         if radius > 0:
-            nodes["outline"].update(blend="round" if style == "round" else "chamfer", radius=float(radius))
+            out.update(blend="round" if style == "round" else "chamfer", radius=float(radius))
         nodes["box"] = {"kind": "box", "size": (2.0 * g.half).tolist(), "round": 0.0,
                         "transform": {"translate": g.centre.tolist(), "rotate": euler(g.axes)}}
         return "outline", "box"
@@ -349,9 +350,10 @@ class Build:
             p = self.panels[key]
             top, bottom = self._layer(nodes, "", *layers(p))
             outline, box = self._cut(nodes, g, p["corner"], p["style"], p)
-            nodes["face"] = {"kind": "intersect", "children": [outline, top]}
+            face: dict = {"kind": "intersect", "children": [outline, top]}
+            nodes["face"] = face
             if p["edge"] > 0:
-                nodes["face"].update(blend="round" if p["style"] == "round" else "chamfer", radius=float(min(p["edge"], 0.45 * p["t"])))
+                face.update(blend="round" if p["style"] == "round" else "chamfer", radius=float(min(p["edge"], 0.45 * p["t"])))
             nodes["sheet"] = {"kind": "subtract", "children": ["face", bottom]}
             nodes["part"] = {"kind": "intersect", "children": ["sheet", box]}
         else:

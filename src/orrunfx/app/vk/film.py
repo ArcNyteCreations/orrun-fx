@@ -224,7 +224,7 @@ class FilmPass:
             "proj_xy": f4(float(proj[0, 0]), float(proj[1, 1]), 1.0 / W, 1.0 / H),
             "shadow_texel": 1.0 / shadow_n, "shadow_offset": shadow_offset(radius, shadow_n),
             "exposure": float(self.look.exposure_scale() * 2.0 ** view_widget.weather_view.stops()), "fade": max(1.5, cam.distance * 1.2) * 4.0,
-            "ss": int(ss), "fxaa": int(ss == 1), "has_shadow": int(sun is not None and (sun[0] is None or sun[0].cast_shadow)),
+            "ss": int(ss), "fxaa": int(ss == 1), "has_shadow": int(sun is not None and not view_widget.unshadowed() and (sun[0] is None or sun[0].cast_shadow)),
             "studio": self._softbox()})
         weather = view_widget.weather_view
         block.update(weather.wet_block(spy, self.dev), haze=weather.haze())

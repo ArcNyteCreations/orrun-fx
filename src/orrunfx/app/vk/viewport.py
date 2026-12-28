@@ -1447,6 +1447,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     hurried: Any = staticmethod(lambda: False)  # whether a drag is redrawing the view: Lit then draws at its plain size, with a coarser shadow
 
+    unshadowed: Any = staticmethod(lambda: False)  # whether the sun casts none for now: parts pulled apart to be looked at
+
     def lit_bounds(self):
         b = self.scene_bounds()
         rb = SC.bounds(self.shader_spheres()) if b is not None and self.shader_check else None

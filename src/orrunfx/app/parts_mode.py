@@ -53,8 +53,8 @@ class Tool(NamedTuple):
 TOOLS = {
     "select": Tool("Select", "tool_select", Qt.Key.Key_S, "Click a part (Shift adds); drag a bolt, a rib or a panel's edge  (S)",
                    "Click a part. Drag a bolt, a rib or a panel's edge to move it; X deletes."),
-    "panel": Tool("Panel", "parts_panel", Qt.Key.Key_P, "Drag a panel onto the hull; type 600 x 400 for an exact size  (P)",
-                  "Drag a box on the hull. It snaps to the panels beside it and leaves the gap. Type 600 x 400 while dragging for an exact size."),
+    "panel": Tool("Panel", "parts_panel", Qt.Key.Key_P, "Drag a panel onto the base shape; type 600 x 400 for an exact size  (P)",
+                  "Drag a box on the base shape. It snaps to the panels beside it and leaves the gap. Type 600 x 400 while dragging for an exact size."),
     "split": Tool("Split", "parts_split", Qt.Key.Key_K, "Cut a panel in two; the gap opens along the cut  (K)",
                   "Click a panel to cut it there. Drag to turn the cut, R turns it square."),
     "bolt": Tool("Bolt", "parts_bolt", Qt.Key.Key_F, "Click to bolt through a panel and what is behind it; Shift+click: all round  (F)",
@@ -127,7 +127,7 @@ class PartsMode(DrawMode):
         node = next((k for k in (n, *(SO.upstream(g, n) if n else ())) if self.ntype(k) == "field_parts"), None) if n else None
         if node is None and (n is None or self.engine.field(n, frame=float(self.win.slider.value())) is None):
             what = self.win.ops.label(n) + " is not a solid shape. " if n else ""
-            self.win.refuse(f"{what}Parts are built on a shape, the hull: add one (Add > Shape) or click one, then open Parts",
+            self.win.refuse(f"{what}Parts lie on a base shape and take its curves: add one (Add > Shape) or click one, then open Parts",
                             lambda: not self.active and self.shown() == n)
             return False
         self.node, self.source = node, None if node else n
@@ -135,6 +135,7 @@ class PartsMode(DrawMode):
         self.found, self._core_of = {"gaps": [], "swings": {}, "findings": []}, ""
         self.apart, self.alone, self._was = 0.0, frozenset(), None
         self.view.parts_look, self.view.hurried = self.look, lambda: self.drag is not None and bool(self.drag.get("moved"))
+        self.view.unshadowed = lambda: self.apart > 0.0  # a part's shadow on another reads as a dark patch on it
         super().enter()
         self.recheck()
         if node is not None and node != n:  # a node after it is shown, which may move or repeat the parts: they are edited where they stand
@@ -145,7 +146,7 @@ class PartsMode(DrawMode):
         super().leave()
         self._todo = []
         self.view.parts_look = self.view.parts_core = None
-        self.view.hurried = lambda: False
+        self.view.hurried = self.view.unshadowed = lambda: False
         self.view.update()
 
     # -- the assembly as it is -----------------------------------------------------------------------------------------
@@ -429,7 +430,7 @@ class PartsMode(DrawMode):
 
             try:
                 st = bake(f, QUICK_CELLS, False)
-                live = None if st is None else LiveField(node, f, st, pack(st), True)
+                live = None if st is None else LiveField(str(node), f, st, pack(st), True)
             except Exception as e:  # noqa: BLE001 - a hull thinner than the parts has no inside to show
                 log.info("no hull behind the parts: %s", e)
                 live = None
@@ -627,7 +628,7 @@ class PartsMode(DrawMode):
         got = self.part_at(pos)
         key = got[0] if got is not None and self.kind(got[0]) == "panel" else self.panel_at(pos)
         p = None if key is None else self.part(key)
-        if p is None:
+        if key is None or p is None:
             self.win.notice("Click the panel to pull off", 3000)
             return
         self.picked = [key]
@@ -728,7 +729,10 @@ class PartsMode(DrawMode):
 
     def _size(self) -> tuple[float | None, float | None]:
         m = TYPED.match(self.typed)
-        return (None, None) if m is None else tuple(None if v is None else 0.001 * float(v) for v in m.groups())  # type: ignore[return-value]
+        if m is None:
+            return None, None
+        w, h = (None if v is None else 0.001 * float(v) for v in m.groups())
+        return w, h
 
     def _end(self, b: Build, d: dict, pos: QPointF):
         """Where the box or line being drawn ends: under the mouse and snapped, or the size that was typed."""
@@ -758,7 +762,7 @@ class PartsMode(DrawMode):
             off = [abs(got - want) for got, want in zip(sides, (w, h), strict=True) if want is not None]
             if max(off) < 1e-6:
                 break
-            far = [None if want is None else f * want / got for f, want, got in zip(far, (w, h), sides, strict=True)]
+            far = [None if want is None or f is None else f * want / got for f, want, got in zip(far, (w, h), sides, strict=True)]
         return out
 
     def _cut(self, b: Build, d: dict, pos: QPointF) -> tuple[np.ndarray, np.ndarray]:
@@ -1015,8 +1019,8 @@ class PartsMode(DrawMode):
             self.dot(p, QPointF(*self.project(x)[0][0]), True, 3.0)
         for a, c in zip(pts, pts[1:], strict=False):
             self._say(p, 0.5 * (a + c), mm(np.linalg.norm(c - a)))
-        if len(pts) == 3:
-            self._say(p, pts[1], f"{self.measured()['angle']:.1f}°", 12, 10)
+        if len(pts) == 3 and (got := self.measured()) is not None:
+            self._say(p, pts[1], f"{got['angle']:.1f}°", 12, 10)
 
     def measured(self) -> dict | None:
         """What the ruler reads now."""

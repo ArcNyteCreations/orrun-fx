@@ -122,7 +122,7 @@ def _solids(viewport, live, engine, frame, posed: bool) -> list:
 
     still, matrix = unmoved(live.field)
     near = O.field_near(engine, live.node, frame) if matrix is not None and engine is not None else None
-    out = O.assembly_items(still, str(live.node), matrix, colour=display_colour(viewport), near=near)
+    out = O.assembly_items(still, str(live.node), matrix, colour=display_colour(viewport), near=near) or []
     pose = parts_pose(viewport, live) if posed else None
     if pose is None:
         return out

@@ -29,6 +29,12 @@ PREVIEW_BRICKS = 1024  # a terrain tile's preview reads the finest level with at
 MAX_EXTENT = 500.0  # metres; past this the bounds are endless (a half space) and must be set by hand
 
 _V: dict[str, Any] = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
+
+
+def _vec(help: str) -> dict[str, Any]:
+    return {**_V, "help": help}
+
+
 _CENTER = ParamSpec("Center", **_V, help="Where the shape sits")
 _ROT = ParamSpec("Rotation", "°", -3600.0, 3600.0, -180.0, 180.0, 1.0, 1, vector=True,
                  help="Turns the shape, in degrees about X, then Y, then Z")
@@ -225,7 +231,7 @@ def _framed(ctx, f: FieldModel, make, R: np.ndarray, c: np.ndarray, inputs=()) -
       params={"axis": ParamSpec("Axis", choices=tuple(_AXES), help="Mirror across the plane square to this axis: the positive side is "
                                                                   "copied to the negative"),
               "flip": ParamSpec("Flip side", toggle=True, help="Keeps the negative side, and copies that"),
-              "center": ParamSpec("Center", **{**_V, "help": "A point the mirror plane goes through"}),
+              "center": ParamSpec("Center", **_vec("A point the mirror plane goes through")),
               "rotation": _ROT},
       defaults={"axis": "x", "flip": False, "center": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0)},
       summary="Mirrors the shape across {axis}")  # fmt: skip
@@ -252,7 +258,7 @@ def _mirror(ctx, inputs, p):
       params={"fit": ParamSpec("Fit", choices=("count", "length"), help="count: so many copies; length: as many as fit in the length"),
               "count": ParamSpec("Count", "", 1, 256, 1, 32, 1, 0, integer=True, help="How many copies (fit: count)"),
               "length": _len("Length", "From the first copy to the last, at most (fit: length)", 0.0, (0.0, 10.0)),
-              "step": ParamSpec("Step", **{**_V, "help": "Offset from one copy to the next"})},
+              "step": ParamSpec("Step", **_vec("Offset from one copy to the next"))},
       defaults={"fit": "count", "count": 4, "length": 1.0, "step": (0.3, 0.0, 0.0)},
       summary="Copies in a row, {step:pos} apart")  # fmt: skip
 def _array(ctx, inputs, p):
@@ -277,7 +283,7 @@ def _array(ctx, inputs, p):
                                  help="How far round they go: 360 is the whole ring, less is a part of it with a copy at each end"),
               "spacing": ParamSpec("Spacing", "°", 0.0, 360.0, 0.0, 90.0, 1.0, 2,
                                    help="Degrees from one copy to the next; as many as fit in the angle (0: Count, spread evenly)"),
-              "center": ParamSpec("Center", **{**_V, "help": "A point on the axis"})},
+              "center": ParamSpec("Center", **_vec("A point on the axis"))},
       defaults={"count": 6, "axis": "z", "angle": 360.0, "spacing": 0.0, "center": (0.0, 0.0, 0.0)},
       summary="Copies around {axis}")  # fmt: skip
 def _radial(ctx, inputs, p):
@@ -319,7 +325,7 @@ _unary("field_displace", "Field Surface Pattern",
       params={"translate": ParamSpec("Move", **_V), "rotate": _ROT,
               "scale": ParamSpec("Scale", "", 1e-4, 1e4, 0.1, 4.0, 0.01, 3, help="Uniform scale (fields keep exact "
                                                                                   "distances only with one scale)"),
-              "pivot": ParamSpec("Pivot", **{**_V, "help": "The point it turns and scales about"})},
+              "pivot": ParamSpec("Pivot", **_vec("The point it turns and scales about"))},
       defaults={"translate": (0.0, 0.0, 0.0), "rotate": (0.0, 0.0, 0.0), "scale": 1.0, "pivot": (0.0, 0.0, 0.0)},
       summary="Moves by {translate:pos}, turns {rotate:pos}, scales {scale}×")  # fmt: skip
 def _transform(ctx, inputs, p):

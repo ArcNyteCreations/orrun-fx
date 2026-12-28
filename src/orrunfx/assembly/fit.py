@@ -19,6 +19,7 @@ from .build import BARREL, LIFT, Build, layers, normals, on_hull, slope_from
 CLOSE = 0.0001  # m: a gap this near the set one is right
 TOUCH = 0.00005  # m: parts deeper in each other than this are in the way
 TURN = 2.5  # deg between two looks at a swing
+STRETCH = 0.06  # how far a part's facing may spread two ways at once (a solid angle) before flat metal has to stretch to it
 
 
 def mm(x: float) -> str:
@@ -60,6 +61,25 @@ def _faces(b: Build, key: str, step: float = 0.012) -> np.ndarray:
     n = normals(hull, x)
     under = deep > np.tan(np.radians(p["slope"])) * (slope_from(p) - inner)
     return np.concatenate([_rim(b, key, (outer, 0.5 * (outer + inner), inner)), (x + outer * n)[deep > 0], (x + inner * n)[under]])
+
+
+def domed(b: Build, key: str, n: int = 9) -> tuple[float, np.ndarray]:
+    """How far a panel or a rib bends two ways at once, as flat metal can't without stretching: the solid angle its facing
+    sweeps over the hull (0 for a flat, rolled or folded part, whatever the size), and where it does so most."""
+    g, hull = b.regions[key], b.hull
+    u, v = (np.linspace(-0.98 * h, 0.98 * h, n) for h in g.half[:2])
+    q = np.stack(np.meshgrid(u, v, indexing="ij"), -1).reshape(-1, 2)
+    x = E.drop(hull, g.centre + g.half[2] * g.axes[:, 2] + q @ g.axes[:, :2].T, g.axes[:, 2])
+    N, ok = normals(hull, x).reshape(n, n, 3), (g.depth(x) > -0.002).reshape(n, n)
+    x = x.reshape(n, n, 3)
+    A, B, C, D = N[:-1, :-1], N[1:, :-1], N[1:, 1:], N[:-1, 1:]
+
+    def area(p, q, r):  # of the triangle between three directions, on the unit ball
+        return 2.0 * np.arctan2(np.einsum("ijk,ijk->ij", p, np.cross(q, r)), 1.0 + (p * q).sum(-1) + (q * r).sum(-1) + (r * p).sum(-1))
+
+    w = np.abs(area(A, B, C) + area(A, C, D)) * (ok[:-1, :-1] & ok[1:, :-1] & ok[1:, 1:] & ok[:-1, 1:])
+    i, j = divmod(int(np.argmax(w)), n - 1)
+    return float(w.sum()), 0.5 * (x[i, j] + x[i + 1, j + 1])
 
 
 def slope_to_clear(b: Build, key: str, other: str) -> float | None:
@@ -208,7 +228,7 @@ def swings(b: Build, key: str, turn: float = TURN, pair: str | None = None) -> d
 
 def check(b: Build, swing: bool = True) -> dict:
     """{"gaps": every measured pair, "swings": each hinge's, "findings": what is wrong}. A finding: {kind, part, text, at,
-    fix} with ``fix`` the words on its button, or "" when a person has to choose."""
+    fix} with ``fix`` the words on its button, or "" when a person has to choose. ``warning``: it may be meant."""
     a, found = b.a, []
 
     def say(kind, part, text, at, fix="", **more):
@@ -266,6 +286,13 @@ def check(b: Build, swing: bool = True) -> dict:
                 say("off rib", k, f"{name(k)} stands {mm(low)} off {name(r)}: a thicker panel sits on the same rib", mid,
                     "Match the thickness" if p["side"] == "in" else "", other=r)
                 break
+    for k, p in (*b.panels.items(), *b.ribs.items()):
+        if p["formed"] or p.get("off"):
+            continue
+        bent, where = domed(b, k)
+        if bent > STRETCH:
+            say("bent", k, f"{name(k)} bends two ways at once: flat metal would have to stretch. Lay it where the base shape is flat or curves one way, or keep it as a formed part",
+                where, "Keep it as a formed part", warning=True)
     turned = {}
     for k, p in b.panels.items():
         if p["hinge"] is None or p["off"] or not swing:
@@ -318,6 +345,8 @@ def repair(b: Build, f: dict) -> None:
     elif kind == "slope":
         for q in filter(None, (k, f["other"])):
             b.panels[q]["slope"] = max(b.panels[q]["slope"], f["slope"])
+    elif kind == "bent":
+        S.find(a, k)[1]["formed"] = True
     elif kind == "swing":
         p = b.panels[k]
         p["hinge"]["limit"] = max(1.0, float(f["limit"]))
@@ -370,7 +399,7 @@ def repair_all(hull: FieldModel, a: dict, rounds: int = 6) -> tuple[dict, list[d
     a = S.check(copy.deepcopy(a))
     for _ in range(rounds):
         b = Build(hull, a)
-        todo = [f for f in check(b, swing=False)["findings"] if f["fix"]] or [f for f in check(b)["findings"] if f["fix"]]
+        todo = next((t for s in (False, True) if (t := [f for f in check(b, swing=s)["findings"] if f["fix"] and not f.get("warning")])), None)
         if not todo:
             break
         done = set()

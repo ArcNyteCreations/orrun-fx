@@ -45,10 +45,10 @@ SIZES: dict[str, Size] = {
 SINK_LAND = 0.0002  # m: a countersunk head sits this far under the face
 
 PANEL = {"name": "", "t": 0.005, "corner": 0.012, "style": "round", "edge": 0.0008, "side": "in", "slope": 0.0, "lift": 0.0, "material": "steel", "hinge": None,
-         "open": 0.0, "off": False}
+         "open": 0.0, "off": False, "formed": False}  # formed: pressed or cast to a shape flat metal does not take
 HINGE = {"edge": 0, "limit": 110.0, "with": ""}  # with: the panel that opens together with it (double doors)
 BOLT = {"size": "M6", "head": "countersunk", "sink": 0.0, "length": 0.0}
-RIB = {"name": "", "w": 0.05, "depth": 0.012, "material": "steel"}
+RIB = {"name": "", "w": 0.05, "depth": 0.012, "material": "steel", "formed": False}
 
 
 class AssemblyError(ValueError):
@@ -141,6 +141,7 @@ def _panel(x) -> dict:
     p["edge"] = _num(p["edge"], f"{w}: edge bevel", 0.0, 1.0)
     p["open"] = _num(p["open"], f"{w}: opening", 0.0, 180.0)
     p["slope"] = _num(p["slope"], f"{w}: edge slope", 0.0, 45.0)  # degrees its sides lean in under the outer face
+    p["formed"] = bool(p["formed"])
     p["lift"] = _num(p["lift"], f"{w}: lift", 0.0, 5.0)  # stands off the hull, over the panels beside it
     _one(p["style"], STYLES, f"{w}: corners")
     _one(p["side"], SIDES, f"{w}: offset")
@@ -178,6 +179,7 @@ def _rib(x) -> dict:
         raise AssemblyError(f"{w}: its two ends are in the same place")
     r["w"] = _num(r["w"], f"{w}: width", 1e-4, 10.0)
     r["depth"] = _num(r["depth"], f"{w}: depth", 1e-4, 10.0)
+    r["formed"] = bool(r["formed"])
     return r
 
 

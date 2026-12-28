@@ -30,6 +30,11 @@ def bolt_force(size: str) -> float:
     return STRONG * STRESS_AREA[size]
 
 
+def _triple(x) -> tuple[float, float, float]:
+    a, b, c = x
+    return float(a), float(b), float(c)
+
+
 def middle(b: Build, key: str, spacing: float) -> tuple[np.ndarray, np.ndarray]:
     """A panel's middle surface, shut: points and triangles, out to its true edges."""
     from scipy.spatial import Delaunay
@@ -118,7 +123,7 @@ def to_physical(b: Build, prefix: str = "") -> PhysicalModel:
             continue  # it holds nothing: the fit check says so
         for k in behind:
             out.waiting.append(Joint(name=f"{prefix}{x['id']}+{k}", a=prefix + h["panel"], b=prefix + k, kind="bolt", fasteners=1,
-                                     point=tuple(map(float, h["at"])), axis=tuple(map(float, h["n"])), break_force=bolt_force(x["size"]),
+                                     point=_triple(h["at"]), axis=_triple(h["n"]), break_force=bolt_force(x["size"]),
                                      pass_through=True))
     for k, p in b.panels.items():
         if p["hinge"] is None or p["off"]:
@@ -127,7 +132,7 @@ def to_physical(b: Build, prefix: str = "") -> PhysicalModel:
         near = min(b.ribs, key=lambda r: -float(b.regions[r].depth(at[None])[0]), default="")
         held = near and b.regions[near].depth(on_hull(b.hull, at))[0] > 0
         out.waiting.append(Joint(name=f"{prefix}{k}+hinge", a=prefix + k, b=prefix + near if held else "world", kind="hinge",
-                                 point=tuple(map(float, at)), axis=tuple(map(float, d)), limited=True, lower=-float(p["open"]),
+                                 point=_triple(at), axis=_triple(d), limited=True, lower=-float(p["open"]),
                                  upper=float(p["hinge"]["limit"] - p["open"]), pass_through=True))
     if out.waiting:
         n = sum(j.kind == "bolt" for j in out.waiting)

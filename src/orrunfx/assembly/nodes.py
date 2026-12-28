@@ -99,7 +99,7 @@ _PIECES_MOST = 256
       params={"parts": ParamSpec("Parts", text=True, max_len=20_000_000,
                                  help="The panels, bolts, ribs and hinges as data (the Parts workspace draws them)")},
       defaults={"parts": S.dumps(S.empty())},
-      summary="Panels, ribs, bolts and hinges on the hull")
+      summary="Panels, ribs, bolts and hinges on the base shape")
 def _parts(ctx, inputs, p):
     """Builds real parts on a hull: closed panels with a thickness and set gaps, ribs behind them, bolts that cut their own
     holes through all they join, and hinges. The hull itself is only the shape they follow. With no parts yet it passes the

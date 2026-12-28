@@ -89,7 +89,7 @@ class Raster:
         self.enc: Any = None  # the open pass is part of this command encoder
         self._frame: dict = {}
         self.film_block: dict | None = None  # the Lit pass's G block (film.py), bound for its programs
-        self._shared: dict[tuple, tuple] = {}  # (program, block) -> (its values, the shader object holding them), for the open pass
+        self._bound: tuple = ()  # the open pass's last draw: its pipeline, frame and film block, and the root they are bound to
         self._formats = ((), None)
         self.size = (1, 1)
         self.view = self.proj = self.view_proj = np.eye(4)
@@ -318,7 +318,7 @@ class Raster:
         self.enc = enc
         ref = colors[0] if colors else depth
         self.size = (ref.width, ref.height)
-        self._shared.clear()  # (the film block may be added to between passes)
+        self._bound = ()  # (the film block may be added to between passes)
         op = spy.LoadOp.load if load else spy.LoadOp.clear
         dop = op if clear_depth is None else (spy.LoadOp.clear if clear_depth else spy.LoadOp.load)
         clears = clears or [(0.0, 0.0, 0.0, 0.0)] * len(colors)
@@ -345,29 +345,22 @@ class Raster:
         self._frame_keep.clear()
 
     # -- draws ---------------------------------------------------------------------------------------------------
-    def _share(self, cur, prog: str, name: str, values: dict) -> None:
-        """Bind a block that is the same for every draw of a pass: written once per program, then only pointed at."""
-        got = self._shared.get((prog, name))
-        if got is None or got[0] is not values:
-            spy = self.spy
-            obj = self.dev.create_shader_object(spy.ReflectionCursor(self._program(prog))[name])
-            at = spy.ShaderCursor(obj)
-            for k, v in values.items():
-                at[k] = v
-            got = self._shared[prog, name] = (values, obj)
-            self._frame_keep.append(obj)
-        cur[name] = got[1]
-
     def _draw(self, prog: str, st: State, count: int, d: dict, extra_blocks: dict | None = None, parts=None) -> None:
         """``parts``: [(first vertex, vertices, first instance, instances)] instead of one draw of ``count``."""
         if count <= 0 or self.rp is None:
             return
         spy = self.spy
-        ro = self.rp.bind_pipeline(self._pipeline(prog, st))
-        cur = spy.ShaderCursor(ro)
-        self._share(cur, prog, "F", self._frame)
-        if prog in FILM_PROGRAMS:
-            self._share(cur, prog, "G", self.film_block or self._default_film())
+        pipe, film = self._pipeline(prog, st), (self.film_block or self._default_film()) if prog in FILM_PROGRAMS else None
+        b = self._bound
+        if b and b[0] is pipe and b[1] is self._frame and b[2] is film:
+            cur = b[3]  # like the last draw but for its own block: the blocks they share are still in place
+        else:
+            cur = spy.ShaderCursor(self.rp.bind_pipeline(pipe))
+            for k, v in self._frame.items():
+                cur["F"][k] = v
+            for k, v in (film or {}).items():
+                cur["G"][k] = v
+            self._bound = (pipe, self._frame, film, cur)
         e = self._empty_bufs()
         dd = cur["D"]
         full: dict[str, Any] = {"model": np.eye(4), "base": (1, 1, 1, 1), "tint": (1, 1, 1, 1), "foam": (0, 0, 0, 0),

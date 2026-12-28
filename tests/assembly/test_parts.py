@@ -95,6 +95,23 @@ def test_the_fit_check_finds_planted_mistakes_and_puts_them_right(side):
     assert e.parts_check(n, swing=False)["findings"] == []
 
 
+@pytest.mark.parametrize(("shape", "settings", "warned"), [("field_sphere", {"radius": 0.5}, True), ("field_cylinder", {"radius": 0.5, "height": 2.6, "rotation": [0, 90, 0]}, False)])
+def test_a_part_flat_metal_would_stretch_to_is_warned_of_until_it_is_kept(shape, settings, warned):
+    e = Engine()
+    e.new_scene()
+    e.create_node(shape, "hull", settings)
+    n = e.parts_add("hull")["node"]
+    c = [np.array([x, y, np.sqrt(0.25 - y * y - (x * x if warned else 0.0))]).tolist() for x, y in ((-0.2, -0.2), (0.2, -0.2), (0.2, 0.2), (-0.2, 0.2))]
+    e.parts_panel(n, corners=c)
+    e.parts_ribs_behind(n)
+    e.parts_fix(n)
+    bent = [f for f in e.parts_check(n, swing=False)["findings"] if f["kind"] == "bent"]
+    assert bool(bent) == warned and all(f["warning"] for f in bent)  # Fix All leaves it for a person to say
+    for f in bent:
+        e.parts_fix(n, f)
+    assert e.parts_check(n, swing=False)["findings"] == []
+
+
 @pytest.mark.parametrize("bad", ["no thickness", "hinge on a curve", "no such part"])
 def test_what_cannot_be_built_is_refused_and_changes_nothing(side, bad):
     e, n, a, b, hatch = side

@@ -4,6 +4,8 @@ the parts, and the fit check with a button beside each fault that puts it right.
 
 from __future__ import annotations
 
+from typing import Any
+
 import numpy as np
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QSlider, QVBoxLayout, QWidget
@@ -32,10 +34,10 @@ SETTINGS = {
         ("corner", "Corner", "Radius of the outline's corners", _mm("Corner", 1000)),
         ("style", "Corner Shape", "Round, or cut off flat (chamfer)", (("round", "Round"), ("flat", "Flat"))),
         ("edge", "Edge Bevel", "The small bevel round the outer face that catches the light", _mm("Edge bevel", 100, 0.1, 0.0, 2)),
-        ("side", "Offset", "Where the thickness goes from the hull's surface", (("in", "Inward"), ("centre", "Both Ways"), ("out", "Outward"))),
+        ("side", "Offset", "Where the thickness goes from the base shape's surface", (("in", "Inward"), ("centre", "Both Ways"), ("out", "Outward"))),
         ("slope", "Edge Slope", "How far the sides lean in under the outer face; thick doors need it to swing past what they meet",
          ParamSpec("Edge Slope", "°", 0, 45, 0, 45, 0.5, 1)),
-        ("lift", "Lift", "How far it stands off the hull, over the panels beside it; Lay Over sets it", _mm("Lift", 5000, 0.5, 0.0, 2)),
+        ("lift", "Lift", "How far it stands off the base shape, over the panels beside it; Lay Over sets it", _mm("Lift", 5000, 0.5, 0.0, 2)),
         ("material", "Material", "What it is made of, in pictures and in simulations", tuple((m, m.replace("_", " ").title()) for m in COLOURS)),
     ),
     "bolt": (
@@ -66,7 +68,7 @@ class PartsBox(_Box):
         self.grid = QGridLayout(self.body)
         self.grid.setContentsMargins(0, 0, 0, 0)
         self.lay.addWidget(self.body)
-        self.fields: dict[str, ScrubField | QComboBox] = {}
+        self.fields: dict[str, Any] = {}  # ScrubField or QComboBox
         self._key: tuple | None = None
         self.acts = QWidget(self)
         self.act_grid = QGridLayout(self.acts)
@@ -328,7 +330,7 @@ class PartsBox(_Box):
         x, y, z = (mm(abs(v)) for v in r["axes"])
         out = f"{mm(r['distance'])} · X {x} · Y {y} · Z {z}"
         if "along" in r:
-            out += f" · {mm(r['along'])} along the hull"
+            out += f" · {mm(r['along'])} along the base shape"
         return out + (f" · {r['angle']:.1f}°" if "angle" in r else "")
 
     def _act_row(self, m: PartsMode) -> None:
@@ -362,13 +364,13 @@ class PartsBox(_Box):
             text = f"Could not be measured: {m.found['error']}"
         else:
             good = sum(g["ok"] for g in gaps)
-            text = f"✓ Everything fits: {good} gap{'s' if good != 1 else ''} at {mm(a['gap'])}" if not found else f"{len(found)} to put right"
+            text = f"✓ Everything fits: {good} gap{'s' if good != 1 else ''} at {mm(a['gap'])}" if not found else f"{len(found)} to look at"
             for k, s in m.found["swings"].items():
                 if s["hits"] is None:
                     text += f" · {S.label(a, k)} opens freely to {s['clear']:.0f}°"
         self.fits.setText(text)
         now = [(f["text"], f["fix"]) for f in found]
-        self.fix_all.setVisible(sum(bool(f["fix"]) for f in found) > 1)
+        self.fix_all.setVisible(sum(bool(f["fix"]) and not f.get("warning") for f in found) > 1)
         self.rows.setVisible(bool(found))
         if now == self._listed:
             return
@@ -387,7 +389,7 @@ class PartsBox(_Box):
             word.setText(f"{i + 1}. {f['text']}")
             lay.addWidget(word, 1)
             if f["fix"]:
-                b = StageButton("Fix", f["fix"])
+                b = StageButton("Keep" if f.get("warning") else "Fix", f["fix"])
                 b.setObjectName("partsFix")
                 b.clicked.connect(lambda _=False, f=f: self.mode.fix(f))
                 lay.addWidget(b)

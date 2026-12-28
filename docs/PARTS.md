@@ -1,34 +1,39 @@
 # Parts: hard surface built from real parts
 
-A hull gets closed panels, bolts, ribs and hinges that fit together as real ones do. Nothing here is a sheet without a
+A **base shape** (any solid from Modeling or an import; `hull` in scripts) gets closed panels, bolts, ribs and hinges that fit together as real ones do. Nothing here is a sheet without a
 thickness. Plan and gates: [plans/parts-tab.md](plans/parts-tab.md). Code: `src/orrunfx/assembly/`.
 
 Pick any field model, open the **Parts** workspace and draw. The first part puts a Field Parts node on the model; the model
 below stays as it is and can still be changed.
+
+## Curved metal
+
+The base shape is the mold: parts lie on it and take its curve, so nothing is bent by hand. A cylinder gives rolled panels, a box with rounded
+edges folded ones. To change a curve, change the base shape; the parts follow.
 
 ## Tools
 
 | Tool | Key | What it does |
 | --- | --- | --- |
 | Select | S | Click a part, Shift adds. Drag a bolt, a rib or a panel's edge. X deletes. |
-| Panel | P | Drag on the hull. Type `600 x 400` for an exact size. It snaps to edges and seams beside it. |
+| Panel | P | Drag on the base shape. Type `600 x 400` for an exact size. It snaps to edges and seams beside it. |
 | Split | K | Click a panel to cut it in two; drag to turn the cut, R turns it square. The gap opens along it. |
 | Bolt | F | Click where it goes. Shift+click bolts a panel all round. |
-| Rib | R | Drag along the hull. **Ribs Behind** lays ribs under every seam. |
+| Rib | R | Drag along the base shape. **Ribs Behind** lays ribs under every seam. |
 | Hinge | H | Click a straight edge. Then drag the panel open. |
 | Fit check | C | Measures every gap and opens every hinge. |
 | Pull off | T | Hides a panel and its bolts, to see behind it. |
 | Ruler | M | Two points give a distance, a third the angle. |
 
 `[` and `]` turn the next panel. Sizes can be typed while dragging. Numpad / (or **Only This**) shows the picked parts alone.
-**Pull Apart** slides every part away from the others, to look at each, and back together. It only changes the view.
+**Pull Apart** slides every part away from the others, to look at each, and back together. It only changes the view. The sun casts no shadow meanwhile, as a part's shadow on another reads as a dark patch.
 
 ## What parts know
 
-- **Panel:** thickness, where that goes from the hull (Offset), corner radius and shape, edge bevel, material, and:
+- **Panel:** thickness, where that goes from the base shape (Offset), corner radius and shape, edge bevel, material, and:
   - **Edge Slope:** its sides lean in under the outer face. A thick door needs it, because its inner corner swings wide of its
     outer one. The gap is kept where the slope begins, just under the bevel.
-  - **Lift:** how far it stands off the hull. **Lay Over** sets it so the panel lies on the ones it crosses, as hull plates and
+  - **Lift:** how far it stands off the base shape. **Lay Over** sets it so the panel lies on the ones it crosses, as hull plates and
     roof tiles do.
 - **Gap:** one number for the whole assembly, half of it taken from each neighbour.
 - **Bolt:** metric size (M3 to M12), countersunk, socket or hex head, with ISO holes at a close, medium or free fit. It drills every panel and
@@ -40,6 +45,9 @@ below stays as it is and can still be changed.
 Runs after every change and measures the solids. It finds gaps that are off, panels that run into each other, bolts too near an edge, too near
 each other, too short, or holding nothing, panels nothing holds, and hinged panels that hit something on their way. Most
 findings have a button that puts them right, and **Fix All** does them in turn.
+
+It also warns of a panel or rail that bends two ways at once, as flat metal can't without stretching. Rolled and folded parts are fine. If the
+shape is meant (pressed, cast), **Keep** marks the part as formed and the warning goes.
 
 ## Simulations
 

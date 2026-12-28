@@ -191,7 +191,7 @@ def test_nothing_to_build_on_is_said(app):
     win = MainWindow(engine=e, end_frame=24)
     win.show()
     win._stage_verb("Parts")
-    assert not win.parts_mode.active and "hull" in win._refused[0]
+    assert not win.parts_mode.active and "base shape" in win._refused[0]
     win.close()
 
 

@@ -8,10 +8,14 @@ bakes that panel."""
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 import numpy as np
 
 from .build import Build, Piece
+
+if TYPE_CHECKING:
+    from ..unified.bricks import BrickStore
 
 CELL = 0.002  # m: panels and ribs in the full view; thinner ones get finer cells
 ROUGH = 0.004  # and in the quick one, while something moves
@@ -57,7 +61,7 @@ def spread(b: Build, amount: float) -> dict[tuple[str, str], np.ndarray]:
 @dataclass
 class Baked:
     piece: Piece
-    store: object
+    store: BrickStore
     fine: bool
 
     def colour(self) -> tuple:

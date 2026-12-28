@@ -138,6 +138,25 @@ def test_the_suns_shadow_is_drawn_again_only_on_change(room):
     assert _light(room, sun)[y, x] > first[y, x] + 0.01 and film.sun_drawn  # out from under the shelf
 
 
+def test_draws_that_share_their_blocks_make_the_same_picture(room, monkeypatch):
+    """Draws in a row with one pipeline keep the blocks they share: the picture is the one with every block written again."""
+    from orrunfx.app.vk.raster import Raster
+
+    lamps = (Light("s", "sun", power=3.0, direction=(0.3, 0.2, -1.0)), Light("a", "area", power=30.0, position=(0.0, 1.0, 2.9), size=0.5))
+    room.shows_floor = lambda: True
+    room.overlay_display = _boxes(*ROOM[:2])
+    room.overlay_effects = [_boxes(b) for b in ROOM[2:]]
+    kept = _light(room, *lamps)
+    draw = Raster._draw
+
+    def apart(self, *a, **k):
+        self._bound = ()
+        draw(self, *a, **k)
+
+    monkeypatch.setattr(Raster, "_draw", apart)
+    assert kept.max() > 0.01 and np.array_equal(kept, _light(room, *lamps))
+
+
 def test_a_live_window_draws_heavy_shadows_over_several_frames(room, monkeypatch):
     from orrunfx.app.vk import lamps as L
 

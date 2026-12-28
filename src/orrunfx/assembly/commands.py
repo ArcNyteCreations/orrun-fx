@@ -48,14 +48,14 @@ class PartsCommands:
         from . import spec as S
         from .build import Build
 
-        g = self.scene.graph or {"nodes": {}, "links": []}
+        g: dict[str, Any] = self.scene.graph or {"nodes": {}, "links": []}
         if node not in g["nodes"]:
             raise _err(f"no node {node!r}")
         if g["nodes"][node]["type"] != "field_parts":
             raise _err(f"{node!r} holds no parts: parts_add puts a Field Parts node on a field")
         src = next((lk["from"] for lk in g["links"] if lk["to"] == node and lk["in"] == "field"), None)
         if src is None:
-            raise _err(f"{node!r} has no hull: wire a field into it")
+            raise _err(f"{node!r} has no base shape: wire a field into it")
         try:
             hull = self.field(src)
             if hull is None:
@@ -85,7 +85,7 @@ class PartsCommands:
         field becomes the hull the parts follow; it is no longer shown itself once there is a part."""
         from ..fields.commands import _insert_after
 
-        g = self.scene.graph or {"nodes": {}, "links": []}
+        g: dict[str, Any] = self.scene.graph or {"nodes": {}, "links": []}
         if node not in g["nodes"]:
             raise _err(f"no node {node!r}")
         if g["nodes"][node]["type"] == "field_parts":
@@ -212,7 +212,8 @@ class PartsCommands:
             elif i is None:
                 if at is None:
                     raise _err("give an edge, or a point at beside it")
-                i = E.nearest_edge(b, E.on_hull(b.hull, _xyz(at, "at"))[0], [part])[1]
+                near = E.nearest_edge(b, E.on_hull(b.hull, _xyz(at, "at"))[0], [part])
+                i = None if near is None else near[1]
             elif isinstance(i, bool) or not isinstance(i, int) or not 0 <= i < len(b.panels[part]["corners"]):
                 raise _err(f"{part} has edges 0 to {len(b.panels[part]['corners']) - 1}")
             E.set_hinge(b, part, i, limit)
