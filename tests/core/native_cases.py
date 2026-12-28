@@ -393,6 +393,18 @@ def _ground_heights():
     return [ground._laid(a, b, t, u, v, 19) for t in (0.0, 0.3)]
 
 
+def _simplify():
+    """A wavy sheet of two colours beside a closed box."""
+    n = 24
+    x, y = (a.ravel() / (n - 1) for a in np.meshgrid(np.arange(n), np.arange(n), indexing="ij"))
+    j = (np.arange(n - 1)[:, None] * n + np.arange(n - 1)).ravel()[:, None]
+    box = np.array([[a, b, c] for a in (2.0, 3.0) for b in (0.0, 1.0) for c in (0.0, 1.0)])
+    sides = np.array([[0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5], [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6], [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3]])
+    P = np.concatenate([np.stack([x, y, 0.2 * x * x + 0.1 * y * y * y], 1), box])
+    T = np.concatenate([j + [0, n, n + 1], j + [0, n + 1, 1], sides + n * n])
+    return native.simplify(P, T, P[T[:, 0], 0] > 0.5, [400, 60, 14])
+
+
 CALLS = {
     "transform_points": lambda t: native.transform_points(P64, np.diag([2.0, 1.0, 0.5]), translate=(1, 2, 3)),
     "unit_rows": lambda t: native.unit_rows(P64.copy()),
@@ -428,6 +440,7 @@ CALLS = {
     "bc4_encode": lambda t: _bc4(),
     "bc4_decode": lambda t: _bc4(),
     "BrickGen": lambda t: _brick_gen(),
+    "simplify": lambda t: _simplify(),
     "MeshBvh": lambda t: _mesh_query(),
     "winding_inside": lambda t: _winding_inside(),
     "voxel_fill": lambda t: _voxel_fill(),

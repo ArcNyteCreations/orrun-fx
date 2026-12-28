@@ -268,7 +268,7 @@ SHADINGS = (("wire", "shading_wire", "Wire", "Edges only: mesh edges, particles 
             ("xray", "xray", "X-ray", "See-through surfaces: inner parts, colliders and emitters show"),
             ("heatmap", "mod_vertex_weight", "Heatmap",
              "Colour by one quantity (speed, heat, smoke) on a colour-blind-safe scale"),
-            ("color", "color", "Color", "Flat colour per object or per solver: touching objects tell apart"),
+            ("color", "color", "Color", "Everything's own colour with no light on it, or a flat colour per object or solver"),
             ("debug", "particles", "Debug", "Solver view: a hot liquid and sand as particles"),
             ("lit", "shading_rendered", "Lit",
              "Film look: soft shadows, liquid surfaces, glass and AgX colour, as a shot would be lit"))  # fmt: skip
@@ -311,6 +311,7 @@ GROUP_ROW = Qt.ItemDataRole.UserRole + 8  # a list row's group (core/groups.py)
 MEMBER_ROW = Qt.ItemDataRole.UserRole + 9  # an object's row inside a group; its own row is further up
 GROUP_COLOURS = (("Red", [0.93, 0.36, 0.36]), ("Orange", [0.95, 0.58, 0.27]), ("Yellow", [0.92, 0.8, 0.33]), ("Green", [0.45, 0.8, 0.45]),
                  ("Blue", [0.42, 0.66, 0.95]), ("Violet", [0.7, 0.55, 0.95]), ("None", []))
+NODE_ROW = Qt.ItemDataRole.UserRole + 11  # a list row's Effect Output: what nodes put in the scene without being an object
 SHAPE_ROW = Qt.ItemDataRole.UserRole + 7  # a list row's shape (core/scene_objects.py); Qt.UserRole holds a simulated object's name
 SOLVER_ICON = {"rigid": "mesh_cube", "fluid": "mod_fluidsim", "metal": "mesh_grid", "gas": "force_force",
                "cloth": "mod_cloth", "anim": "mesh_cube"}
@@ -2173,7 +2174,7 @@ class MainWindow(QMainWindow):
             name, words = it.data(0, Qt.UserRole), not (q.types or q.near) and all(t in it.text(0).lower() for t in q.words)
             if keep is None:
                 on = True
-            elif it.data(0, SHAPE_ROW) or it.data(0, MEMBER_ROW) or it.data(0, GROUP_ROW):
+            elif it.data(0, SHAPE_ROW) or it.data(0, MEMBER_ROW) or it.data(0, GROUP_ROW) or it.data(0, NODE_ROW):
                 on = words
             elif isinstance(name, str):
                 on = name in keep
@@ -5096,7 +5097,7 @@ class MainWindow(QMainWindow):
         self.notice(f"Heatmap: {VM.HEAT_QUANTITIES[quantity][0].lower()}", 2000)
 
     def set_color_by(self, by: str) -> None:
-        """Color mode's grouping (per object or per solver); picking one shows Color."""
+        """Color mode's colours (their own, per object or per solver); picking one shows Color."""
         from . import view_modes as VM
 
         self.viewport.set_color_by(by)
@@ -6991,6 +6992,7 @@ class MainWindow(QMainWindow):
         picked = adding if adding in scene.object_names() else self.selected
 
         self._shape_rows(scene)
+        self._node_rows(scene)
         unrendered = gone(scene, view=False)
 
         def group(title, names, solver, art=None, tip=None):
@@ -7148,6 +7150,10 @@ class MainWindow(QMainWindow):
         if loose and is_lamp(loose) and column == 1:
             self.send("set_light", name=self.loose.name(loose), enabled=not (self.loose.lamp(loose) or {}).get("enabled", True))
             return
+        if (node := item.data(0, NODE_ROW)) and self.viewport.picked_copy is not None and item.isSelected():
+            self.viewport.picked_copy = None  # one of its copies was clicked in the view: all of them again
+            self.pick_node(node)
+            return
         name = item.data(0, Qt.UserRole)
         if name and column == 1:
             if name in self.viewport.unseen and name not in self.viewport.hidden:  # switched off in its Visibility settings
@@ -7190,6 +7196,24 @@ class MainWindow(QMainWindow):
         for it in items.values():
             it.setExpanded(True)
         self._mark_rows()
+
+    def _node_rows(self, scene) -> None:
+        """What Effect Output nodes draw in the scene and no object holds: copies, looks, effects."""
+        rows = [k for k in self.engine.effect_outputs() if SO.of_node(scene.graph, k) is None]
+        if not rows:
+            return
+        g = QTreeWidgetItem(["From Nodes", ""])
+        g.setForeground(0, QColor(TOKENS["text.dim"]))
+        g.setFlags(Qt.ItemFlag.ItemIsEnabled)
+        self.outliner.addTopLevelItem(g)
+        for k in rows:
+            it = QTreeWidgetItem([SO.node_name(scene.graph, k), "", ""])
+            it.setData(0, NODE_ROW, k)
+            it.setIcon(0, icon("nodetree", "tint.shape"))
+            it.setToolTip(0, "Drawn by an Effect Output node. Click selects the node")
+            g.addChild(it)
+            it.setSelected(k == self.selected_node)
+        g.setExpanded(True)
 
     def _shape_items(self) -> dict[str, QTreeWidgetItem]:
         out: dict[str, QTreeWidgetItem] = {}
@@ -7967,6 +7991,10 @@ class MainWindow(QMainWindow):
             elif key := self._row_key(it):
                 keys.append(key)
         now = self.outliner.currentItem()
+        if now is not None and now.isSelected() and (node := now.data(0, NODE_ROW)):
+            self.viewport.picked_copy = None  # all of it
+            self.pick_node(node)
+            return
         last = self._row_key(now) if now is not None else None
         if last and not now.isSelected():  # Ctrl+click took it out (it may have another row, in a group)
             keys = [k for k in keys if k != last]
