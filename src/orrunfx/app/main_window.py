@@ -184,7 +184,7 @@ from .widgets import Area, AreaHeader, ChoiceBox, EditorFocus, LinesEdit, Placeh
 from .geo_jobs import GeoJobs
 from .ladder import LadderDrag
 from .setting_fields import SettingFields
-from .worker import NOTHING_TO_PLAY, STOPPED, SimWorker, Snapshot
+from .worker import STOPPED, SimWorker, Snapshot, nothing_to_play
 from .stage import dialogs as DLG
 from .loose_objects import LOOSE_ROW, LooseObjects, is_lamp
 from .context_menus import ContextMenus
@@ -6974,7 +6974,7 @@ class MainWindow(QMainWindow):
     def _on_failed(self, message: str, origin: str = "UI") -> None:
         if origin == "UI":
             how = "stopped, nothing was changed" if message.endswith(STOPPED) else "failed"
-            self._command_over(message.split(":", 1)[0], "" if message == NOTHING_TO_PLAY else how)
+            self._command_over(message.split(":", 1)[0], "" if nothing_to_play(message) else how)
             if message.split(":", 1)[0] in ("load_scene", "new_scene"):
                 self._opening_over(False)
         if message.startswith("import_body:") and self.viewport.coming:  # (an agent's too)

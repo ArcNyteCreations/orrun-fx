@@ -28,7 +28,6 @@ log = logging.getLogger(__name__)
 REPORTS = ("bake", "flesh_setup", "flesh_test", "fit_outfit", "terrain_start")  # commands whose progress the window shows (progress.report from the engine)
 
 
-NOTHING_TO_PLAY = "build: scene is empty"  # a scene of shapes alone: nothing went wrong
 STOPPED = "Stopped. Nothing was changed"  # how the message of a command ends that the artist stopped
 
 # edits after which an unsimulated scene is drawn again, so the 3D view shows the change at once
@@ -39,6 +38,12 @@ LIVE = {"set_character_sliders": lambda a: a.get("final") is False}
 # commands that read or write the engine's frame cache: with sims in their own process, the play process hands
 # a cache it carried on (after a bake or a recovery) back to the engine before one of these runs
 RECORDER_COMMANDS = {"bake", "export_cache", "export_baked_gas", "start_recording", "run", "fit_outfit"}  # (a fitting runs its own simulation)
+
+
+def nothing_to_play(message: str) -> bool:
+    """Whether a command failed only because the scene has shapes alone, which don't move: nothing went wrong. (The sim's own
+    process puts the error's kind before its words.)"""
+    return message.startswith("build: ") and message.endswith("scene is empty")
 
 
 def sim_process_default() -> bool:

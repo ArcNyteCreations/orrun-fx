@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 from orrunfx.app import progress_card as PC  # noqa: E402
 from orrunfx.app import start_picture  # noqa: E402
-from orrunfx.app.worker import NOTHING_TO_PLAY, STOPPED, SimWorker  # noqa: E402
+from orrunfx.app.worker import STOPPED, SimWorker, nothing_to_play  # noqa: E402
 from orrunfx.core import progress  # noqa: E402
 from orrunfx.core.commands import Engine  # noqa: E402
 from orrunfx_testing import wait_until  # noqa: E402
@@ -122,13 +122,15 @@ def test_the_nodes_a_scene_cooks_are_its_steps():
     assert not heard
 
 
-def test_a_build_of_shapes_alone_is_told_from_a_failure(app):
+@pytest.mark.parametrize("own_process", [False, True])
+def test_a_build_of_shapes_alone_is_told_from_a_failure(app, own_process):
     e, failed = Engine(), []
-    w = SimWorker(e, sim_process=False)
+    w = SimWorker(e, sim_process=own_process)
     w.failed.connect(failed.append)
     e.add_shape("field_box")
     w.run_command("build", {})
-    assert failed == [NOTHING_TO_PLAY]  # the window leaves no "failed" on the card for this one
+    w.shutdown()
+    assert len(failed) == 1 and nothing_to_play(failed[0])  # the window leaves no "failed" on the card for this one
 
 
 def test_a_new_person_is_read_before_the_window_hears_of_them(app):
