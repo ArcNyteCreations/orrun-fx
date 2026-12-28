@@ -112,15 +112,15 @@ def main(out: str | None) -> int:
     for i in range(30):
         t = time.perf_counter()
         mouse(QEvent.Type.MouseMove, p + QPointF(0.0, -4.0 * i), Qt.MouseButton.LeftButton)
-        vp._show_frame()  # drawn to the end, and copied back as no frame on screen is
-        took.append(1000.0 * (time.perf_counter() - t))
+        vp._show_frame()
+        took.append(1000.0 * (vp.finished - t))  # drawn to the end; the copies to memory after it are for off-screen windows only
     vp.timing, parts = True, []
     for i in range(12):
         t = time.perf_counter()
         mouse(QEvent.Type.MouseMove, p + QPointF(0.0, -100.0 + 4.0 * i), Qt.MouseButton.LeftButton)
         moved = 1000.0 * (time.perf_counter() - t)
         vp._show_frame()
-        parts.append([moved, vp.gpu_ms()[0], 1000.0 * (time.perf_counter() - t)])
+        parts.append([moved, vp.gpu_ms()[0], 1000.0 * (vp.finished - t)])
     vp.timing = False
     said["drag_mouse_card_all_ms"] = [round(float(x), 1) for x in np.median(parts[2:], 0)]
     assert m.drag is not None, "nothing was being dragged"
@@ -131,7 +131,7 @@ def main(out: str | None) -> int:
         for _ in range(frames):
             t = time.perf_counter()
             vp._show_frame()
-            wall.append(1000.0 * (time.perf_counter() - t))
+            wall.append(1000.0 * (vp.finished - t))
             card.append(vp.gpu_ms()[0])
         vp.timing = False
         return [round(float(np.median(wall[2:])), 1), round(float(np.median(card[2:])), 1)]
@@ -152,14 +152,7 @@ def main(out: str | None) -> int:
     vp.raster.field, vp.parts_look = field, look
     was, vp.shading = vp.shading, "solid"
     said["still_solid_ms"], vp.shading = still(), was
-    copied = []  # that copy alone, of the same picture
-    for _ in range(8):
-        t = time.perf_counter()
-        vp._last_scene.to_numpy()
-        copied.append(1000.0 * (time.perf_counter() - t))
-    copy = float(np.median(copied))
-    said |= {"drag_with_copy_ms": round(float(np.median(took[2:])), 1), "copy_ms": round(copy, 1), "drag_ms": round(float(np.median(took[2:])) - copy, 1),
-             "drag_worst_ms": round(max(took[2:]) - copy, 1), "dragging": m.drag.get("what")}
+    said |= {"drag_ms": round(float(np.median(took[2:])), 1), "drag_worst_ms": round(max(took[2:]), 1), "dragging": m.drag.get("what")}
 
     fine = [view.bake(q, True, 0.001) for q in pieces()]
     said["memory_mb"] = round(packed_bytes(fine) / 1e6, 1)
