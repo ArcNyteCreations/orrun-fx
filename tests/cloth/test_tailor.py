@@ -509,7 +509,7 @@ def test_a_top_starts_all_but_closed_round_the_trousers_under_it(people):
     low, high = sides(trousers)
     assert low < 0.04 < 0.10 < high  # closed below, open where the arm comes out
     assert sides([])[0] > 0.08
-    assert sides(trousers, material="mail")[0] < 0.2  # mail too, as far as its rings open; from there it closes with nothing caught
+    assert sides(trousers, material="mail")[0] < 0.04  # mail too: left as open as its rings allow, a padded coat was caught in its sides
     # a plain shirt too: a fold of the trousers was sewn into its side seam
     plain = {"opening": "none", "closure": "none", "cuffs": "none", "pockets": 0, "collar": "none", "material": "linen", "length": "thigh"}
     low, high = sides(trousers, **plain)

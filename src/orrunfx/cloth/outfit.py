@@ -1039,11 +1039,9 @@ def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, 
             sleeve.spine = spine(path, end, t_side, push)
             if least or not mat.startswith("mail"):
                 # half open, its end slides off beside the wrist and is sewn shut there, and a sleeve under this one hangs out below the
-                # arm. So the tube starts all but closed, wider than it is cut, and draws in (mail only as wide as its rings open). At the armpit it
-                # stays open
+                # arm. So the tube starts all but closed, wider than it is cut, and draws in. At the armpit it stays open
                 low = length - 0.12 * b.scale
                 sleeve.wide = [*((v, round_tube(r_s, wrist + (wc - wrist) * v / length)) for v in (0.0, 0.5 * low, low)), (low + 0.10 * b.scale, 1.0)]
-                sleeve.wide = [(v, min(w, widest_start(mat))) for v, w in sleeve.wide]
         panels.append(sleeve)
         seams.append(Seam(f"sleeve_{side}", 1, f"sleeve_{side}", 4))  # underarm
         # cap halves to the front and back armholes of this side
@@ -1056,11 +1054,6 @@ def _sleeves(p: Piece, f: Frame, b: Block, mat: str, holes: dict, panels: list, 
         seams.append(Seam(f"sleeve_{side}", 3 if to_front else 2, back, e_back))
         laid[side] = (r_s, end)
     return laid
-
-
-def widest_start(material: str) -> float:
-    """How many times wider than cut a panel of this may start: cloth draws in again, mail's rings only open so far."""
-    return 0.94 * mats.sheet(material).open_weft if material.startswith("mail") else math.inf
 
 
 def round_tube(r: float, width: float) -> float:
