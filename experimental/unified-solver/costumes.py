@@ -11,8 +11,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "slang-out" / "costumes"
-CASES = [("knight", "man"), ("knight", "woman"), ("mail", "woman"), *(("layers", w) for w in ("woman", "man", "child", "elder"))]
-CASES += [("kilt", "woman"), ("box_skirt", "woman")]  # the slowest ones last
+CASES = [("kilt", "woman"), ("box_skirt", "woman")]
+CASES += [("knight", "man"), ("knight", "woman"), ("mail", "woman"), *(("layers", w) for w in ("woman", "man", "child", "elder"))]
 
 
 def fit(costume: str, who: str) -> tuple[str, float, int, str]:

@@ -646,7 +646,7 @@ def test_a_pleated_waist_is_drawn_to_its_own_side_and_its_folds_stay_apart(peopl
         goal = np.array([at[f"{side}:2:{j}"] for j in range(len(ids))])[:, :2]  # the ends by the side seams are held too
         start, cut = m.positions[ids][:, :2], np.linalg.norm(np.diff(m.rest[ids], axis=0), axis=1)
         for share in (0.0, 0.25, 0.5, 0.75, 1.0):
-            assert _clearance(start + share * (goal - start)) > 0.0015  # the solver keeps cloth 1 mm apart
+            assert _clearance(start + share * (goal - start)) > (0.0028 if share == 1.0 else 0.001)  # wool is 3 mm thick: pinned closer, the kilt burst
         assert (np.linalg.norm(np.diff(goal, axis=0), axis=1) / cut).max() < 1.03
 
 

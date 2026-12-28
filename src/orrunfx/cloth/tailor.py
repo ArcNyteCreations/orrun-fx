@@ -536,7 +536,7 @@ def _unstretched(line: np.ndarray, rest: np.ndarray) -> np.ndarray:
 
 
 def _clearance(line: np.ndarray) -> float:
-    """How near a folded line comes to itself [m], not counting neighboring pieces. 0 where it crosses itself."""
+    """How near a folded line comes to itself [m], not counting pieces that meet. 0 where it crosses itself."""
     a, b = line[:-1], line[1:]
     n = len(a)
     i, j = np.triu_indices(n, 2)
@@ -546,7 +546,7 @@ def _clearance(line: np.ndarray) -> float:
 
     if np.any((side(a[i], b[i], a[j]) * side(a[i], b[i], b[j]) < 0) & (side(a[j], b[j], a[i]) * side(a[j], b[j], b[i]) < 0)):
         return 0.0
-    away = np.abs(np.arange(n + 1)[:, None] - np.arange(n)[None] - 0.5) > 2.0  # points against pieces two or more along
+    away = np.abs(np.arange(n + 1)[:, None] - np.arange(n)[None] - 0.5) > 1.0  # points against the pieces they aren't an end of
     u = np.clip(np.einsum("pnk,nk->pn", line[:, None] - a[None], b - a) / np.maximum(((b - a) ** 2).sum(1), 1e-18), 0.0, 1.0)
     d = np.linalg.norm(line[:, None] - a[None] - u[..., None] * (b - a)[None], axis=2)
     return float(d[away].min()) if away.any() else math.inf
@@ -567,10 +567,13 @@ def _pleat_waist(g, f, kind: str, n: int, path: dict, arc: dict, box: str, out) 
         k = np.minimum((t / (3 * w)).astype(int), n - 1)
         a = t - 3 * w * k  # into this pleat's cloth
         ply = np.minimum((a / w).astype(int), 2)
-        along = np.where(ply == 0, a, np.where(ply == 1, 2 * w - a, a - 2 * w))
         flip = (kind == "box") & (k % 2 == 1)
         a2 = np.where(flip, 3 * w - a, a)
         ply = np.where(flip, np.minimum((a2 / w).astype(int), 2), ply)
+        for j in np.flatnonzero((np.abs(a - w) < 1e-4) | (np.abs(a - 2 * w) < 1e-4)):  # on a fold: the step to the next ply goes into the
+            q, r = (j - 1, j + 1) if abs(t[j] - t[j - 1]) > abs(t[j + 1] - t[j]) else (j + 1, j - 1)  # shorter piece, so the plies beside
+            ply[j] = ply[q] if ply[q] != ply[r] else ply[j]  # it stay a ply apart: drawn as a V they touch before they reach the fold
+        along = np.where(ply == 0, a, np.where(ply == 1, 2 * w - a, a - 2 * w))
         along = np.where(flip, w - np.where(ply == 0, a2, np.where(ply == 1, 2 * w - a2, a2 - 2 * w)), along)
         if kind == "box":
             # neighbors fold toward each other: their folds stop a little short of the line where they meet
