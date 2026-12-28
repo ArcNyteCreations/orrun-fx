@@ -16,6 +16,7 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use rayon::prelude::*;
 
+mod apart;
 mod bake;
 mod bc;
 mod bricks;
@@ -41,6 +42,7 @@ mod rig;
 mod sculpt;
 mod sdf;
 mod simplify;
+mod skin;
 mod solidmesh;
 mod sound;
 mod tiles;
@@ -448,6 +450,10 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     // what `SdfProgram` and `brick_edges` read, for a newer app on an older wheel: 2 = flat bevels on boxes and
     // cylinders, bands that join by min or max with ends, edge cells from a `distance` callback
     m.add("FIELD_PROGRAM", 2)?;
+    m.add_function(wrap_pyfunction!(apart::facing_near, m)?)?;
+    m.add_function(wrap_pyfunction!(apart::wish_equations, m)?)?;
+    m.add_function(wrap_pyfunction!(skin::skin_follow, m)?)?;
+    m.add_function(wrap_pyfunction!(skin::facing_normals, m)?)?;
     m.add_function(wrap_pyfunction!(tiles::tile_lsq, m)?)?;
     m.add_function(wrap_pyfunction!(bake::tile_raster, m)?)?;
     m.add_function(wrap_pyfunction!(bake::tile_fit_prep, m)?)?;

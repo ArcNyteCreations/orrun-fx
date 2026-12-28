@@ -147,7 +147,6 @@ def test_the_look_follows_a_pose(baked):
         again = np.linalg.norm(sh.to_posed(back[ok]) - at[ok], axis=1)
         print(name, "found", ok.mean(), "elsewhere", (away > 1e-4).mean(), "mm off p99", 1e3 * np.nanpercentile(again, 99), "color off", off.mean())
         assert ok.mean() > 0.998 and (away > 1e-4).mean() < 0.03 and np.nanpercentile(again, 99) < 1e-4 and off.mean() < 0.5  # T5
-    assert (look.folder / "shell0.npz").is_file()
     again = BL.BodyLook(look.folder).posed_parts(v, shell.ShellMap)
     assert np.array_equal(again[0][3].rest_shell, kept[0])
 

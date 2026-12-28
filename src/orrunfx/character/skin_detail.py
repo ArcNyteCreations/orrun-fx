@@ -18,6 +18,8 @@ from functools import lru_cache
 
 import numpy as np
 
+from ..core import native, progress
+from ..core.memguard import system_memory
 from . import scan_skin as SS
 from . import skin_optics as SO
 
@@ -28,11 +30,18 @@ CREASED = 3.8  # what a texel with moving wrinkles takes, beside one without
 MOST_TEXELS = 160e6  # surface texels of a whole skin: about 1.3 GB of normals and roughness on the graphics card
 FILL = 1.6  # stored texels for each one on the skin: tiles overhang the surface and turn corners twice
 CHUNK = 2_000_000  # samples a thread works on at a time
-THREADS = min(6, os.cpu_count() or 1)  # about 0.5 GB each
+THREAD_GB, CREASED_GB = 0.75, 1.5  # of memory a thread takes at that, and with three wrinkle skins beside the resting one
+LEAVE_GB = 4.0  # for the rest of the import and the computer
 PIECE = 1.05  # parts whose tiles come within this of each other's share a store
 HAIRY = 0.05  # hair cover from which a texel's colour is hair, not skin
 FIT_ITERS = 8
 CREASE = ("wrinkle1", "wrinkle2", "wrinkle3")  # orrunrender.field_tiles.WRINKLES, with their "_colour"
+
+
+def _threads(each: float = THREAD_GB) -> int:
+    """How many chunks are worked on at once: one a processor thread, fewer where the memory is short."""
+    free = system_memory()[1] / 2**30
+    return int(np.clip((free - LEAVE_GB) / each, 1, os.cpu_count() or 1))
 
 
 @dataclass
@@ -123,45 +132,10 @@ def follow_colour(P: np.ndarray, rgb: np.ndarray, r: int, rounds: int = 2) -> np
     """Skin values ``P`` (n, 6) of whole tiles of ``r`` x ``r`` texels with melanin and blood moved so that the skin model
     gives the colours ``rgb`` (n, 3; sRGB 0..255): least squares in Lab, with ``scan_skin.BLOOD_W`` against blood that
     leaves its start. The start changes slowly (it is the 1 mm fit), so four by four texels share the model's slopes."""
-    _table()  # once, before the threads
-    step = max(1, (1 << 16) // (r * r)) * r * r
-    with ThreadPoolExecutor(os.cpu_count() or 1) as pool:
-        got = list(pool.map(lambda a: _follow(P[a : a + step], rgb[a : a + step], r, rounds), range(0, len(P), step)))
-    return np.concatenate(got) if got else np.array(P, np.float64)
-
-
-def _follow(P: np.ndarray, rgb: np.ndarray, r: int, rounds: int) -> np.ndarray:
-    axes, _lab = _table()
-    want = SS.srgb_to_lab(rgb)
-    P = np.array(P, np.float64)
-    for k, a in enumerate(axes):
-        P[:, k] = np.clip(P[:, k], a[0], a[-1])
-    lo, hi = np.log([axes[0][0], axes[2][0]]), np.log([axes[0][-1], axes[2][-1]])
-    x = np.log(P[:, [0, 2]])
-    b0 = x[:, 1].copy()
-    h = 0.12
-    grid = np.arange(len(P)).reshape(-1, r, r)
-    few = grid[:, 1::4, 1::4]
-    of = np.arange(few.size).reshape(few.shape).repeat(4, 1).repeat(4, 2).ravel()
-    few = few.ravel()
-    base, J = _model(P[few]), []
-    for j, k in enumerate((0, 2)):
-        step = np.where(x[few, j] + h < hi[j], h, -h)
-        Q = P[few].copy()
-        Q[:, k] = np.exp(x[few, j] + step)
-        J.append(((_model(Q) - base) / step[:, None])[of])
-    for _ in range(rounds):
-        P[:, [0, 2]] = np.exp(x)
-        now = _model(P)
-        off = want - now
-        a11, a22 = (J[0] ** 2).sum(1) + 1e-3, (J[1] ** 2).sum(1) + SS.BLOOD_W**2
-        a12 = (J[0] * J[1]).sum(1)
-        g1, g2 = (J[0] * off).sum(1), (J[1] * off).sum(1) + SS.BLOOD_W**2 * (b0 - x[:, 1])
-        det = a11 * a22 - a12 * a12
-        dx = np.stack([(a22 * g1 - a12 * g2) / det, (a11 * g2 - a12 * g1) / det], 1)
-        x = np.clip(x + np.clip(dx, -1.0, 1.0), lo, hi)
-    P[:, [0, 2]] = np.exp(x)
-    return P
+    axes, lab = _table()
+    return native.core("skin_follow").skin_follow(
+        np.ascontiguousarray(P, np.float64), np.ascontiguousarray(rgb, np.float32), int(r), int(rounds),
+        [a.tolist() for a in axes], lab.ravel(), float(SS.BLOOD_W), SO._white().tolist())  # fmt: skip
 
 
 # -- pieces ---------------------------------------------------------------------------------------------------------
@@ -265,6 +239,9 @@ def _kept(st, new, chans) -> list:
     return out
 
 
+DETAIL = "Storing the skin's fine detail"  # the step whoever waits is told
+
+
 def refine(
     st,
     maps: dict,
@@ -304,6 +281,7 @@ def refine(
     L0 = st.levels[0]
     out = []
     for g, q in enumerate(pieces):
+        progress.step(DETAIL, 100 * g, 100 * len(pieces))
         mine = np.unique(b_of[np.isin(material[t_of], q.materials)])
         c = L0.coord[mine].astype(np.int64)
         ring = np.array([(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z in (-1, 0, 1)])
@@ -330,6 +308,7 @@ def refine(
 
         def one(a: int, mine=mine, tt=tt, bb=bb, new=new, chans=chans, q=q, spacing=spacing, step=step,
                 mine_creased=mine_creased, r_tint=r_tint):  # fmt: skip
+            progress.check()
             some = mine[a : a + step]
             i0, i1 = np.searchsorted(bb, [some[0], some[-1] + 1])
             use = np.unique(tt[i0:i1])
@@ -395,8 +374,12 @@ def refine(
             made["skin_derm"] = new.encode_texels(chans["skin_derm"], fit[:, [2, 3, 5]].reshape(-1, t.r * t.r, 3))
             return t.keys, made
 
-        with ThreadPoolExecutor(THREADS) as pool:
-            done = [x for x in pool.map(one, range(0, len(mine), step)) if x is not None]
+        with ThreadPoolExecutor(_threads(CREASED_GB if mine_creased else THREAD_GB)) as pool:
+            done, starts = [], range(0, len(mine), step)
+            for i, x in enumerate(pool.map(progress.carried(one), starts)):
+                progress.step(DETAIL, 100 * g + 100 * (i + 1) // len(starts), 100 * len(pieces))
+                if x is not None:
+                    done.append(x)
         blocks = {k: [m[k] for _w, m in done] for k in chans}
         where = [w for w, _m in done]
         keys = np.concatenate(where)
