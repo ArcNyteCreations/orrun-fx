@@ -68,6 +68,22 @@ int edge_find(int slot, int3 c) {
     return int(rec(a, 3).x) == want ? a : -1;
 }
 
+// Which of a record's planes is the surface where they read dk. off: of a saddle's planes 1 and 2, the one that meets
+// plane 0 nowhere here (-1: no saddle).
+int plane_on(float dk[3], int cnt, int how, out int off) {
+    bool use_min = (how & 1) != 0;
+    int on = 0;
+    off = -1;
+    if ((how & 2) != 0) {  // plane 0 against the other two, which combine the other way
+        int in_ = (use_min ? dk[2] > dk[1] : dk[2] < dk[1]) ? 2 : 1;
+        off = 3 - in_;
+        return (use_min ? dk[in_] < dk[0] : dk[in_] > dk[0]) ? in_ : 0;
+    }
+    for (int k = 1; k < cnt; ++k)
+        if (use_min ? dk[k] < dk[on] : dk[k] > dk[on]) on = k;
+    return on;
+}
+
 float edge_dist(int slot, int3 c, float3 rel, out float gap) {
     gap = 1e30;
     if (V.has_edges == 0) return 1e30;
@@ -75,24 +91,15 @@ float edge_dist(int slot, int3 c, float3 rel, out float gap) {
     if (a < 0) return 1e30;
     float4 h = rec(a, 3);
     int cnt = int(h.y), how = int(h.z + 0.5);
-    bool use_min = (how & 1) != 0, saddle = (how & 2) != 0;
-    int on = 0;  // the plane that is the surface here
-    float d = 0.0;
     float dk[3];
     float3 nk[3];
     for (int k = 0; k < 3; ++k) {
         float4 p = rec(a, k);
         nk[k] = p.xyz;
         dk[k] = dot(p.xyz, rel) - p.w;
-        if (k == 0) d = dk[0];
-        else if (k < cnt && !saddle && (use_min ? dk[k] < d : dk[k] > d)) { d = dk[k]; on = k; }
     }
-    int off = -1;  // of a saddle's planes 1 and 2, the one that meets plane 0 nowhere here
-    if (saddle) {  // plane 0 against the other two, which combine the other way
-        int in_ = (use_min ? dk[2] > dk[1] : dk[2] < dk[1]) ? 2 : 1;
-        if (use_min ? dk[in_] < d : dk[in_] > d) { d = dk[in_]; on = in_; }
-        off = 3 - in_;
-    }
+    int off, on = plane_on(dk, cnt, how, off);
+    float d = dk[on];
     for (int i = 0; i < 3; ++i)
         for (int j = i + 1; j < 3; ++j)
             if (j < cnt && (i == on || j == on) && !(i == 0 && j == off)) gap = min(gap, abs(dk[i] - dk[j]) / max(length(nk[i] - nk[j]), 1e-3));
@@ -156,15 +163,23 @@ float3 normal_at(float3 x, float e) {
 
 // The stored distances are 8 bits, so a normal read over half a cell has a grain of a few degrees. Where the surface is
 // smooth it is read over a cell and a half. The mean of those four reads is 0 on a plane and grows as soon as one of
-// them passes a crease or the surface bends: there the short read stays, so edges keep their width.
+// them passes a crease or the surface bends: there the short read stays, so edges keep their width. Beside a cut's corner
+// the four can cancel out by chance along a thin curve, so where the two normals differ each is read to the other side too.
 float3 smooth_normal(float3 x, float e) {
-    float3 N = normal_at(x, e);
-    float w = 3.0 * e;
-    float a = sdf_exact(x + w * float3(1, -1, -1)), b = sdf_exact(x + w * float3(-1, -1, 1));
-    float c = sdf_exact(x + w * float3(-1, 1, -1)), g = sdf_exact(x + w * float3(1, 1, 1));
-    float bend = abs(a + b + c + g) / (4.0 * w);
+    float3 N = normal_at(x, e), W = float3(0.0);
+    float w = 3.0 * e, sum = 0.0;
+    float a[4];
+    const float3 dir[4] = { float3(1, -1, -1), float3(-1, -1, 1), float3(-1, 1, -1), float3(1, 1, 1) };
+    for (int k = 0; k < 4; ++k) {
+        a[k] = sdf_exact(x + w * dir[k]);
+        sum += a[k];
+        W += a[k] * dir[k];
+    }
+    float bend = abs(sum) / (4.0 * w);
     if (bend > 0.025) return N;
-    float3 W = normalize(float3(1, -1, -1) * a + float3(-1, -1, 1) * b + float3(-1, 1, -1) * c + float3(1, 1, 1) * g);
+    W = normalize(W);
+    if (dot(W, N) < 0.998)
+        for (int k = 0; k < 4; ++k) bend = max(bend, 0.25 * abs(a[k] + sdf_exact(x - w * dir[k])) / w);
     return normalize(lerp(W, N, smoothstep(0.007, 0.025, bend)));
 }
 
@@ -187,7 +202,8 @@ int edge_record(float3 p, out float3 centre) {
 // bevel is all of it. The edge's cells know the true planes that meet there: x takes the plane it lies on, mixed over the
 // eight cells round it (so a face that curves away from its edge stays smooth), and with the plane across the edge over
 // one pixel (px) only, and only where that plane is seen too (Vv: towards the eye): a face turned away drew a dark
-// line along the edge that hides it.
+// line along the edge that hides it. Solid passes px 0: its edge pixels are the mean of several rays instead (field_fs), as a
+// normal between two faces can catch more light than either (bright dashes).
 float3 crease_normal(float3 x, float3 N, float px, float3 Vv) {
     if (V.has_edges == 0) return N;
     float cell = V.origin.w, most = 0.0;
@@ -207,19 +223,21 @@ float3 crease_normal(float3 x, float3 N, float px, float3 Vv) {
     float best = 0.25 * cell, other = 1e30, reach = 1e30;
     float3 M = N, O = N;
     float4 h = rec(a[first], 3);
-    int mine = -1, cnt = int(h.y), how = int(h.z + 0.5);
-    for (int k = 0; k < cnt; ++k) {
+    int mine = -1, cnt = int(h.y), how = int(h.z + 0.5), off;
+    float dk[3];
+    for (int k = 0; k < 3; ++k) {
         float4 p = rec(a[first], k);
-        float d = abs(dot(p.xyz, x - at[first]) - p.w);
-        if (d < best && dot(p.xyz, N) > 0.3) { best = d; M = p.xyz; mine = k; }
+        dk[k] = dot(p.xyz, x - at[first]) - p.w;
+    }
+    int on = plane_on(dk, cnt, how, off);
+    for (int k = 0; k < cnt; ++k) {
+        float3 n = rec(a[first], k).xyz;
+        // right at a corner N mixes the faces: there the one that is the surface counts, if it can be seen
+        bool fits = dot(n, N) > 0.3 || (k == on && abs(dk[k]) < 0.02 * cell && dot(n, Vv) > 0.0);
+        if (abs(dk[k]) < best && fits) { best = abs(dk[k]); M = n; mine = k; }
     }
     if (mine < 0) return N;
-    int off = -1;  // a saddle's plane that ends at the corner: on plane 0 its line goes no further
-    if ((how & 2) != 0 && mine == 0) {
-        float4 p = rec(a[first], 1), q = rec(a[first], 2);
-        bool more = dot(q.xyz, x - at[first]) - q.w > dot(p.xyz, x - at[first]) - p.w;
-        off = ((how & 1) != 0) == more ? 1 : 2;
-    }
+    if (mine != 0) off = -1;  // on a saddle's plane 0 the line of the one that ends at the corner goes no further
     float3 in_ = abs(x - at[first]);
     bool own = max(in_.x, max(in_.y, in_.z)) <= 0.501 * cell;  // a neighbour's edge doesn't run through this cell
     for (int k = 0; k < cnt; ++k) {
@@ -245,7 +263,7 @@ float3 crease_normal(float3 x, float3 N, float px, float3 Vv) {
     // where few cells round x hold a record the wide read N fills in, but not where it reaches over the edge itself
     float3 far_ = normalize(lerp(M, N, smoothstep(cell, 2.0 * cell, reach)));
     float3 S = normalize(lerp(far_, sum / max(total, 1e-6), saturate(2.0 * total)));
-    return normalize(lerp(O, S, 0.5 + 0.5 * smoothstep(0.0, px, other)));
+    return px > 0.0 ? normalize(lerp(O, S, 0.5 + 0.5 * smoothstep(0.0, px, other))) : S;
 }
 
 // The normal of a surface seen along -Vv. At an outline it is averaged with the hidden side's and can point a little
@@ -262,9 +280,14 @@ float2 slab(float3 o, float3 d) {
     return float2(max(max(n.x, n.y), max(n.z, 0.0)), min(f.x, min(f.y, f.z)));
 }
 
-float crossing(float3 o, float3 d, float t, float far, inout int steps, out float closest, out float tclose) {
+// The first crossing past t, or -1. closest: how near the ray came to the surface, in pixels, at tclose. skim: how near it
+// passed something in front before it went on, an edge that covers part of the pixel.
+float crossing(float3 o, float3 d, float t, float far, inout int steps, out float closest, out float tclose, out float skim) {
     closest = 1e9;
+    skim = 1e9;
     tclose = t;
+    float last = 1e9, hit = -1.0;  // (one way out of the loop: the shader compiler lost rays with returns in it)
+    bool nearing = false;
     float lip = V.hi.w;
     float fp = sdf(o + t * d);
     int cap = lip > 1.05 ? 4 * STEPS : STEPS;  // steep fields take shorter steps, so they get more of them
@@ -273,10 +296,13 @@ float crossing(float3 o, float3 d, float t, float far, inout int steps, out floa
         float tol = V.pixel * (V.ortho != 0 ? 1.0 : max(t, 1e-3));
         float af = abs(fp);
         if (af / tol < closest) { closest = af / tol; tclose = t; }
+        if (af / tol > last && nearing) skim = min(skim, last);
+        nearing = af / tol < last;
+        last = af / tol;
         // A slope bound over 1 comes from a few steep cells; dividing every step by it would use the steps up before a
         // ray gets past a surface it only skims (a hole). Half a cell is always safe: no sheet in the bricks is thinner.
         float tn = t + max(max(0.9 * af / lip, min(0.9 * af, 0.5 * V.origin.w)), 0.5 * tol);
-        if (tn > far) return -1.0;
+        if (tn > far) break;
         float f = sdf(o + tn * d);
         if ((f < 0.0) != (fp < 0.0)) {
             float a = t, b = tn;
@@ -284,12 +310,13 @@ float crossing(float3 o, float3 d, float t, float far, inout int steps, out floa
                 float m = 0.5 * (a + b), fm = sdf_exact(o + m * d);
                 if ((fm < 0.0) == (fp < 0.0)) a = m; else b = m;
             }
-            return 0.5 * (a + b);
+            hit = 0.5 * (a + b);
+            break;
         }
         t = tn;
         fp = f;
     }
-    return -1.0;
+    return hit;
 }
 
 // --- paint: the surface tiles of the field's own stores (paint_view.py ``read`` is the same on the processor) ----------
@@ -561,6 +588,17 @@ float depth_of(float3 x) {
     return clamp(clip.z / clip.w, 0.0, 1.0);
 }
 
+// Solid's colour where a ray along d meets the surface: the paint there under the view's light.
+float3 solid_colour(float3 x, float3 d, float t, float3 base) {
+    float3 N = facing(crease_normal(x, smooth_normal(x, max(0.5 * V.origin.w, 0.5 * V.pixel * t)), 0.0, -d), -d);
+    if (V.p_n > 0) {
+        Paint p = paint_at(x, N);
+        if (p.ok) base = p.colour;
+    }
+    if (F.lighting != 0) return solid_other(F.lighting, view_normal(N), base);
+    return studio(base, N, -d, normalize(F.light.xyz));
+}
+
 [shader("fragment")]
 DepthTargets field_fs(BoxOut i) {
     DepthTargets t;
@@ -588,7 +626,50 @@ DepthTargets field_fs(BoxOut i) {
         t.color = float4(base * 0.35, 1.0);
         return t;
     }
-    float tt = crossing(o, d, t0, span.y, steps, closest, tclose);
+    float skim;
+    float tt = crossing(o, d, t0, span.y, steps, closest, tclose, skim);
+    float3 N0 = float3(0.0);  // the normal at the hit, where the test for edges has read it
+    if (mode == 0) {  // Solid: a pixel an edge runs through is the mean of eight rays, each lit by the face it meets
+        bool edge = tt < 0.0 ? closest < 0.75 : skim < 1.0;
+        if (tt >= 0.0 && !edge) {
+            float gap;
+            float3 x = o + tt * d;
+            sdf_at(x, gap, false);
+            edge = gap < V.pixel * (V.ortho != 0 ? 1.0 : tt);
+            if (!edge) {
+                N0 = smooth_normal(x, max(0.5 * cell0, 0.5 * V.pixel * tt));
+                edge = abs(dot(N0, d)) < 0.2;
+            }
+        }
+        if (edge) {
+            const float2 at[8] = { float2(1, -3), float2(-1, 3), float2(5, 1), float2(-3, -5), float2(-5, 5), float2(-7, -1),
+                                   float2(3, 7), float2(7, -7) };
+            float4 sum = float4(0.0);
+            float front = 1e30;
+            float wide = V.pixel * (V.ortho != 0 || F.eye.w > 0.0 ? 1.0 : dot(d, -F.view[2].xyz));  // a pixel, one unit along d
+            for (int k = 0; k < 8; ++k) {
+                float3 aside = wide / 16.0 * (at[k].x * F.view[0].xyz + at[k].y * F.view[1].xyz), ok = o, dk = d;
+                if (V.ortho != 0 || F.eye.w > 0.0) ok += aside;
+                else dk = normalize(d + aside);
+                float2 sk = slab(ok, dk);
+                int n = 0;
+                float a, b, c, tk = -1.0;
+                if (sk.y > sk.x) tk = crossing(ok, dk, sk.x, sk.y, n, a, b, c);
+                if (tk >= 0.0) {
+                    float3 xk = ok + tk * dk;
+                    sum += float4(solid_colour(xk, dk, tk, base), 1.0);
+                    if (tk < front) { front = tk; t.depth = depth_of(xk); }
+                }
+            }
+            if (sum.w == 0.0) discard;
+            float3 x = o + (tt < 0.0 ? tclose : tt) * d;
+            t.color = float4(sum.rgb / sum.w, sum.w / 8.0);
+            t.normal = float4(view_normal(facing(crease_normal(x, smooth_normal(x, max(0.5 * cell0, 0.5 * V.pixel * front)), 0.0, -d), -d)),
+                              sum.w > 7.5 ? 1.0 : 0.0);
+            if (tt >= 0.0) t.depth = depth_of(x);
+            return t;
+        }
+    }
     float cover = 1.0;
     if (tt < 0.0) {
         if (closest > 0.75 || mode == 4) discard;
@@ -605,7 +686,7 @@ DepthTargets field_fs(BoxOut i) {
     t.depth = depth_of(x);
     if (mode == 4) return t;
     float e = max(0.5 * cell0, 0.5 * V.pixel * tt);
-    float3 N = crease_normal(x, smooth_normal(x, e), V.pixel * tt, -d);
+    float3 N = crease_normal(x, any(N0 != 0.0) ? N0 : smooth_normal(x, e), mode == 0 ? 0.0 : V.pixel * tt, -d);
     float3 Vv = -d;
     N = facing(N, Vv);
     float3 Nv = view_normal(N);
@@ -623,7 +704,7 @@ DepthTargets field_fs(BoxOut i) {
             acc += (1.0 - acc_a) * a * c;
             acc_a += (1.0 - acc_a) * a;
             if (acc_a > 0.98) break;
-            float tn = crossing(o, d, tt + 2.0 * V.pixel * max(tt, 1e-3), span.y, steps, closest, tclose);
+            float tn = crossing(o, d, tt + 2.0 * V.pixel * max(tt, 1e-3), span.y, steps, closest, tclose, skim);
             if (tn < 0.0) break;
             tt = tn;
             x = o + tt * d;
