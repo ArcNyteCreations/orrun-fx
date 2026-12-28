@@ -75,7 +75,7 @@ def rgba(value: str) -> tuple[float, float, float, float]:
         return n[0], n[1], n[2], (n[3] if len(n) == 4 else 1.0)
     if not v:
         return 0.0, 0.0, 0.0, 0.0
-    raise ValueError(f"not a colour token: {value!r}")
+    raise ValueError(f"not a color token: {value!r}")
 
 
 def to_linear(c: float) -> float:

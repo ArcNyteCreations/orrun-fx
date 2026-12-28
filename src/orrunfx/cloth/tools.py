@@ -65,7 +65,7 @@ CLOTH_TOOLS: tuple[ClothTool, ...] = (
     ClothTool("cloth_rip", "Seam Rip", "mod_mask", "U", "click",
               "Seam rip: click a seam to unpick it; the two edges come apart, frayed (Ctrl+Z sews it again)",
               (Setting("length", "Rip length", 0.0, 0.0, 200.0, "cm", "0 = the whole seam; else this much of it, "
-                       "centred where you click"),
+                       "centered where you click"),
                Setting("fray", "Fray length", 0.6, 0.0, 5.0, "cm", "loose threads left on the ripped edges; 0 = none")),
               pinned=True),
     ClothTool("cloth_fold", "Fold Line", "mod_simpledeform", "K", "two_clicks",

@@ -36,7 +36,7 @@ def _near(x, reach: float, dark: float) -> Value:
     "height": num("Room Height", 2.8, 0.5, 100.0, (2.2, 5.0), unit="m"), "depth": num("Room Depth", 4.5, 0.2, 100.0, (1.0, 10.0), unit="m"),
     "move": vec3("Translation", unit="m"), "seed": num("Seed", 0.0, soft=(0.0, 100.0), step=1.0, help="Other rooms"),
     "walls": colour("Walls", (0.75, 0.7, 0.62)), "floor": colour("Floor", (0.32, 0.2, 0.12)),
-    "variety": num("Variety", 0.6, 0.0, 1.0, help="How much the rooms' colours differ"),
+    "variety": num("Variety", 0.6, 0.0, 1.0, help="How much the rooms' colors differ"),
     "daylight": num("Daylight", 0.3, 0.0, soft=(0.0, 5.0), help="Light that falls in through the window"),
     "lamps": num("Lights", 1.0, 0.0, soft=(0.0, 20.0), help="How bright a lit room is"),
     "lit": num("Lit Rooms", 0.4, 0.0, 1.0, help="The share of rooms with the lamp on"),

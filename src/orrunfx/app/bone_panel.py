@@ -42,8 +42,8 @@ WORDS = {
     "max": ("At most", "Nothing above this"), "map_from": ("When this changes", "What of the target counts"), "map_to": ("Change this", "What of the bone changes"),
     "from_min": ("From", "The target at the start"), "from_max": ("To", "The target at the end"), "to_min": ("Gives", "This bone at the start"),
     "to_max": ("Up to", "This bone at the end"), "motion": ("Saved pose", "The pose it goes into (saved with Save Pose)"), "start": ("Start at", "0 is rest, 100 the saved pose"),
-    "end": ("End at", "0 is rest, 100 the saved pose"), "how": ("How", "How it finds the surface"), "gap": ("Gap", "How far above it stays, in metres"),
-    "distance": ("Distance", "In metres"), "rest_length": ("Length at rest", "In metres. 0: the bone's own length"), "axes": ("Axes", "The axes it works on"),
+    "end": ("End at", "0 is rest, 100 the saved pose"), "how": ("How", "How it finds the surface"), "gap": ("Gap", "How far above it stays, in meters"),
+    "distance": ("Distance", "In meters"), "rest_length": ("Length at rest", "In meters. 0: the bone's own length"), "axes": ("Axes", "The axes it works on"),
     "invert": ("Turn round", "These axes the other way"), "location": ("Place", "The axes it goes along with"), "rotation": ("Turn", "The turns it goes along with"),
     "scale": ("Size", "The sizes it goes along with"), "offset_factor": ("Along the curve", "0 its start, 1 its end; key it to travel"),
     "time": ("By hand", "How far into the pose, 0 to 1, instead of from a target; it can be keyed"), "inverse": ("Where it hangs", ""), "even": ("Even bones", "Each bone the same length along the curve"),
@@ -392,8 +392,8 @@ class _Key(QObject):
 BENDY = {  # setting: (what the panel calls it, tip, step)
     "ease_in": ("Curve in", "How far the curve holds the way it starts; 1 is usual", 0.1), "ease_out": ("Curve out", "How far it holds the way it ends", 0.1),
     "roll_in": ("Twist in", "Degrees its start is twisted", 5.0), "roll_out": ("Twist out", "Degrees its end is twisted", 5.0),
-    "curve_in_x": ("Bow in X", "Metres its first half is pushed aside", 0.01), "curve_in_z": ("Bow in Z", "Metres its first half is pushed forward or back", 0.01),
-    "curve_out_x": ("Bow out X", "Metres its second half is pushed aside", 0.01), "curve_out_z": ("Bow out Z", "Metres its second half is pushed forward or back", 0.01),
+    "curve_in_x": ("Bow in X", "Meters its first half is pushed aside", 0.01), "curve_in_z": ("Bow in Z", "Meters its first half is pushed forward or back", 0.01),
+    "curve_out_x": ("Bow out X", "Meters its second half is pushed aside", 0.01), "curve_out_z": ("Bow out Z", "Meters its second half is pushed forward or back", 0.01),
 }  # fmt: skip
 SIZES = {"full": "All of it", "fix_shear": "All, never skewed", "aligned": "Along its own axes", "average": "Evenly", "none": "None"}
 

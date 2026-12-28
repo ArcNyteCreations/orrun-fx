@@ -57,7 +57,7 @@ STAR_FIELDS = (
     ("brightness", "Brightness", 0.1, 2, "", "How bright the stars and the milky band are"),
     ("faintest", "Faintest", 0.5, 1, "", "The faintest star shown: 3 a city, 6 the best the eye does, 8 every one there is"),
     ("size", "Star size", 0.01, 3, "°", "How wide a star is drawn (never under a pixel)"),
-    ("saturation", "Colour", 0.1, 2, "", "How strong the stars' colours are"),
+    ("saturation", "Color", 0.1, 2, "", "How strong the stars' colors are"),
     ("twinkle", "Twinkle", 0.05, 2, "", "How much they flicker"),
     ("haze", "Haze", 0.05, 2, "", "How much the air dims and reddens what is low"),
     ("turn", "Sky turn", 5.0, 1, "°", "Turns the whole sky round its pole, as the hours do"),
@@ -210,9 +210,9 @@ class NightTab(QWidget):
         self.surface.setToolTip("What its face looks like. Ours is NASA's map; the others are made up, and Variant gives another")
         self.surface.activated.connect(lambda _i: self._moon(surface=self.surface.currentData()))
         form.addRow("Surface", self.surface)
-        self._colour(form, "moon", "color", "Colour", "The colour of its face", self._moon)
-        self._colour(form, "moon", "color2", "Second colour", "Its darker plains, bands, cracks or lava (not on our Moon)", self._moon)
-        self._colour(form, "moon", "light_color", "Light colour", "The colour of the light it throws on the scene", self._moon)
+        self._colour(form, "moon", "color", "Color", "The color of its face", self._moon)
+        self._colour(form, "moon", "color2", "Second color", "Its darker plains, bands, cracks or lava (not on our Moon)", self._moon)
+        self._colour(form, "moon", "light_color", "Light color", "The color of the light it throws on the scene", self._moon)
         self._rows(form, "moon", MOON_FIELDS, MOON_LIMITS, self._moon)
         p.body_layout.addWidget(self.moon_box)
         return p
@@ -232,7 +232,7 @@ class NightTab(QWidget):
         self.catalog.activated.connect(lambda _i: self._night(catalog=self.catalog.currentData()))
         form.addRow("Sky", self.catalog)
         self._rows(form, "night", STAR_FIELDS + BAND_FIELDS, NIGHT_LIMITS, self._night)
-        self._colour(form, "night", "milky_way_color", "Band colour", "The colour of the milky band", self._night)
+        self._colour(form, "night", "milky_way_color", "Band color", "The color of the milky band", self._night)
         self.below = QCheckBox("Below horizon")
         self.below.setToolTip("For a scene in space, or high up: stars and moons are drawn below as well")
         self.below.toggled.connect(lambda on: self._night(below_horizon=bool(on)))

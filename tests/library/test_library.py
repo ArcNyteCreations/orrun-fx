@@ -502,10 +502,10 @@ def test_files_a_model_reads_but_are_gone_are_named(tmp_path):
     from orrunfx.library.files import closure
 
     (tmp_path / "a.obj").write_text("mtllib my mats.mtl\n", "utf-8")
-    (tmp_path / "my mats.mtl").write_text("map_Kd skin colour.png\nmap_Bump -bm 0.5 -o 0 0 0 bump map.png\n", "utf-8")
-    (tmp_path / "skin colour.png").write_bytes(b"x")
+    (tmp_path / "my mats.mtl").write_text("map_Kd skin color.png\nmap_Bump -bm 0.5 -o 0 0 0 bump map.png\n", "utf-8")
+    (tmp_path / "skin color.png").write_bytes(b"x")
     have, gone = closure(tmp_path / "a.obj")
-    assert [f.name for f in have] == ["a.obj", "my mats.mtl", "skin colour.png"]
+    assert [f.name for f in have] == ["a.obj", "my mats.mtl", "skin color.png"]
     assert gone == [str(tmp_path / "bump map.png")]
 
 

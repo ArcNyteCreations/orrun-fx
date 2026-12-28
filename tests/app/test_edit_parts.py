@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 BLENDER = {
     "receiver": [
         "Tab", "2", "click edge", "Shift+click edge", "Ctrl+B", "8", "m", "m", "Enter",  # chamfer the slide
-        "Ctrl+R", "click (place)", "right-click (centred)",  # loop cut
+        "Ctrl+R", "click (place)", "right-click (centered)",  # loop cut
         "orbit", "3", "click face", "E", "9", "0", "m", "m", "Enter", "R", "Y", "1", "5", "Enter",  # grip and rake
         "orbit", "K", "click", "click", "click", "click", "click first", "Enter",  # port outline
         "click face", "E", "-", "3", "m", "m", "Enter",  # sink the port

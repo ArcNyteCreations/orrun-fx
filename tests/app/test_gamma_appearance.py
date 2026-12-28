@@ -117,7 +117,7 @@ def test_resolve_appearance(app, monkeypatch):
     assert T.resolve_appearance("nonsense") == "dark"
     hints = QGuiApplication.styleHints()
     if not hasattr(hints, "colorScheme"):
-        pytest.skip("Qt older than 6.5 has no colour scheme")
+        pytest.skip("Qt older than 6.5 has no color scheme")
     scheme = Qt.ColorScheme.Light if hints.colorScheme() == Qt.ColorScheme.Light else None
     assert T.resolve_appearance("system") == ("light" if scheme else "dark")
 

@@ -265,7 +265,7 @@ NAMES = ("attributes", "groups", "materials", "volume channels", "pieces")
 
 
 @geo_node("text_names", "Attribute Names", options={"of": (choice("Of", NAMES), "attributes"), "on": (choice("Domain", ("anything", *CLASSES), help="For attributes and groups"), "anything"),
-                                          "type": (choice("Type", ("anything", "number", "integer", "vector", "colour or four", "text"), help="For attributes"), "anything")},
+                                          "type": (choice("Type", ("anything", "number", "integer", "vector", "color or four", "text"), help="For attributes"), "anything")},
           outs=(Socket("list", "geometry"), Socket("count", "value")), category="text", copies=True, summary="A list of the {of}")  # fmt: skip
 def _names(G, S, p, ctx):
     """What a geometry has, by name, as a list of texts: its attributes, groups, materials, a volume's channels or its pieces."""
@@ -276,7 +276,7 @@ def _names(G, S, p, ctx):
     g, of = G["geometry"], p["of"]
     classes = CLASSES if p["on"] == "anything" else (p["on"],)
     if of == "attributes":
-        size = {"number": ("float", 1), "integer": ("int", 1), "vector": ("float", 3), "colour or four": ("float", 4), "text": ("string", 1)}
+        size = {"number": ("float", 1), "integer": ("int", 1), "vector": ("float", 3), "color or four": ("float", 4), "text": ("string", 1)}
         got = [i.name for i in g.attrib_info() if i.cls in classes and (p["type"] == "anything" or (i.type, i.size) == size[p["type"]])]
     elif of == "groups":
         got = [k for c in classes if c != "detail" for k in g.groups.get(c, {})]

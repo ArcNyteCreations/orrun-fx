@@ -352,7 +352,7 @@ def _choose(S, p, ctx):
 
 
 @value_node("value_mix", "Mix", {"factor": num("Factor", 0.5, help="0 is A, 1 is B"), "a": free("any"), "b": free("any")},
-            {"mode": (choice("Blending Mode", O.BLENDS, help="How colours go together; numbers, vectors and rotations always mix"), "mix"),
+            {"mode": (choice("Blending Mode", O.BLENDS, help="How colors go together; numbers, vectors and rotations always mix"), "mix"),
              "colour_a": (colour("A").spec, (0.0, 0.0, 0.0)), "colour_b": (colour("B").spec, (1.0, 1.0, 1.0)),
              "clamp_factor": (ParamSpec("Clamp Factor", toggle=True), True), "clamp": (ParamSpec("Clamp Result", toggle=True), False)},
             summary="{mode}")  # fmt: skip
@@ -401,7 +401,7 @@ _CURVE_HELP = "Points of the curve, x,y with spaces: 0,0 0.5,0.8 1,1"
 
 @value_node("value_curve", "Float Curve", {"value": free("any"), "factor": num("Factor", 1.0, help="How much of the change shows")},
             {"curve": (ParamSpec("Curve", text=True, max_len=2000, help=_CURVE_HELP), "0,0 1,1"),
-             **{k: (ParamSpec(lab, text=True, max_len=2000, help=_CURVE_HELP + ". Only for vectors and colours, after the main curve; empty: none"), "")
+             **{k: (ParamSpec(lab, text=True, max_len=2000, help=_CURVE_HELP + ". Only for vectors and colors, after the main curve; empty: none"), "")
                 for k, lab in (("red", "Red / X"), ("green", "Green / Y"), ("blue", "Blue / Z"))}},
             summary="{curve}")  # fmt: skip
 def _curve(S, p, ctx):
@@ -432,7 +432,7 @@ def stops(text: str) -> list:
         except ValueError:
             raise V.ValueError_(f"a ramp is stops like 0: 0 0 0, 1: 1 0.5 0; can't read {part.strip()!r}") from None
     if not 1 <= len(out) <= 32 or any(len(c) != 3 or not np.isfinite([a, *c]).all() for a, c in out):
-        raise V.ValueError_("a ramp has 1 to 32 stops, each a place and a colour, like 0: 0 0 0, 1: 1 0.5 0")
+        raise V.ValueError_("a ramp has 1 to 32 stops, each a place and a color, like 0: 0 0 0, 1: 1 0.5 0")
     return sorted(out, key=lambda s: s[0])
 
 
@@ -471,7 +471,7 @@ def _separate(S, p, ctx):
     "value": num("Value", 1.0, 0.0, soft=(0.0, 2.0)), "brightness": num("Brightness", 0.0, soft=(-1.0, 1.0)),
     "contrast": num("Contrast", 0.0, soft=(-1.0, 1.0)), "gamma": num("Gamma", 1.0, 0.0, soft=(0.1, 4.0)),
     "invert": num("Invert", 0.0, 0.0, 1.0), "factor": num("Factor", 1.0, 0.0, 1.0, help="How much of hue, saturation and value shows")},
-            summary="Colour changed")  # fmt: skip
+            summary="Color changed")  # fmt: skip
 def _adjust(S, p, ctx):
     """Hue, saturation, value, brightness, contrast, gamma and invert in one node, done in that order."""
     c, neutral = S["colour"], lambda k, d: S[k].op == "const" and S[k].args[0] == (d,)
@@ -554,7 +554,7 @@ def _magic(S, p, ctx):
 @value_node("value_brick", "Brick Texture", {
     "at": place(), "colour_1": colour("Color 1"), "colour_2": colour("Color 2", (0.2, 0.2, 0.2)), "mortar_colour": colour("Mortar", (0.0, 0.0, 0.0)),
     "scale": _SCALE, "mortar": num("Mortar Size", 0.02, 0.0, 0.125, (0.0, 0.125), 0.001), "smooth": num("Mortar Smooth", 0.1, 0.0, 1.0),
-    "bias": num("Bias", 0.0, -1.0, 1.0, (-1.0, 1.0), help="More of colour 1 or of colour 2"), "width": num("Brick Width", 0.5, 0.01, 100.0, (0.01, 2.0)),
+    "bias": num("Bias", 0.0, -1.0, 1.0, (-1.0, 1.0), help="More of color 1 or of color 2"), "width": num("Brick Width", 0.5, 0.01, 100.0, (0.01, 2.0)),
     "height": num("Row Height", 0.25, 0.01, 100.0, (0.01, 2.0)), "offset": num("Offset", 0.5, 0.0, 1.0), "squash": num("Squash", 1.0, 0.0, 99.0, (0.0, 4.0))},
             {"offset_every": (ParamSpec("Offset Frequency", "rows", 1, 99, 1, 8, 1, 0, integer=True), 2),
              "squash_every": (ParamSpec("Squash Frequency", "rows", 1, 99, 1, 8, 1, 0, integer=True), 2)}, outs=("colour", "mortar_mask"),
@@ -607,7 +607,7 @@ def _radial(S, p, ctx):
 # -- vectors, rotations, matrices ----------------------------------------------------------------------------------------------------------------
 @value_node("value_image", "Image Texture", {"at": In("vector", free=lambda: V.attr("uv", 3, "vector", V.attr("P", 3)))}, {
     "image": (ParamSpec("Image", text=True, max_len=4096, help="The picture's file: PNG, JPEG, BMP, WebP or Radiance HDR"), ""),
-    "holds": (choice("Color Space", ("colour", "data"), help="colour: as a screen shows it; data: numbers such as roughness or height"), "colour"),
+    "holds": (choice("Color Space", ("colour", "data"), help="color: as a screen shows it; data: numbers such as roughness or height"), "colour"),
     "outside": (choice("Extension", WRAPS), "repeat"), "smooth": (ParamSpec("Smooth", toggle=True), True)},
             outs=("colour", "alpha"), texts=("image",), summary="A picture[ from {image}]")  # fmt: skip
 def _image(S, p, ctx):

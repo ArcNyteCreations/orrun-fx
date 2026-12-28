@@ -188,7 +188,7 @@ class SaveDialog(DLG.GlassDialog):
         self.source.setPlaceholderText("Who made it, or a link")
         self.look = QCheckBox("Look reference only: never placed or shared")
         self.look.setChecked(bool(now.get("look_only")))
-        for label, w in (("Name", self.name), ("Tags", self.tags), ("About", self.about), ("Licence", self.licence),
+        for label, w in (("Name", self.name), ("Tags", self.tags), ("About", self.about), ("License", self.licence),
                          ("Source", self.source), ("", self.look)):
             f.addRow(label, w)
         self.same = QLabel("")
@@ -578,7 +578,7 @@ class LibraryPanel(QWidget):
         self.card.setVisible(r is not None)
         if r is None:
             return
-        lines = [r["about"], " · ".join(x for x in (SRC.KINDS[r["kind"]][0], r["source"], r["licence"] or "no licence noted") if x)]
+        lines = [r["about"], " · ".join(x for x in (SRC.KINDS[r["kind"]][0], r["source"], r["licence"] or "no license noted") if x)]
         if r["tags"]:
             lines.append("Tags: " + ", ".join(r["tags"][:10]))
         self.version.clear()

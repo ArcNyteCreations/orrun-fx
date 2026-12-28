@@ -101,7 +101,7 @@ class Setting:
             return value.strip() if k == "path" else value
         if k == "colour":
             if not isinstance(value, str) or not _HEX.match(value):
-                raise ValueError(f"{self.key} must be a colour like #rrggbb, got {value!r}")
+                raise ValueError(f"{self.key} must be a color like #rrggbb, got {value!r}")
             return value.lower()
         if k == "map":
             if not isinstance(value, dict) or not all(isinstance(a, str) and isinstance(b, str)

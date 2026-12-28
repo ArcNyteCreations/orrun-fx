@@ -427,7 +427,7 @@ def _noise(p) -> dict:
 
 
 _tex("tex_value", "Value", "value", {"value": ParamSpec("Value", vector=True, min=-1e6, max=1e6, soft_min=0.0, soft_max=1.0)},
-     {"value": (0.5, 0.5, 0.5)}, lambda c, i, p: {"value": num3(p["value"])}, "One value or colour (linear ACEScg).")
+     {"value": (0.5, 0.5, 0.5)}, lambda c, i, p: {"value": num3(p["value"])}, "One value or color (linear ACEScg).")
 _tex("tex_noise", "Noise", "noise", {**_NOISE, **_RANGE}, {**_NOISED, **_RANGED},
      lambda c, i, p: {"noise": _noise(p), **_range(p)}, "3D fractal noise between two values.")
 _tex("tex_bump", "Noise Bump", "bump",
@@ -515,7 +515,7 @@ _tex("tex_ramp", "Color Ramp", "tex",
      {"low": (0.0, 0.0, 0.0), "middle": (0.5, 0.5, 0.5), "high": (1.0, 1.0, 1.0), "at": 0.5},
      lambda c, i, p: {"tex": {"op": "ramp", "a": _in(i, "a", 0.5), "at": float(p["at"]),
                               **{k: [float(x) for x in p[k]] for k in ("low", "middle", "high")}}},
-     "Colours a texture by how bright it is, through three colours.", ("a",))
+     "Colors a texture by how bright it is, through three colors.", ("a",))
 _tex("tex_warp", "Warp", "tex",
      {"amount": ParamSpec("Amount", "m", 0.0, 1000.0, 0.0, 0.1, 0.001, 4), "scale": _NOISE["scale"], "octaves": _OCT, "seed": _SEED},
      {"amount": 0.01, "scale": 0.05, "octaves": 3, "seed": 0},

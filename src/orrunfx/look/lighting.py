@@ -212,7 +212,7 @@ def _add(p: Preset) -> None:
 # Studio
 _add(_studio("portrait", "Three-point portrait",
              "Big softbox key 40 degrees camera-left, a fill card two stops under on the right, a gridded strip rim "
-             "behind. Mid-grey sweep.",
+             "behind. Mid-gray sweep.",
              [Lamp("key", **KEY, e=3.0),
               Lamp("fill", az=-55.0, el=5.0, dist=1.6, size=0.8, size_y=1.0, e=0.75),
               Lamp("rim", az=-145.0, el=25.0, dist=1.3, size=0.15, size_y=0.9, spread=60.0, e=2.0)]))
@@ -418,7 +418,7 @@ _add(Preset("god_rays", "God rays", "Epic",
             World(kind="const", color=(0.002, 0.003, 0.006)), backdrop=None, floor=(0.05, 0.047, 0.044), exposure=-0.3,
             fog=Fog(visibility=48.0, color=(0.92, 0.9, 0.85), anisotropy=0.55)))
 _add(Preset("stage_beams", "Stage beams", "Epic",
-            "Three narrow coloured beams cut through thin smoke from above, like a concert stage; a soft front light "
+            "Three narrow colored beams cut through thin smoke from above, like a concert stage; a soft front light "
             "keeps the subject readable.",
             (Lamp("beam_left", kind="spot", az=110.0, el=55.0, dist=3.0, size=0.02, color=(0.12, 0.3, 1.0), e=6.0,
                   spot_angle=10.0, spot_blend=0.2, volume=1.4),
@@ -690,7 +690,7 @@ def render_dict(look: Look) -> tuple[dict, list[str]]:
     elif w.get("kind") == "hdri":
         p = hdri_path(str(w.get("hdri", "")))
         if p is None:
-            notes.append(f"HDRI {w.get('hdri')!r} is not installed (Components: hdri-set); a grey sky instead")
+            notes.append(f"HDRI {w.get('hdri')!r} is not installed (Components: hdri-set); a gray sky instead")
             d["world"] = {"kind": "gradient", "zenith": (0.13, 0.14, 0.16), "horizon": (0.34, 0.345, 0.355),
                           "ground": (0.07, 0.07, 0.072), "strength": 1.0}
         else:

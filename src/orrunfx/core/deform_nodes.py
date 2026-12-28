@@ -119,7 +119,7 @@ def _lattice(ctx, inputs, p):
               "scale": _len("Size", "Noise feature size, or the width the image covers", 1e-4, (0.005, 1.0)),
               "octaves": ParamSpec("Detail", "", 1, 6, 1, 6, 1, 0, integer=True, help="Noise layers (finer each)"),
               "seed": ParamSpec("Seed", "", 0, 1_000_000, 0, 100, 1, 0, integer=True, help="Another noise"),
-              "image": ParamSpec("Image", text=True, help="Height map file (grey: white is high)"),
+              "image": ParamSpec("Image", text=True, help="Height map file (gray: white is high)"),
               "axis": ParamSpec("Projection Axis", choices=tuple(_AXES), help="The image is projected along this")},
       defaults={"source": "noise", "amplitude": 0.002, "scale": 0.05, "octaves": 3, "seed": 0, "image": "",
                 "axis": "z"},

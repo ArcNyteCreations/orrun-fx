@@ -218,7 +218,7 @@ class HideCommands:
             else:
                 more = {q: v for q, v in (("size", size), ("height", height), ("turn", turn), ("move", move), ("colour", colour)) if v is not None}
                 if do == "change" and not more:
-                    raise ValueError("say what to change: size, height, turn, move or colour")
+                    raise ValueError("say what to change: size, height, turn, move or color")
                 was = mine[-1] if mine and do == "change" and mine[-1]["do"] == "change" else {}
                 rest.append({**was, "at": spot, "do": do, **(more if do == "change" else {})})
             new = {**c.hide, "edits": rest}

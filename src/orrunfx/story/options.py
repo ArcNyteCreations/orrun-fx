@@ -28,7 +28,7 @@ class ColourSpec(ParamSpec):
 
     def check(self, name: str, value) -> None:
         if not isinstance(value, str) or not _HEX.match(value):
-            raise ValueError(f"{name} is a colour like #ff8800, got {value!r}")
+            raise ValueError(f"{name} is a color like #ff8800, got {value!r}")
 
 
 class CurveSpec(ParamSpec):
@@ -84,8 +84,8 @@ _CHANGE = {
     "change_inward": Option("Change", yes("Inward", "The new picture closes in from the sides"), False, "Direction"),
 }
 _FADES = {
-    "fade_in": Option("Change", seconds("Fade In", "From the fade colour", 600.0, 3.0), 0.0, "Fades"),
-    "fade_out": Option("Change", seconds("Fade Out", "To the fade colour", 600.0, 3.0), 0.0, "Fades"),
+    "fade_in": Option("Change", seconds("Fade In", "From the fade color", 600.0, 3.0), 0.0, "Fades"),
+    "fade_out": Option("Change", seconds("Fade Out", "To the fade color", 600.0, 3.0), 0.0, "Fades"),
     "fade_colour": Option("Change", colour("Fade Color"), "#000000", ""),
 }
 _SPEED = {
@@ -117,20 +117,20 @@ _SHAPE = {
     "filter": Option("Picture", pick("Resize", FILTERS, "auto: cubic to enlarge, averaged to shrink"), "auto", "Filter"),
 }
 _COLOUR = {
-    "brightness": Option("Colour", n("Brightness", "×", 0.0, 100.0, (0.0, 2.0), 0.01, 3), 1.0, "Multiply"),
-    "bright": Option("Colour", n("Lighter", "", -1.0, 1.0, (-0.5, 0.5), 0.01, 3, "Adds to every tone"), 0.0, "Brightness modifier"),
-    "contrast": Option("Colour", n("Contrast", "", -0.99, 0.99, (-0.5, 0.5), 0.01, 3), 0.0, "Contrast modifier"),
-    "saturation": Option("Colour", n("Saturation", "×", 0.0, 10.0, (0.0, 2.0), 0.01, 3, "0 is black and white"), 1.0, "Saturation"),
-    "temperature": Option("Colour", n("White Is", "K", 1000.0, 40000.0, (2500.0, 12000.0), 50.0, 0, "The light that should look white: lower takes out orange"), 6500.0, "White Balance"),
-    "tint": Option("Colour", n("Tint", "", -500.0, 500.0, (-100.0, 100.0), 1.0, 1, "Takes out green (above) or magenta (below)"), 0.0, "White Balance"),
-    **{f"{k}_{c}": Option("Colour balance", n(f"{label} {name}", "", lo, hi, soft, 0.01, 3), rest, f"Color Balance {k.capitalize()}")
+    "brightness": Option("Color", n("Brightness", "×", 0.0, 100.0, (0.0, 2.0), 0.01, 3), 1.0, "Multiply"),
+    "bright": Option("Color", n("Lighter", "", -1.0, 1.0, (-0.5, 0.5), 0.01, 3, "Adds to every tone"), 0.0, "Brightness modifier"),
+    "contrast": Option("Color", n("Contrast", "", -0.99, 0.99, (-0.5, 0.5), 0.01, 3), 0.0, "Contrast modifier"),
+    "saturation": Option("Color", n("Saturation", "×", 0.0, 10.0, (0.0, 2.0), 0.01, 3, "0 is black and white"), 1.0, "Saturation"),
+    "temperature": Option("Color", n("White Is", "K", 1000.0, 40000.0, (2500.0, 12000.0), 50.0, 0, "The light that should look white: lower takes out orange"), 6500.0, "White Balance"),
+    "tint": Option("Color", n("Tint", "", -500.0, 500.0, (-100.0, 100.0), 1.0, 1, "Takes out green (above) or magenta (below)"), 0.0, "White Balance"),
+    **{f"{k}_{c}": Option("Color balance", n(f"{label} {name}", "", lo, hi, soft, 0.01, 3), rest, f"Color Balance {k.capitalize()}")
        for k, label, lo, hi, soft, rest in (("lift", "Shadows", -2.0, 2.0, (-0.5, 0.5), 0.0), ("gamma", "Midtones", 0.01, 10.0, (0.5, 2.0), 1.0), ("gain", "Highlights", 0.0, 10.0, (0.0, 2.0), 1.0))
        for c, name in (("r", "red"), ("g", "green"), ("b", "blue"))},
-    "curve": Option("Colour", CurveSpec("Curve", text=True, max_len=2000, help="in:out pairs from 0 to 1, e.g. 0:0 0.25:0.2 0.75:0.8 1:1"), "", "Curves"),
-    "curve_red": Option("Colour", CurveSpec("Red curve", text=True, max_len=2000), "", "Curves"),
-    "curve_green": Option("Colour", CurveSpec("Green curve", text=True, max_len=2000), "", "Curves"),
-    "curve_blue": Option("Colour", CurveSpec("Blue curve", text=True, max_len=2000), "", "Curves"),
-    "opacity": Option("Colour", n("Opacity", "", 0.0, 1.0, (0.0, 1.0), 0.01, 3, "Over the background colour"), 1.0, "Opacity"),
+    "curve": Option("Color", CurveSpec("Curve", text=True, max_len=2000, help="in:out pairs from 0 to 1, e.g. 0:0 0.25:0.2 0.75:0.8 1:1"), "", "Curves"),
+    "curve_red": Option("Color", CurveSpec("Red curve", text=True, max_len=2000), "", "Curves"),
+    "curve_green": Option("Color", CurveSpec("Green curve", text=True, max_len=2000), "", "Curves"),
+    "curve_blue": Option("Color", CurveSpec("Blue curve", text=True, max_len=2000), "", "Curves"),
+    "opacity": Option("Color", n("Opacity", "", 0.0, 1.0, (0.0, 1.0), 0.01, 3, "Over the background color"), 1.0, "Opacity"),
 }  # fmt: skip
 _BACK = {"background": Option("Picture", colour("Background", "Behind a picture that doesn't fill the frame"), "#000000", "Color")}
 _VOICE = {
@@ -196,7 +196,7 @@ def _from(options: dict, **defaults) -> dict:
 
 def _last(options: dict) -> dict:
     """Groups in one order whatever the order the tables were put together in."""
-    order = ("Card", "Text", "Text look", "Time", "Picture", "Colour", "Colour balance", "Change", "Sound")
+    order = ("Card", "Text", "Text look", "Time", "Picture", "Color", "Color balance", "Change", "Sound")
     return dict(sorted(options.items(), key=lambda kv: order.index(kv[1].group)))
 
 
@@ -229,7 +229,7 @@ TITLE = _last({
     **_CARD,
     "seconds": Option("Time", n("Shows For", "s", 0.001, LONG, (0.1, 20.0), 0.1, 3), 3.0, "Duration"),
     **_TEXT, **_BACK,
-    "background_low": Option("Picture", words("Lower Background", "A second colour (#rrggbb) at the bottom that the first runs into; empty: one colour", 7), "", ""),
+    "background_low": Option("Picture", words("Lower Background", "A second color (#rrggbb) at the bottom that the first runs into; empty: one color", 7), "", ""),
     **_CHANGE, **_FADES,
 })  # fmt: skip
 CARDS = {"scene": SCENE, "video": VIDEO, "picture": PICTURE, "sequence": SEQUENCE, "title": TITLE}
@@ -284,7 +284,7 @@ def check(table: dict, values, what: str) -> None:
         table[k].spec.check(f"{what}: {k}", v)
     low = values.get("background_low")
     if low and not _HEX.match(low):
-        raise ValueError(f"{what}: background_low is a colour like #ff8800, got {low!r}")
+        raise ValueError(f"{what}: background_low is a color like #ff8800, got {low!r}")
 
 
 def check_keys(table: dict, keys, what: str) -> None:

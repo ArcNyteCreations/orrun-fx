@@ -329,7 +329,7 @@ def _gltf_material(g: dict, buffers: list[bytes], i: int | None, images: _Images
         if not ref or "index" not in ref:
             return None
         if _gltf_place(ref) != where:
-            images.notes.append(f"{name}: a map with other texture coordinates than its colour map is not read")
+            images.notes.append(f"{name}: a map with other texture coordinates than its color map is not read")
             return None
 
         def load():
@@ -502,7 +502,7 @@ def _usd_material(mat, images: _Images) -> tuple[Material, str]:
             return default, None
         st = places(t)
         if coords and st != coords[0]:
-            images.notes.append(f"{name}: a map with other texture coordinates than its colour map is not read")
+            images.notes.append(f"{name}: a map with other texture coordinates than its color map is not read")
             return default, None
         coords[:] = [st]
         k = source(t.GetInput("scale"))

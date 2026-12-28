@@ -267,11 +267,11 @@ SHADINGS = (("wire", "shading_wire", "Wire", "Edges only: mesh edges, particles 
             ("solid", "shading_solid", "Solid", "Fast studio light: for working on the scene"),
             ("xray", "xray", "X-ray", "See-through surfaces: inner parts, colliders and emitters show"),
             ("heatmap", "mod_vertex_weight", "Heatmap",
-             "Colour by one quantity (speed, heat, smoke) on a colour-blind-safe scale"),
-            ("color", "color", "Color", "Flat colour per object or per solver: touching objects tell apart"),
+             "Color by one quantity (speed, heat, smoke) on a color-blind-safe scale"),
+            ("color", "color", "Color", "Flat color per object or per solver: touching objects tell apart"),
             ("debug", "particles", "Debug", "Solver view: a hot liquid and sand as particles"),
             ("lit", "shading_rendered", "Lit",
-             "Film look: soft shadows, liquid surfaces, glass and AgX colour, as a shot would be lit"))  # fmt: skip
+             "Film look: soft shadows, liquid surfaces, glass and AgX color, as a shot would be lit"))  # fmt: skip
 # Orrastra Render's real-time path tracing: shown only once the renderer registers (view_modes.register_renderer,
 # docs/handoff/TRACKS.md gate R8)
 RENDERED = ("rendered", "render_still", "Rendered", "Orrastra Render: real-time path tracing of the shot")
@@ -1098,7 +1098,7 @@ class MainWindow(QMainWindow):
                                  tip="A glTF, USD, FBX or Alembic prop in as a field with its textures as surface tiles (Rendered "
                                      "shows them)")
         self.act_import_scan = A("Import Scanned Skin…", lambda: self.import_scan_skin(), None, "import",
-                                 tip="A scan (OBJ or glTF) in as a field whose colour map is fitted to melanin, "
+                                 tip="A scan (OBJ or glTF) in as a field whose color map is fitted to melanin, "
                                      "blood, hair and roughness maps, so its skin can be tanned, flushed or aged")
         self.act_match_points = A("Match Points…", lambda: self.show_match_points(), None, "import",
                                   tip="Place the same named points on two bodies, check how well they match, and "
@@ -1743,7 +1743,7 @@ class MainWindow(QMainWindow):
         self.find_edit = QLineEdit(self)  # a child from the start: a parentless widget outlives the app at exit
         self.find_edit.setObjectName("findFilter")
         self.find_edit.setPlaceholderText("Find an object")
-        self.find_edit.setToolTip("Words match names; type:<kind>, near:<name>[,metres], above:<m>, below:<m>. "
+        self.find_edit.setToolTip("Words match names; type:<kind>, near:<name>[,meters], above:<m>, below:<m>. "
                                   "The Map shows the same filter")
         self.find_edit.setClearButtonEnabled(True)
         self.find_edit.textChanged.connect(self._find_changed)
@@ -4951,7 +4951,7 @@ class MainWindow(QMainWindow):
     # -- Solid options: lighting, matcap, cavity, outline (Blender's Solid popover) ------------------------
     SOLID_LIGHTS = (("studio", "Studio", "A fixed studio light"),
                     ("matcap", "MatCap", "A lit sphere picture: form reads the same from every angle"),
-                    ("flat", "Flat", "Each object's colour with no light: shapes as silhouettes"))
+                    ("flat", "Flat", "Each object's color with no light: shapes as silhouettes"))
 
     def solid_menu(self) -> QMenu:
         m = QMenu(self)
@@ -4977,7 +4977,7 @@ class MainWindow(QMainWindow):
             a.setChecked(v.matcap == name)
             a.setToolTip(MC.MATCAPS[name].tip)
         mc.setStyleSheet("QMenu { icon-size: 32px; }")
-        a = m.addAction("Tint MatCap by Object Colour", lambda: self.set_solid(tint=not v.matcap_tint))
+        a = m.addAction("Tint MatCap by Object Color", lambda: self.set_solid(tint=not v.matcap_tint))
         a.setCheckable(True)
         a.setChecked(v.matcap_tint)
         m.addSection("Options")
@@ -5145,7 +5145,7 @@ class MainWindow(QMainWindow):
             for p in LT.presets(group):
                 add(gm, p.name, p.label, p.about)
         m.addSeparator()
-        add(m, LT.STUDIO, "Default studio", "The viewport's plain light: one sun and a grey sky")
+        add(m, LT.STUDIO, "Default studio", "The viewport's plain light: one sun and a gray sky")
         if getattr(self, "stage", None) is not None:
             m.addAction(icon("options"), "Edit Lights...", lambda: self._stage_verb("Light")).setToolTip(
                 "The Light tool: lamps, sky, fog and exposure")
@@ -7374,7 +7374,7 @@ class MainWindow(QMainWindow):
         a = m.addAction("Can Be Clicked in the View", lambda: self.send("set_group", name=name, pick=not r.get("pick", True)))
         a.setCheckable(True)
         a.setChecked(r.get("pick", True))
-        c = m.addMenu("Colour")
+        c = m.addMenu("Color")
         for word, rgb in GROUP_COLOURS:
             c.addAction(word, lambda rgb=rgb: self.send("set_group", name=name, colour=list(rgb)))
         m.addSeparator()
@@ -9463,7 +9463,7 @@ class MainWindow(QMainWindow):
         if path:
             from pathlib import Path as _P
 
-            self.notice(f"Importing {_P(path).name}: fitting skin to its colour map (the first import takes "
+            self.notice(f"Importing {_P(path).name}: fitting skin to its color map (the first import takes "
                         "minutes)", 8000)
             self.send("field_import_scan", path=path)
 

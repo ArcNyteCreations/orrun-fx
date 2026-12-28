@@ -267,7 +267,7 @@ def _curve_normal(G, S, p, ctx):
     return g
 
 
-@geo_node("curve_sample", "Sample Curve", {"value": free("any"), "at": num("Factor", 0.0, help="0 to 1 along it, or metres"), "curve": whole("Curve Index", 0, help="Which curve, from 0")},
+@geo_node("curve_sample", "Sample Curve", {"value": free("any"), "at": num("Factor", 0.0, help="0 to 1 along it, or meters"), "curve": whole("Curve Index", 0, help="Which curve, from 0")},
           {"measure": (choice("Mode", ("share", "metres"), help="share: 0 at the start, 1 at the end"), "share"),
            "all": (ParamSpec("Whole Geometry", toggle=True, help="The curves one after another count as one long one"), False)},
           geos=(TARGET,), outs=outs("value", "position", "tangent", "side"), category="value", summary="A place along a curve, by {measure}")  # fmt: skip

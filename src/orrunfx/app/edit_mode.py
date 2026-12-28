@@ -1412,7 +1412,7 @@ class EditMode(QObject):
         typed = f"  [{m.typed}]" if m.typed else ""
         if m.kind == "loopcut":
             text = (f"Loop cut ×{m.count}  (wheel: more or fewer)" if m.stage == 0 else
-                    f"Loop cut ×{m.count}: slide {m.slide:+.2f}  (click places, right-click keeps it centred)")
+                    f"Loop cut ×{m.count}: slide {m.slide:+.2f}  (click places, right-click keeps it centered)")
         elif m.kind in ("slide", "cslide"):
             text = f"Edge slide {float(v):+.2f}{typed}"
         elif m.kind == "knife":
@@ -1511,7 +1511,7 @@ class EditMode(QObject):
 
     def pivot_pie(self) -> None:
         self.pie = PieMenu(self.view, "Pivot", [(p, {"median": "Median point", "individual": "Individual origins",
-                                                     "cursor": "Each part's centre"}[p]) for p in PIVOTS], self.pivot)
+                                                     "cursor": "Each part's center"}[p]) for p in PIVOTS], self.pivot)
         self.pie.chosen.connect(lambda k: (setattr(self, "pivot", k), self.win.notice(f"Pivot: {k}", 2500)))
         self.pie.popup(QPointF(self.view.mapFromGlobal(self.view.cursor().pos())))
 

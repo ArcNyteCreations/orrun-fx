@@ -367,10 +367,10 @@ def has_ground(store) -> bool:
 
 @node("field_import", "Field Import", "field", "field", outputs=[FIELD_OUT],
       params={"path": ParamSpec("File", text=True, max_len=4096,
-                                help="A textured prop: a glTF, USD, Alembic or FBX file with PBR textures (base colour, metal + "
+                                help="A textured prop: a glTF, USD, Alembic or FBX file with PBR textures (base color, metal + "
                                      "roughness, occlusion, normal map), or a saved brick store folder"),
               "scale": ParamSpec("Scale", "", 1e-4, 1e4, 0.01, 10.0, 0.01, 4,
-                                 help="The file's units in metres (glTF is in metres: 1)"),
+                                 help="The file's units in meters (glTF is in meters: 1)"),
               "detail": ParamSpec("Texture Detail", "", 0.1, 4.0, 0.25, 2.0, 0.05, 2,
                                   help="Tile texels per texture texel: 0.75 keeps the textures' full quality; "
                                        "lower is coarser and smaller")},

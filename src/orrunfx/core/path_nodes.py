@@ -121,7 +121,7 @@ def _frame(axis) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 @node("curve_shape", "Curve Shape", "geometry", "geometry", outputs=[GEO_OUT],
       params={"shape": ParamSpec("Shape", choices=("circle", "spiral", "helix", "star"), help="spiral: flat, helix: a coil, "
                                                                                               "star: points in and out"),
-              "position": _place("Position", "Its centre (a helix: the bottom)"),
+              "position": _place("Position", "Its center (a helix: the bottom)"),
               "axis": ParamSpec("Axis", "", -1e6, 1e6, -1.0, 1.0, 0.01, 3, vector=True, help="What it goes round"),
               "radius": ParamSpec("Radius", "m", 0.0, 1e6, 0.0, 5.0, 0.01, 3, help="Its outer radius"),
               "inner": ParamSpec("Inner Radius", "m", 0.0, 1e6, 0.0, 5.0, 0.01, 3, help="Where a spiral, a coil's top or a star's "

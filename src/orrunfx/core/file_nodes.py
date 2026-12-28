@@ -216,8 +216,8 @@ def _corner_normals(x: M.Mesh, p: np.ndarray, s: M.Doc, i: int) -> np.ndarray:
                                    help="Names from the file to keep, with everything under them (* allowed); empty "
                                         "keeps them all"),
               "scale": ParamSpec("Scale", "", 1e-6, 1e6, 0.01, 10.0, 0.01, 4,
-                                 help="On top of the file's own units. An Alembic file names none and is read as metres: "
-                                      "0.01 for one made in centimetres"),
+                                 help="On top of the file's own units. An Alembic file names none and is read as meters: "
+                                      "0.01 for one made in centimeters"),
               "offset": ParamSpec("Frame Offset", "frames", -1e6, 1e6, -100.0, 100.0, 1.0, 1,
                                   help="Frames to move the file's motion along the timeline"),
               "speed": ParamSpec("Speed", "", 0.0, 100.0, 0.1, 4.0, 0.05, 2,

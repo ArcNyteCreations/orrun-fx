@@ -200,7 +200,7 @@ class Colours(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.finder = QLineEdit()
-        self.finder.setPlaceholderText("Find a colour")
+        self.finder.setPlaceholderText("Find a color")
         self.finder.setMaximumWidth(420)
         self.finder.setClearButtonEnabled(True)
         self.finder.textChanged.connect(self._filter)
@@ -224,7 +224,7 @@ class Colours(QWidget):
             name.setMinimumWidth(200)
             sw = Swatch(str(T.TOKENS[key]), f"Change {word}")
             sw.clicked.connect(lambda _=False, k=key, word=word: self._ask(k, word))
-            back = tool("loop_back", f"Reset {word} to the theme's colour", lambda k=key: self.put(k, None))
+            back = tool("loop_back", f"Reset {word} to the theme's color", lambda k=key: self.put(k, None))
             line.addWidget(name)
             line.addWidget(sw)
             line.addWidget(back)
@@ -591,7 +591,7 @@ class PreferencesWindow(DLG.GlassDialog):
             b.clicked.connect(lambda _=False: self.win.show_components())
             lay.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
         if text and not found:
-            lay.addWidget(QLabel("No setting matches. Try another word, such as zoom, undo or colour."))
+            lay.addWidget(QLabel("No setting matches. Try another word, such as zoom, undo or color."))
         if not isinstance(self.extra, Keymap):
             lay.addStretch(1)
         self.scroller.setWidget(page)

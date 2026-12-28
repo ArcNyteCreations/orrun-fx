@@ -292,7 +292,7 @@ class PlantBox(_Box):
         self.lay.addLayout(row)
         nums = QHBoxLayout()
         self.boxes: dict[str, tuple[QLabel, QDoubleSpinBox]] = {}
-        for key, word, tip, hi, step, fn in (("size", "Radius", "Radius of the trimmer, metres  ([ and ])", 100.0, 0.05, mode.set_size),
+        for key, word, tip, hi, step, fn in (("size", "Radius", "Radius of the trimmer, meters  ([ and ])", 100.0, 0.05, mode.set_size),
                                              ("shoots", "Side shoots", "Of drawn branches: 0 bare, 1 as many as the species would have", 1.0, 0.1, mode.set_shoots)):  # fmt: skip
             t, s = QLabel(word), QDoubleSpinBox()
             s.setRange(0.01 if key == "size" else 0.0, hi)

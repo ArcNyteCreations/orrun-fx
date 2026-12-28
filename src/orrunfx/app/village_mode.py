@@ -303,8 +303,8 @@ class VillageBox(_Box):
         for i, (key, word, tip, lo, hi, step, dec) in enumerate((
             ("turn", "Turned", "Degrees; 0: its front looks along -Y  ([ and ])", -360.0, 360.0, 5.0, 1),
             ("age", "Age", "0 new to 1 a ruin; below 0: as old as the village around it", -0.05, 1.0, 0.05, 2),
-            ("wide", "Wide", "Metres along its front", 1.0, 60.0, 0.5, 1),
-            ("deep", "Deep", "Metres from front to back", 1.0, 60.0, 0.5, 1),
+            ("wide", "Wide", "Meters along its front", 1.0, 60.0, 0.5, 1),
+            ("deep", "Deep", "Meters from front to back", 1.0, 60.0, 0.5, 1),
             ("storeys", "Storeys", "Floors above each other", 1.0, 12.0, 1.0, 0),
         )):  # fmt: skip
             s = QDoubleSpinBox()

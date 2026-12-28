@@ -285,7 +285,7 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--clip", default=None, help="the animation to take, in a file that holds several")
     p.add_argument("--fps", type=_positive, default=None, help="frames a second to sample at (default: the file's own)")
     p.add_argument("--scale", type=_positive, default=1.0, help="times the file's size (0.01 for an Alembic file made "
-                                                               "in centimetres, which it cannot say)")
+                                                               "in centimeters, which it cannot say)")
     p.set_defaults(run=_convert)
     return ap
 

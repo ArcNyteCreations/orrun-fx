@@ -266,7 +266,7 @@ class PerformCommands(DressCommands):
         for k, v in (("shirt", shirt), ("shorts", shorts)):
             if v is not None:
                 if len(v) != 3:
-                    raise _err(f"{k} is a colour: three numbers from 0 to 1")
+                    raise _err(f"{k} is a color: three numbers from 0 to 1")
                 colours[k] = tuple(_number(k, x, 0.0, 1.0) for x in v)
         try:
             spec = P.Spec(age_of(age), str(sex), float(weight), float(height_m), dict(face or {}), float(tone), str(eyes),
@@ -297,7 +297,7 @@ class PerformCommands(DressCommands):
                       {k: v for k, v in c.hairstyle.items() if k in ("count", *FACE_KEYS)}), "style": style}  # fmt: skip
             if colour:
                 if colour not in COLOURS:
-                    raise _err(f"no hair colour {colour!r}; there is {', '.join(COLOURS)}")
+                    raise _err(f"no hair color {colour!r}; there is {', '.join(COLOURS)}")
                 new["melanin"], new["redness"] = COLOURS[colour]
             new |= dict(settings or {})
         try:
@@ -456,7 +456,7 @@ class PerformCommands(DressCommands):
         else:
             at = target
             if len(at) != 3:
-                raise _err("target is [x, y, z] in metres, or an object's name")
+                raise _err("target is [x, y, z] in meters, or an object's name")
         at = np.array([_number("target", x, -1e5, 1e5) for x in at])
         share = _number("head", head, 0.0, 1.0)
         a = _number("frame", frame, 0.0, 1e6) * s

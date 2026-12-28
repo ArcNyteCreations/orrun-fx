@@ -444,7 +444,7 @@ class PhotoWindow(QWidget):
         g = QGridLayout()
         self.ways: dict[str, QPushButton] = {}
         for i, (key, word, tip) in enumerate((("click", "Click", "Click the thing; Shift+click what doesn't belong"), ("box", "Box", "Drag a box round the thing"),
-                                              ("colour", "Same Colour", "Click places of one look: everything like them is taken, all over the photo"))):
+                                              ("colour", "Same Color", "Click places of one look: everything like them is taken, all over the photo"))):
             self.ways[key] = self._button(word, f"photoWay_{key}", tip, lambda key=key: self.pick_way(key), True)
             g.addWidget(self.ways[key], 0, i)
         v.addLayout(g)
@@ -454,7 +454,7 @@ class PhotoWindow(QWidget):
             self.part.addItem(word, key)
         self.part.setToolTip("A click may mean a part of a thing or the whole")
         self.part.activated.connect(lambda _i: self.trace_again())
-        self.reach = _spin("photoReach", 0.02, 0.5, 0.12, "How unlike the clicked places the colour may be", "", 2, 0.01)
+        self.reach = _spin("photoReach", 0.02, 0.5, 0.12, "How unlike the clicked places the color may be", "", 2, 0.01)
         self.reach.setPrefix("Range ")
         self.reach.valueChanged.connect(lambda _v: self.trace_again())
         self.smallest = QSpinBox()
@@ -732,7 +732,7 @@ class PhotoWindow(QWidget):
             if not self.outline_name.text().strip():
                 return "Name what you want to trace, then click it in the photo."
             return {"click": "Click it in the photo. Shift+click on what doesn't belong.", "box": "Drag a box round it in the photo.",
-                    "colour": "Click places of that colour; Shift+click on what only looks like it."}[self.way]
+                    "colour": "Click places of that color; Shift+click on what only looks like it."}[self.way]
         if self.tool == "point":
             if self.pending_px is not None:
                 return "Now click the same place on the land, or use Pick in Main View."

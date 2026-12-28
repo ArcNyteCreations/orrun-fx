@@ -55,7 +55,7 @@ def test_a_shape_is_placed_by_typing(app, win):
     assert now["location"] == pytest.approx([2.0, *at["location"][1:]]) and now["rotation"] == pytest.approx([0, 0, 30.0])
     assert now["scale"] == pytest.approx([2.0] * 3)
     lo, hi = w.engine.field(w.ops.end(key)).bounds()
-    assert 0.5 * (lo[0] + hi[0]) == pytest.approx(2.0, abs=0.05), "it turned and grew about its own centre"
+    assert 0.5 * (lo[0] + hi[0]) == pytest.approx(2.0, abs=0.05), "it turned and grew about its own center"
     assert w.ops.current() == (key, True), "it stays picked"
     # its own size is under the Transform, though a transform step now ends its chain
     size = next(k for k in w._lens_spins if k[1] == "size" and k[2] == "x")

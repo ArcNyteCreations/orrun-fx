@@ -31,12 +31,12 @@ def _number(label, unit="", lo=0.0, hi=1e6, soft=(0.0, 1.0), step=0.01, dec=3, h
     return ParamSpec(label, unit, lo, hi, soft[0], soft[1], step, dec, help=help)
 
 
-_STEADY = ParamSpec("Ignore Exposure", toggle=True, help="The picture shows the colours you picked in sunshine and at night; off, the scene's exposure changes them")
+_STEADY = ParamSpec("Ignore Exposure", toggle=True, help="The picture shows the colors you picked in sunshine and at night; off, the scene's exposure changes them")
 
 
 # -- two-tone shading -----------------------------------------------------------------------------------------------------------
 @look_node("look_cel", "Cel Shading", {
-    "colour": colour("Lit Color", (0.9, 0.7, 0.6)), "shade": colour("Shadow Color", (0.55, 0.32, 0.38), "Its own colour, not a darker lit one: that is what keeps drawn skin alive"),
+    "colour": colour("Lit Color", (0.9, 0.7, 0.6)), "shade": colour("Shadow Color", (0.55, 0.32, 0.38), "Its own color, not a darker lit one: that is what keeps drawn skin alive"),
     "deep": colour("Deep Shadow", (0.35, 0.2, 0.3)),
     "edge": _unit("Shadow Threshold", 0.5, "Where light turns to shadow: 0.5 is where the surface stands side on to the light, less leaves more of it lit"),
     "soft": num("Edge Softness", 0.01, 0.0, 1.0, (0.0, 0.2), help="0 is a cut, as with ink"),
@@ -51,7 +51,7 @@ _STEADY = ParamSpec("Ignore Exposure", toggle=True, help="The picture shows the 
     "middle": num("Midtone Light", 0.5, 1e-6, soft=(0.05, 5.0), help="How bright counts as half lit, when all lamps count together")},
     {"light": (choice("Light Source", ("one lamp", "a direction", "all lamps"), "One lamp keeps the shape of the shadow steady; a direction is this character's own light"), "one lamp"),
      "way": (ParamSpec("Light Direction", "", -1.0, 1.0, -1.0, 1.0, 0.01, 3, vector=True, help="Towards the light"), (0.4, -0.6, 0.7)),
-     "strength": (_number("Strength", soft=(0.0, 2.0), help="Times the colours"), 1.0),
+     "strength": (_number("Strength", soft=(0.0, 2.0), help="Times the colors"), 1.0),
      "steady": (_STEADY, True)}, summary="Two tones, edge at {edge}")  # fmt: skip
 def _cel(I, S, p, ctx):
     """Light and shadow as flat colours with a hard edge between them, as in drawn film. The camera sees exactly the colours you
@@ -123,7 +123,7 @@ def _lines(I, S, p, ctx):
 
 
 # -- which rays see it ---------------------------------------------------------------------------------------------------------------
-_RAYS = {"ray_camera": ("Camera", "Seen straight by the camera"), "ray_diffuse": ("Diffuse", "Its colour and light on the matt things round it"),
+_RAYS = {"ray_camera": ("Camera", "Seen straight by the camera"), "ray_diffuse": ("Diffuse", "Its color and light on the matt things round it"),
          "ray_glossy": ("Glossy", "Seen in mirrors and shine"), "ray_transmission": ("Transmission", "Seen through glass"),
          "ray_volume": ("Volume Scatter", "Lights the smoke and fog round it"), "ray_shadow": ("Shadow", "Throws a shadow")}
 

@@ -42,6 +42,7 @@ from PySide6.QtWidgets import (
 
 from ..core.terrain_commands import ADDS, NEAR_DETAIL, TILE_SIZES
 from ..terrain import presets as TP
+from .widgets import ChoiceBox
 
 DEFAULT_TILE = 0.0  # all of the land
 DEFAULT_DETAIL = 0.0  # as fine as suits its size
@@ -67,7 +68,7 @@ COMMON: dict[str, tuple[str, tuple[str, ...]]] = {
     "terrain_cliffs": ("Cliffs", ("strength", "block", "slope")),
     "terrain_climate": ("Snow line", ("snow_line",)),
     "terrain_material": ("What lies where", ("rock_slope", "grass_line", "grass", "sand")),
-    "terrain_colour": ("Colours", ("palette",)),
+    "terrain_colour": ("Colors", ("palette",)),
     "terrain_snow": ("Painted snow", ("type", "depth")),
     "terrain_cover": ("Painted ground", ("strength",)),
 }
@@ -347,7 +348,7 @@ class TerrainBuildPanel(QWidget):
         self.add_menu = QMenu(self.add_btn)
         for what, word in (("sea", "Sea with cliffs and beaches"), ("water", "Water surface (lakes, rivers and sea)"), ("rivers", "Banks and water for its rivers"), ("erosion", "Wear down what I shaped"),
                            ("ravines", "Ravines"), ("rock layers", "Rock layers"), ("cliffs", "Rock cliffs close up"), ("pattern", "Pattern (dunes, ridges, cracks)"),
-                           ("snow line", "Snow line"), ("colours", "Colours of a real place")):  # fmt: skip
+                           ("snow line", "Snow line"), ("colours", "Colors of a real place")):  # fmt: skip
             self.add_menu.addAction(word, lambda what=what: self.edit("terrain_add", what=what))
         assert len(self.add_menu.actions()) == len(ADDS)
         self.add_btn.setMenu(self.add_menu)

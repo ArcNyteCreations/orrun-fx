@@ -196,10 +196,10 @@ EXPORT = {  # File > Export (app/export.py)
     "hair": "Hair (USD)…",
     "hair_tip": "The selected hair node's fibres as USD curves for Orrastra Render; a simulated groom writes the play range",
     "textured": "Textured Mesh (glTF, USD, MaterialX)…",
-    "textured_tip": "The displayed field as clean quads with UVs and its surface textures baked to maps (colour, "
+    "textured_tip": "The displayed field as clean quads with UVs and its surface textures baked to maps (color, "
                     "roughness/metal, normal, emission, opacity, coat, height): one glTF, a USD file and an OpenPBR "
                     "MaterialX file side by side, for Blender, Unreal, Unity or any renderer",
-    "greyed": "Greyed out",
+    "greyed": "Grayed out",
     "need_bake": "bake first",
     "need_scene": "the scene is empty",
     "need_gas": "no smoke or fire in the scene",

@@ -51,7 +51,7 @@ def ring_geometry(settings: dict, *rings) -> Geometry:
 
 
 @node("black_hole", "Black Hole", "effects", "geometry", outputs=[GEO_OUT],
-      params={"position": _place("Position", "Its centre"),
+      params={"position": _place("Position", "Its center"),
               "radius": ParamSpec("Size", "m", 1e-6, 1e9, 0.1, 5.0, 0.01, 3,
                                   help="Radius of the horizon. The dark shadow you see is 2.6 times as large"),
               "axis": _dir("Disk Axis", "The direction the disk turns about"),
@@ -66,7 +66,7 @@ def ring_geometry(settings: dict, *rings) -> Geometry:
                                    help="How much the disk hides of what is behind it"),
               "temperature": ParamSpec("Temperature", "K", 500.0, 50_000.0, 1500.0, 12_000.0, 50.0, 0,
                                        help="At the inner edge: red below 2000, orange at 3500, white at 6500, blue above"),
-              "tint": _colour("Tint", "Colours the disk's light (white: as hot gas glows)"),
+              "tint": _colour("Tint", "Colors the disk's light (white: as hot gas glows)"),
               "streaks": ParamSpec("Streaks", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="0: an even disk, 1: broken up by dark lanes"),
               "detail": ParamSpec("Streak Detail", "", 0.1, 10.0, 0.3, 3.0, 0.05, 2, help="How fine the streaks are"),
               "speed": ParamSpec("Spin Speed", "turns/s", -100.0, 100.0, -1.0, 1.0, 0.01, 3,
@@ -118,10 +118,10 @@ def _star_sky(ctx, inputs, p):
 
 @node("portal", "Portal", "effects", "geometry",
       outputs=[GEO_OUT, Socket("edge", "geometry"), Socket("surface", "geometry")],
-      params={"position": _place("Position", "The centre of the opening"),
+      params={"position": _place("Position", "The center of the opening"),
               "direction": _dir("Facing Direction", "Which way the opening looks"),
               "size": ParamSpec("Radius", "m", 1e-6, 1e6, 0.1, 3.0, 0.01, 3, help="Radius of the opening"),
-              "to_position": _place("Target Position", "The centre of the opening at the other place"),
+              "to_position": _place("Target Position", "The center of the opening at the other place"),
               "to_direction": _dir("Target Direction", "Which way the opening looks there: you see what is in front of it"),
               "to_size": ParamSpec("Target Radius", "m", 0.0, 1e6, 0.0, 3.0, 0.01, 3,
                                    help="Another radius there makes that place look smaller or larger (0: the same)"),
@@ -165,7 +165,7 @@ _PATTERNS = ("even", "plasma", "cells", "hexagons")
 
 
 @node("energy_surface", "Energy Surface", "effects", "geometry", inputs=[GEO_IN, Socket("hits", "geometry")], outputs=[GEO_OUT],
-      params={"colour": _colour("Color", "The colour of its light"),
+      params={"colour": _colour("Color", "The color of its light"),
               "colour2": _colour("Second Color", "Where the pattern is brightest"),
               "brightness": ParamSpec("Brightness", "", 0.0, 1e6, 0.0, 10.0, 0.05, 2, help="How much light it gives"),
               "opacity": ParamSpec("Opacity", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2,
@@ -184,7 +184,7 @@ _PATTERNS = ("even", "plasma", "cells", "hexagons")
               "lens": ParamSpec("Lens", "°", -60.0, 60.0, -20.0, 20.0, 0.1, 2,
                                 help="Bends light smoothly towards the middle of a tube or ball, as gravity does (below 0: away from it)"),
               "tinted": ParamSpec("Use Point Colors", toggle=True,
-                                  help="Multiplies both colours by the points' own (Cd), read as light: one sheet of many colours"),
+                                  help="Multiplies both colors by the points' own (Cd), read as light: one sheet of many colors"),
               "seed": _SEED,
               "ring_speed": ParamSpec("Hit Ring Speed", "m/s", 0.0, 1e5, 0.0, 5.0, 0.05, 2,
                                       help="How fast rings spread from the points wired into Hits"),
@@ -229,7 +229,7 @@ MAX_HITS = 32
 
 
 @node("glow_look", "Glow", "effects", "geometry", inputs=[GEO_IN], outputs=[GEO_OUT],
-      params={"colour": _colour("Color", "The colour of its light"),
+      params={"colour": _colour("Color", "The color of its light"),
               "strength": ParamSpec("Strength", "", 0.0, 1e7, 0.0, 100.0, 0.5, 2, help="How bright it is (a white wall in daylight: about 1)"),
               "radius": ParamSpec("Thickness", "m", 0.0, 1e6, 0.0, 0.05, 0.001, 4,
                                   help="Radius of each point or curve (0: keep the one it has)"),
@@ -238,7 +238,7 @@ MAX_HITS = 32
                                 help="With an age: dims and shrinks to nothing over this time, or over each point's life "
                                      "when it has one (0: never)"),
               "shrink": ParamSpec("Shrink", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2, help="How much of its thickness goes with the fade"),
-              "body": _colour("Body Color", "The colour of the thing itself under other lights (black: pure light)"),
+              "body": _colour("Body Color", "The color of the thing itself under other lights (black: pure light)"),
               "group": ParamSpec("Group", text=True, max_len=256, help="Which points (empty: all)")},
       defaults={"colour": (1.0, 0.45, 0.12), "strength": 20.0, "radius": 0.005, "end_colour": (1.0, 0.1, 0.02), "life": 0.0,
                 "shrink": 0.5, "body": (0.0, 0.0, 0.0), "group": ""},
@@ -279,7 +279,7 @@ def _glow_look(ctx, inputs, p):
 
 _GAS_GLOW = {"colour": _colour("Color", "Where there is little of it"),
              "colour2": _colour("Second Color", "Where there is much of it"),
-             "strength": ParamSpec("Strength", "", 0.0, 1e7, 0.0, 50.0, 0.1, 2, help="Light given per metre of gas (0: none)")}
+             "strength": ParamSpec("Strength", "", 0.0, 1e7, 0.0, 50.0, 0.1, 2, help="Light given per meter of gas (0: none)")}
 _GAS_GLOW_DEFAULTS = {"colour": (0.1, 0.4, 1.0), "colour2": (0.6, 0.85, 1.0), "strength": 5.0}
 
 

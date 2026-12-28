@@ -224,7 +224,7 @@ class TerrainCommands:
         from .follow_nodes import live, spot
 
         if len(eye) != 3 or len(target) != 3 or not all(math.isfinite(float(v)) for v in (*eye, *target, fov)):
-            raise CommandError("eye and target are x, y, z in metres")
+            raise CommandError("eye and target are x, y, z in meters")
         s = spot(eye, target, fov)
         todo = {k: s for k, was in live(self.scene).items() if was != s}
         self._follow_set("spot", todo)
@@ -475,7 +475,7 @@ class TerrainCommands:
         try:
             P = [[round(float(q[0]), 2), round(float(q[1]), 2)] for q in points]
         except (TypeError, ValueError, IndexError):
-            raise CommandError("points is a list of [x, y] in metres") from None
+            raise CommandError("points is a list of [x, y] in meters") from None
         size = float(size)
         if not P or not all(math.isfinite(v) for q in P for v in q) or not 0.01 <= size <= 1e5:
             raise CommandError("a stroke needs a place on the land and a size of 0.01..100000 m")

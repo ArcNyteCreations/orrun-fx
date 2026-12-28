@@ -119,7 +119,7 @@ def test_view_lifts_while_the_drawer_is_open_and_returns_on_close(small, app):
     lift = st.lift_px()
     assert lift > 0
     drawer_top = st.drawers["Timeline"].geometry().top()
-    assert abs(lift - (vp.height() - drawer_top) // 2) <= 1, "the subject is centred in the view left above it"
+    assert abs(lift - (vp.height() - drawer_top) // 2) <= 1, "the subject is centered in the view left above it"
     assert _screen_y(small, target0) == pytest.approx(y0 - lift, abs=1.0), "the shot moved up by the lift"
     moved = np.array(vp.camera.target, float)
     small.resize(1400, 800)  # a resize while open does not move the camera
@@ -139,7 +139,7 @@ def test_framing_while_open_keeps_the_subject_above_the_drawer(small, app):
         st.lift_px() * vp.camera.distance / (0.5 * vp.height() / np.tan(0.5 * vp.camera.fov)))
     assert _screen_y(small, centre) == pytest.approx(vp.height() / 2 - st.lift_px(), abs=1.0)
     _toggle(small, app, "Timeline", False)
-    assert _screen_y(small, centre) == pytest.approx(vp.height() / 2, abs=1.0), "closing centres it again"
+    assert _screen_y(small, centre) == pytest.approx(vp.height() / 2, abs=1.0), "closing centers it again"
 
 
 def test_swapping_bottom_drawers_moves_once_and_leaving_stage_returns(wide, app):

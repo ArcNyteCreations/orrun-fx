@@ -66,7 +66,7 @@ def _need(ctx, G, name, cls, what):
           "count": whole("Population", 120, 1, 200_000, (10, 2000), "A house holds a household; the shared buildings follow from the number"),
           **{k: num("Clergy" if w == "faith" else w.capitalize(), 1.0 if w == "farming" else 0.0, 0.0, 1.0, (0.0, 1.0), help="How many of them live from it, against the other kinds of work") for w, k in WORK.items()},
           "wealth": num("Wealth", 0.4, 0.0, 1.0, (0.0, 1.0)), "evenness": num("Wealth Equality", 0.6, 0.0, 1.0, (0.0, 1.0), help="0: a few rich houses and many poor ones; 1: all alike"),
-          "variety": num("Variety", 0.5, 0.0, 1.0, (0.0, 1.0), help="0: every house by the same hand; 1: each with its own style, colours, timber and roof. Towns show it most"),
+          "variety": num("Variety", 0.5, 0.0, 1.0, (0.0, 1.0), help="0: every house by the same hand; 1: each with its own style, colors, timber and roof. Towns show it most"),
           "leader": pick("Leader", VP.LEADERS, "elder"), "threat": num("Threat", 0.2, 0.0, 1.0, (0.0, 1.0), help="Watchtowers from 0.35, a palisade or a wall with them, barracks from 0.7"), "faith": pick("Faith", VP.FAITHS, "shrine"),
           "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)),
           "tall": num("Body Height", 0.0, 0.0, 4.0, (0.0, 2.6), "m", "0: as this people is. Doors, storeys, stairs and furniture are measured by it"), "household": num("People per House", 0.0, 0.0, 200.0, (0.0, 20.0), help="0: as this people is", step=1.0, dec=1)},
@@ -264,7 +264,7 @@ def _style(G, S, p, ctx):
 
 
 @geo_node("building_style_change", "Edit Building Style", options={"setting": pick("Setting", STYLE_SETTINGS, "cover"), "word": text("Word", "", "For settings that are a choice, such as cover: slate", 60), "value": num("Value", 1.0, -10.0, 100.0, (0.0, 60.0), help="For settings that are a number, such as pitch"),
-          "colour": vec("Color", (0.6, 0.55, 0.42), help="For settings that are a colour", soft=(0.0, 1.0), lo=0.0)},
+          "colour": vec("Color", (0.6, 0.55, 0.42), help="For settings that are a color", soft=(0.0, 1.0), lo=0.0)},
           geos=(STYLE,), outs=(STYLE,), category="village", cls="geometry", summary="{setting}")  # fmt: skip
 def _style_change(G, S, p, ctx):
     """Changes one setting of a style. The value can be animated or come from an expression."""

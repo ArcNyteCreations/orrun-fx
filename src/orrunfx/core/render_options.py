@@ -106,7 +106,7 @@ OPTIONS: dict[str, Option] = {
     "light_threshold": Option("Sampling", n("Light Threshold", "", 0.0, 1.0, (0.0, 0.1), 0.001, 4, "Lamps that add less than this are sampled by chance: faster with many lamps"), 0.0),
     "animate_seed": Option("Sampling", yes("Animate Seed", "The seed changes with the frame, so noise doesn't stick to the screen"), False),
     "denoise_quality": Option("Sampling", pick("Denoise Quality", ("high", "balanced", "fast")), "high", "Quality", needs="denoise"),
-    "denoise_guides": Option("Sampling", pick("Denoise Passes", ("colour and normals", "colour", "nothing"), "What else it looks at to keep edges and textures"), "colour and normals", "Passes", names=("Albedo and Normal", "Albedo", "None"), needs="denoise"),
+    "denoise_guides": Option("Sampling", pick("Denoise Passes", ("color and normals", "colour", "nothing"), "What else it looks at to keep edges and textures"), "color and normals", "Passes", names=("Albedo and Normal", "Albedo", "None"), needs="denoise"),
     "view_samples": Option("Viewport Sampling", whole("Max Samples", 0, 65536, (0, 1024), "How far a still view goes on; 0: 1,024"), 0, "Viewport Max Samples", off="1024"),
     "view_denoise": Option("Viewport Sampling", yes("Denoise"), True, "Viewport Denoise"),
     # -- light paths
@@ -123,7 +123,7 @@ OPTIONS: dict[str, Option] = {
     "ao_distance": Option("Fast GI Approximation", n("Distance", "m", 0.0, BIG, (0.0, 50.0), 0.1, 2), 10.0, "AO Distance", needs="ao_bounces"),
     "ao_factor": Option("Fast GI Approximation", n("Factor", "", 0.0, 100.0, (0.0, 2.0), 0.05, 2), 1.0, "AO Factor", needs="ao_bounces"),
     # -- colour
-    "look": Option("Color Management", pick("Look", LOOKS, "On the display picture only; a layered EXR stays as filmed"), "none", names=("None", "Very Low Contrast", "Low Contrast", "Medium Low Contrast", "Medium High Contrast", "High Contrast", "Very High Contrast", "Punchy", "Greyscale")),
+    "look": Option("Color Management", pick("Look", LOOKS, "On the display picture only; a layered EXR stays as filmed"), "none", names=("None", "Very Low Contrast", "Low Contrast", "Medium Low Contrast", "Medium High Contrast", "High Contrast", "Very High Contrast", "Punchy", "Grayscale")),
     "gamma": Option("Color Management", n("Gamma", "", 0.01, 5.0, (0.5, 2.0), 0.05, 3), 1.0),
     "curve": Option("Curves", words("Combined", "in:out pairs from 0 to 1 on the finished picture, e.g. 0:0 0.25:0.2 0.75:0.8 1:1", 2000), "", "Use Curves: C"),
     "curve_red": Option("Curves", words("Red", most=2000), "", "Use Curves: R"),

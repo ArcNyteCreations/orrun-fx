@@ -286,7 +286,7 @@ class VillageCommands:
             xy = [float(v) for v in (at or (place or {})["at"])[:2]]
             t = float(turn if turn is not None else place["turn"] if place else 0.0)
             if not np.isfinite([*xy, t]).all():
-                raise _refuse("at is [x, y] in metres and turn is degrees")
+                raise _refuse("at is [x, y] in meters and turn is degrees")
             mine["pinned"] = [*xy, t]
         from ..village.design import KINDS, design, unmet
         from ..village.people import Need

@@ -464,7 +464,7 @@ class PosePage(QWidget):
                 self.xyz.append(b)
             self._row(*self.xyz, order, stretch=False)
         look = obj.get("rig", {}).get("look", {}).get(own.joint, {})
-        shape, colour = _combo("rig_look_shape", "The control's shape"), _combo("rig_look_colour", "The control's colour")
+        shape, colour = _combo("rig_look_shape", "The control's shape"), _combo("rig_look_colour", "The control's color")
         for box, words, now in ((shape, LOOKS, look.get("shape", "")), (colour, COLOURS, look.get("colour", ""))):
             for key, word in words.items():
                 box.addItem(word, key)

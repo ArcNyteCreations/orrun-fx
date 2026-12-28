@@ -31,7 +31,7 @@ def test_export_is_in_the_file_menu_and_says_why_items_are_grey(app):
     EX.refresh(w)
     for kind, a in w.export_actions.items():
         assert not a.isEnabled(), kind
-        assert "·" in a.text() and "Greyed out" in a.toolTip(), (kind, a.text())
+        assert "·" in a.text() and "Grayed out" in a.toolTip(), (kind, a.text())
     assert "bake first" in w.export_actions["cache"].text()
     assert w.act_save_image in w.export_menu.actions()  # pictures are exports too
     rows = [e for e in w._export_entries() if e.title.startswith("Export Cache")]

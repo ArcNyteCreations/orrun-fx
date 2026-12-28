@@ -106,7 +106,7 @@ class CreatureCommands:
         except (TypeError, ValueError):
             p = []
         if len(p) != 3 or not np.isfinite(p).all() or max(map(abs, p)) > 1e4:
-            raise _err(f"position is [x, y, z] in metres, got {position!r}")
+            raise _err(f"position is [x, y, z] in meters, got {position!r}")
         rows = self.creature_joints(name)["joints"]
         have = {r["joint"] for r in rows}
         if joint not in have:

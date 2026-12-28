@@ -115,7 +115,7 @@ class Row(QFrame):
         meta = QHBoxLayout()
         meta.setContentsMargins(26, 0, 0, 0)
         how = "ships inside the installer" if c.bundle else "downloaded by setup"
-        lic = QLabel(f"Licence: <a style='color:{T['state.cooking']}' href='{c.licence_url}'>{c.licence}</a>"
+        lic = QLabel(f"License: <a style='color:{T['state.cooking']}' href='{c.licence_url}'>{c.licence}</a>"
                      f" · {'required' if c.required else 'optional'} · {how}")
         lic.setObjectName("meta")
         lic.setTextInteractionFlags(Qt.TextBrowserInteraction)
@@ -136,7 +136,7 @@ class Row(QFrame):
         self.manual_box.addWidget(self.add_file)
         self.accept = None
         if c.accept_licence:
-            self.accept = QCheckBox("I accept this licence")
+            self.accept = QCheckBox("I accept this license")
             self.accept.setToolTip(f"{c.name} is under {c.licence}, which sets rules on how it may be used. Read it first.")
             meta.addWidget(self.accept)
         v.addLayout(meta)
@@ -316,7 +316,7 @@ class ComponentsDialog(DLG.GlassDialog):
         outer.setContentsMargins(24, 20, 24, 16)
         outer.setSpacing(8)
         sub = QLabel("These free tools and models plug into Orrastra and InsideOut. Pick what you want and "
-                     "setup fetches it, checks it and puts it in place. Each one keeps its own licence.")
+                     "setup fetches it, checks it and puts it in place. Each one keeps its own license.")
         sub.setObjectName("sub")
         sub.setWordWrap(True)
         outer.addWidget(sub)
@@ -421,7 +421,7 @@ class ComponentsDialog(DLG.GlassDialog):
 
         h = QHBoxLayout()
         h.setContentsMargins(0, 0, 0, 4)
-        label = QLabel("Some models are gated: accept the licence on the model's Hugging Face page, then paste "
+        label = QLabel("Some models are gated: accept the license on the model's Hugging Face page, then paste "
                        "a read token here.")
         label.setObjectName("sub")
         label.setWordWrap(True)
@@ -459,7 +459,7 @@ class ComponentsDialog(DLG.GlassDialog):
             self.go.setText(f"Download {len(sel)} ({human(size)})")
             self.go.setEnabled(not need_accept)
         if need_accept and not self.busy:
-            self.go.setToolTip("Tick “I accept this licence” for: " + ", ".join(r.c.name for r in need_accept))
+            self.go.setToolTip("Tick “I accept this license” for: " + ", ".join(r.c.name for r in need_accept))
         else:
             self.go.setToolTip("")
         if not self.busy:

@@ -497,7 +497,7 @@ class ViewportControls(ViewPanes):
     def set_color_by(self, by: str) -> None:
         """Color mode: one shade per object, or one colour per solver."""
         if by not in VM.COLOR_BY:
-            raise ValueError(f"unknown colour grouping {by!r}")
+            raise ValueError(f"unknown color grouping {by!r}")
         self.color_by = by
         self.update()
 

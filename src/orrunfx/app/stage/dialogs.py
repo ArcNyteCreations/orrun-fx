@@ -374,7 +374,7 @@ class ColourDialog(GlassDialog):
     def __init__(self, start: QColor | None, parent=None, title: str = "", words: str = "Select"):
         super().__init__(parent, "color")
         self.setObjectName("colourDialog")
-        self.setWindowTitle(title or "Colour")
+        self.setWindowTitle(title or "Color")
         self.inner = QColorDialog(self)
         self.inner.setWindowFlags(Qt.WindowType.Widget)
         self.inner.setOptions(QColorDialog.ColorDialogOption.NoButtons | QColorDialog.ColorDialogOption.DontUseNativeDialog)

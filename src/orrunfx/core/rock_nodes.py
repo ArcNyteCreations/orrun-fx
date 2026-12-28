@@ -36,7 +36,7 @@ _LOOK = {
     "midlevel": _x("Midlevel", 1.0, "The height in the texture that stays on the shape's own surface: 0 only adds, 1 only cuts in"),
     "fine": _x("Bump Strength", 10.0, "Strength of the relief too fine for the detail cell, which is shading only (0: none)", 2.0),
     "texture_size": ParamSpec("Texture Size", "", 0.05, 20.0, 0.25, 4.0, 0.05, 2, help="x the scanned texture's real size"),
-    "tint": ParamSpec("Tint", "", 0.0, 4.0, 0.0, 1.0, 0.01, 2, vector=True, help="Colour the rock is multiplied by (red, green, blue)"),
+    "tint": ParamSpec("Tint", "", 0.0, 4.0, 0.0, 1.0, 0.01, 2, vector=True, help="Color the rock is multiplied by (red, green, blue)"),
     "variation": _x("Color Variation", 1.0, "Patches of lighter and darker rock"),
 }
 _COUNT = {

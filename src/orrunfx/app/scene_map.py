@@ -411,7 +411,7 @@ class MapPanel(QWidget):
         self.find_edit = QLineEdit()
         self.find_edit.setPlaceholderText("Find: name  type:debris  near:Pod,20  above:10")
         self.find_edit.setClearButtonEnabled(True)
-        self.find_edit.setToolTip("Find filters: words match names; type:<kind>, near:<name>[,metres], above:, below:."
+        self.find_edit.setToolTip("Find filters: words match names; type:<kind>, near:<name>[,meters], above:, below:."
                                   " The Find page uses the same filter")
         self.find_edit.textChanged.connect(self.set_query)
         lay.addWidget(self.find_edit)

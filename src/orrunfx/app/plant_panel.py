@@ -60,7 +60,7 @@ class Row(QWidget):
                 self.boxes.append(b)
             self.patch = QToolButton()
             self.patch.setFixedSize(16, 16)
-            self.patch.setToolTip("Pick the colour")
+            self.patch.setToolTip("Pick the color")
             self.patch.clicked.connect(self._ask_colour)
             self._colour()
             lay.addWidget(self.patch)

@@ -130,7 +130,7 @@ class PaintPanel(GlassFrame):
         self.tool_buttons: dict[str, StageButton] = {}
         for i, (k, word, tip) in enumerate((("paint", "Brush", "Paint the lit channels along a drag"),
                              ("erase", "Eraser", "Take the active paint layer's paint away along a drag  (E)"),
-                             ("pick", "Pick", "Pick the colour under the cursor  (I)"),
+                             ("pick", "Pick", "Pick the color under the cursor  (I)"),
                              ("smudge", "Smudge", "Drag the paint already there along  (S)"),
                              ("soften", "Soften", "Blur the paint already there"),
                              ("clone", "Clone", "Copy paint from another spot: the first click, or C, sets where from"),
@@ -149,7 +149,7 @@ class PaintPanel(GlassFrame):
         # colour and the channels the brush lays down
         row = QHBoxLayout()
         row.setSpacing(2)
-        self.swatch = ChipButton("", "The brush colour: click to choose")
+        self.swatch = ChipButton("", "The brush color: click to choose")
         self.swatch.setObjectName("paintSwatch")
         self.swatch.clicked.connect(self._choose_colour)
         row.addWidget(self.swatch, 1)
@@ -292,7 +292,7 @@ class PaintPanel(GlassFrame):
         self.back_btn.setText("Showing one layer: show everything" if m.show == "layer" else "Showing a mask: show everything")
         hexc = "#" + "".join(f"{round(v * 255):02X}" for v in m.color)
         self.swatch.set_chip(QColor.fromRgbF(*m.color))
-        self.swatch.setText(f"Colour {hexc}")
+        self.swatch.setText(f"Color {hexc}")
         for ch, b in self.chan_buttons.items():
             b.setChecked(ch in m.channels)
         for k, f in self.fields.items():
@@ -414,7 +414,7 @@ class PaintPanel(GlassFrame):
         self.mode.refresh()
 
     def _choose_colour(self) -> None:
-        c = pick_colour(QColor.fromRgbF(*self.mode.color), self, "Brush Colour")
+        c = pick_colour(QColor.fromRgbF(*self.mode.color), self, "Brush Color")
         if c.isValid():
             self.mode.set_color([c.redF(), c.greenF(), c.blueF()])
 
@@ -428,7 +428,7 @@ class PaintPanel(GlassFrame):
 
         m, mode = QMenu(self), self.mode
         m.addAction("Paint Layer (Next Stroke)", lambda: mode.pick_layer(None))
-        m.addAction("Fill Layer (Brush Colour)", lambda: mode.send(
+        m.addAction("Fill Layer (Brush Color)", lambda: mode.send(
             "paint_add_layer", layer={"name": "Fill", "channels": {"albedo": {"value": self._acescg()}}}))
         m.addAction("Folder", lambda: mode.send("paint_add_folder", name="Folder"))
         sm = m.addMenu("Smart Material")
@@ -618,7 +618,7 @@ class AISetup(DLG.GlassDialog):
         lay.addLayout(form)
         lay.addWidget(self.send_ok)
         lay.addWidget(DLG.words_label("Local: install \"AI texturing (SDXL + depth ControlNet)\" in Help > Components "
-                             "(optional, about 13 GB, licence with use rules you accept there)."))  # fmt: skip
+                             "(optional, about 13 GB, license with use rules you accept there)."))  # fmt: skip
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(self.save)
         bb.rejected.connect(self.reject)

@@ -261,7 +261,7 @@ class CreatureWindow(DLG.GlassDialog):
         while name in taken:
             name, k = f"{base}{k}", k + 1
         self._stop_moving()
-        self.win.notice(f"Making {name} posable: its bones, its skin, then its colours (up to a minute)", 8000)
+        self.win.notice(f"Making {name} posable: its bones, its skin, then its colors (up to a minute)", 8000)
         how = {"name": name, "source": src, "turn": self.turn, "height_m": self.tall}
         if self.skeleton == OWN:
             self.win._graph_edit("import_rigged", **how)
@@ -315,7 +315,7 @@ class CreatureWindow(DLG.GlassDialog):
             s.setDecimals(4)
             s.setSingleStep(0.01)
             s.setPrefix(f"{axis} ")
-            s.setAccessibleName(f"{axis} of the joint, metres")
+            s.setAccessibleName(f"{axis} of the joint, meters")
             s.setMinimumWidth(90)
             s.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
             s.editingFinished.connect(lambda k=k, s=s: self._typed(k, s.value()))

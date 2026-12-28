@@ -63,7 +63,7 @@ VERBS: tuple[Verb, ...] = (
     Verb("Sculpt", "Layout", "Sculpt mode: brushes on any field, tissues on a Character Body  (F radius, Shift+F "
                              "strength, Ctrl inverts, Shift smooths)", group="Sculpting", mode="sculpt"),
     Verb("Paint", "Layout", "Paint mode: brushes, layers, folders and smart materials on any field  (E eraser, "
-                            "I pick colour, F radius, X mirror)", group="Texturing", mode="paint"),
+                            "I pick color, F radius, X mirror)", group="Texturing", mode="paint"),
     Verb("Dress", "Cloth", "The pattern window: draw panels, sew seams, pick fabrics", ("Pattern",), "Simulation"),
     Verb("Groom", "Groom", "Groom hair and fur: brushes on the shelf, drag on the skin. Shift smooths, Ctrl inverts",
          group="Simulation"),
@@ -103,7 +103,7 @@ DRAWERS = {
     "Spreadsheet": ("bottom", "The selected node's points, primitives and attributes as a table"),
     "Curves": ("bottom", "Animation curves of the selected object's keyed values"),
     "Agent": ("side", "What agents did on this scene, one undoable row per script"),
-    "Render": ("side", "The scene's render settings: size, samples, light paths, colour and output"),
+    "Render": ("side", "The scene's render settings: size, samples, light paths, color and output"),
     "Terrain": ("side", "Pick a landform or a real place, shape and paint it, change its settings, build and export it"),
     "Lighting": ("side", "The shot's light: presets, lamps, sky or HDRI, sweep and exposure"),
     "Cameras": ("side", "The shot's cameras: ready shots, lenses, rigs, shake, cuts, takes and guides"),
@@ -626,7 +626,7 @@ MODE_ROW = (
     ("sculpt", "Sculpt Mode", "Sculpt mode: brushes on any field, tissues on a Character Body  (F radius, Shift+F "
                               "strength, Ctrl inverts, Shift smooths)"),
     ("paint", "Paint Mode", "Paint mode: brushes, layers, folders and smart materials on any field  (E eraser, I pick "
-                            "colour, F radius, X mirror)"),
+                            "color, F radius, X mirror)"),
     ("rig", "Rig Mode", "Rig mode: hinges, pistons and gears on the parts; drag to pose, I to key, P for physical"),
     ("curve", "Curve Mode", "Curve mode: click points of a Field Spline, drag points and handles; E extrude, C close"),
     ("retopo", "Retopo Mode", "Retopo mode: four clicks on the surface make a quad; R relax, M mirror, U UV layout"),

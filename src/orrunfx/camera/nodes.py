@@ -186,7 +186,7 @@ WEIGHTS = {"tripod": 0.0, "dolly": 0.4, "crane": 0.9, "steadicam": 0.7, "car mou
     "follow": (words("Target", "An object, or name/joint for a joint of a character"), ""),
     "point": (_spot("Target Point", "When no object is named"), (0.0, 0.0, 1.0)),
     "height": (n("Height Offset", "m", soft=(-1.0, 1.0), step=0.05), 0.0),
-    "at_x": (n("Frame X", "", -2.0, 2.0, (-1.0, 1.0), 0.05, 2, "-1 left edge, 0 centre, 0.33 right third"), 0.0),
+    "at_x": (n("Frame X", "", -2.0, 2.0, (-1.0, 1.0), 0.05, 2, "-1 left edge, 0 center, 0.33 right third"), 0.0),
     "at_y": (n("Frame Y", "", -2.0, 2.0, (-1.0, 1.0), 0.05, 2, "-1 bottom edge, 0.33 upper third"), 0.0),
     "delay": (n("Reaction Delay", "s", 0.0, 10.0, (0.0, 0.6), 0.01, 2, "People see a move about 0.2 s late"), 0.2),
     "speed": (n("Follow Time", "s", 0.0, 20.0, (0.0, 2.0), 0.05, 2), 0.5),
@@ -246,8 +246,8 @@ def blows(text: str) -> list[tuple[float, float]]:
 
 @camera_node("camera_move", "Camera Move", {
     "move": (pick("Move", MOVES), "push in"),
-    "amount": (n("Amount", "", soft=(-10.0, 10.0), step=0.1, dec=2, help="Metres for push in, truck, pedestal and rise; degrees for pan, tilt, roll, orbit and whip pan; "
-                 "the lens's change (2 = twice as long) for zoom and dolly zoom; metres to focus on for rack focus"), 2.0),
+    "amount": (n("Amount", "", soft=(-10.0, 10.0), step=0.1, dec=2, help="Meters for push in, truck, pedestal and rise; degrees for pan, tilt, roll, orbit and whip pan; "
+                 "the lens's change (2 = twice as long) for zoom and dolly zoom; meters to focus on for rack focus"), 2.0),
     "start": (n("Start", "frame", soft=(0.0, 240.0), step=1.0, dec=1), 0.0),
     "length": (n("Duration", "frames", 0.0, O.BIG, (1.0, 240.0), 1.0, 1), 72.0),
     "ease": (pick("Interpolation", EASES), "smooth"),

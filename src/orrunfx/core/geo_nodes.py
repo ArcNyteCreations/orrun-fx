@@ -450,7 +450,7 @@ _COMPARE = (">", ">=", "<", "<=", "==", "!=")
       params={"element": ParamSpec("Domain", choices=("point", "vertex", "prim")),
               "name": ParamSpec("Group Name", text=True, max_len=64),
               "mode": ParamSpec("Selection Type", choices=_GROUP_MODES,
-                                help="all; inside a bounding box (a prim by its centre); numbers like 0-9 20; a random "
+                                help="all; inside a bounding box (a prim by its center); numbers like 0-9 20; a random "
                                      "fraction; or an attribute compared to a value"),
               "lo": ParamSpec("Box Min", **_V), "hi": ParamSpec("Box Max", **_V),
               "numbers": ParamSpec("Numbers", text=True, max_len=1024, help="e.g. 0-9 20 40-60:2"),

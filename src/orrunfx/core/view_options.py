@@ -43,7 +43,7 @@ OPTIONS: dict[str, Option] = {
     "safe_centre_action_x": Option("Safe Areas", n("Center Action X", "", 0.0, 1.0, (0.0, 0.5), 0.005, 3), 0.15, "Center Action Safe Margins"),
     "safe_centre_action_y": Option("Safe Areas", n("Center Action Y", "", 0.0, 1.0, (0.0, 0.5), 0.005, 3), 0.05, "Center Action Safe Margins"),
     # -- sharpness
-    "sharp": Option("Depth of Field", pick("Focus Preview", ("off", "highlight", "blur"), "Highlight colours what is sharp, like a camera monitor's peaking; blur is a quick preview of the depth of field"), "off", "Depth of Field (viewport)"),
+    "sharp": Option("Depth of Field", pick("Focus Preview", ("off", "highlight", "blur"), "Highlight colors what is sharp, like a camera monitor's peaking; blur is a quick preview of the depth of field"), "off", "Depth of Field (viewport)"),
     "sharp_size": Option("Depth of Field", n("Sharpness Limit", "px", 0.1, 50.0, (0.5, 5.0), 0.1, 1, "Of the finished picture: a dot blurred less than this counts as sharp"), 1.5, ""),
     "sharp_colour": Option("Depth of Field", pick("Peaking Color", ("red", "green", "blue", "yellow", "white")), "red", ""),
     "limits": Option("Depth of Field", yes("Limits", "Draws where each camera focuses and where it starts and stops seeing"), False, "Limits"),

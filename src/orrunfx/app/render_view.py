@@ -378,7 +378,7 @@ class RenderView(QDialog):
         self.view_box.addItem("As rendered", "")
         for k in RENDER_VIEWS:
             self.view_box.addItem(k, k)
-        self.view_box.setToolTip("How light becomes colour on the screen (Blender's View Transform), for looking. The file is not changed")
+        self.view_box.setToolTip("How light becomes color on the screen (Blender's View Transform), for looking. The file is not changed")
         self.view_box.currentIndexChanged.connect(lambda _i: self._relook())
         self.exposure_box = _spin(0.0, -16.0, 16.0, 0.1, "Exposure for looking, in stops. The file is not changed")
         self.gamma_box = _spin(1.0, 0.1, 5.0, 0.05, "Gamma for looking. The file is not changed")

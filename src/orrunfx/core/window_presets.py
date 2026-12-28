@@ -15,8 +15,8 @@ from .windows import LOOKS
 PARTS = {"text": ("window_text", "Text"), "list": ("window_list", "List"), "bar": ("window_bar", "Bar"), "icon": ("window_icon", "Icon"), "line": ("window_line", "Line"), "buttons": ("window_buttons", "Buttons"),
          "columns": ("window_columns", "Columns")}
 # what of each part stands on the subnet
-SLIDERS = {"window_text": (("text", "Text"), ("size", "Text size")), "window_list": (("rows", "Rows"),), "window_bar": (("label", "Label"), ("value", "Value"), ("most", "Full at"), ("colour", "Colour")),
-           "window_icon": (("icon", "Icon"), ("colour", "Colour"), ("size", "Icon size")), "window_line": (("kind", "Line"),), "window_buttons": (("labels", "Buttons"), ("picked", "Picked"))}  # fmt: skip
+SLIDERS = {"window_text": (("text", "Text"), ("size", "Text size")), "window_list": (("rows", "Rows"),), "window_bar": (("label", "Label"), ("value", "Value"), ("most", "Full at"), ("colour", "Color")),
+           "window_icon": (("icon", "Icon"), ("colour", "Color"), ("size", "Icon size")), "window_line": (("kind", "Line"),), "window_buttons": (("labels", "Buttons"), ("picked", "Picked"))}  # fmt: skip
 SURFACE = {"colour": (1.0, 1.0, 1.0), "colour2": (1.0, 1.0, 1.0), "amount": 0.0, "rim": 0.0, "change": 0.0, "flow": (0.0, 0.0, 0.0), "scale": 0.05, "tinted": True}
 # each layer's brightness beside the frame's, and how much it hides
 LAYERS = {"panel": (0.35, 0.8), "glow": (0.3, 0.0), "frame": (1.0, 0.9), "bars": (0.8, 0.95), "text": (1.0, 1.0)}

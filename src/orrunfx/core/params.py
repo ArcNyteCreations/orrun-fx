@@ -18,7 +18,7 @@ INF = float("inf")
 CHOICE_NAMES = {
     "prim": "Primitive", "own": "Local", "scene": "Global", "centre": "Center", "colour": "Color", "grey": "Gray", "grey rock": "Gray Rock",
     "flower.colour": "Flower Color", "flower.fruit_colour": "Fruit Color", "none": "None", "nothing": "None", "nothing outside": "Clip",
-    "hold the edge": "Extend", "matt": "Diffuse", "colour or four": "Color", "number": "Float", "glow": "Emission", "any way": "Any Direction",
+    "hold the edge": "Extend", "matt": "Diffuse", "color or four": "Color", "number": "Float", "glow": "Emission", "any way": "Any Direction",
     "toon_glossy": "Toon Glossy", "divide_round": "Round Division", "divide_floor": "Floor Division", "divide_ceil": "Ceiling Division",
     "less_than": "Less Than", "arcsine": "Arcsine", "stepped": "Constant", "smoother": "Smoother Step", "xy": "XY", "rgb": "RGB", "hsv": "HSV",
     "hsl": "HSL", "fbm": "fBM", "f1": "F1", "f2": "F2", "smooth_f1": "Smooth F1", "voronoi_f1": "Voronoi F1", "voronoi_f2": "Voronoi F2",
@@ -131,13 +131,13 @@ _HEAT = {
     "material": ParamSpec("Solidifies As", choices=("none", "aluminium", "steel", "cast_iron", "titanium", "ice"),
                           help="Molten metal (or water, as ice) that cools and sets solid; none = never freezes"),
     "temperature": ParamSpec("Temperature", "K", 0.0, 5000.0, 250.0, 2000.0, 1.0, 1,
-                             help="How hot it starts (aluminium melts at 933 K, steel 1,783 K, ice 273 K)"),
+                             help="How hot it starts (aluminum melts at 933 K, steel 1,783 K, ice 273 K)"),
     "ambient": ParamSpec("Air Temperature", "K", 1.0, 2000.0, 200.0, 330.0, 1.0, 1,
                          help="The air and the tank it cools into"),
     "convection": ParamSpec("Air Cooling", "W/m²K", 0.0, 10000.0, 0.0, 100.0, 1.0, 1,
                             help="Heat the air carries off its free surface per degree (still air ~10, a fan ~50)"),
     "emissivity": ParamSpec("Emissivity", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2,
-                            help="How strongly it radiates heat (liquid aluminium ~0.1, oxidised steel ~0.8)"),
+                            help="How strongly it radiates heat (liquid aluminum ~0.1, oxidised steel ~0.8)"),
     "contact": ParamSpec("Contact Cooling", "W/m²K", 0.0, 100000.0, 0.0, 10000.0, 10.0, 1,
                          help="Heat the floor and walls draw per degree where it rests on them (a steel mould "
                               "~2,000, sand ~300)"),
@@ -147,7 +147,7 @@ HEAT_DEFAULTS = {"material": "none", "temperature": 0.0, "ambient": 293.15, "con
 
 SPECS: dict[str, dict[str, ParamSpec]] = {
     "rigid_box": {
-        "position": ParamSpec("Position", **_POS, help="Centre of the box at frame 0"),
+        "position": ParamSpec("Position", **_POS, help="Center of the box at frame 0"),
         "rotation": ParamSpec("Rotation", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 1, vector=True,
                               help="How the box is turned at frame 0, about X, then Y, then Z"),
         "half_extents": ParamSpec("Half Size", "m", 0.005, 50.0, 0.01, 0.5, 0.005, vector=True,
@@ -176,7 +176,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "cell": ParamSpec("Cell Size", "m", 0.001, 2.0, 0.004, 0.1, 0.001, 4,
                           help="Detail: 8 particles a cell; twice the drop size keeps about one particle per drop"),
         "density": ParamSpec("Density", "kg/m³", 1.0, 50000.0, 500.0, 10000.0, 10.0, 1,
-                             help="Density of the liquid (molten steel ~7000, aluminium ~2400)"),
+                             help="Density of the liquid (molten steel ~7000, aluminum ~2400)"),
         "viscosity": ParamSpec("Viscosity", "Pa·s", 0.0, 100_000.0, 0.0, 20.0, 0.001, 4,
                                help="Viscosity: molten metal 0.001 to 0.007, honey 10. Hot metal thickens from there as it sets"),
         "velocity": ParamSpec("Velocity", "m/s", -100.0, 100.0, -10.0, 10.0, 0.05, vector=True,
@@ -321,7 +321,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "foam_speed": ParamSpec("Min Foam Speed", "m/s", 0.01, 100.0, 0.1, 5.0, 0.05, 2,
                                 help="Slower water makes no foam, bubbles or spray; lower for small, close shots"),
         "foam_rise": ParamSpec("Bubble Buoyancy", "m/s", 0.0, 10.0, 0.0, 1.0, 0.01, 2,
-                               help="How fast bubbles come up: millimetre ones 0.25"),
+                               help="How fast bubbles come up: millimeter ones 0.25"),
         "foam_most": ParamSpec("Max Foam Particles", "", 64, 5_000_000, 10_000, 1_000_000, 10_000, 0, integer=True,
                                help="Specks of foam, bubbles and spray there can be at once"),
         "foam_spray": ParamSpec("Show Spray", toggle=True, help="Draw the foam's fine spray in the air"),
@@ -345,7 +345,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                "hollow to the box's top"),
         "flow_rate": ParamSpec("Flow Rate", "m³/s, rain mm/h", 0.0, 1_000_000.0, 0.0, 50.0, 0.1, 3,
                                help="How much a spring gives or a drain takes (a brook 1, a small river 20); for rain "
-                                    "millimetres an hour (heavy 50)"),
+                                    "millimeters an hour (heavy 50)"),
         "roughness": ParamSpec("Bed Roughness", "", 0.0, 1.0, 0.01, 0.1, 0.005, 3,
                                help="How the ground slows a river (Manning's n): concrete 0.015, a clean channel 0.03, "
                                     "a rocky brook 0.05"),
@@ -436,7 +436,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                 "between (sand becomes iron filings, water ferrofluid)"),
         "push": ParamSpec("Push", "m/s²", -5000.0, 5000.0, -50.0, 50.0, 0.5, 1,
                           help="Push: how hard, the same for light and heavy things (gravity is 9.8); below 0 it draws in. "
-                               "Within the radius it weakens to nothing at the centre"),
+                               "Within the radius it weakens to nothing at the center"),
         "acts_from": ParamSpec("Source Shape", choices=("point", "line", "plane", "direction"),
                                help="Push, spring, drag and bend. point: its place; line: its axis; plane: the plane square to "
                                     "the axis; direction (push): one way everywhere, along the axis"),
@@ -455,15 +455,15 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                "angle to it"),
         "side": ParamSpec("Side", choices=("both", "front", "back"), help="front: only where it points; back: only behind it"),
         "falloff": ParamSpec("Falloff", "", 0.0, 50.0, 0.0, 4.0, 0.1, 2,
-                             help="How fast it weakens past Near: 1 / (1 + metres past it) to this power; 0: not at all"),
+                             help="How fast it weakens past Near: 1 / (1 + meters past it) to this power; 0: not at all"),
         "near": ParamSpec("Falloff Min", "m", 0.0, 100_000.0, 0.0, 10.0, 0.05, 2, help="Whole up to here"),
         "far": ParamSpec("Falloff Max", "m", 0.0, 100_000.0, 0.0, 50.0, 0.1, 2, help="Ends here; 0: no end"),
         "across_falloff": ParamSpec("Radial Falloff", "", 0.0, 50.0, 0.0, 4.0, 0.1, 2,
                                     help="Tube and cone: how fast it weakens away from the axis past Near across"),
         "across_near": ParamSpec("Radial Min", "m or °", 0.0, 100_000.0, 0.0, 10.0, 0.05, 2,
-                                 help="Whole up to here: metres from the axis (tube) or degrees (cone)"),
+                                 help="Whole up to here: meters from the axis (tube) or degrees (cone)"),
         "across_far": ParamSpec("Radial Max", "m or °", 0.0, 100_000.0, 0.0, 50.0, 0.1, 2,
-                                help="Ends here: metres from the axis (tube) or degrees (cone); 0: no end"),
+                                help="Ends here: meters from the axis (tube) or degrees (cone); 0: no end"),
         "churn": ParamSpec("Churn", "1/s", 0.0, 1000.0, 0.0, 10.0, 0.1, 2, help="How fast the gusts change by themselves"),
         "world_gusts": ParamSpec("Global Gusts", toggle=True,
                                  help="On: moving the force moves it through its gusts; off: it carries them along"),
@@ -487,7 +487,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "clouds": ParamSpec("Clouds", toggle=True, help="Simulate the air: clouds form, grow and rain by themselves"),
         "sky": ParamSpec("Sky", choices=("fair", "storm", "rain", "snow", "clear"),
                          help="The air the clouds grow in. fair: a sunny day's small cumulus; storm: hot and humid under "
-                              "cold air, towers grow; rain: a deep grey layer; snow: the same below freezing; clear: "
+                              "cold air, towers grow; rain: a deep gray layer; snow: the same below freezing; clear: "
                               "too dry for clouds"),
         "lo": ParamSpec("Min Corner", "m", -100_000.0, 100_000.0, -10_000.0, 10_000.0, 100.0, 0, vector=True,
                         help="Lower corner of the simulated sky; its bottom is the ground"),
@@ -533,7 +533,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                           help="rain or snow at the rate below, or whatever the simulated clouds drop"),
         "fall_rate": ParamSpec("Precipitation Rate", "mm/h", 0.0, 300.0, 0.0, 50.0, 0.5, 1,
                                help="Water falling per hour: drizzle 1, rain 5, downpour 30; snow 1 to 5 (1 mm is about "
-                                    "a centimetre of fresh snow)"),
+                                    "a centimeter of fresh snow)"),
         "ground": ParamSpec("Ground Wetness", toggle=True, help="Rain wets the ground and stands in hollows; snow piles up"),
         "surface": ParamSpec("Surface", text=True, max_len=128,
                              help="Node of the field model (terrain, street, set) the rain and snow land on. Empty: the "
@@ -650,14 +650,14 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "flame_vorticity": ParamSpec("Flame Vorticity", "", 0.0, 20.0, 0.0, 2.0, 0.05, 2,
                                      help="More small swirls in the flames only, on top of Vorticity"),
         "smoke_color": ParamSpec("Smoke Color", "", 0.0, 1.0, 0.0, 1.0, 0.01, vector=True,
-                                 help="Tints the smoke; white keeps the look's own colour"),
+                                 help="Tints the smoke; white keeps the look's own color"),
         "smoke_opacity": ParamSpec("Smoke Density", "×", 0.0, 1000.0, 0.0, 4.0, 0.05, 2,
                                    help="How thick the smoke looks; it moves the same"),
         "smoke_scatter": ParamSpec("Smoke Scattering", "", -0.95, 0.95, -0.9, 0.9, 0.05, 2,
                                    help="Where light goes on inside smoke: above 0 forward (bright against the light), "
                                         "0 every way, below 0 back"),
         "flame_tint": ParamSpec("Flame Tint", "", 0.0, 1.0, 0.0, 1.0, 0.01, vector=True,
-                                help="Colours the fire's light; white keeps the colour of its heat"),
+                                help="Colors the fire's light; white keeps the color of its heat"),
     },
     "gas_source": {
         "center": ParamSpec("Center", **_POS, help="Middle of the emitter (an offset in the body's frame when it rides on one)"),
@@ -721,7 +721,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                  help="Riding on a breakable: pieces slower than this leave no smoke"),
     },
     "breakable": {
-        "position": ParamSpec("Position", **_POS, help="Centre of the solid at frame 0"),
+        "position": ParamSpec("Position", **_POS, help="Center of the solid at frame 0"),
         "half_extents": ParamSpec("Half Size", "m", 0.005, 50.0, 0.05, 2.0, 0.01, vector=True,
                                   help="Half the solid's width, depth and height"),
         "rotation": ParamSpec("Rotation", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 1, vector=True,
@@ -739,7 +739,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                 "wood splinters, stone slabs"),
         "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True,
                           help="Another seed gives another break with the same look"),
-        "impact": ParamSpec("Impact Point", **_POS, help="World point the break centres on: smaller pieces "
+        "impact": ParamSpec("Impact Point", **_POS, help="World point the break centers on: smaller pieces "
                                                           "near it"),
         "impact_focus": ParamSpec("Impact Focus", "", 0.0, 4.0, 0.0, 2.0, 0.05, 2,
                                   help="How strongly pieces crowd round the impact point; 0 = evenly spread"),
@@ -754,13 +754,13 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "dust": ParamSpec("Dust", "", 0.0, 20.0, 0.0, 5.0, 0.1, 2,
                           help="Dust puffed out where the glue breaks (times the material's usual amount; 0 for none)"),
         "shards": ParamSpec("Shards", "/m²", 0.0, 20000.0, 0.0, 3000.0, 50.0, 0,
-                            help="Small shards each square metre of crack gives. They bounce off the pieces and pile "
+                            help="Small shards each square meter of crack gives. They bounce off the pieces and pile "
                                  "up; above 0 they replace Debris"),
         "dust_cloud": ParamSpec("Dust Cloud", "", 0.0, 20.0, 0.0, 5.0, 0.1, 2,
                                 help="Dust that hangs in the air as real smoke does, from every crack (times the "
                                      "material's usual amount; 0 for none). It replaces Dust"),
         "breaks": ParamSpec("Secondary Fracture", "", 0, 4, 0, 3, 1, 0, integer=True,
-                            help="How many times a piece may break again, centred on where it is hit"),
+                            help="How many times a piece may break again, centered on where it is hit"),
         "max_pieces": ParamSpec("Max Pieces", "", 0, 50000, 0, 5000, 10, 0, integer=True,
                                 help="Room for pieces that break again; 0 = four times Pieces"),
         "bend": ParamSpec("Bend", "", 0.0, 1.0, 0.0, 0.2, 0.005, 3,
@@ -772,12 +772,12 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "active_from": ParamSpec("Active From", "", 0, 1000000, 0, 500, 1, 0, integer=True,
                                  help="Frame from which it can move and break; it is held still before"),
         "spots": ParamSpec("Spots", text=True, max_len=16384,
-                           help="Weak and strong places (JSON list; each: at, radius in metres, strength times the "
+                           help="Weak and strong places (JSON list; each: at, radius in meters, strength times the "
                                 "usual, pieces: how many more to cut there)"),
         "cracks": ParamSpec("Cracks", text=True, max_len=262144,
                             help="Cracks drawn on it (Simulate > Draw a Crack): it breaks along these lines first. JSON: "
                                  "lines, each a list of points in the object's own coordinates; strength, the glue on them "
-                                 "times the usual; size, the pieces beside them in metres, 0 for half the usual"),
+                                 "times the usual; size, the pieces beside them in meters, 0 for half the usual"),
         "fissure": ParamSpec("Fissure", text=True, max_len=65536,
                              help="A crack that runs through this ground along a path (JSON: path, a list of points "
                                   "whose last is the target; start frame, speed, width, branches...). Pieces are then "
@@ -802,7 +802,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                     help="What the pieces sound like; auto takes the material's"),
         "inside": ParamSpec("Inside", text=True, max_len=4096,
                             help="Rings or layers inside it (JSON: kind rings or layers, origin, axis, spacing in "
-                                 "metres, in its own frame): broken faces show them, and wood rings guide its "
+                                 "meters, in its own frame): broken faces show them, and wood rings guide its "
                                  "cracks. Field Inside nodes fill it in"),
     },
     "settings": {
@@ -825,7 +825,7 @@ JOINT_KINDS = ("fixed", "weld", "bolt", "nail", "glue", "hinge", "ball", "slider
 # (commands check them with the object's own check, e.g. solvers/metal_shell.check_sheet).
 SCENE_SPECS: dict[str, dict[str, ParamSpec]] = {
     "metal_sheet": {
-        "position": ParamSpec("Position", **_POS, help="Centre of the plate at frame 0"),
+        "position": ParamSpec("Position", **_POS, help="Center of the plate at frame 0"),
         "size": ParamSpec("Size", "m", 0.01, 50.0, 0.1, 4.0, 0.01, vector=True, help="Width and height of the plate"),
         "rotation": ParamSpec("Rotation", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 1, vector=True,
                               help="XYZ Euler angles in degrees; unrotated, the plate lies flat"),
@@ -838,7 +838,7 @@ SCENE_SPECS: dict[str, dict[str, ParamSpec]] = {
         "welded": ParamSpec("Welded Edges", text=True, max_len=64,
                             help="all, none, or any of left, right, top, bottom (comma separated)"),
         "weld_strength": ParamSpec("Weld Strength", "N/m", 0.0, 1e9, 0.0, 1e6, 1000.0, 0,
-                                   help="Force per metre of seam that tears a weld; 0 never lets go"),
+                                   help="Force per meter of seam that tears a weld; 0 never lets go"),
         "velocity": ParamSpec("Velocity", "m/s", -1000.0, 1000.0, -20.0, 20.0, 0.1, vector=True,
                               help="Initial velocity of the whole plate"),
         "tear": ParamSpec("Tear", "", 0.0, 100.0, 0.0, 3.0, 0.05, 2,
@@ -863,18 +863,18 @@ SCENE_SPECS: dict[str, dict[str, ParamSpec]] = {
         "break_torque": ParamSpec("Bends Off At", "N m", 0.0, 1e12, 0.0, 1e4, 10.0, 0,
                                   help="Turning force that breaks it; 0 never"),
         "force_per_metre": ParamSpec("Seam Strength", "N/m", 0.0, 1e12, 0.0, 1e6, 1000.0, 0,
-                                     help="Force on each metre of weld that tears it; 0 never lets go"),
+                                     help="Force on each meter of weld that tears it; 0 never lets go"),
         "fasteners": ParamSpec("Count", "", 0, 10000, 0, 24, 1, 0, integer=True, help="Bolts or nails; 0 = by Spacing, else 4"),
         "spacing": ParamSpec("Spacing", "m", 0.0, 100.0, 0.0, 1.0, 0.01, 3, help="Between bolts, nails or bits of weld; 0 = automatic"),
         "limited": ParamSpec("Limits", toggle=True, help="Stop it at Lowest and Highest"),
         "lower": ParamSpec("Lowest", "° or m", -1e4, 1e4, -180.0, 180.0, 0.1, 3,
-                           help="Hinge: degrees it may turn back; slider or piston: metres it may go back. 0 is where it starts"),
+                           help="Hinge: degrees it may turn back; slider or piston: meters it may go back. 0 is where it starts"),
         "upper": ParamSpec("Highest", "° or m", -1e4, 1e4, -180.0, 180.0, 0.1, 3, help="The same, the other way"),
         "motor_speed": ParamSpec("Motor Speed", "°/s or m/s", -1e5, 1e5, -360.0, 360.0, 0.1, 2,
                                  help="What the motor drives it at; 0 is a brake"),
         "motor_force": ParamSpec("Motor Strength", "N m or N", 0.0, 1e12, 0.0, 1e4, 1.0, 1,
                                  help="The most it pushes with; 0 = no motor"),
-        "stiffness": ParamSpec("Stiffness", "N/m", 0.0, 1e12, 0.0, 1e5, 100.0, 0, help="How hard the spring pulls back per metre"),
+        "stiffness": ParamSpec("Stiffness", "N/m", 0.0, 1e12, 0.0, 1e5, 100.0, 0, help="How hard the spring pulls back per meter"),
         "damping": ParamSpec("Damping", "N s/m", 0.0, 1e12, 0.0, 1e4, 10.0, 1, help="How soon the spring stops bouncing"),
     },
 }

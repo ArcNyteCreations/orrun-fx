@@ -39,7 +39,7 @@ from .glass import colour
 # a mode with settings is on (Edit, Sculpt, Paint, Rig, Curve, Retopo).
 TABS = {
     "Tool": ("tool_settings", "Tool: the active mode's tool and its settings"),
-    "Render": ("render_still", "Render: size, samples, light paths, colour and output"),
+    "Render": ("render_still", "Render: size, samples, light paths, color and output"),
     "Cameras": ("view_camera", "Cameras: the shot's cameras, lenses, rigs and takes"),
     "Scene": ("scene_data", "Scene: units, gravity, frame rate, solvers"),
     "Lighting": ("light_sun", "Lighting: presets, lamps, sky and exposure"),

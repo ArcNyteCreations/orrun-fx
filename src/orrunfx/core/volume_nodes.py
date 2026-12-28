@@ -350,7 +350,7 @@ def _set_outside(G_, S, p, ctx):
 @geo_node("volume_points", "Distribute Points in Volume", options={
     "how": (choice("Mode", ("random", "even"), help="random: more points where the volume is denser; even: a regular grid of points where it is over the least"), "random"),
     "channel": (CHANNEL, "density"), "amount": (VN.num("Points per m³", 1000.0, 0.0, soft=(0.0, 100_000.0), step=10.0, dec=1,
-                                                       help="Points in a cubic metre where the channel is 1").spec, 1000.0),
+                                                       help="Points in a cubic meter where the channel is 1").spec, 1000.0),
     "seed": (VN.whole("Seed", 0, 0).spec, 0), "spacing": (vec3("Spacing", (0.1, 0.1, 0.1), soft=(0.01, 1.0), unit="m").spec, (0.1, 0.1, 0.1)),
     "least": (VN.num("Threshold", 0.1, help="For even: only where the channel is over this").spec, 0.1)},
           category="gas", summary="{how} points by {channel}")  # fmt: skip

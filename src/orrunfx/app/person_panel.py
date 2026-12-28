@@ -58,8 +58,8 @@ ARMOR_PICKS = (("style", "Style", "The kind of helm"), ("emblem", "Emblem", "Rai
                ("edge", "Edge", "Plain, rolled over a wire, or roped"))  # fmt: skip
 ARMOR_NUMBERS = {
     "size": ("Size", "How large it is"), "points": ("Points", "Round to sharply pointed outlines"), "keel": ("Keel", "A ridge down the middle"),
-    "flutes": ("Flutes", "How many grooves fan over it"), "trim_width": ("Border width", "In millimetres"), "edge_size": ("Edge size", "In millimetres"),
-    "thickness": ("Thickness", "In millimetres"), "clearance": ("Clearance", "Between the plate and what is under it"), "rivets": ("Rivets", "None to many"),
+    "flutes": ("Flutes", "How many grooves fan over it"), "trim_width": ("Border width", "In millimeters"), "edge_size": ("Edge size", "In millimeters"),
+    "thickness": ("Thickness", "In millimeters"), "clearance": ("Clearance", "Between the plate and what is under it"), "rivets": ("Rivets", "None to many"),
     "lames": ("Lames", "How many sliding plates"), "wing": ("Wing", "How far the plate spreads at the joint's side"),
     "dome": ("Dome", "Flat to bulging"), "guard": ("Neck guard", "A plate standing up by the neck"), "spikes": ("Spikes", "How many"), "visor": ("Visor", "Shut to open"),
     "beak": ("Beak", "How far the visor juts out"), "tail": ("Tail", "How far it covers the neck"), "crest": ("Crest", "Its height"),

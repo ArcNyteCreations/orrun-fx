@@ -20,7 +20,7 @@ KIND = "follow_camera"
       params={"follow": ParamSpec("Follow", choices=("camera", "points"),
                                   help="camera: the shot's camera, kept up to date by itself; points: the Path you type"),
               "path": ParamSpec("Path", text=True, max_len=4_000_000,
-                                help="Filled in from the camera. With Follow at points: 'x y; x y; ...' in metres, | between separate paths"),
+                                help="Filled in from the camera. With Follow at points: 'x y; x y; ...' in meters, | between separate paths"),
               "until": ParamSpec("Last Frame", "frames", 0, 1_000_000, 0, 1000, 1, 0, integer=True,
                                  help=f"How far ahead the camera is read. 0: to its last key or cut, or {F.LONG} frames for a "
                                       "camera that moves by itself (an orbit, a rig)"),

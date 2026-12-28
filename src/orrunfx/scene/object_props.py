@@ -78,7 +78,7 @@ class PropDef:
                 if not all(math.isfinite(x) for x in v):
                     raise PropError(f"{self.key}: must be finite numbers")
                 if k == "colour" and any(not 0.0 <= x <= 1.0 for x in v):
-                    raise PropError(f"{self.key}: colour channels are 0..1")
+                    raise PropError(f"{self.key}: color channels are 0..1")
                 return v
             elif k == "bvec3":
                 v = [bool(x) for x in v] if all(isinstance(x, bool) for x in v) else None

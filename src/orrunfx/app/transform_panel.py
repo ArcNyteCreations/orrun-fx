@@ -12,7 +12,7 @@ from ..core.commands import CommandError
 from .theme import TOKENS
 from .widgets import PropPanel
 
-ROWS = (("location", "Location", " m", 0.01, 4, "Where its centre is"),
+ROWS = (("location", "Location", " m", 0.01, 4, "Where its center is"),
         ("rotation", "Rotation", " °", 1.0, 2, "How it is turned, about X, then Y, then Z"),
         ("scale", "Scale", "", 0.01, 4, "How much bigger or smaller than its own size"))
 

@@ -315,7 +315,7 @@ def draw_cut(f: FieldModel, graph: dict, origin, direction, shape: str, points, 
             extra = {"points": json.dumps([[round(float(a * w), 9), round(float(b * h), 9)] for a, b in custom or []])}
     elif shape in ("circle", "ngon"):
         if len(uv) != 2:
-            raise FieldError(f"a {shape} is drawn from its centre to its rim: two points")
+            raise FieldError(f"a {shape} is drawn from its center to its rim: two points")
         r = float(np.linalg.norm(uv[1] - uv[0]))
         w = h = 2 * r
         mid = uv[0]

@@ -244,7 +244,7 @@ def _card(m: Material, s: Settings, picture) -> list[str]:
                 on = _smooth(np.minimum((x - lo) / max(mid - lo, 1e-3), (hi - x) / max(hi - mid, 1e-3)))
                 out += on * min(max(v.get(f"{n}dyestrength", 0.0), 0.0), 1.0) * (dye - out)
         m.colour = np.round(255.0 * _to_srgb(out)).astype(np.uint8)
-        used.append("hair colour")
+        used.append("hair color")
     if (k := v.get("hairspecularmapstrength")) is not None:
         got = picture("specular")
         level = min(max(k, 0.0), 1.0) * (1.0 if got is None else float(got[..., 0].mean()) / 255.0)
@@ -398,7 +398,7 @@ def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: 
         used += _card(m, s, picture)
     if "shadowstrength" in s.values and "shadowtop" in s.values:
         return used + _eye_shadow(m, s), notes
-    if "hair colour" not in used:
+    if "hair color" not in used:
         used += _tint(m, s) + _mouth(m, s, picture)
     said = 1.0 if m.normal_scaled else s.strength.get("normal", 1.0)  # (an .mtl's own -bm is applied already)
     if m.normal is None and (got := picture("normal")) is not None:

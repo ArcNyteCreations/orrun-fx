@@ -34,7 +34,7 @@ LINES = {"river": ("River", "Draw it from its spring to its mouth; it winds, cut
          "range": ("Range", "Mountains rise along the line, and the rivers wear them into shape"),
          "valley": ("Valley", "A valley along the line, for the rivers to widen"),
          "coast": ("Coast", "The shoreline: the sea lies on the lower side of it, with cliffs and beaches")}  # fmt: skip
-HANDS = {"raise": ("Raise", "Raise the land: Strength is how many metres"), "lower": ("Lower", "Lower the land: Strength is how many metres"),
+HANDS = {"raise": ("Raise", "Raise the land: Strength is how many meters"), "lower": ("Lower", "Lower the land: Strength is how many meters"),
          "smooth": ("Smooth", "Smooth out what is under the brush"), "flatten": ("Flatten", "Level the land to the height where the stroke begins"), **LINES,
          "rock": ("Rock", "Paint bare rock"), "scree": ("Scree", "Paint broken stone"), "dirt": ("Dirt", "Paint earth"), "grass": ("Grass", "Paint grass"),
          "sand": ("Sand", "Paint sand"), "snow": ("Snow", "Lay snow with real depth")}  # fmt: skip
@@ -814,7 +814,7 @@ class LandBar(QWidget):
         nums = QHBoxLayout()
         nums.setSpacing(4)
         self.boxes: dict[str, QDoubleSpinBox] = {}
-        for key, word, tip, hi, step, dec in (("size", "Size", "Radius of the brush and of spots, width of a line, metres", 1e5, 1.0, 1),
+        for key, word, tip, hi, step, dec in (("size", "Size", "Radius of the brush and of spots, width of a line, meters", 1e5, 1.0, 1),
                                               ("strength", "Strength", "What it adds where it is strongest", 1000.0, 0.05, 2), ("soft", "Soft", "0 a hard edge, 1 fades from the middle", 1.0, 0.05, 2)):  # fmt: skip
             s = QDoubleSpinBox()
             s.setRange(0.01 if key == "size" else 0.0, hi)
@@ -907,7 +907,7 @@ class LandBar(QWidget):
         self.boxes["strength"].setEnabled(not (land and self.pen.hand in ("river", "coast")))
         metres = on and self.pen.metres()
         self.boxes["size"].setEnabled(not metres)
-        self.boxes["soft"].setToolTip("Soft: metres over which the edge fades inwards" if metres else self.soft_tip)
+        self.boxes["soft"].setToolTip("Soft: meters over which the edge fades inwards" if metres else self.soft_tip)
         with QSignalBlocker(self.boxes["soft"]):
             self.boxes["soft"].setMaximum(1e4 if metres else 1.0)
             self.boxes["soft"].setSuffix(" m" if metres else "")

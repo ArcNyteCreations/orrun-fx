@@ -209,7 +209,7 @@ def _map_in(G, ctx) -> OwnMap:
 _STRONG = {"strength": num("Strength", 1.0, 0.0, 1000.0, (0.0, 2.0), help="What it adds in its middle"), "soft": num("Falloff", 0.5, 0.0, 1.0, (0.0, 1.0), help="0 a hard edge, 1 fades from the middle")}
 
 
-@geo_node("own_map_line", "Paint Map Line", options={"points": text("Points", "-50 0; 50 0", '"x y; x y; ..." in metres. A point can carry its own numbers: "x y width strength soft"', 400_000),
+@geo_node("own_map_line", "Paint Map Line", options={"points": text("Points", "-50 0; 50 0", '"x y; x y; ..." in meters. A point can carry its own numbers: "x y width strength soft"', 400_000),
           "width": num("Width", 8.0, 0.0, 1e5, (0.1, 100.0), "m"), **_STRONG, "closed": flag("Cyclic", help="Joins its ends")},
           geos=(MAP, Socket("curve", "geometry")), outs=(MAP,), category="scatter", cls="terrain", summary="A line {width} wide")  # fmt: skip
 def _map_line(G, S, p, ctx):
@@ -231,7 +231,7 @@ def _points(s: str) -> list[list[float]]:
     try:
         return [[float(v) for v in q.replace(",", " ").split()] for q in s.split(";") if q.strip()]
     except ValueError:
-        raise ScatterError("points are 'x y; x y; ...' in metres") from None
+        raise ScatterError("points are 'x y; x y; ...' in meters") from None
 
 
 @geo_node("own_map_spot", "Paint Map Spot", options={"at": vec("Center", (0.0, 0.0, 0.0), "m", "x, y", (-1000.0, 1000.0)), "size": num("Radius", 20.0, 0.0, 1e6, (0.1, 500.0), "m"),
@@ -241,7 +241,7 @@ def _map_spot(G, S, p, ctx):
     return said(ctx, lambda: _map_in(G, ctx).adding({"kind": "spot", "at": list(p["at"][:2]), **{k: p[k] for k in ("size", "strength", "soft", "erase")}}))
 
 
-@geo_node("own_map_fill", "Paint Map Fill", options={"of": pick("Source", M.FILLS, "hollow", "hollow: metres below the land around; flow: how much water runs there (log10 of m²); trees: how much crowns cover"),
+@geo_node("own_map_fill", "Paint Map Fill", options={"of": pick("Source", M.FILLS, "hollow", "hollow: meters below the land around; flow: how much water runs there (log10 of m²); trees: how much crowns cover"),
           "low": num("From Min", 0.0, -1e6, 1e6, (0.0, 50.0), help="The land's value that gives nothing"), "high": num("From Max", 10.0, -1e6, 1e6, (0.0, 50.0), help="The land's value that gives the full strength"),
           "strength": _STRONG["strength"], "invert": flag("Invert")},
           geos=(MAP, Socket("trees", "geometry", multi=True)), outs=(MAP,), category="scatter", cls="terrain", copies=True, summary="Filled from {of}")  # fmt: skip
@@ -369,7 +369,7 @@ STANDS = {"x": np.array([[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]), "
 
 @geo_node("scatter_things", "Scatter Objects", options={
           "name": text("Layer Name", "things", "Later layers find this one by its name", 60), "on": pick("Distribute On", ONS, "surface"),
-          "density": num("Density", 0.1, 0.0, 1e6, (0.0, 10.0), "", "Places a m² (a metre along curves, a m³ inside)", 0.01, 4),
+          "density": num("Density", 0.1, 0.0, 1e6, (0.0, 10.0), "", "Places a m² (a meter along curves, a m³ inside)", 0.01, 4),
           "amount": whole("Amount", 0, 0, 20_000_000, (0, 10_000), "How many places in all, before rules take some away; 0: by density"), "shown": num("Viewport Amount", 1.0, 0.0, 1.0, (0.0, 1.0), help="Share of them drawn while you work. Finals always have all"), "even": flag("Even", True, "Spread out, or wholly by chance"),
           "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)), "weights": text("Weights", "", "How often each thing is picked, in the order they are wired: 3, 1, 1. Empty: all the same", 4096),
           "in_order": flag("In Order", help="Things follow each other in place of being picked by chance"), "together": flag("Whole Geometry", help="Every place gets all the things, as they stand to each other"),
@@ -438,7 +438,7 @@ def _scatter(G, S, p, ctx):
 
 
 # -- trails ----------------------------------------------------------------------------------------------------------
-@geo_node("trail", "Trail", options={"places": text("Places", "-20 0; 20 0", '"x y; x y; ..." in metres: a den, water, food. The trail joins them in turn', 400_000),
+@geo_node("trail", "Trail", options={"places": text("Places", "-20 0; 20 0", '"x y; x y; ..." in meters: a den, water, food. The trail joins them in turn', 400_000),
           "find": flag("Find Path", True, "Round hills, water and thick wood. Off: straight from place to place in a smooth line"),
           "steep": num("Max Slope", 12.0, 0.1, 90.0, (2.0, 45.0), "°", step=1.0), "follow": num("Use Existing Paths", 0.6, 0.0, 1.0, (0.0, 1.0)),
           "width": num("Width", 0.5, 0.02, 1000.0, (0.1, 5.0), "m"), "use": num("Use", 0.7, 0.0, 1.0, (0.0, 1.0), help="0.2 brushed aside now and then, 1 worn to bare earth"),

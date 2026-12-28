@@ -40,14 +40,14 @@ LAMP_KINDS = ("area", "spot", "point", "sun")
 LAMP_DEFAULTS = {"exposure": 0.0, "temperature": 6500.0, "size": 0.25, "size_y": 0.0, "spread": 180.0, "spot_angle": 45.0, "spot_blend": 0.15}
 SHAPES = ("square", "rectangle", "disk", "ellipse")
 WORLD_KINDS = ("sky", "hdri", "gradient", "const")
-WORLD_NAMES = {"sky": "Physical sky", "hdri": "HDRI", "gradient": "Gradient", "const": "Flat colour"}
+WORLD_NAMES = {"sky": "Physical sky", "hdri": "HDRI", "gradient": "Gradient", "const": "Flat color"}
 
 # lamp fields the Lamps tab edits: (key, label, lo, hi, step, decimals, suffix, kinds it applies to, tip)
 LAMP_FIELDS = (
     ("power", "Power", 0.0, 1.0e7, 1.0, 2, " W", LAMP_KINDS, "Watts (a sun: W/m^2, its strength), as in Blender"),
     ("exposure", "Exposure", -32.0, 32.0, 0.1, 2, " EV", LAMP_KINDS, "Each stop doubles the lamp (Blender's exposure)"),
     ("temperature", "Temperature", 800.0, 20000.0, 100.0, 0, " K", LAMP_KINDS,
-     "Colour temperature (used when Temperature is on): 2700 K tungsten, 5600 K daylight, 6500 K D65"),
+     "Color temperature (used when Temperature is on): 2700 K tungsten, 5600 K daylight, 6500 K D65"),
     ("size", "Size", 0.0, 1000.0, 0.05, 3, " m", ("area", "spot", "point"),
      "Area: its edge (X); spot and point: the bulb's radius. Bigger = softer shadows"),
     ("size_y", "Size Y", 0.0, 1000.0, 0.05, 3, " m", ("area",), "A rectangle's or ellipse's second edge"),
@@ -275,7 +275,7 @@ class LightingPanel(QWidget):
         self.color_edit = QLineEdit()
         self.color_edit.setToolTip("Linear RGB, three numbers 0..1 (e.g. 1, 0.9, 0.8)")
         self.color_edit.editingFinished.connect(self._color)
-        form.addRow("Colour", self.color_edit)
+        form.addRow("Color", self.color_edit)
         self.temp_box = QCheckBox("Use temperature")
         self.temp_box.toggled.connect(lambda on: self._set(use_temperature=bool(on)))
         form.addRow("", self.temp_box)
@@ -390,7 +390,7 @@ class LightingPanel(QWidget):
         if len(rgb) == 1:
             rgb = rgb * 3
         if len(rgb) != 3:
-            self.win.notice("Colour is three numbers, e.g. 1, 0.9, 0.8", 4000)
+            self.win.notice("Color is three numbers, e.g. 1, 0.9, 0.8", 4000)
             return
         self._set(color=rgb)
 
@@ -436,7 +436,7 @@ class LightingPanel(QWidget):
         self.aerosol = _spin(0.0, 10.0, 0.1, 2, "", "Dust and haze (1 = Earth): more is a whiter, softer sky")
         self.aerosol.valueChanged.connect(lambda v: self._world(aerosol=float(v)))
         form.addRow("Haze", self.aerosol)
-        self.sweep_box = QCheckBox("Studio sweep (curved grey backdrop)")
+        self.sweep_box = QCheckBox("Studio sweep (curved gray backdrop)")
         self.sweep_box.setObjectName("lightingSweep")
         self.sweep_box.toggled.connect(self._sweep)
         form.addRow("", self.sweep_box)
@@ -447,7 +447,7 @@ class LightingPanel(QWidget):
         self.fog_vis = _spin(0.01, 1.0e5, 1.0, 2, " m", "How far you can see through the fog: less is thicker")
         self.fog_vis.valueChanged.connect(lambda v: self._fog(visibility=float(v)))
         form.addRow("Visibility", self.fog_vis)
-        self.fog_height = _spin(0.0, 1.0e4, 0.1, 2, " m", "Ground fog: it halves every this many metres up (0 = even)")
+        self.fog_height = _spin(0.0, 1.0e4, 0.1, 2, " m", "Ground fog: it halves every this many meters up (0 = even)")
         self.fog_height.valueChanged.connect(lambda v: self._fog(height=float(v)))
         form.addRow("Fog height", self.fog_height)
         self.fog_noise = _spin(0.0, 1.0, 0.05, 2, "", "Patchy fog: 0 even, 1 clumps with clear gaps")
@@ -510,7 +510,7 @@ class LightingPanel(QWidget):
         self.view = QComboBox()
         self.view.setObjectName("lightingView")
         self.view.addItems(list(RENDER_VIEWS))
-        self.view.setToolTip("How light becomes screen colour: Standard keeps skin warm, AgX rolls off bright skies")
+        self.view.setToolTip("How light becomes screen color: Standard keeps skin warm, AgX rolls off bright skies")
         self.view.currentTextChanged.connect(lambda t: self._send("set_render_settings", view=t))
         form.addRow("View", self.view)
         return page

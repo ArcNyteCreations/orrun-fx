@@ -727,7 +727,7 @@ class HeatScale(QWidget):
         self.word, self.unit, self.range = word, unit, rng
         lo, hi = self.texts()
         self.setToolTip(f"Heatmap: {word.lower()}" + (f" from {lo} to {hi}" if rng else ", nothing in this frame has it")
-                        + ". Click to colour by something else")
+                        + ". Click to color by something else")
         if resize:  # numbers alone never change the size (sizeHint)
             self.updateGeometry()
         self.update()

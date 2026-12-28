@@ -389,7 +389,7 @@ class PlantCommands:
         if action != "clear":
             P = np.asarray(points if points is not None else [], float)
             if P.ndim != 2 or P.shape[1] != 3 or not len(P) or not np.isfinite(P).all():
-                raise _refuse("points is [[x, y, z], ...] in metres")
+                raise _refuse("points is [[x, y, z], ...] in meters")
             if action == "cut" and not 0.0 < float(size) <= 1000.0:
                 raise _refuse("size is above 0 and at most 1000 m")
             try:

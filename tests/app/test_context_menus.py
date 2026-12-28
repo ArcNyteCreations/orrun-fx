@@ -37,7 +37,7 @@ def test_a_lamp_is_clicked_and_has_its_own_menu(app, w):
     right_click(app, w, on_screen(w, mark[:1]))
     assert w.loose.picked() == key and shown(w)[0] == "Key"
     few(w)
-    assert {"Power…", "Colour…", "Aim At", "Duplicate", "Delete"} <= set(rows(w)) and "Edit Mode" not in rows(w)
+    assert {"Power…", "Color…", "Aim At", "Duplicate", "Delete"} <= set(rows(w)) and "Edit Mode" not in rows(w)
 
 
 def test_a_spots_menu_has_its_cone_and_a_suns_an_angle(app, w):

@@ -252,7 +252,7 @@ def _twist(L, f, p, ctx, G, g, S):
 
 
 # -- one by one -----------------------------------------------------------------------------------------------------
-@strand_node("curves_noise", "Hair Curves Noise", {"distance": num("Distance", 0.01, 0.0, 1e4, (0.0, 0.2), "m", step=0.001, dec=4), **SHAPE, "scale": num("Scale", 10.0, 0.0, 1e6, (0.0, 100.0), "1/m", "Bends a metre", 0.5, 2),
+@strand_node("curves_noise", "Hair Curves Noise", {"distance": num("Distance", 0.01, 0.0, 1e4, (0.0, 0.2), "m", step=0.001, dec=4), **SHAPE, "scale": num("Scale", 10.0, 0.0, 1e6, (0.0, 100.0), "1/m", "Bends a meter", 0.5, 2),
              "along": num("Scale Along Curve", 1.0, 0.0, 1000.0, (0.0, 5.0)), "each": num("Offset per Curve", 0.0, 0.0, 1.0, (0.0, 1.0), help="0: neighbours sway alike. 1: every curve its own way"),
              "cumulative": flag("Cumulative Offset", False, "Every step adds to the one before, so curves wander off"), **SEED, **KEEP}, summary="By {distance}")  # fmt: skip
 def _noise(L, f, p, ctx, G, g, S):
@@ -400,7 +400,7 @@ def _duplicate(L, f, p, ctx, G, g, S):
     return out
 
 
-@strand_node("curves_surface", "Curve Surface Info", {"write_colour": flag("Transfer Color", True, "Curves take the surface's colour (Cd) at their roots")}, geos=(SURFACE,), factor=False, summary="What each root stands on")  # fmt: skip
+@strand_node("curves_surface", "Curve Surface Info", {"write_colour": flag("Transfer Color", True, "Curves take the surface's color (Cd) at their roots")}, geos=(SURFACE,), factor=False, summary="What each root stands on")  # fmt: skip
 def _surface(L, f, p, ctx, G, g, S):
     """Writes what each root stands on: surface_normal, surface_point, surface_distance, surface_face and, where the surface
     has them, surface_uv and its own values. Colours, masks and lengths can then follow the surface."""

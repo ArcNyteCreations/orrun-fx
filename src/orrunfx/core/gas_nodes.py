@@ -628,7 +628,7 @@ def _gas_vorticity(ctx, inputs, p):
             0.1,
             0.001,
             4,
-            help="How fast it spreads: in t seconds over about √(rate × t) metres",
+            help="How fast it spreads: in t seconds over about √(rate × t) meters",
         ),
     },
     defaults={"channels": "density", "rate": 0.01},

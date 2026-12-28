@@ -437,7 +437,7 @@ class PaintCommands:
             raise _err(str(e)) from None
         opacity = _num(opacity, "opacity", 0.0, 1.0)
         if grooves is not None and not isinstance(grooves, dict):
-            raise _err("grooves is a dict (axis, centre, feed, radius, pitch, streak, pattern)")
+            raise _err("grooves is a dict (axis, center, feed, radius, pitch, streak, pattern)")
         stack_add = copy.deepcopy(stack_add)
         for d in stack_add:
             if not folder:
@@ -594,7 +594,7 @@ class PaintCommands:
             else:
                 raise _err(f"channel {c!r} isn't painted by brush (color, emission, {', '.join(CHANNEL_ARGS)})")
         if moving and chans:
-            raise _err(f"a {brush} stroke moves the paint that is there: give touch (channel names), not colours")
+            raise _err(f"a {brush} stroke moves the paint that is there: give touch (channel names), not colors")
         if not chans and not erase and not moving and layer is None:
             raise _err("give color, roughness, metal, emission or channels for a paint stroke (or erase=True)")
         f = self._paint_under(node)

@@ -129,12 +129,12 @@ def _drawn(g: Geometry) -> tuple[list, list]:
               **_BARBS,
               "colour": _rgb("Color", "Of the vane"),
               "tip_colour": _rgb("Tip Color", "At the end of the vane"),
-              "tip_share": ParamSpec("Tip Share", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="How much of the vane has the tip colour"),
+              "tip_share": ParamSpec("Tip Share", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="How much of the vane has the tip color"),
               "bar_colour": _rgb("Bar Color", "Of the bands across the vane"),
               "bars": ParamSpec("Bars", "", 0.0, 200.0, 0.0, 20.0, 0.5, 1, help="How many bands cross the vane"),
               "bar_width": ParamSpec("Bar Width", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="How much of the vane they cover"),
               "edge_colour": _rgb("Edge Color", "Along the rim"),
-              "edge_share": ParamSpec("Edge Share", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="How wide the rim's colour is"),
+              "edge_share": ParamSpec("Edge Share", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="How wide the rim's color is"),
               "shaft_colour": _rgb("Shaft Color", "Of the shaft"),
               "down_colour": _rgb("Down Color", "Of loose barbs")},
       defaults={"name": "", "kind": "contour", "length": 0.0, "width": 0.0, "balance": -1.0, "widest": -1.0, "tip": -1.0, "base": -1.0,
@@ -172,12 +172,12 @@ def _feather_shape(ctx, inputs, p):
                                  "a see-through background)"),
               "name": ParamSpec("Name", text=True, max_len=31, help="What Feather Types and Feather Paint call it; empty for the file's name"),
               "kind": ParamSpec("Type", choices=tuple(KIND), help="Settings left at their first value are this kind's; the outline, shaft and "
-                                "colours are the picture's"),
+                                "colors are the picture's"),
               "length": ParamSpec("Length", "m", 0.0, 10.0, 0.0, 0.5, 0.005, help="Of the real feather; 0 uses the kind's"),
-              "threshold": ParamSpec("Threshold", "", 0.0, 2.0, 0.0, 1.0, 0.01, 2, help="How far a colour must be from the backdrop's to be "
+              "threshold": ParamSpec("Threshold", "", 0.0, 2.0, 0.0, 1.0, 0.01, 2, help="How far a color must be from the backdrop's to be "
                                      "the feather; 0 finds it by itself"),
               "shadow": ParamSpec("Leave Out Shadow", toggle=True, help="A mere darkening of the backdrop is the feather's shadow. Turn it off "
-                                  "for a grey feather on white"),
+                                  "for a gray feather on white"),
               "turn_round": ParamSpec("Invert", toggle=True, help="The quill is at the other end"),
               "middle": ParamSpec("Shaft in the Middle", toggle=True, help="Don't look for the shaft; run it half-way between the edges"),
               **_BARBS},
@@ -826,7 +826,7 @@ def feather_look(rough: float, through: float, shine: float, picture: tuple | No
 @node("feather_strands", "Feather Strands", "hair", "hair", inputs=[Socket("feathers", GEO), Socket("types", GEO, multi=True), Socket("body", GEO)],
       outputs=[Socket("geometry", GEO)],
       params={"make": ParamSpec("Make", choices=("texture", "ribbons", "curves", "sheets"), help="texture: each feather is a bent sheet with "
-                                "a detailed picture of its colours and an alpha channel for the gaps; ribbons: every barb as a thin flat strip, for the view and "
+                                "a detailed picture of its colors and an alpha channel for the gaps; ribbons: every barb as a thin flat strip, for the view and "
                                 "renders; curves: every barb as a line with a width, for other nodes and programs; sheets: one plain surface "
                                 "for each feather"),
               "texture_size": ParamSpec("Texture Size", "px", 128, 4096, 512, 3072, 128, 0, integer=True, help="Pixels along each feather's picture. A "

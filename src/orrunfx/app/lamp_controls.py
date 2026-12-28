@@ -208,7 +208,7 @@ class LampControls(QWidget):
         self.works_on.setToolTip("The lamp it holds back. An AI or a script can name several (set_blocker)")
         self.works_on.activated.connect(lambda _i: self._works_on())
         form.addRow("Works on", self.works_on)
-        self.tint = Swatch("Tint", "The colour of the light that comes through", lambda rgb: self._set_blocker(color=rgb))
+        self.tint = Swatch("Tint", "The color of the light that comes through", lambda rgb: self._set_blocker(color=rgb))
         form.addRow("Tint", self.tint)
         self._rows(form, "blocker", BLOCKER_FIELDS, BLOCKER_LIMITS, self.blocker, self._set_blocker)
         p.body_layout.addWidget(self.blocker_box)

@@ -120,7 +120,7 @@ class BrickCommands:
         try:
             blend, strength = float(blend), float(strength)
         except (TypeError, ValueError):
-            raise _err("blend and strength are numbers (metres)") from None
+            raise _err("blend and strength are numbers (meters)") from None
         if not (np.isfinite(blend) and 0 <= blend <= 10) or not (np.isfinite(strength) and abs(strength) <= 10):
             raise _err("blend must be 0 to 10 m and strength -10 to 10 m")
         return op, blend, strength
@@ -162,7 +162,7 @@ class BrickCommands:
             radius = float(radius)
             spacing = radius * 0.25 if spacing is None else float(spacing)
         except (TypeError, ValueError):
-            raise _err("radius and spacing are numbers (metres)") from None
+            raise _err("radius and spacing are numbers (meters)") from None
         if not (np.isfinite(radius) and radius > 0) or not (np.isfinite(spacing) and spacing > 0):
             raise _err("radius and spacing must be positive")
         _, _, strength = self._edit_args("offset", 0.0, strength)

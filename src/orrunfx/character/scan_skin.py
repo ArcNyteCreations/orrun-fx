@@ -502,7 +502,7 @@ def load_obj_maps(path: str | Path):
         for k, tex in (("colour", col), ("orm", orm), ("normal", nrm)):
             out[k].append(C.Part(P, T, uv, tex, name))
     if not out["colour"]:
-        raise ValueError(f"{path.name}: no triangles with a colour map (map_Kd) and UVs")
+        raise ValueError(f"{path.name}: no triangles with a color map (map_Kd) and UVs")
     return out
 
 
@@ -651,7 +651,7 @@ def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str =
     do_flip = {"on": True, "off": False}.get(flip, bool(uvc["flip"]) if uvc["margin"] >= UV_FLIP_MARGIN else False)
     info["flipped_v"] = do_flip
     log(f"scan UVs: {uvc['seams']} seam pairs, as given {uvc.get('diff_as_given', 0):.1f} vs mirrored "
-        f"{uvc.get('diff_flipped', 0):.1f} grey levels apart (x{uvc['margin']:.1f}); V {'mirrored' if do_flip else 'kept'}")
+        f"{uvc.get('diff_flipped', 0):.1f} gray levels apart (x{uvc['margin']:.1f}); V {'mirrored' if do_flip else 'kept'}")
     turned = flip_v(turned, do_flip)
     if keep_normals:  # a body file: its bump's up is up (a scan's stays as the shipped node bakes it)
         turned["normal"] = [replace(pt, tangents=UM.green_up_tangents(pt)) for pt in turned["normal"]]
@@ -667,7 +667,7 @@ def import_scan(maps: dict, cell_mm: float = 0.2, face: bool = True, flip: str =
     log(f"scan mesh: {len(cps)} part(s), mean edge {edge * 1e3:.2f} mm, {levels} Loop step(s), "
         f"{len(whole.tris):,} triangles, {height:.3f} m tall")
     if max(hi - lo) < 0.05 or max(hi - lo) > 5.0:
-        log(f"scan mesh: {max(hi - lo):.3f} m across: check scale (the file's units times scale must be metres)")
+        log(f"scan mesh: {max(hi - lo):.3f} m across: check scale (the file's units times scale must be meters)")
     t = UM.C.texel_size(cps)
     r = 8
     step = cell_mm * 1e-3 * B.BRICK / (t * r)

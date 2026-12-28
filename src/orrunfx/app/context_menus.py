@@ -254,7 +254,7 @@ class ContextMenus:
         self.row(m, word, lambda: ask(word, "size", lo, hi, suffix), None, "Larger is softer")
         if kind == "spot":
             self.row(m, "Spot Size…", lambda: ask("Spot Size…", "spot_angle", 1.0, 180.0, "°"), None, "How wide its cone is")
-        self.row(m, "Colour…", lambda: self.lamp_colour(name, li), "color")
+        self.row(m, "Color…", lambda: self.lamp_colour(name, li), "color")
         self.sub(m, "Aim At", "restrict_select_off", lambda s: self.fill_objects(s, lambda k: self.aim(name, k)))
         self.row(m, "Light Settings", lambda: (w._set_drawer("Lighting", True), w.loose.show_lamp(key)), "properties", "Everything it can do, in the sidebar")
         self.put(m, None)
@@ -271,7 +271,7 @@ class ContextMenus:
         def light(x: float) -> float:
             return x / 12.92 if x <= 0.04045 else ((x + 0.055) / 1.055) ** 2.4
 
-        got = pick_colour(QColor.fromRgbF(*(screen(float(c)) for c in li.get("color", (1, 1, 1)))), self.win, f"Colour of {name}")
+        got = pick_colour(QColor.fromRgbF(*(screen(float(c)) for c in li.get("color", (1, 1, 1)))), self.win, f"Color of {name}")
         if got.isValid():
             self.win.send("set_light", name=name, color=[round(light(c), 5) for c in (got.redF(), got.greenF(), got.blueF())], use_temperature=False)
 

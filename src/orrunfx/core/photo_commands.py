@@ -390,7 +390,7 @@ class PhotoCommands:
         if same_colour:
             how |= {"like": True, "reach": _number(reach, "reach", 0.02, 0.5)}
             if not any(c[2] for c in marks):
-                raise _refuse("click at least one place that has the colour")
+                raise _refuse("click at least one place that has the color")
         else:
             if size not in models.SIZES:
                 raise _refuse(f"size is one of {', '.join(models.SIZES)}")
@@ -402,7 +402,7 @@ class PhotoCommands:
             if box is None and not any(c[2] for c in marks):
                 raise _refuse("click the thing, or draw a box round it")
             if not models.available():
-                raise _refuse(models.MISSING + ". Same colour and drawn outlines work without them")
+                raise _refuse(models.MISSING + ". Same color and drawn outlines work without them")
             how["size"] = size
         path = self._photo_file(node)
         cut = [self._outline_in(data, n) for n in without or []]

@@ -178,7 +178,7 @@ def _plant(G, S, p, ctx):
 
 
 @geo_node("plant_change", "Edit Plant", options={"setting": pick("Setting", SETTINGS, "leaf.length", "Which of its numbers. A last number is the level of branch or the place in a list"),
-          "how": pick("Mode", ("set to", "times", "plus"), "times"), "value": num("Value", 1.0, -1e6, 1e6, (0.0, 2.0), dec=4), "colour": vec("Color", (0.1, 0.2, 0.05), help="For settings that are colours", soft=(0.0, 1.0), lo=0.0),
+          "how": pick("Mode", ("set to", "times", "plus"), "times"), "value": num("Value", 1.0, -1e6, 1e6, (0.0, 2.0), dec=4), "colour": vec("Color", (0.1, 0.2, 0.05), help="For settings that are colors", soft=(0.0, 1.0), lo=0.0),
           "word": text("Word", "", "For settings that are a choice, such as leaf.outline", 60)},
           geos=(PLANT,), outs=(PLANT,), category="plants", cls="geometry", summary="{setting} {how} {value}")  # fmt: skip
 def _change(G, S, p, ctx):
@@ -243,7 +243,7 @@ def blend(a: Species, b: Species, t: float, name: str = "") -> Species:
     return s
 
 
-@geo_node("plant_trim", "Trim Plant", options={"cuts": text("Cuts", "", "Balls cut out of it, as JSON [[x, y, z, radius], ...] in the plant's own metres (the Trim brush writes them)", 2_000_000),
+@geo_node("plant_trim", "Trim Plant", options={"cuts": text("Cuts", "", "Balls cut out of it, as JSON [[x, y, z, radius], ...] in the plant's own meters (the Trim brush writes them)", 2_000_000),
           "below": num("Browse Height", 0.0, 0.0, 100.0, (0.0, 3.0), "m", "A browse line: leaves and twigs lower than this are gone"), "above": num("Max Height", 0.0, 0.0, 1000.0, (0.0, 30.0), "m", "0: not topped")},
           geos=(PLANT,), outs=(PLANT,), category="plants", cls="geometry", summary="Trimmed")  # fmt: skip
 def _trim(G, S, p, ctx):
@@ -259,7 +259,7 @@ def _trim(G, S, p, ctx):
     return said(ctx, make)
 
 
-@geo_node("plant_branches", "Draw Branches", options={"lines": text("Lines", "", "Branches as JSON [[[x, y, z], ...], ...] in the plant's own metres, each from the wood out (the Branch brush writes them)", 2_000_000),
+@geo_node("plant_branches", "Draw Branches", options={"lines": text("Lines", "", "Branches as JSON [[[x, y, z], ...], ...] in the plant's own meters, each from the wood out (the Branch brush writes them)", 2_000_000),
           "shoots": num("Side Shoots", 1.0, 0.0, 1.0, (0.0, 1.0), help="0 bare, 1 as many as the species would have"),
           "only": flag("Only Drawn Branches", False, "On: the plant has no other wood, and the first line is its trunk")},
           geos=(PLANT, Socket("curves", "geometry")), outs=(PLANT,), category="plants", cls="geometry", wanted=False, summary="Branches by hand")  # fmt: skip
@@ -287,7 +287,7 @@ def _branches(G, S, p, ctx):
 
 @geo_node("plant_season", "Plant Season", options={"by": pick("From", ("climate", "hand"), "climate", "climate: from the climate and the date wired in; hand: from the numbers below"),
           "place": vec("Place", (0.0, 0.0, 0.0), "m", "Where it stands, for a climate with areas", (-1000.0, 1000.0)),
-          **{k: num(label, d, 0.0, 1.0, (0.0, 1.0), help=h) for k, label, d, h in (("open", "Leaf Opening", 1.0, ""), ("left", "Leaves Remaining", 1.0, ""), ("turned", "Turned", 0.0, "Autumn colour"),
+          **{k: num(label, d, 0.0, 1.0, (0.0, 1.0), help=h) for k, label, d, h in (("open", "Leaf Opening", 1.0, ""), ("left", "Leaves Remaining", 1.0, ""), ("turned", "Turned", 0.0, "Autumn color"),
           ("flower", "Flowering", 0.0, ""), ("fruit", "Fruiting", 0.0, ""), ("dry", "Dryness", 0.0, ""), ("health", "Health", 1.0, ""))}},
           geos=(PLANT, CLIMATE), outs=(PLANT,), category="plants", cls="geometry", summary="Season from {by}")  # fmt: skip
 def _season(G, S, p, ctx):
@@ -440,7 +440,7 @@ def _climate(G, S, p, ctx):
 
 
 @geo_node("climate_area", "Climate Area", options={**_CLIMATE, "shape": pick("Shape", ("circle", "outline", "map"), "circle", "map: wherever your own map is strong"), "at": vec("Center", (0.0, 0.0, 0.0), "m", "x, y", (-1000.0, 1000.0)),
-          "size": num("Radius", 100.0, 0.0, 1e6, (1.0, 5000.0), "m", step=1.0, dec=1), "outline": text("Outline", "", '"x y; x y; x y" in metres', 400_000), "soft": num("Falloff", 50.0, 0.0, 1e6, (0.0, 1000.0), "m", "Over this much one climate becomes the other", 1.0, 1)},
+          "size": num("Radius", 100.0, 0.0, 1e6, (1.0, 5000.0), "m", step=1.0, dec=1), "outline": text("Outline", "", '"x y; x y; x y" in meters', 400_000), "soft": num("Falloff", 50.0, 0.0, 1e6, (0.0, 1000.0), "m", "Over this much one climate becomes the other", 1.0, 1)},
           geos=(CLIMATE, Socket("map", "own_map")), outs=(CLIMATE,), category="plants", cls="terrain", summary="{kind} in a {shape}")  # fmt: skip
 def _climate_area(G, S, p, ctx):
     """Another climate in a part of the land. Areas blend into each other at their edges."""

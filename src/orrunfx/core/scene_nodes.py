@@ -225,7 +225,7 @@ def _table(G, S, p, ctx):
 
 @geo_node("file_shape", "Import Shape", options={"file": _FILE("A .ply, .stl or .obj file; #### stands for the frame's number"),
                                                  "up": (choice("Up Axis", ("z", "y"), help="y: turned so that it stands up here"), "z"),
-                                                 "scale": (num("Scale", 1.0, 1e-6, 1e6, (0.001, 10.0), help="0.001 for a file in millimetres").spec, 1.0)},
+                                                 "scale": (num("Scale", 1.0, 1e-6, 1e6, (0.001, 10.0), help="0.001 for a file in millimeters").spec, 1.0)},
           geos=(), category="geometry", cls="geometry", texts=("file",), summary="Reads a shape[, {file}]", time_dependent=True)  # fmt: skip
 def _shape(G, S, p, ctx):
     """Reads points and faces from a PLY, STL or OBJ file, with their colours, uv, normals, materials and the numbers they carry. An

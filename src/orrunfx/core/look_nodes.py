@@ -148,7 +148,7 @@ LOBES = ("matt", "glossy", "glass", "refraction", "metal", "translucent", "trans
 @look_node("look_lobe", "BSDF", {
     "colour": colour("Color"), "roughness": _unit("Roughness", 0.5, help="Of matt, glossy, glass, metal and sheen"), "ior": _ior(),
     "anisotropy": _unit("Anisotropy"), "tangent": free("vector"), "normal": _normal(),
-    "edge": colour("Edge Tint", (1.0, 1.0, 1.0), help="Metal: its colour near the edge"),
+    "edge": colour("Edge Tint", (1.0, 1.0, 1.0), help="Metal: its color near the edge"),
     "strength": num("Strength", 1.0, 0.0, soft=(0.0, 20.0), help="Of the glow"),
     "radius": colour("Radius", (1.0, 0.2, 0.1), help="Subsurface: how far red, green and blue go, times the scale"),
     "scale": num("Scale", 0.05, 0.0, soft=(0.0, 0.2), unit="m"),
@@ -196,7 +196,7 @@ def _mix(I, S, p, ctx):
 
 @look_node("look_volume", "Principled Volume", {
     "density": num("Density", 1.0, 0.0, soft=(0.0, 20.0), unit="1/m"), "colour": colour("Color", (0.5, 0.5, 0.5), help="How much of the light it scatters"),
-    "absorb": colour("Transmission Color", (0.0, 0.0, 0.0), help="The colour of the light that is left when it only absorbs"),
+    "absorb": colour("Transmission Color", (0.0, 0.0, 0.0), help="The color of the light that is left when it only absorbs"),
     "anisotropy": num("Anisotropy", 0.0, -0.99, 0.99, (-0.9, 0.9), help="Above 0 light keeps its way, as in smoke; below 0 it turns back"),
     "glow_colour": colour("Emission Color", (1.0, 1.0, 1.0)), "glow": num("Emission Strength", 0.0, 0.0, soft=(0.0, 10.0))}, summary="Density {density}")  # fmt: skip
 def _volume(I, S, p, ctx):
@@ -363,7 +363,7 @@ def _face(S, p, ctx):
             seen("sh_island", 1, 0.0))  # fmt: skip
 
 
-@value_node("look_object", "Object Info", outs=("place", "colour", "index", "random"), category="material", summary="The object's place, colour, random number")
+@value_node("look_object", "Object Info", outs=("place", "colour", "index", "random"), category="material", summary="The object's place, color, random number")
 def _object(S, p, ctx):
     """About the object as a whole: where it stands, its colour, its number, and a random number so that no two look the same."""
     return seen("obj_place", 3, 0.0, "vector"), seen("obj_colour", 3, 1.0, "colour"), seen("obj_index", 1, 0.0, "integer"), seen("obj_random", 1, 0.5)
@@ -427,7 +427,7 @@ def _ray(S, p, ctx):
 @value_node("look_light", "Shader to Color", {
     "normal": _normal(), "roughness": _unit("Roughness", 0.5), "light": whole("Light", -1, -1, 1000, (-1, 10), help="-1 is all lamps together, 0 the first"),
     "softness": _unit("Softness", 0.0, help="0: hard shadows, 1: as soft as the lamp's size makes them")},
-    {"kind": (choice("Type", ("matt", "glossy")), "matt")}, outs=("light", "shadow", "brightness"), category="material", summary="{kind} light as a colour")  # fmt: skip
+    {"kind": (choice("Type", ("matt", "glossy")), "matt")}, outs=("light", "shadow", "brightness"), category="material", summary="{kind} light as a color")  # fmt: skip
 def _light(S, p, ctx):
     """The light of the scene's lamps on this surface as a colour you can change: put it through a ramp and into a glow for cartoon
     and drawn looks. It is clean of noise, and sees lamps and the sun, not light from other surfaces."""

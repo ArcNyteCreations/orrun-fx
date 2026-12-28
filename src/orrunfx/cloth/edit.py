@@ -73,7 +73,7 @@ def _uv(value, what: str = "point") -> tuple[float, float]:
     try:
         u, v = (float(x) for x in value)
     except (TypeError, ValueError):
-        raise EditError(f"{what} must be two numbers (u, v) in metres, got {value!r:.60}") from None
+        raise EditError(f"{what} must be two numbers (u, v) in meters, got {value!r:.60}") from None
     if not (math.isfinite(u) and math.isfinite(v)):
         raise EditError(f"{what} must be finite")
     return u, v
@@ -211,7 +211,7 @@ def set_edge_length(garment, panel: str, edge: int, length: float, anchor: str =
     if anchor not in ("start", "end", "middle"):
         raise EditError('anchor is "start", "end" or "middle"')
     if not (isinstance(length, int | float) and math.isfinite(length) and length > 1e-4):
-        raise EditError("length must be a positive number of metres")
+        raise EditError("length must be a positive number of meters")
     old = edge_lengths(p)[edge]
     f = float(length) / max(old, 1e-12)
     a, b = np.asarray(p.outline[edge], float), np.asarray(p.outline[(edge + 1) % n], float)

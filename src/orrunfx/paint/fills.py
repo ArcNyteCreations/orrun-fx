@@ -169,7 +169,7 @@ def evaluate(samples, ch: str, spec: dict) -> tuple[np.ndarray, np.ndarray | Non
         img = _image(q["image"])
         scale = float(q.get("scale", 0.5))
         if not scale > 0:
-            raise ValueError("triplanar scale (metres a tile) must be above 0")
+            raise ValueError("triplanar scale (meters a tile) must be above 0")
         sharp = float(q.get("sharpness", 4.0))
         off = _vec(q.get("offset"), "offset", (0.0, 0.0, 0.0))
         w = np.abs(N) ** sharp

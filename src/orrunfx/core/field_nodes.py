@@ -91,14 +91,14 @@ _shape("field_cone", "Field Cone",
        "A capped cone or frustum along local Z.",
        summary="A cone from radius {bottom_radius} to {top_radius}, {height} tall")  # fmt: skip
 _shape("field_torus", "Field Torus",
-       {"major_radius": _len("Ring Radius", "From the centre to the middle of the tube"),
+       {"major_radius": _len("Ring Radius", "From the center to the middle of the tube"),
         "minor_radius": _len("Tube Radius", "Radius of the tube")},
        {"major_radius": 0.4, "minor_radius": 0.1},
        lambda p: {"kind": "torus", "major": float(p["major_radius"]), "minor": float(p["minor_radius"])},
        "A ring in the local XY plane.",
        summary="A ring of radius {major_radius}, tube {minor_radius}")  # fmt: skip
 _shape("field_capsule", "Field Capsule",
-       {"length": _len("Length", "Between the centres of the two round ends (local Z)", 0.0),
+       {"length": _len("Length", "Between the centers of the two round ends (local Z)", 0.0),
         "radius": _len("Radius", "Radius of the body and ends")},
        {"length": 0.6, "radius": 0.15},
        lambda p: {"kind": "capsule", "a": [0.0, 0.0, -0.5 * float(p["length"])],
@@ -198,7 +198,7 @@ def _unary(name, label, params, defaults, make, doc, summary=""):
 
 
 _unary("field_shell", "Field Shell",
-       {"thickness": _len("Thickness", "Wall thickness, centred on the surface", 1e-5, (0.0005, 0.05))},
+       {"thickness": _len("Thickness", "Wall thickness, centered on the surface", 1e-5, (0.0005, 0.05))},
        {"thickness": 0.01}, lambda p: {"kind": "shell", "thickness": float(p["thickness"])},
        "Hollows the solid into a wall of this thickness around its surface. Cut it open with a Field Boolean to "
        "see inside.",
@@ -300,7 +300,7 @@ def _curves(ctx, g: Geometry | None, closed_only=False) -> list[np.ndarray]:
               "plane": ParamSpec("Plane", choices=_PLANES,
                                  help="The plane the outline is drawn in. Extrude pushes along the third axis; revolve "
                                       "spins round the plane's second axis, with the first as the radius"),
-              "depth": _len("Depth", "Thickness of the extruded slab, centred on the plane"),
+              "depth": _len("Depth", "Thickness of the extruded slab, centered on the plane"),
               "corner_radius": _len("Corner Radius", "Rounds the slab's edges (extrude only)", 0.0, (0.0, 0.05)),
               "center": _CENTER, "rotation": _ROT},
       defaults={"mode": "extrude", "plane": "XY", "depth": 0.1, "corner_radius": 0.0, "center": (0.0, 0.0, 0.0),
@@ -345,7 +345,7 @@ def outline_points(text: str) -> np.ndarray:
 
     pts = np.asarray(json.loads(text or "[]"), np.float64)
     if pts.ndim != 2 or pts.shape[1] != 2 or not 3 <= len(pts) <= OUTLINE_MAX_POINTS or not np.isfinite(pts).all():
-        raise ValueError(f"a lasso outline is 3 to {OUTLINE_MAX_POINTS} points [[u, v], ...] in metres")
+        raise ValueError(f"a lasso outline is 3 to {OUTLINE_MAX_POINTS} points [[u, v], ...] in meters")
     return pts
 
 
@@ -380,10 +380,10 @@ def _slab(ctx, p):
                                  help="box: a rectangle; circle; ngon: a regular polygon; lasso: any drawn outline"),
               "size": ParamSpec("Size", "m", 1e-5, 10_000.0, 0.005, 2.0, 0.001, 4, vector=True,
                                 help="Width (local X) and height (local Y) of the box; the circle's and n-gon's "
-                                     "diameter is the width. Z is the thickness, centred on the drawing plane"),
+                                     "diameter is the width. Z is the thickness, centered on the drawing plane"),
               "sides": ParamSpec("Sides", "", 3, 256, 3, 16, 1, 0, integer=True, help="Corners of the n-gon"),
               "points": ParamSpec("Outline", text=True, max_len=200_000,
-                                  help="Lasso only: the drawn outline as [[u, v], ...] in metres, in local X and Y"),
+                                  help="Lasso only: the drawn outline as [[u, v], ...] in meters, in local X and Y"),
               "corner_radius": _len("Slab Rounding", "Rounds every edge of a plain slab (no corners, floor bevel, "
                                                      "wall, copies or mirror set)", 0.0, (0.0, 0.05)),
               "corner": _len("Corners", "Size of the outline's corners: a radius, or how far a flat cut goes back "
@@ -397,13 +397,13 @@ def _slab(ctx, p):
               "turn": ParamSpec("Rotation", "deg", -3600.0, 3600.0, -180.0, 180.0, 1.0, 2,
                                 help="Turns the outline in the drawing plane; copies and mirror keep the plane's axes"),
               "copies": ParamSpec("Copies", choices=("none", "line", "ring"),
-                                  help="line: a row, one step apart; ring: round a centre"),
+                                  help="line: a row, one step apart; ring: round a center"),
               "count": ParamSpec("Count", "", 1, 64, 1, 16, 1, 0, integer=True, help="How many, with the first one"),
               "step": ParamSpec("Step", **_V, help="Line: from one copy to the next, in the drawing plane"),
-              "ring_at": ParamSpec("Ring Center", **_V, help="Ring: its centre, from the outline's own"),
+              "ring_at": ParamSpec("Ring Center", **_V, help="Ring: its center, from the outline's own"),
               "mirror": ParamSpec("Mirror", choices=("none", "x", "y", "xy"),
                                   help="Adds the mirrored cutter across the mirror point, along these axes"),
-              "mirror_at": ParamSpec("Mirror Point", **_V, help="Where the mirror planes cross, from the outline's centre"),
+              "mirror_at": ParamSpec("Mirror Point", **_V, help="Where the mirror planes cross, from the outline's center"),
               "proud": _len("Extend Past Face", "How much of the thickness is on the outer side of the face it was "
                                                     "drawn on (kept so the cutter can be opened again)", 0.0, (0.0, 0.1)),
               "center": _CENTER, "rotation": _ROT},

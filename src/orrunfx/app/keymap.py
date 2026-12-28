@@ -244,7 +244,7 @@ KEYMAP: tuple[Key, ...] = (
     K("viewport.pose", "Ctrl+Shift+V", "Paste Pose Mirrored", "=", status="planned", owner="Animation"),
     K("viewport.paint", "F", "Brush Radius", "=", status="planned", owner="Paint", shadow=True),
     K("viewport.paint", "Shift+F", "Brush Strength", "=", status="planned", owner="Paint"),
-    K("viewport.paint", "S", "Sample Colour", "=", status="planned", owner="Paint", shadow=True),
+    K("viewport.paint", "S", "Sample Color", "=", status="planned", owner="Paint", shadow=True),
     K("viewport.paint", "[", "Smaller Brush", "", status="planned", owner="Paint", shadow=True),
     K("viewport.paint", "]", "Bigger Brush", "", status="planned", owner="Paint", shadow=True),
     K("viewport.groom", "F", "Brush Radius", "=", owner="Groom", shadow=True),

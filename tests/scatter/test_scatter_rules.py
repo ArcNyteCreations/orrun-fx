@@ -104,7 +104,7 @@ def test_camera_only_takes_away():
 
 
 def test_mistakes_are_said_plainly():
-    for bad, why in ((dict(colour=1), "no colour"), (dict(scale=(0, 1)), "above 0"), (dict(weights=(0,)), "weight"), (dict(density=1e9), "Lower the density")):
+    for bad, why in ((dict(colour=1), "no color"), (dict(scale=(0, 1)), "above 0"), (dict(weights=(0,)), "weight"), (dict(density=1e9), "Lower the density")):
         with pytest.raises(ScatterError, match=why):
             scatter(Ground(BOX), bad)
     assert Layer.of({"name": "a"}).name == "a"

@@ -35,7 +35,7 @@ WORDS = {
     "follow_curve": ("Follow Curve", "Turns with the curve"),
     "forward_axis": ("Forward Axis", "The side that goes first"),
     "curve_radius": ("Curve Radius", "Grows and shrinks with the curve's radius"),
-    "place_offset": ("Side, Along, Up", "How far from the curve it is, in metres"),
+    "place_offset": ("Side, Along, Up", "How far from the curve it is, in meters"),
     "damping": ("Damping", "0.05 swings for long, 1 doesn't swing"),
     "place": ("Location", "Its location trails"),
     "turn": ("Rotation", "Its rotation trails"),
@@ -48,7 +48,7 @@ WORDS = {
     "upper": ("To", "The most"),
     "lower_2": ("Turn From", "The least it turns, in degrees"),
     "upper_2": ("Turn To", "The most it turns, in degrees"),
-    "anchor": ("Joint At", "Where the joint is, in metres, as what it is attached to sees it"),
+    "anchor": ("Joint At", "Where the joint is, in meters, as what it is attached to sees it"),
     "axis": ("Axis", "The line it turns about or slides along, as what it is attached to sees it"),
 }
 BLENDER = {"target_z": "use_target_z", "clamp": "Curve.use_path_clamp", "fixed_position": "use_fixed_location", "follow_curve": "use_curve_follow",
@@ -75,7 +75,7 @@ def _prop(type_: str, key: str, moves: str = "") -> PropDef:
         return PropDef(key, word, "OBJECT", "Constraints", "bool", default, BLENDER.get(key, "none"), help=tip)
     fine = key in ("influence", "offset_factor", "damping")
     if metres:
-        word, tip, fine = {"value": ("Along", "How far along its line it is, in metres", True)}.get(key, (word, tip, True))
+        word, tip, fine = {"value": ("Along", "How far along its line it is, in meters", True)}.get(key, (word, tip, True))
     elif type_ == "joint" and moves == "ball":
         word, tip = {"value": ("Twist", "How far it has turned about its axis, in degrees"), "value_2": ("Lean", "How far it leans to one side, in degrees"),
                      "upper_2": ("Lean, Most", "The most it leans, in degrees")}.get(key, (word, tip))  # fmt: skip

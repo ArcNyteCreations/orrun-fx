@@ -231,7 +231,7 @@ def cable_length(p: dict) -> float:
               "wind": _num("Wind", "m/s", 0.0, 100.0, (0.0, 20.0), 0.1, 1, help="Leans it and swings it"),
               "wind_way": _num("Wind Direction", "°", -36000.0, 36000.0, (0.0, 360.0), 1.0, 1, help="Where it blows to, from +X towards +Y"),
               "gusts": _num("Gusts", "", 0.0, 1.0, (0.0, 1.0), help="How much the wind comes and goes: 0 leans it and holds it there"),
-              "weight": _num("Weight", "kg/m", 0.0, 1e5, (0.0, 5.0), help="Of a metre of it. 0: what its kind weighs"),
+              "weight": _num("Weight", "kg/m", 0.0, 1e5, (0.0, 5.0), help="Of a meter of it. 0: what its kind weighs"),
               "seed": _whole("Seed", 0, 1_000_000, (0, 100), "Another swing, so that two of them do not move as one")},
       defaults={"kind": "rope", "start": (-2.0, 0.0, 2.5), "end": (2.0, 0.0, 2.5), "start_on": "", "end_on": "", "by": "sag", "sag": 0.4, "length": 4.5,
                 "thickness": 0.02, "points": 64, "sides": 10, "link_length": 0.0, "link_width": 0.0, "wind": 0.0, "wind_way": 90.0, "gusts": 0.5,

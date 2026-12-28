@@ -217,7 +217,7 @@ def _motion_info(path: str, unit, up, prim: str = ""):
         raise ValueError(f"up: 'y', 'z' or 'auto', got {up!r}")
     u = _unit_of(clip, up) if unit == "auto" else float(unit)
     if not u > 0:
-        raise ValueError(f"unit: metres per file unit above 0 (0.01 for centimetres), got {unit!r}")
+        raise ValueError(f"unit: meters per file unit above 0 (0.01 for centimeters), got {unit!r}")
     if clip.frames.shape[0] / clip.fps > MAX_SECONDS:
         raise ValueError(f"the clip is longer than {MAX_SECONDS:g} s; cut it first")
     return clip.motion(unit=u, up=up), u, up, "", []
@@ -234,7 +234,7 @@ def _usd_motion(clip: UsdClip, unit, up):
         raise ValueError(f"up: 'y', 'z' or 'auto', got {up!r}")
     u = (clip.unit or _unit_of(clip, up)) if unit == "auto" else float(unit)
     if not u > 0:
-        raise ValueError(f"unit: metres per file unit above 0 (0.01 for centimetres), got {unit!r}")
+        raise ValueError(f"unit: meters per file unit above 0 (0.01 for centimeters), got {unit!r}")
     M = Y_UP if up == "y" else np.eye(3)
     m = Motion(list(clip.names), clip.parents, u * clip.rest_pos @ M.T, u * clip.positions @ M.T, clip.fps)
     return m, u, up, clip.skeleton, clip.skeletons
