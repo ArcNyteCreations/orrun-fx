@@ -11,10 +11,7 @@ from orrunfx.cloth.pattern import strip_mesh
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import Attachment, Hardware, Keyframe, Scene, Strap
-from orrunfx.solvers import cloth_zozo as Z
 
-HAVE_ZOZO = Z.available()[0]
-needs_zozo = pytest.mark.skipif(not HAVE_ZOZO, reason="ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
 
 
 def buckle(**kw):
@@ -32,13 +29,13 @@ def area(m):
 # -- shapes (run everywhere) ----------------------------------------------------------------------
 def test_a_prong_crosses_the_slot_and_leaves_room_beside_it():
     h = buckle()
-    v, f, t = Z.hardware_mesh(h)
+    v, f = H.hardware_mesh(h)
     edges = {}
     for tri in f:
         for a, b in ((tri[0], tri[1]), (tri[1], tri[2]), (tri[2], tri[0])):
             edges[(a, b)] = edges.get((a, b), 0) + 1
     assert all(n == 1 and edges.get((b, a)) == 1 for (a, b), n in edges.items())  # closed surface
-    vol = sum(abs(np.linalg.det(np.stack([v[a] - v[d], v[b] - v[d], v[c] - v[d]]))) / 6 for a, b, c, d in t)
+    vol = sum(np.dot(v[a], np.cross(v[b], v[c])) for a, b, c in f) / 6.0
     assert vol == pytest.approx(H.volume(h), rel=1e-9)
     assert H.volume(h) == pytest.approx(H.volume(buckle(prong=0.0)) + 0.004 * 2 * (0.01 - 0.005) * 0.006)
     (x0, _), (x1, _) = H.opening(h)
@@ -100,16 +97,7 @@ def test_engine_takes_keyed_hardware():
                         keys=[{"time": 0.5, "position": [0, 0.1, 1]}])  # fmt: skip
 
 
-def test_vbd_refuses_keyed_hardware():
-    pytest.importorskip("newton")
-    s = Scene()
-    s.settings.cloth_backend = "vbd"
-    s.hardware.append(Hardware("tongue", (0, 0, 1), (0.002, 0.02, 0.002), fixed=True, keys=[Keyframe(0.5, (0, 0.1, 1))]))
-    with pytest.raises(ValueError, match="zozo"):
-        Simulation(s)
-
-
-# -- holding and letting go (ZOZO) ---------------------------------------------------------------
+# -- holding and letting go ----------------------------------------------------------------------
 def hanging(latch: str) -> Scene:
     """A leather strap through a fixed buckle frame with a weight on its lower end and nothing above.
 
@@ -118,7 +106,6 @@ def hanging(latch: str) -> Scene:
     end at 0.3 to 0.4 s, out of the hole.
     """
     s = Scene()
-    s.settings.cloth_backend = "zozo"
     s.hardware.append(buckle(prong=0.004 if latch == "prong" else 0.0))
     at = 1.0 if latch == "prong" else 0.9
     holes = ((1.03 - at, 0.01),) if latch != "none" else ()
@@ -150,23 +137,74 @@ def weight_track(scene: Scene, seconds: float) -> np.ndarray:
         sim.close()
 
 
-@needs_zozo
-@pytest.mark.zozo
+@pytest.mark.usefixtures("vulkan")
 def test_without_a_latch_the_strap_slides_out():
     z = weight_track(hanging("none"), 0.5)
     assert z[-1] < 0.5
 
 
-@needs_zozo
-@pytest.mark.zozo
+@pytest.mark.usefixtures("vulkan")
 def test_a_prong_through_a_hole_holds_the_strap():
     z = weight_track(hanging("prong"), 1.5)
     assert np.abs(z - 0.79).max() < 0.01
 
 
-@needs_zozo
-@pytest.mark.zozo
+@pytest.mark.usefixtures("vulkan")
+def test_the_rim_of_a_small_hole_does_not_push_itself_apart():
+    """A 7 mm hole in 3 mm leather: the points on its rim lie 2.3 mm apart, closer than two layers may come. Taken for
+    contact, that threw a belt off its buckle's prong in the first substep."""
+    s = Scene()
+    s.settings.gravity = (0.0, 0.0, 0.0)
+    s.straps.append(Strap("strap", (0, 0, 1.0), (0, 0, 0.9), width=0.04, material="leather", across=(1, 0, 0),
+                          resolution=0.02, holes=((0.05, 0.007),)))  # fmt: skip
+    sim = Simulation(s)
+    try:
+        c = sim.solvers["cloth"]
+        x0 = c.positions("strap").copy()
+        sim.step(2)
+        assert np.linalg.norm(c.positions("strap") - x0, axis=1).max() < 1e-4
+    finally:
+        sim.close()
+
+
+@pytest.mark.usefixtures("vulkan")
 def test_a_tongue_swung_out_of_its_hole_lets_go():
     z = weight_track(hanging("tongue"), 2.0)
     assert np.abs(z[: int(0.3 * 24)] - 0.79).max() < 0.01  # held until the tongue moves
     assert z[-1] < 0.3  # then the strap slides out through the buckle and the weight falls
+
+
+def on_a_strap(**how) -> Scene:
+    s = Scene()
+    s.straps.append(Strap("strap", (0, 0, 1.0), (0, 0, 0.8), width=0.025, material="leather", across=(1, 0, 0),
+                          resolution=0.01))  # fmt: skip
+    s.attachments.append(Attachment("strap", "start", "world"))
+    s.hardware.append(Hardware("weight", (0, 0, 0.79), (0.02, 0.02, 0.01)))
+    s.attachments.append(Attachment("strap", "end", "weight", **how))
+    return s
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_weight_let_go_falls_free():
+    z = weight_track(on_a_strap(release=0.5), 0.75)
+    assert np.abs(z[:12] - 0.79).max() < 1e-3
+    assert z[-1] == pytest.approx(z[11] - 0.5 * 9.81 * 0.25**2, abs=0.02)
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_weight_on_springs_bobs_about_where_they_carry_it():
+    k = 100.0
+    s = on_a_strap(stiffness=k)
+    sim = Simulation(s)
+    try:
+        c = sim.solvers["cloth"]
+        n = len(c.select("strap", "end", 0.0))
+        z = []
+        for _ in range(36):
+            sim.step(1)
+            z.append(c.hardware_transform("weight")[2])
+        drop = float(c.model.body_mass.numpy()[c.body_of["weight"]]) * 9.81 / (n * k)
+    finally:
+        sim.close()
+    assert 0.79 - np.mean(z) == pytest.approx(drop, rel=0.25)
+    assert 0.79 - np.min(z) < 2.4 * drop

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Outfit gate: an outfit described in one sentence, drafted, sewn and worn, through MCP calls only.
 
-    python -m orrunfx.cloth.outfit_gate [--seconds 3.5] [--resolution 0.035] [--motion sway] [--backend zozo]
+    python -m orrunfx.cloth.outfit_gate [--seconds 3.5] [--resolution 0.035] [--motion sway]
 
 The description asks for a knee-length tunic with long sleeves, a belt with a
 brass buckle carrying a pouch, a knife and a canteen, and a cloak. Prints each
@@ -25,15 +25,13 @@ DESCRIPTION = ("a knee-length linen tunic with long sleeves, a leather belt with
 NAME = "kestrel"
 
 
-async def run_gate(seconds: float = 3.5, resolution: float = 0.035, motion: str = "sway", backend: str | None = None,
-                   device: str | None = None, description: str = DESCRIPTION):  # fmt: skip
+async def run_gate(seconds: float = 3.5, resolution: float = 0.035, motion: str = "sway", device: str | None = None,
+                   description: str = DESCRIPTION):  # fmt: skip
     from ..mcp.server import create_server
 
     server = create_server()
     t0 = time.time()
     await _call(server, "new_scene", {"params": {"device": device}} if device else {})
-    if backend:
-        await _call(server, "set_settings", {"params": {"cloth_backend": backend}})
     dressed = await _call(server, "dress", {"description": description, "name": NAME, "motion": motion, "resolution": resolution})
     frames = int(round(seconds * 24))
     track, stats = [], None
@@ -131,12 +129,11 @@ def main(argv=None) -> int:
     ap.add_argument("--seconds", type=float, default=3.5)
     ap.add_argument("--resolution", type=float, default=0.035)
     ap.add_argument("--motion", default="sway", choices=("still", "sway"))
-    ap.add_argument("--backend", default=None, help="cloth backend: auto (default), zozo or vbd")
     ap.add_argument("--device", default=None)
     a = ap.parse_args(argv)
-    engine, dressed, stats, track, elapsed = asyncio.run(run_gate(a.seconds, a.resolution, a.motion, a.backend, a.device))
+    engine, dressed, stats, track, elapsed = asyncio.run(run_gate(a.seconds, a.resolution, a.motion, a.device))
     n = len(engine.sim.solvers["cloth"].positions())
-    print(f"device {stats['device']}, cloth backend {stats['cloth']['backend']}, {n} points, {a.seconds:g} s simulated in {elapsed:.1f} s")
+    print(f"device {stats['device']}, {n} points, {a.seconds:g} s simulated in {elapsed:.1f} s")
     print(f"described: {DESCRIPTION!r}")
     ok = True
     for name, passed, detail in check(engine, dressed, stats, track):

@@ -14,7 +14,7 @@ from ..coupling import sim_scene
 from ..coupling.coupler import Coupler, CouplingRule
 from . import determinism
 from ..coupling.scheduler import Scheduler
-from ..scene.scene import AnimatedBox, Scene
+from ..scene.scene import Scene
 
 log = logging.getLogger(__name__)
 
@@ -55,56 +55,7 @@ def nonfinite_count(arrays) -> int:
     return host + sum(int(b.numpy()[0]) for b in bad.values())
 
 
-def resolve_cloth_backend(scene: Scene, requested: str | None = None, preview: bool = False) -> str:
-    """The cloth backend to use: the request, else the scene's setting. "auto" picks NeDO for a preview (the app's
-    live view in fast runs) of soft garments when it is installed and on a CUDA GPU, else ZOZO where it fits, else
-    VBD. Film frames and caches (repeatable runs, bakes: ``preview`` False) never get NeDO."""
-    backend = requested or scene.settings.cloth_backend
-    if backend != "auto":
-        return backend
-    if preview and not scene.settings.repeatable and default_device(scene.settings.device).startswith("cuda"):
-        from ..solvers import cloth_nedo
-
-        if cloth_nedo.available()[0] and cloth_nedo.scene_refusal(scene) is None:
-            return "nedo"
-    from ..solvers.cloth_zozo import available
-
-    if any(r["target"] == "cloth" and r.get("mode") == "field" for r in scene.coupling):
-        return "vbd"  # gas and wind blowing on cloth: the VBD backend samples them (ZOZO does not yet)
-    field_rules = [r for r in scene.coupling if r["source"] == "field"]
-    if getattr(scene, "field_colliders", None) and (not field_rules or any(r["target"] == "cloth" for r in field_rules)):
-        return "vbd"  # field parts as colliders (FS4): the VBD backend reads them (ZOZO does not yet)
-    if any(r["source"] == "cloth" and r["target"] == "hair" and r.get("mode", "lagged") == "lagged"
-           for r in scene.coupling):
-        return "vbd"  # hair pushing back on cloth (a hood resting on the hair): ZOZO would keep it one way (#365)
-    from ..coupling.forces import feels
-
-    if any(f.cloth and feels(f, [*scene.garments, *scene.straps]) for f in getattr(scene, "forces", ())):
-        return "vbd"  # wind from force objects (docs/FORCES.md), which ZOZO does not take
-    sources = {r["source"] for r in scene.coupling if r["target"] == "cloth"}
-    two_way = any(o.solver in sources and not isinstance(o, AnimatedBox) for o in scene.colliders())
-    return "zozo" if available()[0] and not two_way else "vbd"
-
-
 TINY_BOX = 0.01  # half extent [m] below which rigid boxes keep the full substep count
-
-
-def _cloth_solver(backend: str, substeps: int):
-    if backend == "zozo":
-        from ..solvers.cloth_zozo import ZozoClothSolver
-
-        return ZozoClothSolver(substeps=substeps)
-    if backend == "unified":
-        from ..solvers.cloth_unified import SUBSTEPS, UnifiedClothSolver
-
-        return UnifiedClothSolver(substeps=min(substeps, SUBSTEPS))
-    if backend == "nedo":  # VBD takes over inside it for whatever NeDO cannot solve
-        from ..solvers.cloth_nedo import NedoClothSolver
-
-        return NedoClothSolver(substeps=substeps)
-    from ..solvers.cloth_vbd import ClothSolver
-
-    return ClothSolver(substeps=substeps, backend=backend)
 
 
 def _rigid_solver(substeps: int):
@@ -117,33 +68,6 @@ def _rigid_solver(substeps: int):
 
 
 class Simulation:
-    def _build_auto_nedo(self, s, scene: Scene, substeps: int):
-        """Build the NeDO cloth "auto" picked; if the scene turns out to need something NeDO lacks (a moving body
-        for ZOZO, a collider NeDO cannot take), build what "auto" picks without NeDO instead (ZOZO or VBD)."""
-        try:
-            s.build(scene, self.device)
-            if s.fallback is None:
-                return s
-        except (ValueError, TypeError, NotImplementedError):
-            pass
-        s.close()
-        other = _cloth_solver(resolve_cloth_backend(scene, "auto", preview=False), substeps)
-        other.build(scene, self.device)
-        return other
-
-    def _build_auto_unified(self, s, scene: Scene, substeps: int):
-        """Build the unified cloth "auto" picked; if its build finds something it can't take yet (a collider kind,
-        a body mesh), VBD takes the scene."""
-        try:
-            s.build(scene, self.device)
-            return s
-        except (ValueError, TypeError, NotImplementedError) as exc:
-            s.close()
-            self.cloth_plan.notes.append(f"unified solver could not build ({exc}); VBD took the cloth")
-        other = _cloth_solver("vbd", substeps)
-        other.build(scene, self.device)
-        return other
-
     def __init__(
         self,
         scene: Scene,
@@ -151,19 +75,14 @@ class Simulation:
         sync_steps: int | None = None,
         rigid_substeps: int | None = 24,
         cloth_substeps: int = 48,
-        cloth_backend: str | None = None,
-        preview: bool = False,
     ):
-        """``preview``: a live view while working (the app), where "auto" may pick the fast NeDO cloth backend;
-        False for film frames, caches and tests (see ``resolve_cloth_backend``)."""
         self.scene = scene
         if scene.garments or scene.straps:
-            from ..cloth.groups import with_blades
+            from ..coupling.blades import with_blades
 
             scene = with_blades(scene)
         self.device = default_device(scene.settings.device)
         solvers = {}
-        auto_nedo = auto_unified = False
         if scene.animated_boxes:
             from ..solvers.animated import AnimatedSolver
 
@@ -178,21 +97,9 @@ class Simulation:
                 rs = max(rs, substeps)
             solvers["rigid"] = _rigid_solver(rs)
         if scene.garments or scene.straps or scene.hardware:
-            from ..cloth.groups import plan as cloth_plan
+            from ..solvers.cloth_unified import SUBSTEPS, UnifiedClothSolver
 
-            cplan = cloth_plan(scene, cloth_backend, preview)
-            if len(cplan.backends) > 1:  # contact groups on different solvers behind the one name "cloth"
-                from ..solvers.cloth_groups import ClothGroups
-
-                parts = {b: _cloth_solver(b, cloth_substeps) for b in cplan.backends}
-                solvers["cloth"] = ClothGroups(cplan, parts)
-            else:
-                cloth_backend = cplan.backends[0]
-                # "auto" chose NeDO: if the build shows it cannot run this scene after all, auto chooses again without it
-                auto_nedo = cloth_backend == "nedo" and not any(g.pinned for g in cplan.groups)
-                auto_unified = cloth_backend == "unified" and not any(g.pinned == "unified" for g in cplan.groups)
-                solvers["cloth"] = _cloth_solver(cloth_backend, cloth_substeps)
-            self.cloth_plan = cplan
+            solvers["cloth"] = UnifiedClothSolver(substeps=min(cloth_substeps, SUBSTEPS))
         if getattr(scene, "characters", None):
             from ..solvers.character import CharacterSolver
 
@@ -250,19 +157,12 @@ class Simulation:
         if force_objects.wanted(scene, solvers):
             solvers["force"] = force_objects.ForceSolver()
         determinism.use(scene.settings.repeatable)  # after the solver modules are imported, before they build
-        for name, s in list(solvers.items()):
-            if name == "cloth" and auto_nedo:
-                solvers[name] = self._build_auto_nedo(s, scene, cloth_substeps)
-            elif name == "cloth" and auto_unified:
-                solvers[name] = self._build_auto_unified(s, scene, cloth_substeps)
-            else:
-                s.build(crack_dust.with_domain(scene) if name == "gas" else scene, self.device)
+        for name, s in solvers.items():
+            s.build(crack_dust.with_domain(scene) if name == "gas" else scene, self.device)
         rules = [CouplingRule.from_dict(r) for r in scene.coupling if r["source"] in solvers and r["target"] in solvers]
         if any(r.source == "character" and r.target == "cloth" for r in rules):
-            cloth = solvers["cloth"]
-            for part in getattr(cloth, "parts", {"": cloth}).values():
-                if hasattr(part, "press_on"):  # the cloth meets skins that move, frame by frame
-                    part.press_on(solvers["character"])
+            cloth: Any = solvers["cloth"]
+            cloth.press_on(solvers["character"])  # the cloth meets skins that move, frame by frame
         if any(c.tier == "tissue" for c in scene.characters):
             flesh: Any = solvers["character"]
             flesh.touch([solvers[k] for k in ("rigid", "anim") if k in solvers])
@@ -292,7 +192,7 @@ class Simulation:
         if "field" in solvers and not any(r.source == "field" for r in rules):
             # field parts are walls for liquid, smoke and cloth unless the scene says otherwise (FS4)
             for dst in ("gas", "cloth"):
-                if dst in solvers and not (dst == "cloth" and type(solvers[dst]).__name__ == "ZozoClothSolver"):
+                if dst in solvers:
                     rules.append(CouplingRule.from_dict({"source": "field", "target": dst, "mode": "one_way"}))
         if "mpm" in solvers:
             from ..solvers.mpm import default_rules
@@ -356,7 +256,8 @@ class Simulation:
         return self.activity.set_views(view_projs, lookahead, always, policies)
 
     def close(self) -> None:
-        """Release solver resources held outside Python (e.g. a ZOZO solver process)."""
+        """Release solver resources held outside Python."""
+        self.closed = True
         for s in self.solvers.values():
             if hasattr(s, "close"):
                 s.close()

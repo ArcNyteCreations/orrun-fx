@@ -6,12 +6,12 @@ How Orrastra keeps up as the technology under it changes, without breaking artis
 
 | Layer | What we use now | What is likely to change | How we stay ready |
 | --- | --- | --- | --- |
-| GPU compute | NVIDIA Warp, Newton | New Warp and Newton releases every few weeks; new RTX generations | Solvers sit behind the coupler's solver interface, so one solver can be swapped without touching the others. Warp is pinned per release and tested on the 4090 nightly |
+| GPU compute | Slang on Vulkan, NVIDIA Warp for what has not moved yet | New Slang and Warp releases every few weeks; new RTX generations | Solvers sit behind the coupler's solver interface, so one solver can be swapped without touching the others. Warp is pinned per release and tested on the 4090 nightly |
 | Viewport (default is now Vulkan; the OpenGL one is the fallback, still to remove) | OpenGL through PyOpenGL | Houdini 22 removed OpenGL and Blender 5.3 made Vulkan the default; OpenGL drivers will get less care | All drawing goes through one viewport backend interface. Before 1.0 a Vulkan backend (Slang shaders, as ARCHITECTURE.md plans) runs next to OpenGL. OpenGL stays as the fallback for one LTS cycle after Vulkan becomes the default |
 | UI toolkit | Qt 6 (PySide6) | Qt minor releases twice a year | Pin the PySide6 version in each installer; move up once per minor release after the UI monkey and screenshot tests pass |
-| Python | 3.12 and 3.13 | A new CPython every October | Support the two newest CPython versions that Warp, Newton and PySide6 all support. The installer embeds one |
+| Python | 3.12 and 3.13 | A new CPython every October | Support the two newest CPython versions that Warp, Slang and PySide6 all support. The installer embeds one |
 | Scene data | OpenUSD (usd-core), our `.orrun` files | USD releases each quarter; new schemas (Gaussian splats arrived in 26.03) | Write standard USD schemas where they exist and keep our own attributes namespaced, so new USD versions read old caches |
-| Solvers | ZOZO (our own build), VBD, FLIP water, XPBD | Better published methods each year (SIGGRAPH, papers with code) | A new solver joins as an extra backend next to the old one, must pass every gate shot the old one passes, and becomes the default only when it is better on those shots |
+| Solvers | Our own: cloth and flesh, rigid, FLIP water, gas, MPM, hair | Better published methods each year (SIGGRAPH, papers with code) | A new solver is built and compared next to the old one on every gate shot, and replaces it: the old one leaves in the same change |
 | AI models | Third-party models listed in `components.toml`, then our own small models | Better open models every few months; licences change | See "Models" below |
 | Agent protocol | MCP 2.x | The MCP spec keeps growing (images, streaming, tasks) | The server reports its version; tools are added, never silently changed (see "Promises") |
 
@@ -39,7 +39,7 @@ These are the rules that let people trust a 1.0.
 Every AI feature is a task (paint skin, background voice, voice conversion, neural cloth, upres) behind one interface, never tied to one model.
 
 - **Swap rule:** a new model replaces the current one only when it beats it on that task's gate set (the same images, lines or drapes, scored the same way) and its licence passes our check (free, commercial use, redistribution if we bundle it).
-- **Our own models are re-trainable:** the data generators (for example the ZOZO drape generator for neural cloth), training recipes and evaluation sets live in the repo, so when a better architecture or GPU arrives we retrain instead of starting over. Weights ship through `components.toml` like any other component.
+- **Our own models are re-trainable:** the data generators (for example the drape generator for neural cloth), training recipes and evaluation sets live in the repo, so when a better architecture or GPU arrives we retrain instead of starting over. Weights ship through `components.toml` like any other component.
 - **Third-party models leave when we can replace them:** each one in `components.toml` notes which own-model step would remove it.
 - **AI stays optional:** by default the AI helps with setup, checks and busywork; generating whole models or garments is there when asked, never forced.
 

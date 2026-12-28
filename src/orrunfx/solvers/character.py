@@ -13,7 +13,7 @@ Colliders (phase M3): the simulated skin, as one Warp mesh refit every frame, is
 :class:`MeshColliders` for water (rule character -> liquid, one way). Rigid bodies couple the other
 way round (rule rigid -> character, lagged): the character takes their boxes and hands back contact
 forces from the skin, so a box can land and rest on a shoulder. Cloth reads the character's posed skin
-through :func:`character_frames` (ZOZO: the whole shot, deforming; VBD: a character that holds still).
+through :func:`character_frames`.
 """
 
 from __future__ import annotations
@@ -138,16 +138,21 @@ def live_head(c: Character, t: float, euler: dict, points: np.ndarray, root=None
 
 def worn_pose(c: Character, euler: dict, t: float, made=None, root=None) -> dict:
     """The pose ``euler`` of time ``t`` as it is drawn: with the breath on it, and as the character can take it in its armor
-    (``made``, when it is at hand), with the arms clear of the breastplate; then its bone constraints. ``root`` as in ``live_head``."""
+    (``made``, when it is at hand), with the arms clear of the breastplate, and of the body as sewn clothes need it
+    (character/clothed_arms.py); then its bone constraints. ``root`` as in ``live_head``."""
     from ..character import breath, constraints, drivers
 
     euler = drivers.turned(c, euler, t, root)
     if breath.settings(c):
         euler = breath.posed(c, load_character(c), euler, t)
     if c.armor:
-        from ..character.armory import with_room
+        from ..character.armory import with_room as beside_plates
 
-        euler = with_room(c.package, c.armor, c.outfit, load_character(c), euler, made)
+        euler = beside_plates(c.package, c.armor, c.outfit, load_character(c), euler, made)
+    if c.arm_room:
+        from ..character.clothed_arms import with_room
+
+        euler = with_room(c.package, load_character(c), euler, c.arm_room)
     return constraints.held(c, load_character(c), euler, t, root) if constraints.works(c) else euler
 
 
@@ -1180,7 +1185,7 @@ def skin_moves(c: Character) -> bool:
 
 def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
     """A character's simulated skin through its whole shot, for cloth that needs the body ahead of time
-    (ZOZO takes moving colliders as keyframes): (times (K,), frames (K, V, 3), triangles (T, 3), friction).
+    : (times (K,), frames (K, V, 3), triangles (T, 3), friction).
     Runs from 0 to the last key plus ``after`` seconds (the skin settling); one frame if it never moves. A shot has no end of its
     own, so a breath is followed for ``BREATHED`` seconds, or as long as the keys go."""
     import copy

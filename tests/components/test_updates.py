@@ -82,7 +82,7 @@ def test_bundled_copies_are_left_to_the_installer(tool, home, tmp_path, monkeypa
 
 def test_pinned_versions():
     m = manifest.load()
-    assert store.pinned_version(m.get("zozo")) == m.get("zozo").tag  # pinned with its hashes (review 2026-12-13)
+    assert store.pinned_version(replace(m.get("uv"), tag="0.9.1")) == "0.9.1"
     assert store.pinned_version(m.get("uv")) is None  # follows the newest release
     assert store.pinned_version(m.get("steam-audio")) == "4.8.1"
 

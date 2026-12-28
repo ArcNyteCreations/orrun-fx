@@ -634,14 +634,14 @@ def test_retried_pod_workflows_rerun_whole(path):
         assert data["name"] in d.RERUN_WHOLE, path.name
 
 
-def test_pr_only_runs_audio_zozo_blender_when_their_code_changes():
+def test_pr_only_runs_audio_and_blender_when_their_code_changes():
     data = yaml.safe_load((ROOT / ".github/workflows/tests.yml").read_text(encoding="utf-8"))
     jobs = data["jobs"]
-    for job, key in (("audio", "audio"), ("zozo", "zozo"), ("blender", "blender")):
+    for job, key in (("audio", "audio"), ("blender", "blender")):
         assert f"needs.where.outputs.{key} == 'true'" in jobs[job]["if"]
         assert key in jobs["where"]["outputs"]
     files = next(s for s in jobs["where"]["steps"] if s.get("id") == "files")["run"]
-    assert "audio=true\\nzozo=true\\nblender=true" in files  # pushes and the nightly run everything
+    assert "audio=true\\nblender=true" in files  # pushes and the nightly run everything
 
 
 def test_the_watchdog_leaves_nightly_runs_alone():

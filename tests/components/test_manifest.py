@@ -28,7 +28,7 @@ path = "x.bin"
 
 def test_shipped_manifest_is_valid():
     m = manifest.load()
-    assert {"zozo", "steam-audio"} <= {c.id for c in m}
+    assert {"uv", "steam-audio"} <= {c.id for c in m}
     for c in m:
         assert c.size > 0, c.id
         assert not c.bundle or c.redistribute, c.id

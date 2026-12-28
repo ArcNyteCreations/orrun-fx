@@ -64,6 +64,7 @@ def test_feathers_become_ribbons(tmp_path):
     assert w[:, 0].max() < 1e-6 and w.max() == pytest.approx(KINDS["feather"].width, rel=0.05)  # bare quill
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_simulated_groom_writes_time_samples(tmp_path):
     e = _engine(sim=True, count=100)
     res = e.export_hair("sim", str(tmp_path / "s.usda"), start=0, end=3)

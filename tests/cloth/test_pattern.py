@@ -184,3 +184,18 @@ def test_panel_curves_survive_save_and_load():
 
     p = Panel("front", [(0, 0), (1, 0), (1, 1), (0, 1)], curves=[(2, 0.7, 0.8, 0.3, 0.8)])
     assert panel_from_dict({**p.__dict__, "curves": [[2, 0.7, 0.8, 0.3, 0.8]]}) == p
+
+
+def test_no_triangle_without_area_along_a_slanted_edge():
+    """Points on a slanted straight edge are in line only to rounding: a triangle laid on three of them has no shape to rest in."""
+    from orrunfx.cloth.pattern import build_garment
+    from orrunfx.scene.scene import Garment, Panel
+
+    for turn in np.radians([7.0, 28.0, 41.5, 62.0]):
+        rays = [(1.7 * np.cos(a), 1.7 * np.sin(a)) for a in np.linspace(-turn, np.pi + turn, 25)]
+        g = Garment("cape", panels=[Panel("cape", [*rays, (-0.12, 0.02), (0.12, 0.02)])], resolution=0.035)
+        gm = build_garment(g.panels, [], g.resolution)
+        x = np.asarray(gm.rest)[:, :2][np.asarray(gm.triangles)]
+        a, b = x[:, 1] - x[:, 0], x[:, 2] - x[:, 0]
+        area, long = a[:, 0] * b[:, 1] - a[:, 1] * b[:, 0], np.maximum((a * a).sum(1), (b * b).sum(1))
+        assert (area / long).min() > 0.02

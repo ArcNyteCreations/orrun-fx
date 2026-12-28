@@ -201,6 +201,33 @@ def _inscribed(loop: np.ndarray, centre: np.ndarray) -> tuple[float, float]:
     return float(ax * lo), float(ay * lo)
 
 
+def _straight_hand(path: np.ndarray, wrist: float, points: np.ndarray, H: float) -> np.ndarray:
+    """An arm's line with the part past the wrist drawn straight on through the hand. Cuts through a hand wander from thumb to
+    fingers, and a sleeve rolled round them would tilt into the hand. The reach there is how far the hand stands out from the line."""
+    arm = path[path[:, 0] <= wrist]
+    low = arm[arm[:, 0] >= wrist - 0.05 * H]
+    if len(low) < 2:
+        return path
+    d = low[-1, 1:4] - low[0, 1:4]
+    d /= np.linalg.norm(d)
+    end = arm[-1]
+    off = points - end[1:4]
+    t = off @ d
+    hand = off[(t > 0.01 * H) & (t < 0.06 * H) & (np.linalg.norm(off - t[:, None] * d, axis=1) < 0.055 * H)]
+    if not len(hand):  # a figure whose arms end at the wrist
+        return path
+    d = 0.5 * (hand.min(axis=0) + hand.max(axis=0))  # straight on, through the middle of the hand
+    d /= np.linalg.norm(d)
+    t = off @ d
+    out = np.linalg.norm(off - t[:, None] * d, axis=1)
+    step = 0.006 * H
+    rows = []
+    for a in np.arange(step, 0.13 * H, step):
+        by = out[(np.abs(t - a) < step) & (out < 0.055 * H)]
+        rows.append([end[0] + a, *(end[1:4] + a * d), float(by.max()) if len(by) else (rows[-1][4] if rows else end[4])])
+    return np.vstack([arm, rows])
+
+
 def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
     """A mannequin frame (cloth/outfit.Frame) read off a real body mesh, for drafting and placing garments.
 
@@ -383,8 +410,7 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
             if far.any():
                 thin = far & (g <= 1.03 * g[far].min())
                 arm_len = float(along[1:][thin].max())
-    if "l" not in paths:
-        paths = {}
+    paths = {n: _straight_hand(q, arm_len, points, H) for n, q in paths.items()} if "l" in paths else {}
     joints, dirs, parts = {}, {}, []
     for part, zlo, zhi in (("torso", z_chest, z_arm), ("waist", z_hip, z_chest), ("pelvis", z_crotch, z_hip)):
         hx, hy = anchor[part]
@@ -404,6 +430,7 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
 
     # the body's reach from its axis at each height (arms left out): what start poses must clear
     rad = np.zeros(len(zs_grid))
+    rad_trunk = np.zeros(len(zs_grid))
     for i, (z, loops) in enumerate(zip(zs_grid, cuts, strict=True)):
         keep = []
         t = max(loops, key=tape) if loops else None
@@ -414,6 +441,9 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
                 keep.append(lp)
         if keep:
             rad[i] = max(float(np.linalg.norm(lp - axis, axis=1).max()) for lp in keep)
+            p = np.concatenate(keep) - axis  # (over the armpits the cut runs out into the arms)
+            p = p[np.abs(p[:, 0]) <= torso[0]] if z > lv["armpits"] - 0.02 else p
+            rad_trunk[i] = float(np.linalg.norm(p, axis=1).max()) if len(p) else 0.0
 
     # the head, for laying out a hood around it: its bounding box (used for layout only, not built)
     head = points[points[:, 2] > neck_top]
@@ -423,7 +453,7 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
 
     class MeshFrame(Frame):
         layout_only = ("head",)
-        crotch_blend = (-0.035, 0.0)
+        crotch_blends = ((-0.035, 0.0), (-0.035, 0.03), (-0.02, 0.005), (-0.005, 0.002))
 
         def waist_quarter(self, o, sx, sy, z):  # the body's own cut (its hull, so a navel is bridged)
             lp = torso_loop(z)
@@ -448,8 +478,49 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
             q[0, 0], q[-1, 1] = 0.0, 0.0
             return q + axis - (cx, cy)
 
+        def girth(self, z):
+            if z < z_crotch:  # round both legs, as a skirt goes
+                both = [lp for lp in at(z) if abs(lp.mean(axis=0)[0] - cx) < 0.25]
+                lp = np.concatenate(both) if both else None
+            else:
+                lp = torso_loop(z)
+            return tape(lp) if lp is not None else 0.0
+
+        def leg_girth(self, z):
+            lp = leg_loop(float(np.clip(z, z0 + 0.02, z_crotch - 0.01)))
+            return tape(lp) if lp is not None else 0.0
+
+        def over_shoulder(self, x):  # a tape pulled tight over the chest or the shoulder blade down to the waist, whichever is longer
+            from scipy.spatial import ConvexHull
+
+            off, high, most = np.abs(points[:, 0] - cx), points[:, 2], 0.0
+            strip = (np.abs(off - x) < 0.012) & (high >= self.z_waist) & (high < self.z_shoulder + 0.035 * H)
+            waist_ = (np.abs(high - self.z_waist) < 0.012) & (off < x + 0.012)
+            if strip.sum() < 10 or not waist_.any():
+                return None
+            for sy in (-1.0, 1.0):
+                p = np.column_stack([(points[strip, 1] - cy) * sy, high[strip]])
+                top = p[np.argmax(p[:, 1])]
+                low = np.array([((points[waist_, 1] - cy) * sy).max(), self.z_waist])
+                behind = min(top[0], low[0]) - 1.0
+                p = np.vstack([p[p[:, 0] >= top[0]], top, low, [behind, self.z_waist], [behind, top[1]]])
+                line = p[ConvexHull(p).vertices]
+                line = line[line[:, 0] > behind + 0.5]
+                line = line[np.argsort(-line[:, 1])]
+                most = max(most, float(np.linalg.norm(np.diff(line, axis=0), axis=1).sum()))
+            return most
+
         def arm_path(self, side):
             return paths.get(side)
+
+        def neck_base(self):
+            lp = torso_loop(self.z_shoulder + 0.0115 * H)
+            return float(np.abs(lp[:, 0] - cx).max()) if lp is not None else None
+
+        def shoulder_top(self, x):
+            near = (np.abs(np.abs(points[:, 0] - cx) - x) < 0.012) & (np.abs(points[:, 1] - cy) < 0.6 * self.torso[1] + 0.03)
+            near &= (points[:, 2] > self.z_chest) & (points[:, 2] < self.z_shoulder + 0.03 * H)  # not the jaw
+            return float(np.percentile(points[near, 2], 98)) if near.sum() > 3 else None
 
         def arm_reach(self, side, t0, t1):  # the arm's cuts down to the hand: an elbow may bend away from the line
             if side in paths:  # along the arm's own line: its thickness there
@@ -475,6 +546,9 @@ def mesh_frame(points: np.ndarray, triangles: np.ndarray, step: float = 0.01):
 
         def body_radius(self, z):
             return np.interp(np.asarray(z, float), zs_grid, rad, left=0.0, right=0.0)
+
+        def trunk_radius(self, z):
+            return np.interp(np.asarray(z, float), zs_grid, rad_trunk, left=0.0, right=0.0)
 
     # garments are laid on superellipses (power 4) around the mannequin's boxes, 2**0.25 past the box:
     # the frame's boxes are the ones whose superellipse is the body's own reach

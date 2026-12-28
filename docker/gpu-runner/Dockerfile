@@ -58,4 +58,4 @@ PY
 RUN cat /tmp/req/req.txt \
     && /opt/venv/bin/pip install -q --no-cache-dir -r /tmp/req/req.txt \
     && rm -rf /tmp/req \
-    && /opt/venv/bin/python -c "import warp, newton, pxr; print('warp', warp.__version__)"
+    && /opt/venv/bin/python -c "import warp, pxr; print('warp', warp.__version__)"

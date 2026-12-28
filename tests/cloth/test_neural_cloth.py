@@ -77,9 +77,9 @@ def test_overlapping_boxes_keep_only_the_outer_skin():
 
 
 def test_mesh_body_normals_point_out_of_a_closed_mesh():
-    from orrunfx.solvers.cloth_zozo import box_mesh
+    from orrunfx.cloth.hardware import box_mesh
 
-    v, f, _ = box_mesh((0.1, 0.1, 0.1))
+    v, f = box_mesh((0.1, 0.1, 0.1))
     body = BodyCloud.from_mesh(v, f)
     assert (np.einsum("ij,ij->i", body.points, body.normals) > 0).all()
 
@@ -232,23 +232,10 @@ def test_cli_info_reports_the_weights(tmp_path, capsys):
 
 
 # -- real simulations ------------------------------------------------------------------------------
-@pytest.mark.slow
-def test_a_vbd_simulation_becomes_a_sample():
-    spec = {**SKIRT, "resolution": 0.08}
-    s = D.simulate(spec, backend="vbd", seconds=0.25, steps=2)
-    assert s.snapshots.shape == (2, s.graph.n, 3) and np.isfinite(s.snapshots).all()
-    assert s.info["start_offset"] < 1e-6  # the solver starts from the same layout the network is given
-    assert s.times.tolist() == pytest.approx([3 / 24, 6 / 24])
-
-
-@pytest.mark.zozo
-def test_a_zozo_simulation_becomes_a_sample(tmp_path):
-    from orrunfx.solvers import cloth_zozo as Z
-
-    if not Z.available()[0]:
-        pytest.skip("ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
-    rep = D.generate(str(tmp_path), 0, 1, seed=0, backend="zozo", seconds=1.0, steps=4)
+@pytest.mark.usefixtures("vulkan")
+def test_a_simulation_becomes_a_sample(tmp_path):
+    rep = D.generate(str(tmp_path), 0, 1, seed=0, seconds=1.0, steps=4)
     assert rep["made"] == 1, rep
     s = D.Sample.load(D.sample_path(str(tmp_path), 0))
     assert np.isfinite(s.snapshots).all() and s.info["start_offset"] < 1e-4
-    assert D.generate(str(tmp_path), 0, 1, seed=0, backend="zozo")["skipped"] == 1
+    assert D.generate(str(tmp_path), 0, 1, seed=0)["skipped"] == 1

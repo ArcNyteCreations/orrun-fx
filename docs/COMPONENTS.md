@@ -11,7 +11,7 @@ else reads that list:
   ("Download the cloth solver and other tools now"). Each tool gets its own progress bar with percent,
   speed and time left, and the footer shows the total. Up to three download at once.
 - **`orrunfx-components`** does the same from a terminal (`list`, `install`, `uninstall`, `check-links`).
-- **The app** points its solvers at whatever is installed when it starts (it sets `ORRUNFX_ZOZO_ROOT`,
+- **The app** points its solvers at whatever is installed when it starts (it sets `ORRUNFX_BLENDER`,
   `ORRUNFX_STEAMAUDIO_HOME` and so on, unless you set them yourself).
 
 ## What is in the list
@@ -19,8 +19,6 @@ else reads that list:
 | id | What it is | Used by | Licence | How it arrives | Size |
 | --- | --- | --- | --- | --- | --- |
 | `steam-audio` | Steam Audio 4.8.1 (Valve): set acoustics | Orrastra sound | Apache-2.0 | inside the installer (this platform's library only, about 53 MB) | 181 MB download |
-| `zozo` | ZOZO contact solver (st-tech), Orrastra's own build: the hero cloth solver, plus buckling (`packaging/zozo/*.patch`) | Orrastra cloth | Apache-2.0 | setup downloads it (the `zozo-...` release of this repo that components.toml pins, with its sha256 per file; built by `zozo-release.yml`, and a PR bumps `tag`, `version` and `asset_sha256` after a new build) | large; it carries its own Python and CUDA runtime |
-| `nedo` | NeDO (NVIDIA's learned cloth optimizer, pinned commit with its weights), in its own Python 3.13 environment with PyTorch (cu128) and Triton (triton-windows on Windows) | Orrastra cloth: fast previews of soft garments (`solvers/cloth_nedo.py`; VBD takes over for the rest) | Apache-2.0 | optional download (Windows, Linux); runs as a subprocess, so the app carries no PyTorch | about 4 GB with PyTorch |
 | `blender` | Blender 5.3.1 (official build from blender.org) | compositing, reference renders (Cycles) in tests, the InsideOut add-on | GPL-3.0-or-later | a Blender you already have is found and used (shown as "found on this PC"); otherwise an optional download (Windows, Linux) | about 400 MB |
 | `uv` | uv (Astral): makes the audio tools' private Python environments | Orrastra film audio | MIT or Apache-2.0 | inside the installer | about 25 MB |
 | `qwen3-tts` | Qwen3-TTS 1.7B VoiceDesign + Base (pinned revisions), in its own environment | Orrastra: what characters say (`character_say`, docs/PEOPLE.md), background voices | Apache-2.0 | optional download | about 12 GB with PyTorch |
@@ -39,7 +37,7 @@ else reads that list:
 | `hdri-set` | Kloofendal 48d Partly Cloudy (Pure Sky), Qwantani Dusk 2 (Pure Sky), Studio Small 09, Photo Studio Loft Hall; 2k Radiance .hdr (Poly Haven: Greg Zaal, Jarod Guest, Sergej Majboroda) | the lighting presets' HDRI worlds (`orrunfx.look.lighting.HDRIS`; partly cloudy, dusk, small studio, loft studio; `ORRUNFX_HDRI_DIR`) | CC0-1.0 | downloaded on demand | 22.8 MB |
 | `ground-textures` | 15 photo-scanned surfaces and 2 whole cliff faces, 2k JPEG colour, normal, roughness and height (Poly Haven) | what terrain and rocks are made of, drawn and built into their bricks as real depth (`orrunrender.ground`, `ORRUNFX_GROUND_DIR`); without them plain procedural ones of the same colour | CC0-1.0 | downloaded on demand | 155 MB |
 
-Already inside the app or the add-on, so not in the list: Python, NVIDIA Warp, Newton, Qt, numpy, scipy,
+Already inside the app or the add-on, so not in the list: Python, NVIDIA Warp, Qt, numpy, scipy,
 manifold3d (Apache-2.0, exact mesh cuts for fracture), SlangPy (`slangpy`, Apache-2.0, with the Slang compiler, Apache-2.0 WITH
 LLVM-exception; about 84 MB: Slang on Vulkan for the renderer, the sims' GPU kit and the mesh queries of
 `orrunfx.unified.meshquery`), OpenUSD (`usd-core`, Tomorrow Open Source Technology
@@ -119,7 +117,7 @@ its folder; a bundled copy or one you installed yourself (Blender) is never touc
 
 - Each file has a pinned size and sha256 in the list. A file that does not match is deleted, never used.
   GitHub releases are checked against the sha256 the list pins per file (`asset_sha256`, required with a pinned
-  tag: ZOZO) or, for a release that follows the newest (uv), the one GitHub publishes; a file with neither
+  tag) or, for a release that follows the newest (uv), the one GitHub publishes; a file with neither
   is refused, never downloaded unchecked. Source from a GitHub repo (`github-commit`) is pinned to a full
   commit id instead.
   Blender is checked against the sha256 list blender.org publishes beside each release (`checksums`
@@ -165,8 +163,8 @@ are still fine as downloads: the user fetches them from the maker's server throu
 - `tests.yml` runs the component tests (a local server that drops connections, ignores ranges and sends
   bad bytes on cue) on every PR.
 - `windows-app.yml` bundles the `bundle = true` components into the installer, installs it, and the
-  installed app's self-test fails if a bundled component is missing. It also downloads ZOZO through the
-  installed app (`orrunfx.exe --install-components zozo`) and checks the frozen app can load it.
+  installed app's self-test fails if a bundled component is missing. It also downloads a component through the
+  installed app (`orrunfx.exe --install-components hdri-set`).
 - `components.yml` runs `orrunfx-components check-links` every Monday and whenever `components.toml`
   changes: every file must still be on its server with the same size and sha256.
 - `components-clean-install.yml` (Mondays, by hand, and when it changes) is a clean-machine run on

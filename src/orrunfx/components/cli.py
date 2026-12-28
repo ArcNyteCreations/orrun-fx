@@ -2,7 +2,7 @@
 """orrunfx-components: list, download, check and remove the outside tools and models.
 
   orrunfx-components list                 what there is, its licence, size and whether it is installed
-  orrunfx-components install zozo ...     download and install (ids, --required or --all)
+  orrunfx-components install blender ...  download and install (ids, --required or --all)
   orrunfx-components uninstall ID         remove a downloaded component
   orrunfx-components bundle --out DIR     install the installer's bundled components into DIR (CI)
   orrunfx-components updates [--install]  newer versions of what setup installed

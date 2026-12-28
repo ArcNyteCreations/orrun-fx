@@ -149,7 +149,7 @@ def test_docs_only_prs_skip_tests_but_still_report_required_checks():
         assert all(st["if"].startswith((gate, "env.RUN_TESTS == 'true'", main_only))
                    or st["if"] == "failure()" for st in jobs[name]["steps"])
     assert "'ubuntu-latest'" in jobs["test-windows"]["runs-on"]
-    for name in ("zozo", "blender", "audio"):  # single-name jobs may simply be skipped
+    for name in ("blender", "audio"):  # single-name jobs may simply be skipped
         assert jobs[name]["if"].startswith(gate)  # (and on PRs also when their code is untouched)
 
 

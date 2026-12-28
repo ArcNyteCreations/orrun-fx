@@ -21,7 +21,7 @@ OTHER_WAY = {
     "components-clean-install.yml": "downloads and starts outside tools",
     "windows-app.yml": "builds its own wheel into the installer and fails when the built app lacks it",
 }
-INSTALLS_APP = re.compile(r"pip install\b[^\n]*(-e \.|-e \"\.\[|-e \./packages|\.\[zozo\]|orrun-render)")
+INSTALLS_APP = re.compile(r"pip install\b[^\n]*(-e \.|-e \"\.\[|-e \./packages|orrun-render)")
 
 
 def test_every_app_job_on_a_gpu_or_render_runner_builds_the_compiled_core():

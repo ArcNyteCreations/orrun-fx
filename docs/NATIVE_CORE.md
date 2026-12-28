@@ -157,12 +157,12 @@ frame cache file (`src/orrunfx/core/framecache.py`, Rust side `native/orrunfx-co
 
 **Solver checkpoints** (`src/orrunfx/core/checkpoint.py`) go into the same file: while recording to a file,
 the whole sim state is saved with a frame at most every `CHECKPOINT_SECONDS` (30 s). A checkpoint walks the
-scheduler, coupler and every solver (and the Orrastra, and Newton objects they hold) and keeps every
+scheduler, coupler and every solver (and the Orrastra objects they hold) and keeps every
 Warp array, numpy array and plain number by its attribute path, so solvers need no checkpoint code. Arrays
 that did not change since the last checkpoint are not written again. `Engine.recover` builds the sim, cooks
 one frame and writes the last checkpoint back: the run carries on **bit for bit** as if it never stopped
-(tested on rigid bodies with sleeping islands, Water, VBD cloth, metal sheets, gas with growing tiles, and
-characters). A solver that keeps its state in another process (ZOZO) sets `checkpointable = False`; such a
+(tested on rigid bodies with sleeping islands, Water, cloth, metal sheets, gas with growing tiles, and
+characters). A solver that keeps its state in another process sets `checkpointable = False`; such a
 sim records frames but restarts from frame 0 after a crash. An object can define `after_restore()` for state
 it derives from its arrays.
 
@@ -201,8 +201,8 @@ never builds the sim: the UI asks `SimWorker.sim_frame` for the frame, and drag 
 frame and the log (one `sim-crash-*.log` per crash in the app's log folder) and drops the cooked frames past the
 checkpoint play carries on from. A baked or recovered cache of the same scene is lent to the play process, so
 play carries on from the bake's checkpoint, and handed back before `export_cache`, `bake` or recording.
-Known gap: agent tools that step on their own (`contact_sheet`, `scene_image` of a running sim, gas exports,
-`bake_hair_hull`) still build a sim in the app's process. `Engine.cancel_bake()` stops a running bake from any
+Known gap: agent tools that step on their own (`contact_sheet`, `scene_image` of a running sim, gas exports)
+still build a sim in the app's process. `Engine.cancel_bake()` stops a running bake from any
 thread; baking again carries on from its last checkpoint. After a crash of the whole app, recovering the scene
 moves the bake cache to the new session (`recovery.adopt_cache`), so baking again carries on there too
 (`tests/crash/test_kill_app_mid_bake.py`, on the CPU and on CUDA in `gpu-tests`; docs/handoff/KILL_TEST.md).

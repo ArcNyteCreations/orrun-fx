@@ -1247,7 +1247,7 @@ def _trunk(kit: Kit) -> dict:
     grow = kit.grow
     tube = Tube(f.x[on], o, UP, FRONT, hip - 0.12 * b.size, neck + 0.03 * k, grow, step=0.01, slab=0.012, soft=8, close=True)
     short = 1.0 - kit.every["cuirass"]["length"] if "cuirass" in kit.names else 0.0
-    waist += 0.24 * short * (neck - waist)  # up to the body's own waist, over the hip bones
+    waist += 0.35 * short * (neck - waist)  # up to clear a belt at the body's own waist
     got = {"waist": waist, "neck": neck, "hip": hip, "tube": tube, "size": b.size}
     kit.memo["trunk"] = got
     return got

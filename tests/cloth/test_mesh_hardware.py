@@ -1,9 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Modeled hardware: rings, clasps and plates read from OBJ or USD files, filled, and riding on straps."""
+"""Modeled hardware: rings, clasps and plates read from OBJ or USD files, and riding on straps."""
 
 import math
 
-from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,21 +11,9 @@ from orrunfx.cloth import hardware as H
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import Attachment, Hardware, Scene, Strap, hardware_from_dict
-from orrunfx.solvers import cloth_zozo as Z
-
-HAVE_ZOZO = Z.available()[0]
 
 
-def _have_tetwild():
-    try:
-        H._ftetwild()
-    except ImportError:
-        return False
-    return True
 
-
-needs_tetwild = pytest.mark.skipif(not _have_tetwild(), reason="pytetwild not installed")
-needs_zozo = pytest.mark.skipif(not HAVE_ZOZO, reason="ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
 CUBE_V = [(x, y, z) for x in (0, 1) for y in (0, 1) for z in (0, 1)]  # corner (x, y, z) is 4x + 2y + z
 CUBE_QUADS = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]  # outward
 
@@ -203,45 +190,10 @@ def test_mesh_pieces_survive_save_and_load_and_the_engine_makes_them():
         e.create_object("hardware", "torn", position=[0, 0, 1], shape="mesh", points=v, triangles=f[:-1])
 
 
-@needs_tetwild
-def test_a_ring_fills_with_tetrahedra_that_keep_its_volume_and_hole(tmp_path, monkeypatch):
-    monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("ORRUNFX_TET_CACHE", str(tmp_path.parent / "tets"))
-    v, f = H.closed_surface(*ring(nu=30))
-    pts, surface, tets = H.fill_tets(v, f)
-    assert list(tmp_path.iterdir()) == []  # the mesher leaves nothing behind
-    p = pts[tets]
-    vol = np.einsum("ij,ij->i", np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), p[:, 3] - p[:, 0]) / 6
-    assert (vol > 0).all()
-    assert vol.sum() == pytest.approx(H._signed_volume(v, f), rel=0.02)
-    assert H._signed_volume(pts, surface) == pytest.approx(vol.sum(), rel=1e-6)  # surface wound outward
-    assert np.linalg.norm(pts[:, :2], axis=1).min() > 0.015  # the hole stays open
-    assert H.fill_tets(v, f)[0] is pts  # meshed once
-
-
-@needs_tetwild
-def test_a_piece_is_meshed_the_same_way_on_every_run(tmp_path, monkeypatch):
-    """fTetWild meshes a piece differently each time; the cached result keeps the sim repeatable."""
-    import subprocess
-    import sys
-
-    monkeypatch.setenv("ORRUNFX_TET_CACHE", str(tmp_path))
-    code = (
-        "import hashlib, numpy as np, sys; sys.path.insert(0, {tests!r}); import test_mesh_hardware as T; "
-        "from orrunfx.cloth import hardware as H; v, f = H.closed_surface(*T.ring(nu=24)); "
-        "print(hashlib.sha256(b''.join(np.ascontiguousarray(a).tobytes() for a in H.fill_tets(v, f))).hexdigest())"
-    ).format(tests=str(Path(__file__).parent))
-    runs = [subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True, cwd=tmp_path)
-            for _ in range(2)]  # fmt: skip
-    assert runs[0].stdout.strip() == runs[1].stdout.strip() != ""
-    assert len(list(tmp_path.glob("*.npz"))) == 1
-
-
-def test_vbd_collides_with_a_mesh_piece_as_a_solid():
-    pytest.importorskip("newton")
+@pytest.mark.usefixtures("vulkan")
+def test_a_mesh_piece_weighs_what_its_solid_does():
     v, f = ring()
     s = Scene()
-    s.settings.cloth_backend = "vbd"
     s.hardware.append(Hardware("ring", (0, 0, 1.0), shape="mesh", points=tuple(v), triangles=tuple(f)))
     sim = Simulation(s)
     try:
@@ -251,13 +203,11 @@ def test_vbd_collides_with_a_mesh_piece_as_a_solid():
         sim.close()
 
 
-@needs_zozo
-@pytest.mark.zozo
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
 def test_a_dropped_buckle_falls_freely():
-    # a regression: overly stiff hardware made ZOZO's solve under-converge, and pieces sank as if through syrup
+    # a solve that does not converge lets pieces sink as if through syrup
     s = Scene()
-    s.settings.cloth_backend = "zozo"
     s.straps.append(Strap("p", (-0.15, 0.3, 0.3), (0.15, 0.3, 0.3), width=0.02, material="nylon_webbing", resolution=0.02))
     s.attachments.append(Attachment("p", "start", "world"))
     s.hardware.append(Hardware("b", (0.0, 0.1, 0.296), (0.02, 0.004, 0.004), material="steel"))
@@ -270,14 +220,11 @@ def test_a_dropped_buckle_falls_freely():
         sim.close()
 
 
-@needs_zozo
-@pytest.mark.zozo
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
-@needs_tetwild
 def test_a_modeled_ring_hangs_on_a_strap_through_its_hole():
     v, f = ring()
     s = Scene()
-    s.settings.cloth_backend = "zozo"
     s.straps.append(Strap("s", (-0.15, 0, 0.3), (0.15, 0, 0.3), width=0.02, material="nylon_webbing", resolution=0.01))
     # the ring stands across the strap, which passes through it; it drops until its top rests on the strap
     s.hardware.append(Hardware("ring", (0.0, 0.0, 0.296), rotation=(0, 90, 0), shape="mesh", material="steel",
@@ -290,7 +237,7 @@ def test_a_modeled_ring_hangs_on_a_strap_through_its_hole():
         x, y, z = c.hardware_transform("ring")[:3]
         strap_mid = c.positions("s")[np.abs(c.positions("s")[:, 0]) < 0.012, 2].mean()
         # hung by its inner top edge: centre one inner radius (16 mm) below the strap, give or take contact gap
-        assert strap_mid - z == pytest.approx(0.0145, abs=0.004)  # fTetWild meshes the ring a little differently each time
+        assert strap_mid - z == pytest.approx(0.0145, abs=0.004)
         assert abs(x) < 0.01 and abs(y) < 0.005
         assert 0.25 < z < 0.3
     finally:

@@ -151,6 +151,7 @@ def test_fur_node_refuses_guides_from_another_skin():
         e.geometry("coat")
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_hair_object_fur_follows_the_simulated_guides():
     from orrunfx.app.worker import snapshot
     from orrunfx.core.nodegraph import Graph

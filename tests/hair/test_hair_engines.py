@@ -143,7 +143,6 @@ def test_hair_in_water_smoke_and_cloth_resumes_bit_for_bit():
 
     def shot():
         e = _hood(False)  # hair under a hood, nothing wired
-        e.scene.settings.cloth_backend = "auto"
         e.create_object("liquid_body", "water", lo=[-0.15, -0.15, 0.85], hi=[0.15, 0.15, 0.95], cell=0.05)
         e.create_object("gas_domain", "air", lo=[-0.4, -0.4, 0.6], hi=[0.4, 0.4, 1.4], voxel_size=0.1)
         e.create_object("gas_source", "smoke", center=[0, 0, 0.8], size=[0.1, 0.1, 0.1])

@@ -5,14 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "orrunfx"
 dynamic = ["version"]  # src/orrunfx/__init__.py __version__ (docs/RELEASES.md)
-description = "Node-based simulation and VFX engine with a Slang/Vulkan renderer; sims on NVIDIA Warp and Newton (moving to Slang compute)"
+description = "Node-based simulation and VFX engine with a Slang/Vulkan renderer; sims on Slang compute and NVIDIA Warp"
 readme = "README.md"
 license = "GPL-3.0-or-later"
 license-files = ["LICENSE", "LICENSE-CUDA-EXCEPTION.txt"]  # GPLv3 section 7 permission (docs/LICENSING.md)
 requires-python = ">=3.11"
 dependencies = [
   "warp-lang>=1.20",
-  "newton>=1.9",
   "numpy",
   "mcp>=2.3,<3",
   "PySide6-Essentials>=6.8",  # QtCore/Gui/Widgets/OpenGLWidgets/Svg only: ~85 MB, not ~670 MB with WebEngine
@@ -28,18 +27,16 @@ dependencies = [
   "av>=16", # FFmpeg: video, JPEG, WebP, AVIF, DPX and JPEG 2000 renders, camera background video (render/picture.py; its FFmpeg is GPL-2.0-or-later)
   "OpenEXR>=3.4", # EXR files in every compression (render/picture.py; BSD-3)
   "onnxruntime>=1.20",  # runs the lip sync network on the processor (audio/voice/lipsync.py; MIT)
+  "psutil>=5.9",  # how much memory is free and in use (core/memguard.py; BSD-3)
   "slangpy==0.43.1",  # Slang on Vulkan: the renderer, the sims' GPU kit and mesh queries (unified/meshquery.py)
 ]
 
 [project.optional-dependencies]
-dev = ["pytest", "pytest-cov", "jsonschema", "pyyaml", "hypothesis>=6.100", "psutil", "pytest-xdist>=3.6", "pytest-timeout>=2.3", "pytest-rerunfailures>=14"]
+dev = ["pytest", "pytest-cov", "jsonschema", "pyyaml", "hypothesis>=6.100", "pytest-xdist>=3.6", "pytest-timeout>=2.3", "pytest-rerunfailures>=14"]
 cloud = ["boto3"]
-# what the ZOZO contact solver's Python frontend imports (the solver itself: see docs/CLOTH.md)
-# (its mesh helpers want tetgen / triangle too; Orrastra builds its own meshes, so they are left out)
 usd = ["usd-core"]  # kept so `pip install orrunfx[usd]` still works; usd-core is a core dependency now
 # training the drape network (orrunfx-drape train); the app runs the trained network with numpy only
 train = ["torch>=2.4"]
-zozo = ["cbor2", "tqdm", "psutil", "pillow", "pyyaml", "tomli", "ipywidgets", "pythreejs", "pytetwild"]
 
 [project.scripts]
 orrunfx-mcp = "orrunfx.mcp.server:main"
@@ -78,8 +75,6 @@ markers = [
   "gpu_repeat: a CUDA gate whose result varies run to run; the GPU nightly runs it 4 more times, each must pass",
   "look_still: renders a still for a judge round (ORRUNFX_LOOK_OUT); the GPU nightly posts them to a look-judge issue",
   "steam: needs Steam Audio (orrunfx-audio fetch-steam-audio); skipped when it is not installed",
-  "zozo: needs the ZOZO contact solver (ORRUNFX_ZOZO_ROOT); skipped when it is not installed",
-  "nedo: needs the NeDO cloth backend (the nedo component: ORRUNFX_NEDO_PYTHON, ORRUNFX_NEDO_ROOT) and CUDA",
 ]
 
 [tool.ruff]

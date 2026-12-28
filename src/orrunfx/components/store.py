@@ -10,7 +10,7 @@ Where things go:
 
 Each installed component gets a marker (``.markers/<id>.json``) naming its version and files, so a
 half-finished install never counts. :func:`activate` sets the environment variables the solvers read
-(``ORRUNFX_ZOZO_ROOT``, ``ORRUNFX_STEAMAUDIO_HOME``...) unless the user already set them.
+(``ORRUNFX_STEAMAUDIO_HOME``, ``ORRUNFX_BLENDER``...) unless the user already set them.
 """
 
 from __future__ import annotations
@@ -189,11 +189,6 @@ def env_for(c: Component, st: Status) -> dict[str, str]:
             if hit is None:
                 continue
             out[k] = str(hit / rel)
-        elif v.startswith("{found:") and v.endswith("}"):
-            hit = _found(dest, v[len("{found:"):-1])
-            if hit is None:
-                continue
-            out[k] = str(hit)
         else:
             text = (v.replace("{components}", str(home)).replace("{dest}", str(dest))
                     .replace("{venv_python}", str(venv_python(dest))).replace("{hf_home}", str(hf_home(home))))
@@ -272,29 +267,22 @@ def resolve(c: Component) -> tuple[list[FileSpec], str]:
         url = f"https://codeload.github.com/{c.repo}/zip/{c.commit}"
         return [FileSpec(url=url, sha256="", size=0, path=name, extract=c.extract or {"keep": ["*"]})], c.commit[:12]
     pick = _picker(c.asset)
-    for repo, only in ((c.repo, c.only_tags), (c.fallback_repo, ())):
-        if not repo:
+    api = f"https://api.github.com/repos/{c.repo}/releases"
+    if c.tag == "latest":
+        releases = [r for r in _github_json(f"{api}?per_page=50") if not r.get("draft")]
+    else:
+        releases = [_github_json(f"{api}/tags/{c.tag}")]
+    for rel in releases:
+        assets = {a["name"]: a for a in rel.get("assets", [])}
+        try:
+            name = pick(list(assets))
+        except (RuntimeError, ValueError):
             continue
-        api = f"https://api.github.com/repos/{repo}/releases"
-        if c.tag == "latest":
-            releases = [r for r in _github_json(f"{api}?per_page=50") if not r.get("draft")
-                        and not any(r["tag_name"].startswith(s) for s in c.skip_tags)
-                        and (not only or any(r["tag_name"].startswith(s) for s in only))]
-        elif repo == c.repo:
-            releases = [_github_json(f"{api}/tags/{c.tag}")]
-        else:
-            continue  # a pinned tag names a release of the main repo only
-        for rel in releases:
-            assets = {a["name"]: a for a in rel.get("assets", [])}
-            try:
-                name = pick(list(assets))
-            except (RuntimeError, ValueError):
-                continue
-            a = assets[name]
-            digest = release_sha256(c, name, a)
-            spec = FileSpec(url=a["browser_download_url"], sha256=digest, size=int(a["size"]), path=name,
-                            extract=c.extract or {"strip": "", "keep": ["*"]})
-            return [spec], rel["tag_name"]
+        a = assets[name]
+        digest = release_sha256(c, name, a)
+        spec = FileSpec(url=a["browser_download_url"], sha256=digest, size=int(a["size"]), path=name,
+                        extract=c.extract or {"strip": "", "keep": ["*"]})
+        return [spec], rel["tag_name"]
     raise fetch.DownloadError(f"{c.id}: no release of {c.repo} has a file for this machine")
 
 
@@ -581,12 +569,6 @@ def install(c: Component, emit: Listener | None = None, cancel: threading.Event 
             shutil.copy2(t, staging / f.path)
             names.append(f.path)
         _swap_in(staging, dest, c.preserve)
-        for pattern in c.drop:
-            for p in list(dest.glob(pattern)):
-                if p.is_file():
-                    p.unlink()
-                    rel = p.relative_to(dest).as_posix()
-                    names = [n for n in names if n != rel]
     else:
         # loose files (models) go into a folder that may hold other things: only our files are touched
         dest.mkdir(parents=True, exist_ok=True)

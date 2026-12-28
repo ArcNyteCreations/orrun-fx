@@ -394,7 +394,7 @@ class Tears:
         now = self._hinge_shape(rows)
         h = self.hinge_at[rows]
         self.m.hinge_p[h, 1] = now[:, 1]
-        self.m.hinge_p[h, 2] *= now[:, 0] / np.maximum(was[:, 0], 1e-20)
+        self.m.hinge_p[h, 2:] *= (now[:, 0] / np.maximum(was[:, 0], 1e-20))[:, None]
         self._remeasure(ids)
         tri, w = share
         x[q], v[q] = w @ x[tri], w @ v[tri]

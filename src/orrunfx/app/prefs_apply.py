@@ -30,7 +30,7 @@ def folder(prefs: P.Preferences, key: str) -> Path:
 def before_app(prefs: P.Preferences) -> None:
     """Settings read once at start: call before QApplication and before numpy loads."""
     n = prefs.get("system.threads")
-    for var in THREAD_VARS:  # also reaches the tools the app starts (ZOZO, Blender inherit them)
+    for var in THREAD_VARS:  # also reaches the tools the app starts (Blender inherits them)
         if n > 0:
             os.environ[var] = str(n)
     if prefs.get("components.home"):

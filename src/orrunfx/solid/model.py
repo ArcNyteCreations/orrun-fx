@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The unified solid solver's model: plain numpy arrays (vertices, triangles, hinges, tets, springs, pins,
-colliders), built from meshes here or from a Newton ModelBuilder's output (``from_newton``), then coloured and
+colliders), built from meshes here or from a scene (``from_scene``), then
 indexed for the Slang kernels (simkit/shaders/solid.slang). Nothing here needs a GPU."""
 
 from __future__ import annotations
@@ -12,7 +12,7 @@ import numpy as np
 from ..core.tri_edges import paired_sides
 
 K_TRI, K_HINGE, K_TET, K_SPRING = 0, 1, 2, 3
-S_PLANE, S_BOX, S_SPHERE, S_CAPSULE, S_FIELD = 0, 1, 2, 3, 4
+S_PLANE, S_BOX, S_SPHERE, S_CAPSULE, S_FIELD, S_GRID = 0, 1, 2, 3, 4, 5
 SHAPE = 24
 
 
@@ -25,6 +25,24 @@ def shape_record(kind: int, pos=(0, 0, 0), quat=(0, 0, 0, 1), size=(0, 0, 0), ve
     r[1:4], r[4:8], r[8:11], r[11:14], r[14:17] = pos, quat, size, vel, angvel
     r[17], r[18] = mu, body
     return r
+
+
+GRID_CELLS = 96  # along a modeled piece's longest side
+
+
+def distance_grid(points: np.ndarray, tris: np.ndarray, cells: int = GRID_CELLS) -> np.ndarray:
+    """A closed mesh's signed distance on a grid, as solid.slang ``grid_sdf`` reads it (padded to a multiple of 16)."""
+    from ..unified.meshquery import MeshQuery
+
+    lo, hi = points.min(0), points.max(0)
+    cell = float((hi - lo).max()) / cells
+    lo = lo - 3 * cell
+    n = np.ceil((hi - lo) / cell).astype(int) + 4
+    at = np.stack(np.meshgrid(*(lo[i] + cell * np.arange(n[i]) for i in range(3)), indexing="ij"), -1).reshape(-1, 3)
+    d = MeshQuery(points, tris, "core")(at)
+    out = np.zeros(-(-(8 + len(d)) // 16) * 16, np.float32)
+    out[:3], out[3], out[4:7], out[8:8 + len(d)] = lo, cell, n, d
+    return out
 
 
 def field_part_records(fields) -> np.ndarray:
@@ -47,6 +65,7 @@ class SolidModel:
     v: np.ndarray | None = None
     tri: np.ndarray = field(default_factory=lambda: np.zeros((0, 3), np.int32))
     tri_p: np.ndarray = field(default_factory=lambda: np.zeros((0, 8), np.float32))
+    tri_lock: np.ndarray = field(default_factory=lambda: np.zeros((0, 2), np.float32))  # per triangle (or none): set_lock
     hinge: np.ndarray = field(default_factory=lambda: np.zeros((0, 4), np.int32))
     hinge_p: np.ndarray = field(default_factory=lambda: np.zeros((0, 4), np.float32))
     hinge_q: np.ndarray = field(default_factory=lambda: np.zeros((0, 6), np.float32))
@@ -57,9 +76,13 @@ class SolidModel:
     spring_p: np.ndarray = field(default_factory=lambda: np.zeros((0, 4), np.float32))
     pins: list = field(default_factory=list)  # (vertex, target (3,), stiffness; 0 = hard)
     shapes: np.ndarray = field(default_factory=lambda: np.zeros((0, SHAPE), np.float32))
+    grids: np.ndarray = field(default_factory=lambda: np.zeros(0, np.float32))  # S_GRID shapes' distances, end to end
     self_contact: bool = True
+    sewn: np.ndarray | None = None  # (s, 2) points stitched together: what hangs on one is no contact for the other
     contact_rest: np.ndarray | None = None  # places rest_min measures between, when they are not x (folded surfaces)
     radius: float = 0.001  # contact offset per side [m]
+    # each vertex's own (none above `radius`; None: all have that): towards everything else, towards its own sheet, which sheet
+    radii: np.ndarray | None = None
     mu: float = 0.5
     gravity: tuple = (0.0, 0.0, -9.81)
     drag: np.ndarray | None = None  # per vertex linear air drag [N s/m]; None = none
@@ -80,6 +103,15 @@ class SolidModel:
         self.v = np.concatenate([self.v, np.zeros((len(np.asarray(x).reshape(-1, 3)), 3), np.float32)])
         self.mass = np.concatenate([self.mass, np.broadcast_to(np.asarray(mass, np.float32), (len(self.x) - start,))])
         return start
+
+    def set_lock(self, tris, most: float, stiffness: float = 2.0e4) -> None:
+        """Triangles ``tris`` stretch as they are until they are ``most`` times their own size in some direction, and hardly
+        any further (``stiffness`` [N/m]), as linked rings do."""
+        if most <= 0 or stiffness <= 0:
+            raise ValueError("a lock needs a size and a stiffness above 0")
+        if len(self.tri_lock) != len(self.tri):
+            self.tri_lock = np.concatenate([self.tri_lock, np.zeros((len(self.tri) - len(self.tri_lock), 2), np.float32)])
+        self.tri_lock[tris] = most, stiffness
 
     def add_cloth(self, x, tris, density: float, mu: float, lam: float, bend: float, damping: float = 0.0,
                   bend_damping: float = 0.0, rest_x=None, quadratic: bool = False) -> int:
@@ -114,7 +146,7 @@ class SolidModel:
             self.hinge_q = np.concatenate([self.hinge_q, hq])
         elif len(h):
             # discrete shells (Grinspun 2003): energy 0.5 c D L^2 / (A1 + A2) angle^2 per hinge. c = DIHEDRAL_C is
-            # calibrated against the elastica on our strip/panel meshes (as ZOZO's BEND_SCALE is): the textbook 3
+            # calibrated against the elastica on our strip/panel meshes : the textbook 3
             # double counts curvature on the diagonals of the structured meshes our patterns use
             n = len(rest)
             edge = np.sort(np.stack([tris, tris[:, [1, 2, 0]]], 2).reshape(-1, 2), 1)
@@ -288,144 +320,61 @@ def edges_of(tri: np.ndarray, n: int):
     return e, np.cumsum(ptr).astype(np.int32), ids[order].astype(np.int32)
 
 
-def colour(m: SolidModel) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Greedy colouring of the vertex graph (every element joins its vertices): no two vertices of a colour share
-    an element, so a colour solves in parallel. Returns (vertex ids colour by colour, offsets, counts). Kinematic
-    vertices are left out (they never solve)."""
-    pairs = []
-    for arr in (m.tri, m.hinge, m.tet, m.spring):
-        if not len(arr):
-            continue
-        k = arr.shape[1]
-        for a in range(k):
-            for b in range(a + 1, k):
-                p = arr[:, [a, b]]
-                p = p[(p >= 0).all(1)]
-                pairs.append(p)
-    n = m.n
-    if pairs:
-        # each vertex's neighbours with a lower id (the ones coloured before it)
-        p = np.concatenate(pairs).astype(np.int64)
-        key = np.sort(np.maximum(p[:, 0], p[:, 1]) * n + np.minimum(p[:, 0], p[:, 1]))
-        key = key[np.r_[True, key[1:] != key[:-1]]]
-        ptr = np.searchsorted(key, np.arange(n + 1) * n)
-        nb = key % n
-    else:
-        ptr, nb = np.zeros(n + 1, np.int64), np.zeros(0, np.int64)
-    free = m.mass > 0
-    at, near, solved = ptr.tolist(), nb.tolist(), free.tolist()
-    bit = [0] * n  # each vertex's colour as one bit (0 = none yet)
-    for v in range(n):
-        if solved[v]:
-            used = 0
-            for w in near[at[v]:at[v + 1]]:
-                used |= bit[w]
-            bit[v] = ~used & (used + 1)  # the first colour no neighbour has
-    col = np.fromiter((b.bit_length() - 1 for b in bit), np.int64, n)
-    ids = np.nonzero(col >= 0)[0]
-    order = ids[np.argsort(col[ids], kind="stable")]
-    ncol = int(np.max(col)) + 1 if len(ids) else 0
-    counts = np.bincount(col[ids], minlength=ncol).astype(np.int32)
-    offs = np.concatenate([[0], np.cumsum(counts)[:-1]]).astype(np.int32) if ncol else np.zeros(0, np.int32)
-    return order.astype(np.int32), offs, counts
+def from_scene(nm, buckling=None):
+    """A SolidModel from a scene's arrays (``solid.build.SceneModel``): points, triangles, bending edges, springs, and its
+    colliders: boxes and the ground as analytic shapes, still meshes merged into one collider mesh. ``buckling``: per
+    bending edge the share of its stiffness it loses past an angle, and that angle [rad]. Returns (model, colliders) with
+    colliders a dict: ``shape_ids`` (the scene's shape per analytic one), ``mesh_points``/``mesh_tris``/``mesh_mu`` (the still
+    meshes, world space, and their friction per point, or None) and ``body_meshes`` (shape, body, points in the body's
+    frame: meshes that move with a body, such as modeled hardware; each is an analytic shape too, by its distance grid)."""
+    from .build import ACTIVE, BOX, MESH, PLANE
 
-
-def from_newton(nm, bend_scale: float | None = None):
-    """A SolidModel from a finalised Newton ``Model`` (the cloth builder's output, read as plain arrays on the host):
-    particles, triangles (Newton's rest poses and Lame values), bending edges, springs and pinned particles, and its
-    colliders: boxes, spheres, capsules and planes as analytic shapes (``shape_body`` says which body moves each),
-    triangle meshes merged into one collider mesh. Returns (model, colliders) with colliders a dict:
-    ``shape_ids`` (Newton shape per analytic shape), ``mesh_points``/``mesh_tris`` (merged static meshes, world
-    space, or None), ``body_meshes`` (Newton shape, body, points in the body's frame, outward triangles: meshes
-    that move with a body, such as modeled hardware) and ``skipped`` (Newton shapes the unified solver does not take yet, by type name)."""
-    import newton
-
-    def host(a):
-        return np.asarray(a.numpy()) if hasattr(a, "numpy") else np.asarray(a)
-
-    n = nm.particle_count
-    x = host(nm.particle_q).reshape(-1, 3) if n else np.zeros((0, 3))
-    mass = host(nm.particle_mass).astype(np.float64) if n else np.zeros(0)
-    if n:
-        flags = host(nm.particle_flags)
-        mass = np.where((flags & int(newton.ParticleFlags.ACTIVE)) == 0, 0.0, mass)
-    m = SolidModel(x, mass)
-    m.v = host(nm.particle_qd).reshape(-1, 3).astype(np.float32) if n else np.zeros((0, 3), np.float32)
+    x = np.asarray(nm.particle_q)
+    m = SolidModel(x, np.where((np.asarray(nm.particle_flags) & ACTIVE) == 0, 0.0, np.asarray(nm.particle_mass, np.float64)))
+    m.v = np.zeros((len(x), 3), np.float32)
     if nm.tri_count:
-        tri = host(nm.tri_indices).reshape(-1, 3)
-        poses = host(nm.tri_poses).reshape(-1, 2, 2)
-        matl = host(nm.tri_materials).reshape(nm.tri_count, -1)  # ke (mu), ka (lambda), kd, ...
-        area = host(nm.tri_areas).reshape(-1)
-        m.tri = tri.astype(np.int32)
-        m.tri_p = np.stack([poses[:, 0, 0], poses[:, 0, 1], poses[:, 1, 0], poses[:, 1, 1], area,
-                            matl[:, 0], matl[:, 1], matl[:, 2]], 1).astype(np.float32)
+        m.tri = np.array(nm.tri_indices, np.int32)
+        m.tri_p = np.concatenate([nm.tri_poses.reshape(-1, 4), nm.tri_areas[:, None], nm.tri_materials], 1).astype(np.float32)
     if nm.edge_count:
-        e = host(nm.edge_indices).reshape(-1, 4)
-        rest = host(nm.edge_rest_angle).reshape(-1)
-        prop = host(nm.edge_bending_properties).reshape(-1, 2)  # ke, kd
-        length = np.linalg.norm(x[e[:, 3]] - x[e[:, 2]], axis=1) if len(e) else np.zeros(0)
-        rl = getattr(nm, "edge_rest_length", None)
-        if rl is not None:
-            length = host(rl).reshape(-1)
-        # Newton's edge_ke is 6 D L / (A1 + A2) (cloth_vbd._add_sheet); ours is DIHEDRAL_C D L / (A1 + A2)
-        scale = DIHEDRAL_C / 6.0 if bend_scale is None else bend_scale
-        keep = (e[:, 0] >= 0) & (e[:, 1] >= 0) & (prop[:, 0] > 0)
+        e, law = np.asarray(nm.edge_indices), np.asarray(nm.edge_law)
+        keep = (e[:, 0] >= 0) & (e[:, 1] >= 0) & (law[:, 0] > 0)
         m.hinge = e[keep].astype(np.int32)
-        m.hinge_p = np.stack([rest[keep], length[keep], prop[keep, 0] * scale, prop[keep, 1]], 1).astype(np.float32)
+        # the scene's stiffness is 6 D L / (A1 + A2) (cloth_scene._add_sheet); ours is DIHEDRAL_C D L / (A1 + A2)
+        k = law[keep, 0] * (DIHEDRAL_C / 6.0)
+        # a fabric's damping is a share of its stiffness [s]: taken as it is, it would hold thin cloth up like syrup
+        m.hinge_p = np.stack([nm.edge_rest[keep], nm.edge_length[keep], k, k * law[keep, 1]], 1).astype(np.float32)
         m.hinge_q = np.zeros((int(keep.sum()), 6), np.float32)
+        if buckling is not None:
+            m.hinge_q[:, :2] = np.asarray(buckling, np.float32).reshape(-1, 2)[keep]
     if nm.spring_count:
-        sp = host(nm.spring_indices).reshape(-1, 2)
-        m.spring = sp.astype(np.int32)
-        m.spring_p = np.stack([host(nm.spring_rest_length), host(nm.spring_stiffness), host(nm.spring_damping),
-                               np.zeros(len(sp))], 1).astype(np.float32)
-    if n:
-        m.radius = float(np.max(host(nm.particle_radius)))
-    # colliders
-    shapes, shape_ids, skipped = [], [], []
-    pts, tris, body_meshes = [], [], []
-    body_q = host(nm.body_q).reshape(-1, 7) if nm.body_count else np.zeros((0, 7))
-    st = host(nm.shape_type) if nm.shape_count else np.zeros(0, np.int32)
-    sb = host(nm.shape_body) if nm.shape_count else np.zeros(0, np.int32)
-    sx = host(nm.shape_transform).reshape(-1, 7) if nm.shape_count else np.zeros((0, 7))
-    ss = host(nm.shape_scale).reshape(-1, 3) if nm.shape_count else np.zeros((0, 3))
-    mu_all = host(nm.shape_material_mu) if nm.shape_count and hasattr(nm, "shape_material_mu") else None
-    G = newton.GeoType
-    for i in range(nm.shape_count):
-        p, q = world_pose(sx[i], body_q[sb[i]] if sb[i] >= 0 else None)
-        mu = float(mu_all[i]) if mu_all is not None else -1.0
-        kind = int(st[i])
-        if kind == int(G.BOX):
-            shapes.append(shape_record(S_BOX, p, q, ss[i], mu=mu))
-        elif kind == int(G.SPHERE):
-            shapes.append(shape_record(S_SPHERE, p, q, (ss[i][0], 0, 0), mu=mu))
-        elif kind == int(G.CAPSULE):
-            shapes.append(shape_record(S_CAPSULE, p, q, (ss[i][0], ss[i][1], 0), mu=mu))
-        elif kind == int(G.PLANE):
-            shapes.append(shape_record(S_PLANE, p, q, mu=mu))
-        elif kind == int(G.MESH) and sb[i] >= 0:  # a modeled piece riding on a body: moved with it every substep
-            src = nm.shape_source[i]
-            v = np.asarray(src.vertices, np.float64).reshape(-1, 3) * ss[i]
-            lp, lq = np.asarray(sx[i][:3], np.float64), np.asarray(sx[i][3:], np.float64)
-            local = v @ quat_matrix(lq).T + lp  # in the body's frame
-            body_meshes.append((i, int(sb[i]), local, outward(local, np.asarray(src.indices, np.int64).reshape(-1, 3))))
+        m.spring = np.array(nm.spring_indices, np.int32)
+        m.spring_p = np.concatenate([nm.spring_rest_length[:, None], nm.spring_law, np.zeros((nm.spring_count, 1))], 1).astype(np.float32)
+    if len(x):
+        m.radii = nm.particle_radii.astype(np.float32)
+        m.radius = float(m.radii[:, :2].max())
+    shapes, shape_ids, pts, tris, body_meshes, grids, fric = [], [], [], [], [], [], []
+    for i, kind in enumerate(nm.shape_kind):
+        body, mu = int(nm.shape_body[i]), float(nm.shape_mu[i])
+        p, q = world_pose(nm.shape_transform[i], nm.body_q[body] if body >= 0 else None)
+        if kind == MESH and body < 0:
+            v, f, _cells = nm.shape_mesh[i]
+            tris.append(outward(v, f) + sum(len(a) for a in pts))
+            pts.append(v)
+            fric.append(np.full(len(v), mu, np.float32))
             continue
-        elif kind == int(G.MESH) and sb[i] < 0:
-            src = nm.shape_source[i]
-            v = np.asarray(src.vertices, np.float64).reshape(-1, 3) * ss[i]
-            R = quat_matrix(q)
-            pts.append(v @ R.T + p)
-            tris.append(outward(pts[-1], np.asarray(src.indices, np.int64).reshape(-1, 3)) + sum(len(a) for a in pts[:-1]))
-            continue
-        else:
-            skipped.append(str(G(kind).name) + (" on a body" if kind == int(G.MESH) else ""))
-            continue
+        shapes.append(shape_record({BOX: S_BOX, PLANE: S_PLANE, MESH: S_GRID}[kind], p, q, nm.shape_scale[i] if kind == BOX else (0, 0, 0), mu=mu))
         shape_ids.append(i)
+        if kind == MESH:  # it rides on a body: moved with it every substep
+            v, f, cells = nm.shape_mesh[i]
+            body_meshes.append((i, body, v))
+            shapes[-1][20] = sum(len(g) for g in grids) // 16
+            grids.append(distance_grid(v, outward(v, f), cells))
     if shapes:
         m.shapes = np.stack(shapes).astype(np.float32)
-    cols = {"shape_ids": shape_ids, "skipped": skipped,
-            "mesh_points": np.concatenate(pts).astype(np.float32) if pts else None,
-            "mesh_tris": np.concatenate(tris).astype(np.int32) if tris else None, "body_meshes": body_meshes}
-    return m, cols
+    if grids:
+        m.grids = np.concatenate(grids)
+    return m, {"shape_ids": shape_ids, "body_meshes": body_meshes, "mesh_points": np.concatenate(pts).astype(np.float32) if pts else None,
+               "mesh_mu": np.concatenate(fric) if fric else None, "mesh_tris": np.concatenate(tris).astype(np.int32) if tris else None}
 
 
 def quat_matrix(q) -> np.ndarray:

@@ -7,9 +7,7 @@ import pytest
 from orrunfx.cloth.pattern import build_garment
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import Attachment, Garment, Panel, Scene, Tack, garment_from_dict
-from orrunfx.solvers import cloth_zozo as Z
 
-needs_zozo = pytest.mark.skipif(not Z.available()[0], reason="ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
 
 
 def drape(*tacks) -> Garment:
@@ -49,12 +47,10 @@ def test_tacks_survive_save_and_load():
     assert garment_from_dict(d) == g
 
 
-@needs_zozo
-@pytest.mark.zozo
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
 def test_a_tacked_corner_is_caught_up_to_the_top():
     s = Scene()
-    s.settings.cloth_backend = "zozo"
     s.garments.append(drape(Tack("sheet:0:0", "sheet:2:5")))
     s.attachments.append(Attachment("drape", "sheet:2", "world"))
     sim = Simulation(s)
@@ -67,19 +63,5 @@ def test_a_tacked_corner_is_caught_up_to_the_top():
         assert np.isfinite(P).all()
         assert np.linalg.norm(P[corner] - P[top]) < 0.01  # held up at the top, 40 cm above where it hung
         assert P[gm.panel_edges[0][0][-1], 2] < P[top, 2] - 0.15  # the other bottom corner still hangs down
-    finally:
-        sim.close()
-
-
-def test_vbd_sews_tacks_as_springs():
-    pytest.importorskip("newton")
-    s = Scene()
-    s.settings.cloth_backend = "vbd"
-    s.garments.append(drape(Tack("sheet:0:0", "sheet:2:5", stiffness=900.0)))
-    sim = Simulation(s)
-    try:
-        c = sim.solvers["cloth"]
-        assert len(c.objects["drape"]["seam_pairs"]) == 1
-        assert len(c._springs) == 1
     finally:
         sim.close()

@@ -2,24 +2,23 @@
 """Hardware shapes: boxes, buckle frames a strap passes through, and modeled meshes.
 
 A frame is a rectangular ring in its local xy plane with its opening along local z, ``bar`` wide;
-with two slots a centre bar runs along x between them (a slide). The ZOZO backend meshes it as one
-solid (``cloth_zozo.frame_mesh``); VBD builds it from its bars as boxes on one rigid body.
+with two slots a centre bar runs along x between them (a slide). Cloth meets it as its bars, boxes on one rigid body;
+``frame_mesh`` is its surface, for pictures.
 
 A mesh piece is read from an OBJ, USD or glTF/GLB file, or given inline, and must be a closed surface: every
 edge shared by exactly two triangles that run opposite ways along it. Its winding is turned outward if
-it was authored inside out. The ZOZO backend fills it with tetrahedra (fTetWild); VBD collides with the
-surface as a solid mesh.
+it was authored inside out.
 """
 
 from __future__ import annotations
 
+import itertools
 import os
 from functools import lru_cache
-from pathlib import Path
 
 import numpy as np
 
-from ..scene.scene import Hardware
+from ..scene.scene import AnimatedBox, Hardware, Keyframe
 
 SHAPES = ("box", "frame", "mesh")
 MESH_SUFFIXES = (".obj", ".usd", ".usda", ".usdc", ".usdz", ".gltf", ".glb")
@@ -372,6 +371,24 @@ def opening(h: Hardware) -> list[tuple[tuple[float, float], tuple[float, float]]
     return [(xr, (-hy + h.bar, -h.bar / 2)), (xr, (h.bar / 2, hy - h.bar))]
 
 
+def nearest_on_piece(h: Hardware, p: np.ndarray) -> np.ndarray:
+    """The point of the piece's surface nearest to ``p`` (both in its local coordinates)."""
+    if h.shape == "mesh":
+        from .walkers import nearest_on_triangles
+
+        v, f = mesh_surface(h)
+        k, w = nearest_on_triangles(p, v[f])
+        return w @ v[f[k]]
+    near = []
+    for c, half in hardware_boxes(h):
+        q = np.clip(p - c, -np.asarray(half), half)
+        if np.array_equal(q, p - c):  # inside: out through the nearest side
+            k = int(np.argmin(np.asarray(half) - np.abs(q)))
+            q[k] = np.copysign(half[k], q[k])
+        near.append(q + c)
+    return min(near, key=lambda x: float(np.linalg.norm(x - p)))
+
+
 def hardware_boxes(h: Hardware) -> list[tuple[tuple[float, float, float], tuple[float, float, float]]]:
     """The piece as boxes (centre, half extents) in its local coordinates (a mesh piece: its bounds)."""
     check(h)
@@ -395,6 +412,20 @@ def hardware_boxes(h: Hardware) -> list[tuple[tuple[float, float, float], tuple[
     return boxes
 
 
+def contact_boxes(h: Hardware) -> list[tuple[tuple[float, float, float], tuple[float, float, float]]]:
+    """``hardware_boxes`` as cloth meets them: bars that end at another bar run on through it. Ending at its face, a bar
+    has a face there that no cloth can reach, yet the nearest way out for cloth pressed into the joint: it was pushed along
+    the prong instead of off it, and a belt's hole slid through."""
+    boxes = hardware_boxes(h)
+    if h.shape != "frame":
+        return boxes
+    hx, hy, hz = h.half_extents
+    run = [(c, (hx, half[1], hz)) for c, half in boxes[2:]]  # the ends and a slide's centre bar, through the sides
+    if h.prong:
+        run[-1] = (boxes[-1][0], (h.prong / 2, hy, hz))
+    return boxes[:2] + run
+
+
 def volume(h: Hardware) -> float:
     """The piece's solid volume [m^3]."""
     if h.shape == "mesh":
@@ -403,97 +434,92 @@ def volume(h: Hardware) -> float:
     return float(sum(8.0 * he[0] * he[1] * he[2] for _, he in hardware_boxes(h)))
 
 
-def _ftetwild():
-    """fTetWild's mesher (the pytetwild package, MPL 2.0), without the pyvista its package init wants."""
-    try:
-        from pytetwild import PyfTetWildWrapper  # noqa: PLC0415 - works where pyvista is installed
-
-        return PyfTetWildWrapper
-    except ImportError:
-        pass
-    import glob
-    import importlib.metadata
-    import importlib.util
-
-    try:
-        dist = importlib.metadata.distribution("pytetwild")
-    except importlib.metadata.PackageNotFoundError:
-        raise ImportError(
-            "mesh hardware on the ZOZO backend needs the pytetwild package: pip install -e \".[zozo]\""
-        ) from None
-    folder = os.path.dirname(str(dist.locate_file("pytetwild/__init__.py")))
-    libs = [p for p in glob.glob(os.path.join(folder, "PyfTetWildWrapper*")) if not p.endswith(".pyi")]
-    if not libs:
-        raise ImportError(f"pytetwild at {folder} has no compiled mesher")
-    spec = importlib.util.spec_from_file_location("PyfTetWildWrapper", libs[0])
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+_BOX_CORNERS = np.array(list(itertools.product((-1.0, 1.0), repeat=3)))
+# six tetrahedra sharing the (-,-,-) to (+,+,+) diagonal (corner index = 4x + 2y + z)
+_BOX_TETS = np.array([[0, 4, 6, 7], [0, 4, 5, 7], [0, 2, 6, 7], [0, 2, 3, 7], [0, 1, 5, 7], [0, 1, 3, 7]])
+_BOX_FACES = np.array(
+    [
+        [0, 1, 3], [0, 3, 2], [4, 6, 7], [4, 7, 5],  # x- and x+
+        [0, 4, 5], [0, 5, 1], [2, 3, 7], [2, 7, 6],  # y- and y+
+        [0, 2, 6], [0, 6, 4], [1, 5, 7], [1, 7, 3],  # z- and z+
+    ]
+)  # fmt: skip
 
 
-_TETS: dict[bytes, tuple[np.ndarray, np.ndarray, np.ndarray]] = {}
+def box_mesh(half_extents) -> tuple[np.ndarray, np.ndarray]:
+    """Vertices and outward surface triangles of a box centred at the origin."""
+    v = _BOX_CORNERS * np.asarray(half_extents, float)
+    return v, _BOX_FACES.copy()
 
 
-def fill_tets(verts, tris, edge: float | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Points, outward surface triangles and tetrahedra filling a closed surface (fTetWild).
+def frame_mesh(half_extents, bar: float, slots: int = 1, prong: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+    """Vertices and outward surface triangles of a buckle frame centred at the origin.
 
-    ``edge`` is the target tetrahedron edge [m]; by default a sixteenth of the bounding box's diagonal.
-    fTetWild keeps the surface within 1/2000 of that diagonal of the input. fTetWild does not mesh a piece
-    the same way twice (even on one thread), and the sim follows its tetrahedra, so each result is kept in
-    a cache folder (``ORRUNFX_TET_CACHE``, default ``~/.cache/orrunfx/tets``) under a hash of its input:
-    the same piece then simulates the same way on every run.
+    The frame is a rectangular ring in the xy plane, ``bar`` wide, as deep as ``2 * half_extents[2]``
+    along z, the way a strap passes through it. With two slots a centre bar runs along x between them
+    (a slide or tri-glide). ``prong`` > 0 adds a bar that wide along y across the middle of a one-slot
+    frame: the tongue of a belt buckle, which goes through a hole in the strap.
+    Built from boxes on one grid, split the same way, so neighbours share faces.
     """
-    v = np.ascontiguousarray(verts, np.float64)
-    f = np.ascontiguousarray(tris, np.uint32)
-    key = v.tobytes() + f.tobytes() + np.float64(edge or 0).tobytes()
-    if key in _TETS:
-        return _TETS[key]
-    import hashlib
+    hx, hy, hz = map(float, half_extents)
+    if slots not in (1, 2):
+        raise ValueError("a buckle frame has one or two slots")
+    if not (0 < bar < hx and (2 if slots == 1 else 3) * bar < 2 * hy):
+        raise ValueError("buckle frame: the bars leave no opening")
+    if prong and (slots != 1 or not 0 < prong < 2 * (hx - bar)):
+        raise ValueError("buckle frame: a prong goes across a one-slot frame and must leave room beside it")
+    xs = [-hx, -hx + bar, *((-prong / 2, prong / 2) if prong else ()), hx - bar, hx]
+    ys = [-hy, -hy + bar, hy - bar, hy] if slots == 1 else [-hy, -hy + bar, -bar / 2, bar / 2, hy - bar, hy]
+    zs = [-hz, hz]
+    open_rows = {1} if slots == 1 else {1, 3}  # cells inside the frame
+    open_cols = {1, 3} if prong else {1}  # the prong's column stays solid
+    index: dict[tuple[int, int, int], int] = {}
+    verts: list[tuple[float, float, float]] = []
+    tets = []
+    for i in range(len(xs) - 1):
+        for j in range(len(ys) - 1):
+            if i in open_cols and j in open_rows:
+                continue
+            ids = []
+            for c in _BOX_CORNERS.astype(int):  # corner order 4x + 2y + z, as in _BOX_TETS
+                key = (i + (c[0] > 0), j + (c[1] > 0), int(c[2] > 0))
+                if key not in index:
+                    index[key] = len(verts)
+                    verts.append((xs[key[0]], ys[key[1]], zs[key[2]]))
+                ids.append(index[key])
+            tets += [[ids[k] for k in t] for t in _BOX_TETS]
+    v, t = np.array(verts), np.array(tets)
+    count: dict[tuple, list] = {}
+    for tet in t:
+        for k in range(4):
+            face = [tet[m] for m in range(4) if m != k]
+            count.setdefault(tuple(sorted(face)), []).append((face, tet[k]))
+    faces = []
+    for entries in count.values():
+        if len(entries) != 1:
+            continue
+        (a, b, c), opp = entries[0]
+        n = np.cross(v[b] - v[a], v[c] - v[a])
+        faces.append([a, b, c] if np.dot(n, v[opp] - v[a]) < 0 else [a, c, b])
+    return v, np.array(faces)
 
-    folder = Path(os.environ.get("ORRUNFX_TET_CACHE") or Path.home() / ".cache" / "orrunfx" / "tets")
-    stored = folder / f"{hashlib.sha256(b'tets-v1' + key).hexdigest()[:32]}.npz"
-    if stored.is_file():
-        try:
-            with np.load(stored) as z:
-                _TETS[key] = (z["points"], z["surface"], z["tets"])
-            return _TETS[key]
-        except (OSError, KeyError, ValueError):
-            pass  # unreadable: mesh it again
-    diag = float(np.linalg.norm(np.ptp(v, axis=0)))
-    import tempfile
 
-    w = _ftetwild()
-    here = os.getcwd()
-    with tempfile.TemporaryDirectory(prefix="orrunfx-tets-") as scratch:
-        os.chdir(scratch)  # fTetWild leaves a __tracked_surface.stl in the working folder
-        try:
-            pts, tets = w.tetrahedralize_mesh(
-                v, f, True, False, 1.0 / 16, float(edge or 0.0), 5e-4, 10.0, False, 1, 80, 6, True, False, False,
-                np.zeros((0, 3)), np.zeros((0, 4), np.int32), np.zeros(0),
-            )  # fmt: skip
-        finally:
-            os.chdir(here)
-    pts = np.asarray(pts, float)
-    tets = np.asarray(tets, np.int64)
-    if not len(tets):
-        raise ValueError(f"fTetWild could not fill the mesh (bounding box diagonal {diag:.4f} m)")
-    p = pts[tets]
-    vol = np.einsum("ij,ij->i", np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), p[:, 3] - p[:, 0])
-    tets[vol < 0] = tets[vol < 0][:, [0, 2, 1, 3]]
-    used = np.unique(tets)
-    remap = np.full(len(pts), -1)
-    remap[used] = np.arange(len(used))
-    pts, tets = pts[used], remap[tets]
-    # boundary: faces of one tetrahedron only, wound outward (opposite each tet's fourth corner)
-    faces = np.concatenate([tets[:, [1, 2, 3]], tets[:, [0, 3, 2]], tets[:, [0, 1, 3]], tets[:, [0, 2, 1]]])
-    _, inv, count = np.unique(np.sort(faces, axis=1), axis=0, return_inverse=True, return_counts=True)
-    surface = faces[count[inv.ravel()] == 1]
-    _TETS[key] = (pts, surface, tets)
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-        part = stored.with_suffix(f".{os.getpid()}.tmp.npz")
-        np.savez(part, points=pts, surface=surface, tets=tets)
-        os.replace(part, stored)  # whole or not at all, if two runs mesh the same piece at once
-    except OSError:
-        pass  # no cache folder: this run still has the tets it made
-    return _TETS[key]
+def hardware_mesh(h: Hardware) -> tuple[np.ndarray, np.ndarray]:
+    """A piece's closed surface in its own frame."""
+    check(h)
+    if h.shape == "frame":
+        return frame_mesh(h.half_extents, h.bar, h.slots, h.prong)
+    return mesh_surface(h) if h.shape == "mesh" else box_mesh(h.half_extents)
+
+
+def hardware_path(h: Hardware) -> AnimatedBox | None:
+    """A fixed piece with keys, as the keyframed box it moves like (held at its own pose until the first key)."""
+    if not (h.fixed and h.keys):
+        return None
+    keys = sorted(h.keys, key=lambda k: k.time)
+    if keys[0].time > 0:
+        keys = [Keyframe(0.0, tuple(h.position), tuple(h.rotation)), *keys]
+    half = h.half_extents
+    if h.shape == "mesh":
+        half = tuple(map(float, mesh_bounds(h)[1]))
+    return AnimatedBox(h.name, half, keys)
