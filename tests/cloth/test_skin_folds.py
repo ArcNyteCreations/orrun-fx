@@ -192,6 +192,5 @@ def test_nothing_in_the_mitten_counts_as_outside():
     e = ConvexHull(hand).equations
     p = np.random.default_rng(0).uniform(hand.min(0), hand.max(0), (20000, 3))
     p = p[(p @ e[:, :3].T + e[:, 3]).max(1) < -0.004]
-    x = np.concatenate([frames[0], p])
-    outside = F._cast(F._near, x, np.zeros_like(x), t, 0.1)[len(frames[0]) :] >= 0
+    outside = F._near(p, frames[0], t, 0.1) >= 0
     assert len(p) > 500 and outside.mean() < 0.002  # 0.02 with the arm's end left in

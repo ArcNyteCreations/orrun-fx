@@ -97,7 +97,7 @@ $pc = ($r.checks.window.result.pc_checks | ForEach-Object { $_ -join ": " }) -jo
 if ($r.checks.window.result.graphics.kind -eq "vulkan") {
     Row "start screen names the GPU" ($pc -match "Graphics: ") $pc
 } else {
-    Row "start screen explains the missing GPU" ($pc -match "No Vulkan GPU. You can carry on") $pc
+    Row "start screen explains the missing GPU" ($pc -match "No Vulkan (GPU|graphics)\. You can carry on") $pc
 }
 $offered = @($r.checks.components.result.PSObject.Properties.Name)
 $shown = @($r.hidden_components | Where-Object { $offered -contains $_ })
