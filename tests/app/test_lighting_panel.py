@@ -89,9 +89,10 @@ def test_light_verb_preset_lamps_and_undo(app, window):
         return sum(a * b / n for a, b in zip(v, li["direction"])) > 0.999
     wait(app, aimed)
     # exposure and the world
-    p.exposure.setValue(1.5)
+    w.render_panel.exposure.setValue(1.5)
+    w.render_panel.exposure.editingFinished.emit()
     wait(app, lambda: abs(w.engine.get_lighting()["exposure"] - 1.5) < 1e-6,
-         what=lambda: f"{p.exposure.value()} {w.notice_label.text()} {[w.log.item(i).text() for i in range(w.log.count())][-6:]}")
+         what=lambda: f"{w.render_panel.exposure.value()} {w.notice_label.text()} {[w.log.item(i).text() for i in range(w.log.count())][-6:]}")
     p.fog_box.setChecked(True)
     wait(app, lambda: w.engine.get_lighting()["atmosphere"] is not None and p.fog_vis.isEnabled())
     p.fog_vis.setValue(7.5)

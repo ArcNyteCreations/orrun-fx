@@ -34,7 +34,7 @@ from .. import object_marks as MK
 from .. import shader_check as SC
 from .. import view_modes as VM
 from ..stage.selection import sel_colour
-from ..stage.glass import colour
+from ..stage.paint import colour
 from ..theme import TOKENS
 from ..ui_results import UiResults
 from ...solvers.weather import owner

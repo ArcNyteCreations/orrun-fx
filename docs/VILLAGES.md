@@ -18,9 +18,9 @@ any of it aged into a ruin. Code: `src/orrunfx/village/` (what is built), `src/o
 
 ## A village is three steps, and each can be changed by hand
 
-1. **Village People** says who they are: the people (human, elf, dwarf, orc, or your own body height and household), the size
+1. **Village Population** says who they are: the people (human, elf, dwarf, orc, or your own body height and household), the size
    (village, town, city, capital), how many, what they live from, how rich and how evenly, who leads, how threatened, what faith.
-2. **What They Build** turns that into a list, each with its *why*. The rules are a table, not code: *Own rules* takes rows that
+2. **Village Buildings** turns that into a list, each with its *why*. The rules are a table, not code: *Own rules* takes rows that
    replace or add to the usual ones, and mean the kind they name (a tavern in an elven village is then a tavern, not a pavilion). *Leave out*, *Changes* and *Added* hold what you decided on single buildings.
 3. **Village Layout** finds each a place: streets first, then what must stand together or apart (the smithy off the thatch, the
    smokehouse by the water at the edge), a way to every door, a wall when they need one. Ways keep to a limit people can walk (a
@@ -38,7 +38,7 @@ A village stands on a terrain or on flat ground, not on a mesh. A second one on 
 left it, and keeps clear of it.
 
 **On a terrain** the layout levels a pad under each house and a bed under each street. The levelled land comes out of the *land*
-output (the rest of your land is untouched, bit for bit). The *built* and *fields* outputs are maps: give *built* to Scatter Things
+output (the rest of your land is untouched, bit for bit). The *built* and *fields* outputs are maps: give *built* to Scatter Objects
 as a rule and no tree grows through a roof.
 
 ## Peoples
@@ -56,7 +56,7 @@ ordinary houses in it.
 **What a place lives from shows.** Where mining is more than 30% of the work there is a timbered mine mouth in a crag with rails and
 carts, shafts with a windlass, spoil heaps, ore washing and smelters ([how old mines worked](https://en.wikipedia.org/wiki/Mining_and_metallurgy_in_medieval_Europe)).
 
-**Variety** (Village People) says how far houses go their own way. In a town rich families build in brick, half timber or stone
+**Variety** (Village Population) says how far houses go their own way. In a town rich families build in brick, half timber or stone
 and poor ones in thatch and rubble, each with its own wash, paint, timber, roof and pitch. At 0 all are by one hand. Villages show
 less of it than towns. A style of your own is kept to as you made it, apart from small shifts of colour.
 

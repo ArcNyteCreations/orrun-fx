@@ -53,7 +53,7 @@ COVERS: dict[str, Cover] = {
                    1500.0, 2400.0, 1.0, 0.16, 9000.0, uneven=0.22, scud=0.5, rain=12.0, patchy=0.7),
     "pouches": Cover("Hanging pouches", "The underside of a storm's top: rows of round pouches (mammatus).",
                      3600.0, 1800.0, 1.0, 0.35, 12000.0, lumps=2600.0, radius=20.0, uneven=0.05, pouches=900.0, patchy=0.4),
-    "grey": Cover("Grey layer", "An even grey layer, the kind steady rain or snow falls from.",
+    "grey": Cover("Gray layer", "An even gray layer, the kind steady rain or snow falls from.",
                   1100.0, 2600.0, 1.0, 0.12, 14000.0, uneven=0.08, patchy=0.3),
     "broken": Cover("Broken clouds", "Banks of cloud with blue sky and sunbeams between them.",
                     1400.0, 1100.0, 0.6, 0.4, 5500.0, lumps=1700.0),

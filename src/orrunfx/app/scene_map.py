@@ -297,7 +297,7 @@ class RangeSlider(QWidget):
         self.span = (0.0, 10.0)
         self.lo, self.hi = self.span
         self._drag = None
-        self.setAccessibleName("Height slice")
+        self.setAccessibleName("Height Slice")
 
     def set_span(self, a: float, b: float) -> None:
         full = self.lo <= self.span[0] + 1e-9 and self.hi >= self.span[1] - 1e-9
@@ -385,7 +385,7 @@ class MapPanel(QWidget):
         head = QHBoxLayout()
         self.count_label = QLabel("0 objects")
         self.count_label.setObjectName("faint")
-        head.addWidget(QLabel("Scene map"))
+        head.addWidget(QLabel("Scene Map"))
         head.addStretch(1)
         head.addWidget(self.count_label)
         lay.addLayout(head)
@@ -400,7 +400,7 @@ class MapPanel(QWidget):
             self.map_view_buttons[key] = b
         lay.addLayout(row)
         sl = QHBoxLayout()
-        sl.addWidget(QLabel("Height slice"))
+        sl.addWidget(QLabel("Height Slice"))
         sl.addStretch(1)
         self.slice_label = QLabel("all")
         sl.addWidget(self.slice_label)
@@ -411,7 +411,7 @@ class MapPanel(QWidget):
         self.find_edit = QLineEdit()
         self.find_edit.setPlaceholderText("Find: name  type:debris  near:Pod,20  above:10")
         self.find_edit.setClearButtonEnabled(True)
-        self.find_edit.setToolTip("Find filters: words match names; type:<kind>, near:<name>[,metres], above:, below:."
+        self.find_edit.setToolTip("Find filters: words match names; type:<kind>, near:<name>[,meters], above:, below:."
                                   " The Find page uses the same filter")
         self.find_edit.textChanged.connect(self.set_query)
         lay.addWidget(self.find_edit)
@@ -549,7 +549,7 @@ class MiniMap(QWidget):
         self._sig = self._lk = None
         self.setFixedSize(self.W, self.H)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
-        self.setStyleSheet(f"#miniMap {{ background: {theme.TOKENS['bg.stage']}; border: 1px solid {theme.TOKENS['border.glass']}; }}")
+        self.setStyleSheet(f"#miniMap {{ background: {theme.TOKENS['bg.stage']}; border: 1px solid {theme.TOKENS['panel.edge']}; }}")
         lay = QVBoxLayout(self)
         lay.setContentsMargins(2, 2, 2, 2)
         lay.setSpacing(0)
@@ -610,24 +610,24 @@ class MiniMap(QWidget):
 
 MAP_CARD_MODES = (("plan", "PLAN", "From above"), ("side", "SIDE", "Elevation"),
                   ("height", "HEIGHT", "Shaded by height"), ("flow", "FLOW", "Where water runs"))
-MAP_CARD_OFF = "Needs a terrain: add a Terrain node in the Graph ({what} reads its heightfield)"
+MAP_CARD_OFF = "Needs a terrain: add a Terrain node in the Node Editor ({what} reads its heightfield)"
 MAP_CARD_TERRAIN = ("height", "flow")  # the modes that need a terrain
 
 
 class MapCard(QWidget):
-    """The Terrain bench's map (bible v3 section 7): a lit glass inset card at the top right of the shot with PLAN /
+    """The Terrain bench's map (bible v3 section 7): an inset card at the top right of the shot with PLAN /
     SIDE / HEIGHT / FLOW. PLAN shows the terrain lit by its materials, SIDE its silhouette; HEIGHT and FLOW need a
     terrain and stay off (saying why) until the scene has one. Click selects, double-click flies, the expand button opens the full Map."""
 
     def __init__(self, source: MapSource, on_expand: Callable[[], None], parent=None, land=None):
         """``land``: (land_draw.Pen, land_draw.MapLook, frame_of) to draw on the land with."""
         super().__init__(parent)
-        from .stage.components import GlassFrame
+        from .stage.components import PanelFrame
 
         self.setObjectName("mapCard")
         self.source = source
         self._sig = None
-        self.frame = GlassFrame("drawer", self)
+        self.frame = PanelFrame(self)
         lay = QVBoxLayout(self.frame)
         lay.setContentsMargins(12, 8, 12, 12)
         lay.setSpacing(4)

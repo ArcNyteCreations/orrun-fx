@@ -79,7 +79,7 @@ def test_the_view_turns_slides_and_zooms_by_what_is_under_the_mouse(app, win, mo
     target = np.array(c.target)
     vp._nav_from(at)
     vp._navigate(c, "orbit", 60.0, 0.0)
-    assert vp._pivot is None and np.allclose(c.target, target), "over empty space: round the centre, as before"
+    assert vp._pivot is None and np.allclose(c.target, target), "over empty space: round the center, as before"
 
 
 # -- C2 ----------------------------------------------------------------------------------------------------------------

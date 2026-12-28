@@ -3,7 +3,7 @@
 the layer stack (each layer's tissue, strokes and corrective keys, the active layer's opacity) and, on a Character
 Body, the corrective's driver joint and its bend.
 
-The same glass and rules as the Edit mode box: words, never colour alone; the tissue chips say their tissue; the
+The same look and rules as the Edit mode box: words, never colour alone; the tissue chips say their tissue; the
 layer rows say their tissue and keys. Every control sends a command, so an agent sees and undoes the same changes.
 """
 
@@ -16,7 +16,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QVBoxLayo
 
 from ..core.params import ParamSpec
 from ..sculpt.brushes import BRUSH_WORDS, BRUSHES, GROUPS
-from .stage.components import GlassFrame, StageButton, ui_font
+from .stage.components import PanelFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
 from .theme import TOKENS
 
@@ -46,21 +46,18 @@ def _label(text: str, name: str, size: str = "size.xs") -> QLabel:
     return lb
 
 
-class SculptPanel(GlassFrame):
+class SculptPanel(PanelFrame):
     """The Sculpt mode box. ``sync()`` re-reads the mode and places the box."""
 
     def __init__(self, viewport: QWidget, mode, stage=None):
-        super().__init__("chrome", viewport)
+        super().__init__(viewport)
         self.setObjectName("stageSculptBox")
         self.setFixedWidth(BOX_W + 130)
         self.viewport = viewport
         self.mode = mode
         self.stage = stage
-        if stage is not None:
-            self.backdrop = stage.backdrop
-            stage.backdrop.panels.append(self)
         lay = QVBoxLayout(self)
-        rim = int(TOKENS["rim.width"]) + 3
+        rim = int(TOKENS["space.2"])
         lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
         lay.setSpacing(int(TOKENS["space.1"]))
         head = QHBoxLayout()
@@ -112,9 +109,9 @@ class SculptPanel(GlassFrame):
         self.extract_btn = StageButton("Extract", "Make a shell part from the masked area (or slice it out)")
         self.extract_btn.setObjectName("sculptExtractMenu")
         em = QMenu(self)
-        em.addAction("Extract a Shell", lambda: mode.extract("extract"))
-        em.addAction("Slice Out As a New Part", lambda: mode.extract("slice_out"))
-        em.addAction("Slice and Cut It Away", lambda: mode.extract("slice"))
+        em.addAction("Extract Mask", lambda: mode.extract("extract"))
+        em.addAction("Slice to New Object", lambda: mode.extract("slice_out"))
+        em.addAction("Slice and Remove", lambda: mode.extract("slice"))
         self.extract_btn.setMenu(em)
         row.addWidget(self.mask_btn, 1)
         row.addWidget(self.gesture_btn, 1)
@@ -328,9 +325,9 @@ class SculptPanel(GlassFrame):
             m.addAction(word, lambda k=k: self.mode.mask_filter(k))
         m.addSeparator()
         m.addAction("Mask from Cavity", lambda: self.mode.mask_from("cavity"))
-        m.addAction("Mask Faces Toward the View", lambda: self.mode.mask_from("slope"))
+        m.addAction("Mask by View Normal", lambda: self.mode.mask_from("slope"))
         m.addSeparator()
-        m.addAction("Show All Face Sets", self.mode.show_all)
+        m.addAction("Reveal All Face Sets", self.mode.show_all)
         return m
 
     def gesture_menu(self) -> QMenu:

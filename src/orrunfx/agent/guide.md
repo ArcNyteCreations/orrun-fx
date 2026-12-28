@@ -78,7 +78,7 @@ Two ways to build, and you can mix them:
 
 1. **Object tools** (quick): `new_scene`, `set_tank`, `create_object`, `set_param`, `translate_object`, `set_coupling`. These edit the matching nodes and wire new objects to their solver for you.
 2. **Node tools** (procedural): `describe_node_types`, `create_node`, `connect`, `disconnect`, `set_node_param`, `delete_node`, `describe_graph`.
-3. **Geometry tools** (attributes and groups): geometry nodes (Grid, Box, Sphere, Line, Scatter, Attribute Create/Randomize/Promote/Delete, Group Create, Blast, Transform Geometry, Merge Geometry, Objects to Points, Copy to Points), read back with `describe_geometry` and `get_geometry`.
+3. **Geometry tools** (attributes and groups): geometry nodes (Grid, Box, Sphere, Line, Scatter, Attribute Create/Randomize/Promote/Delete, Group Create, Blast, Transform Geometry, Join Geometry, Objects to Points, Copy to Points), read back with `describe_geometry` and `get_geometry`.
 4. **Viewport tools**: `set_node_flag` (display, bypass, template), `get_node_status` (which node is broken, which change over time), `get_handles` and `move_handle` (drag a gizmo as an artist would; animated values get a keyframe).
 5. **Assets**: `create_asset` packages nodes as one reusable node with promoted parameters (saved to the asset library), `explode_asset` unpacks one to edit it, `list_assets`, `describe_asset`, `install_asset` (load a .orrunasset file), `save_asset`.
 6. **Subnets** (one graph, grouped): `create_subnet(nodes, label)` puts nodes in a network of their own, `describe_subnet(net)` shows one level as the editor does, `promote_param(net, "node.param")` shows an inner setting on the subnet, `explode_subnet` unpacks. Assets open in place with `edit_asset(node)` and close with `finish_asset_edit(net, save=True)` (the next version, for that node only). `node_help(type)` is the help card (with an example network).
@@ -459,7 +459,7 @@ create_tap(preset="hose", name="hose", attach_to="arm", position=[0, 0, 0.1], ro
 set_keyframe(node="tap", param="on", frame=48, value=0)   # shut it; litres, speed, lo, hi, rotation play too
 create_tap(preset="drain", name="plughole", position=[0, 0, 0.03])
 water_from_model(node="jug", use="inflow", litres=2)   # any field model: use="body" fills it, "outflow" drains through it
-smoke_from_model(node="statue", effect="fire")   # smoke, fire, mist or explosion out of a model; a My Map node: mist off a drawn shore (skin=3 keeps to its rim)
+smoke_from_model(node="statue", effect="fire")   # smoke, fire, mist or explosion out of a model; a Paint Map node: mist off a drawn shore (skin=3 keeps to its rim)
 pour_from_model(node="jug", material="sand", litres=2, lasts=4)   # sand, powder_snow, packed_snow, mud or jelly; use="body" fills it
 ```
 
@@ -505,7 +505,7 @@ create_force(preset="magnet", name="crane", attach_to="hook", position=[0, 0, -0
 set_param(name="crane", param="pulls", value="sand, ferro")   # besides iron and steel: treat these objects as iron
 ```
 
-Air moves things by their real drag, so a crate needs a storm and a paper-light box a breeze; `grip` above 1 cheats. `stir` turns the body of water or sand, which real air cannot. Switch simulations off one by one with `solids`, `cloth`, `hair`, `sand`, `water`, `smoke`. For particles in a simulation zone wire the Force node into a Feel Forces node (`force_objects`).
+Air moves things by their real drag, so a crate needs a storm and a paper-light box a breeze; `grip` above 1 cheats. `stir` turns the body of water or sand, which real air cannot. Switch simulations off one by one with `solids`, `cloth`, `hair`, `sand`, `water`, `smoke`. For particles in a simulation zone wire the Force node into a Force Fields node (`force_objects`).
 
 ### Weather: clouds, rain, snow, wet ground
 

@@ -218,7 +218,7 @@ class ActingCommands:
         except TypeError:
             p = []
         if len(p) not in (2, 3):
-            raise _err(f"{label} is [x, y] or [x, y, z] in metres, or an object's name")
+            raise _err(f"{label} is [x, y] or [x, y, z] in meters, or an object's name")
         return np.array([*p, off[2]][:3]) - off, None
 
     def _scene_frame(self, m: _Mover) -> float:

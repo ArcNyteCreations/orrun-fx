@@ -463,7 +463,7 @@ def test_what_was_changed_by_hand_is_kept_checked_and_taken_out():
     e.building_change(v["village"], "old tower", remove=True)
     assert "old tower" not in names()
     e.delete_node(v["people"])
-    with pytest.raises(CommandError, match="no Village People"):
+    with pytest.raises(CommandError, match="no Village Population"):
         e.village_set(v["layout"], {"count": 60})
 
 

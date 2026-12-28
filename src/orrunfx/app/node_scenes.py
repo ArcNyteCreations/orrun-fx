@@ -124,7 +124,7 @@ SCENES: dict[str, NodeScene] = {
 
 
 def _laid_out(s: NodeScene) -> dict:
-    """Where each node stands in the Graph: a column for each step on the way to the picture."""
+    """Where each node stands in the Node Editor: a column for each step on the way to the picture."""
     after: dict[str, set] = {n: set() for n in s.nodes}
     for w in s.wires:
         a, b = (x.split(".")[0] for x in w.split())

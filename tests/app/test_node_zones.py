@@ -65,9 +65,9 @@ def test_zone_is_a_region_with_its_runs(app):
 
 
 def test_title_and_note():
-    assert NZ.title({"kind": "foreach", "over": "piece"}) == "FOR EACH PIECE"
-    assert NZ.title({"kind": "repeat", "over": ""}, {"params": {"iterations": 5}}) == "REPEAT ×5"
-    assert NZ.title({"kind": "simulation", "over": ""}, {"params": {"start": 1}}) == "SIMULATION · from frame 1"
+    assert NZ.title({"kind": "foreach", "over": "piece"}) == "For Each Piece"
+    assert NZ.title({"kind": "repeat", "over": ""}, {"params": {"iterations": 5}}) == "Repeat ×5"
+    assert NZ.title({"kind": "simulation", "over": ""}, {"params": {"start": 1}}) == "Simulation · from frame 1"
 
 
 def test_add_menu_lists_zones(app):
@@ -76,7 +76,7 @@ def test_add_menu_lists_zones(app):
     v.node_types = e.describe_node_types()
     m = v.add_menu()
     labels = [a.text() for a in m.actions()]
-    sub = next(a.menu() for a in m.actions() if a.text().startswith("Loops and simulation"))
+    sub = next(a.menu() for a in m.actions() if a.text().startswith("Zones"))
     names = [a.text() for a in sub.actions()]
-    assert names[:3] == ["For-Each Zone", "Repeat Zone", "Simulation Zone"] and "Bake" in names
+    assert {"For-Each Zone", "Repeat Zone", "Simulation Zone"} <= set(names)
     assert not any(t.startswith("For Each End") for t in labels + names)  # starts and ends come in pairs

@@ -3,7 +3,7 @@
 
 ``scene.render.options`` holds only what differs from :data:`DEFAULTS`, so a scene that sets nothing renders as it always
 did. One table feeds the checks, the commands, the settings window and docs/CAMERAS.md, so a setting can't exist in one
-place only. ``blender`` is the name Blender gives it."""
+place only. Labels are Blender's own (docs/UI_DESIGN.md)."""
 
 from __future__ import annotations
 
@@ -22,14 +22,34 @@ EXR_CODECS = ("zip", "zips", "piz", "rle", "none", "pxr24", "b44", "b44a", "dwaa
 STILLS = (".exr", ".png", ".jpg", ".jpeg", ".tif", ".tiff", ".webp", ".avif", ".dpx", ".cin", ".jp2")
 VIDEOS = (".mp4", ".mov", ".mkv", ".webm")
 STEREO_FILES = ("separate files", "side by side", "top and bottom", "red cyan glasses", "interlaced lines")
+VIEWS = ("AgX", "Standard", "ACES 2.0", "Raw")
+DISPLAYS = ("sRGB", "Display P3")
 
 
 @dataclass(frozen=True)
 class Option:
+    """One setting. ``group``: the box it sits in. ``blender``: Blender's name where the label's differs or says less.
+    ``names``: what a list shows for its choices (default: :func:`params.choice_name`). ``off``: shown in place of the lowest number."""
+
     group: str
     spec: ParamSpec
     default: Any
     blender: str = ""
+    names: tuple[str, ...] = ()
+    off: str = ""
+    needs: str = ""  # the switch that must be on for this one to matter: gray while it is off
+    files: tuple[str, ...] = ()  # the file endings it is about: not shown for another File Format
+
+
+VIDEOS = (".mp4", ".mov", ".mkv", ".webm")
+FORMATS = {".exr": "OpenEXR", ".png": "PNG", ".jpg": "JPEG", ".jp2": "JPEG 2000", ".tif": "TIFF", ".webp": "WebP", ".avif": "AVIF", ".dpx": "DPX",
+           ".cin": "Cineon", ".mp4": "MPEG-4", ".mov": "QuickTime", ".mkv": "Matroska", ".webm": "WebM"}  # what the File Format list shows
+
+
+def ending(path: str) -> str:
+    """The file ending a render's path asks for, as FORMATS has it."""
+    end = Path(path).suffix.lower()
+    return {".jpeg": ".jpg", ".tiff": ".tif"}.get(end, end)
 
 
 def whole(label, lo, hi, soft, help="") -> ParamSpec:
@@ -37,89 +57,126 @@ def whole(label, lo, hi, soft, help="") -> ParamSpec:
 
 
 def limit(label, name) -> Option:
-    return Option("Light paths", whole(label, -1, 1024, (-1, 12), "-1: only the total counts"), -1, name)
+    return Option("Light Paths", whole(label, -1, 1024, (-1, 12), "How many bounces of this kind; as many as Max Bounces when left alone"), -1, name, off="Max")
+
+
+# The scene's own render settings (scene.RenderSettings), described the same way: one table for the page, in Blender's boxes.
+FIELDS: dict[str, Option] = {
+    "width": Option("Format", ParamSpec("Resolution X", "px", 16, 16384, 16, 4096, 2, 0, integer=True), 1920),
+    "height": Option("Format", ParamSpec("Resolution Y", "px", 16, 16384, 16, 4096, 2, 0, integer=True), 1080),
+    "noise_threshold": Option("Sampling", n("Noise Threshold", "", 0.0, 1.0, (0.0, 0.1), 0.005, 4, "A pixel stops once its noise is under this. 0.01 is Blender's default; Off gives every pixel every sample"), 0.0, off="Off"),
+    "spp": Option("Sampling", whole("Max Samples", 1, 65536, (1, 4096)), 256),
+    "min_samples": Option("Sampling", whole("Min Samples", 0, 65536, (0, 1024), "Samples every pixel gets before the noise threshold may stop it"), 0, off="Auto", needs="noise_threshold"),
+    "time_limit": Option("Sampling", n("Time Limit", "s", 0.0, 604800.0, (0.0, 600.0), 1.0, 1, "Stops each frame after this long, however many samples it has"), 0.0, off="None"),
+    "denoise": Option("Sampling", yes("Denoise", "Open Image Denoise; an EXR keeps the raw picture too"), True),
+    "seed": Option("Sampling", whole("Seed", 0, 2**31 - 1, (0, 1000), "Another number gives another noise pattern"), 0),
+    "spectral": Option("Sampling", yes("Spectral Rendering", "Renders wavelengths instead of red, green and blue: exact skin and dispersion, slower"), False),
+    "max_bounces": Option("Light Paths", whole("Max Bounces", 0, 64, (0, 32), "The most bounces of any kind"), 8, "Total"),
+    "clamp_direct": Option("Clamping", n("Direct Light", "", 0.0, BIG, (0.0, 20.0), 1.0, 2, "The most light one sample takes at its first hit: fewer fireflies, a little darker"), 0.0, "Clamping: Direct Light", off="Off"),
+    "clamp_indirect": Option("Clamping", n("Indirect Light", "", 0.0, BIG, (0.0, 20.0), 1.0, 2, "The most light one sample takes after its first bounce. Blender's default is 10"), 0.0, "Clamping: Indirect Light", off="Off"),
+    "motion_blur": Option("Motion Blur", yes("Motion Blur", "Moving things smear while the shutter is open"), False),
+    "shutter": Option("Motion Blur", n("Shutter", "", 0.001, 2.0, (0.05, 1.0), 0.05, 3, "How long the shutter is open, in frames: 0.5 is a 180 degree film shutter"), 0.5, needs="motion_blur"),
+    "display": Option("Color Management", pick("Display Device", DISPLAYS), "sRGB", names=DISPLAYS),
+    "view": Option("Color Management", pick("View Transform", VIEWS, "How light becomes screen color. An EXR always keeps the plain linear light"), "AgX", names=VIEWS),
+    "glare": Option("Glare", n("Strength", "", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "How much light the lens spreads round very bright things: 0.1 a clear lens, 0.3 a misty one. It adds no light"), 0.0, "Glare node: Strength", off="Off"),
+    "glare_size": Option("Glare", n("Size", "", 0.0, 0.5, (0.0, 0.2), 0.01, 3, "The halo's size, as a share of the picture"), 0.03, "Glare node: Size", needs="glare"),
+    "glare_streaks": Option("Glare", whole("Streaks", 0, 16, (0, 16), "Points of the star round bright things: an iris with 6 blades gives 6"), 0, "Glare node: Streaks", off="None", needs="glare"),
+    "glare_angle": Option("Glare", n("Streaks Angle", "°", -360.0, 360.0, (0.0, 180.0), 5.0, 1), 0.0, "Glare node: Streaks Angle", needs="glare_streaks"),
+    "output": Option("Output", words("File Path", "# is the frame number. A relative path is inside the renders folder (Preferences > File Paths). .exr writes the passes and a .png beside it; .jpg .tif .webp .avif .dpx .cin .jp2 are pictures, .mp4 .mov .mkv .webm a video", 4096), "renders/shot_####.exr"),
+}  # fmt: skip
 
 
 OPTIONS: dict[str, Option] = {
     # -- the frame
-    "percent": Option("Frame", whole("Size", 1, 1000, (10, 200), "Percent of the width and height: 50 for quick tests"), 100, "Resolution %"),
-    "pixel_aspect": Option("Frame", n("Pixel shape", "", 0.1, 10.0, (0.5, 2.0), 0.01, 4, "A pixel's width over its height, for old video and squeezed scope files"), 1.0, "Aspect X / Y"),
-    "region": Option("Frame", yes("Render a region", "Only the part of the picture set below"), False, "Render Region"),
-    "region_crop": Option("Frame", yes("Crop to the region", "The file holds the region alone"), False, "Crop to Render Region"),
-    "region_x0": Option("Frame", n("Region left", "", 0.0, 1.0, (0.0, 1.0), 0.01), 0.0, "Border Min X"),
-    "region_y0": Option("Frame", n("Region top", "", 0.0, 1.0, (0.0, 1.0), 0.01), 0.0, "Border Max Y"),
-    "region_x1": Option("Frame", n("Region right", "", 0.0, 1.0, (0.0, 1.0), 0.01), 1.0, "Border Max X"),
-    "region_y1": Option("Frame", n("Region bottom", "", 0.0, 1.0, (0.0, 1.0), 0.01), 1.0, "Border Min Y"),
+    "percent": Option("Format", whole("Resolution %", 1, 1000, (10, 200), "Percent of the width and height: 50 for quick tests"), 100),
+    "pixel_aspect": Option("Format", n("Pixel Aspect", "", 0.1, 10.0, (0.5, 2.0), 0.01, 4, "A pixel's width over its height, for old video and squeezed scope files"), 1.0, "Aspect X / Y"),
+    "region": Option("Format", yes("Render Region", "Only the part of the picture set below"), False),
+    "region_crop": Option("Format", yes("Crop to Render Region", "The file holds the region alone"), False, needs="region"),
+    "region_x0": Option("Format", n("Region Left", "", 0.0, 1.0, (0.0, 1.0), 0.01), 0.0, "Border Min X", needs="region"),
+    "region_y0": Option("Format", n("Region Top", "", 0.0, 1.0, (0.0, 1.0), 0.01), 0.0, "Border Max Y", needs="region"),
+    "region_x1": Option("Format", n("Region Right", "", 0.0, 1.0, (0.0, 1.0), 0.01), 1.0, "Border Max X", needs="region"),
+    "region_y1": Option("Format", n("Region Bottom", "", 0.0, 1.0, (0.0, 1.0), 0.01), 1.0, "Border Min Y", needs="region"),
     # -- time
-    "frame_step": Option("Time", whole("Every", 1, 1000, (1, 10), "Renders every so many frames"), 1, "Step"),
-    "time_old": Option("Time", whole("Stretch from", 1, 900, (1, 200), "100 to 200 plays the shot at half speed"), 100, "Time Remapping Old"),
-    "time_new": Option("Time", whole("Stretch to", 1, 900, (1, 200)), 100, "Time Remapping New"),
+    "frame_step": Option("Frame Range", whole("Frame Step", 1, 1000, (1, 10), "Renders every so many frames"), 1, "Step"),
+    "time_old": Option("Frame Range", whole("Time Stretching Old", 1, 900, (1, 200), "100 to 200 plays the shot at half speed"), 100, "Old"),
+    "time_new": Option("Frame Range", whole("Time Stretching New", 1, 900, (1, 200)), 100, "New"),
     # -- the shutter
-    "shutter_at": Option("Motion blur", pick("Shutter opens", ("start", "centre", "end")), "centre", "Position"),
-    "shutter_curve": Option("Motion blur", words("Shutter curve", "time:open pairs, e.g. 0:0 0.2:1 0.8:1 1:0; empty is open throughout"), "", "Shutter Curve"),
-    "blur_flow": Option("Motion blur", n("Smoke and water", "×", 0.0, 100.0, (0.0, 4.0), 0.05, 2, "How far smoke, fire, water and sand blur: 1 is their true speed, 0 keeps them sharp"), 1.0, "Velocity Scale"),
-    "rolling": Option("Motion blur", pick("Rolling shutter", ROLLING), "off", "Rolling Shutter"),
-    "rolling_share": Option("Motion blur", n("Line time", "", 0.001, 1.0, (0.01, 1.0), 0.01), 0.1, "Rolling Shutter Duration"),
+    "shutter_at": Option("Motion Blur", pick("Position", ("start", "centre", "end")), "centre", names=("Start on Frame", "Center on Frame", "End on Frame"), needs="motion_blur"),
+    "shutter_curve": Option("Motion Blur", words("Shutter Curve", "time:open pairs, e.g. 0:0 0.2:1 0.8:1 1:0; empty is open throughout"), "", needs="motion_blur"),
+    "blur_flow": Option("Motion Blur", n("Velocity Scale", "×", 0.0, 100.0, (0.0, 4.0), 0.05, 2, "How far smoke, fire, water and sand blur: 1 is their true speed, 0 keeps them sharp"), 1.0, needs="motion_blur"),
+    "rolling": Option("Motion Blur", pick("Rolling Shutter", ROLLING), "off", names=("None", "Top-Bottom", "Bottom-Top", "Left-Right", "Right-Left"), needs="motion_blur"),
+    "rolling_share": Option("Motion Blur", n("Rolling Shutter Duration", "", 0.001, 1.0, (0.01, 1.0), 0.01), 0.1, needs="motion_blur"),
     # -- film
     "floor": Option("Film", yes("Floor", "The solid floor the lighting brings, in the Lit and Rendered views and in renders. Off: what is under height zero shows"), True),
-    "transparent": Option("Film", yes("See-through sky", "The background is left out and the file says where"), False, "Transparent"),
-    "transparent_glass": Option("Film", yes("See-through glass", "Glass lets the empty background show"), False, "Transparent Glass"),
-    "glass_roughness": Option("Film", n("Up to roughness", "", 0.0, 1.0, (0.0, 1.0), 0.01), 0.1, "Roughness Threshold"),
-    "filter": Option("Film", pick("Pixel filter", FILTERS, "How samples near a pixel's edge count: box is as sharp as it gets, Blackman-Harris is Blender's"), "box", "Pixel Filter"),
-    "filter_width": Option("Film", n("Filter width", "px", 0.01, 10.0, (0.5, 3.0), 0.05, 2), 1.5, "Width"),
-    "film_exposure": Option("Film", n("Film exposure", "×", 0.0, 10.0, (0.0, 4.0), 0.05, 3, "Multiplies the light in every file, layered EXR too"), 1.0, "Film Exposure"),
+    "transparent": Option("Film", yes("Transparent", "The background is left out and the file says where"), False),
+    "transparent_glass": Option("Film", yes("Transparent Glass", "Glass lets the empty background show"), False, needs="transparent"),
+    "glass_roughness": Option("Film", n("Roughness Threshold", "", 0.0, 1.0, (0.0, 1.0), 0.01), 0.1, needs="transparent_glass"),
+    "filter": Option("Film", pick("Pixel Filter", FILTERS, "How samples near a pixel's edge count: box is as sharp as it gets, Blackman-Harris is Blender's"), "box", names=("Box", "Gaussian", "Blackman-Harris")),
+    "filter_width": Option("Film", n("Filter Width", "px", 0.01, 10.0, (0.5, 3.0), 0.05, 2), 1.5, "Width"),
+    "film_exposure": Option("Film", n("Exposure", "×", 0.0, 10.0, (0.0, 4.0), 0.05, 3, "Multiplies the light in every file, layered EXR too"), 1.0),
     # -- sampling
-    "light_threshold": Option("Sampling", n("Light threshold", "", 0.0, 1.0, (0.0, 0.1), 0.001, 4, "Lamps that add less than this are sampled by chance: faster with many lamps"), 0.0, "Light Threshold"),
-    "animate_seed": Option("Sampling", yes("New noise every frame", "The seed changes with the frame, so noise doesn't stick to the screen"), False, "Animate Seed"),
-    "denoise_quality": Option("Sampling", pick("Denoiser quality", ("high", "balanced", "fast")), "high", "Quality"),
-    "denoise_guides": Option("Sampling", pick("Denoiser sees", ("colour and normals", "colour", "nothing"), "What else it looks at to keep edges and textures"), "colour and normals", "Passes"),
-    "view_samples": Option("Sampling", whole("Viewport samples", 0, 65536, (0, 1024), "How far a still view goes on; 0: 1,024"), 0, "Viewport Max Samples"),
-    "view_denoise": Option("Sampling", yes("Denoise the viewport"), True, "Viewport Denoise"),
+    "light_threshold": Option("Sampling", n("Light Threshold", "", 0.0, 1.0, (0.0, 0.1), 0.001, 4, "Lamps that add less than this are sampled by chance: faster with many lamps"), 0.0),
+    "animate_seed": Option("Sampling", yes("Animate Seed", "The seed changes with the frame, so noise doesn't stick to the screen"), False),
+    "denoise_quality": Option("Sampling", pick("Denoise Quality", ("high", "balanced", "fast")), "high", "Quality", needs="denoise"),
+    "denoise_guides": Option("Sampling", pick("Denoise Passes", ("color and normals", "colour", "nothing"), "What else it looks at to keep edges and textures"), "color and normals", "Passes", names=("Albedo and Normal", "Albedo", "None"), needs="denoise"),
+    "view_samples": Option("Viewport Sampling", whole("Max Samples", 0, 65536, (0, 1024), "How far a still view goes on; 0: 1,024"), 0, "Viewport Max Samples", off="1024"),
+    "view_denoise": Option("Viewport Sampling", yes("Denoise"), True, "Viewport Denoise"),
     # -- light paths
-    "bounces_diffuse": limit("Matte bounces", "Diffuse"),
-    "bounces_glossy": limit("Glossy bounces", "Glossy"),
-    "bounces_glass": limit("Glass bounces", "Transmission"),
-    "bounces_volume": limit("Fog bounces", "Volume"),
-    "bounces_clear": limit("See-through layers", "Transparent"),
-    "min_bounces": Option("Light paths", whole("Fewest bounces", 0, 1024, (0, 8), "Paths are never cut short by chance before this; 0 is automatic"), 0, "Min Light Bounces"),
-    "reflective_caustics": Option("Light paths", yes("Reflected caustics", "Light that a mirror throws onto something matte"), True, "Reflective Caustics"),
-    "refractive_caustics": Option("Light paths", yes("Glass caustics", "Light that glass gathers onto something matte"), True, "Refractive Caustics"),
-    "filter_glossy": Option("Light paths", n("Blur glossy", "", 0.0, 100.0, (0.0, 2.0), 0.05, 2, "Softens sharp reflections after a matte bounce: fewer fireflies"), 0.0, "Filter Glossy"),
-    "ao_bounces": Option("Light paths", whole("Fast sky light after", 0, 1024, (0, 8), "After this many bounces the sky's light is guessed from what is near; 0 is off"), 0, "Fast GI Bounces"),
-    "ao_distance": Option("Light paths", n("Fast sky light looks", "m", 0.0, BIG, (0.0, 50.0), 0.1, 2), 10.0, "Distance"),
-    "ao_factor": Option("Light paths", n("Fast sky light strength", "", 0.0, 100.0, (0.0, 2.0), 0.05, 2), 1.0, "Factor"),
+    "bounces_diffuse": limit("Diffuse Bounces", "Diffuse"),
+    "bounces_glossy": limit("Glossy Bounces", "Glossy"),
+    "bounces_glass": limit("Transmission Bounces", "Transmission"),
+    "bounces_volume": limit("Volume Bounces", "Volume"),
+    "bounces_clear": limit("Transparent Bounces", "Transparent"),
+    "min_bounces": Option("Sampling", whole("Min Light Bounces", 0, 1024, (0, 8), "Paths are never cut short by chance before this; 0 is automatic"), 0, off="Auto"),
+    "reflective_caustics": Option("Caustics", yes("Reflective Caustics", "Light that a mirror throws onto something matte"), True),
+    "refractive_caustics": Option("Caustics", yes("Refractive Caustics", "Light that glass gathers onto something matte"), True),
+    "filter_glossy": Option("Caustics", n("Filter Glossy", "", 0.0, 100.0, (0.0, 2.0), 0.05, 2, "Softens sharp reflections after a matte bounce: fewer fireflies"), 0.0, off="Off"),
+    "ao_bounces": Option("Fast GI Approximation", whole("Bounces", 0, 1024, (0, 8), "After this many bounces the sky's light is guessed from what is near; 0 is off"), 0, "Fast GI Bounces", off="Off"),
+    "ao_distance": Option("Fast GI Approximation", n("Distance", "m", 0.0, BIG, (0.0, 50.0), 0.1, 2), 10.0, "AO Distance", needs="ao_bounces"),
+    "ao_factor": Option("Fast GI Approximation", n("Factor", "", 0.0, 100.0, (0.0, 2.0), 0.05, 2), 1.0, "AO Factor", needs="ao_bounces"),
     # -- colour
-    "look": Option("Colour", pick("Look", LOOKS, "On the display picture only; a layered EXR stays as filmed"), "none", "Look"),
-    "gamma": Option("Colour", n("Gamma", "", 0.01, 5.0, (0.5, 2.0), 0.05, 3), 1.0, "Gamma"),
-    "curve": Option("Colour", words("Curve", "in:out pairs from 0 to 1 on the finished picture, e.g. 0:0 0.25:0.2 0.75:0.8 1:1", 2000), "", "Curves"),
-    "curve_red": Option("Colour", words("Red curve", most=2000), "", "Curves"),
-    "curve_green": Option("Colour", words("Green curve", most=2000), "", "Curves"),
-    "curve_blue": Option("Colour", words("Blue curve", most=2000), "", "Curves"),
-    "white_balance": Option("Colour", yes("White balance"), False, "White Balance"),
-    "temperature": Option("Colour", n("White is", "K", 1000.0, 40000.0, (2500.0, 12000.0), 50.0, 0, "The light that should look white: 3200 for bulbs, 6500 for daylight"), 6500.0, "Temperature"),
-    "tint": Option("Colour", n("Tint", "", -500.0, 500.0, (-100.0, 100.0), 1.0, 1, "Takes out green (above) or magenta (below)"), 10.0, "Tint"),
+    "look": Option("Color Management", pick("Look", LOOKS, "On the display picture only; a layered EXR stays as filmed"), "none", names=("None", "Very Low Contrast", "Low Contrast", "Medium Low Contrast", "Medium High Contrast", "High Contrast", "Very High Contrast", "Punchy", "Grayscale")),
+    "gamma": Option("Color Management", n("Gamma", "", 0.01, 5.0, (0.5, 2.0), 0.05, 3), 1.0),
+    "curve": Option("Curves", words("Combined", "in:out pairs from 0 to 1 on the finished picture, e.g. 0:0 0.25:0.2 0.75:0.8 1:1", 2000), "", "Use Curves: C"),
+    "curve_red": Option("Curves", words("Red", most=2000), "", "Use Curves: R"),
+    "curve_green": Option("Curves", words("Green", most=2000), "", "Use Curves: G"),
+    "curve_blue": Option("Curves", words("Blue", most=2000), "", "Use Curves: B"),
+    "white_balance": Option("Color Management", yes("White Balance"), False),
+    "temperature": Option("Color Management", n("Temperature", "K", 1000.0, 40000.0, (2500.0, 12000.0), 50.0, 0, "The light that should look white: 3200 for bulbs, 6500 for daylight"), 6500.0, needs="white_balance"),
+    "tint": Option("Color Management", n("Tint", "", -500.0, 500.0, (-100.0, 100.0), 1.0, 1, "Takes out green (above) or magenta (below)"), 10.0, needs="white_balance"),
     # -- files
-    "exr_codec": Option("Files", pick("EXR compression", EXR_CODECS, "ZIP, PIZ and RLE keep every number; DWAA and B44 are smaller and lose a little"), "zip", "Codec"),
-    "exr_half": Option("Files", yes("Half-size EXR numbers", "16 bits in place of 32: half the size, fine for grading. Depth and masks stay 32"), False, "Color Depth"),
-    "quality": Option("Files", whole("Picture quality", 1, 100, (50, 100), "JPEG, WebP, AVIF and JPEG 2000"), 90, "Quality"),
-    "bits": Option("Files", pick("Bits a colour", ("8", "10", "12", "16"), "PNG and TIFF take 8 or 16, DPX 10 or 16, video 8 or 10"), "8", "Color Depth"),
-    "video_codec": Option("Files", pick("Video", ("h264", "h265", "av1", "vp9", "prores", "dnxhr", "ffv1"), "ProRes and DNxHR for editing, FFV1 loses nothing"), "h264", "Video Codec"),
-    "video_quality": Option("Files", whole("Video quality", 0, 100, (40, 100), "100 is as good as the codec gets"), 80, "Output Quality"),
-    "video_keys": Option("Files", whole("Full picture every", 1, 1000, (1, 48), "Frames between full pictures: 1 is easiest to scrub"), 12, "Keyframe Interval"),
-    "video_sound": Option("Files", words("Sound file", "A WAV that goes into the video", 4096), "", "Audio"),
-    "overwrite": Option("Files", yes("Replace files that exist"), True, "Overwrite"),
-    "placeholders": Option("Files", yes("Mark frames taken", "Writes an empty file first, so several machines can share a shot"), False, "Placeholders"),
-    "resume": Option("Files", yes("Go on after a stop", "Keeps the progress of a picture beside it while it renders: after a stop or a crash the same scene goes on from there"), True),
-    "tile_size": Option("Frame", whole("Tile size", 0, 16384, (0, 4096), "Draws a picture in tiles of at most this many pixels a side, to save graphics memory. 0: only one that is too large"), 0, "Tile Size"),
-    "metadata": Option("Files", yes("Write details into files", "Scene, frame, time, camera, lens, samples and render time, in EXR, PNG, JPEG and video files"), True, "Metadata"),
-    "burn_in": Option("Files", yes("Burn text into the picture"), False, "Burn Into Image"),
-    "burn_what": Option("Files", words("What to burn", "Any of: scene date time frame camera lens focus size samples seconds note"), "scene frame camera lens", "Include"),
-    "burn_size": Option("Files", n("Text size", "%", 0.5, 20.0, (1.0, 6.0), 0.1, 1, "Of the picture's height"), 2.4, "Font Size"),
-    "note": Option("Files", words("Note"), "", "Note"),
-    "stereo_files": Option("Files", pick("3D pictures", STEREO_FILES), "separate files", "Stereo Mode"),
+    "exr_codec": Option("Output", pick("EXR Codec", EXR_CODECS, "ZIP, PIZ and RLE keep every number; DWAA and B44 are smaller and lose a little"), "zip", "Codec", names=("ZIP", "ZIPS", "PIZ", "RLE", "None", "Pxr24", "B44", "B44A", "DWAA", "DWAB"), files=(".exr",)),
+    "exr_half": Option("Output", yes("EXR Float (Half)", "16 bits in place of 32: half the size, fine for grading. Depth and masks stay 32"), False, "Color Depth", files=(".exr",)),
+    "quality": Option("Output", whole("Quality", 1, 100, (50, 100), "JPEG, WebP, AVIF and JPEG 2000"), 90, files=(".jpg", ".webp", ".avif", ".jp2")),
+    "bits": Option("Output", pick("Color Depth", ("8", "10", "12", "16"), "PNG and TIFF take 8 or 16, DPX 10 or 16, video 8 or 10"), "8", files=(".png", ".tif", ".dpx", *VIDEOS)),
+    "video_codec": Option("Encoding", pick("Video Codec", ("h264", "h265", "av1", "vp9", "prores", "dnxhr", "ffv1"), "ProRes and DNxHR for editing, FFV1 loses nothing"), "h264", names=("H.264", "H.265 / HEVC", "AV1", "VP9", "ProRes", "DNxHR", "FFV1"), files=VIDEOS),
+    "video_quality": Option("Encoding", whole("Output Quality", 0, 100, (40, 100), "100 is as good as the codec gets"), 80, files=VIDEOS),
+    "video_keys": Option("Encoding", whole("Keyframe Interval", 1, 1000, (1, 48), "Frames between full pictures: 1 is easiest to scrub"), 12, files=VIDEOS),
+    "video_sound": Option("Encoding", words("Audio File", "A WAV that goes into the video", 4096), "", files=VIDEOS),
+    "overwrite": Option("Output", yes("Overwrite"), True),
+    "placeholders": Option("Output", yes("Placeholders", "Writes an empty file first, so several machines can share a shot"), False),
+    "resume": Option("Output", yes("Resume", "Keeps the progress of a picture beside it while it renders: after a stop or a crash the same scene goes on from there"), True),
+    "tile_size": Option("Performance", whole("Tile Size", 0, 16384, (0, 4096), "Draws a picture in tiles of at most this many pixels a side, to save graphics memory. 0: only one that is too large"), 0, off="Auto"),
+    "metadata": Option("Metadata", yes("Include Metadata", "Scene, frame, time, camera, lens, samples and render time, in EXR, PNG, JPEG and video files"), True, "Metadata"),
+    "burn_in": Option("Metadata", yes("Burn Into Image"), False),
+    "burn_what": Option("Metadata", words("Include", "Any of: scene date time frame camera lens focus size samples seconds note"), "scene frame camera lens", needs="burn_in"),
+    "burn_size": Option("Metadata", n("Font Size", "%", 0.5, 20.0, (1.0, 6.0), 0.1, 1, "Of the picture's height"), 2.4, needs="burn_in"),
+    "note": Option("Metadata", words("Note"), ""),
+    "stereo_files": Option("Output", pick("Stereo Mode", STEREO_FILES), "separate files", names=("Individual", "Side-by-Side", "Top-Bottom", "Anaglyph", "Interlace")),
 }  # fmt: skip
 DEFAULTS = {k: o.default for k, o in OPTIONS.items()}
-GROUPS = tuple(dict.fromkeys(o.group for o in OPTIONS.values()))
+# the boxes in Blender's groups: its Output tab (what the picture is and where it goes), then its Render tab (how it is made)
+GROUPS = ("Format", "Frame Range", "Output", "Encoding", "Metadata", "Sampling", "Viewport Sampling", "Light Paths", "Clamping", "Caustics",
+          "Fast GI Approximation", "Motion Blur", "Film", "Color Management", "Curves", "Glare", "Performance")  # fmt: skip
+LAST = ("denoise", "denoise_quality", "denoise_guides", "seed", "animate_seed", "min_bounces", "light_threshold", "spectral",
+        "filter_glossy", "reflective_caustics", "refractive_caustics")  # after the rest of their box, in this order
+
+
+def page() -> dict[str, Option]:
+    """Every render setting as the Render page shows them: box by box, the scene's own settings first in each."""
+    every = {**FIELDS, **OPTIONS}
+    order = {k: i for i, k in enumerate(LAST, 1)}
+    return dict(sorted(every.items(), key=lambda kv: (GROUPS.index(kv[1].group), order.get(kv[0], 0))))
 BURN = ("scene", "date", "time", "frame", "camera", "lens", "focus", "size", "samples", "seconds", "note")
 
 

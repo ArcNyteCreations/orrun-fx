@@ -63,8 +63,8 @@ SM = "orrunfx.character.skin_maps"
 RG = "orrunfx.character.regions"
 
 _REGION = {  # skin_maps.REGION_LOOK: (status, source, plan, note)
-    "melanin.palm": ("fitted", "jscc_1981", "-", "palm minus forearm colour (D1); the textbook third was too pale"),
-    "blood.palm": ("fitted", "jscc_1981", "-", "palm minus forearm colour (D1), on top of blood.hand"),
+    "melanin.palm": ("fitted", "jscc_1981", "-", "palm minus forearm color (D1); the textbook third was too pale"),
+    "blood.palm": ("fitted", "jscc_1981", "-", "palm minus forearm color (D1), on top of blood.hand"),
     "scatter.palm": ("fitted", "jscc_1981", "-", "neutral 1: the palm fit needs no palm-only dermal scatter"),
     "blood.hand": ("fitted", "xiao_2017", "-", "back of hand minus inner arm, 4 groups (D1)"),
     "melanin.hand_back": ("fitted", "xiao_2017", "-", "back of hand minus inner arm, 4 groups (D1)"),
@@ -85,7 +85,7 @@ _REGION = {  # skin_maps.REGION_LOOK: (status, source, plan, note)
 # D1 found no free colour data for these sites (nail bed, lunula, cuticle, knuckle, fingertip pad, veins, mottle):
 # Xiao 2017 and JSCC 1981 measure the inner arm, back of hand and palm only, and the Commons photos have no
 # colour target. They go to the D3 render fit against the photos' colour ratios.
-_NO_SITE_DATA = "no free colorimetry for this site (D1 search); D3 fits it to photo colour ratios in a render"
+_NO_SITE_DATA = "no free colorimetry for this site (D1 search); D3 fits it to photo color ratios in a render"
 _HAND_REGIONS = ("palm", "knuckle", "fingertip", "nail_bed", "hand", "lunula", "cuticle", "nail_fold", "vein", "mottle")
 
 
@@ -184,7 +184,7 @@ NOT_LOOK = {
 
 # Look values still inline in code: listed so the board never hides them. Each names the phase that moves it.
 GAPS = (
-    ("orrunrender.recipe (renderer relief)", "C3 wrinkle gains and the relief-to-colour coupling (renderer side)", "D2"),
+    ("orrunrender.recipe (renderer relief)", "C3 wrinkle gains and the relief-to-color coupling (renderer side)", "D2"),
     ("orrunfx.character.regions", "region shapes (smoothstep widths, 1.6 face gains)", "D2"),
     ("orrunrender tools/slang film shots", "shot light, lens and nail/skin Principled values (pod and FR7 scripts)",
      "verified by the FR7 finger gate"),

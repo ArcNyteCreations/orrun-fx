@@ -52,7 +52,7 @@ def shot(win):
 
 def test_new_camera_from_the_panel(shot):
     w, p = shot, shot.cameras_panel
-    assert p.list.count() == 1 and "in use" in p.list.item(0).text()
+    assert p.list.count() == 1 and "active" in p.list.item(0).text()
     assert w.viewport.looking_through() and w.viewport.camera.name == "Portrait"
     assert {k for k, b in p.parts.items() if b.isChecked()} == {"body", "lens", "focus", "shake"}
     p.part("operator")

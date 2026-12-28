@@ -28,8 +28,8 @@ Commands: `add_feathers`, `add_wing`, and `groom_stroke` on a Feather Paint node
 | Feather Layering | Pushes overlapping feathers apart so that none cuts through another |
 | Feather Strands | Makes the barbs. Wire it last |
 
-A usual chain: Hair Roots > Groom Fibres (Feather) > Feather Types > Feather Layering > Feather Strands. For a wing: Main Feathers > Feathers Between >
-Feather Types (by layer, Keep length on) > Feather Layering > Feather Strands. Wind (Fibre Solver) goes before Feather Layering.
+A usual chain: Hair Roots > Groom Hair (Feather) > Feather Types > Feather Layering > Feather Strands. For a wing: Main Feathers > Feathers Between >
+Feather Types (by layer, Keep length on) > Feather Layering > Feather Strands. Wind (Fiber Solver) goes before Feather Layering.
 
 ## Drawing and tracing
 

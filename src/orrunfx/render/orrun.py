@@ -1723,7 +1723,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
             keep()
         times.append(spent())
 
-    see, quality = {"colour and normals": "both", "colour": "albedo", "nothing": "none"}[g["denoise_guides"]], g["denoise_quality"]
+    see, quality = {"color and normals": "both", "colour": "albedo", "nothing": "none"}[g["denoise_guides"]], g["denoise_quality"]
 
     def renderer(sc, tile: bool):
         r = kept.renderer(sc, layers_wanted, spectral, lambda: FilmRenderer(sc, "vulkan", device=device or _card(), passes=layers_wanted, spectral=spectral))
@@ -1967,7 +1967,7 @@ def _tagged(path, tag: str):
 
 
 def extra_passes(scene, spp: int, seed: int = 0, device=None) -> dict[str, np.ndarray]:
-    """The Extra Pass nodes' pictures: the scene once more with those values as its only light, seen straight on."""
+    """The AOV Output nodes' pictures: the scene once more with those values as its only light, seen straight on."""
     from orrunrender.scene import Material
     from orrunrender.slang import FilmRenderer
 

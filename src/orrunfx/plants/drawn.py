@@ -26,7 +26,7 @@ def limb(points, shoots: float = 1.0, after: int = 0) -> Limb:
     if P.ndim != 2 or P.shape[1] != 3 or len(P) < 2 or not np.isfinite(P).all():
         raise PlantError("a drawn branch is two or more places [x, y, z]")
     if np.linalg.norm(np.diff(P, axis=0), axis=1).sum() < 1e-3:
-        raise PlantError("a drawn branch is at least a millimetre long")
+        raise PlantError("a drawn branch is at least a millimeter long")
     return Limb(tuple(map(tuple, P.tolist())), float(np.clip(shoots, 0.0, 1.0)), int(after))
 
 

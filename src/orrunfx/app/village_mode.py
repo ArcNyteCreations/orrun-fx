@@ -303,8 +303,8 @@ class VillageBox(_Box):
         for i, (key, word, tip, lo, hi, step, dec) in enumerate((
             ("turn", "Turned", "Degrees; 0: its front looks along -Y  ([ and ])", -360.0, 360.0, 5.0, 1),
             ("age", "Age", "0 new to 1 a ruin; below 0: as old as the village around it", -0.05, 1.0, 0.05, 2),
-            ("wide", "Wide", "Metres along its front", 1.0, 60.0, 0.5, 1),
-            ("deep", "Deep", "Metres from front to back", 1.0, 60.0, 0.5, 1),
+            ("wide", "Wide", "Meters along its front", 1.0, 60.0, 0.5, 1),
+            ("deep", "Deep", "Meters from front to back", 1.0, 60.0, 0.5, 1),
             ("storeys", "Storeys", "Floors above each other", 1.0, 12.0, 1.0, 0),
         )):  # fmt: skip
             s = QDoubleSpinBox()
@@ -323,16 +323,16 @@ class VillageBox(_Box):
             self.boxes[key] = s
         self.cover = QComboBox()
         self.cover.addItems([AS_IT_COMES, *COVERS])
-        self.cover.setAccessibleName("Roof cover")
+        self.cover.setAccessibleName("Roof Material")
         self.cover.textActivated.connect(lambda t: mode.set("cover", None if t == AS_IT_COMES else t))
-        grid.addWidget(QLabel("Roof cover"), len(self.boxes), 0)
+        grid.addWidget(QLabel("Roof Material"), len(self.boxes), 0)
         grid.addWidget(self.cover, len(self.boxes), 1)
         self.lay.addWidget(self.body)
         row = QHBoxLayout()
-        self.back = QPushButton("As it was")
+        self.back = QPushButton("Restore")
         self.back.setToolTip("Takes back everything changed by hand on this building, its place too")
         self.back.clicked.connect(lambda _=False: mode.as_it_was())
-        self.out = QPushButton("Take it out")
+        self.out = QPushButton("Remove")
         self.out.setToolTip("Leaves this building out of the village  (Delete)")
         self.out.clicked.connect(lambda _=False: mode.remove())
         row.addWidget(self.back)
@@ -390,7 +390,7 @@ def lens(window, node: str) -> PropPanel | None:
     if at is None:
         return None
     panel = PropPanel("Buildings")
-    b = QPushButton("Edit buildings in the shot")
+    b = QPushButton("Edit Buildings")
     b.setObjectName("villageEdit")
     b.setToolTip("Village mode: pick, move, turn, change or take out single buildings")
 

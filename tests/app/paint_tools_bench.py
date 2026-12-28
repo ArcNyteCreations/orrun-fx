@@ -124,12 +124,12 @@ def main() -> dict:
     out["duplicated"] = len(pm.rows) - before
     box._generator("dirt")
     B.wait(w)
-    layer("Show Its Mask")
+    layer("Show Mask")
     out["mask_shown"] = [pm.show, not box.back_btn.isHidden()]
     box.back_btn.click()
     B.wait(w)
     out["all_shown"] = [pm.show, not box.back_btn.isHidden()]
-    fm = next(a for a in box.add_btn.menu().actions() if a.menu() is not None and a.text().startswith("Filter"))
+    fm = next(a for a in box.add_btn.menu().actions() if a.menu() is not None and a.text() == "Add Filter Layer")
     next(a for a in fm.menu().actions() if a.text() == "Blur").trigger()
     B.wait(w)
     out["kinds"] = sorted({r["kind"] for r in pm.rows})

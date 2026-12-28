@@ -103,7 +103,7 @@ VEHICLE = {
     "wobble": (_num("Wobble", "°", hi=30.0, soft=(0.0, 8.0), step=0.1, dec=2, help="How crooked the wheels sit on their axles; each turns out of step with the others"), 0.0),
     "balance": (_pick("Balance", ("auto", "on", "off"), "Holds it upright and leans it into turns. Auto: when its wheels are in one line, as on a bicycle"), "auto"),
     "hitch": (_place("Hitch", "Where it pulls what comes behind, in its own directions (0, 0, 0: the back of the body, at axle height)"), (0.0, 0.0, 0.0)),
-    "coupling": (_place("Pulled At", "Where it is pulled, in its own directions (0, 0, 0: the front of the body, at axle height)"), (0.0, 0.0, 0.0)),
+    "coupling": (_place("Hitch Type", "Where it is pulled, in its own directions (0, 0, 0: the front of the body, at axle height)"), (0.0, 0.0, 0.0)),
     "drawbar_parts": (ParamSpec("Drawbar Parts", text=True, max_len=4096, help="Parts that turn with the drawbar, with commas between"), ""),
 }  # fmt: skip
 
@@ -262,18 +262,18 @@ def _joined(parts: list[FieldModel], name: str) -> FieldModel:
 
 DRIVE = {
     "mode": (_pick("Mode", D.MODES, "Follow path: exactly along the curve. Simulate: it steers itself along the curve by its wheels, and can slip, slide and tip over. With no curve it rolls by its weight, motor and keys"), "follow path"),
-    "along": (_pick("Move By", ("speed", "offset"), "Speed: in m/s. Offset: the place on the curve is keyed"), "speed"),
+    "along": (_pick("Animate By", ("speed", "offset"), "Speed: in m/s. Offset: the place on the curve is keyed"), "speed"),
     "speed": (ParamSpec("Speed", "m/s", -1000.0, 1000.0, 0.0, 40.0, 0.1, 2, help="Below 0 it goes backwards"), 8.0),
     "offset": (ParamSpec("Offset Factor", "", -1000.0, 1000.0, 0.0, 1.0, 0.001, 4, help="With Move By offset: how far along the curve, 0 to 1; key it"), 0.0),
     "start": (ParamSpec("Start Frame", "", -1e6, 1e6, 0.0, 240.0, 1.0, 1), 1.0),
     "start_at": (ParamSpec("Start Distance", "m", -1e6, 1e6, 0.0, 100.0, 0.1, 2, help="How far along the curve it starts"), 0.0),
-    "moving": (_yes("Already Moving", "It has its speed on the first frame; off, it starts standing still"), True),
+    "moving": (_yes("Start in Motion", "It has its speed on the first frame; off, it starts standing still"), True),
     "limits": (_yes("Slow for Corners", "Never faster than its tires hold and its motor and brakes allow"), True),
     "end": (_pick("At the End", ("stop", "go on"), "What it does where an open curve ends"), "stop"),
     "response": (_num("Response Time", "s", hi=10.0, soft=(0.05, 2.0), help="Simulate: how far ahead it looks when it steers. Longer cuts corners, shorter weaves"), 0.4),
     "motor": (_yes("Motor", "Off: it rolls freely (a cart let go on a hill)"), True),
     "steer": (ParamSpec("Steering", "", -1.0, 1.0, -1.0, 1.0, 0.01, 3, help="By hand: 1 is all the way left, -1 right"), 0.0),
-    "steer_blend": (_num("Steer by Hand", hi=1.0, help="0: the curve steers; 1: Steering does"), 0.0),
+    "steer_blend": (_num("Manual Steering", hi=1.0, help="0: the curve steers; 1: Steering does"), 0.0),
     "brake": (_num("Brake", hi=1.0), 0.0),
     "hand_brake": (_num("Hand Brake", hi=1.0, help="Simulate: locks the rear wheels"), 0.0),
     "drift": (_num("Drift", hi=1.0, help="How far it slides in corners, tail out. In Simulate it takes grip from the rear wheels"), 0.0),

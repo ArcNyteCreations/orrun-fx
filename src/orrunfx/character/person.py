@@ -735,7 +735,7 @@ def build(name: str, spec: Spec, out_root: Path, look: bool = True, log=None) ->
     for (_i, centre, _r), side in zip(mesh.eyes, "lr", strict=True):
         ch.skeleton.bind[names.index(f"{side}_eye")][:3, 3] = centre
         joints[f"{side}_eye"] = np.array(centre, float)  # the eyelids' skin is placed by it
-    ch.source = "Body and face shapes: MakeHuman team, CC0. " + ch.source.replace("Imported body mesh (its own licence applies); ", "")
+    ch.source = "Body and face shapes: MakeHuman team, CC0. " + ch.source.replace("Imported body mesh (its own license applies); ", "")
     pub = publish(ch, out_root, note=f"person, {spec.age:g} years")
     face.save(pub.path, [str(n) for n in d["face_names"]], mesh, cornea=True)
     (Path(pub.path).parent / "person.json").write_text(json.dumps(asdict(spec), indent=1), encoding="utf-8")

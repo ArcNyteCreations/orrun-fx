@@ -101,7 +101,7 @@ class Setting:
             return value.strip() if k == "path" else value
         if k == "colour":
             if not isinstance(value, str) or not _HEX.match(value):
-                raise ValueError(f"{self.key} must be a colour like #rrggbb, got {value!r}")
+                raise ValueError(f"{self.key} must be a color like #rrggbb, got {value!r}")
             return value.lower()
         if k == "map":
             if not isinstance(value, dict) or not all(isinstance(a, str) and isinstance(b, str)
@@ -146,7 +146,7 @@ SETTINGS: tuple[Setting, ...] = (
     S("interface.error_seconds", "interface", "int", 12, 3, 120, 1, "s", group="messages"),
     # -- themes ------------------------------------------------------------------------------------------------
     S("theme.preset", "themes", "choice", "classic", choices=("classic", "stage", "high_contrast")),  # classic = the layout's own
-    S("theme.appearance", "themes", "choice", "dark", choices=("dark", "light", "system")),  # Light: mid stage + pale blue glass
+    S("theme.appearance", "themes", "choice", "dark", choices=("dark", "light", "system")),  # Light: light gray panels
     S("theme.colours", "themes", "map", {}),  # token -> #rrggbb, over the preset
     # -- viewport ----------------------------------------------------------------------------------------------
     S("viewport.msaa", "viewport", "choice", 8, choices=(0, 2, 4, 8, 16), group="quality"),

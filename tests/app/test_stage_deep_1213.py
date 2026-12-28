@@ -51,7 +51,7 @@ def _graph_view(app, w=1400, h=400):
 # -- B20, B26, B27: the start card
 def test_learn_links_are_buttons_and_quick_start_opens(stage, app):
     s = stage.show_start_screen()
-    link = s.learn_links["Quick start"]
+    link = s.learn_links["Quick Start"]
     assert isinstance(link, QPushButton)
     assert link.width() < 160, "as wide as its words, so a click on it always lands"
     fired = []
@@ -126,7 +126,7 @@ def test_a_and_h_frame_all_and_cut_off_graphs_show_cues(app):
 
 
 def test_the_graph_drawer_has_a_frame_all_button(stage):
-    assert stage.graph_frame_btn.text() == "Frame all"
+    assert stage.graph_frame_btn.text() == "Frame All"
     stage.node_view.user_view = True
     stage.graph_frame_btn.click()
     assert not stage.node_view.user_view
@@ -222,11 +222,12 @@ def test_a_second_box_lands_beside_the_first():
     assert _clear_spot([3.0, 0.0, 1.0], 0.2, [first]) == [3.0, 0.0, 1.0]
 
 
-def test_the_menu_heads_its_templates(stage):
+def test_templates_are_in_the_file_menu(stage):
     w = stage
     w._fill_stage_menu()
-    first = w.stage_menu.actions()[0]
-    assert first.defaultWidget().text() == "NEW FROM TEMPLATE"
+    assert w.stage_menu.actions()[0].text() == "File"
+    subs = [a.menu() for a in w.stage_menu.actions()[0].menu().actions() if a.menu()]
+    assert w.presets_menu in subs and w.presets_menu.title() == "New from Template" and w.presets_menu.actions()
 
 
 # -- B55, B56 (Vael)
@@ -235,7 +236,7 @@ def test_search_takes_plain_words(stage):
 
     for q in ("garment", "sew a shirt"):
         titles = [e.title for e in rank(q, stage.palette_entries())]
-        assert "Pattern window" in titles and "Dress" in titles, (q, titles)
+        assert "Pattern" in titles and "Dress" in titles, (q, titles)
     assert [e.title for e in rank("undo", stage.palette_entries())][0] == "Undo"  # exact words still lead
 
 

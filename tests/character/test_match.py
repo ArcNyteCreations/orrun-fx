@@ -491,7 +491,7 @@ def test_a_gltf_without_textures_or_materials_is_whole(tmp_path):
 
 def test_vertex_colours_and_lines_are_named_as_left_out(tmp_path):
     (tmp_path / "b.obj").write_text("v 0 0 0 1 0 0\nv 1 0 0 1 0 0\nv 0 1 0 1 0 0\nl 1 2\nf 1 2 3\n")
-    assert MM.load_body(tmp_path / "b.obj").not_kept == ["loose lines", "vertex colours"]
+    assert MM.load_body(tmp_path / "b.obj").not_kept == ["loose lines", "vertex colors"]
 
 
 def test_an_unreadable_colour_map_shows_grey(tmp_path):

@@ -55,7 +55,7 @@ def _point(p) -> list[float] | None:
     if p is None:
         return None
     if not isinstance(p, list | tuple) or len(p) != 3 or not all(V.is_number(x) for x in p):
-        raise _err("position is three numbers [x, y, z] in metres")
+        raise _err("position is three numbers [x, y, z] in meters")
     return [float(x) for x in p]
 
 
@@ -116,7 +116,7 @@ def _plain_ground() -> dict:
     """What to say when the scanned surfaces are not on this computer."""
     from ..fields.ground import scanned
 
-    return {} if scanned() else {"notes": ["its scanned surfaces are not installed, so it has plain colours "
+    return {} if scanned() else {"notes": ["its scanned surfaces are not installed, so it has plain colors "
                                            "(Preferences > Tools: Ground and rock surfaces)"]}
 
 
@@ -426,7 +426,7 @@ class LibraryCommands:
         aid, v = _saved_id(f"saved:{key}")
         a = S.get(aid)
         if a["look_only"]:
-            raise S.LibraryError(f"{a['name']} is for looking at only (its licence does not allow use in a scene)")
+            raise S.LibraryError(f"{a['name']} is for looking at only (its license does not allow use in a scene)")
         v = S.version_of(a, v)["v"]
         data = S.payload(a, v)
         files = S.version_dir(a, v) / "files"

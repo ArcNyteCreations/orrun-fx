@@ -51,16 +51,16 @@ TOOLS: tuple[Tool, ...] = (
     Tool("Create", "marker", "Marker", "marker_hlt", "Add a marker at this frame  (M)"),
     Tool("Simulate", "play", "Play", "play", "Play or pause  (Space)"),
     Tool("Simulate", "reset", "Reset", "file_refresh", "Back to frame 0  (Shift+Home)"),
-    Tool("Simulate", "cook", "Cook all", "render_animation", "Cook every frame to the end of the range"),
+    Tool("Simulate", "cook", "Cook All", "render_animation", "Cook every frame to the end of the range"),
     Tool("Simulate", "cancel", "Stop", "cancel", "Stop cooking, keeping the frames already cooked  (Esc)"),
     Tool("Rig", "pose", "Pose", "outliner_ob_armature", "Pose the selected character: drag a joint, hand or foot on the body"),
-    Tool("Rig", "key_pose", "Key pose", "keyframe_hlt", "Key the selected character's pose at this frame"),
-    Tool("Rig", "rest_pose", "Rest pose", "armature_data", "Put the selected character back in its rest pose"),
+    Tool("Rig", "key_pose", "Key Pose", "keyframe_hlt", "Key the selected character's pose at this frame"),
+    Tool("Rig", "rest_pose", "Rest Pose", "armature_data", "Put the selected character back in its rest pose"),
     Tool("Rig", "mirror_pose", "Mirror", "mod_mirror", "Copy the left side's pose to the right side"),
     Tool("View", "solid", "Solid", "shading_solid", "Solid shading: fast  (Z)"),
     Tool("View", "lit", "Lit", "shading_rendered", "Lit shading: the film look  (Z)"),
     Tool("View", "debug", "Debug", "shading_wire", "Debug shading: particles by speed  (Z)"),
-    Tool("View", "frame", "Frame all", "zoom_all", "Fit everything in the view  (F)"),
+    Tool("View", "frame", "Frame All", "zoom_all", "Fit everything in the view  (F)"),
 )
 
 
@@ -153,17 +153,17 @@ class Shelf(QFrame):
     hideRequested = Signal()
 
     def paintEvent(self, e):
-        """Stage: the shelf is one more glass plate (cut corners, steel edge), not a grey rounded box
+        """Stage: the shelf is one more panel, not a grey rounded box
         (judges r12: the Simulate and Cloth shelves looked like another app)."""
         if not _stage():
             return super().paintEvent(e)
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QPainter
 
-        from .stage.glass import paint_glass
+        from .stage.paint import paint_panel
 
         p = QPainter(self)
-        paint_glass(p, QRectF(self.rect()), "plate", cut=8.0)
+        paint_panel(p, QRectF(self.rect()), radius=8.0)
         p.end()
 
     def __init__(self, parent: QWidget | None = None):
@@ -451,7 +451,7 @@ QToolButton#shelfTool:pressed {{ background: {accent}; }}
 def stylesheet(t: dict = TOKENS) -> str:
     out = STYLE.format(border=t["border.strong"], faint=t["text.faint"], dim=t["text.dim"], hi=t["text.hi"],
                        accent=t["accent"], text=t["text"], raised=t["bg.raised"], hover=t["bg.button.hover"])
-    if _stage():  # glass plate painted in paintEvent; square tiles; the current tab's rule is white (cyan = data)
+    if _stage():  # panel painted in paintEvent; square tiles; the current tab's rule is white (cyan = data)
         out += (f"QFrame#shelf {{ background: transparent; border: none; border-radius: 0; }}\n"
                 f"QTabBar#shelfTabs::tab:selected {{ border-bottom: 2px solid {t['text.value']}; }}\n"
                 f"QToolButton#shelfTool {{ border-radius: 0; background: {t['bg.raised']};"

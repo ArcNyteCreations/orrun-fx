@@ -80,7 +80,7 @@ position, color, size, cone and shadow; the Rendered view, once still, and every
   at the same samples. *Portals in a Building* (`add_portals`) puts one in every opening.
 - **Solo**: shows one lamp alone in the view. It is not saved and renders ignore it.
 
-The **Window Room** node draws a furnished room behind a flat window, another one for every window, without any geometry.
+The **Interior Room** node draws a furnished room behind a flat window, another one for every window, without any geometry.
 
 ## Large stills and stopped renders
 

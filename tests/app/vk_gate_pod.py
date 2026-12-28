@@ -2,7 +2,7 @@
 """vk_gate.py on a Linux RunPod 4090 (slang-render.yml target=runpod, cmd=tests/app/vk_gate_pod.py): installs the
 app, runs the gate off screen (Qt offscreen: frames read back, GPU timestamps still exact) into
 $GITHUB_WORKSPACE/slang-out (the uploaded artifact). The swapchain and real-click gates need the Windows desktop
-(Obelisk, vk-viewport.yml), so only Rendered 1080p30 and the glass budget decide the exit code here."""
+(Obelisk, vk-viewport.yml), so only Rendered 1080p30 and the panel budget decide the exit code here."""
 
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ def main() -> int:
     if line is None:
         return 1
     gates = json.loads(line[len("VK_GATE "):]).get("gates", {})
-    return 0 if gates.get("rendered_1080p30") and gates.get("glass_budget") else 1
+    return 0 if gates.get("rendered_1080p30") and gates.get("panels_budget") else 1
 
 
 if __name__ == "__main__":

@@ -45,7 +45,7 @@ def colours(stages, own=None) -> dict[str, np.ndarray]:
         name = s.get("palette", OWN)
         if name != OWN:
             if name not in palettes():
-                raise TerrainError(f"no colours called {name!r}; there are {', '.join(names())}")
+                raise TerrainError(f"no colors called {name!r}; there are {', '.join(names())}")
             out.update({k: np.array(v, float) for k, v in palettes()[name]["colours"].items()})
         for k, v in (s.get("times") or {}).items():
             v = np.asarray(v, float)

@@ -10,11 +10,11 @@ import json
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from ..core.plant_nodes import PART_LABEL, SETTINGS, read_setting
 from ..plants.presets import preset
-from .widgets import PropPanel, pick_colour
+from .widgets import ChoiceBox, PropPanel, pick_colour
 
 NONE = "Every setting of this plant. A dot marks what you changed."
 
@@ -47,10 +47,8 @@ class Row(QWidget):
             self.boxes.append(b)
         elif isinstance(base, str):
             if s.choices:
-                b = QComboBox()
-                b.addItems(s.choices)
-                b.setCurrentText(str(v))
-                b.textActivated.connect(self.put)
+                b = ChoiceBox(s.choices, v, "", word(path))
+                b.activated.connect(lambda _i, b=b: self.put(b.key()))
             else:
                 b = QLineEdit(str(v))
                 b.editingFinished.connect(lambda b=b: b.isModified() and self.put(b.text()))
@@ -62,7 +60,7 @@ class Row(QWidget):
                 self.boxes.append(b)
             self.patch = QToolButton()
             self.patch.setFixedSize(16, 16)
-            self.patch.setToolTip("Pick the colour")
+            self.patch.setToolTip("Pick the color")
             self.patch.clicked.connect(self._ask_colour)
             self._colour()
             lay.addWidget(self.patch)
@@ -136,16 +134,16 @@ class PlantPanel(PropPanel):
         tip.setWordWrap(True)
         self.body_layout.addWidget(tip)
         if s.form == "tree" and shape is not None:
-            self.shape_btn = QPushButton("Draw and trim branches")
+            self.shape_btn = QPushButton("Edit Branches")
             self.shape_btn.setToolTip("Plant mode: draw branches onto this tree in the shot, or trim them off")
             self.shape_btn.clicked.connect(lambda _=False: shape(node))
             self.body_layout.addWidget(self.shape_btn)
-        self.wind_btn = QPushButton("Move in the wind")
+        self.wind_btn = QPushButton("Wind Animation")
         self.wind_btn.setToolTip("This plant sways in the scene's Wind, Fan, Whirlwind and Turbulence forces; without one, in a light breeze of its own")
         self.wind_btn.clicked.connect(lambda _=False: send("plants_wind", node=node))
         self.body_layout.addWidget(self.wind_btn)
         self.find_edit = QLineEdit(find[0])
-        self.find_edit.setPlaceholderText("Find a setting")
+        self.find_edit.setPlaceholderText("Search Settings")
         self.find_edit.setClearButtonEnabled(True)
         self.find_edit.textChanged.connect(self._find)
         self.body_layout.addWidget(self.find_edit)

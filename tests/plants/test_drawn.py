@@ -89,5 +89,5 @@ def test_shaping_says_what_is_wrong(tree):
     e.create_node("terrain_macro", "land", {"size": 64, "steps": 10})
     s = e.plants_add("birch", on="land", size=20.0)["nodes"]
     e.plant_shape(s["plant"], "branch", LINE)
-    with pytest.raises((GraphError, CommandError), match="Scatter Things"):
+    with pytest.raises((GraphError, CommandError), match="Scatter Objects"):
         e.geometry(s["plants"])

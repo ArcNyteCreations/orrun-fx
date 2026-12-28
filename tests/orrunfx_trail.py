@@ -159,7 +159,8 @@ def main(argv: list[str]) -> int:
         if stacks:
             print(f"\n== {f.name}: faulthandler stacks (native crash or hang) ==")
             for b in stacks[-3:]:
-                print(b[-6000:])
+                # the crash itself stands at the top of its thread's stack; the end is only pytest's own frames
+                print(b if len(b) <= 12000 else f"{b[:8000]}\n  ...\n{b[-4000:]}")
     return 0
 
 

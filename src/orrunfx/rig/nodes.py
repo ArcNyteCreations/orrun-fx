@@ -124,7 +124,7 @@ def channels(text) -> dict:
             "Channels",
             text=True,
             max_len=2_000_000,
-            help="Each joint's value and keys: degrees for hinges, metres for sliders and "
+            help="Each joint's value and keys: degrees for hinges, meters for sliders and "
             "pistons, a point for an IK target",
         ),
         "mode": ParamSpec(

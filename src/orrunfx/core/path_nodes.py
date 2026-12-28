@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Curve nodes (docs/EFFECTS.md): Curve Shape, Curve Resample, Curve Trim, Curve to Points, Curve Tube, Shell, Lightning and Follow
+"""Curve nodes (docs/EFFECTS.md): Curve Shape, Resample Curve, Trim Curve, Curve to Points, Curve to Tube, Shell, Lightning and Follow
 Curve. A curve is an open polyline of a geometry, so every point node works on it too; renders draw it round."""
 
 from __future__ import annotations
@@ -121,14 +121,14 @@ def _frame(axis) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 @node("curve_shape", "Curve Shape", "geometry", "geometry", outputs=[GEO_OUT],
       params={"shape": ParamSpec("Shape", choices=("circle", "spiral", "helix", "star"), help="spiral: flat, helix: a coil, "
                                                                                               "star: points in and out"),
-              "position": _place("Position", "Its centre (a helix: the bottom)"),
+              "position": _place("Position", "Its center (a helix: the bottom)"),
               "axis": ParamSpec("Axis", "", -1e6, 1e6, -1.0, 1.0, 0.01, 3, vector=True, help="What it goes round"),
               "radius": ParamSpec("Radius", "m", 0.0, 1e6, 0.0, 5.0, 0.01, 3, help="Its outer radius"),
-              "inner": ParamSpec("Inner radius", "m", 0.0, 1e6, 0.0, 5.0, 0.01, 3, help="Where a spiral, a coil's top or a star's "
+              "inner": ParamSpec("Inner Radius", "m", 0.0, 1e6, 0.0, 5.0, 0.01, 3, help="Where a spiral, a coil's top or a star's "
                                                                                        "dents are"),
               "height": ParamSpec("Height", "m", -1e6, 1e6, -5.0, 5.0, 0.01, 3, help="How far a helix climbs"),
               "turns": ParamSpec("Turns", "", 0.01, 1e4, 0.5, 10.0, 0.1, 2, help="Of a spiral or helix; a star: its tips"),
-              "start": ParamSpec("Start angle", "°", -1e6, 1e6, -180.0, 180.0, 1.0, 1, help="Turns the whole shape"),
+              "start": ParamSpec("Start Angle", "°", -1e6, 1e6, -180.0, 180.0, 1.0, 1, help="Turns the whole shape"),
               "points": ParamSpec("Points", "", 3, 1_000_000, 8, 500, 1, 0, integer=True, help="Along the curve")},
       defaults={"shape": "circle", "position": (0.0, 0.0, 1.0), "axis": (0.0, 0.0, 1.0), "radius": 1.0, "inner": 0.5, "height": 1.0,
                 "turns": 5.0, "start": 0.0, "points": 97},
@@ -154,8 +154,8 @@ def _curve_shape(ctx, inputs, p):
     return {"geometry": out}
 
 
-@node("curve_resample", "Curve Resample", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
-      params={"by": ParamSpec("By", choices=("count", "spacing"), help="A number of points a curve, or a distance between them"),
+@node("curve_resample", "Resample Curve", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
+      params={"by": ParamSpec("Mode", choices=("count", "spacing"), help="A number of points a curve, or a distance between them"),
               "count": ParamSpec("Count", "", 2, 1_000_000, 2, 500, 1, 0, integer=True, help="Points on each curve"),
               "spacing": ParamSpec("Spacing", "m", 1e-6, 1e6, 0.001, 1.0, 0.001, 4, help="Distance between points")},
       defaults={"by": "count", "count": 50, "spacing": 0.05},
@@ -174,9 +174,9 @@ def _curve_resample(ctx, inputs, p):
     return {"geometry": _copy_prims(g, _polylines(_sample(g, idx, at, curve, length[curve] * k / (n[curve] - 1)), n))}
 
 
-@node("curve_trim", "Curve Trim", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
-      params={"start": ParamSpec("From", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3, help="0: the curve's start, 1: its end"),
-              "end": ParamSpec("To", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3, help="Animate this from 0 to 1 to make curves grow")},
+@node("curve_trim", "Trim Curve", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
+      params={"start": ParamSpec("Start", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3, help="0: the curve's start, 1: its end"),
+              "end": ParamSpec("End", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3, help="Animate this from 0 to 1 to make curves grow")},
       defaults={"start": 0.0, "end": 1.0},
       summary="Keeps {start} to {end}")  # fmt: skip
 def _curve_trim(ctx, inputs, p):
@@ -287,7 +287,7 @@ def _tube(ctx, inputs, p, shape: np.ndarray | None = None, ring_closed: bool = T
     return {"geometry": out}
 
 
-@node("curve_tube", "Curve Tube", "attribute", "attribute", inputs=[GEO_IN, Socket("outline", "geometry")], outputs=[GEO_OUT],
+@node("curve_tube", "Curve to Tube", "attribute", "attribute", inputs=[GEO_IN, Socket("outline", "geometry")], outputs=[GEO_OUT],
       params={"radius": ParamSpec("Radius", "m", 0.0, 1e6, 0.0, 0.5, 0.001, 4, help="Of the tube (times pscale where the points have one)"),
               "sides": ParamSpec("Sides", "", 3, 256, 3, 32, 1, 0, integer=True, help="Round it"),
               "twist": ParamSpec("Twist", "°", -1e6, 1e6, -360.0, 360.0, 1.0, 1, help="From one end to the other")},
@@ -295,7 +295,7 @@ def _tube(ctx, inputs, p, shape: np.ndarray | None = None, ring_closed: bool = T
       summary="Tubes {radius} thick")  # fmt: skip
 def _curve_tube(ctx, inputs, p):
     """A surface round each curve: cables, vines, or a beam's outer shell for Energy Surface. Wire a flat curve into outline to carry
-    that shape along instead of a circle (rails, gutters, ribbons); Curve Sides says which way it lies."""
+    that shape along instead of a circle (rails, gutters, ribbons); Set Curve Normal says which way it lies."""
     shape, ring = None, True
     o = inputs.get("outline")
     if o is not None and o.count("prim"):
@@ -315,7 +315,7 @@ def _curve_tube(ctx, inputs, p):
               "jagged": ParamSpec("Jagged", "", 0.0, 2.0, 0.0, 0.5, 0.01, 3, help="How far it strays, as a share of its length"),
               "detail": ParamSpec("Detail", "", 1, 12, 3, 9, 1, 0, integer=True, help="Each step doubles the corners"),
               "branches": ParamSpec("Branches", "", 0, 1000, 0, 30, 1, 0, integer=True, help="Side bolts"),
-              "branch_length": ParamSpec("Branch length", "", 0.0, 2.0, 0.0, 1.0, 0.01, 2, help="As a share of the bolt's length"),
+              "branch_length": ParamSpec("Branch Length", "", 0.0, 2.0, 0.0, 1.0, 0.01, 2, help="As a share of the bolt's length"),
               "strikes": ParamSpec("Strikes", "/s", 0.0, 1000.0, 0.0, 24.0, 0.5, 1, help="New bolts a second (0: it only crawls)"),
               "crawl": ParamSpec("Crawl", "", 0.0, 1000.0, 0.0, 10.0, 0.1, 2, help="How fast a bolt squirms while it stands"),
               "radius": ParamSpec("Thickness", "m", 0.0, 1e5, 0.001, 0.05, 0.001, 4, help="Radius of the main bolt"),
@@ -400,11 +400,11 @@ def _jag(paths: np.ndarray, amount: float, rng, t: float, free: bool = False) ->
 
 @node("force_curve", "Follow Curve", "particles", "geometry", inputs=[GEO_IN, Socket("curve", "geometry")], outputs=[GEO_OUT],
       params={"speed": ParamSpec("Speed", "m/s", -1e5, 1e5, -20.0, 20.0, 0.1, 2, help="Along the curve"),
-              "swirl": ParamSpec("Swirl", "m/s", -1e5, 1e5, -20.0, 20.0, 0.1, 2, help="Round it"),
+              "swirl": ParamSpec("Orbit Speed", "m/s", -1e5, 1e5, -20.0, 20.0, 0.1, 2, help="Round it"),
               "distance": ParamSpec("Distance", "m", 0.0, 1e6, 0.0, 2.0, 0.01, 3, help="How far from the curve they settle"),
-              "pull": ParamSpec("Pull", "1/s", 0.0, 1e4, 0.0, 20.0, 0.1, 2, help="How fast they come to that distance"),
-              "grip": ParamSpec("Grip", "1/s", 0.0, 1e4, 0.0, 50.0, 0.1, 2, help="How closely they keep to it all"),
-              "radius": ParamSpec("Reach", "m", 0.0, 1e6, 0.0, 20.0, 0.1, 2, help="Only particles this close (0: all)"),
+              "pull": ParamSpec("Suction Scale", "1/s", 0.0, 1e4, 0.0, 20.0, 0.1, 2, help="How fast they come to that distance"),
+              "grip": ParamSpec("Air Resistance", "1/s", 0.0, 1e4, 0.0, 50.0, 0.1, 2, help="How closely they keep to it all"),
+              "radius": ParamSpec("Max Distance", "m", 0.0, 1e6, 0.0, 20.0, 0.1, 2, help="Only particles this close (0: all)"),
               "group": PN._GROUP},
       defaults={"speed": 2.0, "swirl": 1.5, "distance": 0.1, "pull": 4.0, "grip": 8.0, "radius": 0.0, "group": ""},
       time_dependent=True, summary="Along the curve at {speed}, round it at {swirl}")  # fmt: skip
@@ -452,7 +452,7 @@ _register_parallel()
 @node("shell", "Shell", "effects", "geometry", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={"distance": ParamSpec("Distance", "m", 0.0, 1e6, 0.0, 1.0, 0.005, 4, help="How far outside it the skin lies"),
               "detail": ParamSpec("Detail", "", 3, 128, 4, 32, 1, 0, integer=True, help="Segments round each ball and tube"),
-              "fade": ParamSpec("Fade with age", toggle=True, help="Particles with a life: what the shell does fades out with them")},
+              "fade": ParamSpec("Fade with Age", toggle=True, help="Particles with a life: what the shell does fades out with them")},
       defaults={"distance": 0.1, "detail": 12, "fade": True},
       summary="A skin {distance} around it")  # fmt: skip
 def _shell(ctx, inputs, p):

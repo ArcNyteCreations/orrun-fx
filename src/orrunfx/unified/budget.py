@@ -189,7 +189,7 @@ def measure(obj: str = "hard", resolution: int = 512, fine: bool = False, instan
     out["meets_disk_target"] = bool(out["disk_b_per_brick"] <= TARGET_DISK)
     log(f"  tiles r={r}: {out['tiles_per_brick']:.2f} a brick; memory {out['memory_total_b_per_brick']:.0f} B a brick "
         f"(target {TARGET_MEMORY}), disk {out['disk_b_per_brick']:.0f} B a brick with {len(st.levels)} levels "
-        f"(target {TARGET_DISK}); reads {out['read_sdf_us']:.1f} us distance, {out['read_colour_us']:.1f} us colour")
+        f"(target {TARGET_DISK}); reads {out['read_sdf_us']:.1f} us distance, {out['read_colour_us']:.1f} us color")
     if instances:
         forest = B.BrickStore(np.zeros(3), 1.0, dense_top=False, name="forest")
         side = int(np.ceil(np.sqrt(instances)))

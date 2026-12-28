@@ -23,14 +23,14 @@ ONLINE = "https://github.com/ArcNyteCreations/orrun-fx/blob/main/README.md"
 
 STEPS = (
     ("Start a shot", "Pick a template on the start card (☰ > New from template later), or Empty scene."),
-    ("Put things in", "Add (Shift+A over the shot) adds objects. Find (on the title bar) lists them; click one to select."),
-    ("Change it", "Lens shows the selected object's settings. Drag a value to scrub it; G moves the object "
+    ("Put things in", "Add (Shift+A over the shot) adds objects. The Outliner (top right) lists them; click one to select it."),
+    ("Change it", "The Properties under the Outliner show the selected object's settings. Drag a slider, or click its number and type; G moves the object "
      "(arrows nudge, Return places, Esc cancels)."),
     ("Simulate", "Space plays and cooks frames as it goes. Bake runs the whole range in its own process; Esc "
      "stops it and keeps the frames already baked."),
-    ("Look and render", "Z picks the viewport shading. Render frames the shot for review; F12 saves the image."),
-    ("Find anything", "Ctrl+K searches every action, template and object. F6 moves between the shot and the "
-     "open drawers, F10 opens the ☰ menu."),
+    ("Look and render", "Z picks the viewport shading. F12 renders the image."),
+    ("Find anything", "Ctrl+K searches every action, template and object. F6 moves between the view and the "
+     "open panels, F10 opens the ☰ menu."),
 )
 KEYS = ("Ctrl+K", "Shift+A", "G", "Space", "Ctrl+Z", "Ctrl+S", "F6", "F10", "Z", "F12")
 
@@ -41,13 +41,13 @@ def page_html() -> str:
     steps = "".join(f"<li><b>{h}.</b> {body}</li>" for h, body in STEPS)
     keys = "".join(f"<tr><td style=\"padding:2px 14px 2px 0; font-family:{t['font.mono']}\">{k}</td>"
                    f"<td>{rows[k]}</td></tr>" for k in KEYS if k in rows)
-    return (f"<div style='color:{t['text']}'><h3 style='color:{t['text.hi']}'>Quick start</h3><ol>{steps}</ol>"
-            f"<h4 style='color:{t['text.hi']}'>Keys to know</h4><table>{keys}</table>"
+    return (f"<div style='color:{t['text']}'><h3 style='color:{t['text.hi']}'>Quick Start</h3><ol>{steps}</ol>"
+            f"<h4 style='color:{t['text.hi']}'>Shortcuts</h4><table>{keys}</table>"
             f"<p style='color:{t['text.dim']}'>More: <a style='color:{t['text.link']}' href='{ONLINE}'>"
             "the full guide online</a> (opens your browser).</p></div>")
 
 
-class QuickStart(DLG.GlassDialog):
+class QuickStart(DLG.StageDialog):
     def __init__(self, parent: QWidget | None = None):
         super().__init__(parent)
         self.set_art("info")
@@ -58,7 +58,7 @@ class QuickStart(DLG.GlassDialog):
         self.text = QTextBrowser()
         self.text.setOpenExternalLinks(True)
         self.text.setHtml(page_html())
-        self.text.setAccessibleName("Quick start")
+        self.text.setAccessibleName("Quick Start")
         lay.addWidget(self.text, 1)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         buttons.rejected.connect(self.reject)

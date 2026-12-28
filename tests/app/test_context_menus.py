@@ -37,7 +37,7 @@ def test_a_lamp_is_clicked_and_has_its_own_menu(app, w):
     right_click(app, w, on_screen(w, mark[:1]))
     assert w.loose.picked() == key and shown(w)[0] == "Key"
     few(w)
-    assert {"Power…", "Colour…", "Aim At", "Duplicate", "Delete"} <= set(rows(w)) and "Edit Mode" not in rows(w)
+    assert {"Power…", "Color…", "Aim At", "Duplicate", "Delete"} <= set(rows(w)) and "Edit Mode" not in rows(w)
 
 
 def test_a_spots_menu_has_its_cone_and_a_suns_an_angle(app, w):
@@ -98,7 +98,7 @@ def test_a_cameras_menu_and_its_delete_take_the_whole_camera(app, w):
     w.loose.pick(key)
     assert w.loose.picked() == key and w.loose.row(key).data(0, LOOSE_ROW) == key
     w.menus.picked(QPoint(300, 200))
-    assert {"Look Through", "Camera to View", "Focal Length…", "Focus On", "Delete"} <= set(rows(w))
+    assert {"Look Through", "Align Camera to View", "Focal Length…", "Focus On", "Delete"} <= set(rows(w))
     few(w)
     w.menus.menu.close()
     w.loose.rename(key, "Wide")
@@ -154,7 +154,7 @@ def test_the_node_editor_answers_a_right_click(app, w):
     one = next(i for i in v.items_by_id.values() if "flags" in i.node)
     v.centerOn(one)
     v.on_context(v.mapFromScene(one.sceneBoundingRect().center()))
-    assert v.selected_nodes() == [one.node["id"]] and {"Show in View", "Mute", "Swap For…", "Delete"} <= set(rows(w))
+    assert v.selected_nodes() == [one.node["id"]] and {"Show in View", "Mute", "Replace With…", "Delete"} <= set(rows(w))
     few(w)
     v.on_context(v.mapFromScene(v.items_rect().topLeft() - QPointF(300, 300)))
     assert {"Add Node…", "Paste", "Find Node…"} <= set(rows(w))

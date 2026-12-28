@@ -82,8 +82,8 @@ _shape("field_sphere", "Field Sphere", {"radius": _len("Radius", "Radius of the 
        lambda p: {"kind": "sphere", "radius": float(p["radius"])}, "A ball.",
        summary="A ball of radius {radius}")
 _shape("field_cone", "Field Cone",
-       {"bottom_radius": _len("Bottom radius", "Radius at the bottom (local -Z)", 0.0),
-        "top_radius": _len("Top radius", "Radius at the top (0 for a point)", 0.0),
+       {"bottom_radius": _len("Bottom Radius", "Radius at the bottom (local -Z)", 0.0),
+        "top_radius": _len("Top Radius", "Radius at the top (0 for a point)", 0.0),
         "height": _len("Height", "Length along local Z")},
        {"bottom_radius": 0.4, "top_radius": 0.1, "height": 1.0},
        lambda p: {"kind": "cone", "radius1": float(p["bottom_radius"]), "radius2": float(p["top_radius"]),
@@ -91,14 +91,14 @@ _shape("field_cone", "Field Cone",
        "A capped cone or frustum along local Z.",
        summary="A cone from radius {bottom_radius} to {top_radius}, {height} tall")  # fmt: skip
 _shape("field_torus", "Field Torus",
-       {"major_radius": _len("Ring radius", "From the centre to the middle of the tube"),
-        "minor_radius": _len("Tube radius", "Radius of the tube")},
+       {"major_radius": _len("Ring Radius", "From the center to the middle of the tube"),
+        "minor_radius": _len("Tube Radius", "Radius of the tube")},
        {"major_radius": 0.4, "minor_radius": 0.1},
        lambda p: {"kind": "torus", "major": float(p["major_radius"]), "minor": float(p["minor_radius"])},
        "A ring in the local XY plane.",
        summary="A ring of radius {major_radius}, tube {minor_radius}")  # fmt: skip
 _shape("field_capsule", "Field Capsule",
-       {"length": _len("Length", "Between the centres of the two round ends (local Z)", 0.0),
+       {"length": _len("Length", "Between the centers of the two round ends (local Z)", 0.0),
         "radius": _len("Radius", "Radius of the body and ends")},
        {"length": 0.6, "radius": 0.15},
        lambda p: {"kind": "capsule", "a": [0.0, 0.0, -0.5 * float(p["length"])],
@@ -115,11 +115,11 @@ _shape("field_half_space", "Field Half Space",
        summary="Everything below a plane[, moved {offset}]")  # fmt: skip
 
 
-_EDGES = ParamSpec("Edge shape", choices=("round", "flat"), help="round: a fillet of the radius; flat: a sharp-edged bevel, the "
+_EDGES = ParamSpec("Edge Shape", choices=("round", "flat"), help="round: a fillet of the radius; flat: a sharp-edged bevel, the "
                                                                   "radius wide along each face")
 _shape("field_box", "Field Box",
        {"size": ParamSpec("Size", "m", 1e-5, 10_000.0, 0.01, 4.0, 0.01, 4, vector=True, help="Full width, depth, height"),
-        "corner_radius": _len("Corner radius", "Rounds or bevels every edge and corner (0 keeps them sharp)", 0.0, (0.0, 0.2)),
+        "corner_radius": _len("Corner Radius", "Rounds or bevels every edge and corner (0 keeps them sharp)", 0.0, (0.0, 0.2)),
         "corner_style": _EDGES},
        {"size": (1.0, 1.0, 1.0), "corner_radius": 0.0, "corner_style": "round"},
        lambda p: {"kind": "box", "size": [float(v) for v in p["size"]], "round": float(p["corner_radius"]),
@@ -128,7 +128,7 @@ _shape("field_box", "Field Box",
        summary="A {size} box[, edges {corner_style} {corner_radius}]")  # fmt: skip
 _shape("field_cylinder", "Field Cylinder",
        {"radius": _len("Radius", "Radius of the round side"), "height": _len("Height", "Length along its axis (local Z)"),
-        "edge_radius": _len("Edge radius", "Rounds or bevels the two rims (0 keeps them sharp)", 0.0, (0.0, 0.2)),
+        "edge_radius": _len("Edge Radius", "Rounds or bevels the two rims (0 keeps them sharp)", 0.0, (0.0, 0.2)),
         "edge_style": _EDGES},
        {"radius": 0.25, "height": 1.0, "edge_radius": 0.0, "edge_style": "round"},
        lambda p: {"kind": "cylinder", "radius": float(p["radius"]), "height": float(p["height"]),
@@ -138,7 +138,7 @@ _shape("field_cylinder", "Field Cylinder",
 
 
 # -- operations -----------------------------------------------------------------------------------
-_BLEND = ParamSpec("Seam", choices=("sharp", "round", "chamfer", "smooth", "columns", "stairs", "pipe", "engrave",
+_BLEND = ParamSpec("Blend Type", choices=("sharp", "round", "chamfer", "smooth", "columns", "stairs", "pipe", "engrave",
                                      "groove", "tongue"),
                    help="sharp: a hard edge; round: a fillet of the radius; chamfer: a 45° bevel of the radius; "
                         "smooth: a soft organic blend; columns: round flutes along the seam; stairs: flat steps; "
@@ -176,7 +176,7 @@ def _boolean(ctx, inputs, p):
 @node("field_groove", "Field Groove", "field", "field",
       inputs=[Socket("field", "field"), Socket("guide", "field")], outputs=[FIELD_OUT],
       params={"depth": _len("Depth", "How deep the channel cuts in", 1e-5, (0.0005, 0.05)),
-              "width": _len("Half width", "Half the channel's width", 1e-5, (0.0005, 0.02))},
+              "width": _len("Half Width", "Half the channel's width", 1e-5, (0.0005, 0.02))},
       defaults={"depth": 0.005, "width": 0.002},
       summary="Cuts grooves {depth} deep and {width} wide")
 def _groove(ctx, inputs, p):
@@ -198,7 +198,7 @@ def _unary(name, label, params, defaults, make, doc, summary=""):
 
 
 _unary("field_shell", "Field Shell",
-       {"thickness": _len("Thickness", "Wall thickness, centred on the surface", 1e-5, (0.0005, 0.05))},
+       {"thickness": _len("Thickness", "Wall thickness, centered on the surface", 1e-5, (0.0005, 0.05))},
        {"thickness": 0.01}, lambda p: {"kind": "shell", "thickness": float(p["thickness"])},
        "Hollows the solid into a wall of this thickness around its surface. Cut it open with a Field Boolean to "
        "see inside.",
@@ -243,7 +243,7 @@ _unary("field_displace", "Field Surface Pattern",
 
 
 @node("field_transform", "Field Transform", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
-      params={"translate": ParamSpec("Move", **_V), "rotate": _ROT,
+      params={"translate": ParamSpec("Translation", **_V), "rotate": _ROT,
               "scale": ParamSpec("Scale", "", 1e-4, 1e4, 0.1, 4.0, 0.01, 3, help="Uniform scale (fields keep exact "
                                                                                   "distances only with one scale)"),
               "pivot": ParamSpec("Pivot", **{**_V, "help": "The point it turns and scales about"})},
@@ -300,8 +300,8 @@ def _curves(ctx, g: Geometry | None, closed_only=False) -> list[np.ndarray]:
               "plane": ParamSpec("Plane", choices=_PLANES,
                                  help="The plane the outline is drawn in. Extrude pushes along the third axis; revolve "
                                       "spins round the plane's second axis, with the first as the radius"),
-              "depth": _len("Depth", "Thickness of the extruded slab, centred on the plane"),
-              "corner_radius": _len("Corner radius", "Rounds the slab's edges (extrude only)", 0.0, (0.0, 0.05)),
+              "depth": _len("Depth", "Thickness of the extruded slab, centered on the plane"),
+              "corner_radius": _len("Corner Radius", "Rounds the slab's edges (extrude only)", 0.0, (0.0, 0.05)),
               "center": _CENTER, "rotation": _ROT},
       defaults={"mode": "extrude", "plane": "XY", "depth": 0.1, "corner_radius": 0.0, "center": (0.0, 0.0, 0.0),
                 "rotation": (0.0, 0.0, 0.0)},
@@ -345,7 +345,7 @@ def outline_points(text: str) -> np.ndarray:
 
     pts = np.asarray(json.loads(text or "[]"), np.float64)
     if pts.ndim != 2 or pts.shape[1] != 2 or not 3 <= len(pts) <= OUTLINE_MAX_POINTS or not np.isfinite(pts).all():
-        raise ValueError(f"a lasso outline is 3 to {OUTLINE_MAX_POINTS} points [[u, v], ...] in metres")
+        raise ValueError(f"a lasso outline is 3 to {OUTLINE_MAX_POINTS} points [[u, v], ...] in meters")
     return pts
 
 
@@ -380,31 +380,31 @@ def _slab(ctx, p):
                                  help="box: a rectangle; circle; ngon: a regular polygon; lasso: any drawn outline"),
               "size": ParamSpec("Size", "m", 1e-5, 10_000.0, 0.005, 2.0, 0.001, 4, vector=True,
                                 help="Width (local X) and height (local Y) of the box; the circle's and n-gon's "
-                                     "diameter is the width. Z is the thickness, centred on the drawing plane"),
+                                     "diameter is the width. Z is the thickness, centered on the drawing plane"),
               "sides": ParamSpec("Sides", "", 3, 256, 3, 16, 1, 0, integer=True, help="Corners of the n-gon"),
               "points": ParamSpec("Outline", text=True, max_len=200_000,
-                                  help="Lasso only: the drawn outline as [[u, v], ...] in metres, in local X and Y"),
-              "corner_radius": _len("Slab rounding", "Rounds every edge of a plain slab (no corners, floor bevel, "
+                                  help="Lasso only: the drawn outline as [[u, v], ...] in meters, in local X and Y"),
+              "corner_radius": _len("Slab Rounding", "Rounds every edge of a plain slab (no corners, floor bevel, "
                                                      "wall, copies or mirror set)", 0.0, (0.0, 0.05)),
               "corner": _len("Corners", "Size of the outline's corners: a radius, or how far a flat cut goes back "
                                         "along each side", 0.0, (0.0, 0.05)),
-              "corner_style": ParamSpec("Corner shape", choices=("round", "flat"), help="round: an arc; flat: a bevel"),
-              "cap": _len("Floor bevel", "Bevels the far end: a pocket's floor or a boss's top", 0.0, (0.0, 0.05)),
-              "cap_style": ParamSpec("Floor shape", choices=("round", "flat"), help="round: a fillet; flat: a bevel"),
-              "cap_end": ParamSpec("Floor side", choices=("bottom", "top"),
+              "corner_style": ParamSpec("Corner Shape", choices=("round", "flat"), help="round: an arc; flat: a bevel"),
+              "cap": _len("Floor Bevel", "Bevels the far end: a pocket's floor or a boss's top", 0.0, (0.0, 0.05)),
+              "cap_style": ParamSpec("Floor Shape", choices=("round", "flat"), help="round: a fillet; flat: a bevel"),
+              "cap_end": ParamSpec("Floor Side", choices=("bottom", "top"),
                                    help="Which end the floor bevel is on: bottom for a cut, top for a boss"),
               "wall": _len("Wall", "Keeps only a wall this thick inside the outline (0: solid)", 0.0, (0.0, 0.05)),
-              "turn": ParamSpec("Turn", "deg", -3600.0, 3600.0, -180.0, 180.0, 1.0, 2,
+              "turn": ParamSpec("Rotation", "deg", -3600.0, 3600.0, -180.0, 180.0, 1.0, 2,
                                 help="Turns the outline in the drawing plane; copies and mirror keep the plane's axes"),
               "copies": ParamSpec("Copies", choices=("none", "line", "ring"),
-                                  help="line: a row, one step apart; ring: round a centre"),
+                                  help="line: a row, one step apart; ring: round a center"),
               "count": ParamSpec("Count", "", 1, 64, 1, 16, 1, 0, integer=True, help="How many, with the first one"),
               "step": ParamSpec("Step", **_V, help="Line: from one copy to the next, in the drawing plane"),
-              "ring_at": ParamSpec("Ring centre", **_V, help="Ring: its centre, from the outline's own"),
+              "ring_at": ParamSpec("Ring Center", **_V, help="Ring: its center, from the outline's own"),
               "mirror": ParamSpec("Mirror", choices=("none", "x", "y", "xy"),
                                   help="Adds the mirrored cutter across the mirror point, along these axes"),
-              "mirror_at": ParamSpec("Mirror point", **_V, help="Where the mirror planes cross, from the outline's centre"),
-              "proud": _len("Stands past the face", "How much of the thickness is on the outer side of the face it was "
+              "mirror_at": ParamSpec("Mirror Point", **_V, help="Where the mirror planes cross, from the outline's center"),
+              "proud": _len("Extend Past Face", "How much of the thickness is on the outer side of the face it was "
                                                     "drawn on (kept so the cutter can be opened again)", 0.0, (0.0, 0.1)),
               "center": _CENTER, "rotation": _ROT},
       defaults={"shape": "box", "size": (0.1, 0.1, 0.02), "sides": 6, "points": "", "corner_radius": 0.0, "corner": 0.0,
@@ -562,10 +562,10 @@ def _cage_from_geometry(ctx, g: Geometry, crease_angle: float):
                                   help="Catmull-Clark steps: more is smoother and slower"),
               "round": _len("Round", "Grows the whole surface this much (rounds every sharp edge by it)", 0.0,
                             (0.0, 0.05)),
-              "crease_angle": ParamSpec("Crease angle", "°", 0.0, 180.0, 10.0, 90.0, 1.0, 1,
+              "crease_angle": ParamSpec("Crease Angle", "°", 0.0, 180.0, 10.0, 90.0, 1.0, 1,
                                         help="With a mesh wired in: edges in its crease point group (F6's sharp "
                                              "edges) that bend more than this stay sharp; the rest are smooth"),
-              "fit": ParamSpec("Fit to field", toggle=True,
+              "fit": ParamSpec("Fit to Field", toggle=True,
                                help="With a field wired in: move the cage's points so its smooth surface lies on "
                                     "the field (a remeshed part stays the same shape)")},
       defaults={"cage": "", "levels": 3, "round": 0.0, "crease_angle": 30.0, "fit": True},
@@ -605,7 +605,7 @@ def _field_cage(ctx, inputs, p):
 
 @node("field_curve", "Field Curve", "field", "field", inputs=[GEO_IN], outputs=[FIELD_OUT],
       params={"radius": _len("Radius", "Radius of the tube along each line", 1e-5, (0.0005, 0.1)),
-              "closed": ParamSpec("Closed", toggle=True, help="Join each line's last point back to its first")},
+              "closed": ParamSpec("Cyclic", toggle=True, help="Join each line's last point back to its first")},
       defaults={"radius": 0.005, "closed": False},
       summary="A tube of radius {radius} along the curve")
 def _curve(ctx, inputs, p):
@@ -624,9 +624,9 @@ def _curve(ctx, inputs, p):
       inputs=[FIELD_IN, Socket("points", "geometry")], outputs=[FIELD_OUT],
       params={"scale": ParamSpec("Scale", "", 1e-4, 1e4, 0.1, 4.0, 0.01, 3,
                                  help="Size of every copy (times the point's pscale, if it has one)"),
-              "align": ParamSpec("Align to normal", toggle=True,
+              "align": ParamSpec("Align to Normal", toggle=True,
                                  help="Turn each copy so its local +Z follows the point's N (greebles on a surface)"),
-              "spin": ParamSpec("Random spin", "°", 0.0, 360.0, 0.0, 360.0, 1.0, 1,
+              "spin": ParamSpec("Random Spin", "°", 0.0, 360.0, 0.0, 360.0, 1.0, 1,
                                 help="Turns each copy about its own Z by a random angle up to this"),
               "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True,
                                 help="Same seed, same spins, on every machine")},
@@ -686,11 +686,11 @@ def _copy_to_points(ctx, inputs, p):
     return _build(ctx, {"kind": "scatter", "child": f.root, "instances": inst.tolist()}, [f])
 
 
-_shape("field_lattice", "Field Lattice",
+_shape("field_lattice", "Field Lattice Fill",
        {"pattern": ParamSpec("Pattern", choices=("gyroid", "schwarz_p", "cubic"),
                              help="gyroid and schwarz_p: smooth curved walls (light, stiff infill); cubic: straight "
                                   "struts"),
-        "cell": _len("Cell size", "Size of one repeat of the lattice", 1e-4, (0.005, 0.2)),
+        "cell": _len("Cell Size", "Size of one repeat of the lattice", 1e-4, (0.005, 0.2)),
         "thickness": _len("Thickness", "Wall or strut thickness", 1e-5, (0.0005, 0.02))},
        {"pattern": "gyroid", "cell": 0.05, "thickness": 0.004},
        lambda p: {"kind": "lattice", "pattern": p["pattern"], "cell": float(p["cell"]),
@@ -820,14 +820,14 @@ def _damage(ctx, inputs, p):
       params={"heat": ParamSpec("Heat", text=True, max_len=1_000_000,
                                 help="Heat sources (JSON list): torches with at, direction, power (W reaching the "
                                      "surface), radius (m) and start / end (s)"),
-              "cell": _len("Band cell", "Size of the thin band's cells: the smallest melted detail", 1e-4,
+              "cell": _len("Band Cell", "Size of the thin band's cells: the smallest melted detail", 1e-4,
                            (0.0005, 0.02)),
               "material": ParamSpec("Material", text=True, max_len=64,
                                     help="What melts (a structural material name); empty = the part's own "
                                          "material from its Field Material node, else steel"),
-              "start_temperature": ParamSpec("Start temperature", "K", 1.0, 5000.0, 200.0, 1500.0, 1.0, 1,
+              "start_temperature": ParamSpec("Start Temperature", "K", 1.0, 5000.0, 200.0, 1500.0, 1.0, 1,
                                              help="The part's temperature before the heat"),
-              "liquid_until": ParamSpec("Liquid until", "s", 0.0, 600.0, 0.0, 20.0, 0.1, 2,
+              "liquid_until": ParamSpec("Liquid Above", "s", 0.0, 600.0, 0.0, 20.0, 0.1, 2,
                                         help="0: the drops output holds the drops melted so far. Above 0: it holds "
                                              "every drop up to this time on every frame, each with its birth time, "
                                              "so a Liquid From Points node can pour them into the liquid solver")},
@@ -871,7 +871,7 @@ def _melt(ctx, inputs, p):
       params={"jets": ParamSpec("Jets", text=True, max_len=1_000_000,
                                 help="Water jets (JSON list): at, direction, speed (m/s), radius (m), start / end "
                                      "(s) and at_end to sweep the nozzle in a line"),
-              "cell": _len("Band cell", "Size of the thin band's cells: the smallest worn detail", 1e-4,
+              "cell": _len("Band Cell", "Size of the thin band's cells: the smallest worn detail", 1e-4,
                            (0.0005, 0.02)),
               "material": ParamSpec("Material", text=True, max_len=64,
                                     help="What wears (a structural material name); empty = the part's own "
@@ -921,13 +921,13 @@ def _temp(label, default_help, soft=(250.0, 2000.0)):
       outputs=[FIELD_OUT],
       params={"temperature_a": _temp("Temperature A", "How hot part A is while they touch"),
               "temperature_b": _temp("Temperature B", "How hot part B is while they touch"),
-              "start": ParamSpec("Touch at", "s", 0.0, 3600.0, 0.0, 10.0, 0.04, 2,
+              "start": ParamSpec("Touch At", "s", 0.0, 3600.0, 0.0, 10.0, 0.04, 2,
                                  help="When the parts start touching; the seam grows from then"),
               "material_a": ParamSpec("Material A", text=True, max_len=64,
                                       help="Empty = A's own material from its Field Material node, else steel"),
               "material_b": ParamSpec("Material B", text=True, max_len=64,
                                       help="Empty = B's own material from its Field Material node, else steel"),
-              "max_radius": _len("Most seam", "Largest seam radius; 0 = half the thinner part's thickness", 0.0,
+              "max_radius": _len("Max Seam Radius", "Largest seam radius; 0 = half the thinner part's thickness", 0.0,
                                  (0.0, 0.05))},
       defaults={"temperature_a": 1500.0, "temperature_b": 1500.0, "start": 0.0, "material_a": "",
                 "material_b": "", "max_radius": 0.0}, time_dependent=True,
@@ -958,10 +958,10 @@ def _weld(ctx, inputs, p):
       outputs=[FIELD_OUT],
       params={"amount": ParamSpec("Amount", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3,
                                   help="0 = A, 1 = B, in between = the shape between them (key it to animate)"),
-              "keep_volume": ParamSpec("Keep volume", toggle=True,
+              "keep_volume": ParamSpec("Keep Volume", toggle=True,
                                        help="On: the in-between holds the volume between A's and B's (the same as "
                                             "both when they match), so mass is kept"),
-              "detail": ParamSpec("Volume detail", "", 24, 160, 32, 128, 1, 0, integer=True,
+              "detail": ParamSpec("Volume Detail", "", 24, 160, 32, 128, 1, 0, integer=True,
                                   help="Grid cells across used to measure the volume")},
       defaults={"amount": 0.5, "keep_volume": True, "detail": 72},
       summary="Blends one shape {amount} of the way into the other")  # fmt: skip
@@ -982,15 +982,15 @@ _ICE_MEMO: dict = {}
 
 @node("field_ice", "Field Ice", "field", "field", inputs=[FIELD_IN, Socket("water", "geometry")],
       outputs=[FIELD_OUT],
-      params={"surface_temperature": _temp("Part temperature", "How cold the part is (below 273 K ice grows)",
+      params={"surface_temperature": _temp("Part Temperature", "How cold the part is (below 273 K ice grows)",
                                            (200.0, 273.0)),
-              "start": ParamSpec("Wet at", "s", 0.0, 3600.0, 0.0, 60.0, 0.04, 2,
+              "start": ParamSpec("Wet At", "s", 0.0, 3600.0, 0.0, 60.0, 0.04, 2,
                                  help="When water starts freezing on it; the ice grows from then"),
               "thickness": _len("Thickness", "0 = grows with time from the part's coldness; above 0 = this much "
                                 "ice from the start", 0.0, (0.0, 0.05)),
-              "cell": _len("Band cell", "Size of the ice band's cells: the smallest detail the ice follows", 1e-4,
+              "cell": _len("Band Cell", "Size of the ice band's cells: the smallest detail the ice follows", 1e-4,
                            (0.0005, 0.02)),
-              "spread": _len("Water spread", "How far each bit of water (the water input) wets around where it "
+              "spread": _len("Water Spread", "How far each bit of water (the water input) wets around where it "
                              "landed", 1e-4, (0.001, 0.05))},
       defaults={"surface_temperature": 253.15, "start": 0.0, "thickness": 0.0, "cell": 0.002, "spread": 0.004},
       time_dependent=True,
@@ -1039,15 +1039,15 @@ _GROW_MEMO: dict = {}
                                        "end (s), time_scale (world seconds per shot second), rate (m/s by hand); "
                                        "ice: wind (m/s) and water (kg/m^3); crystals: material salt or quartz, "
                                        "seeds or count + seed"),
-              "air_temperature": _temp("Air temperature", "The air around the part", (230.0, 320.0)),
+              "air_temperature": _temp("Air Temperature", "The air around the part", (230.0, 320.0)),
               "humidity": ParamSpec("Humidity", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2,
                                     help="Relative humidity of the air (frost, moss)"),
-              "surface_temperature": ParamSpec("Part temperature", "K", 0.0, 5000.0, 0.0, 320.0, 1.0, 1,
+              "surface_temperature": ParamSpec("Part Temperature", "K", 0.0, 5000.0, 0.0, 320.0, 1.0, 1,
                                                help="How cold the part is (frost); 0 = the air's temperature"),
               "corrosivity": ParamSpec("Corrosivity", choices=("C1", "C2", "C3", "C4", "C5", "CX"),
                                        help="How hard the air rusts steel (ISO 9223): C1 dry indoors, C3 a town, "
                                             "C5 the coast or industry, CX offshore"),
-              "cell": _len("Band cell", "Size of the band's cells: the thinnest layer it shows well", 1e-4,
+              "cell": _len("Band Cell", "Size of the band's cells: the thinnest layer it shows well", 1e-4,
                            (0.0005, 0.02))},
       defaults={"growth": "[]", "air_temperature": 283.15, "humidity": 0.6, "surface_temperature": 0.0,
                 "corrosivity": "C3", "cell": 0.002},
@@ -1087,12 +1087,12 @@ _HARD_MEMO: dict = {}
 
 @node("field_harden", "Field From Liquid", "field", "field", inputs=[Socket("geometry", "geometry")],
       outputs=[FIELD_OUT],
-      params={"points": ParamSpec("Frozen liquid", text=True, max_len=5_000_000,
+      params={"points": ParamSpec("Frozen Liquid", text=True, max_len=5_000_000,
                                   help="Frozen particles (JSON rows x, y, z, mass kg, time s), written by "
                                        "field_harden_from_sim; used when no points are wired in"),
               "material": ParamSpec("Material", choices=(*_METALS, "ice"),
                                     help="What the liquid hardens into: its solid density sets the volume"),
-              "cell": _len("Band cell", "Size of the solid's cells: the smallest detail it keeps", 1e-4,
+              "cell": _len("Band Cell", "Size of the solid's cells: the smallest detail it keeps", 1e-4,
                            (0.0005, 0.02))},
       defaults={"points": "[]", "material": "aluminium", "cell": 0.002}, time_dependent=True,
       summary="{material} set solid from the liquid")  # fmt: skip
@@ -1146,7 +1146,7 @@ def _harden(ctx, inputs, p):
 @node("field_to_mesh", "Field to Mesh", "field", "field", inputs=[FIELD_IN], outputs=[GEO_OUT],
       params={"resolution": ParamSpec("Resolution", "", 8, 600, 16, 400, 1, 0, integer=True,
                                       help="Cells along the longest side of the bounds; more keeps finer detail"),
-              "sharp": ParamSpec("Sharp edges", toggle=True, help="On: edges and corners stay sharp (vertices go "
+              "sharp": ParamSpec("Sharp Edges", toggle=True, help="On: edges and corners stay sharp (vertices go "
                                  "where the surfaces meet). Off: everything is softly rounded"),
               "faces": ParamSpec("Faces", choices=("triangles", "quads"),
                                  help="Triangles follow sharp edges best; quads are half as many faces"),
@@ -1254,7 +1254,7 @@ def view_bricks(f: FieldModel, cells: int, edges: bool):
 
         st = store_of(f)
         if st is not None and getattr(st, "terrain_tile", None) is not None:
-            # a terrain tile (Terrain To Field Model) is already view bricks: drawn directly, any size (one with fine
+            # a terrain tile (Terrain to Field Model) is already view bricks: drawn directly, any size (one with fine
             # ground round the camera: its whole tile at the far cell)
             view = getattr(st, "view_store", None)  # made when the Solid view asks: a final render never does
             return st if view is None else view()

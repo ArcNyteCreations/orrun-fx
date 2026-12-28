@@ -87,10 +87,10 @@ def skin_node(name: str, label: str, settings: dict, wired=(), layer: str = "", 
 @skin_node("skin_people", "People", {
     "people_1": (_words("People", "african, east_asian, european, middle_eastern, south_asian, southeast_asian, human, elf, orc, or a "
                         "file of your own (list_peoples)", 64), "human"),
-    "weight_1": (_n("Share", 0.0, 1.0), 1.0),
-    "people_2": (_words("Mixed with", most=64), ""), "weight_2": (_n("Share of the second", 0.0, 1.0), 0.0),
-    "people_3": (_words("And with", most=64), ""), "weight_3": (_n("Share of the third", 0.0, 1.0), 0.0),
-    "seed": (_whole("Person", 0, _SEED, (0, 100), "Another number draws another person"), 0),
+    "weight_1": (_n("Weight", 0.0, 1.0), 1.0),
+    "people_2": (_words("Second People", most=64), ""), "weight_2": (_n("Second Weight", 0.0, 1.0), 0.0),
+    "people_3": (_words("Third People", most=64), ""), "weight_3": (_n("Third Weight", 0.0, 1.0), 0.0),
+    "seed": (_whole("Seed", 0, _SEED, (0, 100), "Another number draws another person"), 0),
     "variation": (_n("Variation", 0.0, 2.0, help="0 gives the average, 1 how much people differ"), 1.0),
     "age": (_n("Age", 1.0, 110.0, (18.0, 90.0), 1.0, 0, "years", "Age spots come with it from about 40"), 30.0),
 }, wired=("weight_1", "weight_2", "weight_3", "variation", "age"), first=True,
@@ -112,7 +112,7 @@ def _r(k: str, label: str, dec=3, help="") -> tuple:
 
 
 @skin_node("skin_tone", "Skin Tone", {
-    "by": (_pick("Set by", ("tone", "pigments"), "Tone is one slider from the lightest to the darkest skin; Pigments sets what "
+    "by": (_pick("Set By", ("tone", "pigments"), "Tone is one slider from the lightest to the darkest skin; Pigments sets what "
                  "skin is made of"), "tone"),
     "tone": (_n("Tone", 0.0, 1.0, help="0 lightest, 1 darkest, in even steps of lightness"), R.TONE["tone"]),
     "undertone": (_n("Undertone", -1.0, 1.0, help="Below 0 olive and cool, above 0 golden and warm"), 0.0),
@@ -122,9 +122,9 @@ def _r(k: str, label: str, dec=3, help="") -> tuple:
     "unevenness": (_n("Unevenness", 0.0, 4.0, (0.0, 2.0), help="0 is perfectly even skin, 1 real skin"), 1.0),
     "veins": (_n("Veins", 0.0, 4.0, (0.0, 2.0)), 1.0),
     "melanin": _r("melanin", "Melanin", help="Set by pigments: the share of the epidermis that is pigment"),
-    "eumelanin": _r("eumelanin", "Brown-black share", 2, "The rest is red-yellow pigment"),
+    "eumelanin": _r("eumelanin", "Eumelanin Ratio", 2, "The rest is red-yellow pigment"),
     "blood": _r("blood", "Blood", 4),
-    "oxygenation": _r("oxygenation", "Oxygen in the blood", 2, "Low looks blue"),
+    "oxygenation": _r("oxygenation", "Blood Oxygenation", 2, "Low looks blue"),
     "epidermis_mm": _r("epidermis_mm", "Epidermis"),
     "scatter": _r("scatter", "Scattering", 2),
 }, wired=("tone", "undertone", "redness", "tan", "age", "unevenness", "veins"), layer="tone", summary="{part}: tone {tone}")  # fmt: skip
@@ -142,10 +142,10 @@ def _mark(kind: str, amount: tuple, size: tuple) -> dict:
         "variation": (_n("Variation", 0.0, 2.0, (0.0, 1.5), help="How much they differ in size and strength"), d["variation"]),
         "darkness": (_n("Strength", 0.0, 4.0, (0.0, 2.0)), d["darkness"]),
         "clumping": (_n("Clumping", 0.0, 1.0), d["clumping"]),
-        "sun": (_n("Follows the sun", 0.0, 1.0, help="1 keeps them to skin the sun reaches, 0 spreads them evenly"), d["sun"]),
-        "irregular": (_n("Ragged edges", 0.0, 1.0), d["irregular"]),
+        "sun": (_n("Sun Exposure", 0.0, 1.0, help="1 keeps them to skin the sun reaches, 0 spreads them evenly"), d["sun"]),
+        "irregular": (_n("Edge Irregularity", 0.0, 1.0), d["irregular"]),
         "seed": (_whole("Seed", 0, _SEED, (0, 100), "Another number puts them elsewhere"), 0),
-        "instead": (_yes(f"Instead of the {kind} so far", "Off adds to them"), False)}  # fmt: skip
+        "instead": (_yes("Replace Existing", f"Off adds to the {kind} so far"), False)}  # fmt: skip
 
 
 _MARK_WIRES = ("size", "variation", "darkness", "clumping", "sun")
@@ -157,13 +157,13 @@ def _freckles(ctx, skin, p):
     """Freckles, on any tone. By themselves they gather on the nose, the cheeks and the shoulders."""
 
 
-@skin_node("skin_moles", "Moles", _mark("moles", ("count", _whole("How many", 0, 5000, (0, 150), "On the chosen part; a grown body has about 30")), (1.0, 8.0)),
+@skin_node("skin_moles", "Moles", _mark("moles", ("count", _whole("Count", 0, 5000, (0, 150), "On the chosen part; a grown body has about 30")), (1.0, 8.0)),
            wired=("count", *_MARK_WIRES), layer="moles", summary="{part}: {count}")  # fmt: skip
 def _moles(ctx, skin, p):
     """Moles, counted one by one. More of them keep the ones that are there."""
 
 
-@skin_node("skin_spots", "Age Spots", _mark("age spots", ("count", _whole("How many", 0, 5000, (0, 300), "On the chosen part")), (2.0, 15.0)),
+@skin_node("skin_spots", "Age Spots", _mark("age spots", ("count", _whole("Count", 0, 5000, (0, 300), "On the chosen part")), (2.0, 15.0)),
            wired=("count", *_MARK_WIRES), layer="age spots", summary="{part}: {count}")  # fmt: skip
 def _spots(ctx, skin, p):
     """Flat brown spots that sun and years leave, on the backs of the hands and the face first."""
@@ -173,19 +173,19 @@ def _spots(ctx, skin, p):
     "colour": (_colour("Color", "What the pigment lets through; the skin under it still shows"), R.PIGMENT["colour"]),
     "strength": (_n("Strength", 0.0, 1.0), 1.0),
     "patches": (_n("Patches", 0.0, 1.0, help="0 is even, 1 leaves it in blotches"), 0.0),
-    "patch_mm": (_n("Patch size", 1.0, 500.0, (3.0, 150.0), 1.0, 1, "mm"), R.PIGMENT["patch_mm"]),
+    "patch_mm": (_n("Patch Size", 1.0, 500.0, (3.0, 150.0), 1.0, 1, "mm"), R.PIGMENT["patch_mm"]),
     "seed": (_whole("Seed", 0, _SEED, (0, 100), "Another number puts the patches elsewhere"), 0),
-    "instead": (_yes("Instead of the pigment so far", "Off goes over it"), False)}, wired=("colour", "strength"), layer="pigment", summary="{part}: {strength}")  # fmt: skip
+    "instead": (_yes("Replace Existing", "Off goes over it"), False)}, wired=("colour", "strength"), layer="pigment", summary="{part}: {strength}")  # fmt: skip
 def _pigment(ctx, skin, p):
     """A pigment people don't have, in the outer skin: green, blue, violet. Tone, blood and marks show through it."""
 
 
-@skin_node("skin_details", "People's Details", {
-    "people_1": (_words("People", "A people, or a file of your own (list_peoples)", 64), "orc"), "weight_1": (_n("Share", 0.0, 1.0), 1.0),
-    "people_2": (_words("Mixed with", most=64), ""), "weight_2": (_n("Share of the second", 0.0, 1.0), 0.0),
-    "people_3": (_words("And with", most=64), ""), "weight_3": (_n("Share of the third", 0.0, 1.0), 0.0),
+@skin_node("skin_details", "People Details", {
+    "people_1": (_words("People", "A people, or a file of your own (list_peoples)", 64), "orc"), "weight_1": (_n("Weight", 0.0, 1.0), 1.0),
+    "people_2": (_words("Second People", most=64), ""), "weight_2": (_n("Second Weight", 0.0, 1.0), 0.0),
+    "people_3": (_words("Third People", most=64), ""), "weight_3": (_n("Third Weight", 0.0, 1.0), 0.0),
     "amount": (_n("Amount", 0.0, 1.0), 1.0), "seed": (_whole("Seed", 0, _SEED, (0, 100)), 0),
-    "instead": (_yes("Instead of the details so far", "Off adds to them"), False),
+    "instead": (_yes("Replace Existing", "Off adds to them"), False),
 }, wired=("weight_1", "weight_2", "weight_3", "amount"), summary="{people_1}[ + {people_2}|people_2][ + {people_3}|people_3]")  # fmt: skip
 def _details(ctx, skin, p):
     """What a people has here or there beyond its tone and marks: an orc's dark blotches, pale palms and dark lips. The People node
@@ -224,21 +224,21 @@ _S = R.SURFACE
 
 _SURFACE = {
     "pores": (_n("Pores", 0.0, 2.0, help="How large they are: 0 none, 1 as measured"), _S["pores"]),
-    "wrinkles": (_n("Fine wrinkles", 0.0, 3.0, (0.0, 2.0), help="The skin's fine lines and the creases of the hands: 0 none, 1 as measured. "
+    "wrinkles": (_n("Fine Wrinkles", 0.0, 3.0, (0.0, 2.0), help="The skin's fine lines and the creases of the hands: 0 none, 1 as measured. "
                     "Age deepens them"), _S["wrinkles"]),
     "roughness": (_n("Roughness", 0.05, 1.0), _S["roughness"]),
-    "oiliness": (_n("Natural differences", 0.0, 3.0, (0.0, 2.0), help="How much the oily and the dry parts of a body differ; 0 is the same shine "
+    "oiliness": (_n("Oiliness Variation", 0.0, 3.0, (0.0, 2.0), help="How much the oily and the dry parts of a body differ; 0 is the same shine "
                     "everywhere"), _S["oiliness"]),
     "ior": (_n("IOR", 1.0, 3.0, (1.3, 1.6)), _S["ior"]),
-    "specular": (_n("Specular level", 0.0, 1.0), _S["specular"]), "specular_tint": (_colour("Specular tint"), _S["specular_tint"]),
+    "specular": (_n("Specular Level", 0.0, 1.0), _S["specular"]), "specular_tint": (_colour("Specular Tint"), _S["specular_tint"]),
     "anisotropic": (_n("Anisotropy", 0.0, 1.0), _S["anisotropic"]),
-    "scatter": (_n("Scatter distance", 0.25, 4.0, (0.5, 2.0), help="How far light travels under the skin: 1 as measured, more is waxier"), _S["scatter"]),
-    "coat": (_n("Coat", 0.0, 1.0, help="The film of oil, or sweat"), _S["coat"]), "coat_roughness": (_n("Coat roughness", 0.0, 1.0), _S["coat_roughness"]),
-    "coat_ior": (_n("Coat IOR", 1.0, 4.0, (1.3, 1.6)), _S["coat_ior"]), "coat_tint": (_colour("Coat tint"), _S["coat_tint"]),
-    "sheen": (_n("Sheen", 0.0, 1.0, help="Peach fuzz seen from far away"), _S["sheen"]), "sheen_roughness": (_n("Sheen roughness", 0.0, 1.0), _S["sheen_roughness"]),
-    "sheen_tint": (_colour("Sheen tint"), _S["sheen_tint"]),
-    "film": (_n("Thin film", 0.0, 100000.0, (0.0, 1000.0), 1.0, 0, "nm", "Rainbow colors, as on oil or fish skin"), _S["film"]),
-    "film_ior": (_n("Thin film IOR", 1.0, 3.0, (1.0, 2.0)), _S["film_ior"]),
+    "scatter": (_n("Scatter Distance", 0.25, 4.0, (0.5, 2.0), help="How far light travels under the skin: 1 as measured, more is waxier"), _S["scatter"]),
+    "coat": (_n("Coat", 0.0, 1.0, help="The film of oil, or sweat"), _S["coat"]), "coat_roughness": (_n("Coat Roughness", 0.0, 1.0), _S["coat_roughness"]),
+    "coat_ior": (_n("Coat IOR", 1.0, 4.0, (1.3, 1.6)), _S["coat_ior"]), "coat_tint": (_colour("Coat Tint"), _S["coat_tint"]),
+    "sheen": (_n("Sheen", 0.0, 1.0, help="Peach fuzz seen from far away"), _S["sheen"]), "sheen_roughness": (_n("Sheen Roughness", 0.0, 1.0), _S["sheen_roughness"]),
+    "sheen_tint": (_colour("Sheen Tint"), _S["sheen_tint"]),
+    "film": (_n("Thin Film", 0.0, 100000.0, (0.0, 1000.0), 1.0, 0, "nm", "Rainbow colors, as on oil or fish skin"), _S["film"]),
+    "film_ior": (_n("Thin Film IOR", 1.0, 3.0, (1.0, 2.0)), _S["film_ior"]),
 }  # fmt: skip
 _SURFACE_WIRED = ("pores", "wrinkles", "roughness", "oiliness", "scatter", "coat", "sheen", "film")
 _DEFINITION = _n("Definition", 0.0, 3.0, (0.0, 2.0), help="How much close-up detail shows: deeper fine lines everywhere and, on the face, wider pores and the small "
@@ -276,7 +276,7 @@ def _hair(ctx, skin, p):
 
 @node(OUTPUT, "Character Skin", "skin", "output", inputs=[SKIN_IN], outputs=[SKIN_OUT],
       params={"character": _words("Characters", "Who wears it: names with commas between; crowd* is every name that starts with crowd", 8000),
-              "each": _yes("Everyone different", "Each character is another person from the same nodes"),
+              "each": _yes("Vary per Character", "Each character is another person from the same nodes"),
               "detail_mm": _n("Detail", 0.5, 4.0, (0.7, 2.0), 0.1, 2, "mm", "The skin's smallest feature in renders; finer needs more memory"),
               "seed": _whole("Seed", 0, _SEED, (0, 100), "Where the skin's natural unevenness falls")},
       defaults={"character": "", "each": False, "detail_mm": 1.0, "seed": 0}, summary="The skin[ of {character}]")  # fmt: skip
@@ -290,10 +290,10 @@ def _output(ctx, inputs, p):
 # -- hair --------------------------------------------------------------------------------------------------------------
 HAIR = {"melanin": (_n("Melanin", 0.0, 1.0, help="0 white, 0.2 blond, 0.5 brown, 0.9 black. A wired skin sets it"), 0.5),
         "redness": (_n("Redness", 0.0, 1.0, help="0 ash, 1 ginger. A wired skin sets it"), 0.2),
-        "grey": (_n("Gray hairs", 0.0, 1.0, help="The share of hairs that have lost their pigment"), 0.0),
-        "random_colour": (_n("Random color", 0.0, 1.0, help="How much one hair differs from the next"), 0.1),
-        "roughness": (_n("Roughness", 0.0, 1.0), 0.3), "radial_roughness": (_n("Radial roughness", 0.0, 1.0), 0.3),
-        "random_roughness": (_n("Random roughness", 0.0, 1.0), 0.0),
+        "grey": (_n("Gray Hairs", 0.0, 1.0, help="The share of hairs that have lost their pigment"), 0.0),
+        "random_colour": (_n("Random Color", 0.0, 1.0, help="How much one hair differs from the next"), 0.1),
+        "roughness": (_n("Roughness", 0.0, 1.0), 0.3), "radial_roughness": (_n("Radial Roughness", 0.0, 1.0), 0.3),
+        "random_roughness": (_n("Random Roughness", 0.0, 1.0), 0.0),
         "offset": (_n("Offset", -45.0, 45.0, (0.0, 10.0), 0.1, 1, "°", "How the scales on a hair tilt"), 2.0),
         "curl": (_n("Curl", 0.0, 1.0, help=_CURL + ". A wired skin sets it. The hair keeps its length, so it reaches less far"), 0.0),
         "seed": (_whole("Seed", 0, _SEED, (0, 100)), 0)}  # fmt: skip
@@ -314,7 +314,7 @@ def _hair_colour(ctx, inputs, p):
 
     g = inputs.get("fibres")
     if g is None:
-        raise GraphError(f"node {ctx.node_id!r}: wire fibres into it (Groom Fibres makes them)")
+        raise GraphError(f"node {ctx.node_id!r}: wire fibres into it (Groom Hair makes them)")
     g = g.copy()
     n = g.count("prim")
     if not n:

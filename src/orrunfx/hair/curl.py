@@ -16,7 +16,7 @@ from .strands import Strands
 WIDE, TIGHT = 0.08, 0.004  # m across one coil at the least and the most curl
 STEEP = np.radians(55.0)  # how far a fully curled hair leans from its path
 POINTS_A_TURN = 10
-MAX_TOTAL = 40_000_000  # as Groom Fibres
+MAX_TOTAL = 40_000_000  # as Groom Hair
 A_TIME = 1_000_000  # points made at once
 MAX_POINTS = 512  # a fibre; a longer one gets wider coils
 

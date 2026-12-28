@@ -35,7 +35,7 @@ CODE_INSTRUCTIONS = (
     "(a sandboxed script; one undo step for the artist; all-or-nothing). Find commands with search_api(query) and "
     "read their stubs with api_docs(names) before using them. Look at your work: look(scene_image()) in a script "
     "returns the picture. To make something visible: create a node (field_sphere, field_box...) and set its display "
-    "flag; the Output node takes only solvers (api_docs(['make_things_appear'])). Units metres/kg/s, Z up. Read the "
+    "flag; the Output node takes only solvers (api_docs(['make_things_appear'])). Units meters/kg/s, Z up. Read the "
     "resource orrunfx://skill for recipes."
 )
 
@@ -45,7 +45,7 @@ INSTRUCTIONS = (
     "The scene is cooked from a node graph: describe_node_types lists the nodes, describe_graph shows the graph, "
     "and create_node / connect / set_node_param build procedural setups (for example rigid_box -> array -> "
     "rigid_solver makes a row of boxes). Wire a new node's input before its output. "
-    "Units are metres, kilograms and seconds; Z is up. "
+    "Units are meters, kilograms and seconds; Z is up. "
     "Read the resource orrunfx://skill first: it explains the node graph, the rules and ready recipes. "
     "live_status says whether you share the artist's open app (they see each change and can undo it) "
     "or work headless; attach_live moves you onto the app's scene. "

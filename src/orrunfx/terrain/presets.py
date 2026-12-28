@@ -165,7 +165,7 @@ _add("impact_crater", "Impact crater", "A fresh crater with a raised rim, gullie
      {**_FLAT, "years": 4.0e3, "steps": 12, "gravel": 0.0, "lake_fill": 0.0, **_DRY, "talus": 38.0, "beds": 40.0, "bed_contrast": 0.6, "cliff": 55.0, "base_relief": 30.0},
      [_shape("crater", (0.0, 0.0), 620.0, 170.0, ragged=0.16)],
      [_cliffs("gneiss", 4.0, 40.0), _mat(grass=0.2, dry=True), _colour("canyon"), _rocks(9.0, 0.4, 0.3, 2.6)], (35.03, -111.02))
-_add("moon", "Moon surface", "Grey dust with craters of every size.", (769, 5.0), {**_FLAT, **_DRY, "years": 0.0, "steps": 1},
+_add("moon", "Moon surface", "Gray dust with craters of every size.", (769, 5.0), {**_FLAT, **_DRY, "years": 0.0, "steps": 1},
      [_shape("crater", c, r, 0.2 * r, ragged=0.12) for c, r in (((-700.0, 500.0), 420.0), ((500.0, -300.0), 260.0), ((900.0, 900.0), 330.0), ((-300.0, -900.0), 180.0),
                                                    ((100.0, 300.0), 110.0), ((-1100.0, -300.0), 140.0), ((600.0, 400.0), 80.0), ((-200.0, -200.0), 60.0))],
      [_p("fbm", 4.0, 150.0, octaves=6, dimension=1.2), _p("fbm", 0.8, 14.0, basis="voronoi_f1", octaves=3, highest=0.25),

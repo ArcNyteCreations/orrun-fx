@@ -120,12 +120,12 @@ def import_scan_store(path: str | Path, scale: float = 1.0, detail: float = 0.2,
 
 @node("scan_skin_import", "Scan Skin Import", "field", "field", outputs=[FIELD_OUT],
       params={"path": ParamSpec("File", text=True, max_len=4096,
-                                help="A scan: an .obj (with its .mtl and colour map) or a .gltf/.glb with a base "
-                                     "colour texture"),
+                                help="A scan: an .obj (with its .mtl and color map) or a .gltf/.glb with a base "
+                                     "color texture"),
               "scale": ParamSpec("Scale", "", 1e-4, 1e4, 0.01, 10.0, 0.01, 4,
-                                 help="The file's units in metres (scans are mostly in metres: 1; centimetres: 0.01)"),
-              "cell": ParamSpec("Cell", "mm", 0.05, 2.0, 0.1, 1.0, 0.05, 2,
-                                help="Brick cell in millimetres (0.2 keeps a good scan's pores; bigger is faster)"),
+                                 help="The file's units in meters (scans are mostly in meters: 1; centimeters: 0.01)"),
+              "cell": ParamSpec("Cell Size", "mm", 0.05, 2.0, 0.1, 1.0, 0.05, 2,
+                                help="Brick cell in millimeters (0.2 keeps a good scan's pores; bigger is faster)"),
               "face": ParamSpec("Face", "", 0, 1, 0, 1, 1, 0, integer=True,
                                 help="1: a head (oily T-zone gets a lower roughness); 0: any other skin"),
               "flip_v": ParamSpec("Flip V", "", 0, 2, 0, 2, 1, 0, integer=True,
@@ -133,13 +133,13 @@ def import_scan_store(path: str | Path, scale: float = 1.0, detail: float = 0.2,
               "parts": ParamSpec("Parts", text=True, max_len=256,
                                  help="Which meshes of the file: first, all, or name pieces separated by commas "
                                       "(skin keeps a character's skin and drops eyes and teeth)"),
-              "normal_map": ParamSpec("Normal map", "", 0, 1, 0, 1, 1, 0, integer=True,
+              "normal_map": ParamSpec("Normal Map", "", 0, 1, 0, 1, 1, 0, integer=True,
                                       help="1: bake the file's normal map; 0: the mesh's own smooth surface"),
-              "recipe": ParamSpec("Our detail", "", 0, 1, 0, 1, 1, 0, integer=True,
+              "recipe": ParamSpec("Skin Detail", "", 0, 1, 0, 1, 1, 0, integer=True,
                                   help="1: add our own pores and fine skin furrows (as grown skin has) by region")},
       defaults={"path": "", "scale": 1.0, "cell": 0.2, "face": 1, "flip_v": 0, "parts": "first", "normal_map": 1,
                 "recipe": 0},
-      summary="A scan's colour map as editable skin (melanin, blood, hair, roughness)")  # fmt: skip
+      summary="A scan's color map as editable skin (melanin, blood, hair, roughness)")  # fmt: skip
 def _scan_skin_import(ctx, inputs, p):
     """A scan in as a field with biophysical skin tiles: its colour map is fitted to the layered skin model, so
     the skin can be tanned, flushed or aged (Skin Adjust) and still renders as skin."""

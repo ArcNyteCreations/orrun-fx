@@ -35,7 +35,7 @@ Attribute types: `float` and `int` with 1 to 4 values (`P`, `v`, `N` are float w
 | Group | Nodes |
 | --- | --- |
 | Geometry | Grid, Box, Sphere, Line, Objects to Points |
-| Attributes and groups | Attribute Create, Attribute Randomize, Attribute Promote, Attribute Delete, Group Create, Blast, Transform Geometry, Merge Geometry, Scatter, Copy to Points |
+| Attributes and groups | Attribute Create, Attribute Randomize, Attribute Promote, Remove Named Attribute, Group Create, Blast, Transform Geometry, Join Geometry, Scatter, Copy to Points |
 
 Copy to Points reads `pscale` (uniform size), `scale` (x, y, z), `density`, `v` (velocity), `name` and `sound_material` from the points; the node's values fill in what the points lack. At most 20,000 boxes per node.
 

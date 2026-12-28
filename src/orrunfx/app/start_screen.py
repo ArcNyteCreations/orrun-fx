@@ -51,8 +51,8 @@ FOCUS = (("fx", "Effects", "Layout", None),
 MAX_RECENT = 6
 PLACE_SIZE = (84, 56)  # a place's picture, pixels
 DOCS = "https://github.com/ArcNyteCreations/orrun-fx/blob/main/docs/"
-LEARN = (("Quick start", DOCS + "../README.md"), ("AI agents (optional)", DOCS + "AGENTS.md"),
-         ("Interface and shortcuts", DOCS + "UI_DESIGN.md"))  # fmt: skip
+LEARN = (("Quick Start", DOCS + "../README.md"), ("AI Agents (Optional)", DOCS + "AGENTS.md"),
+         ("Interface and Shortcuts", DOCS + "UI_DESIGN.md"))  # fmt: skip
 
 
 @dataclass
@@ -107,16 +107,16 @@ def _stage() -> bool:
 
 
 class _Card(QFrame):
-    """The start card. In Stage it is one more glass plate (cut corners, steel edge, corner trim), so the first
+    """The start card. In Stage it is one more panel, so the first
     thing an artist sees speaks the same language as the panels (judges r12: rounded and pastel looked off-brand)."""
 
     def paintEvent(self, e):
         if not _stage():
             return super().paintEvent(e)
-        from .stage.glass import paint_glass
+        from .stage.paint import paint_panel
 
         p = QPainter(self)
-        paint_glass(p, QRectF(self.rect()), "plate")
+        paint_panel(p, QRectF(self.rect()))
         p.end()
 
 
@@ -132,16 +132,16 @@ class _Banner(QWidget):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect())
-        if _stage():  # the card's cut corner, not a rounded one
-            from .stage.glass import chamfer_path
+        if _stage():  # the card's own corners
+            from .stage.paint import round_path
 
-            clip = chamfer_path(QRectF(r.adjusted(1.5, 1.5, -1.5, 40)), float(TOKENS["chamfer"]))
+            clip = round_path(QRectF(r.adjusted(1.5, 1.5, -1.5, 40)))
         else:
             clip = QPainterPath()
             clip.addRoundedRect(r.adjusted(0, 0, 0, 12), 12, 12)
         p.setClipPath(clip)
         g = QRadialGradient(r.width() * 0.3, r.height() * 1.15, r.width() * 0.75)
-        if _stage():  # Gamma: the banner is the same dark glass, the swell a cool grey (no blue, no cyan)
+        if _stage():  # the banner is the panels' gray, the swell a lighter one
             g.setColorAt(0.0, QColor(TOKENS["latch.fill"]))
             g.setColorAt(0.5, QColor(TOKENS["bg.raised"]))
             g.setColorAt(1.0, QColor(TOKENS["bg.app"]))
@@ -166,7 +166,7 @@ class _Banner(QWidget):
         p.save()
         p.translate(w * 0.72, h * 0.6)
         p.rotate(-12)
-        p.setBrush(QColor(TOKENS["steel.hi"] if _stage() else TOKENS["solver.rigid"]))  # Stage: no pastel
+        p.setBrush(QColor(TOKENS["text.dim"] if _stage() else TOKENS["solver.rigid"]))  # Stage: no pastel
         p.setPen(Qt.NoPen)
         p.drawRoundedRect(QRectF(-24, -24, 48, 48), 4, 4)
         p.restore()
@@ -395,13 +395,13 @@ class StartScreen(QWidget):
         right.addSpacing(10)
         right.addWidget(self._heading("Learn"))
         # link buttons, as wide as their words: a QLabel link spanned the column, so a click on the row (or the
-        # centre that dump_ui reports) missed the words and did nothing (judges 12-13, "Quick start")
+        # centre that dump_ui reports) missed the words and did nothing (judges 12-13, "Quick Start")
         self.learn_links: dict[str, QPushButton] = {}
         for text, url in LEARN:
             a = QPushButton(text)
             a.setObjectName("link")
             a.setCursor(Qt.PointingHandCursor)
-            if text == "Quick start":  # stays in the app
+            if text == "Quick Start":  # stays in the app
                 a.setToolTip("First steps and keys, here in the app")
                 a.clicked.connect(lambda _=False: self.quickStart.emit())
             else:
@@ -410,7 +410,7 @@ class StartScreen(QWidget):
             right.addWidget(a, 0, Qt.AlignLeft)
             self.learn_links[text] = a
         right.addStretch(1)
-        self.show_at_start = QCheckBox("Show at startup")
+        self.show_at_start = QCheckBox("Show at Startup")
         self.show_at_start.setChecked(show_at_start)
         right.addWidget(self.show_at_start)
         body.addWidget(right_w)
@@ -432,7 +432,7 @@ class StartScreen(QWidget):
 
     @staticmethod
     def _heading(text: str) -> QLabel:
-        h = QLabel(text.upper())
+        h = QLabel(text)
         h.setObjectName("startHeading")
         return h
 
@@ -522,13 +522,13 @@ def stylesheet(t: dict = TOKENS) -> str:
     if _stage():
         out += STAGE_STYLE.format(fill=t["latch.fill"], hi=t["text.hi"], hover=t["bg.hover"],
                                   strong=t["border.strong"], raised=t["bg.raised"],
-                                  ring=t["focus.outline"])  # the amber ring inside it: stage.glass.LatchMarks
+                                  ring=t["focus.outline"])  # the amber ring inside it: stage.paint.FocusMarks
     return out
 
 
-# Stage (Gamma): the card is painted glass (_Card); square items; no cyan anywhere (cyan is live data). Checked
+# Stage: the card is a painted panel (_Card); square items; no cyan anywhere (cyan is live data). Checked
 # and pressed items take the latched grey with the amber square, focus is the amber ring inside white: both are
-# painted by stage.glass.LatchMarks, the same as on every other stylesheet button.
+# painted by stage.paint.FocusMarks, the same as on every other stylesheet button.
 STAGE_STYLE = """
 QWidget#startCard, QFrame#startCard {{ background: transparent; border: none; border-radius: 0; }}
 QPushButton#startItem, QPushButton#startPrimary {{ border-radius: 0; border: 2px solid transparent; }}

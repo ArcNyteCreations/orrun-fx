@@ -84,7 +84,7 @@ def parse_points(text: str) -> np.ndarray:
             pts = np.asarray([[float(v) for v in p.replace(",", " ").split()] for p in t.split(";") if p.strip()],
                              np.float64)
     except (ValueError, TypeError) as e:
-        raise TerrainError(f"spline points must be 'x y; x y; ...' in metres ({e})") from None
+        raise TerrainError(f"spline points must be 'x y; x y; ...' in meters ({e})") from None
     if pts.ndim != 2 or pts.shape[1] < 2:
         raise TerrainError("spline points must be pairs: 'x y; x y; ...'")
     return pts[:, :2]

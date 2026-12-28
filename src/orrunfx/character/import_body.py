@@ -41,7 +41,7 @@ def upright(points: np.ndarray, faces: np.ndarray, up: str = "auto", height_m: f
         raise ValueError("the mesh is flat")
     if height_m:
         if not 0.4 < height_m < 3.0:
-            raise ValueError("height_m must be a person's height in metres (0.4 to 3)")
+            raise ValueError("height_m must be a person's height in meters (0.4 to 3)")
         k = height_m / h
     else:
         k = next((u for u in UNITS.values() if 0.4 < h * u < 3.0), 0.0)
@@ -198,7 +198,7 @@ def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
                    face_indices=np.asarray(faces, np.int64).ravel(), joint_indices=att.joint_indices,
                    joint_weights=att.joint_weights)  # fmt: skip
     ch.measurements = {"height_cm": 100.0 * float(np.ptp(np.asarray(points)[np.unique(faces), 2]))}
-    ch.source = "Imported body mesh (its own licence applies); " + ch.source
+    ch.source = "Imported body mesh (its own license applies); " + ch.source
     ch.ligaments = grow_ligaments_for(ch, whole_range=True)
     lim = reaches(ch)
     fit_two_joint_for(ch, lim)

@@ -40,7 +40,7 @@ def carried():
 
 @contextmanager
 def through(camera: str):
-    """While this is open, Render Camera is this Camera node and not the one in use: a take's picture."""
+    """While this is open, Active Camera is this Camera node and not the one in use: a take's picture."""
     was = _through.set(camera or None)
     try:
         yield

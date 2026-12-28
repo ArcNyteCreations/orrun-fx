@@ -202,6 +202,8 @@ class Link:
                 self.w.setStyleSheet(T.stylesheet())
             self.w.show_mouse_hints(getattr(self.w, "hint_area", "viewport"))
             self.w.viewport.update()
+            if not self._starting:  # the list and the settings hold icons and words in the old theme's colors
+                self.w._refresh_scene()
 
     def _unhook_scheme(self, *_):
         if self._scheme_hook is not None:

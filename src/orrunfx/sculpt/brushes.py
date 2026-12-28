@@ -120,7 +120,7 @@ class Stroke:
         if brush not in BRUSHES:
             raise StrokeError(f"unknown brush {brush!r}; one of {', '.join(BRUSHES)}")
         if not (r > 0 and math.isfinite(r)):
-            raise StrokeError("a stroke's radius must be a positive number of metres")
+            raise StrokeError("a stroke's radius must be a positive number of meters")
         dabs = np.asarray(d.get("dabs") or np.zeros((0, 4)), np.float64)
         if dabs.ndim != 2 or (len(dabs) and dabs.shape[1] not in (3, 4)) or not np.isfinite(dabs).all():
             raise StrokeError("dabs are [x, y, z] or [x, y, z, pressure] rows of numbers")

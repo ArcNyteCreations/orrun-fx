@@ -133,10 +133,10 @@ def _check(op: dict, i: int) -> None:
         if isinstance(v, list):
             _vec(v, "value", i)
         elif not _num(v):
-            raise FieldError(f"op {i + 1}: value must be a number of metres (or [x, y, z])")
+            raise FieldError(f"op {i + 1}: value must be a number of meters (or [x, y, z])")
     elif kind in ("inset", "bevel"):
         if not _num(v):
-            raise FieldError(f"op {i + 1}: value must be a number of metres")
+            raise FieldError(f"op {i + 1}: value must be a number of meters")
     _check_cage(op, kind, k, v, i)
     if kind == "bevel":
         if not (isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0):
@@ -188,7 +188,7 @@ def _check_cage(op: dict, kind: str, k: str, v, i: int) -> None:
 
         if not isinstance(fo, dict) or not _num(fo.get("radius", 0.0)) or float(fo.get("radius", 0.0)) < 0 \
                 or fo.get("curve", "smooth") not in FALLOFFS:  # fmt: skip
-            raise FieldError(f"op {i + 1}: falloff is {{radius: metres, curve: {'/'.join(FALLOFFS)}, connected}}")
+            raise FieldError(f"op {i + 1}: falloff is {{radius: meters, curve: {'/'.join(FALLOFFS)}, connected}}")
         if kind not in ("move", "rotate", "scale"):
             raise FieldError(f"op {i + 1}: proportional editing (falloff) goes with move, rotate and scale")
     if kind == "cage":
@@ -217,13 +217,13 @@ def _check_cage(op: dict, kind: str, k: str, v, i: int) -> None:
     elif kind == "merge":
         if k == "part":
             if not (_num(v) and float(v) > 0):
-                raise FieldError(f"op {i + 1}: merge by distance needs a distance in metres above 0")
+                raise FieldError(f"op {i + 1}: merge by distance needs a distance in meters above 0")
         else:
             at = op.get("at", "centre")
             if isinstance(at, list):
                 _vec(at, "at", i)
             elif at not in MERGE_AT:
-                raise FieldError(f"op {i + 1}: at must be centre, first, last or a point [x, y, z]")
+                raise FieldError(f"op {i + 1}: at must be center, first, last or a point [x, y, z]")
     elif kind == "spin":
         if not (_num(v) and 0 < abs(float(v)) < 360):
             raise FieldError(f"op {i + 1}: spin turns by more than 0 and less than 360 degrees")

@@ -58,7 +58,7 @@ TYPES: dict[str, RockType] = {
                       blocks=(1.3, 1.0, 0.22), irregular=0.6, crack=0.02, beds=0.3, bed_vary=0.8, bed_cut=0.09,
                       rough=0.028, hurst=0.75, facet=0.9, round=0.06, main="slate", band="slate",
                       band_tint=(0.7, 0.72, 0.8), bands=0.4),
-    "marble": RockType("Marble", "Pale, massive, with folded grey veins.",
+    "marble": RockType("Marble", "Pale, massive, with folded gray veins.",
                        blocks=(1.0, 0.9, 0.8), irregular=0.4, crack=0.02, bed_wave=0.8, beds=0.5, bed_vary=0.9, bed_cut=0.0,
                        rough=0.045, hurst=0.8, facet=0.75, round=0.25, main="marble", band="grey rock",
                        main_tint=(1.0, 1.0, 1.0), band_tint=(0.6, 0.62, 0.66), bands=0.18),
