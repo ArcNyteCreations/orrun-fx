@@ -387,21 +387,7 @@ class SkinBody:
         with _lock:
             if self._shell is None:
                 rest = s.control.solve(self.src.mesh_points)
-                kept, depths = self.folder / "shell.npz", None
-                try:
-                    with np.load(kept) as z:
-                        depths = (z["h_in"], z["h_out"])
-                except (OSError, ValueError, KeyError, EOFError):
-                    pass
-                sh = shell_map.build(rest, s.control_faces, name="skin", subdivide=SHELL_STEPS, least=SHELL_LEAST, depths=depths)
-                if depths is None:
-                    tmp = self.folder / f"shell.{os.getpid()}.tmp.npz"
-                    try:
-                        np.savez(tmp, h_in=sh.depths[0], h_out=sh.depths[1])
-                        os.replace(tmp, kept)
-                    except OSError:
-                        tmp.unlink(missing_ok=True)
-                self._shell = sh
+                self._shell = shell_map.build(rest, s.control_faces, name="skin", subdivide=SHELL_STEPS, least=SHELL_LEAST)
         sh = copy.copy(self._shell)
         sh.pose(s.control.solve(np.asarray(posed, np.float64)))
         if hidden is not None:

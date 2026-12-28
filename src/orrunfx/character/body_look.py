@@ -14,7 +14,6 @@ import json
 import os
 import re
 import shutil
-import threading
 import zipfile
 import zlib
 from dataclasses import dataclass, replace
@@ -24,6 +23,7 @@ from typing import Any
 
 import numpy as np
 
+from ..core import progress
 from .skin_apart import TooFine, hold_apart
 
 FOLDER = "look"
@@ -214,13 +214,14 @@ def _skin_maps(points, tris, look, sel) -> tuple[dict, int]:
     return _split(_Mesh(m.points @ up, m.tris, m.uv, m.of_tri), normals, look), steps  # the importer turns it back Z up
 
 
-def _bake_skin(points, tris, look, sel, cell_mm, log, wear=None):
+def _bake_skin(points, tris, look, sel, cell_mm, log, wear=None, tiles=None, maps=None):
+    """(the skin as one store, Loop steps). ``tiles``: only these tiles, at the finest level, for ``skin_detail.refine`` to read."""
     from . import scan_skin as SS
 
-    maps, steps = _skin_maps(points, tris, look, sel)
+    maps, steps = maps or _skin_maps(points, tris, look, sel)
     relief = any(look.materials[i].normal is not None for i in np.unique(look.material[sel]))
     st = SS.import_scan(maps, cell_mm=cell_mm, face=True, flip="off", subdiv=0, log=log, parts="all",
-                        recipe=not relief and wear is None, keep_normals=True)  # fmt: skip
+                        recipe=not relief and wear is None, keep_normals=True, tiles=tiles)  # fmt: skip
     if wear is not None:
         wear(st)
     names = [m.name or "" for m in look.materials]
@@ -246,8 +247,10 @@ def _bake_pieces(points, tris, look, sel, skin_mm, log) -> tuple[list, int, list
     if all(q.r == SD.BASE_R for q in pieces) and not look.skin_roughness and not any(
             look.materials[i].rough_mapped or look.materials[i].shine is not None or look.materials[i].creases is not None for i in used):
         return None
-    st, steps = _bake_skin(points, tris, look, sel, cell, log)
-    maps, _steps = _skin_maps(points, tris, look, sel)
+    both = _skin_maps(points, tris, look, sel)
+    need = ("skin_epi", "skin_derm") + (() if all(look.materials[i].rough_mapped for i in used) else ("roughmetal",))
+    st, steps = _bake_skin(points, tris, look, sel, cell, log, tiles=need, maps=both)
+    maps = both[0]
     back = np.asarray(SS.Y_UP_TO_Z_UP).T
     maps = {k: [replace(pt, points=pt.points @ back, normals=pt.normals @ back) for pt in v] for k, v in maps.items()}
     stores = SD.refine(st, maps, used, pieces, [look.materials[i].rough_mapped for i in used], look.skin_roughness, log,
@@ -499,6 +502,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
             st, steps = _bake_skin(apart, tris, look, sel, skin_mm or SKIN_MM, log, wear)
             add("skin", "skin", st, sel, steps)
         for i, k in enumerate(kinds):
+            progress.step("Storing eyes, clothes and other parts", i, len(kinds))
             sel = np.nonzero((look.material == i) & ok)[0]
             if k == "part" and len(sel) and (cloth := plain_cloth(look.materials[i])) is not None:
                 ids, inv = np.unique(rep[tris[sel]], return_inverse=True)
@@ -510,6 +514,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
         if not parts:
             raise ValueError("every part of the file is see-through")
         for i, k in enumerate(kinds):
+            progress.step("Storing hair and other sheets", i, len(kinds))
             sel = np.nonzero((look.material == i) & ok)[0]
             if k not in ("sheet", "clear") or not len(sel):
                 continue
@@ -517,6 +522,7 @@ def bake(package: str | Path, points, tris, look, skin_mm: float = SKIN_MM, log=
             got, says = _sheet(points, tris, look, sel, tmp / f"sheet{n}.png" if k == "sheet" else None)
             arrays.update({f"{a}{n}": x for a, x in got.items()})
             parts.append({"name": look.materials[i].name or f"part {i}", "kind": k, **says, "steps": 0, "bricks": 0})
+        progress.step("Saving the look")
         np.savez(tmp / "mesh.npz", rest=points, rgb=_live_colours(points, tris, look, kinds),
                  shown=np.nonzero(np.isin(kind_of, ("skin", "part")))[0].astype(np.int32), **arrays)  # fmt: skip
         version = VERSION if any("wrinkles" in p for p in parts) else 3 if "apart" in arrays or any(p["kind"] in ("sheet", "clear") or "exact" in p for p in parts) else 2 if any("shell" in p for p in parts) else 1
@@ -655,25 +661,9 @@ class BodyLook:
         return places(self.folder, posed)
 
     def _shell(self, k: int, part: dict, shell_map):
-        """Part ``k``'s shell at rest. Measuring its room takes half a minute on a whole body, so the layers' depths are
-        kept in the look folder (left out where it can't be written)."""
+        """Part ``k``'s shell at rest."""
         rest, tris = self.baked(part)[self.arrays[f"ids{k}"]], self.arrays[f"tris{k}"]
-        kept = self.folder / f"shell{k}.npz"
-        depths = None
-        try:
-            z = _load(kept)
-            depths = (z["h_in"], z["h_out"])
-        except (OSError, ValueError, KeyError):
-            pass
-        sh = shell_map.build(rest, tris, name=part["name"], subdivide=part["steps"], least=SHELL_LEAST, depths=depths)
-        if depths is None:
-            tmp = self.folder / f"shell{k}.{os.getpid()}.{threading.get_ident()}.tmp.npz"
-            try:
-                np.savez(tmp, h_in=sh.depths[0], h_out=sh.depths[1])
-                os.replace(tmp, kept)
-            except OSError:
-                tmp.unlink(missing_ok=True)
-        return sh
+        return shell_map.build(rest, tris, name=part["name"], subdivide=part["steps"], least=SHELL_LEAST)
 
     def _bare(self, k: int, shell, hidden: np.ndarray) -> np.ndarray:
         """Which of part ``k``'s shell is not under clothes (``hidden``: (P,) body points that are)."""

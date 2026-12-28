@@ -123,6 +123,10 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `rock_waves` (1M points, 4 octaves) | `rocks.noise` (rocks and terrain cliffs) | 125 vs 1561 ms |
 | `ground_heights` (1M points, 2048 and 1024 px levels) | `look.ground.layer_height` (texture depth in terrain and rocks); within rounding | 102 vs 1151 ms |
 | `phasor_sums` (1M points) | `terrain.phasor` (ravines) | 114 vs 2269 ms |
+| `skin_follow` (1M texels, 32x32 tiles) | `skin_detail.follow_colour` (an imported skin's melanin and blood at its picture's detail) | 337 ms, about 5x the numpy code |
+| `facing_normals` (with the file's own normals) | `materials.facing_normals` (a skin's bump as tile normals); same bits | about 15x the numpy code |
+| `facing_near` (1M samples on touching skin) | `skin_apart.hold_apart`: near samples that face each other; same pairs as scipy's tree | 1.1 s |
+| `wish_equations` (200k wishes, 20k vertices) | `skin_apart.hold_apart`: the normal equations of its solve | 407 ms; the whole of `hold_apart` 19 vs 53 s with the row above |
 | `feather_beside` (735k points, sheets of 17 stations) | `hair.feather_layers.beside` (feathers kept apart) | 52 vs 1232 ms |
 | `cliff_cut` (200k points near a wall) | `terrain.cliffs.carve` (terrain cliffs); within rounding | 115 vs 402 ms |
 | `simplify` (200k triangles to 50k, 12k and 3k) | `copies_view.levels` (lighter versions of copied things that keep their shape) | 766 ms |
@@ -449,5 +453,5 @@ Measured on a 4-CPU cloud box (no GPU): the hard reference object at 512 builds 
 SciFi helmet's bricks take 18 s instead of 505 s, and its whole import (`materials.import_parts`: bricks, tile
 bakes, BC encoding) took 198 s and 5.9 GB peak instead of 815 s and 7.3 GB after phase 2, and 86 s after phase
 4 (227 s on the same box before it). What is left there is the compiled `tile_lsq` (~20 s) and `brick_build`
-(~15 s), the normal map's shading frames (`materials.facing_normals`, ~11 s, numpy) and the coarse tile levels'
+(~15 s), the normal map's shading frames (`materials.facing_normals`, ~11 s, then numpy, compiled since) and the coarse tile levels'
 scatter (`_tiles_from_finer`, a few seconds). The apron is 20x faster.
