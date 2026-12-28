@@ -15,10 +15,10 @@ dependencies = [
   "opencolorio==2.6.0",
   # Slang on Vulkan: the renderer, the sims' GPU kit and mesh queries. Our build of 0.43.1 (packaging/slangpy/README.md) lets the
   # window run while the graphics card works; other systems get the stock one.
-  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64' and python_version == '3.12'",
-  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-manylinux_2_34_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.12'",
-  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64' and python_version == '3.13'",
-  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-manylinux_2_34_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.13'",
+  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp312-cp312-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64' and python_version == '3.12'",
+  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp312-cp312-manylinux_2_34_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.12'",
+  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp313-cp313-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64' and python_version == '3.13'",
+  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp313-cp313-manylinux_2_34_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.13'",
   "slangpy==0.43.1 ; (python_version != '3.12' and python_version != '3.13') or (sys_platform != 'win32' and sys_platform != 'linux') or (platform_machine != 'AMD64' and platform_machine != 'x86_64')",
 ]
 

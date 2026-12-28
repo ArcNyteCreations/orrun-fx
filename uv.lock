@@ -1942,10 +1942,10 @@ dependencies = [
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "slangpy", version = "0.43.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32')" },
-    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-manylinux_2_34_x86_64.whl" }, marker = "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-win_amd64.whl" }, marker = "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
-    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-manylinux_2_34_x86_64.whl" }, marker = "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-win_amd64.whl" }, marker = "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
+    { name = "slangpy", version = "0.43.1+orrastra.p42f10bb1", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp312-cp312-manylinux_2_34_x86_64.whl" }, marker = "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "slangpy", version = "0.43.1+orrastra.p42f10bb1", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp312-cp312-win_amd64.whl" }, marker = "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
+    { name = "slangpy", version = "0.43.1+orrastra.p42f10bb1", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp313-cp313-manylinux_2_34_x86_64.whl" }, marker = "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "slangpy", version = "0.43.1+orrastra.p42f10bb1", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp313-cp313-win_amd64.whl" }, marker = "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
     { name = "usd-core" },
     { name = "warp-lang" },
 ]
@@ -1998,10 +1998,10 @@ requires-dist = [
     { name = "pyyaml", marker = "extra == 'dev'" },
     { name = "scipy", specifier = ">=1.11" },
     { name = "slangpy", marker = "(python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = "==0.43.1" },
-    { name = "slangpy", marker = "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-manylinux_2_34_x86_64.whl" },
-    { name = "slangpy", marker = "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-manylinux_2_34_x86_64.whl" },
-    { name = "slangpy", marker = "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-win_amd64.whl" },
-    { name = "slangpy", marker = "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-win_amd64.whl" },
+    { name = "slangpy", marker = "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp312-cp312-manylinux_2_34_x86_64.whl" },
+    { name = "slangpy", marker = "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp313-cp313-manylinux_2_34_x86_64.whl" },
+    { name = "slangpy", marker = "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp312-cp312-win_amd64.whl" },
+    { name = "slangpy", marker = "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp313-cp313-win_amd64.whl" },
     { name = "torch", marker = "extra == 'train'", specifier = ">=2.4" },
     { name = "usd-core", specifier = ">=26.3" },
     { name = "usd-core", marker = "extra == 'usd'" },
@@ -2020,10 +2020,10 @@ dependencies = [
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "slangpy", version = "0.43.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32')" },
-    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-manylinux_2_34_x86_64.whl" }, marker = "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-win_amd64.whl" }, marker = "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
-    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-manylinux_2_34_x86_64.whl" }, marker = "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
-    { name = "slangpy", version = "0.43.1+orrastra.p22d8388b", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-win_amd64.whl" }, marker = "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
+    { name = "slangpy", version = "0.43.1+orrastra.p42f10bb1", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp312-cp312-manylinux_2_34_x86_64.whl" }, marker = "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "slangpy", version = "0.43.1+orrastra.p42f10bb1", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp312-cp312-win_amd64.whl" }, marker = "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
+    { name = "slangpy", version = "0.43.1+orrastra.p42f10bb1", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp313-cp313-manylinux_2_34_x86_64.whl" }, marker = "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'" },
+    { name = "slangpy", version = "0.43.1+orrastra.p42f10bb1", source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp313-cp313-win_amd64.whl" }, marker = "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'" },
 ]
 
 [package.optional-dependencies]
@@ -2054,10 +2054,10 @@ requires-dist = [
     { name = "pytest-xdist", marker = "extra == 'dev'" },
     { name = "scipy", specifier = ">=1.11" },
     { name = "slangpy", marker = "(python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'linux') or (python_full_version < '3.12' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'AMD64' and sys_platform == 'win32') or (python_full_version < '3.12' and platform_machine == 'x86_64' and sys_platform == 'win32') or (python_full_version >= '3.14' and platform_machine == 'x86_64' and sys_platform == 'win32') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'linux') or (platform_machine != 'AMD64' and platform_machine != 'x86_64' and sys_platform == 'win32') or (sys_platform != 'linux' and sys_platform != 'win32')", specifier = "==0.43.1" },
-    { name = "slangpy", marker = "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-manylinux_2_34_x86_64.whl" },
-    { name = "slangpy", marker = "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-manylinux_2_34_x86_64.whl" },
-    { name = "slangpy", marker = "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-win_amd64.whl" },
-    { name = "slangpy", marker = "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-win_amd64.whl" },
+    { name = "slangpy", marker = "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp312-cp312-manylinux_2_34_x86_64.whl" },
+    { name = "slangpy", marker = "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp313-cp313-manylinux_2_34_x86_64.whl" },
+    { name = "slangpy", marker = "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp312-cp312-win_amd64.whl" },
+    { name = "slangpy", marker = "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'", url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp313-cp313-win_amd64.whl" },
 ]
 provides-extras = ["bench", "dev"]
 
@@ -3211,8 +3211,8 @@ wheels = [
 
 [[package]]
 name = "slangpy"
-version = "0.43.1+orrastra.p22d8388b"
-source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-manylinux_2_34_x86_64.whl" }
+version = "0.43.1+orrastra.p42f10bb1"
+source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp312-cp312-manylinux_2_34_x86_64.whl" }
 resolution-markers = [
     "python_full_version == '3.12.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
 ]
@@ -3221,7 +3221,7 @@ dependencies = [
     { name = "typing-extensions" },
 ]
 wheels = [
-    { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-manylinux_2_34_x86_64.whl", hash = "sha256:359143c259c67070483d48b4d170896650c3a434aab1e967d781d901000a7cd5" },
+    { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp312-cp312-manylinux_2_34_x86_64.whl", hash = "sha256:76d53e023ccb233712452910fb0dc3b695bc5078afb3c9a02e18c724d5bcb2eb" },
 ]
 
 [package.metadata]
@@ -3234,8 +3234,8 @@ provides-extras = ["torch"]
 
 [[package]]
 name = "slangpy"
-version = "0.43.1+orrastra.p22d8388b"
-source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-win_amd64.whl" }
+version = "0.43.1+orrastra.p42f10bb1"
+source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp312-cp312-win_amd64.whl" }
 resolution-markers = [
     "python_full_version == '3.12.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
 ]
@@ -3244,7 +3244,7 @@ dependencies = [
     { name = "typing-extensions" },
 ]
 wheels = [
-    { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp312-cp312-win_amd64.whl", hash = "sha256:8a86fcedae804e7d87957d04c051e756cbcbb5e7bc7cec9b2f64a96a9f84142e" },
+    { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp312-cp312-win_amd64.whl", hash = "sha256:6c7a8caf45c45e007e334e20b514bfe7b91079cde2420538c75dd2bebe74765b" },
 ]
 
 [package.metadata]
@@ -3257,8 +3257,8 @@ provides-extras = ["torch"]
 
 [[package]]
 name = "slangpy"
-version = "0.43.1+orrastra.p22d8388b"
-source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-manylinux_2_34_x86_64.whl" }
+version = "0.43.1+orrastra.p42f10bb1"
+source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp313-cp313-manylinux_2_34_x86_64.whl" }
 resolution-markers = [
     "python_full_version == '3.13.*' and platform_machine == 'x86_64' and sys_platform == 'linux'",
 ]
@@ -3267,7 +3267,7 @@ dependencies = [
     { name = "typing-extensions" },
 ]
 wheels = [
-    { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-manylinux_2_34_x86_64.whl", hash = "sha256:df48b948482644d2fb54b93ad4b6776293a36d7ee67e5569f9af46f7bf2e474b" },
+    { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp313-cp313-manylinux_2_34_x86_64.whl", hash = "sha256:811d0adff5cedc80ff2bf0a6f97e9beb2739c1be06b62d1d401d91a700064350" },
 ]
 
 [package.metadata]
@@ -3280,8 +3280,8 @@ provides-extras = ["torch"]
 
 [[package]]
 name = "slangpy"
-version = "0.43.1+orrastra.p22d8388b"
-source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-win_amd64.whl" }
+version = "0.43.1+orrastra.p42f10bb1"
+source = { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp313-cp313-win_amd64.whl" }
 resolution-markers = [
     "python_full_version == '3.13.*' and platform_machine == 'AMD64' and sys_platform == 'win32'",
 ]
@@ -3290,7 +3290,7 @@ dependencies = [
     { name = "typing-extensions" },
 ]
 wheels = [
-    { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p22d8388b/slangpy-0.43.1%2Borrastra.p22d8388b-cp313-cp313-win_amd64.whl", hash = "sha256:9bac312b7b567d02a32a97c1174bf81ef23a31b0376a223208ad23c2c52bf5ac" },
+    { url = "https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.p42f10bb1/slangpy-0.43.1%2Borrastra.p42f10bb1-cp313-cp313-win_amd64.whl", hash = "sha256:ce9ef3cd58d24d041dbc8d24506f4241c8000e228179037bf0f18ab2fb91de84" },
 ]
 
 [package.metadata]

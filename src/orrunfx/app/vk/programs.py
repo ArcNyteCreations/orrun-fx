@@ -95,7 +95,11 @@ def make(dev, key: tuple, loaded: dict | None = None):
     def program(file: str, *entries: str):
         k = (file, entries)
         if k not in loaded:
-            loaded[k] = dev.load_program(str(SHADERS / file), list(entries))
+            # (a session for each file: what Slang writes, and so its place in the shader cache, depends on what the session
+            # loaded before, and two processes don't ask in the same order)
+            if file not in loaded:
+                loaded[file] = dev.create_slang_session(dev.slang_session.desc.compiler_options)
+            loaded[k] = loaded[file].load_program(str(SHADERS / file), list(entries))
         return loaded[k]
 
     if key[0] == "compute":

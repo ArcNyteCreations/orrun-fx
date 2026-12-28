@@ -111,3 +111,23 @@ def test_every_program_the_view_modes_draw_with_is_made_ahead(qapp, dev):
         assert used <= set(P.AHEAD)
     finally:
         used |= before
+
+
+def test_the_order_programs_are_made_in_does_not_matter_to_the_cache(tmp_path):
+    """The helper makes them in the order of AHEAD, the app as its view asks: each must find what the other wrote."""
+    from orrunrender.slang.renderer import make_device
+
+    a, b = P.LOOKS["solid"][0], next(k for k in P.LOOKS["lit"] if k[1] == "tonemap")  # (they share a file of Slang code)
+    missed = []
+    for order in ((a, b), (b, a)):
+        try:
+            device = make_device("vulkan", cache=tmp_path)
+        except RuntimeError as e:
+            pytest.skip(str(e))
+        loaded: dict = {}
+        made = [P.make(device, k, loaded) for k in order]
+        missed.append(device.shader_cache_stats.miss_count)
+        made.clear()
+        loaded.clear()
+        device.close()
+    assert missed[0] > 0 and missed[1] == 0
