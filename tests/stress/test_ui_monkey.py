@@ -82,7 +82,7 @@ def pump(app, seconds=0.0):
         time.sleep(0.005)
 
 
-def settle(app, w, timeout=600, cancel_cooks=False):
+def settle(app, w, timeout=600, cancel_cooks=True):
     # A hang detector, not a speed limit: ``timeout`` runs from the last thing that got done. Seeds share 4 CPUs on a
     # CI runner without a graphics card, where the 200 commands a session leaves behind take longer than any one
     # limit (2026-12-25). A real hang still fails here, and says what the window was waiting for.
@@ -3490,7 +3490,7 @@ def run_monkey(app, w, errors, seed, steps):
             break
     w.stop()
     try:
-        settle(app, w, cancel_cooks=True)
+        settle(app, w)
     except pytest.fail.Exception as e:  # name the seed and the last steps, so a hang can be replayed
         pytest.fail(f"seed {seed}, after {' → '.join(log[-20:])}: {e}")
     trail = " → ".join(log[-12:])
@@ -3605,21 +3605,21 @@ def test_village_mode_mixed_with_everyday_steps(app, window, errors, seed):
 def test_every_effect_added_scrubbed_and_undone(app, window, errors):
     from orrunfx.core.effect_presets import EFFECTS
 
-    w = window
+    w = window  # the scrubbed frames are simulated here: no cook is cancelled
     for kind in EFFECTS:
         w.add_effect(kind)
-        settle(app, w)
+        settle(app, w, cancel_cooks=False)
         for f in (6, 2, 10):
             w.slider.setValue(f)
         w.undo()
-        settle(app, w)  # (Redo looks at what is undone already)
+        settle(app, w, cancel_cooks=False)  # (Redo looks at what is undone already)
         w.redo()
-        settle(app, w)
+        settle(app, w, cancel_cooks=False)
     assert len(w.engine.effect_outputs()) == len(EFFECTS)
     check_consistent(w)
     for _ in EFFECTS:
         w.undo()
-        settle(app, w)
+        settle(app, w, cancel_cooks=False)
     assert not w.engine.effect_outputs()
     check_consistent(w)
 
@@ -3703,6 +3703,19 @@ def test_scan_skin_import_and_adjust_in_the_window(app, window, errors):
     assert nodes["scan"]["type"] == "scan_skin_import"
     assert any(n["type"] == "skin_adjust" for n in nodes.values())
     check_consistent(w)
+
+
+def test_settling_cancels_the_cook_an_edit_left(app, window):
+    w = window
+    w.cook_to(2)
+    settle(app, w, cancel_cooks=False)
+    assert w.last_cooked == 2
+    w.slider.blockSignals(True)
+    w.slider.setValue(w.end_frame)
+    w.slider.blockSignals(False)
+    w._scene_changed(w.end_frame)  # as every edit does: with auto-cook on, all frames up to the playhead again
+    settle(app, w)
+    assert 0 < w.last_cooked < w.end_frame and w.cooking is None
 
 
 def test_hammering_keys_while_cooking(app, window, errors):
