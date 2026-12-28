@@ -101,7 +101,6 @@
  "src/orrunfx/cloth/trace.py": 2,
  "src/orrunfx/cloud/ci_doctor.py": 6,
  "src/orrunfx/cloud/impact.py": 1,
- "src/orrunfx/cloud/render.py": 1,
  "src/orrunfx/cloud/runpod.py": 1,
  "src/orrunfx/components/cli.py": 1,
  "src/orrunfx/components/hf.py": 2,
