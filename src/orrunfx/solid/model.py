@@ -49,8 +49,8 @@ def field_part_records(fields) -> np.ndarray:
     """Field parts (``coupling.interfaces.FieldColliders``) as S_FIELD shape rows: pose, velocity (linear,
     angular about the pose's origin), own-frame box of the stored band, brick store index, contact skin,
     friction. Store ``k`` is ``fields.bricks()[k]`` (pack them with ``simkit.bricks.SimBricks``)."""
-    q, qd = fields.transform.numpy().reshape(-1, 7), fields.velocity.numpy().reshape(-1, 6)
-    lo, hi = fields.lower.numpy().reshape(-1, 3), fields.upper.numpy().reshape(-1, 3)
+    q, qd = fields.transform.reshape(-1, 7), fields.velocity.reshape(-1, 6)
+    lo, hi = fields.lower.reshape(-1, 3), fields.upper.reshape(-1, 3)
     out = np.zeros((fields.count, SHAPE), np.float32)
     for k in range(fields.count):
         out[k] = shape_record(S_FIELD, q[k, :3], q[k, 3:], lo[k], qd[k, :3], qd[k, 3:], mu=fields.friction)

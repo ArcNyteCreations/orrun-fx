@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The gas tile index (docs/plans/sims-gas-b2a.md): the hash of active tiles and each slot's 26-neighbour table
-find exactly the slots the host finds, in the engine and in the Warp grid cloth reads, for stencil lookups, back-traces that leave the tile by
+find exactly the slots the host finds, in the engine, for stencil lookups, back-traces that leave the tile by
 more than one tile, tiles far apart and the multigrid levels; and the index grows with the tiles, not the space
 between them."""
 
@@ -8,12 +8,9 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-import warp as wp
+from host_grid import TileGrid
 
-from orrunfx.gas.grid import GridView, TileGrid, index
 from orrunfx.gas.tiles import NBR, OFFSETS, build_hash, hash_lookup, tile_hash
-
-wp.config.quiet = True
 
 # voxel offsets: the 6- and 26-voxel stencils, the flux scheme's two-voxel reach, a whole tile, and back-traces of
 # 9-20 voxels (more than one tile away from the home tile)
@@ -53,7 +50,7 @@ def test_hash_matches_the_kernels_hash():
 
 
 def test_neighbour_table_follows_adds_and_removes():
-    g = TileGrid((0, 0, 0), (16.0, 8.0, 3.2), 0.04, device="cpu")
+    g = TileGrid((0, 0, 0), (16.0, 8.0, 3.2), 0.04)
     rng = np.random.default_rng(2)
     tiles = _tiles()
     for _ in range(6):
@@ -70,20 +67,10 @@ def test_neighbour_table_follows_adds_and_removes():
         np.testing.assert_array_equal(hash_lookup(g._hash, act), g._active)
 
 
-@wp.kernel
-def _probe(g: GridView, steps: wp.array(dtype=wp.vec3i), m: int, out: wp.array(dtype=wp.int32)):
-    t = wp.tid()
-    tile, v = g.slot_coord[g.active[t // 512]], t % 512
-    i, j, k = tile[0] * 8 + (v >> 6), tile[1] * 8 + ((v >> 3) & 7), tile[2] * 8 + (v & 7)
-    for q in range(m):
-        o = steps[q]
-        out[t * m + q] = index(g, i + o[0], j + o[1], k + o[2])
-
-
 def test_neighbours_in_empty_blocks_are_inactive():
     """A tile on the edge of a 16^3-tile block whose neighbour block holds no tile, while every block row is in use
     and the last one is full: the neighbour must read -1, not a slot from another block."""
-    g = TileGrid((0, 0, 0), (51.2, 51.2, 51.2), 0.1, device="cpu")  # 64^3 tiles, 4^3 blocks
+    g = TileGrid((0, 0, 0), (51.2, 51.2, 51.2), 0.1)  # 64^3 tiles, 4^3 blocks
     singles = np.array([[15, 15, 15], [0, 0, 20], [0, 20, 0], [20, 0, 0], [0, 20, 20], [20, 20, 0], [20, 0, 20]])
     full = 48 + np.stack(np.meshgrid(*([np.arange(16)] * 3), indexing="ij"), -1).reshape(-1, 3)
     g.set_tiles(np.concatenate([singles, full]))
@@ -91,17 +78,6 @@ def test_neighbours_in_empty_blocks_are_inactive():
     s = g.slot_at(15, 15, 15)
     np.testing.assert_array_equal(g._nbr[s][[13, 26]], [s, -1])  # itself, and (16, 16, 16) in an empty block
     assert g.slots_of([[16, 16, 16]])[0] == -1
-
-
-def test_warp_lookup_matches_host():
-    g = TileGrid((0, 0, 0), (16.0, 8.0, 3.2), 0.04, device="cpu")
-    g.set_tiles(_tiles())
-    st = np.array(STEPS, np.int32)
-    out = wp.zeros(g.threads * len(st), dtype=wp.int32, device="cpu")
-    wp.launch(_probe, g.threads, [g.view, wp.array(st, dtype=wp.vec3i, device="cpu"), len(st), out], device="cpu")
-    ijk = g.voxel_coords()
-    want = g.voxel_index((ijk[:, None, :] + st[None]).reshape(-1, 3))
-    np.testing.assert_array_equal(out.numpy(), want)
 
 
 def _vk():
@@ -172,7 +148,7 @@ def test_multigrid_tables_match_the_hash():
 def test_index_grows_with_tiles_not_with_the_space_between_them():
     """Two campfires 1 km apart on a diagonal (the box map was ~100 MB here): the device index stays small, and a
     small change uploads only the entries that changed."""
-    g = TileGrid((0, 0, 0), (1000.0, 1000.0, 200.0), 0.1, device="cpu")
+    g = TileGrid((0, 0, 0), (1000.0, 1000.0, 200.0), 0.1)
     a = g.tiles_in_box((10.0, 10.0, 0.0), (12.0, 12.0, 4.0))
     b = g.tiles_in_box((960.0, 980.0, 150.0), (962.0, 982.0, 154.0))
     g.set_tiles(np.concatenate([a, b]))

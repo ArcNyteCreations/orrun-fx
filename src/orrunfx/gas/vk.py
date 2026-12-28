@@ -1583,10 +1583,10 @@ class VkBurning:
             self.sets.pop(source, None)
             return
         old = self.sets.get(source)
-        burn = np.asarray(cols.burn.numpy(), np.float32).reshape(-1, 4)
-        planes = np.asarray(cols.planes.numpy(), np.float32).reshape(-1, 4)
-        prange = np.asarray(cols.plane_range.numpy(), np.int32).reshape(-1, 2)
-        poses = VkBoxes.pack(cols.transform.numpy(), np.zeros((cols.count, 3)), np.zeros((cols.count, 6)))
+        burn = np.asarray(cols.burn, np.float32).reshape(-1, 4)
+        planes = np.asarray(cols.planes, np.float32).reshape(-1, 4)
+        prange = np.asarray(cols.plane_range, np.int32).reshape(-1, 2)
+        poses = VkBoxes.pack(cols.transform, np.zeros((cols.count, 3)), np.zeros((cols.count, 6)))
         if old is not None and len(old.alight) == cols.count:
             old.burn, old.planes, old.prange, old.poses = burn, planes, prange, poses
             return

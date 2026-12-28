@@ -32,7 +32,6 @@ VIEW_FUR = 60_000  # fur fibres the viewport shows per Hair Object (an even pick
 class HairSolver:
     offscreen_policies = ("catch_up",)  # besides freeze (core/activity.py)
     ckpt_borrowed = ("_field", "_forces")  # (core/checkpoint.py)
-    samples_gas = True  # takes a gas solver itself as its field (coupling/coupler.py)
 
     def __init__(self, name: str = "hair"):
         self.name = name

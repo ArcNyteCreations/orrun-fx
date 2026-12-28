@@ -198,14 +198,12 @@ def test_still_water_sleeps_and_wakes_when_stirred(vulkan):
 
 def _moving_box():
     """A one-box BoxColliders moving at 0.5 m/s in x through the pool."""
-    import warp as wp
-
     from orrunfx.coupling.interfaces import BoxColliders
 
-    q = wp.array(np.array([[0.0, 0.0, 0.1, 0, 0, 0, 1]], np.float32), dtype=wp.transform)
-    return BoxColliders(count=1, transform=q, half_extents=wp.array([[0.03, 0.03, 0.03]], dtype=wp.vec3),
-                        velocity=wp.array(np.array([[0.5, 0, 0, 0, 0, 0]], np.float32), dtype=wp.spatial_vector),
-                        body=wp.array([0], dtype=wp.int32))
+    q = np.float32([[0.0, 0.0, 0.1, 0, 0, 0, 1]])
+    return BoxColliders(count=1, transform=q, half_extents=np.float32([[0.03, 0.03, 0.03]]),
+                        velocity=np.float32([[0.5, 0, 0, 0, 0, 0]]),
+                        body=np.zeros(1, np.int32))
 
 
 def test_liquid_resumes_bit_identical_from_a_checkpoint(vulkan):

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.core.commands import Engine
 from orrunfx.core.simulation import Simulation
@@ -20,8 +19,6 @@ from orrunfx.gas.settings import GasSettings
 from orrunfx.gas.tiles import HI_X, HI_Y, HI_Z, LO_X, LO_Y, LO_Z
 from orrunfx.scene.scene import Attachment, LiquidBody, Scene, Settings, Strap, Tank
 from orrunfx.solvers.cloth_unified import UnifiedClothSolver
-
-wp.config.quiet = True
 G = 9.81
 
 

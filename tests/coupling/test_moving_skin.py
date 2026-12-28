@@ -89,14 +89,14 @@ def test_only_the_cloth_sees_the_frame_run_ahead(package):
         run, fps = so.runs[0], so.fps
         run.hair = SimpleNamespace(step=lambda head: heads.append(np.array(head)))
         so._head = lambda r: 0
-        now = so.mesh.points.numpy().copy()
+        now = so.mesh.points.copy()
         for at in (0.0, 0.5 / fps):
             so.flesh_ahead(at)
             so.advance_to(at)
-            np.testing.assert_array_equal(so.mesh.points.numpy(), now)
+            np.testing.assert_array_equal(so.mesh.points, now)
         so.advance_to(1.0 / fps)
-        assert np.abs(so.mesh.points.numpy() - now).max() > 1e-3
-        np.testing.assert_allclose(so.mesh.points.numpy(), so.skin_mesh("arm")[0], atol=1e-6)
+        assert np.abs(so.mesh.points - now).max() > 1e-3
+        np.testing.assert_allclose(so.mesh.points, so.skin_mesh("arm")[0], atol=1e-6)
         assert len(heads) == 1
         run.hair = None
     finally:

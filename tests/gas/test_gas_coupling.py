@@ -3,14 +3,11 @@
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.core.simulation import Simulation
 from orrunfx.coupling.interfaces import BoxColliders
 from orrunfx.scene.scene import (AnimatedBox, Attachment, GasDomain, GasSource, Keyframe, RigidBox, Scene, Settings,
                                  Strap, Tank)
-
-wp.config.quiet = True
 pytestmark = pytest.mark.usefixtures("vulkan")
 
 
@@ -21,10 +18,10 @@ def _box_in_gas(half, velocity=(0.0,) * 6):
     s = Simulation(sc).solvers["gas"]
     g = s.gas.grid
     g.set_tiles(np.ones(g.tiles_shape, bool))
-    s.set_colliders("b", BoxColliders(1, wp.array([wp.transform(wp.vec3(0.4, 0.4, 0.4), wp.quat_identity())], dtype=wp.transform),
-                                      wp.array([wp.vec3(half, half, half)], dtype=wp.vec3),
-                                      wp.array([wp.spatial_vector(*velocity)], dtype=wp.spatial_vector),
-                                      wp.zeros(1, dtype=wp.int32)))
+    s.set_colliders("b", BoxColliders(1, np.float32([[0.4, 0.4, 0.4, 0, 0, 0, 1]]),
+                                      np.float32([[half, half, half]]),
+                                      np.float32([velocity]),
+                                      np.zeros(1, np.int32)))
     return s, g
 
 
@@ -47,7 +44,7 @@ def test_drag_follows_relative_wind_and_air_density():
 
     def drag(temp):
         g.set_dense("temperature", np.full(g.shape, temp, np.float32))
-        return s.reaction_forces("b").force.numpy()[0].copy()
+        return s.reaction_forces("b").force[0].copy()
 
     cold = drag(0.0)
     assert cold[0] == pytest.approx(0.5 * 1.2 * 1.05 * 0.01 * 25.0, rel=1e-3)  # 1/2 rho Cd A v^2

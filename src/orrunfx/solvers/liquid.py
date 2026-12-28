@@ -422,9 +422,9 @@ class LiquidSolver:
         out: dict[str, Any] = {"dt": np.float64(t.dt)}
         out |= {f"box/{s}/{i}": a for s, rec in t.boxes.items() for i, a in enumerate(rec)}
         for s, f in t.last_forces.items():
-            out |= {f"force/{s}": f.force.numpy(), f"torque/{s}": f.torque.numpy()}
+            out |= {f"force/{s}": f.force, f"torque/{s}": f.torque}
             if f.added_mass is not None:
-                out[f"added/{s}"] = f.added_mass.numpy()
+                out[f"added/{s}"] = f.added_mass
         out |= {f"went/{s}": v for s, v in t.went.items()}
         out |= {k: v for k, v in (("pushed", t.pushed), ("sheet_j", t.sheet_j)) if v is not None}
         if t.last_sheet is not None:
@@ -434,8 +434,6 @@ class LiquidSolver:
         self.ckpt = np.frombuffer(file.getvalue(), np.uint8).copy()
 
     def after_restore(self) -> None:
-        import warp as wp
-
         from ..coupling.interfaces import ForceBatch
 
         with np.load(io.BytesIO(self.ckpt.tobytes()), allow_pickle=False) as z:
@@ -444,9 +442,7 @@ class LiquidSolver:
         t.dt, t.surface_key, t.last_forces = float(got["dt"]), None, {}
         t.boxes = {s: tuple(got[f"box/{s}/{i}"] for i in range(2)) for s in {k.split("/")[1] for k in got if k.startswith("box/")}}
         for s in (k[6:] for k in got if k.startswith("force/")):
-            f, tq = (cast(Any, wp.array)(got[f"{kind}/{s}"], dtype=wp.vec3, device=self.device) for kind in ("force", "torque"))
-            added = got.get(f"added/{s}")
-            t.last_forces[s] = ForceBatch(f, tq, wp.array(added, dtype=float, device=self.device) if added is not None else None)
+            t.last_forces[s] = ForceBatch(got[f"force/{s}"], got[f"torque/{s}"], got.get(f"added/{s}"))
         t.went = {k[5:]: v for k, v in got.items() if k.startswith("went/")}
         t.pushed, t.sheet_j = True if "pushed" in got else None, got.get("sheet_j")
         if "last_sheet/0" in got:
@@ -461,11 +457,8 @@ class LiquidSolver:
         elif isinstance(colliders, FieldColliders):
             self._t.fields = colliders
         elif isinstance(colliders, MeshColliders):
-            m = colliders.mesh
-            pts = m.points.numpy()
-            vel = m.velocities.numpy() if m.velocities is not None else np.zeros_like(pts)
-            self._t.meshes[source] = (pts, m.indices.numpy().reshape(-1, 3), vel,
-                                      np.full(m.indices.shape[0] // 3, colliders.thickness, np.float32))
+            m = colliders
+            self._t.meshes[source] = (m.points, m.triangles, m.velocities, np.full(len(m.triangles), m.thickness, np.float32))
         else:
             raise TypeError(f"liquid: colliders of type {type(colliders).__name__} from {source!r}")
         self._t.pushed = None
@@ -499,19 +492,19 @@ class LiquidSolver:
         else:
             self.c.set_mesh(np.zeros((0, 3)), np.zeros((0, 3)), np.zeros((0, 3)), 0.0)
         f = t.fields
-        if f is not None and f.count and f.bricks is not None:
+        if f is not None and f.count:
             if getattr(t, "field_version", None) != f.version or getattr(t, "simbricks", None) is None:
                 from ..simkit.bricks import SimBricks
 
                 t.simbricks = SimBricks(self.c.dev, f.bricks())
                 t.field_version = f.version
-            q, qd = f.transform.numpy(), f.velocity.numpy()
-            lo, hi = f.lower.numpy(), f.upper.numpy()
+            q, qd = f.transform, f.velocity
+            lo, hi = f.lower, f.upper
             parts = np.zeros((f.count, 24), np.float32)
             parts[:, 0:7], parts[:, 7:13] = q, qd
             parts[:, 13] = np.arange(f.count)
             parts[:, 14], parts[:, 15] = f.thickness, f.friction
-            parts[:, 22] = f.temperature.numpy()
+            parts[:, 22] = f.temperature
             parts[:, 16:19], parts[:, 19:22] = lo - self.c.dx, hi + self.c.dx
             self.c.set_parts(t.simbricks, parts)
         elif self.c.n_parts:  # the field colliders are gone: so are their walls
@@ -556,7 +549,7 @@ class LiquidSolver:
         if j is not None and np.abs(j).max(initial=0.0) > 0.0:
             return True
         f = t.fields
-        if f is not None and f.count and np.abs(f.velocity.numpy()).max() > 0.0:
+        if f is not None and f.count and np.abs(f.velocity).max() > 0.0:
             return True
         now = np.concatenate([b[:, 0:10] for b in recs]) if recs else np.zeros((0, 10), np.float32)
         moved = self._last_boxes is None or self._last_boxes.shape != now.shape or not np.array_equal(
@@ -609,8 +602,8 @@ class LiquidSolver:
                 out.append(patches.need(box[0], box[1], (0.0, 0.0, -self.mixture[1].c.max_speed)))
         f = t.fields
         if f is not None and f.count:
-            q, qd = f.transform.numpy(), f.velocity.numpy()
-            lo, hi = f.lower.numpy(), f.upper.numpy()
+            q, qd = f.transform, f.velocity
+            lo, hi = f.lower, f.upper
             r = _half_sizes(q[:, 3:7], 0.5 * (hi - lo))
             c = q[:, :3] + _turn(q[:, 3:7], 0.5 * (hi + lo))
             for k in range(f.count):
@@ -652,8 +645,8 @@ class LiquidSolver:
     def _still(self) -> tuple[list, np.ndarray, list]:
         """The field parts, and the boxes that stand still with each one's planes: what a river runs over."""
         t, f = self._t, self._t.fields
-        parts = [k for k in range(f.count) if not np.abs(f.velocity.numpy()[k]).max() > 0] if (
-            f is not None and f.count and f.bricks is not None) else []
+        parts = [k for k in range(f.count) if not np.abs(f.velocity[k]).max() > 0] if (
+            f is not None and f.count) else []
         boxes, planes = [self.static_boxes], [np.zeros((0, 4))] * len(self.static_boxes)
         for b, w in t.boxes.values():
             for r in b[(b[:, 19] == 0) & ~(np.abs(b[:, 10:16]).max(1) > 0)] if len(b) else ():
@@ -670,7 +663,7 @@ class LiquidSolver:
         f = self._t.fields
         solids, lows, highs = [], [], []
         if parts and f is not None:
-            q, lo, hi, stores = f.transform.numpy(), f.lower.numpy(), f.upper.numpy(), f.bricks()
+            q, lo, hi, stores = f.transform, f.lower, f.upper, f.bricks()
             for k in parts:
                 r = _half_sizes(q[k : k + 1, 3:7], 0.5 * (hi - lo)[k : k + 1])[0]
                 c = q[k, :3] + _turn(q[k : k + 1, 3:7], 0.5 * (hi + lo)[k : k + 1])[0]
@@ -710,7 +703,7 @@ class LiquidSolver:
         f = self._t.fields
         key = boxes[:, :10].tobytes() + b"".join(w.tobytes() for w in planes)
         if parts and f is not None:
-            key += np.array([f.version]).tobytes() + f.transform.numpy()[parts].tobytes()
+            key += np.array([f.version]).tobytes() + f.transform[parts].tobytes()
         if not flood.nx:
             flood.inlets, flood.showers = self._inlets()
             flood.open()
@@ -974,9 +967,7 @@ class LiquidSolver:
 
     def reaction_forces(self, source: str):
         """Forces and torques the water gave the bodies of ``source`` over the last call (its pressure on them:
-        buoyancy, drag, splashes), as a Warp force batch."""
-        import warp as wp
-
+        buoyancy, drag, splashes)."""
         from ..coupling.interfaces import ForceBatch
 
         rec = self._t.boxes.get(source)
@@ -999,8 +990,7 @@ class LiquidSolver:
             for k, force, torque in self._adrift(*rec):
                 f[body[k]] += force
                 tq[body[k]] += torque
-        out = ForceBatch(wp.array(f, dtype=wp.vec3, device=self.device), wp.array(tq, dtype=wp.vec3, device=self.device),
-                         wp.array(added, dtype=float, device=self.device))  # fmt: skip
+        out = ForceBatch(f, tq, np.asarray(added, np.float32))
         self._t.last_forces[source] = out
         return out
 

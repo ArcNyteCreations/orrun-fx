@@ -18,7 +18,6 @@ from dataclasses import replace
 from typing import Any
 
 import numpy as np
-import warp as wp
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
@@ -318,7 +317,7 @@ class MetalSheetSolver:
             self._order.append(source)
         self._cols[source] = colliders
         # the bodies' own solver steps before this one and moves these arrays along: what a sync step starts from is kept
-        self._start_of[source] = colliders.transform.numpy().astype(float).copy(), colliders.velocity.numpy().astype(float).copy()
+        self._start_of[source] = colliders.transform.astype(float).copy(), colliders.velocity.astype(float).copy()
         if self.asleep and moving_near(colliders, self._bounds(), self.SLEEP_SPEED, 2.0 * self.frame_dt):
             self.asleep = False
             self._quiet = 0.0
@@ -344,9 +343,9 @@ class MetalSheetSolver:
             return out
 
         pose, vel = of(7, lambda s, c: self._start_of[s][0]), of(6, lambda s, c: self._start_of[s][1])
-        self._end = of(7, lambda s, c: c.transform.numpy())
-        self.half = of(3, lambda s, c: c.half_extents.numpy())
-        self.mass = of(1, lambda s, c: c.mass.numpy()[:, None] if c.mass is not None else 0.0)[:, 0]
+        self._end = of(7, lambda s, c: c.transform)
+        self.half = of(3, lambda s, c: c.half_extents)
+        self.mass = of(1, lambda s, c: c.mass[:, None] if c.mass is not None else 0.0)[:, 0]
         self.x, self.q, self.v, self.w = pose[:, :3], pose[:, 3:], vel[:, :3], vel[:, 3:]
         self._shift, self._push = np.zeros((n, 12)), np.zeros(3)
         self.gone = {int(self._at[s][i]) for s in self._order for i in self._cols[s].gone}
@@ -387,8 +386,8 @@ class MetalSheetSolver:
         if c.planes is not None:
             if k not in self._hulls:
                 self._hulls[k] = len(self._grids)
-                a, n = c.plane_range.numpy()[i]
-                self._grids.append(_hull_grid(c.planes.numpy()[a : a + n]))
+                a, n = c.plane_range[i]
+                self._grids.append(_hull_grid(c.planes[a : a + n]))
             sh = shape_record(S_GRID, self.x[k], self.q[k])
             sh[20] = sum(len(g) for g in self._grids[: self._hulls[k]]) // 16
             return sh
@@ -579,8 +578,8 @@ class MetalSheetSolver:
         c = self._cols[source]
         if c.planes is None:
             return (np.abs(q) - self.half[k]).max(1)
-        a, n = c.plane_range.numpy()[i]
-        pl = c.planes.numpy()[a : a + n].astype(float)
+        a, n = c.plane_range[i]
+        pl = c.planes[a : a + n].astype(float)
         return (q @ pl[:, :3].T - pl[:, 3]).max(1)
 
     def _carry(self, span: float) -> tuple[np.ndarray, np.ndarray] | None:
@@ -687,9 +686,7 @@ class MetalSheetSolver:
                 force[i] += m * self.gravity + self._push * m / sum(carried.values())
         shift = self._shift[rows].copy()
         self._shift[rows] = 0.0
-        return ForceBatch(wp.array(force, dtype=wp.vec3, device=self.device), wp.array(zero, dtype=wp.vec3, device=self.device),
-                          added_mass=wp.array(more, dtype=float, device=self.device) if more.any() else None,
-                          shift=shift if shift.any() else None)
+        return ForceBatch(force, zero, added_mass=more if more.any() else None, shift=shift if shift.any() else None)
 
     def end_frame(self, frame_dt: float) -> None:
         """Once a frame: when every sheet has been still for QUIET_TIME the solver sleeps and its steps cost nothing; a moving

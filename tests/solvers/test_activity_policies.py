@@ -6,15 +6,12 @@ import time
 
 import numpy as np
 import pytest
-import warp as wp
 from orrunfx_testing import check_speed
 from test_activity import AT_A, AT_B, fire_far_away, villages
 
 from orrunfx.core.activity import Activity
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import Attachment, LiquidBody, Garment, Panel, Scene, Settings, Tank
-
-wp.config.quiet = True
 
 
 @pytest.mark.usefixtures("vulkan")

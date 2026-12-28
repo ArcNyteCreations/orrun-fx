@@ -3,7 +3,6 @@
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.cloth import materials
 from orrunfx.coupling.interfaces import BoxColliders
@@ -87,16 +86,16 @@ def test_reaction_forces_carry_the_cloth_weight():
     s.coupling.append({"source": "rigid", "target": "cloth", "mode": "lagged"})
     c = UnifiedClothSolver(substeps=SUB)
     c.build(s, "cpu")
-    pose = BoxColliders(1, wp.array([wp.transform((0, 0, 0.5), wp.quat_identity())], dtype=wp.transform),
-                        wp.array([wp.vec3(0.3, 0.3, 0.05)], dtype=wp.vec3),
-                        wp.zeros(1, dtype=wp.spatial_vector), wp.array([0], dtype=wp.int32))  # fmt: skip
+    pose = BoxColliders(1, np.float32([[0, 0, 0.5, 0, 0, 0, 1]]),
+                        np.float32([[0.3, 0.3, 0.05]]),
+                        np.zeros((1, 6), np.float32), np.zeros(1, np.int32))  # fmt: skip
     # the pose sits on Warp's default device: CUDA on GPU machines, so this also covers cross-device colliders
     for _ in range(24):
         c.set_colliders("rigid", pose)
         run(c, 1)
         batch = c.reaction_forces("rigid")
     weight = c.model.particle_mass.numpy().sum() * 9.81
-    f = batch.force.numpy()[0]
+    f = batch.force[0]
     assert f[2] == pytest.approx(-weight, rel=0.25)
     assert abs(f[0]) < 0.1 * weight and abs(f[1]) < 0.1 * weight
     assert c.positions("sheet")[:, 2].min() > 0.55 - 0.005
@@ -109,9 +108,9 @@ def test_mirror_moves_between_sync_points():
     s.coupling.append({"source": "rigid", "target": "cloth", "mode": "one_way"})
     c = UnifiedClothSolver(substeps=SUB)
     c.build(s, "cpu")
-    v = wp.array([wp.spatial_vector(1.0, 0.0, 0.0, 0.0, 0.0, 0.0)], dtype=wp.spatial_vector)
-    c.set_colliders("rigid", BoxColliders(1, wp.array([wp.transform((0, 0, 0.5), wp.quat_identity())], dtype=wp.transform),
-                                          wp.array([wp.vec3(0.1, 0.1, 0.1)], dtype=wp.vec3), v, wp.array([0], dtype=wp.int32)))  # fmt: skip
+    v = np.float32([[1, 0, 0, 0, 0, 0]])
+    c.set_colliders("rigid", BoxColliders(1, np.float32([[0, 0, 0.5, 0, 0, 0, 1]]),
+                                          np.float32([[0.1, 0.1, 0.1]]), v, np.zeros(1, np.int32)))  # fmt: skip
     for _ in range(10):
         c.step(0.01)
     assert c.body_transforms()[c.body_of["b"]][0] == pytest.approx(0.1, abs=1e-5)

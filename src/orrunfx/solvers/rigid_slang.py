@@ -11,7 +11,6 @@ from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
-import warp as wp
 from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
@@ -687,7 +686,7 @@ class SlangRigidSolver:
         return part[:n] == part[n]
 
     def colliders(self) -> BoxColliders | None:
-        n, d = self.core.nb, self.device
+        n = self.core.nb
         if n == 0:
             return None
         if self._mirrored and self._colliders is not None:  # nothing moved since after_steps
@@ -702,33 +701,29 @@ class SlangRigidSolver:
             if self.breakables:  # pieces are not boxes: hand coupled solvers their real (convex) shapes
                 count = np.array([len(p) for p in self._planes], np.int32)
                 start = np.concatenate([[0], np.cumsum(count)[:-1]])
-                shapes["planes"] = wp.array(np.concatenate([np.asarray(p, np.float32).reshape(-1, 4) for p in self._planes]), dtype=wp.vec4, device=d)
-                shapes["plane_range"] = wp.array(np.stack([start, count], 1).astype(np.int32), dtype=wp.vec2i, device=d)
+                shapes["planes"] = np.concatenate([np.asarray(p, np.float32).reshape(-1, 4) for p in self._planes])
+                shapes["plane_range"] = np.stack([start, count], 1).astype(np.int32)
             self._colliders = c = BoxColliders(
-                n, wp.array(q, dtype=wp.transform, device=d), wp.array(self._half, dtype=wp.vec3, device=d),
-                wp.array(v, dtype=wp.spatial_vector, device=d), wp.array(np.arange(n, dtype=np.int32), dtype=wp.int32, device=d),
-                wp.array(self.model.body_mass.numpy(), dtype=float, device=d), **shapes,
-                burn=wp.array(self._burn, dtype=wp.vec4, device=d) if self._burn is not None else None,
+                n, np.array(q, np.float32), np.array(self._half, np.float32).reshape(n, 3), np.array(v, np.float32), np.arange(n, dtype=np.int32),
+                np.array(self.model.body_mass.numpy(), np.float32), **shapes, burn=np.array(self._burn, np.float32) if self._burn is not None else None,
                 names=(*self.names, *(f"{b.name}/{p.index}" for b in self.breakables for p in b.fracture.pieces)), held=self.held)  # fmt: skip
             c.late = n - self.core.made
             c.gone = tuple(sorted(self.breaker.dead)) if self.breaker is not None else ()
             return c
-        c.transform.assign(q)
-        c.velocity.assign(v)
+        c.transform[...], c.velocity[...] = q, v
         return c
 
     def apply_forces(self, batch: ForceBatch) -> None:
-        f, t = batch.force.numpy().astype(np.float64), batch.torque.numpy().astype(np.float64)
+        f, t = batch.force.astype(np.float64), batch.torque.astype(np.float64)
         if len(f) < self.core.nb:  # from a solver that knows only the first pieces
             more = np.zeros((self.core.nb - len(f), 3))
             f, t = np.concatenate([f, more]), np.concatenate([t, more])
             if batch.added_mass is not None:
-                mass: Any = wp.array(np.concatenate([batch.added_mass.numpy(), more[:, 0]]), dtype=float, device="cpu")
-                batch = ForceBatch(batch.force, batch.torque, mass, batch.shift)
+                batch = ForceBatch(batch.force, batch.torque, np.concatenate([batch.added_mass, more[:, 0]]), batch.shift)
         if batch.added_mass is not None:
             # lagged forces on a body much lighter than the fluid it displaces overshoot: give it the inertia of the
             # fluid it drags along ; every equilibrium stays where it was
-            m, ma = self.core.mass, batch.added_mass.numpy().astype(np.float64)
+            m, ma = self.core.mass, batch.added_mass.astype(np.float64)
             w = np.where(ma > 0, m / (m + np.maximum(ma, 0.0)), 1.0)[:, None]
             f = w * f - (1.0 - w) * m[:, None] * np.asarray(self._gravity)
             t = w * t

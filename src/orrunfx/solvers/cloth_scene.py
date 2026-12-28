@@ -785,11 +785,11 @@ class ClothScene:
         return False
 
     def set_colliders(self, source: str, colliders: BoxColliders | FieldColliders) -> None:
-        if isinstance(colliders, FieldColliders):  # field parts (FS4): pushed out after every substep
+        if isinstance(colliders, FieldColliders):  # field parts (FS4)
             seen = self._field_version.get(source)
             if self.sleep_on and any(self.asleep.values()) and (
                     (seen is not None and seen != colliders.version)  # it changed shape (a hole): what rested may fall
-                    or float(np.abs(colliders.velocity.numpy()).max(initial=0.0)) > self.SLEEP_SPEED):  # it moves
+                    or float(np.abs(colliders.velocity).max(initial=0.0)) > self.SLEEP_SPEED):  # it moves
                 self._wake_all()
             self._fields[source] = colliders
             self._field_version[source] = colliders.version
@@ -806,8 +806,8 @@ class ClothScene:
             x = self.state_0.particle_q
             if moving_near(colliders, (x.min(0), x.max(0)), self.SLEEP_SPEED, 2.0 / self.scene.settings.fps):
                 self._wake_all()
-        self._base_q[ids] = colliders.transform.numpy().reshape(-1, 7)
-        self._base_qd[ids] = colliders.velocity.numpy().reshape(-1, 6)
+        self._base_q[ids] = colliders.transform.reshape(-1, 7)
+        self._base_qd[ids] = colliders.velocity.reshape(-1, 6)
         self._tau = 0.0
 
     def _drive(self) -> None:
@@ -862,11 +862,8 @@ class ClothScene:
         last = getattr(self, "_last_reaction", {}).get(source)
         if steps == 0 and self._all_asleep() and last is not None:
             return last  # nothing moved: a sleeping garment still rests on what it rested on
-        import warp as wp
-
-        push: list[Any] = [wp.array(a[ids] / max(steps, 1), dtype=wp.vec3, device="cpu") for a in (self._acc_f, self._acc_t)]
+        out = ForceBatch(*((a[ids] / max(steps, 1)).astype(np.float32) for a in (self._acc_f, self._acc_t)))
         self._acc_f[ids] = self._acc_t[ids] = 0.0
-        out = ForceBatch(*push)
         self._acc_steps[source] = 0
         self._last_reaction[source] = out
         return out

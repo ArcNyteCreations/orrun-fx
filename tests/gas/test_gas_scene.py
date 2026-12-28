@@ -3,14 +3,11 @@
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.core.simulation import Simulation
 from orrunfx.core.validate import validate_scene
 from orrunfx.gas.vdb import read_vdb
 from orrunfx.scene.scene import GasDomain, GasSource, RigidBox, Scene, Settings, Tank
-
-wp.config.quiet = True
 
 
 def scene(**src):

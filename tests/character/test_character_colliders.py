@@ -5,11 +5,11 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-import warp as wp
 
 pytest.importorskip("pxr")
 
 from orrunfx_stub_arm import stub_arm_package  # noqa: E402
+from orrunfx.unified.meshquery import MeshQuery
 
 from orrunfx.core.commands import CommandError, Engine  # noqa: E402
 from orrunfx.core.simulation import Simulation  # noqa: E402
@@ -25,21 +25,8 @@ def package(tmp_path_factory):
     return stub_arm_package(tmp_path_factory.mktemp("arm"))
 
 
-@wp.kernel
-def _signed(mesh: wp.uint64, x: wp.array[wp.vec3], out: wp.array[float]):
-    i = wp.tid()
-    q = wp.mesh_query_point_sign_normal(mesh, x[i], 1.0)
-    d = 1.0
-    if q.result:
-        d = q.sign * wp.length(x[i] - wp.mesh_eval_position(mesh, q.face, q.u, q.v))
-    out[i] = d
-
-
 def signed_distance(solver, x: np.ndarray) -> np.ndarray:
-    out = wp.zeros(len(x), dtype=float, device=solver.device)
-    wp.launch(_signed, len(x), [solver.mesh.id, wp.array(np.asarray(x, np.float32), dtype=wp.vec3, device=solver.device),
-                                out], device=solver.device)  # fmt: skip
-    return out.numpy()
+    return MeshQuery(solver.mesh.points, solver.mesh.triangles, "core")(x)
 
 
 def test_the_arm_pose_is_level(package):

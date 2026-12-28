@@ -9,46 +9,27 @@ from enum import Enum
 from types import SimpleNamespace
 
 import numpy as np
-import warp as wp
 
 from .interfaces import ColliderConsumer, ColliderProvider, ForceBatch, ForceEmitter, ForceReceiver
 
 log = logging.getLogger(__name__)
 
 
-@wp.kernel
-def _add_batch(f: wp.array[wp.vec3], t: wp.array[wp.vec3], out_f: wp.array[wp.vec3], out_t: wp.array[wp.vec3]):
-    i = wp.tid()
-    out_f[i] = out_f[i] + f[i]
-    out_t[i] = out_t[i] + t[i]
-
-
-def sum_batches(batches: list[ForceBatch], out: ForceBatch | None = None) -> ForceBatch:
+def sum_batches(batches: list[ForceBatch]) -> ForceBatch:
     """Add reaction forces from several solvers acting on the same bodies.
 
-    Pass ``out`` (buffers of the right size) to write into it instead of allocating. A solver that knows only the
-    first bodies (cloth: not the pieces of pieces that broke again) gives a shorter batch; the rest get nothing from it.
+    A solver that knows only the first bodies (cloth: not the pieces of pieces that broke again) gives a shorter batch;
+    the rest get nothing from it.
     """
-    batches = sorted(batches, key=lambda b: -b.force.shape[0])
-    first = batches[0]
-    if out is None:
-        out = ForceBatch(wp.clone(first.force), wp.clone(first.torque))
-    else:
-        wp.copy(out.force, first.force)
-        wp.copy(out.torque, first.torque)
-    for b in batches[1:]:
-        wp.launch(_add_batch, b.force.shape[0], [b.force, b.torque, out.force, out.torque], device=out.force.device)
-    heavy = [b.added_mass.numpy() for b in batches if b.added_mass is not None]
-    if heavy:  # the inertia a body gets from all of them (water, a sheet it holds)
-        total = np.zeros(out.force.shape[0], np.float32)
-        for m in heavy:
-            total[: len(m)] += m
-        if out.added_mass is None:
-            out.added_mass = wp.zeros(len(total), dtype=float, device=out.force.device)
-        out.added_mass.assign(total)
-    else:
-        out.added_mass = None
-    out.shift = None
+    n = max(len(b.force) for b in batches)
+    out = ForceBatch(np.zeros((n, 3), np.float32), np.zeros((n, 3), np.float32))
+    for b in batches:
+        out.force[: len(b.force)] += b.force
+        out.torque[: len(b.torque)] += b.torque
+        if b.added_mass is not None:  # the inertia a body gets from all of them (water, a sheet it holds)
+            if out.added_mass is None:
+                out.added_mass = np.zeros(n, np.float32)
+            out.added_mass[: len(b.added_mass)] += b.added_mass
     for b in batches:
         if b.shift is not None:
             if out.shift is None:
@@ -98,7 +79,6 @@ class Coupler:
         self.solvers = solvers
         self.rules = list(rules)
         self.time = 0.0  # s, where the handover stands (the scheduler sets it)
-        self._sums: dict[str, ForceBatch] = {}  # per-source sum buffers, reused every sync step
         # rule -> what cloth and its partner gave each other last (sim_scene.report; not a type checkpoints walk into)
         self.last = SimpleNamespace(given={})
         self._one_way: set[CouplingRule] = set()  # two-way surface rules the source could not take forces for
@@ -112,7 +92,7 @@ class Coupler:
                 dst.set_mixture(r.source, src)
                 continue
             if r.mode is CouplingMode.FIELD:
-                gas = hasattr(src, "velocity_field") and hasattr(dst, "set_velocity_field")
+                gas = hasattr(src, "air_at") and hasattr(dst, "set_velocity_field")
                 liquid = hasattr(src, "liquid_field") and hasattr(dst, "set_liquid_field")
                 if not (gas or liquid):
                     raise TypeError(f"{r.source} -> {r.target}: no velocity field to share")
@@ -171,10 +151,7 @@ class Coupler:
                     if liquid is not None:
                         dst.set_liquid_field(r.source, liquid)
                     continue
-                # a solver on the sims' own device samples the gas where it is; the others get it as Warp arrays
-                field = src if getattr(dst, "samples_gas", False) else src.velocity_field()
-                if field is not None:
-                    dst.set_velocity_field(r.source, field)
+                dst.set_velocity_field(r.source, src)  # (it reads the air where that lives, with air_at or its own kernel)
                 if hasattr(dst, "air_impulses") and hasattr(src, "set_air_impulses"):
                     got = dst.air_impulses(r.source)  # cloth pushing the air back (two-way, lagged one step)
                     if got is not None:
@@ -217,11 +194,4 @@ class Coupler:
                 if batch is not None:
                     per_source.setdefault(r.source, []).append(batch)
         for source, batches in per_source.items():
-            if len(batches) == 1:
-                self.solvers[source].apply_forces(batches[0])
-                continue
-            out = self._sums.get(source)
-            first = max(batches, key=lambda b: b.force.shape[0])
-            if out is None or out.force.shape != first.force.shape:
-                out = self._sums[source] = ForceBatch(wp.empty_like(first.force), wp.empty_like(first.torque))
-            self.solvers[source].apply_forces(sum_batches(batches, out))
+            self.solvers[source].apply_forces(batches[0] if len(batches) == 1 else sum_batches(batches))

@@ -32,7 +32,7 @@ def _wedge_scene():
 def test_rigid_solver_hands_out_piece_planes():
     sim = Simulation(_wedge_scene())
     cols = sim.solvers["rigid"].colliders()
-    assert cols.planes is not None and cols.plane_range.numpy()[0][1] == 5
+    assert cols.planes is not None and cols.plane_range[0][1] == 5
 
 
 @pytest.mark.usefixtures("vulkan")

@@ -101,12 +101,11 @@ def test_needs_a_solver():
 
 def test_reactions_from_several_solvers_are_summed():
     import numpy as np
-    import warp as wp
 
     from orrunfx.coupling.interfaces import ForceBatch
 
     def batch(v):
-        return ForceBatch(wp.array([wp.vec3(*v)], dtype=wp.vec3, device="cpu"), wp.array([wp.vec3(*v)], dtype=wp.vec3, device="cpu"))
+        return ForceBatch(np.array([v], np.float32), np.array([v], np.float32))
 
     log = []
     rigid = FakeSolver("rigid", 4, log)
@@ -117,4 +116,4 @@ def test_reactions_from_several_solvers_are_summed():
     c = Coupler(solvers, [CouplingRule("rigid", "fluid"), CouplingRule("rigid", "cloth")])
     c.pull_forces()
     assert len(rigid.received_forces) == 1
-    assert np.allclose(rigid.received_forces[0].force.numpy(), [[1, 0, -2]])
+    assert np.allclose(rigid.received_forces[0].force, [[1, 0, -2]])

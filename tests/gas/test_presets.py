@@ -2,7 +2,6 @@
 """Pyro presets, the gas nodes in the graph, and the agent commands that make and export smoke and fire."""
 
 import pytest
-import warp as wp
 
 from orrunfx.core import nodegraph as G
 from orrunfx.core.commands import CommandError, Engine
@@ -10,8 +9,6 @@ from orrunfx.core.validate import validate_scene
 from orrunfx.gas.presets import PYRO_PRESETS, build, describe, flame_brightness
 from orrunfx.gas.vdb import read_vdb
 from orrunfx.scene.scene import Scene, Settings
-
-wp.config.quiet = True
 
 
 @pytest.mark.parametrize("name", list(PYRO_PRESETS))

@@ -35,8 +35,8 @@ def test_solver_provides_colliders():
     a.advance_to(0.25)
     c = a.colliders()
     assert c.count == 1
-    assert np.allclose(c.transform.numpy()[0, :3], [0.25, 0, 1])
-    assert np.allclose(c.velocity.numpy()[0, :3], [1, 0, 0], atol=1e-3)
+    assert np.allclose(c.transform[0, :3], [0.25, 0, 1])
+    assert np.allclose(c.velocity[0, :3], [1, 0, 0], atol=1e-3)
     assert a.stats()["bodies"]["b"]["position"] == pytest.approx([0.25, 0, 1])
     a.reset()
     assert a.time == 0.0

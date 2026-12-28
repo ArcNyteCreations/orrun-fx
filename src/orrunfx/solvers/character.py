@@ -20,11 +20,12 @@ from __future__ import annotations
 
 import math
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
-import warp as wp
 
 from ..core.limits import index32
 from ..coupling.interfaces import BoxColliders, ForceBatch, MeshColliders
@@ -643,62 +644,50 @@ BOX_SAMPLES = np.array([(x, y, z) for x in (-1, 0, 1) for y in (-1, 0, 1) for z 
 CONTACT_HZ = 25.0  # a resting box bobs on the skin at about this rate
 CONTACT_DAMPING = 0.7  # of critical
 MOST_BOXES = 16  # boxes that can touch one character's simulated flesh at a time
+CONTACT_LOOK = 0.05  # metres from the skin at which a box's point still looks for it
 SKIN_THICKNESS = 0.002  # metres of contact skin around the surface
 SKIN_FRICTION = 0.6
 
 
-@wp.kernel
-def _box_contacts(
-    mesh: wp.uint64,
-    q: wp.array[wp.transform],
-    qd: wp.array[wp.spatial_vector],
-    half: wp.array[wp.vec3],
-    mass: wp.array[float],
-    samples: wp.array[wp.vec3],
-    thickness: float,
-    omega: float,
-    zeta: float,
-    mu: float,
-    force: wp.array[wp.vec3],
-    torque: wp.array[wp.vec3],
-):
-    b, k = wp.tid()
-    m = mass[b]
-    if m <= 0.0:
-        return
-    tf = q[b]
-    c = wp.transform_get_translation(tf)
-    p = wp.transform_point(tf, wp.cw_mul(samples[k], half[b]))
-    res = wp.mesh_query_point_sign_normal(mesh, p, 0.05)
-    if not res.result:
-        return
-    cp = wp.mesh_eval_position(mesh, res.face, res.u, res.v)
-    n = wp.normalize(wp.mesh_eval_face_normal(mesh, res.face))
-    depth = thickness - wp.dot(p - cp, n)  # how far the sample is inside the contact skin
-    if res.sign < 0.0:
-        depth = thickness + wp.length(p - cp)
-    if depth <= 0.0:
-        return
-    # a point's share of the box: about four points carry a resting box
-    mk = m * 0.25
-    stiff = mk * omega * omega
-    damp = 2.0 * zeta * mk * omega
-    w = wp.spatial_bottom(qd[b])  # (linear at the centre, angular), as BoxColliders carry it
-    v = wp.spatial_top(qd[b]) + wp.cross(w, p - c)
-    vs = wp.mesh_eval_velocity(mesh, res.face, res.u, res.v)
-    vr = v - vs
-    vn = wp.dot(vr, n)
-    fn = stiff * depth - damp * vn
-    if fn <= 0.0:
-        return
-    vt = vr - vn * n
-    ft = -damp * vt
-    lt = wp.length(ft)
-    if lt > mu * fn:
-        ft = ft * (mu * fn / lt)
-    f = fn * n + ft
-    wp.atomic_add(force, b, f)
-    wp.atomic_add(torque, b, wp.cross(p - c, f))
+def _box_contacts(skin: MeshColliders, cols: BoxColliders, look: Callable[[np.ndarray], tuple]) -> ForceBatch:
+    """The skin's push on boxes: a spring and a damper at each of a box's samples that is inside the contact skin, and
+    friction. ``look``: (distance, triangle, its corners' shares) of the skin nearest to points."""
+    from scipy.spatial.transform import Rotation
+
+    out = ForceBatch(np.zeros((cols.count, 3), np.float32), np.zeros((cols.count, 3), np.float32))
+    mass = np.zeros(cols.count) if cols.mass is None else cols.mass.astype(float)
+    c, half = cols.transform[:, :3].astype(float), cols.half_extents.astype(float)
+    room = np.linalg.norm(half, axis=1)[:, None] + CONTACT_LOOK
+    near = np.flatnonzero((mass > 0) & (c + room > skin.points.min(0)).all(1) & (c - room < skin.points.max(0)).all(1))
+    if not len(near):
+        return out
+    turn = Rotation.from_quat(cols.transform[near, 3:].astype(float))
+    arm = np.stack([turn.apply(k * half[near]) for k in BOX_SAMPLES.astype(float)], 1).reshape(-1, 3)  # from the box's centre
+    b = np.repeat(near, len(BOX_SAMPLES))
+    p = c[b] + arm
+    d, face, bary = look(p)
+    corner = skin.points[skin.triangles[face]].astype(float)
+    n = np.cross(corner[:, 1] - corner[:, 0], corner[:, 2] - corner[:, 0])
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-30)[:, None]
+    past = p - (bary[:, :, None] * corner).sum(1)
+    depth = skin.thickness + np.where(d < 0, np.abs(d), -(past * n).sum(1))  # how far the sample is inside the contact skin
+    on = (np.abs(d) < CONTACT_LOOK) & (depth > 0)
+    b, arm, n, depth = b[on], arm[on], n[on], depth[on]
+    share = 0.25 * mass[b]  # about four points carry a resting box
+    omega = 2.0 * math.pi * CONTACT_HZ
+    damp = 2.0 * CONTACT_DAMPING * share * omega
+    v = cols.velocity[b].astype(float)
+    under = (bary[on][:, :, None] * skin.velocities[skin.triangles[face[on]]]).sum(1)
+    v = v[:, :3] + np.cross(v[:, 3:], arm) - under
+    into = (v * n).sum(1)
+    push = np.maximum(share * omega**2 * depth - damp * into, 0.0)
+    slide = -damp[:, None] * (v - into[:, None] * n)
+    most = skin.friction * push
+    slide *= np.minimum(1.0, most / np.maximum(np.linalg.norm(slide, axis=1), 1e-30))[:, None]
+    f = push[:, None] * n + slide
+    np.add.at(out.force, b, f)
+    np.add.at(out.torque, b, np.cross(arm, f))
+    return out
 
 
 class CharacterSolver:
@@ -711,9 +700,9 @@ class CharacterSolver:
         self.runs: list[_Run] = []
         self.fps = 24.0
         self.device = "cpu"
-        self.mesh: wp.Mesh | None = None
+        self.mesh: MeshColliders | None = None
+        self._seen = SimpleNamespace(query=None)  # the skin as something to look up in: derived, checkpoints don't walk it
         self._boxes: dict[str, BoxColliders] = {}
-        self._out: dict[str, ForceBatch] = {}
         self._activity_reset()
 
     def build(self, scene: Scene, device: str) -> None:
@@ -753,7 +742,8 @@ class CharacterSolver:
         return np.concatenate([self.skin_mesh(r.obj.name)[0] for r in self.runs]).astype(np.float32)
 
     def _build_mesh(self) -> None:
-        self.mesh, self._boxes, self._out = None, {}, {}
+        self.mesh, self._boxes = None, {}
+        self._seen.query = None
         if not self.runs:
             return
         tris, base = [], 0
@@ -762,27 +752,19 @@ class CharacterSolver:
             base += len(r.ch.body.points)
         pts = self._all_skin()
         self._skin_prev = pts
-        self.mesh = wp.Mesh(
-            points=wp.array(pts, dtype=wp.vec3, device=self.device),
-            indices=wp.array(index32(np.concatenate(tris), "character triangles", ravel=True), dtype=int,
-                             device=self.device),
-            velocities=wp.zeros(len(pts), dtype=wp.vec3, device=self.device),
-        )
+        self.mesh = MeshColliders(pts, np.zeros_like(pts), index32(np.concatenate(tris), "character triangles"), SKIN_THICKNESS, SKIN_FRICTION)
 
     def _refit(self) -> None:
         if self.mesh is None:
             return
         pts = self._all_skin()
-        self.mesh.points.assign(pts)
-        self.mesh.velocities.assign((pts - self._skin_prev) * self.fps)
+        self.mesh.points, self.mesh.velocities = pts, (pts - self._skin_prev) * np.float32(self.fps)
         self._skin_prev = pts
-        self.mesh.refit()
+        self._seen.query = None
 
     def colliders(self) -> MeshColliders | None:
         """The skin of every character, for water (and anything else that takes a deforming mesh)."""
-        if self.mesh is None:
-            return None
-        return MeshColliders(self.mesh, SKIN_THICKNESS, SKIN_FRICTION)
+        return self.mesh
 
     def set_colliders(self, source: str, colliders) -> None:
         """Rigid boxes that land on the skin (rule rigid -> character, lagged)."""
@@ -793,26 +775,17 @@ class CharacterSolver:
         """Contact forces of the skin on the boxes from ``source``: springs and dampers on the samples of each
         box inside the skin, with Coulomb friction. The skin itself does not give way (one way)."""
         cols = self._boxes.get(source)
-        if cols is None or self.mesh is None or cols.count == 0:
+        if cols is None or self.mesh is None or cols.count == 0 or cols.mass is None:
             return None
-        out = self._out.get(source)
-        if out is None or out.force.shape[0] != cols.count:
-            z = lambda: wp.zeros(cols.count, dtype=wp.vec3, device=self.device)
-            out = self._out[source] = ForceBatch(z(), z())
-            self._samples = wp.array(BOX_SAMPLES, dtype=wp.vec3, device=self.device)
-        out.force.zero_()
-        out.torque.zero_()
-        if cols.mass is None:
-            return None
-        dev = self.device
-        q = cols.transform if cols.transform.device == dev else cols.transform.to(dev)
-        qd = cols.velocity if cols.velocity.device == dev else cols.velocity.to(dev)
-        half = cols.half_extents if cols.half_extents.device == dev else cols.half_extents.to(dev)
-        mass = cols.mass if cols.mass.device == dev else cols.mass.to(dev)
-        wp.launch(_box_contacts, (cols.count, len(BOX_SAMPLES)),
-                  [self.mesh.id, q, qd, half, mass, self._samples, SKIN_THICKNESS, 2.0 * math.pi * CONTACT_HZ,
-                   CONTACT_DAMPING, SKIN_FRICTION, out.force, out.torque], device=dev)  # fmt: skip
-        return out
+        return _box_contacts(self.mesh, cols, self._look)
+
+    def _look(self, p: np.ndarray) -> tuple:
+        from ..unified.meshquery import MeshQuery
+
+        assert self.mesh is not None
+        if self._seen.query is None:  # (made only when a box comes near)
+            self._seen.query = MeshQuery(self.mesh.points, self.mesh.triangles, "core")
+        return self._seen.query.query(p)
 
     # -- cloth on simulated flesh (coupling/body.py) -----------------------------------------------------------------
     def flesh_ahead(self, t: float) -> dict:
@@ -848,7 +821,7 @@ class CharacterSolver:
         cols = [b for s in self._solid if (b := s.colliders()) is not None and b.count] if n else []
         if not cols:
             return
-        q, half = (np.concatenate([getattr(b, k).numpy() for b in cols]).astype(float) for k in ("transform", "half_extents"))
+        q, half = (np.concatenate([getattr(b, k) for b in cols]).astype(float) for k in ("transform", "half_extents"))
         q[:, :3] -= run.offset
         far = np.linalg.norm(q[:, :3] - run.world[0, :3, 3], axis=1) - np.linalg.norm(half, axis=1)
         near = np.sort(np.argsort(far, kind="stable")[:n])
