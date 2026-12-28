@@ -49,9 +49,19 @@ class Steps:
         self.k += 1
         at_step(self.k, len(self.names), self.names[self.k - 1])
 
+    def __enter__(self) -> Steps:
+        """A job inside another's step: that step is back when the block ends."""
+        self.outer = where()
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        _local.step = self.outer
+
 
 def at_step(k: int, n: int, name: str) -> None:
     """The work of this thread is at step ``k`` of ``n``."""
+    if current() is None:
+        return  # nobody listens, so nobody would put the step away again
     _local.step = (k, n, name)
     report(k - 1, n, name)
 

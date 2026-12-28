@@ -62,6 +62,26 @@ def test_import_cache_and_errors(tmp_path, cache, monkeypatch):
         e.field_import(str(p), scale=0)
 
 
+@pytest.mark.parametrize("step", [1, 2, 3])
+def test_a_first_import_names_its_steps_and_stops_at_any(tmp_path, cache, step):
+    from orrunfx.core import progress
+
+    p = write_prop(tmp_path / "prop")
+    e = Engine()
+    before, seen = e.scene.to_dict(), []
+
+    def ours() -> bool:
+        return bool(seen) and seen[-1][:2] == (step, 3)
+
+    with progress.reporting(lambda *_: seen.append(progress.where() or (0, 0, ""))), pytest.raises(progress.Stopped):
+        with progress.reporting(progress.current(), ours, nodes=True):
+            e.field_import(str(p))
+    assert ours() and e.scene.to_dict() == before
+    assert step == 3 or not cache.exists() or not list(cache.iterdir())  # (one that was already baked stays in the cache)
+    IN._STORES.clear()
+    assert e.field_import(str(p))["stores"] == 1  # the next one is not in its way
+
+
 def test_textured_parts_follow_moves_and_unions_but_not_cuts(tmp_path, cache):
     p = write_prop(tmp_path / "prop")
     e = Engine()

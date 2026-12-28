@@ -3,6 +3,7 @@
 
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 
 pytest.importorskip("slangpy")
@@ -107,7 +108,13 @@ def test_every_program_the_view_modes_draw_with_is_made_ahead(qapp, dev):
         for look in ("solid", "lit"):
             v.shading = look
             v.render_to_image(64, 48)
-        assert {k[1] for k in used} >= {"falling", "haze"}
+        # reference pictures, in every place and see-through or not; a camera's view adds one pass
+        image, corners = np.full((8, 8, 4), 255, np.uint8), [(0, 0, 0), (1, 0, 0), (1, 0, 1), (0, 0, 1)]
+        v.pictures = lambda _cam, d: [(k, corners, SimpleNamespace(image=image, opacity=k)) for k in (1.0, 0.5)]
+        v.shading = "solid"
+        v.render_to_image(64, 48)
+        _ = v._glasses().kernel
+        assert {k[1] for k in used} >= {"falling", "haze", "picture", "camera_fx.slang"}
         assert used <= set(P.AHEAD)
     finally:
         used |= before
