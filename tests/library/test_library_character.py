@@ -15,6 +15,7 @@ from orrunfx.character import look_read as LR
 from orrunfx.character.core.full_body import zanatomy_body
 from orrunfx.character.core.package import Body, publish, read_character
 from orrunfx.core.commands import Engine
+from orrunfx.library.files import closure
 
 
 @pytest.fixture
@@ -60,9 +61,26 @@ def test_a_saved_character_keeps_its_skin_and_face(someone, monkeypatch):
     ch = read_character(str(package))
     got = BL.find(package, np.asarray(ch.body.face_indices).reshape(-1, 3))
     assert got is not None and got.stores()[0] is not None and len(ch.muscles) > 300
+    (package.parent / "look" / "shell0.npz").write_bytes(b"noted down by a render")
+    assert new.library_export([r["ref"]], str(home.parent / "someone.orrunlib"))
 
 
 def test_a_character_that_lost_its_skin_says_so(someone):
     e, home = someone
+    (home / BL.FOLDER / "mesh.npz").unlink()
+    assert [Path(m).name for m in e.library_save("Someone", objects=["someone"])["missing"]] == ["mesh.npz"]
     shutil.rmtree(home / BL.FOLDER)
-    assert any("look" in m for m in e.library_save("Someone", objects=["someone"])["missing"])
+    assert [Path(m).name for m in e.library_save("Someone", objects=["someone"])["missing"]] == ["look.json"]
+
+
+def test_somebody_elses_usd_brings_only_what_it_names(tmp_path):
+    from pxr import Usd, UsdGeom
+
+    for n in ("geo", "rig", "prop"):
+        st = Usd.Stage.CreateNew(str(tmp_path / f"{n}.usda"))
+        UsdGeom.Xform.Define(st, "/Prop")
+        if n == "prop":
+            st.GetRootLayer().subLayerPaths = ["./geo.usda"]
+        st.GetRootLayer().Save()
+    (tmp_path / "notes.txt").write_text("mine")
+    assert sorted(f.name for f in closure(tmp_path / "prop.usda")[0]) == ["geo.usda", "prop.usda"]

@@ -40,12 +40,9 @@ def _hood(pts, v, size: float):
 
     ijk = np.floor(pts / size).astype(np.int64)
     ijk -= ijk.min(0)
-    dims = ijk.max(0) + 1
-    c = np.ravel_multi_index(tuple(ijk.T), tuple(dims))
-    if np.prod(dims.astype(float)) > 4 * len(c) + 1e8:  # (a table of every cell of the box takes more than sorting)
-        c = np.unique(c, return_inverse=True)[1].ravel()
-    with np.errstate(invalid="ignore"):  # cells without a point
-        return (np.bincount(c, weights=v) / np.bincount(c))[c]
+    _u, c = np.unique(np.ravel_multi_index(tuple(ijk.T), tuple(ijk.max(0) + 1)), return_inverse=True)
+    c = c.ravel()
+    return (np.bincount(c, weights=v) / np.bincount(c))[c]
 
 
 def _main_patches(pts, mask, size: float = 2e-3, keep: float = 0.3, most_cm2: float = 16.0, least_cm2: float = 0.0):

@@ -138,14 +138,23 @@ def _usd_files(p: Path) -> list[Path]:
 
 def _character_files(p: Path) -> list[Path]:
     """What a character package keeps beside its USD layers, which name none of it: the baked skin, the face shapes, who it is."""
-    d = p.parent
-    if not all((d / f"{n}.usda").is_file() for n in ("geo", "rig")):
-        return []
+    from pxr import Sdf
+
     from ..character.body_look import FOLDER, MARK
+    from ..character.core import conventions as C
+
+    root = Sdf.Layer.FindOrOpen(str(p))
+    if root is None or not any(a.default == C.FORMAT for r in root.rootPrims for a in r.attributes if a.name == f"{C.NS}:format"):
+        return []  # somebody's own USD file: only what it names comes along
+    d = p.parent
 
     out = sorted(f for f in d.rglob("*") if f.is_file() and ".tmp" not in f.name and not any(x.endswith(".tmp") for x in f.relative_to(d).parts))
-    if (d / MARK).is_file() and not (d / FOLDER / "look.json").is_file():
-        out.append(d / FOLDER / "look.json")  # its skin is gone: say so
+    if (d / MARK).is_file():  # what is gone of its skin is said
+        says = d / FOLDER / "look.json"
+        try:
+            out += [d / FOLDER / f for f in json.loads(says.read_text(encoding="utf-8"))["files"]]
+        except (OSError, ValueError, KeyError, TypeError):
+            out.append(says)
     return out
 
 
