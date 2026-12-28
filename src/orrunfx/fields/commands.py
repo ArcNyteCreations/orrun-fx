@@ -904,7 +904,7 @@ class FieldGestureCommands:
 
 
     def field_plugs(self) -> dict:
-        """The plug library: detail parts (vents, bolts, rivets, holes, panels, handles) for field_plug."""
+        """The plug library: detail parts (vents, panels, handles) for field_plug. Bolts and their holes: parts_bolt."""
         from .gestures import PLUGS
 
         return {"plugs": {k: v["help"] for k, v in PLUGS.items()}}
@@ -1043,18 +1043,21 @@ class FieldGestureCommands:
         except FieldError as e:
             raise _err(str(e)) from None
 
-    def field_bevel_all(self, node: str, width: float, kind: str = "chamfer") -> dict:
+    def field_bevel_all(self, node: str, width: float, kind: str = "chamfer", angle: float = 0.0) -> dict:
         """Bevel every edge of ``node``'s field at once: ``kind`` chamfer or round for the outside edges, chamfer_inside
-        or fillet for the inside corners, ``width`` metres. A Field Filter after ``node`` (wires and display move
+        or fillet for the inside corners, chamfer_corners for the points where edges meet alone, ``width`` metres. Flat bevels
+        leave edges that turn by less than ``angle`` degrees as they are. A Field Filter after ``node`` (wires and display move
         along). One undo step."""
-        if kind not in ("chamfer", "round", "chamfer_inside", "fillet"):
-            raise _err("kind must be chamfer, round, chamfer_inside or fillet")
+        if kind not in ("chamfer", "round", "chamfer_inside", "fillet", "chamfer_corners"):
+            raise _err("kind must be chamfer, round, chamfer_inside, fillet or chamfer_corners")
+        if isinstance(angle, bool) or not isinstance(angle, (int, float)) or not 0 <= angle <= 180:
+            raise _err("angle must be from 0 to 180 degrees")
         if isinstance(width, bool) or not isinstance(width, (int, float)) or not 0 < width <= 1:
             raise _err("width must be above 0 and at most 1 m")
         out: dict = {}
 
         def change(g):
-            f = g.add_node("field_filter", g.unique_id(f"{node}_bevel", numbered=True), {"filter": kind, "radius": float(width)})
+            f = g.add_node("field_filter", g.unique_id(f"{node}_bevel", numbered=True), {"filter": kind, "radius": float(width), "angle": float(angle)})
             _insert_after(g, node, f, "field")
             out["node"] = f
 

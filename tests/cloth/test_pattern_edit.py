@@ -319,7 +319,7 @@ def test_seam_stitch_styles_and_overrides_are_checked_and_undo():
 def test_fasteners_add_move_restyle_and_remove():
     e, g = tunic()
     styles = e.list_fastener_styles()
-    assert set(styles["kinds"]) == {"rivet", "grommet", "stud", "spike"}
+    assert set(styles["kinds"]) == {"rivet", "grommet", "stud", "spike", "button"}
     r = e.add_fastener(g, "front", [0.3, 0.3], kind="grommet")
     assert r["fastener"]["name"] == "grommet_1" and r["fastener"]["style"] == "steel_grommet"
     r = e.add_fastener(g, "front", [0.1, 0.2], kind="rivet", style="copper_rivet", to=["back", 0.1, 0.2])

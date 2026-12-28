@@ -46,7 +46,7 @@ but never run code on it.
 ## Prebuilt pod image (fast boot)
 
 A plain CUDA pod spends ~14 paid minutes before a job starts (about 8 to boot, install system
-packages and register the runner, about 6 to pip-install Warp, Newton and Qt). The prebuilt images
+packages and register the runner, about 6 to pip-install Warp and Qt). The prebuilt images
 have the GitHub runner, all Python dependencies (in `/opt/venv`) and Blender already inside, so a
 job only checks out the code and installs Orrastra itself (`pip install --no-deps -e .`, seconds).
 
@@ -146,7 +146,7 @@ or the GPU job's own wiring run everything. Pushes to main, the nightly and hand
 run is then split over parallel 4090 pods, whole test modules per pod balanced by main's measured times
 (`ORRUNFX_SHARD`): 3 pods for the whole suite or 120+ test files, 2 for 25-119, 1 below that. A full run that took
 40-50 min on one 4090 takes about a third of that per pod plus a few minutes' start-up, for about the same money
-(pods bill by the minute and each stops when its part ends). The Phase-1 gate and NeDO run on part 1, ZOZO on the
+(pods bill by the minute and each stops when its part ends). The Phase-1 gate runs on part 1, the cloth gates on the
 last part (on a PR only when cloth or solver tests are selected). Each part posts its own `gpu / gpu-tests part k/n`
 status. The local 4090 is one machine, so a run there is never split; a PR run worth splitting goes to pods even
 when it is free (a thread waits on it), while pushes to main still use the free 4090 first. **No RunPod credit** (2026-12-17): when RunPod reports a prepaid balance under $1 (`runpod funded`, `GET /v2/billing/balance`; a key without `billing:read` counts as funded), every GPU run waits for the local 4090 instead, unsplit, rather than starting pods RunPod refuses with HTTP 402. The nightly stays one

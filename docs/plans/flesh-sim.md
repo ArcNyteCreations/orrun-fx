@@ -329,6 +329,14 @@ more than 5 % off its volume). RTX 4080, 24 and 48 substeps, run 51955997885:
 - Test, two slabs rubbed to and fro at 1 m/s: without it up to 51 nodes crossed, with it none
   (`tests/solid/test_flesh_tets.py`). At 5 m/s 128 against 12. The bodies above were measured before this fix.
 
+With `sd_part` (4090, final, run 51979963491): woman and man pass both and all seven poses. The body made in the app misses the
+walk (right toe flexor -6.1 %), the run (1.62 % crossed, right gracilis -5.5 %) and lying on one side (left short biceps head -7.7 %).
+
+**Muscles that shrink:** every piece gives a little, and in a thin muscle squeezed by a joint that adds up. After each frame a muscle
+now asks back what it lost: its pieces aim at that much more than their own volume (`SolidCore.set_swell`, at most 15 %). A bent
+left elbow cut out of the free woman (12 mm, processor): brachioradialis -7.2 -> +0.9 %, every other muscle within 1 %, the
+rest of the numbers as before. Not yet run on whole bodies.
+
 ## Cloth on the flesh (step 6)
 
 Cloth meets the skin as it moves through the frame; what it presses comes back to the flesh one frame later, half of the last

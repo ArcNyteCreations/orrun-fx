@@ -159,7 +159,7 @@ void cache_update(uint3 tid: SV_DispatchThreadID)
             {
                 if (go)
                 {
-                    h = field_trace(pr, dd, tmin_r, 1.0e30);
+                    h = field_trace(pr, dd, tmin_r, 1.0e30, k > 0 ? THIN_STEP : 0.0);
                     float3 tp = thin_pass(h.tri, h.cp, dd);
                     if (k < THIN_MAX && tp.x + tp.y + tp.z > 0.0)
                     {

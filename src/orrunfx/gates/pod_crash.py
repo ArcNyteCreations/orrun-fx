@@ -10,15 +10,14 @@ An integration shot of every solver that exists now, run in two passes:
    free fall nothing pushes them apart) and break apart when it hits the ground and skids into a rock. The
    pod is full of cryo liquid, which slops out when the hull opens. The glass canopy is pre-fractured into
    glued shards (destruction) that shatter in the crash. The hull does not crumple.
-2. **Pilot and suit** (ZOZO contact solver). The pilot is a real body mesh (the InsideOut base body), dressed
+2. **Pilot and suit** (the cloth solver). The pilot is a real body mesh (the InsideOut base body), dressed
    in a sewn suit (shirt with stand collar, trousers, belt with a brass buckle and a pouch), laid on the bed
    under two leather restraint straps riveted to the bed, sealed in, and then carried through pass 1: the body
    rides the bed, and every hull piece is a collider the cloth hits. Before the shot the pass runs a short
    set-up that is not rendered: the suit is sewn on the standing body, the body is laid down and slid in under
    the straps, the hull closes, and the pod speeds up to its flight speed.
 
-Debris drives the cloth one way (baked from pass 1): ZOZO takes keyframed colliders only, so the suit cannot
-push hull pieces back. The pilot is rigid (no ragdoll yet), and the liquid does not see the pilot. Fire and
+Debris drives the cloth one way (baked from pass 1), so the suit cannot push hull pieces back. The pilot is rigid (no ragdoll yet), and the liquid does not see the pilot. Fire and
 smoke arrive with their own solver.
 
 Writes ``out/manifest.json`` (objects, triangles, camera), one ``out/frames/fNNNN.npz`` per rendered frame
@@ -577,7 +576,7 @@ def pilot_scene(shot: Shot, a: dict, workdir: Path, device: str | None = None):
     workdir.mkdir(parents=True, exist_ok=True)
     usd = workdir / "pilot_shot.usda"
     write_body_shot(usd, tl, points, tris)
-    s = Scene(settings=Settings(fps=FPS, device=device, cloth_backend="zozo"))
+    s = Scene(settings=Settings(fps=FPS, device=device))
     s.add(MeshCollider("pilot", source=str(usd), friction=0.6))
     o, _ = parse_outfit("a fitted long-sleeved shirt with a stand collar, high-rise trousers and a leather belt "
                         "with a brass buckle and a pouch", "suit")  # fmt: skip
@@ -614,8 +613,7 @@ def run_pilot(shot: Shot, a: dict, workdir: Path, device: str | None = None, log
               budget_minutes: float = 30.0):
     """Run pass 2. Returns (scene, timeline, hold, dressing summary, frames dict, checks data).
 
-    ZOZO slows to a crawl, rather than failing, when keyed debris pins cloth against something; past
-    ``budget_minutes`` the pass stops and says where the cloth was, instead of running into the job's limit.
+    Past ``budget_minutes`` the pass stops and says where the cloth was, instead of running into the job's limit.
     """
     from ..core.simulation import Simulation
 
@@ -835,7 +833,7 @@ def run(out: Path, shot: Shot, device: str | None = None, cloth: bool = True, lo
     tl = frames = tri = kinds = None
     if cloth:
         t1 = time.time()
-        log("pass 2: pilot, suit and straps (ZOZO)")
+        log("pass 2: pilot, suit and straps")
         scene, tl, hold, summary, frames, tri, kinds, data = run_pilot(shot, a, out / "work", device, log,
                                                                          budget_minutes=pass2_minutes)
         checks += check_pilot(a, tl, frames, kinds, data)
@@ -853,9 +851,9 @@ def main(argv=None) -> int:
     ap.add_argument("--seconds", type=float, default=Shot.seconds)
     ap.add_argument("--spacing", type=float, default=Shot.spacing, help="liquid particle spacing [m]")
     ap.add_argument("--resolution", type=float, default=Shot.resolution, help="suit mesh size [m]")
-    ap.add_argument("--no-cloth", action="store_true", help="pass 1 only (no ZOZO)")
+    ap.add_argument("--no-cloth", action="store_true", help="pass 1 only")
     ap.add_argument("--no-pyro", action="store_true", help="no dust, fire or smoke")
-    ap.add_argument("--pass2-minutes", type=float, default=30.0, help="stop pass 2 (ZOZO) after this long")
+    ap.add_argument("--pass2-minutes", type=float, default=30.0, help="stop pass 2 after this long")
     a = ap.parse_args(argv)
     shot = Shot(seconds=a.seconds, spacing=a.spacing, resolution=a.resolution, pyro=not a.no_pyro)
     ok, checks = run(Path(a.out), shot, a.device, cloth=not a.no_cloth, pass2_minutes=a.pass2_minutes)

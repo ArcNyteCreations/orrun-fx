@@ -457,6 +457,39 @@ def test_see_through_parts_are_kept_and_follow_the_body(tmp_path):
     assert "Std_Eyelash" not in {p[0] for p in got.posed_parts(moved, shell.ShellMap, hidden)}
 
 
+def eye_under_a_film(folder, gap):
+    """A white eye-named wall of 10 cm facing up, a cornea ``gap`` metres over its far half."""
+    from types import SimpleNamespace
+
+    from orrunfx.render import orrun as O
+
+    v, f, uv = quads([(-0.05, -0.05, 0), (-0.05, -0.05, gap)], 0.1)
+    v[4:, 1] = np.where(v[4:, 1] > 0.01, 0.05, 0)
+    solid = np.full((4, 4), 255, np.uint8)
+    flat = lambda c: np.full((32, 32, 3), c, np.uint8)  # noqa: E731
+    look = LR.FileLook(np.array([0, 0, 1, 1]), uv, [LR.Material("Std_Eye_R", flat(230), LR._orm(0.6, 0.0), solid, None, True),
+                                                    LR.Material("Std_Cornea_R", flat(255), LR._orm(0.1, 0.0), solid, None, True)], [])
+    pkg = folder / "s_v001" / "s.usda"
+    pkg.parent.mkdir()
+    BL.bake(pkg, v, f, look, BL.AUTO)
+    b = O._Builder(O.Shot(scene=None, snap=SimpleNamespace(characters={"her": {"mesh": {"points": v, "triangles": f}, "look": BL.find(pkg, f)}})), 32, 32)
+    O._characters(b)
+    return b.sc
+
+
+def test_a_ray_past_a_cornea_still_meets_the_eye_it_touches(tmp_path):
+    """The moving view goes on a hundredth of a millimetre past a clear film: an eye that near lay in the gap, and the white
+    of the eye was black."""
+    pytest.importorskip("orrunrender")
+    from orrunrender.slang.probe import Probe
+
+    probe = Probe(eye_under_a_film(tmp_path, 5e-6), posed=True)
+    start, down = [[-0.01, 0.03, -5e-6]], [[0.0, 0.0, -1.0]]  # 10 um on from the film: 5 um behind the eye
+    assert np.isinf(probe.trace(start, down)[0][0])
+    t = probe.trace(start, down, back=1e-5)[0][0]
+    assert t == pytest.approx(-5e-6, abs=1e-6)
+
+
 @pytest.mark.slow  # compiles the film renderer with a look: 4 min without a graphics card
 def test_a_card_shows_its_picture_and_what_is_behind_it(tmp_path):
     from types import SimpleNamespace

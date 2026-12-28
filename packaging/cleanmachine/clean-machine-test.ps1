@@ -6,7 +6,7 @@ Installs the installer the way a user would, then checks: the machine really has
 to lean on; the app's self-test passes (CPU simulation of a starter scene for -Frames frames, the window,
 voice FX in its own process, every module loaded from the app folder); the start screen explains a missing
 GPU; the notices and licence files and the "Third-party notices" Start menu shortcut are there and the
-shortcut opens the notices; the Components downloader installs ZOZO and the app loads it; paused components
+shortcut opens the notices; the Components downloader installs a component and the app finds it; paused components
 are not offered; uninstall leaves nothing behind. Writes RESULT.md (PASS/FAIL per line) and the JSON reports
 into -Out, and exits 1 if anything failed.
 
@@ -103,21 +103,21 @@ $offered = @($r.checks.components.result.PSObject.Properties.Name)
 $shown = @($r.hidden_components | Where-Object { $offered -contains $_ })
 Row "paused components are not offered" ($shown.Count -eq 0) "hidden: $($r.hidden_components -join ', ')"
 
-# 5. The Components downloader installs ZOZO, and the app loads it
+# 5. The Components downloader installs a component that is not in the installer, and the app finds it
 $t = Get-Date
-$p = Start-Process -PassThru -FilePath $app -ArgumentList "--install-components", "zozo", "--report", "$Out\zozo.json"
+$p = Start-Process -PassThru -FilePath $app -ArgumentList "--install-components", "hdri-set", "--report", "$Out\component.json"
 $p | Wait-Process -Timeout 1500 -ErrorAction SilentlyContinue
 if (-not $p.HasExited) { $p | Stop-Process -Force }
-$z = Report "$Out\zozo.json"
-Row "ZOZO downloaded and installed" ([bool]$z.ok) "$([int]((Get-Date) - $t).TotalSeconds) s"
-Start-Process -Wait -FilePath $app -ArgumentList "--self-test", "$Out\selftest-zozo.json"
-$r2 = Report "$Out\selftest-zozo.json"
-Row "the app loads the ZOZO it downloaded" ([bool]$r2.checks.components.result.zozo.loads) ""
-Row "still self-contained with ZOZO loaded" ([bool]$r2.checks.self_contained.ok) ""
+$z = Report "$Out\component.json"
+Row "component downloaded and installed" ([bool]$z.ok) "$([int]((Get-Date) - $t).TotalSeconds) s"
+Start-Process -Wait -FilePath $app -ArgumentList "--self-test", "$Out\selftest-component.json"
+$r2 = Report "$Out\selftest-component.json"
+Row "the app finds the component it downloaded" ([bool]$r2.checks.components.result.'hdri-set'.installed) ""
+Row "still self-contained with it installed" ([bool]$r2.checks.self_contained.ok) ""
 
 # 6. Uninstall leaves nothing behind
 Start-Process -Wait -FilePath "$dir\unins000.exe" -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES"
 Row "uninstall removed the app" (-not (Test-Path $app)) ""
-Row "uninstall removed downloaded components" (-not (Test-Path "$env:LOCALAPPDATA\Orrastra\components\zozo")) ""
+Row "uninstall removed downloaded components" (-not (Test-Path "$env:LOCALAPPDATA\Orrastra\components\hdri")) ""
 Row "uninstall removed the Start menu shortcuts" (-not (Test-Path $lnk)) ""
 Finish

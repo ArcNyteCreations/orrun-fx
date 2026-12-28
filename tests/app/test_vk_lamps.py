@@ -9,6 +9,7 @@ import pytest
 
 pytest.importorskip("PySide6")
 pytest.importorskip("slangpy")
+from PySide6.QtGui import QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orrunfx.look import Light, Look, World  # noqa: E402
@@ -62,6 +63,11 @@ def room(vk_app):
     vp.overlay_display = _boxes(*ROOM)
     yield vp
     vp.close()
+
+
+def _pixels(img) -> np.ndarray:
+    a = np.frombuffer(img.convertToFormat(QImage.Format.Format_RGB32).constBits(), np.uint8)
+    return a.reshape(img.height(), img.width(), 4)[..., :3].astype(int)
 
 
 def _light(vp, *lamps) -> np.ndarray:
@@ -118,6 +124,75 @@ def test_lamps_cast_shadows_and_a_still_scene_keeps_them(room):
     room.overlay_display = _boxes(*ROOM)
     assert _light(room, lamp)[_at(room, 0.3, 1.0, 0.0)] > 0.01
     assert shadows.drawn == 6
+
+
+def test_the_suns_shadow_is_drawn_again_only_on_change(room):
+    room.overlay_display = _boxes(*ROOM[:1], ((-0.5, 1.2, 0.9), (0.5, 2.2, 1.0)))
+    sun = Light("s", "sun", power=3.0, direction=(0.0, 0.0, -1.0))
+    y, x = _at(room, 0.3, 1.7, 0.0)
+    first, film = _light(room, sun), room._film_pass
+    assert film.sun_drawn
+    again = _light(room, sun)
+    assert not film.sun_drawn and np.array_equal(first, again)
+    room.camera.distance = 3.0
+    _light(room, sun)
+    assert not film.sun_drawn  # the camera moved, nothing else did
+    room.camera.distance = 3.2
+    _light(room, Light("s", "sun", power=3.0, direction=(0.3, 0.0, -1.0)))
+    assert film.sun_drawn
+    room.overlay_display = _boxes(*ROOM[:1])
+    assert _light(room, sun)[y, x] > first[y, x] + 0.01 and film.sun_drawn  # out from under the shelf
+
+
+def test_draws_that_share_their_blocks_make_the_same_picture(room, monkeypatch):
+    """Draws in a row with one pipeline keep the blocks they share: the picture is the one with every block written again."""
+    from orrunfx.app.vk.raster import Raster
+
+    lamps = (Light("s", "sun", power=3.0, direction=(0.3, 0.2, -1.0)), Light("a", "area", power=30.0, position=(0.0, 1.0, 2.9), size=0.5))
+    room.shows_floor = lambda: True
+    room.overlay_display = _boxes(*ROOM[:2])
+    room.overlay_effects = [_boxes(b) for b in ROOM[2:]]
+    kept = _light(room, *lamps)
+    draw = Raster._draw
+
+    def apart(self, *a, **k):
+        self._bound = ()
+        draw(self, *a, **k)
+
+    monkeypatch.setattr(Raster, "_draw", apart)
+    assert kept.max() > 0.01 and np.array_equal(kept, _light(room, *lamps))
+
+
+@pytest.mark.parametrize("shading", ["solid", "lit"])
+def test_a_turned_copy_looks_like_the_shape_turned(room, shading):
+    """One stored solid drawn at a place, against the same solid stored where it stands: edges and light alike."""
+    from orrunfx.app.field_store import live_field
+    from orrunfx.app.vk.raster import Raster
+    from orrunfx.core.commands import Engine
+    from orrunfx.core.field_nodes import _rot
+
+    e = Engine()
+    e.new_scene()
+    e.create_node("field_box", "box", {"size": [1.2, 0.8, 0.5]})
+    e.create_node("field_transform", "turned", {"rotate": [160.0, 40.0, 0.0]})
+    e.connect("box", "field", "turned", "field")
+    box, turned = (live_field(k, e.field(k), True) for k in ("box", "turned"))
+    R = np.eye(4)
+    R[:3, :3] = _rot([160.0, 40.0, 0.0])
+    room.overlay_display = None
+    room.camera.target = np.zeros(3)
+    room.set_shading(shading)
+    room.overlay_field = turned
+    want = room.render_to_image(W, H)
+    draw = Raster.field
+    room.overlay_field = box
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(Raster, "field", lambda self, live, **k: draw(self, live, **{**k, "places": [R]}))
+        got = room.render_to_image(W, H)
+    a, b = (_pixels(q) for q in (want, got))
+    off, step = np.abs(a - b).max(-1), np.abs(np.diff(a.sum(-1), axis=1, append=0)) + np.abs(np.diff(a.sum(-1), axis=0, append=0))
+    edge = step[1:-1, 1:-1] > 90
+    assert edge.sum() > 100 and off[1:-1, 1:-1][edge].mean() < 4.5  # 3.3; 6.2 when an edge is lit as if its copy were not turned
 
 
 def test_a_live_window_draws_heavy_shadows_over_several_frames(room, monkeypatch):

@@ -45,7 +45,6 @@ def _drop():
 
 
 def test_a_cotton_sheet_dropped_on_water_lands_on_it_and_leaves_it_calm(vulkan):
-    pytest.importorskip("newton")
     p, v = _drop()
     assert 0.17 < p[:, 2].mean() < 0.21  # on the surface (0.2 m, within about a cell)
     assert np.abs(v).mean() < 0.02  # a 6 g sheet barely stirs 32 kg of water

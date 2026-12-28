@@ -78,8 +78,8 @@ other solvers as `MeshColliders` (`orrunfx.coupling.interfaces`). Coupling rules
 | --- | --- | --- |
 | `character -> liquid` | one_way | Water stays outside the skin and leaves it with its velocity, with friction |
 | `rigid -> character` | lagged | boxes land and rest on the skin: the character takes the boxes and hands back contact forces (springs and dampers at 26 points per box, Coulomb friction) |
-| `character -> cloth` | one_way | ZOZO gets the character's skin through the whole shot ahead of time (last key plus a second); VBD takes a character that holds still |
+| `character -> cloth` | one_way | cloth rests on the character's moving skin, handed over every substep |
 
 Characters are not pushed back yet (two-way, for straps that dent the skin, is later work). Tests:
 `tests/character/test_character_colliders.py` (a box resting on a level arm, water poured on it never
-inside the skin, cloth on a still arm with VBD, a scarf riding a moving arm with ZOZO).
+inside the skin, cloth on a still arm, a scarf riding a moving arm).

@@ -63,6 +63,7 @@ def test_raise_turns_to_the_erect_angle_about_the_follicle():
     assert np.allclose(Q[:, 0], P[:, 0])  # turned about the root
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_raised_quills_stand_up_by_physics():
     """Gate: a raised quill reaches its target within 2 degrees, under gravity."""
     e = _engine("quill", 200, {"raise": 1.0})
@@ -75,6 +76,7 @@ def test_raised_quills_stand_up_by_physics():
     assert target.mean() > 75.0
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_tendrils_curl_to_the_asked_curvature():
     """Gate: a tendril asked to curl reaches its target curvature within 10% (no gravity: 5e4 Pa tendrils
     cannot hold their own weight in air, like a real octopus arm)."""
@@ -86,6 +88,7 @@ def test_tendrils_curl_to_the_asked_curvature():
     assert abs(turning(P).mean() - target) / target < 0.10
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_feather_vanes_stay_flat_while_the_fibres_move():
     """Gate: vanes stay within 5 degrees of flat: the vane turns with the rachis and stays square to it."""
     e = _engine("feather", 100, {"wind": [4.0, 0.0, 0.0], "raise": 0.5})
@@ -100,6 +103,7 @@ def test_feather_vanes_stay_flat_while_the_fibres_move():
     assert np.abs(twist).max() < 1 - np.cos(np.radians(5.0))
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_animated_raise_keeps_the_simulation_going():
     e = _engine("quill", 60, {})
     e.set_keyframes("sim", "raise", [[0, 0.0, "linear"], [24, 1.0, "linear"]])

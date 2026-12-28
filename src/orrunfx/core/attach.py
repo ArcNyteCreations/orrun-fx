@@ -476,16 +476,25 @@ def _character(c, joint: str, t: float) -> np.ndarray:
             i = joint_number(lim, joint)
         except (ImportError, OSError, ValueError, KeyError):
             i = None  # its package is not there: the whole body
-        if i is not None and c.rig and (c.rig.get("breath") or CO.works(c)):  # what is held goes with the breath and the constraints
-            from ..character.core.skinning import world_from_spec
-            from ..solvers.character import load_character, worn_pose_at
-
-            return rigid(at) @ np.asarray(root_matrix(root_at(c, t)), float) @ world_from_spec(load_character(c), worn_pose_at(c, t))[i]
+        moved = bool(c.rig) and (c.rig.get("breath") or CO.works(c))  # by the breath or the constraints
+        if i is not None and (moved or c.arm_room or c.armor and c.armor.get("arms_out", True)):
+            return _worn_joint(c, str(lim.sk.joints[i]), t)
         if i is not None:
             tr = CM.sample(c, [t * float(c.fps)], lim)
             return rigid(np.asarray(tr.joints[0, i], float) + at, np.asarray(tr.turns[0, i], float))
     M = np.asarray(root_matrix(root_at(c, t)), float).copy()
     M[:3, 3] += at
+    return M
+
+
+def _worn_joint(c, joint: str, t: float) -> np.ndarray:
+    """A joint as it is drawn: with the breath, the constraints, and arms that armor or thick clothes hold out."""
+    from ..character.core.skinning import world_from_spec
+    from ..solvers.character import load_character, root_at, root_matrix, worn_pose_at
+
+    ch = load_character(c)
+    M = np.asarray(root_matrix(root_at(c, t)), float) @ np.asarray(world_from_spec(ch, worn_pose_at(c, t)), float)[[str(n) for n in ch.skeleton.joints].index(joint)]
+    M[:3, 3] += np.asarray(c.position, float)
     return M
 
 

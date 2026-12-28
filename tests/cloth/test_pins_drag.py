@@ -13,9 +13,8 @@ from orrunfx.scene.scene import Attachment, Garment, Panel, Scene, Tack
 SQ = [(0.0, 0.0), (0.2, 0.0), (0.2, 0.2), (0.0, 0.2)]
 
 
-def hung(att, backend="vbd"):
+def hung(att):
     s = Scene()
-    s.settings.cloth_backend = backend
     s.garments.append(Garment("g", [Panel("p", SQ, position=(0, 0, 1.0), rotation=(90, 0, 0))], [], resolution=0.02))
     s.attachments += att
     return s
@@ -61,6 +60,7 @@ def test_a_tack_between_two_inner_points_pairs_them():
     assert abs(gm.rest[a][0] - 0.05) < 0.015 and abs(gm.rest[b][0] - 0.15) < 0.015
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_an_inner_point_can_be_pinned():
     x = run(hung([Attachment("g", "p@0.10,0.10", "world")]), 12)
     start = run(hung([Attachment("g", "p@0.10,0.10", "world")]), 1)[0]
@@ -83,47 +83,21 @@ CORNERS = [Attachment("g", "p:2:0", "world"), Attachment("g", "p:2:-1", "world")
 DRAG = Attachment("g", "p@0.10,0.05", "world", path=[(0.25, 0.1, 0.0, 1.05), (0.75, 0.1, 0.3, 1.05)])
 
 
-def _check_release(backend):
-    x = run(hung([Attachment("g", "p:2:0", "world", release=0.5), Attachment("g", "p:2:-1", "world", release=0.5)], backend), 24)
+@pytest.mark.usefixtures("vulkan")
+def test_a_pin_lets_go():
+    x = run(hung([Attachment("g", "p:2:0", "world", release=0.5), Attachment("g", "p:2:-1", "world", release=0.5)]), 24)
     assert x[9][:, 2].mean() > 1.09  # held until 0.5 s
     assert x[23][:, 2].mean() < 0.5  # then falls free
 
 
-def _check_drag(backend):
-    x = run(hung([*CORNERS, DRAG], backend), 24)
+@pytest.mark.usefixtures("vulkan")
+def test_a_drag_follows_its_path():
+    x = run(hung([*CORNERS, DRAG]), 24)
     assert x[4][:, 1].max() < 1e-3  # untouched before the drag starts at 0.25 s
     assert abs(x[23][:, 1].max() - 0.3) < 0.01  # pulled 30 cm sideways by 0.75 s and held there
 
 
-def test_vbd_pin_lets_go():
-    _check_release("vbd")
-
-
-def test_vbd_drag_follows_its_path():
-    _check_drag("vbd")
-
-
-def zozo():
-    from orrunfx.solvers import cloth_zozo as Z
-
-    if not Z.available()[0]:
-        pytest.skip("ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
-
-
-@pytest.mark.zozo
-@pytest.mark.slow
-def test_zozo_pin_lets_go():
-    zozo()
-    _check_release("zozo")
-
-
-@pytest.mark.zozo
-@pytest.mark.slow
-def test_zozo_drag_follows_its_path():
-    zozo()
-    _check_drag("zozo")
-
-
+@pytest.mark.usefixtures("vulkan")
 def test_drag_command_resimulates_to_the_current_frame():
     from orrunfx.core.commands import CommandError, Engine
 
@@ -166,3 +140,41 @@ def test_a_fold_angle_can_run_from_one_value_to_another():
     assert np.allclose(same, folded_rest(m.uv, [(0.1, 0.0, 0.1, 0.2, 40.0, 40.0)]))
     with pytest.raises(ValueError):
         mesh_panel(SQ, 0.02, folds=[(0.1, 0.0, 0.1, 0.2)])
+
+
+# -- springs and second drags -------------------------------------------------------------------
+@pytest.mark.usefixtures("vulkan")
+def test_a_second_drag_takes_the_point_over_and_a_replay_is_the_same():
+    """Two drags of one point, the first let go as the second starts; then the same shot again from the start."""
+    first = Attachment("g", "p@0.10,0.05", "world", path=[(0.1, 0.1, 0.0, 1.05), (0.4, 0.1, 0.2, 1.05)], release=0.5)
+    then = Attachment("g", "p@0.10,0.05", "world", path=[(0.5, 0.1, 0.2, 1.05), (0.9, 0.1, -0.1, 1.05)])
+    sim = Simulation(hung([*CORNERS, first, then]))
+    try:
+        c = sim.solvers["cloth"]
+
+        def shot():
+            out = []
+            for _ in range(24):
+                sim.step()
+                out.append(c.positions("g").copy())
+            return np.array(out)
+
+        x = shot()
+        i = int(np.argmin(np.linalg.norm(x[0] - [0.1, 0.0, 1.05], axis=1)))
+        assert abs(x[10][i, 1] - 0.2) < 0.005 and abs(x[23][i, 1] + 0.1) < 0.005
+        sim.reset()
+        assert np.abs(shot() - x).max() < 1e-6
+    finally:
+        sim.close()
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_springy_pin_stretches_by_the_weight_it_carries():
+    from orrunfx.cloth.materials import of_panel
+
+    k = 40.0
+    x = run(hung([Attachment("g", "p:2:0", "world", stiffness=k), Attachment("g", "p:2:-1", "world", stiffness=k)]), 72)
+    weight = of_panel(Panel("p", SQ)).areal_density * 0.04 * 9.81
+    corners = [int(np.argmin(np.linalg.norm(x[0] - [u, 0.0, 1.2], axis=1))) for u in (0.0, 0.2)]
+    drop = 1.2 - x[-1][corners, 2].mean()
+    assert drop == pytest.approx(weight / (2 * k), rel=0.15)

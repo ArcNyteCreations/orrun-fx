@@ -2,12 +2,11 @@
 """Phase-2 gate: the cryo pod crash (orrunfx/gates/pod_crash.py), as a coupling regression test.
 
 Pass 1 (hull and cryo liquid: rigid bodies and SPH through the coupler) runs on every CI job at a coarse
-liquid spacing. Pass 2 (the pilot's suit and straps on ZOZO, debris as colliders) is long even when coarse,
-so it runs with --nightly where ZOZO is installed; the gate workflow (pod-crash-gate.yml) runs it in full.
+liquid spacing. Pass 2 (the pilot's suit and straps, debris as colliders) is long even when coarse,
+so it runs with --nightly; the gate workflow (pod-crash-gate.yml) runs it in full.
 """
 
 import json
-import os
 
 import numpy as np
 import pytest
@@ -129,16 +128,8 @@ def test_the_pilot_shot_reads_back_as_a_moving_body(tmp_path):
         assert b.frames[k] == pytest.approx((pts - tl.c_body) @ r.T + c, abs=2e-5)
 
 
-HAVE_ZOZO = False
-if os.environ.get("ORRUNFX_ZOZO_ROOT"):
-    from orrunfx.solvers import cloth_zozo as Z
-
-    HAVE_ZOZO = Z.available()[0]
-
-
 @pytest.mark.nightly
-@pytest.mark.zozo
-@pytest.mark.skipif(not HAVE_ZOZO, reason="ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
+@pytest.mark.usefixtures("vulkan")
 def test_whole_gate_coarse(tmp_path):
     pytest.importorskip("pxr")
     shot = P.Shot(seconds=1.0, spacing=0.03, resolution=0.06)

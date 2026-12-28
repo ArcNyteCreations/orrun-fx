@@ -74,7 +74,7 @@ from PySide6.QtWidgets import (
 from .. import __version__, lengths
 from ..anim import keys as _K
 from ..cloth import tools as CT
-from ..cloth.commands import PATTERN_COMMANDS
+from ..cloth.commands import KEEPS_FRAMES, PATTERN_COMMANDS
 from ..cloth.materials import library as fabric_library
 from ..core import animation as A
 from ..core import attach as AT
@@ -107,6 +107,7 @@ from ..character.acting_commands import ACT_EDITS
 from ..character.anim_tools import REST, TOOL_COMMANDS, TOOL_READS
 from ..character.control_commands import CONTROL_COMMANDS, CONTROL_READS
 from ..character.skin_commands import SKIN_EDITS, SKIN_READS
+from ..assembly.commands import PARTS_COMMANDS, PARTS_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..rig.part_commands import RIG_PART_COMMANDS
 from ..vehicle.commands import VEHICLE_COMMANDS, VEHICLE_READS
@@ -241,7 +242,7 @@ WORKSPACES = tuple(w.name for w in WS.WORKSPACES)  # table and docs: workspaces.
 # Panels each workspace shows until the user rearranges it (then their layout is kept).
 WORKSPACE_DOCKS = {w.name: w.docks for w in WS.enabled()}
 # character creation commands of the shared character core (docs/WORKSPACES.md "Creating characters")
-PATTERN_READS = ("describe_pattern", "pattern_image", "list_stitch_styles", "list_fastener_styles", "arrangement_points")
+PATTERN_READS = ("describe_pattern", "pattern_image", "list_stitch_styles", "list_fastener_styles", "arrangement_points", "list_body_guides", "list_closures")
 AUTO_SEW_MIN = 0.1  # the Auto sew button sews suggestions at least this sure (agents pick their own min_score)
 SCENE_FILES = " ".join(f"*{e}" for e in SCENE_READS)  # what the import dialogs show
 CREATE_READS = ("character_sliders", "character_presets", "character_tiers", *SKIN_READS)
@@ -868,8 +869,6 @@ class MainWindow(QMainWindow):
         self.engine.renders_folder = lambda: self._folder("paths.renders")  # render_final's relative outputs
         # an edit that breaks a node is kept: the node turns red with the reason (node networks N2, Houdini's way)
         self.engine.keep_broken_edits = True
-        # the live view is a preview: "auto" may run soft garments on the fast NeDO cloth backend (bakes never do)
-        self.engine.preview = True
         self.autosave_path: Path | None = None  # this session's crash-recovery file (start_autosave)
         self.recovered_from: str | None = None  # the recovered .orrun the open scene came from, if any
         self.end_frame = end_frame
@@ -1018,6 +1017,10 @@ class MainWindow(QMainWindow):
 
         self.village_mode = VillageMode(self)  # Village mode: single buildings picked, moved and changed in the shot
         self.village_mode.attach()
+        from .parts_mode import PartsMode
+
+        self.parts_mode = PartsMode(self)  # Parts mode: panels, bolts, ribs and hinges built on a hull
+        self.parts_mode.attach()
         from .crack_mode import CrackMode
 
         self.crack_mode = CrackMode(self)  # Crack mode: draw where a breakable breaks
@@ -2695,7 +2698,7 @@ class MainWindow(QMainWindow):
         chars = {n: c["mesh"]["points"] for n, c in self.viewport.characters().items() if c.get("mesh")}
         try:
             pts, _, _ = A.body_points(self.engine.scene, None, chars)
-            return A.arrangement_points(A.regions(pts)) if len(pts) else []
+            return A.arrangement_points(A.regions(pts)) + A.guide_points(self.engine.scene) if len(pts) else []
         except Exception:  # noqa: BLE001 - a body that cannot be read offers no points
             return []
 
@@ -2704,7 +2707,25 @@ class MainWindow(QMainWindow):
         if on and not pts:
             self.notice("No body to place panels on: add a character, a mesh collider or animated boxes")
         self.viewport.arrange_points = pts
+        self.viewport.arrange_body = self._resting_bodies() if on else ()
         self.viewport.update()
+
+    def _resting_bodies(self) -> Any:
+        """Lines round each person who is posed: their patterns are placed around them as they stand at rest."""
+        import numpy as np
+
+        from ..cloth import arrange as A
+        from ..cloth.worn import first_pose
+
+        out = [np.zeros((0, 2, 3))]
+        for c in self.engine.scene.characters:
+            try:
+                body = A.rest_body(c) if first_pose(c) else None
+            except Exception:  # noqa: BLE001 - a body that cannot be read shows no lines
+                continue
+            if body is not None:
+                out += A.outline(*body)
+        return np.concatenate(out)
 
     def _place_panel(self, point: str) -> None:
         g, panel = self.pattern.garment, self.pattern.selected_panel
@@ -2716,8 +2737,11 @@ class MainWindow(QMainWindow):
     def _fill_place_menu(self) -> None:
         from ..cloth.arrange import REGION_LABELS
 
+        from .body_guides import add_guide_actions
+
         menu = self.pattern_place_menu
         menu.clear()
+        add_guide_actions(self, menu)
         pts = self._arrange_points()
         if not pts:
             menu.addAction("No Body in the Scene").setEnabled(False)
@@ -2789,7 +2813,7 @@ class MainWindow(QMainWindow):
         self._fill_pattern_size()
         self._on_pattern_panel(self.pattern.garment or "", self.pattern.selected_panel or "")
         if self.pattern_place.isChecked():  # the body may have moved or changed
-            self.viewport.arrange_points = self._arrange_points()
+            self._show_arrange_points(True)
 
     def _build_viewport_area(self) -> QWidget:
         area = Area("view3d", "Viewport")
@@ -2860,7 +2884,7 @@ class MainWindow(QMainWindow):
         # Slot (width, depth) and Draw Cut (shape, mode, cut_depth, grid, sides, corner_radius, inset_width), metres
         self.field_tool_settings = {"width": 0.01, "depth": 0.01, "shape": "box", "mode": "cut", "cut_depth": 0.02,
                                     "grid": 0.0, "sides": 6, "corner_radius": 0.0, "inset_width": 0.0015,
-                                    "plug": "bolt", "plug_size": 0.05, "panel_width": 0.002, "panel_depth": 0.002,
+                                    "plug": "vent", "plug_size": 0.05, "panel_width": 0.002, "panel_depth": 0.002,
                                     "panel_loop": False, "bevel_mode": "round"}
         self.shape_view: dict[str, tuple[set, str | None]] = {}  # field node -> (hidden shapes, solo shape)
         self.viewport.on_move = self._on_move
@@ -3268,6 +3292,9 @@ class MainWindow(QMainWindow):
 
     def toggle_local_view(self) -> None:
         """Numpad /: only what is selected, and back. It is the view's own: the scene, its undo steps and its file stay as they are."""
+        if self.parts_mode.active:  # the parts inside the assembly
+            self.parts_mode.toggle_only()
+            return
         keep, v = set(self.ops.several()), self.viewport
         if v.away:
             self._local_view(frozenset())
@@ -4424,6 +4451,8 @@ class MainWindow(QMainWindow):
         """A long command's progress (bake): the status names the frame, the timeline bar fills."""
         if name in FLESH_COMMANDS and getattr(self, "flesh_panel", None) is not None:
             self.flesh_panel.progress(name, message)
+        if name == "fit_outfit":
+            self.person_panel.progress(done, message)
         if name == "terrain_start":
             self._fetching_land = True
             self.terrain_panel.working(done, total, message)
@@ -5873,6 +5902,7 @@ class MainWindow(QMainWindow):
             *[Entry(label, "Action", lambda k=k: self.bevel_every_edge(k), hint=hp) for k, label, hp in (
                 ("chamfer", "Bevel every edge: flat", "A flat, sharp-rimmed bevel on every outside edge of the shown field"),
                 ("round", "Bevel every edge: round", "Rounds every outside edge of the shown field"),
+                ("chamfer_corners", "Bevel every corner point: flat", "Cuts only the points where edges meet; the edges stay sharp"),
                 ("chamfer_inside", "Bevel every inside corner: flat", "A flat bevel in every inside corner"),
                 ("fillet", "Bevel every inside corner: round", "A round fillet in every inside corner"))],
             Entry("Panel line: loop round the part" if not self.field_tool_settings["panel_loop"]
@@ -6583,7 +6613,7 @@ class MainWindow(QMainWindow):
             self.notice("  ·  ".join([said, *result.get("warnings", [])]), 8000)
             if result.get("garment"):
                 self.pattern.set_garment(result["garment"])
-        if name in PATTERN_COMMANDS and name not in PATTERN_READS and not (
+        if name in PATTERN_COMMANDS and name not in PATTERN_READS and name not in KEEPS_FRAMES and not (
                 name == "auto_sew" and isinstance(result, dict) and not result.get("added")):
             self._clear_cache()  # the old frames show the old pattern; the 3D view shows the new start until simulated
         if name == "save_scene":
@@ -6719,6 +6749,13 @@ class MainWindow(QMainWindow):
             self.village_mode.on_done(name, result)
         if name in ("crack_along", "undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
             self.crack_mode.on_done(name, result)
+        if name in PARTS_COMMANDS and name not in PARTS_READS:
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            self._scene_changed(self.slider.value())
+        if name in PARTS_COMMANDS or name in ("undo", "redo", "set_node_param", "delete_node", "connect", "disconnect", "load_scene", "new_scene"):
+            self.parts_mode.on_done(name, result)
         if name in PLANT_COMMANDS and name not in PLANT_READS or name in VILLAGE_COMMANDS and name not in VILLAGE_READS:  # plants, villages, own maps and what was drawn on the land
             self._refresh_scene()
             self._update_undo_buttons()
@@ -6920,6 +6957,8 @@ class MainWindow(QMainWindow):
             self.plant_mode.on_failed(message)
         if message.startswith("building_change:"):
             self.village_mode.on_failed(message)
+        if message.split(":", 1)[0] in PARTS_COMMANDS:
+            self.parts_mode.on_failed(message)
         if message.startswith("crack_along:"):
             self.crack_mode.on_failed(message)
         if message.startswith("terrain_start:"):
@@ -8910,6 +8949,9 @@ class MainWindow(QMainWindow):
             self.params_layout.addWidget(look_panel.panel(self, name, look_panel.KINDS[kind]))
         if kind == "garment" and any(g.name == name and g.panels for g in self.engine.scene.garments):
             self.params_layout.addWidget(fabric_panel.panel(self, name))
+            self.params_layout.addWidget(fabric_panel.finish_panel(self, name))
+            if (closures := fabric_panel.closures_panel(self, name)) is not None:
+                self.params_layout.addWidget(closures)
 
     def _fill_scene_props(self) -> None:
         s = self.engine.scene.settings
@@ -11131,6 +11173,9 @@ class MainWindow(QMainWindow):
             from .plant_draw import PlantBox
 
             self.plant_mode.panel = PlantBox(self.viewport, self.plant_mode, self.stage)
+            from .parts_box import PartsBox
+
+            self.parts_mode.panel = PartsBox(self.viewport, self.parts_mode, self.stage)
             from .village_mode import VillageBox
 
             self.village_mode.panel = VillageBox(self.viewport, self.village_mode, self.stage)
@@ -11140,7 +11185,7 @@ class MainWindow(QMainWindow):
 
             self.paint_mode.panel = PaintPanel(self.viewport, self.paint_mode, self.stage)
             for box in (self.edit_panel, self.sculpt_panel, self.rig_panel, self.curve_mode.panel, self.retopo_mode.panel,
-                        self.paint_mode.panel, self.land_mode.panel, self.plant_mode.panel, self.village_mode.panel):  # a mode's settings are the sidebar's Tool page, never a card on the shot
+                        self.paint_mode.panel, self.land_mode.panel, self.plant_mode.panel, self.village_mode.panel, self.parts_mode.panel):  # a mode's settings are the sidebar's Tool page, never a card on the shot
                 self.stage.sidebar.adopt(box)
             self.stage.on_mode = self.edit_mode.set_mode
             self.viewport.on_hover = self._stage_hover
@@ -12001,6 +12046,7 @@ class MainWindow(QMainWindow):
             self.head_window.results.close()
         if self.hand_window is not None:
             self.hand_window.results.close()
+        self.parts_mode.shutdown()
         self.rig.shutdown()  # the Pose tool's live skin thread: no mesh may land on a closed window (issue 388)
         self.save_settings()
         self.prefs_link.closing()

@@ -181,6 +181,8 @@ def gather(engine) -> dict[str, dict]:
     solver = sim.solvers.get("character") if sim is not None else None
     previews = getattr(engine, "character_preview", None) or {}
     skins = _skins(engine)
+    from ..cloth import tuck
+
     for c in getattr(scene, "characters", []) or []:
         entry = {"mesh": None, "source": "core"}
         if c.name in previews:  # a creator slider being dragged: the grown skeleton's preview, drawn at once
@@ -192,6 +194,7 @@ def gather(engine) -> dict[str, dict]:
         if solver is not None:
             try:
                 pts, _ = solver.skin_mesh(c.name)
+                pts = tuck.drawn(sim, c.name, np.asarray(pts))
                 faces = solver.skin_faces(c.name)
                 if faces is not None:
                     entry["mesh"] = {"points": np.asarray(pts, np.float32),

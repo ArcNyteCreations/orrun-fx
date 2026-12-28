@@ -150,8 +150,8 @@ def _check(op: dict, i: int) -> None:
             raise FieldError(f"op {i + 1}: segments must be a whole number from 0 (exact) to {MAX_SEGMENTS}")
         if not 0.0 <= float(op.get("shape", 0.5)) <= 1.0:
             raise FieldError(f"op {i + 1}: profile shape must be from 0 to 1")
-    if kind == "inset" and not float(op.get("thickness", 0.0)) >= 0:
-        raise FieldError(f"op {i + 1}: inset thickness must be 0 or more")
+    if kind == "inset" and not _num(op.get("thickness", 0.0)):
+        raise FieldError(f"op {i + 1}: inset thickness must be a number of metres (below 0: outwards)")
     if kind == "loopcut":
         c = op.get("count", 1)
         if not (isinstance(c, int) and not isinstance(c, bool) and 1 <= c <= 64):
@@ -504,6 +504,8 @@ def _grow_on_face(w: _Work, feat: F.Feature, opid: str, depth: float, inset: flo
     """Extrude (inset 0) or inset-and-extrude a flat face: a new box or cylinder in the face's own frame,
     joined on top (out) or cut in (``depth`` < 0). ``depth`` 0 makes the inset face itself, ready to pull."""
     ref = feat.refs[0]
+    if inset < 0 and depth < 0:
+        raise OpError("an inset that goes outwards can only be raised, not pushed in")
     if not feat.info.get("flat"):
         raise NeedsCage(f"{feat.name} is curved: extruding it {CAGE_ONLY}")
     if ref.get("inside"):

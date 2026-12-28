@@ -292,8 +292,7 @@ tests/core/test_field_collider.py).
 - A **Field Collider** scene object (Simulate > Use Field As Collider on the selected field node, or the command
   `field_collider(node, part, cell, thickness, friction, temperature, position)`) names a graph node (and
   optionally one Field Material part). Liquid, smoke and cloth collide with it by default (rules field -> liquid,
-  gas, cloth, one way, unless the scene sets its own); cloth then uses the VBD backend (ZOZO does not read
-  fields yet). It is placed by `position`/`rotation` or animated by `keys` like an animated box.
+  gas, cloth, one way, unless the scene sets its own). It is placed by `position`/`rotation` or animated by `keys` like an animated box.
 - The part's signed distance is sampled once into a sparse NanoVDB volume (`wp.Volume`, 8^3-voxel tiles: a
   band of `max(3 cells, 2 x thickness)` round the surface plus every tile inside; default cell = longest side /
   256), filled on the device by the recipe's compiled program, or from the CPU recipe in fixed 2x2x2-tile groups
@@ -312,7 +311,7 @@ tests/core/test_field_collider.py).
   more than half the 4 mm skin; a 6 cm bullet hole that appears at frame 6 lets the
   water through: frame 6 is simulated with it open (one local refill, no full resample); 4 mm cells on a 200-hole plate
   read the exact distance to a quarter cell at 98% of band points (within a cell at the sharp rims).
-- Not yet: rigid bodies against fields (the Newton solver needs an SDF shape: next), ZOZO cloth, welds from the
+- Not yet: rigid bodies against fields (next), welds from the
   simulation's own contacts, field moulds that warm up (their temperature is fixed).
 
 **FS5 (built): inner structure** (`fields/inside.py`, node **Field Inside**, tests/core/test_field_inside.py,
@@ -523,7 +522,7 @@ live number, so there is nothing to repair. The scope:
 - **Bevel every edge** (built): Ctrl K, or `field_bevel_all`. A Field Filter with flat or round bevels on every outside
   edge or inside corner. The flat ones are kept as planes, so their rims are sharp (`fields/bevels.py`).
 - **Plugs** (built): `field_plug`, `field_plugs` and the Plug tool. Click a face to drop a detail part from
-  the library (vent, bolt, rivet, hole, panel, handle). It is sized in metres, lined up with the face and
+  the library (vent, panel, handle; bolts that cut their own holes are in the Parts workspace). It is sized in metres, lined up with the face and
   snapped to the grid, and its parts become ordinary shape nodes joined to or cut from the part.
 - **Mirror, array, radial** (built): `field_repeat` inserts the existing Field Mirror, Array or Radial node
   after the shown part (Ctrl K).
@@ -598,6 +597,11 @@ already live in the crumple solver's mesh), hits on wood weakening its glue, cha
 
 The AI is an optional helper throughout: every node and parameter works from the UI alone, and agents use the
 same nodes through `create_node` and `set_node_param`.
+
+## Hard surface by parts
+
+Panels with a thickness, set gaps, bolts that cut their own holes, ribs and hinges have their own workspace: [PARTS.md](PARTS.md).
+The bolt, rivet and hole plugs are gone; vents, handles and the other plugs stay.
 
 ## Seams, deforms and filters (modeling build, 2026-12-21)
 

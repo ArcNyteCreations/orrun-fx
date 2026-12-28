@@ -24,5 +24,5 @@ An edit keeps the frames before the first frame it changes (`core/simcache.py`).
 COMMIT record of the newest checkpoint before that frame (`truncate_after`; duplicate frames from an earlier carry-on
 are cut too), and the run carries on from that checkpoint. The checkpoint holds only sim state: tables built from the
 scene are rebuilt, and a META record `build` holds their digests so an edit can tell which ones it changed. An edit at
-frame 0, a different scene, or a cache with no checkpoint before the edit (ZOZO and NeDO cloth write none) starts
+frame 0, a different scene, or a cache with no checkpoint before the edit starts
 over; a bake says which in `resim_from` and `resim_reason`. The layout of the file does not change.

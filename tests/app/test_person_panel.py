@@ -407,3 +407,109 @@ def test_mesh_objects_that_are_not_displayed_are_under_the_mouse_too(empty):
     v.overlay_effects = (OverlayMesh(points=pts, tris=np.array([[0, 1, 2]]), label="chair"),)
     at, name = v.thing_at(pos)
     assert name == "chair" and np.allclose(at, mid, atol=1e-6)
+
+
+def test_describe_outfit_cuts_then_fits(page, monkeypatch, tmp_path):
+    from orrunfx.cloth import worn as W
+
+    def run(s, seconds, tell, still_after=None):  # stands in for the solver
+        from orrunfx.cloth.pattern import build_garment
+
+        tell(0.5)
+        return {g.name: W._pack(build_garment(g.panels, g.seams, g.resolution, g.tacks, g.fasteners).positions) for g in s.garments}, {}
+
+    monkeypatch.setattr(W, "_run", run)
+    w, p = page, page.person_panel
+    p.tabs.setCurrentIndex(1)
+    assert not p.describe_btn.isEnabled() and not p.refit_btn.isVisible() and "Nothing sewn" in p.sewn_note.text()
+    p.words.setText("a wool tunic with long sleeves and a crown")
+    p.describe_btn.click()
+    assert p.busy == "dress"
+    go(w)
+    assert [x["state"] for x in w.engine.list_worn()] == ["fitted"] and not p.busy
+    assert "top" in p.sewn_note.text() and "fitted" in p.sewn_note.text()
+    assert not p.stop_btn.isVisible() and p.refit_btn.isVisible()
+    p.refit_btn.click()
+    assert p.stop_btn.isVisible()
+    p.stop_btn.click()
+    go(w)
+    # kept in a file, and put on again
+    from PySide6.QtWidgets import QFileDialog
+
+    f = tmp_path / "tunic.outfit.json"
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *_a: (str(f).removesuffix(".outfit.json"), ""))
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *_a: (str(f), ""))
+    p.save_outfit_btn.click()
+    go(w)
+    assert f.exists()
+    p.strip_btn.click()
+    go(w)
+    assert w.engine.list_worn() == [] and not w.engine.scene.garments and not p.strip_btn.isVisible()
+    p.fetch_btn.click()
+    go(w)
+    assert [x["state"] for x in w.engine.list_worn()] == ["fitted"] and p.save_outfit_btn.isVisible()
+
+
+def test_closures_panel_opens_a_zipper(page):
+    from PySide6.QtWidgets import QCheckBox, QComboBox
+
+    from orrunfx.app.fabric_panel import closures_panel, finish_panel
+
+    w = page
+    w.engine.dress("a zipped canvas jacket", name="kit")
+    g = w.engine.scene.garments[0]
+    box = closures_panel(w, g.name)
+    next(t for t in box.findChildren(QCheckBox) if t.text() == "Opens").setChecked(True)
+    go(w)
+    g = w.engine.scene.garments[0]
+    assert g.closures[0]["opens"] == [1.0, 2.0] and len(w.engine.scene.snaps) > 3
+    trims = finish_panel(w, g.name)
+    tape = next(c for c in trims.findChildren(QComboBox) if c.accessibleName() == "Binding")
+    tape.setCurrentIndex(tape.findData("leather"))
+    tape.activated.emit(tape.currentIndex())
+    go(w)
+    assert w.engine.scene.garments[0].bindings
+
+
+def test_body_guide_dialog_and_menu(page):
+    from PySide6.QtWidgets import QMenu
+
+    from orrunfx.app.body_guides import GuideDialog, add_guide_actions, joint_words
+
+    w = page
+    assert joint_words("l_lowarm") == "Left lowarm" and joint_words("c_neck") == "Neck"
+    joints = w.engine.list_body_guides("Man")["joints"]
+    d = GuideDialog(w, "Man", joints, {"Guide"})
+    v = d.values()
+    assert v["name"] == "Guide 2" and v["start"] == "l_lowarm" and v["radius"] == pytest.approx(0.06)
+    w.send("add_body_guide", **v)
+    go(w)
+    menu = QMenu()
+    add_guide_actions(w, menu)
+    assert menu.actions()[0].text() == "Add Body Guide..."
+    remove = menu.actions()[1].menu().actions()
+    assert [a.text() for a in remove] == ["Guide 2"]
+    w._show_arrange_points(True)
+    assert any(x["region"] == "Guide 2" for x in w.viewport.arrange_points)
+    remove[0].trigger()
+    go(w)
+    assert not w.engine.scene.body_guides
+
+
+def test_mail_shows_its_rings_instead_of_a_sheet(page):
+    from PySide6.QtWidgets import QCheckBox
+
+    from orrunfx.app.fabric_panel import finish_panel
+    from orrunfx.app.main_window import ScrubSpinBox
+
+    w = page
+    w.engine.dress("a mail shirt", name="kit")
+    g = w.engine.scene.garments[0]
+    box = finish_panel(w, g.name)
+    hole = next(s for s in box.findChildren(ScrubSpinBox) if s.accessibleName() == "Ring Size")
+    assert hole.value() == pytest.approx(8.0)
+    assert not next(t for t in box.findChildren(QCheckBox) if t.text() == "Solidify").isEnabled()
+    hole.setValue(10.0)
+    hole.editingFinished.emit()
+    go(w)
+    assert w.engine.scene.garments[0].rings["inner"] == pytest.approx(0.010)

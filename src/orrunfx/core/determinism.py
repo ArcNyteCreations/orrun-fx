@@ -20,7 +20,7 @@ import warp as wp
 # options are fixed per module, so each is set; tests/core/test_determinism.py fails when one is missing (#365:
 # the hair's were, so even repeatable runs of hair under cloth varied on CUDA).
 SOLVER_MODULES = (
-    "orrunfx.solvers.cloth_vbd",
+    "orrunfx.solvers.cloth_scene",
     "orrunfx.solvers.character",
     "orrunfx.coupling.coupler",
     "orrunfx.destruction.crumple",
@@ -29,10 +29,6 @@ SOLVER_MODULES = (
     "orrunfx.audio.modal.crumple",
     "orrunfx.audio.modal.synth",
 )
-
-# Newton's solvers take Warp's default when they are imported and keep it, so after a fast scene the next repeatable
-# one in the same session still ran some of their kernels fast, and varied on CUDA.
-NEWTON_SOLVERS = "newton._src.solvers."
 
 _repeatable = True
 
@@ -49,7 +45,7 @@ def use(repeatable: bool) -> None:
     m = mode()
     wp.config.deterministic = m
     for name, module in list(sys.modules.items()):
-        if module is not None and (name in SOLVER_MODULES or name.startswith(NEWTON_SOLVERS)):
+        if module is not None and name in SOLVER_MODULES:
             if wp.get_module_options(module)["deterministic"] != m:
                 wp.set_module_options({"deterministic": m}, module=module)
 

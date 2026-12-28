@@ -1231,7 +1231,11 @@ def a_benches(r, w):
             p.new_name.setText(r.choice(["", "Bo", "Person 1", "é" * 40]))
         elif k < 0.4 and p.outfits.count():
             p.outfits.itemClicked.emit(p.outfits.item(r.randrange(p.outfits.count())))
-        elif k < 0.48 and p.armors.count():
+        elif k < 0.47:  # a sewn outfit: cut, stopped, taken off (the sewing itself takes minutes without a graphics card)
+            p.words.setText(r.choice(["", "a wool tunic", "zzz"]))
+            r.choice([p.describe_btn, p.refit_btn, p.strip_btn]).click()
+            p.stop_btn.click()
+        elif k < 0.52 and p.armors.count():
             if r.random() < 0.5:
                 p.armors.itemClicked.emit(p.armors.item(r.randrange(p.armors.count())))
             elif p.person() is not None and p.person().armor:
@@ -2446,6 +2450,48 @@ def a_land_draw(r, w):
             return
 
 
+def a_parts(r, w):
+    """The Parts workspace: on a small hull, panels, cuts, bolts, ribs and hinges drawn anywhere, settings, every button, pulling
+    apart, keys and undo, while the rest of the app goes on."""
+    from orrunfx.app.parts_mode import TOOLS
+
+    m, vp = w.parts_mode, w.viewport
+    if not m.active:
+        if "mk_hull" not in w.engine.scene.graph["nodes"]:
+            w._graph_edit("create_node", type="field_box", name="mk_hull", params={"size": [1.0, 0.8, 0.4]})
+            return
+        w.pick_node("mk_hull")
+        w._stage_verb("Parts")
+        return
+    step = r.choice(["tool", "drag", "drag", "drag", "click", "click", "key", "typed", "button", "button", "number", "apart", "undo", "leave"])
+    q = QPoint(r.randrange(max(1, vp.width())), r.randrange(max(1, vp.height())))
+    mods = r.choice([Qt.NoModifier, Qt.NoModifier, Qt.ShiftModifier])
+    if step == "tool":
+        m.choose(r.choice(list(TOOLS)))
+    elif step in ("drag", "click"):
+        q1 = q + (QPoint(r.randint(-160, 160), r.randint(-160, 160)) if step == "drag" else QPoint(0, 0))
+        QTest.mousePress(vp, Qt.LeftButton, mods, q)
+        QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseMove, QPointF(q1), QPointF(vp.mapToGlobal(q1)), Qt.NoButton, Qt.LeftButton, mods))
+        QTest.mouseRelease(vp, Qt.LeftButton, mods, q1)
+    elif step == "key":
+        QTest.keyClick(vp, r.choice([Qt.Key_X, Qt.Key_A, Qt.Key_R, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Escape]))
+    elif step == "typed":
+        for k in r.choice([(Qt.Key_2, Qt.Key_0, Qt.Key_0, Qt.Key_Return), (Qt.Key_9, Qt.Key_X, Qt.Key_4, Qt.Key_Return), (Qt.Key_Period, Qt.Key_Backspace, Qt.Key_Return)]):
+            QTest.keyClick(vp, k)
+    elif step == "button":
+        some = [b for b in m.panel.buttons.values() if b.isVisible() and b.isEnabled()]
+        if some:
+            r.choice(some).click()
+    elif step == "number":
+        m.change({r.choice({"panel": ["t", "corner", "edge", "slope", "lift"], "rib": ["w", "depth"]}.get(m.settings_for(), ["length"])): r.choice([0.0, 0.002, 0.01, 0.2])})
+    elif step == "apart":
+        m.pull_apart(r.choice([0.0, 0.4, 1.0])) if r.random() < 0.6 else m.toggle_only()
+    elif step == "undo":
+        w.act_undo.trigger()
+    elif step == "leave" and r.random() < 0.5:
+        w.edit_mode.set_mode("object")
+
+
 def a_village(r, w):
     """Village mode: a small village, its buildings picked, dragged, turned, changed on the page and taken out, and undo."""
     g = w.engine.scene.graph
@@ -3323,6 +3369,7 @@ ACTIONS.append((a_story, 4))
 ACTIONS.append((a_late_results, 2))  # issue 388's pattern (own line: the list above changes often)
 ACTIONS.append((a_cameras, 4))  # Film cameras (docs/plans/film-camera.md)
 ACTIONS.append((a_library, 3))  # the Library (docs/plans/asset-browser.md)
+ACTIONS.append((a_parts, 3))  # the Parts workspace (docs/PARTS.md)
 ACTIONS.append((a_village, 2))  # Village mode (docs/VILLAGES.md)
 ACTIONS.append((a_several_objects, 4))  # Attach, group, select several (docs/ATTACH.md)
 ACTIONS.append((a_motion, 4))  # docs/plans/motion-cleanup.md
@@ -3668,6 +3715,25 @@ def test_cameras_mixed_with_everyday_steps(app, window, errors, seed):
         f = r.choices([a_cameras, a_undo_burst, a_timeline, a_click_viewport, a_drag_viewport, a_wheel, a_select], [8, 1, 2, 2, 2, 1, 1])[0]
         try:
             f(r, window)
+        except Exception:
+            errors.items.append(f"step {i} {f.__name__}:\n{traceback.format_exc()}")
+        pump(app, 0.0)
+        assert not errors.items, errors.items[0]
+    window.stop()
+    settle(app, window)
+    assert not errors.items, errors.items[0]
+
+
+@pytest.mark.parametrize("seed", [1, 2])
+def test_parts_mixed_with_everyday_steps(app, window, errors, seed):
+    r = random.Random(seed)
+    for i in range(25):
+        f = r.choices([a_parts, a_undo_burst, a_click_viewport, a_drag_viewport, a_wheel, a_select], [14, 1, 1, 1, 1, 1])[0]
+        try:
+            f(r, window)
+            if f is a_parts and r.random() < 0.6:
+                settle(app, window)
+                window.parts_mode.wait()
         except Exception:
             errors.items.append(f"step {i} {f.__name__}:\n{traceback.format_exc()}")
         pump(app, 0.0)

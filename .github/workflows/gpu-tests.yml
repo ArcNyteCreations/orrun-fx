@@ -360,24 +360,12 @@ jobs:
         if: env.FIRST_PART == 'true'
         run: |
           "$VPY" -m orrunfx.gate --device cuda:0
-      - name: ZOZO contact solver (native release for this machine)
+      - name: Cloth gates on the GPU
         # on the last part; on a PR only when the change reaches cloth or solver tests
-        if: env.LAST_PART == 'true' && (env.SELECTED == '' || contains(env.SELECTED, 'tests/cloth') || contains(env.SELECTED, 'tests/solvers') || contains(env.SELECTED, 'tests/coupling'))
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
+        if: env.LAST_PART == 'true' && (env.SELECTED == '' || contains(env.SELECTED, 'tests/cloth') || contains(env.SELECTED, 'tests/solid') || contains(env.SELECTED, 'tests/coupling'))
         run: |
-          "$VPY" -m pip install -q -e ".[zozo]"
-          ZROOT=$("$VPY" -m orrunfx.solvers.cloth_zozo install --dest "$RUNNER_TEMP/zozo" | tail -n1)
-          echo "ORRUNFX_ZOZO_ROOT=$ZROOT" >> "$GITHUB_ENV"
-          ORRUNFX_ZOZO_ROOT="$ZROOT" "$VPY" -m orrunfx.solvers.cloth_zozo check
-      - name: ZOZO tests and cloth gate on the GPU
-        if: env.LAST_PART == 'true' && (env.SELECTED == '' || contains(env.SELECTED, 'tests/cloth') || contains(env.SELECTED, 'tests/solvers') || contains(env.SELECTED, 'tests/coupling'))
-        env:
-          ORRUNFX_SHARD: ""  # this step's own suite runs whole, on this part only
-        run: |
-          "$VPY" -m pytest -q -m zozo tests/cloth tests/solvers  # ZOZO tests live here; tests/app needs Qt libs these jobs lack
-          "$VPY" -m orrunfx.cloth.gate --backend zozo
-          "$VPY" -m orrunfx.cloth.outfit_gate --backend zozo
+          "$VPY" -m orrunfx.cloth.gate
+          "$VPY" -m orrunfx.cloth.outfit_gate
       - name: Nightly extreme tests
         if: env.NIGHTLY == 'true'
         env:
@@ -423,32 +411,6 @@ jobs:
           mkdir -p "$ORRUNFX_LOOK_OUT"
           "$VPY" -m pytest -q --gpu -p no:cacheprovider -m look_still --reruns 1 --timeout=900 || [ $? = 5 ]
           ls "$ORRUNFX_LOOK_OUT"
-      - name: NeDO cloth previews (the nedo component in its own Python environment)
-        # Installs NeDO the way the app's setup window does (orrunfx-components: PyTorch cu128, Triton, the pinned
-        # NeDO tree) and runs its gates (-m nedo). The variables stay inside this step: exported for the whole job,
-        # "auto" in other steps' previews would switch their cloth to NeDO. On the PC the components folder (and uv's
-        # cache in it) is kept between runs, so PyTorch downloads once.
-        # after the other suites, and run whatever they did (always), so a failure here never skips them; on PRs only
-        # with the extra `nedo` label (it downloads PyTorch: about 4 GB on a fresh pod)
-        if: always() && env.FIRST_PART == 'true' && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'nedo'))
-        env:
-          ORRUNFX_SHARD: ""  # this step's own suite runs whole, on this part only
-          ORRUNFX_COMPONENTS_HOME: ${{ runner.tool_cache }}/orrunfx-components
-        run: |
-          "$VPY" -m pip install -q uv
-          export PATH="$(dirname "$VPY"):$PATH"
-          "$VPY" -m orrunfx.components.cli install nedo
-          while IFS='=' read -r k v; do
-            case "$k" in ORRUNFX_NEDO_*) export "$k=$v"; echo "$k=$v" ;; esac
-          done < <("$VPY" -m orrunfx.components.cli env | tr -d '\r')
-          "$VPY" -c "from orrunfx.solvers.cloth_nedo import available; ok, why = available(); print(why); assert ok"
-          "$VPY" -m pytest -q -s --gpu -p no:cacheprovider -m nedo --durations=10 --reruns 1 --timeout=900 \
-            tests/solvers tests/cloth tests/hair
-          if [ "$NIGHTLY" = "true" ]; then  # NeDO's hood gates, 4 more times each (CUDA results vary run to run)
-            for i in 1 2 3 4; do
-              "$VPY" -m pytest -q --gpu -p no:cacheprovider -m "nedo and gpu_repeat" --timeout=900 tests/hair
-            done
-          fi
       - name: AI agent exploratory tester
         if: env.NIGHTLY == 'true' && always()
         env:

@@ -238,6 +238,8 @@ class ViewportControls(ViewPanes):
     """Display toggles and camera views shared by the software and GPU viewports."""
 
     TOOLS = ("select", "move", "add", "groom", "field")
+    parts_look: Any = None  # Parts mode's: what is seen through, lifted off or swung open
+    parts_core: Any = None  # and the base shape behind the parts (a LiveField)
 
     if TYPE_CHECKING:  # set by the window or the widget class this mixes into
         scene: Any
@@ -381,6 +383,7 @@ class ViewportControls(ViewPanes):
         self.nav = dict(NAV)  # Preferences > Navigation (speeds are factors of the defaults)
         # arrangement points shown on the body (cloth.arrange): a click on one puts the selected panel there
         self.arrange_points: list[dict] = []
+        self.arrange_body: Any = ()  # (K, 2, 3) lines round the body those points belong to, where it is not drawn in that pose
         self.on_arrange = None  # on_arrange(point name)
         # how the scene is shaded (Z pie, header buttons): lit (film look), solid (fast studio light) or debug
         self.shading = "lit"
@@ -528,6 +531,15 @@ class ViewportControls(ViewPanes):
         if self.shading == "heatmap":
             return VM.nodata_colour()
         return None
+
+    def fabric_rgb(self, fabric: str) -> tuple:
+        """A fabric's colour (sRGB): the one it is rendered in where the view shows materials, and its label colour, the same as in the
+        pattern window, where it does not."""
+        from ..cloth.materials import SHEETS
+
+        if self.shading in ("lit", "rendered") and fabric in SHEETS:
+            return tuple(float(c) ** (1 / 2.2) for c in self.render_look().material(SHEETS[fabric].look or fabric).base_color)
+        return ClothV.shade_rgb(fabric)
 
     def object_rgb(self, name: str | None, default: tuple) -> tuple:
         """An object's colour (sRGB) as its look says, for every mode that shows objects in their own colours."""
@@ -1431,6 +1443,10 @@ class ViewportControls(ViewPanes):
         return (self.scene, self.snapshot, self.overlay_field, self.overlay_frame, self.overlay_display,
                 tuple(self.overlay_effects), tuple(self.overlay_object_fields), tuple(self.overlay_templates))
 
+    def traced_field(self):
+        """The LiveField drawn from its bricks right now (every view mode), or None."""
+        return self.overlay_field
+
     def shown_fields(self) -> list:
         """The LiveFields drawn as solid things: the active one and the scene's other objects."""
         return [lv for lv in (self.overlay_field, *self.overlay_object_fields) if lv is not None]
@@ -2178,13 +2194,15 @@ class Viewport(ViewportControls, QWidget):
     # -- drawing --------------------------------------------------------------------------
     def paintEvent(self, _):
         p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.fillRect(self.rect(), QColor(TOKENS["bg.app"]))
-        for _v in self.each_view():
-            self._paint_view(p)
-        self.paint_cameras(p)
-        self.paint_field_label(p)
-        p.end()
+        try:
+            p.setRenderHint(QPainter.Antialiasing)
+            p.fillRect(self.rect(), QColor(TOKENS["bg.app"]))
+            for _v in self.each_view():
+                self._paint_view(p)
+            self.paint_cameras(p)
+            self.paint_field_label(p)
+        finally:  # a painter left open by an error takes the app down with it
+            p.end()
         self.painted()
 
     def _paint_view(self, p) -> None:
@@ -2241,16 +2259,31 @@ class Viewport(ViewportControls, QWidget):
         shaded surface (soft_field.py). The GPU view traces the same bricks; neither meshes the field."""
         from ..unified.views import surface
         from . import soft_field as SF
+        from .field_store import CORE_RGB, shown_parts
 
-        pts = live.field.cached(("soft_view", id(live.store)), lambda: surface(live.store))
-        if not len(pts.P) or w < 1 or h < 1:
+        rgb = (colour.redF(), colour.greenF(), colour.blueF())
+        solids = [(live, rgb, [np.eye(4)])]
+        if live.pieces:  # an assembly has no store of its own: each of its parts, where it stands
+            solids = shown_parts(live, self.parts_look)
+            if self.parts_core is not None and self.parts_core.node == live.node:
+                solids.append((self.parts_core, CORE_RGB, [np.eye(4)]))
+        shown = [(one.field.cached(("soft_view", id(one.store)), lambda one=one: surface(one.store)), c, at) for one, c, at in solids]
+        shown = [(s, c, at) for s, c, at in shown if len(s.P)]
+        width = SF.even_width([(len(s.P) * len(at), s.cell) for s, _, at in shown])
+        P, N, cell, tint = [], [], [], []
+        for s, c, places in shown:
+            some, wide = SF.thinned(s.P, s.N, s.cell, width)
+            for M in places:
+                P.append(s.P[some] @ M[:3, :3].T + M[:3, 3])
+                N.append(s.N[some].astype(float) @ M[:3, :3].T)
+                cell.append(np.full(len(some), wide))
+                tint.append(np.tile(np.asarray(c, float), (len(some), 1)))
+        if not P or w < 1 or h < 1:
             return
-        some, bigger = SF.thinned(len(pts.P))
-        N = pts.N[some].astype(float)
-        shade, on = SF.splat(self.camera, pts.P[some], N, self.solid_shade(N, 0.35, 1.0), pts.cell * bigger, w, h)
+        P, N, cell, tint = (np.concatenate(v) for v in (P, N, cell, tint))
+        lit = 0.35 + 0.65 * np.clip(self.solid_shade(N, 0.35, 1.0), 0.0, 1.0)
+        lit, on = SF.splat(self.camera, P, N, lit[:, None] * tint, cell, w, h)
         rgba = np.zeros((h, w, 4), np.uint8)
-        rgb = np.array([colour.redF(), colour.greenF(), colour.blueF()])
-        lit = np.clip(0.35 + 0.65 * np.clip(shade, 0.0, 1.0), 0.0, 1.0)[..., None] * rgb
         rgba[..., :3] = np.round(lit * 255)
         rgba[..., 3] = np.where(on, round(colour.alphaF() * 255), 0)
         p.drawImage(0, 0, QImage(rgba.data, w, h, 4 * w, QImage.Format.Format_RGBA8888))
@@ -2392,7 +2425,7 @@ class Viewport(ViewportControls, QWidget):
             visible = (z[tris] > 0.01).all(1)
             flat = self.mode_colour("cloth", name)
             for panel, fabric, ids in c["panels"]:
-                rgb = flat or self.object_rgb(name, (c.get("colours") or {}).get(panel) or ClothV.shade_rgb(fabric))
+                rgb = flat or self.object_rgb(name, (c.get("colours") or {}).get(panel) or self.fabric_rgb(fabric))
                 hi = self.cloth_highlight == (name, panel) or (name == self.selected and not panel)
                 for t in ids[visible[ids]]:
                     items.append((depth[t], 5, (xy[tris[t]], shade[t], rgb, hi)))
@@ -2535,6 +2568,14 @@ class Viewport(ViewportControls, QWidget):
         if not self.arrange_points:
             return
         col = QColor(TOKENS["solver.cloth"])
+        if len(self.arrange_body):
+            xy, z = self.camera.project(self.arrange_body.reshape(-1, 3), w, h)
+            faint = QColor(col)
+            faint.setAlphaF(0.35)
+            p.setPen(QPen(faint, 1.0))
+            for (a, b), front in zip(xy.reshape(-1, 2, 2), (z > 0.01).reshape(-1, 2).all(1), strict=True):
+                if front:
+                    p.drawLine(QPointF(*a), QPointF(*b))
         for pt in self.arrange_points:
             pos = np.asarray(pt["position"], float)
             (a, b), z = self.camera.project(np.stack([pos, pos + 0.05 * np.asarray(pt["normal"], float)]), w, h)

@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Fuzz cloth simulations: random garments, straps and buckles on a moving body, built through the
-command API and stepped on the CPU (Newton VBD). Contract: the engine either refuses the setup with a
+command API and stepped. Contract: the engine either refuses the setup with a
 CommandError, or it runs with finite numbers and nothing flung away. Never a crash, never NaN.
 """
 
 from __future__ import annotations
 
 import numpy as np
+import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -25,7 +26,7 @@ def _v(draw, lo, hi, n=3):
 @st.composite
 def cloth_scenes(draw):
     e = Engine()
-    e.set_settings(device="cpu", fps=draw(st.sampled_from([24.0, 30.0, 60.0])), cloth_backend="vbd")
+    e.set_settings(device="cpu", fps=draw(st.sampled_from([24.0, 30.0, 60.0])))
     keys = [{"time": 0.0, "position": [0, 0, 1.0]}]
     if draw(st.booleans()):  # the body moves: walk, turn, or jerk
         keys.append({"time": draw(st.floats(0.1, 1.0)), "position": _v(draw, -0.4, 0.4)[:2] + [1.0],
@@ -50,6 +51,7 @@ def cloth_scenes(draw):
     return e
 
 
+@pytest.mark.usefixtures("vulkan")
 @settings(max_examples=examples(6))
 @given(cloth_scenes())
 def test_random_cloth_runs_clean(e):

@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import re
-import sys
 from pathlib import Path
 
 import numpy as np
@@ -93,19 +92,44 @@ def test_momentum_given_to_a_two_way_box_matches_what_the_cloth_lost(core_cls):
     c.close()
 
 
+def test_an_edge_slides_off_a_corner_it_is_pushed_into(core_cls):
+    """A triangle starts half a millimetre inside a wrist-sized box, one edge past its corner, and is pulled across and up.
+    A point of that edge starts to count as it slides along the corner: priced within the step, no step was ever small enough and
+    the triangle stood still (all of a costume with it)."""
+    m = SolidModel(np.zeros((0, 3)), np.zeros(0))
+    m.self_contact = False
+    x = np.array([(0.0601, -0.0295, -0.0395), (0.0585, -0.0695, -0.0351), (0.055, -0.045, -0.075)])
+    m.add_cloth(x, np.array([[0, 1, 2]]), 0.2, 2000.0, 800.0, 1e-5)
+    m.gravity = (0.0, 30.0, 10.0)
+    m.shapes = shape_record(S_BOX, (0, 0, 0), size=(0.1628, 0.04, 0.04))[None]
+    c = core_cls(m)
+    for _ in range(8):
+        c.step(1 / 24, 24)
+    assert (c.positions() - x)[:, 1].min() > 1.2  # off and away: free flight is 1.67 m
+    c.close()
+
+
+def _elastica(w, ei, length, n=400, it=4000):
+    s = np.linspace(0, length, n)
+    ds = s[1] - s[0]
+    th = np.zeros(n)
+    for _ in range(it):
+        x = np.concatenate([[0], np.cumsum(np.cos(th[:-1]) * ds)])
+        m = np.array([np.sum(w * ds * (x[i:] - x[i])) for i in range(n)])
+        th = 0.9 * th + 0.1 * np.concatenate([[0], np.cumsum(m[:-1] / ei * ds)])
+    return -float(np.sum(np.sin(th[:-1]) * ds))
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("factor", [1.0, 10.0, 100.0])
 def test_leather_cantilever_matches_the_elastica(core_cls, factor):
-    """A1: the 7.5 cm leather strap clamped by 2 cm (the ZOZO gate's strap, built by the cloth builder) settles
+    """A1: the 7.5 cm leather strap clamped by 2 cm (built by the cloth builder) settles
     within 5% of the elastica tip drop at 1x/10x/100x bending rigidity."""
     from dataclasses import replace
 
     from orrunfx.cloth import materials as mats
     from orrunfx.scene.scene import Attachment, Scene, Strap
     from orrunfx.solvers.cloth_unified import UnifiedClothSolver
-
-    sys.path.insert(0, str(Path(__file__).parents[1] / "solvers"))
-    from test_cloth_zozo import _elastica
 
     leather = mats.sheet("leather")
     mats.SHEETS["leather_test"] = replace(leather, name="leather_test", bend=leather.bend * factor)

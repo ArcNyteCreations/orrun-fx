@@ -116,15 +116,6 @@ def test_tool_helpers():
     assert len(CT.drag_points([[0, 0, 0], [1, 0, 0]], [0.0, 0.0], fps=24)) == 2
 
 
-def test_a_pinch_during_a_vbd_run_is_refused_plainly():
-    e, g = gate()
-    e.set_settings(cloth_backend="vbd")
-    e.step(1)
-    with pytest.raises(CommandError, match="ZOZO only"):
-        e.pinch("tunic", ["front@0.2,0.3", "front@0.3,0.3"])
-    assert not e.scene.snaps
-
-
 def test_a_partial_rip_opens_only_its_stretch_and_frays_just_there():
     e, g = gate()
     n = len(g.seams)

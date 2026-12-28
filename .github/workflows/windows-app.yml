@@ -92,9 +92,8 @@ jobs:
           cache: pip
       - uses: ./.github/actions/lock-constraints  # pip installs the versions in uv.lock (B37)
       - name: Install
-        # .[zozo]: the Python packages the ZOZO cloth solver imports, frozen in so a downloaded ZOZO loads
         # experimental/orrun-render: Orrastra Render with the Slang renderer (slangpy), frozen in
-        run: python -m pip install ./experimental/orrun-render ".[zozo]" pyinstaller
+        run: python -m pip install ./experimental/orrun-render . pyinstaller
       - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1  # stable
         with:
           toolchain: "1.100.1"  # = native/orrunfx-core/rust-toolchain.toml (tests/cloud/test_rust_toolchain.py)
@@ -203,7 +202,7 @@ jobs:
         shell: pwsh
         run: iscc /DAppVersion=${{ steps.v.outputs.version }} /DFileVersion=${{ steps.v.outputs.file_version }} /DSourceDir=..\dist\orrunfx /DOutputDir=..\dist packaging\orrunfx.iss
       - name: Size baseline (installer, app folder, biggest parts)
-        # sims off Warp, phase 0 gate 5: the installer's size before Warp/Newton leave and SlangPy carries the sims
+        # sims off Warp, phase 0 gate 5: the installer's size before Warp leaves and SlangPy carries the sims
         shell: pwsh
         run: |
           $mb = { param($p) [math]::Round(((Get-ChildItem $p -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum) / 1MB, 1) }
@@ -211,7 +210,7 @@ jobs:
           $lines = @("### Installer size baseline", "", "| part | MB |", "|---|---|",
                      "| installer ($($setup.Name)) | $([math]::Round($setup.Length / 1MB, 1)) |",
                      "| app folder | $(& $mb 'dist\orrunfx') |")
-          foreach ($p in @("warp", "newton", "slangpy", "torch", "PySide6", "pxr", "orrunrender", "components")) {
+          foreach ($p in @("warp", "slangpy", "torch", "PySide6", "pxr", "orrunrender", "components")) {
             $hit = Get-ChildItem dist\orrunfx -Recurse -Directory -Filter $p -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($hit) { $lines += "| $p | $(& $mb $hit.FullName) |" }
           }
@@ -281,7 +280,7 @@ jobs:
     # PRE_RELEASE 2.5, docs/handoff/CLEAN_MACHINE_TEST.md: the built installer on a fresh runner with Python
     # hidden and PATH cut to Windows' own folders, the way a user without Python, CUDA or Blender gets it.
     # Install, self-test (60 CPU frames, window, voice FX process, self-contained, no-GPU line), notices
-    # shortcut, ZOZO through the Components downloader, uninstall. RESULT.md is an artifact.
+    # shortcut, a component through the Components downloader, uninstall. RESULT.md is an artifact.
     name: clean-machine install test
     needs: installer
     runs-on: windows-latest
@@ -310,7 +309,7 @@ jobs:
       - name: Clean-machine test
         shell: pwsh
         env:
-          GITHUB_TOKEN: ${{ github.token }}  # ZOZO is a GitHub release: the API call is authenticated
+          GITHUB_TOKEN: ${{ github.token }}  # the downloader's GitHub calls are authenticated
         run: |
           $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot;$env:SystemRoot\System32\WindowsPowerShell\v1.0;$env:SystemRoot\System32\Wbem"
           foreach ($v in "PYTHONHOME", "PYTHONPATH", "CUDA_PATH", "pythonLocation", "Python_ROOT_DIR", "Python3_ROOT_DIR") { Remove-Item "Env:$v" -ErrorAction SilentlyContinue }
@@ -331,7 +330,7 @@ jobs:
           retention-days: 30
 
   release:
-    # Only a pushed v* tag gets here, and only after the build, self-tests, silent install, ZOZO download and
+    # Only a pushed v* tag gets here, and only after the build, self-tests, silent install, component download and
     # uninstall above all passed. Pushing the tag is the decision to release (docs/RELEASES.md).
     name: publish the GitHub release
     needs: [installer, clean-machine]
