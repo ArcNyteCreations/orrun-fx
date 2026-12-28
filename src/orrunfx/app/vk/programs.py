@@ -386,6 +386,7 @@ def helper_main() -> int:
     keep = []
     for i, key in enumerate(AHEAD):
         keep.append(make(dev, key, loaded))
+        dev.shader_cache_stats  # noqa: B018 - waits until it is on disk (it is written there in the background)
         print(f"MADE {i}", flush=True)
     dev.close()
     m = marker()

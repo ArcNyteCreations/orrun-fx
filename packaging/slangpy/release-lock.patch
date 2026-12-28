@@ -11,6 +11,19 @@ index 3ce54b0..edcf6e5 100644
      device/device.cpp
      device/device.h
      device/fence.cpp
+diff --git a/src/sgl/core/lmdb_cache.cpp b/src/sgl/core/lmdb_cache.cpp
+index 2c14e88..99a25a9 100644
+--- a/src/sgl/core/lmdb_cache.cpp
++++ b/src/sgl/core/lmdb_cache.cpp
+@@ -105,7 +105,7 @@ struct MetaData {
+ inline uint64_t get_current_time_ns()
+ {
+     return static_cast<uint64_t>(
+-        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch())
++        std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::system_clock::now().time_since_epoch())
+             .count()
+     );
+ }
 diff --git a/src/sgl/core/object.cpp b/src/sgl/core/object.cpp
 index 8518e87..6676f1d 100644
 --- a/src/sgl/core/object.cpp
@@ -196,7 +209,7 @@ index 5214eef..86a4bb6 100644
          m_device->_notify_command_recording_discarded(m_recording_id);
  }
 diff --git a/src/sgl/device/device.cpp b/src/sgl/device/device.cpp
-index 9b61ef5..7f6a825 100644
+index 9b61ef5..be601ad 100644
 --- a/src/sgl/device/device.cpp
 +++ b/src/sgl/device/device.cpp
 @@ -2,6 +2,7 @@
@@ -207,17 +220,23 @@ index 9b61ef5..7f6a825 100644
  #include "sgl/device/surface.h"
  #include "sgl/device/resource.h"
  #include "sgl/device/sampler.h"
-@@ -498,6 +499,9 @@ void Device::close()
+@@ -498,6 +499,15 @@ void Device::close()
      // Keep the device alive while callbacks and resource teardown may release
      // the last external owner.
      ref<Device> keep_alive(this);
-+    DeviceLock lock(this);
++    // A driver that still compiles for this device doesn't hold the lock.
++    std::optional<DeviceLock> lock;
++    do {
++        lock.reset();
++        DriverCompile::wait(this);
++        lock.emplace(this);
++    } while (m_driver_compiles.count > 0);
 +    if (m_closed)
 +        return;
  
      // Pop device from thread-local current device stack if it's the current device.
      if (!s_tls_current_device_stack.empty() && s_tls_current_device_stack.back() == this)
-@@ -557,61 +561,73 @@ void Device::_release_all_rhi_resources()
+@@ -557,61 +567,73 @@ void Device::_release_all_rhi_resources()
  
  ref<Surface> Device::create_surface(Window* window)
  {
@@ -291,7 +310,7 @@ index 9b61ef5..7f6a825 100644
      AccelerationStructureBuildDescConverter converter(desc);
      rhi::AccelerationStructureSizes rhi_sizes;
      SLANG_RHI_CALL(m_rhi_device->getAccelerationStructureSizes(converter.rhi_desc, &rhi_sizes), this);
-@@ -624,16 +640,19 @@ AccelerationStructureSizes Device::get_acceleration_structure_sizes(const Accele
+@@ -624,16 +646,19 @@ AccelerationStructureSizes Device::get_acceleration_structure_sizes(const Accele
  
  ref<AccelerationStructure> Device::create_acceleration_structure(AccelerationStructureDesc desc)
  {
@@ -311,7 +330,7 @@ index 9b61ef5..7f6a825 100644
      return make_ref<ShaderTable>(ref<Device>(this), std::move(desc));
  }
  
-@@ -692,6 +711,7 @@ void Device::convert_coop_vec_matrices(
+@@ -692,6 +717,7 @@ void Device::convert_coop_vec_matrices(
      std::span<const CoopVecMatrixDesc> src_descs
  )
  {
@@ -319,7 +338,7 @@ index 9b61ef5..7f6a825 100644
      SGL_CHECK_NOT_NULL(dst);
      SGL_CHECK_GT(dst_size, 0);
      SGL_CHECK_NOT_NULL(src);
-@@ -743,17 +763,20 @@ void Device::convert_coop_vec_matrix(
+@@ -743,17 +769,20 @@ void Device::convert_coop_vec_matrix(
  
  ref<SlangSession> Device::create_slang_session(SlangSessionDesc desc)
  {
@@ -340,7 +359,7 @@ index 9b61ef5..7f6a825 100644
      if (!m_builtin_layout) {
          ref<SlangModule> module = load_module("slangpy");
          m_builtin_layout = make_ref<refl::Layout>(module->layout());
-@@ -763,6 +786,7 @@ ref<refl::Layout> Device::builtin_layout()
+@@ -763,6 +792,7 @@ ref<refl::Layout> Device::builtin_layout()
  
  ref<refl::Layout> Device::reload_builtin_layout()
  {
@@ -348,7 +367,7 @@ index 9b61ef5..7f6a825 100644
      if (!m_builtin_layout)
          return builtin_layout();
  
-@@ -773,6 +797,7 @@ ref<refl::Layout> Device::reload_builtin_layout()
+@@ -773,6 +803,7 @@ ref<refl::Layout> Device::reload_builtin_layout()
  
  ref<SlangModule> Device::load_module(std::string_view module_name)
  {
@@ -356,7 +375,7 @@ index 9b61ef5..7f6a825 100644
      return m_slang_session->load_module(module_name);
  }
  
-@@ -782,6 +807,7 @@ ref<SlangModule> Device::load_module_from_source(
+@@ -782,6 +813,7 @@ ref<SlangModule> Device::load_module_from_source(
      std::optional<std::filesystem::path> path
  )
  {
@@ -364,7 +383,7 @@ index 9b61ef5..7f6a825 100644
      return m_slang_session->load_module_from_source(module_name, source, path);
  }
  
-@@ -791,6 +817,7 @@ ref<SlangModule> Device::compose_modules(
+@@ -791,6 +823,7 @@ ref<SlangModule> Device::compose_modules(
      std::span<const TypeConformance> type_conformances
  )
  {
@@ -372,7 +391,7 @@ index 9b61ef5..7f6a825 100644
      return m_slang_session->compose_modules(name, std::move(modules), type_conformances);
  }
  
-@@ -800,6 +827,7 @@ ref<ShaderProgram> Device::link_program(
+@@ -800,6 +833,7 @@ ref<ShaderProgram> Device::link_program(
      std::optional<SlangLinkOptions> link_options
  )
  {
@@ -380,7 +399,7 @@ index 9b61ef5..7f6a825 100644
      return m_slang_session->link_program(std::move(modules), std::move(entry_points), link_options);
  }
  
-@@ -810,11 +838,13 @@ ref<ShaderProgram> Device::load_program(
+@@ -810,11 +844,13 @@ ref<ShaderProgram> Device::load_program(
      std::optional<SlangLinkOptions> link_options
  )
  {
@@ -394,7 +413,7 @@ index 9b61ef5..7f6a825 100644
      Slang::ComPtr<rhi::IShaderObject> rhi_shader_object;
      SLANG_RHI_CALL(
          m_rhi_device->createRootShaderObject(shader_program->rhi_shader_program(), rhi_shader_object.writeRef()),
-@@ -832,6 +862,7 @@ ref<ShaderObject> Device::create_root_shader_object(const ShaderProgram* shader_
+@@ -832,6 +868,7 @@ ref<ShaderObject> Device::create_root_shader_object(const ShaderProgram* shader_
  
  ref<ShaderObject> Device::create_shader_object(const TypeLayoutReflection* type_layout)
  {
@@ -402,7 +421,7 @@ index 9b61ef5..7f6a825 100644
      Slang::ComPtr<rhi::IShaderObject> rhi_shader_object;
      SLANG_RHI_CALL(
          m_rhi_device
-@@ -844,32 +875,38 @@ ref<ShaderObject> Device::create_shader_object(const TypeLayoutReflection* type_
+@@ -844,32 +881,41 @@ ref<ShaderObject> Device::create_shader_object(const TypeLayoutReflection* type_
  
  ref<ShaderObject> Device::create_shader_object(ReflectionCursor cursor)
  {
@@ -414,18 +433,21 @@ index 9b61ef5..7f6a825 100644
  ref<ComputePipeline> Device::create_compute_pipeline(ComputePipelineDesc desc)
  {
 +    DeviceLock lock(this);
++    DriverCompile compile(this);
      return make_ref<ComputePipeline>(ref<Device>(this), std::move(desc));
  }
  
  ref<RenderPipeline> Device::create_render_pipeline(RenderPipelineDesc desc)
  {
 +    DeviceLock lock(this);
++    DriverCompile compile(this);
      return make_ref<RenderPipeline>(ref<Device>(this), std::move(desc));
  }
  
  ref<RayTracingPipeline> Device::create_ray_tracing_pipeline(RayTracingPipelineDesc desc)
  {
 +    DeviceLock lock(this);
++    DriverCompile compile(this);
      return make_ref<RayTracingPipeline>(ref<Device>(this), std::move(desc));
  }
  
@@ -441,7 +463,7 @@ index 9b61ef5..7f6a825 100644
      SGL_CHECK(queue == CommandQueueType::graphics, "Only graphics queue is supported.");
  
      Slang::ComPtr<rhi::ICommandEncoder> rhi_command_encoder;
-@@ -887,6 +924,7 @@ uint64_t Device::submit_command_buffers(
+@@ -887,6 +933,7 @@ uint64_t Device::submit_command_buffers(
      NativeHandle cuda_stream
  )
  {
@@ -449,7 +471,7 @@ index 9b61ef5..7f6a825 100644
      SGL_CHECK(queue == CommandQueueType::graphics, "Only graphics queue is supported.");
  
      bool has_wait_fence_values = wait_fence_values.size() > 0;
-@@ -1035,12 +1073,17 @@ void Device::wait_for_idle(CommandQueueType queue)
+@@ -1035,12 +1082,17 @@ void Device::wait_for_idle(CommandQueueType queue)
  {
      if (m_rhi_graphics_queue) {
          SGL_CHECK(queue == CommandQueueType::graphics, "Only graphics queue is supported.");
@@ -467,7 +489,7 @@ index 9b61ef5..7f6a825 100644
      SGL_CHECK(queue == CommandQueueType::graphics, "Only graphics queue is supported.");
  
      rhi::TimestampCalibration rhi_calibration;
-@@ -1057,6 +1100,7 @@ TimestampCalibration Device::get_timestamp_calibration(CommandQueueType queue) c
+@@ -1057,6 +1109,7 @@ TimestampCalibration Device::get_timestamp_calibration(CommandQueueType queue) c
  
  void Device::sync_to_cuda(void* cuda_stream)
  {
@@ -475,7 +497,7 @@ index 9b61ef5..7f6a825 100644
      // Signal fence from CUDA, wait for it on graphics queue.
      if (m_supports_cuda_interop) {
          SGL_CU_SCOPE(this);
-@@ -1082,6 +1126,7 @@ void Device::sync_to_cuda(void* cuda_stream)
+@@ -1082,6 +1135,7 @@ void Device::sync_to_cuda(void* cuda_stream)
  
  void Device::sync_to_device(void* cuda_stream)
  {
@@ -483,7 +505,7 @@ index 9b61ef5..7f6a825 100644
      if (m_supports_cuda_interop) {
          SGL_CU_SCOPE(this);
  
-@@ -1106,12 +1151,14 @@ void Device::sync_to_device(void* cuda_stream)
+@@ -1106,12 +1160,14 @@ void Device::sync_to_device(void* cuda_stream)
  
  void Device::flush_print()
  {
@@ -498,7 +520,7 @@ index 9b61ef5..7f6a825 100644
      return m_debug_printer ? m_debug_printer->flush_to_string() : "";
  }
  
-@@ -1122,6 +1169,7 @@ void Device::wait()
+@@ -1122,6 +1178,7 @@ void Device::wait()
  
  void Device::upload_buffer_data(Buffer* buffer, size_t offset, size_t size, const void* data)
  {
@@ -506,7 +528,7 @@ index 9b61ef5..7f6a825 100644
      auto command_encoder = create_command_encoder();
      command_encoder->upload_buffer_data(buffer, offset, size, data);
      submit_command_buffer(command_encoder->finish());
-@@ -1133,6 +1181,10 @@ void Device::read_buffer_data(const Buffer* buffer, void* data, size_t size, siz
+@@ -1133,6 +1190,10 @@ void Device::read_buffer_data(const Buffer* buffer, void* data, size_t size, siz
      SGL_CHECK(offset + size <= buffer->size(), "Buffer read is out of bounds");
      SGL_CHECK_NOT_NULL(data);
  
@@ -517,7 +539,7 @@ index 9b61ef5..7f6a825 100644
      SLANG_RHI_CALL(m_rhi_device->readBuffer(buffer->rhi_buffer(), offset, size, data), this);
  }
  
-@@ -1144,6 +1196,7 @@ void Device::upload_texture_data(
+@@ -1144,6 +1205,7 @@ void Device::upload_texture_data(
      std::span<SubresourceData> subresource_data
  )
  {
@@ -525,7 +547,7 @@ index 9b61ef5..7f6a825 100644
      ref<CommandEncoder> command_encoder = create_command_encoder();
      command_encoder->upload_texture_data(texture, subresource_range, offset, extent, subresource_data);
      submit_command_buffer(command_encoder->finish());
-@@ -1151,6 +1204,7 @@ void Device::upload_texture_data(
+@@ -1151,6 +1213,7 @@ void Device::upload_texture_data(
  
  void Device::upload_texture_data(Texture* texture, uint32_t layer, uint32_t mip, SubresourceData subresource_data)
  {
@@ -533,7 +555,7 @@ index 9b61ef5..7f6a825 100644
      ref<CommandEncoder> command_encoder = create_command_encoder();
      command_encoder->upload_texture_data(texture, layer, mip, subresource_data);
      submit_command_buffer(command_encoder->finish());
-@@ -1175,6 +1229,10 @@ OwnedSubresourceData Device::read_texture_data(const Texture* texture, uint32_t
+@@ -1175,6 +1238,10 @@ OwnedSubresourceData Device::read_texture_data(const Texture* texture, uint32_t
      subresource_data.slice_pitch = rhi_layout.slicePitch;
  
      // Read texture data.
@@ -544,7 +566,7 @@ index 9b61ef5..7f6a825 100644
      SLANG_RHI_CALL(
          m_rhi_device->readTexture(texture->rhi_texture(), layer, mip, rhi_layout, subresource_data.owned_data.get()),
          this
-@@ -1245,6 +1303,7 @@ void Device::report_live_objects()
+@@ -1245,6 +1312,7 @@ void Device::report_live_objects()
  
  std::vector<HeapReport> Device::report_heaps()
  {
@@ -552,7 +574,7 @@ index 9b61ef5..7f6a825 100644
      uint32_t heap_count = 0;
      // First call to get the number of heaps
      SLANG_CALL(m_rhi_device->reportHeaps(nullptr, &heap_count));
-@@ -1379,6 +1438,7 @@ std::string Device::to_string() const
+@@ -1379,6 +1447,7 @@ std::string Device::to_string() const
  
  Blitter* Device::_blitter()
  {
@@ -561,54 +583,104 @@ index 9b61ef5..7f6a825 100644
          m_blitter = ref(new Blitter(this));
      return m_blitter;
 diff --git a/src/sgl/device/device.h b/src/sgl/device/device.h
-index 91e90e3..905e1ff 100644
+index 91e90e3..4c8ee56 100644
 --- a/src/sgl/device/device.h
 +++ b/src/sgl/device/device.h
-@@ -850,6 +850,9 @@ public:
+@@ -6,6 +6,7 @@
+ #include "sgl/device/types.h"
+ #include "sgl/device/native_handle.h"
+ #include "sgl/device/callback_list.h"
++#include "sgl/device/device_lock.h"
+ #include "sgl/device/resource.h"
+ #include "sgl/device/shader.h"
+ #include "sgl/device/raytracing.h"
+@@ -850,6 +851,10 @@ public:
      const std::vector<SlangCapabilityID>& _slang_capabilities() const { return m_slang_capabilities; }
  
      Blitter* _blitter();
 +
 +    /// Taken by \c DeviceLock.
 +    std::recursive_mutex& _api_mutex() const { return m_api_mutex; }
++    DriverCompile::Running& _driver_compiles() const { return m_driver_compiles; }
      HotReload* _hot_reload() { return m_hot_reload; }
      CacheWriter* _cache_writer() { return m_cache_writer.get(); }
  
-@@ -865,6 +868,9 @@ public:
+@@ -865,6 +870,10 @@ public:
      void _notify_command_recording_discarded(CommandRecordingID id);
  
  private:
 +    // First, so that it outlives everything that locks it while it is destroyed.
 +    mutable std::recursive_mutex m_api_mutex;
++    mutable DriverCompile::Running m_driver_compiles;
 +
      ref<refl::Layout> reload_builtin_layout();
  
      DeviceDesc m_desc;
 diff --git a/src/sgl/device/device_lock.cpp b/src/sgl/device/device_lock.cpp
 new file mode 100644
-index 0000000..5b58b6a
+index 0000000..e83ee5f
 --- /dev/null
 +++ b/src/sgl/device/device_lock.cpp
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,140 @@
 +// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 +
 +#include "device_lock.h"
 +
 +#include "sgl/device/device.h"
 +
++#include <slang-rhi.h>
++
 +namespace sgl {
 +
 +static DeviceLock::WaitFunc s_wait_func = nullptr;
 +
++/// The one mutex this thread holds, and how many times. Holding a second device's lock as well counts in \c others.
++struct Held {
++    std::recursive_mutex* mutex{nullptr};
++    int depth{0};
++    int others{0};
++};
++static thread_local Held t_held;
++static thread_local DriverCompile* t_compile = nullptr;
++
++static void wait_for(const std::function<void()>& wait)
++{
++    if (s_wait_func)
++        s_wait_func(wait);
++    else
++        wait();
++}
++
++static void lock_mutex(std::recursive_mutex& mutex)
++{
++    if (!mutex.try_lock())
++        wait_for(
++            [&]
++            {
++                mutex.lock();
++            }
++        );
++}
++
 +DeviceLock::DeviceLock(const Device* device)
 +    : m_mutex(device->_api_mutex())
 +{
-+    if (m_mutex.try_lock())
-+        return;
-+    if (s_wait_func)
-+        s_wait_func(m_mutex);
++    lock_mutex(m_mutex);
++    if (t_held.depth == 0)
++        t_held.mutex = &m_mutex;
++    if (t_held.mutex == &m_mutex)
++        t_held.depth++;
 +    else
-+        m_mutex.lock();
++        t_held.others++;
++}
++
++DeviceLock::~DeviceLock()
++{
++    if (t_held.mutex == &m_mutex)
++        t_held.depth--;
++    else
++        t_held.others--;
++    m_mutex.unlock();
 +}
 +
 +void DeviceLock::set_wait_func(WaitFunc func)
@@ -616,19 +688,94 @@ index 0000000..5b58b6a
 +    s_wait_func = func;
 +}
 +
++DriverCompile::DriverCompile(const Device* device)
++    : m_device(device)
++    , m_outer(t_compile)
++{
++    static const bool hooked = []
++    {
++        rhi::PipelineDriverHooks hooks{.begin = &DriverCompile::begin, .end = &DriverCompile::end};
++        rhiSetPipelineDriverHooks(&hooks);
++        return true;
++    }();
++    SGL_UNUSED(hooked);
++    t_compile = this;
++}
++
++DriverCompile::~DriverCompile()
++{
++    t_compile = m_outer;
++}
++
++void DriverCompile::begin()
++{
++    DriverCompile* self = t_compile;
++    if (!self || t_held.others || t_held.mutex != &self->m_device->_api_mutex())
++        return;
++    Running& running = self->m_device->_driver_compiles();
++    {
++        std::lock_guard lock(running.mutex);
++        running.count++;
++    }
++    self->m_released = t_held.depth;
++    t_held.depth = 0;
++    for (int i = 0; i < self->m_released; ++i)
++        self->m_device->_api_mutex().unlock();
++}
++
++void DriverCompile::end()
++{
++    DriverCompile* self = t_compile;
++    if (!self || !self->m_released)
++        return;
++    std::recursive_mutex& mutex = self->m_device->_api_mutex();
++    lock_mutex(mutex);
++    for (int i = 1; i < self->m_released; ++i)
++        mutex.lock();
++    t_held.mutex = &mutex;
++    t_held.depth = self->m_released;
++    self->m_released = 0;
++    Running& running = self->m_device->_driver_compiles();
++    {
++        std::lock_guard lock(running.mutex);
++        running.count--;
++    }
++    running.done.notify_all();
++}
++
++void DriverCompile::wait(const Device* device)
++{
++    Running& running = device->_driver_compiles();
++    wait_for(
++        [&]
++        {
++            std::unique_lock lock(running.mutex);
++            running.done.wait(
++                lock,
++                [&]
++                {
++                    return running.count == 0;
++                }
++            );
++        }
++    );
++}
++
 +} // namespace sgl
 diff --git a/src/sgl/device/device_lock.h b/src/sgl/device/device_lock.h
 new file mode 100644
-index 0000000..7eac17e
+index 0000000..e8ee6bd
 --- /dev/null
 +++ b/src/sgl/device/device_lock.h
-@@ -0,0 +1,35 @@
+@@ -0,0 +1,69 @@
 +// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 +
 +#pragma once
 +
 +#include "sgl/core/macros.h"
 +
++#include <condition_variable>
++#include <functional>
 +#include <mutex>
 +
 +namespace sgl {
@@ -643,18 +790,50 @@ index 0000000..7eac17e
 +class SGL_API DeviceLock {
 +public:
 +    explicit DeviceLock(const Device* device);
-+    ~DeviceLock() { m_mutex.unlock(); }
++    ~DeviceLock();
 +
 +    DeviceLock(const DeviceLock&) = delete;
 +    DeviceLock& operator=(const DeviceLock&) = delete;
 +
-+    /// Called when the lock is taken by another thread. It has to return with the lock held.
-+    /// The Python extension lets go of the GIL here while it waits: the other thread may need it to finish.
-+    using WaitFunc = void (*)(std::recursive_mutex& mutex);
++    /// Runs \c wait, which blocks until another thread is done. The Python extension lets go of the GIL meanwhile:
++    /// the other thread may need it to finish.
++    using WaitFunc = void (*)(const std::function<void()>& wait);
 +    static void set_wait_func(WaitFunc func);
 +
 +private:
++    friend class DriverCompile;
 +    std::recursive_mutex& m_mutex;
++};
++
++/// Marks a scope in which a pipeline is made on request, not while commands are recorded.
++///
++/// The driver may compile for seconds. It needs nothing another thread could change, so while it does, this thread lets
++/// go of the device's lock and others can draw. \c Device::close waits for it.
++class SGL_API DriverCompile {
++public:
++    explicit DriverCompile(const Device* device);
++    ~DriverCompile();
++
++    DriverCompile(const DriverCompile&) = delete;
++    DriverCompile& operator=(const DriverCompile&) = delete;
++
++    /// Counts the pipelines a device's driver is compiling without the lock.
++    struct Running {
++        std::mutex mutex;
++        std::condition_variable done;
++        int count{0};
++    };
++
++    /// Returns once no driver compiles for \c device. Not with the device's lock held.
++    static void wait(const Device* device);
++
++private:
++    static void begin();
++    static void end();
++
++    const Device* m_device;
++    DriverCompile* m_outer;
++    int m_released{0};
 +};
 +
 +} // namespace sgl
@@ -1465,7 +1644,7 @@ index 44bcf88..f4bfcc4 100644
      std::string build_error() { return fmt::format("{}", fmt::join(m_stack, ".")); }
  
 diff --git a/src/slangpy_ext/device/device.cpp b/src/slangpy_ext/device/device.cpp
-index 4df81b8..59ac7bb 100644
+index 4df81b8..cc1cac7 100644
 --- a/src/slangpy_ext/device/device.cpp
 +++ b/src/slangpy_ext/device/device.cpp
 @@ -4,6 +4,7 @@
@@ -1501,13 +1680,13 @@ index 4df81b8..59ac7bb 100644
      using namespace sgl;
  
 +    DeviceLock::set_wait_func(
-+        [](std::recursive_mutex& mutex)
++        [](const std::function<void()>& wait)
 +        {
 +            if (PyGILState_Check()) {
 +                nb::gil_scoped_release guard;
-+                mutex.lock();
++                wait();
 +            } else {
-+                mutex.lock();
++                wait();
 +            }
 +        }
 +    );

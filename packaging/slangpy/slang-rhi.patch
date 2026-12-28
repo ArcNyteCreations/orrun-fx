@@ -1,0 +1,93 @@
+diff --git a/include/slang-rhi.h b/include/slang-rhi.h
+index 64975b6..5913462 100644
+--- a/include/slang-rhi.h
++++ b/include/slang-rhi.h
+@@ -4116,6 +4116,22 @@ inline Result destroyRHI()
+     return rhiDestroyInstance();
+ }
+ 
++/// Called on the thread that makes a pipeline, right before and after the driver's part of the work, which can take
++/// seconds. That part touches no shared state, so an application that keeps threads apart with a lock of its own can
++/// let go of the lock in between.
++struct PipelineDriverHooks
++{
++    void (*begin)() = nullptr;
++    void (*end)() = nullptr;
++};
++
++} // namespace rhi
++
++/// Set before the first device is created.
++extern "C" SLANG_RHI_API void SLANG_STDCALL rhiSetPipelineDriverHooks(const rhi::PipelineDriverHooks* hooks);
++
++namespace rhi {
++
+ inline const FormatInfo& getFormatInfo(Format format)
+ {
+     return getRHI()->getFormatInfo(format);
+diff --git a/src/vulkan/vk-pipeline.cpp b/src/vulkan/vk-pipeline.cpp
+index 0a28059..9ddf348 100644
+--- a/src/vulkan/vk-pipeline.cpp
++++ b/src/vulkan/vk-pipeline.cpp
+@@ -147,7 +147,8 @@ static bool isAllZeroPipelineKey(const VkPipelineBinaryKeyKHR& key)
+ }
+ 
+ // Create a pipeline cache key based on the device and pipeline create info.
+-// The key is a SHA1 hash that includes the adapter LUID, global pipeline key, and the pipeline create info key.
++// The key is a SHA1 hash of the global pipeline key (which names the driver and the card) and the pipeline create info
++// key. The adapter LUID is left out: Windows hands out a new one at each start.
+ template<typename GetFallbackPipelineKey>
+ Result getPipelineCacheKey(
+     DeviceImpl* device,
+@@ -159,11 +160,6 @@ Result getPipelineCacheKey(
+     auto& api = device->m_api;
+ 
+     SHA1 sha1;
+-    // Hash adapter LUID.
+-    {
+-        const AdapterLUID& luid = device->getInfo().adapterLUID;
+-        sha1.update(luid.luid, sizeof(luid.luid));
+-    }
+     // Hash global key.
+     {
+         VkPipelineBinaryKeyKHR pipelineKey = {VK_STRUCTURE_TYPE_PIPELINE_BINARY_KEY_KHR};
+@@ -355,6 +351,22 @@ Result deserializePipelineBinaries(DeviceImpl* device, ISlangBlob* blob, short_v
+     return SLANG_OK;
+ }
+ 
++static PipelineDriverHooks s_pipelineDriverHooks;
++
++struct PipelineDriverScope
++{
++    PipelineDriverScope()
++    {
++        if (s_pipelineDriverHooks.begin)
++            s_pipelineDriverHooks.begin();
++    }
++    ~PipelineDriverScope()
++    {
++        if (s_pipelineDriverHooks.end)
++            s_pipelineDriverHooks.end();
++    }
++};
++
+ struct NoFallbackPipelineKey
+ {
+     Result operator()(SHA1::Digest&) const { return SLANG_E_NOT_AVAILABLE; }
+@@ -372,6 +384,7 @@ Result createPipelineWithCache(
+ )
+ {
+     auto& api = device->m_api;
++    PipelineDriverScope driverScope;
+ 
+     outCached = false;
+     outCacheSize = 0;
+@@ -1028,3 +1041,8 @@ Result DeviceImpl::createRayTracingPipeline2(const RayTracingPipelineDesc& desc,
+ }
+ 
+ } // namespace rhi::vk
++
++extern "C" void SLANG_STDCALL rhiSetPipelineDriverHooks(const rhi::PipelineDriverHooks* hooks)
++{
++    rhi::vk::s_pipelineDriverHooks = hooks ? *hooks : rhi::PipelineDriverHooks{};
++}

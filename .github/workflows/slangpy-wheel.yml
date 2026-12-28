@@ -1,11 +1,11 @@
 name: slangpy-wheel
 
-# Orrastra's own SlangPy build (packaging/slangpy/README.md): upstream at a pinned commit plus release-lock.patch, as wheels
+# Orrastra's own SlangPy build (packaging/slangpy/README.md): upstream at a pinned commit plus our two patches, as wheels
 # for Windows and Linux in the release packaging/slangpy/version.py names. A version already published is not built again.
 on:
   push:
     paths:
-      - packaging/slangpy/release-lock.patch
+      - packaging/slangpy/*.patch
       - packaging/slangpy/version.py
       - .github/workflows/slangpy-wheel.yml
   workflow_dispatch:
@@ -71,6 +71,7 @@ jobs:
           # vcpkg picks its packages' versions out of its own history
           git -C slangpy submodule update -q --init --recursive
           git -C slangpy apply --ignore-whitespace ../orrun/packaging/slangpy/release-lock.patch
+          git -C slangpy/external/slang-rhi apply --ignore-whitespace ../../../orrun/packaging/slangpy/slang-rhi.patch
       - name: Build the wheel
         env:
           PY: ${{ matrix.python }}

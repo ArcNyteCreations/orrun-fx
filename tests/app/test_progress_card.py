@@ -14,7 +14,7 @@ from PySide6.QtWidgets import QApplication, QWidget  # noqa: E402
 
 from orrunfx.app import progress_card as PC  # noqa: E402
 from orrunfx.app import start_picture  # noqa: E402
-from orrunfx.app.worker import STOPPED, SimWorker  # noqa: E402
+from orrunfx.app.worker import NOTHING_TO_PLAY, STOPPED, SimWorker  # noqa: E402
 from orrunfx.core import progress  # noqa: E402
 from orrunfx.core.commands import Engine  # noqa: E402
 from orrunfx_testing import wait_until  # noqa: E402
@@ -120,6 +120,27 @@ def test_the_nodes_a_scene_cooks_are_its_steps():
     with progress.reporting(lambda *_: heard.append(1)):  # an agent, or a command that says itself how far it is: not told
         G.Graph(d["graph"]).evaluate(d["graph"]["display"], {})
     assert not heard
+
+
+def test_a_build_of_shapes_alone_is_told_from_a_failure(app):
+    e, failed = Engine(), []
+    w = SimWorker(e, sim_process=False)
+    w.failed.connect(failed.append)
+    e.add_shape("field_box")
+    w.run_command("build", {})
+    assert failed == [NOTHING_TO_PLAY]  # the window leaves no "failed" on the card for this one
+
+
+def test_a_new_person_is_read_before_the_window_hears_of_them(app):
+    from orrunfx.character.core import package
+
+    e = Engine()
+    w = SimWorker(e, sim_process=False)
+    held = []
+    w.commandDone.connect(lambda name, r: held.extend(c.package in {k[0] for k in package._HELD} for c in e.scene.characters))
+    w.failed.connect(held.append)
+    w.run_command("new_character", {"name": "Ann"})
+    assert held == [True]
 
 
 def test_a_stopped_command_changes_nothing(app):

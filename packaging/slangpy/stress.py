@@ -89,6 +89,26 @@ class Stress:
             self.errors.append(traceback.format_exc())
 
 
+def drawing_while_compiling(dev) -> float:
+    """The longest wait for an encoder while the driver compiles a big program, as a share of the driver's own time."""
+    loops = "\n".join(
+        f"for (int i{k} = 0; i{k} < int(x) % 7 + {k}; i{k}++) x = x > {k}.5 ? sin(x * {k}.25 + i{k}) : sqrt(abs(x)) + a[uint(x) % 8];"
+        for k in range(400)
+    )
+    module = dev.load_module_from_source("big", (SOURCE % 3).replace("{ o[t.x] =", "{ float x = t.x; %s o[t.x] = x +" % loops))
+    program = dev.link_program([module], [module.entry_point("main")])
+    dev.create_compute_pipeline(program)  # Slang's own part is done once and kept: the second time is the driver's alone
+    maker = threading.Thread(target=dev.create_compute_pipeline, args=(program,))
+    worst, start = 0.0, time.perf_counter()
+    maker.start()
+    while maker.is_alive():
+        t = time.perf_counter()
+        dev.create_command_encoder().finish()
+        worst = max(worst, time.perf_counter() - t)
+        time.sleep(0.001)
+    return worst / (time.perf_counter() - start)
+
+
 def same(got, want) -> None:
     if not np.array_equal(got, want):
         raise AssertionError("wrong numbers came back")
@@ -110,8 +130,10 @@ def main() -> int:
         now = time.perf_counter()
         worst, last = max(worst, now - last), now
     print(done, f"an idle thread was held up {worst * 1000:.0f} ms at most", *s.errors)
+    share = drawing_while_compiling(s.dev)
+    print(f"drawing waited for {share:.0%} of the time the driver compiled")
     s.dev.close()
-    return 1 if s.errors or not all(done.values()) else 0
+    return 1 if s.errors or not all(done.values()) or share > 0.5 else 0
 
 
 if __name__ == "__main__":

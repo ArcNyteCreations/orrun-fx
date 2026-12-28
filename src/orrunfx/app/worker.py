@@ -7,6 +7,7 @@ snapshots (plain numpy arrays) that the viewport draws.
 
 from __future__ import annotations
 
+import logging
 import os
 import tempfile
 import time
@@ -22,10 +23,12 @@ from ..core.validate import MAX_STEP_FRAMES
 from .ready import prepare
 from .snapshot import Snapshot, snapshot  # noqa: F401 - Snapshot is imported from here by the app and tests
 
+log = logging.getLogger(__name__)
 
 REPORTS = ("bake", "flesh_setup", "flesh_test", "fit_outfit", "terrain_start")  # commands whose progress the window shows (progress.report from the engine)
 
 
+NOTHING_TO_PLAY = "build: scene is empty"  # a scene of shapes alone: nothing went wrong
 STOPPED = "Stopped. Nothing was changed"  # how the message of a command ends that the artist stopped
 
 # edits after which an unsimulated scene is drawn again, so the 3D view shows the change at once
@@ -92,6 +95,7 @@ class SimWorker(QObject):
         # The newest build the window asked for (its ``ask`` number). An older one still in the queue is of a scene
         # that has been edited since: it is passed over, so quick edits cost one build and not one each.
         self.newest_build = 0
+        self._people: set[str] = set()  # the scene's people whose files were read (_read_people)
         self._passed_over = False  # a build was, so the window has put its frames away: the next one loads again
 
     @property
@@ -341,6 +345,19 @@ class SimWorker(QObject):
 
         return tell
 
+    def _read_people(self) -> None:
+        """Reads the people a command made or changed: the window and its background jobs all want them next, and whoever
+        comes first would make the window wait."""
+        from ..character.core.package import held_character
+
+        now = {c.package for c in self.engine.scene.characters}  # (a changed person is a new version, in a file of its own)
+        for package in now - self._people:
+            try:
+                held_character(package)
+            except Exception:  # noqa: BLE001 - whoever needs the person says what is wrong with the file
+                log.debug("could not read %s ahead", package, exc_info=True)
+        self._people = now
+
     def _show(self, snap: Snapshot) -> None:
         self.frameReady.emit(prepare(self.engine.scene, snap))
 
@@ -390,6 +407,7 @@ class SimWorker(QObject):
                 result = getattr(self.engine, name)(**args)
         finally:
             self.engine.frame_hook = self.engine.body_hook = None
+        self._read_people()
         if self.engine.sim is not None and (name in ("build", "reset") or LIVE.get(name, lambda a: False)(args)):
             self._show(snapshot(self.engine))
         elif self.engine.sim is None and (name in PREVIEW_AFTER or LIVE.get(name, lambda a: False)(args)):

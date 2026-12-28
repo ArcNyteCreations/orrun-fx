@@ -184,7 +184,7 @@ from .widgets import Area, AreaHeader, ChoiceBox, EditorFocus, LinesEdit, Placeh
 from .geo_jobs import GeoJobs
 from .ladder import LadderDrag
 from .setting_fields import SettingFields
-from .worker import STOPPED, SimWorker, Snapshot
+from .worker import NOTHING_TO_PLAY, STOPPED, SimWorker, Snapshot
 from .stage import dialogs as DLG
 from .loose_objects import LOOSE_ROW, LooseObjects, is_lamp
 from .context_menus import ContextMenus
@@ -799,6 +799,8 @@ class MainWindow(QMainWindow):
         None keeps them for this window only, as tests want). prefs: the user's Preferences (app/prefs.py;
         None = factory defaults kept in memory only). layout: ignored (Stage is the only layout)."""
         super().__init__()
+        # background jobs hand Python's lock over after half a millisecond instead of five: a redraw asks for it dozens of times
+        sys.setswitchinterval(0.0005)
         self.setting_fields = SettingFields(self)  # (panels built below give it their fields)
         self.stage: Any = None  # a StageChrome, built last (_enter_stage); restoring the settings already asks for it
         self.setWindowTitle("Orrastra")
@@ -4423,10 +4425,10 @@ class MainWindow(QMainWindow):
         return shot.left() + shot.width() // 2, st.free_floor() - st.hint_label.sizeHint().height() - 12
 
     def _command_over(self, name: str, how: str) -> None:
-        """The command the worker was at ended: ``how`` is "done", "stopped" or "failed"."""
+        """The command the worker was at ended: ``how`` is "done", "stopped", "failed" or "" (nothing to say)."""
         if self.progress_card is not None and name == self._begun[0]:
             words = self._begun[1]
-            self.progress_card.end("command", f"{words}: {how}")
+            self.progress_card.end("command", f"{words}: {how}" if how else "")
 
     def _on_body_shaped(self, name: str, points, triangles) -> None:
         """An import's body has its shape and skeleton: it shows, plain, while its skin and clothes are read."""
@@ -6970,7 +6972,8 @@ class MainWindow(QMainWindow):
 
     def _on_failed(self, message: str, origin: str = "UI") -> None:
         if origin == "UI":
-            self._command_over(message.split(":", 1)[0], "stopped, nothing was changed" if message.endswith(STOPPED) else "failed")
+            how = "stopped, nothing was changed" if message.endswith(STOPPED) else "failed"
+            self._command_over(message.split(":", 1)[0], "" if message == NOTHING_TO_PLAY else how)
             if message.split(":", 1)[0] in ("load_scene", "new_scene"):
                 self._opening_over(False)
         if message.startswith("import_body:") and self.viewport.coming:  # (an agent's too)
