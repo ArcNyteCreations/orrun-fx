@@ -719,6 +719,26 @@ class SlangRigidSolver:
             if (np.linalg.norm(f - self._idle[:, :3], axis=1) > self.core.force_share * self.core.mass[: len(f)] * g).any():
                 self._idle = None
         self.core.write("force", np.concatenate([f, t], 1))
+        if batch.shift is not None:
+            self._moved_by(batch.shift)
+
+    def _moved_by(self, shift: np.ndarray) -> None:
+        """Another solver moved some bodies along with its own (a ram and the plate it dents): add what that changed."""
+        k = np.flatnonzero(shift.any(1))
+        x, q = self._poses()
+        v = self.core.read("v")[: 6 * self.core.nb].reshape(-1, 6).copy()
+        x, q = x.astype(np.float64), q.astype(np.float64)
+        x[k] += shift[k, :3]
+        a = np.linalg.norm(shift[k, 3:6], axis=1)
+        half = np.where(a > 1e-9, np.sin(0.5 * a) / np.maximum(a, 1e-9), 0.5)
+        r, w = shift[k, 3:6] * half[:, None], np.cos(0.5 * a)[:, None]
+        p, s = q[k, :3], q[k, 3:]
+        q[k] = np.concatenate([w * p + s * r + np.cross(r, p), w * s - (r * p).sum(1)[:, None]], 1)
+        v[k] += shift[k, 6:]
+        self._mirrored, self._idle = False, None
+        self.core.write("x", x)
+        self.core.write("q", q)
+        self.core.write("v", v)
 
     # -- data out ---------------------------------------------------------------
     def _poses(self) -> tuple[np.ndarray, np.ndarray]:

@@ -460,6 +460,16 @@ class SolidCore:
         if len(s):
             self.b["shape"].copy_from_numpy(np.tile(s, (3, 1)).ravel())
 
+    def replace_shapes(self, shapes: np.ndarray, grids: np.ndarray | None = None) -> None:
+        """Other colliders than before: bodies came near or went (``grids``: SolidModel.grids of the modeled ones)."""
+        self.shapes = np.asarray(shapes, np.float32).reshape(-1, SHAPE)
+        self._buf("shape", np.tile(self.shapes, (3, 1)), np.float32)
+        self._buf("react_fx", np.zeros(6 * len(self.shapes)), np.int64)
+        if grids is not None:
+            self._buf("shape_grid", grids, np.float32)
+        self._drop_recordings()
+        self._dirty = True
+
     def set_field_parts(self, bricks, parts: np.ndarray | None) -> None:
         """Field parts (FS4) read from their bricks in the contact solve: ``bricks`` a simkit ``SimBricks``,
         ``parts`` SHAPE floats each (``model.field_part_record``). None or no rows clears them."""

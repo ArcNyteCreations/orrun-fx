@@ -60,7 +60,7 @@ def test_a_solid_bounces_off_a_steel_shell_without_gaining_speed():
     """A 1.8 kg block hits a 3 mm steel plate (a mesh shell, edges welded) at 4 m/s. The block moves inside
     the shell's small steps, so it may leave slower than it came, never faster. With the reaction handed
     over once per sync step it left at 8.9 m/s, then 22 m/s once the shell was stiff enough."""
-    from orrunfx.destruction.crumple import plate_mesh
+    from orrunfx.destruction.sheets import plate_mesh
     from orrunfx.scene.scene import MetalSheet
 
     v, f = plate_mesh(0.6, 0.6, 0.04)

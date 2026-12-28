@@ -79,7 +79,7 @@ def bar(b: Build, key: str, step: float = 0.05) -> tuple[np.ndarray, np.ndarray]
 
 
 def to_physical(b: Build, prefix: str = "") -> PhysicalModel:
-    from ..destruction.crumple import SHEETS
+    from ..destruction.sheets import SHEETS
     from ..scene.scene import Breakable, Joint, MetalSheet
 
     out = PhysicalModel()

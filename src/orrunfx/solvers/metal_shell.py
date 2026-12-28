@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The "metal" solver: thin metal sheets that dent, fold and tear out of their welds (docs/DESTRUCTION.md, D4).
 
-It wraps :class:`orrunfx.destruction.crumple.CrumpleSheets` (an XPBD shell with plastic hinges) as a solver
-adapter. Rigid bodies hit the sheets through the coupler: the sheets take the rigid solver's boxes as
-colliders and push the reaction back next sync step (lagged two-way), so a ram dents a plate and is slowed by
-it. Thin plates need small steps, so the solver runs 192 substeps a frame (a multiple of every other solver's).
+The sheets are solved by the app's one solid solver (orrunfx.solid, SolidModel.add_metal). A rigid body near a sheet is
+solved together with it: this solver moves its own copy of the body through the sync step, and hands back what the sheet
+changed about its flight, which the body's own solver adds at once (ForceBatch.shift). Pushed back a step later instead,
+as cloth does it, a ram on a plate is given more than it brought and flies off.
+
+Metal that only bends needs few small steps, for each is solved to the end. Stopping a ram takes a few thousandths of a
+second, and steps longer than that swallow the energy that should bend the metal, so they get short while something hits.
 """
 
 from __future__ import annotations
@@ -14,20 +17,16 @@ import math
 import numpy as np
 import warp as wp
 
-from ..coupling.interfaces import BoxColliders, ForceBatch, box_planes, moving_near
-from ..destruction.crumple import SHEETS, CrumpleSheets, plate_mesh, sheet_material
+from ..coupling.interfaces import BoxColliders, ForceBatch, moving_near
+from ..destruction.sheets import SHEETS, plate_mesh, sheet_material
 from ..scene.scene import MetalSheet, Scene
 
-SUBSTEPS = 192
-ITERATIONS = 16
-# Modeled (mesh) sheets are often long and thin, like a blade: Gauss-Seidel passes carry a bend along them too
-# slowly, and a 0.7 m spring-steel blade came out 16 to 75 times too soft at 192 x 16. Many small steps of one
-# pass each converge instead ("small steps", Macklin et al. 2019): at 6144 x 1 the blade rings at 9.6 Hz
-# against 9.5 Hz from beam theory. Plates keep their old settings.
-ADDED_MASS = True  # holders carry the sheets they hold (CrumpleSheets.reaction)
-MESH_SUBSTEPS = 6144
-MESH_ITERATIONS = 1
-TEAR_SUBSTEPS, TEAR_ITERATIONS = 768, 4  # plates that tear: the same work in smaller steps, so a crack can run
+SUBSTEPS = 8  # a frame, for sheets that nothing hits
+HIT_STEPS = 96  # a frame, while something does
+HIT_SPEED = 0.3  # m/s: slower than this, a body is set down, not thrown
+NEWTON, ROUNDS, COARSE = 4, 60, 64  # per small step; coarse nodes carry a bend along a long blade
+CONTACT = 1.0e6  # N/m; the dent does not depend on it (docs/plans/metal-on-the-solver.md)
+MOST_PIECES = 48  # bodies solved together with the sheets at once; the nearest ones
 EDGES = ("left", "right", "top", "bottom")
 MAX_VERTICES = 40_000
 
@@ -121,176 +120,299 @@ def sheet_mesh(m: MetalSheet) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 
 
 class MetalSheetSolver:
-    def __init__(self, name: str = "metal", substeps: int = SUBSTEPS, iterations: int = ITERATIONS):
-        self.name = name
-        self.substeps = substeps
-        self.iterations = iterations
-        self.sheets: list[MetalSheet] = []
-        self._sources: dict[str, BoxColliders] = {}
-        self._order: list[str] = []
-        self._read_at = -1
-
-    def build(self, scene: Scene, device: str) -> None:
-        from ..destruction.build import floor_height
-
-        self.device = device
-        self.sheets = [m for m in scene.metal_sheets if m.solver == self.name]
-        if any(m.shape == "mesh" for m in self.sheets) and (self.substeps, self.iterations) == (SUBSTEPS, ITERATIONS):
-            self.substeps, self.iterations = MESH_SUBSTEPS, MESH_ITERATIONS
-        tears = any(m.tear > 0 for m in self.sheets)
-        if tears and (self.substeps, self.iterations) == (SUBSTEPS, ITERATIONS):
-            self.substeps, self.iterations = TEAR_SUBSTEPS, TEAR_ITERATIONS
-        specs = []
-        for m in self.sheets:
-            check_sheet(m)
-            v, f, welds = sheet_mesh(m)
-            specs.append({"name": m.name, "vertices": v, "faces": f, "thickness": m.thickness,
-                          "material": sheet_material(m.material), "welds": welds, "weld_strength": m.weld_strength,
-                          "weld_spacing": m.resolution, "velocity": m.velocity, "tear": m.tear,
-                          "tear_size": m.tear_size or 0.25 * m.resolution})
-        mesh = any(m.shape == "mesh" for m in self.sheets)
-        if tears:
-            from ..destruction.tear import TearingSheets as Sheets
-        else:
-            Sheets = CrumpleSheets
-        # what tears a sheet comes at it fast: the two trade pushes inside the sheet's small steps, as for modeled sheets
-        self.core = Sheets(specs, device, floor_height(scene), scene.settings.gravity, iterations=self.iterations,
-                           sub_coupled=mesh or tears)
-        self.core.held_by_solids = mesh
-        if tears:
-            setattr(self.core, "every", max(1, self.substeps // TEAR_SUBSTEPS))  # noqa: B010 - only the tearing ones have it
-        self.frame_dt = 1.0 / scene.settings.fps
-        self.sleep_on = bool(getattr(scene.settings, "sleep", False))
-        self.asleep = False
-        self._quiet = 0.0
-        self.frames_asleep = 0
-
     SLEEP_SPEED = 1.0e-3  # m/s: every vertex slower than this counts as still
     QUIET_TIME = 0.5  # s
 
-    def end_frame(self, frame_dt: float) -> None:
-        """Once a frame (host): when every sheet has been still for QUIET_TIME the solver sleeps and its steps
-        cost nothing; a moving collider wakes it at the next handover (docs/SPARSE_SOLVERS.md)."""
-        if not self.sleep_on or not self.core.count:
-            return
-        if self.asleep:
-            self.frames_asleep += 1
-            return
-        v = self.core.v.numpy()
-        self._quiet = self._quiet + frame_dt if np.linalg.norm(v, axis=1).max() < self.SLEEP_SPEED else 0.0
-        if self._quiet >= self.QUIET_TIME:
-            self.asleep = True
-            self.core.v.zero_()
-            x = self.core.positions()
-            self._bounds = (x.min(0), x.max(0))
+    def __init__(self, name: str = "metal", substeps: int = SUBSTEPS):
+        self.name = name
+        self.substeps = substeps
+        self.sheets: list[MetalSheet] = []
+        self.core = None
+
+    def build(self, scene: Scene, device: str) -> None:
+        from ..destruction.build import floor_height
+        from ..solid.model import S_PLANE, SolidModel, shape_record
+
+        self.device = device
+        self.sheets = [m for m in scene.metal_sheets if m.solver == self.name]
+        self.gravity = np.asarray(scene.settings.gravity, float)
+        m = SolidModel(np.zeros((0, 3)), np.zeros(0), self_contact=False, gravity=tuple(self.gravity), mu=0.4)
+        self.ranges: dict[str, tuple[int, int, int, int]] = {}  # name -> first point, points, first triangle, triangles
+        self.folds: dict[str, tuple[int, int]] = {}
+        self.faces: dict[str, np.ndarray] = {}
+        self.welds: dict[str, np.ndarray] = {}
+        radii, still = [], []
+        for s in self.sheets:
+            check_sheet(s)
+            v, f, welds = sheet_mesh(s)
+            mat, first, folds = sheet_material(s.material), len(m.tri), len(m.hinge)
+            start = m.add_metal(v, f, s.thickness, mat.density, mat.youngs, mat.poisson, mat.yield_stress, mat.ultimate, mat.tear_strain)
+            m.v[start:] = s.velocity
+            self.ranges[s.name] = start, len(v), first, len(f)
+            self.folds[s.name] = folds, len(m.hinge) - folds
+            self.faces[s.name] = f
+            self.welds[s.name] = welds + start
+            still.append(welds + start)
+            radii.append(np.full(len(v), 0.5 * s.thickness, np.float32))
+        self.weight = m.mass.copy()
+        self.held = np.concatenate(still).astype(np.int64) if still else np.zeros(0, np.int64)
+        m.mass[self.held] = 0.0
+        m.v[self.held] = 0.0
+        if radii:
+            r = np.concatenate(radii)
+            m.radius = float(r.max())
+            m.radii = np.stack([r, r, np.zeros_like(r)], 1)
+        self.floor = shape_record(S_PLANE, (0.0, 0.0, floor_height(scene)))
+        m.shapes = self.floor[None]
+        self.start_model = m
+        self.frame_dt = 1.0 / scene.settings.fps
+        self.sleep_on = bool(getattr(scene.settings, "sleep", False))
+        self._start()
+
+    def _start(self) -> None:
+        from ..solid.core import SolidCore
+
+        if self.core is not None:
+            self.core.close()
+        self._cols: dict[str, BoxColliders] = {}
+        self._order: list[str] = []
+        self._pieces: list[int] = []  # rows of the colliders that are solved with the sheets now
+        self._shift: np.ndarray | None = None
+        self._hulls: dict[int, int] = {}
+        self._grids: list[np.ndarray] = []
+        self.asleep, self._quiet, self.frames_asleep = False, 0.0, 0
+        self.core = None
+        if self.sheets:
+            c = self.core = SolidCore(self.start_model)
+            c.newton_steps, c.cg_iterations, c.coarse, c.contact_k = NEWTON, ROUNDS, COARSE, CONTACT
 
     def reset(self) -> None:
-        self.asleep = False
-        self._quiet = 0.0
-        self.frames_asleep = 0
-        self.core.reset()
-        self._sources.clear()
-        self._order.clear()
-        self._read_at = -1
+        self._start()
 
-    def step(self, dt: float) -> None:
-        if self.asleep:
-            return  # nothing moves; the last reactions stand (reaction_forces reads per step count)
-        self.core.step(dt)
-
-    # -- coupling -------------------------------------------------------------------------------------
+    # -- bodies that hit the sheets --------------------------------------------------------------------
     def set_colliders(self, source: str, colliders: BoxColliders) -> None:
-        """Boxes from every source are pushed together; reactions are split back per source."""
         if source not in self._order:
             self._order.append(source)
-        self._sources[source] = colliders
-        if self.asleep and moving_near(colliders, self._bounds, self.SLEEP_SPEED, 2.0 * self.frame_dt):
-            self.asleep = False  # something moving is about to reach a sheet: solve again from this handover on
+        self._cols[source] = colliders
+        if self.asleep and moving_near(colliders, self._bounds(), self.SLEEP_SPEED, 2.0 * self.frame_dt):
+            self.asleep = False
             self._quiet = 0.0
-        cols = [self._sources[s] for s in self._order]
-        if len(cols) == 1:
-            self.core.set_boxes(cols[0])
+
+    def _bounds(self) -> tuple[np.ndarray, np.ndarray]:
+        x = self.core.positions()
+        return x.min(0), x.max(0)
+
+    def _take_bodies(self) -> None:
+        """Every source's bodies as they are at the start of this sync step."""
+        cols = [self._cols[s] for s in self._order]
+        cat = lambda key, width: np.concatenate([getattr(c, key).numpy().reshape(-1, width) for c in cols]) if cols else np.zeros((0, width))  # noqa: E731
+        pose, half, vel = cat("transform", 7).astype(float), cat("half_extents", 3).astype(float), cat("velocity", 6).astype(float)
+        mass = np.concatenate([c.mass.numpy() if c.mass is not None else np.zeros(c.count) for c in cols]) if cols else np.zeros(0)
+        self.x, self.q, self.half, self.v, self.w, self.mass = pose[:, :3], pose[:, 3:], half, vel[:, :3], vel[:, 3:], mass.astype(float)
+        self._shift = np.zeros((len(pose), 12))
+
+    def _shape(self, k: int) -> np.ndarray:
+        """Body ``k`` as the solver's collider: a box, or its convex solid as a distance grid."""
+        from ..solid.model import S_BOX, S_GRID, shape_record
+
+        start = 0
+        for s in self._order:
+            c = self._cols[s]
+            if k < start + c.count:
+                break
+            start += c.count
+        if c.planes is not None:
+            if k not in self._hulls:
+                self._hulls[k] = len(self._grids)
+                a, n = c.plane_range.numpy()[k - start]
+                self._grids.append(_hull_grid(c.planes.numpy()[a : a + n]))
+            sh = shape_record(S_GRID, self.x[k], self.q[k])
+            sh[20] = sum(len(g) for g in self._grids[: self._hulls[k]]) // 16
+            return sh
+        return shape_record(S_BOX, self.x[k], self.q[k], size=self.half[k])
+
+    def _near(self, dt: float) -> tuple[list[int], bool]:
+        """The bodies that can reach a sheet in this sync step, and whether one of them comes at it fast."""
+        if not len(self.x):
+            return [], False
+        lo, hi = self._bounds()
+        size = np.linalg.norm(self.half, axis=1)
+        gap = np.linalg.norm(np.maximum(0.0, np.maximum(lo - self.x, self.x - hi)), axis=1) - size
+        speed = np.linalg.norm(self.v, axis=1) + np.linalg.norm(self.w, axis=1) * size
+        reach = 0.01 + 2.0 * speed * dt
+        near = np.flatnonzero(gap < np.where(np.isin(np.arange(len(gap)), self._pieces), 2.0, 1.0) * reach + 0.02)
+        near = near[np.argsort(gap[near], kind="stable")][:MOST_PIECES]
+        return sorted(int(k) for k in near), bool((speed[near] > HIT_SPEED).any())
+
+    def _ride(self, near: list[int]) -> None:
+        """Solve these bodies together with the sheets from here on."""
+        from ..solid.rigid import Body, RideSet, box_samples
+
+        if near == self._pieces and self.rides is not None:
+            for b, k in zip(self.bodies, near, strict=True):
+                b.x, b.q, b.v, b.w = self.x[k].copy(), self.q[k].copy(), self.v[k].copy(), self.w[k].copy()
             return
-        dev = self.device
-        cat = lambda key, dtype: wp.array(  # noqa: E731
-            np.concatenate([getattr(c, key).numpy() for c in cols]), dtype=dtype, device=dev)
-        n = sum(c.count for c in cols)
-        planes, ranges, start = [], [], 0
-        for c in cols:  # every source's shapes as planes: real ones where given, else its boxes
-            if c.planes is not None:
-                pl, pr = c.planes.numpy(), c.plane_range.numpy().copy()
-            else:
-                half = c.half_extents.numpy()
-                pl = np.asarray([q for h in half for q in box_planes(h)], np.float32)
-                pr = np.array([(6 * k, 6) for k in range(len(half))], np.int32)
-            pr[:, 0] += start
-            start += len(pl)
-            planes.append(pl)
-            ranges.append(pr)
-        self.core.set_boxes(BoxColliders(n, cat("transform", wp.transform), cat("half_extents", wp.vec3),
-                                         cat("velocity", wp.spatial_vector), wp.zeros(n, dtype=wp.int32, device=dev),
-                                         planes=wp.array(np.concatenate(planes), dtype=wp.vec4, device=dev),
-                                         plane_range=wp.array(np.concatenate(ranges), dtype=wp.vec2i, device=dev)))
+        self._pieces = near
+        self.bodies = []
+        for k in near:
+            h, m = self.half[k], self.mass[k]
+            inertia = np.diag(m / 3.0 * (np.sum(h * h) - h * h))
+            self.bodies.append(Body(k, self.x[k].copy(), self.q[k].copy(), self.v[k].copy(), self.w[k].copy(), m, inertia,
+                                    np.zeros(3), False, box_samples((0, 0, 0), h), ridden=True))
+        shapes = [self.floor] + [self._shape(k) for k in near]
+        for i, sh in enumerate(shapes[1:]):
+            sh[18], sh[19] = i + 1, i + 2
+        self.rides = RideSet(self.bodies, list(range(len(near))), [])
+        self.core.set_riders(self.rides.counts, self.rides.body, self.rides.vertex, self.rides.local)
+        self.core.replace_shapes(np.stack(shapes), np.concatenate(self._grids) if self._grids else None)
+
+    rides = None
+
+    # -- time ------------------------------------------------------------------------------------------
+    def step(self, dt: float) -> None:
+        self.step_many(dt, 1)
+
+    def step_many(self, dt: float, n: int) -> None:
+        """One sync step of ``n * dt``: in as many small steps as what happens needs."""
+        if self.core is None or self.asleep:
+            return
+        span = dt * n
+        self._take_bodies()
+        near, fast = self._near(span)
+        near = [k for k in near if self.mass[k] > 0]
+        count = max(n, math.ceil(span / self.frame_dt * HIT_STEPS)) if fast else n
+        h = span / count
+        if not near:
+            if self._pieces:
+                self.core.set_riders([], np.zeros(0, np.int32), np.zeros(0, np.int32), np.zeros((0, 3)))
+                self.core.replace_shapes(self.floor[None])
+                self._pieces, self.rides = [], None
+            self.core.step(span, count)
+            return
+        self._ride(near)
+        for _ in range(count):
+            rows = self.rides.begin(h, self.gravity)
+            self.core.b["rb"].copy_from_numpy(rows.ravel())
+            s = self.core.shapes.copy()
+            for i, b in enumerate(self.bodies):
+                s[i + 1, 1:4], s[i + 1, 4:8] = b.xp, b.qp
+                s[i + 1, 11:14], s[i + 1, 14:17] = (b.xp - b.x) / h, b.w
+            self.core.set_shapes(s)
+            self.core.step(h, 1)
+            self.rides.end(h, self.core.b["rb"].to_numpy().view(np.float32).reshape(-1, rows.shape[1])[: len(rows)])
+        self._hand_back(span, h, count)
+
+    def _hand_back(self, span: float, h: float, count: int) -> None:
+        """What the sheets changed about each body's flight: where it is and how it moves, less where it would be with no sheet."""
+        from ..solid.model import quat_mul
+        from ..solid.rigid import quat_from_rotvec, rotvec_of
+
+        for b in self.bodies:
+            k = b.index
+            v = self.v[k] + span * self.gravity
+            x = self.x[k] + span * self.v[k] + 0.5 * h * h * count * (count + 1) * self.gravity  # as implicit steps fall
+            q = quat_mul(quat_from_rotvec(self.w[k] * span), self.q[k])
+            dq = quat_mul(b.q, np.array([-q[0], -q[1], -q[2], q[3]]))
+            d = np.concatenate([b.x - x, rotvec_of(dq / np.linalg.norm(dq)), b.v - v, b.w - self.w[k]])
+            if np.abs(d[6:]).max() > 1e-5 or np.abs(d[:6]).max() > 1e-6:
+                self._shift[k] = d
 
     def reaction_forces(self, source: str) -> ForceBatch | None:
-        cols = self._sources.get(source)
-        if cols is None:
-            return None
-        if self._read_at != self.core.step_count:  # one reading per sync step, shared by all sources
-            self._f, self._t = self.core.reaction()
-            self._read_at = self.core.step_count
-        f, t = getattr(self, "_f", None), getattr(self, "_t", None)
-        if f is None:
+        cols = self._cols.get(source)
+        if cols is None or self._shift is None:
             return None
         start = 0
         for s in self._order:
             if s == source:
                 break
-            start += self._sources[s].count
-        fs = np.zeros((cols.count, 3), np.float32)
-        ts = np.zeros((cols.count, 3), np.float32)
-        got = f[start:start + cols.count]
-        fs[: len(got)], ts[: len(got)] = got, t[start:start + len(got)]
-        # indexed like the colliders, which is the source's body index (as the fluid's reactions are)
-        added = None
-        carried = self.core.carried
-        if ADDED_MASS and carried is not None and carried[start:start + cols.count].any():
-            # a solid holding a sheet (a grip holding its blade) moves it along: give it that mass, or the
-            # sheet's pull handed over a sync step late rocks a light holder harder each step
-            am = np.zeros(cols.count, np.float32)
-            got_m = carried[start:start + cols.count]
-            am[: len(got_m)] = got_m
-            added = wp.array(am, dtype=float, device=self.device)
-        return ForceBatch(wp.array(fs, dtype=wp.vec3, device=self.device), wp.array(ts, dtype=wp.vec3, device=self.device),
-                          added_mass=added)
+            start += self._cols[s].count
+        zero = np.zeros((cols.count, 3), np.float32)
+        shift, self._shift = self._shift[start : start + cols.count], self._shift.copy()
+        self._shift[start : start + cols.count] = 0.0
+        return ForceBatch(wp.array(zero, dtype=wp.vec3, device=self.device), wp.array(zero, dtype=wp.vec3, device=self.device),
+                          shift=shift.copy() if shift.any() else None)
+
+    def end_frame(self, frame_dt: float) -> None:
+        """Once a frame: when every sheet has been still for QUIET_TIME the solver sleeps and its steps cost nothing; a moving
+        body wakes it at the next handover (docs/SPARSE_SOLVERS.md)."""
+        if not self.sleep_on or self.core is None:
+            return
+        if self.asleep:
+            self.frames_asleep += 1
+            return
+        v = self.core.velocities()
+        self._quiet = self._quiet + frame_dt if np.linalg.norm(v, axis=1).max() < self.SLEEP_SPEED and not self._pieces else 0.0
+        if self._quiet >= self.QUIET_TIME:
+            self.asleep = True
+            self.core.write_state(None, np.zeros_like(v))
 
     # -- read-out -------------------------------------------------------------------------------------
     def positions(self, name: str | None = None) -> np.ndarray:
-        return self.core.positions(name)
+        x = self.core.positions().astype(float)
+        if name is None:
+            return x
+        a, n, _, _ = self.ranges[name]
+        return x[a : a + n]
 
     def triangles(self, name: str) -> np.ndarray:
-        return self.core.triangles(name)
+        return self.faces[name]
 
     def made_points(self, name: str) -> np.ndarray:
         """Where the corners the sheet was made with are now (a sheet that tears gets more: they come after)."""
-        home = getattr(self.core, "_home", None)
-        x = self.core.positions(name)
-        return x if home is None else x[: home["ranges"][name][1]]
+        return self.positions(name)
 
     def made_triangles(self, name: str) -> np.ndarray:
         """The triangles the sheet was made with."""
-        home = getattr(self.core, "_home", None)
-        if home is None:
-            return self.core.triangles(name)
-        a, _, f0, nf = home["ranges"][name]
-        return home["faces"][f0 : f0 + nf] - a
+        return self.faces[name]
+
+    def dent(self, name: str) -> dict:
+        """How bent the sheet is for good: the largest and summed fold (rad), the largest lasting stretch, the energy that
+        went into the folds (J), and how far it now sits from flat (m)."""
+        m = self.start_model
+        a, n = self.folds[name]
+        fold = self.core.b["hinge_q"].to_numpy().view(np.float32).reshape(-1, 6)[a : a + n]
+        _, _, f0, nf = self.ranges[name]
+        flow = self.core.b["tri_m"].to_numpy().view(np.float32).reshape(-1, 4)[f0 : f0 + nf, 2]
+        moment = m.hinge_p[a : a + n, 1] * m.hinge_p[a : a + n, 2] * fold[:, 1]
+        x = self.positions(name)
+        off = (x - x.mean(0)) @ np.linalg.svd(x - x.mean(0), full_matrices=False)[2][2]
+        return {"max_fold": float(fold[:, 3].max(initial=0.0)), "total_fold": float(fold[:, 3].sum()),
+                "plastic_stretch": float(flow.max(initial=0.0)), "bend_energy": float((moment * fold[:, 3]).sum()),
+                "out_of_plane": float(np.abs(off).max())}
+
+    def welds_broken(self) -> int:
+        return 0
 
     def stats(self) -> dict:
-        out = {"sheets": {m.name: self.core.dent(m.name) for m in self.sheets},
-               "welds_broken": self.core.welds_broken()}
+        out = {"sheets": {m.name: self.dent(m.name) for m in self.sheets}, "welds_broken": self.welds_broken()}
         if self.sleep_on:
             out["sleep"] = {"asleep": self.asleep, "frames_asleep": self.frames_asleep}
         return out
 
     def state_arrays(self) -> list:
-        return [self.core.x, self.core.v] if self.core.count else []
+        return [] if self.core is None else [self.core.positions(), self.core.velocities()]
+
+    def close(self) -> None:
+        if self.core is not None:
+            self.core.close()
+            self.core = None
+
+
+def _hull_grid(planes: np.ndarray) -> np.ndarray:
+    """A convex solid given by its planes n . p <= d as the solver's distance grid."""
+    from scipy.spatial import ConvexHull, HalfspaceIntersection
+
+    from ..solid.model import distance_grid
+
+    # the point farthest inside, from which its corners can be found
+    from scipy.optimize import linprog
+
+    A = np.hstack([planes[:, :3], np.linalg.norm(planes[:, :3], axis=1)[:, None]])
+    inside = linprog([0, 0, 0, -1.0], A_ub=A, b_ub=planes[:, 3], bounds=[(None, None)] * 3 + [(0, None)]).x[:3]
+    pts = HalfspaceIntersection(np.hstack([planes[:, :3], -planes[:, 3:]]).astype(float), inside).intersections
+    hull = ConvexHull(pts)
+    tris = hull.simplices.copy()
+    p = pts[tris]
+    out = np.einsum("ij,ij->i", np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0]), hull.equations[:, :3]) < 0
+    tris[out] = tris[out][:, ::-1]
+    return distance_grid(pts, tris, 24)

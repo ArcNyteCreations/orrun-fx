@@ -48,6 +48,12 @@ def sum_batches(batches: list[ForceBatch], out: ForceBatch | None = None) -> For
         out.added_mass.assign(total)
     else:
         out.added_mass = None
+    out.shift = None
+    for b in batches:
+        if b.shift is not None:
+            if out.shift is None:
+                out.shift = np.zeros((out.force.shape[0], 12))
+            out.shift[: len(b.shift)] += b.shift
     return out
 
 

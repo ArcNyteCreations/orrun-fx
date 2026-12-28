@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from collections.abc import Callable
 from typing import Protocol, runtime_checkable
 
+import numpy as np
 import warp as wp
 
 
@@ -120,6 +121,9 @@ class ForceBatch:
     # Optional (float per body): mass of fluid that has to move with the body when it accelerates
     # (the "added mass" of its wetted part). Receivers use it to keep light or tiny bodies stable.
     added_mass: wp.array | None = None
+    # Optional (n, 12): what a solver that moved the bodies itself during this sync step changed about their flight: shift [m],
+    # turn (rotation vector), and change of velocity and of spin. The receiver adds it at once, not over its next step.
+    shift: np.ndarray | None = None
 
 
 @runtime_checkable
@@ -180,7 +184,6 @@ def box_planes(half) -> list[tuple[float, float, float, float]]:
 
 def hull_planes(points) -> list[tuple[float, float, float, float]]:
     """The face planes of the convex hull of ``points`` (coplanar facets merged)."""
-    import numpy as np
     from scipy.spatial import ConvexHull
 
     eq = ConvexHull(np.asarray(points, float)).equations  # n . x + off <= 0 inside
@@ -195,7 +198,6 @@ def hull_planes(points) -> list[tuple[float, float, float, float]]:
 def moving_near(cols: BoxColliders, bounds, speed: float, ahead: float) -> bool:
     """Whether any collider moving faster than ``speed`` could reach the box ``bounds`` (lo, hi) within ``ahead``
     seconds: its centre lies within its bounding radius plus that much travel of the box."""
-    import numpy as np
 
     v = cols.velocity.numpy()
     sp = np.linalg.norm(v[:, :3], axis=1)

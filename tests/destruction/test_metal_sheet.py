@@ -6,7 +6,8 @@ import pytest
 
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.core.simulation import Simulation
-from orrunfx.destruction.crumple import CrumpleSheets, plate_mesh, sheet_material
+from orrunfx.destruction.crumple import CrumpleSheets
+from orrunfx.destruction.sheets import plate_mesh, sheet_material
 from orrunfx.scene.scene import MetalSheet, RigidBox, Scene
 from orrunfx.solvers.metal_shell import check_sheet, sheet_mesh, welded_edges
 
