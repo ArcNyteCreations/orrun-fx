@@ -369,21 +369,12 @@ def draw_cut(f: FieldModel, graph: dict, origin, direction, shape: str, points, 
 # ---------------------------------------------------------------- F4b: plugs
 
 # A plug is a small detail part dropped onto a face: parts laid out in the face's frame, in units of the plug's
-# size (x, y across the face, z out of it), each adding material or cutting it. Names come from the library.
+# size (x, y across the face, z out of it), each adding material or cutting it. Names come from the library. Bolts and their holes are real parts (orrunfx/assembly).
 PLUGS: dict[str, dict] = {
     "vent": {"help": "A grille: a shallow recessed panel (4% of its size deep) with five slots in its floor",
              "parts": [("field_box", "cut", {"size": [1.0, 0.7, 0.08], "corner_radius": 0.02}, [0, 0, 0]),
                        *[("field_box", "cut", {"size": [0.8, 0.07, 0.16], "corner_radius": 0.035},
                           [0, y, -0.06]) for y in (-0.24, -0.12, 0.0, 0.12, 0.24)]]},
-    "bolt": {"help": "A hex bolt head on a round washer",
-             "parts": [("field_cylinder", "add", {"radius": 0.5, "height": 0.12}, [0, 0, 0.06]),
-                       ("field_outline", "add", {"shape": "ngon", "sides": 6, "size": [0.7, 0.7, 0.3]},
-                        [0, 0, 0.27])]},
-    "rivet": {"help": "A round-headed rivet", "parts": [("field_sphere", "add", {"radius": 0.5}, [0, 0, -0.25])]},
-    "hole": {"help": "A drilled hole with a chamfered rim (counter-sunk)",
-             "parts": [("field_cylinder", "cut", {"radius": 0.3, "height": 4.0}, [0, 0, -1.9]),
-                       ("field_cone", "cut", {"bottom_radius": 0.3, "top_radius": 0.5, "height": 0.2},
-                        [0, 0, -0.1])]},
     "panel": {"help": "A raised access panel with rounded corners and four screws",
               "parts": [("field_box", "add", {"size": [1.0, 0.7, 0.06], "corner_radius": 0.02}, [0, 0, 0.03]),
                         *[("field_cylinder", "cut", {"radius": 0.03, "height": 0.1}, [x, y, 0.06])
@@ -393,8 +384,7 @@ PLUGS: dict[str, dict] = {
                          *[("field_cylinder", "add", {"radius": 0.06, "height": 0.3}, [x, 0, 0.15])
                            for x in (-0.4, 0.4)]]},
 }
-_SCALED = {"size": "all", "radius": 1, "height": 1, "length": 1, "corner_radius": 1, "bottom_radius": 1,
-           "top_radius": 1}
+_SCALED = {"size": "all", "radius": 1, "height": 1, "length": 1, "corner_radius": 1}
 
 
 def plug_parts(f: FieldModel, graph: dict, origin, direction, plug: str, size: float, spin: float = 0.0,

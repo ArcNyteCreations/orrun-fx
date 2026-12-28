@@ -2142,7 +2142,9 @@ def field_to_physical(node: str, prefix: str | None = None, resolution: int = 12
     steel stays whole for now), meshed at ``resolution`` cells along the part's longest side. Where parts
     overlap the stiffer material keeps the overlap. Parts that touch are joined by a ``joint`` joint ("none"
     for none) that breaks at ``joint_strength`` N (0 never). prefix goes before every name (unset: the node's
-    name and an underscore, so parts never clash with the material nodes they are named after).
+    name and an underscore, so parts never clash with the material nodes they are named after). From a Field Parts
+    node: metal panels as sheets of their real thickness, ribs held to the world, and its own bolts and hinges as the
+    joints ("waiting" until the metal solver can hold a sheet by one); resolution, pieces and joint are not used.
 
     [group: destruction; changes the scene (undoable)]
     """
@@ -2345,7 +2347,7 @@ def field_plug(node: str, origin: list, direction: list, plug: str, size: float 
 
 def field_plugs() -> dict:
     """
-    The plug library: detail parts (vents, bolts, rivets, holes, panels, handles) for field_plug.
+    The plug library: detail parts (vents, panels, handles) for field_plug. Bolts and their holes: parts_bolt.
 
     [group: fields; reads only]
     """

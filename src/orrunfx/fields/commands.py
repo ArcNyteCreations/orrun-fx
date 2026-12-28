@@ -904,7 +904,7 @@ class FieldGestureCommands:
 
 
     def field_plugs(self) -> dict:
-        """The plug library: detail parts (vents, bolts, rivets, holes, panels, handles) for field_plug."""
+        """The plug library: detail parts (vents, panels, handles) for field_plug. Bolts and their holes: parts_bolt."""
         from .gestures import PLUGS
 
         return {"plugs": {k: v["help"] for k, v in PLUGS.items()}}

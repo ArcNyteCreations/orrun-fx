@@ -2758,7 +2758,7 @@ class MainWindow(QMainWindow):
         # Slot (width, depth) and Draw Cut (shape, mode, cut_depth, grid, sides, corner_radius, inset_width), metres
         self.field_tool_settings = {"width": 0.01, "depth": 0.01, "shape": "box", "mode": "cut", "cut_depth": 0.02,
                                     "grid": 0.0, "sides": 6, "corner_radius": 0.0, "inset_width": 0.0015,
-                                    "plug": "bolt", "plug_size": 0.05, "panel_width": 0.002, "panel_depth": 0.002,
+                                    "plug": "vent", "plug_size": 0.05, "panel_width": 0.002, "panel_depth": 0.002,
                                     "panel_loop": False, "bevel_mode": "round"}
         self.shape_view: dict[str, tuple[set, str | None]] = {}  # field node -> (hidden shapes, solo shape)
         self.viewport.on_move = self._on_move

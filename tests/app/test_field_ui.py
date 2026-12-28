@@ -212,7 +212,7 @@ def test_the_draw_cut_tool_drags_a_box_out_and_cuts_it(app, window):
     assert window.engine.get_node(new)["type"] == "field_outline"
 
 
-def test_the_plug_tool_drops_a_bolt_where_you_click(app, window):
+def test_the_plug_tool_drops_a_handle_where_you_click(app, window):
     from PySide6.QtCore import QPoint, Qt
     from PySide6.QtTest import QTest
 
@@ -221,12 +221,12 @@ def test_the_plug_tool_drops_a_bolt_where_you_click(app, window):
     v = window.viewport
     v.camera.target = [0.0, 0.0, 0.5]
     v.camera.yaw, v.camera.pitch, v.camera.distance = 0.6, 1.2, 3.0
-    window.set_plug_tool("bolt", size=0.08)
+    window.set_plug_tool("handle", size=0.08)
     n = len(window.engine.scene.graph["nodes"])
     c = QPoint(v.width() // 2 + 60, v.height() // 2)
     QTest.mousePress(v, Qt.LeftButton, Qt.NoModifier, c)
     QTest.mouseRelease(v, Qt.LeftButton, Qt.NoModifier, c)
-    wait(app, lambda: len(window.engine.scene.graph["nodes"]) == n + 3)  # washer, hex head, their union
+    wait(app, lambda: len(window.engine.scene.graph["nodes"]) == n + 4)  # a bar, two posts, their union
     # the node editor shows the new nodes (the UI monkey found it stale after a plug, seed 35717)
     wait(app, lambda: set(window.node_view.items_by_id) == set(window.engine.scene.graph["nodes"]))
     window.repeat_displayed_field("mirror")

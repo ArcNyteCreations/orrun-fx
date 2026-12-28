@@ -523,7 +523,7 @@ live number, so there is nothing to repair. The scope:
 - **Bevel every edge** (built): Ctrl K, or `field_bevel_all`. A Field Filter with flat or round bevels on every outside
   edge or inside corner. The flat ones are kept as planes, so their rims are sharp (`fields/bevels.py`).
 - **Plugs** (built): `field_plug`, `field_plugs` and the Plug tool. Click a face to drop a detail part from
-  the library (vent, bolt, rivet, hole, panel, handle). It is sized in metres, lined up with the face and
+  the library (vent, panel, handle; bolts that cut their own holes are in the Parts workspace). It is sized in metres, lined up with the face and
   snapped to the grid, and its parts become ordinary shape nodes joined to or cut from the part.
 - **Mirror, array, radial** (built): `field_repeat` inserts the existing Field Mirror, Array or Radial node
   after the shown part (Ctrl K).
