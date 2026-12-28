@@ -71,6 +71,20 @@ def brick_edges(program: str, coords: list[NDArray[np.int32]], sdf: list[NDArray
 def tile_lsq(idx: NDArray[np.int32], w: NDArray[np.float32], c: NDArray[np.float32], x0: NDArray[np.float32], r2: int,
              iters: int, lam: float) -> NDArray[np.float32]: ...
 
+# skin.rs: an imported skin's fine texels (orrunfx.character.skin_detail, orrunfx.unified.materials)
+def skin_follow(p: NDArray[np.float64], rgb: NDArray[np.float32], r: int, rounds: int, axes: list[list[float]],
+                lab: NDArray[np.float32], blood_w: float, white: list[float]) -> NDArray[np.float64]: ...
+def facing_normals(tris: NDArray[np.int64], normals: NDArray[np.float64], tangents: NDArray[np.float64],
+                   tri: NDArray[np.int64], bary: NDArray[np.float64], values: NDArray[np.float32],
+                   facing: NDArray[np.int64]) -> NDArray[np.float32]: ...
+
+# apart.rs: touching skin held apart (orrunfx.character.skin_apart)
+def facing_near(x: NDArray[np.float64], turn: NDArray[np.float64], k: int, far: float
+                ) -> tuple[NDArray[np.int64], NDArray[np.int64]]: ...
+def wish_equations(at: NDArray[np.int64], w: NDArray[np.float64], way: NDArray[np.float64], want: NDArray[np.float64],
+                   each: NDArray[np.float64], m: int
+                   ) -> tuple[NDArray[np.int64], NDArray[np.int64], NDArray[np.float64], NDArray[np.float64]]: ...
+
 # bake.rs: the rest of the tile bake (orrunfx.unified.colour_quality.raster, Tiles.fit; colour._dilate)
 def tile_raster(gu: NDArray[np.float64], gv: NDArray[np.float64], boxes: NDArray[np.int64], tri: NDArray[np.int64],
                 points: NDArray[np.float64], uv: NDArray[np.float64], tris: NDArray[np.int64],

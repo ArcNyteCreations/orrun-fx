@@ -744,10 +744,11 @@ class BrickStore:
 
     # -- surface tiles --------------------------------------------------------------------------------------------
     def bake_tiles(self, ch: TileChannel, points: np.ndarray, facing: np.ndarray, values: np.ndarray,
-                   iters: int = 30, lam_rel: float = 0.02) -> dict:
+                   iters: int = 30, lam_rel: float = 0.02, coarser: bool = True) -> dict:
         """Fit a tile channel at level 0 from surface samples (points (m, 3) world, facing (m,), values (m, c)
         0..255) by least squares to the bilinear read, encode it, and build its coarser levels. The samples should
-        be an even grid of about 2 or more a texel along each side (``colour_quality.raster``). Returns counts."""
+        be an even grid of about 2 or more a texel along each side (``colour_quality.raster``). ``coarser`` False: level
+        0 alone, for a store that is only read at its finest. Returns counts."""
         from .colour_quality import Tiles
 
         L0 = self.levels[0]
@@ -767,7 +768,7 @@ class BrickStore:
         bc = np.stack([bp >> 34, (bp >> 17) & ((1 << 17) - 1), bp & ((1 << 17) - 1)], 1)
         self.tile_channels[ch.name] = ch
         self._set_tiles(0, ch, L0.find(bc), f, t.img)
-        for lv in range(1, len(self.levels)):
+        for lv in range(1, len(self.levels) if coarser else 1):
             self._tiles_from_finer(ch, lv)
         return {"samples": int(len(points)), "outside": int((~inside).sum()), "tiles": int(len(key))}
 

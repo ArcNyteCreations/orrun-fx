@@ -31,6 +31,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core import native
 from . import blocks as BC
 from . import colour as C
 from .colour_quality import DIRS, Tiles, _psnr, raster
@@ -512,6 +513,12 @@ def facing_normals(part: C.Part, tri: np.ndarray, bary: np.ndarray, values: np.n
     ``frame="normal-axis"``: ``N`` in the facing's own axes instead, ``(N . e_au, N . e_av, N . e_f)`` with ``e_f``
     the facing direction: the read needs no surface normal, so it can't inherit the field normal's difference from
     the mesh's vertex normal (SciFi Helmet: 7.8 deg median) or its rounding ripple (Orrastra Render FR3)."""
+    if frame == "normal-axis" and part.normals is not None:
+        tg = part.tangents if part.tangents is not None else _vertex_tangents(part)
+        return native.core("facing_normals").facing_normals(
+            np.ascontiguousarray(part.tris, np.int64), np.ascontiguousarray(part.normals, np.float64), np.ascontiguousarray(tg, np.float64),
+            np.ascontiguousarray(tri, np.int64), np.ascontiguousarray(bary, np.float64), np.ascontiguousarray(values, np.float32),
+            np.ascontiguousarray(facing, np.int64))  # fmt: skip
     n, t, b = shading_frames(part, tri, bary)
     x = np.asarray(values, np.float64) / 255 * 2 - 1
     N = x[:, :1] * t + x[:, 1:2] * b + x[:, 2:3] * n
