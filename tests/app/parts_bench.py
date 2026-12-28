@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The Parts workspace's speed and memory gates (docs/plans/parts-tab.md, 5, 6 and 9) in the real window, off screen:
+python tests/app/parts_bench.py [out.json]. Curved side with a hatch: eight panels, their ribs and bolts. Exits 1 on a miss."""
+
+import json
+import os
+import platform
+import sys
+import time
+from pathlib import Path
+
+import numpy as np
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+os.environ.setdefault("ORRUNFX_VIEWPORT", "vulkan")
+sys.path[:0] = [str(Path(__file__).parents[1])]
+from PySide6.QtCore import QEvent, QPointF, Qt
+from PySide6.QtGui import QMouseEvent
+from PySide6.QtWidgets import QApplication
+
+R = 0.6
+LIMITS = {"drag_ms": 100.0, "change_s": 1.0, "memory_mb": 100.0}
+
+
+def on(x, deg):
+    a = np.radians(deg)
+    return [x, R * np.sin(a), R * np.cos(a)]
+
+
+def side(e):
+    e.new_scene()
+    e.create_node("field_cylinder", "hull", {"radius": R, "height": 2.4, "rotation": [0, 90, 0]})
+    e.set_node_flag("hull", "display", True)
+    n = e.parts_add("hull")["node"]
+    xs, keys = (-0.9, -0.35, 0.2, 0.55, 0.9), []
+    for lo, hi in ((-30, -5), (-5, 22)):
+        for a, b in zip(xs[:-1], xs[1:], strict=True):
+            keys.append(e.parts_panel(n, corners=[on(a, lo), on(b, lo), on(b, hi), on(a, hi)])["part"])
+    e.parts_ribs_behind(n)
+    hatch = keys[5]
+    for k in keys:
+        if k != hatch:
+            e.parts_bolt_ring(n, k)
+    e.parts_hinge(n, hatch, at=on(-0.075, 22))
+    return n, keys, hatch
+
+
+def packed_bytes(stores) -> int:
+    """What the view puts on the graphics card for these stores."""
+    from orrunfx.app.field_store import pack
+
+    return sum(v.nbytes for s in {id(s): s for s in stores}.values() for v in pack(s).values() if isinstance(v, np.ndarray))
+
+
+def main(out: str | None) -> int:
+    from orrunfx.app.main_window import MainWindow
+    from orrunfx.app.vk.surface import VkSurfaceWidget as V
+    from orrunfx.assembly import view
+    from orrunfx.core.commands import Engine
+
+    app = QApplication([])
+    e = Engine()
+    n, keys, hatch = side(e)
+    a = e.parts_list(n)
+    said = {"machine": platform.node(), "cores": os.cpu_count(), "panels": len(a["panels"]), "bolts": len(a["bolts"]), "ribs": len(a["ribs"])}
+
+    def pieces():
+        return e._parts_build(n).pieces()
+
+    view.stores(pieces(), True)
+    quick, full = [], []
+    for i in range(5):  # a panel's corner radius: that panel and nothing else
+        was = {id(p.field) for p in pieces()}
+        t = time.perf_counter()
+        e.parts_set(n, [keys[0]], {"corner": 0.015 + 0.001 * i})
+        now = pieces()
+        new = [p for p in now if id(p.field) not in was]
+        assert [p.key for p in new] == [keys[0]], new
+        view.stores(now, False)
+        quick.append(time.perf_counter() - t)
+        view.stores(now, True)
+        full.append(time.perf_counter() - t)
+    said |= {"change_quick_s": round(float(np.median(quick)), 3), "change_s": round(float(np.median(full)), 3)}
+
+    w = MainWindow(engine=e, end_frame=24)
+    w.autocook_btn.setChecked(False)
+    w.resize(1600, 950)
+    w.show()
+    w._refresh_scene()
+    w._stage_verb("Parts")
+    m, vp, cam = w.parts_mode, w.viewport, w.viewport.camera
+    cam.target, cam.distance, cam.yaw, cam.pitch = np.array([0.0, 0.0, 0.4]), 2.6, np.radians(70), np.radians(50)
+    said["view"] = type(vp).__name__
+    draw, V._show_frame = V._show_frame, lambda self: None
+    end = time.monotonic() + 120
+    while time.monotonic() < end and not (w.pending == 0 and vp.overlay_field is not None and vp.overlay_field.pieces and vp.overlay_field.fine):
+        app.processEvents()
+        time.sleep(0.01)
+    m.wait()
+    V._show_frame = draw
+    m.choose("select")
+
+    def mouse(kind, p, held):
+        QApplication.sendEvent(vp, QMouseEvent(kind, p, vp.mapToGlobal(p), Qt.MouseButton.LeftButton if kind != QEvent.Type.MouseMove else Qt.MouseButton.NoButton,
+                                               held, Qt.KeyboardModifier.NoModifier))
+
+    m.choose("hinge")
+    p = QPointF(*m.project(np.asarray(on(-0.075, 5), float))[0][0])
+    vp._show_frame()
+    mouse(QEvent.Type.MouseButtonPress, p, Qt.MouseButton.LeftButton)
+    took = []
+    for i in range(30):
+        t = time.perf_counter()
+        mouse(QEvent.Type.MouseMove, p + QPointF(0.0, -4.0 * i), Qt.MouseButton.LeftButton)
+        vp._show_frame()  # drawn to the end and read back: more than a frame on screen costs
+        took.append(1000.0 * (time.perf_counter() - t))
+    assert m.drag is not None, "nothing was being dragged"
+    said |= {"drag_ms": round(float(np.median(took[2:])), 1), "drag_worst_ms": round(max(took[2:]), 1), "dragging": m.drag.get("what")}
+
+    fine = [view.bake(q, True, 0.001) for q in pieces()]
+    said["memory_mb"] = round(packed_bytes(fine) / 1e6, 1)
+    said["missed"] = [k for k, most in LIMITS.items() if said[k] > most]
+    print(json.dumps(said, indent=1), flush=True)
+    if out:
+        Path(out).write_text(json.dumps(said, indent=1))
+    os._exit(1 if said["missed"] else 0)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1] if len(sys.argv) > 1 else None)
