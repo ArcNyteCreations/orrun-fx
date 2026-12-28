@@ -61,6 +61,7 @@ class FieldItem:
     land: bool = False  # terrain: the ground is there already
     matrix: Any = None  # (4, 4) where the store stands, for a field that moves as a whole (core/move_nodes.py)
     near: tuple | None = None  # its matrices a frame before and a frame after, for motion blur
+    owner: str = ""  # of one part of an assembly: the node it belongs to, whose look it takes
 
 
 @dataclass
@@ -966,7 +967,8 @@ def _fields(b: _Builder) -> None:
                     b.field(f"{f.name}.{j}", st, mat, matrix=m, tiles=True, look=f.look)
             continue
         own, colour = f.material or "clay", None if f.material else _linear(f.colour)
-        mat = b.object_material(f.name, own, colour, f.roughness)
+        # a look put on the node of an assembly is every part's
+        mat = b.object_material(f.owner or f.name, own, colour, f.roughness)
         if mat is None:
             mat = b.material(own, colour=colour, roughness=f.roughness)
         b.field(f.name, f.store, mat, matrix=f.matrix, look=f.look)
@@ -2208,7 +2210,27 @@ def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list
                           land=any(getattr(st, "terrain_tile", None) is not None for st, _m in parts))]
     f, matrix = unmoved(f)  # what Move carries is baked once and placed, not baked again at every frame
     near = field_near(engine, node, frame) if matrix is not None else None
+    solids = assembly_items(f, node, matrix, near=near)
+    if solids is not None:
+        return solids
     return [FieldItem(node, store=view_bricks(f, field_cells, True), matrix=matrix, near=near)]
+
+
+def assembly_items(f, node: str, matrix=None, colour=None, near: tuple | None = None) -> list[FieldItem] | None:
+    """The parts of a Field Parts assembly, each its own bricks in its own material; None for any other field. ``colour``:
+    of a shape beside the parts. ``matrix`` and ``near``: where Move has them, and a frame before and after."""
+    from ..assembly.view import items
+
+    got = items(f, node)
+    if got is None:
+        return None
+    more = {} if colour is None else {"colour": colour}
+
+    def put(by, M):
+        return M if by is None else np.asarray(by, float) @ M
+
+    return [FieldItem(name, store=store, matrix=put(matrix, M), material=look, near=None if near is None else tuple(put(m, M) for m in near),
+                      owner=node, **more) for name, store, M, look in got]
 
 
 def field_near(engine, node: str, frame: float) -> tuple | None:

@@ -26,9 +26,9 @@ def test_a_field_covers_its_silhouette(zoom):
     half = np.full(3, 0.2 * zoom)
     cam.frame(-half, half)
     w, h = 480, 360
-    some, bigger = SF.thinned(len(s.P))
+    some, wide = SF.thinned(s.P, s.N, s.cell, SF.even_width([(len(s.P), s.cell)]))
     N = s.N[some].astype(float)
-    _shade, on = SF.splat(cam, s.P[some], N, np.ones(len(N)), s.cell * bigger, w, h)
+    _shade, on = SF.splat(cam, s.P[some], N, np.ones(len(N)), wide, w, h)
     # the true silhouette: rays through every third pixel against the field
     yy, xx = np.mgrid[1:h:3, 1:w:3]
     fwd, right, up = (np.asarray(v, float) for v in cam.basis())
@@ -79,3 +79,22 @@ def test_the_fallback_says_why(monkeypatch):
     monkeypatch.setenv("ORRUNFX_VIEWPORT", "software")
     assert MW.make_viewport().fallback == ""
     app.processEvents()
+
+
+def test_a_coarse_solid_just_behind_a_fine_one_stays_behind():
+    """The base shape behind a panel has wider cells than the panel is deep; each still shows its own colour."""
+    cam = OrbitCamera()
+    cam.frame(np.full(3, -0.1), np.full(3, 0.1))
+    f, r, u = (np.asarray(v, float) for v in cam.basis())
+
+    def sheet(cell, back):
+        a = np.arange(-0.1, 0.1 + 0.5 * cell, cell)
+        g = np.stack(np.meshgrid(a, a), -1).reshape(-1, 2)
+        return g[:, :1] * r + g[:, 1:] * u + back * f
+
+    fine, coarse = sheet(0.004, 0.0), sheet(0.02, 0.02)
+    P = np.concatenate([fine, coarse])
+    colour = np.concatenate([np.tile([1.0, 0.5, 0.0], (len(fine), 1)), np.tile([0.0, 0.0, 1.0], (len(coarse), 1))])
+    cell = np.concatenate([np.full(len(fine), 0.004), np.full(len(coarse), 0.02)])
+    out, on = SF.splat(cam, P, np.repeat(-f[None], len(P), 0), colour, cell, 300, 300)
+    assert on[130:170, 130:170].all() and np.allclose(out[130:170, 130:170], [1.0, 0.5, 0.0])

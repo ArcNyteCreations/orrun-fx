@@ -112,9 +112,9 @@ def _closest(p, a, b, c):
 def distance(points: np.ndarray, tris: np.ndarray):
     """``distance(p) -> (m,)`` for a mesh (welded here). Returns (distance function, welded points, welded triangles)."""
     V, T = weld(points, tris)
-    prog = program(0)
+    kept = native.core("SdfProgram").SdfProgram(program(0), [(V, T)])  # its search tree is built once, not at every call
 
     def run(p):
-        return native.core("sdf_eval").sdf_eval(prog, np.ascontiguousarray(np.asarray(p, np.float64).reshape(-1, 3)), [(V, T)])
+        return kept.eval(np.ascontiguousarray(np.asarray(p, np.float64).reshape(-1, 3)))
 
     return run, V, T

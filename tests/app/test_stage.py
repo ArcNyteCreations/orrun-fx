@@ -66,7 +66,7 @@ def test_quiet_frame_at_rest(stage):
 def test_tabs_run_in_blenders_order_and_every_verb_has_one(stage, app):
     st = stage.stage
     assert list(st.tab_buttons) == list(GROUPS)
-    assert GROUPS == ("Layout", "Modeling", "Sculpting", "Texturing", "Rigging", "Animation", "Simulation", "World",
+    assert GROUPS == ("Layout", "Modeling", "Parts", "Sculpting", "Texturing", "Rigging", "Animation", "Simulation", "World",
                       "Rendering")
     assert {v.group for v in VERBS} == set(GROUPS), "a tab with nothing behind it, or a verb with no tab"
     for v in VERBS:

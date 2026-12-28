@@ -149,13 +149,11 @@ def test_every_cutting_tool_outlines_what_it_will_leave(monkeypatch):
     assert np.allclose(loop[:, 0], 0.3, atol=1e-6) and np.allclose(np.ptp(loop, 0)[1:], [0.6, 0.4], atol=0.03)
     assert np.abs(f.distance(loop)).max() < 1e-3
 
-    bolt = GS.plug_outlines(GS.plug_parts(f, graph, *a, "bolt", 0.05))
-    assert len(bolt) == 2 and np.allclose(np.ptp(bolt[0], 0)[:2], 0.05, atol=1e-3)
+    handle = GS.plug_outlines(GS.plug_parts(f, graph, *a, "handle", 0.05))
+    assert len(handle) == 3 and np.allclose(np.ptp(handle[1], 0)[:2], 0.006, atol=1e-4)  # the bar and its two posts
     for name in GS.PLUGS:
         for x in GS.plug_outlines(GS.plug_parts(f, graph, *a, name, 0.05)):
             assert np.allclose(x[:, 2], 0.7), name  # on the face, however deep or proud the part itself is
-    ball = GS.plug_outlines(GS.plug_parts(f, graph, *a, "rivet", 0.05))[0]
-    assert np.allclose(np.ptp(ball, 0)[:2], 2 * 0.05 * np.sqrt(0.5**2 - 0.25**2), atol=1e-3)  # its rim, not its middle
 
     traced, real = [], GS.hit
     monkeypatch.setattr(GS, "hit", lambda *k: traced.append(1) or real(*k))
