@@ -115,6 +115,7 @@ OPTIONS: dict[str, Option] = {
     "filter_width": Option("Film", n("Filter Width", "px", 0.01, 10.0, (0.5, 3.0), 0.05, 2), 1.5, "Width"),
     "film_exposure": Option("Film", n("Exposure", "×", 0.0, 10.0, (0.0, 4.0), 0.05, 3, "Multiplies the light in every file, layered EXR too"), 1.0),
     # -- sampling
+    "glass_samples": Option("Sampling", whole("Glass Samples", 0, 65536, (0, 4096), "Pixels that show glass go on to this many samples in a final render. Off, or no more than Max Samples: they stop with the rest"), 0, off="Off"),
     "light_threshold": Option("Sampling", n("Light Threshold", "", 0.0, 1.0, (0.0, 0.1), 0.001, 4, "Lamps that add less than this are sampled by chance: faster with many lamps"), 0.0),
     "animate_seed": Option("Sampling", yes("Animate Seed", "The seed changes with the frame, so noise doesn't stick to the screen"), False),
     "denoise_quality": Option("Sampling", pick("Denoise Quality", ("high", "balanced", "fast")), "high", "Quality", needs="denoise"),
@@ -169,7 +170,7 @@ DEFAULTS = {k: o.default for k, o in OPTIONS.items()}
 # the boxes in Blender's groups: its Output tab (what the picture is and where it goes), then its Render tab (how it is made)
 GROUPS = ("Format", "Frame Range", "Output", "Encoding", "Metadata", "Sampling", "Viewport Sampling", "Light Paths", "Clamping", "Caustics",
           "Fast GI Approximation", "Motion Blur", "Film", "Color Management", "Curves", "Glare", "Performance")  # fmt: skip
-LAST = ("denoise", "denoise_quality", "denoise_guides", "denoise_prefilter", "seed", "animate_seed", "min_bounces", "light_threshold", "spectral",
+LAST = ("glass_samples", "denoise", "denoise_quality", "denoise_guides", "denoise_prefilter", "seed", "animate_seed", "min_bounces", "light_threshold", "spectral",
         "filter_glossy", "reflective_caustics", "refractive_caustics")  # after the rest of their box, in this order
 
 

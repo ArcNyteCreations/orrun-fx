@@ -948,6 +948,46 @@ def test_film_adaptive_sampling_stops_clean_pixels():
     assert abs(float(img.mean()) - float(plain.mean())) < 0.05 * float(plain.mean())
 
 
+@pytest.mark.parametrize("thin", [False, True])
+def test_film_glass_samples_go_to_the_glass_alone(thin):
+    """Render settings' Glass Samples: only the pixels whose camera saw glass (and the 2 around them) get the extra
+    samples; the rest keep the plain render's bits, and a stopped render's state goes on to the same bits."""
+    from orrunrender.bench import scenes as S
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Material, Mesh
+    from orrunrender.slang import FilmRenderer
+
+    sc = S.cornell(32, 32, 4)
+    pane = np.array([[-0.3, -0.5, -0.3], [0.3, -0.5, -0.3], [0.3, -0.5, 0.3], [-0.3, -0.5, 0.3]], float)
+    sc.materials.append(Material(bsdf=Principled(transmission_weight=1.0, roughness=0.0, ior=1.5, thin_walled=thin)))
+    sc.meshes.append(Mesh("pane", pane, np.array([[0, 1, 2], [0, 2, 3]]), len(sc.materials) - 1))
+    with FilmRenderer(sc, "vulkan") as r:
+        r.render(8, seed=3)
+        plain = r.image()
+        mask = r.glass_mask()
+        assert 0 < mask.sum() < mask.size / 2, mask.sum()
+        assert r.render_glass(8, seed=3) == mask.sum()
+        kept = r.state()
+        r.render_glass(8, seed=3)
+        counts, img = r.sample_counts(), r.image()
+        assert (counts[mask] == 24).all() and (counts[~mask] == 8).all()
+        assert np.array_equal(img[~mask], plain[~mask]) and not np.array_equal(img[mask], plain[mask])
+        r.clear()
+        assert r.glass_done == 0 and not r.glass_mask().any()
+        assert r.resume(kept) and r.glass_done == 8
+        r.render_glass(8, seed=3)
+        assert np.array_equal(r.image(), img)
+
+
+def test_film_glass_samples_without_glass_do_nothing():
+    from orrunrender.bench import scenes as S
+    from orrunrender.slang import FilmRenderer
+
+    with FilmRenderer(S.cornell(16, 16, 4), "vulkan") as r:
+        r.render(4, seed=3)
+        assert r.render_glass(8, seed=3) == 0 and r.glass_done == 0 and (r.sample_counts() == 4).all()
+
+
 def test_film_lean_image_is_bit_identical():
     """Film v4: image()'s lean path (the mean in float64, rounded once into float32) returns the same bytes as the
     old one (float64 frame copies through Renderer.image and _space)."""

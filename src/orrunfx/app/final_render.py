@@ -506,7 +506,7 @@ class FinalRender(QObject):
     def _on_line(self, line: str) -> None:
         kind, _, rest = line.partition(" ")
         if kind == "RENDER_PROGRESS":
-            job, done, _spp = (int(x) for x in rest.split())
+            job, done, self.spp = (int(x) for x in rest.split())  # its count runs past Max Samples with Glass Samples
             self._report(job, done)
         elif kind in ("RENDER_DONE", "RENDER_FAILED"):
             self.results.append(json.loads(rest))

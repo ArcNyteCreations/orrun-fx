@@ -1381,7 +1381,7 @@ class FilmRenderer(SlangRenderer):
     def state(self) -> dict[str, np.ndarray]:
         """Everything the samples so far add up to: ``resume`` with it goes on as if the render had never stopped."""
         out = {k: b.to_numpy().view(np.float32).copy() for k, b in self._sums().items()}
-        out["count"] = np.array([self.samples, int(self._adapted)], np.int64)
+        out["count"] = np.array([self.samples, int(self._adapted), self.glass_done], np.int64)
         return out
 
     def resume(self, state) -> bool:
@@ -1392,6 +1392,7 @@ class FilmRenderer(SlangRenderer):
         for k, b in sums.items():
             b.copy_from_numpy(np.ascontiguousarray(state[k]))
         self.samples, self._adapted = int(state["count"][0]), bool(state["count"][1])
+        self.glass_done = int(state["count"][2])
         return True
 
     def _motion_frame(self) -> dict:
@@ -1490,6 +1491,49 @@ class FilmRenderer(SlangRenderer):
                 self._render_sliced(n, seed, chunk, sample0=self.samples + done)
             done += n
         self.adaptive_samples = done  # the most any pixel took this call
+
+    # Render settings: Glass Samples. Noise sits where the camera looks into glass, so those pixels alone go on past
+    # the frame's samples. The film marks them as it goes (film.slang glass_seen).
+    glass_done = 0  # the extra samples the glass pixels have
+
+    def glass_mask(self, grow: int = 2) -> np.ndarray:
+        """(h, w) bool: the pixels in which a camera sample saw glass, widened by ``grow`` pixels so the denoiser
+        meets no step in the noise right at the glass's edge."""
+        h, w = self.height, self.width
+        mark = self.bufs["g_half"].to_numpy().view(np.float32).reshape(h, w, 4)[..., 3]
+        if self.glass_done:  # held as the first glass pass had it, so every pixel in it gets the same count
+            return mark == 2.0
+        seen = mark > 0.0
+        for _ in range(grow):
+            b = np.pad(seen, 1)
+            rows = b[:-2] | b[1:-1] | b[2:]
+            seen = rows[:, :-2] | rows[:, 1:-1] | rows[:, 2:]
+        return seen
+
+    def render_glass(self, spp: int, seed: int = 0, chunk: int = 16, first: int | None = None) -> int:
+        """``spp`` more samples for the glass pixels alone, on top of the frame's, whose sample numbers end before
+        ``first`` (default: the samples so far). Returns how many pixels got them
+        (0: the picture shows no glass, or it has a shadow catcher, whose two halves can't be topped up)."""
+        if self.has_catcher or self.samples <= 0 or spp <= 0:
+            return 0
+        mask = self.glass_mask()
+        act = np.flatnonzero(mask.reshape(-1))
+        if act.size == 0:
+            return 0
+        if not self.glass_done:  # hold the mask (in g_half.w, which a kept render carries): 2 in it, 0 outside
+            half = self.bufs["g_half"].to_numpy().view(np.float32).reshape(self.height, self.width, 4).copy()
+            half[..., 3] = np.where(mask, 2.0, 0.0)
+            self.bufs["g_half"].copy_from_numpy(half.reshape(-1))
+        act = np.random.default_rng(12345).permutation(act).astype(np.int32)  # slices mix the glass's costs
+        buf = np.zeros(self.width * self.height, np.int32)
+        buf[: act.size] = act
+        self.bufs["g_active"].copy_from_numpy(buf)
+        t0 = time.perf_counter()
+        self._adapted = True
+        self._render_sliced(spp, seed, chunk, active=int(act.size), sample0=(self.samples if first is None else first) + self.glass_done)
+        self.glass_done += spp
+        self.seconds += time.perf_counter() - t0
+        return int(act.size)
 
     def sample_counts(self) -> np.ndarray:
         """(h, w) float64: samples each pixel has (equal to ``samples`` unless adaptive sampling stopped some)."""
@@ -1649,6 +1693,7 @@ class FilmRenderer(SlangRenderer):
             b = self.bufs["g_half"]
             b.copy_from_numpy(np.zeros(b.size // 4, np.float32))
         self._adapted = False
+        self.glass_done = 0
 
     def reset(self) -> None:
         self.clear()

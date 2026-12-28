@@ -18,6 +18,11 @@ Cameras, lenses, 3D, the anime look, which rays see an object, and every other r
   default), *Min samples* (0 = automatic, 16 / threshold^0.3), *Time limit* (seconds a frame; stops early) and
   *Clamping* direct / indirect (the most light one light contribution adds at the first hit / after it, each light
   sample and each emitter hit clamped on its own rather than Cycles' whole sample; off by default).
+- **Glass Samples** (Render Settings > Sampling, scene format 67; off by default): final renders only. After the
+  frame's samples, the pixels in which the camera saw glass (and the 2 around them) go on until they have this many,
+  and the rest of the picture stays as it was. Glass seen only in a mirror or behind other glass gets no extra samples
+  of its own. With adaptive sampling a glass pixel that stopped early gets the same number of extra samples as the
+  others. Not with a shadow catcher in the scene. Blender has no such setting.
 - **Glare** (Render Settings, scene format 27; off by default): the light a lens spreads round very bright things, put
   on the finished picture. *Glare* is the share of the light that is spread (0.1 a clear lens, 0.3 a misty one), *Size*
   the halo's radius as a share of the picture, *Glare star* the points an iris makes and their turn. It moves light

@@ -115,6 +115,52 @@ def test_a_stopped_render_goes_on_to_the_same_bits(tmp_path, threshold):
     assert a.keys() == b.keys() and all(np.array_equal(a[k], b[k], equal_nan=a[k].dtype.kind == "f") for k in a)
 
 
+def glass_scene():
+    from orrunrender.principled import Principled
+    from orrunrender.scene import Material, Mesh
+
+    s = scene()
+    s.materials.append(Material(bsdf=Principled(transmission_weight=1.0, roughness=0.0, ior=1.5)))
+    pane = np.array([[-0.4, -0.9, 0.1], [0.4, -0.9, 0.1], [0.4, -0.9, 0.7], [-0.4, -0.9, 0.7]], float)
+    s.meshes.append(Mesh("pane", pane, np.array([[0, 1, 2], [0, 2, 3]]), len(s.materials) - 1))
+    return s
+
+
+@pytest.mark.parametrize("threshold", [0.0, 0.5])
+def test_glass_samples_stop_and_go_on_to_the_same_bits(tmp_path, threshold):
+    s = O.replace(settings(glass_samples=48), noise_threshold=threshold, min_samples=8)
+    whole = O.render_scene(glass_scene(), s, exr=tmp_path / "a.exr")
+    assert any(x.startswith("glass samples:") for x in whole["notes"])
+    stopped = []
+
+    def stop():
+        return bool(stopped) and stopped[-1] > 24  # in the glass: the frame's own samples are over
+
+    with pytest.raises(O.Cancelled, match="into the glass"):
+        O.render_scene(glass_scene(), s, exr=tmp_path / "b.exr", cancelled=stop, progress=lambda done, n: stopped.append(done))
+    got = O.render_scene(glass_scene(), s, exr=tmp_path / "b.exr")
+    assert np.array_equal(got["image"], whole["image"])
+    a, b = channels(tmp_path / "a.exr"), channels(tmp_path / "b.exr")
+    assert a.keys() == b.keys() and all(np.array_equal(a[k], b[k], equal_nan=a[k].dtype.kind == "f") for k in a)
+
+
+def test_more_samples_after_a_stop_in_the_glass_start_over(tmp_path):
+    seen = []
+    with pytest.raises(O.Cancelled, match="into the glass"):
+        O.render_scene(glass_scene(), settings(glass_samples=48), exr=tmp_path / "a.exr",
+                       cancelled=lambda: bool(seen) and seen[-1] > 24, progress=lambda done, n: seen.append(done))
+    got = O.render_scene(glass_scene(), settings(spp=32, glass_samples=48), exr=tmp_path / "a.exr")
+    assert not any(x.startswith("went on from") for x in got["notes"])
+    assert np.array_equal(got["image"], O.render_scene(glass_scene(), settings(spp=32, glass_samples=48))["image"])
+
+
+def test_glass_samples_change_the_glass_alone(tmp_path):
+    plain = O.render_scene(glass_scene(), settings())["image"]
+    more = O.render_scene(glass_scene(), settings(glass_samples=48))["image"]
+    same = np.all(plain == more, axis=-1)
+    assert 0.3 < same.mean() < 0.99, same.mean()
+
+
 def test_a_changed_scene_starts_over(tmp_path):
     n = [0]
 
