@@ -75,7 +75,6 @@ NOTE = ("Parts · P panel · K split · F bolt · R rib · H hinge · C fit chec
 FITTING = 15.0  # degrees between the directions a cut or a panel snaps to
 MAKING = ("panel", "split", "bolt", "rib", "hinge", "pull")  # tools that work on the parts where they belong
 BACK = 0.004  # m: how far behind the deepest rib the hull is shown while parts are built on it
-CORE_RGB = (0.25, 0.255, 0.26)
 TYPED = re.compile(r"^\s*(\d*\.?\d+)\s*(?:[x,]\s*(\d*\.?\d+)?)?\s*$")
 
 

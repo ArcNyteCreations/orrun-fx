@@ -186,6 +186,9 @@ def read_packed(packed: dict, p: np.ndarray) -> np.ndarray:
     return out
 
 
+CORE_RGB = (0.25, 0.255, 0.26)  # the base shape behind an assembly's parts
+
+
 class LiveField:
     """What the viewport traces for a field node: the brick store, its packed textures and bounds, and the field
     itself (shape names for picking, the modeling tools' exact reads)."""
@@ -354,6 +357,22 @@ def part_hit(live: LiveField, o, d, skip=(), moved=None) -> tuple[float, str, st
             if t is not None and (best is None or t < best[0]):
                 best = (t, owner, part.kind)
     return best
+
+
+def shown_parts(live: LiveField, look=None, one=None) -> list[tuple[LiveField, tuple, list]]:
+    """(solid, colour, [(4, 4) place]) of all an assembly shows. ``look``: Parts mode's (PartsMode.look), which hides,
+    opens, moves and lights parts. ``one``: a colour for them all."""
+    out = []
+    for part in live.pieces:
+        places: dict[tuple, list] = {}
+        for M, who in zip(part.places, part.owners, strict=True):
+            got = look(live.node, who, part.kind, part.colour) if look is not None else (part.colour, None)
+            if got is None:
+                continue
+            rgb, move = got
+            places.setdefault(tuple(rgb if one is None else one), []).append(M if move is None else move @ M)
+        out += [(part.live, rgb, at) for rgb, at in places.items()]
+    return out
 
 
 def pick(live: LiveField, o, d, scene_hit: float | None = None) -> tuple[str | None, float | None]:

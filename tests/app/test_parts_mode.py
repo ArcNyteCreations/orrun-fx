@@ -235,3 +235,23 @@ def test_the_mode_is_about_its_own_assembly_and_shows_it_where_it_stands(w):
     w._stage_verb("Parts")
     settle(w)
     assert m.node == node and m.shown() == node, "the parts are edited where they stand"
+
+
+def test_the_simple_view_draws_the_parts_too(software_view, w):
+    """Without Vulkan: each part in its place, in its own colour, and gone when it is taken off."""
+    m, v = w.parts_mode, w.viewport
+    assert type(v).__name__ == "Viewport"
+
+    def middle() -> np.ndarray:
+        img = v.grab().toImage()
+        q = px(w, on(-0.25, -5))
+        c = img.pixelColor(int(q.x() * img.devicePixelRatio()), int(q.y() * img.devicePixelRatio()))
+        return np.array([c.red(), c.green(), c.blue()])
+
+    drag(w, on(-0.5, -20), on(0.0, 10))
+    shown = middle()
+    m.through(True)
+    gone = middle()
+    assert np.abs(shown - gone).max() > 20, "what is seen through is not drawn"
+    m.through(False)
+    assert np.array_equal(middle(), shown)

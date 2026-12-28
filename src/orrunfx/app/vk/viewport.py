@@ -868,10 +868,6 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._mesh(v, n, base=tuple(float(x) ** (1 / 2.2) for x in m.base_color), model=model,
                        keep=("sphere", (v, n)))
 
-    def traced_field(self):
-        """The LiveField drawn from its bricks right now (every view mode), or None."""
-        return self.overlay_field
-
     def _field_pixel(self) -> float:
         h = self._view_px[1] if hasattr(self, "_view_px") else max(1.0, self.view_height() * self.devicePixelRatioF())
         return 2.0 * np.tan(0.5 * self.camera.fov) / max(1.0, h)
@@ -883,8 +879,6 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 self._trace(lv, self.object_rgb(lv.node, _rgb("geo.display")), "geo")
         return live is not None
 
-    parts_look: Any = None  # Parts mode's: what is seen through, lifted off or swung open
-    parts_core: Any = None  # and the hull behind the parts (a LiveField)
     _places: Any = None  # where the store being traced stands, for the parts of an assembly
 
     def _trace(self, live, display, kind: str, look=None) -> None:
@@ -921,23 +915,16 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def _trace_parts(self, live, display, kind: str) -> None:
         """An assembly's solids, each at its places, in its material's colour: one draw for all the bolts of a kind."""
-        look = self.parts_look
-        for part in live.pieces:
-            places: dict[tuple, list] = {}
-            for M, who in zip(part.places, part.owners, strict=True):
-                got = look(live.node, who, part.kind, part.colour) if look is not None else (part.colour, None)
-                if got is None:
-                    continue
-                rgb, move = got if self._alone is None else (display, got[1])  # the outline's mask is one white
-                places.setdefault(tuple(rgb), []).append(M if move is None else move @ M)
-            for rgb, at in places.items():
-                self._places = at
-                try:
-                    self._trace(part.live, rgb, kind)
-                finally:
-                    self._places = None
+        from ..field_store import shown_parts
+
+        for part, rgb, at in shown_parts(live, self.parts_look, None if self._alone is None else display):  # (the outline's mask is one white)
+            self._places = at
+            try:
+                self._trace(part, rgb, kind)
+            finally:
+                self._places = None
         if self.parts_core is not None and self.parts_core.node == live.node and self._alone is None and self.shading not in ("wire", "xray"):
-            from ..parts_mode import CORE_RGB
+            from ..field_store import CORE_RGB
 
             self._trace(self.parts_core, CORE_RGB, kind)
 
