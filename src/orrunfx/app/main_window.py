@@ -745,6 +745,14 @@ def _count(n: int, label: str, noun: str) -> str:
     return f"{label} · {n} {noun}{'' if n == 1 else 's'}"
 
 
+def _brief(v: Any) -> str:
+    """An argument as the Activity log writes it: a long list (a stroke, a pasted shape) by its start and how many it has."""
+    if isinstance(v, (list, tuple)) and len(v) > 24:
+        return f"[{', '.join(_brief(x) for x in v[:4])}, … {len(v)} items]"
+    text = str(v)
+    return text if len(text) <= 400 else f"{text[:400]}…"
+
+
 def work_word(command: str, args: dict) -> str:
     word = WORK_WORDS.get(command, command.replace("_", " ").capitalize())
     return word.format(name=args.get("name") or args.get("node") or "it", end=args.get("end", "the end"))
@@ -819,6 +827,10 @@ class MainWindow(QMainWindow):
         self.frames: dict[int, Snapshot] = {}
         self.baked = None  # the last bake's frames (core/baked.py), read from its file as the playhead meets them
         self.pending = 0  # commands sent to the worker and not yet answered
+        self._refreshed = (0.0, float("-inf"))  # what the last _refresh_scene took, and when it ended
+        self._refresh_soon = QTimer(self, singleShot=True, timeout=self._refresh_now)
+        self._log_scroll = QTimer(self, singleShot=True, timeout=lambda: self.log.scrollToBottom())
+        self._added_last: tuple[str, dict] | None = None  # the last shape added while the refresh waits
         self._resim: dict | None = None  # the build an edit sent, until its first frame is here (_scene_changed)
         self._keep_playhead: int | None = None  # where the playhead stays while an edit's frames cook again
         self._typed: dict[tuple[str, str], list] = {}  # vectors sent and not yet answered (typed_over)
@@ -1879,6 +1891,7 @@ class MainWindow(QMainWindow):
 
         # activity: every command from the UI and agents (Blender's Info editor)
         self.log = QListWidget()
+        self.log.setUniformItemSizes(True)
         self.log.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.log.setTextElideMode(Qt.ElideRight)
         self.log_dock = self._dock("Activity", "info", self.log, Qt.RightDockWidgetArea)
@@ -3637,7 +3650,6 @@ class MainWindow(QMainWindow):
             self.selected = None
             self.viewport.selected = None
             self.show_props("object")
-            self._fill_props()
             return
         self.spreadsheet.show_node(node_id)
         self.anim_node = node_id if node_id in self.engine.scene.graph["nodes"] else None
@@ -3653,7 +3665,7 @@ class MainWindow(QMainWindow):
             self.selected = None
             self.viewport.selected = None
             self.viewport.update()
-            self.show_props("object")
+            self.show_props("object", again=False)
         self._refresh_handles()
 
     def _bounds_of_picked(self) -> tuple | None:
@@ -7061,7 +7073,32 @@ class MainWindow(QMainWindow):
             self._refresh_scene()
 
     # -- outliner ----------------------------------------------------------------------------
+    REFRESH_REST = 0.25  # s: at least this long between two refreshes while more commands wait
+
     def _refresh_scene(self) -> None:
+        """The list, the node cards and the settings follow the scene. While more commands wait for the worker (twenty shapes
+        added in a row) one refresh stands for several, a rest apart: the window has the time in between."""
+        cost, at = self._refreshed
+        rest = max(self.REFRESH_REST, 3.0 * cost) - (time.perf_counter() - at)
+        if self.pending and rest > 0.0:
+            self._drawn_of = self.engine.scene.graph
+            self.viewport.set_scene(self.engine.scene)
+            if not self._refresh_soon.isActive():
+                self._refresh_soon.start(int(1e3 * rest) + 1)
+            return
+        self._refresh_now()
+
+    def _refresh_now(self) -> None:
+        self._refresh_soon.stop()
+        t = time.perf_counter()
+        self._refresh_all()
+        now = time.perf_counter()
+        self._refreshed = (now - t, now)
+        added, self._added_last = self._added_last, None
+        if added is not None and added[1]["node"] in self.engine.scene.graph["nodes"]:
+            self._added(*added)
+
+    def _refresh_all(self) -> None:
         scene = self.engine.scene
         self._drawn_of = scene.graph
         self.cut_mode.scene_changed()
@@ -7588,6 +7625,9 @@ class MainWindow(QMainWindow):
 
     def _added(self, name: str, result: dict) -> None:
         """A shape or a copy landed: it is picked, its settings show, and a copy follows the mouse, as in Blender."""
+        if self._refresh_soon.isActive():  # more are coming: the last one is picked, once the list and the cards have it
+            self._added_last = (name, result)
+            return
         key = result["id"]
         if result["node"] in self.engine.scene.graph["nodes"] and key not in self.engine.scene.object_names():
             self.ops.select(key)
@@ -8135,7 +8175,13 @@ class MainWindow(QMainWindow):
         self._mark_rows()  # picked elsewhere: the list lights it
 
     # -- properties ------------------------------------------------------------------------------
-    def show_props(self, tab: str) -> None:
+    def _props_state(self) -> tuple:
+        """What the settings were built from. The same again: they would come out the same."""
+        e = self.engine
+        return (self.prop_tab, self.selected, self.selected_node, e.changes, self.slider.value(), self.pending == 0, bool(self._sent))
+
+    def show_props(self, tab: str, again: bool = True) -> None:
+        """Show a page of settings. ``again=False``: not built a second time when nothing changed since."""
         if self.stage is not None and tab == "find":  # the list is always there: put the keyboard in its filter
             if self.stage.side_page() is None:
                 self._set_drawer("Lens", True)
@@ -8150,7 +8196,8 @@ class MainWindow(QMainWindow):
             self.outliner.setVisible(tab == "find")
             self.find_edit.setVisible(tab == "find")
             self._params_scroll.setVisible(tab != "find")
-        self._fill_props()
+        if again or self._props_built != self._props_state() or self._props_graph is not self.engine.scene.graph:
+            self._fill_props()
 
     def _clear_params(self) -> None:
         self.live_label = None
@@ -8200,6 +8247,7 @@ class MainWindow(QMainWindow):
             bar.setValue(at)
             self._give_field_back(room, held)
         self._props_about = about
+        self._props_built, self._props_graph = self._props_state(), scene.graph
         self.pose_page.reload()
 
     _FIELDS = (QAbstractSpinBox, QLineEdit, QComboBox)
@@ -8235,6 +8283,8 @@ class MainWindow(QMainWindow):
             line.editingFinished.connect(taken)
         return True
 
+    _props_built: tuple | None = None  # _props_state when they were last built, and the graph then
+    _props_graph: dict | None = None
     _props_wait: Any = None  # the field whose typing holds the settings as they are
 
     def _hold_field(self, room: QWidget) -> tuple | None:
@@ -10768,14 +10818,15 @@ class MainWindow(QMainWindow):
             item.setData(Qt.UserRole + 1, n)
             item.setText(f"{source:<6}  step × {n}")
             return
-        short = ", ".join(f"{k}={v}" for k, v in args.items())
+        short = ", ".join(f"{k}={_brief(v)}" for k, v in args.items())
         item = QListWidgetItem(f"{source:<6}  {name}({short})" if short else f"{source:<6}  {name}")
         item.setData(Qt.UserRole, name)
         item.setData(Qt.UserRole + 1, args.get("frames", 1))
         colour = {"UI": TOKENS["text.dim"], "agent": TOKENS["active"], "error": TOKENS["state.error"]}.get(source)
         item.setForeground(QColor(colour or TOKENS["text.dim"]))
         self.log.addItem(item)
-        self.log.scrollToBottom()
+        if not self._log_scroll.isActive():
+            self._log_scroll.start(0)  # once for a burst: every scroll lays the list out
 
     def showEvent(self, e):
         super().showEvent(e)

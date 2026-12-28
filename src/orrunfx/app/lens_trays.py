@@ -16,6 +16,7 @@ The widget only shows and asks; MainWindow sends set_object_props.
 from __future__ import annotations
 
 from collections.abc import Callable
+from functools import partial
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QShortcut
@@ -224,7 +225,8 @@ class LensTrays(QWidget):
         self.setObjectName("lensTrays")
         self.name, self.kind, self.state = name, kind, state
         self.on_set = on_set
-        self.rows: dict[str, list[PropRow]] = {}  # tray -> its rows (filter and Changed only act on them)
+        self._rows: dict[str, list[PropRow]] = {}  # tray -> its rows, made when the tray is first looked at (a filter looks at all)
+        self._to_make: dict[str, Callable[[], None]] = {}
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(4)
@@ -270,21 +272,8 @@ class LensTrays(QWidget):
         values, changed = info["values"], set(info["changed"])
         self.n_changed = len(changed)
         for tray in OP.trays(kind):
-            page = self._page(tray.key)
-            lay = self._lay(page)
-            self.rows[tray.key] = []
-            for section, props in tray.sections.items():
-                panel = PropPanel(section)
-                for p in props:
-                    if p.key not in values:
-                        continue  # an edit on its way gave the name to another kind of thing: the panel is filled again after it
-                    row = PropRow(p, values[p.key], p.key in changed, name, lambda k, v: self.on_set({k: v}))
-                    panel.body_layout.addWidget(row)
-                    self.rows[tray.key].append(row)
-                lay.addWidget(panel)
-            if tray.key == "CUSTOM":
-                self._custom(lay, values.get(OP.CUSTOM_KEY) or {})
-            lay.addStretch(1)
+            self._page(tray.key)
+            self._to_make[tray.key] = partial(self._make, tray, values, changed)
         self.nodes_page = self._page("NODES")
         self.filter.setText(state.get("filter", ""))
         self.filter.textChanged.connect(self._filtered)
@@ -295,6 +284,33 @@ class LensTrays(QWidget):
         self._filtered()
         sc = QShortcut(QKeySequence("/"), self, context=Qt.ShortcutContext.WidgetWithChildrenShortcut)
         sc.activated.connect(lambda: (self.filter.setFocus(), self.filter.selectAll()))
+
+    @property
+    def rows(self) -> dict[str, list[PropRow]]:
+        """Every tray's rows, all of them made."""
+        for make in list(self._to_make.values()):
+            make()
+        return self._rows
+
+    def _make(self, tray, values: dict, changed: set) -> None:
+        """The rows of one tray."""
+        del self._to_make[tray.key]
+        page = self.pages.findChild(QWidget, f"lensTray_{tray.key}")
+        assert page is not None
+        lay = self._lay(page)
+        rows = self._rows[tray.key] = []
+        for section, props in tray.sections.items():
+            panel = PropPanel(section)
+            for p in props:
+                if p.key not in values:
+                    continue  # an edit on its way gave the name to another kind of thing: the panel is filled again after it
+                row = PropRow(p, values[p.key], p.key in changed, self.name, lambda k, v: self.on_set({k: v}))
+                panel.body_layout.addWidget(row)
+                rows.append(row)
+            lay.addWidget(panel)
+        if tray.key == "CUSTOM":
+            self._custom(lay, values.get(OP.CUSTOM_KEY) or {})
+        lay.addStretch(1)
 
     @staticmethod
     def _lay(page: QWidget) -> QVBoxLayout:
@@ -364,6 +380,8 @@ class LensTrays(QWidget):
 
     def show_tray(self, key: str) -> None:
         self.state["tray"] = key
+        if key in self._to_make:
+            self._to_make[key]()
         page = self.pages.findChild(QWidget, f"lensTray_{key}")
         if page is not None:
             self.pages.setCurrentWidget(page)
@@ -381,7 +399,7 @@ class LensTrays(QWidget):
         only = self.changed_btn.isChecked()
         self.state["changed_only"] = only
         hits: dict[str, int] = {}
-        for tray, rows in self.rows.items():
+        for tray, rows in (self.rows if text or only else self._rows).items():  # with no filter all that is not made yet shows
             n = 0
             for r in rows:
                 show = (not text or text in r.words()) and (not only or r.changed)

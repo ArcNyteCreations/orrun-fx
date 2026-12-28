@@ -302,7 +302,7 @@ def of(dev) -> Programs:
     got = _OF.get(dev)
     if got is None:
         got = _OF[dev] = Programs(dev)
-        dev.register_device_close_callback(lambda _dev, p=weakref.ref(got): p() and p().close())
+        dev.register_device_close_callback(lambda _dev, close=got.close: close())
     return got
 
 
