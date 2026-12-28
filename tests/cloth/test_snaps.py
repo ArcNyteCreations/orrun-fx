@@ -100,29 +100,33 @@ def test_a_timed_snap_shuts_holds_and_lets_go(vulkan, stiffness):
 
 
 @pytest.mark.slow
-def test_a_buttoned_front_is_free_to_move_and_opens(vulkan, monkeypatch):
-    """The shot starts with the front shut, its halves a millimetre apart: there a snap's own edges must not jam on each other."""
-    from orrunfx.cloth import worn
+def test_a_buttoned_front_is_free_to_move_and_opens(vulkan):
+    """The shot starts with the front shut, its halves a millimetre apart: there a snap's own edges must not jam on each other.
+    The front alone, hung by its shoulders: a whole coat has to be sewn first, which took minutes."""
+    from orrunfx.scene.scene import Fastener, Garment, Panel
 
+    def half(name, left, right, y):
+        outline = [(left, 0), (right, 0), (right, 0.4), (left, 0.4)]
+        return Panel(name, outline, position=(0, y, 0.8), rotation=(90, 0, 0), material="wool")
+
+    buttons = [Fastener(f"button{i}", panel="over", u=0.0, v=v, to=("under", 0.0, v)) for i, v in enumerate((0.35, 0.2, 0.05))]
+    g = Garment("front", [half("under", -0.2, 0.02, 0.0), half("over", -0.02, 0.2, -0.001)], resolution=0.04, sew_time=0.0, fasteners=buttons)
+    g.closures = [{"name": "front", "kind": "buttons", "fasteners": [f.name for f in buttons]}]
     e = Engine()
-    e.dress(outfit={"name": "o", "resolution": 0.05, "pieces": [{"kind": "top", "name": "coat", "material": "wool", "opening": "front", "closure": "buttons",
-                                                                 "length": "hip", "sleeves": "none"}]})  # fmt: skip
-    g = e.scene.garments[0]
-    e.step(int((g.sew_time + 0.2) * 24))
-    sewn = np.array(e.sim.solvers["cloth"].positions(g.name))
-    e.sim.close()
-    e.reset()
-    monkeypatch.setattr(worn, "starts", lambda scene: {g.name: {"points": sewn}})
-    e.set_closure(g.name, opens=[0.2, 0.3])
+    e.scene.garments.append(g)
+    e.scene.attachments += [Attachment("front", "under:3", "world"), Attachment("front", "over:1", "world")]
+    e.set_closure("front", opens=[0.2, 0.3])
     e.scene.garments[0].pressure = 1.0  # pushed from inside, so that it swings open
     try:
-        e.step(4)
+        e.build()
         c = e.sim.solvers["cloth"]
-        assert np.abs(c.positions(g.name) - sewn).max() > 0.005
+        start = np.array(c.positions("front"))
+        e.step(4)
+        assert np.abs(c.positions("front") - start).max() > 0.005
         # the halves rest on each other, 3 mm of wool apart; a snap that has let go stands 13 mm open and more
         assert max(c.snap_state(n.name)["gap"] for n in e.scene.snaps) < 0.003 + 0.002
-        e.step(14)
-        assert max(c.snap_state(n.name)["gap"] for n in e.scene.snaps) > 0.03
+        e.step(8)
+        assert min(c.snap_state(n.name)["gap"] for n in e.scene.snaps) > 0.03
     finally:
         e.sim.close()
 
