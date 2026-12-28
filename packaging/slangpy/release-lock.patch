@@ -1,0 +1,1789 @@
+diff --git a/src/sgl/CMakeLists.txt b/src/sgl/CMakeLists.txt
+index 3ce54b0..edcf6e5 100644
+--- a/src/sgl/CMakeLists.txt
++++ b/src/sgl/CMakeLists.txt
+@@ -89,6 +89,8 @@ target_sources(sgl PRIVATE
+     device/debug_logger.h
+     device/device_child.cpp
+     device/device_child.h
++    device/device_lock.cpp
++    device/device_lock.h
+     device/device.cpp
+     device/device.h
+     device/fence.cpp
+diff --git a/src/sgl/core/object.cpp b/src/sgl/core/object.cpp
+index 8518e87..6676f1d 100644
+--- a/src/sgl/core/object.cpp
++++ b/src/sgl/core/object.cpp
+@@ -90,11 +90,16 @@ void Object::set_self_py(PyObject* o) noexcept
+ {
+     uintptr_t value = m_state.load(std::memory_order_relaxed);
+     if (value & 1) {
+-        value >>= 1;
+-        for (uintptr_t i = 0; i < value; ++i)
+-            object_inc_ref_py(o);
+-
+-        m_state.store((uintptr_t)o);
++        // Another thread may take or drop a reference meanwhile, so hand over in one step and try again if it did.
++        uintptr_t moved = 0;
++        while (true) {
++            for (; moved < (value >> 1); ++moved)
++                object_inc_ref_py(o);
++            for (; moved > (value >> 1); --moved)
++                object_dec_ref_py(o);
++            if (m_state.compare_exchange_strong(value, (uintptr_t)o))
++                break;
++        }
+     } else {
+         fprintf(stderr, "Object::set_self_py(%p): a Python object was already present!", this);
+         abort();
+diff --git a/src/sgl/device/command.cpp b/src/sgl/device/command.cpp
+index 5214eef..86a4bb6 100644
+--- a/src/sgl/device/command.cpp
++++ b/src/sgl/device/command.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "command.h"
+ 
++#include "sgl/device/device_lock.h"
+ #include "sgl/device/helpers.h"
+ #include "sgl/device/device.h"
+ #include "sgl/device/fence.h"
+@@ -123,6 +124,7 @@ void PassEncoder::end()
+ 
+ ShaderObject* RenderPassEncoder::bind_pipeline(RenderPipeline* pipeline)
+ {
++    DeviceLock lock(m_command_encoder->device());
+     SGL_CHECK_NOT_NULL(pipeline);
+ 
+     rhi::IShaderObject* rhi_root_object = m_rhi_render_pass_encoder->bindPipeline(pipeline->rhi_pipeline());
+@@ -134,6 +136,7 @@ ShaderObject* RenderPassEncoder::bind_pipeline(RenderPipeline* pipeline)
+ 
+ void RenderPassEncoder::bind_pipeline(RenderPipeline* pipeline, ShaderObject* root_object)
+ {
++    DeviceLock lock(m_command_encoder->device());
+     SGL_CHECK_NOT_NULL(pipeline);
+     SGL_CHECK_NOT_NULL(root_object);
+ 
+@@ -205,6 +208,7 @@ void RenderPassEncoder::end()
+ 
+ ShaderObject* ComputePassEncoder::bind_pipeline(ComputePipeline* pipeline)
+ {
++    DeviceLock lock(m_command_encoder->device());
+     SGL_CHECK_NOT_NULL(pipeline);
+ 
+     m_thread_group_size = pipeline->thread_group_size();
+@@ -217,6 +221,7 @@ ShaderObject* ComputePassEncoder::bind_pipeline(ComputePipeline* pipeline)
+ 
+ void ComputePassEncoder::bind_pipeline(ComputePipeline* pipeline, ShaderObject* root_object)
+ {
++    DeviceLock lock(m_command_encoder->device());
+     SGL_CHECK_NOT_NULL(pipeline);
+     SGL_CHECK_NOT_NULL(root_object);
+ 
+@@ -256,6 +261,7 @@ void ComputePassEncoder::end()
+ 
+ ShaderObject* RayTracingPassEncoder::bind_pipeline(RayTracingPipeline* pipeline, ShaderTable* shader_table)
+ {
++    DeviceLock lock(m_command_encoder->device());
+     SGL_CHECK_NOT_NULL(pipeline);
+ 
+     rhi::IShaderObject* rhi_root_object
+@@ -272,6 +278,7 @@ void RayTracingPassEncoder::bind_pipeline(
+     ShaderObject* root_object
+ )
+ {
++    DeviceLock lock(m_command_encoder->device());
+     SGL_CHECK_NOT_NULL(pipeline);
+     SGL_CHECK_NOT_NULL(shader_table);
+     SGL_CHECK_NOT_NULL(root_object);
+@@ -311,12 +318,16 @@ CommandEncoder::CommandEncoder(
+ 
+ CommandEncoder::~CommandEncoder()
+ {
++    DeviceLock lock(m_device);
++    m_root_object.reset();
++    m_rhi_command_encoder.setNull();
+     if (m_open)
+         m_device->_notify_command_recording_discarded(m_recording_id);
+ }
+ 
+ ref<RenderPassEncoder> CommandEncoder::begin_render_pass(const RenderPassDesc& desc)
+ {
++    DeviceLock lock(m_device);
+     SGL_CHECK(m_open, "Command encoder is finished");
+ 
+     rhi::RenderPassDesc rhi_desc = {};
+@@ -363,6 +374,7 @@ ref<RenderPassEncoder> CommandEncoder::begin_render_pass(const RenderPassDesc& d
+ 
+ ref<ComputePassEncoder> CommandEncoder::begin_compute_pass()
+ {
++    DeviceLock lock(m_device);
+     SGL_CHECK(m_open, "Command encoder is finished");
+ 
+     if (!m_compute_pass_encoder) {
+@@ -377,6 +389,7 @@ ref<ComputePassEncoder> CommandEncoder::begin_compute_pass()
+ 
+ ref<RayTracingPassEncoder> CommandEncoder::begin_ray_tracing_pass()
+ {
++    DeviceLock lock(m_device);
+     SGL_CHECK(m_open, "Command encoder is finished");
+ 
+     if (!m_ray_tracing_pass_encoder) {
+@@ -546,6 +559,7 @@ void CommandEncoder::copy_buffer_to_texture(
+ 
+ void CommandEncoder::upload_buffer_data(Buffer* buffer, size_t offset, size_t size, const void* data)
+ {
++    DeviceLock lock(m_device);
+     SGL_CHECK(m_open, "Command encoder is finished");
+     SGL_CHECK_NOT_NULL(buffer);
+     SGL_CHECK(offset + size <= buffer->size(), "Buffer upload is out of bounds");
+@@ -567,6 +581,7 @@ void CommandEncoder::upload_texture_data(
+     std::span<SubresourceData> subresource_data
+ )
+ {
++    DeviceLock lock(m_device);
+     SGL_CHECK(m_open, "Command encoder is finished");
+     SGL_CHECK_NOT_NULL(texture);
+ 
+@@ -599,6 +614,7 @@ void CommandEncoder::upload_texture_data(
+     SubresourceData subresource_data
+ )
+ {
++    DeviceLock lock(m_device);
+     SGL_CHECK(m_open, "Command encoder is finished");
+     SGL_CHECK_NOT_NULL(texture);
+     SGL_CHECK_LT(layer, texture->layer_count());
+@@ -683,6 +699,7 @@ void CommandEncoder::clear_texture_depth_stencil(
+ 
+ void CommandEncoder::blit(TextureView* dst, TextureView* src, TextureFilteringMode filter)
+ {
++    DeviceLock lock(m_device);
+     SGL_CHECK(m_open, "Command encoder is finished");
+     SGL_CHECK_NOT_NULL(dst);
+     SGL_CHECK_NOT_NULL(src);
+@@ -691,6 +708,7 @@ void CommandEncoder::blit(TextureView* dst, TextureView* src, TextureFilteringMo
+ 
+ void CommandEncoder::blit(Texture* dst, Texture* src, TextureFilteringMode filter)
+ {
++    DeviceLock lock(m_device);
+     SGL_CHECK(m_open, "Command encoder is finished");
+     SGL_CHECK_NOT_NULL(dst);
+     SGL_CHECK_NOT_NULL(src);
+@@ -699,6 +717,7 @@ void CommandEncoder::blit(Texture* dst, Texture* src, TextureFilteringMode filte
+ 
+ void CommandEncoder::generate_mips(Texture* texture, uint32_t layer)
+ {
++    DeviceLock lock(m_device);
+     SGL_CHECK(m_open, "Command encoder is finished");
+     SGL_CHECK_NOT_NULL(texture);
+     SGL_CHECK(layer < texture->layer_count(), "Layer index out of bounds");
+@@ -958,6 +977,7 @@ void CommandEncoder::execute_callback(ExecuteCallback callback)
+ 
+ ref<CommandBuffer> CommandEncoder::finish()
+ {
++    DeviceLock lock(m_device);
+     SGL_CHECK(m_open, "Command encoder is finished");
+     Slang::ComPtr<rhi::ICommandBuffer> rhi_command_buffer;
+     SLANG_RHI_CALL(m_rhi_command_encoder->finish(rhi_command_buffer.writeRef()), m_device);
+@@ -1002,6 +1022,8 @@ CommandBuffer::CommandBuffer(
+ 
+ CommandBuffer::~CommandBuffer()
+ {
++    DeviceLock lock(m_device);
++    m_rhi_command_buffer.setNull();
+     if (!m_submitted)
+         m_device->_notify_command_recording_discarded(m_recording_id);
+ }
+diff --git a/src/sgl/device/device.cpp b/src/sgl/device/device.cpp
+index 9b61ef5..7f6a825 100644
+--- a/src/sgl/device/device.cpp
++++ b/src/sgl/device/device.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "device.h"
+ 
++#include "sgl/device/device_lock.h"
+ #include "sgl/device/surface.h"
+ #include "sgl/device/resource.h"
+ #include "sgl/device/sampler.h"
+@@ -498,6 +499,9 @@ void Device::close()
+     // Keep the device alive while callbacks and resource teardown may release
+     // the last external owner.
+     ref<Device> keep_alive(this);
++    DeviceLock lock(this);
++    if (m_closed)
++        return;
+ 
+     // Pop device from thread-local current device stack if it's the current device.
+     if (!s_tls_current_device_stack.empty() && s_tls_current_device_stack.back() == this)
+@@ -557,61 +561,73 @@ void Device::_release_all_rhi_resources()
+ 
+ ref<Surface> Device::create_surface(Window* window)
+ {
++    DeviceLock lock(this);
+     return make_ref<Surface>(window, ref<Device>(this));
+ }
+ 
+ ref<Surface> Device::create_surface(WindowHandle window_handle)
+ {
++    DeviceLock lock(this);
+     return make_ref<Surface>(window_handle, ref<Device>(this));
+ }
+ 
+ ref<Buffer> Device::create_buffer(BufferDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<Buffer>(ref<Device>(this), std::move(desc));
+ }
+ 
+ ref<BufferView> Device::create_buffer_view(Buffer* buffer, BufferViewDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<BufferView>(ref<Device>(this), ref<Buffer>(buffer), std::move(desc));
+ }
+ 
+ ref<Texture> Device::create_texture(TextureDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<Texture>(ref<Device>(this), std::move(desc));
+ }
+ 
+ ref<Texture> Device::create_texture_from_resource(TextureDesc desc, rhi::ITexture* resource)
+ {
++    DeviceLock lock(this);
+     return make_ref<Texture>(ref<Device>(this), std::move(desc), resource);
+ }
+ 
+ ref<TextureView> Device::create_texture_view(Texture* texture, TextureViewDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<TextureView>(ref<Device>(this), ref<Texture>(texture), std::move(desc));
+ }
+ 
+ ref<Sampler> Device::create_sampler(SamplerDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<Sampler>(ref<Device>(this), std::move(desc));
+ }
+ 
+ ref<Fence> Device::create_fence(FenceDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<Fence>(ref<Device>(this), std::move(desc));
+ }
+ 
+ ref<QueryPool> Device::create_query_pool(QueryPoolDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<QueryPool>(ref<Device>(this), std::move(desc));
+ }
+ 
+ ref<InputLayout> Device::create_input_layout(InputLayoutDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<InputLayout>(ref<Device>(this), std::move(desc));
+ }
+ 
+ AccelerationStructureSizes Device::get_acceleration_structure_sizes(const AccelerationStructureBuildDesc& desc)
+ {
++    DeviceLock lock(this);
+     AccelerationStructureBuildDescConverter converter(desc);
+     rhi::AccelerationStructureSizes rhi_sizes;
+     SLANG_RHI_CALL(m_rhi_device->getAccelerationStructureSizes(converter.rhi_desc, &rhi_sizes), this);
+@@ -624,16 +640,19 @@ AccelerationStructureSizes Device::get_acceleration_structure_sizes(const Accele
+ 
+ ref<AccelerationStructure> Device::create_acceleration_structure(AccelerationStructureDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<AccelerationStructure>(ref<Device>(this), std::move(desc));
+ }
+ 
+ ref<AccelerationStructureInstanceList> Device::create_acceleration_structure_instance_list(size_t size)
+ {
++    DeviceLock lock(this);
+     return make_ref<AccelerationStructureInstanceList>(ref<Device>(this), size);
+ }
+ 
+ ref<ShaderTable> Device::create_shader_table(ShaderTableDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<ShaderTable>(ref<Device>(this), std::move(desc));
+ }
+ 
+@@ -692,6 +711,7 @@ void Device::convert_coop_vec_matrices(
+     std::span<const CoopVecMatrixDesc> src_descs
+ )
+ {
++    DeviceLock lock(this);
+     SGL_CHECK_NOT_NULL(dst);
+     SGL_CHECK_GT(dst_size, 0);
+     SGL_CHECK_NOT_NULL(src);
+@@ -743,17 +763,20 @@ void Device::convert_coop_vec_matrix(
+ 
+ ref<SlangSession> Device::create_slang_session(SlangSessionDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<SlangSession>(ref<Device>(this), std::move(desc));
+ }
+ 
+ void Device::reload_all_programs()
+ {
++    DeviceLock lock(this);
+     if (m_hot_reload)
+         m_hot_reload->recreate_all_sessions();
+ }
+ 
+ ref<refl::Layout> Device::builtin_layout()
+ {
++    DeviceLock lock(this);
+     if (!m_builtin_layout) {
+         ref<SlangModule> module = load_module("slangpy");
+         m_builtin_layout = make_ref<refl::Layout>(module->layout());
+@@ -763,6 +786,7 @@ ref<refl::Layout> Device::builtin_layout()
+ 
+ ref<refl::Layout> Device::reload_builtin_layout()
+ {
++    DeviceLock lock(this);
+     if (!m_builtin_layout)
+         return builtin_layout();
+ 
+@@ -773,6 +797,7 @@ ref<refl::Layout> Device::reload_builtin_layout()
+ 
+ ref<SlangModule> Device::load_module(std::string_view module_name)
+ {
++    DeviceLock lock(this);
+     return m_slang_session->load_module(module_name);
+ }
+ 
+@@ -782,6 +807,7 @@ ref<SlangModule> Device::load_module_from_source(
+     std::optional<std::filesystem::path> path
+ )
+ {
++    DeviceLock lock(this);
+     return m_slang_session->load_module_from_source(module_name, source, path);
+ }
+ 
+@@ -791,6 +817,7 @@ ref<SlangModule> Device::compose_modules(
+     std::span<const TypeConformance> type_conformances
+ )
+ {
++    DeviceLock lock(this);
+     return m_slang_session->compose_modules(name, std::move(modules), type_conformances);
+ }
+ 
+@@ -800,6 +827,7 @@ ref<ShaderProgram> Device::link_program(
+     std::optional<SlangLinkOptions> link_options
+ )
+ {
++    DeviceLock lock(this);
+     return m_slang_session->link_program(std::move(modules), std::move(entry_points), link_options);
+ }
+ 
+@@ -810,11 +838,13 @@ ref<ShaderProgram> Device::load_program(
+     std::optional<SlangLinkOptions> link_options
+ )
+ {
++    DeviceLock lock(this);
+     return m_slang_session->load_program(module_name, entry_point_names, additional_source, link_options);
+ }
+ 
+ ref<ShaderObject> Device::create_root_shader_object(const ShaderProgram* shader_program)
+ {
++    DeviceLock lock(this);
+     Slang::ComPtr<rhi::IShaderObject> rhi_shader_object;
+     SLANG_RHI_CALL(
+         m_rhi_device->createRootShaderObject(shader_program->rhi_shader_program(), rhi_shader_object.writeRef()),
+@@ -832,6 +862,7 @@ ref<ShaderObject> Device::create_root_shader_object(const ShaderProgram* shader_
+ 
+ ref<ShaderObject> Device::create_shader_object(const TypeLayoutReflection* type_layout)
+ {
++    DeviceLock lock(this);
+     Slang::ComPtr<rhi::IShaderObject> rhi_shader_object;
+     SLANG_RHI_CALL(
+         m_rhi_device
+@@ -844,32 +875,38 @@ ref<ShaderObject> Device::create_shader_object(const TypeLayoutReflection* type_
+ 
+ ref<ShaderObject> Device::create_shader_object(ReflectionCursor cursor)
+ {
++    DeviceLock lock(this);
+     SGL_CHECK(cursor.is_valid(), "Invalid reflection cursor");
+     return create_shader_object(cursor.type_layout().get());
+ }
+ 
+ ref<ComputePipeline> Device::create_compute_pipeline(ComputePipelineDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<ComputePipeline>(ref<Device>(this), std::move(desc));
+ }
+ 
+ ref<RenderPipeline> Device::create_render_pipeline(RenderPipelineDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<RenderPipeline>(ref<Device>(this), std::move(desc));
+ }
+ 
+ ref<RayTracingPipeline> Device::create_ray_tracing_pipeline(RayTracingPipelineDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<RayTracingPipeline>(ref<Device>(this), std::move(desc));
+ }
+ 
+ ref<ComputeKernel> Device::create_compute_kernel(ComputeKernelDesc desc)
+ {
++    DeviceLock lock(this);
+     return make_ref<ComputeKernel>(ref(this), std::move(desc));
+ }
+ 
+ ref<CommandEncoder> Device::create_command_encoder(CommandQueueType queue)
+ {
++    DeviceLock lock(this);
+     SGL_CHECK(queue == CommandQueueType::graphics, "Only graphics queue is supported.");
+ 
+     Slang::ComPtr<rhi::ICommandEncoder> rhi_command_encoder;
+@@ -887,6 +924,7 @@ uint64_t Device::submit_command_buffers(
+     NativeHandle cuda_stream
+ )
+ {
++    DeviceLock lock(this);
+     SGL_CHECK(queue == CommandQueueType::graphics, "Only graphics queue is supported.");
+ 
+     bool has_wait_fence_values = wait_fence_values.size() > 0;
+@@ -1035,12 +1073,17 @@ void Device::wait_for_idle(CommandQueueType queue)
+ {
+     if (m_rhi_graphics_queue) {
+         SGL_CHECK(queue == CommandQueueType::graphics, "Only graphics queue is supported.");
++        // Wait for the work itself without the lock, so that other threads can use the device meanwhile.
++        if (m_global_fence)
++            m_global_fence->wait();
++        DeviceLock lock(this);
+         m_rhi_graphics_queue->waitOnHost();
+     }
+ }
+ 
+ TimestampCalibration Device::get_timestamp_calibration(CommandQueueType queue) const
+ {
++    DeviceLock lock(this);
+     SGL_CHECK(queue == CommandQueueType::graphics, "Only graphics queue is supported.");
+ 
+     rhi::TimestampCalibration rhi_calibration;
+@@ -1057,6 +1100,7 @@ TimestampCalibration Device::get_timestamp_calibration(CommandQueueType queue) c
+ 
+ void Device::sync_to_cuda(void* cuda_stream)
+ {
++    DeviceLock lock(this);
+     // Signal fence from CUDA, wait for it on graphics queue.
+     if (m_supports_cuda_interop) {
+         SGL_CU_SCOPE(this);
+@@ -1082,6 +1126,7 @@ void Device::sync_to_cuda(void* cuda_stream)
+ 
+ void Device::sync_to_device(void* cuda_stream)
+ {
++    DeviceLock lock(this);
+     if (m_supports_cuda_interop) {
+         SGL_CU_SCOPE(this);
+ 
+@@ -1106,12 +1151,14 @@ void Device::sync_to_device(void* cuda_stream)
+ 
+ void Device::flush_print()
+ {
++    DeviceLock lock(this);
+     if (m_debug_printer)
+         m_debug_printer->flush();
+ }
+ 
+ std::string Device::flush_print_to_string()
+ {
++    DeviceLock lock(this);
+     return m_debug_printer ? m_debug_printer->flush_to_string() : "";
+ }
+ 
+@@ -1122,6 +1169,7 @@ void Device::wait()
+ 
+ void Device::upload_buffer_data(Buffer* buffer, size_t offset, size_t size, const void* data)
+ {
++    DeviceLock lock(this);
+     auto command_encoder = create_command_encoder();
+     command_encoder->upload_buffer_data(buffer, offset, size, data);
+     submit_command_buffer(command_encoder->finish());
+@@ -1133,6 +1181,10 @@ void Device::read_buffer_data(const Buffer* buffer, void* data, size_t size, siz
+     SGL_CHECK(offset + size <= buffer->size(), "Buffer read is out of bounds");
+     SGL_CHECK_NOT_NULL(data);
+ 
++    // Wait for the work itself without the lock, so that other threads can use the device meanwhile.
++    if (m_global_fence)
++        m_global_fence->wait();
++    DeviceLock lock(this);
+     SLANG_RHI_CALL(m_rhi_device->readBuffer(buffer->rhi_buffer(), offset, size, data), this);
+ }
+ 
+@@ -1144,6 +1196,7 @@ void Device::upload_texture_data(
+     std::span<SubresourceData> subresource_data
+ )
+ {
++    DeviceLock lock(this);
+     ref<CommandEncoder> command_encoder = create_command_encoder();
+     command_encoder->upload_texture_data(texture, subresource_range, offset, extent, subresource_data);
+     submit_command_buffer(command_encoder->finish());
+@@ -1151,6 +1204,7 @@ void Device::upload_texture_data(
+ 
+ void Device::upload_texture_data(Texture* texture, uint32_t layer, uint32_t mip, SubresourceData subresource_data)
+ {
++    DeviceLock lock(this);
+     ref<CommandEncoder> command_encoder = create_command_encoder();
+     command_encoder->upload_texture_data(texture, layer, mip, subresource_data);
+     submit_command_buffer(command_encoder->finish());
+@@ -1175,6 +1229,10 @@ OwnedSubresourceData Device::read_texture_data(const Texture* texture, uint32_t
+     subresource_data.slice_pitch = rhi_layout.slicePitch;
+ 
+     // Read texture data.
++    // Wait for the work itself without the lock, so that other threads can use the device meanwhile.
++    if (m_global_fence)
++        m_global_fence->wait();
++    DeviceLock lock(this);
+     SLANG_RHI_CALL(
+         m_rhi_device->readTexture(texture->rhi_texture(), layer, mip, rhi_layout, subresource_data.owned_data.get()),
+         this
+@@ -1245,6 +1303,7 @@ void Device::report_live_objects()
+ 
+ std::vector<HeapReport> Device::report_heaps()
+ {
++    DeviceLock lock(this);
+     uint32_t heap_count = 0;
+     // First call to get the number of heaps
+     SLANG_CALL(m_rhi_device->reportHeaps(nullptr, &heap_count));
+@@ -1379,6 +1438,7 @@ std::string Device::to_string() const
+ 
+ Blitter* Device::_blitter()
+ {
++    DeviceLock lock(this);
+     if (!m_blitter)
+         m_blitter = ref(new Blitter(this));
+     return m_blitter;
+diff --git a/src/sgl/device/device.h b/src/sgl/device/device.h
+index 91e90e3..905e1ff 100644
+--- a/src/sgl/device/device.h
++++ b/src/sgl/device/device.h
+@@ -850,6 +850,9 @@ public:
+     const std::vector<SlangCapabilityID>& _slang_capabilities() const { return m_slang_capabilities; }
+ 
+     Blitter* _blitter();
++
++    /// Taken by \c DeviceLock.
++    std::recursive_mutex& _api_mutex() const { return m_api_mutex; }
+     HotReload* _hot_reload() { return m_hot_reload; }
+     CacheWriter* _cache_writer() { return m_cache_writer.get(); }
+ 
+@@ -865,6 +868,9 @@ public:
+     void _notify_command_recording_discarded(CommandRecordingID id);
+ 
+ private:
++    // First, so that it outlives everything that locks it while it is destroyed.
++    mutable std::recursive_mutex m_api_mutex;
++
+     ref<refl::Layout> reload_builtin_layout();
+ 
+     DeviceDesc m_desc;
+diff --git a/src/sgl/device/device_lock.cpp b/src/sgl/device/device_lock.cpp
+new file mode 100644
+index 0000000..5b58b6a
+--- /dev/null
++++ b/src/sgl/device/device_lock.cpp
+@@ -0,0 +1,27 @@
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++
++#include "device_lock.h"
++
++#include "sgl/device/device.h"
++
++namespace sgl {
++
++static DeviceLock::WaitFunc s_wait_func = nullptr;
++
++DeviceLock::DeviceLock(const Device* device)
++    : m_mutex(device->_api_mutex())
++{
++    if (m_mutex.try_lock())
++        return;
++    if (s_wait_func)
++        s_wait_func(m_mutex);
++    else
++        m_mutex.lock();
++}
++
++void DeviceLock::set_wait_func(WaitFunc func)
++{
++    s_wait_func = func;
++}
++
++} // namespace sgl
+diff --git a/src/sgl/device/device_lock.h b/src/sgl/device/device_lock.h
+new file mode 100644
+index 0000000..7eac17e
+--- /dev/null
++++ b/src/sgl/device/device_lock.h
+@@ -0,0 +1,35 @@
++// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
++
++#pragma once
++
++#include "sgl/core/macros.h"
++
++#include <mutex>
++
++namespace sgl {
++
++class Device;
++
++/// Holds a device's lock for a scope.
++///
++/// Slang sessions and slang-rhi's queue may only be used by one thread at a time. In Python the GIL used to see to
++/// that. Long calls now let go of the GIL, so every call that touches such shared state takes this lock instead.
++/// The lock is recursive, and there is one per device: threads that use different devices never wait for each other.
++class SGL_API DeviceLock {
++public:
++    explicit DeviceLock(const Device* device);
++    ~DeviceLock() { m_mutex.unlock(); }
++
++    DeviceLock(const DeviceLock&) = delete;
++    DeviceLock& operator=(const DeviceLock&) = delete;
++
++    /// Called when the lock is taken by another thread. It has to return with the lock held.
++    /// The Python extension lets go of the GIL here while it waits: the other thread may need it to finish.
++    using WaitFunc = void (*)(std::recursive_mutex& mutex);
++    static void set_wait_func(WaitFunc func);
++
++private:
++    std::recursive_mutex& m_mutex;
++};
++
++} // namespace sgl
+diff --git a/src/sgl/device/kernel.cpp b/src/sgl/device/kernel.cpp
+index 950be41..e75549f 100644
+--- a/src/sgl/device/kernel.cpp
++++ b/src/sgl/device/kernel.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "kernel.h"
+ 
++#include "sgl/device/device_lock.h"
+ #include "sgl/device/device.h"
+ #include "sgl/device/shader.h"
+ #include "sgl/device/pipeline.h"
+@@ -34,6 +35,7 @@ ComputeKernel::ComputeKernel(ref<Device> device, ComputeKernelDesc desc)
+ 
+ ComputePipeline* ComputeKernel::pipeline() const
+ {
++    DeviceLock lock(m_device);
+     if (!m_pipeline)
+         m_pipeline = m_device->create_compute_pipeline({.program = m_program});
+     return m_pipeline;
+@@ -92,6 +94,7 @@ RayTracingKernel::RayTracingKernel(ref<Device> device, ref<ShaderProgram> progra
+ 
+ RayTracingPipeline* RayTracingKernel::pipeline() const
+ {
++    DeviceLock lock(m_device);
+     if (!m_pipeline)
+         m_pipeline = m_device->create_ray_tracing_pipeline({.program = m_program});
+     return m_pipeline;
+diff --git a/src/sgl/device/pipeline.cpp b/src/sgl/device/pipeline.cpp
+index 980ac33..7e4a09d 100644
+--- a/src/sgl/device/pipeline.cpp
++++ b/src/sgl/device/pipeline.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "pipeline.h"
+ 
++#include "sgl/device/device_lock.h"
+ #include "sgl/device/device.h"
+ #include "sgl/device/shader.h"
+ #include "sgl/device/input_layout.h"
+@@ -29,6 +30,7 @@ Pipeline::Pipeline(ref<Device> device, ref<ShaderProgram> program)
+ 
+ Pipeline::~Pipeline()
+ {
++    DeviceLock lock(m_device);
+     m_program->_unregister_pipeline(this);
+ }
+ 
+diff --git a/src/sgl/device/reflection.cpp b/src/sgl/device/reflection.cpp
+index 7e5c7d4..f6e2fbd 100644
+--- a/src/sgl/device/reflection.cpp
++++ b/src/sgl/device/reflection.cpp
+@@ -11,13 +11,18 @@
+ 
+ #include "sgl/math/vector.h"
+ 
++#include <mutex>
+ #include <span>
++#include <unordered_set>
+ 
+ namespace sgl {
+ 
+ namespace detail {
+ 
+-    static std::map<void*, const BaseReflectionObject*> g_slang_reflection_to_sgl_reflection;
++    /// Every live reflection object, of all devices. Slang objects can get more than one wrapper: handing out an existing
++    /// one would race with another thread that is just dropping its last reference.
++    static std::mutex s_reflection_objects_mutex;
++    static std::unordered_set<const BaseReflectionObject*> s_reflection_objects;
+ 
+     /// Extract device from an owner object.
+     /// The possible owner types are known so we can query the device.
+@@ -45,17 +50,12 @@ namespace detail {
+     template<typename SGLType, typename SlangType>
+     ref<const SGLType> create_reflection_type_from_slang_type(ref<const Object> owner, SlangType* slang_reflection)
+     {
+-        if (slang_reflection) {
+-            auto it = g_slang_reflection_to_sgl_reflection.find(slang_reflection);
+-            if (it != g_slang_reflection_to_sgl_reflection.end()) {
+-                return ref((const SGLType*)it->second);
+-            } else {
+-                auto res = make_ref<const SGLType>(std::move(owner), slang_reflection);
+-                g_slang_reflection_to_sgl_reflection[slang_reflection] = res.get();
+-                return res;
+-            }
+-        } else
++        if (!slang_reflection)
+             return nullptr;
++        auto res = make_ref<const SGLType>(std::move(owner), slang_reflection);
++        std::lock_guard<std::mutex> lock(s_reflection_objects_mutex);
++        s_reflection_objects.insert(res.get());
++        return res;
+     }
+ 
+ #define SGL_FROM_SLANG(type_name)                                                                                      \
+@@ -76,9 +76,10 @@ namespace detail {
+ 
+ #undef SGL_FROM_SLANG
+ 
+-    void on_slang_wrapper_destroyed(void* slang_reflection)
++    void on_slang_wrapper_destroyed(const BaseReflectionObject* reflection)
+     {
+-        g_slang_reflection_to_sgl_reflection.erase(slang_reflection);
++        std::lock_guard<std::mutex> lock(s_reflection_objects_mutex);
++        s_reflection_objects.erase(reflection);
+     }
+ 
+     void invalidate_reflection_data(Device* device)
+@@ -86,16 +87,18 @@ namespace detail {
+         // Collect refs to keep objects alive during invalidation.
+         std::vector<ref<const BaseReflectionObject>> objects;
+ 
+-        for (auto it = g_slang_reflection_to_sgl_reflection.begin();
+-             it != g_slang_reflection_to_sgl_reflection.end();) {
+-            const BaseReflectionObject* reflection = it->second;
+-            Device* owning_device = get_device_from_owner(reflection->owner());
+-            bool invalidate = (device == nullptr) || (owning_device != nullptr && owning_device == device);
+-            if (invalidate) {
+-                objects.push_back(ref(reflection));
+-                it = g_slang_reflection_to_sgl_reflection.erase(it);
+-            } else {
+-                ++it;
++        {
++            std::lock_guard<std::mutex> lock(s_reflection_objects_mutex);
++            for (auto it = s_reflection_objects.begin(); it != s_reflection_objects.end();) {
++                const BaseReflectionObject* reflection = *it;
++                Device* owning_device = get_device_from_owner(reflection->owner());
++                bool invalidate = (device == nullptr) || (owning_device != nullptr && owning_device == device);
++                if (invalidate) {
++                    objects.push_back(ref(reflection));
++                    it = s_reflection_objects.erase(it);
++                } else {
++                    ++it;
++                }
+             }
+         }
+ 
+diff --git a/src/sgl/device/reflection.h b/src/sgl/device/reflection.h
+index 5623c7a..3595cd6 100644
+--- a/src/sgl/device/reflection.h
++++ b/src/sgl/device/reflection.h
+@@ -20,6 +20,8 @@
+ 
+ namespace sgl {
+ 
++class BaseReflectionObject;
++
+ namespace detail {
+ 
+     SGL_API ref<const DeclReflection> from_slang(ref<const Object> owner, slang::DeclReflection* decl_reflection);
+@@ -37,7 +39,7 @@ namespace detail {
+     SGL_API ref<const ProgramLayout> from_slang(ref<const Object> owner, slang::ProgramLayout* program_layout);
+     SGL_API ref<const Attribute> from_slang(ref<const Object> owner, slang::Attribute* attribute);
+ 
+-    SGL_API void on_slang_wrapper_destroyed(void* slang_reflection);
++    SGL_API void on_slang_wrapper_destroyed(const BaseReflectionObject* reflection);
+ 
+     /// Invalidate reflection data. If device is set, only reflection data owned by that device is invalidated.
+     SGL_API void invalidate_reflection_data(Device* device = nullptr);
+@@ -214,7 +216,7 @@ public:
+         , m_target(target)
+     {
+     }
+-    ~BaseReflectionObjectImpl() { detail::on_slang_wrapper_destroyed(m_target); }
++    ~BaseReflectionObjectImpl() { detail::on_slang_wrapper_destroyed(this); }
+ 
+     SlangType* slang_target() const
+     {
+diff --git a/src/sgl/device/resource.cpp b/src/sgl/device/resource.cpp
+index 663edae..700a4c9 100644
+--- a/src/sgl/device/resource.cpp
++++ b/src/sgl/device/resource.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "resource.h"
+ 
++#include "sgl/device/device_lock.h"
+ #include "sgl/device/device.h"
+ #include "sgl/device/sampler.h"
+ #include "sgl/device/command.h"
+@@ -139,6 +140,7 @@ Buffer::~Buffer()
+ 
+ void* Buffer::map() const
+ {
++    DeviceLock lock(m_device);
+     SGL_ASSERT(m_desc.memory_type != MemoryType::device_local);
+     SGL_ASSERT(m_mapped_ptr == nullptr);
+     rhi::CpuAccessMode mode
+@@ -149,6 +151,7 @@ void* Buffer::map() const
+ 
+ void Buffer::unmap() const
+ {
++    DeviceLock lock(m_device);
+     SGL_ASSERT(m_desc.memory_type != MemoryType::device_local);
+     SGL_ASSERT(m_mapped_ptr != nullptr);
+     SLANG_RHI_CALL(m_device->rhi_device()->unmapBuffer(m_rhi_buffer), m_device);
+@@ -157,6 +160,7 @@ void Buffer::unmap() const
+ 
+ void* Buffer::cuda_memory() const
+ {
++    DeviceLock lock(m_device);
+     if (m_device->type() == DeviceType::cuda) {
+         return reinterpret_cast<void*>(device_address());
+     } else {
+@@ -229,6 +233,7 @@ ref<BufferView> Buffer::create_view(BufferViewDesc desc)
+ 
+ NativeHandle Buffer::shared_handle() const
+ {
++    DeviceLock lock(m_device);
+     rhi::NativeHandle rhi_handle = {};
+     m_rhi_buffer->getSharedHandle(&rhi_handle);
+     return NativeHandle(rhi_handle);
+@@ -236,6 +241,7 @@ NativeHandle Buffer::shared_handle() const
+ 
+ DescriptorHandle Buffer::descriptor_handle_ro() const
+ {
++    DeviceLock lock(m_device);
+     rhi::DescriptorHandle rhi_handle = {};
+     rhi::Format rhi_format = static_cast<rhi::Format>(m_desc.format);
+     rhi::BufferRange rhi_range = {0, m_desc.size};
+@@ -248,6 +254,7 @@ DescriptorHandle Buffer::descriptor_handle_ro() const
+ 
+ DescriptorHandle Buffer::descriptor_handle_rw() const
+ {
++    DeviceLock lock(m_device);
+     rhi::DescriptorHandle rhi_handle = {};
+     rhi::Format rhi_format = static_cast<rhi::Format>(m_desc.format);
+     rhi::BufferRange rhi_range = {0, m_desc.size};
+@@ -524,6 +531,7 @@ ref<TextureView> Texture::create_view(TextureViewDesc desc)
+ 
+ DescriptorHandle Texture::descriptor_handle_ro() const
+ {
++    DeviceLock lock(m_device);
+     rhi::DescriptorHandle rhi_handle = {};
+     m_rhi_texture->getDefaultView()->getDescriptorHandle(rhi::DescriptorHandleAccess::Read, &rhi_handle);
+     return DescriptorHandle(rhi_handle);
+@@ -531,6 +539,7 @@ DescriptorHandle Texture::descriptor_handle_ro() const
+ 
+ DescriptorHandle Texture::descriptor_handle_rw() const
+ {
++    DeviceLock lock(m_device);
+     rhi::DescriptorHandle rhi_handle = {};
+     m_rhi_texture->getDefaultView()->getDescriptorHandle(rhi::DescriptorHandleAccess::ReadWrite, &rhi_handle);
+     return DescriptorHandle(rhi_handle);
+@@ -538,6 +547,7 @@ DescriptorHandle Texture::descriptor_handle_rw() const
+ 
+ DescriptorHandle Texture::descriptor_handle_combined() const
+ {
++    DeviceLock lock(m_device);
+     rhi::DescriptorHandle rhi_handle = {};
+     m_rhi_texture->getDefaultView()->getCombinedTextureSamplerDescriptorHandle(&rhi_handle);
+     return DescriptorHandle(rhi_handle);
+@@ -566,6 +576,7 @@ void Texture::write_slangpy_signature(SignatureBuffer& signature, const Texture*
+ 
+ NativeHandle Texture::shared_handle() const
+ {
++    DeviceLock lock(m_device);
+     rhi::NativeHandle rhi_handle = {};
+     m_rhi_texture->getSharedHandle(&rhi_handle);
+     return NativeHandle(rhi_handle);
+@@ -730,6 +741,12 @@ std::string Texture::to_string() const
+ // TextureView
+ // ----------------------------------------------------------------------------
+ 
++TextureView::~TextureView()
++{
++    DeviceLock lock(m_device);
++    m_rhi_texture_view.setNull();
++}
++
+ TextureView::TextureView(ref<Device> device, ref<Texture> texture, TextureViewDesc desc)
+     : DeviceChild(std::move(device))
+     , m_texture(std::move(texture))
+@@ -780,6 +797,7 @@ TextureView::TextureView(ref<Device> device, ref<Texture> texture, TextureViewDe
+ 
+ DescriptorHandle TextureView::descriptor_handle_ro() const
+ {
++    DeviceLock lock(m_device);
+     rhi::DescriptorHandle rhi_handle = {};
+     m_rhi_texture_view->getDescriptorHandle(rhi::DescriptorHandleAccess::Read, &rhi_handle);
+     return DescriptorHandle(rhi_handle);
+@@ -787,6 +805,7 @@ DescriptorHandle TextureView::descriptor_handle_ro() const
+ 
+ DescriptorHandle TextureView::descriptor_handle_rw() const
+ {
++    DeviceLock lock(m_device);
+     rhi::DescriptorHandle rhi_handle = {};
+     m_rhi_texture_view->getDescriptorHandle(rhi::DescriptorHandleAccess::ReadWrite, &rhi_handle);
+     return DescriptorHandle(rhi_handle);
+@@ -794,6 +813,7 @@ DescriptorHandle TextureView::descriptor_handle_rw() const
+ 
+ DescriptorHandle TextureView::descriptor_handle_combined() const
+ {
++    DeviceLock lock(m_device);
+     rhi::DescriptorHandle rhi_handle = {};
+     m_rhi_texture_view->getCombinedTextureSamplerDescriptorHandle(&rhi_handle);
+     return DescriptorHandle(rhi_handle);
+@@ -801,6 +821,7 @@ DescriptorHandle TextureView::descriptor_handle_combined() const
+ 
+ NativeHandle TextureView::native_handle() const
+ {
++    DeviceLock lock(m_device);
+     rhi::NativeHandle rhi_handle = {};
+     m_rhi_texture_view->getNativeHandle(&rhi_handle);
+     return NativeHandle(rhi_handle);
+diff --git a/src/sgl/device/resource.h b/src/sgl/device/resource.h
+index b92d728..e8c742c 100644
+--- a/src/sgl/device/resource.h
++++ b/src/sgl/device/resource.h
+@@ -680,6 +680,7 @@ class SGL_API TextureView : public DeviceChild {
+     SGL_OBJECT(TextureView)
+ public:
+     TextureView(ref<Device> device, ref<Texture> texture, TextureViewDesc desc);
++    ~TextureView();
+ 
+     virtual void _release_rhi_resources() override { m_rhi_texture_view.setNull(); }
+ 
+diff --git a/src/sgl/device/shader.cpp b/src/sgl/device/shader.cpp
+index a3d130d..3aafa8f 100644
+--- a/src/sgl/device/shader.cpp
++++ b/src/sgl/device/shader.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "shader.h"
+ 
++#include "sgl/device/device_lock.h"
+ #include "sgl/device/device.h"
+ #include "sgl/device/helpers.h"
+ #include "sgl/device/reflection.h"
+@@ -265,7 +266,9 @@ SlangSession::~SlangSession()
+     // Ensure nvapi module gets released before destructor completes, to
+     // avoid issues with list of registered modules getting corrupted
+     // due to member variable destructor ordering.
++    DeviceLock lock(m_device);
+     m_nvapi_module.reset();
++    m_data.reset();
+ 
+     // Unregister with hot load reload system if enabled.
+     if (m_device->_hot_reload())
+@@ -274,6 +277,7 @@ SlangSession::~SlangSession()
+ 
+ void SlangSession::recreate_session()
+ {
++    DeviceLock lock(m_device);
+     SGL_CHECK_NOT_NULL(m_device);
+ 
+     SlangSessionBuild build;
+@@ -564,6 +568,7 @@ void SlangSession::create_session(SlangSessionBuild& build)
+ 
+ ref<SlangModule> SlangSession::create_module(SlangModuleDesc desc)
+ {
++    DeviceLock lock(m_device);
+     ref<SlangModule> module = make_ref<SlangModule>(ref(this), std::move(desc));
+ 
+     // Setup build info with just this session in and load/store the module.
+@@ -580,6 +585,7 @@ ref<SlangModule> SlangSession::create_module(SlangModuleDesc desc)
+ 
+ ref<SlangModule> SlangSession::load_module(std::string_view module_name)
+ {
++    DeviceLock lock(m_device);
+     SlangModuleDesc desc;
+     desc.module_name = module_name;
+     return create_module(std::move(desc));
+@@ -591,6 +597,7 @@ ref<SlangModule> SlangSession::load_module_from_source(
+     std::optional<std::filesystem::path> path
+ )
+ {
++    DeviceLock lock(m_device);
+     // TODO: This is a workaround until we use a Slang release with this fix:
+     // https://github.com/shader-slang/slang/pull/10996
+     // Once this is fixed on the Slang side, we can remove the digest check and just rely on Slang's internal caching
+@@ -620,6 +627,7 @@ ref<SlangModule> SlangSession::compose_modules(
+     std::span<const TypeConformance> type_conformances
+ )
+ {
++    DeviceLock lock(m_device);
+     // Validate all modules belong to this session
+     for (const auto& module : modules) {
+         SGL_CHECK(module != nullptr, "Modules must not be null.");
+@@ -639,6 +647,7 @@ ref<ShaderProgram> SlangSession::link_program(
+     std::optional<SlangLinkOptions> link_options
+ )
+ {
++    DeviceLock lock(m_device);
+     for (const auto& module : modules) {
+         SGL_CHECK(module != nullptr, "Modules must not be null.");
+         SGL_CHECK(module->session() == this, "Module \"{}\" belongs to a different session.", module->name());
+@@ -695,6 +704,7 @@ ref<ShaderProgram> SlangSession::load_program(
+     std::optional<SlangLinkOptions> link_options
+ )
+ {
++    DeviceLock lock(m_device);
+     ref<SlangModule> module = load_module(module_name);
+     std::vector<ref<SlangModule>> modules{module};
+     // TODO improve the way we generate unique names for additional sources
+@@ -709,6 +719,7 @@ ref<ShaderProgram> SlangSession::load_program(
+ 
+ std::string SlangSession::load_source(std::string_view module_name)
+ {
++    DeviceLock lock(m_device);
+     std::string resolved_name = m_data->resolve_module_name(module_name);
+ 
+     for (const std::filesystem::path& include_path : m_data->include_paths) {
+@@ -923,8 +934,10 @@ SlangModule::SlangModule(ref<SlangSession> session, const SlangModuleDesc& desc)
+ 
+ SlangModule::~SlangModule()
+ {
++    DeviceLock lock(m_session->device());
+     m_cached_layout.reset();
+     m_session->_unregister_module(this);
++    m_data.reset();
+ }
+ 
+ void SlangModule::load(SlangSessionBuild& build_data) const
+@@ -1099,6 +1112,7 @@ void SlangModule::populate_build_data(SlangSessionBuild& build_data) const
+ 
+ ref<const ProgramLayout> SlangModule::layout() const
+ {
++    DeviceLock lock(m_session->device());
+     if (m_cached_layout)
+         return m_cached_layout;
+ 
+@@ -1118,6 +1132,7 @@ ref<const ProgramLayout> SlangModule::layout() const
+ 
+ std::vector<ref<SlangEntryPoint>> SlangModule::entry_points() const
+ {
++    DeviceLock lock(m_session->device());
+     std::vector<ref<SlangEntryPoint>> result;
+     std::set<std::string> seen_names;
+ 
+@@ -1152,11 +1167,13 @@ std::vector<ref<SlangEntryPoint>> SlangModule::entry_points() const
+ ref<SlangEntryPoint>
+ SlangModule::entry_point(std::string_view name, std::span<const TypeConformance> type_conformances) const
+ {
++    DeviceLock lock(m_session->device());
+     return create_entry_point(name, type_conformances);
+ }
+ 
+ bool SlangModule::has_entry_point(std::string_view name) const
+ {
++    DeviceLock lock(m_session->device());
+     if (is_composed()) {
+         // Search source modules
+         for (const auto& module : m_desc.source_modules) {
+@@ -1233,6 +1250,7 @@ SlangModule::create_entry_point(std::string_view name, std::span<const TypeConfo
+ 
+ ref<const DeclReflection> SlangModule::module_decl() const
+ {
++    DeviceLock lock(m_session->device());
+     SGL_CHECK(!is_composed(), "module_decl() is not supported for composed modules (no single module to reflect)");
+     return detail::from_slang(ref(this), m_data->slang_module->getModuleReflection());
+ }
+@@ -1295,7 +1313,9 @@ SlangEntryPoint::SlangEntryPoint(ref<SlangModule> module, const SlangEntryPointD
+ 
+ SlangEntryPoint::~SlangEntryPoint()
+ {
++    DeviceLock lock(m_module->session()->device());
+     m_module->_unregister_entry_point(this);
++    m_data.reset();
+ }
+ 
+ void SlangEntryPoint::init(SlangSessionBuild& build_data) const
+@@ -1494,6 +1514,7 @@ SlangSessionBuild SlangEntryPoint::create_build_context() const
+ 
+ ref<SlangEntryPoint> SlangEntryPoint::rename(const std::string& new_name)
+ {
++    DeviceLock lock(m_module->session()->device());
+     Slang::ComPtr<slang::IComponentType> renamed_entry_point;
+     SLANG_CALL(m_data->slang_entry_point->renameEntryPoint(new_name.c_str(), renamed_entry_point.writeRef()));
+ 
+@@ -1510,6 +1531,7 @@ ref<SlangEntryPoint> SlangEntryPoint::rename(const std::string& new_name)
+ 
+ ref<SlangEntryPoint> SlangEntryPoint::with_name(const std::string& name) const
+ {
++    DeviceLock lock(m_module->session()->device());
+     Slang::ComPtr<slang::IComponentType> new_entry_point;
+     SLANG_CALL(m_data->slang_entry_point->renameEntryPoint(name.c_str(), new_entry_point.writeRef()));
+ 
+@@ -1526,6 +1548,7 @@ ref<SlangEntryPoint> SlangEntryPoint::with_name(const std::string& name) const
+ 
+ ref<SlangEntryPoint> SlangEntryPoint::specialize(std::span<const SpecializationArg> specialization_args) const
+ {
++    DeviceLock lock(m_module->session()->device());
+     SlangEntryPointDesc desc = m_desc;
+     desc.specialization_args.assign(specialization_args.begin(), specialization_args.end());
+ 
+@@ -1540,6 +1563,7 @@ ref<SlangEntryPoint> SlangEntryPoint::specialize(std::span<const SpecializationA
+ 
+ ref<const EntryPointLayout> SlangEntryPoint::layout() const
+ {
++    DeviceLock lock(m_module->session()->device());
+     slang::EntryPointLayout* ep_layout;
+     SGL_CATCH_INTERNAL_SLANG_ERROR(ep_layout = m_data->slang_entry_point->getLayout()->getEntryPointByIndex(0););
+     return EntryPointLayout::from_slang(ref(this), ep_layout);
+@@ -1560,7 +1584,9 @@ ShaderProgram::ShaderProgram(ref<Device> device, ref<SlangSession> session, cons
+ 
+ ShaderProgram::~ShaderProgram()
+ {
++    DeviceLock lock(m_device);
+     m_session->_unregister_program(this);
++    m_data.reset();
+ }
+ 
+ void ShaderProgram::link(SlangSessionBuild& build_data) const
+diff --git a/src/sgl/device/shader.h b/src/sgl/device/shader.h
+index dc312df..b5791fb 100644
+--- a/src/sgl/device/shader.h
++++ b/src/sgl/device/shader.h
+@@ -2,6 +2,7 @@
+ 
+ #pragma once
+ 
++#include "sgl/device/device_lock.h"
+ #include "sgl/device/fwd.h"
+ #include "sgl/device/types.h"
+ #include "sgl/device/reflection.h"
+@@ -621,6 +622,7 @@ public:
+ 
+     ref<const ProgramLayout> layout() const
+     {
++        DeviceLock lock(m_device);
+         return ProgramLayout::from_slang(ref(this), m_data->linked_program->getLayout());
+     }
+ 
+diff --git a/src/sgl/device/shader_cursor.cpp b/src/sgl/device/shader_cursor.cpp
+index 2af73e7..4b6643b 100644
+--- a/src/sgl/device/shader_cursor.cpp
++++ b/src/sgl/device/shader_cursor.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "shader_cursor.h"
+ 
++#include "sgl/device/device_lock.h"
+ #include "sgl/device/shader_object.h"
+ #include "sgl/device/device.h"
+ #include "sgl/device/resource.h"
+@@ -98,6 +99,7 @@ bool ShaderCursor::is_reference() const
+ ShaderCursor ShaderCursor::dereference() const
+ {
+     SGL_CHECK(is_valid(), "Invalid cursor");
++    DeviceLock lock(m_shader_object->device());
+     switch ((TypeReflection::Kind)m_type_layout->getKind()) {
+     case TypeReflection::Kind::constant_buffer:
+     case TypeReflection::Kind::parameter_block: {
+@@ -133,6 +135,7 @@ ShaderCursor ShaderCursor::find_field(std::string_view name) const
+ {
+     if (!is_valid())
+         return *this;
++    DeviceLock lock(m_shader_object->device());
+ 
+     // If the cursor is valid, we want to consider the type of data
+     // it is referencing.
+@@ -276,6 +279,7 @@ ShaderCursor ShaderCursor::get_field_by_index(int32_t field_index) const
+ {
+     if (!is_valid() || field_index < 0)
+         return {};
++    DeviceLock lock(m_shader_object->device());
+ 
+     switch ((TypeReflection::Kind)m_type_layout->getKind()) {
+     case TypeReflection::Kind::struct_: {
+@@ -307,6 +311,7 @@ ShaderCursor ShaderCursor::find_element(uint32_t index) const
+ {
+     if (!is_valid())
+         return *this;
++    DeviceLock lock(m_shader_object->device());
+ 
+ #if 0
+     if (m_containerType != ShaderObjectContainerType::None) {
+@@ -360,6 +365,7 @@ ShaderCursor ShaderCursor::find_entry_point(uint32_t index) const
+ {
+     if (!is_valid())
+         return *this;
++    DeviceLock lock(m_shader_object->device());
+ 
+     // TODO check index
+     // uint32_t count = m_shader_object->get_entry_point_count();
+diff --git a/src/sgl/device/shader_object.cpp b/src/sgl/device/shader_object.cpp
+index 28dc4f7..809b462 100644
+--- a/src/sgl/device/shader_object.cpp
++++ b/src/sgl/device/shader_object.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "shader_object.h"
+ 
++#include "sgl/device/device_lock.h"
+ #include "sgl/device/reflection.h"
+ #include "sgl/device/resource.h"
+ #include "sgl/device/sampler.h"
+@@ -49,6 +50,8 @@ ShaderObject::ShaderObject(ref<Device> device, rhi::IShaderObject* shader_object
+ 
+ ShaderObject::~ShaderObject()
+ {
++    DeviceLock lock(m_device);
++    m_objects.clear();
+     if (m_retain)
+         m_shader_object->release();
+ }
+@@ -75,6 +78,7 @@ uint32_t ShaderObject::get_entry_point_count() const
+ 
+ ref<ShaderObject> ShaderObject::get_entry_point(uint32_t index)
+ {
++    DeviceLock lock(m_device);
+     ref<ShaderObject> shader_object = make_ref<ShaderObject>(m_device, m_shader_object->getEntryPoint(index));
+     // TODO(slang-rhi) this is required to keep shader object's alive (shader cursor uses weak references)
+     m_objects.push_back(shader_object);
+@@ -83,6 +87,7 @@ ref<ShaderObject> ShaderObject::get_entry_point(uint32_t index)
+ 
+ ref<ShaderObject> ShaderObject::get_object(const ShaderOffset& offset)
+ {
++    DeviceLock lock(m_device);
+     ref<ShaderObject> shader_object
+         = make_ref<ShaderObject>(m_device, m_shader_object->getObject(rhi_shader_offset(offset)));
+     // TODO(slang-rhi) this is required to keep shader object's alive (shader cursor uses weak references)
+@@ -92,6 +97,7 @@ ref<ShaderObject> ShaderObject::get_object(const ShaderOffset& offset)
+ 
+ void ShaderObject::set_object(const ShaderOffset& offset, const ref<const ShaderObject>& object)
+ {
++    DeviceLock lock(m_device);
+     SLANG_RHI_CALL(
+         m_shader_object->setObject(rhi_shader_offset(offset), object ? object->rhi_shader_object() : nullptr),
+         m_device
+@@ -100,6 +106,7 @@ void ShaderObject::set_object(const ShaderOffset& offset, const ref<const Shader
+ 
+ void ShaderObject::set_buffer(const ShaderOffset& offset, const ref<const Buffer>& buffer)
+ {
++    DeviceLock lock(m_device);
+     SLANG_RHI_CALL(
+         m_shader_object->setBinding(rhi_shader_offset(offset), rhi::Binding(buffer ? buffer->rhi_buffer() : nullptr)),
+         m_device
+@@ -108,6 +115,7 @@ void ShaderObject::set_buffer(const ShaderOffset& offset, const ref<const Buffer
+ 
+ void ShaderObject::set_buffer_view(const ShaderOffset& offset, const ref<const BufferView>& buffer_view)
+ {
++    DeviceLock lock(m_device);
+     SLANG_RHI_CALL(
+         m_shader_object->setBinding(
+             rhi_shader_offset(offset),
+@@ -122,6 +130,7 @@ void ShaderObject::set_buffer_view(const ShaderOffset& offset, const ref<const B
+ 
+ void ShaderObject::set_texture(const ShaderOffset& offset, const ref<const Texture>& texture)
+ {
++    DeviceLock lock(m_device);
+     SLANG_RHI_CALL(
+         m_shader_object
+             ->setBinding(rhi_shader_offset(offset), rhi::Binding(texture ? texture->rhi_texture() : nullptr)),
+@@ -131,6 +140,7 @@ void ShaderObject::set_texture(const ShaderOffset& offset, const ref<const Textu
+ 
+ void ShaderObject::set_texture_view(const ShaderOffset& offset, const ref<const TextureView>& texture_view)
+ {
++    DeviceLock lock(m_device);
+     SLANG_RHI_CALL(
+         m_shader_object->setBinding(
+             rhi_shader_offset(offset),
+@@ -142,6 +152,7 @@ void ShaderObject::set_texture_view(const ShaderOffset& offset, const ref<const
+ 
+ void ShaderObject::set_sampler(const ShaderOffset& offset, const ref<const Sampler>& sampler)
+ {
++    DeviceLock lock(m_device);
+     // CUDA does not support samplers and slang-rhi returns an error when trying to set a sampler.
+     // To improve compatibility with binding code for other backends, we skip setting samplers on CUDA.
+     if (m_device->type() == DeviceType::cuda)
+@@ -158,6 +169,7 @@ void ShaderObject::set_acceleration_structure(
+     const ref<const AccelerationStructure>& acceleration_structure
+ )
+ {
++    DeviceLock lock(m_device);
+     SLANG_RHI_CALL(
+         m_shader_object->setBinding(
+             rhi_shader_offset(offset),
+@@ -169,6 +181,7 @@ void ShaderObject::set_acceleration_structure(
+ 
+ void ShaderObject::set_descriptor_handle(const ShaderOffset& offset, const DescriptorHandle& handle)
+ {
++    DeviceLock lock(m_device);
+     SLANG_RHI_CALL(
+         m_shader_object->setDescriptorHandle(rhi_shader_offset(offset), rhi_descriptor_handle(handle)),
+         m_device
+@@ -177,11 +190,13 @@ void ShaderObject::set_descriptor_handle(const ShaderOffset& offset, const Descr
+ 
+ void ShaderObject::set_data(const ShaderOffset& offset, const void* data, size_t size)
+ {
++    DeviceLock lock(m_device);
+     SLANG_RHI_CALL(m_shader_object->setData(rhi_shader_offset(offset), data, size), m_device);
+ }
+ 
+ void* ShaderObject::reserve_data(const ShaderOffset& offset, size_t size)
+ {
++    DeviceLock lock(m_device);
+     void* res;
+     SLANG_RHI_CALL(m_shader_object->reserveData(rhi_shader_offset(offset), size, &res), m_device);
+     return res;
+diff --git a/src/sgl/device/surface.cpp b/src/sgl/device/surface.cpp
+index f892a20..ac66770 100644
+--- a/src/sgl/device/surface.cpp
++++ b/src/sgl/device/surface.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "surface.h"
+ 
++#include "sgl/device/device_lock.h"
+ #include "sgl/device/device.h"
+ #include "sgl/device/command.h"
+ #include "sgl/device/helpers.h"
+@@ -44,6 +45,7 @@ Surface::~Surface() { }
+ 
+ void Surface::configure(const SurfaceConfig& config)
+ {
++    DeviceLock lock(m_device);
+     rhi::SurfaceConfig rhi_config{
+         .format = static_cast<rhi::Format>(config.format),
+         .usage = static_cast<rhi::TextureUsage>(config.usage),
+@@ -68,6 +70,7 @@ void Surface::configure(const SurfaceConfig& config)
+ 
+ void Surface::unconfigure()
+ {
++    DeviceLock lock(m_device);
+     SLANG_RHI_CALL(m_rhi_surface->unconfigure(), m_device);
+ 
+     m_config.reset();
+@@ -75,6 +78,7 @@ void Surface::unconfigure()
+ 
+ ref<Texture> Surface::acquire_next_image()
+ {
++    DeviceLock lock(m_device);
+     Slang::ComPtr<rhi::ITexture> texture;
+     SLANG_RHI_CALL(m_rhi_surface->acquireNextImage(texture.writeRef()), m_device);
+     rhi::TextureDesc texture_desc = texture->getDesc();
+@@ -93,6 +97,7 @@ ref<Texture> Surface::acquire_next_image()
+ 
+ void Surface::present()
+ {
++    DeviceLock lock(m_device);
+     SLANG_RHI_CALL(m_rhi_surface->present(), m_device);
+ }
+ 
+diff --git a/src/slangpy_ext/device/command.cpp b/src/slangpy_ext/device/command.cpp
+index a9d07e8..701fd34 100644
+--- a/src/slangpy_ext/device/command.cpp
++++ b/src/slangpy_ext/device/command.cpp
+@@ -62,6 +62,9 @@ void upload_buffer_data(CommandEncoder* self, Buffer* buffer, size_t offset, nb:
+         buffer_size
+     );
+ 
++    std::optional<nb::gil_scoped_release> guard;
++    if (data_size >= (1 << 20))
++        guard.emplace();
+     self->upload_buffer_data(buffer, offset, data_size, data.data());
+ }
+ 
+@@ -77,6 +80,9 @@ void upload_texture_data(
+     SubresourceData subresource_data = texture_build_subresource_data_for_upload(texture, data, layer, mip);
+ 
+     // Write numpy data to the texture.
++    std::optional<nb::gil_scoped_release> guard;
++    if (subresource_data.size >= (1 << 20))
++        guard.emplace();
+     self->upload_texture_data(texture, layer, mip, subresource_data);
+ }
+ 
+diff --git a/src/slangpy_ext/device/cursor_utils.h b/src/slangpy_ext/device/cursor_utils.h
+index 44bcf88..f4bfcc4 100644
+--- a/src/slangpy_ext/device/cursor_utils.h
++++ b/src/slangpy_ext/device/cursor_utils.h
+@@ -6,7 +6,10 @@
+ 
+ #include "nanobind.h"
+ 
++#include "sgl/device/device_lock.h"
+ #include "sgl/device/reflection.h"
++#include "sgl/device/shader_cursor.h"
++#include "sgl/device/shader_object.h"
+ #include "sgl/device/cursor_utils.h"
+ 
+ #include "sgl/math/vector_types.h"
+@@ -205,7 +208,8 @@ private:
+     std::function<nb::object(const CursorType&)> m_read_scalar[(int)TypeReflection::ScalarType::COUNT];
+     std::function<nb::object(const CursorType&)> m_read_vector[(int)TypeReflection::ScalarType::COUNT][5];
+     std::function<nb::object(const CursorType&)> m_read_matrix[(int)TypeReflection::ScalarType::COUNT][5][5];
+-    std::vector<const char*> m_stack;
++    // One per thread: waiting for a device's lock inside a write lets other threads run.
++    static inline thread_local std::vector<const char*> m_stack;
+ 
+     std::string build_error() { return fmt::format("{}", fmt::join(m_stack, ".")); }
+ 
+@@ -442,6 +446,11 @@ public:
+     /// and arrays, expects a dict, sequence type or numpy array.
+     void write(CursorType& self, nb::object nbval)
+     {
++        std::optional<DeviceLock> lock;
++        if constexpr (std::same_as<CursorType, ShaderCursor>) {
++            if (self.is_valid())
++                lock.emplace(self.shader_object()->device());
++        }
+         m_stack.clear();
+         try {
+             write_internal(self, nbval);
+@@ -480,7 +489,8 @@ private:
+         m_write_vector_from_numpy[(int)TypeReflection::ScalarType::COUNT][5];
+     std::function<void(CursorType&, const nb::ndarray<nb::numpy, nb::ro>&)>
+         m_write_matrix_from_numpy[(int)TypeReflection::ScalarType::COUNT][5][5];
+-    std::vector<const char*> m_stack;
++    // One per thread: waiting for a device's lock inside a write lets other threads run.
++    static inline thread_local std::vector<const char*> m_stack;
+ 
+     std::string build_error() { return fmt::format("{}", fmt::join(m_stack, ".")); }
+ 
+diff --git a/src/slangpy_ext/device/device.cpp b/src/slangpy_ext/device/device.cpp
+index 4df81b8..59ac7bb 100644
+--- a/src/slangpy_ext/device/device.cpp
++++ b/src/slangpy_ext/device/device.cpp
+@@ -4,6 +4,7 @@
+ #include "compilation_report.h"
+ 
+ #include "sgl/device/device.h"
++#include "sgl/device/device_lock.h"
+ #include "sgl/device/reflection.h"
+ #include "sgl/device/sampler.h"
+ #include "sgl/device/fence.h"
+@@ -203,6 +204,9 @@ static ref<Buffer> create_buffer_from_kwargs(
+         }
+     }
+ 
++    std::optional<nb::gil_scoped_release> guard;
++    if (data && data->nbytes() >= (1 << 20))
++        guard.emplace();
+     return device->create_buffer({
+         .size = size,
+         .element_count = element_count,
+@@ -251,6 +255,9 @@ static ref<Texture> create_texture_from_kwargs(
+         subresourceData[0].slice_pitch = subresourceData[0].size / depth;
+         subresourceData[0].row_pitch = subresourceData[0].slice_pitch / height;
+     }
++    std::optional<nb::gil_scoped_release> guard;
++    if (data && data->nbytes() >= (1 << 20))
++        guard.emplace();
+     return device->create_texture({
+         .type = type,
+         .format = format,
+@@ -276,6 +283,18 @@ SGL_PY_EXPORT(device_device)
+ {
+     using namespace sgl;
+ 
++    DeviceLock::set_wait_func(
++        [](std::recursive_mutex& mutex)
++        {
++            if (PyGILState_Check()) {
++                nb::gil_scoped_release guard;
++                mutex.lock();
++            } else {
++                mutex.lock();
++            }
++        }
++    );
++
+     nb::class_<AdapterInfo>(m, "AdapterInfo", D(AdapterInfo))
+         .def_ro("name", &AdapterInfo::name, D(AdapterInfo, name))
+         .def_ro("vendor_id", &AdapterInfo::vendor_id, D(AdapterInfo, vendor_id))
+@@ -530,6 +549,7 @@ SGL_PY_EXPORT(device_device)
+            bool enable_ray_tracing,
+            std::string label)
+         {
++            nb::gil_scoped_release guard;
+             new (self) Device(
+                 {.type = type,
+                  .enable_debug_layers = enable_debug_layers,
+@@ -877,9 +897,9 @@ SGL_PY_EXPORT(device_device)
+         D(Device, submit_command_buffer)
+     );
+     device.def("is_submit_finished", &Device::is_submit_finished, "id"_a, D(Device, is_submit_finished));
+-    device.def("wait_for_submit", &Device::wait_for_submit, "id"_a, D(Device, wait_for_submit));
++    device.def("wait_for_submit", &Device::wait_for_submit, "id"_a, nb::call_guard<nb::gil_scoped_release>(), D(Device, wait_for_submit));
+     device
+-        .def("wait_for_idle", &Device::wait_for_idle, "queue"_a = CommandQueueType::graphics, D(Device, wait_for_idle));
++        .def("wait_for_idle", &Device::wait_for_idle, "queue"_a = CommandQueueType::graphics, nb::call_guard<nb::gil_scoped_release>(), D(Device, wait_for_idle));
+     device.def(
+         "get_timestamp_calibration",
+         &Device::get_timestamp_calibration,
+@@ -1044,13 +1064,14 @@ SGL_PY_EXPORT(device_device)
+         D(Device, create_slang_session)
+     );
+     device.def("reload_all_programs", &Device::reload_all_programs, D(Device, reload_all_programs));
+-    device.def("load_module", &Device::load_module, "module_name"_a, D(Device, load_module));
++    device.def("load_module", &Device::load_module, "module_name"_a, nb::call_guard<nb::gil_scoped_release>(), D(Device, load_module));
+     device.def(
+         "load_module_from_source",
+         &Device::load_module_from_source,
+         "module_name"_a,
+         "source"_a,
+         "path"_a.none() = nb::none(),
++        nb::call_guard<nb::gil_scoped_release>(),
+         D(Device, load_module_from_source)
+     );
+     device.def(
+@@ -1067,7 +1088,7 @@ SGL_PY_EXPORT(device_device)
+         "modules"_a,
+         "entry_points"_a,
+         "link_options"_a.none() = nb::none(),
+-        D(Device, link_program)
++        nb::call_guard<nb::gil_scoped_release>(), D(Device, link_program)
+     );
+     device.def(
+         "load_program",
+@@ -1076,7 +1097,7 @@ SGL_PY_EXPORT(device_device)
+         "entry_point_names"_a,
+         "additional_source"_a.none() = nb::none(),
+         "link_options"_a.none() = nb::none(),
+-        D(Device, load_program)
++        nb::call_guard<nb::gil_scoped_release>(), D(Device, load_program)
+     );
+     device.def(
+         "get_compilation_reports",
+@@ -1120,10 +1141,10 @@ SGL_PY_EXPORT(device_device)
+         "program"_a,
+         "defer_target_compilation"_a = ComputePipelineDesc().defer_target_compilation,
+         "label"_a.none() = nb::none(),
+-        D(Device, create_compute_pipeline)
++        nb::call_guard<nb::gil_scoped_release>(), D(Device, create_compute_pipeline)
+     );
+     device
+-        .def("create_compute_pipeline", &Device::create_compute_pipeline, "desc"_a, D(Device, create_compute_pipeline));
++        .def("create_compute_pipeline", &Device::create_compute_pipeline, "desc"_a, nb::call_guard<nb::gil_scoped_release>(), D(Device, create_compute_pipeline));
+ 
+     device.def(
+         "create_render_pipeline",
+@@ -1159,9 +1180,9 @@ SGL_PY_EXPORT(device_device)
+         "multisample"_a.none() = nb::none(),
+         "defer_target_compilation"_a = RenderPipelineDesc().defer_target_compilation,
+         "label"_a.none() = nb::none(),
+-        D(Device, create_render_pipeline)
++        nb::call_guard<nb::gil_scoped_release>(), D(Device, create_render_pipeline)
+     );
+-    device.def("create_render_pipeline", &Device::create_render_pipeline, "desc"_a, D(Device, create_render_pipeline));
++    device.def("create_render_pipeline", &Device::create_render_pipeline, "desc"_a, nb::call_guard<nb::gil_scoped_release>(), D(Device, create_render_pipeline));
+ 
+     device.def(
+         "create_ray_tracing_pipeline",
+@@ -1194,13 +1215,13 @@ SGL_PY_EXPORT(device_device)
+         "flags"_a = RayTracingPipelineDesc().flags,
+         "defer_target_compilation"_a = RayTracingPipelineDesc().defer_target_compilation,
+         "label"_a.none() = nb::none(),
+-        D(Device, create_ray_tracing_pipeline)
++        nb::call_guard<nb::gil_scoped_release>(), D(Device, create_ray_tracing_pipeline)
+     );
+     device.def(
+         "create_ray_tracing_pipeline",
+         &Device::create_ray_tracing_pipeline,
+         "desc"_a,
+-        D(Device, create_ray_tracing_pipeline)
++        nb::call_guard<nb::gil_scoped_release>(), D(Device, create_ray_tracing_pipeline)
+     );
+ 
+     device.def(
+@@ -1216,7 +1237,7 @@ SGL_PY_EXPORT(device_device)
+ 
+     device.def("flush_print", &Device::flush_print, D(Device, flush_print));
+     device.def("flush_print_to_string", &Device::flush_print_to_string, D(Device, flush_print_to_string));
+-    device.def("wait", &Device::wait, D(Device, wait));
++    device.def("wait", &Device::wait, nb::call_guard<nb::gil_scoped_release>(), D(Device, wait));
+     device.def(
+         "register_device_close_callback",
+         &Device::register_device_close_callback,
+diff --git a/src/slangpy_ext/device/kernel.cpp b/src/slangpy_ext/device/kernel.cpp
+index 146e8ac..fc6bc5c 100644
+--- a/src/slangpy_ext/device/kernel.cpp
++++ b/src/slangpy_ext/device/kernel.cpp
+@@ -34,7 +34,7 @@ SGL_PY_EXPORT(device_kernel)
+         .def_rw("program", &ComputeKernelDesc::program, D(ComputeKernelDesc, program));
+ 
+     nb::class_<ComputeKernel, Kernel>(m, "ComputeKernel", D(ComputeKernel))
+-        .def_prop_ro("pipeline", &ComputeKernel::pipeline, D(ComputeKernel, pipeline))
++        .def_prop_ro("pipeline", &ComputeKernel::pipeline, nb::call_guard<nb::gil_scoped_release>(), D(ComputeKernel, pipeline))
+         .def(
+             "dispatch",
+             [](ComputeKernel* self,
+@@ -48,6 +48,11 @@ SGL_PY_EXPORT(device_kernel)
+                uint32_t query_index_after,
+                nb::kwargs kwargs)
+             {
++                {
++                    // The first dispatch makes the pipeline, which can take seconds.
++                    nb::gil_scoped_release guard;
++                    self->pipeline();
++                }
+                 auto bind_vars = [&](ShaderCursor cursor)
+                 {
+                     // bind locals
+diff --git a/src/slangpy_ext/device/resource.cpp b/src/slangpy_ext/device/resource.cpp
+index 821791e..54b3e36 100644
+--- a/src/slangpy_ext/device/resource.cpp
++++ b/src/slangpy_ext/device/resource.cpp
+@@ -12,6 +12,9 @@
+ 
+ namespace sgl {
+ 
++/// Smaller copies are done before another thread could make use of the GIL.
++static constexpr size_t GIL_RELEASE_BYTES = 1 << 20;
++
+ SGL_DICT_TO_DESC_BEGIN(BufferDesc)
+ SGL_DICT_TO_DESC_FIELD(size, size_t)
+ SGL_DICT_TO_DESC_FIELD(struct_size, size_t)
+@@ -98,7 +101,10 @@ nb::ndarray<nb::numpy> buffer_to_numpy(Buffer* self)
+     size_t data_size = self->size();
+     void* data = new uint8_t[data_size];
+ 
+-    self->get_data(data, data_size);
++    {
++        nb::gil_scoped_release guard;
++        self->get_data(data, data_size);
++    }
+ 
+     nb::capsule owner(
+         data,
+@@ -135,6 +141,9 @@ void buffer_copy_from_numpy(Buffer* self, nb::ndarray<nb::numpy> data)
+     size_t data_size = data.nbytes();
+     SGL_CHECK(data_size <= buffer_size, "numpy array is larger than the buffer ({} > {})", data_size, buffer_size);
+ 
++    std::optional<nb::gil_scoped_release> guard;
++    if (data_size >= GIL_RELEASE_BYTES)
++        guard.emplace();
+     self->set_data(data.data(), data_size);
+ }
+ 
+@@ -185,7 +194,11 @@ nb::ndarray<nb::numpy> texture_to_numpy(Texture* self, uint32_t layer, uint32_t
+ 
+     // Get the subresource data and corresponding layout. Depending on platform, these
+     // may not be tightly packed.
+-    OwnedSubresourceData subresource_data = self->get_subresource_data(layer, mip);
++    OwnedSubresourceData subresource_data;
++    {
++        nb::gil_scoped_release guard;
++        subresource_data = self->get_subresource_data(layer, mip);
++    }
+     SubresourceLayout src_layout = self->get_subresource_layout(mip);
+     SGL_ASSERT(subresource_data.size == src_layout.size_in_bytes);
+     SGL_ASSERT(subresource_data.row_pitch == src_layout.row_pitch);
+@@ -346,6 +359,9 @@ inline void texture_from_numpy(Texture* self, nb::ndarray<nb::numpy> data, uint3
+     SubresourceData subresource_data = texture_build_subresource_data_for_upload(self, data, layer, mip);
+ 
+     // Write numpy data to the texture.
++    std::optional<nb::gil_scoped_release> guard;
++    if (subresource_data.size >= GIL_RELEASE_BYTES)
++        guard.emplace();
+     self->set_subresource_data(layer, mip, subresource_data);
+ }
+ 
+@@ -569,7 +585,7 @@ SGL_PY_EXPORT(device_resource)
+             "label"_a = TextureViewDesc().label,
+             D(Texture, create_view)
+         )
+-        .def("to_bitmap", &Texture::to_bitmap, "layer"_a = 0, "mip"_a = 0, D(Texture, to_bitmap))
++        .def("to_bitmap", &Texture::to_bitmap, "layer"_a = 0, "mip"_a = 0, nb::call_guard<nb::gil_scoped_release>(), D(Texture, to_bitmap))
+         .def("to_numpy", &texture_to_numpy, "layer"_a = 0, "mip"_a = 0, D(texture_to_numpy))
+         .def("copy_from_numpy", &texture_from_numpy, "data"_a, "layer"_a = 0, "mip"_a = 0, D(texture_from_numpy));
+ 
+diff --git a/src/slangpy_ext/device/shader.cpp b/src/slangpy_ext/device/shader.cpp
+index a6b2469..625b7b9 100644
+--- a/src/slangpy_ext/device/shader.cpp
++++ b/src/slangpy_ext/device/shader.cpp
+@@ -206,14 +206,14 @@ SGL_PY_EXPORT(device_shader)
+     nb::class_<SlangSession, Object>(m, "SlangSession", D(SlangSession))
+         .def_prop_ro("device", &SlangSession::device, D(SlangSession, device))
+         .def_prop_ro("desc", &SlangSession::desc, D(SlangSession, desc))
+-        .def("load_module", &SlangSession::load_module, "module_name"_a, D(SlangSession, load_module))
++        .def("load_module", &SlangSession::load_module, "module_name"_a, nb::call_guard<nb::gil_scoped_release>(), D(SlangSession, load_module))
+         .def(
+             "load_module_from_source",
+             &SlangSession::load_module_from_source,
+             "module_name"_a,
+             "source"_a,
+             "path"_a.none() = nb::none(),
+-            D(SlangSession, load_module_from_source)
++            nb::call_guard<nb::gil_scoped_release>(), D(SlangSession, load_module_from_source)
+         )
+         .def(
+             "compose_modules",
+@@ -221,7 +221,7 @@ SGL_PY_EXPORT(device_shader)
+             "name"_a,
+             "modules"_a,
+             "type_conformances"_a = std::span<const TypeConformance>{},
+-            D(SlangSession, compose_modules)
++            nb::call_guard<nb::gil_scoped_release>(), D(SlangSession, compose_modules)
+         )
+         .def(
+             "link_program",
+@@ -229,7 +229,7 @@ SGL_PY_EXPORT(device_shader)
+             "modules"_a,
+             "entry_points"_a,
+             "link_options"_a.none() = nb::none(),
+-            D(SlangSession, link_program)
++            nb::call_guard<nb::gil_scoped_release>(), D(SlangSession, link_program)
+         )
+         .def(
+             "load_program",
+@@ -238,7 +238,7 @@ SGL_PY_EXPORT(device_shader)
+             "entry_point_names"_a,
+             "additional_source"_a.none() = nb::none(),
+             "link_options"_a.none() = nb::none(),
+-            D(SlangSession, load_program)
++            nb::call_guard<nb::gil_scoped_release>(), D(SlangSession, load_program)
+         )
+         .def("load_source", &SlangSession::load_source, "module_name"_a, D(SlangSession, load_source));
+ 
+diff --git a/src/slangpy_ext/device/surface.cpp b/src/slangpy_ext/device/surface.cpp
+index 875cca6..31341c8 100644
+--- a/src/slangpy_ext/device/surface.cpp
++++ b/src/slangpy_ext/device/surface.cpp
+@@ -77,6 +77,6 @@ SGL_PY_EXPORT(device_surface)
+         )
+         .def("configure", &Surface::configure, "config"_a, D(Surface, configure))
+         .def("unconfigure", &Surface::unconfigure, D(Surface, unconfigure))
+-        .def("acquire_next_image", &Surface::acquire_next_image, D(Surface, acquire_next_image))
+-        .def("present", &Surface::present, D(Surface, present));
++        .def("acquire_next_image", &Surface::acquire_next_image, nb::call_guard<nb::gil_scoped_release>(), D(Surface, acquire_next_image))
++        .def("present", &Surface::present, nb::call_guard<nb::gil_scoped_release>(), D(Surface, present));
+ }
+diff --git a/vcpkg.json b/vcpkg.json
+index 16eee72..be94327 100644
+--- a/vcpkg.json
++++ b/vcpkg.json
+@@ -5,8 +5,7 @@
+         "libjpeg-turbo",
+         "libpng",
+         "openexr",
+-        "asmjit",
+-        "crashpad"
++        "asmjit"
+     ],
+     "vcpkg-configuration": {
+         "overlay-ports": [

@@ -2333,64 +2333,68 @@ pub fn sculpt_correction_stats<'py>(
     guard("sculpt_correction_stats", || {
         check_pair(&work, &base)?;
         let (org, cell, scale) = lattice(&work);
-        let (wl, bl) = (&work.levels[0], &base.levels[0]);
-        let keys = differing(wl, bl);
-        let (mut mn, mut mx, mut slope) = (0.0f64, 0.0f64, 0.0f64);
-        let mut lo = [i64::MAX; 3];
-        let mut hi = [i64::MIN; 3];
-        // "tall": vertices near the layer's surface where the base page is clamped (the field under the layer is
-        // farther than the band there, so work - base no longer says how far the surface moved)
-        let (mut tlo, mut thi) = ([i64::MAX; 3], [i64::MIN; 3]);
-        let mut wslope = 0.0f64;
-        for k in &keys {
-            let b = unmorton(*k);
-            if let (Some(wp), Some(bp)) = (wl.find(*k), bl.find(*k)) {
-                for j in 0..PAGE {
-                    let (w, bv) = (deq(wp[j], scale), deq(bp[j], scale));
-                    if bv.abs() >= CLAMPED * scale && w.abs() < CLAMPED * scale {
-                        let o = [j & 7, (j >> 3) & 7, (j >> 6) & 7];
-                        for a in 0..3 {
-                            let g = org[a] + b[a] * BRICK + o[a] as i64;
-                            tlo[a] = tlo[a].min(g - 1);
-                            thi[a] = thi[a].max(g + 1);
+        let (work, base): (&BrickGen, &BrickGen) = (&work, &base);
+        let (count, mn, mx, slope, wslope, lo, hi, tlo, thi) = py.detach(|| {
+            let (wl, bl) = (&work.levels[0], &base.levels[0]);
+            let keys = differing(wl, bl);
+            let (mut mn, mut mx, mut slope) = (0.0f64, 0.0f64, 0.0f64);
+            let mut lo = [i64::MAX; 3];
+            let mut hi = [i64::MIN; 3];
+            // "tall": vertices near the layer's surface where the base page is clamped (the field under the layer is
+            // farther than the band there, so work - base no longer says how far the surface moved)
+            let (mut tlo, mut thi) = ([i64::MAX; 3], [i64::MIN; 3]);
+            let mut wslope = 0.0f64;
+            for k in &keys {
+                let b = unmorton(*k);
+                if let (Some(wp), Some(bp)) = (wl.find(*k), bl.find(*k)) {
+                    for j in 0..PAGE {
+                        let (w, bv) = (deq(wp[j], scale), deq(bp[j], scale));
+                        if bv.abs() >= CLAMPED * scale && w.abs() < CLAMPED * scale {
+                            let o = [j & 7, (j >> 3) & 7, (j >> 6) & 7];
+                            for a in 0..3 {
+                                let g = org[a] + b[a] * BRICK + o[a] as i64;
+                                tlo[a] = tlo[a].min(g - 1);
+                                thi[a] = thi[a].max(g + 1);
+                            }
+                        }
+                    }
+                    if slopes {
+                        wslope = wslope.max(page_slope(wp, scale));
+                    }
+                }
+                for x in -1..=BRICK {
+                    for y in -1..=BRICK {
+                        for z in -1..=BRICK {
+                            let g = [
+                                org[0] + b[0] * BRICK + x,
+                                org[1] + b[1] * BRICK + y,
+                                org[2] + b[2] * BRICK + z,
+                            ];
+                            let v = diff_at(wl, bl, org, scale, g);
+                            mn = mn.min(v);
+                            mx = mx.max(v);
+                            for d in [[1, 0, 0], [0, 1, 0], [0, 0, 1]] {
+                                let u = diff_at(
+                                    wl,
+                                    bl,
+                                    org,
+                                    scale,
+                                    [g[0] + d[0], g[1] + d[1], g[2] + d[2]],
+                                );
+                                slope = slope.max((u - v).abs());
+                            }
                         }
                     }
                 }
-                if slopes {
-                    wslope = wslope.max(page_slope(wp, scale));
+                for k2 in 0..3 {
+                    lo[k2] = lo[k2].min(org[k2] + b[k2] * BRICK - 1);
+                    hi[k2] = hi[k2].max(org[k2] + b[k2] * BRICK + BRICK);
                 }
             }
-            for x in -1..=BRICK {
-                for y in -1..=BRICK {
-                    for z in -1..=BRICK {
-                        let g = [
-                            org[0] + b[0] * BRICK + x,
-                            org[1] + b[1] * BRICK + y,
-                            org[2] + b[2] * BRICK + z,
-                        ];
-                        let v = diff_at(wl, bl, org, scale, g);
-                        mn = mn.min(v);
-                        mx = mx.max(v);
-                        for d in [[1, 0, 0], [0, 1, 0], [0, 0, 1]] {
-                            let u = diff_at(
-                                wl,
-                                bl,
-                                org,
-                                scale,
-                                [g[0] + d[0], g[1] + d[1], g[2] + d[2]],
-                            );
-                            slope = slope.max((u - v).abs());
-                        }
-                    }
-                }
-            }
-            for k2 in 0..3 {
-                lo[k2] = lo[k2].min(org[k2] + b[k2] * BRICK - 1);
-                hi[k2] = hi[k2].max(org[k2] + b[k2] * BRICK + BRICK);
-            }
-        }
+            (keys.len(), mn, mx, slope, wslope, lo, hi, tlo, thi)
+        });
         let out = PyDict::new(py);
-        out.set_item("bricks", keys.len())?;
+        out.set_item("bricks", count)?;
         out.set_item("min", mn)?;
         out.set_item("max", mx)?;
         out.set_item("slope", slope / cell * 3f64.sqrt())?;
@@ -2401,7 +2405,7 @@ pub fn sculpt_correction_stats<'py>(
             let w = |g: [i64; 3]| g.map(|v| v as f64 * cell);
             out.set_item("tall", (w(tlo), w(thi)))?;
         }
-        if keys.is_empty() {
+        if count == 0 {
             out.set_item("lo", py.None())?;
             out.set_item("hi", py.None())?;
         } else {
@@ -2422,16 +2426,20 @@ pub fn sculpt_changed<'py>(
 ) -> PyResult<Bound<'py, numpy::PyArray1<u64>>> {
     guard("sculpt_changed", || {
         check_pair(&after, &before)?;
-        let mut keys = differing(&after.levels[0], &before.levels[0]);
-        for ch in &after.levels[0].chunks {
-            for k in &ch.keys {
-                if before.levels[0].find(*k).is_none() {
-                    keys.push(*k);
+        let (after, before): (&BrickGen, &BrickGen) = (&after, &before);
+        let keys = py.detach(|| {
+            let mut keys = differing(&after.levels[0], &before.levels[0]);
+            for ch in &after.levels[0].chunks {
+                for k in &ch.keys {
+                    if before.levels[0].find(*k).is_none() {
+                        keys.push(*k);
+                    }
                 }
             }
-        }
-        keys.sort_unstable();
-        keys.dedup();
+            keys.sort_unstable();
+            keys.dedup();
+            keys
+        });
         Ok(keys.into_pyarray(py))
     })
 }
