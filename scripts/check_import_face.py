@@ -20,7 +20,6 @@ import wave
 from pathlib import Path
 
 import numpy as np
-import warp as wp
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[1] / "src")]
 
@@ -34,6 +33,7 @@ from orrunfx.character import face as F  # noqa: E402
 from orrunfx.character.look_read import FileLook  # noqa: E402
 from orrunfx.character.look_read import Material as Look  # noqa: E402
 from orrunfx.core.commands import Engine  # noqa: E402
+from orrunfx.unified.meshquery import MeshQuery  # noqa: E402
 from orrunfx.interchange import images  # noqa: E402
 from orrunfx.interchange.model import triangles  # noqa: E402
 from orrunfx.interchange.props import body_parts, body_scene  # noqa: E402
@@ -49,27 +49,11 @@ POSES = {"rest": {}, "blink": {"eyeBlinkLeft": 1, "eyeBlinkRight": 1}, "jaw open
          "brows": {"browInnerUp": 1, "browOuterUpLeft": 1, "browOuterUpRight": 1}, "tongue": {"tongueOut": 1, "jawOpen": 0.5}}  # fmt: skip
 
 
-@wp.kernel
-def _ray(m: wp.uint64, o: wp.vec3, start: wp.array(dtype=float), d: wp.array(dtype=wp.vec3), face: wp.array(dtype=int),
-         far: wp.array(dtype=float), uv: wp.array(dtype=wp.vec2)):  # fmt: skip
-    i = wp.tid()
-    q = wp.mesh_query_ray(m, o + d[i] * start[i], d[i], 10.0)
-    face[i] = -1
-    if q.result:
-        face[i] = q.face
-        far[i] = start[i] + q.t
-        uv[i] = wp.vec2(q.u, q.v)
-
-
-@wp.kernel
-def _shade(m: wp.uint64, p: wp.array(dtype=wp.vec3), n: wp.array(dtype=wp.vec3), d: wp.array(dtype=wp.vec3), seen: wp.array(dtype=float)):
-    i = wp.tid()
-    k = float(0.0)
-    for j in range(d.shape[0]):
-        q = wp.mesh_query_ray(m, p[i] + n[i] * 2e-4, wp.normalize(n[i] + d[j] * 0.99), 0.06)
-        if not q.result:
-            k += 1.0
-    seen[i] = k / float(d.shape[0])
+def _open(mesh: MeshQuery, p: np.ndarray, n: np.ndarray) -> np.ndarray:
+    """The share of directions round the normals ``n`` in which nothing lies within 6 cm of the points ``p``."""
+    d = n[:, None] + AROUND * 0.99
+    d /= np.linalg.norm(d, axis=2, keepdims=True)
+    return (mesh.ray(np.repeat(p + n * 2e-4, len(AROUND), 0), d.reshape(-1, 3), 0.06)[1] < 0).reshape(len(p), -1).mean(1)
 
 
 INSIDE = re.compile(r"teeth|tooth|tongue|gum", re.I)  # parts in the mouth: lit only through the opening of the lips
@@ -138,29 +122,25 @@ def camera(eye, at, fov: float, size: int):
     y, x = np.mgrid[0:size, 0:size] + 0.5
     d = w + ((x - size / 2) / k)[..., None] * r - ((y - size / 2) / k)[..., None] * np.cross(r, w)
     d = d.reshape(-1, 3)
-    return eye, wp.array((d / np.linalg.norm(d, axis=1, keepdims=True)).astype(np.float32), dtype=wp.vec3)
+    return eye, d / np.linalg.norm(d, axis=1, keepdims=True)
 
 
 def shoot(head: Head, points: np.ndarray, cam, size: int):
     """(solid triangle seen in each pixel or -1, the picture)."""
-    mesh = wp.Mesh(wp.array(points.astype(np.float32), dtype=wp.vec3), wp.array(head.tris.ravel().astype(np.int32), dtype=int))
+    mesh = MeshQuery(points, head.tris, "core")
     n = size * size
-    p, t, rays = points, head.tris, cam[1].numpy()
+    p, t, rays = points, head.tris, cam[1]
     fn = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
     vn = np.stack([np.bincount(t.ravel(), fn[:, j].repeat(3), len(p)) for j in range(3)], 1)
     sun = np.array([0.35, -0.75, 0.6]) / np.linalg.norm([0.35, -0.75, 0.6])
     out, clear, solid, start = np.zeros((n, 3)), np.ones(n), np.full(n, -1), np.zeros(n)
     left = np.arange(n)  # pixels still looking through cards
     for _ in range(LAYERS):
-        m = len(left)
-        f, far, uv = wp.zeros(m, dtype=int), wp.zeros(m, dtype=float), wp.zeros(m, dtype=wp.vec2)
-        wp.launch(_ray, m, [mesh.id, wp.vec3(*cam[0]), wp.array(start[left], dtype=float), wp.array(rays[left], dtype=wp.vec3), f, far, uv])
-        f, far, uv = f.numpy(), far.numpy(), uv.numpy()
-        hit = f >= 0
-        left, f, far, uv = left[hit], f[hit], far[hit], uv[hit]
+        t0, f, b = mesh.ray(cam[0] + rays[left] * start[left, None], rays[left], 10.0)
+        hit, far = f >= 0, start[left] + t0
+        left, f, far, b = left[hit], f[hit], far[hit], b[hit]
         if not len(left):
             break
-        b = np.c_[uv, 1 - uv.sum(1)]
         nn = np.einsum("ij,ijk->ik", b, vn[t[f]])
         nn /= np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-12)
         nn *= -np.sign((nn * rays[left]).sum(1))[:, None]
@@ -179,10 +159,7 @@ def shoot(head: Head, points: np.ndarray, cam, size: int):
         deep = head.inside[f]
         if deep.any():
             at = cam[0] + rays[left[deep]] * far[deep, None]
-            open_ = wp.zeros(len(at), dtype=float)
-            wp.launch(_shade, len(at), [mesh.id, wp.array(at.astype(np.float32), dtype=wp.vec3), wp.array(nn[deep].astype(np.float32), dtype=wp.vec3),
-                                        wp.array(AROUND.astype(np.float32), dtype=wp.vec3), open_])  # fmt: skip
-            rgb[deep] *= (0.15 + 0.85 * np.sqrt(open_.numpy()))[:, None]  # the root stands in for light that bounces about in the mouth
+            rgb[deep] *= (0.15 + 0.85 * np.sqrt(_open(mesh, at, nn[deep])))[:, None]  # the root stands in for light that bounces about in the mouth
         out[left] += (clear[left] * a)[:, None] * rgb
         clear[left] *= 1 - a
         solid[left[a == 1.0]] = f[a == 1.0]
@@ -237,8 +214,6 @@ def main() -> int:
             known = lipsync.FaceTrack(names, z["weights"], float(z["fps"]), Mouth(names, z["sizes"], z["lifts"], z["spots"]), z["lips"])
         lipsync.track = lambda *_a, **_k: known
     a.out.mkdir(parents=True, exist_ok=True)
-    wp.config.quiet = True
-    wp.init()
     t0 = time.time()
     e = Engine()
     r = e.import_body(str(a.body), "Figure", tier="far", look=False)

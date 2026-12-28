@@ -5,7 +5,6 @@ is drawn by its surface."""
 import numpy as np
 import pytest
 
-pytest.importorskip("warp")
 pytest.importorskip("PySide6")
 
 from orrunfx.app import snapshot as S  # noqa: E402

@@ -48,13 +48,11 @@ IMAGE_TOOLS = {"capture_view", "scene_image", "contact_sheet", "compare_images",
 MODES = ("classic", "code")
 SYSTEM = """You drive Orrastra, a simulation app, through its MCP tools, for an artist. You can see the scene:
 scene_image, contact_sheet, compare_images and graph_image return pictures. Look at your work before you report,
-and report what the pictures show. Keep simulations small and quick (fluid spacing 0.08 or more). Use device "cpu"
-only if a step fails on the GPU. Finish with a short report to the artist."""
+and report what the pictures show. Keep simulations small and quick (fluid spacing 0.08 or more). Finish with a short report to the artist."""
 CODE_SYSTEM = """You drive Orrastra, a simulation and modelling app, for an artist, in code mode: every app command is a
 Python function you call inside run_script (one undo step per script). Find commands with search_api and read their
 stubs with api_docs before you use them. Look at your work before you report: look(scene_image(...)) inside a script
-returns the picture. Keep simulations small and quick (fluid spacing 0.08 or more). Use device "cpu" only if a step
-fails on the GPU. Finish with a short report to the artist."""
+returns the picture. Keep simulations small and quick (fluid spacing 0.08 or more). Finish with a short report to the artist."""
 
 GRADE_SCHEMA = {
     "type": "object",

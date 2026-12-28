@@ -46,7 +46,7 @@ def parse(argv: list[str] | None) -> argparse.Namespace:
 
 
 def self_test(report_path: str) -> int:
-    """Everything a broken package would trip over: imports, Warp kernels on CPU, the solvers,
+    """Everything a broken package would trip over: imports, the solvers,
     Qt widgets, icons and the theme. Writes what it found; the exit code says whether it passed."""
     report: dict = {"version": __version__, "python": sys.version.split()[0], "platform": platform.platform(),
                     "frozen": bool(getattr(sys, "frozen", False)), "checks": {}}
@@ -64,14 +64,6 @@ def self_test(report_path: str) -> int:
         except Exception:
             ok = False
             report["checks"][name] = {"ok": False, "error": traceback.format_exc()}
-
-    def warp():
-        import warp as wp
-
-        wp.config.quiet = True
-        wp.init()
-        return {"warp": wp.__version__, "cuda": bool(wp.is_cuda_available()),
-                "gpu": str(wp.get_cuda_device()) if wp.is_cuda_available() else None}
 
     def native_core():
         """The compiled core (native/orrunfx-core) loads and works."""
@@ -92,12 +84,12 @@ def self_test(report_path: str) -> int:
             return {"skipped": str(e)}
         raise e
 
-    def tank(device: str):
+    def tank():
         """The starter tank (its water and its crate need a Vulkan driver)."""
         from ..core.commands import Engine
 
         e = Engine()
-        e.new_scene(preset="fluid_tank_gate", spacing=0.1, device=device)
+        e.new_scene(preset="fluid_tank_gate", spacing=0.1)
         return e
 
     def simulate():
@@ -107,7 +99,7 @@ def self_test(report_path: str) -> int:
             sim_device()
         except RuntimeError as e:
             return skip_without_vulkan(e)
-        e = tank("cpu")
+        e = tank()
         # the clean-machine test plays a starter scene for longer (ORRUNFX_SELFTEST_FRAMES=60)
         stats = e.step(max(1, int(os.environ.get("ORRUNFX_SELFTEST_FRAMES", "2"))))
         return {"frame": stats["frame"], "objects": len(e.scene.object_names())}
@@ -154,16 +146,6 @@ def self_test(report_path: str) -> int:
         return {"home": str(home), "modules": len(sys.modules),
                 "env": {k: os.environ.get(k) for k in ("PYTHONHOME", "PYTHONPATH", "CUDA_PATH")}}
 
-    def simulate_gpu():
-        """The same two frames on the GPU, when there is one (the CPU check above always runs)."""
-        import warp as wp
-
-        if not wp.is_cuda_available():
-            return {"skipped": "no CUDA device"}
-        e = tank("cuda:0")
-        stats = e.step(2)
-        return {"frame": stats["frame"], "device": str(e.sim.device)}
-
     def character():
         """The character core builds the stub arm and its skin follows the skeleton."""
         import numpy as np
@@ -183,7 +165,7 @@ def self_test(report_path: str) -> int:
 
     def voice_fx():
         """A voice FX chain runs in its own process (orrunfx.exe --voicefx), and pedalboard / Praat never load
-        here beside Warp (docs/LICENSING.md)."""
+        here (docs/LICENSING.md)."""
         import numpy as np
 
         from ..audio.voice import fx
@@ -194,11 +176,11 @@ def self_test(report_path: str) -> int:
         y = fx.apply(x, 24000, "large_creature")
         loaded = [m for m in ("pedalboard", "parselmouth") if m in sys.modules and m not in before]
         if loaded or not np.isfinite(y).all():
-            raise RuntimeError(f"voice FX ran beside Warp ({loaded}) or gave NaN")
-        return {"engine": fx.engine(), "isolated": fx.shares_process_with_warp(), "samples": int(y.shape[1])}
+            raise RuntimeError(f"voice FX ran in the app ({loaded}) or gave NaN")
+        return {"engine": fx.engine(), "isolated": True, "samples": int(y.shape[1])}
 
     def simkit():
-        """The sims' GPU kit (orrunfx.simkit, sims off Warp phase 0): its Vulkan device opens (hardware, else the
+        """The sims' GPU kit (orrunfx.simkit): its Vulkan device opens (hardware, else the
         bundled lavapipe), a recorded frame resubmits, and the deterministic scatter is exact."""
         import importlib.util
 
@@ -246,11 +228,9 @@ def self_test(report_path: str) -> int:
         return out
 
     check("components", components)
-    check("warp", warp)
     check("native_core", native_core)
     check("voice_fx", voice_fx)
     check("simulate", simulate)
-    check("simulate_gpu", simulate_gpu)
     check("character", character)
     check("simkit", simkit)
     check("render", render)
@@ -269,7 +249,7 @@ def log_dir() -> Path:
 
 
 def ensure_streams() -> None:
-    """A windowed .exe starts with no stdout or stderr (they are None), and Warp and Python's
+    """A windowed .exe starts with no stdout or stderr (they are None), and Python's
     own warnings write to them. Send both to a log file the user can find and attach to a bug report."""
     if sys.stdout is not None and sys.stderr is not None:
         return
@@ -296,22 +276,6 @@ def preload_native_libraries() -> None:
         from pxr import Gf, Sdf, Tf, Usd, UsdGeom  # noqa: F401
     except ImportError:  # USD is optional for some installs; nothing to race with then
         pass
-
-
-def install_kernels() -> None:
-    """Put the installer's precompiled solver kernels where Warp looks, before any kernel loads (core/gpu_kernels).
-    Every process that simulates calls it: the copy happens once, and each process picks CUBIN or PTX for itself."""
-    from ..core import gpu_kernels
-
-    if gpu_kernels.shipped_dir() is None:  # a source checkout: Warp compiles and caches as it always did
-        return
-    try:
-        rep = gpu_kernels.install()
-    except Exception as e:  # noqa: BLE001 - a broken kernel folder only costs a compile later
-        print(f"gpu kernels: not installed ({e})", file=sys.stderr)
-        return
-    if rep.get("copied") or rep.get("skipped"):
-        print(f"gpu kernels: {rep}", file=sys.stderr)
 
 
 def offer_first_run(window) -> None:
@@ -371,14 +335,12 @@ def main(argv: list[str] | None = None) -> int:
         from ..core import simworker
 
         activate()
-        install_kernels()
         return simworker.run(raw[1:])
     if raw[:1] == ["--livesim"]:  # ... and plays them in one too, so a solver crash never closes the app
         from ..components import activate
         from ..core import livesim
 
         activate()
-        install_kernels()
         return livesim.serve()
     if raw[:1] == ["--ntcbake"]:  # ... and Rendered's background neural texture bakes (vk/ntc_bake.py)
         from ..components import activate
@@ -397,7 +359,6 @@ def main(argv: list[str] | None = None) -> int:
         from ..interchange import cli
 
         activate()
-        install_kernels()
         return cli.main(["story", *raw[1:]])
     if raw[:1] == ["--filmpreview"]:  # ... and Rendered's film preview (orrunrender film_preview.py)
         from ..components import activate
@@ -411,7 +372,7 @@ def main(argv: list[str] | None = None) -> int:
 
         activate()
         return rendered.warm_main(raw[1:])
-    if raw[:1] == ["--voicefx"]:  # ... and voice FX away from Warp: pedalboard/Praat are GPL-only (docs/LICENSING.md)
+    if raw[:1] == ["--voicefx"]:  # ... and voice FX in a process of its own: pedalboard/Praat are GPL-only (docs/LICENSING.md)
         from ..audio.voice import fxworker
 
         return fxworker.main(raw[1:])
@@ -423,7 +384,6 @@ def main(argv: list[str] | None = None) -> int:
     from ..components import activate
 
     activate()  # point the solvers at installed and bundled components (Steam Audio...)
-    install_kernels()  # the installer's precompiled solver kernels, before any solver builds
     if args.install_components:
         return install_components(args.install_components, args.report)
     if args.self_test:

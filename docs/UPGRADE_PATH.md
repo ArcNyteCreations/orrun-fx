@@ -6,10 +6,10 @@ How Orrastra keeps up as the technology under it changes, without breaking artis
 
 | Layer | What we use now | What is likely to change | How we stay ready |
 | --- | --- | --- | --- |
-| GPU compute | Slang on Vulkan, NVIDIA Warp for what has not moved yet | New Slang and Warp releases every few weeks; new RTX generations | Solvers sit behind the coupler's solver interface, so one solver can be swapped without touching the others. Warp is pinned per release and tested on the 4090 nightly |
+| GPU compute | Slang on Vulkan | New Slang releases every few weeks; new RTX generations | Solvers sit behind the coupler's solver interface, so one solver can be swapped without touching the others. Slang is pinned per release and tested on the 4090 nightly |
 | Viewport (default is now Vulkan; the OpenGL one is the fallback, still to remove) | OpenGL through PyOpenGL | Houdini 22 removed OpenGL and Blender 5.3 made Vulkan the default; OpenGL drivers will get less care | All drawing goes through one viewport backend interface. Before 1.0 a Vulkan backend (Slang shaders, as ARCHITECTURE.md plans) runs next to OpenGL. OpenGL stays as the fallback for one LTS cycle after Vulkan becomes the default |
 | UI toolkit | Qt 6 (PySide6) | Qt minor releases twice a year | Pin the PySide6 version in each installer; move up once per minor release after the UI monkey and screenshot tests pass |
-| Python | 3.12 and 3.13 | A new CPython every October | Support the two newest CPython versions that Warp, Slang and PySide6 all support. The installer embeds one |
+| Python | 3.12 and 3.13 | A new CPython every October | Support the two newest CPython versions that Slang and PySide6 all support. The installer embeds one |
 | Scene data | OpenUSD (usd-core), our `.orrun` files | USD releases each quarter; new schemas (Gaussian splats arrived in 26.03) | Write standard USD schemas where they exist and keep our own attributes namespaced, so new USD versions read old caches |
 | Solvers | Our own: cloth and flesh, rigid, FLIP water, gas, MPM, hair | Better published methods each year (SIGGRAPH, papers with code) | A new solver is built and compared next to the old one on every gate shot, and replaces it: the old one leaves in the same change |
 | AI models | Third-party models listed in `components.toml`, then our own small models | Better open models every few months; licences change | See "Models" below |

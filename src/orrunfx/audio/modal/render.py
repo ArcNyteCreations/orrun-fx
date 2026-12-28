@@ -83,12 +83,12 @@ def box_mesh(half_extents, s: SoundSettings) -> tetmesh.TetMesh:
     return tetmesh.box(he, cells=tuple(int(v) for v in n))
 
 
-def box_models(boxes, materials: dict[str, str], s: SoundSettings, device: str = "cpu") -> dict[str, ModalModel]:
+def box_models(boxes, materials: dict[str, str], s: SoundSettings) -> dict[str, ModalModel]:
     """Modal models for the scene's rigid boxes (cached on disk)."""
     out = {}
     for b in boxes:
         mat = M.acoustic(materials[b.name])
-        out[b.name] = compute_cached(box_mesh(b.half_extents, s), mat, s.max_modes, 0.45 * s.rate, device)
+        out[b.name] = compute_cached(box_mesh(b.half_extents, s), mat, s.max_modes, 0.45 * s.rate)
     return out
 
 
@@ -109,12 +109,12 @@ class Floor:
         return p
 
 
-def floor_model(name: str, centre, s: SoundSettings, device: str = "cpu") -> Floor:
+def floor_model(name: str, centre, s: SoundSettings) -> Floor:
     mat = M.acoustic(s.static_material)
     th = s.floor_thickness or FLOOR_THICKNESS.get(mat.name, 0.05)
     half = s.floor_size / 2.0
     mesh = tetmesh.box((half, half, th / 2.0), cells=(s.floor_cells, s.floor_cells, 1), min_cells=1)
-    model = compute_cached(mesh, mat, s.floor_modes, 0.45 * s.rate, device)
+    model = compute_cached(mesh, mat, s.floor_modes, 0.45 * s.rate)
     return Floor(name, model, np.asarray(centre, dtype=np.float64), half, th)
 
 
@@ -175,7 +175,7 @@ def excite(events: EventList, models: dict[str, ModalModel], masses: dict[str, f
 
 
 def render(events: EventList, models: dict[str, ModalModel], masses: dict[str, float], s: SoundSettings | None = None,
-           duration: float | None = None, device: str = "cpu", floor: Floor | None = None) -> dict[str, np.ndarray]:  # fmt: skip
+           duration: float | None = None, floor: Floor | None = None) -> dict[str, np.ndarray]:  # fmt: skip
     """Pressure stems (Pa at ``s.distance``) per object (and the floor, when given), all the same length."""
     s = s or SoundSettings()
     ex = excite(events, models, masses, s, floor)
@@ -204,7 +204,7 @@ def render(events: EventList, models: dict[str, ModalModel], masses: dict[str, f
             rough = s.roughness if e.kind == "slide" else s.roll_roughness
             force = friction_force(tr[:, 0] + t0, tr[:, 1], tr[:, 2], n, s.rate, rough, profiles[e.kind])
             drives.append(Drive(force, gains, gain))
-        out = ring(m, x.hits, n, s.rate, s.distance, device, decay, drives)
+        out = ring(m, x.hits, n, s.rate, s.distance, decay, drives)
         if x.clicks and name in masses:
             radius = (3.0 * masses[name] / m.material.density / (4.0 * np.pi)) ** (1.0 / 3.0)
             out = out.copy()
@@ -277,7 +277,7 @@ def simulate_and_render(scene, seconds: float, out_dir: str | Path, materials: d
     if water_now is not None and s.liquid:
         from .bubbles import WaterRecorder
 
-        bub = WaterRecorder(water_now, scene.settings.seed, sim.device)
+        bub = WaterRecorder(water_now, scene.settings.seed)
     entries = []  # (time, body index, position, speed) of bodies plunging into the water
     frames = int(round(seconds * scene.settings.fps))
     dt_frame = 1.0 / scene.settings.fps
@@ -326,21 +326,21 @@ def simulate_and_render(scene, seconds: float, out_dir: str | Path, materials: d
                                             float(speed), 0.0))  # fmt: skip
         events.events.sort(key=lambda e: (e.time, e.a, e.b, e.kind))
     t1 = time.perf_counter()
-    models = box_models(scene.rigid_boxes, mats, s, sim.device)
+    models = box_models(scene.rigid_boxes, mats, s)
     masses = {b.name: b.density * 8 * float(np.prod(b.half_extents)) for b in scene.rigid_boxes}
     t2 = time.perf_counter()
     floor = None
     if s.floor and scene.rigid_boxes and not water_name:
         xy = np.mean([b.position[:2] for b in scene.rigid_boxes], axis=0)
         z = scene.tank.lo[2] if scene.tank else 0.0
-        floor = floor_model(static_name, (xy[0], xy[1], z), s, sim.device)
-    stems = render(events, models, masses, s, device=sim.device, floor=floor) if models else {}
+        floor = floor_model(static_name, (xy[0], xy[1], z), s)
+    stems = render(events, models, masses, s, floor=floor) if models else {}
     if water is not None:
         from .bubbles import render_bubbles
 
         n = max([len(x) for x in stems.values()] + [int(np.ceil((water.time.max(initial=0.0) + 0.5) * s.rate))])
         stems = {k: np.pad(v, (0, n - len(v))) for k, v in stems.items()}
-        stems[water_name] = render_bubbles(water, n, s.rate, s.distance, s.water_to_air, device=sim.device)
+        stems[water_name] = render_bubbles(water, n, s.rate, s.distance, s.water_to_air)
         (Path(out_dir) / "bubbles.json").parent.mkdir(parents=True, exist_ok=True)
         (Path(out_dir) / "bubbles.json").write_text(json.dumps(water.to_dict()), encoding="utf-8")
     t3 = time.perf_counter()
@@ -359,7 +359,7 @@ def simulate_and_render(scene, seconds: float, out_dir: str | Path, materials: d
         "files": files, "gain": gain, "events": len(events), "impacts": len(events.of_kind("impact")),
         "slides": len(events.of_kind("slide")), "rolls": len(events.of_kind("roll")),
         "splashes": len(events.of_kind("splash")), "bubbles": len(water) if water is not None else 0,
-        "dropped_records": rec.dropped if rec is not None else 0, "materials": mats, "device": sim.device,
+        "dropped_records": rec.dropped if rec is not None else 0, "materials": mats, "device": sim.adapter or "cpu",
         "seconds": {"simulate": round(t_sim, 3), "modes": round(t2 - t1, 3), "synthesize": round(t3 - t2, 3)},
         "modes": {n: {"count": m.count, "lowest_hz": float(m.frequencies[0]) if m.count else None}
                   for n, m in {**models, **({floor.name: floor.model} if floor else {})}.items()},

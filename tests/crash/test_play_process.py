@@ -29,7 +29,7 @@ def _step(w, frames):
 
 def _worker():
     e = Engine()
-    e.new_scene("fluid_tank_gate", spacing=0.1, device="cpu")
+    e.new_scene("fluid_tank_gate", spacing=0.1)
     w = SimWorker(e, sim_process=True)
     frames, crashes = [], []
     w.frameReady.connect(frames.append)
@@ -41,7 +41,7 @@ def _worker():
 def test_play_matches_in_process_and_an_edit_starts_again_in_the_same_process():
     e, w, frames, _ = _worker()
     ref = Engine()
-    ref.new_scene("fluid_tank_gate", spacing=0.1, device="cpu")
+    ref.new_scene("fluid_tank_gate", spacing=0.1)
     ref.step(3)
     try:
         assert _step(w, 3)["frame"] == 3
@@ -107,7 +107,7 @@ def test_an_edited_key_carries_play_on_from_the_checkpoint_before_it(monkeypatch
     monkeypatch.setenv("ORRUNFX_CHECKPOINT_FRAMES", "10")
 
     def scene(x_last):
-        s = Scene(settings=Settings(device="cpu", repeatable=True), tank=Tank((-1, -1, 0), (1, 1, 2)))
+        s = Scene(settings=Settings(repeatable=True), tank=Tank((-1, -1, 0), (1, 1, 2)))
         s.animated_boxes.append(AnimatedBox("pusher", (0.1, 0.1, 0.1), [
             Keyframe(0.0, (-0.6, 0.0, 0.1)), Keyframe(0.4, (-0.4, 0.0, 0.1)), Keyframe(0.8, (-0.2, 0.0, 0.1)),
             Keyframe(1.2, (0.0, 0.0, 0.1)), Keyframe(1.6, (x_last, 0.0, 0.1))]))

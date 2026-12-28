@@ -63,10 +63,10 @@ def test_a_new_force_is_picked_and_shows_its_own_settings(app, win):
     w.add_force("wind")
     settle(app, w)
     assert picked_rows(w) == ["Wind"] and w.selected_node is None
-    assert "Air" in boxes(w) and not {"Vortex", "Magnet", "Force"} & set(boxes(w))
+    assert "Air" in boxes(w) and not {"Vortex", "Magnetic", "Force"} & set(boxes(w))
     w._edit(w.selected, "type", None, "magnet")
     settle(app, w)
-    assert "Magnet" in boxes(w) and not {"Vortex", "Air"} & set(boxes(w))
+    assert "Magnetic" in boxes(w) and not {"Vortex", "Air"} & set(boxes(w))
 
 
 def test_a_new_light_is_picked(app, win):

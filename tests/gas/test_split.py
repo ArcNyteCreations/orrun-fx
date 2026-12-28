@@ -118,7 +118,7 @@ def test_a_fire_carries_on_from_a_checkpoint_as_if_never_stopped():
     from orrunfx.scene.scene import GasDomain, GasSource, Scene, Settings
 
     def make():
-        sc = Scene(settings=Settings(device="cpu"))
+        sc = Scene(settings=Settings())
         sc.add(GasDomain("air", lo=(-0.4, -0.4, 0), hi=(0.4, 0.4, 4), voxel_size=0.05, air="fast",
                          subgrid="deardorff", combustion="oxygen"))
         sc.add(GasSource("f", center=(0, 0, 2.85), size=(0.1, 0.1, 0.05), shape="box", temperature=900.0,

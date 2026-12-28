@@ -8,16 +8,7 @@ from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_sub
 
 here = os.path.dirname(os.path.abspath(SPEC))  # noqa: F821
 datas, binaries, hidden = [], [], []
-# Warp ships its native runtime and kernel sources.
-d, b, h = collect_all("warp")
-datas += d
-binaries += b
-hidden += h
 datas += collect_data_files("orrunfx")  # icons, themes, components.toml
-# Warp loads its runtime (warp.dll / warp-clang.dll, or .so on Linux) from warp/bin by path, so
-# PyInstaller's import analysis never sees it: copy the folder as it is.
-warp_bin = os.path.join(os.path.dirname(importlib.util.find_spec("warp").origin), "bin")
-datas += [(warp_bin, os.path.join("warp", "bin"))]
 # OpenColorIO (opencolorio, BSD-3): the renderer's colour views (orrunrender/ocio.py); its native library and
 # the built-in ACES config are inside the PyOpenColorIO package
 d, b, h = collect_all("PyOpenColorIO")
@@ -41,7 +32,7 @@ hidden += h
 # Simulated muscle, fat and skin (flesh/): the bones and muscles it fits into a character, with their licence notice
 datas += collect_data_files("orrunfx", includes=["flesh/data/*.npz", "flesh/data/NOTICE.md"])
 # Orrastra Render (experimental/orrun-render) and SlangPy: the Slang renderer and viewport. orrunrender ships as
-# .py (its Warp kernels compile from source) with its data tables and the .slang shaders next to
+# .py with its data tables and the .slang shaders next to
 # orrunrender/slang/renderer.py; slangpy brings the Slang compiler and its own Slang modules. Slang looks for
 # its glslang helper next to the app's libraries, not inside slangpy/, so that one is copied up as well.
 # (Checked by experimental/orrun-render/tools/slang/freeze_check.spec on the 4090.)
@@ -58,12 +49,6 @@ if importlib.util.find_spec("orrunrender") is not None:
     hidden += h
     spy_dir = os.path.dirname(importlib.util.find_spec("slangpy").origin)
     binaries += [(f, ".") for f in glob.glob(os.path.join(spy_dir, "*slang-glslang*"))]
-# Precompiled GPU kernels for the solvers (core/gpu_kernels.py, recorded nightly by sim-kernels.yml and put in
-# packaging/build/kernels by windows-app.yml): copied into Warp's cache on first start, so a first simulation
-# loads machine code instead of compiling. The sources still ship: Warp finds a binary by their hash.
-kernels = os.path.join(here, "build", "kernels")
-if os.path.isfile(os.path.join(kernels, "manifest.json")):
-    datas += [(kernels, "kernels")]
 # The compiled core (native/orrunfx-core): a small Rust extension; the app does not run without it.
 if importlib.util.find_spec("orrunfx_core") is not None:
     d, b, h = collect_all("orrunfx_core")
@@ -88,8 +73,8 @@ a = Analysis(  # noqa: F821
     binaries=binaries,
     hiddenimports=hidden,
     excludes=["tkinter", "matplotlib", "pytest"],
-    # Warp compiles kernels from their Python source, so packages that define kernels ship as .py files
-    module_collection_mode={"warp": "py", "orrunfx": "py", "orrunrender": "py"},
+    # as .py files, next to the shaders and tables they read
+    module_collection_mode={"orrunfx": "py", "orrunrender": "py"},
 )
 pyz = PYZ(a.pure)  # noqa: F821
 exe = EXE(  # noqa: F821

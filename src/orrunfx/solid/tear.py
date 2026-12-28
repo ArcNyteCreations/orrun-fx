@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Cloth that rips when it is pulled too far and is cut by a moving blade (docs/CLOTH.md "Tearing and cutting").
+"""Cloth that rips when it is pulled too far and is cut by a moving blade (docs/CLOTH.md "Tearing and cutting"), and sheet
+metal that rips (docs/DESTRUCTION.md, D4).
 
 A rip is a line of the cloth's own triangle sides that come apart. The points along it are first moved onto the rip's line, in
 the pattern and in the world alike, so it runs where the pull or the blade says and not in the zigzag of the mesh
@@ -75,6 +76,7 @@ class Tears:
         self.first_rest = self.rest.copy()
         self.before = np.zeros((n, 3), np.float32)  # the cloth at the last look, for the blades
         self.looked = False  # whether there was one
+        self.pulled: np.ndarray | None = None
 
     def reset(self) -> None:
         for k, a in self.first.items():
@@ -137,9 +139,16 @@ class Tears:
         a, d = np.maximum(a, 1e-12), np.maximum(d, 1e-12)
         return u, w, twice, np.stack([1 / a, -b / (a * d), np.zeros_like(a), 1 / d], 1)
 
-    def _remeasure(self, ids) -> None:
+    def _remeasure(self, ids, before=None) -> None:
+        """``before``: the ``_frames`` of these triangles before a point of theirs moved; metal keeps the shape it was bent to."""
         ids = np.asarray(ids, np.int64)
-        _u, _w, twice, Di = self._frames(ids)
+        u, w, twice, Di = self._frames(ids)
+        if before is not None and len(self.m.tri_m) and (self.m.tri_m[ids, 0] > 0).any():
+            u0, w0, _, D0 = before
+            lasting = np.linalg.solve(D0.reshape(-1, 2, 2), self.m.tri_p[ids, :4].reshape(-1, 2, 2).astype(float))
+            turn = np.stack([(u * u0).sum(1), (w * u0).sum(1), (u * w0).sum(1), (w * w0).sum(1)], 1).reshape(-1, 2, 2)
+            kept = Di.reshape(-1, 2, 2) @ np.swapaxes(turn, 1, 2) @ lasting @ turn
+            Di = np.where(self.m.tri_m[ids, :1] > 0, kept.reshape(-1, 4), Di)
         self.m.tri_p[ids, :4] = Di
         self.m.tri_p[ids, 4] = 0.5 * twice
 
@@ -161,11 +170,13 @@ class Tears:
         m.mass[mine[free]] = got[mine[free]]
 
     # -- one look ---------------------------------------------------------------------------------------------------
-    def look(self, x: np.ndarray, v: np.ndarray, blades=()) -> bool:
+    def look(self, x: np.ndarray, v: np.ndarray, blades=(), pulled: np.ndarray | None = None) -> bool:
         """Rip and cut the cloth at ``x`` moving at ``v`` (both changed in place). ``blades``: (cuts these parts, half sizes, pose
-        at the last look, pose now), a pose being (middle, 3x3 rotation). True when anything came apart or was moved."""
+        at the last look, pose now), a pose being (middle, 3x3 rotation). ``pulled`` (triangles,): only these are being pulled now;
+        metal keeps a stretch that nothing pulls on any more. True when anything came apart or was moved."""
         touched: set[int] = set()
         self.moved = False
+        self.pulled = pulled
         cut = self._cut(x, v, blades) if len(blades) and self.looked else set()
         touched |= cut
         self.idle = 0 if cut or self.moved else self.idle + 1
@@ -205,6 +216,8 @@ class Tears:
         th = 0.5 * np.arctan2(2 * b, a - c)
         p1 = np.cos(th)[:, None] * u + np.sin(th)[:, None] * w
         p2 = -np.sin(th)[:, None] * u + np.cos(th)[:, None] * w
+        if self.pulled is not None:
+            s1, s2 = s1 * self.pulled[ids], s2 * self.pulled[ids]
         S = np.maximum(s1, 0)[:, None, None] * p1[:, :, None] * p1[:, None, :] + np.maximum(s2, 0)[:, None, None] * p2[:, :, None] * p2[:, None, :]
         pts, at = np.unique(T, return_inverse=True)
         at = at.reshape(-1)
@@ -389,13 +402,13 @@ class Tears:
             return False
         rows = np.flatnonzero(np.isin(self.hinge_of[:, 0], ids) | np.isin(self.hinge_of[:, 4], ids))
         self.rest[q] = old
-        was = self._hinge_shape(rows)
+        was, before = self._hinge_shape(rows), self._frames(ids)
         self.rest[q] = to
         now = self._hinge_shape(rows)
         h = self.hinge_at[rows]
         self.m.hinge_p[h, 1] = now[:, 1]
         self.m.hinge_p[h, 2:] *= (now[:, 0] / np.maximum(was[:, 0], 1e-20))[:, None]
-        self._remeasure(ids)
+        self._remeasure(ids, before)
         tri, w = share
         x[q], v[q] = w @ x[tri], w @ v[tri]
         self.moved = True

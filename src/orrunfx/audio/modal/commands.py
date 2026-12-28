@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Sound-engine commands, mixed into :class:`orrunfx.core.commands.Engine` (MCP group "sound").
 
-Heavy imports (Warp kernels, SciPy) wait until a command runs, so the app starts as fast as before.
+Heavy imports (SciPy) wait until a command runs, so the app starts as fast as before.
 """
 
 from __future__ import annotations

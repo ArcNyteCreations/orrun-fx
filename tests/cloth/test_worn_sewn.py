@@ -3,7 +3,6 @@
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.character import person as P
 from orrunfx.cloth import tuck
@@ -12,23 +11,15 @@ from orrunfx.cloth.costume_gate import SHOWS, showing
 from orrunfx.cloth.pattern import build_garment
 from orrunfx.core.commands import Engine
 from orrunfx.scene.scene import PoseKey
+from orrunfx.unified.meshquery import MeshQuery
 
 pytestmark = [pytest.mark.slow, pytest.mark.usefixtures("vulkan")]
 
 
-@wp.kernel
-def _outside(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), out: wp.array(dtype=float)):  # ty: ignore
-    i = wp.tid()
-    q = wp.mesh_query_point_sign_winding_number(mesh, x[i], 0.5)
-    out[i] = q.sign * wp.length(wp.mesh_eval_position(mesh, q.face, q.u, q.v) - x[i]) if q.result else 0.5
-
-
 def outside(x: np.ndarray, skin: np.ndarray, tris: np.ndarray) -> np.ndarray:
-    """How far each point lies out of the skin; negative inside."""
-    mesh = wp.Mesh(wp.array(skin, dtype=wp.vec3, device="cpu"), wp.array(tris.ravel(), dtype=int, device="cpu"), support_winding_number=True)
-    out = wp.zeros(len(x), dtype=float, device="cpu")
-    wp.launch(_outside, len(x), [mesh.id, wp.array(x, dtype=wp.vec3, device="cpu"), out], device="cpu")
-    return out.numpy()
+    """How far each point lies out of the skin, up to half a metre; negative inside."""
+    mesh = MeshQuery(skin, tris, "core")
+    return np.where(mesh.winding(x) > 0.5, -1.0, 1.0) * np.minimum(np.abs(mesh(x)), 0.5)
 
 
 @pytest.mark.gpu  # minutes on a processor

@@ -21,7 +21,7 @@ numpy, the Rust core, the node cache writer and pickling all see an ordinary arr
 Settings: ``ORRUNFX_SPILL=0`` never spills; ``ORRUNFX_SPILL=force`` spills every array of ``min_bytes`` or more
 (tests); ``ORRUNFX_SPILL_DIR`` (default the user's cache folder, ``.../orrastra/spill``: never ``/tmp``, which is
 RAM on many Linux systems); ``ORRUNFX_SPILL_RESERVE_GB`` (RAM kept free, default the larger of 2 GB and a tenth
-of RAM); ``ORRUNFX_SPILL_MIN_MB`` (default 64: smaller arrays stay in RAM). Nothing here imports Qt or Warp.
+of RAM); ``ORRUNFX_SPILL_MIN_MB`` (default 64: smaller arrays stay in RAM). Nothing here imports Qt.
 """
 
 from __future__ import annotations

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Destruction gate (docs/DESTRUCTION.md, D5), built and run through MCP calls only.
 
-    python -m orrunfx.destruction.gate [--seconds 1.5] [--device cuda:0] [--resolution 0.05]
+    python -m orrunfx.destruction.gate [--seconds 1.5] [--resolution 0.05]
 
 A section of a ship's hull is hit: a steel slug punches through a glass partition and its shards fly into a
 hanging cloth curtain (rigid pieces against cloth through the coupler, with their real shapes), while a heavier
@@ -20,13 +20,13 @@ import numpy as np
 from ..gate import _call
 
 
-async def run_gate(seconds: float = 1.5, device: str | None = None, resolution: float = 0.05):
+async def run_gate(seconds: float = 1.5, resolution: float = 0.05):
     from ..mcp.server import create_server
 
     server = create_server()
     t0 = time.time()
     await _call(server, "new_scene", {"preset": "destruction_gate",
-                                      "params": {"resolution": resolution, "device": device}})
+                                      "params": {"resolution": resolution}})
     engine = server.engine
     sim_start = None
     track = []  # per frame: rigid kinetic + potential energy, curtain's furthest push, slug y
@@ -88,7 +88,9 @@ def check(engine, stats, track) -> list[tuple[str, bool, str]]:
     out.append(("the curtain stays whole and pinned", bool(np.isfinite(cloth).all()) and reach < 0.66,
                 f"furthest point {reach:.2f} m from the pinned edge (cloth 0.60 m long)"))
     dent = stats["metal"]["sheets"]["hull_plate"]
-    out.append(("the hull plate dents for good", dent["out_of_plane"] > 0.02 and dent["max_fold"] > 0.05,
+    # 1.26 kJ stretch a plate that yields all over by about 2.9 cm (pi yield t w^2 / ln(frame / block)), 2.4 of it for good;
+    # out_of_plane counts from the plate's mean plane, itself pushed in by a fourth of that
+    out.append(("the hull plate dents for good", 0.015 < dent["out_of_plane"] < 0.035 and dent["max_fold"] > 0.05,
                 f"{dent['out_of_plane'] * 100:.1f} cm out of plane, sharpest fold {dent['max_fold']:.2f} rad"))
     block = q[[b.name for b in engine.scene.rigid_boxes].index("block")]
     plate_y = engine.scene.metal_sheets[0].position[1]
@@ -97,7 +99,7 @@ def check(engine, stats, track) -> list[tuple[str, bool, str]]:
     e0, e1 = float(track[0, 0]), float(track[:, 0].max())
     out.append(("the rigid bodies gain no energy", e1 <= e0 * 1.05 + 1.0,
                 f"start {e0:.0f} J, highest {e1:.0f} J"))
-    finite = all(bool(np.isfinite(a.numpy()).all()) for s in sim.solvers.values()
+    finite = all(bool(np.isfinite(a.numpy() if hasattr(a, "numpy") else a).all()) for s in sim.solvers.values()
                  for a in (s.state_arrays() if hasattr(s, "state_arrays") else []))
     out.append(("no NaN anywhere", finite, "all solver state finite"))
     deb = stats["rigid"].get("debris", {})
@@ -108,10 +110,9 @@ def check(engine, stats, track) -> list[tuple[str, bool, str]]:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--seconds", type=float, default=1.5)
-    ap.add_argument("--device", default=None)
     ap.add_argument("--resolution", type=float, default=0.05)
     a = ap.parse_args(argv)
-    engine, stats, track, elapsed = asyncio.run(run_gate(a.seconds, a.device, a.resolution))
+    engine, stats, track, elapsed = asyncio.run(run_gate(a.seconds, a.resolution))
     print(f"device {stats['device']}, {a.seconds:g} s simulated in {elapsed:.1f} s "
           f"({elapsed / (a.seconds * 24):.2f} s a frame)")
     ok = True

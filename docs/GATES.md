@@ -42,13 +42,9 @@ restraints stretch < 10 % and their rivets hold (< 5 mm); no cloth enters the hu
 carries the suit every frame (< 1.5 cm); hull debris passes the cloth (< 5 cm; where pieces fly is chaotic); the suit stays on the pilot.
 
 **Output:** `shot/manifest.json`, one `shot/frames/fNNNN.npz` per 24 fps frame (hull transforms, liquid points,
-body and cloth points), `shot/report.json`. Render it in Blender:
+body and cloth points), `shot/report.json`.
 
-    blender -b --factory-startup --python src/orrunfx/gates/pod_crash_render.py -- --shot shot/ --movie
-
-**On the 4090:** the `pod-crash-gate` workflow simulates on CUDA, renders in Cycles and uploads the frames,
-`shot.mp4` and the report. By default it renders one test frame (36, mid-crash with the fire burning); pass `frames=all` (or a range) for the whole shot and a movie (on the PC it copies the frames to `C:\orrun_data\renders\pod_crash_gate`, and only the movie and previews to `NewBeginnings\orrun_renders\pod_crash_gate`, since big data stays out of OneDrive).
-It prints a contact sheet and key frames into its log as base64 (`python -m orrunfx.gates.contact_sheet`).
+**On the 4090:** the `pod-crash-gate` workflow simulates on the graphics card and uploads the report.
 
 **Not covered yet:** the suit cannot push debris back (one-way, baked); the pilot is rigid on the bed (no
 ragdoll) and the liquid sees only a box for the pilot; only the glass is pre-fractured (the

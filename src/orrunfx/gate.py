@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Phase-1 gate: rigid boxes in a water tank, built and run through MCP calls only.
 
-    python -m orrunfx.gate [--seconds 10] [--device cuda:0] [--usd out.usda]
+    python -m orrunfx.gate [--seconds 10] [--usd out.usda]
 
 Prints each check and exits non-zero if any fails.
 """
@@ -24,12 +24,12 @@ async def _call(server, name, args=None):
     return r.structured_content["result"] if r.structured_content else None
 
 
-async def run_gate(seconds: float = 10.0, device: str | None = None, usd: str | None = None, spacing: float = 0.05):
+async def run_gate(seconds: float = 10.0, usd: str | None = None, spacing: float = 0.05):
     from .mcp.server import create_server
 
     server = create_server()
     t0 = time.time()
-    await _call(server, "new_scene", {"preset": "fluid_tank_gate", "params": {"spacing": spacing, "device": device}})
+    await _call(server, "new_scene", {"preset": "fluid_tank_gate", "params": {"spacing": spacing}})
     await _call(server, "set_settings", {"params": {"repeatable": True}})  # the gate is a film-cache run
     if usd:
         await _call(server, "start_recording")
@@ -88,11 +88,10 @@ def _rotate_inv(q, v):
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--seconds", type=float, default=10.0)
-    ap.add_argument("--device", default=None)
     ap.add_argument("--usd", default=None, help="write the run as a .usda cache")
     ap.add_argument("--spacing", type=float, default=0.05)
     a = ap.parse_args(argv)
-    engine, stats, elapsed = asyncio.run(run_gate(a.seconds, a.device, a.usd, a.spacing))
+    engine, stats, elapsed = asyncio.run(run_gate(a.seconds, a.usd, a.spacing))
     print(f"device {stats['device']}, {stats['liquid']['particles']} particles, {a.seconds:g} s simulated in {elapsed:.1f} s")
     ok = True
     for name, passed, detail in check(engine, stats):

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Linear-elastic FEM on tetrahedra: element stiffness in Warp, assembly in SciPy.
+"""Linear-elastic FEM on tetrahedra: element stiffness in numpy, assembly in SciPy.
 
 Two element orders:
 
@@ -21,12 +21,8 @@ from math import factorial
 
 import numpy as np
 import scipy.sparse as sp
-import warp as wp
 
 from .tetmesh import TetMesh
-
-# Loops stay loops: unrolling the 10x10x3x3 quadratic-element loops makes a kernel that takes minutes to compile.
-wp.set_module_options({"max_unroll": 1})
 
 # edges of a tet in the order of P2 nodes 4..9
 EDGES = ((0, 1), (0, 2), (0, 3), (1, 2), (1, 3), (2, 3))
@@ -47,97 +43,31 @@ class FEMSystem:
         return float(self.M.sum() / 3.0)
 
 
-@wp.func
-def _bary_grads(x0: wp.vec3d, x1: wp.vec3d, x2: wp.vec3d, x3: wp.vec3d) -> wp.mat44d:
-    """Rows 0..3: gradients of the barycentric coordinates (only the first 3 columns are used); [3,3] holds the volume."""
-    dm = wp.matrix_from_cols(x1 - x0, x2 - x0, x3 - x0)
-    dmi = wp.inverse(dm)
-    g = wp.mat44d()
-    for i in range(3):
-        g[1, i] = dmi[0, i]
-        g[2, i] = dmi[1, i]
-        g[3, i] = dmi[2, i]
-        g[0, i] = -(dmi[0, i] + dmi[1, i] + dmi[2, i])
-    g[3, 3] = wp.determinant(dm) / wp.float64(6.0)
-    return g
-
-
-@wp.func
-def _row(g: wp.mat44d, i: int) -> wp.vec3d:
-    return wp.vec3d(g[i, 0], g[i, 1], g[i, 2])
-
-
-@wp.func
-def _add_block(ke: wp.array3d[wp.float64], t: int, a: int, b: int, ga: wp.vec3d, gb: wp.vec3d,
-               mu: wp.float64, lam: wp.float64, s: wp.float64):  # fmt: skip
-    d = wp.dot(ga, gb)
-    for i in range(3):
-        for j in range(3):
-            k = lam * ga[i] * gb[j] + mu * ga[j] * gb[i]
-            if i == j:
-                k = k + mu * d
-            ke[t, 3 * a + i, 3 * b + j] = ke[t, 3 * a + i, 3 * b + j] + s * k
-
-
-@wp.kernel
-def _stiffness_p1(x: wp.array[wp.vec3d], el: wp.array2d[wp.int32], mu: wp.float64, lam: wp.float64,
-                  ke: wp.array3d[wp.float64], vol: wp.array[wp.float64]):  # fmt: skip
-    t = wp.tid()
-    g = _bary_grads(x[el[t, 0]], x[el[t, 1]], x[el[t, 2]], x[el[t, 3]])
-    v = g[3, 3]
-    g[3, 3] = wp.float64(0.0)
-    vol[t] = v
-    for a in range(4):
-        for b in range(4):
-            _add_block(ke, t, a, b, _row(g, a), _row(g, b), mu, lam, v)
-
-
-@wp.func
-def _p2_grad(n: int, g: wp.mat44d, l0: wp.float64, l1: wp.float64, l2: wp.float64, l3: wp.float64) -> wp.vec3d:
-    lam = wp.vec4d(l0, l1, l2, l3)
-    if n < 4:
-        return (wp.float64(4.0) * lam[n] - wp.float64(1.0)) * _row(g, n)
-    i = 0
-    j = 1
-    if n == 5:
-        j = 2
-    elif n == 6:
-        j = 3
-    elif n == 7:
-        i = 1
-        j = 2
-    elif n == 8:
-        i = 1
-        j = 3
-    elif n == 9:
-        i = 2
-        j = 3
-    return wp.float64(4.0) * (lam[i] * _row(g, j) + lam[j] * _row(g, i))
-
-
-@wp.kernel
-def _stiffness_p2(x: wp.array[wp.vec3d], el: wp.array2d[wp.int32], mu: wp.float64, lam: wp.float64,
-                  qa: wp.float64, qb: wp.float64, ke: wp.array3d[wp.float64], vol: wp.array[wp.float64]):  # fmt: skip
-    t = wp.tid()
-    g = _bary_grads(x[el[t, 0]], x[el[t, 1]], x[el[t, 2]], x[el[t, 3]])
-    v = g[3, 3]
-    g[3, 3] = wp.float64(0.0)
-    vol[t] = v
-    w = v * wp.float64(0.25)
-    for q in range(4):
-        l0, l1, l2, l3 = qb, qb, qb, qb
-        if q == 0:
-            l0 = qa
-        elif q == 1:
-            l1 = qa
-        elif q == 2:
-            l2 = qa
+def _stiffness(mesh: TetMesh, mu: float, lam: float, order: int) -> tuple[np.ndarray, np.ndarray]:
+    """(m, 3k, 3k) element stiffness and (m,) volumes."""
+    x = mesh.vertices[mesh.tets].astype(np.float64)
+    edges = np.swapaxes(x[:, 1:] - x[:, :1], 1, 2)
+    vol = np.linalg.det(edges) / 6.0
+    if np.any(vol <= 0) or not np.all(np.isfinite(vol)):
+        raise ValueError("mesh has inverted or flat tetrahedra")
+    inv = np.linalg.inv(edges)
+    g = np.concatenate([-inv.sum(1, keepdims=True), inv], 1)  # gradients of the barycentric coordinates
+    m, k = len(x), 4 if order == 1 else 10
+    ke = np.zeros((m, k, 3, k, 3))
+    same = np.arange(3)
+    for q in range(1 if order == 1 else 4):
+        if order == 1:
+            grad, w = g, vol
         else:
-            l3 = qa
-        for a in range(10):
-            ga = _p2_grad(a, g, l0, l1, l2, l3)
-            for b in range(10):
-                _add_block(ke, t, a, b, ga, _p2_grad(b, g, l0, l1, l2, l3), mu, lam, w)
+            at = np.full(4, _QB)
+            at[q] = _QA
+            grad = np.concatenate([(4.0 * at - 1.0)[:, None] * g, *(4.0 * (at[i] * g[:, [j]] + at[j] * g[:, [i]]) for i, j in EDGES)], 1)
+            w = 0.25 * vol
+        flat = grad.reshape(m, -1)
+        both = ((w[:, None] * flat)[:, :, None] * flat[:, None, :]).reshape(m, k, 3, k, 3)
+        ke += lam * both + mu * np.swapaxes(both, 2, 4)
+        ke[:, :, same, :, same] += mu * np.einsum("maibi->mab", both)[None]
+    return ke.reshape(m, 3 * k, 3 * k), vol
 
 
 def _reference_mass_p2() -> np.ndarray:
@@ -187,30 +117,16 @@ def _scatter(blocks: np.ndarray, elements: np.ndarray, ndof: int) -> sp.csr_matr
     return sp.coo_matrix((blocks.ravel(), (rows, cols)), shape=(ndof, ndof)).tocsr()
 
 
-def assemble(mesh: TetMesh, mu: float, lam: float, density: float, order: int = 2, device: str = "cpu") -> FEMSystem:
-    """Global stiffness and mass for ``mesh``. Element stiffness runs as a Warp kernel on ``device``."""
+def assemble(mesh: TetMesh, mu: float, lam: float, density: float, order: int = 2) -> FEMSystem:
+    """Global stiffness and mass for ``mesh``."""
     if order not in (1, 2):
         raise ValueError("element order must be 1 or 2")
-    m = len(mesh.tets)
-    if m == 0:
+    if len(mesh.tets) == 0:
         raise ValueError("mesh has no tetrahedra")
-    x = wp.array(mesh.vertices, dtype=wp.vec3d, device=device)
-    el = wp.array(mesh.tets.astype(np.int32), dtype=wp.int32, device=device)
-    vol = wp.zeros(m, dtype=wp.float64, device=device)
-    if order == 1:
-        ke = wp.zeros((m, 12, 12), dtype=wp.float64, device=device)
-        wp.launch(_stiffness_p1, m, [x, el, wp.float64(mu), wp.float64(lam), ke, vol], device=device)
-        nodes, elements = mesh.vertices, mesh.tets.astype(np.int64)
-    else:
-        ke = wp.zeros((m, 30, 30), dtype=wp.float64, device=device)
-        wp.launch(_stiffness_p2, m, [x, el, wp.float64(mu), wp.float64(lam), wp.float64(_QA), wp.float64(_QB), ke, vol],
-                  device=device)  # fmt: skip
-        nodes, elements = _p2_nodes(mesh)
-    v = vol.numpy()
-    if np.any(v <= 0) or not np.all(np.isfinite(v)):
-        raise ValueError("mesh has inverted or flat tetrahedra")
+    ke, v = _stiffness(mesh, mu, lam, order)
+    nodes, elements = (mesh.vertices, mesh.tets.astype(np.int64)) if order == 1 else _p2_nodes(mesh)
     ndof = 3 * len(nodes)
-    K = _scatter(ke.numpy(), elements, ndof)
+    K = _scatter(ke, elements, ndof)
     if order == 1:
         node_mass = np.zeros(len(nodes))
         np.add.at(node_mass, elements.ravel(), np.repeat(density * v / 4.0, 4))

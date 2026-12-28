@@ -68,7 +68,7 @@ def covered(rest, W, names, bind) -> np.ndarray:
 
 
 def picture(points, faces, hide, eye_dir, centre, wide, px=760):
-    import warp as wp
+    from orrunfx.unified.meshquery import MeshQuery
 
     f = np.asarray(faces)
     fn = np.cross(points[f[:, 1]] - points[f[:, 0]], points[f[:, 2]] - points[f[:, 0]])
@@ -80,14 +80,11 @@ def picture(points, faces, hide, eye_dir, centre, wide, px=760):
     up = np.cross(back, right)
     s = (np.arange(px) + 0.5) / px - 0.5
     o = centre + back * 0.6 + wide * (s[None, :, None] * right + -s[:, None, None] * up)
-    mesh = wp.Mesh(wp.array(points, dtype=wp.vec3), wp.array(f.astype(np.int32).ravel(), dtype=int))
-    hit, u, v = wp.zeros(px * px, dtype=int), wp.zeros(px * px, dtype=float), wp.zeros(px * px, dtype=float)
-    wp.launch(_cast(), dim=px * px, inputs=[mesh.id, wp.array(o.reshape(-1, 3), dtype=wp.vec3), wp.vec3(*-back)], outputs=[hit, u, v])
-    k, u, v = hit.numpy(), u.numpy()[:, None], v.numpy()[:, None]
+    _, k, b = MeshQuery(points, f, "core").ray(o.reshape(-1, 3), -back, 3.0)
     img = np.full((px * px, 3), 244.0)
     on = k >= 0
     t = f[k[on]]
-    m = u[on] * n[t[:, 0]] + v[on] * n[t[:, 1]] + (1 - u[on] - v[on]) * n[t[:, 2]]
+    m = np.einsum("ij,ijk->ik", b[on], n[t])
     m /= np.maximum(np.linalg.norm(m, axis=1), 1e-9)[:, None]
     key = back + 0.9 * up - 0.8 * right
     lit = 0.22 + 0.62 * np.clip(m @ (key / np.linalg.norm(key)), 0, 1) + 0.16 * np.clip(m @ back, 0, 1)
@@ -115,28 +112,6 @@ def save(path: Path, images: list, titles: list[str]) -> None:
     g.end()
     sheet.save(str(path))
     del app
-
-
-def _cast():
-    import warp as wp
-
-    global _KERNEL
-    if _KERNEL is None:
-        @wp.kernel
-        def cast(mesh: wp.uint64, o: wp.array(dtype=wp.vec3), d: wp.vec3, hit: wp.array(dtype=int), u: wp.array(dtype=float), v: wp.array(dtype=float)):
-            i = wp.tid()
-            q = wp.mesh_query_ray(mesh, o[i], d, 3.0)
-            hit[i] = -1
-            if q.result:
-                hit[i] = q.face
-                u[i] = q.u
-                v[i] = q.v
-
-        _KERNEL = cast
-    return _KERNEL
-
-
-_KERNEL = None
 
 
 def main() -> None:

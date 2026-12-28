@@ -5,7 +5,6 @@ import json
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.audio.modal import bubbles as B
 from orrunfx.audio.modal import reference
@@ -13,7 +12,6 @@ from orrunfx.audio.modal.render import SoundSettings, simulate_and_render
 from orrunfx.scene import presets
 
 RATE = 48_000
-DEVICES = ["cpu"] + (["cuda:0"] if wp.is_cuda_available() else [])
 
 
 def test_minnaert_frequency_matches_the_textbook():
@@ -46,18 +44,17 @@ def test_radius_distribution_follows_both_power_laws():
     assert len(B.sample_radii(0, np.random.default_rng(0))) == 0
 
 
-@pytest.mark.parametrize("device", DEVICES)
-def test_one_bubble_rings_at_its_pitch_and_decays_and_rises(device):
+def test_one_bubble_rings_at_its_pitch_and_decays_and_rises():
     r = 2e-3
     b = B.Bubbles(np.array([0.01]), np.array([r]), np.zeros((1, 3)), np.array([0.01]))
-    x = B.render_bubbles(b, RATE // 4, RATE, device=device, chirp=0.0)
+    x = B.render_bubbles(b, RATE // 4, RATE, chirp=0.0)
     found = reference.partials(x, RATE, max_partials=1)
     assert found[0].hz == pytest.approx(B.minnaert_hz(r), rel=0.01)
     assert found[0].decay == pytest.approx(B.bubble_decay(r), rel=0.1)
     assert np.abs(x).max() == pytest.approx(0.03 * B.bubble_pressure_amplitude(r, 0.01), rel=0.05)
     assert not x[: int(0.01 * RATE)].any()
     # with the chirp on, the pitch late in the ring is higher than at the start
-    y = B.render_bubbles(b, RATE // 4, RATE, device=device, chirp=0.5)
+    y = B.render_bubbles(b, RATE // 4, RATE, chirp=0.5)
     zc = lambda s: np.nonzero(np.diff(np.signbit(s)))[0]  # noqa: E731
     z = zc(y[int(0.01 * RATE) :])
     early, late = np.diff(z[:20]).mean(), np.diff(z[-20:]).mean()
@@ -100,7 +97,7 @@ def test_bubbles_round_trip():
 @pytest.fixture(scope="module")
 def dam(tmp_path_factory):
     out = tmp_path_factory.mktemp("dam")
-    r = simulate_and_render(presets.dam_break(spacing=0.06, device="cpu"), 1.2, out, None, SoundSettings())
+    r = simulate_and_render(presets.dam_break(spacing=0.06), 1.2, out, None, SoundSettings())
     return out, r
 
 
@@ -118,14 +115,14 @@ def test_dam_break_makes_water_sound_when_the_wave_hits(dam):
 def test_body_plunging_in_makes_a_splash_event_and_a_plop(tmp_path):
     from orrunfx.audio.events import EventList
 
-    r = simulate_and_render(presets.heavy_splash(spacing=0.06, device="cpu"), 0.8, tmp_path, None,
+    r = simulate_and_render(presets.heavy_splash(spacing=0.06), 0.8, tmp_path, None,
                             SoundSettings(max_modes=16))  # fmt: skip
     assert r["splashes"] == 1
     ev = EventList.from_json(tmp_path / "events.json").of_kind("splash")[0]
     assert ev.a == "block" and ev.b == "water" and ev.normal_speed > 1.0 and 0.05 < ev.time < 0.4
     b = B.Bubbles.from_dict(json.loads((tmp_path / "bubbles.json").read_text()))
     assert b.radius.max() > 0.01  # the cavity
-    r2 = simulate_and_render(presets.heavy_splash(spacing=0.06, device="cpu"), 0.8, tmp_path / "dry", None,
+    r2 = simulate_and_render(presets.heavy_splash(spacing=0.06), 0.8, tmp_path / "dry", None,
                              SoundSettings(max_modes=16, liquid=False))  # fmt: skip
     assert "water" not in r2["peak_pa"] and r2["bubbles"] == 0
 
@@ -133,11 +130,11 @@ def test_body_plunging_in_makes_a_splash_event_and_a_plop(tmp_path):
 # -- the Water (FLIP) --------------------------------------------------------------------------------------------------
 @pytest.mark.usefixtures("vulkan")
 def test_water_that_breaks_sounds_and_still_water_does_not(tmp_path):
-    r = simulate_and_render(presets.dam_break(0.05, device="cpu"), 1.2, tmp_path / "dam", None, SoundSettings())
+    r = simulate_and_render(presets.dam_break(0.05), 1.2, tmp_path / "dam", None, SoundSettings())
     assert r["bubbles"] > 100 and r["peak_pa"]["water"] > 0 and r["brightness_hz"]["water"] > 300
     b = B.Bubbles.from_dict(json.loads((tmp_path / "dam" / "bubbles.json").read_text()))
     assert (b.time < 0.15).sum() < 0.1 * len(b)
-    calm = presets.dam_break(0.05, device="cpu")
+    calm = presets.dam_break(0.05)
     calm.liquid_bodies[0].hi = (1.6, 0.5, 0.2)
     r = simulate_and_render(calm, 0.5, tmp_path / "calm", None, SoundSettings())
     assert r["bubbles"] == 0
@@ -147,7 +144,7 @@ def test_water_that_breaks_sounds_and_still_water_does_not(tmp_path):
 def test_a_block_thrown_into_water_plops_once(tmp_path):
     from orrunfx.audio.events import EventList
 
-    r = simulate_and_render(presets.heavy_splash(0.05, device="cpu"), 0.8, tmp_path, None, SoundSettings(max_modes=16))
+    r = simulate_and_render(presets.heavy_splash(0.05), 0.8, tmp_path, None, SoundSettings(max_modes=16))
     ev = EventList.from_json(tmp_path / "events.json").of_kind("splash")
     assert r["splashes"] == len(ev) == 1
     assert (ev[0].a, ev[0].b) == ("block", "water") and ev[0].normal_speed > 1.0 and 0.05 < ev[0].time < 0.4

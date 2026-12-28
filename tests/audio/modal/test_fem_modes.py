@@ -6,10 +6,6 @@ import pytest
 
 from orrunfx.audio.modal import fem, materials, model, tetmesh
 
-import warp as wp
-
-DEVICES = ["cpu"] + (["cuda:0"] if wp.is_cuda_available() else [])
-
 STEEL = materials.acoustic("steel")
 
 
@@ -24,11 +20,10 @@ def _rigid_motions(nodes):
 
 
 @pytest.mark.parametrize("order", [1, 2])
-@pytest.mark.parametrize("device", DEVICES)
-def test_stiffness_is_symmetric_with_rigid_null_space_and_mass_is_exact(order, device):
+def test_stiffness_is_symmetric_with_rigid_null_space_and_mass_is_exact(order):
     m = tetmesh.box((0.05, 0.03, 0.02), cells=(3, 2, 2))
     mu, lam = STEEL.lame()
-    s = fem.assemble(m, mu, lam, STEEL.density, order, device)
+    s = fem.assemble(m, mu, lam, STEEL.density, order)
     K = s.K
     assert abs(K - K.T).max() <= 1e-9 * abs(K).max()
     for u in _rigid_motions(s.nodes):
@@ -37,15 +32,6 @@ def test_stiffness_is_symmetric_with_rigid_null_space_and_mass_is_exact(order, d
     # positive semi-definite: a random displacement stores positive energy
     u = np.random.default_rng(0).standard_normal(K.shape[0])
     assert u @ (K @ u) > 0
-
-
-def test_devices_agree():
-    if len(DEVICES) < 2:
-        pytest.skip("needs a CUDA device")
-    m = tetmesh.box((0.05, 0.03, 0.02), cells=(3, 2, 2))
-    a = fem.assemble(m, *STEEL.lame(), STEEL.density, 2, "cpu")
-    b = fem.assemble(m, *STEEL.lame(), STEEL.density, 2, "cuda:0")
-    assert abs(a.K - b.K).max() <= 1e-10 * abs(a.K).max()
 
 
 def test_inverted_mesh_and_bad_order_are_refused():

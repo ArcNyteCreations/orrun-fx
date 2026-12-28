@@ -247,7 +247,7 @@ def test_an_attachment_can_hold_a_line_across_a_panel():
     s = Scene()
     s.add(Garment("g", [Panel("p", [(0.0, 0.0), (0.4, 0.0), (0.4, 0.1), (0.0, 0.1)], position=(0, 0, 1.0))], [], resolution=0.02))
     c = UnifiedClothSolver()
-    c.build(s, "cpu")
+    c.build(s)
     o = c.objects["g"]
     ids = c.select("g", "p:@0.5")
     u = o["rest_uv"][np.array(ids) - o["start"], 0]

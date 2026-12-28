@@ -170,7 +170,7 @@ jobs:
           STEPS: ${{ inputs.steps }}
         run: |
           "$VPY" -m orrunfx.cloth.neural.cli gen "$DATA" --start "$START" --count "$COUNT" \
-            --seconds "$SECONDS_EACH" --steps "$STEPS" --device cuda:0
+            --seconds "$SECONDS_EACH" --steps "$STEPS"
       - name: Train
         if: inputs.iterations != '0'
         env:

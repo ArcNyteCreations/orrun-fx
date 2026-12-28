@@ -139,7 +139,7 @@ def test_leather_cantilever_matches_the_elastica(core_cls, factor):
                               resolution=0.00625))
         s.attachments.append(Attachment("s", "start", "world", length=0.02))
         c = UnifiedClothSolver(substeps=24)
-        c.build(s, "cpu")
+        c.build(s)
         v = c.objects["s"]["rest_uv"][:, 1]
         tip = np.isclose(v, v.max())
         drops = []

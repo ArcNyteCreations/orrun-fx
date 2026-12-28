@@ -36,8 +36,8 @@ BLENDER = {
     ],
 }  # fmt: skip
 OPS = {
-    "receiver": ["bevel", "bevel", "loopcut", "extrude", "rotate", "knife", "extrude", "bevel", "inset", "extrude"],
-    "crate": ["inset", "extrude", "inset", "extrude", "bevel", "bevel", "bevel", "bevel", "knife", "extrude"],
+    "receiver": ["bevel", "loopcut", "extrude", "rotate", "knife", "extrude", "bevel", "inset", "extrude"],
+    "crate": ["inset", "extrude", "inset", "extrude", "bevel", "knife", "extrude"],
 }  # fmt: skip
 KIND = {"receiver": "box", "crate": "box"}
 

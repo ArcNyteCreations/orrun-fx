@@ -602,7 +602,7 @@ class RenderPage(QWidget):
         self.exposure = self._number("Exposure", -32.0, 32.0, 0.1, " EV", (-5.0, 5.0), lambda v: window.send("set_lighting", exposure=v))
         self.exposure.setToolTip("How bright the picture is: 1 is twice as bright. The views show it too")
         for group, at, word, w in (("Output", 0, "File Format", self.format), ("Format", None, "Frame Rate", self.fps),
-                                   ("Color Management", None, "Exposure", self.exposure)):
+                                   ("Color Management", 3, "Exposure", self.exposure)):
             self._own_row(group, at, word, w)
         self._show_own()
         self._show_camera()

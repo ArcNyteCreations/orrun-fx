@@ -35,9 +35,8 @@ def _offline():
 
 def _fresh(preset: str | None) -> Engine:
     e = Engine()
-    e.set_settings(device="cpu")
     if preset:
-        e.new_scene(preset, spacing=0.1, device="cpu")
+        e.new_scene(preset, spacing=0.1)
     return e
 
 

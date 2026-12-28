@@ -37,6 +37,8 @@ CHOICE_NAMES = {
 }
 # the same word means another thing in these settings: (the setting's label, its word) -> what the list shows
 SETTING_CHOICES = {
+    ("Data Type", "number"): "Integer", ("Interpolation Type", "stepped"): "Stepped Linear", ("Interpolation Type", "smooth"): "Smooth Step",
+    ("Color Space", "colour"): "sRGB", ("Color Space", "data"): "Non-Color", ("Blending Mode", "burn"): "Color Burn", ("Blending Mode", "dodge"): "Color Dodge",
     ("Mode", "number"): "Index", ("Mapping", "number"): "Index", ("Interpolation", "stepped"): "Stepped Linear", ("Color", "own"): "Custom",
     ("Selection Type", "numbers"): "By Number", ("Flow Type", "body"): "Geometry", ("Type", "push"): "Force", ("Type", "spring"): "Harmonic",
     ("Z Direction", "both"): "Both Z", ("Z Direction", "front"): "+Z", ("Z Direction", "back"): "-Z",
@@ -881,6 +883,7 @@ SCENE_SPECS: dict[str, dict[str, ParamSpec]] = {
                                      help="Force on each meter of weld that tears it; 0 never lets go"),
         "fasteners": ParamSpec("Count", "", 0, 10000, 0, 24, 1, 0, integer=True, help="Bolts or nails; 0 = by Spacing, else 4"),
         "spacing": ParamSpec("Spacing", "m", 0.0, 100.0, 0.0, 1.0, 0.01, 3, help="Between bolts, nails or bits of weld; 0 = automatic"),
+        "diameter": ParamSpec("Diameter", "m", 0.0, 1.0, 0.0, 0.05, 0.001, 4, help="How thick each bolt or nail is; 0 = 12 mm"),
         "limited": ParamSpec("Limits", toggle=True, help="Stop it at Lowest and Highest"),
         "lower": ParamSpec("Lowest", "° or m", -1e4, 1e4, -180.0, 180.0, 0.1, 3,
                            help="Hinge: degrees it may turn back; slider or piston: meters it may go back. 0 is where it starts"),

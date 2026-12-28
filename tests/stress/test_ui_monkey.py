@@ -46,7 +46,7 @@ HAVE_USD = importlib.util.find_spec("pxr") is not None
 SEEDS = [int(s) for s in os.environ.get("ORRUNFX_STRESS_SEEDS", "1,2,3").split(",")]
 STEPS = int(os.environ.get("ORRUNFX_STRESS_STEPS", "120"))
 SESSION_S = 2400.0  # a session starts no new steps after this: a few build scenes that take a graphics card
-PRESET_OPTS = dict(spacing=0.1, device="cpu")
+PRESET_OPTS = dict(spacing=0.1)
 
 
 @pytest.fixture(scope="module")
@@ -656,7 +656,7 @@ def a_window(r, w):
         if pick == "reset":
             p.reset_all()
         else:
-            key = r.choice([k for k in p.settings if k not in ("paths.autosave", "paths.logs", "system.device",
+            key = r.choice([k for k in p.settings if k not in ("paths.autosave", "paths.logs",
                                                                 "theme.colours", "components.home", "save.auto_save")])
             s = p.setting(key)
             if s.kind == "bool":
@@ -2719,7 +2719,7 @@ MENU_ACTIONS = (
     "act_undo", "act_redo", "act_play", "act_next", "act_prev", "act_start", "act_end", "act_reset", "act_cancel",
     "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_sheet", "act_add_wall", "act_fissure", "act_crack", "act_find_hits", "act_vehicle", "act_suspension", "act_join", "act_join_shapes",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
-    "act_frame_selected", "act_local_view", "act_hide_others", "act_clear_location", "act_clear_rotation", "act_clear_scale", "act_search_add",
+    "act_frame_selected", "act_local_view", "act_hide_others", "act_clear_location", "act_clear_rotation", "act_clear_scale", "act_add_armature", "act_search_add",
     "act_view_render", "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
 
@@ -3347,6 +3347,11 @@ def a_placing(r, w):
 
 
 def a_menu_action(r, w):
+    if r.random() < 0.15:  # Object > Apply, Set Origin or Snap
+        m = QMenu()
+        r.choice([w.ops.fill_apply, w.ops.fill_origin, w.ops.fill_snap])(m)
+        r.choice([a for a in m.actions() if a.text()]).trigger()
+        return
     getattr(w, r.choice(MENU_ACTIONS)).trigger()
 
 

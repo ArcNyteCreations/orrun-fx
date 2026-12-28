@@ -3,7 +3,6 @@
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import Breakable, RigidBox, Scene, Settings, Tank
@@ -12,7 +11,7 @@ pytestmark = pytest.mark.usefixtures("vulkan")  # the rigid solver runs on the s
 
 
 def pile(sleep: bool, n: int = 3, drop: RigidBox | None = None) -> Scene:
-    s = Scene(settings=Settings(device="cpu", sleep=sleep), tank=Tank((-1, -1, 0), (1, 1, 6)))
+    s = Scene(settings=Settings(sleep=sleep), tank=Tank((-1, -1, 0), (1, 1, 6)))
     k = 0
     for i in range(n):
         for j in range(n):
@@ -73,8 +72,8 @@ def test_force_from_a_coupled_solver_wakes_a_sleeper():
     r = a.solvers["rigid"]
     assert r.sleep.stats()["asleep"] == 1
     m = float(r.model.body_mass.numpy()[0])
-    up = wp.array([[0.0, 0.0, 3.0 * m * 9.81]], dtype=wp.vec3, device="cpu")
-    r.apply_forces(ForceBatch(up, wp.zeros(1, dtype=wp.vec3, device="cpu")))
+    up = np.float32([[0.0, 0.0, 3.0 * m * 9.81]])
+    r.apply_forces(ForceBatch(up, np.zeros((1, 3), np.float32)))
     z0 = heights(a)[0]
     a.step(1)
     assert r.sleep.stats()["asleep"] == 0
@@ -83,7 +82,7 @@ def test_force_from_a_coupled_solver_wakes_a_sleeper():
 
 def test_glued_wall_sleeps_whole_and_breaks_when_hit():
     """A breakable sleeps as one island with its glue; a slug falling on it wakes it and still breaks it."""
-    s = Scene(settings=Settings(device="cpu"), tank=Tank((-1, -1, 0), (1, 1, 6)))
+    s = Scene(settings=Settings(), tank=Tank((-1, -1, 0), (1, 1, 6)))
     s.breakables.append(Breakable("wall", (0.0, 0.0, 0.3), (0.3, 0.03, 0.3), material="concrete", pieces=8, seed=1,
                                   strength=0.05))
     s.rigid_boxes.append(RigidBox("slug", (0.0, 0.0, 5.5), (0.04, 0.04, 0.04), density=7800.0))
@@ -140,7 +139,7 @@ def test_a_sleeping_pile_takes_no_steps_until_something_pushes_it(vulkan):
     f[0, 0] = 5.0 * float(r.core.mass[0]) * 9.81
 
     def push(f):
-        r.apply_forces(ForceBatch(wp.array(f, dtype=wp.vec3, device="cpu"), wp.zeros(n, dtype=wp.vec3, device="cpu")))
+        r.apply_forces(ForceBatch(np.asarray(f, np.float32), np.zeros((n, 3), np.float32)))
 
     push(0.001 * f)  # a breath: stays asleep
     a.step(1)

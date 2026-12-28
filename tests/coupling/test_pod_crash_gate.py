@@ -18,7 +18,7 @@ COARSE = P.Shot(seconds=1.5, spacing=0.03, pyro=False)  # pyro has its own test 
 
 @pytest.fixture(scope="module")
 def hull():
-    return P.run_hull(COARSE, "cpu", log=lambda *a: None)
+    return P.run_hull(COARSE, log=lambda *a: None)
 
 
 @pytest.mark.usefixtures("vulkan")
@@ -247,7 +247,7 @@ def test_the_pyro_starts_when_the_pod_lands():
 @pytest.mark.slow
 def test_dust_and_fire_in_the_crash(tmp_path):
     shot = P.Shot(seconds=1.5, spacing=0.03, gas_voxel=0.16)
-    a = P.run_hull(shot, "cpu", log=lambda *a: None, gas_dir=tmp_path / "gas")
+    a = P.run_hull(shot, log=lambda *a: None, gas_dir=tmp_path / "gas")
     checks = {n: (ok, d) for n, ok, d in P.check_hull(shot, a)}
     for n in ("the gas stays finite", "dust kicks up low where the pod lands (within 0.6 s)"):
         assert checks[n][0], (n, checks[n][1])

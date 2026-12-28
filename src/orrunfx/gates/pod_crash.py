@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Phase-2 gate: a cryo pod crashes, its hull breaks apart, and a strapped-in pilot is thrown around inside.
 
-    python -m orrunfx.gates.pod_crash --out shot/ [--device cuda:0] [--spacing 0.02] [--resolution 0.03]
+    python -m orrunfx.gates.pod_crash --out shot/ [--spacing 0.02] [--resolution 0.03]
 
 An integration shot of every solver that exists now, run in two passes:
 
@@ -21,8 +21,7 @@ Debris drives the cloth one way (baked from pass 1), so the suit cannot push hul
 smoke arrive with their own solver.
 
 Writes ``out/manifest.json`` (objects, triangles, camera), one ``out/frames/fNNNN.npz`` per rendered frame
-(hull transforms, liquid points, cloth and body points) and ``out/report.json`` (the checks). Render the
-frames with ``orrunfx.gates.pod_crash_render`` inside Blender.
+(hull transforms, liquid points, cloth and body points) and ``out/report.json`` (the checks).
 """
 
 from __future__ import annotations
@@ -125,10 +124,10 @@ PROXY_FLOOR = 0.06  # the proxy starts this far above the pilot's lowest point; 
 
 
 # -- pass 1: hull and liquid -----------------------------------------------------------------------
-def hull_scene(shot: Shot, device: str | None = None):
+def hull_scene(shot: Shot):
     from ..scene.scene import Breakable, LiquidBody, RigidBox, Scene, Settings, Tank
 
-    s = Scene(settings=Settings(fps=FPS_A, device=device, repeatable=True))
+    s = Scene(settings=Settings(fps=FPS_A, repeatable=True))
     s.tank = Tank((-3.5, -4.5, 0.0), (14.0, 4.5, 4.0))
     o = np.array(shot.start)
     for p in pod_pieces():
@@ -203,11 +202,11 @@ def _write_gas(gas, folder: Path | None, k: int) -> None:
         gas.write_vdb(Path(folder) / f"f{k:04d}.vdb")
 
 
-def run_hull(shot: Shot, device: str | None = None, log=print, gas_dir: Path | None = None) -> dict:
+def run_hull(shot: Shot, log=print, gas_dir: Path | None = None) -> dict:
     from ..core.simulation import Simulation
     from ..coupling.interfaces import hull_planes
 
-    scene = hull_scene(shot, device)
+    scene = hull_scene(shot)
     sim = Simulation(scene)
     frames = int(round(shot.seconds * FPS_A))
     gas_frames: list[dict] = []
@@ -247,7 +246,7 @@ def run_hull(shot: Shot, device: str | None = None, log=print, gas_dir: Path | N
     st = rigid.stats().get("breakables", {})
     return {
         "names": names, "half": np.array(half), "q": np.array(q)[:, : len(names)], "liquid": np.array(x, np.float32),
-        "spacing": shot.spacing, "tank": (scene.tank.lo, scene.tank.hi), "device": sim.device, "particles": len(water.positions()),
+        "spacing": shot.spacing, "tank": (scene.tank.lo, scene.tank.hi), "device": sim.adapter or "cpu", "particles": len(water.positions()),
         "shards": shards, "glue": {k: (v["broken"], v["bonds"]) for k, v in st.items()},
         "gas": gas_frames, "gas_ambient": float(scene.gas_domains[0].ambient) if scene.gas_domains else 0.0,
     }  # fmt: skip
@@ -565,7 +564,7 @@ def strap_arch(tl: Timeline, x: float, half_width: float = 0.55, clearance: floa
     return [(x, float(y), float(zz)) for y, zz in zip(ys, z, strict=True)]
 
 
-def pilot_scene(shot: Shot, a: dict, workdir: Path, device: str | None = None):
+def pilot_scene(shot: Shot, a: dict, workdir: Path):
     """Pass-2 scene, its timeline and the dressing summary."""
     from ..cloth.describe import parse_outfit
     from ..cloth.outfit import dress
@@ -576,7 +575,7 @@ def pilot_scene(shot: Shot, a: dict, workdir: Path, device: str | None = None):
     workdir.mkdir(parents=True, exist_ok=True)
     usd = workdir / "pilot_shot.usda"
     write_body_shot(usd, tl, points, tris)
-    s = Scene(settings=Settings(fps=FPS, device=device))
+    s = Scene(settings=Settings(fps=FPS))
     s.add(MeshCollider("pilot", source=str(usd), friction=0.6))
     o, _ = parse_outfit("a fitted long-sleeved shirt with a stand collar, high-rise trousers and a leather belt "
                         "with a brass buckle and a pouch", "suit")  # fmt: skip
@@ -609,7 +608,7 @@ def pilot_scene(shot: Shot, a: dict, workdir: Path, device: str | None = None):
     return s, tl, hold, {**summary, "restraints": straps}
 
 
-def run_pilot(shot: Shot, a: dict, workdir: Path, device: str | None = None, log=print, first: float = -0.25,
+def run_pilot(shot: Shot, a: dict, workdir: Path, log=print, first: float = -0.25,
               budget_minutes: float = 30.0):
     """Run pass 2. Returns (scene, timeline, hold, dressing summary, frames dict, checks data).
 
@@ -617,7 +616,7 @@ def run_pilot(shot: Shot, a: dict, workdir: Path, device: str | None = None, log
     """
     from ..core.simulation import Simulation
 
-    scene, tl, hold, summary = pilot_scene(shot, a, workdir, device)
+    scene, tl, hold, summary = pilot_scene(shot, a, workdir)
     sim = Simulation(scene)
     cloth = sim.solvers["cloth"]
     t_end = hold + tl.end
@@ -823,18 +822,18 @@ def write_shot(out: Path, shot: Shot, a: dict, tl: Timeline | None, frames: dict
     (out / "report.json").write_text(json.dumps(report, indent=1), encoding="utf-8")
 
 
-def run(out: Path, shot: Shot, device: str | None = None, cloth: bool = True, log=print,
+def run(out: Path, shot: Shot, cloth: bool = True, log=print,
         pass2_minutes: float = 30.0) -> tuple[bool, list]:
     t0 = time.time()
     log(f"pass 1: hull and cryo liquid ({shot.seconds:g} s)")
-    a = run_hull(shot, device, log, gas_dir=out / "gas" if shot.pyro else None)
+    a = run_hull(shot, log, gas_dir=out / "gas" if shot.pyro else None)
     checks = check_hull(shot, a)
     info = {"device": a["device"], "particles": a["particles"], "pass1_seconds": round(time.time() - t0, 1)}
     tl = frames = tri = kinds = None
     if cloth:
         t1 = time.time()
         log("pass 2: pilot, suit and straps")
-        scene, tl, hold, summary, frames, tri, kinds, data = run_pilot(shot, a, out / "work", device, log,
+        scene, tl, hold, summary, frames, tri, kinds, data = run_pilot(shot, a, out / "work", log,
                                                                          budget_minutes=pass2_minutes)
         checks += check_pilot(a, tl, frames, kinds, data)
         info.update({"pass2_seconds": round(time.time() - t1, 1), "hold": hold, "setup": tl.shot0,
@@ -847,7 +846,6 @@ def run(out: Path, shot: Shot, device: str | None = None, cloth: bool = True, lo
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default="pod_crash_shot")
-    ap.add_argument("--device", default=None)
     ap.add_argument("--seconds", type=float, default=Shot.seconds)
     ap.add_argument("--spacing", type=float, default=Shot.spacing, help="liquid particle spacing [m]")
     ap.add_argument("--resolution", type=float, default=Shot.resolution, help="suit mesh size [m]")
@@ -856,7 +854,7 @@ def main(argv=None) -> int:
     ap.add_argument("--pass2-minutes", type=float, default=30.0, help="stop pass 2 after this long")
     a = ap.parse_args(argv)
     shot = Shot(seconds=a.seconds, spacing=a.spacing, resolution=a.resolution, pyro=not a.no_pyro)
-    ok, checks = run(Path(a.out), shot, a.device, cloth=not a.no_cloth, pass2_minutes=a.pass2_minutes)
+    ok, checks = run(Path(a.out), shot, cloth=not a.no_cloth, pass2_minutes=a.pass2_minutes)
     for name, passed, detail in checks:
         print(f"  [{'PASS' if passed else 'FAIL'}] {name}: {detail}")
     print("GATE PASSED" if ok else "GATE FAILED")

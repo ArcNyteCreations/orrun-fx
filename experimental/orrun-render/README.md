@@ -5,7 +5,7 @@
 > for the FR1 core, `FilmRenderer` for film mode (both with hair and posed bodies), `render_picture` for the app) is the
 > renderer. Warp's pictures of the test scenes are frozen in `tests/data/warp_ref` (`tests/warp_ref.py`) and the
 > Slang renderer is checked against them with the same seed. Sections below that describe Warp kernels are
-> history: the Slang shaders in `src/orrunrender/slang/` follow them line for line. Simulations still use Warp.
+> history: the Slang shaders in `src/orrunrender/slang/` follow them line for line. The simulations run on Slang too.
 
 Our own path tracer for **Gaussian splats and polygon meshes in one scene**, first written in NVIDIA Warp.
 The goal is to beat Blender Cycles on the shots our film depends on: splat skin close-ups (Cycles renders

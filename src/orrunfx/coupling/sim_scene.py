@@ -60,7 +60,7 @@ def handovers(scene) -> int:
 
 
 def _size(batch) -> float:
-    f = np.asarray(batch.force.numpy(), np.float64).reshape(-1, 3)
+    f = np.asarray(batch.force, np.float64).reshape(-1, 3)
     return float(np.sqrt((f**2).sum(1)).sum())
 
 

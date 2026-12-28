@@ -23,7 +23,8 @@ def test_every_node_type_is_in_the_menu_once():
     listed = Counter(k for _, subs in M.MENU for _, kinds in subs for k in kinds.split())
     assert not [k for k, n in listed.items() if n > 1]
     made = {"__subnet__", *(f"__zone_{z}__" for z in Z.KINDS)}
-    assert set(listed) == set(NODE_TYPES) | made
+    kinds = {t for t in NODE_TYPES if not t.startswith("asset.")}  # (assets other tests made stay known to this process)
+    assert set(listed) == kinds | made
     assert set(M.ALIASES) <= set(NODE_TYPES)
 
 
@@ -33,7 +34,7 @@ def _hits(m, text: str) -> list[str]:
 
 
 @pytest.mark.parametrize("typed, first", [("scatter obj", "Scatter Objects"), ("climate", "Climate"), ("mountain", "Point Noise"), ("cube", "Box"),
-                                          ("box", "Box"), ("curve to mesh", "Curve to Tube"), ("wrangle", "Point Code"), ("math", "Math")])  # fmt: skip
+                                          ("box", "Box"), ("curve to mesh", "Curve to Mesh"), ("wrangle", "Point Code"), ("math", "Math")])  # fmt: skip
 def test_a_search_puts_the_node_meant_first(app, typed, first):
     from orrunfx.app.node_editor import NodeView
 

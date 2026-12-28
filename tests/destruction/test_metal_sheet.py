@@ -4,31 +4,11 @@
 import numpy as np
 import pytest
 
+from orrunfx.core import checkpoint
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.core.simulation import Simulation
-from orrunfx.destruction.crumple import CrumpleSheets, plate_mesh, sheet_material
 from orrunfx.scene.scene import MetalSheet, RigidBox, Scene
-from orrunfx.solvers.metal_shell import check_sheet, sheet_mesh, welded_edges
-
-
-def test_cantilever_sags_like_a_plate():
-    """A steel strip clamped at one end sags under its own weight as plate theory says (within 60 %)."""
-    L, W, t = 0.5, 0.1, 0.002
-    v, f = plate_mesh(L, W, 0.05)
-    v[:, 0] += L / 2
-    mat = sheet_material("sheet_steel")
-    welds = np.nonzero(v[:, 0] <= 0.051)[0]
-    s = CrumpleSheets([{"name": "s", "vertices": v, "faces": f, "thickness": t, "material": mat, "welds": welds}],
-                      "cpu", -10.0, (0, 0, -9.81), iterations=16)
-    dt = 1.0 / (24 * 192)
-    for _ in range(192 * 12):
-        s.step(dt)
-    tip = -s.positions("s")[:, 2].min()
-    D = mat.youngs * t ** 3 / (12 * (1 - mat.poisson ** 2))
-    q = mat.density * t * 9.81
-    theory = q * L ** 4 / (8 * D)
-    assert 0.6 * theory < tip < 1.6 * theory
-    assert s.dent("s")["max_fold"] == 0.0  # its own weight never yields steel
+from orrunfx.solvers.metal_shell import check_sheet, fineness, sheet_mesh, welded_edges
 
 
 def test_welded_edges_and_mesh():
@@ -60,11 +40,12 @@ def _ram(speed, weld_strength=0.0, seconds=0.5, z=0.8, density=7800.0):
 
 
 @pytest.mark.usefixtures("vulkan")
+@pytest.mark.slow
 def test_hit_dents_the_plate_and_the_plate_stops_the_ram():
     sim = _ram(6.0)
     metal, rigid = sim.solvers["metal"], sim.solvers["rigid"]
     dent = metal.stats()["sheets"]["plate"]
-    assert dent["max_fold"] > 0.05 and dent["out_of_plane"] > 0.02  # bent for good
+    assert dent["max_fold"] > 0.05 and 0.01 < dent["out_of_plane"] < 0.03  # bent for good, by the 2 cm its energy pays for
     assert dent["bend_energy"] > 1.0
     z = rigid.body_transforms()[0, 2]
     assert 0.3 < z < 0.75  # stopped in the dent, not through the plate and not bounced off over it
@@ -78,9 +59,11 @@ def test_soft_touch_leaves_no_dent():
     sim = _ram(0.0, seconds=0.4, z=0.6 + 0.08 + 0.002, density=1000.0)
     dent = sim.solvers["metal"].stats()["sheets"]["plate"]
     assert dent["max_fold"] < 1e-3
+    assert sim.solvers["rigid"].body_transforms()[0, 2] > 0.6 + 0.07  # and it stays on top
 
 
 @pytest.mark.usefixtures("vulkan")
+@pytest.mark.slow
 def test_weak_welds_tear():
     sim = _ram(8.0, weld_strength=2.0e3, seconds=0.4)
     assert sim.solvers["metal"].stats()["welds_broken"] > 0
@@ -124,6 +107,7 @@ def test_dent_makes_a_crumple_sound(tmp_path):
 
 
 @pytest.mark.usefixtures("vulkan")
+@pytest.mark.slow
 def test_a_still_plate_sleeps_and_a_falling_block_wakes_it_before_it_lands():
     """docs/SPARSE_SOLVERS.md: once every sheet is still the metal solver stops stepping; a block falling from
     far above leaves it asleep until it comes near, then the plate is awake to take the hit."""
@@ -135,10 +119,52 @@ def test_a_still_plate_sleeps_and_a_falling_block_wakes_it_before_it_lands():
     sim.step(16)
     assert metal.asleep, "the block 4 m up does not keep the plate awake"
     awake = Simulation(Scene.from_dict({**s.to_dict(), "settings": {**s.to_dict()["settings"], "sleep": False}}))
-    sim.step(14)  # the block lands at about 0.95 s
-    awake.step(30)
+    sim.step(7)  # the block has just landed and turned round. Its flight after that magnifies rounding: 0.03 mm in the
+    awake.step(23)  # start height moves it 0.6 mm here and 27 mm seven frames later, asleep or not
     assert metal.frames_asleep > 0
     np.testing.assert_allclose(sim.solvers["rigid"].body_transforms()[0, :3],
-                               awake.solvers["rigid"].body_transforms()[0, :3], atol=0.01)
+                               awake.solvers["rigid"].body_transforms()[0, :3], atol=0.002)
     assert metal.stats()["sheets"]["plate"]["max_fold"] == pytest.approx(
         awake.solvers["metal"].stats()["sheets"]["plate"]["max_fold"], rel=0.2, abs=1e-3)
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_block_resting_beside_a_sheet_stays_where_it_is():
+    """The floor holds the block up once, in its own solver, not again in the sheets'."""
+    s = Scene()
+    s.metal_sheets.append(MetalSheet("plate", position=(0, 0, 0.0025), size=(0.3, 0.3), thickness=0.003, resolution=0.05, welded="none"))
+    s.rigid_boxes.append(RigidBox("block", (0.26, 0, 0.1), (0.1, 0.1, 0.1), density=700.0))
+    sim = Simulation(s)
+    high = []
+    for _ in range(12):
+        sim.step(1)
+        high.append(sim.solvers["rigid"].body_transforms()[0, 2])
+    assert np.abs(np.array(high) - 0.1).max() < 0.002
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_shot_resumes_after_a_body_has_come_near():
+    s = Scene()
+    s.metal_sheets.append(MetalSheet("plate", position=(0, 0, 1), size=(0.4, 0.4), thickness=0.002, resolution=0.05))
+    s.rigid_boxes.append(RigidBox("ram", (0, 0, 1.5), (0.08, 0.08, 0.08), density=7800.0, velocity=(0, 0, -5.0)))
+    one, two = Simulation(s), Simulation(s)
+    one.step(1)
+    assert not one.solvers["metal"]._pieces  # still far away
+    one.step(3)
+    assert one.solvers["metal"]._pieces
+    saved = checkpoint.snapshot(one)
+    two.step(1)  # (as resuming does)
+    checkpoint.restore(two, *saved)
+    one.step(2)
+    two.step(2)
+    assert np.array_equal(one.solvers["metal"].positions("plate"), two.solvers["metal"].positions("plate"))
+    assert one.solvers["metal"].dent("plate")["max_fold"] > 0.02
+    assert np.array_equal(one.solvers["rigid"].body_transforms(), two.solvers["rigid"].body_transforms())
+
+
+def test_a_large_sheet_that_can_tear_is_as_fine_as_there_is_room_for():
+    m = MetalSheet("wall", size=(2.5, 2.5), resolution=0.05, tear=1.0)
+    check_sheet(m)
+    assert 0.0125 <= fineness(m) < 0.0135
+    with pytest.raises(ValueError, match="vertices"):
+        check_sheet(MetalSheet("wall", size=(2.5, 2.5), resolution=0.05, tear=1.0, tear_size=0.01))

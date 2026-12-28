@@ -48,8 +48,7 @@ calls = st.one_of(
 @given(data=st.data())
 def test_mcp_server_survives_anything(data):
     engine = Engine()
-    engine.set_settings(device="cpu")
-    engine.new_scene("fluid_tank_gate", spacing=0.1, device="cpu")
+    engine.new_scene("fluid_tank_gate", spacing=0.1)
     server = create_server(engine)
 
     async def run():

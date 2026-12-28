@@ -221,11 +221,8 @@ def test_saved_state_comes_from_the_scene(stage, app, tmp_path):
     was = w.stage.saved_label.accessibleName()
     assert was == ("not saved" if w.unsaved() else ""), "a new scene has nothing to lose"
     w._save_to(str(tmp_path / "shot.orrun"))
-    QTest.qWait(500)
-    app.processEvents()
-    w._stage_sync()
-    assert w.stage.saved_label.accessibleName() == "saved"
     word = lambda: (w._stage_sync(), w.stage.saved_label.accessibleName())[1]  # noqa: E731
+    wait_until(lambda: word() == "saved", 60, pump=app.processEvents, what=word)
     w.engine.set_settings(gravity=[0.0, 0.0, -1.0])
     assert word() == "not saved"
     w.engine.undo()

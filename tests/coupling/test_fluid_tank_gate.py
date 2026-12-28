@@ -5,7 +5,6 @@ import asyncio
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.gate import check, run_gate
 
@@ -15,7 +14,7 @@ pytestmark = pytest.mark.slow
 @pytest.fixture(scope="module")
 def gate_run(tmp_path_factory):
     usd = tmp_path_factory.mktemp("cache") / "gate.usda"
-    engine, stats, _ = asyncio.run(run_gate(seconds=3.0, device="cpu", usd=str(usd)))
+    engine, stats, _ = asyncio.run(run_gate(seconds=3.0, usd=str(usd)))
     return engine, stats, usd
 
 
@@ -34,18 +33,14 @@ def test_cache_written(gate_run):
     assert text.startswith("#usda 1.0") and 'def Points "water"' in text
 
 
-DEVICES = ["cpu"] + (["cuda:0"] if wp.is_cuda_available() else [])
-
-
 @pytest.mark.usefixtures("vulkan")
-@pytest.mark.parametrize("device", DEVICES)
-def test_repeatable(device):
+def test_repeatable():
     from orrunfx.core.commands import Engine
 
     runs = []
     for _ in range(2):
         e = Engine()
-        e.new_scene("fluid_tank_gate", spacing=0.05, device=device)
+        e.new_scene("fluid_tank_gate", spacing=0.05)
         e.set_settings(repeatable=True)
         e.step(24)
         runs.append((e.sim.solvers["liquid"].positions(), e.sim.solvers["rigid"].body_transforms()))

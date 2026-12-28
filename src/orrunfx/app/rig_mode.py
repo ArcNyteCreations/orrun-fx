@@ -197,6 +197,7 @@ class RigMode(QObject, BoneTools):
         self.drag = None
         self.hover = None
         self.bone_placing, self.bone_head, self.stroke, self.bone_drag = False, None, None, None
+        self.bone_wanted, self.bone_single, self.bone_why = False, False, ""
         if self.overlay is not None:
             self.overlay.hide()
         self._note(False)
@@ -386,7 +387,10 @@ class RigMode(QObject, BoneTools):
         """What stands between this model and its first joint; it stays in the box until that is done."""
         ops, parts = self.win.ops, self.parts_there()
         if self.bone_placing:
-            return "Drag along the parts for a bone in each, or click where one bone starts and then where it ends (Esc: stop)"
+            head = f"{self.bone_why}. " if self.bone_why else ""
+            if self.bone_head is not None:
+                return f"{head}Now click where the bone ends (Esc: stop)"
+            return f"{head}Drag along the parts for a bone in each, or click where one bone starts and then where it ends (Esc: stop)"
         if self.placing:
             return f"Now click the edge, pin or face {self.win.ops.label(self.parts[0])} turns on (Esc: stop)"
         if len(parts) == 1:
@@ -573,6 +577,8 @@ class RigMode(QObject, BoneTools):
         if name == "rig_add" and isinstance(result, dict) and self._entering:
             self._entering = False
             self.rig_node, self.pose_node = result.get("rig"), result.get("pose")
+            if self.bone_wanted and self.active:
+                (self.add_single_bone if self.bone_single else self.start_bone)()
         if name == "rig_joint" and isinstance(result, dict):
             j = result.get("joint") or {}
             self.joint = j.get("id", self.joint)
@@ -589,7 +595,7 @@ class RigMode(QObject, BoneTools):
             made = result.get("chain") or result.get("bones") or []
             if made:
                 self.bone, self.joint = made[-1], None
-            self._say_bound(result.get("bound") or {}, f"{len(result.get('bones') or [])} bones")
+            self._say_bound(result.get("bound") or {}, "1 bone" if len(result.get("bones") or []) == 1 else f"{len(result.get('bones') or [])} bones")
         if name == "rig_bind_auto" and isinstance(result, dict):
             self._say_bound(result.get("bound") or {}, "")
         if name == "rig_key" and isinstance(result, dict) and self.active:
@@ -619,7 +625,7 @@ class RigMode(QObject, BoneTools):
             self.win.notice(f"{text}{names if len(bound) < 5 else f'{len(bound)} parts'} now {'move' if len(bound) > 1 else 'moves'} with "
                             f"{'them' if len(set(v['bone'] for v in bound.values())) > 1 else next(iter(bound.values()))['bone']}", 7000)
         elif made:
-            self.win.notice(f"{made} that carry nothing: the parts there already move with a joint or a bone. Remove that first (click it, X), "
+            self.win.notice(f"{made} made, holding nothing yet: the parts there already move with a joint or a bone. Remove that first (click it, X), "
                             "or pick a bone and click its parts in Weights (3)", 9000)
         else:
             self.win.notice("Every part has its bone already. To change one: pick a bone, then click the part", 6000)

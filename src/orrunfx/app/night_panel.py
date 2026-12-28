@@ -32,7 +32,7 @@ from ..look import MOON_SURFACES, STAR_CATALOGS
 from .widgets import PropPanel, pick_colour
 
 SURFACES = dict(zip(MOON_SURFACES, ("Our Moon (NASA)", "Cratered", "Smooth", "Banded", "Ice", "Lava"), strict=True))
-CATALOGS = dict(zip(STAR_CATALOGS, ("Invented", "Earth's real stars"), strict=True))
+CATALOGS = dict(zip(STAR_CATALOGS, ("Procedural", "Earth's real stars"), strict=True))
 
 # (key, label, step, decimals, suffix, tip); the limits are the command's own
 MOON_FIELDS = (

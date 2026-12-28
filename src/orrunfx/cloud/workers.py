@@ -3,7 +3,7 @@
 
 A rented pod is a container: ``os.cpu_count()`` reports the host's cores (often 32 or more) and
 ``/proc/meminfo`` the host's RAM, while the container's cgroup allows far less. Sizing workers by the host
-gave 8 workers on every pod, each with its own CUDA context and large sims; the container ran out of memory
+gave 8 workers on every pod, each with its own device and large sims; the container ran out of memory
 and the kernel killed a worker at random ("node down: Not properly terminated", issue 140).
 
 Usage::
@@ -23,7 +23,7 @@ from pathlib import Path
 
 CGROUP = Path("/sys/fs/cgroup")
 GB = 1024**3
-DEFAULT_GB_PER_WORKER = 5.0  # a CUDA context plus the biggest gate sims; raise it if kills continue
+DEFAULT_GB_PER_WORKER = 5.0  # a device plus the biggest gate sims; raise it if kills continue
 _UNLIMITED = 1 << 60
 
 

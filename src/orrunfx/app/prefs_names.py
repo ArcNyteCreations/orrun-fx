@@ -163,9 +163,6 @@ NAMES: dict[str, str] = {
     "setting.save.versions": "Save Versions",
     "setting.save.recent_count": "Recent Files",
     "setting.save.auto_save_prefs": "Auto-Save Preferences",
-    "setting.system.device": "Compute Device",
-    "choice.system.device.auto": "Automatic (Best GPU)",
-    "choice.system.device.cpu": "CPU",
     "setting.system.threads": "CPU Threads",
     "setting.system.undo_steps": "Undo Steps",
     "setting.system.undo_memory_mb": "Undo Memory Limit",
@@ -255,7 +252,6 @@ TIPS: dict[str, str] = {
     "setting.save.versions": "Keep this many older copies (scene.orrun1, scene.orrun2…) each time you save",
     "setting.save.recent_count": "How many scenes the start screen remembers",
     "setting.save.auto_save_prefs": "Save preferences as soon as one changes",
-    "setting.system.device": "Where simulations run; a change applies when the simulation next resets",
     "setting.system.threads": "CPU threads for maths libraries and background jobs (0 = all cores)",
     "setting.system.undo_steps": "How many steps Undo can go back",
     "setting.system.undo_memory_mb": "Most memory the undo history may use; the oldest steps go first (0 = no limit)",
@@ -266,8 +262,6 @@ def label(name_id: str) -> str:
     """The name for an id (falls back to the id itself, which the name test catches)."""
     if name_id in NAMES:
         return NAMES[name_id]
-    if name_id.startswith("choice.system.device.cuda"):
-        return "GPU " + name_id.rsplit(".", 1)[-1]  # GPUs are found at run time: "GPU cuda:0"
     if name_id.startswith("choice.viewport.matcap."):
         return name_id.split(".", 3)[3]  # matcap names are their own labels (matcap.py)
     return name_id

@@ -14,6 +14,7 @@ from typing import Any
 
 from . import nets as N
 from . import nodegraph as G
+from . import validate as V
 from . import zones as Z
 
 ZONE_COMMANDS = ("create_zone", "describe_zone", "bake_node", "clear_node_bake")
@@ -55,7 +56,7 @@ class ZoneCommands:
         end. In expressions inside it, I is the pass. ``net``: the subnet it goes in (default: the top level)."""
         if kind not in Z.KINDS:
             raise _err()(f"kind is one of {', '.join(Z.KINDS)}; got {kind!r}")
-        if pos is not None and (not isinstance(pos, list) or len(pos) != 2):
+        if pos is not None and (not isinstance(pos, list) or len(pos) != 2 or not all(V.is_number(v) for v in pos)):
             raise _err()("pos is [x, y]")
         data = _graph(self)
         if net is not None and net not in N.nets(data):

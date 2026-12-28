@@ -15,7 +15,7 @@ Groups are named subsets of points, vertices or prims, stored as boolean masks, 
 node can work on part of the geometry.
 
 Attributes are NumPy arrays (one row per element), so nodes run vectorised on the CPU and
-hand the same buffers to Warp kernels on the GPU without copying layouts. Attribute types:
+hand the same buffers to the graphics card without copying layouts. Attribute types:
 
 =========  =========================  ==========================
 type       NumPy array                example
@@ -51,8 +51,8 @@ GROUP_CLASSES = ("point", "vertex", "prim")
 TYPES = ("float", "int", "string")
 NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 MAX_ELEMENTS = 50_000_000  # a guard against a typo asking for a billion points
-# nodes that write their output span by span into spill (core/spill.py), e.g. Scatter v2, may go up to Warp's
-# per-array cap: past RAM their arrays live on disk, and too much for RAM and disk fails cleanly there
+# nodes that write their output span by span into spill (core/spill.py), e.g. Scatter v2, may go up to the
+# most a 32-bit index names: past RAM their arrays live on disk, and too much for RAM and disk fails cleanly there
 MAX_SPILL_ELEMENTS = 2**31 - 1
 CLASS_LABELS = {"point": "Points", "vertex": "Vertices", "prim": "Primitives", "detail": "Detail"}
 

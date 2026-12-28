@@ -5,14 +5,11 @@ import time
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.hair.solver import FibreParams, FibreSolver
 from orrunfx.hair.strands import Strands
 
 pytestmark = pytest.mark.usefixtures("vulkan")
-
-wp.config.quiet = True
 
 
 def tuft(S: int = 64, n: int = 12, length: float = 0.05) -> Strands:
@@ -53,7 +50,6 @@ def test_a_resting_groom_sleeps_where_it_rests_and_costs_less():
         t0 = time.perf_counter()
         for _ in range(12):
             s.step(1 / 24)
-        wp.synchronize()
         return time.perf_counter() - t0
 
     asleep, awake = t(a), t(b)

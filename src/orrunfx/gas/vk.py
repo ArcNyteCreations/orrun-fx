@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The gas engine on the sims' Vulkan device (``simkit/shaders/gas.slang``): a fixed chain of steps (``VkGasSolver.step``),
-which the gas nodes (core/gas_nodes.py) also run one at a time. docs/PYRO.md describes the methods. No Warp in here.
+which the gas nodes (core/gas_nodes.py) also run one at a time. docs/PYRO.md describes the methods.
 
 Tile bookkeeping is the shared host code (``gas.tiles``). A step is planned on the host as a list of dispatches,
 each with its own argument record in an arena, recorded into one command buffer and submitted. The host reads
@@ -1583,10 +1583,10 @@ class VkBurning:
             self.sets.pop(source, None)
             return
         old = self.sets.get(source)
-        burn = np.asarray(cols.burn.numpy(), np.float32).reshape(-1, 4)
-        planes = np.asarray(cols.planes.numpy(), np.float32).reshape(-1, 4)
-        prange = np.asarray(cols.plane_range.numpy(), np.int32).reshape(-1, 2)
-        poses = VkBoxes.pack(cols.transform.numpy(), np.zeros((cols.count, 3)), np.zeros((cols.count, 6)))
+        burn = np.asarray(cols.burn, np.float32).reshape(-1, 4)
+        planes = np.asarray(cols.planes, np.float32).reshape(-1, 4)
+        prange = np.asarray(cols.plane_range, np.int32).reshape(-1, 2)
+        poses = VkBoxes.pack(cols.transform, np.zeros((cols.count, 3)), np.zeros((cols.count, 6)))
         if old is not None and len(old.alight) == cols.count:
             old.burn, old.planes, old.prange, old.poses = burn, planes, prange, poses
             return

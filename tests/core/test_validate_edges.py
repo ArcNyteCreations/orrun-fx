@@ -57,11 +57,6 @@ def test_check_choice_name_int_device_messages():
     for bad in (-1, 6, True, 1.0, "1"):
         with pytest.raises(ValueError, match=r"n must be a whole number from 0 to 5"):
             V.check_int(bad, "n", 0, 5)
-    for ok in (None, "cpu", "cuda", "cuda:0", "cuda:12"):
-        assert V.check_device(ok) == ok
-    for bad in ("gpu", "cuda:", "cuda:123", "CPU", " cpu", 0):
-        with pytest.raises(ValueError, match="device must be 'cpu', 'cuda', 'cuda:N' or null"):
-            V.check_device(bad)
 
 
 def test_check_box_checks_both_corners_and_every_axis():

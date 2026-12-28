@@ -1,16 +1,17 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""simkit rand.slang / noise.slang against Warp's own wp.rand_init / randf / noise / curlnoise (the forms the
-sims use: gas.slang, destruction/debris)."""
+"""simkit rand.slang / noise.slang against kept values (tests/data/simkit/rand_noise.npz), from NVIDIA Warp 1.20.1, whose
+random numbers and noise these are: a shot must draw the same smoke and sparks from one version to the next."""
 
 import struct
+from pathlib import Path
 
 import numpy as np
 import pytest
 
 spy = pytest.importorskip("slangpy")
-wp = pytest.importorskip("warp")
 
-N = 4096
+KEPT = np.load(Path(__file__).parents[1] / "data" / "simkit" / "rand_noise.npz")
+N = len(KEPT["pts"])
 SRC = r"""
 import rand;
 import noise;
@@ -44,9 +45,7 @@ def results():
         dev = device.sim_device()
     except RuntimeError as e:
         pytest.skip(str(e))
-    rng = np.random.default_rng(1)
-    pts = (rng.normal(0, 4.0, (N, 4))).astype(np.float32)
-    pts[:16] = np.floor(pts[:16])  # lattice points: d = 0 exactly
+    pts = KEPT["pts"]  # the first 16 are lattice points: d = 0 exactly
     use = spy.BufferUsage.shader_resource | spy.BufferUsage.unordered_access
     bu = dev.create_buffer(size=8 * N, usage=use)
     bf = dev.create_buffer(size=8 * N, usage=use)
@@ -64,53 +63,14 @@ def results():
          "noise": bn.to_numpy().view(np.float32), "curl": bc.to_numpy().view(np.float32).reshape(N, 3)}
     rp.close()
 
-    @wp.kernel
-    def ref(pts: wp.array(dtype=wp.vec4), u: wp.array2d(dtype=wp.uint32), f: wp.array2d(dtype=float),
-            nz: wp.array(dtype=float), curl: wp.array(dtype=wp.vec3), seed: int):
-        i = wp.tid()
-        st = wp.rand_init(seed, i)
-        u[i, 0] = st
-        st2 = wp.rand_init(seed, i)
-        u[i, 1] = wp.randu(st2)
-        f[i, 0] = wp.randf(st2)
-        f[i, 1] = wp.randf(st2, 0.25, 1.0)
-        s0 = wp.rand_init(seed)
-        nz[i] = wp.noise(s0, pts[i])
-        curl[i] = wp.curlnoise(s0, pts[i], wp.uint32(2), 2.0, 0.5)
-
-    wp.init()
-    out = {}
-    for d in ["cpu"] + (["cuda:0"] if wp.is_cuda_available() else []):
-        a = [wp.array(pts, dtype=wp.vec4, device=d), wp.zeros((N, 2), dtype=wp.uint32, device=d),
-             wp.zeros((N, 2), dtype=float, device=d), wp.zeros(N, dtype=float, device=d),
-             wp.zeros(N, dtype=wp.vec3, device=d)]
-        wp.launch(ref, dim=N, inputs=a + [1234], device=d)
-        out[d] = {"u": a[1].numpy(), "f": a[2].numpy(), "noise": a[3].numpy(), "curl": a[4].numpy()}
-    return s, out, dev.info.adapter_name
-
-
-def _ulp(a, b):
-    ia = a.astype(np.float32).view(np.int32).astype(np.int64)
-    ib = b.astype(np.float32).view(np.int32).astype(np.int64)
-    ia = np.where(ia < 0, -(ia & 0x7FFFFFFF), ia)
-    ib = np.where(ib < 0, -(ib & 0x7FFFFFFF), ib)
-    return np.abs(ia - ib)
+    return s
 
 
 def test_rand_bit_exact(results):
-    s, ref, _ = results
-    for d, r in ref.items():
-        assert np.array_equal(s["u"], r["u"]), d
-        assert np.array_equal(s["f"], r["f"]), d
+    assert np.array_equal(results["u"], KEPT["u"])
+    assert np.array_equal(results["f"], KEPT["f"])
 
 
 def test_noise_and_curlnoise_close(results):
-    s, ref, adapter = results
-    for d, r in ref.items():
-        n_ulp = _ulp(s["noise"], r["noise"])
-        scale = np.abs(r["curl"]).max()
-        c_err = np.abs(s["curl"] - r["curl"]).max() / scale
-        print(f"{adapter} vs warp {d}: noise max {n_ulp.max()} ulp (abs {np.abs(s['noise'] - r['noise']).max():.2e}),"
-              f" curl rel {c_err:.2e}")
-        assert np.abs(s["noise"] - r["noise"]).max() <= 1e-5
-        assert c_err <= 1e-5
+    assert np.abs(results["noise"] - KEPT["noise"]).max() <= 1e-5
+    assert np.abs(results["curl"] - KEPT["curl"]).max() / np.abs(KEPT["curl"]).max() <= 1e-5

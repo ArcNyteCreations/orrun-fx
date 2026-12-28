@@ -30,7 +30,7 @@ def window(app, undrawn_water):
     w = MainWindow(end_frame=12)
     w.resize(1600, 900)
     w.show()
-    w.load_preset("fluid_tank_gate", spacing=0.06, device="cpu")
+    w.load_preset("fluid_tank_gate", spacing=0.06)
     wait(app, lambda: w.engine.sim is not None and not w.busy and 0 in w.frames)
     yield w
     w.close()
@@ -48,11 +48,11 @@ def test_menu_bar_has_every_blender_menu_and_they_tear_off(app):
     w = MainWindow(end_frame=12)
     try:
         titles = [b.text() for b in w.top_menus]
-        assert titles[:8] == ["File", "Edit", "Add", "Object", "Select", "View", "Simulate", "Render"]
-        assert titles[8:] == ["Window", "Help"]
+        assert titles[:9] == ["File", "Edit", "Add", "Object", "Select", "View", "Playback", "Simulate", "Render"]
+        assert titles[9:] == ["Window", "Help"]
         assert "New from Template" in menu_texts(top(w, "File"))  # templates moved under File, as in Blender
         assert all(b.menu().isTearOffEnabled() for b in w.top_menus)
-        assert "Jump to Start" in menu_texts(top(w, "Simulate"))  # not shadowed by the Start Screen action
+        assert "Jump to Start" in menu_texts(top(w, "Playback"))  # not shadowed by the Start Screen action
         assert w.act_start.text() == "Jump to Start" and w.act_start_screen.text() == "Start Screen"
         assert "Start Screen" in menu_texts(top(w, "Help"))
         assert {"Render Image", "Render Animation", "Render Settings", "Stop Render", "Save Viewport Image…", "Render Flipbook…"} <= set(menu_texts(top(w, "Render")))

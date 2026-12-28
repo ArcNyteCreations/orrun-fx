@@ -281,7 +281,7 @@ def _bar_joint(tags: dict, prefix: str, by_name: dict, a: str, b: str):
 
 def _sheet(name: str, tag: dict, pf: FieldModel, V: np.ndarray, cell: float, ext: np.ndarray):
     """A metal shell from a thin part's mid-surface, or None if its material cannot bend as a sheet."""
-    from ..destruction.crumple import SHEETS
+    from ..destruction.sheets import SHEETS
     from ..scene.scene import MetalSheet
 
     if tag["material"] not in SHEETS:

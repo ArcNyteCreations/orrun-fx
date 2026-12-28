@@ -36,7 +36,7 @@ def _check_resume(make, before: int, after: int) -> None:
 def _preset(name: str):
     def make():
         e = Engine()
-        e.new_scene(name, device="cpu", **({"spacing": 0.1} if name == "fluid_tank_gate" else {}))
+        e.new_scene(name, **({"spacing": 0.1} if name == "fluid_tank_gate" else {}))
         e.build()
         return e.sim
     return make
@@ -52,7 +52,7 @@ def test_presets_resume_bit_identical(name):
 def test_gas_with_rigid_bodies_resumes_bit_identical():
     """Gas tiles grow between frames: the restored sim takes the saved tile layout, not its own."""
     def make():
-        sc = Scene(settings=Settings(device="cpu"), tank=Tank((-0.4, -0.4, 0.0), (0.4, 0.4, 0.02)))
+        sc = Scene(settings=Settings(), tank=Tank((-0.4, -0.4, 0.0), (0.4, 0.4, 0.02)))
         sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.6), voxel_size=0.05, closed=(),
                          pad=1, max_tiles=256))  # open sides: a wider pad wakes far more still air (minutes)
         sc.add(GasSource("jet", center=(0.0, 0.0, 0.15), size=(0.15, 0.15, 0.15), velocity=(0.0, 0.0, 12.0),
@@ -74,7 +74,7 @@ def test_gas_with_rigid_bodies_resumes_bit_identical():
 def test_sleeping_pile_resumes_with_its_sleep_state():
     """Checkpointed while asleep and woken after: sleep counters, islands and kinematic flags come back."""
     def make():
-        s = Scene(settings=Settings(device="cpu", sleep=True), tank=Tank((-1, -1, 0), (1, 1, 6)))
+        s = Scene(settings=Settings(sleep=True), tank=Tank((-1, -1, 0), (1, 1, 6)))
         for k in range(4):
             s.rigid_boxes.append(RigidBox(f"b{k}", (-0.5 + 0.33 * k, 0.0, 0.1 + 0.02 * k), (0.08, 0.08, 0.08),
                                           density=600.0))
@@ -146,7 +146,7 @@ def test_recovered_engine_carries_on_from_its_last_checkpoint(tmp_path, monkeypa
     monkeypatch.setattr(C, "CHECKPOINT_SECONDS", 0.0)  # a checkpoint with every frame
     auto = tmp_path / "autosave.json"
     e = Engine()
-    e.new_scene("fluid_tank_gate", spacing=0.1, device="cpu")
+    e.new_scene("fluid_tank_gate", spacing=0.1)
     e.enable_autosave(auto)
     e.start_recording()
     e.step(6)
@@ -156,7 +156,7 @@ def test_recovered_engine_carries_on_from_its_last_checkpoint(tmp_path, monkeypa
     r.step(1)  # builds, carries on from the checkpoint at frame 6
     assert r.resumed_from == 6 and r.sim.frame == 7
     r2 = Engine()  # the same run without stopping
-    r2.new_scene("fluid_tank_gate", spacing=0.1, device="cpu")
+    r2.new_scene("fluid_tank_gate", spacing=0.1)
     r2.start_recording()
     r2.step(7)
     np.testing.assert_array_equal(r.recorder.frames[-1]["points"], r2.recorder.frames[-1]["points"])

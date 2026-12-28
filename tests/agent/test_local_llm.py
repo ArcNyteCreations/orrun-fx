@@ -98,7 +98,7 @@ def test_code_mode_bench_runs_on_a_local_model(tmp_path):
     spec = importlib.util.spec_from_file_location("vision_eval", Path(__file__).with_name("vision_eval.py"))
     vision_eval = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(vision_eval)
-    script = ("set_settings(device='cpu')\ntranslate_object(name='heavy', offset=[0.33, 0.0, 0.0])\n"
+    script = ("translate_object(name='heavy', offset=[0.33, 0.0, 0.0])\n"
               "look(scene_image(view='front', width=300))\n'moved'")
     log = []
     m = LocalModel("http://x/v1", post=server([[("search_api", {"query": "move an object"})],

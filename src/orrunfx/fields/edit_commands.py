@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import json
+from itertools import permutations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +16,7 @@ import numpy as np
 
 from . import edit as ED
 from . import features as F
+from .settle import settled
 
 EDIT_COMMANDS = ("field_pick", "field_select", "field_features", "field_edit_op", "field_edit_ops", "field_edit_set",
                  "field_edit_repair", "field_edit_key", "field_edit_expand", "field_edit_collapse", "field_measure",
@@ -70,7 +72,34 @@ class FieldEditCommands:
         f = self.field(node, frame=float(frame))
         if f is None:
             raise _err(f"node {node!r} does not output a field (or cannot cook)")
-        return f
+        return settled(f)
+
+    def edit_step(self, node: str) -> str | None:
+        """The Field Edit node that holds what Edit mode does to ``node``: itself, or the one under its transform steps."""
+        g = self.scene.graph
+        while node in g["nodes"] and g["nodes"][node]["type"] == "field_transform":
+            node = next((lk["from"] for lk in g["links"] if lk["to"] == node and lk["in"] == "field"), "")
+        return node if g["nodes"].get(node, {}).get("type") == "field_edit" else None
+
+    def edit_scale(self, node: str, frame: float = 0.0) -> float:
+        """How much bigger ``node`` stands in the scene than its Field Edit node makes it."""
+        k = 1.0
+        while (got := self._under(node, frame)) is not None:
+            node, k = got[0], k * got[1][2]
+        return k
+
+    def _under(self, node: str, frame: float) -> tuple[str, tuple] | None:
+        """What a transform step carries, and (rotation, move, scale) of the step at a frame; None for any other node."""
+        g = self.scene.graph
+        if g["nodes"].get(node, {}).get("type") != "field_transform":
+            return None
+        src = next((lk["from"] for lk in g["links"] if lk["to"] == node and lk["in"] == "field"), None)
+        if src is None:
+            return None
+        from .settle import frame_of
+
+        f = self.field(node, frame=float(frame))
+        return None if f is None else (src, frame_of(f.nodes[f.root].get("transform")))
 
     def field_pick(self, node: str, origin: list, direction: list, mode: str = "face", frame: float = 0.0) -> dict:
         """The vertex, edge, face or part (``mode``) of ``node``'s field under the ray from ``origin`` along
@@ -169,7 +198,8 @@ class FieldEditCommands:
                                         feat.info["n1"])  # fmt: skip
                 row["inside_corner"] = inside
                 if inside:
-                    rad = _fillet_at(self.scene.graph, node, nm)
+                    rad = _fillet_at(self.scene.graph, self.edit_step(node) or node, nm)
+                    rad *= self.edit_scale(node, frame)
                     step = min(_extent_from_edge(r, feat, 0), _extent_from_edge(r, feat, 1))
                     row["fillet"] = rad
                     row["stress_kt"] = round(ED.stress_factor(step, rad), 3)
@@ -487,7 +517,13 @@ class FieldEditCommands:
         ``at`` inserts at that position (0 = first). Moving a face that an extrude or inset made changes that op's
         depth instead of adding one. An op that can't apply now is refused with the reason. ``target`` may be a
         list of names: one op each, all in one undo step (``ids`` in the result); on a cage the region ops (move,
-        rotate, scale, extrude, inset, bridge, merge, dissolve, slide, crease) take them as one op (``with``)."""
+        rotate, scale, extrude, inset, bridge, merge, dissolve, slide, crease) and on a field bevel take them as one
+        op (``with``). On a turned or scaled object the op goes in under its transform, and the values given here (meters
+        and world axes) are written in the object's own."""
+        return self._add_op(node, op, target, value, at, frame, "", options)
+
+    def _add_op(self, node: str, op: str, target, value, at, frame: float, into: str, options: dict) -> dict:
+        """``field_edit_op``; ``into``: the transform step ``node`` feeds, when the op goes in between."""
         from .model import FieldError
 
         if op == "merge" and at is not None and not isinstance(at, int):  # merge's ``at`` is where, not a position
@@ -502,6 +538,14 @@ class FieldEditCommands:
         extra = set(options) - allowed
         if extra:
             raise _err(f"unknown options {sorted(extra)}; ops take {sorted(allowed)}")
+        self._edit_node(node)
+        below = self._under(node, frame)
+        if below is not None:  # an object's transform stays outside its edits: the op goes in under it, in the shape's own axes
+            src, way = below
+            if op == "knife" and isinstance(options.get("path"), list):
+                options["path"] = _knife_ts(self._edit_field(node, frame), node, options["path"])
+            v, own = _own_axes(op, value, options, way)
+            return self._add_op(src, op, target, v, at, frame, node, own)
         g = self.scene.graph
         host = self._edit_node(node)
         f = self._edit_field(node, frame)
@@ -543,9 +587,7 @@ class FieldEditCommands:
             if value is not None:
                 new["value"] = value
             if feat.normal is not None or feat.kind != "part":
-                new["anchor"] = {"p": [round(float(v), 9) for v in feat.point]}
-                if feat.normal is not None:
-                    new["anchor"]["n"] = [round(float(v), 6) for v in feat.normal]
+                new["anchor"] = _anchor(feat)
             return new
 
         # the poly cage: a dry run says which shapes an op needs as cages; those get a cage op first (one undo step)
@@ -565,9 +607,11 @@ class FieldEditCommands:
             raise _err(f"{why}. {how}")
         promote: list[str] = []
         on_cage = all(r0.nodes.get(o, {}).get("kind") == "cage" or o in promote for o in owners)
-        if on_cage and op in REGION and len(targets) > 1 and len(owners) == 1:
+        if len(targets) > 1 and (on_cage and op in REGION and len(owners) == 1 or op == "bevel" and not on_cage):
             news = [made(targets[0], feats[0])]
             news[0]["with"] = targets[1:]
+            if op == "bevel":  # each edge can be found again by itself
+                news[0]["with_anchors"] = [_anchor(ft) for ft in feats[1:]]
         else:
             news = [made(t, ft) for t, ft in zip(targets, feats, strict=True)]
         cages = [{"op": "cage", "target": o} for o in promote]
@@ -577,9 +621,14 @@ class FieldEditCommands:
             nonlocal host
             if host is None:
                 host = gr.add_node("field_edit", gr.unique_id(f"{node}_edit", numbered=False), {})
-                from .commands import _insert_after
+                if into:  # only the object's own way: what else reads the shape stays as it was
+                    gr.disconnect(node, "field", into, "field")
+                    gr.connect(node, "field", host, "field")
+                    gr.connect(host, "field", into, "field")
+                else:
+                    from .commands import _insert_after
 
-                _insert_after(gr, node, host, "field")
+                    _insert_after(gr, node, host, "field")
             cur = ED.parse(gr.nodes[host]["params"].get("ops", "[]"))
             pos = len(cur) if at is None or at < 0 else min(int(at), len(cur))
             allnew = cages + news
@@ -644,6 +693,8 @@ class FieldEditCommands:
         i = self._index(ops, index)
         before = self._status(node, frame, i)
         op = {**copy.deepcopy(ops[i]), **changes}
+        if "with" in changes:
+            op.pop("with_anchors", None)
         if "value" in changes and (op.get("keys") or {}).get("value"):  # a keyed value: key it at this frame
             keys = [k for k in op["keys"]["value"] if k[0] != float(frame)] + [[float(frame), changes["value"]]]
             op["keys"] = {"value": sorted(keys, key=lambda k: k[0])}
@@ -699,16 +750,30 @@ class FieldEditCommands:
             if "p" not in a:
                 raise _err(f"op {i + 1} has no anchor (it was typed, not made in the viewport): set its target")
             up = self._upstream_field(node, frame, i)
-            try:
-                kind = F.kind_of(ops[i]["target"])
-                got = ED.nearest(up.recipe(), kind, np.asarray(a["p"], np.float64),
-                                 np.asarray(a["n"], np.float64) if a.get("n") else None)  # fmt: skip
-            except FieldError as e:
-                raise _err(str(e)) from None
-            if got is None:
+            r = up.recipe()
+            kind = F.kind_of(ops[i]["target"])
+
+            def again(name: str, a: dict):
+                """The feature itself while it is there, else the nearest one to where it was."""
+                try:
+                    if len(names) > 1:
+                        return F.resolve(r, name)
+                except FieldError:
+                    pass
+                try:
+                    return ED.nearest(r, kind, np.asarray(a["p"], np.float64), np.asarray(a["n"], np.float64) if a.get("n") else None)
+                except FieldError as e:
+                    raise _err(str(e)) from None
+
+            rest = ops[i].get("with_anchors") or []
+            names = [ops[i]["target"], *(ops[i].get("with") or [])[: len(rest)]]
+            got = [ft for ft in (again(x, y) for x, y in zip(names, [a, *rest], strict=False)) if ft is not None]
+            if not got:
                 raise _err(f"op {i + 1}: no {kind} facing that way is left to rebind to")
-            ops[i] = {**ops[i], "target": got.name, "anchor": {"p": [round(float(v), 9) for v in got.point],
-                      **({"n": [round(float(v), 6) for v in got.normal]} if got.normal is not None else {})}}  # fmt: skip
+            got = list({ft.name: ft for ft in got}.values())  # two may have become one
+            ops[i] = {**ops[i], "target": got[0].name, "anchor": _anchor(got[0])}
+            if rest:
+                ops[i].update({"with": [ft.name for ft in got[1:]], "with_anchors": [_anchor(ft) for ft in got[1:]]})
         label = f"{action} op {i + 1} of {node}"
         if new_bar != bar:
             def change(g):
@@ -764,7 +829,7 @@ class FieldEditCommands:
         # rename table lives inside one node's cook
         f = self.field(node)
         rep = (ED.report_of(f) if f is not None else None) or []
-        ops = [{**op, "target": rep[k]["resolved"]} if k < len(rep) and rep[k]["status"] == "ok"
+        ops = [{**op, "target": rep[k]["resolved"], **({"with": rep[k]["with"]} if rep[k].get("with") else {})} if k < len(rep) and rep[k]["status"] == "ok"
                and rep[k].get("resolved") else op for k, op in enumerate(ops)]  # fmt: skip
         made = []
 
@@ -902,7 +967,7 @@ def _fillet_at(graph: dict, node: str, edge: str) -> float:
         ops = ED.parse(n["params"].get("ops", "[]"))
     except Exception:  # noqa: BLE001
         return 0.0
-    rad = [float(o["value"]) for o in ops if o["op"] == "bevel" and o["target"] == edge and o.get("on", True)]
+    rad = [float(o["value"]) for o in ops if o["op"] == "bevel" and edge in ED.targets_of(o) and o.get("on", True)]
     return rad[-1] if rad else 0.0
 
 
@@ -942,6 +1007,47 @@ def story(ops: list[dict], report: list[dict]) -> str:
     cages = [o["target"] for o in ops if o["op"] == "cage" and o.get("on", True)]
     badge = f" · cage: {', '.join(cages)}" if cages else ""
     return f"{head[0].upper()}{head[1:]} named faces and edges ({tail}){badge}"
+
+
+def _anchor(feat) -> dict:
+    """Where a feature is and faces, by which it is found again when its name is gone."""
+    out = {"p": [round(float(v), 9) for v in feat.point]}
+    if feat.normal is not None:
+        out["n"] = [round(float(v), 6) for v in feat.normal]
+    return out
+
+
+def _own_axes(op: str, value, options: dict, way: tuple) -> tuple[Any, dict]:
+    """An op's value and options, given in the world, as the shape under a transform step (rotation, move, scale) sees them."""
+    R, t, s = way
+    vec = lambda v: [round(float(x), 9) for x in R.T @ np.asarray(v, np.float64) / s]  # noqa: E731
+    point = lambda v: vec(np.asarray(v, np.float64) - t)  # noqa: E731
+    is_vec = lambda v: isinstance(v, (list, tuple)) and len(v) == 3 and all(isinstance(x, (int, float)) for x in v)  # noqa: E731
+    out = dict(options)
+    if op in ("move", "extrude", "inset", "bevel", "merge"):
+        if is_vec(value):
+            value = vec(value)
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            value = float(value) / s
+    elif op == "rotate" and is_vec(value):
+        from .core.sdf import rotation_matrix
+
+        value = [round(a, 9) for a in ED._euler(R.T @ rotation_matrix(value) @ R)]
+    elif op == "scale" and is_vec(value):  # along the shape's own axes: each takes the factor of the world axis it is nearest to
+        near = max(permutations(range(3)), key=lambda way: sum(abs(R[way[j], j]) for j in range(3)))
+        value = [float(value[near[j]]) for j in range(3)]
+    if isinstance(out.get("thickness"), (int, float)):
+        out["thickness"] = float(out["thickness"]) / s
+    if isinstance(out.get("falloff"), dict) and isinstance(out["falloff"].get("radius"), (int, float)):
+        out["falloff"] = {**out["falloff"], "radius": float(out["falloff"]["radius"]) / s}
+    for key in ("pivot", "at"):
+        if is_vec(out.get(key)):
+            out[key] = point(out[key])
+    if is_vec(out.get("axis")):
+        out["axis"] = [round(float(x), 9) for x in R.T @ np.asarray(out["axis"], np.float64)]
+    if isinstance(out.get("path"), list):
+        out["path"] = [point(q) if is_vec(q) else q for q in out["path"]]
+    return value, out
 
 
 def _knife_ts(f, node: str, path: list) -> list:

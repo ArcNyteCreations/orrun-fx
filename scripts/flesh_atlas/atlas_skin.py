@@ -5,8 +5,8 @@ The wall is thickened by two 2.5 mm voxels, flooded from outside and thinned aga
 import numpy as np
 import scipy.ndimage as nd
 import trimesh
-import warp as wp
 from bp3d import load
+from skimage.measure import marching_cubes
 
 H, CLOSE = 2.5, 2  # mm, voxels
 
@@ -23,9 +23,11 @@ def closed_skin(path):
     solid = nd.distance_transform_edt(lab != lab[0, 0, 0]) > CLOSE
     lab, _ = nd.label(solid)
     solid = lab == np.bincount(lab.ravel())[1:].argmax() + 1
-    mc = wp.MarchingCubes(*solid.shape)
-    mc.surface(wp.array(nd.gaussian_filter(solid.astype(np.float32), 1.0), dtype=float, device="cpu"), 0.5)
-    m = trimesh.Trimesh(mc.verts.numpy() * H + lo + H / 2, mc.indices.numpy().reshape(-1, 3)).simplify_quadric_decimation(face_count=60000)
+    verts, faces, _, _ = marching_cubes(nd.gaussian_filter(solid.astype(np.float32), 1.0), 0.5)
+    m = trimesh.Trimesh(verts * H + lo + H / 2, faces)
+    if m.volume > 0:
+        m.invert()  # the skin faces inward, as forearm.py expects
+    m = m.simplify_quadric_decimation(face_count=60000)
     x = np.asarray(m.vertices) * 1e-3
     floor = x[:, 2].min()
     x[:, 2] -= floor  # feet on the ground, as the rig wants; add ``floor`` back for atlas coordinates

@@ -145,10 +145,10 @@ class HairCommands:
         return fr.to_strands(maker.b, st)
 
     def export_hair(self, node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
-        """Write a node's fibres (Groom Hair, Fiber Solver...) to USD for Cycles: round fibres as BasisCurves
+        """Write a node's fibres (Groom Hair, Fiber Solver...) to USD: round fibres as BasisCurves
         with melanin per curve (Principled Hair), feathers and scales as ribbon meshes. path ends in .usda (or
         .usdc with usd-core). A still groom writes one frame; give start and end (frames) to write a simulated
-        one as time samples. Render it with orrunfx-blender."""
+        one as time samples."""
         from ..core.commands import _path
         from .usd import write_hair_usda
 

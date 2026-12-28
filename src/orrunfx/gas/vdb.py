@@ -250,7 +250,7 @@ def write_vdb(path: str | Path, grids: list[VdbGrid], creator: str = "Orrastra")
 
 def grids_from_tilegrid(grid, channels: dict[str, str], translation_offset: float = 0.5,
                         threshold: float = 1.0e-6) -> list[VdbGrid]:
-    """VdbGrids from a ``TileGrid``: ``channels`` maps field name -> grid name in the file. The special
+    """VdbGrids from a tile grid: ``channels`` maps field name -> grid name in the file. The special
     field name ``"velocity"`` writes the staggered u, v, w as one cell-centred vec3 grid."""
     tiles = grid.active_tiles()
     trans = tuple(float(v) for v in grid.origin + translation_offset * grid.dx)

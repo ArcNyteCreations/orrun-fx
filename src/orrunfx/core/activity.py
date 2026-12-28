@@ -31,11 +31,18 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from .chunks import DORMANT, IN_VIEW, INFLUENCING, frustum_planes
-
 __all__ = ["DORMANT", "INFLUENCING", "IN_VIEW", "POLICIES", "Activity", "Regions", "relevance"]
 
 POLICIES = ("freeze", "catch_up", "proxy", "always")
+DORMANT, INFLUENCING, IN_VIEW = 0, 1, 2
+
+
+def frustum_planes(view_proj: np.ndarray) -> np.ndarray:
+    """The 6 inward planes (a, b, c, d: inside when a x + b y + c z + d >= 0) of a 4x4 view-projection
+    matrix (column vectors, OpenGL clip space), normalised."""
+    m = np.asarray(view_proj, dtype=np.float64)
+    out = np.array([m[3] + m[0], m[3] - m[0], m[3] + m[1], m[3] - m[1], m[3] + m[2], m[3] - m[2]])
+    return (out / np.linalg.norm(out[:, :3], axis=1, keepdims=True)).astype(np.float32)
 
 
 @dataclass

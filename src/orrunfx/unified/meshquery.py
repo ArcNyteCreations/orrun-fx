@@ -4,7 +4,7 @@ baking (``unified.materials``) and hair growth on mesh skins (``hair.grow``).
 
 Two engines give the same answers (up to which of two equally near triangles is picked):
 
-- ``gpu``: Slang compute on the sims' Vulkan device (``simkit``: its GPU BVH and Warp-ported mesh queries,
+- ``gpu``: Slang compute on the sims' Vulkan device (``simkit``: its GPU BVH and mesh queries,
   float32 on a centred mesh), the found triangle refined in float64 here. Used on a hardware Vulkan adapter
   (owner, 2026-12-16).
 - ``core``: the compiled core's ``MeshBvh`` (native/orrunfx-core/src/meshq.rs over mesh.rs's BVH, float64, all
@@ -13,8 +13,7 @@ Two engines give the same answers (up to which of two equally near triangles is 
 ``ORRUNFX_MESHQUERY=gpu|core`` forces one (tests).
 
 The sign is the closest feature's angle-weighted pseudonormal (exact for a closed mesh; an open one gets the side
-it faces), so pass a welded mesh (``meshsdf.weld``). These replaced Warp's ``wp.Mesh`` queries: everything but the
-simulations is off Warp.
+it faces), so pass a welded mesh (``meshsdf.weld``).
 """
 
 from __future__ import annotations
@@ -101,6 +100,22 @@ class MeshQuery:
         d = np.ascontiguousarray(np.broadcast_to(np.asarray(dirs, np.float64), o.shape))
         tm = np.ascontiguousarray(np.broadcast_to(np.asarray(tmax, np.float64), (len(o),)))
         return self._impl.ray(o, d, tm)
+
+    def winding(self, p: np.ndarray) -> np.ndarray:
+        """How many times the mesh goes round each point (m, 3): 1 inside a closed one, 0 outside; small holes do little harm.
+        The compiled core only."""
+        return self._core().winding(np.ascontiguousarray(p, np.float64).reshape(-1, 3))
+
+    def cut(self, some: np.ndarray, folded: bool = False) -> np.ndarray:
+        """Which triangles (t,) cut through one of the triangles ``some``, those of ``some`` that are cut included; as near as
+        touching counts, and triangles that share a corner are passed over. ``folded``: they count too, where an edge goes
+        through a triangle that has neither of its ends, as in one folded onto the next. The compiled core only."""
+        return self._core().cut(np.ascontiguousarray(some, np.int64), folded)
+
+    def _core(self):
+        if self.engine != "core":
+            raise ValueError('winding and cut need MeshQuery(..., "core")')
+        return self._impl
 
 
 _SRC = r"""

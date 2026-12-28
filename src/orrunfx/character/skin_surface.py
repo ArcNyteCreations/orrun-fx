@@ -7,7 +7,7 @@ Loop surface**: the control points are solved so that the Loop limit surface pas
 vertices (Loop 1987 limit stencil, one sparse solve), subdivided ``levels`` times and pushed to the limit. That is
 a smooth (C2 away from extraordinary vertices) surface that keeps the member's shape where the mesh says it is,
 instead of shrinking fingers the way plain Loop does. Bricks are baked from the exact distance to its triangles
-(:class:`MeshDistance`, Warp's BVH, the method FR3's exact mesh import uses), never from splats.
+(:class:`MeshDistance`, the compiled core's mesh queries), never from splats.
 
 Everything a vertex carries (skin weights, the species' face-region masks) rides through the same linear stencils
 (``SkinSurface.carry``), so every surface point knows its bones and regions without a second fit.

@@ -89,7 +89,7 @@ curl, divergence) and Volume Info read them; Clip, Combine, Move and Set Volume 
 
 Points to Curves, Mesh to Curve, Quadrilateral, Fillet Curve, Reverse Curve, Set Curve Normal, Sample Curve, Spline Parameter, Point
 of Curve; Shortest Edge Paths and its two readers; Bounding Box, Convex Hull, Duplicate Elements, Merge Points, Sort; Material Selection and
-Replace Material. Curve to Tube takes an outline and follows Set Curve Normal.
+Replace Material. Curve to Mesh takes an outline and follows Set Curve Normal.
 
 ## Camera, bones, sound
 

@@ -59,7 +59,7 @@ def test_groom_session_twenty_thousand_on_gpu():
 
 
 def test_gpu_growth_matches_numpy_past_an_open_edge(monkeypatch):
-    """Scales grown toward the edge of an open patch: past the edge the Warp path measured the Euclidean
+    """Scales grown toward the edge of an open patch: past the edge the old path measured the Euclidean
     distance to the edge as depth and lifted the tips a centimetre off the skin (gpu-tests, scale gate); the Slang
     kernel keeps that fix."""
     import numpy as np

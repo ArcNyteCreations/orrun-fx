@@ -2,7 +2,7 @@
 """The MPM solver on the sims' Vulkan device (``simkit/shaders/mpm.slang``): particle and grid buffers, one
 recorded call (colliders' BVH, a copy of the particles, K substeps) replayed with ``simkit.vkreplay``.
 
-No Warp in here: the adapter (``solvers/mpm.py``) moves colliders in and reaction impulses out as numpy, a few
+The adapter (``solvers/mpm.py``) moves colliders in and reaction impulses out as numpy, a few
 kilobytes per handover. Every result repeats bit for bit on the same GPU (fixed-point scatter; the block pool's
 slot order never reaches a number).
 
@@ -492,6 +492,11 @@ class MpmCore:
     def gone(self) -> np.ndarray:
         """Which particles left the grid (fell past ``kill_z``): they stay where they crossed it, still."""
         return (self.read_mat() & GONE) != 0
+
+    def block_bounds(self) -> tuple[np.ndarray, np.ndarray] | None:
+        """World box round the particles on the grid, or None with none (all still wait to pour, or fell off)."""
+        x = self.read("x")[~self.gone()] if self.n else np.zeros((0, 3))
+        return (x.min(0), x.max(0)) if len(x) else None
 
     def wake(self, first: int, x: np.ndarray, v: np.ndarray, slot: int, early: np.ndarray) -> None:
         """Let the waiting particles from ``first`` on into the grid in the next ``run``, each ``early`` seconds into it at ``x`` with

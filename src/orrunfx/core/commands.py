@@ -27,6 +27,7 @@ from pathlib import Path
 from collections.abc import Callable
 from typing import Any
 
+from .. import lengths
 from ..anim import keys as _K
 from ..audio.commands import (
     ACOUSTICS_COMMANDS,
@@ -117,6 +118,7 @@ from .zone_commands import ZONE_COMMANDS, ZONE_READS, ZoneCommands
 from .effect_commands import EFFECT_COMMANDS, EFFECT_READS, EffectCommands
 from .object_commands import OBJECT_COMMANDS, OBJECT_READS, ObjectCommands
 from .attach_commands import ATTACH_COMMANDS, ATTACH_READS, AttachCommands
+from .origin_commands import ORIGIN_COMMANDS, OriginCommands
 from ..audio.strip_commands import STRIP_COMMANDS, STRIP_READS, StripCommands
 from .constraint_commands import CONSTRAINT_COMMANDS, CONSTRAINT_READS, ConstraintCommands
 from .move_commands import MOVE_COMMANDS, MoveCommands
@@ -548,7 +550,7 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, ConstraintCommands, StripCommands,PlacingCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FeatherCommands, FieldCommands, FieldGestureCommands,
+class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, OriginCommands, ConstraintCommands, StripCommands,PlacingCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FeatherCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, RigPartCommands, PartsCommands, VehicleCommands, AnimCommands, CleanCommands, AnimTools, ControlCommands,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, VillageCommands, RenderCommands, CameraCommands, PhotoCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands, StoryCommands, SettingCommands, ViewCommands):
@@ -929,8 +931,6 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             _check(P.validate, "liquid_body", "cell", options["spacing"])
         if "seed" in options:
             _check(V.check_int, options["seed"], "seed", 0, V.MAX_SEED)
-        if "device" in options:
-            _check(V.check_device, options["device"])
         try:
             scene = Scene() if preset is None else PRESETS[preset].build(**options)
         except TypeError as e:
@@ -977,17 +977,18 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         _validate_box("settings", {k: v for k, v in values.items() if k in P.SPECS["settings"]})
         if "seed" in values:
             _check(V.check_int, values["seed"], "seed", 0, V.MAX_SEED)
-        if "device" in values:
-            _check(V.check_device, values["device"])
         if "repeatable" in values and not isinstance(values["repeatable"], bool):
-            raise CommandError("repeatable is true (bit-identical re-runs) or false (fast)")
+            raise CommandError("repeatable is true (everything is simulated, whatever the views show) or false")
+        if "length_unit" in values and values["length_unit"] not in lengths.NAMES:
+            raise CommandError(f"length_unit is one of {', '.join(k or repr(k) for k in lengths.NAMES)}, got {values['length_unit']!r}")
         _check(V.check_engine_settings, values)
         self._checkpoint("change settings")
         scene = Scene.from_dict(self.scene.to_dict())  # publish a new object; never change the drawn one
         for k, v in values.items():
             setattr(scene.settings, k, _coerce(v))
         self.scene = scene
-        self._invalidate()
+        if set(values) - {"length_unit"}:  # how lengths are shown changes no result
+            self._invalidate()
         return self.describe_scene()["settings"]
 
     @_guarded(mutates=True)
@@ -1810,29 +1811,30 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                   force_per_metre: float = 0.0, fasteners: int = 0, spacing: float = 0.0,
                   stiffness: float = 0.0, enabled: bool = True, pass_through: bool = False,
                   limited: bool = False, lower: float = 0.0, upper: float = 0.0, motor_speed: float = 0.0,
-                  motor_force: float = 0.0, damping: float = 0.0) -> dict:
-        """Join two rigid parts (rigid boxes or breakables; "world" holds a part in place; "wall/12" names one
-        piece of a breakable). kind: weld (a seam along where they touch that tears at force_per_metre N/m), bolt
+                  motor_force: float = 0.0, damping: float = 0.0, diameter: float = 0.0) -> dict:
+        """Join two parts (rigid boxes or breakables; "world" holds a part in place; "wall/12" names one
+        piece of a breakable). A metal sheet is held by bolts or nails: to the world, a solid or another sheet. kind: weld (a seam along where they touch that tears at force_per_metre N/m), bolt
         or nail (fasteners spread along the contact, each holding break_force N; they pop one by one), glue,
         fixed, hinge (turns about axis), ball, slider (moves along axis), piston (moves and turns), spring (stiffness
         N/m, damping N s/m). point (world) places it; omitted, it goes where the parts meet. Strength 0 never breaks.
         limited: a hinge turns only from lower to upper degrees, a slider or piston goes that many metres (as a moves seen
         from b, 0 at the start). motor_force (N, or N m for a hinge) above 0 drives it at motor_speed (m/s or deg/s) no
-        harder than that; speed 0 is a brake. pass_through: a and b go through each other while it holds."""
+        harder than that; speed 0 is a brake. pass_through: a and b go through each other while it holds. diameter: of each
+        bolt or nail, in metres (0 = 12 mm)."""
         if any(j.name == name for j in self.scene.joints):
             raise CommandError(f"joint {name!r} already exists")
         args = {"name": name, "a": a, "b": b, "kind": kind, "point": point, "break_force": break_force,
                 "break_torque": break_torque, "force_per_metre": force_per_metre, "fasteners": fasteners,
                 "spacing": spacing, "stiffness": stiffness, "enabled": enabled, "pass_through": pass_through,
                 "limited": limited, "lower": lower, "upper": upper, "motor_speed": motor_speed,
-                "motor_force": motor_force, "damping": damping}
+                "motor_force": motor_force, "damping": damping, "diameter": diameter}
         if axis is not None:
             args["axis"] = axis
         try:
             j = joint_from_dict(args)
-            from ..destruction.joints import check
+            from ..solvers.metal_bolts import check_joint
 
-            check(j)
+            check_joint(self.scene, j)
         except (TypeError, ValueError) as e:
             raise CommandError(str(e)) from None
         self._checkpoint(f"add joint {name}")
@@ -1844,7 +1846,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     def set_joint(self, name: str, settings: dict) -> dict:
         """Change a joint's settings, by the names add_joint takes, e.g. {"limited": true, "lower": 0, "upper": 90}. A joint
         made a spring without a stiffness gets 10,000 N/m."""
-        from ..destruction.joints import check
+        from ..solvers.metal_bolts import check_ends, check_joint
 
         old = next((j for j in self.scene.joints if j.name == name), None)
         if old is None:
@@ -1855,13 +1857,10 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         values = {**asdict(old), **settings}
         if values["kind"] == "spring" and not values["stiffness"] and "stiffness" not in settings:
             values["stiffness"] = 1.0e4
-        parts = {o.name for o in (*self.scene.rigid_boxes, *self.scene.breakables)}
         try:
             new = joint_from_dict(values)
-            check(new)
-            for end in (new.a, new.b):
-                if end != "world" and end.split("/")[0] not in parts:
-                    raise ValueError(f"no rigid box or breakable named {end.split('/')[0]!r}")
+            check_joint(self.scene, new)
+            check_ends(self.scene, new)
         except (TypeError, ValueError, AttributeError) as e:
             raise CommandError(str(e)) from None
         self._checkpoint(f"change joint {name}")
@@ -1894,12 +1893,19 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         self._invalidate()
         return [asdict(j) for j in self.scene.joints]
 
+    def holds_sheet(self, joint) -> bool:
+        """Whether this joint holds a metal sheet."""
+        from ..solvers.metal_bolts import holds_sheet
+
+        return holds_sheet(self.scene, joint)
+
     @_guarded(mutates=False)
     def list_joints(self) -> list[dict]:
         """Every joint, with how many of its bonds have broken once the scene runs."""
         stats = {}
-        if self.sim is not None and "rigid" in self.sim.solvers:
-            stats = self.sim.solvers["rigid"].stats().get("joints", {})
+        for k in ("rigid", "metal"):
+            if self.sim is not None and k in self.sim.solvers:
+                stats |= self.sim.solvers[k].stats().get("joints", {})
         return [{**asdict(j), **({"bonds": stats[j.name]["bonds"], "broken": stats[j.name]["broken"]}
                                  if j.name in stats else {})} for j in self.scene.joints]
 
@@ -1938,7 +1944,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         for none) that breaks at ``joint_strength`` N (0 never). prefix goes before every name (unset: the node's
         name and an underscore, so parts never clash with the material nodes they are named after). From a Field Parts
         node: metal panels as sheets of their real thickness, ribs held to the world, and its own bolts and hinges as the
-        joints ("waiting" until the metal solver can hold a sheet by one); resolution, pieces and joint are not used."""
+        joints (hinges stay "waiting" until the metal solver can hold a sheet by one); resolution, pieces and joint are not used."""
         from ..fields.model import FieldError, FieldModel
         from ..fields.physical import to_physical
 
@@ -2514,8 +2520,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     def export_gas_sequence(self, folder: str, end: int, every: int = 1, frames: list[int] | None = None) -> dict:
         """Step on to frame ``end`` and write every ``every``-th frame (or only the listed ``frames``) as
         ``gas_####.vdb`` in ``folder``, plus
-        ``pyro.json`` (domain box, air temperature, fps, the files): the input for ``orrunfx-blender`` (pass the
-        folder), which shades it with flame and soot in Cycles. Starts from the current frame."""
+        ``pyro.json`` (domain box, air temperature, fps, the files), for any renderer that reads OpenVDB. Starts from
+        the current frame."""
         import json
 
         _check(V.check_int, end, "end", 1, 10**6)
@@ -3812,7 +3818,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     @_guarded(mutates=False)
     def export_baked_gas(self, folder: str, start: int = 1, end: int = 0, every: int = 1) -> dict:
         """Copy the baked smoke and fire frames ``start``..``end`` (0 = the last baked; every ``every``-th) into
-        ``folder`` as ``gas_####.vdb`` plus ``pyro.json``, the input for ``orrunfx-blender``. Reads what ``bake``
+        ``folder`` as ``gas_####.vdb`` plus ``pyro.json``, for any renderer that reads OpenVDB. Reads what ``bake``
         wrote, so this process's own sim never steps (unlike export_gas_sequence). Bake a scene with gas first."""
         import json
 
@@ -4342,6 +4348,8 @@ for _name in WINDOW_COMMANDS:  # windows in the scene (docs/WINDOWS.md)
     setattr(Engine, _name, _guarded(mutates=_name not in WINDOW_READS)(getattr(Engine, _name)))
 for _name in OBJECT_COMMANDS:  # whole objects: name, show, move, copy, key (docs/SCENE_OBJECTS.md)
     setattr(Engine, _name, _guarded(mutates=_name not in OBJECT_READS)(getattr(Engine, _name)))
+for _name in ORIGIN_COMMANDS:  # Blender's Apply, Set Origin and Snap (docs/SCENE_OBJECTS.md)
+    setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
 for _name in ATTACH_COMMANDS:  # objects that move with others, groups, several at once (docs/ATTACH.md)
     setattr(Engine, _name, _guarded(mutates=_name not in ATTACH_READS)(getattr(Engine, _name)))
 for _name in CONSTRAINT_COMMANDS:  # objects that aim at, travel along or trail behind something (docs/CONSTRAINTS.md)
@@ -4437,7 +4445,7 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_object_props", "get_object_props", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
-    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *CONSTRAINT_COMMANDS,*PLACING_COMMANDS,
+    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *ORIGIN_COMMANDS, *CONSTRAINT_COMMANDS,*PLACING_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *FEATHER_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",

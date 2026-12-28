@@ -2275,15 +2275,6 @@ def object_items(shot: Shot, node: str, engine, field_cells: int = 256) -> None:
         shot.notes.append(f"{node}: missing from the picture ({e})")
 
 
-def night_picture(night: dict, sun_taken: bool, width: int = 4096) -> tuple[list[dict], np.ndarray]:
-    """What a renderer without our night sky needs of it: (the moons' light as lamps of a look, the sky as an equirect
-    picture (h, w, 3) in linear light, rows from the top)."""
-    from orrunrender import night as N
-
-    n = N.plain(night)
-    return N.lamps(n, sun_taken), N.picture(n, width)
-
-
 def field_items(engine, node: str, frame: float, field_cells: int = 256) -> list[FieldItem] | None:
     """The field that ``node`` makes at ``frame`` (its full bake); None when it makes none."""
     from ..core.field_nodes import view_bricks

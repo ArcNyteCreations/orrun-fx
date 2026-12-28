@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Fibre growth on the GPU (hair H3b): the same groom field as field.py, one thread per fibre, in Slang on the
-sims' Vulkan device (shaders/grow.slang over simkit's mesh BVH; it replaced the Warp kernel).
+sims' Vulkan device (shaders/grow.slang over simkit's mesh BVH).
 
 Used for mesh skins on a hardware Vulkan adapter (``ORRUNFX_HAIR_GPU=1`` forces it, lavapipe included, for
 tests; ``=0`` turns it off). Otherwise numpy growth (grow.py).

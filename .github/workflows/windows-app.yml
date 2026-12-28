@@ -117,25 +117,6 @@ jobs:
           else
             echo "version=$base+ci.${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"  # SemVer build metadata: same version
           fi
-      - name: Newest precompiled solver kernels (sim-kernels.yml, nightly on main)
-        # A miss (no nightly yet) only means an install whose first simulation compiles, as before
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
-        with:
-          path: sim-kernels
-          key: sim-kernels-none
-          restore-keys: sim-kernels-
-          enableCrossOsArchive: true
-      - name: Ship them (packaging/build/kernels)
-        shell: bash
-        run: |
-          if [ -f sim-kernels/manifest.json ]; then
-            # short folder and file names: Warp's module names overflow Windows' 260-character path limit
-            # under the app's folder and abort Inno Setup (install() restores the real names)
-            mkdir -p packaging/build && python -m orrunfx.core.gpu_kernels ship sim-kernels packaging/build/kernels
-            python -m orrunfx.core.gpu_kernels info packaging/build/kernels
-          else
-            echo "no recorded kernels yet: this installer compiles on first use"
-          fi
       - name: Build orrunfx.exe
         run: pyinstaller --noconfirm --distpath dist --workpath build packaging/orrunfx.spec
       - name: Bundle the components the installer ships (docs/COMPONENTS.md)
@@ -201,16 +182,15 @@ jobs:
       - name: Build the installer
         shell: pwsh
         run: iscc /DAppVersion=${{ steps.v.outputs.version }} /DFileVersion=${{ steps.v.outputs.file_version }} /DSourceDir=..\dist\orrunfx /DOutputDir=..\dist packaging\orrunfx.iss
-      - name: Size baseline (installer, app folder, biggest parts)
-        # sims off Warp, phase 0 gate 5: the installer's size before Warp leaves and SlangPy carries the sims
+      - name: Sizes (installer, app folder, biggest parts)
         shell: pwsh
         run: |
           $mb = { param($p) [math]::Round(((Get-ChildItem $p -Recurse -File -ErrorAction SilentlyContinue | Measure-Object Length -Sum).Sum) / 1MB, 1) }
           $setup = Get-ChildItem dist\*setup*.exe | Select-Object -First 1
-          $lines = @("### Installer size baseline", "", "| part | MB |", "|---|---|",
+          $lines = @("### Installer size", "", "| part | MB |", "|---|---|",
                      "| installer ($($setup.Name)) | $([math]::Round($setup.Length / 1MB, 1)) |",
                      "| app folder | $(& $mb 'dist\orrunfx') |")
-          foreach ($p in @("warp", "slangpy", "torch", "PySide6", "pxr", "orrunrender", "components")) {
+          foreach ($p in @("slangpy", "torch", "PySide6", "pxr", "orrunrender", "components")) {
             $hit = Get-ChildItem dist\orrunfx -Recurse -Directory -Filter $p -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($hit) { $lines += "| $p | $(& $mb $hit.FullName) |" }
           }

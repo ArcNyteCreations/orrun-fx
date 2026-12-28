@@ -10,7 +10,7 @@ import pytest
 
 from orrunfx import look as L
 from orrunfx.cloth import materials as cloth_materials
-from orrunfx.destruction import crumple, materials
+from orrunfx.destruction import materials, sheets
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -59,7 +59,7 @@ def test_json_round_trip_and_unknown_fields_are_ignored(tmp_path):
 
 
 def test_every_physical_material_the_solvers_name_has_a_look():
-    names = set(cloth_materials.SHEETS) | set(cloth_materials.RIGIDS) | set(materials.DUST) | set(crumple.SHEETS)
+    names = set(cloth_materials.SHEETS) | set(cloth_materials.RIGIDS) | set(materials.DUST) | set(sheets.SHEETS)
     missing = sorted(n for n in names if n not in L.LIBRARY)
     assert not missing, f"add these to orrunfx.look.LIBRARY: {missing}"
 
@@ -90,16 +90,6 @@ def test_bad_kinds_are_refused():
         L.Look(working_space="P3")
 
 
-def test_blender_inputs_match_principled_v2_and_the_bpy_side():
-    """The Cycles export runs in Blender's own Python, so it keeps its own copy of the table."""
-    m = L.material("skin").blender_inputs()
-    assert m["Base Color"][3] == 1.0 and m["Subsurface Weight"] == 1.0
-    src = (ROOT / "src/orrunfx/render/blender_look.py").read_text()
-    tree = ast.parse(src)
-    table = next(n.value for n in tree.body if isinstance(n, ast.Assign) and n.targets[0].id == "BLENDER_INPUTS")
-    assert ast.literal_eval(table) == L.BLENDER_INPUTS
-
-
 def test_colour_helpers():
     for c in (0.0, 0.002, 0.2, 0.5, 1.0):
         assert L.srgb_to_linear(L.linear_to_srgb(c)) == pytest.approx(c, abs=1e-6)
@@ -109,7 +99,7 @@ def test_colour_helpers():
 
 
 def test_look_is_plain_data():
-    """Every renderer may import it, so it must not pull in GL, Qt, Warp, Blender or the experimental tree."""
+    """Every renderer may import it, so it must not pull in GL, Qt, Blender or the experimental tree."""
     src = (ROOT / "src/orrunfx/look/__init__.py").read_text()
     mods = {a.name.split(".")[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.Import) for a in n.names}
     mods |= {n.module.split(".")[0] for n in ast.walk(ast.parse(src)) if isinstance(n, ast.ImportFrom) and n.module}

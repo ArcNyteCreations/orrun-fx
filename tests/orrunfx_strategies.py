@@ -97,7 +97,7 @@ def command_call(draw, engine: Engine, allow_files: bool = False):
     elif name == "set_settings":
         kw.update(draw(st.fixed_dictionaries({}, optional={
             "fps": param_value("settings", "fps"), "gravity": param_value("settings", "gravity"),
-            "seed": st.one_of(nasty_ints, garbage), "device": st.one_of(st.sampled_from([None, "cpu"]), garbage),
+            "seed": st.one_of(nasty_ints, garbage),
         })))  # fmt: skip
     elif name == "new_scene" and isinstance(kw.get("preset"), str) and kw["preset"] in PRESETS:
         kw.update(draw(st.fixed_dictionaries({}, optional={

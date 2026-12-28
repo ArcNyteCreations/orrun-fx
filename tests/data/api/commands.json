@@ -1,5 +1,5 @@
 {
- "api": "1.58",
+ "api": "1.61",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -165,6 +165,7 @@
    "break_force": "optional",
    "break_torque": "optional",
    "damping": "optional",
+   "diameter": "optional",
    "enabled": "optional",
    "fasteners": "optional",
    "force_per_metre": "optional",
@@ -479,6 +480,11 @@
   "apply_setting_preset": {
    "name": "required",
    "to": "optional"
+  },
+  "apply_transforms": {
+   "frame": "optional",
+   "objects": "required",
+   "what": "optional"
   },
   "armor_to_objects": {
    "kind": "optional",
@@ -3729,6 +3735,11 @@
    "name": "required",
    "values": "required"
   },
+  "set_origins": {
+   "frame": "optional",
+   "objects": "required",
+   "to": "optional"
+  },
   "set_panel": {
    "garment": "required",
    "layer": "optional",
@@ -3876,6 +3887,12 @@
    "name": "optional",
    "node": "required",
    "skin": "optional"
+  },
+  "snap_objects": {
+   "frame": "optional",
+   "objects": "required",
+   "step": "optional",
+   "to": "optional"
   },
   "start_recording": {
    "path": "optional"

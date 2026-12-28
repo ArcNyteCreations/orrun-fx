@@ -42,7 +42,7 @@ def test_gpu_tests_select_split_and_stop_every_pod():
     assert test["strategy"]["matrix"]["shard"] == "${{ fromJSON(needs.start.outputs.shards) }}"
     assert test["strategy"]["fail-fast"] is False
     assert "matrix.shard" in test["runs-on"][1] and test["env"]["ORRUNFX_SHARD"].count("matrix.shard") == 1
-    run = next(s for s in test["steps"] if s.get("name") == "Full test suite (CPU + CUDA)")["run"]
+    run = next(s for s in test["steps"] if s.get("name") == "Full test suite, with the tests that need a graphics card")["run"]
     assert run.count("$SELECTED || [ $? = 5 ]") == 2  # an empty part or selection is not a failure
     assert "for pod in $POD_IDS" in cleanup["steps"][-1]["run"]
     assert wf["permissions"]["pull-requests"] == "read"

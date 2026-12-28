@@ -17,6 +17,7 @@ from orrunfx.character import cc_look as CC
 from orrunfx.character import look_read as LR
 from orrunfx.character import scan_skin as SS
 from orrunfx.character import skin_detail as SD
+from orrunfx.core import progress
 from orrunfx.unified.texture_export import decode_normals
 
 R = 0.05
@@ -129,6 +130,23 @@ def test_each_part_is_as_fine_as_its_pictures(baked):
         kept = np.polyfit(at(mat.normal, uv)[:, k] / 127.5 - 1, lean, 1)[0]
         print(k, "skin dE", off, "roughness off", rough, "bump kept", kept)
         assert off < 3.0 and rough < 3.0 and 0.8 < kept < 1.1
+
+
+def test_the_bake_says_how_far_it_is_and_stops_when_asked(tmp_path):
+    heard = []
+    (tmp_path / "all").mkdir()
+    with progress.reporting(lambda done, total, name: heard.append((name, done, total))):
+        bake(tmp_path / "all")
+    names = list(dict.fromkeys(h[0] for h in heard))
+    assert names[:4] == ["Holding touching skin apart", SS.FITTING, SS.STORING, SD.DETAIL] and names[-1] == "Saving the look"
+    for name in names:
+        done = [d for n, d, _t in heard if n == name]
+        assert done == sorted(done) and all(d <= t for n, d, t in heard if n == name)
+    (tmp_path / "cut").mkdir()
+    heard.clear()
+    with pytest.raises(progress.Stopped), progress.reporting(lambda *h: heard.append(h[2]), lambda: SD.DETAIL in heard):
+        bake(tmp_path / "cut")
+    assert not [x for x in (tmp_path / "cut").rglob("*") if "look" in x.name]
 
 
 def test_the_parts_meet_without_a_gap(baked):

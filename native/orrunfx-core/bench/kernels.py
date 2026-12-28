@@ -22,6 +22,29 @@ import time
 import numpy as np
 
 
+def _skin_cases(scale: float) -> dict:
+    """Import Body's skin: 1M texels, 1M samples on touching skin and 200k wishes over 20k vertices at scale 1."""
+    from orrunfx.core import native
+
+    g = np.random.default_rng(1)
+    n, m = max(int(1_000_000 * scale) // 1024, 1) * 1024, max(int(20_000 * scale), 20)
+    axes = [np.geomspace(0.005, 0.35, 22), np.linspace(0, 1, 5), np.geomspace(0.002, 0.6, 30), np.array([0.6, 0.8, 1.0]),
+            np.geomspace(0.01, 0.1, 5), np.array([0.7, 1.9])]  # fmt: skip
+    at = np.meshgrid(*[np.log(a) if k in (0, 2, 4) else a for k, a in enumerate(axes)], indexing="ij")
+    lab = np.stack([20 - 14 * at[0] - 3 * at[2], 14 + 5 * at[2] + at[0], 12 + 3 * at[0]], -1).astype(np.float32).ravel()
+    p = np.stack([g.uniform(a[0], a[-1], n) for a in axes], 1)
+    rgb = g.uniform([150, 90, 60], [240, 190, 170], (n, 3)).astype(np.float32)
+    x = np.c_[g.uniform(0, 1, (n, 2)), g.choice([0.0, 0.002], n)]
+    turn = np.c_[np.zeros((n, 2)), np.where(x[:, 2] > 0, -0.004, 0.004)]
+    w = 10 * m
+    wish = g.integers(0, m, (w, 6)), g.uniform(-1, 1, (w, 6)), g.normal(size=(w, 3)), g.uniform(0, 1, w), g.uniform(0.1, 1, w)
+    return {
+        "skin_follow": lambda: native.core("skin_follow").skin_follow(p, rgb, 32, 2, [a.tolist() for a in axes], lab, 4.0, [0.9505, 1.0, 1.089]),
+        "facing_near": lambda: native.core("facing_near").facing_near(x, turn, 8, 0.005),
+        "wish_equations": lambda: native.core("wish_equations").wish_equations(*wish, m),
+    }
+
+
 def _cases(scale: float):
     from orrunfx.core import native
 
@@ -51,6 +74,7 @@ def _cases(scale: float):
     mesh = _mesh_args(int(2_000_000 * scale))
     perm = g.permutation(owner)
     return {
+        **_skin_cases(scale),
         "transform_points": lambda: native.transform_points(p, m, (1, 2, 3), (0, 0, 1)),
         "unit_rows": lambda: native.unit_rows(p.copy()),
         "any_out_of_range": lambda: native.any_out_of_range(verts, n1),

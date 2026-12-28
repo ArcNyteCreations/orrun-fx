@@ -4,7 +4,6 @@ and with a lagged rule hold it up (two way)."""
 
 import numpy as np
 import pytest
-import warp as wp
 
 from orrunfx.core.commands import Engine
 from orrunfx.core.nodegraph import Graph
@@ -12,6 +11,7 @@ from orrunfx.hair import Strands
 from orrunfx.hair.cloth_contact import ClothContact
 from orrunfx.hair.solver import FibreParams, FibreSolver
 from orrunfx.scene.scene import Garment, MeshCollider, Panel
+from orrunfx.unified.meshquery import MeshQuery
 
 pytestmark = pytest.mark.usefixtures("vulkan")
 
@@ -69,45 +69,31 @@ def test_a_sheet_out_of_reach_changes_nothing():
     assert np.array_equal(a.points(), b.points()) and b.cloth.hits == 0
 
 
-@wp.kernel
-def _beside(mesh: wp.uint64, pts: wp.array(dtype=wp.vec3), tri: wp.array(dtype=wp.int32),
-            x: wp.array(dtype=wp.vec3), out: wp.array(dtype=wp.int32)):
-    """1 = beside the cloth: within 3 cm of it and straight off its face (not past its edge), else 0."""
-    i = wp.tid()
-    out[i] = 0
-    q = wp.mesh_query_point_no_sign(mesh, x[i], 0.03)
-    if q.result:
-        c = wp.mesh_eval_position(mesh, q.face, q.u, q.v)
-        a = pts[tri[q.face * 3]]
-        n = wp.normalize(wp.cross(pts[tri[q.face * 3 + 1]] - a, pts[tri[q.face * 3 + 2]] - a))
-        dd = x[i] - c
-        if wp.abs(wp.dot(dd, n)) >= 0.9 * wp.length(dd):
-            out[i] = 1
+def _beside(mesh: MeshQuery, x: np.ndarray) -> np.ndarray:
+    """Which points are beside the cloth: within 3 cm of it and straight off its face (not past its edge)."""
+    c, face, _ = mesh.closest(x)
+    a, b, d = np.moveaxis(mesh.points[mesh.tris[face]], 1, 0)
+    n = np.cross(b - a, d - a)
+    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-30)
+    off, far = x - c, np.linalg.norm(x - c, axis=1)
+    return (far < 0.03) & (np.abs((off * n).sum(1)) >= 0.9 * far)
 
 
-@wp.kernel
-def _pierced(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), n: int, out: wp.array(dtype=wp.int32)):
-    """Per fibre (one thread each): 1 at every point the fibre reaches only by passing through the cloth an odd
-    number of times on its way out from the root, which sits on the skin under the cloth."""
-    s = wp.tid()
-    odd = int(0)
-    out[s * n] = 0
-    for k in range(n - 1):
-        a = x[s * n + k]
-        d = x[s * n + k + 1] - a
-        L = wp.length(d)
-        if L > 1.0e-9:
-            u = d / L
-            t0 = float(0.0)
-            for _ in range(8):  # every crossing along this segment, nearest first
-                r = wp.mesh_query_ray(mesh, a + t0 * u, u, L - t0)
-                if not r.result:
-                    break
-                odd = 1 - odd
-                t0 = t0 + r.t + 1.0e-6
-                if t0 >= L:
-                    break
-        out[s * n + k + 1] = odd
+def _pierced(mesh: MeshQuery, P: np.ndarray) -> np.ndarray:
+    """For fibres P (S, n, 3): every point a fibre reaches only by passing through the cloth an odd number of times on its way
+    out from the root, which sits on the skin under the cloth."""
+    S, n = P.shape[:2]
+    a, d = P[:, :-1].reshape(-1, 3), np.diff(P, axis=1).reshape(-1, 3)
+    long = np.linalg.norm(d, axis=1)
+    count, t0, on = np.zeros(len(a), int), np.zeros(len(a)), np.flatnonzero(long > 1e-9)
+    u = d / np.maximum(long, 1e-9)[:, None]
+    for _ in range(8):  # every crossing along a segment, nearest first
+        t, face, _ = mesh.ray(a[on] + t0[on, None] * u[on], u[on], long[on] - t0[on])
+        on, t = on[face >= 0], t[face >= 0]
+        count[on] += 1
+        t0[on] += t + 1e-6
+        on = on[t0[on] < long[on]]
+    return np.concatenate([np.zeros((S, 1), bool), np.cumsum(count.reshape(S, n - 1), axis=1) % 2 == 1], axis=1)
 
 
 def _hood(contact: bool, mode: str = "one_way", represents: float = 1.0) -> Engine:
@@ -145,16 +131,9 @@ def _through_share(P: np.ndarray, pts: np.ndarray, tri: np.ndarray, below: float
     cloth were counted as through and real ones were missed (#365: in one CPU run 43 of 45 "through" points had
     nothing between them and the head)."""
     S, n = P.shape[:2]
-    wpts = wp.array(np.asarray(pts, np.float32), dtype=wp.vec3, device="cpu")
-    wtri = wp.array(np.asarray(tri, np.int32).ravel(), dtype=wp.int32, device="cpu")
-    mesh = wp.Mesh(points=wpts, indices=wtri)
-    x = wp.array(P.reshape(-1, 3).astype(np.float32), dtype=wp.vec3, device="cpu")
-    beside = wp.zeros(S * n, dtype=wp.int32, device="cpu")
-    pierced = wp.zeros(S * n, dtype=wp.int32, device="cpu")
-    wp.launch(_beside, S * n, [mesh.id, wpts, wtri, x, beside], device="cpu")
-    wp.launch(_pierced, S, [mesh.id, x, n, pierced], device="cpu")
-    b = (beside.numpy().reshape(S, n)[:, 2:] == 1) & (P[:, 2:, 2] < below)
-    o = pierced.numpy().reshape(S, n)[:, 2:] == 1
+    mesh = MeshQuery(pts, tri, "core")
+    b = _beside(mesh, P.reshape(-1, 3)).reshape(S, n)[:, 2:] & (P[:, 2:, 2] < below)
+    o = _pierced(mesh, P.astype(float))[:, 2:]
     return float((b & o).sum() / max(b.sum(), 1))
 
 
@@ -241,16 +220,6 @@ def test_cloth_hands_its_mesh_to_the_hair():
     assert e.sim.solvers["hair"].solvers["mane"].cloth is not None
 
 
-@wp.kernel
-def _inside(mesh: wp.uint64, x: wp.array(dtype=wp.vec3), depth: float, out: wp.array(dtype=wp.int32)):
-    i = wp.tid()
-    out[i] = 0
-    q = wp.mesh_query_point_sign_normal(mesh, x[i], 1.0)
-    if q.result and q.sign < 0.0:
-        if wp.length(x[i] - wp.mesh_eval_position(mesh, q.face, q.u, q.v)) > depth:
-            out[i] = 1
-
-
 @pytest.mark.slow
 def test_two_way_cloth_rests_on_the_hairs_volume_as_it_moves():
     """#365: two way, the cloth collides with a shell round the hair (hair/hull.py) that the hair hands over
@@ -265,27 +234,19 @@ def test_two_way_cloth_rests_on_the_hairs_volume_as_it_moves():
     assert np.isfinite(vel).all() and np.abs(vel).max() > 0.0
     from orrunfx.hair.hull import HairHull
 
-    hull = wp.Mesh(points=wp.array(pts, dtype=wp.vec3, device="cpu"),
-                   indices=wp.array(HairHull().triangles.ravel(), dtype=wp.int32, device="cpu"))
-    x = cloth.surface()[0].astype(np.float32)
-    out = wp.zeros(len(x), dtype=wp.int32, device="cpu")
-    wp.launch(_inside, len(x), [hull.id, wp.array(x, dtype=wp.vec3, device="cpu"), 1e-3, out], device="cpu")
-    assert out.numpy().sum() == 0
+    hull = MeshQuery(pts, HairHull().triangles, "core")
+    assert hull(cloth.surface()[0]).min() > -1e-3
 
 
 @pytest.mark.gpu
 @pytest.mark.gpu_repeat
 @pytest.mark.slow
-def test_repeatable_hood_over_hair_is_bit_identical_on_cuda():
-    """#365: repeatable mode reaches the hair kernels (hair-hair grid, cloth pushes and their lagged forces), so
-    the hood over hair gives the same bits twice on CUDA. On the CPU it always did."""
-    from orrunfx_testing import on_device
-
-    dev = on_device("cuda:0")
+def test_the_hood_over_hair_is_bit_identical_on_a_graphics_card():
+    """#365: the hair-hair grid, the cloth's pushes and their lagged forces give the same bits twice."""
     runs = []
     for _ in range(2):
         e = _hood(True, "lagged", 600.0)
-        e.set_settings(repeatable=True, device=dev)
+        e.set_settings(repeatable=True)
         e.step(12)
         runs.append((e.sim.solvers["hair"].points("mane"), e.sim.solvers["cloth"].surface()[0]))
     assert np.array_equal(runs[0][0], runs[1][0]) and np.array_equal(runs[0][1], runs[1][1])

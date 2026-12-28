@@ -1,5 +1,5 @@
-# The sims' GPU kit (src/orrunfx/simkit, sims off Warp phase 0) on GitHub's Linux runners: every primitive against
-# its Warp twin on Mesa lavapipe (Vulkan on the CPU, the shipped software fallback; gate 3: float and int64
+# The sims' GPU kit (src/orrunfx/simkit) on GitHub's Linux runners: every primitive against
+# the compiled core or a plain sum on Mesa lavapipe (Vulkan on the CPU, the shipped software fallback; gate 3: float and int64
 # atomics there), and the deterministic scatter bit-equal run to run (gate 4).
 # Apart from the main suite (tests/simkit skips without slangpy there) so it runs only when the kit changes.
 # The unified solid solver (src/orrunfx/solid, tests/solid: leather vs elastica, momentum, determinism) too.
@@ -37,7 +37,7 @@ concurrency:
 
 jobs:
   test:
-    name: simkit on lavapipe (against Warp CPU) / ${{ matrix.part.name }}
+    name: simkit on lavapipe / ${{ matrix.part.name }}
     runs-on: ubuntu-latest
     timeout-minutes: 50  # each part takes up to 35
     strategy:

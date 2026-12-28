@@ -32,7 +32,6 @@ VIEW_FUR = 60_000  # fur fibres the viewport shows per Hair Object (an even pick
 class HairSolver:
     offscreen_policies = ("catch_up",)  # besides freeze (core/activity.py)
     ckpt_borrowed = ("_field", "_forces")  # (core/checkpoint.py)
-    samples_gas = True  # takes a gas solver itself as its field (coupling/coupler.py)
 
     def __init__(self, name: str = "hair"):
         self.name = name
@@ -44,11 +43,10 @@ class HairSolver:
         self._forces = None  # the scene's force objects (coupling.forces.ForceField)
 
     # -- build ---------------------------------------------------------------
-    def build(self, scene: Scene, device: str) -> None:
+    def build(self, scene: Scene) -> None:
         from ..hair.contact import ContactParams
         from ..hair.solver import FibreParams, FibreSolver
 
-        self.device = device
         self.fps = scene.settings.fps
         self.gravity = tuple(scene.settings.gravity)
         self.objects = [h for h in scene.hair if h.solver == self.name]

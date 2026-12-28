@@ -455,7 +455,7 @@ def test_sound_engine_report_input(tmp_path):
         burst(d / f"{n}.wav", 1.0, amp=0.05)
     files = ["box_0.wav", "box_1.wav", "floor.wav", "water.wav", "mix.wav", "mix_room.wav"]
     (d / "report.json").write_text(json.dumps({"files": files, "gain": 1.0, "seconds": 1.0,
-                                               "settings": {"rate": 48000}, "device": "cpu"}))
+                                               "settings": {"rate": 48000}}))
     (tmp_path / "a.json").write_text(json.dumps({"inputs": [{"sound": "sh030_sound/report.json", "bus": "E",
                                                               "start": 2.0}]}))
     els = gather(load(tmp_path / "a.json"))
