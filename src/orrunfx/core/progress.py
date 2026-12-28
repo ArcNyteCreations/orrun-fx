@@ -13,7 +13,7 @@ once the ``stop`` test given to :func:`reporting` says so.
 from __future__ import annotations
 
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 
 Reporter = Callable[[int, int, str], None]
@@ -57,7 +57,7 @@ def at_step(k: int, n: int, name: str) -> None:
 
 
 @contextmanager
-def node_steps(n: int) -> Iterator[Callable[[str], None]]:
+def node_steps(n: int) -> Generator[Callable[[str], None]]:
     """For a cook of ``n`` nodes: call what this gives with each node's name as it begins."""
     k, tell = 0, getattr(_local, "nodes", False) and where() is None
 
@@ -104,7 +104,7 @@ def report(done: int, total: int, message: str = "") -> None:
 
 
 @contextmanager
-def reporting(fn: Reporter | None, stop: Callable[[], bool] | None = None, nodes: bool = False) -> Iterator[None]:
+def reporting(fn: Reporter | None, stop: Callable[[], bool] | None = None, nodes: bool = False) -> Generator[None]:
     """Send this thread's reports to fn (None: to nobody) until the block ends. ``stop``: true once the work is not wanted any
     more (without one, whatever stopped it before still does). ``nodes``: the nodes a scene cooks are steps too, when the
     work names none of its own."""

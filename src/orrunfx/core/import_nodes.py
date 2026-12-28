@@ -163,13 +163,14 @@ def import_store(path: str | Path, scale: float = 1.0, detail: float = 0.75, log
             from . import progress
             from ..unified import materials as M
 
-            progress.report(0, 3, f"reading {path.name}")
+            steps = progress.Steps([f"Reading {path.name}", f"Baking {path.name} into bricks and surface tiles", "Saving the import"])
+            steps.next()
             maps = _turned(M.load_maps(path), scale)
-            progress.report(1, 3, f"baking {path.name} into bricks and surface tiles")
+            steps.next()
             repairs = M.import_repairs(maps, float(detail))
             st = M.import_parts(maps, step=float(detail), log=log, repairs=repairs)
             st.name = name
-            progress.report(2, 3, "saving the import")
+            steps.next()
             tmp = folder.with_name(folder.name + f".part{os.getpid()}")
             B.save(st, tmp)
             save_meshes(tmp / MESHES, repairs)
@@ -180,7 +181,6 @@ def import_store(path: str | Path, scale: float = 1.0, detail: float = 0.75, log
 
                 shutil.rmtree(tmp, ignore_errors=True)
             st = B.open_store(folder)  # mapped from disk: the arrays don't stay in memory twice
-            progress.report(3, 3, "")
         _STORES[key] = st
     return st, key
 

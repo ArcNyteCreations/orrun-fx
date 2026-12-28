@@ -838,7 +838,7 @@ index 0000000..e8ee6bd
 +
 +} // namespace sgl
 diff --git a/src/sgl/device/kernel.cpp b/src/sgl/device/kernel.cpp
-index 950be41..e75549f 100644
+index 950be41..cdaa1d4 100644
 --- a/src/sgl/device/kernel.cpp
 +++ b/src/sgl/device/kernel.cpp
 @@ -2,6 +2,7 @@
@@ -849,22 +849,38 @@ index 950be41..e75549f 100644
  #include "sgl/device/device.h"
  #include "sgl/device/shader.h"
  #include "sgl/device/pipeline.h"
-@@ -34,6 +35,7 @@ ComputeKernel::ComputeKernel(ref<Device> device, ComputeKernelDesc desc)
+@@ -34,8 +35,13 @@ ComputeKernel::ComputeKernel(ref<Device> device, ComputeKernelDesc desc)
  
  ComputePipeline* ComputeKernel::pipeline() const
  {
+-    if (!m_pipeline)
+-        m_pipeline = m_device->create_compute_pipeline({.program = m_program});
 +    DeviceLock lock(m_device);
-     if (!m_pipeline)
-         m_pipeline = m_device->create_compute_pipeline({.program = m_program});
++    if (!m_pipeline) {
++        // The lock is free while the driver compiles: another thread may have made the pipeline meanwhile, and is using it.
++        ref<ComputePipeline> made = m_device->create_compute_pipeline({.program = m_program});
++        if (!m_pipeline)
++            m_pipeline = made;
++    }
      return m_pipeline;
-@@ -92,6 +94,7 @@ RayTracingKernel::RayTracingKernel(ref<Device> device, ref<ShaderProgram> progra
+ }
+ 
+@@ -92,8 +98,13 @@ RayTracingKernel::RayTracingKernel(ref<Device> device, ref<ShaderProgram> progra
  
  RayTracingPipeline* RayTracingKernel::pipeline() const
  {
+-    if (!m_pipeline)
+-        m_pipeline = m_device->create_ray_tracing_pipeline({.program = m_program});
 +    DeviceLock lock(m_device);
-     if (!m_pipeline)
-         m_pipeline = m_device->create_ray_tracing_pipeline({.program = m_program});
++    if (!m_pipeline) {
++        // The lock is free while the driver compiles: another thread may have made the pipeline meanwhile, and is using it.
++        ref<RayTracingPipeline> made = m_device->create_ray_tracing_pipeline({.program = m_program});
++        if (!m_pipeline)
++            m_pipeline = made;
++    }
      return m_pipeline;
+ }
+ 
 diff --git a/src/sgl/device/pipeline.cpp b/src/sgl/device/pipeline.cpp
 index 980ac33..7e4a09d 100644
 --- a/src/sgl/device/pipeline.cpp

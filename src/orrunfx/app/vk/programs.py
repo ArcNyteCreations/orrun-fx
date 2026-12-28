@@ -75,11 +75,14 @@ LOOKS |= dict.fromkeys(("color", "heatmap", "debug"), TINTED)
 # ... and what only some scenes need
 SOMETIMES = (
     _raster("mesh", State(bias=1.0)), _raster("mesh", State(bias=-4.0)), _raster("sphere", OPAQUE), _raster("outline", ON_TOP),
-    _raster("sheet", SEEN_THROUGH, ((HDR,), None)), _raster("sheets_over", replace(ON_TOP, blend="over")),
+    *(_raster(sheet, SEEN_THROUGH, ((HDR,), None)) for sheet in ("sheet", "sheet_traced")), _raster("sheets_over", replace(ON_TOP, blend="over")),
     *(_raster("glass", State(blend=True, depth_write=False, cull=side, normals=False), LIT) for side in ("front", "back")),
     _raster("sphere_shadow", State(bias=2.0), SHADOW), _raster("sphere_lit", FLAT, LIT),
     _raster("night", State(blend="add", depth_test=False, depth_write=False, normals=False), LIT),
     _raster("falling", OVERLAY), _raster("falling", OVERLAY, LIT), _raster("haze", SEEN_THROUGH, ((HDR,), DEPTH_FORMAT)),
+    # reference pictures: in front, behind, in place (solid and see-through); then what a camera's view adds
+    *(_raster("picture", st) for st in (ON_TOP, OVERLAY, State(blend=True, normals=False, bias=1.0), replace(OVERLAY, bias=1.0))),
+    _compute("camera_fx.slang", "camera_fx"),
     *(_compute("gas_view.slang", e) for e in ("gas_light", "gas_march", "gas_many")),
 )
 PANELS = (_quads("pictures.slang", "picture_vs", "picture_fs"), _quads("text.slang", "text_vs", "text_fs"))
@@ -273,7 +276,8 @@ class Programs:
             if self._ahead or self._closed:
                 return
             self._ahead.extend(AHEAD)
-        if marker() is not None and not marker().exists():  # ty: ignore[unresolved-attribute]
+        made = marker()
+        if made is not None and not made.exists():
             self._cold = set(AHEAD)
             threading.Thread(target=self._help, name="orrunfx-programs-help", daemon=True).start()
         with self._cv:

@@ -1,5 +1,5 @@
 diff --git a/include/slang-rhi.h b/include/slang-rhi.h
-index 64975b6..5913462 100644
+index 64975b6..b6df358 100644
 --- a/include/slang-rhi.h
 +++ b/include/slang-rhi.h
 @@ -4116,6 +4116,22 @@ inline Result destroyRHI()
@@ -17,7 +17,7 @@ index 64975b6..5913462 100644
 +
 +} // namespace rhi
 +
-+/// Set before the first device is created.
++/// Set before the first pipeline is made.
 +extern "C" SLANG_RHI_API void SLANG_STDCALL rhiSetPipelineDriverHooks(const rhi::PipelineDriverHooks* hooks);
 +
 +namespace rhi {

@@ -175,8 +175,10 @@ def bones_inside(att: AttachedBody, skin: np.ndarray, faces: np.ndarray, joints=
     return float((away <= 0).mean())
 
 
-def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None, steps: progress.Steps | None = None):
-    """(the character core's ``Character``, report) of an upright body mesh. ``steps``: the import's, whose next four are made here."""
+def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None, steps: progress.Steps | None = None,
+                    fitted: Callable[[], None] | None = None):
+    """(the character core's ``Character``, report) of an upright body mesh. ``steps``: the import's, whose next four are made here.
+    ``fitted`` is called once the skeleton is in."""
     go = steps.next if steps is not None else progress.check
     import dataclasses
 
@@ -189,6 +191,8 @@ def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None, 
     go()
     ch = zanatomy_body(name=name, ligaments=False)
     att, report = rig_body(points, faces, from_character(ch), log=log, go=go)
+    if fitted is not None:
+        fitted()
     sk, by = att.skeleton, {a.name: a for a in att.skeleton.attachments}
     ch.skeleton = type(ch.skeleton)(list(sk.names), [j.parent for j in sk.joints], sk.bind.copy())
     for s in ch.joint_specs:
@@ -310,9 +314,7 @@ def _import_package(path: str | Path, source: str | Path, name: str, out_root: P
     flip = inside_out(p, f)
     if flip:
         f, done["faces_flipped"] = f[:, ::-1], True
-    ch, report = build_character(name, p, f, steps=steps)
-    if shaped is not None:
-        shaped(p, f)
+    ch, report = build_character(name, p, f, steps=steps, fitted=None if shaped is None else lambda: shaped(p, f))
     steps.next()
     pub = publish(ch, out_root, note=f"imported body {Path(path).name}")
     report = {**report, **done}

@@ -395,3 +395,32 @@ def test_command_makes_a_posable_character(tmp_path, monkeypatch):
         label = e.get_history()["undo"][-1]
         e.undo()
     assert label == "import body someone"
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("step", range(1, 8))
+def test_an_import_stopped_at_any_step_leaves_nothing_behind(step, tmp_path, monkeypatch):
+    """Cancel on the progress card (docs/plans/app-freezes.md): the scene, Undo and the files on disk are as they were."""
+    from orrunfx.core import progress
+    from orrunfx.core.commands import Engine
+
+    v, f = makehuman("woman")
+    obj = tmp_path / "in" / "woman.obj"
+    obj.parent.mkdir()
+    obj.write_text("".join(f"v {x:.5f} {y:.5f} {z:.5f}\n" for x, y, z in v) + "".join(f"f {a} {b} {c}\n" for a, b, c in f + 1))
+    home = tmp_path / "home"
+    monkeypatch.setenv("ORRUNFX_CHARACTER_DIR", str(home))
+    e = Engine()
+    e.add_shape("field_box")
+    before, undo = e.scene.to_dict(), len(e._undo)
+    seen = []
+
+    def heard(_done, _total, _message) -> None:
+        if (at := progress.where()) is not None:
+            seen.append(at)
+
+    with progress.reporting(heard, lambda: bool(seen) and seen[-1][0] >= step), pytest.raises(progress.Stopped):
+        e.import_body(path=str(obj), name="Ann")
+    assert seen[-1][:2] == (step, 7)
+    assert e.scene.to_dict() == before and len(e._undo) == undo
+    assert not [p for p in home.rglob("*") if p.is_file()]

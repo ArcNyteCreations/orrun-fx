@@ -4446,7 +4446,8 @@ class MainWindow(QMainWindow):
             done, total, step = at
             card.say("rendered", done, total, "", step)
         elif card.running("rendered"):
-            card.end("rendered", "Rendered is up" if self.viewport.shading == "rendered" and self.viewport.rendered_status() is None else "")
+            card.end("rendered", "Rendered is up" if self.viewport.shading == "rendered" and self.viewport.rendered_status() is None
+                     else "Starting Rendered: stopped")
 
     _begun: tuple[str, str] = ("", "")  # the command the worker is at, and its words on the card
 
@@ -8529,6 +8530,8 @@ class MainWindow(QMainWindow):
                 self._refresh_handles()
                 self._run_when_posable()
                 self.pose_page.reload()
+                if self.driver_window is not None and self.driver_window.isVisible():
+                    self.driver_window.reload()
 
             def work() -> None:
                 try:
