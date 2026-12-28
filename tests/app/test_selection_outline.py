@@ -163,3 +163,58 @@ def test_several_are_outlined_and_only_water_keeps_its_brackets(app, w):
     assert w.viewport.unlined == {"water"}
     w.sel_layer.sync()
     assert len(w.sel_layer.marks.rects) == 1
+
+
+def test_one_of_many_copies_can_be_clicked(app, w, monkeypatch):
+    """Copies drawn as copies: a click picks the node, one copy has the line, and the list names them (Arc, 2026-12-27)."""
+    from PySide6.QtCore import QPoint, Qt
+    from PySide6.QtTest import QTest
+
+    from orrunfx.app import geo_overlay as O
+    from orrunfx.app.main_window import NODE_ROW
+
+    monkeypatch.setattr(O, "MAX_DRAW_TRIS", 50)
+    w.send("new_scene")
+    rest(app, w)
+    w.send("create_node", type="box_mesh", name="pod", params={"size": [1.0, 1.0, 1.0]})
+    w.send("create_node", type="copies_array", name="pods", params={"layout": "line", "count": 9, "move": [2.0, 0.0, 0.0]})
+    w.send("create_node", type="effect_output", name="row")
+    w.send("connect", source="pod", output="geometry", target="pods", input="things")
+    w.send("connect", source="pods", output="geometry", target="row", input="geometry")
+    rest(app, w)
+    vp = w.viewport
+    drawn = next(m for m in vp.overlay_effects if m.label == "row")
+    assert drawn.copies is not None and not len(drawn.tris)
+    vp.frame_all()
+    rest(app, w)
+    lined(w)
+
+    def click(p):
+        vp.repaint()
+        xy, _ = vp.camera.project(np.array(p, float), vp.width(), vp.height())
+        QTest.mouseClick(vp, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(round(xy[0][0]), round(xy[0][1])))
+        rest(app, w)
+        w._stage_sync()
+
+    click((8.0, 0.0, 0.0))
+    assert w.selected_node == "row" and vp.picked_copy == ("row", 4)
+    one = lined(w)
+    assert one > 40
+    rows = [it for it in w._list_rows() if it.data(0, NODE_ROW)]
+    assert [it.data(0, NODE_ROW) for it in rows] == ["row"]
+    w.deselect()
+    rest(app, w)
+    w.outliner.setCurrentItem(rows[0])
+    rest(app, w)
+    w._stage_sync()
+    assert w.selected_node == "row" and vp.picked_copy is None
+    assert lined(w) > 3 * one  # from the list: all of them
+    click((8.0, 0.0, 0.0))
+    assert vp.picked_copy == ("row", 4)
+    w.outliner.itemClicked.emit(rows[0], 0)
+    rest(app, w)
+    assert vp.picked_copy is None  # and again, with its row lit all the while
+    w._find_changed("chair")
+    assert rows[0].isHidden()
+    w._find_changed("ro")
+    assert not rows[0].isHidden()

@@ -197,7 +197,7 @@ def _split(G, S, p, ctx):
 
 
 def _box(k: int, local: bool):
-    return V.host(3, lambda here: I.bounds(here.g, local)[k], "vector")
+    return V.host(3, lambda here: U.carried(here.g, I.bounds(here.g, local)[k], "point", here.cls), "vector")
 
 
 @value_node("instance_info", "Instance Info", outs=("matrix", "position", "rotation", "scale", "thing", "low", "high", "own_low", "own_high"),

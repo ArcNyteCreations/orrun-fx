@@ -125,6 +125,7 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `phasor_sums` (1M points) | `terrain.phasor` (ravines) | 114 vs 2269 ms |
 | `feather_beside` (735k points, sheets of 17 stations) | `hair.feather_layers.beside` (feathers kept apart) | 52 vs 1232 ms |
 | `cliff_cut` (200k points near a wall) | `terrain.cliffs.carve` (terrain cliffs); within rounding | 115 vs 402 ms |
+| `simplify` (200k triangles to 50k, 12k and 3k) | `copies_view.levels` (lighter versions of copied things that keep their shape) | 766 ms |
 | `triplanar_read` (1M texels, a 2048 px image on 3 axes) | `paint.fills._triplanar` (images and library materials on painted objects) | 97 vs 1687 ms |
 | `land_noise` (1M points, 6 octaves) | `terrain.noise` (all of the terrain's noise); no numpy version was kept | 54 ms |
 | `land_layers` (1M points, 9 grids) | `terrain.fmath.layers` (worked-out land read between its samples) | 119 ms |

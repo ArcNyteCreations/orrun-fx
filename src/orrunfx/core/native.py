@@ -271,3 +271,15 @@ def concat_offset(arrays, offsets) -> np.ndarray:
     out = spill.empty(sum(len(a) for a in arrays), dtype=np.int64)
     core("concat_offset_i64").concat_offset_i64(out, arrays, offsets)
     return out
+
+
+# -- lighter surfaces ----------------------------------------------------------------------------------
+def simplify(points, tris, label, counts) -> list[tuple]:
+    """Versions of a surface that keep its shape, with at most ``counts`` triangles each (finest first): (points, triangles, the
+    triangle of ``tris`` each was, how far the surface strays from the first). Points that are one must be one point; the lines
+    between triangles of another ``label`` hold their place. Points are parted again where faces meet sharply."""
+    p, t = _f64x3(points), np.ascontiguousarray(tris, np.int64).reshape(-1, 3)
+    counts = [int(k) for k in counts]
+    if any(b > a for a, b in zip(counts, counts[1:], strict=False)) or any(k < 0 for k in counts):
+        raise ValueError("counts go from most to fewest")
+    return core("simplify").simplify(p, t, np.ascontiguousarray(label, np.int64), counts)

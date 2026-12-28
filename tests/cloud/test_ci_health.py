@@ -210,6 +210,11 @@ def test_retry_only_outside_causes_once_on_the_newest_run():
     assert d.rerun_path({"id": 5, "name": "tests"}).endswith("/rerun-failed-jobs")
 
 
+def _stress_timeout() -> int:
+    text = (Path(__file__).parents[2] / ".github/workflows/ui-stress.yml").read_text(encoding="utf-8")
+    return int(re.findall(r"timeout-minutes: (\d+)", text)[0])
+
+
 def test_overdue_is_relative_to_the_usual_time():
     job = {"status": "in_progress", "started_at": _iso(65)}
     assert d.is_overdue(job, 12.0, NOW)  # usual 12 min -> limit 60 (the floor)
@@ -219,6 +224,8 @@ def test_overdue_is_relative_to_the_usual_time():
     part = {"name": "ubuntu-latest / Python 3.13 part 4", "status": "in_progress"}
     assert not d.is_overdue({**part, "started_at": _iso(79)}, 25.0, NOW) and d.is_overdue({**part, "started_at": _iso(90)}, 25.0, NOW)
     assert d.overdue_limit(None) == d.OVERDUE_DEFAULT
+    for usual in (None, 40.0):  # a random session's part ends itself, later than the usual limit
+        assert d.overdue_limit(usual, "windows-latest stress 5") > _stress_timeout()
     # PR 225 (December 2026): a healthy 24-minute full run was cancelled next to a usual time of 3.6 min
     assert not d.is_overdue({"status": "in_progress", "started_at": _iso(24)}, 3.6, NOW)
 

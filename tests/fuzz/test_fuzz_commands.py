@@ -7,6 +7,8 @@ never raises anything else, and a refused command changes nothing.
 
 from __future__ import annotations
 
+import urllib.error
+import urllib.request
 from datetime import timedelta
 
 import pytest
@@ -15,7 +17,20 @@ from hypothesis import strategies as st
 from orrunfx_strategies import SIM_RUNNING, assert_scene_valid, command_call
 
 from orrunfx_testing import examples
+from orrunfx.components import fetch
 from orrunfx.core.commands import CommandError, Engine, InternalError
+
+
+@pytest.fixture(autouse=True, scope="module")
+def _offline():
+    """No command here reaches the internet: a slow site held one example for three minutes (ui-stress, 2026-12-27)."""
+    def refused(*_a, **_k):
+        raise urllib.error.URLError("no internet in this test")
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(urllib.request, "urlopen", refused)
+        m.setattr(fetch, "_sleep", lambda *_a: None)  # its waits between tries
+        yield
 
 
 def _fresh(preset: str | None) -> Engine:
