@@ -13,9 +13,12 @@ second, and steps longer than that swallow the energy that should bend the metal
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 import warp as wp
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from ..coupling.interfaces import BoxColliders, ForceBatch, moving_near
 from ..destruction.sheets import SHEETS, plate_mesh, sheet_material
@@ -29,7 +32,11 @@ NEWTON, ROUNDS, COARSE = 4, 60, 64  # per small step; coarse nodes carry a bend 
 CONTACT = 1.0e6  # N/m; the dent does not depend on it (docs/plans/metal-on-the-solver.md)
 WELD = 2.0e-4  # m a weld that can let go gives before it does
 HOLD_REACH = 0.03  # m from a solid that a held point still belongs to it
+HIT_WAY = 0.005  # m a fast body may move in one small step where metal can tear: it rips under the edge of what hits it
 MOST_PIECES = 48  # bodies solved together with the sheets at once; the nearest ones
+SCRAP = 12  # triangles: smaller torn off parts are crumbs: still there, but neither drawn nor counted
+SPARE = 1.0  # points a sheet that can tear has in store, as a share of its own
+ASIDE = (0.0, 0.0, 1.0e4)  # where they wait
 EDGES = ("left", "right", "top", "bottom")
 MAX_VERTICES = 40_000
 
@@ -77,10 +84,11 @@ def check_sheet(m: MetalSheet) -> None:
         raise ValueError(f"metal sheet {m.name!r}: thickness must be 0.1 mm to 5 cm")
     if not 0.005 <= m.resolution <= max(w, h):
         raise ValueError(f"metal sheet {m.name!r}: resolution must be 5 mm to the sheet's size")
-    n = (math.ceil(w / m.resolution) + 1) * (math.ceil(h / m.resolution) + 1)
+    side = fineness(m)
+    n = (math.ceil(w / side) + 1) * (math.ceil(h / side) + 1)
     if n > MAX_VERTICES:
         raise ValueError(f"metal sheet {m.name!r} would have {n:,} vertices; the limit is {MAX_VERTICES:,}"
-                         " (raise resolution)")
+                         " (raise resolution, or tear_size)")
     if m.weld_strength < 0:
         raise ValueError(f"metal sheet {m.name!r}: weld_strength can't be negative")
     welded_edges(m.welded)
@@ -96,6 +104,11 @@ def _rotation(deg) -> np.ndarray:
     return Z @ Y @ X
 
 
+def fineness(m: MetalSheet) -> float:
+    """The side of a sheet's triangles [m]: one that can tear is as fine from the start as its cracks are to be."""
+    return min(m.resolution, m.tear_size or 0.25 * m.resolution) if m.tear > 0 else m.resolution
+
+
 def sheet_mesh(m: MetalSheet) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """World vertices, triangles and welded vertex ids. A welded edge clamps its two outer rows of vertices:
     one row alone only pins the edge and it bends like a hinge there."""
@@ -104,6 +117,7 @@ def sheet_mesh(m: MetalSheet) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         world = v @ _rotation(m.rotation).T + np.asarray(m.position, float)
         return world, np.asarray(m.triangles, np.int64).reshape(-1, 3), np.asarray(m.weld_points, np.int64)
     w, h = m.size
+    m = replace(m, resolution=fineness(m))
     v, f = plate_mesh(w, h, m.resolution)
     edges = welded_edges(m.welded)
     nx = max(2, int(math.ceil(w / m.resolution)))
@@ -135,6 +149,7 @@ class MetalSheetSolver:
     def build(self, scene: Scene, device: str) -> None:
         from ..destruction.build import floor_height
         from ..solid.model import S_PLANE, SolidModel, shape_record
+        from ..solid.tear import Part, Tears
 
         self.device = device
         self.sheets = [m for m in scene.metal_sheets if m.solver == self.name]
@@ -144,19 +159,26 @@ class MetalSheetSolver:
         self.folds: dict[str, tuple[int, int]] = {}
         self.faces: dict[str, np.ndarray] = {}
         self.welds: dict[str, np.ndarray] = {}
-        radii, still, pins, limit = [], [], [], []
+        radii, still, pins, limit, parts, density = [], [], [], [], [], []
         for s in self.sheets:
             check_sheet(s)
             v, f, welds = sheet_mesh(s)
+            made = len(v)
+            spare = int(SPARE * made) if s.tear > 0 else 0  # points for where it comes apart
+            v = np.concatenate([v, np.tile(ASIDE, (spare, 1))])
             mat, first, folds = sheet_material(s.material), len(m.tri), len(m.hinge)
             start = m.add_metal(v, f, s.thickness, mat.density, mat.youngs, mat.poisson, mat.yield_stress, mat.ultimate, mat.tear_strain)
             m.v[start:] = s.velocity
-            self.ranges[s.name] = start, len(v), first, len(f)
+            self.ranges[s.name] = start, made, first, len(f)
+            density += [mat.density * s.thickness] * len(f)
+            if spare:
+                side = float(np.linalg.norm(v[f[:, 0]] - v[f[:, 1]], axis=1).mean())
+                parts.append(Part(s.name, start, made, spare, s.tear * mat.tear_strain, side))
             self.folds[s.name] = folds, len(m.hinge) - folds
             self.faces[s.name] = f
             self.welds[s.name] = welds + start
             if s.weld_strength > 0:  # a weld that can let go is a stiff spring: how far it gives is how hard it is pulled
-                spacing = s.resolution if s.shape == "plate" else float(np.linalg.norm(v[f[:, 0]] - v[f[:, 1]], axis=1).mean())
+                spacing = fineness(s) if s.shape == "plate" else float(np.linalg.norm(v[f[:, 0]] - v[f[:, 1]], axis=1).mean())
                 for i in welds + start:
                     m.add_pin(int(i), k=s.weld_strength * spacing / WELD)
                 limit += [s.weld_strength * spacing] * len(welds)
@@ -164,12 +186,12 @@ class MetalSheetSolver:
             else:
                 still.append(welds + start)
             radii.append(np.full(len(v), 0.5 * s.thickness, np.float32))
-        self.weight = m.mass.copy()
         self.pins = np.array(pins, np.int64)  # the points of the welds that can let go, and the pull each lets go at [N]
         self.limit = np.array(limit, float)
         self.held = np.concatenate(still).astype(np.int64) if still else np.zeros(0, np.int64)
         m.mass[self.held] = 0.0
         m.v[self.held] = 0.0
+        self.tears = Tears(m, parts, m.x, np.array(density)) if parts else None
         if radii:
             r = np.concatenate(radii)
             m.radius = float(r.max())
@@ -177,6 +199,8 @@ class MetalSheetSolver:
         self.floor = shape_record(S_PLANE, (0.0, 0.0, floor_height(scene)))
         m.shapes = self.floor[None]
         self.start_model = m
+        self.weight = np.bincount(m.tri.ravel(), np.repeat(np.array(density) * m.tri_p[:, 4] / 3.0, 3), m.n)
+        self.start_x = m.x.astype(float)
         self.frame_dt = 1.0 / scene.settings.fps
         self.sleep_on = bool(getattr(scene.settings, "sleep", False))
         self._start()
@@ -198,11 +222,17 @@ class MetalSheetSolver:
         self.holder: dict[str, int] | None = None  # sheet -> the body that holds it, found once the bodies are known
         self.inside: set[int] = set()  # bodies the sheets start inside: parts of the same thing, which they don't hit
         self.holds = np.ones(len(self.pins), bool)
-        self._targets = self.start_model.x[self.pins].astype(float)
+        self._targets = self.start_x[self.pins].copy()
         self.core = None
+        self.topology = 0  # counts the changes of the mesh
+        self._flow = np.zeros(len(self.start_model.tri), np.float32)  # each triangle's lasting stretch at the last look
+        if self.tears is not None:
+            self.tears.reset()
+            self.start_model.tri_m[:, 2] = 0.0
         if self.sheets:
             c = self.core = SolidCore(self.start_model)
             c.newton_steps, c.cg_iterations, c.coarse, c.contact_k = NEWTON, ROUNDS, COARSE, CONTACT
+            c.tears = self.tears is not None
 
     def reset(self) -> None:
         self._start()
@@ -219,7 +249,7 @@ class MetalSheetSolver:
             self._quiet = 0.0
 
     def _bounds(self) -> tuple[np.ndarray, np.ndarray]:
-        x = self.core.positions()
+        x = np.concatenate([self.positions(s.name) for s in self.sheets])
         return x.min(0), x.max(0)
 
     def _take_bodies(self) -> None:
@@ -304,6 +334,8 @@ class MetalSheetSolver:
         near, fast = self._near(span)
         near = [k for k in near if self.mass[k] > 0 and k not in self.inside]
         count = max(n, math.ceil(span / self.frame_dt * HIT_STEPS)) if fast else n
+        if fast and self.tears is not None:
+            count = max(count, math.ceil(span * float(np.linalg.norm(self.v[near], axis=1).max(initial=0.0)) / HIT_WAY))
         h = span / count
         if not near:
             if self._pieces:
@@ -313,6 +345,7 @@ class MetalSheetSolver:
             self._carry(span)
             self.core.step(span, count)
             self._let_go()
+            self._tear()
             return
         self._ride(near)
         led = self._carry(span)
@@ -329,6 +362,7 @@ class MetalSheetSolver:
             self.core.step(h, 1)
             self.rides.end(h, self.core.b["rb"].to_numpy().view(np.float32).reshape(-1, rows.shape[1])[: len(rows)])
             self._let_go()
+            self._tear()
         self._hand_back(span, h, count)
 
     # -- sheets held by a solid, and welds that let go -------------------------------------------------------
@@ -339,7 +373,7 @@ class MetalSheetSolver:
         self.holder = {}
         if not len(self.x):
             return
-        x = self.start_model.x.astype(float)
+        x = self.start_x
         weight = np.where(self.mass > 0, self.mass, np.inf)
         for s in self.sheets:
             a, n, _, _ = self.ranges[s.name]
@@ -382,7 +416,7 @@ class MetalSheetSolver:
         now = self.core.positions().astype(float)
         end = now.copy()
         for name, k in self.holder.items():
-            held, home = self.welds[name], self.start_model.x[self.welds[name]].astype(float)
+            held, home = self.welds[name], self.start_x[self.welds[name]]
             local = (home - self._x0[k]) @ quat_matrix(self._q0[k])
             if (self._end[k] != np.concatenate([self.x[k], self.q[k]])).any():  # where its own solver has taken it
                 end[held] = self._end[k, :3] + local @ quat_matrix(self._end[k, 3:]).T
@@ -404,6 +438,30 @@ class MetalSheetSolver:
         if over.any():
             self.holds &= ~over
             self.core.set_pins_on(self.holds)
+
+    def _tear(self) -> None:
+        """Open the sheets where they are pulled past what the metal stands (solid/tear.py)."""
+        t = self.tears
+        if t is None:
+            return
+        m, core = self.start_model, self.core
+        now = core.b["tri_m"].to_numpy().view(np.float32).reshape(-1, 4)[: len(m.tri), 2].copy()
+        pulled, self._flow = now > self._flow, now  # it stretches on: a dent that rests does not rip
+        if not pulled.any():
+            return
+        x, v = core.positions(), core.velocities()
+        stiff = m.hinge_p[:, 2].copy()
+        if not t.look(x, v, pulled=pulled):
+            return
+        m.tri_m[:, 2] = now
+        if t.moved:  # a fold's angle at the yield moment goes against its stiffness
+            q = core.b["hinge_q"].to_numpy().view(np.float32).copy()
+            rows = q[: 6 * len(m.hinge)].reshape(-1, 6)
+            on = m.hinge_p[:, 2] > 0
+            rows[on, 1] *= stiff[on] / m.hinge_p[on, 2]
+            core.b["hinge_q"].copy_from_numpy(q)
+        core.retopo(x, v, t.host, t.rest.astype(np.float32))
+        self.topology += 1
 
     def _hand_back(self, span: float, h: float, count: int) -> None:
         """What the sheets changed about each body's flight: where it is and how it moves, less where it would be with no sheet."""
@@ -467,21 +525,52 @@ class MetalSheetSolver:
     # -- read-out -------------------------------------------------------------------------------------
     def _points(self, name: str) -> np.ndarray:
         a, n, _, _ = self.ranges[name]
-        return np.arange(a, a + n)
+        out = np.arange(a, a + n)
+        if self.tears is not None:
+            for p, used in zip(self.tears.parts, self.tears.used, strict=True):
+                if p.name == name:
+                    out = np.arange(a, a + n + int(used))
+        return out
 
     def positions(self, name: str | None = None) -> np.ndarray:
         x = self.core.positions().astype(float)
-        if name is None:
-            return x
-        a, n, _, _ = self.ranges[name]
-        return x[a : a + n]
+        return x if name is None else x[self._points(name)]
+
+    def velocities(self, name: str) -> np.ndarray:
+        return self.core.velocities()[self._points(name)].astype(float)
 
     def triangles(self, name: str) -> np.ndarray:
-        return self.faces[name]
+        """A sheet's triangles; scraps torn off it are left out."""
+        a, _, first, count = self.ranges[name]
+        f = self.start_model.tri[first : first + count].astype(np.int64) - a
+        if not self.topology:
+            return self.faces[name]
+        part = self._parts(f)
+        size = np.bincount(part)
+        return f[size[part] >= min(SCRAP, int(size.max()))]
+
+    @staticmethod
+    def _parts(f: np.ndarray) -> np.ndarray:
+        """Which connected part each triangle is in."""
+        n = int(f.max()) + 1
+        i, j = f[:, [0, 1]].ravel(), f[:, [1, 2]].ravel()
+        return connected_components(coo_matrix((np.ones(len(i), np.int8), (i, j)), shape=(n, n)), directed=False)[1][f[:, 0]]
+
+    def torn(self, name: str) -> dict:
+        """How far a sheet has torn: into how many parts, and how long its cracks are (m)."""
+        a, _, first, count = self.ranges[name]
+        if self.tears is None or not self.topology:
+            return {"parts": 1, "torn": 0.0}
+        f = self.start_model.tri[first : first + count]
+        p = self.tears.rest[f]
+        side = np.linalg.norm(np.roll(p, -1, 1) - p, axis=2)
+        return {"parts": max(int((np.bincount(self._parts(f - a)) >= SCRAP).sum()), 1),
+                "torn": 0.5 * float(side[self.tears.open[first : first + count]].sum())}
 
     def made_points(self, name: str) -> np.ndarray:
         """Where the corners the sheet was made with are now (a sheet that tears gets more: they come after)."""
-        return self.positions(name)
+        a, n, _, _ = self.ranges[name]
+        return self.positions()[a : a + n]
 
     def made_triangles(self, name: str) -> np.ndarray:
         """The triangles the sheet was made with."""
@@ -500,7 +589,7 @@ class MetalSheetSolver:
         off = (x - x.mean(0)) @ np.linalg.svd(x - x.mean(0), full_matrices=False)[2][2]
         return {"max_fold": float(fold[:, 3].max(initial=0.0)), "total_fold": float(fold[:, 3].sum()),
                 "plastic_stretch": float(flow.max(initial=0.0)), "bend_energy": float((moment * fold[:, 3]).sum()),
-                "out_of_plane": float(np.abs(off).max())}
+                "out_of_plane": float(np.abs(off).max()), **self.torn(name)}
 
     def welds_broken(self) -> int:
         return int((~self.holds).sum()) if self.core is not None else 0

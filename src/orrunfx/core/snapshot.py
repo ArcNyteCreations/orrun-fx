@@ -114,7 +114,7 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
     if "metal" in sim.solvers:
         m = sim.solvers["metal"]
         s.sheets = {sh.name: (m.positions(sh.name), m.triangles(sh.name)) for sh in m.sheets}
-        s.sheet_v = {sh.name: m.core.velocities(sh.name) for sh in m.sheets if sh.tear > 0}
+        s.sheet_v = {sh.name: m.velocities(sh.name) for sh in m.sheets if sh.tear > 0}
     s.characters = character_view.gather(engine)
     s.cloth = cloth_view.gather(engine)
     together(engine.scene, s.characters, s.cloth)
