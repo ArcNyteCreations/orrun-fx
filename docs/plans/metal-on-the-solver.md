@@ -56,7 +56,21 @@ The 32 kg ram at 6 m/s on the 0.6 m plate, 2 mm steel (the old test's scene; lav
 - The old engine lets a 4 kg block set down on the plate fall through it to the floor; `test_soft_touch_leaves_no_dent` only looks at the dent. The new
   test must also ask that the block stays up.
 
+The same ram solved together with the plate (a `RideSet` piece that holds no points, its shape marked as that piece's):
+| small steps a frame | deepest the ram gets | energy it keeps | contact |
+|---|---|---|---|
+| 24 | 1.1 cm | 4 % | 1e6 and 1e7 the same |
+| 48 | 1.5 cm | 5 % | |
+| 96 | 1.6 cm | 9 % | |
+| 192 | 1.7 cm | 12 % | 1e6 and 1e7 the same; 8 x 150 rounds give what 4 x 60 give |
+| 384 | 1.8 cm | 13 % | |
+
+Half the mesh size gives 1.9 cm. By its energy it should be about 2 cm. So: about 8 small steps a frame for metal that only bends, about 96 while something
+hits it (stopping takes 5 ms; coarse implicit steps swallow the energy). `test_metal_sheet.py` asks for more than 2 cm out of plane, which the old
+engine's too soft steel gave: that mark has to become the energy balance.
+
 ## Next
-1. Rams as pieces solved with the sheets (all two-way bodies near a sheet), and the ram test again: no energy gained at any contact stiffness.
+1. The hand-over: a two-way body near a sheet is moved by the metal solver for that sync step, and its own solver is told the impulse. Small steps go
+   up only while something hits.
 2. The adapter: `solvers/metal_shell.py` on SolidCore, `SHEETS` moved out of `destruction/crumple.py` (assembly/physical.py imports it).
 3. Welds, bolts, tearing; then delete crumple.py and tear.py.
