@@ -9,6 +9,7 @@ from . import nets as N
 from . import nodegraph as G
 from . import validate as V
 from .effect_commands import add_recipe
+from .window_presets import HOLDERS
 
 WINDOW_COMMANDS = ("list_windows", "create_window", "add_to_window", "move_in_window", "take_from_window")
 WINDOW_READS = ("list_windows",)
@@ -25,7 +26,7 @@ def _three(v, what: str) -> list[float]:
 
 
 def items_of(data: dict, node: str) -> list[str]:
-    """What is wired into a window (or columns), from top to bottom."""
+    """What is wired into a window (or columns, or a group), from top to bottom."""
     return [e["from"] for e in data["links"] if e["to"] == node and e["in"] == "items"]
 
 
@@ -92,7 +93,7 @@ class WindowCommands:
         return [x, 0.0, z]
 
     def add_to_window(self, window: str, part: str, params: dict | None = None, at: int | None = None) -> dict:
-        """Add a part (see list_windows) to a window: ``window`` is its node, its subnet, or the node of columns in it, ``params`` the part's settings, ``at``
+        """Add a part (see list_windows) to a window: ``window`` is its node, its subnet, or the node of columns or a group in it, ``params`` the part's settings, ``at``
         its place from the top, from 0 (none: last). One undo step."""
         from .commands import CommandError, _check
         from .window_presets import PARTS, SLIDERS
@@ -133,13 +134,13 @@ class WindowCommands:
         return {"node": made[0], "window": win, "items": items_of(self.scene.graph, win)}
 
     def move_in_window(self, node: str, to: int) -> dict:
-        """Move a part of a window (or of its columns) to place ``to`` from the top, from 0. One undo step."""
+        """Move a part of a window (or of columns or a group in it) to place ``to`` from the top, from 0. One undo step."""
         from .commands import CommandError
 
         data = self.scene.graph
         if node not in data["nodes"]:
             raise CommandError(f"no node {node!r}")
-        into = [e for e in data["links"] if e["from"] == node and e["in"] == "items" and data["nodes"][e["to"]]["type"] in ("window", "window_columns")]
+        into = [e for e in data["links"] if e["from"] == node and e["in"] == "items" and data["nodes"][e["to"]]["type"] in HOLDERS]
         if not into:
             raise CommandError(f"{node!r} isn't in a window")
         win = into[0]["to"]
@@ -154,13 +155,13 @@ class WindowCommands:
 
 
     def take_from_window(self, node: str) -> dict:
-        """Take a part out of a window (or its columns). A window's own part is deleted, columns with what only they hold; any other
+        """Take a part out of a window (or columns or a group in it). A window's own part is deleted, columns and groups with what only they hold; any other
         geometry is only unwired, and stays. One undo step."""
         from .commands import CommandError
         from .window_presets import PARTS
 
         data = self.scene.graph
-        wires = [e for e in data["links"] if e["from"] == node and e["in"] == "items" and data["nodes"][e["to"]]["type"] in ("window", "window_columns")]
+        wires = [e for e in data["links"] if e["from"] == node and e["in"] == "items" and data["nodes"][e["to"]]["type"] in HOLDERS]
         if not wires:
             raise CommandError(f"{node!r} isn't in a window")
         win = wires[0]["to"]
@@ -191,7 +192,7 @@ def _window(data: dict, name: str) -> str:
     from .commands import CommandError
 
     if isinstance(name, str):
-        if data["nodes"].get(name, {}).get("type") in ("window", "window_columns"):
+        if data["nodes"].get(name, {}).get("type") in HOLDERS:
             return name
         if name in N.nets(data):
             got = [k for k in N.inside(data, name) if data["nodes"].get(k, {}).get("type") == "window"]

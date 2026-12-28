@@ -25,6 +25,7 @@ SHOTS: dict = {
     "status": ([("status", "modern", (0.0, 0.0, 1.15), 0, {})], *FRONT, (1,)),
     "skills": ([("skills", "fantasy", (0.0, 0.0, 1.15), 0, {})], *FRONT, (1,)),
     "looks": ([("level_up", "sci-fi", (-1.75, -0.35, 1.2), 24, {}), ("quest", "fantasy", (-0.62, 0.0, 1.2), 7, {}), ("item", "system", (0.52, 0.0, 1.2), -7, {}), ("warning", "warning", (1.65, -0.35, 1.2), -24, {})], *WIDE, (1,)),
+    "monitor": ([("monitor", "amber", (0.0, 0.0, 1.15), 0, {})], *FRONT, (40,)),
     "opening": ([("level_up", "system", (0.0, 0.0, 1.15), 0, OPEN)], *FRONT, tuple(range(1, 61))),  # every frame, small: a clip
 }
 

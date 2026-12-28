@@ -4,13 +4,17 @@ that lets a Window lay it out again at its own width. The layout is in ``windows
 
 from __future__ import annotations
 
+import json
 import re
+from functools import lru_cache
 
 import numpy as np
 
 from . import value_nodes as VN
 from . import values as V
+from . import window_screens as SCR
 from . import windows as X
+from .animation import evaluate_keys
 from .geometry import Geometry, GeometryError
 from .nodegraph import Socket
 from .params import ParamSpec
@@ -128,10 +132,129 @@ def _w_buttons(G, S, p, ctx):
           geos=(Socket("items", "geometry", multi=True),), category="windows", cls="geometry", wanted=False, summary="Side by side")  # fmt: skip
 def _w_columns(G, S, p, ctx):
     """Puts a window's parts side by side: an icon beside a text, two lists."""
+    return X.alone("side", {"items": _held(G), "widths": p["widths"], "gap": float(p["gap"]), "up": p["up"]})
+
+
+# -- what is going on: graphs, logs, drawings, lamps ------------------------------------------------------------------------------------------
+_NOW = {"speed": (num("Speed", 1.0, -1000.0, 1000.0, (0.0, 4.0), help="Of time in it; key it to 0 and it stops where it is").spec, 1.0)}
+
+
+def _runs(p: dict) -> bool:
+    return bool(p.get("speed", 1.0))
+
+
+@lru_cache(maxsize=64)
+def _values_of(keys: str, frames: int) -> np.ndarray:
+    keys = json.loads(keys)
+    return np.array([evaluate_keys(keys, 0.5 * i) for i in range(2 * frames + 1)])
+
+
+def _history(ctx, now: dict) -> tuple[np.ndarray, dict]:
+    """The moments [s] from frame 0 to this one, and what each setting was then: from its keys, or as it is ``now`` (also when
+    a wire or an expression gives it, whose past nobody knows)."""
+    keyed = {}
+    for k, v in now.items():
+        keys = ctx.keys.get(k)
+        if keys and ctx.frame > 0 and abs(evaluate_keys(keys, ctx.frame) - v) <= 1e-6 * (1.0 + abs(v)):
+            keyed[k] = _values_of(json.dumps(keys), 256 * (int(ctx.frame) // 256 + 1))
+    at = np.array([0.0, float(ctx.frame)]) if not keyed else np.append(np.arange(0.0, ctx.frame - 1e-6, 0.5), float(ctx.frame))
+    half = lambda a: np.interp(at, 0.5 * np.arange(len(a)), a)  # noqa: E731
+    return at / ctx.fps, {k: half(keyed[k]) if k in keyed else np.full(len(at), float(v)) for k, v in now.items()}
+
+
+def _added(t: np.ndarray, rate: np.ndarray) -> np.ndarray:
+    """What ``rate`` has added up to at each moment."""
+    return np.r_[0.0, np.cumsum(0.5 * (rate[1:] + rate[:-1]) * np.diff(t))]
+
+
+def _run(ctx, p, *more: str) -> list[float]:
+    """How far a part's own time has run [s], and for each of ``more`` how much it has added up to in it."""
+    t, v = _history(ctx, {k: float(p[k]) for k in ("speed", *more)})
+    return [float(_added(t, v["speed"] * w)[-1]) for w in (np.ones(len(t)), *(v[k] for k in more))]
+
+
+def _past(ctx, p, value: float, amount: float, rate: float) -> tuple[float, dict | None]:
+    """A graph's own time, and what was keyed in the part of the past it shows."""
+    t, v = _history(ctx, {"speed": float(p["speed"]), "value": value, "amount": amount, "rate": rate})
+    at = _added(t, v["speed"])
+    if all(np.ptp(v[k]) == 0.0 for k in ("value", "amount", "rate")) or np.any(np.diff(at) < 0.0):
+        return float(at[-1]), None
+    turns = _added(t, v["speed"] * v["rate"] / 60.0)
+    a = max(int(np.searchsorted(at, at[-1] - float(p["span"]) - 2.0)) - 1, 0)
+    pick = np.unique(np.linspace(a, len(at) - 1, min(len(at) - a, 800)).astype(int))
+    return float(at[-1]), {k: np.round(w[pick], 9).tolist() for k, w in (("at", at), ("turns", turns), ("value", v["value"]), ("amount", v["amount"]), ("rate", v["rate"]))}
+
+
+def _held(G) -> list:
     items = [d for d in map(X.item, G["items"]) if d is not None]
     if any(d["kind"] == "shape" for d in items):
-        raise GeometryError("columns take window parts (Window Text, List, Bar, Icon...); wire other shapes straight into the window")
-    return X.alone("side", {"items": items, "widths": p["widths"], "gap": float(p["gap"]), "up": p["up"]})
+        raise GeometryError("groups and columns take window parts (Window Text, List, Bar, Graph...); wire other shapes straight into the window")
+    return items
+
+
+@item_node("window_graph", "Window Graph", {
+    "label": words("Label", "Heart", "What it shows"), "value": num("Value", 0.0, soft=(-10.0, 100.0), help="Where the line lies, and the number that is written. Key it and the graph shows its last seconds; wired in, the whole line moves"), "amount": num("Amount", 1.0, soft=(0.0, 10.0), help="How far the signal swings about the value"),
+    "rate": num("Rate", 60.0, 0.0, 1e5, (1.0, 180.0), help="Times a minute")}, {
+    "signal": (choice("Signal", SCR.SIGNALS, help="typed: your own numbers, once through at each turn of Rate"), "heartbeat"), "numbers": (ParamSpec("Numbers", text=True, max_len=4000, help="For typed, such as 0 0.2 1 0.4 0"), ""),
+    "drift": (num("Drift", 0.0, soft=(-10.0, 10.0), help="How much the value changes in a minute, from 0 at the start").spec, 0.0), "rough": (num("Roughness", 0.0, 0.0, 10.0, (0.0, 1.0), help="Small random movement; a heartbeat also comes unevenly").spec, 0.0),
+    "span": (num("Shows", 8.0, 0.01, 1e6, (1.0, 60.0), unit="s", help="The last seconds").spec, 8.0), "least": (num("Bottom at", -0.6, soft=(-10.0, 100.0)).spec, -0.6), "most": (num("Top at", 1.3, soft=(-10.0, 100.0)).spec, 1.3),
+    "marks": _yes("Show limits", False, "Outside them the line and the number turn to the bad colour"), "low": (num("Lowest good", 0.0, soft=(-10.0, 100.0)).spec, 0.0), "top": (num("Highest good", 1.0, soft=(-10.0, 100.0)).spec, 1.0),
+    "show": _yes("Number", False, "The value now; for typed, where the line is"), "unit": (ParamSpec("Unit", text=True, max_len=40, help="After the number"), ""), "decimals": (whole("Decimals", 0, 0, 6).spec, 0),
+    "high": (num("Height", 2.5, 0.1, 200.0, (0.5, 10.0), help="Beside the window's text size").spec, 2.5), "size": _SIZE, "thick": (num("Line", 1.0, 0.05, 50.0, (0.3, 3.0)).spec, 1.0), "grid": (whole("Grid", 0, 0, 40, (0, 8), help="Rows of squares behind it").spec, 0),
+    "fill": _yes("Fill below", False), "fade": _yes("Older is darker", True), **_role(d="main"), "seed": (whole("Seed", 0, 0, 1_000_000).spec, 0), **_NOW, "shown": _SHOWN}, "{label} graph", timed=_runs)  # fmt: skip
+def _w_graph(G, S, p, ctx):
+    """A value that runs through a graph, now at the right: a heart, a breath, a temperature that creeps out of its limits."""
+    try:
+        numbers = [float(t) for t in re.split(r"[\s,;]+", p["numbers"].strip()) if t]
+    except ValueError:
+        raise V.ValueError_("Numbers takes numbers with spaces between them") from None
+    if not np.all(np.isfinite(numbers)) or max(map(abs, numbers), default=0.0) > 1e30:
+        raise V.ValueError_("Numbers takes numbers with spaces between them; one of them is too large or is none")
+    f = lambda *k: {n: float(p[n]) for n in k}  # noqa: E731
+    value, amount, rate = one(S["value"], "value"), one(S["amount"], "amount"), max(0.0, one(S["rate"], "rate"))
+    time, past = _past(ctx, p, value, amount, rate)
+    return X.alone("graph", {"label": fine(_said(S, p, "label")), "signal": p["signal"], "numbers": numbers, "value": value, "amount": amount, "rate": rate, "past": past,
+                             **f("drift", "rough", "span", "least", "most", "low", "top", "high", "size", "thick", "shown"), "marks": p["marks"], "show": p["show"], "unit": p["unit"], "decimals": int(p["decimals"]),
+                             "grid": int(p["grid"]), "fill": p["fill"], "fade": p["fade"], "colour": p["colour"], "own": _own(p), "seed": int(p["seed"]), "time": time})  # fmt: skip
+
+
+@item_node("window_log", "Window Log", {"rows": words("Rows", "Pump 2 | on\\n+Air | good\\n!Door 4 | open", "One comes after another. In front: ! bad, + good, * gold, ~ dim. | parts a value at the right", 20_000), **_values()}, {
+    "every": (num("A line every", 1.0, 0.01, 1e5, (0.1, 10.0), unit="s", help="To change it on the way, key Speed").spec, 1.0), "seen": (whole("Lines seen", 6, 1, 200, (2, 20)).spec, 6), "before": (whole("Lines at the start", 6, 0, 100_000, (0, 20), help="Already there at frame 0").spec, 6), "again": _yes("Begin again", True, "After the last line comes the first"),
+    "clock": _yes("Time of each", True), "start": (num("Clock at the start", 0.0, 0.0, 1e7, (0.0, 86400.0), unit="s").spec, 0.0), "types": _yes("Types the newest", True), "size": _SIZE, "lines": (num("Row height", 1.0, 0.5, 20.0, (0.8, 2.0)).spec, 1.0), **_role(), **_NOW, "shown": _SHOWN}, "Log", timed=_runs)  # fmt: skip
+def _w_log(G, S, p, ctx):
+    """Messages that come in one by one and move up: what a ship, a machine or a game reports."""
+    return X.alone("log", {"rows": fine(_put_in(_said(S, p, "rows"), S)), "every": float(p["every"]), "seen": int(p["seen"]), "before": int(p["before"]), "again": p["again"], "clock": p["clock"], "start": float(p["start"]), "types": p["types"],
+                           "size": float(p["size"]), "lines": float(p["lines"]), "colour": p["colour"], "own": _own(p), "shown": float(p["shown"]), "time": max(0.0, _run(ctx, p)[0])})  # fmt: skip
+
+
+@item_node("window_drawing", "Window Drawing", {"drawing": words("Drawing", "size 100 40\\nloop main 5 5 45 5 45 35 5 35\\nflow good 45 20 95 20\\ntext dim 55 28 1 Pump", "One thing a line: line, loop, area or flow with a colour and x y for each point; circle or dot with x y and size; text with x y, size and words; size, thick, at x y turn. main! blinks, main@0.5 is half as bright. {a} writes the value at a", 20_000), **_values()}, {
+    "size": (num("Size", 1.0, 0.01, 1.0, help="Share of the width").spec, 1.0), "across": (choice("Line up", ("left", "middle", "right")), "middle"), "thick": (num("Line", 1.0, 0.05, 50.0, (0.3, 3.0)).spec, 1.0), "letters": (num("Text size", 1.0, 0.05, 50.0, (0.3, 3.0)).spec, 1.0),
+    "flow": (num("Flow speed", 1.0, -1000.0, 1000.0, (-5.0, 5.0), help="Text sizes a second").spec, 1.0), "blinks": (num("Blinks", 1.0, 0.0, 100.0, (0.0, 4.0), help="A second").spec, 1.0), **_NOW, "shown": _SHOWN}, "Drawing", timed=_runs)  # fmt: skip
+def _w_drawing(G, S, p, ctx):
+    """A plan made of typed lines: pipes with something running in them, a body with its readings, a ship and its way. Values can move it."""
+    text = fine(_put_in(_said(S, p, "drawing"), S))
+    SCR.read_drawing(text)
+    time, flow, blink = _run(ctx, p, "flow", "blinks")
+    return X.alone("drawing", {"drawing": text, "size": float(p["size"]), "across": p["across"], "thick": float(p["thick"]), "letters": float(p["letters"]), "flow": flow, "blink": blink, "shown": float(p["shown"]), "time": time})  # fmt: skip
+
+
+@item_node("window_lamps", "Window Lamps", {"rows": words("Rows", "#### ####\\n##!# #o##", SCR.CELLS, 20_000), "out": num("Gone out", 0.0, 0.0, 1.0, help="Share of the lit ones that went dark, in a random order; key it and they die one by one")}, {
+    "shape": (num("Height of one", 1.0, 0.05, 50.0, (0.2, 4.0), help="Beside its width").spec, 1.0), "gap": (num("Gap", 0.2, 0.0, 0.9).spec, 0.2), "blinks": (num("Blinks", 1.0, 0.0, 100.0, (0.0, 4.0), help="A second").spec, 1.0), "seed": (whole("Seed", 0, 0, 1_000_000).spec, 0), **_role(d="main"), **_NOW, "shown": _SHOWN},
+           "Lamps", timed=_runs)  # fmt: skip
+def _w_lamps(G, S, p, ctx):
+    """A map of lamps, one for each letter: which rooms, seats or engines are on, and which is in trouble."""
+    rows = fine(_said(S, p, "rows"))
+    runs = {"time": 1.0, "blink": _run(ctx, p, "blinks")[1]} if "!" in rows else {}
+    return X.alone("lamps", {"rows": rows, "out": float(np.clip(one(S["out"], "out"), 0.0, 1.0)), "shape": float(p["shape"]), "gap": float(p["gap"]), "seed": int(p["seed"]), "colour": p["colour"], "own": _own(p), "shown": float(p["shown"]), **runs})  # fmt: skip
+
+
+@geo_node("window_group", "Window Group", {"title": words("Title", "", "Empty: none")}, {
+    "frame": (choice("Frame", SCR.FRAMES), "corners"), "size": (num("Title size", 0.9, 0.05, 50.0, (0.5, 3.0), help="Beside the window's text size").spec, 0.9), "padding": (num("Room at the edges", 0.5, 0.0, 100.0, (0.0, 3.0), help="Beside the window's text size").spec, 0.5),
+    "gap": (num("Room between parts", 0.35, 0.0, 100.0, (0.0, 3.0), help="Beside the window's text size").spec, 0.35), "least": (num("Least height", 0.0, 0.0, 1000.0, (0.0, 30.0), help="Beside the window's text size; for groups that stand beside each other").spec, 0.0), **_role(d="dim")},
+          geos=(Socket("items", "geometry", multi=True),), category="windows", cls="geometry", wanted=False, summary="Group[ {title}]")  # fmt: skip
+def _w_group(G, S, p, ctx):
+    """Puts parts under one another in a frame of their own. In columns, groups make a screen with several fields."""
+    return X.alone("group", {"items": _held(G), "title": fine(_said(S, p, "title")).strip(), "frame": p["frame"], "size": float(p["size"]), "padding": float(p["padding"]), "gap": float(p["gap"]), "least": float(p["least"]), "colour": p["colour"], "own": _own(p)})
 
 
 OUTS = ("panel", "glow", "frame", "bars", "text", "shapes")

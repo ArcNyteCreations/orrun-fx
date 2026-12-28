@@ -204,6 +204,15 @@ def type_for(n: dict) -> NodeType:
     return node_type(n["type"], n.get("version", 1))
 
 
+def runs(t: NodeType, n: dict) -> bool:
+    """Whether a node changes with the frame by its own settings, at any value its keys give them."""
+    if t.timed is None:
+        return False
+    p = n.get("params", {})
+    keyed = [(chan, _K.value(k)) for chan, keys in (n.get("anim") or {}).items() if chan in p for k in keys]
+    return t.timed(p) or any(t.timed({**p, chan: v}) for chan, v in keyed) or any(t.timed({**p, chan: 1.0}) for chan in n.get("expr") or {} if chan in p)
+
+
 @dataclass
 class Ctx:
     """What a cook function may know besides its inputs and parameters."""
@@ -1468,7 +1477,7 @@ class Graph:
         t = self.type_of(node_id)
         if n.get("expr") or any(c.get("modifiers") for c in n.get("curves", {}).values()) or t.time_dependent or (t.name in scene_view.READS and scene_view.moves(self.data)):
             return True
-        if t.timed is not None and t.timed(n.get("params", {})):
+        if runs(t, n):
             return True
         if any(len({repr(_K.value(k)) for k in keys}) > 1 for keys in n.get("anim", {}).values()):
             return True
@@ -2052,7 +2061,7 @@ class _Run:
             bypass = bool(n.get("flags", {}).get("bypass"))
             t = self.g.type_of(node_id)
             # simulations, and nodes whose own data holds keys (Field Edit ops): one value per frame
-            frame = self.frame if t.time_dependent or (t.timed is not None and t.timed(n["params"])) else None
+            frame = self.frame if t.time_dependent or runs(t, n) else None
             extra = KEY_EXTRA.get(t.name)
             blob = json.dumps([n["type"], n.get("version", 1), node_id, self.params_of(node_id), ups, bypass, frame,
                                *(() if extra is None else (extra(self, node_id),)),
