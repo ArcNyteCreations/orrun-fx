@@ -338,8 +338,8 @@ Nothing in the graph, the solvers or the viewport uses the store yet (views from
   face); the planes must agree with the cell's corners and fit its surface samples within 0.15 cell, and the
   closest fit of its neighbours wins. Where none fits closely (0.05 cell) and the neighbours hold exactly three
   different planes between them, every way those three can meet is tried too. Last, a corner that lies in a cell
-  whose own samples missed one of its faces is handed to that cell from the neighbour that holds it. So an edge record means "read this cell by its planes"; code that needs a
-  crease's position (dual contouring in `views`, F6's creases) takes only the records whose crease runs through
+  whose own samples missed one of its faces is handed to that cell from the neighbour that holds it. So an edge
+  record means "read this cell by its planes"; code that needs a crease's position (dual contouring in `views`, F6's creases) takes only the records whose crease runs through
   their cell. Gate (`tests/unified/test_edge_coverage.py`): every cell a crease passes through has planes on box
   edges on and off grid planes, 2 degrees off and diagonal, and on a knife pocket's rim, floor and walls
   with their corners, and on a boss's; on the
