@@ -545,10 +545,11 @@ def rig_limits(package: str, mode: str = "warn"):
 
 def warm_limits(package: str) -> None:
     """Works out what posing a character needs, its first reading of the limits (which makes their programs) included."""
-    from ..character.core.rig import control
+    from ..character.core.rig import control, fullbody
 
     if (lim := rig_limits(package)) is not None:
         control.reach(lim, np.zeros(lim.D))
+        fullbody.body_mass(lim)  # (the handles show which feet stand)
 
 
 LIMITS_KEPT = 32  # packages whose limits stay built (a crowd of different bodies)

@@ -223,14 +223,22 @@ def device_kernels(dev) -> dict:
 
 
 @_one_maker
+def load_view_files(dev) -> None:
+    """Read the real-time view's files, once a device. Half a second in which nothing else can use the device: an app does it on
+    a thread while it starts, before it has a window to draw."""
+    made = device_kernels(dev)
+    if VIEW_FILES not in made:
+        made[VIEW_FILES] = [dev.load_module(f) for f in VIEW_FILES]
+
+
+@_one_maker
 def shared_kernel(dev, file: str, entries: list, ntc_mode: int = 0, switches: dict[str, bool] | None = None):
     """(program, compute kernel) of ``load_program``, made once a device: a second renderer on it (a changed light or
     shot in the app's Rendered view) binds the pipeline the first one made. A kernel of its own would have the driver
     compile it again, a minute for the path tracer, with the window stopped. ``switches``: pt.slang's link-time
     switches (``SlangRenderer.still_switches``); each set of them is a program of its own."""
+    load_view_files(dev)
     made = device_kernels(dev)
-    if VIEW_FILES not in made:
-        made[VIEW_FILES] = [dev.load_module(f) for f in VIEW_FILES]
     key = (file, tuple(entries), int(ntc_mode)) + ((tuple(switches.items()),) if switches else ())
     if key not in made:
         if switches:
@@ -271,7 +279,7 @@ def drain(steps, stop=lambda: False):
         return e.value
 
 
-UPLOAD = 64 << 20  # bytes sent to the GPU in one step
+UPLOAD = 16 << 20  # bytes sent to the GPU in one step: whatever draws waits that long for the device
 
 
 def upload_steps(dev, a: np.ndarray):

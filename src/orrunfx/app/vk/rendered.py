@@ -26,6 +26,7 @@ import dataclasses
 import logging
 import math
 import sys
+import threading
 import time
 
 import numpy as np
@@ -280,7 +281,6 @@ class NtcBaker:
 
     def __init__(self):
         import atexit
-        import threading
 
         self._lock = threading.Lock()
         self._queue: list[tuple[str, dict | None, list]] = []
@@ -295,7 +295,6 @@ class NtcBaker:
         """Queue the stores not queued before (with these settings); returns how many bakes are pending."""
         import dataclasses
         import json
-        import threading
 
         cfg = dataclasses.asdict(settings) if settings is not None else None
         with self._lock:
@@ -421,8 +420,6 @@ class _WarmRun:
     """One helper's run: ``done`` is set when it ended, ``error`` says why it failed (None: compiled)."""
 
     def __init__(self):
-        import threading
-
         self.done = threading.Event()
         self.error: str | None = None
 
@@ -436,7 +433,6 @@ class ProgramWarmer:
 
     def __init__(self):
         import atexit
-        import threading
 
         self._lock = threading.Lock()
         self._runs: dict[tuple, _WarmRun] = {}
@@ -475,7 +471,6 @@ class ProgramWarmer:
 
     def _compile(self, key: tuple) -> str | None:
         import subprocess
-        import threading
 
         from orrunrender.slang.renderer import worker_env
 
@@ -911,8 +906,6 @@ class RenderedView:
                fits: bool = False) -> None:
         """Prepare ``key``'s scene on a worker thread. A shot that changed while a renderer is up waits ``settle``
         s of holding still first (playback, a scrub or a drag in the outliner never start a job a frame)."""
-        import threading
-
         now = time.monotonic()
         if (self.sv is not None or self._rising is not None) and settle > 0:
             w = self._wait
@@ -981,7 +974,7 @@ class RenderedView:
         """A running scene job's status line (GUI thread, through UiResults)."""
         if self._prep is not None and self.sv is None:
             self._prep["compiling"] = True
-            self._at = (2, "Compiling for this graphics card, only the first time")
+            self._at = (2, "Getting its programs ready for this graphics card, a minute or two the first time")
             self.status = text
             if self.on_baked is not None:  # the viewport's update(): a frame to show it
                 self.on_baked()
@@ -1110,6 +1103,26 @@ class SlangRendered:
 
 
 _REGISTERED = SlangRendered()
+
+
+def read_ahead(dev) -> threading.Thread | None:
+    """Read Rendered's shader files while the app starts: the window can't draw meanwhile, and there is none to draw yet. Only for
+    a graphics card: on a processor Rendered is not what the app starts with."""
+    from orrunrender.slang import backend
+    from orrunrender.slang.renderer import load_view_files
+
+    if backend.pick().kind != "vulkan":
+        return None
+
+    def run() -> None:
+        try:
+            load_view_files(dev)
+        except Exception:  # Rendered says so itself when it is asked for
+            logging.getLogger(__name__).warning("Rendered's files were not read ahead", exc_info=True)
+
+    thread = threading.Thread(target=run, name="rendered-ahead")  # (no daemon: the device must not close under it)
+    thread.start()
+    return thread
 
 
 def register() -> bool:

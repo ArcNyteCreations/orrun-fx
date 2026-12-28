@@ -527,7 +527,7 @@ def auto_exposure(look: Look, f: Frame, sky_sun: Callable | None = None) -> floa
         if sun:
             el = math.radians(w.sun_elevation)
             e += sun["strength"] * max(math.sin(el) * 0.5 + max(-_dot(sun["direction"], toward_cam), 0.0) * 0.5, 0.05)
-        e += math.pi * _sky_mean(s)
+        e += math.pi * sky_light(s)[0]
     elif w.kind == "hdri":
         e += math.pi * hdri_mean(w.hdri) * w.strength
     elif w.kind == "const":
@@ -547,7 +547,7 @@ def _cos_to(li: Light, target, n) -> float:
     return _dot([x / d for x in v], n)
 
 
-_SKY_MEANS: dict = {}
+_SKY_LIGHTS: dict = {}
 
 
 def sky_settings(w: World):
@@ -558,32 +558,25 @@ def sky_settings(w: World):
                        aerosol=w.aerosol, ozone=w.ozone, strength=w.strength)
 
 
-def _sky_mean(s) -> float:
-    """Mean luminance of the sky's upper half (no sun disc), from a small bake."""
-    if s not in _SKY_MEANS:
-        from .sky import sky_map  # noqa: PLC0415
-
-        m = sky_map(s, 64)
-        top = m[: m.shape[0] // 2]
-        w = [math.cos((0.5 - (i + 0.5) / m.shape[0]) * math.pi) for i in range(top.shape[0])]
-        lum = 0.2126 * top[..., 0] + 0.7152 * top[..., 1] + 0.0722 * top[..., 2]
-        _SKY_MEANS[s] = float(sum(wi * float(lum[i].mean()) for i, wi in enumerate(w)) / sum(w))
-    return _SKY_MEANS[s]
+SKY_MEAN_TEXTURE = 64  # the mean needs no more: within 0.4 % of the full 512 x 256 bake, in a twentieth of its time
 
 
-def sky_colour(s) -> tuple[float, float, float]:
-    """Mean colour of the sky's upper half (no sun disc): blue, where ``_sky_mean`` only says how bright."""
+def sky_light(s) -> tuple[float, tuple[float, float, float]]:
+    """(mean luminance, mean colour) of the sky's upper half (no sun disc), from a small bake."""
     from .sky import sky_map  # noqa: PLC0415
 
-    if s not in _SKY_COLOURS:
-        top = sky_map(s, 64)[:16]
-        w = [math.cos((0.5 - (i + 0.5) / 32) * math.pi) for i in range(16)]
+    one = replace(s, strength=1.0)
+    got = _SKY_LIGHTS.get(one)
+    if got is None:
+        n = SKY_MEAN_TEXTURE
+        top = sky_map(one, n, texture=n)[: n // 4]
+        w = [math.cos((0.5 - (i + 0.5) / (n // 2)) * math.pi) for i in range(n // 4)]
         r, g, b = (sum(wi * float(top[i, :, c].mean()) for i, wi in enumerate(w)) / sum(w) for c in range(3))
-        _SKY_COLOURS[s] = (r, g, b)
-    return _SKY_COLOURS[s]
+        got = _SKY_LIGHTS[one] = (0.2126 * r + 0.7152 * g + 0.0722 * b, (r, g, b))
+    k = s.strength
+    return got[0] * k, (got[1][0] * k, got[1][1] * k, got[1][2] * k)
 
 
-_SKY_COLOURS: dict = {}
 _HDRI_MEANS: dict[str, float] = {}
 
 

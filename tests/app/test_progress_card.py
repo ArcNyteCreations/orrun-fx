@@ -218,9 +218,10 @@ def test_the_start_picture_follows_the_steps_and_goes_when_the_window_has_drawn(
 
 @pytest.mark.usefixtures("vulkan")
 def test_a_picture_made_off_screen_does_not_end_the_start_picture(app):
-    from orrunfx.app.main_window import make_viewport
+    pytest.importorskip("orrunrender")
+    from orrunfx.app.vk.viewport import VulkanViewport
 
-    vp = make_viewport()
+    vp = VulkanViewport()
     vp.render_to_image(16, 16)
     assert not vp.drew
     vp.close()

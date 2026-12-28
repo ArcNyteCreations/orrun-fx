@@ -475,7 +475,7 @@ class LightingCommands:
             n = replace(n, below_horizon=False, fade_in_daylight=True, haze=n.haze or Night().haze)
         old = next((m for m in n.moons if m.surface == "moon"), None) or Moon()
         dark = LT.star_fade(replace(look, world=world, night=replace(n, fade_in_daylight=True)))
-        day = 0.6 * LT._sky_mean(LT.sky_settings(world)) if dark < 1.0 else 0.0  # by day the Moon is about as bright as the sky
+        day = 0.6 * LT.sky_light(LT.sky_settings(world))[0] if dark < 1.0 else 0.0  # by day the Moon is about as bright as the sky
         # a full moon lights a night by 3 W/m^2 (a normal key at exposure 0), less as it wanes (Allen: magnitudes by phase)
         i = 180.0 * abs(1.0 - 2.0 * mo["phase"])  # 0 full, 180 new
         moon = replace(old, surface="moon", enabled=True, brightness=round(max(2.0, day), 3),

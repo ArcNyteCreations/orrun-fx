@@ -49,6 +49,14 @@ def test_many_edits_at_once_fill_the_panels_a_few_times_and_end_up_right(window,
     assert {f"n{k}" for k in range(25)} <= set(w.node_view.items_by_id)
 
 
+def test_the_window_shows_the_scene_as_soon_as_nothing_is_waited_for(window):
+    w = window
+    for k in range(5):
+        w._graph_edit("create_node", type="field_sphere", name=f"m{k}")
+    wait_until(lambda: not w.pending, 120, pump=QApplication.processEvents)
+    assert {f"m{k}" for k in range(5)} <= set(w.node_view.items_by_id) and not w._refresh_soon.isActive()
+
+
 def test_a_single_edit_shows(window):
     w = window
     _settle(w)

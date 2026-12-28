@@ -221,12 +221,13 @@ def make_viewport():
             from .vk.surface import render_device
             from .vk.viewport import VulkanViewport
 
-            render_device()
-            from .vk.rendered import register
+            dev = render_device()[1]
+            from .vk.rendered import read_ahead, register
 
             vp = VulkanViewport()
             vp.render_to_image(16, 16)  # its programs build on this device, or the next viewport down is used
-            register()  # Rendered (Orrastra Render's Slang path tracing) is drawn by this view
+            if register():  # Rendered (Orrastra Render's Slang path tracing) is drawn by this view
+                read_ahead(dev)
             return vp
         except ImportError as e:
             why = f"{e.name or 'a part of it'} is not installed"
@@ -916,6 +917,8 @@ class MainWindow(QMainWindow):
         self.worker.previewReady.connect(self._on_preview)
         self.worker.commandDone.connect(self._on_done)
         self.worker.failed.connect(self._on_failed)
+        for over in (self.worker.commandDone, self.worker.failed, self.worker.agentDone):
+            over.connect(self._caught_up)  # (after the slots above)
         self.agentCommand.connect(self.worker.run_agent)
         self.worker.agentDone.connect(self._on_agent_done)
         self.worker.agentOpened.connect(self._on_agent_opened)
@@ -7214,6 +7217,11 @@ class MainWindow(QMainWindow):
                 self._refresh_soon.start(int(1e3 * rest) + 1)
             return
         self._refresh_now()
+
+    def _caught_up(self) -> None:
+        """The last command waited for is done: a refresh put off while there were more is due."""
+        if not self.pending and self._refresh_soon.isActive():
+            self._refresh_now()
 
     def _refresh_now(self) -> None:
         self._refresh_soon.stop()

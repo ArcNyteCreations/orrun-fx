@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """The view's GPU programs are made off the window's thread, ahead of their first use (app/vk/programs.py)."""
 
+import threading
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 pytest.importorskip("slangpy")
+pytest.importorskip("orrunrender")
 from orrunfx.app.vk import programs as P
 from orrunfx_testing import wait_until
 
@@ -151,3 +153,46 @@ def test_a_view_that_was_closed_is_not_drawn_again(qapp, dev):
     shiboken6.delete(gone)
     made._changed()
     made.close()
+
+
+def test_lit_waits_for_a_new_sky_and_the_window_never_works_it_out(qapp, dev, monkeypatch):
+    """The sky's brightness took the window 13.6 s on the owner's PC: Lit comes when it is known, on another thread."""
+    from orrunfx.app.vk.viewport import VulkanViewport
+    from orrunfx.look import World, sky, studio_look
+
+    on, go, bake = [], threading.Event(), sky.sky_map
+
+    def slow(*args, **kw):
+        on.append(threading.current_thread())
+        go.wait(60)
+        return bake(*args, **kw)
+
+    monkeypatch.setattr(sky, "sky_map", slow)
+    v = VulkanViewport()
+    v.slow.jobs.sync = False
+    v.resize(64, 48)
+    look = studio_look()
+    look.world = World(kind="sky", sun_elevation=33.3)
+    v.set_look(look)
+    v.shading = "lit"
+    assert v._sky_light() is None  # noqa: SLF001 - (so the pane keeps the look it had)
+    _until(qapp, lambda: on)
+    go.set()
+    _until(qapp, lambda: v._sky_light() is not None)  # noqa: SLF001
+    mean, colour = v._sky_light()  # noqa: SLF001
+    assert threading.main_thread() not in on and mean > 0 and colour[2] > colour[0]
+    v.close()
+
+
+def test_a_skys_mean_is_that_of_the_full_picture():
+    from dataclasses import replace
+
+    from orrunfx.look import lighting, sky
+
+    s = sky.SkySettings(sun_elevation=20.0, strength=0.5)
+    m = sky.sky_map(s, 64)[:16].astype(float)
+    w = np.cos((0.5 - (np.arange(16) + 0.5) / 32) * np.pi)
+    want = (m.mean(1) * w[:, None]).sum(0) / w.sum()
+    mean, colour = lighting.sky_light(s)
+    assert np.allclose(colour, want, rtol=0.005) and abs(mean / (want @ (0.2126, 0.7152, 0.0722)) - 1) < 0.005
+    assert abs(lighting.sky_light(replace(s, strength=1.0))[0] / mean - 2) < 1e-6

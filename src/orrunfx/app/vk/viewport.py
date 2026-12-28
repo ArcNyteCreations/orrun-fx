@@ -249,9 +249,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self.camera = main
 
     def _paint_pane(self, enc, x0: int, w: int, h: int) -> None:
-        """A view mode whose programs are still being made waits for them: until then the pane keeps the look it had."""
+        """A view mode whose programs are still being made waits for them, and Lit for its sky's light: until then the pane keeps
+        the look it had."""
         want = self.shading
-        if self.raster.programs.ready(want):
+        if self.raster.programs.ready(want) and (want != "lit" or self._drawn_look == "lit" or self._sky_light() is not None):
             self._drawn_look = want
         self.shading = self._drawn_look
         try:
@@ -1489,13 +1490,24 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         finally:
             self._film = None
 
+    def _sky_light(self) -> tuple | None:
+        """What the look's sky shines with (FilmPass.sky_light): while a new sky's is worked out the one before, None without one."""
+        from .film import NO_SKY, sky_light_of
+
+        of = sky_light_of(self.render_look().world)
+        if of is None:
+            return NO_SKY
+        got = self.slow.get("sky", *of, now=self._picture)
+        return NO_SKY if got is None and "sky" in self.slow.failed else got
+
     def _paint_lit(self, enc, x0: int, w: int, h: int) -> None:
         """Lit (film.py), then the thin overlays drawn over the film frame."""
-        from .film import FilmPass
+        from .film import NO_SKY, FilmPass
 
         if self._film_pass is None:
             self._film_pass = FilmPass(self.raster)
         self._film_pass.look = self.render_look()
+        self._film_pass.sky_light = self._sky_light() or NO_SKY
         self._film_pass.render(enc, self, x0, w, h)
         self._camera_fx(enc, x0, w, h)
         R = self.raster
