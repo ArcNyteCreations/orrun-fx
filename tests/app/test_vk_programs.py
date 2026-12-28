@@ -84,7 +84,9 @@ def test_a_program_that_cannot_be_made_says_so(qapp, dev):
 
 
 def test_every_program_the_view_modes_draw_with_is_made_ahead(qapp, dev):
+    from orrunfx.app.snapshot import snapshot
     from orrunfx.app.vk.viewport import VulkanViewport
+    from orrunfx.core.commands import Engine
 
     v = VulkanViewport()
     v.resize(64, 48)
@@ -96,6 +98,16 @@ def test_every_program_the_view_modes_draw_with_is_made_ahead(qapp, dev):
             if look != "debug":
                 v.shading = look
                 v.render_to_image(64, 48)
-        assert used and used <= set(P.AHEAD)
+        # rain and its haze (lightning is drawn as the drops are)
+        e = Engine()
+        e.add_shape("field_box")
+        e.create_weather(preset="downpour")
+        e.step(1)
+        v.snapshot = snapshot(e)
+        for look in ("solid", "lit"):
+            v.shading = look
+            v.render_to_image(64, 48)
+        assert {k[1] for k in used} >= {"falling", "haze"}
+        assert used <= set(P.AHEAD)
     finally:
         used |= before

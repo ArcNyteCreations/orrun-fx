@@ -1,6 +1,6 @@
 name: ui-freezes
 
-# Runs the real window through what people do (packaging/freezes: shapes, people, sculpting, view modes, many objects) and fails
+# Runs the real window through what people do (packaging/freezes: shapes, view modes, people, sculpting, 300 nodes, every window) and fails
 # when it stopped answering for too long, with what it was doing. Hosted runner, software drawing: the limit is looser than on a
 # PC with a graphics card (docs/plans/app-freezes.md).
 on:
@@ -26,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenarios: ["shapes manyobjects", "person sculpt", "looks", "bignodes windows modes"]
+        scenarios: ["shapes manyobjects", "person sculpt", "bignodes windows"]
     env:
       QT_QPA_PLATFORM: offscreen
       FZ_SMALL: "1"

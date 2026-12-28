@@ -145,8 +145,9 @@ def s_bignodes(S):
     yield "undo in 300", w.undo, None
 def s_manyobjects(S):
     w = S.w
-    for i in range(6):
-        yield f"20 shapes #{i}", lambda i=i: [w.add_shape("field_box") for j in range(20)], None
+    n = 3 if os.environ.get("FZ_SMALL") == "1" else 20  # (software drawing takes a minute a step with 40 of them)
+    for i in range(2 if n == 3 else 6):
+        yield f"{n} shapes #{i}", lambda i=i: [w.add_shape("field_box") for j in range(n)], None
     yield "one more", lambda: w.add_shape("field_sphere"), None
     yield "select", lambda: w.select(w.engine.scene.object_names()[0]) if w.engine.scene.object_names() else None, 1.5
     yield "undo", w.undo, None

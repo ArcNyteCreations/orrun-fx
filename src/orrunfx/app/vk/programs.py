@@ -9,8 +9,8 @@ A program is named by a key that says all there is to it, so it can be made anyw
 - ("compute", shader file, entry): a compute pass.
 
 ``AHEAD`` lists what the view modes draw with. The first time (a new version, a new graphics driver) each takes the driver up
-to seconds, and the device can do nothing else meanwhile, so a helper process makes them into the shader cache on disk; this
-process then reads them from there, one at a time, on a thread of its own. ``get`` hands out what is ready: a view leaves out
+to seconds, and Slang's part of that keeps the device to itself, so a helper process makes them into the shader cache on disk;
+this process then reads them from there, one at a time, on a thread of its own. ``get`` hands out what is ready: a view leaves out
 what isn't yet, or keeps the look it had, and is drawn again when it is.
 """
 
@@ -79,6 +79,7 @@ SOMETIMES = (
     *(_raster("glass", State(blend=True, depth_write=False, cull=side, normals=False), LIT) for side in ("front", "back")),
     _raster("sphere_shadow", State(bias=2.0), SHADOW), _raster("sphere_lit", FLAT, LIT),
     _raster("night", State(blend="add", depth_test=False, depth_write=False, normals=False), LIT),
+    _raster("falling", OVERLAY), _raster("falling", OVERLAY, LIT), _raster("haze", SEEN_THROUGH, ((HDR,), DEPTH_FORMAT)),
     *(_compute("gas_view.slang", e) for e in ("gas_light", "gas_march", "gas_many")),
 )
 PANELS = (_quads("pictures.slang", "picture_vs", "picture_fs"), _quads("text.slang", "text_vs", "text_fs"))
