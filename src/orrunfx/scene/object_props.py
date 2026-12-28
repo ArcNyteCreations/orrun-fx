@@ -47,6 +47,9 @@ class PropDef:
     step: float = 1.0
     most: int = 256  # characters of a text
     effect: str = "stored"  # what acts on it; "stored": nothing yet
+    names: tuple = ()  # what a list shows for its options (default: in title case)
+    off: str = ""  # shown in place of the lowest number
+    usual: tuple | None = None  # the range its slider covers; None: a plain number box
     hidden: bool = False  # no row in the sidebar: a command writes it (attach_object)
 
     def check(self, v):

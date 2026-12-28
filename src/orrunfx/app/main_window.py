@@ -1399,7 +1399,7 @@ class MainWindow(QMainWindow):
                                       "with the Render Settings  (F12)")
         self.act_render_animation = A("Render Animation", self.render_animation, "Ctrl+F12", "render_animation",
                                       tip="Final render of every cooked frame of the play range  (Ctrl+F12)")
-        self.act_render_settings = A("Render Settings…", self.render_settings, None, "options",
+        self.act_render_settings = A("Render Settings", self.render_settings, None, "options",
                                      tip="Size, samples, denoise, spectral, camera and output path of final renders "
                                          "(saved with the scene)")
         self.act_view_render = A("View Render", lambda: self.show_render(), "F11", "render_still",
@@ -1841,11 +1841,10 @@ class MainWindow(QMainWindow):
         self.agent_panel.allow.toggled.connect(self._agents_allowed)
         self.agent_dock = self._dock("Agent", "console", self.agent_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.agent_dock)
-        # render: the scene's final render settings as a panel (the right stack's Render tab; Render > Render
-        # Settings still opens the dialog)
-        from .final_render import RenderSettingsDialog
+        # render: the scene's final render settings (the sidebar's Render page)
+        from .final_render import RenderPage
 
-        self.render_panel = RenderSettingsDialog(self, embedded=True)
+        self.render_panel = RenderPage(self)
         self.render_dock = self._dock("Render", "render_still", self.render_panel, Qt.RightDockWidgetArea)
         self.tabifyDockWidget(self.outliner_dock, self.render_dock)
         self.render_dock.hide()
@@ -7636,7 +7635,7 @@ class MainWindow(QMainWindow):
         return self._render_ready() and self._final().start()
 
     def _render_ready(self) -> bool:
-        """What was typed in the open Render panel is used without pressing Apply."""
+        """A number still being typed in the open Render page counts."""
         return not self.render_panel.isVisible() or self.render_panel.commit()
 
     def render_animation(self) -> bool:
@@ -7673,9 +7672,12 @@ class MainWindow(QMainWindow):
         self.cameras_panel.reload()
 
     def render_settings(self) -> None:
-        from .final_render import RenderSettingsDialog
-
-        RenderSettingsDialog(self).exec()
+        """Render > Render Settings: the sidebar's Render page."""
+        if self.stage is None:
+            self.render_dock.show()
+            self.render_dock.raise_()
+        else:
+            self._side_page("Render")
 
     def stop_render(self) -> bool:
         if self._flipping:
