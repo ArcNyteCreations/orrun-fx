@@ -4239,6 +4239,8 @@ class MainWindow(QMainWindow):
         hidden = sorted(getattr(self.viewport, "hidden", set()))
         if hidden:
             parts.append("hidden: " + ", ".join(hidden))
+        if late := getattr(self.viewport, "picture_behind", lambda: None)():
+            parts.append(f"{late}. Ask again in a while for the finished picture")
         return preview.save(img, preview.out_path(path, "view"), " · ".join(parts), frame=shown,
                             source="app viewport", selected=self.selected, workspace=self.workspace)
 
@@ -4506,13 +4508,13 @@ class MainWindow(QMainWindow):
             SS.add_recent(self.settings, path, self.view_thumbnail())
         return bool(path)
 
-    def view_thumbnail(self):
-        """A picture of the viewport as it is now (for the start screen's recent scenes)."""
+    def view_thumbnail(self, whole: bool = False):
+        """A picture of the viewport as it is now (for the start screen's recent scenes). ``whole``: see ``view_image``."""
         from PySide6.QtGui import QPixmap
 
         from .view_image import view_image
 
-        return QPixmap.fromImage(view_image(self.viewport, plain=True))
+        return QPixmap.fromImage(view_image(self.viewport, plain=True, whole=whole))
 
     # -- start screen ------------------------------------------------------------------------------
     def pc_checks(self) -> list:
@@ -7783,7 +7785,8 @@ class MainWindow(QMainWindow):
         if not path:
             return None
         ok = self.view_thumbnail().save(path)
-        self.notice(f"Saved {path}" if ok else f"Could not write {path}", 5000)
+        late = getattr(self.viewport, "picture_behind", lambda: None)()
+        self.notice(f"Saved {path}" + (f". {late}" if late else "") if ok else f"Could not write {path}", 8000 if late else 5000)
         return path if ok else None
 
     def _range_frames(self) -> list[int]:
@@ -7824,7 +7827,7 @@ class MainWindow(QMainWindow):
                 if self._flip_stop:
                     break
                 p = str(Path(folder) / f"frame_{f:04d}.png")
-                if self._picture_only(self.view_thumbnail()).save(p):
+                if self._picture_only(self.view_thumbnail(whole=True)).save(p):
                     out.append(p)
         finally:
             self._flipping, self.viewport.plain = False, False
