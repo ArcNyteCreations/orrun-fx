@@ -261,8 +261,11 @@ class Programs:
             time.sleep(REST_S)
 
     def _changed(self) -> None:
+        from shiboken6 import isValid
+
         for v in list(self._views):
-            v.update()
+            if isValid(v):  # (a closed window's view can outlive its widget)
+                v.update()
 
     # -- ahead of the first use -----------------------------------------------------------------------------------
     def start_ahead(self) -> None:

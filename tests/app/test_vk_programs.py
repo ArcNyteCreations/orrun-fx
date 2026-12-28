@@ -138,3 +138,16 @@ def test_the_order_programs_are_made_in_does_not_matter_to_the_cache(tmp_path):
         loaded.clear()
         device.close()
     assert missed[0] > 0 and missed[1] == 0
+
+
+def test_a_view_that_was_closed_is_not_drawn_again(qapp, dev):
+    import shiboken6
+    from PySide6.QtWidgets import QWidget
+
+    made, gone, here = P.Programs(dev, sync=False), QWidget(), QWidget()
+    made._tell = SimpleNamespace(post=None)
+    made.watch(gone)
+    made.watch(here)
+    shiboken6.delete(gone)
+    made._changed()
+    made.close()
