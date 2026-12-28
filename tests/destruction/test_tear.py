@@ -23,8 +23,8 @@ def test_wide_triangles_rip_sooner():
 
 def _shot(speed: float, tear: float) -> Simulation:
     s = Scene()
-    s.metal_sheets.append(MetalSheet("plate", position=(0, 0, 1), size=(0.6, 0.6), rotation=(90, 0, 0), resolution=0.05,
-                                     thickness=0.0015, tear=tear))
+    s.metal_sheets.append(MetalSheet("plate", position=(0, 0, 1), size=(0.4, 0.4), rotation=(90, 0, 0), resolution=0.05,
+                                     thickness=0.0015, tear=tear, tear_size=0.02))
     s.rigid_boxes.append(RigidBox("slug", position=(0, -0.12, 1), half_extents=(0.06,) * 3, density=7800, velocity=(0, speed, 0)))
     return Simulation(s)
 
