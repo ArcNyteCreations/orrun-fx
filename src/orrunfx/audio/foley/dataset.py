@@ -57,7 +57,7 @@ def read_licence(folder: Path) -> Licence:
     if not f.is_file():
         f = folder / "license.json"
     if not f.is_file():
-        raise DatasetError(f"{folder}: no license.json; say whether these sounds may be used commercially and "
+        raise DatasetError(f"{folder}: no licence.json; say whether these sounds may be used commercially and "
                            "for AI training before they go into a dataset")
     try:
         d = json.loads(f.read_text(encoding="utf-8"))

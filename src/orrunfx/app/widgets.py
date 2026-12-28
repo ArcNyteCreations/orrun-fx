@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayoutItem,
     QLineEdit,
     QPlainTextEdit,
     QScrollArea,
@@ -41,7 +42,11 @@ def section_head(text: str) -> QLabel:
 
 def box_up(lay: QVBoxLayout) -> None:
     """Put what stands under each heading (a label named sectionHead) of a page in a group box of its own."""
-    items = [(lay.stretch(0), it) for _ in range(lay.count()) if (it := lay.takeAt(0)) is not None]
+    items: list[tuple[int, QLayoutItem]] = []
+    while lay.count():
+        stretch = lay.stretch(0)  # before it is taken: then 0 is the next one
+        if (taken := lay.takeAt(0)) is not None:
+            items.append((stretch, taken))
     box: PropPanel | None = None
     for stretch, it in items:
         w, inner = it.widget(), it.layout()
@@ -162,10 +167,10 @@ class Area(QFrame):
 class ChoiceBox(QComboBox):
     """A pick from a list: it shows each choice in title case (core/params.py ``choice_name``) and hands back its key."""
 
-    def __init__(self, options, now="", tip: str = ""):
+    def __init__(self, options, now="", tip: str = "", setting: str = ""):
         super().__init__()
         for o in options:
-            self.addItem(choice_name(str(o)), str(o))
+            self.addItem(choice_name(str(o), setting), str(o))
         self.setToolTip(tip)
         self.put(now)
 

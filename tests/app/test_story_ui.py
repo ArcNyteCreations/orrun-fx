@@ -138,7 +138,7 @@ def test_words_settings_and_what_a_text_stays_with(app, s):
 def test_a_refused_value_is_said_and_put_back(app, s):
     s.pick("card1")
     s.form._set("background", "reddish")
-    assert "colour" in s.said.text() and s.form.values()["background"] == M.full(s.editor.story.cards[0])["background"]
+    assert "color" in s.said.text() and s.form.values()["background"] == M.full(s.editor.story.cards[0])["background"]
 
 
 def test_split_copy_leave_out_and_remove(app, s):

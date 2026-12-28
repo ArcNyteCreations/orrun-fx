@@ -122,7 +122,7 @@ def _body(ctx, p):
     _lens_check(ctx, p)
 
 
-@camera_node("camera_lens", "Lens", O.LENS, wired=("focal", "angle", "k1", "squeeze"), summary="{focal} mm[, squeezed {squeeze}|squeeze]")
+@camera_node("camera_lens", "Camera Lens", O.LENS, wired=("focal", "angle", "k1", "squeeze"), summary="{focal} mm[, squeezed {squeeze}|squeeze]")
 def _lens(ctx, p):
     """The lens: its length and its character. Distortion, dark corners, coloured edges and focus breathing are what make a
     picture look shot and not computed; a little of each goes far."""
@@ -131,7 +131,7 @@ def _lens(ctx, p):
         raise GraphError(f"node {ctx.node_id!r}: Projection Custom needs its Camera code")
 
 
-@camera_node("camera_focus", "Focus", {
+@camera_node("camera_focus", "Camera Focus", {
     **O.FOCUS, "fstop": (O.FOCUS["fstop"][0], 2.8),
     "on": (pick("Focus Mode", ("distance", "object", "point")), "distance"),
     "object": (words("Focus Object", "Stays sharp on it as it moves; name/joint picks a joint, e.g. hero/head"), ""),
@@ -156,7 +156,7 @@ def _focus(ctx, p):
             raise GraphError(f"node {ctx.node_id!r}: name the object to focus on")
 
 
-@camera_node("camera_rig", "Rig", {
+@camera_node("camera_rig", "Camera Rig", {
     "rig": (pick("Rig", RIGS), "steadicam"),
     "follow": (words("Follow", "Moves along with this object; name/joint picks a joint"), ""),
     "turn": (yes("Follow Rotation", "Goes round as the object's path turns, as a car mount does"), False),

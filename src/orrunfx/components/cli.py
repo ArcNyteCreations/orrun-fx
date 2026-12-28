@@ -201,7 +201,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("ids", nargs="*")
     p.add_argument("--required", action="store_true", help="every required component")
     p.add_argument("--all", action="store_true", help="everything for this platform")
-    p.add_argument("--accept-licences", action="store_true", help="accept licenses that ask for it")
+    p.add_argument("--accept-licenses", "--accept-licences", dest="accept_licences", action="store_true", help="accept licenses that ask for it")
     p.add_argument("--missing", action="store_true", help="only those not installed yet at the listed version")
     p = sub.add_parser("uninstall")
     p.add_argument("id")

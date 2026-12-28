@@ -31,7 +31,7 @@ Wire them in this order. Each is optional but the body, and each has the setting
 | Rig | Tripod, dolly on a track, crane, Steadicam, car mount, drone: what it follows, its weight, its limits |
 | Operator | Follows a subject by hand: starts late, overshoots, corrects, leaves it alone inside a dead zone |
 | Shake | Recorded camera movement: strength, speed, push and turn apart, weaker or stronger with the lens |
-| Impact Shake | Collisions, footsteps and explosions of the simulation shake the camera when their sound gets there, harder when closer |
+| Camera Impact Shake | Collisions, footsteps and explosions of the simulation shake the camera when their sound gets there, harder when closer |
 | 3D Pair | Two eyes: spacing, the distance that sits at the screen, parallel, off-axis or toe-in, 360° video |
 | Camera | Names it, gives it a picture size of its own, marks it as a take |
 
@@ -83,11 +83,11 @@ Drawn film from the 3D scene, by the method Arc System Works described for Guilt
 | Node | What it does |
 |---|---|
 | Cel Shading | Lit and shadow colours with an edge you can move, soften and paint; deep shadow, shine and rim light; lit by one lamp, a direction, or all lamps |
-| Drawn Lines | Ink round the outside, along folds and at sharp edges, the same width near and far |
-| Shading Normals | Changes how a shape takes light, not the shape: as an egg, evened out, copied from another, or flat |
-| Held Frames | A new drawing every two or three frames while the camera stays smooth |
+| Outlines | Ink round the outside, along folds and at sharp edges, the same width near and far |
+| Set Mesh Normal | Changes how a shape takes light, not the shape: as an egg, evened out, copied from another, or flat |
+| Stepped Animation | A new drawing every two or three frames while the camera stays smooth |
 
-Wire Cel Shading into Drawn Lines into a Material Output. Use the **Standard** view in Render Settings, so the picture has exactly the colours
+Wire Cel Shading into Outlines into a Material Output. Use the **Standard** view in Render Settings, so the picture has exactly the colours
 you picked: AgX is made for real light and greys them. Simulated objects and characters have **Held frames** in the Lens, under
 Visibility; the simulation runs on underneath, and a held object has no motion blur.
 

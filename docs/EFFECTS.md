@@ -42,15 +42,15 @@ goes on into an output is drawn once.
   nodes for a rim or a film over it, or leave them off for a clean opening. *Both ways* makes the far end an opening too.
 - **Energy Surface.** Turns any faces into a sheet of light: pattern, rim, a bright line where it touches things,
   distortion of what is behind it. *Distortion* shimmers like hot air; *Lens* bends light smoothly towards the middle of a
-  tube or ball. For a bent-light frame wire a portal's **Edge** into Curve Tube, then Energy Surface with Brightness 0 and a Lens.
+  tube or ball. For a bent-light frame wire a portal's **Edge** into Curve to Tube, then Energy Surface with Brightness 0 and a Lens.
   *Colours from points* multiplies its colours by the
   points' `Cd`, so one sheet can have many; the ready [windows](WINDOWS.md) use it.
   **Shell** makes the shape to wire in for anything else: a skin round an object (a field goes through Field to Mesh first), a
   ball round each particle, a tube round each curve. Points wired into **Hits** send out rings.
 - **Glow.** Makes points and curves shine, and light what is near. **Gas Glow** does it for simulated smoke and fire (all gas domains share the first one's),
   **Gas Glow (Nodes)** for gas built with nodes.
-- **Curves.** Curve Shape, Lightning, Curve Resample, Curve Trim (animate *To* and it draws itself), Curve to Points,
-  Curve Tube.
+- **Curves.** Curve Shape, Lightning, Resample Curve, Trim Curve (animate *To* and it draws itself), Curve to Points,
+  Curve to Tube.
 - **Particles.** Particle Source, forces, Step Particles and Particle Kill inside a simulation zone. **Turbulence** gives
   the look of sparks and embers, **Follow Curve** winds them round a path, **Particle Streaks** draws their flight.
 - **Glare** (Render settings): bloom and star streaks on the finished picture. Off by default.
@@ -60,7 +60,7 @@ Effects are plain geometry, so Merge, Transform, groups and zones work on them: 
 
 ## Flocks
 
-**Flock (Boids)** makes particles steer round each other: birds, fish, insects, a magic swarm. It goes in a simulation zone
+**Boids** makes particles steer round each other: birds, fish, insects, a magic swarm. It goes in a simulation zone
 before **Step Particles** (with gravity there at 0; the flock does its own falling). The ready effect **Flock** is all of it
 wired up, with a plain dart on each boid: wire any other shape into the copies in its place.
 
@@ -76,7 +76,7 @@ wired up, with a plain dart on each boid: wire any other shape into the copies i
   *random* gives each boid one rule. *Only in the air* and *Only on land* name rules that hold only there.
 - **Teams and fights:** give points a whole number `team` (Attribute Create); a team flocks together. **Boids Fight**, before the
   flock node, makes teams attack or flee by strength of numbers and lose `health`.
-- **Shapes on them:** in **Copies on Points**, *Faces its motion* says which side of the shape points the way it goes; it leans into
+- **Shapes on them:** in **Instance on Points**, *Faces its motion* says which side of the shape points the way it goes; it leans into
   turns (*Banking*). This works for any points that have a `v`.
 
 They move by `v`, so forces wired in before the flock node push them. Attributes they carry: `heading`, `up`,

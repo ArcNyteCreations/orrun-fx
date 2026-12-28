@@ -241,7 +241,7 @@ list, so an artist can add "Mirror" to an object without opening the Graph.
 | Particles: emitter | Partial | Particle Source node. |
 | Particles: hair | Have | Hair and groom. |
 | Particles: render as (object, collection, path, halo) | Partial | Copy to Points covers instances. |
-| Particles: boids | Have | Flock (Boids), Boids Fight ([EFFECTS.md](EFFECTS.md#flocks)). |
+| Particles: boids | Have | Boids, Boids Fight ([EFFECTS.md](EFFECTS.md#flocks)). |
 | Particles: children, physics types (keyed, fluid) | Missing | |
 | Force fields: wind, vortex, drag, force (point) | Have | Wind, Vortex, Drag, Point Force, Fan nodes. |
 | Force fields: turbulence, magnetic, harmonic, charge, Lennard-Jones, texture, curve guide, boid, smoke flow, fluid flow | Missing | Home: Physics tray, "Add force" list. |

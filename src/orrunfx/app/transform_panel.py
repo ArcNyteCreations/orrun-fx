@@ -55,12 +55,11 @@ def fill(win, key: str, under=None) -> str | None:
     win.params_layout.addWidget(panel)
     if under is not None:
         under(at["base"])
-    from . import look_panel, move_view
+    from . import look_panel
 
     if not win.ops.is_empty(key):
         win.params_layout.addWidget(look_panel.panel(win, key, None))
-    win.params_layout.addWidget(move_view.section(win, key))
-    from . import attach_panel
+    from . import attach_panel, move_view
 
     if (rel := attach_panel.panel(win, key)) is not None:
         win.params_layout.addWidget(rel)
@@ -70,6 +69,7 @@ def fill(win, key: str, under=None) -> str | None:
         win.params_layout.addWidget(rel)
     if any(s.type == "field" for s in G.type_for(nodes[at["base"]]).outputs):
         win.params_layout.addWidget(_physics(win, key))
+    win.params_layout.addWidget(move_view.section(win, key))
     return at["base"]
 
 

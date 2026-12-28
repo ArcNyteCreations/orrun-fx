@@ -574,7 +574,7 @@ def _first_piece(inputs, p) -> dict:
 
 @node("foreach_begin", "For Each", "zone", "zone", inputs=[GEO_IN, OBJ_IN],
       outputs=[Socket("piece", "geometry"), Socket("object", "objects"), ZONE_OUT],
-      params={"over": ParamSpec("Threshold", choices=OVER, help="What one pass gets: a piece (by the attribute, or "
+      params={"over": ParamSpec("Domain", choices=OVER, help="What one pass gets: a piece (by the attribute, or "
                                 "connected parts when it is empty), a point, a primitive, an object, or a copy of "
                                 "everything"),
               "attribute": ParamSpec("Piece Attribute", text=True, max_len=64,

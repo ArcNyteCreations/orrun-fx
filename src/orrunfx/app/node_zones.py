@@ -71,9 +71,9 @@ def title(z: dict, begin: dict | None = None) -> str:
         return f"For Each {str(z['over']).capitalize()}"
     if z["kind"] == "repeat":
         n = (begin or {}).get("params", {}).get("iterations")
-        return "REPEAT" if n is None else f"REPEAT ×{n}"
+        return "Repeat" if n is None else f"Repeat ×{n}"
     p = (begin or {}).get("params", {})
-    return "SIMULATION" + (f" · from frame {p['start']}" if "start" in p else "")
+    return "Simulation" + (f" · from frame {p['start']}" if "start" in p else "")
 
 
 def rect(z: dict, items: dict) -> QRectF | None:

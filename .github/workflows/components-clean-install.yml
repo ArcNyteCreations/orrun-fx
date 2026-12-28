@@ -53,7 +53,7 @@ jobs:
         shell: bash
         run: |
           test ! -e "$ORRUNFX_COMPONENTS_HOME"
-          orrunfx-components install blender font-rajdhani
+          orrunfx-components install blender font-inter
           orrunfx-components list
       - name: The app's variables point at them and Blender starts
         shell: bash
@@ -71,7 +71,7 @@ jobs:
                                timeout=300).stdout
           print(out.splitlines()[0])
           assert out.startswith("Blender " + m.get("blender").version), out
-          font = os.environ["ORRUNFX_FONT_RAJDHANI"]
+          font = os.environ["ORRUNFX_FONT_INTER"]
           assert font.startswith(os.environ["ORRUNFX_COMPONENTS_HOME"]) and os.listdir(font), font
           EOF
       - name: Nothing to update right after installing
@@ -81,6 +81,6 @@ jobs:
         shell: bash
         run: |
           orrunfx-components uninstall blender
-          orrunfx-components uninstall font-rajdhani
+          orrunfx-components uninstall font-inter
           test ! -e "$ORRUNFX_COMPONENTS_HOME/blender/5.3.1"
-          test ! -e "$ORRUNFX_COMPONENTS_HOME/fonts/rajdhani"
+          test ! -e "$ORRUNFX_COMPONENTS_HOME/fonts/inter"

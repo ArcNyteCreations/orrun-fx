@@ -12,7 +12,7 @@ or **Match photo…** in the Cameras panel. The plan and the list against Blende
 3. **Match the Skyline**, and **Try Every Direction** if you don't know which way it looks. **Solve Camera**.
 4. A lake or the sea in the photo pins the place down too: on **Trace**, name an outline, click the water, then on **Camera** pick it
    under **Shoreline** and solve again. The camera is looked for within about the distance you give, at its height over the ground.
-5. On **Trace**, outline what you want and press **Put on the Land**. It becomes a map of your own (My Map, [PLANTS.md](PLANTS.md)) that
+5. On **Trace**, outline what you want and press **Put on the Land**. It becomes a map of your own (Paint Map, [PLANTS.md](PLANTS.md)) that
    snow, plants and materials can follow. Tracing again and pressing it again replaces what this
    outline painted on that map before.
 
@@ -57,5 +57,5 @@ skyline from an outline named *Sky*, and painting on the land still work.
 ## Commands
 
 `photo_match`, `photo_info`, `photo_known`, `photo_solve`, `photo_outline`, `photo_remove_outline`, `photo_paint`, `photo_picture`; every
-change is one undo step. The photo's points and outlines are kept in a *Photo Match* node wired to the camera, and save
+change is one undo step. The photo's points and outlines are kept in a *Camera Match* node wired to the camera, and save
 with the scene; the picture itself stays where it is on disk.

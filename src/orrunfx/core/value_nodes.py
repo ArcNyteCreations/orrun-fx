@@ -208,7 +208,7 @@ def _position(S, p, ctx):
             V.attr("random", 1, "number", O.white_noise(vec(0.0, 0.0, 0.0), V.attr("id", 1, "integer", i), 1)))  # fmt: skip
 
 
-@value_node("value_attribute", "Attribute", options={
+@value_node("value_attribute", "Named Attribute", options={
     "name": (ParamSpec("Name", text=True, max_len=64, help="An attribute of the points or faces: Cd, uv, pscale, age, v, or your own"), "Cd"),
     "missing": (vec3("Default Value", help="Used where the geometry has no such attribute").spec, (0.0, 0.0, 0.0))},
             outs=("colour", "vector", "number", "alpha"), texts=("name",), summary="Reads {name}")  # fmt: skip
@@ -223,7 +223,7 @@ def _attribute(S, p, ctx):
     return v.as_("colour"), v, V.attr(n, 1, "number", d.x), four[3]
 
 
-@value_node("value_time", "Time", outs=("seconds", "frame"), summary="The time", time_dependent=True)
+@value_node("value_time", "Scene Time", outs=("seconds", "frame"), summary="The time", time_dependent=True)
 def _time(S, p, ctx):
     """The time of the frame, in seconds and in frames."""
     return V.const(ctx.time, "number"), V.const(ctx.frame, "number")
@@ -597,7 +597,7 @@ def _white(S, p, ctx):
 
 
 @value_node("value_radial", "Radial Tiling", {"at": place(), "sides": num("Sides", 5.0, 2.0, 1000.0, (2.0, 20.0), 0.1), "roundness": num("Roundness", 0.0, 0.0, 1.0)},
-            {"normalize": (ParamSpec("Even Slices", toggle=True, help="Each slice's sideways place runs from -1 to 1"), False)},
+            {"normalize": (ParamSpec("Normalize", toggle=True, help="Each slice's sideways place runs from -1 to 1"), False)},
             outs=("slice", "number", "width", "turn"), summary="{sides} slices")  # fmt: skip
 def _radial(S, p, ctx):
     """Cuts the plane into slices round the middle: a polygon, a flower, spokes. Each slice has places of its own to draw in."""
@@ -633,7 +633,7 @@ def _ies(S, p, ctx):
     return (V.image(source("ies", p["file"]), uv, 1, 1, "")[0] * S["strength"]).as_("number")
 
 
-@value_node("value_mapping", "Mapping", {"vector": place(), "move": vec3("Translation", unit="m"), "turn": turn("Rotation"), "scale": vec3("Scale", (1.0, 1.0, 1.0))},
+@value_node("value_mapping", "Mapping", {"vector": place(), "move": vec3("Location", unit="m"), "turn": turn("Rotation"), "scale": vec3("Scale", (1.0, 1.0, 1.0))},
             {"kind": (choice("Type", ("point", "texture", "vector", "normal")), "point")}, summary="Moved, turned, scaled")  # fmt: skip
 def _mapping(S, p, ctx):
     """Moves, turns and scales where a texture is read, or a direction."""
@@ -646,7 +646,7 @@ def _mapping(S, p, ctx):
     return f("normalize", out) if p["kind"] == "normal" else out
 
 
-@value_node("value_rotate_vector", "Rotate Vector", {
+@value_node("value_rotate_vector", "Vector Rotate", {
     "vector": place(), "centre": vec3("Center", unit="m"), "axis": vec3("Axis", (0.0, 0.0, 1.0)), "angle": angle("Angle"), "rotation": free("rotation")},
             {"back": (ParamSpec("Invert", toggle=True), False)}, summary="Turned by {angle}")  # fmt: skip
 def _rotate_vector(S, p, ctx):

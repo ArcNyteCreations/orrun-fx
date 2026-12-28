@@ -47,10 +47,9 @@ def window(app):
 
 def test_add_menu_has_a_fields_section(app, window):
     m = window.node_view.add_menu()
-    labels = [a.text().split("   ")[0] for a in m.actions()]
-    labels += [b.text() for a in m.actions() if a.menu() is not None for b in a.menu().actions()]
-    assert "Fields (hard surface)" in labels
-    assert {"Field Box", "Field Boolean", "Field to Mesh"} <= set(labels)
+    menu = next(a.menu() for a in m.actions() if a.text() == "Field Modeling")
+    labels = {b.text() for a in menu.actions() for b in (a.menu().actions() if a.menu() is not None else [a])}
+    assert {window.node_view.node_types[k]["label"] for k in ("field_box", "field_boolean", "field_to_mesh")} <= labels
     assert "field" in SOCKET_COLOUR
     assert window.node_view.items_by_id["cut"].node["socket_types"]["a"] == "field"
 

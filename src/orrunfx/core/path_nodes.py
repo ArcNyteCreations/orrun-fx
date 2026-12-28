@@ -154,7 +154,7 @@ def _curve_shape(ctx, inputs, p):
     return {"geometry": out}
 
 
-@node("curve_resample", "Curve Resample", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
+@node("curve_resample", "Resample Curve", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={"by": ParamSpec("Mode", choices=("count", "spacing"), help="A number of points a curve, or a distance between them"),
               "count": ParamSpec("Count", "", 2, 1_000_000, 2, 500, 1, 0, integer=True, help="Points on each curve"),
               "spacing": ParamSpec("Spacing", "m", 1e-6, 1e6, 0.001, 1.0, 0.001, 4, help="Distance between points")},
@@ -174,7 +174,7 @@ def _curve_resample(ctx, inputs, p):
     return {"geometry": _copy_prims(g, _polylines(_sample(g, idx, at, curve, length[curve] * k / (n[curve] - 1)), n))}
 
 
-@node("curve_trim", "Curve Trim", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
+@node("curve_trim", "Trim Curve", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={"start": ParamSpec("Start", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3, help="0: the curve's start, 1: its end"),
               "end": ParamSpec("End", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3, help="Animate this from 0 to 1 to make curves grow")},
       defaults={"start": 0.0, "end": 1.0},
@@ -287,7 +287,7 @@ def _tube(ctx, inputs, p, shape: np.ndarray | None = None, ring_closed: bool = T
     return {"geometry": out}
 
 
-@node("curve_tube", "Curve Tube", "attribute", "attribute", inputs=[GEO_IN, Socket("outline", "geometry")], outputs=[GEO_OUT],
+@node("curve_tube", "Curve to Tube", "attribute", "attribute", inputs=[GEO_IN, Socket("outline", "geometry")], outputs=[GEO_OUT],
       params={"radius": ParamSpec("Radius", "m", 0.0, 1e6, 0.0, 0.5, 0.001, 4, help="Of the tube (times pscale where the points have one)"),
               "sides": ParamSpec("Sides", "", 3, 256, 3, 32, 1, 0, integer=True, help="Round it"),
               "twist": ParamSpec("Twist", "°", -1e6, 1e6, -360.0, 360.0, 1.0, 1, help="From one end to the other")},
@@ -400,9 +400,9 @@ def _jag(paths: np.ndarray, amount: float, rng, t: float, free: bool = False) ->
 
 @node("force_curve", "Follow Curve", "particles", "geometry", inputs=[GEO_IN, Socket("curve", "geometry")], outputs=[GEO_OUT],
       params={"speed": ParamSpec("Speed", "m/s", -1e5, 1e5, -20.0, 20.0, 0.1, 2, help="Along the curve"),
-              "swirl": ParamSpec("Swirl", "m/s", -1e5, 1e5, -20.0, 20.0, 0.1, 2, help="Round it"),
+              "swirl": ParamSpec("Orbit Speed", "m/s", -1e5, 1e5, -20.0, 20.0, 0.1, 2, help="Round it"),
               "distance": ParamSpec("Distance", "m", 0.0, 1e6, 0.0, 2.0, 0.01, 3, help="How far from the curve they settle"),
-              "pull": ParamSpec("Pull", "1/s", 0.0, 1e4, 0.0, 20.0, 0.1, 2, help="How fast they come to that distance"),
+              "pull": ParamSpec("Suction Scale", "1/s", 0.0, 1e4, 0.0, 20.0, 0.1, 2, help="How fast they come to that distance"),
               "grip": ParamSpec("Air Resistance", "1/s", 0.0, 1e4, 0.0, 50.0, 0.1, 2, help="How closely they keep to it all"),
               "radius": ParamSpec("Max Distance", "m", 0.0, 1e6, 0.0, 20.0, 0.1, 2, help="Only particles this close (0: all)"),
               "group": PN._GROUP},

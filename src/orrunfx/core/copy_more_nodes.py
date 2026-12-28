@@ -92,7 +92,7 @@ def _things(G, ctx) -> list[Geometry]:
     return [g for g in G["things"] if g is not None and (g.count("point") or g.refs)]
 
 
-@geo_node("copies_vary", "Randomize Instances", {"where": _WHERE}, {"along": pick("Transform Space", ("own", "scene"), "own", "own: along each copy's own axes; scene: the scene's"), **VARY}, copies=True, summary="Up to {vary_scale} in size")  # fmt: skip
+@geo_node("copies_vary", "Randomize Transforms", {"where": _WHERE}, {"along": pick("Transform Space", ("own", "scene"), "own", "own: along each copy's own axes; scene: the scene's"), **VARY}, copies=True, summary="Up to {vary_scale} in size")  # fmt: skip
 def _vary(G, S, p, ctx):
     """Moves, turns, scales and mirrors every copy at random, within limits."""
     g = G["geometry"]

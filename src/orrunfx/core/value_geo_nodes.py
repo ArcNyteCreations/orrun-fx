@@ -15,7 +15,7 @@ from .params import ParamSpec
 
 GEO = Socket("geometry", "geometry")
 _WHERE = VN.free("yes/no")
-_ON = {"on": (VN.choice("On", CLASSES, help="point, vertex (a face's corner), prim (a face or curve), or detail: one value for all of it"), "point")}
+_ON = {"on": (VN.choice("Domain", CLASSES, help="point, vertex (a face's corner), prim (a face or curve), or detail: one value for all of it"), "point")}
 NAME = ParamSpec("Name", text=True, max_len=60, help="The attribute's name: Cd, pscale, v, or your own")
 
 

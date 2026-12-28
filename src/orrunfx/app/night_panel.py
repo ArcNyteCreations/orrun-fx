@@ -55,21 +55,21 @@ MOON_FIELDS = (
 STAR_FIELDS = (
     ("density", "Amount", 0.1, 2, "", "How many stars: 1 is a real sky"),
     ("brightness", "Brightness", 0.1, 2, "", "How bright the stars and the milky band are"),
-    ("faintest", "Faintest", 0.5, 1, "", "The faintest star shown: 3 a city, 6 the best the eye does, 8 every one there is"),
+    ("faintest", "Magnitude Limit", 0.5, 1, "", "The faintest star shown: 3 a city, 6 the best the eye does, 8 every one there is"),
     ("size", "Star Size", 0.01, 3, "°", "How wide a star is drawn (never under a pixel)"),
     ("saturation", "Color", 0.1, 2, "", "How strong the stars' colors are"),
     ("twinkle", "Twinkle", 0.05, 2, "", "How much they flicker"),
     ("haze", "Haze", 0.05, 2, "", "How much the air dims and reddens what is low"),
-    ("turn", "Sky Turn", 5.0, 1, "°", "Turns the whole sky round its pole, as the hours do"),
-    ("turn_speed", "Turning", 0.01, 4, "°/s", "How fast the sky turns while the shot plays. The real one does 0.0042"),
+    ("turn", "Sky Rotation", 5.0, 1, "°", "Turns the whole sky round its pole, as the hours do"),
+    ("turn_speed", "Rotation Speed", 0.01, 4, "°/s", "How fast the sky turns while the shot plays. The real one does 0.0042"),
     ("latitude", "Latitude", 1.0, 2, "°", "How high the pole stands: 90 at the north pole, 0 at the equator"),
     ("seed", "Variant", 1.0, 0, "", "Another invented sky"),
 )
 BAND_FIELDS = (
-    ("milky_way", "Milky Band", 0.1, 2, "", "How bright the band is; 0 takes it away"),
+    ("milky_way", "Milky Way", 0.1, 2, "", "How bright the band is; 0 takes it away"),
     ("milky_way_dust", "Dust", 0.1, 2, "", "The dark lanes in it"),
-    ("milky_way_tilt", "Band Tilt", 5.0, 1, "°", "How steep it stands (an invented sky)"),
-    ("milky_way_turn", "Band Turn", 5.0, 1, "°", "Where it crosses the sky (an invented sky)"),
+    ("milky_way_tilt", "Milky Way Tilt", 5.0, 1, "°", "How steep it stands (an invented sky)"),
+    ("milky_way_turn", "Milky Way Rotation", 5.0, 1, "°", "Where it crosses the sky (an invented sky)"),
 )
 
 
@@ -227,13 +227,14 @@ class NightTab(QWidget):
         self.catalog.setObjectName("nightCatalog")
         for k, word in CATALOGS.items():
             self.catalog.addItem(word, k)
-        self.catalog.setMinimumWidth(90)
+        self.catalog.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)  # its longest name needn't fit
+        self.catalog.setMinimumContentsLength(8)
         self.catalog.setToolTip("A sky of your own world, or the stars we see from Earth")
         self.catalog.activated.connect(lambda _i: self._night(catalog=self.catalog.currentData()))
         form.addRow("Sky", self.catalog)
         self._rows(form, "night", STAR_FIELDS + BAND_FIELDS, NIGHT_LIMITS, self._night)
-        self._colour(form, "night", "milky_way_color", "Band color", "The color of the milky band", self._night)
-        self.below = QCheckBox("Show Below Horizon")
+        self._colour(form, "night", "milky_way_color", "Milky Way Color", "The color of the milky band", self._night)
+        self.below = QCheckBox("Below Horizon")
         self.below.setToolTip("For a scene in space, or high up: stars and moons are drawn below as well")
         self.below.toggled.connect(lambda on: self._night(below_horizon=bool(on)))
         form.addRow(self.below)
@@ -247,7 +248,7 @@ class NightTab(QWidget):
     def _place(self) -> PropPanel:
         from .lighting_panel import _spin
 
-        p = PropPanel("Date and Location", open_=False)
+        p = PropPanel("Time and Place", open_=False)
         form = _form()
         self.lat = _spin(-90.0, 90.0, 1.0, 3, "°", "North is positive")
         self.lon = _spin(-180.0, 180.0, 1.0, 3, "°", "East is positive")

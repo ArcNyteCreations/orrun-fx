@@ -28,7 +28,9 @@ from concurrent.futures import ThreadPoolExecutor
 
 from PySide6.QtCore import QEvent, QPointF, QRectF, QSizeF, Qt, QTimer, Signal
 from PySide6.QtGui import (
+    QAction,
     QColor,
+    QCursor,
     QFontMetricsF,
     QLinearGradient,
     QPainter,
@@ -48,6 +50,7 @@ from PySide6.QtWidgets import (
 
 from ..core import nets as N
 from ..render import node_look as L
+from . import node_menu
 from . import node_nets as NN
 from . import node_decor as D
 from . import node_zones as NZ
@@ -78,23 +81,6 @@ WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a
              "bundle": "a bundle (several things under names, in one wire)",
              "plant": "a plant (what it is and how old, not grown yet)", "climate": "a climate (areas, and the time of year)",
              "own_map": "a map of your own (strong in some places, weak in others)", "scatter_rule": "a rule for where scattered things go"}
-# the Add menu parts the biggest kinds of node by what they are for: the start of a type's name -> its menu
-MENU = {"value": {"value_noise": "texture", "value_voronoi": "texture", "value_wave": "texture", "value_magic": "texture", "value_brick": "texture",
-                  "value_checker": "texture", "value_gradient": "texture", "value_gabor": "texture", "value_white_noise": "texture",
-                  "value_radial": "texture", "value_image": "texture", "value_ies": "texture", "value_mapping": "texture", "near_": "nearby",
-                  "volume_": "nearby", "curve_": "nearby", "edge_": "nearby", "uv_": "nearby", "material_info": "nearby", "instance_info": "copies",
-                  "scene_": "scene", "value_sound": "scene", "function_": "function", "list_": "function", "bundle_": "function"},
-        "attribute": {"curve_": "curve", "edge_": "curve", "instance_": "copies", "list_": "function"},
-        "geometry": {"curve_": "curve"}}
-
-
-def menu_of(kind: str, category: str) -> str:
-    """The Add menu a node type is in."""
-    if kind == "value_wavelength":
-        return "value"
-    return next((m for start, m in MENU.get(category, {}).items() if kind.startswith(start)), category)
-
-
 ZONE_HELP = {"foreach": "A start and an end: the nodes between run once per piece, point, primitive, object or copy",
              "repeat": "A start and an end: the nodes between run N times, each pass on the last result",
              "simulation": "A start and an end: the nodes between carry the state from frame to frame"}
@@ -397,7 +383,7 @@ class NodeItem(QGraphicsItem):
     def _make_tip(self) -> str:
         tip = self.node.get("help") or self.node["title"]
         if self.node["title"] != self.node["id"]:  # what an expression or a command calls it
-            tip += f"\n\nIts id: {self.node['id']}"
+            tip += f"\n\nIn expressions: {self.node['id']}"
         if self.outdated:
             tip = (f"Version {self.node['version']} of this node; version {self.node['latest_version']} is "
                    f"available (select it and press Upgrade in Properties)\n\n{tip}")
@@ -1053,6 +1039,10 @@ class NodeView(QGraphicsView):
 
     def _refresh_node(self, it: NodeItem, n: dict) -> bool:
         """A node whose record changed (a setting, its name, flags, ports, place). True when it moved."""
+        old, new = it.node.get("params", {}), n.get("params", {})
+        if self._scrub is None:  # the graph's own value has come (from here, the panel, an undo): show that
+            for k in [k for k in it.look.scrub if new.get(k) != old.get(k)]:
+                del it.look.scrub[k]
         it.node = n
         it.ntype = self.node_types.get(n["type"]) or {}
         it.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, not (n.get("rail") or n.get("read_only")))
@@ -2547,8 +2537,8 @@ class NodeView(QGraphicsView):
             self.paramChanged.emit(node, param, v)
 
     def eventFilter(self, obj, e) -> bool:
-        if obj is self._typing and e.type() == QEvent.Type.KeyPress and e.key() == Qt.Key.Key_Escape:
-            self._end_typing(commit=False)
+        if obj is self._typing and e.type() == QEvent.Type.KeyPress and e.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):
+            self._end_typing(commit=e.key() != Qt.Key.Key_Escape)  # taken here: passed on, Return would also open the node
             return True
         return super().eventFilter(obj, e)
 
@@ -2750,7 +2740,7 @@ class NodeView(QGraphicsView):
         m = QMenu(self)
         if title:  # a disabled row, not a section: a styled QMenu draws no section text
             m.addAction(title).setEnabled(False)
-        types = self.node_types or {"rigid_box": {"label": "Rigid Box", "category": "source"}}
+        types = self.node_types or {"rigid_box": {"label": "Rigid Box"}}
         if kind is not None:  # a wire dropped on empty space: only nodes that take it
             m.addAction(f"Nodes that take {WIRE_HELP.get(kind, kind)}").setEnabled(False)
             types = {k: t for k, t in types.items() if any(i.get("type") == kind for i in t.get("inputs", ()))}
@@ -2767,36 +2757,45 @@ class NodeView(QGraphicsView):
         m.addAction(wa)
         m.search = search
         groups, hits = [], []
-        for category, cat in (("source", "Object"), ("modify", "Modify"), ("geometry", "Geometry"),
-                                ("attribute", "Attribute"), ("curve", "Curve"), ("copies", "Instances"),
-                                ("value", "Math"), ("texture", "Texture"), ("nearby", "Sample"),
-                                ("camera", "Camera"), ("scene", "Scene Input"), ("text", "Text"), ("function", "Function and List"),
-                                ("material", "Shader"), ("skin", "Character Skin"), ("hair", "Hair and Fur"),
-                                ("field", "Field Modeling"), ("paint", "Paint"), ("terrain", "Terrain"), ("village", "Building"),
-                                ("asset", "Subnet and Asset"),
-                                ("simulation", "Zones"), ("particles", "Particles and Forces"),
-                                ("gas", "Volume"), ("effects", "Effects"), ("windows", "Interface Windows"), ("solver", "Solver"), ("output", "Output")):
-            group = [(k, t) for k, t in types.items() if menu_of(k, t["category"]) == category]
-            if category == "simulation" and kind is None and pick is None:
-                # a zone is its start and end added together (N4); the start and end alone are not listed
-                group = [(f"__zone_{z}__", {"label": f"{label} Zone", "category": "simulation", "help": ZONE_HELP[z]})
-                         for z, (_b, _e, label) in Z.KINDS.items()] + group
-            if category == "asset":  # an empty subnet to build in (N3); Shift+C makes one from a selection
-                group = [("__subnet__", {"label": "Subnet", "category": "asset",
-                                         "help": "An empty network of its own: Enter goes in, U comes back up"}),
-                         *group]
-            if not group:
-                continue
-            sub = m.addMenu(f"{cat}   {len(group)}")
-            sub.setToolTipsVisible(True)
-            groups.append(sub.menuAction())
-            for k, t in group:
-                a = sub.addAction(t["label"], lambda k=k: chosen(k))
-                a.setToolTip(t.get("help", ""))
-                hit = m.addAction(f"{t['label']}   ·  {cat}", lambda k=k: chosen(k))
+        if pick is None:  # an empty subnet to build in (N3); Shift+C makes one from a selection
+            types = {**types, "__subnet__": {"label": "Subnet", "help": "An empty network of its own: Enter goes in, U comes back up"}}
+        if kind is None and pick is None:  # a zone is its start and end added together (N4)
+            types = {**types, **{f"__zone_{z}__": {"label": f"{label} Zone", "help": ZONE_HELP[z]} for z, (_b, _e, label) in Z.KINDS.items()}}
+        at_menu: dict[tuple[str, str], list[str]] = {}
+        halves = {k for begin, end, _label in Z.KINDS.values() for k in (begin, end)}  # a zone is added whole
+        for k in types:
+            if k not in halves:
+                at_menu.setdefault(node_menu.menu_of(k), []).append(k)
+
+        def rows(menu: QMenu, name: str, keys: list[str]) -> None:
+            order = {k: i for i, k in enumerate(node_menu.PLACES)}
+            for k in sorted(keys, key=lambda k: order.get(k, len(order))):  # as the table lists them
+                t = types[k]
+                menu.addAction(t["label"], lambda k=k: chosen(k)).setToolTip(t.get("help", ""))
+                hit = QAction(f"{t['label']}   ·  {name}", m)
+                hit.triggered.connect(lambda _=False, k=k: chosen(k))
                 hit.setToolTip(t.get("help", ""))
                 hit.setVisible(False)
-                hits.append((hit, f"{t['label']} {k} {cat}".lower()))
+                hits.append((hit, node_menu.words(k, t["label"]), t["label"].lower(), node_menu.ALIASES.get(k, "")))
+
+        for name, subs in node_menu.MENU:
+            if name == node_menu.LINE:
+                if groups:
+                    groups.append(m.addSeparator())
+                continue
+            here = [(sub, at_menu.get((name, sub), [])) for sub, _ in subs]
+            if not any(keys for _, keys in here):
+                continue
+            menu = m.addMenu(name)
+            menu.setToolTipsVisible(True)
+            groups.append(menu.menuAction())
+            for sub, keys in here:
+                if keys:
+                    into = menu.addMenu(sub) if sub else menu
+                    into.setToolTipsVisible(True)
+                    rows(into, name, keys)
+        for hit, *_ in hits:
+            m.addAction(hit)
 
         none = m.addAction("")  # typed but nothing matched: say so, so an empty list never looks like loading
         none.setEnabled(False)
@@ -2806,27 +2805,39 @@ class NodeView(QGraphicsView):
             words = text.lower().split()
             for g in groups:
                 g.setVisible(not words)
-            shown = [h for h, key in hits if words and all(wd in key for wd in words)]
-            for h, _ in hits:
+            typed = " ".join(words)
+            shown = [h for h, key, *_ in hits if words and all(wd in key for wd in words)]
+            for h, *_ in hits:
                 h.setVisible(h in shown)
+            # the name that is what was typed comes first, then names (Blender's or Houdini's too) that start with it, then names that hold it
+            rank = {h: (label != typed, not (label.startswith(typed) or other.startswith(typed)), typed not in label) for h, _, label, other in hits}
+            shown.sort(key=lambda h: rank[h])
+            for h in shown:
+                m.removeAction(h)
+                m.insertAction(none, h)
             none.setText(f"No node matches “{text.strip()}”")
             none.setVisible(bool(words) and not shown)
             m.adjustSize()
-            for h, _ in hits:  # Return takes the first row: it is marked, the search keeps the keys
+            if m.isVisible():  # the long menu was pushed up to fit the screen: the short list goes back to the mouse
+                room = m.screen().availableGeometry()
+                m.move(max(room.left(), min(opened[0].x(), room.right() - m.width())), max(room.top(), min(opened[0].y(), room.bottom() - m.height())))
+            for h, *_ in hits:  # Return takes the first row: it is marked, the search keeps the keys
                 f = h.font()
                 f.setBold(bool(shown) and h is shown[0])
                 h.setFont(f)
                 h.setText(h.text().removesuffix("   ↵") + ("   ↵" if shown and h is shown[0] else ""))
 
         def pick_first() -> None:
-            first = next((h for h, _ in hits if h.isVisible()), None)
+            first = next((h for h in m.actions() if h.isVisible() and h in found), None)
             if first is not None:
                 m.close()
                 first.trigger()
 
+        found = {h for h, *_ in hits}
+        opened = [QCursor.pos()]
         search.textChanged.connect(filter_)
         search.returnPressed.connect(pick_first)
-        m.aboutToShow.connect(lambda: QTimer.singleShot(0, search, search.setFocus))
+        m.aboutToShow.connect(lambda: (opened.__setitem__(0, QCursor.pos()), QTimer.singleShot(0, search, search.setFocus)))
         m.setToolTipsVisible(True)
         return m
 

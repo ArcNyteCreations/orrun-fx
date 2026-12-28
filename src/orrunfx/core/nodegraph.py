@@ -423,7 +423,7 @@ def _tank(ctx, inputs, p):
 
 
 # -- modifiers --------------------------------------------------------------------------------
-@node("merge", "Merge", "modify", "attribute", inputs=[Socket("objects", "objects", multi=True)], outputs=[OBJ_OUT],
+@node("merge", "Merge Objects", "modify", "attribute", inputs=[Socket("objects", "objects", multi=True)], outputs=[OBJ_OUT],
       summary="Joins every objects wire into one")
 def _merge(ctx, inputs, p):
     """Join any number of object streams into one."""
@@ -438,7 +438,7 @@ def _turned_box(b: LiquidBody, pt, s: float) -> dict:
     return {k: tuple(m + s * (v - m) for m, v in zip(mid, getattr(b, k), strict=True)) for k in ("lo", "hi")}
 
 
-@node("transform", "Transform", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
+@node("transform", "Transform Objects", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
       params={"translate": ParamSpec("Translation", **_VEC, help="Offset added to every object"),
               "scale": ParamSpec("Scale", "", 0.01, 100.0, 0.1, 4.0, 0.01,
                                  help="Uniform scale about the world origin; sizes scale too")},
@@ -481,7 +481,7 @@ def _transform(ctx, inputs, p):
     )}  # fmt: skip
 
 
-@node("array", "Array", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
+@node("array", "Array Objects", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
       params={"count": ParamSpec("Count", "", 1, 10000, 1, 20, 1, 0, integer=True, help="Copies, including the first"),
               "offset": ParamSpec("Offset", **_VEC, help="Step from each copy to the next")},
       defaults={"count": 3, "offset": (0.2, 0.0, 0.0)},
@@ -526,7 +526,7 @@ def _array(ctx, inputs, p):
                               gas_sources=tuple(gas), mpm_bodies=tuple(mpm), liquid_bodies=tuple(liquid), forces=tuple(forces))}
 
 
-@node("randomize", "Randomize", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
+@node("randomize", "Randomize Objects", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
       params={"seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True,
                                 help="Same seed, same result, on every machine"),
               "position": ParamSpec("Position", "m", 0.0, 100.0, 0.0, 0.5, 0.005, vector=True,

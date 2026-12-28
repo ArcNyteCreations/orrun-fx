@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QScrollArea, QVBoxLayout, QWidget
 
+from ..core.render_options import ending
 from ..scene.object_props import PropDef
 from . import slider_field
 from .lens_trays import PropRow
@@ -105,11 +106,19 @@ class OptionForm(QWidget):
             o = self.options[k]
             row.editor.setEnabled(self._on(o))
             row.label.setEnabled(self._on(o))
+            row.setVisible(self._shows(k))
+        for g, box in self.boxes.items():
+            box.setVisible(any(self._shows(k) for k, o in self.options.items() if o.group == g))
         n = sum(self._values[k] != self.defaults[k] for k in self.options)
         self.count.setText(f"{n} changed" if n else "All defaults")
 
     def _on(self, o) -> bool:
         return not o.needs or o.needs not in self._values or bool(self._values[o.needs]) and self._on(self.options[o.needs])
+
+    def _shows(self, key: str) -> bool:
+        """Whether a setting has a row now: it matches what is typed in the filter, and is about the kind of file written."""
+        text, files = self.filter.text().strip().lower(), getattr(self.options[key], "files", ())
+        return (not text or text in self.rows[key].words()) and (not files or ending(str(self._values.get("output", ""))) in files)
 
     def _filtered(self, text: str) -> None:
         text = text.strip().lower()
@@ -117,7 +126,7 @@ class OptionForm(QWidget):
             self._was_open = {g: b.is_open for g, b in self.boxes.items()}
         hits = dict.fromkeys(self.boxes, False)
         for k, row in self.rows.items():
-            show = not text or text in row.words()
+            show = self._shows(k)
             row.setVisible(show)
             hits[self.options[k].group] |= show
         for g, box in self.boxes.items():

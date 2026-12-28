@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,7 +27,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, QTimer, Signal
-from PySide6.QtWidgets import QAbstractSpinBox, QLineEdit, QApplication, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
 from ..core import render_options as RO
 from ..core import scene_view
@@ -35,6 +36,7 @@ from ..core.render_camera import camera_of
 from ..audio.voice.onto_video import problem, sounds_of
 from ..core.render_commands import frame_info, shot_cameras, video_sizes
 from ..render import orrun as O
+from .slider_field import slider
 from .widgets import PropPanel
 
 
@@ -534,7 +536,7 @@ class RenderPage(QWidget):
     """The Render page of the sidebar: start a render, then every setting in Blender's boxes. A change is in the scene at once,
     as one undo step."""
 
-    SHUT = ("Fast GI Approximation", "Curves", "Glare", "Frame Range", "Encoding", "Metadata", "Performance")  # what few renders change
+    SHUT = ("Fast GI Approximation", "Curves", "Glare", "Metadata", "Performance", "Clamping", "Caustics")  # what few renders change
 
     def __init__(self, window):
         super().__init__(window)
@@ -564,8 +566,68 @@ class RenderPage(QWidget):
         row.addWidget(self.lock_btn)
         row.addWidget(self.free_btn)
         self.camera_box.body_layout.addLayout(row)
-        self.form.page_lay.insertWidget(1, self.camera_box)  # after Format
+        self.form.page_lay.insertWidget(0, self.camera_box)
+        self.format = QComboBox()
+        self.format.setObjectName("renderFileFormat")
+        for end, name in RO.FORMATS.items():
+            self.format.addItem(name, end)
+        self.format.setToolTip("What kind of file is written. The settings below follow it")
+        self.format.activated.connect(lambda _i: self._set_format(self.format.currentData()))
+        self.fps = self._number("Frame Rate", 1.0, 1000.0, 1.0, " fps", (12.0, 120.0), lambda v: window._edit("__settings__", "fps", None, v))
+        self.exposure = self._number("Exposure", -32.0, 32.0, 0.1, " EV", (-5.0, 5.0), lambda v: window.send("set_lighting", exposure=v))
+        self.exposure.setToolTip("How bright the picture is: 1 is twice as bright. The views show it too")
+        for group, at, word, w in (("Output", 0, "File Format", self.format), ("Format", None, "Frame Rate", self.fps),
+                                   ("Color Management", None, "Exposure", self.exposure)):
+            self._own_row(group, at, word, w)
+        self._show_own()
         self._show_camera()
+
+    def _number(self, name: str, lo: float, hi: float, step: float, unit: str, usual: tuple[float, float], send) -> QDoubleSpinBox:
+        s = QDoubleSpinBox()
+        s.setRange(lo, hi)
+        s.setDecimals(3)
+        s.setSingleStep(step)
+        s.setSuffix(unit)
+        s.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+        s.setAccessibleName(name)
+        slider(s, *usual)
+
+        def take() -> None:
+            s.lineEdit().setModified(False)
+            if s.value() != s.property("said"):  # (what the field showed: 23.976 stays the scene's own 23.976023...)
+                s.setProperty("said", s.value())
+                send(s.value())
+
+        s.editingFinished.connect(take)
+        return s
+
+    def _own_row(self, group: str, at: int | None, word: str, field: QWidget) -> None:
+        """A setting that isn't in the render options, as one more row of a box."""
+        lay = self.form.boxes[group].body_layout
+        line = QHBoxLayout()
+        line.setContentsMargins(2, 0, 0, 0)
+        line.setSpacing(8)
+        line.addSpacing(8)  # under the names of the rows, which have room for their changed bar
+        name = QLabel(word)
+        name.setFixedWidth(next(iter(self.form.rows.values())).label.width())
+        line.addWidget(name)
+        line.addWidget(field, 1)
+        lay.insertLayout(lay.count() if at is None else at, line)
+
+    def _show_own(self) -> None:
+        scene = self.win.engine.scene
+        self.format.setCurrentIndex(self.format.findData(RO.ending(self.form.values()["output"])))
+        for s, v in ((self.fps, scene.settings.fps), (self.exposure, self.win.engine.get_lighting().get("exposure") or 0.0)):
+            if not s.lineEdit().isModified() and not getattr(s, "dragging", False):  # not while it is being typed or dragged
+                s.setValue(float(v))
+                s.setProperty("said", s.value())
+
+    def _set_format(self, end: str) -> None:
+        path = Path(self.form.values()["output"])
+        if RO.ending(str(path)) != end:
+            stem = re.sub(r"[_.-]?#+$", "", path.stem) or "shot"
+            self._send(output=path.with_name((stem if end in RO.VIDEOS else f"{stem}_####") + end).as_posix())  # one file, or one a frame
+            self.reload()
 
     def _scene(self) -> dict:
         rs = self.win.engine.scene.render
@@ -589,6 +651,7 @@ class RenderPage(QWidget):
     def reload(self) -> None:
         """Show the scene's render settings (after an undo or a loaded scene)."""
         self.form.load(self._scene())
+        self._show_own()
         self._show_camera()
 
     def showEvent(self, e) -> None:
@@ -619,6 +682,9 @@ class RenderPage(QWidget):
             if isinstance(w, QAbstractSpinBox):
                 w.interpretText()
             w.editingFinished.emit()
+        until = time.monotonic() + 10.0
+        while self.win.pending and time.monotonic() < until:  # the frame rate and the exposure go through the window's queue
+            QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents, 20)
         return self.form.values() == self._scene()
 
 

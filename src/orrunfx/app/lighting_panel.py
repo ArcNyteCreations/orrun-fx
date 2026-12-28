@@ -31,6 +31,7 @@ from PySide6.QtWidgets import (
 
 from ..core.params import choice_name
 from ..core.setting_commands import MISSING
+from .night_panel import Swatch
 from .lamp_controls import LampControls, SoloRow
 from .person_panel import SidebarTabs
 from .slider_field import slider
@@ -45,10 +46,10 @@ WORLD_NAMES = {"sky": "Sky Texture", "hdri": "HDRI", "gradient": "Gradient", "co
 
 # lamp fields the Lamps tab edits: (key, label, lo, hi, step, decimals, suffix, kinds it applies to, tip)
 LAMP_FIELDS = (
-    ("power", "Power", 0.0, 1.0e7, 1.0, 2, " W", LAMP_KINDS, "Watts (a sun: W/m^2, its strength), as in Blender"),
-    ("exposure", "Exposure", -32.0, 32.0, 0.1, 2, " EV", LAMP_KINDS, "Each stop doubles the lamp (Blender's exposure)"),
     ("temperature", "Temperature", 800.0, 20000.0, 100.0, 0, " K", LAMP_KINDS,
      "Color temperature (used when Temperature is on): 2700 K tungsten, 5600 K daylight, 6500 K D65"),
+    ("power", "Power", 0.0, 1.0e7, 1.0, 2, " W", LAMP_KINDS, "Watts (a sun: W/m^2, its strength), as in Blender"),
+    ("exposure", "Exposure", -32.0, 32.0, 0.1, 2, " EV", LAMP_KINDS, "Each stop doubles the lamp (Blender's exposure)"),
     ("size", "Size", 0.0, 1000.0, 0.05, 3, " m", ("area", "spot", "point"),
      "Area: its edge (X); spot and point: the bulb's radius. Bigger = softer shadows"),
     ("size_y", "Size Y", 0.0, 1000.0, 0.05, 3, " m", ("area",), "A rectangle's or ellipse's second edge"),
@@ -104,7 +105,6 @@ class LightingPanel(QWidget):
 
         self.night_tab = NightTab(self)
         self.tabs.addTab(self.night_tab, "Night")
-        self.tabs.addTab(self._camera_tab(), "Exposure")
         self.tabs.currentChanged.connect(lambda _i: self.win._refresh_handles())  # a lamp's handle, or a moon's
 
     # -- the engine ------------------------------------------------------------------------------------------------
@@ -273,10 +273,8 @@ class LightingPanel(QWidget):
         self.kind_combo.addItems([k.capitalize() for k in LAMP_KINDS])
         self.kind_combo.currentTextChanged.connect(lambda t: self._set(kind=t.lower()))
         form.addRow("Type", self.kind_combo)
-        self.color_edit = QLineEdit()
-        self.color_edit.setToolTip("Linear RGB, three numbers 0..1 (e.g. 1, 0.9, 0.8)")
-        self.color_edit.editingFinished.connect(self._color)
-        form.addRow("Color", self.color_edit)
+        self.color_box = Swatch("Color", "The light's color", lambda rgb: self._set(color=rgb))
+        form.addRow("Color", self.color_box)
         self.temp_box = QCheckBox("Temperature")
         self.temp_box.toggled.connect(lambda on: self._set(use_temperature=bool(on)))
         form.addRow("", self.temp_box)
@@ -333,7 +331,7 @@ class LightingPanel(QWidget):
             on = li is not None
             self.extras.show_lamp(li)
             self.solo.show_state()
-            for w in (self.name_edit, self.enabled_box, self.kind_combo, self.color_edit, self.temp_box,
+            for w in (self.name_edit, self.enabled_box, self.kind_combo, self.color_box, self.temp_box,
                       self.shape_combo, self.normalize_box, self.remove_btn, *self.lamp_boxes.values()):
                 w.setEnabled(on)
             for card_ in self.lamp_cards:
@@ -345,7 +343,7 @@ class LightingPanel(QWidget):
             self.name_edit.setText(li.get("name", ""))
             self.enabled_box.setChecked(bool(li.get("enabled", True)))
             self.kind_combo.setCurrentText(kind.capitalize())
-            self.color_edit.setText(", ".join(f"{float(c):.3g}" for c in li.get("color", (1, 1, 1))))
+            self.color_box.show_colour(li.get("color", (1, 1, 1)))
             self.temp_box.setChecked(bool(li.get("use_temperature", False)))
             self.shape_combo.setCurrentText(str(li.get("shape", "square")).capitalize())
             self.beam_form.setRowVisible(self.shape_combo, kind == "area")
@@ -355,9 +353,14 @@ class LightingPanel(QWidget):
                 b = self.lamp_boxes[key]
                 b.setValue(float(li.get(key, b.minimum())))
                 (self.beam_form if key in BEAM else self.lamp_form).setRowVisible(b, kind in kinds)
+            power = self.lamp_boxes["power"]
+            power.setSuffix(" W/m²" if kind == "sun" else " W")
+            for field, word in ((power, "Strength" if kind == "sun" else "Power"), (self.where_label, "Direction" if kind == "sun" else "Location")):
+                if isinstance(name := self.lamp_form.labelForField(field), QLabel):
+                    name.setText(word)
             p, d = li.get("position", (0, 0, 0)), li.get("direction", (0, 0, -1))
-            self.where_label.setText(("shines along {:.2f}, {:.2f}, {:.2f}".format(*d)) if kind == "sun" else
-                                     "at {:.2f}, {:.2f}, {:.2f} m, shining along {:.2f}, {:.2f}, {:.2f}".format(*p, *d))
+            self.where_label.setText(("{:.2f}, {:.2f}, {:.2f}".format(*d)) if kind == "sun" else
+                                     "{:.2f}, {:.2f}, {:.2f} m\nFacing {:.2f}, {:.2f}, {:.2f}".format(*p, *d))
         finally:
             self._loading = was
             self._show_constraints()
@@ -383,18 +386,6 @@ class LightingPanel(QWidget):
         if new and self.light_name and new != self.light_name and not self._loading:
             self._send("set_light", name=self.light_name, rename=new)
             self.light_name = new
-
-    def _color(self) -> None:
-        try:
-            rgb = [float(x) for x in self.color_edit.text().replace(";", ",").split(",")]
-        except ValueError:
-            rgb = []
-        if len(rgb) == 1:
-            rgb = rgb * 3
-        if len(rgb) != 3:
-            self.win.notice("Color is three numbers, e.g. 1, 0.9, 0.8", 4000)
-            return
-        self._set(color=rgb)
 
     def _remove(self) -> None:
         if self.light_name:
@@ -505,25 +496,6 @@ class LightingPanel(QWidget):
         else:
             self._send("set_lighting", no_backdrop=True)
 
-    # -- Camera --------------------------------------------------------------------------------------------------
-    def _camera_tab(self) -> QWidget:
-        from ..core.render_commands import RENDER_VIEWS
-
-        color, form = card("Color Management")
-        self.exposure = _spin(-32.0, 32.0, 0.1, 2, " EV", "The shot's exposure: +1 is twice as bright")
-        self.exposure.setObjectName("lightingExposure")
-        self.exposure.valueChanged.connect(lambda v: self._send("set_lighting", exposure=float(v)))
-        form.addRow("Exposure", self.exposure)
-        self.win.setting_fields.track_spin(self.exposure, None, "Exposure", 0.0)
-        self.view = QComboBox()
-        self.view.setObjectName("lightingView")
-        self.view.addItems(list(RENDER_VIEWS))
-        self.view.setToolTip("How light becomes screen color: Standard keeps skin warm, AgX rolls off bright skies")
-        self.view.currentTextChanged.connect(lambda t: self._send("set_render_settings", view=t))
-        form.addRow("View Transform", self.view)
-        slider(self.exposure, -5.0, 5.0)
-        return page_of(color)
-
     # -- reload --------------------------------------------------------------------------------------------------
     def reload(self) -> None:
         """Show the scene's lighting (after any lighting command, undo, or a loaded scene)."""
@@ -564,8 +536,6 @@ class LightingPanel(QWidget):
                 box.setValue(float(a.get(k, dv)))
                 box.setEnabled(bool(a))
             self.night_tab.reload()
-            self.exposure.setValue(float(d.get("exposure", 0.0)))
-            self.view.setCurrentText(str(self.win.engine.scene.render.view))
         finally:
             self._loading = False
         self._show_lamp()

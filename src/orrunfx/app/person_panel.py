@@ -71,7 +71,7 @@ ARMOR_NUMBERS = {
     "wrap": ("Wrap", "Front only to all round"), "toe": ("Toe", "Round to long and pointed")}  # fmt: skip
 HIDE_NUMBERS = {"size": "Size", "height": "Height", "tilt": "Tilt", "gap": "Gap", "cover": "Cover", "even": "Even", "small_edge": "Rim Size", "edge": "Rim Band",
                 "from": "From", "to": "To", "width": "Width"}  # fmt: skip
-HIDE_WHOLE = {"vivid": "Vivid", "agate": "Bands", "band": "Band Width", "gloss": "Gloss", "clear": "Clear", "corner": "Corners", "full": "Flat Top", "rough": "Enabled", "mixed": "Mixed"}
+HIDE_WHOLE = {"vivid": "Vivid", "agate": "Bands", "band": "Band Width", "gloss": "Gloss", "clear": "Clear", "corner": "Corners", "full": "Flat Top", "rough": "Worn", "mixed": "Mixed"}
 HIDE_MARBLE = {"amount": "Marble", "veins": "Veins", "vein_places": "Vein Cover", "scale": "Vein Size", "grooves": "Grooves", "clear": "Clear", "eyes": "Eye Color", "eye_size": "Eye Reach", "ember": "Eye Glow"}
 PLACES = {"character_walk_to": "to walk to", "character_sit_on": "to sit on", "character_turn_to": "to turn to", "character_look_at": "to look at"}
 
@@ -158,7 +158,7 @@ class PersonPanel(QWidget):
         self.tabs.setUsesScrollButtons(False)
         self.tabs.tabBar().setExpanding(True)
         outer.addWidget(self.tabs, 1)
-        for word, page in (("Body", self._body()), ("Clothes", self._clothes()), ("Hair", self._hair()), ("Moves", self._moves()), ("Face", self._face()),
+        for word, page in (("Body", self._body()), ("Clothes", self._clothes()), ("Hair", self._hair()), ("Animation", self._moves()), ("Face", self._face()),
                            ("Armor", self._armor()), ("Stones", self._hide())):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
@@ -292,7 +292,7 @@ class PersonPanel(QWidget):
         self.sex = self._combo(("female", "male"))
         self._row(g, "Sex", self.sex)
         self.weight, _ = self._slider(g, "Build", "Thin to heavy; the middle is average", 0, 1)
-        self.height_cm = self._spin(0, 230, 0, 1, 0, " cm", "Usual")
+        self.height_cm = self._spin(0, 230, 0, 1, 0, " cm", "Default")
         self._row(g, "Height", self.height_cm, "At its lowest: what is usual for the age")
         box = PropPanel("Face")
         fg = self._grid()

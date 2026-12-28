@@ -38,6 +38,18 @@ class Option:
     names: tuple[str, ...] = ()
     off: str = ""
     needs: str = ""  # the switch that must be on for this one to matter: gray while it is off
+    files: tuple[str, ...] = ()  # the file endings it is about: not shown for another File Format
+
+
+VIDEOS = (".mp4", ".mov", ".mkv", ".webm")
+FORMATS = {".exr": "OpenEXR", ".png": "PNG", ".jpg": "JPEG", ".jp2": "JPEG 2000", ".tif": "TIFF", ".webp": "WebP", ".avif": "AVIF", ".dpx": "DPX",
+           ".cin": "Cineon", ".mp4": "MPEG-4", ".mov": "QuickTime", ".mkv": "Matroska", ".webm": "WebM"}  # what the File Format list shows
+
+
+def ending(path: str) -> str:
+    """The file ending a render's path asks for, as FORMATS has it."""
+    end = Path(path).suffix.lower()
+    return {".jpeg": ".jpg", ".tiff": ".tif"}.get(end, end)
 
 
 def whole(label, lo, hi, soft, help="") -> ParamSpec:
@@ -60,8 +72,8 @@ FIELDS: dict[str, Option] = {
     "seed": Option("Sampling", whole("Seed", 0, 2**31 - 1, (0, 1000), "Another number gives another noise pattern"), 0),
     "spectral": Option("Sampling", yes("Spectral Rendering", "Renders wavelengths instead of red, green and blue: exact skin and dispersion, slower"), False),
     "max_bounces": Option("Light Paths", whole("Max Bounces", 0, 64, (0, 32), "The most bounces of any kind"), 8, "Total"),
-    "clamp_direct": Option("Light Paths", n("Clamp Direct Light", "", 0.0, BIG, (0.0, 20.0), 1.0, 2, "The most light one sample takes at its first hit: fewer fireflies, a little darker"), 0.0, "Direct Light", off="Off"),
-    "clamp_indirect": Option("Light Paths", n("Clamp Indirect Light", "", 0.0, BIG, (0.0, 20.0), 1.0, 2, "The most light one sample takes after its first bounce. Blender's default is 10"), 0.0, "Indirect Light", off="Off"),
+    "clamp_direct": Option("Clamping", n("Direct Light", "", 0.0, BIG, (0.0, 20.0), 1.0, 2, "The most light one sample takes at its first hit: fewer fireflies, a little darker"), 0.0, "Clamping: Direct Light", off="Off"),
+    "clamp_indirect": Option("Clamping", n("Indirect Light", "", 0.0, BIG, (0.0, 20.0), 1.0, 2, "The most light one sample takes after its first bounce. Blender's default is 10"), 0.0, "Clamping: Indirect Light", off="Off"),
     "motion_blur": Option("Motion Blur", yes("Motion Blur", "Moving things smear while the shutter is open"), False),
     "shutter": Option("Motion Blur", n("Shutter", "", 0.001, 2.0, (0.05, 1.0), 0.05, 3, "How long the shutter is open, in frames: 0.5 is a 180 degree film shutter"), 0.5, needs="motion_blur"),
     "display": Option("Color Management", pick("Display Device", DISPLAYS), "sRGB", names=DISPLAYS),
@@ -70,7 +82,7 @@ FIELDS: dict[str, Option] = {
     "glare_size": Option("Glare", n("Size", "", 0.0, 0.5, (0.0, 0.2), 0.01, 3, "The halo's size, as a share of the picture"), 0.03, "Glare node: Size", needs="glare"),
     "glare_streaks": Option("Glare", whole("Streaks", 0, 16, (0, 16), "Points of the star round bright things: an iris with 6 blades gives 6"), 0, "Glare node: Streaks", off="None", needs="glare"),
     "glare_angle": Option("Glare", n("Streaks Angle", "°", -360.0, 360.0, (0.0, 180.0), 5.0, 1), 0.0, "Glare node: Streaks Angle", needs="glare_streaks"),
-    "output": Option("Output", words("Output Path", "# is the frame number. A relative path is inside the renders folder (Preferences > File Paths). .exr writes the passes and a .png beside it; .jpg .tif .webp .avif .dpx .cin .jp2 are pictures, .mp4 .mov .mkv .webm a video", 4096), "renders/shot_####.exr"),
+    "output": Option("Output", words("File Path", "# is the frame number. A relative path is inside the renders folder (Preferences > File Paths). .exr writes the passes and a .png beside it; .jpg .tif .webp .avif .dpx .cin .jp2 are pictures, .mp4 .mov .mkv .webm a video", 4096), "renders/shot_####.exr"),
 }  # fmt: skip
 
 
@@ -115,10 +127,10 @@ OPTIONS: dict[str, Option] = {
     "bounces_glass": limit("Transmission Bounces", "Transmission"),
     "bounces_volume": limit("Volume Bounces", "Volume"),
     "bounces_clear": limit("Transparent Bounces", "Transparent"),
-    "min_bounces": Option("Light Paths", whole("Min Light Bounces", 0, 1024, (0, 8), "Paths are never cut short by chance before this; 0 is automatic"), 0, off="Auto"),
-    "reflective_caustics": Option("Light Paths", yes("Reflective Caustics", "Light that a mirror throws onto something matte"), True),
-    "refractive_caustics": Option("Light Paths", yes("Refractive Caustics", "Light that glass gathers onto something matte"), True),
-    "filter_glossy": Option("Light Paths", n("Filter Glossy", "", 0.0, 100.0, (0.0, 2.0), 0.05, 2, "Softens sharp reflections after a matte bounce: fewer fireflies"), 0.0, off="Off"),
+    "min_bounces": Option("Sampling", whole("Min Light Bounces", 0, 1024, (0, 8), "Paths are never cut short by chance before this; 0 is automatic"), 0, off="Auto"),
+    "reflective_caustics": Option("Caustics", yes("Reflective Caustics", "Light that a mirror throws onto something matte"), True),
+    "refractive_caustics": Option("Caustics", yes("Refractive Caustics", "Light that glass gathers onto something matte"), True),
+    "filter_glossy": Option("Caustics", n("Filter Glossy", "", 0.0, 100.0, (0.0, 2.0), 0.05, 2, "Softens sharp reflections after a matte bounce: fewer fireflies"), 0.0, off="Off"),
     "ao_bounces": Option("Fast GI Approximation", whole("Bounces", 0, 1024, (0, 8), "After this many bounces the sky's light is guessed from what is near; 0 is off"), 0, "Fast GI Bounces", off="Off"),
     "ao_distance": Option("Fast GI Approximation", n("Distance", "m", 0.0, BIG, (0.0, 50.0), 0.1, 2), 10.0, "AO Distance", needs="ao_bounces"),
     "ao_factor": Option("Fast GI Approximation", n("Factor", "", 0.0, 100.0, (0.0, 2.0), 0.05, 2), 1.0, "AO Factor", needs="ao_bounces"),
@@ -133,14 +145,14 @@ OPTIONS: dict[str, Option] = {
     "temperature": Option("Color Management", n("Temperature", "K", 1000.0, 40000.0, (2500.0, 12000.0), 50.0, 0, "The light that should look white: 3200 for bulbs, 6500 for daylight"), 6500.0, needs="white_balance"),
     "tint": Option("Color Management", n("Tint", "", -500.0, 500.0, (-100.0, 100.0), 1.0, 1, "Takes out green (above) or magenta (below)"), 10.0, needs="white_balance"),
     # -- files
-    "exr_codec": Option("Output", pick("EXR Codec", EXR_CODECS, "ZIP, PIZ and RLE keep every number; DWAA and B44 are smaller and lose a little"), "zip", "Codec", names=("ZIP", "ZIPS", "PIZ", "RLE", "None", "Pxr24", "B44", "B44A", "DWAA", "DWAB")),
-    "exr_half": Option("Output", yes("EXR Float (Half)", "16 bits in place of 32: half the size, fine for grading. Depth and masks stay 32"), False, "Color Depth"),
-    "quality": Option("Output", whole("Quality", 1, 100, (50, 100), "JPEG, WebP, AVIF and JPEG 2000"), 90),
-    "bits": Option("Output", pick("Color Depth", ("8", "10", "12", "16"), "PNG and TIFF take 8 or 16, DPX 10 or 16, video 8 or 10"), "8"),
-    "video_codec": Option("Encoding", pick("Video Codec", ("h264", "h265", "av1", "vp9", "prores", "dnxhr", "ffv1"), "ProRes and DNxHR for editing, FFV1 loses nothing"), "h264", names=("H.264", "H.265 / HEVC", "AV1", "VP9", "ProRes", "DNxHR", "FFV1")),
-    "video_quality": Option("Encoding", whole("Output Quality", 0, 100, (40, 100), "100 is as good as the codec gets"), 80),
-    "video_keys": Option("Encoding", whole("Keyframe Interval", 1, 1000, (1, 48), "Frames between full pictures: 1 is easiest to scrub"), 12),
-    "video_sound": Option("Encoding", words("Audio File", "A WAV that goes into the video", 4096), ""),
+    "exr_codec": Option("Output", pick("EXR Codec", EXR_CODECS, "ZIP, PIZ and RLE keep every number; DWAA and B44 are smaller and lose a little"), "zip", "Codec", names=("ZIP", "ZIPS", "PIZ", "RLE", "None", "Pxr24", "B44", "B44A", "DWAA", "DWAB"), files=(".exr",)),
+    "exr_half": Option("Output", yes("EXR Float (Half)", "16 bits in place of 32: half the size, fine for grading. Depth and masks stay 32"), False, "Color Depth", files=(".exr",)),
+    "quality": Option("Output", whole("Quality", 1, 100, (50, 100), "JPEG, WebP, AVIF and JPEG 2000"), 90, files=(".jpg", ".webp", ".avif", ".jp2")),
+    "bits": Option("Output", pick("Color Depth", ("8", "10", "12", "16"), "PNG and TIFF take 8 or 16, DPX 10 or 16, video 8 or 10"), "8", files=(".png", ".tif", ".dpx", *VIDEOS)),
+    "video_codec": Option("Encoding", pick("Video Codec", ("h264", "h265", "av1", "vp9", "prores", "dnxhr", "ffv1"), "ProRes and DNxHR for editing, FFV1 loses nothing"), "h264", names=("H.264", "H.265 / HEVC", "AV1", "VP9", "ProRes", "DNxHR", "FFV1"), files=VIDEOS),
+    "video_quality": Option("Encoding", whole("Output Quality", 0, 100, (40, 100), "100 is as good as the codec gets"), 80, files=VIDEOS),
+    "video_keys": Option("Encoding", whole("Keyframe Interval", 1, 1000, (1, 48), "Frames between full pictures: 1 is easiest to scrub"), 12, files=VIDEOS),
+    "video_sound": Option("Encoding", words("Audio File", "A WAV that goes into the video", 4096), "", files=VIDEOS),
     "overwrite": Option("Output", yes("Overwrite"), True),
     "placeholders": Option("Output", yes("Placeholders", "Writes an empty file first, so several machines can share a shot"), False),
     "resume": Option("Output", yes("Resume", "Keeps the progress of a picture beside it while it renders: after a stop or a crash the same scene goes on from there"), True),
@@ -153,11 +165,11 @@ OPTIONS: dict[str, Option] = {
     "stereo_files": Option("Output", pick("Stereo Mode", STEREO_FILES), "separate files", names=("Individual", "Side-by-Side", "Top-Bottom", "Anaglyph", "Interlace")),
 }  # fmt: skip
 DEFAULTS = {k: o.default for k, o in OPTIONS.items()}
-# the boxes in the order Blender has them: what the picture is, how it is made, where it goes
-GROUPS = ("Format", "Sampling", "Viewport Sampling", "Light Paths", "Fast GI Approximation", "Motion Blur", "Film", "Color Management", "Curves", "Glare",
-          "Frame Range", "Output", "Encoding", "Metadata", "Performance")  # fmt: skip
-LAST = ("denoise", "denoise_quality", "denoise_guides", "seed", "animate_seed", "light_threshold", "spectral",
-        "clamp_direct", "clamp_indirect", "reflective_caustics", "refractive_caustics", "filter_glossy")  # after the rest of their box, in this order
+# the boxes in Blender's groups: its Output tab (what the picture is and where it goes), then its Render tab (how it is made)
+GROUPS = ("Format", "Frame Range", "Output", "Encoding", "Metadata", "Sampling", "Viewport Sampling", "Light Paths", "Clamping", "Caustics",
+          "Fast GI Approximation", "Motion Blur", "Film", "Color Management", "Curves", "Glare", "Performance")  # fmt: skip
+LAST = ("denoise", "denoise_quality", "denoise_guides", "seed", "animate_seed", "min_bounces", "light_threshold", "spectral",
+        "filter_glossy", "reflective_caustics", "refractive_caustics")  # after the rest of their box, in this order
 
 
 def page() -> dict[str, Option]:

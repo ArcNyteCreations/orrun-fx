@@ -963,7 +963,7 @@ class PaintCommands:
         return self.paint_add_layer(node, layer)
 
     def paint_text(self, node: str, text: str, origin: list, u: list, v: list, color: list | None = None,
-                   size_px: int = 128, font: str = "Rajdhani", channel: str = "albedo", value: float = 1.0) -> dict:
+                   size_px: int = 128, font: str = "Inter", channel: str = "albedo", value: float = 1.0) -> dict:
         """Words laid on the surface as a decal (labels, serial numbers): drawn by Qt into an image whose
         bottom-left corner sits at ``origin`` with its width and height along the vectors ``u`` and ``v``
         (metres), on the side facing u x v. ``color`` (sRGB) for albedo; for other channels the letters set

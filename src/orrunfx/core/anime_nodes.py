@@ -134,7 +134,7 @@ _RAYS = {"ray_camera": ("Camera", "Seen straight by the camera"), "ray_diffuse":
     "shadow_catcher": (ParamSpec("Shadow Catcher", toggle=True, help="Only the shadow on it shows, for putting the picture over film"), False),
     "lit_by": (ParamSpec("Light Linking", text=True, help="Names of lamps, with commas; empty is all of them, 'not rim' all but that one"), ""),
     "shadows_from": (ParamSpec("Shadow Linking", text=True, help="The lamps it throws a shadow from, written the same way"), "")},
-    shaders=("shader",), summary="[Holdout |holdout][Shadow catcher |shadow_catcher][Lit by {lit_by}|lit_by]")  # fmt: skip
+    shaders=("shader",), summary="[Holdout |holdout][Shadow Catcher |shadow_catcher][Lit By {lit_by}|lit_by]")  # fmt: skip
 def _seen_by(I, S, p, ctx):
     """Which rays see whatever has this look. A simulated object has the same settings in the Lens, under Visibility."""
     from dataclasses import replace
@@ -144,7 +144,7 @@ def _seen_by(I, S, p, ctx):
 
 
 # -- normals for drawn shading ---------------------------------------------------------------------------------------------------
-@node("shading_normals", "Shading Normals", "attribute", "attribute",
+@node("shading_normals", "Set Mesh Normal", "attribute", "attribute",
       inputs=[Socket("geometry", "geometry"), Socket("from", "geometry"), Socket("where", "value")], outputs=[Socket("geometry", "geometry")],
       params={"how": choice("Mode", ("round", "smooth", "copy", "flat"), "Round: as if it were a ball or an egg. Smooth: evens out small shapes. Copy: from the nearest place on "
                                                                         "the other geometry. Flat: one direction"),

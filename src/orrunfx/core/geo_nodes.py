@@ -285,7 +285,7 @@ def _hash_rows(idx: np.ndarray, seed: int, size: int) -> np.ndarray:
     return (x >> np.uint64(11)).astype(np.float64) / float(1 << 53)
 
 
-@node("attribute_delete", "Attribute Delete", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
+@node("attribute_delete", "Remove Named Attribute", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={"element": _ELEM_ALL,
               "names": ParamSpec("Names", text=True, max_len=512, help="Space-separated names; * matches any text")},
       defaults={"element": "point", "names": ""},
@@ -543,7 +543,7 @@ def prim_centres(g: Geometry) -> np.ndarray:
     return out
 
 
-@node("blast", "Blast", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
+@node("blast", "Delete Geometry", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={"element": _ELEM, "group": _GROUP,
               "keep": ParamSpec("Invert", toggle=True, help="Keep the group and delete everything else")},
       defaults={"element": "point", "group": "", "keep": False},
@@ -603,7 +603,7 @@ def _rotation(deg) -> np.ndarray:
     return rz @ ry @ rx
 
 
-@node("merge_geometry", "Merge Geometry", "attribute", "attribute", inputs=[Socket("geometry", "geometry", multi=True)],
+@node("merge_geometry", "Join Geometry", "attribute", "attribute", inputs=[Socket("geometry", "geometry", multi=True)],
       outputs=[GEO_OUT],
       summary="Joins every geometry wire into one")
 def _merge_geometry(ctx, inputs, p):
@@ -614,7 +614,7 @@ def _merge_geometry(ctx, inputs, p):
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
 
 
-@node("scatter", "Scatter", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
+@node("scatter", "Distribute Points on Faces", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={"count": ParamSpec("Count", "", 0, MAX_SPILL_ELEMENTS, 0, 10_000, 1, 0, integer=True, help="Points to make"),
               "seed": _SEED, "group": ParamSpec("Primitive Group", text=True, max_len=512,
                                                 help="Only scatter on these faces; empty for all")},

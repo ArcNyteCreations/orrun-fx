@@ -27,19 +27,35 @@ CHOICE_NAMES = {
     "limewashed": "Limewashed", "bounding box": "Bounding Box", "same id": "Same ID", "ease in": "Ease In", "ease out": "Ease Out",
     "there and back": "Ping-Pong", "again and again": "Loop", "ping_pong": "Ping-Pong", "vertex": "Vertex", "detail": "Detail", "expo": "Exponential",
     "quad": "Quadratic", "quart": "Quartic", "quint": "Quintic", "circ": "Circular", "together": "Uniform", "each axis": "Per Axis",
-    "one lamp": "One Light", "all lamps": "All Lights", "each look": "Each Material", "by look": "By Material", "upper case": "Uppercase", "lower case": "Lowercase",
-    "backwards": "Reverse", "numbers": "Values", "yes/no": "Boolean", "xform": "Transform", "imax_15_70": "IMAX 15/70",
+    "one lamp": "One Light", "all lamps": "All Lights", "each look": "Each Material", "by look": "By Look", "upper case": "Uppercase", "lower case": "Lowercase",
+    "backwards": "Reverse", "yes/no": "Boolean", "xform": "Transform", "imax_15_70": "IMAX 15/70",
     "65mm_5_perf": "65 mm 5-perf", "super_35": "Super 35", "academy_35": "Academy 35", "super_16": "Super 16", "super_8": "Super 8",
     "alexa_mini_lf": "ALEXA Mini LF", "alexa_35": "ALEXA 35", "alexa_65": "ALEXA 65", "red_vv": "RED VV", "aps_c": "APS-C",
     "vistavision": "VistaVision", "top_bottom": "Top-Bottom", "bottom_top": "Bottom-Top", "left_right": "Left-Right", "right_left": "Right-Left",
     "off_axis": "Off-Axis", "toe_in": "Toe-In", "in finals": "Final Render Only", "as it comes": "Default", "as they need": "As Needed",
     "as scanned": "As Scanned", "mars_plain": "Mars Plain", "giants_causeway": "Giant's Causeway", "sci-fi": "Sci-Fi", "two cut": "Two Corners Cut",
 }
+# the same word means another thing in these settings: (the setting's label, its word) -> what the list shows
+SETTING_CHOICES = {
+    ("Mode", "number"): "Index", ("Mapping", "number"): "Index", ("Interpolation", "stepped"): "Stepped Linear", ("Color", "own"): "Custom",
+    ("Selection Type", "numbers"): "By Number", ("Flow Type", "body"): "Geometry", ("Type", "push"): "Force", ("Type", "spring"): "Harmonic",
+    ("Z Direction", "both"): "Both Z", ("Z Direction", "front"): "+Z", ("Z Direction", "back"): "-Z",
+    ("Align X", "middle"): "Center", ("Align X", "spread"): "Flush", ("Align Y", "first line"): "Top Baseline", ("Align Y", "last line"): "Bottom Baseline",
+    ("Overflow", "shrink"): "Scale to Fit", ("Overflow", "cut"): "Truncate", ("Mode", "least twist"): "Minimum Twist", ("Mode", "level"): "Z-Up",
+    ("Offset Method", "each step"): "Offset", ("Offset Method", "the whole row"): "Endpoint", ("Interpolation", "mixed"): "Interpolated", ("Level", "note"): "Info",
+    ("Mode", "even"): "Grid", ("Operation", "less_equal"): "Less Than or Equal", ("Operation", "greater_equal"): "Greater Than or Equal",
+    ("Operation", "dot"): "Dot Product", ("Mode", "dot"): "Dot Product", ("Mode", "element"): "Element-Wise", ("Rounding Mode", "ceil"): "Ceiling",
+}
 _SMALL = {"and", "of", "to", "by", "the", "in", "on", "a", "for", "but", "at", "over"}
 
 
-def choice_name(word: str) -> str:
-    """A choice as a list shows it, in title case as Blender writes them: blackman_harris is Blackman Harris."""
+def choice_name(word: str, setting: str = "") -> str:
+    """A choice as a list shows it, in title case as Blender writes them: blackman_harris is Blackman Harris. ``setting``: the label
+    of the setting it is a choice of."""
+    if (setting, word) in SETTING_CHOICES:
+        return SETTING_CHOICES[(setting, word)]
+    if word.lstrip("+-") in ("x", "y", "z"):
+        return word.upper()
     if word in CHOICE_NAMES:
         return CHOICE_NAMES[word]
     head, dot, tail = word.partition(".")
@@ -47,7 +63,6 @@ def choice_name(word: str) -> str:
         return f"{choice_name(head)}: {choice_name(tail.replace('.', ' ').replace('colour', 'color'))}"
     parts = word.replace("_", " ").split()
     return " ".join(w if any(c.isupper() for c in w) or (i and w in _SMALL) else w[:1].upper() + w[1:] for i, w in enumerate(parts))
-
 
 
 @dataclass(frozen=True)
@@ -147,7 +162,7 @@ HEAT_DEFAULTS = {"material": "none", "temperature": 0.0, "ambient": 293.15, "con
 
 SPECS: dict[str, dict[str, ParamSpec]] = {
     "rigid_box": {
-        "position": ParamSpec("Position", **_POS, help="Center of the box at frame 0"),
+        "position": ParamSpec("Location", **_POS, help="Center of the box at frame 0"),
         "rotation": ParamSpec("Rotation", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 1, vector=True,
                               help="How the box is turned at frame 0, about X, then Y, then Z"),
         "half_extents": ParamSpec("Half Size", "m", 0.005, 50.0, 0.01, 0.5, 0.005, vector=True,
@@ -163,7 +178,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "bounce": ParamSpec("Bounciness", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2,
                             help="How much of its speed it comes back with: 0 stays down, 1 bounces for ever. Of two that "
                                  "meet, the bouncier decides"),
-        "spin": ParamSpec("Spin", "°/s", -20000.0, 20000.0, -720.0, 720.0, 5.0, 1, vector=True,
+        "spin": ParamSpec("Angular Velocity", "°/s", -20000.0, 20000.0, -720.0, 720.0, 5.0, 1, vector=True,
                           help="How fast it turns at the start, about its middle"),
         "move_damping": ParamSpec("Damping", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3,
                                   help="Share of its speed it loses each second, as in thick air"),
@@ -343,7 +358,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                "a drain or pump that takes it out. The others make a river or flood that runs over the "
                                "ground: a spring pours in, a drain takes out, rain falls over the box, a lake fills its "
                                "hollow to the box's top"),
-        "flow_rate": ParamSpec("Flow Rate", "m³/s, rain mm/h", 0.0, 1_000_000.0, 0.0, 50.0, 0.1, 3,
+        "flow_rate": ParamSpec("Flow Rate", "m³/s", 0.0, 1_000_000.0, 0.0, 50.0, 0.1, 3,
                                help="How much a spring gives or a drain takes (a brook 1, a small river 20); for rain "
                                     "millimeters an hour (heavy 50)"),
         "roughness": ParamSpec("Bed Roughness", "", 0.0, 1.0, 0.01, 0.1, 0.005, 3,
@@ -394,7 +409,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                "and steel; push: away from a point, line or plane, or one way; drag: slows things; spring: back "
                                "to a place; bend: makes what moves go in circles"),
         "on": ParamSpec("Enabled", toggle=True, help="Off: nothing feels it"),
-        "position": ParamSpec("Position", "m", -100_000.0, 100_000.0, -5.0, 5.0, 0.01, vector=True, help="Where it stands"),
+        "position": ParamSpec("Location", "m", -100_000.0, 100_000.0, -5.0, 5.0, 0.01, vector=True, help="Where it stands"),
         "rotation": ParamSpec("Rotation", "°", -3600.0, 3600.0, -180.0, 180.0, 1.0, 1, vector=True,
                               help="It points along its own Z: where wind blows to, the vortex's axis, the magnet's north pole"),
         "attach_to": ParamSpec("Attach To", text=True, max_len=64,
@@ -418,17 +433,17 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                             help="Vortex: air drawn in towards the axis, at the radius (negative: blown out)"),
         "lift": ParamSpec("Lift", "m/s", -500.0, 500.0, -10.0, 40.0, 0.1, 1,
                           help="Vortex: updraft at the axis (negative: pulled down)"),
-        "gusts": ParamSpec("Gusts", "", 0.0, 5.0, 0.0, 1.0, 0.05, 2,
+        "gusts": ParamSpec("Gust Amplitude", "", 0.0, 5.0, 0.0, 1.0, 0.05, 2,
                            help="Share of the speed that comes and goes: 0 steady, 0.2 open country, 0.5 a town"),
         "gust_size": ParamSpec("Gust Size", "m", 0.001, 10_000.0, 0.1, 10.0, 0.05, 2, help="Size of the largest gusts"),
         "grip": ParamSpec("Air Resistance", "×", 0.0, 1000.0, 0.0, 10.0, 0.1, 2,
                           help="How hard the air takes hold: 1 is real, more moves heavy things too"),
-        "stir": ParamSpec("Stir", "1/s", 0.0, 1000.0, 0.0, 20.0, 0.5, 1,
+        "stir": ParamSpec("Drag Sand and Water", "1/s", 0.0, 1000.0, 0.0, 20.0, 0.5, 1,
                           help="Carries the inside of water and sand along as well, not only what flies: a whirlpool. 0: as "
                                "real air, which cannot"),
         "strength": ParamSpec("Strength", "T", 0.0, 100.0, 0.0, 5.0, 0.1, 2,
                               help="Magnet: 0.4 a fridge magnet, 1.2 neodymium, 2 the strongest iron-core electromagnet"),
-        "boost": ParamSpec("Boost", "×", 0.0, 100_000.0, 0.0, 100.0, 0.5, 1,
+        "boost": ParamSpec("Strength Multiplier", "×", 0.0, 100_000.0, 0.0, 100.0, 0.5, 1,
                            help="Magnet: times the real pull, which fades within a few radii"),
         "repel": ParamSpec("Repel", toggle=True, help="Magnet: push away what it would pull"),
         "pulls": ParamSpec("Affects", text=True, max_len=1024,
@@ -453,21 +468,21 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "zone": ParamSpec("Falloff Shape", choices=("sphere", "tube", "cone"),
                           help="sphere: with distance; tube: along the axis and across it; cone: along the axis and with the "
                                "angle to it"),
-        "side": ParamSpec("Side", choices=("both", "front", "back"), help="front: only where it points; back: only behind it"),
-        "falloff": ParamSpec("Falloff", "", 0.0, 50.0, 0.0, 4.0, 0.1, 2,
+        "side": ParamSpec("Z Direction", choices=("both", "front", "back"), help="front: only where it points; back: only behind it"),
+        "falloff": ParamSpec("Power", "", 0.0, 50.0, 0.0, 4.0, 0.1, 2,
                              help="How fast it weakens past Near: 1 / (1 + meters past it) to this power; 0: not at all"),
-        "near": ParamSpec("Falloff Min", "m", 0.0, 100_000.0, 0.0, 10.0, 0.05, 2, help="Whole up to here"),
-        "far": ParamSpec("Falloff Max", "m", 0.0, 100_000.0, 0.0, 50.0, 0.1, 2, help="Ends here; 0: no end"),
-        "across_falloff": ParamSpec("Radial Falloff", "", 0.0, 50.0, 0.0, 4.0, 0.1, 2,
+        "near": ParamSpec("Min Distance", "m", 0.0, 100_000.0, 0.0, 10.0, 0.05, 2, help="Whole up to here"),
+        "far": ParamSpec("Max Distance", "m", 0.0, 100_000.0, 0.0, 50.0, 0.1, 2, help="Ends here; 0: no end"),
+        "across_falloff": ParamSpec("Radial Power", "", 0.0, 50.0, 0.0, 4.0, 0.1, 2,
                                     help="Tube and cone: how fast it weakens away from the axis past Near across"),
-        "across_near": ParamSpec("Radial Min", "m or °", 0.0, 100_000.0, 0.0, 10.0, 0.05, 2,
+        "across_near": ParamSpec("Radial Min Distance", "m or °", 0.0, 100_000.0, 0.0, 10.0, 0.05, 2,
                                  help="Whole up to here: meters from the axis (tube) or degrees (cone)"),
-        "across_far": ParamSpec("Radial Max", "m or °", 0.0, 100_000.0, 0.0, 50.0, 0.1, 2,
+        "across_far": ParamSpec("Radial Max Distance", "m or °", 0.0, 100_000.0, 0.0, 50.0, 0.1, 2,
                                 help="Ends here: meters from the axis (tube) or degrees (cone); 0: no end"),
-        "churn": ParamSpec("Churn", "1/s", 0.0, 1000.0, 0.0, 10.0, 0.1, 2, help="How fast the gusts change by themselves"),
+        "churn": ParamSpec("Gust Change Rate", "1/s", 0.0, 1000.0, 0.0, 10.0, 0.1, 2, help="How fast the gusts change by themselves"),
         "world_gusts": ParamSpec("Global Gusts", toggle=True,
                                  help="On: moving the force moves it through its gusts; off: it carries them along"),
-        "slip": ParamSpec("Slip", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2,
+        "slip": ParamSpec("Cloth Slip", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2,
                           help="Cloth: share of the wind along the sheet that slides past; 1: only wind square to it pushes"),
         "weights": ParamSpec("Weights", text=True, max_len=4096,
                              help="How strongly it acts on objects by name: flag 0.5, crate 0, * 2 (* is all others; 1 is normal, "
@@ -721,7 +736,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
                                  help="Riding on a breakable: pieces slower than this leave no smoke"),
     },
     "breakable": {
-        "position": ParamSpec("Position", **_POS, help="Center of the solid at frame 0"),
+        "position": ParamSpec("Location", **_POS, help="Center of the solid at frame 0"),
         "half_extents": ParamSpec("Half Size", "m", 0.005, 50.0, 0.05, 2.0, 0.01, vector=True,
                                   help="Half the solid's width, depth and height"),
         "rotation": ParamSpec("Rotation", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 1, vector=True,
@@ -771,7 +786,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "rebar_size": ParamSpec("Rebar Size", "m", 0.001, 0.1, 0.004, 0.04, 0.001, 4, help="Thickness of the steel bars"),
         "active_from": ParamSpec("Active From", "", 0, 1000000, 0, 500, 1, 0, integer=True,
                                  help="Frame from which it can move and break; it is held still before"),
-        "spots": ParamSpec("Spots", text=True, max_len=16384,
+        "spots": ParamSpec("Weak Spots", text=True, max_len=16384,
                            help="Weak and strong places (JSON list; each: at, radius in meters, strength times the "
                                 "usual, pieces: how many more to cut there)"),
         "cracks": ParamSpec("Cracks", text=True, max_len=262144,
@@ -786,7 +801,7 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "bounce": ParamSpec("Bounciness", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2,
                             help="How much of its speed it comes back with: 0 stays down, 1 bounces for ever. Of two that "
                                  "meet, the bouncier decides"),
-        "spin": ParamSpec("Spin", "°/s", -20000.0, 20000.0, -720.0, 720.0, 5.0, 1, vector=True,
+        "spin": ParamSpec("Angular Velocity", "°/s", -20000.0, 20000.0, -720.0, 720.0, 5.0, 1, vector=True,
                           help="How fast it turns at the start, about its middle"),
         "move_damping": ParamSpec("Damping", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3,
                                   help="Share of its speed it loses each second, as in thick air"),
@@ -809,10 +824,10 @@ SPECS: dict[str, dict[str, ParamSpec]] = {
         "fps": ParamSpec("Frame Rate", "fps", 1.0, 1000.0, 12.0, 120.0, 1.0, 2),
         "gravity": ParamSpec("Gravity", "m/s²", -100.0, 100.0, -20.0, 20.0, 0.1, 2, vector=True,
                              help="Z is up. Earth is (0, 0, -9.81)"),
-        "rigid_substeps": ParamSpec("Solid Steps", "", 0, 2000, 0, 200, 1, 0, integer=True,
+        "rigid_substeps": ParamSpec("Substeps Per Frame", "", 0, 2000, 0, 200, 1, 0, integer=True,
                                     help="Least steps a frame for solids and breaking; fast or thin things may get more. "
                                          "More is more exact and slower. 0 = automatic"),
-        "rigid_iterations": ParamSpec("Solid Iterations", "", 0, 500, 0, 50, 1, 0, integer=True,
+        "rigid_iterations": ParamSpec("Solver Iterations", "", 0, 500, 0, 50, 1, 0, integer=True,
                                       help="Rounds in each of those steps: more holds tall stacks and long chains of joints "
                                            "stiffer, and is slower. 0 = automatic"),
     },
@@ -825,7 +840,7 @@ JOINT_KINDS = ("fixed", "weld", "bolt", "nail", "glue", "hinge", "ball", "slider
 # (commands check them with the object's own check, e.g. solvers/metal_shell.check_sheet).
 SCENE_SPECS: dict[str, dict[str, ParamSpec]] = {
     "metal_sheet": {
-        "position": ParamSpec("Position", **_POS, help="Center of the plate at frame 0"),
+        "position": ParamSpec("Location", **_POS, help="Center of the plate at frame 0"),
         "size": ParamSpec("Size", "m", 0.01, 50.0, 0.1, 4.0, 0.01, vector=True, help="Width and height of the plate"),
         "rotation": ParamSpec("Rotation", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 1, vector=True,
                               help="XYZ Euler angles in degrees; unrotated, the plate lies flat"),

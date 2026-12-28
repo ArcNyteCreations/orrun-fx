@@ -1104,8 +1104,17 @@ def a_benches(r, w):
     elif op == "render":  # the Render page: a setting changes, or goes back to its default
         p = getattr(w, "render_panel", None)
         if p is not None and p.isVisible():
-            row = p.form.rows[r.choice(["spp", "exposure", "motion_blur", "width"])]
-            if r.random() < 0.3:
+            row = p.form.rows[r.choice(["spp", "film_exposure", "motion_blur", "width"])]
+            roll = r.random()
+            if roll < 0.1:
+                p.free_btn.click()
+            elif roll < 0.2:
+                p._set_format(r.choice([".exr", ".png", ".mp4"]))
+            elif roll < 0.3:
+                own = r.choice([p.exposure, p.fps])
+                own.setValue(r.choice([0.0, 1.0, 24.0]))
+                own.editingFinished.emit()
+            elif roll < 0.5:
                 row.on_set(row.p.key, None)
             elif row.p.kind == "bool":
                 row.editor.click()

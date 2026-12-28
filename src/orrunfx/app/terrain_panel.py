@@ -88,7 +88,7 @@ class _Pictures(QListWidget):
 
     def resizeEvent(self, e) -> None:
         w = self.viewport().width() - 2
-        cell = w // max(w // 112, 1)
+        cell = w // max(w // 96, 1)
         icon = min(cell - 14, 240)  # 14 and 26: the name and the theme's padding; a cell too small loses the name
         self.setIconSize(QSize(icon, icon * 2 // 3))
         self.setGridSize(QSize(cell, icon * 2 // 3 + 26))
@@ -527,7 +527,7 @@ class TerrainBuildPanel(QWidget):
             spec = kind.params[p]
             v = n["params"].get(p, kind.defaults[p])
             if spec.choices:
-                c = ChoiceBox(spec.choices, v, spec.help)
+                c = ChoiceBox(spec.choices, v, spec.help, spec.label)
                 c.activated.connect(lambda _i, c=c, p=p: self.set_param(node, p, c.key()))
                 g.addWidget(QLabel(spec.label), i, 0)
                 g.addWidget(c, i, 1, 1, 2)

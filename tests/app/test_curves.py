@@ -121,7 +121,7 @@ def test_anim_menu_lists_actions(app, window):
     w, b = window, box(window)
     m = w.anim_menu(b, "density")
     texts = [a.text() for a in m.actions()]
-    assert any("Insert Keyframe" in t for t in texts) and any("expression" in t for t in texts)
+    assert any("Insert Keyframe" in t for t in texts) and any("Expression" in t for t in texts)
 
 
 def test_curve_editor_drag_add_delete(app):

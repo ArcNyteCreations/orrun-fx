@@ -22,7 +22,7 @@ from .values import Matrix, Value
 TARGET = Socket("target", "geometry")
 _ANY = free("any")
 _GROUP = whole("Group", 0, help="Only elements with the same number go together")
-_ON = choice("On", ("point", "vertex", "prim"), help="point, vertex (a face's corner) or prim (a face or curve)")
+_ON = choice("Domain", ("point", "vertex", "prim"), help="point, vertex (a face's corner) or prim (a face or curve)")
 
 
 def outs(*names) -> tuple[Socket, ...]:
@@ -114,8 +114,8 @@ def _near_neighbour(S, p, ctx):
 
 
 @geo_node("near_surface", "Geometry Proximity", {"value": _ANY, "position": place(), "group": _GROUP,
-                                               "own_group": whole("Same Group", 0, help="Which group of the target each element looks at")},
-          {"to": (choice("To", ("faces", "edges", "points"), help="What it looks for the nearest place on"), "faces")}, geos=(TARGET,),
+                                               "own_group": whole("Sample Group ID", 0, help="Which group of the target each element looks at")},
+          {"to": (choice("Target Element", ("faces", "edges", "points"), help="What it looks for the nearest place on"), "faces")}, geos=(TARGET,),
           outs=outs("value", "position", "normal", "distance", "inside", "found"), category="value", summary="The nearest place on the {to}")  # fmt: skip
 def _near_surface(G, S, p, ctx):
     """The nearest place on another geometry: where it is, how far, which way the surface faces there, whether we are inside
@@ -348,7 +348,7 @@ def _near_statistics(S, p, ctx):
                  for k in ("mean", "median", "least", "most", "deviation", "variance"))  # fmt: skip
 
 
-@value_node("near_cluster", "Cluster Points", {"position": place(), "distance": VN.num("Distance", 0.05, 0.0, soft=(0.0, 1.0), unit="m"), "group": _GROUP,
+@value_node("near_cluster", "Cluster by Distance", {"position": place(), "distance": VN.num("Distance", 0.05, 0.0, soft=(0.0, 1.0), unit="m"), "group": _GROUP,
                                          "where": free("yes/no")},
             {"how": (choice("Mode", ("round one", "along a chain"), help="round one: all within reach of the first; along a chain: also those near them"), "round one")},
             summary="Close ones share a number, {how}")  # fmt: skip
@@ -366,7 +366,7 @@ def _near_cluster(S, p, ctx):
     return V.host(1, fn, "integer")
 
 
-@geo_node("attribute_transfer", "Attribute Transfer", {"index": whole("Number", 0, help="For by number: which element of the source each one takes")},
+@geo_node("attribute_transfer", "Attribute Transfer", {"index": whole("Index", 0, help="For by index: which element of the source each one takes")},
           {"names": (ParamSpec("Names", text=True, max_len=200, help="Which attributes: Cd uv, or patterns like tex*; ^ in front leaves one out"), "Cd"),
            "by": (choice("Mapping", ("nearest place", "nearest element", "order", "number"),
                          help="nearest place: mixed between the corners of the nearest face; order: first to first"), "nearest place"),

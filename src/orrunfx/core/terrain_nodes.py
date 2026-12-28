@@ -86,7 +86,7 @@ _ROCK = {
     "erodibility": _m("Erodibility", 0.0, 100.0, (0.0, 5.0), 0.01, 3, "x", "How easily rivers cut it: 0.1 is hard granite, 1 ordinary rock, 5 clay"),
     "gravel": _m("Sediment", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "Share of what is cut that comes to rest lower down: fans at the foot of mountains, filled valleys"),
     "floors": _m("Valley Floors", 0.0, 500.0, (0.0, 80.0), 1.0, 0, help="Depth of gravel in big valleys: they get level, wide floors"),
-    "talus": _m("Repose Angle", 5.0, 89.0, (20.0, 60.0), 0.5, 1, "°", "Steepest slope loose and soft rock holds; steeper slides down"),
+    "talus": _m("Cut Angle", 5.0, 89.0, (20.0, 60.0), 0.5, 1, "°", "Steepest slope loose and soft rock holds; steeper slides down"),
     "beds": _m("Strata Thickness", 0.0, 2000.0, (0.0, 200.0), 1.0, 0, help="Thickness of the layers of hard and soft rock: walls over slopes, mesas, stepped canyons (0: one rock)"),
     "cliff": _m("Strata Hardness", 5.0, 89.0, (30.0, 85.0), 1.0, 0, "°", "How steep the hard layers stand"),
     "bed_contrast": _m("Strata Contrast", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "How much harder the hard layers are"),
@@ -97,7 +97,7 @@ _ROCK = {
     "rain_shadow": _m("Rain Shadow", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "How much drier it is behind mountains"),
     "wind": _m("Wind Direction", -360.0, 360.0, (0.0, 360.0), 5.0, 0, "°"),
     "m": _m("Drainage Exponent", 0.1, 1.0, (0.2, 0.8), 0.01, 2, "", "The stream power law's exponent of the water that flows: high gives few deep valleys, low many even ones"),
-    "rest": _m("Sediment Repose Angle", 0.001, 1.0, (0.01, 0.2), 0.005, 3, "", "Slope (meters a meter) gravel comes to rest on beside a small river"),
+    "rest": _m("Repose Angle", 0.001, 1.0, (0.01, 0.2), 0.005, 3, "", "Slope (meters a meter) gravel comes to rest on beside a small river"),
     "diffusion": _m("Hilltop Smoothing", 0.0, 1.0, (0.0, 0.05), 0.0005, 4, "m²/yr", "Soil creep"),
     "lake_fill": _m("Lake Fill", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "", "How fast mud fills hollows"),
     "lake_min_depth": _m("Min Lake Depth", 0.0, 10000.0, (0.2, 10.0), 0.1, 1),
@@ -393,7 +393,7 @@ def _terrain_amplify(ctx, inputs, p):
     return _stage(ctx, inputs, {"kind": "amplify", **{k: p[k] for k in p}})
 
 
-@node("terrain_strata", "Terrain Strata", "terrain", "terrain", inputs=[TERRAIN_IN, MASK_IN], outputs=[TERRAIN_OUT],
+@node("terrain_strata", "Terrain Terrace", "terrain", "terrain", inputs=[TERRAIN_IN, MASK_IN], outputs=[TERRAIN_OUT],
       params={"spacing": _m("Layer Spacing", 0.1, 1000.0, (2.0, 100.0), 0.5, 1),
               "amount": _m("Amount", 0.0, 1.0, (0.0, 1.0), 0.01, 2, ""),
               "sharpness": _m("Sharpness", 1.0, 20.0, (1.0, 10.0), 0.1, 1, "", "Flat benches and steep risers"),
@@ -414,9 +414,9 @@ def _terrain_strata(ctx, inputs, p):
 @node("terrain_noise", "Terrain Noise", "terrain", "terrain", inputs=[TERRAIN_IN, MASK_IN], outputs=[TERRAIN_OUT],
       params={"type": ParamSpec("Type", choices=PT.TYPES, help="Fractal sums (fbm to billow), terraced steps, wind-blown dunes, bands and waves, craters, cracks, blocks"),
               "basis": ParamSpec("Noise Basis", choices=PT.BASES, help="What each octave is made of"),
-              "amplitude": _m("Height", 0.0, 1e4, (0.0, 100.0), 0.1, 2),
-              "scale": _m("Size", 0.05, 1e5, (1.0, 2000.0), 0.5, 1),
-              "octaves": _i("Depth", 1, 16, (1, 10), "Octaves: how many finer waves are added"),
+              "amplitude": _m("Amplitude", 0.0, 1e4, (0.0, 100.0), 0.1, 2),
+              "scale": _m("Element Size", 0.05, 1e5, (1.0, 2000.0), 0.5, 1),
+              "octaves": _i("Max Octaves", 1, 16, (1, 10), "Octaves: how many finer waves are added"),
               "dimension": _m("Dimension", 0.0, 3.0, (0.2, 2.0), 0.05, 2, "", "How fast finer waves fade: low is rough, high is smooth"),
               "lacunarity": _m("Lacunarity", 1.01, 8.0, (1.5, 3.5), 0.05, 2, "", "How much finer each octave is"),
               "offset": _m("Fractal Offset", 0.0, 6.0, (0.0, 2.0), 0.05, 2, "", "hetero, hybrid and ridged_multi: how high the ground sits before the ridges"),
@@ -623,7 +623,7 @@ _GROUND = {
 }
 
 
-@node("terrain_to_field", "Terrain To Field Model", "terrain", "terrain", inputs=[TERRAIN_IN, FOCUS_IN, ROCKS_IN],
+@node("terrain_to_field", "Terrain to Field Model", "terrain", "terrain", inputs=[TERRAIN_IN, FOCUS_IN, ROCKS_IN],
       outputs=[FIELD_OUT, TERRAIN_OUT], params=_GROUND,
       defaults={"center": (0.0, 0.0, 0.0), "size": 512.0, "cell": 2.0, "hero": True, "at": (0.0, 0.0, 0.0), "near": 0.02,
                 "radius": 6.0, "depth": 1.0, "midlevel": 0.5, "fine": 1.0, "texture_size": 1.0, "crags": 1.0, "crags_size": 1.0, "relief": 0.12, "relief_size": 3.0, "patches": 0.4, "tint": 0.35, "bands": 0.6, "banks": 1.0, "stones": 1.0,

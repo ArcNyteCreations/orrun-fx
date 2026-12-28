@@ -129,7 +129,7 @@ def text_image(t: dict) -> str:
     if not 8 <= size <= 1024:
         raise ValueError("size_px must be 8 to 1024")
     _qt_app()  # fonts need one: without it Qt ends the process
-    font = QFont(str(t.get("font", "Rajdhani")))
+    font = QFont(str(t.get("font", "Inter")))
     font.setPixelSize(size)
     fm = QFontMetrics(font)
     lines = words.split("\n")

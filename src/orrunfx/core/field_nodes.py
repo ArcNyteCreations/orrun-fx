@@ -686,7 +686,7 @@ def _copy_to_points(ctx, inputs, p):
     return _build(ctx, {"kind": "scatter", "child": f.root, "instances": inst.tolist()}, [f])
 
 
-_shape("field_lattice", "Field Lattice",
+_shape("field_lattice", "Field Lattice Fill",
        {"pattern": ParamSpec("Pattern", choices=("gyroid", "schwarz_p", "cubic"),
                              help="gyroid and schwarz_p: smooth curved walls (light, stiff infill); cubic: straight "
                                   "struts"),

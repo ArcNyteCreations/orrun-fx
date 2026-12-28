@@ -47,7 +47,7 @@ class Row(QWidget):
             self.boxes.append(b)
         elif isinstance(base, str):
             if s.choices:
-                b = ChoiceBox(s.choices, v)
+                b = ChoiceBox(s.choices, v, "", word(path))
                 b.activated.connect(lambda _i, b=b: self.put(b.key()))
             else:
                 b = QLineEdit(str(v))

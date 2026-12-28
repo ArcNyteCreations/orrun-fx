@@ -267,7 +267,7 @@ class PosePage(QWidget):
             b.setEnabled(rig.on)
         self._row(self.on_btn, acts[0])
         self._row(*acts[1:])
-        head = _button("Head…", "The face in a window of its own: dots, sliders, expressions and talking", lambda: self.win.showsection_head(rig.name or self.win.selected), "rig_head")
+        head = _button("Head…", "The face in a window of its own: dots, sliders, expressions and talking", lambda: self.win.show_head(rig.name or self.win.selected), "rig_head")
         hands = _button("Hands…", "The hands in a window of their own: a dot on every knuckle, sliders and ready shapes", lambda: self.win.show_hand(), "rig_hands")
         breath = _button("Breathing…", "How they breathe, on top of any pose: asleep to gasping, held breaths, sighs", lambda: self.win.show_breath(rig.name or self.win.selected), "rig_breath")
         paint = _button("Skin Weights", "Show which skin follows which bone, blue to red, and paint it", self.win.weights.toggle, "rig_weights", rig.painting())

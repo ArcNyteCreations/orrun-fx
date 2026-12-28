@@ -154,7 +154,7 @@ def _count(G, S, p, ctx):
     return tuple(V.const(float(x), "integer") for x in (g.count("point") - copies, closed, g.count("prim") - closed, g.count("vertex"), copies))
 
 
-@geo_node("list_filter", "Filter Geometry", {"where": VN.free("yes/no")}, {"on": (choice("Domain", ("point", "prim")), "point")}, outs=(Socket("kept", "geometry"), Socket("rest", "geometry")), copies=True,
+@geo_node("list_filter", "Separate Geometry", {"where": VN.free("yes/no")}, {"on": (choice("Domain", ("point", "prim")), "point")}, outs=(Socket("kept", "geometry"), Socket("rest", "geometry")), copies=True,
           summary="Keeps some {on}s")  # fmt: skip
 def _filter(G, S, p, ctx):
     """Parts the points or faces where a value is yes from the others."""

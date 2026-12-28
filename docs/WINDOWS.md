@@ -20,7 +20,7 @@ list_windows()                                                 # the kinds, look
 `add_to_window(window=stats, part="list")` with the node of **Columns** puts a part beside the others in them. A window without a
 position goes beside the ones already there.
 
-`follow_camera=True` keeps a window turned to the render camera (it wires **Render Camera** into **Look At**; the scene has to keep a render camera).
+`follow_camera=True` keeps a window turned to the render camera (it wires **Active Camera** into **Look At**; the scene has to keep a render camera).
 
 ## Writing in it
 

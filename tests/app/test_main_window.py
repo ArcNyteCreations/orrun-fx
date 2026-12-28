@@ -335,9 +335,9 @@ def test_sound_material_is_a_drop_down_that_edits_the_box(app, window):
 
     window.select("heavy")
     app.processEvents()
-    combos = [w for w in window.params.findChildren(QComboBox) if w.isVisibleTo(window.params) and w.findText("wood") >= 0]
-    assert len(combos) == 1 and combos[0].currentText() == "auto" and combos[0].count() > 10
-    combos[0].setCurrentText("wood")
+    combos = [w for w in window.params.findChildren(QComboBox) if w.isVisibleTo(window.params) and w.findData("auto") >= 0 and w.findData("wood") >= 0]
+    assert len(combos) == 1 and combos[0].key() == "auto" and combos[0].count() > 10
+    combos[0].setCurrentText("Wood")
     wait(app, lambda: not window.busy and window.engine.sim is not None)
     assert window.engine.get_param("heavy", "sound_material") == "wood"
     window._edit("heavy", "sound_material", None, "teapot")  # not on the list: refused, not raised

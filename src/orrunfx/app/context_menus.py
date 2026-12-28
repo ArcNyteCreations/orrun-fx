@@ -204,7 +204,7 @@ class ContextMenus:
         self.everything(m)
 
     def fill_person(self, m: QMenu) -> None:
-        for i, word in enumerate(("Body", "Clothes", "Hair", "Moves", "Face", "Armor")):
+        for i, word in enumerate(("Body", "Clothes", "Hair", "Animation", "Face", "Armor")):
             self.row(m, word, lambda i=i: self.win.show_person_tab(i))
 
     def several(self, keys: list[str]) -> QMenu:
@@ -312,7 +312,7 @@ class ContextMenus:
         self.row(m, "Look Through", lambda: cv.look(None if looking else key), "view_camera", "See the shot as this camera does", looking)
         self.row(m, "Set Active Camera", lambda: w.send("use_camera", camera=key), "outliner_ob_camera", "Renders use this one",
                  w.engine.scene.render.active_camera == key)
-        self.row(m, "Camera to View", lambda: cv.place(key), "view3d", "Put it where the view looks from now")
+        self.row(m, "Align Camera to View", lambda: cv.place(key), "view3d", "Put it where the view looks from now")
         self.row(m, "Focal Length…", focal, None, "Longer brings the subject closer")
         self.sub(m, "Focus On", "restrict_select_off", lambda s: self.fill_objects(s, focus))
         self.row(m, "Camera Settings", lambda: (w._set_drawer("Lens", True), w._on_graph_node(key)), "properties", "Everything it can do, in the sidebar")

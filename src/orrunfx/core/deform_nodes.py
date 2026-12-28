@@ -92,7 +92,7 @@ def _points(ctx, text: str, count: int) -> list:
 @node("field_lattice_deform", "Field Lattice", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
       params={"counts": ParamSpec("Points", "", 2, 4, 2, 4, 1, 0, vector=True,
                                   help="Lattice points along x, y and z (2 to 4)"),
-              "offsets": ParamSpec("Moves", text=True, max_len=20_000,
+              "offsets": ParamSpec("Offsets", text=True, max_len=20_000,
                                    help="How far each lattice point moved, as JSON [[x, y, z], ...], x fastest. "
                                         "Empty: the lattice at rest"),
               "margin": _len("Margin", "Room around the part inside the lattice box", 0.0, (0.0, 0.1))},

@@ -58,7 +58,7 @@ chain never works the land out again.
 | Terrain Spline | A range to raise, a valley for water to follow, or a level road bed. *Heights* are what a valley's floor is kept under and a range's crest is pushed up to while the land wears; *Hard rock* keeps a range standing where softer land wears down |
 | Terrain Mask | Where something applies: by altitude, slope, flow, curvature, what was worn away or laid down, sun, distance to water, noise, painted strokes or an image |
 | Terrain Amplify | Ravines and gullies running downhill (phasor noise), sized by wavelength |
-| Terrain Strata | Rock layers and terraces on steep ground; *Uneven* gives each its own thickness and hardness |
+| Terrain Terrace | Rock layers and terraces on steep ground; *Uneven* gives each its own thickness and hardness |
 | Terrain Noise | 21 patterns (fractals, ridges, dunes, ripples, craters, cracks, terraces, slickrock...) from 9 base noises, mixed in 10 ways |
 | Terrain Image | A height picture, placed, turned, repeated, blurred and mixed in |
 | Terrain Cliffs | Turns steep ground into real cliffs: blocks between cracks, ledges, overhangs, fallen blocks, by rock type |
@@ -68,7 +68,7 @@ chain never works the land out again.
 | Terrain Cover | Rock, scree, dirt, grass or sand where a map says, over what Auto Material chose |
 | Terrain Scatter | Places rocks (wire Rock or Rock Preset nodes in) or marks places for anything else, a pure function of world position |
 | Follow Camera | Keeps the finest ground along the shot camera's way (wire it into the field model's Focus) |
-| Terrain To Field Model | Bakes a region into bricks with its materials, fine ground near the camera, cliffs and scattered rocks |
+| Terrain to Field Model | Bakes a region into bricks with its materials, fine ground near the camera, cliffs and scattered rocks |
 
 Features (shapes, splines, masks) wire into the Land or Preset node's *features* input; a mask also wires into a
 stage's *mask* input to limit it.

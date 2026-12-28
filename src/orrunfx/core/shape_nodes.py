@@ -22,7 +22,7 @@ from .value_geo_nodes import GEO, _WHERE, geo_node
 from .value_nodes import choice, free, num, value_node, vec3, whole
 
 
-_ON = choice("On", ("point", "prim"), help="point, or prim (a face or curve)")
+_ON = choice("Domain", ("point", "prim"), help="point, or prim (a face or curve)")
 
 
 def _ints(a) -> np.ndarray:
@@ -65,7 +65,7 @@ def _repeat(G, S, p, ctx):
     return out, V.attr("copy", 1, "integer")
 
 
-@geo_node("shape_join", "Merge Points", {"where": _WHERE, "group": whole("Number", 0, help="For by number: points with the same number become one")},
+@geo_node("shape_join", "Merge Points", {"where": _WHERE, "group": whole("Merge ID", 0, help="For by ID: points with the same number become one")},
           {"by": (choice("Mode", ("distance", "along edges", "number"), help="along edges: only points that share an edge"), "distance"),
            "distance": (num("Distance", 0.001, 0.0, soft=(0.0, 0.1), step=0.001, dec=4, unit="m").spec, 0.001)},
           summary="Points joined by {by}")  # fmt: skip
@@ -511,7 +511,7 @@ def _material_info(S, p, ctx):
     return V.host(1, is_it, "yes/no"), V.host(1, lambda h: U.carried(h.g, made(h)[1], "prim", h.cls), "integer")
 
 
-@geo_node("material_change", "Replace Material", {"where": _WHERE, "index": whole("Number", 0, help="For by number: which material of the list each face gets")},
+@geo_node("material_change", "Replace Material", {"where": _WHERE, "index": whole("Material Index", 0, help="For by index: which material of the list each face gets")},
           {"by": (choice("Mode", ("replace", "number"), help="replace: one material for another; number: each face takes the material of that number"), "replace"),
            "old": (_MATERIAL, "steel"), "new": (_MATERIAL, "glass")},
           geos=(GEO,), summary="{old} becomes {new}")  # fmt: skip

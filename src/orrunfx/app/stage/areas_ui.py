@@ -23,7 +23,7 @@ EDGE = 4  # px between the areas and the Ls round them
 CORNER = 18  # px of the corner handle
 PULL = 14  # px a corner is dragged before it does something
 VIEW_WORD, VIEW_ICON = "3D View", "view3d"
-QUICK = (("wire", "shading_wire", "Wire"), ("solid", "shading_solid", "Solid"), ("lit", "shading_rendered", "Lit"),
+QUICK = (("wire", "shading_wire", "Wireframe"), ("solid", "shading_solid", "Solid"), ("lit", "shading_rendered", "Lit"),
          ("rendered", "render_still", "Rendered"))
 
 
@@ -41,7 +41,7 @@ def kind_icon(kind: str) -> str:
 
 def kind_button(kind: str) -> HudButton:
     b = HudButton("", "What this area shows. Its menu also splits and closes the area", kind_icon(kind), arrow=True)
-    b.setAccessibleName("Area Type")
+    b.setAccessibleName("Editor Type")
     b.setObjectName("areaKind")
     return b
 

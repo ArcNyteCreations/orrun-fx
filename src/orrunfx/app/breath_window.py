@@ -23,7 +23,7 @@ BEFORE, AFTER = 4.0, 10.0  # [s] of the picture
 HOLD = 3.0  # [s] a new held breath lasts
 # dial -> (label, tip, slider units for 1)
 KEYED = {"speed": ("Speed", "How often they breathe, beside what the effort asks for", 100), "depth": ("Depth", "How deep each breath is", 100),
-         "chest": ("Belly or Chest", "Left: all in the belly. Middle: as people do. Right: all in the chest", 100)}  # fmt: skip
+         "chest": ("Belly or Chest", "-100%: all in the belly. 0: as people do. 100%: all in the chest", 100)}  # fmt: skip
 PLAIN = {"uneven": ("Unevenness", "How much one breath differs from the next", 100), "body": ("Body Movement", "How far ribs, belly and shoulders move", 100),
          "face": ("Face Movement", "How far the mouth opens and the nostrils flare when they breathe hard", 100)}  # fmt: skip
 
@@ -205,8 +205,8 @@ class BreathWindow(DLG.StageDialog):
         if k == "effort":
             return B.word(v)
         if k == "chest":
-            return "Usual" if abs(v) < 0.005 else f"{abs(v):.0%} {'chest' if v > 0 else 'belly'}"
-        return f"{v:.0%}" if k == "uneven" else "Usual" if abs(v - 1) < 0.005 else f"{v:.2g} times"
+            return f"{v:+.0%}" if abs(v) >= 0.005 else "0%"  # signed, so that typing over it means what it shows
+        return f"{v:.0%}" if k == "uneven" else "Default" if abs(v - 1) < 0.005 else f"{v:.2g} times"
 
     def _slid(self, k: str) -> None:
         self.values[k].setText(self._text(k))

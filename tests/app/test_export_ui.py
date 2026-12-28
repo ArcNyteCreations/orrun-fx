@@ -132,7 +132,7 @@ def test_a_solver_node_lens_shows_what_it_simulates_and_the_shot_settings(app):
     lay = w.params_layout
     panels = [lay.itemAt(i).widget() for i in range(lay.count())]
     panels = [p for p in panels if isinstance(p, PropPanel)]
-    assert [p.toggle.text() for p in panels][-2:] == ["Simulates", "Scene Simulation"]
+    assert [p.toggle.text() for p in panels][-2:] == ["Simulation Objects", "Scene Simulation"]
     rows = [b for b in panels[-2].findChildren(QPushButton) if b.text().startswith("box1")]
     assert len(rows) == 1
     rows[0].click()
@@ -162,7 +162,7 @@ def test_a_shot_goes_out_and_a_scene_file_comes_in(app, tmp_path):
     node = e.scene.graph["display"]
     assert e.scene.graph["nodes"][node]["type"] == "file_geometry" and e.scene.render.camera
     assert "moving geometry" in w.notice_label.text() and "camera cam" in w.notice_label.text(), w.notice_label.text()
-    assert "Import Scene File…" in [a.text() for a in w.file_menu.actions()]
+    assert "Import Scene File…" in [a.text() for m in w.file_menu.actions() if m.menu() for a in m.menu().actions()]
     assert EX.why_not(w, "scene") == ""
     w.slider.range_in, w.slider.range_out = 1, 3
     lo, hi = EX.play_range(w)

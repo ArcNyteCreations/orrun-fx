@@ -315,7 +315,7 @@ class ComponentsDialog(DLG.StageDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 20, 24, 16)
         outer.setSpacing(8)
-        sub = QLabel("These free tools and models plug into Orrastra and InsideOut. Pick what you want and "
+        sub = QLabel("These free tools and models plug into Orrastra. Pick what you want and "
                      "setup fetches it, checks it and puts it in place. Each one keeps its own license.")
         sub.setObjectName("sub")
         sub.setWordWrap(True)

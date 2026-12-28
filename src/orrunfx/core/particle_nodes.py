@@ -156,7 +156,7 @@ def _noise(P: np.ndarray, t: float, size: float, speed: float, seed: int) -> np.
             help="How fast things take the wind's speed: 1 closes about 63 % of the gap a second",
         ),
         "turbulence": ParamSpec(
-            "Gusts", "m/s", 0.0, 1000.0, 0.0, 10.0, 0.1, 2, help="Swirling changes in the wind (0: steady)"
+            "Gust Amplitude", "m/s", 0.0, 1000.0, 0.0, 10.0, 0.1, 2, help="Swirling changes in the wind (0: steady)"
         ),
         "gust_size": ParamSpec("Gust Size", "m", 0.001, 10000.0, 0.1, 20.0, 0.1, 2, help="Size of the swirls"),
         "gust_speed": ParamSpec(
@@ -206,7 +206,7 @@ def _force_wind(ctx, inputs, p):
             "Direction", "", -1.0, 1.0, -1.0, 1.0, 0.01, 3, vector=True, help="The direction it blows"
         ),
         "speed": ParamSpec("Speed", "m/s", -1000.0, 1000.0, 0.0, 30.0, 0.1, 2, help="Air speed at the fan"),
-        "angle": ParamSpec("Spread", "°", 0.0, 89.0, 0.0, 89.0, 1.0, 1, help="Half-angle of its cone"),
+        "angle": ParamSpec("Cone Angle", "°", 0.0, 89.0, 0.0, 89.0, 1.0, 1, help="Half-angle of its cone"),
         "reach": ParamSpec(
             "Max Distance", "m", 0.0, 100000.0, 0.0, 50.0, 0.1, 2, help="How far it blows; the air slows to nothing there"
         ),
@@ -307,11 +307,11 @@ def _force_point(ctx, inputs, p):
             vector=True,
             help="What it spins round (counter-clockwise looking down it)",
         ),
-        "swirl": ParamSpec("Swirl", "m/s", -1000.0, 1000.0, -20.0, 20.0, 0.1, 2, help="Speed round the axis"),
+        "swirl": ParamSpec("Orbit Speed", "m/s", -1000.0, 1000.0, -20.0, 20.0, 0.1, 2, help="Speed round the axis"),
         "pull": ParamSpec(
-            "Pull In", "m/s²", -1.0e4, 1.0e4, -20.0, 20.0, 0.1, 2, help="Toward the axis (negative: flung out)"
+            "Suction Force", "m/s²", -1.0e4, 1.0e4, -20.0, 20.0, 0.1, 2, help="Toward the axis (negative: flung out)"
         ),
-        "lift": ParamSpec("Lift", "m/s²", -1.0e4, 1.0e4, -20.0, 20.0, 0.1, 2, help="Along the axis"),
+        "lift": ParamSpec("Lift Force", "m/s²", -1.0e4, 1.0e4, -20.0, 20.0, 0.1, 2, help="Along the axis"),
         "radius": ParamSpec("Radius", "m", 0.001, 100000.0, 0.1, 20.0, 0.1, 2, help="Fades to nothing here"),
         "drag": ParamSpec("Air Resistance", "1/s", 0.0, 1000.0, 0.0, 10.0, 0.05, 2, help="How fast things take up the swirl"),
         "group": _GROUP,
@@ -463,7 +463,7 @@ def _surface_samples(src: Geometry, n: int, rng) -> tuple[np.ndarray, np.ndarray
         "life": ParamSpec(
             "Lifetime", "s", 0.0, 1.0e5, 0.0, 10.0, 0.1, 2, help="How long each lives (Particle Kill ends them; 0: forever)"
         ),
-        "life_spread": ParamSpec("Random Lifetime", "s", 0.0, 1.0e5, 0.0, 5.0, 0.1, 2, help="Random ± on life"),
+        "life_spread": ParamSpec("Lifetime Variance", "s", 0.0, 1.0e5, 0.0, 5.0, 0.1, 2, help="Random ± on life"),
         "size": ParamSpec("Size", "m", 0.0, 100.0, 0.0, 0.2, 0.001, 4, help="pscale of each particle"),
         "seed": ParamSpec("Seed", "", 0, 1_000_000, 0, 100, 1, 0, integer=True, help="Another random set"),
     },

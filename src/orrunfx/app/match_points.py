@@ -39,7 +39,7 @@ from ..character.match import points as PT
 from .theme import TOKENS
 from .ui_results import UiResults
 
-SIDE_NAMES = {"a": "Body that stays", "b": "Source Body"}
+SIDE_NAMES = {"a": "Target Body", "b": "Source Body"}
 CLICK_SLOP = 4  # px a press may move and still be a click
 DOT = 9  # px, a dot's radius
 COARSE = 4  # one ray per this many pixels while the view moves

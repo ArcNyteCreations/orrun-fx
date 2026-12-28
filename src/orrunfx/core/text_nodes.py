@@ -174,7 +174,7 @@ def _find(S, p, ctx):
     return (whole_(len(t)), whole_(max(first, 0)), whole_(t.count(k) if k else 0), sure(k in t), sure(t.startswith(k)), sure(t.endswith(k)), sure(t == k))
 
 
-@value_node("text_tags", "Has Tag", {"filter": words("Filter", help="Tags with commas between: any of them will do. + asks for all, ! for none: wood+wet, !broken"),
+@value_node("text_tags", "Tag Filter", {"filter": words("Filter", help="Tags with commas between: any of them will do. + asks for all, ! for none: wood+wet, !broken"),
                                      "tags": words("Tags", help="The thing's own tags, with commas between")}, category="text", summary="Whether the tags fit[: {filter}]")  # fmt: skip
 def _tags(S, p, ctx):
     """Whether tags fit what is wanted: any of a, b, c; all of a+b; not !a. Nothing wanted fits everything."""
@@ -235,7 +235,7 @@ def _split(G, S, p, ctx):
     return listed(parts)
 
 
-@geo_node("text_from_points", "Sample String", {"index": whole("Number", 0, help="Which point, from 0")}, {
+@geo_node("text_from_points", "Sample String", {"index": whole("Index", 0, help="Which point, from 0")}, {
     "name": (ParamSpec("Attribute", text=True, max_len=60, help="The points' text"), "text"), "on": (choice("Domain", CLASSES), "point")}, outs=(TEXT, Socket("exists", "value")),
           category="text", summary="{name} of one {on}")  # fmt: skip
 def _from_points(G, S, p, ctx):
@@ -264,7 +264,7 @@ def _file(S, p, ctx):
 NAMES = ("attributes", "groups", "materials", "volume channels", "pieces")
 
 
-@geo_node("text_names", "Attribute Names", options={"of": (choice("Of", NAMES), "attributes"), "on": (choice("Domain", ("anything", *CLASSES), help="For attributes and groups"), "anything"),
+@geo_node("text_names", "Get Attribute Names", options={"of": (choice("Of", NAMES), "attributes"), "on": (choice("Domain", ("anything", *CLASSES), help="For attributes and groups"), "anything"),
                                           "type": (choice("Type", ("anything", "number", "integer", "vector", "color or four", "text"), help="For attributes"), "anything")},
           outs=(Socket("list", "geometry"), Socket("count", "value")), category="text", copies=True, summary="A list of the {of}")  # fmt: skip
 def _names(G, S, p, ctx):

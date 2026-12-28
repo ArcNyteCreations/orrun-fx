@@ -162,10 +162,10 @@ def loudness(x: np.ndarray, rate: int, at: np.ndarray, low: np.ndarray, high: np
     return out
 
 
-@value_node("value_sound", "Sample Sound", {"seconds": VN.free("number"), "low": num("Low", 0.0, 0.0, 1e5, (20.0, 2000.0), 1.0, 1, "Hz"), "high": num("High", 10000.0, 0.0, 1e5, (20.0, 10000.0), 1.0, 1, "Hz")},
+@value_node("value_sound", "Sample Sound Frequencies", {"seconds": VN.free("number"), "low": num("Low", 0.0, 0.0, 1e5, (20.0, 2000.0), 1.0, 1, "Hz"), "high": num("High", 10000.0, 0.0, 1e5, (20.0, 10000.0), 1.0, 1, "Hz")},
             {"file": _FILE("A .wav file"), "channel": (VN.whole("Channel", 0, 0, 64, (0, 8), help="0 mixes all of them; 1 is the first").spec, 0),
-             "size": (choice("Samples", FFT, help="More hears pitches finer, fewer hears beats sooner"), "4096"),
-             "window": (choice("Window", WINDOWS), "hann"), "start": (num("Start", 0.0, unit="s", help="When in the shot the sound begins").spec, 0.0)},
+             "size": (choice("FFT Size", FFT, help="More hears pitches finer, fewer hears beats sooner"), "4096"),
+             "window": (choice("Window Function", WINDOWS), "hann"), "start": (num("Start", 0.0, unit="s", help="When in the shot the sound begins").spec, 0.0)},
             texts=("file",), summary="{low} to {high} Hz[ of {file}]", time_dependent=True)  # fmt: skip
 def _sound(S, p, ctx):
     """How loud a sound is between two pitches, now or at the seconds you wire in: make things move to music. Wire a different low and
@@ -204,7 +204,7 @@ def _image_info(S, p, ctx):
     return V.const(w, "integer"), V.const(h, "integer"), w / h, V.const(1.0 if (a[..., 3] < 1.0).any() else 0.0, "yes/no")
 
 
-@geo_node("file_table", "Import Table", options={"file": _FILE("A .csv file; #### stands for the frame's number"),
+@geo_node("file_table", "Import CSV", options={"file": _FILE("A .csv file; #### stands for the frame's number"),
                                                  "between": (choice("Delimiter", ("comma", "semicolon", "tab", "space")), "comma"),
                                                  "place": (ParamSpec("Position Columns", text=True, max_len=200, help="Three columns that say where the points are, like x y z; empty: all at 0"), "x y z")},
           geos=(), category="geometry", cls="geometry", texts=("file",), summary="A point for each row[ of {file}]", time_dependent=True)  # fmt: skip

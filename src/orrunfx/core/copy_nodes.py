@@ -145,7 +145,7 @@ def _set_transform(G, S, p, ctx):
     return _changed(G["geometry"], ctx, S["where"], "Place Copies", lambda here, M: here.read(S["matrix"])[0].astype(float))
 
 
-@geo_node("instance_to_points", "Instances to Points", {"where": _WHERE, "size": VN.num("Size", 0.05, 0.0, unit="m", help="How big each point is drawn")},
+@geo_node("instance_to_points", "Instances to Points", {"where": _WHERE, "size": VN.num("Radius", 0.05, 0.0, unit="m", help="How big each point is drawn")},
           copies=True, summary="A point where each copy is")  # fmt: skip
 def _to_points(G, S, p, ctx):
     """Leaves a plain point where each copy was, with the copy's attributes."""

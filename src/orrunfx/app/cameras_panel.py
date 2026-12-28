@@ -85,13 +85,13 @@ class CamerasPanel(QWidget):
         self.note.setWordWrap(True)
         v.addWidget(self.note)
         g = QGridLayout()
-        self.look = self._button("View Through Camera", "cameraLook", "See the shot as this camera does  (Num 0 for the one in use; double-click a camera)", self.look_through)
+        self.look = self._button("Look Through", "cameraLook", "See the shot as this camera does  (Num 0 for the active one; double-click a camera)", self.look_through)
         self.look.setCheckable(True)
         self.use = self._button("Set Active", "cameraUse", "Renders and exports look through this camera", lambda: self._send("use_camera"))
         self.cut = self._button("Bind Camera to Marker", "cameraCut", "Cut to this camera at the playhead: a marker with its name", lambda: self._send("cut_to_camera", frame=int(self.view.frame())))
-        self.place = self._button("Align Camera to View", "cameraToView", "Put the camera where the view is  (Ctrl+Alt+Num 0)", self.to_view)
-        for i, b in enumerate((self.look, self.use, self.cut, self.place)):
-            g.addWidget(b, i // 2, i % 2)
+        self.place = self._button("Align Active Camera to View", "cameraToView", "Put the camera where the view is  (Ctrl+Alt+Num 0)", self.to_view)
+        for b, at in ((self.look, (0, 0)), (self.use, (0, 1)), (self.cut, (1, 0, 1, 2)), (self.place, (2, 0, 1, 2))):
+            g.addWidget(b, *at)
         v.addLayout(g)
         self.lock = QCheckBox("Lock Camera to View")
         self.lock.setObjectName("cameraLock")

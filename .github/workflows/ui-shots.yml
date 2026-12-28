@@ -40,10 +40,10 @@ jobs:
       - uses: ./.github/actions/native-core  # compiled core, required (docs/NATIVE_CORE.md)
         env:
           VPY: python
-      - name: Fonts (Rajdhani labels, JetBrains Mono numbers)
+      - name: Fonts (Inter for words, JetBrains Mono)
         env:
           ORRUNFX_COMPONENTS_HOME: ${{ runner.temp }}/components
-        run: orrunfx-components install font-rajdhani font-jetbrains-mono
+        run: orrunfx-components install font-inter font-jetbrains-mono
       - name: Shots at 2x
         env:
           ORRUNFX_COMPONENTS_HOME: ${{ runner.temp }}/components
