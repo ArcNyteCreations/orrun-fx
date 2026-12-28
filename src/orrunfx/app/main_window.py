@@ -5752,6 +5752,7 @@ class MainWindow(QMainWindow):
             *[Entry(label, "Action", lambda k=k: self.bevel_every_edge(k), hint=hp) for k, label, hp in (
                 ("chamfer", "Bevel every edge: flat", "A flat, sharp-rimmed bevel on every outside edge of the shown field"),
                 ("round", "Bevel every edge: round", "Rounds every outside edge of the shown field"),
+                ("chamfer_corners", "Bevel every corner point: flat", "Cuts only the points where edges meet; the edges stay sharp"),
                 ("chamfer_inside", "Bevel every inside corner: flat", "A flat bevel in every inside corner"),
                 ("fillet", "Bevel every inside corner: round", "A round fillet in every inside corner"))],
             Entry("Panel line: loop round the part" if not self.field_tool_settings["panel_loop"]

@@ -469,7 +469,7 @@ class FieldEditCommands:
         """Add one Edit mode op on a named feature of ``node``'s field: move (a face along its normal by
         ``value`` m, or a part by [x, y, z]), rotate (a part by [x, y, z] degrees about its centre or
         ``pivot``), scale (a part by [x, y, z] factors), extrude (a flat face by ``value`` m; negative cuts a
-        pocket), inset (``thickness`` m in from the face's border, then ``value`` m out or in), bevel (an edge,
+        pocket), inset (``thickness`` m in from the face's border, below 0 outwards, then ``value`` m out or in), bevel (an edge,
         radius ``value``, ``profile`` round/chamfer/smooth/curve, ``segments`` 0 = exact, ``shape`` 0-1 for
         curve), loopcut (across a box edge: ``count`` cuts, ``slide`` -1..1), rip (open a blended seam), fill
         (Grid Fill: close the hole a cutter made), delete (a part), knife on a flat face (``path`` [[x, y, z], ...]

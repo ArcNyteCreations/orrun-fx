@@ -210,27 +210,100 @@ _unary("field_offset", "Field Offset",
        "Grows or shrinks the solid by a distance everywhere.",
        summary="Grows the surface by {amount}")  # fmt: skip
 _AXES = {"x": 0, "y": 1, "z": 2}
-_unary("field_mirror", "Field Mirror",
-       {"axis": ParamSpec("Axis", choices=tuple(_AXES), help="Mirror across the plane through the origin square "
-                                                             "to this axis: the positive side is copied to the negative")},
-       {"axis": "x"}, lambda p: {"kind": "mirror", "axis": _AXES[p["axis"]]},
-       "Makes the part symmetric: what is on the positive side of the axis appears mirrored on the negative "
-       "side.",
-       summary="Mirrors the shape across {axis}")  # fmt: skip
-_unary("field_array", "Field Array",
-       {"count": ParamSpec("Count", "", 1, 256, 1, 32, 1, 0, integer=True, help="How many copies"),
-        "step": ParamSpec("Step", **_V, help="Offset from one copy to the next")},
-       {"count": 4, "step": (0.3, 0.0, 0.0)},
-       lambda p: {"kind": "array", "count": int(round(p["count"])), "step": [float(v) for v in p["step"]]},
-       "Copies in a row (vents, bolts, ribs). Copies may overlap; they join.",
-       summary="{count} copies, {step:pos} apart")  # fmt: skip
-_unary("field_radial", "Field Radial Array",
-       {"count": ParamSpec("Count", "", 1, 256, 1, 32, 1, 0, integer=True, help="Copies around the circle"),
-        "axis": ParamSpec("Axis", choices=tuple(_AXES), help="The axis they turn around (through the origin)")},
-       {"count": 6, "axis": "z"},
-       lambda p: {"kind": "radial", "count": int(round(p["count"])), "axis": _AXES[p["axis"]]},
-       "Copies around an axis (bolt circles, turbine blades, spokes).",
-       summary="{count} copies around {axis}")  # fmt: skip
+
+def _framed(ctx, f: FieldModel, make, R: np.ndarray, c: np.ndarray, inputs=()) -> dict:
+    """``make(child)``, an operation about the origin, done about the point ``c`` in axes turned by ``R``."""
+    if np.allclose(R, np.eye(3)) and not np.any(c):
+        return _build(ctx, make(f.root), [f, *inputs])
+    a, b = f"{ctx.node_id}:in", f"{ctx.node_id}:op"
+    parts = {a: {"kind": "union", "children": [f.root], "transform": {"translate": (-(R.T @ c)).tolist(), "rotate": _euler(R.T)}},
+             b: make(a)}
+    return _build(ctx, {"kind": "union", "children": [b], "transform": {"translate": c.tolist(), "rotate": _euler(R)}}, [f, *inputs], parts)
+
+
+@node("field_mirror", "Field Mirror", "field", "field", inputs=[FIELD_IN, Socket("across", "field")], outputs=[FIELD_OUT],
+      params={"axis": ParamSpec("Axis", choices=tuple(_AXES), help="Mirror across the plane square to this axis: the positive side is "
+                                                                  "copied to the negative"),
+              "flip": ParamSpec("Flip side", toggle=True, help="Keeps the negative side, and copies that"),
+              "center": ParamSpec("Center", **{**_V, "help": "A point the mirror plane goes through"}),
+              "rotation": _ROT},
+      defaults={"axis": "x", "flip": False, "center": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0)},
+      summary="Mirrors the shape across {axis}")  # fmt: skip
+def _mirror(ctx, inputs, p):
+    """Makes the part symmetric: what is on the positive side of the plane appears mirrored on the negative side. The plane goes
+    through the center, turned by the rotation; with a field wired into 'across' it goes through the middle of that object."""
+    f, other = _need(ctx, inputs), inputs.get("across")
+    c = np.array([float(v) for v in p["center"]])
+    if other is not None:
+        lo, hi = other.bounds()
+        if not np.all(np.isfinite(hi - lo)):
+            raise GraphError(f"node {ctx.node_id!r}: the object to mirror across is endless, so it has no middle")
+        c = c + 0.5 * (lo + hi)
+    ax = _AXES[p["axis"]]
+    R = _rot([float(v) for v in p["rotation"]])
+    if p["flip"]:
+        half = np.full(3, -1.0)
+        half[(ax + 1) % 3] = 1.0  # half a turn about an axis in the plane
+        R = R @ np.diag(half)
+    return _framed(ctx, f, lambda child: {"kind": "mirror", "axis": ax, "child": child}, R, c)
+
+
+@node("field_array", "Field Array", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"fit": ParamSpec("Fit", choices=("count", "length"), help="count: so many copies; length: as many as fit in the length"),
+              "count": ParamSpec("Count", "", 1, 256, 1, 32, 1, 0, integer=True, help="How many copies (fit: count)"),
+              "length": _len("Length", "From the first copy to the last, at most (fit: length)", 0.0, (0.0, 10.0)),
+              "step": ParamSpec("Step", **{**_V, "help": "Offset from one copy to the next"})},
+      defaults={"fit": "count", "count": 4, "length": 1.0, "step": (0.3, 0.0, 0.0)},
+      summary="Copies in a row, {step:pos} apart")  # fmt: skip
+def _array(ctx, inputs, p):
+    """Copies in a row (vents, ribs), a set number or as many as fit in a length. Copies may overlap; they join."""
+    step = [float(v) for v in p["step"]]
+    n = int(round(p["count"]))
+    if p["fit"] == "length":
+        by = float(np.linalg.norm(step))
+        if by <= 0:
+            raise GraphError(f"node {ctx.node_id!r}: a step of 0 fits any number of copies in a length")
+        n = int(np.floor(float(p["length"]) / by + 1e-6)) + 1
+        if n > 256:
+            raise GraphError(f"node {ctx.node_id!r}: {n} copies fit in that length; 256 is the most")
+    f = _need(ctx, inputs)
+    return _build(ctx, {"kind": "array", "count": n, "step": step, "child": f.root}, [f])
+
+
+@node("field_radial", "Field Radial Array", "field", "field", inputs=[FIELD_IN], outputs=[FIELD_OUT],
+      params={"count": ParamSpec("Count", "", 1, 256, 1, 32, 1, 0, integer=True, help="Copies around the circle"),
+              "axis": ParamSpec("Axis", choices=tuple(_AXES), help="The axis they turn around"),
+              "angle": ParamSpec("Angle", "°", -360.0, 360.0, -360.0, 360.0, 1.0, 1,
+                                 help="How far round they go: 360 is the whole ring, less is a part of it with a copy at each end"),
+              "spacing": ParamSpec("Spacing", "°", 0.0, 360.0, 0.0, 90.0, 1.0, 2,
+                                   help="Degrees from one copy to the next; as many as fit in the angle (0: Count, spread evenly)"),
+              "center": ParamSpec("Center", **{**_V, "help": "A point on the axis"})},
+      defaults={"count": 6, "axis": "z", "angle": 360.0, "spacing": 0.0, "center": (0.0, 0.0, 0.0)},
+      summary="Copies around {axis}")  # fmt: skip
+def _radial(ctx, inputs, p):
+    """Copies around an axis (turbine blades, spokes), round the whole ring or a part of it, a set number or a set angle apart."""
+    f = _need(ctx, inputs)
+    n, ax, all_ = int(round(p["count"])), _AXES[p["axis"]], float(p["angle"])
+    c = np.array([float(v) for v in p["center"]])
+    ring = abs(all_) >= 360.0
+    by = float(p["spacing"])
+    if by > 0:
+        n = int(np.floor(abs(all_) / by + 1e-6)) + (0 if ring and abs(all_) % by < 1e-6 else 1)
+        if n > 256:
+            raise GraphError(f"node {ctx.node_id!r}: {n} copies fit in that angle; 256 is the most")
+        by = np.copysign(by, all_)
+    else:
+        by = all_ / n if ring else all_ / max(n - 1, 1)
+    if ring and abs(n * by - all_) < 1e-9:
+        return _framed(ctx, f, lambda child: {"kind": "radial", "count": n, "axis": ax, "child": child}, np.eye(3), c)
+    parts = {}
+    for i in range(n):
+        turn = [0.0, 0.0, 0.0]
+        turn[ax] = i * by
+        parts[f"{ctx.node_id}:{i}"] = {"kind": "union", "children": [f.root], "transform": {"translate": (c - _rot(turn) @ c).tolist(), "rotate": turn}}
+    return _build(ctx, {"kind": "union", "children": list(parts)}, [f], parts)
+
+
 _unary("field_displace", "Field Surface Pattern",
        {"pattern": ParamSpec("Pattern", choices=("knurl", "ripples", "bumps"), help="The relief pattern"),
         "amplitude": ParamSpec("Depth", "m", -0.1, 0.1, -0.005, 0.005, 0.0001, 5, help="How far the relief goes"),

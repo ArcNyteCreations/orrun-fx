@@ -148,8 +148,8 @@ def _check(op: dict, i: int) -> None:
             raise FieldError(f"op {i + 1}: segments must be a whole number from 0 (exact) to {MAX_SEGMENTS}")
         if not 0.0 <= float(op.get("shape", 0.5)) <= 1.0:
             raise FieldError(f"op {i + 1}: profile shape must be from 0 to 1")
-    if kind == "inset" and not float(op.get("thickness", 0.0)) >= 0:
-        raise FieldError(f"op {i + 1}: inset thickness must be 0 or more")
+    if kind == "inset" and not _num(op.get("thickness", 0.0)):
+        raise FieldError(f"op {i + 1}: inset thickness must be a number of metres (below 0: outwards)")
     if kind == "loopcut":
         c = op.get("count", 1)
         if not (isinstance(c, int) and not isinstance(c, bool) and 1 <= c <= 64):
