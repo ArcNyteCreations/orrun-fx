@@ -89,6 +89,7 @@ class Raster:
         self.enc: Any = None  # the open pass is part of this command encoder
         self._frame: dict = {}
         self.film_block: dict | None = None  # the Lit pass's G block (film.py), bound for its programs
+        self._bound: tuple = ()  # the open pass's last draw: its pipeline, frame and film block, and the root they are bound to
         self._formats = ((), None)
         self.size = (1, 1)
         self.view = self.proj = self.view_proj = np.eye(4)
@@ -317,6 +318,7 @@ class Raster:
         self.enc = enc
         ref = colors[0] if colors else depth
         self.size = (ref.width, ref.height)
+        self._bound = ()  # (the film block may be added to between passes)
         op = spy.LoadOp.load if load else spy.LoadOp.clear
         dop = op if clear_depth is None else (spy.LoadOp.clear if clear_depth else spy.LoadOp.load)
         clears = clears or [(0.0, 0.0, 0.0, 0.0)] * len(colors)
@@ -348,15 +350,17 @@ class Raster:
         if count <= 0 or self.rp is None:
             return
         spy = self.spy
-        ro = self.rp.bind_pipeline(self._pipeline(prog, st))
-        cur = spy.ShaderCursor(ro)
-        f = cur["F"]
-        for k, v in self._frame.items():
-            f[k] = v
-        if prog in FILM_PROGRAMS:
-            g = cur["G"]
-            for k, v in (self.film_block or self._default_film()).items():
-                g[k] = v
+        pipe, film = self._pipeline(prog, st), (self.film_block or self._default_film()) if prog in FILM_PROGRAMS else None
+        b = self._bound
+        if b and b[0] is pipe and b[1] is self._frame and b[2] is film:
+            cur = b[3]  # like the last draw but for its own block: the blocks they share are still in place
+        else:
+            cur = spy.ShaderCursor(self.rp.bind_pipeline(pipe))
+            for k, v in self._frame.items():
+                cur["F"][k] = v
+            for k, v in (film or {}).items():
+                cur["G"][k] = v
+            self._bound = (pipe, self._frame, film, cur)
         e = self._empty_bufs()
         dd = cur["D"]
         full: dict[str, Any] = {"model": np.eye(4), "base": (1, 1, 1, 1), "tint": (1, 1, 1, 1), "foam": (0, 0, 0, 0),
@@ -493,7 +497,7 @@ class Raster:
                name: str = "copies", chosen: str = "", prog: str = "mesh", extra=(0.0, -1.0, 0.0, 0.0)) -> None:
         """The copies ``picked`` of ``c`` (core/copies_draw), in colours of their ``own`` or all in ``base``. ``name``: what ``c`` is
         kept under on the card, ``chosen``: what this choice of its copies is (that name's own if not given)."""
-        if self._noted((c,)):  # (which copies are drawn follows the camera: no new shadows for that)
+        if self._noted((c,), "copies"):  # (which copies are drawn follows the camera: no new shadows for that)
             return
         if self.pick is not None:
             picked = self.pick(c)
@@ -600,13 +604,14 @@ class Raster:
 
     def field(self, live, *, base, pixel: float, mode: int = 0, line=(1.0, 1.0, 1.0), alpha: float = 1.0,
               edge_alpha: float = 0.35, grid_step: float = 1.0, state: State = OPAQUE, ortho_dir=None,
-              look=None, paint: bool = True) -> None:
+              look=None, paint: bool = True, places=None) -> None:
         """Trace ``live`` (field_store.LiveField) over its box: mode 0 Solid, 1 Wire, 2 X-ray, 3 Lit (HDR, the film
         block's light), 4 depth only (``ortho_dir``: parallel rays, the shadow map). ``look`` (Lit): (roughness,
         mottle scale m, mottle amount, second colour[, snow (F0, micro depth m, glints per m^2, micro scale m),
         wrap rgb]) of the surface's own material; None: the film's roughness. Textures read through the store's rest
-        offsets (MPM) where it has them. The field's paint shows in Solid and Lit (a picture's own textures in Lit only)."""
-        if self._noted((live.packed,)):
+        offsets (MPM) where it has them. ``places``: the (4, 4) turns and moves it stands at, all of them one draw. The field's paint shows in Solid and Lit (a picture's own textures in Lit only)."""
+        places = [np.eye(4)] if places is None else places
+        if self._noted((live.packed,), np.asarray(places, np.float32).tobytes()):
             return
         spy = self.spy
         pack = getattr(live, "paint", None)
@@ -639,14 +644,15 @@ class Raster:
              "look3": spy.float4(*(tuple(float(c) for c in look[4][:4]) if look and len(look) > 4 else (0, 0, 0, 0))),
              "look4": spy.float4(*(tuple(float(c) for c in look[5][:3]) if look and len(look) > 5 else (0, 0, 0)),
                                  1.0 if pk.get("rest") is not None else 0.0),
+             "places": self.buffer(np.asarray(places)[:, :3], cols=4),
              "index": t_idx, "rest": t_rs,
              "atlas": t_at,
              "ranges": t_rg, "recs": t_rc, "p_n": pack.parts if pack is not None else 0, "p_pad": spy.int3(0, 0, 0),
              "p_rows": p_rows, "p_ints": p_ints, "p_keys": pb[0], "p_bricks": pb[1], "p_col": pb[2], "p_rm": pb[3], "p_emi": pb[4]}
         st = State(blend=state.blend or mode != 4, depth_test=state.depth_test,
-                   depth_write=state.depth_write, cull="none" if ortho_dir is not None else "front",
+                   depth_write=state.depth_write, cull="front",
                    normals=state.normals, bias=state.bias)
-        self._draw("field", st, 36, {"base": (*base[:3], 1.0)}, {"V": v})
+        self._draw("field", st, 36, {"base": (*base[:3], 1.0)}, {"V": v}, parts=[(0, 36, 0, len(places))])
 
 
 def print_of(a) -> tuple | None:

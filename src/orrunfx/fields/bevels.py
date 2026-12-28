@@ -173,9 +173,47 @@ def _mitres(runs: list[dict], cell: float) -> None:
                 r["mitres"][i] = (n / (2 * half), 1.0 / max(half, 0.25))
 
 
-def chamfered(f, inside: bool, cell: float, width: float) -> tuple[list, str]:
-    """Flat bevels ``width`` wide along each face on every outside edge (``inside``: every inside corner):
-    (stores, op). Join each store with the field by ``op``, one after the other."""
+def _surface_runs(f, cell: float, inside: bool = False) -> list[dict]:
+    """The outside edges of the whole part, or its inside corners."""
+    i0, d = grid(f, cell, 4 * cell)
+    near = np.argwhere(np.abs(d) < cell)
+    return edge_runs(_Flipped(f) if inside else f, (near + i0) * cell, cell) if len(near) else []
+
+
+def turn_of(run: dict) -> float:
+    """Degrees the surface turns at an edge (90 at a box's)."""
+    return float(np.degrees(np.median(np.arccos(np.clip((run["n0"] * run["n1"]).sum(1), -1.0, 1.0)))))
+
+
+def corner_cuts(f, cell: float, width: float, angle: float = 0.0) -> list[tuple[np.ndarray, np.ndarray]]:
+    """Where three or more outside edges meet: the flat cut across that corner, ``width`` along each edge, as (point of the
+    corner, the plane as normal and offset). The edges themselves stay sharp."""
+    ends = []  # (corner, along the edge away from it), read a little way off: at the corner itself three faces mix
+    for r in _surface_runs(f, cell):
+        for at, way in r["ends"] if turn_of(r) > angle else ():
+            i = int(np.argmin(np.abs(np.linalg.norm(r["x"] - at, axis=1) - 2.0 * cell)))
+            ends.append((at, -r["t"][i] * np.sign(r["t"][i] @ way)))
+    out, left = [], list(range(len(ends)))
+    while left:
+        at = ends[left[0]][0]
+        mine = [i for i in left if np.linalg.norm(ends[i][0] - at) < 0.6 * cell]
+        left = [i for i in left if i not in mine]
+        ways = []
+        for i in mine:
+            if all(ends[i][1] @ w < 0.99 for w in ways):
+                ways.append(ends[i][1])
+        if len(ways) < 3:
+            continue
+        x, w = np.mean([ends[i][0] for i in mine], 0), np.array(ways)
+        n = -np.linalg.lstsq(w, np.ones(len(w)), rcond=None)[0]  # the plane through the point ``width`` along each edge
+        n /= np.linalg.norm(n)
+        out.append((x, np.array([*n, float(np.mean((x + width * w) @ n))])))
+    return out
+
+
+def chamfered(f, inside: bool, cell: float, width: float, angle: float = 0.0) -> tuple[list, str]:
+    """Flat bevels ``width`` wide along each face on every outside edge (``inside``: every inside corner) that turns by more
+    than ``angle`` degrees: (stores, op). Join each store with the field by ``op``, one after the other."""
     from scipy.spatial import cKDTree  # ty: ignore[missing-module-member]
     from .core.band import SPAN, TILE, BandStore
 
@@ -183,11 +221,7 @@ def chamfered(f, inside: bool, cell: float, width: float) -> tuple[list, str]:
     op = "min" if inside else "max"
     if width <= 0:
         return [], op
-    i0, d = grid(f, cell, 4 * cell)
-    near = np.argwhere(np.abs(d) < cell)
-    if not len(near):
-        return [], op
-    runs = edge_runs(g, (near + i0) * cell, cell)
+    runs = [r for r in _surface_runs(f, cell, inside) if turn_of(r) > angle]
     # edges that run the same way rarely meet: taken together they fill the fewest stores (three for a box)
     runs.sort(key=lambda r: (int(np.argmax(np.abs(r["t"]).mean(0))), -len(r["x"])))
     _mitres(runs, cell)
@@ -239,4 +273,4 @@ def chamfered(f, inside: bool, cell: float, width: float) -> tuple[list, str]:
     return stores, op
 
 
-__all__ = ["chamfered", "edge_runs"]
+__all__ = ["chamfered", "corner_cuts", "edge_runs"]

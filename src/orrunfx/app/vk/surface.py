@@ -398,6 +398,7 @@ class VkSurfaceWidget(QWidget):
         else:
             dev.submit_command_buffer(enc.finish())
             dev.wait()
+            self.finished = time.perf_counter()  # what follows is copies for a window without a surface of its own (timings)
             self._readback_img = image_from_rgba(tex.to_numpy().reshape(h, w, 4))
             self._own_paint = True
             QWidget.update(self)

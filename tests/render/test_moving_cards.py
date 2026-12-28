@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from orrunfx.render.cards import MOST, _cuts, cut_out
+from orrunfx.render.cards import FINEST, MOST, _Covered, _halves, _longest, cut_out
 
 QUAD = np.array([[0, 0, 0], [0.02, 0, 0], [0.02, 0, 0.01], [0, 0, 0.01]], float)
 TRIS = np.array([[0, 1, 2], [0, 2, 3]])
@@ -31,15 +31,38 @@ def _area(q):
     return 0.5 * np.linalg.norm(np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0]), axis=1).sum()
 
 
-def test_cuts_fill_the_triangle_and_keep_its_winding():
-    for k in (1, 2, 5):
-        c = _cuts(k)
-        assert len(c) == k * k
-        flat = c[:, :, 1:]
-        e, f = flat[:, 1] - flat[:, 0], flat[:, 2] - flat[:, 0]
-        cross = e[:, 0] * f[:, 1] - e[:, 1] * f[:, 0]
-        assert np.allclose(cross, 1.0 / k**2)
-        assert np.allclose(c.sum(2), 1) and c.min() >= 0
+def test_halving_keeps_the_area_and_the_winding():
+    w = _halves(QUAD[TRIS], np.broadcast_to(np.eye(3), (2, 3, 3)))
+    p = np.einsum("nvw,nwk->nvk", w, np.tile(QUAD[TRIS], (2, 1, 1)))
+    assert len(p) == 4 and _area(p) == pytest.approx(2e-4) and np.allclose(w.sum(2), 1)
+    n = np.cross(p[:, 1] - p[:, 0], p[:, 2] - p[:, 0])
+    assert (n[:, 1] < 0).all()  # as the card's own two
+
+
+def test_a_posed_card_moves_the_pieces_it_was_cut_into(brow, monkeypatch):
+    from orrunfx.render import cards
+
+    first = cut_out(QUAD, TRIS, UV, brow, 1)
+    monkeypatch.setattr(cards, "_pieces", None)
+    turned = QUAD[:, [1, 0, 2]] + [0, 0, 1]
+    for (a, c), (b, d) in zip(first, cut_out(turned, TRIS, UV, brow, 1), strict=True):
+        assert c == d and np.allclose(a[:, :, [1, 0, 2]] + [0, 0, 1], b, atol=1e-7)
+
+
+@pytest.mark.parametrize("wrap", [0, 1])
+def test_only_boxes_with_nothing_in_them_are_clear(wrap):
+    from orrunfx.core import pictures
+
+    cover = np.zeros((16, 32, 4), np.float32)
+    cover[3, 5], cover[15, 0] = 1, 1
+    rng = np.random.default_rng(0)
+    at = rng.uniform(-1.5, 2.5, (400, 1, 2)) + rng.uniform(0, 0.15, (400, 3, 2))
+    said = _Covered(cover[..., 0], wrap)(at)
+    w = rng.dirichlet(np.ones(3), 300)
+    uv = np.einsum("sk,nkc->nsc", w, at) * [32, 16] - 0.5
+    i, j = np.floor(uv).astype(int).transpose(2, 0, 1)
+    seen = np.max([pictures._texel(cover, wrap, i + a, j + b)[..., 0] for a in (0, 1) for b in (0, 1)], 0).max(1) > 0
+    assert seen.any() and said[seen].all() and not said.all()
 
 
 def test_a_card_keeps_what_its_picture_covers(brow):
@@ -59,6 +82,8 @@ def test_a_card_keeps_what_its_picture_covers(brow):
 def test_a_big_card_is_cut_coarser_and_a_clear_one_is_gone(brow, tmp_path):
     big = cut_out(QUAD * 200, TRIS, UV, brow, 1)
     assert 0 < sum(len(p) for p, _ in big) <= MOST
+    fine = np.concatenate([p for p, _ in cut_out(QUAD, TRIS, UV, brow, 1)])
+    assert _longest(fine).max() <= FINEST
     assert cut_out(QUAD, TRIS, UV * 0 + [10.5 / 128, 0.25], brow, 1) == []
 
 

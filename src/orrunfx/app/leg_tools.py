@@ -38,6 +38,10 @@ def tools(win) -> list[LegTool]:
         now = win.sculpt_mode.brush
         return [LegTool(f"sculpt:{b}", BRUSH_WORDS[b], f"brush_{b}", f"{BRUSH_WORDS[b]} brush. Every brush is on the "
                         "sidebar's Tool page", on=b == now) for b in SCULPT]
+    if mode == "parts":
+        from .parts_mode import TOOLS
+
+        return [LegTool(f"parts:{k}", t.word, t.icon, t.tip, on=k == win.parts_mode.tool) for k, t in TOOLS.items()]
     if mode in ("paint", "rig"):
         panel = win.paint_mode.panel if mode == "paint" else win.rig_panel
         icons = PAINT_ICONS if mode == "paint" else RIG_ICONS
@@ -73,6 +77,8 @@ def use(win, key: str) -> None:
             win.edit_mode.start_knife() if what == "knife" else win.edit_mode.start(what)
         elif mode == "sculpt":
             win.sculpt_mode.set_brush(what)
+        elif mode == "parts":
+            win.parts_mode.choose(what)
         else:
             (win.paint_mode.panel if mode == "paint" else win.rig_panel).tool_buttons[what].click()
     elif key in ("select", "move", "rotate", "scale"):

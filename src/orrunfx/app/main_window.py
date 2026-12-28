@@ -104,6 +104,7 @@ from ..character.acting_commands import ACT_EDITS
 from ..character.anim_tools import REST, TOOL_COMMANDS, TOOL_READS
 from ..character.control_commands import CONTROL_COMMANDS, CONTROL_READS
 from ..character.skin_commands import SKIN_EDITS, SKIN_READS
+from ..assembly.commands import PARTS_COMMANDS, PARTS_READS
 from ..rig.commands import RIG_COMMANDS, RIG_READS
 from ..rig.part_commands import RIG_PART_COMMANDS
 from ..vehicle.commands import VEHICLE_COMMANDS, VEHICLE_READS
@@ -958,6 +959,10 @@ class MainWindow(QMainWindow):
 
         self.village_mode = VillageMode(self)  # Village mode: single buildings picked, moved and changed in the shot
         self.village_mode.attach()
+        from .parts_mode import PartsMode
+
+        self.parts_mode = PartsMode(self)  # Parts mode: panels, bolts, ribs and hinges built on a hull
+        self.parts_mode.attach()
         from .crack_mode import CrackMode
 
         self.crack_mode = CrackMode(self)  # Crack mode: draw where a breakable breaks
@@ -2815,7 +2820,7 @@ class MainWindow(QMainWindow):
         # Slot (width, depth) and Draw Cut (shape, mode, cut_depth, grid, sides, corner_radius, inset_width), metres
         self.field_tool_settings = {"width": 0.01, "depth": 0.01, "shape": "box", "mode": "cut", "cut_depth": 0.02,
                                     "grid": 0.0, "sides": 6, "corner_radius": 0.0, "inset_width": 0.0015,
-                                    "plug": "bolt", "plug_size": 0.05, "panel_width": 0.002, "panel_depth": 0.002,
+                                    "plug": "vent", "plug_size": 0.05, "panel_width": 0.002, "panel_depth": 0.002,
                                     "panel_loop": False, "bevel_mode": "round"}
         self.shape_view: dict[str, tuple[set, str | None]] = {}  # field node -> (hidden shapes, solo shape)
         self.viewport.on_move = self._on_move
@@ -3210,6 +3215,9 @@ class MainWindow(QMainWindow):
 
     def toggle_local_view(self) -> None:
         """Numpad /: only what is selected, and back. It is the view's own: the scene, its undo steps and its file stay as they are."""
+        if self.parts_mode.active:  # the parts inside the assembly
+            self.parts_mode.toggle_only()
+            return
         keep, v = set(self.ops.several()), self.viewport
         if v.away:
             self._local_view(frozenset())
@@ -5814,6 +5822,7 @@ class MainWindow(QMainWindow):
             *[Entry(label, "Action", lambda k=k: self.bevel_every_edge(k), hint=hp) for k, label, hp in (
                 ("chamfer", "Bevel every edge: flat", "A flat, sharp-rimmed bevel on every outside edge of the shown field"),
                 ("round", "Bevel every edge: round", "Rounds every outside edge of the shown field"),
+                ("chamfer_corners", "Bevel every corner point: flat", "Cuts only the points where edges meet; the edges stay sharp"),
                 ("chamfer_inside", "Bevel every inside corner: flat", "A flat bevel in every inside corner"),
                 ("fillet", "Bevel every inside corner: round", "A round fillet in every inside corner"))],
             Entry("Panel line: loop round the part" if not self.field_tool_settings["panel_loop"]
@@ -6660,6 +6669,13 @@ class MainWindow(QMainWindow):
             self.village_mode.on_done(name, result)
         if name in ("crack_along", "undo", "redo", "set_node_param", "delete_node", "load_scene", "new_scene"):
             self.crack_mode.on_done(name, result)
+        if name in PARTS_COMMANDS and name not in PARTS_READS:
+            self._refresh_scene()
+            self._refresh_markers()
+            self._update_undo_buttons()
+            self._scene_changed(self.slider.value())
+        if name in PARTS_COMMANDS or name in ("undo", "redo", "set_node_param", "delete_node", "connect", "disconnect", "load_scene", "new_scene"):
+            self.parts_mode.on_done(name, result)
         if name in PLANT_COMMANDS and name not in PLANT_READS or name in VILLAGE_COMMANDS and name not in VILLAGE_READS:  # plants, villages, own maps and what was drawn on the land
             self._refresh_scene()
             self._update_undo_buttons()
@@ -6861,6 +6877,8 @@ class MainWindow(QMainWindow):
             self.plant_mode.on_failed(message)
         if message.startswith("building_change:"):
             self.village_mode.on_failed(message)
+        if message.split(":", 1)[0] in PARTS_COMMANDS:
+            self.parts_mode.on_failed(message)
         if message.startswith("crack_along:"):
             self.crack_mode.on_failed(message)
         if message.startswith("terrain_start:"):
@@ -7605,8 +7623,8 @@ class MainWindow(QMainWindow):
             return
         cam, w, h = v.camera, v.width(), v.view_height()
         room = QRect(v.mapFrom(self.stage.host, self.stage.picture_rect().topLeft()), self.stage.picture_rect().size())
-        if self.map_card.isVisible():
-            card = v.mapFromGlobal(self.map_card.mapToGlobal(self.map_card.rect().topLeft())).x()
+        if (map_card := getattr(self, "map_card", None)) is not None and map_card.isVisible():  # made when Terrain first opens
+            card = v.mapFromGlobal(map_card.mapToGlobal(map_card.rect().topLeft())).x()
             if card > room.left() + 0.4 * room.width():
                 room.setRight(min(room.right(), card - 8))
         if room.width() < 80 or room.height() < 80:
@@ -11042,6 +11060,9 @@ class MainWindow(QMainWindow):
             from .plant_draw import PlantBox
 
             self.plant_mode.panel = PlantBox(self.viewport, self.plant_mode, self.stage)
+            from .parts_box import PartsBox
+
+            self.parts_mode.panel = PartsBox(self.viewport, self.parts_mode, self.stage)
             from .village_mode import VillageBox
 
             self.village_mode.panel = VillageBox(self.viewport, self.village_mode, self.stage)
@@ -11051,7 +11072,7 @@ class MainWindow(QMainWindow):
 
             self.paint_mode.panel = PaintPanel(self.viewport, self.paint_mode, self.stage)
             for box in (self.edit_panel, self.sculpt_panel, self.rig_panel, self.curve_mode.panel, self.retopo_mode.panel,
-                        self.paint_mode.panel, self.land_mode.panel, self.plant_mode.panel, self.village_mode.panel):  # a mode's settings are the sidebar's Tool page, never a card on the shot
+                        self.paint_mode.panel, self.land_mode.panel, self.plant_mode.panel, self.village_mode.panel, self.parts_mode.panel):  # a mode's settings are the sidebar's Tool page, never a card on the shot
                 self.stage.sidebar.adopt(box)
             self.stage.on_mode = self.edit_mode.set_mode
             self.viewport.on_hover = self._stage_hover
@@ -11908,6 +11929,7 @@ class MainWindow(QMainWindow):
             self.head_window.results.close()
         if self.hand_window is not None:
             self.hand_window.results.close()
+        self.parts_mode.shutdown()
         self.rig.shutdown()  # the Pose tool's live skin thread: no mesh may land on a closed window (issue 388)
         self.save_settings()
         self.prefs_link.closing()

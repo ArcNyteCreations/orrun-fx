@@ -522,7 +522,7 @@ live number, so there is nothing to repair. The scope:
 - **Bevel every edge** (built): Ctrl K, or `field_bevel_all`. A Field Filter with flat or round bevels on every outside
   edge or inside corner. The flat ones are kept as planes, so their rims are sharp (`fields/bevels.py`).
 - **Plugs** (built): `field_plug`, `field_plugs` and the Plug tool. Click a face to drop a detail part from
-  the library (vent, bolt, rivet, hole, panel, handle). It is sized in metres, lined up with the face and
+  the library (vent, panel, handle; bolts that cut their own holes are in the Parts workspace). It is sized in metres, lined up with the face and
   snapped to the grid, and its parts become ordinary shape nodes joined to or cut from the part.
 - **Mirror, array, radial** (built): `field_repeat` inserts the existing Field Mirror, Array or Radial node
   after the shown part (Ctrl K).
@@ -597,6 +597,11 @@ already live in the crumple solver's mesh), hits on wood weakening its glue, cha
 
 The AI is an optional helper throughout: every node and parameter works from the UI alone, and agents use the
 same nodes through `create_node` and `set_node_param`.
+
+## Hard surface by parts
+
+Panels with a thickness, set gaps, bolts that cut their own holes, ribs and hinges have their own workspace: [PARTS.md](PARTS.md).
+The bolt, rivet and hole plugs are gone; vents, handles and the other plugs stay.
 
 ## Seams, deforms and filters (modeling build, 2026-12-21)
 

@@ -136,7 +136,54 @@ def night_sky():
     return night
 
 
-def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict | None = None):
+def parts_pose(viewport, live) -> tuple | None:
+    """Where Parts mode has an assembly's solids in the view, as a key can hold it: for each place of each solid None (as it
+    stands), "" (not shown) or its 4x4 move's bytes. None when nothing is moved or hidden."""
+    look = getattr(viewport, "parts_look", None)
+    if look is None or live is None or not live.pieces:
+        return None
+
+    def one(who, part):
+        got = look(live.node, who, part.kind, part.colour)
+        return "" if got is None else None if got[1] is None else np.asarray(got[1], np.float64).tobytes()
+
+    pose = tuple(tuple(one(who, part) for who in part.owners) for part in live.pieces)
+    return pose if any(q is not None for part in pose for q in part) else None
+
+
+def _add_parts(sc, live, i: int, sets: dict, own: bool = False, pose: tuple | None = None) -> None:
+    """An assembly's solids, each at its place in its own material; ``i``: the material of a shape beside them,
+    and of every solid when the node was given a look (``own``)."""
+    from dataclasses import asdict
+
+    from orrunrender.look import material_from_look
+
+    from ...assembly.view import BOLT_LOOK, LOOKS
+    from ...look import Look
+
+    library = Look()
+
+    made: dict[str, int] = {}
+    for j, part in enumerate(live.pieces):
+        st = part.live.store
+        if id(st) not in sets:
+            sets[id(st)] = brickset_from_store(st, tiles=False)
+        name = "" if own else BOLT_LOOK if part.kind == "bolt" else LOOKS.get(part.material, part.material)
+        if name and name not in made:
+            m = library.material(name)
+            if m is not None:
+                sc.materials.append(material_from_look({**asdict(m), "name": name}))
+                made[name] = len(sc.materials) - 1
+        for k, M in enumerate(part.places):
+            at = None if pose is None else pose[j][k]
+            if at == "":
+                continue
+            if at is not None:
+                M = np.frombuffer(at).reshape(4, 4) @ M
+            sc.add_field(f"field{i}.{j}.{k}", sets[id(st)], material=made.get(name, i), matrix=M)
+
+
+def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict | None = None, poses: list | None = None):
     """An orrunrender Scene of the traced fields ``lives`` (field_store.LiveField) in ``colour`` (sRGB, or one for each), lit by
     ``look``'s sun and world (``colour`` may hold a look material's dict in place of a colour), with the simulated ``gas`` (the snapshot's gas volume) as a pyro volume: the film
     preview draws it (the real-time core has no volumes). Returns (scene, notes)."""
@@ -162,6 +209,9 @@ def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict 
     skin = None  # the scanned skins' material
     tiled = None  # the textured stores' material: Principled, whose colour, roughness and metal the tiles replace
     for i, live in enumerate(lives):
+        if live.pieces:
+            _add_parts(sc, live, i, sets, own=isinstance(each[i], dict), pose=poses[i] if poses else None)
+            continue
         parts = textured(live)
         if parts is None:
             sc.add_field(f"field{i}", brickset_from_store(live.store, tiles=False), material=i)
@@ -695,6 +745,7 @@ class RenderedView:
             options = render_options(viewport)
             key = ("shot", snap, getattr(viewport, "overlay_field", None), getattr(viewport, "overlay_display", None),
                    getattr(viewport, "overlay_effects", ()), tuple(getattr(viewport, "overlay_object_fields", ())),
+                   frozenset((lv.node, parts_pose(viewport, lv)) for lv in (viewport.traced_field(), *getattr(viewport, "overlay_object_fields", ())) if lv is not None),
                    look, _looks(viewport), frozenset([preview]), frozenset(getattr(viewport, "unseen", ()) or ()), _settings(viewport),
                    frozenset([glare] if glare else ()), frozenset((k, options[k]) for k in (*LIGHT_PATHS, "floor")))
 
@@ -722,7 +773,8 @@ class RenderedView:
             return None
         look = viewport.render_look()
         gas = viewport.gas_volume() if hasattr(viewport, "gas_volume") else None
-        key = ("fields", *(lv.store for lv in lives), *(painted(lv) for lv in lives), look, gas, _looks(viewport))
+        poses = [parts_pose(viewport, lv) for lv in lives]
+        key = ("fields", *(lv.store for lv in lives), *(frozenset(enumerate(p)) for p in poses if p is not None), *(painted(lv) for lv in lives), look, gas, _looks(viewport))
 
         def make():
             from .viewport import _rgb
@@ -732,7 +784,7 @@ class RenderedView:
             colour, camera = [viewport.object_material(lv.node) or _rgb("geo.display") for lv in lives], copy_camera(viewport.camera)
 
             def build():
-                return build_scene(lives, look, colour, camera, width, height, gas)
+                return build_scene(lives, look, colour, camera, width, height, gas, poses)
 
             return build
 

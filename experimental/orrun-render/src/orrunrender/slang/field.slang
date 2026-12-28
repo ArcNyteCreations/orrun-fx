@@ -858,10 +858,17 @@ FieldHit field_finish(FieldHit fh, BrickHit best, int best_b, float3 d)
 }
 
 // Nearest field crossing in (tmin, tmax) along o + t d (the FR1 core: field instances, FR9 shells).
-FieldHit field_trace(float3 o, float3 d, float tmin, float tmax)
+// back: how far before o posed bodies are looked for, as scene.slang's g_sheet_back: a ray that passed a clear film
+// (a cornea) goes on a little behind it, and an eye the film all but touches lay in that gap
+FieldHit field_trace(float3 o, float3 d, float tmin, float tmax, float back = 0.0)
 {
     FieldHit fh = field_plain(o, d, tmin, tmax, MASK_PLAIN, -1);
-    if (R.g_n_shells > 0) fh = shell_trace(fh, o, d, tmin);  // FR9: posed bodies
+    if (R.g_n_shells > 0)  // FR9: posed bodies
+    {
+        fh.t += back;
+        fh = shell_trace(fh, o - d * back, d, tmin);
+        fh.t -= back;
+    }
     return fh;
 }
 

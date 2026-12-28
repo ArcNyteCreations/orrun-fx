@@ -21,7 +21,7 @@ FIELD_TOOLS: dict[str, tuple[str, str, str]] = {
                                 "round and flat, Delete takes it away", "mod_simpledeform"),
     "panel": ("Panel Line", "Drag along the surface to cut a panel line that follows the stroke (or runs right "
                             "round the part, in Loop mode)", "greasepencil"),
-    "plug": ("Plug", "Click a face to drop the chosen plug there (vent, bolt, rivet, hole, panel, handle), lined "
+    "plug": ("Plug", "Click a face to drop the chosen plug there (vent, panel, handle), lined "
                      "up with the face; its parts stay ordinary nodes", "snap_midpoint"),
 }  # fmt: skip
 

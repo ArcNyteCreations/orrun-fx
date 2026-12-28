@@ -186,21 +186,55 @@ def read_packed(packed: dict, p: np.ndarray) -> np.ndarray:
     return out
 
 
+CORE_RGB = (0.25, 0.255, 0.26)  # the base shape behind an assembly's parts
+
+
 class LiveField:
     """What the viewport traces for a field node: the brick store, its packed textures and bounds, and the field
     itself (shape names for picking, the modeling tools' exact reads)."""
 
-    __slots__ = ("field", "fine", "finer", "hi", "lip", "lo", "node", "packed", "paint", "store")
+    __slots__ = ("field", "fine", "finer", "hi", "lip", "lo", "node", "packed", "paint", "pieces", "store")
 
     def __init__(self, node: str, field, store, packed: dict, fine: bool):
         self.node, self.field, self.store, self.packed, self.fine = node, field, store, packed, fine
         self.finer = None  # of a quick picture of the paint: gives the one with the fine paint (cooks it when it must)
-        self.lip = packed["lip"]
+        self.pieces: tuple = ()  # an assembly's solids (Part), traced one by one in place of ``packed``
+        self.lip = packed["lip"] if packed else 1.0
         self.paint = _paint_of(field)  # what is painted on it, for the views that trace these bricks
         lo, hi = store.bounds()
         pad = 2.0 * store.cell
         self.lo = tuple(float(v) for v in np.asarray(lo) - pad)
         self.hi = tuple(float(v) for v in np.asarray(hi) + pad)
+
+
+class Part:
+    """One solid of an assembly (assembly/view.py) as it is traced: its own LiveField, and each place it stands at."""
+
+    __slots__ = ("colour", "kind", "live", "material", "owners", "places")
+
+    def __init__(self, live: LiveField, places, owners: tuple, kind: str, colour: tuple, material: str):
+        self.live, self.places, self.owners, self.kind, self.colour = live, np.asarray(places, np.float64), owners, kind, colour
+        self.material = material
+
+
+def _assembly_live(node: str, field, fine: bool) -> LiveField | None:
+    """The LiveField of an assembly: a store and textures for every solid, kept while its shape stays the same."""
+    from ..assembly.nodes import pieces_of
+    from ..assembly.view import joined, stores
+
+    pieces = pieces_of(field)
+    if not pieces:
+        return None
+    baked = stores(pieces, fine)
+    live = LiveField(node, field, joined(baked), {}, all(b.fine for b in baked))
+    out = []
+    for b in baked:
+        f, p = b.piece.field, b.piece
+        own = f.cached(("piece_live", id(b.store)), lambda b=b, f=f: LiveField(node, f, b.store, pack(b.store), b.fine))
+        own.paint = None
+        out.append(Part(own, p.places, p.owners or (p.owner,) * len(p.places), p.kind, b.colour(), p.material))
+    live.pieces = tuple(out)
+    return live
 
 
 def _paint_of(field):
@@ -226,8 +260,11 @@ def live_field(node: str, field, fine: bool = True) -> LiveField | None:
     bakes coarser until it fits. None for no field, or one with no surface (nothing to draw)."""
     if field is None:
         return None
+    from ..assembly.nodes import pieces_of
     from ..core.field_nodes import unpainted
 
+    if pieces_of(field):
+        return field.cached(("assembly_live", bool(fine)), lambda: _assembly_live(node, field, fine))
     shape = unpainted(field)  # paint never moves the surface: a brush stroke packs nothing
     cells = VIEW_CELLS if fine else QUICK_CELLS
     while True:
@@ -253,14 +290,21 @@ def shown_live(field, node: str) -> LiveField | None:
     from ..core.field_nodes import unpainted
 
     live = getattr(unpainted(field), "_cache", {}).get(("live_fine",)) if field is not None else None
+    if live is None and field is not None:
+        live = getattr(field, "_cache", {}).get(("assembly_live", True))
     if live is None or (live.node == node and live.field is field):
         return live
-    return LiveField(node, field, live.store, live.packed, live.fine)
+    own = LiveField(node, field, live.store, live.packed, live.fine)
+    own.pieces = live.pieces
+    return own
 
 
 def ray_hit(live: LiveField, o, d) -> float | None:
     """Distance along the unit ray (o, d) to where it first crosses the traced bricks (the CPU twin of the
     shader's march: samples every half cell, then bisects the first sign change), or None."""
+    if live.pieces:
+        got = part_hit(live, o, d)
+        return None if got is None else got[0]
     o = np.asarray(o, np.float64)
     d = np.asarray(d, np.float64)
     lo, hi = np.asarray(live.lo), np.asarray(live.hi)
@@ -288,6 +332,47 @@ def ray_hit(live: LiveField, o, d) -> float | None:
                     tb = m
             return float(0.5 * (ta + tb))
     return None
+
+
+def part_hit(live: LiveField, o, d, skip=(), moved=None) -> tuple[float, str, str] | None:
+    """(distance, part id, kind) of the assembly's solid that the ray meets first. ``skip``: parts it goes through.
+    ``moved``: where the view shows a part ((4, 4) by owner and kind), when it pulls them apart."""
+    o, d = np.asarray(o, np.float64), np.asarray(d, np.float64)
+    best = None
+    for part in live.pieces:
+        lo, hi = np.asarray(part.live.lo), np.asarray(part.live.hi)
+        for M, owner in zip(part.places, part.owners, strict=True):
+            if owner in skip:
+                continue
+            if moved is not None:
+                M = moved(owner, part.kind) @ M
+            a, b = (o - M[:3, 3]) @ M[:3, :3], d @ M[:3, :3]
+            with np.errstate(divide="ignore", invalid="ignore"):
+                inv = 1.0 / np.where(b == 0, 1e-300, b)
+            p, q = (lo - a) * inv, (hi - a) * inv
+            near = max(np.minimum(p, q).max(), 0.0)
+            if near >= np.maximum(p, q).min() or (best is not None and near >= best[0]):
+                continue
+            t = ray_hit(part.live, a, b)
+            if t is not None and (best is None or t < best[0]):
+                best = (t, owner, part.kind)
+    return best
+
+
+def shown_parts(live: LiveField, look=None, one=None) -> list[tuple[LiveField, tuple, list]]:
+    """(solid, colour, [(4, 4) place]) of all an assembly shows. ``look``: Parts mode's (PartsMode.look), which hides,
+    opens, moves and lights parts. ``one``: a colour for them all."""
+    out = []
+    for part in live.pieces:
+        places: dict[tuple, list] = {}
+        for M, who in zip(part.places, part.owners, strict=True):
+            got = look(live.node, who, part.kind, part.colour) if look is not None else (part.colour, None)
+            if got is None:
+                continue
+            rgb, move = got
+            places.setdefault(tuple(rgb if one is None else one), []).append(M if move is None else move @ M)
+        out += [(part.live, rgb, at) for rgb, at in places.items()]
+    return out
 
 
 def pick(live: LiveField, o, d, scene_hit: float | None = None) -> tuple[str | None, float | None]:
