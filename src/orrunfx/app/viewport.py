@@ -383,6 +383,7 @@ class ViewportControls(ViewPanes):
         self.nav = dict(NAV)  # Preferences > Navigation (speeds are factors of the defaults)
         # arrangement points shown on the body (cloth.arrange): a click on one puts the selected panel there
         self.arrange_points: list[dict] = []
+        self.arrange_body: Any = ()  # (K, 2, 3) lines round the body those points belong to, where it is not drawn in that pose
         self.on_arrange = None  # on_arrange(point name)
         # how the scene is shaded (Z pie, header buttons): lit (film look), solid (fast studio light) or debug
         self.shading = "lit"
@@ -530,6 +531,15 @@ class ViewportControls(ViewPanes):
         if self.shading == "heatmap":
             return VM.nodata_colour()
         return None
+
+    def fabric_rgb(self, fabric: str) -> tuple:
+        """A fabric's colour (sRGB): the one it is rendered in where the view shows materials, and its label colour, the same as in the
+        pattern window, where it does not."""
+        from ..cloth.materials import SHEETS
+
+        if self.shading in ("lit", "rendered") and fabric in SHEETS:
+            return tuple(float(c) ** (1 / 2.2) for c in self.render_look().material(SHEETS[fabric].look or fabric).base_color)
+        return ClothV.shade_rgb(fabric)
 
     def object_rgb(self, name: str | None, default: tuple) -> tuple:
         """An object's colour (sRGB) as its look says, for every mode that shows objects in their own colours."""
@@ -2415,7 +2425,7 @@ class Viewport(ViewportControls, QWidget):
             visible = (z[tris] > 0.01).all(1)
             flat = self.mode_colour("cloth", name)
             for panel, fabric, ids in c["panels"]:
-                rgb = flat or self.object_rgb(name, (c.get("colours") or {}).get(panel) or ClothV.shade_rgb(fabric))
+                rgb = flat or self.object_rgb(name, (c.get("colours") or {}).get(panel) or self.fabric_rgb(fabric))
                 hi = self.cloth_highlight == (name, panel) or (name == self.selected and not panel)
                 for t in ids[visible[ids]]:
                     items.append((depth[t], 5, (xy[tris[t]], shade[t], rgb, hi)))
@@ -2558,6 +2568,14 @@ class Viewport(ViewportControls, QWidget):
         if not self.arrange_points:
             return
         col = QColor(TOKENS["solver.cloth"])
+        if len(self.arrange_body):
+            xy, z = self.camera.project(self.arrange_body.reshape(-1, 3), w, h)
+            faint = QColor(col)
+            faint.setAlphaF(0.35)
+            p.setPen(QPen(faint, 1.0))
+            for (a, b), front in zip(xy.reshape(-1, 2, 2), (z > 0.01).reshape(-1, 2).all(1), strict=True):
+                if front:
+                    p.drawLine(QPointF(*a), QPointF(*b))
         for pt in self.arrange_points:
             pos = np.asarray(pt["position"], float)
             (a, b), z = self.camera.project(np.stack([pos, pos + 0.05 * np.asarray(pt["normal"], float)]), w, h)

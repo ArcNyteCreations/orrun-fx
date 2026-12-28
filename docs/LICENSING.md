@@ -32,7 +32,7 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
 | --- | --- | --- |
 | MIT / MIT OR Apache-2.0 / ISC / 0BSD / Unlicense | mcp, pydantic, PyYAML, most Rust crates | 55 |
 | BSD-2/3-Clause | numpy, scipy, IPython, starlette, zstd | 30 |
-| Apache-2.0 | Newton, manifold3d, OpenTimelineIO, Steam Audio, uv | 12 |
+| Apache-2.0 | manifold3d, OpenTimelineIO, Steam Audio, uv | 12 |
 | MPL-2.0 | tqdm (MPL-2.0 AND MIT), pytetwild | 2 |
 | LGPL-3.0 | PySide6-Essentials, shiboken6, Qt | 3 |
 | GPL-3.0 | pedalboard (GPL-3.0-only), praat-parselmouth | 3 |
@@ -51,8 +51,8 @@ bootloader and Qt. All pass the policy except one licence accepted with a note (
 2. **GPL-only libraries cannot share a process with those NVIDIA parts.** Our permission covers only our code.
    pedalboard (Spotify, bundles JUCE; GPL-3.0-only) and Praat (praat-parselmouth; GPL-3.0-or-later) are used by
    the creature voice effects. **Done:** voice FX runs in its own process (`orrunfx.exe --voicefx`,
-   `src/orrunfx/audio/voice/fxworker.py`). `fx.apply` hands the take over whenever Warp or Newton is loaded,
-   the voice FX process refuses to import Warp or Newton, and pedalboard/Praat refuse to load in a process that
+   `src/orrunfx/audio/voice/fxworker.py`). `fx.apply` hands the take over whenever Warp is loaded,
+   the voice FX process refuses to import Warp, and pedalboard/Praat refuse to load in a process that
    has Warp. The app self-test (`voice_fx`) and `tests/audio/voice/test_fx_isolation.py` check it.
 3. **Qt (LGPL-3.0).** PySide6 is taken under LGPL-3.0. Qt stays separate DLLs in the app folder, unmodified,
    so users can replace them (LGPL-3 section 4). The notices carry the LGPL text, where Qt's source is and the
@@ -96,7 +96,6 @@ not part of the installer's notices; `components.toml` records each licence and 
 
 | Component | Licence | Note |
 | --- | --- | --- |
-| ZOZO contact solver (our build) | Apache-2.0 | Carries its own Python and CUDA runtime (NVIDIA EULA, redistributable). We publish it as a separate download, under `zozo-*` release tags. |
 | Audio2Face-3D v3.0 | NVIDIA Open Model License | Optional, for lip sync. Commercial use allowed; the user accepts its terms first. |
 | Blender | GPL-3.0-or-later | Optional, for comp/export checks. |
 | Paused film-audio models (Qwen3-TTS, Humaneness VC, MeanVC, Stable Audio 3 SFX) | Apache-2.0 / CC-BY-4.0 / Stability Community | `hidden`: not offered in rc.1. Stable Audio needs `accept_licence`. |

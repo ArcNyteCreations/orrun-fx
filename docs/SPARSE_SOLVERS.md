@@ -44,8 +44,7 @@ the 4090 gate runs listed in each PR.
 | Gas / pyro (sparse 8³ tiles) | The tile **index** and its upkeep are dense: `tile_map` is one int per tile of the whole domain, rebuilt with a dense dilation and uploaded every step | Same plume: 4 m domain 112 ms a step, 100 m domain 232 ms (bookkeeping 55 ms, `binary_dilation` most of it). A 1 km domain at 10 cm needs a 7.8 GB map | Flat device map over the active tiles' box only (two-level VDB-style blocks on the host), dilation over active coordinates only | done (fixed Dec 13: the first two-level device lookup cost 29 %) |
 | SPH fluid | Every particle tests every collider every substep (`k_box_collide`, `k_hull_collide` loop over all) | 3,240 particles: 1 box 148 ms of fluid a frame, 100 boxes 246 ms, 400 boxes 450 ms, though no box is near the water | Collider BVH: each particle visits only colliders whose bounds it touches, in the same order (bit-identical) | done |
 | SPH fluid, settled pool | A still pool keeps full density/force passes | (follows particle count) | Not slept: pressure needs every neighbour. Later: frozen "calm" regions in the living town via view/influence activation (below) | later |
-| Cloth (Newton VBD) | Every garment, strap and hardware piece is solved every substep, hanging still or not | (follows particle count) | Per-object sleep: a still piece's particles become inactive (VBD treats them as fixed), wake on collider motion or contact | done |
-| Cloth (ZOZO, hero) | Runs in its own process, one solve for all cloth | n/a | Skip whole frames when every garment and collider is still; inside ZOZO only with our fork (zozo-fork), later | later |
+| Cloth | Every garment, strap and hardware piece is solved every substep, hanging still or not | (follows particle count) | Per-object sleep: a still piece's particles become inactive (held fixed), wake on collider motion or contact | done |
 | Metal sheets (own XPBD shell) | Every sheet every substep, dented and still or not | (follows vertex count) | Solver sleeps once every sheet is still; wakes when a collider comes near | done |
 | Hair and fur (fibre solver, one thread per fibre) | Every fibre every substep, hanging still or not | (follows fibre count) | Per-fibre sleep inside the kernel: a still fibre returns at once, wakes when its root or the body moves | done |
 | Field modeling | Already sparse: 8³ bricks touching the surface | n/a | Nothing to do now | n/a |
@@ -61,11 +60,11 @@ fold within 20 %).
 
 Gate (CPU, 8 welded plates at 3 cm, still): 4,363 ms a frame before, 0.1 ms asleep.
 
-## Cloth (VBD) sleeping
+## Cloth sleeping
 
-`solvers/cloth_vbd.py`. Each garment, strap or curtain whose particles have all moved slower than 2 mm/s for
+`solvers/cloth_scene.py`. Each garment, strap or curtain whose particles have all moved slower than 2 mm/s for
 0.5 s sleeps together with every piece whose bounds touch it (one island): its particles lose
-`ParticleFlags.ACTIVE`, which VBD treats as fixed, and their velocity is zeroed. A gas field in the scene or
+their active flag, so the solver holds them fixed, and their velocity is zeroed. A gas field in the scene or
 moving hardware of its own keeps a piece awake. Any collider that will reach the cloth within two frames
 (`moving_near`) wakes everything before the contact. When every piece sleeps and there is no hardware, the
 step returns after driving the mirrors, and `reaction_forces` gives the last result.
@@ -242,7 +241,7 @@ proxies are judged against full runs on real shots.
 | rigid | busy islands | freeze |
 | gas | one per domain | freeze, catch_up, proxy |
 | Water | one: one pressure solve (never the sea or a river) | freeze, catch_up |
-| VBD cloth | one per garment or strap (none while sewing) | freeze |
+| cloth | one per garment or strap (none while sewing) | freeze |
 | hair | one per hair object | freeze, catch_up |
 | characters | one per character | freeze, catch_up |
 
@@ -263,7 +262,7 @@ Tests: `tests/solvers/test_activity_policies.py` (each policy and region kind, f
 change).
 
 Next: the viewport feeding its views (Stage UI, off-by-default "Simulate only what's in view (preview)"),
-ZOZO frame skip, SPH particle chunks and a liquid proxy, and dormant chunks leaving VRAM with the compiled
+a liquid proxy, and dormant chunks leaving VRAM with the compiled
 core's streaming store.
 
 ## Order of work
@@ -272,9 +271,8 @@ core's streaming store.
 2. Rigid sleeping, incl. fracture, glue, joints (largest scenes are rubble).
 3. Gas sparse index (the only place where memory follows the domain size).
 4. SPH collider BVH and hash grid size.
-5. Hair per-fibre sleep, muscle frame skip, cloth VBD per-object sleep, metal sheets.
+5. Hair per-fibre sleep, muscle frame skip, cloth per-object sleep, metal sheets.
 6. Activity regions and view/influence activation (`core/activity.py`), first for rigid islands and gas
    blocks, then the rest; then streaming dormant regions out with the compiled core.
-7. ZOZO frame skipping; sleeping inside ZOZO only in our fork.
 
 Each step is its own PR with its own gate; nothing here is estimated in calendar time.

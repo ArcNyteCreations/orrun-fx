@@ -1,10 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""The hair's volume as a closed mesh with fixed topology, one set of points per frame (docs/HAIR.md, H7c-2).
-
-For cloth solvers that cannot take forces mid-frame (ZOZO runs whole frames and needs its colliders when its
-session is built), hair pushes back in two passes over the shot: pass 1 runs the cloth with the hair one way;
-the hair's hull is baked for every frame here; pass 2 reruns the cloth with that hull as one more animated
-collider.
+"""The hair's volume as a closed mesh with fixed topology (docs/HAIR.md): the shell cloth rests on (hair/cloth_contact.py).
 
 The hull is a star-shaped shell about ``centre`` (the head): an icosphere whose every vertex sits, along its
 direction, just outside the farthest fibre point within ``cone`` degrees of it, and never inside the body's own
@@ -65,23 +60,6 @@ class HairHull:
         return (centre + self.V * R[:, None]).astype(np.float32)
 
 
-def hull_centre(roots, body=None, body_pos=None, body_rot=None) -> tuple[np.ndarray, float]:
-    """(centre, body radius) of a groom's shell: the body's distance-field box centre (moved with the body when
-    ``body_pos``/``body_rot`` xyzw are given) or the roots' mean, and 98% of the nearest root's distance."""
-    roots = np.asarray(roots, np.float64).reshape(-1, 3)
-    if body is not None:
-        centre = np.asarray(body.origin, np.float64) + body.voxel * (np.asarray(body.values.shape) - 1) / 2.0
-        if body_pos is not None and body_rot is not None:
-            x, y, z, w = (float(c) for c in body_rot)
-            R = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)],
-                          [2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)],
-                          [2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)]])
-            centre = np.asarray(body_pos, np.float64) + R @ centre
-    else:
-        centre = roots.mean(0)
-    return centre, 0.98 * float(np.linalg.norm(roots - centre, axis=1).min())
-
-
 def roots_centre(roots) -> tuple[np.ndarray, float]:
     """(centre, floor radius) of a live shell from the roots alone: the sphere that fits them best (a scalp's,
     a furred body's), or their mean when they lie too flat to fit one. The body's own box centre is no guide: a
@@ -98,15 +76,3 @@ def roots_centre(roots) -> tuple[np.ndarray, float]:
         if np.isfinite(c).all() and np.linalg.norm(c - mean) < span:
             centre = c
     return centre, 0.98 * float(np.linalg.norm(R - centre, axis=1).min())
-
-
-def hair_hull(frames, centre, body_radius: float, subdiv: int = 3, cone: float = 12.0, pad: float = 2e-3,
-              smooth: int = 2):
-    """(triangles (F, 3) int32, [(t, points (V, 3) float32), ...]) for ``frames`` = [(t, fibre points (..., 3))].
-
-    ``body_radius``: the shell never goes inside this distance from ``centre`` (the scalp under thin hair);
-    ``pad``: kept outside the outermost fibre points (their radius plus the cloth's gap); ``smooth``: passes of
-    neighbour averaging on the radii (never pulled inside a fibre: the max with the raw radius is kept).
-    """
-    h = HairHull(subdiv, cone, pad, smooth)
-    return h.triangles, [(float(t), h.points(P, centre, body_radius)) for t, P in frames]

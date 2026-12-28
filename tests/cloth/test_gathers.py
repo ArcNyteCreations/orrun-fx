@@ -7,9 +7,7 @@ import pytest
 from orrunfx.cloth.pattern import build_garment
 from orrunfx.core.simulation import Simulation
 from orrunfx.scene.scene import Attachment, Garment, Panel, Scene, Seam
-from orrunfx.solvers import cloth_zozo as Z
 
-needs_zozo = pytest.mark.skipif(not Z.available()[0], reason="ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
 W = 0.3
 
 
@@ -31,12 +29,11 @@ def test_a_longer_edge_is_spread_evenly_along_the_shorter_one():
     assert np.allclose(b[:, 0], 2 * a[:, 0], atol=1e-9)
 
 
-@needs_zozo
-@pytest.mark.zozo
+@pytest.mark.usefixtures("vulkan")
 @pytest.mark.slow
+@pytest.mark.gpu  # minutes on a processor
 def test_a_ruffle_twice_as_wide_gathers_into_its_band():
     s = Scene()
-    s.settings.cloth_backend = "zozo"
     s.garments.append(ruffled(2.0))
     s.attachments += [Attachment("g", "band:1", "world"), Attachment("g", "band:3", "world")]
     sim = Simulation(s)
@@ -46,8 +43,24 @@ def test_a_ruffle_twice_as_wide_gathers_into_its_band():
         P = c.positions("g")
         gm = build_garment(s.garments[0].panels, s.garments[0].seams, s.garments[0].resolution)
         top = P[gm.seam_pairs[:, 1]]  # the ruffle's sewn edge
-        assert c.seam_gap("g") < 0.008
+        assert c.seam_gap("g") < 0.006
         assert np.ptp(top[:, 0]) == pytest.approx(W, abs=0.02)  # 60 cm of ruffle gathered into the 30 cm band
         assert P[:, 2].min() < 0.92 and np.isfinite(P).all()  # and it hangs below
+    finally:
+        sim.close()
+
+
+@pytest.mark.usefixtures("vulkan")
+@pytest.mark.slow
+@pytest.mark.gpu  # minutes on a processor
+def test_a_plain_seam_closes_all_the_way():
+    """The cloth beside a stitch does not hold the other side off by its thickness."""
+    s = Scene()
+    s.garments.append(ruffled(1.0))
+    s.attachments += [Attachment("g", "band:1", "world"), Attachment("g", "band:3", "world")]
+    sim = Simulation(s)
+    try:
+        sim.step(24)
+        assert sim.solvers["cloth"].seam_gap("g") < 0.0005
     finally:
         sim.close()

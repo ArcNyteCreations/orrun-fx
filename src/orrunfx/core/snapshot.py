@@ -11,6 +11,7 @@ import numpy as np
 
 from ..destruction.cuts import cuts_of, rubble
 from .commands import Engine
+from ..character.padding import together
 from . import character_view, cloth_view
 
 
@@ -116,7 +117,9 @@ def snapshot(engine: Engine, step_ms: float = 0.0, full: bool = False) -> Snapsh
         s.sheets = {sh.name: (m.positions(sh.name), m.triangles(sh.name)) for sh in m.sheets}
         s.sheet_v = {sh.name: m.core.velocities(sh.name) for sh in m.sheets if sh.tear > 0}
     s.characters = character_view.gather(engine)
-    s.cloth = cloth_view.gather(engine) | character_view.outfits(s.characters)
+    s.cloth = cloth_view.gather(engine)
+    together(engine.scene, s.characters, s.cloth)
+    s.cloth |= character_view.outfits(s.characters)
     if "hair" in sim.solvers:
         h = sim.solvers["hair"]
         s.hair = {name: h.segments(name) for name in h.solvers}

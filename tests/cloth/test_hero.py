@@ -130,23 +130,26 @@ def test_each_fabric_gets_its_own_material_index():
     assert not np.allclose(sb.albedo[back].mean(0), sb.albedo[~back].mean(0))
 
 
+@pytest.mark.usefixtures("vulkan")
 def test_hero_export_writes_the_shell_and_the_surfels(tmp_path):
-    pxr = pytest.importorskip("pxr")
+    pytest.importorskip("pxr")
+    from pxr import Usd, UsdGeom
+
     e, _, _ = tunic()
     e.start_recording()
     e.step(2)
     out = tmp_path / "hero.usda"
     e.export_cache(str(out), hero=True)
-    st = pxr.Usd.Stage.Open(str(out))
+    st = Usd.Stage.Open(str(out))
     hero = st.GetPrimAtPath("/World/tunic/hero")
     surf = st.GetPrimAtPath("/World/tunic/Surfels")
     assert hero.IsValid() and surf.IsValid()
-    pv = pxr.UsdGeom.PrimvarsAPI(hero).GetPrimvar("st")
+    pv = UsdGeom.PrimvarsAPI(hero).GetPrimvar("st")
     assert pv.GetInterpolation() == "vertex"
-    sp = pxr.UsdGeom.PrimvarsAPI(surf)
+    sp = UsdGeom.PrimvarsAPI(surf)
     assert sp.GetPrimvar("orrun:shell").GetInterpolation() == "vertex"
-    n = len(pxr.UsdGeom.Points(surf).GetPointsAttr().Get(2))
+    n = len(UsdGeom.Points(surf).GetPointsAttr().Get(2))
     assert n == len(sp.GetPrimvar("splatchar:albedo").Get()) == len(surf.GetAttribute("orientations").Get(2))
     plain = tmp_path / "plain.usda"
     e.export_cache(str(plain))
-    assert not pxr.Usd.Stage.Open(str(plain)).GetPrimAtPath("/World/tunic/hero").IsValid()
+    assert not Usd.Stage.Open(str(plain)).GetPrimAtPath("/World/tunic/hero").IsValid()

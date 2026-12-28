@@ -147,6 +147,23 @@ idle power state (P8, ~500 MHz) under our short Vulkan submits, logged with nvid
 (`unified_timing.py`); fix on the PCs: NVIDIA power management "Prefer maximum performance". Fewer, longer
 submits were tried and dropped (no clock gain; 8 syncs a frame let the tunic's torso through).
 
+Friction and sliding, 2026-12-26 (20 degree ramp of triangles, cotton strap, first quarter second): cloth was held to about
+0.2 m/s along a body by OGC's ball round each vertex; what is near is now kept apart by planes (`SolidCore.slide`), towards a
+body part of the gap that is left and along it freely. Friction read the push from the contact's depth, where a tenth of a
+micrometre is a vertex's whole weight: less than rounding a metre from the origin. At friction 0.2 the strap slid 4 mm at
+1 m height and 26 mm at 0 m; from the balance of forces it slides 46 and 49 mm (47 without air). The bodies' block is worked out
+once a Newton step, not in every PCG step.
+
+**Coarse level (2026-12-26).** Block-Jacobi PCG passes a push on from neighbour to neighbour, so 60 rounds left anything that has to start
+moving as a whole behind: a strap let go by a snap swung about a third as far as it should in the same time. Up to 48 nodes are
+spread along each piece of cloth, every vertex blended from the 4 nearest, and the preconditioner adds P (P^T A P)^-1 P^T r
+(`SolidCore.coarse`, `nt_co_*`). The small matrix is probed with the last Newton step's Hessian every 0.03 s and inverted on the CPU. Tip of a
+0.3 m strap after 4 frames of falling sideways: 156.0 mm settled (1500 rounds without), 156.8 at 30 rounds with it, 127.0 at 30 without.
+The solver now takes 30 rounds. Flesh does not use it yet.
+
+A solve that settles also shows what an unsettled one hid: a snap held its cloth point one gap away from a free metal piece but
+pulled the piece as if there were none, and the two climbed together. The strap used to stand under them like a rod.
+
 Not in this PR: A4 (strap dent on tissue) needs the flesh solver (breast-tissue work); hardware moved by keys is
 refused with a reason and VBD takes it. Newton's VBD formulas are credited in the shader header (Apache-2.0);
 Newton itself is already a Python dependency (pyproject, docs/COMPONENTS.md "already inside"), so no new

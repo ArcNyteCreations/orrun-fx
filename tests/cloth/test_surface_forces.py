@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Forces from another solver on the cloth surface (hair pushing a hood): VBD takes them, ZOZO refuses."""
+"""Forces from another solver on the cloth surface (hair pushing a hood)."""
 
 import numpy as np
 import pytest
@@ -10,15 +10,15 @@ from orrunfx.scene.scene import Attachment, Garment, Panel, Scene
 SQ = [(0.0, 0.0), (0.2, 0.0), (0.2, 0.2), (0.0, 0.2)]
 
 
-def hung(backend="vbd"):
+def hung():
     s = Scene()
-    s.settings.cloth_backend = backend
     s.garments.append(Garment("g", [Panel("p", SQ, position=(0, 0, 1.0), rotation=(90, 0, 0))], [], resolution=0.02))
     s.attachments += [Attachment("g", "p:2", "world")]  # hung by its top edge
     return s
 
 
-def test_vbd_surface_forces_push_the_cloth_and_clear():
+@pytest.mark.usefixtures("vulkan")
+def test_surface_forces_push_the_cloth_and_clear():
     sim = Simulation(hung())
     try:
         c = sim.solvers["cloth"]
@@ -36,11 +36,3 @@ def test_vbd_surface_forces_push_the_cloth_and_clear():
             c.set_surface_forces("hair", np.zeros((n + 1, 3)))
     finally:
         sim.close()
-
-
-def test_zozo_refuses_surface_forces():
-    from orrunfx.solvers.cloth_zozo import ZozoClothSolver
-
-    ZozoClothSolver.set_surface_forces(None, "hair", None)  # clearing is fine
-    with pytest.raises(NotImplementedError, match="bake that solver first"):
-        ZozoClothSolver.set_surface_forces(None, "hair", np.zeros((3, 3)))

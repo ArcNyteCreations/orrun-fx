@@ -28,8 +28,7 @@ from orrunfx.cloud.ci_doctor import GitHub
 LINUX, WINDOWS = "ubuntu-latest / Python 3.13", "windows-latest / Python 3.13"  # the required checks over the parts
 SYSTEMS = {"linux": LINUX, "windows": WINDOWS}
 # jobs that do the same on a PR and in the queue: output of the plan job that starts them -> the job's name
-WHOLE_JOBS = {"zozo": "ZOZO cloth backend (CPU)", "blender": "Blender render (bpy)",
-              "native": "Compiled core (Rust checks and fuzz)"}
+WHOLE_JOBS = {"blender": "Blender render (bpy)", "native": "Compiled core (Rust checks and fuzz)"}
 INSTALLER = "build, install and self-test"
 
 

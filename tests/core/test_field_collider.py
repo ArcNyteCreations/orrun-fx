@@ -204,17 +204,12 @@ def test_smoke_stays_out_of_a_field_part_and_is_held_under_it():
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("backend", ["vbd", "unified"])
-def test_cloth_drapes_over_a_field_ball(backend):
+@pytest.mark.usefixtures("vulkan")
+def test_cloth_drapes_over_a_field_ball():
     """A sheet dropped on a field ball (cloth reads the field, no mesh) drapes over it: no vertex inside the
-    ball by more than half the skin, the middle resting on top. VBD pushes points out after each substep; the
-    unified solver reads the ball's bricks inside its contact solve."""
-    from orrunfx.solvers import cloth_unified
-
-    if backend == "unified" and not cloth_unified.available()[0]:
-        pytest.skip(cloth_unified.available()[1])
+    ball by more than half the skin, the middle resting on top. The solver reads
+    the ball's bricks inside its contact solve."""
     e = Engine()
-    e.scene.settings.cloth_backend = "vbd" if backend == "vbd" else "auto"
     e.create_node("field_sphere", "ball", {"radius": 0.12, "center": [0.0, 0.0, 0.3]})
     e.field_collider("ball", thickness=SKIN, cell=0.004)
     e.scene.garments.append(Garment("sheet", [Panel("p", [(-0.25, -0.25), (0.25, -0.25), (0.25, 0.25), (-0.25, 0.25)],
@@ -223,7 +218,6 @@ def test_cloth_drapes_over_a_field_ball(backend):
     e._invalidate()
     e.step(18)
     cloth = e.sim.solvers["cloth"]
-    assert cloth.backend == backend
     x = cloth.positions("sheet").astype(np.float64)
     assert exact(e.field("ball"), x).min() > -0.5 * SKIN
     mid = x[np.linalg.norm(x[:, :2], axis=1) < 0.05]

@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from .model import S_BOX, S_CAPSULE, S_PLANE, S_SPHERE, quat_matrix, quat_mul
+from .model import S_BOX, S_CAPSULE, S_GRID, S_PLANE, S_SPHERE, quat_matrix, quat_mul
 
 
 def skew(r: np.ndarray) -> np.ndarray:
@@ -87,8 +87,28 @@ def box_samples(centre, half, local_q=None) -> np.ndarray:
     return np.asarray(centre, float) + (s * np.asarray(half, float)) @ R.T
 
 
-def static_distance(shape: np.ndarray, p: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """Signed distance and outward normal of points ``p`` (k, 3) to one static analytic collider."""
+def grid_distance(g: np.ndarray, local: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Signed distance and outward normal to a mesh from its grid (model.distance_grid), as solid.slang ``grid_sdf`` reads it."""
+    lo, cell, m = g[:3].astype(float), float(g[3]), g[4:7].astype(int)
+    d = g[8:8 + int(np.prod(m))].reshape(m).astype(float)
+    at = np.clip(local, lo, lo + cell * (m - 1))
+    u = (at - lo) / cell
+    i = np.clip(np.floor(u).astype(int), 0, m - 2)
+    t = u - i
+    c = np.stack([d[i[:, 0] + a, i[:, 1] + b, i[:, 2] + e] for a in (0, 1) for b in (0, 1) for e in (0, 1)], 1).reshape(-1, 2, 2, 2)
+    w = np.stack([1.0 - t, t], 2)
+    slope = np.array([-1.0, 1.0])
+    dist = np.einsum("nabc,na,nb,nc->n", c, w[:, 0], w[:, 1], w[:, 2])
+    n = np.stack([np.einsum("nabc,a,nb,nc->n", c, slope, w[:, 1], w[:, 2]), np.einsum("nabc,na,b,nc->n", c, w[:, 0], slope, w[:, 2]),
+                  np.einsum("nabc,na,nb,c->n", c, w[:, 0], w[:, 1], slope)], 1)
+    n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+    past = local - at
+    n += past / cell
+    return dist + np.linalg.norm(past, axis=1), n / np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
+
+
+def static_distance(shape: np.ndarray, p: np.ndarray, grids: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
+    """Signed distance and outward normal of points ``p`` (k, 3) to one static collider. ``grids``: the meshes' (SolidModel.grids)."""
     kind = int(shape[0])
     c, R = shape[1:4].astype(float), quat_matrix(shape[4:8])
     local = (p - c) @ R
@@ -118,6 +138,9 @@ def static_distance(shape: np.ndarray, p: np.ndarray) -> tuple[np.ndarray, np.nd
             n[i, ax[i]] = np.sign(local[i, ax[i]]) or 1.0
         n /= np.maximum(np.linalg.norm(n, axis=1), 1e-12)[:, None]
         return d, n @ R.T
+    if kind == S_GRID and grids is not None:
+        d, n = grid_distance(grids[16 * int(shape[20]):], local)
+        return d, n @ R.T
     return np.full(len(p), np.inf), np.zeros_like(p)
 
 
@@ -128,7 +151,8 @@ class RigidSet:
     FRICTION = 0.5
     contact_radius = 0.002  # the cloth's contact distance (set from the solid model) [m]
 
-    def __init__(self, bodies: list[Body], gravity, statics: np.ndarray):
+    def __init__(self, bodies: list[Body], gravity, statics: np.ndarray, grids: np.ndarray | None = None):
+        self.grids = grids
         self.bodies = bodies
         self.gravity = np.asarray(gravity, float)
         self.statics = np.asarray(statics, np.float32).reshape(-1, statics.shape[-1] if statics.size else 1)
@@ -225,7 +249,7 @@ class RigidSet:
             touching = False
             p = pts0 + d6[:3] + np.cross(d6[3:], r0)
             for s_i, sh in enumerate(self.statics):
-                dist, n = static_distance(sh, p)
+                dist, n = static_distance(sh, p, self.grids)
                 for i in np.nonzero(dist < self.CONTACT_GAP)[0]:
                     touching = True
                     J = Js[i]
@@ -272,16 +296,29 @@ class RideSet:
         self.local = np.array(local, np.float32).reshape(-1, 3)
         self.starts = np.concatenate([[0], np.cumsum(self.counts)[:-1]]) if self.counts else np.zeros(0)
         self.sewn = np.zeros(len(self.index), bool)  # held by a garment with seams: weightless while it is sewn
-        self.meet_mesh = True  # the surface samples collide with the body mesh (solid.slang RB_MESH)
         self.reset()
 
     def reset(self) -> None:
-        """No history: the next substep's first guess is free flight, and no contact push is owed."""
+        """No history: the next substep's first guess is free flight, and no spring pulls yet."""
         n = len(self.index)
         self.rate = np.zeros((n, 6))  # the last substep's acceleration of the centre and turn
+        self.rate_before = np.zeros((n, 6))  # and the one before it
         self.have_rate = np.zeros(n)
-        self.push = np.zeros((n, 6))  # the cloth's contact force and torque in the last substep
+        self.push = np.zeros((n, 6))  # the springs' force and torque in the last substep
         self.push_k = np.zeros((n, 21))  # and its stiffness
+
+    def kept(self) -> tuple:
+        """What the next substep reads of the ones before it."""
+        return self.rate, self.rate_before, self.have_rate, self.push, self.push_k
+
+    def _carried(self, r: int) -> np.ndarray:
+        """What of the last acceleration to expect again: the part the substep before it had too, as in a fall, a swing or a
+        steady pull. A knock (a prong caught by its hole) is not carried on: expected again, it is answered by a bigger one
+        the other way, until the piece jumps out."""
+        acc, was = self.rate[r].copy(), self.rate_before[r]
+        for part in (slice(0, 3), slice(3, 6)):
+            acc[part] *= np.clip(float(acc[part] @ was[part]) / max(float(acc[part] @ acc[part]), 1e-30), 0.0, 1.0)
+        return acc
 
     def begin(self, h: float, gravity: np.ndarray, sewing: bool = False) -> np.ndarray:
         """The pieces' rows for this substep (solid.slang RB_*). ``xp``/``qp`` become where the cloth's contact sees the
@@ -290,7 +327,7 @@ class RideSet:
         for r, k in enumerate(self.index):
             b = self.bodies[k]
             g = np.zeros(3) if sewing and self.sewn[r] else gravity
-            acc = self.rate[r] if self.have_rate[r] else np.concatenate([g, np.zeros(3)])
+            acc = self._carried(r) if self.have_rate[r] else np.concatenate([g, np.zeros(3)])
             c = b.centre()
 
             def turned(w, q=b.q):
@@ -310,11 +347,11 @@ class RideSet:
             row[36:45] = (Ry @ b.inertia @ Ry.T / (h * h)).ravel()
             row[45:51], row[51:72] = self.push[r], self.push_k[r]
             row[72], row[73] = self.starts[r], self.counts[r]
-            row[126] = float(self.meet_mesh)
         return rows
 
-    def end(self, h: float, rows: np.ndarray, loads: dict[int, tuple], radius: float) -> None:
-        """The solved poses and velocities, and the cloth's contact push for the next substep."""
+    def end(self, h: float, rows: np.ndarray, springs=()) -> None:
+        """The solved poses and velocities, and the pull for the next substep of springy ``springs``: (body, body-frame
+        point, cloth point now, stiffness, further pull)."""
         for r, k in enumerate(self.index):
             b = self.bodies[k]
             c = rows[r, 21:24].astype(float)
@@ -322,20 +359,17 @@ class RideSet:
             q /= np.linalg.norm(q)
             v = (c - rows[r, 0:3].astype(float)) / h
             w = rotvec_of(quat_mul(q, np.array([-b.q[0], -b.q[1], -b.q[2], b.q[3]]))) / h
+            self.rate_before[r] = self.rate[r]
             self.rate[r] = np.concatenate([v - b.v, w - b.w]) / h
             self.have_rate[r] = 1.0
-            seen = b.centre(b.xp, b.qp)  # the loads act about the centre as the contact saw it
+            seen = b.centre(b.xp, b.qp)  # the springs act about the centre as it was foreseen
             b.x, b.q, b.v, b.w = c - quat_matrix(q) @ b.com, q, v, w
-            self.push[r], self.push_k[r] = 0.0, 0.0
-            load = loads.get(k)
-            if load is None:
-                continue
-            f, t, pts, fs = load
-            self.push[r] = np.concatenate([f, t])
+            self.push[r] = 0.0
             K = np.zeros((6, 6))
-            for pt, fi in zip(pts, fs, strict=True):
-                mag = float(np.linalg.norm(fi))
-                if mag > 0.0:
-                    J = (fi / mag) @ np.hstack([np.eye(3), -skew(pt - seen)])
-                    K += (mag / radius) * np.outer(J, J)
+            for kk, local, xc, stiff, more in springs:
+                if kk == k:
+                    pt = b.xp + quat_matrix(b.qp) @ local
+                    J = np.hstack([np.eye(3), -skew(pt - seen)])
+                    self.push[r] += J.T @ (stiff * (xc - pt) + more)
+                    K += stiff * J.T @ J
             self.push_k[r] = sym21(K)

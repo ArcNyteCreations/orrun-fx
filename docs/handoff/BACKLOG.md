@@ -37,7 +37,6 @@ cost or risk, P3 = polish.
 | B8 | P2 | A short expression such as `'ab'*300000000` or nested `**` freezes or OOMs the app. It can come from a scene file or an agent call. | SEC-10 | core/animation.py:289 | yes (repro: >30 s hang) |
 | B9 | P2 | Agent-reachable save, export, bake and record commands write to any path. Fix: allowed roots for writes. | SEC-11 | core/commands.py:2371 | no |
 | B10 | P2 | The Rust frame cache and node cache readers allocate whatever size the header says. | SEC-14/22 | native cache.rs | no |
-| B11 | P1 | ZOZO install takes "latest" with no sha256, falls back to upstream, and writes its marker non-atomically. | SEC-5, PRI-4 | solvers/cloth_zozo.py:1400 | no |
 | B12 | P1 | Component setup runs unpinned `requirements.txt` from Hub repos at `main` and installs torch unpinned. | SEC-4/21, PRI-11 | components/python_tool.py:103 | no |
 | B13 | P2 | The components drift test misses downloads: realimpact, the runner tarball in runpod.py, and the MHR assets. The pin test skips instead of failing. | PRI-3/16 | tests/components/test_drift.py:29 | no |
 | B14 | P2 | The pod bootstrap fetches the actions runner "latest" with no hash check. | SEC-17 | runpod.py:79 | yes (code) |
@@ -66,7 +65,7 @@ cost or risk, P3 = polish.
 | B37 | P2 | No lockfile (uv.lock / pylock.toml); dependencies have floors only. | PRAC-1, SEC-20 | pyproject.toml | yes |
 | B38 | P2 | Actions are pinned by tag, not SHA. No Dependabot, no CODEOWNERS. | PRAC-2, SEC-8/13 | workflows | yes |
 | B39 | P2 | No cargo test, clippy or fuzz targets for the Rust readers. | PRAC-5 | native/ | no |
-| B40 | P3 | No SBOM or attestations for the installer and the ZOZO release. | PRAC-3, SEC-7 | | no |
+| B40 | P3 | No SBOM or attestations for the installer. | PRAC-3, SEC-7 | | no |
 | B41 | P3 | No type checker or ruff on the main package. | PRAC-4 | | no |
 | B42 | P3 | No CPU-vs-CUDA tolerance helper. | PRAC-7 | tests | no |
 | B43 | P3 | main_window.py is 5,943 lines with dead Classic branches. commands.py is 2,471 lines. | ARCH-3/13 | | no |

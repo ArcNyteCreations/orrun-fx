@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The unified solid solver (orrunfx/solid, docs/plans/unified-solid-solver.md): cloth, tet soft tissue and stiff
-// constraints in one vertex block descent (VBD, Chen et al. 2024), hard constraints and pins by the augmented
-// Lagrangian of AVBD (Giles et al. 2025), contact by offset geometry with per-vertex conservative bounds (OGC,
+// constraints in one implicit solve (Newton steps, each by preconditioned conjugate gradients), hard constraints and pins by
+// the augmented Lagrangian of AVBD (Giles et al. 2025), contact by offset geometry with per-vertex conservative bounds (OGC,
 // Chen et al. 2025). Membrane, bending, tet and contact energies follow Newton's VBD kernels
 // (newton/_src/solvers/vbd/particle_vbd_kernels.py, Apache-2.0, NVIDIA): same formulas, rewritten in Slang.
 //
 // One substep: sd_begin (inertia target, initial guess), sd_detect + sd_detect_edges + sd_sort (contact lists and
-// bounds), then per iteration one sd_solve dispatch per colour (every energy of a vertex fused into that one
-// dispatch, then the vertex is truncated to its bound), sd_cheb (Chebyshev), sd_duals (AVBD); sd_end (velocity,
+// bounds), then the Newton steps (nt_*: every energy of a vertex fused into one dispatch, each vertex's move truncated to
+// its bound) with sd_duals (AVBD) after each; sd_end (velocity,
 // coupling impulses). Rigid pieces: host side, orrunfx/solid/rigid.py. Every kernel reaches the model through one pointer
 // (push constants hold scalars and addresses only, so a recorded frame replays with simkit.vkreplay).
 import bvh;
@@ -27,6 +27,7 @@ static const int S_PLANE = 0;
 static const int S_BOX = 1;
 static const int S_SPHERE = 2;
 static const int S_CAPSULE = 3;
+static const int S_GRID = 5;    // a modeled piece: 20 = where its distance grid starts in shape_grid, in 16 floats
 static const int S_FIELD = 4;   // a field part (FS4, part_sdf): size = own-frame lo, 19..21 hi, 22 brick store, 23 skin
 static const int SHAPE = 24;   // floats per shape: type, pos 3, quat 4 (xyzw), size 3, vel 3, angvel 3, mu, body, piece, pad 4
                                // (piece: 0 = not a rigid piece's, 1 = a loose piece's, 2 + b = the one of rb row b)
@@ -40,7 +41,7 @@ struct Solid
     float* vprev;      // velocities one substep ago (adaptive initial guess)
     float* y;          // inertia target
     float* xd;         // positions at the last contact detection (centre of each vertex's bound)
-    float* xc1;        // Chebyshev: positions one and two iterations ago
+    float* xc1;        // sd_part: each vertex's carried move, and what it has to give
     float* xc2;
     float* mass;       // per vertex; 0 = kinematic (follows kin_a -> kin_b)
     float* fext;       // outside forces per vertex [N] (coupling, surface forces)
@@ -52,9 +53,11 @@ struct Solid
     int* vadj_kind;    // kind << 2 | corner
     int* tri;          // 3 per triangle
     float* tri_p;      // 8 per triangle: Dm^-1 (4), area, mu, lambda, damping
+    float* tri_lock;   // 2 per triangle: the most it stretches in any direction (1 = its own size), and how hard it stops there [N/m] (0: never)
     int* hinge;        // 4 per hinge: opposite 0, opposite 1, edge start, edge end
     float* hinge_p;    // 4 per hinge: rest angle, rest length, stiffness, damping
-    float* hinge_q;    // 6 per hinge: quadratic bending (Bergou 2006) cot weights K (4, hinge order), c = D / (A0 + A1), beta [s]
+    float* hinge_q;    // 6 per hinge: quadratic bending (Bergou 2006) cot weights K (4, hinge order), c = D / (A0 + A1), beta [s];
+                       // with c = 0 the first two are buckling: the share of the stiffness lost past an angle, and that angle
     int* tet;          // 4 per tet
     float* tet_p;      // 13 per tet: Dm^-1 (9, row major), rest volume, mu, lambda, damping
     float* tet_f;      // 8 per tet: rest fibre direction (3), active stiffness [Pa], fully shortened stretch, passive
@@ -62,16 +65,23 @@ struct Solid
     float* act;        // per muscle: activation 0..1
     float* swell;      // per muscle: how much larger its pieces want to be, a share of their volume
     float* rest;       // rest positions (used only with rest_min > 0)
+    int* mate;         // MATES per vertex: the points it is sewn to, -1 past the last
     int* spring;       // 2 per spring
     float* spring_p;   // 4 per spring: rest, stiffness, damping, hard (1 = AVBD constraint)
     float* spring_d;   // 2 per spring: lambda, rho (AVBD)
     int* pin_of;       // per vertex: its pin, -1 none, -2 - b = held by rigid piece b (it moves with it, no pin)
     float* pin_p;      // 8 per pin: target (3), stiffness (0 = hard), pad 4
     float* pin_d;      // 4 per pin: lambda (3), rho
-    int* colour;       // vertex ids, colour by colour
-    float* shape;      // SHAPE floats per analytic collider
+    float* shape;      // SHAPE floats per analytic collider: as they are now, then all of them at the start of the Newton step, then
+                       // where the host put them (only the shapes of a piece solved with the cloth move in between: nt_ride_shapes)
+    float* touch;      // TOUCH floats per vertex: what the cloth's contact with ridden pieces is at this Newton step (touched)
+    float* shape_grid; // the modeled pieces' distance grids (S_GRID)
     Mesh* cmesh;       // collider triangle mesh (bodies, characters, hair volumes); null-safe through n_cmesh
     float* cmesh_vel;  // its vertex velocities, float3 packed
+    float* cmesh_fric; // its friction per vertex, below 0 = cmesh_mu
+    float* fric;       // per vertex: the share of the bodies' friction that counts (colliders)
+    float* body_h;     // 9 per vertex: the block of its pin and the bodies at this Newton step
+    float* body_way;   // 4 per vertex: away from the nearest body surface (unit; 0 = none near), and how far it may close in
     Mesh* smesh;       // the solid's own triangles over x (self and layer contact)
     int* edge;         // 2 per edge (unique triangle edges)
     int* vedge_ptr;    // vertex -> edges CSR
@@ -88,8 +98,11 @@ struct Solid
     int64_t* grid_imp; // impulse given to the grid, 3 per node (fixed point)
     int64_t* react_fx; // 6 per shape, fixed point accumulators
     int64_t* cmesh_imp; // 3 per collider-mesh vertex: impulse the solid gave the body there (fixed point)
-    float* stat;       // 8 floats of diagnostics (max stretch etc., host reads)
+    uint* stat;        // 8: the most contacts one vertex, triangle or edge had to list (the host makes longer lists)
+    float* rad;        // 3 per vertex: how far it keeps from everything else [m], from its own sheet [m], and which sheet it is
     float* drag;       // per vertex: linear drag [N s/m] towards the air (the coupled grid's velocity, else still air)
+    float* air;        // 8 per vertex: the air's velocity there, how much of `drag` is a sheet's in that air (a sheet slices
+                       // through air edge-on, so only a tenth of that part acts along it), what sd_air gives back [N], pad
     float* nr;         // Newton-PCG (global solve): residual, preconditioned residual, direction, A p, step
     float* nz;
     float* np;
@@ -105,6 +118,14 @@ struct Solid
     BrickArrays* bricks; // the parts' brick stores (simkit/bricks.py SimBricks)
     float* ride;       // RIDE floats per rider: a point fixed on a rigid piece (a held vertex, or a sample of its surface)
     float* rb;         // RB floats per rigid piece solved with the cloth
+    int* co_vi;        // the coarse level (nt_co_*): 4 nodes per vertex, -1 none
+    float* co_vw;      // and their weights, summing to 1
+    int* co_ptr;       // node -> its entries in co_list
+    int* co_list;      // 4 * vertex + slot
+    float* co_inv;     // the inverse of the coarse matrix, 3 rows and columns per node
+    float* co_r;       // 3 per node
+    float* co_z;
+    float* co_c;       // the coarse matrix, column by column (nt_co_sum iter >= 0)
     int n;             // vertices
     int n_tri;
     int n_edge;
@@ -118,7 +139,9 @@ struct Solid
     int carry;         // 1 = contact is found where the bones carry each vertex this substep (kin_a -> kin_b, free ones too)
     int lists;         // contacts kept per vertex / triangle / edge
     int n_ride;        // rigid pieces solved with the cloth (0 = none)
+    int planes;        // 1 = what is near is kept apart by planes, so it may slide (free_way); 0 = by OGC's ball
     int n_rpt;         // their riders, sorted by piece
+    int n_coarse;      // nodes of the coarse level (0: none)
     float gx;          // gravity
     float gy;
     float gz;
@@ -127,7 +150,7 @@ struct Solid
     float oy;
     float oz;
     float grid_dx;     // 0 = no coupling grid
-    float radius;      // contact distance (offset): half the cloth thickness, both sides
+    float radius;      // the largest contact distance in `rad`, for the searches
     float query;       // extra detection distance beyond radius
     float contact_k;   // contact stiffness [N/m]
     float contact_kd;  // contact damping
@@ -135,7 +158,6 @@ struct Solid
     float eps_u;       // friction smoothing displacement [m]
     float gamma;       // OGC bound fraction (0.45)
     float grid_drag;   // drag rate [1/s]: force = grid_drag * m * (u - v)
-    float cheb_rho;    // Chebyshev spectral radius estimate (0 = off; the host sets omega per iteration)
     float avbd_beta;   // penalty ramp
     float avbd_alpha;  // dual carry-over between substeps
     float avbd_gamma;  // penalty carry-over between substeps
@@ -144,6 +166,9 @@ struct Solid
     float gx_scale;    // fixed-point scale of the grid impulses
     float rest_min;    // self contact skips pairs closer than this at rest (neighbours on one patch of skin); 0 = none
     float cmesh_mu;    // friction against the collider mesh
+    int cmesh_glides;  // 1 = its points move on with every substep (sd_body_on)
+    float cmesh_fast;  // the fastest any point of the collider mesh moves [m/s]
+    float rest_flat;   // 1 = `rest` is the flat cut: what lies closer in it than it may come is no contact (rest_joined)
 };
 
 float3 gravity(Solid* s) { return float3(s.gx, s.gy, s.gz); }
@@ -155,10 +180,10 @@ struct Push
     Solid* s;
     float h;
     int sub;     // substep index in the call (row of s.sub)
-    int off;     // first row of this colour in s.colour (sd_solve), or first thread
+    int off;     // first thread
     int count;   // threads of this dispatch
-    int iter;    // iteration index (Chebyshev weights)
-    float omega; // Chebyshev weight of this iteration (1 = plain)
+    int iter;    // iteration index, or which part of its work a kernel does
+    float omega; // how much of the Newton step a trial takes
 };
 
 [[vk::push_constant]] ConstantBuffer<Push> pc;
@@ -179,11 +204,38 @@ float3 qrot(float4 q, float3 v)
 }
 float3 qrot_inv(float4 q, float3 v) { return qrot(float4(-q.xyz, q.w), v); }
 
+// friction against the collider mesh at its vertex v
+float body_mu(Solid* s, int v) { return s.cmesh_fric[v] >= 0.0 ? s.cmesh_fric[v] : s.cmesh_mu; }
 float3 cpt(Mesh* m, int i) { return float3(m.points[3 * i], m.points[3 * i + 1], m.points[3 * i + 2]); }
+// how far a vertex keeps from bodies, and two from each other: what a garment keeps from others does not hold it off itself
+float keeps(Solid* s, int v) { return s.rad[3 * v]; }
+float between(Solid* s, int a, int b)
+{
+    int own = s.rad[3 * a + 2] == s.rad[3 * b + 2] ? 1 : 0;
+    return s.rad[3 * a + own] + s.rad[3 * b + own];
+}
 bool is_free(Solid* s, int v) { return s.mass[v] > 0.0; }
+static const int LET_GO = -1024; // added to pin_of when the piece lets the vertex go: free, but clear of the piece only later
+bool held(Solid* s, int v) { return s.pin_of[v] < -1 && s.pin_of[v] > LET_GO; }
 
 // ------------------------------------------------------------------------------------------------------------
 // energies: each returns the force on corner `o` and its 3x3 Hessian block (SPD-projected)
+
+// Cloth that gives freely and then locks, as linked rings do: past `lock` its longest direction is held by a stiff spring.
+// `v` is that direction in the cloth, `u` in space, T the pull [N/m]. Energy per area 0.5 k (l - lock)^2.
+bool locked(float* q, float3 f0, float3 f1, out float2 v, out float3 u, out float l, out float T)
+{
+    v = float2(1.0, 0.0); u = float3(0.0); l = 1.0; T = 0.0;
+    if (q[1] <= 0.0) return false;
+    float a = dot(f0, f0), b = dot(f0, f1), c = dot(f1, f1);
+    float half = 0.5 * (a - c), root = sqrt(half * half + b * b);
+    l = sqrt(max(0.5 * (a + c) + root, 1e-20));
+    if (l <= q[0]) return false;
+    if (root > 1e-12) v = normalize(half >= 0.0 ? float2(half + root, b) : float2(b, root - half));
+    u = (v.x * f0 + v.y * f1) / l;
+    T = q[1] * (l - q[0]);
+    return true;
+}
 
 void membrane(Solid* s, int t, int o, float h, inout float3 f, inout float3x3 H)
 {
@@ -215,6 +267,15 @@ void membrane(Solid* s, int t, int o, float h, inout float3 f, inout float3x3 H)
     float3 dJ = g0 * d0 + g1 * d1;
     float3 w = f1 * d0 - f0 * d1;
     float3x3 hess = eye3(mu * (d0 * d0 + d1 * d1) + r * dot(w, w)) + c1 * outer(dJ, dJ) - r * outer(w, w);
+    float2 lv;
+    float3 lu;
+    float ll, lT;
+    if (locked(s.tri_lock + 2 * t, f0, f1, lv, lu, ll, lT))
+    {
+        float d = lv.x * d0 + lv.y * d1;
+        force -= lT * d * lu;
+        hess = hess + d * d * (s.tri_lock[2 * t + 1] * outer(lu, lu) + lT / ll * (eye3(1.0) - outer(lu, lu)));
+    }
     if (damp > 0.0)
     {
         float idt = 1.0 / h;
@@ -253,6 +314,20 @@ float hinge_angle(float3 x0, float3 x1, float3 x2, float3 x3, out bool ok)
     return atan2(dot(cross(a, b), e / el), dot(a, b));
 }
 
+// a fold of angle `d` from rest: stiffness k, less the share q[0] of it past the angle q[1] (buckling; 0: none).
+// Returns the moment; k becomes the stiffness it bends on with, e the energy
+float fold_moment(float* q, float d, inout float k, out float e)
+{
+    float past = abs(d) - q[1];
+    e = 0.5 * k * d * d;
+    float m = k * d;
+    if (q[0] <= 0.0 || past <= 0.0) return m;
+    e -= 0.5 * k * q[0] * past * past;
+    m -= k * q[0] * past * sign(d);
+    k *= 1.0 - q[0];
+    return m;
+}
+
 void bending(Solid* s, int b, int o, float h, inout float3 f, inout float3x3 H)
 {
     int i0 = s.hinge[4 * b], i1 = s.hinge[4 * b + 1], i2 = s.hinge[4 * b + 2], i3 = s.hinge[4 * b + 3];
@@ -286,7 +361,8 @@ void bending(Solid* s, int b, int o, float h, inout float3 f, inout float3x3 H)
     float3x3 dn2 = (o == 1 || hingev) ? dnhat(n2l, bb, r2) : eye3(0.0);
     float3 dth = dtheta(a, bb, eh, dn1, dn2, sn, cs);
     float k = p[2] * p[1];
-    float dE = k * (th - p[0]);
+    float en;
+    float dE = fold_moment(qk, th - p[0], k, en);
     float3x3 go = outer(dth, dth);
     f += -dE * dth;
     H = H + k * go;
@@ -444,8 +520,20 @@ void pin(Solid* s, int v, inout float3 f, inout float3x3 H)
 // ------------------------------------------------------------------------------------------------------------
 // contact (offset geometry: distance to the closest feature, energy within `radius`)
 
+// Gone into a body's skin (g_skin set, d below 0): a plain spring back out to where contact begins, no harder than IN_MOST of the radius
+// would ask for. A body may start with cloth centimetres inside it (an arm pressed to the chest), which the wall would shoot out.
+// Metal keeps the wall all the way in: through a thin frame a softer push lets a belt's hole slip.
+static const float IN_MOST = 1.5;
+static bool g_skin = false;
+
 void contact_norm(float d, float r, float k, out float dE, out float d2E)
 {
+    if (g_skin && d < 0.0)
+    {
+        dE = -k * min(r - d, IN_MOST * r);
+        d2E = k;
+        return;
+    }
     float tau = 0.5 * r;
     float dmin = min(1.0e-5, 0.5 * tau);
     if (d < tau && d > dmin)
@@ -478,6 +566,13 @@ void friction(float mu, float fn, float3 n, float3 du, float eps, inout float3 f
     H = H + mu * fn * g * (eye3(1.0) - outer(n, n));
 }
 
+// While a vertex meets the bodies (colliders) friction is gathered by itself: g_ff, g_fh, and the push it was read from.
+static bool g_apart = false;
+static float g_w = 1.0, g_fn = 0.0;
+static float3 g_ff;
+static float3x3 g_fh;
+static float3x3 g_hd;  // accum: what pin and bodies add to the block
+
 // contact on a vertex: `bw` its barycentric weight in the pair (1 for the point side), `n` points away from the
 // other side, `d` the distance, `du` the relative motion of this vertex's side over the substep
 void contact_term(Solid* s, float d, float3 n, float bw, float3 du, float r, float mu, inout float3 f, inout float3x3 H)
@@ -495,7 +590,16 @@ void contact_term(Solid* s, float d, float3 n, float bw, float3 du, float r, flo
     }
     float fn = -dE * bw;
     float fsc = s.sub[4 * pc.sub + 2];
-    friction(mu * fsc, fn, n, du, s.eps_u, f, H);
+    if (g_apart)
+    {
+        g_fn += g_w * fn;
+        float3 ff = float3(0.0);
+        float3x3 fh = eye3(0.0);
+        friction(mu * fsc, fn, n, du, s.eps_u, ff, fh);
+        g_ff += g_w * ff;
+        g_fh = g_fh + g_w * fh;
+    }
+    else friction(mu * fsc, fn, n, du, s.eps_u, f, H);
 }
 
 // A field part (S_FIELD row): its signed distance (minus its skin) and outward normal from its bricks, inside the
@@ -523,11 +627,11 @@ void part_contact(Solid* s, int v, float3 x, float3 dx, inout float3 f, inout fl
         float* sh = s.part + SHAPE * k;
         float3 n;
         float d = part_sdf(s, sh, x, n);
-        if (d < s.radius) contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu, f, H);
+        if (d < keeps(s, v)) contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, keeps(s, v), sh[17] >= 0.0 ? sh[17] : s.mu, f, H);
     }
 }
 
-float part_contact_energy(Solid* s, float3 x, float3 dx, float h)
+float part_contact_energy(Solid* s, int v, float3 x, float3 dx, float3 moved, float h)
 {
     float e = 0.0;
     for (int k = 0; k < s.n_part; k++)
@@ -535,12 +639,39 @@ float part_contact_energy(Solid* s, float3 x, float3 dx, float h)
         float* sh = s.part + SHAPE * k;
         float3 n;
         float d = part_sdf(s, sh, x, n);
-        if (d < s.radius) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu);
+        if (d < keeps(s, v)) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * h, moved, keeps(s, v), (sh[17] >= 0.0 ? sh[17] : s.mu) * s.fric[v]);
     }
     return e;
 }
 
-float shape_sdf(float* sh, float3 p, out float3 n)
+// A modeled piece's signed distance grid (S_GRID; model.distance_grid): 8 floats (low corner, cell, points along x, y, z, pad),
+// then the values, z fastest. `l` in the shape's frame. Past the grid the way back to it is added.
+float grid_sdf(float* g, float3 l, out float3 nl)
+{
+    float3 lo = float3(g[0], g[1], g[2]);
+    float cell = g[3];
+    int3 m = int3(int(g[4]), int(g[5]), int(g[6]));
+    float3 in_l = clamp(l, lo, lo + cell * float3(m - 1));
+    float3 u = (in_l - lo) / cell;
+    int3 i = clamp(int3(floor(u)), int3(0), m - 2);
+    float3 t = u - float3(i);
+    float* c = g + 8 + (i.x * m.y + i.y) * m.z + i.z;
+    int X = m.y * m.z, Y = m.z;
+    float c00 = lerp(c[0], c[1], t.z), c01 = lerp(c[Y], c[Y + 1], t.z);
+    float c10 = lerp(c[X], c[X + 1], t.z), c11 = lerp(c[X + Y], c[X + Y + 1], t.z);
+    float c0 = lerp(c00, c01, t.y), c1 = lerp(c10, c11, t.y);
+    float3 grad = float3(c1 - c0, lerp(c01 - c00, c11 - c10, t.x),
+                         lerp(lerp(c[1] - c[0], c[Y + 1] - c[Y], t.y), lerp(c[X + 1] - c[X], c[X + Y + 1] - c[X + Y], t.y), t.x));
+    float len = length(grad);
+    float3 past = l - in_l;
+    float out_d = length(past);
+    nl = (len > 1e-12 ? grad / len : float3(0.0)) + (out_d > 0.0 ? past / cell : float3(0.0));
+    len = length(nl);
+    nl = len > 1e-12 ? nl / len : float3(0.0, 0.0, 1.0);
+    return lerp(c0, c1, t.x) + out_d;
+}
+
+float shape_sdf(Solid* s, float* sh, float3 p, out float3 n)
 {
     int type = int(sh[0]);
     float3 c = float3(sh[1], sh[2], sh[3]);
@@ -568,6 +699,8 @@ float shape_sdf(float* sh, float3 p, out float3 n)
         d = len - sz.x;
         nl = len > 1e-12 ? dd / len : float3(1.0, 0.0, 0.0);
     }
+    else if (type == S_GRID)
+        d = grid_sdf(s.shape_grid + 16 * int(sh[20]), l, nl);
     else  // box, half extents sz
     {
         float3 qd = abs(l) - sz;
@@ -595,6 +728,9 @@ float3 shape_vel(float* sh, float3 p)
     return float3(sh[11], sh[12], sh[13]) + cross(float3(sh[14], sh[15], sh[16]), p - c);
 }
 
+// how much further a shape has come since the start of the Newton step, per second of the substep
+float3 shape_way(float* sh, float* sh0, float3 p) { return shape_vel(sh, p) - shape_vel(sh0, p); }
+
 // A cloth vertex against one analytic collider: its own contact, plus its share of contact points along its edges
 // (at 1/4, 1/2, 3/4). Vertex-only contact lets a thin bar (a buckle's, a few mm) slip between vertices a
 // centimetre apart; the edge points catch it. Each endpoint takes its barycentric share of an edge point's force.
@@ -605,15 +741,97 @@ static const int EDGE_SAMPLES = 3;
 float edge_t(int i) { return 0.25 * float(i + 1); }
 float edge_weight(float dp, float dv, float du, float r) { return clamp((min(dv, du) - dp) / (0.5 * r), 0.0, 1.0); }
 
-// a vertex held by a rigid piece never meets that piece's own shapes: it is part of it
-bool on_piece(Solid* s, int v, float* sh) { return s.pin_of[v] < -1 && int(sh[19]) == -s.pin_of[v]; }
+// The same for a cloth edge bent over a box's sharp edge, by where along it that lies: all of it in the middle half, nothing at an end,
+// where the end's own contact holds it. Never by depth: pulled tight across the corner, both ends lie as near as the middle, so by depth
+// it would weigh next to nothing until the edge had cut into the box, and then all at once. But an end inside the
+// box (`dv`, `du`: how far out each is) is fastened there, as cloth tied to a bar's middle: that edge comes out of the box, not over it.
+float corner_weight(float t, float dv, float du, float r)
+{
+    return clamp(4.0 * min(t, 1.0 - t), 0.0, 1.0) * clamp(1.0 + min(dv, du) / (0.5 * r), 0.0, 1.0);
+}
+
+// A cloth edge from `a` to `b` bent over one sharp edge of a box: `over`, the two faces that meet there (axis * 2 + side; -1: it is
+// not). Then the push is square to both edges, not off one face. The points at fixed places along it can't tell: one just below the top
+// is pushed off the side only, and cloth drawn over a square shoulder hangs there, stretched.
+// Told by the two lines alone, whichever box edge the cloth's line clears best (or cuts least), and never by which faces its ends lie
+// beside: an end that slides round the box's edge or dips a hair below a face would drop a contact that carries the cloth, take it
+// up again on the way back, and throw the cloth a little faster each time. As it is, the contact ends where its place on the cloth
+// reaches an end, and there it carries nothing any more (corner_weight).
+int2 over_corner(float* sh, float3 a, float3 b)
+{
+    if (int(sh[0]) != S_BOX) return int2(-1);
+    float3 c = float3(sh[1], sh[2], sh[3]), sz = float3(sh[8], sh[9], sh[10]);
+    float4 q = float4(sh[4], sh[5], sh[6], sh[7]);
+    float3 la = qrot_inv(q, a - c), way = qrot_inv(q, b - a);
+    int2 found = int2(-1);
+    float most = -1e9;
+    for (int k = 0; k < 3; k++)  // the box's edges along axis k
+    {
+        int i = (k + 1) % 3, j = (k + 2) % 3;
+        float2 m = float2(way[j], -way[i]);
+        float len = length(m);
+        if (len < 1e-9) continue;
+        m /= len;
+        float side = m.x * la[i] + m.y * la[j];
+        float d = abs(side) - abs(m.x) * sz[i] - abs(m.y) * sz[j];
+        if (d <= most) continue;
+        // two ends outside the box can't have carried the cloth deeper past its edge than half the way between them, nor past its middle:
+        // then only the line drawn on and on runs through the box, and the cloth itself may be metres away
+        if (-d > min(0.5 * len, min(sz[i] / max(abs(m.x), 1e-9), sz[j] / max(abs(m.y), 1e-9)))) continue;
+        bool turned = side < 0.0;
+        if (turned) m = -m;
+        int2 over = int2(2 * i + (m.x >= 0.0 ? 1 : 0), 2 * j + (m.y >= 0.0 ? 1 : 0));
+        if ((turned != (m.x < 0.0)) != (m.y < 0.0)) over = over.yx;  // (corner_sdf's push points off the box for one order of the two)
+        float t, along;
+        float3 n;
+        corner_sdf(sh, over, a, b, t, n, along);
+        if (t <= 0.0 || t >= 1.0 || along >= 0.0) continue;
+        if (along > d) continue;  // (a hair inside the top: out through that, not over the upright edge far to the side)
+        most = d;
+        found = over;
+    }
+    return found;
+}
+
+float3 face_of(int f)
+{
+    float3 n = float3(0.0);
+    n[f / 2] = (f & 1) != 0 ? 1.0 : -1.0;
+    return n;
+}
+
+// how far clear of the edge between the faces `over` the cloth edge is, where along it (`t`), the push `n`, and how far the place is
+// past the end of the box's edge
+float corner_sdf(float* sh, int2 over, float3 a, float3 b, out float t, out float3 n, out float along)
+{
+    float3 c = float3(sh[1], sh[2], sh[3]), sz = float3(sh[8], sh[9], sh[10]);
+    float4 q = float4(sh[4], sh[5], sh[6], sh[7]);
+    float3 la = qrot_inv(q, a - c), lb = qrot_inv(q, b - c), fi = face_of(over.x), fj = face_of(over.y);
+    float2 to = float2(dot(abs(fi), sz), dot(abs(fj), sz));
+    float2 pa = float2(dot(fi, la), dot(fj, la)) - to, way = float2(dot(fi, lb), dot(fj, lb)) - to - pa;  // across the box's edge, from it
+    float len2 = max(dot(way, way), 1e-16);
+    float2 m = float2(way.y, -way.x) / sqrt(len2);
+    t = clamp(-dot(pa, way) / len2, 0.0, 1.0);
+    int k = 3 - over.x / 2 - over.y / 2;
+    along = abs(lerp(la[k], lb[k], t)) - sz[k];
+    n = qrot(q, m.x * fi + m.y * fj);
+    return dot(pa, m);
+}
+
+// A vertex held by a rigid piece never meets that piece's own shapes: it is part of it. Nor do the edges that lead out
+// of the piece from there. Let go, it stays so until it has cleared the piece (sd_begin), or the overlap would throw both.
+bool on_piece(Solid* s, int v, float* sh)
+{
+    int q = s.pin_of[v];
+    return q < -1 && int(sh[19]) == (q <= LET_GO ? LET_GO - q : -q);
+}
 
 void shape_contact(Solid* s, int v, float3 x, float3 dx, float* sh, inout float3 f, inout float3x3 H)
 {
-    float r = s.radius;
+    float r = keeps(s, v);
     float mu = sh[17] >= 0.0 ? sh[17] : s.mu;
     float3 n;
-    float d = shape_sdf(sh, x, n);
+    float d = shape_sdf(s, sh, x, n);
     bool own = on_piece(s, v, sh);
     if (d < r && !own) contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, r, mu, f, H);
     if (int(sh[0]) == S_PLANE) return;  // a plane never reaches between two vertices that are both clear of it
@@ -621,22 +839,27 @@ void shape_contact(Solid* s, int v, float3 x, float3 dx, float* sh, inout float3
     {
         int e = s.vedge[j];
         int u = s.edge[2 * e] == v ? s.edge[2 * e + 1] : s.edge[2 * e];
-        if (own && s.pin_of[u] == s.pin_of[v]) continue;
+        if (own || on_piece(s, u, sh)) continue;
         float3 xu = ld(s.x, u), dxu = xu - ld(s.xs, u);
         float3 nu;
-        float dus = shape_sdf(sh, xu, nu);
-        for (int i = 0; i < EDGE_SAMPLES; i++)
+        float dus = shape_sdf(s, sh, xu, nu);
+        r = 0.5 * (keeps(s, v) + keeps(s, u));
+        int2 over = over_corner(sh, x, xu);
+        for (int i = 0; i < (over.x >= 0 ? 1 : EDGE_SAMPLES); i++)
         {
-            float t = edge_t(i);
+            float t = edge_t(i), dp, along;
+            if (over.x >= 0) dp = corner_sdf(sh, over, x, xu, t, n, along);
             float3 p = (1.0 - t) * x + t * xu;
-            float dp = shape_sdf(sh, p, n);
+            if (over.x < 0) dp = shape_sdf(s, sh, p, n);
             if (dp >= r) continue;
-            float w = edge_weight(dp, d, dus, r);
+            float w = over.x >= 0 ? corner_weight(t, d, dus, r) : edge_weight(dp, d, dus, r);
             if (w <= 0.0) continue;
             float3 df = float3(0.0);
             float3x3 dH = eye3(0.0);
             float3 du = (1.0 - t) * dx + t * dxu - shape_vel(sh, p) * pc.h;
+            g_w = w;
             contact_term(s, dp, n, 1.0 - t, du, r, mu, df, dH);
+            g_w = 1.0;
             f += w * df;
             H = H + w * dH;
         }
@@ -644,63 +867,179 @@ void shape_contact(Solid* s, int v, float3 x, float3 dx, float* sh, inout float3
 }
 
 // the same contact's energy, each edge point counted once (by the edge's lower vertex)
-float shape_contact_energy(Solid* s, int v, float3 x, float3 dx, float* sh, float h)
+// (`sh0`: the same shape at the start of the Newton step; `moved` is told against the shape's own way since)
+float shape_contact_energy(Solid* s, int v, float* X, float3 x, float3 dx, float* sh, float* sh0, float h)
 {
-    float r = s.radius;
-    float mu = sh[17] >= 0.0 ? sh[17] : s.mu;
+    bool rides = int(sh[19]) >= 2;
+    float r = keeps(s, v);
+    float mu = (sh[17] >= 0.0 ? sh[17] : s.mu) * s.fric[v];
     float3 n;
     float e = 0.0;
-    float d = shape_sdf(sh, x, n);
+    float d = shape_sdf(s, sh, x, n);
     bool own = on_piece(s, v, sh);
-    if (d < r && !own) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * h, r, mu);
+    float3 moved = x - ld(s.nx0, v);
+    if (d < r && !own) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * h, rides ? moved - shape_way(sh, sh0, x) * h : moved, r, mu);
     if (int(sh[0]) == S_PLANE) return e;
     for (int j = s.vedge_ptr[v]; j < s.vedge_ptr[v + 1]; j++)
     {
         int ed = s.vedge[j];
         int u = s.edge[2 * ed] == v ? s.edge[2 * ed + 1] : s.edge[2 * ed];
-        if (u < v || (own && s.pin_of[u] == s.pin_of[v])) continue;
-        float3 xu = ld(s.x, u), dxu = xu - ld(s.xs, u);
-        float3 nu;
-        float dus = shape_sdf(sh, xu, nu);
-        for (int i = 0; i < EDGE_SAMPLES; i++)
+        if (u < v || own || on_piece(s, u, sh)) continue;
+        float3 xu = ld(X, u), dxu = xu - ld(s.xs, u), went = xu - ld(s.nx0, u);
+        // the weight of the step's start, as in shape_contact: read at the trial, an edge point that slides past a corner of the body
+        // starts to count at once, at a price no step can pay, and all the cloth stands still
+        float3 v0 = ld(s.nx0, v), u0 = ld(s.nx0, u), n0;
+        float dv0 = shape_sdf(s, sh0, v0, n0), du0 = shape_sdf(s, sh0, u0, n0);
+        r = 0.5 * (keeps(s, v) + keeps(s, u));
+        int2 over = over_corner(sh0, v0, u0);  // (so is the box's edge it is bent over)
+        for (int i = 0; i < (over.x >= 0 ? 1 : EDGE_SAMPLES); i++)
         {
-            float t = edge_t(i);
+            float t = edge_t(i), t0 = t, dp, d0, along;
+            if (over.x >= 0)
+            {
+                d0 = corner_sdf(sh0, over, v0, u0, t0, n0, along);
+                dp = corner_sdf(sh, over, x, xu, t, n, along);
+            }
             float3 p = (1.0 - t) * x + t * xu;
-            float dp = shape_sdf(sh, p, n);
+            if (over.x < 0)
+            {
+                d0 = shape_sdf(s, sh0, (1.0 - t) * v0 + t * u0, n0);
+                dp = shape_sdf(s, sh, p, n);
+            }
             if (dp < r)
-                e += edge_weight(dp, d, dus, r) * pair_energy(s, dp, n, (1.0 - t) * dx + t * dxu - shape_vel(sh, p) * h, r, mu);
+                e += (over.x >= 0 ? corner_weight(t0, dv0, du0, r) : edge_weight(d0, dv0, du0, r)) * pair_energy(s, dp, n, (1.0 - t) * dx + t * dxu - shape_vel(sh, p) * h,
+                                                               (1.0 - t) * moved + t * went - (rides ? shape_way(sh, sh0, p) * h : float3(0.0)), r, mu);
         }
     }
     return e;
 }
 
-void colliders(Solid* s, int v, float3 x, inout float3 f, inout float3x3 H)
+// The place on a body nearest to a vertex, if it touches it or may have just gone in: as deep as the two came at each other within two
+// substeps, and a centimetre at least. What lies deeper is cloth caught in a crease of the skin: nothing drives it out.
+static const float IN_LOOK = 0.01;  // m; thin cloth looks 3 mm far on its own: a hem 6 mm in felt no push and stayed there
+MeshPointHit body_hit(Solid* s, int v, float3 x, float r)
 {
-    float r = s.radius;
+    float h = pc.h, own = max(r + s.query + 2.0 * h * length(ld(s.v, v)), IN_LOOK);
+    MeshPointHit hit = mesh_query_point_sign_normal(*s.cmesh, x, own + 2.0 * h * s.cmesh_fast);
+    if (hit.hit && hit.sign < 0.0)
+    {
+        int a = s.cmesh.indices[3 * hit.face], b = s.cmesh.indices[3 * hit.face + 1], c = s.cmesh.indices[3 * hit.face + 2];
+        float w = 1.0 - hit.u - hit.v;
+        float3 deep = hit.u * (x - cpt(s.cmesh, a)) + hit.v * (x - cpt(s.cmesh, b)) + w * (x - cpt(s.cmesh, c));
+        float3 vel = hit.u * ld(s.cmesh_vel, a) + hit.v * ld(s.cmesh_vel, b) + w * ld(s.cmesh_vel, c);
+        hit.hit = length(deep) < own + 2.0 * h * length(vel);
+    }
+    return hit;
+}
+
+// Friction needs the push between cloth and body. The contact is so stiff that a tenth of a micrometre of depth is a cloth
+// vertex's whole weight: less than rounding a metre from the origin, or a solve not quite finished. So the push is read from
+// what holds the vertex against the body, `f` on the way in (`first`: every other force on it is in), and the depth only
+// says how it is shared out. Unless that asks for clearly more than the depth gives: then the vertex is not down yet.
+static const float PUSH_BLUR = 1.0e-6;  // m of depth
+void colliders(Solid* s, int v, float3 x, bool first, inout float3 f, inout float3x3 H)
+{
+    float r = keeps(s, v);
+    float3 others = f;
+    g_apart = s.planes != 0;
+    g_fn = 0.0;
+    g_ff = float3(0.0);
+    g_fh = eye3(0.0);
     float3 dx = x - ld(s.xs, v);
+    if (first && s.n_ride > 0) touch_clear(s, v);
     for (int k = 0; k < s.n_shape; k++)
-        shape_contact(s, v, x, dx, s.shape + SHAPE * k, f, H);
+    {
+        int piece = int(s.shape[SHAPE * k + 19]) - 2;
+        if (piece < 0 || !first) shape_contact(s, v, x, dx, s.shape + SHAPE * k, f, H);
+        else
+        {
+            float3 df = float3(0.0), was = g_ff;
+            float3x3 dH = eye3(0.0), wasH = g_fh;
+            g_ff = float3(0.0);
+            g_fh = eye3(0.0);
+            shape_contact(s, v, x, dx, s.shape + SHAPE * k, df, dH);
+            touch_add(s, v, piece, 0, df, dH);
+            touch_add(s, v, piece, 9, g_ff, g_fh);
+            f += df;
+            H = H + dH;
+            g_ff += was;
+            g_fh = g_fh + wasH;
+        }
+    }
     if (s.n_part > 0) part_contact(s, v, x, dx, f, H);
     if (s.n_cmesh > 0)
     {
-        MeshPointHit hit = mesh_query_point_sign_normal(*s.cmesh, x, r + s.query);
+        MeshPointHit hit = body_hit(s, v, x, r);
         if (hit.hit)
         {
             int t = hit.face;
             int a = s.cmesh.indices[3 * t], b = s.cmesh.indices[3 * t + 1], c = s.cmesh.indices[3 * t + 2];
             float u = hit.u, w = hit.v;
             float3 pa = cpt(s.cmesh, a), pb = cpt(s.cmesh, b), pcc = cpt(s.cmesh, c);
-            float3 cp = u * pa + w * pb + (1.0 - u - w) * pcc;
-            float3 dd = x - cp;
+            float3 dd = u * (x - pa) + w * (x - pb) + (1.0 - u - w) * (x - pcc);  // far from the origin x - (the point) is too coarse
             float dl = length(dd);
             float3 n = dl > 1e-12 ? dd / dl : float3(0.0, 0.0, 1.0);
             float sd = dl;
             if (hit.sign < 0.0) { n = -n; sd = -dl; }  // inside the body: push out along the outward normal
             float3 cv = u * ld(s.cmesh_vel, a) + w * ld(s.cmesh_vel, b) + (1.0 - u - w) * ld(s.cmesh_vel, c);
             if (sd < r)
-                contact_term(s, max(sd, 1e-7), n, 1.0, dx - cv * pc.h, r, s.cmesh_mu, f, H);
+            {
+                g_skin = true;
+                contact_term(s, sd, n, 1.0, dx - cv * pc.h, r, body_mu(s, a), f, H);
+                g_skin = false;
+            }
         }
     }
+    if (!g_apart) return;
+    g_apart = false;
+    if (first)
+    {
+        float3 push = f - others;
+        float l = length(push);
+        float need = l > 0.0 ? max(0.0, -dot(others, push / l)) : 0.0;
+        s.fric[v] = g_fn > 0.0 && !held(s, v) && need < g_fn + PUSH_BLUR * s.contact_k ? need / g_fn : 1.0;
+    }
+    f += s.fric[v] * g_ff;
+    H = H + s.fric[v] * g_fh;
+}
+
+// The contact between a cloth vertex and a ridden piece belongs to both: the piece gets the opposite force, and in the matrix product
+// their stiffness acts on how the two move against each other. Told only the push of the substep before, a light buckle under a
+// belt's pull was a millimetre from where the cloth met it, and the belt's hole slid off its prong. Two pieces per vertex (a third
+// pushes the cloth only): each piece + 1 (0 = none), then force and symmetric 3x3 stiffness, along the push and of the friction.
+static const int TOUCH = 38;
+static const int TOUCH_ONE = 19;
+void touch_clear(Solid* s, int v) { s.touch[TOUCH * v] = 0.0; s.touch[TOUCH * v + TOUCH_ONE] = 0.0; }
+void touch_add(Solid* s, int v, int piece, int at, float3 f, float3x3 H)
+{
+    if (all(f == float3(0.0)) && H[0][0] + H[1][1] + H[2][2] == 0.0) return;
+    for (int k = 0; k < 2; k++)
+    {
+        float* t = s.touch + TOUCH * v + TOUCH_ONE * k;
+        if (t[0] == 0.0)
+        {
+            t[0] = float(piece + 1);
+            for (int i = 1; i < TOUCH_ONE; i++) t[i] = 0.0;
+        }
+        if (int(t[0]) != piece + 1) continue;
+        float* q = t + (1 + at);
+        q[0] += f.x; q[1] += f.y; q[2] += f.z;
+        q[3] += H[0][0]; q[4] += H[0][1]; q[5] += H[0][2]; q[6] += H[1][1]; q[7] += H[1][2]; q[8] += H[2][2];
+        return;
+    }
+}
+bool touched(Solid* s, int v, int k, int piece, out float3 f, out float3x3 H)
+{
+    float* t = s.touch + TOUCH * v + TOUCH_ONE * k;
+    f = float3(0.0);
+    H = eye3(0.0);
+    if (int(t[0]) != piece + 1) return false;
+    float w = s.fric[v];
+    float a[9];
+    for (int i = 0; i < 9; i++) a[i] = t[1 + i] + w * t[10 + i];
+    f = float3(a[0], a[1], a[2]);
+    H = float3x3(a[3], a[4], a[5], a[4], a[6], a[7], a[5], a[7], a[8]);
+    return true;
 }
 
 // vertex-triangle contact between p and triangle t; `o` = which side this vertex is: 3 = the point, 0..2 = corner
@@ -713,7 +1052,7 @@ void vt_contact(Solid* s, int p, int t, int o, inout float3 f, inout float3x3 H)
     float3 cp = w0 * xa + w1 * xb + w2 * xc;
     float3 dd = xp - cp;
     float d = length(dd);
-    float r = 2.0 * s.radius;
+    float r = between(s, p, a);
     if (d >= r || d < 1e-12) return;
     float3 n = dd / d;
     float3 dup = xp - ld(s.xs, p);
@@ -736,7 +1075,7 @@ void ee_contact(Solid* s, int e1, int e2, int o, inout float3 f, inout float3x3 
     float3 p1 = xa + sa * (xb - xa), p2 = xc + tc * (xd - xc);
     float3 dd = p1 - p2;
     float d = length(dd);
-    float r = 2.0 * s.radius;
+    float r = between(s, a, c);
     if (d >= r || d < 1e-12) return;
     float3 n = dd / d;
     float wv = o == 0 ? 1.0 - sa : sa;
@@ -748,6 +1087,37 @@ void ee_contact(Solid* s, int e1, int e2, int o, inout float3 f, inout float3x3 
 // ------------------------------------------------------------------------------------------------------------
 // kernels
 
+static const float ALONG = 0.1;  // of a sheet's air drag that acts along it (the rest acts along its normal)
+
+float3 air_slip(Solid* s, int v) { return float3(s.air[8 * v + 4], s.air[8 * v + 5], s.air[8 * v + 6]); }
+
+// What `drag` takes too much along the sheet, given back: the drag itself is implicit and the same all ways, this part goes by
+// the velocity and the normal at the substep's start, so it runs before sd_begin moves anything.
+[shader("compute")][numthreads(64, 1, 1)]
+void sd_air(uint3 tid: SV_DispatchThreadID)
+{
+    int v = int(tid.x);
+    if (v >= pc.count) return;
+    Solid* s = pc.s;
+    float* a8 = s.air + 8 * v;
+    a8[4] = 0.0; a8[5] = 0.0; a8[6] = 0.0;
+    if (a8[3] <= 0.0 || !is_free(s, v)) return;
+    float3 n = float3(0.0);
+    for (int j = s.vadj_ptr[v]; j < s.vadj_ptr[v + 1]; j++)
+    {
+        if ((s.vadj_kind[j] >> 2) != K_TRI) continue;
+        int t = s.vadj[j];
+        float3 a = ld(s.x, s.tri[3 * t]);
+        n += cross(ld(s.x, s.tri[3 * t + 1]) - a, ld(s.x, s.tri[3 * t + 2]) - a);
+    }
+    float len = length(n);
+    if (len < 1.0e-20) return;
+    n /= len;
+    float3 w = ld(s.v, v) - float3(a8[0], a8[1], a8[2]);
+    float3 f = (1.0 - ALONG) * a8[3] * (w - dot(w, n) * n);
+    a8[4] = f.x; a8[5] = f.y; a8[6] = f.z;
+}
+
 [shader("compute")][numthreads(64, 1, 1)]
 void sd_begin(uint3 tid: SV_DispatchThreadID)
 {
@@ -757,6 +1127,14 @@ void sd_begin(uint3 tid: SV_DispatchThreadID)
     float h = pc.h;
     float3 x = ld(s.x, v);
     st(s.xs, v, x);
+    if (s.pin_of[v] <= LET_GO)
+    {
+        bool clear = true;
+        float3 n;
+        for (int k = 0; k < s.n_shape; k++)
+            if (on_piece(s, v, s.shape + SHAPE * k) && shape_sdf(s, s.shape + SHAPE * k, x, n) < keeps(s, v)) clear = false;
+        if (clear) s.pin_of[v] = -1;
+    }
     if (s.carry != 0)  // bounds are kept round the carried place, so flesh on a fast bone is not held back
     {
         float al1 = s.sub[4 * pc.sub], al0 = pc.sub > 0 ? s.sub[4 * (pc.sub - 1)] : 0.0;
@@ -769,28 +1147,20 @@ void sd_begin(uint3 tid: SV_DispatchThreadID)
         st(s.v, v, (t - x) / h);
         st(s.y, v, t);
         st(s.x, v, t);
-        st(s.xc1, v, t);
-        st(s.xc2, v, t);
         return;
     }
     float3 vel = ld(s.v, v);
     float3 g = gravity(s) * s.sub[4 * pc.sub + 1];
-    float3 a = g + ld(s.fext, v) / s.mass[v];
+    float3 a = g + (ld(s.fext, v) + air_slip(s, v)) / s.mass[v];
     float3 yv = x + h * vel + h * h * a;
     st(s.y, v, yv);
-    // adaptive initial guess (VBD sec. 3.6): the part of gravity the vertex was really falling with
-    float gl = length(g);
+    // adaptive initial guess (VBD sec. 3.6): the part of the pull, gravity and forces together, it was really falling with.
+    // One of the two taken whole would lean the guess its way, and what the solve leaves unfinished would keep that lean
+    float al = length(a);
     float3 init = x + h * vel;
-    if (gl > 1e-8)
-    {
-        float3 ap = (vel - ld(s.vprev, v)) / h;
-        float k = clamp(dot(ap, g / gl) / gl, 0.0, 1.0);
-        init += h * h * (k * g + ld(s.fext, v) / s.mass[v]);
-    }
+    if (al > 1e-8) init += h * h * clamp(dot((vel - ld(s.vprev, v)) / h, a / al) / al, 0.0, 1.0) * a;
     st(s.vprev, v, vel);
     st(s.x, v, init);
-    st(s.xc1, v, init);
-    st(s.xc2, v, init);
 }
 
 // Flesh carried by two bones that swing past each other (thighs in a run) can end up inside the other's skin, and contact
@@ -820,13 +1190,13 @@ float3 part_give(Solid* s, int v)
     float3 nv = skin_normal(s, s.xs, v);
     if (dot(nv, nv) < 0.5) return 0.0;
     float3 x = ld(s.xs, v), mv = ld(s.xc1, v), give = 0.0;
-    float best = PART_REACH, gap = 2.0 * s.radius;
+    float best = PART_REACH;
     BvhQuery q = bvh_query_aabb(s.smesh.bvh, x - PART_REACH, x + PART_REACH);
     int t;
     while (q.next(t))
     {
         int a = s.tri[3 * t], b = s.tri[3 * t + 1], c = s.tri[3 * t + 2];
-        if (shares(a, b, c, v) || rest_near(s, a, v)) continue;
+        if (shares(a, b, c, v) || rest_joined(s, v, a, b, c)) continue;
         float3 xa = ld(s.xs, a), xb = ld(s.xs, b), xc = ld(s.xs, c);
         float2 bc = closest_point_to_triangle(xa, xb, xc, x);
         float3 w = float3(bc.x, bc.y, 1.0 - bc.x - bc.y);
@@ -838,7 +1208,7 @@ float3 part_give(Solid* s, int v)
         if (dot(n, nv) > -PART_FACING || dot(n, nt) < PART_FACING * length(nt)) continue;
         best = d;
         float3 mt = w.x * ld(s.xc1, a) + w.y * ld(s.xc1, b) + w.z * ld(s.xc1, c);
-        give = 0.5 * max(min(d, gap) - (d + dot(mv - mt, n)), 0.0) * n;
+        give = 0.5 * max(min(d, between(s, v, a)) - (d + dot(mv - mt, n)), 0.0) * n;
     }
     return give;
 }
@@ -859,14 +1229,18 @@ void sd_part(uint3 tid: SV_DispatchThreadID)
     else if (pc.iter == 2)
         st(s.xc1, v, ld(s.xc1, v) + ld(s.xc2, v));
     else
-    {
         st(s.xd, v, ld(s.xs, v) + ld(s.xc1, v));
-        st(s.xc1, v, ld(s.x, v));
-        st(s.xc2, v, ld(s.x, v));
-    }
 }
 
 // contact looked for again round where the solve has got to (SolidCore.redetect): new bounds from here on
+// A body on the move goes on to where it is at the end of this substep. Moved in bigger jumps, a fast arm jumps through a sleeve.
+[shader("compute")][numthreads(64, 1, 1)]
+void sd_body_on(uint3 tid: SV_DispatchThreadID)
+{
+    int v = int(tid.x);
+    if (v < pc.count) for (int c = 0; c < 3; c++) pc.s.cmesh.points[3 * v + c] += pc.h * pc.s.cmesh_vel[3 * v + c];
+}
+
 [shader("compute")][numthreads(64, 1, 1)]
 void sd_recentre(uint3 tid: SV_DispatchThreadID)
 {
@@ -874,7 +1248,7 @@ void sd_recentre(uint3 tid: SV_DispatchThreadID)
     if (v < pc.count) st(pc.s.xd, v, ld(pc.iter == 1 ? pc.s.xs : pc.s.x, v));  // iter 1: back to the substep's start
 }
 
-// How far along dp vertex v may go from p0 (0..1) with rigid pieces in the solve, where p0 lies within what the last
+// How far along dp vertex v may go from p0 (0..1) with planes (SolidCore.slide, and with rigid pieces in the solve), where p0 lies within what the last
 // contact search (at xd) left free. OGC's ball stops a vertex in every direction at 0.45 of its gap, so two layers a
 // fast hit has pressed to a hair's breadth can neither part nor move on together, while the body they are fastened to
 // leaves without them. So a pair in the contact lists is kept apart by planes instead (Chen et al. 2026, "Divide and
@@ -882,27 +1256,104 @@ void sd_recentre(uint3 tid: SV_DispatchThreadID)
 // apart. A convex primitive lies wholly behind the plane through its closest point, so while every corner stays on its
 // side the two cannot meet, and moving away or along is free. The ball holds for whatever is not in the lists.
 static const float GAP_FLOOR = 2.0e-5;  // m: float positions near 1 m are good to 1e-7
-float plane_limit(Solid* s, float3 own, float3 other, float3 p0, float3 dp)
+// own, other: the pair's corners from the vertex's place at xd (nearby, so exact in float; a closest point worked out near
+// 1 m is off by 0.1 um, which turns the plane between layers 10 um apart far enough for an edge's end to stand behind
+// it). own_n, other_n: how many corners; gap: from the other's closest point to the own; face: a sharper direction
+// where the pair has one (the triangle's normal, the edges' cross product), or 0.
+float plane_limit(Solid* s, float3 own[3], int own_n, float3 other[3], int other_n, float3 gap, float3 face, float3 off, float3 dp)
 {
-    float3 n = own - other;
-    float d = length(n);
+    float d = length(gap);
     if (d < 1e-12) return 0.0;
-    n = n / d;
+    float3 n = gap / d;
+    float l = length(face);
+    if (l > 0.0)
+    {
+        face = face * ((dot(face, gap) < 0.0 ? -1.0 : 1.0) / l);
+        if (dot(face, n) > 0.9) n = face;
+    }
+    float lo = 1e30, hi = -1e30;
+    for (int i = 0; i < own_n; i++) lo = min(lo, dot(own[i], n));
+    for (int i = 0; i < other_n; i++) hi = max(hi, dot(other[i], n));
+    float free = lo - hi;
+    if (free < 0.5 * d)  // no plane to be had between them: the ball, which needs none
+    {
+        float A = dot(dp, dp), B = dot(off, dp), r = s.gamma * d, C = min(dot(off, off) - r * r, 0.0);
+        return A < 1e-20 ? 1.0 : clamp((sqrt(max(B * B - A * C, 0.0)) - B) / A, 0.0, 1.0);
+    }
     float g = dot(dp, n);
     if (g >= 0.0) return 1.0;
     // several searches a substep may each take most of the gap: stop closing where rounding could finish the job
-    float go = min(s.gamma * d, max(0.0, 0.5 * (d - GAP_FLOOR)));
-    return clamp((dot(p0 - own, n) + go) / -g, 0.0, 1.0);
+    float go = min(s.gamma * free, max(0.0, 0.5 * (free - GAP_FLOOR)));
+    return clamp((dot(off, n) - lo + go) / -g, 0.0, 1.0);
 }
 
-float3 on_tri(Solid* s, int t, float3 p)
+// point p and triangle t, as seen from c0; tri_side: the vertex that moves is the triangle's
+float tri_limit(Solid* s, int t, float3 p, float3 c0, bool tri_side, float3 off, float3 dp)
 {
-    float3 a = ld(s.xd, s.tri[3 * t]), b = ld(s.xd, s.tri[3 * t + 1]), c = ld(s.xd, s.tri[3 * t + 2]);
-    float2 bc = closest_point_to_triangle(a, b, c, p);
-    return bc.x * a + bc.y * b + (1.0 - bc.x - bc.y) * c;
+    float3 one[3], tri[3];
+    for (int k = 0; k < 3; k++) { one[k] = p - c0; tri[k] = ld(s.xd, s.tri[3 * t + k]) - c0; }
+    float2 bc = closest_point_to_triangle(tri[0] - one[0], tri[1] - one[0], tri[2] - one[0], float3(0.0));
+    float w = 1.0 - bc.x - bc.y;
+    float3 gap = -(bc.x * (tri[0] - one[0]) + bc.y * (tri[1] - one[0]) + w * (tri[2] - one[0]));
+    float3 face = min(min(bc.x, bc.y), w) > 0.0 ? cross(tri[1] - tri[0], tri[2] - tri[0]) : float3(0.0);
+    if (tri_side) return plane_limit(s, tri, 3, one, 1, -gap, face, off, dp);
+    return plane_limit(s, one, 1, tri, 3, gap, face, off, dp);
 }
 
-float free_way(Solid* s, int v, float3 p0, float3 dp)
+// edges e (the moving vertex's) and f, as seen from c0
+float edge_limit(Solid* s, int e, int f, float3 c0, float3 off, float3 dp)
+{
+    float3 a[3], b[3];
+    for (int k = 0; k < 2; k++) { a[k] = ld(s.xd, s.edge[2 * e + k]) - c0; b[k] = ld(s.xd, s.edge[2 * f + k]) - c0; }
+    a[2] = a[1];
+    b[2] = b[1];
+    float3 sc = closest_point_edge_edge(a[0], a[1], b[0], b[1], 1e-12);
+    float3 u = a[1] - a[0], v = b[1] - b[0];
+    float3 gap = (a[0] - b[0]) + sc.x * u - sc.y * v, face = cross(u, v);
+    bool inside = min(sc.x, sc.y) > 0.0 && max(sc.x, sc.y) < 1.0;
+    if (!inside || dot(face, face) < 1e-6 * dot(u, u) * dot(v, v)) face = float3(0.0);
+    return plane_limit(s, a, 2, b, 2, gap, face, off, dp);
+}
+
+// The same for the first guess towards the bodies' boxes, balls and capsules: along them freely, towards them only by a share of the gap.
+// Past the surface their push is so stiff that a guess a few millimetres inside holds joules, and what the solve leaves of that
+// throws the cloth across the room. The solve's own steps are not cut short like this: one point held back bends the whole step off
+// its way down, and the line search refuses it. All of them are convex, so whatever stays above the plane square to
+// the shortest way out stays outside; over a box's edge both ends of the cloth's edge stand equally high above that plane.
+// A piece that rides in the solve has moved on since xd: only its push holds it off. So does a modeled piece's (not convex).
+static const float SHAPE_SHARE = 0.8;
+float shape_way_free(float d, float3 n, float3 off, float3 dp)
+{
+    float g = dot(dp, n);
+    if (d <= 0.0 || g >= 0.0) return 1.0;  // (already in: the push gets it out)
+    return clamp((dot(off, n) + SHAPE_SHARE * d) / -g, 0.0, 1.0);
+}
+
+float shapes_way(Solid* s, int v, float3 c0, float3 off, float3 dp)
+{
+    float t = 1.0;
+    for (int k = 0; k < s.n_shape; k++)
+    {
+        float* sh = s.shape + SHAPE * k;
+        if (int(sh[0]) == S_GRID || int(sh[19]) >= 2 || on_piece(s, v, sh)) continue;
+        float3 n;
+        t = min(t, shape_way_free(shape_sdf(s, sh, c0, n), n, off, dp));
+        if (int(sh[0]) != S_BOX) continue;
+        for (int j = s.vedge_ptr[v]; j < s.vedge_ptr[v + 1]; j++)
+        {
+            int e = s.vedge[j];
+            float3 u = ld(s.xd, s.edge[2 * e] == v ? s.edge[2 * e + 1] : s.edge[2 * e]);
+            int2 over = over_corner(sh, c0, u);
+            if (over.x < 0) continue;
+            float at, along;
+            float d = corner_sdf(sh, over, c0, u, at, n, along);
+            t = min(t, shape_way_free(d, n, off, dp));
+        }
+    }
+    return t;
+}
+
+float free_share(Solid* s, int v, float3 p0, float3 dp, bool body)
 {
     float A = dot(dp, dp);
     if (A < 1e-20) return 1.0;
@@ -913,34 +1364,45 @@ float free_way(Solid* s, int v, float3 p0, float3 dp)
         float B = dot(off, dp), C = min(dot(off, off) - bd * bd, 0.0);
         t = clamp((sqrt(max(B * B - A * C, 0.0)) - B) / A, 0.0, 1.0);
     }
+    if (body && s.n_cmesh > 0)  // a body: along its surface freely, towards it only so far
+    {
+        float* w = s.body_way + 4 * v;
+        float3 n = float3(w[0], w[1], w[2]);
+        float g = dot(dp, n);
+        if (g < 0.0) t = min(t, clamp((dot(off, n) + w[3]) / -g, 0.0, 1.0));
+    }
     if (s_self(s) == 0) return t;
-    for (int j = 0; j < s.vt_n[v]; j++) t = min(t, plane_limit(s, c0, on_tri(s, s.vt[s.lists * v + j], c0), p0, dp));
+    for (int j = 0; j < s.vt_n[v]; j++) t = min(t, tri_limit(s, s.vt[s.lists * v + j], c0, c0, false, off, dp));
     for (int j = s.vadj_ptr[v]; j < s.vadj_ptr[v + 1]; j++)
     {
         if ((s.vadj_kind[j] >> 2) != K_TRI) continue;
         int tr = s.vadj[j];
         for (int k = 0; k < s.tv_n[tr]; k++)
-        {
-            float3 p = ld(s.xd, s.tv[s.lists * tr + k]);
-            t = min(t, plane_limit(s, on_tri(s, tr, p), p, p0, dp));
-        }
+            t = min(t, tri_limit(s, tr, ld(s.xd, s.tv[s.lists * tr + k]), c0, true, off, dp));
     }
     for (int j = s.vedge_ptr[v]; j < s.vedge_ptr[v + 1]; j++)
     {
         int e = s.vedge[j];
-        float3 xa = ld(s.xd, s.edge[2 * e]), xb = ld(s.xd, s.edge[2 * e + 1]);
-        for (int k = 0; k < s.ee_n[e]; k++)
-        {
-            int f = s.ee[s.lists * e + k];
-            float3 xc = ld(s.xd, s.edge[2 * f]), xe = ld(s.xd, s.edge[2 * f + 1]);
-            float3 sc = closest_point_edge_edge(xa, xb, xc, xe, 1e-12);
-            t = min(t, plane_limit(s, xa + sc.x * (xb - xa), xc + sc.y * (xe - xc), p0, dp));
-        }
+        for (int k = 0; k < s.ee_n[e]; k++) t = min(t, edge_limit(s, e, s.ee[s.lists * e + k], c0, off, dp));
     }
     return t;
 }
 
-// The way to the first guess with rigid pieces (SolidCore.advance), in several goes: a strap swinging along a garment
+// What is left of the step dp. Towards a body only the part into it is cut: cutting the whole step held a point that had got in
+// where it was, while the hand it lay on moved away.
+float3 free_way(Solid* s, int v, float3 p0, float3 dp)
+{
+    if (s.n_cmesh > 0)
+    {
+        float* w = s.body_way + 4 * v;
+        float3 n = float3(w[0], w[1], w[2]);
+        float g = dot(dp, n), most = min(-(dot(p0 - ld(s.xd, v), n) + w[3]), 0.0);
+        if (g < most) dp += (most - g) * n;
+    }
+    return free_share(s, v, p0, dp, false) * dp;
+}
+
+// The way to the first guess with planes (SolidCore.advance), in several goes: a strap swinging along a garment
 // at 2 m/s goes further in a substep than one contact search leaves free. iter 0 notes where inertia takes each
 // vertex; iter 1, after each search round where it has got to, moves it on towards there as far as is free.
 [shader("compute")][numthreads(64, 1, 1)]
@@ -950,9 +1412,11 @@ void sd_advance(uint3 tid: SV_DispatchThreadID)
     if (v >= pc.count) return;
     Solid* s = pc.s;
     if (pc.iter == 0) { st(s.nx0, v, ld(s.x, v)); return; }
-    if (!is_free(s, v) || s.pin_of[v] < -1) return;
+    if (!is_free(s, v) || held(s, v)) return;
     float3 c0 = ld(s.xd, v), off = ld(s.nx0, v) - c0;
-    st(s.x, v, c0 + free_way(s, v, c0, off) * off);
+    off = free_way(s, v, c0, off);
+    if (s.n_shape > 0) off *= shapes_way(s, v, c0, float3(0.0), off);
+    st(s.x, v, c0 + off);
 }
 
 // contact lists of vertex v (as a point) and its bound; resets the per-triangle and per-edge counts first
@@ -975,11 +1439,62 @@ float query_radius(Solid* s, int v)
     return 2.0 * s.radius + s.query + 3.0 * sp;
 }
 
+// what is outside the search is not seen, so a vertex goes no further than its share of what it has looked over. The search is a
+// vertex's: a slow one does not see a fast triangle coming, which looks for itself then (sd_detect_tris).
+bool is_fast(Solid* s, int v) { return 3.0 * length(ld(s.v, v)) * pc.h > 2.0 * s.radius + s.query; }
+
+float looked_over(Solid* s, int v)
+{
+    if (s.planes == 0 || (s_self(s) == 0 && s.n_cmesh == 0)) return 1e30;
+    return is_fast(s, v) ? query_radius(s, v) : 2.0 * s.radius + s.query;
+}
+
+void wanted(Solid* s, int count) { InterlockedMax(s.stat[0], uint(count)); }
+
+// two vertices' things this close go on the contact lists
+float listed(Solid* s, int a, int b) { return between(s, a, b) * (1.0 + 0.5 * s.query / s.radius); }
+
 bool rest_near(Solid* s, int a, int b)
 {
     if (s.rest_min <= 0.0) return false;
     float3 d = ld(s.rest, a) - ld(s.rest, b);
     return dot(d, d) < s.rest_min * s.rest_min;
+}
+
+// A point and what hangs on the point it is sewn to: the stitch draws them into one, as neighbours in one piece of cloth are. A push there
+// held every seam a few millimetres open.
+static const int MATES = 4;
+bool sewn_to(Solid* s, int v, int a, int b, int c)
+{
+    for (int k = 0; k < MATES; k++)
+    {
+        int o = s.mate[MATES * v + k];
+        if (o < 0) return false;
+        if (o == a || o == b || o == c) return true;
+    }
+    return false;
+}
+
+// Cloth meshed finer than it is thick (the rim of a punched hole) lies closer to itself, flat and at rest, than two layers may
+// come. That is no contact: a push there would never end, and it threw a leather belt off its buckle's prong.
+bool rest_joined(Solid* s, int v, int a, int b, int c)
+{
+    if (sewn_to(s, v, a, b, c)) return true;
+    if (rest_near(s, a, v)) return true;
+    if (s.rest_flat <= 0.0) return false;
+    float3 o = ld(s.rest, v), xa = ld(s.rest, a) - o, xb = ld(s.rest, b) - o, xc = ld(s.rest, c) - o;
+    float2 w = closest_point_to_triangle(xa, xb, xc, float3(0.0));
+    return length(w.x * xa + w.y * xb + (1.0 - w.x - w.y) * xc) < between(s, v, a);
+}
+
+bool rest_joined_edges(Solid* s, int a, int b, int c, int d)
+{
+    if (sewn_to(s, a, c, d, d) || sewn_to(s, b, c, d, d)) return true;
+    if (rest_near(s, min(a, b), min(c, d))) return true;
+    if (s.rest_flat <= 0.0) return false;
+    float3 o = ld(s.rest, a), xb = ld(s.rest, b) - o, xc = ld(s.rest, c) - o, xd = ld(s.rest, d) - o;
+    float3 w = closest_point_edge_edge(float3(0.0), xb, xc, xd, 1e-12);
+    return length(w.x * xb - (xc + w.y * (xd - xc))) < between(s, a, c);
 }
 
 bool shares(int a, int b, int c, int p) { return p == a || p == b || p == c; }
@@ -991,29 +1506,32 @@ void sd_detect(uint3 tid: SV_DispatchThreadID)
     if (v >= pc.count) return;
     Solid* s = pc.s;
     float3 x = ld(s.xd, v);
-    float best = 1e30;
+    float best = looked_over(s, v);
     if (s.self_contact != 0 && s.n_tri > 0)
     {
         float R = query_radius(s, v);
         BvhQuery q = bvh_query_aabb(s.smesh.bvh, x - R, x + R);
         int t;
-        int cnt = 0;
+        int cnt = 0, want = 0;
         while (q.next(t))
         {
             int a = s.tri[3 * t], b = s.tri[3 * t + 1], c = s.tri[3 * t + 2];
-            if (shares(a, b, c, v) || rest_near(s, a, v)) continue;
+            if (shares(a, b, c, v) || rest_joined(s, v, a, b, c)) continue;
             float3 xa = ld(s.xd, a), xb = ld(s.xd, b), xc = ld(s.xd, c);
             float2 bc = closest_point_to_triangle(xa, xb, xc, x);
             float d = length(x - (bc.x * xa + bc.y * xb + (1.0 - bc.x - bc.y) * xc));
+            // listed by what these two keep: a thick garment in the scene must not fill the lists of a thin one
             bool planes = false, plane_t = false;  // listed on this side and the triangle's: free_way keeps them apart
-            if (d < 2.0 * s.radius + s.query && cnt < s.lists)
+            bool near = d < listed(s, v, a);
+            if (near) want++;
+            if (near && cnt < s.lists)
             {
                 s.vt[s.lists * v + cnt] = t;
                 cnt++;
                 int slot;
                 InterlockedAdd(s.tv_n[t], 1, slot);
                 if (slot < s.lists) s.tv[s.lists * t + slot] = v;
-                planes = s.n_ride > 0;
+                planes = s.planes != 0;
                 plane_t = planes && slot < s.lists;
             }
             if (!planes) best = min(best, d);
@@ -1025,24 +1543,71 @@ void sd_detect(uint3 tid: SV_DispatchThreadID)
             atomic_min_f(bk + c, d);
         }
         s.vt_n[v] = cnt;
+        if (want > s.lists) wanted(s, want);
     }
     if (s.n_cmesh > 0)  // a body collider: never step through it
     {
-        MeshPointHit hit = mesh_query_point_no_sign(*s.cmesh, x, query_radius(s, v));
+        float3 way = float3(0.0);
+        MeshPointHit hit;
+        if (s.planes != 0) hit = mesh_query_point_sign_normal(*s.cmesh, x, query_radius(s, v));
+        else hit = mesh_query_point_no_sign(*s.cmesh, x, query_radius(s, v));
         if (hit.hit)
         {
             int t = hit.face;
             float3 pa = cpt(s.cmesh, s.cmesh.indices[3 * t]), pb = cpt(s.cmesh, s.cmesh.indices[3 * t + 1]);
             float3 pcc = cpt(s.cmesh, s.cmesh.indices[3 * t + 2]);
-            float d = length(x - (hit.u * pa + hit.v * pb + (1.0 - hit.u - hit.v) * pcc));
+            float3 away = x - (hit.u * pa + hit.v * pb + (1.0 - hit.u - hit.v) * pcc);
+            float d = length(away);
             // within the offset the contact energy holds it, not the bound; and a body that moves (a rising chest)
             // must be followable: the vertex may move as far as the body's surface does this substep, on top
             int ia = s.cmesh.indices[3 * t], ib = s.cmesh.indices[3 * t + 1], ic = s.cmesh.indices[3 * t + 2];
             float3 cv = hit.u * ld(s.cmesh_vel, ia) + hit.v * ld(s.cmesh_vel, ib) + (1.0 - hit.u - hit.v) * ld(s.cmesh_vel, ic);
-            best = min(best, max(d, s.radius) + length(cv) * pc.h / max(s.gamma, 1e-3));
+            float follow = s.cmesh_glides != 0 ? 0.0 : length(cv) * pc.h;  // (a gliding body is where it ends up already)
+            // along the surface it may slide further than towards it: a step as short as what the inside of the contact
+            // still finds, should the body bend up in its way
+            float reach = s.planes != 0 ? max(d, 2.0 * s.radius / max(s.gamma, 1e-3)) : max(d, keeps(s, v));
+            best = min(best, reach + follow / max(s.gamma, 1e-3));
+            if (d > 1e-12)
+            {
+                // several searches a substep: each may take part of the gap that is left, and nothing once it is inside
+                way = hit.sign < 0.0 ? -away / d : away / d;
+                s.body_way[4 * v + 3] = (hit.sign < 0.0 ? 0.0 : s.gamma * d) + follow;
+            }
         }
+        for (int c = 0; c < 3; c++) s.body_way[4 * v + c] = way[c];
     }
     atomic_min_f((Atomic<uint>*)s.bound_key + v, best);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void sd_detect_tris(uint3 tid: SV_DispatchThreadID)
+{
+    int t = int(tid.x);
+    if (t >= pc.count || s_self(pc.s) == 0) return;
+    Solid* s = pc.s;
+    int a = s.tri[3 * t], b = s.tri[3 * t + 1], c = s.tri[3 * t + 2];
+    if (!is_fast(s, a) && !is_fast(s, b) && !is_fast(s, c)) return;
+    float R = max(query_radius(s, a), max(query_radius(s, b), query_radius(s, c)));
+    float3 xa = ld(s.xd, a), xb = ld(s.xd, b), xc = ld(s.xd, c);
+    BvhQuery q = bvh_query_aabb(s.smesh.bvh, min(xa, min(xb, xc)) - R, max(xa, max(xb, xc)) + R);
+    int o;
+    float best = 1e30;
+    while (q.next(o))
+    {
+        for (int k = 0; k < 3; k++)
+        {
+            int v = s.tri[3 * o + k];
+            if (shares(a, b, c, v) || rest_joined(s, v, a, b, c)) continue;
+            float3 x = ld(s.xd, v);
+            float2 bc = closest_point_to_triangle(xa, xb, xc, x);
+            float d = length(x - (bc.x * xa + bc.y * xb + (1.0 - bc.x - bc.y) * xc));
+            if (d >= 2.0 * s.radius + s.query) best = min(best, d);  // nearer: the vertex has seen it (sd_detect)
+        }
+    }
+    Atomic<uint>* bk = (Atomic<uint>*)s.bound_key;
+    atomic_min_f(bk + a, best);
+    atomic_min_f(bk + b, best);
+    atomic_min_f(bk + c, best);
 }
 
 [shader("compute")][numthreads(64, 1, 1)]
@@ -1056,21 +1621,23 @@ void sd_detect_edges(uint3 tid: SV_DispatchThreadID)
     float R = max(query_radius(s, a), query_radius(s, b));
     BvhQuery q = bvh_query_aabb(s.smesh.bvh, min(xa, xb) - R, max(xa, xb) + R);
     int t;
-    int cnt = 0;
+    int cnt = 0, want = 0;
     float best = 1e30;
     while (q.next(t))
     {
         for (int k = 0; k < 3; k++)
         {
             int c = s.tri[3 * t + k], d2 = s.tri[3 * t + (k + 1) % 3];
-            if (c == a || c == b || d2 == a || d2 == b || rest_near(s, min(a, b), min(c, d2))) continue;
+            if (c == a || c == b || d2 == a || d2 == b || rest_joined_edges(s, a, b, c, d2)) continue;
             // each unique edge once: the edge list stores (min, max) pairs; find e2 by its vertices later
             int lo = min(c, d2), hi = max(c, d2);
             float3 sc = closest_point_edge_edge(xa, xb, ld(s.xd, lo), ld(s.xd, hi), 1e-12);
             float3 p1 = xa + sc.x * (xb - xa), p2 = ld(s.xd, lo) + sc.y * (ld(s.xd, hi) - ld(s.xd, lo));
             float d = length(p1 - p2);
             bool planes = false;  // listed: free_way keeps them apart
-            if (d < 2.0 * s.radius + s.query && cnt < s.lists)
+            bool near = d < listed(s, a, c);
+            if (near && cnt >= s.lists) want++;
+            if (near && cnt < s.lists)
             {
                 // find the edge id of (lo, hi) in lo's edge list
                 int id = -1;
@@ -1082,12 +1649,13 @@ void sd_detect_edges(uint3 tid: SV_DispatchThreadID)
                 bool dup = false;
                 for (int j = 0; j < cnt; j++) dup = dup || s.ee[s.lists * e + j] == id;
                 if (id >= 0 && !dup) { s.ee[s.lists * e + cnt] = id; cnt++; }
-                planes = s.n_ride > 0 && id >= 0;
+                planes = s.planes != 0 && id >= 0;
             }
             if (!planes) best = min(best, d);
         }
     }
     s.ee_n[e] = cnt;
+    if (want > 0) wanted(s, cnt + want);
     Atomic<uint>* bk = (Atomic<uint>*)s.bound_key;
     atomic_min_f(bk + a, best);
     atomic_min_f(bk + b, best);
@@ -1104,6 +1672,7 @@ void sd_sort(uint3 tid: SV_DispatchThreadID)
     Solid* s = pc.s;
     if (i < s.n_tri)
     {
+        if (s.tv_n[i] > s.lists) wanted(s, s.tv_n[i]);
         int n = min(s.tv_n[i], s.lists);
         s.tv_n[i] = n;
         for (int a = 1; a < n; a++)
@@ -1120,18 +1689,13 @@ void sd_sort(uint3 tid: SV_DispatchThreadID)
         // OGC: a vertex moves at most gamma x the distance to the nearest primitive it could meet
         float b = s.gamma * d;
         s.bound[i] = b;
-        if (s.n_ride > 0) return;  // sd_advance does what follows, once the lists are sorted
+        if (s.planes != 0) return;  // sd_advance does what follows, once the lists are sorted
         // the initial guess (inertia) obeys the bound too
         float3 c0 = ld(s.xd, i);
         float3 off = ld(s.x, i) - c0;
         float ol = length(off);
         if (ol > b && is_free(s, i))
-        {
-            float3 xn = c0 + off * (b / ol);
-            st(s.x, i, xn);
-            st(s.xc1, i, xn);
-            st(s.xc2, i, xn);
-        }
+            st(s.x, i, c0 + off * (b / ol));
     }
 }
 
@@ -1153,8 +1717,6 @@ void accum(Solid* s, int v, out float3 f, out float3x3 H)
         else if (kind == K_TET) tetra(s, e, o, h, f, H);
         else if (kind == K_SPRING) spring(s, e, o, f, H);
     }
-    pin(s, v, f, H);
-    colliders(s, v, x, f, H);
     if (s_self(s) != 0)
     {
         for (int j = 0; j < s.vt_n[v]; j++) vt_contact(s, v, s.vt[s.lists * v + j], 3, f, H);
@@ -1179,32 +1741,10 @@ void accum(Solid* s, int v, out float3 f, out float3x3 H)
         f += c * (u - vel);
         H = H + eye3(c / h);
     }
-}
-
-[shader("compute")][numthreads(64, 1, 1)]
-void sd_solve(uint3 tid: SV_DispatchThreadID)
-{
-    if (int(tid.x) >= pc.count) return;
-    Solid* s = pc.s;
-    int v = s.colour[pc.off + int(tid.x)];
-    if (!is_free(s, v)) return;
-    float3 x = ld(s.x, v);
-    float3 f;
-    float3x3 H;
-    accum(s, v, f, H);
-    float det = determinant(H);
-    if (abs(det) > 1e-20)
-    {
-        float3 dx = mul(inverse3(H, det), f);
-        float3 xn = x + dx;
-        // OGC truncation: stay inside the ball the last detection found free
-        float3 c0 = ld(s.xd, v);
-        float3 off = xn - c0;
-        float b = s.bound[v];
-        float ol = length(off);
-        if (ol > b) xn = c0 + off * (b / ol);
-        st(s.x, v, xn);
-    }
+    g_hd = eye3(0.0);
+    pin(s, v, f, g_hd);
+    colliders(s, v, x, true, f, g_hd);
+    H = H + g_hd;
 }
 
 float3x3 inverse3(float3x3 Hm, float det)
@@ -1238,30 +1778,6 @@ float3 grid_sample(Solid* s, float3 x)
         out_v += w * grid_node(s, b + o);
     }
     return out_v;
-}
-
-// Chebyshev semi-iterative acceleration after a full sweep of colours (VBD sec. 3.7)
-[shader("compute")][numthreads(64, 1, 1)]
-void sd_cheb(uint3 tid: SV_DispatchThreadID)
-{
-    int v = int(tid.x);
-    if (v >= pc.count) return;
-    Solid* s = pc.s;
-    float3 x = ld(s.x, v);
-    float3 p2 = ld(s.xc2, v);
-    if (is_free(s, v) && pc.omega != 1.0)
-    {
-        float3 xn = pc.omega * (x - p2) + p2;
-        float3 c0 = ld(s.xd, v);
-        float3 off = xn - c0;
-        float b = s.bound[v];
-        float ol = length(off);
-        if (ol > b) xn = c0 + off * (b / ol);
-        x = xn;
-        st(s.x, v, x);
-    }
-    st(s.xc2, v, ld(s.xc1, v));
-    st(s.xc1, v, x);
 }
 
 // AVBD duals after each iteration: hard springs and pins (lambda += rho C, rho ramps by beta |C|)
@@ -1357,9 +1873,9 @@ void sd_end(uint3 tid: SV_DispatchThreadID)
 // depth (k r, x2): a vertex squeezed between that body and something fixed (a crate landing on cloth on the floor)
 // sits deep in the barrier, and handing that barrier force to a lagged rigid solver would fling the body. The cloth
 // itself still feels the full barrier; the body's own contacts (its solver's floor) carry the rest of the load.
-float3 react_cap(Solid* s, float3 f)
+float3 react_cap(Solid* s, int v, float3 f)
 {
-    float fm = 2.0 * s.contact_k * s.radius;
+    float fm = 2.0 * s.contact_k * keeps(s, v);
     float l = length(f);
     return l > fm ? f * (fm / l) : f;
 }
@@ -1396,15 +1912,14 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
     int ia = 0, ib = 0, ic = 0;
     if (s.n_cmesh > 0)
     {
-        float r = s.radius;
-        hit = mesh_query_point_sign_normal(*s.cmesh, x, r + s.query);
+        float r = keeps(s, v);
+        hit = body_hit(s, v, x, r);
         if (hit.hit)
         {
             int t = hit.face;
             ia = s.cmesh.indices[3 * t]; ib = s.cmesh.indices[3 * t + 1]; ic = s.cmesh.indices[3 * t + 2];
             u = hit.u; w = hit.v;
-            float3 cp = u * cpt(s.cmesh, ia) + w * cpt(s.cmesh, ib) + (1.0 - u - w) * cpt(s.cmesh, ic);
-            float3 dd = x - cp;
+            float3 dd = u * (x - cpt(s.cmesh, ia)) + w * (x - cpt(s.cmesh, ib)) + (1.0 - u - w) * (x - cpt(s.cmesh, ic));
             float dl = length(dd);
             float3 n = dl > 1e-12 ? dd / dl : float3(0.0, 0.0, 1.0);
             float sd = dl;
@@ -1413,7 +1928,9 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
             {
                 float3 cv = u * ld(s.cmesh_vel, ia) + w * ld(s.cmesh_vel, ib) + (1.0 - u - w) * ld(s.cmesh_vel, ic);
                 float3x3 H = eye3(0.0);
-                contact_term(s, max(sd, 1e-7), n, 1.0, dx - cv * pc.h, r, s.cmesh_mu, fm, H);
+                g_skin = true;
+                contact_term(s, sd, n, 1.0, dx - cv * pc.h, r, body_mu(s, ia), fm, H);
+                g_skin = false;
             }
             else hit.hit = false;
         }
@@ -1429,9 +1946,9 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
     accum(s, v, fall, Hall);
     float3 fcol = float3(0.0);
     float3x3 Hcol = eye3(0.0);
-    colliders(s, v, x, fcol, Hcol);
+    colliders(s, v, x, false, fcol, Hcol);
     // a held vertex is not in balance by itself (its piece carries the rest): it gives back the contact force alone
-    float3 feff = s.pin_of[v] < -1 ? fcol : fcol - fall;
+    float3 feff = held(s, v) ? fcol : fcol - fall;
     for (int k = 0; k < s.n_shape; k++)
     {
         float* sh = s.shape + SHAPE * k;
@@ -1440,7 +1957,7 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
         float3x3 H = eye3(0.0);
         shape_contact(s, v, x, dx, sh, f, H);
         if (length(f) <= 0.0) continue;
-        f = react_cap(s, feff * (length(f) / tot));
+        f = react_cap(s, v, feff * (length(f) / tot));
         float3 c = float3(sh[1], sh[2], sh[3]);
         float3 tq = cross(x - c, -f);
         Atomic<int64_t>* a = (Atomic<int64_t>*)(s.react_fx + 6 * k);
@@ -1560,7 +2077,9 @@ float3 Ap_elastic(Solid* s, int v)
             int hid[4] = { i0, i1, i2, i3 };
             float st_ = 0.0;
             for (int c = 0; c < 4; c++) st_ += dot(dth[c], pv(s, hid[c]));
-            float k = hp[2] * hp[1] + hp[3] * hp[1] / h;
+            float k = hp[2] * hp[1], en;
+            if (qk[0] > 0.0) fold_moment(qk, atan2(sn, cs) - hp[0], k, en);
+            k += hp[3] * hp[1] / h;
             out_v += k * dth[o] * st_;
         }
         else if (kind == K_TET)
@@ -1671,7 +2190,7 @@ float3 Ap_vt(Solid* s, int p, int t, int o)
     float w0 = bc.x, w1 = bc.y, w2 = 1.0 - bc.x - bc.y;
     float3 dd = xp - (w0 * xa + w1 * xb + w2 * xc);
     float d = length(dd);
-    float r = 2.0 * s.radius;
+    float r = between(s, p, a);
     if (d >= r || d < 1e-12) return float3(0.0);
     float wts[4] = { -w0, -w1, -w2, 1.0 };
     int ids[4] = { a, b, c, p };
@@ -1685,7 +2204,7 @@ float3 Ap_ee(Solid* s, int e1, int e2, int o)
     float3 st3 = closest_point_edge_edge(xa, xb, xc, xd, 1e-12);
     float3 dd = (xa + st3.x * (xb - xa)) - (xc + st3.y * (xd - xc));
     float d = length(dd);
-    float r = 2.0 * s.radius;
+    float r = between(s, a, c);
     if (d >= r || d < 1e-12) return float3(0.0);
     float wts[4] = { 1.0 - st3.x, st3.x, -(1.0 - st3.y), -st3.y };
     int ids[4] = { a, b, c, d2 };
@@ -1744,6 +2263,10 @@ void nt_tri(uint3 tid: SV_DispatchThreadID)
     int i0 = s.tri[3 * e], i1 = s.tri[3 * e + 1], i2 = s.tri[3 * e + 2];
     float3 x0 = ld(s.x, i0), x01 = ld(s.x, i1) - x0, x02 = ld(s.x, i2) - x0;
     float3 f0 = x01 * p[0] + x02 * p[2], f1 = x01 * p[1] + x02 * p[3];
+    float2 lv;
+    float3 lu;
+    float ll, lT;
+    bool lock = locked(s.tri_lock + 2 * e, f0, f1, lv, lu, ll, lT);
     float A[6][6];
     float V[6][6];
     for (int c = 0; c < 6; c++)
@@ -1752,6 +2275,13 @@ void nt_tri(uint3 tid: SV_DispatchThreadID)
         if (c < 3) a0[c] = 1.0; else a1[c - 3] = 1.0;
         float3 r0, r1;
         memb_hf(f0, f1, p[5], p[6], a0, a1, r0, r1);
+        if (lock)
+        {
+            float3 w = lv.x * a0 + lv.y * a1, on = dot(lu, w) * lu;
+            float3 g = s.tri_lock[2 * e + 1] * on + lT / ll * (w - on);
+            r0 += lv.x * g;
+            r1 += lv.y * g;
+        }
         for (int r = 0; r < 3; r++) { A[r][c] = r0[r]; A[r + 3][c] = r1[r]; }
     }
     for (int i = 0; i < 6; i++)
@@ -1819,8 +2349,17 @@ void nt_grad(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid: 
         {
             float3x3 H;
             accum(s, v, f, H);
+            for (int a = 0; a < 3; a++)
+                for (int b = 0; b < 3; b++) s.body_h[9 * v + 3 * a + b] = g_hd[a][b];
             float det = determinant(H);
-            Mi = s.pin_of[v] < -1 ? H : (abs(det) > 1e-30 ? inverse3(H, det) : eye3(0.0));  // held: its piece takes H
+            Mi = held(s, v) ? H : (abs(det) > 1e-30 ? inverse3(H, det) : eye3(0.0));  // held: its piece takes H
+        }
+        else if (s.n_ride > 0)  // cloth held in the world still carries the piece that lies on it
+        {
+            float3 none = float3(0.0);
+            float3x3 Hn = eye3(0.0);
+            colliders(s, v, ld(s.x, v), true, none, Hn);
+            s.fric[v] = 1.0;
         }
         for (int a = 0; a < 3; a++)
             for (int b = 0; b < 3; b++) s.minv[9 * v + 3 * a + b] = Mi[a][b];
@@ -1829,7 +2368,7 @@ void nt_grad(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid: 
         st(s.nz, v, z);
         st(s.np, v, z);
         st(s.ndx, v, float3(0.0));
-        val = s.pin_of[v] < -1 ? 0.0 : dot(f, z);
+        val = held(s, v) ? 0.0 : dot(f, z);
     }
     reduce_store(s, gi, gid.x, val);
 }
@@ -1874,6 +2413,7 @@ void nt_sum(uint3 tid: SV_DispatchThreadID)
         if (s.scal[4] > 0.5 && s.scal[4] < 0.9) s.scal[4] = 1.0;           // the one gradient step is taken
     }
     else if (op == 3) { s.scal[7] = 0.0; s.scal[9] = 0.0; }                // line search starts
+    else if (op == 5) s.scal[12] = sqrt(max(t, 0.0) / float(max(s.n, 1)));  // what the rounds left (nt_left), in metres
     else if (op == 4)                                                       // a trial: accept the first that decreases
     {
         s.scal[8] = t;
@@ -1899,14 +2439,20 @@ void nt_matvec(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid
             float diag = m / (h * h) + s.drag[v] / h + (s.grid_dx > 0.0 ? s.grid_drag * m / h : 0.0);
             a = diag * q + Ap_elastic(s, v);
             // pins and colliders act on this vertex alone: their 3x3 blocks, the same ones accum() builds
-            float3 f0 = float3(0.0);
-            float3x3 Hd = eye3(0.0);
-            pin(s, v, f0, Hd);
-            colliders(s, v, ld(s.x, v), f0, Hd);
-            a += mul(Hd, q);
+            float* hb = s.body_h + 9 * v;
+            a += float3(dot(float3(hb[0], hb[1], hb[2]), q), dot(float3(hb[3], hb[4], hb[5]), q), dot(float3(hb[6], hb[7], hb[8]), q));
+            for (int k = 0; k < (s.n_ride > 0 ? 2 : 0); k++)  // but a ridden piece moves too
+            {
+                int piece = int(s.touch[TOUCH * v + TOUCH_ONE * k]) - 1;
+                float3 f;
+                float3x3 H;
+                if (piece < 0 || !touched(s, v, k, piece, f, H)) continue;
+                float* b = s.rb + RB * piece;
+                a -= mul(H, rb_move(b, RB_P, ld(s.x, v) - ld3(b + RB_C)));
+            }
         }
         st(s.nap, v, a);
-        val = s.pin_of[v] < -1 ? 0.0 : dot(q, a);  // held: in its piece's own product
+        val = held(s, v) ? 0.0 : dot(q, a);  // held: in its piece's own product
     }
     reduce_store(s, gi, gid.x, val);
 }
@@ -1932,6 +2478,22 @@ void nt_update(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid
     reduce_store(s, gi, gid.x, val);
 }
 
+// How far each vertex would still move under the push the rounds left on it. Told apart from r.z on purpose: that one is weighed
+// with the coarse matrix, and an old matrix hides just the error it causes.
+[shader("compute")][numthreads(64, 1, 1)]
+void nt_left(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
+{
+    int v = int(tid.x);
+    Solid* s = pc.s;
+    float val = 0.0;
+    if (v < pc.count && is_free(s, v) && !held(s, v))
+    {
+        float3 z = mul(minv_of(s, v), ld(s.nr, v));
+        val = dot(z, z);
+    }
+    reduce_store(s, gi, gid.x, val);
+}
+
 [shader("compute")][numthreads(64, 1, 1)]
 void nt_dir(uint3 tid: SV_DispatchThreadID)
 {
@@ -1940,6 +2502,83 @@ void nt_dir(uint3 tid: SV_DispatchThreadID)
     Solid* s = pc.s;
     if (s.scal[4] > 0.5) return;
     st(s.np, v, ld(s.nz, v) + s.scal[2] * pv(s, v));
+}
+
+// The coarse level: a few nodes spread over each piece of cloth, every vertex blended from the 4 nearest. Next to M^-1 r, which only
+// passes a push on from neighbour to neighbour, z gets P C^-1 P^T r: whole areas moved at once, C = P^T A P. Without it a
+// released strap needs over 100 rounds before it swings as fast as it should, with it under 10. A preconditioner only: it changes
+// how soon the solve settles, not what on, so C may be a little old (SolidCore._coarse_matrix).
+bool co_on(Solid* s, int v) { return is_free(s, v) && s.pin_of[v] < 0 && !held(s, v); }
+
+groupshared float3 g_co[64];
+
+// one group per node: P^T r into co_r (iter -1), or P^T A p into column iter of the coarse matrix
+[shader("compute")][numthreads(64, 1, 1)]
+void nt_co_sum(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
+{
+    Solid* s = pc.s;
+    int k = int(gid.x);
+    float3 t = 0.0;
+    if (k < pc.count)
+        for (int j = s.co_ptr[k] + int(gi); j < s.co_ptr[k + 1]; j += 64)
+        {
+            int e = s.co_list[j], v = e >> 2;
+            if (co_on(s, v)) t += s.co_vw[e] * ld(pc.iter < 0 ? s.nr : s.nap, v);
+        }
+    g_co[gi] = t;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint w = 32; w > 0; w >>= 1)
+    {
+        if (gi < w) g_co[gi] += g_co[gi + w];
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (gi == 0 && k < pc.count) st(pc.iter < 0 ? s.co_r : s.co_c + 3 * s.n_coarse * pc.iter, k, g_co[0]);
+}
+
+[shader("compute")][numthreads(64, 1, 1)]
+void nt_co_solve(uint3 tid: SV_DispatchThreadID)
+{
+    int i = int(tid.x);
+    if (i >= pc.count) return;
+    Solid* s = pc.s;
+    float* row = s.co_inv + pc.count * i;
+    float t = 0.0;
+    for (int j = 0; j < pc.count; j++) t += row[j] * s.co_r[j];
+    s.co_z[i] = t;
+}
+
+// z += P co_z and the partial r.z again. iter 0: at the start, where p = z; 1: in the loop
+[shader("compute")][numthreads(64, 1, 1)]
+void nt_co_add(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
+{
+    int v = int(tid.x);
+    Solid* s = pc.s;
+    float val = 0.0;
+    if (v < pc.count)
+    {
+        float3 z = ld(s.nz, v);
+        if (co_on(s, v))
+            for (int q = 0; q < 4; q++)
+                if (s.co_vi[4 * v + q] >= 0) z += s.co_vw[4 * v + q] * ld(s.co_z, s.co_vi[4 * v + q]);
+        st(s.nz, v, z);
+        if (pc.iter == 0) st(s.np, v, z);
+        val = pc.iter == 0 && held(s, v) ? 0.0 : dot(ld(s.nr, v), z);
+    }
+    reduce_store(s, gi, gid.x, val);
+}
+
+// p = column iter of P
+[shader("compute")][numthreads(64, 1, 1)]
+void nt_co_probe(uint3 tid: SV_DispatchThreadID)
+{
+    int v = int(tid.x);
+    if (v >= pc.count) return;
+    Solid* s = pc.s;
+    float3 p = 0.0;
+    if (co_on(s, v))
+        for (int q = 0; q < 4; q++)
+            if (s.co_vi[4 * v + q] == pc.iter / 3) p[pc.iter % 3] = s.co_vw[4 * v + q];
+    st(s.np, v, p);
 }
 
 // line search trial: x = x0 + alpha dx (alpha in pc.omega), each vertex truncated to its OGC bound, unless an
@@ -1951,12 +2590,12 @@ void nt_trial(uint3 tid: SV_DispatchThreadID)
     if (v >= pc.count) return;
     Solid* s = pc.s;
     if (pc.iter == 0) st(s.nx0, v, ld(s.x, v));  // first trial: keep where the step starts
-    if (!is_free(s, v) || s.pin_of[v] < -1 || s.scal[9] > 0.5) return;  // held: moves with its piece (nt_ride_move)
+    if (!is_free(s, v) || held(s, v) || s.scal[9] > 0.5) return;  // held: moves with its piece (nt_ride_move)
     float3 xn = ld(s.nx0, v) + pc.omega * ld(s.ndx, v);
-    if (s.n_ride > 0)
+    if (s.planes != 0)
     {
         float3 p0 = ld(s.nx0, v), dp = xn - p0;
-        st(s.x, v, p0 + free_way(s, v, p0, dp) * dp);
+        st(s.x, v, p0 + free_way(s, v, p0, dp));
         return;
     }
     float3 c0 = ld(s.xd, v);
@@ -1976,7 +2615,7 @@ void nt_energy(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid
     float val = 0.0;
     // the change of the potential since the step started, element by element (a float sum of totals would
     // round away the decrease near rest and stall the search)
-    if (v < pc.count && s.scal[9] < 0.5) val = vertex_energy(s, v, s.x) - vertex_energy(s, v, s.nx0);
+    if (v < pc.count && s.scal[9] < 0.5) val = vertex_energy(s, v, s.x, false) - vertex_energy(s, v, s.nx0, true);
     reduce_store(s, gi, gid.x, val);
 }
 
@@ -1987,6 +2626,12 @@ float contact_energy(float d, float r, float k)
     float k2 = tau * tau * k;
     float e_tau = 0.5 * k * (r - tau) * (r - tau);
     if (d >= r) return 0.0;
+    if (g_skin && d < 0.0)  // always higher than anywhere outside: no way in is downhill
+    {
+        float deep = r - d, most = IN_MOST * r;
+        float wall = e_tau - k2 * log(dmin / tau) + 1.5 * k2;
+        return wall + (deep < most ? 0.5 * k * deep * deep : k * most * (deep - 0.5 * most));
+    }
     if (d >= tau) return 0.5 * k * (r - d) * (r - d);
     if (d > dmin) return e_tau - k2 * log(d / tau);
     float e0 = e_tau - k2 * log(dmin / tau);
@@ -2004,18 +2649,23 @@ float friction_energy(float mu, float fn, float3 n, float3 du, float eps)
     return mu * fn * f0;
 }
 
-float pair_energy(Solid* s, float d, float3 n, float3 du, float r, float mu)
+// `moved`: how far the two sides have moved apart since the Newton step began. Friction keeps to the push of that moment, as in
+// the step itself: read at the trial, rounding alone changes a stiff contact's push by more than the step gains
+float pair_energy(Solid* s, float d, float3 n, float3 du, float3 moved, float r, float mu)
 {
     float e = contact_energy(d, r, s.contact_k);
     float dE, d2E;
-    contact_norm(d, r, s.contact_k, dE, d2E);
+    float d0 = d - dot(moved, n);
+    if (d0 < r) contact_norm(d0, r, s.contact_k, dE, d2E); else dE = 0.0;
     float rate = dot(du, n) / pc.h;
     if (rate < 0.0 && s.contact_kd > 0.0) e += 0.5 * s.contact_kd * pc.h * rate * rate;
     return e + friction_energy(mu * s.sub[4 * pc.sub + 2], -dE, n, du, s.eps_u);
 }
 
-float vertex_energy(Solid* s, int v, float* X)
+// (`start`: at the start of the Newton step, X = nx0, with the pieces where they were then)
+float vertex_energy(Solid* s, int v, float* X, bool start)
 {
+    int set = start ? s.n_shape : 0;
     float h = pc.h;
     float3 x = ld(X, v);
     float e = 0.0;
@@ -2041,27 +2691,32 @@ float vertex_energy(Solid* s, int v, float* X)
         }
         float3 dx = x - ld(s.xs, v);
         for (int k = 0; k < s.n_shape; k++)
-            e += shape_contact_energy(s, v, x, dx, s.shape + SHAPE * k, h);
-        if (s.n_part > 0) e += part_contact_energy(s, x, dx, h);
+            e += shape_contact_energy(s, v, X, x, dx, s.shape + SHAPE * (set + k), s.shape + SHAPE * (s.n_shape + k), h);
+        if (s.n_part > 0) e += part_contact_energy(s, v, x, dx, x - ld(s.nx0, v), h);
         if (s.n_cmesh > 0)
         {
-            MeshPointHit hit = mesh_query_point_sign_normal(*s.cmesh, x, s.radius + s.query);
+            MeshPointHit hit = body_hit(s, v, x, keeps(s, v));  // (as deep as colliders look, or it pays for a push it never gets)
             if (hit.hit)
             {
                 int t = hit.face;
                 int a = s.cmesh.indices[3 * t], b = s.cmesh.indices[3 * t + 1], cc = s.cmesh.indices[3 * t + 2];
                 float u = hit.u, w = hit.v;
-                float3 cp = u * cpt(s.cmesh, a) + w * cpt(s.cmesh, b) + (1.0 - u - w) * cpt(s.cmesh, cc);
-                float3 dd = x - cp;
+                float3 dd = u * (x - cpt(s.cmesh, a)) + w * (x - cpt(s.cmesh, b)) + (1.0 - u - w) * (x - cpt(s.cmesh, cc));
                 float dl = length(dd);
                 float3 n = dl > 1e-12 ? dd / dl : float3(0.0, 0.0, 1.0);
                 float sd = dl;
                 if (hit.sign < 0.0) { n = -n; sd = -dl; }
                 float3 cv = u * ld(s.cmesh_vel, a) + w * ld(s.cmesh_vel, b) + (1.0 - u - w) * ld(s.cmesh_vel, cc);
-                if (sd < s.radius) e += pair_energy(s, max(sd, 1e-7), n, dx - cv * h, s.radius, s.cmesh_mu);
+                g_skin = true;
+                if (sd < keeps(s, v)) e += pair_energy(s, sd, n, dx - cv * h, x - ld(s.nx0, v), keeps(s, v), body_mu(s, a) * s.fric[v]);
+                g_skin = false;
             }
         }
     }
+    else
+        for (int k = 0; k < (s.n_ride > 0 ? s.n_shape : 0); k++)
+            if (int(s.shape[SHAPE * k + 19]) >= 2)
+                e += shape_contact_energy(s, v, X, x, x - ld(s.xs, v), s.shape + SHAPE * (set + k), s.shape + SHAPE * (s.n_shape + k), h);
     for (int j = s.vadj_ptr[v]; j < s.vadj_ptr[v + 1]; j++)
     {
         int el = s.vadj[j];
@@ -2077,6 +2732,10 @@ float vertex_energy(Solid* s, int v, float* X)
             float mu = p[5], lnh = p[6] + p[5];
             float al = 1.0 + mu / (sign(lnh) * max(abs(lnh), 1e-6));
             float psi = 0.5 * mu * (dot(f0, f0) + dot(f1, f1) - 2.0) + 0.5 * lnh * (J - al) * (J - al);
+            float2 lv;
+            float3 lu;
+            float ll, lT;
+            if (locked(s.tri_lock + 2 * el, f0, f1, lv, lu, ll, lT)) psi += 0.5 * lT * (ll - s.tri_lock[2 * el]);
             if (p[7] > 0.0)
             {
                 float3 y0 = ld(s.xs, v0), y01 = ld(s.xs, v1) - y0, y02 = ld(s.xs, v2) - y0;
@@ -2102,7 +2761,9 @@ float vertex_energy(Solid* s, int v, float* X)
             bool ok;
             float th = hinge_angle(ld(X, i0), ld(X, i1), ld(X, i2), ld(X, i3), ok);
             if (!ok) continue;
-            e += 0.5 * hp[2] * hp[1] * (th - hp[0]) * (th - hp[0]);
+            float kb = hp[2] * hp[1], en;
+            fold_moment(qk, th - hp[0], kb, en);
+            e += en;
             if (hp[3] > 0.0)
             {
                 bool okp;
@@ -2143,7 +2804,6 @@ float vertex_energy(Solid* s, int v, float* X)
     }
     if (s_self(s) != 0)
     {
-        float r = 2.0 * s.radius;
         for (int j = 0; j < s.vt_n[v]; j++)
         {
             int t = s.vt[s.lists * v + j];
@@ -2153,9 +2813,11 @@ float vertex_energy(Solid* s, int v, float* X)
             float w0 = bc.x, w1 = bc.y, w2 = 1.0 - bc.x - bc.y;
             float3 dd = x - (w0 * xa + w1 * xb + w2 * xc);
             float d = length(dd);
+            float r = between(s, v, a);
             if (d >= r || d < 1e-12) continue;
             float3 du = (x - ld(s.xs, v)) - (w0 * (xa - ld(s.xs, a)) + w1 * (xb - ld(s.xs, b)) + w2 * (xc - ld(s.xs, c)));
-            e += pair_energy(s, d, dd / d, du, r, s.mu);
+            float3 moved = (x - ld(s.nx0, v)) - (w0 * (xa - ld(s.nx0, a)) + w1 * (xb - ld(s.nx0, b)) + w2 * (xc - ld(s.nx0, c)));
+            e += pair_energy(s, d, dd / d, du, moved, r, s.mu);
         }
         for (int j = s.vedge_ptr[v]; j < s.vedge_ptr[v + 1]; j++)
         {
@@ -2170,10 +2832,13 @@ float vertex_energy(Solid* s, int v, float* X)
                 float3 st3 = closest_point_edge_edge(xa, xb, xc, xd, 1e-12);
                 float3 dd = (xa + st3.x * (xb - xa)) - (xc + st3.y * (xd - xc));
                 float d = length(dd);
+                float r = between(s, a, c);
                 if (d >= r || d < 1e-12) continue;
                 float3 du1 = (1.0 - st3.x) * (xa - ld(s.xs, a)) + st3.x * (xb - ld(s.xs, b));
                 float3 du2 = (1.0 - st3.y) * (xc - ld(s.xs, c)) + st3.y * (xd - ld(s.xs, d2));
-                e += 0.5 * pair_energy(s, d, dd / d, du1 - du2, r, s.mu);  // each pair is listed from both edges
+                float3 m1 = (1.0 - st3.x) * (xa - ld(s.nx0, a)) + st3.x * (xb - ld(s.nx0, b));
+                float3 m2 = (1.0 - st3.y) * (xc - ld(s.nx0, c)) + st3.y * (xd - ld(s.nx0, d2));
+                e += 0.5 * pair_energy(s, d, dd / d, du1 - du2, m1 - m2, r, s.mu);  // each pair is listed from both edges
             }
         }
     }
@@ -2186,8 +2851,8 @@ float vertex_energy(Solid* s, int v, float* X)
 // (motion of the centre, then the turn) through J = [I, -[r]x], and one Newton-PCG solve moves cloth and pieces
 // together. Solving them in turn instead aims the cloth at where the piece would be with no cloth, a drift of h^2 g
 // that stretches stiff leather by far more than the piece's weight does. The piece's own terms: its inertia, points
-// of its surface against the static and moving colliders (the cloth's own contact law), and what the cloth's contact
-// pushed on it in the substep before (a force plus its secant stiffness, set by the host: solid/rigid.py).
+// of its surface against the static and moving colliders (the cloth's own contact law), the cloth it touches (touched),
+// and the pull of its springy attachments in the substep before (a force plus its stiffness, set by the host: solid/rigid.py).
 
 static const int RIDE = 20;    // per rider: piece, vertex (-1 = a surface sample), r in the piece's frame 3, force 3, block 9
 static const int RB = 128;     // per piece, the offsets below
@@ -2198,7 +2863,7 @@ static const int RB_C = 21;    // now
 static const int RB_C0 = 28;   // at the start of the Newton step
 static const int RB_M = 35;    // mass / h^2
 static const int RB_I = 36;    // world inertia / h^2 (9)
-static const int RB_F = 45;    // the cloth's push: force and torque (6)
+static const int RB_F = 45;    // its springs' pull: force and torque (6)
 static const int RB_K = 51;    // its stiffness (6x6 upper, 21)
 static const int RB_PTR = 72;  // first rider and how many
 static const int RB_R = 74;    // residual, preconditioned residual, direction, A p, step (6 each)
@@ -2208,7 +2873,8 @@ static const int RB_AP = 92;
 static const int RB_D = 98;
 static const int RB_MI = 104;  // inverse of its 6x6 block (upper, 21)
 static const int RB_DOT = 125; // its share of the running sum
-static const int RB_MESH = 126; // 1 = its surface meets the collider mesh (off when that holds a piece's own surface)
+static const int RB_LO = 126;  // the first and the last cloth vertex that touch it at this Newton step (+ 1)
+static const int RB_HI = 127;
 
 float4 ld4(float* p) { return float4(p[0], p[1], p[2], p[3]); }
 float3 ld3(float* p) { return float3(p[0], p[1], p[2]); }
@@ -2236,19 +2902,20 @@ float3 rb_iw(float* b, float3 w)
 float3 rb_move(float* b, int at, float3 r) { return ld3(b + at) + cross(ld3(b + at + 3), r); }
 
 // nearest point of the body mesh to a surface sample: distance (inside: minus), outward normal, the body's velocity
-bool sample_mesh(Solid* s, float3 x, out float d, out float3 n, out float3 vel)
+bool sample_mesh(Solid* s, float3 x, out float d, out float3 n, out float3 vel, out float mu)
 {
-    d = 0.0; n = float3(0.0, 0.0, 1.0); vel = float3(0.0);
+    d = 0.0; n = float3(0.0, 0.0, 1.0); vel = float3(0.0); mu = 0.0;
     MeshPointHit hit = mesh_query_point_sign_normal(*s.cmesh, x, s.radius + s.query);
     if (!hit.hit) return false;
     int a = s.cmesh.indices[3 * hit.face], b = s.cmesh.indices[3 * hit.face + 1], c = s.cmesh.indices[3 * hit.face + 2];
     float w = 1.0 - hit.u - hit.v;
-    float3 dd = x - (hit.u * cpt(s.cmesh, a) + hit.v * cpt(s.cmesh, b) + w * cpt(s.cmesh, c));
+    float3 dd = hit.u * (x - cpt(s.cmesh, a)) + hit.v * (x - cpt(s.cmesh, b)) + w * (x - cpt(s.cmesh, c));
     float l = length(dd);
     if (l > 1e-12) n = dd / l;
     d = l;
     if (hit.sign < 0.0) { n = -n; d = -l; }
     vel = hit.u * ld(s.cmesh_vel, a) + hit.v * ld(s.cmesh_vel, b) + w * ld(s.cmesh_vel, c);
+    mu = body_mu(s, a);
     return d < s.radius;
 }
 
@@ -2256,34 +2923,34 @@ bool sample_mesh(Solid* s, float3 x, out float d, out float3 n, out float3 vel)
 // predicted to be (point contact, the vertices' law)
 void sample_contact(Solid* s, int bi, float3 x, float3 dx, inout float3 f, inout float3x3 H)
 {
-    float dm;
+    float dm, mm;
     float3 nm, vm;
-    if (s.n_cmesh > 0 && s.rb[RB * bi + RB_MESH] > 0.5 && sample_mesh(s, x, dm, nm, vm))
-        contact_term(s, dm, nm, 1.0, dx - vm * pc.h, s.radius, s.cmesh_mu, f, H);
+    if (s.n_cmesh > 0 && sample_mesh(s, x, dm, nm, vm, mm))
+        contact_term(s, dm, nm, 1.0, dx - vm * pc.h, s.radius, mm, f, H);
     for (int k = 0; k < s.n_shape; k++)
     {
-        float* sh = s.shape + SHAPE * k;
+        float* sh = s.shape + SHAPE * (2 * s.n_shape + k);
         if (int(sh[19]) == 2 + bi) continue;
         float3 n;
-        float d = shape_sdf(sh, x, n);
+        float d = shape_sdf(s, sh, x, n);
         if (d < s.radius)
             contact_term(s, d, n, 1.0, dx - shape_vel(sh, x) * pc.h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu, f, H);
     }
 }
-float sample_energy(Solid* s, int bi, float3 x, float3 dx)
+float sample_energy(Solid* s, int bi, float3 x, float3 dx, float3 moved)
 {
     float e = 0.0;
-    float dm;
+    float dm, mm;
     float3 nm, vm;
-    if (s.n_cmesh > 0 && s.rb[RB * bi + RB_MESH] > 0.5 && sample_mesh(s, x, dm, nm, vm))
-        e += pair_energy(s, dm, nm, dx - vm * pc.h, s.radius, s.cmesh_mu);
+    if (s.n_cmesh > 0 && sample_mesh(s, x, dm, nm, vm, mm))
+        e += pair_energy(s, dm, nm, dx - vm * pc.h, moved, s.radius, mm);
     for (int k = 0; k < s.n_shape; k++)
     {
-        float* sh = s.shape + SHAPE * k;
+        float* sh = s.shape + SHAPE * (2 * s.n_shape + k);
         if (int(sh[19]) == 2 + bi) continue;
         float3 n;
-        float d = shape_sdf(sh, x, n);
-        if (d < s.radius) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * pc.h, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu);
+        float d = shape_sdf(s, sh, x, n);
+        if (d < s.radius) e += pair_energy(s, d, n, dx - shape_vel(sh, x) * pc.h, moved, s.radius, sh[17] >= 0.0 ? sh[17] : s.mu);
     }
     return e;
 }
@@ -2325,6 +2992,8 @@ void nt_ride_points(uint3 tid: SV_DispatchThreadID)
 }
 
 groupshared float g_ride[64 * 27];
+groupshared int g_lo[64];
+groupshared int g_hi[64];
 
 // one group per piece: its residual and 6x6 block from its riders, inertia and the cloth's push; z = M^-1 r, p = z
 [shader("compute")][numthreads(64, 1, 1)]
@@ -2354,9 +3023,36 @@ void nt_ride_grad(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
                 if (c >= a) acc[6 + sym6(a + 3, c + 3)] += SHS[a][c];
             }
     }
+    int lo = s.n, hi = 0;
+    float3 mid = ld3(b + RB_C);
+    for (int v = int(gi); v < s.n; v += 64)
+        for (int side = 0; side < 2; side++)
+        {
+            float3 f;
+            float3x3 H;
+            if (!touched(s, v, side, bi, f, H)) continue;
+            lo = min(lo, v);
+            hi = v + 1;
+            float3 r = ld(s.x, v) - mid, t = cross(r, f);
+            for (int a = 0; a < 3; a++) { acc[a] -= f[a]; acc[3 + a] -= t[a]; }
+            float3x3 S = skew(r);
+            float3x3 HS = -mul(H, S), SHS = mul(S, HS);
+            for (int a = 0; a < 3; a++)
+                for (int c = 0; c < 3; c++)
+                {
+                    if (c >= a) acc[6 + sym6(a, c)] += H[a][c];
+                    acc[6 + sym6(a, c + 3)] += HS[a][c];
+                    if (c >= a) acc[6 + sym6(a + 3, c + 3)] += SHS[a][c];
+                }
+        }
     for (int k = 0; k < 27; k++) g_ride[27 * int(gi) + k] = acc[k];
+    g_lo[gi] = lo;
+    g_hi[gi] = hi;
     GroupMemoryBarrierWithGroupSync();
     if (gi != 0) return;
+    for (int g = 1; g < 64; g++) { lo = min(lo, g_lo[g]); hi = max(hi, g_hi[g]); }
+    b[RB_LO] = float(lo);
+    b[RB_HI] = float(hi);
     for (int g = 1; g < 64; g++)
         for (int k = 0; k < 27; k++) acc[k] += g_ride[27 * g + k];
     float3 c = ld3(b + RB_C);
@@ -2459,6 +3155,17 @@ void nt_ride_matvec(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
         al += f;
         aa += cross(qrot(ld4(b + RB_C + 3), ld3(q + 2)), f);
     }
+    for (int v = int(b[RB_LO]) + int(gi); v < int(b[RB_HI]); v += 64)
+        for (int side = 0; side < 2; side++)
+        {
+            float3 f;
+            float3x3 H;
+            if (!touched(s, v, side, bi, f, H)) continue;
+            float3 r = ld(s.x, v) - ld3(b + RB_C);
+            f = mul(H, rb_move(b, RB_P, r) - pv(s, v));
+            al += f;
+            aa += cross(r, f);
+        }
     int g0 = 6 * int(gi);
     for (int a = 0; a < 3; a++) { g_ride[g0 + a] = al[a]; g_ride[g0 + 3 + a] = aa[a]; }
     GroupMemoryBarrierWithGroupSync();
@@ -2510,7 +3217,7 @@ void nt_ride_update(uint3 tid: SV_DispatchThreadID)
 }
 
 // one group per piece: a line search trial (iter >= 0: the Newton step times omega) or the way to the substep's
-// first guess (iter -1), shortened as a whole so that every held vertex keeps to what is free (free_way)
+// first guess (iter -1), shortened as a whole so that every held vertex keeps to what is free (free_share)
 [shader("compute")][numthreads(64, 1, 1)]
 void nt_ride_move(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
 {
@@ -2533,7 +3240,7 @@ void nt_ride_move(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
         int v = int(q[1]);
         if (v < 0) continue;
         float3 p0 = c0 + qrot(q0, ld3(q + 2));
-        t = min(t, free_way(s, v, p0, c0 + dl + qrot(q1, ld3(q + 2)) - p0));
+        t = min(t, free_share(s, v, p0, c0 + dl + qrot(q1, ld3(q + 2)) - p0, true));
     }
     g_ride[gi] = t;
     GroupMemoryBarrierWithGroupSync();
@@ -2557,6 +3264,31 @@ void nt_ride_place(uint3 tid: SV_DispatchThreadID)
     st(s.x, int(q[1]), ld3(b + RB_C) + qrot(ld4(b + RB_C + 3), ld3(q + 2)));
 }
 
+// the shapes of ridden pieces go where their piece is; iter 0: and that is the start of a Newton step
+[shader("compute")][numthreads(64, 1, 1)]
+void nt_ride_shapes(uint3 tid: SV_DispatchThreadID)
+{
+    int k = int(tid.x);
+    if (k >= pc.count) return;
+    Solid* s = pc.s;
+    float* sh = s.shape + SHAPE * k;
+    int piece = int(sh[19]) - 2;
+    if (piece < 0) return;
+    float* b = s.rb + RB * piece;
+    float* seen = s.shape + SHAPE * (2 * s.n_shape + k);  // where it is with its piece at RB_CX
+    float4 qx = ld4(b + RB_CX + 3), back = float4(-qx.xyz, qx.w);
+    float3 at = qrot(back, ld3(seen + 1) - ld3(b + RB_CX));
+    float4 q = ld4(b + RB_C + 3), qs = ld4(b + RB_CS + 3);
+    float3 p = ld3(b + RB_C) + qrot(q, at);
+    float4 qn = normalize(qmul(q, qmul(back, ld4(seen + 4))));
+    st3p(sh + 1, p);
+    for (int i = 0; i < 4; i++) sh[4 + i] = qn[i];
+    st3p(sh + 11, (p - ld3(b + RB_CS) - qrot(qs, at)) / pc.h);
+    st3p(sh + 14, turn(q, qs) / pc.h);
+    if (pc.iter == 0)
+        for (int i = 0; i < SHAPE; i++) s.shape[SHAPE * (s.n_shape + k) + i] = sh[i];
+}
+
 // one group per piece: the change of its own potential since the Newton step started
 [shader("compute")][numthreads(64, 1, 1)]
 void nt_ride_energy(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
@@ -2576,7 +3308,7 @@ void nt_ride_energy(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
         if (q[1] >= 0.0) continue;
         float3 l = ld3(q + 2);
         float3 xs = ld3(b + RB_CS) + qrot(qs, l), x1 = c + qrot(qc, l), x0 = c0 + qrot(q0, l);
-        e += sample_energy(s, bi, x1, x1 - xs) - sample_energy(s, bi, x0, x0 - xs);
+        e += sample_energy(s, bi, x1, x1 - xs, x1 - x0) - sample_energy(s, bi, x0, x0 - xs, float3(0.0));
     }
     g_ride[gi] = e;
     GroupMemoryBarrierWithGroupSync();

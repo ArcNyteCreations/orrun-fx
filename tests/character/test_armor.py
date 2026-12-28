@@ -469,6 +469,21 @@ def test_arms_keep_clear_and_that_can_be_turned_off(scene):
     assert worn_pose(_man(scene), pose, 0.5) is pose
 
 
+def test_what_hangs_on_a_hand_follows_the_arm_as_it_is_drawn(scene):
+    from orrunfx.character.core.skinning import world_from_spec
+    from orrunfx.core import attach as AT
+    from orrunfx.solvers.character import load_character, worn_pose_at
+
+    scene.character_armor("Man", "knight")
+    scene.character_motion("Man", "stand", seconds=1)
+    c, fps = _man(scene), float(scene.scene.settings.fps)
+    got = AT.Places(scene.scene.graph, scene.scene, 12.0, scene.motion).place("Man", "BONE", "r_wrist")
+    ch = load_character(c)
+    drawn = world_from_spec(ch, worn_pose_at(c, 12.0 / fps))[[str(n) for n in ch.skeleton.joints].index("r_wrist")]
+    root = AT.Places(scene.scene.graph, scene.scene, 12.0, scene.motion).place("Man", "BONE")
+    assert np.allclose(got, root @ drawn, atol=1e-5)
+
+
 def test_a_broken_armor_leaves_the_person_drawn(scene, monkeypatch):
     from orrunfx.core import character_view
 

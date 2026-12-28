@@ -19,7 +19,6 @@ from . import params as P
 
 SOLVERS = ("rigid", "liquid", "cloth", "anim", "gas", "character", "metal", "hair", "field", "weather", "force")
 CHARACTER_TIERS = ("hero", "background", "crowd", "far", "tissue")  # how fine the skin is drawn; tissue = simulated flesh
-CLOTH_BACKENDS = ("auto", "vbd", "zozo", "nedo")
 COUPLING_MODES = ("one_way", "lagged", "strong", "field")
 MAX_NAME = 128
 MAX_SEED = 2**32 - 1
@@ -119,7 +118,6 @@ def validate_scene(scene, known: set | None = None) -> None:
         P.validate("settings", k, getattr(s, k))
     check_int(s.seed, "seed", 0, MAX_SEED)
     check_device(s.device)
-    check_choice(s.cloth_backend, CLOTH_BACKENDS, "cloth backend")
     check_engine_settings({f.name: getattr(s, f.name) for f in fields(s)})
     if getattr(scene, "render", None) is not None:
         from .render_commands import check_render_settings
@@ -133,6 +131,14 @@ def validate_scene(scene, known: set | None = None) -> None:
         from ..character.match.points import check_matches
 
         check_matches(scene.matches)
+    if getattr(scene, "outfits", None):
+        from ..cloth.worn import check_outfits
+
+        check_outfits(scene)
+    if getattr(scene, "body_guides", None):
+        from ..cloth.worn import check_guides
+
+        check_guides(scene)
     if scene.tank is not None:
         check_box(scene.tank.lo, scene.tank.hi, "tank")
     seen: set[str] = set()
@@ -405,7 +411,7 @@ def _check_finite(v, what: str, depth: int = 0) -> None:
 
 
 __all__ = [
-    "CLOTH_BACKENDS", "COUPLING_MODES", "MAX_STEP_FRAMES", "SOLVERS", "check_box", "check_choice", "check_device", "check_int",
+    "COUPLING_MODES", "MAX_STEP_FRAMES", "SOLVERS", "check_box", "check_choice", "check_device", "check_int",
     "check_name", "check_object_params", "check_vec", "is_number", "validate_scene",
 ]  # fmt: skip
 
@@ -419,6 +425,8 @@ def check_character(c) -> None:
         raise ValueError(f"character {c.name!r} is solved by the character solver")
     if not isinstance(c.flesh, dict):
         raise ValueError(f"character {c.name!r}: flesh holds solver settings by name")
+    if not is_number(c.arm_room) or not 0.0 <= c.arm_room <= 0.3:
+        raise ValueError(f"character {c.name!r}: arm_room is from 0 (off) to 0.3 metres")
     if c.flesh and c.tier != "tissue":
         raise ValueError(f"character {c.name!r} has no simulated flesh to set: use flesh_setup first")
     from ..character.hairdo import settings_of

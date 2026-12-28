@@ -825,6 +825,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self.raster.mesh(m["points"], nrm, m["triangles"], base=_rgb(token), veil=GHOST_VEIL, state=st)
 
     def _draw_cloth(self):
+        from ...cloth.materials import SHEETS
         from ...look import LIBRARY  # noqa: F401 - Lit's fabric sheen reads it (film pass)
 
         away = self.undrawn
@@ -841,13 +842,13 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 tris = np.ascontiguousarray(c["triangles"][ids], np.uint32)
                 if not tris.size:
                     continue
-                base = self.object_rgb(name, (c.get("colours") or {}).get(panel) or ClothV.shade_rgb(fabric))
+                base = self.object_rgb(name, (c.get("colours") or {}).get(panel) or self.fabric_rgb(fabric))
                 if self.cloth_highlight == (name, panel) or (name == self.selected and not panel):
                     base = tuple(0.72 * b + 0.28 * a for b, a in zip(base, _rgb("active"), strict=True))
                     rgb = self._colour(base, "cloth", name, selected=True)
                 else:
                     rgb = self._colour(base, "cloth", name)
-                film = self._film_look(name) or self._film_material(fabric, "cotton")
+                film = self._film_look(name) or self._film_material(getattr(SHEETS.get(fabric), "look", "") or fabric, "cotton")
                 if film and not self._film_look(name) and panel in (c.get("rough") or {}):  # an armor's metal says how smooth it is
                     film = {**film, "rough": c["rough"][panel]}
                 self._mesh(pts, nrm, tris, base=rgb, state=st, thermal=("cloth:" + name, pts), **film)
@@ -1202,6 +1203,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if not self.arrange_points:
             return
         r, g, b = _rgb("solver.cloth")
+        if len(self.arrange_body):  # the body at rest, which the points belong to
+            self._thick(self.arrange_body.reshape(-1, 3), (r, g, b, 0.35), 1.0)
         size = max(self.camera.distance * 0.008, 4e-3)
         pos = np.array([pt["position"] for pt in self.arrange_points], float)
         nrm = np.array([pt["normal"] for pt in self.arrange_points], float)

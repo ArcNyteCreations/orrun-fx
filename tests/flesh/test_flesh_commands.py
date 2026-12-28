@@ -83,17 +83,6 @@ def test_every_fix_changes_a_setting_that_exists():
     assert all(k in LIMITS for _w, change, _t in FIXES.values() for k in change)
 
 
-def test_cloth_on_simulated_flesh_goes_to_the_solver_that_presses(engine):
-    from orrunfx.cloth.groups import _flesh_reason
-
-    engine.scene.coupling = [{"source": "character", "target": "cloth", "mode": "one_way"}]
-    assert _flesh_reason(engine.scene) == ""
-    engine.flesh_setup("Ann")
-    assert "Ann" in _flesh_reason(engine.scene)
-    engine.scene.coupling = []
-    assert _flesh_reason(engine.scene) == ""
-
-
 def test_a_push_on_the_skin_is_held_to_the_pressure_cap():
     from orrunfx.coupling.body import PRESSURE_CAP, vertex_areas_normals
     from orrunfx.flesh.solver import TissueSolver

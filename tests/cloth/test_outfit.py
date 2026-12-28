@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from orrunfx.cloth.describe import parse_outfit
-from orrunfx.cloth.outfit import Body, Outfit, OutfitError, Piece, build, clearance, dress, frame, outfit_schema
+from orrunfx.cloth.outfit import Body, Outfit, OutfitError, Piece, build, clearance, dress, frame, outfit_schema, validate
 from orrunfx.cloth.pattern import GAP_AT_SEAM, build_garment, euler_from_matrix, euler_matrix, mesh_panel, place, ring_points
 from orrunfx.core.commands import CommandError, Engine
 from orrunfx.scene.scene import Scene
@@ -92,19 +92,20 @@ def test_a_lead_lays_the_start_of_a_row_in_towards_the_centre():
 
 
 # -- mannequin and spec -------------------------------------------------------------------------
-def test_mannequin_parts_do_not_overlap():
+def test_the_mannequin_has_no_cracks():
+    """Cloth that slips between two boxes of a limb hangs there. Only the arms stand clear of the body."""
     f = frame(Body())
-    corners = np.array([[i, j, k] for i in (-1, 1) for j in (-1, 1) for k in (-1, 1)], float)
-    boxes = [(n, np.asarray(c), np.asarray(he), euler_matrix(r)) for n, c, he, r in f.parts]
-    for a, ca, ha, ra in boxes:
-        # sample each box's surface and check no point lies inside another box
-        pts = (np.random.default_rng(1).uniform(-1, 1, (400, 3)) * ha)
-        pts = np.concatenate([pts, corners * ha]) @ ra.T + ca
-        for b, cb, hb, rb in boxes:
-            if a == b:
-                continue
-            local = (pts - cb) @ rb
-            assert not np.any(np.all(np.abs(local) < hb - 1e-6, axis=1)), f"{a} overlaps {b}"
+    boxes = {n: (np.asarray(c), np.asarray(he), euler_matrix(r)) for n, c, he, r in f.parts}
+
+    def reaches_into(a, b):
+        (ca, ha, ra), (cb, hb, rb) = boxes[a], boxes[b]
+        pts = np.random.default_rng(1).uniform(-1, 1, (4000, 3)) * ha @ ra.T + ca
+        return bool(np.any(np.all(np.abs((pts - cb) @ rb) < hb - 1e-6, axis=1)))
+
+    for a, b in (("neck", "torso"), ("neck", "head"), ("torso", "waist"), ("waist", "pelvis"),
+                 *((f"{a}_{s}", b.format(s)) for s in "lr" for a, b in (("forearm", "upper_arm_{}"), ("shin", "thigh_{}"), ("thigh", "pelvis")))):  # fmt: skip
+        assert reaches_into(a, b), (a, b)
+    assert not reaches_into("upper_arm_l", "torso") and not reaches_into("upper_arm_r", "torso")
 
 
 def test_mannequin_scales_with_height():
@@ -117,14 +118,14 @@ def test_spec_round_trips_and_rejects_unknowns():
     o = Outfit.from_dict(FULL)
     assert Outfit.from_dict(o.to_dict()).to_dict() == o.to_dict()
     with pytest.raises(OutfitError, match="unknown field"):
-        Outfit.from_dict({"pieces": [{"kind": "top", "colour": "red"}]})
+        Outfit.from_dict({"pieces": [{"kind": "top", "hue": "red"}]})
     with pytest.raises(OutfitError, match="unknown piece kind"):
         Outfit.from_dict({"pieces": [{"kind": "hat"}]})
     with pytest.raises(OutfitError, match="sheet material"):
         Outfit.from_dict({"pieces": [{"kind": "top", "material": "chainmail"}]})
     with pytest.raises(OutfitError, match="belt"):
         Outfit.from_dict({"pieces": [{"kind": "top", "items": [{"kind": "pouch"}]}]})
-    with pytest.raises(OutfitError, match="one top"):
+    with pytest.raises(OutfitError, match="same name"):
         Outfit.from_dict({"pieces": [{"kind": "top"}, {"kind": "top"}]})
 
 
@@ -188,7 +189,8 @@ def test_belt_shrinks_to_the_waist_and_is_threaded_through_its_buckle():
     f = frame(Body())
     cut = belt.panels[0].outline[1][0] * 2
     worn = (cut - 0.07) * belt.shrink_weft  # once round, without the 7 cm tail past the buckle
-    assert worn == pytest.approx(4 * sum(f.waist) + 0.25, rel=0.01)
+    waist, hips = 4 * sum(f.waist), 4 * sum(f.pelvis)
+    assert waist + 0.08 < worn < hips - 0.03  # room for the cloth under it, but too narrow to drop over the hips
     assert belt.shrink_warp == 1.0 and belt.seams == []  # the buckle closes it
     buckle = next(h for h in s.hardware if h.name.endswith("buckle"))
     assert buckle.position[1] < -0.2 and buckle.material == "steel" and buckle.shape == "frame"
@@ -320,7 +322,7 @@ def test_trousers_start_sewn_around_each_leg_and_clear_of_the_body(length):
     left = np.array([g.panels[i].name.endswith("_l") for i in gm.vertex_panel])[gm.positions[:, 2] < f.z_crotch - 0.06]
     assert np.all(legs[left, 0] > 0) and np.all(legs[~left, 0] < 0)  # each leg in its own tube
     hem = gm.positions[:, 2].min()
-    assert hem == pytest.approx(f.hem_z(length), abs=0.02)
+    assert hem == pytest.approx(f.hem_z(length) - (0.02 if length == "ankle" else 0.0), abs=0.015)  # long ones reach down to the shoe
 
 
 def test_trousers_rise_sets_the_waistband_height():
@@ -499,12 +501,11 @@ def test_scene_with_an_outfit_saves_and_loads(tmp_path):
     assert any(p.cone_apex for g in back.garments for p in g.panels)
 
 
-def test_vbd_builds_an_outfit():
-    # without ZOZO the VBD backend takes the same scene (gathering and shrinking are applied at the start)
+@pytest.mark.usefixtures("vulkan")
+def test_the_solver_takes_an_outfit():
     from orrunfx.core.simulation import Simulation
 
     s = Scene()
-    s.settings.cloth_backend = "vbd"
     dress(s, Outfit.from_dict({"resolution": 0.06, "pieces": [{"kind": "top", "sleeves": "none"}, {"kind": "belt"}]}))
     sim = Simulation(s)
     sim.step(1)
@@ -517,3 +518,49 @@ def test_plan_outfit_returns_the_schema_to_fill():
     assert plan["schema"]["properties"]["pieces"]["items"]["properties"]["hood"]["type"] == "boolean"
     kinds = {p["kind"]: p for p in plan["outfit"]["pieces"]}
     assert kinds["top"]["hood"] and kinds["pants"]["material"] == "denim"
+
+
+def test_a_description_says_the_colours():
+    o, said = parse_outfit("a dark brown quilted canvas gambeson, dark mail hauberk, a black wool cloak thrown back behind the shoulders with a steel clasp, "
+                           "a light linen shirt with dark stitching, a grey scarf")  # fmt: skip
+    p = {x.name or x.kind: x for x in o.pieces}
+    assert p["gambeson"].colour == (0.20, 0.13, 0.09) and p["cape"].colour == (0.07, 0.07, 0.08)
+    assert max(p["hauberk"].colour) < 0.3  # its own steel, darker
+    assert p["shirt"].colour is None  # light says how heavy it is, and the dark is the stitching's
+    assert p["cape"].swept and p["cape"].button_style == "steel_clasp" and not {"thrown", "back", "behind"} & set(said["ignored"])
+
+
+def test_a_dressed_scene_keeps_each_pieces_colour_as_the_objects_look():
+    from orrunfx.core import scene_objects as SO
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.dress("a red wool tunic, a leather belt")
+    assert SO.records(e.scene.graph)["character_top"]["look"]["colour"] == [0.66, 0.12, 0.12]
+    e.object_look("character_belt", colour=[0.0, 0.0, 1.0])
+    e.undo()
+    e.dress("a wool tunic, a leather belt")
+    assert "look" not in SO.records(e.scene.graph).get("character_top", {})
+    e.undo()
+    assert SO.records(e.scene.graph)["character_top"]["look"]["colour"] == [0.66, 0.12, 0.12]
+    with pytest.raises(Exception, match="colour"):
+        e.dress(outfit={"pieces": [{"kind": "top", "colour": [2, 0, 0]}]})
+
+
+def test_only_a_plain_cape_is_thrown_back():
+    hooded = parse_outfit("a wool cloak with a hood thrown back")[0].pieces[0]
+    assert hooded.hood and not hooded.swept  # it is the hood that lies back
+    with pytest.raises(OutfitError, match="thrown back"):
+        validate(Outfit(pieces=[Piece("cape", around=True, hood=True, swept=True)]))
+
+
+def test_best_fit_recovers_a_rigid_motion():
+    from scipy.spatial.transform import Rotation
+
+    from orrunfx.cloth.outfit import _best_fit
+
+    rest = np.random.default_rng(0).normal(size=(8, 3))
+    rest -= rest.mean(0)
+    r = Rotation.from_euler("xyz", (20, -40, 70), degrees=True).as_matrix()
+    r2, c = _best_fit(rest, rest @ r.T + (1, 2, 3))
+    assert np.allclose(r2, r) and np.allclose(c, (1, 2, 3))

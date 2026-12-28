@@ -2,8 +2,8 @@
 """Training samples: random garments drafted, sewn and settled by our own cloth engine.
 
 Each sample is one garment (a top, skirt, trousers or cape in a random cut and fabric) on a mannequin of
-random measurements. It runs through the normal dressing path (cloth/outfit.py) and the chosen cloth
-backend (ZOZO for real training data), and its positions are saved at evenly spaced moments: the
+random measurements. It runs through the normal dressing path (cloth/outfit.py) and the cloth
+solver, and its positions are saved at evenly spaced moments: the
 start layout, then ``steps`` snapshots up to the settled drape. The network learns one snapshot to the
 next. Samples are numbered and seeded, so a run can stop and pick up where it left off, and two machines
 can split one dataset by index range.
@@ -14,7 +14,7 @@ A sample file (``sample_000123.npz``):
     snapshots (K, N, 3), times (K,)            the drape over time; snapshots[-1] is the settled garment
     body_points, body_normals (P, 3)           the mannequin's surface (graph.BodyCloud)
     spec                                       the outfit spec, JSON
-    info                                       backend, seconds simulated, wall time, final seam gap, ok
+    info                                       seconds simulated, wall time, final seam gap, ok
 """
 
 from __future__ import annotations
@@ -124,7 +124,7 @@ class Sample:
                        BodyCloud(z["body_points"], z["body_normals"]), json.loads(str(z["spec"])), json.loads(str(z["info"])))  # fmt: skip
 
 
-def simulate(spec: dict, backend: str = "zozo", seconds: float = 3.0, steps: int = 8, device: str | None = None) -> Sample:
+def simulate(spec: dict, seconds: float = 3.0, steps: int = 8, device: str | None = None) -> Sample:
     """Dress the mannequin in ``spec``, run the cloth engine and keep ``steps`` evenly spaced snapshots."""
     from ...core.simulation import Simulation
     from ...scene.scene import Scene
@@ -132,7 +132,6 @@ def simulate(spec: dict, backend: str = "zozo", seconds: float = 3.0, steps: int
 
     o = Outfit.from_dict(spec)
     scene = Scene()
-    scene.settings.cloth_backend = backend
     if device:
         scene.settings.device = device
     dress(scene, o)
@@ -165,7 +164,7 @@ def simulate(spec: dict, backend: str = "zozo", seconds: float = 3.0, steps: int
         gap = float(cloth.seam_gap(garment.name)) if finite else float("inf")
     finally:
         sim.close()
-    info = {"backend": getattr(cloth, "backend_name", type(cloth).__name__), "seconds": total / scene.settings.fps,
+    info = {"seconds": total / scene.settings.fps,
             "wall_seconds": round(time.time() - t0, 2), "seam_gap": gap, "vertices": len(layout),
             "start_offset": float(np.abs(start - layout).max()), "ok": bool(finite and gap < OK_SEAM_GAP)}  # fmt: skip
     return Sample(graph, start, snaps, times, body, spec, info)
@@ -175,7 +174,7 @@ def sample_path(folder: str, index: int) -> str:
     return os.path.join(folder, f"sample_{index:06d}.npz")
 
 
-def generate(folder: str, start: int, count: int, seed: int = 0, backend: str = "zozo", seconds: float = 3.0,
+def generate(folder: str, start: int, count: int, seed: int = 0, seconds: float = 3.0,
              steps: int = 8, device: str | None = None, log=print) -> dict:  # fmt: skip
     """Simulate samples ``start`` .. ``start + count - 1`` into ``folder``; ones already there are kept.
 
@@ -190,7 +189,7 @@ def generate(folder: str, start: int, count: int, seed: int = 0, backend: str = 
             continue
         spec = random_outfit(seed * 1_000_003 + i)
         try:
-            s = simulate(spec, backend, seconds, steps, device)
+            s = simulate(spec, seconds, steps, device)
         except Exception as e:  # a garment the engine refuses is logged and skipped, not fatal to the run
             failed.append({"index": i, "error": f"{type(e).__name__}: {e}"})
             log(f"sample {i}: failed ({type(e).__name__}: {e})")

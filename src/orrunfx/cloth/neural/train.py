@@ -156,7 +156,7 @@ def split(paths: list[str], val_fraction: float) -> tuple[list[str], list[str]]:
 
 
 def rollout_error(model: DrapeModel, samples: list[Sample]) -> dict:
-    """How far the full multi-step drape lands from ZOZO's settled garment (with and without clean-up)."""
+    """How far the full multi-step drape lands from the simulation's settled garment (with and without clean-up)."""
     if not samples:
         return {}
     raw, clean, gaps, ms = [], [], [], []

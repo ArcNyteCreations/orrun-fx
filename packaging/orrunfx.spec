@@ -8,27 +8,16 @@ from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_sub
 
 here = os.path.dirname(os.path.abspath(SPEC))  # noqa: F821
 datas, binaries, hidden = [], [], []
-# Warp ships its native runtime and kernel sources; Newton loads solver modules and data by name.
-for pkg in ("warp", "newton"):
-    d, b, h = collect_all(pkg)
-    datas += d
-    binaries += b
-    hidden += h
+# Warp ships its native runtime and kernel sources.
+d, b, h = collect_all("warp")
+datas += d
+binaries += b
+hidden += h
 datas += collect_data_files("orrunfx")  # icons, themes, components.toml
-# the NeDO cloth worker runs as a script in NeDO's own Python (solvers/cloth_nedo.py), so it ships as a file
-datas += collect_data_files("orrunfx", include_py_files=True, includes=["solvers/nedo_worker.py"])
 # Warp loads its runtime (warp.dll / warp-clang.dll, or .so on Linux) from warp/bin by path, so
 # PyInstaller's import analysis never sees it: copy the folder as it is.
 warp_bin = os.path.join(os.path.dirname(importlib.util.find_spec("warp").origin), "bin")
 datas += [(warp_bin, os.path.join("warp", "bin"))]
-# The ZOZO cloth solver (downloaded by the setup window, not frozen in) imports these from our Python,
-# so they ship with the app when the build environment has them (pip install .[zozo]).
-for pkg in ("cbor2", "tqdm", "psutil", "PIL", "yaml", "tomli", "IPython", "ipywidgets", "pythreejs", "traitlets"):
-    if importlib.util.find_spec(pkg) is not None:
-        d, b, h = collect_all(pkg)
-        datas += d
-        binaries += b
-        hidden += h
 # OpenColorIO (opencolorio, BSD-3): the renderer's colour views (orrunrender/ocio.py); its native library and
 # the built-in ACES config are inside the PyOpenColorIO package
 d, b, h = collect_all("PyOpenColorIO")
@@ -100,7 +89,7 @@ a = Analysis(  # noqa: F821
     hiddenimports=hidden,
     excludes=["tkinter", "matplotlib", "pytest"],
     # Warp compiles kernels from their Python source, so packages that define kernels ship as .py files
-    module_collection_mode={"warp": "py", "newton": "py", "orrunfx": "py", "orrunrender": "py"},
+    module_collection_mode={"warp": "py", "orrunfx": "py", "orrunrender": "py"},
 )
 pyz = PYZ(a.pure)  # noqa: F821
 exe = EXE(  # noqa: F821

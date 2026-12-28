@@ -6,7 +6,7 @@ its checks and exits non-zero if any fails; every gate then stays as a coupling 
 | Gate | Command | Test |
 | --- | --- | --- |
 | Phase 1: boxes in a fluid tank | `python -m orrunfx.gate` | `tests/coupling/test_fluid_tank_gate.py` |
-| Phase 2 cloth: tunic and buckles | `python -m orrunfx.cloth.gate --backend zozo` | `tests/coupling/test_cloth_gate.py` |
+| Phase 2 cloth: tunic and buckles | `python -m orrunfx.cloth.gate` | `tests/coupling/test_cloth_gate.py` |
 | Phase 2: cryo pod crash | `python -m orrunfx.gates.pod_crash --out shot/` | `tests/coupling/test_pod_crash_gate.py` |
 
 ## Phase 2: cryo pod crash
@@ -14,7 +14,7 @@ its checks and exits non-zero if any fails; every gate then stays as a coupling 
 The pod flies in, hits the ground, skids into a rock and its hull breaks apart while a pilot in a suit, strapped
 to the pod's bed, is thrown around inside. Source: `src/orrunfx/gates/pod_crash.py`.
 
-It runs in two passes, because the ZOZO cloth solver takes keyframed colliders only:
+It runs in two passes, so the suit is sewn and settled against a crash that is already known:
 
 1. **Hull and cryo liquid:** rigid bodies and Water, coupled two-way through the coupler. The pod is a bed
    with two-piece side walls, nose and tail caps and a two-piece glass canopy resting on it. Nothing joins
@@ -25,7 +25,7 @@ It runs in two passes, because the ZOZO cloth solver takes keyframed colliders o
    sources ride on the bed, and the pieces push the gas aside. The pod is full of cryo
    liquid (which starts moving with the pod: `LiquidBody.velocity`). The hull breaks apart but does not
    crumple.
-2. **Pilot, suit and straps (ZOZO):** the pilot is the InsideOut base body (`gates/data/pilot_body.npz`, the
+2. **Pilot, suit and straps:** the pilot is the InsideOut base body (`gates/data/pilot_body.npz`, the
    Anny/MakeHuman collision proxy, Apache-2.0 and CC0), carried by a USD shot whose root transform rides the
    bed. The suit is drafted and sewn by the outfit tools (shirt with stand collar, trousers, belt with a brass
    buckle and a pouch). Two leather restraint straps arch over the pilot, riveted to the bed. Every hull piece
@@ -52,5 +52,5 @@ It prints a contact sheet and key frames into its log as base64 (`python -m orru
 
 **Not covered yet:** the suit cannot push debris back (one-way, baked); the pilot is rigid on the bed (no
 ragdoll) and the liquid sees only a box for the pilot; only the glass is pre-fractured (the
-aluminium pieces are boxes, and the pod never crumples); no fire or smoke. Those land with two-way ZOZO colliders
+aluminium pieces are boxes, and the pod never crumples); no fire or smoke. Those land with two-way cloth colliders
 and the phase 3 pyro solver.

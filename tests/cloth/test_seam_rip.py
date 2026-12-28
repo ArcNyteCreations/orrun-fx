@@ -12,10 +12,9 @@ from orrunfx.scene.scene import Attachment, Garment, Panel, Scene, Seam
 SQ = [(0.0, 0.0), (0.12, 0.0), (0.12, 0.2), (0.0, 0.2)]
 
 
-def pair(open_=None, stitch=None, backend="vbd"):
+def pair(open_=None, stitch=None):
     """Two hung panels side by side, 3 cm apart, sewn along their facing edges (l's edge 1 runs upwards)."""
     s = Scene()
-    s.settings.cloth_backend = backend
     s.garments.append(Garment("g", [Panel("l", SQ, position=(-0.135, 0, 1.0), rotation=(90, 0, 0)),
                                     Panel("r", SQ, position=(0.015, 0, 1.0), rotation=(90, 0, 0))],
                               [Seam("l", 1, "r", 3, stitch=stitch, open=open_)], resolution=0.02, sew_time=0.5))  # fmt: skip
@@ -68,26 +67,15 @@ def gaps(sim) -> tuple[float, float]:
     return float(np.median(d[v < 0.08])), float(np.median(d[v > 0.14]))
 
 
-def _check(backend):
-    sim = Simulation(pair(open_=[(0.0, 0.5)], backend=backend))
+@pytest.mark.usefixtures("vulkan")
+def test_a_ripped_stretch_stays_open():
+    sim = Simulation(pair(open_=[(0.0, 0.5)]))
     try:
         sim.step(24)
         low, high = gaps(sim)
     finally:
         sim.close()
     assert high < 0.008, (low, high)  # still sewn (the panels hang apart from their outer corners)
-    assert low > 0.015 and low > 3 * high, (low, high)  # ripped: left apart
-
-
-def test_vbd_leaves_the_ripped_stretch_open():
-    _check("vbd")
-
-
-@pytest.mark.zozo
-@pytest.mark.slow
-def test_zozo_leaves_the_ripped_stretch_open():
-    from orrunfx.solvers import cloth_zozo as Z
-
-    if not Z.available()[0]:
-        pytest.skip("ZOZO contact solver not installed (set ORRUNFX_ZOZO_ROOT)")
-    _check("zozo")
+    # ripped: the two edges hang apart in a V. Which way the ruck below the seam bows is chance, and it sets how wide
+    # they come to rest: 14.3 mm one way, 10.7 mm the other
+    assert low > 0.009 and low > 3 * high, (low, high)

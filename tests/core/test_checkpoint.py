@@ -87,6 +87,24 @@ def test_sleeping_pile_resumes_with_its_sleep_state():
 
 
 @pytest.mark.usefixtures("vulkan")
+def test_cloth_whose_contact_lists_grew_resumes_bit_identical():
+    """Cloth in many layers lists more contacts than it started with room for: the run that carries on needs the same room."""
+    first = _preset("cloth_gate")()
+    core = first.solvers["cloth"].core
+    first.step(2)
+    core.lists = 40
+    core._make_lists()
+    core._drop_recordings()
+    core._dirty = True
+    first.step(1)
+    second = _preset("cloth_gate")()
+    K.resume(second, *K.snapshot(first))
+    first.step(2)
+    second.step(2)
+    assert second.solvers["cloth"].core.lists == 40
+    assert not _same(K.snapshot(first)[0], K.snapshot(second)[0])
+
+
 def test_a_checkpoint_of_another_scene_is_refused():
     arrays, scalars = K.snapshot(_preset("fluid_tank_gate")())
     with pytest.raises(K.CheckpointError):

@@ -4,6 +4,7 @@
 import json
 import os
 import threading
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -29,7 +30,7 @@ licence_url = "https://example.org/l"
 source = "url"
 version = "1.0"
 dest = "{{components}}/tool/1.0"
-env = {{ TOOL_HOME = "{{components}}/tool", TOOL_ROOT = "{{found:NOTICE}}" }}
+env = {{ TOOL_HOME = "{{components}}/tool", TOOL_ROOT = "{{dest}}" }}
 {extra}
 [[component.files]]
 url = "https://example.org/pkg.zip"
@@ -38,8 +39,6 @@ size = {size}
 extract = {{ strip = "pkg/", keep = {keep} }}
 """
     c = manifest.parse(text).components[0]
-    from dataclasses import replace
-
     return replace(c, files=(replace(c.files[0], url=f"{server.url}/{name}"),))
 
 
@@ -194,16 +193,14 @@ def test_zip_that_climbs_out_is_refused(server, home):
     assert not (home.parent / "evil.txt").exists()
 
 
-def _latest(c):
-    """The zozo entry following the newest release (the shipped list pins a tag and its hashes)."""
-    from dataclasses import replace
-
-    return replace(c, tag="latest", asset_sha256=None)
+def _pinned():
+    """A release component that pins its tag and its files' hashes."""
+    return replace(manifest.load().get("uv"), tag="v1", asset_sha256={"tool.zip": "b" * 64})
 
 
 def test_release_files_without_a_hash_are_refused_and_pins_win():
     """SEC-5 (review 2026-12-13): a release asset with no sha256 used to download unchecked."""
-    c = manifest.load().get("zozo")
+    c, latest = _pinned(), manifest.load().get("uv")
     name, pin = next(iter(c.asset_sha256.items()))
     assert store.release_sha256(c, name, {"digest": ""}) == pin
     with pytest.raises(fetch.DownloadError, match="not the one components.toml pins"):
@@ -211,40 +208,36 @@ def test_release_files_without_a_hash_are_refused_and_pins_win():
     with pytest.raises(fetch.DownloadError, match="pins no sha256"):
         store.release_sha256(c, "other.zip", {"digest": "sha256:" + "0" * 64})
     with pytest.raises(fetch.DownloadError, match="none pinned, none published"):
-        store.release_sha256(_latest(c), name, {})
-    assert store.release_sha256(_latest(c), name, {"digest": "sha256:" + "a" * 64}) == "a" * 64
+        store.release_sha256(latest, name, {})
+    assert store.release_sha256(latest, name, {"digest": "sha256:" + "a" * 64}) == "a" * 64
 
 
 def test_a_pinned_tag_needs_its_hashes():
-    import re
-
-    text = re.sub(r"^asset_sha256 = .*$", "", manifest.manifest_text(), count=1, flags=re.M)
+    text = manifest.manifest_text().replace('tag = "latest"', 'tag = "v1"', 1)
     with pytest.raises(manifest.ManifestError, match="needs asset_sha256"):
         manifest.parse(text)
 
 
 def test_github_release_picks_the_asset_and_trusts_its_digest(server, home, monkeypatch):
-    data = make_zip({"zozo-win/frontend/__init__.py": b"", "zozo-win/target/x": b"bin"})
-    name, sha, size = server.add("zozo-win64.zip", data)
+    name, sha, size = server.add("tool-win64.zip", make_zip({"uv.exe": b"bin"}))
     releases = [
-        {"tag_name": "addon-1", "draft": False, "assets": [{"name": "addon.zip"}]},
-        {"tag_name": "2026-12-11", "draft": False, "assets": [
-            {"name": "zozo-win64.zip", "size": size, "digest": f"sha256:{sha}",
-             "browser_download_url": f"{server.url}/{name}"},
-            {"name": "zozo-linux-x86_64.tar.gz", "size": 1, "browser_download_url": "x"}]},
+        {"tag_name": "3-draft", "draft": True, "assets": [{"name": name}]},
+        {"tag_name": "2-docs", "draft": False, "assets": [{"name": "docs.zip"}]},
+        {"tag_name": "1", "draft": False, "assets": [
+            {"name": name, "size": size, "digest": f"sha256:{sha}", "browser_download_url": f"{server.url}/{name}"},
+            {"name": "tool-linux-x86_64.tar.gz", "size": 1, "browser_download_url": "x"}]},
     ]
+
+    def pick(names):
+        if name not in names:
+            raise ValueError("nothing for this machine")
+        return name
+
     monkeypatch.setattr(store, "_github_json", lambda url: releases)
-    c = _latest(manifest.load().get("zozo"))
-    monkeypatch.setattr(store, "_picker", lambda spec: lambda names: "zozo-win64.zip")
+    monkeypatch.setattr(store, "_picker", lambda spec: pick)
+    c = replace(manifest.load().get("uv"), extract={"strip": "", "keep": ["*"]})
     st = store.install(c)
-    assert st.version == "2026-12-11"
-    assert store.env_for(c, st) == {"ORRUNFX_ZOZO_ROOT": str(Path(st.dest) / "zozo-win")}
-
-
-def test_zozo_picker_is_the_solver_one():
-    from orrunfx.solvers import cloth_zozo
-
-    assert store._picker(manifest.load().get("zozo").asset) is cloth_zozo.pick_asset
+    assert st.version == "1" and (Path(st.dest) / "uv.exe").read_bytes() == b"bin"
 
 
 def test_settings_merge(home):
@@ -257,20 +250,6 @@ def test_missing_required_lists_what_the_app_needs(home):
     m = manifest.load()
     ids = {c.id for c in store.missing_required(m)}
     assert ids == {c.id for c in m.for_platform() if c.required and c.product == "orrun-fx"}
-
-
-def test_zozo_self_contained_marker_is_dropped(server, home, monkeypatch):
-    data = make_zip({"zozo-win/frontend/__init__.py": b"", "zozo-win/.ppf-selfcontained": b"",
-                     "zozo-win/target/x": b"bin"})
-    name, sha, size = server.add("zozo-win64.zip", data)
-    monkeypatch.setattr(store, "_github_json", lambda url: [{"tag_name": "t", "draft": False, "assets": [
-        {"name": name, "size": size, "digest": f"sha256:{sha}", "browser_download_url": f"{server.url}/{name}"}]}])
-    monkeypatch.setattr(store, "_picker", lambda spec: lambda names: name)
-    c = _latest(manifest.load().get("zozo"))
-    st = store.install(c)
-    root = Path(st.dest) / "zozo-win"
-    assert (root / "frontend" / "__init__.py").exists() and not (root / ".ppf-selfcontained").exists()
-    assert store.status(c).installed  # the marker's file list no longer names the dropped file
 
 
 @pytest.mark.skipif(os.name != "posix", reason="POSIX file modes")

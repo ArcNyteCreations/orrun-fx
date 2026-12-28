@@ -107,26 +107,6 @@ def test_a_cloth_sheet_matches_one_triangle_at_a_time(quadratic):
             assert p[2] == pytest.approx(SM.DIHEDRAL_C * 1e-5 * np.linalg.norm(x[b] - x[a]) / both, rel=1e-6)
 
 
-def test_vertex_colours_are_the_first_free_ones():
-    x, t = _bumpy_sheet()
-    m = SM.SolidModel(np.zeros((0, 3)), np.zeros(0))
-    m.add_cloth(x, t, 0.2, 100.0, 50.0, 1e-5)
-    m.mass[5] = 0.0  # held still: no colour
-    near = [set() for _ in x]
-    for row in m.tri.tolist() + m.hinge.tolist():
-        for v in row:
-            near[v] |= set(row) - {v}
-    col = {}
-    for v in range(len(x)):
-        if v != 5:
-            used = {col[w] for w in near[v] if w in col}
-            col[v] = next(c for c in range(99) if c not in used)
-    ids, offs, counts = SM.colour(m)
-    assert ids.tolist() == sorted(col, key=lambda v: (col[v], v))
-    assert counts.tolist() == np.bincount(list(col.values())).tolist()
-    assert offs.tolist() == [0, *np.cumsum(counts)[:-1].tolist()]
-
-
 def test_constraint_colours_are_the_first_free_ones():
     pytest.importorskip("warp")
     from orrunfx.destruction.crumple import colour
