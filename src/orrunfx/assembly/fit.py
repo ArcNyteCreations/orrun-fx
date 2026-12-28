@@ -116,6 +116,23 @@ def crossing(b: Build, k: str, q: str) -> np.ndarray | None:
     return None
 
 
+def _along(b: Build, k: str, q: str) -> bool:
+    """Whether some edges of two panels run beside each other: each has a stretch of its outline that faces the other's."""
+    try:
+        i, j = _facing(b, k, q)
+    except S.AssemblyError:
+        return False
+    g = b.regions[k]
+    way = np.cross(g.m[i], normals(b.hull, on_hull(b.hull, g.centre))[0])
+
+    def span(key, e):
+        c = np.asarray(b.panels[key]["corners"], float)
+        return sorted((c[e] @ way, c[(e + 1) % len(c)] @ way))
+
+    (a0, a1), (b0, b1) = span(k, i), span(q, j)
+    return min(a1, b1) - max(a0, b0) > 2.0 * b.a["gap"]
+
+
 def gaps(b: Build) -> list[dict]:
     """The measured gap of each pair of neighbours: {a, b, gap, ok, at}. Panels that run into each other have a negative one;
     where one lies over the other ("over") it is the room between their faces, and none is needed."""
@@ -135,6 +152,8 @@ def gaps(b: Build) -> list[dict]:
                 continue
             d1, d2 = solid[q].distance(rims[k]), solid[k].distance(rims[q])
             at, d = (rims[k][np.argmin(d1)], d1.min()) if d1.min() <= d2.min() else (rims[q][np.argmin(d2)], d2.min())
+            if d > b.a["gap"] + CLOSE and not _along(b, k, q):  # they only meet corner to corner
+                continue
             if d <= reach:
                 out.append({"a": k, "b": q, "gap": float(d), "ok": bool(abs(d - b.a["gap"]) <= CLOSE), "at": at.tolist()})
     return out

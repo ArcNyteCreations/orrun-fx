@@ -30,6 +30,7 @@ LIFT = 0.0005  # m: a hinge's barrel over the face
 STRAIGHT = 0.001  # m: how far a hinge's edge may bow
 _KEPT: OrderedDict[str, FieldModel] = OrderedDict()
 _KEPT_MOST = 4096
+_WORKED: OrderedDict[tuple, object] = OrderedDict()  # regions and rib lines by hull and data (Build._worked)
 
 
 @dataclass(frozen=True)
@@ -174,45 +175,67 @@ class Build:
         mid = np.array([0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.5 * (low + high)])
         return Region(m, c, pts.mean(0) + R @ mid, R, half)
 
+    def _worked(self, what: str, data: list, make):
+        """``make()``, once for this hull and data: an edit works out only the parts it changes."""
+        k = (self.hull.key(), what, json.dumps(data, default=float))
+        if k not in _WORKED:
+            _WORKED[k] = make()
+            while len(_WORKED) > _KEPT_MOST:
+                _WORKED.popitem(last=False)
+        _WORKED.move_to_end(k)
+        return _WORKED[k]
+
     @functools.cached_property
     def regions(self) -> dict[str, Region]:
         """Each panel's (set back by half the gap) and each rib's region."""
         out = {}
         for k, p in self.panels.items():
-            pts = np.asarray(p["corners"], float)
-            m, at = self._edges(pts)
-            c = (m * at).sum(1) - 0.5 * self.a["gap"]
-            inside = pts.mean(0)
-            if np.any(on_hull(self.hull, inside) @ m.T > c):
-                raise S.AssemblyError(f"{p['name'] or k}: its outline is no wider than the gap, or its corners run the wrong way round")
-            turn = np.roll(pts, -1, 0) - pts
-            bend = (np.cross(turn, np.roll(turn, -1, 0)) * normals(self.hull, on_hull(self.hull, np.roll(pts, -1, 0)))).sum(1)
-            if np.any(bend < -1e-9):
-                raise S.AssemblyError(f"{p['name'] or k}: an outline may not bend inwards; split it into two panels")
-            outer, inner = layers(p)
-            r = 2.0 * p["edge"] + 0.002
-            out[k] = self._box(pts, m, c, pts[1] - pts[0], max(outer, 0.0) + r, r - min(inner, 0.0))
+            data = [p["corners"], p["edge"], *layers(p), self.a["gap"]]
+            out[k] = self._worked("panel", data, lambda k=k, p=p: self._panel_region(k, p))
+        over = max((p["lift"] + p["t"] for p in self.a["panels"] if p["lift"]), default=0.0)
         for k, r in self.ribs.items():
-            a, b = np.asarray(r["a"], float), np.asarray(r["b"], float)
-            n = normals(self.hull, on_hull(self.hull, np.stack([a, b, 0.5 * (a + b)])))
-            side = np.cross(b - a, n[2])
-            side /= np.linalg.norm(side)
-            ta, tb = (b - a) - ((b - a) @ n[0]) * n[0], (b - a) - ((b - a) @ n[1]) * n[1]
-            ta, tb = ta / np.linalg.norm(ta), tb / np.linalg.norm(tb)
-            m = np.stack([side, -side, -ta, tb])
-            c = np.array([side @ a + 0.5 * r["w"], -(side @ a) + 0.5 * r["w"], -(ta @ a), tb @ b])
-            w = 0.5 * r["w"] * side
-            out[k] = self._box(np.stack([a - w, b - w, b + w, a + w]), m, c, b - a, 0.002 + max((p["lift"] + p["t"] for p in self.a["panels"] if p["lift"]), default=0.0), r["depth"] + 0.06)
+            out[k] = self._worked("rib", [r["a"], r["b"], r["w"], r["depth"], over], lambda r=r: self._rib_region(r, over))
         return out
+
+    def _panel_region(self, k: str, p: dict) -> Region:
+        pts = np.asarray(p["corners"], float)
+        m, at = self._edges(pts)
+        c = (m * at).sum(1) - 0.5 * self.a["gap"]
+        if np.any(on_hull(self.hull, pts.mean(0)) @ m.T > c):
+            raise S.AssemblyError(f"{p['name'] or k}: its outline is no wider than the gap, or its corners run the wrong way round")
+        turn = np.roll(pts, -1, 0) - pts
+        bend = (np.cross(turn, np.roll(turn, -1, 0)) * normals(self.hull, on_hull(self.hull, np.roll(pts, -1, 0)))).sum(1)
+        if np.any(bend < -1e-9):
+            raise S.AssemblyError(f"{p['name'] or k}: an outline may not bend inwards; split it into two panels")
+        outer, inner = layers(p)
+        r = 2.0 * p["edge"] + 0.002
+        return self._box(pts, m, c, pts[1] - pts[0], max(outer, 0.0) + r, r - min(inner, 0.0))
+
+    def _rib_region(self, r: dict, over: float) -> Region:
+        """``over``: how far the highest lifted panel stands off, which the rib's box has to clear."""
+        a, b = np.asarray(r["a"], float), np.asarray(r["b"], float)
+        n = normals(self.hull, on_hull(self.hull, np.stack([a, b, 0.5 * (a + b)])))
+        side = np.cross(b - a, n[2])
+        side /= np.linalg.norm(side)
+        ta, tb = (b - a) - ((b - a) @ n[0]) * n[0], (b - a) - ((b - a) @ n[1]) * n[1]
+        ta, tb = ta / np.linalg.norm(ta), tb / np.linalg.norm(tb)
+        m = np.stack([side, -side, -ta, tb])
+        c = np.array([side @ a + 0.5 * r["w"], -(side @ a) + 0.5 * r["w"], -(ta @ a), tb @ b])
+        w = 0.5 * r["w"] * side
+        return self._box(np.stack([a - w, b - w, b + w, a + w]), m, c, b - a, 0.002 + over, r["depth"] + 0.06)
+
+    def _rib_line(self, r: dict, across: np.ndarray) -> np.ndarray:
+        """Points of the hull along a rib's middle and near both its sides: a rib behind a seam has both panels beside its middle."""
+        a, b = np.asarray(r["a"], float), np.asarray(r["b"], float)
+        along = a + np.linspace(0.02, 0.98, 25)[:, None] * (b - a)
+        return on_hull(self.hull, np.concatenate([along + side * 0.45 * r["w"] * across for side in (-1, 0, 1)]))
 
     @functools.cached_property
     def tops(self) -> dict[str, float]:
         """How far under the hull each rib's outer face is: against the deepest panel over it."""
         out = {}
         for k, r in self.ribs.items():
-            a, b = np.asarray(r["a"], float), np.asarray(r["b"], float)
-            wide = 0.45 * r["w"] * self.regions[k].m[0]  # its sides too: a rib behind a seam has both panels beside its middle
-            line = np.concatenate([on_hull(self.hull, a + side * wide + np.linspace(0.02, 0.98, 25)[:, None] * (b - a)) for side in (-1, 0, 1)])
+            line = self._worked("line", [r["a"], r["b"], r["w"]], lambda k=k, r=r: self._rib_line(r, self.regions[k].m[0]))
             over = [layers(p)[1] for i, p in self.panels.items() if np.any(self.regions[i].depth(line) > 0)]
             out[k] = min(over, default=0.0) - SEAT
         return out
@@ -403,6 +426,8 @@ class Build:
         mid = on_hull(self.hull, 0.5 * (a + b))[0]
         n = normals(self.hull, mid)[0]
         d = (b - a) / np.linalg.norm(b - a)
+        n = n - (n @ d) * d  # square to the line: the hull may lean along it
+        n /= np.linalg.norm(n)
         return mid + (layers(p)[0] + LIFT + BARREL) * n, d, n, float(np.linalg.norm(b - a))
 
     def swing(self, key: str, deg: float | None = None) -> np.ndarray:

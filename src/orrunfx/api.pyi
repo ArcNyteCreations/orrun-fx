@@ -3290,6 +3290,14 @@ def parts_set(node: str, parts: list, values: dict) -> dict:
     [group: parts; changes the scene (undoable)]
     """
 
+def parts_lay_over(node: str, part: str, clearance: float = 0.0) -> dict:
+    """
+    Lift panel ``part`` so that it lies on top of every panel its outline crosses, as overlapping hull plates or roof tiles
+    do, ``clearance`` metres above them. Bolts through both hold both. parts_set lift 0 puts it back.
+
+    [group: parts; changes the scene (undoable)]
+    """
+
 def parts_move(node: str, part: str, to: list, edge: int | None = None, alone: bool = False) -> dict:
     """
     Move a bolt (its holes go with it), a rib (its middle), or edge number ``edge`` of a panel to go through ``to``. A
@@ -3341,17 +3349,6 @@ def parts_ruler(start: list, end: list, third: list | None = None, node: str = '
     a ``third`` point, the angle at ``end``.
 
     [group: parts; reads only]
-    """
-
-
-# --- other -----------------------------------------------------------------------------------------------
-
-def parts_lay_over(node: str, part: str, clearance: float = 0.0) -> dict:
-    """
-    Lift panel ``part`` so that it lies on top of every panel its outline crosses, as overlapping hull plates or roof tiles
-    do, ``clearance`` metres above them. Bolts through both hold both. parts_set lift 0 puts it back.
-
-    [group: other; changes the scene (undoable)]
     """
 
 

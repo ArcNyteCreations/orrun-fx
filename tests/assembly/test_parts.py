@@ -188,3 +188,31 @@ def test_a_hull_plate_lies_over_the_next_and_bolts_hold_both():
         e.parts_set(n, [b], {"lift": 0.0})
         e.parts_move(n, b, [0.2, 0, -0.08], edge=3, alone=True)
         e.parts_lay_over(n, b)
+
+
+def test_four_panels_that_meet_in_a_corner_are_measured_along_their_edges_only():
+    e, n, _ = deck((-0.5, 0, -0.4, 0), (0, 0.5, -0.4, 0), (-0.5, 0, 0, 0.4), (0, 0.5, 0, 0.4), thick=0.005)
+    r = e.parts_check(n)
+    assert len(r["gaps"]) == 4 and all(g["ok"] for g in r["gaps"]), "their rounded corners stand further apart, as they should"
+    assert not [f for f in r["findings"] if f["kind"] == "gap"]
+
+
+def test_a_hinge_stands_square_where_the_hull_leans_along_it():
+    e = Engine()
+    e.new_scene()
+    e.create_node("field_cylinder", "hull", {"radius": 0.6, "height": 1.6})
+    n = e.parts_add("hull")["node"]
+
+    def at(deg, z):
+        return [0.6 * np.cos(np.radians(deg)), 0.6 * np.sin(np.radians(deg)), z]
+
+    k = e.parts_panel(n, corners=[at(0, -0.1), at(25, -0.1), at(25, 0.1), at(0, 0.1)])["part"]
+    e.parts_hinge(n, k, at=at(0, 0.0), limit=90)
+    b = e._parts_build(n)
+    b.panels[k]["corners"][0][0] += 0.0008  # as on an imported hull, which is never quite even
+    axis, d, out, _ = b.axis(k)
+    assert abs(d @ out) < 1e-12 and abs(d[2]) > 0.99999
+    from orrunfx.assembly.fit import _skin
+
+    skin = _skin(b.hinge(k)[0]) - axis
+    assert (skin @ np.cross(out, d)).min() > -0.0065, "nothing but its barrel reaches over the edge"

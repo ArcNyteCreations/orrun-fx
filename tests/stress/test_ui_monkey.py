@@ -2435,10 +2435,10 @@ def a_parts(r, w):
         QApplication.sendEvent(vp, QMouseEvent(QEvent.MouseMove, QPointF(q1), QPointF(vp.mapToGlobal(q1)), Qt.NoButton, Qt.LeftButton, mods))
         QTest.mouseRelease(vp, Qt.LeftButton, mods, q1)
     elif step == "key":
-        key(vp, r.choice([Qt.Key_X, Qt.Key_A, Qt.Key_R, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Escape]))
+        QTest.keyClick(vp, r.choice([Qt.Key_X, Qt.Key_A, Qt.Key_R, Qt.Key_BracketLeft, Qt.Key_BracketRight, Qt.Key_Escape]))
     elif step == "typed":
         for k in r.choice([(Qt.Key_2, Qt.Key_0, Qt.Key_0, Qt.Key_Return), (Qt.Key_9, Qt.Key_X, Qt.Key_4, Qt.Key_Return), (Qt.Key_Period, Qt.Key_Backspace, Qt.Key_Return)]):
-            key(vp, k)
+            QTest.keyClick(vp, k)
     elif step == "button":
         some = [b for b in m.panel.buttons.values() if b.isVisible() and b.isEnabled()]
         if some:
