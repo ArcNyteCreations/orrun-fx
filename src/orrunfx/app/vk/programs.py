@@ -351,10 +351,10 @@ def marker():
     cache = shader_cache_dir()
     if cache is None:
         return None
-    import slangpy
+    from importlib.metadata import version
 
-    # (the card by name: its luid is a new one each time Windows starts)
-    h = hashlib.sha1(repr((AHEAD, getattr(slangpy, "__version__", ""), backend.pick().adapter, drivers())).encode())
+    # (the card by name: its luid is a new one each time Windows starts. SlangPy's package version names our build of it)
+    h = hashlib.sha1(repr((AHEAD, version("slangpy"), backend.pick().adapter, drivers())).encode())
     for f in sorted(SHADERS.glob("*.slang")):
         h.update(f.read_bytes())
     return cache / f"view-{h.hexdigest()[:16]}.made"
