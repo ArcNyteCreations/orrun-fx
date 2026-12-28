@@ -115,6 +115,8 @@ class Mesh:
     copy_move: np.ndarray | None = None  # (k, 3): how far each copy moves in a frame, for motion blur
     # the colour this mesh has on the whole where its material's graph isn't run (the moving view); None = the material's
     seen: tuple | None = None
+    # what the moving view draws in its place, where only the graph knows its holes: [(corners (k, 3, 3), linear colour)]
+    moving: list | None = None
     # motion blur: (n,) which solid piece each vertex belongs to, a number of its own in the whole scene (-1: none). A piece keeps
     # its shape from vertices_prev to vertices_next, so rays meet it as one thing instead of triangle by triangle
     parts: np.ndarray | None = None

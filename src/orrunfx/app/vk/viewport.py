@@ -1345,7 +1345,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         now = time.monotonic()
         for v in self.view_list:
             r, shading = (self._rendered, self.shading) if v is self.view_now else (v._rendered, v.shading)
-            if shading == "rendered" and r is not None and r.sv is not None and r.converging() and now >= r.rest_until:
+            if shading == "rendered" and r is not None and r.converging() and now >= r.rest_until:
                 return True
         return False
 
@@ -1621,7 +1621,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         r = self._rendered
         if self.shading != "rendered" or r is None or not r.behind:
             return None
-        return "Rendered is still being prepared: this is " + ("the plain view" if r.sv is None else "the shot before the last change")
+        return "Rendered is still being prepared: this is " + ("the plain view" if r.sv is None and not r.shows_last else "the shot before the last change")
 
     def rendered_status(self) -> str | None:
         """The line over Rendered while its scene is prepared, or why it couldn't start (None otherwise)."""

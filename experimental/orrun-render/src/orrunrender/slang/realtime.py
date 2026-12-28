@@ -23,7 +23,7 @@ import time
 import numpy as np
 import slangpy as spy
 
-from .renderer import BUF, DISPATCH_W, device_kernels, shared_kernel
+from .renderer import BUF, DISPATCH_W, device_kernels, drain, shared_kernel, upload_steps
 
 # the Warp renderer's FR4 defaults (cache.py, render.py, denoise.py): one source of truth for both
 FIELD_CELLS = 1 << 18
@@ -111,6 +111,11 @@ def surface_samples(r, row0: int, nrows: int) -> tuple[np.ndarray, np.ndarray, n
     """GPU: one surface sample per level-0 cell the surface crosses, in a store's bricks (rows, points, normals), in the cells'
     order. A share of the bricks at a time, and only the samples come back: room for every cell of a person's bricks was
     gigabytes, and the window stood still for half a minute while they were filled and read."""
+    return drain(sample_steps(r, row0, nrows))
+
+
+def sample_steps(r, row0: int, nrows: int):
+    """``surface_samples`` in steps, a share of the bricks each."""
     dev = r.dev
     none = np.zeros((0, 3))
     if nrows <= 0:
@@ -121,6 +126,7 @@ def surface_samples(r, row0: int, nrows: int) -> tuple[np.ndarray, np.ndarray, n
     sp, sn, cell = (dev.create_buffer(usage=BUF, element_count=most, struct_size=k) for k in (16, 16, 4))
     rows, points, normals = [], [], []
     for start in range(0, nrows, SAMPLE_ROWS):
+        yield
         n = min(nrows - start, SAMPLE_ROWS) * 512
         found = _zeros(dev, 1, 4)
         enc = dev.create_command_encoder()
@@ -159,15 +165,33 @@ def surface_samples(r, row0: int, nrows: int) -> tuple[np.ndarray, np.ndarray, n
 class CacheLayout:
     """FieldCache's layout on the Slang side: per store, the surface samples grouped into brick-facing entries."""
 
-    def __init__(self, r, cells: int = FIELD_CELLS, res: int | None = None):
-        st = r.np_store
+    @classmethod
+    def steps(cls, r, cells: int = FIELD_CELLS, res: int | None = None):
+        """The layout made in steps (``renderer.drain``): the GPU samples the surface a share at a time, the rest needs none."""
+        rows0, nrows = cls._rows(r)
+        t0, samp = time.perf_counter(), []
+        for a, n in zip(rows0, nrows, strict=True):
+            samp.append((yield from sample_steps(r, a, n)))
+        sample_s = time.perf_counter() - t0
+        lay = yield lambda: cls(r, cells, res, samp)
+        lay.sample_s = sample_s
+        return lay
+
+    @staticmethod
+    def _rows(r) -> tuple[list[int], list[int]]:
+        """Each store's first brick row and how many it has."""
+        rows0 = [int(x) for x in r.np_store["base"]]
+        return rows0, [b - a for a, b in zip(rows0, [*rows0[1:], int(r.n_bricks)], strict=True)]
+
+    def __init__(self, r, cells: int = FIELD_CELLS, res: int | None = None, samp: list | None = None):
+        """``samp``: every store's ``surface_samples``, taken already."""
         inst_store = r.np_inst["store"].astype(np.int64) if len(r.np_inst) else np.zeros(0, np.int64)
         n_rows = int(r.n_bricks)
-        nst = len(st)
-        rows0 = [int(st[s]["base"]) for s in range(nst)]
-        nrows = [(rows0[s + 1] if s + 1 < nst else n_rows) - rows0[s] for s in range(nst)]
+        rows0, nrows = self._rows(r)
+        nst = len(rows0)
         t0 = time.perf_counter()
-        samp = [surface_samples(r, rows0[s], nrows[s]) for s in range(nst)]
+        if samp is None:
+            samp = [surface_samples(r, rows0[s], nrows[s]) for s in range(nst)]
         self.sample_s = time.perf_counter() - t0
         uses = np.bincount(inst_store, minlength=nst)
         lay, n_face = [], 0
@@ -266,15 +290,30 @@ class RealtimeFrame:
                  smooth: bool = True, view_weighted: bool = True, max_history: int = 8, passes: int | None = None,
                  sigma_n: float = 64.0, sigma_p: float = 0.004, sigma_l: float = 0.5, plane_tol: float = 0.01,
                  hot: float = 2.0, hot_passes: int = 4, view: str = "agx", exposure: float = 0.0, display: str = "sRGB",
-                 restir: bool = True):
+                 restir: bool = True, start: bool = True):
+        """``start``: False waits for ``start_steps``, which makes the frame ready in steps (``renderer.drain``)."""
+        self._todo = self._steps(renderer, cache_rays, cells, res, smooth, view_weighted, max_history, passes, sigma_n, sigma_p, sigma_l,
+                                 plane_tol, hot, hot_passes, view, exposure, display, restir)
+        if start:
+            drain(self.start_steps())
+
+    def start_steps(self):
+        todo, self._todo = self._todo, None
+        return todo
+
+    def _steps(self, renderer, cache_rays, cells, res, smooth, view_weighted, max_history, passes, sigma_n, sigma_p, sigma_l,
+               plane_tol, hot, hot_passes, view, exposure, display, restir):
         r = self.r = renderer
         dev = self.dev = r.dev
         w, h = r.width, r.height
         t0 = time.perf_counter()
-        self.layout = lay = CacheLayout(r, cells, res)
+        self.layout = lay = yield from CacheLayout.steps(r, cells, res)
         self.cache_rays = int(cache_rays)
         self.view_weighted = int(view_weighted)
-        bufs = {k: _buf(dev, v) for k, v in lay.arrays.items()}
+        bufs = {}
+        for k, v in lay.arrays.items():
+            bufs[k] = yield from upload_steps(dev, v)
+        yield
         ne = max(lay.n_entries, 1)
         bufs.update(e=_zeros(dev, ne, 16), ei=_zeros(dev, ne, 16), sus=_zeros(dev, ne, 8))
         self._o2w = np.zeros((max(len(r.inst_mats), 1) * 3, 4), np.float32)
@@ -288,6 +327,7 @@ class RealtimeFrame:
         self._rt_flags = {"on": 1, "res": lay.res, "smooth": int(smooth), "gb_on": 1, "n_sites": len(lay.sites),
                           "restir": self.restir}
         self.setup_s = time.perf_counter() - t0
+        yield
         # kernels
         t0 = time.perf_counter()
         self.k_update = r.shared_kernel("rt_update.slang", ["cache_update"])[1]

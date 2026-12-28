@@ -586,3 +586,49 @@ def test_a_scene_with_many_cache_entries_updates_them_in_turns(monkeypatch):
     seen = v.rf.cache_irradiance()[:, 3] > 0
     assert seen.sum() == n  # the warm-up reached every entry, a share at a time
     assert v.rf._next_site == (500 * -(-n // 500)) % n
+
+
+def test_a_view_made_a_little_at_a_time_draws_the_same_picture(view_dev, monkeypatch):
+    """Packed on another thread, then put on the GPU in many short steps, with big arrays in several uploads."""
+    import threading
+
+    from orrunrender.slang import realtime, renderer
+    from orrunrender.slang.viewport import SlangViewport
+
+    sc = _scene(32)
+    kw = {"device": view_dev, "warm": 2, "target_fps": 1e-3}  # (no frame is too slow: fewer rays would be another picture)
+    whole = SlangViewport(sc, **kw)
+    monkeypatch.setattr(renderer, "UPLOAD", 4096)
+    monkeypatch.setattr(realtime, "SAMPLE_ROWS", 64)
+    packed = []
+    t = threading.Thread(target=lambda: packed.append(SlangViewport.pack(sc, view_dev)))
+    t.start()
+    t.join()
+    view = SlangViewport(sc, packed=packed[0], later=True, **kw)
+    stops = 0
+    while not view.advance(0.0):
+        stops += 1
+        assert stops < 100_000
+        time.sleep(0.0002)
+    assert stops > 10
+    for k in whole.r.bufs:
+        assert np.array_equal(whole.r.bufs[k].to_numpy(), view.r.bufs[k].to_numpy()), k
+    for k, v in whole.rf.layout.arrays.items():
+        assert np.array_equal(v, view.rf.layout.arrays[k]), k
+    for _ in range(3):
+        whole.frame()
+        view.frame()
+    off = np.abs(whole.image8().astype(int) - view.image8().astype(int))
+    assert off.max() <= 2 and (off > 0).mean() < 0.01  # (two views made the same way differ as much: the cache adds in any order)
+
+
+def test_a_view_let_go_before_it_is_ready_gives_back_what_it_has(view_dev):
+    from orrunrender.slang.viewport import SlangViewport
+
+    for goes in (0, 3, 30):
+        view = SlangViewport(_scene(16), device=view_dev, later=True)
+        for _ in range(goes):
+            if view.advance(0.0):
+                break
+        view.release()
+        assert view.film is None

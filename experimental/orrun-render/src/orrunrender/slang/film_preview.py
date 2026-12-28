@@ -90,6 +90,16 @@ class _Pickler(pickle.Pickler):
         return np.asarray(x).__reduce_ex__(pickle.HIGHEST_PROTOCOL) if type(x) is np.memmap else NotImplemented
 
 
+def _drawn(scene):
+    """The scene without what only the moving view draws."""
+    from dataclasses import replace
+
+    sc = copy.copy(scene)
+    if any(m.moving is not None for m in sc.meshes):
+        sc.meshes = [replace(m, moving=None) for m in sc.meshes]
+    return sc
+
+
 def _send(f, msg, apart: bool = False) -> None:
     """``apart``: big arrays follow the message uncopied and without a checksum, for a pipe that carries nothing but
     these messages (the one to the worker). ValueError for a message the other side would skip as junk."""
@@ -212,7 +222,7 @@ class FilmPreview:
         self._writer = threading.Thread(target=self._write, args=(self._proc,), name="film-preview-write",
                                         daemon=True)
         self._writer.start()
-        self._post(("scene", copy.copy(scene), dict(renderer_kw or {}), int(max_spp), float(slice_ms) / 1000.0,
+        self._post(("scene", _drawn(scene), dict(renderer_kw or {}), int(max_spp), float(slice_ms) / 1000.0,
                     bool(denoise)))
         self._reader = threading.Thread(target=self._read, args=(self._proc.stdout,), name="film-preview-read",
                                         daemon=True)
@@ -230,7 +240,7 @@ class FilmPreview:
         if not self.status.startswith("no "):
             self.status = "starting"  # not the last camera's "done"
         if self._next_scene is not None:
-            self._post(("scene", self._gen, self._next_scene))
+            self._post(("scene", self._gen, _drawn(self._next_scene)))
             self._next_scene = None
             self._sent += 1
         self._post(("want", self._gen, copy.copy(camera), self._sent))
