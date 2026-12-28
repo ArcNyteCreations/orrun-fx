@@ -254,7 +254,7 @@ with it. A line has no width and no time: it is a weak place, not a cut. Not tog
 surface are followed along their way against the other's surface, in four smaller steps a frame, so a blade that crosses a
 post within one frame is caught at its place and moment. It works for things moved by keys, by the simulation, by a
 character and, when named, for any mesh or field node with what it hangs on. *Sparks* is a subnet: a Hits node (a point per
-hit with `frame`, `speed`, `N`, `v`), Burst from Hits inside a simulation, then air, gravity, streaks and glow. *Dust* and
+hit with `frame`, `speed`, `N`, `v`), Particle Burst on Hit inside a simulation, then air, gravity, streaks and glow. *Dust* and
 *Explosion* put a Gas Source at each of the hardest hits. A Hits node also feeds an Energy Surface's Hits, so a force field
 ripples where it is struck. The hits are kept on the node, so every replay and render is the same; after changing the shot
 use Find Hits Again (dust and explosions are made anew instead). Cloth, water and soft bodies are not looked at. The speed of

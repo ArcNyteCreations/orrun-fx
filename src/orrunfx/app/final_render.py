@@ -13,10 +13,10 @@ spectral, bounces, output and camera (one undo step; never part of the simulatio
 
 from __future__ import annotations
 
-from typing import Any
 
 import json
 import math
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,9 +26,8 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QHBoxLayout,
-                               QLabel, QLineEdit, QPushButton, QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget)
+from PySide6.QtCore import QCoreApplication, QEventLoop, QObject, QTimer, Signal
+from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
 from ..core import render_options as RO
 from ..core import scene_view
@@ -37,7 +36,8 @@ from ..core.render_camera import camera_of
 from ..audio.voice.onto_video import problem, sounds_of
 from ..core.render_commands import frame_info, shot_cameras, video_sizes
 from ..render import orrun as O
-from .stage import dialogs as DLG
+from .slider_field import slider
+from .widgets import PropPanel
 
 
 # -- the shot -------------------------------------------------------------------------------------------------------
@@ -443,7 +443,7 @@ class FinalRender(QObject):
             win.notice("Nothing to render: the scene shows nothing", 5000)
             return False
         if not self.jobs:
-            win.notice("Nothing to render: every frame is there already (Render Settings > Files > Replace)", 6000)
+            win.notice("Nothing to render: every frame is there already (turn on Overwrite in Render > Output)", 6000)
             return False
         self.notes = sorted(notes)
         self.spp = settings.spp
@@ -557,311 +557,160 @@ def _three(v) -> tuple[float, float, float]:
 
 
 # -- dialogs --------------------------------------------------------------------------------------------------------
-def _scrolled(page: QWidget) -> QScrollArea:
-    """A page that scrolls in a short panel."""
-    s = QScrollArea()
-    s.setWidgetResizable(True)
-    s.setFrameShape(QScrollArea.Shape.NoFrame)
-    s.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-    s.setWidget(page)
-    return s
+class RenderPage(QWidget):
+    """The Render page of the sidebar: start a render, then every setting in Blender's boxes. A change is in the scene at once,
+    as one undo step."""
 
+    SHUT = ("Fast GI Approximation", "Curves", "Glare", "Metadata", "Performance", "Clamping", "Caustics")  # what few renders change
 
-class RenderSettingsDialog(DLG.GlassDialog):
-    """Render > Render Settings: the scene's final render settings (one undo step when applied)."""
-
-    def __init__(self, window, embedded: bool = False):
-        super().__init__(window, "render_still", framed=not embedded)
-        self.win = window
-        self.embedded = embedded  # the Render tab of the right stack: Apply keeps it open, Revert reloads the scene's
-        if embedded:
-            self.setWindowFlags(Qt.WindowType.Widget)
-            self.setObjectName("renderPanel")
-        self.setWindowTitle("Render Settings")
-        rs = window.engine.scene.render
-        outer = QVBoxLayout(self)
-        self.box: Any = None
-        if embedded:
-            from .render_box import RenderBox
-
-            self.box = RenderBox(window)
-            outer.addWidget(self.box)
-        self.tabs = QTabWidget()
-        self.tabs.setObjectName("renderTabs")
-        outer.addWidget(self.tabs, 1)
-        page = QWidget()
-        form = QFormLayout(page)
-        form.setSizeConstraint(QFormLayout.SizeConstraint.SetNoConstraint)  # as narrow as the card it is in
-        form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)  # large text: the field goes under its name
-        self.tabs.addTab(_scrolled(page), "Main")
-        self.width_box = self._spin(rs.width, 16, 16384)
-        self.height_box = self._spin(rs.height, 16, 16384)
-        size = QHBoxLayout()
-        size.addWidget(self.width_box, 1)
-        size.addWidget(QLabel("×"))
-        size.addWidget(self.height_box, 1)
-        form.addRow("Resolution", size)
-        self.spp_box = self._spin(rs.spp, 1, 65536)
-        form.addRow("Samples", self.spp_box)
-        self.bounce_box = self._spin(rs.max_bounces, 0, 64)
-        form.addRow("Bounces", self.bounce_box)
-        # Sampling (Cycles' Sampling panel): adaptive sampling and a time limit
-        self.noise_box = self._dspin(rs.noise_threshold, 0.0, 1.0, 0.005, 4, "Off",
-                                     "Adaptive sampling: a pixel stops once its noise is under this (Cycles' Noise "
-                                     "Threshold; 0.01 is Cycles' default). Off: every pixel gets every sample")
-        form.addRow("Noise threshold", self.noise_box)
-        self.min_box = self._spin(rs.min_samples, 0, 65536)
-        self.min_box.setSpecialValueText("Automatic")
-        self.min_box.setToolTip("Samples every pixel gets before adaptive sampling may stop it")
-        form.addRow("Min samples", self.min_box)
-        self.time_box = self._dspin(rs.time_limit, 0.0, 7 * 24 * 3600.0, 1.0, 1, "None",
-                                    "Stop each frame after this many seconds, however many samples it has")
-        self.time_box.setSuffix(" s")
-        form.addRow("Time limit", self.time_box)
-        # Light Paths > Clamping
-        self.clamp_d_box = self._dspin(rs.clamp_direct, 0.0, 1.0e6, 1.0, 2, "Off",
-                                       "The most light one sample takes at its first hit (fewer fireflies, a little "
-                                       "darker). Off: no cap")
-        self.clamp_i_box = self._dspin(rs.clamp_indirect, 0.0, 1.0e6, 1.0, 2, "Off",
-                                       "The most light one sample takes after its first bounce (Cycles' default 10)")
-        if embedded:  # a sidebar is narrow: one value a row, nothing cut off
-            form.addRow("Clamp direct", self.clamp_d_box)
-            form.addRow("Clamp indirect", self.clamp_i_box)
-        else:
-            clamp = QHBoxLayout()
-            clamp.addWidget(QLabel("Direct"))
-            clamp.addWidget(self.clamp_d_box, 1)
-            clamp.addWidget(QLabel("Indirect"))
-            clamp.addWidget(self.clamp_i_box, 1)
-            form.addRow("Clamping", clamp)
-        self.denoise_box = QCheckBox("Denoise (Open Image Denoise; the EXR keeps the raw image too)")
-        self.denoise_box.setChecked(rs.denoise)
-        form.addRow("", self.denoise_box)
-        self.spectral_box = QCheckBox("Spectral (hero wavelengths: skin and dispersion exact; slower)")
-        self.spectral_box.setChecked(rs.spectral)
-        form.addRow("", self.spectral_box)
-        self.blur_box = QCheckBox("Motion blur (moving things smear over the shutter)")
-        self.blur_box.setChecked(rs.motion_blur)
-        self.shutter_box = QDoubleSpinBox()
-        self.shutter_box.setRange(0.05, 2.0)
-        self.shutter_box.setSingleStep(0.05)
-        self.shutter_box.setValue(float(rs.shutter))
-        self.shutter_box.setToolTip("How long the shutter is open, in frames (0.5 = a 180 degree film shutter)")
-        if embedded:
-            form.addRow("", self.blur_box)
-            form.addRow("Shutter", self.shutter_box)
-        else:
-            blur = QHBoxLayout()
-            blur.addWidget(self.blur_box, 1)
-            blur.addWidget(QLabel("Shutter"))
-            blur.addWidget(self.shutter_box)
-            form.addRow("", blur)
-        self.glare_box = self._dspin(rs.glare, 0.0, 1.0, 0.05, 2, "Off",
-                                     "Glare: how much light a lens spreads round very bright things (0.1 a clear lens, "
-                                     "0.3 a misty one). It adds no light, so ordinary things stay as they are")
-        self.glare_size_box = self._dspin(rs.glare_size, 0.0, 0.5, 0.01, 3, "Tiny",
-                                          "The halo's size, as a share of the picture")
-        self.streak_box = self._spin(rs.glare_streaks, 0, 16)
-        self.streak_box.setSpecialValueText("None")
-        self.streak_box.setToolTip("Points of the star round bright things (an iris with 6 blades gives 6)")
-        self.streak_angle_box = self._dspin(rs.glare_angle, -360.0, 360.0, 5.0, 1, "", "The star's turn in degrees")
-        if embedded:
-            for word, box in (("Glare", self.glare_box), ("Glare size", self.glare_size_box), ("Star points", self.streak_box),
-                              ("Star turn", self.streak_angle_box)):  # fmt: skip
-                form.addRow(word, box)
-        else:
-            glare = QHBoxLayout()
-            glare.addWidget(self.glare_box, 1)
-            glare.addWidget(QLabel("Size"))
-            glare.addWidget(self.glare_size_box, 1)
-            form.addRow("Glare", glare)
-            star = QHBoxLayout()
-            star.addWidget(self.streak_box, 1)
-            star.addWidget(QLabel("Turn"))
-            star.addWidget(self.streak_angle_box, 1)
-            form.addRow("Glare star", star)
-        from ..core.render_commands import RENDER_DISPLAYS, RENDER_VIEWS
-        self.view_combo = QComboBox()
-        self.view_combo.addItems(list(RENDER_VIEWS))
-        self.view_combo.setCurrentText(rs.view)
-        self.view_combo.setToolTip("How light becomes screen colour (OpenColorIO). AgX is the default; "
-                                   "the EXR always keeps the plain linear light")
-        self.display_combo = QComboBox()
-        self.display_combo.addItems(list(RENDER_DISPLAYS))
-        self.display_combo.setCurrentText(rs.display)
-        if embedded:
-            for c in (self.view_combo, self.display_combo):  # as narrow as the card, not as its longest name
-                c.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
-                c.setMinimumContentsLength(6)
-            form.addRow("Colour", self.view_combo)
-            form.addRow("Screen", self.display_combo)
-        else:
-            colour = QHBoxLayout()
-            colour.addWidget(self.view_combo, 1)
-            colour.addWidget(QLabel("for"))
-            colour.addWidget(self.display_combo, 1)
-            form.addRow("Colour", colour)
-        self.output_edit = QLineEdit(rs.output)
-        self.output_edit.setToolTip("Where frames go: # is the frame number. Relative paths are inside the renders "
-                                    "folder (Preferences > File Paths). .exr writes the passes and a .png beside it; .jpg .tif .webp .avif .dpx "
-                                    ".cin .jp2 are pictures, .mp4 .mov .mkv .webm a video")
-        form.addRow("Output", self.output_edit)
+    def __init__(self, window):
+        super().__init__(window)
         from .option_form import OptionForm
+        from .render_box import RenderBox
 
-        self.options_form = OptionForm(RO.OPTIONS, RO.of(rs), name="renderOptions")
-        self.tabs.addTab(self.options_form, "All settings")
+        self.win = window
+        self.setObjectName("renderPanel")
+        outer = QVBoxLayout(self)
+        self.box = RenderBox(window)
+        outer.addWidget(self.box)
+        self.form = OptionForm(RO.page(), self._scene(), self._set, name="renderOptions", shut=self.SHUT)
+        outer.addWidget(self.form, 1)
         self.camera_label = QLabel()
-        self.camera_label.setObjectName("faint")
-        self.camera = rs.camera
-        cam_row = QHBoxLayout()
-        if embedded:
-            self.camera_label.setWordWrap(True)
-            form.addRow("Camera", self.camera_label)
-        lock = QPushButton("Use This View")
-        lock.setToolTip("Renders always use the viewport's camera as it is now")
-        lock.clicked.connect(self._lock)
-        free = QPushButton("Follow Viewport")
-        free.setToolTip("Renders use the viewport's camera at the time of each render")
-        free.clicked.connect(self._free)
-        if not embedded:
-            cam_row.addWidget(self.camera_label, 1)
-        cam_row.addWidget(lock)
-        cam_row.addWidget(free)
-        cam_row.insertWidget(0, QLabel("Camera"))
-        outer.addLayout(cam_row)
-        self._show_camera()
-        if embedded:
-            from PySide6.QtWidgets import QAbstractSpinBox
-
-            for b in self.findChildren(QAbstractSpinBox):  # scrub fields like the Lens's: the arrows ate the number
-                b.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
-                b.setMinimumWidth(44)  # the page is as narrow as the card
-            for box, short in ((self.denoise_box, "Denoise"), (self.spectral_box, "Spectral"),
-                               (self.blur_box, "Motion blur")):
-                box.setToolTip(box.text())  # a side card is narrow: the word, with the explanation on hover
-                box.setText(short)
-            lock.setText("This view")
-            free.setText("Follow")
-            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Apply | QDialogButtonBox.StandardButton.Reset)
-            self.apply_btn = buttons.button(QDialogButtonBox.StandardButton.Apply)
-            self.apply_btn.setObjectName("renderApply")
-            self.apply_btn.setToolTip("Use these settings for the next render (one undo step)")
-            self.apply_btn.clicked.connect(lambda: self.apply())
-            self.revert_btn = buttons.button(QDialogButtonBox.StandardButton.Reset)
-            self.revert_btn.setText("Revert")
-            self.revert_btn.setObjectName("renderRevert")
-            self.revert_btn.setToolTip("Show the scene's settings again, dropping edits not applied")
-            self.revert_btn.clicked.connect(self.reload)
-        else:
-            buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel)
-            buttons.accepted.connect(lambda: self.apply())
-            buttons.rejected.connect(self.reject)
-        outer.addWidget(buttons)
-        if not embedded:
-            self.resize(620, 680)
-
-    def reload(self) -> None:
-        """Show the scene's render settings (after an undo, a loaded scene or Revert)."""
-        rs = self.win.engine.scene.render
-        for box, v in ((self.width_box, rs.width), (self.height_box, rs.height), (self.spp_box, rs.spp),
-                       (self.bounce_box, rs.max_bounces), (self.min_box, rs.min_samples),
-                       (self.streak_box, rs.glare_streaks)):
-            box.setValue(int(v))
-        for box, v in ((self.noise_box, rs.noise_threshold), (self.time_box, rs.time_limit),
-                       (self.clamp_d_box, rs.clamp_direct), (self.clamp_i_box, rs.clamp_indirect),
-                       (self.shutter_box, rs.shutter), (self.glare_box, rs.glare),
-                       (self.glare_size_box, rs.glare_size), (self.streak_angle_box, rs.glare_angle)):
-            box.setValue(float(v))
-        self.denoise_box.setChecked(bool(rs.denoise))
-        self.spectral_box.setChecked(bool(rs.spectral))
-        self.blur_box.setChecked(bool(rs.motion_blur))
-        self.view_combo.setCurrentText(rs.view)
-        self.display_combo.setCurrentText(rs.display)
-        self.output_edit.setText(rs.output)
-        self.options_form.load(RO.of(rs))
-        self.camera = rs.camera
+        self.camera_label.setWordWrap(True)
+        self.lock_btn = QPushButton("Lock to This View")
+        self.lock_btn.setObjectName("renderLockCamera")
+        self.lock_btn.setToolTip("Every render uses the viewport's camera as it is now")
+        self.lock_btn.clicked.connect(self._lock)
+        self.free_btn = QPushButton("Use Viewport")
+        self.free_btn.setObjectName("renderFreeCamera")
+        self.free_btn.setToolTip("Each render uses the viewport's camera as it is at that moment")
+        self.free_btn.clicked.connect(lambda: self._send(camera=None))
+        self.camera_box = PropPanel("Camera")
+        self.camera_box.body_layout.addWidget(self.camera_label)
+        row = QHBoxLayout()
+        row.addWidget(self.lock_btn)
+        row.addWidget(self.free_btn)
+        self.camera_box.body_layout.addLayout(row)
+        self.form.page_lay.insertWidget(0, self.camera_box)
+        self.format = QComboBox()
+        self.format.setObjectName("renderFileFormat")
+        for end, name in RO.FORMATS.items():
+            self.format.addItem(name, end)
+        self.format.setToolTip("What kind of file is written. The settings below follow it")
+        self.format.activated.connect(lambda _i: self._set_format(self.format.currentData()))
+        self.fps = self._number("Frame Rate", 1.0, 1000.0, 1.0, " fps", (12.0, 120.0), lambda v: window._edit("__settings__", "fps", None, v))
+        self.exposure = self._number("Exposure", -32.0, 32.0, 0.1, " EV", (-5.0, 5.0), lambda v: window.send("set_lighting", exposure=v))
+        self.exposure.setToolTip("How bright the picture is: 1 is twice as bright. The views show it too")
+        for group, at, word, w in (("Output", 0, "File Format", self.format), ("Format", None, "Frame Rate", self.fps),
+                                   ("Color Management", None, "Exposure", self.exposure)):
+            self._own_row(group, at, word, w)
+        self._show_own()
         self._show_camera()
 
-    def keyPressEvent(self, e) -> None:
-        if self.embedded and e.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            e.ignore()  # a panel, not a dialog: Esc must not hide it, Enter must not apply behind the user's back
-            return
-        super().keyPressEvent(e)
+    def _number(self, name: str, lo: float, hi: float, step: float, unit: str, usual: tuple[float, float], send) -> QDoubleSpinBox:
+        s = QDoubleSpinBox()
+        s.setRange(lo, hi)
+        s.setDecimals(3)
+        s.setSingleStep(step)
+        s.setSuffix(unit)
+        s.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
+        s.setAccessibleName(name)
+        slider(s, *usual)
 
-    def showEvent(self, e) -> None:
-        if self.embedded and not getattr(self, "_shown_once", False):  # later: undo, load and Apply reload it
-            self._shown_once = True
+        def take() -> None:
+            s.lineEdit().setModified(False)
+            if s.value() != s.property("said"):  # (what the field showed: 23.976 stays the scene's own 23.976023...)
+                s.setProperty("said", s.value())
+                send(s.value())
+
+        s.editingFinished.connect(take)
+        return s
+
+    def _own_row(self, group: str, at: int | None, word: str, field: QWidget) -> None:
+        """A setting that isn't in the render options, as one more row of a box."""
+        lay = self.form.boxes[group].body_layout
+        line = QHBoxLayout()
+        line.setContentsMargins(2, 0, 0, 0)
+        line.setSpacing(8)
+        line.addSpacing(8)  # under the names of the rows, which have room for their changed bar
+        name = QLabel(word)
+        name.setFixedWidth(next(iter(self.form.rows.values())).label.width())
+        line.addWidget(name)
+        line.addWidget(field, 1)
+        lay.insertLayout(lay.count() if at is None else at, line)
+
+    def _show_own(self) -> None:
+        scene = self.win.engine.scene
+        self.format.setCurrentIndex(self.format.findData(RO.ending(self.form.values()["output"])))
+        for s, v in ((self.fps, scene.settings.fps), (self.exposure, self.win.engine.get_lighting().get("exposure") or 0.0)):
+            if not s.lineEdit().isModified() and not getattr(s, "dragging", False):  # not while it is being typed or dragged
+                s.setValue(float(v))
+                s.setProperty("said", s.value())
+
+    def _set_format(self, end: str) -> None:
+        path = Path(self.form.values()["output"])
+        if RO.ending(str(path)) != end:
+            stem = re.sub(r"[_.-]?#+$", "", path.stem) or "shot"
+            self._send(output=path.with_name((stem if end in RO.VIDEOS else f"{stem}_####") + end).as_posix())  # one file, or one a frame
             self.reload()
-        super().showEvent(e)
 
-    @staticmethod
-    def _dspin(v: float, lo: float, hi: float, step: float, decimals: int, off: str, tip: str) -> QDoubleSpinBox:
-        b = QDoubleSpinBox()
-        b.setRange(lo, hi)
-        b.setDecimals(decimals)
-        b.setSingleStep(step)
-        b.setValue(float(v))
-        b.setSpecialValueText(off)  # shown at the minimum (0)
-        b.setToolTip(tip)
-        return b
-
-    @staticmethod
-    def _spin(v: int, lo: int, hi: int) -> QSpinBox:
-        b = QSpinBox()
-        b.setRange(lo, hi)
-        b.setValue(int(v))
-        return b
-
-    def _show_camera(self) -> None:
-        use = camera_of(self.win.engine.scene, float(self.win.slider.value())) if hasattr(self.win, "slider") else ""
-        if use:
-            self.camera_label.setText(str(self.win.engine.scene.graph["nodes"][use]["params"].get("name") or use))
-            self.camera_label.setToolTip("The camera in use, from the Cameras panel")
-            return
-        self.camera_label.setText("the viewport's view" if self.camera is None else
-                                  "fixed: eye {:.2f}, {:.2f}, {:.2f}".format(*_three(self.camera["eye"])))
-
-    def _lock(self) -> None:
-        w, h = render_shape(self.win.engine.scene)
-        self.camera = self.win.viewport.view_aim(w / h)
-        self._show_camera()
-
-    def _free(self) -> None:
-        self.camera = None
-        self._show_camera()
-
-    def values(self) -> dict:
-        return {"width": self.width_box.value(), "height": self.height_box.value(), "spp": self.spp_box.value(),
-                "max_bounces": self.bounce_box.value(), "denoise": self.denoise_box.isChecked(),
-                "spectral": self.spectral_box.isChecked(), "output": self.output_edit.text().strip(),
-                "camera": self.camera, "motion_blur": self.blur_box.isChecked(),
-                "shutter": round(self.shutter_box.value(), 3), "view": self.view_combo.currentText(),
-                "display": self.display_combo.currentText(),
-                "noise_threshold": round(self.noise_box.value(), 4), "min_samples": self.min_box.value(),
-                "time_limit": round(self.time_box.value(), 1), "clamp_direct": round(self.clamp_d_box.value(), 2),
-                "clamp_indirect": round(self.clamp_i_box.value(), 2), "glare": round(self.glare_box.value(), 3),
-                "glare_size": round(self.glare_size_box.value(), 4), "glare_streaks": self.streak_box.value(),
-                "glare_angle": round(self.streak_angle_box.value(), 1), **self.options_form.values()}
-
-    def commit(self) -> bool:
-        """Before a render: what was typed here counts, applied or not. False: a value was refused (and said)."""
+    def _scene(self) -> dict:
         rs = self.win.engine.scene.render
-        now = RO.of(rs)
-        return all((now[k] if k in now else getattr(rs, k)) == v for k, v in self.values().items()) or self.apply()
+        return {**{k: getattr(rs, k) for k in RO.FIELDS}, **RO.of(rs)}
 
-    def apply(self) -> bool:
+    def _set(self, key: str, value) -> None:
+        self._send(**{key: value})
+
+    def _send(self, **values) -> bool:
         from ..core.commands import CommandError
 
         try:
-            self.win.engine.set_render_settings(**self.values())
+            self.win.engine.set_render_settings(**values)
         except CommandError as e:
             self.win.notice(str(e), 6000)
+            self.reload()  # refused: the page says what the scene has
             return False
-        if self.embedded:
-            self.win.notice("Render settings applied", 2500)
-            return True
-        self.accept()
+        self._show_camera()
         return True
+
+    def reload(self) -> None:
+        """Show the scene's render settings (after an undo or a loaded scene)."""
+        self.form.load(self._scene())
+        self._show_own()
+        self._show_camera()
+
+    def showEvent(self, e) -> None:
+        self.reload()
+        super().showEvent(e)
+
+    def _show_camera(self) -> None:
+        rs = self.win.engine.scene.render
+        use = camera_of(self.win.engine.scene, float(self.win.slider.value())) if hasattr(self.win, "slider") else ""
+        for b in (self.lock_btn, self.free_btn):
+            b.setVisible(not use)
+        if use:
+            self.camera_label.setText(str(self.win.engine.scene.graph["nodes"][use]["params"].get("name") or use))
+            self.camera_label.setToolTip("The active camera (Cameras panel)")
+            return
+        self.free_btn.setEnabled(rs.camera is not None)
+        self.camera_label.setToolTip("")
+        self.camera_label.setText("Viewport" if rs.camera is None else "Locked at {:.2f}, {:.2f}, {:.2f}".format(*_three(rs.camera["eye"])))
+
+    def _lock(self) -> None:
+        w, h = render_shape(self.win.engine.scene)
+        self._send(camera=self.win.viewport.view_aim(w / h))
+
+    def commit(self) -> bool:
+        """Before a render: a number still being typed counts. False: it was refused (and said)."""
+        w = QApplication.focusWidget()
+        if isinstance(w, (QAbstractSpinBox, QLineEdit)) and self.isAncestorOf(w):
+            if isinstance(w, QAbstractSpinBox):
+                w.interpretText()
+            w.editingFinished.emit()
+        until = time.monotonic() + 10.0
+        while self.win.pending and time.monotonic() < until:  # the frame rate and the exposure go through the window's queue
+            QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents, 20)
+        return self.form.values() == self._scene()
 
 
 def render_main(argv: list[str]) -> int:
@@ -869,4 +718,4 @@ def render_main(argv: list[str]) -> int:
     return O.worker_main(argv)
 
 
-__all__ = ["FinalRender", "RenderSettingsDialog", "render_main", "shot_from_view"]
+__all__ = ["FinalRender", "RenderPage", "render_main", "shot_from_view"]

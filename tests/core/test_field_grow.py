@@ -228,7 +228,7 @@ def test_field_grow_command_adds_growth_and_refuses_bad_ones():
     with pytest.raises(CommandError):
         e.field_grow("plate", "ice")
     with pytest.raises(FieldError):
-        G.parse_growth('[{"kind": "ice", "colour": 1}]')
+        G.parse_growth('[{"kind": "ice", "color": 1}]')
 
 
 def test_grown_ice_is_a_part_of_its_own_for_field_to_physical():

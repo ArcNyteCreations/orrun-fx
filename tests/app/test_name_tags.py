@@ -18,8 +18,8 @@ from orrunfx.app.stage.components import NameTag, StageButton, name_and_key
 def test_the_key_is_read_from_the_tip():
     assert name_and_key("Move", "Move: drag it  (G)") == ("Move", "G")
     assert name_and_key("Undo", "Undo  (Ctrl+Z)") == ("Undo", "Ctrl+Z")
-    assert name_and_key("Previous frame", "Previous frame  (,)") == ("Previous frame", ",")
-    assert name_and_key("Jump to start", "Jump to start  (Shift+Left)") == ("Jump to start", "Shift+Left")
+    assert name_and_key("Previous Frame", "Previous frame  (,)") == ("Previous Frame", ",")
+    assert name_and_key("Jump to Start", "Jump to start  (Shift+Left)") == ("Jump to Start", "Shift+Left")
     assert name_and_key("Pull", "Drag a face (Shift: fine)") == ("Pull", "")
 
 

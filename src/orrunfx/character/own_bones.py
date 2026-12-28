@@ -227,7 +227,7 @@ def character(name: str, rig: Rig):
     bind[:, :3, 3] = t
     ch = Character(name, Body(rig.points, np.full(len(rig.tris), 3, np.int64), rig.tris.ravel().astype(np.int64), rig.joints, rig.weights),
                    Skeleton(list(rig.names), list(rig.parents), bind), [], body_model="custom",
-                   source="A rigged file with its own bones (its own licence applies)", joint_specs=specs, body_plan="creature")  # fmt: skip
+                   source="A rigged file with its own bones (its own license applies)", joint_specs=specs, body_plan="creature")  # fmt: skip
     ch.measurements = {"height_cm": 100.0 * float(np.ptp(rig.points[np.unique(rig.tris), 2]))}
     return ch
 

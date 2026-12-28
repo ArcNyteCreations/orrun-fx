@@ -710,7 +710,7 @@ def measure(parts: list[C.Part], test: int = 500_000, seed: int = 0, per_texel: 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m orrunfx.unified.colour_quality",
                                  description=__doc__.split("\n\n")[0])
-    ap.add_argument("gltf", help="a .gltf with base-colour textures")
+    ap.add_argument("gltf", help="a .gltf with base-color textures")
     ap.add_argument("--out", help="write the JSON here")
     ap.add_argument("--test", type=int, default=500_000)
     ap.add_argument("--per-texel", type=int, default=4, help="bake grid samples along one texture texel")

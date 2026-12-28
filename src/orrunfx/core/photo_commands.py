@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Photo commands (docs/PHOTO.md): match a camera to a photo, trace things in the photo, and lay what was traced on the land.
 
-What is known about a photo lives in a Photo Match node beside its camera, so it saves with the scene. Places in the photo are pixels
+What is known about a photo lives in a Camera Match node beside its camera, so it saves with the scene. Places in the photo are pixels
 from its top left corner, places in the scene metres. Every change is one undo step. The two networks (clicking a thing, depth) are an
 optional download and run on this computer; the photo never leaves it."""
 
@@ -89,7 +89,7 @@ class PhotoCommands:
     def _photo_camera(self, nid: str) -> str:
         got = next((e["from"] for e in self.scene.graph["links"] if e["to"] == nid and e["in"] == "camera"), None)
         if got is None or self.scene.graph["nodes"][got]["type"] != "camera_output":
-            raise _refuse("wire a Camera node into the Photo Match node: that is the camera it matches")
+            raise _refuse("wire a Camera node into the Camera Match node: that is the camera it matches")
         return got
 
     def _photo_view(self, nid: str, data: dict):
@@ -390,7 +390,7 @@ class PhotoCommands:
         if same_colour:
             how |= {"like": True, "reach": _number(reach, "reach", 0.02, 0.5)}
             if not any(c[2] for c in marks):
-                raise _refuse("click at least one place that has the colour")
+                raise _refuse("click at least one place that has the color")
         else:
             if size not in models.SIZES:
                 raise _refuse(f"size is one of {', '.join(models.SIZES)}")
@@ -402,7 +402,7 @@ class PhotoCommands:
             if box is None and not any(c[2] for c in marks):
                 raise _refuse("click the thing, or draw a box round it")
             if not models.available():
-                raise _refuse(models.MISSING + ". Same colour and drawn outlines work without them")
+                raise _refuse(models.MISSING + ". Same color and drawn outlines work without them")
             how["size"] = size
         path = self._photo_file(node)
         cut = [self._outline_in(data, n) for n in without or []]

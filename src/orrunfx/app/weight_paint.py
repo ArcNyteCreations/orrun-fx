@@ -15,7 +15,9 @@ from PySide6.QtWidgets import QCheckBox, QDialogButtonBox, QDoubleSpinBox, QGrid
 from ..character import weights as W
 from ..character.controls import bare, label
 from .joint_tree import JointTree, Row
+from .slider_field import NumberBox
 from .stage import dialogs as DLG
+from .widgets import section_head
 
 HOW = {"add": ("Add", "Drag: this bone carries more of the skin"), "subtract": ("Take away", "Drag: this bone carries less (Ctrl while you add)"),
        "set": ("Set", "Drag: this bone carries exactly the share below"), "smooth": ("Smooth", "Drag: evens out all the bones there (Shift, whatever the brush)")}  # fmt: skip
@@ -370,7 +372,7 @@ class WeightPaint(QObject):
     def _ask(self, tool: str, args: dict) -> None:
         word, tip, own, asks = MORE[tool]
         title = word.rstrip("…")
-        dlg = DLG.GlassDialog(self.win, "options")
+        dlg = DLG.StageDialog(self.win, "options")
         dlg.setWindowTitle(f"{title}: {label(self.joint)}" if own else title)
         dlg.setObjectName(f"weights_{tool}_dialog")
         lay = QVBoxLayout(dlg)
@@ -417,9 +419,9 @@ class WeightPaint(QObject):
 
     def section(self, page) -> None:
         """The painting tools, in place of the controls' rows."""
-        from .pose_page import _button, _faint, _head
+        from .pose_page import _button, _faint
 
-        page.lay.addWidget(_head("Skin weights"))
+        page.lay.addWidget(section_head("Skin Weights"))
         page.lay.addWidget(_faint("Blue skin doesn't follow the picked bone, red follows it all the way. Drag on the body to paint."))
         self.tree.fill(self.rows(), self.joint, shut=[j for j in self.net.joints if j.endswith("_wrist")])
         page.lay.addWidget(self.tree)
@@ -439,8 +441,7 @@ class WeightPaint(QObject):
             s.setObjectName(f"weights_{what}_slider")
             s.setToolTip(tip)
             s.setAccessibleName(word)
-            n = QLabel()
-            n.setMinimumWidth(52)
+            n = NumberBox(s, lambda v, what=what: self._ticks(what, v))
             s.valueChanged.connect(lambda v, what=what: self.set(what, self._from(what, v)))
             grid.addWidget(QLabel(word), i, 0)
             grid.addWidget(s, i, 1)
@@ -448,7 +449,7 @@ class WeightPaint(QObject):
             self.sliders[what] = s, n
         page.lay.addWidget(box)
         self.checks = {}
-        for what, word, tip in (("mirror", "Both sides", "Paint the other side at the same time (X)"),
+        for what, word, tip in (("mirror", "X-Axis Mirror", "Paint the other side at the same time (X)"),
                                 ("through", "Through", "Reach skin that is near but not joined on, as the far side of a thin ear"),
                                 ("clothes", "Clothes", "Show what they wear over the skin")):  # fmt: skip
             c = QCheckBox(word)
@@ -456,7 +457,7 @@ class WeightPaint(QObject):
             c.setToolTip(tip)
             c.toggled.connect(lambda on, what=what: self.set(what, on))
             self.checks[what] = c
-        lock = QCheckBox("Lock this bone")
+        lock = QCheckBox("Lock Weights")
         lock.setObjectName("weights_lock")
         lock.setToolTip("No stroke or tool changes what it carries")
         lock.setChecked(self.joint in self.locks())
@@ -464,7 +465,7 @@ class WeightPaint(QObject):
         page._row(self.checks["mirror"], self.checks["through"])
         page._row(self.checks["clothes"], lock)
         for own, head in ((True, "This bone"), (False, "The whole body")):
-            page.lay.addWidget(_head(head))
+            page.lay.addWidget(section_head(head))
             row = [_button(word, tip, lambda t=t: self.run(t), f"weights_tool_{t}") for t, (word, tip, mine, _a) in MORE.items() if mine == own]
             row.append(_button("Undo all painting" if not own else "As it came", "Back to the weights the body came with", (lambda own=own: self._run("restore", {"joint": self.joint} if own else {})),
                                "weights_restore" if own else "weights_restore_all"))  # fmt: skip
@@ -483,6 +484,11 @@ class WeightPaint(QObject):
     def _from(what: str, v: int) -> float:
         lo, hi = SIZE
         return lo * (hi / lo) ** (v / 1000) if what == "radius" else v / 1000
+
+    @staticmethod
+    def _ticks(what: str, v: float) -> float:
+        lo, hi = SIZE
+        return 1000 * (float(np.log(max(v, lo) / lo) / np.log(hi / lo)) if what == "radius" else v / 100)
 
     def follow(self) -> None:
         """The page's rows as the brush is now."""

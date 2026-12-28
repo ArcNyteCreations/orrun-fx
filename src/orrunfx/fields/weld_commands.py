@@ -30,7 +30,7 @@ class WeldCommands:
         if not seam:
             raise CommandError("seam: the edge between the welded faces, from field_features")
         if not 0 < float(width) <= 1.0:
-            raise CommandError("width must be in (0, 1] metres")
+            raise CommandError("width must be in (0, 1] meters")
         layers = heat_tint_layers(seam, float(width), float(opacity))
 
         def edit(stack):

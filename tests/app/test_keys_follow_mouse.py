@@ -115,6 +115,7 @@ def test_keys_go_to_the_node_graph_when_the_mouse_is_over_it(app, ready):
 
     w = ready
     add(app, w, "field_sphere")
+    w.stage.animate = False  # the panel is up at once: while it slides, the mouse is over nothing yet
     w.toggle_drawer("Graph", True)
     settle(app, w)
     page = w.node_view.viewport()

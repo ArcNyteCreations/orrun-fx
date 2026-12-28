@@ -1,7 +1,7 @@
 # Vulkan viewport (Slang, in the Qt shell)
 
 Phase "Renderer: Slang viewport" (2026-12-15). Code: `src/orrunfx/app/vk/`. Gate: `tests/app/vk_gate.py` on the
-local 4090 (workflow `vk-viewport.yml`); lavapipe tests: `tests/app/test_vk_viewport.py`, `tests/app/test_vk_glass.py`.
+local 4090 (workflow `vk-viewport.yml`); lavapipe tests: `tests/app/test_vk_viewport.py`, `tests/app/test_vk_panels.py`.
 
 ## How a frame is made
 

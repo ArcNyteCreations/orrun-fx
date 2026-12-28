@@ -12,7 +12,7 @@ from ..core.commands import CommandError
 from .theme import TOKENS
 from .widgets import PropPanel
 
-ROWS = (("location", "Location", " m", 0.01, 4, "Where its centre is"),
+ROWS = (("location", "Location", " m", 0.01, 4, "Where its center is"),
         ("rotation", "Rotation", " °", 1.0, 2, "How it is turned, about X, then Y, then Z"),
         ("scale", "Scale", "", 0.01, 4, "How much bigger or smaller than its own size"))
 
@@ -55,12 +55,11 @@ def fill(win, key: str, under=None) -> str | None:
     win.params_layout.addWidget(panel)
     if under is not None:
         under(at["base"])
-    from . import look_panel, move_view
+    from . import look_panel
 
     if not win.ops.is_empty(key):
         win.params_layout.addWidget(look_panel.panel(win, key, None))
-    win.params_layout.addWidget(move_view.section(win, key))
-    from . import attach_panel
+    from . import attach_panel, move_view
 
     if (rel := attach_panel.panel(win, key)) is not None:
         win.params_layout.addWidget(rel)
@@ -70,6 +69,7 @@ def fill(win, key: str, under=None) -> str | None:
         win.params_layout.addWidget(rel)
     if any(s.type == "field" for s in G.type_for(nodes[at["base"]]).outputs):
         win.params_layout.addWidget(_physics(win, key))
+    win.params_layout.addWidget(move_view.section(win, key))
     return at["base"]
 
 

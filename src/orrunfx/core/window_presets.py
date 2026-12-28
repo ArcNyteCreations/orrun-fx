@@ -16,9 +16,9 @@ PARTS = {"text": ("window_text", "Text"), "list": ("window_list", "List"), "bar"
          "columns": ("window_columns", "Columns"), "graph": ("window_graph", "Graph"), "log": ("window_log", "Log"), "drawing": ("window_drawing", "Drawing"), "lamps": ("window_lamps", "Lamps"), "group": ("window_group", "Group")}
 HOLDERS = ("window", "window_columns", "window_group")  # what parts can be put into
 # what of each part stands on the subnet
-SLIDERS = {"window_text": (("text", "Text"), ("size", "Text size")), "window_list": (("rows", "Rows"),), "window_bar": (("label", "Label"), ("value", "Value"), ("most", "Full at"), ("colour", "Colour")),
-           "window_icon": (("icon", "Icon"), ("colour", "Colour"), ("size", "Icon size")), "window_line": (("kind", "Line"),), "window_buttons": (("labels", "Buttons"), ("picked", "Picked")), "window_graph": (("label", "Label"), ("signal", "Signal"), ("value", "Value"), ("rate", "Rate")), "window_log": (("rows", "Rows"), ("every", "A line every")),
-           "window_drawing": (("drawing", "Drawing"),), "window_lamps": (("rows", "Rows"), ("out", "Gone out")), "window_group": (("title", "Title"),)}  # fmt: skip
+SLIDERS = {"window_text": (("text", "Text"), ("size", "Text Size")), "window_list": (("rows", "Rows"),), "window_bar": (("label", "Label"), ("value", "Value"), ("most", "Full at"), ("colour", "Color")),
+           "window_icon": (("icon", "Icon"), ("colour", "Color"), ("size", "Icon Size")), "window_line": (("kind", "Line"),), "window_buttons": (("labels", "Buttons"), ("picked", "Picked")), "window_graph": (("label", "Label"), ("signal", "Signal"), ("value", "Value"), ("rate", "Rate")), "window_log": (("rows", "Rows"), ("every", "Interval")),
+           "window_drawing": (("drawing", "Drawing"),), "window_lamps": (("rows", "Rows"), ("out", "Off Fraction")), "window_group": (("title", "Title"),)}  # fmt: skip
 SURFACE = {"colour": (1.0, 1.0, 1.0), "colour2": (1.0, 1.0, 1.0), "amount": 0.0, "rim": 0.0, "change": 0.0, "flow": (0.0, 0.0, 0.0), "scale": 0.05, "tinted": True}
 # each layer's brightness beside the frame's, and how much it hides
 LAYERS = {"panel": (0.35, 0.8), "glow": (0.3, 0.0), "frame": (1.0, 0.9), "bars": (0.8, 0.95), "text": (1.0, 1.0)}

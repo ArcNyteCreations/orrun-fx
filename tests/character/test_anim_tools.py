@@ -92,7 +92,7 @@ def test_drag_in_world_space_on_a_turned_travelled_body(engine):
 def test_drag_says_what_is_wrong(engine):
     with pytest.raises(CommandError, match="no joint"):
         engine.pose_drag("hero", "tentacle", [0, 0, 1])
-    with pytest.raises(CommandError, match="metres"):
+    with pytest.raises(CommandError, match="meters"):
         engine.pose_drag("hero", "hand.R", [0, 1])
 
 

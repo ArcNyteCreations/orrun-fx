@@ -99,7 +99,7 @@ class MatchCommands:
         if side not in ("a", "b"):
             raise _err('side is "a" (the body that stays) or "b" (the source)')
         if not 0.05 <= height <= 100.0:
-            raise _err("height is 0.05 to 100 metres")
+            raise _err("height is 0.05 to 100 meters")
         m[side]["scale"] = float(height) / max(self._match_body(m, side).height, 1e-12)
         return self._put_match(m, f"height of body {side}")
 

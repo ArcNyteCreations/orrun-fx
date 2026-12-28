@@ -51,7 +51,7 @@ class Grid:
         return np.where((self.keys[at] == k) & (k >= 0), self.order[at], -1)
 
     def outside(self, name: str, size: int) -> np.ndarray:
-        """What a channel is where there are no voxels: 0 unless Volume Outside set it."""
+        """What a channel is where there are no voxels: 0 unless Set Volume Background set it."""
         a = np.asarray(self.g.read("detail", OUTSIDE + name), float).reshape(-1) if self.g.has_attrib("detail", OUTSIDE + name) else np.zeros(1)
         return np.resize(a, size) if len(a) in (1, size) else np.zeros(size)
 

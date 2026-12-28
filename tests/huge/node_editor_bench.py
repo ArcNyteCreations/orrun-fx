@@ -179,7 +179,6 @@ def set_zoom(view, app, scale: float, centre: QPointF) -> None:
     view.resetTransform()
     view.scale(scale, scale)
     view.centerOn(centre)
-    view._update_lod()
     app.processEvents()
     view.viewport().repaint()
 
@@ -197,7 +196,7 @@ def measure_zoom(view, app, name: str, scale: float, centre: QPointF, frames: in
     vp = view.viewport()
     mid = QPointF(vp.width() / 2, vp.height() / 2)
     nodes_vis, edges_vis = visible(view)
-    out: dict = {"scale": scale, "lod": view.lod, "visible_nodes": nodes_vis, "visible_wires": edges_vis}
+    out: dict = {"scale": scale, "visible_nodes": nodes_vis, "visible_wires": edges_vis}
     # pan: middle-drag left/right in 24 px steps (a brisk drag), the way a user pans
     mouse(view, QEvent.Type.MouseButtonPress, mid, Qt.MouseButton.MiddleButton, Qt.MouseButton.MiddleButton)
     pos, ms = QPointF(mid), []
@@ -339,18 +338,6 @@ def run_size(app, n: int, tpl, frames: int, w: int, h: int, near_limit: int, log
             f"release {z['release_ms']} ({time.perf_counter() - t:.1f}s)")
     if profile:
         profile_frames(view, app, centre, log)
-    # crossing a level: every node lays out again (mid -> far, mid -> near)
-    res["lod_switch_ms"] = {}
-    for to, scale in (("far", 0.6), ("near", 1.45)):
-        if to == "near" and n > near_limit:
-            continue
-        set_zoom(view, app, 1.0, centre)
-        vp = view.viewport()
-        mid = QPointF(vp.width() / 2, vp.height() / 2)
-        rest_pointer(view, mid)
-        delta = -120 * 2 if to == "far" else 120 * 3  # two notches out (x0.76), three in (x1.52)
-        res["lod_switch_ms"][to] = round(frame(view, lambda d=delta: wheel(view, mid, d)), 1)
-        log(f"  {n}: LOD switch to {to}: {res['lod_switch_ms'][to]} ms (lod now {view.lod})")
     res["rss_after_mb"] = round(rss_mb() - base, 1)
     view.hide()
     view.scene().clear()
@@ -429,9 +416,6 @@ def report_md(reps: list[dict]) -> str:
                 f"{z[level]['press_ms'] + z[level]['release_ms']:.1f}" for z in zs) + " |")
         rows = [("open (set_graph + status + 1st frame)", lambda s: f"{s['open']['total_ms'] / 1000:.2f} s"),
                 ("edit one node (fresh records + frame)", lambda s: f"{s['edit_ms']:.0f} ms"),
-                ("cross to far", lambda s: f"{s['lod_switch_ms'].get('far', float('nan')):.0f} ms"),
-                ("cross to near", lambda s: f"{s['lod_switch_ms']['near']:.0f} ms" if "near" in s["lod_switch_ms"]
-                 else "skipped"),
                 ("memory after open / after frames", lambda s: f"+{s['rss_open_mb']:.0f} / +{s['rss_after_mb']:.0f} MB"),
                 ("gates missed", lambda s: "; ".join(misses(s)) or "none")]
         for name, f in rows:

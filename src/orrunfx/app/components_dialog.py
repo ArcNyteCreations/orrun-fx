@@ -115,7 +115,7 @@ class Row(QFrame):
         meta = QHBoxLayout()
         meta.setContentsMargins(26, 0, 0, 0)
         how = "ships inside the installer" if c.bundle else "downloaded by setup"
-        lic = QLabel(f"Licence: <a style='color:{T['state.cooking']}' href='{c.licence_url}'>{c.licence}</a>"
+        lic = QLabel(f"License: <a style='color:{T['state.cooking']}' href='{c.licence_url}'>{c.licence}</a>"
                      f" · {'required' if c.required else 'optional'} · {how}")
         lic.setObjectName("meta")
         lic.setTextInteractionFlags(Qt.TextBrowserInteraction)
@@ -130,13 +130,13 @@ class Row(QFrame):
         self.manual_label.setOpenExternalLinks(False)
         self.manual_label.linkActivated.connect(lambda url: QDesktopServices.openUrl(QUrl(url)))
         self.manual_box.addWidget(self.manual_label, 1)
-        self.add_file = QPushButton("Add file…")
+        self.add_file = QPushButton("Add File…")
         self.add_file.setToolTip("Pick the file you downloaded; setup copies it into place")
         self.add_file.clicked.connect(self.pick_manual)
         self.manual_box.addWidget(self.add_file)
         self.accept = None
         if c.accept_licence:
-            self.accept = QCheckBox("I accept this licence")
+            self.accept = QCheckBox("I Accept This License")
             self.accept.setToolTip(f"{c.name} is under {c.licence}, which sets rules on how it may be used. Read it first.")
             meta.addWidget(self.accept)
         v.addLayout(meta)
@@ -296,7 +296,7 @@ class UpdateWorker(QObject):
         self.finished.emit(found)
 
 
-class ComponentsDialog(DLG.GlassDialog):
+class ComponentsDialog(DLG.StageDialog):
     """The setup window. ``install_done`` fires with {id: error or None} after each run."""
 
     install_done = Signal(object)
@@ -315,8 +315,8 @@ class ComponentsDialog(DLG.GlassDialog):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(24, 20, 24, 16)
         outer.setSpacing(8)
-        sub = QLabel("These free tools and models plug into Orrastra and InsideOut. Pick what you want and "
-                     "setup fetches it, checks it and puts it in place. Each one keeps its own licence.")
+        sub = QLabel("These free tools and models plug into Orrastra. Pick what you want and "
+                     "setup fetches it, checks it and puts it in place. Each one keeps its own license.")
         sub.setObjectName("sub")
         sub.setWordWrap(True)
         outer.addWidget(sub)
@@ -342,7 +342,7 @@ class ComponentsDialog(DLG.GlassDialog):
             if not c.hidden:  # paused features (components.toml `hidden`) are not offered
                 groups.setdefault(c.group, []).append(c)
         for g, comps in groups.items():
-            label = QLabel(g.upper())
+            label = QLabel(g)
             label.setObjectName("group")
             self.list.addWidget(label)
             if any(h.get("gated") for c in comps for h in c.hf):
@@ -362,7 +362,7 @@ class ComponentsDialog(DLG.GlassDialog):
         self.total_bar.setObjectName("total")
         self.total_bar.setRange(0, 1000)
         self.total_bar.setTextVisible(False)
-        self.total_bar.setAccessibleName("Total download progress")
+        self.total_bar.setAccessibleName("Total Download Progress")
         outer.addWidget(self.total_bar)
         foot = QHBoxLayout()
         self.total_label = QLabel()
@@ -373,7 +373,7 @@ class ComponentsDialog(DLG.GlassDialog):
         self.stop_button.clicked.connect(self.stop)
         self.stop_button.setVisible(False)
         foot.addWidget(self.stop_button)
-        self.updates_button = QPushButton("Check for updates")
+        self.updates_button = QPushButton("Check for Updates")
         self.updates_button.setToolTip("Look for newer versions of the tools setup installed")
         self.updates_button.clicked.connect(self.check_updates)
         foot.addWidget(self.updates_button)
@@ -421,7 +421,7 @@ class ComponentsDialog(DLG.GlassDialog):
 
         h = QHBoxLayout()
         h.setContentsMargins(0, 0, 0, 4)
-        label = QLabel("Some models are gated: accept the licence on the model's Hugging Face page, then paste "
+        label = QLabel("Some models are gated: accept the license on the model's Hugging Face page, then paste "
                        "a read token here.")
         label.setObjectName("sub")
         label.setWordWrap(True)
@@ -429,7 +429,7 @@ class ComponentsDialog(DLG.GlassDialog):
         self.token_edit = QLineEdit()
         self.token_edit.setEchoMode(QLineEdit.Password)
         self.token_edit.setPlaceholderText("hf_… (Hugging Face read token)")
-        self.token_edit.setAccessibleName("Hugging Face token")
+        self.token_edit.setAccessibleName("Hugging Face Token")
         self.token_edit.setMinimumWidth(220)
         if hf.token(store.read_settings()):
             self.token_edit.setPlaceholderText("token found ✓ (paste to replace)")
@@ -459,7 +459,7 @@ class ComponentsDialog(DLG.GlassDialog):
             self.go.setText(f"Download {len(sel)} ({human(size)})")
             self.go.setEnabled(not need_accept)
         if need_accept and not self.busy:
-            self.go.setToolTip("Tick “I accept this licence” for: " + ", ".join(r.c.name for r in need_accept))
+            self.go.setToolTip("Tick “I accept this license” for: " + ", ".join(r.c.name for r in need_accept))
         else:
             self.go.setToolTip("")
         if not self.busy:

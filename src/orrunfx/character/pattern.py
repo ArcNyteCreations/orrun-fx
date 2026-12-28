@@ -96,9 +96,9 @@ def skin(d: dict) -> tuple[np.ndarray, np.ndarray, dict[str, np.ndarray]] | None
     try:
         a = np.array([[float(v) for v in row] for row in d["skin"]]).reshape(len(d["skin"]), 6)
     except (TypeError, ValueError):
-        raise ValueError("the sculpted body's skin colours are damaged") from None
+        raise ValueError("the sculpted body's skin colors are damaged") from None
     if len(a) > MOST_SKIN or not np.isfinite(a).all() or a[:, 3:].min() < 0 or a[:, 3:].max() > 1:
-        raise ValueError("the sculpted body's skin colours are damaged")
+        raise ValueError("the sculpted body's skin colors are damaged")
     return a[:, :3], a[:, 3:], placed(d)[1]
 
 

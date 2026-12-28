@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Paint mode's box (docs/plans/field-painter.md, UI bible v3): a glass box on the Stage's right edge, as the
+"""Paint mode's box (docs/plans/field-painter.md, UI bible v3): a box on the Stage's right edge, as the
 Sculpt box. The brush (tool, colour, the channels it lays down, radius, flow, hardness, tip, mirror), the layer
 stack with folders (top first; each row says its kind, opacity and whether it shows), Add (paint layer, fill,
 folder, smart material, generator mask, image fill, material folder, filter, free materials), detail, Export with presets and AI texture.
@@ -35,7 +35,7 @@ from ..core.params import ParamSpec
 from ..folders import home_dir
 from .paint_mode import CHANNEL_WORDS, DRAWERS, FILL_BY, MOVERS, TIP_WORDS, _srgb_chip
 from .sculpt_mode import col
-from .stage.components import GlassFrame, StageButton, ui_font
+from .stage.components import PanelFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
 from .theme import TOKENS
 from .stage import dialogs as DLG
@@ -44,12 +44,12 @@ from .widgets import pick_colour
 RADIUS = ParamSpec("Radius", "px", 2, 600, 2, 200, 1, 0)
 UNIT = ParamSpec("Value", "", 0, 1, 0, 1, 0.01, 2)
 HEIGHT = ParamSpec("Height", "mm", -20, 20, -2, 2, 0.05, 2)
-GLOW = ParamSpec("Glow", "", 0, 1000, 0, 50, 0.5, 1)
+GLOW = ParamSpec("Emission", "", 0, 1000, 0, 50, 0.5, 1)
 OPACITY = ParamSpec("Opacity", "", 0, 1, 0, 1, 0.01, 2)
 STEADY = ParamSpec("Steady", "px", 0, 200, 0, 60, 1, 0)
 COPIES = ParamSpec("Copies", "", 1, 64, 1, 16, 1, 0)
 KIND_WORDS = {"fill": "Fill", "paint": "Paint", "folder": "Folder", "filter": "Filter"}
-FILTER_WORDS = {"blur": "Blur", "sharpen": "Sharpen", "warp": "Warp", "levels": "Levels", "hue": "Hue and Saturation"}
+FILTER_WORDS = {"blur": "Blur", "sharpen": "Sharpen", "warp": "Warp", "levels": "Levels", "hue": "Hue/Saturation"}
 DETAIL_WORDS = {0: "Detail: Same as Shape", -1: "Detail: Auto", 8: "Detail: Low", 16: "Detail: Medium", 32: "Detail: High"}
 DETAIL_TIPS = {0: "As fine as the shape's surface already is (low on a new shape)", -1: "Fine enough for the smallest brush stroke in it",
                8: "8 texels a tile: big soft marks, least memory", 16: "16 texels a tile: 4 times the memory of Low",
@@ -95,19 +95,16 @@ class ChipButton(StageButton):
         p.end()
 
 
-class PaintPanel(GlassFrame):
+class PaintPanel(PanelFrame):
     """The Paint mode box. ``sync()`` re-reads the mode and places the box."""
 
     def __init__(self, viewport: QWidget, mode, stage=None):
-        super().__init__("chrome", viewport)
+        super().__init__(viewport)
         self.setObjectName("stagePaintBox")
         self.setFixedWidth(BOX_W + 130)
         self.viewport, self.mode, self.stage = viewport, mode, stage
-        if stage is not None:
-            self.backdrop = stage.backdrop
-            stage.backdrop.panels.append(self)
         lay = QVBoxLayout(self)
-        rim = int(TOKENS["rim.width"]) + 3
+        rim = int(TOKENS["space.2"])
         lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
         lay.setSpacing(int(TOKENS["space.1"]))
         head = QHBoxLayout()
@@ -130,7 +127,7 @@ class PaintPanel(GlassFrame):
         self.tool_buttons: dict[str, StageButton] = {}
         for i, (k, word, tip) in enumerate((("paint", "Brush", "Paint the lit channels along a drag"),
                              ("erase", "Eraser", "Take the active paint layer's paint away along a drag  (E)"),
-                             ("pick", "Pick", "Pick the colour under the cursor  (I)"),
+                             ("pick", "Pick", "Pick the color under the cursor  (I)"),
                              ("smudge", "Smudge", "Drag the paint already there along  (S)"),
                              ("soften", "Soften", "Blur the paint already there"),
                              ("clone", "Clone", "Copy paint from another spot: the first click, or C, sets where from"),
@@ -149,7 +146,7 @@ class PaintPanel(GlassFrame):
         # colour and the channels the brush lays down
         row = QHBoxLayout()
         row.setSpacing(2)
-        self.swatch = ChipButton("", "The brush colour: click to choose")
+        self.swatch = ChipButton("", "The brush color: click to choose")
         self.swatch.setObjectName("paintSwatch")
         self.swatch.clicked.connect(self._choose_colour)
         row.addWidget(self.swatch, 1)
@@ -169,9 +166,9 @@ class PaintPanel(GlassFrame):
         self.fields: dict[str, ScrubField] = {}
         self.field_grid, self.field_labels = g, {}
         self._fields_shown: tuple = ()
-        specs = (("roughness", "Roughness", UNIT), ("metal", "Metal", UNIT), ("height", "Height mm", HEIGHT),
+        specs = (("roughness", "Roughness", UNIT), ("metal", "Metal", UNIT), ("height", "Height Mm", HEIGHT),
                  ("glow", "Glow", GLOW), ("flow", "Flow", UNIT), ("hardness", "Hardness", UNIT),
-                 ("strength", "Strength", UNIT), ("steady", "Steady px", STEADY), ("copies", "Copies round Z", COPIES))  # fmt: skip
+                 ("strength", "Strength", UNIT), ("steady", "Steady Px", STEADY), ("copies", "Copies round Z", COPIES))  # fmt: skip
         for k, word, spec in specs:
             self.field_labels[k] = _label(word, "editBoxLabel")
             f = ScrubField(spec, float(getattr(mode, k)), f"Brush {word.lower()}")
@@ -292,7 +289,7 @@ class PaintPanel(GlassFrame):
         self.back_btn.setText("Showing one layer: show everything" if m.show == "layer" else "Showing a mask: show everything")
         hexc = "#" + "".join(f"{round(v * 255):02X}" for v in m.color)
         self.swatch.set_chip(QColor.fromRgbF(*m.color))
-        self.swatch.setText(f"Colour {hexc}")
+        self.swatch.setText(f"Color {hexc}")
         for ch, b in self.chan_buttons.items():
             b.setChecked(ch in m.channels)
         for k, f in self.fields.items():
@@ -352,7 +349,7 @@ class PaintPanel(GlassFrame):
                 w.hide()
                 w.deleteLater()
         rows = self.mode.rows
-        new = StageButton("New paint layer (next stroke)", "The next stroke starts a new paint layer on top  (N)",
+        new = StageButton("New Paint Layer", "The next stroke starts a new paint layer on top  (N)",
                           checkable=True)  # fmt: skip
         new.setObjectName("paintLayerNew")
         new.setChecked(self.mode.layer is None)
@@ -414,7 +411,7 @@ class PaintPanel(GlassFrame):
         self.mode.refresh()
 
     def _choose_colour(self) -> None:
-        c = pick_colour(QColor.fromRgbF(*self.mode.color), self, "Brush Colour")
+        c = pick_colour(QColor.fromRgbF(*self.mode.color), self, "Brush Color")
         if c.isValid():
             self.mode.set_color([c.redF(), c.greenF(), c.blueF()])
 
@@ -428,7 +425,7 @@ class PaintPanel(GlassFrame):
 
         m, mode = QMenu(self), self.mode
         m.addAction("Paint Layer (Next Stroke)", lambda: mode.pick_layer(None))
-        m.addAction("Fill Layer (Brush Colour)", lambda: mode.send(
+        m.addAction("Fill Layer (Brush Color)", lambda: mode.send(
             "paint_add_layer", layer={"name": "Fill", "channels": {"albedo": {"value": self._acescg()}}}))
         m.addAction("Folder", lambda: mode.send("paint_add_folder", name="Folder"))
         sm = m.addMenu("Smart Material")
@@ -446,19 +443,19 @@ class PaintPanel(GlassFrame):
 
         fill_smart()
         sm.aboutToShow.connect(fill_smart)
-        gm = m.addMenu("Generator Mask on the Active Layer")
+        gm = m.addMenu("Add Generator Mask")
         for k, (about, _d) in GENERATORS.items():
             if k == "id":
                 continue
             a = gm.addAction(k.replace("_", " ").title(), lambda k=k: self._generator(k))
             a.setToolTip(about)
-        fm = m.addMenu("Filter on Everything Below")
+        fm = m.addMenu("Add Filter Layer")
         for k, word in FILTER_WORDS.items():
             fm.addAction(word, lambda k=k: mode.send("paint_add_filter", op=k))
         m.addSeparator()
         m.addAction("Free Materials…", self.free_materials)
         m.addAction("Image Fill (Triplanar)…", lambda: self._image_fill("triplanar"))
-        m.addAction("Material Folder (PBR Maps)…", self._material_folder)
+        m.addAction("PBR Texture Folder…", self._material_folder)
         m.addAction("Save Active As Smart Material…", self._save_smart)
         return m
 
@@ -507,16 +504,16 @@ class PaintPanel(GlassFrame):
                     lambda: mode.send("paint_set_layer", index=p, changes={"enabled": not row["enabled"]}))
         m.addAction("Move Up", lambda: self._move(p, +1))
         m.addAction("Move Down", lambda: self._move(p, -1))
-        m.addAction("Put in a New Folder", lambda: mode.send("paint_add_folder", name="Folder", layers=[p]))
+        m.addAction("Group into Folder", lambda: mode.send("paint_add_folder", name="Folder", layers=[p]))
         m.addAction("Rename…", lambda: self._rename(p, row["name"]))
         m.addAction("Duplicate", lambda: mode.send("paint_duplicate_layer", index=p))
         m.addSeparator()
-        m.addAction("Show Alone", lambda: mode.send("paint_show", show="layer", layer=p))
-        a = m.addAction("Show Its Mask", lambda: mode.send("paint_show", show="mask", layer=p))
+        m.addAction("Isolate Layer", lambda: mode.send("paint_show", show="layer", layer=p))
+        a = m.addAction("Show Mask", lambda: mode.send("paint_show", show="mask", layer=p))
         a.setEnabled(row["masks"] > 0)
-        a = m.addAction("Show Everything", lambda: mode.send("paint_show", show="picture"))
+        a = m.addAction("Show All Layers", lambda: mode.send("paint_show", show="picture"))
         a.setEnabled(mode.show != "picture")
-        mf = m.addMenu("Filter Its Mask")
+        mf = m.addMenu("Add Mask Filter")
         mf.setEnabled(row["masks"] > 0)
         for k, word in FILTER_WORDS.items():
             if k != "hue":
@@ -581,7 +578,7 @@ class PaintPanel(GlassFrame):
         AISetup(self).open()
 
 
-class AISetup(DLG.GlassDialog):
+class AISetup(DLG.StageDialog):
     """Preferences > AI texturing: one backend (a ComfyUI server, an HTTP image endpoint or the optional local
     model). Keys stay in an environment variable; a service on another machine needs the consent tick."""
 
@@ -611,14 +608,14 @@ class AISetup(DLG.GlassDialog):
         self.send_ok.setChecked(bool(cur.get("send_ok")))
         self.url.textEdited.connect(lambda _=None: self.send_ok.setChecked(False))  # consent is for one address
         form.addRow("Name", self.name)
-        form.addRow("Kind", self.kind)
+        form.addRow("Type", self.kind)
         form.addRow("URL", self.url)
-        form.addRow("ComfyUI workflow (API JSON)", self.workflow)
-        form.addRow("Key variable (env)", self.key_env)
+        form.addRow("ComfyUI Workflow (API JSON)", self.workflow)
+        form.addRow("Key Variable (Env)", self.key_env)
         lay.addLayout(form)
         lay.addWidget(self.send_ok)
         lay.addWidget(DLG.words_label("Local: install \"AI texturing (SDXL + depth ControlNet)\" in Help > Components "
-                             "(optional, about 13 GB, licence with use rules you accept there)."))  # fmt: skip
+                             "(optional, about 13 GB, license with use rules you accept there)."))  # fmt: skip
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
         bb.accepted.connect(self.save)
         bb.rejected.connect(self.reject)

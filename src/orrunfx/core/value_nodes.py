@@ -182,7 +182,7 @@ _NAMES: list[str] = []
 
 
 # -- where values come from ----------------------------------------------------------------------------------------------
-@value_node("value_number", "Number", options={"number": (ParamSpec("Number", "", -1e12, 1e12, -10.0, 10.0, 0.01, 4), 1.0)}, summary="{number}")
+@value_node("value_number", "Value", options={"number": (ParamSpec("Value", "", -1e12, 1e12, -10.0, 10.0, 0.01, 4), 1.0)}, summary="{number}")
 def _number(S, p, ctx):
     """One number for as many inputs as you like. Key it to change them all over time."""
     return V.const(p["number"], "number")
@@ -194,7 +194,7 @@ def _vector(S, p, ctx):
     return V.const(p["vector"], "vector")
 
 
-@value_node("value_colour", "Colour", options={"colour": (colour("Colour").spec, (0.8, 0.8, 0.8))}, summary="{colour}")
+@value_node("value_colour", "Color", options={"colour": (colour("Color").spec, (0.8, 0.8, 0.8))}, summary="{colour}")
 def _colour(S, p, ctx):
     """A colour, as red, green and blue."""
     return V.const(p["colour"], "colour")
@@ -208,9 +208,9 @@ def _position(S, p, ctx):
             V.attr("random", 1, "number", O.white_noise(vec(0.0, 0.0, 0.0), V.attr("id", 1, "integer", i), 1)))  # fmt: skip
 
 
-@value_node("value_attribute", "Attribute", options={
+@value_node("value_attribute", "Named Attribute", options={
     "name": (ParamSpec("Name", text=True, max_len=64, help="An attribute of the points or faces: Cd, uv, pscale, age, v, or your own"), "Cd"),
-    "missing": (vec3("If there is none", help="Used where the geometry has no such attribute").spec, (0.0, 0.0, 0.0))},
+    "missing": (vec3("Default Value", help="Used where the geometry has no such attribute").spec, (0.0, 0.0, 0.0))},
             outs=("colour", "vector", "number", "alpha"), texts=("name",), summary="Reads {name}")  # fmt: skip
 def _attribute(S, p, ctx):
     """Reads an attribute of the geometry it is used on: a colour, a direction, a number."""
@@ -223,7 +223,7 @@ def _attribute(S, p, ctx):
     return v.as_("colour"), v, V.attr(n, 1, "number", d.x), four[3]
 
 
-@value_node("value_time", "Time", outs=("seconds", "frame"), summary="The time", time_dependent=True)
+@value_node("value_time", "Scene Time", outs=("seconds", "frame"), summary="The time", time_dependent=True)
 def _time(S, p, ctx):
     """The time of the frame, in seconds and in frames."""
     return V.const(ctx.time, "number"), V.const(ctx.frame, "number")
@@ -233,8 +233,8 @@ def _time(S, p, ctx):
 _A = lambda d=0.0: num("A", d, soft=(-10.0, 10.0))  # noqa: E731
 
 
-@value_node("value_math", "Maths", {"a": _A(0.5), "b": num("B", 0.5, soft=(-10.0, 10.0)), "c": num("C", 0.5, soft=(-10.0, 10.0))},
-            {"operation": (choice("Operation", O.MATH), "add"), "clamp": (ParamSpec("Keep to 0..1", toggle=True), False)},
+@value_node("value_math", "Math", {"a": _A(0.5), "b": num("B", 0.5, soft=(-10.0, 10.0)), "c": num("C", 0.5, soft=(-10.0, 10.0))},
+            {"operation": (choice("Operation", O.MATH), "add"), "clamp": (ParamSpec("Clamp", toggle=True), False)},
             summary="{operation}")  # fmt: skip
 def _math(S, p, ctx):
     """One sum on numbers: add, power, sine, wrap, smooth minimum and more. C is used by the ones with three numbers."""
@@ -242,7 +242,7 @@ def _math(S, p, ctx):
     return O.clamp(v) if p["clamp"] else v
 
 
-@value_node("value_vector_math", "Vector Maths",
+@value_node("value_vector_math", "Vector Math",
             {"a": vec3("A"), "b": vec3("B"), "c": vec3("C"), "scale": num("Scale", 1.0, soft=(-10.0, 10.0), help="For scale and refract")},
             {"operation": (choice("Operation", O.VECTOR_MATH), "add")}, summary="{operation}")  # fmt: skip
 def _vector_math(S, p, ctx):
@@ -250,10 +250,10 @@ def _vector_math(S, p, ctx):
     return O.vector_math(p["operation"], S["a"], S["b"], S["c"], S["scale"])
 
 
-@value_node("value_integer_math", "Whole Number Maths",
+@value_node("value_integer_math", "Integer Math",
             {"a": vec3("A", soft=(-20.0, 20.0)), "b": vec3("B", soft=(-20.0, 20.0)), "c": vec3("C", soft=(-20.0, 20.0))},
             {"operation": (choice("Operation", O.INTEGER_MATH), "add"),
-             "parts": (choice("Works on", ("number", "vector"), help="One whole number, or three at once"), "number")},
+             "parts": (choice("Data Type", ("number", "vector"), help="One whole number, or three at once"), "number")},
             summary="{operation}, whole numbers")  # fmt: skip
 def _integer_math(S, p, ctx):
     """Sums on whole numbers, and on their bits: divide without a rest, common divisor, and, or, shift."""
@@ -263,24 +263,24 @@ def _integer_math(S, p, ctx):
     return out[0] if n == 1 else vec(*out).as_("vector")
 
 
-@value_node("value_round", "Make Whole", {"value": num("Value", soft=(-10.0, 10.0))},
-            {"how": (choice("How", ("round", "floor", "ceil", "truncate")), "round")}, summary="{how}")  # fmt: skip
+@value_node("value_round", "Float to Integer", {"value": num("Value", soft=(-10.0, 10.0))},
+            {"how": (choice("Rounding Mode", ("round", "floor", "ceil", "truncate")), "round")}, summary="{how}")  # fmt: skip
 def _round(S, p, ctx):
     """A whole number from any number."""
     return O.whole(S["value"], p["how"])
 
 
-@value_node("value_boolean", "Yes or No", {"a": yes("A", False), "b": yes("B", False)},
+@value_node("value_boolean", "Boolean Math", {"a": yes("A", False), "b": yes("B", False)},
             {"operation": (choice("Operation", O.BOOLEAN), "and")}, summary="{operation}")  # fmt: skip
 def _boolean(S, p, ctx):
     """Puts yes and no answers together: and, or, not and the rest."""
     return O.BOOLEAN[p["operation"]][1](S["a"], S["b"]).as_("yes/no")
 
 
-@value_node("value_compare", "Compare", {"a": free("any"), "b": free("any"), "epsilon": num("Within", 0.001, 0.0, soft=(0.0, 0.1), help="How near counts as equal"),
+@value_node("value_compare", "Compare", {"a": free("any"), "b": free("any"), "epsilon": num("Epsilon", 0.001, 0.0, soft=(0.0, 0.1), help="How near counts as equal"),
                                          "limit": num("Limit", 0.5, soft=(-1.0, 3.2), help="What a dot product or an angle is compared with")},
-            {"operation": (choice("Operation", O.COMPARE), "greater_than"), "by": (choice("Vectors by", O.COMPARE_BY), "element"),
-             "number": (_A(0.0).spec, 0.0), "than": (num("Than", 0.0, soft=(-10.0, 10.0)).spec, 0.0)},
+            {"operation": (choice("Operation", O.COMPARE), "greater_than"), "by": (choice("Mode", O.COMPARE_BY), "element"),
+             "number": (_A(0.0).spec, 0.0), "than": (num("B", 0.0, soft=(-10.0, 10.0)).spec, 0.0)},
             summary="{operation}")  # fmt: skip
 def _compare(S, p, ctx):
     """Yes where A is more than B, less, equal or not. Vectors are compared part by part, by length, average, dot product or angle."""
@@ -311,7 +311,7 @@ def pick(cond, a, b):
 
 
 @value_node("value_switch", "Switch", {"switch": yes("Switch", False), "no": free("any"), "yes": free("any")},
-            {"when_no": (vec3("No").spec, (0.0, 0.0, 0.0)), "when_yes": (vec3("Yes").spec, (1.0, 1.0, 1.0))}, summary="One or the other")  # fmt: skip
+            {"when_no": (vec3("False").spec, (0.0, 0.0, 0.0)), "when_yes": (vec3("True").spec, (1.0, 1.0, 1.0))}, summary="One or the other")  # fmt: skip
 def _switch(S, p, ctx):
     """One value where the switch is off, another where it is on. It takes numbers, vectors, colours, rotations and matrices."""
     a = S["no"] if S["no"] is not None else V.const(p["when_no"], "vector")
@@ -323,9 +323,9 @@ def _switch(S, p, ctx):
 _SLOTS = ("first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth")
 
 
-@value_node("value_choose", "Choose", {"which": whole("Which", 0, help="0 is the first; past the last gives zero"), **{k: free("any") for k in _SLOTS}},
-            {"menu": (ParamSpec("Names", text=True, max_len=400, help="Names for the inputs, with commas: day, night. Then Pick chooses by name"), ""),
-             "pick": (ParamSpec("Pick", text=True, max_len=64, help="One of the names; empty: by number"), "")},
+@value_node("value_choose", "Menu Switch", {"which": whole("Index", 0, help="0 is the first; past the last gives zero"), **{k: free("any") for k in _SLOTS}},
+            {"menu": (ParamSpec("Menu Items", text=True, max_len=400, help="Names for the inputs, with commas: day, night. Then Pick chooses by name"), ""),
+             "pick": (ParamSpec("Menu", text=True, max_len=64, help="One of the names; empty: by number"), "")},
             summary="Input {which}")  # fmt: skip
 def _choose(S, p, ctx):
     """One of up to eight values, by number, or by a name you give it."""
@@ -352,9 +352,9 @@ def _choose(S, p, ctx):
 
 
 @value_node("value_mix", "Mix", {"factor": num("Factor", 0.5, help="0 is A, 1 is B"), "a": free("any"), "b": free("any")},
-            {"mode": (choice("Mode", O.BLENDS, help="How colours go together; numbers, vectors and rotations always mix"), "mix"),
+            {"mode": (choice("Blending Mode", O.BLENDS, help="How colors go together; numbers, vectors and rotations always mix"), "mix"),
              "colour_a": (colour("A").spec, (0.0, 0.0, 0.0)), "colour_b": (colour("B").spec, (1.0, 1.0, 1.0)),
-             "clamp_factor": (ParamSpec("Factor within 0..1", toggle=True), True), "clamp": (ParamSpec("Result within 0..1", toggle=True), False)},
+             "clamp_factor": (ParamSpec("Clamp Factor", toggle=True), True), "clamp": (ParamSpec("Clamp Result", toggle=True), False)},
             summary="{mode}")  # fmt: skip
 def _mix(S, p, ctx):
     """Between two values: numbers, vectors, rotations, or colours in 19 ways (multiply, screen, overlay and more)."""
@@ -373,10 +373,10 @@ def _mix(S, p, ctx):
 
 
 @value_node("value_range", "Map Range", {
-    "value": free("any"), "from_low": num("From low", 0.0, soft=(-10.0, 10.0)), "from_high": num("From high", 1.0, soft=(-10.0, 10.0)),
-    "to_low": num("To low", 0.0, soft=(-10.0, 10.0)), "to_high": num("To high", 1.0, soft=(-10.0, 10.0)),
+    "value": free("any"), "from_low": num("From Min", 0.0, soft=(-10.0, 10.0)), "from_high": num("From Max", 1.0, soft=(-10.0, 10.0)),
+    "to_low": num("To Min", 0.0, soft=(-10.0, 10.0)), "to_high": num("To Max", 1.0, soft=(-10.0, 10.0)),
     "steps": num("Steps", 4.0, soft=(1.0, 20.0), help="For stepped")},
-            {"how": (choice("How", O.RANGES), "linear"), "clamp": (ParamSpec("Stay within", toggle=True), True)},
+            {"how": (choice("Interpolation Type", O.RANGES), "linear"), "clamp": (ParamSpec("Clamp", toggle=True), True)},
             summary="{from_low} to {from_high} becomes {to_low} to {to_high}")  # fmt: skip
 def _range(S, p, ctx):
     """Turns one range of values into another, straight, in steps or with soft ends. Vectors part by part."""
@@ -387,7 +387,7 @@ def _range(S, p, ctx):
     return O.map_range(x, S["from_low"], S["from_high"], S["to_low"], S["to_high"], p["how"], S["steps"], p["clamp"])
 
 
-@value_node("value_clamp", "Clamp", {"value": free("any"), "low": num("Low", 0.0, soft=(-10.0, 10.0)), "high": num("High", 1.0, soft=(-10.0, 10.0))},
+@value_node("value_clamp", "Clamp", {"value": free("any"), "low": num("Min", 0.0, soft=(-10.0, 10.0)), "high": num("Max", 1.0, soft=(-10.0, 10.0))},
             summary="Between {low} and {high}")  # fmt: skip
 def _clamp(S, p, ctx):
     """Keeps a value between two others."""
@@ -399,10 +399,10 @@ def _clamp(S, p, ctx):
 _CURVE_HELP = "Points of the curve, x,y with spaces: 0,0 0.5,0.8 1,1"
 
 
-@value_node("value_curve", "Curve", {"value": free("any"), "factor": num("Factor", 1.0, help="How much of the change shows")},
+@value_node("value_curve", "Float Curve", {"value": free("any"), "factor": num("Factor", 1.0, help="How much of the change shows")},
             {"curve": (ParamSpec("Curve", text=True, max_len=2000, help=_CURVE_HELP), "0,0 1,1"),
-             **{k: (ParamSpec(lab, text=True, max_len=2000, help=_CURVE_HELP + ". Only for vectors and colours, after the main curve; empty: none"), "")
-                for k, lab in (("red", "Red / x"), ("green", "Green / y"), ("blue", "Blue / z"))}},
+             **{k: (ParamSpec(lab, text=True, max_len=2000, help=_CURVE_HELP + ". Only for vectors and colors, after the main curve; empty: none"), "")
+                for k, lab in (("red", "Red / X"), ("green", "Green / Y"), ("blue", "Blue / Z"))}},
             summary="{curve}")  # fmt: skip
 def _curve(S, p, ctx):
     """Bends a number along a curve you draw. A colour or vector goes through the main curve and one for each part."""
@@ -432,13 +432,13 @@ def stops(text: str) -> list:
         except ValueError:
             raise V.ValueError_(f"a ramp is stops like 0: 0 0 0, 1: 1 0.5 0; can't read {part.strip()!r}") from None
     if not 1 <= len(out) <= 32 or any(len(c) != 3 or not np.isfinite([a, *c]).all() for a, c in out):
-        raise V.ValueError_("a ramp has 1 to 32 stops, each a place and a colour, like 0: 0 0 0, 1: 1 0.5 0")
+        raise V.ValueError_("a ramp has 1 to 32 stops, each a place and a color, like 0: 0 0 0, 1: 1 0.5 0")
     return sorted(out, key=lambda s: s[0])
 
 
-@value_node("value_ramp", "Colour Ramp", {"factor": num("Factor", 0.5)},
+@value_node("value_ramp", "Color Ramp", {"factor": num("Factor", 0.5)},
             {"ramp": (ParamSpec("Ramp", text=True, max_len=4000, help="Stops with commas: place: red green blue"), "0: 0 0 0, 1: 1 1 1"),
-             "how": (choice("Between stops", O.RAMPS, help="spline is soft and passes near the stops, cardinal goes through them"), "linear")}, outs=("colour", "number"),
+             "how": (choice("Interpolation", O.RAMPS, help="spline is soft and passes near the stops, cardinal goes through them"), "linear")}, outs=("colour", "number"),
             summary="{ramp}")  # fmt: skip
 def _ramp(S, p, ctx):
     """Colours along a line: the factor picks a place on it."""
@@ -447,16 +447,16 @@ def _ramp(S, p, ctx):
 
 
 # -- taking apart and putting together ---------------------------------------------------------------------------------------------------
-@value_node("value_combine", "Combine", {"x": num("X / red / hue", soft=(-1.0, 1.0)), "y": num("Y / green / saturation", soft=(-1.0, 1.0)),
-                                         "z": num("Z / blue / value", soft=(-1.0, 1.0))},
-            {"as": (choice("As", ("vector", "rgb", "hsv", "hsl")), "vector")}, summary="{as} from three numbers")  # fmt: skip
+@value_node("value_combine", "Combine", {"x": num("X / Red / Hue", soft=(-1.0, 1.0)), "y": num("Y / Green / Saturation", soft=(-1.0, 1.0)),
+                                         "z": num("Z / Blue / Value", soft=(-1.0, 1.0))},
+            {"as": (choice("Mode", ("vector", "rgb", "hsv", "hsl")), "vector")}, summary="{as} from three numbers")  # fmt: skip
 def _combine(S, p, ctx):
     """A vector or a colour from three numbers."""
     v = vec(S["x"], S["y"], S["z"])
     return v.as_("vector") if p["as"] == "vector" else O.COLOUR_MODES[p["as"]][0](v).as_("colour")
 
 
-@value_node("value_separate", "Separate", {"value": free("any")}, {"as": (choice("As", ("vector", "rgb", "hsv", "hsl")), "vector")},
+@value_node("value_separate", "Separate", {"value": free("any")}, {"as": (choice("Mode", ("vector", "rgb", "hsv", "hsl")), "vector")},
             outs=("x", "y", "z", "brightness"), summary="{as} into numbers")  # fmt: skip
 def _separate(S, p, ctx):
     """The three numbers of a vector or colour (red, green, blue, or hue, saturation, value), and how bright it is."""
@@ -466,12 +466,12 @@ def _separate(S, p, ctx):
 
 
 # -- colours -----------------------------------------------------------------------------------------------------------------------------------
-@value_node("value_colour_adjust", "Adjust Colour", {
-    "colour": colour("Colour"), "hue": num("Hue", 0.5, 0.0, 1.0, help="0.5 leaves it"), "saturation": num("Saturation", 1.0, 0.0, soft=(0.0, 2.0)),
+@value_node("value_colour_adjust", "Color Correction", {
+    "colour": colour("Color"), "hue": num("Hue", 0.5, 0.0, 1.0, help="0.5 leaves it"), "saturation": num("Saturation", 1.0, 0.0, soft=(0.0, 2.0)),
     "value": num("Value", 1.0, 0.0, soft=(0.0, 2.0)), "brightness": num("Brightness", 0.0, soft=(-1.0, 1.0)),
     "contrast": num("Contrast", 0.0, soft=(-1.0, 1.0)), "gamma": num("Gamma", 1.0, 0.0, soft=(0.1, 4.0)),
     "invert": num("Invert", 0.0, 0.0, 1.0), "factor": num("Factor", 1.0, 0.0, 1.0, help="How much of hue, saturation and value shows")},
-            summary="Colour changed")  # fmt: skip
+            summary="Color changed")  # fmt: skip
 def _adjust(S, p, ctx):
     """Hue, saturation, value, brightness, contrast, gamma and invert in one node, done in that order."""
     c, neutral = S["colour"], lambda k, d: S[k].op == "const" and S[k].args[0] == (d,)
@@ -486,7 +486,7 @@ def _adjust(S, p, ctx):
     return c.as_("colour")
 
 
-@value_node("value_blackbody", "Heat Colour", {"kelvin": num("Temperature", 1500.0, 0.0, 1e6, (800.0, 12000.0), 10.0, 0, "K")}, summary="{kelvin}")
+@value_node("value_blackbody", "Blackbody", {"kelvin": num("Temperature", 1500.0, 0.0, 1e6, (800.0, 12000.0), 10.0, 0, "K")}, summary="{kelvin}")
 def _blackbody(S, p, ctx):
     """The colour of something glowing at a temperature: red coals, a lamp, daylight."""
     return O.blackbody(S["kelvin"])
@@ -504,11 +504,11 @@ _SCALE = num("Scale", 5.0, soft=(0.0, 50.0), step=0.1, help="More is finer")
 _W = num("W", 0.0, soft=(-10.0, 10.0), help="Read by 1 and 4 dimensions. Key it to make the pattern boil")
 
 
-@value_node("value_noise", "Noise", {
+@value_node("value_noise", "Noise Texture", {
     "at": place(), "w": _W, "scale": _SCALE, "detail": num("Detail", 2.0, 0.0, 15.0, (0.0, 15.0), 0.1, 2), "roughness": num("Roughness", 0.5, 0.0),
     "lacunarity": num("Lacunarity", 2.0, soft=(0.0, 6.0), help="How much finer each layer is"), "offset": num("Offset", 0.0, soft=(-2.0, 2.0)),
     "gain": num("Gain", 1.0, 0.0, soft=(0.0, 4.0)), "distortion": num("Distortion", 0.0, soft=(-2.0, 2.0))},
-            {"kind": (choice("Kind", TM.NOISES), "fbm"), "dimensions": _DIM, "normalize": (ParamSpec("Within 0..1", toggle=True, help="For fbm"), True)},
+            {"kind": (choice("Type", TM.NOISES), "fbm"), "dimensions": _DIM, "normalize": (ParamSpec("Normalize", toggle=True, help="For fbm"), True)},
             outs=("value", "colour"), summary="{kind} noise, scale {scale}")  # fmt: skip
 def _noise(S, p, ctx):
     """Smooth random variation, in layers from coarse to fine: clouds, dirt, ridges. The same pattern as Blender's."""
@@ -519,12 +519,12 @@ def _noise(S, p, ctx):
     return V.noise(at, *a, False, *b), V.noise(at, *a, True, *b)
 
 
-@value_node("value_voronoi", "Cells", {
+@value_node("value_voronoi", "Voronoi Texture", {
     "at": place(), "w": _W, "scale": _SCALE, "detail": num("Detail", 0.0, 0.0, 15.0, (0.0, 15.0), 0.1, 2), "roughness": num("Roughness", 0.5, 0.0, 1.0),
     "lacunarity": num("Lacunarity", 2.0, soft=(0.0, 6.0)), "smoothness": num("Smoothness", 1.0, 0.0, 1.0, help="For smooth_f1"),
     "exponent": num("Exponent", 0.5, 0.0, 32.0, (0.0, 4.0), help="For minkowski"), "randomness": num("Randomness", 1.0, 0.0, 1.0)},
-            {"feature": (choice("Feature", TM.FEATURES), "f1"), "metric": (choice("Distance", TM.METRICS), "euclidean"), "dimensions": _DIM,
-             "normalize": (ParamSpec("Within 0..1", toggle=True), False)},
+            {"feature": (choice("Feature", TM.FEATURES), "f1"), "metric": (choice("Distance Metric", TM.METRICS), "euclidean"), "dimensions": _DIM,
+             "normalize": (ParamSpec("Normalize", toggle=True), False)},
             outs=("distance", "colour", "position", "w", "radius"), summary="Cells, scale {scale}")  # fmt: skip
 def _voronoi(S, p, ctx):
     """Cells around random points (Blender's Voronoi): stones, scales, cracks. Distance, a colour and the middle of each cell."""
@@ -533,17 +533,17 @@ def _voronoi(S, p, ctx):
                  for part in ("distance", "colour", "position", "w", "radius"))  # fmt: skip
 
 
-@value_node("value_wave", "Waves", {
+@value_node("value_wave", "Wave Texture", {
     "at": place(), "scale": _SCALE, "distortion": num("Distortion", 0.0, soft=(-10.0, 10.0)), "detail": num("Detail", 2.0, 0.0, 15.0, (0.0, 15.0), 0.1, 2),
-    "detail_scale": num("Detail scale", 1.0, soft=(-5.0, 5.0)), "roughness": num("Detail roughness", 0.5, 0.0, 1.0), "phase": angle("Phase")},
-            {"kind": (choice("Kind", O.WAVES), "bands"), "way": (choice("Way", O.WAVE_WAYS, help="Spherical is for rings, diagonal for bands"), "x"),
+    "detail_scale": num("Detail Scale", 1.0, soft=(-5.0, 5.0)), "roughness": num("Detail Roughness", 0.5, 0.0, 1.0), "phase": angle("Phase Offset")},
+            {"kind": (choice("Type", O.WAVES), "bands"), "way": (choice("Direction", O.WAVE_WAYS, help="Spherical is for rings, diagonal for bands"), "x"),
              "profile": (choice("Profile", O.PROFILES), "sine")}, summary="{kind}, scale {scale}")  # fmt: skip
 def _wave(S, p, ctx):
     """Bands or rings, bent by noise: wood, ripples, stripes."""
     return O.wave(S["at"], p["kind"], p["way"], p["profile"], *(S[k] for k in ("scale", "distortion", "detail", "detail_scale", "roughness", "phase")))
 
 
-@value_node("value_magic", "Magic", {"at": place(), "scale": _SCALE, "distortion": num("Distortion", 1.0, soft=(-10.0, 10.0))},
+@value_node("value_magic", "Magic Texture", {"at": place(), "scale": _SCALE, "distortion": num("Distortion", 1.0, soft=(-10.0, 10.0))},
             {"depth": (ParamSpec("Depth", "", 0, 10, 0, 10, 1, 0, integer=True), 2)}, outs=("colour", "value"), summary="Depth {depth}")  # fmt: skip
 def _magic(S, p, ctx):
     """Swirling rainbow colours."""
@@ -551,13 +551,13 @@ def _magic(S, p, ctx):
     return c, (c.x + c.y + c.z) / 3.0
 
 
-@value_node("value_brick", "Bricks", {
-    "at": place(), "colour_1": colour("Colour 1"), "colour_2": colour("Colour 2", (0.2, 0.2, 0.2)), "mortar_colour": colour("Mortar", (0.0, 0.0, 0.0)),
-    "scale": _SCALE, "mortar": num("Mortar size", 0.02, 0.0, 0.125, (0.0, 0.125), 0.001), "smooth": num("Mortar smooth", 0.1, 0.0, 1.0),
-    "bias": num("Bias", 0.0, -1.0, 1.0, (-1.0, 1.0), help="More of colour 1 or of colour 2"), "width": num("Brick width", 0.5, 0.01, 100.0, (0.01, 2.0)),
-    "height": num("Row height", 0.25, 0.01, 100.0, (0.01, 2.0)), "offset": num("Offset", 0.5, 0.0, 1.0), "squash": num("Squash", 1.0, 0.0, 99.0, (0.0, 4.0))},
-            {"offset_every": (ParamSpec("Offset every", "rows", 1, 99, 1, 8, 1, 0, integer=True), 2),
-             "squash_every": (ParamSpec("Squash every", "rows", 1, 99, 1, 8, 1, 0, integer=True), 2)}, outs=("colour", "mortar_mask"),
+@value_node("value_brick", "Brick Texture", {
+    "at": place(), "colour_1": colour("Color 1"), "colour_2": colour("Color 2", (0.2, 0.2, 0.2)), "mortar_colour": colour("Mortar", (0.0, 0.0, 0.0)),
+    "scale": _SCALE, "mortar": num("Mortar Size", 0.02, 0.0, 0.125, (0.0, 0.125), 0.001), "smooth": num("Mortar Smooth", 0.1, 0.0, 1.0),
+    "bias": num("Bias", 0.0, -1.0, 1.0, (-1.0, 1.0), help="More of color 1 or of color 2"), "width": num("Brick Width", 0.5, 0.01, 100.0, (0.01, 2.0)),
+    "height": num("Row Height", 0.25, 0.01, 100.0, (0.01, 2.0)), "offset": num("Offset", 0.5, 0.0, 1.0), "squash": num("Squash", 1.0, 0.0, 99.0, (0.0, 4.0))},
+            {"offset_every": (ParamSpec("Offset Frequency", "rows", 1, 99, 1, 8, 1, 0, integer=True), 2),
+             "squash_every": (ParamSpec("Squash Frequency", "rows", 1, 99, 1, 8, 1, 0, integer=True), 2)}, outs=("colour", "mortar_mask"),
             summary="Bricks {width} by {height}")  # fmt: skip
 def _brick(S, p, ctx):
     """A brick wall in two colours, and where its mortar is."""
@@ -565,7 +565,7 @@ def _brick(S, p, ctx):
                    S["offset"], int(p["offset_every"]), S["squash"], int(p["squash_every"]))  # fmt: skip
 
 
-@value_node("value_checker", "Checker", {"at": place(), "colour_1": colour("Colour 1"), "colour_2": colour("Colour 2", (0.2, 0.2, 0.2)), "scale": _SCALE},
+@value_node("value_checker", "Checker Texture", {"at": place(), "colour_1": colour("Color 1"), "colour_2": colour("Color 2", (0.2, 0.2, 0.2)), "scale": _SCALE},
             outs=("colour", "value"), summary="Checker, scale {scale}")  # fmt: skip
 def _checker(S, p, ctx):
     """Cubes in two colours, one next to the other."""
@@ -573,13 +573,13 @@ def _checker(S, p, ctx):
     return V.where(k, S["colour_1"], S["colour_2"]).as_("colour"), k.as_("number")
 
 
-@value_node("value_gradient", "Gradient", {"at": place()}, {"kind": (choice("Kind", O.GRADIENTS), "linear")}, summary="{kind}")
+@value_node("value_gradient", "Gradient Texture", {"at": place()}, {"kind": (choice("Type", O.GRADIENTS), "linear")}, summary="{kind}")
 def _gradient(S, p, ctx):
     """A slope from 0 to 1 along x, in a ball or around the z axis."""
     return O.gradient(S["at"], p["kind"])
 
 
-@value_node("value_gabor", "Gabor Noise", {
+@value_node("value_gabor", "Gabor Texture", {
     "at": place(), "scale": _SCALE, "frequency": num("Frequency", 2.0, 0.0, soft=(0.0, 10.0)), "anisotropy": num("Anisotropy", 1.0, 0.0, 1.0),
     "turn": angle("Direction", 45.0, "For 2 dimensions"), "axis": vec3("Axis", (1.0, 1.0, 0.0), help="For 3 dimensions")},
             {"dimensions": (choice("Dimensions", ("2", "3")), "2")}, outs=("value", "phase", "intensity"), summary="Frequency {frequency}")  # fmt: skip
@@ -589,7 +589,7 @@ def _gabor(S, p, ctx):
     return v[0], v[1], v[2]
 
 
-@value_node("value_white_noise", "White Noise", {"at": place(), "w": _W}, {"dimensions": _DIM}, outs=("value", "colour"), summary="A random number for each place")
+@value_node("value_white_noise", "White Noise Texture", {"at": place(), "w": _W}, {"dimensions": _DIM}, outs=("value", "colour"), summary="A random number for each place")
 def _white(S, p, ctx):
     """A random number and colour for each place; the next place has nothing to do with it."""
     d = int(p["dimensions"])
@@ -597,7 +597,7 @@ def _white(S, p, ctx):
 
 
 @value_node("value_radial", "Radial Tiling", {"at": place(), "sides": num("Sides", 5.0, 2.0, 1000.0, (2.0, 20.0), 0.1), "roundness": num("Roundness", 0.0, 0.0, 1.0)},
-            {"normalize": (ParamSpec("Even slices", toggle=True, help="Each slice's sideways place runs from -1 to 1"), False)},
+            {"normalize": (ParamSpec("Normalize", toggle=True, help="Each slice's sideways place runs from -1 to 1"), False)},
             outs=("slice", "number", "width", "turn"), summary="{sides} slices")  # fmt: skip
 def _radial(S, p, ctx):
     """Cuts the plane into slices round the middle: a polygon, a flower, spokes. Each slice has places of its own to draw in."""
@@ -605,10 +605,10 @@ def _radial(S, p, ctx):
 
 
 # -- vectors, rotations, matrices ----------------------------------------------------------------------------------------------------------------
-@value_node("value_image", "Image", {"at": In("vector", free=lambda: V.attr("uv", 3, "vector", V.attr("P", 3)))}, {
+@value_node("value_image", "Image Texture", {"at": In("vector", free=lambda: V.attr("uv", 3, "vector", V.attr("P", 3)))}, {
     "image": (ParamSpec("Image", text=True, max_len=4096, help="The picture's file: PNG, JPEG, BMP, WebP or Radiance HDR"), ""),
-    "holds": (choice("Holds", ("colour", "data"), help="colour: as a screen shows it; data: numbers such as roughness or height"), "colour"),
-    "outside": (choice("Outside", WRAPS), "repeat"), "smooth": (ParamSpec("Smooth", toggle=True), True)},
+    "holds": (choice("Color Space", ("colour", "data"), help="color: as a screen shows it; data: numbers such as roughness or height"), "colour"),
+    "outside": (choice("Extension", WRAPS), "repeat"), "smooth": (ParamSpec("Smooth", toggle=True), True)},
             outs=("colour", "alpha"), texts=("image",), summary="A picture[ from {image}]")  # fmt: skip
 def _image(S, p, ctx):
     """A picture file, laid out by the geometry's uv, or by any place you wire in (x to the right and y up, 0 to 1)."""
@@ -618,7 +618,7 @@ def _image(S, p, ctx):
     return vec(c[0], c[1], c[2]).as_("colour"), c[3]
 
 
-@value_node("value_ies", "Light Profile", {"direction": In("vector", free=lambda: V.attr("P", 3, "vector")), "strength": num("Strength", 1.0, 0.0, soft=(0.0, 10.0))}, {
+@value_node("value_ies", "IES Texture", {"direction": In("vector", free=lambda: V.attr("P", 3, "vector")), "strength": num("Strength", 1.0, 0.0, soft=(0.0, 10.0))}, {
     "file": (ParamSpec("File", text=True, max_len=4096, help="An .ies file, as lamp makers publish them"), "")}, summary="Shines as a real lamp does[, {file}]")  # fmt: skip
 def _ies(S, p, ctx):
     """How much light a real lamp sends each way, measured by its maker: an .ies file. The direction is the way the light goes;
@@ -633,8 +633,8 @@ def _ies(S, p, ctx):
     return (V.image(source("ies", p["file"]), uv, 1, 1, "")[0] * S["strength"]).as_("number")
 
 
-@value_node("value_mapping", "Mapping", {"vector": place(), "move": vec3("Move", unit="m"), "turn": turn("Turn"), "scale": vec3("Scale", (1.0, 1.0, 1.0))},
-            {"kind": (choice("Kind", ("point", "texture", "vector", "normal")), "point")}, summary="Moved, turned, scaled")  # fmt: skip
+@value_node("value_mapping", "Mapping", {"vector": place(), "move": vec3("Location", unit="m"), "turn": turn("Rotation"), "scale": vec3("Scale", (1.0, 1.0, 1.0))},
+            {"kind": (choice("Type", ("point", "texture", "vector", "normal")), "point")}, summary="Moved, turned, scaled")  # fmt: skip
 def _mapping(S, p, ctx):
     """Moves, turns and scales where a texture is read, or a direction."""
     v, m, q, s = S["vector"], S["move"], S["turn"], S["scale"]
@@ -646,9 +646,9 @@ def _mapping(S, p, ctx):
     return f("normalize", out) if p["kind"] == "normal" else out
 
 
-@value_node("value_rotate_vector", "Rotate Vector", {
-    "vector": place(), "centre": vec3("Centre", unit="m"), "axis": vec3("Axis", (0.0, 0.0, 1.0)), "angle": angle("Angle"), "rotation": free("rotation")},
-            {"back": (ParamSpec("The other way", toggle=True), False)}, summary="Turned by {angle}")  # fmt: skip
+@value_node("value_rotate_vector", "Vector Rotate", {
+    "vector": place(), "centre": vec3("Center", unit="m"), "axis": vec3("Axis", (0.0, 0.0, 1.0)), "angle": angle("Angle"), "rotation": free("rotation")},
+            {"back": (ParamSpec("Invert", toggle=True), False)}, summary="Turned by {angle}")  # fmt: skip
 def _rotate_vector(S, p, ctx):
     """Turns a vector about an axis, or by a rotation when one is wired in."""
     q = S["rotation"] if S["rotation"] is not None else V.axis_angle(S["axis"], S["angle"])
@@ -659,12 +659,12 @@ _WAYS = ("euler", "axis_angle", "quaternion", "align", "two_axes")
 
 
 @value_node("value_rotation", "Rotation", {
-    "euler": replace(vec3("Angles", soft=(-180.0, 180.0), unit="°", help="About x, then y, then z"), degrees=True),
-    "axis": vec3("Axis / direction", (0.0, 0.0, 1.0), help="The axis to turn about, or the way to point"), "angle": angle("Angle"),
+    "euler": replace(vec3("Rotation", soft=(-180.0, 180.0), unit="°", help="About x, then y, then z"), degrees=True),
+    "axis": vec3("Axis / Direction", (0.0, 0.0, 1.0), help="The axis to turn about, or the way to point"), "angle": angle("Angle"),
     "w": num("W", 1.0, soft=(-1.0, 1.0), help="For quaternion, with Axis as x, y, z"), "start": free("rotation", lambda: V.const((1.0, 0.0, 0.0, 0.0), "rotation")),
-    "second": vec3("Second direction", (1.0, 0.0, 0.0), help="For two_axes"), "factor": num("Factor", 1.0, 0.0, 1.0, help="How far align turns")},
-            {"from": (choice("From", _WAYS), "euler"), "points": (choice("Axis that points", ("x", "y", "z"), help="For align and two_axes"), "z"),
-             "about": (choice("Turns about", ("auto", "x", "y", "z"), help="For align; for two_axes the axis of the second direction"), "auto")},
+    "second": vec3("Second Direction", (1.0, 0.0, 0.0), help="For two_axes"), "factor": num("Factor", 1.0, 0.0, 1.0, help="How far align turns")},
+            {"from": (choice("From", _WAYS), "euler"), "points": (choice("Axis", ("x", "y", "z"), help="For align and two_axes"), "z"),
+             "about": (choice("Pivot Axis", ("auto", "x", "y", "z"), help="For align; for two_axes the axis of the second direction"), "auto")},
             summary="Rotation from {from}")  # fmt: skip
 def _rotation(S, p, ctx):
     """A rotation from three angles, an axis and an angle, a quaternion, or by pointing an axis along a direction."""
@@ -683,7 +683,7 @@ def _rotation(S, p, ctx):
     return O.axes_to_rotation(S["axis"], S["second"], p["points"], second)
 
 
-@value_node("value_rotation_parts", "Rotation Parts", {"rotation": turn("Rotation")}, outs=("euler", "axis", "angle", "w", "xyz"),
+@value_node("value_rotation_parts", "Separate Rotation", {"rotation": turn("Rotation")}, outs=("euler", "axis", "angle", "w", "xyz"),
             summary="Angles, axis and quaternion")  # fmt: skip
 def _rotation_parts(S, p, ctx):
     """A rotation as three angles, as an axis and an angle, and as a quaternion (w and x, y, z)."""
@@ -692,7 +692,7 @@ def _rotation_parts(S, p, ctx):
     return V.euler_of(V.q3x3(q)), axis, a, q[0], vec(q[1], q[2], q[3]).as_("vector")
 
 
-@value_node("value_rotate_rotation", "Turn a Rotation", {"rotation": turn("Rotation"), "by": turn("By")},
+@value_node("value_rotate_rotation", "Rotate Rotation", {"rotation": turn("Rotation"), "by": turn("Rotate By")},
             {"space": (choice("Space", ("global", "local", "invert"), help="invert: the opposite of the first, turned by nothing"), "global")},
             summary="Turned, {space}")  # fmt: skip
 def _rotate_rotation(S, p, ctx):
@@ -701,7 +701,7 @@ def _rotate_rotation(S, p, ctx):
     return V.qinv(a) if p["space"] == "invert" else V.qmul(b, a) if p["space"] == "global" else V.qmul(a, b)
 
 
-@value_node("value_transform", "Transform Matrix", {"move": vec3("Move", unit="m"), "turn": turn("Turn"), "scale": vec3("Scale", (1.0, 1.0, 1.0))},
+@value_node("value_transform", "Combine Transform", {"move": vec3("Translation", unit="m"), "turn": turn("Rotation"), "scale": vec3("Scale", (1.0, 1.0, 1.0))},
             outs=("matrix",), summary="Move, turn, scale")  # fmt: skip
 def _transform(S, p, ctx):
     """One matrix that scales, then turns, then moves."""
@@ -711,20 +711,20 @@ def _transform(S, p, ctx):
 _CELLS = [f"c{c}r{r}" for c in range(4) for r in range(4)]
 
 
-@value_node("value_matrix", "Matrix", {k: num(f"Column {k[1]}, row {k[3]}", float(k[1] == k[3]), soft=(-2.0, 2.0)) for k in _CELLS}, outs=("matrix",),
+@value_node("value_matrix", "Combine Matrix", {k: num(f"Column {k[1]} Row {k[3]}", float(k[1] == k[3]), soft=(-2.0, 2.0)) for k in _CELLS}, outs=("matrix",),
             summary="16 numbers")  # fmt: skip
 def _matrix(S, p, ctx):
     """A matrix from its 16 numbers, column by column."""
     return Matrix.cells([[S[f"c{c}r{r}"] for c in range(4)] for r in range(4)])
 
 
-@value_node("value_matrix_cells", "Matrix Numbers", {"matrix": matrix()}, outs=tuple(_CELLS), summary="16 numbers")
+@value_node("value_matrix_cells", "Separate Matrix", {"matrix": matrix()}, outs=tuple(_CELLS), summary="16 numbers")
 def _matrix_cells(S, p, ctx):
     """The 16 numbers of a matrix, column by column."""
     return tuple(S["matrix"][r, c] for c in range(4) for r in range(4))
 
 
-@value_node("value_matrix_parts", "Matrix Parts", {"matrix": matrix()}, outs=("move", "turn", "scale", "determinant", "u", "stretch", "v"),
+@value_node("value_matrix_parts", "Separate Transform", {"matrix": matrix()}, outs=("move", "turn", "scale", "determinant", "u", "stretch", "v"),
             summary="Move, turn, scale")  # fmt: skip
 def _matrix_parts(S, p, ctx):
     """How far a matrix moves, how it turns and scales, its determinant, and its singular value parts (U, stretch, V)."""
@@ -733,7 +733,7 @@ def _matrix_parts(S, p, ctx):
     return (*V.separate_transform(m), V.determinant(m), u, s, v)
 
 
-@value_node("value_matrix_math", "Matrix Maths", {"a": matrix(), "b": matrix()}, {"operation": (choice("Operation", ("multiply", "invert", "transpose")), "multiply")},
+@value_node("value_matrix_math", "Matrix Math", {"a": matrix(), "b": matrix()}, {"operation": (choice("Operation", ("multiply", "invert", "transpose")), "multiply")},
             outs=("matrix", "possible"), summary="{operation}")  # fmt: skip
 def _matrix_math(S, p, ctx):
     """A times B (B happens first), or A turned back or mirrored over its diagonal. Possible is no where it can't be turned back."""
@@ -742,7 +742,7 @@ def _matrix_math(S, p, ctx):
     return (V.transpose(S["a"]) if p["operation"] == "transpose" else V.matmul(S["a"], S["b"])), V.lit(1.0)
 
 
-@value_node("value_matrix_apply", "Use Matrix", {"vector": place(), "matrix": matrix()}, {"as": (choice("As", ("point", "direction", "project")), "point")},
+@value_node("value_matrix_apply", "Transform by Matrix", {"vector": place(), "matrix": matrix()}, {"as": (choice("Mode", ("point", "direction", "project")), "point")},
             summary="Through a matrix, as a {as}")  # fmt: skip
 def _matrix_apply(S, p, ctx):
     """Puts a point, a direction, or a point seen in perspective through a matrix."""

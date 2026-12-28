@@ -34,7 +34,7 @@ def _s(name: str, **kw) -> GasSource:
 
 PYRO_PRESETS: dict[str, Preset] = {
     "campfire": Preset(
-        "Campfire", "A steady, flickering fire about half a metre across, with a little smoke.",
+        "Campfire", "A steady, flickering fire about half a meter across, with a little smoke.",
         _d(lo=(-1.0, -1.0, 0.0), hi=(1.0, 1.0, 3.0), voxel_size=0.025, vorticity=0.4, cooling=1.2, turbulence=6.0,
            turbulence_size=0.12, flame_lifetime=0.14, soot=0.25, expansion=1.0),
         (_s("fire", center=(0.0, 0.0, 0.08), size=(0.25, 0.25, 0.08), shape="box", fuel=1.0, temperature=700.0,

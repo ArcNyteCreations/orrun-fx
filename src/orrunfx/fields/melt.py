@@ -533,7 +533,7 @@ class AcidBath:
 def acid_speed(strength: np.ndarray, material) -> np.ndarray:
     """How fast acid of ``strength`` dissolves the surface [m/s]."""
     if material.acid_rate <= 0.0:
-        raise FieldError(f"{material.name} resists acid here (no acid rate); try steel, aluminium, iron or "
+        raise FieldError(f"{material.name} resists acid here (no acid rate); try steel, aluminum, iron or "
                          "concrete")
     return material.acid_rate * np.asarray(strength, np.float64)
 

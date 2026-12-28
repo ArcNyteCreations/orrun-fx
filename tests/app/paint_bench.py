@@ -237,7 +237,7 @@ def main() -> dict:
 
     # 5. the paint layer into a folder, a Dirt generator on the folder
     pm.panel._fill_layer_menu()
-    next(a for a in pm.panel.layer_btn.menu().actions() if a.text() == "Put in a New Folder").trigger()
+    next(a for a in pm.panel.layer_btn.menu().actions() if a.text() == "Group into Folder").trigger()
     inputs.append("Layer > Put in a New Folder")
     wait(w)
     folder = next(r for r in pm.rows if r["kind"] == "folder")

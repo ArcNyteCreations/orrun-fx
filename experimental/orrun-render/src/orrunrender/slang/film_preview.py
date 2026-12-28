@@ -12,12 +12,16 @@ Protocol: pickled messages, each after MAGIC, its byte length, how many arrays f
 native code writes to the worker's stdout, which Windows can't redirect for it, is skipped). A scene's arrays follow
 its message as they are: pickled into it, a painted object's gigabytes kept Python's lock, and so the app's window,
 while they were copied. To the worker:
-("scene", scene, renderer_kw, max_spp, slice_s, denoise), ("want", gen, camera), ("stop", gen), ("quit",). From
+("scene", scene, renderer_kw, max_spp, slice_s, denoise), ("want", gen, camera, scenes sent before it),
+("stop", gen), ("quit",). From
 it: ("status", text[, gen]), ("frame", gen, spp, denoised, seconds, rgb float16 (h, w, 3) linear Rec.709)."""
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
+import logging
 import os
 import pickle
 import struct
@@ -30,6 +34,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+log = logging.getLogger(__name__)
+
 # Samples after which a denoised picture is published: doubling, so the first comes fast and later ones are cheap.
 STEPS = (1, 2, 4, 8, 16, 32, 64, 128, 256, 512, 1024)
 
@@ -41,6 +47,7 @@ class PreviewFrame:
     spp: int
     denoised: bool
     seconds: float  # since this camera's first sample began
+    gen: int = 0  # the job it answers
 
 
 def camera_key(camera) -> tuple:
@@ -75,9 +82,27 @@ HEAD = "<QII"  # after MAGIC: bytes of the message, arrays after it, CRC-32 of t
 APART = 1 << 16  # a scene's arrays of at least this many bytes go apart
 
 
+class _Pickler(pickle.Pickler):
+    """Arrays mapped from a file (a body's tiles, hundreds of MB) pickle as plain ones: numpy copies its subclasses into the
+    message itself, never apart."""
+
+    def reducer_override(self, x):
+        return np.asarray(x).__reduce_ex__(pickle.HIGHEST_PROTOCOL) if type(x) is np.memmap else NotImplemented
+
+
+def _drawn(scene):
+    """The scene without what only the moving view draws."""
+    from dataclasses import replace
+
+    sc = copy.copy(scene)
+    if any(m.moving is not None for m in sc.meshes):
+        sc.meshes = [replace(m, moving=None) for m in sc.meshes]
+    return sc
+
+
 def _send(f, msg, apart: bool = False) -> None:
     """``apart``: big arrays follow the message uncopied and without a checksum, for a pipe that carries nothing but
-    these messages (the one to the worker)."""
+    these messages (the one to the worker). ValueError for a message the other side would skip as junk."""
     bufs: list = []
 
     def keep_in(b) -> bool:  # pickle's rule: False = left out, the caller sends it
@@ -87,8 +112,11 @@ def _send(f, msg, apart: bool = False) -> None:
         bufs.append(raw)
         return False
 
-    data = pickle.dumps(msg, protocol=pickle.HIGHEST_PROTOCOL, buffer_callback=keep_in if apart else None)
-    data = struct.pack(f"<{len(bufs)}Q", *(b.nbytes for b in bufs)) + data
+    out = io.BytesIO()
+    _Pickler(out, protocol=pickle.HIGHEST_PROTOCOL, buffer_callback=keep_in if apart else None).dump(msg)
+    data = struct.pack(f"<{len(bufs)}Q", *(b.nbytes for b in bufs)) + out.getbuffer()
+    if len(data) > MAX_MSG:
+        raise ValueError(f"a message of {len(data) >> 20} MB, and {MAX_MSG >> 20} is the most")
     f.write(MAGIC + struct.pack(HEAD, len(data), len(bufs), zlib.crc32(data)) + data)
     for b in bufs:
         f.write(b)  # lets go of Python's lock
@@ -177,6 +205,8 @@ class FilmPreview:
         self._gen = 0
         self._want_key = None
         self._next_scene = None  # set_scene's, until a want needs it
+        self._since = 0  # the job gen of the last set_scene: pictures of older ones show another scene
+        self._sent = 0  # scenes sent after the first: a want names the one it is for
         self._latest: PreviewFrame | None = None
         self._lock = threading.Lock()
         # messages go out on a writer thread: a big scene into a pipe the worker isn't reading yet (it is still
@@ -192,7 +222,7 @@ class FilmPreview:
         self._writer = threading.Thread(target=self._write, args=(self._proc,), name="film-preview-write",
                                         daemon=True)
         self._writer.start()
-        self._post(("scene", copy.copy(scene), dict(renderer_kw or {}), int(max_spp), float(slice_ms) / 1000.0,
+        self._post(("scene", _drawn(scene), dict(renderer_kw or {}), int(max_spp), float(slice_ms) / 1000.0,
                     bool(denoise)))
         self._reader = threading.Thread(target=self._read, args=(self._proc.stdout,), name="film-preview-read",
                                         daemon=True)
@@ -210,9 +240,10 @@ class FilmPreview:
         if not self.status.startswith("no "):
             self.status = "starting"  # not the last camera's "done"
         if self._next_scene is not None:
-            self._post(("scene", self._gen, self._next_scene))
+            self._post(("scene", self._gen, _drawn(self._next_scene)))
             self._next_scene = None
-        self._post(("want", self._gen, copy.copy(camera)))
+            self._sent += 1
+        self._post(("want", self._gen, copy.copy(camera), self._sent))
 
     def set_scene(self, scene) -> None:
         """Preview another scene from now on (the worker keeps its device, shader cache and denoiser): pictures of
@@ -221,6 +252,7 @@ class FilmPreview:
         self._want_key = None
         self._latest = None
         self._gen += 1
+        self._since = self._gen
         self._next_scene = copy.copy(scene)
         self._post(("stop", self._gen))
 
@@ -234,7 +266,7 @@ class FilmPreview:
     def latest(self, camera) -> PreviewFrame | None:
         """The newest picture of ``camera``, or None while there is none for it yet."""
         f = self._latest
-        return f if f is not None and f.key == camera_key(camera) else None
+        return f if f is not None and f.gen > self._since and f.key == camera_key(camera) else None
 
     @property
     def alive(self) -> bool:
@@ -289,8 +321,14 @@ class FilmPreview:
                     return
                 with self._lock:
                     _send(p.stdin, msg, apart=msg[0] == "scene")
-            except (OSError, ValueError):
+            except OSError:
                 self.status = "no film preview: the worker stopped"
+                return
+            except Exception as e:  # noqa: BLE001 - a scene that can't be sent: say so, and let the worker go
+                log.exception("film preview: a message could not be sent")
+                self.status = f"no film preview: the scene could not be sent ({type(e).__name__}: {e})"
+                with contextlib.suppress(OSError):
+                    p.stdin.close()
                 return
 
     def _read(self, out) -> None:
@@ -307,7 +345,7 @@ class FilmPreview:
                     _, gen, spp, den, secs, rgb = msg
                     key = self._key_of.get(gen)
                     if key is not None:
-                        self._latest = PreviewFrame(key, np.asarray(rgb, np.float32), spp, den, secs)
+                        self._latest = PreviewFrame(key, np.asarray(rgb, np.float32), spp, den, secs, gen)
         except (EOFError, OSError):
             if not self.status.startswith("no ") and self.status != "done":
                 code = None
@@ -364,6 +402,8 @@ def serve(fin=None, fout=None) -> int:
                 m = rd.recv()
                 with cv:
                     if m[0] == "want":
+                        if m[3] != state["scene_n"]:  # its scene never came: never the one before it instead
+                            raise EOFError(f"scene {m[3]} is missing")
                         state["gen"], state["cam"] = m[1], m[2]
                     elif m[0] == "stop":
                         state["gen"], state["cam"] = m[1], None
@@ -375,7 +415,9 @@ def serve(fin=None, fout=None) -> int:
                     cv.notify_all()
                 if state["quit"]:
                     return
-        except (EOFError, OSError):
+        except Exception as e:  # noqa: BLE001 - the pipe closed, or a job that can't be read: nothing more comes
+            if not isinstance(e, (EOFError, OSError)) or str(e):
+                log.error("film preview: %s: %s", type(e).__name__, e)
             with cv:
                 state["quit"] = True
                 cv.notify_all()

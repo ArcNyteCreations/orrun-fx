@@ -176,7 +176,7 @@ def check_look(v) -> None:
     c = v.get("colour", [0.0] * 3)
     num = lambda x: isinstance(x, (int, float)) and not isinstance(x, bool) and 0.0 <= x <= 1.0  # noqa: E731
     if not isinstance(c, (list, tuple)) or len(c) != 3 or not all(num(x) for x in c):
-        raise ValueError("colour is [red, green, blue], each 0 to 1")
+        raise ValueError("color is [red, green, blue], each 0 to 1")
     if not all(num(v.get(k, 0.0)) for k in ("roughness", "metallic")):
         raise ValueError("roughness and metallic are 0 to 1")
 

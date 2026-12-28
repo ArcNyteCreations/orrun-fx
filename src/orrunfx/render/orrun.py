@@ -290,7 +290,7 @@ class _Builder:
         self.asked = 0
         self.pieces = 0
         self.looks: dict[int, tuple] = {}  # material -> (its look, attribute sizes, on a field, the object's values)
-        self.cards: set[int] = set()  # materials of see-through cards, which only a look can draw
+        self.cards: set[int] = set()  # materials of see-through cards, whose holes only the look knows (look_scene.finish)
         self.owners: dict[int, str] = {}  # material with a look -> the object that has it (drawn lines go round each object)
         self.line_groups: dict = {}  # what drawn lines count as one thing -> its number
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
@@ -829,7 +829,8 @@ def _character_look(b: _Builder, name: str, look, points, hidden=None, hide=None
 
 def _sheet(b: _Builder, name: str, kind: str, says: dict, pts, tris, normals, uv) -> None:
     """A see-through part of an imported body: a clear film (cornea, tears), or a card with a picture of colour and opacity
-    (lashes, brows), or a shade that only takes light away (round the eyes). The moving view, which reads no pictures, leaves the cards out."""
+    (lashes, brows), or a shade that only takes light away (round the eyes). The moving view, which reads no pictures, has the cards
+    cut out by theirs (``cards.cut_out``) and leaves the shade out."""
     from orrunrender.principled import Principled
 
     if kind == "clear":
@@ -851,6 +852,7 @@ def _sheet(b: _Builder, name: str, kind: str, says: dict, pts, tris, normals, uv
         text = L.dump(L.Shader([], through=V.to(at, 3)))
         b.mesh(name, pts, tris, b.sc.add_material(name=name), look=text, attrs={"uv": uv}, normals=normals)
         b.cards.add(b.sc.meshes[-1].material)
+        b.sc.meshes[-1].moving = []
         return
     cover = at[3]
     lobe = L.Lobe(V.to(cover, 3), {"base": V.to(at, 3), "roughness": V.const(max(says["roughness"], 0.05)), "ior": V.const(1.5),
@@ -858,6 +860,10 @@ def _sheet(b: _Builder, name: str, kind: str, says: dict, pts, tris, normals, uv
     text = L.dump(L.Shader([lobe], through=V.to(1.0 - cover, 3)))
     b.mesh(name, pts, tris, b.sc.add_material(name=name), look=text, attrs={"uv": uv}, normals=normals)
     b.cards.add(b.sc.meshes[-1].material)
+    if b.shot.view:
+        from .cards import cut_out
+
+        b.sc.meshes[-1].moving = cut_out(pts, tris, uv, src, 0 if says["repeats"] else 1)
 
 
 def creased(points, tris, degrees: float = 60.0) -> tuple[np.ndarray, np.ndarray]:
@@ -1719,7 +1725,7 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
             keep()
         times.append(spent())
 
-    see, quality = {"colour and normals": "both", "colour": "albedo", "nothing": "none"}[g["denoise_guides"]], g["denoise_quality"]
+    see, quality = {"color and normals": "both", "colour": "albedo", "nothing": "none"}[g["denoise_guides"]], g["denoise_quality"]
 
     def renderer(sc, tile: bool):
         r = kept.renderer(sc, layers_wanted, spectral, lambda: FilmRenderer(sc, "vulkan", device=device or _card(), passes=layers_wanted, spectral=spectral))
@@ -1963,7 +1969,7 @@ def _tagged(path, tag: str):
 
 
 def extra_passes(scene, spp: int, seed: int = 0, device=None) -> dict[str, np.ndarray]:
-    """The Extra Pass nodes' pictures: the scene once more with those values as its only light, seen straight on."""
+    """The AOV Output nodes' pictures: the scene once more with those values as its only light, seen straight on."""
     from orrunrender.scene import Material
     from orrunrender.slang import FilmRenderer
 

@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from .names import RIG as NAMES
+from .slider_field import NumberBox
 from .widgets import PropPanel
 
 FOLLOW = "follow"  # orrunfx.character.core.rig.follow.FOLLOW: a limb that swings after the body
@@ -34,7 +35,7 @@ def link(window, obj: dict) -> None:
     if obj.get("kind") != "character":
         return
     panel = PropPanel("Pose")
-    b = QPushButton("Pose this character")
+    b = QPushButton("Pose Mode")
     b.setObjectName("rig_open")
     b.setToolTip("The Pose page: controls on the body, joints, hands and feet by numbers, in-betweens and the pose library")
     b.clicked.connect(lambda _=False: window.pose_character(window.selected))
@@ -150,8 +151,7 @@ def _between(panel: PropPanel, rig) -> None:
     slider = QSlider(Qt.Orientation.Horizontal)
     slider.setObjectName("rig_tween")
     slider.setToolTip(NAMES["tween_tip"])
-    value = QLabel()
-    value.setMinimumWidth(40)
+    value = NumberBox(slider)
 
     def ranged(_i: int = 0) -> None:
         rig.tween_mode = mode.currentData()
@@ -215,8 +215,8 @@ def _ghost(panel: PropPanel, rig) -> None:
     slider.setRange(0, 100)
     slider.setValue(round(100 * rig.ghost_weight))
     slider.setToolTip(NAMES["ghost_weight_tip"])
-    value = QLabel(f"{slider.value()}%")
-    value.setMinimumWidth(40)
+    value = NumberBox(slider)
+    value.setText(f"{slider.value()}%")
 
     def weigh(v: int) -> None:
         rig.ghost_weight = v / 100.0
@@ -273,8 +273,7 @@ def _muscles(panel: PropPanel, rig) -> None:
     slider.setObjectName("rig_muscle_value")
     slider.setRange(0, 100)
     slider.setToolTip(NAMES["muscle_value_tip"])
-    value = QLabel()
-    value.setMinimumWidth(36)
+    value = NumberBox(slider)
     slider.valueChanged.connect(lambda v: value.setText(f"{v}%"))
 
     def show(_i: int = 0) -> None:
@@ -411,8 +410,8 @@ def _motion(panel: PropPanel, rig, name: str) -> None:
     follow.setValue(round(100 * float(m.get("follow", 0.5))))
     follow.setToolTip(NAMES["motion_follow_tip"])
     fl.addWidget(follow, 1)
-    fval = QLabel(f"{follow.value()}%")
-    fval.setMinimumWidth(34)
+    fval = NumberBox(follow)
+    fval.setText(f"{follow.value()}%")
     follow.valueChanged.connect(lambda v, lab=fval: (lab.setText(f"{v}%"), rig.set_follow(v / 100.0)))
     fl.addWidget(fval)
     panel.body_layout.addWidget(frow)
@@ -481,8 +480,8 @@ def _library(panel: PropPanel, rig) -> None:
     slider.setRange(0, 100)
     slider.setValue(round(100 * rig.blend))
     slider.setToolTip(NAMES["blend_tip"])
-    value = QLabel(f"{slider.value()}%")
-    value.setMinimumWidth(36)
+    value = NumberBox(slider)
+    value.setText(f"{slider.value()}%")
 
     def blend(v: int) -> None:
         rig.blend = v / 100.0

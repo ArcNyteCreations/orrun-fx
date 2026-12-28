@@ -40,8 +40,9 @@ from PySide6.QtWidgets import (
 from ..character.acting_commands import ACT_EDITS
 from ..character.dressing import DRESS_EDITS
 from ..character.perform import PERFORM_COMMANDS, PERFORM_READS
-from .stage.gamma_style import caps_font
+from .slider_field import NumberBox
 from .theme import TOKENS
+from ..core.params import choice_name
 from .widgets import PropPanel, colour_dialog
 
 PERSON_EDITS = tuple(dict.fromkeys((*(n for n in PERFORM_COMMANDS if n not in PERFORM_READS), *ACT_EDITS, *DRESS_EDITS)))
@@ -49,7 +50,7 @@ NEW = "New person…"
 TICKS = 1000  # of a slider
 GROUND = 0.15  # metres: a click no higher than this over where they stand is a place to walk to, not a thing
 KINDS = {"standing": "Standing", "hands": "Hands", "work": "Work", "feelings": "Feelings", "sitting": "Sitting", "fight": "Fight",
-         "going": "Walking and running"}  # fmt: skip
+         "going": "Walking and Running"}  # fmt: skip
 HAIR = (("length", "Length", "How long, by the style's own measure"), ("fringe", "Fringe", "None to cut from deep behind the hairline"),
         ("part", "Parting", "Where it is: left, middle, right"), ("wave", "Wave", "Straight to wavy"),
         ("curl", "Curl", "None to tightly coiled"), ("volume", "Volume", "How far it stands off the head"))  # fmt: skip
@@ -58,8 +59,8 @@ ARMOR_PICKS = (("style", "Style", "The kind of helm"), ("emblem", "Emblem", "Rai
                ("edge", "Edge", "Plain, rolled over a wire, or roped"))  # fmt: skip
 ARMOR_NUMBERS = {
     "size": ("Size", "How large it is"), "points": ("Points", "Round to sharply pointed outlines"), "keel": ("Keel", "A ridge down the middle"),
-    "flutes": ("Flutes", "How many grooves fan over it"), "trim_width": ("Border width", "In millimetres"), "edge_size": ("Edge size", "In millimetres"),
-    "thickness": ("Thickness", "In millimetres"), "clearance": ("Clearance", "Between the plate and what is under it"), "rivets": ("Rivets", "None to many"),
+    "flutes": ("Flutes", "How many grooves fan over it"), "trim_width": ("Border width", "In millimeters"), "edge_size": ("Edge size", "In millimeters"),
+    "thickness": ("Thickness", "In millimeters"), "clearance": ("Clearance", "Between the plate and what is under it"), "rivets": ("Rivets", "None to many"),
     "lames": ("Lames", "How many sliding plates"), "wing": ("Wing", "How far the plate spreads at the joint's side"),
     "dome": ("Dome", "Flat to bulging"), "guard": ("Neck guard", "A plate standing up by the neck"), "spikes": ("Spikes", "How many"), "visor": ("Visor", "Shut to open"),
     "beak": ("Beak", "How far the visor juts out"), "tail": ("Tail", "How far it covers the neck"), "crest": ("Crest", "Its height"),
@@ -68,10 +69,10 @@ ARMOR_NUMBERS = {
     "belly": ("Belly", "How far it rounds out in front"), "emblem_size": ("Emblem size", "How large it is"), "length": ("Length", "How far down it goes"), "flare": ("Flare", "How far its end opens"),
     "cuff": ("Cuff", "How far up the arm it goes"), "fingers": ("Fingers", "1: plates on the fingers; 0: leather glove"),
     "wrap": ("Wrap", "Front only to all round"), "toe": ("Toe", "Round to long and pointed")}  # fmt: skip
-HIDE_NUMBERS = {"size": "Size", "height": "Height", "tilt": "Tilt", "gap": "Gap", "cover": "Cover", "even": "Even", "small_edge": "Rim size", "edge": "Rim band",
+HIDE_NUMBERS = {"size": "Size", "height": "Height", "tilt": "Tilt", "gap": "Gap", "cover": "Cover", "even": "Even", "small_edge": "Rim Size", "edge": "Rim Band",
                 "from": "From", "to": "To", "width": "Width"}  # fmt: skip
-HIDE_WHOLE = {"vivid": "Vivid", "agate": "Bands", "band": "Band width", "gloss": "Gloss", "clear": "Clear", "corner": "Corners", "full": "Flat top", "rough": "Worn", "mixed": "Mixed"}
-HIDE_MARBLE = {"amount": "Marble", "veins": "Veins", "vein_places": "Vein cover", "scale": "Vein size", "grooves": "Grooves", "clear": "Clear", "eyes": "Eye color", "eye_size": "Eye reach", "ember": "Eye glow"}
+HIDE_WHOLE = {"vivid": "Vivid", "agate": "Bands", "band": "Band Width", "gloss": "Gloss", "clear": "Clear", "corner": "Corners", "full": "Flat Top", "rough": "Worn", "mixed": "Mixed"}
+HIDE_MARBLE = {"amount": "Marble", "veins": "Veins", "vein_places": "Vein Cover", "scale": "Vein Size", "grooves": "Grooves", "clear": "Clear", "eyes": "Eye Color", "eye_size": "Eye Reach", "ember": "Eye Glow"}
 PLACES = {"character_walk_to": "to walk to", "character_sit_on": "to sit on", "character_turn_to": "to turn to", "character_look_at": "to look at"}
 
 
@@ -83,8 +84,8 @@ def _faint(text: str = "") -> QLabel:
 
 
 def words(name: str) -> str:
-    """A shelf name as people say it: pick_up reads "Pick up"."""
-    return name.replace("_", " ").capitalize()
+    """A shelf name as the lists show it: pick_up reads "Pick Up"."""
+    return choice_name(name)
 
 
 def chip(rgb) -> QIcon:
@@ -97,12 +98,12 @@ class SidebarTabs(QTabBar):
     """Up to seven tabs in the sidebar's width: smaller letters and little air, or the last ones would lie outside it."""
 
     def tabSizeHint(self, i: int) -> QSize:
-        f = caps_font(self.font())
+        f = self.font()
         return QSize(QFontMetrics(f).horizontalAdvance(self.tabText(i)) + 9, super().tabSizeHint(i).height())
 
     def minimumTabSizeHint(self, i: int) -> QSize:  # a wide font: the tabs share the room there is
         h = self.tabSizeHint(i)
-        return QSize(h.width() // 2, h.height())
+        return QSize(max(h.width() // 3, min(h.width(), 28)), h.height())
 
     def paintEvent(self, _e) -> None:  # the style keeps more air round a label than there is, and cut the words
         p = QStylePainter(self)
@@ -110,7 +111,7 @@ class SidebarTabs(QTabBar):
             opt = QStyleOptionTab()
             self.initStyleOption(opt, i)
             p.drawControl(QStyle.ControlElement.CE_TabBarTabShape, opt)
-            f, room = caps_font(self.font()), self.tabRect(i).width() - 4
+            f, room = self.font(), self.tabRect(i).width() - 4
             if (need := QFontMetrics(f).horizontalAdvance(self.tabText(i))) > room:
                 f.setStretch(max(100 * room // need, 50))  # narrower letters instead of a cut word
             p.setFont(f)
@@ -157,8 +158,8 @@ class PersonPanel(QWidget):
         self.tabs.setUsesScrollButtons(False)
         self.tabs.tabBar().setExpanding(True)
         outer.addWidget(self.tabs, 1)
-        for word, page in (("Body", self._body()), ("Clothes", self._clothes()), ("Hair", self._hair()), ("Moves", self._moves()), ("Face", self._face()),
-                           ("Armor", self._armor()), ("Hide", self._hide())):
+        for word, page in (("Body", self._body()), ("Clothes", self._clothes()), ("Hair", self._hair()), ("Animation", self._moves()), ("Face", self._face()),
+                           ("Armor", self._armor()), ("Stones", self._hide())):
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
@@ -211,7 +212,7 @@ class PersonPanel(QWidget):
             c.addItem(words(x), x)
         return c
 
-    def _slider(self, grid: QGridLayout, text: str, tip: str, lo: float, hi: float, sent=None) -> tuple[QSlider, QLabel]:
+    def _slider(self, grid: QGridLayout, text: str, tip: str, lo: float, hi: float, sent=None) -> tuple[QSlider, NumberBox]:
         s = QSlider(Qt.Orientation.Horizontal)
         s.setObjectName("shape")
         s.setRange(0, TICKS)
@@ -220,10 +221,7 @@ class PersonPanel(QWidget):
         s.setProperty("lo", lo)
         s.setProperty("hi", hi)
         self._row(grid, text, s, tip)
-        val = QLabel()
-        val.setObjectName("mono")
-        val.setMinimumWidth(40)
-        val.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        val = NumberBox(s, lambda v: (v - lo) / (hi - lo) * TICKS)
         grid.addWidget(val, grid.rowCount() - 1, 2)
 
         def moved(_v: int) -> None:
@@ -273,33 +271,35 @@ class PersonPanel(QWidget):
     def _body(self) -> QWidget:
         w, v = self._page()
         self.elsewhere = _faint("This body was not made on this page, so it can't be changed here. Clothes, hair and moves work if it has our skeleton.")
-        self.create_btn = self._button("Open the Create area", "personCreate", "Body sliders and skins of characters made there", self.open_create)
+        self.create_btn = self._button("Open Create Workspace", "personCreate", "Body sliders and skins of characters made there", self.open_create)
         v.addWidget(self.elsewhere)
         v.addWidget(self.create_btn)
         self.form = QWidget()
         fv = QVBoxLayout(self.form)
         fv.setContentsMargins(0, 0, 0, 0)
         g = self.form_grid = self._grid()
-        fv.addLayout(g)
+        person = PropPanel("Person")
+        person.body_layout.addLayout(g)
+        fv.addWidget(person)
         self.new_name = QLineEdit()
         self.new_name.setMaxLength(40)
         self._row(g, "Name", self.new_name, "What they are called in the object list")
         self.age_name = self._combo()
         self.age_name.activated.connect(lambda _i: self.age.setValue(float(self.age_name.currentData() or self.age.value())))
-        self._row(g, "Age", self.age_name, "A usual age; the years below can be anything between")
+        self._row(g, "Age Group", self.age_name, "A usual age; the years below can be anything between")
         self.age = self._spin(1, 90, 25, 1, 1, " years")
-        self._row(g, "Years", self.age, "1 to 90")
+        self._row(g, "Age", self.age, "1 to 90")
         self.sex = self._combo(("female", "male"))
         self._row(g, "Sex", self.sex)
         self.weight, _ = self._slider(g, "Build", "Thin to heavy; the middle is average", 0, 1)
-        self.height_cm = self._spin(0, 230, 0, 1, 0, " cm", "Usual")
+        self.height_cm = self._spin(0, 230, 0, 1, 0, " cm", "Default")
         self._row(g, "Height", self.height_cm, "At its lowest: what is usual for the age")
         box = PropPanel("Face")
         fg = self._grid()
         self.faces: dict[str, QSlider] = {}
         for k in ("african", "asian", "caucasian"):
             self.faces[k], _ = self._slider(fg, k.capitalize(), "How much of this face is in the blend; all at 0 is an even mix", 0, 1)
-        self.tone, _ = self._slider(g, "Skin tone", "The palest skin to the darkest", 0, 1)
+        self.tone, _ = self._slider(g, "Skin Tone", "The palest skin to the darkest", 0, 1)
         self.eyes = self._combo(("brown", "hazel", "green", "blue", "grey", "dark"))
         self._row(g, "Eyes", self.eyes)
         self.ears = QCheckBox("Ears")
@@ -309,11 +309,11 @@ class PersonPanel(QWidget):
         box.body_layout.addLayout(fg)
         fv.addWidget(box)
         v.addWidget(self.form)
-        self.look = QCheckBox("Skin colors (1 to 3 min more)")
+        self.look = QCheckBox("Transfer Skin Color")
         self.look.setChecked(True)
         self.look.setToolTip("Without them the body is there in about 15 seconds, in one plain color")
         v.addWidget(self.look)
-        self.make_btn = self._button("Add person", "personMake", "", self.make, primary=True)
+        self.make_btn = self._button("Add Person", "personMake", "", self.make, primary=True)
         v.addWidget(self.make_btn)
         for s in (self.age, self.height_cm):
             s.valueChanged.connect(lambda _v: self._body_changed())
@@ -331,15 +331,17 @@ class PersonPanel(QWidget):
         self.outfits = QListWidget()
         self.outfits.setObjectName("personOutfits")
         self.outfits.setAccessibleName("Outfits")
-        self.outfits.setMinimumHeight(190)
+        self.outfits.setFixedHeight(190)
         self.outfits.itemClicked.connect(lambda it: self._wear(it.data(Qt.ItemDataRole.UserRole)))
         self.outfits.itemActivated.connect(lambda it: self._wear(it.data(Qt.ItemDataRole.UserRole)))
-        v.addWidget(self.outfits)
+        outfit = PropPanel("Outfit")
+        outfit.body_layout.addWidget(self.outfits)
         g = self._grid()
         self.fit = self._combo(("slim", "regular", "loose"))
         self.fit.activated.connect(lambda _i: self.send("character_outfit", "Fitting the clothes", fit=self.fit.currentData()))
         self._row(g, "Fit", self.fit, "How closely all of it sits")
-        v.addLayout(g)
+        outfit.body_layout.addLayout(g)
+        v.addWidget(outfit)
         self.pieces_box = PropPanel("Pieces")
         self.pieces_grid = QGridLayout()
         self.pieces_grid.setHorizontalSpacing(4)
@@ -357,17 +359,19 @@ class PersonPanel(QWidget):
         self.armors = QListWidget()
         self.armors.setObjectName("personArmors")
         self.armors.setAccessibleName("Armors")
-        self.armors.setMinimumHeight(170)
+        self.armors.setFixedHeight(170)
         self.armors.itemClicked.connect(lambda it: self._arm(it.data(Qt.ItemDataRole.UserRole)))
         self.armors.itemActivated.connect(lambda it: self._arm(it.data(Qt.ItemDataRole.UserRole)))
-        v.addWidget(self.armors)
-        self.armor_box = PropPanel("Shape and metal")
+        shelf = PropPanel("Armor Set")
+        shelf.body_layout.addWidget(self.armors)
+        v.addWidget(shelf)
+        self.armor_box = PropPanel("Shape and Material")
         g = self._grid()
         self.armor_part = self._combo()
         self.armor_part.setObjectName("armorPart")
         self.armor_part.activated.connect(lambda _i: self.reload())
-        self._row(g, "Change", self.armor_part, "What the settings below go over: every piece, a pair, or one side")
-        self.armor_on = QCheckBox("Worn")
+        self._row(g, "Piece", self.armor_part, "What the settings below go over: every piece, a pair, or one side")
+        self.armor_on = QCheckBox("Enabled")
         self.armor_on.setToolTip("Off leaves this piece out")
         self.armor_on.toggled.connect(self._armor_off)
         g.addWidget(self.armor_on, g.rowCount(), 1)
@@ -384,7 +388,7 @@ class PersonPanel(QWidget):
             c.activated.connect(lambda _i, k=k, c=c: self._armor_set(k, c.currentData()))
             rowed(k, lambda c=c, text=text, tip=tip: self._row(g, text, c, tip))
         self.armor_num: dict[str, QSlider] = {}
-        self.armor_val: dict[str, QLabel] = {}
+        self.armor_val: dict[str, NumberBox] = {}
         self._armor_worn: list[dict] = []  # the settings of the pieces shown
         for k, (text, tip) in ARMOR_NUMBERS.items():
             lo, hi = A.LIMITS.get(k, (1, 7))
@@ -396,12 +400,12 @@ class PersonPanel(QWidget):
             rowed(k, make)
         self.armor_box.body_layout.addLayout(g)
         v.addWidget(self.armor_box)
-        self.arms_out = QCheckBox("Keep the arms clear of the plates")
+        self.arms_out = QCheckBox("Offset Arms from Armor")
         self.arms_out.setToolTip("Holds the arms out as far as the breastplate and shoulders need; off, they hang as animated")
         self.arms_out.toggled.connect(lambda on: self._loading or self.send("character_armor", "Moving the arms", arms_out=on))
-        v.addWidget(self.arms_out)
-        self.armor_copy = self._button("Copy plates to the scene", "personArmorCopy", "Each piece as an object of its own, to change by hand or hang up", self._armor_copy)
-        v.addWidget(self.armor_copy)
+        self.armor_box.body_layout.addWidget(self.arms_out)
+        self.armor_copy = self._button("Convert Plates to Objects", "personArmorCopy", "Each piece as an object of its own, to change by hand or hang up", self._armor_copy)
+        self.armor_box.body_layout.addWidget(self.armor_copy)
         v.addStretch(1)
         return w
 
@@ -415,15 +419,17 @@ class PersonPanel(QWidget):
         self.hide_pattern.setObjectName("hidePattern")
         self.hide_pattern.activated.connect(lambda _i: self._hide_wear())
         self._row(g, "Pattern", self.hide_pattern, "Which stones grow on the skin")
-        v.addLayout(g)
-        v.addWidget(self._button("Import Pattern…", "hideImport", "Read a pattern from a picture", lambda: self.win.show_import_pattern()))
-        self.hide_box = PropPanel("Where they grow")
+        stones = PropPanel("Pattern")
+        stones.body_layout.addLayout(g)
+        v.addWidget(stones)
+        stones.body_layout.addWidget(self._button("Import Pattern…", "hideImport", "Read a pattern from a picture", lambda: self.win.show_import_pattern()))
+        self.hide_box = PropPanel("Region")
         g = self._grid()
         self.hide_area = self._combo(["all", *H.AREAS])
         self.hide_area.setObjectName("hideArea")
         self.hide_area.activated.connect(lambda _i: self.reload())
-        self._row(g, "Change", self.hide_area, "What the settings below go over: every area, or one")
-        self.hide_on = QCheckBox("Stones here")
+        self._row(g, "Area", self.hide_area, "What the settings below go over: every area, or one")
+        self.hide_on = QCheckBox("Enabled")
         self.hide_on.toggled.connect(self._hide_area_on)
         g.addWidget(self.hide_on, g.rowCount(), 1)
         self.hide_side = self._combo(H.SIDES)
@@ -455,7 +461,7 @@ class PersonPanel(QWidget):
             self.hide_whole[k], _ = self._slider(g, text, tip, lo, hi, lambda k=k: self._hide_send("Changing the stones", whole={k: self._value(self.hide_whole[k])}))
         self.hide_stone_box.body_layout.addLayout(g)
         v.addWidget(self.hide_stone_box)
-        marble = PropPanel("Marble skin")
+        marble = PropPanel("Marble Skin")
         g = self._grid()
         self.hide_marble: dict[str, QSlider] = {}
         for k, text in HIDE_MARBLE.items():
@@ -479,8 +485,10 @@ class PersonPanel(QWidget):
         for k, text, tip in HAIR:
             lo, hi = {"part": (-1.0, 1.0), "volume": (0.2, 3.0), "length": (0.2, 4.0)}.get(k, (0.0, 1.0))
             self.hair[k], _ = self._slider(g, text, tip, lo, hi, lambda k=k: self._hair_set(k))
-        v.addLayout(g)
-        box = PropPanel("Face hair")
+        hair = PropPanel("Hair")
+        hair.body_layout.addLayout(g)
+        v.addWidget(hair)
+        box = PropPanel("Facial Hair")
         fg = self._grid()
         self.beard = self._combo()
         self.beard.activated.connect(lambda _i: self.send("character_facial_hair", "Growing the beard", beard=self.beard.currentData()))
@@ -500,32 +508,34 @@ class PersonPanel(QWidget):
         w, v = self._page()
         g = self._grid()
         self.start = QComboBox()
-        self.start.addItem("After their last move", "after")
-        self.start.addItem("At the playhead", "playhead")
-        self._row(g, "Begins", self.start, "At the playhead, what they did from there on is replaced")
-        v.addLayout(g)
+        self.start.addItem("After Last Action", "after")
+        self.start.addItem("At Current Frame", "playhead")
+        self._row(g, "Start", self.start, "At the playhead, what they did from there on is replaced")
+        when = PropPanel("Timing")
+        when.body_layout.addLayout(g)
+        v.addWidget(when)
 
-        box = PropPanel("Go there")
+        box = PropPanel("Walk To")
         tg = self._grid()
         self.target = self._combo()
-        self._row(tg, "Where", self.target, "Click it in the view, or name an object or a person")
+        self._row(tg, "Location", self.target, "Click it in the view, or name an object or a person")
         self.gait = self._combo()
-        self._row(tg, "Walks by", self.gait, "How they go, to walk there and to reach a seat")
+        self._row(tg, "Gait", self.gait, "How they go, to walk there and to reach a seat")
         self.sit_for = self._spin(0, 3600, 2, 0.5, 1, " s")
-        self._row(tg, "Sits for", self.sit_for)
+        self._row(tg, "Sit Duration", self.sit_for)
         box.body_layout.addLayout(tg)
         bg = QGridLayout()
         self.go: dict[str, QPushButton] = {}
         for i, (cmd, text, tip) in enumerate((
-                ("character_walk_to", "Walk there", "Walks to the place or up to the thing, and stops exactly there"),
-                ("character_sit_on", "Sit there", "Goes to the seat, turns round and sits down"),
-                ("character_turn_to", "Turn there", "Turns on the spot with small steps"),
-                ("character_look_at", "Look there", "From the playhead: eyes first, then the head"))):  # fmt: skip
+                ("character_walk_to", "Walk To", "Walks to the place or up to the thing, and stops exactly there"),
+                ("character_sit_on", "Sit On", "Goes to the seat, turns round and sits down"),
+                ("character_turn_to", "Turn To", "Turns on the spot with small steps"),
+                ("character_look_at", "Look At", "From the playhead: eyes first, then the head"))):  # fmt: skip
             b = self._button(text, f"personGo_{cmd}", tip, lambda cmd=cmd: self.direct(cmd))
             b.setCheckable(True)
             self.go[cmd] = b
             bg.addWidget(b, i // 2, i % 2)
-        self.up_btn = self._button("Stand up", "personStandUp", "Gets up from the seat", lambda: self.act("character_stand_up", "Standing up"))
+        self.up_btn = self._button("Stand Up", "personStandUp", "Gets up from the seat", lambda: self.act("character_stand_up", "Standing up"))
         bg.addWidget(self.up_btn, 2, 0, 1, 2)
         box.body_layout.addLayout(bg)
         v.addWidget(box)
@@ -533,12 +543,12 @@ class PersonPanel(QWidget):
         box = PropPanel("Motions")
         row = QHBoxLayout()
         self.kind = self._combo()
-        self.kind.setAccessibleName("Kind of motion")
+        self.kind.setAccessibleName("Category")
         self.kind.setToolTip("Only motions of this kind")
         self.kind.currentIndexChanged.connect(lambda _i: self._filter())
         self.finder = QLineEdit()
         self.finder.setPlaceholderText("Find")
-        self.finder.setAccessibleName("Find a motion")
+        self.finder.setAccessibleName("Search Motions")
         self.finder.setClearButtonEnabled(True)
         self.finder.textChanged.connect(lambda _t: self._filter())
         row.addWidget(self.kind, 1)
@@ -555,20 +565,20 @@ class PersonPanel(QWidget):
         box.body_layout.addWidget(self.motion_note)
         mg = self._grid()
         self.seconds = self._spin(0, 3600, 0, 0.5, 1, " s", "All of it once")
-        self._row(mg, "Lasts", self.seconds, "A motion that repeats goes on as long as this; another stops here")
+        self._row(mg, "Duration", self.seconds, "A motion that repeats goes on as long as this; another stops here")
         self.speed = self._spin(0.25, 4, 1, 0.05, 2, " ×")
         self._row(mg, "Speed", self.speed)
         box.body_layout.addLayout(mg)
         row = QHBoxLayout()
         self.mirror = QCheckBox("Mirrored")
         self.mirror.setToolTip("Left for right")
-        self.in_place = QCheckBox("On the spot")
+        self.in_place = QCheckBox("In Place")
         self.in_place.setToolTip("Walks and runs without getting anywhere")
         row.addWidget(self.mirror)
         row.addWidget(self.in_place)
         row.addStretch(1)
         box.body_layout.addLayout(row)
-        self.do_btn = self._button("Do this", "personPlay", "They do the picked motion (or double-click it)", self.play)
+        self.do_btn = self._button("Apply Motion", "personPlay", "They do the picked motion (or double-click it)", self.play)
         box.body_layout.addWidget(self.do_btn)
         v.addWidget(box)
 
@@ -577,13 +587,13 @@ class PersonPanel(QWidget):
         self.pose = self._combo()
         self._row(pg, "Pose", self.pose)
         self.part = self._combo(("whole", "upper", "lower"))
-        for i, text in enumerate(("Whole body", "Upper body", "Hips and legs")):
+        for i, text in enumerate(("Whole Body", "Upper Body", "Lower Body")):
             self.part.setItemText(i, text)
-        self._row(pg, "Of the", self.part, "The rest of the body keeps what it does")
+        self._row(pg, "Mask", self.part, "The rest of the body keeps what it does")
         self.amount, _ = self._slider(pg, "Amount", "How far they go into it", 0, 1)
         self.amount.setValue(TICKS)
         box.body_layout.addLayout(pg)
-        self.pose_btn = self._button("Take this pose", "personPose", "They go over into the pose and hold it", self.strike)
+        self.pose_btn = self._button("Apply Pose", "personPose", "They go over into the pose and hold it", self.strike)
         box.body_layout.addWidget(self.pose_btn)
         v.addWidget(box)
         v.addStretch(1)
@@ -593,7 +603,7 @@ class PersonPanel(QWidget):
         w, v = self._page()
         self.face_note = _faint()
         v.addWidget(self.face_note)
-        self.head_btn = self._button("Open the head window", "personHead", "Dots and sliders on their own face, ready expressions, talking, blinks and where they look",
+        self.head_btn = self._button("Open Face Editor…", "personHead", "Dots and sliders on their own face, ready expressions, talking, blinks and where they look",
                                      lambda: self.win.show_head(self.name))
         v.addWidget(self.head_btn)
         v.addStretch(1)
@@ -624,7 +634,7 @@ class PersonPanel(QWidget):
             it.setToolTip(o["about"].capitalize())
             self.armors.addItem(it)
         for n in ("all", *self._armors["pieces"], *(x for x in self._armors["names"] if x not in self._armors["pieces"])):
-            self.armor_part.addItem("All pieces" if n == "all" else words(n), n)
+            self.armor_part.addItem("All Pieces" if n == "all" else words(n), n)
         for k, shelf in (("metal", self._armors["metals"]), ("trim", self._armors["metals"]), ("leather", self._armors["leathers"])):
             if k == "trim":
                 self.armor_pick[k].addItem("None", "none")
@@ -637,7 +647,7 @@ class PersonPanel(QWidget):
                 self.armor_pick[k].addItem(words(n), n)
         got = e.list_hairstyles()
         for n in ("none", *got["styles"]):
-            self.style_.addItem("No hair" if n == "none" else words(n), n)
+            self.style_.addItem("No Hair" if n == "none" else words(n), n)
         from ..hair.pigment import preview_colour
 
         self._hair_colours = got["colours"]
@@ -647,7 +657,7 @@ class PersonPanel(QWidget):
             for n in names:
                 box.addItem(words(n), n)
         self._motions = {m["name"]: m for m in e.list_character_motions()["motions"]}
-        self.kind.addItem("All kinds", "")
+        self.kind.addItem("All", "")
         for k in dict.fromkeys(m.get("group", "") for m in self._motions.values()):
             self.kind.addItem(KINDS.get(k, words(k)), k)
         for n, m in self._motions.items():
@@ -754,7 +764,7 @@ class PersonPanel(QWidget):
     def _show_busy(self) -> None:
         on = bool(self.busy)
         whose = f"{self.busy_who}: " if self.busy_who not in (None, self.name) else ""
-        self.note.setText(f"{whose}{self.busy_word}…" if on else "" if self.name else "Say who they are, then Add person.")
+        self.note.setText(f"{whose}{self.busy_word}…" if on else "" if self.name else "No one is selected. Set Name and Age, then press Add Person.")
         self.note.setVisible(bool(self.note.text()))
         for i in range(self.tabs.count()):
             scroll: Any = self.tabs.widget(i)
@@ -824,7 +834,7 @@ class PersonPanel(QWidget):
         if self.name is None:
             text = self.new_name.text().strip()
             why = "Give them a name" if not text else f"There is already something called {text}" if text in self.win.engine.scene.object_names() else ""
-            self.make_btn.setText("Add person")
+            self.make_btn.setText("Add Person")
         else:
             why = "" if self._changes() else "Change something above first"
             self.make_btn.setText(f"Change {self.name}")
@@ -1021,7 +1031,7 @@ class PersonPanel(QWidget):
         for n, rgb in self._colours.items():
             menu.addAction(chip(rgb), words(n), lambda n=n: self._colour_piece(piece, n))
         menu.addSeparator()
-        menu.addAction("Another Color…", lambda: self._own_colour(piece))
+        menu.addAction("Custom Color…", lambda: self._own_colour(piece))
         return menu
 
     def _colour_piece(self, piece: str, colour) -> None:

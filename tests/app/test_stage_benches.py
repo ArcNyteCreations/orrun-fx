@@ -115,7 +115,7 @@ def test_simulate_pins_the_graph_low_beside_the_whole_sidebar(win, app):
     assert not d["Graph"].title.isVisibleTo(d["Graph"])  # the tab names it; one menu per frame, no per-panel x
     assert not d["Graph"].close_btn.isVisibleTo(d["Graph"])
     words = [b.text() for b in st.pin_frame.tab_buttons()]
-    assert words[:3] == ["Nodes", "Spreadsheet", "Curves"]
+    assert words[:3] == ["Node Editor", "Spreadsheet", "Graph Editor"]
 
 
 def test_tabs_switch_panels_inside_a_group(win, app):

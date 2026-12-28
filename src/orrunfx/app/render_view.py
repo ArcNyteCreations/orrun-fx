@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 
 from ..core.render_commands import RENDER_VIEWS
 from ..render import layers as L
-from .glass_tokens import qcolor
+from .stage.paint import colour as qcolor
 from .theme import TOKENS
 from .ui_results import UiResults
 
@@ -375,10 +375,10 @@ class RenderView(QDialog):
         self.channel_box.setToolTip("Which channels are drawn")
         self.channel_box.currentTextChanged.connect(lambda _t: self._relook())
         self.view_box = QComboBox()
-        self.view_box.addItem("As rendered", "")
+        self.view_box.addItem("As Rendered", "")
         for k in RENDER_VIEWS:
             self.view_box.addItem(k, k)
-        self.view_box.setToolTip("How light becomes colour on the screen (Blender's View Transform), for looking. The file is not changed")
+        self.view_box.setToolTip("How light becomes color on the screen (Blender's View Transform), for looking. The file is not changed")
         self.view_box.currentIndexChanged.connect(lambda _i: self._relook())
         self.exposure_box = _spin(0.0, -16.0, 16.0, 0.1, "Exposure for looking, in stops. The file is not changed")
         self.gamma_box = _spin(1.0, 0.1, 5.0, 0.05, "Gamma for looking. The file is not changed")

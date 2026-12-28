@@ -34,6 +34,8 @@ from ...render.orrun import brickset_from_store, tile_channels, volume_grids  # 
 
 FILM_SETTLE_S = 0.3  # a changed shot (frame, visibility, Look) waits this long before the film preview's rebuild
 STILL_FRAMES = 256  # frames a still view keeps converging before the viewport stops asking for more
+RISE_S = 0.02  # of each frame goes to putting a coming renderer on the GPU ...
+FIRST_RISE_S = 0.25  # ... and so long at first: a small scene is up at once, without a word
 GAS_SETTLE_S = 0.4  # new gas frames this close together (playback) keep the traced scene; it takes the gas once still
 
 
@@ -612,7 +614,7 @@ class RenderedView:
     waits, so no GPU wait may run anywhere while the window should answer). Meanwhile the view draws Solid's look
     with ``status`` over it; ``cancel`` (Esc) or leaving Rendered drops the job. A scene too big for the GPU's free
     memory (``vram_shortfall``) or a renderer that fails to start leaves ``status`` saying why, and the view stays
-    Solid's look until what it shows changes or Rendered is chosen again. ``sync`` (pictures: ``render_to_image``,
+    Solid's look until what it shows changes or Rendered is chosen again. ``sync`` (a film's frames, and
     tests without ``results``) builds inline instead."""
 
     def __init__(self, device, textures: str = "auto", texture_budget: int | None = None, ntc_settings=None,
@@ -637,9 +639,13 @@ class RenderedView:
         self._want_colour = ("AgX", "sRGB")  # (view, display) the renderer runs in / should run in
         self.failed = None  # the key whose scene could not start (no retry until the shot changes or a new click)
         self._prep: dict | None = None  # the scene job in flight: {"job", "key", "t0"}
-        # (key, scene, notes, shortfall, exposure, plan): a prepared scene for the GPU; plan: its painted tiles, decoded
+        # (key, scene, notes, shortfall, exposure, plan, packed): a prepared scene for the GPU; plan: its painted tiles, decoded;
+        # packed: all of it, decoded and packed for a new renderer
         self._ready: tuple | None = None
         self._wait: tuple | None = None  # (key, since): a changed shot waiting to settle before it is prepared
+        self._rising: tuple | None = None  # (renderer, key, notes): one being put on the GPU, a little every frame
+        self._last: tuple | None = None  # (texture, camera): the picture that was up before it
+        self.shows_last = False  # the view shows that picture
         self._film_kw: dict | None = None  # the texture settings the film preview's worker was started with
         self.rest_until = 0.0  # (time.monotonic) no more frames of the still view until then
         self.retiled = 0  # scenes the renderer that was up took in place: only painted tiles changed
@@ -650,9 +656,16 @@ class RenderedView:
         if self.sv is not None:
             self.sv.release()  # the film preview's worker (returns at once) and device
         self.sv = None
+        self._no_rising()
         self.key = None
         self.failed = None
         self.status = None
+
+    def _no_rising(self) -> None:
+        """Let go of a renderer that isn't up yet, and of the picture shown meanwhile."""
+        rising, self._rising, self._last, self.shows_last = self._rising, None, None, False
+        if rising is not None:
+            rising[0].release()
 
     def cancel(self) -> None:
         """Drop the scene job in flight (its result is ignored when it lands)."""
@@ -664,7 +677,12 @@ class RenderedView:
 
     @property
     def preparing(self) -> bool:
-        return self._prep is not None
+        return self._prep is not None or self._rising is not None
+
+    @property
+    def behind(self) -> bool:
+        """What the view shows has changed and the renderer of that is not up yet."""
+        return self._prep is not None or self._ready is not None or self._wait is not None or self._rising is not None
 
     def set_film_preview(self, on: bool) -> None:
         if bool(on) != self.film_preview:
@@ -775,7 +793,7 @@ class RenderedView:
     def encode(self, enc, viewport, width: int, height: int, sync: bool = False):
         """Record the next path-traced frame of what ``viewport`` shows; returns its RGBA8 texture, or None when
         there is nothing to draw yet (no traced field, a scene still being prepared, or one that couldn't start:
-        ``status`` says which). ``sync``: build a changed scene now (pictures)."""
+        ``status`` says which). ``sync``: build a changed scene now, however long the window stops (a film's frames)."""
         sync = sync or self.results is None
         if sync and self.results is not None and self.sv is None and can_warm() and not shared_warmer().any_ready():
             sync = False  # a picture (Save's thumbnail, an agent's) shows what the view does: Solid, being prepared
@@ -790,19 +808,29 @@ class RenderedView:
         if stroke:
             settle = 0.0  # a brush stroke: shown at once
         changed = self.key is None or not _same_key(self.key, key) or self._stale
+        if not changed and (self._prep or self._ready or self._wait):
+            self.cancel()  # the shot is again the one that is up (hidden and shown, a frame on and back)
         if changed and not (self.failed is not None and _same_key(self.failed, key)):
             if sync:
                 self.cancel()
+                self._no_rising()
                 self._stale = False
                 self._adopt(key, *self._make(make(), width, height, fits=stroke), exposure)
-            elif self._ready is not None:
+            elif self._ready is not None and self._rising is None:
                 ready, self._ready = self._ready, None
                 self._stale = False
                 self._adopt(*ready, soon=True)
-            elif self._prep is None or not (self._prep.get("compiling") or _same_key(self._prep["key"], key)):
+            elif self._ready is None and self._prep is None or self._prep is not None and not (self._prep.get("compiling") or _same_key(self._prep["key"], key)):
                 # while the programs compile (minutes) no other scene is built beside the waiting one, however often
                 # the shot changes (playback); the latest is prepared once that one draws
                 self._start(key, make, settle, width, height, exposure, fits=stroke)
+        self.shows_last = False
+        if self._rising is not None and not self._rise(3600.0 if sync else RISE_S):
+            if self._last is None:
+                return None
+            tex, cam = self._last
+            self.shows_last = cam == _camera_of(viewport, width, height)
+            return tex if self.shows_last else None
         if self.sv is None:
             return None
         stops, grade = grade_of(viewport, render_options(viewport))
@@ -819,6 +847,28 @@ class RenderedView:
         self.sv.set_camera(cam)
         self.info = self.sv.encode(enc)
         return self.sv.image_texture
+
+    def _rise(self, seconds: float) -> bool:
+        """Put more of the coming renderer on the GPU, for about so long (window's thread). True when none is left to wait for."""
+        assert self._rising is not None
+        sv, key, notes = self._rising
+        try:
+            if not sv.advance(seconds):
+                return False
+        except Exception as e:  # noqa: BLE001 - out of GPU memory, a lost device: say so, don't crash
+            self._no_rising()
+            self._fail(key, f"Rendered could not start the renderer: {type(e).__name__}: {e}")
+            return True
+        self.sv, self._rising, self._last = sv, None, None
+        self.status = None
+        self._colour = ()
+        self.film_notes = notes + list(getattr(sv, "cut", ()) or ())
+        self._wants()
+        return True
+
+    def _renderer_kw(self, key) -> dict:
+        return {"textures": self.textures, "texture_budget": self.texture_budget, "ntc_settings": self.ntc_settings,
+                "room": any(_paint_in(x) is not None for x in key or ())}  # for a quick picture of the paint
 
     def _make(self, build, width: int, height: int, fits: bool = False):
         """(scene, notes, shortfall): the scene and whether the GPU has room for it. Runs on any thread.
@@ -841,7 +891,7 @@ class RenderedView:
         import threading
 
         now = time.monotonic()
-        if self.sv is not None and settle > 0:
+        if (self.sv is not None or self._rising is not None) and settle > 0:
             w = self._wait
             if w is None or not _same_key(w[0], key):
                 self._wait = (key, now)
@@ -863,9 +913,10 @@ class RenderedView:
             self.status = "Preparing Rendered view: building the scene (Esc cancels)"
 
         up = self.sv if fits else None
+        dev, kw = self.dev, self._renderer_kw(key)
 
         def run():
-            plan = None
+            plan = packed = None
             try:
                 out = self._make(build, width, height, fits=fits)
                 if up is not None and out[0] is not None:
@@ -875,9 +926,14 @@ class RenderedView:
                         logging.getLogger(__name__).warning("Rendered: painted tiles not decoded ahead: %s", e)
                 if out[2] is None and out[0] is not None and can_warm():
                     out = self._warmed(out, job, colour)
+                if out[2] is None and out[0] is not None and dev is not None and kw["textures"] != "neural" and (
+                        plan is None or plan[-1] is None) and not _quick(key):
+                    from orrunrender.slang.viewport import SlangViewport
+
+                    packed = SlangViewport.pack(out[0], dev, renderer_kw=kw)
             except Exception as e:  # noqa: BLE001 - the window says why and stays Solid
                 out = (None, [], f"Rendered could not build the scene: {type(e).__name__}: {e}")
-            res.post(self._prepared, job, key, *out, exposure, plan, kind=PREP_KIND, job=job)
+            res.post(self._prepared, job, key, *out, exposure, plan, packed, kind=PREP_KIND, job=job)
 
         threading.Thread(target=run, name="rendered-scene", daemon=True).start()
 
@@ -904,18 +960,19 @@ class RenderedView:
             if self.on_baked is not None:  # the viewport's update(): a frame to show it
                 self.on_baked()
 
-    def _prepared(self, job: int, key, sc, notes, shortfall, exposure: float = 0.0, plan=None) -> None:
+    def _prepared(self, job: int, key, sc, notes, shortfall, exposure: float = 0.0, plan=None, packed=None) -> None:
         """A scene job landed (GUI thread, through UiResults): the next frame makes its renderer."""
         if self._prep is None or self._prep["job"] != job:
             return
         self._prep = None
         self.prepared += 1
-        self._ready = (key, sc, notes, shortfall, exposure, plan)
+        self._ready = (key, sc, notes, shortfall, exposure, plan, packed)
         if self.on_baked is not None:  # the viewport's update(): a frame to pick it up
             self.on_baked()
 
-    def _adopt(self, key, sc, notes, shortfall, exposure: float = 0.0, plan=None, soon: bool = False) -> None:
-        """Make the renderer for a prepared scene (window's thread, no GPU wait), or say why not. ``soon``: a quick
+    def _adopt(self, key, sc, notes, shortfall, exposure: float = 0.0, plan=None, packed=None, soon: bool = False) -> None:
+        """Make the renderer for a prepared scene (window's thread), or say why not. One with ``packed`` goes onto the GPU a little
+        every frame (``_rise``). ``soon``: a quick
         picture may be passed over, as the fine paint follows."""
         from orrunrender.slang.viewport import SlangViewport
 
@@ -923,8 +980,7 @@ class RenderedView:
             self._fail(key, shortfall or "Rendered could not build the scene")
             return
         whole = self.film_preview and can_bake()  # the still view's film preview: film mode on a hardware GPU
-        kw = {"textures": self.textures, "texture_budget": self.texture_budget, "ntc_settings": self.ntc_settings,
-              "room": any(_paint_in(x) is not None for x in key or ())}  # for a quick picture of the paint
+        kw = self._renderer_kw(key)
         if self.sv is not None and not self._new_model and self._retiled(sc, exposure, plan, not _quick(key)):
             self.key, self.failed, self.status = key, None, None
             self.notes = notes
@@ -937,23 +993,22 @@ class RenderedView:
         if self.sv is not None:
             if whole and kw == self._film_kw:
                 film = self.sv.take_film() or film
+            if packed is not None and self.info is not None:
+                self._last = (self.sv.image_texture, self.sv.drawn_camera)
             self.sv.release()
         self.sv = None  # the old renderer's GPU memory goes before the new one's
         self._new_model = False
         self._film_kw = kw
         try:
-            self.sv = SlangViewport(sc, device=self.dev, warm=4, exposure=exposure,
-                                    view=self._want_colour[0], display=self._want_colour[1], renderer_kw=kw, film_preview=film, wait=False)
+            sv = SlangViewport(sc, device=self.dev, warm=4, exposure=exposure, view=self._want_colour[0], display=self._want_colour[1],
+                               renderer_kw=kw, film_preview=film, wait=False, packed=packed, later=True)
         except Exception as e:  # noqa: BLE001 - out of GPU memory, a lost device: say so, don't crash
             self._fail(key, f"Rendered could not start the renderer: {type(e).__name__}: {e}")
             return
-        self.key = key
-        self._colour = ()
-        self.failed = None
-        self.status = None
-        self.notes = notes
-        self.film_notes = notes + list(getattr(self.sv, "cut", ()) or ())
-        self._wants()
+        self.key, self.failed, self.notes, self.info = key, None, notes, None
+        self.status = "Preparing Rendered view: putting the shot on the graphics card (Esc cancels)"
+        self._rising = (sv, key, notes)
+        self._rise(FIRST_RISE_S if packed is not None else 3600.0)
 
     def _retiled(self, sc, exposure: float, plan=None, film: bool = True) -> bool:
         """The renderer that is up took ``sc``'s painted tiles (only the fields' surface tiles changed: a brush stroke,
@@ -984,12 +1039,11 @@ class RenderedView:
     def converging(self) -> bool:
         """More frames to draw: the still view is still converging, the film preview is still refining, or a
         changed shot waits to settle."""
-        if self._wait is not None:
+        if self._wait is not None or self._rising is not None:
             return True
-        if self.info is None:
+        if self.info is None or self.sv is None:
             return False
-        return self.info.still_n < STILL_FRAMES or (not self.info.moving and self.sv is not None
-                                                    and self.sv.film_busy())
+        return self.info.still_n < STILL_FRAMES or (not self.info.moving and self.sv.film_busy())
 
     def moving_hits(self):
         """Where each pixel's camera ray landed (xyz, a buffer row by row) while the real-time frame shows, which has no
@@ -1001,6 +1055,12 @@ class RenderedView:
     def frame_done(self, ms: float) -> None:
         if self.sv is not None:
             self.sv.frame_done(ms)
+
+
+def _camera_of(viewport, width: int, height: int) -> tuple:
+    from orrunrender.slang.viewport import view_key
+
+    return view_key(scene_camera(viewport.camera, width, height))
 
 
 def copy_camera(camera):

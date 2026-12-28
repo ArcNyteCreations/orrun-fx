@@ -77,7 +77,7 @@ def rig_mesh(points: np.ndarray, faces: np.ndarray, log=None) -> RiggedMesh:
         raise NotABody("the body is in separate pieces that do not touch; join head, body, arms and legs first")
     h = float(np.ptp(mv[:, 2]))
     if not 0.4 < h < 3.0:
-        raise NotABody(f"the body is {h:.3g} m tall; set its scale so it is in metres")
+        raise NotABody(f"the body is {h:.3g} m tall; set its scale so it is in meters")
     t = template()
     own = _template_tips()
     tips = find_tips(mv, mf)

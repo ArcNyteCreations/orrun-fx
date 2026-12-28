@@ -187,7 +187,7 @@ def _one(kind: str) -> tuple[str, dict, str]:
     for level in levels_of(s):
         f, how = measure(s, level)
         out[level] = [round(x, 5) for x in (f.wide, f.twig, *f.tint)]
-        said.append(f"{level} x{f.wide:.2f} twigs x{f.twig:.2f}, covers {100 * how['cover']:.0f} %, colour off {100 * how['colour']:.1f} %")
+        said.append(f"{level} x{f.wide:.2f} twigs x{f.twig:.2f}, covers {100 * how['cover']:.0f} %, color off {100 * how['colour']:.1f} %")
     return name_of(s), out, f"{kind}: " + "; ".join(said)
 
 

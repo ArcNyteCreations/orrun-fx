@@ -251,7 +251,7 @@ class Settings:
             raise S.RigError("rocks must be a list (at most 500)")
         for i, r in enumerate(rocks):
             if not isinstance(r, dict) or "centre" not in r or "radius" not in r:
-                raise S.RigError(f"rock {i + 1}: needs a centre and a radius")
+                raise S.RigError(f"rock {i + 1}: needs a center and a radius")
             if float(r["radius"]) <= 0:
                 raise S.RigError(f"rock {i + 1}: radius must be above 0")
         s.rocks = rocks

@@ -61,7 +61,7 @@ def _move(param, help=""):
     return HandleSpec(param, "move", (param,), help or f"Drag to move {param}")
 
 
-def _box_corners(lo="lo", hi="hi", help="Drag a face to move it; drag the centre to move the whole box", frame=None):
+def _box_corners(lo="lo", hi="hi", help="Drag a face to move it; drag the center to move the whole box", frame=None):
     return HandleSpec("box", "box", (lo, hi), help, extra={"frame": frame} if frame else {})
 
 
@@ -146,7 +146,7 @@ HANDLES: dict[str, tuple[HandleSpec, ...]] = {
         HandleSpec("translate", "move", ("translate",), "Drag to move the geometry", origin=("pivot",)),
         HandleSpec("rotate", "rotate", ("rotate",), "Drag a ring to turn about that axis",
                    origin=("pivot", "translate")),
-        HandleSpec("scale", "scale", ("scale",), "Drag a cube to scale along that axis; the centre scales evenly",
+        HandleSpec("scale", "scale", ("scale",), "Drag a cube to scale along that axis; the center scales evenly",
                    origin=("pivot", "translate")),
         _move("pivot", "Drag to move the point the geometry turns and scales about"),
     ),

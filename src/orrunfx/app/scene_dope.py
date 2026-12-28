@@ -41,7 +41,7 @@ from ..character.anim_tools import REST
 from ..character.rig_settings import limb_word
 from .names import DOPE as NAMES
 from .rig_controls import nice, token_for
-from .stage.glass import colour
+from .stage.paint import colour
 from .theme import TOKENS
 from .timeline import label_step, minor_step
 
@@ -1055,7 +1055,7 @@ class SceneDopePanel(QWidget):
         self.search.textChanged.connect(self._search)
         tools.addWidget(self.search)
         self.only_btn = QToolButton()
-        self.only_btn.setText("Only selected")
+        self.only_btn.setText("Only Show Selected")
         self.only_btn.setCheckable(True)
         self.only_btn.setObjectName("dopeOnlySelected")
         self.only_btn.setToolTip("Show the selected node's keys alone")
@@ -1082,7 +1082,7 @@ class SceneDopePanel(QWidget):
             f.setBold(True)
             from PySide6.QtGui import QFontMetrics
 
-            wdg.setMinimumWidth(QFontMetrics(f).horizontalAdvance(wdg.text().upper()) + 40)
+            wdg.setMinimumWidth(QFontMetrics(f).horizontalAdvance(wdg.text()) + 40)
             tools.addWidget(wdg)
         tools.addStretch(1)
         tools.addWidget(self.status)

@@ -1176,7 +1176,7 @@ def _check_params(node_id: str, n: dict) -> None:
             continue
         if k in _NUMBERS:
             if not _num(v):
-                raise RecipeError(f"{node_id}: {k} must be a number in metres, got {v!r}")
+                raise RecipeError(f"{node_id}: {k} must be a number in meters, got {v!r}")
             if k in _POSITIVE and v <= 0:
                 raise RecipeError(f"{node_id}: {k} must be positive, got {v!r}")
             if k in _NONNEG and v < 0:

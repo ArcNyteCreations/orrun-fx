@@ -23,7 +23,7 @@ from .option_form import OptionForm
 from .stage import dialogs as DLG
 
 FILES = "Pictures and videos (*.png *.jpg *.jpeg *.webp *.bmp *.tif *.tiff *.mp4 *.mov *.mkv *.webm);;All files (*)"
-SIDES = {"front": "Front", "right": "Side (right)", "left": "Left", "back": "Back", "top": "Top"}
+SIDES = {"front": "Front", "right": "Side (Right)", "left": "Left", "back": "Back", "top": "Top"}
 WORDS = (("left", "left"), ("right", "right"), ("back", "back|rear"), ("top", "top"), ("front", "front"), ("right", "side|profile"), ("front", "face"), ("top", "plan"))
 BODY = {  # Blender's Rigid Body words
     "shape": Option("Physics", pick("Shape", SHAPES, "compound: their own shape, hollows too. convex hull: as if wrapped tight, which is faster"), SHAPES[0], "Collisions: Shape"),
@@ -48,14 +48,14 @@ HANG = {
     "count": Option("Hang", whole("Count", 1, 100_000, (1, 40)), 8),
     "drop": Option("Hang", n("Drop", "m", 0.0, 10_000.0, (0.0, 1.0), 0.01, 3, "How far below the cable"), 0.0),
     "size": Option("Hang", n("Size", "", 0.0001, 10_000.0, (0.1, 4.0), 0.01, 3), 1.0),
-    "random_turn": Option("Hang", n("Random Turn", "deg", 0.0, 360.0, (0.0, 360.0), 1.0, 0), 0.0),
-    "uneven": Option("Hang", n("Uneven", "", 0.0, 1.0, (0.0, 1.0), 0.01, 2, "0: all the same way apart"), 0.0),
+    "random_turn": Option("Hang", n("Random Rotation", "deg", 0.0, 360.0, (0.0, 360.0), 1.0, 0), 0.0),
+    "uneven": Option("Hang", n("Randomness", "", 0.0, 1.0, (0.0, 1.0), 0.01, 2, "0: all the same way apart"), 0.0),
     "seed": Option("Hang", whole("Seed", 0, 1_000_000, (0, 100)), 0),
 }
 READY = {"hang": Option("Hang", pick("What", PN.HANG[1:], "Pick objects together with the cable to hang those instead"), PN.HANG[1])}
 
 
-class Ask(DLG.GlassDialog):
+class Ask(DLG.StageDialog):
     """A few words, the settings, and a button that says what happens."""
 
     def __init__(self, parent, title: str, words: str, options: dict, go: str, now: dict | None = None):
@@ -78,14 +78,14 @@ class Ask(DLG.GlassDialog):
         return self.form.values()
 
 
-class AskPictures(DLG.GlassDialog):
+class AskPictures(DLG.StageDialog):
     """Which picture stands on which side, and how tall what they show is."""
 
     def __init__(self, parent, files: dict[str, str], start: str = ""):
         super().__init__(parent)
         self.set_art("shading_texture")
         self.setObjectName("placingPictures")
-        self.setWindowTitle("Front and Side Pictures")
+        self.setWindowTitle("Front and Side Images")
         self._start = start
         lay = QVBoxLayout(self)
         says = QLabel("Every picture comes out the same height and stands behind the middle, turned to its view. Crop them alike: feet on the lower edge, top of the head on the upper one.")
@@ -172,7 +172,7 @@ class PlacingUI:
         """Add > Image and Add > Cable. ``action`` makes the window's actions."""
         w = self.win
         w.act_add_reference = action("Reference…", lambda: self.add_picture(), None, "shading_texture", tip="A picture, sequence or video in the scene to model against. No render shows it")
-        w.act_add_background = action("Background…", lambda: self.add_picture(background=True), None, "shading_texture", tip="The same, kept behind everything and seen from its front only")
+        w.act_add_background = action("Background Image…", lambda: self.add_picture(background=True), None, "shading_texture", tip="The same, kept behind everything and seen from its front only")
         w.act_add_sides = action("Front and Side…", lambda: self.add_sides(), None, "shading_texture", tip="Pictures of the same thing from several sides, all the same height, each turned to its view")
         w.act_add_rope, w.act_add_cable, w.act_add_chain = (
             action(k.capitalize(), partial(self._add_cable, k), None, "outliner_data_curve",
@@ -184,7 +184,7 @@ class PlacingUI:
         """Drop and Settle, Drop Copies and Hang on Cable, for the Object menu."""
         return (action("Drop and Settle…", lambda: self.settle(), None, "rigid_body", tip="The picked objects fall, knock into each other and come to rest where they land"),
                 action("Drop Copies…", lambda: self.drop_copies(), None, "rigid_body", tip="Makes a pile: copies of the picked objects fall onto the one picked last"),
-                action("Hang on Cable…", lambda: self.hang(), None, "outliner_data_curve", tip="Hangs the picked objects, or bulbs, flags or washing, along a picked cable"))
+                action("Attach Cable…", lambda: self.hang(), None, "outliner_data_curve", tip="Hangs the picked objects, or bulbs, flags or washing, along a picked cable"))
 
     def _ask(self, key: str, dialog: Ask) -> dict | None:
         self.dialog = dialog

@@ -80,22 +80,22 @@ def _through_thin(s: dict, base: Value, ior: Value, share: Value) -> Value:
 
 
 # -- lobes ------------------------------------------------------------------------------------------------------------------------
-@look_node("look_surface", "Surface", {
-    "colour": colour("Colour"), "metallic": _unit("Metallic"), "roughness": _unit("Roughness", 0.5), "ior": _ior(),
-    "opacity": _unit("Opacity", 1.0), "normal": _normal(),
-    "diffuse_roughness": _unit("Matt roughness", help="Chalk and clay: flatter shading"),
+@look_node("look_surface", "Principled BSDF", {
+    "colour": colour("Base Color"), "metallic": _unit("Metallic"), "roughness": _unit("Roughness", 0.5), "ior": _ior(),
+    "opacity": _unit("Alpha", 1.0), "normal": _normal(),
+    "diffuse_roughness": _unit("Diffuse Roughness", help="Chalk and clay: flatter shading"),
     "subsurface": _unit("Subsurface", help="How much light goes under the surface and out again"),
-    "subsurface_radius": colour("Subsurface radius", (1.0, 0.2, 0.1), help="How far red, green and blue light go, times the scale"),
-    "subsurface_scale": num("Subsurface scale", 0.05, 0.0, soft=(0.0, 0.2), unit="m"),
-    "specular": _unit("Specular", 0.5), "specular_tint": colour("Specular tint", (1.0, 1.0, 1.0)),
+    "subsurface_radius": colour("Subsurface Radius", (1.0, 0.2, 0.1), help="How far red, green and blue light go, times the scale"),
+    "subsurface_scale": num("Subsurface Scale", 0.05, 0.0, soft=(0.0, 0.2), unit="m"),
+    "specular": _unit("Specular", 0.5), "specular_tint": colour("Specular Tint", (1.0, 1.0, 1.0)),
     "anisotropy": _unit("Anisotropy", help="Brushed metal: the highlight stretches across the grain"), "tangent": free("vector"),
     "transmission": _unit("Transmission", help="1 is glass"),
-    "coat": _unit("Coat"), "coat_roughness": _unit("Coat roughness", 0.03), "coat_ior": _ior(), "coat_tint": colour("Coat tint", (1.0, 1.0, 1.0)),
-    "sheen": _unit("Sheen", help="Dust and velvet"), "sheen_roughness": _unit("Sheen roughness", 0.5), "sheen_tint": colour("Sheen tint", (1.0, 1.0, 1.0)),
-    "glow_colour": colour("Glow colour", (1.0, 1.0, 1.0)), "glow": num("Glow", 0.0, 0.0, soft=(0.0, 10.0)),
-    "film_thickness": num("Film thickness", 0.0, 0.0, 1e5, (0.0, 1000.0), 1.0, 1, "nm", help="A thin film on it, as on a soap bubble"),
+    "coat": _unit("Coat"), "coat_roughness": _unit("Coat Roughness", 0.03), "coat_ior": _ior(), "coat_tint": colour("Coat Tint", (1.0, 1.0, 1.0)),
+    "sheen": _unit("Sheen", help="Dust and velvet"), "sheen_roughness": _unit("Sheen Roughness", 0.5), "sheen_tint": colour("Sheen Tint", (1.0, 1.0, 1.0)),
+    "glow_colour": colour("Emission Color", (1.0, 1.0, 1.0)), "glow": num("Emission Strength", 0.0, 0.0, soft=(0.0, 10.0)),
+    "film_thickness": num("Film Thickness", 0.0, 0.0, 1e5, (0.0, 1000.0), 1.0, 1, "nm", help="A thin film on it, as on a soap bubble"),
     "film_ior": num("Film IOR", 1.33, 1.0, 1000.0, (1.0, 2.5))},
-    {"thin": (ParamSpec("Thin wall", toggle=True, help="A pane or a bubble: light goes straight through it"), False)}, summary="{colour}, roughness {roughness}")  # fmt: skip
+    {"thin": (ParamSpec("Thin Wall", toggle=True, help="A pane or a bubble: light goes straight through it"), False)}, summary="{colour}, roughness {roughness}")  # fmt: skip
 def _surface(I, S, p, ctx):
     """One surface that can be matt, metal, glass, skin, lacquer or cloth. Every setting takes a wire."""
     film = S["film_thickness"]
@@ -145,15 +145,15 @@ def tangent(n: Value, uv: bool = False) -> Value:
 LOBES = ("matt", "glossy", "glass", "refraction", "metal", "translucent", "transparent", "sheen", "subsurface", "toon", "toon_glossy", "glow", "holdout")
 
 
-@look_node("look_lobe", "Lobe", {
-    "colour": colour("Colour"), "roughness": _unit("Roughness", 0.5, help="Of matt, glossy, glass, metal and sheen"), "ior": _ior(),
+@look_node("look_lobe", "BSDF", {
+    "colour": colour("Color"), "roughness": _unit("Roughness", 0.5, help="Of matt, glossy, glass, metal and sheen"), "ior": _ior(),
     "anisotropy": _unit("Anisotropy"), "tangent": free("vector"), "normal": _normal(),
-    "edge": colour("Edge tint", (1.0, 1.0, 1.0), help="Metal: its colour near the edge"),
+    "edge": colour("Edge Tint", (1.0, 1.0, 1.0), help="Metal: its color near the edge"),
     "strength": num("Strength", 1.0, 0.0, soft=(0.0, 20.0), help="Of the glow"),
     "radius": colour("Radius", (1.0, 0.2, 0.1), help="Subsurface: how far red, green and blue go, times the scale"),
     "scale": num("Scale", 0.05, 0.0, soft=(0.0, 0.2), unit="m"),
     "size": _unit("Size", 0.5, help="Toon: how wide the lit part is"), "smooth": _unit("Smooth", 0.0, help="Toon: how soft its rim is")},
-    {"kind": (choice("Kind", LOBES), "matt")}, summary="{kind}")  # fmt: skip
+    {"kind": (choice("Type", LOBES), "matt")}, summary="{kind}")  # fmt: skip
 def _lobe(I, S, p, ctx):
     """One plain way to answer light: matt, a mirror, glass, light through a leaf, cloth, a cartoon step, glow, or a hole in the
     picture. Mix them into a surface of your own."""
@@ -187,18 +187,18 @@ def _lobe(I, S, p, ctx):
     return L.Shader([L.Lobe(w, {"base": WHITE(), "roughness": S["size"], "coat_rough": S["smooth"], "n": n}, k)])
 
 
-@look_node("look_mix", "Mix Looks", {"factor": num("Factor", 0.5, 0.0, 1.0, help="0 is A, 1 is B")},
+@look_node("look_mix", "Mix Shader", {"factor": num("Factor", 0.5, 0.0, 1.0, help="0 is A, 1 is B")},
            {"mode": (choice("Mode", ("mix", "add"), help="add: all the light of both"), "mix")}, shaders=("a", "b"), summary="{mode} {factor}")  # fmt: skip
 def _mix(I, S, p, ctx):
     """Two looks in one, by a factor that can be a texture, an edge or an angle; or both added."""
     return L.add(I["a"], I["b"]) if p["mode"] == "add" else L.mix(I["a"], I["b"], S["factor"])
 
 
-@look_node("look_volume", "Filling", {
-    "density": num("Density", 1.0, 0.0, soft=(0.0, 20.0), unit="1/m"), "colour": colour("Colour", (0.5, 0.5, 0.5), help="How much of the light it scatters"),
-    "absorb": colour("Passes", (0.0, 0.0, 0.0), help="The colour of the light that is left when it only absorbs"),
-    "anisotropy": num("Forward", 0.0, -0.99, 0.99, (-0.9, 0.9), help="Above 0 light keeps its way, as in smoke; below 0 it turns back"),
-    "glow_colour": colour("Glow colour", (1.0, 1.0, 1.0)), "glow": num("Glow", 0.0, 0.0, soft=(0.0, 10.0))}, summary="Density {density}")  # fmt: skip
+@look_node("look_volume", "Principled Volume", {
+    "density": num("Density", 1.0, 0.0, soft=(0.0, 20.0), unit="1/m"), "colour": colour("Color", (0.5, 0.5, 0.5), help="How much of the light it scatters"),
+    "absorb": colour("Absorption Color", (0.0, 0.0, 0.0), help="The color of the light that is left when it only absorbs"),
+    "anisotropy": num("Anisotropy", 0.0, -0.99, 0.99, (-0.9, 0.9), help="Above 0 light keeps its way, as in smoke; below 0 it turns back"),
+    "glow_colour": colour("Emission Color", (1.0, 1.0, 1.0)), "glow": num("Emission Strength", 0.0, 0.0, soft=(0.0, 10.0))}, summary="Density {density}")  # fmt: skip
 def _volume(I, S, p, ctx):
     """What fills gas or a closed shape: smoke, murky water, glowing mist. Alone it shows no surface; mix it with a glass surface
     for a jar of it. Every input takes a wire, worked out at each voxel."""
@@ -206,7 +206,7 @@ def _volume(I, S, p, ctx):
                             "glow": S["glow_colour"] * S["glow"]})  # fmt: skip
 
 
-@look_node("look_pass", "Extra Pass", {"value": free("any")}, {"name": (ParamSpec("Pass", text=True, max_len=40, help="The layer's name in the EXR"), "mask")},
+@look_node("look_pass", "AOV Output", {"value": free("any")}, {"name": (ParamSpec("Name", text=True, max_len=40, help="The layer's name in the EXR"), "mask")},
            shaders=("shader",), summary="{name}")  # fmt: skip
 def _pass(I, S, p, ctx):
     """Writes a value into a layer of its own in the final EXR: a mask, a height, an id. The look itself stays as it is."""
@@ -246,9 +246,9 @@ def bumped(h: Value, strength: Value, distance: Value, n: Value) -> Value:
 
 
 @value_node("look_bump", "Bump", {
-    "height": free("number"), "strength": num("Strength", 1.0, 0.0, soft=(0.0, 1.0)), "distance": num("Height", 0.01, soft=(0.0, 0.1), unit="m"),
+    "height": free("number"), "strength": num("Strength", 1.0, 0.0, soft=(0.0, 1.0)), "distance": num("Distance", 0.01, soft=(0.0, 0.1), unit="m"),
     "normal_map": free("colour"), "normal": _normal()},
-    {"map_space": (choice("Map space", ("tangent", "object", "world")), "tangent")}, outs=("normal",), category="material", summary="Strength {strength}")  # fmt: skip
+    {"map_space": (choice("Map Space", ("tangent", "object", "world")), "tangent")}, outs=("normal",), category="material", summary="Strength {strength}")  # fmt: skip
 def _bump(S, p, ctx):
     """Small relief without geometry: a normal bent by a height, or by a normal map's colours."""
     n = S["normal"]
@@ -264,9 +264,9 @@ def _bump(S, p, ctx):
 
 
 @value_node("look_displace", "Displacement", {
-    "height": num("Height", 0.0), "vector": free("vector"), "middle": num("Middle", 0.5, help="The height that stays where it is"),
+    "height": num("Height", 0.0), "vector": free("vector"), "middle": num("Midlevel", 0.5, help="The height that stays where it is"),
     "scale": num("Scale", 0.1, soft=(0.0, 1.0), unit="m"), "normal": _normal()},
-    {"space": (choice("Vector in", ("tangent", "object", "world"), help="tangent: along the surface, out of it, and across"), "tangent")},
+    {"space": (choice("Space", ("tangent", "object", "world"), help="tangent: along the surface, out of it, and across"), "tangent")},
     outs=("move",), category="material", summary="Scale {scale}")  # fmt: skip
 def _displace(S, p, ctx):
     """How far a surface moves: out along its normal by a height, or by a vector. Wire it into Material Output."""
@@ -319,7 +319,7 @@ def _from_camera(v: Value, kind: str) -> Value:
     return (out + seen("cam_place", 3, (0.0, -1.0, 0.0)) if kind == "point" else out).as_("vector")
 
 
-@value_node("look_place", "Coordinates", outs=("generated", "object", "uv", "normal", "camera", "window", "reflection"), category="material",
+@value_node("look_place", "Texture Coordinate", outs=("generated", "object", "uv", "normal", "camera", "window", "reflection"), category="material",
             summary="Places to read textures at")  # fmt: skip
 def _place(S, p, ctx):
     """Where a texture can be read: 0 to 1 across the object, in its own space, by its UVs, by the camera, by the picture, or in the
@@ -334,8 +334,8 @@ def _place(S, p, ctx):
             (n * (2.0 * f("dot", n, v)) - v).as_("vector"))  # fmt: skip
 
 
-@value_node("look_space", "Change Space", {"vector": place()}, {
-    "kind": (choice("Kind", ("point", "vector", "normal")), "vector"), "from": (choice("From", ("world", "object", "camera")), "world"),
+@value_node("look_space", "Vector Transform", {"vector": place()}, {
+    "kind": (choice("Type", ("point", "vector", "normal")), "vector"), "from": (choice("From", ("world", "object", "camera")), "world"),
     "to": (choice("To", ("world", "object", "camera")), "object")}, category="material", summary="{from} to {to}")  # fmt: skip
 def _space(S, p, ctx):
     """A place or a direction in another space: the world's, the object's or the camera's."""
@@ -347,14 +347,14 @@ def _space(S, p, ctx):
     return f("normalize", v) if k == "normal" else v
 
 
-@value_node("look_camera", "Camera View", outs=("vector", "depth", "distance"), category="material", summary="How far from the camera")
+@value_node("look_camera", "Camera Data", outs=("vector", "depth", "distance"), category="material", summary="How far from the camera")
 def _camera_view(S, p, ctx):
     """How far the surface is from the camera, straight and along its axis, and which way it lies. For fog, focus and distance fades."""
     c = _camera(P(), "point")
     return f("normalize", c), c.z, f("length", c)
 
 
-@value_node("look_face", "Surface Info", outs=("view", "true_normal", "tangent", "parametric", "back", "pointiness", "island"), category="material",
+@value_node("look_face", "Geometry", outs=("view", "true_normal", "tangent", "parametric", "back", "pointiness", "island"), category="material",
             summary="View, back, pointiness, island")  # fmt: skip
 def _face(S, p, ctx):
     """What the surface knows where a ray meets it: the way to the eye, its flat normal, whether this is its back, how pointed it is
@@ -363,13 +363,13 @@ def _face(S, p, ctx):
             seen("sh_island", 1, 0.0))  # fmt: skip
 
 
-@value_node("look_object", "Object Info", outs=("place", "colour", "index", "random"), category="material", summary="The object's place, colour, random number")
+@value_node("look_object", "Object Info", outs=("place", "colour", "index", "random"), category="material", summary="The object's place, color, random number")
 def _object(S, p, ctx):
     """About the object as a whole: where it stands, its colour, its number, and a random number so that no two look the same."""
     return seen("obj_place", 3, 0.0, "vector"), seen("obj_colour", 3, 1.0, "colour"), seen("obj_index", 1, 0.0, "integer"), seen("obj_random", 1, 0.5)
 
 
-@value_node("look_path", "Ray Info", outs=("camera", "shadow", "diffuse", "glossy", "sharp", "transmission", "volume", "length", "depth", "diffuse_depth",
+@value_node("look_path", "Light Path", outs=("camera", "shadow", "diffuse", "glossy", "sharp", "transmission", "volume", "length", "depth", "diffuse_depth",
                                            "glossy_depth", "transmission_depth", "passed"), category="material", summary="What kind of ray sees it")  # fmt: skip
 def _path(S, p, ctx):
     """What kind of ray meets the surface: the camera's, a shadow's, one from a matt or shiny surface. For tricks such as a light
@@ -379,7 +379,7 @@ def _path(S, p, ctx):
 
 
 @value_node("look_edge", "Wireframe", {"size": num("Width", 0.01, 0.0, soft=(0.0, 0.05), unit="m", help="In pixels when that is on")},
-            {"pixels": (ParamSpec("In pixels", toggle=True), False)}, category="material", summary="Width {size}")  # fmt: skip
+            {"pixels": (ParamSpec("Pixel Size", toggle=True), False)}, category="material", summary="Width {size}")  # fmt: skip
 def _edge(S, p, ctx):
     """1 near the edges of the triangles, 0 inside them."""
     d = seen("sh_edge", 1, 1e30)
@@ -387,7 +387,7 @@ def _edge(S, p, ctx):
     return V.where(d < (w * seen("sh_step", 1, 1e-3) if p["pixels"] else w), 1.0, 0.0)
 
 
-@value_node("look_fresnel", "Edge Fade", {"ior": num("IOR", 1.45, 1.0, 1000.0, (1.0, 2.5)), "blend": _unit("Blend", 0.5), "normal": _normal()},
+@value_node("look_fresnel", "Fresnel", {"ior": num("IOR", 1.45, 1.0, 1000.0, (1.0, 2.5)), "blend": _unit("Blend", 0.5), "normal": _normal()},
             outs=("fresnel", "layer", "facing"), category="material", summary="Stronger at the edge")  # fmt: skip
 def _fresnel(S, p, ctx):
     """More at the edge than straight on: by the real law of reflection for an IOR, or by a simple blend."""
@@ -396,8 +396,8 @@ def _fresnel(S, p, ctx):
     return O.fresnel(c, S["ior"], back), layer, facing
 
 
-@value_node("look_ao", "Corners", {"distance": num("Distance", 1.0, 0.0, soft=(0.0, 2.0), unit="m"), "normal": _normal(), "colour": colour("Colour", (1.0, 1.0, 1.0))},
-            {"samples": (ParamSpec("Rays", "", 1, 64, 1, 32, 1, 0, integer=True), 8), "inside": (ParamSpec("Inside", toggle=True, help="How thin it is"), False)},
+@value_node("look_ao", "Ambient Occlusion", {"distance": num("Distance", 1.0, 0.0, soft=(0.0, 2.0), unit="m"), "normal": _normal(), "colour": colour("Color", (1.0, 1.0, 1.0))},
+            {"samples": (ParamSpec("Samples", "", 1, 64, 1, 32, 1, 0, integer=True), 8), "inside": (ParamSpec("Inside", toggle=True, help="How thin it is"), False)},
             outs=("open", "colour"), category="material", summary="Within {distance}")  # fmt: skip
 def _ao(S, p, ctx):
     """How open a place is: 1 in the open, 0 deep in a corner. For dirt in crevices; Inside finds thin parts."""
@@ -405,8 +405,8 @@ def _ao(S, p, ctx):
     return a, S["colour"] * a
 
 
-@value_node("look_bevel", "Round Edges", {"radius": num("Radius", 0.01, 0.0, soft=(0.0, 0.1), unit="m"), "normal": _normal()},
-            {"samples": (ParamSpec("Rays", "", 2, 16, 2, 16, 1, 0, integer=True), 4)}, outs=("normal", "edge"), category="material",
+@value_node("look_bevel", "Bevel", {"radius": num("Radius", 0.01, 0.0, soft=(0.0, 0.1), unit="m"), "normal": _normal()},
+            {"samples": (ParamSpec("Samples", "", 2, 16, 2, 16, 1, 0, integer=True), 4)}, outs=("normal", "edge"), category="material",
             summary="Radius {radius}")  # fmt: skip
 def _bevel(S, p, ctx):
     """A normal that rounds off sharp edges without geometry, and how near an edge is: worn paint, soft corners."""
@@ -414,7 +414,7 @@ def _bevel(S, p, ctx):
     return n, O.clamp(1.0 - f("dot", n, S["normal"])) * 4.0
 
 
-@value_node("look_ray", "Ray", {"from": place(), "direction": free("vector", N), "length": num("Length", 1.0, 0.0, soft=(0.0, 10.0), unit="m")},
+@value_node("look_ray", "Raycast Shader", {"from": place(), "direction": free("vector", N), "length": num("Length", 1.0, 0.0, soft=(0.0, 10.0), unit="m")},
             outs=("hit", "distance", "position", "normal"), category="material", summary="Up to {length}")  # fmt: skip
 def _ray(S, p, ctx):
     """Sends a ray from the surface and says what it meets: whether, how far, where, and which way that faces."""
@@ -424,10 +424,10 @@ def _ray(S, p, ctx):
     return hit.as_("yes/no"), d, (S["from"] + f("normalize", S["direction"]) * d).as_("vector"), vec(r[0], r[1], r[2]).as_("vector")
 
 
-@value_node("look_light", "Light Here", {
-    "normal": _normal(), "roughness": _unit("Roughness", 0.5), "light": whole("Lamp", -1, -1, 1000, (-1, 10), help="-1 is all lamps together, 0 the first"),
+@value_node("look_light", "Shader to RGB", {
+    "normal": _normal(), "roughness": _unit("Roughness", 0.5), "light": whole("Light", -1, -1, 1000, (-1, 10), help="-1 is all lamps together, 0 the first"),
     "softness": _unit("Softness", 0.0, help="0: hard shadows, 1: as soft as the lamp's size makes them")},
-    {"kind": (choice("Kind", ("matt", "glossy")), "matt")}, outs=("light", "shadow", "brightness"), category="material", summary="{kind} light as a colour")  # fmt: skip
+    {"kind": (choice("Type", ("matt", "glossy")), "matt")}, outs=("light", "shadow", "brightness"), category="material", summary="{kind} light as a color")  # fmt: skip
 def _light(S, p, ctx):
     """The light of the scene's lamps on this surface as a colour you can change: put it through a ramp and into a glow for cartoon
     and drawn looks. It is clean of noise, and sees lamps and the sun, not light from other surfaces."""
@@ -436,7 +436,7 @@ def _light(S, p, ctx):
     return c, r[3], to(c, 1)
 
 
-@value_node("look_lamp", "Lamp Info", {"light": whole("Lamp", 0, 0, 1000, (0, 10))}, outs=("colour", "place", "direction", "distance"), category="material",
+@value_node("look_lamp", "Light Info", {"light": whole("Light", 0, 0, 1000, (0, 10))}, outs=("colour", "place", "direction", "distance"), category="material",
             summary="Lamp {light}")  # fmt: skip
 def _lamp(S, p, ctx):
     """One lamp of the scene: its colour, where it is, which way it lies from here and how far."""

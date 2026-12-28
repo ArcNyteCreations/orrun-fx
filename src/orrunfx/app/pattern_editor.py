@@ -1138,7 +1138,7 @@ class PatternEditor(QWidget):
 
 
 def _canvas_colour():
-    """node.canvas as a QColor (it may carry alpha: the Stage drawers frost the shot behind it)."""
-    from .stage.glass import colour
+    """node.canvas as a QColor."""
+    from .stage.paint import colour
 
     return colour(TOKENS["node.canvas"])

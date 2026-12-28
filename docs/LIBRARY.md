@@ -16,7 +16,7 @@ smart materials), the free materials of Poly Haven and ambientCG, skies, node as
   you pick.
 - **Models** has furniture, household things, tools, food, lights, castle parts and more, all CC0, at their real size. The first time one is
   used it is downloaded, at the size of pictures you pick (1k, 2k or 4k for close-ups). It lands as a **Model** node with handles to move and
-  turn it, its size, tint and detail, and for an animal its motion, speed and start. Wire it into Scatter Things for many. A scene
+  turn it, its size, tint and detail, and for an animal its motion, speed and start. Wire it into Scatter Objects for many. A scene
   keeps the model's name; on a computer that lacks it, the node says so, and **Get missing models** in the
   Library (or `library_fetch`) downloads every model the scene needs. A damaged download is fetched again.
 - **Save**: Save > Selected Objects takes the picked objects or nodes, what feeds them and the files they read. This

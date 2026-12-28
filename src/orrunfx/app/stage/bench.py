@@ -7,7 +7,7 @@ The rules (owner 2026-12-20, bible section 2):
 
 - A panel frame may pin to ONE window edge, right or bottom. Never two edges, never tiled splits.
 - The shot keeps at least 60 % of the window (right pin about 38 % wide, bottom pin about 36 % high). The camera
-  re-frames the subject in what is left; nothing is cropped (the shot still runs under the glass).
+  re-frames the subject in what is left; nothing is cropped (the shot still runs under the panels).
 - A bottom pin starts right of the verb rail, so the rail is never cut.
 - Nothing pins below 1600 px window width: there the frame floats as the old drawers did.
 - The right sidebar (stage/sidebar.py) is not a pin: it is always there beside the frame, and each verb remembers which
@@ -30,7 +30,7 @@ PIN_MIN_W = 1600  # below this window width nothing pins (bible: at 1366 x 768 t
 SHOT_FLOOR = 0.60  # the shot's least share of the window with a frame pinned
 PIN_DEFAULT = {"right": 0.38, "bottom": 0.36}  # the frame's share of the window width (right) or height (bottom)
 PIN_LEAST = {"right": 0.22, "bottom": 0.22}  # dragging the frame's grip stops here
-GAP = 8  # px of shot between the frame and the window edge, and between the frame and the shot's own glass
+GAP = 8  # px of shot between the frame and the window edge, and between the frame and the shot's own panels
 DIVIDER = 1  # px hairline between two groups inside a frame
 TAB_H = 32  # the tab row at the top of each group (one 32 px target per tab)
 
@@ -52,7 +52,7 @@ def clamp_share(edge: str, share: float, width: int, height: int) -> float:
 
 @dataclass(frozen=True)
 class PinLayout:
-    frame: QRect  # the one glass frame
+    frame: QRect  # the one frame
     shot: QRect  # what the shot keeps: the Ls, floating cards and the camera framing all live in here
     groups: tuple[QRect, ...]  # each group's body (below its tab row)
     tabs: tuple[QRect, ...]  # each group's tab row

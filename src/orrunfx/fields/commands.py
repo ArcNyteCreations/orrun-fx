@@ -658,7 +658,7 @@ class FieldGestureCommands:
         from .model import FieldError
 
         if isinstance(distance, bool) or not isinstance(distance, (int, float)) or not abs(distance) <= 100:
-            raise _err("distance must be a number of metres, at most 100 either way")
+            raise _err("distance must be a number of meters, at most 100 either way")
         try:
             shape, values, face = GS.pull(self._gesture_field(node, frame), self.scene.graph,
                                           *self._ray(origin, direction), float(distance))
@@ -800,7 +800,7 @@ class FieldGestureCommands:
                                      (inset_width, "inset_width", False, 1.0)):
             ok = isinstance(v, (int, float)) and not isinstance(v, bool) and (0 <= v if zero_ok else 0 < v) and v <= hi
             if not ok:
-                raise _err(f"{name} must be a number of metres, {'0' if zero_ok else 'above 0'} to {hi}")
+                raise _err(f"{name} must be a number of meters, {'0' if zero_ok else 'above 0'} to {hi}")
         if not isinstance(points, list):
             raise _err("points must be a list of [x, y, z] world points")
         try:
@@ -978,7 +978,7 @@ class FieldGestureCommands:
         from .model import FieldError
 
         if isinstance(radius, bool) or not isinstance(radius, (int, float)):
-            raise _err("radius must be a number of metres")
+            raise _err("radius must be a number of meters")
         try:
             ed = GS.edge_bevel(self._gesture_field(node, frame), *self._ray(origin, direction), float(radius), mode)
         except FieldError as e:

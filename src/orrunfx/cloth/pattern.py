@@ -838,7 +838,7 @@ def parse_point(ref: str) -> tuple[str, float, float] | None:
     try:
         u, v = (float(t) for t in rest.split(","))
     except ValueError:
-        raise ValueError(f"a point inside a panel is 'panel@u,v' in metres, e.g. 'front@0.12,0.30', not {ref!r}") from None
+        raise ValueError(f"a point inside a panel is 'panel@u,v' in meters, e.g. 'front@0.12,0.30', not {ref!r}") from None
     if not name:
         raise ValueError(f"{ref!r} names no panel")
     return name, u, v

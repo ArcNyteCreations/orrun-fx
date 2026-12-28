@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Shapes smoke and fire come out of that are not a plain ball or box: a cylinder, a field model, the painted parts of a
-My Map, a layer under any of these' surfaces, and the trails of things that fly.
+Paint Map, a layer under any of these' surfaces, and the trails of things that fly.
 
 Each is one array of floats the emission kernels read (``shape_sdf`` in gas.slang):
 
@@ -78,12 +78,12 @@ def _own_map(scene, s):
 
     nodes = (scene.graph or {}).get("nodes") or {}
     if s.model not in nodes or not nodes[s.model]["type"].startswith("own_map"):
-        raise ValueError(f"gas source {s.name!r}: no My Map node {s.model!r} (set Model to one)")
+        raise ValueError(f"gas source {s.name!r}: no Paint Map node {s.model!r} (set Model to one)")
     return G.Graph(scene.graph).evaluate(s.model, {}, 0.0, float(scene.settings.fps))["map"]
 
 
 def _painted(scene, s) -> Field:
-    """Where a My Map is painted (a value of a half or more), as a slab: the map lies in the world, ``center`` and
+    """Where a Paint Map is painted (a value of a half or more), as a slab: the map lies in the world, ``center`` and
     ``size`` say which part of it and how high the slab is. A ``skin`` keeps the rim alone: mist along a shore."""
     from scipy.ndimage import distance_transform_edt
 
@@ -129,7 +129,7 @@ def of_source(scene, s) -> Field | None:
 
 
 def painted_box(scene, s, height: float) -> tuple[np.ndarray, np.ndarray]:
-    """The box round what a My Map has painted, half a metre high from ``height`` on (higher over a wide one)."""
+    """The box round what a Paint Map has painted, half a metre high from ``height`` on (higher over a wide one)."""
     pts, wide = [], 0.0
     for k in _own_map(scene, s).data.get("marks") or []:
         if k.get("off") or k.get("erase"):

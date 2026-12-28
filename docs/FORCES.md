@@ -7,7 +7,7 @@ It is an object like any other: move and turn it with its handles, keyframe its 
 A force points along its own Z, drawn as an arrow in the viewport; it never shows in a render.
 
 In the network it is a **Force** node wired into a **Force Solver**; particles in a simulation zone take the same Force
-nodes through **Feel Forces** (there a force that rides on a box stands where its own position says). In code: `create_force`, `list_force_presets`, then `set_param` and `set_keyframe`.
+nodes through **Force Fields** (there a force that rides on a box stands where its own position says). In code: `create_force`, `list_force_presets`, then `set_param` and `set_keyframe`.
 
 | Setting | What it does |
 |---|---|
@@ -48,7 +48,7 @@ Each solver drags towards it with the drag it already has:
 | Hair | Each fibre's own air drag |
 | Sand, snow, mud | Drag on grains (Schiller and Naumann) that lie loose; the inside of a heap is sheltered |
 | Water | Spray in the air is blown; the body of water only turns with Stir. On open sea and rivers this goes for the full water round things, not for the drawn sea or a river's height map |
-| Plants | Moving air only: trunks bend, branches sway, leaves flutter (docs/PLANTS.md "Wind"). Needs a Wind in Plants node, which *Move in the wind* adds |
+| Plants | Moving air only: trunks bend, branches sway, leaves flutter (docs/PLANTS.md "Wind"). Needs a Plant Wind node, which *Move in the wind* adds |
 | Smoke and fire | The gas is brought to the wind's speed in about a tenth of a second, then flows round walls by itself |
 
 Things inside simulated smoke feel the smoke's own air, which already carries the wind, so nothing is pushed twice. A

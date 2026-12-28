@@ -1741,7 +1741,7 @@ def groom_stroke(node: str, points: list, brush: str | None = None, radius: floa
     below 0), density (thins), puff (lifts off the skin), clump (gathers locks; below 0 loosens) or smooth
     (evens out neighbouring fibre shapes); radius (m) and strength default to the node's
     brush settings; invert flips the strength (the viewport's Ctrl: shorten, thin back, unclump). One undo
-    step. A Curve Brush node takes strokes too, with its own brushes (hook, pinch, grow, slide, add...), and so does Feather
+    step. A Groom Curves node takes strokes too, with its own brushes (hook, pinch, grow, slide, add...), and so does Feather
     Paint: there brush is the name of a feather type, or none to clear feathers away (as invert does).
 
     [group: hair; changes the scene (undoable)]
@@ -1749,14 +1749,14 @@ def groom_stroke(node: str, points: list, brush: str | None = None, radius: floa
 
 def groom_clear(node: str) -> dict:
     """
-    Remove every stroke from a Groom Strokes, Curve Brush or Feather Paint node (one undo step).
+    Remove every stroke from a Groom Strokes, Groom Curves or Feather Paint node (one undo step).
 
     [group: hair; changes the scene (undoable)]
     """
 
 def export_hair(node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
     """
-    Write a node's fibres (Groom Fibres, Fibre Solver...) to USD for Cycles: round fibres as BasisCurves
+    Write a node's fibres (Groom Hair, Fiber Solver...) to USD for Cycles: round fibres as BasisCurves
     with melanin per curve (Principled Hair), feathers and scales as ribbon meshes. path ends in .usda (or
     .usdc with usd-core). A still groom writes one frame; give start and end (frames) to write a simulated
     one as time samples. Render it with orrunfx-blender.
@@ -2048,7 +2048,7 @@ def pour_from_model(node: str, material: str = 'sand', use: str = 'inflow', name
 def smoke_from_model(node: str, effect: str = 'smoke', name: str = '', skin: float = 0.0, height: float = 0.0) -> dict:
     """
     Smoke, fire, mist or an explosion out of a field model (the graph node of a field shape, sculpt or imported mesh),
-    where it stands, or out of the painted parts of a My Map, as mist off a drawn shore. effect: smoke, fire,
+    where it stands, or out of the painted parts of a Paint Map, as mist off a drawn shore. effect: smoke, fire,
     mist or explosion. skin [m] keeps to a layer under the surface (of a map: to its rim), 0 uses all of it; height [m] is how high a map
     lies. Makes a Gas Domain when the scene has none. Every setting stays on the Gas Source it makes.
 
@@ -4704,7 +4704,7 @@ def paint_fill_image(node: str, image: str, mapping: str = 'triplanar', channels
     [group: paint; changes the scene (undoable)]
     """
 
-def paint_text(node: str, text: str, origin: list, u: list, v: list, color: list | None = None, size_px: int = 128, font: str = 'Rajdhani', channel: str = 'albedo', value: float = 1.0) -> dict:
+def paint_text(node: str, text: str, origin: list, u: list, v: list, color: list | None = None, size_px: int = 128, font: str = 'Inter', channel: str = 'albedo', value: float = 1.0) -> dict:
     """
     Words laid on the surface as a decal (labels, serial numbers): drawn by Qt into an image whose
     bottom-left corner sits at ``origin`` with its width and height along the vectors ``u`` and ``v``
@@ -5677,7 +5677,7 @@ def terrain_preview(path: str, layer: str = 'plan', node: str | None = None, siz
 def terrain_build(size: float = 512.0, cell: float = 2.0, center: list | None = None, node: str | None = None, channels: bool = True, fine: float = 0.0, at: list | None = None, follow_camera: bool = False, follow_view: bool = False) -> dict:
     """
     Bake a size x size metre tile of the terrain round center (x, y) into a field model with bricks of
-    ``cell`` metres (the Build panel's Tile size and Far detail), and display it. Makes a Terrain To Field Model
+    ``cell`` metres (the Build panel's Tile size and Far detail), and display it. Makes a Terrain to Field Model
     node named terrain_build fed by the terrain, or updates it. ``fine`` (metres, 0: off) builds the ground down to that
     cell round ``at`` (x, y; default the centre), with loose rocks of the land's own stone, or with ``follow_camera`` along the shot camera's whole way (a Follow
     Camera node, which then keeps up with the camera by itself); ``follow_view`` builds it where the app's view stops too.
@@ -5786,7 +5786,7 @@ def life_add(what: str, on: str | None = None, density: float = 1.0, size: float
 
 def scatter_edit(node: str, action: str, points: list | None = None, ids: list | None = None, size: float = 2.0, strength: float = 1.0, soft: float = 0.5, scale: float | None = None, turn: float | None = None, thing: int | None = None, layer: str = '') -> dict:
     """
-    Change scattered things by hand, on a Scatter Things, Scatter Plants or Plant Community node. ``action``: "paint" puts more
+    Change scattered things by hand, on a Scatter Objects, Scatter Plants or Plant Community node. ``action``: "paint" puts more
     things down along ``points`` [[x, y], ...] within ``size`` metres (``strength`` 1: as dense as the rest); "erase" takes them
     away there; "put" stands one thing at points[0] (``thing``: which one, from 0); "move" takes the thing ``ids``[0] to points[0];
     "change" makes ``ids`` ``scale`` times as large, turned by ``turn`` degrees, or another ``thing``; "remove" takes ``ids`` away;
@@ -5806,7 +5806,7 @@ def plant_set(node: str, settings: dict) -> dict:
 
 def plant_shape(node: str, action: str, points: list | None = None, size: float = 0.3, shoots: float | None = None) -> dict:
     """
-    Shape one tree or shrub by hand. ``node``: its Plant node, or any node after it up to Grow Plant. ``action``: "branch" grows one
+    Shape one tree or shrub by hand. ``node``: its Plant node, or any node after it up to Generate Plant. ``action``: "branch" grows one
     along ``points`` ([[x, y, z], ...] in the plant's own metres, its foot at 0; from the wood out); "cut" takes away what is
     within ``size`` metres of the points; "clear" undoes all shaping by hand. ``shoots``: side shoots of drawn branches, 0 bare .. 1.
     A cut takes branches drawn before it, not those drawn after.
@@ -5816,7 +5816,7 @@ def plant_shape(node: str, action: str, points: list | None = None, size: float 
 
 def plants_wind(node: str = '', speed: float | None = None, way: float | None = None) -> dict:
     """
-    Let plants move in the wind. ``node``: what grows them (Grow Plant, Scatter Plants, Plant Community), or a Plant node before it;
+    Let plants move in the wind. ``node``: what grows them (Generate Plant, Scatter Plants, Plant Community), or a Plant node before it;
     empty: all plants shown. ``speed`` m/s and ``way`` (degrees from +x it blows to) are the plants' own wind, on top of the scene's
     forces that move air, which they feel too; without a speed it is 5, or 0 when the scene has such a force.
 
@@ -5872,7 +5872,7 @@ def village_lists() -> dict:
 def village_add(people: str = 'human', count: int = 120, size: str | None = None, work: dict | None = None, settings: dict | None = None, on: str | None = None, middle: list | None = None, age: float = 0.0, cause: str = 'time', style: str | None = None, seed: int = 1, name: str | None = None) -> dict:
     """
     Build a village, town or city on the ground, as nodes you can go on editing. ``people``, ``count`` and ``work`` ({"farming": 1,
-    "mining": 0.5}) say who lives there; ``settings``: more of Village People (wealth, evenness, leader, threat, faith). ``size``: follows
+    "mining": 0.5}) say who lives there; ``settings``: more of Village Population (wealth, evenness, leader, threat, faith). ``size``: follows
     from the count when left out. ``on``: the node with the terrain or surface; with neither in the scene it stands on flat ground.
     ``middle``: [x, y], or a good spot is found. ``age``: 0 new to 1 a ruin, by ``cause`` (time, fire, attack). ``style``: one of
     village_lists' styles instead of the people's own. Returns the nodes, and what was built and why.
@@ -5882,7 +5882,7 @@ def village_add(people: str = 'human', count: int = 120, size: str | None = None
 
 def village_set(node: str, settings: dict) -> dict:
     """
-    Change who lives in a village and see it built anew: any setting of Village People by name, such as {"count": 300, "threat":
+    Change who lives in a village and see it built anew: any setting of Village Population by name, such as {"count": 300, "threat":
     0.8, "mining": 1}. Buildings you pinned or changed stay as you made them. ``node``: any node of the village.
 
     [group: villages; changes the scene (undoable)]

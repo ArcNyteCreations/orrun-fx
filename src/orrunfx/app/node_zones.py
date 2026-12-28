@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Zones in the Graph (node networks N4, core/zones.py).
+"""Zones in the Node Editor (node networks N4, core/zones.py).
 
 A zone is drawn as one tinted region behind its start, the nodes it runs and its end, with a header line that
 says what it does and how its last cook went: ``FOR EACH PIECE · 384 runs · 0.9 ms each · the nodes inside run
@@ -68,12 +68,12 @@ def is_zone_wire(edge: dict, nodes: dict) -> bool:
 
 def title(z: dict, begin: dict | None = None) -> str:
     if z["kind"] == "foreach":
-        return f"FOR EACH {str(z['over']).upper()}"
+        return f"For Each {str(z['over']).capitalize()}"
     if z["kind"] == "repeat":
         n = (begin or {}).get("params", {}).get("iterations")
-        return "REPEAT" if n is None else f"REPEAT ×{n}"
+        return "Repeat" if n is None else f"Repeat ×{n}"
     p = (begin or {}).get("params", {})
-    return "SIMULATION" + (f" · from frame {p['start']}" if "start" in p else "")
+    return "Simulation" + (f" · from frame {p['start']}" if "start" in p else "")
 
 
 def rect(z: dict, items: dict) -> QRectF | None:

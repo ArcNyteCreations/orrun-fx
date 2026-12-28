@@ -40,7 +40,7 @@ def test_import_bakes_tiles_and_reads_the_mesh(tmp_path, cache, glb):
     p_top = np.array([[x, y, 0.1] for x in np.linspace(-0.08, 0.08, 9) for y in np.linspace(-0.08, 0.08, 9)])
     c = st.sample("colour", p_top, np.tile([0.0, 0.0, 1.0], (len(p_top), 1)))
     near = [np.min(np.abs(c - np.asarray(k)).sum(1)) for k in CHECK]
-    assert max(near) < 30, "both checker colours show on the top face"
+    assert max(near) < 30, "both checker colors show on the top face"
 
 
 def test_import_cache_and_errors(tmp_path, cache, monkeypatch):

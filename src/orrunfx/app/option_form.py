@@ -1,39 +1,49 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A tray of settings from a table: the render settings past the first page (core/render_options.py) and the view settings of a
-camera (core/view_options.py). Rows, the white bar on a changed value and the right-click menu are the Lens's own
-(lens_trays.PropRow), a tab for each group, and a filter that looks through all of them."""
+"""Settings from a table: the Render page (core/render_options.py), the view settings of a camera (core/view_options.py), the
+story and the placing questions. A box for each group, as in Blender's properties, one scroll through all of them, and a filter
+that leaves only what matches. Rows, the bar on a changed value and the right-click menu are the Lens's own (lens_trays.PropRow)."""
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QSizePolicy, QStackedWidget, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QScrollArea, QVBoxLayout, QWidget
 
+from ..core.render_options import ending
 from ..scene.object_props import PropDef
+from . import slider_field
 from .lens_trays import PropRow
+from .widgets import PropPanel
+
+FAR = 500  # whole numbers with a longer usual range (samples, pixels) are typed: a slider would jump over most of them
+LABEL = 156  # px: a longer name is cut and shown whole on hover
 
 
 def prop_of(key: str, option) -> PropDef:
     s = option.spec
     kind = "text" if s.text else "bool" if s.toggle else "enum" if s.choices else "int" if s.integer else "float"
-    label = f"{s.label} ({s.unit})" if s.unit else s.label
-    return PropDef(key, label, option.group, option.group, kind, option.default, option.blender, help=s.help, lo=s.min, hi=s.max,
-                   options=tuple(s.choices), decimals=s.decimals, step=s.step, most=s.max_len)
+    usual = slider_field.usual_range(s) if kind in ("int", "float") else None
+    if usual and kind == "int" and usual[1] - usual[0] > FAR:
+        usual = None
+    return PropDef(key, s.label, option.group, option.group, kind, option.default, option.blender, help=s.help, lo=s.min, hi=s.max,
+                   unit=s.unit, options=tuple(s.choices), decimals=s.decimals, step=s.step, most=s.max_len, names=option.names,
+                   off=option.off, usual=usual)
 
 
 class OptionForm(QWidget):
-    """``options``: {key: Option}. ``on_set(key, value)`` runs on every change; :meth:`values` holds them all."""
+    """``options``: {key: Option}. ``on_set(key, value)`` runs on every change; :meth:`values` holds them all. ``shut``: groups
+    that start closed."""
 
-    def __init__(self, options: dict, values: dict, on_set: Callable[[str, object], None] | None = None, name: str = "optionForm"):
+    def __init__(self, options: dict, values: dict, on_set: Callable[[str, object], None] | None = None, name: str = "optionForm",
+                 shut: Iterable[str] = ()):
         super().__init__()
         self.setObjectName(name)
         self.options, self.on_set = options, on_set
         self.defaults = {k: o.default for k, o in options.items()}
         self._values = {**self.defaults, **{k: v for k, v in values.items() if k in options}}
         self.rows: dict[str, PropRow] = {}
-        self.lays: dict[str, QVBoxLayout] = {}
-        self.tabs: dict[str, QPushButton] = {}
+        self.boxes: dict[str, PropPanel] = {}
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.filter = QLineEdit()
@@ -42,65 +52,38 @@ class OptionForm(QWidget):
         self.filter.setClearButtonEnabled(True)
         self.filter.textChanged.connect(self._filtered)
         lay.addWidget(self.filter)
-        bar = QGridLayout()
-        bar.setSpacing(2)
-        lay.addLayout(bar)
-        self.pages = QStackedWidget()
-        self.pages.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
-        lay.addWidget(self.pages, 1)
-        self.groups = tuple(dict.fromkeys(o.group for o in options.values()))
-        for i, g in enumerate(self.groups):
-            page = QWidget()
-            pl = QVBoxLayout(page)
-            pl.setContentsMargins(0, 4, 0, 0)
-            pl.setSpacing(4)
-            self.lays[g] = pl
-            area = QScrollArea()  # a long group scrolls in a short panel
-            area.setWidgetResizable(True)
-            area.setFrameShape(QScrollArea.Shape.NoFrame)
-            area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-            area.setWidget(page)
-            self.pages.addWidget(area)
-            b = QPushButton(g)
-            b.setObjectName("optionTab")
-            b.setCheckable(True)
-            b.clicked.connect(lambda _=False, g=g: self.show_group(g))
-            across = 3 if max(map(len, self.groups)) > 10 else 4
-            bar.addWidget(b, i // across, i % across)
-            self.tabs[g] = b
-        self.label_width = {g: max(QLabel(prop_of(k, o).label).sizeHint().width() for k, o in options.items() if o.group == g) + 4 for g in self.groups}
-        for k in options:
-            self._row(k)
-        for pl in self.lays.values():
-            pl.addStretch(1)
+        page = QWidget()
+        self.page_lay = QVBoxLayout(page)
+        self.page_lay.setContentsMargins(0, 0, 0, 0)
+        self.page_lay.setSpacing(2)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QScrollArea.Shape.NoFrame)
+        area.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        area.setWidget(page)
+        lay.addWidget(area, 1)
+        shut = set(shut)
+        for g in dict.fromkeys(o.group for o in options.values()):
+            self.boxes[g] = box = PropPanel(g, g not in shut)
+            self.page_lay.addWidget(box)
+        self.page_lay.addStretch(1)
+        self._was_open: dict[str, bool] | None = None  # the boxes that were open before the filter
+        for k, o in options.items():
+            row = self.rows[k] = PropRow(prop_of(k, o), self._values[k], self._values[k] != o.default, "render", self._set)
+            tip = o.spec.help or o.spec.label
+            row.setToolTip(f"{tip}\nBlender: {o.blender}" if o.blender else tip)
+            self.boxes[o.group].body_layout.addWidget(row)
+        wide = min(LABEL, max((r.label.sizeHint().width() for r in self.rows.values()), default=0))
+        for r in self.rows.values():  # the fields of every box line up
+            r.label.setFixedWidth(wide)
+            r.label.setVisible(r.p.kind != "bool")  # a check box has the whole row for its name
         foot = QHBoxLayout()
         self.count = QLabel()
         self.count.setObjectName("faint")
         foot.addStretch(1)
         foot.addWidget(self.count)
         lay.addLayout(foot)
-        self._counted()
-        if self.groups:
-            self.show_group(self.groups[0])
-
-    def _row(self, key: str) -> None:
-        o = self.options[key]
-        v = self._values[key]
-        row = PropRow(prop_of(key, o), v, v != o.default, "render", self._set)
-        row.setToolTip(o.spec.help or o.spec.label + (f"\nBlender: {o.blender}" if o.blender else ""))
-        row.label.setMinimumWidth(self.label_width[o.group])  # the fields of a tab line up
-        lay = self.lays[o.group]
-        old = self.rows.get(key)
-        if old is None:
-            lay.addWidget(row)
-        else:
-            i = lay.indexOf(old)
-            lay.takeAt(i)
-            row.setVisible(not old.isHidden())
-            lay.insertWidget(i, row)
-            old.hide()
-            old.deleteLater()
-        self.rows[key] = row
+        self._shown()
 
     def _set(self, key: str, value) -> None:
         o = self.options[key]
@@ -109,46 +92,61 @@ class OptionForm(QWidget):
         if self._values[key] == value:
             return
         self._values[key] = value
-        row = self.rows[key]
-        if reset or (value != o.default) != row.changed:
-            self._row(key)
-        self._counted()
+        if reset:
+            self.rows[key].show_value(value, False)
+        else:
+            self.rows[key].mark(value != o.default)
+        self._shown()
         if self.on_set is not None:
             self.on_set(key, value)
 
-    def _counted(self) -> None:
+    def _shown(self) -> None:
+        """The count of changed settings, and which rows their switch turns off."""
+        for k, row in self.rows.items():
+            o = self.options[k]
+            row.editor.setEnabled(self._on(o))
+            row.label.setEnabled(self._on(o))
+            row.setVisible(self._shows(k))
+        for g, box in self.boxes.items():
+            box.setVisible(any(self._shows(k) for k, o in self.options.items() if o.group == g))
         n = sum(self._values[k] != self.defaults[k] for k in self.options)
         self.count.setText(f"{n} changed" if n else "All defaults")
 
-    def show_group(self, group: str) -> None:
-        self.pages.setCurrentIndex(self.groups.index(group))
-        for g, b in self.tabs.items():
-            b.setChecked(g == group)
+    def _on(self, o) -> bool:
+        return not o.needs or o.needs not in self._values or bool(self._values[o.needs]) and self._on(self.options[o.needs])
+
+    def _shows(self, key: str) -> bool:
+        """Whether a setting has a row now: it matches what is typed in the filter, and is about the kind of file written."""
+        text, files = self.filter.text().strip().lower(), getattr(self.options[key], "files", ())
+        return (not text or text in self.rows[key].words()) and (not files or ending(str(self._values.get("output", ""))) in files)
 
     def _filtered(self, text: str) -> None:
         text = text.strip().lower()
-        hits = dict.fromkeys(self.groups, 0)
+        if text and self._was_open is None:
+            self._was_open = {g: b.is_open for g, b in self.boxes.items()}
+        hits = dict.fromkeys(self.boxes, False)
         for k, row in self.rows.items():
-            show = not text or text in row.words()
+            show = self._shows(k)
             row.setVisible(show)
-            hits[self.options[k].group] += show
-        for g, b in self.tabs.items():
-            b.setEnabled(hits[g] > 0)
-        now = self.groups[self.pages.currentIndex()]
-        if text and not hits[now] and any(hits.values()):
-            self.show_group(next(g for g in self.groups if hits[g]))
+            hits[self.options[k].group] |= show
+        for g, box in self.boxes.items():
+            box.setVisible(hits[g])
+            if text or self._was_open is not None:
+                box.toggle.setChecked(bool(text) or (self._was_open or {}).get(g, True))
+        if not text:
+            self._was_open = None
 
     def values(self) -> dict:
         return dict(self._values)
 
     def load(self, values: dict) -> None:
-        """Show other values (an undo, a loaded scene, Revert)."""
+        """Show other values (an undo, a loaded scene)."""
         new = {**self.defaults, **{k: v for k, v in values.items() if k in self.options}}
-        for k in self.options:
-            if new[k] != self._values[k]:
-                self._values[k] = new[k]
-                self._row(k)
-        self._counted()
+        for k, v in new.items():
+            if v != self._values[k] or v != self.rows[k].said:
+                self._values[k] = v
+                self.rows[k].show_value(v, v != self.defaults[k])
+        self._shown()
 
 
 __all__ = ["OptionForm", "prop_of"]

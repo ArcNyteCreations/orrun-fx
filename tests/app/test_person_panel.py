@@ -65,8 +65,8 @@ def item(box, name):
 
 def test_with_nobody_the_page_asks_who_to_make(empty):
     p = empty.person_panel
-    assert p.isVisible() and p.name is None and p.make_btn.text() == "Add person"
-    assert "Add person" in p.note.text() and not any(p.tabs.isTabEnabled(i) for i in range(1, 5))
+    assert p.isVisible() and p.name is None and p.make_btn.text() == "Add Person"
+    assert "Add Person" in p.note.text() and not any(p.tabs.isTabEnabled(i) for i in range(1, 5))
     p.new_name.setText("")
     assert not p.make_btn.isEnabled() and "name" in p.make_btn.toolTip()
 
@@ -309,18 +309,16 @@ def test_every_tab_lies_inside_the_sidebar(empty):
 
 
 def test_a_wide_font_squeezes_the_tabs_instead_of_pushing_one_out(empty, app, monkeypatch):
-    from orrunfx.app import person_panel as PP
-
-    caps = PP.caps_font
-
-    def wide(font):  # Windows without the app's own font: 332 px of words in a 244 px sidebar
-        f = caps(font)
-        f.setStretch(170)
-        return f
-
-    monkeypatch.setattr(PP, "caps_font", wide)
     tabs = empty.person_panel.tabs
     bar, before = tabs.tabBar(), tabs.width()
+    own = type(bar).font
+
+    def wide(bar):  # Windows without the app's own font: 332 px of words in a 244 px sidebar
+        f = own(bar)
+        f.setStretch(200)
+        return f
+
+    monkeypatch.setattr(type(bar), "font", wide, raising=False)
     for i in range(bar.count()):
         bar.setTabText(i, bar.tabText(i))  # lays the bar out again
     app.processEvents()

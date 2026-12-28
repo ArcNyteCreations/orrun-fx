@@ -15,7 +15,7 @@ from .params import ParamSpec
 
 GEO = Socket("geometry", "geometry")
 _WHERE = VN.free("yes/no")
-_ON = {"on": (VN.choice("On", CLASSES, help="point, vertex (a face's corner), prim (a face or curve), or detail: one value for all of it"), "point")}
+_ON = {"on": (VN.choice("Domain", CLASSES, help="point, vertex (a face's corner), prim (a face or curve), or detail: one value for all of it"), "point")}
 NAME = ParamSpec("Name", text=True, max_len=60, help="The attribute's name: Cd, pscale, v, or your own")
 
 
@@ -61,7 +61,7 @@ def geo_node(name: str, label: str, sockets: dict | None = None, options: dict |
 NAMES: list[str] = []
 
 
-@geo_node("value_store", "Set Attribute", {"value": VN.free("any"), "where": _WHERE},
+@geo_node("value_store", "Store Named Attribute", {"value": VN.free("any"), "where": _WHERE},
           {"name": (NAME, "Cd"), **_ON, "number": (VN.vec3("Value", help="Used when nothing is wired in").spec, (1.0, 1.0, 1.0))},
           texts=("name",), summary="{name} on each {on}", copies=True)  # fmt: skip
 def _store(G, S, p, ctx):
@@ -77,8 +77,8 @@ def _set_position(G, S, p, ctx):
     return U.store(G["geometry"], "point", {"P": S["position"] + S["offset"]}, S["where"], ctx)
 
 
-@geo_node("value_group", "Group by Value", {"where": _WHERE}, {"name": (ParamSpec("Group", text=True, max_len=60, help="The group's name"), "picked"),
-                                                              "on": (VN.choice("On", ("point", "vertex", "prim")), "point")},
+@geo_node("value_group", "Group by Attribute", {"where": _WHERE}, {"name": (ParamSpec("Group Name", text=True, max_len=60, help="The group's name"), "picked"),
+                                                              "on": (VN.choice("Domain", ("point", "vertex", "prim")), "point")},
           texts=("name",), summary="{name}: each {on} that fits", copies=True)  # fmt: skip
 def _group(G, S, p, ctx):
     """A group of the points or faces where a value is yes. Every node that takes a group can use it: delete, move, colour."""

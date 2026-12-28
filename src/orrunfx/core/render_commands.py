@@ -25,8 +25,7 @@ FLOAT_LIMITS = {"noise_threshold": (0.0, 1.0), "time_limit": (0.0, 7 * 24 * 3600
                 "clamp_indirect": (0.0, 1.0e6), "glare": (0.0, 1.0), "glare_size": (0.0, 0.5),
                 "glare_angle": (-360.0, 360.0)}
 # orrunrender.ocio.VIEWS / DISPLAYS (tests/core/test_render_colour.py keeps them equal; no renderer import here)
-RENDER_VIEWS = ("AgX", "Standard", "ACES 2.0", "Raw")
-RENDER_DISPLAYS = ("sRGB", "Display P3")
+RENDER_VIEWS, RENDER_DISPLAYS = RO.VIEWS, RO.DISPLAYS
 
 
 def check_render_settings(r) -> None:

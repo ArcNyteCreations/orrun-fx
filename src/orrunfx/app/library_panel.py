@@ -50,7 +50,7 @@ from ..library.commands import MODELS, SKIES, uses_in
 from ..library.files import size_text
 from ..library.props import bytes_of
 from . import icons
-from .glass_tokens import qcolor
+from .stage.paint import colour as qcolor
 from .theme import TOKENS
 from .ui_results import UiResults
 from .stage import dialogs as DLG
@@ -58,7 +58,7 @@ from .stage import dialogs as DLG
 MIME = "application/x-orrunfx-library"  # a library ref, dragged out of the panel
 ICONS = {"object": "object_data", "model": "outliner_ob_mesh", "material": "shading_texture", "lighting": "radiobut_on",
          "sky": "shading_rendered", "effect": "particles", "terrain": "mesh_grid", "plant": "outliner_data_curve", "building": "mesh_cube", "scene": "scene_data", "node": "nodetree"}
-VIEWS = (("All", ""), ("Favourites", "favourites"), ("Recent", "recent"), ("My library", "mine"))
+VIEWS = (("All", ""), ("Favorites", "favourites"), ("Recent", "recent"), ("My Library", "mine"))
 WEB = 60  # free materials listed for one search
 SIZES = (84, 200)  # tile width in px, smallest and largest
 KEPT = 600  # pictures kept in memory
@@ -130,7 +130,7 @@ class Tile(QStyledItemDelegate):
         hover = bool(option.state & QStyle.StateFlag.State_MouseOver)
         p.save()
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        p.fillRect(pic, qcolor(str(TOKENS["glass.bed"])))
+        p.fillRect(pic, qcolor(str(TOKENS["bg.panel"])))
         px = self.panel.picture(r)
         if px is not None:
             s = px.size().scaled(pic.size(), Qt.AspectRatioMode.KeepAspectRatioByExpanding)
@@ -150,7 +150,7 @@ class Tile(QStyledItemDelegate):
         word = "Look only" if r["look_only"] else "Not installed" if r["kind"] == "sky" and not r["here"] else ""
         if word:
             tag = QRect(pic.left(), pic.bottom() - 17, fm.horizontalAdvance(word) + 10, 18)
-            p.fillRect(tag, qcolor(str(TOKENS["glass.plate"])))
+            p.fillRect(tag, qcolor(str(TOKENS["bg.panel"])))
             p.setPen(QColor(TOKENS["state.warning"]))
             p.drawText(tag, Qt.AlignmentFlag.AlignCenter, word)
         if picked or hover:
@@ -165,7 +165,7 @@ class Tile(QStyledItemDelegate):
         p.restore()
 
 
-class SaveDialog(DLG.GlassDialog):
+class SaveDialog(DLG.StageDialog):
     """Name, words and licence of something about to be saved."""
 
     def __init__(self, parent, what: str, name: str = "", now: dict | None = None):
@@ -186,9 +186,9 @@ class SaveDialog(DLG.GlassDialog):
         self.licence.setCurrentText(now.get("licence", ""))
         self.source = QLineEdit(now.get("source", "") if now.get("source") != "My library" else "")
         self.source.setPlaceholderText("Who made it, or a link")
-        self.look = QCheckBox("Look reference only: never placed or shared")
+        self.look = QCheckBox("Reference Only")
         self.look.setChecked(bool(now.get("look_only")))
-        for label, w in (("Name", self.name), ("Tags", self.tags), ("About", self.about), ("Licence", self.licence),
+        for label, w in (("Name", self.name), ("Tags", self.tags), ("About", self.about), ("License", self.licence),
                          ("Source", self.source), ("", self.look)):
             f.addRow(label, w)
         self.same = QLabel("")
@@ -263,7 +263,7 @@ class LibraryPanel(QWidget):
         self.words.setObjectName("libraryWords")
         self.words.setPlaceholderText("Search: rusty metal, sunset, fire…")
         self.words.setClearButtonEnabled(True)
-        self.words.setAccessibleName("Search the library")
+        self.words.setAccessibleName("Search the Library")
         top.addWidget(self.words, 1)
         self.library_save_btn = _tool("librarySaveBtn", "Save…", "Save something from this scene, or a file, to the library")
         self.library_save_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
@@ -291,7 +291,7 @@ class LibraryPanel(QWidget):
         self.rows = Rows(self)
         self.grid = QListView()
         self.grid.setObjectName("libraryGrid")
-        self.grid.setAccessibleName("Library items")
+        self.grid.setAccessibleName("Library Items")
         self.grid.setViewMode(QListView.ViewMode.IconMode)
         self.grid.setResizeMode(QListView.ResizeMode.Adjust)
         self.grid.setMovement(QListView.Movement.Static)
@@ -335,8 +335,8 @@ class LibraryPanel(QWidget):
         self.res.setObjectName("libraryRes")
         self.res.addItems(["1k", "2k", "4k", "8k"])
         self.res.setCurrentText("2k")
-        self.res.setAccessibleName("Texture size")
-        self.library_like_btn = _tool("libraryLike", "Favourite", "Keep it under Favourites", self.like)
+        self.res.setAccessibleName("Texture Size")
+        self.library_like_btn = _tool("libraryLike", "Favorite", "Keep it under Favorites", self.like)
         self.library_like_btn.setCheckable(True)
         row.addWidget(self.library_add_btn)
         row.addWidget(self.version)
@@ -374,7 +374,7 @@ class LibraryPanel(QWidget):
         self.size_slider.setValue(self.tile)
         self.size_slider.setFixedWidth(80)
         self.size_slider.setToolTip("Picture size")
-        self.size_slider.setAccessibleName("Picture size")
+        self.size_slider.setAccessibleName("Picture Size")
         self.size_slider.valueChanged.connect(self._sized)
         foot.addWidget(self.size_slider)
         lay.addLayout(foot)
@@ -578,7 +578,7 @@ class LibraryPanel(QWidget):
         self.card.setVisible(r is not None)
         if r is None:
             return
-        lines = [r["about"], " · ".join(x for x in (SRC.KINDS[r["kind"]][0], r["source"], r["licence"] or "no licence noted") if x)]
+        lines = [r["about"], " · ".join(x for x in (SRC.KINDS[r["kind"]][0], r["source"], r["licence"] or "no license noted") if x)]
         if r["tags"]:
             lines.append("Tags: " + ", ".join(r["tags"][:10]))
         self.version.clear()
@@ -642,7 +642,7 @@ class LibraryPanel(QWidget):
         a.setEnabled(self.library_add_btn.isEnabled())
         if r["kind"] == "scene" and r["saved"]:
             m.addAction("Add to This Scene", lambda: self.place(r["ref"], [0.0, 0.0, 0.0]))
-        m.addAction("Remove From Favourites" if r["ref"] in self.liked else "Favourite", self.like)
+        m.addAction("Remove from Favorites" if r["ref"] in self.liked else "Favorite", self.like)
         if r["saved"]:
             mine = r["writable"]
             m.addSeparator()

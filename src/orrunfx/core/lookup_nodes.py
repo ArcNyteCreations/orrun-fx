@@ -22,7 +22,7 @@ from .values import Matrix, Value
 TARGET = Socket("target", "geometry")
 _ANY = free("any")
 _GROUP = whole("Group", 0, help="Only elements with the same number go together")
-_ON = choice("On", ("point", "vertex", "prim"), help="point, vertex (a face's corner) or prim (a face or curve)")
+_ON = choice("Domain", ("point", "vertex", "prim"), help="point, vertex (a face's corner) or prim (a face or curve)")
 
 
 def outs(*names) -> tuple[Socket, ...]:
@@ -72,10 +72,10 @@ def _target(G, ctx) -> There:
     return There(G["target"], ctx)
 
 
-@geo_node("near_element", "Nearest Element", {"position": place()}, {"on": (_ON, "point")}, geos=(TARGET,), outs=outs("index", "distance"),
+@geo_node("near_element", "Sample Nearest", {"position": place()}, {"on": (_ON, "point")}, geos=(TARGET,), outs=outs("index", "distance"),
           category="value", summary="The nearest {on} of another geometry")  # fmt: skip
 def _near_element(G, S, p, ctx):
-    """The number of the nearest point, corner or face of another geometry, and how far it is. Value at Number reads things there."""
+    """The number of the nearest point, corner or face of another geometry, and how far it is. Sample Index reads things there."""
     there = _target(G, ctx)
 
     def ask(here):
@@ -101,7 +101,7 @@ def _near_element(G, S, p, ctx):
     return (V.host(1, lambda h: h.once(one, lambda: ask(h))[0], "integer"), V.host(1, lambda h: h.once(one, lambda: ask(h))[1]))
 
 
-@value_node("near_neighbour", "Nearest Neighbour", {"position": place(), "group": _GROUP}, outs=("index", "found"), summary="The nearest other one")
+@value_node("near_neighbour", "Index of Nearest", {"position": place(), "group": _GROUP}, outs=("index", "found"), summary="The nearest other one")
 def _near_neighbour(S, p, ctx):
     """The number of the nearest other element of the same geometry."""
 
@@ -113,9 +113,9 @@ def _near_neighbour(S, p, ctx):
     return (V.host(1, lambda h: h.once(one, lambda: ask(h))[0], "integer"), V.host(1, lambda h: h.once(one, lambda: ask(h))[1], "yes/no"))
 
 
-@geo_node("near_surface", "Nearest on Shape", {"value": _ANY, "position": place(), "group": _GROUP,
-                                               "own_group": whole("Own group", 0, help="Which group of the target each element looks at")},
-          {"to": (choice("To", ("faces", "edges", "points"), help="What it looks for the nearest place on"), "faces")}, geos=(TARGET,),
+@geo_node("near_surface", "Geometry Proximity", {"value": _ANY, "position": place(), "group": _GROUP,
+                                               "own_group": whole("Sample Group ID", 0, help="Which group of the target each element looks at")},
+          {"to": (choice("Target Element", ("faces", "edges", "points"), help="What it looks for the nearest place on"), "faces")}, geos=(TARGET,),
           outs=outs("value", "position", "normal", "distance", "inside", "found"), category="value", summary="The nearest place on the {to}")  # fmt: skip
 def _near_surface(G, S, p, ctx):
     """The nearest place on another geometry: where it is, how far, which way the surface faces there, whether we are inside
@@ -195,9 +195,9 @@ def _which_edge(P: np.ndarray, e: np.ndarray, at: np.ndarray) -> tuple[np.ndarra
     return ix[row, j], s[row, j]
 
 
-@geo_node("near_ray", "Ray Hit", {"value": _ANY, "position": place(), "direction": vec3("Direction", (0.0, 0.0, -1.0)),
+@geo_node("near_ray", "Raycast", {"value": _ANY, "position": place(), "direction": vec3("Direction", (0.0, 0.0, -1.0)),
                                   "length": VN.num("Length", 100.0, 0.0, soft=(0.0, 100.0), unit="m")},
-          {"read": (choice("Read", ("mixed", "nearest"), help="mixed: the value between the face's corners; nearest: the nearest corner's"), "mixed")},
+          {"read": (choice("Interpolation", ("mixed", "nearest"), help="mixed: the value between the face's corners; nearest: the nearest corner's"), "mixed")},
           geos=(TARGET,), outs=outs("hit", "position", "normal", "distance", "value"), category="value", summary="What a ray from each one hits")  # fmt: skip
 def _near_ray(G, S, p, ctx):
     """Sends a ray from each element and says what it hits first: drop things onto the ground, cast shadows, project."""
@@ -226,8 +226,8 @@ def _near_ray(G, S, p, ctx):
             V.host(1, lambda h: got(h)[3]), across(v, value))  # fmt: skip
 
 
-@geo_node("near_uv", "Value at UV", {"value": _ANY, "uv": vec3("Place", help="The place on the flat map to read, u and v")},
-          {"map": (ParamSpec("UV map", text=True, max_len=60, help="The attribute that holds the target's flat map"), "uv")}, geos=(TARGET,),
+@geo_node("near_uv", "Sample UV Surface", {"value": _ANY, "uv": vec3("Sample UV", help="The place on the flat map to read, u and v")},
+          {"map": (ParamSpec("UV Map", text=True, max_len=60, help="The attribute that holds the target's flat map"), "uv")}, geos=(TARGET,),
           outs=outs("value", "found"), category="value", summary="Read where {map} is a given place")  # fmt: skip
 def _near_uv(G, S, p, ctx):
     """Finds the place of a surface from its flat map (UV) and reads any value there: stick things onto a moving surface."""
@@ -255,8 +255,8 @@ def _near_uv(G, S, p, ctx):
     return (across(v, lambda r: V.host(r.size, lambda h: there.blend(r, *got(h)), r.kind)), V.host(1, lambda h: got(h)[0] >= 0, "yes/no"))
 
 
-@geo_node("near_index", "Value at Number", {"value": _ANY, "index": whole("Number", 0, help="Which element, from 0")},
-          {"on": (choice("On", CLASSES), "point"), "clamp": (ParamSpec("Keep in range", toggle=True, help="Off: a number that isn't there gives 0"), False)},
+@geo_node("near_index", "Sample Index", {"value": _ANY, "index": whole("Index", 0, help="Which element, from 0")},
+          {"on": (choice("Domain", CLASSES), "point"), "clamp": (ParamSpec("Clamp", toggle=True, help="Off: a number that isn't there gives 0"), False)},
           geos=(TARGET,), outs=outs("value"), category="value", wanted=False, summary="Read at one {on}")  # fmt: skip
 def _near_index(G, S, p, ctx):
     """Any value at the point, corner or face with a given number: of the target, or of the same geometry when no target is wired."""
@@ -278,14 +278,14 @@ def _near_index(G, S, p, ctx):
     return across(v, value)
 
 
-@value_node("near_on", "Work Out On", {"value": _ANY}, {"on": (choice("On", CLASSES), "prim")}, summary="Worked out on each {on} first")
+@value_node("near_on", "Evaluate on Domain", {"value": _ANY}, {"on": (choice("Domain", CLASSES), "prim")}, summary="Worked out on each {on} first")
 def _near_on(S, p, ctx):
     """Works a value out on faces, corners or points first and then carries it over, so every corner of a face gets one number."""
     v = S["value"] if S["value"] is not None else V.attr("P", 3, "vector")
     return across(v, lambda r: V.host(r.size, lambda h: U.carried(h.g, h.on(p["on"]).read(r)[0], p["on"], h.cls), r.kind))
 
 
-@value_node("near_blur", "Blur", {"value": free("any"), "times": whole("Times", 1, 0, 100_000, (0, 50)), "weight": VN.num("Weight", 1.0, 0.0,
+@value_node("near_blur", "Blur Attribute", {"value": free("any"), "times": whole("Iterations", 1, 0, 100_000, (0, 50)), "weight": VN.num("Weight", 1.0, 0.0,
             help="How much each one takes from its neighbours")}, summary="Mixed with its neighbours")  # fmt: skip
 def _near_blur(S, p, ctx):
     """Mixes a value with its neighbours along the edges, again and again: smooths positions, colours, masks."""
@@ -305,7 +305,7 @@ def _near_blur(S, p, ctx):
     return across(v, value)
 
 
-@value_node("near_accumulate", "Running Total", {"value": free("any", lambda: V.lit(1.0)), "group": _GROUP}, outs=("leading", "trailing", "total"),
+@value_node("near_accumulate", "Accumulate Field", {"value": free("any", lambda: V.lit(1.0)), "group": _GROUP}, outs=("leading", "trailing", "total"),
             summary="The sum so far, one after another")  # fmt: skip
 def _near_accumulate(S, p, ctx):
     """Adds a value up from element to element: with this one (leading), without it (trailing), and the total of its group. A matrix
@@ -336,7 +336,7 @@ def _near_accumulate(S, p, ctx):
     return part(0), part(1), part(2)
 
 
-@value_node("near_statistics", "Group Statistics", {"value": free("any", lambda: V.attr("P", 3, "vector")), "group": _GROUP},
+@value_node("near_statistics", "Attribute Statistic", {"value": free("any", lambda: V.attr("P", 3, "vector")), "group": _GROUP},
             outs=("mean", "median", "least", "most", "deviation", "variance"), summary="Mean, middle, least, most and spread")  # fmt: skip
 def _near_statistics(S, p, ctx):
     """The mean, the middle one, the least, the most and the spread of a value over everything, or over each group."""
@@ -348,9 +348,9 @@ def _near_statistics(S, p, ctx):
                  for k in ("mean", "median", "least", "most", "deviation", "variance"))  # fmt: skip
 
 
-@value_node("near_cluster", "Clusters", {"position": place(), "distance": VN.num("Distance", 0.05, 0.0, soft=(0.0, 1.0), unit="m"), "group": _GROUP,
+@value_node("near_cluster", "Cluster by Distance", {"position": place(), "distance": VN.num("Distance", 0.05, 0.0, soft=(0.0, 1.0), unit="m"), "group": _GROUP,
                                          "where": free("yes/no")},
-            {"how": (choice("Grow", ("round one", "along a chain"), help="round one: all within reach of the first; along a chain: also those near them"), "round one")},
+            {"how": (choice("Mode", ("round one", "along a chain"), help="round one: all within reach of the first; along a chain: also those near them"), "round one")},
             summary="Close ones share a number, {how}")  # fmt: skip
 def _near_cluster(S, p, ctx):
     """Gives points that are close together the same number: the number of the first of them."""
@@ -366,11 +366,11 @@ def _near_cluster(S, p, ctx):
     return V.host(1, fn, "integer")
 
 
-@geo_node("attribute_transfer", "Copy Attributes Over", {"index": whole("Number", 0, help="For by number: which element of the source each one takes")},
+@geo_node("attribute_transfer", "Attribute Transfer", {"index": whole("Index", 0, help="For by index: which element of the source each one takes")},
           {"names": (ParamSpec("Names", text=True, max_len=200, help="Which attributes: Cd uv, or patterns like tex*; ^ in front leaves one out"), "Cd"),
-           "by": (choice("Match", ("nearest place", "nearest element", "order", "number"),
+           "by": (choice("Mapping", ("nearest place", "nearest element", "order", "number"),
                          help="nearest place: mixed between the corners of the nearest face; order: first to first"), "nearest place"),
-           "on": (choice("On", ("point", "vertex", "prim")), "point")},
+           "on": (choice("Domain", ("point", "vertex", "prim")), "point")},
           geos=(GEO, Socket("source", "geometry")), summary="{names} from the source, by {by}")  # fmt: skip
 def _transfer(G, S, p, ctx):
     """Copies attributes from another geometry: colours of a scan onto a clean mesh, a mask from the frame before."""

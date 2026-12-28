@@ -53,7 +53,7 @@ class WedgePlan:
     shots: list[tuple[float, QImage]] = field(default_factory=list)
 
 
-class WedgeDialog(DLG.GlassDialog):
+class WedgeDialog(DLG.StageDialog):
     """Range, number of tries and the frame to look at."""
 
     def __init__(self, parent, label: str, value: float, frame: int, max_frame: int, integer: bool = False):
@@ -79,8 +79,8 @@ class WedgeDialog(DLG.GlassDialog):
         self.frame.setValue(max(1, min(frame or 24, max_frame)))
         form.addRow("From", self.lo)
         form.addRow("To", self.hi)
-        form.addRow("Tries", self.count)
-        form.addRow("Look at frame", self.frame)
+        form.addRow("Variations", self.count)
+        form.addRow("Preview Frame", self.frame)
         lay.addLayout(form)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.button(QDialogButtonBox.Ok).setText("Wedge")
@@ -137,7 +137,7 @@ class WedgeRun(QObject):
             w.slider.blockSignals(False)
             self.state = "capture"
         elif self.state == "capture":  # one tick later, so the viewport has drawn the frame
-            shot = w.view_thumbnail()  # a QImage from the GL viewport, a QPixmap from the software one
+            shot = w.view_thumbnail(whole=True)  # a QImage from the GL viewport, a QPixmap from the software one
             p.shots.append((p.values[self.i], shot.toImage() if isinstance(shot, QPixmap) else shot))
             self.i += 1
             self.progress.emit(self.i, len(p.values))
@@ -192,7 +192,7 @@ def save_sheet(plan: WedgePlan) -> Path:
     return path
 
 
-class SheetViewer(DLG.GlassDialog):
+class SheetViewer(DLG.StageDialog):
     def __init__(self, parent, path: str):
         super().__init__(parent)
         self.setWindowTitle(f"Wedge: {Path(path).name}")

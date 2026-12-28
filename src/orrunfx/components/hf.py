@@ -70,7 +70,7 @@ def _get(url: str, tok: str | None) -> object:
             return json.load(r)
     except urllib.error.HTTPError as e:
         if e.code in (401, 403):
-            raise HubError(f"{url}: Hugging Face refused ({e.code}). This model is gated: accept its licence on "
+            raise HubError(f"{url}: Hugging Face refused ({e.code}). This model is gated: accept its license on "
                            "its Hugging Face page while signed in, then give setup a token (Settings, Access "
                            "Tokens, read).") from e
         raise HubError(f"{url}: HTTP {e.code}") from e

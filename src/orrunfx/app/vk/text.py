@@ -6,7 +6,7 @@ Glyphs come from the same font files and rasteriser as Qt's widgets: Qt shapes t
 fallback fonts, wrapping) and rasterises each glyph once at the exact device pixel size (hinted, as Qt draws it)
 into an R8 atlas; the GPU then draws quads at whole device pixels. Text of ``SDF_MIN_PX`` and more, or rotated,
 comes from a signed-distance atlas instead (glyphs made once at ``SDF_BASE_PX``), so it stays sharp at any size
-and angle. Numbers: ``glass_tokens``.
+and angle.
 
 ``TextPainter`` takes the few ``QPainter`` calls the view's labels use (setFont, setPen, setBrush, fillRect, drawRect,
 drawText), so the same label code draws on either; ``GpuText.draw`` puts what it collected into a frame.
@@ -20,18 +20,20 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontInfo, QGlyphRun, QImage, QPainter, QPen, QRawFont, QTextLayout, QTextOption
 
-from .. import glass_tokens as GT
-
 SHADER = Path(__file__).with_name("shaders") / "text.slang"
 QUAD_DTYPE = np.dtype([("origin_uv", "<f4", 4), ("axes", "<f4", 4), ("color", "<f4", 4), ("uv_size", "<f4", 2),
                        ("mode", "<i4"), ("sdf_scale", "<f4")])
+ATLAS_PX = 1024  # glyph atlas page size (R8)
+SDF_MIN_PX = 18  # larger (or rotated) text is drawn from the SDF atlas; smaller from hinted bitmaps
+SDF_SPREAD = 6  # px of distance stored around an SDF glyph
+SDF_BASE_PX = 48  # SDF glyphs are rasterised at this size, then scaled
 PAD = 1  # px of empty atlas around each bitmap glyph
 
 
 class Atlas:
     """An R8 atlas page with shelf packing; ``version`` changes whenever pixels were added."""
 
-    def __init__(self, size: int = GT.ATLAS_PX):
+    def __init__(self, size: int = ATLAS_PX):
         self.size = size
         self.pixels = np.zeros((size, size), np.uint8)
         self.glyphs: dict = {}  # key -> (u, v, w, h, ox, oy)
@@ -267,9 +269,9 @@ class GpuText:
         g = self.sdf.glyphs.get(k)
         if g is None:
             r = QRawFont(raw)
-            r.setPixelSize(GT.SDF_BASE_PX)
-            img, ox, oy = _raster(r, glyph, GT.SDF_SPREAD)
-            g = self.sdf.add(k, _sdf(img, GT.SDF_SPREAD), ox, oy)
+            r.setPixelSize(SDF_BASE_PX)
+            img, ox, oy = _raster(r, glyph, SDF_SPREAD)
+            g = self.sdf.add(k, _sdf(img, SDF_SPREAD), ox, oy)
         return g
 
     # -- layout --------------------------------------------------------------------------------------------------
@@ -329,7 +331,7 @@ class GpuText:
             if not runs:
                 continue
             px = runs[0][0].pixelSize()
-            use_sdf = angle != 0.0 or px >= GT.SDF_MIN_PX
+            use_sdf = angle != 0.0 or px >= SDF_MIN_PX
             if not use_sdf:
                 for raw, g, x, y in runs:
                     u, v, w, h, ox, oy = self._bitmap(raw, g)
@@ -341,7 +343,7 @@ class GpuText:
             bx, by = runs[0][2], runs[0][3]
             for raw, g, x, y in runs:
                 u, v, w, h, ox, oy = self._sdf_glyph(raw, g)
-                k = raw.pixelSize() / GT.SDF_BASE_PX
+                k = raw.pixelSize() / SDF_BASE_PX
                 lx, ly = x - bx + ox * k, y - by + oy * k  # glyph box corner, unrotated, from the run start
                 cx, cy = bx + lx * ux - ly * uy, by + lx * uy + ly * ux
                 out.append(((cx, cy, u, v), (w * k * ux, w * k * uy, -h * k * uy, h * k * ux), colour, (w, h), 2, k))
@@ -393,7 +395,7 @@ class GpuText:
         t["sdf"] = self._texture("sdf", self.sdf)
         t["smp"] = self._smp
         t["frame"] = spy.float2(w, h)
-        t["spread"] = float(GT.SDF_SPREAD)
+        t["spread"] = float(SDF_SPREAD)
         t["pad"] = 0.0
         rp.set_render_state({"viewports": [spy.Viewport({"x": 0.0, "y": 0.0, "width": float(w), "height": float(h),
                                                          "min_depth": 0.0, "max_depth": 1.0})],

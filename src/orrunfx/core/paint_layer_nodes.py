@@ -31,17 +31,17 @@ BIG = 20_000_000  # characters: as Field Paint's stack
 
 # a fill's channels: name -> (label, a colour or direction (3 numbers), the value a new one starts with, min, max, unit)
 CHANNELS: dict[str, tuple] = {
-    "albedo": ("Colour", True, (0.5, 0.5, 0.5), 0.0, 100.0, ""),
+    "albedo": ("Base Color", True, (0.5, 0.5, 0.5), 0.0, 100.0, ""),
     "roughness": ("Roughness", False, 0.5, 0.0, 1.0, ""),
-    "metal": ("Metal", False, 0.0, 0.0, 1.0, ""),
+    "metal": ("Metallic", False, 0.0, 0.0, 1.0, ""),
     "specular": ("Specular", False, 0.5, 0.0, 1.0, ""),
     "normal": ("Normal", True, (0.0, 0.0, 1.0), -1.0, 1.0, ""),
     "height": ("Height", False, 0.0, -100.0, 100.0, "mm"),
-    "emission": ("Glow", True, (0.0, 0.0, 0.0), 0.0, 1e6, ""),
-    "opacity": ("See-through", False, 1.0, 0.0, 1.0, ""),
-    "coat": ("Clear coat", False, 0.0, 0.0, 1.0, ""),
+    "emission": ("Emission", True, (0.0, 0.0, 0.0), 0.0, 1e6, ""),
+    "opacity": ("Transparency", False, 1.0, 0.0, 1.0, ""),
+    "coat": ("Coat", False, 0.0, 0.0, 1.0, ""),
     "anisotropy": ("Anisotropy", False, 0.0, 0.0, 1.0, ""),
-    "tangent": ("Anisotropy direction", True, (1.0, 0.0, 0.0), -1.0, 1.0, ""),
+    "tangent": ("Anisotropy Direction", True, (1.0, 0.0, 0.0), -1.0, 1.0, ""),
 }
 
 
@@ -68,12 +68,12 @@ def num3(v) -> float | list[float]:
 
 # -- layers ------------------------------------------------------------------------------------------------------------
 _LAYER = {"name": ParamSpec("Name", text=True, max_len=256, help="The layer's name in the Paint box"),
-          "enabled": ParamSpec("Shown", toggle=True, help="Off hides the layer; its settings stay"),
+          "enabled": ParamSpec("Visible", toggle=True, help="Off hides the layer; its settings stay"),
           "opacity": ParamSpec("Opacity", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2)}
 _META = {"meta": ParamSpec("Notes", text=True, max_len=65536, help="Data kept with the layer (which smart material it came from)")}
 _BLEND = {"blend": ParamSpec("Blend", choices=("auto", *BLENDS),
                              help="How the layer mixes with what is below; auto: detail for bumps, else normal"),
-          "blends": ParamSpec("Blend by channel", text=True, max_len=4096,
+          "blends": ParamSpec("Channel Blending", text=True, max_len=4096,
                               help='Channels that blend their own way, as data: {"albedo": "multiply"}')}
 
 
@@ -97,7 +97,7 @@ def _blend(ctx, p, chans) -> dict:
 def _channel_specs() -> tuple[dict, dict]:
     specs, defaults = {}, {}
     for ch, (label, vec, val, lo, hi, unit) in CHANNELS.items():
-        specs[f"set_{ch}"] = ParamSpec(f"Set {label.lower()}", toggle=True,
+        specs[f"set_{ch}"] = ParamSpec(f"Use {label}", toggle=True,
                                        help=f"The layer paints {label.lower()} (a wired texture sets it too)")
         specs[value_param(ch)] = ParamSpec(label, unit, lo, hi, max(lo, -10.0), min(hi, 10.0), 0.01, 3, vector=vec,
                                            help="Linear ACEScg" if ch in ("albedo", "emission") else "")
@@ -130,7 +130,7 @@ def _paint_fill(ctx, inputs, p):
 @node("paint_strokes", "Paint Layer", "paint", "field", inputs=[LAYERS_IN, MASK_IN], outputs=[LAYERS_OUT],
       params={**_LAYER, **_BLEND,
               "strokes": ParamSpec("Strokes", text=True, max_len=BIG, help="The brush strokes as data, oldest first"),
-              "frames": ParamSpec("Rest frames", text=True, max_len=BIG,
+              "frames": ParamSpec("Rest Frames", text=True, max_len=BIG,
                                   help="On a Character Body: the rest pose the strokes are kept in"), **_META},
       defaults={"name": "Paint", "enabled": True, "opacity": 1.0, "blend": "auto", "blends": "{}", "strokes": "[]",
                 "frames": "", "meta": "{}"},
@@ -154,14 +154,14 @@ PATH_CHANNELS = ("albedo", "roughness", "metal", "specular", "emission", "height
 
 @node("paint_path", "Paint Path", "paint", "field", inputs=[LAYERS_IN, MASK_IN], outputs=[LAYERS_OUT],
       params={**_LAYER, "points": ParamSpec("Points", text=True, max_len=BIG, help="[[x, y, z], ...] on the surface"),
-              "closed": ParamSpec("Closed", toggle=True), "smooth": ParamSpec("Smooth", toggle=True, help="A curve through the points, not straight lines"),
+              "closed": ParamSpec("Cyclic", toggle=True), "smooth": ParamSpec("Smooth", toggle=True, help="A curve through the points, not straight lines"),
               "radius": ParamSpec("Radius", "m", 1e-6, 100.0, 0.0005, 0.1, 0.001, 4), "hardness": ParamSpec("Hardness", min=0.0, max=1.0, soft_min=0.0, decimals=2),
               "flow": ParamSpec("Flow", min=0.0, max=1.0, soft_min=0.0, decimals=2),
               "spacing": ParamSpec("Spacing", "", 0.01, 100.0, 0.05, 4.0, 0.05, 2, help="Between dabs, in brush radii: over 2 leaves gaps (rivets, stitches)"),
               "tip": ParamSpec("Tip", choices=("round", "square", "spatter", "grain", "chalk")),
               **{k: _CH[k] for c in PATH_CHANNELS for k in (f"set_{c}", value_param(c))},
-              "more": ParamSpec("Placing", text=True, max_len=BIG, help="Mirror, copies and the shape it follows, as data"),
-              "frames": ParamSpec("Rest frames", text=True, max_len=BIG, help="On a Character Body: the rest pose the points are kept in"), **_META},
+              "more": ParamSpec("Placement", text=True, max_len=BIG, help="Mirror, copies and the shape it follows, as data"),
+              "frames": ParamSpec("Rest Frames", text=True, max_len=BIG, help="On a Character Body: the rest pose the points are kept in"), **_META},
       defaults={"name": "Path", "enabled": True, "opacity": 1.0, "points": "[]", "closed": False, "smooth": True, "radius": 0.005,
                 "hardness": 0.8, "flow": 1.0, "spacing": 0.25, "tip": "round",
                 **{k: _CHD[k] for c in PATH_CHANNELS for k in (f"set_{c}", value_param(c))}, "more": "{}", "frames": "", "meta": "{}"},
@@ -196,11 +196,11 @@ _FILTER = {"filter": ParamSpec("Filter", choices=("blur", "sharpen", "warp", "le
            "size": ParamSpec("Size", "m", 1e-6, 100.0, 0.0005, 0.1, 0.001, 4, help="Blur and sharpen: how far it spreads"),
            "amount": ParamSpec("Amount", "", 0.0, 1000.0, 0.0, 4.0, 0.05, 2, help="Sharpen: how strong"),
            "push": ParamSpec("Push", "m", 0.0, 100.0, 0.0, 0.1, 0.001, 4, help="Warp: how far it moves paint"),
-           "scale": ParamSpec("Warp size", "m", 1e-6, 10_000.0, 0.0005, 0.5, 0.001, 4), "octaves": ParamSpec("Octaves", "", 1, 12, 1, 8, 1, 0, integer=True),
+           "scale": ParamSpec("Warp Size", "m", 1e-6, 10_000.0, 0.0005, 0.5, 0.001, 4), "octaves": ParamSpec("Octaves", "", 1, 12, 1, 8, 1, 0, integer=True),
            "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True),
-           "in_low": ParamSpec("In low", min=-1e6, max=1e6, soft_min=0.0), "in_high": ParamSpec("In high", min=-1e6, max=1e6, soft_min=0.0),
+           "in_low": ParamSpec("Input Min", min=-1e6, max=1e6, soft_min=0.0), "in_high": ParamSpec("Input Max", min=-1e6, max=1e6, soft_min=0.0),
            "gamma": ParamSpec("Gamma", "", 0.01, 100.0, 0.1, 4.0, 0.01, 2),
-           "out_low": ParamSpec("Out low", min=-1e6, max=1e6, soft_min=0.0), "out_high": ParamSpec("Out high", min=-1e6, max=1e6, soft_min=0.0)}
+           "out_low": ParamSpec("Output Min", min=-1e6, max=1e6, soft_min=0.0), "out_high": ParamSpec("Output Max", min=-1e6, max=1e6, soft_min=0.0)}
 _FILTERD = {"filter": "blur", "size": 0.005, "amount": 1.0, "push": 0.005, "scale": 0.03, "octaves": 3, "seed": 0,
             "in_low": 0.0, "in_high": 1.0, "gamma": 1.0, "out_low": 0.0, "out_high": 1.0}
 _HUE = {"hue": ParamSpec("Hue", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 1), "saturation": ParamSpec("Saturation", "", 0.0, 100.0, 0.0, 2.0, 0.01, 2),
@@ -217,7 +217,7 @@ def _filter_spec(p) -> dict:
 
 @node("paint_filter", "Filter Layer", "paint", "field", inputs=[LAYERS_IN, MASK_IN], outputs=[LAYERS_OUT],
       params={**_LAYER, **_FILTER, **_HUE,
-              **{f"on_{c}": ParamSpec(f"On {v[0].lower()}", toggle=True) for c, v in CHANNELS.items()}, **_META},
+              **{f"on_{c}": ParamSpec(f"Affect {v[0]}", toggle=True) for c, v in CHANNELS.items()}, **_META},
       defaults={"name": "Filter", "enabled": True, "opacity": 1.0, **_FILTERD, "hue": 0.0, "saturation": 1.0, "brightness": 1.0,
                 **{f"on_{c}": c in ("albedo", "roughness", "metal") for c in CHANNELS}, "meta": "{}"},
       summary="{filter}: {name}")  # fmt: skip
@@ -229,10 +229,10 @@ def _paint_filter(ctx, inputs, p):
 
 
 # -- masks -------------------------------------------------------------------------------------------------------------
-_MASK = {"op": ParamSpec("Combine", choices=OPS, help="How it combines with the mask wired in"),
+_MASK = {"op": ParamSpec("Blending Mode", choices=OPS, help="How it combines with the mask wired in"),
          "invert": ParamSpec("Invert", toggle=True),
          "strength": ParamSpec("Opacity", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2),
-         "enabled": ParamSpec("Shown", toggle=True)}
+         "enabled": ParamSpec("Visible", toggle=True)}
 _LEVELS = {"lo": ParamSpec("Low", "", -100.0, 100.0, 0.0, 1.0, 0.01, 3, help="At or under this the mask is 0"),
            "hi": ParamSpec("High", "", -100.0, 100.0, 0.0, 1.0, 0.01, 3, help="At or over this the mask is 1"),
            "contrast": ParamSpec("Contrast", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2)}
@@ -286,10 +286,10 @@ def _opt(ctx, inputs, p):
     return out
 
 
-_AXIS = {"axis": ParamSpec("Along", **_DIR), "auto": ParamSpec("Whole object", toggle=True, help="From its bottom to its top along the axis"),
+_AXIS = {"axis": ParamSpec("Axis", **_DIR), "auto": ParamSpec("Auto Range", toggle=True, help="From its bottom to its top along the axis"),
          "start": ParamSpec("From", **_M), "end": ParamSpec("To", **_M)}
 _AXISD = {"axis": (0.0, 0.0, 1.0), "auto": True, "start": 0.0, "end": 1.0}
-_BREAK = {"breakup": ParamSpec("Breakup", **_01), "scale": ParamSpec("Breakup size", **_SIZE), "seed": _SEED}
+_BREAK = {"breakup": ParamSpec("Breakup", **_01), "scale": ParamSpec("Breakup Size", **_SIZE), "seed": _SEED}
 _AMOUNT = {"amount": ParamSpec("Amount", **_01)}
 _SPREAD = {"spread": ParamSpec("Spread", **_01)}
 
@@ -301,7 +301,7 @@ _mask_node("mask_dirt", "Dirt", "generator", "dirt", {**_AMOUNT, **_SPREAD, **_B
            {"amount": 0.5, "spread": 0.5, "breakup": 0.5, "scale": 0.05, "seed": 1},
            "Dirt in corners and creases, broken up by noise.")
 _mask_node("mask_dust", "Dust", "generator", "dust",
-           {**_AMOUNT, "direction": ParamSpec("Falls from", **_DIR), **_SPREAD, **_BREAK},
+           {**_AMOUNT, "direction": ParamSpec("Direction", **_DIR), **_SPREAD, **_BREAK},
            {"amount": 0.5, "direction": (0.0, 0.0, 1.0), "spread": 0.5, "breakup": 0.4, "scale": 0.03, "seed": 2},
            "Dust settled on surfaces facing up.")
 _mask_node("mask_cavity_grime", "Cavity Grime", "generator", "cavity_grime",
@@ -315,11 +315,11 @@ _mask_node("mask_facing_soft", "Facing Direction", "generator", "world_normal",
            "Surfaces facing a direction.")
 _mask_node("mask_feature_id", "Named Face or Part", "generator", "id",
            {"name": ParamSpec("Name", text=True, help="A face, edge, corner or part named in Edit mode"),
-            "width": ParamSpec("Edge width", **_SIZE)}, {"name": "", "width": 0.002},
+            "width": ParamSpec("Edge Width", **_SIZE)}, {"name": "", "width": 0.002},
            "A named face, edge, corner or part of the field.")
 _mask_node("mask_drips", "Drips", "generator", "drips",
            {**_AMOUNT, "length": ParamSpec("Length", **_SIZE), "width": ParamSpec("Width", **_SIZE),
-            "direction": ParamSpec("Runs", **_DIR), "wander": ParamSpec("Wander", **_01), "seed": _SEED},
+            "direction": ParamSpec("Direction", **_DIR), "wander": ParamSpec("Wander", **_01), "seed": _SEED},
            {"amount": 0.5, "length": 0.05, "width": 0.004, "direction": (0.0, 0.0, -1.0), "wander": 0.3, "seed": 3},
            "Runs of rust, rain or paint down the sides.")
 _mask_node("mask_thin", "Thin Parts", "generator", "thickness", _AMOUNT, {"amount": 0.5},
@@ -328,7 +328,7 @@ _mask_node("mask_thin", "Thin Parts", "generator", "thickness", _AMOUNT, {"amoun
 _mask_node("mask_curvature", "Curvature Mask", "curvature", "",
            {"side": ParamSpec("Side", choices=("convex", "concave", "both", "signed"))}, {"side": "convex"},
            "How sharply the surface bends: edges (convex), creases (concave) or both.")
-_mask_node("mask_ao", "Occlusion Mask", "ao", "", {"occluded": ParamSpec("Closed-in parts", toggle=True)},
+_mask_node("mask_ao", "Occlusion Mask", "ao", "", {"occluded": ParamSpec("Invert Occlusion", toggle=True)},
            {"occluded": True}, "Closed-in parts of the surface, or the open ones.")
 _mask_node("mask_cavity", "Cavity Mask", "cavity", "", {}, {}, "Fine cracks and gaps.")
 _mask_node("mask_thickness", "Thickness Mask", "thickness", "", {}, {}, "How thick the solid is under the surface (1 = thick).")
@@ -351,14 +351,14 @@ def _region(ctx, inputs, p):
 
 
 _mask_node("mask_region", "Region Mask", "region", "",
-           {"shape": ParamSpec("Shape", choices=("ball", "box")), "center": ParamSpec("Centre", vector=True, **_M),
-            "radius": ParamSpec("Radius", **_SIZE), "half": ParamSpec("Half size", vector=True, **_SIZE),
+           {"shape": ParamSpec("Shape", choices=("ball", "box")), "center": ParamSpec("Center", vector=True, **_M),
+            "radius": ParamSpec("Radius", **_SIZE), "half": ParamSpec("Half Size", vector=True, **_SIZE),
             "falloff": ParamSpec("Falloff", "m", 0.0, 10_000.0, 0.0, 0.1, 0.001, 4)},
            {"shape": "ball", "center": (0.0, 0.0, 0.0), "radius": 0.1, "half": (0.1, 0.1, 0.1), "falloff": 0.0},
            "A ball or a box in space.", _region)
 _mask_node("mask_feature", "Feature Mask", "feature", "",
            {"name": ParamSpec("Name", text=True, help="A face, edge, corner or part named in Edit mode"),
-            "width": ParamSpec("Edge width", **_SIZE)}, {"name": "", "width": 0.002},
+            "width": ParamSpec("Edge Width", **_SIZE)}, {"name": "", "width": 0.002},
            "A named face, edge, corner or part, with levels.")
 
 
@@ -370,11 +370,11 @@ def _flood(ctx, inputs, p):
 
 _mask_node("mask_flood", "Fill Region", "flood", "",
            {"point": ParamSpec("Start", vector=True, **_M),
-            "by": ParamSpec("Stops at", choices=("angle", "flat", "connected"),
+            "by": ParamSpec("Limit By", choices=("angle", "flat", "connected"),
                             help="angle: a sharper turn than this; flat: also where it faces away; connected: the whole piece"),
             "angle": ParamSpec("Angle", "°", 0.0, 180.0, 0.0, 90.0, 1.0, 1),
-            "anchor": ParamSpec("Follows", text=True, max_len=65536, help="The shape the start moves with, as data"),
-            "frames": ParamSpec("Rest frames", text=True, max_len=BIG, help="On a Character Body: the rest pose the start is kept in")},
+            "anchor": ParamSpec("Follow", text=True, max_len=65536, help="The shape the start moves with, as data"),
+            "frames": ParamSpec("Rest Frames", text=True, max_len=BIG, help="On a Character Body: the rest pose the start is kept in")},
            {"point": (0.0, 0.0, 0.0), "by": "angle", "angle": 30.0, "anchor": "{}", "frames": ""},
            "The surface reached from a point: a face, a smooth part or a whole piece.", _flood)
 _mask_node("mask_constant", "Constant Mask", "constant", "", {"value": ParamSpec("Value", **_01)}, {"value": 1.0},
@@ -427,7 +427,7 @@ def _noise(p) -> dict:
 
 
 _tex("tex_value", "Value", "value", {"value": ParamSpec("Value", vector=True, min=-1e6, max=1e6, soft_min=0.0, soft_max=1.0)},
-     {"value": (0.5, 0.5, 0.5)}, lambda c, i, p: {"value": num3(p["value"])}, "One value or colour (linear ACEScg).")
+     {"value": (0.5, 0.5, 0.5)}, lambda c, i, p: {"value": num3(p["value"])}, "One value or color (linear ACEScg).")
 _tex("tex_noise", "Noise", "noise", {**_NOISE, **_RANGE}, {**_NOISED, **_RANGED},
      lambda c, i, p: {"noise": _noise(p), **_range(p)}, "3D fractal noise between two values.")
 _tex("tex_bump", "Noise Bump", "bump",
@@ -438,11 +438,11 @@ _tex("tex_bump", "Noise Bump", "bump",
 
 _GROOVE = {"pattern": ParamSpec("Pattern", choices=("linear", "turned", "milled", "weld")),
            "profile": ParamSpec("Profile", choices=("auto", "noise", "periodic")),
-           "axis": ParamSpec("Axis", **_DIR), "feed": ParamSpec("Feed", **_DIR), "centre": ParamSpec("Centre", vector=True, **_M),
+           "axis": ParamSpec("Axis", **_DIR), "feed": ParamSpec("Feed", **_DIR), "centre": ParamSpec("Center", vector=True, **_M),
            "radius": ParamSpec("Radius", **_SIZE), "pitch": ParamSpec("Pitch", "m", 1e-7, 100.0, 0.0001, 0.01, 0.0001, 5),
            "streak": ParamSpec("Streak", "m", 1e-7, 100.0, 0.001, 0.1, 0.001, 4),
            "jitter": ParamSpec("Jitter", "", 0.0, 100.0, 0.0, 1.0, 0.01, 2),
-           "bands": ParamSpec("Bands", **_01), "band": ParamSpec("Band width", "", 1.0, 1000.0, 1.0, 32.0, 0.5, 1), "seed": _SEED}
+           "bands": ParamSpec("Bands", **_01), "band": ParamSpec("Band Width", "", 1.0, 1000.0, 1.0, 32.0, 0.5, 1), "seed": _SEED}
 _GROOVED = {"pattern": "linear", "profile": "auto", "axis": (1.0, 0.0, 0.0), "feed": (1.0, 0.0, 0.0), "centre": (0.0, 0.0, 0.0),
             "radius": 0.05, "pitch": 0.0008, "streak": 0.03, "jitter": 0.15, "bands": 0.0, "band": 8.0, "seed": 0}
 
@@ -464,7 +464,7 @@ _PIC = {"image": ParamSpec("Image", text=True, max_len=4096, help="The image fil
         "offset": ParamSpec("Offset", vector=True, **_M),
         "low": ParamSpec("From", min=-1e6, max=1e6, soft_min=0.0, help="Its darkest, on a channel that is one number"),
         "high": ParamSpec("To", min=-1e6, max=1e6, soft_min=0.0, help="Its brightest, on a channel that is one number"),
-        "directx": ParamSpec("DirectX normal map", toggle=True, help="The map's green points down"),
+        "directx": ParamSpec("DirectX Normal Map", toggle=True, help="The map's green points down"),
         "strength": ParamSpec("Strength", "", 0.0, 1e6, 0.0, 10.0, 0.1, 2, help="On glow: how bright")}
 _PICD = {"image": "", "scale": 0.5, "sharpness": 4.0, "offset": (0.0, 0.0, 0.0), "low": 0.0, "high": 1.0, "directx": False, "strength": 1.0}
 
@@ -495,50 +495,50 @@ _tex("tex_blend", "Blend Textures", "tex",
                               "a": _in(i, "a", 0.0), "b": _in(i, "b", 1.0)}},
      "Texture b over texture a by a blend mode; a wired factor decides where.", ("a", "b", "factor"))
 _tex("tex_levels", "Levels", "tex",
-     {"in_low": ParamSpec("In low", min=-1e6, max=1e6, soft_min=0.0), "in_high": ParamSpec("In high", min=-1e6, max=1e6, soft_min=0.0),
-      "gamma": ParamSpec("Gamma", "", 0.01, 100.0, 0.1, 4.0, 0.01, 2), "out_low": ParamSpec("Out low", min=-1e6, max=1e6, soft_min=0.0),
-      "out_high": ParamSpec("Out high", min=-1e6, max=1e6, soft_min=0.0)},
+     {"in_low": ParamSpec("Input Min", min=-1e6, max=1e6, soft_min=0.0), "in_high": ParamSpec("Input Max", min=-1e6, max=1e6, soft_min=0.0),
+      "gamma": ParamSpec("Gamma", "", 0.01, 100.0, 0.1, 4.0, 0.01, 2), "out_low": ParamSpec("Output Min", min=-1e6, max=1e6, soft_min=0.0),
+      "out_high": ParamSpec("Output Max", min=-1e6, max=1e6, soft_min=0.0)},
      {"in_low": 0.0, "in_high": 1.0, "gamma": 1.0, "out_low": 0.0, "out_high": 1.0},
      lambda c, i, p: {"tex": {"op": "levels", "a": _in(i, "a", 0.5), **{k: float(p[k]) for k in
                               ("in_low", "in_high", "gamma", "out_low", "out_high")}}},
      "Stretch a range of a texture, bend its middle and set the new range.", ("a",))
-_tex("tex_hue", "Hue and Saturation", "tex",
+_tex("tex_hue", "Hue/Saturation", "tex",
      {"hue": ParamSpec("Hue", "°", -360.0, 360.0, -180.0, 180.0, 1.0, 1),
       "saturation": ParamSpec("Saturation", "", 0.0, 100.0, 0.0, 2.0, 0.01, 2),
       "brightness": ParamSpec("Brightness", "", 0.0, 1000.0, 0.0, 2.0, 0.01, 2)},
      {"hue": 0.0, "saturation": 1.0, "brightness": 1.0},
      lambda c, i, p: {"tex": {"op": "hue", "a": _in(i, "a", 0.5), **{k: float(p[k]) for k in ("hue", "saturation", "brightness")}}},
      "Turn a texture's hue and change its saturation and brightness.", ("a",))
-_tex("tex_ramp", "Colour Ramp", "tex",
-     {"low": ParamSpec("Colour at 0", vector=True, min=0.0, max=1e6, soft_min=0.0), "middle": ParamSpec("Colour between", vector=True, min=0.0, max=1e6, soft_min=0.0),
-      "high": ParamSpec("Colour at 1", vector=True, min=0.0, max=1e6, soft_min=0.0), "at": ParamSpec("Middle at", "", 0.001, 0.999, 0.0, 1.0, 0.01, 3)},
+_tex("tex_ramp", "Color Ramp", "tex",
+     {"low": ParamSpec("Color at 0", vector=True, min=0.0, max=1e6, soft_min=0.0), "middle": ParamSpec("Middle Color", vector=True, min=0.0, max=1e6, soft_min=0.0),
+      "high": ParamSpec("Color at 1", vector=True, min=0.0, max=1e6, soft_min=0.0), "at": ParamSpec("Middle Position", "", 0.001, 0.999, 0.0, 1.0, 0.01, 3)},
      {"low": (0.0, 0.0, 0.0), "middle": (0.5, 0.5, 0.5), "high": (1.0, 1.0, 1.0), "at": 0.5},
      lambda c, i, p: {"tex": {"op": "ramp", "a": _in(i, "a", 0.5), "at": float(p["at"]),
                               **{k: [float(x) for x in p[k]] for k in ("low", "middle", "high")}}},
-     "Colours a texture by how bright it is, through three colours.", ("a",))
+     "Colors a texture by how bright it is, through three colors.", ("a",))
 _tex("tex_warp", "Warp", "tex",
      {"amount": ParamSpec("Amount", "m", 0.0, 1000.0, 0.0, 0.1, 0.001, 4), "scale": _NOISE["scale"], "octaves": _OCT, "seed": _SEED},
      {"amount": 0.01, "scale": 0.05, "octaves": 3, "seed": 0},
      lambda c, i, p: {"tex": {"op": "warp", "a": _in(i, "a", 0.5), "amount": float(p["amount"]), "scale": float(p["scale"]),
                               "octaves": int(p["octaves"]), "seed": int(p["seed"])}},
      "Pushes a texture about by noise, in 3D, so it stays seamless.", ("a",))
-_tex("tex_cells", "Cells", "tex",
-     {"scale": _NOISE["scale"], "kind": ParamSpec("Kind", choices=("distance", "edges", "cells")),
+_tex("tex_cells", "Voronoi", "tex",
+     {"scale": _NOISE["scale"], "kind": ParamSpec("Type", choices=("distance", "edges", "cells")),
       "random": ParamSpec("Randomness", **_01), "seed": _SEED},
      {"scale": 0.02, "kind": "distance", "random": 1.0, "seed": 0},
      lambda c, i, p: {"tex": {"op": "cells", "scale": float(p["scale"]), "kind": p["kind"], "random": float(p["random"]), "seed": int(p["seed"])}},
      "3D cells: spots (distance), cracks (edges) or a random shade a cell.")
 _tex("tex_math", "Math", "tex",
-     {"op": ParamSpec("Does", choices=("add", "subtract", "multiply", "divide", "min", "max", "power", "absolute", "step")),
-      "value": ParamSpec("b", min=-1e6, max=1e6, soft_min=0.0)}, {"op": "multiply", "value": 1.0},
+     {"op": ParamSpec("Operation", choices=("add", "subtract", "multiply", "divide", "min", "max", "power", "absolute", "step")),
+      "value": ParamSpec("B", min=-1e6, max=1e6, soft_min=0.0)}, {"op": "multiply", "value": 1.0},
      lambda c, i, p: {"tex": {"op": "math", "do": p["op"], "a": _in(i, "a", 0.5), "b": _in(i, "b", float(p["value"]))}},
      "Arithmetic on two textures, or a texture and a number.", ("a", "b"))
 _tex("tex_position", "Position", "tex",
-     {"scale": ParamSpec("Metres to 1", "m", 1e-6, 1e6, 0.01, 10.0, 0.01, 3), "origin": ParamSpec("Origin", vector=True, **_M)},
+     {"scale": ParamSpec("Scale", "m", 1e-6, 1e6, 0.01, 10.0, 0.01, 3), "origin": ParamSpec("Origin", vector=True, **_M)},
      {"scale": 1.0, "origin": (0.0, 0.0, 0.0)},
      lambda c, i, p: {"tex": {"op": "position", "scale": float(p["scale"]), "origin": [float(x) for x in p["origin"]]}},
      "Where a point is, as x, y and z.")
-_tex("tex_direction", "Surface Direction", "tex", {}, {}, lambda c, i, p: {"tex": {"op": "direction"}},
+_tex("tex_direction", "Surface Normal", "tex", {}, {}, lambda c, i, p: {"tex": {"op": "direction"}},
      "Which way the surface faces, as x, y and z from 0 to 1.")
 _tex("tex_mask", "Mask to Texture", "tex", {}, {},
      lambda c, i, p: {"tex": {"op": "mask", "masks": list(i["mask"] or ())}},

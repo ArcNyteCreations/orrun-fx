@@ -32,7 +32,7 @@ from ..core.commands import CommandError
 from ..core.setting_commands import MISSING, PLACE, default_of, same
 from .icons import icon
 from .theme import TOKENS
-from .widgets import LinesEdit
+from .widgets import ChoiceBox, LinesEdit
 from .stage import dialogs as DLG
 
 SCENE = "__settings__"  # the owner of the shot's own settings
@@ -57,6 +57,8 @@ def shown(w: Any) -> Any:
     """The value a field shows."""
     if isinstance(w, QCheckBox):
         return w.isChecked()
+    if isinstance(w, ChoiceBox):
+        return w.key()
     if isinstance(w, QComboBox):
         return w.currentText()
     if isinstance(w, QLineEdit):
@@ -70,6 +72,8 @@ def show(w: Any, v: Any) -> None:
     try:
         if isinstance(w, QCheckBox):
             w.setChecked(bool(v))
+        elif isinstance(w, ChoiceBox):
+            w.put(v)
         elif isinstance(w, QComboBox):
             w.setCurrentText(str(v))
         elif isinstance(w, QLineEdit):

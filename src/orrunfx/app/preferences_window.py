@@ -50,7 +50,7 @@ CONTEXT_WORDS = {
     "graph_editor": "Graph Editor", "pattern": "Pattern", "spreadsheet": "Spreadsheet", "outliner": "Object List", "palette": "Search",
 }
 COLOUR_GROUPS = {"bg": "Background", "text": "Text", "border": "Borders", "accent": "Accent", "state": "States", "button": "Buttons", "socket": "Node Sockets",
-                 "wire": "Node Wires", "node": "Nodes", "glass": "Glass", "rim": "Glass Rims", "axis": "Axes"}
+                 "wire": "Node Wires", "node": "Nodes", "panel": "Panels", "card": "Boxes", "slider": "Sliders", "axis": "Axes"}
 
 
 class _NoWheel(QObject):
@@ -200,7 +200,7 @@ class Colours(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         self.finder = QLineEdit()
-        self.finder.setPlaceholderText("Find a colour")
+        self.finder.setPlaceholderText("Search Colors")
         self.finder.setMaximumWidth(420)
         self.finder.setClearButtonEnabled(True)
         self.finder.textChanged.connect(self._filter)
@@ -224,7 +224,7 @@ class Colours(QWidget):
             name.setMinimumWidth(200)
             sw = Swatch(str(T.TOKENS[key]), f"Change {word}")
             sw.clicked.connect(lambda _=False, k=key, word=word: self._ask(k, word))
-            back = tool("loop_back", f"Reset {word} to the theme's colour", lambda k=key: self.put(k, None))
+            back = tool("loop_back", f"Reset {word} to the theme's color", lambda k=key: self.put(k, None))
             line.addWidget(name)
             line.addWidget(sw)
             line.addWidget(back)
@@ -266,7 +266,7 @@ class Colours(QWidget):
             back.setVisible(key in own)
 
 
-class KeyBox(DLG.GlassDialog):
+class KeyBox(DLG.StageDialog):
     """Press the new key of an action. A key that is taken is named and not accepted."""
 
     def __init__(self, parent, k: KM.Key, prefs: P.Preferences):
@@ -276,7 +276,7 @@ class KeyBox(DLG.GlassDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(16, 8, 16, 12)
         lay.setSpacing(8)
-        self.shown = QLabel("Press the new key")
+        self.shown = QLabel("Press the New Key")
         self.shown.setObjectName("prefKey")
         self.shown.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.shown.setMinimumSize(320, 52)
@@ -442,7 +442,7 @@ class Keymap(QWidget):
             self.put(rid, None)
 
 
-class PreferencesWindow(DLG.GlassDialog):
+class PreferencesWindow(DLG.StageDialog):
     def __init__(self, win, prefs: P.Preferences):
         super().__init__(win, "options")
         self.win, self.prefs = win, prefs
@@ -591,7 +591,7 @@ class PreferencesWindow(DLG.GlassDialog):
             b.clicked.connect(lambda _=False: self.win.show_components())
             lay.addWidget(b, 0, Qt.AlignmentFlag.AlignLeft)
         if text and not found:
-            lay.addWidget(QLabel("No setting matches. Try another word, such as zoom, undo or colour."))
+            lay.addWidget(QLabel("No setting matches. Try another word, such as zoom, undo or color."))
         if not isinstance(self.extra, Keymap):
             lay.addStretch(1)
         self.scroller.setWidget(page)

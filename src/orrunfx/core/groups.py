@@ -116,7 +116,7 @@ def check(data: dict) -> None:
         return
     rec = data[KEY]
     if not isinstance(rec, dict) or not all(isinstance(r, dict) for r in rec.values()):
-        raise GraphError("the graph's sets are {name: {parent, view, render, pick, colour}}")
+        raise GraphError("the graph's sets are {name: {parent, view, render, pick, color}}")
     for k, r in rec.items():
         try:
             check_name(k)
@@ -130,7 +130,7 @@ def check(data: dict) -> None:
             raise GraphError(f"group {k!r}: view, render and pick are true or false")
         c = r.get("colour", [0.0] * 3)
         if not isinstance(c, (list, tuple)) or len(c) != 3 or not all(isinstance(x, (int, float)) and not isinstance(x, bool) and 0.0 <= x <= 1.0 for x in c):
-            raise GraphError(f"group {k!r}: colour is [red, green, blue], each 0 to 1")
+            raise GraphError(f"group {k!r}: color is [red, green, blue], each 0 to 1")
         up, seen = r.get("parent", ""), {k}
         while up:
             if up in seen:

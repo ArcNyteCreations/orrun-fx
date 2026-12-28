@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Hits (where things of the shot hit each other, as points) and Burst from Hits (particles thrown out there); docs/DESTRUCTION.md
+"""Hits (where things of the shot hit each other, as points) and Particle Burst on Hit (particles thrown out there); docs/DESTRUCTION.md
 "Effects where things hit". The hits are looked for once (``find_hits``) and kept on the node, so a replay is always the same."""
 
 from __future__ import annotations
@@ -14,17 +14,17 @@ from .particle_nodes import GEO_IN, GEO_OUT, MAX_EMIT, MAX_PARTICLES, _keep_deta
 
 
 @node("hits", "Hits", "particles", "geometry", outputs=[GEO_OUT],
-      params={"of": ParamSpec("What hits", text=True, max_len=256, help="Only hits of this object (a box, a breakable, a character, or a mesh or field node). Empty: anything that moves"),
-              "against": ParamSpec("What it hits", text=True, max_len=256, help="Only hits on this object, or ground. Empty: anything"),
-              "least_speed": ParamSpec("Least speed", "m/s", 0.0, 1000.0, 0.0, 20.0, 0.1, 2, help="Slower hits, straight into the surface, are left out"),
-              "again": ParamSpec("Again after", "s", 0.0, 100.0, 0.0, 2.0, 0.01, 2, help="Two things that stay in touch hit once; after this long apart they can hit again"),
-              "seconds": ParamSpec("Look for", "s", 0.05, 600.0, 0.5, 20.0, 0.1, 2, help="How much of the shot is played to look for hits"),
-              "found": ParamSpec("Hits found", text=True, max_len=1 << 20, help="Each hit's frame, place, normal, way and speed (JSON). Find Hits Again looks for them afresh after the shot has changed")},
+      params={"of": ParamSpec("Source", text=True, max_len=256, help="Only hits of this object (a box, a breakable, a character, or a mesh or field node). Empty: anything that moves"),
+              "against": ParamSpec("Collider", text=True, max_len=256, help="Only hits on this object, or ground. Empty: anything"),
+              "least_speed": ParamSpec("Min Speed", "m/s", 0.0, 1000.0, 0.0, 20.0, 0.1, 2, help="Slower hits, straight into the surface, are left out"),
+              "again": ParamSpec("Repeat Delay", "s", 0.0, 100.0, 0.0, 2.0, 0.01, 2, help="Two things that stay in touch hit once; after this long apart they can hit again"),
+              "seconds": ParamSpec("Duration", "s", 0.05, 600.0, 0.5, 20.0, 0.1, 2, help="How much of the shot is played to look for hits"),
+              "found": ParamSpec("Cached Hits", text=True, max_len=1 << 20, help="Each hit's frame, place, normal, way and speed (JSON). Find Hits Again looks for them afresh after the shot has changed")},
       defaults={"of": "", "against": "", "least_speed": 2.0, "again": 0.15, "seconds": 3.0, "found": ""},
       time_dependent=True, summary="Hits[ of {of}][ on {against}] at {least_speed} or faster")
 def _hits(ctx, inputs, p):  # noqa: ARG001
     """One point for every hit so far: ``N`` straight out of what was hit, ``v`` how the thing that hit it moved past, ``speed`` straight
-    into the surface, ``frame`` when, ``age`` seconds since. Wire it into Burst from Hits, or into an Energy Surface's Hits."""
+    into the surface, ``frame`` when, ``age`` seconds since. Wire it into Particle Burst on Hit, or into an Energy Surface's Hits."""
     try:
         found = [h for h in H.parse(p["found"]) if h.frame <= ctx.frame + 1e-6 and h.speed >= float(p["least_speed"])]
     except ValueError as e:
@@ -39,14 +39,14 @@ def _hits(ctx, inputs, p):  # noqa: ARG001
     return {"geometry": g}
 
 
-@node("particle_burst", "Burst from Hits", "particles", "geometry", inputs=[GEO_IN, Socket("hits", "geometry")], outputs=[GEO_OUT],
-      params={"count": ParamSpec("Particles a hit", "", 0, 1_000_000, 0, 2000, 1, 0, integer=True, help="From a hit at Full speed or faster; slower ones throw fewer"),
-              "full_speed": ParamSpec("Full speed", "m/s", 0.01, 1000.0, 0.1, 30.0, 0.1, 2, help="How hard a hit throws the whole number"),
+@node("particle_burst", "Particle Burst on Hit", "particles", "geometry", inputs=[GEO_IN, Socket("hits", "geometry")], outputs=[GEO_OUT],
+      params={"count": ParamSpec("Particles per Hit", "", 0, 1_000_000, 0, 2000, 1, 0, integer=True, help="From a hit at Full speed or faster; slower ones throw fewer"),
+              "full_speed": ParamSpec("Reference Speed", "m/s", 0.01, 1000.0, 0.1, 30.0, 0.1, 2, help="How hard a hit throws the whole number"),
               "bounce": ParamSpec("Bounce", "", 0.0, 100.0, 0.0, 2.0, 0.01, 2, help="Share of the hit's speed they fly off the surface with"),
-              "along": ParamSpec("Along", "", 0.0, 100.0, 0.0, 2.0, 0.01, 2, help="Share of the sideways speed they take with them, as sparks fly on past the edge that struck them"),
-              "spread": ParamSpec("Random speed", "m/s", 0.0, 1000.0, 0.0, 20.0, 0.1, 2, help="A random push in any direction off the surface, up to this"),
-              "life": ParamSpec("Life", "s", 0.0, 1.0e5, 0.0, 10.0, 0.05, 2, help="How long each lives (Particle Kill ends them; 0: forever)"),
-              "life_spread": ParamSpec("Life spread", "s", 0.0, 1.0e5, 0.0, 5.0, 0.05, 2, help="Random ± on life"),
+              "along": ParamSpec("Axis", "", 0.0, 100.0, 0.0, 2.0, 0.01, 2, help="Share of the sideways speed they take with them, as sparks fly on past the edge that struck them"),
+              "spread": ParamSpec("Random Velocity", "m/s", 0.0, 1000.0, 0.0, 20.0, 0.1, 2, help="A random push in any direction off the surface, up to this"),
+              "life": ParamSpec("Lifetime", "s", 0.0, 1.0e5, 0.0, 10.0, 0.05, 2, help="How long each lives (Particle Kill ends them; 0: forever)"),
+              "life_spread": ParamSpec("Random Lifetime", "s", 0.0, 1.0e5, 0.0, 5.0, 0.05, 2, help="Random ± on life"),
               "size": ParamSpec("Size", "m", 0.0, 100.0, 0.0, 0.2, 0.001, 4, help="pscale of each particle"),
               "seed": ParamSpec("Seed", "", 0, 1_000_000, 0, 100, 1, 0, integer=True, help="Another random set")},
       defaults={"count": 150, "full_speed": 6.0, "bounce": 0.5, "along": 0.5, "spread": 4.0, "life": 0.6, "life_spread": 0.4, "size": 0.003, "seed": 0},

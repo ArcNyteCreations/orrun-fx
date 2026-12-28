@@ -322,7 +322,7 @@ def test_scene_image_shows_field_models_and_brick_objects(engine):
 
     img = QImage(r["image"])
     centre = img.pixelColor(img.width() // 2, img.height() // 2)
-    assert centre.lightness() > 120, "the model should cover the middle of the picture in clay grey"
+    assert centre.lightness() > 120, "the model should cover the middle of the picture in clay gray"
 
 
 def test_a_returned_image_goes_through_the_path_guard(engine, tmp_path):

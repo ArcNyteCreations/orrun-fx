@@ -49,7 +49,7 @@ SOURCES = {s.key: s for s in (
            "Surg. 42(6):753, 2015)", "published measured values (article text CC BY-NC 3.0; only its numbers are "
            "used, quoted as facts with the citation)", "https://doi.org/10.5999/aps.2015.42.6.753", "fit",
            "data/fitted/nail_size_jung.json: nail size shares fitted to it (D1)"),
-    Source("xiao_2017", "Skin colour of 960 people in 4 groups at forehead, cheek, back of hand and inner arm "
+    Source("xiao_2017", "Skin color of 960 people in 4 groups at forehead, cheek, back of hand and inner arm "
            "(Xiao et al., Skin Res. Technol. 23:21, 2017)", "CC-BY (open access)",
            "https://eprints.whiterose.ac.uk/id/eprint/100718/", "fit",
            "fit.colour.XIAO_2017 (table 2 means and SDs): back-of-hand colour multipliers (D1)"),
@@ -57,7 +57,7 @@ SOURCES = {s.key: s for s in (
            "", "validation"),
     Source("jacques_2013", "Optical properties of biological tissues: a review (Jacques 2013)", "published values",
            "https://doi.org/10.1088/0031-9155/58/11/R37", "literature"),
-    Source("jscc_1981", "Variation of skin colour in different areas of the body, J. Soc. Cosmet. Chem. 32(1), 1981",
+    Source("jscc_1981", "Variation of skin color in different areas of the body, J. Soc. Cosmet. Chem. 32(1), 1981",
            "published measured values", "https://library.scconline.org/v032n01/3", "fit",
            "fit.colour.JSCC_1981: palm minus inner forearm, table III (100 people) fits, table II (11) checks (D1)"),
     Source("otberg_2004", "Variations of hair follicle size and distribution in different body sites (Otberg et al., "
