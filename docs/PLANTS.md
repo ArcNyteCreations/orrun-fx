@@ -117,7 +117,7 @@ land. Copies share a few poses, so a forest moves for the price of a handful of 
 **Fiber Solver**.
 
 *Move in the wind* in the Plant section (`plants_wind` for scripts) puts that node behind what grows the plants, and wires in every
-Wind, Fan, Whirlwind and Turbulence of the scene (docs/FORCES.md). A force added later is wired in by itself. Plants then bend in
+Wind, Fan, Vortex and Turbulence of the scene (docs/FORCES.md). A force added later is wired in by itself. Plants then bend in
 the same air as cloth, hair and smoke, on top of the node's own Wind, which starts at 0 when the scene has such a force. In a
 force's Weights, `plants 0.5` is all plants and `ferns_wind 0` the plants of one wind node. What acts on mass (Push, Magnet, Spring,
 Drag, Bend) does not move plants. A force that rides on a box blows from where its own position says, and one whose speed is

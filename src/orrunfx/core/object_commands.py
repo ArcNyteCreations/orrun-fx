@@ -28,6 +28,11 @@ KEYED = {"location": ("translate",), "rotation": ("rotate",), "scale": ("scale",
 AXES = "xyz"
 
 
+def is_place(n: dict) -> bool:
+    """Whether a node says where an object is: a transform step that was not applied to the shape."""
+    return n["type"] in ("field_transform", "transform_geometry") and not n["params"].get("applied")
+
+
 def _vec(v, what: str) -> np.ndarray:
     from .commands import CommandError, _check
 
@@ -64,6 +69,7 @@ class ObjectCommands:
     _let_go: Any
     motion: Any
     own_space: Any
+    _origin_of: Any
     _cooked_to: Any
     _bake: Any
     attach_object: Any
@@ -350,7 +356,7 @@ class ObjectCommands:
         even = bool(np.allclose(s, s[0]) and s[0] > 0)
         if kind == "field" and not even:
             self._stretchable(node, s)  # refuses with the reason
-        P = self._middle(carrier or node, at) if P is None else P
+        P = self._turns_about(key, carrier or node, at) if P is None else P
         d, dR, P = self._inward(key, d, dR, P, at)
         turned, sized = not np.allclose(dR, np.eye(3)), not np.allclose(s, 1.0)
         word = "scale" if sized else "rotate" if turned else "move"
@@ -405,7 +411,7 @@ class ObjectCommands:
     def _step_before(g: G.Graph, carrier: str, node: str, kind: str, origin) -> str:
         """The transform step just before a Move, added when there is none."""
         type_, wire = MOVER[kind]
-        if g.nodes[node]["type"] == type_:
+        if is_place(g.nodes[node]):
             return node
         x, y = g.nodes[node]["pos"]
         link = next(e for e in g.links if e["to"] == carrier)
@@ -457,7 +463,15 @@ class ObjectCommands:
 
     def object_middle(self, object: str, frame: float = 0.0) -> list[float]:
         """The middle of a shape at a frame: what it turns and scales about. For the UI."""
-        return [float(x) for x in self._middle(self._shape(object)[1], frame)]
+        key, node = self._shape(object)
+        return [float(x) for x in self._turns_about(key, node, frame)]
+
+    def _turns_about(self, key: str, node: str, frame: float) -> np.ndarray:
+        """The origin that was set for a shape (Set Origin, Apply), else the middle of it."""
+        nodes = self.scene.graph["nodes"]
+        if any(nodes[k]["params"].get("applied") for k in self._chain(node)):
+            return self._origin_of(key, frame)
+        return self._middle(node, frame)
 
     def shape_boxes(self, frame: float = 0.0) -> dict[str, tuple[np.ndarray, np.ndarray]]:
         """{object: (low corner, high corner)} of every shape that shows and has an end, at a frame."""
@@ -506,18 +520,20 @@ class ObjectCommands:
         """The point an object is placed by, before its transform step: the centre of the shape it starts from."""
         way = self._chain(node)
         nodes, g = self.scene.graph["nodes"], G.Graph(self.scene.graph)
-        if "center" not in nodes[way[-1]]["params"]:
-            return np.zeros(3)
-        c = self._object_channels(g, way[-1], "center", at)
+        c = self._object_channels(g, way[-1], "center", at) if "center" in nodes[way[-1]]["params"] else None
         movers = {t for t, _ in MOVER.values()}
-        for k in reversed(way[1:]):  # moved before a later step (a hole cut in a placed crate): it is where that put it
-            if nodes[k]["type"] in movers:
+        for k in reversed(way if nodes[node]["params"].get("applied") else way[1:]):  # moved before a later step (a hole cut in a placed crate): it is where that put it
+            if nodes[k]["type"] in movers and nodes[k]["params"].get("applied"):
+                c = self._object_channels(g, k, "origin", at)
+            elif c is None:
+                continue
+            elif nodes[k]["type"] in movers:
                 piv, t, r, s = (self._object_channels(g, k, p, at) for p in ("pivot", "translate", "rotate", "scale"))
                 c = piv + t + (_matrix(r) * s) @ (c - piv)
             elif nodes[k]["type"] in M.TYPES.values():
                 R, shift = self._on_the_way(g, k, at)
                 c = R @ c + shift
-        return c
+        return np.zeros(3) if c is None else c
 
     def object_place(self, object: str, frame: float = 0.0) -> dict:
         """Where a shape is at a frame: ``location`` [m] of the centre of the shape it starts from, ``rotation`` (degrees, XYZ)
@@ -535,7 +551,7 @@ class ObjectCommands:
         out = {"id": key, "even": kind == "field", "base": self._base(node), "location": [float(x) for x in c],
                "rotation": [0.0] * 3, "scale": [1.0] * 3, "keyed": []}
         n = data["nodes"][node]
-        if n["type"] == MOVER[kind][0]:
+        if is_place(n):
             now = self._place(node, frame)
             piv = self._object_channels(G.Graph(data), node, "pivot", frame)
             L = piv + np.array(now["location"]) + (_matrix(now["rotation"]) * np.array(now["scale"])) @ (c - piv)
@@ -593,7 +609,7 @@ class ObjectCommands:
         """The transform step at the end of a chain, added when there is none. It turns and scales about ``origin``, the
         shape's own centre, so it also stays in place between two keys of a turn."""
         type_, wire = MOVER[kind]
-        if g.nodes[node]["type"] == type_:
+        if is_place(g.nodes[node]):
             return node
         x, y = g.nodes[node]["pos"]
         out = next(s.name for s in g.type_of(node).outputs if s.type == kind)
@@ -648,22 +664,42 @@ class ObjectCommands:
         else:
             g.set_param(node, param, now if vector else now[0])
 
-    def _stretchable(self, node: str, s) -> str:
-        """The lone shape whose own size a stretch changes, or why there is none."""
+    def _stretchable(self, node: str, s) -> tuple[str, np.ndarray, list[str]]:
+        """(the lone shape whose own size a stretch changes, the stretch along that shape's axes, the steps applied to it,
+        first to last), or why there is none."""
         from .commands import CommandError
 
-        data = self.scene.graph
-        base = node
+        data, s = self.scene.graph, np.asarray(s, float)
+        base, applied = node, []
         if data["nodes"][base]["type"] == "field_transform":
-            base = next((e["from"] for e in data["links"] if e["to"] == base), base)
+            while data["nodes"][base]["type"] == "field_transform" and (base == node or data["nodes"][base]["params"].get("applied")):
+                if data["nodes"][base]["params"].get("applied"):
+                    applied.insert(0, base)
+                base = next((e["from"] for e in data["links"] if e["to"] == base), "")
+                if not base:
+                    raise CommandError("There is no shape to stretch")
+        for k in reversed(applied):  # its axes as they were before each applied turn
+            R = np.abs(_matrix(data["nodes"][k]["params"]["rotate"]))
+            if not np.allclose(R, np.round(R), atol=1e-6):
+                raise CommandError("Its rotation was applied, so it can't be stretched along one axis: that would slant it. Change its size in "
+                                   "the sidebar instead")  # fmt: skip
+            s = np.array([s[int(np.argmax(R[:, j]))] for j in range(3)])
         own = STRETCH.get(data["nodes"][base]["type"])
         if own is None or any(own[i] is None and abs(s[i] - 1.0) > 1e-9 for i in range(3)) or np.any(s < 0):
             raise CommandError("This shape scales evenly: a stretch along one axis would thin its walls and edges. Change its size in "
                                "the sidebar instead")  # fmt: skip
-        return base
+        return base, s, applied
 
     def _stretch(self, g: G.Graph, node: str, s, at: float) -> None:
-        base = self._stretchable(node, s)
+        base, along, applied = self._stretchable(node, s)
+        if applied:  # the shape grows from its own middle: it is put back so that its set origin stays
+            c = self._object_channels(g, base, "center", at)
+            for k in applied:
+                piv, t, r, sc = (self._object_channels(g, k, p, at) for p in ("pivot", "translate", "rotate", "scale"))
+                c = piv + t + (_matrix(r) * sc) @ (c - piv)
+            o = self._object_channels(g, applied[-1], "origin", at)
+            self._put(g, applied[-1], "translate", t, t + (1.0 - np.asarray(s, float)) * (o - c), at)
+        s = along
         for i, own in enumerate(STRETCH[g.nodes[base]["type"]]):
             if own is None:
                 continue

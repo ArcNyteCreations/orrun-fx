@@ -68,7 +68,8 @@ _ADDED = {k: k.replace("_", " ").title() for k in (
     "box", "cloth", "wall", "water", "ocean", "river", "weather", "sand", "powder_snow", "packed_snow", "mud", "jelly", "campfire", "candle",
     "dust", "explosion", "smoke", "spell", "steam", "thruster", "torch", "wreckage", "wind", "fan", "whirlwind", "whirlpool", "magnet",
     "turbulence", "push", "drag", "spring", "bend", "tap", "hose", "shower", "burst", "drain", "pump")}
-_ADDED |= {"plate": "Metal Sheet", "mpm_domain": "Domain", "groom_strokes": "Groom Strokes", "sand_pour": "Sand Pour", "powder_snow_pour": "Snow Pour",
+_ADDED |= {"whirlwind": "Vortex", "whirlpool": "Water Vortex", "magnet": "Magnetic", "push": "Force", "spring": "Harmonic",
+           "plate": "Metal Sheet", "mpm_domain": "Domain", "groom_strokes": "Groom Strokes", "sand_pour": "Sand Pour", "powder_snow_pour": "Snow Pour",
            "mud_pour": "Mud Pour"}
 
 
@@ -114,6 +115,8 @@ def node_name(data: dict | None, node: str) -> str:
         return rec["label"]
     n = ((data or {}).get("nodes") or {}).get(node)
     made = _made_name(node)
+    if re.fullmatch(r"terrain_build\d*", node):  # the land in the shot (terrain_commands.BUILD_NODE)
+        return "Terrain"
     if n is None or made is None:
         return _added_name(data, node) or node
     number = "" if made.group(3) or made.group(2) in ("", "1") else f" {made.group(2)}"  # two of a kind stay two names

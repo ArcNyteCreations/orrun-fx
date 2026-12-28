@@ -490,6 +490,17 @@ def render_night(look: Look) -> dict | None:
     return asdict(replace(n, brightness=n.brightness * fade, milky_way=n.milky_way * fade))
 
 
+def keeps_studio(d: dict | None) -> bool:
+    """Whether a scene's lighting (a Look as a dict) still has the default studio's light and world: none set, or only fog, a
+    backdrop, a floor or an exposure added to it."""
+    if not d:
+        return True
+    from . import look_from_dict, studio_look
+
+    mine, studio = look_from_dict(d), studio_look()
+    return mine.lights == studio.lights and mine.world == studio.world and mine.night is None
+
+
 def fog_of(fg: Fog, f: Frame) -> Atmosphere:
     """A preset's fog for the subject frame ``f``: a box ``reach`` H around the subject's feet, ``top`` H high."""
     h, o = f.h, f.origin

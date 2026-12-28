@@ -13,7 +13,7 @@ the main settings on the subnet itself. Open it to change how it works.
 | Effect | What it is | Main settings |
 |---|---|---|
 | Black hole | Bends the light of everything round it; glowing disk, stars | size, disk axis, temperature, streaks, motion shift |
-| Force field | See-through shield whose pattern ripples where it is hit | size, colour, pattern, rim, hits a second |
+| Energy shield | See-through shield whose pattern ripples where it is hit | size, colour, pattern, rim, hits a second |
 | Portal | A round opening that shows another place, with a burning edge | both places, size, edge colour and brightness, sparks |
 | Energy beam | Glowing core, arcs round it, sparks where it lands | from, to, colour, thickness, arcs, sparks |
 | Lightning | Branching bolts that strike again and again | from, to, branches, strikes a second |
@@ -42,7 +42,7 @@ goes on into an output is drawn once.
   nodes for a rim or a film over it, or leave them off for a clean opening. *Both ways* makes the far end an opening too.
 - **Energy Surface.** Turns any faces into a sheet of light: pattern, rim, a bright line where it touches things,
   distortion of what is behind it. *Distortion* shimmers like hot air; *Lens* bends light smoothly towards the middle of a
-  tube or ball. For a bent-light frame wire a portal's **Edge** into Curve to Tube, then Energy Surface with Brightness 0 and a Lens.
+  tube or ball. For a bent-light frame wire a portal's **Edge** into Curve to Mesh, then Energy Surface with Brightness 0 and a Lens.
   *Colours from points* multiplies its colours by the
   points' `Cd`, so one sheet can have many; the ready [windows](WINDOWS.md) use it.
   **Shell** makes the shape to wire in for anything else: a skin round an object (a field goes through Field to Mesh first), a
@@ -50,7 +50,7 @@ goes on into an output is drawn once.
 - **Glow.** Makes points and curves shine, and light what is near. **Gas Glow** does it for simulated smoke and fire (all gas domains share the first one's),
   **Gas Glow (Nodes)** for gas built with nodes.
 - **Curves.** Curve Shape, Lightning, Resample Curve, Trim Curve (animate *To* and it draws itself), Curve to Points,
-  Curve to Tube.
+  Curve to Mesh.
 - **Particles.** Particle Source, forces, Step Particles and Particle Kill inside a simulation zone. **Turbulence** gives
   the look of sparks and embers, **Follow Curve** winds them round a path, **Particle Streaks** draws their flight.
 - **Glare** (Render settings): bloom and star streaks on the finished picture. Off by default.

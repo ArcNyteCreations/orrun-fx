@@ -453,6 +453,10 @@ class LightingPanel(QWidget):
         self.fog_g = _spin(-0.95, 0.95, 0.05, 2, "", "Forward scattering: higher makes shafts glow towards the light")
         self.fog_g.valueChanged.connect(lambda v: self._fog(anisotropy=float(v)))
         form.addRow("Anisotropy", self.fog_g)
+        self.fog_note = QLabel("Fog shows in the Rendered view and in renders")
+        self.fog_note.setObjectName("lightingFogNote")
+        self.fog_note.setWordWrap(True)
+        form.addRow(self.fog_note)
         for b, name, dv in ((self.world_strength, "Strength", 1.0), (self.world_rotation, "Rotation", 0.0), (self.sun_el, "Sun Elevation", 15.0),
                             (self.sun_rot, "Sun Rotation", 0.0), (self.sun_size, "Sun Size", 0.545), (self.air, "Air", 1.0),
                             (self.aerosol, "Haze", 1.0), (self.fog_vis, "Visibility", 30.0), (self.fog_height, "Fog Height", 0.0),
@@ -463,6 +467,9 @@ class LightingPanel(QWidget):
                           (self.fog_height, 0.0, 20.0), (self.fog_g, -0.95, 0.95)):
             slider(b, lo, hi)
         return page_of(surface, self.sky_card, volume, backdrop)
+
+    def say_where_fog_shows(self) -> None:
+        self.fog_note.setVisible(self.fog_box.isChecked() and self.win.viewport.shading != "rendered")
 
     def _fog_on(self, on: bool) -> None:
         if self._loading:
@@ -532,6 +539,7 @@ class LightingPanel(QWidget):
             self.sweep_box.setChecked(bool(d.get("backdrop")))
             a = d.get("atmosphere") or {}
             self.fog_box.setChecked(bool(a))
+            self.say_where_fog_shows()
             for box, k, dv in ((self.fog_vis, "visibility", 30.0), (self.fog_height, "height", 0.0),
                                (self.fog_noise, "noise", 0.0), (self.fog_g, "anisotropy", 0.5)):
                 box.setValue(float(a.get(k, dv)))

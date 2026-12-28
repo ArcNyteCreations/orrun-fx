@@ -78,6 +78,7 @@ The table says when each part came in. A later row may take away what an earlier
 | 62 | Sewn outfits on people ([CLOTH.md](CLOTH.md) "Sewn clothes on your people"): `characters[].arm_room` (how far the arms are held from the body), `outfits` (who wears which pieces, what they were cut from, the draped shapes a shot starts with, and how the body was pressed in under them), `body_guides` (guides of your own to lay pattern pieces on), and how final renders draw a garment: `solidify`, `solid_thickness`, `solid_offset`, `solid_rim`, `subdivisions`, `render_stitches`, `quilt`, `bindings`, `rings`; and `closures` (buttons and zippers that open during the shot) with their `interfacing`. |
 | 63 | One cloth solver ([CLOTH.md](CLOTH.md)): `settings.cloth_backend` and the `pin` and `group` of garments, straps and hardware are gone |
 | 64 | How the denoiser's guides are cleaned: render option `denoise_prefilter` (`accurate`, `fast`, `none`) |
+| 65 | `settings.length_unit` (Scene > Units); a Transform node's `applied` and `origin` (Object > Apply and Set Origin) |
 
 ## Node versions
 

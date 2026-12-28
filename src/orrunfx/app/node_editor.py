@@ -33,6 +33,7 @@ from PySide6.QtGui import (
     QCursor,
     QFontMetricsF,
     QLinearGradient,
+    QMouseEvent,
     QPainter,
     QPainterPath,
     QPen,
@@ -469,7 +470,7 @@ class NodeItem(QGraphicsItem):
             if is_input and not inputs:
                 continue
             for n, c in socks.items():
-                label = self.node.get("socket_labels", {}).get(n, n)
+                label = L.socket_label(self.node, n)
                 # the words, from the dot side; never past 40% of the card, so its middle always grabs the node
                 # (a mid card has no story line, and its middle is an io row; wide fonts reached it on Windows)
                 words = min(fm.horizontalAdvance(label) + L.PAD + 6, w * 0.4)
@@ -727,6 +728,14 @@ def _draw_inset(provider, key: tuple, scale: float, deliver) -> None:
     except Exception:  # noqa: BLE001 - the inset says "no view" instead
         img = None
     deliver(key, img)
+
+
+def _adding(e: QMouseEvent) -> QMouseEvent:
+    """Shift adds to the selection and takes from it, as in Blender and Houdini; Qt's scene knows only Ctrl for that."""
+    mods = e.modifiers()
+    if not mods & Qt.KeyboardModifier.ShiftModifier:
+        return e
+    return QMouseEvent(e.type(), e.position(), e.globalPosition(), e.button(), e.buttons(), mods | Qt.KeyboardModifier.ControlModifier)
 
 
 class NodeView(QGraphicsView):
@@ -1954,7 +1963,7 @@ class NodeView(QGraphicsView):
                     self._show_wire_targets(item.socket_type(name))
                     return
             track = True
-        super().mousePressEvent(e)
+        super().mousePressEvent(_adding(e))
         if track:  # what a drag can move: the selection as the press left it (not every node and dot)
             picked = [i for i in self.scene().selectedItems()]
             self._press_pos = {i.node["id"]: QPointF(i.pos()) for i in picked if isinstance(i, NodeItem)}
@@ -2057,7 +2066,7 @@ class NodeView(QGraphicsView):
             m.popup(self.mapToGlobal(self.mapFromScene(sp)))
             self._wire_menu = m
             return
-        super().mouseReleaseEvent(e)
+        super().mouseReleaseEvent(_adding(e))
         box, self._box_dragged = getattr(self, "_box_dragged", None), None
         if box is not None:  # a box was dragged: it and what it holds move in one step
             self._press_pos = {}
@@ -2551,6 +2560,9 @@ class NodeView(QGraphicsView):
     def eventFilter(self, obj, e) -> bool:
         if obj is self._typing and e.type() == QEvent.Type.KeyPress and e.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self._end_typing(commit=e.key() != Qt.Key.Key_Escape)  # taken here: passed on, Return would also open the node
+            return True
+        if obj is self._typing and e.type() == QEvent.Type.MouseButtonDblClick:  # the click before it opened the box: the whole number, not
+            obj.selectAll()  # the digits after its point (Qt's word)
             return True
         return super().eventFilter(obj, e)
 

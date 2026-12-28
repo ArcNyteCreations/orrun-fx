@@ -201,7 +201,7 @@ def _change(G, S, p, ctx):
     return said(ctx, make)
 
 
-@geo_node("plant_blend", "Blend Plants", options={"mix": num("Blending Mode", 0.5, 0.0, 1.0, (0.0, 1.0), help="0 the first plant, 1 the second"), "name": text("Name", "", "What the new kind is called", 60)},
+@geo_node("plant_blend", "Blend Plants", options={"mix": num("Factor", 0.5, 0.0, 1.0, (0.0, 1.0), help="0 the first plant, 1 the second"), "name": text("Name", "", "What the new kind is called", 60)},
           geos=(Socket("a", "plant"), Socket("b", "plant")), outs=(PLANT,), category="plants", cls="geometry", summary="{mix} of the way from one to the other")  # fmt: skip
 def _blend(G, S, p, ctx):
     """A species between two others: every number is mixed; choices such as the bark's kind come from the nearer one."""
@@ -716,7 +716,7 @@ class _OnLine:
 def _wind(G, S, p, ctx):
     """Wind through plants: trunks bend from the foot, branches sway, leaves flutter, and gusts run over the land. Works on
     anything scattered, and on a single plant standing on its foot. Wire the scene's Force nodes into ``forces`` and the plants
-    feel the same Wind, Fan, Whirlwind and Turbulence as the simulations do."""
+    feel the same Wind, Fan, Vortex and Turbulence as the simulations do."""
     from ..plants.motion import Wind, air_of, blow, travelled
 
     g, t = G["geometry"], ctx.frame / max(ctx.fps, 1e-6)

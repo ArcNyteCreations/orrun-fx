@@ -139,6 +139,7 @@ class DopeModel:
         self.selected: set[KeyId] = set()
         self.only: str | None = None  # Only selected: this owner's rows alone
         self.search = ""
+        self.names: Callable[[str], str] = str  # what a node is called on screen
         self.crowded = False  # the last move or scale was refused: two keys would have landed on one frame
         self._cache: dict = {}  # rows, and merged keys of group rows (dropped when the keys change)
 
@@ -235,7 +236,7 @@ class DopeModel:
         if kind == "summary":
             return NAMES["summary"]
         if kind == "node":
-            return node
+            return self.names(node)
         if kind == "physics":
             return NAMES["physics"]
         if kind == "group":
@@ -495,6 +496,7 @@ class SceneDopeSheet(QWidget):
         self._drag: dict | None = None
         self.on_changed: Callable[[], None] = lambda: None  # the tool row's count follows the selection
         self.on_refused: Callable[[str], None] = lambda _why: None  # the window says why an edit was not made
+        self.on_typed: Callable[[str], None] = lambda _words: None  # the window shows the number typed after G
         self._sprites: dict = {}
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
@@ -794,12 +796,36 @@ class SceneDopeSheet(QWidget):
     def _following(self) -> bool:
         return bool(self._drag and self._drag.get("follow"))
 
+    @staticmethod
+    def _typed_frames(d: dict) -> float | None:
+        """The frames typed after G, None while there is no whole number yet."""
+        try:
+            return float(d.get("typed") or "")
+        except ValueError:
+            return None
+
+    def _type(self, text: str) -> None:
+        """A key typed while the keys follow the mouse: they move that many frames, wherever the mouse is."""
+        d = self._drag
+        if d is None:
+            return
+        t = d.get("typed", "")
+        t = t[:-1] if text == "\b" else t.removeprefix("-") if text == "-" and t.startswith("-") else f"-{t}" if text == "-" else t + text.replace(",", ".")
+        if t.count(".") < 2:
+            d["typed"] = t
+        n = self._typed_frames(d)
+        d["at"] = d["from"] + n if n is not None else self.frame_at(self.mapFromGlobal(QCursor.pos()).x())
+        self.on_typed(f"Move Keys {d['typed'] or '0'} frames   ·   Return keeps it, Esc puts them back" if d["typed"] else "")
+        self.update()
+
     def _land(self, keep: bool) -> None:
         """The keys that follow the mouse stay where they are, or go back."""
         d, self._drag = self._drag, None
         if d is None:
             return
-        df = d["at"] - d["from"]
+        self.on_typed("")
+        n = self._typed_frames(d)
+        df = n if n is not None else d["at"] - d["from"]
         if self.snap:
             df = float(round(df))
         if keep and abs(df) > 1e-6:
@@ -808,7 +834,8 @@ class SceneDopeSheet(QWidget):
 
     def mousePressEvent(self, e) -> None:
         if self._drag is not None and self._following:
-            self._drag["at"] = self.frame_at(e.position().x())
+            if self._typed_frames(self._drag) is None:
+                self._drag["at"] = self.frame_at(e.position().x())
             self._land(e.button() == Qt.MouseButton.LeftButton)
             return
         pos = e.position()
@@ -862,7 +889,7 @@ class SceneDopeSheet(QWidget):
             return
         if self._drag["kind"] == "box":
             self._drag["at"] = pos
-        else:
+        elif self._typed_frames(self._drag) is None:
             self._drag["at"] = self.frame_at(pos.x())
         self.update()
 
@@ -993,16 +1020,26 @@ class SceneDopeSheet(QWidget):
 
     def event(self, e) -> bool:
         # Delete, G and S on selected keys are the keys', not the selected object's (the window's shortcuts)
+        if e.type() == QEvent.Type.ShortcutOverride and self._following and self._types(e):
+            e.accept()
+            return True
         if e.type() == QEvent.Type.ShortcutOverride and self.model.selected and not e.modifiers() and (
-                e.key() in (*DELETE_KEYS, Qt.Key.Key_G, Qt.Key.Key_S) or self._following and e.key() == Qt.Key.Key_Escape):
+                e.key() in (*DELETE_KEYS, Qt.Key.Key_G, Qt.Key.Key_S)
+                or self._following and e.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter)):
             e.accept()
             return True
         return super().event(e)
+
+    @staticmethod
+    def _types(e) -> bool:
+        return e.key() == Qt.Key.Key_Backspace or bool(e.text()) and e.text() in "0123456789.,-"
 
     def keyPressEvent(self, e) -> None:
         k = e.key()
         if self._following and k in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self._land(k != Qt.Key.Key_Escape)
+        elif self._following and self._types(e):
+            self._type("\b" if k == Qt.Key.Key_Backspace else e.text())
         elif k == Qt.Key.Key_G and self.model.selected and not self._drag:  # they follow the mouse until a click, as in Blender
             at = self.frame_at(self.mapFromGlobal(QCursor.pos()).x())
             self._drag = {"kind": "move", "from": at, "at": at, "follow": True}

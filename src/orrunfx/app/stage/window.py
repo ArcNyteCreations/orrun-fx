@@ -627,13 +627,13 @@ MODE_ROW = (
     ("edit", "Edit Mode", "Edit mode: faces, edges, corners and parts of a field model  (Tab)"),
     ("sculpt", "Sculpt Mode", "Sculpt mode: brushes on any field, tissues on a Character Body  (F radius, Shift+F "
                               "strength, Ctrl inverts, Shift smooths)"),
-    ("paint", "Paint Mode", "Paint mode: brushes, layers, folders and smart materials on any field  (E eraser, I pick "
+    ("paint", "Texture Paint", "Paint mode: brushes, layers, folders and smart materials on any field  (E eraser, I pick "
                             "color, F radius, X mirror)"),
     ("parts", "Parts Mode", "Parts mode: panels, bolts, ribs and hinges that fit, on a base shape  (P panel, K split, F bolt, R rib, H hinge, C check)"),
     ("rig", "Rig Mode", "Rig mode: hinges, pistons and gears on the parts; drag to pose, I to key, P for physical"),
     ("curve", "Curve Mode", "Curve mode: click points of a Field Spline, drag points and handles; E extrude, C close"),
     ("retopo", "Retopo Mode", "Retopo mode: four clicks on the surface make a quad; R relax, M mirror, U UV layout"),
-    ("land", "Land Mode", "Land mode: paint and draw on your own maps, terrain masks and splines, right on the ground"),
+    ("land", "Terrain Mode", "Terrain mode: paint and draw on your own maps, terrain masks and splines, right on the ground"),
     ("plant", "Plant Mode", "Plant mode: draw branches onto a tree, or trim them off"),
     ("village", "Village Mode", "Village mode: pick a building of a village, move it, turn it, change it or take it out"),
     ("crack", "Crack Mode", "Crack mode: drag a line over a breakable solid, and it breaks along it"),
@@ -758,6 +758,7 @@ class StageChrome(QObject):
 
     def _build_main(self, on_search, menu) -> None:
         """The top-left L: the scene's name and the workspaces along the top, the tools down the side as icons."""
+        self.rims = [_Rim(self.host) for _ in range(4)]  # under the bars, so no line of the view shows past them
         self.main_l = PanelL("tl", self.host)
         self.main_l.setObjectName("stageMainL")
         al = self._arm_lay = QHBoxLayout(self.main_l.arm)
@@ -1388,6 +1389,18 @@ class StageChrome(QObject):
     def top_y(self) -> int:
         """The first free row under the top arm and the view's own controls (drawers and cards start here)."""
         return MARGIN + _n("l.arm") + MARGIN + MIN_TARGET + 4
+
+    def open_rect(self) -> QRect:
+        """The part of the host where the view shows: between the two arms, the window's edge and the sidebar."""
+        x, y = MARGIN, MARGIN + _n("l.arm")
+        right = self.region().width() - (0 if self.side_on() else MARGIN)
+        return QRect(x, y, max(1, right - x), max(1, self.strip_y() - y))
+
+    def _place_rims(self, W: int, H: int) -> None:
+        r = self.open_rect()
+        x1, y1 = r.x() + r.width(), r.y() + r.height()
+        for rim, box in zip(self.rims, ((0, 0, W, r.y()), (0, y1, W, H - y1), (0, r.y(), r.x(), r.height()), (x1, r.y(), W - x1, r.height()))):
+            rim.setGeometry(*box)
 
     def hud_y(self) -> int:
         return MARGIN + _n("l.arm") + 6
@@ -2072,6 +2085,7 @@ class StageChrome(QObject):
         self._place_main(self.region().width(), H)
         lay = self.pin_lay()  # the leg may have changed its columns
         self._place_view(W, H)
+        self._place_rims(W, H)
         held = self.pinned_names()
         inside = self.split.names()
         for n, d in self.drawers.items():
@@ -2176,6 +2190,20 @@ class StageChrome(QObject):
             if self.on_width is not None:
                 self.on_width()
         return False
+
+
+class _Rim(QWidget):
+    """The window's own ground between the bars and its edge."""
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setObjectName("rim")
+        self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+
+    def paintEvent(self, _e) -> None:
+        p = QPainter(self)
+        p.fillRect(self.rect(), colour(str(TOKENS["bg.app"])))
+        p.end()
 
 
 class _SideGrip(QWidget):

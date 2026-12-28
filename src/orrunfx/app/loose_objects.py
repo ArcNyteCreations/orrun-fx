@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QTreeWidgetItem
 from ..camera import solve as S
 from ..core import attach as AT
 from ..core import groups as GR
+from ..look.lighting import keeps_studio
 from . import light_handles as LH
 from .icons import icon
 from .theme import TOKENS
@@ -41,7 +42,9 @@ class LooseObjects:
         return self.win.engine.scene
 
     def lamps(self) -> list[dict]:
-        return [li for li in (self.scene.lighting or {}).get("lights") or () if li.get("name")]
+        """The shot's own lights. The default studio's light, as long as nobody changed it, is the view's and no object."""
+        d = self.scene.lighting
+        return [] if keeps_studio(d) else [li for li in (d or {}).get("lights") or () if li.get("name")]
 
     def lamp(self, key: str) -> dict | None:
         return next((li for li in self.lamps() if AT.LIGHT + li["name"] == key), None)

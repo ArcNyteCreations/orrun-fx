@@ -350,7 +350,7 @@ class FleshPanel(QWidget):
         idle = not self.busy
         found = {m: r.get("findings", []) for m, r in d.get("tests", {}).items()}
         wrong = [m for m, f in found.items() if f]
-        self.who.setText(self.name or "Nobody picked")
+        self.who.setText(self.name or "Nothing selected")
         if self.busy:
             text = self.busy
         elif self.name is None:

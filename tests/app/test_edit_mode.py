@@ -34,11 +34,11 @@ def test_bracket_by_keyboard_at_200_percent_no_slower_than_blender():
     assert line, p.stdout[-2000:] + p.stderr[-4000:]
     out = json.loads(line[len("BRACKET "):])
     assert out["dpr"] == 2.0, "ran at 200 %"
-    assert [o[0] for o in out["ops"]] == ["inset", "extrude", "extrude", "loopcut", "bevel", "bevel"]
-    assert out["states"] == ["ok"] * 6
-    assert [o[3] for o in out["ops"][4:]] == ["chamfer", "chamfer"] and out["ops"][4][2] == pytest.approx(0.002)
+    assert [o[0] for o in out["ops"]] == ["inset", "extrude", "extrude", "loopcut", "bevel"]
+    assert out["states"] == ["ok"] * 5
+    assert [o[3] for o in out["ops"][4:]] == ["chamfer"] and out["ops"][4][2] == pytest.approx(0.002)
     assert len(out["inputs"]) <= len(BLENDER), (out["inputs"], BLENDER)
-    assert out["undo_counts"] == [4, 3, 2, 1, 0], "every step undoes on its own (the two bevels were one step)"
+    assert out["undo_counts"] == [4, 3, 2, 1, 0], "every step undoes on its own (the bevel of two edges is one edit)"
     assert out["back"], "undo walked the graph back to where it started"
 
 

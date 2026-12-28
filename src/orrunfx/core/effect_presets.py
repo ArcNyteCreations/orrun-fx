@@ -261,7 +261,7 @@ class Effect:
 
 EFFECTS = {
     "black_hole": Effect("Black hole", "Bends the light of everything round it, with a glowing disk and stars", _black_hole),
-    "force_field": Effect("Force field", "A see-through shield with a pattern that ripples where it is hit", _force_field),
+    "force_field": Effect("Energy shield", "A see-through shield with a pattern that ripples where it is hit", _force_field),
     "portal": Effect("Portal", "A round opening that shows another place, with a burning edge you can change or remove", _portal),
     "flock": Effect("Flock", "Many small things that fly as one along a path: put a bird, a fish or a spark in place of the darts", _flock),
     "beam": Effect("Energy beam", "A glowing beam with arcs round it and sparks where it lands", _beam),

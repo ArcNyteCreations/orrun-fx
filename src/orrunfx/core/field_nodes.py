@@ -18,7 +18,7 @@ import numpy as np
 from ..fields.mesh import mesh_field, split_quads
 from ..fields.model import FieldError, FieldModel
 from .geometry import Geometry, GeometryError
-from .nodegraph import GraphError, Socket, node
+from .nodegraph import APPLIED, GraphError, Socket, node
 from .params import ParamSpec
 
 FIELD_IN = Socket("field", "field")
@@ -325,8 +325,9 @@ _unary("field_displace", "Field Surface Pattern",
       params={"translate": ParamSpec("Translation", **_V), "rotate": _ROT,
               "scale": ParamSpec("Scale", "", 1e-4, 1e4, 0.1, 4.0, 0.01, 3, help="Uniform scale (fields keep exact "
                                                                                   "distances only with one scale)"),
-              "pivot": ParamSpec("Pivot", **_vec("The point it turns and scales about"))},
-      defaults={"translate": (0.0, 0.0, 0.0), "rotate": (0.0, 0.0, 0.0), "scale": 1.0, "pivot": (0.0, 0.0, 0.0)},
+              "pivot": ParamSpec("Pivot", **_vec("The point it turns and scales about")), **APPLIED},
+      defaults={"translate": (0.0, 0.0, 0.0), "rotate": (0.0, 0.0, 0.0), "scale": 1.0, "pivot": (0.0, 0.0, 0.0), "applied": False,
+                "origin": (0.0, 0.0, 0.0)},
       summary="Moves by {translate:pos}, turns {rotate:pos}, scales {scale}×")  # fmt: skip
 def _transform(ctx, inputs, p):
     """Moves, turns and scales a whole field about its pivot (scale first, then rotation, then move)."""

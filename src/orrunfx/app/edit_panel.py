@@ -19,6 +19,7 @@ from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QVBoxLayo
 
 from .. import lengths
 from ..core.params import ParamSpec
+from ..fields import features as F
 from .stage.components import PanelFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
 from .theme import TOKENS
@@ -35,7 +36,7 @@ VALUE = {
     "move": ("Distance", "m", 1.0, ParamSpec("Distance", "m", -10, 10, -0.05, 0.05, 0.0005, 4)),
     "extrude": ("Depth", "m", 1.0, ParamSpec("Depth", "m", -10, 10, -0.05, 0.05, 0.0005, 4)),
     "inset": ("Depth", "m", 1.0, ParamSpec("Depth", "m", -10, 10, -0.05, 0.05, 0.0005, 4)),
-    "bevel": ("Radius", "m", 1.0, ParamSpec("Radius", "m", 0, 10, 0, 0.02, 0.0001, 4)),
+    "bevel": ("Width", "m", 1.0, ParamSpec("Width", "m", 0, 10, 0, 0.02, 0.0001, 4)),
     "loopcut": ("Cuts", "", 1.0, ParamSpec("Cuts", "", 1, 64, 1, 8, 1, 0, integer=True)),
     "slide": ("Slide", "", 1.0, ParamSpec("Slide", "", -0.99, 0.99, -0.99, 0.99, 0.01, 2)),
     "spin": ("Angle", "°", 1.0, ParamSpec("Angle", "°", -359.0, 359.0, -180, 180, 1.0, 1)),
@@ -168,7 +169,7 @@ class EditPanel(PanelFrame):
             return ""
         cyan, dim = _rgb("signal"), _rgb("text.dim")
         out = []
-        for r in rows:
+        for i, r in enumerate(rows, 1):
             bits = []
             if "wall" in r and r["wall"] is not None:
                 bits.append(f"wall <span style='color:{cyan}'>{lengths.words(r['wall'])}</span>")
@@ -180,7 +181,7 @@ class EditPanel(PanelFrame):
                 bits.append("size <span style='color:{}'>{}</span>".format(
                     cyan, " × ".join(lengths.words(v) for v in r["size"])))
             if bits:
-                name = r["name"] if len(rows) > 1 else ""
+                name = f"{F.kind_of(r['name']).capitalize()} {i}" if len(rows) > 1 else ""
                 out.append((f"<span style='color:{dim}'>{name}</span> " if name else "") + " · ".join(bits))
         return "<br>".join(out)
 
@@ -252,12 +253,13 @@ class EditPanel(PanelFrame):
         if op is None or op["op"] not in VALUE:
             return
         label, _unit, k, spec = VALUE[op["op"]]
+        k *= self.mode.lengths_by(op["op"])
         raw = op.get("count", 1) if op["op"] == "loopcut" else op.get("value", 0.0)
         if isinstance(raw, list):  # a part move: no single number
             self.op_row.setVisible(False)
             return
-        self.op_label.setText(f"Op {i + 1} · {OP_WORDS[op['op']]} {_short(self.mode.shown(op['target']))}  ·  {label}"
-                              + (f"  {spec.unit}" if spec.unit else ""))
+        self.op_label.setText(f"{OP_WORDS[op['op']]} {self._what(op)}  ·  {label}"
+                              + (f"  {lengths.shown() if spec.unit == 'm' else spec.unit}" if spec.unit else ""))
         key = (op["id"], op["op"])
         if self.scrub is None or key != self._op_key:
             if self.scrub is not None:
@@ -274,6 +276,11 @@ class EditPanel(PanelFrame):
         self.key_btn.setText("Keyed" if keyed else "Key")
         self.key_btn.setToolTip("This value has keys on the Timeline; click to key it at this frame too" if keyed
                                 else "Key this op's value at the current frame (the Timeline shows it)")
+
+    def _what(self, op: dict) -> str:
+        """What an op is on, in words: its feature, or how many."""
+        n = 1 + len(op.get("with") or ())
+        return _short(self.mode.shown(op["target"])) if n == 1 else f"{n} {F.kind_of(op['target'])}s"
 
     def _fill_rows(self, data) -> None:
         while self.rows_lay.count():
@@ -303,7 +310,7 @@ class EditPanel(PanelFrame):
             b = StageButton("", f"Op {i + 1}: {st}" + (f": {row['reason']}" if row.get("reason") else "")
                             + ". Click: show it; right-click: repair")  # fmt: skip
             b.setObjectName("editModeOp")
-            b.setText(f"{GLYPH[st]} {i + 1} {OP_WORDS[op['op']]} {_short(self.mode.shown(op['target']))}  ·  {st}")
+            b.setText(f"{GLYPH[st]} {i + 1} {OP_WORDS[op['op']]} {self._what(op)}  ·  {st}")
             b.setStyleSheet(f"color: {_rgb(STATE_COLOUR[st])}; text-align: left;")
             b.setCheckable(True)
             b.setChecked(i == self.mode.active_op)
@@ -326,6 +333,7 @@ class EditPanel(PanelFrame):
             return
         op = data["ops"][i]
         _label, _unit, k, _spec = VALUE[op["op"]]
+        k *= self.mode.lengths_by(op["op"])
         key = "count" if op["op"] == "loopcut" else "value"
         val = int(round(shown)) if key == "count" else shown / k
         self._send("field_edit_set", index=i, changes={key: val}, frame=self._frame())
