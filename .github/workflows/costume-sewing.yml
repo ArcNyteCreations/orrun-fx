@@ -25,10 +25,10 @@ jobs:
       max-parallel: 5  # leaves machines for the pull requests' tests
       matrix:
         include:
-          - {costume: knight, who: man}
-          - {costume: gambeson, who: woman}
-          - {costume: mail, who: woman}
           - {costume: layers, who: woman}
+          - {costume: layers, who: man}
+          - {costume: layers, who: child}
+          - {costume: gambeson, who: woman}
     env:
       QT_QPA_PLATFORM: offscreen
       PYTHONUNBUFFERED: "1"

@@ -831,7 +831,8 @@ def block(o: Outfit, p: Piece, f: Frame, trunk: float = 0.0, arm: float = 0.0, b
         half /= math.sqrt(opens)  # (across the arm it opens, along it it doesn't)
         cap_h = min(max(math.sqrt(max(half * half - wc * wc / 4, 0.0)), cap_h), 0.15 * scale)
         # cut no higher than the armpit, or it pulls there once the arms come down; the sleeve's cap gets taller by as much, not the sleeve wider
-        under_arm = f.z_chest + 0.04 - EASE["underarm"][p.fit] * scale - f.z_waist
+        # (and below the armholes under it, by what lies between; mail gives way there)
+        under_arm = f.z_chest + 0.04 - EASE["underarm"][p.fit] * scale - (0.0 if opens > 1.0 else 1.5 * trunk) - f.z_waist
         deep = h - drop - (f.z_waist - z_hem + under_arm) - math.sqrt(max(half * half - inset * inset, 0.0))
         if sleeves and deep > 0 and down is not None and z_hem < f.z_waist:
             half = math.hypot(math.sqrt(max(half * half - inset * inset, 0.0)) + deep, inset)
