@@ -80,3 +80,32 @@ def test_the_moving_view_draws_the_cut_card_and_the_film_the_whole(brow):
     film = _drawn(sc)
     assert [m.name for m in film.meshes] == ["k.brow", "k.shade", "wall"] and all(m.moving is None for m in film.meshes)
     assert card.moving  # the view's own scene keeps it
+
+
+@pytest.mark.parametrize("view", [False, True])
+def test_a_built_shot_has_the_card_whole_and_cut_out_for_the_view(brow, monkeypatch, view):
+    """Through all of ``build_scene``, which gives the card its graph and says that its holes are only known there."""
+    from dataclasses import replace
+
+    from orrunrender.slang.renderer import core_scene
+
+    from orrunfx.core.commands import Engine
+    from orrunfx.render import orrun as O
+
+    says = {"picture": brow[1], "roughness": 0.5, "repeats": False}
+    sheets = O._sheets
+
+    def with_cards(b):
+        sheets(b)
+        O._sheet(b, "k.brow", "sheet", says, QUAD, TRIS, None, UV)
+        O._sheet(b, "k.shade", "sheet", {**says, "shade": True}, QUAD, TRIS, None, UV)
+
+    monkeypatch.setattr(O, "_sheets", with_cards)
+    shot = O.shot_from_engine(Engine(), camera=O.ShotCamera((0, -1, 0), (0, 0, 0)))
+    sc, _ = O.build_scene(replace(shot, view=view), 32, 32)
+    card, shade = (next(m for m in sc.meshes if m.name == n) for n in ("k.brow", "k.shade"))
+    assert sc.materials[card.material].opacity == sc.materials[shade.material].opacity == 0.0
+    assert shade.moving == [] and bool(card.moving) == view
+    if view:
+        drawn = [m for m in core_scene(sc)[0].meshes if m.name.startswith("k.")]
+        assert {m.name for m in drawn} == {"k.brow"} and sum(len(m.triangles) for m in drawn) == sum(len(p) for p, _ in card.moving)

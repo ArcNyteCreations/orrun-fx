@@ -289,6 +289,7 @@ class _Builder:
         self.asked = 0
         self.pieces = 0
         self.looks: dict[int, tuple] = {}  # material -> (its look, attribute sizes, on a field, the object's values)
+        self.cards: set[int] = set()  # materials of see-through cards, whose holes only the look knows (look_scene.finish)
         self.owners: dict[int, str] = {}  # material with a look -> the object that has it (drawn lines go round each object)
         self.line_groups: dict = {}  # what drawn lines count as one thing -> its number
         self.sets: dict[tuple[int, bool], Any] = {}  # (id(store), tiles) -> BrickSet
@@ -849,6 +850,7 @@ def _sheet(b: _Builder, name: str, kind: str, says: dict, pts, tris, normals, uv
     if says.get("shade"):
         text = L.dump(L.Shader([], through=V.to(at, 3)))
         b.mesh(name, pts, tris, b.sc.add_material(name=name), look=text, attrs={"uv": uv}, normals=normals)
+        b.cards.add(b.sc.meshes[-1].material)
         b.sc.meshes[-1].moving = []
         return
     cover = at[3]
@@ -856,6 +858,7 @@ def _sheet(b: _Builder, name: str, kind: str, says: dict, pts, tris, normals, uv
                                      "spec_level": V.const(0.5 * says.get("shine", 1.0))})
     text = L.dump(L.Shader([lobe], through=V.to(1.0 - cover, 3)))
     b.mesh(name, pts, tris, b.sc.add_material(name=name), look=text, attrs={"uv": uv}, normals=normals)
+    b.cards.add(b.sc.meshes[-1].material)
     if b.shot.view:
         from .cards import cut_out
 
