@@ -106,3 +106,39 @@ def test_edge_planes_keep_edges_sharp(golden):
     assert np.median(gap) < 1e-6  # and nothing else
 
 
+
+
+def test_saddle_corner_records_read_as_the_writer_reads_them():
+    """A corner where convex and concave edges meet (a knife cut's corner in its face): the distance matches U1's, the
+    ray root is where that distance changes sign, and the GPU's header carries the saddle bit."""
+    B = pytest.importorskip("orrunfx.unified.bricks")
+    from types import SimpleNamespace
+
+    from orrunrender import field as F
+    from orrunrender import field_layout as FL
+
+    r = np.random.default_rng(1)
+    rec = r.integers(1, 255, (400, F.EDGE_BYTES)).astype(np.uint8)
+    rec[:, 0] = 3 | (r.integers(0, 2, 400) << 2) | B.EDGE_SADDLE
+    rec[:, [3, 6, 9]] = r.integers(110, 146, (400, 3))
+    p = r.uniform(-0.5, 0.5, (400, 3))
+    np.testing.assert_allclose(F.edge_distance(rec, p, 1.0)[0], B.edge_distance(rec, p, 1.0), atol=1e-5)
+    s = np.linspace(0, 1, 2001)[:, None]
+    roots = 0
+    for one in rec[:60]:
+        a, b = r.uniform(-0.5, 0.5, (2, 3))
+        inside = F.edge_distance(np.repeat(one[None], len(s), 0), a + s * (b - a), 1.0)[0] < 0
+        flips = np.nonzero(inside[1:] != inside[:-1])[0]
+        got = F.edge_root(one[None], a, b)
+        assert (got is None) == (not len(flips))
+        if got is not None:
+            roots += 1
+            assert abs(got[0] - s[flips[0], 0]) < 1e-3
+    assert roots > 10
+
+    class Level(SimpleNamespace):
+        def __len__(self):
+            return 1
+
+    head = FL.edge_arrays(Level(edge_cell=np.arange(400), edge_planes=rec))[2]
+    np.testing.assert_array_equal(head, rec[:, 0])

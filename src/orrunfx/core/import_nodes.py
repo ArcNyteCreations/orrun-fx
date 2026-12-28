@@ -88,7 +88,9 @@ def content_key(path: str | Path, scale: float, detail: float) -> str:
 
 
 def _hash(files: list[Path], scale: float, detail: float) -> str:
-    h = hashlib.sha256(f"v{VERSION}-s{float(scale)!r}-d{float(detail)!r}".encode())
+    from ..unified import bricks as B
+
+    h = hashlib.sha256(f"v{VERSION}-b{B.VERSION}-s{float(scale)!r}-d{float(detail)!r}".encode())
     total = 0
     for p in files:
         total += p.stat().st_size

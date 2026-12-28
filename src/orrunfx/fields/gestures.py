@@ -219,6 +219,29 @@ def slot(f: FieldModel, a_ray: tuple, b_ray: tuple, width: float, depth: float) 
             "size": [length + w, w, 2.0 * deep], "corner_radius": 0.5 * w}
 
 
+def slot_outline(cut: dict) -> np.ndarray:
+    """The rim of a ``slot`` on the surface: its rounded box seen square on, a closed loop of world points."""
+    L, w = cut["size"][:2]
+    a = np.linspace(-0.5 * np.pi, 0.5 * np.pi, 13)
+    end = 0.5 * w * np.stack([np.cos(a), np.sin(a), 0 * a], 1) + [0.5 * (L - w), 0, 0]
+    return np.asarray(cut["center"]) + np.concatenate([end, end * [-1, -1, 1]]) @ _frame(cut).T
+
+
+def loopcut_outline(f: FieldModel, graph: dict, origin, direction, stroke_dir) -> np.ndarray:
+    """The ring round the box where ``loopcut`` would split it: its four corners in the world."""
+    node, first, second = loopcut(f, graph, origin, direction, stroke_dir)
+    p = graph["nodes"][node]["params"]
+    R, size = _frame(p), np.asarray(first["size"], np.float64)
+    c = np.asarray(first["center"], np.float64)
+    ax = int(np.argmax(np.abs(R.T @ (np.asarray(second["center"], np.float64) - c))))
+    u, v = (i for i in range(3) if i != ax)
+    ring = np.zeros((4, 3))
+    ring[:, ax] = 0.5 * size[ax]
+    ring[:, u] = np.array([1, -1, -1, 1]) * 0.5 * size[u]
+    ring[:, v] = np.array([1, 1, -1, -1]) * 0.5 * size[v]
+    return c + _polarity(f, hit(f, origin, direction)[1])[1] + ring @ R.T
+
+
 def loopcut(f: FieldModel, graph: dict, origin, direction, stroke_dir) -> tuple[str, dict, dict]:
     """Split the box under the ray in two along the line the stroke draws, where the ray meets it: returns the box node, its
     new parameters (the first half) and the second half's parameters (a new box beside it)."""
@@ -428,7 +451,34 @@ def plug_parts(f: FieldModel, graph: dict, origin, direction, plug: str, size: f
         p["center"] = [float(c) for c in at + F @ (np.asarray(pos, float) * size)]
         p["rotation"] = G._euler_xyz(R)
         out.append((t, op, p))
-    return {"face": fr["shape"], "at": at, "parts": out}
+    return {"face": fr["shape"], "at": at, "normal": fr["normal"], "parts": out}
+
+
+def plug_outlines(plug: dict) -> list[np.ndarray]:
+    """The parts of a ``plug_parts`` answer, each outlined where it meets the face: closed loops of world points."""
+    at, n = np.asarray(plug["at"], np.float64), np.asarray(plug["normal"], np.float64)
+    a = 2 * np.pi * np.arange(32) / 32
+    circle = np.stack([np.cos(a), np.sin(a), 0 * a], 1)
+    out = []
+    for t, _op, p in plug["parts"]:
+        c, R = np.asarray(p["center"], np.float64), _frame(p)
+        if t == "field_capsule":  # lies along its own Z
+            half = 0.5 * float(p["length"])
+            r = float(p["radius"])
+            end = np.stack([0 * a[:17], r * np.cos(a[:17]), half + r * np.sin(a[:17])], 1)
+            loop = np.concatenate([end, end * [1, -1, -1]])
+        elif t == "field_box":
+            loop = np.array([[1, 1, 0], [-1, 1, 0], [-1, -1, 0], [1, -1, 0]]) * 0.5 * np.asarray(p["size"], float)
+        elif t == "field_outline":
+            b = 2 * np.pi * np.arange(int(p["sides"])) / int(p["sides"]) + np.pi / 2
+            loop = 0.5 * float(p["size"][0]) * np.stack([np.cos(b), np.sin(b), 0 * b], 1)
+        elif t == "field_sphere":  # the ring where the ball passes through the face
+            loop = circle * float(np.sqrt(max(float(p["radius"]) ** 2 - float((c - at) @ n) ** 2, 0.0)))
+        else:
+            loop = circle * float(p.get("radius", max(p.get("top_radius", 0.0), p.get("bottom_radius", 0.0))))
+        flat = c + loop @ R.T
+        out.append(flat - np.outer((flat - at) @ n, n))
+    return out
 
 
 # ---------------------------------------------------------------- F4b: single-edge bevels
@@ -478,6 +528,36 @@ def _subtree(nodes: dict, nid: str) -> set:
 
 
 # ---------------------------------------------------------------- F4b: panel lines
+
+
+def panel_outline(f: FieldModel, rays: list, loop: bool = False, n: int = 128, hits: list | None = None) -> np.ndarray:
+    """Where a panel line would run, a closed loop of world points: a stroke there and back again, or for a
+    ``loop`` the part's outermost outline in the plane that cuts it. ``hits`` keeps a stroke's points between calls
+    (one per ray, None off the part), so a growing stroke only traces its new rays."""
+    if not loop:
+        hits = [] if hits is None else hits
+        for o, d in rays[len(hits):]:
+            try:
+                hits.append(hit(f, o, d)[0])
+            except FieldError:
+                hits.append(None)
+        pts = [p for p in hits if p is not None]
+        return np.asarray(pts + pts[-2:0:-1], np.float64).reshape(-1, 3)
+    p = panel_guides(f, [rays[0], rays[-1]], True)[0][1]
+    R, at = _frame(p), np.asarray(p["center"], np.float64)
+    lo, hi = (np.asarray(v, np.float64) for v in f.bounds())
+    mid = 0.5 * (lo + hi)
+    mid = mid - ((mid - at) @ R[:, 2]) * R[:, 2]
+    a = 2 * np.pi * np.arange(n) / n
+    out = np.outer(np.cos(a), R[:, 0]) + np.outer(np.sin(a), R[:, 1])
+    far = float(np.linalg.norm(hi - lo))
+    t, L = np.full(n, far), max(f.lipschitz(), 1.0)
+    for _ in range(200):  # walk in from outside, each point as far as its distance allows
+        d = f.distance(mid + t[:, None] * out)
+        if not (np.abs(d) > 1e-4 * far)[t > 0].any():
+            break
+        t = np.maximum(t - d / L, 0.0)
+    return (mid + t[:, None] * out)[t > 0]
 
 
 def panel_guides(f: FieldModel, rays: list, loop: bool = False) -> list[tuple[str, dict]]:
