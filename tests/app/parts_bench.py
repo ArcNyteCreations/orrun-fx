@@ -121,6 +121,21 @@ def main(out: str | None) -> int:
         moved = 1000.0 * (time.perf_counter() - t)
         vp._show_frame()
         parts.append([moved, vp.gpu_ms()[0], 1000.0 * (vp.finished - t)])
+    draw_one, by = vp.raster._draw, {True: [], False: []}
+
+    def apart(*a, **k):  # every draw writes the blocks it shares with the last one again
+        vp.raster._bound = ()
+        draw_one(*a, **k)
+
+    for i in range(48):  # by turns, so that what else the machine does weighs on both alike
+        kept = i // 4 % 2 == 0
+        vp.raster._draw = draw_one if kept else apart
+        t = time.perf_counter()
+        mouse(QEvent.Type.MouseMove, p + QPointF(0.0, -52.0 - 2.0 * i), Qt.MouseButton.LeftButton)
+        vp._show_frame()
+        by[kept].append([1000.0 * (vp.finished - t), vp.gpu_ms()[0]])
+    vp.raster._draw = draw_one
+    said["drag_blocks_kept_ms"], said["drag_blocks_again_ms"] = ([round(float(x), 1) for x in np.median(by[k], 0)] for k in (True, False))
     vp.timing = False
     said["drag_mouse_card_all_ms"] = [round(float(x), 1) for x in np.median(parts[2:], 0)]
     assert m.drag is not None, "nothing was being dragged"

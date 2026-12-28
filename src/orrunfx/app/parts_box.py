@@ -71,9 +71,9 @@ class PartsBox(_Box):
         self.fields: dict[str, Any] = {}  # ScrubField or QComboBox
         self._key: tuple | None = None
         self.acts = QWidget(self)
-        self.act_grid = QGridLayout(self.acts)
-        self.act_grid.setContentsMargins(0, 0, 0, 0)
-        self.act_grid.setSpacing(2)
+        self.button_grid = QGridLayout(self.acts)
+        self.button_grid.setContentsMargins(0, 0, 0, 0)
+        self.button_grid.setSpacing(2)
         self.buttons: dict[str, StageButton] = {}
         for key, word, tip, fn in (
             ("ring", "Bolt All Round", "Bolts round the picked panel, wherever a rib is behind its edge  (Shift+click with Bolt)", self._ring),
@@ -343,13 +343,13 @@ class PartsBox(_Box):
             self.buttons["pair"].setText("Open Separately" if m.data_of(panels[0])["hinge"]["with"] == panels[1] else "Open Together")
         if panels:
             self.buttons["off"].setText("Put Back" if all(m.data_of(k)["off"] for k in panels) else "Pull Off")
-        while self.act_grid.count():
-            self.act_grid.takeAt(0)
+        while self.button_grid.count():
+            self.button_grid.takeAt(0)
         i = 0
         for key, b in self.buttons.items():
             b.setVisible(show[key])
             if show[key]:
-                self.act_grid.addWidget(b, i // 2, i % 2)
+                self.button_grid.addWidget(b, i // 2, i % 2)
                 i += 1
         self.acts.setVisible(i > 0)
 
