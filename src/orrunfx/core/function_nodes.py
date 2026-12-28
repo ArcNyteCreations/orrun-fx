@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Functions, lists and bundles (docs/VALUES.md "Functions, lists and bundles").
 
-* A value is worked out where it is used, so it is already a function: Function Input marks what it is a function of, Use Function gives
+* A value is worked out where it is used, so it is already a function: Function Input marks what it is a function of, Function gives
   those inputs values, and Repeat Function feeds the result back in.
 * A list is points with a value each, so sorting, picking, counting and looking up are the nodes that do that to points.
 * A bundle carries several things of any kind under names in one wire."""
@@ -48,9 +48,9 @@ def names_in(text: str, n: int) -> list[str]:
 
 
 @value_node("function_input", "Function Input", {"unwired": _ANY}, {"name": (ParamSpec("Name", text=True, max_len=60, help="What the function calls it"), "a"),
-                                                                    "kind": (choice("Kind", KINDS), "number")}, summary="{name}: an input of a function")  # fmt: skip
+                                                                    "kind": (choice("Type", KINDS), "number")}, summary="{name}: an input of a function")  # fmt: skip
 def _input(S, p, ctx):
-    """An input of a function. Build something out of it with other nodes; Use Function and Repeat Function then say what it is. Until
+    """An input of a function. Build something out of it with other nodes; Function and Repeat Function then say what it is. Until
     they do, it is what you wire in, or 0."""
     name = p["name"].strip()
     if not name.isidentifier():
@@ -62,7 +62,7 @@ def _input(S, p, ctx):
     return V.attr(SLOT + name, n, p["kind"], d)
 
 
-@value_node("function_use", "Use Function", {"function": _ANY, **{k: _ANY for k in _LETTERS}}, {"names": (ParamSpec("Inputs", text=True, max_len=260, help="The names of the function's inputs, in the order they are wired here"), "a b c d")},
+@value_node("function_use", "Function", {"function": _ANY, **{k: _ANY for k in _LETTERS}}, {"names": (ParamSpec("Inputs", text=True, max_len=260, help="The names of the function's inputs, in the order they are wired here"), "a b c d")},
             summary="A function of {names}")  # fmt: skip
 def _use(S, p, ctx):
     """The function's result with its inputs filled in. One function can be used many times with different inputs, in materials too."""
@@ -72,8 +72,8 @@ def _use(S, p, ctx):
     return given(S["function"], {n: S[k] for n, k in zip(names, _LETTERS, strict=False) if S[k] is not None})
 
 
-@value_node("function_repeat", "Repeat Function", {"function": _ANY, "start": _ANY}, {"times": (whole("Times", 4, 0, 256, (0, 32)).spec, 4), "name": (ParamSpec("Feeds", text=True, max_len=60, help="The input that gets the last result"), "a"),
-                                                                                      "count": (ParamSpec("Counter", text=True, max_len=60, help="The input that gets the pass, from 0"), "i")}, summary="{times} times over")  # fmt: skip
+@value_node("function_repeat", "Repeat Function", {"function": _ANY, "start": _ANY}, {"times": (whole("Iterations", 4, 0, 256, (0, 32)).spec, 4), "name": (ParamSpec("Output Name", text=True, max_len=60, help="The input that gets the last result"), "a"),
+                                                                                      "count": (ParamSpec("Counter Name", text=True, max_len=60, help="The input that gets the pass, from 0"), "i")}, summary="{times} times over")  # fmt: skip
 def _repeat(S, p, ctx):
     """Feeds a function its own result, again and again: fractals, folds, layers of noise. In materials and on geometry."""
     v = S["start"] if S["start"] is not None else V.const(0.0, "number")
@@ -94,7 +94,7 @@ def _points(n: int) -> Geometry:
 _NAME = (ParamSpec("Attribute", text=True, max_len=60, help="The points' attribute that holds the list"), "value")
 
 
-@geo_node("list_make", "Make List", {"value": _ANY}, {"count": (whole("Count", 10, 0, 100_000_000, (0, 100)).spec, 10), "name": _NAME}, geos=(), category="value", outs=(Socket("list", "geometry"),),
+@geo_node("list_make", "Create List", {"value": _ANY}, {"count": (whole("Count", 10, 0, 100_000_000, (0, 100)).spec, 10), "name": _NAME}, geos=(), category="value", outs=(Socket("list", "geometry"),),
           summary="{count} values")  # fmt: skip
 def _make(G, S, p, ctx):
     """A list: that many points, each with the value worked out for its number. A function of a gets the number as a."""
@@ -104,7 +104,7 @@ def _make(G, S, p, ctx):
     return U.store(g, "point", {p["name"].strip(): given(v, {"a": n.as_("integer"), "i": n.as_("integer")})}, None, ctx)
 
 
-@node("list_of", "List Of", "value", "attribute", inputs=[Socket("values", "value", multi=True), Socket("texts", "text", multi=True), Socket("lists", "geometry", multi=True)],
+@node("list_of", "Field to List", "value", "attribute", inputs=[Socket("values", "value", multi=True), Socket("texts", "text", multi=True), Socket("lists", "geometry", multi=True)],
       outputs=[Socket("list", "geometry")], params={"name": _NAME[0]}, defaults={"name": _NAME[1]}, summary="One item for each wire")  # fmt: skip
 def _of(ctx, inputs, p):
     """A list of the values, or of the texts, you wire in, in that order. Lists wired in are put one after another in front."""
@@ -120,7 +120,7 @@ def _of(ctx, inputs, p):
             for v in vals:
                 c = V.constant(v)
                 if c is None:
-                    raise V.ValueError_("an item changes from point to point; Make List works a value out for each item")
+                    raise V.ValueError_("an item changes from point to point; Create List works a value out for each item")
                 got.append(c)
             wide = max(len(c) for c in got)
             a = np.array([c if len(c) == wide else c * wide if len(c) == 1 else [*c, *(0.0,) * (wide - len(c))] for c in got], float)
@@ -143,7 +143,7 @@ def _of(ctx, inputs, p):
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
 
 
-@geo_node("list_count", "Count", geos=(Socket("geometry", "geometry"),), outs=tuple(Socket(k, "value") for k in ("points", "faces", "curves", "corners", "copies")), category="value", copies=True, summary="How many there are")
+@geo_node("list_count", "List Length", geos=(Socket("geometry", "geometry"),), outs=tuple(Socket(k, "value") for k in ("points", "faces", "curves", "corners", "copies")), category="value", copies=True, summary="How many there are")
 def _count(G, S, p, ctx):
     """How many points, faces, curves, corners and copies a geometry has. A list has as many points as items."""
     from .instances import is_copy
@@ -154,7 +154,7 @@ def _count(G, S, p, ctx):
     return tuple(V.const(float(x), "integer") for x in (g.count("point") - copies, closed, g.count("prim") - closed, g.count("vertex"), copies))
 
 
-@geo_node("list_filter", "Filter", {"where": VN.free("yes/no")}, {"on": (choice("On", ("point", "prim")), "point")}, outs=(Socket("kept", "geometry"), Socket("rest", "geometry")), copies=True,
+@geo_node("list_filter", "Separate Geometry", {"where": VN.free("yes/no")}, {"on": (choice("Domain", ("point", "prim")), "point")}, outs=(Socket("kept", "geometry"), Socket("rest", "geometry")), copies=True,
           summary="Keeps some {on}s")  # fmt: skip
 def _filter(G, S, p, ctx):
     """Parts the points or faces where a value is yes from the others."""
@@ -233,7 +233,7 @@ def _paths(b: Pack, deep: bool, front: str = "") -> list[tuple[str, str]]:
 _PATH = ParamSpec("Name", text=True, max_len=400, help="What it is called; car/wheel puts it in the bundle car inside this one")
 
 
-@node("bundle_put", "Put in Bundle", "value", "attribute", inputs=[Socket("bundle", "bundle"), *(Socket(k if k != "bundle" else "inner", k) for k in HOLDS)], outputs=[Socket("bundle", "bundle")],
+@node("bundle_put", "Combine Bundle", "value", "attribute", inputs=[Socket("bundle", "bundle"), *(Socket(k if k != "bundle" else "inner", k) for k in HOLDS)], outputs=[Socket("bundle", "bundle")],
       params={"name": _PATH}, defaults={"name": "item"}, summary="Put in as {name}")  # fmt: skip
 def _put(ctx, inputs, p):
     """Puts a thing in a bundle under a name: a value, geometry, a text, a field, a look or another bundle. With more than one wired in,
@@ -246,9 +246,9 @@ def _put(ctx, inputs, p):
     return {"bundle": Pack(out or {})}
 
 
-@node("bundle_take", "Take from Bundle", "value", "attribute", inputs=[Socket("bundle", "bundle")],
+@node("bundle_take", "Separate Bundle", "value", "attribute", inputs=[Socket("bundle", "bundle")],
       outputs=[*(Socket(k if k != "bundle" else "inner", k) for k in HOLDS), Socket("exists", "value"), Socket("bundle", "bundle")],
-      params={"name": _PATH, "remove": ParamSpec("Take out", toggle=True, help="The bundle goes on without it")}, defaults={"name": "item", "remove": False}, summary="Takes {name}")  # fmt: skip
+      params={"name": _PATH, "remove": ParamSpec("Take Out", toggle=True, help="The bundle goes on without it")}, defaults={"name": "item", "remove": False}, summary="Takes {name}")  # fmt: skip
 def _take(ctx, inputs, p):
     """Gets a thing out of a bundle by its name. It comes out at the socket of its kind; the others stay empty."""
     path, b = steps(p["name"]), inputs["bundle"]
@@ -260,7 +260,7 @@ def _take(ctx, inputs, p):
     return {**out, "exists": V.const(0.0 if x is None else 1.0, "yes/no"), "bundle": without(b, path) if p["remove"] and b is not None else b}
 
 
-@node("bundle_join", "Join Bundles", "value", "attribute", inputs=[Socket("bundles", "bundle", multi=True)], outputs=[Socket("bundle", "bundle")], summary="All in one")
+@node("bundle_join", "Join Bundle", "value", "attribute", inputs=[Socket("bundles", "bundle", multi=True)], outputs=[Socket("bundle", "bundle")], summary="All in one")
 def _bundle_join(ctx, inputs, p):
     """Puts bundles together. Where two have the same name, the first one wired in is kept."""
     out = Pack()
@@ -270,8 +270,8 @@ def _bundle_join(ctx, inputs, p):
     return {"bundle": out}
 
 
-@node("bundle_names", "Names in Bundle", "value", "attribute", inputs=[Socket("bundle", "bundle")], outputs=[Socket("list", "geometry")],
-      params={"kind": choice("Kind", ("anything", *_KIND.values())), "deep": ParamSpec("Bundles inside too", toggle=True), "like": ParamSpec("Like", text=True, max_len=200, help="wheel* finds wheel_1 and wheel_2; empty for all")},
+@node("bundle_names", "Bundle Item Names", "value", "attribute", inputs=[Socket("bundle", "bundle")], outputs=[Socket("list", "geometry")],
+      params={"kind": choice("Type", ("anything", *_KIND.values())), "deep": ParamSpec("Include Nested", toggle=True), "like": ParamSpec("Pattern", text=True, max_len=200, help="wheel* finds wheel_1 and wheel_2; empty for all")},
       defaults={"kind": "anything", "deep": True, "like": ""}, summary="Names of what is in it")  # fmt: skip
 def _bundle_names(ctx, inputs, p):
     """A list of what is in a bundle: the names as texts, bundles inside with a / between."""

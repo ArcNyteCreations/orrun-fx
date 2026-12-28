@@ -1089,7 +1089,7 @@ def a_benches(r, w):
         return
     op = r.choice(["group", "pin", "float", "close", "tab", "share", "split", "verb", "resize", "map", "terrain",
                    "window", "jobs", "render", "view_render", "light", "flesh", "person"])
-    if op == "window":  # the frame's "Send to a window", its tabs, and back to the shot
+    if op == "window":  # the frame's "Send to a Window", its tabs, and back to the shot
         bw = getattr(w, "bench_window", None)
         if bw is None:
             w._send_to_window()
@@ -1101,11 +1101,26 @@ def a_benches(r, w):
         w._sync_jobs()
         if st.jobs_btn.isVisible():
             st.jobs_menu().close()
-    elif op == "render":  # the right stack's Render tab: edit, Apply (one undo step) or Revert
+    elif op == "render":  # the Render page: a setting changes, or goes back to its default
         p = getattr(w, "render_panel", None)
         if p is not None and p.isVisible():
-            p.spp_box.setValue(r.randint(1, 256))
-            (p.apply_btn if r.random() < 0.5 else p.revert_btn).click()
+            row = p.form.rows[r.choice(["spp", "film_exposure", "motion_blur", "width"])]
+            roll = r.random()
+            if roll < 0.1:
+                p.free_btn.click()
+            elif roll < 0.2:
+                p._set_format(r.choice([".exr", ".png", ".mp4"]))
+            elif roll < 0.3:
+                own = r.choice([p.exposure, p.fps])
+                own.setValue(r.choice([0.0, 1.0, 24.0]))
+                own.editingFinished.emit()
+            elif roll < 0.5:
+                row.on_set(row.p.key, None)
+            elif row.p.kind == "bool":
+                row.editor.click()
+            elif row.editor.isEnabled():
+                row.editor.setValue(r.uniform(-2, 2) if row.p.kind == "float" else r.randint(16, 256))
+                row.editor.editingFinished.emit()
     elif op == "view_render":  # the render window's look and zoom (its keys and layers: tests/app/test_render_view.py)
         v = getattr(w, "render_view", None)
         if v is not None:
@@ -2668,25 +2683,23 @@ MENU_ACTIONS = (
 
 
 def a_node_look(r, w):
-    """Node look (N1): zoom through far, mid and near, scrub a key setting on a near node, hold I for the info
-    card, press P for the preview, and lock the drawer level, as someone reading a network would."""
+    """Node look (N1): zoom in and out, scrub a key setting on a node, hold I for the info
+    card and press P for the preview, as someone reading a network would."""
     v = w.node_view
     items = list(v.items_by_id.values())
-    op = r.choice(["zoom", "zoom", "scrub", "type", "info", "preview", "lock"])
+    op = r.choice(["zoom", "zoom", "scrub", "type", "info", "preview"])
     if op == "zoom":
         v.resetTransform()
-        k = r.choice([0.5, 0.7, 1.0, 1.4, 2.0])
+        k = r.choice([0.15, 0.5, 1.0, 1.4, 2.0])
         v.scale(k, k)
-        v._update_lod()
     elif not items:
         return
     elif op in ("scrub", "type"):
         v.resetTransform()
         v.scale(1.5, 1.5)
-        v._update_lod()
         it = r.choice(items)
-        it.setSelected(True)  # a selected near node shows its settings
-        v._fit_near()
+        it.setSelected(True)  # a selected node shows all its settings
+        v._fit_all()
         if not it.lay.params:
             return
         name, _label, _row, fr = r.choice(it.lay.params)
@@ -2706,10 +2719,8 @@ def a_node_look(r, w):
         v.show_info(it.node["id"])
         v.viewport().repaint()
         v.show_info(None)
-    elif op == "preview":
-        v.toggle_preview(r.choice(items).node["id"])
     else:
-        v.set_lod_lock(r.choice(["far", None, None]))
+        v.toggle_preview(r.choice(items).node["id"])
 
 
 def a_networks(r, w):

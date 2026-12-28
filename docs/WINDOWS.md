@@ -20,7 +20,7 @@ list_windows()                                                 # the kinds, look
 `add_to_window(window=stats, part="list")` with the node of **Columns** puts a part beside the others in them. A window without a
 position goes beside the ones already there.
 
-`follow_camera=True` keeps a window turned to the render camera (it wires **Render Camera** into **Look At**; the scene has to keep a render camera).
+`follow_camera=True` keeps a window turned to the render camera (it wires **Active Camera** into **Look At**; the scene has to keep a render camera).
 
 ## Writing in it
 
@@ -52,13 +52,13 @@ Start from what the screen has to tell someone; **Add > Windows > Monitor** is o
 
 | Part | Shows |
 |---|---|
-| **Graph** | The last seconds of a value: a heartbeat, breath, wave, noise, steady, or your own numbers. *Drift* lets it creep, *Show limits* marks where it should be, and outside them it turns to the bad colour |
+| **Graph** | The last seconds of a value: a heartbeat, breath, wave, noise, steady, or your own numbers. *Drift* lets it creep, *Show Limits* marks where it should be, and outside them it turns to the bad color |
 | **Log** | Lines that come one after another. In front of a line: `!` bad, `+` good, `*` gold, `~` dim |
 | **Drawing** | A plan of typed lines, below |
-| **Lamps** | One lamp for each letter: `#` on, `o` empty, `.` a point, `x` crossed out, `!` blinks, `+` good, `*` gold. Key *Gone out* and they die one by one |
+| **Lamps** | One lamp for each letter: `#` on, `o` empty, `.` a point, `x` crossed out, `!` blinks, `+` good, `*` gold. Key *Off Fraction* and they die one by one |
 | **Group** | Parts under one another, with a title and a frame. Groups in **Columns** make a screen with several fields |
 
-A drawing has one thing on each line, with a colour of the look and places as x y, 0 0 at the bottom left:
+A drawing has one thing on each line, with a color of the look and places as x y, 0 0 at the bottom left:
 
 ```
 size 100 40                      how wide and high the places go

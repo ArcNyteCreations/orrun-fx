@@ -37,11 +37,13 @@ from ..character import body_look
 from ..character import face as F
 from ..character import face_rig as FR
 from ..character import wrinkles as W
-from .pose_page import _button, _faint, _head
+from .pose_page import _button, _faint
+from .slider_field import NumberBox
 from .stage import dialogs as DLG
-from .glass_tokens import qcolor
+from .stage.paint import colour as qcolor
 from .theme import TOKENS
 from .ui_results import UiResults
+from .widgets import PropPanel
 
 SIZE = 380  # px of the picture
 REACH = 34.0  # px a dot travels from the middle to the end of a way
@@ -183,7 +185,7 @@ class Tile(QToolButton):
         p.end()
 
 
-class HeadWindow(DLG.GlassDialog):
+class HeadWindow(DLG.StageDialog):
     def __init__(self, win):
         super().__init__(win, "person")
         self.win = win
@@ -232,7 +234,7 @@ class HeadWindow(DLG.GlassDialog):
         self.pad.zeroed.connect(lambda d: (self._try(FR.put(d, 0.0, 0.0, self.both.isChecked())), self._keep()))
         left.addWidget(self.pad)
         tools = QHBoxLayout()
-        self.both = QCheckBox("Both sides together")
+        self.both = QCheckBox("X-Axis Mirror")
         self.both.setToolTip("What one side does, the other does too; the eyes look the same way")
         self.both.setChecked(True)
         self.over = QDoubleSpinBox()
@@ -246,7 +248,7 @@ class HeadWindow(DLG.GlassDialog):
         tools.addWidget(self.both)
         tools.addStretch(1)
         tools.addWidget(self.over)
-        tools.addWidget(_button("Rest face", "Every part of the face back to rest at the playhead", self.rest, "face_rest"))
+        tools.addWidget(_button("Reset Face", "Every part of the face back to rest at the playhead", self.rest, "face_rest"))
         left.addLayout(tools)
         row.addLayout(left)
         row.addWidget(self._sliders(), 1)
@@ -254,7 +256,7 @@ class HeadWindow(DLG.GlassDialog):
         self.tabs = QTabWidget()
         self.tabs.setObjectName("face_tabs")
         self.tabs.addTab(self._expressions(), "Expressions")
-        self.tabs.addTab(self._talking(), "Talking")
+        self.tabs.addTab(self._talking(), "Speech")
         self.tabs.addTab(self._eyes(), "Eyes")
         self.creases = self._creases()
         self.tabs.addTab(self.creases, "Wrinkles")
@@ -262,20 +264,19 @@ class HeadWindow(DLG.GlassDialog):
 
     def _sliders(self) -> QWidget:
         """A row for every shape: those with a left and a right have one slider each, as they lie on the picture."""
-        inner, g = QWidget(), QGridLayout()
-        g.setContentsMargins(0, 0, 8, 0)
-        g.setHorizontalSpacing(8)
-        g.setVerticalSpacing(4)
-        g.setColumnStretch(1, 1)
-        g.setColumnStretch(2, 1)
-        inner.setLayout(g)
+        inner = QWidget()
+        page = QVBoxLayout(inner)
+        page.setContentsMargins(0, 0, 8, 0)
+        page.setSpacing(4)
         self.sliders: dict[str, QSlider] = {}
-        r = 0
         for group, shapes in FR.SLIDERS.items():
-            if r:
-                g.setRowMinimumHeight(r, 8)
-                r += 1
-            g.addWidget(_head(group), r, 0)
+            box, g, r = PropPanel(group), QGridLayout(), 0
+            g.setHorizontalSpacing(8)
+            g.setVerticalSpacing(4)
+            g.setColumnStretch(1, 1)
+            g.setColumnStretch(2, 1)
+            box.body_layout.addLayout(g)
+            page.addWidget(box)
             if group == "Brows":
                 for col, word in ((1, "Right"), (2, "Left")):
                     lab = _faint(word)
@@ -297,7 +298,7 @@ class HeadWindow(DLG.GlassDialog):
                     g.addWidget(s, r, col, 1, 1 if pair else 2)
                     self.sliders[name] = s
                 r += 1
-        g.setRowStretch(r, 1)
+        page.addStretch(1)
         area = QScrollArea()
         area.setObjectName("face_sliders")
         area.setWidgetResizable(True)
@@ -313,11 +314,12 @@ class HeadWindow(DLG.GlassDialog):
         s.setFixedWidth(260)
         s.setObjectName(f"face_{kind}_strength")
         s.setToolTip("How strong: move it before or after you pick one")
-        s.setAccessibleName("How strong")
+        s.setAccessibleName("Strength")
         s.valueChanged.connect(lambda _v: self._stronger(kind))
         s.sliderReleased.connect(lambda: self._stronger(kind, True))
         row.addWidget(QLabel("Strength"))
         row.addWidget(s)
+        row.addWidget(NumberBox(s, words=lambda x: f"{x}%"))
         row.addStretch(1)
         return row, s
 
@@ -337,7 +339,7 @@ class HeadWindow(DLG.GlassDialog):
         w = QWidget()
         v = QVBoxLayout(w)
         row, self.how = self._strength("expression")
-        row.addWidget(_button("Save this face…", "Keep the face as it is now as an expression of your own, for anyone in any scene", self.save, "face_save"))
+        row.addWidget(_button("Save Expression…", "Keep the face as it is now as an expression of your own, for anyone in any scene", self.save, "face_save"))
         self.drop_btn = _button("Delete", "Throw the picked expression of your own away", self.drop, "face_drop")
         row.addWidget(self.drop_btn)
         v.addLayout(row)
@@ -355,7 +357,7 @@ class HeadWindow(DLG.GlassDialog):
         g = QGridLayout()
         g.setColumnStretch(1, 1)
         self.line, self.voice = QLineEdit(), QLineEdit()
-        self.line.setPlaceholderText("What they say")
+        self.line.setPlaceholderText("Text")
         self.line.setToolTip("Typed lines need the qwen3-tts and audio2face downloads (Help > Components)")
         self.voice.setPlaceholderText("A calm older man, low and warm")
         self.voice.setToolTip("Describe the voice; it is made up and copies nobody")
@@ -364,17 +366,17 @@ class HeadWindow(DLG.GlassDialog):
             box.textChanged.connect(lambda _t: self._say_ready())
             g.addWidget(QLabel(word), i, 0)
             g.addWidget(box, i, 1)
-        self.say_btn = _button("Say it", "Makes the voice and moves the face to it, from the playhead", self.say, "face_say")
-        self.sound_btn = _button("Use a sound file…", "A recording (WAV): the face moves to it. Needs the audio2face download", self.say_file, "face_sound")
+        self.say_btn = _button("Generate", "Makes the voice and moves the face to it, from the playhead", self.say, "face_say")
+        self.sound_btn = _button("Load Sound…", "A recording (WAV): the face moves to it. Needs the audio2face download", self.say_file, "face_sound")
         g.addWidget(self.say_btn, 0, 2)
         g.addWidget(self.sound_btn, 1, 2)
         v.addLayout(g)
         self.lines = QListWidget()
         self.lines.setObjectName("face_lines")
-        self.lines.setAccessibleName("Lines they say")
+        self.lines.setAccessibleName("Dialogue")
         self.lines.setMaximumHeight(60)
         self.lines.currentRowChanged.connect(lambda _i: self._say_ready())
-        self.unsay_btn = _button("Take the line out", "The picked line, its sound and its lip movement", self.unsay, "face_unsay")
+        self.unsay_btn = _button("Remove Line", "The picked line, its sound and its lip movement", self.unsay, "face_unsay")
         v.addWidget(self.lines)
         v.addWidget(self.unsay_btn, 0, Qt.AlignmentFlag.AlignLeft)
         return w
@@ -383,8 +385,8 @@ class HeadWindow(DLG.GlassDialog):
         w = QWidget()
         v = QVBoxLayout(w)
         row = QHBoxLayout()
-        row.addWidget(_button("Add blinks", "Uneven blinks over the play range, as people do", self.blink, "face_blinks"))
-        row.addWidget(_button("Look there…", "Click a place in the view: from the playhead the eyes go first, then the head", self.look, "face_look"))
+        row.addWidget(_button("Add Blinks", "Adds natural, uneven blinks over the playback range", self.blink, "face_blinks"))
+        row.addWidget(_button("Track To…", "Click a place in the view: from the playhead the eyes go first, then the head", self.look, "face_look"))
         row.addStretch(1)
         v.addLayout(row)
         v.addWidget(_faint("Drag the dot on an eye to turn it, and the dots above and below it for the lids."))
@@ -399,7 +401,7 @@ class HeadWindow(DLG.GlassDialog):
         self.wrinkles = W.settings_of(None)
         self.crease_at = QComboBox()
         for r in W.REGIONS:
-            self.crease_at.addItem(r.replace("_", " ").capitalize(), r)
+            self.crease_at.addItem(r.replace("_", " ").title(), r)
         self.crease_at.currentIndexChanged.connect(lambda _i: self._show_region())
 
         def slider(name: str, tip: str, lo: float, send) -> QSlider:
@@ -417,11 +419,13 @@ class HeadWindow(DLG.GlassDialog):
         self.crease_curve = slider("crease_curve", "To the right its creases come later in the move, to the left sooner", W.CURVE_RANGE[0],
                                    lambda: self._crease_here("curves", self.crease_curve))  # fmt: skip
         self.crease_at.setToolTip("The part of the face the two below are for")
-        for i, (word, box) in enumerate((("Strength", self.crease), ("Region", self.crease_at), ("Its strength", self.crease_one),
-                                         ("Its curve", self.crease_curve))):  # fmt: skip
+        for i, (word, box) in enumerate((("Strength", self.crease), ("Region", self.crease_at), ("Region Strength", self.crease_one),
+                                         ("Region Curve", self.crease_curve))):  # fmt: skip
             box.setAccessibleName(f"Wrinkles: {word.lower()}")
             g.addWidget(QLabel(word), i, 0)
             g.addWidget(box, i, 1)
+            if isinstance(box, QSlider):
+                g.addWidget(NumberBox(box, lambda v: 100 * v, lambda t: f"{t / 100:.2f}"), i, 2)
         g.setRowStretch(4, 1)
         return w
 
@@ -463,7 +467,7 @@ class HeadWindow(DLG.GlassDialog):
             self._let_go()
             self.picked = None
         self.name = name
-        self.setWindowTitle(f"{name}: head" if name else "Head")
+        self.setWindowTitle(f"{name}: Head" if name else "Head")
         self.reload()
 
     def reload(self) -> None:
@@ -729,7 +733,7 @@ class HeadWindow(DLG.GlassDialog):
 
     def _say_ready(self) -> None:
         free = not self.busy
-        self.say_btn.setText("Making the voice…" if self.busy == "character_say" else "Say it")
+        self.say_btn.setText("Making the voice…" if self.busy == "character_say" else "Generate")
         self.say_btn.setEnabled(free and bool(self.line.text().strip() and self.voice.text().strip()))
         self.sound_btn.setEnabled(free)
         self.unsay_btn.setEnabled(free and self.lines.currentRow() >= 0)

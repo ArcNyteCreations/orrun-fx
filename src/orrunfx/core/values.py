@@ -364,7 +364,7 @@ def program(outs: dict[str, Value], attrs: dict[str, int], prefix: str = "", pix
         elif op == "comp":
             ir = ("comp", 1, now[id(a[0])], a[1])
         elif op == "host":
-            raise ValueError_("this value looks at whole geometry; put it on the geometry with Set Attribute and read it with Attribute")
+            raise ValueError_("this value looks at whole geometry; put it on the geometry with Store Named Attribute and read it with Attribute")
         elif op == "native":
             ir = keep(("native", size, a[0], a[1], *(now[id(x)] for x in a[2:])))
         elif op == "call":

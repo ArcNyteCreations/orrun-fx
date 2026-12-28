@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Hair graph nodes: Hair Roots (follicles on a skin) and Groom Fibres (grow them through a groom field).
+"""Hair graph nodes: Hair Roots (follicles on a skin) and Groom Hair (grow them through a groom field).
 
-A groom is a small graph: skin -> Hair Roots -> Groom Fibres, with comb strokes and partings drawn as
-curves wired into Groom Fibres. Every number is a parameter, so a groom is repeatable, keyable and
+A groom is a small graph: skin -> Hair Roots -> Groom Hair, with comb strokes and partings drawn as
+curves wired into Groom Hair. Every number is a parameter, so a groom is repeatable, keyable and
 driveable by an agent; the app's brushes (phase H3) write the same strokes.
 """
 
@@ -45,15 +45,15 @@ def _skin(ctx, g: Geometry):
       outputs=[Socket("roots", "geometry")],
       params={"count": ParamSpec("Count", "", 0, MAX_ROOTS, 0, 200_000, 1, 0, integer=True,
                                  help="Follicles to place (a human scalp has about 100,000)"),
-              "density": ParamSpec("Density map", text=True, max_len=64,
+              "density": ParamSpec("Density Map", text=True, max_len=64,
                                    help="Point attribute on the skin (0..1) that thins fibres out; empty for even"),
-              "length": ParamSpec("Length map", text=True, max_len=64,
+              "length": ParamSpec("Length Map", text=True, max_len=64,
                                   help="Point attribute on the skin that scales fibre length; empty for none"),
-              "group": ParamSpec("Prim group", text=True, max_len=512,
+              "group": ParamSpec("Primitive Group", text=True, max_len=512,
                                  help="Only grow on these faces (a scalp, a mane line); empty for all"),
               "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True,
                                 help="Same seed, same follicles, on every machine"),
-              "even": ParamSpec("Even spacing", toggle=True,
+              "even": ParamSpec("Even Spacing", toggle=True,
                                 help="Space follicles evenly instead of at random: scales in rows, feather tracts")},
       defaults={"count": 20_000, "density": "", "length": "", "group": "", "seed": 0, "even": False},
       summary="{count} hair roots on the skin")
@@ -168,7 +168,7 @@ def _root_brushes(strokes: list[Stroke], roots: Roots, kind_lift: float, kind_vo
       summary="Groom strokes with the {brush} brush")
 def _groom_strokes(ctx, inputs, p):
     """Comb, part, length, density and puff strokes drawn with the Groom brush in the viewport (or sent by
-    an agent with groom_stroke), as curves for Groom Fibres' strokes input. Each keeps its own brush,
+    an agent with groom_stroke), as curves for Groom Hair's strokes input. Each keeps its own brush,
     radius and strength, so the groom stays editable and moves to any body of the same shape."""
     import json
 
@@ -296,15 +296,15 @@ def _sig_stroke(sg: tuple) -> Stroke:
                   brush=brush)
 
 
-@node("groom_fibres", "Groom Fibres", "hair", "hair",
+@node("groom_fibres", "Groom Hair", "hair", "hair",
       inputs=[Socket("roots", "geometry"), Socket("skin", "geometry"), Socket("strokes", "geometry")],
       outputs=[Socket("fibres", "geometry")],
-      params={"kind": ParamSpec("Kind", choices=tuple(KINDS),
+      params={"kind": ParamSpec("Type", choices=tuple(KINDS),
                                 help="What grows: hair, fur, mane, whisker, feather, quill, spine, scale or tendril; "
                                      "sets its size, stiffness and shape"),
               "length": ParamSpec("Length", "m", 0.0, 10.0, 0.0, 1.0, 0.005,
                                   help="0 uses the kind's usual length"),
-              "length_jitter": ParamSpec("Length variation", "", 0.0, 1.0, 0.0, 0.5, 0.01,
+              "length_jitter": ParamSpec("Random Length", "", 0.0, 1.0, 0.0, 0.5, 0.01,
                                          help="Fibres vary by up to this fraction of the length"),
               "segments": ParamSpec("Segments", "", 0, 200, 0, 48, 1, 0, integer=True,
                                     help="Points per fibre minus one; 0 uses the kind's usual count"),
@@ -313,20 +313,20 @@ def _sig_stroke(sg: tuple) -> Stroke:
               "volume": ParamSpec("Volume", "m", -1.0, 1.0, -1.0, 0.1, 0.001,
                                   help="How far fibres stand off the skin once they lie down; -1 uses the kind's"),
               "flow": ParamSpec("Flow", **_DIR, help="The way fibres fall where no stroke says otherwise"),
-              "flow2": ParamSpec("Crown flow", **_DIR,
+              "flow2": ParamSpec("Crown Flow", **_DIR,
                                  help="Used where the flow points straight into the skin (a crown or whorl)"),
-              "gravity": ParamSpec("Hang", "", 0.0, 1.0, 0.0, 1.0, 0.05,
+              "gravity": ParamSpec("Gravity", "", 0.0, 1.0, 0.0, 1.0, 0.05,
                                    help="How much long fibres hang once they pass the body"),
-              "clump_size": ParamSpec("Clump size", "fibres", 0, 100_000, 0, 200, 1, 0, integer=True,
+              "clump_size": ParamSpec("Clump Size", "fibres", 0, 100_000, 0, 200, 1, 0, integer=True,
                                       help="Fibres per clump; 0 for no clumps"),
               "clump": ParamSpec("Clumping", "", 0.0, 1.0, 0.0, 1.0, 0.05,
                                  help="How tightly clumped fibres gather toward the tip"),
-              "curl_radius": ParamSpec("Curl radius", "m", 0.0, 0.5, 0.0, 0.02, 0.0005),
-              "curl_turns": ParamSpec("Curl turns", "", 0.0, 200.0, 0.0, 20.0, 0.1, help="Turns along a fibre"),
+              "curl_radius": ParamSpec("Curl Radius", "m", 0.0, 0.5, 0.0, 0.02, 0.0005),
+              "curl_turns": ParamSpec("Curl Turns", "", 0.0, 200.0, 0.0, 20.0, 0.1, help="Turns along a fibre"),
               "frizz": ParamSpec("Frizz", "m", 0.0, 0.1, 0.0, 0.01, 0.0002, help="Random wiggle toward the tip"),
               "melanin": ParamSpec("Melanin", "", 0.0, 1.0, 0.0, 1.0, 0.01,
                                    help="Pigment amount: 0 white, 0.2 blond, 0.5 brown, 0.9 black (as Principled Hair)"),
-              "redness": ParamSpec("Melanin redness", "", 0.0, 1.0, 0.0, 1.0, 0.01,
+              "redness": ParamSpec("Melanin Redness", "", 0.0, 1.0, 0.0, 1.0, 0.01,
                                    help="Share of red pigment (pheomelanin): 0 ash, 1 ginger"),
               "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True)},
       defaults={"kind": "hair", "length": 0.0, "length_jitter": 0.1, "segments": 0, "lift": -1.0, "volume": -1.0,
@@ -451,18 +451,18 @@ def fur_maker(node_id: str, skin: Geometry, tris: np.ndarray, st: Strands, p: di
 
 @node("hair_fur", "Fur", "hair", "hair", inputs=[Socket("guides", "geometry"), Socket("skin", "geometry")],
       outputs=[Socket("fibres", "geometry")],
-      params={"count": ParamSpec("Fibres", "", 0, MAX_FUR, 0, 2_000_000, 1000, 0, integer=True,
+      params={"count": ParamSpec("Fibers", "", 0, MAX_FUR, 0, 2_000_000, 1000, 0, integer=True,
                                  help="Render fibres in the coat (a dog has a few million). They are made from the "
                                       "guides each frame, never stored"),
-              "shown": ParamSpec("Shown fibres", "", 0, 2_000_000, 0, 500_000, 1000, 0, integer=True,
+              "shown": ParamSpec("Viewport Fibers", "", 0, 2_000_000, 0, 500_000, 1000, 0, integer=True,
                                  help="How many of them travel down the wire to the viewport (an even, random "
                                       "pick that widens to cover the same skin); renders and exports make them all"),
               "clump": ParamSpec("Clump", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2,
                                  help="How far fibres gather toward their nearest guide at the tip"),
               "frizz": ParamSpec("Frizz", "mm", 0.0, 50.0, 0.0, 5.0, 0.05, 2, help="Wiggle at the tip"),
-              "length_jitter": ParamSpec("Length jitter", "", 0.0, 0.9, 0.0, 0.5, 0.01, 2,
+              "length_jitter": ParamSpec("Random Length", "", 0.0, 0.9, 0.0, 0.5, 0.01, 2,
                                          help="Each fibre's length varies by up to this share"),
-              "density": ParamSpec("Density map", text=True, max_len=64,
+              "density": ParamSpec("Density Map", text=True, max_len=64,
                                    help="Point attribute on the skin (0..1) that thins the coat; empty for even"),
               "seed": ParamSpec("Seed", "", 0, 2**31 - 1, 0, 100, 1, 0, integer=True)},
       defaults={"count": 500_000, "shown": 50_000, "clump": 0.3, "frizz": 0.0, "length_jitter": 0.1, "density": "",
@@ -470,7 +470,7 @@ def fur_maker(node_id: str, skin: Geometry, tris: np.ndarray, st: Strands, p: di
       summary="{count} fur fibres, {shown} of them shown")
 def _hair_fur(ctx, inputs, p):
     """Film-density fur from guides: every render fibre blends its nearest guides (turned to its own spot on
-    the skin), gathers toward the nearest one and keeps off the skin. Wire the groom or the Fibre Solver
+    the skin), gathers toward the nearest one and keeps off the skin. Wire the groom or the Fiber Solver
     into "guides" and the skin they grew on (posed or not) into "skin": the fur follows both every frame.
     Fibres carry the guides' pigment."""
     gd = _need(inputs, ctx, "guides")
@@ -560,38 +560,38 @@ def _root_skin_normals(st: Strands, body: Geometry | None, ctx) -> np.ndarray:
     return out
 
 
-@node("hair_sim", "Fibre Solver", "hair", "hair",
+@node("hair_sim", "Fiber Solver", "hair", "hair",
       inputs=[Socket("fibres", "geometry"), Socket("body", "geometry")],
       outputs=[Socket("fibres", "geometry")], time_dependent=True,
-      params={"start": ParamSpec("Start frame", "", 0, 10**6, 0, 240, 1, 0, integer=True,
+      params={"start": ParamSpec("Start Frame", "", 0, 10**6, 0, 240, 1, 0, integer=True,
                                  help="The groom is the rest state at this frame"),
               "hold": ParamSpec("Hold", "", 0.0, 1.0, 0.0, 1.0, 0.05,
                                 help="How strongly fibres keep their groom (0 = pure physics)"),
               "stiffness": ParamSpec("Stiffness", "x", 0.01, 100.0, 0.1, 10.0, 0.1,
                                      help="Multiplies the material's real stiffness (Young's modulus)"),
               "damping": ParamSpec("Damping", "1/s", 0.0, 100.0, 0.0, 10.0, 0.1),
-              "drag": ParamSpec("Air drag", "1/s", 0.0, 100.0, 0.0, 10.0, 0.1, help="Pull toward the wind"),
+              "drag": ParamSpec("Air Drag", "1/s", 0.0, 100.0, 0.0, 10.0, 0.1, help="Pull toward the wind"),
               "wind": ParamSpec("Wind", "m/s", -100.0, 100.0, -10.0, 10.0, 0.1, vector=True),
               "gravity": ParamSpec("Gravity", "m/s²", -100.0, 100.0, -20.0, 20.0, 0.1, vector=True),
-              "friction": ParamSpec("Body friction", "", 0.0, 1.0, 0.0, 1.0, 0.05),
+              "friction": ParamSpec("Body Friction", "", 0.0, 1.0, 0.0, 1.0, 0.05),
               "substeps": ParamSpec("Substeps", "per frame", 1, 64, 1, 32, 1, 0, integer=True),
               "iterations": ParamSpec("Iterations", "per substep", 1, 32, 1, 16, 1, 0, integer=True),
-              "voxel": ParamSpec("Body voxel", "m", 0.0, 0.1, 0.0, 0.02, 0.0005,
+              "voxel": ParamSpec("Body Voxel", "m", 0.0, 0.1, 0.0, 0.02, 0.0005,
                                  help="Grid spacing of the body's distance field; 0 picks one from the body's size"),
               "raise": ParamSpec("Raise", "", 0.0, 1.0, 0.0, 1.0, 0.05,
                                  help="Piloerection: turns fibres up toward their kind's erect angle (quills, fur on end)"),
               "curl": ParamSpec("Curl", "1/m", -1000.0, 1000.0, 0.0, 50.0, 0.5,
                                 help="Curvature the fibres curl to along their length (tendrils); 10 = a 10 cm circle"),
-              "curl_direction": ParamSpec("Curl direction", "°", -360.0, 360.0, -180.0, 180.0, 5.0,
+              "curl_direction": ParamSpec("Curl Direction", "°", -360.0, 360.0, -180.0, 180.0, 5.0,
                                           help="Which way to curl, about the root: 0 away from the skin, 180 toward it"),
-              "hair_friction": ParamSpec("Hair friction", "", 0.0, 1.0, 0.0, 1.0, 0.05,
+              "hair_friction": ParamSpec("Hair Friction", "", 0.0, 1.0, 0.0, 1.0, 0.05,
                                          help="Fibres touching fibres drag each other along: clumps and manes move "
                                               "as a mass (0 = off)"),
-              "hair_volume": ParamSpec("Hair volume", "1/s²", 0.0, 1e6, 0.0, 5000.0, 50.0, 0,
+              "hair_volume": ParamSpec("Hair Volume", "1/s²", 0.0, 1e6, 0.0, 5000.0, 50.0, 0,
                                        help="How hard packed fibres push apart, so hair keeps its body (0 = off)"),
-              "hair_squash": ParamSpec("Hair squash", "", 0.0, 10.0, 0.0, 1.0, 0.05, 2,
+              "hair_squash": ParamSpec("Hair Squash", "", 0.0, 10.0, 0.0, 1.0, 0.05, 2,
                                        help="How much denser than groomed hair may pack before it pushes back"),
-              "sleep": ParamSpec("Sleep when still", toggle=True,
+              "sleep": ParamSpec("Sleep When Still", toggle=True,
                                  help="Still fibres stop being solved until their root, the body, gravity or the wind "
                                       "moves; off = solve every fibre every step")},
       defaults={"start": 0, "hold": 1.0, "stiffness": 1.0, "damping": 1.0, "drag": 2.0, "wind": (0.0, 0.0, 0.0),
@@ -683,16 +683,16 @@ def _hair_sim(ctx, inputs, p):
       outputs=[Socket("fibres", "geometry")],
       params={"gap": ParamSpec("Gap", "mm", 0.0, 10.0, 0.0, 2.0, 0.05, 2,
                                help="Room left between a scale and the one it lies on"),
-              "max_lift": ParamSpec("Max lift", "°", 0.0, 89.0, 0.0, 89.0, 1.0, 1,
+              "max_lift": ParamSpec("Max Lift", "°", 0.0, 89.0, 0.0, 89.0, 1.0, 1,
                                     help="A scale never rises past this; one that would have to is counted crowded"),
-              "min_width": ParamSpec("Min width", "", 0.1, 1.0, 0.1, 1.0, 0.05, 2,
+              "min_width": ParamSpec("Min Width", "", 0.1, 1.0, 0.1, 1.0, 0.05, 2,
                                      help="How far a scale may narrow where its neighbour sits right beside it")},
       defaults={"gap": 0.2, "max_lift": 60.0, "min_width": 0.5},
       summary="Lays the scales over each other, gap {gap}")
 def _hair_scales(ctx, inputs, p):
     """Overlapping scales that never pass through each other: each scale whose plate reaches over the next one
     lies on top of it and rises about its hinge just enough to clear it, and scales that sit side by side narrow
-    to fit. Put it after the groom, or after posing or the Fibre Solver, so it re-layers every frame. Other
+    to fit. Put it after the groom, or after posing or the Fiber Solver, so it re-layers every frame. Other
     fibre kinds pass through. Writes width_scale and crowded (1 where a scale hit Max lift) per fibre."""
     from .scales import layer_scales
 
@@ -730,28 +730,28 @@ def _body_sdf(ctx, body: Geometry, voxel: float = 0.0):
               "stiffness": ParamSpec("Stiffness", "x", 0.01, 100.0, 0.1, 10.0, 0.1,
                                      help="Multiplies the material's real stiffness (Young's modulus)"),
               "damping": ParamSpec("Damping", "1/s", 0.0, 100.0, 0.0, 10.0, 0.1),
-              "air": ParamSpec("Air drag", "x real", 0.0, 10.0, 0.0, 3.0, 0.05,
+              "air": ParamSpec("Air Drag", "x real", 0.0, 10.0, 0.0, 3.0, 0.05,
                                help="Real air drag from each fibre's thickness (1 = real air): fine hair follows a "
                                     "gust, quills barely move"),
-              "wind": ParamSpec("Still-air wind", "m/s", -100.0, 100.0, -10.0, 10.0, 0.1, vector=True,
+              "wind": ParamSpec("Still-air Wind", "m/s", -100.0, 100.0, -10.0, 10.0, 0.1, vector=True,
                                 help="Uniform wind on top of any gas solver coupled in"),
               "substeps": ParamSpec("Substeps", "per frame", 1, 64, 1, 32, 1, 0, integer=True),
-              "hair_friction": ParamSpec("Hair friction", "", 0.0, 1.0, 0.0, 1.0, 0.05,
+              "hair_friction": ParamSpec("Hair Friction", "", 0.0, 1.0, 0.0, 1.0, 0.05,
                                          help="Hair touching hair moves together (clumps, manes)"),
-              "hair_volume": ParamSpec("Hair volume", "1/s²", 0.0, 1e6, 0.0, 5000.0, 50.0, 0,
+              "hair_volume": ParamSpec("Hair Volume", "1/s²", 0.0, 1e6, 0.0, 5000.0, 50.0, 0,
                                        help="Push where hair packs tighter than its groom"),
-              "hair_squash": ParamSpec("Hair squash", "", 0.0, 10.0, 0.0, 2.0, 0.05,
+              "hair_squash": ParamSpec("Hair Squash", "", 0.0, 10.0, 0.0, 2.0, 0.05,
                                        help="How much tighter than the groom hair may pack before it pushes"),
-              "represents": ParamSpec("Hairs per guide", "", 1.0, 1e5, 1.0, 1000.0, 1.0, 0,
+              "represents": ParamSpec("Hairs per Guide", "", 1.0, 1e5, 1.0, 1000.0, 1.0, 0,
                                       help="How many real hairs each simulated guide stands for: what the hair "
                                            "pushes on other solvers (a hood resting on it) is that many hairs' worth"),
-              "dry_time": ParamSpec("Drying time", "s", 0.0, 1e5, 0.0, 3600.0, 10.0, 0,
+              "dry_time": ParamSpec("Drying Time", "s", 0.0, 1e5, 0.0, 3600.0, 10.0, 0,
                                     help="How long wet hair takes to dry in air after water soaks it "
                                          "(couple the liquid solver into the hair solver with a field wire); 0 never dries"),
-              "fur": ParamSpec("Fur fibres", "", 0, MAX_FUR, 0, 2_000_000, 1000, 0, integer=True,
+              "fur": ParamSpec("Fur Fibers", "", 0, MAX_FUR, 0, 2_000_000, 1000, 0, integer=True,
                                help="Film-density fibres made from the simulated guides every frame (needs the "
                                     "skin wired into body); the viewport shows an even pick of them; 0 = guides only"),
-              "voxel": ParamSpec("Body voxel", "m", 0.0, 0.1, 0.0, 0.02, 0.0005,
+              "voxel": ParamSpec("Body Voxel", "m", 0.0, 0.1, 0.0, 0.02, 0.0005,
                                  help="Grid spacing of the body's distance field; 0 picks one from the body's size")},
       defaults={"hold": 1.0, "stiffness": 1.0, "damping": 1.0, "air": 1.0, "wind": (0.0, 0.0, 0.0), "substeps": 8,
                 "hair_friction": 0.0, "hair_volume": 0.0, "hair_squash": 0.25, "represents": 1.0, "dry_time": 1200.0,

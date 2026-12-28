@@ -140,7 +140,7 @@ def test_a_traced_picture_gives_the_outline_and_the_shaft(angle, alpha):
     got = _inside(np.vstack([ring[0], ring[1][::-1]]), np.column_stack([x.ravel(), y.ravel()])).reshape(500, 500)
     assert (got & vane).sum() / (got | vane).sum() > 0.97
     ft = FT.type_from_picture("a", rgba, F.Barbs(), 0.2)
-    assert ft.cd[np.abs(ft.barbs[..., 1]) > 0.03][:, 0].max() < 0.6, "no backdrop in the colours"
+    assert ft.cd[np.abs(ft.barbs[..., 1]) > 0.03][:, 0].max() < 0.6, "no backdrop in the colors"
     assert ft.cd[..., 0].min() < 0.3
 
 

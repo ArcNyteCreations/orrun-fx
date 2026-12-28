@@ -60,7 +60,7 @@ def panel(win, key: str) -> PropPanel | None:
             grid.addWidget(_label("Part"), row, 0)
             combo = part = _combo()
             part.setAccessibleName("Part")
-            part.addItem("The whole character", "")
+            part.addItem("Whole Character", "")
             near = common_joints(joints)
             for j in [*near, *(j for j in joints if j not in near)]:
                 part.addItem(joint_word(j), j)
@@ -132,12 +132,12 @@ def _groups(win, key: str, out: PropPanel) -> None:
         b.clicked.connect(lambda _=False, n=n: win.send("ungroup_objects", objects=[key], name=n))
         line.addWidget(b)
     add = _combo()
-    add.setAccessibleName("Add to a group")
-    add.addItem("Add to…", None)
+    add.setAccessibleName("Add to a Group")
+    add.addItem("Add To…", None)
     for n in names:
         if n not in mine:
             add.addItem(n, n)
-    add.addItem("A new group", "")
+    add.addItem("New Group", "")
     add.activated.connect(lambda i: win.send("group_objects", objects=[key], name=add.currentData() or win.ops.free_group()) if i else None)
     line.addWidget(add)
     out.body_layout.addLayout(line)

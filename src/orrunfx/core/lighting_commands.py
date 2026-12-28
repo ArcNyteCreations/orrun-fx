@@ -84,7 +84,7 @@ def check_lighting(d: dict) -> None:
     if b is not None:
         for k, (lo, hi) in BACKDROP_LIMITS.items():
             _num(getattr(b, k), f"sweep {k}", lo, hi)
-        _three(b.centre, "sweep centre", -1.0e6, 1.0e6)
+        _three(b.centre, "sweep center", -1.0e6, 1.0e6)
     _num(look.exposure, "exposure", -32.0, 32.0)
     a = look.atmosphere
     if a is not None:

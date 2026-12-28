@@ -22,8 +22,8 @@ class Set:
     label: str
     help: str
     parts: tuple[Part, ...] = ()
-    scatter: dict = field(default_factory=dict)  # settings of Scatter Things; density is a square metre
-    rules: tuple[dict, ...] = ()  # settings of Where It Grows
+    scatter: dict = field(default_factory=dict)  # settings of Scatter Objects; density is a square metre
+    rules: tuple[dict, ...] = ()  # settings of Scatter Filter
     burnt: float = 0.0  # radius (m) of a patch of your own map called "burnt" that holds it together
     trail: bool = False
 

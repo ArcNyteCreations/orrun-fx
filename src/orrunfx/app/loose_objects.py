@@ -104,7 +104,7 @@ class LooseObjects:
 
     def show_lamp(self, key: str) -> None:
         p = self.win.lighting_panel
-        p.tabs.setCurrentIndex(next(i for i in range(p.tabs.count()) if p.tabs.tabText(i) == "Lamps"))
+        p.tabs.setCurrentIndex(next(i for i in range(p.tabs.count()) if p.tabs.tabText(i) == "Lights"))
         names = [p.lamp_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(p.lamp_list.count())]
         if self.name(key) in names:
             p.lamp_list.setCurrentRow(names.index(self.name(key)))
@@ -178,7 +178,7 @@ class LooseObjects:
         """The Lamps and Cameras of the object list."""
         w = self.win
         cams = {k: p.get("name") or k for k, p in self.cameras().items()}
-        for title, art, tint, names in (("Lamps", "light_sun", "state.warning", {AT.LIGHT + li["name"]: li["name"] for li in self.lamps()}),
+        for title, art, tint, names in (("Lights", "light_sun", "state.warning", {AT.LIGHT + li["name"]: li["name"] for li in self.lamps()}),
                                         ("Cameras", "outliner_ob_camera", "text", cams)):
             if not names:
                 continue

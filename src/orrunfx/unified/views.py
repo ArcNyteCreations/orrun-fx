@@ -847,7 +847,7 @@ def measure(obj: str = "hard", resolution: int = 512, repeat: int = 3, particles
                      "us_per_splat_no_colour": 1e6 * t_nocol / len(sp),
                      "area_m2": sp.area()}
     log(f"  splats: {len(sp):,} in {t:.2f} s = {1e6 * t / len(sp):.2f} us a splat "
-        f"(no colour {1e6 * t_nocol / len(sp):.2f})")
+        f"(no color {1e6 * t_nocol / len(sp):.2f})")
     d = model.distance(sp.P)
     nt = model.gradient(sp.P)
     nt /= np.linalg.norm(nt, axis=1, keepdims=True)

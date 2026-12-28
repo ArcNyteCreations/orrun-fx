@@ -379,7 +379,7 @@ class PatternCommands:
         from . import arrange as A
 
         if not (0.0 <= float(gap) <= 0.5):
-            raise _err("gap is the start clearance from the body in metres, 0 to 0.5")
+            raise _err("gap is the start clearance from the body in meters, 0 to 0.5")
         pts, names, warns = A.body_points(self.scene, self.sim)
         if not len(pts):
             raise _err("there is no body to arrange on: add a character, a mesh collider or animated boxes first")
@@ -621,7 +621,7 @@ class PatternCommands:
             if not isinstance(index, int) or not 0 <= index < len(g.seams):
                 raise E.EditError(f"the garment has {len(g.seams)} seams; there is no seam {index!r}")
             if fray and not 0 < float(fray_length) <= 0.05:
-                raise E.EditError("fray_length is in metres, more than 0 and at most 0.05")
+                raise E.EditError("fray_length is in meters, more than 0 and at most 0.05")
             s = g.seams[index]
             whole = start is None and end is None
             lo, hi = (0.0, 1.0) if whole else (float(0.0 if start is None else start), float(1.0 if end is None else end))
@@ -869,7 +869,7 @@ class PatternCommands:
             if not isinstance(v, (int, float)) or isinstance(v, bool) or not lo_ <= v <= hi_:
                 raise _err(f"{what} must be a number from {lo_} to {hi_}")
         if threshold is not None and not (isinstance(threshold, (int, float)) and 0.0 < threshold < 1.8):
-            raise _err("threshold must be a colour difference between 0 and 1.8, or left out")
+            raise _err("threshold must be a color difference between 0 and 1.8, or left out")
         if not isinstance(name, str) or not name or ":" in name:
             raise _err("name must be some text without ':'")
         if not isinstance(image, str) or "\0" in image:

@@ -54,7 +54,7 @@ def _n(n: int, word: str) -> str:
 
 
 def _col(key: str, alpha: float | None = None) -> QColor:
-    from .stage.glass import colour
+    from .stage.paint import colour
 
     c = QColor(colour(str(TOKENS[key])))
     if alpha is not None:
@@ -197,18 +197,15 @@ class PieMenu(QWidget):
         p.setPen(_col("text"))
         p.drawText(tr, Qt.AlignmentFlag.AlignHCenter | Qt.AlignmentFlag.AlignVCenter, self.title)
         p.setFont(f)
-        from .stage.glass import paint_obsidian
+        from .stage.paint import paint_button
 
         for i, (key, word) in enumerate(self.items):
             r = self._rect(i)
-            # the same obsidian as every Stage button: hover lights it, the current mode keeps the latched face
-            outline = paint_obsidian(p, r, 6.0, hover=i == self.hot, latched=key == self.current)
+            outline = paint_button(p, r, 6.0, hover=i == self.hot, latched=key == self.current)
             if i == self.hot:  # keyboard and mouse aim: the amber focus ring (Gamma), inside the edge
                 p.setPen(QPen(_col("focus.ring"), 2))
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.drawPath(outline)
-            if key == self.current:  # latched: the grey fill plus the amber square (Gamma), never colour alone
-                p.fillRect(QRectF(r.left() + 6, r.center().y() - 4, 8, 8), _col("latch.mark"))
             p.setPen(_col("text"))
             p.drawText(r.adjusted(18, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, f"{i + 1}  {word}")
         p.end()
@@ -499,7 +496,7 @@ class EditMode(QObject):
         return kind_of(name)
 
     def _stack(self) -> None:
-        """The overlay sits right above the shot, under every piece of glass."""
+        """The overlay sits right above the shot, under every panel."""
         if self.overlay is None:
             return
         self.overlay.lower()
@@ -753,7 +750,7 @@ class EditMode(QObject):
     def similar_menu(self) -> None:
         kind = self._sel_kind()
         items = [("normal", "Normal")] + ([("area", "Area")] if kind == "face" else []) + \
-            ([("length", "Length")] if kind == "edge" else []) + [("owner", "Same part"), ("kind", "Same shape type")]
+            ([("length", "Length")] if kind == "edge" else []) + [("owner", "Same Part"), ("kind", "Same Shape Type")]
         self.pie = PieMenu(self.view, "Select Similar", items)
         self.pie.chosen.connect(lambda by: self.run_select("similar", by))
         self.pie.popup(self.view.mapFromGlobal(self.view.cursor().pos()))
@@ -1459,7 +1456,7 @@ class EditMode(QObject):
         typed = f"  [{m.typed}]" if m.typed else ""
         if m.kind == "loopcut":
             text = (f"Loop cut ×{m.count}  (wheel: more or fewer)" if m.stage == 0 else
-                    f"Loop cut ×{m.count}: slide {m.slide:+.2f}  (click places, right-click keeps it centred)")
+                    f"Loop cut ×{m.count}: slide {m.slide:+.2f}  (click places, right-click keeps it centered)")
         elif m.kind in ("slide", "cslide"):
             text = f"Edge slide {float(v):+.2f}{typed}"
         elif m.kind == "knife":
@@ -1562,8 +1559,8 @@ class EditMode(QObject):
         self.pie.popup(QPointF(self.view.mapFromGlobal(self.view.cursor().pos())))
 
     def pivot_pie(self) -> None:
-        self.pie = PieMenu(self.view, "Pivot", [(p, {"median": "Median point", "individual": "Individual origins",
-                                                     "cursor": "Each part's centre"}[p]) for p in PIVOTS], self.pivot)
+        self.pie = PieMenu(self.view, "Pivot", [(p, {"median": "Median Point", "individual": "Individual Origins",
+                                                     "cursor": "Each part's center"}[p]) for p in PIVOTS], self.pivot)
         self.pie.chosen.connect(lambda k: (setattr(self, "pivot", k), self.win.notice(f"Pivot: {k}", 2500)))
         self.pie.popup(QPointF(self.view.mapFromGlobal(self.view.cursor().pos())))
 
@@ -2029,7 +2026,7 @@ class EditMode(QObject):
             rep = (ED.report_of(f) if f is not None else None) or []
             red = sum(1 for r_ in rep if r_["status"] in ("red", "blocked"))
             extra = f"   ·   {_n(len(rep), 'edit')}" + (f", {red} need{'s' if red == 1 else ''} repair" if red else "")
-        text = (f"EDIT · {self.select_mode.upper()}   {_n(c['corner'], 'corner')} · {_n(c['edge'], 'edge')} · {_n(c['face'], 'face')} · "
+        text = (f"Edit Mode · {self.select_mode.capitalize()}   {_n(c['corner'], 'corner')} · {_n(c['edge'], 'edge')} · {_n(c['face'], 'face')} · "
                 f"{_n(c['part'], 'part')}   ·   {len(self.selection)} selected{extra}"
                 + ("   ·   X-RAY" if self.xray else ""))  # fmt: skip
         st = getattr(self.win, "stage", None)
@@ -2040,7 +2037,7 @@ class EditMode(QObject):
         p.setFont(f)
         fm = p.fontMetrics()
         r = QRectF(x, y, fm.horizontalAdvance(text) + 16, fm.height() + 8)
-        p.fillRect(r, _col("glass.textbed"))
+        p.fillRect(r, _col("bg.panel"))
         p.setPen(_col("text"))
         p.drawText(r, Qt.AlignmentFlag.AlignCenter, text)
 
@@ -2056,7 +2053,7 @@ class EditMode(QObject):
         vx, vy, vw, vh = self.view.view_rect()
         x = min(max(vx + 4.0, at.x() + 20), vx + vw - tw - 4)
         y = min(max(vy + 4.0, at.y() + 16), vy + vh - th - 4)
-        p.fillRect(QRectF(x, y, tw, th), _col("glass.textbed"))
+        p.fillRect(QRectF(x, y, tw, th), _col("bg.panel"))
         p.setPen(QPen(_col("border.strong"), 1))
         p.drawRect(QRectF(x, y, tw, th))
         for i, t in enumerate(lines):

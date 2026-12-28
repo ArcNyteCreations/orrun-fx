@@ -64,7 +64,7 @@ class Strip(QWidget):
     def __init__(self):
         super().__init__()
         self.setObjectName("storyStrip")
-        self.setAccessibleName("Story strip")
+        self.setAccessibleName("Story Strip")
         self.setMouseTracking(True)
         self.setSizePolicy(QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Expanding)
         self.story, self.lay = M.Story(), M.layout(M.Story())

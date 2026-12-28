@@ -40,8 +40,8 @@ class RenderBox(QWidget):
         self.state.setObjectName("faint")
         self.state.setWordWrap(True)
         self.state.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        self.open = QPushButton("Open picture")
-        self.folder = QPushButton("Show folder")
+        self.open = QPushButton("Open Image")
+        self.folder = QPushButton("Show in Folder")
         self.open.clicked.connect(lambda: self._show(self.png))
         self.folder.clicked.connect(lambda: self._show(str(Path(self.png).parent)))
         self.png = ""

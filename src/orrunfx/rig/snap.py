@@ -46,8 +46,8 @@ def suggest(r, name: str) -> dict:
         return _out("slider", feat.point, feat.normal, feat.owner, f"sliding along {name}'s normal")
     n = r.nodes.get(feat.owner, {})
     if n.get("kind") in ("sphere", "capsule"):
-        return _out("ball", feat.point, np.array([0.0, 0.0, 1.0]), feat.owner, f"at {feat.owner}'s centre")
-    return _out("fixed", feat.point, np.array([0.0, 0.0, 1.0]), feat.owner, f"at {feat.owner}'s centre")
+        return _out("ball", feat.point, np.array([0.0, 0.0, 1.0]), feat.owner, f"at {feat.owner}'s center")
+    return _out("fixed", feat.point, np.array([0.0, 0.0, 1.0]), feat.owner, f"at {feat.owner}'s center")
 
 
 def _out(kind: str, anchor, axis, shape: str, why: str) -> dict:

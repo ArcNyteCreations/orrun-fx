@@ -96,7 +96,7 @@ def test_shortcuts_switch_workspaces(window, app):
 def test_palette_lists_workspaces(window):
     titles = {e.title: e for e in window.palette_entries()}
     assert titles["Poly workspace"].enabled and titles["Cloth workspace"].enabled
-    assert "Import character…" in titles
+    assert "Import Character…" in titles
     titles["Poly workspace"].run()
     assert window.workspace == "Poly"
 

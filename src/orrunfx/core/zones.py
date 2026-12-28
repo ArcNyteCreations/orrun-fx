@@ -574,10 +574,10 @@ def _first_piece(inputs, p) -> dict:
 
 @node("foreach_begin", "For Each", "zone", "zone", inputs=[GEO_IN, OBJ_IN],
       outputs=[Socket("piece", "geometry"), Socket("object", "objects"), ZONE_OUT],
-      params={"over": ParamSpec("Over", choices=OVER, help="What one pass gets: a piece (by the attribute, or "
+      params={"over": ParamSpec("Domain", choices=OVER, help="What one pass gets: a piece (by the attribute, or "
                                 "connected parts when it is empty), a point, a primitive, an object, or a copy of "
                                 "everything"),
-              "attribute": ParamSpec("Piece attribute", text=True, max_len=64,
+              "attribute": ParamSpec("Piece Attribute", text=True, max_len=64,
                                      help="Prim or point attribute whose values make the pieces; empty: parts "
                                           "joined by primitives"),
               "copies": ParamSpec("Copies", "", 1, MAX_PASSES, 1, 50, 1, 0, integer=True,
@@ -599,7 +599,7 @@ def _foreach_end(ctx, inputs, p):
 
 
 @node("repeat_begin", "Repeat", "zone", "zone", inputs=[GEO_IN, OBJ_IN], outputs=[GEO_OUT, OBJ_OUT, ZONE_OUT],
-      params={"iterations": ParamSpec("Passes", "", 0, MAX_PASSES, 0, 20, 1, 0, integer=True,
+      params={"iterations": ParamSpec("Iterations", "", 0, MAX_PASSES, 0, 20, 1, 0, integer=True,
                                       help="How many times the nodes inside run, each on the last pass's result")},
       defaults={"iterations": 3}, summary="Runs the nodes inside {iterations} times, each on the last result")
 def _repeat_begin(ctx, inputs, p):
@@ -617,10 +617,10 @@ def _repeat_end(ctx, inputs, p):
 
 
 @node("sim_begin", "Simulation", "zone", "zone", inputs=[GEO_IN, OBJ_IN], outputs=[GEO_OUT, OBJ_OUT, ZONE_OUT],
-      params={"start": ParamSpec("Start frame", "", -100000, 100000, 0, 240, 1, 0, integer=True,
+      params={"start": ParamSpec("Start Frame", "", -100000, 100000, 0, 240, 1, 0, integer=True,
                                  help="Up to this frame the zone gives what is wired in; after it, the state "
                                       "moves on one frame at a time"),
-              "substeps": ParamSpec("Steps a frame", "", 1, 64, 1, 8, 1, 0, integer=True,
+              "substeps": ParamSpec("Substeps", "", 1, 64, 1, 8, 1, 0, integer=True,
                                     help="Passes per frame; each covers 1 / (frame rate × steps) seconds")},
       defaults={"start": 1, "substeps": 1}, time_dependent=True,
       summary="Carries the state frame to frame from frame {start}[, {substeps} steps a frame{?substeps!=1}]")
@@ -684,8 +684,8 @@ def _bake_range(p: dict) -> tuple[str, int, int] | None:
 
 
 @node("bake", "Bake", "simulation", "geometry", inputs=[GEO_IN, OBJ_IN], outputs=[GEO_OUT, OBJ_OUT],
-      params={"start": ParamSpec("From frame", "", -100000, 100000, 0, 240, 1, 0, integer=True, help="First frame to bake"),
-              "end": ParamSpec("To frame", "", -100000, 100000, 0, 240, 1, 0, integer=True, help="Last frame to bake"),
+      params={"start": ParamSpec("Start Frame", "", -100000, 100000, 0, 240, 1, 0, integer=True, help="First frame to bake"),
+              "end": ParamSpec("End Frame", "", -100000, 100000, 0, 240, 1, 0, integer=True, help="Last frame to bake"),
               "folder": ParamSpec("Folder", text=True, max_len=1024,
                                   help="Where the frames go; empty: the bake folder in your cache"),
               "baked": ParamSpec("Baked", text=True, max_len=128,

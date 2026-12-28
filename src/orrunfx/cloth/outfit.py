@@ -220,7 +220,7 @@ def outfit_schema() -> dict:
             "hood": {"type": "boolean", "description": "tops and capes that go around; not with a collar"},
             "rise": {"enum": [*RISES, None], "description": "skirts and trousers: where the waistband sits"},
             "flare": {"type": ["number", "null"], "minimum": 0.0, "maximum": 0.6,
-                      "description": "extra hem width per side per metre of length"},
+                      "description": "extra hem width per side per meter of length"},
             "buckle": {"enum": [*rigids, None], "description": "belts: buckle material, or none"},
             "items": {"type": "array", "maxItems": 5, "description": "belts: what hangs from it", "items": {
                 "type": "object", "required": ["kind"], "additionalProperties": False, "properties": {

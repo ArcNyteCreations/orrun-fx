@@ -35,8 +35,8 @@ PATTERN_FIELDS = (
     ("pattern_distance", None, "Distance", None, None, 0.1, 3, " m", "How far in front of the lamp it stands. Farther falls sharper; 0 puts it on the lamp itself"),
     ("pattern_size", 0, "Width", 0.0, 1.0e3, 0.1, 3, " m", "0: as wide as the light is there"),
     ("pattern_size", 1, "Height", 0.0, 1.0e3, 0.1, 3, " m", "0: as high as the light is there"),
-    ("pattern_offset", 0, "Move right", -1.0e3, 1.0e3, 0.05, 3, "", "In shares of its width"),
-    ("pattern_offset", 1, "Move up", -1.0e3, 1.0e3, 0.05, 3, "", "In shares of its height"),
+    ("pattern_offset", 0, "Offset X", -1.0e3, 1.0e3, 0.05, 3, "", "In shares of its width"),
+    ("pattern_offset", 1, "Offset Y", -1.0e3, 1.0e3, 0.05, 3, "", "In shares of its height"),
     ("pattern_rotation", None, "Rotation", None, None, 5.0, 1, "°", "Turns the pattern"),
     ("pattern_softness", None, "Softness", None, None, 0.05, 2, "", "Blurs it, on top of the softness a large lamp gives"),
     ("pattern_strength", None, "Strength", None, None, 0.05, 2, "", "0 is no pattern, 1 all of it"),
@@ -53,14 +53,14 @@ RAY_FIELDS = (
     ("diffuse", None, "Diffuse", None, None, 0.1, 2, "", "How much it lights dull surfaces (Blender's Diffuse)"),
     ("glossy", None, "Glossy", None, None, 0.1, 2, "", "How much it shows in shiny surfaces; 0 takes its highlights away"),
     ("transmission", None, "Transmission", None, None, 0.1, 2, "", "How much of it comes through see-through things"),
-    ("volume", None, "Volume scatter", None, None, 0.1, 2, "", "How much it lights fog and smoke"),
+    ("volume", None, "Volume Scatter", None, None, 0.1, 2, "", "How much it lights fog and smoke"),
 )
 BLOCKER_FIELDS = (
     *(("position", i, a, -1.0e6, 1.0e6, 0.1, 3, " m", "Where it stands") for i, a in enumerate(("X", "Y", "Z"))),
     *(("rotation", i, f"Rotation {a}", -3600.0, 3600.0, 5.0, 1, "°", "A flat one lies level at 0, 0, 0") for i, a in enumerate("XYZ")),
     *(("size", i, a, 1.0e-3, 1.0e5, 0.1, 3, " m", "How large it is; depth counts for boxes and spheres") for i, a in enumerate(("Width", "Height", "Depth"))),
     ("density", None, "Density", None, None, 0.05, 2, "", "1 stops all light, 0 none"),
-    ("edge", None, "Soft edge", None, None, 0.05, 2, "", "How much of it fades out at its edge"),
+    ("edge", None, "Blend", None, None, 0.05, 2, "", "How much of it fades out at its edge"),
 )
 START = {"pattern_distance": 0.5, "pattern_size": (0.0, 0.0), "pattern_offset": (0.0, 0.0), "pattern_strength": 1.0, "diffuse": 1.0,
          "glossy": 1.0, "transmission": 1.0, "volume": 1.0, "flap_left": 90.0, "flap_right": 90.0, "flap_top": 90.0, "flap_bottom": 90.0}
@@ -141,18 +141,18 @@ class LampControls(QWidget):
         return p
 
     def _flaps(self) -> PropPanel:
-        p = PropPanel("Flaps", False)
+        p = PropPanel("Barn Doors", False)
         form = _form()
         self._rows(form, "lamp", FLAP_FIELDS, LIGHT_LIMITS, self.panel._lamp, self.panel._set)
         p.body_layout.addLayout(form)
         return p
 
     def _rays(self) -> PropPanel:
-        p = PropPanel("What It Lights", False)
+        p = PropPanel("Influence", False)
         form = _form()
         self._rows(form, "lamp", RAY_FIELDS, LIGHT_LIMITS, self.panel._lamp, self.panel._set)
-        self.shadow = self._check("Cast shadow", "Off, its light goes through everything", "lampShadow", "cast_shadow")
-        self.camera = self._check("Visible in camera", "The camera sees the lamp itself shine", "lampCamera", "visible_camera")
+        self.shadow = self._check("Shadow", "Off, its light goes through everything", "lampShadow", "cast_shadow")
+        self.camera = self._check("Camera", "The camera sees the lamp itself shine", "lampCamera", "visible_camera")
         self.portal = self._check("Portal", "An area light in a window or door that gives no light of its own: it shows the sky's light the way "
                                   "into a room, which then has less noise", "lampPortal", "portal")
         for c in (self.shadow, self.camera, self.portal):
@@ -167,7 +167,7 @@ class LampControls(QWidget):
         row = QHBoxLayout()
         row.addWidget(self.ies, 1)
         row.addWidget(pick)
-        form.addRow("IES file", row)
+        form.addRow("IES Texture", row)
         p.body_layout.addLayout(form)
         return p
 
@@ -193,7 +193,7 @@ class LampControls(QWidget):
         self.blocker_box = QWidget()
         form = _form(self.blocker_box)
         form.setContentsMargins(0, 0, 0, 0)
-        self.blocker_on = QCheckBox("On")
+        self.blocker_on = QCheckBox("Enabled")
         self.blocker_on.toggled.connect(lambda on: self._set_blocker(enabled=bool(on)))
         form.addRow(self.blocker_on)
         self.kind = QComboBox()
@@ -201,21 +201,21 @@ class LampControls(QWidget):
         for k in BLOCKER_KINDS:
             self.kind.addItem(k.capitalize(), k)
         self.kind.activated.connect(lambda _i: self._set_blocker(kind=self.kind.currentData()))
-        form.addRow("Kind", self.kind)
+        form.addRow("Type", self.kind)
         self.works_on = QComboBox()
         self.works_on.setObjectName("lampBlockerLamp")
         self.works_on.setMinimumWidth(90)
         self.works_on.setToolTip("The lamp it holds back. An AI or a script can name several (set_blocker)")
         self.works_on.activated.connect(lambda _i: self._works_on())
-        form.addRow("Works on", self.works_on)
-        self.tint = Swatch("Tint", "The colour of the light that comes through", lambda rgb: self._set_blocker(color=rgb))
+        form.addRow("Affects", self.works_on)
+        self.tint = Swatch("Tint", "The color of the light that comes through", lambda rgb: self._set_blocker(color=rgb))
         form.addRow("Tint", self.tint)
         self._rows(form, "blocker", BLOCKER_FIELDS, BLOCKER_LIMITS, self.blocker, self._set_blocker)
         p.body_layout.addWidget(self.blocker_box)
         return p
 
     def _portals(self) -> PropPanel:
-        p = PropPanel("Portals in a Building", False)
+        p = PropPanel("Light Portals", False)
         p.toggle.setToolTip("Light portals in the windows and gateways, so that daylight finds its way in: rooms render with less noise")
         row = QHBoxLayout()
         self.building = QComboBox()
@@ -352,7 +352,7 @@ class LampControls(QWidget):
                 self.building.setCurrentIndex(self.building.count() - 1)
         self.portals_btn.setEnabled(self.building.count() > 0)
         self.works_on.clear()
-        self.works_on.addItem("Every lamp", [])
+        self.works_on.addItem("All Lights", [])
         for li in d.get("lights", []):
             self.works_on.addItem(li["name"], [li["name"]])
         self._show_blocker()

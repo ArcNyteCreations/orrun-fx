@@ -199,7 +199,7 @@ def test_esc_or_right_click_cancels_a_drag_and_changes_nothing(app, window):
         assert w.engine.get_node("xf")["params"]["translate"] == [0, 0, 0], how
         assert len(w.engine._undo) == undo0
         assert w.viewport.overlay_display.points[:, 2].max() == pytest.approx(0.8, abs=0.01)  # preview dropped
-        assert "cancelled" in w.status_left.text()
+        assert "canceled" in w.status_left.text()
 
 
 def test_shift_drag_is_fine_and_ctrl_drag_snaps(app, window):

@@ -24,16 +24,16 @@ from .value_geo_nodes import GEO, geo_node
 from .value_nodes import choice, num, vec3, whole, words
 from .window_icons import ICONS
 
-_ROLE_HELP = "A colour of the window's look, or own"
-_SHOWN = (num("Shown", 1.0, 0.0, 1.0, help="How much of it is there; key it to bring this part in by itself").spec, 1.0)
+_ROLE_HELP = "A color of the window's look, or own"
+_SHOWN = (num("Visible", 1.0, 0.0, 1.0, help="How much of it is there; key it to bring this part in by itself").spec, 1.0)
 
 
 def _yes(label: str, d: bool, help: str = "") -> tuple:
     return ParamSpec(label, toggle=True, help=help), d
 
 
-def _role(label: str = "Colour", d: str = "text") -> dict:
-    return {"colour": (choice(label, X.ROLES, help=_ROLE_HELP), d), "own_colour": (_light("Own colour", "For own"), (1.0, 1.0, 1.0))}
+def _role(label: str = "Color", d: str = "text") -> dict:
+    return {"colour": (choice(label, X.ROLES, help=_ROLE_HELP), d), "own_colour": (_light("Custom Color", "For own"), (1.0, 1.0, 1.0))}
 
 
 def _light(label: str, help: str = "") -> ParamSpec:
@@ -70,11 +70,11 @@ def _put_in(text: str, S) -> str:
     return filled(text, [(k, one(S[k], k)) for k in "abcd"], [])
 
 
-@item_node("window_text", "Window Text", {"text": words("Text", "Text", "{a} writes the value at a, {b:.1f} b with one decimal. [b]bold[/], [i], [u], [gold]colour[/], :heart: an icon, \\n a new line", 20_000),
+@item_node("window_text", "Window Text", {"text": words("Text", "Text", "{a} writes the value at a, {b:.1f} b with one decimal. [b]bold[/], [i], [u], [gold]color[/], :heart: an icon, \\n a new line", 20_000),
                                           **_values()}, {
-    "size": _SIZE, "across": (choice("Line up", ("left", "middle", "right", "justify")), "left"), **_role(), "font": (ParamSpec("Font", text=True, max_len=4096, help=FONT_HELP + "; empty: the look's"), ""),
-    "spacing": (num("Letter spacing", 1.0, 0.0, 100.0, (0.5, 2.0)).spec, 1.0), "lines": (num("Line spacing", 1.0, 0.1, 100.0, (0.5, 2.0)).spec, 1.0),
-    "shown": _SHOWN, "writing": (choice("Comes in by", (_AS_WINDOW, *X.WRITING)), _AS_WINDOW)}, "Text[: {text}]")  # fmt: skip
+    "size": _SIZE, "across": (choice("Align X", ("left", "middle", "right", "justify")), "left"), **_role(), "font": (ParamSpec("Font", text=True, max_len=4096, help=FONT_HELP + "; empty: the look's"), ""),
+    "spacing": (num("Character Spacing", 1.0, 0.0, 100.0, (0.5, 2.0)).spec, 1.0), "lines": (num("Line Spacing", 1.0, 0.1, 100.0, (0.5, 2.0)).spec, 1.0),
+    "shown": _SHOWN, "writing": (choice("Text Animation", (_AS_WINDOW, *X.WRITING)), _AS_WINDOW)}, "Text[: {text}]")  # fmt: skip
 def _w_text(G, S, p, ctx):
     """A text in a window. It breaks lines to fit, and can count: write {a:.0f} and key a."""
     text = _put_in(_said(S, p, "text"), S)
@@ -83,8 +83,8 @@ def _w_text(G, S, p, ctx):
 
 
 @item_node("window_list", "Window List", {"rows": words("Rows", "Strength | 12\\nAgility | 9", "One a line: Name | value. # a heading, > a small line under the row before, --- a line across, 12 -> 15 counts up. {a} writes the value at a", 20_000), **_values()}, {
-    "size": _SIZE, "lines": (num("Row height", 1.0, 0.5, 20.0, (0.8, 2.0)).spec, 1.0), **_role("Name colour"), "values": (choice("Value colour", X.ROLES[:-1]), "main"),
-    "bold": _yes("Bold values", True), "stripes": _yes("Striped rows", False), "count": _yes("Numbers count up", True, "As the row is written"), "shown": _SHOWN}, "Rows")  # fmt: skip
+    "size": _SIZE, "lines": (num("Row Height", 1.0, 0.5, 20.0, (0.8, 2.0)).spec, 1.0), **_role("Name Color"), "values": (choice("Value Color", X.ROLES[:-1]), "main"),
+    "bold": _yes("Bold Values", True), "stripes": _yes("Alternating Rows", False), "count": _yes("Animate Numbers", True, "As the row is written"), "shown": _SHOWN}, "Rows")  # fmt: skip
 def _w_list(G, S, p, ctx):
     """Rows of names and values: stats, skills, items, a quest's steps. Columns are parted by |, and all but the first line up on the right."""
     return X.alone("list", {"rows": fine(_put_in(_said(S, p, "rows"), S)), "size": float(p["size"]), "lines": float(p["lines"]), "colour": p["colour"], "own": _own(p), "values": p["values"], "bold": p["bold"],
@@ -94,11 +94,11 @@ def _w_list(G, S, p, ctx):
 BARS = ("by look", "smooth", "parts", "slanted")
 
 
-@item_node("window_bar", "Window Bar", {"label": words("Label", "Health"), "value": num("Value", 70.0, soft=(0.0, 100.0)), "most": num("Full at", 100.0, soft=(0.0, 100.0)), "before": num("Before", 0.0, soft=(0.0, 100.0), help="With Show before: a pale piece up to here, for what was just lost")}, {
-    "least": (num("Empty at", 0.0, soft=(0.0, 100.0)).spec, 0.0), "trail": _yes("Show before", False), **_role(d="main"), "kind": (choice("Bar", BARS), "by look"), "parts": (whole("Parts", 20, 1, 500, (2, 40), help="For parts").spec, 20),
-    "thick": (num("Thickness", 0.4, 0.02, 50.0, (0.1, 2.0), help="Beside the window's text size").spec, 0.4), "size": _SIZE, "place": (choice("Texts", ("above", "beside", "inside")), "above"),
+@item_node("window_bar", "Window Bar", {"label": words("Label", "Health"), "value": num("Value", 70.0, soft=(0.0, 100.0)), "most": num("From Max", 100.0, soft=(0.0, 100.0)), "before": num("Before", 0.0, soft=(0.0, 100.0), help="With Show before: a pale piece up to here, for what was just lost")}, {
+    "least": (num("Min", 0.0, soft=(0.0, 100.0)).spec, 0.0), "trail": _yes("Show Previous Value", False), **_role(d="main"), "kind": (choice("Bar", BARS), "by look"), "parts": (whole("Parts", 20, 1, 500, (2, 40), help="For parts").spec, 20),
+    "thick": (num("Thickness", 0.4, 0.02, 50.0, (0.1, 2.0), help="Beside the window's text size").spec, 0.4), "size": _SIZE, "place": (choice("Label Position", ("above", "beside", "inside")), "above"),
     "show": (choice("Number", ("value and most", "value", "percent", "nothing")), "value and most"), "decimals": (whole("Decimals", 0, 0, 6).spec, 0),
-    "label_room": (num("Label room", 0.2, 0.0, 0.9, help="For beside: share of the width kept for the label, so that bars line up").spec, 0.2), "shown": _SHOWN}, "{label} bar")  # fmt: skip
+    "label_room": (num("Label Width", 0.2, 0.0, 0.9, help="For beside: share of the width kept for the label, so that bars line up").spec, 0.2), "shown": _SHOWN}, "{label} bar")  # fmt: skip
 def _w_bar(G, S, p, ctx):
     """A bar that fills with a value: health, mana, experience, time left. Key the value, or wire one in."""
     v, most, before = (one(S[k], k) for k in ("value", "most", "before"))
@@ -107,28 +107,28 @@ def _w_bar(G, S, p, ctx):
                            "shown": float(p["shown"])})  # fmt: skip
 
 
-@item_node("window_icon", "Window Icon", {}, {"icon": (choice("Icon", ICONS), "star"), "size": (num("Size", 3.0, 0.1, 200.0, (0.5, 8.0), help="Beside the window's text size").spec, 3.0), "across": (choice("Line up", ("left", "middle", "right")), "middle"),
+@item_node("window_icon", "Window Icon", {}, {"icon": (choice("Icon", ICONS), "star"), "size": (num("Size", 3.0, 0.1, 200.0, (0.5, 8.0), help="Beside the window's text size").spec, 3.0), "across": (choice("Align X", ("left", "middle", "right")), "middle"),
                                               **_role(d="main"), "ring": _yes("Ring", False), "shown": _SHOWN}, "{icon}")  # fmt: skip
 def _w_icon(G, S, p, ctx):
     """A sign in a window. Any other shape can be wired into the window instead."""
     return X.alone("icon", {"icon": p["icon"], "size": float(p["size"]), "across": p["across"], "colour": p["colour"], "own": _own(p), "ring": p["ring"], "shown": float(p["shown"])})
 
 
-@item_node("window_line", "Window Line", {}, {"kind": (choice("Line", X.RULES, help="none: only room"), "fading"), "room": (num("Room", 0.6, 0.0, 100.0, (0.0, 4.0), help="How high it is, beside the window's text size").spec, 0.6), **_role(d="main")}, "A {kind} line")  # fmt: skip
+@item_node("window_line", "Window Line", {}, {"kind": (choice("Line", X.RULES, help="none: only room"), "fading"), "room": (num("Spacing", 0.6, 0.0, 100.0, (0.0, 4.0), help="How high it is, beside the window's text size").spec, 0.6), **_role(d="main")}, "A {kind} line")  # fmt: skip
 def _w_line(G, S, p, ctx):
     """A line across a window, or only some room."""
     return X.alone("line", {"kind": p["kind"], "room": float(p["room"]), "colour": p["colour"], "own": _own(p)})
 
 
-@item_node("window_buttons", "Window Buttons", {"labels": words("Labels", "Yes | No", "Parted by |"), "picked": whole("Picked", 0, 0, 20, (0, 4), help="Which one is lit, from 1 (0: none)")}, {
-    "size": _SIZE, **_role(d="main"), "share": _yes("Fill the width", True), "wide": (num("Width", 6.0, 0.5, 200.0, (2.0, 12.0), help="Of each, beside the window's text size, when they don't fill the width").spec, 6.0)}, "{labels}")  # fmt: skip
+@item_node("window_buttons", "Window Buttons", {"labels": words("Labels", "Yes | No", "Parted by |"), "picked": whole("Selected", 0, 0, 20, (0, 4), help="Which one is lit, from 1 (0: none)")}, {
+    "size": _SIZE, **_role(d="main"), "share": _yes("Fill the Width", True), "wide": (num("Width", 6.0, 0.5, 200.0, (2.0, 12.0), help="Of each, beside the window's text size, when they don't fill the width").spec, 6.0)}, "{labels}")  # fmt: skip
 def _w_buttons(G, S, p, ctx):
     """Buttons side by side. Key Picked for the moment one is chosen."""
     return X.alone("buttons", {"labels": fine(_said(S, p, "labels")), "picked": int(one(S["picked"], "picked")), "size": float(p["size"]), "colour": p["colour"], "own": _own(p), "share": p["share"], "wide": float(p["wide"])})
 
 
 @geo_node("window_columns", "Window Columns", {}, {"widths": (ParamSpec("Widths", text=True, max_len=400, help="Shares, such as 1 2: the second twice as wide; empty: all alike"), ""),
-                                                   "gap": (num("Gap", 0.8, 0.0, 100.0, (0.0, 4.0), help="Beside the window's text size").spec, 0.8), "up": (choice("Line up", ("top", "middle", "bottom")), "top")},
+                                                   "gap": (num("Gap", 0.8, 0.0, 100.0, (0.0, 4.0), help="Beside the window's text size").spec, 0.8), "up": (choice("Align Y", ("top", "middle", "bottom")), "top")},
           geos=(Socket("items", "geometry", multi=True),), category="windows", cls="geometry", wanted=False, summary="Side by side")  # fmt: skip
 def _w_columns(G, S, p, ctx):
     """Puts a window's parts side by side: an icon beside a text, two lists."""
@@ -197,11 +197,11 @@ def _held(G) -> list:
     "rate": num("Rate", 60.0, 0.0, 1e5, (1.0, 180.0), help="Times a minute")}, {
     "signal": (choice("Signal", SCR.SIGNALS, help="typed: your own numbers, once through at each turn of Rate"), "heartbeat"), "numbers": (ParamSpec("Numbers", text=True, max_len=4000, help="For typed, such as 0 0.2 1 0.4 0"), ""),
     "drift": (num("Drift", 0.0, soft=(-10.0, 10.0), help="How much the value changes in a minute, from 0 at the start").spec, 0.0), "rough": (num("Roughness", 0.0, 0.0, 10.0, (0.0, 1.0), help="Small random movement; a heartbeat also comes unevenly").spec, 0.0),
-    "span": (num("Shows", 8.0, 0.01, 1e6, (1.0, 60.0), unit="s", help="The last seconds").spec, 8.0), "least": (num("Bottom at", -0.6, soft=(-10.0, 100.0)).spec, -0.6), "most": (num("Top at", 1.3, soft=(-10.0, 100.0)).spec, 1.3),
-    "marks": _yes("Show limits", False, "Outside them the line and the number turn to the bad colour"), "low": (num("Lowest good", 0.0, soft=(-10.0, 100.0)).spec, 0.0), "top": (num("Highest good", 1.0, soft=(-10.0, 100.0)).spec, 1.0),
+    "span": (num("Time Range", 8.0, 0.01, 1e6, (1.0, 60.0), unit="s", help="The last seconds").spec, 8.0), "least": (num("Axis Min", -0.6, soft=(-10.0, 100.0)).spec, -0.6), "most": (num("Axis Max", 1.3, soft=(-10.0, 100.0)).spec, 1.3),
+    "marks": _yes("Show Limits", False, "Outside them the line and the number turn to the bad color"), "low": (num("Limit Min", 0.0, soft=(-10.0, 100.0)).spec, 0.0), "top": (num("Limit Max", 1.0, soft=(-10.0, 100.0)).spec, 1.0),
     "show": _yes("Number", False, "The value now; for typed, where the line is"), "unit": (ParamSpec("Unit", text=True, max_len=40, help="After the number"), ""), "decimals": (whole("Decimals", 0, 0, 6).spec, 0),
-    "high": (num("Height", 2.5, 0.1, 200.0, (0.5, 10.0), help="Beside the window's text size").spec, 2.5), "size": _SIZE, "thick": (num("Line", 1.0, 0.05, 50.0, (0.3, 3.0)).spec, 1.0), "grid": (whole("Grid", 0, 0, 40, (0, 8), help="Rows of squares behind it").spec, 0),
-    "fill": _yes("Fill below", False), "fade": _yes("Older is darker", True), **_role(d="main"), "seed": (whole("Seed", 0, 0, 1_000_000).spec, 0), **_NOW, "shown": _SHOWN}, "{label} graph", timed=_runs)  # fmt: skip
+    "high": (num("Height", 2.5, 0.1, 200.0, (0.5, 10.0), help="Beside the window's text size").spec, 2.5), "size": _SIZE, "thick": (num("Line Width", 1.0, 0.05, 50.0, (0.3, 3.0)).spec, 1.0), "grid": (whole("Grid", 0, 0, 40, (0, 8), help="Rows of squares behind it").spec, 0),
+    "fill": _yes("Fill", False), "fade": _yes("Fade", True), **_role(d="main"), "seed": (whole("Seed", 0, 0, 1_000_000).spec, 0), **_NOW, "shown": _SHOWN}, "{label} graph", timed=_runs)  # fmt: skip
 def _w_graph(G, S, p, ctx):
     """A value that runs through a graph, now at the right: a heart, a breath, a temperature that creeps out of its limits."""
     try:
@@ -219,17 +219,17 @@ def _w_graph(G, S, p, ctx):
 
 
 @item_node("window_log", "Window Log", {"rows": words("Rows", "Pump 2 | on\\n+Air | good\\n!Door 4 | open", "One comes after another. In front: ! bad, + good, * gold, ~ dim. | parts a value at the right", 20_000), **_values()}, {
-    "every": (num("A line every", 1.0, 0.01, 1e5, (0.1, 10.0), unit="s", help="To change it on the way, key Speed").spec, 1.0), "seen": (whole("Lines seen", 6, 1, 200, (2, 20)).spec, 6), "before": (whole("Lines at the start", 6, 0, 100_000, (0, 20), help="Already there at frame 0").spec, 6), "again": _yes("Begin again", True, "After the last line comes the first"),
-    "clock": _yes("Time of each", True), "start": (num("Clock at the start", 0.0, 0.0, 1e7, (0.0, 86400.0), unit="s").spec, 0.0), "types": _yes("Types the newest", True), "size": _SIZE, "lines": (num("Row height", 1.0, 0.5, 20.0, (0.8, 2.0)).spec, 1.0), **_role(), **_NOW, "shown": _SHOWN}, "Log", timed=_runs)  # fmt: skip
+    "every": (num("Interval", 1.0, 0.01, 1e5, (0.1, 10.0), unit="s", help="To change it on the way, key Speed").spec, 1.0), "seen": (whole("Visible Lines", 6, 1, 200, (2, 20)).spec, 6), "before": (whole("Initial Lines", 6, 0, 100_000, (0, 20), help="Already there at frame 0").spec, 6), "again": _yes("Loop", True, "After the last line comes the first"),
+    "clock": _yes("Show Time", True), "start": (num("Start Time", 0.0, 0.0, 1e7, (0.0, 86400.0), unit="s").spec, 0.0), "types": _yes("Typewriter", True), "size": _SIZE, "lines": (num("Line Height", 1.0, 0.5, 20.0, (0.8, 2.0)).spec, 1.0), **_role(), **_NOW, "shown": _SHOWN}, "Log", timed=_runs)  # fmt: skip
 def _w_log(G, S, p, ctx):
     """Messages that come in one by one and move up: what a ship, a machine or a game reports."""
     return X.alone("log", {"rows": fine(_put_in(_said(S, p, "rows"), S)), "every": float(p["every"]), "seen": int(p["seen"]), "before": int(p["before"]), "again": p["again"], "clock": p["clock"], "start": float(p["start"]), "types": p["types"],
                            "size": float(p["size"]), "lines": float(p["lines"]), "colour": p["colour"], "own": _own(p), "shown": float(p["shown"]), "time": max(0.0, _run(ctx, p)[0])})  # fmt: skip
 
 
-@item_node("window_drawing", "Window Drawing", {"drawing": words("Drawing", "size 100 40\\nloop main 5 5 45 5 45 35 5 35\\nflow good 45 20 95 20\\ntext dim 55 28 1 Pump", "One thing a line: line, loop, area or flow with a colour and x y for each point; circle or dot with x y and size; text with x y, size and words; size, thick, at x y turn. main! blinks, main@0.5 is half as bright. {a} writes the value at a", 20_000), **_values()}, {
-    "size": (num("Size", 1.0, 0.01, 1.0, help="Share of the width").spec, 1.0), "across": (choice("Line up", ("left", "middle", "right")), "middle"), "thick": (num("Line", 1.0, 0.05, 50.0, (0.3, 3.0)).spec, 1.0), "letters": (num("Text size", 1.0, 0.05, 50.0, (0.3, 3.0)).spec, 1.0),
-    "flow": (num("Flow speed", 1.0, -1000.0, 1000.0, (-5.0, 5.0), help="Text sizes a second").spec, 1.0), "blinks": (num("Blinks", 1.0, 0.0, 100.0, (0.0, 4.0), help="A second").spec, 1.0), **_NOW, "shown": _SHOWN}, "Drawing", timed=_runs)  # fmt: skip
+@item_node("window_drawing", "Window Drawing", {"drawing": words("Drawing", "size 100 40\\nloop main 5 5 45 5 45 35 5 35\\nflow good 45 20 95 20\\ntext dim 55 28 1 Pump", "One thing a line: line, loop, area or flow with a color and x y for each point; circle or dot with x y and size; text with x y, size and words; size, thick, at x y turn. main! blinks, main@0.5 is half as bright. {a} writes the value at a", 20_000), **_values()}, {
+    "size": (num("Size", 1.0, 0.01, 1.0, help="Share of the width").spec, 1.0), "across": (choice("Align X", ("left", "middle", "right")), "middle"), "thick": (num("Line Width", 1.0, 0.05, 50.0, (0.3, 3.0)).spec, 1.0), "letters": (num("Text Size", 1.0, 0.05, 50.0, (0.3, 3.0)).spec, 1.0),
+    "flow": (num("Flow Speed", 1.0, -1000.0, 1000.0, (-5.0, 5.0), help="Text sizes a second").spec, 1.0), "blinks": (num("Blinks", 1.0, 0.0, 100.0, (0.0, 4.0), help="A second").spec, 1.0), **_NOW, "shown": _SHOWN}, "Drawing", timed=_runs)  # fmt: skip
 def _w_drawing(G, S, p, ctx):
     """A plan made of typed lines: pipes with something running in them, a body with its readings, a ship and its way. Values can move it."""
     text = fine(_put_in(_said(S, p, "drawing"), S))
@@ -238,8 +238,8 @@ def _w_drawing(G, S, p, ctx):
     return X.alone("drawing", {"drawing": text, "size": float(p["size"]), "across": p["across"], "thick": float(p["thick"]), "letters": float(p["letters"]), "flow": flow, "blink": blink, "shown": float(p["shown"]), "time": time})  # fmt: skip
 
 
-@item_node("window_lamps", "Window Lamps", {"rows": words("Rows", "#### ####\\n##!# #o##", SCR.CELLS, 20_000), "out": num("Gone out", 0.0, 0.0, 1.0, help="Share of the lit ones that went dark, in a random order; key it and they die one by one")}, {
-    "shape": (num("Height of one", 1.0, 0.05, 50.0, (0.2, 4.0), help="Beside its width").spec, 1.0), "gap": (num("Gap", 0.2, 0.0, 0.9).spec, 0.2), "blinks": (num("Blinks", 1.0, 0.0, 100.0, (0.0, 4.0), help="A second").spec, 1.0), "seed": (whole("Seed", 0, 0, 1_000_000).spec, 0), **_role(d="main"), **_NOW, "shown": _SHOWN},
+@item_node("window_lamps", "Window Lamps", {"rows": words("Rows", "#### ####\\n##!# #o##", SCR.CELLS, 20_000), "out": num("Off Fraction", 0.0, 0.0, 1.0, help="Share of the lit ones that went dark, in a random order; key it and they die one by one")}, {
+    "shape": (num("Cell Height", 1.0, 0.05, 50.0, (0.2, 4.0), help="Beside its width").spec, 1.0), "gap": (num("Gap", 0.2, 0.0, 0.9).spec, 0.2), "blinks": (num("Blinks", 1.0, 0.0, 100.0, (0.0, 4.0), help="A second").spec, 1.0), "seed": (whole("Seed", 0, 0, 1_000_000).spec, 0), **_role(d="main"), **_NOW, "shown": _SHOWN},
            "Lamps", timed=_runs)  # fmt: skip
 def _w_lamps(G, S, p, ctx):
     """A map of lamps, one for each letter: which rooms, seats or engines are on, and which is in trouble."""
@@ -249,8 +249,8 @@ def _w_lamps(G, S, p, ctx):
 
 
 @geo_node("window_group", "Window Group", {"title": words("Title", "", "Empty: none")}, {
-    "frame": (choice("Frame", SCR.FRAMES), "corners"), "size": (num("Title size", 0.9, 0.05, 50.0, (0.5, 3.0), help="Beside the window's text size").spec, 0.9), "padding": (num("Room at the edges", 0.5, 0.0, 100.0, (0.0, 3.0), help="Beside the window's text size").spec, 0.5),
-    "gap": (num("Room between parts", 0.35, 0.0, 100.0, (0.0, 3.0), help="Beside the window's text size").spec, 0.35), "least": (num("Least height", 0.0, 0.0, 1000.0, (0.0, 30.0), help="Beside the window's text size; for groups that stand beside each other").spec, 0.0), **_role(d="dim")},
+    "frame": (choice("Frame", SCR.FRAMES), "corners"), "size": (num("Title Size", 0.9, 0.05, 50.0, (0.5, 3.0), help="Beside the window's text size").spec, 0.9), "padding": (num("Padding", 0.5, 0.0, 100.0, (0.0, 3.0), help="Beside the window's text size").spec, 0.5),
+    "gap": (num("Item Spacing", 0.35, 0.0, 100.0, (0.0, 3.0), help="Beside the window's text size").spec, 0.35), "least": (num("Min Height", 0.0, 0.0, 1000.0, (0.0, 30.0), help="Beside the window's text size; for groups that stand beside each other").spec, 0.0), **_role(d="dim")},
           geos=(Socket("items", "geometry", multi=True),), category="windows", cls="geometry", wanted=False, summary="Group[ {title}]")  # fmt: skip
 def _w_group(G, S, p, ctx):
     """Puts parts under one another in a frame of their own. In columns, groups make a screen with several fields."""
@@ -270,24 +270,24 @@ def moves(p: dict) -> bool:
 
 @geo_node("window", "Window", {"title": words("Title", "Window", "Empty: none"), "open": num("Open", 1.0, 0.0, 1.0, help="0: closed, 1: open"), "written": num("Written", 1.0, 0.0, 1.0, help="How much of what is in it is there"),
                                "position": vec3("Position", unit="m"), "look_at": VN.free("vector")}, {
-    "look": (choice("Look", tuple(X.LOOKS), help="Colours, fonts and shapes that go together"), "modern"),
-    "width": (num("Width", 0.9, 1e-3, 1e5, (0.1, 4.0), unit="m").spec, 0.9), "height": (num("Least height", 0.0, 0.0, 1e5, (0.0, 4.0), unit="m", help="It grows with what is in it").spec, 0.0),
-    "text_size": (num("Text size", 0.045, 1e-4, 1e4, (0.01, 0.2), unit="m", step=0.001, dec=4, help="How high the letters of a line stand").spec, 0.045), "title_size": (num("Title size", 1.4, 0.1, 50.0, (0.5, 4.0), help=SIZES).spec, 1.4),
-    "font": (ParamSpec("Font", text=True, max_len=4096, help=FONT_HELP + "; empty: the look's"), ""), "title_font": (ParamSpec("Title font", text=True, max_len=4096, help="Empty: the look's"), ""),
-    "corner": (choice("Corners", (BY, *X.CORNERS)), BY), "corner_size": (num("Corner size", 0.7, 0.0, 100.0, (0.0, 4.0), help=SIZES).spec, 0.7), "border": (choice("Border", (BY, *X.BORDERS)), BY),
-    "line": (num("Border thickness", 0.07, 0.0, 10.0, (0.0, 0.5), help=SIZES).spec, 0.07), "heading": (choice("Title style", (BY, *X.TITLES)), BY),
-    "padding": (num("Room at the edges", 1.2, 0.0, 100.0, (0.0, 4.0), help=SIZES).spec, 1.2), "gap": (num("Room between parts", 0.45, 0.0, 100.0, (0.0, 4.0), help=SIZES).spec, 0.45),
-    "own_colours": _yes("Own colours", False, "Use the four below, not the look's"), "main": (_light("Main colour", "Borders, bars, lines"), (0.07, 0.42, 1.0)), "text_colour": (_light("Text colour"), (0.72, 0.86, 1.0)),
-    "title_colour": (_light("Title colour"), (0.85, 0.94, 1.0)), "panel_colour": (_light("Panel colour", "Behind it all"), (0.008, 0.03, 0.1)),
-    "glow": (num("Glow round it", 1.0, 0.0, 100.0, (0.0, 4.0), help="How far, beside the text size").spec, 1.0), "text_glow": (num("Glow round text", 0.25, 0.0, 5.0, (0.0, 1.0), help="How far, beside the text size").spec, 0.25),
-    "scan_lines": (num("Scan lines", 0.0, 0.0, 10.0, help="How bright").spec, 0.0), "scan_speed": (num("Scan line speed", 1.0, -1000.0, 1000.0, (-5.0, 5.0)).spec, 1.0), "flicker": (num("Flicker", 0.0, 0.0, 1.0).spec, 0.0),
+    "look": (choice("Look", tuple(X.LOOKS), help="Colors, fonts and shapes that go together"), "modern"),
+    "width": (num("Width", 0.9, 1e-3, 1e5, (0.1, 4.0), unit="m").spec, 0.9), "height": (num("Min Height", 0.0, 0.0, 1e5, (0.0, 4.0), unit="m", help="It grows with what is in it").spec, 0.0),
+    "text_size": (num("Text Size", 0.045, 1e-4, 1e4, (0.01, 0.2), unit="m", step=0.001, dec=4, help="How high the letters of a line stand").spec, 0.045), "title_size": (num("Title Size", 1.4, 0.1, 50.0, (0.5, 4.0), help=SIZES).spec, 1.4),
+    "font": (ParamSpec("Font", text=True, max_len=4096, help=FONT_HELP + "; empty: the look's"), ""), "title_font": (ParamSpec("Title Font", text=True, max_len=4096, help="Empty: the look's"), ""),
+    "corner": (choice("Corners", (BY, *X.CORNERS)), BY), "corner_size": (num("Corner Size", 0.7, 0.0, 100.0, (0.0, 4.0), help=SIZES).spec, 0.7), "border": (choice("Border", (BY, *X.BORDERS)), BY),
+    "line": (num("Border Thickness", 0.07, 0.0, 10.0, (0.0, 0.5), help=SIZES).spec, 0.07), "heading": (choice("Title Style", (BY, *X.TITLES)), BY),
+    "padding": (num("Padding", 1.2, 0.0, 100.0, (0.0, 4.0), help=SIZES).spec, 1.2), "gap": (num("Item Spacing", 0.45, 0.0, 100.0, (0.0, 4.0), help=SIZES).spec, 0.45),
+    "own_colours": _yes("Custom Colors", False, "Use the four below, not the look's"), "main": (_light("Accent Color", "Borders, bars, lines"), (0.07, 0.42, 1.0)), "text_colour": (_light("Text Color"), (0.72, 0.86, 1.0)),
+    "title_colour": (_light("Title Color"), (0.85, 0.94, 1.0)), "panel_colour": (_light("Panel Color", "Behind it all"), (0.008, 0.03, 0.1)),
+    "glow": (num("Glow", 1.0, 0.0, 100.0, (0.0, 4.0), help="How far, beside the text size").spec, 1.0), "text_glow": (num("Text Glow", 0.25, 0.0, 5.0, (0.0, 1.0), help="How far, beside the text size").spec, 0.25),
+    "scan_lines": (num("Scan Lines", 0.0, 0.0, 10.0, help="How bright").spec, 0.0), "scan_speed": (num("Scan Line Speed", 1.0, -1000.0, 1000.0, (-5.0, 5.0)).spec, 1.0), "flicker": (num("Flicker", 0.0, 0.0, 1.0).spec, 0.0),
     "depth": (num("Depth", 0.2, 0.0, 100.0, (0.0, 2.0), help="How far the text floats in front of the panel, beside the text size").spec, 0.2), "curve": (num("Curve", 0.0, -300.0, 300.0, (-120.0, 120.0), unit="°", step=1.0, dec=1, help="Bends the ends towards who reads it (below 0: away)").spec, 0.0),
-    "direction": (ParamSpec("Faces", "", -1e6, 1e6, -1.0, 1.0, 0.01, 3, vector=True, help="Which way it looks; Look At, wired in, goes first"), (0.0, -1.0, 0.0)), "upright": _yes("Stay upright", True, "With Look At: only turns round, doesn't lean"),
-    "turn": (num("Turn", 0.0, -1e6, 1e6, (-180.0, 180.0), unit="°", step=1.0, dec=1).spec, 0.0), "anchor": (choice("Position is", ("middle", "top", "bottom"), help="With top it grows downwards"), "middle"),
-    "hover": (num("Hover", 0.0, 0.0, 1e4, (0.0, 0.2), unit="m", help="Bobs up and down this far").spec, 0.0), "hover_time": (num("Hover time", 4.0, 0.01, 1e5, (1.0, 10.0), unit="s", help="Up and down once").spec, 4.0),
-    "opening": (choice("Opens by", X.OPENINGS), "unfold"), "writing": (choice("Texts come in by", X.WRITING, help="decode: random letters turn into the right ones"), "letters"), "together": _yes("Write all at once", False, "Not one part after another"),
-    "start": (whole("Opens at frame", 0, 0, 10_000_000, (0, 250), help="0: it is always there. Open and Written still work with this").spec, 0), "opens": (num("Opening takes", 0.5, 0.0, 1e5, (0.0, 3.0), unit="s").spec, 0.5),
-    "writes": (num("Writing takes", 1.5, 0.0, 1e5, (0.0, 10.0), unit="s", help="Begins when it is mostly open").spec, 1.5), "close": (whole("Closes at frame", 0, 0, 10_000_000, (0, 250), help="0: never").spec, 0), "closes": (num("Closing takes", 0.3, 0.0, 1e5, (0.0, 3.0), unit="s").spec, 0.3),
+    "direction": (ParamSpec("Facing Direction", "", -1e6, 1e6, -1.0, 1.0, 0.01, 3, vector=True, help="Which way it looks; Look At, wired in, goes first"), (0.0, -1.0, 0.0)), "upright": _yes("Keep Upright", True, "With Look At: only turns round, doesn't lean"),
+    "turn": (num("Rotation", 0.0, -1e6, 1e6, (-180.0, 180.0), unit="°", step=1.0, dec=1).spec, 0.0), "anchor": (choice("Anchor", ("middle", "top", "bottom"), help="With top it grows downwards"), "middle"),
+    "hover": (num("Hover", 0.0, 0.0, 1e4, (0.0, 0.2), unit="m", help="Bobs up and down this far").spec, 0.0), "hover_time": (num("Hover Time", 4.0, 0.01, 1e5, (1.0, 10.0), unit="s", help="Up and down once").spec, 4.0),
+    "opening": (choice("Open Animation", X.OPENINGS), "unfold"), "writing": (choice("Text Animation", X.WRITING, help="decode: random letters turn into the right ones"), "letters"), "together": _yes("Animate Together", False, "Not one part after another"),
+    "start": (whole("Open Frame", 0, 0, 10_000_000, (0, 250), help="0: it is always there. Open and Written still work with this").spec, 0), "opens": (num("Open Duration", 0.5, 0.0, 1e5, (0.0, 3.0), unit="s").spec, 0.5),
+    "writes": (num("Text Duration", 1.5, 0.0, 1e5, (0.0, 10.0), unit="s", help="Begins when it is mostly open").spec, 1.5), "close": (whole("Close Frame", 0, 0, 10_000_000, (0, 250), help="0: never").spec, 0), "closes": (num("Close Duration", 0.3, 0.0, 1e5, (0.0, 3.0), unit="s").spec, 0.3),
     "seed": (whole("Seed", 0, 0, 1_000_000, help="Another order of tiles and glitches").spec, 0)},
           geos=(Socket("items", "geometry", multi=True),), outs=tuple(Socket(k, "geometry") for k in OUTS), category="windows", cls="geometry", wanted=False, timed=moves, summary="{title}, {look}")  # fmt: skip
 def _window(G, S, p, ctx):
@@ -374,7 +374,7 @@ def timing(p: dict, frame: float, fps: float) -> tuple[float, float]:
 def _one3(v, what: str) -> tuple:
     c = V.constant(v)
     if c is None:
-        raise V.ValueError_(f"{what} changes from point to point, and a window stands in one place; read one point with Value at Number")
+        raise V.ValueError_(f"{what} changes from point to point, and a window stands in one place; read one point with Sample Index")
     return tuple(float(x) for x in c)
 
 

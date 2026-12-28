@@ -84,7 +84,7 @@ def check(d) -> dict:
     for k, parts in (("eyes", ("colour",)), ("hair", ("melanin", "redness"))):
         rows = d.get(k)
         if not isinstance(rows, list) or not rows or not all(isinstance(r, dict) for r in rows):
-            raise ValueError(f"{k} is a list of colours, each with its share")
+            raise ValueError(f"{k} is a list of colors, each with its share")
         out[k] = [{"share": max(_number(r, "share", k), 0.0),
                    **{p: _colour(r.get(p), k) if p == "colour" else float(np.clip(_number(r, p, k), 0, 1)) for p in parts}}
                   for r in rows]  # fmt: skip
@@ -92,7 +92,7 @@ def check(d) -> dict:
             raise ValueError(f"{k}: one share must be over 0")
     p = d.get("pigment") or {"colour": [1, 1, 1], "mean": 0, "spread": 0}
     if not isinstance(p, dict):
-        raise ValueError("pigment has a colour, a mean and a spread")
+        raise ValueError("pigment has a color, a mean and a spread")
     if not isinstance(d.get("details") or [], list):
         raise ValueError("details is a list")
     out["pigment"] = {"colour": _colour(p.get("colour"), "pigment"), "mean": _number(p, "mean", "pigment"),

@@ -156,7 +156,7 @@ class DressCommands(ArmorCommands, HideCommands):
             new.pop("beard_length", None)
         if colour:
             if colour not in COLOURS:
-                raise _err(f"no hair colour {colour!r}; there is {', '.join(COLOURS)}")
+                raise _err(f"no hair color {colour!r}; there is {', '.join(COLOURS)}")
             new["melanin"], new["redness"] = COLOURS[colour]
         try:
             full = settings_of(new, spec.age)

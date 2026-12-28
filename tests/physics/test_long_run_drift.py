@@ -122,7 +122,7 @@ def test_gas_mass_is_kept_while_hot_smoke_rises_with_conservative_advection(gas_
     assert min(ratios) > 1 - 1e-4 and max(ratios) < 1 + 1e-4, f"smoke mass drifted to {min(ratios):.5f}-{max(ratios):.5f}"
     d = s.grid.dense("density")
     rise = float((d * np.indices(d.shape)[2]).sum() / d.sum()) * 0.05
-    assert rise > 0.55, f"the plume's centre only reached {rise:.2f} m (it starts at 0.2 m, the lid is at 0.8 m)"
+    assert rise > 0.55, f"the plume's center only reached {rise:.2f} m (it starts at 0.2 m, the lid is at 0.8 m)"
 
 
 @pytest.mark.usefixtures("vulkan")

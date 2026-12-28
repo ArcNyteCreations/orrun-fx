@@ -347,18 +347,12 @@ def test_a_still_mesh_keeps_its_gpu_buffers(vk_app, monkeypatch):
     vp.close()
 
 
-def test_backdrop_copies_and_device_loss_rebuild(vk_app):
-    """The glass stage gets small copies of the frame (backdrop_sink); a lost device is rebuilt and the next
-    picture comes from the new one."""
+def test_device_loss_rebuild(vk_app):
+    """A lost device is rebuilt and the next picture comes from the new one."""
     from orrunfx.scene.presets import fluid_tank_gate
 
     vp = _view(size=(320, 240))
     vp.set_scene(fluid_tank_gate())
-    got = []
-    vp.backdrop_sink = got.append
-    vp.repaint()
-    vk_app.processEvents()
-    assert got and got[-1].width() == max(2, round(320 * vp.devicePixelRatioF()) // 16)
     before = vp.render_to_image(64, 48)
     vp._rebuild()  # what a device-lost error triggers
     after = vp.render_to_image(64, 48)

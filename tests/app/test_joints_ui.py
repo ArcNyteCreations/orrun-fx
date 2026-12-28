@@ -21,7 +21,7 @@ def test_join_from_the_menu_then_set_it_in_the_lens():
         wait_until(lambda: not w.busy, 60, pump=app.processEvents)
 
     def panel():
-        return [p for p in w.findChildren(PropPanel) if any(b.text() == "Remove joint" for b in p.findChildren(QPushButton))]
+        return [p for p in w.findChildren(PropPanel) if any(b.text() == "Remove Joint" for b in p.findChildren(QPushButton))]
 
     try:
         w.show()
@@ -46,7 +46,7 @@ def test_join_from_the_menu_then_set_it_in_the_lens():
         app.processEvents()
         (p, *_) = panel()
         assert len(p.findChildren(QCheckBox)) >= 3
-        next(b for b in p.findChildren(QPushButton) if b.text() == "Remove joint").click()
+        next(b for b in p.findChildren(QPushButton) if b.text() == "Remove Joint").click()
         settle()
         assert not w.engine.scene.joints
     finally:

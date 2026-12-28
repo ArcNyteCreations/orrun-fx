@@ -778,7 +778,7 @@ def check_pilot(a: dict, tl: Timeline, frames: dict, kinds: dict, data: dict) ->
         for n in cloth_names:
             if kinds[n] == "garment":
                 lag = max(lag, float(np.linalg.norm(frames[k][n].mean(0) - c)))
-    out.append(("suit stays on the pilot (centres within 80 cm of the body's)", lag < 0.8, f"largest {lag * 100:.0f} cm"))
+    out.append(("suit stays on the pilot (centers within 80 cm of the body's)", lag < 0.8, f"largest {lag * 100:.0f} cm"))
     return out
 
 

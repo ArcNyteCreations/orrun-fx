@@ -26,13 +26,13 @@ def hand_colour() -> list[Fitted]:
     palm = {k: round(v, 2) for k, v in p.values.items()}
     loo = max(v["delta_e00"] for v in h.held_out.values())
     return [
-        Fitted("hand_colour_xiao", "Back of hand minus inner arm colour of 4 groups (960 people) through the skin "
+        Fitted("hand_colour_xiao", "Back of hand minus inner arm color of 4 groups (960 people) through the skin "
                "model: the hand's blood, its back's melanin and blood oxygen. Gate hand_colour.", ["xiao_2017"],
                "least squares on the Lab difference in SDs (each group weighted by sqrt n), each group's forearm "
                "matched by melanin, eumelanin and blood; leave one group out as the check",
                {f"{SM}[{k}]": v for k, v in hand.items()},
                result={"held_out_max_delta_e00": round(loo, 3), "at_bounds": float(len(h.at_bounds))}),
-        Fitted("palm_colour_jscc", "Palm minus inner forearm colour (JSCC 1981 table III, 100 people) on the model's "
+        Fitted("palm_colour_jscc", "Palm minus inner forearm color (JSCC 1981 table III, 100 people) on the model's "
                "default skin with the hand's fitted values: the palm's blood and melanin share; palm-only scatter "
                "set neutral. Gate hand_colour (table II checks).", ["jscc_1981"],
                "least squares on the L*u*v* difference in SDs, 2 multipliers for 3 values",

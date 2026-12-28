@@ -2,8 +2,7 @@
 """Gamma phase 5: the Appearance setting (design bible "Gamma", owner 2026-12-13 and 2026-12-14).
 
 Dark / Light / Follow system is a user setting, dark by default and never driven by the scene. Light gives a mid,
-cool stage with a grid you can see, and (owner 2026-12-14) turns Stage's glass, menus and buttons into a pale blue
-glass with dark text. Classic and High Contrast change the stage only."""
+cool stage with a grid you can see, and turns Stage's panels, menus and buttons light gray with dark text. Classic and High Contrast change the stage only."""
 
 import os
 
@@ -11,13 +10,11 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QRectF  # noqa: E402
-from PySide6.QtGui import QColor, QImage  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from orrunfx.app import prefs as P  # noqa: E402
 from orrunfx.app import theme as T  # noqa: E402
-from orrunfx.app.stage import glass as G  # noqa: E402
+from orrunfx.app.stage import paint as G  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -37,19 +34,20 @@ def test_dark_is_the_default():
     assert T.build_tokens("stage") == T.build_tokens("stage", appearance="dark")
 
 
-def test_light_changes_the_stage_and_stage_glass():
+def test_light_changes_the_stage_and_its_panels():
     assert all(k.startswith(("vp.", "geo.")) for k in T.LIGHT_STAGE)
-    assert set(T.LIGHT_GLASS) <= set(T.FACTORY)  # every Light glass value overrides a real token
+    assert set(T.LIGHT_PANELS) <= set(T.FACTORY)  # every Light panel value overrides a real token
     for preset in T.THEMES:
         dark, light = T.build_tokens(preset), T.build_tokens(preset, appearance="light")
         changed = {k for k in dark if dark[k] != light[k]}
-        allowed = set(T.LIGHT_STAGE) | (set(T.LIGHT_GLASS) if preset == "stage" else set())
+        allowed = set(T.LIGHT_STAGE) | (set(T.LIGHT_PANELS) if preset == "stage" else set())
         assert changed <= allowed, (preset, changed - allowed)
         assert light["vp.top"] == T.LIGHT_STAGE["vp.top"]
     light = T.build_tokens("stage", appearance="light")
-    assert G.luminance(G.colour(light["glass.textbed"])) > 0.6  # pale glass...
+    assert G.luminance(G.colour(light["bg.panel"])) > 0.6  # light gray panels...
     assert G.luminance(G.colour(light["text.value"])) < 0.02  # ...with dark text
-    assert light["latch.mark"] == light["focus.ring"] == "#ff9f2e"  # the owner's amber stays
+    dark = T.build_tokens("stage")  # the owner's amber stays, deep enough to be seen on light gray
+    assert light["focus.ring"] != dark["focus.ring"] and abs(G.colour(light["focus.ring"]).hue() - G.colour(dark["focus.ring"]).hue()) < 8
 
 
 def test_light_stage_grid_reads():
@@ -69,7 +67,7 @@ def test_stage_ink_reads_on_both_stages():
         for appearance in ("dark", "light"):
             t = T.build_tokens(preset, appearance=appearance)
             assert T.contrast_failures(t, T.STAGE_PAIRS) == [], (preset, appearance)
-            assert T.contrast_failures(t) == [], (preset, appearance)  # glass and panels are untouched
+            assert T.contrast_failures(t) == [], (preset, appearance)  # panels are untouched
     # the dark ink follows each preset's own text roles, as the tank edges did before
     stage = T.build_tokens("stage")
     assert stage["vp.tank"] == stage["text.dim"] and stage["vp.tank.back"] == stage["text.faint"]
@@ -91,22 +89,32 @@ def test_dark_ink_follows_the_users_text_colours():
     assert T.build_tokens("stage", {"text.dim": "#ffcc00"}, appearance="light")["vp.tank"] == T.LIGHT_STAGE["vp.tank"]
 
 
-def test_frost_keeps_text_readable_either_way(app):
-    """Dark glass over a bright patch thickens until light text reads (TEXT_BED_LUMINANCE); pale glass over a dark
-    patch thickens until dark text reads (LIGHT_BED_LUMINANCE). Reference: the 4.5:1 limit, worked by hand."""
-    dark_tint = G.colour(T.build_tokens("stage")["glass.top"])
-    pale_tint = G.colour(T.build_tokens("stage", appearance="light")["glass.top"])
-    for shot, tint, check in (("#ffffff", dark_tint, lambda v: v <= G.TEXT_BED_LUMINANCE + 1e-6),
-                              ("#000000", pale_tint, lambda v: v >= G.LIGHT_BED_LUMINANCE - 1e-6),
-                              ("#202830", pale_tint, lambda v: v >= G.LIGHT_BED_LUMINANCE - 1e-6)):
-        img = QImage(64, 64, QImage.Format_RGB32)
-        img.fill(QColor(shot))
-        a = G.frost_alpha(img, QRectF(0, 0, 64, 64), tint)
-        assert a >= tint.alphaF()
-        lb, lt = G.luminance(QColor(shot)), G.luminance(tint)
-        assert check(lb * (1 - a) + lt * a), shot
-    # the dark text on pale glass meets 4.5:1 on the dimmest bed frost_alpha allows
-    assert (G.LIGHT_BED_LUMINANCE + 0.05) / (G.luminance(G.colour(T.LIGHT_GLASS["text.value"])) + 0.05) >= 4.5
+def test_panels_are_neutral_grays():
+    """Arc, 2026-12-27: tones of gray, no tint. Amber is the only color, on what is on or focused."""
+    for appearance in ("dark", "light"):
+        t = T.build_tokens("stage", appearance=appearance)
+        for k in ("bg.app", "bg.panel", "bg.raised", "bg.input", "card", "slab.base", "slab.hover"):
+            c = G.colour(t[k])
+            assert max(c.red(), c.green(), c.blue()) - min(c.red(), c.green(), c.blue()) <= 4, (appearance, k, t[k])
+
+
+def test_icons_follow_a_theme_change(app):
+    """An icon made in Dark is redrawn when Light comes on (it stayed pale on the light buttons)."""
+    from PySide6.QtWidgets import QPushButton
+
+    from orrunfx.app.icons import icon, recolour
+
+    def ink(b):
+        img = b.icon().pixmap(32, 32).toImage()
+        return max((img.pixelColor(x, y) for x in range(img.width()) for y in range(img.height())), key=lambda c: c.alpha()).lightness()
+
+    T.set_tokens(T.build_tokens("stage"))
+    b = QPushButton()
+    b.setIcon(icon("op_knife"))
+    dark = ink(b)
+    T.set_tokens(T.build_tokens("stage", appearance="light"))
+    recolour()
+    assert dark > 150 > ink(b)
 
 
 def test_resolve_appearance(app, monkeypatch):
@@ -117,7 +125,7 @@ def test_resolve_appearance(app, monkeypatch):
     assert T.resolve_appearance("nonsense") == "dark"
     hints = QGuiApplication.styleHints()
     if not hasattr(hints, "colorScheme"):
-        pytest.skip("Qt older than 6.5 has no colour scheme")
+        pytest.skip("Qt older than 6.5 has no color scheme")
     scheme = Qt.ColorScheme.Light if hints.colorScheme() == Qt.ColorScheme.Light else None
     assert T.resolve_appearance("system") == ("light" if scheme else "dark")
 
@@ -135,9 +143,9 @@ def test_setting_applies_live(app, monkeypatch):
         p.set("theme.appearance", "light")
         assert T.TOKENS["vp.top"] == T.LIGHT_STAGE["vp.top"] and T.THEME["appearance"] == "light"
         assert T.THEME["name"] == "stage"  # still the Stage token set and stylesheet
-        assert T.TOKENS["glass.textbed"] == T.LIGHT_GLASS["glass.textbed"]  # pale blue glass
+        assert T.TOKENS["bg.panel"] == T.LIGHT_PANELS["bg.panel"]  # light gray panels
         # menus too: the Gamma style paints them from TOKENS at paint time (the stylesheet no longer draws them)
-        assert T.TOKENS["glass.menu"] == T.LIGHT_GLASS["glass.menu"] and app.property("orrunfx_gamma")
+        assert T.TOKENS["bg.header"] == T.LIGHT_PANELS["bg.header"] and app.property("orrunfx_gamma")
         # Follow system: the computer's switch reaches the window only while the setting follows it
         monkeypatch.setattr(T, "resolve_appearance", lambda c: "light" if c == "system" else c)
         p.set("theme.appearance", "system")

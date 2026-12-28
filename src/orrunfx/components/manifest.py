@@ -174,7 +174,7 @@ def _component(d: dict) -> Component:
     if not d["licence_url"].startswith("https://"):
         raise ManifestError(f"{cid}: licence_url must be an https link")
     if d.get("bundle") and not d.get("redistribute"):
-        raise ManifestError(f"{cid}: bundle = true needs redistribute = true (the licence must allow shipping it)")
+        raise ManifestError(f"{cid}: bundle = true needs redistribute = true (the license must allow shipping it)")
     if not d["dest"].startswith("{components}"):
         raise ManifestError(f"{cid}: dest must start with {{components}}")
     if d.get("hidden") is not None and not (isinstance(d["hidden"], str) and d["hidden"].strip()):

@@ -283,7 +283,7 @@ reaction and a large-scale wind force; nothing in the grid, advection or pressur
   (ignition, burn rate, heat, max temperature, soot, flame lifetime, flame brightness, expansion) and turbulence (strength, size).
   Time and forces: `time_scale` (slow motion), `min_steps`, `gravity_scale`, `flame_vorticity` (extra swirl where it burns).
   Look only, the sim is the same: `smoke_color`, `smoke_opacity`, `smoke_scatter` (which way smoke throws light), `flame_tint`.
-- `GasSource` shapes: ball, box, cylinder, any field model (`shape` "model", `model` its node) and the painted parts of a My Map
+- `GasSource` shapes: ball, box, cylinder, any field model (`shape` "model", `model` its node) and the painted parts of a Paint Map
   (`shape` "map": a slab as high as `size` says, inside the box). `skin` keeps to a layer under the surface (of a map: to its rim, as
   mist along a shore), `grow` emits from further out. `speed` blows along the shape's own Z, fanned out by `spread`; `rotation`
   turns both. `substeps` fills the gaps a fast source leaves between steps. `trails` lumps fly out as it starts, fall, and draw smoke
@@ -327,7 +327,7 @@ Force objects blow at their speed in the gas's own time too, as the domain's win
 - A Pyro Preset (version 5) has its own controls: smoke, fire strength, turbulence, speed, wind, flame brightness, flame
   tint and smoke colour. The first four and the brightness are factors, 1 is the preset as made. A candle is clean at
   1 and smokes above it. Everything else is on the Gas Domain and Gas Source nodes it can be replaced with.
-- **Simulate > Smoke or Fire from Field** (`smoke_from_model`): smoke, mist, fire or an explosion out of the selected field node or My Map.
+- **Simulate > Smoke or Fire from Field** (`smoke_from_model`): smoke, mist, fire or an explosion out of the selected field node or Paint Map.
 - A Pyro Preset can be aimed: `aim`, `blast` [m/s], `blast_spread` and `trails` (an explosion out of a doorway). All 0 leaves the preset as made.
 - MCP group `gas`: `list_pyro_presets`, `create_pyro`, `export_gas_vdb`. `create_object` also takes
   `gas_domain` and `gas_source`, and `set_coupling` takes mode `field` (cloth in the gas).

@@ -301,7 +301,7 @@ def test_one_kernel_that_fails_loses_nothing(monkeypatch, vulkan):
 
 def test_no_points_yet_is_not_an_error():
     g = Geometry.from_points(np.zeros((0, 3)))
-    assert GP.apply(g, "@v += @Cd.x * vec(1, 0, 0) + @colour.y", ctx()).count("point") == 0
+    assert GP.apply(g, "@v += @Cd.x * vec(1, 0, 0) + @color.y", ctx()).count("point") == 0
 
 
 def test_a_tube_keeps_its_width_round_any_bend():

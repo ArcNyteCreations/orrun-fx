@@ -84,7 +84,7 @@ def _load_obj(path: Path, images: bool) -> BodyMesh:
             elif ln[:2] == "l ":
                 seen.add("loose lines")
             elif ln[:2] == "v " and len(ln.split()) >= 7:
-                seen.add("vertex colours")
+                seen.add("vertex colors")
             elif ln[:2] in ("vn", "g ", "o ", "s "):
                 seen.add("normals" if ln[:2] == "vn" else "groups")
     poly = np.repeat(np.arange(len(corners)), corners)

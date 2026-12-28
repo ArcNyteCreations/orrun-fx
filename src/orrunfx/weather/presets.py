@@ -45,7 +45,7 @@ WEATHER_PRESETS: dict[str, Preset] = {
         "Downpour", "Heavy, wind-driven rain; hollows fill and spill over.",
         _w(sky="rain", clouds=False, fall="rain", fall_rate=40.0, wind=6.0, start_wet=15.0)),
     "snowfall": Preset(
-        "Snowfall", "Calm snowfall on a few centimetres of fresh snow, piling up as you watch (time runs 60 times faster "
+        "Snowfall", "Calm snowfall on a few centimeters of fresh snow, piling up as you watch (time runs 60 times faster "
         "on the ground).",
         _w(sky="snow", clouds=False, fall="snow", fall_rate=3.0, wind=0.7, start_snow=0.04, time_scale=60.0)),
     "blizzard": Preset(

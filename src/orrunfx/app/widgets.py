@@ -6,18 +6,21 @@ from __future__ import annotations
 
 import re
 
-from PySide6.QtCore import QEvent, QObject, QSize, Qt, Signal
-from PySide6.QtGui import QCursor
+from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QCursor, QPainter
 from PySide6.QtWidgets import (
     QAbstractScrollArea,
     QAbstractSpinBox,
     QApplication,
     QComboBox,
+    QFormLayout,
     QFrame,
     QHBoxLayout,
     QLabel,
+    QLayoutItem,
     QLineEdit,
     QPlainTextEdit,
+    QScrollArea,
     QSlider,
     QStyle,
     QStyleOptionComboBox,
@@ -26,7 +29,66 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.params import choice_name
 from .icons import icon, pixmap
+
+
+def section_head(text: str) -> QLabel:
+    """The heading of a group of settings; ``box_up`` makes it the title of a box."""
+    h = QLabel(text)
+    h.setObjectName("sectionHead")
+    return h
+
+
+def box_up(lay: QVBoxLayout) -> None:
+    """Put what stands under each heading (a label named sectionHead) of a page in a group box of its own."""
+    items: list[tuple[int, QLayoutItem]] = []
+    while lay.count():
+        stretch = lay.stretch(0)  # before it is taken: then 0 is the next one
+        if (taken := lay.takeAt(0)) is not None:
+            items.append((stretch, taken))
+    box: PropPanel | None = None
+    for stretch, it in items:
+        w, inner = it.widget(), it.layout()
+        if isinstance(w, QLabel) and w.objectName() == "sectionHead":
+            box = PropPanel(w.text())
+            lay.addWidget(box)
+            w.hide()
+            w.deleteLater()
+        elif isinstance(w, PropPanel) or it.spacerItem() is not None:  # a box already, or the stretch at the end
+            box = None if w is not None else box
+            lay.addItem(it)
+        elif inner is not None:
+            (box.body_layout if box is not None else lay).addLayout(inner)
+        elif w is not None:
+            (box.body_layout if box is not None else lay).addWidget(w, stretch)
+            if box is not None and stretch:  # a list that takes the room left: so does its box
+                lay.setStretchFactor(box, stretch)
+
+
+def card(title: str, open_: bool = True) -> tuple[PropPanel, QFormLayout]:
+    """A group box with a form in it."""
+    p, form = PropPanel(title, open_), QFormLayout()
+    form.setRowWrapPolicy(QFormLayout.RowWrapPolicy.WrapLongRows)
+    p.body_layout.addLayout(form)
+    return p, form
+
+
+def page_of(*boxes: QWidget) -> QScrollArea:
+    """Group boxes, one under another, as a page that scrolls."""
+    holder = QWidget()
+    v = QVBoxLayout(holder)
+    v.setContentsMargins(0, 2, 0, 2)
+    v.setSpacing(4)
+    for b in boxes:
+        v.addWidget(b)
+    v.addStretch(1)
+    page = QScrollArea()
+    page.setWidgetResizable(True)
+    page.setFrameShape(QFrame.Shape.NoFrame)
+    page.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    page.setWidget(holder)
+    return page
 
 
 def icon_button(name: str, tip: str, slot=None, checkable: bool = False, object_name: str = "icon",
@@ -102,14 +164,33 @@ class Area(QFrame):
             lay.addWidget(body, 1)
 
 
+class ChoiceBox(QComboBox):
+    """A pick from a list: it shows each choice in title case (core/params.py ``choice_name``) and hands back its key."""
+
+    def __init__(self, options, now="", tip: str = "", setting: str = ""):
+        super().__init__()
+        for o in options:
+            self.addItem(choice_name(str(o), setting), str(o))
+        self.setToolTip(tip)
+        self.put(now)
+
+    def key(self) -> str:
+        return str(self.currentData())
+
+    def put(self, key) -> None:
+        self.setCurrentIndex(self.findData(str(key)))
+
+
 class PropPanel(QFrame):
-    """Collapsible property panel: a header with a disclosure triangle, then rows."""
+    """One group of settings: a raised box with a soft shadow, its title with a disclosure triangle, then rows."""
+
+    EDGE = 4  # px round the box for its shadow
 
     def __init__(self, title: str, open_: bool = True):
         super().__init__()
         self.setObjectName("propPanel")
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(6, 2, 8, 6)
+        lay.setContentsMargins(self.EDGE + 6, self.EDGE + 3, self.EDGE + 8, self.EDGE + 8)
         lay.setSpacing(4)
         self.toggle = QToolButton()
         self.toggle.setObjectName("panelHeader")
@@ -137,6 +218,14 @@ class PropPanel(QFrame):
     def _set_open(self, on: bool) -> None:
         self.toggle.setIcon(icon("disclosure_tri_down" if on else "disclosure_tri_right", size=10))
         self.body.setVisible(on)
+
+    def paintEvent(self, _e) -> None:
+        from .stage.paint import paint_card
+
+        p = QPainter(self)
+        m = self.EDGE + 0.5
+        paint_card(p, QRectF(self.rect()).adjusted(m, m - 1, -m, -m))
+        p.end()
 
     @property
     def is_open(self) -> bool:

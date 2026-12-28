@@ -158,7 +158,7 @@ def another(o: O.Option, k: str):
     return v if v != o.default else lo + 0.3 * (hi - lo)
 
 
-LOOKS = [k for k, o in O.PICTURE.items() if o.group in ("Picture", "Colour", "Colour balance", "Change")]
+LOOKS = [k for k, o in O.PICTURE.items() if o.group in ("Picture", "Color", "Color balance", "Change")]
 
 
 @pytest.mark.parametrize("name", LOOKS)

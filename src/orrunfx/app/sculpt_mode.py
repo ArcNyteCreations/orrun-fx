@@ -45,7 +45,7 @@ SCULPT_NOTE = "Sculpt · drag on the surface · Ctrl inverts, Shift smooths · F
 
 
 def col(key: str, alpha: float | None = None) -> QColor:
-    from .stage.glass import colour
+    from .stage.paint import colour
 
     c = QColor(colour(str(TOKENS[key])))
     if alpha is not None:

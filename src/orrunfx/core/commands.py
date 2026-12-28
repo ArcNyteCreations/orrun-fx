@@ -2382,7 +2382,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     @_guarded(mutates=True)
     def smoke_from_model(self, node: str, effect: str = "smoke", name: str = "", skin: float = 0.0, height: float = 0.0) -> dict:
         """Smoke, fire, mist or an explosion out of a field model (the graph node of a field shape, sculpt or imported mesh),
-        where it stands, or out of the painted parts of a My Map, as mist off a drawn shore. effect: smoke, fire,
+        where it stands, or out of the painted parts of a Paint Map, as mist off a drawn shore. effect: smoke, fire,
         mist or explosion. skin [m] keeps to a layer under the surface (of a map: to its rim), 0 uses all of it; height [m] is how high a map
         lies. Makes a Gas Domain when the scene has none. Every setting stays on the Gas Source it makes."""
         import numpy as np

@@ -405,7 +405,7 @@ def made(name: str, plan, points: np.ndarray, tris: np.ndarray, room: Inside | N
     root = next(s for s in ch.joint_specs if s.joint == ch.skeleton.joints[0])
     root.dofs = [Dof(n, a, -180.0, 180.0) for n, a in ROOT]
     ch.measurements = {"height_cm": 100.0 * float(np.ptp(points[np.unique(tris), 2]))}
-    ch.source = "A mesh with a skeleton laid in it by Orrastra (the mesh's own licence applies)"
+    ch.source = "A mesh with a skeleton laid in it by Orrastra (the mesh's own license applies)"
     return ch
 
 

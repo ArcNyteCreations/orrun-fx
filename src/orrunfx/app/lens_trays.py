@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -39,7 +39,9 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.params import choice_name
 from ..scene import object_props as OP
+from . import slider_field
 from .widgets import PropPanel
 from .theme import TOKENS
 
@@ -68,30 +70,53 @@ class PropRow(QWidget):
         self.bar = QFrame()
         self.bar.setObjectName("lensChangedBar")
         self.bar.setFixedWidth(2)
-        self.bar.setStyleSheet(f"background: {TOKENS['text.hi']};" if changed else "background: transparent;")
         lay.addWidget(self.bar)
-        self.label = QLabel(p.label)
+        self.label = QLabel("" if p.kind == "bool" else p.label)  # a check box carries its own name, as in Blender
         self.label.setMinimumWidth(88)
         lay.addWidget(self.label)
-        self.said = list(value) if isinstance(value, tuple) else value  # what the setting was last given
+        self.was = self.said = list(value) if isinstance(value, tuple) else value  # the scene's value, and the last one given
         self.editor = self._editor(value)
+        self.editor.setAccessibleName(p.label)
         lay.addWidget(self.editor, 1)
+        self.mark(changed)
         self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         self.customContextMenuRequested.connect(lambda pos: self.menu().exec(self.mapToGlobal(pos)))
 
     def words(self) -> str:
         return f"{self.p.label} {self.p.key} {self.p.section} {self.p.blender}".lower()
 
-    def _tell(self, was, now) -> None:
+    def mark(self, changed: bool) -> None:
+        """The bar in front of a value that is not the default."""
+        self.changed = changed
+        self.bar.setStyleSheet(f"background: {TOKENS['active']};" if changed else "background: transparent;")
+
+    def show_value(self, v, changed: bool) -> None:
+        """Another value from outside (an undo, a reset). The field stays the same widget, so the keyboard stays in it."""
+        self.was = self.said = v
+        w = self.editor
+        with QSignalBlocker(w):
+            if isinstance(w, QCheckBox):
+                w.setChecked(bool(v))
+            elif isinstance(w, QSpinBox):
+                w.setValue(int(v))
+            elif isinstance(w, QDoubleSpinBox):
+                w.setValue(float(v))
+            elif isinstance(w, QComboBox):
+                w.setCurrentIndex(self.p.options.index(v))
+            elif isinstance(w, QLineEdit):
+                w.setText(str(v))
+        self.mark(changed)
+
+    def _tell(self, now) -> None:
         """Typed: pass it on, but not when it is what the setting has."""
-        if now != was or now != self.said:
+        if now != self.was or now != self.said:
             self.said = now
             self.on_set(self.p.key, now)
 
     def _editor(self, v) -> QWidget:
         p, k = self.p, self.p.kind
         if k == "bool":
-            w = QCheckBox()
+            w = QCheckBox(p.label)
             w.setChecked(bool(v))
             w.toggled.connect(lambda on: self.on_set(p.key, on))
             return w
@@ -100,7 +125,8 @@ class PropRow(QWidget):
             ib.setRange(int(max(p.lo, -2**31)), int(min(p.hi, 2**31 - 1)))
             ib.setValue(int(v))
             ib.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)  # the painted arrows left no room for the number
-            ib.editingFinished.connect(lambda: self._tell(v, ib.value()))
+            self._range(ib)
+            ib.editingFinished.connect(lambda: self._tell(ib.value()))
             return ib
         if k == "float":
             fb = QDoubleSpinBox()
@@ -109,7 +135,8 @@ class PropRow(QWidget):
             fb.setSingleStep(p.step)
             fb.setValue(float(v))
             fb.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
-            fb.editingFinished.connect(lambda: self._tell(v, fb.value()))
+            self._range(fb)
+            fb.editingFinished.connect(lambda: self._tell(fb.value()))
             return fb
         if k in ("vec3", "bvec3"):
             box = QWidget()
@@ -132,13 +159,15 @@ class PropRow(QWidget):
                     sb.setValue(float(v[i]))
                     sb.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
                     sb.setAccessibleName(f"{p.label} {axis}")
-                    sb.editingFinished.connect(lambda: self._tell(list(v), [x.value() for x in spins]))
+                    sb.editingFinished.connect(lambda: self._tell([x.value() for x in spins]))
                     spins.append(sb)
                     hl.addWidget(sb)
             return box
         if k == "enum":
             cbx = QComboBox()
-            cbx.addItems([o.replace("_", " ").capitalize() for o in p.options])
+            cbx.addItems(list(p.names or map(choice_name, p.options)))
+            cbx.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)  # as narrow as the panel
+            cbx.setMinimumContentsLength(6)
             cbx.setCurrentIndex(p.options.index(v))
             cbx.currentIndexChanged.connect(lambda i: self.on_set(p.key, p.options[i]))
             return cbx
@@ -150,8 +179,18 @@ class PropRow(QWidget):
             return ce
         te = QLineEdit(str(v))
         te.setMaxLength(p.most)
-        te.editingFinished.connect(lambda: self._tell(v, te.text()))
+        te.editingFinished.connect(lambda: self._tell(te.text()))
         return te
+
+    def _range(self, spin: QSpinBox | QDoubleSpinBox) -> None:
+        """Its unit, the word for its lowest number, and a slider when it has a usual range."""
+        spin.setMinimumWidth(44)
+        if self.p.off:
+            spin.setSpecialValueText(self.p.off)
+        if self.p.unit:
+            spin.setSuffix(self.p.unit if self.p.unit in ("%", "°") else f" {self.p.unit}")
+        if self.p.usual:
+            slider_field.slider(spin, *self.p.usual)
 
     def _colour(self, text: str) -> None:
         c = QColor(text.strip())
@@ -217,8 +256,7 @@ class LensTrays(QWidget):
         self.changed_btn = QToolButton()
         self.changed_btn.setObjectName("lensChangedOnly")
         self.changed_btn.setCheckable(True)
-        self.changed_btn.setText("Changed only")
-        self.changed_btn.setProperty("caps", False)
+        self.changed_btn.setText("Changed Only")
         self.changed_btn.setToolTip("Show only settings changed from their defaults")
         self.count = QLabel("")
         self.count.setObjectName("lensChangedCount")
@@ -285,7 +323,7 @@ class LensTrays(QWidget):
 
     def _custom(self, lay, custom: dict) -> None:
         """Custom properties: one row each (number or text) with a remove button, and an Add row."""
-        panel = PropPanel("Custom properties")
+        panel = PropPanel("Custom Properties")
         grid = QGridLayout()
         for i, (k, v) in enumerate(sorted(custom.items())):
             grid.addWidget(QLabel(k), i, 0)

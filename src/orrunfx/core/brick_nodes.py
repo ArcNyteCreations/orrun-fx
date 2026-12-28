@@ -126,10 +126,10 @@ LAYOUTS = ("auto", "regular", "fine")
                                        "four vertices regular); fine: laid out at the edge itself, follows "
                                        "grooves and chamfers down to one edge wide; auto: regular unless two "
                                        "creases run closer than two edges"),
-              "conformal": ParamSpec("Size follows shape", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2,
+              "conformal": ParamSpec("Size Follows Shape", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2,
                                      help="1: quads grow and shrink with the surface (rings round a revolved part "
                                           "keep their count); 0: every quad the same size"),
-              "crease_angle": ParamSpec("Crease angle", "°", 5.0, 90.0, 10.0, 60.0, 1.0, 1,
+              "crease_angle": ParamSpec("Crease Angle", "°", 5.0, 90.0, 10.0, 60.0, 1.0, 1,
                                         help="Faces meeting at more than this make a sharp edge the quads follow"),
               "uvs": ParamSpec("UVs", toggle=True, help="Unwrap: seams on sharp edges and shape boundaries"),
               "seams": ParamSpec("Seams", text=True, max_len=400_000,

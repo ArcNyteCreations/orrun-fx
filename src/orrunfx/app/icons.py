@@ -10,6 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import QRectF, Qt
 from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
+from PySide6.QtWidgets import QAbstractButton, QApplication, QWidget
 
 from .theme import TOKENS
 
@@ -53,7 +54,25 @@ def _pixmap(name: str, colour: str, size: int, ratio: float) -> QPixmap:
 
 def icon(name: str, colour: str = "text", active: str = "text.hi", size: int = 16) -> QIcon:
     """A QIcon with normal, hover/checked and disabled colours from the theme (cached by the colours' values)."""
-    return _icon(name, TOKENS.get(colour, colour), TOKENS.get(active, active), TOKENS["text.disabled"], size)
+    ic = _icon(name, TOKENS.get(colour, colour), TOKENS.get(active, active), TOKENS["text.disabled"], size)
+    _MADE[ic.cacheKey()] = (name, colour, active, size)
+    return ic
+
+
+_MADE: dict[int, tuple[str, str, str, int]] = {}  # an icon's key -> what it was asked for (copies keep the key)
+
+
+def recolour() -> None:
+    """After a theme change: every button and menu entry gets its icon again in the new colours."""
+    for w in QApplication.allWidgets():
+        if isinstance(w, QAbstractButton):  # through the class: some of our widgets have an ``icon`` of their own
+            spec = _MADE.get(QAbstractButton.icon(w).cacheKey())
+            if spec is not None:
+                QAbstractButton.setIcon(w, icon(*spec))
+        for a in QWidget.actions(w):
+            spec = _MADE.get(a.icon().cacheKey())
+            if spec is not None:
+                a.setIcon(icon(*spec))
 
 
 @lru_cache(maxsize=256)

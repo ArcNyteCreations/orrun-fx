@@ -368,7 +368,7 @@ class Atmosphere:
 
     def __post_init__(self):
         if not (self.visibility > 0 and math.isfinite(self.visibility)):
-            raise ValueError("fog visibility is a distance in metres above 0")
+            raise ValueError("fog visibility is a distance in meters above 0")
         if not -0.95 <= self.anisotropy <= 0.95:
             raise ValueError("fog anisotropy is from -0.95 to 0.95")
         if not 0.0 <= self.noise <= 1.0:

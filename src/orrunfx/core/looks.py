@@ -45,8 +45,8 @@ class Shader:
     volume: dict[str, Value] | None = None  # density, colour, absorb, emission, anisotropy of what fills it
     outs: dict[str, Value] = field(default_factory=dict)  # values for passes of their own (AOV Output)
     hole: Value | None = None  # how much of a hole in the picture it is, 1 number (Holdout)
-    lines: dict | None = None  # lines drawn round and inside it (core/anime_nodes.py Drawn Lines): plain settings
-    seen: dict | None = None  # which rays see it (core/anime_nodes.py Seen By): plain settings, named as an object's
+    lines: dict | None = None  # lines drawn round and inside it (core/anime_nodes.py Outlines): plain settings
+    seen: dict | None = None  # which rays see it (core/anime_nodes.py Ray Visibility): plain settings, named as an object's
 
     def times(self, k: Value) -> Shader:
         by = lambda v: None if v is None else V.to(v * k, 3)  # noqa: E731
@@ -99,7 +99,7 @@ def dump_values(roots: dict[str, Value]) -> dict:
     rows = []
     for v in steps:
         if v.op == "host":
-            raise V.ValueError_("a value in this look reads whole geometry; put it on the geometry with Set Attribute and read it with Attribute")
+            raise V.ValueError_("a value in this look reads whole geometry; put it on the geometry with Store Named Attribute and read it with Attribute")
         args = [{"r": at[id(a)]} if isinstance(a, Value) else list(a) if hasattr(a, "__len__") and not isinstance(a, str) else a for a in v.args]
         rows.append([v.op, v.size, args, v.kind])
     return {"steps": rows, "roots": {k: at[id(v)] for k, v in roots.items()}}

@@ -381,7 +381,7 @@ def measure_store(maps: dict[str, list[C.Part]], folder: str | Path, test: int =
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="python -m orrunfx.unified.materials", description=__doc__.split("\n\n")[0])
-    ap.add_argument("gltf", help="a .gltf with base colour, metallic-roughness, occlusion and normal textures")
+    ap.add_argument("gltf", help="a .gltf with base color, metallic-roughness, occlusion and normal textures")
     ap.add_argument("--out", help="write the JSON here")
     ap.add_argument("--test", type=int, default=500_000)
     ap.add_argument("--per-texel", type=int, default=2, help="bake grid samples along one texture texel")

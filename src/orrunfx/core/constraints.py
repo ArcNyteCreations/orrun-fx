@@ -133,10 +133,10 @@ def check_one(c) -> dict:
     if not re.fullmatch(r"[a-z0-9_]+", out.get("id", "")):
         raise ConstraintError(f"{c['type']}: id is small letters, digits and _; got {out.get('id')!r}")
     if len(of(out, "place_offset") if c["type"] == "follow_path" else (0, 0, 0)) != 3:
-        raise ConstraintError("follow_path: place_offset is [side, along, up] in metres")
+        raise ConstraintError("follow_path: place_offset is [side, along, up] in meters")
     if c["type"] == "joint":
         if len(of(out, "anchor")) != 3 or len(of(out, "axis")) != 3 or not np.linalg.norm(of(out, "axis")) > 1e-6:
-            raise ConstraintError("joint: anchor is [x, y, z] in metres and axis a direction [x, y, z], not all 0")
+            raise ConstraintError("joint: anchor is [x, y, z] in meters and axis a direction [x, y, z], not all 0")
         if of(out, "lower") > of(out, "upper") or of(out, "lower_2") > of(out, "upper_2"):
             raise ConstraintError("joint: lower can't be above upper")
     pair = {"track_to": ("track_axis", "up_axis"), "locked_track": ("track_axis", "lock_axis"), "follow_path": ("forward_axis", "up_axis")}.get(c["type"])

@@ -209,7 +209,7 @@ def to_physical(f: FieldModel, *, prefix: str = "", resolution: int = 80, pieces
             sheet = _sheet(name, t, pf, V, cell, ext)
             if sheet is None and t["form"] == "shell":
                 out.skipped.append(name)
-                out.notes.append(f"{name}: only metals (steel, spring steel, sheet steel, aluminium, titanium) "
+                out.notes.append(f"{name}: only metals (steel, spring steel, sheet steel, aluminum, titanium) "
                                  "bend as shells so far; skipped")
                 continue
             if sheet is not None:

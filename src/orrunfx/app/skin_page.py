@@ -13,6 +13,7 @@ from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtGui import QColor, QIcon, QPixmap
 from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QSizePolicy, QSlider, QSpinBox, QToolButton, QVBoxLayout, QWidget
 
+from .slider_field import NumberBox
 from .widgets import PropPanel, colour_dialog
 
 GROUPS = ("Skin", "Marks", "Hair and eyes", "Pigment", "Advanced")
@@ -112,10 +113,7 @@ class SkinRow:
             self.slider.setRange(0, round(spec["max"] - spec["min"]) if spec["whole"] else TICKS)
             self.slider.setToolTip(spec["help"] or text)
             self.slider.setAccessibleName(text)
-            self.reading = QLabel()
-            self.reading.setObjectName("mono")
-            self.reading.setMinimumWidth(56)
-            self.reading.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+            self.reading = NumberBox(self.slider, lambda v: self._ticks(v))
             grid.addWidget(self.slider, row, 1)
             grid.addWidget(self.reading, row, 2)
             self.slider.valueChanged.connect(self._moved)
@@ -144,6 +142,11 @@ class SkinRow:
     def _read(self) -> None:
         v, unit = self.value, self.spec["unit"]
         self.reading.setText((str(v) if isinstance(v, int) else f"{v:.0f}" if self.spec["max"] > 20 else f"{v:.2f}") + (f" {unit}" if unit else ""))
+
+    def _ticks(self, v: float) -> float:
+        s = self.spec
+        v = v * {"mm": 1000.0, "cm": 100.0}.get(s["unit"], 1.0)  # a typed length comes in metres
+        return (v - s["min"]) / (s["max"] - s["min"]) * (self.slider.maximum() if self.slider is not None else 1)
 
     def _moved(self, tick: int) -> None:
         s, slider = self.spec, self.slider
@@ -235,7 +238,7 @@ class SkinPage(QWidget):
         self.seed.setAccessibleName("Person")
         grid.addWidget(self._field("Person"), 3, 0)
         grid.addWidget(self.seed, 3, 1, 1, 2)
-        self.shape = QCheckBox("Body shape too")
+        self.shape = QCheckBox("Include Body Shape")
         self.shape.setChecked(True)
         self.shape.setToolTip("Also move the body sliders this people has, such as an orc's shoulders")
         grid.addWidget(self.shape, 4, 1, 1, 2)
@@ -243,7 +246,7 @@ class SkinPage(QWidget):
         row = QHBoxLayout()
         row.addStretch(1)
         self.next_btn = QToolButton()
-        self.next_btn.setText("Another person")
+        self.next_btn.setText("Other Person")
         self.next_btn.setToolTip("Draw the next person from the same peoples")
         self.next_btn.clicked.connect(self.another)
         self.apply_btn = QToolButton()

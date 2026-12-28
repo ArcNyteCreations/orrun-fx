@@ -12,14 +12,15 @@ import math
 from typing import Any
 
 from PySide6.QtCore import QEvent, QObject, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QCursor, QDoubleValidator, QPainter, QPen, QValidator
+from PySide6.QtGui import QCursor, QDoubleValidator, QPainter, QValidator
 from PySide6.QtWidgets import QLineEdit, QWidget
 
 from ... import lengths
 from ..ladder import LadderDrag
 from ..theme import MIN_TARGET, TOKENS
 from .components import ui_font
-from .glass import colour
+from .gamma_style import field_bed
+from .paint import colour
 from .selection import (
     SelectionMarks,
 )
@@ -159,7 +160,7 @@ class ScrubField(QWidget):
         ed.setAlignment(Qt.AlignmentFlag.AlignCenter)
         ed.setValidator(_Length(ed) if self.spec.unit == "m" else QDoubleValidator(ed))
         ed.setFrame(False)
-        ed.setStyleSheet(f"background: {TOKENS['glass.textbed']}; color: {TOKENS['text.value']};")
+        ed.setStyleSheet(f"background: {TOKENS['bg.panel']}; color: {TOKENS['text.value']};")
         ed.setGeometry(self.rect().adjusted(4, 4, -4, -4))
         ed.setText(first or self.text())
         if not first:
@@ -231,12 +232,10 @@ class ScrubField(QWidget):
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
         r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
-        p.fillRect(r, colour(str(TOKENS["field.bed"])))
+        field_bed(p, QRectF(self.rect()), self.hasFocus() or self._edit is not None, self.isEnabled(), self.devicePixelRatioF())
         f = self.fill()
-        if f is not None and f > 0:  # neutral grey, focused or not (owner: cyan is live data only)
-            p.fillRect(QRectF(r.left(), r.top(), r.width() * f, r.height()), colour(str(TOKENS["field.fill"])))
-        p.setPen(QPen(colour(str(TOKENS["field.edge"])), 1))
-        p.drawRect(r)
+        if f is not None and f > 0:  # a line along its foot says how far it is
+            p.fillRect(QRectF(r.left() + 2, r.bottom() - 2, (r.width() - 4) * f, 2), colour(str(TOKENS["slider.fill"])))
         if self._edit is None:
             p.setPen(colour(str(TOKENS["text.value"])))
             p.setFont(self.font())
@@ -244,11 +243,6 @@ class ScrubField(QWidget):
             box = r.adjusted(4, 0, -6, 0)
             p.drawText(box, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
                        self.shown_text(p.fontMetrics().horizontalAdvance, box.width()))
-        if self.hasFocus() or (self._edit is not None):  # focus: amber inside white, as on every control
-            p.setPen(QPen(colour(str(TOKENS["focus.outline"])), 2))
-            p.drawRect(r.adjusted(1, 1, -1, -1))
-            p.setPen(QPen(colour(str(TOKENS["focus.ring"])), 2))
-            p.drawRect(r.adjusted(3, 3, -3, -3))
         p.end()
 
 
@@ -308,7 +302,7 @@ class StageSelection(QObject):
         self.marks.show()
         kids = [c for c in self.viewport.children()  # (a Vulkan view's own native window doesn't count)
                 if isinstance(c, QWidget) and c.objectName() != "vkNativeSurface"]
-        if kids and kids[0] is not self.marks:  # under every piece of glass (restacking repaints: only when needed)
+        if kids and kids[0] is not self.marks:  # under every panel (restacking repaints: only when needed)
             self.marks.lower()
 
     def hide(self) -> None:

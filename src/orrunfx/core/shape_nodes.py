@@ -22,7 +22,7 @@ from .value_geo_nodes import GEO, _WHERE, geo_node
 from .value_nodes import choice, free, num, value_node, vec3, whole
 
 
-_ON = choice("On", ("point", "prim"), help="point, or prim (a face or curve)")
+_ON = choice("Domain", ("point", "prim"), help="point, or prim (a face or curve)")
 
 
 def _ints(a) -> np.ndarray:
@@ -30,7 +30,7 @@ def _ints(a) -> np.ndarray:
 
 
 # -- whole shapes ------------------------------------------------------------------------------------------------------
-@geo_node("shape_bounds", "Box Round It", options={"radius": (ParamSpec("Count point sizes", toggle=True, help="Points with a pscale count as balls"), False)},
+@geo_node("shape_bounds", "Bounding Box", options={"radius": (ParamSpec("Use Radius", toggle=True, help="Points with a pscale count as balls"), False)},
           outs=(GEO, *outs("low", "high")), copies=True, category="geometry", summary="A box that just holds everything")  # fmt: skip
 def _bounds(G, S, p, ctx):
     """The box that just holds a geometry, with its low and high corner as values: place things on top, scale to fit."""
@@ -47,13 +47,13 @@ def _bounds(G, S, p, ctx):
     return Geometry.from_polys(lo + c * (hi - lo), np.array(faces)), V.const(lo, "vector"), V.const(hi, "vector")
 
 
-@geo_node("shape_hull", "Shrink Wrap Hull", category="geometry", summary="The tightest shape without dents")
+@geo_node("shape_hull", "Convex Hull", category="geometry", summary="The tightest shape without dents")
 def _hull(G, S, p, ctx):
     """The smallest shape without dents that holds every point: a quick stand-in for collisions, or a cut stone from random points."""
     return R.hull(G["geometry"].P)
 
 
-@geo_node("shape_repeat", "Repeat Elements", {"where": _WHERE, "times": whole("Times", 1, 0, 1_000_000, help="How many of each one there are after")},
+@geo_node("shape_repeat", "Duplicate Elements", {"where": _WHERE, "times": whole("Amount", 1, 0, 1_000_000, help="How many of each one there are after")},
           {"on": (_ON, "point")}, outs=(GEO, *outs("copy")), summary="Each {on} {times} times")  # fmt: skip
 def _repeat(G, S, p, ctx):
     """Makes each point or face as many times as a value says, in the same place. Copy counts them from 0, to move them apart."""
@@ -65,8 +65,8 @@ def _repeat(G, S, p, ctx):
     return out, V.attr("copy", 1, "integer")
 
 
-@geo_node("shape_join", "Join Points", {"where": _WHERE, "group": whole("Number", 0, help="For by number: points with the same number become one")},
-          {"by": (choice("Join", ("distance", "along edges", "number"), help="along edges: only points that share an edge"), "distance"),
+@geo_node("shape_join", "Merge Points", {"where": _WHERE, "group": whole("Merge ID", 0, help="For by ID: points with the same number become one")},
+          {"by": (choice("Mode", ("distance", "along edges", "number"), help="along edges: only points that share an edge"), "distance"),
            "distance": (num("Distance", 0.001, 0.0, soft=(0.0, 0.1), step=0.001, dec=4, unit="m").spec, 0.001)},
           summary="Points joined by {by}")  # fmt: skip
 def _join(G, S, p, ctx):
@@ -95,8 +95,8 @@ def _join(G, S, p, ctx):
     return R.join(g, to)
 
 
-@geo_node("shape_sort", "Sort", {"where": _WHERE, "group": whole("Group", 0), "by": free("number", lambda: V.attr("index", 1, "integer", V.glob("index")))},
-          {"on": (_ON, "point"), "down": (ParamSpec("Largest first", toggle=True), False)}, copies=True, summary="{on}s in a new order[, largest first{?down}]")  # fmt: skip
+@geo_node("shape_sort", "Sort Elements", {"where": _WHERE, "group": whole("Group", 0), "by": free("number", lambda: V.attr("index", 1, "integer", V.glob("index")))},
+          {"on": (_ON, "point"), "down": (ParamSpec("Descending", toggle=True), False)}, copies=True, summary="{on}s in a new order[, largest first{?down}]")  # fmt: skip
 def _sort(G, S, p, ctx):
     """Gives points or faces new numbers in the order of a value: by height, by distance, at random. What looks at numbers follows."""
     g = G["geometry"]
@@ -105,7 +105,7 @@ def _sort(G, S, p, ctx):
     return R.sort(g, p["on"], R.order_by(-w if p["down"] else w, _ints(ids), h.mask(S["where"])))
 
 
-@geo_node("shape_name", "Name It", options={"name": (ParamSpec("Name", text=True, max_len=120, help="Shown in the spreadsheet, and read by Names"), "part")},
+@geo_node("shape_name", "Set Geometry Name", options={"name": (ParamSpec("Name", text=True, max_len=120, help="Shown in the spreadsheet, and read by Names"), "part")},
           copies=True, texts=("name",), summary="Called {name}")  # fmt: skip
 def _name(G, S, p, ctx):
     """Gives a geometry a name, to tell copies and parts apart further down the line."""
@@ -115,9 +115,9 @@ def _name(G, S, p, ctx):
 
 
 # -- curves --------------------------------------------------------------------------------------------------------------
-@geo_node("curve_make", "Points to Curve", {"where": _WHERE, "group": whole("Curve", 0, help="Points with the same number are on one curve"),
+@geo_node("curve_make", "Points to Curves", {"where": _WHERE, "group": whole("Curve", 0, help="Points with the same number are on one curve"),
                                             "by": free("number", lambda: V.attr("index", 1, "integer", V.glob("index")))},
-          {"loop": (ParamSpec("Closed", toggle=True, help="The end joins the start"), False)}, summary="Curves through points[, closed{?loop}]")  # fmt: skip
+          {"loop": (ParamSpec("Cyclic", toggle=True, help="The end joins the start"), False)}, summary="Curves through points[, closed{?loop}]")  # fmt: skip
 def _curve_make(G, S, p, ctx):
     """Runs curves through points: through all of them in order, or one curve for each group number, in the order of a value."""
     g = G["geometry"]
@@ -139,12 +139,12 @@ def _curve_make(G, S, p, ctx):
     return out
 
 
-@geo_node("curve_quad", "Four-Sided Curve", options={
+@geo_node("curve_quad", "Quadrilateral", options={
     "shape": (choice("Shape", ("rectangle", "parallelogram", "trapezoid", "kite")), "rectangle"),
     "width": (num("Width", 2.0, 0.0, soft=(0.0, 5.0), unit="m").spec, 2.0), "height": (num("Height", 2.0, 0.0, soft=(0.0, 5.0), unit="m").spec, 2.0),
     "top": (num("Top", 1.0, 0.0, soft=(0.0, 5.0), unit="m", help="A trapezoid's top width; a kite's upper height").spec, 1.0),
     "offset": (num("Offset", 0.5, soft=(-2.0, 2.0), unit="m", help="How far the top is moved along").spec, 0.5),
-    "filled": (ParamSpec("As a face", toggle=True, help="A flat face instead of a curve"), False)},
+    "filled": (ParamSpec("Fill", toggle=True, help="A flat face instead of a curve"), False)},
           geos=(), category="geometry", summary="A {shape} {width} by {height}")  # fmt: skip
 def _quad(G, S, p, ctx):
     """A rectangle, parallelogram, trapezoid or kite, flat on the ground, as a closed curve or a face."""
@@ -155,7 +155,7 @@ def _quad(G, S, p, ctx):
     return Geometry.from_polys(P, [[0, 1, 2, 3]]) if p["filled"] else Geometry.from_polys(P, [[0, 1, 2, 3, 0]], closed=False)
 
 
-@geo_node("curve_from_edges", "Edges to Curve", {"where": _WHERE},
+@geo_node("curve_from_edges", "Mesh to Curve", {"where": _WHERE},
           {"edges": (choice("Edges", ("all", "borders", "sharp", "around faces"), help="borders: edges with one face; sharp: where faces meet at more than the angle; around faces: a loop for each face"), "all"),
            "angle": (num("Angle", 30.0, 0.0, 180.0, (0.0, 180.0), 1.0, 1, "°").spec, 30.0)},
           summary="{edges} edges as curves")  # fmt: skip
@@ -194,9 +194,9 @@ def _loops(g: Geometry) -> np.ndarray:
     return a
 
 
-@geo_node("curve_fillet", "Round Corners", {"radius": num("Radius", 0.25, 0.0, unit="m")},
-          {"count": (whole("Pieces", 8, 1, 1000, (1, 32), help="Straight pieces in each round corner").spec, 8),
-           "limit": (ParamSpec("Keep sides", toggle=True, help="A corner never takes more of a side than there is"), True)},
+@geo_node("curve_fillet", "Fillet Curve", {"radius": num("Radius", 0.25, 0.0, unit="m")},
+          {"count": (whole("Count", 8, 1, 1000, (1, 32), help="Straight pieces in each round corner").spec, 8),
+           "limit": (ParamSpec("Limit Radius", toggle=True, help="A corner never takes more of a side than there is"), True)},
           summary="Corners {radius} round")  # fmt: skip
 def _fillet(G, S, p, ctx):
     """Rounds the corners of curves and flat faces: pipes that bend, plates with soft corners."""
@@ -238,14 +238,14 @@ def _curves(g: Geometry):
     return g.vertex_point[g.prim_start[:-1][own] + k % np.maximum(size[own], 1)], at, g.prim_closed | _loops(g)
 
 
-@geo_node("curve_normal", "Curve Sides", {"where": _WHERE, "side": vec3("Side", (0.0, 0.0, 1.0)), "tilt": VN.angle("Tilt", help="Turns it round the curve")},
-          {"how": (choice("How", ("least twist", "level", "free"), help="level: lies flat; free: as near to Side as it can"), "least twist")},
+@geo_node("curve_normal", "Set Curve Normal", {"where": _WHERE, "side": vec3("Normal", (0.0, 0.0, 1.0)), "tilt": VN.angle("Tilt", help="Turns it round the curve")},
+          {"how": (choice("Mode", ("least twist", "level", "free"), help="level: lies flat; free: as near to Side as it can"), "least twist")},
           summary="Which way curves lie: {how}")  # fmt: skip
 def _curve_normal(G, S, p, ctx):
     """Says which way is sideways along a curve, as its N: ribbons, rails and tubes with a shape of their own follow it."""
     g = G["geometry"].copy()
     if not g.count("prim"):
-        raise GeometryError("it needs curves (Curve Shape, Line, Edges to Curve)")
+        raise GeometryError("it needs curves (Curve Shape, Line, Mesh to Curve)")
     h = U.Here(g, "point", ctx)
     want, tilt = h.read(S["side"], S["tilt"])
     m = h.mask(S["where"])
@@ -267,9 +267,9 @@ def _curve_normal(G, S, p, ctx):
     return g
 
 
-@geo_node("curve_sample", "Value on Curve", {"value": free("any"), "at": num("At", 0.0, help="0 to 1 along it, or metres"), "curve": whole("Curve", 0, help="Which curve, from 0")},
-          {"measure": (choice("Measure", ("share", "metres"), help="share: 0 at the start, 1 at the end"), "share"),
-           "all": (ParamSpec("All as one", toggle=True, help="The curves one after another count as one long one"), False)},
+@geo_node("curve_sample", "Sample Curve", {"value": free("any"), "at": num("Factor", 0.0, help="0 to 1 along it, or meters"), "curve": whole("Curve Index", 0, help="Which curve, from 0")},
+          {"measure": (choice("Mode", ("share", "metres"), help="share: 0 at the start, 1 at the end"), "share"),
+           "all": (ParamSpec("Whole Geometry", toggle=True, help="The curves one after another count as one long one"), False)},
           geos=(TARGET,), outs=outs("value", "position", "tangent", "side"), category="value", summary="A place along a curve, by {measure}")  # fmt: skip
 def _curve_sample(G, S, p, ctx):
     """The place, direction and any value a part of the way along a curve: send things down a path, line things up on a rail."""
@@ -348,7 +348,7 @@ def _on_curves(h) -> tuple[np.ndarray, np.ndarray]:
     return h.once("on curves", make)
 
 
-@value_node("curve_info", "Place on Curve", {"step": whole("Step", 0, soft=(-5, 5), help="Also look this many points further along")},
+@value_node("curve_info", "Spline Parameter", {"step": whole("Step", 0, soft=(-5, 5), help="Also look this many points further along")},
             outs=("curve", "place", "count", "share", "length", "next", "found"), summary="Which curve, and how far along")  # fmt: skip
 def _curve_info(S, p, ctx):
     """For each point: the curve it is on, its place in it, how many points that has, how far along it is (0 to 1), the curve's length,
@@ -383,7 +383,7 @@ def _curve_info(S, p, ctx):
             of(lambda h, c, k: np.where(onward(h, c, k)[0], onward(h, c, k)[1], -1)), of(lambda h, c, k: onward(h, c, k)[0], "yes/no"))  # fmt: skip
 
 
-@value_node("curve_point", "Point of Curve", {"curve": whole("Curve", 0), "place": whole("Place", 0, soft=(-5, 20), help="From 0; -1 is the last one"),
+@value_node("curve_point", "Points of Curve", {"curve": whole("Curve Index", 0), "place": whole("Point Index", 0, soft=(-5, 20), help="From 0; -1 is the last one"),
                                               "by": free("number")}, outs=("index", "count"), summary="The number of one point of a curve")  # fmt: skip
 def _curve_point(S, p, ctx):
     """The number of the point at a place in a curve, first to last, or in the order of a value (by): the highest point of each curve."""
@@ -407,9 +407,9 @@ def _curve_point(S, p, ctx):
 
 
 # -- ways along edges ------------------------------------------------------------------------------------------------------
-@value_node("edge_paths", "Shortest Ways", {"end": free("yes/no", lambda: V.attr("index", 1, "integer", V.glob("index")) < 0.5),
+@value_node("edge_paths", "Shortest Edge Paths", {"end": free("yes/no", lambda: V.attr("index", 1, "integer", V.glob("index")) < 0.5),
                                             "cost": num("Cost", 1.0, 0.0, help="How hard each point is to pass; noise makes ways wander")},
-            {"length": (ParamSpec("Count length", toggle=True, help="A long edge costs more than a short one"), False)},
+            {"length": (ParamSpec("Use Length", toggle=True, help="A long edge costs more than a short one"), False)},
             outs=("next", "cost"), summary="The cheapest way along the edges")  # fmt: skip
 def _edge_paths(S, p, ctx):
     """From every point the cheapest way along the edges to an end point: the number of the next point and the cost of all of it.
@@ -427,12 +427,12 @@ def _edge_paths(S, p, ctx):
     return out(0, "integer"), out(1, "number")
 
 
-_NEXT = whole("Next", -1, lo=-1, help="The number of the next point, from Shortest Ways")
+_NEXT = whole("Next", -1, lo=-1, help="The number of the next point, from Shortest Edge Paths")
 
 
-@geo_node("edge_paths_curves", "Ways to Curves", {"start": _WHERE, "next": _NEXT}, summary="A curve along each way")
+@geo_node("edge_paths_curves", "Edge Paths to Curves", {"start": _WHERE, "next": _NEXT}, summary="A curve along each way")
 def _paths_curves(G, S, p, ctx):
-    """Draws the ways from Shortest Ways as curves, one from each start point."""
+    """Draws the ways from Shortest Edge Paths as curves, one from each start point."""
     g = G["geometry"]
     h = U.Here(g, "point", ctx)
     m = h.mask(S["start"])
@@ -446,7 +446,7 @@ def _paths_curves(G, S, p, ctx):
     return out
 
 
-@value_node("edge_paths_on", "On a Way", {"start": free("yes/no"), "next": _NEXT}, outs=("value", "passes"), summary="Whether a way passes here")
+@value_node("edge_paths_on", "Edge Path Selection", {"start": free("yes/no"), "next": _NEXT}, outs=("value", "passes"), summary="Whether a way passes here")
 def _paths_on(S, p, ctx):
     """Yes for points that a way from a start point passes, and how many ways do: thick roots where many meet."""
 
@@ -463,7 +463,7 @@ def _paths_on(S, p, ctx):
 
 
 # -- surfaces ------------------------------------------------------------------------------------------------------------------
-@value_node("uv_tangent", "Along the Flat Map", {"uv": free("vector", lambda: V.attr("uv", 3, "vector"))}, summary="Which way u grows on the surface")
+@value_node("uv_tangent", "UV Tangent", {"uv": free("vector", lambda: V.attr("uv", 3, "vector"))}, summary="Which way u grows on the surface")
 def _uv_tangent(S, p, ctx):
     """The direction on the surface in which a flat map's u grows: the grain of brushed metal, hair along a map."""
 
@@ -496,7 +496,7 @@ def materials_of(g: Geometry) -> tuple[list[str], np.ndarray]:
     return order, np.array([at.get(str(x), -1) for x in names], np.int64)
 
 
-@value_node("material_info", "Has Material", options={"material": (_MATERIAL, "steel")}, outs=("value", "index"), texts=("material",), summary="Faces made of {material}")
+@value_node("material_info", "Material Selection", options={"material": (_MATERIAL, "steel")}, outs=("value", "index"), texts=("material",), summary="Faces made of {material}")
 def _material_info(S, p, ctx):
     """Yes on faces that have a material, and the number of each face's material in the geometry's list, from 0."""
 
@@ -511,8 +511,8 @@ def _material_info(S, p, ctx):
     return V.host(1, is_it, "yes/no"), V.host(1, lambda h: U.carried(h.g, made(h)[1], "prim", h.cls), "integer")
 
 
-@geo_node("material_change", "Change Material", {"where": _WHERE, "index": whole("Number", 0, help="For by number: which material of the list each face gets")},
-          {"by": (choice("Do", ("replace", "number"), help="replace: one material for another; number: each face takes the material of that number"), "replace"),
+@geo_node("material_change", "Replace Material", {"where": _WHERE, "index": whole("Material Index", 0, help="For by index: which material of the list each face gets")},
+          {"by": (choice("Mode", ("replace", "number"), help="replace: one material for another; number: each face takes the material of that number"), "replace"),
            "old": (_MATERIAL, "steel"), "new": (_MATERIAL, "glass")},
           geos=(GEO,), summary="{old} becomes {new}")  # fmt: skip
 def _material_change(G, S, p, ctx):

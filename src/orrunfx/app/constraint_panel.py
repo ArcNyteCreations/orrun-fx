@@ -35,20 +35,20 @@ WORDS = {
     "follow_curve": ("Follow Curve", "Turns with the curve"),
     "forward_axis": ("Forward Axis", "The side that goes first"),
     "curve_radius": ("Curve Radius", "Grows and shrinks with the curve's radius"),
-    "place_offset": ("Side, Along, Up", "How far from the curve it is, in metres"),
+    "place_offset": ("Side, Along, Up", "How far from the curve it is, in meters"),
     "damping": ("Damping", "0.05 swings for long, 1 doesn't swing"),
     "place": ("Location", "Its location trails"),
     "turn": ("Rotation", "Its rotation trails"),
     "moves": ("Joint", "How it moves on what it is attached to"),
-    "value": ("Turn", "How far it has turned, in degrees"),
-    "value_2": ("Turn", "How far it has turned about its line, in degrees"),
-    "value_3": ("Lean 2", "How far it leans to the other side, in degrees"),
+    "value": ("Angle", "How far it has turned, in degrees"),
+    "value_2": ("Twist", "How far it has turned about its line, in degrees"),
+    "value_3": ("Swing", "How far it leans to the other side, in degrees"),
     "limited": ("Limits", "It goes no further than this"),
-    "lower": ("From", "The least"),
-    "upper": ("To", "The most"),
-    "lower_2": ("Turn From", "The least it turns, in degrees"),
-    "upper_2": ("Turn To", "The most it turns, in degrees"),
-    "anchor": ("Joint At", "Where the joint is, in metres, as what it is attached to sees it"),
+    "lower": ("Lower Limit", "The least"),
+    "upper": ("Upper Limit", "The most"),
+    "lower_2": ("Twist Lower Limit", "The least it turns, in degrees"),
+    "upper_2": ("Twist Upper Limit", "The most it turns, in degrees"),
+    "anchor": ("Joint At", "Where the joint is, in meters, as what it is attached to sees it"),
     "axis": ("Axis", "The line it turns about or slides along, as what it is attached to sees it"),
 }
 BLENDER = {"target_z": "use_target_z", "clamp": "Curve.use_path_clamp", "fixed_position": "use_fixed_location", "follow_curve": "use_curve_follow",
@@ -75,7 +75,7 @@ def _prop(type_: str, key: str, moves: str = "") -> PropDef:
         return PropDef(key, word, "OBJECT", "Constraints", "bool", default, BLENDER.get(key, "none"), help=tip)
     fine = key in ("influence", "offset_factor", "damping")
     if metres:
-        word, tip, fine = {"value": ("Along", "How far along its line it is, in metres", True)}.get(key, (word, tip, True))
+        word, tip, fine = {"value": ("Along", "How far along its line it is, in meters", True)}.get(key, (word, tip, True))
     elif type_ == "joint" and moves == "ball":
         word, tip = {"value": ("Twist", "How far it has turned about its axis, in degrees"), "value_2": ("Lean", "How far it leans to one side, in degrees"),
                      "upper_2": ("Lean, Most", "The most it leans, in degrees")}.get(key, (word, tip))  # fmt: skip
@@ -121,7 +121,7 @@ def _one(win, key: str, c: dict, i: int, many: int) -> QWidget:
     on.clicked.connect(lambda yes: change("mute", not yes))
     head.addWidget(on, 1)
     if many > 1:
-        up = _tool("↑", "Work earlier: they work from first to last", lambda: send(index=i - 1))
+        up = _tool("↑", "Moves this modifier earlier in the stack", lambda: send(index=i - 1))
         up.setEnabled(i > 0)
         head.addWidget(up)
     head.addWidget(_tool("×", "Remove it; it goes back to its own place", lambda: win._graph_edit("remove_constraint", object=key, constraint=c["id"])))
@@ -287,7 +287,7 @@ def _part(win, c: dict, change) -> QHBoxLayout:
     joints = win.ops.joints(c["values"]["target"])
     if joints:
         box = _combo()
-        box.addItem("The whole character", "")
+        box.addItem("Whole Character", "")
         near = common_joints(joints)
         for j in dict.fromkeys([*([now] if now else []), *near, *joints]):
             box.addItem(joint_word(j), j)

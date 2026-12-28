@@ -65,7 +65,7 @@ and fails when one is out of bounds. Pod-heavy gates are started by hand only.
 `hair/` package: kinds, `Strands`, groom field (direction from comb strokes and a flow,
 partings, lift off the skin), root scatter by density, growth by following the field and
 staying outside the body, clumping, curl and frizz. Graph nodes **Hair Roots** and
-**Groom Fibres** (category "Hair and fur"), so a groom is a graph and every number is a
+**Groom Hair** (category "Hair and fur"), so a groom is a graph and every number is a
 parameter. Gate `python -m orrunfx.hair.gate`, on a head and on a four-legged creature body:
 
 - follows the field: mean angle between a fibre and the field ≤ 5° (clump and curl off)
@@ -77,7 +77,7 @@ parameter. Gate `python -m orrunfx.hair.gate`, on a head and on a four-legged cr
 
 ### H2: fibre solver
 
-Built (`hair/solver.py`, node **Fibre Solver**; kernels in `simkit/shaders/hair.slang`). It needs
+Built (`hair/solver.py`, node **Fiber Solver**; kernels in `simkit/shaders/hair.slang`). It needs
 a Vulkan driver, and the app says so where there is none. `tests/hair/test_hair_engines.py` holds it to the answers of
 the Warp solver it was ported from, saved before that one was removed. One
 GPU thread runs one fibre. Each substep it
@@ -118,7 +118,7 @@ use 16 to 48 points.
 ### H3: groom tools in the app
 
 Built. Grooming is data: a **Groom Strokes** node holds strokes (brush, radius, strength, points along the
-skin) as JSON, wired into Groom Fibres' `strokes` input, so a groom stays editable, is saved as its recipe and
+skin) as JSON, wired into Groom Hair' `strokes` input, so a groom stays editable, is saved as its recipe and
 travels to another body. Brushes:
 
 | Brush | What a stroke does |
@@ -132,7 +132,7 @@ travels to another body. Brushes:
 
 - The viewport's **Groom tool** (tool shelf, brush icon) draws a stroke on the skin (ray against the shown or
   template mesh) and sends `groom_stroke` to the selected Groom Strokes node (or the first, or a new one wired
-  into the first Groom Fibres). Agents call the same `groom_stroke` / `groom_clear` commands (MCP group `hair`).
+  into the first Groom Hair). Agents call the same `groom_stroke` / `groom_clear` commands (MCP group `hair`).
   Every stroke is one undo step.
 - The viewport shades fibres (Kajiya-Kay, in bands) with a colour from melanin and redness, the same
   pigment parameters Principled Hair reads (H4).
@@ -186,7 +186,7 @@ Built. `export_hair(node, path, start=None, end=None)` (MCP group `hair`) writes
   `melanin_redness`, `kind_index` (into `customData.kinds`) and `displayColor`.
 - Flat kinds become a `Mesh` of ribbons facing off the skin (`hair/usd.py` `ribbon_width`). A feather vane
   starts past a bare quill and narrows to the tip; a scale is broad with a rounded tip.
-- A simulated groom (Fibre Solver) is written as time samples over `start..end`.
+- A simulated groom (Fiber Solver) is written as time samples over `start..end`.
 
 `orrunfx-blender groom.usda` imports it with Blender's USD importer. Curves become Blender hair curves, with
 the primvars kept as curve attributes. The curves get **Principled Hair (Chiang, melanin parametrization)**,
@@ -225,7 +225,7 @@ H4 Cycles render (FLIP and colour difference), with Gaussian count and memory re
 
 ### H6: creatures
 
-**H6a, fibres that move on their own (built).** The Fibre Solver (`hair_sim`) has three animatable parameters for it.
+**H6a, fibres that move on their own (built).** The Fiber Solver (`hair_sim`) has three animatable parameters for it.
 Each one changes the fibres' **rest shape** (`hair/actuate.py`, `FibreSolver.set_rest`), so the fibres get
 there by physics and are never placed: a raised quill still swings when the body jolts, and a soft tendril
 still sags in air.
@@ -253,7 +253,7 @@ Gates (`tests/hair/test_creatures.py`):
 - an animated Raise rises steadily in one simulation.
 
 **H6b, scales that never pass through each other (built).** The **Scale Layering** node (`hair_scales`,
-`hair/scales.py`) goes after the groom, or after posing or the Fibre Solver, and re-layers every frame. Other
+`hair/scales.py`) goes after the groom, or after posing or the Fiber Solver, and re-layers every frame. Other
 kinds pass through it.
 
 - Every scale is a flat plate hinged at its root. A plate that reaches over the next one lies on top of it. The
@@ -292,7 +292,7 @@ within 2°; vanes are within 5° of flat at rest.
 
 ### H7: the world touches the hair
 
-**H7a, hair touching hair (built).** The Fibre Solver has three new parameters: **Hair friction**, **Hair
+**H7a, hair touching hair (built).** The Fiber Solver has three new parameters: **Hair friction**, **Hair
 volume** and **Hair squash**. At their defaults (0, 0, 0.25) they are off, and old files behave as before
 They run a grid pass after every substep (`hair/contact.py`, `SlangHairGrid`). Hair-on-hair contact
 is a crowd effect, so it is done on a grid, not pair by pair. Petrovic et al. 2005 and McAdams et al. 2009 are
@@ -326,13 +326,13 @@ range stops there.
 solvers. In the graph: a groom goes into a **Hair Object** node (settings: Hold, Stiffness, Damping, **Air drag**,
 Still-air wind, Substeps, the H7a hair-on-hair settings; "body" keeps fibres out of the creature), which goes
 into a **Hair Solver**; a **Gas Solver** coupled into it with a *field* wire (`set_coupling gas hair field`)
-blows on it. The Fibre Solver node stays as it was, for grooming previews.
+blows on it. The Fiber Solver node stays as it was, for grooming previews.
 
 - *Real air drag.* Each fibre point feels the drag of a thin cylinder of its own thickness and density:
   1/2 ρ C_d d |u| u per length with White's C_d = 1 + 10 Re^-2/3, taken implicitly (fine hair in a gust is drag
   dominated). Feather vanes and scales add a flat plate's drag (C_d 1.2) on the air square to the vane; the
   vane's normal is rebuilt every substep from the fibre's shape in the same carried frame as bending. Air drag
-  1 = real air; the old art-directed `drag` (1/s) stays on the Fibre Solver node.
+  1 = real air; the old art-directed `drag` (1/s) stays on the Fiber Solver node.
 - *Gas air.* Every fibre point samples the gas solver's velocity with the gas package's own sampler (staggered
   faces plus the domain's wind; still air outside busy tiles), read only; the gas code is unchanged. The hair
   does not push the air back (a groom's drag is far below what a gas voxel resolves).
@@ -454,12 +454,12 @@ frame and never stored.
   guides and skin splats) and ties each one to its 4 nearest guides. The weights fall smoothly to zero at the
   fifth guide, so the blend never jumps when the neighbours change. Length jitter, frizz phase and a
   level-of-detail rank are hashed from the fibre id. 76 bytes per fibre. The Fur node binds on the first
-  frame it cooks (like the Fibre Solver's rest body); a pose changes the follicle spread only slightly.
+  frame it cooks (like the Fiber Solver's rest body); a pose changes the follicle spread only slightly.
 - **Each frame.** Each render fibre blends its guides' shapes. Each shape is first turned by the smallest rotation
   that takes the guide's skin normal to the fibre's own, so the blend holds on curved skin and moves exactly
   with the body. The fibre then gathers toward its nearest guide's strand (clump, rising from root to tip), adds
   frizz in a plane taken from its skin triangle, and keeps off the skin's tangent plane. The inputs are the
-  posed skin and the guides now, from the groom or the Fibre Solver. A neighbour guide that points more than
+  posed skin and the guides now, from the groom or the Fiber Solver. A neighbour guide that points more than
   60 degrees away from the nearest one right now (across a parting, even a freshly combed one) gets no weight.
 - **Level of detail by screen size** (stochastic pruning). With a camera, a fibre is kept when its fixed
   hashed rank is under `f = min(1, (projected root spacing / 0.7 px)^2)`, and a kept fibre widens by `1/f`
@@ -469,7 +469,7 @@ frame and never stored.
   upload the binding once and replay recorded frame work over reused buffers, so a frame allocates nothing,
   and only the made count comes back to the host. numpy works in chunks on CPUs. The two agree to 1e-5 m, and
   the test runs the kernels on lavapipe. `ORRUNFX_HAIR_GPU` picks the engine as it does for growth.
-- **In the app.** The **Fur** node (`hair_fur`) takes guides (a groom or a Fibre Solver) and the skin they grew
+- **In the app.** The **Fur** node (`hair_fur`) takes guides (a groom or a Fiber Solver) and the skin they grew
   on, posed or not. Its settings are Fibres, Shown fibres, Clump, Frizz, Length jitter, Density map and Seed.
   The wire carries only the shown fibres: an even pick that widens to cover the same skin. The binding is cached
   per node (the last four Fur nodes) and made again only when the skin topology, the guides' follicles or the spread settings change.

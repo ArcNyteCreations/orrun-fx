@@ -138,7 +138,7 @@ def test_words_settings_and_what_a_text_stays_with(app, s):
 def test_a_refused_value_is_said_and_put_back(app, s):
     s.pick("card1")
     s.form._set("background", "reddish")
-    assert "colour" in s.said.text() and s.form.values()["background"] == M.full(s.editor.story.cards[0])["background"]
+    assert "color" in s.said.text() and s.form.values()["background"] == M.full(s.editor.story.cards[0])["background"]
 
 
 def test_split_copy_leave_out_and_remove(app, s):
@@ -252,7 +252,7 @@ def test_hurried_hands(app, s, seed):
 
 def test_the_look_of_subtitles_stays_open_while_it_is_changed(app, s):
     s.pick("")
-    next(b for b in s.form_box.findChildren(QPushButton) if b.text() == "How Subtitles Look").click()
+    next(b for b in s.form_box.findChildren(QPushButton) if b.text() == "Subtitle Style").click()
     s.form._set("size", 9.0)
     s.form._set("outline", 0.1)
     assert s.title.text() == "Subtitles" and s.editor.story.subtitle_look == {"size": 9.0, "outline": 0.1}

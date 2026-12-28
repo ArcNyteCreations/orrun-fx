@@ -34,7 +34,7 @@ class HairCommands:
         if node not in g["nodes"]:
             raise _err(f"no node {node!r}")
         if g["nodes"][node]["type"] not in ("groom_strokes", "curves_brush", "feather_paint"):
-            raise _err(f"{node!r} is not a Groom Strokes node (or a Curve Brush or Feather Paint)")
+            raise _err(f"{node!r} is not a Groom Strokes node (or a Groom Curves or Feather Paint)")
         try:
             return list(json.loads(g["nodes"][node]["params"].get("strokes", "[]") or "[]"))
         except ValueError:
@@ -47,7 +47,7 @@ class HairCommands:
         below 0), density (thins), puff (lifts off the skin), clump (gathers locks; below 0 loosens) or smooth
         (evens out neighbouring fibre shapes); radius (m) and strength default to the node's
         brush settings; invert flips the strength (the viewport's Ctrl: shorten, thin back, unclump). One undo
-        step. A Curve Brush node takes strokes too, with its own brushes (hook, pinch, grow, slide, add...), and so does Feather
+        step. A Groom Curves node takes strokes too, with its own brushes (hook, pinch, grow, slide, add...), and so does Feather
         Paint: there brush is the name of a feather type, or none to clear feathers away (as invert does)."""
         from .feather_nodes import NAME
         from .nodes import BRUSHES, MAX_STROKE_POINTS, MAX_STROKES
@@ -92,7 +92,7 @@ class HairCommands:
         return {"node": node, "strokes": len(strokes), "brush": brush, "points": len(P)}
 
     def groom_clear(self, node: str) -> dict:
-        """Remove every stroke from a Groom Strokes, Curve Brush or Feather Paint node (one undo step)."""
+        """Remove every stroke from a Groom Strokes, Groom Curves or Feather Paint node (one undo step)."""
         self._strokes_node(node)
         self.set_node_param(node, "strokes", "[]")
         return {"node": node, "strokes": 0}
@@ -145,7 +145,7 @@ class HairCommands:
         return fr.to_strands(maker.b, st)
 
     def export_hair(self, node: str, path: str, start: int | None = None, end: int | None = None) -> dict:
-        """Write a node's fibres (Groom Fibres, Fibre Solver...) to USD for Cycles: round fibres as BasisCurves
+        """Write a node's fibres (Groom Hair, Fiber Solver...) to USD for Cycles: round fibres as BasisCurves
         with melanin per curve (Principled Hair), feathers and scales as ribbon meshes. path ends in .usda (or
         .usdc with usd-core). A still groom writes one frame; give start and end (frames) to write a simulated
         one as time samples. Render it with orrunfx-blender."""

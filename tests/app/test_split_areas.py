@@ -214,7 +214,7 @@ def test_an_area_shows_an_editor_and_closing_the_editor_closes_it(win, app):
     w, c, st = win, win.stage.split, win.stage
     a, b = _split(w, app)
     m = c.kind_menu(b)
-    next(x for x in m.actions() if x.text() == "Nodes").trigger()
+    next(x for x in m.actions() if x.text() == "Node Editor").trigger()
     _go(app)
     d = st.drawers["Graph"]
     assert d.is_open and d.geometry() == QRect(*c.shown()[b]) and "Graph" in w.stage_open and st.low_rise() == 0
@@ -229,7 +229,7 @@ def test_an_area_shows_an_editor_and_closing_the_editor_closes_it(win, app):
     _go(app)
     assert c.whole() and "Graph" not in w.stage_open and not d.is_open
     a2 = c.kind_menu(a)  # the only view: an editor picked for it opens beside it
-    next(x for x in a2.actions() if x.text() == "Nodes").trigger()
+    next(x for x in a2.actions() if x.text() == "Node Editor").trigger()
     _go(app)
     assert c.areas.editors() == ["Graph"] and len(c.areas.views()) == 1
 

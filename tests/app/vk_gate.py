@@ -6,7 +6,7 @@ The real app window (Stage layout) with the viewport at 1920 x 1080 device pixel
 - present: the native surface presents (``present_mode == "swapchain"``);
 - 1080p30: Rendered (Orrastra Render's Slang real-time path tracing of a field) under 33.3 ms of GPU per frame;
   Solid and Lit are reported;
-- glass: the Stage's GPU glass (blur, probe, shapes, widget pictures) within ``glass_tokens.BUDGET_MS`` at working
+- panels: the Stage's panels (widget pictures drawn into the frame) within ``PANELS_BUDGET_MS`` at working
   clocks, composed back to back in every view (the in-frame cost under Rendered is reported, not gated: issue 514);
 - native windows: only the swapchain's window is native over the view (the Stage's children stay alien; the start
   screen is a window on top), checked on the real HWNDs (the black boxes, 2026-12-19);
@@ -14,7 +14,7 @@ The real app window (Stage layout) with the viewport at 1920 x 1080 device pixel
   (needs an unlocked interactive desktop on the runner; reported when there is none);
 - the screen: a grab of the screen matches the off-screen picture (reported, not gated: a flip-model swapchain may
   not show in GDI grabs);
-- pictures for the owner's review: Solid, Lit, Rendered with the Stage glass, and a 2x crop of the glass.
+- pictures for the owner's review: Solid, Lit, Rendered with the Stage panels, and a 2x crop of the panels.
 
 Prints ``VK_GATE {json}``; exits 1 when a gate fails.
 """
@@ -27,13 +27,14 @@ import sys
 import time
 from pathlib import Path
 
+PANELS_BUDGET_MS = 0.6  # GPU time of the panels in one frame at 1440p
+
 
 def main(out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
     from PySide6.QtWidgets import QApplication
 
     app = QApplication.instance() or QApplication([])
-    from orrunfx.app import glass_tokens as GT
     from orrunfx.app.main_window import MainWindow
 
     def pump(sec: float) -> None:
@@ -62,7 +63,7 @@ def main(out: Path) -> int:
     vp.timing = True
 
     def frames(sec: float) -> dict:
-        scene, glass, wall, stages = [], [], [], []
+        scene, panels, wall = [], [], []
         end = time.perf_counter() + sec
         while time.perf_counter() < end:
             vp.request_frame()
@@ -71,36 +72,32 @@ def main(out: Path) -> int:
             g = vp.gpu_ms()
             if g is not None:
                 scene.append(g[0])
-                glass.append(g[1])
+                panels.append(g[1])
                 wall.append(vp.frame_ms)
-                gl = getattr(vp, "_glass", None)
-                if gl is not None and gl.stamps is not None:
-                    stages.append(gl.stage_ms())
         med = (lambda v: round(statistics.median(v), 3) if v else None)
-        return {"frames": len(scene), "scene_ms": med(scene), "glass_ms": med(glass), "wall_ms": med(wall),
-                "scene_p95_ms": round(sorted(scene)[int(0.95 * (len(scene) - 1))], 3) if scene else None,
-                "glass_stages": stages[len(stages) // 2] if stages else None}
+        return {"frames": len(scene), "scene_ms": med(scene), "panels_ms": med(panels), "wall_ms": med(wall),
+                "scene_p95_ms": round(sorted(scene)[int(0.95 * (len(scene) - 1))], 3) if scene else None}
 
     def _r(v: float | None) -> float | None:
         return None if v is None else round(v, 3)
 
     def inline(sec: float) -> float | None:
-        """The glass's cost as shipped: whole frames (one submission, no split) with and without the chrome,
+        """The panels' cost as shipped: whole frames (one submission, no split) with and without the chrome,
         alternating, difference of the medians."""
         vp.timing = "inline"
         on, off = [], []
         end = time.perf_counter() + sec
         i = 0
         while time.perf_counter() < end:
-            vp.skip_glass = bool(i % 2)
+            vp.skip_panels = bool(i % 2)
             i += 1
             vp.request_frame()
             pump(0.0)
             app.processEvents()
             g = vp.gpu_ms()
             if g is not None and i > 2:
-                (off if vp.skip_glass else on).append(g[0])
-        vp.skip_glass = False
+                (off if vp.skip_panels else on).append(g[0])
+        vp.skip_panels = False
         vp.timing = True
         if len(on) < 3 or len(off) < 3:
             return None
@@ -122,8 +119,8 @@ def main(out: Path) -> int:
     # Solid, empty stage
     mode("solid")
     rep["solid"] = frames(3.0)
-    rep["solid"]["glass_inline_ms"] = inline(3.0)
-    rep["solid"]["glass_warm_ms"] = _r(vp.bench_glass())
+    rep["solid"]["panels_inline_ms"] = inline(3.0)
+    rep["solid"]["panels_warm_ms"] = _r(vp.bench_panels())
     shot("solid-stage")
     # Lit: the fluid tank
     from orrunfx.scene.presets import fluid_tank_gate
@@ -132,8 +129,8 @@ def main(out: Path) -> int:
     mode("lit")
     pump(0.5)
     rep["lit"] = frames(3.0)
-    rep["lit"]["glass_inline_ms"] = inline(3.0)
-    rep["lit"]["glass_warm_ms"] = _r(vp.bench_glass())
+    rep["lit"]["panels_inline_ms"] = inline(3.0)
+    rep["lit"]["panels_warm_ms"] = _r(vp.bench_panels())
     shot("lit-tank")
     # Rendered: a field (brick store) path traced in real time
     from orrunfx.app import field_store as GF
@@ -161,8 +158,8 @@ def main(out: Path) -> int:
             mode("rendered")
             pump(1.0)
             rep["rendered"] = frames(5.0)
-            rep["rendered"]["glass_inline_ms"] = inline(5.0)
-            rep["rendered"]["glass_warm_ms"] = _r(vp.bench_glass())
+            rep["rendered"]["panels_inline_ms"] = inline(5.0)
+            rep["rendered"]["panels_warm_ms"] = _r(vp.bench_panels())
             shot("field-rendered")
             # the film preview: the still view refines into film mode's denoised picture (its own process)
             vp.set_film_preview(True)
@@ -198,10 +195,10 @@ def main(out: Path) -> int:
             rep["rendered"] = {"error": "Rendered not offered"}
     else:
         rep["rendered"] = {"error": "no field (character core missing)"}
-    # the glass, close up (2x crop of the top-left L)
+    # the panels, close up (2x crop of the top-left L)
     img = vp.render_to_image(chrome=True)
-    img.copy(0, 0, 640, 360).scaled(1280, 720).save(str(out / "glass-closeup-2x.png"))
-    _log_shot("glass-closeup-2x", img.copy(0, 0, 640, 360).scaled(1280, 720))
+    img.copy(0, 0, 640, 360).scaled(1280, 720).save(str(out / "panels-closeup-2x.png"))
+    _log_shot("panels-closeup-2x", img.copy(0, 0, 640, 360).scaled(1280, 720))
     # only the swapchain's window is native: the Stage's children stay alien (drawn in the frame), the start screen
     # is a window on top (the black boxes, 2026-12-19)
     rep["native_windows"] = native_check(app, win, pump)
@@ -218,7 +215,7 @@ def main(out: Path) -> int:
     except Exception as exc:  # noqa: BLE001
         rep["screen_vs_offscreen_mean_abs"] = f"{type(exc).__name__}: {exc}"
     vp.timing = False
-    gates = _gates(rep, GT.BUDGET_MS)
+    gates = _gates(rep, PANELS_BUDGET_MS)
     rep["gates"] = gates
     print("VK_GATE " + json.dumps(rep))
     (out / "report.json").write_text(json.dumps(rep, indent=2))
@@ -248,19 +245,19 @@ def _diff(a, b) -> float:
 
 
 def _gates(rep: dict, budget_ms: float) -> dict:
-    """The gate verdicts from a report. The glass budget is judged on the warm, back-to-back composes (best of 3
-    after 200 untimed ones, in every view): the glass's own GPU work. The in-frame number (Rendered frames with and
-    without the glass, difference of medians) stays in the report, with a warning when over budget, but doesn't
+    """The gate verdicts from a report. The panels budget is judged on the warm, back-to-back composes (best of 3
+    after 200 untimed ones, in every view): the panels' own GPU work. The in-frame number (Rendered frames with and
+    without the panels, difference of medians) stays in the report, with a warning when over budget, but doesn't
     gate: the PC's one 4090 also serves other jobs and the owner's own renders, and another process's work on the
     GPU lands in whole-frame times (1.2-2.4 ms seen while warm stayed 0.06 ms; issue 514)."""
-    inline = rep.get("rendered", {}).get("glass_inline_ms")
+    inline = rep.get("rendered", {}).get("panels_inline_ms")
     if inline is not None and inline > budget_ms:
-        print(f"::warning::vk-viewport: glass in frame {inline} ms > {budget_ms} ms (whole-frame difference; "
+        print(f"::warning::vk-viewport: panels in frame {inline} ms > {budget_ms} ms (whole-frame difference; "
               "another GPU job running alongside inflates it; warm composes gate the budget)")
     return {
         "swapchain": rep["present_mode"] == "swapchain",
         "rendered_1080p30": isinstance(rep.get("rendered"), dict) and (rep["rendered"].get("scene_ms") or 1e9) <= 33.3,
-        "glass_budget": all(_le(rep[k].get("glass_warm_ms"), budget_ms)
+        "panels_budget": all(_le(rep[k].get("panels_warm_ms"), budget_ms)
                             for k in ("solid", "lit", "rendered") if "error" not in rep.get(k, {})),
         # a click that could not be sent (no foreground / no input desktop) is skipped with a warning, not failed:
         # that is the PC's desktop in use (issue 521), not the viewport. A click that was sent must reach the widget.

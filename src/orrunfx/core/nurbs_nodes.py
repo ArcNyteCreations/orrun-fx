@@ -43,7 +43,7 @@ def surface_of(node_id: str, params: dict) -> dict:
       params={"shape": ParamSpec("Shape", choices=NS.SHAPES, help="A preset, or custom: the control points as edited"),
               "width": _len("Width", "Sheet: size along x", 1e-4, (0.01, 2.0)),
               "depth": _len("Depth", "Sheet: size along y; tube: its height", 1e-4, (0.01, 2.0)),
-              "radius": _len("Radius", "Tube, sphere: radius; torus: centre to the ring's middle", 1e-4, (0.01, 1.0)),
+              "radius": _len("Radius", "Tube, sphere: radius; torus: center to the ring's middle", 1e-4, (0.01, 1.0)),
               "minor": _len("Minor Radius", "Torus: the ring's own radius", 1e-4, (0.001, 0.5)),
               "rows": ParamSpec("Rows", "", 2, 64, 2, 12, 1, 0, integer=True, help="Sheet: control points along x"),
               "columns": ParamSpec("Columns", "", 2, 64, 2, 12, 1, 0, integer=True,

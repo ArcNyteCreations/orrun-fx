@@ -885,7 +885,7 @@ class GasSource:
     piece of it that flies faster than ``trail_least`` gives off the gas along its way, as far across as ``trail_size`` and the piece allow.
 
     ``shape`` can also be a "cylinder" (along Z), the field model of the graph node ``model`` stretched to the box ``size``, or
-    "map": where the My Map node ``model`` is painted, inside that box. ``rotation`` (XYZ Euler, degrees) turns it, ``grow`` [m] makes it
+    "map": where the Paint Map node ``model`` is painted, inside that box. ``rotation`` (XYZ Euler, degrees) turns it, ``grow`` [m] makes it
     bigger all round, and with a ``skin`` [m] only a layer that thick under its surface emits (of a map: along its rim).
     ``speed`` blows along the shape's own Z, fanned out ``spread`` degrees to each side. ``substeps`` places more of a moving
     source between two steps, so a fast one leaves no gaps. ``trails`` lumps are thrown out at ``start``, round that same Z within
