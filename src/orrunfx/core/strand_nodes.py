@@ -49,11 +49,11 @@ def vec(label, d, help=""):
 
 
 SEED = {"seed": whole("Seed", 0, 0, 2**31 - 1, (0, 100), "Another random set")}
-KEEP = {"keep_length": flag("Keep the length", True, "Curves stay as long as they were")}
+KEEP = {"keep_length": flag("Preserve Length", True, "Curves stay as long as they were")}
 SHAPE = {"shape": num("Shape", 0.0, -1.0, 1.0, (-1.0, 1.0), help="Where along a curve it acts: 0 grows evenly to the tip, towards -1 only near the tip, 1 all along")}
-TUFTS = {"guide_distance": num("Tuft size", 0.02, 0.0, 1e4, (0.0, 0.2), "m", "Curves that lead a tuft stand at least this far apart", 0.001, 4),
-         "guide_mask": text("Leaders", "", "A curve attribute or group: only curves where it is above a half may lead. Empty: any"),
-         "guide_index": text("Tuft attribute", "", "A curve attribute that already holds each curve's leader (Find Tufts writes one). Empty: worked out here")}  # fmt: skip
+TUFTS = {"guide_distance": num("Guide Distance", 0.02, 0.0, 1e4, (0.0, 0.2), "m", "Curves that lead a tuft stand at least this far apart", 0.001, 4),
+         "guide_mask": text("Guide Mask", "", "A curve attribute or group: only curves where it is above a half may lead. Empty: any"),
+         "guide_index": text("Guide Index", "", "A curve attribute that already holds each curve's leader (Find Tufts writes one). Empty: worked out here")}  # fmt: skip
 
 
 def lines_of(g: Geometry, ctx) -> tuple[Geometry, O.Lines]:
@@ -165,7 +165,7 @@ def strand_node(name: str, label: str, options: dict | None = None, geos=(), soc
 
 
 # -- together -------------------------------------------------------------------------------------------------------
-@strand_node("curves_tufts", "Find Tufts", {"name": text("Name", "tuft", "The curve attribute it writes: the number of each curve's leader"), **TUFTS, "group": text("Keep apart", "", "A curve attribute: curves only follow a leader with the same number"), **SEED},
+@strand_node("curves_tufts", "Create Guide Index Map", {"name": text("Name", "tuft", "The curve attribute it writes: the number of each curve's leader"), **TUFTS, "group": text("Group ID", "", "A curve attribute: curves only follow a leader with the same number"), **SEED},
              factor=False, summary="Tufts {guide_distance} apart")  # fmt: skip
 def _tufts(L, f, p: dict[str, Any], ctx, G, g, S):
     """Says which curve leads each curve and writes it down, so that clumps, braids and curls that come after use the same tufts."""
@@ -176,28 +176,28 @@ def _tufts(L, f, p: dict[str, Any], ctx, G, g, S):
     return out
 
 
-@strand_node("curves_blend", "Blend Curves", {"radius": num("Radius", 0.05, 0.0, 1e4, (0.0, 0.5), "m", "How far away the neighbours may stand", 0.005, 4),
-             "neighbours": whole("Neighbours", 8, 1, 256, (1, 32), "How many of the nearest curves count"), **KEEP}, summary="Like its {neighbours} neighbours")  # fmt: skip
+@strand_node("curves_blend", "Blend Hair Curves", {"radius": num("Radius", 0.05, 0.0, 1e4, (0.0, 0.5), "m", "How far away the neighbours may stand", 0.005, 4),
+             "neighbours": whole("Neighbors", 8, 1, 256, (1, 32), "How many of the nearest curves count"), **KEEP}, summary="Like its {neighbours} neighbours")  # fmt: skip
 def _blend(L, f, p, ctx, G, g, S):
     """Each curve takes on the shape of those that grow near it, so a groom loses its stray hairs."""
     return O.blend(L, f, p["radius"], p["neighbours"], p["keep_length"])
 
 
-@strand_node("curves_clump", "Clump Curves", {**SHAPE, "tip_spread": num("Tip spread", 0.0, 0.0, 1e4, (0.0, 0.05), "m", "How far the tips stay apart", 0.0005, 4),
+@strand_node("curves_clump", "Clump Hair Curves", {**SHAPE, "tip_spread": num("Tip Spread", 0.0, 0.0, 1e4, (0.0, 0.05), "m", "How far the tips stay apart", 0.0005, 4),
              "offset": num("Offset", 0.0, 0.0, 1e4, (0.0, 0.05), "m", "Every curve keeps this much of its own place", 0.0005, 4),
              "falloff": num("Falloff", 0.0, 0.0, 1e4, (0.0, 0.2), "m", "Curves that start further from the leader follow it less. 0: all alike", 0.001, 4),
-             "threshold": num("Reach", 1e4, 0.0, 1e4, (0.0, 1.0), "m", "Curves further than this from the leader are left alone"), **TUFTS, **SEED, **KEEP}, summary="Tufts {guide_distance} apart")  # fmt: skip
+             "threshold": num("Max Distance", 1e4, 0.0, 1e4, (0.0, 1.0), "m", "Curves further than this from the leader are left alone"), **TUFTS, **SEED, **KEEP}, summary="Tufts {guide_distance} apart")  # fmt: skip
 def _clump(L, f, p, ctx, G, g, S):
     """Curves gather to the one that leads their tuft: wet hair, tussocks, fur."""
     return O.clump(L, tufts(g, L, p, ctx), f, p["shape"], p["tip_spread"], p["offset"], p["falloff"], p["threshold"], p["keep_length"], p["seed"])
 
 
-@strand_node("curves_braid", "Braid Curves", {"start": num("Starts at", 0.1, 0.0, 1.0, (0.0, 1.0), help="How far up the curve the plait begins"),
-             "radius": num("Radius", 0.01, 0.0, 1e4, (0.0, 0.1), "m", "Half the width of the plait", 0.001, 4), "narrow": num("Narrows", 0.3, -1.0, 1.0, (-1.0, 1.0), help="Above 0 the plait narrows to its end, below 0 to its beginning"),
-             "frequency": num("Crossings", 6.0, 0.0, 1000.0, (0.0, 30.0), help="How many times each lock goes across and back", step=0.1), "low": num("Width at the start", 1.0, 0.0, 10.0, (0.0, 2.0)), "high": num("Width at the end", 1.0, 0.0, 10.0, (0.0, 2.0)),
-             "thickness": num("Lock thickness", 0.5, 0.0, 10.0, (0.0, 1.5), help="Of each of the three locks, as a share of the radius"), "thickness_shape": num("Lock narrows", 0.0, -1.0, 1.0, (-1.0, 1.0)),
-             "asymmetry": num("Lopsided", 0.0, -1.0, 1.0, (-1.0, 1.0)), "flare": num("Loose end", 0.1, 0.0, 0.9, (0.0, 0.5), help="How much of the end stays loose past the tie"), "opening": num("Loose end opens", 0.5, 0.0, 10.0, (0.0, 2.0)),
-             "tie": pick("Tie", ("none", "ring", "shape"), "none", "What holds the end: a ring of curves, or the shape wired into 'tie'"), "tie_scale": num("Tie size", 1.0, 0.0, 100.0, (0.0, 3.0)), **TUFTS, **SEED},
+@strand_node("curves_braid", "Braid Hair Curves", {"start": num("Start", 0.1, 0.0, 1.0, (0.0, 1.0), help="How far up the curve the plait begins"),
+             "radius": num("Radius", 0.01, 0.0, 1e4, (0.0, 0.1), "m", "Half the width of the plait", 0.001, 4), "narrow": num("Radius Taper", 0.3, -1.0, 1.0, (-1.0, 1.0), help="Above 0 the plait narrows to its end, below 0 to its beginning"),
+             "frequency": num("Frequency", 6.0, 0.0, 1000.0, (0.0, 30.0), help="How many times each lock goes across and back", step=0.1), "low": num("Factor Min", 1.0, 0.0, 10.0, (0.0, 2.0)), "high": num("Factor Max", 1.0, 0.0, 10.0, (0.0, 2.0)),
+             "thickness": num("Thickness", 0.5, 0.0, 10.0, (0.0, 1.5), help="Of each of the three locks, as a share of the radius"), "thickness_shape": num("Thickness Shape", 0.0, -1.0, 1.0, (-1.0, 1.0)),
+             "asymmetry": num("Shape Asymmetry", 0.0, -1.0, 1.0, (-1.0, 1.0)), "flare": num("Flare Length", 0.1, 0.0, 0.9, (0.0, 0.5), help="How much of the end stays loose past the tie"), "opening": num("Flare Opening", 0.5, 0.0, 10.0, (0.0, 2.0)),
+             "tie": pick("Hair Tie", ("none", "ring", "shape"), "none", "What holds the end: a ring of curves, or the shape wired into 'tie'"), "tie_scale": num("Hair Tie Scale", 1.0, 0.0, 100.0, (0.0, 3.0)), **TUFTS, **SEED},
              geos=(Socket("tie", "geometry"),), outs=(GEO, Socket("tie", "geometry")), summary="{frequency} crossings")  # fmt: skip
 def _braid(L, f, p, ctx, G, g, S):
     """Plaits each tuft: three locks over and under each other, a tie and a loose end."""
@@ -236,40 +236,40 @@ def _ties(L, lead, p, shape, ctx) -> Geometry:
     return out
 
 
-@strand_node("curves_curl", "Curl Curves", {"start": num("Starts at", 0.0, 0.0, 1.0, (0.0, 1.0)), "radius": num("Radius", 0.01, 0.0, 1e4, (0.0, 0.05), "m", step=0.001, dec=4),
-             "first": num("Width at the start", 1.0, 0.0, 10.0, (0.0, 2.0)), "last": num("Width at the end", 1.0, 0.0, 10.0, (0.0, 2.0)), "frequency": num("Turns", 5.0, -1000.0, 1000.0, (0.0, 30.0), step=0.1),
-             "random": num("Random start", 0.0, 0.0, 1.0, (0.0, 1.0), help="Tufts begin their turns at different places"), **TUFTS, **SEED}, summary="{frequency} turns")  # fmt: skip
+@strand_node("curves_curl", "Curl Hair Curves", {"start": num("Start", 0.0, 0.0, 1.0, (0.0, 1.0)), "radius": num("Radius", 0.01, 0.0, 1e4, (0.0, 0.05), "m", step=0.001, dec=4),
+             "first": num("Factor Start", 1.0, 0.0, 10.0, (0.0, 2.0)), "last": num("Factor End", 1.0, 0.0, 10.0, (0.0, 2.0)), "frequency": num("Frequency", 5.0, -1000.0, 1000.0, (0.0, 30.0), step=0.1),
+             "random": num("Random Offset", 0.0, 0.0, 1.0, (0.0, 1.0), help="Tufts begin their turns at different places"), **TUFTS, **SEED}, summary="{frequency} turns")  # fmt: skip
 def _curl(L, f, p, ctx, G, g, S):
     """Tufts wind into ringlets. A tuft size of 0 curls every curve by itself: tendrils, wool."""
     lead = np.arange(L.count) if p["guide_distance"] <= 0 and not p["guide_index"] and not p["guide_mask"] else tufts(g, L, p, ctx)
     return O.curl(L, lead, f, p["start"], p["radius"], p["first"], p["last"], p["frequency"], p["random"], p["seed"])
 
 
-@strand_node("curves_twist", "Twist Curves", {"angle": num("Twist", 360.0, -1e6, 1e6, (-1080.0, 1080.0), "°", "How far a tuft is wrung from root to tip", 5.0, 1), **SHAPE, **TUFTS, **SEED}, summary="{angle}")  # fmt: skip
+@strand_node("curves_twist", "Twist Hair Curves", {"angle": num("Twist", 360.0, -1e6, 1e6, (-1080.0, 1080.0), "°", "How far a tuft is wrung from root to tip", 5.0, 1), **SHAPE, **TUFTS, **SEED}, summary="{angle}")  # fmt: skip
 def _twist(L, f, p, ctx, G, g, S):
     """Wrings each tuft like a rope round the curve that leads it."""
     return O.twist(L, tufts(g, L, p, ctx), np.radians(p["angle"]), p["shape"], f)
 
 
 # -- one by one -----------------------------------------------------------------------------------------------------
-@strand_node("curves_noise", "Noise on Curves", {"distance": num("Distance", 0.01, 0.0, 1e4, (0.0, 0.2), "m", step=0.001, dec=4), **SHAPE, "scale": num("Scale", 10.0, 0.0, 1e6, (0.0, 100.0), "1/m", "Bends a metre", 0.5, 2),
-             "along": num("Scale along the curve", 1.0, 0.0, 1000.0, (0.0, 5.0)), "each": num("Each by itself", 0.0, 0.0, 1.0, (0.0, 1.0), help="0: neighbours sway alike. 1: every curve its own way"),
-             "cumulative": flag("Adds up", False, "Every step adds to the one before, so curves wander off"), **SEED, **KEEP}, summary="By {distance}")  # fmt: skip
+@strand_node("curves_noise", "Hair Curves Noise", {"distance": num("Distance", 0.01, 0.0, 1e4, (0.0, 0.2), "m", step=0.001, dec=4), **SHAPE, "scale": num("Scale", 10.0, 0.0, 1e6, (0.0, 100.0), "1/m", "Bends a metre", 0.5, 2),
+             "along": num("Scale Along Curve", 1.0, 0.0, 1000.0, (0.0, 5.0)), "each": num("Offset per Curve", 0.0, 0.0, 1.0, (0.0, 1.0), help="0: neighbours sway alike. 1: every curve its own way"),
+             "cumulative": flag("Cumulative Offset", False, "Every step adds to the one before, so curves wander off"), **SEED, **KEEP}, summary="By {distance}")  # fmt: skip
 def _noise(L, f, p, ctx, G, g, S):
     """A smooth random sway, shared by neighbours or each its own."""
     return O.noise(L, f, p["distance"], p["shape"], p["scale"], p["along"], p["each"], p["cumulative"], p["keep_length"], p["seed"])
 
 
-@strand_node("curves_frizz", "Frizz Curves", {"distance": num("Distance", 0.002, 0.0, 1e4, (0.0, 0.05), "m", step=0.0005, dec=4), **SHAPE, "cumulative": flag("Adds up"), **SEED, **KEEP}, summary="By {distance}")  # fmt: skip
+@strand_node("curves_frizz", "Frizz Hair Curves", {"distance": num("Distance", 0.002, 0.0, 1e4, (0.0, 0.05), "m", step=0.0005, dec=4), **SHAPE, "cumulative": flag("Cumulative Offset"), **SEED, **KEEP}, summary="By {distance}")  # fmt: skip
 def _frizz(L, f, p, ctx, G, g, S):
     """Nudges every point by itself: frizz, dry grass, rough twine."""
     return O.frizz(L, f, p["distance"], p["shape"], p["cumulative"], p["keep_length"], p["seed"])
 
 
-@strand_node("curves_kink", "Kink Curves", {"kind": pick("Kind", O.KINKS, "wave", "wave, curl, zigzag, braid (three phases that cross), spiral (the tip winds in, like a fern) or bend"),
-             "amplitude": num("Size", 0.01, -1e4, 1e4, (0.0, 0.1), "m", step=0.001, dec=4), "frequency": num("Times", 5.0, 0.0, 1000.0, (0.0, 30.0), step=0.1), **SHAPE,
-             "flat": num("Flat", 0.0, 0.0, 1.0, (0.0, 1.0), help="1: only to one side"), "random": num("Random size", 0.0, 0.0, 1.0, (0.0, 1.0)), "axis": num("Direction", 0.0, -360.0, 360.0, (-180.0, 180.0), "°", step=1.0, dec=1),
-             "axis_random": num("Random direction", 0.0, 0.0, 1.0, (0.0, 1.0)), "extra": whole("Extra points", 0, 0, 200, (0, 32), "More points on every curve first, so that small kinks are round"), **SEED}, summary="{kind}")  # fmt: skip
+@strand_node("curves_kink", "Kink Hair Curves", {"kind": pick("Type", O.KINKS, "wave", "wave, curl, zigzag, braid (three phases that cross), spiral (the tip winds in, like a fern) or bend"),
+             "amplitude": num("Amplitude", 0.01, -1e4, 1e4, (0.0, 0.1), "m", step=0.001, dec=4), "frequency": num("Frequency", 5.0, 0.0, 1000.0, (0.0, 30.0), step=0.1), **SHAPE,
+             "flat": num("Flat", 0.0, 0.0, 1.0, (0.0, 1.0), help="1: only to one side"), "random": num("Random Amplitude", 0.0, 0.0, 1.0, (0.0, 1.0)), "axis": num("Direction", 0.0, -360.0, 360.0, (-180.0, 180.0), "°", step=1.0, dec=1),
+             "axis_random": num("Random Orientation", 0.0, 0.0, 1.0, (0.0, 1.0)), "extra": whole("Subdivision", 0, 0, 200, (0, 32), "More points on every curve first, so that small kinks are round"), **SEED}, summary="{kind}")  # fmt: skip
 def _kink(L, f, p, ctx, G, g, S):
     """Gives every curve a regular shape: waves, curls, zigzags, a plait, a fern's winding tip."""
     if p["extra"]:
@@ -293,10 +293,10 @@ def _denser(g, L, f, extra: int):
     return out, O.Lines(np.asarray(out.P), at), f
 
 
-@strand_node("curves_roll", "Roll Curves", {"length": num("Rolled length", 0.05, 0.0, 1e4, (0.0, 0.5), "m", "How much of the end rolls up", 0.005, 4), "radius": num("Radius", 0.01, 1e-5, 1e4, (0.001, 0.1), "m", step=0.001, dec=4),
-             "depth": num("Sideways", 0.0, -1e4, 1e4, (-0.05, 0.05), "m", "How far each turn moves to the side", 0.001, 4), "taper": num("Tighter to the tip", 0.3, 0.0, 0.99, (0.0, 0.99)),
-             "variation": num("Vary the length", 0.0, 0.0, 1.0, (0.0, 1.0)), "retain": flag("Keep its bends", False, "The curve keeps the bends it had while it rolls"), "direction": num("Direction", 0.0, -360.0, 360.0, (-180.0, 180.0), "°", step=1.0, dec=1),
-             "random": num("Random direction", 0.0, 0.0, 1.0, (0.0, 1.0)), "extra": whole("Extra points", 0, 0, 200, (0, 32), "More points on every curve first, so that the roll is round"), **SEED}, geos=(SURFACE,), summary="The last {length}")  # fmt: skip
+@strand_node("curves_roll", "Roll Hair Curves", {"length": num("Roll Length", 0.05, 0.0, 1e4, (0.0, 0.5), "m", "How much of the end rolls up", 0.005, 4), "radius": num("Roll Radius", 0.01, 1e-5, 1e4, (0.001, 0.1), "m", step=0.001, dec=4),
+             "depth": num("Roll Depth", 0.0, -1e4, 1e4, (-0.05, 0.05), "m", "How far each turn moves to the side", 0.001, 4), "taper": num("Roll Taper", 0.3, 0.0, 0.99, (0.0, 0.99)),
+             "variation": num("Random Length", 0.0, 0.0, 1.0, (0.0, 1.0)), "retain": flag("Retain Overall Shape", False, "The curve keeps the bends it had while it rolls"), "direction": num("Roll Direction", 0.0, -360.0, 360.0, (-180.0, 180.0), "°", step=1.0, dec=1),
+             "random": num("Random Orientation", 0.0, 0.0, 1.0, (0.0, 1.0)), "extra": whole("Subdivision", 0, 0, 200, (0, 32), "More points on every curve first, so that the roll is round"), **SEED}, geos=(SURFACE,), summary="The last {length}")  # fmt: skip
 def _roll(L, f, p, ctx, G, g, S):
     """Rolls the ends of curves up: curled tips, dry leaves of grass, fern crooks."""
     if p["extra"]:
@@ -305,9 +305,9 @@ def _roll(L, f, p, ctx, G, g, S):
     return moved(g, L, O.roll(L, p["length"], p["radius"], p["depth"], p["taper"], p["variation"], p["retain"], p["direction"], p["random"], p["seed"], up, f))
 
 
-@strand_node("curves_rotate", "Rotate Curves", {"about": pick("About", ("surface", "curve", "axis"), "surface", "The way off the surface, the direction the curve starts in, or the axis below"), "axis": vec("Axis", (0.0, 0.0, 1.0)),
+@strand_node("curves_rotate", "Rotate Hair Curves", {"about": pick("Rotation Mode", ("surface", "curve", "axis"), "surface", "The way off the surface, the direction the curve starts in, or the axis below"), "axis": vec("Axis", (0.0, 0.0, 1.0)),
              "angle": num("Angle", 0.0, -1e6, 1e6, (-180.0, 180.0), "°", step=1.0, dec=1), "random": num("Random", 0.0, 0.0, 360.0, (0.0, 180.0), "°", "Up to this much more either way", 1.0, 1),
-             "lock_ends": flag("Hold both ends", False, "Turns about the line from root to tip"), **SEED}, geos=(SURFACE,), summary="{angle} about the {about}")  # fmt: skip
+             "lock_ends": flag("Lock Ends", False, "Turns about the line from root to tip"), **SEED}, geos=(SURFACE,), summary="{angle} about the {about}")  # fmt: skip
 def _rotate(L, f, p, ctx, G, g, S):
     """Turns every curve about its root."""
     if p["about"] == "axis":
@@ -320,7 +320,7 @@ def _rotate(L, f, p, ctx, G, g, S):
     return O.rotate(L, axis, np.radians(p["angle"]), np.radians(p["random"]), p["lock_ends"], p["seed"], f)
 
 
-@strand_node("curves_displace", "Displace Curves", {**SHAPE, "along": pick("Along", ("vector", "surface"), "vector", "The vector, or the way off the surface"), "distance": num("Distance", 0.0, -1e4, 1e4, (-0.2, 0.2), "m", "Off the surface", 0.001, 4)},
+@strand_node("curves_displace", "Displace Hair Curves", {**SHAPE, "along": pick("Axis", ("vector", "surface"), "vector", "The vector, or the way off the surface"), "distance": num("Distance", 0.0, -1e4, 1e4, (-0.2, 0.2), "m", "Off the surface", 0.001, 4)},
              geos=(SURFACE,), sockets={"vector": VN.vec3("Vector", (0.0, 0.0, 0.0), unit="m")}, summary="Along the {along}")  # fmt: skip
 def _displace(L, f, p, ctx, G, g, S):
     """Moves curves, more towards their tips: wind-blown, combed over, lifted."""
@@ -332,30 +332,30 @@ def _displace(L, f, p, ctx, G, g, S):
     return O.displace(L, by, f, p["shape"])
 
 
-@strand_node("curves_smooth", "Smooth Curves", {"shape": num("Shape", 1.0, -1.0, 1.0, (-1.0, 1.0), help="1 acts all along, 0 more to the tip, -1 only near the tip"), "iterations": whole("Times", 5, 0, 500, (0, 50)), "weight": num("Weight", 0.5, 0.0, 1.0, (0.0, 1.0), help="How far a point goes to its neighbours each time"),
-             "lock_tips": flag("Hold the tips"), "keep_length": flag("Keep the length", False)}, summary="{iterations} times")  # fmt: skip
+@strand_node("curves_smooth", "Smooth Hair Curves", {"shape": num("Shape", 1.0, -1.0, 1.0, (-1.0, 1.0), help="1 acts all along, 0 more to the tip, -1 only near the tip"), "iterations": whole("Iterations", 5, 0, 500, (0, 50)), "weight": num("Weight", 0.5, 0.0, 1.0, (0.0, 1.0), help="How far a point goes to its neighbours each time"),
+             "lock_tips": flag("Lock Tips"), "keep_length": flag("Preserve Length", False)}, summary="{iterations} times")  # fmt: skip
 def _smooth(L, f, p, ctx, G, g, S):
     """Evens out the bends along each curve."""
     return O.smooth(L, f, p["shape"], p["iterations"], p["weight"], p["lock_tips"], p["keep_length"])
 
 
-@strand_node("curves_straighten", "Straighten Curves", {"shape": num("Shape", 1.0, -1.0, 1.0, (-1.0, 1.0), help="1 acts all along, 0 more to the tip, -1 only near the tip"), **KEEP}, summary="Straighter")  # fmt: skip
+@strand_node("curves_straighten", "Straighten Hair Curves", {"shape": num("Shape", 1.0, -1.0, 1.0, (-1.0, 1.0), help="1 acts all along, 0 more to the tip, -1 only near the tip"), **KEEP}, summary="Straighter")  # fmt: skip
 def _straighten(L, f, p, ctx, G, g, S):
     """Pulls curves towards the straight line from root to tip."""
     return O.straighten(L, f, p["shape"], p["keep_length"])
 
 
-@strand_node("curves_shrinkwrap", "Lay Curves on Surface", {"offset": num("Off the surface", 0.0, -1e4, 1e4, (0.0, 0.05), "m", step=0.001, dec=4), "above": flag("Only push out", False, "Only what is inside or too close moves; the rest stays"),
-             "smoothing": whole("Smoothing", 0, 0, 200, (0, 20)), "lock_roots": flag("Hold the roots", True)}, geos=(SURFACE,), summary="{offset} off it")  # fmt: skip
+@strand_node("curves_shrinkwrap", "Shrinkwrap Hair Curves", {"offset": num("Offset Distance", 0.0, -1e4, 1e4, (0.0, 0.05), "m", step=0.001, dec=4), "above": flag("Above Surface", False, "Only what is inside or too close moves; the rest stays"),
+             "smoothing": whole("Smoothing", 0, 0, 200, (0, 20)), "lock_roots": flag("Lock Roots", True)}, geos=(SURFACE,), summary="{offset} off it")  # fmt: skip
 def _shrinkwrap(L, f, p, ctx, G, g, S):
     """Lays curves onto a surface, or pushes them out of it."""
     return O.shrinkwrap(L, surface_of(G.get("surface"), ctx, need=True), f, p["offset"], p["above"], p["smoothing"], p["lock_roots"])
 
 
 # -- length, thickness, number --------------------------------------------------------------------------------------
-@strand_node("curves_length", "Cut or Grow Curves", {"scale": flag("Scale the whole curve", True, "On: it keeps its shape. Off: its end is cut, or goes on straight"), "times": num("Times", 1.0, 0.0, 1000.0, (0.0, 2.0), help="1 as long as it is"),
-             "replace": flag("Set the length", False), "length": num("Length", 0.1, 0.0, 1e4, (0.0, 2.0), "m", "Used with Set the length", 0.005, 4), "random": num("Random", 0.0, 0.0, 1.0, (0.0, 1.0), help="Up to this share shorter"),
-             "pin": num("Held at", 0.0, 0.0, 1.0, (0.0, 1.0), help="Where on the curve nothing moves: 0 the root, 1 the tip"), "drop": flag("Drop what is gone", True, "Curves with no length left are taken away"), **SEED}, summary="Times {times}")  # fmt: skip
+@strand_node("curves_length", "Trim Hair Curves", {"scale": flag("Scale Uniform", True, "On: it keeps its shape. Off: its end is cut, or goes on straight"), "times": num("Length Factor", 1.0, 0.0, 1000.0, (0.0, 2.0), help="1 as long as it is"),
+             "replace": flag("Replace Length", False), "length": num("Length", 0.1, 0.0, 1e4, (0.0, 2.0), "m", "Used with Set the length", 0.005, 4), "random": num("Random", 0.0, 0.0, 1.0, (0.0, 1.0), help="Up to this share shorter"),
+             "pin": num("Pin at Parameter", 0.0, 0.0, 1.0, (0.0, 1.0), help="Where on the curve nothing moves: 0 the root, 1 the tip"), "drop": flag("Delete Empty", True, "Curves with no length left are taken away"), **SEED}, summary="Times {times}")  # fmt: skip
 def _length(L, f, p, ctx, G, g, S):
     """Trims curves or makes them longer, by a share or to a length. Factor blends from the length they had."""
     want = np.full(L.count, p["length"]) if p["replace"] else L.length * p["times"]
@@ -368,8 +368,8 @@ def _length(L, f, p, ctx, G, g, S):
     return out
 
 
-@strand_node("curves_profile", "Curve Thickness", {"replace": flag("Set the radius", True, "Off: multiplies the thickness they have"), "radius": num("Radius", 0.0005, 0.0, 1e4, (0.0, 0.01), "m", step=0.0001, dec=5),
-             "shape": num("Shape", 0.0, -1.0, 1.0, (-1.0, 1.0), help="0 changes evenly from root to tip, below 0 only near the tip, above 0 from the root on"), "root": num("At the root", 1.0, 0.0, 100.0, (0.0, 2.0)), "tip": num("At the tip", 0.1, 0.0, 100.0, (0.0, 2.0))}, summary="{root} to {tip}")  # fmt: skip
+@strand_node("curves_profile", "Set Hair Curve Profile", {"replace": flag("Replace Radius", True, "Off: multiplies the thickness they have"), "radius": num("Radius", 0.0005, 0.0, 1e4, (0.0, 0.01), "m", step=0.0001, dec=5),
+             "shape": num("Shape", 0.0, -1.0, 1.0, (-1.0, 1.0), help="0 changes evenly from root to tip, below 0 only near the tip, above 0 from the root on"), "root": num("Factor Min", 1.0, 0.0, 100.0, (0.0, 2.0)), "tip": num("Factor Max", 0.1, 0.0, 100.0, (0.0, 2.0))}, summary="{root} to {tip}")  # fmt: skip
 def _profile(L, f, p, ctx, G, g, S):
     """How thick curves are from root to tip: hair that narrows, grass, rope."""
     had = np.asarray(g.read("point", "width"), float) if g.has_attrib("point", "width") else np.full(len(L.P), p["radius"])
@@ -380,9 +380,9 @@ def _profile(L, f, p, ctx, G, g, S):
     return out
 
 
-@strand_node("curves_duplicate", "Duplicate Curves", {"amount": whole("Amount", 10, 1, 10_000, (1, 100), "Curves for each one there is"), "shown": num("Shown", 1.0, 0.0, 1.0, (0.0, 1.0), help="The share shown while you work; final renders make them all"),
-             "radius": num("Radius", 0.005, 0.0, 1e4, (0.0, 0.05), "m", "How thick a tuft becomes", 0.0005, 5), "shape": num("Spread", 0.0, -1.0, 1.0, (-1.0, 1.0), help="0 even, below 0 towards the middle, above 0 towards the rim"),
-             "tip_round": num("Round tip", 0.0, 0.0, 1.0, (0.0, 1.0), help="Curves at the rim end sooner"), "even": flag("Even thickness", True, "Off: the tuft narrows to a point"), **SEED}, factor=False, summary="{amount} for each")  # fmt: skip
+@strand_node("curves_duplicate", "Duplicate Hair Curves", {"amount": whole("Amount", 10, 1, 10_000, (1, 100), "Curves for each one there is"), "shown": num("Viewport Amount", 1.0, 0.0, 1.0, (0.0, 1.0), help="The share shown while you work; final renders make them all"),
+             "radius": num("Radius", 0.005, 0.0, 1e4, (0.0, 0.05), "m", "How thick a tuft becomes", 0.0005, 5), "shape": num("Distribution Shape", 0.0, -1.0, 1.0, (-1.0, 1.0), help="0 even, below 0 towards the middle, above 0 towards the rim"),
+             "tip_round": num("Tip Roundness", 0.0, 0.0, 1.0, (0.0, 1.0), help="Curves at the rim end sooner"), "even": flag("Even Thickness", True, "Off: the tuft narrows to a point"), **SEED}, factor=False, summary="{amount} for each")  # fmt: skip
 def _duplicate(L, f, p, ctx, G, g, S):
     """Grows a tuft round every curve, so that a few guides carry a full coat or a field of grass."""
     amount = p["amount"]
@@ -400,7 +400,7 @@ def _duplicate(L, f, p, ctx, G, g, S):
     return out
 
 
-@strand_node("curves_surface", "Surface under Curves", {"write_colour": flag("Take its colour", True, "Curves take the surface's colour (Cd) at their roots")}, geos=(SURFACE,), factor=False, summary="What each root stands on")  # fmt: skip
+@strand_node("curves_surface", "Curve Surface Info", {"write_colour": flag("Transfer Color", True, "Curves take the surface's colour (Cd) at their roots")}, geos=(SURFACE,), factor=False, summary="What each root stands on")  # fmt: skip
 def _surface(L, f, p, ctx, G, g, S):
     """Writes what each root stands on: surface_normal, surface_point, surface_distance, surface_face and, where the surface
     has them, surface_uv and its own values. Colours, masks and lengths can then follow the surface."""
@@ -435,7 +435,7 @@ def _surface(L, f, p, ctx, G, g, S):
 
 
 # -- by hand --------------------------------------------------------------------------------------------------------
-@strand_node("curves_brush", "Curve Brush", {"brush": pick("Brush", O.BRUSHES, "comb", "What the next stroke does. " + "; ".join(f"{k}: {v}" for k, v in O.BRUSH_HELP.items())),
+@strand_node("curves_brush", "Groom Curves", {"brush": pick("Brush", O.BRUSHES, "comb", "What the next stroke does. " + "; ".join(f"{k}: {v}" for k, v in O.BRUSH_HELP.items())),
              "radius": num("Radius", 0.05, 0.001, 1000.0, (0.005, 1.0), "m", "How far the next stroke reaches", 0.005, 4), "strength": num("Strength", 1.0, -1.0, 1.0, (-1.0, 1.0)),
              "strokes": text("Strokes", "[]", "The strokes so far (JSON). The Groom tool adds to them while this node is picked", 4_000_000)}, geos=(SURFACE,), factor=False, summary="{brush}")  # fmt: skip
 def _brush(L, f, p, ctx, G, g, S):

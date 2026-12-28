@@ -111,9 +111,9 @@ def _lens_check(ctx, p: dict) -> None:
 
 @camera_node("camera_body", "Camera Body", {
     "position": (_spot("Position", "Where it stands"), (0.0, -6.0, 1.6)),
-    "aim": (pick("Looks", ("at a point", "by angles")), "at a point"),
-    "target": (_spot("Looks at"), (0.0, 0.0, 1.0)),
-    "angles": (ParamSpec("Angles", "°", -O.BIG, O.BIG, -180.0, 180.0, 1.0, 2, vector=True, help="Pan, tilt up, roll; pan 0 looks along +Y"), (0.0, 0.0, 0.0)),
+    "aim": (pick("Aim", ("at a point", "by angles")), "at a point"),
+    "target": (_spot("Target"), (0.0, 0.0, 1.0)),
+    "angles": (ParamSpec("Rotation", "°", -O.BIG, O.BIG, -180.0, 180.0, 1.0, 2, vector=True, help="Pan, tilt up, roll; pan 0 looks along +Y"), (0.0, 0.0, 0.0)),
     "roll": (n("Roll", "°", soft=(-45.0, 45.0), step=0.5, dec=2, help="Leans the horizon"), 0.0),
     **O.BODY}, wired=("position", "target", "roll", "exposure"), first=True, summary="At {position}, {sensor}")  # fmt: skip
 def _body(ctx, p):
@@ -133,19 +133,19 @@ def _lens(ctx, p):
 
 @camera_node("camera_focus", "Focus", {
     **O.FOCUS, "fstop": (O.FOCUS["fstop"][0], 2.8),
-    "on": (pick("Focus on", ("distance", "object", "point")), "distance"),
-    "object": (words("Object", "Stays sharp on it as it moves; name/joint picks a joint, e.g. hero/head"), ""),
-    "point": (_spot("Point", "Ctrl+Alt+click in the view through the camera sets it"), (0.0, 0.0, 1.0)),
-    "nearer": (n("Nearer by", "m", soft=(-1.0, 1.0), step=0.01, help="Focuses this much in front of it: the eye, not the ear"), 0.0),
-    "pull": (yes("Pull focus", "Goes over to a second focus during the shot"), False),
-    "to_on": (pick("Pull to", ("distance", "object", "point")), "object"),
-    "to_distance": (n("To distance", "m", 0.0, O.BIG, (0.1, 100.0), 0.05), 5.0),
-    "to_object": (words("To object"), ""),
-    "to_point": (_spot("To point"), (0.0, 0.0, 1.0)),
-    "start": (n("Pull starts", "frame", soft=(0.0, 240.0), step=1.0, dec=1), 24.0),
-    "length": (n("Pull takes", "frames", 0.0, O.BIG, (0.0, 96.0), 1.0, 1), 18.0),
-    "ease": (pick("Pull eases", EASES), "smooth"),
-    "delay": (n("Puller's delay", "s", 0.0, 10.0, (0.0, 0.5), 0.01, 2, "A person needs a moment to catch up with something that moves"), 0.0),
+    "on": (pick("Focus Mode", ("distance", "object", "point")), "distance"),
+    "object": (words("Focus Object", "Stays sharp on it as it moves; name/joint picks a joint, e.g. hero/head"), ""),
+    "point": (_spot("Focus Point", "Ctrl+Alt+click in the view through the camera sets it"), (0.0, 0.0, 1.0)),
+    "nearer": (n("Focus Offset", "m", soft=(-1.0, 1.0), step=0.01, help="Focuses this much in front of it: the eye, not the ear"), 0.0),
+    "pull": (yes("Rack Focus", "Goes over to a second focus during the shot"), False),
+    "to_on": (pick("Rack Focus Mode", ("distance", "object", "point")), "object"),
+    "to_distance": (n("To Distance", "m", 0.0, O.BIG, (0.1, 100.0), 0.05), 5.0),
+    "to_object": (words("To Object"), ""),
+    "to_point": (_spot("To Point"), (0.0, 0.0, 1.0)),
+    "start": (n("Rack Start", "frame", soft=(0.0, 240.0), step=1.0, dec=1), 24.0),
+    "length": (n("Rack Duration", "frames", 0.0, O.BIG, (0.0, 96.0), 1.0, 1), 18.0),
+    "ease": (pick("Rack Interpolation", EASES), "smooth"),
+    "delay": (n("Focus Delay", "s", 0.0, 10.0, (0.0, 0.5), 0.01, 2, "A person needs a moment to catch up with something that moves"), 0.0),
 }, wired=("fstop", "focus", "point", "to_point", "nearer"), summary="f/{fstop} on {on}[ {object}|object]")  # fmt: skip
 def _focus(ctx, p):
     """What is sharp, how fast the rest blurs and what the blur looks like. Locks onto an object or a joint of a character,
@@ -159,20 +159,20 @@ def _focus(ctx, p):
 @camera_node("camera_rig", "Rig", {
     "rig": (pick("Rig", RIGS), "steadicam"),
     "follow": (words("Follow", "Moves along with this object; name/joint picks a joint"), ""),
-    "turn": (yes("Turns with it", "Goes round as the object's path turns, as a car mount does"), False),
-    "offset": (_spot("Move by", "Added to where the camera stands; key it to move the camera by hand"), (0.0, 0.0, 0.0)),
-    "along": (n("Along the track", "", 0.0, 1.0, (0.0, 1.0), 0.01, 4, "0 is the track's start, 1 its end; key it to roll the dolly"), 0.0),
-    "look_ahead": (yes("Look along the track", "Faces where the dolly goes in place of the point it looks at"), False),
-    "arm": (n("Arm length", "m", 0.0, 1000.0, (0.0, 10.0), 0.1, 2, "Crane"), 4.0),
-    "swing": (n("Arm swing", "°", soft=(-180.0, 180.0), step=1.0, dec=1, help="Crane"), 0.0),
-    "lift": (n("Arm lift", "°", -90.0, 90.0, (-45.0, 80.0), 1.0, 1, "Crane"), 20.0),
+    "turn": (yes("Follow Rotation", "Goes round as the object's path turns, as a car mount does"), False),
+    "offset": (_spot("Offset", "Added to where the camera stands; key it to move the camera by hand"), (0.0, 0.0, 0.0)),
+    "along": (n("Track Position", "", 0.0, 1.0, (0.0, 1.0), 0.01, 4, "0 is the track's start, 1 its end; key it to roll the dolly"), 0.0),
+    "look_ahead": (yes("Look Ahead", "Faces where the dolly goes in place of the point it looks at"), False),
+    "arm": (n("Arm Length", "m", 0.0, 1000.0, (0.0, 10.0), 0.1, 2, "Crane"), 4.0),
+    "swing": (n("Arm Swing", "°", soft=(-180.0, 180.0), step=1.0, dec=1, help="Crane"), 0.0),
+    "lift": (n("Arm Lift", "°", -90.0, 90.0, (-45.0, 80.0), 1.0, 1, "Crane"), 20.0),
     "weight": (n("Weight", "s", 0.0, 30.0, (0.0, 3.0), 0.05, 2, "How long it takes to catch up: a heavy rig starts late and stops late. Used when Rig's own weight is off"), 0.0),
-    "damping": (n("Settling", "", 0.05, 1.0, (0.2, 1.0), 0.05, 2, "1 stops dead, less swings past and back"), 1.0),
-    "own_weight": (yes("Rig's own weight", "Tripod and car 0, dolly 0.4, crane 0.9, Steadicam 0.7, drone 1.2 seconds"), True),
+    "damping": (n("Damping", "", 0.05, 1.0, (0.2, 1.0), 0.05, 2, "1 stops dead, less swings past and back"), 1.0),
+    "own_weight": (yes("Rig Weight", "Tripod and car 0, dolly 0.4, crane 0.9, Steadicam 0.7, drone 1.2 seconds"), True),
     "bank": (n("Banking", "", 0.0, 2.0, (0.0, 1.0), 0.05, 2, "How far a drone leans into its turns"), 0.5),
-    "limit": (yes("Stay inside a box"), False),
-    "low": (_spot("Lowest corner"), (-100.0, -100.0, 0.1)),
-    "high": (_spot("Highest corner"), (100.0, 100.0, 100.0)),
+    "limit": (yes("Limit to Box"), False),
+    "low": (_spot("Box Min"), (-100.0, -100.0, 0.1)),
+    "high": (_spot("Box Max"), (100.0, 100.0, 100.0)),
 }, wired=("offset", "along", "swing", "lift"), track=True, summary="{rig}[ after {follow}|follow]")  # fmt: skip
 def _rig(ctx, p):
     """What carries the camera, with its weight and lag. A dolly runs on the curve wired into track, a crane swings on its arm,
@@ -182,49 +182,49 @@ def _rig(ctx, p):
 WEIGHTS = {"tripod": 0.0, "dolly": 0.4, "crane": 0.9, "steadicam": 0.7, "car mount": 0.0, "drone": 1.2}
 
 
-@camera_node("camera_operator", "Operator", {
-    "follow": (words("Keep in frame", "An object, or name/joint for a joint of a character"), ""),
-    "point": (_spot("Or a point", "When no object is named"), (0.0, 0.0, 1.0)),
-    "height": (n("Above its middle", "m", soft=(-1.0, 1.0), step=0.05), 0.0),
-    "at_x": (n("Place across", "", -2.0, 2.0, (-1.0, 1.0), 0.05, 2, "-1 left edge, 0 centre, 0.33 right third"), 0.0),
-    "at_y": (n("Place up", "", -2.0, 2.0, (-1.0, 1.0), 0.05, 2, "-1 bottom edge, 0.33 upper third"), 0.0),
-    "delay": (n("Reacts after", "s", 0.0, 10.0, (0.0, 0.6), 0.01, 2, "People see a move about 0.2 s late"), 0.2),
-    "speed": (n("Catches up in", "s", 0.0, 20.0, (0.0, 2.0), 0.05, 2), 0.5),
-    "overshoot": (n("Overshoots", "", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "Pans past it, then corrects"), 0.35),
-    "dead": (n("Free play", "", 0.0, 1.0, (0.0, 0.5), 0.01, 2, "How far it may wander before the operator moves, as a share of half the picture"), 0.05),
-    "lead": (n("Leads by", "s", 0.0, 10.0, (0.0, 1.0), 0.05, 2, "Leaves room in front of something that moves"), 0.0),
+@camera_node("camera_operator", "Camera Operator", {
+    "follow": (words("Target", "An object, or name/joint for a joint of a character"), ""),
+    "point": (_spot("Target Point", "When no object is named"), (0.0, 0.0, 1.0)),
+    "height": (n("Height Offset", "m", soft=(-1.0, 1.0), step=0.05), 0.0),
+    "at_x": (n("Frame X", "", -2.0, 2.0, (-1.0, 1.0), 0.05, 2, "-1 left edge, 0 centre, 0.33 right third"), 0.0),
+    "at_y": (n("Frame Y", "", -2.0, 2.0, (-1.0, 1.0), 0.05, 2, "-1 bottom edge, 0.33 upper third"), 0.0),
+    "delay": (n("Reaction Delay", "s", 0.0, 10.0, (0.0, 0.6), 0.01, 2, "People see a move about 0.2 s late"), 0.2),
+    "speed": (n("Follow Time", "s", 0.0, 20.0, (0.0, 2.0), 0.05, 2), 0.5),
+    "overshoot": (n("Overshoot", "", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "Pans past it, then corrects"), 0.35),
+    "dead": (n("Dead Zone", "", 0.0, 1.0, (0.0, 0.5), 0.01, 2, "How far it may wander before the operator moves, as a share of half the picture"), 0.05),
+    "lead": (n("Lead", "s", 0.0, 10.0, (0.0, 1.0), 0.05, 2, "Leaves room in front of something that moves"), 0.0),
     "amount": (n("Amount", "", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "0 leaves the aim as it was; key it to hand over"), 1.0),
 }, wired=("point", "at_x", "at_y", "amount"), summary="Held by hand[, keeps {follow} in frame|follow]")  # fmt: skip
 def _operator(ctx, p):
     """A person behind the camera: follows a pick a moment late, pans a little past it and corrects."""
 
 
-@camera_node("camera_shake", "Shake", {
+@camera_node("camera_shake", "Camera Shake", {
     "shake": (pick("Shake", SHAKES, "Recorded on real cameras (Camera Shakify, CC0)"), "handheld_gentle"),
     "strength": (n("Strength", "", 0.0, 100.0, (0.0, 3.0), 0.05, 2), 1.0),
     "speed": (n("Speed", "×", 0.0, 100.0, (0.1, 3.0), 0.05, 2), 1.0),
-    "move": (n("Moving part", "", 0.0, 100.0, (0.0, 2.0), 0.05, 2, "Sways the camera's place"), 1.0),
-    "turn": (n("Turning part", "", 0.0, 100.0, (0.0, 2.0), 0.05, 2, "Turns the camera"), 1.0),
-    "lens_aware": (yes("Match the lens", "Same shake on screen with any lens: turns less when zoomed in"), True),
-    "scale": (n("World scale", "", 1e-4, 1e4, (0.1, 10.0), 0.1, 2, "Moves more in a big world"), 1.0),
+    "move": (n("Location Strength", "", 0.0, 100.0, (0.0, 2.0), 0.05, 2, "Sways the camera's place"), 1.0),
+    "turn": (n("Rotation Strength", "", 0.0, 100.0, (0.0, 2.0), 0.05, 2, "Turns the camera"), 1.0),
+    "lens_aware": (yes("Scale with Lens", "Same shake on screen with any lens: turns less when zoomed in"), True),
+    "scale": (n("World Scale", "", 1e-4, 1e4, (0.1, 10.0), 0.1, 2, "Moves more in a big world"), 1.0),
     "seed": (_count("Seed", 0, 1_000_000, (0, 100), "Starts somewhere else in the recording"), 0),
 }, wired=("strength", "speed"), summary="{shake}, {strength}")  # fmt: skip
 def _shake(ctx, p):
     """The shake of a real hand, walk or car, played on top. Shots longer than the recording go on without repeating."""
 
 
-@camera_node("camera_impact", "Impact Shake", {
+@camera_node("camera_impact", "Camera Impact Shake", {
     "strength": (n("Strength", "", 0.0, 1000.0, (0.0, 5.0), 0.05, 2), 1.0),
-    "hits": (yes("Crashes and falls", "Every hard blow between simulated bodies, sized by its weight and speed"), True),
+    "hits": (yes("Collisions", "Every hard blow between simulated bodies, sized by its weight and speed"), True),
     "steps": (yes("Footsteps", "Characters' feet coming down"), True),
     "blasts": (yes("Explosions", "Sources of burning gas that go off during the shot"), True),
-    "frames": (words("Also at frames", "e.g. 40 72:2.5 for one at frame 40 and a 2.5 times larger one at 72"), ""),
-    "place": (_spot("They happen at"), (0.0, 0.0, 0.0)),
-    "smallest": (n("Ignore under", "", 0.0, 1000.0, (0.0, 1.0), 0.01, 3, "1 is 100 kg stopped from 10 m/s"), 0.02),
-    "reach": (n("Halves every", "m", 0.01, O.BIG, (1.0, 100.0), 1.0, 1, "How fast it fades with distance"), 12.0),
-    "sound_speed": (n("Travels at", "m/s", 0.0, 1e5, (100.0, 1000.0), 10.0, 0, "343 is sound in air: a far blast is seen, then felt. 0 is at once"), 343.0),
-    "hold": (n("Rings for", "×", 0.05, 20.0, (0.3, 3.0), 0.05, 2), 1.0),
-    "most": (n("At most", "", 0.0, 1000.0, (0.0, 20.0), 0.5, 1, "However big the blow"), 8.0),
+    "frames": (words("Extra Frames", "e.g. 40 72:2.5 for one at frame 40 and a 2.5 times larger one at 72"), ""),
+    "place": (_spot("Source Position"), (0.0, 0.0, 0.0)),
+    "smallest": (n("Threshold", "", 0.0, 1000.0, (0.0, 1.0), 0.01, 3, "1 is 100 kg stopped from 10 m/s"), 0.02),
+    "reach": (n("Falloff Distance", "m", 0.01, O.BIG, (1.0, 100.0), 1.0, 1, "How fast it fades with distance"), 12.0),
+    "sound_speed": (n("Sound Speed", "m/s", 0.0, 1e5, (100.0, 1000.0), 10.0, 0, "343 is sound in air: a far blast is seen, then felt. 0 is at once"), 343.0),
+    "hold": (n("Duration", "×", 0.05, 20.0, (0.3, 3.0), 0.05, 2), 1.0),
+    "most": (n("Max Strength", "", 0.0, 1000.0, (0.0, 20.0), 0.5, 1, "However big the blow"), 8.0),
     "seed": (_count("Seed", 0, 1_000_000, (0, 100)), 0),
 }, wired=("strength", "place"), summary="Shakes with crashes, steps and blasts")  # fmt: skip
 def _impact(ctx, p):
@@ -248,9 +248,9 @@ def blows(text: str) -> list[tuple[float, float]]:
     "move": (pick("Move", MOVES), "push in"),
     "amount": (n("Amount", "", soft=(-10.0, 10.0), step=0.1, dec=2, help="Metres for push in, truck, pedestal and rise; degrees for pan, tilt, roll, orbit and whip pan; "
                  "the lens's change (2 = twice as long) for zoom and dolly zoom; metres to focus on for rack focus"), 2.0),
-    "start": (n("Starts", "frame", soft=(0.0, 240.0), step=1.0, dec=1), 0.0),
-    "length": (n("Takes", "frames", 0.0, O.BIG, (1.0, 240.0), 1.0, 1), 72.0),
-    "ease": (pick("Eases", EASES), "smooth"),
+    "start": (n("Start", "frame", soft=(0.0, 240.0), step=1.0, dec=1), 0.0),
+    "length": (n("Duration", "frames", 0.0, O.BIG, (1.0, 240.0), 1.0, 1), 72.0),
+    "ease": (pick("Interpolation", EASES), "smooth"),
 }, wired=("amount",), summary="{move} by {amount}")  # fmt: skip
 def _move(ctx, p):
     """One classic camera move, eased in and out. Chain several for a longer one. The ready shots of the camera menu are made
@@ -259,7 +259,7 @@ def _move(ctx, p):
         raise GraphError(f"node {ctx.node_id!r}: {p['move']} needs an amount above 0")
 
 
-@camera_node("camera_stereo", "3D Pair", {**O.STEREO, "stereo": (O.STEREO["stereo"][0], "off_axis")}, wired=("eye_distance", "converge"),
+@camera_node("camera_stereo", "Stereoscopy", {**O.STEREO, "stereo": (O.STEREO["stereo"][0], "off_axis")}, wired=("eye_distance", "converge"),
              summary="{eye_distance} mm apart, screen at {converge} m")
 def _stereo(ctx, p):
     """Two cameras for 3D cinema and headsets. Renders write a left and a right picture; the notes warn when the depth would
@@ -269,9 +269,9 @@ def _stereo(ctx, p):
 
 
 @node("camera_output", "Camera", "camera", "output", inputs=[CAM_IN], outputs=[CAM_OUT],
-      params={"name": words("Name", "What the camera list, markers and renders call it", 100), "width": _count("Picture width", 0, 16384, (0, 8192), "0 uses the render settings'"),
-              "height": _count("Picture height", 0, 16384, (0, 8192), "0 uses the render settings'"),
-              "take": yes("Render as its own take", "Render Takes renders the shot once through each camera with this on")},
+      params={"name": words("Name", "What the camera list, markers and renders call it", 100), "width": _count("Resolution X", 0, 16384, (0, 8192), "0 uses the render settings'"),
+              "height": _count("Resolution Y", 0, 16384, (0, 8192), "0 uses the render settings'"),
+              "take": yes("Render as Separate Take", "Render Takes renders the shot once through each camera with this on")},
       defaults={"name": "Camera", "width": 0, "height": 0, "take": True}, summary="{name}")  # fmt: skip
 def _output(ctx, inputs, p):
     """The end of a camera's chain: a camera the scene can look through and render. A scene may have many; the camera list
@@ -281,9 +281,9 @@ def _output(ctx, inputs, p):
     return {"camera": inputs["camera"]}
 
 
-@node("photo_match", "Photo Match", "camera", "geometry", inputs=[CAM_IN], outputs=[CAM_OUT],
+@node("photo_match", "Camera Match", "camera", "geometry", inputs=[CAM_IN], outputs=[CAM_OUT],
       params={"picture": words("Photo", "The picture file this camera is matched to", 4096),
-              "data": words("Matched", "Points, lines and outlines on the photo, as JSON (the Photo window and the photo commands write it)", 40_000_000)},
+              "data": words("Match Data", "Points, lines and outlines on the photo, as JSON (the Photo window and the photo commands write it)", 40_000_000)},
       defaults={"picture": "", "data": ""}, summary="Matched to a photo[: {picture}|picture]")  # fmt: skip
 def _photo(ctx, inputs, p):
     """A photo and what is known about it: places paired with the scene, lines along its axes, outlines traced on it (docs/PHOTO.md).

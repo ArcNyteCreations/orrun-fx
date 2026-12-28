@@ -42,11 +42,11 @@ def vec(label, d=(0.0, 0.0, 0.0), unit="", soft=(-2.0, 2.0), help=""):
     return ParamSpec(label, unit, -1e6, 1e6, soft[0], soft[1], 0.01, 3, vector=True, help=help), tuple(map(float, d))
 
 
-VARY = {"vary_move": vec("Vary the place", unit="m", help="Up to this far either way along each axis"),
-        "vary_turn": vec("Vary the turn", unit="°", soft=(0.0, 180.0), help="Up to this much either way about each axis"),
-        "vary_scale": num("Vary the size", 0.0, 0.0, 1.0, (0.0, 1.0), help="0.3: from 0.7 to 1.3 times"),
-        "vary_axes": pick("Sizes vary", ("together", "each axis"), "together"),
-        "flip_x": num("Mirror along x", 0.0, 0.0, 1.0, (0.0, 1.0), help="How many are mirrored"), "flip_y": num("Mirror along y", 0.0, 0.0, 1.0, (0.0, 1.0)), "flip_z": num("Mirror along z", 0.0, 0.0, 1.0, (0.0, 1.0)),
+VARY = {"vary_move": vec("Random Translation", unit="m", help="Up to this far either way along each axis"),
+        "vary_turn": vec("Random Rotation", unit="°", soft=(0.0, 180.0), help="Up to this much either way about each axis"),
+        "vary_scale": num("Random Scale", 0.0, 0.0, 1.0, (0.0, 1.0), help="0.3: from 0.7 to 1.3 times"),
+        "vary_axes": pick("Scale Axes", ("together", "each axis"), "together"),
+        "flip_x": num("Random Flip X", 0.0, 0.0, 1.0, (0.0, 1.0), help="How many are mirrored"), "flip_y": num("Random Flip Y", 0.0, 0.0, 1.0, (0.0, 1.0)), "flip_z": num("Random Flip Z", 0.0, 0.0, 1.0, (0.0, 1.0)),
         "seed": whole("Seed", 0, 0, 2**31 - 1, (0, 100), "Another random set")}  # fmt: skip
 
 
@@ -92,7 +92,7 @@ def _things(G, ctx) -> list[Geometry]:
     return [g for g in G["things"] if g is not None and (g.count("point") or g.refs)]
 
 
-@geo_node("copies_vary", "Vary Copies", {"where": _WHERE}, {"along": pick("Along", ("own", "scene"), "own", "own: along each copy's own axes; scene: the scene's"), **VARY}, copies=True, summary="Up to {vary_scale} in size")  # fmt: skip
+@geo_node("copies_vary", "Randomize Instances", {"where": _WHERE}, {"along": pick("Transform Space", ("own", "scene"), "own", "own: along each copy's own axes; scene: the scene's"), **VARY}, copies=True, summary="Up to {vary_scale} in size")  # fmt: skip
 def _vary(G, S, p, ctx):
     """Moves, turns, scales and mirrors every copy at random, within limits."""
     g = G["geometry"]
@@ -101,12 +101,12 @@ def _vary(G, S, p, ctx):
     return I.place(g, varied(I.matrices(g), p, p["along"] == "own"), here.mask(S["where"]))
 
 
-@geo_node("copies_on_parts", "Copies on Parts", {"where": _WHERE, "pick": VN.whole("Which thing", -1, lo=-1, help="Which of the things goes on a part, from 0; -1 uses them in turn"),
+@geo_node("copies_on_parts", "Instance on Elements", {"where": _WHERE, "pick": VN.whole("Instance Index", -1, lo=-1, help="Which of the things goes on a part, from 0; -1 uses them in turn"),
           "scale": VN.vec3("Scale", (1.0, 1.0, 1.0), soft=(0.0, 4.0))},
-          {"on": pick("On", ("points", "edges", "faces", "corners"), "faces"), "random_pick": flag("Pick at random", False, "Each part gets one of the things by chance"), "lift": num("Off the surface", 0.0, -1e6, 1e6, (-0.5, 0.5), "m"),
-           "align": flag("Stand on the surface", True, "Up is the way off the surface; off: they stay upright"), "by_area": flag("Size by face", False, "Big faces get big things"), "area_times": num("Size times", 1.0, 0.0, 1e6, (0.0, 4.0), help="Of the square root of the face's area"),
-           "inward": num("Corners inward", 0.0, 0.0, 1.0, (0.0, 1.0), help="How far corners move towards the middle of their face"), "inward_m": num("Corners inward by", 0.0, 0.0, 1e6, (0.0, 1.0), "m"),
-           "even": flag("Even from the edges", False, "Corners keep the same distance from both edges"), "every": num("Along edges every", 0.0, 0.0, 1e6, (0.0, 2.0), "m", "0: one in the middle of each edge"), "keep": flag("Keep the shape", False, "The shape itself comes out as well"), **VARY},
+          {"on": pick("Domain", ("points", "edges", "faces", "corners"), "faces"), "random_pick": flag("Random Instance", False, "Each part gets one of the things by chance"), "lift": num("Surface Offset", 0.0, -1e6, 1e6, (-0.5, 0.5), "m"),
+           "align": flag("Align to Normal", True, "Up is the way off the surface; off: they stay upright"), "by_area": flag("Scale by Area", False, "Big faces get big things"), "area_times": num("Area Scale", 1.0, 0.0, 1e6, (0.0, 4.0), help="Of the square root of the face's area"),
+           "inward": num("Corner Inset", 0.0, 0.0, 1.0, (0.0, 1.0), help="How far corners move towards the middle of their face"), "inward_m": num("Corner Inset Distance", 0.0, 0.0, 1e6, (0.0, 1.0), "m"),
+           "even": flag("Even Offset", False, "Corners keep the same distance from both edges"), "every": num("Edge Spacing", 0.0, 0.0, 1e6, (0.0, 2.0), "m", "0: one in the middle of each edge"), "keep": flag("Keep Original", False, "The shape itself comes out as well"), **VARY},
           geos=(Socket("shape", "geometry"), _THINGS), summary="A copy on each of the {on}")  # fmt: skip
 def _on_parts(G, S, p, ctx):
     """Puts a copy on every point, edge, face or corner of a shape: leaves on a mesh, studs on edges, tiles on faces."""
@@ -201,15 +201,15 @@ def _edges(g: Geometry, p: dict):
     return P[e[i, 0]] + along[i] * t[:, None], O.unit(up, UP)[i], along[i], e[i]
 
 
-@geo_node("copies_array", "Array of Copies", {}, {
-          "layout": pick("Shape", ("line", "circle", "curve", "grid"), "line"), "by": pick("Count by", ("count", "distance"), "count"), "count": whole("Count", 5, 1, 1_000_000, (1, 100)),
-          "distance": num("Distance", 1.0, 1e-6, 1e6, (0.01, 10.0), "m", "Between copies, with Count by distance"), "ends": pick("Offset is", ("each step", "the whole row"), "each step", "whether Move, Turn and Scale are from one copy to the next or from the first to the last"),
-          "move": vec("Move", (1.0, 0.0, 0.0), "m"), "times": vec("Move by its own size", (0.0, 0.0, 0.0), help="1 on x: each stands right next to the one before"), "turn": vec("Turn", unit="°", soft=(-180.0, 180.0)), "scale": vec("Scale", (1.0, 1.0, 1.0), soft=(0.0, 2.0)),
-          "axis": pick("Axis", ("x", "y", "z"), "z", "The circle's middle axis"), "radius": num("Radius", 1.0, 0.0, 1e6, (0.0, 10.0), "m"), "sweep": num("Sweep", 360.0, -36000.0, 36000.0, (0.0, 360.0), "°", "How far round; 360 closes the ring", 1.0, 1),
-          "step_angle": num("Angle", 30.0, 0.01, 360.0, (1.0, 180.0), "°", "Between copies, with Count by distance on a circle", 1.0, 1), "per_curve": flag("Count on every curve", True, "Off: shared over all the curves by their length"),
-          "columns": whole("Columns", 5, 1, 100_000, (1, 50)), "layers": whole("Layers", 1, 1, 100_000, (1, 20)), "gap": vec("Grid spacing", (1.0, 1.0, 1.0), "m"),
-          "align": flag("Turn along the shape", True, "Copies follow the circle or the curve"), "first": whole("Leave out at the start", 0, 0, 1_000_000, (0, 10)), "last": whole("Leave out at the end", 0, 0, 1_000_000, (0, 10)),
-          "vary_ends": flag("Vary the first and last too", True), "join": num("Weld within", 0.0, 0.0, 10.0, (0.0, 0.1), "m", "Above 0 the copies become one real shape and points this close join", 0.001, 4), **VARY},
+@geo_node("copies_array", "Instance Array", {}, {
+          "layout": pick("Shape", ("line", "circle", "curve", "grid"), "line"), "by": pick("Mode", ("count", "distance"), "count"), "count": whole("Count", 5, 1, 1_000_000, (1, 100)),
+          "distance": num("Distance", 1.0, 1e-6, 1e6, (0.01, 10.0), "m", "Between copies, with Count by distance"), "ends": pick("Offset Method", ("each step", "the whole row"), "each step", "whether Move, Turn and Scale are from one copy to the next or from the first to the last"),
+          "move": vec("Translation", (1.0, 0.0, 0.0), "m"), "times": vec("Relative Offset", (0.0, 0.0, 0.0), help="1 on x: each stands right next to the one before"), "turn": vec("Rotation", unit="°", soft=(-180.0, 180.0)), "scale": vec("Scale", (1.0, 1.0, 1.0), soft=(0.0, 2.0)),
+          "axis": pick("Axis", ("x", "y", "z"), "z", "The circle's middle axis"), "radius": num("Radius", 1.0, 0.0, 1e6, (0.0, 10.0), "m"), "sweep": num("Sweep Angle", 360.0, -36000.0, 36000.0, (0.0, 360.0), "°", "How far round; 360 closes the ring", 1.0, 1),
+          "step_angle": num("Angle", 30.0, 0.01, 360.0, (1.0, 180.0), "°", "Between copies, with Count by distance on a circle", 1.0, 1), "per_curve": flag("Per Curve", True, "Off: shared over all the curves by their length"),
+          "columns": whole("Columns", 5, 1, 100_000, (1, 50)), "layers": whole("Layers", 1, 1, 100_000, (1, 20)), "gap": vec("Grid Spacing", (1.0, 1.0, 1.0), "m"),
+          "align": flag("Align Rotation", True, "Copies follow the circle or the curve"), "first": whole("Skip First", 0, 0, 1_000_000, (0, 10)), "last": whole("Skip Last", 0, 0, 1_000_000, (0, 10)),
+          "vary_ends": flag("Randomize Ends", True), "join": num("Merge Distance", 0.0, 0.0, 10.0, (0.0, 0.1), "m", "Above 0 the copies become one real shape and points this close join", 0.001, 4), **VARY},
           geos=(_THINGS, Socket("curve", "geometry"), Socket("steps", "geometry")), wanted=False, copies=True, summary="A {layout} of copies")  # fmt: skip
 def _array(G, S, p, ctx):
     """Copies in a row, a ring, a grid or along curves. Wire a copy into 'steps' and each step moves by where that copy is: a

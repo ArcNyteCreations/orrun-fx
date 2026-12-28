@@ -33,7 +33,7 @@ def _bounds(f) -> tuple[np.ndarray, np.ndarray]:
               "factor": ParamSpec("Factor", "", -0.95, 20.0, -0.9, 3.0, 0.01, 3,
                                   help="Taper: size change from one end to the other; stretch: length change"),
               "axis": _AXIS,
-              "toward": ParamSpec("Bend toward", choices=tuple(_AXES), help="The axis a bend curls toward")},
+              "toward": ParamSpec("Bend Direction", choices=tuple(_AXES), help="The axis a bend curls toward")},
       defaults={"mode": "bend", "angle": 45.0, "factor": 0.5, "axis": "x", "toward": "z"},
       summary="{mode} along {axis}")  # fmt: skip
 def _simple(ctx, inputs, p):
@@ -63,7 +63,7 @@ def _simple(ctx, inputs, p):
               "wavelength": _len("Wavelength", "Length of one wave", 1e-4, (0.01, 1.0)),
               "phase": ParamSpec("Phase", "°", -3600.0, 3600.0, -180.0, 180.0, 1.0, 1, help="Slides the wave along"),
               "axis": _AXIS,
-              "toward": ParamSpec("Moves along", choices=tuple(_AXES), help="The direction the wave pushes")},
+              "toward": ParamSpec("Direction", choices=tuple(_AXES), help="The direction the wave pushes")},
       defaults={"amplitude": 0.02, "wavelength": 0.2, "phase": 0.0, "axis": "x", "toward": "z"},
       summary="Waves {amplitude} high, {wavelength} long")  # fmt: skip
 def _wave(ctx, inputs, p):
@@ -120,7 +120,7 @@ def _lattice(ctx, inputs, p):
               "octaves": ParamSpec("Detail", "", 1, 6, 1, 6, 1, 0, integer=True, help="Noise layers (finer each)"),
               "seed": ParamSpec("Seed", "", 0, 1_000_000, 0, 100, 1, 0, integer=True, help="Another noise"),
               "image": ParamSpec("Image", text=True, help="Height map file (grey: white is high)"),
-              "axis": ParamSpec("Project along", choices=tuple(_AXES), help="The image is projected along this")},
+              "axis": ParamSpec("Projection Axis", choices=tuple(_AXES), help="The image is projected along this")},
       defaults={"source": "noise", "amplitude": 0.002, "scale": 0.05, "octaves": 3, "seed": 0, "image": "",
                 "axis": "z"},
       summary="{source} relief {amplitude} deep")  # fmt: skip
@@ -172,7 +172,7 @@ _FILTER_PARAMS = {
     "radius": _len("Radius", "Fillet or round radius, the bevel's width along each face, or the blur size", 0.0,
                    (0.001, 0.05)),
     "steps": ParamSpec("Steps", "", 1, 200, 1, 40, 1, 0, integer=True, help="Smooth / laplacian passes"),
-    "cell": _len("Cell", "Grid spacing (0: the part's size / 128)", 0.0, (0.0, 0.01))}  # fmt: skip
+    "cell": _len("Cell Size", "Grid spacing (0: the part's size / 128)", 0.0, (0.0, 0.01))}  # fmt: skip
 _FILTER_DEFAULTS = {"filter": "fillet", "radius": 0.01, "steps": 8, "cell": 0.0}
 
 

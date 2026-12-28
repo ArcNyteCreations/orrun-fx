@@ -48,8 +48,8 @@ HANG = {
     "count": Option("Hang", whole("Count", 1, 100_000, (1, 40)), 8),
     "drop": Option("Hang", n("Drop", "m", 0.0, 10_000.0, (0.0, 1.0), 0.01, 3, "How far below the cable"), 0.0),
     "size": Option("Hang", n("Size", "", 0.0001, 10_000.0, (0.1, 4.0), 0.01, 3), 1.0),
-    "random_turn": Option("Hang", n("Random Turn", "deg", 0.0, 360.0, (0.0, 360.0), 1.0, 0), 0.0),
-    "uneven": Option("Hang", n("Uneven", "", 0.0, 1.0, (0.0, 1.0), 0.01, 2, "0: all the same way apart"), 0.0),
+    "random_turn": Option("Hang", n("Random Rotation", "deg", 0.0, 360.0, (0.0, 360.0), 1.0, 0), 0.0),
+    "uneven": Option("Hang", n("Randomness", "", 0.0, 1.0, (0.0, 1.0), 0.01, 2, "0: all the same way apart"), 0.0),
     "seed": Option("Hang", whole("Seed", 0, 1_000_000, (0, 100)), 0),
 }
 READY = {"hang": Option("Hang", pick("What", PN.HANG[1:], "Pick objects together with the cable to hang those instead"), PN.HANG[1])}

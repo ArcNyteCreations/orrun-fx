@@ -39,7 +39,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ..core.render_options import title
+from ..core.params import choice_name
 from ..scene import object_props as OP
 from . import slider_field
 from .widgets import PropPanel
@@ -165,7 +165,7 @@ class PropRow(QWidget):
             return box
         if k == "enum":
             cbx = QComboBox()
-            cbx.addItems(list(p.names or map(title, p.options)))
+            cbx.addItems(list(p.names or map(choice_name, p.options)))
             cbx.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)  # as narrow as the panel
             cbx.setMinimumContentsLength(6)
             cbx.setCurrentIndex(p.options.index(v))

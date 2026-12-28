@@ -26,8 +26,8 @@ MAX_SCATTER = 5_000_000  # Scatter version 1
 SCATTER_BLOCK = 1 << 16  # Scatter version 2: points per random stream (seed, block number); never change it
 
 _V = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
-_ELEM = ParamSpec("Element", choices=("point", "prim"), help="Points or primitives (faces and lines)")
-_ELEM_ALL = ParamSpec("Element", choices=CLASSES, help="Which elements get the attribute: point, vertex, "
+_ELEM = ParamSpec("Domain", choices=("point", "prim"), help="Points or primitives (faces and lines)")
+_ELEM_ALL = ParamSpec("Domain", choices=CLASSES, help="Which elements get the attribute: point, vertex, "
                                                        "prim (faces and lines) or detail (one value for all)")
 _GROUP = ParamSpec("Group", text=True, max_len=512,
                    help="Only these elements: a group name, numbers like 0-9 20 40-60:2, !name for the rest; "
@@ -100,7 +100,7 @@ def _box_mesh(ctx, inputs, p):
 @node("empty", "Empty", "geometry", "geometry", outputs=[GEO_OUT],
       params={"center": ParamSpec("Center", unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True, help="Where it is"),
               "size": ParamSpec("Size", "m", 0.001, 10_000.0, 0.01, 5.0, 0.01, help="How large its mark is drawn in the view"),
-              "show": ParamSpec("Drawn as", choices=("axes", "cube", "sphere", "circle", "arrow"), help="Its mark in the view")},
+              "show": ParamSpec("Display As", choices=("axes", "cube", "sphere", "circle", "arrow"), help="Its mark in the view")},
       defaults={"center": (0.0, 0.0, 0.0), "size": 0.25, "show": "axes"},
       summary="A point to attach things to, seen only in the view")
 def _empty(ctx, inputs, p):
@@ -310,7 +310,7 @@ _PROMOTE_METHODS = ("average", "min", "max", "sum", "first")
               "from": ParamSpec("From", choices=("point", "prim", "detail")),
               "to": ParamSpec("To", choices=("point", "prim", "detail")),
               "method": ParamSpec("Method", choices=_PROMOTE_METHODS, help="How many values become one"),
-              "keep": ParamSpec("Keep original", toggle=True, help="Keep the attribute on its old element too")},
+              "keep": ParamSpec("Keep Original", toggle=True, help="Keep the attribute on its old element too")},
       defaults={"name": "density", "from": "point", "to": "detail", "method": "average", "keep": False},
       summary="Moves {name} from {from} to {to} ({method})")  # fmt: skip
 def _attribute_promote(ctx, inputs, p):
@@ -447,19 +447,19 @@ _COMPARE = (">", ">=", "<", "<=", "==", "!=")
 
 
 @node("group_create", "Group Create", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
-      params={"element": ParamSpec("Element", choices=("point", "vertex", "prim")),
-              "name": ParamSpec("Group name", text=True, max_len=64),
-              "mode": ParamSpec("Select by", choices=_GROUP_MODES,
+      params={"element": ParamSpec("Domain", choices=("point", "vertex", "prim")),
+              "name": ParamSpec("Group Name", text=True, max_len=64),
+              "mode": ParamSpec("Selection Type", choices=_GROUP_MODES,
                                 help="all; inside a bounding box (a prim by its centre); numbers like 0-9 20; a random "
                                      "fraction; or an attribute compared to a value"),
-              "lo": ParamSpec("Box min", **_V), "hi": ParamSpec("Box max", **_V),
+              "lo": ParamSpec("Box Min", **_V), "hi": ParamSpec("Box Max", **_V),
               "numbers": ParamSpec("Numbers", text=True, max_len=1024, help="e.g. 0-9 20 40-60:2"),
               "fraction": ParamSpec("Fraction", "", 0.0, 1.0, 0.0, 1.0, 0.01, 3, help="Share picked at random"),
               "seed": _SEED,
               "attribute": ParamSpec("Attribute", text=True, max_len=64, help="Compared component 0 of a vector"),
               "compare": ParamSpec("Compare", choices=_COMPARE),
               "value": ParamSpec("Value", "", -1e12, 1e12, -10.0, 10.0, 0.01, 4),
-              "combine": ParamSpec("With existing", choices=_COMBINE, help="When the group already exists")},
+              "combine": ParamSpec("Combine", choices=_COMBINE, help="When the group already exists")},
       defaults={"element": "point", "name": "group1", "mode": "bounding box", "lo": (-0.5, -0.5, -0.5),
                 "hi": (0.5, 0.5, 0.5), "numbers": "0-9", "fraction": 0.5, "seed": 0, "attribute": "pscale",
                 "compare": ">", "value": 1.0, "combine": "replace"},
@@ -545,7 +545,7 @@ def prim_centres(g: Geometry) -> np.ndarray:
 
 @node("blast", "Blast", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={"element": _ELEM, "group": _GROUP,
-              "keep": ParamSpec("Keep instead", toggle=True, help="Keep the group and delete everything else")},
+              "keep": ParamSpec("Invert", toggle=True, help="Keep the group and delete everything else")},
       defaults={"element": "point", "group": "", "keep": False},
       summary="Deletes the {element}s[ in group {group}][, keeping only them instead{?keep}]")
 def _blast(ctx, inputs, p):
@@ -556,8 +556,8 @@ def _blast(ctx, inputs, p):
 
 
 @node("transform_geometry", "Transform Geometry", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
-      params={"translate": ParamSpec("Move", **_V),
-              "rotate": ParamSpec("Rotate", "°", -36000.0, 36000.0, -180.0, 180.0, 1.0, 2, vector=True,
+      params={"translate": ParamSpec("Translation", **_V),
+              "rotate": ParamSpec("Rotation", "°", -36000.0, 36000.0, -180.0, 180.0, 1.0, 2, vector=True,
                                   help="Degrees about X, then Y, then Z"),
               "scale": ParamSpec("Scale", "", -1e4, 1e4, 0.0, 4.0, 0.01, 3, vector=True),
               "pivot": ParamSpec("Pivot", **_V, help="Rotate and scale about this point"),
@@ -616,7 +616,7 @@ def _merge_geometry(ctx, inputs, p):
 
 @node("scatter", "Scatter", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={"count": ParamSpec("Count", "", 0, MAX_SPILL_ELEMENTS, 0, 10_000, 1, 0, integer=True, help="Points to make"),
-              "seed": _SEED, "group": ParamSpec("Prim group", text=True, max_len=512,
+              "seed": _SEED, "group": ParamSpec("Primitive Group", text=True, max_len=512,
                                                 help="Only scatter on these faces; empty for all")},
       defaults={"count": 100, "seed": 0, "group": ""},
       summary="{count} points scattered over the surface[, only on group {group}]")
@@ -678,11 +678,11 @@ def _scatter(ctx, inputs, p):
 
 # -- back to objects ------------------------------------------------------------------------------------
 @node("copy_to_points", "Copy to Points", "attribute", "geometry", inputs=[GEO_IN], outputs=[Socket("objects", "objects")],
-      params={"half_extents": ParamSpec("Half size", "m", 0.005, 50.0, 0.01, 0.5, 0.005, vector=True,
+      params={"half_extents": ParamSpec("Half Size", "m", 0.005, 50.0, 0.01, 0.5, 0.005, vector=True,
                                         help="Size of each box before pscale and scale"),
               "density": P.SPECS["rigid_box"]["density"],
               "sound_material": P.SPECS["rigid_box"]["sound_material"],
-              "group": ParamSpec("Point group", text=True, max_len=512, help="Only these points; empty for all")},
+              "group": ParamSpec("Point Group", text=True, max_len=512, help="Only these points; empty for all")},
       defaults={"half_extents": (0.05, 0.05, 0.05), "density": 800.0, "sound_material": "auto", "group": ""},
       summary="A {half_extents*2} block on each point[ of group {group}]")
 def _copy_to_points(ctx, inputs, p):

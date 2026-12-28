@@ -326,7 +326,7 @@ _V: dict[str, Any] = {"unit": "m", "vector": True, "soft_min": -10.0, "soft_max"
               "tint": ParamSpec("Tint", "", 0.0, 4.0, 0.0, 1.0, 0.01, 3, vector=True, help="Red, green and blue its own colours are multiplied by"),
               "motion": ParamSpec("Motion", text=True, max_len=200, help="What an animal does: the name of one of its motions (library_search lists them); empty is the first"),
               "speed": ParamSpec("Speed", "", 0.0, 100.0, 0.0, 4.0, 0.05, 2, help="Of the motion; 0 holds still"),
-              "offset": ParamSpec("Start at", "s", -1e6, 1e6, 0.0, 10.0, 0.05, 2, help="Seconds into the motion at frame 0, so that two of a kind don't move as one")},
+              "offset": ParamSpec("Start Frame", "s", -1e6, 1e6, 0.0, 10.0, 0.05, 2, help="Seconds into the motion at frame 0, so that two of a kind don't move as one")},
       defaults={"item": "", "detail": LP.DETAIL, "position": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0), "scale": 1.0, "tint": (1.0, 1.0, 1.0),
                 "motion": "", "speed": 1.0, "offset": 0.0},
       summary="Library model[ {?item}{item}] at {position:pos}[, {?motion}{motion}]")  # fmt: skip

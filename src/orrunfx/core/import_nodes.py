@@ -371,7 +371,7 @@ def has_ground(store) -> bool:
                                      "roughness, occlusion, normal map), or a saved brick store folder"),
               "scale": ParamSpec("Scale", "", 1e-4, 1e4, 0.01, 10.0, 0.01, 4,
                                  help="The file's units in metres (glTF is in metres: 1)"),
-              "detail": ParamSpec("Texture detail", "", 0.1, 4.0, 0.25, 2.0, 0.05, 2,
+              "detail": ParamSpec("Texture Detail", "", 0.1, 4.0, 0.25, 2.0, 0.05, 2,
                                   help="Tile texels per texture texel: 0.75 keeps the textures' full quality; "
                                        "lower is coarser and smaller")},
       defaults={"path": "", "scale": 1.0, "detail": 0.75},

@@ -412,8 +412,8 @@ def _breakable(ctx, inputs, p):
 
 
 @node("tank", "Tank", "source", "attribute", outputs=[OBJ_OUT],
-      params={"lo": ParamSpec("Min corner", **_VEC, help="Lower corner of the tank"),
-              "hi": ParamSpec("Max corner", **_VEC, help="Upper corner of the tank")},
+      params={"lo": ParamSpec("Min Corner", **_VEC, help="Lower corner of the tank"),
+              "hi": ParamSpec("Max Corner", **_VEC, help="Upper corner of the tank")},
       defaults={"lo": (0.0, 0.0, 0.0), "hi": (1.0, 1.0, 1.0)},
       summary="Walls from {lo:pos} to {hi:pos}")  # fmt: skip
 def _tank(ctx, inputs, p):
@@ -439,7 +439,7 @@ def _turned_box(b: LiquidBody, pt, s: float) -> dict:
 
 
 @node("transform", "Transform", "modify", "attribute", inputs=[OBJ_IN], outputs=[OBJ_OUT],
-      params={"translate": ParamSpec("Move", **_VEC, help="Offset added to every object"),
+      params={"translate": ParamSpec("Translation", **_VEC, help="Offset added to every object"),
               "scale": ParamSpec("Scale", "", 0.01, 100.0, 0.1, 4.0, 0.01,
                                  help="Uniform scale about the world origin; sizes scale too")},
       defaults={"translate": (0.0, 0.0, 0.0), "scale": 1.0},
@@ -587,13 +587,13 @@ def _glue(ctx, inputs, p):
 
 
 @node("fissure", "Ground Fissure", "modify", "attribute", inputs=[OBJ_IN, Socket("curve", "field")], outputs=[OBJ_OUT],
-      params={"start": ParamSpec("Start frame", "", 0.0, 1e6, 0.0, 240.0, 1.0, 1,
+      params={"start": ParamSpec("Start Frame", "", 0.0, 1e6, 0.0, 240.0, 1.0, 1,
                                  help="The frame the crack starts on: match it to the foot landing"),
               "speed": ParamSpec("Speed", "m/s", 0.05, 500.0, 0.5, 40.0, 0.5, 2, help="How fast the crack runs along the path"),
-              "ease": ParamSpec("Ease", "s", 0.0, 60.0, 0.0, 2.0, 0.05, 2,
+              "ease": ParamSpec("Interpolation", "s", 0.0, 60.0, 0.0, 2.0, 0.05, 2,
                                 help="Time it takes to get up to speed, and to slow down at the target"),
               "width": ParamSpec("Width", "m", 0.01, 100.0, 0.05, 3.0, 0.01, 3, help="How wide it opens; narrower at both ends"),
-              "reach": ParamSpec("Reach", "m", 0.0, 1000.0, 0.0, 10.0, 0.05, 2,
+              "reach": ParamSpec("Max Distance", "m", 0.0, 1000.0, 0.0, 10.0, 0.05, 2,
                                  help="How far to each side the ground may move (0: 2.2 widths); further away it stays still"),
               "depth": ParamSpec("Depth", "m", 0.0, 1000.0, 0.0, 10.0, 0.05, 2,
                                  help="How far the middle can fall below the ground's underside (0: 3 widths)"),
@@ -657,7 +657,7 @@ SOOT_PRESETS = {"wreckage_fire": "soot", "thruster": "soot", "explosion": "soot"
 FLAME_RISE = 1200.0  # K above ambient, for the presets that burn fuel wherever it is hot
 AIR_FLAME_RISE = 2250.0  # K above ambient: fuel and air in perfect proportion, before the soot radiates
 _DOMAIN_PARAMS = {**{k: v for k, v in P.SPECS["gas_domain"].items()},
-                  "sides": ParamSpec("Closed sides", choices=tuple(_SIDES),
+                  "sides": ParamSpec("Border Collisions", choices=tuple(_SIDES),
                                      help="ground: solid floor, open elsewhere; open: gas leaves on every side; "
                                           "walls: floor and four walls, open top")}
 _DOMAIN_DEFAULTS = {f: getattr(GasDomain("x"), f) for f in _DOMAIN_PARAMS if f != "sides"}
@@ -717,13 +717,13 @@ _PYRO_DEFAULTS = {"preset": "campfire", "position": (0.0, 0.0, 0.0), "scale": 1.
 # What a ready-made effect lets its user change without taking it apart (Pyro Preset). 1 and white leave the preset as made.
 _PYRO_TWEAKS = {"smoke": ParamSpec("Smoke", "×", 0.0, 100.0, 0.0, 4.0, 0.05, 2,
                                    help="How much smoke: 0 none, 2 twice the preset's. A candle smokes above 1"),
-                "strength": ParamSpec("Fire strength", "×", 0.0, 100.0, 0.1, 4.0, 0.05, 2,
+                "strength": ParamSpec("Fire Strength", "×", 0.0, 100.0, 0.1, 4.0, 0.05, 2,
                                       help="How strongly the fire burns: more is taller. Nothing changes where nothing burns"),
                 "turbulence": ParamSpec("Turbulence", "×", 0.0, 100.0, 0.0, 4.0, 0.05, 2,
                                         help="Flicker and break-up; less makes a calmer, taller flame"),
                 "speed": replace(P.SPECS["gas_domain"]["time_scale"], label="Speed"),
                 "wind": P.SPECS["gas_domain"]["wind"],
-                "brightness": ParamSpec("Flame brightness", "×", 0.0, 1000.0, 0.0, 4.0, 0.05, 2,
+                "brightness": ParamSpec("Flame Brightness", "×", 0.0, 1000.0, 0.0, 4.0, 0.05, 2,
                                         help="How brightly the fire glows; it moves the same"),
                 "flame_tint": P.SPECS["gas_domain"]["flame_tint"],
                 "smoke_color": P.SPECS["gas_domain"]["smoke_color"]}
@@ -731,7 +731,7 @@ _PYRO_AIM = {"aim": ParamSpec("Direction", "", -1000.0, 1000.0, -1.0, 1.0, 0.1, 
                               help="Which way Blast blows and trails fly: 1, 0, 0 along X. All 0 is straight up"),
              "blast": ParamSpec("Blast", "m/s", 0.0, 500.0, 0.0, 60.0, 0.5, 1,
                                 help="Blows the effect in its direction this fast, as an explosion comes out of a doorway"),
-             "blast_spread": ParamSpec("Blast spread", "°", 0.0, 85.0, 0.0, 60.0, 1.0, 1, help="How far the blast fans out to each side"),
+             "blast_spread": ParamSpec("Blast Spread", "°", 0.0, 85.0, 0.0, 60.0, 1.0, 1, help="How far the blast fans out to each side"),
              "trails": ParamSpec("Trails", "", 0, 500, 0, 60, 1, 0, integer=True,
                                  help="How many burning lumps fly out and draw smoke behind them")}
 _PYRO_AIM_OFF = {"aim": (0.0, 0.0, 0.0), "blast": 0.0, "blast_spread": 25.0, "trails": 0}

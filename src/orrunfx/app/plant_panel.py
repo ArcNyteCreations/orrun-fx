@@ -10,11 +10,11 @@ import json
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QHBoxLayout, QLabel, QLineEdit, QPushButton, QToolButton, QVBoxLayout, QWidget
 
 from ..core.plant_nodes import PART_LABEL, SETTINGS, read_setting
 from ..plants.presets import preset
-from .widgets import PropPanel, pick_colour
+from .widgets import ChoiceBox, PropPanel, pick_colour
 
 NONE = "Every setting of this plant. A dot marks what you changed."
 
@@ -47,10 +47,8 @@ class Row(QWidget):
             self.boxes.append(b)
         elif isinstance(base, str):
             if s.choices:
-                b = QComboBox()
-                b.addItems(s.choices)
-                b.setCurrentText(str(v))
-                b.textActivated.connect(self.put)
+                b = ChoiceBox(s.choices, v)
+                b.activated.connect(lambda _i, b=b: self.put(b.key()))
             else:
                 b = QLineEdit(str(v))
                 b.editingFinished.connect(lambda b=b: b.isModified() and self.put(b.text()))

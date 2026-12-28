@@ -62,7 +62,7 @@ def facing(pts: Geometry, front: str) -> np.ndarray:
     return M
 
 
-@geo_node("instance_make", "Make a Copy", options={"move": (vec3("Move", unit="m").spec, (0.0, 0.0, 0.0))}, geos=(_THINGS,), wanted=False,
+@geo_node("instance_make", "Geometry to Instance", options={"move": (vec3("Translation", unit="m").spec, (0.0, 0.0, 0.0))}, geos=(_THINGS,), wanted=False,
           copies=True, summary="Each input as one light copy")  # fmt: skip
 def _make(G, S, p, ctx):
     """Turns each geometry into one copy that can be moved, turned and copied again at no cost, however heavy it is."""
@@ -70,18 +70,18 @@ def _make(G, S, p, ctx):
     return I.make(Geometry.from_points(np.broadcast_to(p["move"], (len(things), 3))), things, np.arange(len(things)), np.eye(3))
 
 
-@geo_node("instance_on_points", "Copies on Points", {
-    "where": _WHERE, "pick": VN.whole("Which thing", -1, lo=-1, help="Which of the things goes on a point, from 0; -1 uses them in turn"),
-    "rotation": turn("Turn"), "scale": vec3("Scale", (1.0, 1.0, 1.0), soft=(0.0, 4.0))},
-          {"together": (yes("All together", False, help="Every point gets all the things, not one of them").spec, False),
-           "random_turn": (VN.num("Random turn", 0.0, 0.0, 360.0, (0.0, 360.0), 1.0, 1, "°", help="Each copy turns about its own upright by a "
+@geo_node("instance_on_points", "Instance on Points", {
+    "where": _WHERE, "pick": VN.whole("Instance Index", -1, lo=-1, help="Which of the things goes on a point, from 0; -1 uses them in turn"),
+    "rotation": turn("Rotation"), "scale": vec3("Scale", (1.0, 1.0, 1.0), soft=(0.0, 4.0))},
+          {"together": (yes("Whole Geometry", False, help="Every point gets all the things, not one of them").spec, False),
+           "random_turn": (VN.num("Random Rotation", 0.0, 0.0, 360.0, (0.0, 360.0), 1.0, 1, "°", help="Each copy turns about its own upright by a "
                                   "random angle up to this: 360 for any way round").spec, 0.0),
-           "random_size": (VN.num("Random size", 0.0, 0.0, 1.0, help="Each copy is smaller or larger by a random share up to this: 0.5 gives "
+           "random_size": (VN.num("Random Scale", 0.0, 0.0, 1.0, help="Each copy is smaller or larger by a random share up to this: 0.5 gives "
                                   "half size to one and a half").spec, 0.0),
-           "seed": (VN.whole("Random seed", 0, 0, help="Another number, another arrangement of the random turns and sizes").spec, 0),
-           "point_size": (yes("Size from the points", False, help="Also scale each copy by its point's pscale, as set by Attribute "
+           "seed": (VN.whole("Seed", 0, 0, help="Another number, another arrangement of the random turns and sizes").spec, 0),
+           "point_size": (yes("Use Point Radius", False, help="Also scale each copy by its point's pscale, as set by Attribute "
                               "Randomize").spec, False),
-           "face": (VN.choice("Faces its motion", ("off", *_FRONTS), help="The side of the thing that points the way its point moves (a flock's "
+           "face": (VN.choice("Align to Velocity", ("off", *_FRONTS), help="The side of the thing that points the way its point moves (a flock's "
                               "copies also lean as their boids do). Turn comes on top"), "off")},
           geos=(Socket("points", "geometry"), _THINGS), summary="A light copy on each point[, all things together{?together}]")  # fmt: skip
 def _on_points(G, S, p, ctx):
@@ -122,9 +122,9 @@ def _changed(g: Geometry, ctx, where, label: str, change) -> Geometry:
     return I.place(g, change(here, I.matrices(g)), here.mask(where))
 
 
-@geo_node("instance_transform", "Move Copies", {"where": _WHERE, "move": vec3("Move", unit="m"), "rotation": turn("Turn"),
+@geo_node("instance_transform", "Transform Instances", {"where": _WHERE, "move": vec3("Translation", unit="m"), "rotation": turn("Rotation"),
                                                "scale": vec3("Scale", (1.0, 1.0, 1.0), soft=(0.0, 4.0)), "pivot": vec3("Pivot", unit="m")},
-          {"space": (VN.choice("Along", ("own", "scene"), help="own: along the copy's own axes and about its own middle; scene: the scene's"), "own")},
+          {"space": (VN.choice("Transform Space", ("own", "scene"), help="own: along the copy's own axes and about its own middle; scene: the scene's"), "own")},
           copies=True, summary="Moved {move:pos}, turned {rotation:pos}, scaled {scale}, along {space} axes")  # fmt: skip
 def _transform(G, S, p, ctx):
     """Scales, turns and moves every copy by its own values: random sizes, turning wheels, a wave through a crowd."""
@@ -139,13 +139,13 @@ def _transform(G, S, p, ctx):
     return _changed(G["geometry"], ctx, S["where"], "Move Copies", change)
 
 
-@geo_node("instance_set_transform", "Place Copies", {"where": _WHERE, "matrix": VN.matrix()}, copies=True, summary="Each copy where a matrix says")
+@geo_node("instance_set_transform", "Set Instance Transform", {"where": _WHERE, "matrix": VN.matrix()}, copies=True, summary="Each copy where a matrix says")
 def _set_transform(G, S, p, ctx):
     """Puts every copy exactly where a matrix says, whatever it was before."""
     return _changed(G["geometry"], ctx, S["where"], "Place Copies", lambda here, M: here.read(S["matrix"])[0].astype(float))
 
 
-@geo_node("instance_to_points", "Copies to Points", {"where": _WHERE, "size": VN.num("Size", 0.05, 0.0, unit="m", help="How big each point is drawn")},
+@geo_node("instance_to_points", "Instances to Points", {"where": _WHERE, "size": VN.num("Size", 0.05, 0.0, unit="m", help="How big each point is drawn")},
           copies=True, summary="A point where each copy is")  # fmt: skip
 def _to_points(G, S, p, ctx):
     """Leaves a plain point where each copy was, with the copy's attributes."""
@@ -158,8 +158,8 @@ def _to_points(G, S, p, ctx):
     return I.without_copies(g, keep)
 
 
-@geo_node("instance_realize", "Make Copies Real", {"where": _WHERE},
-          {"levels": (VN.whole("Levels", 0, 0, I.MAX_DEPTH, (0, 8), help="How many levels of copies of copies become real; 0 for all").spec, 0)},
+@geo_node("instance_realize", "Realize Instances", {"where": _WHERE},
+          {"levels": (VN.whole("Depth", 0, 0, I.MAX_DEPTH, (0, 8), help="How many levels of copies of copies become real; 0 for all").spec, 0)},
           copies=True, summary="Copies as real geometry[, {levels} levels deep{?levels}]")  # fmt: skip
 def _realize(G, S, p, ctx):
     """Turns copies into real points and faces that can be edited one by one. Nodes that need it do this by themselves."""
@@ -168,8 +168,8 @@ def _realize(G, S, p, ctx):
     return I.realize(g, m, int(p["levels"]) or I.MAX_DEPTH) if m is not None or p["levels"] else I.real(g)
 
 
-@geo_node("instance_split", "Split into Copies", {"where": _WHERE, "group": VN.whole("Group", 0, help="Elements with the same number go together")},
-          {"on": (VN.choice("Split", ("prim", "point"), help="prim: faces and curves; point: loose points"), "prim")},
+@geo_node("instance_split", "Split to Instances", {"where": _WHERE, "group": VN.whole("Group", 0, help="Elements with the same number go together")},
+          {"on": (VN.choice("Domain", ("prim", "point"), help="prim: faces and curves; point: loose points"), "prim")},
           outs=(GEO, Socket("group", "value")), summary="A copy for each group of {on}s")  # fmt: skip
 def _split(G, S, p, ctx):
     """Takes geometry apart into copies, one for each group number. The number stays on the copy as split_group."""
@@ -200,7 +200,7 @@ def _box(k: int, local: bool):
     return V.host(3, lambda here: I.bounds(here.g, local)[k], "vector")
 
 
-@value_node("instance_info", "Copy Info", outs=("matrix", "position", "rotation", "scale", "thing", "low", "high", "own_low", "own_high"),
+@value_node("instance_info", "Instance Info", outs=("matrix", "position", "rotation", "scale", "thing", "low", "high", "own_low", "own_high"),
             summary="Where each copy is, and how big")  # fmt: skip
 def _info(S, p, ctx):
     """Where each copy sits, how it is turned and scaled, which thing it is a copy of, and the box round it: in the scene (low,

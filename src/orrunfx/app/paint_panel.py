@@ -44,7 +44,7 @@ from .widgets import pick_colour
 RADIUS = ParamSpec("Radius", "px", 2, 600, 2, 200, 1, 0)
 UNIT = ParamSpec("Value", "", 0, 1, 0, 1, 0.01, 2)
 HEIGHT = ParamSpec("Height", "mm", -20, 20, -2, 2, 0.05, 2)
-GLOW = ParamSpec("Glow", "", 0, 1000, 0, 50, 0.5, 1)
+GLOW = ParamSpec("Emission", "", 0, 1000, 0, 50, 0.5, 1)
 OPACITY = ParamSpec("Opacity", "", 0, 1, 0, 1, 0.01, 2)
 STEADY = ParamSpec("Steady", "px", 0, 200, 0, 60, 1, 0)
 COPIES = ParamSpec("Copies", "", 1, 64, 1, 16, 1, 0)

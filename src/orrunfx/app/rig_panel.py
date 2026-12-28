@@ -21,8 +21,8 @@ from .theme import TOKENS
 MAX_ROWS = 10
 ANGLE = ParamSpec("Angle", "°", -100000, 100000, -180, 180, 1.0, 1)
 LENGTH = ParamSpec("Length", "mm", -100000, 100000, -500, 500, 1.0, 1)
-LIMIT_FORCE = ParamSpec("Motor limit", "kN", 0, 1e7, 0, 500, 1.0, 1)
-BREAK_FORCE = ParamSpec("Break force", "kN", 0, 1e7, 0, 500, 1.0, 1)
+LIMIT_FORCE = ParamSpec("Motor Limit", "kN", 0, 1e7, 0, 500, 1.0, 1)
+BREAK_FORCE = ParamSpec("Break Force", "kN", 0, 1e7, 0, 500, 1.0, 1)
 STIFFNESS = ParamSpec("Stiffness", "kN/m", 0, 1e7, 0, 500, 1.0, 2)
 DAMPING = ParamSpec("Damping", "N s/m", 0, 1e8, 0, 5000, 10.0, 1)
 PRELOAD = ParamSpec("Preload", "N", -1e8, 1e8, -5000, 5000, 10.0, 1)

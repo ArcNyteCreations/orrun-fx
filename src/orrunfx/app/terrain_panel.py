@@ -492,9 +492,9 @@ class TerrainBuildPanel(QWidget):
             v = n["params"].get(p, G.type_for(n).defaults[p])
             if isinstance(w, Row):
                 w.show(float(v))
-            elif isinstance(w, QComboBox):
+            elif isinstance(w, ChoiceBox):
                 with QSignalBlocker(w):
-                    w.setCurrentText(str(v))
+                    w.put(v)
             else:
                 with QSignalBlocker(w):
                     w.setChecked(bool(v))
@@ -529,11 +529,8 @@ class TerrainBuildPanel(QWidget):
             spec = kind.params[p]
             v = n["params"].get(p, kind.defaults[p])
             if spec.choices:
-                c = QComboBox()
-                c.addItems(list(spec.choices))
-                c.setCurrentText(str(v))
-                c.setToolTip(spec.help)
-                c.activated.connect(lambda _i, c=c, p=p: self.set_param(node, p, c.currentText()))
+                c = ChoiceBox(spec.choices, v, spec.help)
+                c.activated.connect(lambda _i, c=c, p=p: self.set_param(node, p, c.key()))
                 g.addWidget(QLabel(spec.label), i, 0)
                 g.addWidget(c, i, 1, 1, 2)
                 self.rows[node, p] = c

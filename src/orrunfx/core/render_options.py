@@ -29,7 +29,7 @@ DISPLAYS = ("sRGB", "Display P3")
 @dataclass(frozen=True)
 class Option:
     """One setting. ``group``: the box it sits in. ``blender``: Blender's name where the label's differs or says less.
-    ``names``: what a list shows for its choices (default: :func:`title`). ``off``: shown in place of the lowest number."""
+    ``names``: what a list shows for its choices (default: :func:`params.choice_name`). ``off``: shown in place of the lowest number."""
 
     group: str
     spec: ParamSpec
@@ -38,15 +38,6 @@ class Option:
     names: tuple[str, ...] = ()
     off: str = ""
     needs: str = ""  # the switch that must be on for this one to matter: gray while it is off
-
-
-SMALL = {"and", "of", "to", "by", "the", "in", "on", "a", "for"}
-
-
-def title(word: str) -> str:
-    """A choice as a list shows it, in title case as Blender writes them: blackman_harris is Blackman Harris."""
-    parts = word.replace("_", " ").split()
-    return " ".join(w if any(c.isupper() for c in w) or (i and w in SMALL) else w[:1].upper() + w[1:] for i, w in enumerate(parts))
 
 
 def whole(label, lo, hi, soft, help="") -> ParamSpec:

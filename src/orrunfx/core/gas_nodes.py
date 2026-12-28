@@ -255,7 +255,7 @@ def _place(label: str, help: str) -> ParamSpec:
             help="The box the gas may fill (only voxels holding gas cost memory)",
         ),
         "voxel": ParamSpec(
-            "Voxel size",
+            "Voxel Size",
             "m",
             0.001,
             10.0,
@@ -342,13 +342,13 @@ def _gas_volume(ctx, inputs, p):
         ),
         "density": ParamSpec("Density", "", 0.0, 1.0e6, 0.0, 10.0, 0.1, 3, help="Smoke put in"),
         "temperature": ParamSpec(
-            "Heat", "K", -1.0e5, 1.0e5, 0.0, 2000.0, 10.0, 1, help="Temperature above the air put in: hot gas rises"
+            "Temperature", "K", -1.0e5, 1.0e5, 0.0, 2000.0, 10.0, 1, help="Temperature above the air put in: hot gas rises"
         ),
         "mode": ParamSpec(
             "Mode", choices=("max", "add"), help="max: raise the gas to these values; add: add them every second"
         ),
         "velocity": ParamSpec(
-            "Push",
+            "Initial Velocity",
             "m/s",
             -1000.0,
             1000.0,
@@ -362,7 +362,7 @@ def _gas_volume(ctx, inputs, p):
         "noise": ParamSpec(
             "Noise", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2, help="Breaks the emission up with moving noise (0: even)"
         ),
-        "noise_size": ParamSpec("Noise size", "m", 0.001, 100.0, 0.02, 2.0, 0.01, 3, help="Size of the blobs"),
+        "noise_size": ParamSpec("Noise Size", "m", 0.001, 100.0, 0.02, 2.0, 0.01, 3, help="Size of the blobs"),
         "seed": ParamSpec("Seed", "", 0, 1_000_000, 0, 100, 1, 0, integer=True, help="Another noise pattern"),
     },
     defaults={
@@ -486,7 +486,7 @@ def _emit_points(
             "Sharp", toggle=True, help="Second-order (MacCormack) carrying: keeps detail; off is softer and cheaper"
         ),
         "keep_mass": ParamSpec(
-            "Keep mass",
+            "Conserve Mass",
             toggle=True,
             help="Carry the channels so what leaves one voxel enters the next (no smoke "
             "lost or made); off carries them sharper but mass drifts",
@@ -532,7 +532,7 @@ def _gas_advect(ctx, inputs, p):
             help="How strongly heat rises (1 = physical: ideal gas against the air)",
         ),
         "weight": ParamSpec(
-            "Smoke weight",
+            "Smoke Weight",
             "",
             -100.0,
             100.0,
@@ -543,7 +543,7 @@ def _gas_advect(ctx, inputs, p):
             help="How strongly density sinks (0: smoke weighs nothing)",
         ),
         "ambient": ParamSpec(
-            "Air temperature", "K", 1.0, 5000.0, 200.0, 400.0, 1.0, 1, help="Temperature of the air round the gas"
+            "Air Temperature", "K", 1.0, 5000.0, 200.0, 400.0, 1.0, 1, help="Temperature of the air round the gas"
         ),
         "gravity": ParamSpec(
             "Gravity", "m/s²", -100.0, 100.0, -20.0, 20.0, 0.1, 2, vector=True, help="Down for buoyancy"
@@ -586,7 +586,7 @@ def _gas_buoyancy(ctx, inputs, p):
             help="How much of the small swirls the grid smooths away is put back",
         ),
         "everywhere": ParamSpec(
-            "In clear air too", toggle=True, help="Off: only where there is smoke or heat, so clear air stays calm"
+            "Everywhere", toggle=True, help="Off: only where there is smoke or heat, so clear air stays calm"
         ),
     },
     defaults={"strength": 0.3, "everywhere": False},
@@ -692,7 +692,7 @@ def _gas_diffuse(ctx, inputs, p):
             help="How exactly the flow is made incompressible (relative)",
         ),
         "iterations": ParamSpec(
-            "Most passes",
+            "Max Iterations",
             "",
             1,
             10000,

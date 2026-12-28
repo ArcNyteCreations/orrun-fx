@@ -167,23 +167,23 @@ def _names(label: str, help: str) -> ParamSpec:  # noqa: A002
 
 _SETTINGS: dict[str, tuple[ParamSpec, object]] = {
     # the rules
-    "separate": (_strength("Separate", "Keep out of each other's personal space"), 1.5),
-    "match": (_strength("Match direction", "Fly the way the neighbours fly"), 1.0),
-    "together": (_strength("Stay together", "Head for the middle of the flock round it"), 0.5),
-    "path": (_strength("Follow path", "Go along the curve wired into path, the way it is drawn"), 1.5),
-    "path_width": (_num("Path width", 0.0, 1e5, (0.0, 20.0), 0.1, "m", help="How far from the path they may stray before they turn back to it"), 1.0),
+    "separate": (_strength("Separation", "Keep out of each other's personal space"), 1.5),
+    "match": (_strength("Alignment", "Fly the way the neighbours fly"), 1.0),
+    "together": (_strength("Cohesion", "Head for the middle of the flock round it"), 0.5),
+    "path": (_strength("Follow Path", "Go along the curve wired into path, the way it is drawn"), 1.5),
+    "path_width": (_num("Path Width", 0.0, 1e5, (0.0, 20.0), 0.1, "m", help="How far from the path they may stray before they turn back to it"), 1.0),
     "goal": (_strength("Goal", "Head for what is wired into goal"), 1.0),
-    "goal_predict": (_yes("Predict goal", "Head for where the goal will be, not where it is"), False),
+    "goal_predict": (_yes("Predict", "Head for where the goal will be, not where it is"), False),
     "avoid": (_strength("Avoid", "Flee from what is wired into avoid"), 2.0),
-    "avoid_predict": (_yes("Predict danger", "Flee from where the danger will be, not where it is"), False),
-    "fear_distance": (_num("Fear distance", 0.001, 1e5, (0.1, 20.0), 0.1, "m", help="The danger is 1 at the thing itself and 0 this far from it"), 3.0),
+    "avoid_predict": (_yes("Predict Danger", "Flee from where the danger will be, not where it is"), False),
+    "fear_distance": (_num("Fear Distance", 0.001, 1e5, (0.1, 20.0), 0.1, "m", help="The danger is 1 at the thing itself and 0 this far from it"), 3.0),
     "fear": (_num("Fear Factor", 0.0, 1.0, (0.0, 1.0), help="They flee when the danger is above this: 0 at once, 0.9 only just before it"), 0.0),
     "collision": (_strength("Avoid Collision", "Steer round what is in the way"), 2.0),
     "avoid_boids": (_yes("Boids", "Avoid Collision looks out for other boids"), True),
     "avoid_things": (_yes("Deflectors", "The shapes wired into collider and the ground stop them, and Avoid Collision steers round them; off, they fly through"), True),
     "look_ahead": (_num("Look Ahead", 0.0, 100.0, (0.0, 5.0), 0.1, "s", help="How long before a hit they start to turn"), 1.0),
     "leader": (_strength("Follow Leader", "Follow what is wired into leader, or else the first of the boids"), 0.0),
-    "leader_distance": (_num("Leader distance", 0.0, 1e5, (0.0, 10.0), 0.1, "m", help="How far behind the leader they follow"), 1.0),
+    "leader_distance": (_num("Leader Distance", 0.0, 1e5, (0.0, 10.0), 0.1, "m", help="How far behind the leader they follow"), 1.0),
     "leader_line": (_yes("Line", "Each follows the one before it"), False),
     "leader_queue": (ParamSpec("Queue Size", "", 0, 1_000_000, 0, 100, 1, 0, integer=True,
                                help="How many boids follow one leader; then the next is a leader (0: one leader for all). With a leader wired in it counts with Line only: a line for each queue"), 0),
@@ -193,9 +193,9 @@ _SETTINGS: dict[str, tuple[ParamSpec, object]] = {
     "level": (_num("Level", 0.0, 1.0, (0.0, 1.0), help="How much they prefer to fly level"), 0.2),
     "fight": (_strength("Fight", "Attack or flee, where a Boids Fight node comes before this one"), 3.0),
     # what each one sees
-    "neighbours": (ParamSpec("Neighbours", "", 1, 64, 1, 20, 1, 0, integer=True, help="How many of the nearest it matches direction with and keeps apart from; starlings watch six or seven"), 7),
+    "neighbours": (ParamSpec("Neighbors", "", 1, 64, 1, 20, 1, 0, integer=True, help="How many of the nearest it matches direction with and keeps apart from; starlings watch six or seven"), 7),
     "sight": (_num("Sight", 0.001, 1e5, (0.1, 20.0), 0.1, "m", help="How far it sees others: groups nearer than this join up"), 5.0),
-    "view": (_num("View angle", 0.0, 360.0, (0.0, 360.0), 5.0, "°", 0, help="How far round it sees those it matches direction with; Stay together goes by all within Sight"), 300.0),
+    "view": (_num("View Angle", 0.0, 360.0, (0.0, 360.0), 5.0, "°", 0, help="How far round it sees those it matches direction with; Stay together goes by all within Sight"), 300.0),
     # in the air
     "use_flight": (_yes("Allow Flight", "They can move in the air"), True),
     "use_land": (_yes("Allow Land", "They can move on the ground and on the shapes wired into collider"), False),
@@ -214,7 +214,7 @@ _SETTINGS: dict[str, tuple[ParamSpec, object]] = {
     "land_personal_space": (_num("Land Personal Space", 0.0, 1e5, (0.0, 5.0), 0.01, "m", 3, help="How far apart they want to be on land"), 0.5),
     "land_stick_force": (_num("Land Stick Force", 0.0, 1e5, (0.0, 50.0), 0.1, "m/s²", help="A push has to be this strong to move one that stands on land"), 0.0),
     "ground": (_yes("Ground", "The flat ground counts as something to stand on and not to fly through"), True),
-    "ground_height": (_num("Ground height", -1e5, 1e5, (-5.0, 5.0), 0.01, "m", 3, help="Where the flat ground is (z)"), 0.0),
+    "ground_height": (_num("Ground Height", -1e5, 1e5, (-5.0, 5.0), 0.01, "m", 3, help="Where the flat ground is (z)"), 0.0),
     # how they are turned
     "bank": (_num("Banking", 0.0, 2.0, (0.0, 2.0), help="How much they lean into turns; 1 is what a real bird needs"), 1.0),
     "pitch": (_num("Pitch", 0.0, 2.0, (0.0, 2.0), help="How much they tip up and down with their flight"), 1.0),
@@ -223,9 +223,9 @@ _SETTINGS: dict[str, tuple[ParamSpec, object]] = {
     "evaluation": (ParamSpec("Rule Evaluation", choices=("average", "fuzzy", "random"),
                              help="average: all rules by their strength; fuzzy: the first in Rule order that wants a change; random: each boid has a rule of its own"), "average"),
     "fuzziness": (_num("Rule Fuzziness", 0.0, 1.0, (0.0, 1.0), help="For fuzzy: how large a change has to be, as a share of the speed"), 0.5),
-    "order": (_names("Rule order", "For fuzzy, the most important first: " + ", ".join(RULES) + ". What is left out comes last"), " ".join(RULES)),
-    "only_air": (_names("Only in the air", "Rules that hold only while flying, by the names in Rule order"), ""),
-    "only_land": (_names("Only on land", "Rules that hold only on land, by the names in Rule order"), ""),
+    "order": (_names("Rule Order", "For fuzzy, the most important first: " + ", ".join(RULES) + ". What is left out comes last"), " ".join(RULES)),
+    "only_air": (_names("Air Only", "Rules that hold only while flying, by the names in Rule order"), ""),
+    "only_land": (_names("Land Only", "Rules that hold only on land, by the names in Rule order"), ""),
     "seed": (ParamSpec("Seed", "", 0, 1_000_000, 0, 100, 1, 0, integer=True, help="Another way to wander"), 0),
     "group": (PN._GROUP, ""),
 }  # fmt: skip
@@ -769,7 +769,7 @@ class Flock:
         return head, _unit(self.up + (_unit(up) - self.up) * soft, UP)
 
 
-@node("flock", "Flock (Boids)", "particles", "geometry",
+@node("flock", "Boids", "particles", "geometry",
       inputs=[PN.GEO_IN, Socket("path", "geometry"), Socket("goal", "geometry"), Socket("avoid", "geometry"), Socket("collider", "geometry"),
               Socket("leader", "geometry")],
       outputs=[PN.GEO_OUT], params={k: s for k, (s, _d) in _SETTINGS.items()}, defaults={k: d for k, (_s, d) in _SETTINGS.items()},
@@ -810,7 +810,7 @@ _BATTLE: dict[str, tuple[ParamSpec, object]] = {
     "range": (_num("Range", 0.0, 1e5, (0.0, 10.0), 0.1, "m", help="How near an enemy has to be to be hit"), 1.0),
     "distance": (_num("Fight Distance", 0.0, 1e5, (0.0, 100.0), 0.1, "m", help="They attack enemies at most this far away"), 20.0),
     "flee_distance": (_num("Flee Distance", 0.0, 1e5, (0.0, 100.0), 0.1, "m", help="They flee until they are this far away"), 20.0),
-    "remove": (_yes("Remove the dead", "Take away those with no health left; off: they are in the group dead, and stop fighting"), True),
+    "remove": (_yes("Remove Dead", "Take away those with no health left; off: they are in the group dead, and stop fighting"), True),
     "seed": (ParamSpec("Seed", "", 0, 1_000_000, 0, 100, 1, 0, integer=True, help="Another course of the fight"), 0),
     "group": (PN._GROUP, ""),
 }  # fmt: skip

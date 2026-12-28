@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core.params import choice_name
 from .icons import icon, pixmap
 
 
@@ -100,6 +101,23 @@ class Area(QFrame):
         self.body_layout = lay
         if body is not None:
             lay.addWidget(body, 1)
+
+
+class ChoiceBox(QComboBox):
+    """A pick from a list: it shows each choice in title case (core/params.py ``choice_name``) and hands back its key."""
+
+    def __init__(self, options, now="", tip: str = ""):
+        super().__init__()
+        for o in options:
+            self.addItem(choice_name(str(o)), str(o))
+        self.setToolTip(tip)
+        self.put(now)
+
+    def key(self) -> str:
+        return str(self.currentData())
+
+    def put(self, key) -> None:
+        self.setCurrentIndex(self.findData(str(key)))
 
 
 class PropPanel(QFrame):

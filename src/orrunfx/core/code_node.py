@@ -78,7 +78,7 @@ def _any(k: str, d: float) -> In:
     return replace(num(k.upper(), d, soft=(-10.0, 10.0), help=f"The code reads it as ${k}"), kind="any")
 
 
-@value_node("value_code", "Code", {k: _any(k, d) for k, d in
+@value_node("value_code", "Expression", {k: _any(k, d) for k, d in
                                    (("a", 5.0), ("b", 0.0), ("c", 0.0), ("d", 0.0))},
             {"code": (ParamSpec("Code", text=True, max_len=PP.MAX_TEXT, help="Sets out, and out2 and out3 if you like. One statement a line. @P, @N, @Cd, "
                                 "@uv or any attribute; $a to $d are the inputs. Functions: noise, fbm, curl, rand, mix, fit, smoothstep, length, rotate…"),

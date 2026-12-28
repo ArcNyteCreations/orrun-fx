@@ -31,26 +31,26 @@ def _number(label, unit="", lo=0.0, hi=1e6, soft=(0.0, 1.0), step=0.01, dec=3, h
     return ParamSpec(label, unit, lo, hi, soft[0], soft[1], step, dec, help=help)
 
 
-_STEADY = ParamSpec("Same at any exposure", toggle=True, help="The picture shows the colours you picked in sunshine and at night; off, the scene's exposure changes them")
+_STEADY = ParamSpec("Ignore Exposure", toggle=True, help="The picture shows the colours you picked in sunshine and at night; off, the scene's exposure changes them")
 
 
 # -- two-tone shading -----------------------------------------------------------------------------------------------------------
 @look_node("look_cel", "Cel Shading", {
-    "colour": colour("Lit colour", (0.9, 0.7, 0.6)), "shade": colour("Shadow colour", (0.55, 0.32, 0.38), "Its own colour, not a darker lit one: that is what keeps drawn skin alive"),
-    "deep": colour("Deep shadow", (0.35, 0.2, 0.3)),
-    "edge": _unit("Shadow edge", 0.5, "Where light turns to shadow: 0.5 is where the surface stands side on to the light, less leaves more of it lit"),
-    "soft": num("Edge softness", 0.01, 0.0, 1.0, (0.0, 0.2), help="0 is a cut, as with ink"),
-    "bias": num("Edge shift", 0.0, -1.0, 1.0, (-0.5, 0.5), help="Moves the edge place by place: wire a painted mask in, -1 is always in shadow, 1 always lit"),
-    "deep_edge": _unit("Deep edge", 0.0, "Where shadow turns to deep shadow; 0 leaves deep shadow out"),
+    "colour": colour("Lit Color", (0.9, 0.7, 0.6)), "shade": colour("Shadow Color", (0.55, 0.32, 0.38), "Its own colour, not a darker lit one: that is what keeps drawn skin alive"),
+    "deep": colour("Deep Shadow", (0.35, 0.2, 0.3)),
+    "edge": _unit("Shadow Threshold", 0.5, "Where light turns to shadow: 0.5 is where the surface stands side on to the light, less leaves more of it lit"),
+    "soft": num("Edge Softness", 0.01, 0.0, 1.0, (0.0, 0.2), help="0 is a cut, as with ink"),
+    "bias": num("Shadow Offset", 0.0, -1.0, 1.0, (-0.5, 0.5), help="Moves the edge place by place: wire a painted mask in, -1 is always in shadow, 1 always lit"),
+    "deep_edge": _unit("Deep Shadow Threshold", 0.0, "Where shadow turns to deep shadow; 0 leaves deep shadow out"),
     "normal": _normal(),
-    "cast": _unit("Cast shadows", 1.0, "How much of the shadows other things throw is drawn"),
-    "shine": colour("Shine colour", (1.0, 1.0, 1.0)), "shine_size": _unit("Shine size", 0.0, "0 leaves the shine out"),
-    "rim": colour("Rim colour", (1.0, 1.0, 1.0)), "rim_width": _unit("Rim light", 0.0, "A bright band along the edge; 0 leaves it out"),
-    "lamp": whole("Lamp", 0, 0, 1000, (0, 10), "The light it is drawn for: 0 is the scene's first lamp"),
+    "cast": _unit("Cast Shadows", 1.0, "How much of the shadows other things throw is drawn"),
+    "shine": colour("Specular Color", (1.0, 1.0, 1.0)), "shine_size": _unit("Specular Size", 0.0, "0 leaves the shine out"),
+    "rim": colour("Rim Color", (1.0, 1.0, 1.0)), "rim_width": _unit("Rim Width", 0.0, "A bright band along the edge; 0 leaves it out"),
+    "lamp": whole("Light", 0, 0, 1000, (0, 10), "The light it is drawn for: 0 is the scene's first lamp"),
     "direction": free("vector"),
-    "middle": num("Middle light", 0.5, 1e-6, soft=(0.05, 5.0), help="How bright counts as half lit, when all lamps count together")},
-    {"light": (choice("Light from", ("one lamp", "a direction", "all lamps"), "One lamp keeps the shape of the shadow steady; a direction is this character's own light"), "one lamp"),
-     "way": (ParamSpec("Direction", "", -1.0, 1.0, -1.0, 1.0, 0.01, 3, vector=True, help="Towards the light"), (0.4, -0.6, 0.7)),
+    "middle": num("Midtone Light", 0.5, 1e-6, soft=(0.05, 5.0), help="How bright counts as half lit, when all lamps count together")},
+    {"light": (choice("Light Source", ("one lamp", "a direction", "all lamps"), "One lamp keeps the shape of the shadow steady; a direction is this character's own light"), "one lamp"),
+     "way": (ParamSpec("Light Direction", "", -1.0, 1.0, -1.0, 1.0, 0.01, 3, vector=True, help="Towards the light"), (0.4, -0.6, 0.7)),
      "strength": (_number("Strength", soft=(0.0, 2.0), help="Times the colours"), 1.0),
      "steady": (_STEADY, True)}, summary="Two tones, edge at {edge}")  # fmt: skip
 def _cel(I, S, p, ctx):
@@ -104,13 +104,13 @@ def _cel(I, S, p, ctx):
 TOGETHER = ("each object", "each look", "same number")
 
 
-@look_node("look_lines", "Drawn Lines", {}, {
-    "colour": (_rgb("Colour"), (0.05, 0.02, 0.03)),
+@look_node("look_lines", "Outlines", {}, {
+    "colour": (_rgb("Color"), (0.05, 0.02, 0.03)),
     "width": (_number("Width", "px", hi=200.0, soft=(0.0, 8.0), step=0.1, dec=2, help="At a picture 1080 lines high; other sizes scale with it"), 2.5),
-    "outline": (ParamSpec("Round the outside", toggle=True, help="Where it ends against other things"), True),
-    "inner": (_number("Folds deeper than", "m", soft=(0.0, 0.5), help="Where one part stands this far in front of another, as an arm over a body; 0 draws none"), 0.05),
-    "crease": (_number("Edges sharper than", "°", hi=180.0, soft=(0.0, 180.0), step=1.0, dec=1, help="The angle between two faces that draws a line; 180 draws none"), 60.0),
-    "together": (choice("Draws round", TOGETHER, "What counts as one thing: lines are drawn where it ends"), "each object"),
+    "outline": (ParamSpec("Outline", toggle=True, help="Where it ends against other things"), True),
+    "inner": (_number("Min Depth Difference", "m", soft=(0.0, 0.5), help="Where one part stands this far in front of another, as an arm over a body; 0 draws none"), 0.05),
+    "crease": (_number("Crease Angle", "°", hi=180.0, soft=(0.0, 180.0), step=1.0, dec=1, help="The angle between two faces that draws a line; 180 draws none"), 60.0),
+    "together": (choice("Outline By", TOGETHER, "What counts as one thing: lines are drawn where it ends"), "each object"),
     "number": (ParamSpec("Number", "", 0, 100_000, 0, 20, 1, 0, integer=True, help="For Same Number: everything with it counts as one thing"), 0),
     "steady": (_STEADY, True)},
     shaders=("shader",), summary="{width} px[, round {together}|together]")  # fmt: skip
@@ -123,17 +123,17 @@ def _lines(I, S, p, ctx):
 
 
 # -- which rays see it ---------------------------------------------------------------------------------------------------------------
-_RAYS = {"ray_camera": ("Camera", "Seen straight by the camera"), "ray_diffuse": ("Matt surfaces", "Its colour and light on the matt things round it"),
-         "ray_glossy": ("Shiny surfaces", "Seen in mirrors and shine"), "ray_transmission": ("Glass", "Seen through glass"),
-         "ray_volume": ("Smoke and fog", "Lights the smoke and fog round it"), "ray_shadow": ("Shadows", "Throws a shadow")}
+_RAYS = {"ray_camera": ("Camera", "Seen straight by the camera"), "ray_diffuse": ("Diffuse", "Its colour and light on the matt things round it"),
+         "ray_glossy": ("Glossy", "Seen in mirrors and shine"), "ray_transmission": ("Transmission", "Seen through glass"),
+         "ray_volume": ("Volume Scatter", "Lights the smoke and fog round it"), "ray_shadow": ("Shadow", "Throws a shadow")}
 
 
-@look_node("look_seen", "Seen By", {}, {
+@look_node("look_seen", "Ray Visibility", {}, {
     **{k: (ParamSpec(label, toggle=True, help=help), True) for k, (label, help) in _RAYS.items()},
     "holdout": (ParamSpec("Holdout", toggle=True, help="A hole in the picture where it is, for putting it over another picture"), False),
-    "shadow_catcher": (ParamSpec("Shadow catcher", toggle=True, help="Only the shadow on it shows, for putting the picture over film"), False),
-    "lit_by": (ParamSpec("Lit by", text=True, help="Names of lamps, with commas; empty is all of them, 'not rim' all but that one"), ""),
-    "shadows_from": (ParamSpec("Shadows from", text=True, help="The lamps it throws a shadow from, written the same way"), "")},
+    "shadow_catcher": (ParamSpec("Shadow Catcher", toggle=True, help="Only the shadow on it shows, for putting the picture over film"), False),
+    "lit_by": (ParamSpec("Light Linking", text=True, help="Names of lamps, with commas; empty is all of them, 'not rim' all but that one"), ""),
+    "shadows_from": (ParamSpec("Shadow Linking", text=True, help="The lamps it throws a shadow from, written the same way"), "")},
     shaders=("shader",), summary="[Holdout |holdout][Shadow catcher |shadow_catcher][Lit by {lit_by}|lit_by]")  # fmt: skip
 def _seen_by(I, S, p, ctx):
     """Which rays see whatever has this look. A simulated object has the same settings in the Lens, under Visibility."""
@@ -146,11 +146,11 @@ def _seen_by(I, S, p, ctx):
 # -- normals for drawn shading ---------------------------------------------------------------------------------------------------
 @node("shading_normals", "Shading Normals", "attribute", "attribute",
       inputs=[Socket("geometry", "geometry"), Socket("from", "geometry"), Socket("where", "value")], outputs=[Socket("geometry", "geometry")],
-      params={"how": choice("How", ("round", "smooth", "copy", "flat"), "Round: as if it were a ball or an egg. Smooth: evens out small shapes. Copy: from the nearest place on "
+      params={"how": choice("Mode", ("round", "smooth", "copy", "flat"), "Round: as if it were a ball or an egg. Smooth: evens out small shapes. Copy: from the nearest place on "
                                                                         "the other geometry. Flat: one direction"),
               "amount": ParamSpec("Amount", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2),
-              "centre": ParamSpec("Centre", "m", -1e6, 1e6, -2.0, 2.0, 0.01, 3, vector=True, help="Moved from the middle of the shape"),
-              "passes": ParamSpec("Passes", "", 1, 500, 1, 50, 1, 0, integer=True, help="Smooth: how far it reaches"),
+              "centre": ParamSpec("Center", "m", -1e6, 1e6, -2.0, 2.0, 0.01, 3, vector=True, help="Moved from the middle of the shape"),
+              "passes": ParamSpec("Iterations", "", 1, 500, 1, 50, 1, 0, integer=True, help="Smooth: how far it reaches"),
               "way": ParamSpec("Direction", "", -1.0, 1.0, -1.0, 1.0, 0.01, 3, vector=True, help="Flat: which way it faces")},
       defaults={"how": "round", "amount": 1.0, "centre": (0.0, 0.0, 0.0), "passes": 10, "way": (0.0, -1.0, 0.0)}, summary="{how}, {amount}")  # fmt: skip
 def _normals(ctx, inputs, p):
@@ -225,9 +225,9 @@ def held(frame: float, step: float, start: float = 0.0) -> float:
     return start + math.floor((frame - start) / step + 1e-9) * step if step > 0 else frame
 
 
-@node("hold_frames", "Held Frames", "modify", "modify", inputs=[Socket("geometry", "geometry")], outputs=[Socket("geometry", "geometry")],
-      params={"step": ParamSpec("New drawing every", "frames", 0.0, 1000.0, 1.0, 6.0, 1.0, 2, help="2 is 'on twos', as most drawn film; 3 on threes; 1 changes nothing"),
-              "start": ParamSpec("Counted from frame", "", -1e6, 1e6, 0.0, 100.0, 1.0, 1)},
+@node("hold_frames", "Stepped Animation", "modify", "modify", inputs=[Socket("geometry", "geometry")], outputs=[Socket("geometry", "geometry")],
+      params={"step": ParamSpec("Step", "frames", 0.0, 1000.0, 1.0, 6.0, 1.0, 2, help="2 is 'on twos', as most drawn film; 3 on threes; 1 changes nothing"),
+              "start": ParamSpec("Offset", "", -1e6, 1e6, 0.0, 100.0, 1.0, 1)},
       defaults={"step": 2.0, "start": 0.0}, time_dependent=True, summary="A new drawing every {step} frames")  # fmt: skip
 def _hold(ctx, inputs, p):
     """Shows what comes in as it was at the last drawn frame, so movement goes in steps as in drawn film while the camera stays

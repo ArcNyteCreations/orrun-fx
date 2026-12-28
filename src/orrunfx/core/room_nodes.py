@@ -31,16 +31,16 @@ def _near(x, reach: float, dark: float) -> Value:
     return 1.0 - dark * f("exp", -f("max", x, 0.0) / reach)
 
 
-@value_node("look_room", "Window Room", {
-    "at": free("vector"), "width": num("Room width", 4.0, 0.5, 100.0, (2.0, 8.0), unit="m"),
-    "height": num("Room height", 2.8, 0.5, 100.0, (2.2, 5.0), unit="m"), "depth": num("Room depth", 4.5, 0.2, 100.0, (1.0, 10.0), unit="m"),
-    "move": vec3("Move", unit="m"), "seed": num("Seed", 0.0, soft=(0.0, 100.0), step=1.0, help="Other rooms"),
+@value_node("look_room", "Interior Room", {
+    "at": free("vector"), "width": num("Room Width", 4.0, 0.5, 100.0, (2.0, 8.0), unit="m"),
+    "height": num("Room Height", 2.8, 0.5, 100.0, (2.2, 5.0), unit="m"), "depth": num("Room Depth", 4.5, 0.2, 100.0, (1.0, 10.0), unit="m"),
+    "move": vec3("Translation", unit="m"), "seed": num("Seed", 0.0, soft=(0.0, 100.0), step=1.0, help="Other rooms"),
     "walls": colour("Walls", (0.75, 0.7, 0.62)), "floor": colour("Floor", (0.32, 0.2, 0.12)),
     "variety": num("Variety", 0.6, 0.0, 1.0, help="How much the rooms' colours differ"),
     "daylight": num("Daylight", 0.3, 0.0, soft=(0.0, 5.0), help="Light that falls in through the window"),
-    "lamps": num("Lamps", 1.0, 0.0, soft=(0.0, 20.0), help="How bright a lit room is"),
-    "lit": num("Lit rooms", 0.4, 0.0, 1.0, help="The share of rooms with the lamp on"),
-    "warmth": num("Lamp colour", 2800.0, 1000.0, 12000.0, (1800.0, 7000.0), 50.0, 0, "K"),
+    "lamps": num("Lights", 1.0, 0.0, soft=(0.0, 20.0), help="How bright a lit room is"),
+    "lit": num("Lit Rooms", 0.4, 0.0, 1.0, help="The share of rooms with the lamp on"),
+    "warmth": num("Light Color", 2800.0, 1000.0, 12000.0, (1800.0, 7000.0), 50.0, 0, "K"),
     "curtains": num("Curtains", 0.35, 0.0, 1.0, help="How far they are drawn, more or less, from room to room")},
             {"furniture": (ParamSpec("Furniture", toggle=True, help="A sofa, a table, a cupboard, a lamp and a picture"), True)},
             outs=("light", "distance", "lit", "random"), category="material", summary="Rooms {width} by {height}, {lit} lit")  # fmt: skip

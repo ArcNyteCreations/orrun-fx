@@ -30,7 +30,7 @@ MAPS = Socket("maps", "own_map", multi=True)
 MAP = Socket("map", "own_map")
 BEFORE = Socket("before", "geometry", multi=True)
 ONS = ("surface", "inside", "along curves")
-HAND = ParamSpec("By hand", text=True, max_len=5_000_000, help='What the brushes and the pointer did, as JSON: {"erase": [...], "add": [...], "move": {...}, "remove": [...]}')
+HAND = ParamSpec("Manual Edits", text=True, max_len=5_000_000, help='What the brushes and the pointer did, as JSON: {"erase": [...], "add": [...], "move": {...}, "remove": [...]}')
 
 
 @dataclass(frozen=True)
@@ -170,8 +170,8 @@ def placed_of(gs) -> list[Placed]:
 
 
 def box_param():
-    return {"center": vec("Middle", (0.0, 0.0, 0.0), "m", "Middle of the area on a terrain (x, y)", (-1000.0, 1000.0)),
-            "size": num("Area", 0.0, 0.0, 1e5, (0.0, 2000.0), "m", "Width of the square area on a terrain; 0 for all of it", 1.0, 1)}  # fmt: skip
+    return {"center": vec("Center", (0.0, 0.0, 0.0), "m", "Middle of the area on a terrain (x, y)", (-1000.0, 1000.0)),
+            "size": num("Size", 0.0, 0.0, 1e5, (0.0, 2000.0), "m", "Width of the square area on a terrain; 0 for all of it", 1.0, 1)}  # fmt: skip
 
 
 def box_of(p, G) -> tuple | None:
@@ -186,9 +186,9 @@ def box_of(p, G) -> tuple | None:
 
 
 # -- the user's own maps ----------------------------------------------------------------------------------------------
-@geo_node("own_map", "My Map", options={"name": text("Name", "My map", "What you call it. Rules, looks and other nodes find it by this name", 60),
-          "join": pick("Where marks cross", M.JOINS, "add", "add: crossings are stronger; strongest: the stronger one counts"),
-          "most": num("Most", 1.0, 0.0, 1000.0, (0.0, 4.0), help="The map never goes above this"),
+@geo_node("own_map", "Paint Map", options={"name": text("Name", "My map", "What you call it. Rules, looks and other nodes find it by this name", 60),
+          "join": pick("Overlap", M.JOINS, "add", "add: crossings are stronger; strongest: the stronger one counts"),
+          "most": num("Max Value", 1.0, 0.0, 1000.0, (0.0, 4.0), help="The map never goes above this"),
           "marks": text("Marks", "", "What was painted and drawn on it, as JSON (the map card and the shot write it)", 20_000_000)},
           geos=(Socket("terrain", "terrain"),), outs=(MAP,), category="scatter", cls="terrain", wanted=False, timed=lambda p: '"keys"' in str(p.get("marks")), summary="{name}: a map of your own")  # fmt: skip
 def _own_map(G, S, p, ctx):
@@ -206,11 +206,11 @@ def _map_in(G, ctx) -> OwnMap:
     return m
 
 
-_STRONG = {"strength": num("Strength", 1.0, 0.0, 1000.0, (0.0, 2.0), help="What it adds in its middle"), "soft": num("Soft edge", 0.5, 0.0, 1.0, (0.0, 1.0), help="0 a hard edge, 1 fades from the middle")}
+_STRONG = {"strength": num("Strength", 1.0, 0.0, 1000.0, (0.0, 2.0), help="What it adds in its middle"), "soft": num("Falloff", 0.5, 0.0, 1.0, (0.0, 1.0), help="0 a hard edge, 1 fades from the middle")}
 
 
-@geo_node("own_map_line", "Map Line", options={"points": text("Points", "-50 0; 50 0", '"x y; x y; ..." in metres. A point can carry its own numbers: "x y width strength soft"', 400_000),
-          "width": num("Width", 8.0, 0.0, 1e5, (0.1, 100.0), "m"), **_STRONG, "closed": flag("Closed", help="Joins its ends")},
+@geo_node("own_map_line", "Paint Map Line", options={"points": text("Points", "-50 0; 50 0", '"x y; x y; ..." in metres. A point can carry its own numbers: "x y width strength soft"', 400_000),
+          "width": num("Width", 8.0, 0.0, 1e5, (0.1, 100.0), "m"), **_STRONG, "closed": flag("Cyclic", help="Joins its ends")},
           geos=(MAP, Socket("curve", "geometry")), outs=(MAP,), category="scatter", cls="terrain", summary="A line {width} wide")  # fmt: skip
 def _map_line(G, S, p, ctx):
     """Draws a smooth line on your map: a road, a vein, a path of any kind. Its settings can be animated. A curve wired in is used
@@ -234,16 +234,16 @@ def _points(s: str) -> list[list[float]]:
         raise ScatterError("points are 'x y; x y; ...' in metres") from None
 
 
-@geo_node("own_map_spot", "Map Spot", options={"at": vec("Middle", (0.0, 0.0, 0.0), "m", "x, y", (-1000.0, 1000.0)), "size": num("Radius", 20.0, 0.0, 1e6, (0.1, 500.0), "m"),
+@geo_node("own_map_spot", "Paint Map Spot", options={"at": vec("Center", (0.0, 0.0, 0.0), "m", "x, y", (-1000.0, 1000.0)), "size": num("Radius", 20.0, 0.0, 1e6, (0.1, 500.0), "m"),
           **_STRONG, "erase": flag("Erase", help="Takes away in place of adding")}, geos=(MAP,), outs=(MAP,), category="scatter", cls="terrain", summary="A spot {size} round")  # fmt: skip
 def _map_spot(G, S, p, ctx):
     """A round spot on your map."""
     return said(ctx, lambda: _map_in(G, ctx).adding({"kind": "spot", "at": list(p["at"][:2]), **{k: p[k] for k in ("size", "strength", "soft", "erase")}}))
 
 
-@geo_node("own_map_fill", "Map Fill", options={"of": pick("From", M.FILLS, "hollow", "hollow: metres below the land around; flow: how much water runs there (log10 of m²); trees: how much crowns cover"),
-          "low": num("None at", 0.0, -1e6, 1e6, (0.0, 50.0), help="The land's value that gives nothing"), "high": num("Full at", 10.0, -1e6, 1e6, (0.0, 50.0), help="The land's value that gives the full strength"),
-          "strength": _STRONG["strength"], "invert": flag("Turn round")},
+@geo_node("own_map_fill", "Paint Map Fill", options={"of": pick("Source", M.FILLS, "hollow", "hollow: metres below the land around; flow: how much water runs there (log10 of m²); trees: how much crowns cover"),
+          "low": num("From Min", 0.0, -1e6, 1e6, (0.0, 50.0), help="The land's value that gives nothing"), "high": num("From Max", 10.0, -1e6, 1e6, (0.0, 50.0), help="The land's value that gives the full strength"),
+          "strength": _STRONG["strength"], "invert": flag("Invert")},
           geos=(MAP, Socket("trees", "geometry", multi=True)), outs=(MAP,), category="scatter", cls="terrain", copies=True, summary="Filled from {of}")  # fmt: skip
 def _map_fill(G, S, p, ctx):
     """Fills your map from the land: deep hollows, water courses, heights, or the cover of trees wired in."""
@@ -269,7 +269,7 @@ class _WithTrees:
         return shade(np.stack([x, y, 0 * x], 1), self.layers) if name == "trees" else None if self.land is None else self.land.knows(name, x, y)
 
 
-@geo_node("own_map_attribute", "Map to Attribute", options={"name": text("Name", "", "Attribute to write; empty: the map's own name", 60), "times": num("Times", 1.0, -1e6, 1e6, (0.0, 2.0))},
+@geo_node("own_map_attribute", "Paint Map to Attribute", options={"name": text("Name", "", "Attribute to write; empty: the map's own name", 60), "times": num("Multiplier", 1.0, -1e6, 1e6, (0.0, 2.0))},
           geos=(GEO, MAP), category="scatter", copies=True, summary="Your map on every point")  # fmt: skip
 def _map_attribute(G, S, p, ctx):
     """Reads your map at every point and keeps it as an attribute, so looks, effects and any other node can use it."""
@@ -286,8 +286,8 @@ def _attr_name(s: str) -> str:
     return "_" + out if out[0].isdigit() else out
 
 
-@geo_node("own_map_mask", "Map to Terrain Mask", options={"use": pick("Drives", ("strength", "uplift", "erodibility"), "strength", "strength: whatever stage it is wired to; the others steer a Terrain Land"),
-          "invert": flag("Turn round")}, geos=(MAP,), outs=(Socket("feature", "terrain_feature"),), category="scatter", cls="terrain", summary="Your map steers the terrain")  # fmt: skip
+@geo_node("own_map_mask", "Paint Map to Terrain Mask", options={"use": pick("Target", ("strength", "uplift", "erodibility"), "strength", "strength: whatever stage it is wired to; the others steer a Terrain Land"),
+          "invert": flag("Invert")}, geos=(MAP,), outs=(Socket("feature", "terrain_feature"),), category="scatter", cls="terrain", summary="Your map steers the terrain")  # fmt: skip
 def _map_mask(G, S, p, ctx):
     """Lets your map steer the terrain itself: where a stage works, where land rises, where rock is soft."""
     m = _map_in(G, ctx)
@@ -300,10 +300,10 @@ def _map_mask(G, S, p, ctx):
 RULE = Socket("rule", "scatter_rule")
 
 
-@geo_node("scatter_where", "Where It Grows", options={
-          "what": text("What", "slope", "height, slope (°), facing (° from north), curvature, wetness, to_water (m), under_water (m), hollow (m), flow, rain, snow, shade, rock, scree, dirt, grass, sand, an attribute of the surface, or the name of your map", 60),
-          "use_low": flag("From", True), "low": num("At least", 0.0, -1e9, 1e9, (0.0, 90.0)), "use_high": flag("To", True), "high": num("At most", 35.0, -1e9, 1e9, (0.0, 90.0)),
-          "soft": num("Soft edge", 5.0, 0.0, 1e9, (0.0, 30.0), help="Fades out over this much past each end"), "strength": num("Strength", 1.0, 0.0, 1.0, (0.0, 1.0)), "invert": flag("Turn round")},
+@geo_node("scatter_where", "Scatter Filter", options={
+          "what": text("Attribute", "slope", "height, slope (°), facing (° from north), curvature, wetness, to_water (m), under_water (m), hollow (m), flow, rain, snow, shade, rock, scree, dirt, grass, sand, an attribute of the surface, or the name of your map", 60),
+          "use_low": flag("Use Min", True), "low": num("Min", 0.0, -1e9, 1e9, (0.0, 90.0)), "use_high": flag("Use Max", True), "high": num("Max", 35.0, -1e9, 1e9, (0.0, 90.0)),
+          "soft": num("Falloff", 5.0, 0.0, 1e9, (0.0, 30.0), help="Fades out over this much past each end"), "strength": num("Strength", 1.0, 0.0, 1.0, (0.0, 1.0)), "invert": flag("Invert")},
           geos=(MAP,), outs=(RULE,), category="scatter", cls="attribute", wanted=False, summary="{what} from {low} to {high}")  # fmt: skip
 def _where(G, S, p, ctx):
     """One rule of where things go. All the rules wired into a scatter must allow a place. With both ends off, the value itself
@@ -318,8 +318,8 @@ def _where(G, S, p, ctx):
     return r
 
 
-@geo_node("scatter_near", "Near or Away", options={"layer": text("Layer", "trees", "The name of an earlier layer", 60), "keep": pick("Keep", ("away", "by"), "away"),
-          "within": num("Distance", 1.0, 0.0, 1e6, (0.0, 20.0), "m"), "soft": num("Soft edge", 0.0, 0.0, 1e6, (0.0, 10.0), "m"), "from_edge": flag("From its edge", help="Measured from the thing's edge, not its middle")},
+@geo_node("scatter_near", "Scatter Proximity", options={"layer": text("Layer", "trees", "The name of an earlier layer", 60), "keep": pick("Keep", ("away", "by"), "away"),
+          "within": num("Distance", 1.0, 0.0, 1e6, (0.0, 20.0), "m"), "soft": num("Falloff", 0.0, 0.0, 1e6, (0.0, 10.0), "m"), "from_edge": flag("From Edge", help="Measured from the thing's edge, not its middle")},
           geos=(), outs=(RULE,), category="scatter", cls="attribute", wanted=False, summary="{keep} {layer}, {within}")  # fmt: skip
 def _near(G, S, p, ctx):
     """Keeps things away from an earlier layer, or gathers them by it."""
@@ -357,9 +357,9 @@ def camera_of(ctx, p) -> dict:
     return out
 
 
-CAMERA = {"cull": flag("Only in view", help="Leaves out what the camera doesn't see"), "margin": num("Margin", 10.0, 0.0, 1e5, (0.0, 100.0), "m", "Kept this far outside the picture, for shadows and reflections"),
-          "fade_from": num("Thin out from", 50.0, 0.0, 1e6, (0.0, 1000.0), "m"), "fade_to": num("Gone at", 0.0, 0.0, 1e6, (0.0, 2000.0), "m", "Distance from the camera; 0 keeps everything"),
-          "least": num("But keep", 0.0, 0.0, 1.0, (0.0, 1.0), help="Share that stays however far")}  # fmt: skip
+CAMERA = {"cull": flag("Camera Culling", help="Leaves out what the camera doesn't see"), "margin": num("Margin", 10.0, 0.0, 1e5, (0.0, 100.0), "m", "Kept this far outside the picture, for shadows and reflections"),
+          "fade_from": num("Fade Start", 50.0, 0.0, 1e6, (0.0, 1000.0), "m"), "fade_to": num("Fade End", 0.0, 0.0, 1e6, (0.0, 2000.0), "m", "Distance from the camera; 0 keeps everything"),
+          "least": num("Min Density", 0.0, 0.0, 1.0, (0.0, 1.0), help="Share that stays however far")}  # fmt: skip
 
 
 # turns that stand a thing's own x, y or -z, -y, -x up
@@ -367,25 +367,25 @@ STANDS = {"x": np.array([[0.0, 0.0, -1.0], [0.0, 1.0, 0.0], [1.0, 0.0, 0.0]]), "
           "-x": np.array([[0.0, 0.0, 1.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0]]), "-y": np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]]), "-z": np.diag([1.0, -1.0, -1.0])}  # fmt: skip
 
 
-@geo_node("scatter_things", "Scatter Things", options={
-          "name": text("Layer name", "things", "Later layers find this one by its name", 60), "on": pick("On", ONS, "surface"),
+@geo_node("scatter_things", "Scatter Objects", options={
+          "name": text("Layer Name", "things", "Later layers find this one by its name", 60), "on": pick("Distribute On", ONS, "surface"),
           "density": num("Density", 0.1, 0.0, 1e6, (0.0, 10.0), "", "Places a m² (a metre along curves, a m³ inside)", 0.01, 4),
-          "amount": whole("Amount", 0, 0, 20_000_000, (0, 10_000), "How many places in all, before rules take some away; 0: by density"), "shown": num("Shown in the view", 1.0, 0.0, 1.0, (0.0, 1.0), help="Share of them drawn while you work. Finals always have all"), "even": flag("Even", True, "Spread out, or wholly by chance"),
-          "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)), "weights": text("Shares", "", "How often each thing is picked, in the order they are wired: 3, 1, 1. Empty: all the same", 4096),
-          "in_order": flag("Take turns", help="Things follow each other in place of being picked by chance"), "together": flag("All together", help="Every place gets all the things, as they stand to each other"),
-          "patches": num("Patches", 0.0, 0.0, 1e5, (0.0, 100.0), "m", "The same thing gathers in patches this large"), "apart": num("Least distance", 0.0, 0.0, 1e5, (0.0, 20.0), "m"),
-          "room": num("Room of its own", 0.0, 0.0, 10.0, (0.0, 2.0), help="Least distance as a share of both things' radii; 1: they just touch"),
-          "clump": num("Clumps", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 spread, 1 only in clumps"), "clump_size": num("Clump size", 10.0, 0.01, 1e5, (0.5, 100.0), "m"),
-          "scale_low": num("Smallest", 0.8, 1e-6, 1e6, (0.1, 3.0)), "scale_high": num("Largest", 1.2, 1e-6, 1e6, (0.1, 3.0)), "scale_even": num("Mostly middling", 0.0, 0.0, 1.0, (0.0, 1.0), help="0: every size as common"),
-          "scale_axes": vec("Stretch by chance", (0.0, 0.0, 0.0), help="Extra change along each axis, a share", soft=(0.0, 1.0), lo=0.0, hi=1.0),
-          "scale_by": text("Size by", "", "A fact, attribute or map that changes the size", 60), "by_low": num("From value", 0.0, -1e9, 1e9, (0.0, 1.0)), "by_high": num("To value", 1.0, -1e9, 1e9, (0.0, 1.0)),
-          "size_low": num("Size at the first", 1.0, 0.0, 1e3, (0.0, 2.0)), "size_high": num("Size at the second", 1.0, 0.0, 1e3, (0.0, 2.0)),
-          "align": num("Follow the ground", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 upright, 1 square to it"), "axis": pick("Up is", ("z", "y", "x", "-z", "-y", "-x"), "z", "Which way of the thing stands up from the ground"),
-          "lean": num("Lean by chance", 0.0, 0.0, 180.0, (0.0, 30.0), "°", step=1.0), "lean_least": num("Lean at least", 0.0, 0.0, 180.0, (0.0, 30.0), "°", step=1.0),
-          "turn_low": num("Turn from", 0.0, -1e6, 1e6, (-180.0, 360.0), "°", step=1.0), "turn_high": num("Turn to", 360.0, -1e6, 1e6, (-180.0, 360.0), "°", step=1.0),
-          "face": pick("Look", ("any way", "downhill", "uphill", "along", "point", "away"), "any way", "What a turn of 0 looks at (+y of the thing)"), "face_at": vec("Point", (0.0, 0.0, 0.0), "m"),
-          "up": num("Lift", 0.0, -1e5, 1e5, (-1.0, 1.0), "m"), "sink": num("Sink", 0.0, -10.0, 10.0, (0.0, 0.5), help="A share of its size"), "move": vec("Move by chance", (0.0, 0.0, 0.0), "m", "Along the ground and up", (0.0, 1.0), 0.0),
-          "flip": num("Mirrored", 0.0, 0.0, 1.0, (0.0, 1.0), help="Share of them"), "keep_turn": flag("Keep own place", help="Things keep where they stood, as an offset from the place"),
+          "amount": whole("Amount", 0, 0, 20_000_000, (0, 10_000), "How many places in all, before rules take some away; 0: by density"), "shown": num("Viewport Amount", 1.0, 0.0, 1.0, (0.0, 1.0), help="Share of them drawn while you work. Finals always have all"), "even": flag("Even", True, "Spread out, or wholly by chance"),
+          "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)), "weights": text("Weights", "", "How often each thing is picked, in the order they are wired: 3, 1, 1. Empty: all the same", 4096),
+          "in_order": flag("In Order", help="Things follow each other in place of being picked by chance"), "together": flag("Whole Geometry", help="Every place gets all the things, as they stand to each other"),
+          "patches": num("Patch Size", 0.0, 0.0, 1e5, (0.0, 100.0), "m", "The same thing gathers in patches this large"), "apart": num("Min Distance", 0.0, 0.0, 1e5, (0.0, 20.0), "m"),
+          "room": num("Avoid Overlap", 0.0, 0.0, 10.0, (0.0, 2.0), help="Least distance as a share of both things' radii; 1: they just touch"),
+          "clump": num("Clumps", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 spread, 1 only in clumps"), "clump_size": num("Clump Size", 10.0, 0.01, 1e5, (0.5, 100.0), "m"),
+          "scale_low": num("Scale Min", 0.8, 1e-6, 1e6, (0.1, 3.0)), "scale_high": num("Scale Max", 1.2, 1e-6, 1e6, (0.1, 3.0)), "scale_even": num("Scale Bias", 0.0, 0.0, 1.0, (0.0, 1.0), help="0: every size as common"),
+          "scale_axes": vec("Random Stretch", (0.0, 0.0, 0.0), help="Extra change along each axis, a share", soft=(0.0, 1.0), lo=0.0, hi=1.0),
+          "scale_by": text("Scale by Attribute", "", "A fact, attribute or map that changes the size", 60), "by_low": num("From Min", 0.0, -1e9, 1e9, (0.0, 1.0)), "by_high": num("From Max", 1.0, -1e9, 1e9, (0.0, 1.0)),
+          "size_low": num("To Min", 1.0, 0.0, 1e3, (0.0, 2.0)), "size_high": num("To Max", 1.0, 0.0, 1e3, (0.0, 2.0)),
+          "align": num("Align to Normal", 0.0, 0.0, 1.0, (0.0, 1.0), help="0 upright, 1 square to it"), "axis": pick("Up Axis", ("z", "y", "x", "-z", "-y", "-x"), "z", "Which way of the thing stands up from the ground"),
+          "lean": num("Random Tilt", 0.0, 0.0, 180.0, (0.0, 30.0), "°", step=1.0), "lean_least": num("Min Tilt", 0.0, 0.0, 180.0, (0.0, 30.0), "°", step=1.0),
+          "turn_low": num("Rotation Min", 0.0, -1e6, 1e6, (-180.0, 360.0), "°", step=1.0), "turn_high": num("Rotation Max", 360.0, -1e6, 1e6, (-180.0, 360.0), "°", step=1.0),
+          "face": pick("Facing", ("any way", "downhill", "uphill", "along", "point", "away"), "any way", "What a turn of 0 looks at (+y of the thing)"), "face_at": vec("Facing Target", (0.0, 0.0, 0.0), "m"),
+          "up": num("Offset", 0.0, -1e5, 1e5, (-1.0, 1.0), "m"), "sink": num("Sink", 0.0, -10.0, 10.0, (0.0, 0.5), help="A share of its size"), "move": vec("Random Offset", (0.0, 0.0, 0.0), "m", "Along the ground and up", (0.0, 1.0), 0.0),
+          "flip": num("Random Mirror", 0.0, 0.0, 1.0, (0.0, 1.0), help="Share of them"), "keep_turn": flag("Keep Rotation", help="Things keep where they stood, as an offset from the place"),
           **CAMERA, **box_param(), "by_hand": (HAND, "")},
           geos=(Socket("things", "geometry", multi=True), *GROUND, RULES, MAPS, BEFORE), category="scatter", copies=True, wanted=False, summary="{name}: {density} a m²")  # fmt: skip
 def _scatter(G, S, p, ctx):
@@ -439,11 +439,11 @@ def _scatter(G, S, p, ctx):
 
 # -- trails ----------------------------------------------------------------------------------------------------------
 @geo_node("trail", "Trail", options={"places": text("Places", "-20 0; 20 0", '"x y; x y; ..." in metres: a den, water, food. The trail joins them in turn', 400_000),
-          "find": flag("Find the easy way", True, "Round hills, water and thick wood. Off: straight from place to place in a smooth line"),
-          "steep": num("Dislikes slopes over", 12.0, 0.1, 90.0, (2.0, 45.0), "°", step=1.0), "follow": num("Use trodden ways", 0.6, 0.0, 1.0, (0.0, 1.0)),
+          "find": flag("Find Path", True, "Round hills, water and thick wood. Off: straight from place to place in a smooth line"),
+          "steep": num("Max Slope", 12.0, 0.1, 90.0, (2.0, 45.0), "°", step=1.0), "follow": num("Use Existing Paths", 0.6, 0.0, 1.0, (0.0, 1.0)),
           "width": num("Width", 0.5, 0.02, 1000.0, (0.1, 5.0), "m"), "use": num("Use", 0.7, 0.0, 1.0, (0.0, 1.0), help="0.2 brushed aside now and then, 1 worn to bare earth"),
-          "wander": num("Uneven", 0.12, 0.0, 1.0, (0.0, 0.5)), "name": text("Name", "trail", "The map's name, for rules", 60), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)),
-          "fine": whole("Search detail", 220, 16, trails.MOST, (50, 400))},
+          "wander": num("Randomness", 0.12, 0.0, 1.0, (0.0, 0.5)), "name": text("Name", "trail", "The map's name, for rules", 60), "seed": whole("Seed", 1, 0, 2**31 - 1, (0, 1000)),
+          "fine": whole("Search Detail", 220, 16, trails.MOST, (50, 400))},
           geos=(*GROUND, Socket("avoid", "own_map")), outs=(MAP, Socket("line", "geometry")), category="scatter", cls="terrain", wanted=False, summary="A trail {width} wide")  # fmt: skip
 def _trail(G, S, p, ctx):
     """An animal trail or footpath: a map of how trodden each place is, and its line. Wire the map into rules (grass where the
@@ -479,8 +479,8 @@ class Below(Ground):
         return self.skin.at(x, y)
 
 
-@geo_node("press_down", "Press Down", options={"most": num("Lean", 75.0, 0.0, 90.0, (0.0, 90.0), "°", "How far growth is pushed over where the map is 1", 1.0), "bare": num("Gone above", 0.75, 0.0, 10.0, (0.0, 1.0), help="Where the map is stronger nothing grows"),
-          "times": num("Times", 1.0, 0.0, 100.0, (0.0, 2.0))}, geos=(GEO, MAP), category="scatter", copies=True, summary="Pushed over by your map")  # fmt: skip
+@geo_node("press_down", "Flatten Plants", options={"most": num("Max Tilt", 75.0, 0.0, 90.0, (0.0, 90.0), "°", "How far growth is pushed over where the map is 1", 1.0), "bare": num("Remove Above", 0.75, 0.0, 10.0, (0.0, 1.0), help="Where the map is stronger nothing grows"),
+          "times": num("Multiplier", 1.0, 0.0, 100.0, (0.0, 2.0))}, geos=(GEO, MAP), category="scatter", copies=True, summary="Pushed over by your map")  # fmt: skip
 def _press(G, S, p, ctx):
     """Pushes scattered plants over and aside along a trail, where something lay, or wherever your map says."""
     g, m = G["geometry"], _map_in(G, ctx)

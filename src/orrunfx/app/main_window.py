@@ -176,7 +176,7 @@ from .stage.window import StageChrome
 from .theme import TOKENS, apply_app_theme, stylesheet, use_theme
 from .timeline import TimelineWidget
 from .viewport import Viewport
-from .widgets import Area, AreaHeader, EditorFocus, LinesEdit, PlaceholderCombo, PropPanel, ReflowBar, icon_button, join
+from .widgets import Area, AreaHeader, ChoiceBox, EditorFocus, LinesEdit, PlaceholderCombo, PropPanel, ReflowBar, icon_button, join
 from .geo_jobs import GeoJobs
 from .ladder import LadderDrag
 from .setting_fields import SettingFields
@@ -8793,11 +8793,8 @@ class MainWindow(QMainWindow):
                         pass
 
     def _choice(self, name, key, value, spec: P.ParamSpec) -> QComboBox:
-        c = QComboBox()
-        c.addItems(list(spec.choices))
-        c.setCurrentText(str(value))
-        c.setToolTip(spec.help)
-        c.currentTextChanged.connect(lambda text: self._edit(name, key, None, text))
+        c = ChoiceBox(spec.choices, value, spec.help)
+        c.currentIndexChanged.connect(lambda _i: self._edit(name, key, None, c.key()))
         return c
 
     # -- node flags: display, bypass, template ------------------------------------------------------------

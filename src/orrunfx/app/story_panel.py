@@ -37,8 +37,8 @@ from .widgets import icon_button
 from .stage import dialogs as DLG
 
 SUBTITLE_ITEM = {
-    "start": Option("Time", n("Starts at", "s", -O.LONG, O.LONG, (0.0, 60.0), 0.1, 3, "Of the card it stays with, or of the story"), 0.0),
-    "seconds": Option("Time", n("Shows for", "s", 0.001, O.LONG, (0.1, 20.0), 0.1, 3), 2.0),
+    "start": Option("Time", n("Start", "s", -O.LONG, O.LONG, (0.0, 60.0), 0.1, 3, "Of the card it stays with, or of the story"), 0.0),
+    "seconds": Option("Time", n("Shows For", "s", 0.001, O.LONG, (0.1, 20.0), 0.1, 3), 2.0),
 }  # fmt: skip
 PREVIEW, PLAYING = 540, 360  # px, how high the frame is drawn
 STORIES = f"Stories (*{M.ENDING})"

@@ -21,15 +21,15 @@ KIND = "follow_camera"
                                   help="camera: the shot's camera, kept up to date by itself; points: the Path you type"),
               "path": ParamSpec("Path", text=True, max_len=4_000_000,
                                 help="Filled in from the camera. With Follow at points: 'x y; x y; ...' in metres, | between separate paths"),
-              "until": ParamSpec("Last frame", "frames", 0, 1_000_000, 0, 1000, 1, 0, integer=True,
+              "until": ParamSpec("Last Frame", "frames", 0, 1_000_000, 0, 1000, 1, 0, integer=True,
                                  help=f"How far ahead the camera is read. 0: to its last key or cut, or {F.LONG} frames for a "
                                       "camera that moves by itself (an orbit, a rig)"),
-              "look_at": ParamSpec("Also where it looks", toggle=True,
+              "look_at": ParamSpec("Include View Direction", toggle=True,
                                    help="Fine ground at the spot in the middle of the picture too, as fine as it shows from there"),
-              "live": ParamSpec("Also where you fly", toggle=True,
+              "live": ParamSpec("Follow Viewport", toggle=True,
                                 help="In the app: a second after you stop moving the view, the ground there is built fine too"),
-              "spot": ParamSpec("View spot", text=True, max_len=1000, help="Where the view last stopped; filled in by the app"),
-              "stretch": ParamSpec("Build in stretches of", "frames", 0, 100000, 0, 500, 1, 0, integer=True,
+              "spot": ParamSpec("View Spot", text=True, max_len=1000, help="Where the view last stopped; filled in by the app"),
+              "stretch": ParamSpec("Tile Length", "frames", 0, 100000, 0, 500, 1, 0, integer=True,
                                    help="0: the whole shot at once, nothing changes while it plays. For very long moves: only "
                                         "this many frames of the way (and some more on both sides) are held at a time"),
               "ahead": ParamSpec("Overlap", "m", 0.0, 1e4, 5.0, 200.0, 1.0, 0, help="With stretches: at least this much of "
