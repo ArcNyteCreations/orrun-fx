@@ -10,7 +10,7 @@ struct ProbeArgs
     int n;
     float tmin;
     float tmax;
-    int pad;
+    float back;  // how far before its start a ray still meets a posed body (field_trace)
 };
 
 struct ProbeRes
@@ -29,7 +29,7 @@ void probe_field_main(uint3 tid: SV_DispatchThreadID)
 {
     int i = int(tid.y * 4096 + tid.x);
     if (i >= g_probe.n) return;
-    FieldHit fh = field_trace(P.o[i].xyz, P.d[i].xyz, g_probe.tmin, g_probe.tmax);
+    FieldHit fh = field_trace(P.o[i].xyz, P.d[i].xyz, g_probe.tmin, g_probe.tmax, g_probe.back);
     P.hit[i] = float4(fh.normal, fh.inst >= 0 ? fh.t : 1.0e30);
     P.inst[i] = int2(fh.inst >= 0 ? 3 : 0, fh.inst);
 }

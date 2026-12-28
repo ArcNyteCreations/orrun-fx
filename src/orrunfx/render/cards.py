@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import numpy as np
 
-FINEST = 2.5e-4  # metres a cut triangle's side is, where the count allows
+FINEST = 1.0e-4  # metres a cut triangle's side is, where the count allows (a brow hair is about as wide: coarser, and hairs come out as dots)
 MOST = 1_200_000  # triangles all of a card's are cut into, before the clear ones go
 TONES = 6  # colours a card keeps
 

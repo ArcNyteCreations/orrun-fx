@@ -59,7 +59,9 @@ it, and a GPU without room says so instead of trying.
 **Follow-up (2026-12-27).** With an imported person (205,724 bricks, 2 GB of tiles) the window still stood for 52 s on an RTX 4090:
 46 s decoding and packing the tiles, 4.8 s the light cache's layout. Packing now runs on the scene's own thread
 (`SlangViewport.pack`), and the renderer goes onto the GPU in steps, a little every frame (`SlangViewport.advance`,
-`RenderedView._rise`); the picture that was up stays until then while the camera holds still.
+`RenderedView._rise`); the picture that was up stays until then while the camera holds still. In
+that moving view a ray past a clear film also missed an eye the film touches (black eye whites): it now looks back over the
+step it took, as film mode does (`field_trace`'s `back`). Cards are cut to 0.1 mm there, not 0.25: hairs, not dots.
 
 **Out of scope.** Removing the remaining short GPU waits inside renderer construction (BLAS builds, surface sample
 read back: needed before the first trace; bounded by the VRAM check); moving the real-time core into its own
