@@ -88,7 +88,7 @@ class ClothScene:
 
     # -- build ---------------------------------------------------------------------------------------------------
 
-    def build(self, scene: Scene, device: str) -> None:
+    def build(self, scene: Scene) -> None:
         self.scene = scene
         b = SceneBuilder()
         self._add_statics(b, scene)
@@ -127,14 +127,14 @@ class ClothScene:
 
             # who wears a sewn outfit is posed ahead of time, with room for the cloth in the folds of their skin
             dressed = {r["character"] for r in scene.outfits} | set(getattr(scene, "body_frames", {}))
-            self.worn_bodies = character_bodies(scene, dressed, float(scene.settings.fps), device) if dressed else {}
+            self.worn_bodies = character_bodies(scene, dressed, float(scene.settings.fps)) if dressed else {}
             self.bodies = {n: (w.times, w.frames, w.triangles, w.friction) for n, w in self.worn_bodies.items()}
             self.used = {n: w.used for n, w in self.worn_bodies.items()}
             for name, body in self.worn_bodies.items():
                 self._walkers[name] = Walker(body.times, body.frames, body.triangles, body.friction)
             for c in scene.characters:
                 if c.name not in self.worn_bodies and not self.takes_live(c):
-                    _, frames, tris, mu = character_frames(c, float(scene.settings.fps), device)
+                    _, frames, tris, mu = character_frames(c, float(scene.settings.fps))
                     b.mesh(-1, frames[-1], tris, mu)
 
         # hair volumes (two-way hair, rule cloth <-> hair lagged): a closed shell round each Hair Object's fibres,

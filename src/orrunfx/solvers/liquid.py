@@ -246,10 +246,9 @@ class LiquidSolver:
         return core
 
     # -- building ---------------------------------------------------------------------------------------------------
-    def build(self, scene: Scene, device: str) -> None:
+    def build(self, scene: Scene) -> None:
         from ..flip.core import FlipCore
 
-        self.device = device
         self.scene = scene
         self._wind: Any = None  # the scene's force objects (coupling.forces.ForceField)
         self.mixture = None  # (coupling.sediment.Sediment, the MPM solver) when material shares the water's cells

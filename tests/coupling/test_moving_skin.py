@@ -37,7 +37,6 @@ def package(tmp_path_factory):
 
 def arm_scene(package, mode="one_way", keys=None):
     s = Scene()
-    s.settings.device = "cpu"
     s.characters.append(Character("arm", package, keys=keys or [PoseKey(0.0, LEVEL)]))
     s.straps.append(Strap("towel", (0.35, -0.12, 1.48), (0.35, 0.12, 1.48), width=0.1, material="cotton",
                           across=(1, 0, 0), resolution=0.02))

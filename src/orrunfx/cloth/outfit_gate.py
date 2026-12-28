@@ -25,13 +25,13 @@ DESCRIPTION = ("a knee-length linen tunic with long sleeves, a leather belt with
 NAME = "kestrel"
 
 
-async def run_gate(seconds: float = 3.5, resolution: float = 0.035, motion: str = "sway", device: str | None = None,
+async def run_gate(seconds: float = 3.5, resolution: float = 0.035, motion: str = "sway",
                    description: str = DESCRIPTION):  # fmt: skip
     from ..mcp.server import create_server
 
     server = create_server()
     t0 = time.time()
-    await _call(server, "new_scene", {"params": {"device": device}} if device else {})
+    await _call(server, "new_scene", {})
     dressed = await _call(server, "dress", {"description": description, "name": NAME, "motion": motion, "resolution": resolution})
     frames = int(round(seconds * 24))
     track, stats = [], None
@@ -129,9 +129,8 @@ def main(argv=None) -> int:
     ap.add_argument("--seconds", type=float, default=3.5)
     ap.add_argument("--resolution", type=float, default=0.035)
     ap.add_argument("--motion", default="sway", choices=("still", "sway"))
-    ap.add_argument("--device", default=None)
     a = ap.parse_args(argv)
-    engine, dressed, stats, track, elapsed = asyncio.run(run_gate(a.seconds, a.resolution, a.motion, a.device))
+    engine, dressed, stats, track, elapsed = asyncio.run(run_gate(a.seconds, a.resolution, a.motion))
     n = len(engine.sim.solvers["cloth"].positions())
     print(f"device {stats['device']}, {n} points, {a.seconds:g} s simulated in {elapsed:.1f} s")
     print(f"described: {DESCRIPTION!r}")

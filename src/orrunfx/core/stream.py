@@ -347,7 +347,7 @@ def build(points, radius=0.0, chunk: int | None = None, folder: str | Path | Non
     directions, float32 for the rest).
     ``progress(done, total)`` is called after each bucket; setting ``cancel`` stops between buckets (raises
     ``Cancelled``); ``on_box((lo, hi))`` gets the bounds after the first pass, long before the LOD is ready."""
-    from .chunks import CHUNK
+    from .lod import CHUNK
 
     chunk = CHUNK if chunk is None else int(chunk)
     n = len(points)

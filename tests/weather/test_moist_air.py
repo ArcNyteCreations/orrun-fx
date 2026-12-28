@@ -278,14 +278,10 @@ def test_runs_repeat_and_resume():
     def state(w):
         return {n: w.grid.values(n).copy() for n in ("u", "w", "theta", "qv", "qc", "qp")} | {"land": w.read_landed()}
 
-    import warp as wp
-
     from orrunfx.core import checkpoint
 
-    wp.init()
-
     def held(w):  # what a checkpoint walks of a simulation
-        return SimpleNamespace(solvers={}, scheduler=w, device="cpu")
+        return SimpleNamespace(solvers={}, scheduler=w)
 
     a, b = make(), make()
     for i in range(8):

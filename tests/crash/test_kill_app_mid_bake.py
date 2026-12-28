@@ -41,12 +41,11 @@ def _wait(app, cond, timeout: float, what: str) -> None:
         time.sleep(0.02)
 
 
-@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda:0", marks=pytest.mark.gpu)])
-def test_kill_the_app_and_its_bake_then_recover_and_bake_on(tmp_path, monkeypatch, device):
+def test_kill_the_app_and_its_bake_then_recover_and_bake_on(tmp_path, monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     monkeypatch.setenv("ORRUNFX_CHECKPOINT_SECONDS", "0")  # a checkpoint with every baked frame
     folder, ready = tmp_path / "autosave", tmp_path / "ready.txt"
-    env = {**os.environ, "ORRUNFX_CHECKPOINT_SECONDS": "0", "ORRUNFX_KILL_DEVICE": device}
+    env = {**os.environ, "ORRUNFX_CHECKPOINT_SECONDS": "0"}
     env.pop("ORRUNFX_SIM_PROCESS", None)  # the shipped default
     child = subprocess.Popen([sys.executable, str(Path(__file__).with_name("app_bake_worker.py")), str(folder),
                               str(ready), str(END)], env=env)

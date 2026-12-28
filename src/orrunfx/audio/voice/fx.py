@@ -105,7 +105,7 @@ def load_chain(chain: str | dict | Path) -> dict:
 
 
 def engine() -> str:
-    """The best installed engine. Looks the module up without importing it, so a process with Warp loaded can
+    """The best installed engine. Looks the module up without importing it, so the app can
     ask (and pass the answer to the voice FX process) without loading Praat."""
     from importlib.util import find_spec
 
@@ -118,16 +118,12 @@ def engine() -> str:
     return "cepstral"
 
 
-NO_GPL_NEIGHBOURS = ("warp", "newton")  # never loaded beside pedalboard / Praat (docs/LICENSING.md)
-
-
-def shares_process_with_warp() -> bool:
-    return any(m in sys.modules for m in NO_GPL_NEIGHBOURS)
+NO_GPL_NEIGHBOURS = ("torch",)  # its CUDA builds carry NVIDIA's own parts: never beside pedalboard / Praat (docs/LICENSING.md)
 
 
 def _gpl_guard() -> None:
-    if shares_process_with_warp():
-        raise RuntimeError("pedalboard and Praat must not load in a process with Warp; use fx.apply, which runs "
+    if any(m in sys.modules for m in NO_GPL_NEIGHBOURS):
+        raise RuntimeError("pedalboard and Praat must not load in a process with PyTorch; use fx.apply, which runs "
                            "them in the voice FX process (docs/LICENSING.md)")
 
 
@@ -319,13 +315,10 @@ def _board(spec: list[dict]):
 
 def apply(x: np.ndarray, sr: int, chain: str | dict | Path) -> np.ndarray:
     """Run a mono or (channels, n) take through the chain. Returns float32 (channels, n), same length.
-    In a process with Warp loaded (the app, the MCP server) the work happens in the voice FX process."""
-    c = load_chain(chain)
-    if shares_process_with_warp():
-        from .fxworker import run_isolated
+    The work happens in the voice FX process (fxworker.py)."""
+    from .fxworker import run_isolated
 
-        return run_isolated(x, sr, c, engine())
-    return apply_here(x, sr, c)
+    return run_isolated(x, sr, load_chain(chain), engine())
 
 
 def apply_here(x: np.ndarray, sr: int, c: dict) -> np.ndarray:

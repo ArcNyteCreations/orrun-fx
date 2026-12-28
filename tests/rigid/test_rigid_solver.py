@@ -12,11 +12,11 @@ DT = 1 / 24 / 48
 
 
 def make(tank=True, **box):
-    s = Scene(settings=Settings(device="cpu"), tank=Tank((0, 0, 0), (1, 1, 1)) if tank else None)
+    s = Scene(settings=Settings(), tank=Tank((0, 0, 0), (1, 1, 1)) if tank else None)
     s.rigid_boxes.append(RigidBox("crate", box.get("position", (0.5, 0.5, 0.5)), (0.1, 0.1, 0.1),
                                   density=box.get("density", 1000.0), velocity=box.get("velocity", (0, 0, 0))))  # fmt: skip
     r = SlangRigidSolver(substeps=48)
-    r.build(s, "cpu")
+    r.build(s)
     return r
 
 
@@ -79,7 +79,7 @@ def test_a_welded_box_moves_as_one_with_its_parent():
     from orrunfx.core.simulation import Simulation
     from orrunfx.scene.scene import RigidBox, Scene, Settings
 
-    s = Scene(settings=Settings(device="cpu"))
+    s = Scene(settings=Settings())
     s.add(RigidBox("tray", (0.0, 0.0, 1.0), (0.5, 0.3, 0.05), 2700.0, (3.0, 0.0, 0.0)))
     s.add(RigidBox("load", (0.2, 0.0, 1.2), (0.2, 0.2, 0.1), 300.0, (3.0, 0.0, 0.0), weld="tray"))
     s.add(RigidBox("post", (2.0, 0.0, 0.3), (0.2, 0.2, 0.3), 300.0))

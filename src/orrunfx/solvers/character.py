@@ -699,19 +699,17 @@ class CharacterSolver:
     def __init__(self):
         self.runs: list[_Run] = []
         self.fps = 24.0
-        self.device = "cpu"
         self.mesh: MeshColliders | None = None
         self._seen = SimpleNamespace(query=None)  # the skin as something to look up in: derived, checkpoints don't walk it
         self._boxes: dict[str, BoxColliders] = {}
         self._activity_reset()
 
-    def build(self, scene: Scene, device: str) -> None:
+    def build(self, scene: Scene) -> None:
         from ..character.core.skinning import PlainSkin
         from ..character.face import find as find_face
 
         self.fps = float(scene.settings.fps)
         self._solid: list = []
-        self.device = device
         self.runs = []
         for c in scene.characters:
             ch = load_character(c)
@@ -1156,7 +1154,7 @@ def skin_moves(c: Character) -> bool:
     return any(mods or how != "hold" for _ks, how, mods in map(channel_parts, chans))
 
 
-def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
+def character_frames(c: Character, fps: float, after: float = 1.0):
     """A character's simulated skin through its whole shot, for cloth that needs the body ahead of time
     : (times (K,), frames (K, V, 3), triangles (T, 3), friction).
     Runs from 0 to the last key plus ``after`` seconds (the skin settling); one frame if it never moves. A shot has no end of its
@@ -1171,7 +1169,7 @@ def character_frames(c: Character, fps: float, device: str, after: float = 1.0):
     scene.characters = [one]
     solver = CharacterSolver()
     try:
-        solver.build(scene, device)
+        solver.build(scene)
         last = moves_until(c)
         if last == math.inf:
             last = max(moves_until(replace(c, rig={})), BREATHED)

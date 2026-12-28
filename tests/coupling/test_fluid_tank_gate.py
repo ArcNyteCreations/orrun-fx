@@ -14,7 +14,7 @@ pytestmark = pytest.mark.slow
 @pytest.fixture(scope="module")
 def gate_run(tmp_path_factory):
     usd = tmp_path_factory.mktemp("cache") / "gate.usda"
-    engine, stats, _ = asyncio.run(run_gate(seconds=3.0, device="cpu", usd=str(usd)))
+    engine, stats, _ = asyncio.run(run_gate(seconds=3.0, usd=str(usd)))
     return engine, stats, usd
 
 
@@ -40,7 +40,7 @@ def test_repeatable():
     runs = []
     for _ in range(2):
         e = Engine()
-        e.new_scene("fluid_tank_gate", spacing=0.05, device="cpu")
+        e.new_scene("fluid_tank_gate", spacing=0.05)
         e.set_settings(repeatable=True)
         e.step(24)
         runs.append((e.sim.solvers["liquid"].positions(), e.sim.solvers["rigid"].body_transforms()))

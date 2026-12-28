@@ -46,7 +46,7 @@ HAVE_USD = importlib.util.find_spec("pxr") is not None
 SEEDS = [int(s) for s in os.environ.get("ORRUNFX_STRESS_SEEDS", "1,2,3").split(",")]
 STEPS = int(os.environ.get("ORRUNFX_STRESS_STEPS", "120"))
 SESSION_S = 2400.0  # a session starts no new steps after this: a few build scenes that take a graphics card
-PRESET_OPTS = dict(spacing=0.1, device="cpu")
+PRESET_OPTS = dict(spacing=0.1)
 
 
 @pytest.fixture(scope="module")

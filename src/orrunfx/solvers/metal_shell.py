@@ -170,12 +170,11 @@ class MetalSheetSolver:
         self._q0: Any = None
         self.kept = ""  # (before_checkpoint)
 
-    def build(self, scene: Scene, device: str) -> None:
+    def build(self, scene: Scene) -> None:
         from ..destruction.build import floor_height
         from ..solid.model import S_PLANE, SolidModel, shape_record
         from ..solid.tear import Part, Tears
 
-        self.device = device
         self.sheets = [m for m in scene.metal_sheets if m.solver == self.name]
         self.gravity = np.asarray(scene.settings.gravity, float)
         m: Any = SolidModel(np.zeros((0, 3)), np.zeros(0), self_contact=False, gravity=tuple(self.gravity), mu=0.4)

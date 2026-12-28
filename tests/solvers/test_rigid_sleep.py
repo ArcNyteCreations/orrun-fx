@@ -11,7 +11,7 @@ pytestmark = pytest.mark.usefixtures("vulkan")  # the rigid solver runs on the s
 
 
 def pile(sleep: bool, n: int = 3, drop: RigidBox | None = None) -> Scene:
-    s = Scene(settings=Settings(device="cpu", sleep=sleep), tank=Tank((-1, -1, 0), (1, 1, 6)))
+    s = Scene(settings=Settings(sleep=sleep), tank=Tank((-1, -1, 0), (1, 1, 6)))
     k = 0
     for i in range(n):
         for j in range(n):
@@ -82,7 +82,7 @@ def test_force_from_a_coupled_solver_wakes_a_sleeper():
 
 def test_glued_wall_sleeps_whole_and_breaks_when_hit():
     """A breakable sleeps as one island with its glue; a slug falling on it wakes it and still breaks it."""
-    s = Scene(settings=Settings(device="cpu"), tank=Tank((-1, -1, 0), (1, 1, 6)))
+    s = Scene(settings=Settings(), tank=Tank((-1, -1, 0), (1, 1, 6)))
     s.breakables.append(Breakable("wall", (0.0, 0.0, 0.3), (0.3, 0.03, 0.3), material="concrete", pieces=8, seed=1,
                                   strength=0.05))
     s.rigid_boxes.append(RigidBox("slug", (0.0, 0.0, 5.5), (0.04, 0.04, 0.04), density=7800.0))

@@ -184,11 +184,11 @@ def _laid_out(nodes: dict, wires: list[str]) -> dict[str, list[float]]:
     return pos
 
 
-def _start(seed: int, device: str | None) -> Engine:
+def _start(seed: int) -> Engine:
     from .commands import Engine
 
     e = Engine()
-    e.scene.settings.seed, e.scene.settings.device = seed, device
+    e.scene.settings.seed = seed
     return e
 
 
@@ -245,9 +245,9 @@ def _mountains(e: Engine) -> None:
 
 
 # -- the places ----------------------------------------------------------------------------------------------------------------
-def mountain_morning(spacing: float | None = None, seed: int = 0, device: str | None = None) -> Scene:
+def mountain_morning(spacing: float | None = None, seed: int = 0) -> Scene:
     """A slope above a high valley just after sunrise: snowy peaks across it, mist and spruces on the valley floor, boulders close by."""
-    e = _start(seed, device)
+    e = _start(seed)
     x, y, z = MOUNTAIN
     _shot(e, (x, y, z + 1.8), (x - 34.2, y - 94.0, z + 7.0), 62.0, Look(
         exposure=-2.1, world=World(kind="sky", sun_elevation=26.0, sun_rotation=105.0, altitude=1800.0, aerosol=1.4),
@@ -263,9 +263,9 @@ def mountain_morning(spacing: float | None = None, seed: int = 0, device: str | 
     return _done(e)
 
 
-def cottage_interior(spacing: float | None = None, seed: int = 0, device: str | None = None) -> Scene:
+def cottage_interior(spacing: float | None = None, seed: int = 0) -> Scene:
     """One plastered room: sun through a small window onto a table, a stone hearth with embers, beams and floorboards."""
-    e, k = _start(seed, device), _Set()
+    e, k = _start(seed), _Set()
     oak = k.wood("oak", (0.13, 0.07, 0.035), (0.33, 0.19, 0.1), along="y")
     dark_oak = k.wood("dark_oak", (0.05, 0.028, 0.016), (0.13, 0.075, 0.042), along="x", bump=0.006)
     pale = k.wood("pale_wood", (0.22, 0.13, 0.07), (0.42, 0.27, 0.15), along="x")
@@ -348,9 +348,9 @@ def cottage_interior(spacing: float | None = None, seed: int = 0, device: str | 
     return _done(e)
 
 
-def old_ruin(spacing: float | None = None, seed: int = 0, device: str | None = None) -> Scene:
+def old_ruin(spacing: float | None = None, seed: int = 0) -> Scene:
     """What is left of a stone hall in a meadow: two rows of columns, some broken, an arch at the end, morning haze between them."""
-    e, k = _start(seed, device), _Set()
+    e, k = _start(seed), _Set()
     x0, y0, z0 = RUIN
     stone = k.weathered("old_stone", (0.15, 0.135, 0.105), (0.4, 0.365, 0.29), moss=0.12)
     k.node("drum_round", "field_cylinder", radius=0.42, height=0.86, center=[0.0, 0.0, 0.43], edge_radius=0.035)
@@ -414,9 +414,9 @@ def old_ruin(spacing: float | None = None, seed: int = 0, device: str | None = N
     return _done(e)
 
 
-def night_lake(spacing: float | None = None, seed: int = 0, device: str | None = None) -> Scene:
+def night_lake(spacing: float | None = None, seed: int = 0) -> Scene:
     """A still lake under the moon and the stars: a jetty with two lanterns, reeds at the edge, snowy peaks across the water."""
-    e, k = _start(seed, device), _Set()
+    e, k = _start(seed), _Set()
     sx, sy, level = LAKE
     a = math.radians(35.0)  # the way out over the water
     out, side = (math.sin(a), math.cos(a)), (math.cos(a), -math.sin(a))
@@ -490,10 +490,10 @@ def night_lake(spacing: float | None = None, seed: int = 0, device: str | None =
     return _done(e)
 
 
-def cave(spacing: float | None = None, seed: int = 0, device: str | None = None) -> Scene:
+def cave(spacing: float | None = None, seed: int = 0) -> Scene:
     """A cavern with a hole in its roof: daylight falls through it onto mossy boulders beside a dark pool, and a fire out of sight
     warms the passage to the side."""
-    e, k = _start(seed, device), _Set()
+    e, k = _start(seed), _Set()
     rock = k.weathered("cave_rock", (0.085, 0.072, 0.058), (0.26, 0.225, 0.185), moss=-1.0, crust=(0.34, 0.31, 0.26), scale=1.5, bump=0.16, pits=5.0, roughness=0.8)
     # the rock, and the rooms cut out of it, run together
     k.node("rock_mass", "field_box", size=[27.0, 34.0, 14.0], center=[0.0, 4.5, 3.5], corner_radius=0.5)

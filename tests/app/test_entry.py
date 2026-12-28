@@ -71,7 +71,7 @@ def test_open_a_scene_file(tmp_path):
     from orrunfx.core.commands import Engine
 
     e = Engine()
-    e.new_scene(preset="dam_break", spacing=0.1, device="cpu")
+    e.new_scene(preset="dam_break", spacing=0.1)
     path = tmp_path / "shot.orrun"
     e.save_scene(str(path))
     app = QApplication.instance() or QApplication([])

@@ -4,7 +4,7 @@
 Fast tests run on every PR. Heavy ones are marked and skipped unless asked for:
 
     pytest --nightly          # soak, huge-scene, long fuzz, AI agent (nightly on the 4090)
-    pytest --gpu              # CUDA-only tests (CPU vs GPU agreement, GPU limits)
+    pytest --gpu              # tests that need a graphics card (speed and memory limits)
     pytest --update-goldens   # accept the current renders as the new golden images
 
 Or set ORRUNFX_NIGHTLY=1 / ORRUNFX_GPU=1. ORRUNFX_FUZZ_SCALE multiplies the
@@ -24,13 +24,6 @@ if not any(os.environ.get(v, "") not in ("", "0") for v in ("ORRUNFX_STRICT_TIMI
 # a worker result delivered off the GUI thread raises instead of touching widgets from a worker (app/ui_results.py)
 os.environ.setdefault("ORRUNFX_CHECK_THREADS", "1")
 
-# the nightly sim-kernels run: every Warp module the tests load is also compiled ahead of time for the installer
-# (core/gpu_kernels.py), one folder per xdist worker, merged afterwards
-if os.environ.get("ORRUNFX_RECORD_KERNELS"):
-    from orrunfx.core import gpu_kernels as _gk
-
-    _gk.record(os.path.join(os.environ["ORRUNFX_RECORD_KERNELS"], os.environ.get("PYTEST_XDIST_WORKER", "main")))
-
 try:
     from hypothesis import HealthCheck, settings
 except ImportError:  # a job that installs only what its own tests need (e.g. the Blender render job)
@@ -39,7 +32,7 @@ except ImportError:  # a job that installs only what its own tests need (e.g. th
 if settings is not None:
     settings.register_profile(
         "orrunfx",
-        deadline=None,  # first calls JIT-compile Warp kernels
+        deadline=None,  # first calls compile shaders
         suppress_health_check=[HealthCheck.too_slow, HealthCheck.data_too_large, HealthCheck.function_scoped_fixture],
         print_blob=True,  # failures print a blob that replays them exactly
     )
@@ -100,9 +93,6 @@ def pytest_configure(config):
     # The memory guard stops a bake or play early, without an error, when the machine is short of RAM, and several test
     # workers on one 16 GB runner make it so (issue 655). Tests of the guard pass their own limits.
     os.environ.setdefault("ORRUNFX_RAM_RESERVE_GB", "0")
-    from orrunfx_gpu_guard import GpuGuard  # a test that kills the CUDA context fails alone, by name
-
-    config.pluginmanager.register(GpuGuard(), "orrunfx-gpu-guard")
     if _on(config, "--nightly", "ORRUNFX_NIGHTLY"):
         os.environ["ORRUNFX_STRICT_TIMING"] = "1"  # speed limits fail only nightly (orrunfx_testing.check_speed)
 
@@ -150,12 +140,11 @@ _ONE_WORKER_MODULES = {"test_cloth_gate.py", "test_fluid_tank_gate.py", "test_po
 _ONE_WORKER_FIXTURES = {"test_body_look.py": "baked", "test_person_skin.py": "baked", "test_import_skin_detail.py": "baked",
                         "test_dressing.py": "people"}
 
-# Slow tests that run only on the CPU (device="cpu"). The CPU CI jobs run them on every PR; the GPU job
-# deselects them (-m "not cpu_heavy") so its time goes to tests that touch CUDA.
+# Slow tests that gain nothing from a graphics card. The CPU CI jobs run them on every PR; the GPU job
+# deselects them (-m "not cpu_heavy") so its time goes to tests that need its card.
 _CPU_HEAVY = (
     "tests/coupling/test_cloth_gate.py::",
     "tests/coupling/test_fluid_tank_gate.py::test_gate_check",
-    "tests/coupling/test_fluid_tank_gate.py::test_repeatable[cpu]",
     "tests/coupling/test_pod_crash_gate.py::test_hull_and_liquid_pass",
     "tests/coupling/test_pod_crash_gate.py::test_dust_and_fire_in_the_crash",
     "tests/coupling/test_pod_crash_gate.py::test_the_canopy_shatters_into_glued_shards",
@@ -186,7 +175,7 @@ def pytest_collection_modifyitems(config, items):
         if item.nodeid in _QUARANTINE and not nightly:
             item.add_marker(pytest.mark.skip(reason="quarantined as flaky (open `flaky` issue); runs nightly"))
         if "gpu" in item.keywords and not gpu:
-            item.add_marker(pytest.mark.skip(reason="CUDA test: run with --gpu"))
+            item.add_marker(pytest.mark.skip(reason="needs a graphics card: run with --gpu"))
         if item.nodeid.startswith(_CPU_HEAVY):
             item.add_marker(pytest.mark.cpu_heavy)
         if item.path.name in _ONE_WORKER_MODULES:

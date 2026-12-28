@@ -162,7 +162,7 @@ def test_room_keeps_the_direct_sound_and_adds_a_tail_of_the_right_length():
 
 
 def drop_scene(material="steel", he=(0.15, 0.015, 0.015)):
-    s = Scene(settings=Settings(device="cpu"))
+    s = Scene(settings=Settings())
     s.rigid_boxes.append(RigidBox("thing", (0, 0, 0.3), he, density=materials.acoustic(material).density))
     return s
 
@@ -202,7 +202,7 @@ def test_wood_knocks_and_steel_rings(tmp_path):
 @pytest.mark.usefixtures("vulkan")
 def test_dragging_makes_sound_only_while_it_slides(tmp_path):
     def scene():
-        s = Scene(settings=Settings(device="cpu"))
+        s = Scene(settings=Settings())
         s.rigid_boxes.append(RigidBox("plate", (0, 0, 0.0105), (0.1, 0.1, 0.01), density=7850.0, velocity=(2.0, 0, 0)))
         return s
 

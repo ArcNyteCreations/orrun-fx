@@ -20,7 +20,7 @@ def run(c, frames):
 
 
 def hanging(material="leather", buckle=None, length=0.0, start=(0, 0, 1.0), end=(0, 0, 0.8), substeps=SUB):
-    s = Scene(settings=Settings(device="cpu"))
+    s = Scene(settings=Settings())
     s.straps.append(Strap("strap", start, end, width=0.025, material=material, resolution=0.0125))
     s.attachments.append(Attachment("strap", "start", "world", length=length))
     if buckle:
@@ -28,7 +28,7 @@ def hanging(material="leather", buckle=None, length=0.0, start=(0, 0, 1.0), end=
         s.hardware.append(Hardware("buckle", tuple(e + (0, 0, -0.02)), (0.025, 0.004, 0.02), material=buckle))
         s.attachments.append(Attachment("strap", "end", "buckle"))
     c = UnifiedClothSolver(substeps=substeps)
-    c.build(s, "cpu")
+    c.build(s)
     return c
 
 
@@ -79,13 +79,13 @@ def test_bending_stiffness_holds_a_cantilever():
 
 def test_reaction_forces_carry_the_cloth_weight():
     """A sheet resting on a mirrored collider pushes it down with its weight."""
-    s = Scene(settings=Settings(device="cpu"))
+    s = Scene(settings=Settings())
     s.rigid_boxes.append(__import__("orrunfx.scene.scene", fromlist=["RigidBox"]).RigidBox("table", (0, 0, 0.5), (0.3, 0.3, 0.05)))
     s.garments.append(Garment("sheet", [Panel("p", [(-0.2, -0.2), (0.2, -0.2), (0.2, 0.2), (-0.2, 0.2)], position=(0, 0, 0.57),
                                               material="denim")], resolution=0.05, sew_time=0.0))  # fmt: skip
     s.coupling.append({"source": "rigid", "target": "cloth", "mode": "lagged"})
     c = UnifiedClothSolver(substeps=SUB)
-    c.build(s, "cpu")
+    c.build(s)
     pose = BoxColliders(1, np.float32([[0, 0, 0.5, 0, 0, 0, 1]]),
                         np.float32([[0.3, 0.3, 0.05]]),
                         np.zeros((1, 6), np.float32), np.zeros(1, np.int32))  # fmt: skip
@@ -102,12 +102,12 @@ def test_reaction_forces_carry_the_cloth_weight():
 
 
 def test_mirror_moves_between_sync_points():
-    s = Scene(settings=Settings(device="cpu"))
+    s = Scene(settings=Settings())
     s.rigid_boxes.append(__import__("orrunfx.scene.scene", fromlist=["RigidBox"]).RigidBox("b", (0, 0, 0.5), (0.1, 0.1, 0.1)))
     s.straps.append(Strap("s", (0, 0, 2.0), (0, 0, 1.9)))
     s.coupling.append({"source": "rigid", "target": "cloth", "mode": "one_way"})
     c = UnifiedClothSolver(substeps=SUB)
-    c.build(s, "cpu")
+    c.build(s)
     v = np.float32([[1, 0, 0, 0, 0, 0]])
     c.set_colliders("rigid", BoxColliders(1, np.float32([[0, 0, 0.5, 0, 0, 0, 1]]),
                                           np.float32([[0.1, 0.1, 0.1]]), v, np.zeros(1, np.int32)))  # fmt: skip
@@ -126,10 +126,10 @@ def two_panel_bag(sew_time=0.3):
 
 
 def test_sewing_closes_seams_without_flinging():
-    s = Scene(settings=Settings(device="cpu"))
+    s = Scene(settings=Settings())
     s.garments.append(two_panel_bag())
     c = UnifiedClothSolver(substeps=SUB)
-    c.build(s, "cpu")
+    c.build(s)
     gap0 = c.seam_gap("bag")
     assert gap0 > 0.1 and c.sewing
     run(c, 8)  # 0.33 s, sewing just finished
@@ -141,11 +141,11 @@ def test_sewing_closes_seams_without_flinging():
 
 
 def test_garment_attachment_and_selection():
-    s = Scene(settings=Settings(device="cpu"))
+    s = Scene(settings=Settings())
     s.garments.append(two_panel_bag())
     s.attachments.append(Attachment("bag", "front:2", "world"))
     c = UnifiedClothSolver(substeps=SUB)
-    c.build(s, "cpu")
+    c.build(s)
     assert len(c.select("bag", "front:2")) == len(c.objects["bag"]["edges"]["front"][2])
     assert len(c.select("bag", "front:2:0")) == 1
     for bad in ("front", "nope:1", "front:9"):
@@ -154,11 +154,11 @@ def test_garment_attachment_and_selection():
 
 
 def test_bad_attachment_target():
-    s = Scene(settings=Settings(device="cpu"))
+    s = Scene(settings=Settings())
     s.straps.append(Strap("s", (0, 0, 1), (0, 0, 0.9)))
     s.attachments.append(Attachment("s", "start", "ghost"))
     with pytest.raises(ValueError, match="ghost"):
-        UnifiedClothSolver().build(s, "cpu")
+        UnifiedClothSolver().build(s)
 
 
 def test_reset_restores_start():
@@ -193,7 +193,7 @@ def test_a_panels_stiffness_holds_the_cloth_up():
 
     droop = {}
     for k in (1.0, 1000.0):
-        s = Scene(settings=Settings(device="cpu"))
+        s = Scene(settings=Settings())
         s.garments.append(Garment("flap", [Panel("p", [(0, 0), (0.3, 0), (0.3, 0.04), (0, 0.04)], position=(0, -0.02, 1.0),
                                                  material="cotton", stiffness=k)], resolution=0.02, sew_time=0.0))  # fmt: skip
         s.attachments += [Attachment("flap", "p:3", "world"), Attachment("flap", "p:@0.1", "world")]  # clamped, not hinged

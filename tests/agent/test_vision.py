@@ -26,7 +26,7 @@ def qt():
 @pytest.fixture
 def engine():
     e = Engine()
-    e.new_scene("fluid_tank_gate", spacing=0.1, device="cpu")
+    e.new_scene("fluid_tank_gate", spacing=0.1)
     return e
 
 
@@ -97,7 +97,7 @@ def test_capture_view_without_the_app_says_so(engine):
 @pytest.mark.slow
 def test_cloth_is_drawn(tmp_path):
     e = Engine()
-    e.new_scene("cloth_gate", device="cpu")
+    e.new_scene("cloth_gate")
     out = e.scene_image(width=600)
     assert "3 cloth" in out["caption"] and not out["warnings"]
     assert {"strap_left", "strap_right"} <= set(out["labelled"])
@@ -107,7 +107,7 @@ def test_cloth_is_drawn(tmp_path):
 def test_the_agent_gets_the_picture_over_mcp():
     async def run():
         async with Client(create_server()) as c:
-            await c.call_tool("new_scene", {"preset": "fluid_tank_gate", "params": {"spacing": 0.1, "device": "cpu"}})
+            await c.call_tool("new_scene", {"preset": "fluid_tank_gate", "params": {"spacing": 0.1}})
             r = await c.call_tool("scene_image", {"width": 300})
             assert not r.is_error, r.content[0].text
             kinds = [x.type for x in r.content]
@@ -126,7 +126,7 @@ def test_characters_are_drawn_and_named():
 
     data = Path(__file__).resolve().parents[1] / "data"
     e = Engine()
-    e.new_scene("fluid_tank_gate", spacing=0.1, device="cpu")
+    e.new_scene("fluid_tank_gate", spacing=0.1)
     e.import_character(str(next(data.rglob("shot_lean.usda"))), name="leaning")
     out = e.scene_image(width=400)
     assert "1 character" in out["caption"] and "leaning" in out["labelled"] and not out["warnings"]
@@ -139,7 +139,7 @@ def test_pictures_from_other_packages_are_attached_too(tmp_path):
 
     png = tmp_path / "body.png"
     e = Engine()
-    e.new_scene("fluid_tank_gate", spacing=0.1, device="cpu")
+    e.new_scene("fluid_tank_gate", spacing=0.1)
     e.scene_image(width=200, path=str(png))
     r = _with_picture({"out_png": str(png), "poses": 2})
     assert [c.type for c in r.content] == ["text", "image"] and r.structured_content["result"]["image"] == str(png)

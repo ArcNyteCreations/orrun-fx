@@ -121,8 +121,7 @@ class SlangRigidSolver:
         self.glue: Any = None
 
     # -- SolverAdapter -----------------------------------------------------
-    def build(self, scene: Scene, device: str) -> None:
-        self.device = device
+    def build(self, scene: Scene) -> None:
         boxes = [o for o in scene.colliders() if o.solver == self.name]
         self.names = [o.name for o in boxes]
         index = {n: i for i, n in enumerate(self.names)}

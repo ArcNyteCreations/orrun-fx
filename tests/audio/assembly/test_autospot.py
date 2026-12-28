@@ -23,7 +23,7 @@ def shot(tmp_path):
     for n in ("box_0", "floor", "mix"):
         burst(snd / f"{n}.wav", 2.0, amp=0.05)
     (snd / "report.json").write_text(json.dumps({"files": ["box_0.wav", "floor.wav", "mix.wav"], "gain": 1.0,
-                                                 "seconds": 2.0, "settings": {"rate": SR}, "device": "cpu"}))
+                                                 "seconds": 2.0, "settings": {"rate": SR}}))
     (s / "voices").mkdir()
     (s / "voices" / "hero.json").write_text(json.dumps({"name": "Hero", "kind": "actor"}))
     (s / "takes").mkdir()

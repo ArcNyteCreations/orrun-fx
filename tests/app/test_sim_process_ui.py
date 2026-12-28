@@ -51,7 +51,7 @@ def test_a_crash_shows_a_toast_with_the_frame_and_log_and_play_carries_on(app, t
         assert w.worker.sim_process
         w.show()
         w.autocook_btn.setChecked(False)
-        w.load_preset("fluid_tank_gate", spacing=0.1, device="cpu")
+        w.load_preset("fluid_tank_gate", spacing=0.1)
         wait(app, lambda: not w.busy)
         w.send("step", frames=5)
         wait(app, lambda: not w.busy)

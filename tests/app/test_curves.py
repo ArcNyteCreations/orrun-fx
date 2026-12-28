@@ -30,7 +30,7 @@ def window(app, undrawn_water):
     w = MainWindow(end_frame=48)
     w.resize(1400, 900)
     w.show()
-    w.load_preset("fluid_tank_gate", spacing=0.08, device="cpu")
+    w.load_preset("fluid_tank_gate", spacing=0.08)
     wait(app, lambda: w.engine.sim is not None and not w.busy)
     yield w
     w.close()

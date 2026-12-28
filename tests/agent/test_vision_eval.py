@@ -76,7 +76,7 @@ def test_a_scene_from_another_agent_is_graded_without_judging_how_it_looked(tmp_
     from orrunfx.core.commands import Engine
 
     e = Engine()
-    e.new_scene("fluid_tank_gate", spacing=0.08, device="cpu")
+    e.new_scene("fluid_tank_gate", spacing=0.08)
     seen = {}
     r = vision_eval.grade(scripted([], GOOD, seen), "fix", e, "All boxes start apart.", tmp_path)
     assert r["passed"], r["findings"]

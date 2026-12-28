@@ -105,7 +105,7 @@ def test_agent_runs_the_gate_through_mcp_alone():
             assert "orrunfx://skill" in [str(r.uri) for r in res.resources]
             skill = await c.read_resource("orrunfx://skill")
             assert "Z is up" in skill.contents[0].text
-            await call(c, "new_scene", {"preset": "fluid_tank_gate", "params": {"spacing": 0.08, "device": "cpu"}})
+            await call(c, "new_scene", {"preset": "fluid_tank_gate", "params": {"spacing": 0.08}})
             stats = await call(c, "step", {"frames": 48})
             return stats["rigid"]["bodies"]
 

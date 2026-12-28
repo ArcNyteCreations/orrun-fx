@@ -51,7 +51,7 @@ def slab(**kw) -> SlangRigidSolver:
     s.settings.gravity = (0.0, -9.81, 0.0)
     s.breakables.append(Breakable("wall", (0, 0, 1.0), (0.6, 0.08, 0.25), pieces=14, anchored=False, strength=1e-4, seed=1, **kw))
     r = SlangRigidSolver()
-    r.build(s, "cpu")
+    r.build(s)
     c = np.array([p.centre for p in r.breakables[0].fracture.pieces])
     r.core.write("held", np.where(c[:, 0] < -0.3, 2, 0), np.int32)
     return r

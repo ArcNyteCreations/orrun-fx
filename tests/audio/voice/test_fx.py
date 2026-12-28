@@ -25,9 +25,9 @@ FORMANT_MOVE = {"cepstral": 0.05, "praat": 0.15, "world": 0.12}
 
 @pytest.fixture(autouse=True)
 def in_this_process(monkeypatch):
-    """These tests check the sound, so they run the chain here even when another test loaded Warp; running it
+    """These tests check the sound, so they run the chain here in this process; running it
     in the voice FX process is test_fx_isolation.py's job."""
-    monkeypatch.setattr(fx, "shares_process_with_warp", lambda: False)
+    monkeypatch.setattr(fx, "apply", lambda x, sr, chain: fx.apply_here(x, sr, fx.load_chain(chain)))
 
 
 @pytest.fixture(params=ENGINES)

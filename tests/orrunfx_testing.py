@@ -14,13 +14,6 @@ def examples(n: int) -> int:
     return max(1, int(n * FUZZ_SCALE))
 
 
-def cuda_device() -> str | None:
-    import warp as wp
-
-    wp.init()
-    return "cuda:0" if wp.is_cuda_available() else None
-
-
 # Wall-clock limits fail only where the machine is ours alone: nightly runs and ORRUNFX_STRICT_TIMING=1, on the PC
 # or a dev machine. GitHub's hosted runners are shared VMs (2-5x slower at random), so there a slow run is a
 # warning even at night: the nightly Windows/Linux jobs were red on speed gates alone (0.45 s vs 0.3 s, issue 259).
@@ -44,14 +37,14 @@ def assert_fast(seconds: float, limit: float, what: str = "it") -> None:
     check_speed(seconds < limit, f"{what} took {seconds:.2f} s (limit {limit:g} s)")
 
 
-# CPU vs CUDA tolerance policy (backlog B42; docs/TESTING.md "CPU and GPU agreement"). Every comparison of a
-# kernel's output across devices, or against a numpy reference, names its kind instead of picking numbers:
-#   exact        integer kernels, index and graph builds, sorts, counts, and "repeatable" mode runs
-#   elementwise  float32 per-element maths: CUDA contracts a*b+c into one FMA and uses its own sqrt/exp
+# Tolerance policy (backlog B42; docs/TESTING.md "Tolerance policy"). Every comparison of a kernel's output between two
+# machines, or against a numpy reference, names its kind instead of picking numbers:
+#   exact        integer kernels, index and graph builds, sorts, counts, and the same run twice
+#   elementwise  float32 per-element maths: a graphics card may do a*b+c in one step and has its own sqrt/exp
 #   reduction    sums, norms, dot products and atomics: the order of float additions differs by device
 #   solver       a few steps of a simulation that is not chaotic (rigid bodies): about a millimetre
 # Chaotic sims (SPH liquid, smoke, cloth contact) diverge particle by particle: compare what a shot depends on
-# (volume, water level, where bodies end up), as tests/physics/test_cpu_gpu.py does, never raw arrays.
+# (volume, water level, where bodies end up), never raw arrays.
 TOLERANCE: dict[str, tuple[float, float]] = {  # kind -> (rtol, atol)
     "exact": (0.0, 0.0),
     "elementwise": (1e-6, 1e-6),
@@ -75,28 +68,6 @@ def assert_close(kind: str, actual, expected, what: str = "values") -> None:
         np.testing.assert_array_equal(a, e, err_msg=msg)
     else:
         np.testing.assert_allclose(a, e, rtol=rtol, atol=atol, err_msg=msg)
-
-
-def devices() -> list:
-    """Parameters for a test that must pass on every device: "cpu" always, "cuda:0" as a `gpu` test (runs with
-    --gpu on the 4090 or a pod). Use with `on_device`:
-
-        @pytest.mark.parametrize("device", devices())
-        def test_kernel(device):
-            device = on_device(device)
-    """
-    import pytest
-
-    return ["cpu", pytest.param("cuda:0", marks=pytest.mark.gpu, id="cuda")]
-
-
-def on_device(device: str) -> str:
-    """`device`, or skip the test when it is CUDA and no CUDA device is present."""
-    if device.startswith("cuda") and cuda_device() is None:
-        import pytest
-
-        pytest.skip("no CUDA device")
-    return device
 
 
 # Poll timeouts (waiting for a cook, a window to go idle) are not speed limits: they only end a hang. A loaded

@@ -31,7 +31,7 @@ def _grid(n=32, half=0.18):
 
 @pytest.mark.parametrize("kind", ["union", "intersect", "subtract"])
 @pytest.mark.parametrize("blend", MODES)
-def test_numpy_core_and_warp_agree(kind, blend):
+def test_numpy_and_the_core_agree(kind, blend):
     r = _recipe(kind, blend, 3)
     p = _grid()
     want = r.distance(p)
@@ -40,12 +40,6 @@ def test_numpy_core_and_warp_agree(kind, blend):
         assert prog is not None
         got = native._core.sdf_eval(prog, p)
         np.testing.assert_allclose(got, want, rtol=0, atol=1e-9)
-    wp = pytest.importorskip("warp")
-    wp.config.quiet = True
-    from orrunfx.fields.core.gpu import GpuField
-
-    gpu = GpuField(r, "cpu").distance(p)
-    np.testing.assert_allclose(gpu, want, rtol=0, atol=1e-5)  # float32 on the device
 
 
 @pytest.mark.parametrize("kind", ["union", "subtract"])

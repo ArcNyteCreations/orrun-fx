@@ -99,7 +99,7 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `segment_first` | Attribute Promote "first" | 3.5 vs 15.4 ms |
 | `segment_reduce` sum / min / max | Attribute Promote | sum 21.9 vs 63.6 ms, min 106 vs 343 ms |
 | `segment_reduce_into` | Attribute Promote on huge geometry (span after span, same bits) | folds into an existing output |
-| `chunk_bounds` (4M points, 64K chunks) | `ChunkTable.update_bounds` from host data | 6.8 vs 30.4 ms |
+| `chunk_bounds` (4M points, 64K chunks) | the boxes of a point LOD's chunks | 6.8 vs 30.4 ms |
 | `morton_order` (4M points) | sorting particles so index chunks are compact in space | 344 vs 1147 ms |
 | `morton_codes` (4M points) | LOD octree cells | 273 vs 672 ms |
 | `lod_cluster` (4M points, one level) | LOD nodes: mean and bounding sphere per cell | 108 vs 383 ms |
@@ -226,7 +226,7 @@ exact over the leaves).
 `PointLOD.select(eye, fov_y, height_px, max_error_px, budget, visible)` gives each chunk the coarsest level
 whose error, projected from the chunk's nearest point, stays under the pixel bound. Over budget, it raises
 the bound (binary search) until it fits. `select_views` splits one budget over several views by weight
-(hero ~70%), and `visible` comes from `ChunkTable.set_views`. `Selection.gather()` returns the points and
+(hero ~70%), and `visible` says which chunks a view can see. `Selection.gather()` returns the points and
 radii to draw. **Simulation never reads LOD**: solvers keep every point. LOD only picks what is drawn and
 streamed, so culling never starves a sim.
 
@@ -356,26 +356,6 @@ keeps, per block, the largest top-level error in pixels and the node count at th
 chunk already fits takes the top level everywhere in one step; that is exact, so the levels and bound are the
 twin's bits. Each search step costs what is near the camera, not the scene; the halves of big subtrees run on
 the thread pool, and the GIL is released.
-
-## Chunks
-
-`src/orrunfx/core/chunks.py` is the scale core's unit of work, memory and visibility. Per-element arrays are
-cut into chunks of 65,536 elements (`CHUNK`), so no Warp array nears its 2^31 limit:
-
-- **`ChunkTable`**: per chunk, on the device, vec3 bounds (a Warp kernel from device points, or the compiled
-  `chunk_bounds` from host points), a state byte (`ASLEEP`, `AWAKE`, `DIRTY`, with a version counter bumped by
-  `mark_dirty`) and a relevance byte (`DORMANT`, `INFLUENCING`, `IN_VIEW`) set from camera frustums plus an
-  influence margin. Solvers launch over `awake_ids()`. Gas uses one 16^3 block per chunk (`from_bounds`).
-- **`ChunkedArray` + `MemoryBudget`**: host data chunk by chunk under a RAM budget (default half the free
-  RAM). Least recently used chunks go to a scratch spill file and come back when read; `pin` keeps the ones in
-  view. A full disk keeps chunks in RAM and sets `warning`; nothing is lost.
-- **`plan_memory`**: before a big job, says whether it fits in RAM, VRAM and free disk, with a plain reason when
-  it doesn't (lower the detail, simulate a smaller region, free disk).
-- **`native.morton_order`**: Z-order sort, so chunks of sorted particles are compact boxes (once the particle fluid's collider
-  BVH and view relevance per chunk).
-
-The sparse-solver work (docs/SPARSE_SOLVERS.md) maps its sleep flags onto chunk state and its view-driven
-activation onto chunk relevance.
 
 ## Copy-on-write geometry
 

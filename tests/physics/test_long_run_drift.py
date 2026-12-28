@@ -26,7 +26,6 @@ G = 9.81
 def test_rigid_energy_and_rest_hold_over_480_frames():
     """A bouncing box never gains energy; a box resting on the floor doesn't creep (20 s)."""
     e = Engine()
-    e.set_settings(device="cpu")
     e.set_tank([0, 0, 0], [1, 1, 1])
     e.create_object("rigid_box", "b", position=[0.5, 0.5, 0.8], half_extents=[0.1, 0.1, 0.1], velocity=[0.5, 0.2, 0])
     e.create_object("rigid_box", "rest", position=[0.2, 0.2, 0.1], half_extents=[0.1, 0.1, 0.1])
@@ -47,7 +46,7 @@ def test_rigid_energy_and_rest_hold_over_480_frames():
 @pytest.mark.usefixtures("vulkan")
 def test_dam_break_keeps_mass_and_never_gains_energy():
     """A flowing dam break, not a still pool: 4 s of splashing, then the settled pool has the block's volume."""
-    s = Scene(settings=Settings(device="cpu"), tank=Tank((0, 0, 0), (1.0, 0.3, 1.2)))  # (no splash gets over it)
+    s = Scene(settings=Settings(), tank=Tank((0, 0, 0), (1.0, 0.3, 1.2)))  # (no splash gets over it)
     s.liquid_bodies.append(LiquidBody("water", lo=(0, 0, 0), hi=(0.32, 0.3, 0.4), cell=0.04))
     sim = Simulation(s)
     f = sim.solvers["liquid"]
@@ -128,11 +127,11 @@ def test_cloth_hanging_strap_loses_energy_and_does_not_creep():
     """A strap pinned at one end swings down and settles (4 s): mechanical energy never exceeds the start, the
     settled strap neither stretches nor keeps moving."""
     sub = 24
-    s = Scene(settings=Settings(device="cpu"))
+    s = Scene(settings=Settings())
     s.straps.append(Strap("strap", (0, 0, 1.0), (0, 0.2, 1.0), width=0.025, material="cotton", resolution=0.0125))
     s.attachments.append(Attachment("strap", "start", "world", length=0.0))
     c = UnifiedClothSolver(substeps=sub)
-    c.build(s, "cpu")
+    c.build(s)
     m = c.model.particle_mass.numpy()
     tri = c.model.tri_indices.numpy()
     x0 = c.state_0.particle_q.numpy().copy()

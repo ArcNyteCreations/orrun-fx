@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""simkit BVH and mesh queries against wp.Bvh / wp.Mesh: box candidates, closest points (signed and unsigned),
+"""simkit BVH and mesh queries against the compiled core's own (float64): box candidates, closest points (signed and unsigned),
 rays; refit after moving vertices; two builds give the same bits."""
 
 import struct
@@ -7,8 +7,9 @@ import struct
 import numpy as np
 import pytest
 
+from orrunfx.unified.meshquery import MeshQuery
+
 spy = pytest.importorskip("slangpy")
-wp = pytest.importorskip("warp")
 
 SRC = r"""
 import bvh;
@@ -110,34 +111,17 @@ def _run_mesh(dev, verts, tris, pts, dirs, maxd, refit_to=None):
     return out, lo
 
 
-@wp.kernel
-def _wq(mesh: wp.uint64, pts: wp.array(dtype=wp.vec3), dirs: wp.array(dtype=wp.vec3), maxd: float,
-        out: wp.array2d(dtype=float)):
-    i = wp.tid()
-    p = pts[i]
-    a = wp.mesh_query_point_no_sign(mesh, p, maxd)
-    s = wp.mesh_query_point_sign_normal(mesh, p, maxd)
-    r = wp.mesh_query_ray(mesh, p, dirs[i], 100.0)
-    out[i, 0] = wp.where(a.result, 1.0, 0.0)
-    out[i, 1] = float(a.face)
-    out[i, 2] = a.u
-    out[i, 3] = a.v
-    out[i, 4] = wp.where(s.result, s.sign, 0.0)
-    out[i, 5] = float(s.face)
-    out[i, 6] = s.u
-    out[i, 7] = s.v
-    out[i, 8] = wp.where(r.result, r.t, -1.0)
-    out[i, 9] = float(r.face)
-    out[i, 10] = r.sign
-
-
-def _warp(verts, tris, pts, dirs, maxd):
-    wp.init()
-    m = wp.Mesh(wp.array(verts, dtype=wp.vec3, device="cpu"), wp.array(tris.ravel(), dtype=int, device="cpu"))
-    out = wp.zeros((len(pts), 12), dtype=float, device="cpu")
-    wp.launch(_wq, dim=len(pts), inputs=[m.id, wp.array(pts, dtype=wp.vec3, device="cpu"),
-                                         wp.array(dirs, dtype=wp.vec3, device="cpu"), maxd, out], device="cpu")
-    return out.numpy()
+def _core(verts, tris, pts, dirs, maxd):
+    """The same twelve numbers from the compiled core's mesh queries."""
+    m = MeshQuery(verts, tris, "core")
+    d, face, b = m.query(pts)
+    near = np.abs(d) <= maxd
+    t, rface, _ = m.ray(pts, dirs, 100.0)
+    out = np.zeros((len(pts), 12))
+    out[:, 0], out[:, 4] = near, np.where(near, np.sign(d), 0.0)
+    out[:, 1:4] = out[:, 5:8] = np.column_stack([face, b[:, 0], b[:, 1]])
+    out[:, 8], out[:, 9] = t, rface
+    return out
 
 
 def _closest(verts, tris, o):
@@ -151,7 +135,7 @@ def _dist(verts, tris, o, pts):
     return np.linalg.norm(_closest(verts, tris, o) - pts, axis=1)
 
 
-def test_mesh_queries_match_warp(dev):
+def test_mesh_queries_match_core(dev):
     verts, tris = _sphere()
     rng = np.random.default_rng(5)
     pts = rng.uniform(-1.8, 1.8, (3000, 3)).astype(np.float32)
@@ -159,7 +143,7 @@ def test_mesh_queries_match_warp(dev):
     dirs /= np.linalg.norm(dirs, axis=1, keepdims=True)
     maxd = 0.6
     (got,), _ = _run_mesh(dev, verts, tris, pts, dirs, maxd)
-    ref = _warp(verts, tris, pts, dirs, maxd)
+    ref = _core(verts, tris, pts, dirs, maxd)
     hit = ref[:, 0] > 0
     assert np.array_equal(got[:, 0] > 0, hit)
     # closest point: the same distance (the face may differ between near-equal candidates)
@@ -186,7 +170,7 @@ def test_refit_and_repeat(dev):
     (a, b), lo1 = _run_mesh(dev, verts, tris, pts, dirs, 0.8, refit_to=moved)
     (a2, _), lo2 = _run_mesh(dev, verts, tris, pts, dirs, 0.8, refit_to=moved)
     assert np.array_equal(a, a2) and np.array_equal(lo1, lo2)  # deterministic build and queries
-    ref = _warp(moved, tris, pts, dirs, 0.8)
+    ref = _core(moved, tris, pts, dirs, 0.8)
     hit = ref[:, 0] > 0
     assert np.array_equal(b[:, 0] > 0, hit)
     assert np.abs(_dist(moved, tris, b[hit], pts[hit]) - _dist(moved, tris, ref[hit], pts[hit])).max() < 1e-6

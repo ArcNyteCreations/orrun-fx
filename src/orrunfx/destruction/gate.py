@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Destruction gate (docs/DESTRUCTION.md, D5), built and run through MCP calls only.
 
-    python -m orrunfx.destruction.gate [--seconds 1.5] [--device cuda:0] [--resolution 0.05]
+    python -m orrunfx.destruction.gate [--seconds 1.5] [--resolution 0.05]
 
 A section of a ship's hull is hit: a steel slug punches through a glass partition and its shards fly into a
 hanging cloth curtain (rigid pieces against cloth through the coupler, with their real shapes), while a heavier
@@ -20,13 +20,13 @@ import numpy as np
 from ..gate import _call
 
 
-async def run_gate(seconds: float = 1.5, device: str | None = None, resolution: float = 0.05):
+async def run_gate(seconds: float = 1.5, resolution: float = 0.05):
     from ..mcp.server import create_server
 
     server = create_server()
     t0 = time.time()
     await _call(server, "new_scene", {"preset": "destruction_gate",
-                                      "params": {"resolution": resolution, "device": device}})
+                                      "params": {"resolution": resolution}})
     engine = server.engine
     sim_start = None
     track = []  # per frame: rigid kinetic + potential energy, curtain's furthest push, slug y
@@ -110,10 +110,9 @@ def check(engine, stats, track) -> list[tuple[str, bool, str]]:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--seconds", type=float, default=1.5)
-    ap.add_argument("--device", default=None)
     ap.add_argument("--resolution", type=float, default=0.05)
     a = ap.parse_args(argv)
-    engine, stats, track, elapsed = asyncio.run(run_gate(a.seconds, a.device, a.resolution))
+    engine, stats, track, elapsed = asyncio.run(run_gate(a.seconds, a.resolution))
     print(f"device {stats['device']}, {a.seconds:g} s simulated in {elapsed:.1f} s "
           f"({elapsed / (a.seconds * 24):.2f} s a frame)")
     ok = True

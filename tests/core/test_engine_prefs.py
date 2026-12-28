@@ -1,12 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Engine settings the Preferences drive: undo limits, save versions, autosave interval, compute device."""
+"""Engine settings the Preferences drive: undo limits, save versions, autosave interval."""
 
 import json
 
 import pytest
 
 from orrunfx.core.commands import CommandError, Engine
-from orrunfx.core.simulation import default_device
 
 
 def test_undo_steps_and_memory_limits():
@@ -48,11 +47,3 @@ def test_autosave_interval_is_a_setting():
     e = Engine()
     assert e.autosave_seconds == 5.0
     e.autosave_seconds = 30.0  # what Preferences > Save & Load sets
-
-
-def test_device_preference(monkeypatch):
-    monkeypatch.setenv("ORRUNFX_DEVICE", "cpu")
-    assert default_device() == "cpu"
-    assert default_device("cuda:0") == "cuda:0"  # a scene's own device wins
-    monkeypatch.setenv("ORRUNFX_DEVICE", "cuda:99")  # a GPU that is not there: the best one instead
-    assert default_device() in ("cpu", "cuda:0")

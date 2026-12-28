@@ -139,9 +139,8 @@ def test_cutter_culling_keeps_the_surface_exact():
     assert np.all(fast >= slow - 1e-12)  # elsewhere only underestimates depth
 
 
-def test_gpu_field_matches_cpu_field():
-    from orrunfx.fields.core.gpu import GpuField
-    from orrunfx.fields.core.view import render
+def test_the_compiled_field_matches_the_recipe():
+    from orrunfx.unified.sdf_native import distance
 
     r = Recipe()
     r.add("plate", {"kind": "box", "size": [0.3, 0.2, 0.02], "round": 0.002})
@@ -172,16 +171,12 @@ def test_gpu_field_matches_cpu_field():
     r.add("ar", {"kind": "radial", "child": "sh", "count": 3, "axis": 2}, make_root=True)
     p = np.random.default_rng(0).uniform(-0.3, 0.3, (3000, 3)) * [1, 1, 0.3]
     cpu = np.concatenate([r.distance(p[i : i + 200]) for i in range(0, len(p), 200)])  # no culling
-    g = GpuField(r, "cpu")
-    assert np.abs(g.distance(p) - cpu).max() < 1e-6
-    a = render(r, None, "top", 48)
-    b = render(r, None, "top", 48, gpu=True)
-    assert np.mean(np.abs(a - b) > 0.05) < 0.01  # same picture up to float32 edge pixels
+    assert np.abs(distance(r)(p) - cpu).max() < 1e-9
 
 
-def test_gpu_field_runs_profiles_and_grooves():
-    """Extruded (concave) and revolved profiles and a groove compile to the GPU program and match the CPU."""
-    from orrunfx.fields.core.gpu import GpuField
+def test_the_compiled_field_runs_profiles_and_grooves():
+    """Extruded (concave) and revolved profiles and a groove compile and match the recipe."""
+    from orrunfx.unified.sdf_native import distance
 
     r = Recipe()
     lasso = [[0.0, 0.0], [0.12, 0.0], [0.12, 0.05], [0.05, 0.05], [0.05, 0.1], [0.0, 0.1]]  # an L
@@ -209,7 +204,7 @@ def test_gpu_field_runs_profiles_and_grooves():
     r.add("g", {"kind": "groove", "children": ["u", "guide"], "depth": 0.004, "width": 0.002}, make_root=True)
     p = np.random.default_rng(1).uniform(-0.15, 0.2, (3000, 3)) * [1, 1, 0.5]
     cpu = np.concatenate([r.distance(p[i : i + 200]) for i in range(0, len(p), 200)])
-    assert np.abs(GpuField(r, "cpu").distance(p) - cpu).max() < 1e-5
+    assert np.abs(distance(r)(p) - cpu).max() < 1e-5
 
 
 def _top_px(r, x, y, size=256):
@@ -293,7 +288,7 @@ def test_bevel_and_fillet_follow_later_pulls():
 
 def test_rim_bevel_and_fillet_follow_later_edits():
     from orrunfx.fields.core import gesture
-    from orrunfx.fields.core.gpu import GpuField
+    from orrunfx.unified.sdf_native import distance
     from orrunfx.fields.core.view import pick_pixel
 
     r = Recipe()
@@ -325,7 +320,7 @@ def test_rim_bevel_and_fillet_follow_later_edits():
     assert abs(d[3]) > 1e-3  # nothing left floating at the old one
     p = np.random.default_rng(1).uniform(r.bounds()[0], r.bounds()[1], (2000, 3))
     cpu = np.concatenate([r.distance(p[i : i + 200]) for i in range(0, len(p), 200)])
-    assert np.abs(GpuField(r, "cpu").distance(p) - cpu).max() < 1e-6  # edges run on the GPU too
+    assert np.abs(distance(r)(p) - cpu).max() < 1e-6  # edges compile too
 
 
 def _closed_and_oriented(f: np.ndarray) -> bool:
@@ -338,25 +333,6 @@ def _closed_and_oriented(f: np.ndarray) -> bool:
 def _volume(v: np.ndarray, f: np.ndarray) -> float:
     p = v[f]
     return float(np.einsum("ij,ij->i", p[:, 0], np.cross(p[:, 1], p[:, 2])).sum() / 6.0)
-
-
-def test_gpu_dual_contouring_matches_cpu():
-    from orrunfx.fields.core.contour import contour
-    from orrunfx.fields.core.gpu import GpuField, contour_gpu
-
-    r = Recipe()
-    r.add("plate", {"kind": "box", "size": [0.3, 0.2, 0.02]})
-    r.add("hole", {"kind": "cylinder", "radius": 0.03, "height": 0.05, "transform": {"translate": [0.08, 0.03, 0]}})
-    r.add(
-        "cut", {"kind": "subtract", "children": ["plate", "hole"], "blend": "chamfer", "radius": 0.004}, make_root=True
-    )
-    lo, hi = r.bounds()
-    v, f = contour_gpu(GpuField(r, "cpu"), lo, hi, 0.006)
-    v2, f2 = contour(r.distance, r.gradient, lo, hi, 0.006)
-    assert _closed_and_oriented(f)
-    assert len(f) == len(f2)
-    assert _volume(v, f) == pytest.approx(_volume(v2, f2), rel=1e-4)
-    assert np.abs(r.distance(v)).max() < np.abs(r.distance(v2)).max() + 1e-5
 
 
 def test_loopcut_splits_a_box_so_one_half_pulls_alone(tmp_path):

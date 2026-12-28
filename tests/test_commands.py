@@ -30,7 +30,6 @@ def test_edit_scene_through_commands():
 @pytest.mark.usefixtures("vulkan")
 def test_rigid_only_scene_falls_and_rests():
     e = Engine()
-    e.set_settings(device="cpu")
     e.set_tank([0, 0, 0], [1, 1, 1])
     e.create_object("rigid_box", "crate", position=[0.5, 0.5, 0.5], half_extents=[0.1, 0.1, 0.1])
     stats = e.step(24)
@@ -85,7 +84,7 @@ def test_cloth_command_errors():
 
 def test_cloth_preset_builds_and_steps():
     e = Engine()
-    e.new_scene("cloth_gate", device="cpu", resolution=0.06, motion=False)
+    e.new_scene("cloth_gate", resolution=0.06, motion=False)
     st = e.step(1)
     assert st["cloth"]["sewing"] and set(st["cloth"]["hardware"]) == {"buckle_right", "buckle_left"}
     assert "torso" in st["anim"]["bodies"]

@@ -43,11 +43,10 @@ class HairSolver:
         self._forces = None  # the scene's force objects (coupling.forces.ForceField)
 
     # -- build ---------------------------------------------------------------
-    def build(self, scene: Scene, device: str) -> None:
+    def build(self, scene: Scene) -> None:
         from ..hair.contact import ContactParams
         from ..hair.solver import FibreParams, FibreSolver
 
-        self.device = device
         self.fps = scene.settings.fps
         self.gravity = tuple(scene.settings.gravity)
         self.objects = [h for h in scene.hair if h.solver == self.name]

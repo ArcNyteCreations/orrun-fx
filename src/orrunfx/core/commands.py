@@ -929,8 +929,6 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             _check(P.validate, "liquid_body", "cell", options["spacing"])
         if "seed" in options:
             _check(V.check_int, options["seed"], "seed", 0, V.MAX_SEED)
-        if "device" in options:
-            _check(V.check_device, options["device"])
         try:
             scene = Scene() if preset is None else PRESETS[preset].build(**options)
         except TypeError as e:
@@ -977,10 +975,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         _validate_box("settings", {k: v for k, v in values.items() if k in P.SPECS["settings"]})
         if "seed" in values:
             _check(V.check_int, values["seed"], "seed", 0, V.MAX_SEED)
-        if "device" in values:
-            _check(V.check_device, values["device"])
         if "repeatable" in values and not isinstance(values["repeatable"], bool):
-            raise CommandError("repeatable is true (bit-identical re-runs) or false (fast)")
+            raise CommandError("repeatable is true (everything is simulated, whatever the views show) or false")
         _check(V.check_engine_settings, values)
         self._checkpoint("change settings")
         scene = Scene.from_dict(self.scene.to_dict())  # publish a new object; never change the drawn one

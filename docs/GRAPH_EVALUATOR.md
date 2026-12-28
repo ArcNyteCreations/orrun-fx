@@ -106,7 +106,7 @@ through `native.concat` / `native.concat_offset` (blocks of 1 MB over rayon thre
 
 The pool above runs *branches* side by side; a single chain over 10M points still cooked one node at a time on
 one core. `core/rows.py` splits the work *inside* a node: point-wise work is cut into spans of `SPAN` = 262,144
-rows (4 `ChunkTable` chunks, so spans line up with chunks) and the spans run on a row pool of their own.
+rows (4 chunks) and the spans run on a row pool of their own.
 
 - **Same bits.** Each span writes only its rows of a preallocated output with the one-piece arithmetic, so the
   answer does not depend on the thread count. `tests/core/test_rows.py` cooks 15 node cases (with and without
@@ -121,8 +121,6 @@ rows (4 `ChunkTable` chunks, so spans line up with chunks) and the spans run on 
   span). Jobs under `MIN_ROWS` (2 spans) run in one piece. A span never starts spans (nested `run` is inline), and
   the row pool is separate from the branch pool, so a branch waiting on its spans cannot deadlock it. Errors: the
   first failing span in row order is raised.
-- **Out-of-core path.** A span is also the unit a streaming store (`chunks.ChunkedArray`) can page in and out;
-  outputs are still whole in-RAM arrays today.
 
 | 10M points, 4-core cloud CPU | Before | Row spans, 4 threads |
 |---|---|---|

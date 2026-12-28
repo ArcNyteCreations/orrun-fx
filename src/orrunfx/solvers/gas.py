@@ -56,7 +56,7 @@ class GasDomainSolver:
         self._dt = 1.0 / 24.0
 
     # -- build ---------------------------------------------------------------
-    def build(self, scene: Scene, device: str) -> None:
+    def build(self, scene: Scene) -> None:
         from ..gas import vk
         from ..simkit.device import need_sim_device
 
@@ -66,7 +66,6 @@ class GasDomainSolver:
             raise ValueError(f"gas solver {self.name!r} needs exactly one gas domain, found {len(domains)}")
         dom: GasDomain = domains[0]
         self.domain = dom
-        self.device = device
         self.fps = scene.settings.fps
         closed = 0
         for side in dom.closed:

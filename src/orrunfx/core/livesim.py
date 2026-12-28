@@ -391,7 +391,7 @@ def _serve(inp, out, e, guard, ring, crash_at, snapshot, C, CacheRecorder, Memor
                         new.recorder.close()  # the app may open the file again
                     raise
                 e = new
-                guard = MemoryGuard(reserve=reserve, rss_limit=rss_limit, device=e.sim.device)
+                guard = MemoryGuard(reserve=reserve, rss_limit=rss_limit, adapter=e.sim.adapter)
                 _send(out, ("ok", snapshot(e)))
             elif kind == "unload":
                 _unload(e)

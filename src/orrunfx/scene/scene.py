@@ -39,9 +39,8 @@ class Settings:
     fps: float = 24.0
     gravity: Vec3 = (0.0, 0.0, -9.81)  # Z up, metres
     seed: int = 0
-    device: str | None = None  # None = best available ("cuda:0" on RTX, else "cpu")
-    # repeatable: bit-identical re-runs (for caches, renders and tests); fast: up to several times quicker
-    # on the GPU while working. See core/determinism.py.
+    # repeatable: everything is simulated, whatever the views show, so a re-run is the same (for caches, renders and
+    # tests); else parts no view can see may wait (core/activity.py)
     repeatable: bool = False
     # sleep: still parts stop costing time (rigid islands, cloth, hair, sheets) and wake on contact or force
     # (docs/SPARSE_SOLVERS.md).

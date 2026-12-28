@@ -24,7 +24,7 @@ def closed_skin(path):
     lab, _ = nd.label(solid)
     solid = lab == np.bincount(lab.ravel())[1:].argmax() + 1
     mc = wp.MarchingCubes(*solid.shape)
-    mc.surface(wp.array(nd.gaussian_filter(solid.astype(np.float32), 1.0), dtype=float, device="cpu"), 0.5)
+    mc.surface(wp.array(nd.gaussian_filter(solid.astype(np.float32), 1.0), dtype=float), 0.5)
     m = trimesh.Trimesh(mc.verts.numpy() * H + lo + H / 2, mc.indices.numpy().reshape(-1, 3)).simplify_quadric_decimation(face_count=60000)
     x = np.asarray(m.vertices) * 1e-3
     floor = x[:, 2].min()

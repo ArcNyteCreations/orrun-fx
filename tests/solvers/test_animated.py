@@ -31,7 +31,7 @@ def test_velocity():
 def test_solver_provides_colliders():
     s = Scene(animated_boxes=[BOX])
     a = AnimatedSolver()
-    a.build(s, "cpu")
+    a.build(s)
     a.advance_to(0.25)
     c = a.colliders()
     assert c.count == 1

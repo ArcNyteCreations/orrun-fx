@@ -22,7 +22,6 @@ GUIDE = Path(codemode.__file__).with_name("code_mode.md")
 @pytest.fixture
 def engine():
     e = Engine()
-    e.set_settings(device="cpu")
     return e
 
 
@@ -189,7 +188,6 @@ def test_live_script_is_one_call_and_one_agent_undo(tmp_path):
     from orrunfx.mcp import live
 
     engine = Engine()
-    engine.set_settings(device="cpu")
     engine.new_scene("fluid_tank_gate", spacing=0.1)
     calls, paused = [], [False]
 

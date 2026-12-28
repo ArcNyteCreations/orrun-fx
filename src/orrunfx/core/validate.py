@@ -25,7 +25,6 @@ MAX_SEED = 2**32 - 1
 MAX_STEP_FRAMES = 100_000
 # Fluid particle budget per scene: tens of millions fit a 24 GB RTX 4090.
 MAX_PARTICLES = int(os.environ.get("ORRUNFX_MAX_PARTICLES", 50_000_000))
-_DEVICE = re.compile(r"^(cpu|cuda(:\d{1,2})?)$")
 
 
 def is_number(v: Any) -> bool:
@@ -58,14 +57,6 @@ def check_int(value: Any, what: str, lo: int, hi: int) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or not lo <= value <= hi:
         raise ValueError(f"{what} must be a whole number from {lo} to {hi}, got {value!r}")
     return value
-
-
-def check_device(device: Any) -> str | None:
-    if device is None:
-        return None
-    if not isinstance(device, str) or not _DEVICE.match(device):
-        raise ValueError(f"device must be 'cpu', 'cuda', 'cuda:N' or null, got {device!r}")
-    return device
 
 
 def check_vec(value: Any, what: str, n: int = 3) -> tuple[float, ...]:
@@ -117,7 +108,6 @@ def validate_scene(scene, known: set | None = None) -> None:
     for k in ("gravity", "rigid_substeps", "rigid_iterations"):
         P.validate("settings", k, getattr(s, k))
     check_int(s.seed, "seed", 0, MAX_SEED)
-    check_device(s.device)
     check_engine_settings({f.name: getattr(s, f.name) for f in fields(s)})
     if getattr(scene, "render", None) is not None:
         from .render_commands import check_render_settings
@@ -408,7 +398,7 @@ def _check_finite(v, what: str, depth: int = 0) -> None:
 
 
 __all__ = [
-    "COUPLING_MODES", "MAX_STEP_FRAMES", "SOLVERS", "check_box", "check_choice", "check_device", "check_int",
+    "COUPLING_MODES", "MAX_STEP_FRAMES", "SOLVERS", "check_box", "check_choice", "check_int",
     "check_name", "check_object_params", "check_vec", "is_number", "validate_scene",
 ]  # fmt: skip
 

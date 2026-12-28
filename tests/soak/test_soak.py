@@ -20,16 +20,18 @@ from collections import Counter
 import numpy as np
 import pytest
 
-from orrunfx_testing import check_speed, cuda_device
+from orrunfx_testing import check_speed
 from orrunfx.core.commands import Engine
+from orrunfx.core.memguard import free_vram_mb
+from orrunfx.core.simulation import graphics_card
 
 pytestmark = pytest.mark.serial  # timing checks: they need the machine to themselves
 
 PRESETS = ["fluid_tank_gate", "dam_break", "heavy_splash"]
 
 
-def _cycle(e: Engine, rng: random.Random, tmp, device: str, preset: str) -> float:
-    e.new_scene(preset, spacing=0.1, device=device)
+def _cycle(e: Engine, rng: random.Random, tmp, preset: str) -> float:
+    e.new_scene(preset, spacing=0.1)
     if e.scene.rigid_boxes:
         e.set_param(e.scene.rigid_boxes[0].name, "density", rng.uniform(200, 3000))
     e.start_recording()
@@ -52,24 +54,20 @@ def _kinds() -> Counter:
     return Counter(f"{type(o).__module__}.{type(o).__name__}" for o in gc.get_objects())
 
 
-def _soak(seconds: float, tmp, device: str = "cpu") -> dict:
+def _soak(seconds: float, tmp) -> dict:
     import psutil
 
     proc = psutil.Process()
     rng = random.Random(0)
     e = Engine()
-    gpu = device.startswith("cuda")
-    if gpu:
-        import warp as wp
-
-        dev = wp.get_device(device)
-    samples = []  # (elapsed, rss MB, python objects, gpu used MB, step s)
+    card = graphics_card()
+    samples = []  # (elapsed, rss MB, python objects, minus the card's free MB, step s)
     start = time.monotonic()
     while True:
         # Presets take turns so step times are compared like for like.
-        step_s = _cycle(e, rng, tmp, device, PRESETS[len(samples) % len(PRESETS)])
+        step_s = _cycle(e, rng, tmp, PRESETS[len(samples) % len(PRESETS)])
         gc.collect()
-        gpu_mb = (dev.total_memory - dev.free_memory) / 2**20 if gpu else 0.0
+        gpu_mb = -(free_vram_mb(card) or (0.0,))[0] if card else 0.0  # its growth is what counts
         samples.append((time.monotonic() - start, proc.memory_info().rss / 2**20, len(gc.get_objects()), gpu_mb, step_s))
         if len(samples) == 2 * len(PRESETS):
             kinds = _kinds()
@@ -115,12 +113,5 @@ def test_short_soak(tmp_path):
 
 
 @pytest.mark.nightly
-def test_long_soak_cpu(tmp_path):
+def test_long_soak(tmp_path):
     _check(_soak(float(os.environ.get("ORRUNFX_SOAK_MINUTES", 30)) * 60, tmp_path), long=True)
-
-
-@pytest.mark.nightly
-@pytest.mark.gpu
-def test_long_soak_gpu(tmp_path):
-    dev = cuda_device() or pytest.skip("no CUDA device")
-    _check(_soak(float(os.environ.get("ORRUNFX_SOAK_MINUTES", 30)) * 60, tmp_path, dev), long=True)

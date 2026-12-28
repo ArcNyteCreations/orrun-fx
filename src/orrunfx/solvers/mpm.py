@@ -179,10 +179,9 @@ class MpmSolver:
         return core
 
     # -- building ---------------------------------------------------------------------------------------------------
-    def build(self, scene: Scene, device: str) -> None:
+    def build(self, scene: Scene) -> None:
         from ..mpm.core import MpmCore
 
-        self.device = device
         self.scene = scene
         self._wind: Any = None  # the scene's force objects (coupling.forces.ForceField)
         self.in_fluids = True  # couples to water and air

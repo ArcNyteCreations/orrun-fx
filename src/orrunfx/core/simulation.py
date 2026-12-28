@@ -4,55 +4,29 @@
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any
 
 import numpy as np
-import warp as wp
 
 from ..coupling import sim_scene
 from ..coupling.coupler import Coupler, CouplingRule
-from . import determinism
 from ..coupling.scheduler import Scheduler
 from ..scene.scene import Scene
 
 log = logging.getLogger(__name__)
 
 
-def default_device(requested: str | None = None) -> str:
-    """The scene's own device, else ORRUNFX_DEVICE (Preferences > System > Compute Device), else the best one."""
-    wp.init()
-    if requested:
-        return requested
-    env = os.environ.get("ORRUNFX_DEVICE", "").strip()
-    if env == "cpu" or (env.startswith("cuda") and env in {str(d) for d in wp.get_cuda_devices()}):
-        return env  # a GPU that is gone (unplugged, other PC) falls through to the best one
-    return "cuda:0" if wp.is_cuda_available() else "cpu"
+def graphics_card() -> str | None:
+    """The name of the graphics card simulations run on (None: none, they run on the processor)."""
+    from .vulkan_backend import pick
 
-
-@wp.kernel
-def _count_bad(x: wp.array[float], bad: wp.array[wp.int32]):
-    i = wp.tid()
-    if not wp.isfinite(x[i]):
-        wp.atomic_add(bad, 0, 1)
+    vk = pick()
+    return vk.adapter if vk.kind == "vulkan" else None
 
 
 def nonfinite_count(arrays) -> int:
-    """How many NaN/inf numbers the arrays hold. Warp arrays on a GPU are counted there (one int copied back per
-    GPU). Host arrays are counted on the host, also when the scene runs on a GPU: the unified cloth solver keeps its
-    state there, and a CUDA kernel that reads host memory loses the whole device."""
-    bad: dict[str, wp.array] = {}
-    host = 0
-    for a in arrays:
-        if a is None or a.size == 0:
-            continue
-        if not isinstance(a, np.ndarray) and a.device.is_cuda:
-            flat = a.view(dtype=float).flatten()
-            count = bad.setdefault(str(a.device), wp.zeros(1, dtype=wp.int32, device=a.device))
-            wp.launch(_count_bad, flat.size, [flat, count], device=a.device)
-            continue
-        host += int(np.count_nonzero(~np.isfinite(a if isinstance(a, np.ndarray) else a.numpy())))
-    return host + sum(int(b.numpy()[0]) for b in bad.values())
+    """How many NaN/inf numbers the arrays hold."""
+    return sum(int(np.count_nonzero(~np.isfinite(a))) for a in arrays if a is not None and np.size(a))
 
 
 TINY_BOX = 0.01  # half extent [m] below which rigid boxes keep the full substep count
@@ -81,7 +55,7 @@ class Simulation:
             from ..coupling.blades import with_blades
 
             scene = with_blades(scene)
-        self.device = default_device(scene.settings.device)
+        self.adapter = graphics_card()
         solvers = {}
         if scene.animated_boxes:
             from ..solvers.animated import AnimatedSolver
@@ -159,9 +133,8 @@ class Simulation:
 
         if force_objects.wanted(scene, solvers):
             solvers["force"] = force_objects.ForceSolver()
-        determinism.use(scene.settings.repeatable)  # after the solver modules are imported, before they build
         for name, s in solvers.items():
-            s.build(crack_dust.with_domain(scene) if name == "gas" else scene, self.device)
+            s.build(crack_dust.with_domain(scene) if name == "gas" else scene)
         rules = [CouplingRule.from_dict(r) for r in scene.coupling if r["source"] in solvers and r["target"] in solvers]
         if any(r.source == "character" and r.target == "cloth" for r in rules):
             cloth: Any = solvers["cloth"]
@@ -210,7 +183,7 @@ class Simulation:
 
             # forces with nothing to push yet, effects and other node geometry alone (docs/EFFECTS.md): nothing to solve, but the frames still go by
             solvers["anim"] = AnimatedSolver()
-            solvers["anim"].build(scene, self.device)
+            solvers["anim"].build(scene)
         self.solvers = solvers
         if "gas" in solvers:
             from ..solvers.gas import default_rules as gas_rules
@@ -246,9 +219,8 @@ class Simulation:
         return self.scheduler.time
 
     def step(self, frames: int = 1) -> None:
-        with wp.ScopedDevice(self.device):
-            for _ in range(frames):
-                self.scheduler.step_frame()
+        for _ in range(frames):
+            self.scheduler.step_frame()
 
     def set_views(self, view_projs, lookahead: float | None = None, always=(), policies=None) -> bool:
         """Simulate only where it matters to these views (4x4 view-projection matrices, OpenGL clip space):
@@ -269,7 +241,7 @@ class Simulation:
         self.scheduler.reset()
 
     def unstable_solvers(self) -> list[str]:
-        """Solvers whose state holds NaN or inf (cheap: counted on the device)."""
+        """Solvers whose state holds NaN or inf (cheap)."""
         out = []
         for name, s in self.solvers.items():
             arrays = s.state_arrays() if hasattr(s, "state_arrays") else []
@@ -282,7 +254,7 @@ class Simulation:
         return out
 
     def stats(self) -> dict:
-        out = {"frame": self.frame, "time": self.time, "device": self.device,
+        out = {"frame": self.frame, "time": self.time, "device": self.adapter or "cpu",
                "activity": self.activity.stats()}
         for name, s in self.solvers.items():
             out[name] = s.stats()

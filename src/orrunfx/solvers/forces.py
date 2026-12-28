@@ -31,8 +31,7 @@ class ForceSolver:
     def __init__(self, name: str = "force"):
         self.name = name
 
-    def build(self, scene: Scene, device: str) -> None:
-        self.device = device
+    def build(self, scene: Scene) -> None:
         self.field = ForceField([f for f in scene.forces if f.on], scene.settings.fps, things(scene))
         self._first = 1.0 / 576.0  # s, the handover's length until one has gone by
         self._t = SimpleNamespace(riders=[], cols=None, solvers={}, rides={f.attach_to for f in scene.forces if f.on and f.attach_to})

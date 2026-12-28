@@ -23,6 +23,7 @@ from ..unified.bricks import BRICK
 from .animated import _quat_from_euler, sample, velocity
 
 RESOLUTION = 256  # default cells along a part's longest side
+MAX_VOXELS = 400_000_000  # near its skin: past this a part needs a coarser cell
 
 
 def contact_reach(scene: Scene) -> float:
@@ -62,8 +63,7 @@ class FieldColliderSolver:
     def __init__(self, name: str = "field"):
         self.name = name
 
-    def build(self, scene: Scene, device: str) -> None:
-        self.device = device
+    def build(self, scene: Scene) -> None:
         self.scene = scene
         self.items: list[FieldCollider] = [c for c in scene.field_colliders if c.solver == self.name]
         if self.items and not scene.graph:

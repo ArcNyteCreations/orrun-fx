@@ -122,7 +122,7 @@ def _sim_snapshot(preset: str, frames: int):
     from orrunfx.app.worker import snapshot
 
     e = Engine()
-    e.new_scene(preset, spacing=0.1, device="cpu")
+    e.new_scene(preset, spacing=0.1)
     e.step(frames)
     return e.scene, snapshot(e)
 

@@ -18,10 +18,10 @@ pytestmark = pytest.mark.usefixtures("vulkan")  # the rigid solver runs on the s
 
 
 def run(boxes, seconds, capacity=1 << 16):
-    s = Scene(settings=Settings(device="cpu"))
+    s = Scene(settings=Settings())
     s.rigid_boxes += boxes
     r = SlangRigidSolver(substeps=SUB)
-    r.build(s, "cpu")
+    r.build(s)
     rec = ContactRecorder(r, capacity=capacity).attach()
     for _ in range(int(round(seconds * 24))):
         for _ in range(SUB):

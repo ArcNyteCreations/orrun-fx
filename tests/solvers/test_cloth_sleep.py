@@ -19,7 +19,7 @@ from orrunfx.scene.scene import (
 
 
 def curtains(sleep: bool, n: int = 2, box: bool = False, z: float = 0.6) -> Scene:
-    s = Scene(settings=Settings(device="cpu", sleep=sleep), tank=Tank((-2, -2, 0), (2, 2, 4)))
+    s = Scene(settings=Settings(sleep=sleep), tank=Tank((-2, -2, 0), (2, 2, 4)))
     for i in range(n):
         outline = [(0.0, 0.0), (0.3, 0.0), (0.3, 0.3), (0.0, 0.3)]
         s.garments.append(Garment(f"c{i}", [Panel("p", outline, position=(-1.5 + 0.6 * i, 0.0, z),

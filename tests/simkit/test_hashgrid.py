@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""simkit hash grid against wp.HashGrid: same neighbours within the radius, visited in the same order."""
+"""simkit hash grid against every pair measured: the same neighbours within the radius, each once."""
 
 import struct
 
@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 
 spy = pytest.importorskip("slangpy")
-wp = pytest.importorskip("warp")
 
 SRC = r"""
 import hashgrid;
@@ -28,33 +27,14 @@ void count(uint3 t_g: SV_GroupID, uint3 t_l: SV_GroupThreadID)
     {
         visited += 1;
         float3 d = float3(pc.pts[3 * j], pc.pts[3 * j + 1], pc.pts[3 * j + 2]) - p;
-        if (dot(d, d) <= pc.r * pc.r) { c += 1; h = h * 31u + uint(j); }
+        if (dot(d, d) <= pc.r * pc.r) { c += 1; h += (uint(j) + 1u) * 2654435761u; }
     }
     pc.out[3 * i] = c; pc.out[3 * i + 1] = h; pc.out[3 * i + 2] = visited;
 }
 """
 
 
-@wp.kernel
-def _ref(grid: wp.uint64, pts: wp.array(dtype=wp.vec3), r: float, out: wp.array2d(dtype=wp.uint32)):
-    i = wp.tid()
-    p = pts[i]
-    q = wp.hash_grid_query(grid, p, r)
-    c = wp.uint32(0)
-    h = wp.uint32(0)
-    v = wp.uint32(0)
-    for j in q:
-        v += wp.uint32(1)
-        d = pts[j] - p
-        if wp.dot(d, d) <= r * r:
-            c += wp.uint32(1)
-            h = h * wp.uint32(31) + wp.uint32(j)
-    out[i, 0] = c
-    out[i, 1] = h
-    out[i, 2] = v
-
-
-def test_hashgrid_matches_warp():
+def test_hashgrid_finds_every_neighbour_once():
     from orrunfx.simkit import device
     from orrunfx.simkit.prims import HashGrid, buffer
     from orrunfx.simkit.vkreplay import Replay
@@ -78,13 +58,8 @@ def test_hashgrid_matches_warp():
     got = ob.to_numpy().view(np.uint32).reshape(n, 3)
     rp.close()
 
-    wp.init()
-    g = wp.HashGrid(*dims, device="cpu")
-    wpts = wp.array(pts, dtype=wp.vec3, device="cpu")
-    g.build(wpts, 2.0 * r)
-    out = wp.zeros((n, 3), dtype=wp.uint32, device="cpu")
-    wp.launch(_ref, dim=n, inputs=[g.id, wpts, r, out], device="cpu")
-    ref = out.numpy()
-    assert np.array_equal(got[:, 0], ref[:, 0])  # same neighbours
-    assert np.array_equal(got[:, 2], ref[:, 2])  # same candidates visited
-    assert np.array_equal(got[:, 1], ref[:, 1])  # in the same order
+    near = ((pts[:, None] - pts[None]) ** 2).sum(2) <= np.float32(r) * np.float32(r)
+    name = (np.arange(n, dtype=np.uint32) + np.uint32(1)) * np.uint32(2654435761)
+    assert np.array_equal(got[:, 0], near.sum(1))
+    assert np.array_equal(got[:, 1], (near * name).sum(1, dtype=np.uint32))  # these very points
+    assert (got[:, 2] >= got[:, 0]).all() and got[:, 2].mean() < 0.2 * n  # and most of the others were never looked at

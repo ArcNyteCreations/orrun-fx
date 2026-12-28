@@ -90,8 +90,7 @@ class AnimatedSolver:
     def __init__(self, name: str = "anim"):
         self.name = name
 
-    def build(self, scene: Scene, device: str) -> None:
-        self.device = device
+    def build(self, scene: Scene) -> None:
         self.boxes = [o for o in scene.colliders() if o.solver == self.name]
         for b in self.boxes:
             if not isinstance(b, AnimatedBox):

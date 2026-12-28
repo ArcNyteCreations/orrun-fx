@@ -13,7 +13,7 @@ pytestmark = pytest.mark.usefixtures("vulkan")
 
 def _box_in_gas(half, velocity=(0.0,) * 6):
     """A scene's gas (0.8 m of still air, every tile awake) with one box in the middle of it."""
-    sc = Scene(settings=Settings(device="cpu"))
+    sc = Scene(settings=Settings())
     sc.add(GasDomain("air", lo=(0, 0, 0), hi=(0.8, 0.8, 0.8), voxel_size=0.05, closed=()))
     s = Simulation(sc).solvers["gas"]
     g = s.gas.grid
@@ -54,7 +54,7 @@ def test_drag_follows_relative_wind_and_air_density():
 
 
 def jet_scene(field_rule=None):
-    sc = Scene(settings=Settings(device="cpu"))
+    sc = Scene(settings=Settings())
     sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.6), voxel_size=0.05, closed=(),
                      pad=1, max_tiles=256))  # open sides: a wider pad wakes far more still air (minutes)
     sc.add(GasSource("jet", center=(0.0, 0.0, 0.15), size=(0.15, 0.15, 0.15), velocity=(0.0, 0.0, 12.0),
@@ -89,7 +89,7 @@ def test_one_way_bodies_push_smoke_without_feeling_it():
 
 
 def test_source_rides_on_a_keyframed_box():
-    sc = Scene(settings=Settings(device="cpu"))
+    sc = Scene(settings=Settings())
     sc.add(GasDomain("air", lo=(-1.0, -0.4, 0.0), hi=(1.0, 0.4, 1.0), voxel_size=0.05, buoyancy=0.0))
     sc.add(AnimatedBox("torch", half_extents=(0.05, 0.05, 0.05),
                        keys=[Keyframe(0.0, (-0.6, 0.0, 0.4)), Keyframe(0.5, (0.6, 0.0, 0.4))]))
@@ -115,7 +115,7 @@ def test_attach_to_unknown_body_is_refused():
 @pytest.mark.usefixtures("vulkan")
 def test_cloth_blows_in_the_gas_wind():
     def run(rule):
-        sc = Scene(settings=Settings(device="cpu"))
+        sc = Scene(settings=Settings())
         sc.add(GasDomain("air", lo=(-0.6, -0.6, 0.0), hi=(0.6, 0.6, 1.2), voxel_size=0.1, wind=(4.0, 4.0, 0.0)))
         sc.add(Strap("flag", start=(0.0, 0.0, 0.9), end=(0.0, 0.0, 0.6), width=0.1, material="cotton",
                      resolution=0.025))
@@ -134,7 +134,7 @@ def test_cloth_blows_in_the_gas_wind():
 
 
 def test_wind_carries_smoke():
-    sc = Scene(settings=Settings(device="cpu"))
+    sc = Scene(settings=Settings())
     sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(1.2, 0.4, 0.8), voxel_size=0.05, wind=(3.0, 0.0, 0.0),
                      buoyancy=0.0))
     sc.add(GasSource("puff", center=(-0.2, 0.0, 0.4), size=(0.1,) * 3, temperature=0.0, end=1))

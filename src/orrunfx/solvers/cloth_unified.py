@@ -104,11 +104,11 @@ class UnifiedClothSolver(ClothScene):
 
         return c.name not in self.worn_bodies and skin_moves(c)
 
-    def build(self, scene: Scene, device: str) -> None:
+    def build(self, scene: Scene) -> None:
         why = scene_refusal(scene, self.name)
         if why is not None:
             raise ValueError(f"the unified cloth solver can't take this scene yet: {why}")
-        super().build(scene, device)
+        super().build(scene)
         from ..solid.core import SolidCore
         from ..solid.model import from_scene, outward
 

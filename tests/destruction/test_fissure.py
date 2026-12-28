@@ -62,7 +62,7 @@ def test_ground_opens_where_the_front_has_been_and_nowhere_else():
     s.breakables.append(br)
     s.rigid_boxes.append(RigidBox("far", (4.0, 0.0, 0.1), (0.1, 0.1, 0.1)))  # on the floor beside the ground
     r = SlangRigidSolver()
-    r.build(s, "cpu")
+    r.build(s)
     fr = r.breakables[0].fracture
     c = np.array([p.centre for p in fr.pieces])
     cue = fissure.cues(F, br.seed, fr, FPS)
@@ -105,7 +105,7 @@ def test_let_go_there_is_only_physics():
     s = Scene()
     s.breakables.append(ground(replace(F, branches=0)))
     r = SlangRigidSolver()
-    r.build(s, "cpu")
+    r.build(s)
     cue = fissure.cues(replace(F, branches=0), 4, r.breakables[0].fracture, FPS)
     r.core.statics, late = r.core.statics, np.flatnonzero(np.isfinite(cue.piece))
     lone = late[np.argmax(cue.kick[late, 2])]
@@ -145,7 +145,7 @@ def test_active_from_holds_it_still_until_then():
     s = Scene()
     s.breakables.append(Breakable("b", (0, 0, 1.0), (0.2, 0.2, 0.2), pieces=5, anchored=False, active_from=3))
     r = SlangRigidSolver()
-    r.build(s, "cpu")
+    r.build(s)
     x0 = r.core.read("x").copy()
     r.step_many(1 / 1152, 3 * 48 - 1)
     assert np.array_equal(r.core.read("x"), x0)
@@ -160,7 +160,7 @@ def test_what_waits_and_what_can_break_again_share_a_scene_that_sleeps(vulkan):
     s.settings.sleep = True
     s.breakables.append(Breakable("b", (0, 0, 1.0), (0.2, 0.2, 0.2), pieces=5, anchored=False, active_from=3, breaks=1, max_pieces=40))
     r = SlangRigidSolver()
-    r.build(s, "cpu")
+    r.build(s)
     assert r.core.nb > 5 and len(r.core.cue_body) == r.core.nb  # room for the pieces it may break into
     x0 = r.core.read("x").copy()
     for _ in range(5):
@@ -216,7 +216,7 @@ def test_the_floor_stays_between_and_beside_the_grounds_that_open(vulkan):
         s.breakables.append(Breakable(name, (x, 0, -0.2), (1.0, 1.0, 0.2), rotation=(0, 0, turn), pieces=1, fissure=path))
     s.rigid_boxes += [RigidBox("mid", (0, 0, 0.21), (0.2, 0.2, 0.2)), RigidBox("beside", (-6.15, 1.15, 0.21), (0.2, 0.2, 0.2))]
     r = SlangRigidSolver()
-    r.build(s, "cpu")
+    r.build(s)
     r.step_many(1 / 1152, 480)
     assert r.body_transforms()[:2, 2] == pytest.approx(0.2, abs=2e-3)
 
@@ -275,7 +275,7 @@ def test_dust_falls_into_the_crack_and_lies_on_the_floor_beside_it(vulkan):
     s = Scene()
     s.breakables.append(replace(ground(), dust=2.0))
     r = SlangRigidSolver()
-    r.build(s, "cpu")
+    r.build(s)
     d = r.debris
     x = np.zeros((d.dust_capacity, 3), np.float32)
     x[0], x[1] = (0, 0, -0.1), (4, 0, -0.05)
@@ -295,7 +295,7 @@ def test_waiting_ground_is_not_frozen_so_it_gets_its_push(vulkan):
     s = Scene()
     s.breakables.append(ground())
     r = SlangRigidSolver()
-    r.build(s, "cpu")
+    r.build(s)
     waits = (r.core.read("held", np.int32)[: r.core.nb] & 8) != 0
     assert waits.any()
     r.set_relevance(np.zeros(len(r.regions())))

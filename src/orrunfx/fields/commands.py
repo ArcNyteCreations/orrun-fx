@@ -604,10 +604,12 @@ class FieldCommands:
         size = float(np.max(hi - lo))
         if not np.isfinite(size) or size <= 0:
             raise _err(f"node {node!r} has an empty or endless field: nothing to collide with")
-        from .collider import MAX_VOXELS, RESOLUTION
+        from ..solvers.field_collider import MAX_VOXELS, RESOLUTION
+        from ..unified.bricks import BRICK
 
         c = float(cell) or size / RESOLUTION
-        if float(np.prod((hi - lo) / c + 16)) > 8 * MAX_VOXELS:
+        a, b, d = (hi - lo) / c
+        if 2 * (a * b + b * d + d * a) * 2 * BRICK > MAX_VOXELS:  # two bricks deep all over a box as large as the part
             raise _err(f"cell {c:.4g} m is too fine for a part {size:.3g} m across; give a coarser cell")
         name = name or f"{node}_collider"
         if name in self.scene.object_names():

@@ -25,7 +25,7 @@ WAYS = {"60 rounds": (0, 60), "30 rounds, coarse level": (48, 30), "15 rounds, c
 def tunic_scene():
     from orrunfx.scene.presets import cloth_gate
 
-    s = cloth_gate(resolution=0.03, device=DEVICE, motion=True)
+    s = cloth_gate(resolution=0.03, motion=True)
     s.straps.clear()
     s.hardware.clear()
     s.attachments[:] = [a for a in s.attachments if a.object == "tunic"]
@@ -48,7 +48,7 @@ def drape_scene():
     from orrunfx.scene.scene import Garment, MeshCollider, Panel, Scene, Settings
 
     p, t = sphere_mesh()
-    s = Scene(settings=Settings(device=DEVICE))
+    s = Scene(settings=Settings())
     s.mesh_colliders.append(MeshCollider("ball", points=p.tolist(), triangles=t.tolist()))
     s.garments.append(Garment("sheet", [Panel("p", [(0, 0), (0.8, 0), (0.8, 0.8), (0, 0.8)], position=(-0.4, -0.4, 0.95))],
                               resolution=0.02, sew_time=0.0))
@@ -58,7 +58,7 @@ def drape_scene():
 def layers_scene():
     from orrunfx.scene.scene import Garment, Panel, Scene, Settings
 
-    s = Scene(settings=Settings(device=DEVICE))
+    s = Scene(settings=Settings())
     for k, z in enumerate((0.3, 0.33)):
         s.garments.append(Garment(f"layer{k}", [Panel("p", [(0, 0), (0.6, 0), (0.6, 0.6), (0, 0.6)],
                                                        position=(-0.3 + 0.05 * k, -0.3, z))], resolution=0.025,

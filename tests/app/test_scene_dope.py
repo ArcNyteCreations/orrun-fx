@@ -204,7 +204,7 @@ def test_window_moves_keys_on_two_nodes_as_one_undo_step(app):
     try:
         w.resize(1400, 900)
         w.show()
-        w.load_preset("fluid_tank_gate", spacing=0.08, device="cpu")
+        w.load_preset("fluid_tank_gate", spacing=0.08)
         wait_until(lambda: w.engine.sim is not None and not w.busy, 120, pump=app.processEvents)
         boxes = [k for k, n in w.engine.scene.graph["nodes"].items() if n["type"] == "rigid_box"][:1]
         assert boxes

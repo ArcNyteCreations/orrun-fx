@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Phase-2 cloth gate, built and run through MCP calls only.
 
-    python -m orrunfx.cloth.gate [--seconds 5] [--device cuda:0] [--resolution 0.03]
+    python -m orrunfx.cloth.gate [--seconds 5] [--resolution 0.03]
 
 A two-panel tunic is sewn from flat patterns onto a torso stand-in that then
 sways and turns; two leather straps riveted to the torso carry a brass
@@ -21,12 +21,12 @@ import numpy as np
 from ..gate import _call, _rotate_inv
 
 
-async def run_gate(seconds: float = 5.0, device: str | None = None, resolution: float = 0.03, motion: bool = True):
+async def run_gate(seconds: float = 5.0, resolution: float = 0.03, motion: bool = True):
     from ..mcp.server import create_server
 
     server = create_server()
     t0 = time.time()
-    await _call(server, "new_scene", {"preset": "cloth_gate", "params": {"resolution": resolution, "device": device, "motion": motion}})
+    await _call(server, "new_scene", {"preset": "cloth_gate", "params": {"resolution": resolution, "motion": motion}})
     frames = int(round(seconds * 24))
     track = []  # per frame: torso x, tunic centroid x, buckle z (right, left), strap tension (right, left)
     stats = None
@@ -119,10 +119,9 @@ def _stretch_percentile(cloth, name: str, q: float) -> float:
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--seconds", type=float, default=5.0)
-    ap.add_argument("--device", default=None)
     ap.add_argument("--resolution", type=float, default=0.03)
     a = ap.parse_args(argv)
-    engine, stats, track, elapsed = asyncio.run(run_gate(a.seconds, a.device, a.resolution))
+    engine, stats, track, elapsed = asyncio.run(run_gate(a.seconds, a.resolution))
     n = len(engine.sim.solvers["cloth"].positions())
     print(f"device {stats['device']}, {n} cloth points, {a.seconds:g} s simulated in {elapsed:.1f} s")
     ok = True

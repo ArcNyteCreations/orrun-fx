@@ -91,12 +91,12 @@ class Forearm:
         shape, volume = np.where(flesh, 1.0, 0.02), np.where(flesh, BULK, 0.02)
         free, at_ = np.nonzero(~hold)[0], y.copy()
 
-        fixed = [wp.array(q, dtype=d, device="cpu") for q, d in ((tets.astype(np.int32), wp.vec4i), (inv, wp.mat33d), (shape, wp.float64), (volume, wp.float64))]
+        fixed = [wp.array(q, dtype=d) for q, d in ((tets.astype(np.int32), wp.vec4i), (inv, wp.mat33d), (shape, wp.float64), (volume, wp.float64))]
 
         def energy(k):
             at_[free] = k.reshape(-1, 3)
-            e, g = wp.zeros(1, wp.float64, device="cpu"), wp.zeros(len(x), wp.vec3d, device="cpu")
-            wp.launch(_rubber, len(tets), [wp.array(at_, dtype=wp.vec3d, device="cpu"), *fixed], [e, g], device="cpu")
+            e, g = wp.zeros(1, wp.float64), wp.zeros(len(x), wp.vec3d)
+            wp.launch(_rubber, len(tets), [wp.array(at_, dtype=wp.vec3d), *fixed], [e, g])
             return float(e.numpy()[0]) * 1e-3, g.numpy()[free].ravel() * 1e-3
 
         r = minimize(energy, y[free].ravel(), jac=True, method="L-BFGS-B", options={"maxiter": 600, "maxfun": 700, "maxcor": 12})

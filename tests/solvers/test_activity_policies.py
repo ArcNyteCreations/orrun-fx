@@ -112,7 +112,7 @@ def test_liquid_out_of_view_freezes_and_catches_up():
 
 
 def two_curtains() -> Scene:
-    s = Scene(settings=Settings(device="cpu"), tank=Tank((-2, -2, 0), (102, 2, 4)))
+    s = Scene(settings=Settings(), tank=Tank((-2, -2, 0), (102, 2, 4)))
     for name, x in (("a", 0.0), ("b", 100.0)):
         outline = [(0.0, 0.0), (0.3, 0.0), (0.3, 0.3), (0.0, 0.3)]
         s.garments.append(Garment(name, [Panel("p", outline, position=(x, 0.0, 1.0), rotation=(30.0, 0.0, 0.0),
@@ -200,7 +200,7 @@ def arm(tmp_path_factory):
 def test_a_character_out_of_view_waits_then_jumps_or_catches_up(arm, policy):
     from orrunfx.scene.scene import Character, PoseKey
 
-    s = Scene(settings=Settings(device="cpu"))
+    s = Scene(settings=Settings())
     s.characters.append(Character("arm", arm, position=(100.0, 0.0, 0.0),
                                   keys=[PoseKey(0.0, {}), PoseKey(0.5, {"upperarm01.L": (0.0, -45.0, 0.0)})]))
     sim = Simulation(s)

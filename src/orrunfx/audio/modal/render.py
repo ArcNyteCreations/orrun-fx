@@ -359,7 +359,7 @@ def simulate_and_render(scene, seconds: float, out_dir: str | Path, materials: d
         "files": files, "gain": gain, "events": len(events), "impacts": len(events.of_kind("impact")),
         "slides": len(events.of_kind("slide")), "rolls": len(events.of_kind("roll")),
         "splashes": len(events.of_kind("splash")), "bubbles": len(water) if water is not None else 0,
-        "dropped_records": rec.dropped if rec is not None else 0, "materials": mats, "device": sim.device,
+        "dropped_records": rec.dropped if rec is not None else 0, "materials": mats, "device": sim.adapter or "cpu",
         "seconds": {"simulate": round(t_sim, 3), "modes": round(t2 - t1, 3), "synthesize": round(t3 - t2, 3)},
         "modes": {n: {"count": m.count, "lowest_hz": float(m.frequencies[0]) if m.count else None}
                   for n, m in {**models, **({floor.name: floor.model} if floor else {})}.items()},

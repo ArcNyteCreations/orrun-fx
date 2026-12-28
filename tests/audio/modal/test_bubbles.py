@@ -97,7 +97,7 @@ def test_bubbles_round_trip():
 @pytest.fixture(scope="module")
 def dam(tmp_path_factory):
     out = tmp_path_factory.mktemp("dam")
-    r = simulate_and_render(presets.dam_break(spacing=0.06, device="cpu"), 1.2, out, None, SoundSettings())
+    r = simulate_and_render(presets.dam_break(spacing=0.06), 1.2, out, None, SoundSettings())
     return out, r
 
 
@@ -115,14 +115,14 @@ def test_dam_break_makes_water_sound_when_the_wave_hits(dam):
 def test_body_plunging_in_makes_a_splash_event_and_a_plop(tmp_path):
     from orrunfx.audio.events import EventList
 
-    r = simulate_and_render(presets.heavy_splash(spacing=0.06, device="cpu"), 0.8, tmp_path, None,
+    r = simulate_and_render(presets.heavy_splash(spacing=0.06), 0.8, tmp_path, None,
                             SoundSettings(max_modes=16))  # fmt: skip
     assert r["splashes"] == 1
     ev = EventList.from_json(tmp_path / "events.json").of_kind("splash")[0]
     assert ev.a == "block" and ev.b == "water" and ev.normal_speed > 1.0 and 0.05 < ev.time < 0.4
     b = B.Bubbles.from_dict(json.loads((tmp_path / "bubbles.json").read_text()))
     assert b.radius.max() > 0.01  # the cavity
-    r2 = simulate_and_render(presets.heavy_splash(spacing=0.06, device="cpu"), 0.8, tmp_path / "dry", None,
+    r2 = simulate_and_render(presets.heavy_splash(spacing=0.06), 0.8, tmp_path / "dry", None,
                              SoundSettings(max_modes=16, liquid=False))  # fmt: skip
     assert "water" not in r2["peak_pa"] and r2["bubbles"] == 0
 
@@ -130,11 +130,11 @@ def test_body_plunging_in_makes_a_splash_event_and_a_plop(tmp_path):
 # -- the Water (FLIP) --------------------------------------------------------------------------------------------------
 @pytest.mark.usefixtures("vulkan")
 def test_water_that_breaks_sounds_and_still_water_does_not(tmp_path):
-    r = simulate_and_render(presets.dam_break(0.05, device="cpu"), 1.2, tmp_path / "dam", None, SoundSettings())
+    r = simulate_and_render(presets.dam_break(0.05), 1.2, tmp_path / "dam", None, SoundSettings())
     assert r["bubbles"] > 100 and r["peak_pa"]["water"] > 0 and r["brightness_hz"]["water"] > 300
     b = B.Bubbles.from_dict(json.loads((tmp_path / "dam" / "bubbles.json").read_text()))
     assert (b.time < 0.15).sum() < 0.1 * len(b)
-    calm = presets.dam_break(0.05, device="cpu")
+    calm = presets.dam_break(0.05)
     calm.liquid_bodies[0].hi = (1.6, 0.5, 0.2)
     r = simulate_and_render(calm, 0.5, tmp_path / "calm", None, SoundSettings())
     assert r["bubbles"] == 0
@@ -144,7 +144,7 @@ def test_water_that_breaks_sounds_and_still_water_does_not(tmp_path):
 def test_a_block_thrown_into_water_plops_once(tmp_path):
     from orrunfx.audio.events import EventList
 
-    r = simulate_and_render(presets.heavy_splash(0.05, device="cpu"), 0.8, tmp_path, None, SoundSettings(max_modes=16))
+    r = simulate_and_render(presets.heavy_splash(0.05), 0.8, tmp_path, None, SoundSettings(max_modes=16))
     ev = EventList.from_json(tmp_path / "events.json").of_kind("splash")
     assert r["splashes"] == len(ev) == 1
     assert (ev[0].a, ev[0].b) == ("block", "water") and ev[0].normal_speed > 1.0 and 0.05 < ev[0].time < 0.4

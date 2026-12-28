@@ -9,9 +9,9 @@ from dataclasses import dataclass
 from .scene import LiquidBody, RigidBox, Scene, Settings, Tank
 
 
-def fluid_tank_gate(spacing: float = 0.04, seed: int = 0, device: str | None = None) -> Scene:
+def fluid_tank_gate(spacing: float = 0.04, seed: int = 0) -> Scene:
     """Phase-1 gate: three boxes (light, neutral, heavy) dropped into a water tank."""
-    s = Scene(settings=Settings(fps=24.0, seed=seed, device=device), tank=Tank((0.0, 0.0, 0.0), (1.2, 0.6, 1.0)))
+    s = Scene(settings=Settings(fps=24.0, seed=seed), tank=Tank((0.0, 0.0, 0.0), (1.2, 0.6, 1.0)))
     s.liquid_bodies.append(LiquidBody("water", lo=(0.0, 0.0, 0.0), hi=(1.2, 0.6, 0.4), cell=spacing))
     he = (0.08, 0.08, 0.08)
     s.rigid_boxes += [
@@ -22,16 +22,16 @@ def fluid_tank_gate(spacing: float = 0.04, seed: int = 0, device: str | None = N
     return s
 
 
-def dam_break(spacing: float = 0.04, seed: int = 0, device: str | None = None) -> Scene:
+def dam_break(spacing: float = 0.04, seed: int = 0) -> Scene:
     """A column of water released against one wall of a long tank."""
-    s = Scene(settings=Settings(fps=24.0, seed=seed, device=device), tank=Tank((0.0, 0.0, 0.0), (1.6, 0.5, 0.9)))
+    s = Scene(settings=Settings(fps=24.0, seed=seed), tank=Tank((0.0, 0.0, 0.0), (1.6, 0.5, 0.9)))
     s.liquid_bodies.append(LiquidBody("water", lo=(0.0, 0.0, 0.0), hi=(0.5, 0.5, 0.6), cell=spacing))
     return s
 
 
-def heavy_splash(spacing: float = 0.04, seed: int = 0, device: str | None = None) -> Scene:
+def heavy_splash(spacing: float = 0.04, seed: int = 0) -> Scene:
     """A dense block thrown down into a shallow pool."""
-    s = Scene(settings=Settings(fps=24.0, seed=seed, device=device), tank=Tank((0.0, 0.0, 0.0), (1.2, 0.6, 1.0)))
+    s = Scene(settings=Settings(fps=24.0, seed=seed), tank=Tank((0.0, 0.0, 0.0), (1.2, 0.6, 1.0)))
     s.liquid_bodies.append(LiquidBody("water", lo=(0.0, 0.0, 0.0), hi=(1.2, 0.6, 0.3), cell=spacing))
     s.rigid_boxes.append(RigidBox("block", (0.6, 0.3, 0.8), (0.12, 0.1, 0.06), density=2500.0, velocity=(0.0, 0.0, -2.5)))
     return s
@@ -54,7 +54,6 @@ def tunic_panels(
 def cloth_gate(
     resolution: float = 0.03,
     seed: int = 0,
-    device: str | None = None,
     motion: bool = True,
     width: float = 0.6,
     spacing: float | None = None,
@@ -68,7 +67,7 @@ def cloth_gate(
     from .scene import AnimatedBox, Attachment, Garment, Hardware, Keyframe, Panel, Seam, Strap
 
     resolution = spacing or resolution
-    s = Scene(settings=Settings(fps=24.0, seed=seed, device=device))
+    s = Scene(settings=Settings(fps=24.0, seed=seed))
     torso_he = (0.16, 0.10, 0.30)
     z0 = 1.2
     keys = [Keyframe(0.0, (0.0, 0.0, z0))]
@@ -119,7 +118,7 @@ def cloth_gate(
     return s
 
 
-def destruction_gate(resolution: float = 0.05, seed: int = 0, device: str | None = None,
+def destruction_gate(resolution: float = 0.05, seed: int = 0,
                      spacing: float | None = None) -> Scene:
     """Destruction gate (docs/DESTRUCTION.md, D5): a section of a ship's hull is hit.
 
@@ -129,7 +128,7 @@ def destruction_gate(resolution: float = 0.05, seed: int = 0, device: str | None
     from .scene import Attachment, Breakable, Garment, MetalSheet, Panel
 
     res = spacing or resolution
-    s = Scene(settings=Settings(fps=24.0, seed=seed, device=device))
+    s = Scene(settings=Settings(fps=24.0, seed=seed))
     # glass partition standing on the deck, glued to it, broken round where the slug hits
     s.breakables.append(Breakable("partition", (0.0, 0.0, 0.4), (0.35, 0.01, 0.4), material="glass", pieces=40,
                                   seed=seed, impact=(0.0, -0.01, 0.45), impact_focus=1.0, anchored=True,

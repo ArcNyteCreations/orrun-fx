@@ -24,15 +24,11 @@ SKIN = 0.004  # collision thickness of the parts in these tests [m]
 
 
 def exact(f: FieldModel, p: np.ndarray) -> np.ndarray:
-    """The field's own distances: the compiled recipe (no culling), or the CPU recipe a few points at a time for
-    kinds the program lacks (damage)."""
-    from orrunfx.fields.core.gpu import GpuField
+    """The field's own distances, from the compiled core."""
+    from orrunfx.unified.sdf_native import distance
 
-    p = np.asarray(p, np.float64).reshape(-1, 3)
-    try:
-        return GpuField(f.recipe(), "cpu").distance(p)
-    except NotImplementedError:
-        return np.concatenate([f.distance(p[i : i + 16]) for i in range(0, len(p), 16)])
+    return distance(f)(np.asarray(p, np.float64).reshape(-1, 3))
+
 
 
 # -- liquid -------------------------------------------------------------------------------------------------

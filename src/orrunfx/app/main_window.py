@@ -4572,25 +4572,15 @@ class MainWindow(QMainWindow):
     def pc_checks(self) -> list:
         """What the start screen says about this PC. Never raises: a check that fails says so."""
         out = []
-        try:
-            import warp as wp
-
-            if wp.get_cuda_device_count() > 0:
-                out.append(SS.Check("ok", f"GPU: {wp.get_cuda_device(0).name}"))
-            else:
-                out.append(SS.Check("warn", "No CUDA GPU. You can carry on: simulations run on the CPU, "
-                                            "slower"))  # judges 12-13: say whether you can go on
-        except Exception:
-            out.append(SS.Check("warn", "Could not check the GPU"))
-        try:  # pictures, the viewport, hair and mesh queries run in Slang on Vulkan; simulations above on CUDA
+        try:  # pictures, the viewport and simulations run on Vulkan
             from ..core import vulkan_backend
 
             vk = vulkan_backend.pick()
             if vk.kind == "vulkan":
                 out.append(SS.Check("ok", f"Graphics: {vk.adapter} (Vulkan)"))
             elif vk.kind == "lavapipe":
-                out.append(SS.Check("warn", "No Vulkan GPU. You can carry on: pictures and the viewport are drawn on "
-                                            "the CPU, slower"))
+                out.append(SS.Check("warn", "No Vulkan GPU. You can carry on: pictures and simulations run on the CPU, "
+                                            "slower"))
             else:
                 out.append(SS.Check("warn", "No Vulkan graphics. You can carry on with a simpler viewport; update the "
                                             "graphics driver for pictures and simulations"))
@@ -4961,14 +4951,14 @@ class MainWindow(QMainWindow):
 
     # -- view controls ------------------------------------------------------------------------
     def toggle_repeatable(self) -> None:
-        """Fast (quick on the GPU while working) or repeatable (bit-identical re-runs, for caches and renders)."""
+        """Fast (parts no view can see may wait) or repeatable (everything runs, for caches and renders)."""
         on = not self.engine.scene.settings.repeatable
         target = self.slider.value()
         self.cancel_cook()
         self.stop()
         self.send("set_settings", repeatable=on)
-        self.notice("Repeatable: re-runs give bit-identical results (slower on the GPU)" if on
-                    else "Fast: quicker on the GPU; re-runs can differ in the last digits", 5000)
+        self.notice("Repeatable: everything is simulated, so every run is the same" if on
+                    else "Fast: parts you can't see may wait, so runs can differ", 5000)
         self._scene_changed(target)
 
     def _show_repeatable(self, on: bool) -> None:
@@ -4978,8 +4968,8 @@ class MainWindow(QMainWindow):
         self.repeat_badge.setStyleSheet(f"QToolButton#badge {{ background: rgba({c.red()},{c.green()},{c.blue()},40);"
                                         f" color: {colour}; border: none; }}")
         self.repeat_badge.setToolTip(
-            ("Repeatable: re-runs give bit-identical results. Use it for caches and renders." if on else
-             "Fast: several times quicker on the GPU; re-runs can differ slightly.") + "\nClick to switch.")
+            ("Repeatable: everything is simulated, so every run is the same. Use it for caches and renders." if on else
+             "Fast: parts you can't see may wait, so runs can differ.") + "\nClick to switch.")
 
     def set_view(self, name: str) -> None:
         self.viewport.set_view(name)
@@ -5860,7 +5850,7 @@ class MainWindow(QMainWindow):
             Entry("Next Handle", "View", lambda: self.cycle_handle(1), "]"),
             Entry("Previous Handle", "View", lambda: self.cycle_handle(-1), "["),
             Entry(f"Switch to {'fast' if self.engine.scene.settings.repeatable else 'repeatable'} runs", "Simulation",
-                  self.toggle_repeatable, hint="Fast is quicker on the GPU; repeatable re-runs are bit-identical"),
+                  self.toggle_repeatable, hint="Fast lets parts you can't see wait; repeatable simulates everything, so every run is the same"),
             Entry("Add marker at this frame", "Timeline", self.add_marker, "M"),
             Entry(f"Turn loop {'off' if self.loop_btn.isChecked() else 'on'}", "Timeline", self.loop_btn.toggle, "L"),
             Entry(f"{'Every-frame' if self.realtime_btn.isChecked() else 'Real-time'} playback", "Timeline",
@@ -7030,7 +7020,8 @@ class MainWindow(QMainWindow):
         self.time_label.setText(f"{snap.time:.2f} s")
         st = snap.stats
         device = st.get("device", "cpu")
-        self.device_badge.setText(device.upper().replace("CUDA:0", "RTX · CUDA"))
+        self.device_badge.setText("CPU" if device == "cpu" else "GPU")
+        self.device_badge.setToolTip("Simulations run on the processor" if device == "cpu" else f"Simulations run on the {device}")
         water = st.get("liquid", {})
         n = len(self.engine.scene.rigid_boxes)
         parts = [f"{n} rigid {'body' if n == 1 else 'bodies'}"]
@@ -8878,12 +8869,6 @@ class MainWindow(QMainWindow):
         for title, keys in (("Gravity", ("gravity",)), ("Rigid Body World", ("rigid_substeps", "rigid_iterations"))):
             sim = PropPanel(title)
             self._rows(sim, "settings", "__settings__", values, keys)
-            self.params_layout.addWidget(sim)
-        if s.device or s.repeatable:
-            sim = PropPanel("Device")
-            dev = QLabel((s.device or "The fastest one of this PC") + (", every run the same" if s.repeatable else ""))
-            dev.setObjectName("faint")
-            sim.body_layout.addWidget(dev)
             self.params_layout.addWidget(sim)
         cp = PropPanel("Coupling")
         self.coupling_list.setMaximumHeight(110)

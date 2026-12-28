@@ -2,7 +2,7 @@
 """Child process for the kill test (test_kill_app_mid_bake.py): the real app window, offscreen, with autosave on,
 baking a shot until the test kills it and its bake process.
 
-    python app_bake_worker.py <autosave folder> <ready file> <end frame>    (ORRUNFX_KILL_DEVICE: cpu or cuda:0)
+    python app_bake_worker.py <autosave folder> <ready file> <end frame>
 
 <ready file> gets "<frame> <bake pid>" each time the bake reports a frame. On a machine short of
 memory (other test workers hold several GB each) the bake's memory guard stops it after a checkpoint: it bakes again,
@@ -28,7 +28,7 @@ def main() -> None:
     w = MainWindow(end_frame=end)
     w.autocook_btn.setChecked(False)
     w.start_autosave(folder)
-    w.load_preset("fluid_tank_gate", spacing=0.1, device=os.environ.get("ORRUNFX_KILL_DEVICE", "cpu"))
+    w.load_preset("fluid_tank_gate", spacing=0.1)
 
     def report(name, done, total, message):
         proc = w.engine._bake_proc

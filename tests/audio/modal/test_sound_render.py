@@ -16,7 +16,7 @@ H = 0.3  # drop height of the bar's underside
 
 
 def bar_scene():
-    s = Scene(settings=Settings(device="cpu"))
+    s = Scene(settings=Settings())
     s.rigid_boxes.append(RigidBox("bar", (0, 0, H + 0.015), (0.15, 0.015, 0.015), density=7850.0))
     return s
 
@@ -133,7 +133,7 @@ def test_sound_gate_cli(tmp_path, capsys):
 
     assert {o[2] for o in gate.OBJECTS.values()} >= {"steel", "aluminium", "wood", "glass", "ceramic", "plastic"}
     # one object keeps the test fast; the full gate runs on the GPU job
-    assert gate.main(["--out", str(tmp_path), "--seconds", "0.6", "--device", "cpu", "--objects", "steel_bar"]) == 0
+    assert gate.main(["--out", str(tmp_path), "--seconds", "0.6", "--objects", "steel_bar"]) == 0
     text = capsys.readouterr().out
     out = json.loads(text[text.index("\n{") + 1 :] if not text.startswith("{") else text)  # skip Warp's load lines
     assert out["objects"]["steel_bar"]["impacts"] >= 1 and out["gain"] > 0
@@ -146,14 +146,13 @@ def test_sound_gate_cli(tmp_path, capsys):
         gate.main(["--objects", "anvil"])
 
 
-@pytest.mark.slow  # about 3 minutes on the 4090
+@pytest.mark.slow
 @pytest.mark.nightly  # ~12 minutes on a pod: the GPU job's nightly step runs it
-@pytest.mark.skipif(not __import__("warp").is_cuda_available(), reason="needs a CUDA device")
-def test_full_sound_gate_on_the_gpu(tmp_path):
+def test_full_sound_gate(tmp_path):
     from orrunfx.audio.modal import gate
 
-    report = gate.run(str(tmp_path), device="cuda:0")
-    assert report["device"].startswith("cuda") and set(report["objects"]) == set(gate.OBJECTS)
+    report = gate.run(str(tmp_path))
+    assert set(report["objects"]) == set(gate.OBJECTS)
     for name, o in report["objects"].items():
         assert o["impacts"] >= 1 or o["slides"] >= 1, f"{name} made no sound events"
         assert o["peak_pa"][name] > 0 and o["modes"][name]["count"] > 0

@@ -118,8 +118,8 @@ def test_fitting_keeps_the_drape_and_follows_the_pose(engine, sewn, monkeypatch)
     from orrunfx.solvers.skin_folds import parted, room_for
 
     c, (_, frames, _, _) = engine.scene.characters[0], sewn[1].body_frames["Ann"]
-    _, shot, tris, _ = character_frames(c, 24.0, "cpu")
-    shot = parted(shot[:1], tris, W.resting(c, 24.0, "cpu"), room_for(engine.scene.garments))[0][0] - c.position
+    _, shot, tris, _ = character_frames(c, 24.0)
+    shot = parted(shot[:1], tris, W.resting(c, 24.0), room_for(engine.scene.garments))[0][0] - c.position
     assert np.linalg.norm(frames[-1] - shot, axis=1).max() < 1e-3 and np.abs(frames[0] - shot).max() > 0.05
     # another first pose: only the move is done again
     engine.set_param("Ann", "keys", [PoseKey(0.0, {"l_uparm": (0.0, 20.0, 0.0)}), PoseKey(1.0, {})])

@@ -11,7 +11,7 @@ from orrunfx.scene.scene import GasDomain, GasSource, RigidBox, Scene, Settings,
 
 
 def scene(**src):
-    sc = Scene(settings=Settings(device="cpu"))
+    sc = Scene(settings=Settings())
     sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.2), voxel_size=0.05))
     sc.add(GasSource("fire", center=(0.0, 0.0, 0.2), size=(0.12, 0.12, 0.12), **src))
     return sc
@@ -94,7 +94,7 @@ def test_fast_gas_takes_more_steps():
 def test_fire_burns_and_exports_fuel_and_flame(tmp_path):
     from orrunfx.scene.scene import GasDomain, GasSource
 
-    sc = Scene(settings=Settings(device="cpu"))
+    sc = Scene(settings=Settings())
     sc.add(GasDomain("air", lo=(-0.4, -0.4, 0.0), hi=(0.4, 0.4, 1.2), voxel_size=0.05, turbulence=4.0))
     sc.add(GasSource("fire", center=(0.0, 0.0, 0.15), size=(0.12,) * 3, fuel=1.0, temperature=600.0, density=0.0))
     validate_scene(sc)
