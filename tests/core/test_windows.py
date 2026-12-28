@@ -490,3 +490,142 @@ def test_the_parts_list_is_whole():
 
     known = {k for k, t in NODE_TYPES.items() if t.category == "windows"}
     assert known == {t for t, _ in PARTS.values()} | {"window", "window_columns"}
+
+
+# -- parts that show something going on ------------------------------------------------------------------------------------------------------
+def running(kind, /, frame=1, **p):
+    return X.item(cook(f"window_{kind}", frame=float(frame), **p)["geometry"])
+
+
+def drawn(d, wide=0.8, look="amber"):
+    """A part's faces, by layer, and its height."""
+    p, out = X.make(X.Style(X.LOOKS[look], 0.045, halo=0.0), d, wide), X.Sheets()
+    p.draw(out, 0.0, 0.0, 1.0)
+    return out.joined(), p.high
+
+
+SCREENS = {
+    "graph": {"label": "Heart", "show": True, "grid": 3, "marks": True, "fill": True, "unit": "C"},
+    "log": {"rows": "Pump | on\\n!Door 4 | a long story about a door that will not shut\\n+Air | good"},
+    "drawing": {"drawing": "size 100 40\\nloop main 5 5 45 5 45 35 5 35\\nflow good -20 20 130 20\\narea gold 50 10 60 10 55 20\\ncircle bad! 70 20 25\\ndot dim@0.5 95 38 4\\nat 50 20 45\\nline main 0 0 90 0\\nat\\ntext text 80 39 3 Words that need far more room\\ntext text 5 8 1 Ab"},
+    "lamps": {"rows": "##.o x!\\n+*##"},
+}
+
+
+@pytest.mark.parametrize("kind", SCREENS)
+def test_a_running_part_stays_in_its_room(kind):
+    for wide in (0.2, 0.8, 2.5):
+        for frame in (0, 7, 300):
+            layers, high = drawn(running(kind, frame, **SCREENS[kind]), wide)
+            P = np.concatenate([m.P for m in layers.values()])
+            pad = 0.26 * 0.045
+            assert P[:, 0].min() >= -pad and P[:, 0].max() <= wide + pad and P[:, 1].max() <= pad and P[:, 1].min() >= -high - pad, (wide, frame)
+            up = np.concatenate([np.cross(q[:, 1] - q[:, 0], q[:, 2] - q[:, 0])[:, 2] for q in (m.P[m.tri] for m in layers.values())])
+            assert -up[up < 0].sum() < 0.01 * up[up > 0].sum()  # they look at the reader (a line folds a little in a tip narrower than it)
+
+
+@pytest.mark.parametrize("kind", SCREENS)
+def test_a_running_part_moves_and_can_be_held(kind):
+    look = lambda f, **p: repr({k: (m.P.round(7).tobytes(), m.level.round(5).tobytes(), m.colour.tobytes()) for k, m in drawn(running(kind, f, **SCREENS[kind], **p))[0].items()})  # noqa: E731
+    assert len({look(f) for f in (1, 9, 17, 25)}) > 1
+    assert look(17) == look(17)  # any frame, always the same
+    assert look(1, speed=0.0) == look(17, speed=0.0)
+    from orrunfx.core.nodegraph import NODE_TYPES
+
+    timed = NODE_TYPES[f"window_{kind}"].timed
+    assert timed({"speed": 1.0}) and not timed({"speed": 0.0})
+
+
+@pytest.mark.parametrize(("kind", "change"), [
+    ("graph", {"value": 0.3}), ("graph", {"amount": 0.4}), ("graph", {"rate": 90.0}), *[("graph", {"signal": s}) for s in ("steady", "wave", "breath", "noise")], ("graph", {"signal": "typed", "numbers": "0 1 0.5"}), ("graph", {"drift": 9.0}),
+    ("graph", {"rough": 1.0}), ("graph", {"span": 3.0}), ("graph", {"least": -2.0}), ("graph", {"most": 3.0}), ("graph", {"low": 0.4}), ("graph", {"top": 0.4}), ("graph", {"marks": False}), ("graph", {"show": False}), ("graph", {"unit": "K"}),
+    ("graph", {"decimals": 2}), ("graph", {"high": 4.0}), ("graph", {"size": 0.7}), ("graph", {"thick": 2.0}), ("graph", {"grid": 0}), ("graph", {"fill": False}), ("graph", {"fade": False}), ("graph", {"colour": "gold"}), ("graph", {"shown": 0.5}), ("graph", {"label": "x"}),
+    ("log", {"every": 0.3}), ("log", {"seen": 3}), ("log", {"before": 2}), ("log", {"clock": False}), ("log", {"start": 60.0}), ("log", {"size": 0.7}), ("log", {"lines": 1.4}), ("log", {"colour": "gold"}), ("log", {"shown": 0.5}), ("log", {"again": False}), ("log", {"types": False}),
+    ("drawing", {"size": 0.5}), ("drawing", {"thick": 2.0}), ("drawing", {"letters": 0.5}), ("drawing", {"flow": 3.0}), ("drawing", {"blinks": 5.0}), ("drawing", {"shown": 0.5}),
+    ("lamps", {"out": 0.7}), ("lamps", {"shape": 0.5}), ("lamps", {"gap": 0.5}), ("lamps", {"blinks": 5.0}), ("lamps", {"colour": "gold"}), ("lamps", {"shown": 0.5}),
+])  # fmt: skip
+def test_each_setting_of_a_running_part_shows(kind, change):
+    def look(**p):  # (at two moments: what blinks may be alike at one)
+        got = [drawn(running(kind, f, **{**SCREENS[kind], **p}))[0] for f in (20, 35)]
+        return repr([(k, m.P.round(7).tobytes(), m.level.round(5).tobytes(), m.colour.tobytes()) for layers in got for k, m in layers.items()])
+
+    assert look() != look(**change)
+
+
+def test_a_graph_slides_and_every_heartbeat_is_whole():
+    """What was at a moment stays as high while it moves left, and tips don't come and go with where the samples fall."""
+    from orrunfx.core.window_screens import signal
+
+    d = running("graph", 0, rate=14.0, rough=0.4, span=20.0, seed=3)["d"]
+    t = np.linspace(100.0, 101.0, 50)
+    assert np.array_equal(signal(d, t), signal(d, t.copy()))
+    for frame in (600, 601, 602, 603):
+        m = drawn(running("graph", frame, label="", rate=14.0, span=20.0, thick=0.1))[0]["text"]
+        tips = m.P[:, 1] > -0.045 * 2.5 * (1.3 - 0.93) / 1.9
+        x = np.sort(m.P[tips, 0])
+        assert 4 <= 1 + (np.diff(x) > 0.02).sum() <= 5  # 14 a minute over 20 s
+
+
+def test_a_value_out_of_its_limits_turns_bad():
+    bad = X.LOOKS["amber"].bad
+    for value, wrong in ((0.5, False), (2.0, True)):
+        m = drawn(running("graph", signal="steady", value=value, least=0.0, most=3.0, marks=True, low=0.0, top=1.0, show=True, label=""))[0]["text"]
+        assert np.allclose(m.colour, bad) == wrong
+
+
+def test_a_log_is_in_order_and_ends():
+    """Marks count from the clock; without Begin again nothing comes after the last line."""
+    from orrunfx.core.window_screens import clock
+
+    assert clock(3661.5) == "01:01:01"
+    p = {"rows": "a\\nb\\nc", "every": 1.0, "before": 0, "again": False, "clock": False, "seen": 5, "types": False}
+    n = [sum(len(m.P) for m in drawn(running("log", f, **p))[0].values()) for f in (0, 30, 60, 90, 300)]
+    assert n[0] == 0 and n[1] < n[2] < n[3] == n[4]
+
+
+def test_lamps_go_out_one_by_one():
+    rows = {"rows": "\\n".join(["#" * 20] * 5)}
+    lit = [len(drawn(running("lamps", **rows, out=v))[0].get("bars", X.Mesh(*[np.zeros((0, 3))] * 5)).P) for v in (0.0, 0.3, 0.6, 1.0)]
+    assert lit[0] > lit[1] > lit[2] > lit[3] == 0
+    assert 55 < 100 * lit[1] / lit[0] < 85
+
+
+@pytest.mark.parametrize(("text", "says"), [("ring main 0 0 1", "line 1"), ("size 100 50\\nline blue 0 0 1 1", "line 2.*blue"), ("line main 0 0 1", "x and y"), ("dot main 0 0", "3 numbers"), ("line main 0 0 x 1", "'x'"),
+                                            ("size 0 5", "above 0"), ("line", "colour"), ("line main 0 0 nan 1", "nan"), ("text main@z 1 1 1 a", "'z'")])  # fmt: skip
+def test_a_drawing_says_which_line_is_wrong(text, says):
+    with pytest.raises((GraphError, GeometryError), match=says):
+        running("drawing", drawing=text)
+
+
+def test_values_move_a_drawing():
+    a, b = (drawn(running("drawing", drawing="at 50 30 {a}\\nline main -20 0 20 0", a=v, speed=0.0))[0]["text"].P for v in (0.0, 90.0))
+    assert np.ptp(a[:, 0]) > 10 * np.ptp(a[:, 1]) and np.ptp(b[:, 1]) > 10 * np.ptp(b[:, 0])
+
+
+def test_groups_hold_columns_and_columns_hold_groups():
+    e = Engine()
+    e.new_scene()
+    r = e.create_window("empty", look="amber")
+    cols = e.add_to_window(r["window"], "columns")["node"]
+    a, b = (e.add_to_window(cols, "group", {"title": t, "frame": f})["node"] for t, f in (("Left", "line"), ("Right", "side")))
+    g = e.add_to_window(a, "graph")["node"]
+    lamps = e.add_to_window(b, "lamps")["node"]
+    e.move_in_window(b, 0)
+    out = E.parts(e.geometry(e.effect_outputs()[0], frame=5))
+    assert not out.notes and sum(len(s.P) for s in out.sheets) > 1000
+    assert sorted(e.take_from_window(cols)["deleted"]) == sorted([cols, a, b, g, lamps])
+
+
+def test_a_monitor_is_quick():
+    from orrunfx_testing import assert_fast
+
+    e = Engine()
+    e.new_scene()
+    e.create_window("monitor")
+    node = e.effect_outputs()[0]
+    times = []
+    for f in range(1, 9):
+        t = time.perf_counter()
+        e.geometry(node, frame=f)
+        times.append(time.perf_counter() - t)
+    assert_fast(sorted(times)[3], 0.3, "a frame of the ready monitor")
