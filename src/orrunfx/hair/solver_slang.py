@@ -328,7 +328,7 @@ class SlangFibreSolver(FibreSolver):
         """Wind at the points, and the heat they take from a hot gas (hair/heat.py)."""
         gas = field.gas
         g, r, n = gas.grid, gas.r, self.S * self.n
-        if "hair_wind" not in r.k:
+        if "hair_heat" not in r.k:  # (cloth in the same air may have loaded hair_wind alone)
             r.k.update(Kernels.get(r.rp, "hair_gas.slang", GAS_ENTRIES))
         pl = r.plan()
         b = lambda a: a.buf.b  # noqa: E731
