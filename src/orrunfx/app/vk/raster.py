@@ -493,7 +493,7 @@ class Raster:
                name: str = "copies", chosen: str = "", prog: str = "mesh", extra=(0.0, -1.0, 0.0, 0.0)) -> None:
         """The copies ``picked`` of ``c`` (core/copies_draw), in colours of their ``own`` or all in ``base``. ``name``: what ``c`` is
         kept under on the card, ``chosen``: what this choice of its copies is (that name's own if not given)."""
-        if self._noted((c,)):  # (which copies are drawn follows the camera: no new shadows for that)
+        if self._noted((c,), "copies"):  # (which copies are drawn follows the camera: no new shadows for that)
             return
         if self.pick is not None:
             picked = self.pick(c)

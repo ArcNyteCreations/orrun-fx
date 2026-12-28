@@ -134,7 +134,7 @@ class PartsMode(DrawMode):
         self.picked, self.points, self.typed, self._b = [], [], "", None
         self.found, self._core_of = {"gaps": [], "swings": {}, "findings": []}, ""
         self.apart, self.alone, self._was = 0.0, frozenset(), None
-        self.view.parts_look = self.look
+        self.view.parts_look, self.view.hurried = self.look, lambda: self.drag is not None and bool(self.drag.get("moved"))
         super().enter()
         self.recheck()
         if node is not None and node != n:  # a node after it is shown, which may move or repeat the parts: they are edited where they stand
@@ -145,6 +145,7 @@ class PartsMode(DrawMode):
         super().leave()
         self._todo = []
         self.view.parts_look = self.view.parts_core = None
+        self.view.hurried = lambda: False
         self.view.update()
 
     # -- the assembly as it is -----------------------------------------------------------------------------------------
@@ -661,6 +662,7 @@ class PartsMode(DrawMode):
         d = self.drag
         if d is None:
             return False
+        d["moved"] = True
         if d["what"] == "swing":
             d["now"] = self._angle(pos)
             self.view.update()
@@ -692,6 +694,7 @@ class PartsMode(DrawMode):
     def _finish(self, pos: QPointF) -> bool:
         d, b = self.drag, self.build
         self.drag = None
+        self.view.update()
         if d is None or b is None:
             return True
         still = abs(pos.x() - d["press"].x()) + abs(pos.y() - d["press"].y()) < 5

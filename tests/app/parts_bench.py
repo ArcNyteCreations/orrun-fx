@@ -112,7 +112,7 @@ def main(out: str | None) -> int:
     for i in range(30):
         t = time.perf_counter()
         mouse(QEvent.Type.MouseMove, p + QPointF(0.0, -4.0 * i), Qt.MouseButton.LeftButton)
-        vp._show_frame()  # drawn to the end and read back: more than a frame on screen costs
+        vp._show_frame()  # drawn to the end, and copied back as no frame on screen is
         took.append(1000.0 * (time.perf_counter() - t))
     assert m.drag is not None, "nothing was being dragged"
 
@@ -143,7 +143,14 @@ def main(out: str | None) -> int:
     vp.raster.field, vp.parts_look = field, look
     was, vp.shading = vp.shading, "solid"
     said["still_solid_ms"], vp.shading = still(), was
-    said |= {"drag_ms": round(float(np.median(took[2:])), 1), "drag_worst_ms": round(max(took[2:]), 1), "dragging": m.drag.get("what")}
+    copied = []  # that copy alone, of the same picture
+    for _ in range(8):
+        t = time.perf_counter()
+        vp._last_scene.to_numpy()
+        copied.append(1000.0 * (time.perf_counter() - t))
+    copy = float(np.median(copied))
+    said |= {"drag_with_copy_ms": round(float(np.median(took[2:])), 1), "copy_ms": round(copy, 1), "drag_ms": round(float(np.median(took[2:])) - copy, 1),
+             "drag_worst_ms": round(max(took[2:]) - copy, 1), "dragging": m.drag.get("what")}
 
     fine = [view.bake(q, True, 0.001) for q in pieces()]
     said["memory_mb"] = round(packed_bytes(fine) / 1e6, 1)

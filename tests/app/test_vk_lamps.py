@@ -120,6 +120,24 @@ def test_lamps_cast_shadows_and_a_still_scene_keeps_them(room):
     assert shadows.drawn == 6
 
 
+def test_the_suns_shadow_is_drawn_again_only_on_change(room):
+    room.overlay_display = _boxes(*ROOM[:1], ((-0.5, 1.2, 0.9), (0.5, 2.2, 1.0)))
+    sun = Light("s", "sun", power=3.0, direction=(0.0, 0.0, -1.0))
+    y, x = _at(room, 0.3, 1.7, 0.0)
+    first, film = _light(room, sun), room._film_pass
+    assert film.sun_drawn
+    again = _light(room, sun)
+    assert not film.sun_drawn and np.array_equal(first, again)
+    room.camera.distance = 3.0
+    _light(room, sun)
+    assert not film.sun_drawn  # the camera moved, nothing else did
+    room.camera.distance = 3.2
+    _light(room, Light("s", "sun", power=3.0, direction=(0.3, 0.0, -1.0)))
+    assert film.sun_drawn
+    room.overlay_display = _boxes(*ROOM[:1])
+    assert _light(room, sun)[y, x] > first[y, x] + 0.01 and film.sun_drawn  # out from under the shelf
+
+
 def test_a_live_window_draws_heavy_shadows_over_several_frames(room, monkeypatch):
     from orrunfx.app.vk import lamps as L
 

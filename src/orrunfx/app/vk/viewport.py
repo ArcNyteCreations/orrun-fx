@@ -1445,6 +1445,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         m = look.material(name)
         return {"rough": m.roughness, "metallic": m.metallic}
 
+    hurried: Any = staticmethod(lambda: False)  # whether a drag is redrawing the view: Lit then draws at its plain size, with a coarser shadow
+
     def lit_bounds(self):
         b = self.scene_bounds()
         rb = SC.bounds(self.shader_spheres()) if b is not None and self.shader_check else None

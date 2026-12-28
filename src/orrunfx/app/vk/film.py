@@ -18,7 +18,7 @@ import numpy as np
 
 from ...weather.falling import view_cone
 from .geometry import look_at, ortho
-from .lamps import LampShadows, lamp_set
+from .lamps import LampShadows, lamp_set, same_casters
 from .raster import State, film_block_defaults, vk_proj
 
 # viewport-only settings (linear light, before AgX); the widget's film_look holds msaa / shadow / supersample
@@ -61,6 +61,8 @@ class FilmPass:
         self.software = software_device(self.dev)
         self.size = (0, 0)
         self.shadow_n = 0
+        self.sun_of: tuple | None = None  # (light, what casts) the sun's shadow map was last drawn from
+        self.sun_drawn = False  # whether the last frame drew it (tests)
         self.t = {}
         from .night_view import NightPass
 
@@ -162,7 +164,7 @@ class FilmPass:
         if shadow_n != self.shadow_n:
             self.t["shadow"] = dev.create_texture(format=spy.Format.d32_float, width=shadow_n, height=shadow_n,
                                                   usage=U.depth_stencil | U.shader_resource)
-            self.shadow_n = shadow_n
+            self.shadow_n, self.sun_of = shadow_n, None
 
     # -- the frame ----------------------------------------------------------------------------------------------
     def render(self, enc, vp, x0: int, w: int, h: int) -> None:
@@ -172,11 +174,13 @@ class FilmPass:
 
         R, view_widget = self.R, vp
         settings = view_widget.film_look
-        ss = self.render_scale(w, h, settings)
+        ss = 1 if view_widget.hurried() else self.render_scale(w, h, settings)
         W, H = w * ss, h * ss
         shadow_n = int(os.environ.get("ORRUNFX_SHADOW_SIZE", 0)) or int(settings.get("shadow_size", 2048))
         if self.software:
             shadow_n = min(shadow_n, 2048)
+        if view_widget.hurried():
+            shadow_n //= 2
         self._targets(W, H, shadow_n)
         cam = view_widget.camera
         eye, view, proj, near, far = view_widget._camera(w, h)
@@ -241,18 +245,22 @@ class FilmPass:
                     R.spheres(gpts, None, gradius, (0, 0, 0), (0, 0, 0), (0, 0, 1), prog="sphere_shadow",
                               state=State(bias=2.0))
 
-            R.begin_targets(enc, [], self.t["shadow"])
-            R.set_camera(light_view, light_proj, centre + L * radius * 2.0, L)
-            if block["has_shadow"]:
-                cast(-L)
-            R.end()
             casters: list = []
-            if any(lamps.views):
+            if block["has_shadow"] or any(lamps.views):
                 R.note = casters
                 try:
                     cast(None)
                 finally:
                     R.note = None
+            # the sun's is kept too while it would look the same (copies: the camera chooses which ones are in it)
+            now = (light_vp.tobytes(), casters) if block["has_shadow"] and not any("copies" in how for _, how in casters) else None
+            self.sun_drawn = bool(block["has_shadow"]) and not (now is not None and self.sun_of is not None and now[0] == self.sun_of[0] and same_casters(self.sun_of[1], casters))
+            if self.sun_drawn:
+                R.begin_targets(enc, [], self.t["shadow"])
+                R.set_camera(light_view, light_proj, centre + L * radius * 2.0, L)
+                cast(-L)
+                R.end()
+                self.sun_of = now
             self.lamps.update(enc, lamps, casters, cast, whole=bool(getattr(view_widget, "_picture", False)), fine=not self.software)
             block.update(self.lamps.block(lamps, block["exposure"]))
             if self.lamps.waiting:
