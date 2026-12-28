@@ -533,13 +533,19 @@ def facing_normals(part: C.Part, tri: np.ndarray, bary: np.ndarray, values: np.n
 
 
 def part_store(part: C.Part, cell: float, name: str = "", seed: int = 0,
-               edges: float | None = None):
+               edges: float | None = None, repaired=None):
     """One mesh as a brick store from the exact mesh distance (``meshsdf``). ``edges`` as in
-    ``BrickStore.from_distance`` (None: no sharp-edge cells)."""
+    ``BrickStore.from_distance`` (None: no sharp-edge cells). ``repaired`` (``mesh_repair.repair``): read the mesh as
+    these pieces; without it the mesh is one surface, signed by the nearest face (a scan with a few holes)."""
     from . import bricks as B
     from . import meshsdf
 
     lo, hi = part.points.min(0), part.points.max(0)
+    if repaired:
+        prog, meshes = repaired.program(cell)
+        pad = repaired.reach(cell)  # a plate's back
+        return B.BrickStore.from_distance(repaired.distance(cell), (lo - pad, hi + pad), cell, name=name, edges=edges,
+                                          program=prog, meshes=meshes)
     V, T = meshsdf.weld(part.points, part.tris)
     if not len(T):  # every triangle collapsed when welded: the sampled distance, as before
         return B.BrickStore.from_distance(mesh_distance(part, cell / 2, seed=seed), (lo, hi), cell, name=name,
@@ -548,22 +554,39 @@ def part_store(part: C.Part, cell: float, name: str = "", seed: int = 0,
     return B.BrickStore.from_distance(dist, (lo, hi), cell, name=name, edges=edges, program=meshsdf.program(0), meshes=[(V, T)])
 
 
+def import_cell(maps: dict[str, list[C.Part]], step: float = 0.75, r: int = 8) -> float:
+    """The brick cell at which an r x r tile's texel is ``step`` texture texels."""
+    from . import bricks as B
+
+    return step * C.texel_size(maps["colour"]) * r / B.BRICK
+
+
+def import_repairs(maps: dict[str, list[C.Part]], step: float = 0.75) -> list:
+    """Each of a prop's meshes as pieces that have an inside (``mesh_repair``), at the cell ``import_parts`` bakes."""
+    from .mesh_repair import repair
+
+    cell = import_cell(maps, step)
+    return [repair(p.points, p.tris, cell) for p in maps["colour"]]
+
+
 def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: int = 2, r: int = 8,
-                 log=lambda _s: None, edges: float | None = None, normal_frame: str = "normal-axis"):
+                 log=lambda _s: None, edges: float | None = None, normal_frame: str = "normal-axis",
+                 repairs: list | None = None):
     """Each mesh of a prop as its own brick store (its own tiles: what kept Flight Helmet 3.4 dB better), placed
     in one assembly store by identity instances. The brick cell is chosen so an r x r tile's texel is ``step``
     texture texels; colour (BC7, sRGB), roughness + metal (BC5), occlusion (BC4) and normals (BC5) are baked from
     the textures by least squares. The shape is the exact distance to the triangles (``meshsdf.distance``);
+    ``repairs`` (:func:`import_repairs`) reads each mesh by its pieces instead of as one surface.
     ``edges`` (degrees, None for off) stores sharp-edge planes. Normals are stored in ``normal_frame``
     (:func:`facing_normals`; "normal-axis" by default, which a renderer reads without the surface normal)."""
     from . import bricks as B
 
     parts = maps["colour"]
     t = C.texel_size(parts)
-    cell = step * t * r / B.BRICK
+    cell = import_cell(maps, step, r)
     assembly = B.BrickStore(np.zeros(3), cell, dense_top=False, name="assembly")
     for j, part in enumerate(parts):
-        st = part_store(part, cell, name=part.name or f"part{j}", seed=j, edges=edges)
+        st = part_store(part, cell, name=part.name or f"part{j}", seed=j, edges=edges, repaired=repairs[j] if repairs else None)
         origin = st.origin
         for name, codec, enc, pick in (("colour", "bc7", "srgb", None), ("roughmetal", "bc5", "linear", (1, 2)),
                                        ("occlusion", "bc4", "linear", (0,)), ("normal", "bc5", normal_frame, None)):
