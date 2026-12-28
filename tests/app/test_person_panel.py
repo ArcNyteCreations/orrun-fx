@@ -420,7 +420,7 @@ def test_describe_outfit_cuts_then_fits(page, monkeypatch, tmp_path):
 
     monkeypatch.setattr(W, "_run", run)
     w, p = page, page.person_panel
-    p.tabs.setCurrentIndex(1)
+    p.tabs.setCurrentIndex(next(i for i in range(p.tabs.count()) if p.tabs.tabText(i) == "Clothes"))
     assert not p.describe_btn.isEnabled() and not p.refit_btn.isVisible() and "Nothing sewn" in p.sewn_note.text()
     p.words.setText("a wool tunic with long sleeves and a crown")
     p.describe_btn.click()
