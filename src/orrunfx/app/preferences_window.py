@@ -45,7 +45,7 @@ from .stage import dialogs as DLG
 FIELD_W = 260
 CONTEXT_WORDS = {
     "window": "Everywhere", "viewport": "View: Object Mode", "viewport.model": "View: Modeling", "viewport.edit": "View: Edit Mode",
-    "viewport.rig": "View: Rig Mode", "viewport.sculpt": "View: Sculpt Mode", "viewport.pose": "View: Pose Mode", "viewport.paint": "View: Paint Mode",
+    "viewport.rig": "View: Rig Mode", "viewport.sculpt": "View: Sculpt Mode", "viewport.pose": "View: Pose Mode", "viewport.paint": "View: Texture Paint",
     "viewport.groom": "View: Groom", "viewport.cloth": "View: Cloth", "node_editor": "Node Editor", "scene_map": "Scene Map", "timeline": "Timeline",
     "graph_editor": "Graph Editor", "pattern": "Pattern", "spreadsheet": "Spreadsheet", "outliner": "Object List", "palette": "Search",
 }

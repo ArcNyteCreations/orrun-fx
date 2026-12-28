@@ -100,7 +100,7 @@ def test_moving_the_face_an_inset_made_deepens_that_op():
 
 def test_many_targets_are_one_undo_step():
     e = _hull()
-    o = e.field_edit_op("hull", "bevel", ["hull.+x|hull.+z", "hull.-x|hull.+z"], 0.002, profile="chamfer")
+    o = e.field_edit_op("hull", "extrude", ["hull.+x", "hull.-x"], 0.002)
     assert o["ids"] == ["hull_edit:1", "hull_edit:2"] and [r["status"] for r in o["rows"]] == ["ok", "ok"]
     e.undo()
     assert "hull_edit" not in e.scene.graph["nodes"]

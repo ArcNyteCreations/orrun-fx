@@ -883,6 +883,16 @@ def _paint_preview(p: QPainter, r: QRectF, t: dict, st: State) -> None:
     p.drawRect(r.adjusted(0.5, 0.5, -0.5, -0.5))
 
 
+# what a socket is called on a card where its id is not Blender's word
+SOCKET_WORDS = {"things": "Instance", "where": "Selection", "pick": "Instance Index", "a": "A", "b": "B"}
+
+
+def socket_label(node: dict, name: str) -> str:
+    """The words beside a socket. A subnet's sockets name the inner socket (N3)."""
+    own = node.get("socket_labels", {}).get(name)
+    return own if own is not None else SOCKET_WORDS.get(name) or name.replace("_", " ").title()
+
+
 def _paint_io(p: QPainter, node: dict, lay: Layout, t: dict, st: State) -> None:
     kinds = node.get("socket_types", {})
     p.setFont(font(t, SIZES["io"]))
@@ -895,7 +905,7 @@ def _paint_io(p: QPainter, node: dict, lay: Layout, t: dict, st: State) -> None:
             paint_socket(p, kind, c, t, faded=fade, ring=ring)
             p.setPen(colour(t, "nodecard.tertiary"))
             r = QRectF(PAD + 2, c.y() - lay.row / 2, lay.w - 2 * PAD - 4, lay.row)
-            text = node.get("socket_labels", {}).get(n, n)  # a subnet's sockets name the inner socket (N3)
+            text = socket_label(node, n)
             p.drawText(r, Qt.AlignmentFlag.AlignVCenter | (Qt.AlignmentFlag.AlignLeft if is_in else Qt.AlignmentFlag.AlignRight),
                        QFontMetricsF(p.font()).elidedText(text, Qt.TextElideMode.ElideMiddle, r.width() * 0.62))
 

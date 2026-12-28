@@ -215,13 +215,17 @@ def _channels(g, node: str, param: str, frame: float, fps: float) -> np.ndarray:
 
 def own_place(data: dict, node: str, frame: float, fps: float) -> np.ndarray:
     """The frame of a shape that ends in ``node``, before anything carries it: its origin is the centre of the shape it starts
-    from, its axes are turned and scaled as its transform and Move steps say."""
+    from or the one that was set, its axes are turned and scaled as its transform and Move steps say."""
     from . import nodegraph as G
 
     g = G.Graph(data)
     *steps, base = placing(data, node)
     c = _channels(g, base, "center", frame, fps) if "center" in g.nodes[base]["params"] else np.zeros(3)
-    return _moved(g, steps, frame, fps) @ rigid(c)
+    M = _moved(g, steps, frame, fps)
+    i = next((i for i, k in enumerate(steps) if g.nodes[k]["params"].get("applied")), None)
+    if i is not None:  # its origin was set, in the space after that step (steps: the last one first)
+        c = np.linalg.solve(_moved(g, steps[i:], frame, fps), [*_channels(g, steps[i], "origin", frame, fps), 1.0])[:3]
+    return M @ rigid(c)
 
 
 def moved_after(data: dict, node: str, end: str, frame: float, fps: float) -> np.ndarray:

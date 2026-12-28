@@ -303,7 +303,7 @@ class ObjectOps(QObject, Picks):
                 if a is not None and b is not None:
                     d = (b - a) * fine
             d = np.array([self._snap(float(x)) for x in d + self.nudge])
-            text = "Δ " + "  ".join(f"{x:+.3f}" for x in d) + " m"
+            text = "Δ " + "  ".join(f"{x / lengths.size():+.{lengths.places(3)}f}" for x in d) + f" {lengths.shown()}"
         elif self.kind == "turn":
             deg = n if n is not None else self._snap(self.turned)
             axis = np.eye(3)[self.axis] if self.axis is not None else -f

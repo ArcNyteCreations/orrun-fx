@@ -20,12 +20,14 @@ import math
 import sys
 import threading
 import time
+import weakref
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 from PySide6.QtCore import (
     QEvent,
+    QLocale,
     QObject,
     QRect,
     QSettings,
@@ -89,6 +91,7 @@ from ..core import scene_objects as SO
 from ..core.network_commands import NETWORK_EDIT_COMMANDS
 from ..core.move_commands import MOVE_COMMANDS
 from ..core.attach_commands import ATTACH_COMMANDS
+from ..core.origin_commands import ORIGIN_COMMANDS
 from ..core.constraint_commands import CONSTRAINT_COMMANDS
 from ..core.placing_commands import PLACING_COMMANDS
 from ..core.terrain_commands import TERRAIN_COMMANDS, TERRAIN_READS
@@ -260,8 +263,8 @@ def layout_from(settings=None, default: str = "stage") -> str:
 LAYOUT_VERSION = 6  # bump when the set of docks changes, so layouts saved by older builds are not restored
 VIEWS = (("persp", "view_perspective", "Perspective"), ("front", "axis_front", "Front"),
          ("side", "axis_side", "Side"), ("top", "axis_top", "Top"))  # fmt: skip
-DISPLAY = (("grid", "grid", "Grid"), ("tank", "shading_bbox", "Tank"), ("particles", "particles", "Particles"),
-           ("bodies", "mesh_cube", "Bodies"))  # fmt: skip
+DISPLAY = (("grid", "grid", "Grid"), ("tank", "shading_bbox", "Domain"), ("particles", "particles", "Particles"),
+           ("bodies", "mesh_cube", "Geometry"))  # fmt: skip
 # Viewport shading, as Blender's header shows it (Z opens the same choice as a menu at the mouse)
 # (each mode works in both the GPU and the software viewport; view_modes.py draws Wire, X-ray, Heatmap and Color)
 SHADINGS = (("wire", "shading_wire", "Wireframe", "Edges only: mesh edges, particles as points, colliders as outlines"),
@@ -352,7 +355,7 @@ PANELS = {
     "force": (("Force Field", ("type", "on", "position", "rotation", "attach_to", "radius", "reach", "height")),
               ("Air", ("speed", "shape", "spread", "grip", "stir", "slip")),
               ("Vortex", ("inflow", "lift")),
-              ("Magnet", ("strength", "boost", "repel", "pulls")),
+              ("Magnetic", ("strength", "boost", "repel", "pulls")),
               ("Force", ("push", "acts_from", "stiffness", "rest", "damping", "drag", "bend")),
               ("Falloff", ("zone", "side", "falloff", "near", "far", "across_falloff", "across_near", "across_far")),
               ("Gusts", ("gusts", "gust_size", "churn", "world_gusts", "seed")),
@@ -504,6 +507,21 @@ def _to_the_view(field: QWidget) -> None:
         view.setFocus(Qt.FocusReason.OtherFocusReason)
 
 
+_LENGTHS: weakref.WeakSet = weakref.WeakSet()  # every number field that holds a length
+
+
+def show_lengths_in(unit: str) -> None:
+    """The scene's length unit: every open field shows it."""
+    if unit == lengths.shown():
+        return
+    lengths.use(unit)
+    for s in list(_LENGTHS):
+        try:
+            s.show_unit()
+        except RuntimeError:  # its window is gone
+            pass
+
+
 class ScrubSpinBox(QDoubleSpinBox):
     """Number field you can drag left/right to scrub, like studio apps.
 
@@ -515,10 +533,12 @@ class ScrubSpinBox(QDoubleSpinBox):
         super().__init__()
         self._press = None
         self.dragging = False
-        self.ladder = LadderDrag(self, self.value, self._scrub, lambda: (self.decimals(), self.maximum() - self.minimum(), self.singleStep()))
+        self.ladder = LadderDrag(self, self.value, self._scrub, lambda: (self._places, self.maximum() - self.minimum(), self.singleStep()))
         self._fresh = False
         self.send_once = False  # its owner listens to valueChanged: a drag says so once, when it ends
         self._came_with = 0.0
+        self.length = False  # its number is in metres, and shown in the scene's unit
+        self._places = self.decimals()
         self.lineEdit().installEventFilter(self)
         self.lineEdit().setCursor(QCursor(Qt.SizeHorCursor))
 
@@ -572,26 +592,63 @@ class ScrubSpinBox(QDoubleSpinBox):
         else:
             self.setValue(v)
 
+    def setDecimals(self, n: int) -> None:
+        self._places = n
+        super().setDecimals(n)
+        if self.length:
+            self.show_unit()
+
+    def setSuffix(self, text: str) -> None:
+        """" m" makes it a length: it holds metres whatever the scene shows."""
+        self.length = text.strip() == "m"
+        if self.length:
+            _LENGTHS.add(self)
+            self.show_unit()
+        else:
+            super().setSuffix(text)
+
+    def show_unit(self) -> None:
+        """Show the length in the scene's unit. Another unit than metres holds finer than it shows, so 1 in stays 1 in."""
+        exact = lengths.size() == 1.0 and abs(round(self.value(), self._places) - self.value()) < 1e-9
+        was = self.blockSignals(True)  # shown another way, not changed
+        super().setDecimals(self._places if exact else max(self._places, 7))
+        super().setSuffix(f" {lengths.shown()}" if lengths.shown() else "")
+        self.blockSignals(was)
+
+    def textFromValue(self, v: float) -> str:
+        if not self.length:
+            return super().textFromValue(v)
+        plain = self.locale()
+        plain.setNumberOptions(QLocale.NumberOption.OmitGroupSeparator)
+        return plain.toString(v / lengths.size(), "f", lengths.places(self._places))
+
     def validate(self, text: str, pos: int):
         """A number past the field's limit can be typed and becomes the limit, as in Blender. Qt drops the digit that would pass
         it, so 230 became 23 in a field that ends at 50 (bots, 2026-12-23)."""
         state, *rest = super().validate(text, pos)
         if state == QValidator.State.Invalid and self._number(text) is not None:
             state = QValidator.State.Acceptable
-        elif state == QValidator.State.Invalid and self.suffix().strip() == "m" and lengths.begun(text.removesuffix(self.suffix())):
+        elif self.length and lengths.size() != 1.0 and self._number(text) is not None:
+            state = QValidator.State.Acceptable  # its limits are in metres
+        elif state == QValidator.State.Invalid and self.length and lengths.begun(text.removesuffix(self.suffix())):
             state = QValidator.State.Intermediate  # "5c", on the way to "5cm"
         return (state, *rest)
 
     def valueFromText(self, text: str) -> float:
         v = self._number(text)
+        if self.length and text.removeprefix(self.prefix()).removesuffix(self.suffix()).strip() == self.textFromValue(self.value()):
+            return self.value()  # the text as it stands: what it rounds off is kept
+        if v is None and self.length:
+            return self.value()
         return super().valueFromText(text) if v is None else min(max(v, self.minimum()), self.maximum())
 
     def _number(self, text: str) -> float | None:
         text = text.removeprefix(self.prefix()).removesuffix(self.suffix()).strip()
         v, ok = self.locale().toDouble(text)
-        if not ok and self.suffix().strip() == "m":  # "5mm" in a field of metres
-            v = lengths.parse(text)
-            return v
+        if ok and self.length:
+            v *= lengths.size()
+        elif self.length:  # "5mm" in a field of metres
+            return lengths.parse(text)
         return v if ok and math.isfinite(v) else None
 
     def focusInEvent(self, e):
@@ -635,8 +692,9 @@ class ScrubSpinBox(QDoubleSpinBox):
     def _not_a_number(self, e) -> bool:
         if e.modifiers() & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier | Qt.KeyboardModifier.MetaModifier):
             return False  # copy, paste, undo in the field; the window's own shortcuts reach it anyway
-        if self.half_typed and self.suffix().strip() == "m" and e.key() in (Qt.Key.Key_M, Qt.Key.Key_C):
-            return False  # the unit of a length: 5mm, 5cm
+        if self.half_typed and self.length and e.text().isalpha() and lengths.begun(
+                self.lineEdit().text().removeprefix(self.prefix()).removesuffix(self.suffix()).strip() + e.text().lower()):
+            return False  # the unit of a length: 5mm, 3ft
         return e.key() == Qt.Key.Key_Home or Qt.Key.Key_F1 <= e.key() <= Qt.Key.Key_F12 or e.text() == " " or (e.text() or chr(0))[0].isalpha()
 
     half_typed = False  # keys were typed that are not taken yet (Qt's own isModified misses the first key after a refill)
@@ -1246,6 +1304,8 @@ class MainWindow(QMainWindow):
             self.add_light_menu.addAction(icon("light_sun"), word, lambda k=kind: self.add_lamp(k)).setToolTip(tip + ", aimed at the scene's middle")
         self.act_add_camera = A("Camera", lambda: self.camera_view.add(), None, "outliner_ob_camera",
                                 tip="A camera that sees what the view shows now. Its lens and rigs are on the sidebar's Cameras page")
+        self.act_add_armature = A("Armature", self.add_armature, None, "armature_data",
+                                  tip="A bone through the selected shape, in Rig mode, where you add the others")
         self.act_add_empty = A("Empty", lambda: self.add_empty(), None, "empty_axis", tip="A point no render shows, to attach things to and to key")
         self.act_add_person = A("Person", lambda: self.show_person(new=True), None, "person",
                                 tip="A dressed person of any age: say who they are on the sidebar's Person page")
@@ -1267,7 +1327,7 @@ class MainWindow(QMainWindow):
         self.add_water_menu = sub("Liquid", "mod_fluidsim", [self.act_add_water, self.act_add_ocean, self.act_add_river, self.add_tap_menu],
                                   "Water, an ocean, a river, inflows and outflows")
         self.act_search_add = A("Search…", lambda: self.quick_add.open_search(), None, "viewzoom", tip="Find what to add by its name. Typing a letter in this menu does the same")
-        self.add_menu = menu("Add", [self.add_shape_menu, self.add_light_menu, self.act_add_camera, self.act_add_empty, self.add_image_menu,
+        self.add_menu = menu("Add", [self.add_shape_menu, self.act_add_armature, self.add_light_menu, self.act_add_camera, self.act_add_empty, self.add_image_menu,
                                      self.add_cable_menu, None, self.act_add_person, self.act_new_character, self.act_library, None,
                                      self.add_physics_menu, self.add_water_menu, self.add_pyro_menu, self.add_mpm_menu, self.add_weather_menu,
                                      self.add_force_menu, self.add_effect_menu, self.add_feather_menu, self.add_window_menu, None,
@@ -1311,13 +1371,19 @@ class MainWindow(QMainWindow):
         self.act_clear_scale = A("Scale", lambda: self.clear_transform("scale"), None, None, tip="Back to 1  (Alt+S)")
         self.clear_menu = sub("Clear", "loop_back", [self.act_clear_location, self.act_clear_rotation, self.act_clear_scale],
                               "Set its location, rotation or scale back")
+        self.apply_menu = filled("Apply", "object_data", self.ops.fill_apply)
+        self.apply_menu.menuAction().setToolTip("Make its location, rotation or scale a part of the shape: it reads 0 and nothing moves  (Ctrl+A)")
+        self.origin_menu = filled("Set Origin", "empty_axis", self.ops.fill_origin)
+        self.origin_menu.menuAction().setToolTip("Move the point it is placed, turned and scaled by; the shape stays")
+        self.snap_menu = filled("Snap", "snap_grid", self.ops.fill_snap)
+        self.snap_menu.menuAction().setToolTip("Put it on the grid, at the world origin or where another one is  (Shift+S)")
         self.act_hide_others = A("Hide Unselected", self.hide_others, None, "hide_off", tip="Hide everything that is not selected  (Shift+H)")
         self.boolean_menu = sub("Boolean", "op_knife", [self.cut_menu, self.join_menu, self.overlap_menu], "Cut, unite or intersect the picked shape with another one")
         self.place_menu = sub("Place", "outliner_data_curve", [self.act_settle, self.act_drop_copies, self.act_hang], "Settle, scatter and hang things")
         self.animation_menu = sub("Animation", "keyframe_hlt", [self.act_key, self.act_travel], "Keyframes, and travel to a point")
         self.rig_menu = sub("Rig", "armature_data", [self.act_make_posable, self.act_match_points], "Bones for a shape, and one body laid on another")
         self.show_hide_menu = sub("Show/Hide", "hide_off", [self.act_show_all, self.act_hide, self.act_hide_others], "What the view shows")
-        self.object_menu = menu("Object", [self.act_move, self.act_turn, self.act_scale, self.clear_menu, self.pivot_menu, None,
+        self.object_menu = menu("Object", [self.act_move, self.act_turn, self.act_scale, self.clear_menu, self.apply_menu, self.origin_menu, self.snap_menu, self.pivot_menu, None,
                                            self.act_duplicate, self.act_join_shapes, self.boolean_menu, self.place_menu, None,
                                            self.attach_menu, self.constraint_menu, self.group_menu, self.rig_menu, None,
                                            self.animation_menu, None, self.act_rename, self.show_hide_menu, self.act_delete, None, self.act_props])
@@ -1421,11 +1487,9 @@ class MainWindow(QMainWindow):
             self.field_mpm_menu, self.field_smoke_menu], "Simulate the selected field model, or fill, pour and collide with its shape")
         self.vehicle_menu = sub("Vehicle", "mod_physics", [self.act_vehicle, self.act_suspension, self.suspension_menu], "Wheels, suspension and driving")
         self.fracture_menu = sub("Fracture", "mod_physics", [self.act_crack, self.act_fissure], "Where things break")
-        self.simulate_menu = menu("Simulate", [self.act_play, self.act_next, self.act_prev, self.act_start,
-                                               self.act_end, None, self.act_reset, self.act_cook, self.act_bake,
-                                               self.act_cancel,
-                                               None, self.act_autocook, self.loop_btn, self.realtime_btn, None,
-                                               self.playback_menu, self.audio_menu, None, self.convert_menu, self.vehicle_menu, self.fracture_menu,
+        self.play_menu = menu("Playback", [self.act_play, self.act_next, self.act_prev, self.act_start, self.act_end, None, self.loop_btn,
+                                           self.realtime_btn, self.playback_menu, None, self.audio_menu])
+        self.simulate_menu = menu("Simulate", [self.act_cook, self.act_bake, self.act_cancel, self.act_reset, self.act_autocook, None, self.convert_menu, self.vehicle_menu, self.fracture_menu,
                                                self.hits_menu, self.act_join])
         self.act_render_image = A("Render Image", self.render_image, "F12", "render_still",
                                   tip="Final render of the frame on screen with Orrastra Render (film mode) to EXR + PNG, "
@@ -3124,6 +3188,19 @@ class MainWindow(QMainWindow):
             return
         self._graph_edit("clear_transforms", objects=shapes, what=what, frame=float(self.slider.value()))
 
+    def add_armature(self) -> None:
+        """Add > Armature: a first bone through the picked shape, and Rig mode to add more. A person has its bones already."""
+        keys = self.ops.several()
+        if len(keys) == 1 and any(c.name == keys[0] for c in self.engine.scene.characters):
+            self.rig.set_on(True)
+            self.notice(f"{self.ops.label(keys[0])} has an armature already: this is its Pose Mode", 6000)
+            return
+        if not keys:
+            self.refuse("An armature goes into a shape: select one, or add one first (Add > Shape)", lambda: not self.ops.several())
+            return
+        if self.edit_mode.set_mode("rig") and self.edit_mode.mode == "rig":
+            self.rig_mode.add_single_bone()
+
     def frame_selected(self) -> None:
         """What is picked fills the view; everything when nothing is."""
         keys, key = self.ops.several(), self.loose.picked()
@@ -4056,6 +4133,7 @@ class MainWindow(QMainWindow):
         self.scene_dope.sheet.fill_clean = self._dope_clean
         EditorFocus.install(self.scene_dope.sheet)
         self.scene_dope.sheet.on_refused = lambda why: self.notice(why, 5000)
+        self.scene_dope.sheet.on_typed = lambda words: self.notice(words, 60000 if words else 1)
         self.slider.valueChanged.connect(lambda _v: self.scene_dope.sheet.update())
         self.scene_dope.hide()
         bl.addWidget(self.scene_dope, 1)
@@ -4994,6 +5072,8 @@ class MainWindow(QMainWindow):
         self.notice(f"{dict((k, l) for k, _, l, _ in shadings())[mode]} shading", 2000)
         self._show_heat_scale()
         self._show_light()
+        if (light := getattr(self, "lighting_panel", None)) is not None:
+            light.say_where_fog_shows()
         if (paint := getattr(self, "paint_mode", None)) is not None and paint.active and paint.panel is not None:
             paint.panel.say_unseen()
             paint.panel._fit()
@@ -5229,7 +5309,7 @@ class MainWindow(QMainWindow):
         look = self.engine.scene.lighting
         name = (look or {}).get("preset", "")
         p = LT.PRESETS.get(name)
-        label = p.label if p is not None else "Default studio" if not look or name == LT.STUDIO else "Custom light"
+        label = p.label if p is not None else "Default studio" if name == LT.STUDIO or LT.keeps_studio(look) else "Custom light"
         stage.set_light(label, self.viewport.shading in self.LIGHT_VIEWS)
 
     def _show_heat_scale(self) -> None:
@@ -6407,7 +6487,7 @@ class MainWindow(QMainWindow):
         self._follow_pick()
         if name in ("new_scene", "load_scene", "create_object", "delete_object", "set_param", "set_tank",
                     "set_coupling", "set_settings", "undo", "redo", "translate_object", "remove_coupling", "set_object_props",
-                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", *MOVE_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *CONSTRAINT_COMMANDS, *PLACING_COMMANDS, "create_fissure",
+                    "create_node", "delete_node", "connect", "disconnect", "set_node_param", *ANIM_COMMANDS, "create_pyro", *MOVE_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *ORIGIN_COMMANDS, *CONSTRAINT_COMMANDS, *PLACING_COMMANDS, "create_fissure",
                     "set_joint", "join_nearest", "remove_joint", "crack_along", "effect_at_hits", "find_hits",
                     "create_weather", "create_force", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "set_sky_cover", "field_to_physical", "field_to_hardware", "field_collider") or name in PATTERN_COMMANDS or name in RIG_EDITS \
                 or name in NETWORK_EDIT_COMMANDS:
@@ -6818,7 +6898,7 @@ class MainWindow(QMainWindow):
             self.edit_mode.on_failed(message)
             if origin == "UI":
                 self.notice(message.split(":", 1)[1].strip(), 8000)
-        if message.split(":", 1)[0] in (*ATTACH_COMMANDS, *CONSTRAINT_COMMANDS, *PLACING_COMMANDS, *TERRAIN_COMMANDS) and origin == "UI":  # why it can't be done, and what to do instead
+        if message.split(":", 1)[0] in (*ATTACH_COMMANDS, *ORIGIN_COMMANDS, *CONSTRAINT_COMMANDS, *PLACING_COMMANDS, *TERRAIN_COMMANDS) and origin == "UI":  # why it can't be done, and what to do instead
             self.ops.done_word = ""
             self.notice(message.split(":", 1)[1].strip(), 10000)
         if message.split(":", 1)[0] in SCULPT_COMMANDS:
@@ -7024,6 +7104,7 @@ class MainWindow(QMainWindow):
         self._drawn_of = scene.graph
         self.cut_mode.scene_changed()
         self._show_repeatable(scene.settings.repeatable)
+        show_lengths_in(scene.settings.length_unit)
         if not self.pending:
             self._reserved.clear()
         self.viewport.set_scene(scene)
@@ -7118,7 +7199,7 @@ class MainWindow(QMainWindow):
             t.setForeground(0, QColor(TOKENS["text.dim"]))
             g.addChild(t)
             g.setExpanded(True)
-        if self.outliner.topLevelItemCount() == 0:  # an empty Find says what to do, never a blank pane (judges r12)
+        if self.outliner.topLevelItemCount() == 0 and not self.loose.lamps() and not self.loose.cameras():  # an empty Find says what to do, never a blank pane (judges r12)
             empty = QTreeWidgetItem(["Empty scene. Shift+A adds an object", ""])
             empty.setFlags(Qt.ItemFlag.NoItemFlags)
             empty.setForeground(0, QColor(TOKENS["text.dim"]))
@@ -7584,8 +7665,8 @@ class MainWindow(QMainWindow):
             return
         cam, w, h = v.camera, v.width(), v.view_height()
         room = QRect(v.mapFrom(self.stage.host, self.stage.picture_rect().topLeft()), self.stage.picture_rect().size())
-        if self.map_card.isVisible():
-            card = v.mapFromGlobal(self.map_card.mapToGlobal(self.map_card.rect().topLeft())).x()
+        if (map_card := getattr(self, "map_card", None)) is not None and map_card.isVisible():  # made when the Terrain bench first opens
+            card = v.mapFromGlobal(map_card.mapToGlobal(map_card.rect().topLeft())).x()
             if card > room.left() + 0.4 * room.width():
                 room.setRight(min(room.right(), card - 8))
         if room.width() < 80 or room.height() < 80:
@@ -8287,6 +8368,7 @@ class MainWindow(QMainWindow):
         bodies = {c.name: self._dope_body(c) for c in scene.characters
                   if c.channels or c.keys or c.name == self.selected}  # fmt: skip
         self._bodies = {n: x for n, x in self._bodies.items() if n in bodies}
+        sd.sheet.model.names = lambda node: SO.shown_name(self.engine.scene.graph, node)
         sd.set_graph(scene.graph["nodes"], self.selected_node or self.selected, bodies)
         self._dope_resized()
         on = (self.selected, self.rig.joint if self.rig.on else None)
@@ -8833,6 +8915,7 @@ class MainWindow(QMainWindow):
         s = self.engine.scene.settings
         self._title_row("scene_data", "text", self.scene_label.text(), "")
         values, _ = self._shot_rows(s)
+        self._units_rows(s.length_unit)
         for title, keys in (("Gravity", ("gravity",)), ("Rigid Body World", ("rigid_substeps", "rigid_iterations"))):
             sim = PropPanel(title)
             self._rows(sim, "settings", "__settings__", values, keys)
@@ -8850,21 +8933,50 @@ class MainWindow(QMainWindow):
         cp.setVisible(bool(self.engine.scene.coupling))
         self.params_layout.addStretch(1)
 
+    def _units_rows(self, unit: str) -> None:
+        """Scene > Units, as Blender has it: how lengths are shown and typed. The scene itself stays in metres."""
+        system = lengths.system_of(unit)
+        panel = PropPanel("Units")
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(2)
+        grid.setColumnStretch(1, 1)
+        rows = [("Unit System", {next(iter(units)): name.capitalize() for name, units in lengths.SYSTEMS.items()}, next(iter(lengths.SYSTEMS[system])),
+                 "What lengths are shown in and what a plain number typed means. Nothing changes its size")]
+        if system != "none":
+            rows.append(("Length", lengths.SYSTEMS[system], unit, "The unit lengths are shown in. Another one can always be typed: 5mm, 3ft"))
+        for i, (word, choices, now, tip) in enumerate(rows):
+            lab = QLabel(word)
+            lab.setObjectName("fieldLabel")
+            box = QComboBox()
+            box.setAccessibleName(word)
+            box.setToolTip(tip)
+            for k, name in choices.items():
+                box.addItem(name, k)
+            box.setCurrentIndex(box.findData(now))
+            box.activated.connect(lambda _i, box=box: self.send("set_settings", length_unit=box.currentData()))
+            grid.addWidget(lab, i, 0)
+            grid.addWidget(box, i, 1)
+        panel.body_layout.addLayout(grid)
+        self.params_layout.addWidget(panel)
+
     def _spin(self, name, key, value, spec: P.ParamSpec, axis=None) -> QDoubleSpinBox:
         s = ScrubSpinBox()
         s.setDecimals(spec.decimals)
         s.setRange(max(spec.min, -1e6), min(spec.max, 1e6))
         s.setSingleStep(spec.step)
-        s.setValue(float(value))
         if spec.integer:
             s.setDecimals(0)
+        if spec.unit:
+            s.setSuffix(f" {spec.unit}")  # before the number: a length holds more digits in some units
+        s.setValue(float(value))
         limits = f"limits {P._fmt(spec.min)} to {P._fmt(spec.max)}"
         s.setToolTip(f"{spec.help}\nDrag to scrub (Shift = fine) · {limits} {spec.unit}".strip())
         s.setButtonSymbols(QDoubleSpinBox.NoButtons)
         s.setAlignment(Qt.AlignCenter)
         s.setMinimumWidth(60)
-        if spec.unit:
-            s.setSuffix(f" {spec.unit}")
+        if "0 = automatic" in spec.help and spec.min == 0:
+            s.setSpecialValueText("Auto")
         if axis is None and (span := slider_field.usual_range(spec)) is not None:
             slider_field.slider(s, *span)
         s.editingFinished.connect(lambda: self._edit(name, key, axis, s.value()))
@@ -10912,6 +11024,7 @@ class MainWindow(QMainWindow):
             self.stage = StageChrome(self.viewport, self._stage_verb, self.toggle_drawer, self.open_palette,
                                      self.stage_menu)
             self.stage.on_place = self._stage_placed
+            self.viewport.covered = self.stage.open_rect
             self.stage.on_split = self.split_drawer
             self.area_layouts = AreaLayouts(self)
             self.stage.undo_btn.clicked.connect(self.undo)
@@ -11120,6 +11233,10 @@ class MainWindow(QMainWindow):
             self.frame_selected()
         elif e.modifiers() == Qt.KeyboardModifier.AltModifier and e.key() in (Qt.Key.Key_G, Qt.Key.Key_R, Qt.Key.Key_S):
             self.clear_transform({Qt.Key.Key_G: "location", Qt.Key.Key_R: "rotation"}.get(e.key(), "scale"))
+        elif e.key() == Qt.Key.Key_A and e.modifiers() == Qt.KeyboardModifier.ControlModifier:
+            self.ops.popup(self.ops.fill_apply)
+        elif e.key() == Qt.Key.Key_S and e.modifiers() == Qt.KeyboardModifier.ShiftModifier:
+            self.ops.popup(self.ops.fill_snap)
         elif e.key() == Qt.Key.Key_H and e.modifiers() == Qt.KeyboardModifier.ShiftModifier:
             self.hide_others()
         elif e.key() == Qt.Key.Key_D and e.modifiers() == Qt.KeyboardModifier.ShiftModifier:

@@ -107,13 +107,13 @@ OPTIONS: dict[str, Option] = {
     "rolling": Option("Motion Blur", pick("Rolling Shutter", ROLLING), "off", names=("None", "Top-Bottom", "Bottom-Top", "Left-Right", "Right-Left"), needs="motion_blur"),
     "rolling_share": Option("Motion Blur", n("Rolling Shutter Duration", "", 0.001, 1.0, (0.01, 1.0), 0.01), 0.1, needs="motion_blur"),
     # -- film
-    "floor": Option("Film", yes("Floor", "The solid floor the lighting brings, in the Lit and Rendered views and in renders. Off: what is under height zero shows"), True),
+    "film_exposure": Option("Film", n("Exposure", "×", 0.0, 10.0, (0.0, 4.0), 0.05, 3, "Multiplies the light in every file, layered EXR too"), 1.0),
+    "filter": Option("Film", pick("Pixel Filter", FILTERS, "How samples near a pixel's edge count: box is as sharp as it gets, Blackman-Harris is Blender's"), "box", names=("Box", "Gaussian", "Blackman-Harris")),
+    "filter_width": Option("Film", n("Filter Width", "px", 0.01, 10.0, (0.5, 3.0), 0.05, 2), 1.5, "Width"),
     "transparent": Option("Film", yes("Transparent", "The background is left out and the file says where"), False),
     "transparent_glass": Option("Film", yes("Transparent Glass", "Glass lets the empty background show"), False, needs="transparent"),
     "glass_roughness": Option("Film", n("Roughness Threshold", "", 0.0, 1.0, (0.0, 1.0), 0.01), 0.1, needs="transparent_glass"),
-    "filter": Option("Film", pick("Pixel Filter", FILTERS, "How samples near a pixel's edge count: box is as sharp as it gets, Blackman-Harris is Blender's"), "box", names=("Box", "Gaussian", "Blackman-Harris")),
-    "filter_width": Option("Film", n("Filter Width", "px", 0.01, 10.0, (0.5, 3.0), 0.05, 2), 1.5, "Width"),
-    "film_exposure": Option("Film", n("Exposure", "×", 0.0, 10.0, (0.0, 4.0), 0.05, 3, "Multiplies the light in every file, layered EXR too"), 1.0),
+    "floor": Option("Film", yes("Floor", "The solid floor the lighting brings, in the Lit and Rendered views and in renders. Off: what is under height zero shows"), True),
     # -- sampling
     "light_threshold": Option("Sampling", n("Light Threshold", "", 0.0, 1.0, (0.0, 0.1), 0.001, 4, "Lamps that add less than this are sampled by chance: faster with many lamps"), 0.0),
     "animate_seed": Option("Sampling", yes("Animate Seed", "The seed changes with the frame, so noise doesn't stick to the screen"), False),

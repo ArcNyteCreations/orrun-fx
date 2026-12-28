@@ -37,6 +37,8 @@ CHOICE_NAMES = {
 }
 # the same word means another thing in these settings: (the setting's label, its word) -> what the list shows
 SETTING_CHOICES = {
+    ("Data Type", "number"): "Integer", ("Interpolation Type", "stepped"): "Stepped Linear", ("Interpolation Type", "smooth"): "Smooth Step",
+    ("Color Space", "colour"): "sRGB", ("Color Space", "data"): "Non-Color", ("Blending Mode", "burn"): "Color Burn", ("Blending Mode", "dodge"): "Color Dodge",
     ("Mode", "number"): "Index", ("Mapping", "number"): "Index", ("Interpolation", "stepped"): "Stepped Linear", ("Color", "own"): "Custom",
     ("Selection Type", "numbers"): "By Number", ("Flow Type", "body"): "Geometry", ("Type", "push"): "Force", ("Type", "spring"): "Harmonic",
     ("Z Direction", "both"): "Both Z", ("Z Direction", "front"): "+Z", ("Z Direction", "back"): "-Z",

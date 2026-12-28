@@ -27,6 +27,7 @@ from PySide6.QtWidgets import QWidget
 
 from .. import lengths
 from ..core import scene_objects as SO
+from ..fields.settle import settled
 from .theme import TOKENS
 
 MODES = ("object", "edit", "sculpt", "paint", "rig", "curve", "retopo", "land", "plant", "village", "crack")
@@ -376,12 +377,25 @@ class EditMode(QObject):
         n = self.node()
         if n is None:
             return None
-        return self.win.engine.field(n, frame=float(self.win.slider.value()))
+        f = self.win.engine.field(n, frame=float(self.win.slider.value()))
+        return None if f is None else settled(f)
 
     def edit_node(self) -> str | None:
         n = self.node()
-        g = self.win.engine.scene.graph
-        return n if n and g["nodes"][n]["type"] == "field_edit" else None
+        return self.win.engine.edit_step(n) if n else None
+
+    def edit_report(self) -> list:
+        """How each edit of the node went."""
+        from ..fields import edit as ED
+
+        en = self.edit_node()
+        f = self.win.engine.field(en, frame=float(self.win.slider.value())) if en else None
+        return (ED.report_of(f) if f is not None else None) or []
+
+    def lengths_by(self, op: str) -> float:
+        """What an edit's own number is multiplied by to read as a length in the scene: the object's scale."""
+        n = self.node()
+        return self.win.engine.edit_scale(n, float(self.win.slider.value())) if n and op in ("move", "extrude", "inset", "bevel") else 1.0
 
     # -- modes ----------------------------------------------------------------------------------------------
     def set_mode(self, mode: str) -> bool:
@@ -455,8 +469,8 @@ class EditMode(QObject):
             if self._shown:
                 self.win.notice(f"Edit mode · {self.select_mode} select (1 2 3 4) · Tab back to Object mode", 4000)
             else:
-                self.win.notice("Nothing to pick here yet: Edit mode can't pick the faces of a turned, scaled, mirrored or repeated shape. "
-                                "Clear its rotation and scale first (Alt+R, Alt+S in Object mode)", 8000)
+                self.win.notice("Nothing to pick here yet: Edit mode can't pick the faces of a mirrored or repeated shape. "
+                                "Edit the shape before the mirror or array", 8000)
         else:
             if self.overlay is not None:
                 self.overlay.hide()
@@ -1671,7 +1685,7 @@ class EditMode(QObject):
         ops = ED.parse(self.win.engine.scene.graph["nodes"][en]["params"].get("ops", "[]"))
         for i in range(len(ops) - 1, -1, -1):
             o = ops[i]
-            if o["target"] in self.selection or any(s.startswith(o["id"] + ".") for s in self.selection):
+            if set(ED.targets_of(o)) & set(self.selection) or any(s.startswith(k + ".") for s in self.selection for k in (o["id"], *ED._made_ids(o))):
                 return i
         return None
 
@@ -1871,15 +1885,14 @@ class EditMode(QObject):
             ops = ED.parse(self.win.engine.scene.graph["nodes"][en]["params"].get("ops", "[]"))
         except Exception:  # noqa: BLE001
             return
-        f = self.field()
-        rep = (ED.report_of(f) if f is not None else None) or []
+        rep = self.edit_report()
         for i, o in enumerate(ops):
             if o["op"] != "bevel" or (i < len(rep) and rep[i]["status"] not in ("ok", "moved")):
                 continue
-            s = self._resolve_shown(rep[i].get("resolved", o["target"]) if i < len(rep) else o["target"])
-            if s is None:
-                continue
-            self._poly(p, s, QPen(_col("edit.crease"), 1.5, Qt.PenStyle.DashLine))
+            row = rep[i] if i < len(rep) else {}
+            for name in (row.get("resolved", o["target"]), *(row.get("with") or o.get("with") or ())):
+                if (s := self._resolve_shown(name)) is not None:
+                    self._poly(p, s, QPen(_col("edit.crease"), 1.5, Qt.PenStyle.DashLine))
 
     def _paint_preview(self, p: QPainter) -> None:
         m = self.modal
@@ -2020,10 +2033,7 @@ class EditMode(QObject):
         en = self.edit_node()
         extra = ""
         if en is not None:
-            f = self.field()
-            from ..fields import edit as ED
-
-            rep = (ED.report_of(f) if f is not None else None) or []
+            rep = self.edit_report()
             red = sum(1 for r_ in rep if r_["status"] in ("red", "blocked"))
             extra = f"   ·   {_n(len(rep), 'edit')}" + (f", {red} need{'s' if red == 1 else ''} repair" if red else "")
         text = (f"Edit Mode · {self.select_mode.capitalize()}   {_n(c['corner'], 'corner')} · {_n(c['edge'], 'edge')} · {_n(c['face'], 'face')} · "
@@ -2050,9 +2060,9 @@ class EditMode(QObject):
         lines = text.split("\n")
         tw = max(fm.horizontalAdvance(t) for t in lines) + 14
         th = fm.height() * len(lines) + 8
-        vx, vy, vw, vh = self.view.view_rect()
-        x = min(max(vx + 4.0, at.x() + 20), vx + vw - tw - 4)
-        y = min(max(vy + 4.0, at.y() + 16), vy + vh - th - 4)
+        r = self.view.clear_rect()
+        x = max(r.left() + 4.0, min(at.x() + 20, r.right() - tw - 4))
+        y = max(r.top() + 4.0, min(at.y() + 16, r.bottom() - th - 4))
         p.fillRect(QRectF(x, y, tw, th), _col("bg.panel"))
         p.setPen(QPen(_col("border.strong"), 1))
         p.drawRect(QRectF(x, y, tw, th))

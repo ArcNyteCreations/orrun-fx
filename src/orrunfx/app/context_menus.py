@@ -193,7 +193,7 @@ class ContextMenus:
             self.put(m, w.act_props, w.act_cook, w.act_bake)
         else:
             shape = key in w.engine.scene.graph["nodes"] and w.edit_mode.field() is not None
-            for mode, word, art in (("edit", "Edit Mode", "vertexsel"), ("sculpt", "Sculpt Mode", "sculptmode_hlt"), ("paint", "Paint Mode", "tpaint_hlt")):
+            for mode, word, art in (("edit", "Edit Mode", "vertexsel"), ("sculpt", "Sculpt Mode", "sculptmode_hlt"), ("paint", "Texture Paint", "tpaint_hlt")):
                 if shape:
                     self.row(m, word, lambda mode=mode: w.edit_mode.set_mode(mode), art)
             self.put(m, w.act_props)

@@ -71,7 +71,7 @@ def look_node(name: str, label: str, sockets: dict | None = None, options: dict 
 NAMES: list[str] = []
 WHITE = lambda: V.const((1.0, 1.0, 1.0), "colour")  # noqa: E731
 _unit = lambda label, d=0.0, help="": num(label, d, 0.0, 1.0, help=help)  # noqa: E731
-_ior = lambda d=1.5: num("IOR", d, 1.0, 1000.0, (1.0, 2.5), help="How strongly it bends light: water 1.33, glass 1.5, diamond 2.4")  # noqa: E731
+_ior = lambda d=1.5, name="IOR": num(name, d, 1.0, 1000.0, (1.0, 2.5), help="How strongly it bends light: water 1.33, glass 1.5, diamond 2.4")  # noqa: E731
 
 
 def _through_thin(s: dict, base: Value, ior: Value, share: Value) -> Value:
@@ -90,7 +90,7 @@ def _through_thin(s: dict, base: Value, ior: Value, share: Value) -> Value:
     "specular": _unit("Specular", 0.5), "specular_tint": colour("Specular Tint", (1.0, 1.0, 1.0)),
     "anisotropy": _unit("Anisotropy", help="Brushed metal: the highlight stretches across the grain"), "tangent": free("vector"),
     "transmission": _unit("Transmission", help="1 is glass"),
-    "coat": _unit("Coat"), "coat_roughness": _unit("Coat Roughness", 0.03), "coat_ior": _ior(), "coat_tint": colour("Coat Tint", (1.0, 1.0, 1.0)),
+    "coat": _unit("Coat"), "coat_roughness": _unit("Coat Roughness", 0.03), "coat_ior": _ior(name="Coat IOR"), "coat_tint": colour("Coat Tint", (1.0, 1.0, 1.0)),
     "sheen": _unit("Sheen", help="Dust and velvet"), "sheen_roughness": _unit("Sheen Roughness", 0.5), "sheen_tint": colour("Sheen Tint", (1.0, 1.0, 1.0)),
     "glow_colour": colour("Emission Color", (1.0, 1.0, 1.0)), "glow": num("Emission Strength", 0.0, 0.0, soft=(0.0, 10.0)),
     "film_thickness": num("Film Thickness", 0.0, 0.0, 1e5, (0.0, 1000.0), 1.0, 1, "nm", help="A thin film on it, as on a soap bubble"),

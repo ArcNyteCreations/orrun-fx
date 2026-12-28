@@ -107,6 +107,27 @@ def test_copy_paste_duplicate_and_cut_are_one_step_each(view, engine):
     assert view.clipboard_nodes()["nodes"].keys() == {pasted["g"], pasted["t"]}
 
 
+def test_shift_click_adds_a_node_and_takes_it_away(view, engine):
+    a, b = list(view.items_by_id.values())[:2]
+    at = [view.mapFromScene(i.sceneBoundingRect().center().x(), i.sceneBoundingRect().top() + 14.0) for i in (a, b)]
+    QTest.mouseClick(view.viewport(), Qt.LeftButton, Qt.NoModifier, at[0])
+    QTest.mouseClick(view.viewport(), Qt.LeftButton, Qt.ShiftModifier, at[1])
+    assert set(view.selected_nodes()) == {a.node["id"], b.node["id"]}
+    QTest.mouseClick(view.viewport(), Qt.LeftButton, Qt.ShiftModifier, at[1])
+    assert view.selected_nodes() == [a.node["id"]]
+
+
+def test_a_double_click_on_a_number_takes_all_of_it(view, engine):
+    item, prm = next((i, p[0]) for i in view.items_by_id.values() for p in i.lay.params)
+    ed = view.start_typing(item, prm)
+    ed.setText("0.250")
+    ed.deselect()
+    QTest.mouseDClick(ed, Qt.LeftButton, Qt.NoModifier, ed.rect().center())
+    QTest.mouseRelease(ed, Qt.LeftButton)
+    assert ed.selectedText() == "0.250"
+    view._end_typing(commit=False)
+
+
 def test_a_node_dropped_on_a_wire_goes_onto_it(view, engine):
     engine.create_node("attribute_delete", "ad", {}, pos=[150.0, 700.0])
     view.set_graph(engine.describe_graph())

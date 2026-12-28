@@ -31,6 +31,7 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QPainter, QPen, QPolygonF
 
+from ..core.commands import CommandError
 from ..rig import solve as K
 from ..rig import spec as S
 
@@ -40,6 +41,16 @@ WEIGHT_DOTS = 1500  # surface samples drawn per soft model
 TOOL_WORDS = {"build": "Build", "pose": "Pose", "weights": "Weights"}
 BONE_PICK_PX = 10.0
 STROKE_PX = 14.0  # a press that travels further than this lays a chain
+
+
+def _one_spot(head, m: dict) -> bool:
+    """Whether a click's middle is where the bone starts already: a block has one middle, whichever side of it is clicked."""
+    return float(np.linalg.norm(np.subtract(m["point"], head))) < 0.5 * float(m["depth"])
+
+
+def _halfway(m: dict) -> list:
+    """Halfway through the shape right behind the click."""
+    return [float(v) for v in 0.5 * np.add(m["entry"], m["exit"])]
 
 
 def seg_px(p: QPointF, a: QPointF, b: QPointF) -> float:
@@ -55,9 +66,12 @@ class BoneTools:
     tool = "build"
     bone: str | None = None  # the picked bone
     bone_placing = False  # E: waiting for a click or a stroke on a limb
-    bone_head: list | None = None  # a root bone's first click
+    bone_head: dict | None = None  # a root bone's first click, as rig_medial answers it
     bone_head_pos: QPointF | None = None
     stroke: dict | None = None  # {"press", "rays", "pts"}
+    bone_wanted: bool = False  # Bone was pressed before the Rig node was there
+    bone_single: bool = False  # Add > Armature waits for it: one bone is made by itself
+    bone_why: str = ""  # why the last click made no bone
     bone_drag: dict | None = None  # {"bone" | "ik", "press", "now", "value"}
     wpaint: dict | None = None  # a weight drag: {"op", "dabs": [rest points], "last"}
     brush: float | None = None  # weight brush radius (m); None = a tenth of the soft parts' size
@@ -157,15 +171,62 @@ class BoneTools:
 
     # -- building ------------------------------------------------------------------------------------------------
     def start_bone(self) -> None:
-        if not self.rig_node:
+        if not self.rig_node:  # the model is still being made ready (rig_add): on_done comes back here
+            self.bone_wanted = True
+            self.win.notice("Getting the model ready for bones: the tool starts by itself in a moment", 5000)
             return
+        self.bone_wanted = False
         if self.tool != "build":
             self.set_tool("build")
         self.bone_placing = True
         self.bone_head = None
+        self.bone_why = ""
+        if self._moved_from_rest():  # bones go into the model as it stands at frame 0; a click on it elsewhere would miss
+            self.bone_why = f"The bones go in at frame 0, before {self.win.ops.label(self.pose_node)} moves, so the time went there"
+            self.win.slider.setValue(0)
         what = f"from {self.bone}'s tail" if self.bone else "head first, then tail"
         self.win.notice(f"Click a limb for a bone ({what}), or drag along it for a chain · Esc cancels", 5000)
         self.refresh()  # the button stays lit, and the box says what to do now
+
+    def add_single_bone(self) -> None:
+        """Add > Armature: one bone up the length of the model, holding it. With bones there already it draws the next one."""
+        self.bone_single = True
+        if not self.rig_node:
+            self.bone_wanted = True
+            return
+        self.bone_wanted = self.bone_single = False
+        if self.bones():
+            self.start_bone()
+            return
+        f = self.engine.field(self.rig_node)
+        if f is None:
+            return
+        lo, hi = (np.asarray(v, float) for v in f.bounds())
+        size = hi - lo
+        i = 2 if size[2] > 0.9 * size.max() else int(np.argmax(size))
+        head, tail = 0.5 * (lo + hi), 0.5 * (lo + hi)
+        head[i], tail[i] = lo[i] + 0.1 * size[i], hi[i] - 0.1 * size[i]
+        self.win.send_args("rig_bone", {"node": self.rig_node, "name": self._bone_name(0.5 * (lo + hi)), "head": [float(v) for v in head],
+                                        "tail": [float(v) for v in tail], "bind": True})  # fmt: skip
+
+    def _moved_from_rest(self) -> bool:
+        """Whether the model stands somewhere else at this frame than at frame 0 (its keys, a constraint, a parent)."""
+        if self.frame() == 0.0:
+            return False
+        now, rest = (self.engine.field(self.rig_node, frame=t) for t in (self.frame(), 0.0))
+        if now is None or rest is None or now is rest:
+            return False
+        a, b = (np.asarray(f.bounds(), float) for f in (now, rest))
+        if not np.allclose(a, b, atol=1e-6):
+            return True
+        p = np.random.default_rng(0).uniform(b[0], b[1], (64, 3))  # turned about a middle that stays
+        return not np.allclose(now.distance(p), rest.distance(p), atol=1e-6)
+
+    def _bone_no(self, why: str) -> None:
+        """Why the click made no bone; it stays in the box until a click does."""
+        self.bone_why = why
+        self.win.notice(why, 8000)
+        self.refresh()
 
     def rest_ray(self, pos: QPointF, part: str | None = None) -> tuple[list[float], list[float]]:
         """The view ray under ``pos`` in the rest model: bones are built at rest, so a click on a posed part is
@@ -177,11 +238,15 @@ class BoneTools:
         R = np.asarray(R, float)
         return [float(x) for x in R.T @ (o - np.asarray(t, float))], [float(x) for x in R.T @ d]
 
-    def _medial(self, pos: QPointF) -> list | None:
+    def _medial(self, pos: QPointF) -> dict | None:
+        """The middle of the limb under the click (rig_medial's answer); None with the reason said."""
         o, d = self.rest_ray(pos)
         try:
-            return self.engine.rig_medial(self.rig_node, o, d)["point"]
-        except Exception:  # noqa: BLE001 - a click past the model: nothing there
+            return self.engine.rig_medial(self.rig_node, o, d)
+        except CommandError as e:
+            missed = "misses the model" in str(e)
+            self._bone_no(f"No bone there: click on {self.win.ops.label(self.pose_node)} itself, the bone goes in its middle" if missed
+                          else f"No bone there: {e}")
             return None
 
     def _bone_name(self, at, pos: QPointF | None = None) -> str:
@@ -212,22 +277,29 @@ class BoneTools:
         return name
 
     def click_bone(self, pos: QPointF) -> None:
-        p = self._medial(pos)
-        if p is None:
-            self.win.notice("Click on the model's surface: the bone goes in the middle of the limb behind it", 4000)
+        m = self._medial(pos)
+        if m is None:
             return
+        self.bone_why = ""
+        p = m["point"]
         if self.bone:
             head = self.bones()[self.bone]["tail"]
+            if _one_spot(head, m):
+                p = _halfway(m)
             self.win.send_args("rig_bone", {"node": self.rig_node, "name": self._bone_name(head, pos), "head": head,
                                             "tail": p, "parent": self.bone, "bind": True})  # fmt: skip
             self.bone_placing = False
             return
         if self.bone_head is None:
-            self.bone_head = p
+            self.bone_head = m
             self.bone_head_pos = pos
             self.win.notice("Now click where the bone ends", 4000)
+            self.refresh()
             return
-        head, self.bone_head = self.bone_head, None
+        first, self.bone_head = self.bone_head, None
+        head = first["point"]
+        if _one_spot(head, m):
+            head, p = _halfway(first), _halfway(m)
         self.bone_placing = False
         self.win.send_args("rig_bone", {"node": self.rig_node, "name": self._bone_name(head, self.bone_head_pos),
                                         "head": head, "tail": p, "bind": True})  # fmt: skip
@@ -235,7 +307,10 @@ class BoneTools:
     def finish_stroke(self) -> None:
         st, self.stroke = self.stroke, None
         self.bone_placing = False
-        if st is None or len(st["rays"]) < 2:
+        if st is None:
+            return
+        if len(st["rays"]) < 2:
+            self._bone_no("No bone there: drag along the limb, or click where the bone starts and then where it ends")
             return
         name = self._bone_name([0.0, 0.0, 0.0], st["press"])  # the part under the stroke's start; the side follows
         from ..rig import bones as BN
@@ -643,7 +718,9 @@ class BoneTools:
 
     def paint_stroke(self, p: QPainter) -> None:
         st = self.stroke
-        if st is None or len(st["rays"]) < 2:
+        if st is None:
+            return
+        if len(st["rays"]) < 2:  # just pressed
             return
         p.setPen(QPen(self._col("edit.select"), 2.0, Qt.PenStyle.DashLine))
         last = st["press"]

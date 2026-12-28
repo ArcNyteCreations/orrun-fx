@@ -53,6 +53,8 @@ class Settings:
     # rigid bodies: the least steps a frame (more are taken where a shot needs them) and rounds a step; 0: chosen for it
     rigid_substeps: int = 0
     rigid_iterations: int = 0
+    # Scene > Units: what lengths are shown and typed in (lengths.py; "": bare numbers). Every length here is in metres.
+    length_unit: str = "m"
 
 
 @dataclass

@@ -1,6 +1,6 @@
 # Force objects
 
-Add > Force puts a **Wind**, **Fan**, **Whirlwind**, **Whirlpool**, **Turbulence**, **Magnet**, **Push**, **Drag**, **Spring** or
+Add > Force puts a **Wind**, **Fan**, **Vortex**, **Water Vortex**, **Turbulence**, **Magnetic**, **Force**, **Drag**, **Harmonic** or
 **Bend** in the scene. Every simulation near it
 feels it, with nothing to wire: solid bodies and broken pieces, cloth, hair, sand, snow and mud, water, smoke and fire.
 It is an object like any other: move and turn it with its handles, keyframe its numbers, copy it, let it ride on a box.
@@ -120,7 +120,7 @@ Falling rain and snow (they have the weather's wind), flesh and metal sheets do 
 | Magnet far off against two point poles | 2 % |
 | Hanging cloth leans as drag against weight says (both cloth solvers) | 10 % of the angle |
 | Loose grains in an updraft: the wind less their terminal speed; inside of a 12 cm heap moves in 3 m/s (stronger wind wears it away) | 10 %; 1 mm |
-| Whirlpool: water turns the right way and keeps its volume | 2 % |
+| Water Vortex: water turns the right way and keeps its volume | 2 % |
 | Smoke in a fan's beam against the fan's speed | 15 % |
 | Wind on a crate under water against the same crate on dry land | 5 % |
 | Whole breakable of 60 pieces against a box of its size | 25 % |

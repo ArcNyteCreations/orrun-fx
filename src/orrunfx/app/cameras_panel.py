@@ -4,7 +4,7 @@ one looks. Every change is one camera command, so it is one undo step and agents
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -167,6 +167,7 @@ class CamerasPanel(QWidget):
         fresh = [k for k in known if k not in {self.list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(self.list.count())}]
         if getattr(self, "_pick_new", False) and fresh:
             had, self._pick_new = fresh[-1], False
+            QTimer.singleShot(0, lambda key=had: self.win.loose.pick(key))  # its settings show, as a new light's do
         self.list.clear()
         for k, p in known.items():
             it = QListWidgetItem(f"{p.get('name') or k}{'   · active' if k == use else ''}")

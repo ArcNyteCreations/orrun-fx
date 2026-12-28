@@ -85,8 +85,13 @@ class ScrubField(QWidget):
             self.update()
 
     def text(self) -> str:
-        d = 0 if self.spec.integer else max(0, min(int(self.spec.decimals), 4))
-        return f"{self.value:.{d}f}"
+        return self._said(0 if self.spec.integer else max(0, min(int(self.spec.decimals), 4)))
+
+    def _said(self, d: int) -> str:
+        """The number with ``d`` decimals; a length in the scene's unit, with as many as say the same there."""
+        if self.spec.unit != "m":
+            return f"{self.value:.{d}f}"
+        return f"{self.value / lengths.size():.{lengths.places(d)}f}"
 
     def shown_text(self, advance, room: float) -> str:
         """The value as it fits the field: fewer decimals before anything is cut (real-app shot, B9: three
@@ -95,7 +100,7 @@ class ScrubField(QWidget):
         d = 0 if self.spec.integer else max(0, min(int(self.spec.decimals), 4))
         while advance(t) > room and d > 0:
             d -= 1
-            t = f"{self.value:.{d}f}"
+            t = self._said(d)
         return t
 
     def fill(self) -> float | None:
@@ -192,6 +197,9 @@ class ScrubField(QWidget):
             ed.hide()
             ed.deleteLater()
             self.setFocus(Qt.FocusReason.OtherFocusReason)
+            return True
+        if obj is self._edit and e.type() == QEvent.Type.MouseButtonDblClick:  # the first click opened it: take the whole number, not a word of it
+            obj.selectAll()
             return True
         return False
 

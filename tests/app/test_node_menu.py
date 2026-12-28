@@ -33,7 +33,7 @@ def _hits(m, text: str) -> list[str]:
 
 
 @pytest.mark.parametrize("typed, first", [("scatter obj", "Scatter Objects"), ("climate", "Climate"), ("mountain", "Point Noise"), ("cube", "Box"),
-                                          ("box", "Box"), ("curve to mesh", "Curve to Tube"), ("wrangle", "Point Code"), ("math", "Math")])  # fmt: skip
+                                          ("box", "Box"), ("curve to mesh", "Curve to Mesh"), ("wrangle", "Point Code"), ("math", "Math")])  # fmt: skip
 def test_a_search_puts_the_node_meant_first(app, typed, first):
     from orrunfx.app.node_editor import NodeView
 

@@ -28,14 +28,14 @@ MENU: tuple = (
                ("Primitives", "curve_shape curve_quad line hanging_cable hang_along"))),
     ("Instances", (("", "instance_on_points copies_on_parts copies_array copy_to_points copies_vary instance_make instance_to_points instance_realize "
                         "instance_split instance_transform instance_set_transform instance_info"),)),
-    ("Mesh", (("Primitives", "box_mesh grid sphere_mesh empty"), ("Operations", "curve_from_edges volume_from_shape edge_paths_curves"),
+    ("Mesh", (("Primitives", "box_mesh grid sphere_mesh"), ("Operations", "curve_from_edges volume_from_shape edge_paths_curves"),
               ("Read", "edge_paths edge_paths_on"), ("Write", "shading_normals"), ("UV", "near_uv uv_tangent"))),
     ("Point", (("", "scatter volume_points objects_to_points"),)),
     ("Volume", (("Read", "volume_info"), ("Sample", "volume_sample volume_slope"), ("Write", "volume_outside"),
                 ("Operations", "volume_clip volume_combine volume_place"), ("Primitives", "volume_from_value gas_volume"))),
     ("Texture", (("", "value_brick value_checker value_gabor value_gradient value_ies value_image value_magic value_noise value_voronoi value_wave "
                       "value_white_noise"),)),
-    ("Utilities", (("", "value_choose value_switch"),
+    ("Utilities", (("", "value_choose value_switch empty"),
                    ("Bundle", "bundle_put bundle_take bundle_join bundle_names"),
                    ("Color", "value_blackbody value_ramp value_colour_adjust value_wavelength"),
                    ("Field", "near_accumulate near_on near_cluster"),
@@ -118,7 +118,7 @@ OTHER = "Subnet and Asset"
 # other names a node is searched by: Blender's or Houdini's word where the label is another one
 ALIASES = {
     "field_box": "cube",
-    "scatter": "scatter distribute points on faces", "point_noise": "mountain attribute noise", "point_code": "wrangle vex attribute wrangle", "blast": "blast dissolve",
+    "scatter": "scatter distribute points on faces", "point_noise": "displace mountain attribute noise", "point_code": "wrangle vex attribute wrangle", "blast": "blast dissolve",
     "merge_geometry": "merge geometry", "merge": "merge", "curve_tube": "sweep polywire curve to mesh", "curve_resample": "curve resample", "curve_trim": "curve trim carve",
     "list_filter": "filter split", "attribute_delete": "attribute delete", "value_attribute": "attribute bind", "copies_vary": "randomize instances",
     "copies_array": "array duplicate", "near_cluster": "cluster points fuse", "value_rotate_vector": "rotate vector", "text_shape": "string to curves font text",

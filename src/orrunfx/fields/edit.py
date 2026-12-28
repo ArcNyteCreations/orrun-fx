@@ -15,7 +15,7 @@ turns a primitive into a clean, fully creased cage with the same surface: ``fiel
 face stays a field edit: the cut-out region becomes a prism of its own whose cap can be pushed, extruded, inset or
 bevelled like any face. Ops on a cage's faces, edges and corners are Blender's box-modelling
 verbs (``orrunfx.fields.core.cage_edit``); ``with`` lists an op's other features (a region extrude, the second face of
-a bridge), ``path`` a knife's points.
+a bridge, the other edges of one bevel), ``path`` a knife's points.
 
 Op dicts (JSON in the node's ``ops`` parameter)::
 
@@ -24,7 +24,8 @@ Op dicts (JSON in the node's ``ops`` parameter)::
 
 ``id`` is stable for the life of the op (reorder, expand and collapse keep it); a shape the op makes is named
 after it (``bracket_edit:3``, a loop cut's extra pieces ``bracket_edit:3-1`` ...). Values are metres and
-degrees, in world axes.
+degrees, along the axes of the field that comes in: for an object that is turned or scaled, its own (its transform
+step comes after its edits, as Blender keeps an object's transform outside its mesh).
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ import numpy as np
 
 from . import features as F
 from .model import FieldError, FieldModel
+from .settle import settled
 
 OPS = ("move", "rotate", "scale", "extrude", "inset", "bevel", "loopcut", "rip", "fill", "delete",
        "cage", "knife", "bridge", "slide", "merge", "dissolve", "spin", "crease")  # fmt: skip
@@ -856,6 +858,27 @@ def _bevel(w: _Work, feat: F.Feature, opid: str, radius: float, profile: str, se
     w.join(opid, opid, convex)
 
 
+def _whole_box(w: _Work, feat: F.Feature, more: list) -> bool:
+    """Whether a bevel is on all twelve edges of one box with sharp corners."""
+    n = w.r.nodes[feat.owner]
+    if n["kind"] != "box" or float(n.get("round", 0.0)) > 0 or len(more) != 11:
+        return False
+    names = {feat.name, *(m.name for m in more)}
+    return len(names) == 12 and all({r["shape"] for r in m.refs} == {feat.owner} for m in (feat, *more))
+
+
+def _round_box(w: _Work, shape: str, radius: float, flat: bool) -> None:
+    """All of a box's edges at once: the box's own corner radius, whose corners are balls and not three cuts meeting."""
+    n = w.node(shape)
+    r = radius / F.frame(n)[2]
+    if 2.0 * r > min(float(v) for v in n["size"]):
+        raise OpError(f"{shape} is too thin for a {radius * 1000:g} mm bevel on every edge")
+    n["round"] = r
+    if flat:
+        n["flat"] = True
+    w.put(shape, n)
+
+
 def _loopcut(w: _Work, feat: F.Feature, opid: str, count: int, slide: float) -> list[str]:
     owners = {r["shape"] for r in feat.refs}
     if len(owners) != 1 or feat.info.get("rim"):
@@ -929,12 +952,12 @@ def _remove(w: _Work, shape: str, need_cut: bool) -> None:
 
 
 # -- applying a list ---------------------------------------------------------------------------------
-def _resolve(w: _Work, op: dict) -> tuple[F.Feature, str]:
-    name = F.rename(op["target"], w.rename)
+def _resolve(w: _Work, target: str, a: dict | None) -> tuple[F.Feature, str]:
+    name = F.rename(target, w.rename)
     try:
         return F.resolve(w.r, name), "ok"
     except F.FeatureError as first:
-        a = op.get("anchor") or {}
+        a = a or {}
         if "p" not in a:
             raise
         got = nearest(w.r, F.kind_of(name), np.asarray(a["p"], np.float64),
@@ -964,6 +987,7 @@ def apply(f: FieldModel, ops: list[dict], node_id: str, frame: float = 0.0, roll
           ) -> tuple[FieldModel, list[dict]]:  # fmt: skip
     """Apply the op list to field ``f``: the edited field (root ``node_id``) and one report row per op
     ``{index, id, op, target, status, reason, resolved}``. ``rollback`` >= 0 applies only the ops before it."""
+    f = settled(f)
     w = _Work(f.nodes, f.root)
     report: list[dict] = []
     made: dict[str, int] = {}  # shape id -> the op (index) that made it
@@ -986,11 +1010,19 @@ def apply(f: FieldModel, ops: list[dict], node_id: str, frame: float = 0.0, roll
             continue
         snap = w.snapshot()
         try:
-            feat, how = _resolve(w, op)
+            feat, how = _resolve(w, op["target"], op.get("anchor"))
             row["resolved"] = feat.name
             if how == "moved":
                 row.update(status="moved", reason=f"{op['target']} is gone: used {feat.name}, the same place")
-            more = [F.resolve(w.r, F.rename(x, w.rename)) for x in op.get("with") or []]
+            at = op.get("with_anchors") or []
+            more = []
+            for j, x in enumerate(op.get("with") or []):
+                ft, how = _resolve(w, x, at[j] if j < len(at) else None)
+                more.append(ft)
+                if how == "moved":
+                    row.update(status="moved", reason=f"{x} is gone: used {ft.name}, the same place")
+            if more:
+                row["with"] = [m.name for m in more]
             _run(w, op, feat, value_at(op, frame), more)
             w.r.evaluate(np.zeros((1, 3)))
             w.r.bounds()
@@ -1016,7 +1048,9 @@ def apply(f: FieldModel, ops: list[dict], node_id: str, frame: float = 0.0, roll
 def _made_ids(op: dict) -> list[str]:
     if op["op"] == "cage":  # the cage: ops after it on that shape wait on it
         return [op["target"]]
-    if op["op"] in ("extrude", "inset", "bevel") or (op["op"] == "knife" and F.kind_of(op["target"]) == "face"):
+    if op["op"] == "bevel":
+        return [op["id"], *(f"{op['id']}-{k}" for k in range(1, len(op.get("with") or ()) + 1))]
+    if op["op"] in ("extrude", "inset") or (op["op"] == "knife" and F.kind_of(op["target"]) == "face"):
         return [op["id"]]
     if op["op"] == "loopcut":
         return [op["id"]] + [f"{op['id']}-{k}" for k in range(1, int(op.get("count", 1)) + 1)]
@@ -1060,8 +1094,12 @@ def _run(w: _Work, op: dict, feat: F.Feature, v, more: list | None = None) -> No
     elif kind in ("extrude", "inset"):
         _grow_on_face(w, feat, op["id"], float(v), float(op.get("thickness", 0.0)) if kind == "inset" else 0.0)
     elif kind == "bevel":
-        _bevel(w, feat, op["id"], float(v), op.get("profile", "round"), int(op.get("segments", 0)),
-               float(op.get("shape", 0.5)))  # fmt: skip
+        how = (float(v), op.get("profile", "round"), int(op.get("segments", 0)), float(op.get("shape", 0.5)))
+        if _whole_box(w, feat, more) and how[1] in ("round", "chamfer") and not how[2]:
+            _round_box(w, feat.owner, how[0], how[1] == "chamfer")
+            return
+        for k, name in enumerate([feat.name, *(m.name for m in more)]):
+            _bevel(w, F.resolve(w.r, name), op["id"] if k == 0 else f"{op['id']}-{k}", *how)
     elif kind == "loopcut":
         _loopcut(w, feat, op["id"], int(op.get("count", 1)), float(op.get("slide", 0.0)))
     elif kind == "rip":
