@@ -112,7 +112,13 @@ def _parts(ctx, inputs, p):
         b = Build(f, a)
         pieces = b.pieces()
         mark = hashlib.sha1(f"{f.key()} {p['parts']}".encode()).hexdigest()
-        out = whole(ctx.node_id, pieces, mark) if pieces else FieldModel(f.nodes, f.root, f.tags)
+        if pieces:
+            out = whole(ctx.node_id, pieces, mark)
+        elif b.panels or b.ribs:  # every part is pulled off: nothing is there, and the hull is no part
+            ball = {"kind": "sphere", "radius": 0.001}
+            out = FieldModel({"a": ball, "b": {**ball, "radius": 0.002}, "none": {"kind": "subtract", "children": ["a", "b"]}}, "none")
+        else:
+            out = FieldModel(f.nodes, f.root, f.tags)
     except (S.AssemblyError, FieldError) as e:
         raise GraphError(f"node {ctx.node_id!r}: {e}") from None
     out.cached("assembly", lambda: b)

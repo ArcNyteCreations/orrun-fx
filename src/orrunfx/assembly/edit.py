@@ -214,15 +214,21 @@ def split(b: Build, key: str, at, way) -> tuple[str, str]:
     m /= np.linalg.norm(m)
     pts = np.asarray(p["corners"], float)
     s = (pts - at) @ m
+    s[np.abs(s) < 1e-6 * max(1.0, float(np.abs(s).max()))] = 0.0  # a corner on the cut belongs to both halves
     two: list[list] = [[], []]
     from_edge: list[list[int]] = [[], []]  # the old edge each new edge lies on (-1: the cut)
     n = len(pts)
     for i in range(n):
         j = (i + 1) % n
-        q = 0 if s[i] <= 0 else 1
+        if s[i] == 0:
+            for q, way_in in enumerate((s[j] < 0, s[j] > 0)):
+                two[q].append(pts[i])
+                from_edge[q].append(i if way_in else -1)
+            continue
+        q = 0 if s[i] < 0 else 1
         two[q].append(pts[i])
         from_edge[q].append(i)
-        if (s[i] <= 0) != (s[j] <= 0):
+        if s[i] * s[j] < 0:
             c = pts[i] + s[i] / (s[i] - s[j]) * (pts[j] - pts[i])
             em, ep = plane(b, key, i)
             c = onto(b.hull, c, [(m, at), (em, ep)])
@@ -243,6 +249,8 @@ def split(b: Build, key: str, at, way) -> tuple[str, str]:
             else:
                 x["hinge"]["edge"] = from_edge[q].index(x["hinge"]["edge"])
     new["id"], new["name"] = S.fresh_id(b.a, "panels"), S.fresh_name(b.a, "panels")
+    if new["hinge"] is not None and new["hinge"]["with"] in b.panels:  # double doors: the half on the hinge stays the partner's
+        b.panels[new["hinge"]["with"]]["hinge"]["with"] = new["id"]
     b.a["panels"].append(new)
     return key, new["id"]
 

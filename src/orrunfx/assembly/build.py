@@ -21,6 +21,7 @@ import numpy as np
 from ..fields.model import FieldError, FieldModel
 from . import spec as S
 
+THIN = 1 / 900  # of its length: a panel or rib thinner than this can't be drawn whole
 SEAT = 0.0001  # m: parts that lie on each other stay this far apart, so the fit check reads them as two
 TAP = 0.00005  # m: a rib's hole is this much wider than the bolt, a side
 NEAR = 1e-3  # m: how far an outline point may be from the hull
@@ -243,7 +244,7 @@ class Build:
     @functools.cached_property
     def held(self) -> dict[str, dict]:
         """Of each bolt: the panel under its head, the panels that one lies over, the ribs it reaches, where it stands (the
-        panel's outer face) and the outward normal there."""
+        panel's outer face), the hull under it ("foot") and the outward normal there."""
         out: dict[str, dict] = {}
         bolts = self.a["bolts"]
         if not bolts:
@@ -255,7 +256,7 @@ class Build:
             over = [k for k in self.panels if inside[k][i] > 0]
             p = max(over, key=lambda k: (round(layers(self.panels[k])[0], 6), inside[k][i])) if over else None
             top = layers(self.panels[p])[0] if p else 0.0
-            out[b["id"]] = {"panel": p, "under": [k for k in over if k != p], "ribs": [k for k in self.ribs if inside[k][i] > 0], "at": at[i] + top * n[i], "n": n[i],
+            out[b["id"]] = {"panel": p, "under": [k for k in over if k != p], "ribs": [k for k in self.ribs if inside[k][i] > 0], "at": at[i] + top * n[i], "foot": at[i], "n": n[i],
                             "edge": float(inside[p][i]) if p else 0.0}
         return out
 
@@ -304,8 +305,8 @@ class Build:
         for b in bolts:
             kinds.setdefault(json.dumps([b["size"], b["head"], b["sink"]]), []).append(b)
         out = []
-        thick = [p["t"] for p in self.a["panels"]] + [r["depth"] for r in self.a["ribs"]]
-        long = max(0.1, 3.0 * max(thick, default=0.0)) + 2.0 * max((p["lift"] for p in self.a["panels"]), default=0.0)
+        faces = [d for p in self.a["panels"] for d in layers(p)] + [d for k, r in self.ribs.items() for d in (self.tops[k], self.tops[k] - r["depth"])]
+        long = max(0.1, 2.0 * (max(faces) - min(faces)) + 0.01)  # it stands half out of the face: the other half is through everything
         for j, (kind, some) in enumerate(sorted(kinds.items())):
             size, head, sink = json.loads(kind)
             s, i = S.SIZES[size], S.FITS.index(self.a["fit"])
@@ -364,7 +365,7 @@ class Build:
 
     def _reaches(self, g: Region, b: dict) -> bool:
         s = S.SIZES[b["size"]]
-        return float(g.depth(self.held[b["id"]]["at"])[0]) > -0.0005 * max(s.sunk[0], s.hexagon[0] * 1.9)
+        return float(g.depth(self.held[b["id"]]["foot"])[0]) > -0.0005 * max(s.sunk[0], s.hexagon[0] * 1.9)
 
     def bolt_length(self, b: dict) -> float:
         """The set length, or through what it holds and a little past, to the millimetre."""
@@ -374,7 +375,8 @@ class Build:
         t = self.panels[h["panel"]]["t"] if h["panel"] else 0.005
         ribs = [layers(self.panels[h["panel"]])[0] - self.tops[k] + self.ribs[k]["depth"] if h["panel"] else self.ribs[k]["depth"] for k in h["ribs"]]
         ribs = ribs or [layers(self.panels[h["panel"]])[0] - layers(self.panels[k])[1] + 0.003 for k in h["under"]]
-        return float(np.ceil(1000.0 * (min(ribs, default=t + 0.003) + 0.001 - (b["sink"] if b["head"] != "countersunk" else 0.0))) / 1000.0)
+        need = (max if h["under"] and not h["ribs"] else min)(ribs, default=t + 0.003)  # through every panel, or into the nearest rib
+        return float(np.ceil(1000.0 * (need + 0.001 - (b["sink"] if b["head"] != "countersunk" else 0.0))) / 1000.0)
 
     def bolt(self, size: str, head: str, sink: float, length: float) -> FieldModel:
         """One bolt, its head's outer face at z = 0 when it sits flush, standing along +z."""
@@ -491,6 +493,13 @@ class Build:
 
     # -- all of it -----------------------------------------------------------------------------------------------------
     def pieces(self) -> list[Piece]:
+        for k, t in (*((k, p["t"]) for k, p in self.panels.items()), *((k, r["depth"]) for k, r in self.ribs.items())):
+            least = THIN * 2.0 * float(self.regions[k].half[:2].max())
+            if t < least:
+                raise S.AssemblyError(f"{S.label(self.a, k)} is too thin for its size: it needs {1000 * least:.2f} mm at least, or split it")
+        return self._pieces()
+
+    def _pieces(self) -> list[Piece]:
         """Every solid to bake and where it goes. Panels that are off (pulled away) are left out, with their hinges and
         bolts; the ribs keep their holes."""
         one = np.eye(4)[None]

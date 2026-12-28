@@ -923,7 +923,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         look = self.parts_look
         for part in live.pieces:
             for M, who in zip(part.places, part.owners, strict=True):
-                got = look(who, part.kind, part.colour) if look is not None else (part.colour, None)
+                got = look(live.node, who, part.kind, part.colour) if look is not None else (part.colour, None)
                 if got is None:
                     continue
                 rgb, move = got if self._alone is None else (display, got[1])  # the outline's mask is one white
@@ -932,7 +932,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                     self._trace(part.live, rgb, kind)
                 finally:
                     self._place = None
-        if self.parts_core is not None and self._alone is None and self.shading not in ("wire", "xray"):
+        if self.parts_core is not None and self.parts_core.node == live.node and self._alone is None and self.shading not in ("wire", "xray"):
             from ..parts_mode import CORE_RGB
 
             self._trace(self.parts_core, CORE_RGB, kind)

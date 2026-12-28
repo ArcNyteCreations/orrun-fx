@@ -290,7 +290,9 @@ def shown_live(field, node: str) -> LiveField | None:
         live = getattr(field, "_cache", {}).get(("assembly_live", True))
     if live is None or (live.node == node and live.field is field):
         return live
-    return LiveField(node, field, live.store, live.packed, live.fine)
+    own = LiveField(node, field, live.store, live.packed, live.fine)
+    own.pieces = live.pieces
+    return own
 
 
 def ray_hit(live: LiveField, o, d) -> float | None:

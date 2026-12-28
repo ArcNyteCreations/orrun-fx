@@ -216,3 +216,101 @@ def test_a_hinge_stands_square_where_the_hull_leans_along_it():
 
     skin = _skin(b.hinge(k)[0]) - axis
     assert (skin @ np.cross(out, d)).min() > -0.0065, "nothing but its barrel reaches over the edge"
+
+
+def block(*, thick, side="in", rib=0.02, size="M6"):
+    """One panel on a rib, on top of a box, with one bolt through both."""
+    e = Engine()
+    e.new_scene()
+    e.create_node("field_box", "box", {"size": [1.0, 1.0, 1.0]})
+    n = e.parts_add("box")["node"]
+    p = e.parts_panel(n, corners=[[-0.2, -0.2, 0.5], [0.2, -0.2, 0.5], [0.2, 0.2, 0.5], [-0.2, 0.2, 0.5]], settings={"t": thick, "side": side})["part"]
+    r = e.parts_rib(n, start=[-0.15, 0, 0.5], end=[0.15, 0, 0.5], settings={"depth": rib})["part"]
+    return e, n, p, r, e.parts_bolt(n, [0, 0, 0.5], size=size)
+
+
+@pytest.mark.parametrize("side,thick,rib", [("out", 0.012, 0.02), ("in", 0.03, 0.03)])
+def test_a_bolt_never_runs_through_solid_metal(side, thick, rib):
+    e, n, p, r, bolt = block(thick=thick, side=side, rib=rib)
+    assert bolt["holds"] == [p, r]
+    b = e._parts_build(n)
+    down = b.held[bolt["part"]]["at"][2] - np.linspace(0.0, b.bolt_length(b.a["bolts"][0]), 40)
+    line = np.stack([0 * down, 0 * down, down], 1)
+    for k in (p, r):
+        assert b.solid(k).distance(line).min() > 0, k
+
+
+def test_only_a_thickness_that_seats_the_panel_is_offered():
+    e, n, _ = deck((-0.5, 0, -0.3, 0.3), thick=0.005)
+    q = e.parts_panel(n, corners=[[0, -0.3, -0.08], [0.5, -0.3, -0.08], [0.5, 0.3, -0.08], [0, 0.3, -0.08]], settings={"t": 0.0015, "side": "out"})["part"]
+    e.parts_ribs_behind(n)
+    e.parts_bolt(n, [0.01, 0.0, -0.08], size="M3", head="hex")
+    off = [f for f in e.parts_check(n)["findings"] if f["kind"] == "off rib"]
+    assert [f["part"] for f in off] == [q] and off[0]["fix"] == "", "a panel that grows outwards never reaches the rib"
+    e.parts_set(n, [q], {"side": "in"})
+    off = next(f for f in e.parts_check(n)["findings"] if f["kind"] == "off rib")
+    e.parts_fix(n, off)
+    assert not [f for f in e.parts_check(n)["findings"] if f["kind"] == "off rib"]
+
+
+def test_a_panel_is_cut_from_corner_to_corner():
+    e, n, p, _, _ = block(thick=0.005)
+    two = e.parts_split(n, p, [0, 0, 0.5], way=[1, 1, 0])["parts"]
+    assert [len(x["corners"]) for x in e.parts_list(n)["panels"] if x["id"] in two] == [3, 3]
+    assert e.parts_check(n)["gaps"][0]["ok"]
+
+
+@pytest.mark.parametrize("way", [[0, 1, 0], [0, -1, 0]])
+def test_double_doors_stay_a_pair_when_one_is_split(way):
+    e, n, (a, b) = deck((-0.5, 0, -0.3, 0.3), (0, 0.5, -0.3, 0.3), thick=0.005)
+    e.parts_hinge(n, a, at=[-0.5, 0, -0.08], limit=90)
+    e.parts_hinge(n, b, at=[0.5, 0, -0.08], limit=90, together=a)
+    e.parts_split(n, a, [-0.2, 0, -0.08], way=way)
+    pairs = {p["id"]: p["hinge"]["with"] for p in e.parts_list(n)["panels"] if p["hinge"]}
+    assert len(pairs) == 2 and all(pairs[v] == k for k, v in pairs.items()), pairs
+
+
+def test_bolts_through_a_stack_hold_every_plate_of_it():
+    e, n, (a, b, c) = deck((-0.5, 0.05, -0.3, 0.3), (-0.04, 0.3, -0.3, 0.3), (-0.05, 0.06, -0.3, 0.3), thick=0.008)
+    e.parts_lay_over(n, b)
+    e.parts_lay_over(n, c)
+    bolt = e.parts_bolt(n, [0.0, 0.1, -0.08])
+    assert set(bolt["holds"]) == {a, b, c}
+    assert e._parts_build(n).bolt_length(e.parts_list(n)["bolts"][0]) >= 0.024, "through all three plates"
+    assert not [f for f in e.parts_check(n)["findings"] if f["kind"] == "not held"]
+    e.parts_set(n, [bolt["part"]], {"length": 0.012})
+    assert [f for f in e.parts_check(n)["findings"] if f["kind"] == "short"]
+
+
+def test_pulling_the_only_panel_off_leaves_nothing():
+    e, n, _ = deck((-0.3, 0.3, -0.3, 0.3), thick=0.005)
+    e.parts_set(n, ["p1"], {"off": True})
+    assert float(e.field(n).distance(np.zeros((1, 3)))[0]) > 0, "the hull is a guide and no part"
+    e.parts_set(n, ["p1"], {"off": False})
+    assert float(e.field(n).distance(np.array([[0.0, 0.0, -0.078]]))[0]) < 0
+
+
+def test_a_panel_too_thin_for_its_size_is_refused():
+    e, n, _ = deck((-0.5, 0.5, -0.3, 0.3), thick=0.005)
+    with pytest.raises(CommandError, match="too thin for its size"):
+        e.parts_set(n, ["p1"], {"t": 0.0002})
+
+
+def test_a_look_and_motion_blur_reach_every_part():
+    from orrunfx.render.orrun import assembly_items
+
+    e, n, p, _, _ = block(thick=0.005)
+    a, b, c = np.eye(4), np.eye(4), np.eye(4)
+    a[0, 3], b[0, 3], c[0, 3] = 1.0, 0.5, 1.5
+    items = assembly_items(e.field(n), "hull.v2", a, near=(b, c))
+    assert items and all(x.owner == "hull.v2" for x in items)
+    for x in items:
+        assert x.near[1][0, 3] - x.near[0][0, 3] == pytest.approx(1.0) and x.matrix[0, 3] - x.near[0][0, 3] == pytest.approx(0.5)
+
+
+def test_an_outset_can_only_be_raised():
+    e = Engine()
+    e.new_scene()
+    e.create_node("field_box", "b", {"size": [1.0, 1.0, 1.0]})
+    with pytest.raises(CommandError, match="only be raised"):
+        e.field_edit_op("b", "inset", "b.+z", value=-0.2, thickness=-0.1)

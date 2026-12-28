@@ -18,6 +18,7 @@ ROUGH = 0.004  # and in the quick one, while something moves
 SMALL = {"bolt": 0.00025, "hinge": 0.00075, "leaf": 0.00075}
 LAYERS = 2.5  # cells through a panel at least: with fewer the two faces run into one
 MOST = 400  # cells along a piece at most in the view
+FINEST = 1000  # and along a thin sheet, which needs more of them (build.THIN refuses what even these would miss)
 COLOURS = {"steel": (0.47, 0.49, 0.50), "aluminium": (0.70, 0.71, 0.72), "titanium": (0.55, 0.52, 0.49), "spring_steel": (0.38, 0.40, 0.44),
            "sheet_steel": (0.52, 0.54, 0.55)}
 BOLT_COLOUR = (0.66, 0.53, 0.34)
@@ -68,8 +69,9 @@ def cell_of(p: Piece, fine: bool, cell: float | None = None) -> float:
         return SMALL[p.kind]
     lo, hi = p.field.bounds()
     c = (CELL if fine else ROUGH) if cell is None else cell
-    c = max(c, float(np.max(hi - lo)) / MOST) if cell is None else c
-    return min(c, p.thick / LAYERS) if p.thick > 0 else c
+    long = float(np.max(hi - lo))
+    c = max(c, long / MOST) if cell is None else c
+    return max(min(c, p.thick / LAYERS), long / FINEST) if p.thick > 0 else c
 
 
 def bake(p: Piece, fine: bool, cell: float | None = None):
@@ -115,7 +117,7 @@ LOOKS = {"steel": "steel", "aluminium": "anodized_aluminium", "titanium": "titan
 BOLT_LOOK = "brass"
 
 
-def items(f, name: str, matrix=None) -> list[tuple[str, object, np.ndarray, str | None]] | None:
+def items(f, name: str) -> list[tuple[str, object, np.ndarray, str | None]] | None:
     """(name, store, 4x4 place, material) of every solid the field is drawn as in the full picture; None for a field with
     no assembly in it. A body beside the parts has no material of its own."""
     from .nodes import pieces_of
@@ -129,7 +131,7 @@ def items(f, name: str, matrix=None) -> list[tuple[str, object, np.ndarray, str 
         look = BOLT_LOOK if p.kind == "bolt" else LOOKS.get(p.material, p.material or None)
         many = p.owners or (p.owner,) * len(p.places)
         for i, (M, owner) in enumerate(zip(p.places, many, strict=True)):
-            out.append((f"{name}.{owner}.{p.kind}.{i}", b.store, M if matrix is None else np.asarray(matrix) @ M, look))
+            out.append((f"{name}.{owner}.{p.kind}.{i}", b.store, M, look))
     return out
 
 

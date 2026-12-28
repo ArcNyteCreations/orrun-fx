@@ -174,7 +174,7 @@ def test_parts_are_pulled_apart_looked_at_alone_and_put_together(w):
     cam = m.view.camera
     was = (np.array(cam.target), cam.distance)
     w.toggle_local_view()
-    assert m.look("p2", "panel", (1, 1, 1)) is None and m.look("p1", "panel", (1, 1, 1)) is not None
+    assert m.look(m.node, "p2", "panel", (1, 1, 1)) is None and m.look(m.node, "p1", "panel", (1, 1, 1)) is not None
     assert cam.distance < was[1] and m.panel.only.isChecked()
     m.panel.only.click()
     assert np.allclose(cam.target, was[0]) and cam.distance == was[1]
@@ -193,3 +193,43 @@ def test_nothing_to_build_on_is_said(app):
     win._stage_verb("Parts")
     assert not win.parts_mode.active and "hull" in win._refused[0]
     win.close()
+
+
+def test_a_new_panel_gets_every_setting_shown_and_undo_and_redo_keep_the_mode_on_it(w):
+    m = w.parts_mode
+    m.choose("panel")
+    m.change({"slope": 10.0, "lift": 0.005})
+    drag(w, on(-0.5, -20), on(0.0, 10))
+    p = m.data()["panels"][0]
+    assert (p["slope"], p["lift"]) == (10.0, 0.005)
+    node = m.node
+    for act in (w.act_undo, w.act_undo, w.act_redo, w.act_redo):
+        act.trigger()
+        settle(w)
+    assert m.active and m.node == node and len(m.data()["panels"]) == 1, "the panel that came back can be worked on"
+
+
+def test_the_mode_is_about_its_own_assembly_and_shows_it_where_it_stands(w):
+    from orrunfx.app.field_store import live_field, shown_live
+    from orrunfx.app.vk.rendered import parts_pose
+
+    m, e = w.parts_mode, w.engine
+    drag(w, on(-0.5, -20), on(0.0, 10))
+    node = m.node
+    m.pull_apart(1.0)
+    assert m.look("another", "p1", "panel", (1, 1, 1)) == ((1, 1, 1), None), "a p1 of another assembly stays where it is"
+    live = live_field(node, e.field(node))
+    pose = parts_pose(w.viewport, live)
+    assert pose is not None and any(isinstance(q, bytes) for part in pose for q in part), "Rendered pulls them apart too"
+    m.pull_apart(0.0)
+    assert parts_pose(w.viewport, live) is None
+    assert shown_live(e.field(node), "other").pieces, "another node that hands the parts on shows them"
+    w.edit_mode.set_mode("object")
+    e.create_node("field_transform", "moved", {"translate": [0.0, 0.0, 1.0]})
+    e.connect(node, "field", "moved", "field")
+    e.set_node_flag("moved", "display", True)
+    w._refresh_scene()
+    w.pick_node("moved")
+    w._stage_verb("Parts")
+    settle(w)
+    assert m.node == node and m.shown() == node, "the parts are edited where they stand"

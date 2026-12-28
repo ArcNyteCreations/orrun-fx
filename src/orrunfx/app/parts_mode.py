@@ -97,7 +97,7 @@ class PartsMode(DrawMode):
         self.tool = "panel"
         self.picked: list[str] = []
         self.over: str | None = None  # the part under the mouse
-        self.set: dict[str, Any] = {"t": 0.005, "lift": 0.0, "slope": 0.0, "corner": 0.012, "style": "round", "side": "in", "material": "steel", "edge": 0.0008,
+        self.set: dict[str, Any] = {"t": 0.005, "lift": 0.0, "slope": 0.0, "length": 0.0, "corner": 0.012, "style": "round", "side": "in", "material": "steel", "edge": 0.0008,
                                     "size": "M6", "head": "countersunk", "sink": 0.0, "spacing": 0.085, "w": 0.05, "depth": 0.012,
                                     "limit": 110.0, "snap": True, "step": 0.0}  # what new parts get
         self.turn = 0.0  # degrees a new panel or a cut is turned
@@ -137,6 +137,8 @@ class PartsMode(DrawMode):
         self.view.parts_look = self.look
         super().enter()
         self.recheck()
+        if node is not None and node != n:  # a node after it is shown, which may move or repeat the parts: they are edited where they stand
+            self.win.send_args("set_node_flag", {"node": node, "flag": "display", "on": True})
         return True
 
     def leave(self) -> None:
@@ -211,6 +213,8 @@ class PartsMode(DrawMode):
             todo, self._todo = self._todo, []
             for command, args in todo:
                 self.do(command, **args)
+        if self.node is None and name in ("undo", "redo"):
+            self.node = next((lk["to"] for lk in g["links"] if lk["from"] == self.source and self.ntype(lk["to"]) == "field_parts"), None)
         if (self.node or self.source) not in g["nodes"]:
             if self.node is not None and self.source in g["nodes"]:  # its first edit was undone
                 self.node = None
@@ -321,12 +325,14 @@ class PartsMode(DrawMode):
         self.do("parts_fix", **({} if finding is None else {"finding": finding}))
 
     # -- how the view shows it ---------------------------------------------------------------------------------------------
-    def look(self, owner: str, kind: str, colour: tuple):
-        """What the view does with a solid (``viewport._trace_parts``): its colour, and where it is moved to."""
+    def look(self, node: str, owner: str, kind: str, colour: tuple):
+        """What the view does with a solid of the assembly ``node`` (``viewport._trace_parts``): its colour, and where it is
+        moved to. None: not shown."""
+        if node != self.node:
+            return colour, None
         if self.see_through and kind in ("panel", "hinge", "leaf") or self.alone and owner not in self.alone:
             return None
-        M = self.moved(owner, kind)
-        return colour, None if M is None else M
+        return colour, self.moved(owner, kind)
 
     def moved(self, owner: str, kind: str) -> np.ndarray | None:
         b = self.build
@@ -415,14 +421,14 @@ class PartsMode(DrawMode):
         key = f.key()
         if key == self._core_of:
             return
-        self._core_of = key
+        self._core_of, node = key, self.node
 
         def run() -> None:
             from .field_store import QUICK_CELLS, LiveField, bake, pack
 
             try:
                 st = bake(f, QUICK_CELLS, False)
-                live = None if st is None else LiveField("parts core", f, st, pack(st), True)
+                live = None if st is None else LiveField(node, f, st, pack(st), True)
             except Exception as e:  # noqa: BLE001 - a hull thinner than the parts has no inside to show
                 log.info("no hull behind the parts: %s", e)
                 live = None
@@ -557,7 +563,7 @@ class PartsMode(DrawMode):
         b, x = self.build, self.hull_at(pos)
         if b is None or x is None:
             return
-        kind = {"size": self.set["size"], "head": self.set["head"], "sink": self.set["sink"]}
+        kind = {"size": self.set["size"], "head": self.set["head"], "sink": self.set["sink"], "length": self.set["length"]}
         if add:
             key = self.panel_at(pos)
             if key is not None:
@@ -695,7 +701,7 @@ class PartsMode(DrawMode):
                 end = self._end(b, d, pos)
                 if end is not None:
                     corners = E.rectangle(b, d["frame"], d["start"], end)
-                    self.do("parts_panel", corners=corners.tolist(), settings={k: self.set[k] for k in ("t", "corner", "style", "side", "material", "edge")})
+                    self.do("parts_panel", corners=corners.tolist(), settings={k: self.set[k] for k in ("t", "corner", "style", "side", "slope", "lift", "material", "edge")})
             elif what == "rib":
                 end = self._end(b, d, pos)
                 if end is not None and np.linalg.norm(end.at - d["start"].at) > 0.01:

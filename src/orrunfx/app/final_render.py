@@ -115,6 +115,25 @@ def display_colour(viewport) -> tuple:
         return (0.62, 0.60, 0.58)
 
 
+def _solids(viewport, live, engine, frame, posed: bool) -> list:
+    """An assembly's parts for the picture. ``posed``: as Parts mode has them in the view (pulled apart, one alone)."""
+    from ..core.move_nodes import unmoved
+    from .vk.rendered import parts_pose
+
+    still, matrix = unmoved(live.field)
+    near = O.field_near(engine, live.node, frame) if matrix is not None and engine is not None else None
+    out = O.assembly_items(still, str(live.node), matrix, colour=display_colour(viewport), near=near)
+    pose = parts_pose(viewport, live) if posed else None
+    if pose is None:
+        return out
+    kept = []
+    for item, at in zip(out, (q for part in pose for q in part), strict=True):
+        if at != "":
+            item.matrix = item.matrix if at is None else np.frombuffer(at).reshape(4, 4) @ item.matrix
+            kept.append(item)
+    return kept
+
+
 def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fine: bool = True, objects: bool = True) -> O.Shot:
     """What ``viewport`` shows now, as a Shot (the frame it has, its displayed field and geometry, hidden objects,
     its Look and camera). ``engine``: for the frame's baked smoke (finals read the bake's grids). ``fine``: paint shown
@@ -144,9 +163,8 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
             still, matrix = unmoved(live.field)
             if matrix is not None:
                 store = bake(still, VIEW_CELLS, True)
-        solids = O.assembly_items(live.field, live.node, colour=display_colour(viewport)) if live.pieces else None
-        if solids is not None:
-            shot.fields += solids
+        if live.pieces:
+            shot.fields += _solids(viewport, live, engine, shot.frame, posed=not fine)
         else:
             shot.fields.append(O.FieldItem(str(getattr(live, "node", "field") or "field"),
                                        store=store if parts is None else None, parts=parts, matrix=matrix,
@@ -161,6 +179,9 @@ def shot_from_view(viewport, engine=None, camera: O.ShotCamera | None = None, fi
         _display_mesh(shot, m)
     if objects:
         for lv in getattr(viewport, "overlay_object_fields", ()):
+            if lv.pieces:
+                shot.fields += _solids(viewport, lv, engine, shot.frame, posed=not fine)
+                continue
             parts = textured_parts(lv)
             shot.fields.append(O.FieldItem(str(lv.node), store=lv.store if parts is None else None, parts=parts, colour=display_colour(viewport)))
     for name, (segs, _rgb) in (getattr(snap, "hair", None) or {}).items():

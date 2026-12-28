@@ -59,5 +59,5 @@ print(e.parts_check(n)["findings"]); e.parts_fix(n)
 
 ## Limits
 
-Threads are not modeled. A hinge needs a straight edge. An edge slope on a strongly curved edge widens the gap towards the edge's
+Threads are not modeled. A panel or rib has to be at least 1/900 of its length thick (0.7 mm for 600 mm), or it can't be drawn whole. A hinge needs a straight edge. An edge slope on a strongly curved edge widens the gap towards the edge's
 ends, and the fit check says so. The check does not see parts of another Field Parts node.

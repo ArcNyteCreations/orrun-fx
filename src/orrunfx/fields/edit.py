@@ -502,6 +502,8 @@ def _grow_on_face(w: _Work, feat: F.Feature, opid: str, depth: float, inset: flo
     """Extrude (inset 0) or inset-and-extrude a flat face: a new box or cylinder in the face's own frame,
     joined on top (out) or cut in (``depth`` < 0). ``depth`` 0 makes the inset face itself, ready to pull."""
     ref = feat.refs[0]
+    if inset < 0 and depth < 0:
+        raise OpError("an inset that goes outwards can only be raised, not pushed in")
     if not feat.info.get("flat"):
         raise NeedsCage(f"{feat.name} is curved: extruding it {CAGE_ONLY}")
     if ref.get("inside"):

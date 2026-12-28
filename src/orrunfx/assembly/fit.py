@@ -242,7 +242,7 @@ def check(b: Build, swing: bool = True) -> dict:
             say("near edge", x["id"], f"A bolt sits {mm(h['edge'])} from the edge of {name(h['panel'])}; it needs {mm(1.3 * d)}", h["at"], "Move it in")
         if x["length"] > 0:
             top = layers(b.panels[h["panel"]])[0]
-            need = min([top - b.tops[r] for r in h["ribs"]] or [top - layers(b.panels[q])[0] for q in h["under"]]) + d - (x["sink"] if x["head"] != "countersunk" else 0.0)
+            need = (min(top - b.tops[r] for r in h["ribs"]) if h["ribs"] else max(top - layers(b.panels[q])[0] for q in h["under"])) + d - (x["sink"] if x["head"] != "countersunk" else 0.0)
             if x["length"] < need:
                 say("short", x["id"], f"A {mm(x['length'])} bolt in {name(h['panel'])} is too short: it needs {mm(need)}", h["at"], "Set its length by itself")
     at = np.array([b.held[x["id"]]["at"] for x in a["bolts"]]).reshape(-1, 3)
@@ -254,16 +254,17 @@ def check(b: Build, swing: bool = True) -> dict:
         if p["off"]:
             continue
         mid = on_hull(b.hull, np.mean(p["corners"], 0))[0]
-        if p["hinge"] is None and not by_panel[k]:
+        if p["hinge"] is None and not by_panel[k] and not any(k in h["under"] for h in b.held.values()):
             say("not held", k, f"Nothing holds {name(k)}", mid, "Bolt it on")
         deep = max((S.sink_depth(x) for x in by_panel[k]), default=0.0)
         if deep > p["t"]:
             say("thin", k, f"{name(k)} is {mm(p['t'])} thick; its bolt heads need {mm(deep)}", mid, "Use smaller bolts")
         for r in b.ribs:
             low = layers(p)[1] - b.tops[r]
-            over = b.regions[r].depth(np.array([b.held[x["id"]]["at"] for x in by_panel[k] if not b.held[x["id"]]["under"]]).reshape(-1, 3))
+            over = b.regions[r].depth(np.array([b.held[x["id"]]["foot"] for x in by_panel[k] if not b.held[x["id"]]["under"]]).reshape(-1, 3))
             if np.any(over > 0) and low > 0.0005:
-                say("off rib", k, f"{name(k)} stands {mm(low)} off {name(r)}: a thicker panel sits on the same rib", mid, "Match the thickness", other=r)
+                say("off rib", k, f"{name(k)} stands {mm(low)} off {name(r)}: a thicker panel sits on the same rib", mid,
+                    "Match the thickness" if p["side"] == "in" else "", other=r)
                 break
     turned = {}
     for k, p in b.panels.items():

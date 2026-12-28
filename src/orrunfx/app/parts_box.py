@@ -287,7 +287,7 @@ class PartsBox(_Box):
         if (kind, more) != self._key:
             self._key = (kind, more)
             self._rebuild(kind, more)
-        parts = [m.data_of(k) for k in keys] or [{"length": 0.0, **m.set}]
+        parts = [m.data_of(k) for k in keys] or [m.set]
         for key, f in self.fields.items():
             if key in ("width", "height") and one is not None:
                 c = np.asarray(one["corners"], float)
