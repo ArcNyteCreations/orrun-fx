@@ -7,8 +7,11 @@
 //! order (same bits, up to which of two equally near triangles is picked, which gives the same distance).
 
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 const LEAF: usize = 4;
+/// a ray this close past a triangle's edge (share of the triangle) still hits it, or rays slip between two of them
+const SEAM: f64 = 1.0e-9;
 
 #[derive(Clone, Copy)]
 struct Node {
@@ -20,13 +23,20 @@ struct Node {
     n: u32,
 }
 
+struct Normals {
+    /// unit face normals
+    face: Vec<[f64; 3]>,
+    /// pseudonormals per triangle edge (v0v1, v1v2, v2v0)
+    edge: Vec<[[f64; 3]; 3]>,
+    /// vertex pseudonormals
+    vert: Vec<[f64; 3]>,
+}
+
 pub struct Mesh {
     pub(crate) v: Vec<[f64; 3]>,
     pub(crate) t: Vec<[u32; 3]>,
-    /// unit face normals, edge pseudonormals per triangle edge (v0v1, v1v2, v2v0), vertex pseudonormals
-    fnrm: Vec<[f64; 3]>,
-    enrm: Vec<[[f64; 3]; 3]>,
-    vnrm: Vec<[f64; 3]>,
+    /// worked out by the first query that needs a sign
+    normals: OnceLock<Normals>,
     order: Vec<u32>,
     nodes: Vec<Node>,
 }
@@ -118,58 +128,67 @@ impl Mesh {
         if t.iter().any(|tri| tri.iter().any(|&i| i >= nv)) {
             return Err("mesh distance: a triangle refers to a missing point".into());
         }
-        let fnrm: Vec<[f64; 3]> = t
-            .iter()
-            .map(|x| {
-                unit(cross(
-                    sub(v[x[1] as usize], v[x[0] as usize]),
-                    sub(v[x[2] as usize], v[x[0] as usize]),
-                ))
-            })
-            .collect();
-        // edge pseudonormal: the sum of the unit normals of the faces on that edge
-        let mut esum: HashMap<(u32, u32), [f64; 3]> = HashMap::with_capacity(t.len() * 2);
-        for (i, x) in t.iter().enumerate() {
-            for k in 0..3 {
-                let (p, q) = (x[k], x[(k + 1) % 3]);
-                let key = (p.min(q), p.max(q));
-                let e = esum.entry(key).or_insert([0.0; 3]);
-                *e = add(*e, fnrm[i]);
-            }
-        }
-        let enrm = t
-            .iter()
-            .map(|x| {
-                let mut o = [[0.0; 3]; 3];
-                for (k, e) in o.iter_mut().enumerate() {
-                    let (p, q) = (x[k], x[(k + 1) % 3]);
-                    *e = esum[&(p.min(q), p.max(q))];
-                }
-                o
-            })
-            .collect();
-        // vertex pseudonormal: incident face normals weighted by the face's angle at the vertex
-        let mut vnrm = vec![[0.0; 3]; v.len()];
-        for (i, x) in t.iter().enumerate() {
-            for k in 0..3 {
-                let o = v[x[k] as usize];
-                let e1 = unit(sub(v[x[(k + 1) % 3] as usize], o));
-                let e2 = unit(sub(v[x[(k + 2) % 3] as usize], o));
-                let ang = dot(e1, e2).clamp(-1.0, 1.0).acos();
-                vnrm[x[k] as usize] = add(vnrm[x[k] as usize], scale(fnrm[i], ang));
-            }
-        }
         let mut m = Mesh {
             v,
             t,
-            fnrm,
-            enrm,
-            vnrm,
+            normals: OnceLock::new(),
             order: Vec::new(),
             nodes: Vec::new(),
         };
         m.build();
         Ok(m)
+    }
+
+    fn signs(&self) -> &Normals {
+        self.normals.get_or_init(|| {
+            let (v, t) = (&self.v, &self.t);
+            let fnrm: Vec<[f64; 3]> = t
+                .iter()
+                .map(|x| {
+                    unit(cross(
+                        sub(v[x[1] as usize], v[x[0] as usize]),
+                        sub(v[x[2] as usize], v[x[0] as usize]),
+                    ))
+                })
+                .collect();
+            // edge pseudonormal: the sum of the unit normals of the faces on that edge
+            let mut esum: HashMap<(u32, u32), [f64; 3]> = HashMap::with_capacity(t.len() * 2);
+            for (i, x) in t.iter().enumerate() {
+                for k in 0..3 {
+                    let (p, q) = (x[k], x[(k + 1) % 3]);
+                    let key = (p.min(q), p.max(q));
+                    let e = esum.entry(key).or_insert([0.0; 3]);
+                    *e = add(*e, fnrm[i]);
+                }
+            }
+            let enrm = t
+                .iter()
+                .map(|x| {
+                    let mut o = [[0.0; 3]; 3];
+                    for (k, e) in o.iter_mut().enumerate() {
+                        let (p, q) = (x[k], x[(k + 1) % 3]);
+                        *e = esum[&(p.min(q), p.max(q))];
+                    }
+                    o
+                })
+                .collect();
+            // vertex pseudonormal: incident face normals weighted by the face's angle at the vertex
+            let mut vnrm = vec![[0.0; 3]; v.len()];
+            for (i, x) in t.iter().enumerate() {
+                for k in 0..3 {
+                    let o = v[x[k] as usize];
+                    let e1 = unit(sub(v[x[(k + 1) % 3] as usize], o));
+                    let e2 = unit(sub(v[x[(k + 2) % 3] as usize], o));
+                    let ang = dot(e1, e2).clamp(-1.0, 1.0).acos();
+                    vnrm[x[k] as usize] = add(vnrm[x[k] as usize], scale(fnrm[i], ang));
+                }
+            }
+            Normals {
+                face: fnrm,
+                edge: enrm,
+                vert: vnrm,
+            }
+        })
     }
 
     fn tri_box(&self, i: u32) -> ([f64; 3], [f64; 3]) {
@@ -339,9 +358,9 @@ impl Mesh {
         }
         let t = bt as usize;
         let n = match bf {
-            0 => self.fnrm[t],
-            1..=3 => self.enrm[t][(bf - 1) as usize],
-            _ => self.vnrm[self.t[t][(bf - 4) as usize] as usize],
+            0 => self.signs().face[t],
+            1..=3 => self.signs().edge[t][(bf - 1) as usize],
+            _ => self.signs().vert[self.t[t][(bf - 4) as usize] as usize],
         };
         let s = if dot(sub(p, bc), n) < 0.0 { -1.0 } else { 1.0 };
         (s * best.sqrt(), bt, bc)
@@ -421,12 +440,12 @@ impl Mesh {
                     let id = 1.0 / det;
                     let tv = sub(o, a);
                     let u = dot(tv, pv) * id;
-                    if !(0.0..=1.0).contains(&u) {
+                    if !(-SEAM..=1.0 + SEAM).contains(&u) {
                         continue;
                     }
                     let qv = cross(tv, e1);
                     let v = dot(d, qv) * id;
-                    if v < 0.0 || u + v > 1.0 {
+                    if v < -SEAM || u + v > 1.0 + SEAM {
                         continue;
                     }
                     let t = dot(e2, qv) * id;
@@ -450,6 +469,137 @@ impl Mesh {
         }
         hit
     }
+
+    /// For [`Mesh::winding`]: per node the middle of its triangles by area, their area vectors added up, and how far
+    /// from that middle the node's box reaches.
+    pub fn far_fields(&self) -> Vec<([f64; 3], [f64; 3], f64)> {
+        let mut sums = vec![([0.0; 3], [0.0; 3], 0.0); self.nodes.len()]; // area x middle, area vector, area
+        for (ni, nd) in self.nodes.iter().enumerate().rev() {
+            sums[ni] = if nd.n > 0 {
+                let mut s = ([0.0; 3], [0.0; 3], 0.0);
+                for &ti in &self.order[nd.a as usize..(nd.a + nd.n) as usize] {
+                    let [a, b, c] = self.t[ti as usize].map(|i| self.v[i as usize]);
+                    let n = scale(cross(sub(b, a), sub(c, a)), 0.5);
+                    let area = dot(n, n).sqrt();
+                    s.0 = add(s.0, scale(add(add(a, b), c), area / 3.0));
+                    s.1 = add(s.1, n);
+                    s.2 += area;
+                }
+                s
+            } else {
+                let (l, r) = (sums[ni + 1], sums[nd.a as usize]); // children come after their parent
+                (add(l.0, r.0), add(l.1, r.1), l.2 + r.2)
+            };
+        }
+        sums.iter()
+            .zip(&self.nodes)
+            .map(|(&(m, n, area), nd)| {
+                let c = if area > 0.0 {
+                    scale(m, 1.0 / area)
+                } else {
+                    scale(add(nd.lo, nd.hi), 0.5)
+                };
+                let far = [0, 1, 2].map(|k| (c[k] - nd.lo[k]).max(nd.hi[k] - c[k]));
+                (c, n, dot(far, far).sqrt())
+            })
+            .collect()
+    }
+
+    /// How many times the mesh goes round `p` (1 inside a closed one, 0 outside; in between near a hole), with
+    /// `far` from [`Mesh::far_fields`]: parts further off than `wide` times their size count as one dipole (Barill
+    /// et al. 2018, "Fast winding numbers for soups and clouds").
+    pub fn winding(&self, p: [f64; 3], far: &[([f64; 3], [f64; 3], f64)], wide: f64) -> f64 {
+        let mut sum = 0.0;
+        let mut stack: [u32; 64] = [0; 64];
+        let mut sp = 1usize;
+        while sp > 0 {
+            sp -= 1;
+            let ni = stack[sp] as usize;
+            let (nd, (c, n, size)) = (self.nodes[ni], far[ni]);
+            let d = sub(c, p);
+            let r = dot(d, d).sqrt();
+            if r > wide * size {
+                sum += dot(n, d) / (r * r * r);
+            } else if nd.n == 0 && sp + 2 <= stack.len() {
+                stack[sp] = nd.a;
+                stack[sp + 1] = (ni + 1) as u32;
+                sp += 2;
+            } else {
+                for &ti in &self.order[nd.a as usize..(nd.a + nd.n) as usize] {
+                    let [a, b, c] = self.t[ti as usize].map(|i| sub(self.v[i as usize], p));
+                    let (la, lb, lc) = (dot(a, a).sqrt(), dot(b, b).sqrt(), dot(c, c).sqrt());
+                    let den = la * lb * lc + dot(a, b) * lc + dot(b, c) * la + dot(c, a) * lb;
+                    sum += 2.0 * dot(a, cross(b, c)).atan2(den);
+                }
+            }
+        }
+        sum / (4.0 * std::f64::consts::PI)
+    }
+
+    /// The triangles that cut through triangle `i`, or that it cuts through, are added to `out`; as near as touching
+    /// counts. Triangles that share a corner with it are passed over, unless `folded`: then only edges that share no
+    /// corner with the triangle they meet count, which also finds a triangle folded onto the one beside it.
+    pub fn cut_by(&self, i: u32, folded: bool, out: &mut Vec<u32>) {
+        const ROOM: f64 = 1.0e-5;
+        let t = self.t[i as usize];
+        let at = |x: [u32; 3]| x.map(|k| self.v[k as usize]);
+        let here = at(t);
+        let (mut lo, mut hi) = self.tri_box(i);
+        for k in 0..3 {
+            lo[k] -= ROOM;
+            hi[k] += ROOM;
+        }
+        let mut stack: [u32; 64] = [0; 64];
+        let mut sp = 1usize;
+        while sp > 0 {
+            sp -= 1;
+            let ni = stack[sp] as usize;
+            let nd = self.nodes[ni];
+            if (0..3).any(|k| nd.lo[k] > hi[k] || nd.hi[k] < lo[k]) {
+                continue;
+            }
+            if nd.n == 0 && sp + 2 <= stack.len() {
+                stack[sp] = nd.a;
+                stack[sp + 1] = (ni + 1) as u32;
+                sp += 2;
+                continue;
+            }
+            for &j in &self.order[nd.a as usize..(nd.a + nd.n) as usize] {
+                let o = self.t[j as usize];
+                if j == i || (!folded && o.iter().any(|k| t.contains(k))) {
+                    continue;
+                }
+                let there = at(o);
+                let meets = |e: [u32; 3], p: [[f64; 3]; 3], f: [u32; 3], q: [[f64; 3]; 3]| {
+                    (0..3).any(|k| {
+                        let l = (k + 1) % 3;
+                        !f.contains(&e[k]) && !f.contains(&e[l]) && goes_through(p[k], p[l], q)
+                    })
+                };
+                if meets(t, here, o, there) || meets(o, there, t, here) {
+                    out.push(j);
+                }
+            }
+        }
+    }
+}
+
+/// Whether the edge p q goes through the triangle; as near as touching counts.
+fn goes_through(p: [f64; 3], q: [f64; 3], [a, b, c]: [[f64; 3]; 3]) -> bool {
+    let n = cross(sub(b, a), sub(c, a));
+    let (dp, dq) = (dot(sub(p, a), n), dot(sub(q, a), n));
+    if dp * dq > 0.0 {
+        return false;
+    }
+    let h = if dp != dq {
+        add(p, scale(sub(q, p), dp / (dp - dq)))
+    } else {
+        p
+    };
+    let tol = -1.0e-3 * dot(n, n);
+    [(a, b), (b, c), (c, a)]
+        .iter()
+        .all(|&(u, v)| dot(cross(sub(v, u), sub(h, u)), n) >= tol)
 }
 
 #[cfg(test)]

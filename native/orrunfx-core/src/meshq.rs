@@ -115,4 +115,55 @@ impl MeshBvh {
             Ok(pack(py, rows))
         })
     }
+
+    /// How many times the mesh goes round each point (m, 3): 1 inside a closed one, 0 outside. Small holes do little
+    /// harm. Parts of the mesh further off than three times their size count as one.
+    fn winding<'py>(
+        &self,
+        py: Python<'py>,
+        p: PyReadonlyArray2<'py, f64>,
+    ) -> PyResult<Bound<'py, PyArray1<f64>>> {
+        guard("MeshBvh.winding", || {
+            let pts = rows3(&p, "points")?;
+            let m = &self.mesh;
+            let out: Vec<f64> = py.detach(|| {
+                let far = m.far_fields();
+                pts.par_iter().map(|&x| m.winding(x, &far, 3.0)).collect()
+            });
+            Ok(out.into_pyarray(py))
+        })
+    }
+
+    /// Which triangles (t,) cut through one of the triangles `some`, or are one of `some` and cut: mesh.rs `cut_by`.
+    fn cut<'py>(
+        &self,
+        py: Python<'py>,
+        some: PyReadonlyArray1<'py, i64>,
+        folded: bool,
+    ) -> PyResult<Bound<'py, PyArray1<bool>>> {
+        guard("MeshBvh.cut", || {
+            let m = &self.mesh;
+            let some = some.as_array().to_vec();
+            if some.iter().any(|&i| i < 0 || i as usize >= m.t.len()) {
+                return Err(PyValueError::new_err("cut: there is no such triangle"));
+            }
+            let mut out = vec![false; m.t.len()];
+            let found: Vec<Vec<u32>> = py.detach(|| {
+                some.par_iter()
+                    .map(|&i| {
+                        let mut hit = Vec::new();
+                        m.cut_by(i as u32, folded, &mut hit);
+                        hit
+                    })
+                    .collect()
+            });
+            for (&i, hit) in some.iter().zip(&found) {
+                out[i as usize] |= !hit.is_empty();
+                for &j in hit {
+                    out[j as usize] = true;
+                }
+            }
+            Ok(out.into_pyarray(py))
+        })
+    }
 }
