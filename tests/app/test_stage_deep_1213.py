@@ -222,11 +222,12 @@ def test_a_second_box_lands_beside_the_first():
     assert _clear_spot([3.0, 0.0, 1.0], 0.2, [first]) == [3.0, 0.0, 1.0]
 
 
-def test_the_menu_heads_its_templates(stage):
+def test_templates_are_in_the_file_menu(stage):
     w = stage
     w._fill_stage_menu()
-    first = w.stage_menu.actions()[0]
-    assert first.defaultWidget().text() == "New from Template"
+    assert w.stage_menu.actions()[0].text() == "File"
+    subs = [a.menu() for a in w.stage_menu.actions()[0].menu().actions() if a.menu()]
+    assert w.presets_menu in subs and w.presets_menu.title() == "New from Template" and w.presets_menu.actions()
 
 
 # -- B55, B56 (Vael)
