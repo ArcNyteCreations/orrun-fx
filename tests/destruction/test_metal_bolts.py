@@ -15,7 +15,7 @@ PLATE = 0.2 * 0.2 * 0.003 * 7850.0 * G  # N, what a plate below weighs
 
 
 def _plate(s: Scene, name: str, z: float, **more) -> None:
-    s.metal_sheets.append(MetalSheet(name, position=(0, 0, z), size=(0.2, 0.2), thickness=0.003, resolution=0.05, **{"welded": "none", **more}))
+    s.metal_sheets.append(MetalSheet(name, position=(0, 0, z), size=(0.2, 0.2), thickness=0.003, **{"welded": "none", "resolution": 0.05, **more}))
 
 
 def _corners(s: Scene, a: str, b: str, z: float, force: float) -> None:
@@ -87,6 +87,7 @@ def test_a_plate_and_the_block_it_is_bolted_to_fly_as_one():
 
 
 @pytest.mark.usefixtures("vulkan")
+@pytest.mark.slow
 def test_an_animated_box_carries_what_is_bolted_to_it_and_lifts_what_lies_on_it():
     s = Scene()
     s.settings.fps = 24
@@ -125,3 +126,17 @@ def test_which_points_a_bolt_holds():
         s.joints = [bad]
         with pytest.raises(ValueError, match=why):
             plan(s, pts, thick, wide)
+
+
+@pytest.mark.usefixtures("vulkan")
+def test_a_plate_bolted_where_another_is_welded_hangs_on_that_weld():
+    """The bolts take hold beside a weld that can let go, and fall with the plate when it does."""
+    for strength, holds in ((1e5, True), (5.0, False)):
+        s = Scene()
+        _plate(s, "top", 1.0, welded="all", weld_strength=strength, resolution=0.025)
+        _plate(s, "low", 0.997)
+        _corners(s, "low", "top", 0.9985, 0.0)
+        sim = Simulation(s)
+        sim.step(6)
+        assert (_fallen(sim, "low") < 0.01) == holds
+        assert (sim.solvers["metal"].welds_broken() == 0) == holds

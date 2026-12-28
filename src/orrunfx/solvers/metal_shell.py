@@ -12,6 +12,7 @@ second, and steps longer than that swallow the energy that should bend the metal
 
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import replace
 from typing import Any
@@ -27,7 +28,7 @@ from ..scene.scene import MetalSheet, Scene
 from ..solid.model import quat_matrix
 from .metal_bolts import anchored, own_body, plan
 
-SUBSTEPS = 8  # a frame, for sheets that nothing hits
+SUBSTEPS = 8  # a frame, for sheets that nothing hits (fewer than the handovers: they skip some)
 HIT_STEPS = 96  # a frame, while something does
 HIT_SPEED = 0.3  # m/s: slower than this, a body is set down, not thrown
 NEWTON, ROUNDS, COARSE = 4, 60, 64  # per small step; coarse nodes carry a bend along a long blade
@@ -116,8 +117,16 @@ def _rotation(deg) -> np.ndarray:
 
 
 def fineness(m: MetalSheet) -> float:
-    """The side of a sheet's triangles [m]: one that can tear is as fine from the start as its cracks are to be."""
-    return min(m.resolution, m.tear_size or 0.25 * m.resolution) if m.tear > 0 else m.resolution
+    """The side of a sheet's triangles [m]: one that can tear is as fine from the start as its cracks are to be, or, where the
+    sheet is large and nobody asked for a size, as fine as MAX_VERTICES allows."""
+    if m.tear <= 0:
+        return m.resolution
+    if m.tear_size:
+        return min(m.resolution, m.tear_size)
+    side, (w, h) = 0.25 * m.resolution, m.size
+    while side < m.resolution and (math.ceil(w / side) + 1) * (math.ceil(h / side) + 1) > MAX_VERTICES:
+        side *= 1.02
+    return min(side, m.resolution)
 
 
 def sheet_mesh(m: MetalSheet) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -158,6 +167,7 @@ class MetalSheetSolver:
         self.core: Any = None  # SolidCore, once there are sheets
         self._x0: Any = None  # where the bodies start, once they are known
         self._q0: Any = None
+        self.kept = ""  # (before_checkpoint)
 
     def build(self, scene: Scene, device: str) -> None:
         from ..destruction.build import floor_height
@@ -202,14 +212,28 @@ class MetalSheetSolver:
         stiff = [f / WELD for f in limit]
         self.bolts = plan(scene, {n: m.x[a : a + c].astype(float) for n, (a, c, _, _) in self.ranges.items()},
                           {s.name: s.thickness for s in self.sheets}, wide) if self.sheets else []
-        for b in self.bolts:  # through a sheet where that is welded: the weld holds the bolt
+        soft = {s.name for s in self.sheets if s.weld_strength > 0}
+        self.on_weld: dict[int, str] = {}  # a bolt through a weld -> the welded sheet
+        for i, b in enumerate(self.bolts):  # through a sheet where that is welded: the weld holds the bolt
+            for s in b.points:  # a weld that can let go: the bolt takes hold beside it
+                a, n, _, _ = self.ranges[s]
+                if s in soft and np.isin(b.points[s] + a, self.welds[s]).any():
+                    taken = [o.points[s] for o in self.bolts if o is not b and s in o.points]
+                    loose = np.setdiff1d(np.arange(n), np.concatenate([self.welds[s] - a, *taken]))
+                    if not len(loose):
+                        raise ValueError(f"joint {b.joints[0]!r}: sheet {s!r} has no point beside its weld for the bolt; lower its resolution")
+                    b.points[s] = loose[[np.argmin(np.linalg.norm(m.x[a + loose] - b.at, axis=1))]]
             free = {s: np.setdiff1d(ids, self.welds[s] - self.ranges[s][0]) for s, ids in b.points.items()}
             if sum(map(len, free.values())) == sum(map(len, b.points.values())):
                 continue
             if b.body and not b.still:
                 raise ValueError(f"joint {b.joints[0]!r}: the sheet is welded where the bolt goes through; join {b.body!r} to the world instead")
+            if not b.still:  # it goes where that sheet's weld goes
+                self.on_weld[i] = next(s for s, ids in free.items() if len(ids) < len(b.points[s]))
             b.points, b.still = {s: ids for s, ids in free.items() if len(ids)}, True
-        self.bolts = [b for b in self.bolts if b.points]
+        keep = [i for i, b in enumerate(self.bolts) if b.points]
+        self.on_weld = {n: self.on_weld[i] for n, i in enumerate(keep) if i in self.on_weld}
+        self.bolts = [self.bolts[i] for i in keep]
         self.bolt_points = [np.concatenate([self.ranges[s][0] + ids for s, ids in b.points.items()]) for b in self.bolts]
         self.bolt_pins = np.full(len(self.bolts), -1)  # a bolt into something still that can break: its first pin
         for i, (b, ids) in enumerate(zip(self.bolts, self.bolt_points, strict=True)):
@@ -250,6 +274,10 @@ class MetalSheetSolver:
         if self.core is not None:
             self.core.close()
         self._cols: dict[str, Any] = {}  # BoxColliders
+        self.rows: list[tuple[str, int]] = []  # each body's source and its place there; one that comes later goes to the end
+        self._at: dict[str, np.ndarray] = {}  # and the other way round: source -> its bodies' rows
+        self._owed = 0.0  # s that passed with nothing near the sheets and no step taken
+        self._back: dict | None = None  # what a checkpoint kept, until the next step takes it up
         self._order: list[str] = []
         self._start_of: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         self._pieces: list[int] = []  # rows of the colliders that are solved with the sheets now
@@ -299,23 +327,60 @@ class MetalSheetSolver:
 
     def _take_bodies(self) -> None:
         """Every source's bodies as they are at the start of this sync step."""
-        cols = [self._cols[s] for s in self._order]
-        cat = lambda key, width: np.concatenate([getattr(c, key).numpy().reshape(-1, width) for c in cols]) if cols else np.zeros((0, width))  # noqa: E731
-        half = cat("half_extents", 3).astype(float)
-        pose = np.concatenate([self._start_of[s][0] for s in self._order]).reshape(-1, 7) if cols else np.zeros((0, 7))
-        vel = np.concatenate([self._start_of[s][1] for s in self._order]).reshape(-1, 6) if cols else np.zeros((0, 6))
-        self._end = cat("transform", 7).astype(float)
-        mass = np.concatenate([c.mass.numpy() if c.mass is not None else np.zeros(c.count) for c in cols]) if cols else np.zeros(0)
-        self.x, self.q, self.half, self.v, self.w, self.mass = pose[:, :3], pose[:, 3:], half, vel[:, :3], vel[:, 3:], mass.astype(float)
-        self._shift, self._push = np.zeros((len(pose), 12)), np.zeros(3)
-        if self._x0 is None or len(self._x0) < len(pose):
-            self._x0, self._q0 = self.x.copy(), self.q.copy()  # where the bodies start
+        for s in self._order:
+            had = len(self._at.get(s, ()))
+            more = self._cols[s].count - had
+            if more > 0:
+                self._at[s] = np.concatenate([self._at.get(s, np.zeros(0, np.int64)), len(self.rows) + np.arange(more)])
+                self.rows += [(s, had + i) for i in range(more)]
+        n = len(self.rows)
+
+        def of(width: int, get) -> np.ndarray:
+            out = np.zeros((n, width))
+            for s in self._order:
+                out[self._at[s]] = get(s, self._cols[s])
+            return out
+
+        pose, vel = of(7, lambda s, c: self._start_of[s][0]), of(6, lambda s, c: self._start_of[s][1])
+        self._end = of(7, lambda s, c: c.transform.numpy())
+        self.half = of(3, lambda s, c: c.half_extents.numpy())
+        self.mass = of(1, lambda s, c: c.mass.numpy()[:, None] if c.mass is not None else 0.0)[:, 0]
+        self.x, self.q, self.v, self.w = pose[:, :3], pose[:, 3:], vel[:, :3], vel[:, 3:]
+        self._shift, self._push = np.zeros((n, 12)), np.zeros(3)
+        self.gone = {int(self._at[s][i]) for s in self._order for i in self._cols[s].gone}
+        had = 0 if self._x0 is None else len(self._x0)
+        if had < n:  # where the bodies start
+            self._x0 = np.concatenate([self._x0, self.x[had:]]) if had else self.x.copy()
+            self._q0 = np.concatenate([self._q0, self.q[had:]]) if had else self.q.copy()
+            if had and self.holder is not None:  # what is left of a broken piece belongs where that one did
+                names = self._names()
+                base = lambda ks: {names[k].split("/")[0] for k in ks} - {""}  # noqa: E731
+                kin, still = base(self.inside), base(self.fixed)
+                self.inside |= {k for k in range(had, n) if names[k].split("/")[0] in kin}
+                self.fixed |= {k for k in range(had, n) if names[k].split("/")[0] in still}
+
+    def _names(self) -> list[str]:
+        out = [""] * len(self.rows)
+        for s in self._order:
+            for k, name in zip(self._at[s].tolist(), self._cols[s].names, strict=False):
+                out[k] = name
+        return out
+
+    def _immovable(self, near: list[int]) -> list[int]:
+        """Which of these no sheet can move: animated ones, and solids fixed to the world, their pieces as long as they hang on."""
+        out = [k for k in near if self.mass[k] <= 0]
+        for s in self._order:
+            mine = [k for k in near if k in self.fixed and k not in out and self.rows[k][0] == s]
+            if mine:
+                held = self._cols[s].held() if self._cols[s].held is not None else np.ones(self._cols[s].count, bool)
+                out += [k for k in mine if held[self.rows[k][1]]]
+        return sorted(out)
 
     def _shape(self, k: int) -> np.ndarray:
         """Body ``k`` as the solver's collider: a box, or its convex solid as a distance grid."""
         from ..solid.model import S_BOX, S_GRID, shape_record
 
-        source, i = self._source_of(k)
+        source, i = self.rows[k]
         c = self._cols[source]
         if c.planes is not None:
             if k not in self._hulls:
@@ -342,23 +407,33 @@ class MetalSheetSolver:
 
     def _ride(self, near: list[int], walls: list[int]) -> None:
         """Solve these bodies together with the sheets from here on, and keep the sheets out of these ``walls``."""
-        from ..solid.rigid import Body, RideSet, box_samples
-
         if near == self._pieces and walls == self.walls and (self.rides is not None or not (near or self.loose)):
             for b, k in zip(self.bodies, near, strict=False):
                 b.x, b.q, b.v, b.w = self.x[k].copy(), self.q[k].copy(), self.v[k].copy(), self.w[k].copy()
             return
+        self._make_bodies(near, walls)
+        shapes = [self.floor] + [self._shape(k) for k in (*near, *walls)]
+        for i, sh in enumerate(shapes[1 : 1 + len(near)]):
+            sh[18], sh[19] = i + 1, i + 2
+        if self.rides is not None:
+            self.core.set_riders(self.rides.counts, self.rides.body, self.rides.vertex, self.rides.local)
+        elif self.core.n_ride:
+            self.core.set_riders([], np.zeros(0, np.int32), np.zeros(0, np.int32), np.zeros((0, 3)))
+        self.core.replace_shapes(np.stack(shapes), np.concatenate(self._grids) if self._grids else None)
+
+    def _make_bodies(self, near: list[int], walls: list[int]) -> None:
+        """The bodies solved with the sheets, and what the bolts tie to them. They meet only the sheets here: the floor and each
+        other they meet in their own solver, which would else count that twice."""
+        from ..solid.rigid import Body, RideSet
+
         self._pieces, self.walls = near, walls
         self.bodies = []
         for k in near:
             h, m = self.half[k], self.mass[k]
             inertia = np.diag(m / 3.0 * (np.sum(h * h) - h * h))
             self.bodies.append(Body(k, self.x[k].copy(), self.q[k].copy(), self.v[k].copy(), self.w[k].copy(), m, inertia,
-                                    np.zeros(3), False, box_samples((0, 0, 0), h), ridden=True))
+                                    np.zeros(3), False, ridden=True))
         self.bodies += self.loose.values()
-        shapes = [self.floor] + [self._shape(k) for k in (*near, *walls)]
-        for i, sh in enumerate(shapes[1 : 1 + len(near)]):
-            sh[18], sh[19] = i + 1, i + 2
         held = []
         self._riding = []  # (bolt, its points on one sheet)
         for i, b in enumerate(self.bolts):
@@ -373,13 +448,7 @@ class MetalSheetSolver:
                 ids = ids + self.ranges[s][0]
                 held += [(row, int(v), (self.start_x[v] - x0) @ R) for v in ids]
                 self._riding.append((i, ids))
-        if self.bodies:
-            self.rides = RideSet(self.bodies, list(range(len(self.bodies))), held)
-            self.core.set_riders(self.rides.counts, self.rides.body, self.rides.vertex, self.rides.local)
-        elif self.rides is not None:
-            self.rides = None
-            self.core.set_riders([], np.zeros(0, np.int32), np.zeros(0, np.int32), np.zeros((0, 3)))
-        self.core.replace_shapes(np.stack(shapes), np.concatenate(self._grids) if self._grids else None)
+        self.rides = RideSet(self.bodies, list(range(len(self.bodies))), held) if self.bodies else None
 
     # -- time ------------------------------------------------------------------------------------------
     def step(self, dt: float) -> None:
@@ -393,10 +462,22 @@ class MetalSheetSolver:
         self._take_bodies()
         if self.holder is None:
             self._find_holders()
+        if self._back is not None:
+            self._take_back()
         near, fast = self._near(span)
         tied = {self.row_of[b.body] for i, b in enumerate(self.bolts) if b.body in self.row_of and not b.still and self.bolted[i]}
-        near = [k for k in near if k not in self.inside and k not in tied]
-        walls = [k for k in near if self.mass[k] <= 0 or k in self.fixed]
+        near = [k for k in near if k not in self.inside and k not in tied and k not in self.gone]
+        alone = not (near or tied or self.grips or self.loose or self._pieces or self.walls)
+        if alone and self._owed + span < 0.999 * self.frame_dt / SUBSTEPS:
+            self._owed += span  # nothing to answer to: the sheets' own steps are longer than the handovers
+            return
+        if self._owed:
+            if not alone:
+                self._alone(self._owed, 1)
+            else:
+                span, n = span + self._owed, 1
+            self._owed = 0.0
+        walls = self._immovable(near)
         near = sorted({k for k in near if k not in walls} | tied)
         count = max(n, math.ceil(span / self.frame_dt * HIT_STEPS)) if fast else n
         if fast and self.tears is not None:
@@ -404,14 +485,14 @@ class MetalSheetSolver:
         h = span / count
         self._ride(near, walls)
         led = self._carry(span)
-        if self.rides is None and not (np.any(self.v[walls]) or np.any(self.w[walls])):
-            self.core.step(span, count)
-            self._let_go()
-            self._tear()
+        if self.rides is None and not (np.any(self.v[walls]) or np.any(self.w[walls])) and (led is None or not len(self.pins)):
+            self._alone(span, count)
             return
         for i in range(count):
             if led is not None:
-                self.core.set_kinematic(led[0] + (led[1] - led[0]) * (i / count), led[0] + (led[1] - led[0]) * ((i + 1) / count))
+                to = led[0] + (led[1] - led[0]) * ((i + 1) / count)
+                self.core.set_kinematic(led[0] + (led[1] - led[0]) * (i / count), to)
+                self._aim(to)
             s = self.core.shapes.copy()
             if self.rides is not None:
                 rows = self.rides.begin(h, self.gravity)
@@ -430,6 +511,19 @@ class MetalSheetSolver:
             self._tear()
         self._hand_back(span, h, count)
 
+    def _alone(self, span: float, count: int) -> None:
+        self.core.step(span, count)
+        self._let_go()
+        self._tear()
+
+    def _aim(self, to: np.ndarray) -> None:
+        """The welds and bolts that give, on what a solid holds, pull towards where it is now."""
+        mine = [np.isin(self.pins, held) for held, _ in self.grips]
+        if len(self.pins) and np.any(mine):
+            on = np.any(mine, 0)
+            self._targets[on] = to[self.pins[on]]
+            self.core.set_pin_targets(self._targets)
+
     def _moved(self, k: int, t: float) -> tuple[np.ndarray, np.ndarray]:
         """Where body ``k`` is ``t`` into this sync step as it flies now."""
         from ..solid.model import quat_mul
@@ -445,7 +539,7 @@ class MetalSheetSolver:
         self.holder, self.grips, self.fixed = {}, [], set()
         if not len(self.x):
             return
-        names = [n for s in self._order for n in (*self._cols[s].names, *[""] * self._cols[s].count)[: self._cols[s].count]]
+        names = self._names()
         for i, b in enumerate(self.bolts):  # into a breakable: the piece nearest to it
             mine = [k for k, n in enumerate(names) if b.body and (n == b.body or n.split("/")[0] == b.body)]
             if mine:
@@ -472,24 +566,20 @@ class MetalSheetSolver:
                     self.holder[s.name] = k
                     self.grips.append((self.welds[s.name], k))
                     self.inside |= {int(j) for j in by}
+        for i, s in self.on_weld.items():
+            if s in self.holder:
+                self.grips.append((self.bolt_points[i], self.holder[s]))
 
     def _depth(self, k: int, p: np.ndarray) -> np.ndarray:
         """How far points are from body ``k``'s faces; below 0: inside."""
         q = (p - self.x[k]) @ quat_matrix(self.q[k])
-        source, i = self._source_of(k)
+        source, i = self.rows[k]
         c = self._cols[source]
         if c.planes is None:
             return (np.abs(q) - self.half[k]).max(1)
         a, n = c.plane_range.numpy()[i]
         pl = c.planes.numpy()[a : a + n].astype(float)
         return (q @ pl[:, :3].T - pl[:, 3]).max(1)
-
-    def _source_of(self, k: int) -> tuple[str, int]:
-        for s in self._order:
-            if k < self._cols[s].count:
-                return s, k
-            k -= self._cols[s].count
-        raise IndexError(k)
 
     def _carry(self, span: float) -> tuple[np.ndarray, np.ndarray] | None:
         """The points a solid holds go where it goes in this sync step: their places at its start and at its end."""
@@ -504,11 +594,7 @@ class MetalSheetSolver:
             else:
                 x, q = self._moved(k, span)
                 end[held] = x + local @ quat_matrix(q).T
-            mine = np.isin(self.pins, held)
-            self._targets[mine] = end[self.pins[mine]]
         self.core.set_kinematic(now, end)
-        if len(self.pins):
-            self.core.set_pin_targets(self._targets)
         return now, end
 
     def _let_go(self) -> None:
@@ -549,9 +635,9 @@ class MetalSheetSolver:
             return
         x, v = core.positions(), core.velocities()
         stiff = m.hinge_p[:, 2].copy()
+        core.read_metal()
         if not t.look(x, v, pulled=pulled):
             return
-        m.tri_m[:, 2] = now
         if t.moved:  # a fold's angle at the yield moment goes against its stiffness
             q = core.b["hinge_q"].to_numpy().view(np.float32).copy()
             rows = q[: 6 * len(m.hinge)].reshape(-1, 6)
@@ -584,31 +670,31 @@ class MetalSheetSolver:
         cols = self._cols.get(source)
         if cols is None or self._shift is None:
             return None
-        start = 0
-        for s in self._order:
-            if s == source:
-                break
-            start += self._cols[s].count
-        zero = np.zeros((cols.count, 3), np.float32)
-        force, more = zero.copy(), np.zeros(cols.count, np.float32)
+        rows = self._at.get(source, np.zeros(0, np.int64))  # (without pieces that came since the step: they are at the end)
+        zero = np.zeros((len(rows), 3), np.float32)
+        force, more = zero.copy(), np.zeros(len(rows), np.float32)
         # a solid moves with the sheet it holds: it carries the sheet's mass, and takes its weight and what hits it. (Handed the
         # pull of its held points instead, a step late, a light grip rocked harder every step under a long blade.)
         carried: dict[int, float] = {}
         for name, k in (self.holder or {}).items():
             carried[k] = carried.get(k, 0.0) + float(self.weight[self._points(name)].sum())
         for k, m in carried.items():
-            if start <= k < start + cols.count and self.mass[k] > 0:
-                more[k - start] += m
-                force[k - start] += m * self.gravity + self._push * m / sum(carried.values())
-        shift, self._shift = self._shift[start : start + cols.count], self._shift.copy()
-        self._shift[start : start + cols.count] = 0.0
+            if self.rows[k][0] == source and self.mass[k] > 0:
+                i = self.rows[k][1]
+                more[i] += m
+                force[i] += m * self.gravity + self._push * m / sum(carried.values())
+        shift = self._shift[rows].copy()
+        self._shift[rows] = 0.0
         return ForceBatch(wp.array(force, dtype=wp.vec3, device=self.device), wp.array(zero, dtype=wp.vec3, device=self.device),
                           added_mass=wp.array(more, dtype=float, device=self.device) if more.any() else None,
-                          shift=shift.copy() if shift.any() else None)
+                          shift=shift if shift.any() else None)
 
     def end_frame(self, frame_dt: float) -> None:
         """Once a frame: when every sheet has been still for QUIET_TIME the solver sleeps and its steps cost nothing; a moving
         body wakes it at the next handover (docs/SPARSE_SOLVERS.md)."""
+        if self._owed and self.core is not None:
+            self._alone(self._owed, 1)
+            self._owed = 0.0
         if not self.sleep_on or self.core is None:
             return
         if self.asleep:
@@ -619,6 +705,47 @@ class MetalSheetSolver:
         if self._quiet >= self.QUIET_TIME:
             self.asleep = True
             self.core.write_state(None, np.zeros_like(v))
+
+    # -- checkpoints (core/checkpoint.py) ---------------------------------------------------------------
+    # What goes with the bodies that are near is not there in a fresh build: kept as one text, and made again from it.
+    ckpt_borrowed = ("_cols", "_start_of", "_order", "rows", "_at", "x", "q", "v", "w", "half", "mass", "gone", "_end", "_shift", "_push", "_x0", "_q0",
+                     "_hulls", "_grids", "holder", "inside", "fixed", "grips", "row_of", "_pieces", "walls", "loose", "rides", "bodies", "_riding", "_back")
+
+    def before_checkpoint(self) -> None:
+        self.kept = ""
+        if self.core is None or self.holder is None:
+            return
+        out: dict[str, Any] = {"order": self._order, "rows": self.rows, "x0": self._x0, "q0": self._q0, "holder": self.holder, "inside": self.inside,
+                               "fixed": self.fixed, "grips": self.grips, "row_of": self.row_of, "pieces": self._pieces, "walls": self.walls,
+                               "ridden": self.rides is not None, "loose": [(i, b.x, b.q, b.v, b.w) for i, b in self.loose.items()]}
+        if self.rides is not None:
+            out["rides"] = self.rides.kept()
+        self.kept = json.dumps(out, default=lambda a: sorted(a) if isinstance(a, set) else a.tolist())
+
+    def after_restore(self) -> None:
+        self._back = json.loads(self.kept) if self.kept else None
+        if self._back is None:
+            return
+        b = self._back
+        self._order = list(b["order"])
+        self.rows = [(s, int(i)) for s, i in b["rows"]]
+        self._at = {s: np.array([k for k, r in enumerate(self.rows) if r[0] == s], np.int64) for s in self._order}
+        self._x0, self._q0 = np.array(b["x0"], float).reshape(-1, 3), np.array(b["q0"], float).reshape(-1, 4)
+        self.holder, self.inside, self.fixed = b["holder"], set(b["inside"]), set(b["fixed"])
+        self.grips = [(np.array(p, np.int64), k) for p, k in b["grips"]]
+        self.row_of, self._hulls, self._grids = b["row_of"], {}, []
+        for i, x, q, v, w in b["loose"]:
+            o = self.loose[i]
+            o.x, o.q, o.v, o.w = (np.array(a, float) for a in (x, q, v, w))
+
+    def _take_back(self) -> None:
+        """The first step after a restore: the bodies are known again."""
+        b, self._back = self._back, None
+        assert b is not None
+        self._make_bodies(b["pieces"], b["walls"])
+        if self.rides is not None and "rides" in b:
+            for to, a in zip(self.rides.kept(), b["rides"], strict=True):
+                to[...] = np.array(a, float).reshape(to.shape)
 
     # -- read-out -------------------------------------------------------------------------------------
     def _points(self, name: str) -> np.ndarray:

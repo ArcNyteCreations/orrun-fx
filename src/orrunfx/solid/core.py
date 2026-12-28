@@ -405,6 +405,13 @@ class SolidCore:
         self._drop_recordings()
         self._dirty = True
 
+    def read_metal(self) -> None:
+        """The shapes metal has been bent and stretched to, back into the model."""
+        m = self.m
+        for k in ("tri_m", "tri_p", "hinge_p"):
+            a = getattr(m, k)
+            a[...] = self.b[k].to_numpy().view(np.float32)[: a.size].reshape(a.shape)
+
     def retopo(self, x: np.ndarray, v: np.ndarray, host: np.ndarray, rest: np.ndarray) -> None:
         """The cloth came apart (solid/tear.py): the model's triangles, hinges and masses changed in place, points moved within the
         cloth and new ones took over from ``host``. ``rest``: where ``rest_min`` measures between."""
@@ -678,6 +685,8 @@ class SolidCore:
         self.n_coarse, self._coarse_h, self._coarse_age = level  # its nodes and matrix are among the buffers below
         if self.n_coarse:
             Kernels.get(self.rp, "solid.slang", COARSE_ENTRIES)
+        if self.n_ride:
+            Kernels.get(self.rp, "solid.slang", RIDE_ENTRIES)
         index = list(getattr(self, "ckpt_index", []))
         blob = np.ascontiguousarray(getattr(self, "ckpt", np.zeros(0, np.uint8)), np.uint8).ravel()
         off = 0

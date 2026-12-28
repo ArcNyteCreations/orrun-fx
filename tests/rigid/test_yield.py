@@ -101,6 +101,7 @@ def test_a_tube_is_closed_and_as_thick_as_asked():
     assert vol == pytest.approx(np.pi * 0.01**2 * 1.04, rel=0.12)
 
 
+@pytest.mark.slow  # minutes on a processor
 def test_bars_and_a_torn_plate_go_into_the_usd_cache(tmp_path):
     pytest.importorskip("pxr.UsdGeom")
     from pxr import Usd, UsdGeom

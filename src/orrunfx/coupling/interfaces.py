@@ -46,6 +46,7 @@ class BoxColliders:
     late: int = 0
     gone: tuple = ()
     names: tuple = ()  # what each is in the scene ("wall/3": piece 3 of a breakable), for joints that hold another solver's things to it
+    held: Callable[[], np.ndarray] | None = None  # which of them still hang on the world, through bonds that have not broken (count,)
 
     def first_only(self) -> BoxColliders:
         """Only the colliders there were from the start, those gone since far out of the way."""

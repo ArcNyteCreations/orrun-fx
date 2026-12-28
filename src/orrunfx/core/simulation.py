@@ -107,7 +107,10 @@ class Simulation:
         if getattr(scene, "metal_sheets", None):
             from ..solvers.metal_shell import MetalSheetSolver
 
-            solvers["metal"] = MetalSheetSolver()
+            metal = solvers["metal"] = MetalSheetSolver()
+            # called on every handover of the others, never changing their rate; it skips those it has nothing to do on
+            metal.max_dt = 1.0 / (scene.settings.fps * metal.substeps)
+            metal.substeps = min((s.substeps for s in solvers.values() if s.substeps > 0 and s is not metal), default=metal.substeps)
         if getattr(scene, "hair", None):
             from ..solvers.hair import HairSolver
 

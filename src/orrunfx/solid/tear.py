@@ -139,9 +139,16 @@ class Tears:
         a, d = np.maximum(a, 1e-12), np.maximum(d, 1e-12)
         return u, w, twice, np.stack([1 / a, -b / (a * d), np.zeros_like(a), 1 / d], 1)
 
-    def _remeasure(self, ids) -> None:
+    def _remeasure(self, ids, before=None) -> None:
+        """``before``: the ``_frames`` of these triangles before a point of theirs moved; metal keeps the shape it was bent to."""
         ids = np.asarray(ids, np.int64)
-        _u, _w, twice, Di = self._frames(ids)
+        u, w, twice, Di = self._frames(ids)
+        if before is not None and len(self.m.tri_m) and (self.m.tri_m[ids, 0] > 0).any():
+            u0, w0, _, D0 = before
+            lasting = np.linalg.solve(D0.reshape(-1, 2, 2), self.m.tri_p[ids, :4].reshape(-1, 2, 2).astype(float))
+            turn = np.stack([(u * u0).sum(1), (w * u0).sum(1), (u * w0).sum(1), (w * w0).sum(1)], 1).reshape(-1, 2, 2)
+            kept = Di.reshape(-1, 2, 2) @ np.swapaxes(turn, 1, 2) @ lasting @ turn
+            Di = np.where(self.m.tri_m[ids, :1] > 0, kept.reshape(-1, 4), Di)
         self.m.tri_p[ids, :4] = Di
         self.m.tri_p[ids, 4] = 0.5 * twice
 
@@ -395,13 +402,13 @@ class Tears:
             return False
         rows = np.flatnonzero(np.isin(self.hinge_of[:, 0], ids) | np.isin(self.hinge_of[:, 4], ids))
         self.rest[q] = old
-        was = self._hinge_shape(rows)
+        was, before = self._hinge_shape(rows), self._frames(ids)
         self.rest[q] = to
         now = self._hinge_shape(rows)
         h = self.hinge_at[rows]
         self.m.hinge_p[h, 1] = now[:, 1]
         self.m.hinge_p[h, 2:] *= (now[:, 0] / np.maximum(was[:, 0], 1e-20))[:, None]
-        self._remeasure(ids)
+        self._remeasure(ids, before)
         tri, w = share
         x[q], v[q] = w @ x[tri], w @ v[tri]
         self.moved = True

@@ -88,7 +88,9 @@ def check(engine, stats, track) -> list[tuple[str, bool, str]]:
     out.append(("the curtain stays whole and pinned", bool(np.isfinite(cloth).all()) and reach < 0.66,
                 f"furthest point {reach:.2f} m from the pinned edge (cloth 0.60 m long)"))
     dent = stats["metal"]["sheets"]["hull_plate"]
-    out.append(("the hull plate dents for good", dent["out_of_plane"] > 0.02 and dent["max_fold"] > 0.05,
+    # 1.26 kJ stretch a plate that yields all over by about 2.9 cm (pi yield t w^2 / ln(frame / block)), 2.4 of it for good;
+    # out_of_plane counts from the plate's mean plane, itself pushed in by a fourth of that
+    out.append(("the hull plate dents for good", 0.015 < dent["out_of_plane"] < 0.035 and dent["max_fold"] > 0.05,
                 f"{dent['out_of_plane'] * 100:.1f} cm out of plane, sharpest fold {dent['max_fold']:.2f} rad"))
     block = q[[b.name for b in engine.scene.rigid_boxes].index("block")]
     plate_y = engine.scene.metal_sheets[0].position[1]
@@ -97,7 +99,7 @@ def check(engine, stats, track) -> list[tuple[str, bool, str]]:
     e0, e1 = float(track[0, 0]), float(track[:, 0].max())
     out.append(("the rigid bodies gain no energy", e1 <= e0 * 1.05 + 1.0,
                 f"start {e0:.0f} J, highest {e1:.0f} J"))
-    finite = all(bool(np.isfinite(a.numpy()).all()) for s in sim.solvers.values()
+    finite = all(bool(np.isfinite(a.numpy() if hasattr(a, "numpy") else a).all()) for s in sim.solvers.values()
                  for a in (s.state_arrays() if hasattr(s, "state_arrays") else []))
     out.append(("no NaN anywhere", finite, "all solver state finite"))
     deb = stats["rigid"].get("debris", {})

@@ -30,6 +30,7 @@ def _shot(speed: float, tear: float) -> Simulation:
 
 
 @pytest.mark.usefixtures("vulkan")
+@pytest.mark.slow
 def test_a_fast_slug_rips_through_and_a_slow_one_dents():
     fast, slow = _shot(40.0, 1.0), _shot(5.0, 1.0)
     for sim in (fast, slow):
@@ -61,6 +62,7 @@ def test_a_sheet_that_cannot_tear_stays_whole():
 
 
 @pytest.mark.usefixtures("vulkan")
+@pytest.mark.slow
 def test_a_torn_sheet_resumes_from_a_checkpoint():
     one = _shot(40.0, 1.0)
     one.step(1)

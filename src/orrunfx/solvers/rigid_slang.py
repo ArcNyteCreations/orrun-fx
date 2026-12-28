@@ -12,6 +12,8 @@ from typing import Any
 
 import numpy as np
 import warp as wp
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from ..coupling.interfaces import BoxColliders, ForceBatch, box_planes, hull_planes
 from ..destruction.bonds import FAILURES, KIND_GLUE, Bond, solver_stiffness
@@ -672,6 +674,18 @@ class SlangRigidSolver:
         raise KeyError(name)
 
     # -- coupling ------------------------------------------------------------
+    def held(self) -> np.ndarray:
+        """Which bodies still hang on the world, through bonds that have not broken."""
+        n = self.core.nb
+        t = self.glue.table if self.glue is not None else None
+        if t is None or not self.glue.count:
+            return np.zeros(n, bool)
+        on = ~self.glue.broken_mask()
+        ends = np.stack([np.asarray(t.a), np.asarray(t.b)], 1)[: len(on)][on]
+        ends = np.where(ends < 0, n, ends)
+        part = connected_components(coo_matrix((np.ones(len(ends), np.int8), (ends[:, 0], ends[:, 1])), shape=(n + 1, n + 1)), directed=False)[1]
+        return part[:n] == part[n]
+
     def colliders(self) -> BoxColliders | None:
         n, d = self.core.nb, self.device
         if n == 0:
@@ -695,7 +709,7 @@ class SlangRigidSolver:
                 wp.array(v, dtype=wp.spatial_vector, device=d), wp.array(np.arange(n, dtype=np.int32), dtype=wp.int32, device=d),
                 wp.array(self.model.body_mass.numpy(), dtype=float, device=d), **shapes,
                 burn=wp.array(self._burn, dtype=wp.vec4, device=d) if self._burn is not None else None,
-                names=(*self.names, *(f"{b.name}/{p.index}" for b in self.breakables for p in b.fracture.pieces)))  # fmt: skip
+                names=(*self.names, *(f"{b.name}/{p.index}" for b in self.breakables for p in b.fracture.pieces)), held=self.held)  # fmt: skip
             c.late = n - self.core.made
             c.gone = tuple(sorted(self.breaker.dead)) if self.breaker is not None else ()
             return c
@@ -709,7 +723,8 @@ class SlangRigidSolver:
             more = np.zeros((self.core.nb - len(f), 3))
             f, t = np.concatenate([f, more]), np.concatenate([t, more])
             if batch.added_mass is not None:
-                batch = ForceBatch(batch.force, batch.torque, wp.array(np.concatenate([batch.added_mass.numpy(), more[:, 0]]), dtype=float, device="cpu"))
+                mass: Any = wp.array(np.concatenate([batch.added_mass.numpy(), more[:, 0]]), dtype=float, device="cpu")
+                batch = ForceBatch(batch.force, batch.torque, mass, batch.shift)
         if batch.added_mass is not None:
             # lagged forces on a body much lighter than the fluid it displaces overshoot: give it the inertia of the
             # fluid it drags along ; every equilibrium stays where it was
