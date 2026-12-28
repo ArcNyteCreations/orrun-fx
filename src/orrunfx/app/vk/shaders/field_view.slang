@@ -32,9 +32,9 @@ struct FieldView {
     float4 look2;  // rgb: the colour the mottling goes towards (display, as base)
     float4 look3;  // snow: x F0 (0: the plain material), y micro-normal depth (m), z glints per m^2, w micro scale (m)
     float4 look4;  // rgb: snow's light wrap per channel (subsurface), w: 1 when ``rest`` holds rest offsets
-    float4x4 model;  // where the store stands: store to world, a turn and a move (a part of an assembly)
     int p_n;  // the paint (paint_view.py): how many stores it is in, 0 for none
     int3 p_pad;
+    StructuredBuffer<float4> places;  // three rows per copy: store to world, a turn and a move (a part of an assembly)
     Texture3D<int> index;
     Texture3D<float4> rest;  // level-0 slots, 4^3 texels each: offset to the material's place at rest (MPM)
     Texture3D<float> atlas;
@@ -518,15 +518,18 @@ float wire_lines(float3 x, float3 N, float3 d, float t) {
 }
 
 // The march runs in the store's own place; what the view and the light read is in the world.
-float3 to_world(float3 x) { return mul(V.model, float4(x, 1.0)).xyz; }
-float3 turn_world(float3 v) { return mul((float3x3)V.model, v); }
-float3 turn_store(float3 v) { return mul(v, (float3x3)V.model); }
-float3 to_store(float3 x) { return turn_store(x - float3(V.model[0].w, V.model[1].w, V.model[2].w)); }
+static float3x4 place;  // of the copy being drawn, set first by both stages
+void stand(uint copy) { place = float3x4(V.places[3 * copy], V.places[3 * copy + 1], V.places[3 * copy + 2]); }
+float3 to_world(float3 x) { return mul(place, float4(x, 1.0)); }
+float3 turn_world(float3 v) { return mul((float3x3)place, v); }
+float3 turn_store(float3 v) { return mul(v, (float3x3)place); }
+float3 to_store(float3 x) { return turn_store(x - float3(place[0].w, place[1].w, place[2].w)); }
 
-struct BoxOut { float4 pos : SV_Position; float3 wpos : TEXCOORD0; };
+struct BoxOut { float4 pos : SV_Position; float3 wpos : TEXCOORD0; nointerpolation uint copy : TEXCOORD1; };
 
 [shader("vertex")]
-BoxOut box_vs(uint vid : SV_VertexID) {
+BoxOut box_vs(uint vid : SV_VertexID, uint copy : SV_InstanceID) {
+    stand(copy);
     // the box's 36 corners from the vertex id: face f = vid / 6 (axis f / 2, side f % 2)
     uint f = vid / 6, c = vid % 6;
     const float2 q[6] = { float2(-1, -1), float2(1, -1), float2(1, 1), float2(-1, -1), float2(1, 1), float2(-1, 1) };
@@ -537,6 +540,7 @@ BoxOut box_vs(uint vid : SV_VertexID) {
     p[(axis + 1) % 3] = q[c].x * side;
     p[(axis + 2) % 3] = q[c].y;
     BoxOut o;
+    o.copy = copy;
     o.wpos = to_world(lerp(V.lo.xyz, V.hi.xyz, p * 0.5 + 0.5));
     o.pos = mul(F.view_proj, float4(o.wpos, 1.0));
     return o;
@@ -549,6 +553,7 @@ float depth_of(float3 x) {
 
 [shader("fragment")]
 DepthTargets field_fs(BoxOut i) {
+    stand(i.copy);
     DepthTargets t;
     float3 o = F.eye.xyz, d = normalize(i.wpos - F.eye.xyz);
     if (F.eye.w > 0.0) {

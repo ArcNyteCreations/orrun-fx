@@ -885,7 +885,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     parts_look: Any = None  # Parts mode's: what is seen through, lifted off or swung open
     parts_core: Any = None  # and the hull behind the parts (a LiveField)
-    _place: Any = None  # where the store being traced stands, for a part of an assembly
+    _places: Any = None  # where the store being traced stands, for the parts of an assembly
 
     def _trace(self, live, display, kind: str, look=None) -> None:
         """Trace one brick store (field_store.LiveField) in the current view mode, or through the film program."""
@@ -900,38 +900,41 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             prog, st = self._film[0], self._film[1]
             if prog == "depth":
                 ext = float(np.max(np.asarray(live.hi) - np.asarray(live.lo)))
-                R.field(live, place=self._place, base=display, pixel=2.0 * ext / max(1, self._film_pass.shadow_n if self._film_pass is not None else 1), mode=4,
+                R.field(live, places=self._places, base=display, pixel=2.0 * ext / max(1, self._film_pass.shadow_n if self._film_pass is not None else 1), mode=4,
                         grid_step=step, state=st, ortho_dir=self._shadow_dir)
             else:
-                R.field(live, place=self._place, base=display, pixel=pixel, mode=3, grid_step=step, state=State(normals=False), look=look)
+                R.field(live, places=self._places, base=display, pixel=pixel, mode=3, grid_step=step, state=State(normals=False), look=look)
             return
         if mode == "xray":
             if self._edges_only:
                 return  # one pass draws every layer and its lines
-            R.field(live, place=self._place, base=self.mode_colour(kind) or display, pixel=pixel, mode=2, line=VM.wire_colour(),
+            R.field(live, places=self._places, base=self.mode_colour(kind) or display, pixel=pixel, mode=2, line=VM.wire_colour(),
                     alpha=VM.XRAY_ALPHA, edge_alpha=min(1.0, 2.0 * VM.XRAY_EDGE_ALPHA), grid_step=step,
                     state=State(blend=True, depth_test=False, depth_write=False))
         elif mode == "wire":
-            R.field(live, place=self._place, base=display, pixel=pixel, mode=1, line=self.mode_colour(kind) or VM.wire_colour(),
+            R.field(live, places=self._places, base=display, pixel=pixel, mode=1, line=self.mode_colour(kind) or VM.wire_colour(),
                     edge_alpha=0.3, grid_step=step)
         else:
             plain = self.mode_colour(kind)  # a view that says something with the colour hides the paint
-            R.field(live, place=self._place, base=plain or display, pixel=pixel, grid_step=step, paint=plain is None)
+            R.field(live, places=self._places, base=plain or display, pixel=pixel, grid_step=step, paint=plain is None)
 
     def _trace_parts(self, live, display, kind: str) -> None:
-        """An assembly's solids one by one, each at its place, in its material's colour."""
+        """An assembly's solids, each at its places, in its material's colour: one draw for all the bolts of a kind."""
         look = self.parts_look
         for part in live.pieces:
+            places: dict[tuple, list] = {}
             for M, who in zip(part.places, part.owners, strict=True):
                 got = look(live.node, who, part.kind, part.colour) if look is not None else (part.colour, None)
                 if got is None:
                     continue
                 rgb, move = got if self._alone is None else (display, got[1])  # the outline's mask is one white
-                self._place = M if move is None else move @ M
+                places.setdefault(tuple(rgb), []).append(M if move is None else move @ M)
+            for rgb, at in places.items():
+                self._places = at
                 try:
                     self._trace(part.live, rgb, kind)
                 finally:
-                    self._place = None
+                    self._places = None
         if self.parts_core is not None and self.parts_core.node == live.node and self._alone is None and self.shading not in ("wire", "xray"):
             from ..parts_mode import CORE_RGB
 
