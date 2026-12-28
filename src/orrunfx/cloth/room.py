@@ -40,7 +40,8 @@ def _places(f: Frame) -> dict[str, tuple[np.ndarray, np.ndarray, float]]:
 
 
 def _round(x: np.ndarray, tris: np.ndarray, place: tuple[np.ndarray, np.ndarray, float]) -> float:
-    """How long a tape round what is cut there is: its hull, so folds, open seams and an open front are bridged (0: nothing there)."""
+    """How long a tape round what is cut there is: its hull, so folds and open seams are bridged, but no longer than the cloth itself, as
+    a front that hangs open isn't room (0: nothing there)."""
     at, way, reach = place
     far = (x - at) @ way
     e = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
@@ -51,7 +52,26 @@ def _round(x: np.ndarray, tris: np.ndarray, place: tuple[np.ndarray, np.ndarray,
         return 0.0
     u = np.cross(way, (0.0, 1.0, 0.0))
     u /= np.linalg.norm(u)
-    return tape(np.column_stack([p @ u, p @ np.cross(way, u)]))
+    cut = np.sort(far[tris], axis=1)
+    cut = tris[(cut[:, 0] < 0) & (cut[:, 2] >= 0)]
+    ends = [_crossing(x, far, cut[:, [i, (i + 1) % 3]]) for i in range(3)]  # two of a triangle's three sides are cut
+    side = np.stack(ends, axis=1)
+    has = ~np.isnan(side[:, :, 0])
+    two = has.sum(axis=1) == 2
+    q = side[two][has[two]].reshape(-1, 2, 3)
+    q = q[np.linalg.norm(q.mean(axis=1) - at, axis=1) < reach]
+    cloth = float(np.linalg.norm(q[:, 0] - q[:, 1], axis=1).sum())
+    return min(tape(np.column_stack([p @ u, p @ np.cross(way, u)])), cloth)
+
+
+def _crossing(x: np.ndarray, far: np.ndarray, e: np.ndarray) -> np.ndarray:
+    """Where edges (n, 2) cross the cut (nan: they don't)."""
+    a, b = e.T
+    out = np.full((len(e), 3), np.nan)
+    on = (far[a] < 0) != (far[b] < 0)
+    a, b = a[on], b[on]
+    out[on] = x[a] + (x[b] - x[a]) * (far[a] / (far[a] - far[b]))[:, None]
+    return out
 
 
 def girths(

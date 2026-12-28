@@ -31,6 +31,7 @@ SCARF = 0.22  # [m] a scarf's height on its slant, for someone 1.75 m tall
 SCARF_ROUND = 1.35  # how far round it is, over the neck
 PINNED = 60.0  # [N/m] how hard each pin of a thrown-back cloak's neckband holds
 OVER = 0.02  # [m] how much further round a top is than the one under it, at least
+HELD = 0.02  # [m] how much wider a piece is cut that a closer one over it, or its own padding, keeps from sliding round to where it is needed
 SLOPE = 0.45  # how much lower collars lie at the throat than at the back of the neck, along the way between
 GATHER = 1.25  # a sleeve's hem over the cuff it is gathered into
 PLIES = (PLY, 0.004, 0.0045, 0.003)  # the one that keeps the plies furthest apart is used
@@ -104,6 +105,8 @@ def _padding(o: O.Outfit, p: O.Piece, out: O.Built) -> tuple[float, float]:
         return 0.0, 0.0
     made = {g.name for g in out.garments}
     trunk = arm = 0.5 * thick(p) if p.quilt or (p.material or "").startswith("mail") else 0.0  # its own thickness lies inside its cut
+    if p.quilt:
+        arm += HELD / (2 * math.pi)
     for q in o.pieces:
         if q is p or q.kind != "top" or f"{o.name}_{q.name or 'top'}" not in made:
             continue
@@ -146,7 +149,14 @@ def tops(o: O.Outfit, pieces: list[O.Piece], f: O.Frame, prof: O.Profile, out: O
     arms: list[Callable] = []
     for i, p in enumerate(pieces):
         below = (lambda z, worn=tuple(worn): max(w(z) for w in worn)) if worn else None
-        b = O.block(o, _as_close(p, pieces[i + 1 :]) if o.character else p, f, *_padding(o, p, out), below)
+        close = _as_close(p, pieces[i + 1 :]) if o.character else p
+        trunk, arm = _padding(o, p, out)
+        sleeves = p.sleeve_fit or p.fit
+        if (close.sleeve_fit or sleeves) != sleeves:
+            arm += HELD / (2 * math.pi)  # (a bent elbow is further round than a straight one)
+        if close.fit != p.fit:
+            trunk += HELD / (2 * math.pi)
+        b = O.block(o, close, f, trunk, arm, below)
         if o.character and p.sides != "open" and b.v_waist is not None:
             worn.append(_outside(p, b, f))
         if o.character and p.sleeves != "none":  # nor can a cuff be sewn shut over one as wide as it is
