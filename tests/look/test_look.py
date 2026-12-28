@@ -10,7 +10,7 @@ import pytest
 
 from orrunfx import look as L
 from orrunfx.cloth import materials as cloth_materials
-from orrunfx.destruction import sheets, materials
+from orrunfx.destruction import materials, sheets
 
 ROOT = Path(__file__).resolve().parents[2]
 

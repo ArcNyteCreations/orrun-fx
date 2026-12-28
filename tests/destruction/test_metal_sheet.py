@@ -65,7 +65,7 @@ def test_hit_dents_the_plate_and_the_plate_stops_the_ram():
     sim = _ram(6.0)
     metal, rigid = sim.solvers["metal"], sim.solvers["rigid"]
     dent = metal.stats()["sheets"]["plate"]
-    assert dent["max_fold"] > 0.05 and dent["out_of_plane"] > 0.02  # bent for good
+    assert dent["max_fold"] > 0.05 and 0.01 < dent["out_of_plane"] < 0.03  # bent for good, by the 2 cm its energy pays for
     assert dent["bend_energy"] > 1.0
     z = rigid.body_transforms()[0, 2]
     assert 0.3 < z < 0.75  # stopped in the dent, not through the plate and not bounced off over it
@@ -79,6 +79,7 @@ def test_soft_touch_leaves_no_dent():
     sim = _ram(0.0, seconds=0.4, z=0.6 + 0.08 + 0.002, density=1000.0)
     dent = sim.solvers["metal"].stats()["sheets"]["plate"]
     assert dent["max_fold"] < 1e-3
+    assert sim.solvers["rigid"].body_transforms()[0, 2] > 0.6 + 0.07  # and it stays on top
 
 
 @pytest.mark.usefixtures("vulkan")
