@@ -1014,14 +1014,16 @@ class RenderedView:
                 film = self.sv.take_film() or film
             if self.info is not None:
                 self._last = (self.sv.image_texture, self.sv.drawn_camera)
-            self.sv.release()
-        self.sv = None  # the old renderer's GPU memory goes before the new one's
+            self.sv.close()
+        old, self.sv = self.sv, None
         self._new_model = False
         self._film_kw = kw
         try:
             sv = SlangViewport(sc, device=self.dev, warm=4, exposure=exposure, view=self._want_colour[0], display=self._want_colour[1],
-                               renderer_kw=kw, film_preview=film, wait=False, packed=packed, later=True)
+                               renderer_kw=kw, film_preview=film, wait=False, packed=packed, later=True, instead_of=old)
         except Exception as e:  # noqa: BLE001 - out of GPU memory, a lost device: say so, don't crash
+            if old is not None:
+                old.release()
             self._fail(key, f"Rendered could not start the renderer: {type(e).__name__}: {e}")
             return
         self.key, self.failed, self.notes, self.info = key, None, notes, None

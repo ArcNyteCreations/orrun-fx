@@ -81,9 +81,10 @@ class SlangViewport:
     def __init__(self, scene, api: str | None = None, device=None, target_fps: float = TARGET_FPS, lod: bool = True,
                  view: str = "agx", exposure: float = 0.0, warm: int = WARM_FRAMES, renderer_kw: dict | None = None,
                  film_preview=False, film_scene=None, display: str = "sRGB", wait: bool = True, packed=None,
-                 later: bool = False):
+                 later: bool = False, instead_of: SlangViewport | None = None):
         """``packed``: ``SlangViewport.pack``'s of this scene. ``later``: nothing is on the GPU yet; ``advance`` makes the view
-        ready a little at a time, and until it says so nothing else of it can be used but ``release``."""
+        ready a little at a time, and until it says so nothing else of it can be used but ``release``.
+        ``instead_of`` (with ``later``): the view this one replaces; the thread that makes this one releases it first."""
         view_name(view)  # refuses an unknown view
         self._display = display
         self._grade = None
@@ -100,6 +101,7 @@ class SlangViewport:
         self._wait = bool(wait)  # False: warm frames are submitted, not waited for (an app's window must not block)
         self.film = film_preview if film_preview and not isinstance(film_preview, (bool, dict)) else None
         self._aside: Future | None = None  # the steps, on a thread of their own
+        self._instead_of = instead_of  # (``later``) the view this one follows, released by that thread
         self._dropped = False  # released before it was ready: the thread stops at its next step
         self._todo = self._steps(scene, view, exposure, warm, film_preview, film_scene, packed)
         if not later:
@@ -141,6 +143,9 @@ class SlangViewport:
         return True
 
     def _go_on(self) -> None:
+        if self._instead_of is not None:
+            old, self._instead_of = self._instead_of, None
+            old.release()  # its GPU memory goes before this one's comes: for a painted person that takes a second
         drain(self._todo, lambda: self._dropped)
         if not self._dropped:
             for k in self.rf.kernels():  # (a kernel makes its program for the card when it is first used: in a frame)

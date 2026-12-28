@@ -470,10 +470,15 @@ def _rising(monkeypatch, steps: int):
     made = []
 
     class Slow:
-        def __init__(self, sc, packed=None, **_kw):
+        def __init__(self, sc, packed=None, instead_of=None, **_kw):
             self.name, self.left, self.film, self.gone, self.packed = sc, steps, None, False, packed
             self.image_texture, self.drawn_camera = f"picture of {sc}", None
             made.append(self)
+            if instead_of is not None:
+                instead_of.release()
+
+        def close(self):
+            pass
 
         def advance(self, seconds):
             self.left = 0 if seconds > 60 else self.left - 1
