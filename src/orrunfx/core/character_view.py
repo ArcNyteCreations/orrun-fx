@@ -16,6 +16,7 @@ from functools import lru_cache
 
 import numpy as np
 
+from . import native
 from .limits import index32
 
 # Each entry: {"mesh": {"points": (P,3) f4, "triangles": (T,3) i4} | None, "source": "core" | "package"}
@@ -29,27 +30,17 @@ from .limits import index32
 
 def triangulate_faces(counts, indices) -> np.ndarray:
     """Fan-triangulate polygons given as face vertex counts and a flat index list."""
-    counts = np.asarray(counts, int)
-    indices = np.asarray(indices, int)
-    tris = []
-    start = 0
-    for n in counts:
-        f = indices[start:start + n]
-        tris.extend((f[0], f[k], f[k + 1]) for k in range(1, n - 1))
-        start += n
-    return index32(tris, "character triangles").reshape(-1, 3)
+    counts = np.asarray(counts, np.int64)
+    indices = np.asarray(indices, np.int64)
+    many = np.maximum(counts - 2, 0)
+    first = np.repeat(np.cumsum(counts) - counts, many)
+    k = np.arange(len(first)) - np.repeat(np.cumsum(many) - many, many) + 1
+    return index32(indices[np.stack([first, first + k, first + k + 1], 1)], "character triangles").reshape(-1, 3)
 
 
 def vertex_normals(points: np.ndarray, tris: np.ndarray) -> np.ndarray:
-    """Area-weighted vertex normals (float32). ``np.bincount`` per axis (about twice as fast as ``np.add.at``)."""
-    p = np.asarray(points, np.float64)
-    t = np.asarray(tris, np.intp)
-    fn = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])
-    idx = t.ravel()
-    fn3 = np.repeat(fn, 3, axis=0)  # each face's normal once per corner, in idx order
-    n = np.stack([np.bincount(idx, fn3[:, k], minlength=len(p)) for k in range(3)], axis=1)
-    length = np.linalg.norm(n, axis=1, keepdims=True)
-    return (n / np.maximum(length, 1e-12)).astype(np.float32)
+    """Area-weighted vertex normals (float32)."""
+    return native.vertex_normals(points, tris)
 
 
 @lru_cache(maxsize=8)
@@ -163,7 +154,7 @@ def _wear(entry: dict, skin, joints=None) -> None:
     try:
         if isinstance(skin, Exception):
             raise skin
-        if len(skin.rgb) != len(entry["mesh"]["points"]):
+        if skin.points != len(entry["mesh"]["points"]):
             raise ValueError("its skin has other points than its body")
         skin.world = joints
         entry["look"] = skin

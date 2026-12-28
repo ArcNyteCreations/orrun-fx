@@ -19,6 +19,7 @@ from ..core import progress, simcache
 from ..core.commands import BAKE_LOG, Engine, _same_scene
 from ..core.livesim import SimCrashed, SimError, SimProcess
 from ..core.validate import MAX_STEP_FRAMES
+from .ready import prepare
 from .snapshot import Snapshot, snapshot  # noqa: F401 - Snapshot is imported from here by the app and tests
 
 
@@ -258,7 +259,7 @@ class SimWorker(QObject):
                 raise SimError("no process")
             snap = self.live.restart()  # carries on from the frame cache's last checkpoint
             resumed = snap.frame
-            self.frameReady.emit(snap)
+            self._show(snap)
         except (SimCrashed, SimError):
             self.live = None
             self._give_back()
@@ -287,12 +288,12 @@ class SimWorker(QObject):
         try:
             live = self._live()
             if name == "build":
-                self.frameReady.emit(live.snapshot)
+                self._show(live.snapshot)
                 return live.call("get_scene_stats")
             if name == "reset":
                 if self._borrowed is not None:  # the play process holds the baked frames: it has no log of its own
                     BAKE_LOG.info("reset cleared the frames in %s", self._borrowed)
-                self.frameReady.emit(live.reset())
+                self._show(live.reset())
                 return live.call("get_scene_stats")
             cook, frames = args.get("cook", 0), args.get("frames", 1)
             if not isinstance(frames, int) or isinstance(frames, bool) or frames < 1 or frames > MAX_STEP_FRAMES:
@@ -301,7 +302,7 @@ class SimWorker(QObject):
             for k in range(frames):
                 if cook and cook <= self.cancelled_through:
                     return {"cancelled": True, **live.call("get_scene_stats")}
-                live.step(1, on_frame=self.frameReady.emit)
+                live.step(1, on_frame=self._show)
                 if live.stopped:
                     return {"stopped": live.stopped, **live.call("get_scene_stats")}
                 if tell is not None:
@@ -314,6 +315,9 @@ class SimWorker(QObject):
             return self._crashed(crash)
         except SimError as e:
             raise RuntimeError(str(e)) from None
+
+    def _show(self, snap: Snapshot) -> None:
+        self.frameReady.emit(prepare(self.engine.scene, snap))
 
     def ask_build(self) -> dict:
         """The arguments of a build asked for now (from the UI thread)."""
@@ -343,12 +347,12 @@ class SimWorker(QObject):
                 t0 = time.perf_counter()
                 with progress.reporting(None):  # report the whole call, not each one-frame step
                     result = self.engine.step(1)
-                self.frameReady.emit(snapshot(self.engine, (time.perf_counter() - t0) * 1000.0))
+                self._show(snapshot(self.engine, (time.perf_counter() - t0) * 1000.0))
                 if tell is not None:
                     tell(k + 1, frames, f"frame {self.engine.sim.frame}")
             return result
         # frames a command steps on its own (contact_sheet) play in the viewport like a cook
-        self.engine.frame_hook = lambda: self.frameReady.emit(snapshot(self.engine))
+        self.engine.frame_hook = lambda: self._show(snapshot(self.engine))
         report = None
         if name in REPORTS and progress.current() is None:  # the artist's long command says how far it is
             report = progress.reporting(lambda d, t, m: self.progressed.emit(name, d, t, m), lambda: self.unwanted == name)
@@ -361,9 +365,9 @@ class SimWorker(QObject):
         finally:
             self.engine.frame_hook = None
         if self.engine.sim is not None and (name in ("build", "reset") or LIVE.get(name, lambda a: False)(args)):
-            self.frameReady.emit(snapshot(self.engine))
+            self._show(snapshot(self.engine))
         elif self.engine.sim is None and (name in PREVIEW_AFTER or LIVE.get(name, lambda a: False)(args)):
-            self.previewReady.emit(snapshot(self.engine))
+            self.previewReady.emit(prepare(self.engine.scene, snapshot(self.engine)))
         return result
 
 

@@ -1,0 +1,105 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""The view's GPU programs are made off the window's thread, ahead of their first use (app/vk/programs.py)."""
+
+import time
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("slangpy")
+from orrunfx.app.vk import programs as P
+
+
+@pytest.fixture
+def qapp():
+    from PySide6.QtWidgets import QApplication
+
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture
+def dev(qapp):
+    from orrunfx.app.vk.surface import render_device
+
+    try:
+        return render_device()[1]
+    except RuntimeError as e:
+        pytest.skip(str(e))
+
+
+def _until(app, true, most: float = 60.0) -> None:
+    end = time.monotonic() + most
+    while not true() and time.monotonic() < end:
+        app.processEvents()
+        time.sleep(0.01)
+    assert true()
+
+
+def test_a_program_is_made_in_the_background_and_the_view_drawn_again(qapp, dev):
+    from PySide6.QtWidgets import QWidget
+
+    drawn = []
+
+    class View(QWidget):
+        def update(self):
+            drawn.append(1)
+
+    made, view, key = P.Programs(dev, sync=False), View(), P.PANELS[0]
+    made.watch(view)
+    assert made.get(key) is None  # the window goes on
+    _until(qapp, lambda: drawn)
+    assert made.get(key) is not None
+    with made.waiting():  # a picture that was asked for has everything in it
+        assert made.get(P.PANELS[1]) is not None
+    made.close()
+
+
+def test_a_view_mode_waits_until_it_has_everything(qapp, dev, monkeypatch):
+    monkeypatch.setattr(P, "make", lambda dev, key, loaded: SimpleNamespace(key=key))
+    made = P.Programs(dev, sync=False)
+    assert not made.ready("lit")
+    _until(qapp, lambda: made.ready("lit"))
+    assert all(made.get(k).key == k for k in P.LOOKS["lit"])
+    made.close()
+
+
+def test_what_the_helper_has_not_made_is_not_made_here(qapp, dev, monkeypatch):
+    """The device can do nothing else while the driver compiles: this process only reads what the helper compiled."""
+    monkeypatch.setattr(P, "make", lambda dev, key, loaded: SimpleNamespace(key=key))
+    made, key = P.Programs(dev, sync=False), P.LOOKS["wire"][-1]
+    made._cold = {key}
+    assert made.get(key) is None
+    made.get(P.PANELS[0])
+    _until(qapp, lambda: made.get(P.PANELS[0]) is not None)
+    assert made.get(key) is None
+    monkeypatch.setattr(P, "cold_run", lambda: iter([key]))
+    made._help()
+    _until(qapp, lambda: made.get(key) is not None)
+    made.close()
+
+
+def test_a_program_that_cannot_be_made_says_so(qapp, dev):
+    made = P.Programs(dev, sync=False)
+    bad = ("compute", "no_such.slang", "nothing")
+    assert made.get(bad) is None
+    with pytest.raises(Exception, match="no_such"):
+        _until(qapp, lambda: made.get(bad) is not None)
+    made.close()
+
+
+def test_every_program_the_view_modes_draw_with_is_made_ahead(qapp, dev):
+    from orrunfx.app.vk.viewport import VulkanViewport
+
+    v = VulkanViewport()
+    v.resize(64, 48)
+    used = P.of(dev).used
+    before = set(used)
+    used.clear()
+    try:
+        for look in P.LOOKS:
+            if look != "debug":
+                v.shading = look
+                v.render_to_image(64, 48)
+        assert used and used <= set(P.AHEAD)
+    finally:
+        used |= before

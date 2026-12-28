@@ -538,6 +538,14 @@ def rig_limits(package: str, mode: str = "warn"):
         return reader(lim, mode)
 
 
+def warm_limits(package: str) -> None:
+    """Works out what posing a character needs, its first reading of the limits (which makes their programs) included."""
+    from ..character.core.rig import control
+
+    if (lim := rig_limits(package)) is not None:
+        control.reach(lim, np.zeros(lim.D))
+
+
 LIMITS_KEPT = 32  # packages whose limits stay built (a crowd of different bodies)
 _LIMITS_LOCK = threading.RLock()
 _LIMITS: dict = {}

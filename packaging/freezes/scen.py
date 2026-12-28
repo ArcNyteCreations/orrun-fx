@@ -55,7 +55,7 @@ def s_person(S):
     yield "new person", lambda: w.send("new_character", name="Ann"), None
     yield "person page", lambda: w.show_person(), None
     yield "select", lambda: w.select("Ann"), None
-    yield "slider", lambda: w.send("set_character_sliders", name="Ann", values={"weight": .8}), None
+    yield "slider", lambda: w.send("set_character_sliders", name="Ann", values={"height": .8}), None
     yield "head window", lambda: w.show_head("Ann"), None
     yield "head window settle", lambda: None, 8
     yield "rig mode", lambda: w.edit_mode.set_mode("rig"), None
@@ -183,3 +183,18 @@ def s_import(S):
     yield "new scene", lambda: w.send("new_scene"), None
     yield "import body in Rendered", lambda: w.send("import_body", path=p, name="Kes2"), None
     yield "until drawn", lambda: None, drew
+def s_looks(S):
+    """Every view mode over scenes that together draw with all of the view's programs (vk/programs.py)."""
+    w = S.w
+    def modes(what):
+        for m in ("wire", "xray", "heatmap", "color", "lit", "solid"):
+            yield f"{what} in {m}", lambda m=m: w.set_shading(m), 1.5
+    yield "sphere", lambda: w.add_shape("field_sphere"), None
+    yield "person", lambda: w.send("new_character", name="Ann"), None
+    yield "pick it", lambda: w.select("Ann"), None
+    yield from modes("person")
+    for p in ("fluid_tank_gate", "destruction_gate", "cloth_gate", "night_lake", "mountain_morning"):
+        yield f"open {p}", lambda p=p: w.load_preset(p), None
+        yield f"play {p}", lambda: w.toggle_play(), 4
+        yield f"stop {p}", lambda: w.stop(), None
+        yield from modes(p)

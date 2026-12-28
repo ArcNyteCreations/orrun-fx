@@ -75,8 +75,10 @@ def prism_tets(tris: np.ndarray, nv: int, layers: int = 2) -> np.ndarray:
 
 
 def _edges(tris: np.ndarray) -> np.ndarray:
-    e = np.concatenate([tris[:, [0, 1]], tris[:, [1, 2]], tris[:, [2, 0]]])
-    return np.unique(np.sort(e, axis=1), axis=0)
+    a, b = tris.ravel(), tris[:, [1, 2, 0]].ravel()
+    n = int(tris.max(initial=0)) + 1
+    key = np.minimum(a, b).astype(np.int64) * n + np.maximum(a, b)  # one number an edge: numpy sorts those without Python's lock, pairs not
+    return np.stack(np.divmod(np.unique(key), n), 1).astype(tris.dtype, copy=False)
 
 
 def tet_maps(Y: np.ndarray, X: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:

@@ -67,6 +67,7 @@ class Snapshot:
     temps: np.ndarray | None = None
     gas_temp: np.ndarray | None = None
     thermal: dict = field(default_factory=dict)
+    lives: dict | None = None  # the app's own: mpm_surfaces and liquid_surfaces packed for the view (app/ready.py)
 
 
 # The most particles a frame carries to the viewport (B19). Past it, every k-th particle is gathered on the

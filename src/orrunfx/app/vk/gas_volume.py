@@ -16,7 +16,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
-from .raster import SHADERS
+from . import programs
 
 FIRE_EXPOSURE = 200.0  # orrunrender.volume's, for soot that glows by Planck's law (test_gas_looks holds them equal)
 ANISOTROPY = 0.3  # orrunrender.volume.pyro_volume's
@@ -121,18 +121,14 @@ class GasVolumePass:
     def __init__(self, device, software: bool = False):
         self.dev = device
         self.software = software
-        self._kernels = {}
         self._vol = None  # the snapshot dict the buffers hold
         self._light_key = None
         self._flash: tuple = ()  # where the lamps are and their shares of the light, as the buffers hold them
         self.buf = None
 
     def _kernel(self, name: str):
-        k = self._kernels.get(name)
-        if k is None:
-            prog = self.dev.load_program(str(SHADERS / "gas_view.slang"), [name])
-            k = self._kernels[name] = (self.dev.create_compute_kernel(prog), prog)
-        return k[0]
+        """One of the smoke's passes; None while it is being made."""
+        return programs.of(self.dev).get(("compute", "gas_view.slang", name))
 
     def _upload(self, vol: dict) -> None:
         import slangpy as spy
@@ -232,6 +228,9 @@ class GasVolumePass:
         import slangpy as spy
 
         if vol is None or not len(vol.get("tiles", ())):
+            return False
+        need = ["gas_light", "gas_march", *(["gas_many"] if vol.get("look") == "cloud" else [])]
+        if None in [self._kernel(n) for n in need]:
             return False
         self._upload(vol)
         L = np.asarray(key_dir, float)

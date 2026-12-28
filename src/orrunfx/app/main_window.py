@@ -13,6 +13,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
+import logging
+import os
 import re
 import html
 import importlib.util
@@ -4053,6 +4055,7 @@ class MainWindow(QMainWindow):
         self.slider.valueChanged.connect(lambda _v: self._rig_follows())
         self.rig.on_ghost = self._ghost_changed
         self._bodies: dict = {}
+        self._limits: dict[tuple, bool] = {}  # (package, its time) -> whether its joint limits are worked out
         self._curves_of: tuple = (None, None)
         self._curves_seen: tuple | None = None
         # the Dope Sheet: every key of the scene, with its own ruler and tool row (bible v3 section 5)
@@ -8312,6 +8315,34 @@ class MainWindow(QMainWindow):
             self._refresh_anim()
         self._curves_of = on
 
+    def limits_ready(self, package: str) -> bool:
+        """Whether a character's joint limits are worked out (seconds for a new one). If not, that starts in the background, and
+        the controls and the Dope Sheet's limbs come when it is done."""
+        from ..solvers.character import warm_limits
+
+        try:
+            stamp = (package, os.stat(package).st_mtime_ns)
+        except OSError:
+            return True  # (who asks for them says that it isn't there)
+        if self.geo_jobs.sync or self._limits.get(stamp):
+            return True
+        if stamp not in self._limits:
+            self._limits[stamp] = False
+
+            def done(_=None) -> None:
+                self._limits[stamp] = True
+                self._refresh_dope()
+                self._refresh_handles()
+
+            def work() -> None:
+                try:
+                    warm_limits(package)
+                except Exception:  # the one who asks next gets the same, and says so
+                    logging.getLogger(__name__).info("joint limits of %s", package, exc_info=True)
+
+            self.geo_jobs.submit(f"limits:{package}", work, done)
+        return False
+
     def _dope_body(self, c):
         """A character for the Dope Sheet; its joints' room is read again only when its keys change."""
         import copy
@@ -8322,7 +8353,8 @@ class MainWindow(QMainWindow):
         fps = float(self.engine.scene.settings.fps)
         s = fps / float(c.fps)
         was = self._bodies.get(c.name)
-        now = (c.channels, c.package, c.blend, fps, float(c.fps), [k.time for k in c.keys])
+        ready = self.limits_ready(c.package)
+        now = (c.channels, c.package, c.blend, fps, float(c.fps), [k.time for k in c.keys], ready)
         if was is not None and was[0] == now:
             body = was[1]
         else:
@@ -8330,9 +8362,10 @@ class MainWindow(QMainWindow):
             body = Body({p[2:]: ch for p, ch in chans["channels"].items()},
                         rest=[k.time * fps for k in c.keys if not k.pose and k.root is None])  # fmt: skip
             try:
-                info = self.engine.char_rig_keys(c.name)
-                body.limbs, body.legs = info["limbs"], tuple(info["legs"])
-                body.room = {round(k["time"] * fps, 3): k for k in info["keys"]}
+                if ready:
+                    info = self.engine.char_rig_keys(c.name)
+                    body.limbs, body.legs = info["limbs"], tuple(info["legs"])
+                    body.room = {round(k["time"] * fps, 3): k for k in info["keys"]}
             except Exception as e:  # noqa: BLE001 - a package without a rig shows its keys, and says why no limbs
                 self._log("error", f"dope sheet: {e}", {})
             self._bodies[c.name] = (copy.deepcopy(now), body)
@@ -11916,6 +11949,8 @@ class MainWindow(QMainWindow):
         self.sound.close()
         self.thread.quit()
         self.geo_jobs.close()
+        if (slow := getattr(self.viewport, "slow", None)) is not None:
+            slow.close()
         if self.brick_jobs is not None:
             self.brick_jobs.close()
         from .recovery import drop_frames, keep_frames

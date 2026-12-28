@@ -26,7 +26,8 @@ SHADERS = Path(__file__).resolve().parent / "shaders"
 COLOR_FORMAT = "rgba8_unorm"
 NORMAL_FORMAT = "rgba16_float"
 DEPTH_FORMAT = "d32_float"
-KEEP_LIMIT = 64  # arrays kept on the GPU at once (least recently drawn dropped first)
+KEEP_LIMIT = 64  # arrays kept on the GPU that the last two frames didn't draw (least recently drawn dropped first)
+SAME_LIMIT = 1 << 18  # bytes: streamed arrays up to this size are compared with the last frame's before they go up again
 
 _VK_DEPTH = np.array([[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 0.5, 0.5], [0, 0, 0, 1]], np.float64)
 
@@ -50,6 +51,24 @@ class State:
     depth_func: str = "less"
 
 
+# name: (shader file, vertex entry, fragment entry)
+PROGRAMS = {
+    "bg": ("raster.slang", "bg_vs", "bg_fs"), "grid": ("raster.slang", "grid_vs", "grid_fs"),
+    "mesh": ("raster.slang", "mesh_vs", "mesh_fs"), "sheet": ("raster.slang", "mesh_vs", "sheet_fs"),
+    "sheet_traced": ("raster.slang", "mesh_vs", "sheet_traced_fs"),
+    "picture": ("raster.slang", "picture_vs", "picture_fs"),
+    "outline": ("raster.slang", "bg_vs", "outline_fs"),
+    "sheets_over": ("raster.slang", "bg_vs", "sheets_over_fs"), "line": ("raster.slang", "line_vs", "line_fs"),
+    "sphere": ("raster.slang", "sphere_vs", "sphere_fs"),
+    "field": ("field_view.slang", "box_vs", "field_fs"),
+    "sky": ("film.slang", "film_full_vs", "sky_fs"), "ground": ("film.slang", "ground_vs", "ground_fs"),
+    "lit": ("film.slang", "film_mesh_vs", "lit_fs"), "depth": ("film.slang", "film_mesh_vs", "depth_fs"),
+    "glass": ("film.slang", "film_mesh_vs", "glass_fs"),
+    "sphere_shadow": ("film.slang", "film_sphere_vs", "sphere_shadow_fs"),
+    "sphere_lit": ("film.slang", "film_sphere_vs", "sphere_lit_fs"),
+    "tonemap": ("film.slang", "film_full_vs", "tonemap_fs"), "night": ("night_view.slang", "night_vs", "night_fs"),
+    "falling": ("film.slang", "falling_vs", "falling_fs"), "haze": ("film.slang", "film_full_vs", "haze_fs"),
+}
 FILM_PROGRAMS = frozenset({"sky", "ground", "lit", "depth", "glass", "sphere_shadow", "tonemap",
                            "field", "sphere_lit", "falling", "haze"})
 OPAQUE = State()
@@ -71,9 +90,15 @@ class Raster:
         import slangpy as spy
 
         self.spy, self.dev = spy, device
-        self._programs: dict[str, object] = {}
+        from . import programs
+
+        self.programs = programs.of(device)
         self._pipes: dict[tuple, object] = {}
         self._kept: dict[str, tuple] = {}  # name -> (owner tuple, buffers...)
+        self._now: dict[tuple, Any] = {}  # small streamed buffers of this frame, and of the one before, by what they hold
+        self._before: dict[tuple, Any] = {}
+        self._frames = 0
+        self._drawn: dict[str, int] = {}  # kept arrays: the frame that drew them last
         self._frame_keep: list = []  # buffers streamed this frame (alive until the frame is submitted)
         self._frame_obj = None
         self._matcap = None
@@ -102,86 +127,50 @@ class Raster:
         self._boxes: dict[tuple, tuple] = {}  # (min, max) of kept meshes, by name and range, with their owner
 
     # -- resources ---------------------------------------------------------------------------------------------
-    def _program(self, name: str):
-        p = self._programs.get(name)
-        if p is None:
-            file, vs, fs = {
-                "bg": ("raster.slang", "bg_vs", "bg_fs"), "grid": ("raster.slang", "grid_vs", "grid_fs"),
-                "mesh": ("raster.slang", "mesh_vs", "mesh_fs"), "sheet": ("raster.slang", "mesh_vs", "sheet_fs"),
-                "sheet_traced": ("raster.slang", "mesh_vs", "sheet_traced_fs"),
-                "picture": ("raster.slang", "picture_vs", "picture_fs"),
-                "outline": ("raster.slang", "bg_vs", "outline_fs"),
-                "sheets_over": ("raster.slang", "bg_vs", "sheets_over_fs"), "line": ("raster.slang", "line_vs", "line_fs"),
-                "sphere": ("raster.slang", "sphere_vs", "sphere_fs"),
-                "field": ("field_view.slang", "box_vs", "field_fs"),
-                "sky": ("film.slang", "film_full_vs", "sky_fs"), "ground": ("film.slang", "ground_vs", "ground_fs"),
-                "lit": ("film.slang", "film_mesh_vs", "lit_fs"), "depth": ("film.slang", "film_mesh_vs", "depth_fs"),
-                "glass": ("film.slang", "film_mesh_vs", "glass_fs"),
-                "sphere_shadow": ("film.slang", "film_sphere_vs", "sphere_shadow_fs"),
-                "sphere_lit": ("film.slang", "film_sphere_vs", "sphere_lit_fs"),
-                "tonemap": ("film.slang", "film_full_vs", "tonemap_fs"), "night": ("night_view.slang", "night_vs", "night_fs"),
-                "falling": ("film.slang", "falling_vs", "falling_fs"), "haze": ("film.slang", "film_full_vs", "haze_fs"),
-            }[name]
-            p = self._programs[name] = self.dev.load_program(str(SHADERS / file), [vs, fs])
-        return p
-
     def _pipeline(self, prog: str, st: State):
+        """The pipeline of a draw into the open pass; None while it is being made (the view is drawn again then)."""
         key = (prog, st, self._formats)
         pipe = self._pipes.get(key)
-        if pipe is not None:
-            return pipe
-        spy = self.spy
-        add = st.blend == "add"
-        src = spy.BlendFactor.one if add or st.blend == "over" else spy.BlendFactor.src_alpha
-        dst = spy.BlendFactor.one if add else spy.BlendFactor.inv_src_alpha
-        blend = {"enable_blend": True, "color": {"src_factor": src, "dst_factor": dst},
-                 "alpha": {"src_factor": spy.BlendFactor.one, "dst_factor": dst}} if st.blend else {}
-        targets = []
-        for i, fmt in enumerate(self._formats[0]):
-            t = {"format": fmt, **blend}
-            if i == 1 and not st.normals:
-                t["write_mask"] = spy.RenderTargetWriteMask.none
-            targets.append(t)
-        raster = {"cull_mode": getattr(spy.CullMode, st.cull), "fill_mode":
-                  spy.FillMode.wireframe if st.wire else spy.FillMode.solid}
-        if st.bias:
-            raster["depth_bias"] = int(st.bias)
-            raster["slope_scaled_depth_bias"] = float(np.sign(st.bias))
-        depth = {"depth_stencil": {"format": self._formats[1], "depth_test_enable": st.depth_test,
-                                   "depth_write_enable": st.depth_write,
-                                   "depth_func": getattr(spy.ComparisonFunc, st.depth_func)}} if self._formats[1] is not None else {}
-        pipe = self.dev.create_render_pipeline(
-            program=self._program(prog), input_layout=self.dev.create_input_layout(input_elements=[], vertex_streams=[]),
-            primitive_topology=spy.PrimitiveTopology.triangle_list, targets=targets, rasterizer=raster, **depth)
-        self._pipes[key] = pipe
+        if pipe is None:
+            colours, depth = self._formats
+            pipe = self._pipes[key] = self.programs.get(("raster", prog, st, tuple(f.name for f in colours), None if depth is None else depth.name))
         return pipe
 
     def buffer(self, data, dtype=np.float32, cols: int | None = None):
-        """A structured buffer holding ``data`` for this frame only."""
+        """A structured buffer holding ``data`` for this frame, and for the next ones as long as they ask for the same."""
         a = np.ascontiguousarray(data, dtype)
         if cols is not None:
             a = a.reshape(-1, cols)
         if a.size == 0:
             a = np.zeros((1, cols) if cols else 1, dtype)
-        b = self.dev.create_buffer(data=a, usage=self.spy.BufferUsage.shader_resource)
-        self._frame_keep.append(b)
+        if a.nbytes > SAME_LIMIT:
+            b = self.dev.create_buffer(data=a, usage=self.spy.BufferUsage.shader_resource)
+            self._frame_keep.append(b)
+            return b
+        key = (a.dtype.char, a.shape[1:], a.tobytes())
+        b = self._now.get(key) or self._before.get(key)
+        if b is None:
+            b = self.dev.create_buffer(data=a, usage=self.spy.BufferUsage.shader_resource)
+        self._now[key] = b
         return b
 
     def kept(self, name: str, owner: tuple, make):
         """Buffers made by ``make()`` (a tuple), kept while ``owner`` holds the same objects."""
         got = self._kept.get(name)
+        self._drawn[name] = self._frames
         if got is not None and len(got[0]) == len(owner) and all(a is b for a, b in zip(got[0], owner, strict=True)):
             self._kept[name] = self._kept.pop(name)  # most recent last
             return got[1]
         bufs = make()
         self._kept.pop(name, None)
         self._kept[name] = (owner, bufs)
-        while len(self._kept) > KEEP_LIMIT:
-            self._kept.pop(next(iter(self._kept)))
+        while len(self._kept) > KEEP_LIMIT and self._drawn.get(old := next(iter(self._kept)), -9) < self._frames - 1:
+            self.drop(old)
         return bufs
 
     def drop(self, name: str) -> None:
         self._kept.pop(name, None)
+        self._drawn.pop(name, None)
 
     def static_buffer(self, data, dtype=np.float32, cols: int | None = None):
         a = np.ascontiguousarray(data, dtype)
@@ -343,6 +332,8 @@ class Raster:
     def frame_done(self) -> None:
         """The frame was submitted and waited for: its streamed buffers can go."""
         self._frame_keep.clear()
+        self._before, self._now = self._now, {}
+        self._frames += 1
 
     # -- draws ---------------------------------------------------------------------------------------------------
     def _draw(self, prog: str, st: State, count: int, d: dict, extra_blocks: dict | None = None, parts=None) -> None:
@@ -350,7 +341,10 @@ class Raster:
         if count <= 0 or self.rp is None:
             return
         spy = self.spy
-        pipe, film = self._pipeline(prog, st), (self.film_block or self._default_film()) if prog in FILM_PROGRAMS else None
+        pipe = self._pipeline(prog, st)
+        if pipe is None:
+            return
+        film = (self.film_block or self._default_film()) if prog in FILM_PROGRAMS else None
         b = self._bound
         if b and b[0] is pipe and b[1] is self._frame and b[2] is film:
             cur = b[3]  # like the last draw but for its own block: the blocks they share are still in place
@@ -530,6 +524,16 @@ class Raster:
             b = self.buffer(pts[:n], cols=3)
         st = OVERLAY if depth else ON_TOP
         self._draw("line", st, 3 * n, {"pos": b, "tint": rgba, "extra": (float(width), 0, 0, 0)})
+
+    def line_sets(self, sets) -> None:
+        """``lines`` for many small sets [(points, rgba, width)] on top of everything, in their order, sent to the card as one."""
+        sets = [(np.asarray(p, np.float32)[: len(p) - len(p) % 2], c, w) for p, c, w in sets if len(p) > 1]
+        if not sets:
+            return
+        b, first = self.buffer(np.concatenate([p for p, _, _ in sets]), cols=3), 0
+        for pts, rgba, width in sets:
+            self._draw("line", ON_TOP, 3 * len(pts), {"pos": b, "first": first, "tint": rgba, "extra": (float(width), 0, 0, 0)})
+            first += len(pts)
 
     def spheres(self, pos, values, radius: float, deep, foam, light_view, mode: int = 0, rng=(0.0, 1.0),
                 alpha: float = 1.0, prog: str = "sphere", state: State | None = None, blocks=None) -> None:

@@ -459,6 +459,13 @@ def main(argv: list[str] | None = None) -> int:
 
         activate()
         return rendered.warm_main(raw[1:])
+    if raw[:1] == ["--warmview"]:  # ... and the view modes' own (vk/programs.py)
+        from ..components import activate
+
+        activate()
+        from .vk import programs
+
+        return programs.helper_main()
     if raw[:1] == ["--voicefx"]:  # ... and voice FX away from Warp: pedalboard/Praat are GPL-only (docs/LICENSING.md)
         from ..audio.voice import fxworker
 
