@@ -150,11 +150,12 @@ float transmittance(float3 o, float3 d, float dist, int skip)
     // trip count (lavapipe: no data-dependent loop exits with diverged lanes)
     float tr = 1.0;
     bool open = true;
+    float back = 0.0;
     for (int i = 0; i < THIN_MAX; i++)
     {
         if (open)
         {
-            FieldHit fh = field_trace(o, d, tmin, dist);
+            FieldHit fh = field_trace(o, d, tmin, dist, back);
             if (fh.inst < 0 && fh.tri < 0) open = false;
             else
             {
@@ -164,6 +165,7 @@ float transmittance(float3 o, float3 d, float dist, int skip)
                 o = o + d * (fh.t + THIN_STEP);
                 dist -= fh.t + THIN_STEP;
                 tmin = 0.0;
+                back = THIN_STEP;
                 if (tr <= 0.0) open = false;
             }
         }
@@ -173,6 +175,7 @@ float transmittance(float3 o, float3 d, float dist, int skip)
 }
 
 // render.py's trace() for fields, mesh triangles and strands: kind 0 miss, 1 triangle, 3 field, 4 strand.
+// back: the ray goes on that far past a thin wall, and what the wall touches is still met (field_trace).
 // lamps = 1: also the nearest point/spot/area lamp triangle the ray crosses before its hit (lamp, -1 none)
 struct Hit
 {
@@ -185,11 +188,11 @@ struct Hit
     float lamp_t; // ... at this distance
 };
 
-Hit trace(float3 o, float3 d, int skip, int lamps = 0)
+Hit trace(float3 o, float3 d, int skip, int lamps = 0, float back = 0.0)
 {
     Hit h;
     s_see_lamps = lamps;
-    h.fh = field_trace(o, d, skip >= 0 ? 0.0 : RAY_EPS, 1.0e30);
+    h.fh = field_trace(o, d, skip >= 0 || back > 0.0 ? 0.0 : RAY_EPS, 1.0e30, back);
     s_see_lamps = 0;
     h.kind = h.fh.inst >= 0 ? 3 : (h.fh.tri >= 0 ? 1 : 0);
     h.t = h.fh.t;
@@ -454,8 +457,8 @@ void pt_main(uint3 tid: SV_DispatchThreadID)
                 o_v = o;
                 t_v = 0.0;
             }
+            Hit hh = trace(o, d, skip, bounce > 0 && R.g_lamps[0].n_lamp_tris > 0 ? 1 : 0, passed ? THIN_STEP : 0.0);
             passed = false;
-            Hit hh = trace(o, d, skip, bounce > 0 && R.g_lamps[0].n_lamp_tris > 0 ? 1 : 0);
             FieldHit h = hh.fh;
             rng = rand_pcg(rng);  // render.py's trace() takes wp.randi(rng) (splat coverage): keep the streams aligned
             float4 ul = sample4(si, stream_seed(pix, fr.seed, 1 + 2 * bounce + 64 * thin_n));
