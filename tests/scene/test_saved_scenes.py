@@ -315,3 +315,10 @@ def test_presets_outfits_and_baked_frames_change_too(later, tmp_path, monkeypatc
     f = tmp_path / "suit.outfit.json"
     f.write_text(json.dumps({"format": OF.FORMAT, "version": 1, "scene_format": later, "outfit": {}, "garments": {"coat": {"called": "a_coat"}}}))
     assert OF.read(f)["garments"] == {"coat": {"name": "a_coat"}}
+
+
+def test_an_autosave_an_earlier_build_left_after_a_crash_opens(later, tmp_path):
+    p = tmp_path / "session.json"
+    p.write_text(json.dumps({"orrunfx_autosave": 1, "scene": _old(later)}))
+    g = Engine.recover(str(p)).scene.graph
+    assert g["nodes"]["ball"]["type"] == "field_sphere" and g["nodes"]["ball"]["params"]["radius"] == 0.3
