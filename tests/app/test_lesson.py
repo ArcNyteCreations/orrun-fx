@@ -59,6 +59,8 @@ def test_a_step_is_built_by_its_button_and_taken_back_by_one_undo(stage, app):
     assert not d.make.isEnabled() and d.note.text().startswith("Building")
     until(app, lambda: not d.building)
     assert "frame" in stage.engine.scene.graph["nodes"] and d.note.text().startswith("Built")
+    assert stage.viewport.scene.graph is stage.engine.scene.graph, "the view shows what was built"
+    assert any(it.text(0) == "frame" for it in stage._list_rows()) and stage.act_undo.isEnabled()
     d.show_page(2)
     assert d.make.isEnabled(), "the next step can be built now"
     stage.send("undo")

@@ -4909,7 +4909,12 @@ class MainWindow(QMainWindow):
             return
         if self.lesson.building and command == "run_script":
             self.lesson.finished_step(error)
-            if not error:
+            if not error:  # a script may have made anything: nodes, lamps, a camera, keys
+                self._refresh_scene()
+                self._refresh_markers()
+                self._update_undo_buttons()
+                self._lamps_changed()
+                self._scene_changed(self.slider.value())
                 self.frame_all()
         else:
             self.lesson.refresh()

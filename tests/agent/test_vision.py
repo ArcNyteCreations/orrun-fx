@@ -159,3 +159,44 @@ def test_scene_image_shows_every_shown_model_in_detail_and_through_a_camera(tmp_
     for bad in ({"camera": "nobody"}, {"focus": "nobody"}, {"detail": 5}, {"frame": float("nan")}):
         with pytest.raises(CommandError):
             e.scene_image(**bad)
+
+
+def _middle(e, path, **kw):
+    im = QImage(e.scene_image(width=320, camera="eye", paint=True, labels=False, path=str(path), **kw)["image"])
+    c = im.pixelColor(im.width() // 2, im.height() // 2)
+    return (c.red(), c.green(), c.blue()), im
+
+
+def test_a_mesh_behind_a_field_model_stays_behind_it(tmp_path):
+    e = Engine()
+    e.create_node("field_box", "wall", {"size": [1, 0.1, 1], "center": [0, 0, 0.5]})
+    e.object_look("wall", colour=[1, 0, 0])
+    e.create_node("field_box", "crate_shape", {"size": [2, 0.4, 0.4], "center": [0, 1, 0.5]})
+    e.create_node("field_to_mesh", "crate")
+    e.connect("crate_shape", "field", "crate", "field")
+    e.object_look("crate", colour=[0, 0, 1])
+    e.create_camera(name="eye", eye=[0, -3, 0.5], target=[0, 0, 0.5], fov=30)
+    e.set_render_settings(width=400, height=400)
+    c, im = _middle(e, tmp_path / "a.png")
+    assert c[0] > 3 * max(c[1:]), f"the red wall hides the crate: {c}"
+    side = im.pixelColor(85, im.height() // 2)
+    assert side.blue() > 2 * side.red(), "the crate, in its own colour, past the wall's edge"
+    assert im.width() == im.height(), "the picture has the render's shape"
+    e.set_node_param("crate_shape", "center", [0, -1, 0.5])
+    c, _ = _middle(e, tmp_path / "b.png")
+    assert c[2] > 3 * max(c[:2]), f"and in front of it, it shows: {c}"
+
+
+def test_paint_and_a_broken_model_in_a_picture(tmp_path):
+    e = Engine()
+    e.create_node("field_box", "door", {"size": [0.4, 0.4, 0.4]})
+    painted = e.paint_add_layer("door", {"name": "Green", "channels": {"albedo": {"value": [0, 1, 0]}}})["node"]
+    e.create_node("field_transform", "moved", {"translate": [2, 0, 0]})
+    e.connect(painted, "field", "moved", "field")
+    e.show_object("moved", view=True)
+    e.create_camera(name="eye", eye=[2, -3, 0], target=[2, 0, 0], fov=20)
+    c, _ = _middle(e, tmp_path / "a.png")
+    assert c[1] > 3 * max(c[0], c[2]), f"the paint goes where its model is moved: {c}"
+    e.create_node("field_boolean", "broken")
+    e.show_object("broken", view=True)
+    assert any("broken" in w and "NoneType" not in w for w in e.scene_image(width=200, detail=200)["warnings"])
