@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 from typing import Any
 
+from .. import MATHS_THREADS
 from . import prefs as P
 from .own_keys import OwnKeys
 
@@ -32,7 +33,7 @@ def before_app(prefs: P.Preferences) -> None:
     n = prefs.get("system.threads")
     for var in THREAD_VARS:  # also reaches the tools the app starts (Blender inherits them)
         if n > 0:
-            os.environ[var] = str(n)
+            os.environ[var] = str(min(n, MATHS_THREADS) if var == "OPENBLAS_NUM_THREADS" else n)
     if prefs.get("components.home"):
         os.environ["ORRUNFX_COMPONENTS_HOME"] = str(folder(prefs, "components.home"))
     _autosave_env(prefs)

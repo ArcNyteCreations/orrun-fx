@@ -18,18 +18,21 @@ import numpy as np
 from ..simkit import device as simdev
 from ..simkit.prims import Kernels, Mesh, buffer
 from ..simkit.readback import fetch
+from ..simkit.vkreplay import MAX_GROUPS_X
 from .model import SHAPE, SolidModel, adjacency, edges_of
 
 LIST = 16  # contacts a vertex, triangle or edge can list to start with; they grow (_longer_lists)
 MOST_LISTED = 128
 LOOK_EVERY = 0.02  # [s] of the shot between looks at whether they are long enough
 MATES = 4  # points a vertex can be sewn to (solid.slang)
-REBUILT = ("vt", "tv", "ee", "shape_grid")  # filled again before every use, or never changed: no checkpoint keeps them
+REBUILT = ("vt", "tv", "ee", "shape_grid", "co_ap")  # filled again before every use, or never changed: no checkpoint keeps them
 ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd_detect", "sd_detect_edges", "sd_detect_tris", "sd_sort",
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir", "nt_left",
            "nt_trial", "nt_energy", "nt_tri", "sd_advance", "sd_body_on")
 METAL_ENTRIES = ("sd_yield",)
-COARSE_ENTRIES = ("nt_co_sum", "nt_co_solve", "nt_co_add", "nt_co_probe")
+COARSE_ENTRIES = ("nt_co_sum", "nt_co_solve", "nt_co_add", "nt_co_rows", "nt_co_many", "nt_stitch")
+STITCH = 4  # points of a seam solved together at most (solid.slang)
+COARSE_ROWS = 4_000_000  # rows of A P worked out in one go (12 bytes each)
 RIDE_ENTRIES = ("nt_ride_points", "nt_ride_grad", "nt_ride_spread", "nt_ride_matvec", "nt_ride_update", "nt_ride_move",
                 "nt_ride_place", "nt_ride_energy", "nt_ride_shapes")  # built only for cloth that carries rigid pieces
 
@@ -47,18 +50,19 @@ FIELDS = (
     ("cmesh_imp", "p"), ("stat", "p"), ("rad", "p"), ("drag", "p"), ("air", "p"), ("nr", "p"), ("nz", "p"), ("np", "p"),
     ("nap", "p"), ("ndx", "p"), ("minv", "p"), ("partial", "p"), ("scal", "p"), ("nx0", "p"), ("tri_h", "p"),
     ("react_v", "p"), ("part", "p"), ("bricks", "p"), ("ride", "p"), ("rb", "p"),
-    ("co_vi", "p"), ("co_vw", "p"), ("co_ptr", "p"), ("co_list", "p"), ("co_inv", "p"), ("co_r", "p"), ("co_z", "p"), ("co_c", "p"),
+    ("co_vi", "p"), ("co_vw", "p"), ("co_ptr", "p"), ("co_list", "p"), ("co_inv", "p"), ("co_r", "p"), ("co_z", "p"), ("co_c", "p"), ("co_ap", "p"), ("st_of", "p"), ("st_v", "p"), ("st_h", "p"), ("st_inv", "p"), ("go", "p"),
     ("n", "i"), ("n_tri", "i"), ("n_edge", "i"), ("n_shape", "i"), ("n_cmesh", "i"), ("self_contact", "i"),
     ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("n_part", "i"), ("carry", "i"), ("lists", "i"),
-    ("n_ride", "i"), ("planes", "i"), ("n_rpt", "i"), ("n_coarse", "i"),
+    ("n_ride", "i"), ("planes", "i"), ("n_rpt", "i"), ("n_coarse", "i"), ("n_stitch", "i"),
     ("gx", "f"), ("gy", "f"), ("gz", "f"), ("h", "f"), ("ox", "f"), ("oy", "f"), ("oz", "f"), ("grid_dx", "f"),
     ("radius", "f"), ("query", "f"), ("contact_k", "f"), ("contact_kd", "f"), ("mu", "f"), ("eps_u", "f"),
     ("gamma", "f"), ("grid_drag", "f"), ("avbd_beta", "f"), ("avbd_alpha", "f"),
     ("avbd_gamma", "f"), ("rho_max", "f"), ("fx_scale", "f"), ("gx_scale", "f"), ("rest_min", "f"), ("cmesh_mu", "f"),
-    ("cmesh_glides", "i"), ("cmesh_fast", "f"), ("rest_flat", "f"),
+    ("cmesh_glides", "i"), ("cmesh_fast", "f"), ("done", "f"), ("rest_flat", "f"),
 )
 _FMT = "<" + "".join({"p": "Q", "i": "i", "f": "f"}[t] for _, t in FIELDS)
 _PUSH = struct.Struct("<Qfiiiif")
+GO = 24  # different sizes of dispatch in a Newton step (solid.slang GO)
 RIDE, RB, TOUCH = 20, 128, 38  # floats per rider, per rigid piece, and per vertex that may touch one (solid.slang)
 LET_GO = -1024  # solid.slang: a vertex its piece let go, still in or against it
 FX_SCALE = float(2**32)  # reactions: impulses up to ~2e9 N s at 2^-32 resolution
@@ -114,11 +118,38 @@ def mates(n: int, sewn) -> np.ndarray:
     return out
 
 
+def stitched(m: SolidModel) -> tuple[np.ndarray, np.ndarray]:
+    """The points ``m.sewn`` ties together, in sets of up to STITCH: per vertex STITCH * set + place (-1: in none), and the sets (-1: no more)."""
+    root = np.arange(m.n)
+    size = np.ones(m.n, int)
+
+    def top(v):
+        while root[v] != v:
+            v = root[v]
+        return v
+
+    for a, b in np.asarray(m.sewn if m.sewn is not None else np.zeros((0, 2)), np.int64).reshape(-1, 2):
+        a, b = top(a), top(b)
+        if a != b and size[a] + size[b] <= STITCH:
+            root[b] = a
+            size[a] += size[b]
+    of = np.full(m.n, -1, np.int32)
+    tops = [v for v in range(m.n) if root[v] == v and size[v] > 1]
+    sets = np.full((len(tops), STITCH), -1, np.int32)
+    place = {v: g for g, v in enumerate(tops)}
+    for v in range(m.n):
+        g = place.get(top(v), -1)
+        if g >= 0:
+            i = int((sets[g] >= 0).sum())
+            sets[g, i], of[v] = v, STITCH * g + i
+    return of, sets
+
+
 class SolidCore:
     COARSE_EVERY = 0.03  # s: how old the coarse matrix may get
     COARSE_LEFT = 1.0e-5  # m: how far off a solve may leave the cloth (r.m.s.) before the coarse matrix is made again at once
     # a loose piece whose speed changes by more than KNOCK [m/s] in one substep gets two more Newton steps, up to KNOCK_ROUNDS times, while
-    # the solve ends further off than KNOCK_LEFT [m, r.m.s.]
+    # they still move a piece by more than KNOCK_LEFT [m]
     KNOCK, KNOCK_LEFT, KNOCK_ROUNDS = 0.05, 1.0e-6, 4
     LINE_SEARCH = (1.0, 0.5, 0.25, 0.125, 0.0625, 0.03125, 0.015625, 0.0)
 
@@ -162,7 +193,9 @@ class SolidCore:
         self.slide = False  # keep near things apart by planes, not by a ball round each vertex: layers and bodies slide freely
         self.advance = 2  # with planes: times the first guess is carried on past its bound (sd_advance)
         self.coarse = 0  # at most this many nodes of a coarse level that moves whole areas at once (nt_co_*); 0 = none
-        self.n_coarse = 0
+        self.n_coarse = self.n_stitch = 0
+        self.asleep = np.zeros(model.n, bool)  # the points hold() keeps still
+        self.near = 0.0  # [m] the linear solve stops once it is about this near (r.m.s.); 0: once nothing is left to gain
         self.coarse_every = self.COARSE_EVERY  # 0: made again on every call, for cloth whose stiffness changes fast (seams closing)
         self._coarse_age = 1.0e9  # seconds since the coarse matrix was made, and the substep it was made for
         self._coarse_h = 0.0
@@ -244,6 +277,8 @@ class SolidCore:
         self._buf("minv", np.zeros(9 * n), np.float32)
         self._buf("partial", np.zeros(n // 64 + 2), np.float32)
         self._buf("scal", np.zeros(16), np.float32)
+        self._buf("go", np.zeros(9 * GO), np.uint32)
+        self._sizes: dict[tuple[int, int], int] = {}  # group counts -> row of `go`
         self._buf("nx0", np.zeros((n, 3)), np.float32)
         self._buf("tri_h", np.zeros(21 * max(len(m.tri), 1)), np.float32)
         self._buf("react_v", np.zeros(4 * max(n, 1)), np.float32)
@@ -274,9 +309,9 @@ class SolidCore:
         self.n_ride = self.n_rpt = 0
         self.n_cmesh_pts = 0
         self.grid: dict[str, Any] | None = None
-        for k in ("co_vi", "co_vw", "co_ptr", "co_list", "co_inv", "co_r", "co_z", "co_c"):
+        for k in ("co_vi", "co_vw", "co_ptr", "co_list", "co_inv", "co_r", "co_z", "co_c", "co_ap", "st_of", "st_v", "st_h", "st_inv"):
             self._buf(k, np.zeros(4), np.float32)
-        self.n_coarse = 0
+        self.n_coarse = self.n_stitch = 0
         self.info = buffer(self.dev, 12 * 128)
 
     def _metal(self) -> np.ndarray:
@@ -304,9 +339,13 @@ class SolidCore:
         if not k:
             return
         Kernels.get(self.rp, "solid.slang", COARSE_ENTRIES)
-        for name, size in (("co_inv", 9 * k * k), ("co_c", 9 * k * k), ("co_r", 3 * k), ("co_z", 3 * k)):
+        for name, size in (("co_inv", 9 * k * k), ("co_c", 9 * k * k), ("co_r", 3 * k), ("co_z", 3 * k), ("co_ap", 3 * self.m.n * self._coarse_columns())):
             self._buf(name, np.zeros(size), np.float32)
         self._coarse_lists(ids, w)
+        of, sets = stitched(self.m)
+        self.n_stitch = len(sets)
+        for name, a, t in (("st_of", of, np.int32), ("st_v", sets, np.int32), ("st_h", np.zeros(9 * sets.size), np.float32), ("st_inv", np.zeros(9 * STITCH * sets.size), np.float32)):
+            self._buf(name, a, t)
 
     def _coarse_lists(self, ids: np.ndarray, w: np.ndarray) -> None:
         k = self.n_coarse
@@ -349,9 +388,8 @@ class SolidCore:
         """How far the last solve ended from solved: what a vertex would still move (mass-weighted, metres r.m.s.)."""
         return float(fetch(self.dev, self.b["scal"]).view(np.float32)[12])
 
-    def _knocked(self, h: float) -> bool:
+    def _knocked(self, r: np.ndarray, h: float) -> bool:
         """Has a loose piece just been thrown off the way it was going (solid.slang RB_CX, RB_C)?"""
-        r = fetch(self.dev, self.b["rb"]).view(np.float32).reshape(-1, 128)[: self.n_ride]
         off = r[:, 21:24] - r[:, 14:17]
         turn = np.abs(np.sum(r[:, 24:28] * r[:, 17:21], axis=1))
         spin = 2.0 * np.arccos(np.clip(turn, 0.0, 1.0))
@@ -362,9 +400,20 @@ class SolidCore:
         d = np.diag(C).copy()
         d = np.where(d > 0, d, d.max(initial=0.0) or 1.0)  # a node with nothing free to move: its push is 0
         s = 1.0 / np.sqrt(d)
-        e, V = np.linalg.eigh(C * s[:, None] * s)
-        self.b["co_inv"].copy_from_numpy(((V * s[:, None]) / np.maximum(e, 1e-5) @ (V * s[:, None]).T).astype(np.float32).ravel())
+        C = C * s[:, None] * s
+        C[np.diag_indices_from(C)] += 1e-5  # areas that hang on nothing
+        try:
+            np.linalg.cholesky(C)
+            inv = np.linalg.inv(C)
+        except np.linalg.LinAlgError:  # rounding left it bent the wrong way somewhere: as it is, it would push cloth uphill
+            e, V = np.linalg.eigh(C)
+            inv = V / np.maximum(e, 1e-5) @ V.T
+        self.b["co_inv"].copy_from_numpy((inv * s[:, None] * s).astype(np.float32).ravel())
         self._coarse_h, self._coarse_age = h, 0.0
+
+    def _coarse_columns(self) -> int:
+        """How many columns of the coarse matrix are worked out in one go."""
+        return max(1, min(3 * self.n_coarse, COARSE_ROWS // max(self.m.n, 1)))
 
     def _coarse_matrix(self, h: float) -> None:
         """P^T A P with the Hessian the last Newton step left behind."""
@@ -372,10 +421,10 @@ class SolidCore:
         rec = self._recs.get(key)
         if rec is None:
             rec = self.rp.record()
-            for c in range(3 * k):
-                rec.dispatch(self.k["nt_co_probe"], n, self._push(h, 0, 0, n, c))
-                rec.dispatch(self.k["nt_matvec"], n, self._push(h, 0, 0, n))
-                rec.dispatch(self.k["nt_co_sum"], 64 * k, self._push(h, 0, 0, k, c))
+            for c in range(0, 3 * k, some := self._coarse_columns()):
+                some = min(some, 3 * k - c)
+                rec.dispatch(self.k["nt_co_rows"], n * some, self._push(h, 0, c, n, some))
+                rec.dispatch(self.k["nt_co_many"], 64 * k * some, self._push(h, 0, c, n, some))
             rec.end()
             self._recs[key] = rec
         rec.submit()
@@ -429,6 +478,20 @@ class SolidCore:
         b = self.b
         dummy = b["stat"].device_address
         vals = []
+        g = self.grid
+        plain = {
+            "n": m.n, "n_tri": len(m.tri), "n_edge": len(self.edges), "n_shape": len(self.shapes),
+            "n_cmesh": self.n_cmesh, "self_contact": int(self.smesh is not None),
+            "gdx": g["dims"][0] if g else 0, "gdy": g["dims"][1] if g else 0, "gdz": g["dims"][2] if g else 0,
+            "n_part": self.n_part, "carry": int(self.carry), "lists": self.lists, "n_ride": self.n_ride, "planes": int(self.planes), "n_rpt": self.n_rpt, "n_coarse": self.n_coarse, "n_stitch": self.n_stitch, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
+            "ox": g["origin"][0] if g else 0.0, "oy": g["origin"][1] if g else 0.0,
+            "oz": g["origin"][2] if g else 0.0, "grid_dx": g["dx"] if g else 0.0, "radius": m.radius,
+            "query": self.query, "contact_k": self.contact_k, "contact_kd": self.contact_kd, "mu": m.mu,
+            "eps_u": self.eps_u, "gamma": self.gamma, "grid_drag": self.grid_drag if g else 0.0,
+            "avbd_beta": self.avbd_beta, "avbd_alpha": self.avbd_alpha,
+            "avbd_gamma": self.avbd_gamma, "rho_max": self.rho_max, "fx_scale": FX_SCALE, "gx_scale": GX_SCALE,
+            "rest_min": self.rest_min, "cmesh_mu": self.cmesh_mu, "cmesh_glides": int(self.cmesh_glides), "cmesh_fast": self.cmesh_fast, "done": self._done(), "rest_flat": float(self.rest_flat),
+        }
         for name, t in FIELDS:
             if t == "p":
                 if name == "smesh":
@@ -440,20 +503,7 @@ class SolidCore:
                 else:
                     vals.append(b[name].device_address)
                 continue
-            g = self.grid
-            vals.append({
-                "n": m.n, "n_tri": len(m.tri), "n_edge": len(self.edges), "n_shape": len(self.shapes),
-                "n_cmesh": self.n_cmesh, "self_contact": int(self.smesh is not None),
-                "gdx": g["dims"][0] if g else 0, "gdy": g["dims"][1] if g else 0, "gdz": g["dims"][2] if g else 0,
-                "n_part": self.n_part, "carry": int(self.carry), "lists": self.lists, "n_ride": self.n_ride, "planes": int(self.planes), "n_rpt": self.n_rpt, "n_coarse": self.n_coarse, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
-                "ox": g["origin"][0] if g else 0.0, "oy": g["origin"][1] if g else 0.0,
-                "oz": g["origin"][2] if g else 0.0, "grid_dx": g["dx"] if g else 0.0, "radius": m.radius,
-                "query": self.query, "contact_k": self.contact_k, "contact_kd": self.contact_kd, "mu": m.mu,
-                "eps_u": self.eps_u, "gamma": self.gamma, "grid_drag": self.grid_drag if g else 0.0,
-                "avbd_beta": self.avbd_beta, "avbd_alpha": self.avbd_alpha,
-                "avbd_gamma": self.avbd_gamma, "rho_max": self.rho_max, "fx_scale": FX_SCALE, "gx_scale": GX_SCALE,
-                "rest_min": self.rest_min, "cmesh_mu": self.cmesh_mu, "cmesh_glides": int(self.cmesh_glides), "cmesh_fast": self.cmesh_fast, "rest_flat": float(self.rest_flat),
-            }[name])
+            vals.append(plain[name])
         raw = struct.pack(_FMT, *vals)
         self.info.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
 
@@ -536,6 +586,7 @@ class SolidCore:
         x = self.positions()
         self.set_kinematic(x, x)
         self.b["mass"].copy_from_numpy(np.where(points, 0.0, self.m.mass).astype(np.float32))
+        self.asleep, self._dirty = points.copy(), True  # (_done)
         self.write_state(None, v)
         self.coarse_again()
 
@@ -679,12 +730,13 @@ class SolidCore:
 
     def after_restore(self) -> None:
         """Write the checkpoint's buffers back (a new buffer where the size changed) and rebuild what points at them."""
-        level = self.n_coarse, self._coarse_h, self._coarse_age
+        level = self.n_coarse, self.n_stitch, self._coarse_h, self._coarse_age
         if self.tears:  # the model's triangles are the checkpoint's now
             self._topology()
-        self.n_coarse, self._coarse_h, self._coarse_age = level  # its nodes and matrix are among the buffers below
+        self.n_coarse, self.n_stitch, self._coarse_h, self._coarse_age = level  # its nodes and matrix are among the buffers below
         if self.n_coarse:
             Kernels.get(self.rp, "solid.slang", COARSE_ENTRIES)
+            self._buf("co_ap", np.zeros(3 * self.m.n * self._coarse_columns()), np.float32)
         if self.n_ride:
             Kernels.get(self.rp, "solid.slang", RIDE_ENTRIES)
         index = list(getattr(self, "ckpt_index", []))
@@ -709,6 +761,7 @@ class SolidCore:
         for r in self._recs.values():
             r.free()
         self._recs.clear()
+        self._sizes.clear()
 
     @property
     def planes(self) -> bool:
@@ -830,26 +883,53 @@ class SolidCore:
         if self.n_ride and len(self.shapes):
             rec.dispatch(self.k["nt_ride_shapes"], len(self.shapes), self._push(h, s, 0, len(self.shapes), it))
 
+    def _done(self) -> float:
+        """``near`` as the bound on h^2 r.z the shader checks. r.z is about the error's energy, and no less than its mass part, m e^2 / h^2.
+        Counted with a light vertex's mass, or thin cloth in a pile of heavy would stop far off."""
+        free = self.m.mass[(self.m.mass > 0) & ~self.asleep] if len(self.asleep) == self.m.n else self.m.mass[self.m.mass > 0]
+        return float(self.near**2 * len(free) * np.percentile(free, 10)) if len(free) else 0.0
+
+    def _go(self, k, threads: int) -> int:
+        """The row of ``go`` that holds this dispatch's group counts."""
+        groups = max(1, -(-int(threads) // k.group[0]))
+        size = min(groups, MAX_GROUPS_X), -(-groups // MAX_GROUPS_X)
+        row = self._sizes.setdefault(size, len(self._sizes))
+        if row >= GO:
+            raise ValueError("too many sizes of dispatch in a Newton step")
+        return row
+
     def _record_newton(self, rec, h: float, s: int, n: int) -> None:
-        """One Gauss-Newton step: gradient + block preconditioner, ``cg_iterations`` of PCG, truncated update."""
+        """One Gauss-Newton step: gradient + block preconditioner, at most ``cg_iterations`` of PCG, truncated update. Rounds and trials that are no
+        longer needed cost next to nothing: the shader sets their dispatches to no groups (``go``)."""
         k = self.k
         nb, nr = self.n_ride, self.n_rpt  # rigid pieces in the same solve, and the points on them
 
-        def ride(name, threads, count, it=0, omega=1.0):
+        def do(name, threads, count, it=0, omega=1.0, barrier=True, part=None):
+            """``part``: 0 = in a round of the linear solve, 1 = in a trial of the line search."""
+            push = self._push(h, s, 0, count, it, omega)
+            if part is None:
+                rec.dispatch(k[name], threads, push, barrier=barrier)
+            else:
+                rec.dispatch_indirect(k[name], self.b["go"], 12 * (GO * part + self._go(k[name], threads)), push, barrier=barrier)
+
+        def ride(name, threads, count, it=0, omega=1.0, part=None):
             if nb:
-                rec.dispatch(k[name], threads, self._push(h, s, 0, count, it, omega))
+                do(name, threads, count, it, omega, part=part)
 
         self._record_ride_shapes(rec, h, s, 0)
         rec.dispatch(k["nt_grad"], n, self._push(h, s, 0, n))
         if len(self.m.tri):
             rec.dispatch(k["nt_tri"], len(self.m.tri), self._push(h, s, 0, len(self.m.tri)))
         nc = self.n_coarse
+        if nc and self.n_stitch:
+            do("nt_stitch", self.n_stitch, self.n_stitch)
 
         def coarse(it):
             if nc:
-                rec.dispatch(k["nt_co_sum"], 64 * nc, self._push(h, s, 0, nc, -1))
-                rec.dispatch(k["nt_co_solve"], 3 * nc, self._push(h, s, 0, 3 * nc))
-                rec.dispatch(k["nt_co_add"], n, self._push(h, s, 0, n, it))
+                part = 0 if it else None
+                do("nt_co_sum", 64 * nc, nc, part=part)
+                do("nt_co_solve", 3 * nc, 3 * nc, part=part)
+                do("nt_co_add", n, n, it, part=part)
 
         coarse(0)
         ride("nt_ride_points", nr, nr)
@@ -857,30 +937,36 @@ class SolidCore:
         ride("nt_ride_spread", nr, nr)
         rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 0))
         for _ in range(self.cg_iterations):
-            rec.dispatch(k["nt_matvec"], n, self._push(h, s, 0, n))
-            ride("nt_ride_points", nr, nr, 1)
-            ride("nt_ride_matvec", 64 * nb, nb)
-            rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 1))
-            rec.dispatch(k["nt_update"], n, self._push(h, s, 0, n), barrier=not nb)
-            ride("nt_ride_update", nb, nb)
+            do("nt_matvec", n, n, part=0)
+            ride("nt_ride_points", nr, nr, 1, part=0)
+            ride("nt_ride_matvec", 64 * nb, nb, part=0)
+            do("nt_sum", 1, n, 1, part=0)
+            do("nt_update", n, n, barrier=not nb, part=0)
+            ride("nt_ride_update", nb, nb, part=0)
             coarse(1)
-            rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 2))
-            rec.dispatch(k["nt_dir"], n, self._push(h, s, 0, n), barrier=not nb)
-            ride("nt_ride_update", nb, nb, 1)
-            ride("nt_ride_spread", nr, nr)
+            do("nt_sum", 1, n, 2, part=0)
+            do("nt_dir", n, n, barrier=not nb, part=0)
+            ride("nt_ride_update", nb, nb, 1, part=0)
+            ride("nt_ride_spread", nr, nr, part=0)
         if nc or nb:
             rec.dispatch(k["nt_left"], n, self._push(h, s, 0, n))
             rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 5))
         # backtracking line search on the incremental potential (first trial that does not raise it; 0 = stay)
         rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 3))
         for j, a in enumerate(self.LINE_SEARCH):
-            rec.dispatch(k["nt_trial"], n, self._push(h, s, 0, n, j, a))
-            ride("nt_ride_move", 64 * nb, nb, j, a)
-            ride("nt_ride_place", nr, nr, j)
-            self._record_ride_shapes(rec, h, s, 1)
-            rec.dispatch(k["nt_energy"], n, self._push(h, s, 0, n, 1), barrier=not nb)
-            ride("nt_ride_energy", 64 * nb, nb)
-            rec.dispatch(k["nt_sum"], 1, self._push(h, s, 0, n, 4))
+            do("nt_trial", n, n, j, a, part=1)
+            ride("nt_ride_move", 64 * nb, nb, j, a, part=1)
+            ride("nt_ride_place", nr, nr, j, part=1)
+            if nb and len(self.shapes):
+                do("nt_ride_shapes", len(self.shapes), len(self.shapes), 1, part=1)
+            do("nt_energy", n, n, 1, barrier=not nb, part=1)
+            ride("nt_ride_energy", 64 * nb, nb, part=1)
+            do("nt_sum", 1, n, 4, part=1)
+        full = np.zeros((3 * GO, 3), np.uint32)
+        full[:, 2] = 1
+        for size, row in self._sizes.items():
+            full[2 * GO + row, :2] = size
+        self.b["go"].copy_from_numpy(full.ravel())
 
     def _longer_lists(self) -> None:
         """What a full list leaves out is only held back by its bounds, with no push: pressed on, it creeps closer until rounding
@@ -933,12 +1019,12 @@ class SolidCore:
         if knocks:
             # a piece that takes a knock (a ring landing, a prong hitting its buckle) needs more Newton steps in that substep:
             # stopped early, it is thrown off sideways with the cloth that holds it
-            last = np.inf
+            was = None
             for _ in range(self.KNOCK_ROUNDS):
-                left = self._left()
-                if left <= self.KNOCK_LEFT or left > 0.98 * last or not self._knocked(h):  # (solved, no longer getting there, no knock)
-                    break
-                last = left
+                now = fetch(self.dev, self.b["rb"]).view(np.float32).reshape(-1, 128)[: self.n_ride].copy()
+                if not self._knocked(now, h) or (was is not None and np.abs(now[:, 21:28] - was[:, 21:28]).max() < self.KNOCK_LEFT):
+                    break  # (no knock, or the last steps didn't move the pieces any more)
+                was = now
                 self._recording(1, h, "more")[0].submit()
             self._recording(1, h, "close")[0].submit()
         self._coarse_age += dt

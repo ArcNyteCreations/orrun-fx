@@ -11,6 +11,7 @@
 // coupling impulses). Rigid pieces: host side, orrunfx/solid/rigid.py. Every kernel reaches the model through one pointer
 // (push constants hold scalars and addresses only, so a recorded frame replays with simkit.vkreplay).
 import bvh;
+import grid;
 import scatter;
 import bricks;
 
@@ -127,7 +128,13 @@ struct Solid
     float* co_inv;     // the inverse of the coarse matrix, 3 rows and columns per node
     float* co_r;       // 3 per node
     float* co_z;
-    float* co_c;       // the coarse matrix, column by column (nt_co_sum iter >= 0)
+    float* co_c;       // the coarse matrix, column by column (nt_co_many)
+    float* co_ap;      // A P for some of its columns (nt_co_rows)
+    int* st_of;        // which stitched-together set a vertex is in, STITCH * set + place, or -1
+    int* st_v;         // the vertices of each set (-1: none)
+    float* st_h;       // each one's own 3x3 block (nt_grad)
+    float* st_inv;     // the inverse of the set's whole block
+    uint* go;          // group counts of the dispatches a round (GO rows of 3) and a trial (GO rows) takes, 0 once they are done; then the full counts
     int n;             // vertices
     int n_tri;
     int n_edge;
@@ -144,6 +151,7 @@ struct Solid
     int planes;        // 1 = what is near is kept apart by planes, so it may slide (free_way); 0 = by OGC's ball
     int n_rpt;         // their riders, sorted by piece
     int n_coarse;      // nodes of the coarse level (0: none)
+    int n_stitch;      // sets of stitched vertices solved together (0: none)
     float gx;          // gravity
     float gy;
     float gz;
@@ -170,6 +178,7 @@ struct Solid
     float cmesh_mu;    // friction against the collider mesh
     int cmesh_glides;  // 1 = its points move on with every substep (sd_body_on)
     float cmesh_fast;  // the fastest any point of the collider mesh moves [m/s]
+    float done;        // [kg m2] the rounds end once h^2 r.z is under this: the solve is off by less than sqrt(done / mass) metres r.m.s.
     float rest_flat;   // 1 = `rest` is the flat cut: what lies closer in it than it may come is no contact (rest_joined)
 };
 
@@ -2134,7 +2143,9 @@ void sd_react(uint3 tid: SV_DispatchThreadID)
 // products are built from the same Jacobians), block-Jacobi preconditioner = each vertex's VBD block, OGC
 // truncation of every vertex's step. Sums are per-group trees then one fixed-order pass: bit-identical reruns.
 
-float3 pv(Solid* s, int i) { return ld(s.np, i); }
+static int co_col = -1;  // >= 0: not the search direction but this column of the coarse level's P (nt_co_rows)
+float3 co_column(Solid* s, int v);
+float3 pv(Solid* s, int i) { return co_col < 0 ? ld(s.np, i) : co_column(s, i); }
 
 // (A p) for vertex v, the elastic and contact parts (inertia, drag, pins and colliders are diagonal: in Ap_diag)
 float3 Ap_elastic(Solid* s, int v)
@@ -2503,6 +2514,8 @@ void nt_grad(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid: 
             for (int a = 0; a < 3; a++)
                 for (int b = 0; b < 3; b++) s.body_h[9 * v + 3 * a + b] = g_hd[a][b];
             float det = determinant(H);
+            if (s.n_stitch > 0 && s.st_of[v] >= 0)
+                for (int a = 0; a < 3; a++) st(s.st_h + 9 * s.st_of[v], a, H[a]);
             Mi = held(s, v) ? H : (abs(det) > 1e-30 ? inverse3(H, det) : eye3(0.0));  // held: its piece takes H
         }
         else if (s.n_ride > 0)  // cloth held in the world still carries the piece that lies on it
@@ -2524,6 +2537,14 @@ void nt_grad(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid: 
     reduce_store(s, gi, gid.x, val);
 }
 
+static const int GO = 24;  // (SolidCore._go)
+
+// set 0: what a round of the linear solve dispatches, 1: a trial of the line search. on: at full size, or not at all
+void go(Solid* s, int set, bool on)
+{
+    for (int i = 0; i < 3 * GO; i++) s.go[3 * GO * set + i] = on ? s.go[6 * GO + i] : 0;
+}
+
 // one thread: the fixed-order sum of the partials, then the scalar step (op in pc.iter)
 [shader("compute")][numthreads(1, 1, 1)]
 void nt_sum(uint3 tid: SV_DispatchThreadID)
@@ -2532,9 +2553,14 @@ void nt_sum(uint3 tid: SV_DispatchThreadID)
     int groups = (s.n + 63) / 64;
     float t = 0.0;
     for (int g = 0; g < groups; g++) t += s.partial[g];
-    for (int b = 0; b < s.n_ride; b++) t += s.rb[RB * b + RB_DOT];
     int op = pc.iter;
-    if (op == 0) { s.scal[0] = t; s.scal[5] = t; s.scal[4] = 0.0; s.scal[10] = 0.0; }       // r.z at the start, CG running
+    if (op != 5) for (int b = 0; b < s.n_ride; b++) t += s.rb[RB * b + RB_DOT];  // (nt_left looks at the cloth alone)
+    if (op == 0)                                                            // r.z at the start, CG running
+    {
+        s.scal[0] = t; s.scal[5] = t; s.scal[10] = 0.0;
+        s.scal[4] = t * pc.h * pc.h < s.done ? 1.0 : 0.0;
+        go(s, 0, s.scal[4] < 0.5);
+    }
     else if (op == 1)                                                       // alpha = rz / pAp, Steihaug stop
     {
         s.scal[3] = t;
@@ -2552,7 +2578,8 @@ void nt_sum(uint3 tid: SV_DispatchThreadID)
         }
         else
         {
-            if (stop) s.scal[4] = 1.0;
+            if (stop) { s.scal[4] = 1.0; go(s, 0, false); }
+            s.scal[13] = s.scal[13] + (stop ? 0.0 : 1.0);                   // rounds taken so far
             s.scal[1] = stop ? 0.0 : s.scal[0] / t;
         }
     }
@@ -2561,15 +2588,27 @@ void nt_sum(uint3 tid: SV_DispatchThreadID)
         float rz = s.scal[0];
         s.scal[2] = (rz > 1e-30 && s.scal[4] < 0.5) ? t / rz : 0.0;        // beta
         if (s.scal[4] < 0.5) { s.scal[0] = t; s.scal[6] = t; }
-        if (s.scal[4] > 0.5 && s.scal[4] < 0.9) s.scal[4] = 1.0;           // the one gradient step is taken
+        if (s.scal[4] > 0.5 || t * pc.h * pc.h < s.done) { s.scal[4] = 1.0; go(s, 0, false); }  // near enough, or the one gradient step is taken
     }
-    else if (op == 3) { s.scal[7] = 0.0; s.scal[9] = 0.0; }                // line search starts
+    else if (op == 3) { s.scal[7] = 0.0; s.scal[9] = 0.0; go(s, 1, true); }                // line search starts
     else if (op == 5) s.scal[12] = sqrt(max(t, 0.0) / float(max(s.n, 1)));  // what the rounds left (nt_left), in metres
     else if (op == 4)                                                       // a trial: accept the first that decreases
     {
         s.scal[8] = t;
-        if (s.scal[9] < 0.5 && t <= 0.0) s.scal[9] = 1.0;
+        if (s.scal[9] < 0.5 && t <= 0.0) { s.scal[9] = 1.0; go(s, 1, false); }
     }
+}
+
+// row v of A times p, where nothing rides; q: p at v
+float3 Ap_row(Solid* s, int v, float3 q)
+{
+    float h = pc.h;
+    float m = s.mass[v];
+    float diag = m / (h * h) + s.drag[v] / h + (s.grid_dx > 0.0 ? s.grid_drag * m / h : 0.0);
+    float3 a = diag * q + Ap_elastic(s, v);
+    // pins and colliders act on this vertex alone: their 3x3 blocks, the same ones accum() builds
+    float* hb = s.body_h + 9 * v;
+    return a + float3(dot(float3(hb[0], hb[1], hb[2]), q), dot(float3(hb[3], hb[4], hb[5]), q), dot(float3(hb[6], hb[7], hb[8]), q));
 }
 
 // Ap and partial p.Ap
@@ -2585,13 +2624,7 @@ void nt_matvec(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid
         float3 a = float3(0.0);
         if (is_free(s, v))
         {
-            float h = pc.h;
-            float m = s.mass[v];
-            float diag = m / (h * h) + s.drag[v] / h + (s.grid_dx > 0.0 ? s.grid_drag * m / h : 0.0);
-            a = diag * q + Ap_elastic(s, v);
-            // pins and colliders act on this vertex alone: their 3x3 blocks, the same ones accum() builds
-            float* hb = s.body_h + 9 * v;
-            a += float3(dot(float3(hb[0], hb[1], hb[2]), q), dot(float3(hb[3], hb[4], hb[5]), q), dot(float3(hb[6], hb[7], hb[8]), q));
+            a = Ap_row(s, v, q);
             for (int k = 0; k < (s.n_ride > 0 ? 2 : 0); k++)  // but a ridden piece moves too
             {
                 int piece = int(s.touch[TOUCH * v + TOUCH_ONE * k]) - 1;
@@ -2663,7 +2696,7 @@ bool co_on(Solid* s, int v) { return is_free(s, v) && s.pin_of[v] < 0 && !held(s
 
 groupshared float3 g_co[64];
 
-// one group per node: P^T r into co_r (iter -1), or P^T A p into column iter of the coarse matrix
+// one group per node: P^T r into co_r
 [shader("compute")][numthreads(64, 1, 1)]
 void nt_co_sum(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
 {
@@ -2674,7 +2707,7 @@ void nt_co_sum(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
         for (int j = s.co_ptr[k] + int(gi); j < s.co_ptr[k + 1]; j += 64)
         {
             int e = s.co_list[j], v = e >> 2;
-            if (co_on(s, v)) t += s.co_vw[e] * ld(pc.iter < 0 ? s.nr : s.nap, v);
+            if (co_on(s, v)) t += s.co_vw[e] * ld(s.nr, v);
         }
     g_co[gi] = t;
     GroupMemoryBarrierWithGroupSync();
@@ -2683,7 +2716,7 @@ void nt_co_sum(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
         if (gi < w) g_co[gi] += g_co[gi + w];
         GroupMemoryBarrierWithGroupSync();
     }
-    if (gi == 0 && k < pc.count) st(pc.iter < 0 ? s.co_r : s.co_c + 3 * s.n_coarse * pc.iter, k, g_co[0]);
+    if (gi == 0 && k < pc.count) st(s.co_r, k, g_co[0]);
 }
 
 [shader("compute")][numthreads(64, 1, 1)]
@@ -2698,6 +2731,96 @@ void nt_co_solve(uint3 tid: SV_DispatchThreadID)
     s.co_z[i] = t;
 }
 
+// Stitched points. A stitch is far stiffer than the cloth: with a 3x3 block for each point alone, moving one asks for the other to
+// follow in the next round, and the seams alone took twice the rounds. So points that are stitched together (up to four, where seams
+// meet) are solved together, by the inverse of their whole block. Nothing but the stitches ties them here; a preconditioner only.
+static const int STITCH = 4;  // (core.STITCH)
+
+bool st_on(Solid* s, int v) { return v >= 0 && is_free(s, v) && !held(s, v); }
+
+[shader("compute")][numthreads(16, 1, 1)]
+void nt_stitch(uint3 tid: SV_DispatchThreadID)
+{
+    int g = int(tid.x);
+    if (g >= pc.count) return;
+    Solid* s = pc.s;
+    static const int N = 3 * STITCH;
+    float A[N][N];
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) A[i][j] = i == j ? 1.0 : 0.0;
+    for (int i = 0; i < STITCH; i++)
+    {
+        int v = s.st_v[STITCH * g + i];
+        if (!st_on(s, v)) continue;
+        for (int a = 0; a < 3; a++)
+            for (int b = 0; b < 3; b++) A[3 * i + a][3 * i + b] = s.st_h[9 * (STITCH * g + i) + 3 * a + b];
+        for (int k = s.vadj_ptr[v]; k < s.vadj_ptr[v + 1]; k++)
+        {
+            if ((s.vadj_kind[k] >> 2) != K_SPRING || (s.vadj_kind[k] & 3) != 0) continue;  // each once, from its first end
+            int e = s.vadj[k], w = s.spring[2 * e + 1], o = s.st_of[w];
+            if (o < 0 || o / STITCH != g || !st_on(s, w)) continue;
+            float* sp = s.spring_p + 4 * e;
+            float3 d = ld(s.x, v) - ld(s.x, w);
+            float L = max(length(d), 1e-9);
+            float3 u = d / L;
+            float stiff = sp[3] > 0.5 ? s.spring_d[2 * e + 1] : sp[1];
+            float fn = stiff * (L - sp[0]) + (sp[3] > 0.5 ? s.spring_d[2 * e] : 0.0);
+            float3x3 K = (stiff + sp[2] / pc.h) * outer(u, u) + max(fn, 0.0) / L * (eye3(1.0) - outer(u, u));
+            for (int a = 0; a < 3; a++)
+                for (int b = 0; b < 3; b++)
+                {
+                    A[3 * i + a][3 * (o % STITCH) + b] -= K[a][b];
+                    A[3 * (o % STITCH) + b][3 * i + a] -= K[a][b];
+                }
+        }
+    }
+    // the inverse by Gauss-Jordan in place: fine without swapping rows while it is positive, and else each point stands alone
+    bool good = true;
+    for (int k = 0; k < N && good; k++)
+    {
+        float piv = A[k][k];
+        good = piv > 1e-20;
+        if (!good) break;
+        A[k][k] = 1.0;
+        for (int j = 0; j < N; j++) A[k][j] /= piv;
+        for (int i = 0; i < N; i++)
+        {
+            if (i == k) continue;
+            float f = A[i][k];
+            A[i][k] = 0.0;
+            for (int j = 0; j < N; j++) A[i][j] -= f * A[k][j];
+        }
+    }
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++)
+        {
+            float a = 0.5 * (A[i][j] + A[j][i]);
+            if (!good)
+            {
+                int v = s.st_v[STITCH * g + i / 3];
+                a = i / 3 == j / 3 && v >= 0 ? s.minv[9 * v + 3 * (i % 3) + j % 3] : 0.0;
+            }
+            s.st_inv[N * N * g + N * i + j] = a;
+        }
+}
+
+// M^-1 r at v
+float3 st_solve(Solid* s, int v)
+{
+    int o = s.n_stitch > 0 ? s.st_of[v] : -1;
+    if (o < 0 || !st_on(s, v)) return ld(s.nz, v);
+    int g = o / STITCH, i = o % STITCH;
+    float3 z = 0.0;
+    for (int j = 0; j < STITCH; j++)
+    {
+        int w = s.st_v[STITCH * g + j];
+        if (!st_on(s, w)) continue;
+        float3 r = ld(s.nr, w);
+        for (int a = 0; a < 3; a++) z[a] += dot(ld(s.st_inv + 3 * STITCH * (3 * STITCH * g + 3 * i + a), j), r);
+    }
+    return z;
+}
+
 // z += P co_z and the partial r.z again. iter 0: at the start, where p = z; 1: in the loop
 [shader("compute")][numthreads(64, 1, 1)]
 void nt_co_add(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
@@ -2707,7 +2830,7 @@ void nt_co_add(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid
     float val = 0.0;
     if (v < pc.count)
     {
-        float3 z = ld(s.nz, v);
+        float3 z = st_solve(s, v);
         if (co_on(s, v))
             for (int q = 0; q < 4; q++)
                 if (s.co_vi[4 * v + q] >= 0) z += s.co_vw[4 * v + q] * ld(s.co_z, s.co_vi[4 * v + q]);
@@ -2718,18 +2841,50 @@ void nt_co_add(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid
     reduce_store(s, gi, gid.x, val);
 }
 
-// p = column iter of P
-[shader("compute")][numthreads(64, 1, 1)]
-void nt_co_probe(uint3 tid: SV_DispatchThreadID)
+// The coarse matrix C = P^T A P, many columns in one go: they need nothing from each other, and a card works through a hundred
+// thousand rows as fast as through a few thousand. ``off``: the first column, ``iter``: how many.
+float3 co_column(Solid* s, int v)
 {
-    int v = int(tid.x);
-    if (v >= pc.count) return;
-    Solid* s = pc.s;
     float3 p = 0.0;
     if (co_on(s, v))
         for (int q = 0; q < 4; q++)
-            if (s.co_vi[4 * v + q] == pc.iter / 3) p[pc.iter % 3] = s.co_vw[4 * v + q];
-    st(s.np, v, p);
+            if (s.co_vi[4 * v + q] == co_col / 3) p[co_col % 3] = s.co_vw[4 * v + q];
+    return p;
+}
+
+// A P: thread = vertex + count * column. The pieces that ride along stand still here
+[shader("compute")][numthreads(64, 1, 1)]
+void nt_co_rows(uint3 gid: SV_GroupID, uint gi: SV_GroupIndex)
+{
+    uint i = group_flat(gid) * 64 + gi;
+    if (i >= uint(pc.count) * uint(pc.iter)) return;
+    Solid* s = pc.s;
+    int v = int(i % uint(pc.count));
+    co_col = pc.off + int(i / uint(pc.count));
+    st(s.co_ap, int(i), co_on(s, v) ? Ap_row(s, v, co_column(s, v)) : float3(0.0));
+}
+
+// P^T (A P): one group per node and column. count: vertices
+[shader("compute")][numthreads(64, 1, 1)]
+void nt_co_many(uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
+{
+    Solid* s = pc.s;
+    int g = int(group_flat(gid)), k = g % s.n_coarse, c = g / s.n_coarse;
+    float3 t = 0.0;
+    if (c < pc.iter)
+        for (int j = s.co_ptr[k] + int(gi); j < s.co_ptr[k + 1]; j += 64)
+        {
+            int e = s.co_list[j];
+            t += s.co_vw[e] * ld(s.co_ap, c * pc.count + (e >> 2));
+        }
+    g_co[gi] = t;
+    GroupMemoryBarrierWithGroupSync();
+    for (uint w = 32; w > 0; w >>= 1)
+    {
+        if (gi < w) g_co[gi] += g_co[gi + w];
+        GroupMemoryBarrierWithGroupSync();
+    }
+    if (gi == 0 && c < pc.iter) st(s.co_c + 3 * s.n_coarse * (pc.off + c), k, g_co[0]);
 }
 
 // line search trial: x = x0 + alpha dx (alpha in pc.omega), each vertex truncated to its OGC bound, unless an

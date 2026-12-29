@@ -31,6 +31,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from . import awake
+
 _VP = C.c_void_p
 _U32 = C.c_uint32
 _U64 = C.c_uint64
@@ -112,6 +114,10 @@ def _ok(what, code):
         raise VulkanError(what, code)
 
 
+class _Ids(C.Structure):  # VkPhysicalDeviceIDProperties
+    _fields_ = [("s_type", _U32), ("next", _VP), ("device", C.c_uint8 * 16), ("driver", C.c_uint8 * 16), ("luid", C.c_uint8 * 8), ("nodes", _U32), ("luid_valid", _U32)]
+
+
 class _Api:
     """The Vulkan entry points we use, loaded for one SlangPy device."""
 
@@ -131,6 +137,10 @@ class _Api:
                 raise RuntimeError(f"Vulkan entry point {name.decode()} missing")
             return _FUNC(res, *args)(addr)
 
+        who = _Ids(1000071004)  # VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_ID_PROPERTIES, behind a VkPhysicalDeviceProperties2
+        props = (_U64 * 256)(1000059001, C.addressof(who))
+        gi(b"vkGetPhysicalDeviceProperties2", None, _VP, _VP)(self.phys, props)
+        self.uuid = bytes(who.device)
         qfp = gi(b"vkGetPhysicalDeviceQueueFamilyProperties", None, _VP, C.POINTER(_U32), _VP)
         n = _U32()
         qfp(self.phys, C.byref(n), None)
@@ -301,6 +311,7 @@ class Replay:
         self.modules: dict[str, dict[str, Kernel]] = {}  # prims.Kernels: a shader file's kernels by entry point
         self._recordings: list[Recording] = []
         self.timestamp_ns = 1e9 / float(device.info.timestamp_frequency)
+        self.card = str(device.info.adapter_name), self.api.uuid
 
     def kernel(self, program, entry: str | None = None) -> Kernel:
         """``program``: a linked spy.ShaderProgram, or a module (``entry`` then names the entry point)."""
@@ -460,6 +471,7 @@ class Recording:
         _ok("vkQueueSubmit", a.QueueSubmit(a.queue, 1, C.byref(_SubmitI(4, None, 0, None, None, 1, cbs, 0, None)),
                                           self.fence.value))
         self.in_flight = True
+        awake.begun(self.rp.card)
         if wait:
             self.wait()
 
@@ -467,7 +479,10 @@ class Recording:
         if not self.in_flight:
             return
         a = self.api
-        _ok("vkWaitForFences", a.WaitForFences(a.dev, 1, C.byref(self.fence), 1, 2**63 - 1))
+        try:
+            _ok("vkWaitForFences", a.WaitForFences(a.dev, 1, C.byref(self.fence), 1, 2**63 - 1))
+        finally:
+            awake.over(self.rp.card)
         _ok("vkResetFences", a.ResetFences(a.dev, 1, C.byref(self.fence)))
         self.in_flight = False
 
