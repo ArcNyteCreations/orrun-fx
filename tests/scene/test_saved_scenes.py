@@ -283,3 +283,35 @@ def test_files_of_the_persons_own_say_their_format(tmp_path, monkeypatch):
     f.write_text(json.dumps({**json.loads(f.read_text()), "scene_format": F.FORMAT_VERSION + 1}))
     with pytest.raises(CommandError):
         e.apply_setting_preset("mine", "box")
+
+
+def test_presets_outfits_and_baked_frames_change_too(later, tmp_path, monkeypatch):
+    from orrunfx.cloth import outfit_file as OF
+    from orrunfx.core import zones as Z
+    from orrunfx.scene.scene import RigidBox
+
+    monkeypatch.setenv("ORRUNFX_ASSET_DIR", str(tmp_path))
+    old = tmp_path / "presets" / "field_ball" / "mine.json"  # its node type had another name
+    old.parent.mkdir(parents=True)
+    old.write_text(json.dumps({"format": 1, "scene_format": later, "kind": "field_ball", "name": "mine", "settings": {"rad": 0.6, "shine": 2.0}}))
+    e = Engine()
+    e.new_scene()
+    e.create_node("field_sphere", "ball")
+    assert e.list_setting_presets("field_sphere")["presets"] == [{"name": "mine", "kind": "field_sphere"}]
+    e.apply_setting_preset("mine", "ball")
+    assert e.scene.graph["nodes"]["ball"]["params"]["radius"] == 0.6
+
+    def renamed(d):
+        for x in (*d.get("rigid_boxes", ()), *d.get("garments", ())):
+            x["name"] = x.pop("called")
+
+    monkeypatch.setitem(U.STEPS, later, U.Step(change=renamed))
+    Z.write_frame(str(tmp_path), "b", 1, {"objects": G.Bundle(rigid_boxes=(RigidBox("crate", (0.0, 0.0, 0.0), (0.1, 0.1, 0.1)),))})
+    js = Z.frame_paths(str(tmp_path), "b", 1)[1]
+    d = json.loads(js.read_text())
+    d["rigid_boxes"][0]["called"] = d["rigid_boxes"][0].pop("name")
+    js.write_text(json.dumps({**d, "scene_format": later}))
+    assert Z.read_frame(str(tmp_path), "b", 1)["objects"].rigid_boxes[0].name == "crate"
+    f = tmp_path / "suit.outfit.json"
+    f.write_text(json.dumps({"format": OF.FORMAT, "version": 1, "scene_format": later, "outfit": {}, "garments": {"coat": {"called": "a_coat"}}}))
+    assert OF.read(f)["garments"] == {"coat": {"name": "a_coat"}}

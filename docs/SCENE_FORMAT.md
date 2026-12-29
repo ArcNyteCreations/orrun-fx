@@ -32,8 +32,8 @@ Every `.orrun` file starts with its format:
   it. It may be given a part of a scene (a layer, a library item), so it touches only what is there, and it imports nothing of the app.
 - A layer's change to something that is gone (a reference that was removed) can't be converted yet: it is kept with its
   format (`$format`) and converted when what it changes is back.
-- Layers, autosaves, the scene kept with a bake, node assets, library items and setting presets go through the same steps.
-  A preset lies in a folder named after its node type: when a type is renamed, `presets_dir` needs a look too.
+- Layers, autosaves, the scene kept with a bake, node assets, library items, setting presets, outfit files and the frames of
+  Bake nodes go through the same steps.
 
 **The check.** `tests/data/scenes/saved/shape.jsonl` lists what a scene can hold. `tests/scene/test_saved_scenes.py` fails when
 the code no longer matches it. After adding something, run `python tests/orrunfx_saved.py` to write it down. It refuses

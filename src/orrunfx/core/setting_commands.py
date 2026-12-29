@@ -89,7 +89,7 @@ def _of_this_build(settings: dict, kind: str, was: int) -> dict:
     now = fileformat.FORMAT_VERSION
     if kind == LIGHTING:
         return upgrade.piece("lighting", settings, was, now)
-    return upgrade.piece("preset", {kind: settings}, was, now)[kind]
+    return upgrade.piece("preset", {upgrade.type_at(kind, was, now): settings}, was, now)[kind]
 
 
 def _slug(name: str) -> str:
@@ -155,9 +155,11 @@ class SettingCommands:
     def list_setting_presets(self, kind: str = "") -> dict:
         """The user's saved presets: name and kind ("lighting", or a node type such as "field_box"). ``kind``: only those."""
         rows = []
+        now = {old: k for k in G.NODE_TYPES for old in upgrade.names_of(k)[1:]}  # a folder from before a node type got a new name
         for d in sorted(presets_dir().glob("*")) if presets_dir().is_dir() else ():
-            if d.is_dir() and (not kind or d.name == kind.replace(":", "-")):
-                rows += [{"name": f.stem, "kind": d.name} for f in sorted(d.glob("*.json"), key=lambda f: f.stem.lower())]
+            called = now.get(d.name, d.name)
+            if d.is_dir() and (not kind or called == kind.replace(":", "-")):
+                rows += [r for f in sorted(d.glob("*.json"), key=lambda f: f.stem.lower()) if (r := {"name": f.stem, "kind": called}) not in rows]
         return {"presets": rows}
 
     @staticmethod
@@ -169,7 +171,8 @@ class SettingCommands:
             raise CommandError("a preset's name is letters, digits, spaces and - . ( ) ' & +, 64 at most, starting with a letter or digit")
         if not re.fullmatch(r"[A-Za-z][\w.:-]{0,99}", kind):
             raise CommandError(f"{kind!r} is not a kind of preset")
-        return presets_dir() / kind.replace(":", "-") / f"{name}.json"
+        files = [presets_dir() / k.replace(":", "-") / f"{name}.json" for k in upgrade.names_of(kind)]
+        return next((f for f in files if f.exists()), files[0])
 
     def save_setting_preset(self, name: str, source: str = LIGHTING, overwrite: bool = False) -> dict:
         """Keep settings under ``name`` for use in any scene: those of node or object ``source``, or the shot's whole

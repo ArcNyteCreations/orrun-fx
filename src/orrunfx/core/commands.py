@@ -3558,6 +3558,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         """Write the brick stores the scene uses next to ``path`` (only chunks not there yet). Returns the stores
         to keep there once the file is written (this file's and its kept older versions'), None to prune
         nothing."""
+        from ..scene import fileformat, upgrade
         from ..unified import genstore
 
         folder = genstore.folder_for(path)
@@ -3585,6 +3586,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             if name.startswith(path.name) and name[len(path.name):].isdigit():
                 try:
                     old = json.loads((path.parent / name).read_text("utf-8"))
+                    old = upgrade.run(old, fileformat.version_of(old), fileformat.FORMAT_VERSION)
                     keep.update(h for h, _w, _r in _store_refs(old.get("bricks") or (), old.get("graph")))
                 except (OSError, ValueError, AttributeError, TypeError, KeyError):
                     return None  # an unreadable older version: prune nothing

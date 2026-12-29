@@ -168,7 +168,15 @@ def _sockets(d: dict, table: dict[str, dict[str, str]], known: dict[str, str]) -
                 o["socket"] = table.get(types.get(str(o.get("node")), ""), {}).get(o.get("socket"), o.get("socket"))
 
 
-def _type_at(name: str, version: int, newest: int) -> str:
+def names_of(kind: str) -> list[str]:
+    """What node type ``kind`` of this build has been called, newest first."""
+    out = [kind]
+    for v in sorted(STEPS, reverse=True):
+        out += [old for old, new in STEPS[v].types.items() if new == out[-1]]
+    return out
+
+
+def type_at(name: str, version: int, newest: int) -> str:
     """What node type ``name`` of this build was called in format ``version``."""
     for v in range(newest - 1, version - 1, -1):
         name = next((old for old, new in STEPS[v].types.items() if new == name), name)
@@ -183,7 +191,7 @@ def run(d: dict, version: int, newest: int, under: dict | None = None, shown: di
         return d if under is None else _back(d, newest, under)
     d = copy.deepcopy(d)
     below = _nodes((under or {}).get("graph") or {})
-    known = {k: _type_at(str(n.get("type")), version, newest) for k, n in below.items()}
+    known = {k: type_at(str(n.get("type")), version, newest) for k, n in below.items()}
     own = _nodes(d["graph"]) if isinstance(d.get("graph"), dict) else {}
     lent = [k for k, n in own.items() if "type" not in n and k in known and "$delete" not in n]
     for k in lent:
@@ -227,11 +235,11 @@ def _set_aside(g: dict, version: int, known: dict[str, str]) -> dict:
     out = {k: {SAVED: version, **n} for k, n in ns.items() if SAVED in n or ("type" not in n and "$delete" not in n)}
     there = {*known, *(k for k in ns if k not in out)}
     links = g.get("links") if isinstance(g.get("links"), list) else []
-    lost = [e for e in links if isinstance(e, dict) and (SAVED in e or e.get("from") not in there or e.get("to") not in there)]
+    lost = [e for e in links or () if isinstance(e, dict) and (SAVED in e or e.get("from") not in there or e.get("to") not in there)]
     if out:
         g["nodes"] = {k: n for k, n in g["nodes"].items() if k not in out}
     if lost:
-        g["links"] = [e for e in links if e not in lost]
+        g["links"] = [e for e in links or () if e not in lost]
     return {"nodes": out, "links": [{SAVED: version, **e} for e in lost]} if out or lost else {}
 
 
