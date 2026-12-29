@@ -34,40 +34,62 @@ def build_light_tree(centroids: np.ndarray, lo: np.ndarray, hi: np.ndarray, powe
     axis of the centroids' box: node boxes, powers, children (a leaf's child_a is -1 - light), parents, each light's
     leaf and each triangle's light (-1 = none)."""
     n = len(power)
-    nodes_lo, nodes_hi, nodes_p, ca, cb, par = [], [], [], [], [], []
-    leaf_of = np.zeros(max(n, 1), dtype=np.int32)
-
-    def new_node(parent: int) -> int:
-        nodes_lo.append(np.zeros(3))
-        nodes_hi.append(np.zeros(3))
-        nodes_p.append(0.0)
-        ca.append(0)
-        cb.append(0)
-        par.append(parent)
-        return len(ca) - 1
-
-    stack = [(np.arange(n), new_node(-1))]
+    nodes = max(2 * n - 1, 1)
+    # Level by level, with all the nodes of one size split in one numpy call: a scene with many glowing triangles (screens)
+    # spent a minute here node by node. Each row is worked as that node alone would be, so the tree is the same to the bit.
+    nlo, nhi, npow = np.zeros((nodes, 3)), np.zeros((nodes, 3)), np.zeros(nodes)
+    ca, cb = np.zeros(nodes, np.int64), np.zeros(nodes, np.int64)
+    order = np.arange(n)  # the lights, each node's a run of them
+    ids, starts, sizes = np.zeros(min(n, 1), np.int64), np.zeros(min(n, 1), np.int64), np.full(min(n, 1), n, np.int64)
+    made = 1
+    while len(ids):
+        below: list[tuple] = []
+        for size in np.unique(sizes):
+            at = sizes == size
+            k, s0 = ids[at], starts[at]
+            where = s0[:, None] + np.arange(size)
+            idx = order[where]
+            nlo[k], nhi[k], npow[k] = lo[idx].min(1), hi[idx].max(1), power[idx].sum(1)
+            if size == 1:
+                ca[k], cb[k] = -1 - idx[:, 0], -1
+                continue
+            cen = centroids[idx]
+            axis = np.argmax(cen.max(1) - cen.min(1), axis=1)
+            by = np.argsort(np.take_along_axis(cen, axis[:, None, None], 2)[:, :, 0], axis=1, kind="stable")
+            idx = np.take_along_axis(idx, by, 1)
+            order[where] = idx
+            cum = np.cumsum(power[idx], axis=1)
+            total = cum[:, -1]
+            half = np.where(total > 0, (cum < total[:, None] * 0.5).sum(1) + 1, size // 2)
+            half = np.clip(half, 1, size - 1)
+            a_id = made + 2 * np.arange(len(k))
+            made += 2 * len(k)
+            ca[k], cb[k] = a_id, a_id + 1
+            below.append((a_id, s0, half))
+            below.append((a_id + 1, s0 + half, size - half))
+        ids, starts, sizes = (np.concatenate([x[j] for x in below]) if below else np.zeros(0, np.int64) for j in range(3))
+    # numbered as a walk down the tree meets them (second child's side first), the children of a node side by side
+    left, right = ca.tolist(), cb.tolist()
+    number, parent = [0] * nodes, [-1] * nodes
+    stack, count = [0] if n else [], 1
     while stack:
-        idx, k = stack.pop()
-        nodes_lo[k] = lo[idx].min(0)
-        nodes_hi[k] = hi[idx].max(0)
-        nodes_p[k] = float(power[idx].sum())
-        if len(idx) == 1:
-            ca[k], cb[k] = -1 - int(idx[0]), -1
-            leaf_of[idx[0]] = k
-            continue
-        cen = centroids[idx]
-        axis = int(np.argmax(cen.max(0) - cen.min(0)))
-        order = idx[np.argsort(cen[:, axis], kind="stable")]
-        cum = np.cumsum(power[order])
-        half = int(np.searchsorted(cum, cum[-1] * 0.5)) + 1 if cum[-1] > 0 else len(order) // 2
-        half = min(max(half, 1), len(order) - 1)
-        a, b = new_node(k), new_node(k)
-        ca[k], cb[k] = a, b
-        stack.append((order[:half], a))
-        stack.append((order[half:], b))
+        k = stack.pop()
+        if left[k] >= 0:
+            for c in (left[k], right[k]):
+                number[c], parent[count] = count, number[k]
+                count += 1
+                stack.append(c)
+    number = np.asarray(number, np.int64)
+    back = np.argsort(number)  # the node that has each number
+    nodes_lo, nodes_hi, nodes_p = nlo[back], nhi[back], npow[back]
+    inner = ca[back] >= 0
+    child_a, child_b = ca[back], cb[back]
+    child_a[inner], child_b[inner] = number[child_a[inner]], number[child_b[inner]]
+    leaf_of = np.zeros(max(n, 1), dtype=np.int32)
+    leaves = np.flatnonzero(~inner) if n else np.zeros(0, np.int64)
+    leaf_of[-1 - child_a[leaves]] = leaves
     lot = np.full(max(n_tris, 1), -1, dtype=np.int32)
     lot[light_tris[:n]] = np.arange(n, dtype=np.int32)
     return {"lo": np.array(nodes_lo, np.float32), "hi": np.array(nodes_hi, np.float32),
-            "power": np.array(nodes_p, np.float32), "child_a": np.array(ca, np.int32), "child_b": np.array(cb, np.int32),
-            "parent": np.array(par, np.int32), "leaf_of": leaf_of, "light_of_tri": lot}
+            "power": np.array(nodes_p, np.float32), "child_a": np.array(child_a, np.int32), "child_b": np.array(child_b, np.int32),
+            "parent": np.array(parent, np.int32), "leaf_of": leaf_of, "light_of_tri": lot}

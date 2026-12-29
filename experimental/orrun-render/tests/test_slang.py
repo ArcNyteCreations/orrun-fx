@@ -988,6 +988,26 @@ def test_film_glass_samples_without_glass_do_nothing():
         assert r.render_glass(8, seed=3) == 0 and r.glass_done == 0 and (r.sample_counts() == 4).all()
 
 
+def test_a_large_scene_drops_the_bricks_working_corners_and_looks_the_same():
+    from orrunrender.bench import scenes as S
+    from orrunrender.scene import Camera, Scene
+    from orrunrender.slang import FilmRenderer
+
+    def ball():
+        s = Scene(camera=Camera(position=(0, -2.5, 0.5), target=(0, 0, 0), fov_deg=35, width=24, height=24),
+                  environment=(0.4, 0.4, 0.5), max_bounces=3)
+        s.add_field("ball", S.field_sphere((0, 0, 0), 0.7, 0.7 / 24), s.add_material(albedo=(0.7, 0.6, 0.5)))
+        return s
+
+    got = {}
+    for keep in (10**9, 0):
+        sc = ball()
+        with type("Variant", (FilmRenderer,), {"KEEP_APRONS": keep})(sc, "vulkan") as r:
+            got[keep] = r.render(4, seed=3), dict(sc.fields[0].bricks._aprons)
+    assert got[10**9][1] and not got[0][1]
+    assert np.array_equal(got[10**9][0], got[0][0])
+
+
 def test_film_lean_image_is_bit_identical():
     """Film v4: image()'s lean path (the mean in float64, rounded once into float32) returns the same bytes as the
     old one (float64 frame copies through Renderer.image and _space)."""

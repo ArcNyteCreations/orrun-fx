@@ -106,13 +106,13 @@ def _f4(a, w=0.0) -> np.ndarray:
 
 def _tree_depth(parent: np.ndarray) -> int:
     """Most edges from any node up to the root (parent -1)."""
-    depth = np.zeros(len(parent), np.int64)
-    for k in range(len(parent)):  # nodes are few (2 x lights); a plain walk is fine
-        d, q = 0, int(parent[k])
-        while q >= 0:
-            d, q = d + 1, int(parent[q])
-        depth[k] = d
-    return int(depth.max()) if len(depth) else 0
+    up = np.asarray(parent, np.int64)
+    up, d = up[up >= 0], 0  # one step up at a time for all nodes at once, until none has further to go
+    while len(up):
+        d += 1
+        up = np.asarray(parent, np.int64)[up]
+        up = up[up >= 0]
+    return d
 
 
 def _tri_blas(device, verts: np.ndarray, tris: np.ndarray, opaque: bool = True):
