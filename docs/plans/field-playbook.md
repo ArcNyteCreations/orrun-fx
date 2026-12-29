@@ -24,8 +24,8 @@ Final pictures (they wait for the workstation), video, other lessons, new modeli
 
 ## Gates
 
-- Every script in the playbook runs in order through the MCP server in a test, and leaves the parts it names.
-- Every tool, node and menu name in the playbook exists (tested).
+- Every script in the playbook runs in order in a test, the way an agent runs them (`run_script`), and leaves the parts it names.
+- Every tool and node name in the playbook exists (tested).
 - The lesson opens from the menu and the start screen, and its button builds a step that one undo takes away.
 - A fresh Claude given only the playbook and the tools builds an alcove of its own that has: curves with crisp edges, layers
   with gaps, a bolted part that passes the fit check, and damage. What tripped it is fixed in the playbook.

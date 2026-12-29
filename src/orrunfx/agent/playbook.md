@@ -8,7 +8,7 @@ scene, then builds one: an alcove in a spaceship wall that holds a pod, from the
 ## Six rules for any film scene
 
 1. **Draw big smooth curves, then cut them from thick plate.** A hero shape is a drawn outline with a thickness, not a pile
-   of boxes. Put a small flat bevel on every edge (2 to 20 mm): that thin line of light is what reads as real metal.
+   of boxes. Put a small flat bevel on every edge (2 to 20 mm, up to 40 on a thick wall): that thin line of light is what reads as real metal.
 2. **Blend only what melts together in life.** Flesh, roots, welds, cast metal and wax get a soft seam. Plates, frames
    and panels get a sharp or chamfered one. Soft seams everywhere look like bubbles.
 3. **Build it the way it is made.** Give each part its thickness, its material, a gap to its neighbor (4 to 15 mm) and bolts.
@@ -16,7 +16,7 @@ scene, then builds one: an alcove in a spaceship wall that holds a pod, from the
 4. **Give a hero object an inside.** Wood rings, ribs, bars and layers (Field Inside) show as soon as something cuts or
    breaks it.
 5. **Let the story mark the set.** Dents, holes, cuts, soot, rust, frost and worn edges are nodes after the clean part, each
-   from its own frame. The clean set stays underneath, so a late change to the shape keeps every mark.
+   starting at its own frame. The clean set stays underneath, so you can still change the shape, and the marks stay where they hit.
 6. **Put detail where the camera goes, and don't force it.** Big shapes first, then only what this shot can see. Cloth, hair,
    paper and leaves are sheets and strands, not solids: use their own tools. Let simulations do the bending and breaking.
 
@@ -70,7 +70,8 @@ do, and `api_docs(["paint_add_mask"])` every kind of mask. Keys that switch at o
 
 ## The helpers
 
-Small functions the steps share. Every script starts fresh, so put these at the top of each one.
+Small functions the steps share. Every script starts fresh, so put these at the top of each one. An AI runs a script with
+`run_script`; in the app, **Help > Lesson: Build an Alcove** runs each step for you.
 
 ```python
 import json
@@ -133,7 +134,8 @@ with a hard corner at each end. The cut gets a 4 cm chamfer, the wall's own edge
 
 **Look for:** smooth sides, four clear corners, one even line of light round the opening.
 
-**By hand:** add a Field Outline node and draw the wall; the third number of its Size is the thickness. Add a second outline for the
+**By hand:** add a Field Outline node, set its Shape to lasso and draw the wall. The third number of its Size is the thickness, and
+turning it 90 degrees about X stands it up. Add a second outline for the
 opening and wire both into a Field Boolean set to Subtract, with a Chamfer seam.
 
 **Makes:** `frame` (the wall)
@@ -277,7 +279,7 @@ bends, the bolts hold up to their real strength, and then let go.
 
 **Look for:** an even gap round the plate, bolts on every side, and a fit check that finds nothing.
 
-**By hand:** pick the seat, open the **Parts** workspace, draw with Panel (P), press Ribs Behind, then Shift+click with Bolt (F). Fit check is C.
+**By hand:** pick the seat, open the **Parts** tab, draw with Panel (P), press Ribs Behind, then Shift+click with Bolt (F). Fit check is C.
 
 **Makes:** `cover_seat_parts` (the cover, its ribs and its bolts, on `cover_seat`)
 
@@ -328,17 +330,17 @@ look(scene_image(detail=400, camera="hero", paint=True))  # the framing and the 
 
 ![After step 6](playbook_6.jpg)
 
-The pod clips the trim on its way out: two blows and a scrape, each from its own frame, so the shot plays the hit. Then a paint layer
+The pod clips the trim on its way out: a blow at frame 10, another blow and a scrape at frame 11, so the shot plays the hit. Then a paint layer
 wears the edges to bare metal. Its mask reads the shape itself, so it finds the new dents without anyone painting them. Another
 layer puts soot on the step from the frame of the exhaust on.
 
-**Look for:** the trim clean at frame 0 and marked at frame 20. Change the opening's curve afterwards and the marks stay.
+**Look for:** the trim clean at frame 0 and marked at frame 20. Change the opening's curve a little afterwards: the marks stay where they hit.
 
-**Going further:** `field_to_physical(cover)` hands the cover to the metal simulation with its bolts; throw something at it and
-`field_damage_from_sim` keeps the dents. `field_grow` adds frost to a cold hose, or rust over the years.
+**Going further:** `field_to_physical(cover)` hands the cover to the metal simulation with its bolts; throw something at it, and
+`field_damage_from_sim` keeps the dents in a Field Damage node after the cover. `field_grow` adds frost to a cold hose, or rust over the years.
 
-**By hand:** add a Field Damage node after the trim. There is no dent or scrape tool to click yet, so use this step's button, a script or your AI for
-those. The paint layers can all be made in the Paint workspace.
+**By hand:** add a Field Damage node after the trim. There is no dent or scrape tool to click yet, so use Build This Step in the
+app's lesson, a script or your AI for those. The paint layers can all be made in the **Paint** tab.
 
 **Makes:** `trim_hit` and `trim_hit_paint`, shown in place of `trim`, and `step_paint` in place of `step`
 
@@ -359,7 +361,7 @@ def damaged(part):
     connect(source=part, output="field", target=node, input="field")
     return node
 
-# the pod clips the trim on its way out: two blows and a long scrape, each from its own frame
+# the pod clips the trim on its way out: two blows and a long scrape, a frame apart
 trim = damaged("trim")
 for at, radius, depth, frame in [([-1.17, -0.3, 0.75], 0.10, 0.030, 10), ([-1.13, -0.3, 0.84], 0.06, 0.015, 10), ([-1.20, -0.3, 0.68], 0.05, 0.012, 10),
                                  ([-1.20, -0.3, 1.12], 0.07, 0.020, 11), ([-1.17, -0.3, 1.18], 0.05, 0.010, 11)]:
