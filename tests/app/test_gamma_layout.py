@@ -87,7 +87,7 @@ def test_two_ls_hold_everything_at_every_size(app, size):
         assert [b.text() for b in shown] == list(GROUPS) if size[0] >= 1920 else len(shown) >= 5
         assert st.more_tabs.isVisible() == (len(shown) < len(GROUPS)), "what does not fit is one click away in More"
         words = [b for b in st.bar_menus.values() if b.isVisible()]  # File, Edit...: all of them or none, never in the way of a tab
-        assert words == (list(st.bar_menus.values()) if size[0] >= 1920 else words[:len(st.bar_menus)]) and (not words or len(shown) == len(GROUPS))
+        assert words in ([], list(st.bar_menus.values())) and (not words or len(shown) == len(GROUPS))  # (letters are wider on Windows)
         for b in (st.menu_btn, *words, *shown, st.undo_btn, st.redo_btn, st.search_btn):
             assert b.parent() is ml.arm and ml.arm.rect().contains(b.geometry()) and _whole(b), b.name()
         for b in st.tool_buttons.values():  # tools: icons only, named by the tooltip
@@ -114,6 +114,7 @@ def test_workspaces_stand_closer_before_any_moves_into_more(wide):
     st = wide.stage
     tabs = list(st.tab_buttons.values())
     st._fit_arm(4000)  # (the words are wider on Windows: at 1920 they may already stand closer)
+    assert not any(b.isHidden() for b in st.bar_menus.values()), "File, Edit and the rest as words, with the room for them"
     usual = [b.sizeHint().width() for b in tabs]
     room = next(r for r in range(4000, 0, -10) if st._fit_arm(r) or st.more_tabs.isVisible()) + 10
     st._fit_arm(room)

@@ -6964,7 +6964,7 @@ class MainWindow(QMainWindow):
                 self.notice(f"This scene's bake is back: {self._baked_frames} frames", 8000)
         if name in ("load_scene", "new_scene"):
             u = getattr(self.engine, "_undo", [])
-            self._opened_step = u[-1] if u else None
+            self._opened_step = next((s for s in reversed(u) if s[0].startswith(("new scene", "load "))), u[-1] if u else None)  # (more may be done already)
             self._update_undo_buttons()
         if name in ("load_scene", "new_scene"):  # another scene: nothing of the old one stays picked (judges r12:
             self.selected_node = None             # "merge1" stayed in the Lens footer and the viewport tag)

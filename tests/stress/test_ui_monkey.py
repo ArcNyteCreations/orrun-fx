@@ -989,7 +989,7 @@ def a_stage_bits(r, w):
     st = getattr(w, "stage", None)
     if st is None:
         return
-    op = r.choice(["frame", "resize", "verb", "search", "keys", "mode"])
+    op = r.choice(["frame", "resize", "verb", "search", "keys", "mode", "header", "history", "hits", "settings"])
     if op == "frame" and hasattr(w, "graph_frame_btn"):
         w.graph_frame_btn.click()
         w.graph_group_btn.click()
@@ -1011,6 +1011,22 @@ def a_stage_bits(r, w):
         a = r.choice(list(st.mode_actions.values()))
         if a.isVisible() and a.isEnabled():
             a.trigger()
+    elif op == "header":  # Edit Mode's Vertex, Edge, Face and Part, or the pivot point
+        shown = [b for b in st.select_buttons.values() if b.isVisible()]
+        if shown and r.random() < 0.7:
+            r.choice(shown).click()
+        elif (menu := st.pivot_btn.menu()) is not None and menu.actions():
+            r.choice(menu.actions()).trigger()
+    elif op == "history":
+        w.act_undo_history.trigger()
+        if (menu := QApplication.activePopupWidget()) is not None:
+            menu.close()
+    elif op == "hits" and w.act_hits:
+        r.choice(w.act_hits).trigger()
+    elif op == "settings":
+        b = r.choice([w.cameras_panel.settings_btn, w.lighting_panel.settings_btn, w.rig_panel.xmirror_btn])
+        if b.isVisible() and b.isEnabled():
+            b.click()
 
 
 def a_lens_trays(r, w):
@@ -2736,6 +2752,7 @@ MENU_ACTIONS = (
     "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_sheet", "act_add_wall", "act_fissure", "act_crack", "act_find_hits", "act_vehicle", "act_suspension", "act_join", "act_join_shapes",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_frame_selected", "act_local_view", "act_hide_others", "act_clear_location", "act_clear_rotation", "act_clear_scale", "act_add_armature", "act_search_add",
+    "act_add_text", "act_let_go", "act_bind_camera", "act_dope",
     "act_view_render", "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
 

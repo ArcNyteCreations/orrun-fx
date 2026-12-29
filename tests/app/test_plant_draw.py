@@ -129,6 +129,4 @@ def test_a_stroke_can_be_dropped_and_the_plant_can_go(app, win):
     win._graph_edit("new_scene")
     done(app, win)
     vp.repaint()
-    assert m.node is None or m.node in win.engine.scene.graph["nodes"]
-    QTest.keyClick(vp, Qt.Key_Tab)
-    assert win.edit_mode.mode == "object" and not m.panel.isVisible()
+    assert win.edit_mode.mode == "object" and not m.active and not m.panel.isVisible()  # another scene: out of the mode
