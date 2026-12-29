@@ -860,7 +860,7 @@ class CurveEditor(QWidget):
         bar.setObjectName("panel")
         bar.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
         row = QHBoxLayout(bar)
-        row.setContentsMargins(6, 2, 6, 2)
+        row.setContentsMargins(8, 2, 8, 2)
         row.setSpacing(2)
         for word, fill in (("View", self._fill_view), ("Select", self._fill_select), ("Channel", self._fill_channel), ("Key", self._fill_key)):
             b = QPushButton(word)

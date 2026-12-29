@@ -29,6 +29,7 @@ class OriginCommands:
     if TYPE_CHECKING:
         scene: Any
         _several: Any
+        _placed_before: Any
         _as_one: Any
         _edit: Any
         _shape: Any
