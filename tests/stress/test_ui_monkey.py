@@ -717,7 +717,7 @@ def a_window(r, w):
                 w.stage.low_splits = tuple(sorted(r.random() for _ in range(r.randint(1, 3))))
                 w.stage.place()
         elif r.random() < 0.3:  # F6 / Shift+F6 area cycle, F10 menus (closed again), Ctrl+K toggle, Quick start
-            k = r.choice(["f6", "shift_f6", "f10", "palette", "quick"])
+            k = r.choice(["f6", "shift_f6", "f10", "palette", "quick", "lesson"])
             if k in ("f6", "shift_f6"):
                 w.cycle_area(back=k == "shift_f6")
             elif k == "f10":
@@ -726,6 +726,10 @@ def a_window(r, w):
             elif k == "palette":
                 w.open_palette()
                 w.open_palette()
+            elif k == "lesson":
+                w.show_lesson()
+                w.lesson.show_page(r.randrange(len(w.lesson.pages)))
+                w.lesson.close()
             else:
                 w.show_quick_start()
                 w.quick_start.close()

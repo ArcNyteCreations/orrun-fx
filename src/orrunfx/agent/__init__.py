@@ -250,6 +250,13 @@ def code_skill_md() -> str:
     return head + code_guide().rstrip() + "\n"
 
 
+def playbook_md() -> str:
+    """How to use Unified Fields in any scene, with one example built from first curve to damage (``playbook.md``)."""
+    from .playbook import markdown
+
+    return markdown()
+
+
 def skill_md() -> str:
     """The skill as a SKILL.md file (agentskills.io format, read by Claude and Hermes)."""
     head = f"---\nname: {NAME}\ndescription: {DESCRIPTION}\n---\n\n"

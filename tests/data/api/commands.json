@@ -1,5 +1,5 @@
 {
- "api": "1.61",
+ "api": "1.62",
  "commands": {
   "acoustics_add_box": {
    "hi": "required",
@@ -3464,7 +3464,12 @@
    "turn": "optional"
   },
   "scene_image": {
+   "camera": "optional",
+   "detail": "optional",
+   "focus": "optional",
+   "frame": "optional",
    "labels": "optional",
+   "paint": "optional",
    "path": "optional",
    "view": "optional",
    "width": "optional"

@@ -4,7 +4,8 @@
     orrunfx-skill print                 the whole SKILL.md
     orrunfx-skill install               into Claude's and Hermes' user skill folders (Hermes: $HERMES_HOME,
                                         else %LOCALAPPDATA%\\hermes on Windows, else ~/.hermes)
-    orrunfx-skill install --dir PATH    into PATH/orrastra/SKILL.md
+    orrunfx-skill install --dir PATH    into PATH/orrastra/ (SKILL.md, and playbook.md beside it)
+    orrunfx-skill playbook              the field playbook: how to model for film, with a worked example
     orrunfx-skill mcp-config [--hermes] the MCP server entry to paste into a client's config
 """
 
@@ -17,7 +18,7 @@ import shutil
 import sys
 from pathlib import Path
 
-from . import NAME, OLD_NAME, skill_md
+from . import NAME, OLD_NAME, playbook_md, skill_md
 
 def _windows() -> bool:
     return sys.platform == "win32"
@@ -56,6 +57,7 @@ def install(dirs: list[Path]) -> list[Path]:
         path = d / NAME / "SKILL.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(skill_md(), encoding="utf-8")
+        (path.parent / "playbook.md").write_text(playbook_md(), encoding="utf-8")
         written.append(path)
         _remove_old(d / OLD_NAME)
     return written
@@ -103,6 +105,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="orrunfx-skill", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("print")
+    sub.add_parser("playbook")
     i = sub.add_parser("install")
     i.add_argument("--dir", type=Path, action="append", help="skills folder (repeatable)")
     i.add_argument("--only", choices=AGENTS, action="append", help="install for these agents only")
@@ -113,6 +116,8 @@ def main(argv: list[str] | None = None) -> int:
     a = p.parse_args(argv)
     if a.cmd == "print":
         sys.stdout.write(skill_md())
+    elif a.cmd == "playbook":
+        sys.stdout.write(playbook_md())
     elif a.cmd == "mcp-config":
         if a.hermes:
             print(hermes_config(a.code_mode), end="")

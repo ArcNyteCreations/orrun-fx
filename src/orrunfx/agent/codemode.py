@@ -140,6 +140,7 @@ def _score(i: int, words: list[tuple[str, float]]) -> float:
 
 
 GUIDE_TOPIC = "make_things_appear"
+PLAYBOOK_TOPIC = "playbook"  # the field playbook, for clients whose agents can't open MCP resources
 # a query with one of these is about making or showing something: the guide comes back with it
 _MAKE = frozenset("make create add build model show see appear display visible shape primitive mesh solid draw "
                   "sphere ball box cube cylinder cone torus capsule".split())
@@ -243,8 +244,12 @@ def docs(names: list[str]) -> dict:
     out, unknown = [], {}
     if GUIDE_TOPIC in names:  # the guide, first
         out.append(appear_guide())
+    if PLAYBOOK_TOPIC in names:
+        from .playbook import markdown
+
+        out.append(markdown())
     for n in names:
-        if n == GUIDE_TOPIC:
+        if n in (GUIDE_TOPIC, PLAYBOOK_TOPIC):
             continue
         if n in by:
             out.append(stub_entry(by[n]))
