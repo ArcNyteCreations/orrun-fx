@@ -130,6 +130,7 @@ struct Solid
     float* co_z;
     float* co_c;       // the coarse matrix, column by column (nt_co_many)
     float* co_ap;      // A P for some of its columns (nt_co_rows)
+    uint* go;          // group counts of the dispatches a round (GO rows of 3) and a trial (GO rows) takes, 0 once they are done; then the full counts
     int n;             // vertices
     int n_tri;
     int n_edge;
@@ -172,6 +173,7 @@ struct Solid
     float cmesh_mu;    // friction against the collider mesh
     int cmesh_glides;  // 1 = its points move on with every substep (sd_body_on)
     float cmesh_fast;  // the fastest any point of the collider mesh moves [m/s]
+    float done;        // [kg m2] the rounds end once h^2 r.z is under this: the solve is off by less than sqrt(done / mass) metres r.m.s.
     float rest_flat;   // 1 = `rest` is the flat cut: what lies closer in it than it may come is no contact (rest_joined)
 };
 
@@ -2528,6 +2530,14 @@ void nt_grad(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid: 
     reduce_store(s, gi, gid.x, val);
 }
 
+static const int GO = 24;  // (SolidCore._go)
+
+// set 0: what a round of the linear solve dispatches, 1: a trial of the line search. on: at full size, or not at all
+void go(Solid* s, int set, bool on)
+{
+    for (int i = 0; i < 3 * GO; i++) s.go[3 * GO * set + i] = on ? s.go[6 * GO + i] : 0;
+}
+
 // one thread: the fixed-order sum of the partials, then the scalar step (op in pc.iter)
 [shader("compute")][numthreads(1, 1, 1)]
 void nt_sum(uint3 tid: SV_DispatchThreadID)
@@ -2538,7 +2548,12 @@ void nt_sum(uint3 tid: SV_DispatchThreadID)
     for (int g = 0; g < groups; g++) t += s.partial[g];
     for (int b = 0; b < s.n_ride; b++) t += s.rb[RB * b + RB_DOT];
     int op = pc.iter;
-    if (op == 0) { s.scal[0] = t; s.scal[5] = t; s.scal[4] = 0.0; s.scal[10] = 0.0; }       // r.z at the start, CG running
+    if (op == 0)                                                            // r.z at the start, CG running
+    {
+        s.scal[0] = t; s.scal[5] = t; s.scal[10] = 0.0;
+        s.scal[4] = t * pc.h * pc.h < s.done ? 1.0 : 0.0;
+        go(s, 0, s.scal[4] < 0.5);
+    }
     else if (op == 1)                                                       // alpha = rz / pAp, Steihaug stop
     {
         s.scal[3] = t;
@@ -2556,7 +2571,8 @@ void nt_sum(uint3 tid: SV_DispatchThreadID)
         }
         else
         {
-            if (stop) s.scal[4] = 1.0;
+            if (stop) { s.scal[4] = 1.0; go(s, 0, false); }
+            s.scal[13] = s.scal[13] + (stop ? 0.0 : 1.0);                   // rounds taken so far
             s.scal[1] = stop ? 0.0 : s.scal[0] / t;
         }
     }
@@ -2565,14 +2581,14 @@ void nt_sum(uint3 tid: SV_DispatchThreadID)
         float rz = s.scal[0];
         s.scal[2] = (rz > 1e-30 && s.scal[4] < 0.5) ? t / rz : 0.0;        // beta
         if (s.scal[4] < 0.5) { s.scal[0] = t; s.scal[6] = t; }
-        if (s.scal[4] > 0.5 && s.scal[4] < 0.9) s.scal[4] = 1.0;           // the one gradient step is taken
+        if (s.scal[4] > 0.5 || t * pc.h * pc.h < s.done) { s.scal[4] = 1.0; go(s, 0, false); }  // near enough, or the one gradient step is taken
     }
-    else if (op == 3) { s.scal[7] = 0.0; s.scal[9] = 0.0; }                // line search starts
+    else if (op == 3) { s.scal[7] = 0.0; s.scal[9] = 0.0; go(s, 1, true); }                // line search starts
     else if (op == 5) s.scal[12] = sqrt(max(t, 0.0) / float(max(s.n, 1)));  // what the rounds left (nt_left), in metres
     else if (op == 4)                                                       // a trial: accept the first that decreases
     {
         s.scal[8] = t;
-        if (s.scal[9] < 0.5 && t <= 0.0) s.scal[9] = 1.0;
+        if (s.scal[9] < 0.5 && t <= 0.0) { s.scal[9] = 1.0; go(s, 1, false); }
     }
 }
 
