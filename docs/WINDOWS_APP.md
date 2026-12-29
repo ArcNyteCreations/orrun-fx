@@ -28,4 +28,3 @@ The icon is drawn by `packaging/make_icon.py` (Orrastra's own mark: a ringed pla
 
 - Code signing, so Windows SmartScreen does not warn.
 - Nuitka build for faster start-up.
-- A clear first-run message when no NVIDIA GPU is found (the app already falls back to the CPU).

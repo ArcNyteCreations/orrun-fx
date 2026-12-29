@@ -204,7 +204,9 @@ TANK_SOLVERS = ("rigid", "liquid")  # solvers a tank is wired into (the gas has 
 UNDO_LIMIT = 200
 
 
-MAX_SCENE_BYTES = 64 * 1024 * 1024
+# Only stops a file that can't be a scene (a video named .orrun) from filling the memory. Saving has no limit, so this must stay
+# far above any real scene: a film set's file is 8 MB, and 300 objects with 2,000 keys on each axis make 166 MB.
+MAX_SCENE_BYTES = 2 * 1024**3
 AUTOSAVE_SIM_SECONDS = 5.0
 # A recovery copy up to this size (the last one written) is written before the command returns, so every finished
 # edit is on disk, however slow the disk's flush is (Windows: tens of ms). A bigger scene's copy (thousands of

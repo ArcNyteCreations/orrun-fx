@@ -57,7 +57,7 @@ Preferences > Add-ons & Components > Updates:
 Pushing the tag is the decision to release; nobody and no agent pushes a `v*` tag without the owner's go.
 
 1. Set the version in `src/orrunfx/__init__.py` (and `uv lock`) in a PR; merge it to main.
-2. Run the gates for the candidate on that commit ([GATES.md](GATES.md), [handoff/PRE_RELEASE.md](handoff/PRE_RELEASE.md) 2.6).
+2. Run the gates for the candidate on that commit ([GATES.md](GATES.md), [handoff/PRE_RELEASE.md](handoff/PRE_RELEASE.md)).
 3. Tag that main commit and push the tag: `git tag v0.1.0-rc.1 <sha> && git push origin v0.1.0-rc.1`.
 4. `.github/workflows/windows-app.yml` runs on the tag. Job **installer**: builds `orrunfx.exe`, self-tests it,
    builds the installer, attests it (build provenance and SBOM, Sigstore), installs it silently, self-tests the

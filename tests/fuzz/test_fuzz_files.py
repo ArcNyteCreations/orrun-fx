@@ -141,7 +141,7 @@ def test_every_part_of_a_file_refuses_what_it_is_not():
         _load_bytes(json.dumps({**good, "graph": {"nodes": nodes}}).encode())
 
 
-def test_missing_or_odd_paths(tmp_path):
+def test_missing_or_odd_paths(tmp_path, monkeypatch):
     e = Engine()
     for bad in [str(tmp_path / "nope.json"), str(tmp_path), "", "a\x00b", 42, None]:
         with pytest.raises(CommandError) as err:
@@ -149,11 +149,22 @@ def test_missing_or_odd_paths(tmp_path):
         assert not isinstance(err.value, InternalError)
     with pytest.raises(CommandError):
         e.save_scene(str(tmp_path))  # a folder, not a file
+    monkeypatch.setattr("orrunfx.core.commands.MAX_SCENE_BYTES", 1024 * 1024)
     big = tmp_path / "big.json"
     with open(big, "wb") as f:
-        f.truncate(65 * 1024 * 1024)  # sparse: no disk used
+        f.truncate(1024 * 1024 + 1)  # sparse: no disk used
     with pytest.raises(CommandError, match="larger than"):
         e.load_scene(str(big))
+
+
+def test_a_scene_over_64_mb_opens(tmp_path):
+    """Such a scene saved without a word and was then refused: the work was lost."""
+    e = Engine()
+    path = tmp_path / "long.orrun"
+    e.save_scene(str(path))
+    with open(path, "ab") as f:
+        f.write(b" " * (65 * 1024 * 1024))  # blanks after the scene: size only, quick to read
+    Engine().load_scene(str(path))
 
 
 # -- cache export ---------------------------------------------------------------------------
