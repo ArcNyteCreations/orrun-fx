@@ -9,6 +9,7 @@
 - The installer is not code-signed, so Windows asks once before running it (More info > Run anyway).
 - Coming from a test build: install this release by hand. Test builds have the same version number, so Check for Updates does not offer it.
 - The first simulation, and the first Rendered view, prepare the graphics card and can take a few minutes.
+- If the graphics card driver resets (Windows says so), simulations can keep failing until you restart Orrastra. Your scene can still be saved.
 - Changing the settings of a baked simulation drops the bake without asking. The scene is safe; bake again.
 - Cancel can't stop the very first build of a simulation.
 - "Ready" can show while work is still waiting.

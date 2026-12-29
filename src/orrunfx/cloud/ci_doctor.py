@@ -524,8 +524,8 @@ def tick(gh: GitHub, now: _dt.datetime | None = None, wait_cancel_s: float = 180
         planned = nightly.planned_minutes(r)
         for j in gh.jobs(r["id"]):
             u = usual.get(job_key(r["name"], j["name"]))
-            if planned:
-                u = max(u or 0.0, planned)
+            if u is None and planned > OVERDUE_DEFAULT:
+                u = planned
             if is_overdue(j, u, now):
                 ran = minutes(j["started_at"], now.isoformat())
                 notes.append(f"watchdog: {r['name']} / {j['name']} ran {ran:.0f} min (usual {u or 0:.0f}); "
