@@ -28,11 +28,13 @@ def main() -> dict:
     e.create_node("field_box", "box", {"size": [0.4, 0.3, 0.2], "corner_radius": 0.02})
     e.set_node_flag(e.paint_smart_material("box", "chipped_paint")["node"], "display")
     e.paint_detail("box", 16)
-    batches, stopped, views = [], [], []
+    batches, fine, stopped, views = [], [], [], []  # fine: those of the fine cook alone, not of a quick picture
     run = PN._run_batches
 
     def counted(*a):
         batches.append(len(a[1]))
+        if quick._FINE.get():
+            fine.append(1)
         try:
             run(*a)
         except quick.Superseded:
@@ -74,6 +76,7 @@ def main() -> dict:
     def change(f, *a, **k):
         views.clear()
         batches.clear()
+        fine.clear()
         stopped.clear()
         f(*a, **k)
         w._refresh_flags()
@@ -97,10 +100,10 @@ def main() -> dict:
     f0 = shot.fields[0]
     out["final"] = [st.tile_channels["colour"].r for st in ([f0.store] if f0.parts is None else [p[0] for p in f0.parts])]
     held[0] = True
-    batches.clear()
+    fine.clear()
     e.paint_set_layer("box", 0, {"opacity": 0.9})
     w._refresh_flags()
-    until(lambda: look().endswith("-quick") and views[-1] != first and batches)  # on a busy machine the fine cook starts well after the quick picture shows
+    until(lambda: look().endswith("-quick") and views[-1] != first and fine)  # on a busy machine the fine cook starts well after the quick picture shows
     first = views[-1]
     batches.clear()
     stopped.clear()
@@ -112,7 +115,7 @@ def main() -> dict:
     out["stroke meanwhile"] = {"whole cooks": batches[:], "stopped": len(stopped)}
     held[0] = True
     change(e.paint_set_layer, "box", 1, {"opacity": 0.4})
-    until(lambda: look().endswith("-quick"))
+    until(lambda: look().endswith("-quick") and fine)
     first = views[-1]
     e.paint_set_layer("box", 1, {"opacity": 0.7})
     w._refresh_flags()
