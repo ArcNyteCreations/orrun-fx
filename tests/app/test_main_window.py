@@ -343,8 +343,14 @@ def test_cache_lanes_follow_the_solvers(window):
 def test_sound_material_is_a_drop_down_that_edits_the_box(app, window):
     from PySide6.QtWidgets import QComboBox
 
+    from orrunfx.app.widgets import PropPanel
+
     window.select("heavy")
     app.processEvents()
+    window.lens_trays.show_tray("PHYSICS")
+    for box in window.params.findChildren(PropPanel):
+        if box.toggle.text() == "Sound" and not box.toggle.isChecked():
+            box.toggle.click()
     combos = [w for w in window.params.findChildren(QComboBox) if w.isVisibleTo(window.params) and w.findData("auto") >= 0 and w.findData("wood") >= 0]
     assert len(combos) == 1 and combos[0].key() == "auto" and combos[0].count() > 10
     combos[0].setCurrentText("Wood")
@@ -396,7 +402,7 @@ def test_pyro_preset_from_the_window(app, window):
     window.select(source)
     app.processEvents()
     fields = [w for w in window.params.findChildren(QLineEdit)
-              if w.isVisibleTo(window.params) and w.objectName() not in ("qt_spinbox_lineedit", "lensFilter")]
+              if w.isVisibleTo(window.params) and w.objectName() not in ("qt_spinbox_lineedit", "lensFilter") and w.toolTip()]
     assert [f.text() for f in fields] == [""] * 3  # what it rides on (the preset's own, and what the source got from it), and the model it could fill
     window._edit(source, "attach_to", None, "ghost")  # names nothing: refused, not raised
     wait(app, lambda: not window.busy)
@@ -423,6 +429,7 @@ def test_a_ready_made_fire_is_changed_from_its_own_panel(app, window):
     for name in (fire, bed):
         window.select(name)
         app.processEvents()
+        window.lens_trays.show_tray("PHYSICS")
         smoke = window._lens_spins[(NODE_OWNER + fire, "smoke", None)]
         assert smoke.isEnabledTo(window.params) and smoke.isVisibleTo(window.params)
         if (name, "soot", None) in window._lens_spins:

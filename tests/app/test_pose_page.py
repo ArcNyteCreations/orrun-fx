@@ -455,7 +455,7 @@ def test_how_a_bone_gives_way_in_a_chain(w, app):
 def test_nobody_selected_says_what_to_do(w, app):
     w.select(None)
     w.pose_page.reload()
-    assert w.pose_page.who.text() == "Pose" and [b.text() for b in w.pose_page.findChildren(QPushButton)][-1] == "Add Person"
+    assert w.pose_page.who.isHidden() and [b.text() for b in w.pose_page.findChildren(QPushButton)][-1] == "Add Person"
 
 
 def test_constraints_on_the_picked_bone(w, app):

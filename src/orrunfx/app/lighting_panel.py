@@ -456,6 +456,8 @@ class LightingPanel(QWidget):
         self.world_form = form
         self.world_kind = QComboBox()
         self.world_kind.setObjectName("lightingWorld")
+        self.world_kind.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.world_kind.setMinimumContentsLength(8)  # the page stays as narrow as the sidebar, however wide the letters are
         for k in WORLD_KINDS:
             self.world_kind.addItem(WORLD_NAMES[k], k)
         self.world_kind.currentIndexChanged.connect(lambda _i: self._world_kind())

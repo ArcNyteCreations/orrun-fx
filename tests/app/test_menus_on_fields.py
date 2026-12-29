@@ -2,12 +2,13 @@
 # ruff: noqa: F811 - pytest fixtures shared from test_object_ops
 """The menus with a shape made of fields picked: what can't work on one is gray and says why, and what is added is seen and picked."""
 
-import time
 
 import numpy as np
 import pytest
 
 pytest.importorskip("PySide6")
+
+from orrunfx_testing import wait_until  # noqa: E402
 from test_object_ops import add, app, settle, w  # noqa: E402,F401 - fixtures
 
 
@@ -66,10 +67,7 @@ def test_simulate_says_why_nothing_can_run_and_a_plain_shape_can_fall(app, w):
     assert w.act_cook.isEnabled()
     w.selected_node = w.engine.scene.graph["display"]
     w.field_to_physical()
-    end = time.time() + 60
-    while not w.engine.scene.breakables and time.time() < end:
-        app.processEvents()
-    assert w.engine.scene.breakables
+    wait_until(lambda: w.engine.scene.breakables, 60, pump=app.processEvents)
     w.simulate_menu.aboutToShow.emit()
     assert w.act_bake.isEnabled() and not w.act_cancel.isEnabled()
     w.simulate_menu.aboutToHide.emit()
