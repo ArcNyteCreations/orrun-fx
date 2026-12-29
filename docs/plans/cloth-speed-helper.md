@@ -28,17 +28,18 @@ One walking frame on MoonHome (settings unchanged: 24 substeps, 2 Newton steps, 
 
 | | Before | After |
 | --- | ---: | ---: |
-| Tunic (1,410 points) | 3.5 s | 0.49 s |
-| Shirt, padded coat, belt and wool coat (5,623 points) | 6 to 8 s | 1.25 to 1.3 s |
+| Tunic (1,410 points) | 3.5 s | 0.49 to 0.52 s |
+| Shirt, padded coat, belt and wool coat (5,623 points) | 6 to 8 s | 1.25 to 1.34 s |
 
 ## The trained first guess: not now
 
 NeDO's network (Zhou et al. 2026, Apache-2.0) proposes the next move from the forces and its last moves. It can only save rounds of the
 linear solve, and the rule was to train only if a perfect guess saved a third of a frame.
 
-- Stopping at 8 rounds instead of 30, more than a good guess could save, takes a fifth off a tunic frame (0.39 s against 0.49 s) and a
-  seventh off four layers (1.09 s against 1.25 to 1.3 s).
+- Stopping at 8 rounds instead of 30, more than a good guess could save, takes 20 to 30 % off a tunic frame (0.35 to 0.39 s against
+  0.49 to 0.52 s) and 13 to 26 % off four layers (0.97 to 1.09 s against 1.25 to 1.34 s).
 - What is left is spread over contact searches, the processor and the rounds. Look again if the rounds become the largest part.
+- A costume check of four layers takes 85 minutes on GitHub's free machines where it took 95 to 287.
 
 ## Accepted when
 
