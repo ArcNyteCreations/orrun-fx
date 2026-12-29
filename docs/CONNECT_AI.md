@@ -106,6 +106,10 @@ from its `server_cmd` input, and waits for the GPU lock behind other GPU jobs.
    - "Drop 24 boxes of random sizes onto the floor with the node graph and show me how they land."
 3. The AI looks at its own work (it gets pictures back) and tells you what it made.
 
+**Modeling a set, a prop or a machine?** The AI has a [field playbook](../src/orrunfx/agent/playbook.md) for that: six rules, the traps and an
+alcove built step by step, from first curve to damage. It is told to read it first; if it doesn't, say "read the field playbook".
+You can read or build the same alcove in the app: **Help > Lesson: Build an Alcove**.
+
 ## Staying in control
 
 - **Undo:** Ctrl+Z, or **Undo last agent change** in the Agent panel, takes back the AI's last script whole.

@@ -144,3 +144,18 @@ def test_pictures_from_other_packages_are_attached_too(tmp_path):
     r = _with_picture({"out_png": str(png), "poses": 2})
     assert [c.type for c in r.content] == ["text", "image"] and r.structured_content["result"]["image"] == str(png)
     assert _with_picture({"path": "scene.orrun"}) == {"path": "scene.orrun"}
+
+def test_scene_image_shows_every_shown_model_in_detail_and_through_a_camera(tmp_path):
+    e = Engine()
+    for i, name in enumerate(("left", "right")):
+        e.create_node("field_box", name, {"size": [0.4, 0.4, 0.4], "center": [i - 0.5, 0, 0.2]})
+        e.object_look(name, colour=[1 - i, 0.1, i])
+    got = e.scene_image(detail=200, focus="left", frame=12, path=str(tmp_path / "a.png"))
+    assert "2 models (left, right)" in got["caption"] and "frame 12" in got["caption"] and got["warnings"] == []
+    e.create_camera(name="eye", eye=[-0.5, -3, 0.2], target=[-0.5, 0, 0.2], fov=20)
+    im = QImage(e.scene_image(width=320, camera="eye", paint=True, labels=False, path=str(tmp_path / "b.png"))["image"])
+    c = im.pixelColor(160, 100)
+    assert c.red() > 3 * max(c.blue(), c.green(), 1), "the red box, in the middle of its camera's picture"
+    for bad in ({"camera": "nobody"}, {"focus": "nobody"}, {"detail": 5}, {"frame": float("nan")}):
+        with pytest.raises(CommandError):
+            e.scene_image(**bad)

@@ -922,6 +922,7 @@ class MainWindow(QMainWindow):
         self.cloth_settings: dict[str, dict[str, float]] = {}  # each cloth tool's own settings
         self._cloth_first = None  # (garment, location) of a two-click tool's first click
         self.start_screen = None
+        self.lesson = None  # Help > Lesson, once opened
         self.photo_window = None  # View > Match Photo, made when first opened
         self.pattern_window = None  # File > Import Pattern, made when first opened
         self._pattern_names: set[str] = set()  # patterns whose file changed, for whoever wears them (pattern_changed)
@@ -1186,6 +1187,8 @@ class MainWindow(QMainWindow):
 
         self.help_actions = [A(text, self.show_quick_start, None, None, tip="First steps and keys, here in the app")
                              if text == "Quick Start" else
+                             A(text, self.show_lesson, None, None, tip="Model with Unified Fields, from the first curve to damage")
+                             if text == SS.LESSON else
                              A(text, lambda _=False, u=url: QDesktopServices.openUrl(QUrl(u)), None, None,
                                tip=f"Open {text.lower()} in the browser") for text, url in SS.LEARN]
         self.act_start_screen = A("Start Screen", lambda: self.show_start_screen(), None, "file_new",
@@ -4816,6 +4819,7 @@ class MainWindow(QMainWindow):
         scr.importCharacter.connect(lambda: self.import_character())
         scr.focusPicked.connect(self.set_focus)
         scr.quickStart.connect(self.show_quick_start)
+        scr.lesson.connect(self.show_lesson)
         scr.closed.connect(self._start_closed)
         scr.resize(self.size())
         if getattr(self.viewport, "composes_children", False):
@@ -4882,6 +4886,33 @@ class MainWindow(QMainWindow):
         d.raise_()
         d.activateWindow()
         return d
+
+    def show_lesson(self) -> None:
+        """Help > Lesson: the field playbook beside the shot, with a button that builds each step."""
+        from .lesson import Lesson
+
+        if self.start_screen is not None and self.start_screen.isVisible():
+            self.start_screen.close_screen()
+        if self.lesson is None:
+            self.lesson = Lesson(self, lambda: set((self.engine.scene.graph or {}).get("nodes", ())))
+            self.lesson.build.connect(self._build_lesson)
+        self.lesson.refresh()
+        self.lesson.show()
+        self.lesson.raise_()
+
+    def _build_lesson(self, code: str, title: str) -> None:
+        self.send("run_script", code=code, label=f"Lesson: {title}")
+
+    def _lesson_over(self, command: str, error: str = "") -> None:
+        """A command of the artist's ended: with the lesson open, it may have been its step, or an undo of one."""
+        if self.lesson is None:
+            return
+        if self.lesson.building and command == "run_script":
+            self.lesson.finished_step(error)
+            if not error:
+                self.frame_all()
+        else:
+            self.lesson.refresh()
 
     def show_quick_start(self) -> None:
         """Help > Quick start, inside the app (judges r12: it left the app for a browser)."""
@@ -6567,6 +6598,7 @@ class MainWindow(QMainWindow):
             self._resim["after"] = max(0, self._resim["after"] - 1)
         self._edit_waiting = self._edit_waiting and self.pending > 0
         self._all_taken()
+        self._lesson_over(name if origin == "UI" else "")
         if self.stage is not None and self.stage._note.startswith("Empty scene"):
             self.stage.set_note(self.stage_note())  # the command may have made the first object
         if self.pending == 0:
@@ -7060,6 +7092,7 @@ class MainWindow(QMainWindow):
         if self._resim is not None:
             self._resim["after"] = max(0, self._resim["after"] - 1)
         self._all_taken()
+        self._lesson_over(message.split(":", 1)[0] if origin == "UI" else "", message)
         self._edit_waiting = self._edit_waiting and self.pending > 0
         if self.pending == 0:
             self.node_view.set_cooking(())

@@ -226,3 +226,23 @@ def test_fs1_gate_a_thousand_bullet_holes_and_fifty_dents():
         if len(wall):
             worst = max(worst, float(np.abs(np.hypot(P[wall, 0] - x, P[wall, 2] - z) - 0.0045).max()))
     assert clear.sum() > 25 and worst < 0.5 * cell, (worst / cell, clear.sum())
+
+
+def test_a_damaged_field_reads_the_same_through_the_compiled_core():
+    """Damage used to send the whole model under it to the slow recipe: a drawn outline with two dents took 18 s to view."""
+    e = Engine()
+    ring = [[round(float(np.cos(a)), 4), round(0.6 * float(np.sin(a)), 4)] for a in np.linspace(0, 2 * np.pi, 80, endpoint=False)]
+    e.create_node("field_outline", name="plate", params={"shape": "lasso", "points": json.dumps(ring), "size": [1, 1, 0.1], "cap": 0.01})
+    e.create_node("field_damage", name="hit")
+    e.connect(source="plate", output="field", target="hit", input="field")
+    e.field_dent("hit", at=[0.3, 0, 0.05], direction=[0, 0, -1], radius=0.1, depth=0.03)
+    e.field_cut("hit", points=[[-0.4, -0.2, 0.05], [-0.1, 0.2, 0.05]], width=0.02)
+    e.create_node("field_box", name="post", params={"size": [0.1, 0.1, 0.6], "center": [0.7, 0, 0]})
+    e.create_node("field_boolean", name="both", params={"mode": "union", "seam": "round", "radius": 0.02})
+    e.connect(source="hit", output="field", target="both", input="a")
+    e.connect(source="post", output="field", target="both", input="b")
+    p = np.random.default_rng(4).uniform([-1.1, -0.7, -0.1], [1.1, 0.7, 0.1], (20_000, 3))
+    for node in ("hit", "both"):  # damage last, and damage inside something else
+        r = e.field(node).recipe()
+        np.testing.assert_allclose(r.distance(p), r.evaluate(p)[0], atol=1e-9)
+        assert any(k[0] == "compiled" and v is not None for k, v in r._cache.items() if isinstance(k, tuple))

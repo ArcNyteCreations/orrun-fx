@@ -117,6 +117,13 @@ def external(ref: str):
         raise RecipeError(f"external shape {ref!r} is not loaded") from None
 
 
+class _NoOwners(dict):
+    """In place of the shapes' numbers where only the distance is asked for: nobody reads who owns a point."""
+
+    def __missing__(self, _key) -> int:
+        return 0
+
+
 @dataclass
 class Recipe:
     name: str = "model"
@@ -232,7 +239,9 @@ class Recipe:
         return self._eval(node_id, np.asarray(p, np.float64).reshape(-1, 3), ids)
 
     def distance(self, p: np.ndarray) -> np.ndarray:
-        return self.evaluate(p)[0]
+        if self.root is None:
+            return self.evaluate(p)[0]
+        return self._eval(self.root, np.asarray(p, np.float64).reshape(-1, 3), _NoOwners())[0]
 
     def gradient(self, p: np.ndarray, eps: float = 1e-5) -> np.ndarray:
         """Unit outward normals by central differences (tetrahedral, 4 evaluations)."""
@@ -504,7 +513,8 @@ class Recipe:
             if ck not in self._cache:
                 self._cache[ck] = _dent_grid(np.asarray(dents, np.float64))
             q = p - _dent_offset(self._cache[ck], p)
-        cur = list(self._eval(n["child"], q, ids, track))
+        fast = self._compiled(n["child"]) if isinstance(ids, _NoOwners) and not track and len(q) >= 512 else None
+        cur = list(self._eval(n["child"], q, ids, track)) if fast is None else [np.asarray(fast(q)), np.zeros(len(q), np.int64)]
         cuts = n.get("cuts") or ()
         if len(cuts) and len(p):
             ix = self._cut_index(n)
@@ -516,6 +526,25 @@ class Recipe:
                 d[live] = np.maximum(d[live], -dc)
                 cur[0] = d
         return tuple(cur)
+
+    def _compiled(self, nid: str):
+        """``distance(p)`` of the field under node ``nid`` through the compiled core, kept; None where it reads outside data.
+        The core has no damage node, and a mark on a part must not make the whole part slow."""
+        key = ("compiled", nid)
+        if key not in self._cache:
+            keep, todo = {}, [nid]
+            while todo:
+                k = todo.pop()
+                if k not in keep:
+                    c = keep[k] = self.nodes[k]
+                    todo += [*c.get("children", ()), *([c["child"]] if "child" in c else ())]
+            if any(c["kind"] == "external" for c in keep.values()):
+                self._cache[key] = None
+            else:
+                from ...unified import sdf_native as SN
+
+                self._cache[key] = SN.compiled(Recipe(self.name, keep, nid))
+        return self._cache[key]
 
     def _cut_index(self, n: dict) -> dict:
         """Per damage node, made once: a sparse grid of cells one reach wide listing the cuts that reach each."""

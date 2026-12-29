@@ -19,7 +19,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .. import __version__
-from ..agent import GROUPS, code_skill_md, reference, skill_md
+from ..agent import GROUPS, code_skill_md, playbook_md, reference, skill_md
 from ..core import progress
 from ..agent import paths as agent_paths
 from ..core.api import deprecation_note
@@ -36,7 +36,7 @@ CODE_INSTRUCTIONS = (
     "read their stubs with api_docs(names) before using them. Look at your work: look(scene_image()) in a script "
     "returns the picture. To make something visible: create a node (field_sphere, field_box...) and set its display "
     "flag; the Output node takes only solvers (api_docs(['make_things_appear'])). Units meters/kg/s, Z up. Read the "
-    "resource orrunfx://skill for recipes."
+    "resource orrunfx://skill for recipes, and orrunfx://playbook before modeling a set, a prop or a machine."
 )
 
 INSTRUCTIONS = (
@@ -46,7 +46,8 @@ INSTRUCTIONS = (
     "and create_node / connect / set_node_param build procedural setups (for example rigid_box -> array -> "
     "rigid_solver makes a row of boxes). Wire a new node's input before its output. "
     "Units are meters, kilograms and seconds; Z is up. "
-    "Read the resource orrunfx://skill first: it explains the node graph, the rules and ready recipes. "
+    "Read the resource orrunfx://skill first: it explains the node graph, the rules and ready recipes; and orrunfx://playbook "
+    "before modeling a set, a prop or a machine. "
     "live_status says whether you share the artist's open app (they see each change and can undo it) "
     "or work headless; attach_live moves you onto the app's scene. "
     "api_info gives the app, command API and scene format versions; a tool marked DEPRECATED still works but "
@@ -93,6 +94,12 @@ def create_server(engine: Engine | None = None, groups: list[str] | None = None,
                      description="Every tool and node type with parameters, limits and defaults.")
     def ref() -> str:
         return reference()
+
+    @server.resource("orrunfx://playbook", name="Field playbook", mime_type="text/markdown",
+                     description="How to model with Unified Fields for film: six rules, the traps, and an alcove built "
+                                 "step by step from first curve to damage, as scripts that run. Read it before modeling.")
+    def playbook() -> str:
+        return playbook_md()
 
     @server.prompt(name="orrastra_guide", description="Start a session with the Orrastra agent guide loaded.")
     def guide_prompt() -> str:

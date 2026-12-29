@@ -116,6 +116,21 @@ class _Cam:
         self.eye = self.target - self.f * self.distance
         self.s = 0.5 * h / math.tan(0.5 * self.fov)
 
+    @classmethod
+    def through(cls, cam: dict, w: int, h: int) -> _Cam:
+        """A scene camera's own view ({eye, target, up, fov}, core/render_camera.py)."""
+        self = cls("persp", (0, 0, 0), (1, 1, 1), w, h)
+        self.eye, self.target = np.asarray(cam["eye"], float), np.asarray(cam["target"], float)
+        f = self.target - self.eye
+        self.distance = float(np.linalg.norm(f))
+        self.f = f / self.distance
+        r = np.cross(self.f, np.asarray(cam.get("up") or (0.0, 0.0, 1.0), float))
+        self.r = r / np.linalg.norm(r) if np.linalg.norm(r) > 1e-9 else np.array([1.0, 0.0, 0.0])
+        self.u = np.cross(self.r, self.f)
+        self.fov = math.radians(float(cam["fov"]))
+        self.s = 0.5 * h / math.tan(0.5 * self.fov)
+        return self
+
     def project(self, p):
         rel = np.atleast_2d(np.asarray(p, float)) - self.eye
         z = rel @ self.f
@@ -145,7 +160,7 @@ def _euler(deg) -> np.ndarray:
     return rz @ ry @ rx
 
 
-def gather(engine) -> dict:
+def gather(engine, detail: int = 0, frame: float | None = None, focus: str = "", paint: bool = False) -> dict:
     """What is in the scene right now, as plain arrays: the one place that knows how solvers store state."""
     scene, sim = engine.scene, engine.sim
     out = {"boxes": [], "particles": None, "speeds": None, "radius": 0.0, "cloth": [], "colliders": [],
@@ -215,7 +230,7 @@ def gather(engine) -> dict:
         out["warnings"].append(f"characters not drawn: {type(e).__name__}: {e}")
     out["models"] = []
     try:  # field models (the displayed node) and brick objects: surface cells, as the viewport traces them
-        _models(engine, out)
+        _models(engine, out, detail, frame, focus, paint)
     except Exception as e:  # noqa: BLE001
         out["warnings"].append(f"models not drawn: {type(e).__name__}: {e}")
     for m in getattr(scene, "mesh_colliders", []):
@@ -225,9 +240,12 @@ def gather(engine) -> dict:
     return out
 
 
-def _models(engine, out: dict) -> None:
-    """Brick objects and the node with the display flag, as surface cells (points, normals, cell size) or, for a
-    polygon node, triangles. Code mode's agents model with fields and bricks; they must see them headless too."""
+def _models(engine, out: dict, detail: int = 0, frame: float | None = None, focus: str = "", paint: bool = False) -> None:
+    """Brick objects, the node with the display flag and every other object that is shown, as surface cells (points,
+    normals, cell size, colour) or, for a polygon node, triangles. ``detail``: cells across a field model (0: the quick store,
+    which every model but ``focus`` gets when there is one). ``frame``: field models as they are then (None: the simulation's
+    frame). ``paint``: in their own colours, paint layers included. Code mode's agents model with fields and bricks; they must
+    see them headless too."""
     from ..unified import views
     from ..unified.gen import to_store
 
@@ -240,20 +258,74 @@ def _models(engine, out: dict) -> None:
             lv += 1
         sv = views.surface(st, lv)
         if len(sv.P):
-            out["models"].append((b["name"], np.asarray(sv.P, float), np.asarray(sv.N, float), float(sv.cell)))
+            out["models"].append((b["name"], np.asarray(sv.P, float), np.asarray(sv.N, float), float(sv.cell), MODEL))
     graph = engine.scene.graph or {"nodes": {}}
-    shown = graph.get("display")
-    for k in [shown] if shown in graph["nodes"] else []:
-        geo = engine.geometry(k)
-        tris, _ = geo.triangles()  # (point indices per triangle, owning polygon)
-        if len(tris):
-            out["cloth"].append((k, np.asarray(geo.P, float), np.asarray(tris, int), MODEL))
-        elif geo.has_attrib("point", "N"):  # a field node: one point per surface cell of its quick store
-            P = np.asarray(geo.P, float)
-            from ..core.field_nodes import PREVIEW_RESOLUTION
+    from ..core import scene_objects as SO
+    from ..core.nodegraph import type_for
 
-            cell = float(np.max(np.ptp(P, 0))) / PREVIEW_RESOLUTION if len(P) else 0.01
-            out["models"].append((k, P, np.asarray(geo.attrib("point", "N"), float), cell))
+    at = frame if frame is not None else engine.sim.frame if engine.sim is not None else 0
+    first = graph.get("display")
+    nodes = [first] if first in graph["nodes"] and SO.display_shown(graph) else []
+    for k in nodes + [k for k in SO.shown(graph) if k not in nodes]:
+        if not any(s.type in ("field", "geometry") for s in type_for(graph["nodes"][k]).outputs):
+            continue  # a body or a solver: drawn from the simulation
+        name = SO.of_node(graph, k) or k
+        try:
+            had = len(out["models"])
+            _model(engine, _under_paint(graph, k), name, SO.look(graph, name), detail if focus in ("", name) else 0, float(at), out)
+            if paint:
+                for i in range(had, len(out["models"])):
+                    n, P, N, cell, colour = out["models"][i]
+                    out["models"][i] = (n, P, N, cell, _painted(engine, k, float(at), P, N, SO.look(graph, name), colour))
+        except Exception as e:  # noqa: BLE001 - one broken object must not hide the others
+            out["warnings"].append(f"{name} not drawn: {type(e).__name__}: {e}")
+
+
+def _under_paint(graph: dict, k: str) -> str:
+    """The node whose shape ``k`` shows: paint never moves the surface, and baking it takes far longer than this picture."""
+    while graph["nodes"][k]["type"] == "field_paint":
+        up = next((e for e in graph["links"] if (e["to"], e["in"]) == (k, "field")), None)
+        if up is None:
+            break
+        k = up["from"]
+    return k
+
+
+def _painted(engine, k: str, frame: float, P, N, look: dict, plain):
+    """The colour (sRGB, 0 to 1) at each surface point: the paint of a Field Paint node, else the object's own look."""
+    if engine.scene.graph["nodes"][k]["type"] != "field_paint":
+        return tuple(float(c) for c in look["colour"]) if look.get("colour") else plain
+    from ..core.import_nodes import store_of
+    from ..unified import views
+
+    st = store_of(engine.field(k, frame))
+    if st is None or not st.levels:
+        return plain
+    c = np.clip(views._colour(st, np.asarray(P), np.asarray(N), 0), 0.0, 1.0)
+    return np.where(c <= 0.0031308, c * 12.92, 1.055 * c ** (1 / 2.4) - 0.055)
+
+
+def _model(engine, k: str, name: str, look: dict, detail: int, frame: float, out: dict) -> None:
+    from ..core.field_nodes import PREVIEW_RESOLUTION, view_bricks
+    from ..core.nodegraph import type_for
+    from ..unified import views
+
+    colour = MODEL
+    if look.get("colour"):
+        colour = "#" + "".join(f"{round(255 * (0.4 + 0.5 * float(c))):02x}" for c in look["colour"])  # a tint: form reads first
+    if detail and any(s.type == "field" for s in type_for(engine.scene.graph["nodes"][k]).outputs):
+        sv = views.surface(view_bricks(engine.field(k, frame), detail, False), 0)
+        if len(sv.P):
+            out["models"].append((name, np.asarray(sv.P, float), np.asarray(sv.N, float), float(sv.cell), colour))
+        return
+    geo = engine.geometry(k, frame=frame)
+    tris, _ = geo.triangles()  # (point indices per triangle, owning polygon)
+    if len(tris):
+        out["cloth"].append((name, np.asarray(geo.P, float), np.asarray(tris, int), MODEL))
+    elif geo.has_attrib("point", "N"):  # a field node: one point per surface cell of its quick store
+        P = np.asarray(geo.P, float)
+        cell = float(np.max(np.ptp(P, 0))) / PREVIEW_RESOLUTION if len(P) else 0.01
+        out["models"].append((name, P, np.asarray(geo.attrib("point", "N"), float), cell, colour))
 
 
 def _draw_models(p, cam, models, shading: str, w: int, h: int) -> None:
@@ -265,19 +337,20 @@ def _draw_models(p, cam, models, shading: str, w: int, h: int) -> None:
         return
     zbuf = np.full(h * w, np.inf)
     rgb = np.zeros((h * w, 3), np.float64)
-    base = np.array(QColor(MODEL).getRgbF()[:3])
-    for _name, P, N, cell in models:
+    for _name, P, N, cell, colour in models:
+        base = np.array(QColor(colour).getRgbF()[:3]) if isinstance(colour, str) else np.asarray(colour, float)
+        base = np.broadcast_to(base, (len(P), 3))
         if len(P) > MAX_SURFELS:
             sel = np.linspace(0, len(P) - 1, MAX_SURFELS).astype(int)
-            P, N, cell = P[sel], N[sel], cell * (len(P) / MAX_SURFELS) ** 0.5
+            P, N, base, cell = P[sel], N[sel], base[sel], cell * (len(P) / MAX_SURFELS) ** 0.5
         nn = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
         facing = (nn @ cam.f) < 0.05  # back-facing cells are hidden by the front ones anyway
-        P, nn = P[facing], nn[facing]
+        P, nn, base = P[facing], nn[facing], base[facing]
         xy, z = cam.project(P)
         ok = z > 0.01
-        xy, z, nn = xy[ok], z[ok], nn[ok]
+        xy, z, nn, base = xy[ok], z[ok], nn[ok], base[ok]
         sh = np.minimum(_shade(cam, nn, 0.3, 1.0, shading), 1.2)
-        r = np.clip(np.ceil(0.75 * cell * cam.s / z), 1, 6).astype(int)
+        r = np.clip(np.ceil(0.7 * cell * cam.s / z + 0.5), 1, 24).astype(int)  # squares of 2r - 1 pixels: as wide as a cell's diagonal, so no holes
         for rr in np.unique(r):
             m = r == rr
             for dx in range(-int(rr) + 1, int(rr)):
@@ -286,13 +359,13 @@ def _draw_models(p, cam, models, shading: str, w: int, h: int) -> None:
                     y = np.round(xy[m, 1]).astype(int) + dy
                     inside = (x >= 0) & (x < w) & (y >= 0) & (y < h)
                     idx = y[inside] * w + x[inside]
-                    zz, ss = z[m][inside], sh[m][inside]
+                    zz, ss = z[m][inside], base[m][inside] * sh[m][inside][:, None]
                     order = np.argsort(-zz)  # far first, so the nearest write lands last
                     idx, zz, ss = idx[order], zz[order], ss[order]
                     near = zz < zbuf[idx]
                     idx, zz, ss = idx[near], zz[near], ss[near]
                     zbuf[idx] = zz
-                    rgb[idx] = np.clip(base[None] * ss[:, None], 0, 1)
+                    rgb[idx] = np.clip(ss, 0, 1)
     hit = np.isfinite(zbuf)
     rgba = np.zeros((h * w, 4), np.uint8)
     rgba[hit, :3] = (rgb[hit] * 255).astype(np.uint8)
@@ -311,7 +384,7 @@ def _bounds(scene, g) -> tuple[np.ndarray, np.ndarray]:
         pts += [g["particles"].min(0), g["particles"].max(0)]
     for _, lo, hi in g["water_blocks"]:
         pts += [lo, hi]
-    for _, p, _t, _c in g["cloth"] + g["colliders"] + g.get("models", []):
+    for _, p, *_ in g["cloth"] + g["colliders"] + g.get("models", []):
         if len(p):
             pts += [p.min(0), p.max(0)]
     if not pts:
@@ -347,8 +420,11 @@ def _shade(cam, nrm, lo: float, hi: float, shading: str, two_sided: bool = False
 
 
 def render_scene(engine, view: str = "persp", width: int = 1024, height: int | None = None,
-                 path=None, labels: bool = True, title: str = "", shading: str = "matcap") -> dict:
-    """Draw the scene as it is now (simulated state when built) to a PNG. ``shading`` is "matcap" (Clay
+                 path=None, labels: bool = True, title: str = "", shading: str = "matcap", detail: int = 0, focus: str = "",
+                 frame: float | None = None, camera: str = "", paint: bool = False) -> dict:
+    """Draw the scene as it is now (simulated state when built) to a PNG. ``detail``: cells across each field model
+    (0: the quick store). ``focus``: the model to fill the picture with. ``frame``: field models as they are
+    then (None: now). ``camera``: look through this Camera node. ``paint``: real colours, with paint layers. ``shading`` is "matcap" (Clay
     matcap brightness on each object's colour, the default) or "studio" (one fixed light)."""
     from PySide6.QtCore import QPointF, QRectF, Qt
     from PySide6.QtGui import QColor, QFont, QImage, QLinearGradient, QPainter, QPen, QPolygonF
@@ -361,9 +437,24 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
         raise CommandError(f"shading must be one of {', '.join(SHADINGS)}, not {shading!r}")
     ensure_qt()
     w, h = clamp_size(width, height)
-    scene, g = engine.scene, gather(engine)
+    scene, g = engine.scene, gather(engine, detail, frame, focus, paint)
     lo, hi = _bounds(scene, g)
+    if focus:
+        near = [m[1] for m in g["models"] + g["cloth"] if m[0] == focus and len(m[1])]
+        if not near:
+            raise CommandError(f"no shown model named {focus!r}; focus takes one of: {', '.join(m[0] for m in g['models'] + g['cloth']) or 'none'}")
+        lo, hi = near[0].min(0), near[0].max(0)
     cam = _Cam(view, lo, hi, w, h)
+    if camera:
+        from ..camera.solve import cameras
+        from ..core.render_camera import camera_at
+
+        found = cameras(scene)
+        node = next((k for k, v in found.items() if camera in (k, v.get("name"))), None)
+        if node is None:
+            raise CommandError(f"no camera {camera!r}; cameras are {[v.get('name') or k for k, v in found.items()]}")
+        cam = _Cam.through(camera_at(scene, float(frame or 0.0), node), w, h)
+        view = "camera"
     img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
     p = QPainter(img)
     p.setRenderHint(QPainter.Antialiasing)
@@ -484,7 +575,7 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
                 named.append((name, pts[np.argmax(pts[:, 2])]))
         for name, flo, fhi in g["water_blocks"]:
             named.append((name, (flo + fhi) / 2))
-        for name, pts, _n, _c in g.get("models", []):
+        for name, pts, *_ in g.get("models", []):
             if len(pts):
                 named.append((name, pts[np.argmax(pts[:, 2])]))
         if parts is not None and len(parts) and scene.liquid_bodies:
@@ -517,8 +608,11 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
         p.drawText(o + d * 1.4 + QPointF(-4, 4), label)
 
     sim = engine.sim
+    at = frame
     frame = sim.frame if sim is not None else 0
     t = sim.time if sim is not None else 0.0
+    if at is not None and sim is None:
+        frame, t = at, at / scene.settings.fps
     counts = []
     if scene.rigid_boxes:
         counts.append(f"{len(scene.rigid_boxes)} rigid")

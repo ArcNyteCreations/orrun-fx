@@ -11,6 +11,9 @@ app command is a plain function inside `run_script`. Four tools:
   did is undone and you get the line and the error. Fix that line and run it again.
 - `undo()`: take back the last script (or any last change).
 
+**Modeling a set, a prop, a vehicle or a machine? Read `api_docs(["playbook"])` first** (also `orrunfx://playbook`): six rules
+for fields in film, the traps, and an alcove built in six scripts from first curve to damage.
+
 ## Make things appear (read this first)
 
 Nothing needs wiring to be seen. A node shows in the viewport and in `scene_image` when it has the **display
@@ -79,7 +82,8 @@ modules `json`, `math`, `re`, `datetime`, `typing` work. Not available: files, n
 
 - Search, read the stubs, then write one script per idea (build the thing, then look at it). Ten small edits in
   one script are one turn and one undo step for the artist.
-- Look before you report: end a build script with `look(scene_image(view="persp"))`, a sim with
+- Look before you report: end a build script with `look(scene_image(view="persp"))` (`detail=400` shows small bevels and gaps, which
+  the quick picture rounds off; `focus="name"` fills the picture with one part; `frame=20` shows field models at that frame), a sim with
   `look(contact_sheet(frames=24, shots=6))`, a node network with `look(graph_image())`.
 - Try variants in a loop and keep the best (`set_node_param`, then measure), instead of one call per turn.
 - Units are metres, kilograms and seconds; Z is up. Wire a new node's input before its output.
