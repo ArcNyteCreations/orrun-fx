@@ -41,7 +41,7 @@ class Side:
             L=np.concatenate(L); pt=np.concatenate([np.concatenate([z['oct'],z['coef']],1) for z in zs]).astype(np.int16); s.b.update(leaves=buf(L),patches=buf(pt)); s.data=len(L)*24+pt.nbytes
         o=spy.SlangCompilerOptions(); o.include_paths=[HERE]; o.defines={'SIDE':str(side),'FAST':str(int(fast)),'COUNT':str(int(count))}
         ses=dev.create_slang_session(o); s.ker=dev.create_compute_kernel(ses.load_program(str(HERE/'race.slang'),['main']))
-    def run(s,rays,shadow=0,reps=1,read=True):
+    def run(s,rays,shadow=0,reps=1,read=True,many=1):
         o,d,out,n=rays; q=dev.create_query_pool(type=spy.QueryType.timestamp,count=2); T=[]
         for r in range(reps):
             enc=dev.create_command_encoder(); enc.write_timestamp(q,0)
@@ -51,12 +51,12 @@ class Side:
                 for k,v in s.b.items():
                     f=cur.find_field(k) if hasattr(cur,'find_field') else cur[k]
                     if f.is_valid(): cur[k]=v
-                pe.dispatch([1024,(n+1023)//1024,1])
-            enc.write_timestamp(q,1); dev.submit_command_buffer(enc.finish()); dev.wait(); a=q.get_timestamp_results(0,2); T.append(a[1]-a[0])
+                for _ in range(many): pe.dispatch([1024,(n+1023)//1024,1])
+            enc.write_timestamp(q,1); dev.submit_command_buffer(enc.finish()); dev.wait(); a=q.get_timestamp_results(0,2); T.append((a[1]-a[0])/many)
         return T,(out.to_numpy().view(np.float32).reshape(-1,4)[:n].copy() if read else None)
 def rays(o,d):
     f=lambda a:buf(np.concatenate([a,0*a[:,:1]],1).astype(np.float32)); return f(o),f(d),buf(np.zeros((len(o),4),np.float32)),len(o)
-SIDES={'bricks, as today':(0,0,0),'bricks, tuned':(0,1,1),'pieces, plain':(1,0,0),'pieces, tuned':(1,1,1)}
+SIDES={'bricks, as today':(0,0,0),'bricks, tight box':(0,1,0),'bricks, tuned':(0,1,1),'pieces, plain':(1,0,0),'pieces, tuned':(1,1,1)}
 if mode=='check' and len(sys.argv)>3: SIDES={'pieces, plain':(1,0,0),'pieces tight only':(1,1,0),'pieces fast only':(1,0,1),'bricks, as today':(0,0,0)}
 if mode in('check','both'):
     for n,z in S.items():
@@ -83,12 +83,12 @@ def contest(title,names,mats,which,eye,look,N,fov,off,reps):
         T={k:[] for k in sd}
         for r in range(reps+2):
             for k in (list(sd) if r%2 else list(sd)[::-1]):
-                t,_=sd[k].run(R,shd,read=False); T[k]+=t if r>1 else []
+                t,_=sd[k].run(R,shd,read=False,many=MANY); T[k]+=t if r>1 else []
         for k in sd: res[k][lab]=[R[3]/np.median(T[k])/1e6,(np.percentile(T[k],75)-np.percentile(T[k],25))/np.median(T[k]),float((sd[k].run(R,shd)[1][:,3]>=0).mean())]
     for k in sd: print(f'   {k:17s} '+' | '.join(f'{l}: {v[0]:7.1f} Mrays/s (spread {v[1]*100:.0f}%, hits {v[2]*100:.2f}%)' for l,v in res[k].items())+f' | shape data {sd[k].data/1e6:.2f} MB, boxes {sd[k].bytes/1e6:.2f} MB',flush=True)
     return {'title':title,'res':res,'data':{k:sd[k].data for k in sd},'boxes':{k:sd[k].bytes for k in sd}}
 if mode in('time','both'):
-    N=int(os.environ.get('RACE_N','2048')); reps=int(os.environ.get('RACE_REPS','15')); out=[]
+    MANY=int(os.environ.get('RACE_MANY','8')); N=int(os.environ.get('RACE_N','2048')); reps=int(os.environ.get('RACE_REPS','9')); out=[]
     for n,z in S.items():
         B_=float(z['B']); e=np.array([1.3,-2.4,1.0]); e*=2.2*B_/np.linalg.norm(e); out.append(contest(n,[n],None,None,e,(0,0,0),N,.45,max(.25*float(z['cell']),3*float(z['tol'])),reps))
     C=int(os.environ.get('RACE_COPIES','24')); I=int(os.environ.get('RACE_PLACED','1500')); names=[n for n in S for _ in range(C)]; rng=np.random.default_rng(3); mats=[]; which=[]

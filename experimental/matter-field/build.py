@@ -14,16 +14,19 @@ elif name=='rock':
     for f,a in((6,.03),(18,.010),(55,.0033),(160,.0011)):
         v=rng.normal(size=(14,3)); v/=np.linalg.norm(v,axis=1)[:,None]; K+=[(f*2*x,a/3.7,rng.uniform(0,6.28)) for x in v]
     W=np.array([k[0] for k in K]);A=np.array([k[1] for k in K]);PH=np.array([k[2] for k in K])
-    def D(p):
-        p=np.asarray(p,float).reshape(-1,3); out=np.empty(len(p))
-        for i in range(0,len(p),16384):
-            q=p[i:i+16384]; s=q@W.T+PH; r=np.linalg.norm(q,axis=1); v=r-.4+np.sin(s)@A; g=q/np.maximum(r,1e-9)[:,None]+(np.cos(s)*A)@W
-            out[i:i+16384]=v/np.maximum(np.linalg.norm(g,axis=1),.5)
-        return out
+    W4,A4,P4=W.astype(np.float32),A.astype(np.float32),PH.astype(np.float32)
+    def both(p):
+        p=np.asarray(p,float).reshape(-1,3); out=np.empty(len(p)); G=np.empty((len(p),3))
+        for i in range(0,len(p),4096):
+            q=p[i:i+4096]; w=q.astype(np.float32)@W4.T+P4; r=np.linalg.norm(q,axis=1); g=q/np.maximum(r,1e-9)[:,None]+(np.cos(w)*A4)@W4; l=np.linalg.norm(g,axis=1)
+            out[i:i+4096]=(r-.4+np.sin(w)@A4)/np.maximum(l,.5); G[i:i+4096]=g/np.maximum(l,1e-9)[:,None]
+        return out,G
+    D=lambda p: both(p)[0]
     B=0.5
-else:   # a real scan: Poly Haven's namaqualand_boulder_05 (CC0)
+else:   # real scans from Poly Haven (CC0): namaqualand_boulder_05 and marble_bust_01
+    SCAN={'scan':'b','bust':'marble_bust_01'}[name]
     from orrunfx.unified import meshsdf
-    g=json.load(open('/home/user/meas/dl/b.gltf')); bb=open('/home/user/meas/dl/b.bin','rb').read(); Vs=[];Ts=[];n0=0
+    g=json.load(open(f'/home/user/meas/dl/{SCAN}.gltf')); bb=open(f'/home/user/meas/dl/{SCAN}.bin','rb').read(); Vs=[];Ts=[];n0=0
     def acc(i):
         a=g['accessors'][i]; bv=g['bufferViews'][a['bufferView']]; dt={5126:np.float32,5123:np.uint16,5125:np.uint32}[a['componentType']]; k=3 if a['type']=='VEC3' else 1
         return np.frombuffer(bb,dt,a['count']*k,bv.get('byteOffset',0)+a.get('byteOffset',0)).reshape(-1,k)
@@ -34,10 +37,13 @@ else:   # a real scan: Poly Haven's namaqualand_boulder_05 (CC0)
     print('scan',len(V),'points',V.max(0)-V.min(0),flush=True)
 h=2*B/res
 def grad(p,e=1e-5):
+    if name=='rock': return both(p)[1]
     q=np.concatenate([p+e*s*np.eye(3)[a] for a in range(3) for s in(1,-1)]); d=D(q).reshape(6,-1)
     g=np.stack([d[0]-d[1],d[2]-d[3],d[4]-d[5]],1); return g/np.maximum(np.linalg.norm(g,axis=1),1e-12)[:,None]
 def project(p,n=4):
-    for _ in range(n): p=p-grad(p)*D(p)[:,None]
+    for _ in range(n):
+        if name=='rock': d,g=both(p); p=p-g*d[:,None]
+        else: p=p-grad(p)*D(p)[:,None]
     return p
 def oct_i(n,b=32767):
     m=n/np.abs(n).sum()
@@ -52,6 +58,7 @@ def frame(n):   # smallest component's axis, x first on ties
 def basis(u,v): return np.stack([np.ones_like(u),u,v,u*u,u*v,v*v,u**3,u*u*v,u*v*v,v**3],1)
 def ev(pa,x): n,u,v,c=pa[:4]; return x@n-basis(x@u,x@v)@c
 QC=16383
+ALLOW=0 if name in('hard','smooth') else .01   # bricks are held to their 99th percentile, so the pieces get the same 1% on rough shapes
 def fit(x,nr,tol):
     left=np.ones(len(x),bool); P=[]
     for _ in range(4):
@@ -68,7 +75,7 @@ def fit(x,nr,tol):
             if best is not None and best[1].sum()==left.sum(): break
         if best is None: break
         P.append(best[0]); left&=~best[1]
-    return P,left.mean()<.004 and len(P)>0
+    return P,left.mean()<max(.004,ALLOW) and len(P)>0
 def tables(k):  # every min/max order of k patches as a truth table over "inside patch i"
     bits=np.array([[(m>>i)&1 for i in range(k)] for m in range(1<<k)],bool); out={}
     for p in itertools.permutations(range(k)):
@@ -97,11 +104,11 @@ def cell(a):
     t=np.concatenate([c+(rng.random((900,3))-.5)*S*1.04,s+rng.normal(size=s.shape)*tol*3,s+nr*tol*1.5,s-nr*tol*1.5]); t=t[(np.abs(t-c)<=half).all(1)]
     dt=D(t); I=np.stack([ev(p,(t-c)/S)<0 for p in P]); key=(I<<np.arange(len(P))[:,None]).sum(0); far=np.abs(dt)>tol
     bad=[((T[key]!=(dt<0))&far).sum() for _,T in TB[len(P)]]; j=int(np.argmin(bad))
-    if bad[j]>0 and not last: return('split',)
+    if bad[j]>ALLOW*len(t) and not last: return('split',)
     si=s[(np.abs(s-c)<half).all(1)]; m=S*.03; lo=np.maximum(si.min(0)-m,c-half); hi=np.minimum(si.max(0)+m,c+half)
     return('leaf',c,S,P,TB[len(P)][j][0],lo,hi,bad[j]>0 or not ok)
 def make(tol):
-    S=(8 if name in('rock','scan') else 16)*h; n=int(np.ceil(2*B/S)); g=-B+S*(np.arange(n)+.5); todo=np.stack(np.meshgrid(g,g,g,indexing='ij'),-1).reshape(-1,3); todo=todo[np.abs(D(todo))<S*1.3]; L=[]; nodes=len(todo)
+    S=(8 if name in('rock','scan','bust') else 16)*h; n=int(np.ceil(2*B/S)); g=-B+S*(np.arange(n)+.5); todo=np.stack(np.meshgrid(g,g,g,indexing='ij'),-1).reshape(-1,3); todo=todo[np.abs(D(todo))<S*1.3]; L=[]; nodes=len(todo)
     with Pool(W_) as po:
         for lv in range(7):
             R=po.map(cell,[(c,S,tol,i+lv*10**6,lv==6) for i,c in enumerate(todo)],chunksize=16)
@@ -112,7 +119,7 @@ def make(tol):
     return L,nodes
 t0=time.time(); st=BrickStore.from_distance(D,(np.full(3,-B),np.full(3,B)),h); st0=st
 if name=='hard': st=BrickStore.from_field(model,h)      # with today's sharp-edge records: the error to match
-q=(rng.random((150000 if name in('rock','scan') else 400000,3))-.5)*2*B; d=D(q); q=q[np.abs(d)<2*h][:20000]; s=project(q); s=s[np.abs(D(s))<h*1e-3]; ns=grad(s)
+q=(rng.random((150000 if name in('rock','scan','bust') else 400000,3))-.5)*2*B; d=D(q); q=q[np.abs(d)<2*h][:20000]; s=project(q); s=s[np.abs(D(s))<h*1e-3]; ns=grad(s)
 lo=np.full(len(s),-2*h); hi=-lo
 for _ in range(18):
     m=(lo+hi)/2; r=st.sample_sdf(s+ns*m[:,None]); o=np.asarray(r[0] if isinstance(r,tuple) else r)>0; hi=np.where(o,m,hi); lo=np.where(o,lo,m)
