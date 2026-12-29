@@ -164,7 +164,9 @@ def test_the_kept_file_still_finds_its_brick_stores(saved, monkeypatch, tmp_path
     e = Engine()
     e.load_scene(str(home / "sculpted.orrun"))
     e.remove_bricks("rock")
+    (home / "sculpted.orrun66").write_text('{"compose": {}}')  # a kept layer without bricks of its own stops no cleaning up
     e.save_scene(str(home / "sculpted.orrun"))
+    assert e._save_bricks(home / "sculpted.orrun") is not None
     old = home / "sculpted.orrun67"
     assert old.exists()
     e = Engine()
@@ -188,6 +190,56 @@ def test_a_layer_and_what_it_lies_on_change_together(later, tmp_path):
     (tmp_path / "top.orrun").write_text(json.dumps({"format": head, "compose": {"sublayers": ["shot.orrun"]}}))
     e.load_scene(str(tmp_path / "top.orrun"))
     assert e.scene.graph["nodes"]["set:ball"]["params"]["radius"] == 0.7
+
+
+@pytest.mark.parametrize("flat", [False, True])
+def test_changes_to_what_is_gone_wait_for_it(later, tmp_path, flat):
+    """The old build saved ``shot`` with its payload ``set`` switched off, and with changes to ``prop``, a reference it had taken out."""
+    (tmp_path / "set.orrun").write_text(json.dumps(_old(later)))
+    wire = {"from": "set:box", "out": "shape", "to": "set:move", "in": "field"}
+    over = {"nodes": {f"{r}:ball": {"params": {"rad": 0.7, "shine": 2.0}} for r in ("set", "prop")}, "links": [{**wire, "$delete": True}]}
+    block: dict = {"references": [{"name": "set", "asset": "set.orrun", "payload": True, "loaded": False}]}
+    d = {"graph": over, "compose": block} if not flat else {"graph": {"nodes": {}, "links": []}, "compose": {**block, "flat": True, "orphans": {"graph": over}}}
+    p = tmp_path / "shot.orrun"
+    p.write_text(json.dumps({"format": {"name": F.FORMAT_NAME, "version": later, "app": "then"}, **d}))
+    e = Engine()
+    e.load_scene(str(p))
+    e.save_scene(str(p))
+    kept = json.loads(p.read_text())["graph"]["nodes"]
+    assert kept["prop:ball"] == {"$format": later, "params": {"rad": 0.7, "shine": 2.0}}
+    e = Engine()
+    e.load_scene(str(p))
+    e.set_reference("set", loaded=True)
+    g = e.scene.graph
+    assert g["nodes"]["set:ball"]["params"]["radius"] == 0.7 and "$format" not in g["nodes"]["set:ball"]
+    assert set(g["nodes"]["set:ball"]["params"]) == set(G.NODE_TYPES["field_sphere"].params)
+    assert not [x for x in g["links"] if x["from"] == "set:box"]
+    e.add_reference("prop", str(tmp_path / "set.orrun"))
+    assert e.scene.graph["nodes"]["prop:ball"]["params"]["radius"] == 0.7
+    assert [x["out"] for x in e.scene.graph["links"] if x["from"] == "prop:box"] == ["field"]
+    e.save_scene(str(p))
+    assert "$format" not in p.read_text()
+
+
+def test_a_dropped_setting_leaves_the_node_assets_that_show_it(later):
+    now = F.FORMAT_VERSION
+
+    def asset(t, v, nodes, **shows):
+        return {"type": t, "version": v, "graph": {"nodes": nodes, "links": []}, "params": [{"name": k, "target": x} for k, x in shows.items()]}
+
+    ball = {"b": {"type": "field_ball", "params": {"rad": 1.0, "shine": 1.0}}}
+    x1, x2 = asset("asset.x", 1, ball, gloss="b.shine"), asset("asset.x", 2, ball, gloss="b.rad")
+    y = asset("asset.y", 1, {"in": {"type": "asset.x", "version": 1, "params": {"gloss": 3.0}}}, polish="in.gloss")
+    use = {"one": {"type": "asset.x", "version": 1, "params": {"gloss": 5.0}}, "two": {"type": "asset.x", "version": 2, "params": {"gloss": 7.0}},
+           "y": {"type": "asset.y", "version": 1, "params": {"polish": 9.0}}}  # fmt: skip
+    d = U.run({"graph": {"nodes": use, "links": [], "assets": {"asset.x": {"1": x1, "2": x2}, "asset.y": {"1": y}}}}, later, now)
+    assert {k: n["params"] for k, n in d["graph"]["nodes"].items()} == {"one": {}, "two": {"gloss": 7.0}, "y": {}}
+    made = d["graph"]["assets"]["asset.y"]["1"]
+    assert made["params"] == [] and made["graph"]["nodes"]["in"]["params"] == {}
+    layer = {"graph": {"nodes": {k: {"params": n["params"]} for k, n in use.items()}}}  # the definitions are in the file under it
+    assert U.run(layer, later, now, d)["graph"]["nodes"] == {"one": {"params": {}}, "two": {"params": {"gloss": 7.0}}, "y": {"params": {}}}
+    alone = U.piece("asset", y, later, now, {("asset.x", 1): set()})  # a file of its own: what it uses is another file
+    assert alone["params"] == [] and alone["graph"]["nodes"]["in"]["params"] == {}
 
 
 def test_pieces_saved_outside_a_scene_change_too(later):

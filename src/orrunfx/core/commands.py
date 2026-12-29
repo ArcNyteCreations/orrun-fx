@@ -3585,7 +3585,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             if name.startswith(path.name) and name[len(path.name):].isdigit():
                 try:
                     old = json.loads((path.parent / name).read_text("utf-8"))
-                    keep.update(h for h, _w, _r in _store_refs(old["bricks"], old.get("graph")))
+                    keep.update(h for h, _w, _r in _store_refs(old.get("bricks") or (), old.get("graph")))
                 except (OSError, ValueError, AttributeError, TypeError, KeyError):
                     return None  # an unreadable older version: prune nothing
         return keep

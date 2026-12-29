@@ -395,3 +395,12 @@ def test_a_reference_brings_its_subnets_and_node_assets(tmp_path):
     assert g["nodes"][f"p:{made}"]["type"] == kind and kind in g["assets"]
     for k, net in prop.scene.graph["nets"].items():
         assert [p["target"] for p in g["nets"][f"p:{k}"]["params"]] == [f"p:{p['target']}" for p in net["params"]] != []
+
+
+def test_a_subnet_keeps_what_it_shows_of_a_shared_solver():
+    node = {"type": "rigid_solver", "net": "g"}
+    ball = {"type": "field_sphere", "net": "g"}
+    net = {"params": [{"name": "a", "target": "rigid.gravity"}, {"name": "b", "target": "rigid2.radius"}]}
+    g = C._namespace({"graph": {"nodes": {"rigid": node, "rigid2": ball}, "links": [], "nets": {"g": net}}}, "p")["graph"]
+    assert set(g["nodes"]) == {"rigid", "p:rigid2"}
+    assert [p["target"] for p in g["nets"]["p:g"]["params"]] == ["rigid.gravity", "p:rigid2.radius"]

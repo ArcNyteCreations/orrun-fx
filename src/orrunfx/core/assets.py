@@ -360,7 +360,8 @@ def load_file(path: Path) -> dict:
     if isinstance(data, dict):  # its nodes are a part of a scene, saved by some build
         was = data.pop("scene_format", UP.OLDEST)
         try:
-            data = UP.piece("asset", data, SF.check_piece(was), SF.FORMAT_VERSION)
+            shown = {(t, v): set(nt.params) for t, vs in G.NODE_VERSIONS.items() if is_asset(t) for v, nt in vs.items()}
+            data = UP.piece("asset", data, SF.check_piece(was), SF.FORMAT_VERSION, shown)
         except ValueError as e:
             raise AssetError(f"{path.name}: {e}") from None
     return check(data)

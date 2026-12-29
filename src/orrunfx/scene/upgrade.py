@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 OLDEST = 67  # the build of 2026-12-29 (test-20261229-1f5cfb6): the first one scenes are kept from
+SAVED = "$format"  # on a layer's change to something that is gone: the format it is in, for when that comes back
 _CH = re.compile(r"""\bch\(\s*(['"])(.+?)\1\s*\)""")
 
 
@@ -62,18 +63,18 @@ def _definitions(g: dict) -> list[dict]:
     return [a for vs in (have.values() if isinstance(have, dict) else ()) if isinstance(vs, dict) for a in vs.values() if isinstance(a, dict)]
 
 
-def _promoted(d: dict) -> Iterator[tuple[dict, dict, str]]:
-    """(graph, what holds the list, node type its instances have) of every list of promoted settings: subnets' and assets'."""
+def _promoted(d: dict) -> Iterator[tuple[dict, dict]]:
+    """(graph, what holds the list) of every list of promoted settings: subnets' and node assets'."""
     g = d.get("graph")
     if not isinstance(g, dict):
         return
     for x in graphs(d):
         for net in (x.get("nets") or {}).values() if isinstance(x.get("nets"), dict) else ():
             if isinstance(net, dict):
-                yield x, net, ""
+                yield x, net
     for a in _definitions(g):
         if isinstance(a.get("graph"), dict):
-            yield a["graph"], a, str(a.get("type", ""))
+            yield a["graph"], a
 
 
 def _split(ref: str, types: dict[str, str]) -> tuple[str, str, str] | None:
@@ -86,8 +87,7 @@ def _split(ref: str, types: dict[str, str]) -> tuple[str, str, str] | None:
 
 
 def _settings(d: dict, table: dict[str, dict[str, str | None]], known: dict[str, str]) -> None:
-    gone: dict[str, dict[str, str | None]] = {}  # settings an asset had only to show one that is gone
-    for x, holder, asset in _promoted(d):
+    for x, holder in _promoted(d):
         types = {**known, **{k: str(n.get("type")) for k, n in _nodes(x).items()}}
         keep = []
         for p in holder.get("params") or () if isinstance(holder.get("params"), list) else ():
@@ -95,8 +95,6 @@ def _settings(d: dict, table: dict[str, dict[str, str | None]], known: dict[str,
             if at and at[1] in table.get(types[at[0]], {}):
                 to = table[types[at[0]]][at[1]]
                 if to is None:
-                    if asset:
-                        gone.setdefault(asset, {})[str(p.get("name"))] = None
                     continue
                 p["target"] = f"{at[0]}.{to}{at[2]}"
             keep.append(p)
@@ -121,8 +119,35 @@ def _settings(d: dict, table: dict[str, dict[str, str | None]], known: dict[str,
                         if to is not None:
                             out[to + dot + axis] = _CH.sub(renamed, v) if part == "expr" and isinstance(v, str) else v
                     n[part] = out
-    if gone:
-        _settings(d, gone, known)
+
+
+def _fit_assets(d: dict, shown: dict[tuple[str, Any], set[str]], known: dict[str, dict]) -> None:
+    """After settings were dropped: a node asset that showed one doesn't any more, so its nodes lose it too, and so on for
+    what shows theirs. ``shown``: the settings of assets defined elsewhere, by type and version."""
+    while True:
+        shown = shown | {(str(a.get("type")), a.get("version")): {p["name"] for p in a["params"]} for a in _definitions(d.get("graph") or {})
+                         if isinstance(a.get("params"), list)}  # fmt: skip
+
+        def fits(n: dict, name: str, shown: dict = shown) -> bool:
+            have = shown.get((str(n.get("type")), n.get("version")))
+            return have is None or name in have
+
+        for x in graphs(d):
+            for k, n in _nodes(x).items():
+                like = {"version": known.get(k, {}).get("version"), **n}
+                for part in ("params", "anim", "expr", "curves"):
+                    if isinstance(n.get(part), dict):
+                        n[part] = {c: v for c, v in n[part].items() if fits(like, c.partition(".")[0])}
+        again = False
+        for x, holder in _promoted(d):
+            if isinstance(holder.get("params"), list):
+                ns = known | _nodes(x)
+                types = dict.fromkeys(ns, "")
+                keep = [p for p in holder["params"] if not (at := _split(str(p.get("target")), types)) or fits(ns[at[0]], at[1])]
+                again |= len(keep) != len(holder["params"])
+                holder["params"] = keep
+        if not again:
+            return
 
 
 def _sockets(d: dict, table: dict[str, dict[str, str]], known: dict[str, str]) -> None:
@@ -150,17 +175,25 @@ def _type_at(name: str, version: int, newest: int) -> str:
     return name
 
 
-def run(d: dict, version: int, newest: int, under: dict | None = None) -> dict:
+def run(d: dict, version: int, newest: int, under: dict | None = None, shown: dict[tuple[str, Any], set[str]] | None = None) -> dict:
     """Scene data ``d`` of format ``version`` as format ``newest``; ``d`` itself is left alone. ``under``: what lies under a
-    layer, already in this build's format. A layer's node that only changes one of those doesn't say its type."""
+    layer, already in this build's format. A layer's node that only changes one of those doesn't say its type. ``shown``: the
+    settings of node assets defined elsewhere."""
     if version >= newest:
-        return d
+        return d if under is None else _back(d, newest, under)
     d = copy.deepcopy(d)
-    known = {k: _type_at(str(n.get("type")), version, newest) for k, n in _nodes((under or {}).get("graph") or {}).items()}
+    below = _nodes((under or {}).get("graph") or {})
+    known = {k: _type_at(str(n.get("type")), version, newest) for k, n in below.items()}
     own = _nodes(d["graph"]) if isinstance(d.get("graph"), dict) else {}
     lent = [k for k, n in own.items() if "type" not in n and k in known and "$delete" not in n]
     for k in lent:
         own[k]["type"] = known[k]
+    waiting = _set_aside(d["graph"], version, known) if under is not None and isinstance(d.get("graph"), dict) else {}
+    held = d["compose"].get("orphans") if isinstance(d.get("compose"), dict) else None  # (a flat copy of a layer has them here)
+    held = held.get("graph") if isinstance(held, dict) else None
+    if isinstance(held, dict):
+        for x in (*_nodes(held).values(), *(e for e in held.get("links") or () if isinstance(e, dict))):
+            x.setdefault(SAVED, version)
     for v in range(version, newest):
         s = STEPS[v]
         if s.change is not None:
@@ -174,21 +207,65 @@ def run(d: dict, version: int, newest: int, under: dict | None = None) -> dict:
                 if n.get("type") in s.types:
                     n["type"] = s.types[n["type"]]
             known = {k: s.types.get(t, t) for k, t in known.items()}
+    if any(to is None for v in range(version, newest) for names in STEPS[v].settings.values() for to in names.values()):
+        defs = {(str(a.get("type")), a.get("version")): {p["name"] for p in a.get("params") or ()} for a in _definitions((under or {}).get("graph") or {})}
+        _fit_assets(d, {**(shown or {}), **defs}, below)
     now = _nodes(d["graph"]) if isinstance(d.get("graph"), dict) else {}
     for k in lent:
         if k in now:
             now[k].pop("type", None)
-    return d
+    if waiting:
+        d["graph"].setdefault("nodes", {}).update(waiting["nodes"])
+        d["graph"].setdefault("links", []).extend(waiting["links"])
+    return d if under is None else _back(d, newest, under)
 
 
-def piece(kind: str, data: Any, version: int, newest: int) -> Any:
+def _set_aside(g: dict, version: int, known: dict[str, str]) -> dict:
+    """Takes a layer's changes to nodes that are gone, and wires to them, out of ``g`` and marks them with their format: what
+    they are changes to isn't known now."""
+    ns = _nodes(g)
+    out = {k: {SAVED: version, **n} for k, n in ns.items() if SAVED in n or ("type" not in n and "$delete" not in n)}
+    there = {*known, *(k for k in ns if k not in out)}
+    links = g.get("links") if isinstance(g.get("links"), list) else []
+    lost = [e for e in links if isinstance(e, dict) and (SAVED in e or e.get("from") not in there or e.get("to") not in there)]
+    if out:
+        g["nodes"] = {k: n for k, n in g["nodes"].items() if k not in out}
+    if lost:
+        g["links"] = [e for e in links if e not in lost]
+    return {"nodes": out, "links": [{SAVED: version, **e} for e in lost]} if out or lost else {}
+
+
+def _back(d: dict, newest: int, under: dict) -> dict:
+    """What ``_set_aside`` marked, brought up to ``newest`` where what it changes is there again."""
+    g = d.get("graph")
+    if not isinstance(g, dict):
+        return d
+    links = g.get("links") if isinstance(g.get("links"), list) else []
+    if not any(SAVED in x for x in (*_nodes(g).values(), *(e for e in links if isinstance(e, dict)))):
+        return d
+    below = _nodes(under.get("graph") or {})
+    there = {**below, **{k: n for k, n in _nodes(g).items() if "type" in n}}
+
+    def now(part: dict, was: int) -> dict:
+        return run({"graph": part}, was, newest, {"graph": {"nodes": there, "assets": (under.get("graph") or {}).get("assets") or {}}})["graph"]
+
+    def bare(x: dict) -> dict:
+        return {k: v for k, v in x.items() if k != SAVED}
+
+    ns = {k: now({"nodes": {k: bare(n)}}, n[SAVED])["nodes"][k] if isinstance(n, dict) and SAVED in n and k in there else n for k, n in (g.get("nodes") or {}).items()}
+    wires = [now({"links": [bare(e)]}, e[SAVED])["links"][0] if isinstance(e, dict) and SAVED in e and e.get("from") in there and e.get("to") in there else e
+             for e in links]  # fmt: skip
+    return {**d, "graph": {**g, **({"nodes": ns} if "nodes" in g else {}), **({"links": wires} if "links" in g else {})}}
+
+
+def piece(kind: str, data: Any, version: int, newest: int, shown: dict[tuple[str, Any], set[str]] | None = None) -> Any:
     """Something saved outside a scene file that holds a part of one, brought up to ``newest``: a node ``asset``'s definition,
-    a library ``object`` (library/objects.py), saved ``lighting``, or a ``preset`` ({node type: its settings})."""
+    a library ``object`` (library/objects.py), saved ``lighting``, or a ``preset`` ({node type: its settings}). ``shown``: the settings of the node assets it may use."""
     if version >= newest or not isinstance(data, dict):
         return data
     if kind == "asset":
         t, v = str(data.get("type")), str(data.get("version"))
-        return run({"graph": {"nodes": {}, "links": [], "assets": {t: {v: data}}}}, version, newest)["graph"]["assets"][t][v]
+        return run({"graph": {"nodes": {}, "links": [], "assets": {t: {v: data}}}}, version, newest, shown=shown)["graph"]["assets"][t][v]
     if kind == "lighting":
         return run({"lighting": data}, version, newest)["lighting"]
     if kind == "preset":

@@ -30,6 +30,8 @@ Every `.orrun` file starts with its format:
 - `sockets={"field_box": {"shape": "field"}}` and `types={"field_ball": "field_sphere"}` rename inputs, outputs and nodes.
 - `change=function` does the rest on the scene's dict: move a value to its new place, turn a removed node into what replaced
   it. It may be given a part of a scene (a layer, a library item), so it touches only what is there, and it imports nothing of the app.
+- A layer's change to something that is gone (a reference that was removed) can't be converted yet: it is kept with its
+  format (`$format`) and converted when what it changes is back.
 - Layers, autosaves, the scene kept with a bake, node assets, library items and setting presets go through the same steps.
   A preset lies in a folder named after its node type: when a type is renamed, `presets_dir` needs a look too.
 
