@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import zipfile
 
+import numpy as np
 import orrunfx_saved as SV
 import pytest
 
@@ -15,6 +16,7 @@ from orrunfx.core.commands import CommandError, Engine
 from orrunfx.scene import compose as C
 from orrunfx.scene import fileformat as F
 from orrunfx.scene import upgrade as U
+from orrunfx.solvers.character import posed_skin
 
 FROM = {p.stem: p for p in sorted(SV.SAVED.glob("*.zip"))}
 NAMES = [(v, n.removesuffix(".orrun")) for v, p in FROM.items() for n in zipfile.ZipFile(p).namelist() if n.endswith(".orrun")]
@@ -26,6 +28,8 @@ def saved(tmp_path_factory):
     for v, p in FROM.items():
         out[v] = tmp_path_factory.mktemp(f"format{v}")
         zipfile.ZipFile(p).extractall(out[v])
+        for f in out[v].glob("*.orrun"):  # a scene names its characters' packages by their full path
+            f.write_text(f.read_text("utf-8").replace("@people", (out[v] / "people").as_posix()), "utf-8")
     return out
 
 
@@ -44,6 +48,8 @@ def test_a_saved_scene_opens_with_all_it_holds(saved, version, name):
     e = Engine()
     out = e.load_scene(str(path))
     assert not out.get("broken") and not out["outdated_nodes"]
+    for c in e.scene.characters:  # its body is read too
+        assert np.ptp(posed_skin(c, {})[0][:, 2]) > 1.2
     data = json.loads(path.read_text("utf-8"))
     if data.get("compose"):
         assert e.scene.graph["nodes"]["set:ball"]["params"]["center"] == [1.0, 0.0, 0.0]

@@ -38,7 +38,7 @@ Every `.orrun` file starts with its format:
 **The check.** `tests/data/scenes/saved/shape.jsonl` lists what a scene can hold. `tests/scene/test_saved_scenes.py` fails when
 the code no longer matches it. After adding something, run `python tests/orrunfx_saved.py` to write it down. It refuses
 when something was taken away without a new format; with one, it notes what went in `gone.jsonl`, and the test then converts
-scenes that hold it. `67.zip` holds scenes that build saved, and every later build opens them. The check can't see everything:
+scenes that hold it. `67.zip` and `67-people.zip` (characters, with their packages) hold scenes that build saved, and every later build opens them. The check can't see everything:
 the text inside a setting (parts, rigs, terrain layers), lists of names (outfits, plants) and what a setting does are up to
 whoever changes them.
 
