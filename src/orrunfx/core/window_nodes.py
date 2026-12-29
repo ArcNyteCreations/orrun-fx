@@ -269,7 +269,7 @@ def moves(p: dict) -> bool:
 
 
 @geo_node("window", "Window", {"title": words("Title", "Window", "Empty: none"), "open": num("Open", 1.0, 0.0, 1.0, help="0: closed, 1: open"), "written": num("Written", 1.0, 0.0, 1.0, help="How much of what is in it is there"),
-                               "position": vec3("Position", unit="m"), "look_at": VN.free("vector")}, {
+                               "position": vec3("Location", unit="m"), "look_at": VN.free("vector")}, {
     "look": (choice("Look", tuple(X.LOOKS), help="Colors, fonts and shapes that go together"), "modern"),
     "width": (num("Width", 0.9, 1e-3, 1e5, (0.1, 4.0), unit="m").spec, 0.9), "height": (num("Min Height", 0.0, 0.0, 1e5, (0.0, 4.0), unit="m", help="It grows with what is in it").spec, 0.0),
     "text_size": (num("Text Size", 0.045, 1e-4, 1e4, (0.01, 0.2), unit="m", step=0.001, dec=4, help="How high the letters of a line stand").spec, 0.045), "title_size": (num("Title Size", 1.4, 0.1, 50.0, (0.5, 4.0), help=SIZES).spec, 1.4),

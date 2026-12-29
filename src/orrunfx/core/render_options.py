@@ -57,21 +57,21 @@ def whole(label, lo, hi, soft, help="") -> ParamSpec:
 
 
 def limit(label, name) -> Option:
-    return Option("Light Paths", whole(label, -1, 1024, (-1, 12), "How many bounces of this kind; as many as Max Bounces when left alone"), -1, name, off="Max")
+    return Option("Light Paths", whole(label, -1, 1024, (-1, 12), "How many bounces of this kind; as many as Total when left alone"), -1, name, off="Max")
 
 
 # The scene's own render settings (scene.RenderSettings), described the same way: one table for the page, in Blender's boxes.
 FIELDS: dict[str, Option] = {
     "width": Option("Format", ParamSpec("Resolution X", "px", 16, 16384, 16, 4096, 2, 0, integer=True), 1920),
     "height": Option("Format", ParamSpec("Resolution Y", "px", 16, 16384, 16, 4096, 2, 0, integer=True), 1080),
-    "noise_threshold": Option("Sampling", n("Noise Threshold", "", 0.0, 1.0, (0.0, 0.1), 0.005, 4, "A pixel stops once its noise is under this. 0.01 is Blender's default; Off gives every pixel every sample"), 0.0, off="Off"),
-    "spp": Option("Sampling", whole("Max Samples", 1, 65536, (1, 4096)), 256),
-    "min_samples": Option("Sampling", whole("Min Samples", 0, 65536, (0, 1024), "Samples every pixel gets before the noise threshold may stop it"), 0, off="Auto", needs="noise_threshold"),
-    "time_limit": Option("Sampling", n("Time Limit", "s", 0.0, 604800.0, (0.0, 600.0), 1.0, 1, "Stops each frame after this long, however many samples it has"), 0.0, off="None"),
-    "denoise": Option("Sampling", yes("Denoise", "Open Image Denoise; an EXR keeps the raw picture too"), True),
-    "seed": Option("Sampling", whole("Seed", 0, 2**31 - 1, (0, 1000), "Another number gives another noise pattern"), 0),
-    "spectral": Option("Sampling", yes("Spectral Rendering", "Renders wavelengths instead of red, green and blue: exact skin and dispersion, slower"), False),
-    "max_bounces": Option("Light Paths", whole("Max Bounces", 0, 64, (0, 32), "The most bounces of any kind"), 8, "Total"),
+    "noise_threshold": Option("Render Sampling", n("Noise Threshold", "", 0.0, 1.0, (0.0, 0.1), 0.005, 4, "A pixel stops once its noise is under this. 0.01 is Blender's default; Off gives every pixel every sample"), 0.0, off="Off"),
+    "spp": Option("Render Sampling", whole("Max Samples", 1, 65536, (1, 4096)), 256),
+    "min_samples": Option("Render Sampling", whole("Min Samples", 0, 65536, (0, 1024), "Samples every pixel gets before the noise threshold may stop it"), 0, off="Auto", needs="noise_threshold"),
+    "time_limit": Option("Render Sampling", n("Time Limit", "s", 0.0, 604800.0, (0.0, 600.0), 1.0, 1, "Stops each frame after this long, however many samples it has"), 0.0, off="None"),
+    "denoise": Option("Denoise", yes("Denoise", "Open Image Denoise; an EXR keeps the raw picture too"), True),
+    "seed": Option("Advanced", whole("Seed", 0, 2**31 - 1, (0, 1000), "Another number gives another noise pattern"), 0),
+    "spectral": Option("Advanced", yes("Spectral Rendering", "Renders wavelengths instead of red, green and blue: exact skin and dispersion, slower"), False),
+    "max_bounces": Option("Light Paths", whole("Total", 0, 64, (0, 32), "The most bounces of any kind"), 8, "Total"),
     "clamp_direct": Option("Clamping", n("Direct Light", "", 0.0, BIG, (0.0, 20.0), 1.0, 2, "The most light one sample takes at its first hit: fewer fireflies, a little darker"), 0.0, "Clamping: Direct Light", off="Off"),
     "clamp_indirect": Option("Clamping", n("Indirect Light", "", 0.0, BIG, (0.0, 20.0), 1.0, 2, "The most light one sample takes after its first bounce. Blender's default is 10"), 0.0, "Clamping: Indirect Light", off="Off"),
     "motion_blur": Option("Motion Blur", yes("Motion Blur", "Moving things smear while the shutter is open"), False),
@@ -89,7 +89,7 @@ FIELDS: dict[str, Option] = {
 OPTIONS: dict[str, Option] = {
     # -- the frame
     "percent": Option("Format", whole("Resolution %", 1, 1000, (10, 200), "Percent of the width and height: 50 for quick tests"), 100),
-    "pixel_aspect": Option("Format", n("Pixel Aspect", "", 0.1, 10.0, (0.5, 2.0), 0.01, 4, "A pixel's width over its height, for old video and squeezed scope files"), 1.0, "Aspect X / Y"),
+    "pixel_aspect": Option("Format", n("Pixel Aspect Ratio", "", 0.1, 10.0, (0.5, 2.0), 0.01, 4, "A pixel's width over its height, for old video and squeezed scope files"), 1.0, "Aspect X / Y"),
     "region": Option("Format", yes("Render Region", "Only the part of the picture set below"), False),
     "region_crop": Option("Format", yes("Crop to Render Region", "The file holds the region alone"), False, needs="region"),
     "region_x0": Option("Format", n("Region Left", "", 0.0, 1.0, (0.0, 1.0), 0.01), 0.0, "Border Min X", needs="region"),
@@ -97,15 +97,15 @@ OPTIONS: dict[str, Option] = {
     "region_x1": Option("Format", n("Region Right", "", 0.0, 1.0, (0.0, 1.0), 0.01), 1.0, "Border Max X", needs="region"),
     "region_y1": Option("Format", n("Region Bottom", "", 0.0, 1.0, (0.0, 1.0), 0.01), 1.0, "Border Min Y", needs="region"),
     # -- time
-    "frame_step": Option("Frame Range", whole("Frame Step", 1, 1000, (1, 10), "Renders every so many frames"), 1, "Step"),
-    "time_old": Option("Frame Range", whole("Time Stretching Old", 1, 900, (1, 200), "100 to 200 plays the shot at half speed"), 100, "Old"),
-    "time_new": Option("Frame Range", whole("Time Stretching New", 1, 900, (1, 200)), 100, "New"),
+    "frame_step": Option("Frame Range", whole("Step", 1, 1000, (1, 10), "Renders every so many frames"), 1, "Step"),
+    "time_old": Option("Time Stretching", whole("Old", 1, 900, (1, 200), "100 to 200 plays the shot at half speed"), 100, "Old"),
+    "time_new": Option("Time Stretching", whole("New", 1, 900, (1, 200)), 100, "New"),
     # -- the shutter
     "shutter_at": Option("Motion Blur", pick("Position", ("start", "centre", "end")), "centre", names=("Start on Frame", "Center on Frame", "End on Frame"), needs="motion_blur"),
     "shutter_curve": Option("Motion Blur", words("Shutter Curve", "time:open pairs, e.g. 0:0 0.2:1 0.8:1 1:0; empty is open throughout"), "", needs="motion_blur"),
     "blur_flow": Option("Motion Blur", n("Velocity Scale", "×", 0.0, 100.0, (0.0, 4.0), 0.05, 2, "How far smoke, fire, water and sand blur: 1 is their true speed, 0 keeps them sharp"), 1.0, needs="motion_blur"),
-    "rolling": Option("Motion Blur", pick("Rolling Shutter", ROLLING), "off", names=("None", "Top-Bottom", "Bottom-Top", "Left-Right", "Right-Left"), needs="motion_blur"),
-    "rolling_share": Option("Motion Blur", n("Rolling Shutter Duration", "", 0.001, 1.0, (0.01, 1.0), 0.01), 0.1, needs="motion_blur"),
+    "rolling": Option("Rolling Shutter", pick("Direction", ROLLING), "off", names=("None", "Top-Bottom", "Bottom-Top", "Left-Right", "Right-Left"), needs="motion_blur"),
+    "rolling_share": Option("Rolling Shutter", n("Duration", "", 0.001, 1.0, (0.01, 1.0), 0.01), 0.1, needs="motion_blur"),
     # -- film
     "film_exposure": Option("Film", n("Exposure", "×", 0.0, 10.0, (0.0, 4.0), 0.05, 3, "Multiplies the light in every file, layered EXR too"), 1.0),
     "filter": Option("Film", pick("Pixel Filter", FILTERS, "How samples near a pixel's edge count: box is as sharp as it gets, Blackman-Harris is Blender's"), "box", names=("Box", "Gaussian", "Blackman-Harris")),
@@ -115,21 +115,21 @@ OPTIONS: dict[str, Option] = {
     "glass_roughness": Option("Film", n("Roughness Threshold", "", 0.0, 1.0, (0.0, 1.0), 0.01), 0.1, needs="transparent_glass"),
     "floor": Option("Film", yes("Floor", "The solid floor the lighting brings, in the Lit and Rendered views and in renders. Off: what is under height zero shows"), True),
     # -- sampling
-    "glass_samples": Option("Sampling", whole("Glass Samples", 0, 65536, (0, 4096), "Pixels that show glass go on to this many samples in a final render. Off, or no more than Max Samples: they stop with the rest"), 0, off="Off"),
-    "light_threshold": Option("Sampling", n("Light Threshold", "", 0.0, 1.0, (0.0, 0.1), 0.001, 4, "Lamps that add less than this are sampled by chance: faster with many lamps"), 0.0),
-    "animate_seed": Option("Sampling", yes("Animate Seed", "The seed changes with the frame, so noise doesn't stick to the screen"), False),
-    "denoise_quality": Option("Sampling", pick("Denoise Quality", ("high", "balanced", "fast")), "high", "Quality", needs="denoise"),
-    "denoise_guides": Option("Sampling", pick("Denoise Passes", ("color and normals", "colour", "nothing"), "What else it looks at to keep edges and textures"), "color and normals", "Passes", names=("Albedo and Normal", "Albedo", "None"), needs="denoise"),
-    "denoise_prefilter": Option("Sampling", pick("Denoise Prefilter", ("accurate", "fast", "none"), "Accurate cleans what it looks at first, by itself; fast along with the picture; none trusts it as it is"), "accurate", "Prefilter", names=("Accurate", "Fast", "None"), needs="denoise"),
+    "glass_samples": Option("Render Sampling", whole("Glass Samples", 0, 65536, (0, 4096), "Pixels that show glass go on to this many samples in a final render. Off, or no more than Max Samples: they stop with the rest"), 0, off="Off"),
+    "light_threshold": Option("Lights", n("Light Threshold", "", 0.0, 1.0, (0.0, 0.1), 0.001, 4, "Lamps that add less than this are sampled by chance: faster with many lamps"), 0.0),
+    "animate_seed": Option("Advanced", yes("Animate Seed", "The seed changes with the frame, so noise doesn't stick to the screen"), False),
+    "denoise_quality": Option("Denoise", pick("Quality", ("high", "balanced", "fast")), "high", "Quality", needs="denoise"),
+    "denoise_guides": Option("Denoise", pick("Passes", ("color and normals", "colour", "nothing"), "What else it looks at to keep edges and textures"), "color and normals", "Passes", names=("Albedo + Normal", "Albedo", "None"), needs="denoise"),
+    "denoise_prefilter": Option("Denoise", pick("Prefilter", ("accurate", "fast", "none"), "Accurate cleans what it looks at first, by itself; fast along with the picture; none trusts it as it is"), "accurate", "Prefilter", names=("Accurate", "Fast", "None"), needs="denoise"),
     "view_samples": Option("Viewport Sampling", whole("Max Samples", 0, 65536, (0, 1024), "How far a still view goes on; 0: 1,024"), 0, "Viewport Max Samples", off="1024"),
     "view_denoise": Option("Viewport Sampling", yes("Denoise"), True, "Viewport Denoise"),
     # -- light paths
-    "bounces_diffuse": limit("Diffuse Bounces", "Diffuse"),
-    "bounces_glossy": limit("Glossy Bounces", "Glossy"),
-    "bounces_glass": limit("Transmission Bounces", "Transmission"),
-    "bounces_volume": limit("Volume Bounces", "Volume"),
-    "bounces_clear": limit("Transparent Bounces", "Transparent"),
-    "min_bounces": Option("Sampling", whole("Min Light Bounces", 0, 1024, (0, 8), "Paths are never cut short by chance before this; 0 is automatic"), 0, off="Auto"),
+    "bounces_diffuse": limit("Diffuse", "Diffuse"),
+    "bounces_glossy": limit("Glossy", "Glossy"),
+    "bounces_glass": limit("Transmission", "Transmission"),
+    "bounces_volume": limit("Volume", "Volume"),
+    "bounces_clear": limit("Transparent", "Transparent"),
+    "min_bounces": Option("Advanced", whole("Min Light Bounces", 0, 1024, (0, 8), "Paths are never cut short by chance before this; 0 is automatic"), 0, off="Auto"),
     "reflective_caustics": Option("Caustics", yes("Reflective Caustics", "Light that a mirror throws onto something matte"), True),
     "refractive_caustics": Option("Caustics", yes("Refractive Caustics", "Light that glass gathers onto something matte"), True),
     "filter_glossy": Option("Caustics", n("Filter Glossy", "", 0.0, 100.0, (0.0, 2.0), 0.05, 2, "Softens sharp reflections after a matte bounce: fewer fireflies"), 0.0, off="Off"),
@@ -147,8 +147,8 @@ OPTIONS: dict[str, Option] = {
     "temperature": Option("Color Management", n("Temperature", "K", 1000.0, 40000.0, (2500.0, 12000.0), 50.0, 0, "The light that should look white: 3200 for bulbs, 6500 for daylight"), 6500.0, needs="white_balance"),
     "tint": Option("Color Management", n("Tint", "", -500.0, 500.0, (-100.0, 100.0), 1.0, 1, "Takes out green (above) or magenta (below)"), 10.0, needs="white_balance"),
     # -- files
-    "exr_codec": Option("Output", pick("EXR Codec", EXR_CODECS, "ZIP, PIZ and RLE keep every number; DWAA and B44 are smaller and lose a little"), "zip", "Codec", names=("ZIP", "ZIPS", "PIZ", "RLE", "None", "Pxr24", "B44", "B44A", "DWAA", "DWAB"), files=(".exr",)),
-    "exr_half": Option("Output", yes("EXR Float (Half)", "16 bits in place of 32: half the size, fine for grading. Depth and masks stay 32"), False, "Color Depth", files=(".exr",)),
+    "exr_codec": Option("Output", pick("Codec", EXR_CODECS, "ZIP, PIZ and RLE keep every number; DWAA and B44 are smaller and lose a little"), "zip", "Codec", names=("ZIP", "ZIPS", "PIZ", "RLE", "None", "Pxr24", "B44", "B44A", "DWAA", "DWAB"), files=(".exr",)),
+    "exr_half": Option("Output", yes("Float (Half)", "Color Depth: 16 bits in place of 32, half the size and fine for grading. Depth and masks stay 32"), False, "Color Depth", files=(".exr",)),
     "quality": Option("Output", whole("Quality", 1, 100, (50, 100), "JPEG, WebP, AVIF and JPEG 2000"), 90, files=(".jpg", ".webp", ".avif", ".jp2")),
     "bits": Option("Output", pick("Color Depth", ("8", "10", "12", "16"), "PNG and TIFF take 8 or 16, DPX 10 or 16, video 8 or 10"), "8", files=(".png", ".tif", ".dpx", *VIDEOS)),
     "video_codec": Option("Encoding", pick("Video Codec", ("h264", "h265", "av1", "vp9", "prores", "dnxhr", "ffv1"), "ProRes and DNxHR for editing, FFV1 loses nothing"), "h264", names=("H.264", "H.265 / HEVC", "AV1", "VP9", "ProRes", "DNxHR", "FFV1"), files=VIDEOS),
@@ -164,19 +164,23 @@ OPTIONS: dict[str, Option] = {
     "burn_what": Option("Metadata", words("Include", "Any of: scene date time frame camera lens focus size samples seconds note"), "scene frame camera lens", needs="burn_in"),
     "burn_size": Option("Metadata", n("Font Size", "%", 0.5, 20.0, (1.0, 6.0), 0.1, 1, "Of the picture's height"), 2.4, needs="burn_in"),
     "note": Option("Metadata", words("Note"), ""),
-    "stereo_files": Option("Output", pick("Stereo Mode", STEREO_FILES), "separate files", names=("Individual", "Side-by-Side", "Top-Bottom", "Anaglyph", "Interlace")),
+    "stereo_files": Option("Stereoscopy", pick("Stereo Mode", STEREO_FILES), "separate files", names=("Individual", "Side-by-Side", "Top-Bottom", "Anaglyph", "Interlace")),
 }  # fmt: skip
 DEFAULTS = {k: o.default for k, o in OPTIONS.items()}
 # the boxes in Blender's groups: its Output tab (what the picture is and where it goes), then its Render tab (how it is made)
-GROUPS = ("Format", "Frame Range", "Output", "Encoding", "Metadata", "Sampling", "Viewport Sampling", "Light Paths", "Clamping", "Caustics",
-          "Fast GI Approximation", "Motion Blur", "Film", "Color Management", "Curves", "Glare", "Performance")  # fmt: skip
-LAST = ("glass_samples", "denoise", "denoise_quality", "denoise_guides", "denoise_prefilter", "seed", "animate_seed", "min_bounces", "light_threshold", "spectral",
-        "filter_glossy", "reflective_caustics", "refractive_caustics")  # after the rest of their box, in this order
+OUTPUT = ("Format", "Frame Range", "Time Stretching", "Stereoscopy", "Output", "Encoding", "Metadata")
+GROUPS = (*OUTPUT, "Viewport Sampling", "Render Sampling", "Denoise", "Lights", "Advanced", "Light Paths", "Clamping", "Caustics",
+          "Fast GI Approximation", "Motion Blur", "Rolling Shutter", "Film", "Performance", "Color Management", "Curves", "Glare")  # fmt: skip
+TITLES = {"Viewport Sampling": "Viewport", "Render Sampling": "Render"}  # what a box in another is called there
+INSIDE = {"Encoding": "Output", "Time Stretching": "Frame Range", "Rolling Shutter": "Motion Blur", "Viewport Sampling": "Sampling", "Render Sampling": "Sampling", "Denoise": "Render Sampling", "Lights": "Sampling", "Advanced": "Sampling", "Clamping": "Light Paths",
+          "Caustics": "Light Paths", "Fast GI Approximation": "Light Paths", "Curves": "Color Management"}  # a box in another's box, as Blender's subpanels  # fmt: skip
+LAST = ("glass_samples", "shutter", "rolling", "rolling_share", "shutter_curve", "blur_flow", "seed", "animate_seed", "min_bounces", "spectral",
+        "filter_glossy", "reflective_caustics", "refractive_caustics", "denoise_quality", "overwrite", "placeholders", "resume")  # after the rest of their box, in this order
 
 
-def page() -> dict[str, Option]:
-    """Every render setting as the Render page shows them: box by box, the scene's own settings first in each."""
-    every = {**FIELDS, **OPTIONS}
+def page(output: bool = False) -> dict[str, Option]:
+    """Every render setting as the Render page shows them, or the Output page (``output``): box by box, the scene's own settings first in each."""
+    every = {k: o for k, o in {**FIELDS, **OPTIONS}.items() if k != "floor" and (o.group in OUTPUT) == output}  # (it stands with the lighting's backdrop)
     order = {k: i for i, k in enumerate(LAST, 1)}
     return dict(sorted(every.items(), key=lambda kv: (GROUPS.index(kv[1].group), order.get(kv[0], 0))))
 BURN = ("scene", "date", "time", "frame", "camera", "lens", "focus", "size", "samples", "seconds", "note")

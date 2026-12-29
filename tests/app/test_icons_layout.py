@@ -102,8 +102,11 @@ def test_scene_properties_edit_frame_rate(app, window):
 def test_object_properties_use_panels(app, window):
     window.select("heavy")
     app.processEvents()
-    titles = [w.toggle.text() for w in window.params.findChildren(PropPanel) if w.isVisibleTo(window.params)]
-    assert titles[:2] == ["Transform", "Material"] and "Status" in titles
+    on = {}
+    for tab in window.lens_trays.tabs:
+        window.lens_trays.show_tray(tab)
+        on[tab] = [w.toggle.text() for w in window.params.findChildren(PropPanel) if w.isVisibleTo(window.params)]
+    assert "Transform" in on["DATA"] and "Material" in on["MATERIAL"] and "Status" in on["PHYSICS"]
 
 
 def test_switching_workspace_leaves_maximize(window):

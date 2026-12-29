@@ -79,7 +79,8 @@ class LampControls(QWidget):
         self.on_lamp = QWidget()
         on = QVBoxLayout(self.on_lamp)
         on.setContentsMargins(0, 0, 0, 0)
-        for p in (self._pattern(), self._flaps(), self._rays()):
+        self.flaps = self._flaps()
+        for p in (self._pattern(), self.flaps, self._rays()):
             on.addWidget(p)
         v.addWidget(self.on_lamp)
         v.addWidget(self._blockers())
@@ -118,7 +119,7 @@ class LampControls(QWidget):
         return c
 
     def _pattern(self) -> PropPanel:
-        p = PropPanel("Gel and Pattern", False)
+        p = PropPanel("Light Filters", False)
         form = _form()
         self.gel = Swatch("Gel", "A colored sheet in front of the lamp: the light it lets through. White is none", lambda rgb: self.panel._set(gel=rgb))
         form.addRow("Gel", self.gel)
@@ -131,7 +132,7 @@ class LampControls(QWidget):
             self.pattern.addItem(k.capitalize(), k)
         self.pattern.addItem("Picture...", None)
         self.pattern.activated.connect(self._pick_pattern)
-        form.addRow("Pattern", self.pattern)
+        form.addRow("Gobo", self.pattern)
         self._rows(form, "lamp", PATTERN_FIELDS, LIGHT_LIMITS, self.panel._lamp, self.panel._set)
         self.invert = self._check("Invert", "Light where it was dark", "lampInvert", "pattern_invert")
         self.repeat = self._check("Repeat", "The pattern goes on for ever; off, there is a dark frame round it", "lampRepeat", "pattern_repeat")
@@ -306,6 +307,7 @@ class LampControls(QWidget):
             li = li or {}
             sun = li.get("kind") == "sun"
             self._fill("lamp", li)
+            self.flaps.setVisible(not sun)  # (parallel light: nothing near the lamp shapes it)
             self.gel.show_colour(li.get("gel", (1.0, 1.0, 1.0)))
             name, last = str(li.get("pattern", "")), self.pattern.count() - 1
             own = bool(name) and name not in PATTERNS
@@ -315,9 +317,7 @@ class LampControls(QWidget):
                 if w == "lamp" and key.startswith("pattern"):
                     b.setEnabled(bool(name))
                 elif w == "lamp" and key.startswith("flap") and key != "flap_length":
-                    b.setEnabled(float(li.get("flap_length", 0.0)) > 0 and not sun)
-                elif w == "lamp" and key == "flap_length":
-                    b.setEnabled(not sun)  # (parallel light: nothing near the lamp shapes it)
+                    b.setEnabled(float(li.get("flap_length", 0.0)) > 0)
             for c, key, at in ((self.invert, "pattern_invert", False), (self.repeat, "pattern_repeat", False), (self.shadow, "cast_shadow", True),
                                (self.camera, "visible_camera", False), (self.portal, "portal", False)):
                 c.setChecked(bool(li.get(key, at)))

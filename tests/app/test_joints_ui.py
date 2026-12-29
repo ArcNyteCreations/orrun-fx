@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Simulate > Join to Nearest Solid, and the Joints section of a solid's Lens."""
+"""Simulate > Connect to Nearest, and the Joints section of a solid's Lens."""
 
 import os
 

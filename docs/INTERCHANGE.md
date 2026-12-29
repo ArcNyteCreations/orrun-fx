@@ -24,7 +24,7 @@ Pick **USD** or **Alembic** for simulations and long caches, **FBX** or **glTF**
 ## In the app
 
 - **File > Import Scene File…** takes any of the formats. What moves comes in as a **File Geometry** node that plays
-  along the timeline; a still prop comes in as a **Field Import**, ready to model on; the file's first camera becomes
+  along the timeline; a still prop comes in as a **Import Model**, ready to model on; the file's first camera becomes
   the render camera with its movement. It is one undo step.
 - **File > Import Body…** takes a finished character mesh in the same formats (and OBJ) and fits our skeleton to it.
 - The Animate workspace's motion import takes FBX and glTF beside BVH and USD.
@@ -82,7 +82,7 @@ so those land at the right size and upright by themselves. **Alembic says neithe
 - Energy effects (black holes, portals, glows) are not exported; the notes name them.
 - Smoke and fire still go out as VDB, and hair as USD curves, through their own entries in File > Export.
 - Exported fields are meshed at 192 cells along their longest side. For a clean, textured mesh of one field use
-  File > Export > Textured Mesh.
+  File > Export > Selected Object, Textured.
 
 ## How it is built
 

@@ -162,7 +162,8 @@ def test_g_moves_the_selected_keys_and_never_the_object(app, monkeypatch):
     g = QKeyEvent(QEvent.Type.ShortcutOverride, Qt.Key_G, Qt.NoModifier)
     g.ignore()
     sh.event(g)
-    assert not g.isAccepted(), "with no key picked, G is the window's"
+    assert g.isAccepted() and not got, "over the sheet G never moves the object, not even with no key picked"
+    g.ignore()
     sh.model.selected = {("box", "position.z", 20.0)}
     sh.event(g)
     assert g.isAccepted()

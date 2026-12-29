@@ -10,7 +10,7 @@ particle's ``v`` and to each staggered face of the gas (with the flow interpolat
 **Particle operators** make, steer and end particles: Particle Source (emits from a shape, points or a
 surface, with ``id``, ``v``, ``age``, ``life``), Particle Attract (pulls toward a place or a goal shape),
 Particle Collide (bounces off the ground, a sphere or a mesh, marking ``hit``), Particle Kill (by age, on
-hit, outside a box, or at random) and Particles Follow Gas (carried by the smoke's flow). Step Particles
+hit, outside a box, or at random) and Advect by Volume (carried by the smoke's flow). Step Particles
 (N4) moves them and ages them.
 
 Particle nodes work on the points outside the gas group; a ``Group`` field narrows it further. Everything is
@@ -135,7 +135,7 @@ def _noise(P: np.ndarray, t: float, size: float, speed: float, seed: int) -> np.
 
 @node(
     "force_wind",
-    "Wind",
+    "Particle Wind",
     "particles",
     "geometry",
     inputs=[GEO_IN],
@@ -156,9 +156,9 @@ def _noise(P: np.ndarray, t: float, size: float, speed: float, seed: int) -> np.
             help="How fast things take the wind's speed: 1 closes about 63 % of the gap a second",
         ),
         "turbulence": ParamSpec(
-            "Gust Amplitude", "m/s", 0.0, 1000.0, 0.0, 10.0, 0.1, 2, help="Swirling changes in the wind (0: steady)"
+            "Amplitude", "m/s", 0.0, 1000.0, 0.0, 10.0, 0.1, 2, help="Swirling changes in the wind (0: steady)"
         ),
-        "gust_size": ParamSpec("Gust Size", "m", 0.001, 10000.0, 0.1, 20.0, 0.1, 2, help="Size of the swirls"),
+        "gust_size": ParamSpec("Turbulence Size", "m", 0.001, 10000.0, 0.1, 20.0, 0.1, 2, help="Size of the swirls"),
         "gust_speed": ParamSpec(
             "Gust Speed", "m/s", 0.0, 1000.0, 0.0, 10.0, 0.1, 2, help="How fast the swirls move through"
         ),
@@ -180,7 +180,7 @@ def _noise(P: np.ndarray, t: float, size: float, speed: float, seed: int) -> np.
     summary="Wind {velocity}[ with {turbulence} gusts]",
 )
 def _force_wind(ctx, inputs, p):
-    """Air moving at a speed: things are dragged toward it (``a = grip (wind + gusts - v)``)."""
+    """Air moving at a speed: things are dragged toward it, the faster the more grip they have."""
     wind = np.asarray(p["velocity"], dtype=np.float64)
     k, amp = float(p["drag"]), float(p["turbulence"])
 
@@ -195,13 +195,13 @@ def _force_wind(ctx, inputs, p):
 
 @node(
     "force_fan",
-    "Fan",
+    "Particle Fan",
     "particles",
     "geometry",
     inputs=[GEO_IN],
     outputs=[GEO_OUT],
     params={
-        "position": _place("Position", help="Where the fan sits"),
+        "position": _place("Location", help="Where the fan sits"),
         "direction": ParamSpec(
             "Direction", "", -1.0, 1.0, -1.0, 1.0, 0.01, 3, vector=True, help="The direction it blows"
         ),
@@ -258,7 +258,7 @@ def _force_fan(ctx, inputs, p):
     inputs=[GEO_IN],
     outputs=[GEO_OUT],
     params={
-        "position": _place("Position", help="The point things are pulled to (or pushed from)"),
+        "position": _place("Location", help="The point things are pulled to (or pushed from)"),
         "strength": ParamSpec(
             "Strength", "m/s²", -1.0e5, 1.0e5, -50.0, 50.0, 0.1, 2, help="Pull toward the point; negative pushes away"
         ),
@@ -288,13 +288,13 @@ def _force_point(ctx, inputs, p):
 
 @describe(
     "force_vortex",
-    "Vortex",
+    "Particle Vortex",
     "particles",
     "geometry",
     inputs=[GEO_IN],
     outputs=[GEO_OUT],
     params={
-        "position": _place("Position", help="A point on the vortex's axis"),
+        "position": _place("Location", help="A point on the vortex's axis"),
         "axis": ParamSpec(
             "Axis",
             "",
@@ -309,9 +309,9 @@ def _force_point(ctx, inputs, p):
         ),
         "swirl": ParamSpec("Orbit Speed", "m/s", -1000.0, 1000.0, -20.0, 20.0, 0.1, 2, help="Speed round the axis"),
         "pull": ParamSpec(
-            "Suction Force", "m/s²", -1.0e4, 1.0e4, -20.0, 20.0, 0.1, 2, help="Toward the axis (negative: flung out)"
+            "Suction Scale", "m/s²", -1.0e4, 1.0e4, -20.0, 20.0, 0.1, 2, help="Toward the axis (negative: flung out)"
         ),
-        "lift": ParamSpec("Lift Force", "m/s²", -1.0e4, 1.0e4, -20.0, 20.0, 0.1, 2, help="Along the axis"),
+        "lift": ParamSpec("Lift Speed", "m/s²", -1.0e4, 1.0e4, -20.0, 20.0, 0.1, 2, help="Along the axis"),
         "radius": ParamSpec("Radius", "m", 0.001, 100000.0, 0.1, 20.0, 0.1, 2, help="Fades to nothing here"),
         "drag": ParamSpec("Air Resistance", "1/s", 0.0, 1000.0, 0.0, 10.0, 0.05, 2, help="How fast things take up the swirl"),
         "group": _GROUP,
@@ -358,7 +358,7 @@ def _force_vortex(ctx, inputs, p):
 
 @describe(
     "force_drag",
-    "Drag",
+    "Particle Drag",
     "particles",
     "geometry",
     inputs=[GEO_IN],
@@ -463,7 +463,7 @@ def _surface_samples(src: Geometry, n: int, rng) -> tuple[np.ndarray, np.ndarray
         "life": ParamSpec(
             "Lifetime", "s", 0.0, 1.0e5, 0.0, 10.0, 0.1, 2, help="How long each lives (Particle Kill ends them; 0: forever)"
         ),
-        "life_spread": ParamSpec("Lifetime Variance", "s", 0.0, 1.0e5, 0.0, 5.0, 0.1, 2, help="Random ± on life"),
+        "life_spread": ParamSpec("Lifetime Variation", "s", 0.0, 1.0e5, 0.0, 5.0, 0.1, 2, help="Random ± on life"),
         "size": ParamSpec("Size", "m", 0.0, 100.0, 0.0, 0.2, 0.001, 4, help="pscale of each particle"),
         "seed": ParamSpec("Seed", "", 0, 1_000_000, 0, 100, 1, 0, integer=True, help="Another random set"),
     },
@@ -541,7 +541,7 @@ def _keep_detail(src: Geometry, out: Geometry) -> Geometry:
     inputs=[GEO_IN, Socket("goal", "geometry")],
     outputs=[GEO_OUT],
     params={
-        "position": _place("Position", help="With no goal wired: the place they are pulled to"),
+        "position": _place("Location", help="With no goal wired: the place they are pulled to"),
         "match": ParamSpec(
             "Goal Mapping",
             choices=("nearest", "same number", "same id"),
@@ -657,7 +657,7 @@ def _hit_triangles(P0: np.ndarray, P1: np.ndarray, A, B, C) -> tuple[np.ndarray,
         "ground": ParamSpec("Ground", toggle=True, help="Collide with the ground plane"),
         "height": ParamSpec("Ground Height", "m", -1.0e5, 1.0e5, -5.0, 5.0, 0.01, 3, help="Where it is (z)"),
         "bounce": ParamSpec(
-            "Bounce", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="Speed kept off a hit, across the surface (0: none, 1: all)"
+            "Bounciness", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="Speed kept off a hit, across the surface (0: none, 1: all)"
         ),
         "friction": ParamSpec(
             "Friction", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="Speed lost along the surface on a hit"
@@ -762,7 +762,7 @@ def _particle_collide(ctx, inputs, p):
         "center": _place("Box Center", help="Middle of the box they may stay in"),
         "size": ParamSpec("Box Size", "m", 0.0, 1.0e6, 0.0, 50.0, 0.1, 2, vector=True, help="Its size"),
         "chance": ParamSpec(
-            "Random",
+            "Chance",
             "1/s",
             0.0,
             1.0e4,
@@ -813,7 +813,7 @@ def _particle_kill(ctx, inputs, p):
 
 @node(
     "particle_follow_gas",
-    "Particles Follow Gas",
+    "Advect by Volume",
     "particles",
     "geometry",
     inputs=[GEO_IN],

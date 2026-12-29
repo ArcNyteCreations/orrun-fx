@@ -26,7 +26,7 @@ from pathlib import Path
 
 from . import Atmosphere, Backdrop, Light, Look, Material, Moon, Night, World, _rgb, blackbody_rgb
 
-GROUPS = ("Studio", "Real world", "Epic", "Magical")
+GROUPS = ("Studio", "Outdoor", "Dramatic", "Stylized")
 TARGET_E = 3.0  # irradiance (W/m^2) that sits at exposure 0: a key of about 2000 lux (1 W/m^2 ~ 683 lux)
 
 # Poly Haven HDRIs (CC0, 2k), installed by the hdri-overcast and hdri-set components into ORRUNFX_HDRI_DIR
@@ -262,7 +262,7 @@ _add(_studio("product", "Product sweep",
               Lamp("strip_left", az=75.0, el=15.0, dist=1.2, size=0.2, size_y=1.0, spread=90.0, e=1.5, aim=0.5),
               Lamp("strip_right", az=-75.0, el=15.0, dist=1.2, size=0.2, size_y=1.0, spread=90.0, e=1.5, aim=0.5)],
              backdrop=(0.85, 0.85, 0.85)))
-_add(_studio("skypanel", "SkyPanel Key",
+_add(_studio("skypanel", "Soft Key",
              "An ARRI SkyPanel S60 at daylight 5600 K, about 1900 lux on the face (680 lux at 5 m, maker's figure, "
              "at 3 m), with a 3200 K practical rim.",
              [Lamp("key", az=35.0, el=20.0, dist=1.7, size=0.37, size_y=0.17, kelvin=5600.0, e=2.77),
@@ -282,45 +282,45 @@ def _sky(**kw) -> World:
 
 
 GROUND = (0.18, 0.17, 0.15)
-# Real world
-_add(Preset("clear_noon", "Clear noon", "Real world", "High summer sun and a deep blue physical sky.",
+# Outdoor
+_add(Preset("clear_noon", "Clear noon", "Outdoor", "High summer sun and a deep blue physical sky.",
             world=_sky(sun_elevation=60.0, sun_rotation=-130.0), backdrop=None, floor=GROUND, exposure=None))
-_add(Preset("golden_hour", "Golden hour", "Real world", "The sun 6 degrees up behind the camera's left shoulder, "
+_add(Preset("golden_hour", "Golden hour", "Outdoor", "The sun 6 degrees up behind the camera's left shoulder, "
             "warm and low, a hazy sky.", world=_sky(sun_elevation=6.0, sun_rotation=-140.0, aerosol=2.0),
             backdrop=None, floor=GROUND, exposure=None))
-_add(Preset("overcast", "Overcast", "Real world", "A soft cloudy sky (Poly Haven, CC0): no hard shadows.",
+_add(Preset("overcast", "Overcast", "Outdoor", "A soft cloudy sky (Poly Haven, CC0): no hard shadows.",
             world=World(kind="hdri", hdri="overcast"), backdrop=None, floor=GROUND, exposure=None))
-_add(Preset("under_storm", "Under a storm", "Real world", "A low sun for a scene with its own clouds (Weather, Sky cover): "
+_add(Preset("under_storm", "Under a storm", "Outdoor", "A low sun for a scene with its own clouds (Weather, Sky cover): "
             "dark bases, light breaking in from the side.", world=_sky(sun_elevation=28.0, sun_rotation=-150.0),
             backdrop=None, floor=GROUND, exposure=None))
-_add(Preset("partly_cloudy", "Partly cloudy", "Real world", "Sun between clouds (Poly Haven HDRI, CC0).",
+_add(Preset("partly_cloudy", "Partly cloudy", "Outdoor", "Sun between clouds (Poly Haven HDRI, CC0).",
             world=World(kind="hdri", hdri="partly_cloudy"), backdrop=None, floor=GROUND, exposure=None))
-_add(Preset("blue_hour", "Blue hour", "Real world", "The sun 4 degrees under the horizon: cold, even sky light.",
+_add(Preset("blue_hour", "Blue hour", "Outdoor", "The sun 4 degrees under the horizon: cold, even sky light.",
             world=_sky(sun_elevation=-4.0, sun_rotation=-120.0), backdrop=None, floor=GROUND, exposure=None,
             view="AgX", mood=-1.5))  # AgX: Standard turns the deep blue sky neon cyan
-_add(Preset("window", "Window daylight", "Real world",
+_add(Preset("window", "Window daylight", "Outdoor",
             "A tall window to the subject's side (cool daylight 6500 K) in a dim room; light falls off across the face.",
             (Lamp("window", az=80.0, el=10.0, dist=1.0, size=0.6, size_y=0.9, kelvin=6500.0, e=3.0),),
             World(kind="const", color=(0.025, 0.022, 0.02)), backdrop=(0.1, 0.09, 0.08)))
-_add(Preset("moonlit", "Moonlit night", "Real world",
+_add(Preset("moonlit", "Moonlit night", "Outdoor",
             "The moon in the shot, behind and to one side, among the stars: a cold rim, a faint blue fill.",
             (Lamp("fill", az=35.0, el=35.0, dist=2.0, size=1.2, size_y=1.2, color=(0.45, 0.6, 1.0), e=0.5),),
             World(kind="const", color=(0.004, 0.006, 0.012)), backdrop=None, floor=GROUND, exposure=-0.5,
             night=Night(faintest=6.5, milky_way=0.35, moons=(
                 Moon(azimuth=14.0, elevation=15.0, size=1.6, phase=0.46, tilt=20.0, light=3.0, light_color=(0.62, 0.75, 1.0)),))))
-_add(Preset("starry_night", "Starry night", "Real world",
+_add(Preset("starry_night", "Starry night", "Outdoor",
             "No moon: a sky full of stars and the milky way standing behind the subject, dim blue light.",
             (Lamp("fill", az=50.0, el=50.0, dist=2.0, size=1.5, size_y=1.5, color=(0.5, 0.65, 1.0), e=0.8),),
             World(kind="const", color=(0.004, 0.006, 0.013)), backdrop=None, floor=GROUND, exposure=0.5,
             night=Night(faintest=7.5, brightness=1.6, milky_way=1.8, milky_way_tilt=85.0, milky_way_turn=95.0, turn=0.0)))
-_add(Preset("giant_moon", "Giant moon", "Epic",
+_add(Preset("giant_moon", "Giant moon", "Dramatic",
             "A huge full moon low behind the subject: a silhouette with a bright rim.",
             (Lamp("fill", az=30.0, el=25.0, dist=2.0, size=1.2, size_y=1.2, color=(0.5, 0.6, 1.0), e=0.35),),
             World(kind="const", color=(0.004, 0.006, 0.014)), backdrop=None, floor=GROUND, exposure=-0.3,
             night=Night(faintest=6.0, milky_way=0.2, haze=0.3, moons=(
                 Moon(azimuth=3.0, elevation=11.0, size=17.0, phase=0.49, brightness=1.4, color=(1.0, 0.93, 0.8), glow=0.5,
                      glow_size=8.0, light=4.0, light_color=(0.8, 0.86, 1.0)),))))
-_add(Preset("two_moons", "Two moons", "Magical",
+_add(Preset("two_moons", "Two moons", "Stylized",
             "A pale cratered moon and a small rust-red one over another world, each with its own light.",
             (Lamp("fill", az=10.0, el=30.0, dist=2.0, size=1.2, size_y=1.2, color=(0.5, 0.6, 1.0), e=0.35),),
             World(kind="const", color=(0.004, 0.006, 0.013)), backdrop=None, floor=GROUND, exposure=-0.4,
@@ -329,28 +329,28 @@ _add(Preset("two_moons", "Two moons", "Magical",
                      light=2.6, light_color=(0.66, 0.78, 1.0)),
                 Moon("Rust", azimuth=11.0, elevation=11.0, size=2.4, phase=0.42, tilt=25.0, surface="smooth", seed=4,
                      color=(1.0, 0.5, 0.3), color2=(0.45, 0.16, 0.1), light=1.2, light_color=(1.0, 0.5, 0.3))))))
-_add(Preset("deep_space", "Deep space", "Epic",
+_add(Preset("deep_space", "Deep space", "Dramatic",
             "Black space all round with stars below too, a banded giant close by and one hard white sun.",
             (Lamp("sun", kind="sun", az=70.0, el=25.0, size=0.5, e=3.5),),
             World(kind="const", color=(0.0004, 0.0004, 0.0006)), backdrop=None, floor=None, exposure=0.0,
             night=Night(seed=8, faintest=8.0, haze=0.0, below_horizon=True, fade_in_daylight=False, milky_way=0.9, moons=(
                 Moon("Giant", azimuth=16.0, elevation=6.0, size=26.0, phase=0.3, tilt=200.0, surface="banded", seed=2,
                      roll=20.0, color=(1.0, 0.9, 0.75), color2=(0.7, 0.4, 0.25), brightness=1.0, glow=0.05, dark_side=0.002),))))
-_add(Preset("candle", "Candle", "Real world",
+_add(Preset("candle", "Candle", "Outdoor",
             "A single 1850 K flame just below and in front of the face, the room black around it.",
             (Lamp("flame", kind="point", az=15.0, el=-15.0, dist=0.35, size=0.006, kelvin=1850.0, e=1.0),),
             World(kind="const", color=(0.0, 0.0, 0.0)), backdrop=(0.05, 0.04, 0.03), view="AgX"))
 # (candle: a dim key and AgX, so what is near the flame rolls off to warm white instead of clipping yellow)
-# Epic
-_add(Preset("backlit_hero", "Backlit hero", "Epic",
+# Dramatic
+_add(Preset("backlit_hero", "Backlit hero", "Dramatic",
             "A low warm sun straight behind the subject: a blazing rim and a silhouette; cool fill from the sky.",
             (Lamp("fill", az=20.0, el=5.0, dist=2.0, size=1.0, size_y=1.0, color=(0.55, 0.7, 1.0), e=0.35),),
             _sky(sun_elevation=8.0, sun_rotation=0.0, aerosol=2.5), backdrop=None, floor=GROUND, exposure=None))
-_add(Preset("sunset_battlefield", "Sunset battlefield", "Epic",
+_add(Preset("sunset_battlefield", "Sunset battlefield", "Dramatic",
             "The sun on the horizon through thick haze, low and orange from the side.",
             world=_sky(sun_elevation=2.0, sun_rotation=-90.0, aerosol=4.0), backdrop=None, floor=GROUND, exposure=None,
             fog=Fog(visibility=40.0, height=1.5, color=(0.92, 0.85, 0.75), anisotropy=0.6)))
-_add(Preset("scifi_hangar", "Sci-fi hangar", "Epic",
+_add(Preset("scifi_hangar", "Sci-fi hangar", "Dramatic",
             "A long cyan strip light rims the subject from behind, a low orange one lights the other side; dark blue space.",
             (Lamp("cyan_strip", az=128.0, el=28.0, dist=1.4, size=0.08, size_y=1.6, color=(0.25, 0.8, 1.0),
                   spread=100.0, e=10.0, volume=0.5),
@@ -359,12 +359,12 @@ _add(Preset("scifi_hangar", "Sci-fi hangar", "Epic",
              Lamp("top", az=180.0, el=70.0, dist=1.5, size=0.5, size_y=0.5, color=(0.5, 0.65, 1.0), e=1.2, volume=0.5)),
             World(kind="const", color=(0.0015, 0.0025, 0.006)), backdrop=(0.01, 0.012, 0.017),
             fog=Fog(visibility=60.0, anisotropy=0.5)))
-_add(Preset("stormy", "Stormy", "Epic", "Under a heavy dark sky, a cold hard rim from behind cuts the subject out.",
+_add(Preset("stormy", "Stormy", "Dramatic", "Under a heavy dark sky, a cold hard rim from behind cuts the subject out.",
             (Lamp("rim", az=-138.0, el=34.0, dist=1.5, size=0.2, size_y=0.6, color=(0.7, 0.82, 1.0), spread=70.0,
                   e=16.0, volume=0.5),),
             World(kind="hdri", hdri="overcast", strength=0.22), backdrop=None, floor=(0.07, 0.07, 0.075), exposure=None,
             mood=-1.3, fog=Fog(visibility=90.0, color=(0.6, 0.65, 0.72), anisotropy=0.4)))
-# Magical
+# Stylized
 _FIREFLIES = tuple(
     Lamp(f"firefly{i}", kind="point", at=(x, y, z), size=0.004, color=c, e=e, aim=z)
     for i, (x, y, z, c, e) in enumerate([
@@ -372,21 +372,21 @@ _FIREFLIES = tuple(
         (-0.3, 0.35, 1.25, (1.0, 0.7, 0.3), 0.8), (0.35, 0.3, 0.6, (0.6, 1.0, 0.5), 0.8),
         (-0.6, 0.1, 0.45, (1.0, 0.9, 0.5), 0.7), (0.15, -0.45, 1.35, (0.8, 1.0, 0.45), 0.9),
         (0.65, 0.05, 0.85, (1.0, 0.8, 0.4), 0.6), (-0.15, -0.5, 0.65, (0.7, 1.0, 0.6), 0.7)]))
-_add(Preset("fairy_forest", "Fairy forest", "Magical",
+_add(Preset("fairy_forest", "Fairy forest", "Stylized",
             "Dusk sky, a cold moon rim and glowing fireflies drifting round the subject.",
             (Lamp("moon_rim", az=-140.0, el=35.0, dist=1.5, size=0.3, size_y=0.3, color=(0.55, 0.7, 1.0), e=1.2),
              *_FIREFLIES),
             _sky(sun_elevation=-3.0, sun_rotation=150.0), backdrop=None, floor=(0.06, 0.08, 0.05), exposure=None,
             fog=Fog(visibility=12.0, height=0.4, color=(0.85, 0.95, 0.9), anisotropy=0.3, noise=0.7,
                     noise_scale=0.6)))
-_add(Preset("enchanted_glow", "Enchanted glow", "Magical",
+_add(Preset("enchanted_glow", "Enchanted glow", "Stylized",
             "A teal glow from below, a violet rim behind, darkness around.",
             (Lamp("glow", kind="spot", az=10.0, el=-35.0, dist=0.9, size=0.05, color=(0.2, 1.0, 0.85), e=1.2,
                   spot_angle=60.0),
              Lamp("rim", az=-150.0, el=30.0, dist=1.3, size=0.15, size_y=0.8, color=(0.6, 0.3, 1.0), spread=60.0,
                   e=2.0)),
             World(kind="const", color=(0.001, 0.002, 0.004)), backdrop=(0.02, 0.02, 0.03), view="AgX"))
-_add(Preset("crystal_cave", "Crystal cave", "Magical",
+_add(Preset("crystal_cave", "Crystal cave", "Stylized",
             "Cold blue and violet spots from crystals above and beside the subject.",
             (Lamp("blue", kind="spot", az=45.0, el=50.0, dist=1.2, size=0.03, color=(0.3, 0.55, 1.0), e=3.0,
                   spot_angle=35.0),
@@ -395,7 +395,7 @@ _add(Preset("crystal_cave", "Crystal cave", "Magical",
              Lamp("bounce", az=0.0, el=-30.0, dist=1.2, size=0.8, size_y=0.8, color=(0.4, 0.6, 1.0), e=0.25)),
             World(kind="const", color=(0.001, 0.0015, 0.004)), backdrop=(0.04, 0.045, 0.06),
             fog=Fog(visibility=10.0, color=(0.85, 0.9, 1.0), anisotropy=0.6)))
-_add(Preset("spell_light", "Spell light", "Magical",
+_add(Preset("spell_light", "Spell light", "Stylized",
             "A warm orb of light in front of the subject's chest lights the face from below; a cold rim behind.",
             (Lamp("orb", kind="point", at=(-0.12, -0.28, 0.62), size=0.025, kelvin=2400.0, e=3.0, aim=0.85),
              Lamp("rim", az=-145.0, el=30.0, dist=1.3, size=0.15, size_y=0.8, color=(0.5, 0.65, 1.0), spread=60.0,
@@ -403,13 +403,13 @@ _add(Preset("spell_light", "Spell light", "Magical",
             World(kind="const", color=(0.001, 0.001, 0.002)), backdrop=(0.03, 0.03, 0.035)))
 
 # Atmosphere: light you can see in the air
-_add(Preset("misty_morning", "Misty morning", "Real world",
+_add(Preset("misty_morning", "Misty morning", "Outdoor",
             "A low sun through ground mist that thins with height: soft, pale and deep.",
             world=_sky(sun_elevation=5.0, sun_rotation=-120.0, aerosol=3.0), backdrop=None, floor=GROUND,
             exposure=None, fog=Fog(visibility=15.0, height=0.5, color=(0.95, 0.95, 0.97), anisotropy=0.7)))
 # Beams: thin air with lamps that light it more than they would (Lamp.volume, as Blender's lamps have) shows the beam and
 # keeps what is between the camera and the subject clear. Thick fog shows it too, and veils everything.
-_add(Preset("god_rays", "God rays", "Epic",
+_add(Preset("god_rays", "God rays", "Dramatic",
             "A hard shaft of sunlight falls through hazy air from high behind the subject (a narrow spot in fog), "
             "a cool sky fill in front.",
             (Lamp("shaft", kind="spot", az=-128.0, el=50.0, dist=4.0, size=0.02, kelvin=4300.0, e=8.0,
@@ -417,7 +417,7 @@ _add(Preset("god_rays", "God rays", "Epic",
              Lamp("fill", az=35.0, el=12.0, dist=2.0, size=1.0, size_y=1.0, color=(0.5, 0.62, 0.95), e=0.22, volume=0.0)),
             World(kind="const", color=(0.002, 0.003, 0.006)), backdrop=None, floor=(0.05, 0.047, 0.044), exposure=-0.3,
             fog=Fog(visibility=48.0, color=(0.92, 0.9, 0.85), anisotropy=0.55)))
-_add(Preset("stage_beams", "Stage beams", "Epic",
+_add(Preset("stage_beams", "Stage beams", "Dramatic",
             "Three narrow colored beams cut through thin smoke from above, like a concert stage; a soft front light "
             "keeps the subject readable.",
             (Lamp("beam_left", kind="spot", az=110.0, el=55.0, dist=3.0, size=0.02, color=(0.12, 0.3, 1.0), e=6.0,

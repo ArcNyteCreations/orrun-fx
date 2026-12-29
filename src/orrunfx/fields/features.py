@@ -2,7 +2,7 @@
 """Named features of a field: the faces, edges, corners and parts that Edit mode selects and its ops address
 (docs/FIELD_MODELING.md, "Feature names").
 
-One spelling, everywhere (Field Edit ops, selections, the agent, the status bar):
+One spelling, everywhere (Edit Shape ops, selections, the agent, the status bar):
 
 - part ``hull``: a whole shape, named by the recipe node that made it (the graph node for a plain shape, or
   ``edit_node:op`` for a shape an Edit op made, with ``-k`` for the k-th extra piece of a loop cut);
@@ -101,6 +101,40 @@ def owners_of(name: str) -> list[str]:
     if "|" in name:
         return list(dict.fromkeys(split(f)[0] for f in name.split("|")))
     return [split(name)[0]]
+
+
+def faces_at(name: str) -> frozenset[str]:
+    """The faces that meet at a face (itself), an edge or a corner."""
+    k = kind_of(name)
+    if k == "part":
+        return frozenset()
+    if "|" in name:
+        return frozenset(name.split("|"))
+    owner, role = split(name)
+    return frozenset(f"{owner}.{role[i:i + 2]}" for i in range(0, len(role), 2)) if k == "corner" else frozenset([name])
+
+
+def convert(names: list[str], kind: str, among: list[str]) -> list[str]:
+    """What stays selected when the select mode changes to ``kind``, as in Blender: a face gives its edges and corners, an edge its
+    corners; the other way, whatever has every one of its corners or edges selected. ``among``: every feature there is."""
+    size = {"face": 1, "edge": 2, "corner": 3}
+    was = {kind_of(n) for n in names}
+    if kind not in size or len(was) != 1 or not was <= set(size):
+        return []
+    was, have = was.pop(), set(names)
+    if was == kind:
+        return list(names)
+    there = [(n, faces_at(n)) for n in among if kind_of(n) == kind]
+    if size[was] < size[kind]:
+        picked = [faces_at(n) for n in names]
+        return [n for n, at in there if any(p <= at for p in picked)]
+    parts = [(n, faces_at(n)) for n in among if kind_of(n) == was]
+    out = []
+    for n, at in there:
+        own = [p for p, by in parts if at <= by]
+        if own and have.issuperset(own):
+            out.append(n)
+    return out
 
 
 def rename(name: str, table: dict) -> str:
@@ -396,6 +430,9 @@ def visible(r, feat: Feature, tol: float | None = None) -> bool:
     if feat.kind == "edge" and not feat.info.get("rim"):
         E, d, s0, s1 = feat.info["E"], feat.info["d"], feat.info["s0"], feat.info["s1"]
         pts = E + np.outer(np.linspace(s0, s1, 7)[1:-1], d)
+    elif feat.kind == "face" and feat.info.get("flat") and "u" in feat.info:  # a hole may go through its middle
+        ways = np.array([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0.7, 0.7], [-0.7, 0.7], [0.7, -0.7], [-0.7, -0.7]]) * 0.8
+        pts = feat.point + ways @ np.array([feat.info["u"], feat.info["v"]])
     else:
         pts = feat.point[None]
     return bool(np.any(np.abs(r.distance(np.asarray(pts, np.float64))) < tol))

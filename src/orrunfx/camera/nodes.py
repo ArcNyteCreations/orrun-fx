@@ -42,8 +42,8 @@ def _spot(label, help="") -> ParamSpec:
     return ParamSpec(label, "m", -O.BIG, O.BIG, -10.0, 10.0, 0.05, 3, vector=True, help=help)
 
 
-def _count(label, lo, hi, soft, help="") -> ParamSpec:
-    return ParamSpec(label, "", lo, hi, soft[0], soft[1], 1, 0, integer=True, help=help)
+def _count(label, lo, hi, soft, help="", zero="") -> ParamSpec:
+    return ParamSpec(label, "", lo, hi, soft[0], soft[1], 1, 0, integer=True, help=help, zero=zero)
 
 
 def camera_node(name: str, label: str, settings: dict, wired=(), first=False, track=False, summary="", stage: str | None = None):
@@ -110,7 +110,7 @@ def _lens_check(ctx, p: dict) -> None:
 
 
 @camera_node("camera_body", "Camera Body", {
-    "position": (_spot("Position", "Where it stands"), (0.0, -6.0, 1.6)),
+    "position": (_spot("Location", "Where it stands"), (0.0, -6.0, 1.6)),
     "aim": (pick("Aim", ("at a point", "by angles")), "at a point"),
     "target": (_spot("Target"), (0.0, 0.0, 1.0)),
     "angles": (ParamSpec("Rotation", "°", -O.BIG, O.BIG, -180.0, 180.0, 1.0, 2, vector=True, help="Pan, tilt up, roll; pan 0 looks along +Y"), (0.0, 0.0, 0.0)),
@@ -131,7 +131,7 @@ def _lens(ctx, p):
         raise GraphError(f"node {ctx.node_id!r}: Projection Custom needs its Camera code")
 
 
-@camera_node("camera_focus", "Camera Focus", {
+@camera_node("camera_focus", "Depth of Field", {
     **O.FOCUS, "fstop": (O.FOCUS["fstop"][0], 2.8),
     "on": (pick("Focus Mode", ("distance", "object", "point")), "distance"),
     "object": (words("Focus Object", "Stays sharp on it as it moves; name/joint picks a joint, e.g. hero/head"), ""),
@@ -168,7 +168,7 @@ def _focus(ctx, p):
     "lift": (n("Arm Lift", "°", -90.0, 90.0, (-45.0, 80.0), 1.0, 1, "Crane"), 20.0),
     "weight": (n("Weight", "s", 0.0, 30.0, (0.0, 3.0), 0.05, 2, "How long it takes to catch up: a heavy rig starts late and stops late. Used when Rig's own weight is off"), 0.0),
     "damping": (n("Damping", "", 0.05, 1.0, (0.2, 1.0), 0.05, 2, "1 stops dead, less swings past and back"), 1.0),
-    "own_weight": (yes("Rig Weight", "Tripod and car 0, dolly 0.4, crane 0.9, Steadicam 0.7, drone 1.2 seconds"), True),
+    "own_weight": (yes("Use Rig Weight", "Tripod and car 0, dolly 0.4, crane 0.9, Steadicam 0.7, drone 1.2 seconds"), True),
     "bank": (n("Banking", "", 0.0, 2.0, (0.0, 1.0), 0.05, 2, "How far a drone leans into its turns"), 0.5),
     "limit": (yes("Limit to Box"), False),
     "low": (_spot("Box Min"), (-100.0, -100.0, 0.1)),
@@ -188,7 +188,7 @@ WEIGHTS = {"tripod": 0.0, "dolly": 0.4, "crane": 0.9, "steadicam": 0.7, "car mou
     "height": (n("Height Offset", "m", soft=(-1.0, 1.0), step=0.05), 0.0),
     "at_x": (n("Frame X", "", -2.0, 2.0, (-1.0, 1.0), 0.05, 2, "-1 left edge, 0 center, 0.33 right third"), 0.0),
     "at_y": (n("Frame Y", "", -2.0, 2.0, (-1.0, 1.0), 0.05, 2, "-1 bottom edge, 0.33 upper third"), 0.0),
-    "delay": (n("Reaction Delay", "s", 0.0, 10.0, (0.0, 0.6), 0.01, 2, "People see a move about 0.2 s late"), 0.2),
+    "delay": (n("Delay", "s", 0.0, 10.0, (0.0, 0.6), 0.01, 2, "People see a move about 0.2 s late"), 0.2),
     "speed": (n("Follow Time", "s", 0.0, 20.0, (0.0, 2.0), 0.05, 2), 0.5),
     "overshoot": (n("Overshoot", "", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "Pans past it, then corrects"), 0.35),
     "dead": (n("Dead Zone", "", 0.0, 1.0, (0.0, 0.5), 0.01, 2, "How far it may wander before the operator moves, as a share of half the picture"), 0.05),
@@ -269,9 +269,9 @@ def _stereo(ctx, p):
 
 
 @node("camera_output", "Camera", "camera", "output", inputs=[CAM_IN], outputs=[CAM_OUT],
-      params={"name": words("Name", "What the camera list, markers and renders call it", 100), "width": _count("Resolution X", 0, 16384, (0, 8192), "0 uses the render settings'"),
-              "height": _count("Resolution Y", 0, 16384, (0, 8192), "0 uses the render settings'"),
-              "take": yes("Render as Separate Take", "Render Takes renders the shot once through each camera with this on")},
+      params={"name": words("Name", "What the camera list, markers and renders call it", 100), "width": _count("Resolution X", 0, 16384, (0, 8192), "0 uses the render settings'", "As Render"),
+              "height": _count("Resolution Y", 0, 16384, (0, 8192), "0 uses the render settings'", "As Render"),
+              "take": yes("Include in Render All Cameras", "Render All Cameras renders the shot once through each camera with this on")},
       defaults={"name": "Camera", "width": 0, "height": 0, "take": True}, summary="{name}")  # fmt: skip
 def _output(ctx, inputs, p):
     """The end of a camera's chain: a camera the scene can look through and render. A scene may have many; the camera list

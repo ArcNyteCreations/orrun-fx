@@ -27,7 +27,6 @@ from PySide6.QtWidgets import (
     QListWidgetItem,
     QScrollArea,
     QSlider,
-    QSpinBox,
     QTabBar,
     QToolButton,
     QVBoxLayout,
@@ -39,6 +38,7 @@ from .skin_page import SkinPage
 from .slider_field import NumberBox
 from .widgets import PropPanel
 from .stage import dialogs as DLG
+from .widgets import RealSpinBox, WholeSpinBox
 
 STEPS = 100  # slider ticks per sigma
 TIER_LABELS = {"hero": "Hero", "background": "Background", "crowd": "Crowd", "far": "Far"}
@@ -222,7 +222,7 @@ class CreatePanel(QWidget):
         combo = QComboBox()
         combo.setToolTip("Start points for this panel's sliders")
         row.addWidget(combo, 1)
-        amount = QSpinBox()
+        amount = WholeSpinBox()
         amount.setRange(0, 100)
         amount.setValue(100)
         amount.setSuffix(" %")
@@ -301,11 +301,11 @@ class CreatePanel(QWidget):
             g.addWidget(lab, r, 0)
             g.addWidget(w, r, 1, 1, 3)
 
-        self.batch_count = QSpinBox()
+        self.batch_count = WholeSpinBox()
         self.batch_count.setRange(1, 500)
         self.batch_count.setValue(12)
         field(0, "How many", self.batch_count)
-        self.batch_seed = QSpinBox()
+        self.batch_seed = WholeSpinBox()
         self.batch_seed.setRange(0, 1_000_000)
         field(1, "Seed", self.batch_seed)
         self.batch_prefix = QLineEdit("bg")
@@ -314,7 +314,7 @@ class CreatePanel(QWidget):
         self.batch_ranges: dict[str, tuple[QDoubleSpinBox, QDoubleSpinBox]] = {}
         for r, (sid, label, lo, hi) in enumerate((("height", "Height", -1.5, 1.5), ("leg_length", "Legs", -1.0, 1.0),
                                                   ("shoulder_width", "Shoulders", -1.0, 1.0)), start=3):  # fmt: skip
-            a, b = QDoubleSpinBox(), QDoubleSpinBox()
+            a, b = RealSpinBox(), RealSpinBox()
             for s, val in ((a, lo), (b, hi)):
                 s.setRange(-3.0, 3.0)
                 s.setDecimals(2)
@@ -493,7 +493,7 @@ class NewCharacterDialog(DLG.StageDialog):
             if p.get("panel", "body") == "body":
                 self.preset.addItem(p.get("label", p["id"]), p["id"])
         field(3, "Preset", self.preset)
-        self.seed = QSpinBox()
+        self.seed = WholeSpinBox()
         self.seed.setRange(0, 1_000_000)
         self.seed.setValue(1)
         field(4, "Seed", self.seed)

@@ -199,6 +199,16 @@ def test_auto_cook_resimulates_to_the_playhead(app, window):
     assert sorted(window.frames) == [0, 1, 2, 3]
 
 
+def test_the_playhead_put_somewhere_while_an_edit_is_built_stays_there(app, window):
+    """An edit at frame 0, then the playhead put at 5 before the rebuilt first frame is here: that frame took it back to 0,
+    and the next key landed on (and deleted) the first one (judges, 2026-12-28)."""
+    window.slider.setValue(0)
+    window._edit("light", "density", None, 305.0)
+    window.slider.setValue(5)
+    wait(app, lambda: not window.busy)
+    assert window.slider.value() == 5
+
+
 def test_edits_while_it_cooks_again_never_move_the_playhead(app, window):
     """The frame went to 0 and walked back after an edit; a second edit on the way took the frame it had reached for the
     one being worked on, and stayed there (bots, 2026-12-25)."""
@@ -333,8 +343,14 @@ def test_cache_lanes_follow_the_solvers(window):
 def test_sound_material_is_a_drop_down_that_edits_the_box(app, window):
     from PySide6.QtWidgets import QComboBox
 
+    from orrunfx.app.widgets import PropPanel
+
     window.select("heavy")
     app.processEvents()
+    window.lens_trays.show_tray("PHYSICS")
+    for box in window.params.findChildren(PropPanel):
+        if box.toggle.text() == "Sound" and not box.toggle.isChecked():
+            box.toggle.click()
     combos = [w for w in window.params.findChildren(QComboBox) if w.isVisibleTo(window.params) and w.findData("auto") >= 0 and w.findData("wood") >= 0]
     assert len(combos) == 1 and combos[0].key() == "auto" and combos[0].count() > 10
     combos[0].setCurrentText("Wood")
@@ -356,7 +372,7 @@ def test_a_force_from_the_window(app, window):
     names = [f.name for f in window.engine.scene.forces]
     assert len(names) == 2
     top = [window.outliner.topLevelItem(i).text(0) for i in range(window.outliner.topLevelItemCount())]
-    assert "Forces" in top
+    assert "Force Fields" in top
     window.select(names[0])
     app.processEvents()
     drawn = window.viewport.force_lines()
@@ -386,7 +402,7 @@ def test_pyro_preset_from_the_window(app, window):
     window.select(source)
     app.processEvents()
     fields = [w for w in window.params.findChildren(QLineEdit)
-              if w.isVisibleTo(window.params) and w.objectName() not in ("qt_spinbox_lineedit", "lensFilter")]
+              if w.isVisibleTo(window.params) and w.objectName() not in ("qt_spinbox_lineedit", "lensFilter") and w.toolTip()]
     assert [f.text() for f in fields] == [""] * 3  # what it rides on (the preset's own, and what the source got from it), and the model it could fill
     window._edit(source, "attach_to", None, "ghost")  # names nothing: refused, not raised
     wait(app, lambda: not window.busy)
@@ -413,6 +429,7 @@ def test_a_ready_made_fire_is_changed_from_its_own_panel(app, window):
     for name in (fire, bed):
         window.select(name)
         app.processEvents()
+        window.lens_trays.show_tray("PHYSICS")
         smoke = window._lens_spins[(NODE_OWNER + fire, "smoke", None)]
         assert smoke.isEnabledTo(window.params) and smoke.isVisibleTo(window.params)
         if (name, "soot", None) in window._lens_spins:
@@ -432,9 +449,10 @@ def test_a_breakable_wall_from_the_node_menu_shows_its_panels_and_pieces(app, wi
     wait(app, lambda: not window.busy and window.engine.scene.breakables)
     name = window.engine.scene.breakables[0].name
     shown = [window.outliner.topLevelItem(i).text(0) for i in range(window.outliner.topLevelItemCount())]
-    assert "Breakables" in shown
+    assert "Rigid Bodies" in shown
     window.select(name)
     app.processEvents()
+    window.lens_trays.show_tray("PHYSICS")  # as in Blender, on the Physics tab
     combos = [w for w in window.params.findChildren(QComboBox) if w.isVisibleTo(window.params)]
     assert {c.currentText() for c in combos} >= {"Concrete", "Auto", "On"}
     window._edit(name, "material", None, "glass")

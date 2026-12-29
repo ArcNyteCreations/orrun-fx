@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Surface textures in the app: a textured import (Field Import) path traced in Rendered with its tiles, the
+"""Surface textures in the app: a textured import (Import Model) path traced in Rendered with its tiles, the
 texture tiers (full, neural, auto) and auto's background neural bake (app/vk/rendered.py). Lavapipe is enough."""
 
 from types import SimpleNamespace
@@ -28,7 +28,7 @@ def vk_app():
 
 @pytest.fixture
 def prop(tmp_path, monkeypatch):
-    """A Field Import of the checker box, its LiveField, and a viewport looking at it in Rendered."""
+    """A Import Model of the checker box, its LiveField, and a viewport looking at it in Rendered."""
     from orrunfx.app import field_store as GF
     from orrunfx.app import view_modes as VM
     from orrunfx.app.vk.rendered import register

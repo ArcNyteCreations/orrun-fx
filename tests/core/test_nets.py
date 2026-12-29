@@ -62,6 +62,19 @@ def test_collapse_changes_nothing_that_cooks():
     assert "nets" not in e.scene.graph and "net" not in e.scene.graph["nodes"]["sc"]
 
 
+def test_an_output_of_a_subnet_can_come_from_another_node_in_it():
+    e = scene()
+    sid = e.create_subnet(["sc", "lift"], "Lifted points")["net"]
+    e.set_subnet_output(sid, "lift.geometry", "sc", "geometry")
+    wires = {(x["from"], x["to"]) for x in e.scene.graph["links"]}
+    assert ("sc", "after") in wires and ("lift", "after") not in wires
+    assert e.describe_subnet()["edges"][-1]["out"] == "sc.geometry"
+    with pytest.raises(CommandError, match="is not an output"):
+        e.set_subnet_output(sid, "lift.geometry", "sc", "geometry")
+    with pytest.raises(CommandError, match="is not in this subnet"):
+        e.set_subnet_output(sid, "sc.geometry", "g", "geometry")
+
+
 def test_view_of_each_level():
     e = scene()
     sid = e.create_subnet(["sc", "lift"], "Lifted points")["net"]

@@ -10,17 +10,20 @@ from .render_options import Option, whole
 
 ASPECTS = ("off", "9:16", "4:5", "1:1", "4:3", "1.43", "16:9", "1.85", "1.90", "2.20", "2.39", "2.76", "own")
 
+# these stand on the selected camera's page, as in Blender; the rest ("Overlays") in View > Overlays
+ON_CAMERA = ("Background Images", "Safe Areas", "Viewport Display", "Composition Guides", "Frame in View", "Focus Preview", "Stereoscopy")
+
 OPTIONS: dict[str, Option] = {
     # -- the frame
-    "fill": Option("Camera Frame", n("Zoom", "", 0.1, 4.0, (0.3, 1.0), 0.01, 2, "How much of the view the camera's picture takes"), 0.88, "Camera view zoom"),
-    "offset_x": Option("Camera Frame", n("Offset X", "", -4.0, 4.0, (-0.5, 0.5), 0.01, 2), 0.0, "Camera view offset"),
-    "offset_y": Option("Camera Frame", n("Offset Y", "", -4.0, 4.0, (-0.5, 0.5), 0.01, 2), 0.0, "Camera view offset"),
-    "surround": Option("Camera Frame", n("Passepartout", "", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "Darkens what the picture leaves out; 1 hides it"), 0.5, "Passepartout"),
-    "border": Option("Camera Frame", yes("Border"), True, "Camera frame"),
-    "say": Option("Camera Frame", yes("Name"), True, "Show Name"),
-    "crop": Option("Camera Frame", pick("Action Crop", ASPECTS, "A second shape inside the frame: keep the action in 2.39 while the picture is IMAX, or in 9:16 for phones"), "off", ""),
-    "crop_own": Option("Camera Frame", n("Crop Aspect", "", 0.1, 10.0, (0.5, 3.0), 0.01, 3, "Width over height"), 2.0, ""),
-    "crop_y": Option("Camera Frame", n("Crop Offset Y", "", -1.0, 1.0, (-1.0, 1.0), 0.05, 2, "-1 at the bottom, 1 at the top"), 0.0, ""),
+    "fill": Option("Frame in View", n("Zoom", "", 0.1, 4.0, (0.3, 1.0), 0.01, 2, "How much of the view the camera's picture takes"), 0.88, "Camera view zoom"),
+    "offset_x": Option("Frame in View", n("Offset X", "", -4.0, 4.0, (-0.5, 0.5), 0.01, 2), 0.0, "Camera view offset"),
+    "offset_y": Option("Frame in View", n("Offset Y", "", -4.0, 4.0, (-0.5, 0.5), 0.01, 2), 0.0, "Camera view offset"),
+    "surround": Option("Viewport Display", n("Passepartout", "", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "Darkens what the picture leaves out; 1 hides it"), 0.5, "Passepartout"),
+    "border": Option("Frame in View", yes("Border"), True, "Camera frame"),
+    "say": Option("Frame in View", yes("Frame Name"), True, "Show Name"),
+    "crop": Option("Frame in View", pick("Action Crop", ASPECTS, "A second shape inside the frame: keep the action in 2.39 while the picture is IMAX, or in 9:16 for phones"), "off", ""),
+    "crop_own": Option("Frame in View", n("Crop Aspect", "", 0.1, 10.0, (0.5, 3.0), 0.01, 3, "Width over height"), 2.0, ""),
+    "crop_y": Option("Frame in View", n("Crop Offset Y", "", -1.0, 1.0, (-1.0, 1.0), 0.05, 2, "-1 at the bottom, 1 at the top"), 0.0, ""),
     # -- composition guides
     "thirds": Option("Composition Guides", yes("Thirds"), False, "Thirds"),
     "centre": Option("Composition Guides", yes("Center"), False, "Center"),
@@ -43,32 +46,32 @@ OPTIONS: dict[str, Option] = {
     "safe_centre_action_x": Option("Safe Areas", n("Center Action X", "", 0.0, 1.0, (0.0, 0.5), 0.005, 3), 0.15, "Center Action Safe Margins"),
     "safe_centre_action_y": Option("Safe Areas", n("Center Action Y", "", 0.0, 1.0, (0.0, 0.5), 0.005, 3), 0.05, "Center Action Safe Margins"),
     # -- sharpness
-    "sharp": Option("Depth of Field", pick("Focus Preview", ("off", "highlight", "blur"), "Highlight colors what is sharp, like a camera monitor's peaking; blur is a quick preview of the depth of field"), "off", "Depth of Field (viewport)"),
-    "sharp_size": Option("Depth of Field", n("Sharpness Limit", "px", 0.1, 50.0, (0.5, 5.0), 0.1, 1, "Of the finished picture: a dot blurred less than this counts as sharp"), 1.5, ""),
-    "sharp_colour": Option("Depth of Field", pick("Peaking Color", ("red", "green", "blue", "yellow", "white")), "red", ""),
-    "limits": Option("Depth of Field", yes("Limits", "Draws where each camera focuses and where it starts and stops seeing"), False, "Limits"),
+    "sharp": Option("Focus Preview", pick("Type", ("off", "highlight", "blur"), "Highlight colors what is sharp, like a camera monitor's peaking; blur is a quick preview of the depth of field"), "off", "Depth of Field (viewport)"),
+    "sharp_size": Option("Focus Preview", n("Sharpness Limit", "px", 0.1, 50.0, (0.5, 5.0), 0.1, 1, "Of the finished picture: a dot blurred less than this counts as sharp"), 1.5, ""),
+    "sharp_colour": Option("Focus Preview", pick("Peaking Color", ("red", "green", "blue", "yellow", "white")), "red", ""),
+    "limits": Option("Viewport Display", yes("Limits", "Draws where each camera focuses and where it starts and stops seeing"), False, "Limits"),
     # -- cameras in the scene
-    "bodies": Option("Viewport Display", yes("Show Cameras"), True, "Extras"),
-    "body_size": Option("Viewport Display", n("Display Size", "m", 0.001, 1000.0, (0.05, 2.0), 0.05, 3), 0.4, "Display Size"),
-    "names": Option("Viewport Display", yes("Names"), True, "Name"),
-    "paths": Option("Viewport Display", yes("Motion Path", "The line the camera in use takes over the play range"), True, "Motion Path"),
+    "bodies": Option("Overlays", yes("Cameras"), True, "Extras"),
+    "body_size": Option("Viewport Display", n("Size", "m", 0.001, 1000.0, (0.05, 2.0), 0.05, 3), 0.4, "Display Size"),
+    "names": Option("Viewport Display", yes("Name"), True, "Name"),
+    "paths": Option("Overlays", yes("Motion Path", "The line the camera in use takes over the play range"), True, "Motion Path"),
     "sensor": Option("Viewport Display", yes("Sensor", "Its whole sensor in the camera's view, when the picture is a part of it"), False, "Sensor"),
-    "stereo_plane": Option("Viewport Display", yes("Convergence Plane"), False, "Convergence Plane"),
-    "stereo_volume": Option("Viewport Display", yes("Convergence Volume"), False, "Convergence Volume"),
-    "eye": Option("Viewport Display", pick("Stereo Eye", ("middle", "left", "right", "red cyan glasses")), "middle", "Stereo 3D eye"),
-    "lamps": Option("Viewport Display", yes("Show Lights", "Draws every lamp where it stands; a click picks it"), True, "Extras"),
+    "stereo_plane": Option("Stereoscopy", yes("Convergence Plane"), False, "Convergence Plane"),
+    "stereo_volume": Option("Stereoscopy", yes("Convergence Volume"), False, "Convergence Volume"),
+    "eye": Option("Stereoscopy", pick("Stereo Eye", ("middle", "left", "right", "red cyan glasses")), "middle", "Stereo 3D eye"),
+    "lamps": Option("Overlays", yes("Lights", "Draws every lamp where it stands; a click picks it"), True, "Extras"),
     # -- a picture in the camera's view
-    "picture": Option("Background Image", words("Image", "A file, a numbered sequence (name_####.png) or a video: a storyboard or real footage to match", 4096), "", "Background Images"),
-    "picture_front": Option("Background Image", yes("In Front"), False, "Depth"),
-    "picture_strength": Option("Background Image", n("Opacity", "", 0.0, 1.0, (0.0, 1.0), 0.05, 2), 0.5, "Opacity"),
-    "picture_fit": Option("Background Image", pick("Frame Method", ("stretch", "fit", "crop")), "fit", "Frame Method"),
-    "picture_x": Option("Background Image", n("Offset X", "", -10.0, 10.0, (-1.0, 1.0), 0.01, 3), 0.0, "Offset"),
-    "picture_y": Option("Background Image", n("Offset Y", "", -10.0, 10.0, (-1.0, 1.0), 0.01, 3), 0.0, "Offset"),
-    "picture_turn": Option("Background Image", n("Rotation", "°", -360.0, 360.0, (-180.0, 180.0), 1.0, 1), 0.0, "Rotation"),
-    "picture_scale": Option("Background Image", n("Scale", "×", 0.001, 100.0, (0.1, 3.0), 0.05, 3), 1.0, "Scale"),
-    "picture_flip_x": Option("Background Image", yes("Flip X"), False, "Flip X"),
-    "picture_flip_y": Option("Background Image", yes("Flip Y"), False, "Flip Y"),
-    "picture_start": Option("Background Image", whole("Start Frame", -100000, 100000, (0, 240), "The scene's frame that shows the sequence's or video's first picture"), 0, "Start Frame"),
+    "picture": Option("Background Images", words("Image", "A file, a numbered sequence (name_####.png) or a video: a storyboard or real footage to match", 4096), "", "Background Images"),
+    "picture_front": Option("Background Images", yes("In Front"), False, "Depth"),
+    "picture_strength": Option("Background Images", n("Opacity", "", 0.0, 1.0, (0.0, 1.0), 0.05, 2), 0.5, "Opacity"),
+    "picture_fit": Option("Background Images", pick("Frame Method", ("stretch", "fit", "crop")), "fit", "Frame Method"),
+    "picture_x": Option("Background Images", n("Offset X", "", -10.0, 10.0, (-1.0, 1.0), 0.01, 3), 0.0, "Offset"),
+    "picture_y": Option("Background Images", n("Offset Y", "", -10.0, 10.0, (-1.0, 1.0), 0.01, 3), 0.0, "Offset"),
+    "picture_turn": Option("Background Images", n("Rotation", "°", -360.0, 360.0, (-180.0, 180.0), 1.0, 1), 0.0, "Rotation"),
+    "picture_scale": Option("Background Images", n("Scale", "×", 0.001, 100.0, (0.1, 3.0), 0.05, 3), 1.0, "Scale"),
+    "picture_flip_x": Option("Background Images", yes("Flip X"), False, "Flip X"),
+    "picture_flip_y": Option("Background Images", yes("Flip Y"), False, "Flip Y"),
+    "picture_start": Option("Background Images", whole("Start Frame", -100000, 100000, (0, 240), "The scene's frame that shows the sequence's or video's first picture"), 0, "Start Frame"),
 }  # fmt: skip
 DEFAULTS = {k: o.default for k, o in OPTIONS.items()}
 GROUPS = tuple(dict.fromkeys(o.group for o in OPTIONS.values()))

@@ -136,7 +136,7 @@ def _character_body(ctx, inputs, p):
                                        "any field)"),
               "opacity": ParamSpec("Opacity", "", -2.0, 2.0, 0.0, 1.0, 0.01, 2,
                                    help="How much of the layer shows (key it, or drive it, to make a blend shape)"),
-              "cell": ParamSpec("Detail", "m", 0.0, 0.1, 0.0, 0.01, 0.0001, 5,
+              "cell": ParamSpec("Voxel Size", "m", 0.0, 0.1, 0.0, 0.01, 0.0001, 5,
                                 help="Grid cell of the layer (0: automatic)"),
               "driver": ParamSpec("Driver Joint", text=True, max_len=200,
                                   help="Pose corrective: the joint whose angle blends in the strokes sculpted with a "

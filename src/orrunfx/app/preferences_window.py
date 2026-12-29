@@ -41,6 +41,7 @@ from . import prefs_names as N
 from . import theme as T
 from .icons import icon
 from .stage import dialogs as DLG
+from .widgets import RealSpinBox, WholeSpinBox
 
 FIELD_W = 260
 CONTEXT_WORDS = {
@@ -130,12 +131,12 @@ class Row(QObject):
         if k in ("int", "float"):
             lo, hi = -1e9 if s.lo is None else s.lo, 1e9 if s.hi is None else s.hi
             if k == "int":
-                w = QSpinBox()
+                w = WholeSpinBox()
                 w.setRange(int(lo), int(hi))
                 w.setSingleStep(int(s.step or 1))
             else:
                 step = s.step or 0.1
-                w = QDoubleSpinBox()
+                w = RealSpinBox()
                 w.setRange(lo, hi)
                 w.setDecimals(0 if step >= 1 and float(s.default).is_integer() and s.unit != "°" else 1 if step >= 0.1 else 2 if step >= 0.01 else 3)
                 w.setSingleStep(s.step or 1)
@@ -594,7 +595,11 @@ class PreferencesWindow(DLG.StageDialog):
             lay.addWidget(QLabel("No setting matches. Try another word, such as zoom, undo or color."))
         if not isinstance(self.extra, Keymap):
             lay.addStretch(1)
+        old = self.scroller.takeWidget()  # (setWidget would delete it at once, under the field that called this)
         self.scroller.setWidget(page)
+        if old is not None:
+            old.hide()
+            old.deleteLater()
         self._foot()
 
     def _foot(self) -> None:

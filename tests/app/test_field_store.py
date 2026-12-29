@@ -55,7 +55,7 @@ def cage_field() -> FieldModel:
 
 
 def melted_engine() -> Engine:
-    """A bar with a torch pit (Field Melt: the thin band kind)."""
+    """A bar with a torch pit (Melt: the thin band kind)."""
     e = Engine()
     e.create_node("field_box", "bar", {"size": [0.6, 0.2, 0.2], "center": [0, 0, 0.5]})
     e.create_node("field_melt", "melt", {"heat": json.dumps([{"at": [0.05, 0.09, 1.2], "direction": [0, 0, -1],
@@ -190,7 +190,7 @@ def test_a_brush_stroke_packs_nothing():
     e.create_node("field_box", "b", {"size": [0.1, 0.1, 0.1]})
     f = e.field("b")
     painted = []
-    for k in range(2):  # what Field Paint hands on (paint_nodes.py), without cooking paint
+    for k in range(2):  # what Paint Surface hands on (paint_nodes.py), without cooking paint
         shape = StoreShape(GF.bake(f, 32, False), f"stroke{k}", None).register()
         shape.unpainted = f
         painted.append((shape, FieldModel({"p": {"kind": "external", "ref": shape.ref}}, "p")))

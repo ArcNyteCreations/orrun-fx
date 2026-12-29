@@ -20,6 +20,20 @@ from .widgets import PropPanel, icon_button
 
 # setting: (label, what it does); numbers are in the units of core/constraints.py
 WORDS = {
+    **{f"use_{a}": (a.upper(), f"Take its {a.upper()}") for a in "xyz"},
+    **{f"invert_{a}": (f"Invert {a.upper()}", "The other way round") for a in "xyz"},
+    **{f"use_{m}_{a}": (f"{w} {a.upper()}", f"Limits it on this side of {a.upper()}") for a in "xyz" for m, w in (("min", "Minimum"), ("max", "Maximum"))},
+    **{f"{m}_{a}": (f"{w} {a.upper()}", "In world space") for a in "xyz" for m, w in (("min", "Minimum"), ("max", "Maximum"))},
+    "add_own": ("Offset", "Adds its own to what it copies"),
+    "power": ("Power", "1 copies its scale, 2 squares it, -1 turns it round: smaller as the other one grows"),
+    "use_min": ("Minimum", "Limits how small it gets"),
+    "use_max": ("Maximum", "Limits how large it gets"),
+    "least": ("Minimum Scale", "Never smaller than this: 1 is its own size"),
+    "most": ("Maximum Scale", "Never larger than this: 1 is its own size"),
+    "distance": ("Distance", "How far, in meters"),
+    "clamp_region": ("Clamp Region", "Inside: no further than this. Outside: no nearer. On Surface: always this far"),
+    "side": ("Min/Max", "The side of the target it stays on"),
+    "gap": ("Offset", "How far from the target's level, in meters"),
     "influence": ("Influence", "How much of it counts: 0 none, 1 all"),
     "track_axis": ("Track Axis", "The side that points at the target"),
     "up_axis": ("Up Axis", "The side that stays upward"),
@@ -54,7 +68,8 @@ WORDS = {
 BLENDER = {"target_z": "use_target_z", "clamp": "Curve.use_path_clamp", "fixed_position": "use_fixed_location", "follow_curve": "use_curve_follow",
            "curve_radius": "use_curve_radius", "track_axis": "track_axis", "up_axis": "up_axis", "lock_axis": "lock_axis", "offset": "offset",
            "offset_factor": "offset_factor", "forward_axis": "forward_axis", "influence": "influence", "frames": "Curve.path_duration"}  # fmt: skip
-MORE = {"follow_path": ("offset", "fixed_position", "offset_factor", "forward_axis", "up_axis", "curve_radius", "influence"),
+MORE = {"copy_location": ("invert_x", "invert_y", "invert_z", "add_own"), "copy_rotation": ("invert_x", "invert_y", "invert_z", "add_own"),
+        "follow_path": ("offset", "fixed_position", "offset_factor", "forward_axis", "up_axis", "curve_radius", "influence"),
         "track_to": ("target_z",), "joint": ("anchor", "axis", "influence")}  # fmt: skip
 AXES = {"x": "X", "y": "Y", "z": "Z", "-x": "-X", "-y": "-Y", "-z": "-Z"}
 
@@ -73,7 +88,7 @@ def _prop(type_: str, key: str, moves: str = "") -> PropDef:
         return PropDef(key, word, "OBJECT", "Constraints", "enum", default, BLENDER.get(key, "none"), options=kind, help=tip)
     if kind == "yes":
         return PropDef(key, word, "OBJECT", "Constraints", "bool", default, BLENDER.get(key, "none"), help=tip)
-    fine = key in ("influence", "offset_factor", "damping")
+    fine = key in ("influence", "offset_factor", "damping", "power", "least", "most")
     if metres:
         word, tip, fine = {"value": ("Along", "How far along its line it is, in meters", True)}.get(key, (word, tip, True))
     elif type_ == "joint" and moves == "ball":
@@ -93,7 +108,7 @@ def panel(win, key: str) -> PropPanel | None:
     for i, c in enumerate(got["constraints"]):
         out.body_layout.addWidget(_one(win, key, c, i, len(got["constraints"])))
     add = QPushButton("Add Constraint")
-    add.setToolTip("Aim it at something, send it along a curve, or let it trail behind")
+    add.setToolTip("Copy, limit or aim its location and rotation, send it along a curve, or let it trail behind")
     add.clicked.connect(lambda: win.ops.popup(lambda m: win.ops.fill_constraints(m, [key])))
     out.body_layout.addWidget(add)
     return out
@@ -121,7 +136,7 @@ def _one(win, key: str, c: dict, i: int, many: int) -> QWidget:
     on.clicked.connect(lambda yes: change("mute", not yes))
     head.addWidget(on, 1)
     if many > 1:
-        up = _tool("↑", "Moves this modifier earlier in the stack", lambda: send(index=i - 1))
+        up = _tool("↑", "Move it earlier: constraints work from the top down", lambda: send(index=i - 1))
         up.setEnabled(i > 0)
         head.addWidget(up)
     head.addWidget(_tool("×", "Remove it; it goes back to its own place", lambda: win._graph_edit("remove_constraint", object=key, constraint=c["id"])))
@@ -175,6 +190,10 @@ def _one(win, key: str, c: dict, i: int, many: int) -> QWidget:
 
 def _idle(values: dict) -> set[str]:
     """The settings of a joint that say nothing for the way it moves."""
+    if "use_min_x" in values:
+        return {f"{m}_{a}" for a in "xyz" for m in ("min", "max") if not values[f"use_{m}_{a}"]}
+    if "use_min" in values:
+        return {w for w, on in (("least", "use_min"), ("most", "use_max")) if not values[on]}
     moves = values.get("moves")
     if moves is None:
         return set()
@@ -279,7 +298,7 @@ def _target(win, key: str, c: dict, change) -> QHBoxLayout:
         box.addItem(win.ops._word(k), k)
     box.setCurrentIndex(box.findData(now))
     box.activated.connect(lambda _i: change("target", box.currentData()) if box.currentData() != now else None)
-    return _line("Target", "The curve it goes along" if c["type"] == "follow_path" else "What it points at", box)
+    return _line("Target", "The curve it goes along" if c["type"] == "follow_path" else "What it points at" if c["type"] in CN.TRACKS else "The object it goes by", box)
 
 
 def _part(win, c: dict, change) -> QHBoxLayout:
@@ -295,7 +314,7 @@ def _part(win, c: dict, change) -> QHBoxLayout:
         box.activated.connect(lambda _i: change("part", box.currentData()) if box.currentData() != now else None)
         return _line("Part", "The part of the body it points at", box)
     text = QLineEdit(now)
-    text.setPlaceholderText("all of it, or 12 or 12, 40, 77")
+    text.setPlaceholderText("Leave blank for all, or numbers: 12, 40, 77")
     text.editingFinished.connect(lambda: change("part", text.text().strip()) if text.text().strip() != now else None)
     return _line("Points", "1 or 3 points of its mesh, by number. Empty: its middle", text)
 

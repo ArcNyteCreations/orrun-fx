@@ -10,7 +10,7 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 pytest.importorskip("PySide6")
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QLabel  # noqa: E402
 
 from orrunfx_testing import wait_until  # noqa: E402
 from orrunfx.core.commands import CommandError, Engine  # noqa: E402
@@ -97,16 +97,31 @@ def win(app):
     T.use_theme("classic")
 
 
-def test_lens_is_sorted_into_tabbed_trays(win):
-    t = win.lens_trays
-    assert list(t.tabs) == ["DATA", *OP.TRAYS, "NODES"]
-    assert t.tabs["DATA"].isChecked()
-    from PySide6.QtWidgets import QPushButton
-
+def _titles(page):
     from orrunfx.app.widgets import PropPanel
 
-    assert t.data_page.findChildren(PropPanel)  # the type's settings moved into the Data tray
-    assert t.nodes_page.findChildren(QPushButton, "lensNodeRow"), "the Nodes tray lists the Graph chain"
+    boxes = [b for b in page.findChildren(PropPanel) if not b.inner]
+    return [b.toggle.text() for b in sorted(boxes, key=lambda b: b.mapTo(page, b.rect().topLeft()).y())]
+
+
+def test_a_simulated_object_has_the_tabs_every_object_has(win):
+    """Water had six tabs that a cube has not, and none of a cube's (grouping judge, round ten)."""
+    from PySide6.QtWidgets import QPushButton
+
+    t = win.lens_trays
+    assert list(t.tabs) == ["DATA", "PHYSICS", "MATERIAL"] and t.shown == "DATA"
+    on = {k: _titles(t.pages.widget(i)) for i, k in enumerate(t.tabs)}
+    assert on["DATA"][0] == "Transform" and on["DATA"].index("Relations") < on["DATA"].index("Visibility") < on["DATA"].index("Custom Properties")
+    assert {"Rigid Body", "Friction and Bounce", "Status"} <= set(on["PHYSICS"]) and not set(on["PHYSICS"]) & set(on["DATA"])
+    assert t.findChildren(QPushButton, "lensNodeRow"), "the nodes that make it are listed"
+
+
+def test_a_short_tab_is_not_as_tall_as_a_long_one(app, win):
+    t = win.lens_trays
+    t.show_tray("MATERIAL")
+    app.processEvents()
+    assert t.pages.minimumSizeHint().height() < 0.6 * t.data_page.minimumSizeHint().height()
+    t.show_tray("DATA")
 
 
 @pytest.mark.parametrize("kind", KINDS)
@@ -121,7 +136,7 @@ def test_coverage_every_schema_setting_is_reachable_in_the_lens(win, kind):
             continue
         tray = t.trays_of(p.key)
         assert tray == p.tray, (kind, p.key)
-        t.show_tray(tray)
+        t.show_tray("DATA")
         assert t.pages.currentWidget().findChild(type(t.all_rows()[0]), f"lensProp_{p.key}") is not None
 
 
@@ -134,7 +149,7 @@ def test_editing_a_setting_stores_it_and_the_bar_and_count_follow(app, win):
     t = win.lens_trays
     row = next(r for r in t.all_rows() if r.p.key == "show_name")
     assert row.changed and "1 changed" in t.count.text()
-    assert t.state["tray"] == "DATA" or t.state["tray"] in t.tabs  # the tray kept across the rebuild
+    assert t.shown == "DATA"  # the tab kept across the rebuild
     menu = row.menu()
     reset = next(a for a in menu.actions() if a.text() == "Reset to Default")
     assert reset.isEnabled()
@@ -142,11 +157,29 @@ def test_editing_a_setting_stores_it_and_the_bar_and_count_follow(app, win):
     _pump(app, win, lambda: not win.engine.get_object_props("crate")["changed"])
 
 
+def test_the_filter_finds_the_objects_own_settings_too(app, win):
+    from orrunfx.app.widgets import PropPanel
+
+    t = win.lens_trays
+    word = next(lab.text() for lab in t.data_page.findChildren(QLabel, "fieldLabel") if len(lab.text()) > 3)
+    t.filter.setText(word.lower())
+    assert t.none.isHidden() and t.shown == "DATA"
+    boxes = [b for b in t.data_page.findChildren(PropPanel) if not b.isHidden()]
+    assert any(word == lab.text() for b in boxes for lab in b.findChildren(QLabel, "fieldLabel"))
+    t.filter.setText("no such thing")
+    assert not t.none.isHidden()
+    t.filter.setText("")
+    assert all(not b.isHidden() for b in t.data_page.findChildren(PropPanel))
+    t.filter.setText("bounce")
+    assert t.shown == "PHYSICS"  # it goes where the setting is
+    t.filter.setText("")
+    t.show_tray("DATA")
+
+
 def test_filter_searches_every_tray_and_changed_only_hides_defaults(app, win):
     t = win.lens_trays
     t.filter.setText("ray")
-    assert t.state["tray"] == "VISIBILITY" and t.tabs["VISIBILITY"].isEnabled()
-    assert not t.tabs["DISPLAY"].isEnabled()
+    assert t.shown == "DATA" and not t.tabs["MATERIAL"].isEnabled()
     shown = [r.p.key for r in t.all_rows() if not r.isHidden()]
     assert shown and all("ray" in k for k in shown)
     t.filter.setText("")
@@ -157,7 +190,7 @@ def test_filter_searches_every_tray_and_changed_only_hides_defaults(app, win):
 
 def test_custom_properties_add_and_remove(app, win):
     t = win.lens_trays
-    t.show_tray("CUSTOM")
+    t.show_tray("DATA")
     t.custom_name.setText("hero")
     t.custom_value.setText("3")
     from PySide6.QtWidgets import QPushButton

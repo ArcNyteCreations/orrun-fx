@@ -5,7 +5,7 @@ read and written by the modeler, every solver and the renderer; splats, quads, p
 throwaway views made from bricks. The design is the owner's doc "Beyond fields and splats"; the phases are in
 `docs/handoff/TRACKS.md` ("Unified material field"). U0 is built, U1's colour question
 is measured ("Colour test", "Colour quality"), the owner approved U1 (Dec 14) and U2 (Dec 14): the store is
-built and its views are made from it (U2 below); the Field Views node is the only part of the app that uses them yet. Splats are import and export only
+built and its views are made from it (U2 below); the Shape Views node is the only part of the app that uses them yet. Splats are import and export only
 (owner, Dec 14): the store is the only storage form and the viewport and renderer read bricks, never splats.
 
 ## U0: the baseline (built)
@@ -520,7 +520,7 @@ tree over 30M surface samples) and the least-squares bakes.
 `src/orrunfx/unified/views.py` makes every element kind Orrastra uses from a brick store, on demand and thrown
 away after: the store is the object, the views are how other code sees it. `python -m orrunfx.unified.views
 --object hard --resolution 512` measures them on U0's objects (raw JSON: `docs/unified/u2/*.json`). The graph's
-**Field Views** node (`core/brick_nodes.py`) samples a field into a store (once per field and resolution) and hands
+**Shape Views** node (`core/brick_nodes.py`) samples a field into a store (once per field and resolution) and hands
 on one view as geometry.
 
 - **Surface points** (`surface`): one point per surface cell (a cell whose 8 corners change sign), by dual
@@ -533,7 +533,7 @@ on one view as geometry.
   and only its sign is read, from the coarser level at its centre, and gradients next to it are one-sided.
 - **Quads** (`quads`): one vertex per surface point and one quad per crossing cell edge, wound outwards, each edge
   owned by the brick of its lower corner, so a mesh is closed and every edge is found once. Same element count
-  as the field mesher on the source at the same cell; `Mesh.triangles()` splits them as Field to Mesh does.
+  as the field mesher on the source at the same cell; `Mesh.triangles()` splits them as Shape to Mesh does.
 - **Splats** (`splats`), for export only (owner's decision, Dec 14: splats are import and export only, with no splat viewport, fallback or storage path; the viewport and renderer read bricks): one round surfel per surface point, facing its normal, with the radius (one sigma) of a
   disc of the area the cell holds: a plane crosses `1 + (|n_a| + |n_b|) / |n_max|` cells per column, so a cell
   holds `cell^2 / |n|_1` of it (within 2% of the mesh's area on both objects). Colour from the `colour` tiles

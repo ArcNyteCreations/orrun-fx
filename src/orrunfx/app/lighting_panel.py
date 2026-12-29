@@ -3,14 +3,16 @@
 exposure. Every change is one lighting command (core/lighting_commands.py), so it is one undo step and agents see
 the same thing in the Activity list.
 
-Tabs (the bible's tabbed trays): Presets (Studio, Real world, Epic, Magical: a click lights the shot around the
+Tabs (the bible's tabbed trays): Presets (Studio, Outdoor, Dramatic, Stylized: a click lights the shot around the
 selected object, or the whole scene), Lamps (the list, Add, and the selected lamp's Blender settings), World (sky,
 HDRI, gradient or a flat colour, the sweep), Night (moons, stars: night_panel.py) and Camera (exposure and the view transform).
 """
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
+import math
+
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QAbstractSpinBox,
     QCheckBox,
@@ -29,8 +31,11 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..core import render_options as RO
+from ..core.attach import LIGHT
 from ..core.params import choice_name
 from ..core.setting_commands import MISSING
+from .loose_objects import light_word
 from .night_panel import Swatch
 from .lamp_controls import LampControls, SoloRow
 from .person_panel import SidebarTabs
@@ -47,7 +52,7 @@ WORLD_NAMES = {"sky": "Sky Texture", "hdri": "HDRI", "gradient": "Gradient", "co
 # lamp fields the Lamps tab edits: (key, label, lo, hi, step, decimals, suffix, kinds it applies to, tip)
 LAMP_FIELDS = (
     ("temperature", "Temperature", 800.0, 20000.0, 100.0, 0, " K", LAMP_KINDS,
-     "Color temperature (used when Temperature is on): 2700 K tungsten, 5600 K daylight, 6500 K D65"),
+     "Color temperature (with Use Temperature on): 2700 K tungsten, 5600 K daylight, 6500 K D65"),
     ("power", "Power", 0.0, 1.0e7, 1.0, 2, " W", LAMP_KINDS, "Watts (a sun: W/m^2, its strength), as in Blender"),
     ("exposure", "Exposure", -32.0, 32.0, 0.1, 2, " EV", LAMP_KINDS, "Each stop doubles the lamp (Blender's exposure)"),
     ("size", "Size", 0.0, 1000.0, 0.05, 3, " m", ("area", "spot", "point"),
@@ -79,6 +84,19 @@ def _spin(lo: float, hi: float, step: float, decimals: int, suffix: str = "", ti
     return b
 
 
+def turn_of(direction) -> tuple[float, float]:
+    """Blender's Rotation X and Z, in degrees, of a light that shines this way (at 0 it points straight down)."""
+    x, y, z = (float(v) for v in direction)
+    flat = math.hypot(x, y)
+    return math.degrees(math.atan2(flat, -z)), math.degrees(math.atan2(-x, y)) if flat > 1e-9 else 0.0
+
+
+def way_of(tilt: float, turn: float) -> list[float]:
+    """The way a light shines with this Rotation X and Z."""
+    a, b = math.radians(tilt), math.radians(turn)
+    return [-math.sin(b) * math.sin(a), math.cos(b) * math.sin(a), -math.cos(a)]
+
+
 class LightingPanel(QWidget):
     """The Lighting drawer: presets, lamps, world and camera of ``window.engine.scene.lighting``."""
 
@@ -100,11 +118,11 @@ class LightingPanel(QWidget):
         lay.addWidget(self.tabs)
         self.tabs.addTab(self._presets_tab(), "Presets")
         self.tabs.addTab(self._lamps_tab(), "Lights")
-        self.tabs.addTab(self._world_tab(), "World")
-        from .night_panel import NightTab
+        from .night_panel import NightSky
 
-        self.night_tab = NightTab(self)
-        self.tabs.addTab(self.night_tab, "Night")
+        self.night_tab = NightSky(self)
+        self._open_next = ""  # the light whose settings open once it is one of the shot's own
+        self.world_page = WorldPage(self)  # a page of its own in the sidebar, as in Blender's Properties
         self.tabs.currentChanged.connect(lambda _i: self.win._refresh_handles())  # a lamp's handle, or a moon's
 
     # -- the engine ------------------------------------------------------------------------------------------------
@@ -258,6 +276,12 @@ class LightingPanel(QWidget):
         row.addWidget(add)
         row.addWidget(self.remove_btn)
         v.addLayout(row)
+        self.settings_btn = QPushButton("Light Settings")
+        self.settings_btn.setObjectName("lightSettings")
+        self.settings_btn.setToolTip("Its power, color, size and the rest, on the Object page (or double-click it in the list)")
+        self.settings_btn.clicked.connect(self.show_settings)
+        self.lamp_list.itemDoubleClicked.connect(lambda _it: self.show_settings())
+        v.addWidget(self.settings_btn)
         self.solo = SoloRow(self)
         v.addWidget(self.solo)
         light, form = card("Light")
@@ -275,7 +299,7 @@ class LightingPanel(QWidget):
         form.addRow("Type", self.kind_combo)
         self.color_box = Swatch("Color", "The light's color", lambda rgb: self._set(color=rgb))
         form.addRow("Color", self.color_box)
-        self.temp_box = QCheckBox("Temperature")
+        self.temp_box = QCheckBox("Use Temperature")
         self.temp_box.toggled.connect(lambda on: self._set(use_temperature=bool(on)))
         form.addRow("", self.temp_box)
         beam, self.beam_form = card("Beam Shape")
@@ -297,17 +321,42 @@ class LightingPanel(QWidget):
         self.normalize_box.setToolTip("The lamp gives the same light whatever its size")
         self.normalize_box.toggled.connect(lambda on: self._set(normalize=bool(on)))
         form.addRow("", self.normalize_box)
-        self.where_label = QLabel()
-        self.where_label.setObjectName("faint")
-        self.where_label.setWordWrap(True)
-        form.addRow("Location", self.where_label)
+        place, self.place_form = card("Transform")
+        self.place_boxes: dict[tuple[str, int], QDoubleSpinBox] = {}
+        for key, i, label in (("position", 0, "Location X"), ("position", 1, "Y"), ("position", 2, "Z"), ("turn", 0, "Rotation X"), ("turn", 1, "Z")):
+            where = key == "position"
+            b = _spin(-1.0e6, 1.0e6, 0.1 if where else 5.0, 3 if where else 1, " m" if where else "°",
+                      "" if where else ("How far it is tilted up from pointing straight down" if i == 0 else "Which way it points, seen from above"))
+            b.setObjectName(f"lighting_{key}{('XYZ' if where else 'XZ')[i:i + 1]}")
+            b.valueChanged.connect(lambda _v, key=key: self._placed(key))
+            self.place_form.addRow(label, b)
+            self.place_boxes[(key, i)] = b
         self.follows = QVBoxLayout()  # what the picked lamp aims at
         aim = QWidget()
         aim.setLayout(self.follows)
         self.follows.setContentsMargins(0, 0, 0, 0)
         self.extras = LampControls(self)  # what is on the lamp, what it lights, blockers
-        self.lamp_cards = (light, beam)
-        return page_of(lights, light, beam, aim, self.extras)
+        self.lamp_cards = (light, beam, place)
+        self.lamp_page = QWidget(self)  # the picked light's own settings: the Object page shows them
+        col = QVBoxLayout(self.lamp_page)
+        col.setContentsMargins(0, 0, 0, 0)
+        col.setSpacing(4)
+        for b in (place, light, beam, aim, self.extras):
+            col.addWidget(b)
+        self.lamp_page.hide()
+        return page_of(lights)
+
+    def show_settings(self) -> None:
+        """Pick the light and open the page with its settings."""
+        if not self.light_name:
+            return
+        if self.win.loose.there(LIGHT + self.light_name):
+            self.win.loose.pick(LIGHT + self.light_name)
+            return
+        own = f"{light_word(self.light_name)} Light"  # the default light: under a name of its own it is one of the shot's lights
+        self._open_next = own
+        self._send("set_light", name=self.light_name, rename=own)
+        self.light_name = own
 
     def _lamp(self) -> dict | None:
         for li in self.lighting().get("lights", []):
@@ -332,15 +381,14 @@ class LightingPanel(QWidget):
             self.extras.show_lamp(li)
             self.solo.show_state()
             for w in (self.name_edit, self.enabled_box, self.kind_combo, self.color_box, self.temp_box,
-                      self.shape_combo, self.normalize_box, self.remove_btn, *self.lamp_boxes.values()):
+                      self.shape_combo, self.normalize_box, self.remove_btn, self.settings_btn, *self.lamp_boxes.values(), *self.place_boxes.values()):
                 w.setEnabled(on)
             for card_ in self.lamp_cards:
                 card_.setVisible(on)
             if li is None:
-                self.where_label.setText("Add a lamp, or pick one in the list")
                 return
             kind = li.get("kind", "area")
-            self.name_edit.setText(li.get("name", ""))
+            self.name_edit.setText(light_word(li.get("name", "")))
             self.enabled_box.setChecked(bool(li.get("enabled", True)))
             self.kind_combo.setCurrentText(kind.capitalize())
             self.color_box.show_colour(li.get("color", (1, 1, 1)))
@@ -353,21 +401,28 @@ class LightingPanel(QWidget):
                 b = self.lamp_boxes[key]
                 b.setValue(float(li.get(key, b.minimum())))
                 (self.beam_form if key in BEAM else self.lamp_form).setRowVisible(b, kind in kinds)
-            self.lamp_boxes["temperature"].setEnabled(on and self.temp_box.isChecked())
+            self.lamp_form.setRowVisible(self.lamp_boxes["temperature"], self.temp_box.isChecked())
+            self.beam_form.setRowVisible(self.lamp_boxes["size_y"], kind == "area" and li.get("shape", "square") in ("rectangle", "ellipse"))
             power = self.lamp_boxes["power"]
             power.setSuffix(" W/m²" if kind == "sun" else " W")
-            for field, word in ((power, "Strength" if kind == "sun" else "Power"), (self.where_label, "Direction" if kind == "sun" else "Location")):
-                if isinstance(name := self.lamp_form.labelForField(field), QLabel):
-                    name.setText(word)
-            p, d = li.get("position", (0, 0, 0)), li.get("direction", (0, 0, -1))
-            self.where_label.setText(("{:.2f}, {:.2f}, {:.2f}".format(*d)) if kind == "sun" else
-                                     "{:.2f}, {:.2f}, {:.2f} m\nFacing {:.2f}, {:.2f}, {:.2f}".format(*p, *d))
+            if isinstance(name := self.lamp_form.labelForField(power), QLabel):
+                name.setText("Strength" if kind == "sun" else "Power")
+            for key, now in (("position", li.get("position", (0, 0, 0))), ("turn", turn_of(li.get("direction", (0, 0, -1))))):
+                boxes = [self.place_boxes[(key, i)] for i in range(len(now))]
+                if key == "turn" and math.dist(way_of(*(b.value() for b in boxes)), li.get("direction", (0, 0, -1))) < 2e-3:
+                    now = [b.value() for b in boxes]  # the same way said with other angles: past straight down it keeps on turning
+                for b, v in zip(boxes, now, strict=True):
+                    b.setValue(float(v))
+                    self.place_form.setRowVisible(b, kind != "sun" if key == "position" else kind != "point")
         finally:
             self._loading = was
             self._show_constraints()
 
+    def _placed(self, key: str) -> None:
+        now = [b.value() for (k, _i), b in self.place_boxes.items() if k == key]
+        self._set(**({"position": now} if key == "position" else {"direction": way_of(*now)}))
+
     def _show_constraints(self) -> None:
-        from ..core.attach import LIGHT
         from .constraint_panel import panel
 
         while (it := self.follows.takeAt(0)) is not None:
@@ -384,7 +439,7 @@ class LightingPanel(QWidget):
 
     def _rename(self) -> None:
         new = self.name_edit.text().strip()
-        if new and self.light_name and new != self.light_name and not self._loading:
+        if new and self.light_name and new not in (self.light_name, light_word(self.light_name)) and not self._loading:
             self._send("set_light", name=self.light_name, rename=new)
             self.light_name = new
 
@@ -401,6 +456,8 @@ class LightingPanel(QWidget):
         self.world_form = form
         self.world_kind = QComboBox()
         self.world_kind.setObjectName("lightingWorld")
+        self.world_kind.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
+        self.world_kind.setMinimumContentsLength(8)  # the page stays as narrow as the sidebar, however wide the letters are
         for k in WORLD_KINDS:
             self.world_kind.addItem(WORLD_NAMES[k], k)
         self.world_kind.currentIndexChanged.connect(lambda _i: self._world_kind())
@@ -430,20 +487,26 @@ class LightingPanel(QWidget):
         sky.addRow("Air", self.air)
         self.aerosol = _spin(0.0, 10.0, 0.1, 2, "", "Dust and haze (1 = Earth): more is a whiter, softer sky")
         self.aerosol.valueChanged.connect(lambda v: self._world(aerosol=float(v)))
-        sky.addRow("Haze", self.aerosol)
+        sky.addRow("Aerosols", self.aerosol)
         backdrop, form = card("Backdrop")
         self.sweep_box = QCheckBox("Studio Backdrop")
         self.sweep_box.setObjectName("lightingSweep")
         self.sweep_box.toggled.connect(self._sweep)
         form.addRow("", self.sweep_box)
+        self.floor_box = QCheckBox("Floor")
+        self.floor_box.setObjectName("lightingFloor")
+        self.floor_box.setToolTip(RO.OPTIONS["floor"].spec.help)
+        self.floor_box.toggled.connect(lambda on: None if self._loading else self.win.engine.set_render_settings(floor=bool(on)))
+        form.addRow("", self.floor_box)
         volume, form = card("Volume")
+        self.fog_form = form
         self.fog_box = QCheckBox("Volumetric Fog")
         self.fog_box.setObjectName("lightingFog")
         self.fog_box.toggled.connect(self._fog_on)
-        form.addRow("", self.fog_box)
+        form.addRow(self.fog_box)
         self.fog_vis = _spin(0.01, 1.0e5, 1.0, 2, " m", "How far you can see through the fog: less is thicker")
         self.fog_vis.valueChanged.connect(lambda v: self._fog(visibility=float(v)))
-        form.addRow("Visibility", self.fog_vis)
+        form.addRow("View Distance", self.fog_vis)
         self.fog_height = _spin(0.0, 1.0e4, 0.1, 2, " m", "Ground fog: it halves every this many meters up (0 = even)")
         self.fog_height.valueChanged.connect(lambda v: self._fog(height=float(v)))
         form.addRow("Fog Height", self.fog_height)
@@ -459,14 +522,14 @@ class LightingPanel(QWidget):
         form.addRow(self.fog_note)
         for b, name, dv in ((self.world_strength, "Strength", 1.0), (self.world_rotation, "Rotation", 0.0), (self.sun_el, "Sun Elevation", 15.0),
                             (self.sun_rot, "Sun Rotation", 0.0), (self.sun_size, "Sun Size", 0.545), (self.air, "Air", 1.0),
-                            (self.aerosol, "Haze", 1.0), (self.fog_vis, "Visibility", 30.0), (self.fog_height, "Fog Height", 0.0),
+                            (self.aerosol, "Aerosols", 1.0), (self.fog_vis, "View Distance", 30.0), (self.fog_height, "Fog Height", 0.0),
                             (self.fog_noise, "Noise", 0.0), (self.fog_g, "Anisotropy", 0.5)):  # fmt: skip
             self.win.setting_fields.track_spin(b, None, name, dv)
         for b, lo, hi in ((self.world_strength, 0.0, 5.0), (self.world_rotation, -180.0, 180.0), (self.sun_el, -10.0, 90.0), (self.sun_rot, -180.0, 180.0),
                           (self.sun_size, 0.0, 10.0), (self.air, 0.0, 5.0), (self.aerosol, 0.0, 5.0), (self.fog_vis, 0.01, 200.0),
                           (self.fog_height, 0.0, 20.0), (self.fog_g, -0.95, 0.95)):
             slider(b, lo, hi)
-        return page_of(surface, self.sky_card, volume, backdrop)
+        return page_of(surface, self.sky_card, volume, self.night_tab, backdrop)
 
     def say_where_fog_shows(self) -> None:
         self.fog_note.setVisible(self.fog_box.isChecked() and self.win.viewport.shading != "rendered")
@@ -514,8 +577,9 @@ class LightingPanel(QWidget):
             names = [li.get("name", "") for li in d.get("lights", [])]
             self.lamp_list.clear()
             for li in d.get("lights", []):
-                it = QListWidgetItem(f"{li.get('name')}  ·  {li.get('kind')}")
+                it = QListWidgetItem(light_word(str(li.get("name"))))
                 it.setData(Qt.ItemDataRole.UserRole, li.get("name"))
+                it.setToolTip(f"{str(li.get('kind')).capitalize()} light")
                 self.lamp_list.addItem(it)
             if self.light_name not in names:
                 self.light_name = names[0] if names else None
@@ -537,9 +601,12 @@ class LightingPanel(QWidget):
             self.world_form.setRowVisible(self.world_rotation, kind == "hdri")
             self.sky_card.setVisible(kind == "sky")
             self.sweep_box.setChecked(bool(d.get("backdrop")))
+            self.floor_box.setChecked(bool(RO.of(getattr(self.win.engine.scene, "render", None))["floor"]))
             a = d.get("atmosphere") or {}
             self.fog_box.setChecked(bool(a))
             self.say_where_fog_shows()
+            for box in (self.fog_vis, self.fog_height, self.fog_noise, self.fog_g):  # new fog is fitted to the scene, so there is nothing to show yet
+                self.fog_form.setRowVisible(box, bool(a))
             for box, k, dv in ((self.fog_vis, "visibility", 30.0), (self.fog_height, "height", 0.0),
                                (self.fog_noise, "noise", 0.0), (self.fog_g, "anisotropy", 0.5)):
                 box.setValue(float(a.get(k, dv)))
@@ -548,10 +615,37 @@ class LightingPanel(QWidget):
         finally:
             self._loading = False
         self._show_lamp()
+        if self._open_next and self.win.loose.there(LIGHT + self._open_next):
+            name, self._open_next = self._open_next, ""
+            QTimer.singleShot(0, self, lambda: self.win.loose.pick(LIGHT + name))
+
+    def on_show(self) -> bool:
+        return any(w.isVisible() for w in (self, self.lamp_page, self.world_page))
 
     def showEvent(self, e) -> None:
         self.reload()
         super().showEvent(e)
 
 
-__all__ = ["LAMP_FIELDS", "LightingPanel"]
+class WorldPage(QWidget):
+    """The sidebar's World: what surrounds the scene (a color, an HDRI, a sky), the night, fog and the backdrop."""
+
+    def __init__(self, panel: LightingPanel):
+        super().__init__()
+        self.panel = panel
+        self.setObjectName("lightingPanel")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(panel._world_tab())
+
+    def showEvent(self, e) -> None:
+        self.panel.reload()
+        super().showEvent(e)
+        QTimer.singleShot(0, self, self.panel.win._refresh_handles)  # a moon's handle comes, and goes with the page
+
+    def hideEvent(self, e) -> None:
+        super().hideEvent(e)
+        QTimer.singleShot(0, self, self.panel.win._refresh_handles)
+
+
+__all__ = ["LAMP_FIELDS", "LightingPanel", "WorldPage"]

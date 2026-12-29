@@ -18,12 +18,12 @@ nodes through **Force Fields** (there a force that rides on a box stands where i
 | Gusts | Share of the speed that comes and goes, in swirls of Gust size |
 | Grip | 1 is real drag. More moves heavy things too |
 | Stir | Carries the body of water or sand along, which no real air can: a whirlpool |
-| Strength, Boost | Magnet: its magnetisation in tesla, and a factor on its pull |
-| Also pulls | Magnet: objects taken for iron besides iron and steel ones: sand as iron filings, water as ferrofluid |
+| Strength, Boost | Magnetic: its magnetisation in tesla, and a factor on its pull |
+| Also pulls | Magnetic: objects taken for iron besides iron and steel ones: sand as iron filings, water as ferrofluid |
 | Push | Acceleration [m/s²] away from what it acts from; below 0 it draws in. Heavy and light things move alike |
 | Acts from | Push and spring: a point, a line (its axis), a plane (square to its axis), or, for a push, one direction everywhere |
 | Stiffness, Rest length | Spring: its pull per metre [1/s²], and how far off it lets things sit |
-| Damping, Quadratic drag | Slowing by a share a second [1/s], and by speed times speed [1/m]. On Drag, Push, Spring and Magnet |
+| Damping, Quadratic drag | Slowing by a share a second [1/s], and by speed times speed [1/m]. On Drag, Push, Spring and Magnetic |
 | Bend | How fast the path of a moving thing turns round the axis [rad/s] |
 | Gusts stay in the world, Churn | On: moving the force moves it through its gusts; off: it carries them along. How fast the gusts change by themselves |
 | Slip | Cloth: how freely air passes along the surface. 0 drags it along, 1 only pushes square to it |

@@ -909,7 +909,7 @@ def a_window(r, w):
     elif op == "view":
         w.set_view(r.choice(["persp", "front", "side", "top"]))
     elif op == "display":
-        w.set_display(r.choice(["grid", "tank", "particles", "bodies"]), r.random() < 0.5)
+        w.set_display(r.choice(["grid", "tank", "particles", "outline"]), r.random() < 0.5)
     elif op == "maximize":
         w.toggle_maximize()
     elif op == "maximize_dock":
@@ -989,7 +989,7 @@ def a_stage_bits(r, w):
     st = getattr(w, "stage", None)
     if st is None:
         return
-    op = r.choice(["frame", "resize", "verb", "search", "keys", "mode"])
+    op = r.choice(["frame", "resize", "verb", "search", "keys", "mode", "header", "history", "hits", "settings"])
     if op == "frame" and hasattr(w, "graph_frame_btn"):
         w.graph_frame_btn.click()
         w.graph_group_btn.click()
@@ -1011,6 +1011,22 @@ def a_stage_bits(r, w):
         a = r.choice(list(st.mode_actions.values()))
         if a.isVisible() and a.isEnabled():
             a.trigger()
+    elif op == "header":  # Edit Mode's Vertex, Edge, Face and Part, or the pivot point
+        shown = [b for b in st.select_buttons.values() if b.isVisible()]
+        if shown and r.random() < 0.7:
+            r.choice(shown).click()
+        elif (menu := st.pivot_btn.menu()) is not None and menu.actions():
+            r.choice(menu.actions()).trigger()
+    elif op == "history":
+        w.act_undo_history.trigger()
+        if (menu := QApplication.activePopupWidget()) is not None:
+            menu.close()
+    elif op == "hits" and w.act_hits:
+        r.choice(w.act_hits).trigger()
+    elif op == "settings":
+        b = r.choice([w.cameras_panel.settings_btn, w.lighting_panel.settings_btn, w.rig_panel.xmirror_btn])
+        if b.isVisible() and b.isEnabled():
+            b.click()
 
 
 def a_lens_trays(r, w):
@@ -1108,10 +1124,10 @@ def a_benches(r, w):
     elif op == "render":  # the Render page: a setting changes, or goes back to its default
         p = getattr(w, "render_panel", None)
         if p is not None and p.isVisible():
-            row = p.form.rows[r.choice(["spp", "film_exposure", "motion_blur", "width"])]
+            row = {**p.form.rows, **p.output_form.rows}[r.choice(["spp", "film_exposure", "motion_blur", "width"])]
             roll = r.random()
             if roll < 0.1:
-                p.free_btn.click()
+                p.free_camera()
             elif roll < 0.2:
                 p._set_format(r.choice([".exr", ".png", ".mp4"]))
             elif roll < 0.3:
@@ -1299,7 +1315,8 @@ def a_benches(r, w):
         tp.fly_box.setChecked(r.random() < 0.3)
         step = "start" if w.terrain_watch.terrain is None or r.random() < 0.15 else r.choice(["build", "hand", "hand", "add", "row", "row", "cancel", "other", "away"])
         if step == "start":
-            tp.gallery.itemClicked.emit(tp.gallery.item(r.randrange(tp.gallery.count())))
+            g = r.choice(list(tp.galleries.values()))
+            g.itemClicked.emit(g.item(r.randrange(g.count())))
         elif step == "build":
             tp.build_btn.click()
         elif step == "hand":  # a brush or a line; the "land" op draws with what is in hand
@@ -2165,13 +2182,19 @@ def a_edit_mode(r, w):
         return
     vp = w.viewport
     vp.setFocus()
-    step = r.choice(["pick", "pick", "mode", "tool", "tool", "cage", "select", "repair", "panel", "out", "undo"])
+    step = r.choice(["pick", "pick", "mode", "tool", "tool", "cage", "select", "repair", "panel", "menu", "out", "undo"])
     if step == "pick":
         feats = em.pickable()
         if feats:
             em.select([r.choice(feats).name], r.choice(["set", "add"]))
     elif step == "mode":
         QTest.keyClick(vp, r.choice([Qt.Key_1, Qt.Key_2, Qt.Key_3, Qt.Key_4]))
+    elif step == "menu":  # a row of the Select, Mesh, Vertex, Edge or Face menu that fits what is picked
+        w.edit_menus.fit()
+        rows = [a for a, *_ in w.edit_menus.rows if a.isEnabled() and "…" not in a.text()]  # "…" opens a pie: the "cage" step does
+        r.choice(rows).trigger()
+        if em.modal is not None:
+            QTest.keyClick(vp, r.choice([Qt.Key_Return, Qt.Key_Escape]))
     elif step == "tool":
         key, mod = r.choice([(Qt.Key_G, Qt.NoModifier), (Qt.Key_E, Qt.NoModifier), (Qt.Key_I, Qt.NoModifier),
                              (Qt.Key_B, Qt.ControlModifier), (Qt.Key_R, Qt.ControlModifier), (Qt.Key_S, Qt.NoModifier),
@@ -2277,9 +2300,10 @@ def a_sculpt_mode(r, w):
     elif step == "panel":
         box = w.sculpt_panel
         if box is not None:
-            btns = [*box.brush_buttons.values(), box.falloff_btn, box.stamp_btn, *box.sym_buttons.values(),
-                    *box.tissue_buttons.values(), box.new_layer_btn, box.driver_btn, *box.group_buttons.values(),
-                    box.health_btn, box.radial_axis]
+            btns = [*box.brush_buttons.values(), *box.sym_buttons.values(),
+                    *box.tissue_buttons.values(), box.new_layer_btn, *box.group_buttons.values(),
+                    box.health_btn]
+            lists = [c for c in (box.falloff, box.stamp, box.radial_axis, box.driver) if c.isVisible() and c.isEnabled() and c.count()]
             shown = [b for b in btns if b.isVisible() and b.isEnabled()]
             menus = [box.mask_btn.menu(), box.gesture_btn.menu(), box.extract_btn.menu()]
             if box.onto_btn.isVisible():  # the Project brush's targets, filled as the menu opens
@@ -2289,6 +2313,10 @@ def a_sculpt_mode(r, w):
                 acts = [a for a in r.choice(menus).actions() if not a.isSeparator()]
                 if acts:
                     r.choice(acts).trigger()
+            elif lists and r.random() < 0.2:
+                c = r.choice(lists)
+                c.setCurrentIndex(r.randrange(c.count()))
+                c.activated.emit(c.currentIndex())
             elif r.random() < 0.15:  # the stroke fields
                 f = r.choice([box.stabilize, box.jitter, box.tiles, box.radial])
                 f.committed.emit(r.uniform(f.spec.min, min(f.spec.max, 4)))
@@ -2631,14 +2659,14 @@ def a_paint_mode(r, w):
             f = r.choice([*box.fields.values(), box.radius, box.opacity])
             f.committed.emit(r.uniform(f.spec.min, min(f.spec.max, 2)))
         else:
-            btns = [*box.tool_buttons.values(), *box.chan_buttons.values(), *box.mirror_buttons.values(), box.tip_btn,
-                    box.fill_btn, box.back_btn, box.see_btn,
+            btns = [*box.tool_buttons.values(), *box.chan_buttons.values(), *box.mirror_buttons.values(),
+                    box.back_btn, box.see_btn,
                     *box.rows.findChildren(QToolButton)]
             shown = [b for b in btns if b.isVisible() and b.isEnabled()]
             if shown:
                 r.choice(shown).click()
     elif step == "menu" and box is not None and box.isVisible():
-        menu = r.choice([box.add_btn.menu(), box.detail_btn.menu()])
+        menu = r.choice([box.add_btn.menu(), box.layer_btn.menu()])
         subs = [a.menu() for a in menu.actions() if a.menu() is not None]  # smart materials, generators, filters
         if subs and r.random() < 0.6:
             menu = r.choice(subs)
@@ -2724,6 +2752,7 @@ MENU_ACTIONS = (
     "act_stop_render", "act_marker", "act_remove_marker", "act_frame", "act_add_box", "act_add_camera", "act_add_cloth", "act_turn", "act_scale", "act_duplicate", "act_rename", "act_key", "act_travel", "act_add_water", "act_add_ocean", "act_add_river", "act_add_sheet", "act_add_wall", "act_fissure", "act_crack", "act_find_hits", "act_vehicle", "act_suspension", "act_join", "act_join_shapes",
     "act_move", "act_delete", "act_hide", "act_show_all", "act_select_tool", "act_select_next", "act_select_prev",
     "act_frame_selected", "act_local_view", "act_hide_others", "act_clear_location", "act_clear_rotation", "act_clear_scale", "act_add_armature", "act_search_add",
+    "act_add_text", "act_let_go", "act_bind_camera", "act_dope",
     "act_view_render", "act_props", "act_handles", "act_handle_next", "act_handle_prev",
 )
 
@@ -3441,7 +3470,7 @@ ACTIONS.append((a_import_pattern, 2))  # Import Pattern and the Hide page (docs/
 
 
 def a_match_photo(r, w):
-    """File > Match Photo: open a photo by path (no dialog), then click, drag and zoom both pictures with every tool, trace, lay on the land,
+    """File > Camera Match: open a photo by path (no dialog), then click, drag and zoom both pictures with every tool, trace, lay on the land,
     solve with any settings, undo, and close, while the rest of the app goes on."""
     if w.photo_window is None or not w.photo_window.isVisible():
         w.act_match_photo.trigger()

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Field Import: a textured prop (glTF or GLB with PBR textures, or a saved brick store) in as a field.
+"""Import Model: a textured prop (glTF or GLB with PBR textures, or a saved brick store) in as a field.
 
 The prop becomes U1 brick stores with surface tiles (``unified.materials.import_parts``: one store per textured
 mesh, its colour, roughness + metal, occlusion and normal maps baked into 4x4-block tiles), kept on disk under the
@@ -39,7 +39,7 @@ _STORES: weakref.WeakValueDictionary = weakref.WeakValueDictionary()  # content 
 
 
 def readable(path: str | Path) -> bool:
-    """Whether Field Import reads this kind of file."""
+    """Whether Import Model reads this kind of file."""
     return Path(path).suffix.lower() in ALL_EXTS
 
 
@@ -138,7 +138,7 @@ def import_store(path: str | Path, scale: float = 1.0, detail: float = 0.75, log
             _STORES[key] = st
         return st, key
     if not readable(path):
-        raise ValueError(f"{path.name}: Field Import reads {', '.join(ALL_EXTS)} files (or a saved brick store folder)")
+        raise ValueError(f"{path.name}: Import Model reads {', '.join(ALL_EXTS)} files (or a saved brick store folder)")
     if not path.is_file():
         raise ValueError(f"no file at {path}")
     name = path.stem
@@ -227,7 +227,7 @@ class StoreShape:
         self.ref = "import-" + key
         self.meshes = [m for m in meshes or () if m]
         self._dist: tuple = (None, None)  # (cell, the parts' distances at that cell)
-        self.unpainted: FieldModel | None = None  # Field Paint's result: the field before the paint (view_bricks)
+        self.unpainted: FieldModel | None = None  # Paint Surface's result: the field before the paint (view_bricks)
         self.parts: list[StoreShape] = []  # a group's variants, held so that another group reuses them
 
     @property
@@ -359,7 +359,7 @@ def has_ground(store) -> bool:
     return getattr(store, "ground", None) is not None or any(has_ground(r) for r in getattr(store, "refs", ()))
 
 
-@node("field_import", "Field Import", "field", "field", outputs=[FIELD_OUT],
+@node("field_import", "Import Model", "field", "field", outputs=[FIELD_OUT],
       params={"path": ParamSpec("File", text=True, max_len=4096,
                                 help="A textured prop: a glTF, USD, Alembic or FBX file with PBR textures (base color, metal + "
                                      "roughness, occlusion, normal map), or a saved brick store folder"),

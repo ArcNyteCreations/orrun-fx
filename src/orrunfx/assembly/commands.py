@@ -52,7 +52,7 @@ class PartsCommands:
         if node not in g["nodes"]:
             raise _err(f"no node {node!r}")
         if g["nodes"][node]["type"] != "field_parts":
-            raise _err(f"{node!r} holds no parts: parts_add puts a Field Parts node on a field")
+            raise _err(f"{node!r} holds no parts: parts_add puts a Hull Parts node on a field")
         src = next((lk["from"] for lk in g["links"] if lk["to"] == node and lk["in"] == "field"), None)
         if src is None:
             raise _err(f"{node!r} has no base shape: wire a field into it")
@@ -81,7 +81,7 @@ class PartsCommands:
         return out
 
     def parts_add(self, node: str) -> dict:
-        """Start building by parts on ``node``'s field: puts a Field Parts node after it, or answers the one there. The
+        """Start building by parts on ``node``'s field: puts a Hull Parts node after it, or answers the one there. The
         field becomes the hull the parts follow; it is no longer shown itself once there is a part."""
         from ..fields.commands import _insert_after
 

@@ -125,10 +125,10 @@ def test_return_in_a_nodes_number_only_takes_the_number(app, win):
 
 def test_the_file_format_sets_the_ending_and_what_is_shown(app, win):
     w = win
-    w._side_page("Render")
+    w._side_page("Output")
     settle(app, w)
     page = w.render_panel
-    rows = page.form.rows
+    rows = page.output_form.rows
     assert not rows["exr_codec"].isHidden() and rows["video_codec"].isHidden() and rows["quality"].isHidden()
     page._set_format(".mp4")
     settle(app, w)

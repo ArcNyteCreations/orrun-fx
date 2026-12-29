@@ -28,13 +28,17 @@ def is_lamp(key: str) -> bool:
     return key.startswith(AT.LIGHT)
 
 
+def light_word(name: str) -> str:
+    """A light's name as it is shown: the presets write theirs in small letters."""
+    return name[:1].upper() + name[1:]
+
+
 class LooseObjects:
     """The window's lamps and cameras."""
 
     def __init__(self, win):
         self.win = win
         self._lamp: str | None = None  # the lamp picked, while nothing else is
-        self._page: str | None = None  # the sidebar page to go back to when it is no longer picked
 
     # -- what there is --------------------------------------------------------------------------------
     @property
@@ -56,6 +60,9 @@ class LooseObjects:
         if is_lamp(key):
             return key[len(AT.LIGHT):]
         return (self.cameras().get(key) or {}).get("name") or key
+
+    def shown(self, key: str) -> str:
+        return light_word(self.name(key)) if is_lamp(key) else self.name(key)
 
     def there(self, key: str | None) -> bool:
         return key is not None and (self.lamp(key) is not None if is_lamp(key) else key in self.cameras())
@@ -91,10 +98,10 @@ class LooseObjects:
         if is_lamp(key):
             w.deselect()
             self._lamp = key
-            if w.stage is not None and w.stage.side_page() is not None and w.stage.sidebar.page != "Lighting":
-                self._page = w.stage.sidebar.page
-                w._set_drawer("Lighting", True)
             self.show_lamp(key)
+            w._fill_props()
+            if w.stage is not None and w.stage.side_page() is not None and w.stage.sidebar.page != "Lens":
+                w._side_page("Lens")
             w._refresh_handles()
         else:
             self.let_go()
@@ -103,23 +110,18 @@ class LooseObjects:
         self.mark_rows()
         w._refresh_empties()
         w._stage_sync()
-        w.notice(f"{self.name(key)} selected", 2500)
+        w.notice(f"{self.shown(key)} selected", 2500)
 
     def show_lamp(self, key: str) -> None:
         p = self.win.lighting_panel
-        p.tabs.setCurrentIndex(next(i for i in range(p.tabs.count()) if p.tabs.tabText(i) == "Lights"))
+        p.reload()
         names = [p.lamp_list.item(i).data(Qt.ItemDataRole.UserRole) for i in range(p.lamp_list.count())]
         if self.name(key) in names:
             p.lamp_list.setCurrentRow(names.index(self.name(key)))
 
     def let_go(self) -> None:
-        """Something else is picked, or nothing: the sidebar shows what it showed before the lamp."""
-        if self._lamp is None:
-            return
-        self._lamp, page, w = None, self._page, self.win
-        self._page = None
-        if page and w.stage is not None and w.stage.side_page() is not None and w.stage.sidebar.page == "Lighting":
-            w._side_page(page)
+        """Something else is picked, or nothing."""
+        self._lamp = None
 
     def renamed(self, was: str, to: str) -> None:
         if self._lamp == was:
@@ -190,7 +192,7 @@ class LooseObjects:
             g.setFlags(Qt.ItemFlag.ItemIsEnabled)
             w.outliner.addTopLevelItem(g)
             for key, name in names.items():
-                it = QTreeWidgetItem([name, "", ""])
+                it = QTreeWidgetItem([light_word(name) if is_lamp(key) else name, "", ""])
                 it.setData(0, LOOSE_ROW, key)
                 it.setIcon(0, icon(art, tint if tint in TOKENS else "text"))
                 it.setToolTip(0, "Click selects it, a double click renames it")
@@ -217,7 +219,7 @@ class LooseObjects:
     # -- edits ----------------------------------------------------------------------------------------
     def rename(self, key: str, to: str) -> None:
         to = " ".join(to.split())
-        if not to or to == self.name(key):
+        if not to or to in (self.name(key), light_word(self.name(key)) if is_lamp(key) else ""):
             return
         if is_lamp(key):
             if any(x["name"] == to for x in self.lamps()):

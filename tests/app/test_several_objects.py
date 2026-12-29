@@ -135,6 +135,36 @@ def test_modelling_an_attached_one_works_at_its_own_place(app, w):
     assert w.edit_mode.set_mode("object") and not w.engine.own_space
 
 
+def test_bones_turn_an_object_with_a_constraint(app, w):
+    """Its constraint moved the picture and hid the pose behind it: the numbers read 0 and the drawn bone stayed (judges,
+    2026-12-28). It is rigged at its own place, like modelling."""
+    a, b = two(app, w)
+    w.engine.add_constraint([a], "track_to", target=b)
+    w._refresh_scene()
+    w.ops.set_picked([a])
+    settle(app, w)
+    assert w.edit_mode.set_mode("rig") and w.engine.own_space == {a}
+    settle(app, w)
+    rm = w.rig_mode
+    rm.ready(lambda: None)
+    settle(app, w)
+    lo, hi = w.engine.object_box(a, 0.0)
+    mid = (np.asarray(lo) + hi) / 2
+    w.send("rig_bone", node=rm.rig_node, name="arm", head=[*mid[:2], float(lo[2])], tail=[float(v) for v in mid], bind=True,
+           mirror=False)  # fmt: skip
+    settle(app, w)
+    rm.set_tool("pose")
+    rm.bone = "arm"
+    was = np.array(rm.bone_ends("arm"))
+    rm.turn_bone()
+    for ch in "40":
+        QTest.keyClick(w.viewport, ch)
+    QTest.keyClick(w.viewport, Qt.Key_Return)
+    settle(app, w)
+    assert np.abs(rm.info["values"]["arm"]).max() > 5 and np.abs(np.array(rm.bone_ends("arm")) - was).max() > 0.05
+    assert w.edit_mode.set_mode("object") and not w.engine.own_space
+
+
 def test_groups_in_the_list(app, w):
     a, b = two(app, w)
     w.ops.set_picked([a, b])
@@ -142,17 +172,17 @@ def test_groups_in_the_list(app, w):
     settle(app, w)
     from orrunfx.app.main_window import GROUP_ROW
 
-    row = next(it for it in w._list_rows() if it.data(0, GROUP_ROW) == "Group")
+    row = next(it for it in w._list_rows() if it.data(0, GROUP_ROW) == "Collection")
     assert row.childCount() == 2
     w.deselect()
     row.setSelected(True)
     settle(app, w)
     assert set(w.ops.several()) == {a, b}, "a group's row picks what is in it"
-    row = next(it for it in w._list_rows() if it.data(0, GROUP_ROW) == "Group")
+    row = next(it for it in w._list_rows() if it.data(0, GROUP_ROW) == "Collection")
     w._on_outliner_click(row, 1)
     settle(app, w)
     assert w.ops.seen() == [] and not w.viewport.shown_fields(), "its eye hides them all"
-    w.send("set_group", name="Group", view=True, pick=False)
+    w.send("set_group", name="Collection", view=True, pick=False)
     settle(app, w)
     click(app, w, a)
     assert w.ops.several() == [], "a click passes a locked group by"
@@ -245,6 +275,13 @@ def test_an_empty_is_drawn_picked_and_holds(app, w):
     a, b = two(app, w)
     w.ops.set_picked([a, b])
     w.add_empty()
+    settle(app, w)
+    (alone,) = w.ops.several()
+    assert not w.engine.object_attachment(alone)["children"], "Add > Empty takes nothing along"
+    w.undo()
+    settle(app, w)
+    w.ops.set_picked([a, b])
+    w.parent_to_empty()
     settle(app, w)
     (e,) = w.ops.several()
     assert [x[0] for x in w.viewport.empties] == [e] and set(w.engine.object_attachment(e)["children"]) == {a, b}

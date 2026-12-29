@@ -13,10 +13,11 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 from PySide6.QtCore import QEvent, QObject, QRect, QRectF, Qt
-from PySide6.QtWidgets import QAbstractSpinBox, QLineEdit, QSlider
+from PySide6.QtGui import QKeyEvent, QMouseEvent, QResizeEvent
+from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QLineEdit, QSlider
 
 from .. import lengths
 
@@ -47,7 +48,14 @@ def slider(spin: QAbstractSpinBox, lo: float, hi: float) -> None:
     spin.setProperty(PROP, [float(lo), float(hi)])
     if first:
         _Drag(spin)
+    _lay_out(spin)
     spin.update()
+
+
+def _lay_out(spin: QAbstractSpinBox) -> None:
+    """Move the text to the number box: Qt places it only when the field changes size, and until then it lay over the track and
+    took its drags at a third of the pointer's speed (testers, round ten)."""
+    QApplication.sendEvent(spin, QResizeEvent(spin.size(), spin.size()))
 
 
 def shown_range(spin: Any) -> tuple[float, float] | None:
@@ -83,9 +91,16 @@ class _Drag(QObject):
         self.spin = spin
         self.start: tuple[float, float, float] | None = None  # where the drag began: x, value, value before the press
         spin.installEventFilter(self)
+        spin.lineEdit().installEventFilter(self)  # after the box's own filter, so it is asked first
 
     def eventFilter(self, obj, e) -> bool:
         kind = e.type()
+        if obj is not self.spin:  # the text may lie over the track until Qt places it: the track is still the slider's
+            if kind not in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseMove, QEvent.Type.MouseButtonRelease):
+                return False
+            e = QMouseEvent(kind, obj.mapTo(self.spin, e.position()), e.globalPosition(), e.button(), e.buttons(), e.modifiers())
+        if kind == QEvent.Type.Show:
+            _lay_out(self.spin)
         if kind == QEvent.Type.MouseButtonPress and e.button() == Qt.MouseButton.LeftButton:
             return self._press(e)
         if self.start is None:
@@ -96,10 +111,10 @@ class _Drag(QObject):
         if kind == QEvent.Type.MouseButtonRelease and e.button() == Qt.MouseButton.LeftButton:
             self._end()
             return True
-        if kind == QEvent.Type.ShortcutOverride and e.key() == Qt.Key.Key_Escape:
+        if kind == QEvent.Type.ShortcutOverride and cast(QKeyEvent, e).key() == Qt.Key.Key_Escape:
             e.accept()
             return True
-        if kind == QEvent.Type.KeyPress and e.key() == Qt.Key.Key_Escape:  # given up: the value it had
+        if kind == QEvent.Type.KeyPress and cast(QKeyEvent, e).key() == Qt.Key.Key_Escape:  # given up: the value it had
             self._show(self.start[2])
             self._end()
             return True

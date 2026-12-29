@@ -333,3 +333,21 @@ def test_a_camera_can_move_without_a_new_renderer():
         assert not r.move_camera(dataclasses.replace(s.camera, film=None))
     finally:
         r.close()
+
+
+def test_names_with_a_lamp_that_is_a_shape():
+    """An area lamp becomes a mesh of the renderer's own: the fields after it still get their own names in Cryptomatte."""
+    from orrunrender.field import from_sdf
+    from orrunrender.scene import FieldInstance, Lamp
+    from orrunrender.slang.aov import render_layers
+
+    ball = from_sdf(lambda p: np.linalg.norm(p, axis=1) - 0.5, (-0.7,) * 3, (0.7,) * 3, 0.1)
+    sc = head_on([wall("wall", 1, 0, 3)], [Material(), Material(albedo=(0, 1, 0))])
+    sc.fields = [FieldInstance("ball", ball, np.eye(4)[:3], 1)]
+    sc.lamps = [Lamp(kind="area", position=(0, -8, 3), power=50.0)]
+    lay = render_layers(sc, 1, seed=3)
+    ranks, names = lay.crypto["CryptoObject"]
+    assert set(names) == {"wall", "ball"}
+    got = np.asarray(ranks).reshape(16, 16, -1, 2)[:, :, 0, 0]
+    hashes = {k: np.array([int(v, 16)], np.uint32).view(np.float32)[0] for k, v in names.items()}
+    assert got[8, 8] == hashes["ball"] and got[0, 0] == hashes["wall"]

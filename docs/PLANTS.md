@@ -114,7 +114,7 @@ follows your line; growth on it is trodden down, and **Footprints on Path** leav
 **Plant Wind** bends trunks from the foot, sways branches by how thick they are, flutters leaves, and runs gusts over the
 land. Copies share a few poses, so a forest moves for the price of a handful of trees; the nearest have a motion of their own.
 **Plant Collision** leans plants away from (or towards) what passes. For single blades that touch each other, wire them into the
-**Fiber Solver**.
+**Hair Dynamics**.
 
 *Move in the wind* in the Plant section (`plants_wind` for scripts) puts that node behind what grows the plants, and wires in every
 Wind, Fan, Vortex and Turbulence of the scene (docs/FORCES.md). A force added later is wired in by itself. Plants then bend in

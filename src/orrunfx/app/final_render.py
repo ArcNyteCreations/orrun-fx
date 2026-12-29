@@ -38,6 +38,7 @@ from ..core.render_commands import frame_info, shot_cameras, video_sizes
 from ..render import orrun as O
 from .slider_field import slider
 from .widgets import PropPanel
+from .widgets import RealSpinBox
 
 
 # -- the shot -------------------------------------------------------------------------------------------------------
@@ -90,7 +91,7 @@ def render_look(viewport, whole: bool = False):
 
 
 def textured_parts(live) -> list | None:
-    """The textured stores a traced field is drawn from (Field Import, moved or joined), or None."""
+    """The textured stores a traced field is drawn from (Import Model, moved or joined), or None."""
     f = getattr(live, "field", None)
     if f is None or not hasattr(f, "cached"):
         return None
@@ -443,10 +444,10 @@ class FinalRender(QObject):
             win.notice("Nothing to render: the scene shows nothing", 5000)
             return False
         if not self.jobs:
-            win.notice("Nothing to render: every frame is there already (turn on Overwrite in Render > Output)", 6000)
+            win.notice("Nothing to render: every frame is there already (turn on Overwrite on the Output page)", 6000)
             return False
         self.notes = sorted(notes)
-        self.spp = settings.spp
+        self.spp, self.denoise = settings.spp, bool(settings.denoise)
         self.proc = subprocess.Popen(worker_command([j["path"] for j in self.jobs]), stdout=subprocess.PIPE,
                                      env=O.worker_env(),
                                      stderr=subprocess.STDOUT, text=True, bufsize=1,
@@ -467,7 +468,7 @@ class FinalRender(QObject):
     def _report(self, job: int, done: int) -> None:
         text = self._status(job, done)
         share = (job + min(1.0, done / max(1, self.spp))) / max(1, len(self.jobs))
-        if (left := self._left(share)) is not None:
+        if done < self.spp and (left := self._left(share)) is not None:
             text += f". About {left} left"
         self.progress.emit(text)
         self.share.emit(text, share)
@@ -492,6 +493,8 @@ class FinalRender(QObject):
         what = f"frame {frame}" if n == 1 else f"frame {frame} ({job + 1} of {n})"
         if job == 0 and done == 0:
             return f"Preparing {what}. The first render after the app starts can take a few minutes"
+        if done >= self.spp:
+            return f"Finishing {what}: {'denoising and ' if self.denoise else ''}saving"
         return f"Rendering {what}: {done} of {self.spp} samples"
 
     def _goes_on(self) -> bool:
@@ -558,10 +561,10 @@ def _three(v) -> tuple[float, float, float]:
 
 # -- dialogs --------------------------------------------------------------------------------------------------------
 class RenderPage(QWidget):
-    """The Render page of the sidebar: start a render, then every setting in Blender's boxes. A change is in the scene at once,
-    as one undo step."""
+    """The Render page of the sidebar: start a render, then how it is made, in Blender's boxes. ``output_page`` is the Output page beside
+    it: the picture's size, its frames and its files. A change is in the scene at once, as one undo step."""
 
-    SHUT = ("Fast GI Approximation", "Curves", "Glare", "Metadata", "Performance", "Clamping", "Caustics")  # what few renders change
+    SHUT = ("Time Stretching", "Rolling Shutter", "Fast GI Approximation", "Curves", "Glare", "Metadata", "Performance", "Clamping", "Caustics", "Lights", "Advanced")  # what few renders change
 
     def __init__(self, window):
         super().__init__(window)
@@ -573,25 +576,10 @@ class RenderPage(QWidget):
         outer = QVBoxLayout(self)
         self.box = RenderBox(window)
         outer.addWidget(self.box)
-        self.form = OptionForm(RO.page(), self._scene(), self._set, name="renderOptions", shut=self.SHUT)
+        self.form = OptionForm(RO.page(), self._scene(), self._set, name="renderOptions", shut=self.SHUT, inside=RO.INSIDE)
         outer.addWidget(self.form, 1)
-        self.camera_label = QLabel()
-        self.camera_label.setWordWrap(True)
-        self.lock_btn = QPushButton("Lock to This View")
-        self.lock_btn.setObjectName("renderLockCamera")
-        self.lock_btn.setToolTip("Every render uses the viewport's camera as it is now")
-        self.lock_btn.clicked.connect(self._lock)
-        self.free_btn = QPushButton("Use Viewport")
-        self.free_btn.setObjectName("renderFreeCamera")
-        self.free_btn.setToolTip("Each render uses the viewport's camera as it is at that moment")
-        self.free_btn.clicked.connect(lambda: self._send(camera=None))
-        self.camera_box = PropPanel("Camera")
-        self.camera_box.body_layout.addWidget(self.camera_label)
-        row = QHBoxLayout()
-        row.addWidget(self.lock_btn)
-        row.addWidget(self.free_btn)
-        self.camera_box.body_layout.addLayout(row)
-        self.form.page_lay.insertWidget(0, self.camera_box)
+        self.output_form = OptionForm(RO.page(output=True), self._scene(), self._set, name="outputOptions", shut=self.SHUT, inside=RO.INSIDE)
+        self.output_page = OutputPage(self)
         self.format = QComboBox()
         self.format.setObjectName("renderFileFormat")
         for end, name in RO.FORMATS.items():
@@ -601,14 +589,64 @@ class RenderPage(QWidget):
         self.fps = self._number("Frame Rate", 1.0, 1000.0, 1.0, " fps", (12.0, 120.0), lambda v: window._edit("__settings__", "fps", None, v))
         self.exposure = self._number("Exposure", -32.0, 32.0, 0.1, " EV", (-5.0, 5.0), lambda v: window.send("set_lighting", exposure=v))
         self.exposure.setToolTip("How bright the picture is: 1 is twice as bright. The views show it too")
-        for group, at, word, w in (("Output", 0, "File Format", self.format), ("Format", None, "Frame Rate", self.fps),
+        self.first, self.last = (self._number(f"Frame {w}", 0.0, 100_000.0, 1.0, "", (0.0, 500.0), lambda _v: window.set_play_range(
+            int(self.first.value()), int(max(self.first.value() + 1, self.last.value())))) for w in ("Start", "End"))
+        for s, tip in ((self.first, "The first frame an animation renders and plays"), (self.last, "The last frame an animation renders and plays")):
+            s.setDecimals(0)
+            s.setToolTip(tip)
+        for group, at, word, w in (("Frame Range", 0, "Frame Start", self.first), ("Frame Range", 1, "End", self.last), ("Output", 1, "File Format", self.format), ("Format", None, "Frame Rate", self.fps),
                                    ("Color Management", 3, "Exposure", self.exposure)):
             self._own_row(group, at, word, w)
         self._show_own()
-        self._show_camera()
+
+    def forms(self) -> tuple:
+        return self.form, self.output_form
+
+    def values(self) -> dict:
+        """What both pages show."""
+        return {**self.form.values(), **self.output_form.values()}
+
+    def camera_box(self) -> PropPanel:
+        """What renders look through (Scene > Camera): the active camera, or the viewport, as it moves or as it was."""
+        scene = self.win.engine.scene
+        use = camera_of(scene, float(self.win.slider.value())) if hasattr(self.win, "slider") else ""
+        fixed = scene.render.camera
+        label = QLabel(str(scene.graph["nodes"][use]["params"].get("name") or use) if use else
+                       "Viewport" if fixed is None else "View locked at {:.2f}, {:.2f}, {:.2f}".format(*_three(fixed["eye"])))
+        label.setWordWrap(True)
+        box = PropPanel("Camera")
+        cameras = self.win.camera_view.cameras() if getattr(self.win, "camera_view", None) is not None else {}
+        if cameras:  # Blender's Scene > Camera: the field that picks the active one
+            pick = QComboBox()
+            pick.setObjectName("sceneCamera")
+            pick.setAccessibleName("Camera")
+            pick.addItem("None (use the viewport)", "")
+            for node, p in cameras.items():
+                pick.addItem(str(p.get("name") or node), node)
+            pick.setCurrentIndex(max(pick.findData(use), 0))
+            pick.setToolTip("The active camera: what renders look through")
+            pick.activated.connect(lambda _i: self.win.send("use_camera", camera=pick.currentData()))
+            box.body_layout.addWidget(pick)
+            if use:
+                return box
+        box.body_layout.addWidget(label)
+        if use:
+            label.setToolTip("The active camera (Cameras page)")
+            return box
+        row = QHBoxLayout()
+        for name, word, tip, do in (("renderLockCamera", "Lock to Current View", "Every render uses the view as it is now, wherever the viewport goes next", self.lock_camera),
+                                    ("renderFreeCamera", "Follow Viewport", "Each render uses the viewport's camera as it is at that moment", self.free_camera)):
+            b = QPushButton(word)
+            b.setObjectName(name)
+            b.setToolTip(tip)
+            b.clicked.connect(do)
+            b.setEnabled(do != self.free_camera or fixed is not None)
+            row.addWidget(b)
+        box.body_layout.addLayout(row)
+        return box
 
     def _number(self, name: str, lo: float, hi: float, step: float, unit: str, usual: tuple[float, float], send) -> QDoubleSpinBox:
-        s = QDoubleSpinBox()
+        s = RealSpinBox()
         s.setRange(lo, hi)
         s.setDecimals(3)
         s.setSingleStep(step)
@@ -628,27 +666,29 @@ class RenderPage(QWidget):
 
     def _own_row(self, group: str, at: int | None, word: str, field: QWidget) -> None:
         """A setting that isn't in the render options, as one more row of a box."""
-        lay = self.form.boxes[group].body_layout
+        form = self.output_form if group in RO.OUTPUT else self.form
+        lay = form.boxes[group].body_layout
         line = QHBoxLayout()
         line.setContentsMargins(2, 0, 0, 0)
         line.setSpacing(8)
         line.addSpacing(8)  # under the names of the rows, which have room for their changed bar
         name = QLabel(word)
-        name.setFixedWidth(next(iter(self.form.rows.values())).label.width())
+        name.setFixedWidth(max(r.label.width() for r in form.rows.values()))
         line.addWidget(name)
         line.addWidget(field, 1)
         lay.insertLayout(lay.count() if at is None else at, line)
 
     def _show_own(self) -> None:
         scene = self.win.engine.scene
-        self.format.setCurrentIndex(self.format.findData(RO.ending(self.form.values()["output"])))
-        for s, v in ((self.fps, scene.settings.fps), (self.exposure, self.win.engine.get_lighting().get("exposure") or 0.0)):
+        self.format.setCurrentIndex(self.format.findData(RO.ending(self.output_form.values()["output"])))
+        span = getattr(self.win, "slider", None)
+        for s, v in (*(((self.first, span.range_in), (self.last, span.range_out)) if span is not None else ()), (self.fps, scene.settings.fps), (self.exposure, self.win.engine.get_lighting().get("exposure") or 0.0)):
             if not s.lineEdit().isModified() and not getattr(s, "dragging", False):  # not while it is being typed or dragged
                 s.setValue(float(v))
                 s.setProperty("said", s.value())
 
     def _set_format(self, end: str) -> None:
-        path = Path(self.form.values()["output"])
+        path = Path(self.output_form.values()["output"])
         if RO.ending(str(path)) != end:
             stem = re.sub(r"[_.-]?#+$", "", path.stem) or "shot"
             self._send(output=path.with_name((stem if end in RO.VIDEOS else f"{stem}_####") + end).as_posix())  # one file, or one a frame
@@ -666,51 +706,59 @@ class RenderPage(QWidget):
 
         try:
             self.win.engine.set_render_settings(**values)
+            self.win.camera_view.sync()  # the frame drawn in the view: its size, crop and look
         except CommandError as e:
             self.win.notice(str(e), 6000)
             self.reload()  # refused: the page says what the scene has
             return False
-        self._show_camera()
         return True
 
     def reload(self) -> None:
         """Show the scene's render settings (after an undo or a loaded scene)."""
-        self.form.load(self._scene())
+        for form in self.forms():
+            form.load(self._scene())
         self._show_own()
-        self._show_camera()
 
     def showEvent(self, e) -> None:
         self.reload()
         super().showEvent(e)
 
-    def _show_camera(self) -> None:
-        rs = self.win.engine.scene.render
-        use = camera_of(self.win.engine.scene, float(self.win.slider.value())) if hasattr(self.win, "slider") else ""
-        for b in (self.lock_btn, self.free_btn):
-            b.setVisible(not use)
-        if use:
-            self.camera_label.setText(str(self.win.engine.scene.graph["nodes"][use]["params"].get("name") or use))
-            self.camera_label.setToolTip("The active camera (Cameras panel)")
-            return
-        self.free_btn.setEnabled(rs.camera is not None)
-        self.camera_label.setToolTip("")
-        self.camera_label.setText("Viewport" if rs.camera is None else "Locked at {:.2f}, {:.2f}, {:.2f}".format(*_three(rs.camera["eye"])))
-
-    def _lock(self) -> None:
+    def lock_camera(self, *_) -> None:
         w, h = render_shape(self.win.engine.scene)
         self._send(camera=self.win.viewport.view_aim(w / h))
+        self.win.show_props("scene")
+
+    def free_camera(self, *_) -> None:
+        self._send(camera=None)
+        self.win.show_props("scene")
 
     def commit(self) -> bool:
         """Before a render: a number still being typed counts. False: it was refused (and said)."""
         w = QApplication.focusWidget()
-        if isinstance(w, (QAbstractSpinBox, QLineEdit)) and self.isAncestorOf(w):
+        if isinstance(w, (QAbstractSpinBox, QLineEdit)) and (self.isAncestorOf(w) or self.output_page.isAncestorOf(w)):
             if isinstance(w, QAbstractSpinBox):
                 w.interpretText()
             w.editingFinished.emit()
         until = time.monotonic() + 10.0
         while self.win.pending and time.monotonic() < until:  # the frame rate and the exposure go through the window's queue
             QApplication.processEvents(QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents, 20)
-        return self.form.values() == self._scene()
+        now = self._scene()
+        return all(now[k] == v for k, v in self.values().items())
+
+
+class OutputPage(QWidget):
+    """The Output page of the sidebar: Blender's Output tab."""
+
+    def __init__(self, page: RenderPage):
+        super().__init__()
+        self.page = page
+        self.setObjectName("outputPanel")
+        lay = QVBoxLayout(self)
+        lay.addWidget(page.output_form)
+
+    def showEvent(self, e) -> None:
+        self.page.reload()
+        super().showEvent(e)
 
 
 def render_main(argv: list[str]) -> int:

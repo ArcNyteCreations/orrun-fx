@@ -142,7 +142,7 @@ def copy_nodes(data: dict, ids: list[str]) -> dict:
 
 
 def _paint_of(data: dict, ids: list[str]) -> list[str]:
-    """The layers, masks and textures that feed the Field Paints among ``ids``: a copy without them has no paint."""
+    """The layers, masks and textures that feed the Paint Surfaces among ``ids``: a copy without them has no paint."""
     hosts = [k for k in ids if data["nodes"][k].get("type") == "field_paint"]
     if not hosts:
         return []
@@ -243,7 +243,7 @@ def paste_nodes(g: G.Graph, clip: dict, at: list[float] | None = None, net: str 
 
 
 def _pack_paint(g: G.Graph, names: dict[str, str], src: dict, net: str | None) -> None:
-    """Pasted paint nodes that came from a Field Paint's own subnet go into one of the new Field Paint's."""
+    """Pasted paint nodes that came from a Paint Surface's own subnet go into one of the new Paint Surface's."""
     from . import nets as N
 
     for k, new in names.items():
@@ -328,10 +328,11 @@ def insert_node(g: G.Graph, node: str, source: str, output: str, target: str, in
 
 
 def create_wired(g: G.Graph, type_name: str, pos: list[float] | None, source: str | None, output: str | None,
-                 target: str | None, input: str | None, name: str | None = None) -> tuple[str, list[dict]]:
+                 target: str | None, input: str | None, name: str | None = None, show: bool = False) -> tuple[str, list[dict]]:
     """Add a node of ``type_name`` and wire it at once: from source.output into its first input of that type,
     and/or from its first matching output into target.input. With both, and a wire between them, the node goes
-    on that wire."""
+    on that wire. ``show``: a new node after the displayed one is displayed in its place, and one is when nothing is, if it
+    makes a shape."""
     if (source is not None and output is None) or (target is not None and input is None):
         raise G.GraphError("a wire end needs its socket: source with output, target with input")
     node = g.add_node(type_name, name, None, pos)
@@ -340,12 +341,16 @@ def create_wired(g: G.Graph, type_name: str, pos: list[float] | None, source: st
             (e["from"], e["out"], e["to"], e["in"]) == (source, output, target, input) for e in g.links):
         return node, insert_node(g, node, source, output, target, input)
     made = []
+    if show and g.data.get("display") not in g.nodes and any(s.type in G.SHOWN_TYPES for s in t.outputs):  # nothing is shown yet: this is
+        g.set_flag(node, "display")
     if source is not None and output is not None:
         kind = g.type_of(source).output(output).type
         ins = _sockets(t, kind, True)
         if not ins:
             raise G.GraphError(f"{t.label} takes no {kind} input")
         made.append(g.connect(source, output, node, ins[0].name))
+        if show and target is None and kind in G.SHOWN_TYPES and g.data.get("display") == source and any(s.type in G.SHOWN_TYPES for s in t.outputs):
+            g.set_flag(node, "display")
     if target is not None and input is not None:
         kind = g.type_of(target).input(input).type
         outs = _sockets(t, kind, False)

@@ -6,7 +6,7 @@ is still; FR5 brick levels of detail by footprint and a frame-time budget).
 The scene handed to the renderer is built from what the viewport shows: the displayed field node's brick store
 (its full bake, read as the renderer's ``BrickSet`` without a copy of the distances) in the display colour, the
 scene's Look (lamps and world) and the viewport's camera.
-A field made only of textured imports (Field Import, moved or joined: ``import_nodes.textured_parts``) is drawn
+A field made only of textured imports (Import Model, moved or joined: ``import_nodes.textured_parts``) is drawn
 from the imported stores themselves, with their surface tiles (colour, roughness + metal, occlusion, normals).
 The renderer is made again when the store changes (a new bake), and only re-cameraed when the view moves.
 
@@ -243,7 +243,7 @@ def build_scene(lives, look, colour, camera, width: int, height: int, gas: dict 
 
 
 def painted(live):
-    """The paint a traced field shows (its Field Paint result, one object per stack), or None. A brush stroke keeps
+    """The paint a traced field shows (its Paint Surface result, one object per stack), or None. A brush stroke keeps
     the shape's bricks, so the bricks alone don't say that the picture changed."""
     from ...fields.core.recipe import EXTERNALS
 

@@ -168,7 +168,7 @@ def _vehicle(ctx, inputs, p):
             raise M.VehicleError("what is wired into Trailer is not a vehicle: put a Vehicle node on it")
         wheels = M.wheels_of(p["wheels"]) or P.companions(f, [M.Wheel(k) for k in P.find_wheels(f)])
         if not wheels:
-            raise M.VehicleError("no wheels found: call the parts wheel or tire, or name them in Wheels")
+            raise M.VehicleError("no wheels found: select two wheels or more and the body, then Make Vehicle, or name its wheel parts in Wheels")
         bar = tuple(x.strip() for x in p["drawbar_parts"].split(",") if x.strip())
         specs = suspension_of(f)
         lost = set(ctx.above("field", "suspension", "vehicle") if ctx.above else ()) - {sp.name for sp in specs}
@@ -297,7 +297,7 @@ DRIVE = {
       params={k: v[0] for k, v in DRIVE.items()}, defaults={k: v[1] for k, v in DRIVE.items()}, time_dependent=True,
       summary="{mode} at {speed}")  # fmt: skip
 def _drive(ctx, inputs, p):
-    """Moves a Vehicle and what is hitched to it: exactly along a curve, or by its own wheels. Wire a Field Spline into Curve
+    """Moves a Vehicle and what is hitched to it: exactly along a curve, or by its own wheels. Wire a Spline into Curve
     (or drawn curves into Path) and the terrain into Ground. A cart without a motor is pulled along the curve by its hitch."""
     raise GraphError(f"node {ctx.node_id!r}: a Drive node can't be used inside a function")  # (cooked by _drive_cook)
 
@@ -315,13 +315,13 @@ def _upstream(run, node_id: str, socket: str):
 
 
 def path_of(curve: FieldModel | None, geometry=None) -> Path | None:
-    """The path in a field curve (Field Spline, moved or not) or in the first curve of a geometry."""
+    """The path in a field curve (Spline, moved or not) or in the first curve of a geometry."""
     try:
         if curve is not None:
             tr = P.Tree(curve)
             lines = [k for k in tr.order if tr.nodes[k]["kind"] in ("sweep", "polyline")]
             if len(lines) != 1 or lines[0] in tr.blocked:
-                raise M.VehicleError("wire one Field Spline into Curve")
+                raise M.VehicleError("wire one Spline into Curve")
             n = tr.nodes[lines[0]]
             R, t, s = tr.above[lines[0]]
             R1, t1, s1 = P._frame(n)

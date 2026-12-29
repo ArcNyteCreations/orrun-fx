@@ -40,7 +40,7 @@ instances), and across ``band`` metres in from the box faces shape and channels 
 A store with no bricks of its own and only instances is an assembly (a forest, a prop of several meshes, a
 character).
 
-Views (splats, quads, particles, strands) are made from it by ``views`` (U2); the Field Views node uses both.
+Views (splats, quads, particles, strands) are made from it by ``views`` (U2); the Shape Views node uses both.
 ``python -m orrunfx.unified.budget`` measures it against U0's targets.
 """
 

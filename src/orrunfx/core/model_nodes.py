@@ -319,8 +319,8 @@ _V: dict[str, Any] = {"unit": "m", "vector": True, "soft_min": -10.0, "soft_max"
 
 @node("library_model", "Model", "geometry", "geometry", outputs=[Socket("geometry", "geometry")], timed=lambda p: bool(LP.props().get(str(p["item"]).strip(), {}).get("clips")),
       params={"item": ParamSpec("Model", text=True, max_len=200, help="Its name in the Library (Library > Models)"),
-              "detail": ParamSpec("Detail", choices=LP.RESOLUTIONS, help="Size of its pictures. 4k is for close-ups; each size is fetched once"),
-              "position": ParamSpec("Position", **_V, help="Where the middle of its underside stands"),
+              "detail": ParamSpec("Resolution", choices=LP.RESOLUTIONS, help="Size of its pictures. 4k is for close-ups; each size is fetched once"),
+              "position": ParamSpec("Location", **_V, help="Where the middle of its underside stands"),
               "rotation": ParamSpec("Rotation", "°", -36000.0, 36000.0, -180.0, 180.0, 1.0, 2, vector=True, help="Degrees about X, then Y, then Z"),
               "scale": ParamSpec("Scale", "", 1e-4, 1e4, 0.1, 4.0, 0.01, 3, help="1 is its real size"),
               "tint": ParamSpec("Tint", "", 0.0, 4.0, 0.0, 1.0, 0.01, 3, vector=True, help="Red, green and blue its own colors are multiplied by"),

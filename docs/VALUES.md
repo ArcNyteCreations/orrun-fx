@@ -57,7 +57,7 @@ takes the look, simulated objects too.
   Roughness for the pane). Rooms lie side by side along the wall; give them the spacing of the windows and slide them with
   Move. Lit rooms is the share with the lamp on. It costs about as much as a texture, and nobody can walk in.
 - **What the surface knows:** Coordinates, Camera Data, Geometry, Object Info, Light Path, Wireframe, Fresnel, Corners
-  (ambient occlusion), Bevel (bevel), Ray, Shader to RGB, Light Info, Light Falloff, Gas Info, Vector Transform.
+  (ambient occlusion), Bevel (bevel), Ray, Shader to RGB, Light Info, Light Falloff, Volume Info, Vector Transform.
 
 Shader to RGB is the light of the lamps as a colour, without noise. Put it through a ramp into a glow lobe for drawn looks. Unlike
 Blender's Shader to RGB it works in film renders, but it does not see light that comes from other surfaces.
@@ -78,12 +78,12 @@ Blender's Collection Info. Nodes that need real geometry make them real by thems
 ## Looking at other geometry
 
 Geometry Proximity, Sample Nearest, Index of Nearest, Raycast, Sample UV Surface, Sample Index, Evaluate on Domain, Blur, Accumulate Field,
-Attribute Statistic and Clusters. Attribute Transfer brings attributes from one geometry to another by place, order or number.
+Attribute Statistic and Clusters. Transfer Attributes brings attributes from one geometry to another by place, order or number.
 
 ## Volumes
 
-Mesh to Volume and Volume Cube make fog and distance volumes, Import VDB reads them. Sample Volume, Volume Gradient (gradient,
-curl, divergence) and Volume Info read them; Clip, Combine, Move and Set Volume Background change them; Distribute Points in Volume scatters.
+Mesh to Volume and Volume Cube make fog and distance volumes, Import VDB reads them. Sample Grid, Grid Gradient (gradient,
+curl, divergence) and Grid Info read them; Clip, Combine, Move and Set Grid Background change them; Distribute Points in Volume scatters.
 
 ## Shapes and curves
 

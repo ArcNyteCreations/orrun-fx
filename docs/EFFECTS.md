@@ -7,7 +7,7 @@ Glowing game windows (status, level up, warnings) have a page of their own: [WIN
 
 ## Ready effects
 
-**Add > Energy Effects** (or the palette, or `create_effect` from a script) adds one as a subnet: ordinary nodes with
+**Add > Effects** (or the palette, or `create_effect` from a script) adds one as a subnet: ordinary nodes with
 the main settings on the subnet itself. Open it to change how it works.
 
 | Effect | What it is | Main settings |
@@ -45,14 +45,14 @@ goes on into an output is drawn once.
   tube or ball. For a bent-light frame wire a portal's **Edge** into Curve to Mesh, then Energy Surface with Brightness 0 and a Lens.
   *Colours from points* multiplies its colours by the
   points' `Cd`, so one sheet can have many; the ready [windows](WINDOWS.md) use it.
-  **Shell** makes the shape to wire in for anything else: a skin round an object (a field goes through Field to Mesh first), a
+  **Shell** makes the shape to wire in for anything else: a skin round an object (a field goes through Shape to Mesh first), a
   ball round each particle, a tube round each curve. Points wired into **Hits** send out rings.
 - **Glow.** Makes points and curves shine, and light what is near. **Gas Glow** does it for simulated smoke and fire (all gas domains share the first one's),
   **Gas Glow (Nodes)** for gas built with nodes.
 - **Curves.** Curve Shape, Lightning, Resample Curve, Trim Curve (animate *To* and it draws itself), Curve to Points,
   Curve to Mesh.
-- **Particles.** Particle Source, forces, Step Particles and Particle Kill inside a simulation zone. **Turbulence** gives
-  the look of sparks and embers, **Follow Curve** winds them round a path, **Particle Streaks** draws their flight.
+- **Particles.** Particle Source, forces, Step Particles and Particle Kill inside a simulation zone. **Particle Turbulence** gives
+  the look of sparks and embers, **Curve Force** winds them round a path, **Particle Streaks** draws their flight.
 - **Glare** (Render settings): bloom and star streaks on the finished picture. Off by default.
 
 Effects are plain geometry, so Merge, Transform, groups and zones work on them: `pscale` (radius, m), `Cd` (colour),
@@ -113,7 +113,7 @@ code runs in NumPy. Both use 32-bit numbers and agree to one part in ten thousan
 
 `ORRUNFX_POINTS=cpu` or `gpu` forces one; `ORRUNFX_POINTS_MB` (a quarter of the card, 1 to 4 GB) limits the graphics memory kept for them.
 
-The particle nodes that existed before (Step Particles, Point Force, Vortex, Drag, Particle Source, Particle Kill) have a
+The particle nodes that existed before (Step Particles, Point Force, Particle Vortex, Particle Drag, Particle Source, Particle Kill) have a
 new version that runs this way. Scenes saved earlier keep the old one until **Upgrade node**. Points that share their
 geometry with gas always use the old code.
 

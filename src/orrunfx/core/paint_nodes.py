@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Field Paint: a layer stack painted on a field's surface tiles (paint on bricks P1, ``orrunfx.paint``)."""
+"""Paint Surface: a layer stack painted on a field's surface tiles (paint on bricks P1, ``orrunfx.paint``)."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from .nodegraph import GraphError, Socket, node
 from .params import ParamSpec
 
 
-@node("field_paint", "Field Paint", "field", "field", inputs=[FIELD_IN, Socket("layers", "layers")], outputs=[FIELD_OUT],
+@node("field_paint", "Paint Surface", "field", "field", inputs=[FIELD_IN, Socket("layers", "layers")], outputs=[FIELD_OUT],
       params={"resolution": ParamSpec("Resolution", "", 16, 2048, 64, 1024, 16, 0, integer=True,
                                       help="Cells along the field's longest side when it has no surface tiles of "
                                            "its own yet (an import keeps its own)"),
@@ -21,7 +21,7 @@ from .params import ParamSpec
                                        "stroke (at least 3 texels across it)"),
               "show": ParamSpec("Show", choices=("picture", "layer", "mask"),
                                 help="picture: every layer; layer: one alone; mask: where it shows, white on black. Exporting the paint always takes the whole picture"),
-              "show_layer": ParamSpec("Of", text=True, max_len=256, help="The layer node shown alone")},
+              "show_layer": ParamSpec("Layer Shown", text=True, max_len=256, help="The layer node shown alone")},
       defaults={"resolution": 256, "detail": 0, "show": "picture", "show_layer": ""},
       summary="Paint layers on the field's surface")  # fmt: skip
 def _field_paint(ctx, inputs, p):

@@ -1286,7 +1286,7 @@ def _check_params(node_id: str, n: dict) -> None:
             raise RecipeError(f"{node_id}: transform.scale must be one positive number (uniform)")
 
 
-_MESH_FIELDS: dict = {}  # cage text and levels -> MeshField, most recent last: replaying a Field Edit op list
+_MESH_FIELDS: dict = {}  # cage text and levels -> MeshField, most recent last: replaying a Edit Shape op list
 _MESH_FIELDS_TRIS = 3_000_000  # meets every intermediate cage again, so keep them all up to this many triangles
 _MESH_LOCK = threading.Lock()
 

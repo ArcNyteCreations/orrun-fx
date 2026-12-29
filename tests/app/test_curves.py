@@ -176,7 +176,8 @@ def test_curve_editor_normalizes_several_channels(app):
     chans = {"density": {"keys": [[0, 500.0, "linear"], [10, 1500.0, "linear"]], "samples": [(0, 500.0), (10, 1500.0)]},
              "position.z": {"keys": [[0, 0.1, "linear"], [10, 0.2, "linear"]], "samples": [(0, 0.1), (10, 0.2)]}}
     ed.set_channels("n", chans, (0, 10))
-    assert ed.normalized
+    assert not ed.normalized  # the values as they are, as in Blender, until N
+    ed.set_normalize(True)
     a, b = ed.to_px(10, 1500.0, "density"), ed.to_px(10, 0.2, "position.z")
     assert abs(a.y() - b.y()) < 1.0, "each channel spans the same height"
     ed.set_normalize(False)
@@ -199,3 +200,48 @@ def test_expression_dialog_never_blocks(app, window):
     dlg.accept()
     wait(app, lambda: not w.busy)
     assert w.engine.get_animation(b)["channels"]["density"]["expression"] == "600 + F"
+
+
+def test_the_list_of_channels_picks_and_hides_curves(app):
+    """Where curves lie on each other a click took one that wasn't seen, and nothing said which (judges, 2026-12-28)."""
+    ed = CurveEditor()
+    ed.resize(700, 300)
+    ed.show()
+    one = {"keys": [[0.0, 0.0, "linear"], [10.0, 1.0, "linear"]], "expression": None, "samples": [(f, f / 10) for f in range(11)]}
+    ed.set_channels("n", {f"translate.{a}": dict(one) for a in "xyz"}, (0, 10))
+    row = lambda i, x=60: QPoint(x, 20 + 20 * i + 10)  # noqa: E731
+    QTest.mouseClick(ed, Qt.LeftButton, pos=row(1))
+    assert ed.rows() == {"translate.y": [0, 1]}
+    at = ed.to_px(0.0, 0.0)
+    assert ed.key_at(at) == ("translate.y", 0)  # the active curve's key, though Z is drawn over it
+    QTest.mouseClick(ed, Qt.LeftButton, pos=row(1, 10))
+    assert ed.rows() == {} and ed.key_at(at) == ("translate.z", 0) and list(ed.seen) == ["translate.x", "translate.z"]
+    ed.select_all()
+    assert set(ed.rows()) == {"translate.x", "translate.z"}
+    ed.resize(400, 300)  # too narrow for a list
+    assert ed._plot().left() < 80
+
+
+def test_the_menus_over_the_graph(app):
+    """View, Select, Channel and Key: what the keys do could only be found by key (testers, round ten)."""
+    from PySide6.QtWidgets import QPushButton
+
+    ed = CurveEditor()
+    one = {"keys": [[0.0, 0.0, "ease"], [10.0, 1.0, "ease"]], "expression": None, "samples": [(f, f / 10) for f in range(11)]}
+    ed.set_channels("n", {f"translate.{a}": dict(one) for a in "xyz"}, (0, 10))
+    bar = ed.menu_row()
+    menus = {b.text(): b.menu() for b in bar.findChildren(QPushButton)}
+    assert list(menus) == ["View", "Select", "Channel", "Key"]
+
+    def rows(word):
+        menus[word].aboutToShow.emit()
+        return {a.text().split("\t")[0]: a for a in menus[word].actions() if a.text()}
+
+    assert not rows("Key")["Delete"].isEnabled() and rows("Key")["Delete"].toolTip()
+    rows("Select")["All"].trigger()
+    assert len(ed.picked) == 6
+    ed.choose({"translate.y": [0]})
+    rows("Channel")["Hide Unselected Curves"].trigger()
+    assert list(ed.seen) == ["translate.y"] and rows("Key")["Delete"].isEnabled()
+    rows("Channel")["Reveal Curves"].trigger()
+    assert len(ed.seen) == 3

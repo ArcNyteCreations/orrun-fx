@@ -45,6 +45,7 @@ from .slider_field import NumberBox
 from .theme import TOKENS
 from ..core.params import choice_name
 from .widgets import PropPanel, colour_dialog
+from .widgets import RealSpinBox
 
 OUTFIT_FILE = ".outfit.json"  # cloth/outfit_file.py SUFFIX
 PERSON_EDITS = tuple(dict.fromkeys((*(n for n in PERFORM_COMMANDS if n not in PERFORM_READS), *ACT_EDITS, *DRESS_EDITS, "dress", "fit_outfit", "take_off_outfit", "load_outfit")))
@@ -201,7 +202,7 @@ class PersonPanel(QWidget):
         r = grid.rowCount()
         lab = QLabel(text)
         lab.setObjectName("fieldLabel")
-        lab.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        lab.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
         w.setAccessibleName(text)
         w.setToolTip(tip or text)
         grid.addWidget(lab, r, 0)
@@ -261,7 +262,7 @@ class PersonPanel(QWidget):
         s.setValue(round((v - lo) / (hi - lo) * TICKS))
 
     def _spin(self, lo: float, hi: float, value: float, step: float, decimals: int, suffix: str = "", zero: str = "") -> QDoubleSpinBox:
-        s = QDoubleSpinBox()
+        s = RealSpinBox()
         s.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
         s.setDecimals(decimals)
         s.setRange(lo, hi)
@@ -306,7 +307,7 @@ class PersonPanel(QWidget):
             self.faces[k], _ = self._slider(fg, k.capitalize(), "How much of this face is in the blend; all at 0 is an even mix", 0, 1)
         self.tone, _ = self._slider(g, "Skin Tone", "The palest skin to the darkest", 0, 1)
         self.eyes = self._combo(("brown", "hazel", "green", "blue", "grey", "dark"))
-        self._row(g, "Eyes", self.eyes)
+        self._row(g, "Eye Color", self.eyes)
         self.ears = QCheckBox("Ears")
         self.ears.setToolTip("Without them the sides of the head are smooth")
         self.ears.toggled.connect(lambda _on: self._body_changed())

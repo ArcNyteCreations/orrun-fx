@@ -2,7 +2,7 @@
 """A whole-object change shown at once: the paint at 8 texels a tile, while the fine one cooks (painter-instant.md).
 
 ``picture`` cooks a stack at ``R`` texels on the very tiles the fine samples have, when the fine cook would take the whole
-object. It is for the view alone: the Field Paint node gives it only inside ``asking``, and its value is never kept as the
+object. It is for the view alone: the Paint Surface node gives it only inside ``asking``, and its value is never kept as the
 node's. A fine cook inside ``giving_way`` lets such a cook run between two of its steps (``breathe``); it goes on when the
 newer stack is its own but for brush strokes, which are patched in afterwards, and else stops with ``Superseded``."""
 
@@ -30,7 +30,7 @@ class NotNeeded(BaseException):
 class _Way:
     def __init__(self, ask: Callable[[], bool], wants: Callable[[str], bool]):
         self.ask, self.wants = ask, wants
-        self.node = ""  # the Field Paint node that cooks
+        self.node = ""  # the Paint Surface node that cooks
         self.cooking: tuple | None = None  # (samples, image stamps, stack) of the fine cook
         self.goes_on: bool | None = None  # what the change just let through means for this cook; None: nothing
         self.stale = False  # the newest change needs another cook than this one
@@ -54,7 +54,7 @@ _queue: list = []  # the quick cooks that wait for _STEP
 
 @contextmanager
 def asking(ready: bool = False):
-    """Field Paint nodes cooked in here give the quick picture, or raise ``NotNeeded``. ``ready``: they give what they
+    """Paint Surface nodes cooked in here give the quick picture, or raise ``NotNeeded``. ``ready``: they give what they
     have, and the ones cooked fine have their quick samples made (``get_ready``)."""
     t = _ASKING.set("ready" if ready else "picture")
     try:

@@ -24,9 +24,18 @@ from ..core.commands import CommandError
 from ..core.placing_nodes import PICTURE
 
 CONSTRAINT_TIPS = {
+    "copy_location": "Sits where the other one is, on the axes you pick",
+    "copy_rotation": "Turns as the other one does, on the axes you pick",
+    "copy_scale": "Grows and shrinks as the other one does",
+    "copy_transforms": "Sits, turns and grows as the other one does",
+    "limit_distance": "Stays within a distance of the other one, or outside it",
+    "limit_location": "Goes no further than its limits",
+    "limit_rotation": "Turns no further than its limits",
+    "limit_scale": "Grows and shrinks no further than its limits",
     "track_to": "Always points at it, and stays upright",
     "damped_track": "Always points at it, by the shortest turn",
     "locked_track": "Turns about one axis only toward it, as a turret does",
+    "floor": "Never goes through the other one's level, as on a floor",
     "follow_path": "Goes along the curve, starting at this frame",
     "lag": "Follows its own keys, parent and path late and softly",
     "spring": "Swings past where it goes and settles, as a hanging lantern does",
@@ -39,7 +48,7 @@ JOINT_TIPS = {
 }
 PIVOT_WORDS = {"middle": "Bounding Box Center", "own": "Individual Origins", "active": "Active Element"}
 GROUPED = (("children", "Immediate Children"), ("all_children", "Children"), ("parent", "Parent"),
-           ("siblings", "Siblings"), ("group", "Group"), ("kind", "Type"))
+           ("siblings", "Siblings"), ("group", "Collection"), ("kind", "Type"))
 COMMON = ("hand", "head", "forearm", "chest", "spine", "hips", "pelvis", "foot")  # the joints things are most often put on
 SIDES = {"L": "Left", "R": "Right"}
 FAR = 6  # px the mouse goes before a press in the Select tool is a box
@@ -173,7 +182,8 @@ class Picks:
         if keys:
             self.set_picked(keys, got[0])
         else:
-            self.win.notice(f"{self.label(got[0])}: nothing goes with it that way", 4000)
+            has = {"children": "has no children", "parent": "has no parent", "siblings": "has no siblings", "all_children": "has no children", "group": "is in no collection"}
+            self.win.notice(f"{self.label(got[0])} {has.get(what, 'has nothing like it in the scene')}", 4000)
 
     def pick_group(self, name: str) -> None:
         self.set_picked(GR.members(self.graph, name, deep=True))
@@ -233,13 +243,19 @@ class Picks:
         w = self.win
         kids = kids or [k for k in self.meant() if AT.stages((self.graph.get("props") or {}).get(k))]
         if not kids:
-            w.notice("Nothing picked is attached to anything", 4000)
+            w.notice("Nothing selected has a parent", 4000)
             return
         self.done_word = f"Detached {self._names(kids)}" + (f" from frame {w.slider.value()} on" if from_here else "")
         w._graph_edit("detach_object", objects=kids, keep=keep, frame=float(w.slider.value()), from_here=from_here)
 
     def _names(self, keys: list[str]) -> str:
         return self._word(keys[0]) if len(keys) == 1 else f"{len(keys)} objects"
+
+    @staticmethod
+    def _needs_another(m: QMenu, word: str) -> None:
+        a = m.addAction(word)
+        a.setEnabled(False)
+        a.setToolTip("There is no other object yet: add one first")
 
     def fill_attach(self, m: QMenu) -> None:
         """Attach To: the active object when several are picked, else any other object, on a joint if it has them."""
@@ -252,7 +268,7 @@ class Picks:
             return
         to = many[-1:] if len(many) > 1 or lamp and many else self.targets(kids)
         if not to:
-            m.addAction("No Other Object").setEnabled(False)
+            self._needs_another(m, "Object")
             return
         frame = self.win.slider.value()
         ways = (("", {}, "They stay where they are now, and move with it"),
@@ -310,19 +326,23 @@ class Picks:
         any_, lines = to or self.targets(kids), self.curves(kids)
         lines = [k for k in to if k in lines] or lines
         m.setToolTipsVisible(True)
+        heads = {"copy_location": "Transform", "track_to": "Tracking", "floor": "Relationship"}
         for t, tip in CONSTRAINT_TIPS.items():
-            if t in ("lag", "spring"):
+            if t in heads:
+                m.addSection(heads[t])
+            if "target" not in CN.FIELDS[t]:
                 m.addAction(CN.LABELS[t], lambda t=t: self.constrain(kids, t)).setToolTip(tip)
+                continue
+            names = lines if t == "follow_path" else any_
+            if not names:  # nothing to aim at: one gray row, not a menu with nothing in it
+                gray = m.addAction(CN.LABELS[t])
+                gray.setEnabled(False)
+                gray.setToolTip("Needs a curve: Add > Curve" if t == "follow_path" else "Needs another object")
                 continue
             sub = m.addMenu(CN.LABELS[t])
             sub.setToolTipsVisible(True)
-            names = lines if t == "follow_path" else any_
             for k in names[:60]:
                 sub.addAction(self._word(k), lambda k=k, t=t: self.constrain(kids, t, k)).setToolTip(tip)
-            if not names:
-                sub.addAction("Add a Curve First (Add > Node > Curve > Primitives)" if t == "follow_path" else "No Other Object").setEnabled(False)
-            if t == "locked_track" or t == "follow_path":
-                m.addSeparator()
         m.addSeparator()
         joint = m.addMenu("Joint")
         joint.setToolTipsVisible(True)
@@ -332,7 +352,7 @@ class Picks:
             for moves, (word, tip) in JOINT_TIPS.items():
                 sub.addAction(word, lambda k=k, moves=moves: self.joint(kids, k, moves)).setToolTip(tip)
         if not any_:
-            joint.addAction("No Other Object").setEnabled(False)
+            self._needs_another(joint, "To Another Object")
         held = [k for k in kids if CN.rows(self.graph, k)]
         m.addSeparator()
         m.addAction("Clear Constraints", lambda: [self.win._graph_edit("remove_constraint", object=k) for k in held]).setEnabled(bool(held))
@@ -340,21 +360,27 @@ class Picks:
     def fill_detach(self, m: QMenu) -> None:
         m.clear()
         on = [k for k in self.meant() if AT.stages((self.graph.get("props") or {}).get(k))]
-        for word, how in (("Clear Parent", {"keep": False}), ("Clear and Keep Transformation", {}), (f"Clear Parent from Frame {self.win.slider.value()} On", {"from_here": True})):
-            m.addAction(word, lambda how=how: self.detach(keep=how.get("keep", True), from_here=how.get("from_here", False))).setEnabled(bool(on))
+        for word, how in (("Clear Parent", {"keep": False}), ("Clear and Keep Transformation", {})):
+            m.addAction(word, lambda how=how: self.detach(keep=how.get("keep", True), from_here=how.get("from_here", False)))
+            m.actions()[-1].setEnabled(bool(on))
+            m.actions()[-1].setToolTip("" if on else "It has no parent")
 
     def fill_parent(self, m: QMenu) -> None:
         """Object > Parent: what the picked objects can hang on, then the ways to let go."""
         self.fill_attach(m)
+        many = self.several()
+        m.addAction("To New Empty", self.win.parent_to_empty).setToolTip("Adds an empty in their middle that they move with" if many else "Select an object first")
+        m.actions()[-1].setEnabled(bool(many))
         off = QMenu(m)
         self.fill_detach(off)
         m.addSeparator()
         m.addActions(off.actions())
+        m.addAction(self.win.act_let_go)
 
     def fill_group(self, m: QMenu) -> None:
         m.clear()
         keys, g = self.several(), self.graph
-        m.addAction("New Group" + (f" of {self._names(keys)}" if keys else ""), self.new_group)
+        m.addAction("New Collection" + (f" of {self._names(keys)}" if keys else ""), self.new_group)
         mine = {n for k in keys for n in GR.of(g, k)}
         names = GR.names(g)
         if keys and names:
@@ -367,14 +393,14 @@ class Picks:
             for n in (n for n in names if n in mine):
                 sub.addAction(n, lambda n=n: self.win.send("ungroup_objects", objects=keys, name=n))
             sub.addSeparator()
-            sub.addAction("Every Group", lambda: self.win.send("ungroup_objects", objects=keys))
+            sub.addAction("Every Collection", lambda: self.win.send("ungroup_objects", objects=keys))
 
     def free_group(self) -> str:
         """A name no group has."""
-        have, i, name = set(GR.names(self.graph)), 1, "Group"
+        have, i, name = set(GR.names(self.graph)), 1, "Collection"
         while name in have:
             i += 1
-            name = f"Group {i}"
+            name = f"Collection {i}"
         return name
 
     def new_group(self) -> None:
@@ -405,13 +431,17 @@ class Picks:
             return None
         return keys
 
-    def _origin_rows(self, m: QMenu, rows, what: str, command: str, arg: str) -> None:
+    def names_of(self, keys: list[str]) -> str:
+        return self._names(keys)
+
+    def _origin_rows(self, m: QMenu, rows, what: str, command: str, arg: str, done: str) -> None:
         m.clear()
         m.setToolTipsVisible(True)
 
-        def run(value) -> None:
+        def run(word, value) -> None:
             keys = self._shapes_for(what)
             if keys is not None:
+                self.done_word = f"{done.format(word)}: {self._names(keys)}"
                 self.win._graph_edit(command, objects=keys, frame=float(self.win.slider.value()), **{arg: value})
 
         for row in rows:
@@ -419,19 +449,50 @@ class Picks:
                 m.addSeparator()
                 continue
             word, tip, value = row
-            m.addAction(word.replace("&", "&&"), lambda value=value: run(value)).setToolTip(tip)
+            m.addAction(word.replace("&", "&&"), lambda word=word, value=value: run(word, value)).setToolTip(tip)
+
+    def fill_modifiers(self, m: QMenu, key: str | None = None) -> None:
+        """Add Modifier, in Blender's two groups."""
+        from ..core.modifier_commands import DEFORM, GENERATE, MODIFIERS
+
+        m.clear()
+        m.setToolTipsVisible(True)
+        got = (key, True) if key else self.current()
+        shapes = {o["id"] for o in self.win.engine.list_objects()["objects"] if o["kind"] == "field"}
+        if got is None or got[0] not in shapes:
+            m.addAction("Select a Shape First").setEnabled(False)
+            return
+        for word, types in (("Generate", GENERATE), ("Deform", DEFORM)):
+            m.addSection(word)
+            for t in types:
+                if t == "mirror":  # Blender's order: Array, Bevel, Boolean, Mirror
+                    self._boolean_with(m, got[0], shapes)
+                m.addAction(MODIFIERS[t][0], lambda t=t: self.win._graph_edit("add_modifier", object=got[0], type=t)).setToolTip(MODIFIERS[t][2])
+
+    def _boolean_with(self, m: QMenu, key: str, shapes: set) -> None:
+        """Boolean, with each shape it can work with."""
+        sub = m.addMenu("Boolean")
+        sub.setToolTipsVisible(True)
+        others = [o["id"] for o in self.win.engine.list_objects()["objects"] if o["id"] in shapes and o["id"] != key and not o["inside"]]
+        for k in others[:60]:
+            sub.addAction(f"With {self._word(k)}", lambda k=k: self.win._graph_edit("combine_objects", object=key, other=k, how="cut")).setToolTip(
+                f"Cuts {self._word(k)} out; Operation in its settings joins or intersects instead")
+        if not others:
+            sub.setEnabled(False)
+            sub.menuAction().setToolTip("It takes two shapes: add another one")
 
     def fill_apply(self, m: QMenu) -> None:
         """Ctrl+A, in Blender's order."""
         self._origin_rows(m, (("Location", "Its origin goes to the world's origin", "location"),
                               ("Rotation", "Its rotation reads 0", "rotation"), ("Scale", "Its scale reads 1", "scale"), None,
                               ("All Transforms", "Location, rotation and scale", "all"),
-                              ("Rotation & Scale", "Its location stays", ["rotation", "scale"])), "apply", "apply_transforms", "what")
+                              ("Rotation & Scale", "Its location stays", ["rotation", "scale"])), "apply", "apply_transforms", "what", "Applied {}")
 
     def fill_origin(self, m: QMenu) -> None:
-        self._origin_rows(m, (("Origin to Geometry", "The middle of its box", "geometry"),
+        self._origin_rows(m, (("Geometry to Origin", "The shape's middle comes to its origin", "shape_to_origin"),
+                              ("Origin to Geometry", "The middle of its box", "geometry"),
                               ("Origin to Center of Mass (Volume)", "The middle of its volume", "mass"),
-                              ("Origin to World Origin", "0, 0, 0", "world")), "set the origin of", "set_origins", "to")
+                              ("Origin to World Origin", "0, 0, 0", "world")), "set the origin of", "set_origins", "to", "{}")
 
     def fill_snap(self, m: QMenu) -> None:
         """Shift+S: where the selection goes."""
@@ -447,12 +508,23 @@ class Picks:
             if to == "active" and len(keys) < 2:
                 self.win.notice("Select what should move first, then Shift+click the object it goes to", 6000)
                 return
+            if to == "grid":
+                at = [np.asarray(self.win.engine._origin_of(k, float(self.win.slider.value()))) / float(HV.SNAP_STEP) for k in keys]
+                if all(np.allclose(p, np.round(p), atol=1e-6) for p in at):
+                    self.win.notice(f"Already on the {HV.SNAP_STEP:g} m grid", 4000)
+                    return
+            self.done_word = f"Moved {self._names(keys[:-1] if to == 'active' else keys)} to " + {
+                "grid": "the grid", "world": "the world origin"}.get(to, self._word(keys[-1]))
             self.win._graph_edit("snap_objects", objects=keys, to=to, step=float(HV.SNAP_STEP), frame=float(self.win.slider.value()))
 
         for word, tip, to in (("Selection to Grid", f"Each origin on the nearest {HV.SNAP_STEP:g} m (Preferences > Editing > Snap Distance)", "grid"),
                               ("Selection to World Origin", "Each origin at 0, 0, 0", "world"),
                               ("Selection to Active", "Each origin where the last one picked has its own", "active")):
-            m.addAction(word, lambda to=to: run(to)).setToolTip(tip)
+            a = m.addAction(word, lambda to=to: run(to))
+            a.setToolTip(tip)
+            if to == "active" and len(self.several()) == 1:
+                a.setEnabled(False)
+                a.setToolTip("Select what should move first, then Shift+click the object it goes to")
 
     def popup(self, fill) -> None:
         """One of the menus above, at the mouse."""

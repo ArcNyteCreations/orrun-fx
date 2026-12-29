@@ -121,7 +121,7 @@ def hatch(w) -> dict:
     inputs.append("Rig")
     w.stage.mode_actions["rig"].trigger()
     wait(w)
-    assert rm.active and rm.pose_node, rm.describe()
+    assert rm.active and rm.pose_node is None, rm.describe()  # opening Rig mode changes nothing in the scene
     rm.refresh()
     lid_at = screen(rm, [0.4, 0.0, 0.08])
     click(vp, lid_at, "click lid")

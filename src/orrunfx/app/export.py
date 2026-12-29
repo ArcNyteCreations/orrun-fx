@@ -5,6 +5,7 @@ its tooltip, so a first-timer knows what to do first."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from PySide6.QtWidgets import QFileDialog, QMenu
@@ -56,7 +57,7 @@ def play_range(w) -> tuple[int, int]:
 
 
 def fibre_node(w) -> str | None:
-    """The selected node when it outputs fibres (Groom Hair, Fiber Solver...), else None."""
+    """The selected node when it outputs fibres (Groom Hair, Hair Dynamics...), else None."""
     from ..core.nodegraph import GraphError, node_type
 
     name = getattr(w, "selected_node", None)
@@ -126,6 +127,9 @@ def export(w, kind: str, path: str | None = None) -> bool:
         return False
     filt, default, command = KINDS[kind]
     if not path:
+        if kind == "textured" and (thing := w.ops.current()) is not None:  # named after what goes out
+            name = re.sub(r"[^\w .-]", "", w.ops.label(thing[0])).strip(" .-")
+            default = (name or "object") + Path(default).suffix
         start = str(Path(w.scene_path).with_name(default)) if getattr(w, "scene_path", None) else \
             str(w._folder("paths.renders") / default)
         if not filt:  # a sequence goes to a folder

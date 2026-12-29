@@ -11,7 +11,7 @@ with every Blender setting for this beside ours.
 | A run in the list | Shift+click |
 | What a box touches | B, then drag; or drag with the Select tool. Shift adds, Ctrl takes away |
 | Everything, nothing | A, Alt+A |
-| The rest instead | Select > Invert Selection |
+| The rest instead | Select > Invert |
 | Children, parent, siblings, same group, same kind | Shift+G |
 
 The object picked last is the active one: the sidebar shows its settings, and the others are attached to it. Move, rotate, scale, duplicate,
@@ -22,7 +22,7 @@ Bounding Box Center (their shared middle), Individual Origins (each one's own mi
 
 Pick what should follow, Shift+click what it should follow, and press Ctrl+P. With one object picked, Ctrl+P lists everything it can be attached
 to. A character offers its joints (hands, head and the rest). The object stays where it is and moves along from then on. "From Frame N On" is for
-picking something up in the middle of a shot, and Alt+P, "Clear Parent from Frame N On", for putting it down.
+picking something up in the middle of a shot, and Object > Parent > "Clear Parent from This Frame" for putting it down.
 
 - The sidebar's Relations has the same settings: what it is on, which joint or points of a mesh, and whether it takes the location, the rotation and the scale.
 - Shapes, empties, cameras, lamps, forces, smoke sources and keyed boxes can be attached. A rigid box, cloth, a liquid or a character cannot:

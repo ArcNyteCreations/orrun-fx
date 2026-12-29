@@ -88,6 +88,7 @@ SYNONYMS = {
     **dict.fromkeys(("flame", "burn", "candle"), ("fire", "candle", "torch")),
     **dict.fromkeys(("camera", "zoom"), ("view", "frame")),
     **dict.fromkeys(("keyframe", "keys", "pose"), ("animate", "marker")),
+    **dict.fromkeys(("cache", "record"), ("bake",)),
 }
 _STOP = {"a", "an", "the", "to", "of", "for", "and", "my", "on", "in", "with"}
 

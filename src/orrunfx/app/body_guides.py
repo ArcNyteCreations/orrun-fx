@@ -3,9 +3,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QComboBox, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QLineEdit, QMenu, QSpinBox, QVBoxLayout
+from PySide6.QtWidgets import QComboBox, QDialogButtonBox, QFormLayout, QLineEdit, QMenu, QVBoxLayout
 
 from .stage.dialogs import StageDialog, dress
+from .widgets import RealSpinBox, WholeSpinBox
 
 
 def joint_words(joint: str) -> str:
@@ -29,12 +30,12 @@ class GuideDialog(StageDialog):
             for j in joints:
                 box.addItem(joint_words(j), j)
             box.setCurrentIndex(max(0, box.findData(first)))
-        self.radius, self.front = QDoubleSpinBox(), QDoubleSpinBox()
+        self.radius, self.front = RealSpinBox(), RealSpinBox()
         for s, value in ((self.radius, 6.0), (self.front, 6.0)):
             s.setRange(0.5, 200.0)
             s.setSuffix(" cm")
             s.setValue(value)
-        self.points = QSpinBox()
+        self.points = WholeSpinBox()
         self.points.setRange(2, 12)
         self.points.setValue(4)
         for text, w, tip in (("Name", self.name, "What its places are called"), ("From", self.start, "The joint the guide starts at"),

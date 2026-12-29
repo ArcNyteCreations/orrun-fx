@@ -10,9 +10,9 @@ from __future__ import annotations
 import re
 from html import escape
 
-from PySide6.QtCore import QEvent, QPoint, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetrics, QPainter, QPen, QPolygonF, QRegion
-from PySide6.QtWidgets import QFrame, QLabel, QToolButton, QWidget
+from PySide6.QtCore import QEvent, QObject, QPoint, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QCursor, QFont, QFontMetrics, QPainter, QPen, QPolygonF, QRegion
+from PySide6.QtWidgets import QApplication, QFrame, QLabel, QMenu, QToolButton, QWidget
 
 from shiboken6 import isValid
 
@@ -163,6 +163,50 @@ class NameTag(QLabel):
         self.show()
 
 
+class MenuSlide(QObject):
+    """Menu words side by side: with one open, sliding onto the next opens that one, as in a menu bar."""
+
+    def __init__(self, parent, buttons):
+        super().__init__(parent)
+        self.buttons = buttons  # () -> the words now shown
+        self._next = None
+
+    def follow(self, menu: QMenu) -> None:
+        """Watch the mouse while ``menu`` is open (only then: every event of the app passes a filter)."""
+        menu.aboutToShow.connect(lambda: QApplication.instance().installEventFilter(self))
+        menu.aboutToHide.connect(lambda: QApplication.instance().removeEventFilter(self))
+        menu.aboutToHide.connect(lambda: QTimer.singleShot(0, self, self._unlit))
+
+    def eventFilter(self, obj, e) -> bool:  # noqa: N802 - Qt's name
+        if e.type() != QEvent.Type.MouseMove or not isinstance(obj, QMenu) or self._next is not None:
+            return False
+        row = [b for b in self.buttons() if b.menu() is not None and b.isVisible()]
+        here = next((b for b in row if b.menu().isVisible()), None)
+        if here is None:
+            return False
+        at = e.globalPosition().toPoint()
+        to = next((b for b in row if b is not here and b.isEnabled() and b.rect().contains(b.mapFromGlobal(at))), None)
+        if to is None:
+            return False
+        self._next = to
+        here.menu().close()  # its button's showMenu returns first: the next one opens after it
+        QTimer.singleShot(0, self, self._open)
+        return True
+
+    def _unlit(self) -> None:
+        """A word whose menu was closed for the next one never hears the mouse leave it."""
+        for b in self.buttons():
+            if b.menu() is not None and not b.menu().isVisible():
+                b.setDown(False)
+                b.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, b.rect().contains(b.mapFromGlobal(QCursor.pos())))
+                b.update()
+
+    def _open(self) -> None:
+        to, self._next = self._next, None
+        if to is not None and to.isVisible():
+            to.showMenu()
+
+
 class StageButton(QToolButton):
     """A crisp button that acts on press, not release (design system, "Button"). kind "slab" is the raised
     button of the main L; "flat" is the in-view control (tool shelf, drawers, panels). An icon-only button
@@ -297,7 +341,13 @@ class StageButton(QToolButton):
                 NameTag.drop(self)
         return super().event(e)
 
+    _lit: StageButton | None = None  # the button the mouse entered last
+
     def enterEvent(self, e) -> None:
+        was, StageButton._lit = StageButton._lit, self
+        if was is not None and was is not self and isValid(was):  # a menu or a window over it kept the mouse's leaving from it
+            was.setAttribute(Qt.WidgetAttribute.WA_UnderMouse, False)
+            was.update()
         self.update()
         if self.tagged():
             NameTag.show_for(self)

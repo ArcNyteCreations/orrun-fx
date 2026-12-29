@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Flat bevels: every edge at once (Field Filter chamfer, chamfer_inside) and a box's or cylinder's own edges, against
+"""Flat bevels: every edge at once (Fillet Edges chamfer, chamfer_inside) and a box's or cylinder's own edges, against
 their closed forms (docs/plans/live-cutter.md, gates 1 to 4)."""
 
 import numpy as np

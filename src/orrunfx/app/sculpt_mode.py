@@ -514,7 +514,7 @@ class SculptMode(QObject):
     def check_health(self) -> None:
         """Read the active layer's field health for the box."""
         if not self.layer:
-            self.win.notice("Sculpt a stroke first: health is about a layer's strokes", 4000)
+            self.win.notice("Sculpt a stroke first: this checks the distances round a layer's strokes", 4000)
             return
         try:
             self.health = {**self.engine.sculpt_health(self.layer, 4000), "layer": self.layer}
@@ -526,8 +526,8 @@ class SculptMode(QObject):
     def health_word(self) -> str:
         h = self.health
         if not h or h.get("layer") != self.layer:
-            return "Check Health"
-        return f"Health: {'Good' if h['healthy'] else 'Stretched'} ({h['within'] * 100:.0f}%)"
+            return "Check Distances"
+        return f"Distances: {'True' if h['healthy'] else 'Stretched'} ({h['within'] * 100:.0f}%)"
 
     # -- gestures, masks and parts ----------------------------------------------------------------------------
     def load_marks(self) -> None:

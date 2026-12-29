@@ -2,7 +2,7 @@
 """F6 clean quads from fields (docs/FIELD_MODELING.md "F6 Clean topology"): the remesher's pieces each do their
 one job (creases from the store's planes, the smoothest cross field, triangle pairing, subdivision, UVs, the
 sweep against its numpy reference), small parts meet the gate's lines, the full gate set meets them at
-gate size (slow), and the Field Quad Remesh node hands the result on as geometry."""
+gate size (slow), and the Quad Remesh node hands the result on as geometry."""
 
 import time
 

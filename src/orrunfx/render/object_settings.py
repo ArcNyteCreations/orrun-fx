@@ -89,11 +89,22 @@ def both(a, c):
 def apply(b) -> None:
     """Puts the objects' settings on what was built (``b``: orrun._Builder). An object with settings gets materials of its own, so
     another one with the same material keeps its look."""
-    known = props(b.shot.scene)
+    from ..core import scene_objects as SO
+
+    known, graph = props(b.shot.scene), getattr(b.shot.scene, "graph", None) or {}
+    nodes = graph.get("nodes") or {}
+
+    def whose(name: str) -> str:
+        """The object with settings that drew ``name``; a shape is drawn by the name of the step that is shown."""
+        who = owner(name, known)
+        if who not in known and (step := owner(name, nodes)) in nodes:
+            who = SO.of_node(graph, step) or who
+        return who
+
     vis = {n: s for n, p in known.items() if (s := seen(b, p)) is not None}
     own: dict[tuple, int] = {}
     for item in (*b.sc.meshes, *b.sc.fields):
-        who = owner(item.name, known)
+        who = whose(item.name)
         if item.material in b.looks:
             b.owners[item.material] = who if who in known else item.name.split(".")[0]
         if who not in vis:

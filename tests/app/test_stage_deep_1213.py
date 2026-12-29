@@ -240,10 +240,10 @@ def test_search_takes_plain_words(stage):
     assert [e.title for e in rank("undo", stage.palette_entries())][0] == "Undo"  # exact words still lead
 
 
-def test_a_verb_says_which_drawers_it_closed(stage, monkeypatch):
+def test_a_workspace_changes_without_a_message(stage, monkeypatch):
     w = stage
     said = []
     w._stage_verb("Animate")
     monkeypatch.setattr(w, "notice", lambda t, ms=0: said.append(t))
     w._stage_verb("Simulate")
-    assert said and said[-1].startswith("Simulate:") and "Timeline closed" in said[-1]
+    assert not [t for t in said if "closed" in t or "opened" in t]  # as Blender: the tabs show it

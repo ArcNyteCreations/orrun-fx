@@ -39,21 +39,24 @@ from .paint import colour
 # a mode with settings is on (Edit, Sculpt, Paint, Rig, Curve, Retopo).
 TABS = {
     "Tool": ("tool_settings", "Tool: the active mode's tool and its settings"),
-    "Render": ("render_still", "Render: size, samples, light paths, color and output"),
+    "Render": ("render_still", "Render: samples, light paths, motion blur and color"),
+    "Output": ("output", "Output: size, frame range, file and format"),
     "Cameras": ("view_camera", "Cameras: the shot's cameras, lenses, rigs and takes"),
     "Scene": ("scene_data", "Scene: units, gravity, frame rate, solvers"),
-    "Lighting": ("light_sun", "Lighting: presets, lamps, sky and exposure"),
+    "World": ("world", "World: the sky, HDRI or color round the scene, the night, fog and the backdrop"),
+    "Lighting": ("light_sun", "Lighting: presets, lights and exposure"),
     "Lens": ("object_data", "Object: everything about the selected object"),
     "Person": ("person", "Person: make someone, dress them, and tell them what to do"),
     "Pose": ("pose_hlt", "Pose: turn the character's joints, hands and feet, by map, slider or number"),
     "Muscles": ("outliner_ob_armature", "Muscles: the character's muscles, bones, fat and skin"),
     "Terrain": ("terrain", "Terrain: pick a landform, shape and paint it, and set how finely it is built"),
-    "Agent": ("info", "Agent: what agents did on this scene"),
+    "Agent": ("info", "Agent Activity: what agents did on this scene"),
 }
 # what each tab is about, in colour (mockup v4; Blender tints its tabs the same way)
-TINTS = {"Lighting": "tint.lamp", "Scene": "tint.scene", "Lens": "tint.shape", "Person": "tint.data", "Muscles": "tint.data", "Pose": "tint.data", "Terrain": "tint.data",
-         "TRANSFORM": "tint.shape", "VISIBILITY": "tint.sim", "DISPLAY": "tint.sim", "PHYSICS": "tint.sim", "NODES": "tint.data"}
+TINTS = {"Lighting": "tint.lamp", "World": "tint.scene", "Scene": "tint.scene", "Lens": "tint.shape", "Person": "tint.data", "Muscles": "tint.data", "Pose": "tint.data", "Terrain": "tint.data",
+         "TRANSFORM": "tint.shape", "VISIBILITY": "tint.sim", "DISPLAY": "tint.sim", "PHYSICS": "tint.sim", "MODIFIERS": "tint.shape", "CONSTRAINTS": "tint.shape", "MATERIAL": "tint.scene", "NODES": "tint.data"}
 TITLES = {"Lens": "Object", "Agent": "Agent Activity"}  # a page's title where its name is not the word
+ONLY_WITH = ("Person", "Pose", "Muscles", "Terrain")  # pages about one kind of thing: a tab only when the scene has one
 SPLIT = 0.30  # the object list's usual share of the sidebar's height
 LIST_MIN, PROPS_MIN = 96, 160  # px each part keeps when the grip is dragged
 
@@ -192,6 +195,7 @@ class Sidebar(QWidget):
         self.setObjectName("stageSidebar")
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.on_page: Callable[[str], None] | None = None
+        self.on_top: Callable[[], None] | None = None  # another page or tab was picked: it starts at its top
         self._laying = False
         self.page = "Lens"
         self.tray_tabs: dict[str, StageButton] = {}
@@ -287,22 +291,30 @@ class Sidebar(QWidget):
         self.pages["Tool"].title.hide()  # the mode's box says what it is
         self.tabs["Tool"].setVisible(False)
         self.trays: Any = None
+        self.tray_state: dict = {}  # which tab the picked object opens on (its trays' own, kept while another page is open)
+        self.there = dict.fromkeys(ONLY_WITH, False)
         self.show_page("Lens")
 
-    def set_trays(self, trays) -> None:
-        """The selected object's groups of settings as tabs of the one column (None: nothing with groups is picked)."""
+    def set_trays(self, trays, keep: bool = False) -> None:
+        """The selected object's groups of settings as tabs of the one column (None: nothing with groups is picked; ``keep``: the
+        same object is still picked and another page is open, so its tabs stay where they are, as in Blender)."""
         self.trays = trays
+        if trays is None and keep:
+            self.sync_trays()
+            return
+        if trays is not None:
+            self.tray_state = trays.state
         keys = [k for k in trays.tabs if k != "DATA"] if trays is not None else []
         for k in keys:
             if k not in self.tray_tabs:
                 src = trays.tabs[k]
-                from ..lens_trays import TRAY_ICONS
+                from ..object_tabs import WORDS
 
                 b = StageButton("", f"{src.toolTip()} settings of the selected object", checkable=True, kind="slab")
                 b.setObjectName(f"sideTray_{k}")
                 b.setAccessibleName(src.toolTip())
                 tint = TINTS.get(k, "text")
-                b.setIcon(icon(TRAY_ICONS.get(k, "properties"), tint, tint, size=18))
+                b.setIcon(icon(WORDS[k][0], tint, tint, size=18))
                 b.setProperty("tag", "left")
                 b.setIconSize(QSize(18, 18))
                 b.setProperty("quiet", True)
@@ -318,9 +330,11 @@ class Sidebar(QWidget):
 
     def _pick_tray(self, key: str) -> None:
         if self.page != "Lens":
-            self._pick("Lens")
+            self._pick("Lens", key)
         if self.trays is not None:
             self.trays.show_tray(key)
+        if self.on_top is not None:
+            self.on_top()
 
     def sync_trays(self) -> None:
         """Light the tab of what shows, and dim the ones the settings filter found nothing in."""
@@ -328,15 +342,19 @@ class Sidebar(QWidget):
             for k, b in self.tray_tabs.items():
                 b.setEnabled(k in self.trays.tabs and self.trays.tabs[k].isEnabled())
         if self.page == "Lens":
-            now = self.trays.state.get("tray", "DATA") if self.trays is not None else "DATA"
+            now = (getattr(self.trays, "shown", None) or self.trays.state.get("tray", "DATA")) if self.trays is not None else "DATA"
             (self.tray_tabs.get(now) or self.tabs["Lens"]).setChecked(True)
 
-    def _pick(self, name: str) -> None:
-        if name == "Lens" and self.page == "Lens" and self.trays is not None:
-            self.trays.show_tray("DATA")
+    def _pick(self, name: str, tray: str = "DATA") -> None:
+        if name == "Lens":  # its icon is the Object tab, whichever tab was open last
+            self.tray_state["tray"] = tray
+            if self.trays is not None:
+                self.trays.show_tray(tray)
         self.show_page(name)
         if self.on_page is not None:
             self.on_page(name)
+        if self.on_top is not None:
+            self.on_top()
 
     def set_objects(self, find: QWidget, tree: QWidget, *buttons: QWidget) -> None:
         self._find_row.addWidget(find, 1)
@@ -346,11 +364,21 @@ class Sidebar(QWidget):
         find.show()
         tree.show()
 
+    def set_there(self, **there: bool) -> None:
+        """What the scene holds: the character and terrain pages have a tab once there is one, or while they are open."""
+        self.there.update({k: v for k, v in there.items() if k in self.there})
+        self._show_tabs()
+
+    def _show_tabs(self) -> None:
+        for k, on in self.there.items():
+            self.tabs[k].setVisible(k in self.pages and (on or self.page == k))
+
     def show_page(self, name: str) -> None:
         """Light a tab and show its page. "Scene" is the Lens page's other half (one panel builds both)."""
         if name not in self.tabs:
             return
         self.page = name
+        self._show_tabs()
         self.tabs[name].setChecked(True)
         self.sync_trays()
         self.pages["Lens"].title.setVisible(name == "Scene" or self.trays is None)  # an object's page starts with its name

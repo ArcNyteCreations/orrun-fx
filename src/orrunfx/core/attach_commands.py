@@ -199,6 +199,8 @@ class AttachCommands:
             raise CommandError(f"{self._name(on)} is a field shape, which has no points; leave part out to attach to the whole of it")
         ids = AT.point_numbers(part)
         n = len(self.geometry(node).P)
+        if not n:
+            raise CommandError(f"{self._name(on)} has no points to attach to; leave part out to attach to the whole of it")
         if not ids or max(ids) >= n:
             raise CommandError(f"part is 1 or 3 different points of {self._name(on)}, numbers 0 to {n - 1}")
         return "VERTEX"

@@ -25,7 +25,7 @@ Every control is a command, one undo step, the same thing an agent sends.
 
 | Piece | Where |
 |---|---|
-| Field Paint node (`field_paint`): the stack as JSON (fill, paint and folder layers), cooked on every upstream change; `detail` param | `core/paint_nodes.py`, `paint/node.py` |
+| Paint Surface node (`field_paint`): the stack as JSON (fill, paint and folder layers), cooked on every upstream change; `detail` param | `core/paint_nodes.py`, `paint/node.py` |
 | Samples: texel positions and normals on the zero set, bakes (curvature, AO, cavity, thickness); tiles relaid at 16 or 32 texels for detail | `paint/surface.py`, `paint.slang` `ps_surface`, `ps_bakes` |
 | Stack on the GPU (layers, folders, masks, fills, blends; 19 channel floats), matching a numpy reference | `paint/stack.py`, `paint.slang` `ps_stack` |
 | Strokes: recorded dabs rasterised per texel each cook (tips, mirror, eraser) | `paint/strokes.py`, `paint.slang` `ps_dabs` |

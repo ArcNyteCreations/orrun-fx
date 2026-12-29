@@ -125,7 +125,7 @@ def _portal(at, size) -> Recipe:
     r.add("frame", "curve_tube", {"radius": 0.28 * size, "sides": 32}, "door", "edge")
     r.add("frame_lens", "energy_surface", {"brightness": 0.0, "rim": 0.0, "lens": 16.0, "scale": 0.2 * size, "change": 1.0}, "frame")
     r.show("door", "edge_glow", "sparks_glow", "frame_lens")
-    r.sliders = [("door.position", "Position"), ("door.direction", "Faces"), ("door.size", "Size"), ("door.to_position", "Shows position"),
+    r.sliders = [("door.position", "Location"), ("door.direction", "Faces"), ("door.size", "Size"), ("door.to_position", "Shows position"),
                  ("door.to_direction", "Shows direction"), ("edge_glow.colour", "Edge color"), ("edge_glow.strength", "Edge brightness"),
                  ("edge_wobble.strength", "Edge wobble"), ("frame_lens.lens", "Frame bends light"), ("frame_lens.distortion", "Frame shimmer"),
                  ("sparks_source.rate", "Sparks a second")]
@@ -180,7 +180,7 @@ def _spell(at, size) -> Recipe:
     r.add("motes_glow", "glow_look", {"strength": 18.0, "radius": 0.0, "end_colour": (0.1, 0.3, 1.0)}, "motes_streaks",
           **same("marks_glow", "colour"))
     r.show("marks_glow", "motes_glow")
-    r.sliders = [("circle.position", "Position"), ("circle.radius", "Size"), ("marks_glow.colour", "Color"),
+    r.sliders = [("circle.position", "Location"), ("circle.radius", "Size"), ("marks_glow.colour", "Color"),
                  ("marks_glow.strength", "Circle brightness"), ("motes_glow.strength", "Sparks brightness"), ("motes_glow.end_colour", "End color"),
                  ("motes_source.rate", "Sparks a second"), ("motes_air.strength", "Wildness")]
     return r
@@ -191,7 +191,7 @@ def _black_hole(at, size) -> Recipe:
     r.add("hole", "black_hole", {"position": tuple(at + [0, 0, 3.0 * size]), "radius": 0.4 * size})
     r.add("stars", "star_sky")
     r.show("hole", "stars")
-    r.sliders = [("hole.position", "Position"), ("hole.radius", "Size"), ("hole.axis", "Disk axis"), ("hole.brightness", "Brightness"),
+    r.sliders = [("hole.position", "Location"), ("hole.radius", "Size"), ("hole.axis", "Disk axis"), ("hole.brightness", "Brightness"),
                  ("hole.temperature", "Temperature"), ("hole.outer", "Disk size"), ("hole.streaks", "Streaks"), ("hole.speed", "Spin speed"),
                  ("hole.shift", "Motion shift"), ("stars.density", "Stars")]
     return r
@@ -263,7 +263,7 @@ EFFECTS = {
     "black_hole": Effect("Black hole", "Bends the light of everything round it, with a glowing disk and stars", _black_hole),
     "force_field": Effect("Energy shield", "A see-through shield with a pattern that ripples where it is hit", _force_field),
     "portal": Effect("Portal", "A round opening that shows another place, with a burning edge you can change or remove", _portal),
-    "flock": Effect("Flock", "Many small things that fly as one along a path: put a bird, a fish or a spark in place of the darts", _flock),
+    "flock": Effect("Boids", "Many small things that fly as one along a path: put a bird, a fish or a spark in place of the darts", _flock),
     "beam": Effect("Energy beam", "A glowing beam with arcs round it and sparks where it lands", _beam),
     "lightning": Effect("Lightning", "Branching bolts that strike again and again", _lightning),
     "shockwave": Effect("Shockwave", "A blast that spreads, bends the view and throws sparks", _shockwave),

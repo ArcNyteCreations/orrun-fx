@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, cast
 import numpy as np
 from PySide6.QtCore import QEasingCurve, QEvent, QLineF, QObject, QPointF, QRectF, Qt, QVariantAnimation
 from PySide6.QtGui import QBrush, QColor, QImage, QLinearGradient, QMouseEvent, QPainter, QPen, QPolygonF
-from PySide6.QtWidgets import QWidget
+from PySide6.QtWidgets import QApplication, QWidget
 
 from . import character_view as CV
 from ..core.character_view import shown_triangles
@@ -33,6 +33,7 @@ from . import view_modes as VM
 from .stage.selection import sel_colour
 from .theme import TOKENS
 from .view_panes import HEAD, ViewPanes
+from .widgets import EditorFocus
 
 # Unit cube corners and faces (outward normals), for drawing boxes.
 _CORNERS = np.array([[x, y, z] for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)], dtype=np.float64)
@@ -53,6 +54,7 @@ PAN_STEP = 0.0015  # camera distances per pixel at pan speed 1
 ZOOM_STEP = 0.9  # distance factor per wheel notch at zoom speed 1
 NAV = {"orbit": 1.0, "pan": 1.0, "zoom": 1.0, "invert_zoom": False, "zoom_to_mouse": True, "auto_depth": True, "alt_orbit": True,
        "orbit_selection": False, "auto_perspective": True, "zoom_axis": "vertical"}
+EDITOR_KEYS = {Qt.Key.Key_T, Qt.Key.Key_R, Qt.Key.Key_S, Qt.Key.Key_F, Qt.Key.Key_H, Qt.Key.Key_X, Qt.Key.Key_D, Qt.Key.Key_A}  # the view's, not for the editors laid over it
 DRAG_START = 5  # px the mouse moves with a button held before it is a drag (Preferences > Editing > Drag Threshold)
 HANDLE_FINE = 0.1  # with Shift held, a handle drag follows a tenth of the mouse movement
 
@@ -376,7 +378,7 @@ class ViewportControls(ViewPanes):
         self.show_grid = True
         self.show_tank = True
         self.show_particles = True
-        self.show_bodies = True
+        self.show_outline = True  # round what is picked
         # the Flesh panel's layers, per character: {"skin": shown?, "muscles" | "bones": (points, triangles)}
         self.flesh_layers: dict[str, dict] = {}
         self.on_flesh = None  # (origin, direction) -> bool: the Flesh panel took a click on what lies under the skin
@@ -664,7 +666,8 @@ class ViewportControls(ViewPanes):
         return left + 0.5 * (w - fw), top + 0.5 * (h - fw / ratio), fw, fw / ratio
 
     def view_aim(self, ratio: float) -> dict:
-        """{eye, target, fov (degrees)} of a camera that sees what a render of the free view takes: turned to its middle."""
+        """{eye, target, fov (degrees)} of a camera that sees what a render of the free view takes. The view's middle is not the
+        window's (panels cover part of it): the camera stands aside for that, and looks the same way, so a front view stays one."""
         cam = (self.free_camera if self.looking_through() else self.camera).lens_view()
         _x, _y, W, H = self.view_rect()
         x, y, w, h = self.view_picture(ratio)
@@ -672,7 +675,9 @@ class ViewportControls(ViewPanes):
         fwd = cam.basis()[0]
         far = float(np.dot(np.asarray(cam.target, float) - eye, fwd)) / max(1e-3, float(np.dot(d, fwd)))
         fov = 2.0 * math.atan(h / H * math.tan(0.5 * cam.fov))
-        return {"eye": [round(float(v), 5) for v in eye], "target": [round(float(v), 5) for v in eye + far * d], "fov": round(math.degrees(fov), 3)}
+        aim = eye + far * d
+        eye = aim - far * float(np.dot(d, fwd)) * fwd
+        return {"eye": [round(float(v), 5) for v in eye], "target": [round(float(v), 5) for v in aim], "fov": round(math.degrees(fov), 3)}
 
     # -- views: one, or two side by side in Compare ------------------------------------------
     def panes(self) -> list[tuple]:
@@ -1955,6 +1960,14 @@ class ViewportControls(ViewPanes):
         text = e.text().upper()
         return bool(text) and len(text) == 1 and bool(self.on_cloth_key(text))
 
+    def other_editors_key(self, e) -> bool:
+        """A key that another editor has the focus for and no use of (T over the Dope Sheet): not the view's."""
+        f = QApplication.focusWidget()
+        if f is None or f is self or e.key() not in EDITOR_KEYS or not any(isinstance(c, EditorFocus) for c in f.children()):
+            return False
+        e.ignore()
+        return True
+
     def groom_key(self, e) -> bool:
         """The Groom tool's keys (app/keymap.py, viewport.groom): F radius, Shift+F strength, Esc cancels."""
         if self.tool != "groom":
@@ -2064,6 +2077,10 @@ class ViewportControls(ViewPanes):
             b = ClothV.bounds({k: v for k, v in self.cloth().items() if k == name})
         if b is None:
             b = self.shape_bounds(name)
+        if b is None and self.shape_node(name) is None:  # rigid bodies and grains: where the simulation has them
+            got = MK.surface(self.scene, self.snapshot, name)
+            pts = got[0] if got is not None else MK.loose(self.scene, self.snapshot, name)
+            b = (pts.min(0), pts.max(0)) if pts is not None and len(pts) else None
         if b is None:
             return None
         lo, hi = np.asarray(b[0], float), np.asarray(b[1], float)
@@ -2537,9 +2554,7 @@ class Viewport(ViewportControls, QWidget):
             gp, gz = self.camera.project(snap.gas_points, w, h)
             for i in range(0, len(gp), stride):
                 items.append((gz[i], 4, (gp[i], gz[i], snap.gas_density[i], snap.gas_heat[i], i)))
-        if not self.show_bodies:
-            pass
-        elif snap is not None and snap.bodies is not None and self.scene is not None:
+        if snap is not None and snap.bodies is not None and self.scene is not None:
             for i, b in enumerate(self.scene.rigid_boxes):
                 if i < len(snap.bodies) and b.name not in self.undrawn:
                     xf = snap.bodies[i].copy()
@@ -2738,6 +2753,8 @@ class Viewport(ViewportControls, QWidget):
         if e.key() == Qt.Key_Escape and self.cancel_handle_drag():
             return
         if self.groom_key(e) or self.cloth_key(e):
+            return
+        if self.other_editors_key(e):
             return
         if self.on_view_key is not None and self.on_view_key(e):
             return

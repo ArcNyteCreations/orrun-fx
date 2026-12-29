@@ -89,7 +89,7 @@ def test_long_node_titles_stay_inside_the_header(app):
     from orrunfx.render import node_look as L
 
     r, title = it.title_layout()
-    fm = QFontMetrics(L.font(L.NODE_TOKENS, L.SIZES["title"], bold=True))
+    fm = QFontMetrics(L.font(L.NODE_TOKENS, L.header(it.node, it.status, it.lay, L.NODE_TOKENS).title_size, bold=True))  # a long one is drawn smaller
     assert title.endswith("…") and r.right() <= min(f.left() for f in it.lay.flags.values())
     assert fm.horizontalAdvance(title) <= r.width() + 1
     assert FLAG_W >= 14 and set(FLAG_LETTER.values()) == {"B", "T", "D"} and NODE_W >= 2 * FLAG_W

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Edit mode's sidebar panel: the selection, its live readouts, the op it made and the Field Edit op list.
+"""Edit mode's sidebar panel: the selection, its live readouts, the op it made and the Edit Shape op list.
 
 It sits on the sidebar's Tool page while Edit mode is on: the title says
 what is selected ("3 faces of hull"), the readouts under it are live values (wall thickness, inside-corner stress,
@@ -13,9 +13,10 @@ the shape is its box or cylinder again, and the ops that needed the cage wait (b
 
 from __future__ import annotations
 
+import numpy as np
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QCursor
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QGridLayout, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
 
 from .. import lengths
 from ..core.params import ParamSpec
@@ -23,12 +24,15 @@ from ..fields import features as F
 from .stage.components import PanelFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
 from .theme import TOKENS
+from .widgets import PropPanel
 
 GLYPH = {"ok": "✓", "moved": "↷", "red": "✕", "blocked": "⊘", "off": "–", "rolled back": "↶"}
 STATE_COLOUR = {"ok": "text.dim", "moved": "state.warning", "red": "state.error", "blocked": "state.error",
                 "off": "text.faint", "rolled back": "text.faint"}  # fmt: skip
+SAID = {"ok": "OK", "moved": "moved", "red": "needs a fix", "blocked": "waits for the edit before it", "off": "off",
+        "rolled back": "rolled back"}  # fmt: skip
 OP_WORDS = {"move": "Move", "rotate": "Rotate", "scale": "Scale", "extrude": "Extrude", "inset": "Inset",
-            "bevel": "Bevel", "loopcut": "Loop Cut", "rip": "Rip", "fill": "Grid Fill", "delete": "Delete",
+            "bevel": "Bevel", "loopcut": "Loop Cut", "rip": "Rip", "fill": "Fill Hole", "delete": "Delete",
             "cage": "Cage", "knife": "Knife", "bridge": "Bridge", "slide": "Edge Slide", "merge": "Merge",
             "dissolve": "Dissolve", "spin": "Spin", "crease": "Crease"}  # fmt: skip
 # the value each op's scrub field shows: (label, unit, factor from the stored value, spec)
@@ -42,7 +46,9 @@ VALUE = {
     "spin": ("Angle", "°", 1.0, ParamSpec("Angle", "°", -359.0, 359.0, -180, 180, 1.0, 1)),
     "crease": ("Weight", "", 1.0, ParamSpec("Weight", "", 0.0, 1.0, 0.0, 1.0, 0.05, 2)),
 }
-MAX_ROWS = 8  # the op list shows the last rows; the Graph's Field Edit node holds all of them
+PROFILE_WORDS = {"round": "Round", "chamfer": "Flat", "smooth": "Smooth", "curve": "Curve"}
+SEGMENTS = ParamSpec("Segments", "", 0, 64, 0, 12, 1, 0, integer=True, zero="Smooth")
+MAX_ROWS = 8  # the op list shows the last rows; the Graph's Edit Shape node holds all of them
 
 
 def _rgb(key: str) -> str:
@@ -68,79 +74,93 @@ class EditPanel(PanelFrame):
         rim = int(TOKENS["space.2"])
         lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
         lay.setSpacing(int(TOKENS["space.1"]))
-        head = QHBoxLayout()
-        head.setSpacing(int(TOKENS["space.1"]))
-        self.title = QLabel("")
-        self.title.setObjectName("editBoxTitle")
-        self.title.setFont(ui_font("size.md", bold=True))
-        self.title.setWordWrap(True)
-        self.kind = QLabel("Edit")
-        self.kind.setObjectName("editBoxKind")
-        self.kind.setFont(ui_font("size.xs"))
-        head.addWidget(self.title, 1)
-        head.addWidget(self.kind)
-        lay.addLayout(head)
+        self.sel_box = PropPanel("Nothing selected", keep="editSelection")
         self.readouts = QLabel("")  # live values: cyan (signal), mono
         self.readouts.setObjectName("editModeReadouts")
         self.readouts.setFont(ui_font("size.sm", mono=True))
         self.readouts.setTextFormat(Qt.TextFormat.RichText)
-        lay.addWidget(self.readouts)
-        self.op_row = QWidget(self)
-        ol = QGridLayout(self.op_row)
+        self.sel_box.body_layout.addWidget(self.readouts)
+        lay.addWidget(self.sel_box)
+        # the edit made last or picked in the list, as Blender's Adjust Last Operation box
+        self.op_row = PropPanel("Edit", keep="editOperation")
+        self._ol = ol = QGridLayout()
         ol.setContentsMargins(0, 0, 0, 0)
-        ol.setHorizontalSpacing(int(TOKENS["space.1"]))
-        self.op_label = QLabel("")
-        self.op_label.setObjectName("editBoxLabel")
-        self.op_label.setFont(ui_font("size.xs"))
-        ol.addWidget(self.op_label, 0, 0, 1, 2)
+        ol.setHorizontalSpacing(int(TOKENS["space.2"]))
+        ol.setVerticalSpacing(4)
+        ol.setColumnMinimumWidth(0, 90)
+        ol.setColumnStretch(1, 1)
+        self.op_row.body_layout.addLayout(ol)
+        self.op_label = self._label(0)
         self.scrub: ScrubField | None = None
-        self.key_btn = StageButton("Key", "Key this op's value at the current frame (the Timeline shows it)")
+        self.segments: ScrubField | None = None  # a bevel's other two settings, made when one is shown
+        self.segments_label = self._label(1, "Segments")
+        self.profile = QComboBox(self.op_row.body)
+        self.profile.setObjectName("editModeProfile")
+        self.profile.setAccessibleName("Bevel Profile")
+        self.profile.setToolTip("The bevel's shape across: round, flat, a smooth blend, or one you curve")
+        for kind, word in PROFILE_WORDS.items():
+            self.profile.addItem(word, kind)
+        self.profile.activated.connect(lambda _i: self._commit_bevel(profile=self.profile.currentData()))
+        self.profile_label = self._label(2, "Profile")
+        ol.addWidget(self.profile, 2, 1)
+        self.key_btn = StageButton("Insert Keyframe", "Insert a keyframe on this value at the current frame")
         self.key_btn.setObjectName("editModeKey")
         self.key_btn.clicked.connect(self._key)
-        ol.addWidget(self.key_btn, 1, 1)
-        self._ol = ol
+        ol.addWidget(self.key_btn, 3, 1)
         lay.addWidget(self.op_row)
+        self.list_box = PropPanel("Edits", keep="editList")
+        rows = self.list_box.body_layout
+        lay.addWidget(self.list_box)
         self.list_label = QLabel("")
         self.list_label.setObjectName("editBoxLabel")
         self.list_label.setFont(ui_font("size.xs"))
         self.list_label.setWordWrap(True)
-        lay.addWidget(self.list_label)
+        rows.addWidget(self.list_label)
         self.why = QLabel("")  # the first op that needs a fix, and why (the row's word says the state)
         self.why.setObjectName("editModeWhy")
         self.why.setFont(ui_font("size.xs"))
         self.why.setWordWrap(True)
         self.why.setStyleSheet(f"color: {_rgb('state.error')};")
-        lay.addWidget(self.why)
+        rows.addWidget(self.why)
         self.rows = QWidget(self)
         self.rows_lay = QVBoxLayout(self.rows)
         self.rows_lay.setContentsMargins(0, 0, 0, 0)
         self.rows_lay.setSpacing(2)
-        lay.addWidget(self.rows)
+        rows.addWidget(self.rows)
         acts = QHBoxLayout()
         acts.setSpacing(int(TOKENS["space.1"]))
-        self.expand_btn = StageButton("Expand", "Split the op list into one Field Edit node per op (Collapse joins them)")
+        self.expand_btn = StageButton("Split Into Nodes", "Give each edit its own Edit Shape node (Collapse joins them again)")
         self.expand_btn.clicked.connect(lambda: self._send("field_edit_expand"))
-        self.collapse_btn = StageButton("Collapse", "Join a chain of Field Edit nodes back into one")
+        self.collapse_btn = StageButton("Collapse", "Join a chain of Edit Shape nodes back into one")
         self.collapse_btn.clicked.connect(lambda: self._send("field_edit_collapse"))
-        self.insert_btn = StageButton("", "Where the next op goes in the list. Click: back to the end")
+        self.insert_btn = StageButton("", "Where the next edit goes in the list. Click: back to the end")
         self.insert_btn.clicked.connect(self._insert_end)
         self.cage_badge = QLabel("")  # a promoted primitive says so in words (never colour alone)
         self.cage_badge.setObjectName("editModeCageBadge")
         self.cage_badge.setFont(ui_font("size.xs"))
         self.cage_badge.setWordWrap(True)
-        lay.insertWidget(lay.count(), self.cage_badge)
-        self.param_btn = StageButton("Back to Parametric", "Turn the cage op off: the shape is its primitive again and "
-                                     "the ops that needed the cage wait until it is back on (Enable)")  # fmt: skip
+        rows.addWidget(self.cage_badge)
+        self.param_btn = StageButton("Back to Parametric", "Turn the cage off: the shape is its primitive again, and the "
+                                     "edits that need the cage wait until it is back on (Enable)")  # fmt: skip
         self.param_btn.setObjectName("editModeBackToParametric")
         self.param_btn.clicked.connect(self._back_to_parametric)
         self._cage_op: int | None = None
         for b in (self.expand_btn, self.collapse_btn, self.insert_btn, self.param_btn):
             acts.addWidget(b)
         acts.addStretch(1)
-        lay.addLayout(acts)
+        rows.addLayout(acts)
+        for box in (self.sel_box, self.op_row, self.list_box):
+            box.toggle.toggled.connect(lambda _on: QTimer.singleShot(0, self, self._fit))
         self._ops: dict | None = None
         self._op_key = None
         self.hide()
+
+    def _label(self, row: int, text: str = "") -> QLabel:
+        label = QLabel(text)
+        label.setObjectName("editBoxLabel")
+        label.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self._ol.addWidget(label, row, 0)
+        return label
 
     # -- reading -----------------------------------------------------------------------------------------
     def _engine(self):
@@ -172,11 +192,15 @@ class EditPanel(PanelFrame):
         for i, r in enumerate(rows, 1):
             bits = []
             if "wall" in r and r["wall"] is not None:
-                bits.append(f"wall <span style='color:{cyan}'>{lengths.words(r['wall'])}</span>")
+                bits.append(f"thickness <span style='color:{cyan}'>{lengths.words(r['wall'])}</span>")
             if "stress_kt" in r and r.get("inside_corner"):
                 bits.append(f"stress ×<span style='color:{cyan}'>{r['stress_kt']:.1f}</span>")
+            if (lines := getattr(self.mode, "_bevelled", {}).get(r["name"])) and "length" in r:
+                long = sorted({lengths.words(float(np.linalg.norm(ln[1] - ln[0]))): float(np.linalg.norm(ln[1] - ln[0])) for ln in lines}.items(), key=lambda x: x[1])
+                r["length"] = " to ".join(words for words, _ in (long[0], long[-1])[:len(long)])  # as the bevels left it: a bevel has two sides
             if "length" in r:
-                bits.append(f"length <span style='color:{cyan}'>{lengths.words(r['length'])}</span>")
+                said = r["length"] if isinstance(r["length"], str) else lengths.words(r["length"])
+                bits.append(f"length <span style='color:{cyan}'>{said}</span>")
             if "size" in r:
                 bits.append("size <span style='color:{}'>{}</span>".format(
                     cyan, " × ".join(lengths.words(v) for v in r["size"])))
@@ -191,7 +215,7 @@ class EditPanel(PanelFrame):
         if m.mode != "edit":
             self.hide()
             return
-        self.title.setText(m.summary().removeprefix("Edit · "))
+        self.sel_box.toggle.setText(m.summary().removeprefix("Edit · ") if m.selection else "Nothing selected")
         self.readouts.setText(self._readouts())
         self.readouts.setVisible(bool(self.readouts.text()))
         data = self.ops()
@@ -229,8 +253,8 @@ class EditPanel(PanelFrame):
             for i, op in enumerate(data["ops"]):
                 if op["op"] == "cage" and op.get("on", True) and (op["target"] in owners or not owners):
                     self._cage_op = i
-        names = [op["target"] for op in (data or {}).get("ops", []) if op["op"] == "cage" and op.get("on", True)]
-        self.cage_badge.setText(f"Cage: {', '.join(names)} (box-modelled; Ctrl+Z or Back to Parametric undoes it)"
+        names = [self.mode.shown(op["target"]) for op in (data or {}).get("ops", []) if op["op"] == "cage" and op.get("on", True)]
+        self.cage_badge.setText(f"Cage: {', '.join(names)} (edited by hand; Back to Parametric undoes it)"
                                 if names else "")  # fmt: skip
         self.cage_badge.setVisible(bool(names))
         self.param_btn.setVisible(self._cage_op is not None)
@@ -258,29 +282,48 @@ class EditPanel(PanelFrame):
         if isinstance(raw, list):  # a part move: no single number
             self.op_row.setVisible(False)
             return
-        self.op_label.setText(f"{OP_WORDS[op['op']]} {self._what(op)}  ·  {label}"
-                              + (f"  {lengths.shown() if spec.unit == 'm' else spec.unit}" if spec.unit else ""))
+        self.op_row.toggle.setText(f"{OP_WORDS[op['op']]} {self._what(op)}")
+        unit = lengths.shown() if spec.unit == "m" else spec.unit
+        self.op_label.setText(f"{label} ({unit})" if unit else label)
         key = (op["id"], op["op"])
         if self.scrub is None or key != self._op_key:
             if self.scrub is not None:
                 self.scrub.flush()
                 self.scrub.hide()
                 self.scrub.deleteLater()
-            self.scrub = ScrubField(spec, float(raw) * k, label, self.op_row)
+            self.scrub = ScrubField(spec, float(raw) * k, label, self.op_row.body)
             self.scrub.committed.connect(self._commit)
-            self._ol.addWidget(self.scrub, 1, 0)
+            self.scrub.typed.connect(self.mode.view.setFocus)  # the keys are the mode's again: Tab leaves it
+            self._ol.addWidget(self.scrub, 0, 1)
             self._op_key = key
         else:
             self.scrub.set_value(float(raw) * k)
+        bevel = op["op"] == "bevel"
+        if bevel and self.segments is None:
+            self.segments = ScrubField(SEGMENTS, float(op.get("segments", 0)), "Segments", self.op_row.body)
+            self.segments.setToolTip("Flat faces across the bevel. 0: a true curve")
+            self.segments.committed.connect(lambda v: self._commit_bevel(segments=int(round(v))))
+            self.segments.typed.connect(self.mode.view.setFocus)
+            self._ol.addWidget(self.segments, 1, 1)
+        elif bevel and self.segments is not None:
+            self.segments.set_value(float(op.get("segments", 0)))
+        if self.segments is not None:
+            self.segments.setVisible(bevel)
+        self.profile.setVisible(bevel)
+        self.segments_label.setVisible(bevel)
+        self.profile_label.setVisible(bevel)
+        self.profile.setCurrentIndex(max(0, self.profile.findData(op.get("profile", "round"))))
         keyed = bool(op.get("keys"))
-        self.key_btn.setText("Keyed" if keyed else "Key")
-        self.key_btn.setToolTip("This value has keys on the Timeline; click to key it at this frame too" if keyed
-                                else "Key this op's value at the current frame (the Timeline shows it)")
+        self.key_btn.setText("Keyed" if keyed else "Insert Keyframe")
+        self.key_btn.setToolTip("This value is animated. Click to insert a keyframe at this frame too" if keyed
+                                else "Insert a keyframe on this value at the current frame")
 
     def _what(self, op: dict) -> str:
         """What an op is on, in words: its feature, or how many."""
         n = 1 + len(op.get("with") or ())
-        return _short(self.mode.shown(op["target"])) if n == 1 else f"{n} {F.kind_of(op['target'])}s"
+        if n > 1:
+            return f"{n} {F.kind_of(op['target'])}s"
+        return _short(self.mode.said(op["target"]))
 
     def _fill_rows(self, data) -> None:
         while self.rows_lay.count():
@@ -299,7 +342,7 @@ class EditPanel(PanelFrame):
                                 + (f" · {bad} need{'s' if bad == 1 else ''} a fix" if bad else ""))
         rep = {r["index"]: r for r in data["report"]}
         bad_row = next((r for r in data["report"] if r["status"] in ("red", "blocked")), None)
-        self.why.setText(f"Edit {bad_row['index'] + 1} {bad_row['status']}: {bad_row['reason']}. Right-click it to "
+        self.why.setText(f"Edit {bad_row['index'] + 1} {SAID[bad_row['status']]}: {bad_row['reason']}. Right-click it to "
                          "repair" if bad_row else "")
         self.why.setVisible(bad_row is not None)
         start = max(0, len(data["ops"]) - MAX_ROWS)
@@ -307,14 +350,14 @@ class EditPanel(PanelFrame):
             op = data["ops"][i]
             row = rep.get(i, {"status": "off", "reason": ""})
             st = row["status"]
-            b = StageButton("", f"Op {i + 1}: {st}" + (f": {row['reason']}" if row.get("reason") else "")
+            b = StageButton("", f"Edit {i + 1}: {SAID[st]}" + (f". {row['reason']}" if row.get("reason") else "")
                             + ". Click: show it; right-click: repair")  # fmt: skip
             b.setObjectName("editModeOp")
-            b.setText(f"{GLYPH[st]} {i + 1} {OP_WORDS[op['op']]} {self._what(op)}  ·  {st}")
+            b.setText(f"{GLYPH[st]} {i + 1} {OP_WORDS[op['op']]} {self._what(op)}" + (f"  ·  {SAID[st]}" if st != "ok" else ""))
             b.setStyleSheet(f"color: {_rgb(STATE_COLOUR[st])}; text-align: left;")
             b.setCheckable(True)
             b.setChecked(i == self.mode.active_op)
-            b.setAccessibleName(f"Op {i + 1} {OP_WORDS[op['op']]} {self.mode.shown(op['target'])}, {st}")
+            b.setAccessibleName(f"Edit {i + 1} {OP_WORDS[op['op']]} {self._what(op)}, {SAID[st]}")
             b.clicked.connect(lambda _=False, k=i: self._pick(k))
             b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             b.customContextMenuRequested.connect(lambda _p, k=i: self.repair_menu(k).popup(QCursor.pos()))
@@ -337,6 +380,11 @@ class EditPanel(PanelFrame):
         key = "count" if op["op"] == "loopcut" else "value"
         val = int(round(shown)) if key == "count" else shown / k
         self._send("field_edit_set", index=i, changes={key: val}, frame=self._frame())
+
+    def _commit_bevel(self, **changes) -> None:
+        i, data = self.mode.active_op, self._ops
+        if i is not None and data and i < len(data["ops"]) and data["ops"][i]["op"] == "bevel":
+            self._send("field_edit_set", index=i, changes=changes, frame=self._frame())
 
     def _key(self) -> None:
         i = self.mode.active_op
@@ -372,7 +420,7 @@ class EditPanel(PanelFrame):
             m.addAction("Move Up", lambda: self._send("field_edit_repair", index=i, action="move", to=i - 1))
         if i < len(data["ops"]) - 1:
             m.addAction("Move Down", lambda: self._send("field_edit_repair", index=i, action="move", to=i + 1))
-        m.addAction("Insert the Next Op Here", lambda: self._set_insert(i))
+        m.addAction("Insert the Next Edit Here", lambda: self._set_insert(i))
         if data.get("rollback", -1) == i:
             m.addAction("Clear the Rollback",
                         lambda: self._send("field_edit_repair", index=i, action="clear_rollback"))
@@ -385,5 +433,5 @@ class EditPanel(PanelFrame):
 
     def _set_insert(self, i: int) -> None:
         self.mode.insert_at = i
-        self.mode.win.notice(f"The next op goes in at {i + 1} (the box's Insert button puts it back at the end)", 4000)
+        self.mode.win.notice(f"The next edit goes in at {i + 1} (the box's Insert button puts it back at the end)", 4000)
         self.sync()

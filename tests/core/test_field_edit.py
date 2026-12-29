@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Edit mode on fields (M1): feature names, the Field Edit op list, red and blocked rows, repairs, selection and
+"""Edit mode on fields (M1): feature names, the Edit Shape op list, red and blocked rows, repairs, selection and
 measuring (docs/EDIT_MODE.md, docs/FIELD_MODELING.md "Feature names").
 
 The exit tests of the brief are here too: 100 random upstream changes re-apply the op list, every feature
@@ -408,3 +408,61 @@ def test_a_knife_region_survives_the_far_face_growing_and_the_cage_distance_is_e
         cp, _, _ = closest_point_triangle(q, *(np.broadcast_to(P[t[i]], q.shape) for i in range(3)))
         best = np.minimum(best, np.linalg.norm(q - cp, axis=1))
     assert np.abs(np.abs(MeshField(P, T)(q)) - best).max() < 1e-12
+
+
+def test_a_bevel_leaves_nothing_of_the_old_corner_and_goes_with_its_box():
+    e = Engine()
+    e.create_node("field_box", name="hull", params={"size": [1, 1, 1], "center": [0, 0, 0]})
+    n = e.field_edit_op("hull", "bevel", "hull.+x|hull.+z", 0.3)["node"]
+
+    def at(*p):
+        return float(e.field(n, frame=0.0).distance(np.array([p], np.float64))[0])
+
+    arc = 0.2 + 0.3 / np.sqrt(2)
+    assert abs(at(arc, 0, arc)) < 1e-9 and abs(at(0.5, 0, 0)) < 1e-9
+    assert at(0.5, 0, 0.4) == pytest.approx(np.hypot(0.3, 0.2) - 0.3, abs=1e-6)  # where the old face was there is only air
+    e.field_edit_op(n, "move", "hull.+z", 0.1)
+    assert abs(at(arc, 0, arc + 0.1)) < 1e-9
+    e.field_edit_op(n, "rotate", "hull", [0, 0, 90], pivot=[0, 0, 0])
+    assert abs(at(0, arc, arc + 0.1)) < 1e-9
+    e.field_edit_op(n, "scale", "hull", [2, 2, 2], pivot=[0, 0, 0])
+    e.field_edit_op(n, "move", "hull", [1, 0, 0])
+    assert abs(at(1, 2 * arc, 2 * (arc + 0.1))) < 1e-9
+
+
+@pytest.mark.parametrize("profile", ["round", "curve"])
+def test_a_bevel_in_segments_leaves_only_air_where_the_old_faces_were(profile):
+    """The cut's sides lay in the two faces, and the leftover of no thickness drew as teeth on a turned cube (judges, 2026-12-28)."""
+    e = Engine()
+    e.create_node("field_box", name="hull", params={"size": [1, 1, 1], "center": [0, 0, 0]})
+    n = e.field_edit_op("hull", "bevel", "hull.+x|hull.+z", 0.3, profile=profile, segments=3)["node"]
+
+    def at(*p):
+        return float(e.field(n, frame=0.0).distance(np.array([p], np.float64))[0])
+
+    def rim(k, up=0.0):
+        a = np.pi / 6 * k
+        return 0.2 + 0.3 * np.cos(a), 0.0, 0.2 + 0.3 * np.sin(a) + up
+
+    assert all(abs(at(*rim(k))) < 1e-6 for k in range(4))
+    assert at(0.5, 0, 0.35) > 0.02 and at(0.35, 0, 0.5) > 0.02
+    e.field_edit_op(n, "move", "hull.+z", 0.1)
+    assert all(abs(at(*rim(k, 0.1))) < 1e-6 for k in range(4))
+    e.field_edit_op(n, "rotate", "hull", [0, 0, 90], pivot=[0, 0, 0])
+    assert all(abs(at(0.0, x, z)) < 1e-6 for x, _, z in (rim(k, 0.1) for k in range(4)))
+
+
+@pytest.mark.parametrize("profile,segments", [("round", 1), ("curve", 3)])
+def test_deleting_a_part_takes_the_bevels_on_its_edges_along(profile, segments):
+    """Alone, a bevel's walls have no end: they filled the scene."""
+    e = Engine()
+    e.create_node("field_box", name="hull", params={"size": [1, 1, 1], "center": [0, 0, 0]})
+    e.create_node("field_box", name="fin", params={"size": [0.4, 0.4, 0.4], "center": [3, 0, 0]})
+    e.create_node("field_boolean", name="both", params={"mode": "union"})
+    e.connect("hull", "field", "both", "a")
+    e.connect("fin", "field", "both", "b")
+    n = e.field_edit_op("both", "bevel", "fin.+x|fin.+z", 0.1, profile=profile, segments=segments)["node"]
+    n = e.field_edit_op(n, "bevel", "fin.-x|fin.+z", 0.1, profile=profile, segments=segments)["node"]
+    e.field_edit_op(n, "delete", "fin", 0.0)
+    p = np.random.default_rng(0).uniform(-5, 5, (400, 3))
+    np.testing.assert_allclose(e.field(n, frame=0.0).distance(p), e.field("hull", frame=0.0).distance(p), atol=1e-9)

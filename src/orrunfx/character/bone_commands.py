@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from ..core import constraints as CN
 from ..rig import bone_constraints as BC
 from . import constraints as CO
 from .controls import bare
@@ -94,6 +95,7 @@ class BoneCommands:
         if set(given) & {"id", "type"}:
             raise _err("a constraint keeps its id and type: remove it and add another")
         rows, channels = list(CO.rows(c.rig)[joint]), dict(c.channels)
+        given = CN.trade(x["type"], {k: BC.of(x, k) for k in CN.AXES.get(x["type"], ())}, given)
         now = self._bone_checked(c, lim, joint, {**x, **given})
         if fit:
             if x["type"] not in ("child_of", "limit_distance") or given:

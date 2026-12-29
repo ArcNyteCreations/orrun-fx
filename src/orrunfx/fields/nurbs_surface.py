@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Edits of a NURBS surface's control net, as Curve mode makes them on a Field NURBS Surface. docs/CURVES.md.
+"""Edits of a NURBS surface's control net, as Curve mode makes them on a NURBS Surface. docs/CURVES.md.
 
 A net is plain JSON: ``points`` [[x, y, z, weight], ...] (nu x nv, v fastest), ``nu``, ``nv``, ``order_u``,
 ``order_v``, ``knots_u``, ``knots_v`` (orrunfx.fields.core.nurbs). ``edit`` returns a new one."""

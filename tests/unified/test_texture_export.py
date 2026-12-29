@@ -3,6 +3,7 @@
 USD and MaterialX OpenPBR. Checked by reading the files back with the app's own glTF importer (colour.load_gltf,
 materials.load_maps / shading_frames): the maps at random surface points must match what the store holds there."""
 
+import dataclasses
 import json
 
 import numpy as np
@@ -65,8 +66,11 @@ def prop(tmp_path_factory):
     return st, qm, out
 
 
+UP = np.array([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]])  # the file is Y up, as glTF is; the store is Z up
+
+
 def _points(path, k=20_000):
-    parts = C.load_gltf(path)
+    parts = [dataclasses.replace(p, points=p.points @ UP) for p in C.load_gltf(path)]
     s = C.sample(parts, k, np.random.default_rng(2))
     return parts, s
 
@@ -116,7 +120,7 @@ def test_maps_hold_what_the_store_holds(prop):
     # normals: the tangent-space map, read in the importer's own frames, gives the store's normal
     nt = C.bilinear(maps["normal"][0].texture, s.uv) / 127.5 - 1.0
     fn, ft, fb = M.shading_frames(maps["normal"][0], s.tri, s.bary)
-    got = nt[:, :1] * ft + nt[:, 1:2] * fb + nt[:, 2:3] * fn
+    got = (nt[:, :1] * ft + nt[:, 1:2] * fb + nt[:, 2:3] * fn) @ UP
     got /= np.linalg.norm(got, axis=1, keepdims=True)
     ref = TE.decode_normals(st, st.sample("normal", s.p, n), n)
     ang = np.degrees(np.arccos(np.clip((got * ref).sum(1), -1, 1)))

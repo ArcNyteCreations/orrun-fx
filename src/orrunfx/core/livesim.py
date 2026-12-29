@@ -428,7 +428,7 @@ def _serve(inp, out, e, guard, ring, crash_at, snapshot, C, CacheRecorder, Memor
             else:
                 _send(out, ("error", f"unknown request {kind!r}"))
         except Exception as ex:  # noqa: BLE001 - reported to the app, which stays up
-            _send(out, ("error", f"{type(ex).__name__}: {ex}"))
+            _send(out, ("error", str(ex) if type(ex).__name__ == "CommandError" and str(ex) else f"{type(ex).__name__}: {ex}"))  # (a refusal is a sentence)
         finally:
             if stacks > 0:
                 faulthandler.cancel_dump_traceback_later()

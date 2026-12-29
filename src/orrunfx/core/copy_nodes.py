@@ -10,7 +10,7 @@ from . import value_nodes as VN
 from . import value_use as U
 from . import values as V
 from .geometry import Geometry, GeometryError
-from .nodegraph import Socket
+from .nodegraph import GraphError, Socket
 from .value_geo_nodes import GEO, _WHERE, geo_node, need
 from .value_nodes import turn, value_node, vec3, yes
 from .values import lit
@@ -83,12 +83,14 @@ def _make(G, S, p, ctx):
                               "Randomize").spec, False),
            "face": (VN.choice("Align to Velocity", ("off", *_FRONTS), help="The side of the thing that points the way its point moves (a flock's "
                               "copies also lean as their boids do). Turn comes on top"), "off")},
-          geos=(Socket("points", "geometry"), _THINGS), summary="A light copy on each point[, all things together{?together}]")  # fmt: skip
+          geos=(Socket("points", "geometry"), _THINGS), summary="An instance on each point[, all things together{?together}]")  # fmt: skip
 def _on_points(G, S, p, ctx):
     """Puts a copy of a thing on every point. The copies stay light: a million trees cost a million points until something needs
     their real faces. A copy keeps the attributes of its point."""
     pts = need(ctx, G, "points")
     things = [g for g in G["things"] if g is not None]
+    if not G["things"]:  # (wired to something that gives nothing yet is fine: no copies)
+        raise GraphError(f"node {ctx.node_id!r}: nothing is wired into 'things'")
     here = U.Here(pts, "point", ctx)
     pick, q, scale = here.read(S["pick"], S["rotation"], S["scale"])
     m = here.mask(S["where"])

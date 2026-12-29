@@ -33,12 +33,13 @@ from PySide6.QtWidgets import (
 
 from ..core.params import ParamSpec
 from ..folders import home_dir
-from .paint_mode import CHANNEL_WORDS, DRAWERS, FILL_BY, MOVERS, TIP_WORDS, _srgb_chip
+from .paint_mode import CHANNEL_WORDS, DRAWERS, FILL_BY, MOVERS, TIP_WORDS, TOOLS, _srgb_chip
 from .sculpt_mode import col
 from .stage.components import PanelFrame, StageButton, ui_font
 from .stage.editbox import BOX_W, ScrubField
 from .theme import TOKENS
 from .stage import dialogs as DLG
+from .tool_rows import Choice, axes, box, rows_in, side_by_side
 from .widgets import pick_colour
 
 RADIUS = ParamSpec("Radius", "px", 2, 600, 2, 200, 1, 0)
@@ -50,7 +51,7 @@ STEADY = ParamSpec("Steady", "px", 0, 200, 0, 60, 1, 0)
 COPIES = ParamSpec("Copies", "", 1, 64, 1, 16, 1, 0)
 KIND_WORDS = {"fill": "Fill", "paint": "Paint", "folder": "Folder", "filter": "Filter"}
 FILTER_WORDS = {"blur": "Blur", "sharpen": "Sharpen", "warp": "Warp", "levels": "Levels", "hue": "Hue/Saturation"}
-DETAIL_WORDS = {0: "Detail: Same as Shape", -1: "Detail: Auto", 8: "Detail: Low", 16: "Detail: Medium", 32: "Detail: High"}
+DETAIL_WORDS = {0: "Same as Shape", -1: "Automatic", 8: "Low", 16: "Medium", 32: "High"}
 DETAIL_TIPS = {0: "As fine as the shape's surface already is (low on a new shape)", -1: "Fine enough for the smallest brush stroke in it",
                8: "8 texels a tile: big soft marks, least memory", 16: "16 texels a tile: 4 times the memory of Low",
                32: "32 texels a tile: small sharp marks, 16 times the memory of Low"}
@@ -107,12 +108,6 @@ class PaintPanel(PanelFrame):
         rim = int(TOKENS["space.2"])
         lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
         lay.setSpacing(int(TOKENS["space.1"]))
-        head = QHBoxLayout()
-        self.title = _label("", "paintBoxTitle", "size.md")
-        self.title.setFont(ui_font("size.md", bold=True))
-        head.addWidget(self.title, 1)
-        head.addWidget(_label("Paint", "paintBoxKind"))
-        lay.addLayout(head)
         unseen = QHBoxLayout()  # stays for as long as the view on screen doesn't draw paint
         self.unseen = _label("", "paintUnseen")
         self.see_btn = StageButton("Lit View", "Switch the view to Lit, which draws the paint")
@@ -121,36 +116,54 @@ class PaintPanel(PanelFrame):
         unseen.addWidget(self.unseen, 1)
         unseen.addWidget(self.see_btn)
         lay.addLayout(unseen)
-        # tool
+        brush = box("Brush", "paintBrush", self)
+        lay.addWidget(brush)
         tools = QGridLayout()
         tools.setSpacing(2)
         self.tool_buttons: dict[str, StageButton] = {}
-        for i, (k, word, tip) in enumerate((("paint", "Brush", "Paint the lit channels along a drag"),
-                             ("erase", "Eraser", "Take the active paint layer's paint away along a drag  (E)"),
-                             ("pick", "Pick", "Pick the color under the cursor  (I)"),
-                             ("smudge", "Smudge", "Drag the paint already there along  (S)"),
-                             ("soften", "Soften", "Blur the paint already there"),
-                             ("clone", "Clone", "Copy paint from another spot: the first click, or C, sets where from"),
-                             ("path", "Path", "A brush line through clicked points; Enter ends it. It stays editable"),
-                             ("fill", "Fill", "Paint the whole face or region under a click"))):  # fmt: skip
-            b = StageButton(word, tip, checkable=True)
+        for i, (k, tip) in enumerate((("paint", "Paint the lit channels along a drag"),
+                             ("erase", "Take the active paint layer's paint away along a drag  (E)"),
+                             ("pick", "Take the color under the cursor  (I)"),
+                             ("smudge", "Drag the paint already there along  (S)"),
+                             ("soften", "Blur the paint already there"),
+                             ("clone", "Copy paint from another spot: the first click, or C, sets where from"),
+                             ("path", "A brush line through clicked points; Enter ends it. It stays editable"),
+                             ("fill", "Paint the whole face or region under a click"))):  # fmt: skip
+            b = StageButton(TOOLS[k], tip, checkable=True)
             b.setObjectName(f"paintTool_{k}")
             b.clicked.connect(lambda _=False, t=k: mode.set_tool(t))
-            tools.addWidget(b, i // 4, i % 4)
+            tools.addWidget(b, i // 3, i % 3)
             self.tool_buttons[k] = b
-        lay.addLayout(tools)
-        self.fill_btn = StageButton("", "How far a fill spreads from the click (click to cycle)")
-        self.fill_btn.setObjectName("paintFillBy")
-        self.fill_btn.clicked.connect(mode.cycle_fill)
-        lay.addWidget(self.fill_btn)
-        # colour and the channels the brush lays down
-        row = QHBoxLayout()
-        row.setSpacing(2)
+        brush.body_layout.addLayout(tools)
+
+        def number(k: str, spec: ParamSpec, name: str) -> ScrubField:
+            f = ScrubField(spec, float(getattr(mode, k)), name)
+            f.setObjectName(f"paintField_{k.removesuffix('_px')}")
+            f.committed.connect(lambda v, key=k: self._set(key, float(v)))
+            return f
+
+        self.brush_rows = rows = rows_in(settings := box("Brush Settings", "paintBrushSettings", self))
+        lay.addWidget(settings)
         self.swatch = ChipButton("", "The brush color: click to choose")
         self.swatch.setObjectName("paintSwatch")
         self.swatch.clicked.connect(self._choose_colour)
-        row.addWidget(self.swatch, 1)
-        lay.addLayout(row)
+        rows.add("Color", self.swatch)
+        self.fill_by = Choice("Fill", FILL_BY.items(), lambda k: self._set("fill_by", k), "How far a fill spreads from the click")
+        self.fill_by.setObjectName("paintFillBy")
+        rows.add("Fill", self.fill_by)
+        self.fields: dict[str, ScrubField] = {}
+        self.radius = number("radius_px", RADIUS, "Brush radius")
+        rows.add("Radius", self.radius, "The brush's radius in the view  (F)")
+        for k, word in (("strength", "Strength"), ("flow", "Flow"), ("hardness", "Hardness")):
+            self.fields[k] = number(k, UNIT, f"Brush {word.lower()}")
+            rows.add(word, self.fields[k])
+        self.tip = Choice("Texture", TIP_WORDS.items(), lambda k: self._set("tip", k), "The shape and grain of the brush's tip")
+        self.tip.setObjectName("paintTip")
+        rows.add("Texture", self.tip)
+
+        self.channels = box("Channels", "paintChannels", self)
+        self.channels.toggle.setToolTip("What the brush paints")
+        lay.addWidget(self.channels)
         crow = QGridLayout()
         crow.setSpacing(2)
         self.chan_buttons: dict[str, StageButton] = {}
@@ -160,52 +173,30 @@ class PaintPanel(PanelFrame):
             b.clicked.connect(lambda _=False, c=ch: mode.toggle_channel(c))
             crow.addWidget(b, i // 3, i % 3)
             self.chan_buttons[ch] = b
-        lay.addLayout(crow)
-        g = QGridLayout()
-        g.setHorizontalSpacing(int(TOKENS["space.1"]))
-        self.fields: dict[str, ScrubField] = {}
-        self.field_grid, self.field_labels = g, {}
-        self._fields_shown: tuple = ()
-        specs = (("roughness", "Roughness", UNIT), ("metal", "Metal", UNIT), ("height", "Height Mm", HEIGHT),
-                 ("glow", "Glow", GLOW), ("flow", "Flow", UNIT), ("hardness", "Hardness", UNIT),
-                 ("strength", "Strength", UNIT), ("steady", "Steady Px", STEADY), ("copies", "Copies round Z", COPIES))  # fmt: skip
-        for k, word, spec in specs:
-            self.field_labels[k] = _label(word, "editBoxLabel")
-            f = ScrubField(spec, float(getattr(mode, k)), f"Brush {word.lower()}")
-            f.setObjectName(f"paintField_{k}")
-            f.committed.connect(lambda v, key=k: self._set(key, float(v)))
-            self.fields[k] = f
-        lay.addLayout(g)
-        row = QHBoxLayout()
-        row.setSpacing(2)
-        row.addWidget(_label("Radius px (F)", "editBoxLabel"))
-        self.radius = ScrubField(RADIUS, mode.radius_px, "Brush radius")
-        self.radius.setObjectName("paintField_radius")
-        self.radius.committed.connect(lambda v: self._set("radius_px", float(v)))
-        row.addWidget(self.radius, 1)
-        self.tip_btn = StageButton("", "Brush tip: round, square, spatter, grain, chalk (click to cycle)")
-        self.tip_btn.setObjectName("paintTip")
-        self.tip_btn.clicked.connect(mode.cycle_tip)
-        row.addWidget(self.tip_btn, 1)
-        lay.addLayout(row)
-        row = QHBoxLayout()
-        row.setSpacing(2)
-        row.addWidget(_label("Mirror", "editBoxLabel"))
-        self.mirror_buttons: dict[str, StageButton] = {}
-        for a in "xyz":
-            b = StageButton(a.upper(), f"Paint the mirror image across the {a.upper()} plane too"
-                            + ("  (X)" if a == "x" else ""), checkable=True)  # fmt: skip
-            b.setObjectName(f"paintMirror_{a}")
-            b.clicked.connect(lambda _=False, k=a: mode.toggle_mirror(k))
-            row.addWidget(b)
-            self.mirror_buttons[a] = b
-        lay.addLayout(row)
-        # layers
+        self.channels.body_layout.addLayout(crow)
+        self.channel_rows = rows = rows_in(self.channels)
+        for k, word, spec in (("roughness", "Roughness", UNIT), ("metal", "Metallic", UNIT), ("height", "Height", HEIGHT), ("glow", "Emission", GLOW)):
+            self.fields[k] = number(k, spec, f"Brush {word.lower()}")
+            rows.add(word, self.fields[k])
+
+        self.stroke = box("Stroke", "paintStroke", self)
+        lay.addWidget(self.stroke)
+        self.fields["steady"] = number("steady", STEADY, "Stabilize Stroke: the brush follows the pointer on a loose rope this long")
+        rows_in(self.stroke).add("Stabilize Stroke", self.fields["steady"])
+
+        self.symmetry_rows = rows = rows_in(sym := box("Symmetry", "paintSymmetry", self))
+        lay.addWidget(sym)
+        mirror, self.mirror_buttons = axes("paintMirror", "Paint the mirror image across the {} plane too", mode.toggle_mirror)
+        rows.add("Mirror", mirror, "Paint the mirror image across these planes too")
+        self.fields["copies"] = number("copies", COPIES, "Radial symmetry: copies of each stroke turned round the Z axis (1: off)")
+        rows.add("Radial", self.fields["copies"])
+
+        layers = box("Layers", "paintLayers", self)
+        lay.addWidget(layers)
         self.back_btn = StageButton("", "The view shows only part of the paint. Click to show all of it again")
         self.back_btn.setObjectName("paintShowAll")
         self.back_btn.clicked.connect(lambda: mode.send("paint_show", show="picture"))
-        lay.addWidget(self.back_btn)
-        lay.addWidget(_label("Layers (top first; folders indent theirs)", "editBoxLabel"))
+        layers.body_layout.addWidget(self.back_btn)
         self.rows = QWidget(self)
         self.rows_lay = QVBoxLayout(self.rows)
         self.rows_lay.setContentsMargins(0, 0, 0, 0)
@@ -217,9 +208,7 @@ class PaintPanel(PanelFrame):
         self.rows_view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.rows_view.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
         self.rows_view.setWidget(self.rows)
-        lay.addWidget(self.rows_view)
-        row = QHBoxLayout()
-        row.setSpacing(2)
+        layers.body_layout.addWidget(self.rows_view)
         self.add_btn = StageButton("Add", "Add a paint layer, fill, folder, smart material, mask or image")
         self.add_btn.setObjectName("paintAddMenu")
         self.add_btn.setMenu(self.add_menu())
@@ -227,36 +216,33 @@ class PaintPanel(PanelFrame):
         self.layer_btn.setObjectName("paintLayerMenu")
         self.layer_btn.setMenu(QMenu(self))
         self.layer_btn.menu().aboutToShow.connect(self._fill_layer_menu)
-        row.addWidget(self.add_btn, 1)
-        row.addWidget(self.layer_btn, 1)
-        row.addWidget(_label("Opacity", "editBoxLabel"))
+        layers.body_layout.addWidget(side_by_side(self.add_btn, self.layer_btn))
+        rows = rows_in(layers)
         self.opacity = ScrubField(OPACITY, 1.0, "Active layer opacity")
         self.opacity.setObjectName("paintField_opacity")
         self.opacity.committed.connect(self._opacity)
-        row.addWidget(self.opacity)
-        lay.addLayout(row)
-        row = QHBoxLayout()
-        row.setSpacing(2)
-        self.detail_btn = StageButton("", "How fine this object's paint is: finer for small marks, at more memory")
-        self.detail_btn.setObjectName("paintDetailMenu")
-        dm = QMenu(self)
-        for k, word in DETAIL_WORDS.items():
-            dm.addAction(word.split(": ")[1], lambda k=k: mode.send("paint_detail", detail=k)).setToolTip(DETAIL_TIPS[k])
-        dm.setToolTipsVisible(True)
-        self.detail_btn.setMenu(dm)
+        rows.add("Opacity", self.opacity)
+
+        texture = box("Texture", "paintTexture", self)
+        lay.addWidget(texture)
+        rows = rows_in(texture)
+        self.detail = Choice("Resolution", DETAIL_WORDS.items(), lambda k: mode.send("paint_detail", detail=k),
+                             "How fine this object's paint is: finer for small marks, at more memory")
+        for i, k in enumerate(DETAIL_WORDS):
+            self.detail.setItemData(i, DETAIL_TIPS[k], Qt.ItemDataRole.ToolTipRole)
+        self.detail.setObjectName("paintDetailMenu")
+        rows.add("Resolution", self.detail)
         self.export_btn = StageButton("Export", "Bake and write the painted object for another app")
         self.export_btn.setObjectName("paintExportMenu")
         self.export_btn.setMenu(self.export_menu())
-        self.ai_btn = StageButton("AI", "AI texture: an image model you set up paints a layer (off until set up)")
+        self.ai_btn = StageButton("AI Texture", "An image model you set up paints a layer (off until set up)")
         self.ai_btn.setObjectName("paintAIMenu")
         am = QMenu(self)
         am.addAction("AI Texture from a Prompt…", self.ai_texture)
         am.addAction("Set Up AI Texturing…", self.ai_setup)
         self.ai_btn.setMenu(am)
-        row.addWidget(self.detail_btn, 1)
-        row.addWidget(self.export_btn, 1)
-        row.addWidget(self.ai_btn, 1)
-        lay.addLayout(row)
+        texture.body_layout.addWidget(side_by_side(self.export_btn, self.ai_btn))
+        lay.addStretch(1)
         for b in self.findChildren(StageButton):  # buttons fill their row: the latch mark never covers a word
             b.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
         viewport.installEventFilter(self)
@@ -273,29 +259,27 @@ class PaintPanel(PanelFrame):
         if not m.active:
             self.hide()
             return
-        self.title.setText(m.win.ops.label(m.host or m.node or ""))
         self.say_unseen()
         for k, b in self.tool_buttons.items():
             b.setChecked(k == m.tool)
-        self.fill_btn.setVisible(m.tool == "fill")
-        self.fill_btn.setText(f"Spreads: {FILL_BY[m.fill_by].lower()}")
+        self.brush_rows.show(self.fill_by, m.tool == "fill")
+        self.fill_by.put(m.fill_by)
         lays = m.tool in ("paint", "path", "fill")  # these lay the lit channels down; the rest have nothing to choose
-        self.swatch.setVisible(lays or m.tool == "pick")
-        for w in self.chan_buttons.values():
-            w.setVisible(lays)
-        self.tip_btn.setVisible(m.tool in ("paint", "erase", "path"))
+        self.brush_rows.show(self.swatch, lays or m.tool == "pick")
+        self.channels.setVisible(lays)
+        self.brush_rows.show(self.tip, m.tool in ("paint", "erase", "path"))
         self._lay_fields(lays)
         self.back_btn.setVisible(m.show != "picture")
         self.back_btn.setText("Showing one layer: show everything" if m.show == "layer" else "Showing a mask: show everything")
         hexc = "#" + "".join(f"{round(v * 255):02X}" for v in m.color)
         self.swatch.set_chip(QColor.fromRgbF(*m.color))
-        self.swatch.setText(f"Color {hexc}")
+        self.swatch.setText(hexc)
         for ch, b in self.chan_buttons.items():
             b.setChecked(ch in m.channels)
         for k, f in self.fields.items():
             f.set_value(float(getattr(m, k)))
         self.radius.set_value(m.radius_px)
-        self.tip_btn.setText(f"Tip: {TIP_WORDS[m.tip]}")
+        self.tip.put(m.tip)
         for a, b in self.mirror_buttons.items():
             b.setChecked(a in m.mirror)
         self._fill_rows()
@@ -304,7 +288,7 @@ class PaintPanel(PanelFrame):
         self.layer_btn.setEnabled(row is not None)
         if row is not None:
             self.opacity.set_value(row["opacity"])
-        self.detail_btn.setText(DETAIL_WORDS.get(m.detail, f"Detail: {m.detail}"))
+        self.detail.put(m.detail)
         self.show()
         self._fit()
         QTimer.singleShot(0, self, self._fit)
@@ -317,7 +301,7 @@ class PaintPanel(PanelFrame):
         self.see_btn.setVisible(bool(why) and self.mode.can_be_seen())
 
     def _lay_fields(self, lays: bool) -> None:
-        """Only the numbers this tool uses, three to a row."""
+        """Only the numbers this tool uses."""
         m = self.mode
         use = [k for k, ch in (("roughness", "roughness"), ("metal", "metal"), ("height", "height"), ("glow", "emission"))
                if lays and ch in m.channels]  # fmt: skip
@@ -329,17 +313,11 @@ class PaintPanel(PanelFrame):
             use += ["steady"]
         if m.tool in ("paint", "path", *MOVERS):
             use += ["copies"]
-        if tuple(use) == self._fields_shown:
-            return
-        self._fields_shown = tuple(use)
-        g = self.field_grid
         for k, f in self.fields.items():
-            for w in (self.field_labels[k], f):
-                g.removeWidget(w)
-                w.setVisible(k in use)
-        for i, k in enumerate(use):
-            g.addWidget(self.field_labels[k], (i // 3) * 2, i % 3)
-            g.addWidget(self.fields[k], (i // 3) * 2 + 1, i % 3)
+            for rows in (self.brush_rows, self.channel_rows, self.symmetry_rows):
+                if f in rows.names:
+                    rows.show(f, k in use)
+        self.stroke.setVisible("steady" in use)
 
     def _fill_rows(self) -> None:
         while self.rows_lay.count():
@@ -406,7 +384,7 @@ class PaintPanel(PanelFrame):
         return self.viewport.rect().adjusted(8, 8, -8, -8)
 
     # -- acting --------------------------------------------------------------------------------------------------
-    def _set(self, key: str, v: float) -> None:
+    def _set(self, key: str, v: float | str) -> None:
         setattr(self.mode, key, v)
         self.mode.refresh()
 

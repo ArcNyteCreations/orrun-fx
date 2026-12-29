@@ -263,11 +263,13 @@ key `text.key` (the label before a value), tertiary `text.tertiary` (hints, unit
   select, move, scale, snap and set interpolation; an edit across many channels is one undo step
   (`set_keyframes_many`). Paints 500 channels x 2,000 keys in about 15 ms.
 - **Curves** (`curve_editor.py`): a line style per channel, tangent handles on the selected key, and Bake (B).
-- **The Lens's trays** (`lens_trays.py`, schema in `scene/object_props.py`): a tab column down the side, one tray
-  per area (Data, Object, Transform, Visibility, Display, Custom, Nodes), a filter (`/`) that searches every tray,
+- **The Lens's trays** (`lens_trays.py`, schema in `scene/object_props.py`): a tab column down the side, one tab
+  per area. The settings every object has are boxes of its Object tab in Blender's order (`ORDER`); a box's rows are made when it is first
+  opened. A filter (`/`) that searches every tray,
   Changed only with a count, and per row Reset, Copy data path and Docs. Blender's per-object settings were the
   checklist (`docs/BLENDER_OBJECT_PROPS.md`), fitted to our UI rather than copied. Right-click a setting to add it
-  to the edit box. The Nodes tray lists the object's node chain (nodes replace Blender's modifier stack).
+  to the edit box. The object's nodes show as its
+  Modifiers: they can be folded, moved and copied like Blender's.
 - **Terrain** keeps a big shot with the scene map as a lit inset card top right (`MapCard`); its HEIGHT and FLOW
   modes stay off, saying why, until a terrain exists.
 
@@ -422,13 +424,13 @@ Studied from public documentation, December 2026. Images are linked, not copied,
 
 | Convention | Orrastra version | When |
 | --- | --- | --- |
-| Shelf of one-click tools | A **preset strip** above the viewport: Floating boxes, Dam break, Heavy splash; Cloth drape and Pod crash shown as coming. Thumbnails come with the preset browser | **Done** (milestone 2) |
+| Shelf of one-click tools | A **preset strip** above the viewport: Floating Boxes, Dam break, Heavy splash; Cloth drape and Pod crash shown as coming. Thumbnails come with the preset browser | **Done** (milestone 2) |
 | In-viewport tool and display strips | Rails on the viewport's left (Persp, Front, Side, Top, Frame) and right (Grid, Tank, Points, Bodies). Move, pin and cut tools join the left rail with the tools that need them; drawn icons replace the text labels later | **Done** (milestone 2) |
 | Selected-node quick bar | Key parameters of the selection shown in a bar over the viewport | With the node editor |
 | Parameters above the network | Node editor along the bottom (Blender's Geometry Nodes workspace), parameters in the right column | **Done** (milestone 4) |
 | Saved desktops and workspaces | **Workspace tabs** in the header (Layout, Character, Poly, Groom, Cloth, Animate, FX, Review), each a saved dock layout, kept between sessions. See [WORKSPACES.md](WORKSPACES.md) | **Done** (milestone 2) |
 | Pane tabs, maximize, pin | Every dock gets tabs, a maximize button and a pin to the selected object | Milestone 3 |
-| Cook controls | **Auto-cook toggle** in the timeline; cook progress with Cancel (Esc), keeping the frames already cooked | **Done** (milestone 2) |
+| Cook controls | **Auto Update toggle** in the timeline; cook progress with Cancel (Esc), keeping the frames already cooked | **Done** (milestone 2) |
 | Flags and badges | Node flags (output, bypass, freeze) and state badges (cooking, cached, error) in our token colours | With the node editor |
 | Tab menu | **Ctrl+K** opens one fuzzy search over actions, views, workspaces, presets and objects. Tab in the network joins with the node editor | **Done** (milestone 2) |
 | Rich timeline (Tora's note: the current one is plain) | Frame ruler with ticks and labels; editable start/end and playback range; per-solver cache bars (cached, stale, cooking); keyframe ticks for the selection; named markers and shot notes; loop, real-time / every-frame playback and fps display; hover a frame for a thumbnail | **Done** except keyframes (no animated parameters yet) and hover thumbnails |
@@ -499,7 +501,7 @@ Contrast: no new colours.
 | Match with the real world | Menus follow Blender's order (File Edit Add Object Select View, then Playback Simulate Render) with Blender's keys (Shift+A, H, Alt+H, Alt+A, F12) | Keep |
 | User control and freedom | Every menu tears off (dotted line on top) into a floating palette; the shelf tears off into its own window and back, and can be hidden (View > Shelf brings it back, the choice is kept) | Keep |
 | Consistency and standards | Shelf tools and menu items call the same actions as the header buttons and keys; Jump to Start and Start Screen no longer share one action | Keep |
-| Error prevention | A shortcut test fails if one key is bound twice; Render Flipbook says what to do when nothing is cooked yet | Keep |
+| Error prevention | A shortcut test fails if one key is bound twice; Render Playblast says what to do when nothing is cooked yet | Keep |
 | Recognition over recall | Each menu item shows its key; shelf tools show icon, name and a tooltip with the key | Keep |
 | Flexibility and efficiency | Drag the Box tool onto the floor to drop a box where you point (Houdini shelf style); Select Next/Previous steps through objects | Reorderable and saved shelves come in U4 |
 | Aesthetic and minimalist design | Below about 1300 px the menus fold into one ☰ button before the workspace tabs fold | Keep |

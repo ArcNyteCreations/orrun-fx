@@ -168,7 +168,7 @@ def test_parts_are_pulled_apart_looked_at_alone_and_put_together(w):
     settle(w)
     before = m.data()
     home = {k: m.outline(k) for k in ("p1", "p2", m.data()["bolts"][0]["id"])}
-    m.panel.apart.setValue(100)
+    m.panel.apart._set(100)
     assert all(np.linalg.norm((m.outline(k) - at).mean(0)) > 0.05 for k, at in home.items()), "every part has left its place"
     assert m.tool == "select" and m.view.parts_core is None
     click(w, m.outline("p1").mean(0) + [0, 0, 0.003])
@@ -180,11 +180,11 @@ def test_parts_are_pulled_apart_looked_at_alone_and_put_together(w):
     assert cam.distance < was[1] and m.panel.only.isChecked()
     m.panel.only.click()
     assert np.allclose(cam.target, was[0]) and cam.distance == was[1]
-    m.panel.apart.setValue(0)
+    m.panel.apart._set(0)
     assert all(np.allclose(m.outline(k), at) for k, at in home.items()) and m.data() == before, "together again, unchanged"
-    m.panel.apart.setValue(60)
+    m.panel.apart._set(60)
     key(w, Qt.Key.Key_P)  # a tool that makes parts puts them back first
-    assert m.apart == 0 and m.panel.apart.value() == 0
+    assert m.apart == 0 and m.panel.apart.value == 0
 
 
 def test_nothing_to_build_on_is_said(app):

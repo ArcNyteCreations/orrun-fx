@@ -338,6 +338,37 @@ def test_a_stretch_changes_a_keyed_size():
     assert np.isclose(G.Graph(e.scene.graph).channel_value(base, f"{param}.x", 0.0), 2 * x)
 
 
+def test_the_land_and_what_was_shown_alone_stay_when_something_else_is_picked():
+    """Terrain vanished when another object was clicked after opening a scene (judges, 2026-12-28)."""
+    e = Engine()
+    box = e.add_shape("field_box")["id"]
+    e.terrain_start(preset="alpine", wide=500.0)
+    e.activate_object(box)
+    assert [o["id"] for o in e.list_objects()["objects"]] == [box, "terrain_build"]
+
+
+def test_a_plain_shape_is_keyed_at_the_location_the_sidebar_shows():
+    """The sidebar said Location Z 0.5 and the Graph Editor drew 0 (judges, 2026-12-28)."""
+    e = Engine()
+    key = e.add_shape("field_box", "Cube")["id"]
+    e.place_object(key, location=[1.0, 2.0, 0.5])
+    got = e.key_object(key, 0.0)
+    keys = {c: a["keys"][0][1] for c, a in got["animation"]["channels"].items()} if "channels" in got["animation"] else got["animation"]
+    assert [e.scene.graph["nodes"][got["node"]]["params"]["translate"], e.object_place(key)["location"]] == [[1.0, 2.0, 0.5]] * 2, keys
+
+
+def test_a_node_that_waits_for_a_wire_does_not_take_the_object_out_of_the_view():
+    """Panel lines on a cube made it vanish, and Scatter Plants the land (judges, 2026-12-28)."""
+    e = Engine()
+    node = e.add_shape("field_box", "Cube")["node"]
+    made = e.create_wired_node("field_groove", source=node, output="field", show=True)
+    assert made["waits"] == "guide" and e.scene.graph["display"] == node
+    e.undo()
+    assert list(e.scene.graph["nodes"]) == [node]
+    made = e.create_wired_node("field_mirror", source=node, output="field", show=True)
+    assert "waits" not in made and e.scene.graph["display"] == made["node"]["id"]
+
+
 def _of_node_by_hand(g, node):
     """The definition: the object a node ends, else the smallest one it is a step of."""
     ends = {k: r["node"] for k, r in SO.records(g).items() if r.get("node") in g["nodes"]}

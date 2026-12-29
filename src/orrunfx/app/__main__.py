@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import os
 import platform
 import sys
@@ -450,6 +451,7 @@ def main(argv: list[str] | None = None) -> int:
         picture.finish(w, lambda: w.viewport.drew)
     from PySide6.QtCore import QTimer
 
+    QTimer.singleShot(200, w, lambda: ready_shapes(w))
     if prefs.get("save.recover_prompt"):  # Preferences > Save & Load > Offer Recovery After a Crash
         # after a crash: offer the autosave back, once the window is up
         QTimer.singleShot(400, w, lambda: w.recovery_at_start(bool(args.scene)))
@@ -461,6 +463,23 @@ def main(argv: list[str] | None = None) -> int:
     elif start is None:
         offer_first_run(w)  # with the start screen up, its "This PC" card offers setup instead of a second window
     return app.exec()
+
+
+def ready_shapes(w, tries: int = 40) -> None:
+    """Once the first frame is up, make the drawing programs a first shape needs (VulkanViewport.warm_shapes)."""
+    from PySide6.QtCore import QTimer
+
+    warm = getattr(w.viewport, "warm_shapes", None)
+    if warm is None or getattr(w.viewport, "_warmed", False):
+        return
+    if w.viewport.frame_ms <= 0.0:
+        if tries:
+            QTimer.singleShot(200, w, lambda: ready_shapes(w, tries - 1))
+        return
+    try:
+        warm()
+    except Exception:  # noqa: BLE001 - they are then made with the first shape
+        logging.getLogger(__name__).exception("the programs for shapes could not be made ahead")
 
 
 def compiled_core_works() -> bool:

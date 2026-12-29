@@ -148,7 +148,7 @@ class ContextMenus:
         self.put(m, w.add_menu)
         keys, loose = w.ops.several(), w.loose.picked()
         if keys or loose:
-            name = w.loose.name(loose) if loose else w.ops._names(keys)
+            name = w.loose.shown(loose) if loose else w.ops._names(keys)
             s = self.sub(m, f"Selected: {name}", None, lambda _s: None)
             if loose:
                 self.fill_loose(s, loose)
@@ -197,9 +197,9 @@ class ContextMenus:
                 if shape:
                     self.row(m, word, lambda mode=mode: w.edit_mode.set_mode(mode), art)
             self.put(m, w.act_props)
+        if kind == "shape":  # what a shape is worked on with, before what any object has
+            self.put(m, None, w.modifier_menu)  # Boolean is in it, as in Blender
         self.put(m, None, w.act_duplicate, w.act_rename, w.act_key, w.attach_menu, w.group_menu)
-        if kind == "shape" and w.ops.others():
-            self.sub(m, "Boolean", "mod_mask", lambda s: self.put(s, w.cut_menu, w.join_menu, w.overlap_menu))
         self.put(m, None, w.act_frame_selected, w.act_hide, w.act_delete)
         self.everything(m)
 
@@ -222,7 +222,7 @@ class ContextMenus:
 
     # -- lamps and cameras ----------------------------------------------------------------------------
     def loose(self, key: str, at: QPoint) -> None:
-        m = self.new(self.win.loose.name(key), "light_sun" if is_lamp(key) else "outliner_ob_camera")
+        m = self.new(self.win.loose.shown(key), "light_sun" if is_lamp(key) else "outliner_ob_camera")
         self.fill_loose(m, key)
         self.show(m, at)
 
@@ -335,7 +335,7 @@ class ContextMenus:
         m = self.new(f"{n} {plural}" if n > 1 else kind.title(), {"corner": "vertexsel", "edge": "snap_edge", "face": "mesh_plane"}.get(kind, "mesh_cube"))
 
         def tool(word: str, name: str, art: str | None, key: str) -> None:
-            self.row(m, word, lambda: e.start(name), art, f"{word}  ({key})")
+            self.row(m, word, lambda: e.start(name, menu=True), art, f"{word}  ({key})")
 
         def one(word: str, name: str, key: str = "", art: str | None = None, on: bool = True) -> None:
             self.row(m, word, lambda: e.one_key(name), art, f"{word}  ({key})" if key else "", enabled=on)
@@ -364,7 +364,7 @@ class ContextMenus:
         tool("Knife", "knife", "op_knife", "K")
         self.put(m, None)
         self.sub(m, "Select", "select_set", self.fill_edit_select)
-        self.row(m, "Hide", e.hide_selected, "hide_off", "Hide  (H)")
+        self.row(m, "Lock Selected", e.hide_selected, "hide_off", "It stays in view but can't be picked, until Alt+H  (H)")
         if kind == "part":
             one("Delete", "delete", "X", "trash")
         else:
@@ -383,7 +383,7 @@ class ContextMenus:
         for word, mode in (("Corners", "vertex"), ("Edges", "edge"), ("Faces", "face"), ("Parts", "part")):
             self.row(m, word, lambda mode=mode: e.set_select_mode(mode), None, f"Pick {word.lower()}", e.select_mode == mode)
         self.put(m, None)
-        self.row(m, "Loop Cut", lambda: e.start("loopcut"), None, "Loop Cut  (Ctrl+R)")
+        self.row(m, "Loop Cut", lambda: e.start("loopcut", menu=True), None, "Loop Cut  (Ctrl+R)")
         self.row(m, "Knife", lambda: e.start("knife"), "op_knife", "Knife  (K)")
         self.row(m, "Select All", lambda: e.run_select("all"), "select_set", "Select All  (A)")
         self.row(m, "Show Hidden", e.unhide, "hide_off", "Show Hidden  (Alt+H)", enabled=bool(e.hidden))
@@ -549,9 +549,9 @@ class ContextMenus:
         else:
             m = self.new(item.node.get("title") or one, "nodetree")
             if "flags" in item.node:
-                for flag, word, key, tip in (("display", "Show in View", "R", "This node's result is what the view shows"),
-                                             ("bypass", "Mute", "Q", "Its input goes through unchanged"),
-                                             ("template", "Show as Wire", "W", "A wire drawing of it stays in the view")):
+                for flag, word, key, tip in (("display", "Display", "R", "This node's result is what the view shows"),
+                                             ("bypass", "Bypass", "Q", "Its input goes through unchanged"),
+                                             ("template", "Template", "W", "A wire drawing of it stays in the view")):
                     self.row(m, word, lambda flag=flag: view.flagToggled.emit(one, flag), None, f"{tip}  ({key})", bool(item.flags.get(flag)))
             if item.node.get("subnet") or str(item.node.get("type", "")).startswith("asset."):
                 self.row(m, "Enter Subnet", lambda: view.dive(one), None, "Go Inside  (Enter)")

@@ -127,7 +127,8 @@ def checked(c) -> dict:
                 out[k] = v
     for a, b in (("track_axis", "up_axis"), ("track_axis", "lock_axis"), ("forward_axis", "up_axis")):
         if a in fields and b in fields and of(out, a)[-1] == of(out, b)[-1]:
-            raise ConstraintError(f"{c['type']}: {a} and {b} can't be the same axis")
+            said = [w.replace("_", " ").title() for w in (c["type"], a, b)]
+            raise ConstraintError(f"{said[0]}: {said[1]} and {said[2]} can't be the same axis")
     return out
 
 

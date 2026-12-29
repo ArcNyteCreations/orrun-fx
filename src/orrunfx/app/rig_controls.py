@@ -853,6 +853,38 @@ class RigControls:
             self.key()
         self.w.viewport.update()
 
+    def turn_keys(self) -> None:
+        """R: the picked joint turns with the mouse or by typed degrees."""
+        from ..character import controls as CT
+        from .turn_keys import TurnKeys
+
+        rings = self.rings()
+        if not rings or self.part is None:
+            self.w.notice("Pick a joint of the body first", 4000)
+            return
+        view = -np.asarray(self.w.viewport.camera.basis()[0], float)
+
+        def show(axis: np.ndarray, deg: float) -> None:
+            if abs(float(axis @ view)) > 1 - 1e-9:
+                part = FREE if len(rings) > 1 else rings[0]["part"]
+            else:  # the way it turns that is nearest to that axis
+                part = max(rings, key=lambda g: abs(float(g["axis"] @ axis)))["part"]
+            g = next((g for g in rings if g["part"] == part), None)
+            if self.dragging:  # each step counts from where it began
+                self.q, self._round = self._q0.copy(), 0.0
+            self._turn(part, {"by": deg if g is None or float(g["axis"] @ axis) >= 0 else -deg}, False)
+
+        def keep() -> None:
+            self.dragging = False
+            self.key()
+
+        def drop() -> None:
+            self.cancel()
+            self.w.viewport.update()
+
+        joint = self.info[self.part].turns if self.part in self.info else self.part
+        self.turning = TurnKeys(self.w, CT.label(joint), self.positions[self.part], show, keep, drop)
+
     # the Pose page's sliders: show while held, key when let go
     def edit(self, change, joint: str | None = None) -> None:
         """Show the pose ``change(q)`` makes of the one the edit began with; ``joint``: the one turned, so what holds stays put."""

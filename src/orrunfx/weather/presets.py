@@ -31,7 +31,7 @@ WEATHER_PRESETS: dict[str, Preset] = {
            trigger_height=1400.0, trigger_count=7, head_start=40.0, fall="clouds", darkness=0.15,
            cover="storm", cover_gap=0.4, lightning=12.0)),
     "storm_sky": Preset(
-        "Storm sky (quick)", "Ready-made storm clouds to the horizon with lightning and rain. Nothing is simulated but the "
+        "Storm Sky", "Ready-made storm clouds to the horizon with lightning and rain. Nothing is simulated but the "
         "wet ground.",
         _w(sky="rain", clouds=False, fall="rain", fall_rate=15.0, wind=5.0, start_wet=10.0, darkness=0.15, cover="storm",
            lightning=12.0)),

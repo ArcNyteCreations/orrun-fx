@@ -127,3 +127,11 @@ def software_view(monkeypatch):
     """Windows made in this test draw with the simple software view. (Set while the test runs, never when a file is
     imported: that reached every other test of the process, whose windows then had no Vulkan view.)"""
     monkeypatch.setenv("ORRUNFX_VIEWPORT", "software")
+
+
+@pytest.fixture(autouse=True)
+def _forget_folded_boxes():
+    """The app keeps the boxes the user folded for as long as it runs; a test starts with none."""
+    from orrunfx.app.widgets import PropPanel
+
+    PropPanel.kept.clear()

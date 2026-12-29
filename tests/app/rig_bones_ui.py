@@ -69,7 +69,7 @@ def robot(w) -> dict:
     w.stage.mode_actions["rig"].trigger()
     wait(w)
     rm.refresh()
-    assert rm.active and rm.pose_node, rm.describe()
+    assert rm.active and not rm.pose_node, rm.describe()  # its nodes come with the first bone
     out: dict = {"tool": rm.tool}
     # a root bone: E, click the chest low, click it high
     key(vp, Qt.Key_E, label="E")
@@ -87,6 +87,8 @@ def robot(w) -> dict:
     out["head_bone"] = {"name": rm.bone, **(rm.bones().get(rm.bone) or {})}
     # a chain along the left arm: pick the root, E, drag from shoulder to wrist
     rm.bone = root
+    w.rig_panel.xmirror_btn.click()
+    inputs.append("X-Axis Mirror")
     key(vp, Qt.Key_E, label="E")
     pts = [screen(rm, [x, -0.06, 1.43]) for x in [0.29 + 0.55 * t / 11 for t in range(12)]]
     stroke(vp, pts, "drag along the left arm")
@@ -124,6 +126,22 @@ def robot(w) -> dict:
     wait(w)
     rm.refresh()
     out["fk_turn"] = [v0, (rm.info.get("values") or {}).get(end)]
+    rm.bone = end  # R, a number, Return
+    was = rm.row(end).get("value")
+    key(vp, Qt.Key_R, label="R")
+    for k in (Qt.Key_4, Qt.Key_5):
+        key(vp, k, label="45")
+    out["typed_preview"] = rm.bone_drag["value"]
+    key(vp, Qt.Key_Return, label="Return")
+    wait(w)
+    rm.refresh()
+    out["typed_turn"] = [was, rm.row(end).get("value")]
+    key(vp, Qt.Key_R, label="R")
+    key(vp, Qt.Key_9, label="9")
+    key(vp, Qt.Key_Escape, label="Esc")
+    wait(w)
+    rm.refresh()
+    out["dropped_turn"] = rm.row(end).get("value")
     shot(w, rm, "pose")
     # Weights: 3, A, then the hand by hand
     key(vp, Qt.Key_3, label="3")

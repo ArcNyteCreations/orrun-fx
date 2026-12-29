@@ -167,3 +167,17 @@ def test_a_creatures_bones_follow_each_other_from_the_panel(w):
     settle(w)
     d = w.engine.list_drivers("arm")["drivers"][0]
     assert d["reads"][0]["joint"] in names and not d["problem"]
+
+
+def test_picking_another_mesh_in_the_window_keeps_the_app_alive(w):
+    """The list that was clicked is still there while the page it stands on is made again (it used to close the app)."""
+    from PySide6.QtCore import QCoreApplication, QEvent
+
+    key = w.engine.add_shape("field_box")["id"]
+    w.creature_window.reload()
+    for source in (f"node:{key}", "file", f"node:{key}"):
+        was = got(w, QComboBox, "creature_source")
+        choose(w, "creature_source", source if source != "file" else was.itemData(was.count() - 1))
+        assert was.count()  # not deleted under the click
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+    assert w.creature_window.source == f"node:{key}"

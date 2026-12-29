@@ -65,7 +65,7 @@ def _repeat(G, S, p, ctx):
     return out, V.attr("copy", 1, "integer")
 
 
-@geo_node("shape_join", "Merge Points", {"where": _WHERE, "group": whole("Merge ID", 0, help="For by ID: points with the same number become one")},
+@geo_node("shape_join", "Merge by Distance", {"where": _WHERE, "group": whole("Group ID", 0, help="For by ID: points with the same number become one")},
           {"by": (choice("Mode", ("distance", "along edges", "number"), help="along edges: only points that share an edge"), "distance"),
            "distance": (num("Distance", 0.001, 0.0, soft=(0.0, 0.1), step=0.001, dec=4, unit="m").spec, 0.001)},
           summary="Points joined by {by}")  # fmt: skip
@@ -115,7 +115,7 @@ def _name(G, S, p, ctx):
 
 
 # -- curves --------------------------------------------------------------------------------------------------------------
-@geo_node("curve_make", "Points to Curves", {"where": _WHERE, "group": whole("Curve", 0, help="Points with the same number are on one curve"),
+@geo_node("curve_make", "Points to Curves", {"where": _WHERE, "group": whole("Curve Group ID", 0, help="Points with the same number are on one curve"),
                                             "by": free("number", lambda: V.attr("index", 1, "integer", V.glob("index")))},
           {"loop": (ParamSpec("Cyclic", toggle=True, help="The end joins the start"), False)}, summary="Curves through points[, closed{?loop}]")  # fmt: skip
 def _curve_make(G, S, p, ctx):
@@ -446,7 +446,7 @@ def _paths_curves(G, S, p, ctx):
     return out
 
 
-@value_node("edge_paths_on", "Edge Path Selection", {"start": free("yes/no"), "next": _NEXT}, outs=("value", "passes"), summary="Whether a way passes here")
+@value_node("edge_paths_on", "Edge Paths to Selection", {"start": free("yes/no"), "next": _NEXT}, outs=("value", "passes"), summary="Whether a way passes here")
 def _paths_on(S, p, ctx):
     """Yes for points that a way from a start point passes, and how many ways do: thick roots where many meet."""
 

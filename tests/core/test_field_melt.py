@@ -123,7 +123,7 @@ def test_the_melt_node_plays_the_torch_over_the_shot():
     assert json.loads(e.get_node("melt")["params"]["heat"]) == []
     with pytest.raises(CommandError):
         e.field_torch("melt", [0, 0, 0.3], [0, 0, 0])
-    with pytest.raises(CommandError, match="not a Field Melt node"):
+    with pytest.raises(CommandError, match="not a Melt node"):
         e.field_torch("bar", [0, 0, 0.3], [0, 0, -1])
 
 
@@ -184,5 +184,5 @@ def test_the_erode_node_and_field_jet_command():
     assert f.recipe().nodes[f.root]["kind"] == "band"
     with pytest.raises(CommandError, match="needs an end"):
         e.field_jet("wear", [0, 0, 0.6], [0, 0, -1], at_end=[0.1, 0, 0.6])
-    with pytest.raises(CommandError, match="not a Field Erode node"):
+    with pytest.raises(CommandError, match="not a Erode node"):
         e.field_jet("rock", [0, 0, 0.6], [0, 0, -1])

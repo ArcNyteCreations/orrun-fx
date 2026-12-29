@@ -110,7 +110,7 @@ def _outside(grid: G.Grid, v, size: int) -> np.ndarray:
     return grid.outside(v.args[0], size) if v.op == "attr" else np.zeros(size)
 
 
-@geo_node("volume_sample", "Sample Volume", {"value": free("any"), "position": place(), "voxel": free("vector")},
+@geo_node("volume_sample", "Sample Grid", {"value": free("any"), "position": place(), "voxel": free("vector")},
           {"channel": (CHANNEL, "density"), "how": (choice("Interpolation Mode", ("smooth", "nearest", "cubic"), help="smooth: mixed between the 8 voxels round the place"), "smooth")},
           geos=(TARGET,), outs=outs("value", "inside"), category="value", summary="{channel} of a volume, {how}")  # fmt: skip
 def _sample(G_, S, p, ctx):
@@ -150,7 +150,7 @@ def _channel(grid: G.Grid, text: str):
     return V.attr(name, 1 if a.ndim == 1 else a.shape[1])
 
 
-@geo_node("volume_slope", "Volume Gradient", {"value": free("any"), "position": place()}, {"channel": (CHANNEL, "density")}, geos=(TARGET,),
+@geo_node("volume_slope", "Grid Gradient", {"value": free("any"), "position": place()}, {"channel": (CHANNEL, "density")}, geos=(TARGET,),
           outs=outs("gradient", "curl", "divergence", "laplacian"), category="value", summary="How {channel} changes from place to place")  # fmt: skip
 def _slope(G_, S, p, ctx):
     """How a volume changes round a place: the way up (gradient) for a number; swirl (curl) and outflow (divergence) for a flow; and
@@ -180,7 +180,7 @@ def _slope(G_, S, p, ctx):
             V.host(v.size, read(lambda _d, lap: lap, v.size), v.kind))  # fmt: skip
 
 
-@geo_node("volume_info", "Volume Info", options={"channel": (CHANNEL, "density")}, geos=(TARGET,), outs=outs("matrix", "voxel_size", "count", "low", "high", "outside"),
+@geo_node("volume_info", "Grid Info", options={"channel": (CHANNEL, "density")}, geos=(TARGET,), outs=outs("matrix", "voxel_size", "count", "low", "high", "outside"),
           category="value", summary="Where a volume is and how fine")  # fmt: skip
 def _info(G_, S, p, ctx):
     """A volume's voxel size, how many voxels count, the box they fill, the matrix from voxel numbers to places, and what a channel
@@ -204,7 +204,7 @@ def _kept(g: Geometry, keep: np.ndarray, who: str) -> Geometry:
     return out
 
 
-@geo_node("volume_clip", "Clip Volume", {"where": _WHERE},
+@geo_node("volume_clip", "Clip Grid", {"where": _WHERE},
           {"box": (ParamSpec("Limit to Box", toggle=True, help="Keep only voxels between the corners"), False),
            "low": (vec3("Min Corner", unit="m").spec, (-1.0, -1.0, -1.0)), "high": (vec3("Max Corner", unit="m").spec, (1.0, 1.0, 1.0)),
            "channel": (CHANNEL, "density"), "least": (VN.num("Threshold", 0.0, 0.0, help="Voxels whose channel is no more than this, plus or minus, go; 0 keeps all").spec, 0.0)},
@@ -225,7 +225,7 @@ def _clip(G_, S, p, ctx):
     return _kept(g, keep, ctx.node_id)
 
 
-@geo_node("volume_combine", "Combine Volumes", options={
+@geo_node("volume_combine", "Combine Grids", options={
     "how": (choice("Keep", ("either", "both", "first only"), help="either: voxels of one or the other; both: only where they overlap; first only: the first less the second"), "either"),
     "mix": (choice("Operation", ("first", "add", "multiply", "largest", "smallest"), help="Where both have voxels"), "first")},
           geos=(GEO, _VOLUME), category="gas", summary="Voxels of {how}, values: {mix}")  # fmt: skip
@@ -275,7 +275,7 @@ def _combine(G_, S, p, ctx):
     return out
 
 
-@geo_node("volume_place", "Transform Volume", {"matrix": VN.matrix()},
+@geo_node("volume_place", "Transform Grid", {"matrix": VN.matrix()},
           {"move": (vec3("Translation", unit="m").spec, (0.0, 0.0, 0.0)), "turn": (VN.turn("Rotation").spec, (0.0, 0.0, 0.0)),
            "scale": (VN.num("Scale", 1.0, 0.0001, soft=(0.1, 4.0)).spec, 1.0),
            "voxel": (ParamSpec("Voxel Size", "m", 0.0, 1000.0, 0.0, 0.5, 0.005, 4, help="0 keeps the voxels it has where it can"), 0.0)},
@@ -337,7 +337,7 @@ def _into(g: Geometry, grid, M: np.ndarray, dx: float) -> Geometry:
     return G.build((-0.5 * dx,) * 3, dx, ijk, got, keep=g)
 
 
-@geo_node("volume_outside", "Set Volume Background", options={"channel": (CHANNEL, "density"), "number": (VN.num("Value", 0.0, soft=(-1.0, 1.0)).spec, 0.0)},
+@geo_node("volume_outside", "Set Grid Background", options={"channel": (CHANNEL, "density"), "number": (VN.num("Value", 0.0, soft=(-1.0, 1.0)).spec, 0.0)},
           category="gas", summary="{channel} is {number} where there are no voxels")  # fmt: skip
 def _set_outside(G_, S, p, ctx):
     """Says what a channel is where the volume has no voxels, for nodes that read it there."""
@@ -349,7 +349,7 @@ def _set_outside(G_, S, p, ctx):
 
 @geo_node("volume_points", "Distribute Points in Volume", options={
     "how": (choice("Mode", ("random", "even"), help="random: more points where the volume is denser; even: a regular grid of points where it is over the least"), "random"),
-    "channel": (CHANNEL, "density"), "amount": (VN.num("Points per m³", 1000.0, 0.0, soft=(0.0, 100_000.0), step=10.0, dec=1,
+    "channel": (CHANNEL, "density"), "amount": (VN.num("Density", 1000.0, 0.0, soft=(0.0, 100_000.0), step=10.0, dec=1,
                                                        help="Points in a cubic meter where the channel is 1").spec, 1000.0),
     "seed": (VN.whole("Seed", 0, 0).spec, 0), "spacing": (vec3("Spacing", (0.1, 0.1, 0.1), soft=(0.01, 1.0), unit="m").spec, (0.1, 0.1, 0.1)),
     "least": (VN.num("Threshold", 0.1, help="For even: only where the channel is over this").spec, 0.1)},

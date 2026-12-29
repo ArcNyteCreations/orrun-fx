@@ -54,11 +54,11 @@ def test_new_camera_from_the_panel(shot):
     w, p = shot, shot.cameras_panel
     assert p.list.count() == 1 and "active" in p.list.item(0).text()
     assert w.viewport.looking_through() and w.viewport.camera.name == "Portrait"
-    assert {k for k, b in p.parts.items() if b.isChecked()} == {"body", "lens", "focus", "shake"}
+    assert {k for k, b in p.parts.items() if b.isChecked()} == {"focus", "shake"}, "the body and the lens are on every camera"
     p.part("operator")
     go(w)
     assert p.parts["operator"].isChecked()
-    assert w.engine.get_history()["undo"][-1].startswith("direct")
+    assert w.engine.get_history()["undo"][-1].startswith("settings of")
 
 
 def test_a_camera_edit_keeps_the_cooked_frames(shot):
@@ -109,7 +109,8 @@ def test_view_to_camera_and_focus_pick(shot):
     go(w)
     assert v.looking_through()
     body = next(n for n in w.engine.scene.graph["nodes"].values() if n["type"] == "camera_body")
-    assert np.allclose(body["params"]["position"], v.free_camera.eye(), atol=1e-3)
+    way = np.subtract(body["params"]["target"], body["params"]["position"])
+    assert np.allclose(way / np.linalg.norm(way), v.free_camera.basis()[0], atol=1e-3), "it looks the way the view does"
     v.on_focus_pick(np.array([0.5, 0.25, 0.75]), v.camera)
     go(w)
     focus = next(n for n in w.engine.scene.graph["nodes"].values() if n["type"] == "camera_focus")
@@ -152,14 +153,29 @@ def test_cuts_follow_the_playhead(shot):
     assert v.camera.name == "Portrait" and "10" in w.cameras_panel.note.text()
 
 
-def test_a_view_setting_from_the_tray(shot):
-    w, form = shot, shot.cameras_panel.form
-    form._set("thirds", True)
+def test_what_the_view_draws_of_cameras_is_in_overlays(shot):
+    w = shot
+    a = next(a for a in w._overlay_menu().actions() if a.text() == "Lights")
+    assert a.isChecked()
+    a.trigger()
     go(w)
-    assert w.engine.scene.render.viewing == {"thirds": True} and w.viewport.camera.view["thirds"]
+    assert w.engine.scene.render.viewing == {"lamps": False} and not w.viewport.camera.view["lamps"]
     w.undo()
     go(w)
-    assert not w.engine.scene.render.viewing and not form.values()["thirds"]
+    assert not w.engine.scene.render.viewing
+
+
+def test_guides_and_safe_areas_are_on_the_picked_camera(shot):
+    from orrunfx.app.lens_trays import PropRow
+
+    w = shot
+    w.loose.pick(next(iter(w.camera_view.cameras())))
+    go(w)
+    rows = {r.p.key: r for r in w.params.findChildren(PropRow)}
+    assert {"limits", "sensor", "names", "surround", "picture", "safe", "eye"} <= set(rows)
+    rows["thirds"].editor.click()
+    go(w)
+    assert w.engine.scene.render.viewing == {"thirds": True}
 
 
 def test_the_picture_behind_the_shot(shot, tmp_path):

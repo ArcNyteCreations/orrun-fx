@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QHBoxLayout, QLabel, QL
 from ..core.plant_nodes import PART_LABEL, SETTINGS, read_setting
 from ..plants.presets import preset
 from .widgets import ChoiceBox, PropPanel, pick_colour
+from .widgets import RealSpinBox
 
 NONE = "Every setting of this plant. A dot marks what you changed."
 
@@ -81,7 +82,7 @@ class Row(QWidget):
         lay.addWidget(self.back)
 
     def _number(self, v: float, whole: bool) -> QDoubleSpinBox:
-        b = QDoubleSpinBox()
+        b = RealSpinBox()
         b.setRange(-1e6, 1e6)
         b.setKeyboardTracking(False)
         b.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)

@@ -114,7 +114,7 @@ def test_a_shape_and_several_have_short_menus(app, w):
     a, b = two(app, w)
     w.ops.set_picked([a])
     w.menus.picked(QPoint(300, 200))
-    assert {"Edit Mode", "Boolean", "Duplicate", "Delete", "All Object Actions"} <= set(rows(w))
+    assert {"Edit Mode", "Duplicate", "Delete", "All Object Actions", w.modifier_menu.title()} <= set(rows(w))
     few(w)
     w.ops.set_picked([a, b])
     w.menus.picked(QPoint(300, 200))
@@ -137,7 +137,7 @@ def test_edit_mode_menus_fit_the_kind_that_is_picked(app, w):
     assert "Extrude" in rows(w) and "Bevel" not in rows(w)
     few(w)
     e.set_select_mode("edge")
-    edge = next(s for s in e.pickable() if s.visible)
+    edge = next(s for s in e.pickable() if s.visible and s.name not in e.selection)  # (the face's own edges are selected now)
     e.feature_at = lambda pos, kind=None: edge.name
     w.menus.view(QPointF(300, 200))
     assert e.selection == [edge.name] and "Bevel" in rows(w) and "Extrude" not in rows(w), "the one clicked is picked"
@@ -154,7 +154,7 @@ def test_the_node_editor_answers_a_right_click(app, w):
     one = next(i for i in v.items_by_id.values() if "flags" in i.node)
     v.centerOn(one)
     v.on_context(v.mapFromScene(one.sceneBoundingRect().center()))
-    assert v.selected_nodes() == [one.node["id"]] and {"Show in View", "Mute", "Replace With…", "Delete"} <= set(rows(w))
+    assert v.selected_nodes() == [one.node["id"]] and {"Display", "Bypass", "Replace With…", "Delete"} <= set(rows(w))
     few(w)
     v.on_context(v.mapFromScene(v.items_rect().topLeft() - QPointF(300, 300)))
     assert {"Add Node…", "Paste", "Find Node…"} <= set(rows(w))

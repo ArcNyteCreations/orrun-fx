@@ -67,34 +67,37 @@ def drop(data: dict, keys: Iterable[str]) -> None:
 _ADDED = {k: k.replace("_", " ").title() for k in (
     "box", "cloth", "wall", "water", "ocean", "river", "weather", "sand", "powder_snow", "packed_snow", "mud", "jelly", "campfire", "candle",
     "dust", "explosion", "smoke", "spell", "steam", "thruster", "torch", "wreckage", "wind", "fan", "whirlwind", "whirlpool", "magnet",
-    "turbulence", "push", "drag", "spring", "bend", "tap", "hose", "shower", "burst", "drain", "pump")}
+    "turbulence", "push", "drag", "spring", "bend", "tap", "hose", "shower", "burst", "drain", "pump", "collider", "body")}
+_ADDED |= {"hw": "Hardware"}
 _ADDED |= {"whirlwind": "Vortex", "whirlpool": "Water Vortex", "magnet": "Magnetic", "push": "Force", "spring": "Harmonic",
-           "plate": "Metal Sheet", "mpm_domain": "Domain", "groom_strokes": "Groom Strokes", "sand_pour": "Sand Pour", "powder_snow_pour": "Snow Pour",
+           "plate": "Metal Sheet", "mpm_domain": "MPM Domain", "gas_domain": "Smoke Domain", "fire": "Fire", "mist": "Mist", "inflow": "Inflow", "outflow": "Outflow", "groom_strokes": "Groom Strokes", "sand_pour": "Sand Pour", "powder_snow_pour": "Snow Pour",
            "mud_pour": "Mud Pour"}
+
+
+# what the app adds to an id for the steps it makes itself (after a number anything counts: field_box1_cut_place)
+_STEP = ("place|cut|join|overlap|path|end|lens|focus|field|rocks|liquid|layers|bevels?|cage|edit|op|paint|part|piece|pose|quads|rig|"
+         "sculpt|skin|slot|solid|solver|trim")  # fmt: skip
 
 
 def _added_name(data: dict | None, key: str) -> str | None:
     """Words for an id a menu made up (box2: "Box 2"; field_box1_water1, from the shape Crate: "Crate Water"), None for any other.
     A name an object was given already gets a number: two things never read the same."""
-    m = re.fullmatch(r"(?:(field_[a-z_]+\d+)_)?([a-z][a-z_]*?)(\d+)", key)
+    m = re.fullmatch(rf"(?:(field_[a-z_]+?\d+)(?:_(?:{_STEP})\d*)*_)?([a-z][a-z_]*?)(\d*)", key)
+    if m is not None and not (m.group(1) or m.group(3) or key.endswith("_domain")):  # a plain word is a name somebody typed
+        return None
     word = _ADDED.get(m.group(2)) if m is not None else None
     if m is None or word is None:
         return None
     rec = records(data)
     if m.group(1) in rec:
         word = f"{label(data, m.group(1))} {word}"
-    taken, n = {r.get("label") for k, r in rec.items() if k != key}, int(m.group(3))
+    taken, n = {r.get("label") for k, r in rec.items() if k != key}, int(m.group(3) or 1)
     name = word if n == 1 else f"{word} {n}"
     return name if name not in taken else next(s for i in range(1, len(taken) + 2) if (s := f"{name}.{i:03d}") not in taken)
 
 
 def label(data: dict | None, key: str) -> str:
     return records(data).get(key, {}).get("label") or _added_name(data, key) or key
-
-
-# what the app adds to an id for the steps it makes itself (after a number anything counts: field_box1_cut_place)
-_STEP = ("place|cut|join|overlap|path|end|lens|focus|field|rocks|liquid|layers|bevels?|cage|edit|op|paint|part|piece|pose|quads|rig|"
-         "sculpt|skin|slot|solid|solver|trim")  # fmt: skip
 
 
 def _made_name(node: str) -> re.Match | None:
@@ -117,10 +120,17 @@ def node_name(data: dict | None, node: str) -> str:
     made = _made_name(node)
     if re.fullmatch(r"terrain_build\d*", node):  # the land in the shot (terrain_commands.BUILD_NODE)
         return "Terrain"
+    if n is not None and node == n["type"]:  # the scene's own solver, sky ...
+        return type_for(n).label.removeprefix("Field ").removeprefix("Mesh ")
+    if n is not None and node.endswith("_shown") and n["type"] == "effect_output":  # what draws it beside the rest (plant_commands._show)
+        return node_name(data, node.removesuffix("_shown"))
     if n is None or made is None:
+        plain = re.fullmatch(r"([a-z_]+?)_?(\d*)", node)
+        if n is not None and plain is not None and (n["type"].startswith("terrain_") or "_" in node and n["type"].startswith("plant")):
+            return " ".join(plain[1].replace("colour", "color").split("_")).title() + (f" {plain[2]}" if plain[2] else "")  # a name the terrain tools gave it
         return _added_name(data, node) or node
     number = "" if made.group(3) or made.group(2) in ("", "1") else f" {made.group(2)}"  # two of a kind stay two names
-    return type_for(n).label.removeprefix("Field ") + number
+    return type_for(n).label.removeprefix("Field ").removeprefix("Mesh ") + number
 
 
 def shown_name(data: dict | None, key: str, owners: Owners | None = None) -> str:
@@ -135,6 +145,10 @@ def shown_name(data: dict | None, key: str, owners: Owners | None = None) -> str
     return whole if key in (owner, end_of(data, owner)) else f"{whole} · {node_name(data, key)}"
 
 
+SIDES = {"-x": "left", "+x": "right", "-y": "front", "+y": "back", "-z": "bottom", "+z": "top"}
+_SIDE = r"[+-][xyz]"
+
+
 def in_words(data: dict | None, text: str) -> str:
     """``text`` with the ids in it as the names on screen: "delete field_box1_cut" reads "delete Crate". File names, paths and names
     somebody typed stay."""
@@ -145,13 +159,19 @@ def in_words(data: dict | None, text: str) -> str:
     def word(m: re.Match) -> str:
         t = m[0]
         if t in nodes or t in records(data):
-            return shown_name(data, t)
+            shown = shown_name(data, t)
+            kind = nodes[t]["type"] if t in nodes else None
+            # a node nobody named is called by its type's code: say the type's own words
+            return NODE_TYPES[kind].label if shown == t and kind in NODE_TYPES and (kind.startswith("camera_") or re.fullmatch(kind + r"_?\d*", t)) else shown
         if (added := _added_name(data, t)) is not None:  # deleted, or not made yet
             return added
         made = _made_name(t)
-        return t if made is None else NODE_TYPES[made.group(1)].label.removeprefix("Field ")
+        return t if made is None else NODE_TYPES[made.group(1)].label.removeprefix("Field ").removeprefix("Mesh ")
 
-    return re.sub(r"(?<![\w./\\-])[A-Za-z]\w*[\d_]\w*(?![\w/\\-]|\.\w)", word, text)
+    text = re.sub(r"(?<![\w./\\-])[A-Za-z]\w*[\d_]\w*(?![\w/\\-]|\.\w)", word, text)
+    # faces and edges by their side, as you see them from the front: "Cube.-y" is Cube's front face, "Cube.+z|Cube.-y" its top front edge
+    text = re.sub(rf"([\w ]*?\w(?:\.\d+)?)\.({_SIDE})\|[\w .]*?\.({_SIDE})(?![\w|])", lambda m: f"{m[1]}'s {SIDES[m[2]]} {SIDES[m[3]]} edge", text)
+    return re.sub(rf"(\w(?:\.\d+)?)\.({_SIDE})(?![\w|])", lambda m: f"{m[1]}'s {SIDES[m[2]]} face", text)
 
 
 def look(data: dict | None, name: str | None, owners: Owners | None = None) -> dict:

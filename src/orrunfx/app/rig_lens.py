@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
 from .names import RIG as NAMES
 from .slider_field import NumberBox
 from .widgets import PropPanel
+from .widgets import WholeSpinBox
 
 FOLLOW = "follow"  # orrunfx.character.core.rig.follow.FOLLOW: a limb that swings after the body
 
@@ -58,7 +59,7 @@ def fill(window, name: str, obj: dict, into) -> None:
         b.setEnabled(rig.on)
         b.toggled.connect(act)
         looks.addWidget(b)
-    count = QSpinBox()
+    count = WholeSpinBox()
     count.setObjectName("rig_onion_count")
     count.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)  # with buttons the number gets no room in this style
     count.setMinimumWidth(48)
@@ -377,7 +378,7 @@ def _motion(panel: PropPanel, rig, name: str) -> None:
         now = m["mapping"].get(t["key"])
         combo.setCurrentIndex(max(0, combo.findData(now[0])) if now else 0)
         rl.addWidget(combo, 1)
-        phase = QSpinBox()
+        phase = WholeSpinBox()
         phase.setObjectName(f"rig_motion_phase_{t['key']}")
         phase.setRange(0, 95)
         phase.setSingleStep(5)
@@ -418,7 +419,7 @@ def _motion(panel: PropPanel, rig, name: str) -> None:
     go = QWidget()
     gl = QHBoxLayout(go)
     gl.setContentsMargins(0, 0, 0, 0)
-    every = QSpinBox()
+    every = WholeSpinBox()
     every.setObjectName("rig_motion_every")
     every.setRange(1, 12)
     every.setValue(1)

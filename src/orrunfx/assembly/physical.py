@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""What the simulations are told about an assembly (Field to Physical on a Field Parts node). Facts only: nothing here bends,
+"""What the simulations are told about an assembly (Field to Physical on a Hull Parts node). Facts only: nothing here bends,
 tears or breaks.
 
 * a metal panel is a MetalSheet: its middle surface, its real thickness and material;

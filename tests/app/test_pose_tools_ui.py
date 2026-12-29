@@ -135,6 +135,23 @@ def test_a_click_pins_a_joint_and_a_second_lets_it_go(app, window):
     assert "foot.L" in w.rig.held()
 
 
+def test_r_and_a_number_turn_the_picked_joint(app, window):
+    w = window
+    w.rig.pick(next(js[0] for js in w.rig.limbs.values() if js[-1] == "hand.L"))
+    before = w.rig.positions["hand.L"].copy()
+    for k in (Qt.Key_R, Qt.Key_Y, Qt.Key_3, Qt.Key_0):
+        QTest.keyClick(w.viewport, k)
+    moved = w.rig.positions["hand.L"].copy()
+    assert np.linalg.norm(moved - before) > 0.15
+    QTest.keyClick(w.viewport, Qt.Key_Escape)
+    assert np.allclose(w.rig.positions["hand.L"], before, atol=1e-6) and not hero(w).keys
+    for k in (Qt.Key_R, Qt.Key_Y, Qt.Key_3, Qt.Key_0, Qt.Key_Return):
+        QTest.keyClick(w.viewport, k)
+    wait(app, lambda: hero(w).keys and not w.busy)
+    w._refresh_handles()
+    assert np.allclose(w.rig.positions["hand.L"], moved, atol=2e-3)
+
+
 def test_one_limb_only_when_whole_body_is_off(app, window):
     w = window
     find(w, QPushButton, "whole").click()

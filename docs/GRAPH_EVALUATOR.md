@@ -57,7 +57,7 @@ Code: `orrunfx/core/nodecache.py`. The app (scene cooks, the spreadsheet and dis
 command-line run gets them back instead of cooking again.
 
 - **What goes to disk.** Nodes whose outputs are all geometry and whose type is pure: every node in
-  `core/geo_nodes.py`, Field to Mesh, and types added with `nodecache.disk_cacheable(name)` (the cook may read
+  `core/geo_nodes.py`, Shape to Mesh, and types added with `nodecache.disk_cacheable(name)` (the cook may read
   only its parameters and inputs). A node is written when its cook took at least 0.05 s
   (`ORRUNFX_NODE_CACHE_MIN_S`). Objects, fields, solvers and assets stay in memory only, and so does any node
   with an asset or a plugin node upstream (their definitions are not in the key, so they could change under it).

@@ -12,7 +12,7 @@ listed, no code was copied.
 
 | Blender | Ours | |
 |---|---|---|
-| Displacement node: Height, Scale | *Texture depth* (Terrain to Field Model, Rock) times each photo-scanned surface's own height | Better: heights are in real metres to begin with |
+| Displacement node: Height, Scale | *Texture depth* (Terrain Surface, Rock) times each photo-scanned surface's own height | Better: heights are in real metres to begin with |
 | Displacement node: Midlevel | *Midlevel* | Have |
 | Displacement node: Normal input | the field's own surface direction | Other way |
 | Object space / world space | world size, like world space; a rock's scale changes its texture with it | Have |
@@ -20,7 +20,7 @@ listed, no code was copied.
 | Method: displacement only | *Bump strength* 0 | Have |
 | Method: displacement and bump | the default: bump holds only what is finer than a cell | Better: nothing counts twice |
 | Vector Displacement node (overhangs from a texture) | terrain overhangs come from *Terrain Cliffs* | Not yet: vector displacement maps |
-| Displace modifier: Texture, Strength, Midlevel, Direction (normal) | *Field Texture Displace* for any field; *Terrain Image* for height pictures (with *Midlevel*, *Turn*, *Repeat*, *Blur*, ten ways to mix) | Have, except Midlevel on *Field Texture Displace* |
+| Displace modifier: Texture, Strength, Midlevel, Direction (normal) | *Displace* for any field; *Terrain Image* for height pictures (with *Midlevel*, *Turn*, *Repeat*, *Blur*, ten ways to mix) | Have, except Midlevel on *Displace* |
 | Displace modifier: Direction X, Y, Z, RGB to XYZ | terrain moves along Z, fields along their surface | Not yet: other directions |
 | Displace modifier: Vertex group | *mask* input: altitude, slope, flow, curvature, noise, paint strokes or a picture | Better |
 | Dicing rate, render and viewport | *Fine cell* and *Far detail* in metres | Other way |
@@ -142,4 +142,4 @@ Blender itself has none; its community add-on BlenderGIS does (GPL: read for its
 Light scattered through snow;
 vector displacement maps; displacing along an axis other than the surface's own; whole planets;
 fill-only and scrape-only brushes, a falloff curve and pen pressure on land; real places outside the United States without a file; a real place's
-own aerial photo on it; shapefile and OpenStreetMap import; Midlevel on *Field Texture Displace*; skewing the spread of random rock sizes.
+own aerial photo on it; shapefile and OpenStreetMap import; Midlevel on *Displace*; skewing the spread of random rock sizes.

@@ -12,13 +12,14 @@ from __future__ import annotations
 import json
 
 from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QGridLayout, QHBoxLayout, QLabel, QMenu, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QGridLayout, QMenu, QVBoxLayout, QWidget
 
 from ..core.params import ParamSpec
-from ..sculpt.brushes import BRUSH_WORDS, BRUSHES, GROUPS
-from .stage.components import PanelFrame, StageButton, ui_font
+from ..sculpt.brushes import BRUSH_WORDS, BRUSHES, FALLOFFS, GROUPS, STAMPS
+from .stage.components import PanelFrame, StageButton
 from .stage.editbox import BOX_W, ScrubField
 from .theme import TOKENS
+from .tool_rows import Choice, axes, box, rows_in, side_by_side
 
 TISSUES = ("bone", "muscle", "fat", "skin", "detail")
 TISSUE_TIPS = {"bone": "Bone: the bone under everything; the body regrows over it (1)",
@@ -38,14 +39,6 @@ MASK_WORDS = {"grow": "Grow Mask", "shrink": "Shrink Mask", "smooth": "Smooth Ma
               "contrast": "Increase Contrast", "invert": "Invert Mask", "clear": "Clear Mask"}  # fmt: skip
 
 
-def _label(text: str, name: str, size: str = "size.xs") -> QLabel:
-    lb = QLabel(text)
-    lb.setObjectName(name)
-    lb.setFont(ui_font(size))
-    lb.setWordWrap(True)
-    return lb
-
-
 class SculptPanel(PanelFrame):
     """The Sculpt mode box. ``sync()`` re-reads the mode and places the box."""
 
@@ -60,23 +53,16 @@ class SculptPanel(PanelFrame):
         rim = int(TOKENS["space.2"])
         lay.setContentsMargins(rim + 4, rim, rim + 4, rim)
         lay.setSpacing(int(TOKENS["space.1"]))
-        head = QHBoxLayout()
-        self.title = _label("", "sculptBoxTitle", "size.md")
-        self.title.setFont(ui_font("size.md", bold=True))
-        head.addWidget(self.title, 1)
-        head.addWidget(_label("Sculpt", "sculptBoxKind"))
-        lay.addLayout(head)
         # brushes: one group's grid at a time, the group tabs above it
-        tabs = QHBoxLayout()
-        tabs.setSpacing(2)
+        brush = box("Brush", "sculptBrush", self)
+        lay.addWidget(brush)
         self.group_buttons: dict[str, StageButton] = {}
         for g, members in GROUPS:
             btn = StageButton(g, f"{g} brushes: {', '.join(BRUSH_WORDS[b] for b in members)}", checkable=True)
             btn.setObjectName(f"sculptGroup_{g}")
             btn.clicked.connect(lambda _=False, k=g: self._group(k))
-            tabs.addWidget(btn)
             self.group_buttons[g] = btn
-        lay.addLayout(tabs)
+        brush.body_layout.addWidget(side_by_side(*self.group_buttons.values()))
         self.group = GROUPS[0][0]
         grid = QGridLayout()
         grid.setSpacing(2)
@@ -95,10 +81,60 @@ class SculptPanel(PanelFrame):
                 btn.clicked.connect(lambda _=False, k=b: self._brush(k))
                 grid.addWidget(btn, 4, len(self.brush_buttons) % 3)
                 self.brush_buttons[b] = btn
-        lay.addLayout(grid)
-        # gestures, masks and parts: two menus and the trims
-        row = QHBoxLayout()
-        row.setSpacing(2)
+        brush.body_layout.addLayout(grid)
+        # the Project brush's targets, shown with that brush only
+        self.onto_btn = StageButton("", "Project Onto: the other fields this brush moves the surface onto "
+                                    "(Ctrl while painting only pushes outward)")  # fmt: skip
+        self.onto_btn.setObjectName("sculptProjectOnto")
+        self.onto_menu = QMenu(self)
+        self.onto_menu.aboutToShow.connect(self._fill_onto)
+        self.onto_btn.setMenu(self.onto_menu)
+        brush.body_layout.addWidget(self.onto_btn)
+
+        rows = rows_in(settings := box("Brush Settings", "sculptBrushSettings", self))
+        lay.addWidget(settings)
+        self.radius = ScrubField(RADIUS, mode.radius_px, "Brush radius")
+        self.radius.committed.connect(self._radius)
+        rows.add("Radius", self.radius, "The brush's radius in the view  (F)")
+        self.strength = ScrubField(STRENGTH, mode.strength, "Brush strength")
+        self.strength.committed.connect(self._strength)
+        rows.add("Strength", self.strength, "How much a stroke does  (Shift+F)")
+        self.falloff = Choice("Falloff", ((k, k.replace("_", " ").title()) for k in FALLOFFS if k != "curve"), lambda k: self._set("falloff", k),
+                              "How the brush fades to its rim")
+        self.falloff.setObjectName("sculptFalloff")
+        rows.add("Falloff", self.falloff)
+        self.stamp = Choice("Texture", ((k, k.replace("_", " ").title()) for k in STAMPS), lambda k: self._set("stamp", k), "A pattern the brush lays down")
+        self.stamp.setObjectName("sculptStamp")
+        rows.add("Texture", self.stamp)
+
+        rows = rows_in(stroke := box("Stroke", "sculptStroke", self))
+        lay.addWidget(stroke)
+        self.stabilize = ScrubField(STABILIZE, mode.stabilize, "Stabilize Stroke: the brush follows the pointer on a loose rope this many brush radii long")
+        self.stabilize.committed.connect(lambda v: self._set("stabilize", float(v)))
+        rows.add("Stabilize Stroke", self.stabilize)
+        self.jitter = ScrubField(JITTER, mode.jitter, "Jitter: the brush strays to the sides of the stroke by up to this many brush radii")
+        self.jitter.committed.connect(lambda v: self._set("jitter", float(v)))
+        rows.add("Jitter", self.jitter)
+
+        rows = rows_in(sym := box("Symmetry", "sculptSymmetry", self))
+        lay.addWidget(sym)
+        mirror, self.sym_buttons = axes("sculptMirror", "Mirror strokes across the {} plane", mode.toggle_symmetry)
+        rows.add("Mirror", mirror, "Mirror strokes across these planes")
+        self.radial = ScrubField(RADIAL, mode.radial, "Radial symmetry: copies of each stroke turned round the axis "
+                                 "through the middle (1: off)")  # fmt: skip
+        self.radial.setObjectName("sculptRadial")
+        self.radial.committed.connect(lambda v: mode.set_radial(int(round(v))))
+        rows.add("Radial", self.radial)
+        self.radial_axis = Choice("Radial Axis", (("x", "X"), ("y", "Y"), ("z", "Z")), lambda k: mode.set_radial(mode.radial, k),
+                                  "The axis the radial copies turn round")
+        self.radial_axis.setObjectName("sculptRadialAxis")
+        rows.add("Radial Axis", self.radial_axis)
+        self.tiles = ScrubField(TILES, mode.tile_count, "Tiling symmetry: copies of each stroke along X (1: off)")
+        self.tiles.committed.connect(self._tiles)
+        rows.add("Tiling", self.tiles)
+
+        masks = box("Mask", "sculptMask", self)
+        lay.addWidget(masks)
         self.mask_btn = StageButton("Mask", "Mask filters and masks from cavity, slope or the view")
         self.mask_btn.setObjectName("sculptMaskMenu")
         self.mask_btn.setMenu(self.mask_menu())
@@ -113,134 +149,51 @@ class SculptPanel(PanelFrame):
         em.addAction("Slice to New Object", lambda: mode.extract("slice_out"))
         em.addAction("Slice and Remove", lambda: mode.extract("slice"))
         self.extract_btn.setMenu(em)
-        row.addWidget(self.mask_btn, 1)
-        row.addWidget(self.gesture_btn, 1)
-        row.addWidget(self.extract_btn, 1)
-        lay.addLayout(row)
-        # radius, strength
-        sc = QGridLayout()
-        sc.setHorizontalSpacing(int(TOKENS["space.1"]))
-        sc.addWidget(_label("Radius px (F)", "editBoxLabel"), 0, 0)
-        sc.addWidget(_label("Strength (Shift+F)", "editBoxLabel"), 0, 1)
-        self.radius = ScrubField(RADIUS, mode.radius_px, "Brush radius")
-        self.radius.committed.connect(self._radius)
-        self.strength = ScrubField(STRENGTH, mode.strength, "Brush strength")
-        self.strength.committed.connect(self._strength)
-        sc.addWidget(self.radius, 1, 0)
-        sc.addWidget(self.strength, 1, 1)
-        lay.addLayout(sc)
-        row = QHBoxLayout()
-        row.setSpacing(2)
-        self.falloff_btn = StageButton("", "Falloff: how the brush fades to its rim (click to cycle)")
-        self.falloff_btn.setObjectName("sculptFalloff")
-        self.falloff_btn.clicked.connect(lambda: mode.cycle("falloff"))
-        self.stamp_btn = StageButton("", "Stamp: a pattern the brush lays down (click to cycle)")
-        self.stamp_btn.setObjectName("sculptStamp")
-        self.stamp_btn.clicked.connect(lambda: mode.cycle("stamp"))
-        row.addWidget(self.falloff_btn, 1)
-        row.addWidget(self.stamp_btn, 1)
-        lay.addLayout(row)
-        row = QHBoxLayout()
-        row.setSpacing(2)
-        row.addWidget(_label("Mirror", "editBoxLabel"))
-        self.sym_buttons: dict[str, StageButton] = {}
-        for a in "xyz":
-            b = StageButton(a.upper(), f"Mirror strokes across the {a.upper()} plane"
-                            + ("  (X)" if a == "x" else ""), checkable=True)  # fmt: skip
-            b.setObjectName(f"sculptMirror_{a}")
-            b.clicked.connect(lambda _=False, k=a: mode.toggle_symmetry(k))
-            row.addWidget(b)
-            self.sym_buttons[a] = b
-        lay.addLayout(row)
-        row = QHBoxLayout()
-        row.setSpacing(2)
-        row.addWidget(_label("Radial copies", "editBoxLabel"))
-        self.radial = ScrubField(RADIAL, mode.radial, "Radial symmetry: copies of each stroke turned round the axis "
-                                 "through the middle (1: off)")  # fmt: skip
-        self.radial.setObjectName("sculptRadial")
-        self.radial.committed.connect(lambda v: mode.set_radial(int(round(v))))
-        self.radial_axis = StageButton("", "The axis radial copies turn round (click to cycle)")
-        self.radial_axis.setObjectName("sculptRadialAxis")
-        self.radial_axis.clicked.connect(lambda: mode.set_radial(mode.radial, {"x": "y", "y": "z", "z": "x"}[
-            mode.radial_axis]))  # fmt: skip
-        row.addWidget(self.radial, 1)
-        row.addWidget(self.radial_axis, 1)
-        lay.addLayout(row)
-        # the Project brush's targets, shown with that brush only
-        self.onto_btn = StageButton("", "Project Onto: the other fields this brush moves the surface onto "
-                                    "(Ctrl while painting only pushes outward)")  # fmt: skip
-        self.onto_btn.setObjectName("sculptProjectOnto")
-        self.onto_menu = QMenu(self)
-        self.onto_menu.aboutToShow.connect(self._fill_onto)
-        self.onto_btn.setMenu(self.onto_menu)
-        lay.addWidget(self.onto_btn)
-        # stroke: stabilizer, jitter, tiling symmetry
-        st = QGridLayout()
-        st.setHorizontalSpacing(int(TOKENS["space.1"]))
-        st.addWidget(_label("Stabilize (radii)", "editBoxLabel"), 0, 0)
-        st.addWidget(_label("Jitter (radii)", "editBoxLabel"), 0, 1)
-        st.addWidget(_label("Tiles", "editBoxLabel"), 0, 2)
-        self.stabilize = ScrubField(STABILIZE, mode.stabilize, "Stroke stabilizer: a lazy rope, in brush radii")
-        self.stabilize.committed.connect(lambda v: self._set("stabilize", float(v)))
-        self.jitter = ScrubField(JITTER, mode.jitter, "Stroke jitter: dabs move across the stroke, in radii")
-        self.jitter.committed.connect(lambda v: self._set("jitter", float(v)))
-        self.tiles = ScrubField(TILES, mode.tile_count, "Tiling symmetry: copies of each stroke along X")
-        self.tiles.committed.connect(self._tiles)
-        st.addWidget(self.stabilize, 1, 0)
-        st.addWidget(self.jitter, 1, 1)
-        st.addWidget(self.tiles, 1, 2)
-        lay.addLayout(st)
+        masks.body_layout.addWidget(side_by_side(self.mask_btn, self.gesture_btn, self.extract_btn))
+
         # tissues (bodies)
-        self.tissue_label = _label("Tissue (1-5): a layer keeps its tissue", "editBoxLabel")
-        lay.addWidget(self.tissue_label)
-        trow = QHBoxLayout()
-        trow.setSpacing(2)
+        self.tissue_box = box("Tissue", "sculptTissue", self)
+        self.tissue_box.toggle.setToolTip("What new strokes shape; a layer keeps its tissue  (1 to 5)")
+        lay.addWidget(self.tissue_box)
         self.tissue_buttons: dict[str, StageButton] = {}
         for t in TISSUES:
             b = StageButton(t.capitalize(), TISSUE_TIPS[t], checkable=True)
             b.setObjectName(f"sculptTissue_{t}")
             b.clicked.connect(lambda _=False, k=t: mode.set_tissue(k))
-            trow.addWidget(b)
             self.tissue_buttons[t] = b
-        self.tissue_row = QWidget(self)
-        self.tissue_row.setLayout(trow)
-        lay.addWidget(self.tissue_row)
-        # layers
-        lay.addWidget(_label("Layers (first at the top)", "editBoxLabel"))
+        self.tissue_box.body_layout.addWidget(side_by_side(*self.tissue_buttons.values()))
+
+        layers = box("Layers", "sculptLayers", self)
+        lay.addWidget(layers)
         self.rows = QWidget(self)
         self.rows_lay = QVBoxLayout(self.rows)
         self.rows_lay.setContentsMargins(0, 0, 0, 0)
         self.rows_lay.setSpacing(2)
-        lay.addWidget(self.rows)
-        lrow = QHBoxLayout()
+        layers.body_layout.addWidget(self.rows)
         self.new_layer_btn = StageButton("New Layer", "The next stroke starts a new layer  (N)")
         self.new_layer_btn.setObjectName("sculptNewLayer")
         self.new_layer_btn.clicked.connect(mode.new_layer)
-        self.opacity = ScrubField(OPACITY, 1.0, "Layer opacity")
-        self.opacity.committed.connect(self._opacity)
-        lrow.addWidget(self.new_layer_btn)
-        lrow.addWidget(_label("Opacity", "editBoxLabel"))
-        lrow.addWidget(self.opacity)
-        lay.addLayout(lrow)
-        self.health_btn = StageButton("", "Field health: whether the distances round this layer's strokes are true "
-                                      "ones, which trims, bevels and collisions rely on")  # fmt: skip
+        self.health_btn = StageButton("", "Whether the distances round this layer's strokes are still true ones, which trims, bevels and "
+                                      "collisions rely on")  # fmt: skip
         self.health_btn.setObjectName("sculptHealth")
         self.health_btn.clicked.connect(mode.check_health)
-        lay.addWidget(self.health_btn)
-        # corrective
-        self.corr = QWidget(self)
-        cl = QGridLayout(self.corr)
-        cl.setContentsMargins(0, 0, 0, 0)
-        cl.addWidget(_label("Corrective: driver joint and its bend", "editBoxLabel"), 0, 0, 1, 2)
-        self.driver_btn = StageButton("", "The joint whose angle blends this layer in (click to cycle; strokes made "
-                                      "with the joint bent are keyed at that angle)")  # fmt: skip
-        self.driver_btn.setObjectName("sculptDriver")
-        self.driver_btn.clicked.connect(self._cycle_driver)
+        layers.body_layout.addWidget(side_by_side(self.new_layer_btn, self.health_btn))
+        rows = rows_in(layers)
+        self.opacity = ScrubField(OPACITY, 1.0, "Layer opacity")
+        self.opacity.committed.connect(self._opacity)
+        rows.add("Opacity", self.opacity)
+
+        # corrective: a layer blended in by how far a joint is bent
+        self.corr = box("Corrective Shape", "sculptCorrective", self)
+        lay.addWidget(self.corr)
+        rows = rows_in(self.corr)
+        self.driver = Choice("Driver", (), self._drive, "The joint whose angle blends this layer in; strokes made with the joint bent are keyed at that angle")
+        self.driver.setObjectName("sculptDriver")
+        rows.add("Driver", self.driver)
         self.bend = ScrubField(BEND, 0.0, "Driver joint bend")
         self.bend.committed.connect(self._bend)
-        cl.addWidget(self.driver_btn, 1, 0)
-        cl.addWidget(self.bend, 1, 1)
-        lay.addWidget(self.corr)
+        rows.add("Bend", self.bend)
+        lay.addStretch(1)
         self.hide()
 
     # -- reading -------------------------------------------------------------------------------------------
@@ -249,7 +202,6 @@ class SculptPanel(PanelFrame):
         if not m.active:
             self.hide()
             return
-        self.title.setText(m.layer or "New layer")
         shown = next((g for g, members in GROUPS if m.brush in members), self.group)
         self.group = shown
         members = dict(GROUPS).get(shown, ())
@@ -263,7 +215,7 @@ class SculptPanel(PanelFrame):
         self.jitter.set_value(m.jitter)
         self.tiles.set_value(m.tile_count)
         self.radial.set_value(m.radial)
-        self.radial_axis.setText(f"Round {m.radial_axis.upper()}")
+        self.radial_axis.put(m.radial_axis)
         onto = m.targets()
         self.onto_btn.setVisible(m.brush == "project" and m.tool is None)
         self.onto_btn.setText(f"Project Onto: {', '.join(onto) or 'pick a field'}")
@@ -271,13 +223,12 @@ class SculptPanel(PanelFrame):
         self.health_btn.setEnabled(m.layer is not None)
         self.radius.set_value(m.radius_px)
         self.strength.set_value(m.strength)
-        self.falloff_btn.setText(f"Falloff: {m.falloff.capitalize()}")
-        self.stamp_btn.setText(f"Stamp: {m.stamp.capitalize()}")
+        self.falloff.put(m.falloff)
+        self.stamp.put(m.stamp)
         for a, b in self.sym_buttons.items():
             b.setChecked(a in m.symmetry)
         body = bool(m.info.get("body"))
-        self.tissue_label.setVisible(body)
-        self.tissue_row.setVisible(body)
+        self.tissue_box.setVisible(body)
         for t, b in self.tissue_buttons.items():
             b.setChecked(t == m.tissue)
         self._fill_rows()
@@ -288,7 +239,10 @@ class SculptPanel(PanelFrame):
         self.corr.setVisible(body)
         if body:
             drv = (row.get("driver") or "") if row is not None else m.driver
-            self.driver_btn.setText(f"Driver: {drv or 'none'}")
+            self.driver.clear()
+            for j in ["", *(j for j in (m.info.get("joints") or []) if j != "root")]:
+                self.driver.addItem(j or "None", j)
+            self.driver.put(drv)
             self.bend.setEnabled(bool(drv))
             self.bend.set_value(float((m.info.get("angles") or {}).get(drv, 0.0)) if drv else 0.0)
         self.show()
@@ -364,7 +318,7 @@ class SculptPanel(PanelFrame):
             self.mode.set_tool(None)
         self.mode.set_brush(b)
 
-    def _set(self, what: str, v: float) -> None:
+    def _set(self, what: str, v: float | str) -> None:
         setattr(self.mode, what, v)
         self.mode.refresh()
 
@@ -396,11 +350,8 @@ class SculptPanel(PanelFrame):
         if self.mode.layer:
             self.mode.win.send_args("sculpt_layer_set", {"layer": self.mode.layer, "opacity": float(v)})
 
-    def _cycle_driver(self) -> None:
+    def _drive(self, nxt: str) -> None:
         m = self.mode
-        joints = [""] + [j for j in (m.info.get("joints") or []) if j != "root"]
-        cur = ((m.active_row() or {}).get("driver") or "") if m.layer else m.driver
-        nxt = joints[(joints.index(cur) + 1) % len(joints)] if cur in joints else ""
         if m.layer:
             m.win.send_args("sculpt_layer_set", {"layer": m.layer, "driver": nxt})
         else:  # no layer yet: the next stroke's new layer takes this driver

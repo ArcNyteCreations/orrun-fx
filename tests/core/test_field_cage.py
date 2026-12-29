@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Poly cages in Edit mode (M2): the subdivision matrix, crease weights, primitives promoted with the same
-surface, Blender's box-modelling verbs on named features, the Field Cage node, mesh in and Convert to Cage."""
+surface, Blender's box-modelling verbs on named features, the Cage node, mesh in and Convert to Cage."""
 
 import json
 
@@ -140,7 +140,7 @@ def test_proportional_editing_falls_off():
     assert w[one] == 1.0 and np.all(w[d > 0.06] == 0) and np.allclose(w[d < 0.06], 1 - d[d < 0.06] / 0.06)
 
 
-# -- Field Edit on cages ------------------------------------------------------------------------------------------
+# -- Edit Shape on cages ------------------------------------------------------------------------------------------
 def _hull(size=(0.12, 0.06, 0.04)) -> Engine:
     e = Engine()
     e.create_node("field_box", "hull", {"size": list(size), "center": [0, 0, size[2] / 2]})

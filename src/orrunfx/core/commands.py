@@ -120,6 +120,7 @@ from .effect_commands import EFFECT_COMMANDS, EFFECT_READS, EffectCommands
 from .object_commands import OBJECT_COMMANDS, OBJECT_READS, ObjectCommands
 from .attach_commands import ATTACH_COMMANDS, ATTACH_READS, AttachCommands
 from .origin_commands import ORIGIN_COMMANDS, OriginCommands
+from .modifier_commands import MODIFIER_COMMANDS, MODIFIER_READS, ModifierCommands
 from ..audio.strip_commands import STRIP_COMMANDS, STRIP_READS, StripCommands
 from .constraint_commands import CONSTRAINT_COMMANDS, CONSTRAINT_READS, ConstraintCommands
 from .move_commands import MOVE_COMMANDS, MoveCommands
@@ -137,7 +138,7 @@ from .placing_commands import PLACING_COMMANDS, PlacingCommands
 from .plant_commands import PLANT_COMMANDS, PLANT_READS, PlantCommands
 from ..vehicle.commands import VEHICLE_COMMANDS, VEHICLE_READS, VehicleCommands
 from .village_commands import VILLAGE_COMMANDS, VILLAGE_READS, VillageCommands
-from .terrain_commands import TERRAIN_COMMANDS, TERRAIN_READS, TerrainCommands
+from .terrain_commands import TERRAIN_COMMANDS, TERRAIN_READS, TerrainCommands, set_param
 from .script_commands import SCRIPT_COMMANDS, SCRIPT_READS, ScriptCommands
 from .setting_commands import SETTING_COMMANDS, SettingCommands
 from .view_commands import VIEW_COMMANDS, VIEW_READS, ViewCommands
@@ -566,7 +567,7 @@ def hardware_piece(hw, name: str, position=None):
                     render_triangles=tuple(map(tuple, hw.triangles.tolist())))  # fmt: skip
 
 
-class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, OriginCommands, ConstraintCommands, StripCommands,PlacingCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FeatherCommands, FieldCommands, FieldGestureCommands,
+class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, BrickCommands, PaintCommands, ComposeCommands, NetCommands, ZoneCommands, EffectCommands, MoveCommands, WindowCommands, ObjectCommands, AttachCommands, OriginCommands, ModifierCommands, ConstraintCommands, StripCommands,PlacingCommands, SoundCommands, AudioCommands, PatternCommands, HairCommands, FeatherCommands, FieldCommands, FieldGestureCommands,
              FieldEditCommands, SculptCommands, CurveCommands, WeldCommands, RetopoCommands, RigCommands, RigPartCommands, PartsCommands, VehicleCommands, AnimCommands, CleanCommands, AnimTools, ControlCommands,
              CharacterCommands, VisionCommands, MapCommands, TerrainCommands, PlantCommands, VillageCommands, RenderCommands, CameraCommands, PhotoCommands, LightingCommands, MatchCommands, FleshCommands,
              HealthCommands, NetworkEditCommands, ScriptCommands, FileCommands, StoryCommands, SettingCommands, ViewCommands):
@@ -1002,12 +1003,14 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         if "length_unit" in values and values["length_unit"] not in lengths.NAMES:
             raise CommandError(f"length_unit is one of {', '.join(k or repr(k) for k in lengths.NAMES)}, got {values['length_unit']!r}")
         _check(V.check_engine_settings, values)
-        self._checkpoint("change settings")
+        if {"frame_start", "frame_end"} & set(values):
+            _check(V.check_frames, values.get("frame_start", self.scene.settings.frame_start), values.get("frame_end", self.scene.settings.frame_end))
+        self._checkpoint("change the frame range" if set(values) <= {"frame_start", "frame_end"} else f"change {', '.join(k.replace('_', ' ') for k in sorted(values))}")
         scene = Scene.from_dict(self.scene.to_dict())  # publish a new object; never change the drawn one
         for k, v in values.items():
             setattr(scene.settings, k, _coerce(v))
         self.scene = scene
-        if set(values) - {"length_unit"}:  # how lengths are shown changes no result
+        if set(values) - {"length_unit", "frame_start", "frame_end"}:  # how lengths are shown and which frames play change no result
             self._invalidate()
         return self.describe_scene()["settings"]
 
@@ -1340,7 +1343,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             self._invalidate()
             return self.get_object(name)
         node = self._source_node(name)
-        self._edit(f"set {name}.{param}", lambda g: g.set_param(node, param, value))
+        self._edit(f"set {name}.{param}", lambda g: set_param(g, node, param, value))
         return self.get_object(name)
 
     @_guarded(mutates=True)
@@ -1697,7 +1700,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     def create_fissure(self, target: list | None = None, origin: list | None = None, curve: str | None = None,
                        ground: str | None = None, start: float = 1.0, name: str = "fissure", **settings) -> dict:
         """A crack that runs through the ground along a curve you can edit (Curve mode), from frame ``start`` on: the
-        frame an animated foot lands on, say. Give ``curve`` (a Field Spline's name) or ``origin`` and ``target``
+        frame an animated foot lands on, say. Give ``curve`` (a Spline's name) or ``origin`` and ``target``
         ([x, y, z] each): a curve is made between them. It starts at the curve's first point and ends at its last.
         ground: the breakable box it runs through (none: the one under the start, or a new concrete slab under the whole
         curve). settings: the Ground Fissure node's speed, ease, width, reach, depth, jag, branches, lift, burst; change
@@ -1712,7 +1715,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         if curve is not None:
             n = graph["nodes"].get(curve)
             if n is None or n["type"] != "field_spline":
-                raise CommandError(f"{curve!r} is not a Field Spline")
+                raise CommandError(f"{curve!r} is not a Spline")
             p = n["params"]
             pts = curve_points(curve, p.get("points", ""))
             if len(pts) < 2:
@@ -1769,7 +1772,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     def crack_along(self, name: str, points: list | None = None, curve: str | None = None, strength: float | None = None,
                     size: float | None = None, clear: bool = False) -> dict:
         """Draw a crack on a breakable: its pieces' borders follow the line, straight in from the surface, and it opens there
-        first. ``points`` ([x, y, z] each, in the world) lie on its surface; or give ``curve``, a Field Spline's name. Lines
+        first. ``points`` ([x, y, z] each, in the world) lie on its surface; or give ``curve``, a Spline's name. Lines
         add up; ``clear`` takes the old ones away first (alone: all of them). strength: the glue along all its lines, times
         the usual (0.4 unless set). size: the pieces beside the lines [m], 0 for half the usual. The lines move and turn with
         the breakable. One undo step."""
@@ -1798,7 +1801,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         if curve is not None:
             n = graph["nodes"].get(curve)
             if n is None or n["type"] != "field_spline":
-                raise CommandError(f"{curve!r} is not a Field Spline")
+                raise CommandError(f"{curve!r} is not a Spline")
             pts = curve_points(curve, n["params"].get("points", ""))
             if len(pts) < 2:
                 raise CommandError(f"{curve!r} needs at least two points")
@@ -1962,7 +1965,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         steel stays whole for now), meshed at ``resolution`` cells along the part's longest side. Where parts
         overlap the stiffer material keeps the overlap. Parts that touch are joined by a ``joint`` joint ("none"
         for none) that breaks at ``joint_strength`` N (0 never). prefix goes before every name (unset: the node's
-        name and an underscore, so parts never clash with the material nodes they are named after). From a Field Parts
+        name and an underscore, so parts never clash with the material nodes they are named after). From a Hull Parts
         node: metal panels as sheets of their real thickness, ribs held to the world, and its own bolts and hinges as the
         joints (hinges stay "waiting" until the metal solver can hold a sheet by one); resolution, pieces and joint are not used."""
         from ..fields.model import FieldError, FieldModel
@@ -1988,6 +1991,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         from ..assembly.nodes import assembly_of
 
         parts = assembly_of(f)
+        if parts is None and not f.tags:  # a plain shape: one solid part of the material a new Physical Material starts with
+            f = f.tagged("body", {**{k: G.NODE_TYPES["field_material"].defaults[k] for k in ("material", "form", "thickness")}, "grain": [0.0, 0.0, 0.0]})
         try:
             if parts is not None and (parts.panels or parts.ribs):  # built by parts: it knows its thicknesses, bolts and hinges
                 from ..assembly.physical import to_physical as parts_to_physical
@@ -2003,10 +2008,17 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         clash += [j.name for j in model.joints if any(x.name == j.name for x in self.scene.joints)]
         if clash:
             raise CommandError(f"names already in the scene: {clash}; give a prefix")
-        self._checkpoint(f"physical parts from {node}")
+        self._checkpoint(f"rigid bodies from {node}")
         for b in (*model.breakables, *model.metal_sheets):
             self.scene.add(b)
         self.scene.joints += model.joints
+        from . import scene_objects as SO
+
+        key = SO.of_node(graph, node)
+        if key is not None and SO.end_of(graph, key) == node:  # the parts take its place: it would stand still among them
+            data = dict(graph)
+            SO.put(data, key, view=False, render=False)
+            self.scene.graph = data
         self._invalidate()
         return {"parts": [{"name": b.name, "material": b.material, "pieces": b.pieces, "triangles": len(b.triangles),
                            "grain": b.grain} for b in model.breakables],
@@ -2021,7 +2033,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         with its origin at ``attach`` (the middle of its back, front, top, bottom, left or right side, its
         centre, or a point [x, y, z]; back = +y), placed there in the scene as Hardware (shape "mesh", name
         ``name``, default the node's) unless ``add`` is false. Its physical material is the cloth rigid
-        material of its parts (Field Material nodes); the answer also gives each triangle's look (render
+        material of its parts (Physical Material nodes); the answer also gives each triangle's look (render
         material) and a closed collision copy under ``collision_tris`` triangles (the arrays themselves with
         ``detail``). With no ``node`` it lists the nodes that output a field."""
         import numpy as np
@@ -2376,7 +2388,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                         speed: float = 0.0, lasts: float = 5.0) -> dict:
         """Sand, snow, mud or jelly in the shape of a field model (the graph node of a field shape, sculpt or imported mesh),
         where it stands: use "inflow" pours it steadily out for lasts seconds, "body" fills the shape once. litres a second
-        (0: a full stream); speed [m/s] along the model's Z (0: it falls out). Makes an MPM Domain when the scene has none. The model
+        (0: a full stream); speed [m/s] along the model's Z (0: it falls out). Makes an MPM Container when the scene has none. The model
         itself stays as it is: hide it, or a solid of the same shape holds the material in."""
         from ..solvers.liquid import model_field
 
@@ -2759,7 +2771,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     @_guarded(mutates=True)
     def set_node_param(self, name: str, param: str, value: Any) -> dict:
         """Set one parameter of a node. Only the nodes downstream of it recook."""
-        self._edit(f"set {name}.{param}", lambda g: g.set_param(name, param, value))
+        self._edit(f"set {name}.{param}", lambda g: set_param(g, name, param, value))
         return self.get_node(name)
 
     @_guarded(mutates=True)
@@ -2790,7 +2802,8 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         (the broken node it waits on), time_dependent (changes over time), cooked (ran in the last edit's cook)
         or cached (its result was reused), and its display, bypass and template flags. Also what the node says:
         summary (its sentence at this frame), counts per output (points, faces, pieces, objects) and cook_ms
-        (its last cook, when known), kept (memory or disk) and key (changes whenever its result may)."""
+        (its last cook, when known), kept (memory or disk), key (changes whenever its result may) and animated (its
+        keyed settings with their values at this frame)."""
         _check(V.check_number, frame, "frame", -1e6, 1e6)
         return self.node_status(frame)
 
@@ -2826,6 +2839,12 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
                       "display": graph.get("display") == k,
                       "bypass": bool(n.get("flags", {}).get("bypass")),
                       "template": bool(n.get("flags", {}).get("template"))}
+            if g.animated(k):  # what its keyed settings come to at this frame
+                try:
+                    now = g.params_at(k, frame, self.scene.settings.fps)
+                    out[k]["animated"] = {p: now[p] for p in {c.split(".")[0] for c in (*n.get("anim", {}), *n.get("expr", {}))}}
+                except G.GraphError:  # an expression that does not work: the node's error says so
+                    pass
         return {"nodes": out, "display": graph.get("display") if graph.get("display") in graph["nodes"] else None}
 
     def node_info(self, node: str, frame: float = 0.0) -> dict:
@@ -3298,7 +3317,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         if output is not None:
             outs = [s for s in outs if s.name == output]
         if not outs:
-            raise CommandError(f"node {node!r} ({t.label}) outputs no geometry or objects"
+            raise CommandError(f"{t.label} ({node}) outputs no geometry or objects"
                                + (f" on {output!r}" if output else ""))
         try:
             value = self._geo_evaluate(g, node, frame, graph)[outs[0].name]
@@ -3352,7 +3371,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             return ""
 
     def paints(self, node: str, graph: dict) -> bool:
-        """Whether ``node`` shows what a Field Paint node made (itself, or one it hangs off)."""
+        """Whether ``node`` shows what a Paint Surface node made (itself, or one it hangs off)."""
         links, seen, todo = graph.get("links", []), {node}, [node]
         while todo:
             k = todo.pop()
@@ -4401,6 +4420,8 @@ for _name in OBJECT_COMMANDS:  # whole objects: name, show, move, copy, key (doc
     setattr(Engine, _name, _guarded(mutates=_name not in OBJECT_READS)(getattr(Engine, _name)))
 for _name in ORIGIN_COMMANDS:  # Blender's Apply, Set Origin and Snap (docs/SCENE_OBJECTS.md)
     setattr(Engine, _name, _guarded(mutates=True)(getattr(Engine, _name)))
+for _name in MODIFIER_COMMANDS:  # Blender's modifiers: array, bevel, mirror, bend... (docs/SCENE_OBJECTS.md)
+    setattr(Engine, _name, _guarded(mutates=_name not in MODIFIER_READS)(getattr(Engine, _name)))
 for _name in ATTACH_COMMANDS:  # objects that move with others, groups, several at once (docs/ATTACH.md)
     setattr(Engine, _name, _guarded(mutates=_name not in ATTACH_READS)(getattr(Engine, _name)))
 for _name in CONSTRAINT_COMMANDS:  # objects that aim at, travel along or trail behind something (docs/CONSTRAINTS.md)
@@ -4496,7 +4517,7 @@ COMMANDS = [
     "set_keyframe", "delete_keyframe", "set_keyframes", "set_keyframes_many", "set_object_props", "get_object_props", "set_expression", "clear_animation", "get_animation",
     "evaluate_param", "sample_channel", "set_node_flag", "get_node_status", "get_handles", "move_handle", "upgrade_node",
     "create_asset", "explode_asset", "list_assets", "describe_asset", "install_asset", "save_asset",
-    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *ORIGIN_COMMANDS, *CONSTRAINT_COMMANDS,*PLACING_COMMANDS,
+    *NET_COMMANDS, *ZONE_COMMANDS, *EFFECT_COMMANDS, *MOVE_COMMANDS, *WINDOW_COMMANDS, *OBJECT_COMMANDS, *ATTACH_COMMANDS, *ORIGIN_COMMANDS, *MODIFIER_COMMANDS, *CONSTRAINT_COMMANDS, *PLACING_COMMANDS,
     "undo", "redo", "get_history", "describe_params", "add_marker", "remove_marker", "list_markers",
     *PATTERN_COMMANDS, *HAIR_COMMANDS, *FEATHER_COMMANDS, *NETWORK_EDIT_COMMANDS,
     "list_pyro_presets", "create_pyro", "list_weather_presets", "create_weather", "list_sky_covers", "set_sky_cover", "list_force_presets", "create_force", "list_tap_presets", "create_tap", "water_from_model", "pour_from_model", "smoke_from_model", "export_clouds_vdb", "export_gas_vdb", "export_gas_sequence", "export_baked_gas",

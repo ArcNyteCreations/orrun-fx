@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Flat bevels on every edge of a field at once (Field Filter: chamfer, chamfer_inside).
+"""Flat bevels on every edge of a field at once (Fillet Edges: chamfer, chamfer_inside).
 
 The edges are found on the field itself (``filters.creases``) and joined into runs. Each run stores the flat cut
 along it as distances to the bevel's own plane, which a grid holds exactly, and the cut is a sharp max (outside edges)

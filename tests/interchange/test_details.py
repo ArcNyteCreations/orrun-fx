@@ -61,7 +61,7 @@ def test_a_picture_gltf_cannot_hold_is_turned_into_one_or_left_out(tmp_path):
     assert len(notes) == 1 and "e.exr" in notes[0]
     got = read(tmp_path / "t.glb").materials
     assert tuple(images.pixels(got[0].images["colour"])[0, 0, :3]) == (0xFF, 0x33, 0x66) and not got[1].images
-    write(props.prop(d), tmp_path / "p.glb")  # what Field Import reads
+    write(props.prop(d), tmp_path / "p.glb")  # what Import Model reads
 
 
 def _edit_glb(path, change):

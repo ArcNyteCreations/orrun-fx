@@ -68,8 +68,8 @@ In the app: the **Mask** menu (filters, Mask from Cavity, Mask Faces Toward the 
 (Box Mask, Lasso Mask, Box Hide, Box Trim, Lasso Trim, Line Project; drag on the view) and **Extract** (Extract a
 Shell, Slice Out, Slice).
 
-**Trim** (`sculpt_trim`) turns a box, lasso or line gesture into a Field Outline (or Field Half Space for Line
-Project) and a Field Boolean after the layer: cut, add or intersect; the next stroke starts a new layer above it, so
+**Trim** (`sculpt_trim`) turns a box, lasso or line gesture into a Outline (or Half Space for Line
+Project) and a Boolean after the layer: cut, add or intersect; the next stroke starts a new layer above it, so
 the trim keeps its place in the history. **Extract** (`sculpt_extract`) makes a new part from the masked area (or a
 face set): a shell of a thickness, slice out (the part cut out, also a new part) or slice (cut away).
 

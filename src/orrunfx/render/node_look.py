@@ -20,6 +20,7 @@ the app). Values are from the mockup renderer (judges/2026-12-14/node-graph/src/
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field
 
 from PySide6.QtCore import QPointF, QRectF, Qt
@@ -33,7 +34,7 @@ NODE_TOKENS = {
     "nodecard.rim": "#4a4a4a",
     "nodecard.rule": "#454545", "nodecard.footer": "rgba(0, 0, 0, 0.12)",
     "nodecard.shadow": "rgba(0, 0, 0, 0.60)", "nodecard.select": "#ffffff",
-    "nodecard.value": "#f2f2f2", "nodecard.key": "#cbcbcb", "nodecard.tertiary": "#b0b0b0",
+    "nodecard.value": "#f2f2f2", "nodecard.keyed": "#f0d264", "nodecard.key": "#cbcbcb", "nodecard.tertiary": "#b0b0b0",
     "nodecard.flag.off": "#b0b0b0", "nodecard.flag.edge": "#4f4f4f",
     "nodecard.flag.on": "#4a3b28", "nodecard.flag.bypass": "#5b4a12", "nodecard.flag.mark": "#ff9f2e",
     "nodecard.signal": "#38e0ff",  # live numbers: counts and wire pills
@@ -97,6 +98,9 @@ FAMILY = {"geometry": "geo", "terrain": "geo", "modify": "mod", "attribute": "mo
           "output": "out", "asset": "out", "subnet": "out"}
 FAMILY_WORD = {"geo": "Geometry", "mod": "Modify", "fld": "Field", "emi": "Emitter", "sim": "Simulate", "hair": "Hair",
                "out": "Output"}
+KIND_WORD = {"subnet": "Subnet", "asset": "Asset", "solver": "Solver", "camera": "Camera", "value": "Utilities", "text": "Text",
+             "windows": "Interface", "material": "Material", "paint": "Paint", "scatter": "Instances", "attribute": "Attribute",
+             "terrain": "Terrain", "plants": "Plants", "village": "Building"}  # said under a name that is its type's own
 # the medallion round the icon: the family as a shape, so colour never carries
 # it alone (colour-blind people, the 50k overview where the words are gone)
 MEDAL = {"geo": "square", "mod": "circle", "fld": "diamond", "emi": "triangle", "sim": "hexagon", "hair": "capsule",
@@ -536,8 +540,9 @@ def layout(node: dict, status: dict, tokens: dict, ntype: dict | None = None,
            preview: bool = False, room: float = math.inf) -> Layout:
     """One look at every zoom (owner, 2026-12-27: zoomed out shows the same details, smaller).
 
-    ``room``: how much taller than its barest self a node may grow (the editor gives each node the free space
-    below it, so settings and the preview never cover a neighbour; a selected node gets all it needs)."""
+    ``room``: how much taller a node may grow for its preview (the editor gives each node the free space below it, so the
+    picture never covers a neighbour; a selected node gets all it needs). Its settings always show: a node that dropped rows
+    when another came near read as broken (testers, 2026-12-28)."""
     kinds = node.get("socket_types", {})  # a zone's pairing socket is drawn as the zone, not as a row (N4)
     ins = [n for n in node.get("inputs", []) if kinds.get(n) != "zone"]
     outs = [n for n in node.get("outputs", []) if kinds.get(n) != "zone"]
@@ -562,12 +567,11 @@ def layout(node: dict, status: dict, tokens: dict, ntype: dict | None = None,
     lay.story = QRectF(PAD, y + (6 if lines else 0), W - 2 * PAD, lh * len(lines))
     lay.story_lines = lines
     y = lay.story.bottom() + (2 if lines else 0)
-    fits = 3 if math.isinf(room) else max(0, min(3, int(room // SCRUB_H)))
-    for k in key_params(node, ntype, limit=fits) if fits else ():
+    for k in key_params(node, ntype):
         r = QRectF(PAD, y + 4, W - 2 * PAD, SCRUB_H - 4)
         lay.params.append((k, specs.get(k, {}).get("label", k), r, QRectF(r.right() - 104, r.top() + 1, 104, r.height() - 2)))
         y = r.bottom()
-    if preview and room - len(lay.params) * SCRUB_H >= PREVIEW_H + 6:
+    if preview and room >= PREVIEW_H + 6:
         lay.preview = QRectF(PAD, y + 6, W - 2 * PAD, PREVIEW_H)
         y = lay.preview.bottom()
     lay.io_top = y + 5
@@ -613,14 +617,19 @@ def story_parts(node: dict, status: dict) -> list:
     """The sentence: the reason in red when broken, else what the node says at this frame."""
     err = status.get("error")
     if err:
-        return [[_reason(err, node.get("id", "")), False]]
+        return [[_reason(err, node), False]]
     if status.get("upstream_error"):
         return [[f"Waiting on {status['upstream_error']}, which does not cook", False]]
     return status.get("summary_parts") or node.get("summary_parts") or []
 
 
-def _reason(err: str, node_id: str) -> str:
-    """An error as the node says it: without the "node 'x':" its own name would repeat."""
+NOT_WIRED = re.compile(r"nothing is wired into '(\w+)'")
+
+
+def _reason(err: str, node: dict) -> str:
+    """An error as the node says it: without the "node 'x':" its own name would repeat, and with its sockets by the names it shows."""
+    node_id = node.get("id", "")
+    err = NOT_WIRED.sub(lambda m: f"nothing is wired into {socket_label(node, m[1])}", err)
     for pre in (f"node {node_id!r}: ", f'node "{node_id}": '):
         if err.startswith(pre):
             err = err[len(pre):]
@@ -710,7 +719,7 @@ def paint_node(p: QPainter, node: dict, status: dict, lay: Layout, tokens: dict,
     if lay.story_lines:
         _paint_story(p, lay, t, error=broken or bool(status.get("upstream_error")), bypassed=bypassed)
     for name, label, r, fr in lay.params:
-        _paint_param(p, node, name, label, r, fr, t, st, lay.specs.get(name, {}))
+        _paint_param(p, node, status, name, label, r, fr, t, st, lay.specs.get(name, {}))
     if lay.preview is not None:
         _paint_preview(p, lay.preview, t, st)
     _paint_io(p, node, lay, t, st)
@@ -746,6 +755,7 @@ class Header:
 
     title: QRectF
     title_text: str
+    title_size: float = 0.0
     type_rect: QRectF | None = None
     type_text: str = ""
     version: QRectF | None = None
@@ -766,17 +776,20 @@ def header(node: dict, status: dict, lay: Layout, t: dict) -> Header:
     if status.get("time_dependent"):
         clock = QPointF(right - 6, h.center().y() + 1)
         right -= 16
-    fm = QFontMetricsF(font(t, SIZES["title"], bold=True))
     w = max(0.0, right - x0)
-    title = fm.elidedText(node.get("title", ""), Qt.TextElideMode.ElideRight, w)
-    # the name on top, under it the type (or the family when the name is the type) in caps
+    size = SIZES["title"]
+    while size > SIZES["type"] and QFontMetricsF(font(t, size, bold=True)).horizontalAdvance(node.get("title", "")) > w:
+        size -= 1  # a long name is set smaller before any of it is cut
+    title = QFontMetricsF(font(t, size, bold=True)).elidedText(node.get("title", ""), Qt.TextElideMode.ElideRight, w)
+    # the name on top, under it the type (or, when the name is the type, the Add menu it comes from)
     type_txt = node.get("type_label") or ""
     if not type_txt or type_txt == node.get("title"):
-        type_txt = FAMILY_WORD[family(node)]
+        kind = "force" if str(node.get("type", "")).startswith("force_") else node.get("kind", "")
+        type_txt = node.get("menu") or ("Force Field" if kind == "force" else KIND_WORD.get(kind) or FAMILY_WORD[family(node)])
     ym = QFontMetricsF(font(t, SIZES["type"], bold=True))
     top = QRectF(x0, h.top() + 3, w, h.height() * 0.55)
     sub = QRectF(x0, top.bottom() - 2, w, h.bottom() - top.bottom())
-    return Header(top, title, sub, ym.elidedText(type_txt, Qt.TextElideMode.ElideRight, w), version, clock)
+    return Header(top, title, size, sub, ym.elidedText(type_txt, Qt.TextElideMode.ElideRight, w), version, clock)
 
 
 def _paint_header(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, fam: QColor,
@@ -805,7 +818,7 @@ def _paint_header(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, f
         tc = colour(t, "nodecard.slab.sub") if slab else QColor(fam).lighter(118)
         p.setPen(tc)
         p.drawText(hd.type_rect, Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft, hd.type_text)
-    p.setFont(font(t, SIZES["title"], bold=True))
+    p.setFont(font(t, hd.title_size, bold=True))
     p.setPen(colour(t, "nodecard.slab.ink" if slab else "nodecard.value"))
     p.drawText(hd.title, Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, hd.title_text)
     flags = node.get("flags", {})
@@ -849,14 +862,19 @@ def param_text(v: float, spec: dict) -> str:
     return f"{v:.{d}f}"
 
 
-def _paint_param(p: QPainter, node: dict, name: str, label: str, r: QRectF, fr: QRectF, t: dict, st: State,
+def param_now(node: dict, status: dict, st: State, name: str) -> float:
+    """What a setting's field shows: the value being dragged, its value at this frame when it has keys, or as it was set."""
+    return float(st.scrub.get(name, status.get("animated", {}).get(name, node.get("params", {}).get(name, 0.0))))
+
+
+def _paint_param(p: QPainter, node: dict, status: dict, name: str, label: str, r: QRectF, fr: QRectF, t: dict, st: State,
                  spec: dict) -> None:
     p.setFont(font(t, SIZES["param"]))
     p.setPen(colour(t, "nodecard.key"))
     p.drawText(QRectF(r.left(), r.top(), fr.left() - r.left() - 6, r.height()), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
                QFontMetricsF(p.font()).elidedText(label, Qt.TextElideMode.ElideRight, fr.left() - r.left() - 6))
     p.fillRect(fr, colour(t, "nodecard.field.bed"))
-    v = float(st.scrub.get(name, node.get("params", {}).get(name, 0.0)))
+    v = param_now(node, status, st, name)
     lo, hi = spec.get("soft_min"), spec.get("soft_max")
     if lo is not None and hi is not None and hi > lo:
         k = min(1.0, max(0.0, (v - lo) / (hi - lo)))
@@ -865,7 +883,7 @@ def _paint_param(p: QPainter, node: dict, name: str, label: str, r: QRectF, fr: 
     p.setBrush(Qt.BrushStyle.NoBrush)
     p.drawRect(fr.adjusted(0.5, 0.5, -0.5, -0.5))
     p.setFont(font(t, SIZES["field"], mono=True))
-    p.setPen(colour(t, "nodecard.value"))
+    p.setPen(colour(t, "nodecard.keyed" if name in status.get("animated", {}) else "nodecard.value"))
     p.drawText(fr, Qt.AlignmentFlag.AlignCenter, param_text(v, spec))
 
 
@@ -936,7 +954,7 @@ def _paint_footer(p: QPainter, node: dict, status: dict, lay: Layout, t: dict, s
     if broken:
         p.setFont(unit_f)
         p.setPen(colour(t, "nodecard.error"))
-        word = "broken" if status.get("error") else "waiting"
+        word = "waiting" if not status.get("error") else "needs input" if NOT_WIRED.search(str(status["error"])) else "broken"
         ww = um.horizontalAdvance(word)
         lamp = QRectF(right - 7, r.center().y() - 3.5, 7, 7)
         p.fillRect(lamp, colour(t, "nodecard.error"))
@@ -1050,6 +1068,10 @@ def preview_image(geo, w: int, h: int, scale: float = 1.0):
     import numpy as np
     from PySide6.QtGui import QImage
 
+    from ..core import instances
+
+    if getattr(geo, "refs", ()) and instances.is_copy(geo).any() and instances.real_count(geo) <= 200_000:
+        geo = instances.realize(geo)  # copies are drawn as what they are, not as a dot each
     P = np.asarray(geo.P, dtype=np.float64)
     if not len(P):
         return None

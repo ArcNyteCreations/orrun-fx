@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, QSignalBlocker, Qt
-from PySide6.QtWidgets import QCheckBox, QDialogButtonBox, QDoubleSpinBox, QGridLayout, QLabel, QSlider, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QDialogButtonBox, QGridLayout, QLabel, QSlider, QVBoxLayout, QWidget
 
 from ..character import weights as W
 from ..character.controls import bare, label
@@ -18,6 +18,7 @@ from .joint_tree import JointTree, Row
 from .slider_field import NumberBox
 from .stage import dialogs as DLG
 from .widgets import section_head
+from .widgets import RealSpinBox
 
 HOW = {"add": ("Add", "Drag: this bone carries more of the skin"), "subtract": ("Take away", "Drag: this bone carries less (Ctrl while you add)"),
        "set": ("Set", "Drag: this bone carries exactly the share below"), "smooth": ("Smooth", "Drag: evens out all the bones there (Shift, whatever the brush)")}  # fmt: skip
@@ -380,7 +381,7 @@ class WeightPaint(QObject):
         lay.addWidget(DLG.words_label(tip + "."))
         grid, boxes = QGridLayout(), {}
         for i, (k, (name, lo, hi, start)) in enumerate(asks.items()):
-            b = QDoubleSpinBox()
+            b = RealSpinBox()
             whole = isinstance(start, int)
             b.setDecimals(0 if whole else 3)
             b.setSingleStep(1 if whole else 0.01)

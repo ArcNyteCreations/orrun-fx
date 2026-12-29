@@ -56,7 +56,7 @@ def main() -> dict:
     # a fill by a click on the front face: only that face
     pm.set_color([0.1, 0.2, 0.8])
     box.tool_buttons["fill"].click()
-    out["fill_btn"] = not box.fill_btn.isHidden()
+    out["fill_btn"] = not box.fill_by.isHidden()
     click(w, [0.0, y, 0.0])
     B.wait(w)
     out["front_top"] = B.albedo_at(w, [[0.0, y, 0.0], [0.0, 0.0, 0.15]]).round(2).tolist()

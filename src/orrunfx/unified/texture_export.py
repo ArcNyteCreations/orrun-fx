@@ -523,7 +523,7 @@ def write_gltf(path: str | Path, em: ExportMesh, images: dict, surface, flags: d
     doc = {
         "asset": {"version": "2.0", "generator": "Orrastra texture export"},
         "scene": 0, "scenes": [{"nodes": [0]}],
-        "nodes": [{"mesh": 0, "name": path.stem}],
+        "nodes": [{"mesh": 0, "name": path.stem, "rotation": [-0.7071067811865476, 0.0, 0.0, 0.7071067811865476]}],  # glTF is Y up
         "meshes": [{"name": path.stem, "primitives": [{
             "attributes": {"POSITION": pos, "NORMAL": nrm, "TANGENT": tan, "TEXCOORD_0": uv},
             "indices": idx, "material": 0}]}],

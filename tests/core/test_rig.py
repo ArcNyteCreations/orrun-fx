@@ -240,7 +240,7 @@ def test_a_hatch_rigged_by_hand_with_commands_and_undo():
 def test_story_counts_and_trouble():
     rig = {"bodies": {}, "joints": [{"kind": "hinge"}, {"kind": "hinge"}, {"kind": "piston"}, {"kind": "gear"}]}
     assert story(rig) == "2 hinges, 1 piston, 1 gear pair"
-    assert story({"bodies": {}, "joints": []}).startswith("No joints yet")
+    assert story({"bodies": {}, "joints": []}).startswith("Not rigged yet")
     assert story(rig, [{"state": "stalled"}]).endswith("(1 needs a look)")
 
 
@@ -579,3 +579,22 @@ def test_a_part_is_parented_to_another_and_goes_where_it_goes():
     assert [x["id"] for x in e._rig(r["rig"])["joints"]] == ["lid"]
     e.undo()
     assert len(e._rig(r["rig"])["joints"]) == 2
+
+
+def test_bones_go_before_the_steps_that_place_the_object():
+    """Bones on an animated cube stayed at the origin while the cube went away (judges, 2026-12-28)."""
+    from orrunfx.core import attach as AT
+    from orrunfx.core import scene_objects as SO
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    key = e.add_shape("field_box", "Cube")["id"]
+    e.key_object(key, 0.0)
+    e.place_object(key, location=[3.0, 0.0, 0.5], frame=40.0)
+    end = SO.end_of(e.scene.graph, key)
+    got = e.rig_add(end)
+    assert e.scene.graph["display"] == end and AT.chain(e.scene.graph, end)[:3] == [end, got["pose"], got["rig"]]
+    assert e.rig_add(end)["made"] is False
+    assert AT.moved_after(e.scene.graph, got["pose"], end, 40.0, 24.0)[:3, 3] == pytest.approx([3.0, 0.0, 0.5])
+    lo, hi = e.field(end, frame=40.0).bounds()
+    assert 0.5 * (lo[0] + hi[0]) == pytest.approx(3.0, abs=1e-6)

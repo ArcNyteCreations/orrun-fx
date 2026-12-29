@@ -339,7 +339,7 @@ def test_loose_pieces_lie_on_the_ground_not_on_the_walls(mesas):
 
 
 def test_painted_ground_has_no_cracks():
-    """Field Paint bakes the field coarser than the fine ground: its stones must not be read as sharp edges."""
+    """Paint Surface bakes the field coarser than the fine ground: its stones must not be read as sharp edges."""
     from orrunfx.unified.bricks import BrickStore
 
     e = Engine()

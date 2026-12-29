@@ -179,7 +179,12 @@ def hull_planes(points) -> list[tuple[float, float, float, float]]:
     """The face planes of the convex hull of ``points`` (coplanar facets merged)."""
     from scipy.spatial import ConvexHull
 
-    eq = ConvexHull(np.asarray(points, float)).equations  # n . x + off <= 0 inside
+    from ..rigid.hull import MAX_CORNERS, thinned
+
+    h = ConvexHull(np.asarray(points, float))
+    if len(h.vertices) > MAX_CORNERS:  # a round shape: as few corners as the body itself is given
+        h = ConvexHull(thinned(h.points[np.sort(h.vertices)], MAX_CORNERS))
+    eq = h.equations  # n . x + off <= 0 inside
     out: list = []
     for n0, n1, n2, off in eq:
         if any(abs(n0 - a) < 1e-6 and abs(n1 - b) < 1e-6 and abs(n2 - c) < 1e-6 for a, b, c, _ in out):

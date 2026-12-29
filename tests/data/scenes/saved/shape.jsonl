@@ -1,4 +1,4 @@
-{"format":68}
+{"format":69}
 {"part":"class","name":"AnimatedBox","holds":{"fields":["half_extents","keys","name","solver"]}}
 {"part":"class","name":"Atmosphere","holds":{"fields":["anisotropy","base","color","enabled","height","hi","lo","noise","noise_scale","seed","visibility"]}}
 {"part":"class","name":"Attachment","holds":{"fields":["gather","length","object","path","release","slide_to","stiffness","target","where"]}}
@@ -33,7 +33,7 @@
 {"part":"class","name":"RigidBox","holds":{"fields":["asleep","bounce","density","friction","half_extents","move_damping","name","position","rotation","solver","sound_material","spin","turn_damping","velocity","weld"]}}
 {"part":"class","name":"Scene","holds":{"fields":["anim","animated_boxes","attachments","body_guides","breakables","bricks","characters","compose","coupling","field_colliders","forces","garments","gas_domains","gas_sources","graph","hair","hardware","joints","lighting","liquid_bodies","markers","matches","mesh_colliders","metal_sheets","mpm_bodies","mpm_domains","outfits","render","rigid_boxes","settings","sim_scene","snaps","sounds","straps","tank","views","weathers"]}}
 {"part":"class","name":"Seam","holds":{"fields":["a","a_edge","b","b_edge","open","reverse","stiffness","stitch"]}}
-{"part":"class","name":"Settings","holds":{"fields":["fps","gravity","length_unit","repeatable","rigid_iterations","rigid_substeps","seed","sleep"]}}
+{"part":"class","name":"Settings","holds":{"fields":["fps","frame_end","frame_start","gravity","length_unit","repeatable","rigid_iterations","rigid_substeps","seed","sleep"]}}
 {"part":"class","name":"Snap","holds":{"fields":["a","a_where","b","b_where","distance","engage_time","name","release_time","solver","stiffness"]}}
 {"part":"class","name":"Strap","holds":{"fields":["across","cut_by","end","holes","material","name","path","resolution","solver","start","tear","width"]}}
 {"part":"class","name":"Tack","holds":{"fields":["a","b","stiffness"]}}

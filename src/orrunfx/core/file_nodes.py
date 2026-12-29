@@ -2,7 +2,7 @@
 """File Geometry: the meshes, points and curves of a USD, Alembic, glTF or FBX file, moving as they do in the file.
 
 For what other tools animated or simulated: a cache, a walking character, a blocked-out set. It is geometry on the
-wire, so geometry nodes work on it and it renders; a prop to model with comes in through Field Import instead.
+wire, so geometry nodes work on it and it renders; a prop to model with comes in through Import Model instead.
 """
 
 from __future__ import annotations

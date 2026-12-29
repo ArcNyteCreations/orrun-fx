@@ -163,7 +163,7 @@ class Compiled:
             else:
                 if "strokes" in ly.meta and not ly.painted:
                     if self.strokes is None:
-                        raise StackError("a paint layer's strokes need the field's samples (a Field Paint node)")
+                        raise StackError("a paint layer's strokes need the field's samples (a Paint Surface node)")
                     kept: list = []
 
                     def below(kept=kept):  # what lies under the layer, when a stroke asks
@@ -337,7 +337,7 @@ class Compiled:
             q = [self._put(cov)]
         elif k == "feature":
             if self.features is None:
-                raise StackError("feature masks need the field's named features (a Field Paint node's input)")
+                raise StackError("feature masks need the field's named features (a Paint Surface node's input)")
             spec = self.features(p)
             head[1] = 12
             if "slot" in spec:  # a part or curved face: membership baked per sample
@@ -351,7 +351,7 @@ class Compiled:
             q = [self._put(rgba[:, 3])]
         elif k == "flood":
             if self.features is None:
-                raise StackError("a flood mask needs the field (a Field Paint node's input)")
+                raise StackError("a flood mask needs the field (a Paint Surface node's input)")
             head[1], q = 0, [self._put(self.features({"flood": p})["values"])]
         elif k == "texture":
             from .textures import luma
@@ -402,7 +402,7 @@ class Compiled:
             self._row([4, CHANNELS.index(ch), BLEND.index(mode), self._put(col), 3, -1.0])
         elif any(k in spec for k in CPU_SOURCES):
             if self.fills is None and "tex" not in spec:
-                raise StackError("image fills need the field's samples (a Field Paint node)")
+                raise StackError("image fills need the field's samples (a Paint Surface node)")
             v, a = self._texture(ch, spec) if "tex" in spec else self.fills(ch, spec)  # ty: ignore[not-callable]
             v = np.asarray(v, np.float64).reshape(len(self.s), -1)
             if v.shape[1] == 3 and WIDTH.get(ch, 1) == 1:
@@ -503,7 +503,7 @@ class Calls:
 
     def fill(self, samples, ch: str, spec: dict):
         if self.c.fills is None:
-            raise StackError("image fills need the field's samples (a Field Paint node)")
+            raise StackError("image fills need the field's samples (a Paint Surface node)")
         return self.c.fills(ch, spec, samples)
 
 

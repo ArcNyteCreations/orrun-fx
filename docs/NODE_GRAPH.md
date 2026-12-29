@@ -31,9 +31,9 @@ Code: `orrunfx/core/nodegraph.py`. Commands: `describe_node_types`, `describe_gr
 | Modify | Merge, Transform, Array, Randomize, Set Density, Sound Material, Fracture, Glue |
 | Geometry | Grid, Box, Sphere, Line, Objects to Points (see [GEOMETRY.md](GEOMETRY.md)) |
 | Attributes and groups | Attribute Create, Attribute Randomize, Attribute Promote, Remove Named Attribute, Group Create, Blast, Transform Geometry, Join Geometry, Scatter, Copy to Points |
-| Fields (hard surface) | Field Box, Sphere, Cylinder, Cone, Torus, Capsule, Half Space, Lattice; Field Profile (extrude or revolve an outline), Field Curve (tubes along lines), Field Copy to Points, Field Material (real material per part); Field Boolean, Groove, Transform, Mirror, Array, Radial Array, Shell, Offset, Surface Pattern; Field to Mesh, Field Views (the field as bricks, shown as a mesh, splats, points or strands; [UNIFIED_FIELD.md](UNIFIED_FIELD.md) "U2"), Field Quad Remesh (clean quads, sharp edges as loops, UVs; F6) (see [FIELD_MODELING.md](FIELD_MODELING.md)) |
+| Fields (hard surface) | Cube, Sphere, Cylinder, Cone, Torus, Capsule, Half Space, Lattice; Profile to Shape (extrude or revolve an outline), Curve to Tube (tubes along lines), Copy to Points, Physical Material (real material per part); Boolean, Groove, Transform, Mirror, Array, Radial Array, Shell, Offset, Surface Pattern; Shape to Mesh, Shape Views (the field as bricks, shown as a mesh, splats, points or strands; [UNIFIED_FIELD.md](UNIFIED_FIELD.md) "U2"), Quad Remesh (clean quads, sharp edges as loops, UVs; F6) (see [FIELD_MODELING.md](FIELD_MODELING.md)) |
 | Loops and simulation | For Each, Repeat and Simulation zones (start and end), Step Particles, Bake (see [Zones](#zones-loops-and-simulation-node-networks-n4)) |
-| Particles and forces | Wind, Fan, Point Force, Vortex, Drag; Particle Source, Particle Attract, Particle Collide, Particle Kill, Particles Follow Gas (see [Building blocks](#simulation-building-blocks-node-networks-n5)) |
+| Particles and forces | Particle Wind, Particle Fan, Point Force, Particle Vortex, Particle Drag; Particle Source, Particle Attract, Particle Collide, Particle Kill, Advect by Volume (see [Building blocks](#simulation-building-blocks-node-networks-n5)) |
 | Gas | Gas Volume, Gas Emit, Gas Advect, Gas Buoyancy, Gas Vorticity, Gas Diffuse, Gas Project, Gas Dissipate |
 | Solvers | Rigid Solver, Fluid Solver |
 | Values and materials | Formulas on `value` wires, material looks, light copies, volumes, curves, text, functions, lists, bundles and file readers ([VALUES.md](VALUES.md)) |
@@ -115,7 +115,7 @@ contexts: a subnet only groups part of it into a network of its own (`core/nets.
   which input inside it feeds.
 - **Enter goes in, U comes back up** (a double-click goes in too). Inside, the **path bar** on top says where you
   are (`Scene › Harbour › Sea wall`, how many nodes, the cook time) and each name is a click back up. Wires from
-  outside come in from the **From outside** rail on the left; wires that leave go to the **To outside** rail.
+  outside come in from the **Subnet Inputs** rail on the left; wires that leave go to the **Subnet Outputs** rail.
   A wire drawn from the left rail is the real outside wire. New nodes land in the level you are looking at.
 - **Promoted settings.** Drag a setting's name from an inner node's Lens onto the subnet (or onto the path bar
   while inside it): it shows in the subnet's Lens and changes the inner node. Right-click it there to put it in a
@@ -192,9 +192,9 @@ Emit, Advect, Buoyancy, Vorticity, Project in a zone gives the gas solver's step
 over four steps in `tests/core/test_n5_sim_nodes.py`). Limits: 16 M active voxels a gas; no colliders inside the
 gas yet (field and mesh colliders are field-to-solver work, held for the unified field).
 
-**Forces** (`core/particle_nodes.py`): *Wind* (grip toward an air speed, optional seeded gusts), *Fan* (a cone of
-air that fades with reach and toward its edge), *Point Force* (pull or push, smooth falloff), *Vortex* (swirl round
-an axis, pull in, lift), *Drag* (exact `exp(-rate dt)` decay). Each changes the `v` of the points in its *Group*
+**Particle forces** (`core/particle_nodes.py`): *Particle Wind* (grip toward an air speed, optional seeded gusts), *Particle Fan* (a cone of
+air that fades with reach and toward its edge), *Point Force* (pull or push, smooth falloff), *Particle Vortex* (swirl round
+an axis, pull in, lift), *Particle Drag* (exact `exp(-rate dt)` decay). Each changes the `v` of the points in its *Group*
 and, with *Push the gas* on, the gas's face velocities at each face's own place, so one Vortex spins sparks and
 smoke together.
 
@@ -203,7 +203,7 @@ any steps a frame; from a ball, a wired surface (area-weighted, *Out of the surf
 points; gives `id`, `v`, `age`, `life`, `pscale`, group `particles`), *Particle Attract* (damped spring to a place
 or the nearest, same-number or same-id point of a goal), *Particle Collide* (the step's move tested against the
 ground and a wired mesh's faces: bounce with friction, stick or kill; sets `hit`, `hitN`; put it after Step
-Particles), *Particle Kill* (when old, on a hit, outside a box, or at a random rate), *Particles Follow Gas* (drag
+Particles), *Particle Kill* (when old, on a hit, outside a box, or at a random rate), *Advect by Volume* (drag
 toward the gas's flow, trilinear from the faces). *Step Particles* ages `age` and leaves gas voxels in place.
 Random choices are seeded by the node's seed, its id and the time, so a simulation repeats exactly.
 

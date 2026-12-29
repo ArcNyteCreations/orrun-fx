@@ -71,8 +71,9 @@ def test_the_playbook_names_only_real_tools_nodes_and_parts():
     assert called - helpers <= set(COMMANDS), called - helpers - set(COMMANDS)
     assert set(re.findall(r'create_node\("(\w+)"', text)) <= set(G.NODE_TYPES)
     labels = {t.label for t in G.NODE_TYPES.values()}
-    named = set(re.findall(r"\bField (?:Outline|Boolean|Spline|Box|Cylinder|Damage|Inside|Material)\b", text))
-    assert len(named) > 5 and named <= labels, named - labels
+    named = {"Outline", "Boolean", "Spline", "Cube", "Cylinder", "Damage", "Interior", "Physical Material"}  # as its "By hand" lines say them
+    assert named <= labels, named - labels
+    assert all(re.search(rf"\b{n}\b", text) for n in named) and not re.search(r"\bField (?:Outline|Boolean|Spline|Box|Damage|Inside|Material)\b", text)
 
 
 def test_an_agent_gets_the_playbook_with_the_skill_and_from_the_docs(tmp_path):

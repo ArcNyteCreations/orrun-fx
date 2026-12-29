@@ -56,7 +56,7 @@ class _Mesh:
 
 
 def from_geometry(g):
-    """The quads, per-corner UVs and charts of a Field Quad Remesh's geometry (None without UVs)."""
+    """The quads, per-corner UVs and charts of a Quad Remesh's geometry (None without UVs)."""
     names = {a.name for a in g.attrib_info("vertex")}
     if "uv" not in names or g.count("prim") == 0:
         return None

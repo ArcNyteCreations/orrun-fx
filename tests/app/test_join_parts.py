@@ -121,11 +121,11 @@ def test_rig_mode_says_what_is_missing_until_join_parts_does_it(app, w):
     w.edit_mode.set_mode("rig")
     settle(app, w)
     m, box = w.rig_mode, w.rig_panel
-    assert m.active and "one part" in box.list_label.text() and not box.join_btn.isHidden()
+    assert m.active and "Join Parts" in box.list_label.text() and not box.join_btn.isHidden()
     box.join_btn.click()
     settle(app, w)
     assert m.active and sorted(m.parts_there()) == sorted([a, b, c])
-    assert "one part" not in box.list_label.text() and box.join_btn.isHidden()
+    assert "Join Parts" not in box.list_label.text() and box.join_btn.isHidden()
     m.parts = [c]
     m.refresh()
     assert "J" in box.list_label.text()
@@ -218,7 +218,8 @@ def test_three_copied_cubes_become_a_bending_arm_with_one_drag_and_its_keys_are_
     settle(app, w)
     assert sorted(len(p) for b, p in m.info["bodies"].items() if p) == [1, 1, 1] and list(m.info["bones"]) == ["Cube.1", "Cube.2", "Cube.3"]
     assert any(s.startswith("3 bones") for s in said) and not box.bone_btn.isChecked()
-    assert m.info["bones"]["Cube.2"]["head"][2] == pytest.approx(1.025, abs=0.03), "it bends where two cubes meet"
+    bend = m._carry() @ [*m.info["bones"]["Cube.2"]["head"], 1.0]  # bones are kept in the model's own space
+    assert bend[2] == pytest.approx(1.025, abs=0.03), "it bends where two cubes meet"
 
     m.key()
     settle(app, w)
@@ -252,6 +253,8 @@ def test_an_arm_of_joints_is_posed_by_dragging_its_parts_and_keyed(app, w):  # n
     m, box, v = w.rig_mode, w.rig_panel, w.viewport
     said, notice = [], w.notice
     w.notice = lambda *a, **k: (said.append(a[0]), notice(*a, **k))[1]
+    m.ready(lambda: None)
+    settle(app, w)
     for part, z in ((ids[1], 1.0), (ids[2], 2.0)):
         w.engine.rig_body(m.rig_node, part, [part])
         w.send("rig_joint", node=m.rig_node, kind="ball", parent="auto", child=part, id=part, anchor=[0, 0, z])
@@ -299,7 +302,8 @@ def test_ctrl_p_hangs_the_picked_parts_on_the_last_one(app, w):
     m.parts = [c, b]
     m.refresh()
     assert not box.parent_btn.isHidden()
-    box.parent_btn.click()
+    box.parent_btn.click()  # the first tool makes the rig, then its menu opens
+    settle(app, w)
     acts = [x for x in w.ops._menu.actions() if x.text()]
     assert acts[0].text() == m.named(b) and acts[-1].text() == "Nothing"
     said, notice = [], w.notice

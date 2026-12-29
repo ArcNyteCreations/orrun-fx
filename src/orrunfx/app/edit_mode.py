@@ -17,12 +17,13 @@ from __future__ import annotations
 
 import math
 import re
-from dataclasses import dataclass, field
+import time
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen, QPolygonF
+from PySide6.QtGui import QBrush, QColor, QFont, QFontMetrics, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QWidget
 
 from .. import lengths
@@ -43,7 +44,12 @@ PIVOTS = ("median", "individual", "cursor")
 PROFILE_CYCLE = ("round", "chamfer", "smooth", "curve")
 FALLOFF_CYCLE = ("smooth", "sphere", "root", "sharp", "linear", "constant")
 MERGE_ITEMS = [("centre", "At Center"), ("first", "At First"), ("last", "At Last"), ("distance", "By Distance")]
+# what the status says once an edit is in whose result can be hard to see
+DONE_WORDS = {"dissolve": "Dissolved {what}: the faces around it now meet", "cage": "{what} is now a cage: pull its vertices, edges and faces"}
 EDGE_ITEMS = [("bridge", "Bridge Faces"), ("slide", "Edge Slide"), ("crease", "Crease"), ("dissolve", "Dissolve")]
+CAGE_TOOLS = ("cslide", "slide", "crease", "dissolve", "merge", "bridge", "spin")
+FROM_MENU_REST = 0.15  # s without moving: the mouse has arrived from the menu
+NEEDS_CAGE = "Needs a cage: use Mesh > Convert to Cage first"
 EXTRUDE_ITEMS = [("extrude", "Extrude Region"), ("spin", "Spin"), ("cage", "Convert to Cage")]
 VECTOR_MOVES = ("part", "edge", "corner")  # moved by a vector in the view plane; faces move along their normal
 MM = 1000.0
@@ -51,7 +57,7 @@ NOT_LENGTHS = ("rotate", "scale", "spin", "slide", "cslide", "crease")  # tools 
 
 
 def _n(n: int, word: str) -> str:
-    return f"{n} {word}{'' if n == 1 else 's'}"
+    return f"{n} {word}" if n == 1 else f"{n} vertices" if word == "vertex" else f"{n} {word}s"
 
 
 def _col(key: str, alpha: float | None = None) -> QColor:
@@ -76,6 +82,7 @@ class Shown:
     normal: np.ndarray | None
     visible: bool
     info: dict = field(default_factory=dict)
+    holes: list = field(default_factory=list)  # a face the knife cut: the outlines of the pieces, which are faces of their own
 
 
 def _ring(c, ax, rad, n=32) -> np.ndarray:
@@ -87,8 +94,55 @@ def _ring(c, ax, rad, n=32) -> np.ndarray:
     return c + rad * (np.outer(np.cos(t), u) + np.outer(np.sin(t), v))
 
 
+def _cap_outline(r, shape: str, role: str) -> np.ndarray:
+    """The outline of a knife piece's cap, world points."""
+    from ..fields import features as F
+
+    n = r.nodes[shape]
+    R, t, s = F.frame(n)
+    _, off = F.placement(r, shape)
+    pl = np.asarray(n["points"], float)
+    z = (0.5 if role == "+z" else -0.5) * float(n["depth"])
+    return off + t + s * np.column_stack([pl, np.full(len(pl), z)]) @ R.T
+
+
+def _knifed(r, feat) -> list[np.ndarray]:
+    """What the knife cut out of a box's face: the outlines, on the face."""
+    from ..fields import features as F
+
+    out = []
+    for k, n in r.nodes.items():
+        if n["kind"] != "subtract" or not k.endswith("/rest") or n["children"][0] != feat.owner:
+            continue
+        piece, hole = k[: -len("/rest")], n["children"][1]
+        if piece not in r.nodes or not F.prism(r.nodes[piece]):
+            continue
+        (Rh, th, _s), (_R, t, _s2) = F.frame(r.nodes[hole]), F.frame(r.nodes[feat.owner])
+        if abs(float(Rh[:, 2] @ feat.normal)) < 0.999 or float((th - t) @ feat.normal) <= 0.0:
+            continue  # it went into another face
+        pts = _cap_outline(r, piece, "+z")
+        out.append(pts + np.outer((feat.point - pts) @ feat.normal, feat.normal))
+    return out
+
+
+def _middle(pts: np.ndarray, holes: list, nrm: np.ndarray) -> np.ndarray:
+    """The middle of a flat outline without its holes."""
+
+    def part(q):
+        a = 0.5 * np.cross(q[1:-1] - q[0], q[2:] - q[0]) @ nrm
+        return abs(float(a.sum())), (a[:, None] * (q[0] + q[1:-1] + q[2:]) / 3.0).sum(0) * (1.0 if a.sum() >= 0 else -1.0)
+
+    area, m = part(np.asarray(pts, float))
+    for h in holes:
+        a, c = part(np.asarray(h, float))
+        area, m = area - a, m - c
+    return m / area if area > 1e-12 else np.asarray(pts, float).mean(0)
+
+
 def shown_of(r, feat) -> Shown:
     """The drawable geometry of a resolved feature."""
+    from ..fields import features as F
+
     k = feat.kind
     if feat.info.get("cage"):  # a poly cage's features are drawn on its smooth surface
         if k == "face":
@@ -100,11 +154,17 @@ def shown_of(r, feat) -> Shown:
         if feat.info.get("flat") and "u" in feat.info:
             u, v, c = feat.info["u"], feat.info["v"], feat.point
             shape = r.nodes[feat.owner]
+            role = feat.name.rpartition(".")[2]
             if shape["kind"] in ("cylinder", "cone"):
                 pts = _ring(c, feat.normal, float(np.linalg.norm(u)))
+            elif F.prism(shape) and role in ("+z", "-z"):  # a knife's piece: as it was drawn
+                pts = _cap_outline(r, feat.owner, role)
             else:
                 pts = np.array([c + u + v, c - u + v, c - u - v, c + u - v])
-            return Shown(feat.name, k, feat.owner, pts, True, c, feat.normal, True, feat.info)
+            holes = _knifed(r, feat) if shape["kind"] == "box" else []
+            if role in ("+z", "-z") and F.prism(shape) or holes:
+                c = _middle(pts, holes, feat.normal)
+            return Shown(feat.name, k, feat.owner, pts, True, c, feat.normal, True, feat.info, holes)
         return Shown(feat.name, k, feat.owner, feat.point[None], False, feat.point, feat.normal, True, feat.info)
     if k == "edge":
         if feat.info.get("rim"):
@@ -144,6 +204,7 @@ class PieMenu(QWidget):
     """A pie: up to eight choices round the cursor (Blender's pies). Click one, press its number, or Esc."""
 
     chosen = Signal(str)
+    keeps_focus = True  # the view under it does not take the keys back while the mouse moves
 
     def __init__(self, parent: QWidget, title: str, items: list[tuple[str, str]], current: str | None = None):
         super().__init__(parent)
@@ -153,7 +214,10 @@ class PieMenu(QWidget):
         self.setMouseTracking(True)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.R = 92
-        self.setFixedSize(2 * self.R + 200, 2 * self.R + 80)
+        f = QFont(self.font())
+        f.setPixelSize(max(12, int(TOKENS.get("size.sm", 14))))
+        self.wide = max(132, *(QFontMetrics(f).horizontalAdvance(f"0  {word}") + 34 for _k, word in items))
+        self.setFixedSize(int(2.6 * self.R) + self.wide + 8, 2 * self.R + 80)
 
     def popup(self, at: QPointF) -> None:
         par = self.parentWidget()
@@ -175,7 +239,7 @@ class PieMenu(QWidget):
 
     def _rect(self, i: int) -> QRectF:
         c = self._pos(i)
-        return QRectF(c.x() - 66, c.y() - 16, 132, 32)
+        return QRectF(c.x() - self.wide / 2, c.y() - 16, self.wide, 32)
 
     def paintEvent(self, _e) -> None:
         p = QPainter(self)
@@ -239,8 +303,15 @@ class PieMenu(QWidget):
             par.setFocus(Qt.FocusReason.OtherFocusReason)
         self.close()
 
+    def event(self, e) -> bool:
+        if e.type() == QEvent.Type.ShortcutOverride:  # Esc and the numbers are the pie's while it is open, not the window's
+            e.accept()
+            return True
+        return super().event(e)
+
     def focusOutEvent(self, e) -> None:
-        self.close()
+        if e.reason() not in (Qt.FocusReason.PopupFocusReason, Qt.FocusReason.ActiveWindowFocusReason):  # (the menu it came from has just closed)
+            self.close()
 
 
 @dataclass
@@ -269,6 +340,7 @@ class Modal:
     spin_axis: np.ndarray | None = None
     face: str | None = None  # the field knife: the flat face it cuts (points land on its plane)
     plane: tuple | None = None  # (point, normal) of that face
+    loose: float | None = None  # started from a menu: when the mouse last moved; what counts starts where it comes to rest
     at: np.ndarray | None = None  # knife: the world point under the cursor, where the next click lands
     closes: bool = False  # the field knife: the cursor is on the first point, so a click closes the loop and cuts
     region: np.ndarray | None = None  # the field knife: what it cuts out as drawn, outlined in the world
@@ -403,21 +475,30 @@ class EditMode(QObject):
         if self.win.ops.moving:  # a copy that still follows the mouse stays where it is: the next click is the new mode's
             self.win.ops.finish()
         was, self.win.engine.own_space = self.win.engine.own_space, self._own_space(mode)
-        ok = self._set_mode(mode)
+        ok, before = self._set_mode(mode), self.mode
+        if not ok and not getattr(getattr(self.win, f"{before}_mode", None), "active", True) and before != "object":
+            self.mode = "object"  # the mode it left is off already: its name stood in the header with no tools (testers, round ten)
+            self._set_mode("object")
+            was = self.win.engine.own_space = frozenset()  # and the object stands where what it hangs on puts it
+            self.win._refresh_flags()
+            self.win._refresh_handles()
         if not ok:
             self.win.engine.own_space = was
-        elif was != self.win.engine.own_space:
+            return ok
+        self.win._refresh_handles()
+        if was != self.win.engine.own_space:
             self.win._refresh_flags()
             if self.win.engine.own_space:
-                self.win.notice("It is attached, so it is shown at its own place while you work on it. Tab puts it back", 6000)
+                self.win.notice("It is attached or has constraints, so it is shown at its own place while you work on it. Tab puts it back", 6000)
         return ok
 
     def _own_space(self, mode: str) -> frozenset:
-        """The object being modelled, when it hangs on another one: brushes and points work in its own place."""
+        """The object being modelled or rigged, when it hangs on another one or has constraints: brushes, points and bones
+        work in its own place."""
         from ..core import attach as AT
 
-        got = self.win.ops.current() if mode not in ("object", "rig") else None
-        if got is None or not got[1] or not AT.stages((self.win.engine.scene.graph.get("props") or {}).get(got[0])):
+        got = self.win.ops.current() if mode != "object" else None
+        if got is None or not got[1] or got[0] not in AT.carried_names(self.win.engine.scene.graph):
             return frozenset()
         return frozenset([got[0]])
 
@@ -431,7 +512,9 @@ class EditMode(QObject):
             self.win.notice(NOT_READY[mode], 5000)
             return False
         if mode == "edit" and self.field() is None:
-            self.win.notice("Edit mode works on a field: show a field node first (its display flag), then Tab", 6000)
+            got = self.win.ops.current()
+            who = f"{self.win.ops.label(got[0])} has nothing to edit" if got else "Nothing is selected to edit"
+            self.win.notice(f"{who}: click a shape made of fields, then press Tab", 6000)
             return False
         sculpt = getattr(self.win, "sculpt_mode", None)  # Sculpt mode (M3) keeps its own state, like Rig mode
         if mode == "sculpt" and self.mode != "sculpt":
@@ -480,6 +563,19 @@ class EditMode(QObject):
         self.changed.emit()
         return True
 
+    def why_not(self, mode: str) -> str:
+        """What has to be in the scene before a mode can start ("": nothing is missing)."""
+        from . import land_draw as LD
+
+        w = self.win
+        have, words = {
+            "land": (lambda: LD.targets(w.engine.scene.graph), "Needs ground to draw on: add a terrain, or a map of your own on the Terrain page"),
+            "plant": (lambda: w.plant_mode.plants(), "Needs a tree: add one from the Library's Plants"),
+            "village": (lambda: w.village_mode.layouts(), "Needs a village: add one from the Library's Villages and Buildings"),
+            "crack": (lambda: w.crack_mode.solids(), "Needs something that can break: use Quick Effects > Rigid Bodies, or Simulate > Fracture"),
+        }.get(mode, (lambda: True, ""))
+        return "" if have() else words
+
     def toggle(self) -> None:
         self.set_mode("object" if self.mode == "edit" else "edit")
 
@@ -488,7 +584,13 @@ class EditMode(QObject):
         self.pie = PieMenu(self.view, "Mode", [(m, MODE_WORDS[m] + ("" if m not in NOT_READY else " (soon)"))
                                                for m in MODES], self.mode)  # fmt: skip
         self.pie.chosen.connect(self.set_mode)
-        self.pie.popup(self.view.mapFromGlobal(self.view.cursor().pos()))
+        self._open_pie()
+
+    def forget(self) -> None:
+        """Another scene is open: what was picked, hidden or being changed belongs to the one before it."""
+        if self.mode != "object":
+            self.set_mode("object")
+        self.selection, self.hidden, self.active_op, self.insert_at = [], set(), None, -1
 
     def set_select_mode(self, m: str) -> None:
         from ..fields.features import SELECT_MODES
@@ -497,7 +599,9 @@ class EditMode(QObject):
             raise ValueError(f"unknown select mode {m!r}")
         if m != self.select_mode:
             self.select_mode = m
-            self.selection = [s for s in self.selection if self._kind_of(s) == self._sel_kind()]
+            from ..fields.features import convert
+
+            self.selection = convert(self.selection, self._sel_kind(), [s.name for s in self._features()])
         self._sync_ui()
         self._repaint()
 
@@ -555,9 +659,9 @@ class EditMode(QObject):
         from ..fields import features as F
 
         r = f.recipe()
-        out = []
+        out, width = [], self._bevel_widths()
         for feat in F.all_features(r):
-            vis = F.visible(r, feat)
+            vis = F.visible(r, feat) or feat.kind == "edge" and width.get(feat.name, 0.0) > 0  # a bevel took it: still there to pick
             if not vis and not self.xray and feat.kind != "part":
                 continue
             try:
@@ -567,6 +671,127 @@ class EditMode(QObject):
             s.visible = vis
             out.append(s)
         self._shown, self._key = out, key
+        self._bevelled = self._bevel_lines(out, width)
+        self._inset_faces(out, width)
+        return out
+
+    def _inset_faces(self, feats: list[Shown], width: dict[str, float]) -> None:
+        """A face ends where the bevels of its edges begin, so that is what lights up when it is picked."""
+        edges = {s.name: s.pts for s in feats if s.kind == "edge" and s.name in self._bevelled and width.get(s.name, 0.0) > 0}
+        for s in feats:
+            if s.kind != "face" or not s.closed or s.normal is None or len(s.pts) < 3:
+                continue
+            pts, was = np.asarray(s.pts, float).copy(), np.asarray(s.pts, float)
+            for name, ends in edges.items():
+                if s.name not in name.split("|"):
+                    continue
+                along = ends[1] - ends[0]
+                along = along / max(float(np.linalg.norm(along)), 1e-12)
+                into = np.cross(along, s.normal)
+                into *= (-1.0 if (s.centre - ends[0]) @ into < 0 else 1.0) / max(float(np.linalg.norm(into)), 1e-12)
+                on = np.linalg.norm(np.cross(was - ends[0], along), axis=1) < 1e-6
+                pts[on] += width[name] * into
+            s.pts = pts
+
+    def behind(self) -> set[str]:
+        """Edges and vertices the shape itself hides from the camera: neither drawn nor picked unless X-Ray is on, as in Blender."""
+        f, feats = self.field(), self._features()
+        if f is None or self.xray:
+            return set()
+        eye = np.asarray(self.view.camera.eye(), float)
+        key = (self._key, eye.tobytes())
+        if self._behind[0] == key:
+            return self._behind[1]
+        names, pts = [], []
+        for s in feats:
+            if s.kind == "corner":
+                got = [s.pts[0]]
+            elif s.kind == "edge":
+                lines = self._bevelled.get(s.name) or [s.pts]
+                got = [p for ln in lines for p in ((0.85 * ln[0] + 0.15 * ln[1], 0.5 * (ln[0] + ln[1]), 0.15 * ln[0] + 0.85 * ln[1]) if len(ln) == 2 else ln[1:-1:3])]  # (never its ends: a corner in view does not make the edge seen)
+            else:
+                continue
+            names += [s.name] * len(got)
+            pts += got
+        gone: set[str] = set()
+        if pts and len(pts) <= 6000:
+            P = np.asarray(pts, float)
+            lo, hi = f.recipe().bounds()
+            size = float(np.linalg.norm(np.asarray(hi, float) - np.asarray(lo, float)))
+            way = eye - P
+            far = np.linalg.norm(way, axis=1, keepdims=True)
+            steps = np.geomspace(0.01, 1.0, 20) * size
+            Q = P[:, None] + (way / np.maximum(far, 1e-9))[:, None] * np.minimum(steps[None, :, None], far[:, None])
+            inside = (np.asarray(f.recipe().distance(Q.reshape(-1, 3))).reshape(len(P), -1) < -1.5e-3 * size).any(1)
+            seen = {n for n, hid in zip(names, inside, strict=True) if not hid}
+            gone = set(names) - seen
+        self._behind = (key, gone)
+        return gone
+
+    _behind: tuple = (None, set())
+
+    def _bevel_widths(self) -> dict[str, float]:
+        """How wide each edge that a bevel took away is bevelled."""
+        width: dict[str, float] = {}
+        graph, seen, left, by = self.win.engine.scene.graph, set(), [self.node()], self.lengths_by("bevel")
+        while left:  # a cut made after the bevel comes later than the step that holds the bevel
+            n = left.pop()
+            if n is None or n in seen or n not in graph["nodes"]:
+                continue
+            seen.add(n)
+            left += [link["from"] for link in graph["links"] if link["to"] == n]
+            if graph["nodes"][n]["type"] != "field_edit":
+                continue
+            try:
+                data = self.win.engine.field_edit_ops(n, frame=float(self.win.slider.value()))
+            except Exception:  # noqa: BLE001 - a node mid-edit: the plain edges show
+                continue
+            fine = {r["index"] for r in data["report"] if r["status"] in ("ok", "moved")}
+            for i, op in enumerate(data["ops"]):
+                if op["op"] == "bevel" and i in fine and not isinstance(op.get("value"), list):
+                    width |= dict.fromkeys((op["target"], *(op.get("with") or ())), by * float(op.get("value") or 0.0))
+        return width
+
+    def _bevel_lines(self, feats: list[Shown], width: dict[str, float]) -> dict[str, list[np.ndarray]]:
+        """For each straight edge a bevel took away, the two lines where the bevel meets its faces."""
+        self._bevel_ends = np.zeros((0, 3))
+        faces = {s.name: s for s in feats if s.kind == "face"}
+        cut = {s.name: s.pts for s in feats if s.kind == "edge" and width.get(s.name, 0.0) > 0 and not s.closed and len(s.pts) == 2}
+        out = {}
+        for name, ends in cut.items():
+            two = [faces.get(f) for f in name.split("|")]
+            sides = [(f, f.normal) for f in two if f is not None and f.normal is not None]
+            if len(sides) < 2:
+                continue
+            along = ends[1] - ends[0]
+            size = float(np.linalg.norm(along))
+            if size <= 0:
+                continue
+            along = along / size
+            lines = []
+            for f, normal in sides:
+                into = np.cross(along, normal)
+                into = into / max(float(np.linalg.norm(into)), 1e-12)
+                if (f.centre - ends[0]) @ into < 0:
+                    into = -into
+                pts = np.asarray(ends, float) + width[name] * into
+                for k, way in ((0, along), (1, -along)):  # stops where the bevel of the face's next edge begins
+                    for other, o in cut.items():
+                        if other != name and f.name in other.split("|") and min(np.linalg.norm(o - ends[k], axis=1)) < 1e-6:
+                            pts[k] = pts[k] + width[other] * way
+                lines.append(pts)
+            out[name] = lines
+        self._bevel_ends = np.concatenate([cut[n] for n in out]) if out else np.zeros((0, 3))
+        for s in feats:  # an edge that ran into one of them is that much shorter
+            if s.kind != "edge" or s.name in out or s.closed or len(s.pts) != 2:
+                continue
+            pts, way = np.asarray(s.pts, float).copy(), s.pts[1] - s.pts[0]
+            way = way / max(float(np.linalg.norm(way)), 1e-12)
+            for k, d in ((0, way), (1, -way)):
+                at = [width[n] for n in cut if n in out and np.linalg.norm(cut[n] - s.pts[k], axis=1).min() < 1e-6]
+                pts[k] = pts[k] + max(at, default=0.0) * d
+            if np.abs(pts - s.pts).max() > 0:
+                out[s.name] = [pts]
         return out
 
     def _resolve_shown(self, name: str) -> Shown | None:
@@ -593,16 +818,28 @@ class EditMode(QObject):
 
     def pickable(self) -> list[Shown]:
         kind = self._sel_kind()
+        behind = self.behind() if kind in ("edge", "corner") else ()
         return [s for s in self._features() if s.kind == kind and s.owner not in self.hidden
-                and s.name not in self.hidden]
+                and s.name not in self.hidden and s.name not in behind]
+
+    def _edge_near(self, pos: QPointF) -> str | None:
+        """Over a face: that face's nearest edge, as Blender's loop cut takes it."""
+        name = self.feature_at(pos, "face")
+        if name is None:
+            return None
+        xy = (pos.x(), pos.y())
+        near = [(_poly_dist(self._project(s.pts)[0], *xy, False), s.name) for s in self._features()
+                if s.kind == "edge" and not s.closed and name in s.name.split("|") and s.owner not in self.hidden]
+        return min(near)[1] if near else None
 
     def feature_at(self, pos: QPointF, kind: str | None = None) -> str | None:
         """The feature of the selection kind under the cursor, front-most first (screen space, exact geometry)."""
         kind = kind or self._sel_kind()
         x, y = pos.x(), pos.y()
         best = None
+        behind = self.behind() if kind in ("edge", "corner") else ()
         for s in self._features():
-            if s.kind != kind or s.owner in self.hidden or s.name in self.hidden:
+            if s.kind != kind or s.owner in self.hidden or s.name in self.hidden or s.name in behind:
                 continue
             xy, z = self._project(s.pts)
             if (z <= 0.01).any():
@@ -614,7 +851,7 @@ class EditMode(QObject):
                 d = _poly_dist(xy, x, y, s.closed)
                 score = (d, float(z.mean())) if d <= self._px() else None
             elif kind == "face":
-                if s.closed and _inside(xy, x, y):
+                if s.closed and _inside(xy, x, y) and not any(_inside(self._project(h)[0], x, y) for h in s.holes):
                     score = (0.0, float(z.mean()))
                 elif not s.closed:  # a curved face: near its middle
                     d = math.hypot(xy[0, 0] - x, xy[0, 1] - y)
@@ -746,7 +983,8 @@ class EditMode(QObject):
         if n is None:
             return
         if how == "all":
-            every = [s.name for s in self.pickable() if s.visible or self.xray]
+            kind = self._sel_kind()  # (the far side too)
+            every = [s.name for s in self._features() if s.kind == kind and (s.visible or self.xray) and s.owner not in self.hidden and s.name not in self.hidden]
             self.select([] if every and set(self.selection) >= set(every) else every)
             return
         if not self.selection:
@@ -768,7 +1006,7 @@ class EditMode(QObject):
             ([("length", "Length")] if kind == "edge" else []) + [("owner", "Same Part"), ("kind", "Same Shape Type")]
         self.pie = PieMenu(self.view, "Select Similar", items)
         self.pie.chosen.connect(lambda by: self.run_select("similar", by))
-        self.pie.popup(self.view.mapFromGlobal(self.view.cursor().pos()))
+        self._open_pie()
 
     def hide_selected(self, unselected: bool = False) -> None:
         if unselected:
@@ -779,7 +1017,7 @@ class EditMode(QObject):
             self.selection = []
         self._sync_ui()
         self._repaint()
-        self.win.notice(f"Hidden ({len(self.hidden)}): Alt+H shows them again", 3000)
+        self.win.notice(f"{len(self.hidden)} can't be picked now, so clicks go past them. Alt+H brings them back", 4000)
 
     def unhide(self) -> None:
         back = sorted(self.hidden)
@@ -801,17 +1039,23 @@ class EditMode(QObject):
     def _faces(self) -> list[Shown]:
         return [s for s in (self._resolve_shown(n) for n in self.selection) if s is not None and s.kind == "face"]
 
-    def start(self, kind: str) -> None:
-        """G R S E I Ctrl+B Ctrl+R: start a tool on the selection (Blender's modal tools)."""
+    def start(self, kind: str, menu: bool = False) -> None:
+        """G R S E I Ctrl+B Ctrl+R: start a tool on the selection (Blender's modal tools). ``menu``: picked in a menu, so the mouse
+        is still up there."""
         if self.modal is not None:
             return
+        self._start(kind)
+        if self.modal is not None and menu:
+            self.modal.loose = 0.0
+
+    def _start(self, kind: str) -> None:
         pos = self.view.mapFromGlobal(self.view.cursor().pos())
         pos = QPointF(pos)
         sel = list(self.selection)
         k = self._sel_kind()
         if kind == "loopcut":
             self.modal = Modal("loopcut", [], pos, pos, count=1)
-            self.modal.hover_edge = self.feature_at(pos, "edge")
+            self.modal.hover_edge = self.feature_at(pos, "edge") or self._edge_near(pos)
             if k == "edge" and len(sel) == 1:  # keyboard path: the selected edge, until the mouse hovers another
                 self.modal.hover_edge = sel[0]
             self._label()
@@ -826,9 +1070,15 @@ class EditMode(QObject):
         need = {"move": ("face", "part", "edge", "corner"), "rotate": ("part", "face", "edge", "corner"),
                 "scale": ("part", "face", "edge", "corner"), "extrude": ("face",), "inset": ("face",),
                 "bevel": ("edge",), "crease": ("edge",), "spin": ("face",), "cslide": ("edge",)}[kind]  # fmt: skip
-        if k not in need:
-            words = {"face": "faces (3)", "part": "parts (4)", "edge": "edges (2)", "corner": "corners (1)"}
+        if kind == "bevel" and k == "face":  # as in Blender: the edges round the selected faces
+            self.set_select_mode("edge")
+            sel, k = list(self.selection), "edge"
+        if k not in need or not sel:
+            words = {"face": "faces (press 3)", "part": "parts (press 4)", "edge": "edges (press 2)", "corner": "vertices (press 1)"}
             self.win.notice(f"{kind.title()} works on {' or '.join(words[n] for n in need)}", 4000)
+            return
+        if why := self.needs_cage(kind):  # before the drag, not after it
+            self.win.notice(why, 5000)
             return
         if kind == "spin" and len(sel) != 1:
             self.win.notice("Spin sweeps one face: select it alone", 4000)
@@ -880,7 +1130,7 @@ class EditMode(QObject):
         name = self.feature_at(pos, "edge")
         s = self._resolve_shown(name) if name else None
         if s is None or s.closed or len(s.info.get("edges", [None])) != 1:
-            self.win.notice("Knife: click corners or edges (one edge at a time) to draw the cut; Return cuts", 3000)
+            self.win.notice("Knife: click vertices or edges (one edge at a time) to draw the cut; Return cuts", 3000)
             return False
         if m.path and m.path[-1][0] == name:
             return False
@@ -915,7 +1165,7 @@ class EditMode(QObject):
         role = F.split(name)[1]
         box_face = n.get("kind") == "box" and not float(n.get("round", 0.0)) and role in F.BOX_FACES
         if not (box_face or (F.prism(n) and role in ("+z", "-z"))) or feat.refs[0].get("inside"):
-            self.win.notice("Knife: click a flat box face or a knife cut's cap (on a poly cage: corners and edges)",
+            self.win.notice("Knife: click a flat box face or a knife cut's cap (on a poly cage: vertices and edges)",
                             3000)  # fmt: skip
             return False
         m.face, m.plane = name, (np.asarray(feat.point, float), np.asarray(feat.normal, float))
@@ -1004,10 +1254,40 @@ class EditMode(QObject):
                         f"{lengths.words(self.prop_radius)} (wheel while moving: size)", 3000)  # fmt: skip
         self.changed.emit()
 
+    def _open_pie(self) -> None:
+        """Round the mouse, or round the selection when the mouse is not over the view (the pie was asked for in a menu)."""
+        pie, at = self.pie, QPointF(self.view.mapFromGlobal(self.view.cursor().pos()))
+        assert pie is not None  # (just made)
+        if self.view.clear_rect().contains(at.toPoint()):
+            pie.popup(at)
+            return
+        r = self.selection_rect()
+        mid = QPointF(self.view.clear_rect().center()) if r is None else r.center()
+        pie.popup(mid)
+
+    def needs_cage(self, kind: str) -> str:
+        """Why this tool can't work on what is selected, when only a cage's own vertices, edges and faces can do it ("": it can)."""
+        k = self._sel_kind()
+        if not self.selection or not (kind in CAGE_TOOLS or kind in ("move", "rotate", "scale") and k in ("edge", "corner")
+                                      or kind in ("rotate", "scale") and k == "face"):  # fmt: skip
+            return ""
+        from ..fields import features as F
+
+        if kind == "rotate" and k == "face" and (en := self.edit_node()) is not None:  # an extrude's outer face turns the block it made
+            ops = self.win.engine.field_edit_ops(en, frame=float(self.win.slider.value()))["ops"]
+            ends = {f"{o['id']}.{F.split(str(o['target']))[1]}" for o in ops if o["op"] == "extrude" and isinstance(o["target"], str)}
+            if set(self.selection) <= ends:
+                return ""
+        cages = self._cage_parts()
+        return "" if all(set(F.owners_of(n)) <= cages for n in self.selection) else NEEDS_CAGE
+
     def merge_pie(self) -> None:
         """M: merge the selected corners (or a part's close corners, By Distance)."""
         if not self.selection:
-            self.win.notice("Merge (M): select corners (1), or a part (4) to merge by distance", 3000)
+            self.win.notice("Merge (M): select vertices (1), or a part (4) to merge by distance", 3000)
+            return
+        if why := self.needs_cage("merge"):
+            self.win.notice(why, 5000)
             return
         self.pie = PieMenu(self.view, "Merge", MERGE_ITEMS)
 
@@ -1017,13 +1297,13 @@ class EditMode(QObject):
                 owners = list(dict.fromkeys(self._owner(n) for n in sel))
                 self._send_op("merge", owners, 1e-4)
             elif self._sel_kind() == "part":
-                self.win.notice("Merge at a point takes corners (1), edges (2) or faces (3)", 3000)
+                self.win.notice("Merge at a point takes vertices (1), edges (2) or faces (3)", 3000)
             else:
                 self._send_op("merge", sel, None, at=k)
                 self.selection = []
 
         self.pie.chosen.connect(chose)
-        self.pie.popup(QPointF(self.view.mapFromGlobal(self.view.cursor().pos())))
+        self._open_pie()
 
     def edge_pie(self) -> None:
         """Ctrl+E: Bridge Faces, Edge Slide, Crease, Dissolve."""
@@ -1040,7 +1320,7 @@ class EditMode(QObject):
                 self.one_key("dissolve")
 
         self.pie.chosen.connect(chose)
-        self.pie.popup(QPointF(self.view.mapFromGlobal(self.view.cursor().pos())))
+        self._open_pie()
 
     def extrude_pie(self) -> None:
         """Alt+E: Extrude Region, Spin, Convert to Cage."""
@@ -1053,13 +1333,13 @@ class EditMode(QObject):
                 self.start(k)
 
         self.pie.chosen.connect(chose)
-        self.pie.popup(QPointF(self.view.mapFromGlobal(self.view.cursor().pos())))
+        self._open_pie()
 
     def to_cage(self) -> None:
         """Turn the selected parts (or the parts of what is selected) into poly cages, one undo step."""
         owners = list(dict.fromkeys(self._owner(n) for n in self.selection))
         if not owners:
-            self.win.notice("Convert to Cage: select a part (4) or anything on it", 3000)
+            self.win.notice("Convert to Cage: select a part (press 4) or anything on it", 3000)
             return
         self._send_op("cage", owners, None)
 
@@ -1116,6 +1396,12 @@ class EditMode(QObject):
         if m is None:
             return
         m.cursor = pos
+        if m.loose is not None:  # still on the way from the menu to the shape
+            now = time.monotonic()
+            if m.loose == 0.0 or now - m.loose < FROM_MENU_REST:
+                m.loose, m.start = now, pos
+            else:
+                m.loose = None
         if m.typed:
             self._label()
             return
@@ -1124,7 +1410,7 @@ class EditMode(QObject):
         snap = self.snap_on != bool(mods & Qt.KeyboardModifier.ControlModifier)
         if m.kind == "loopcut":
             if m.stage == 0:
-                m.hover_edge = self.feature_at(pos, "edge")
+                m.hover_edge = self.feature_at(pos, "edge") or self._edge_near(pos)
             else:
                 m.slide = self._slide_from(m, pos)
             self._label()
@@ -1405,6 +1691,7 @@ class EditMode(QObject):
             return
         if m.kind == "crease":
             self._send_op("crease", m.targets, float(self._final_value(m)))
+            self.win.notice("Edge Crease keeps an edge sharp where the cage is smoothed. On a cage that isn't, every edge is sharp already", 6000)
             return
         if m.kind == "spin":
             deg = float(self._final_value(m))
@@ -1454,7 +1741,7 @@ class EditMode(QObject):
                 "frame": float(self.win.slider.value()), **opts}  # fmt: skip
         if value is not None:
             args["value"] = value
-        if self.insert_at >= 0 and self.edit_node() and "at" not in opts:  # merge's at says where it merges
+        if self.insert_at >= 0 and n and self.win.engine.edit_step(n, takes_more=True) and "at" not in opts:  # merge's at says where it merges
             args["at"] = self.insert_at  # moves on when the op lands (on_done), not if it is refused
         self._pending = (kind, list(targets))
         self.win.send_args("field_edit_op", args)
@@ -1495,10 +1782,10 @@ class EditMode(QObject):
         elif m.kind == "move" and isinstance(v, list):
             text = "Move " + "  ".join(f"{'XYZ'[i]} {lengths.words(v[i], sign=True)}" for i in range(3)) + f"{ax}{typed}"
         elif m.kind == "bevel":
-            seg = "exact" if not m.segments else f"{m.segments} segments"
-            shape = f", shape {m.shape:.2f}" if m.profile == "curve" else ""
-            text = (f"Bevel {m.profile} R {lengths.words(float(v))} · {seg}{shape}{typed}\n"
-                    "wheel: segments · C: profile · Shift+wheel: curve shape")
+            seg = f"  ·  Segments: {m.segments}" if m.segments else ""
+            shape = f"  ·  Shape: {m.shape:.2f}" if m.profile == "curve" else ""
+            text = (f"Bevel  Width: {lengths.words(float(v))}  ·  Profile: {m.profile.capitalize()}{shape}{seg}{typed}\n"
+                    "Wheel: segments  ·  C: profile  ·  Shift+wheel: curve shape")
         elif m.kind == "inset":
             text = f"{'Outset' if m.outset else 'Inset'} {lengths.words(float(v))}{typed} · O: {'inwards' if m.outset else 'outwards'}"
         else:
@@ -1513,6 +1800,8 @@ class EditMode(QObject):
             self._repaint()
 
     label: tuple | None = None
+    _bevelled: dict[str, list[np.ndarray]] = {}
+    _bevel_ends = np.zeros((0, 3))
 
     def _stage_note(self, text: str) -> None:
         st = getattr(self.win, "stage", None)
@@ -1543,6 +1832,12 @@ class EditMode(QObject):
 
                 roles = [F.split(t)[1] for t in pend[1]]
                 self.selection = [f"{i}.{r}" for i, r in zip(result["ids"], roles, strict=False)]
+            elif pend and pend[0] in ("delete", "dissolve", "bridge"):  # what was selected is gone
+                self.selection = []
+            said = DONE_WORDS.get(pend[0]) if pend and not result.get("promoted") else None
+            if pend and said:
+                what, kind = [self.shown(t) for t in pend[1]], self._kind_of(pend[1][0])
+                self.win.notice(said.format(what=what[0] if len(what) == 1 else _n(len(what), kind)), 5000)
             self._pending = None
         if name == "field_edit_repair" and isinstance(result, dict) and "ops" in result:
             n = len(result["ops"])  # positions moved: keep what the box points at inside the list
@@ -1576,13 +1871,13 @@ class EditMode(QObject):
                             "a tool runs)", 3000)  # fmt: skip
 
         self.pie.chosen.connect(chose)
-        self.pie.popup(QPointF(self.view.mapFromGlobal(self.view.cursor().pos())))
+        self._open_pie()
 
     def pivot_pie(self) -> None:
         self.pie = PieMenu(self.view, "Pivot", [(p, {"median": "Median Point", "individual": "Individual Origins",
                                                      "cursor": "Each part's center"}[p]) for p in PIVOTS], self.pivot)
         self.pie.chosen.connect(lambda k: (setattr(self, "pivot", k), self.win.notice(f"Pivot: {k}", 2500)))
-        self.pie.popup(QPointF(self.view.mapFromGlobal(self.view.cursor().pos())))
+        self._open_pie()
 
     # -- one-key ops ----------------------------------------------------------------------------------------
     def one_key(self, kind: str) -> None:
@@ -1591,33 +1886,36 @@ class EditMode(QObject):
         if not sel:
             self.win.notice("Select something first", 2500)
             return
+        if kind != "bridge" and (why := self.needs_cage(kind)) and not (kind == "dissolve" and k == "part"):
+            self.win.notice(why, 5000)
+            return
         if kind == "rip":
             if k != "edge":
-                self.win.notice("Rip (V) opens a blended seam: select the edge where two parts meet (2)", 4000)
+                self.win.notice("Rip (V) opens a blended seam: select the edge where two parts meet (press 2)", 4000)
                 return
             self._send_op("rip", sel, None)
         elif kind == "fill":
             if k not in ("face", "part"):
-                self.win.notice("Grid Fill (F) closes a hole: select the hole's wall (3) or the cutter (4)", 4000)
+                self.win.notice("Fill Hole (F) closes a hole: select the hole's wall (3) or the cutter (4)", 4000)
                 return
             self._send_op("fill", sel, None)
         elif kind == "delete" and k != "part":  # a cage stays closed: X on its elements dissolves them
             self.one_key("dissolve")
         elif kind == "delete":
             self._send_op("delete", sel, None)
-            self.selection = []
         elif kind == "dissolve":
             if k == "part":
-                self.win.notice("Dissolve (Ctrl+X) takes corners (1), edges (2) or faces (3); X deletes parts", 4000)
+                self.win.notice("Dissolve (Ctrl+X) takes vertices (1), edges (2) or faces (3); X deletes parts", 4000)
                 return
             self._send_op("dissolve", sel, None)
-            self.selection = []
         elif kind == "bridge":
             if k != "face" or len(sel) != 2:
                 self.win.notice("Bridge joins two faces of a cage: select both (3), e.g. two insets facing", 4000)
                 return
+            if why := self.needs_cage("bridge"):
+                self.win.notice(why, 5000)
+                return
             self._send_op("bridge", sel, None)
-            self.selection = []
 
     # -- the panel and status ----------------------------------------------------------------------------------
     def summary(self) -> str:
@@ -1625,22 +1923,35 @@ class EditMode(QObject):
             return f"Edit · {self.select_mode}"
         from ..fields import features as F
 
-        kinds = {"corner": "corner", "edge": "edge", "face": "face", "part": "part"}
-        k = kinds[self._kind_of(self.selection[0])]
+        k = {"corner": "vertex"}.get(kind := self._kind_of(self.selection[0]), kind)
         owners = sorted({F.owners_of(s)[0] for s in self.selection})
         of = self.shown(owners[0]) if len(owners) == 1 else f"{len(owners)} parts"
         n = len(self.selection)
+        if k == "edge" and all(len(getattr(self, "_bevelled", {}).get(s, ())) == 2 for s in self.selection):
+            k = "beveled edge"  # drawn as the two lines it has now
         cage = self._cage_parts()
         if len(owners) == 1 and owners[0] in cage:
             of += " (cage)"
         prop = f" · proportional {lengths.words(self.prop_radius)}" if self.prop_on else ""
-        return (f"Edit · {n} {k}{'s' if n != 1 else ''} of {of}" if k != "part" else
-                f"Edit · {n} part{'s' * (n != 1)}") + prop  # fmt: skip
+        return (f"Edit · {_n(n, k)} of {of}" if k != "part" else
+                f"Edit · {_n(n, 'part')}") + prop  # fmt: skip
 
     def shown(self, feature: str) -> str:
         """A shape or a feature of one, by the name the user sees in the list instead of its node's."""
         graph = self.win.engine.scene.graph
         return re.sub(r"[A-Za-z_]\w*", lambda m: SO.shown_name(graph, m[0]).split(" · ")[0] if m[0] in graph["nodes"] else m[0], feature)
+
+    def said(self, feature: str) -> str:
+        """A feature in words: the part's name, or which of its faces, edges or corners."""
+        from ..fields import features as F
+
+        kind = F.kind_of(feature)
+        if kind == "part":
+            return self.shown(feature)
+        roles = [F.split(f)[1] for f in feature.split("|")]
+        if all(re.fullmatch(r"[+-][xyz]", r) for r in roles):
+            return f"{'/'.join(r.upper() for r in roles)} {kind}"
+        return kind
 
     def _cage_parts(self) -> set[str]:
         f = self.field()
@@ -1707,6 +2018,7 @@ class EditMode(QObject):
                      f"{MODE_WORDS[self.mode]} · {getattr(w, f'{self.mode}_mode').summary()}"
                      if self.mode in DRAW_MODES and getattr(w, f"{self.mode}_mode", None) is not None else None)
             st.set_mode(self.mode, words)
+            st.set_select_mode(self.select_mode)
             if self.mode == "edit":  # the standing line says the mode's keys; Object mode gives the verb's back
                 if not self._noted:
                     self._note_before = st._note
@@ -1736,19 +2048,27 @@ class EditMode(QObject):
         orange = _col("edit.select")
         wire = _col("edit.wire")
         wire_h = _col("edit.wire.hidden")
+        behind = self.behind()
         # the mode frame: a thin rule round the view and the mode's word (never the colour alone)
         p.setPen(QPen(_col("edit.select", 0.55), 2))
         p.setBrush(Qt.BrushStyle.NoBrush)
         self.view.mode_frame(p)
         if self.overlays["features"]:
             for s in feats:
-                if s.kind != "edge" or s.owner in self.hidden or s.name in self.hidden:
+                if s.kind != "edge" or s.owner in self.hidden or s.name in self.hidden or s.name in behind:
+                    continue
+                if s.name in self._bevelled:  # the edge is gone: the two the bevel left in its place
+                    pen = QPen(wire if s.visible else wire_h, 1.2 if s.visible else 1.0, Qt.PenStyle.SolidLine if s.visible else Qt.PenStyle.DashLine)
+                    for pts in self._bevelled[s.name]:
+                        self._line(p, pts, pen)
                     continue
                 self._poly(p, s, QPen(wire if s.visible else wire_h, 1.2 if s.visible else 1.0,
                                       Qt.PenStyle.SolidLine if s.visible else Qt.PenStyle.DashLine))  # fmt: skip
         if self.overlays["handles"]:
             for s in feats:
-                if s.kind == "corner" and (s.visible or self.xray) and s.owner not in self.hidden:
+                if s.kind == "corner" and (s.visible or self.xray) and s.owner not in self.hidden and s.name not in behind:
+                    if len(self._bevel_ends) and np.linalg.norm(self._bevel_ends - s.pts[0], axis=1).min() < 1e-6:  # a bevel took it away
+                        continue
                     xy, z = self._project(s.pts)
                     if z[0] > 0.01:
                         r = QRectF(xy[0, 0] - 2.5, xy[0, 1] - 2.5, 5, 5)
@@ -1796,6 +2116,12 @@ class EditMode(QObject):
             self._paint_label(p, *self.label)
         del kind, orange
 
+    def _line(self, p: QPainter, pts: np.ndarray, pen: QPen) -> None:
+        xy, z = self._project(pts)
+        if (z > 0.01).all():
+            p.setPen(pen)
+            p.drawPolyline(QPolygonF([QPointF(float(a), float(b)) for a, b in xy]))
+
     def _poly(self, p: QPainter, s: Shown, pen: QPen) -> None:
         xy, z = self._project(s.pts)
         if (z <= 0.01).any():
@@ -1809,7 +2135,11 @@ class EditMode(QObject):
 
     def _mark(self, p: QPainter, s: Shown, hover: bool) -> None:
         keyline, orange = _col("edit.keyline"), _col("edit.select")
-        xy, z = self._project(s.pts if s.kind != "part" else s.pts)
+        if s.kind == "edge" and (lines := getattr(self, "_bevelled", {}).get(s.name)):  # marked where its bevel is, not where it was
+            for ln in lines:
+                self._mark(p, replace(s, name="", pts=np.asarray(ln)), hover)
+            return
+        xy, z = self._project(s.pts)
         if (z <= 0.01).any():
             return
         pts = [QPointF(float(a), float(b)) for a, b in xy]
@@ -1846,14 +2176,21 @@ class EditMode(QObject):
             return
         if s.kind == "face":
             if s.closed:
-                poly = QPolygonF(pts)
+                poly = QPainterPath()
+                poly.addPolygon(QPolygonF(pts))
+                poly.closeSubpath()
+                for h in s.holes:
+                    cut = QPainterPath()
+                    cut.addPolygon(QPolygonF([QPointF(float(a), float(b)) for a, b in self._project(h)[0]]))
+                    cut.closeSubpath()
+                    poly = poly.subtracted(cut)
                 if not hover:
                     p.setBrush(QBrush(_col("edit.select.fill")))
                 p.setPen(QPen(keyline, 2.5))
-                p.drawPolygon(poly)
+                p.drawPath(poly)
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.setPen(QPen(orange, 1.25, Qt.PenStyle.SolidLine if not hover else Qt.PenStyle.DashLine))
-                p.drawPolygon(poly)
+                p.drawPath(poly)
                 if not hover:  # a dot in the middle (Blender's face dot)
                     c = self._project(s.centre[None])[0][0]
                     p.fillRect(QRectF(c[0] - 3.5, c[1] - 3.5, 7, 7), keyline)
@@ -1880,7 +2217,7 @@ class EditMode(QObject):
             p.drawRect(r)
 
     def _paint_creases(self, p: QPainter) -> None:
-        """Bevelled edges (Field Edit bevels) drawn dashed in the crease colour with their radius: the sharp /
+        """Bevelled edges (Edit Shape bevels) drawn dashed in the crease colour with their radius: the sharp /
         crease overlay (sharp edges are the plain feature lines)."""
         en = self.edit_node()
         if en is None:
@@ -1897,7 +2234,7 @@ class EditMode(QObject):
                 continue
             row = rep[i] if i < len(rep) else {}
             for name in (row.get("resolved", o["target"]), *(row.get("with") or o.get("with") or ())):
-                if (s := self._resolve_shown(name)) is not None:
+                if name not in self._bevelled and (s := self._resolve_shown(name)) is not None:
                     self._poly(p, s, QPen(_col("edit.crease"), 1.5, Qt.PenStyle.DashLine))
 
     def _paint_preview(self, p: QPainter) -> None:
@@ -2033,16 +2370,28 @@ class EditMode(QObject):
             out.append((np.array([off + t + R @ q for q in loc]), True))
         return out
 
+    def _how_many(self, feats: list[Shown]) -> dict[str, int]:
+        """Vertices, edges, faces and parts as they are after the bevels: a bevel is one face with an edge on each side and at each end."""
+        c = {k: sum(1 for s in feats if s.visible and s.kind == k) for k in ("corner", "edge", "face", "part")}
+        if not len(self._bevel_ends):
+            return c
+        ends, at = np.unique(np.round(self._bevel_ends, 6), axis=0, return_counts=True)
+        cut = len(self._bevel_ends) // 2
+        gone = sum(1 for s in feats if s.visible and s.kind == "corner" and np.linalg.norm(ends - s.pts[0], axis=1).min() < 1e-5)
+        c["corner"] += int(np.where(at >= 3, 3, 2).sum()) - gone
+        c["edge"] += cut + int(np.where(at >= 3, 3, 1).sum())
+        c["face"] += cut + int((at >= 3).sum())
+        return c
+
     def _paint_counts(self, p: QPainter, feats: list[Shown]) -> None:
-        vis = [s for s in feats if s.visible]
-        c = {k: sum(1 for s in vis if s.kind == k) for k in ("corner", "edge", "face", "part")}
+        c = self._how_many(feats)
         en = self.edit_node()
         extra = ""
         if en is not None:
             rep = self.edit_report()
             red = sum(1 for r_ in rep if r_["status"] in ("red", "blocked"))
             extra = f"   ·   {_n(len(rep), 'edit')}" + (f", {red} need{'s' if red == 1 else ''} repair" if red else "")
-        text = (f"Edit Mode · {self.select_mode.capitalize()}   {_n(c['corner'], 'corner')} · {_n(c['edge'], 'edge')} · {_n(c['face'], 'face')} · "
+        text = (f"Edit Mode · {self.select_mode.capitalize()}   {_n(c['corner'], 'vertex')} · {_n(c['edge'], 'edge')} · {_n(c['face'], 'face')} · "
                 f"{_n(c['part'], 'part')}   ·   {len(self.selection)} selected{extra}"
                 + ("   ·   X-RAY" if self.xray else ""))  # fmt: skip
         st = getattr(self.win, "stage", None)

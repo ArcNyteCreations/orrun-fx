@@ -102,7 +102,7 @@ def test_typed_names_that_start_like_a_kind_stay_and_two_of_a_kind_differ():
     e.create_node("field_box", name="field_box2")
     g = e.scene.graph
     assert [SO.node_name(g, n) for n in ("force_left", "force_right")] == ["force_left", "force_right"]
-    assert [SO.node_name(g, n) for n in ("field_box1", "field_box2")] == ["Box", "Box 2"]
+    assert [SO.node_name(g, n) for n in ("field_box1", "field_box2")] == ["Cube", "Cube 2"]
 
 
 def test_the_list_and_the_rest_say_the_same_name():
@@ -111,8 +111,8 @@ def test_the_list_and_the_rest_say_the_same_name():
     e.create_node("field_box", name="field_box1")
     e.activate_object("field_box1")
     row = next(o for o in e.list_objects()["objects"] if o["id"] == "field_box1")
-    assert row["name"] == SO.shown_name(e.scene.graph, "field_box1") == "Box"
-    assert e.rename_object("field_box1", "Box")["name"] == "Box"
+    assert row["name"] == SO.shown_name(e.scene.graph, "field_box1") == "Cube"
+    assert e.rename_object("field_box1", "Cube")["name"] == "Cube"
 
 
 def test_what_a_menu_simulates_has_a_name_too():
@@ -131,7 +131,7 @@ def test_two_objects_never_read_the_same():
     names = [o["name"] for o in e.list_objects()["objects"]]
     assert len(set(names)) == 3, names
     g = e.scene.graph
-    assert SO.label(g, f"{a}_water1") == "Box Water" and SO.label(g, f"{b}_water1") != "Box Water"
+    assert SO.label(g, f"{a}_water1") == "Cube Water" and SO.label(g, f"{b}_water1") != "Cube Water"
 
 
 def test_ids_in_a_line_read_as_names():

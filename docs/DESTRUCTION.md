@@ -123,7 +123,7 @@ unzips (tested). A strength of 0 never breaks.
 A hinge, slider or piston takes **limits** (`limited`, `lower`, `upper`: degrees or metres from where it starts) and a
 **motor** (`motor_speed`, and `motor_force`, the most it pushes with; speed 0 is a brake). `enabled` turns a joint off, and
 `pass_through` lets the two parts go through each other while it holds. What a stop or motor pushes with counts towards
-breaking the joint. In the app, Simulate > Join to Nearest Solid makes a joint, and each joint of the selected solid has a
+breaking the joint. In the app, Simulate > Connect to Nearest makes a joint, and each joint of the selected solid has a
 section in its Lens. `set_joint` and `join_nearest` do the same from a script. They need the Slang solver.
 
 **Sim-ready USD import** (`destruction/usd_import.py`, command `import_sim_ready`): Mesh prims with
@@ -230,14 +230,14 @@ glue of a piece the blow cracked is weakened by average over peak. That is why a
 bounce off; a slow press or a hit on big blocks hardly changes. The list of cuts is all a checkpoint, cache or render
 needs to make the same parts.
 
-**Fissures** (`destruction/fissure.py`). Simulate > Ground Fissure from This Frame, the Ground Fissure node, or
+**Fissures** (`destruction/fissure.py`). Simulate > Ground Fissure, the Ground Fissure node, or
 `create_fissure(target=..., start=...)`. The crack starts on a frame you set (animate the stomp, and give the frame the
 foot lands on) and runs along a curve you can edit to its last point. The front frees glue and pieces as it passes and
 gives each one push; from then on it is only physics. Ground further from the path than `reach` stays held.
 To have something fall in, make the crack wider than it: a solid wider than the crack rests on both edges.
 
 **Cracks where you draw them** (`destruction/cracks.py`). Simulate > Draw a Crack, then drag a line over the solid (X takes
-the last line away); with a Field Spline and a breakable selected it follows the spline. From a script:
+the last line away); with a Spline and a breakable selected it follows the spline. From a script:
 `crack_along("wall", points=[...])`. A line goes straight in from the surface, or round a corner with it. Pairs of piece
 centres mirrored across it put the pieces' borders on it, within about half a small piece, and the glue there holds 0.4 of
 the usual (`strength`), so the line opens first: a steel block at 6 m/s opened all of a line across a concrete wall and 2 %

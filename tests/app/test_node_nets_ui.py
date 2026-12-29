@@ -119,10 +119,10 @@ def test_wires_across_the_edge_are_the_real_ones(view, engine):
     rail_in, sc = view.items_by_id[N.IN], view.items_by_id["sc"]
     view._link(rail_in, "g.geometry", sc, "geometry")
     assert links[-1] == ("g", "geometry", "sc", "geometry")
-    msgs = []
-    view.message.connect(msgs.append)
+    asked = []
+    view.request = lambda name, args: asked.append((name, args))  # onto the subnet's output: what took it outside takes this
     view._link(sc, "geometry", view.items_by_id[N.OUT], "lift.geometry")
-    assert "leave the subnet" in msgs[-1]
+    assert asked == [("set_subnet_output", {"net": "lifted_points", "output": "lift.geometry", "source": "sc", "socket": "geometry"})]
     edge = next(e for e in view.edges if e.a.node["id"] == N.IN)
     edge.setSelected(True)
     assert {k: view.selected_link()[k] for k in ("from", "out", "to", "in")} == {"from": "g", "out": "geometry", "to": "sc",

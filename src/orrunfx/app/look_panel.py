@@ -77,7 +77,7 @@ def panel(win, key: str, default: str | None) -> PropPanel:
             text.setText(colour.name())
             win.notice(f"{said or 'Nothing'} is no color: type #RRGGBB, or a name such as red", 4000)
 
-    swatch.clicked.connect(lambda: put(pick_colour(colour, win, "Object color")))
+    swatch.clicked.connect(lambda: put(pick_colour(colour, win, "Base Color")))
     text.editingFinished.connect(typed)
     text.returnPressed.connect(lambda: _to_the_view(text))
     row("Color", "Its color in the view and in the render: click the box to pick one, or type #RRGGBB or a name such as red", swatch, text)

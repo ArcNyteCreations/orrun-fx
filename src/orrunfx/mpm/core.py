@@ -439,7 +439,7 @@ class MpmCore:
             self._undo_call()
             if self.cap >= self.max_blocks:
                 raise RuntimeError(f"MPM: the material needs more than max_blocks = {self.max_blocks:,} grid blocks "
-                                   f"(~{self.max_blocks * 3 // 1024:,} MB); raise max_blocks on the MPM Domain or "
+                                   f"(~{self.max_blocks * 3 // 1024:,} MB); raise max_blocks on the MPM Container or "
                                    "use bigger cells. The particles are as they were before this frame.")
             self._alloc_pool(2 * self.cap)
             self._clear_table()  # the new hash starts empty (fresh memory is not EMPTY keys)

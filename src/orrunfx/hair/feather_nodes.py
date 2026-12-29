@@ -2,7 +2,7 @@
 """Feather nodes (docs/FEATHERS.md): make a feather, mix several on a body, drive a wing, keep them apart, make their barbs.
 
 A feather on a wire is an open curve with ``N`` (the way its face looks), so Hair Roots, Groom Hair, the groom brushes, the curve
-nodes and the Fiber Solver all work on it. What Feather Types writes on it is plain numbers, which those keep: ``type_<name>`` (its
+nodes and the Hair Dynamics all work on it. What Feather Types writes on it is plain numbers, which those keep: ``type_<name>`` (its
 share of each type), ``cup``, ``flip``, and on its points how far the vane reaches to each side (``vane_left``, ``vane_right``, metres).
 """
 
@@ -145,7 +145,7 @@ def _drawn(g: Geometry) -> tuple[list, list]:
       summary="A {kind} feather")  # fmt: skip
 def _feather_shape(ctx, inputs, p):
     """One type of feather: its shaft, its outline and its barbs, lying flat at its real size. Set it with the numbers, or wire in
-    curves you drew (Curves from Splines turns Curve mode's into these): the shaft with an edge on each side, two edges, or one
+    curves you drew (Spline to Curves turns Curve mode's into these): the shaft with an edge on each side, two edges, or one
     closed outline. Short lines from the shaft outwards show how the barbs run there."""
     from .feather_trace import TraceError, type_from_lines
 
@@ -176,7 +176,7 @@ def _feather_shape(ctx, inputs, p):
               "length": ParamSpec("Length", "m", 0.0, 10.0, 0.0, 0.5, 0.005, help="Of the real feather; 0 uses the kind's"),
               "threshold": ParamSpec("Threshold", "", 0.0, 2.0, 0.0, 1.0, 0.01, 2, help="How far a color must be from the backdrop's to be "
                                      "the feather; 0 finds it by itself"),
-              "shadow": ParamSpec("Leave Out Shadow", toggle=True, help="A mere darkening of the backdrop is the feather's shadow. Turn it off "
+              "shadow": ParamSpec("Remove Shadow", toggle=True, help="A mere darkening of the backdrop is the feather's shadow. Turn it off "
                                   "for a gray feather on white"),
               "turn_round": ParamSpec("Invert", toggle=True, help="The quill is at the other end"),
               "middle": ParamSpec("Shaft in the Middle", toggle=True, help="Don't look for the shaft; run it half-way between the edges"),
@@ -210,10 +210,10 @@ def _feather_trace(ctx, inputs, p):
     return {"type": F.to_geometry([t])}
 
 
-@node("curves_from_splines", "Curves from Splines", "hair", "hair", inputs=[Socket("splines", "field", multi=True)],
+@node("curves_from_splines", "Spline to Curves", "hair", "hair", inputs=[Socket("splines", "field", multi=True)],
       outputs=[Socket("curves", GEO)], summary="The lines of the splines")
 def _curves_from_splines(ctx, inputs, p):
-    """The lines of Field Splines (what Curve mode draws) as plain curves, for Feather Shape, Main Feathers and the curve nodes. Each keeps
+    """The lines of Splines (what Curve mode draws) as plain curves, for Feather Shape, Main Feathers and the curve nodes. Each keeps
     its points' radius as ``width``."""
     got = inputs.get("splines") or []
     pts, radius, polys, closed = [], [], [], []
@@ -221,7 +221,7 @@ def _curves_from_splines(ctx, inputs, p):
     for c in got if isinstance(got, list) else [got]:
         s = c.nodes[c.root]
         if s.get("kind") != "sweep":
-            raise _fail(ctx, "wire Field Splines straight into Splines")
+            raise _fail(ctx, "wire Splines straight into Splines")
         P = np.asarray(s["points"], float)
         if s.get("cyclic") and len(P) > 2 and np.allclose(P[0], P[-1]):
             P = P[:-1]
@@ -387,7 +387,7 @@ def _stroke_reach(ctx, g: Geometry | None, names: list[str], root: np.ndarray, s
               "size_variation": ParamSpec("Size Variation", "", 0.0, 0.9, 0.0, 0.5, 0.01, 2, help="Each feather's length varies by up to this share"),
               "own_length": ParamSpec("Keep Length", toggle=True, help="Feathers stay as long as they come in (a wing's); the type gives the rest"),
               "bend": ParamSpec("Shaft Bend", "", 0.0, 2.0, 0.0, 1.0, 0.05, 2, help="How much of the type's own bend they take on"),
-              "mirror": ParamSpec("Mirror Across X", toggle=True, help="Feathers with their roots on the -X side are turned left for right"),
+              "mirror": ParamSpec("Mirror X", toggle=True, help="Feathers with their roots on the -X side are turned left for right"),
               "seed": _seed()},
       defaults={"pick": "chance", "amounts": "", "painted": False, "size": 1.0, "size_variation": 0.1, "own_length": False, "bend": 1.0,
                 "mirror": False, "seed": 0},
@@ -566,7 +566,7 @@ def _feathers(P: np.ndarray, N: np.ndarray, **prims) -> Geometry:
 
 
 @node("main_feathers", "Main Feathers", "hair", "hair", inputs=[Socket("arm", GEO)], outputs=[Socket("feathers", GEO), Socket("arm", GEO)],
-      params={"count": ParamSpec("Feathers", "", 1, 200, 1, 20, 1, 0, integer=True, help="How many main feathers; the rest are worked out from them"),
+      params={"count": ParamSpec("Count", "", 1, 200, 1, 20, 1, 0, integer=True, help="How many main feathers; the rest are worked out from them"),
               "fold": ParamSpec("Fold", "", 0.0, 1.0, 0.0, 1.0, 0.01, 2, help="0 spread, 1 folded; key it to open and close the wing"),
               "spread": ParamSpec("Spread", "", 0.0, 3.0, 0.0, 1.5, 0.01, 2, help="How far the fan opens"),
               "inner_angle": ParamSpec("Inner Angle", "deg", -180.0, 180.0, 0.0, 180.0, 1.0, 1, help="Where the first feather points: 0 outward "
@@ -579,7 +579,7 @@ def _feathers(P: np.ndarray, N: np.ndarray, **prims) -> Geometry:
               "bend": ParamSpec("Bend", "deg", -180.0, 180.0, -45.0, 45.0, 1.0, 1, help="How far each bows back along its length"),
               "droop": ParamSpec("Droop", "deg", -180.0, 180.0, -45.0, 45.0, 1.0, 1, help="How far each bends down along its length"),
               "up": ParamSpec("Up", "", -1.0, 1.0, -1.0, 1.0, 0.05, vector=True, help="Where the wing's upper side looks"),
-              "other_side": ParamSpec("Other Side", toggle=True, help="Feathers trail on the other side of the arm (the other wing)"),
+              "other_side": ParamSpec("Mirror", toggle=True, help="Feathers trail on the other side of the arm (the other wing)"),
               "arm_size": ParamSpec("Arm Size", "", 0.001, 1000.0, 0.1, 5.0, 0.05, 2, help="Of the plain arm that is there when none is wired "
                                     "(1: 40 cm from shoulder to tip)")},
       defaults={"count": 7, "fold": 0.0, "spread": 1.0, "inner_angle": 95.0, "outer_angle": 18.0, "folded_angle": 88.0, "inner_length": 0.16,
@@ -707,7 +707,7 @@ def _nudged(P, N, side, up):
       summary="Feathers follow the main ones")  # fmt: skip
 def _follow_feathers(ctx, inputs, p):
     """Carries any number of feathers along with a few main ones: where those were goes into Rest, where they are now into Main (keyed, posed,
-    or out of the Fiber Solver). Each goes by the nearest, turns and bends with them, and keeps its length."""
+    or out of the Hair Dynamics). Each goes by the nearest, turns and bends with them, and keeps its length."""
     c = Coat(ctx, _wired(ctx, inputs, "feathers", "the feathers to carry"))
     a = Coat(ctx, _wired(ctx, inputs, "rest", "the main feathers where they were"), "main feathers")
     b = Coat(ctx, _wired(ctx, inputs, "main", "the main feathers where they are now"), "main feathers")

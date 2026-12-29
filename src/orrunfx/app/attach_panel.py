@@ -5,7 +5,8 @@ shot, what hangs on it, and its groups (docs/ATTACH.md)."""
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout
 
 from ..core import groups as GR
 from ..core.commands import CommandError
@@ -69,8 +70,10 @@ def panel(win, key: str) -> PropPanel | None:
         else:
             grid.addWidget(_label("Points", "On 1 or 3 points of its mesh, by number, so that it follows a bend. Empty: on all of it"), row, 0)
             part = QLineEdit(at["part"])
-            part.setPlaceholderText("all of it, or 12 or 12, 40, 77")
+            part.setPlaceholderText("Leave blank for all, or numbers: 12, 40, 77")
             part.setAccessibleName("Points")
+            leave = QShortcut(QKeySequence(Qt.Key.Key_Escape), part, context=Qt.ShortcutContext.WidgetShortcut)
+            leave.activated.connect(lambda: (part.setText(at["part"]), win.viewport.setFocus()))  # Esc: as it was, back to the view
             part.editingFinished.connect(lambda: _attach(win, key, at["to"], part.text().strip()) if part.text().strip() != at["part"] else None)
         grid.addWidget(part, row, 1)
         row += 1
@@ -125,27 +128,25 @@ def _groups(win, key: str, out: PropPanel) -> None:
     g = win.engine.scene.graph
     mine, names = GR.of(g, key), GR.names(g)
     line = QVBoxLayout()
-    line.addWidget(_label("Groups", "Objects shown, hidden and picked together (Ctrl+G)"))
     for n in mine:
         b = QPushButton(f"{n}  ×")
         b.setToolTip(f"Take it out of {n}")
         b.clicked.connect(lambda _=False, n=n: win.send("ungroup_objects", objects=[key], name=n))
         line.addWidget(b)
     add = _combo()
-    add.setAccessibleName("Add to a Group")
+    add.setAccessibleName("Add to a Collection")
     add.addItem("Add To…", None)
     for n in names:
         if n not in mine:
             add.addItem(n, n)
-    add.addItem("New Group", "")
+    add.addItem("New Collection", "")
     add.activated.connect(lambda i: win.send("group_objects", objects=[key], name=add.currentData() or win.ops.free_group()) if i else None)
     line.addWidget(add)
-    out.body_layout.addLayout(line)
-    tick = QCheckBox("Selectable")
-    tick.setToolTip("Off: clicks and boxes in the view pass it by; the list still selects it")
-    tick.setChecked(((g.get("props") or {}).get(key) or {}).get("selectable", True) is not False)
-    tick.clicked.connect(lambda on: win.send("set_object_props", name=key, values={"selectable": bool(on)}))
-    out.body_layout.addWidget(tick)
+    row = QHBoxLayout()
+    row.setSpacing(8)
+    row.addWidget(_label("Collections", "Objects shown, hidden and picked together (Ctrl+G)"), 0, Qt.AlignmentFlag.AlignTop)
+    row.addLayout(line, 1)
+    out.body_layout.addLayout(row)
 
 
 __all__ = ["panel"]

@@ -41,6 +41,7 @@ from PySide6.QtGui import (
     QTransform,
 )
 from PySide6.QtWidgets import (
+    QApplication,
     QGraphicsItem,
     QGraphicsPathItem,
     QGraphicsScene,
@@ -68,7 +69,7 @@ SOCKET_COLOUR = {k: TOKENS.get(f"wire.{k}", L.NODE_TOKENS[f"wire.{k}"])
                            "layers", "mask", "texture", "value", "shader", "text", "bundle", "plant", "climate", "own_map", "scatter_rule", "camera", "skin")}
 WIRE_HELP = {"objects": "objects", "solver": "a solver's result", "coupling": "a coupling",
              "geometry": "geometry (points, faces and attributes)",
-             "field": "a field (an exact solid shape, meshed by Field to Mesh)",
+             "field": "a field (an exact solid shape, meshed by Shape to Mesh)",
              "terrain": "a terrain (a world, its erosion and its stages)",
              "terrain_feature": "a terrain feature (a shape, spline or mask that steers a terrain)",
              "terrain_focus": "where a terrain's ground is finest (the camera's way)",
@@ -89,6 +90,7 @@ ZONE_HELP = {"foreach": "A start and an end: the nodes between run once per piec
 FLAG_W = L.FLAG_W  # the B T D slabs in the header; the click target is the slab plus its gap, header high
 FLAG_LETTER = {"bypass": "B", "template": "T", "display": "D"}
 HEAVY_MS = 50.0  # a node whose last cook took longer shows no preview until P turns it on
+MOVING_MS = 5.0  # the same for one that changes over time
 SPREAD = L.SPREAD  # graph units -> editor units (render/node_look.py)
 
 
@@ -248,6 +250,13 @@ _SEL_CHANGED = QGraphicsItem.GraphicsItemChange.ItemSelectedHasChanged
 _WIRE_FLAGS = QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
 
 
+def _word(n: dict) -> dict:
+    """``n`` with the word drawn under its name: the menu it stands in, the same as in the search."""
+    if (menu := node_menu.menu_of(n["type"])[0]) != node_menu.OTHER:
+        n["menu"] = menu
+    return n
+
+
 class NodeItem(QGraphicsItem):
     """One node: drawn by render/node_look.py the same at every zoom."""
 
@@ -363,10 +372,18 @@ class NodeItem(QGraphicsItem):
 
     def set_status(self, status: dict) -> None:
         self.status = status or {}
+        view = self._view()
+        if view is None or view._scrub is None:  # a keyed value has come: its own key says what the field shows
+            for k in self.status.get("animated", {}):
+                self.look.scrub.pop(k, None)
         self._tip_stale = True
         if self._hover:
             self.setToolTip(self._base_tip)
         self.relayout()
+
+    def param_now(self, name: str) -> float:
+        """A setting as its field shows it: being dragged, at this frame when it has keys, or as it was set."""
+        return L.param_now(self.node, self.status, self.look, name)
 
     @property
     def _base_tip(self) -> str:
@@ -412,9 +429,9 @@ class NodeItem(QGraphicsItem):
 
     @property
     def heavy(self) -> bool:
-        """Slow or simulated: no preview unless asked for (P)."""
-        return (self.node.get("kind") in ("solver", "output") or bool(self.status.get("time_dependent"))
-                or (self.status.get("cook_ms") or 0.0) > HEAVY_MS)
+        """Slow or simulated: no preview unless asked for (P). One that changes over time is drawn at every frame, so it must be quick."""
+        return (self.node.get("kind") in ("solver", "output")
+                or (self.status.get("cook_ms") or 0.0) > (MOVING_MS if self.status.get("time_dependent") else HEAVY_MS))
 
     # -- hit tests ---------------------------------------------------------------------------------------
     def flag_at(self, local: QPointF) -> str | None:
@@ -738,6 +755,10 @@ def _adding(e: QMouseEvent) -> QMouseEvent:
     return QMouseEvent(e.type(), e.position(), e.globalPosition(), e.button(), e.buttons(), mods | Qt.KeyboardModifier.ControlModifier)
 
 
+MOST_HITS = 14  # rows the search of the Add menu shows at once
+CANT_HELP = "Works on points, curves or polygons, and the selected node makes a field. Add Shape to Mesh first, or select nothing to add it loose"
+
+
 class NodeView(QGraphicsView):
     objectSelected = Signal(object)  # object name, or None
     nodesMoved = Signal(dict)  # node id -> [x, y]
@@ -779,6 +800,7 @@ class NodeView(QGraphicsView):
         self._zone_hits: list = []
         self._pan = None
         self._wire = None  # (node, socket name, temp path item) while drawing a wire
+        self._pull = None  # (node, input name, temp path item, press) while drawing one backwards, from an input
         self.grid_snap = False  # Preferences > Editing > Snap Nodes to Grid
         self.node_types: dict = {}  # from describe_node_types; fills the add menu
         self._menu_pos = [0.0, 0.0]
@@ -872,6 +894,7 @@ class NodeView(QGraphicsView):
         level = (self.current_net, id(self.asset_look) if self.asset_look is not None else None, id(self.node_types))
         had_items = bool(self.items_by_id) and self.viewport().width() > 1
         shown = self.mapToScene(self.viewport().rect()).boundingRect()
+        before = set(self.items_by_id)
         self._syncing = True
         spots: list[QPointF] | None = None  # where nodes came, went or moved; None: every item is new
         if self.items_by_id and level == self._level_built and self._types_built is self.node_types:
@@ -904,8 +927,16 @@ class NodeView(QGraphicsView):
         now = self.mapToScene(self.viewport().rect()).boundingRect()
         self._framing = spots is None  # (every node is laid out below: not on the way there too)
         if not self.user_view and not now.contains(items):
-            # only when something is out of view: pan just enough if it all fits, else frame (zoom out)
-            if had_items and items.width() + 80 <= now.width() and items.height() + 80 <= now.height():
+            # only when something is out of view: pan just enough if it all fits; an edit of a bigger graph keeps the zoom
+            # and brings just the new nodes into view; another graph is framed
+            fresh = [it for k, it in self.items_by_id.items() if k not in before]
+            if had_items and before & self.items_by_id.keys():
+                r = QRectF()
+                for it in fresh:
+                    r = r.united(it.sceneBoundingRect())
+                if fresh and r.width() + 80 <= now.width() and r.height() + 80 <= now.height():
+                    self.ensureVisible(r, 40, 40)
+            elif had_items and items.width() + 80 <= now.width() and items.height() + 80 <= now.height():
                 self.ensureVisible(items, 40, 40)
             else:
                 self.frame_all()
@@ -1049,6 +1080,7 @@ class NodeView(QGraphicsView):
     def _add_node(self, n: dict, order: int, selected: bool) -> NodeItem:
         status = ((n.get("status") or {}) if n.get("kind") == "subnet" or self.asset_look is not None
                   else self.status.get(n["id"], {}))
+        _word(n)
         item = NodeItem(n, self.node_types.get(n["type"]), status)
         item.look.cooking = n["id"] in self._cooking
         item.look.flash = n["id"] in self._flash
@@ -1067,7 +1099,7 @@ class NodeView(QGraphicsView):
         if self._scrub is None:  # the graph's own value has come (from here, the panel, an undo): show that
             for k in [k for k in it.look.scrub if new.get(k) != old.get(k)]:
                 del it.look.scrub[k]
-        it.node = n
+        it.node = _word(n)
         it.ntype = self.node_types.get(n["type"]) or {}
         it.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIsMovable, not (n.get("rail") or n.get("read_only")))
         if n.get("kind") == "subnet" or self.asset_look is not None:
@@ -1313,7 +1345,7 @@ class NodeView(QGraphicsView):
             v = rec["asset"].get("version", 1)
             out += [("save", f"Save as v{v + 1}", False), ("putback", "Revert to Default", False)]
         if self.full_view:
-            out.append(("full", "Drawer", True))
+            out.append(("full", "Restore", True))
         return out
 
     def _bar_info(self) -> list[tuple[str, bool]]:
@@ -1423,6 +1455,18 @@ class NodeView(QGraphicsView):
         """What every node says (sentence, counts, cook time, lamp, problems), from get_node_status()["nodes"]."""
         with _no_gc():
             self._set_status(status)
+
+    def set_animated(self, now: dict[str, dict]) -> None:
+        """The values keyed settings have at the frame shown: node -> setting -> value."""
+        for k, values in now.items():
+            item = self.items_by_id.get(k)
+            if item is None or self.asset_look is not None or item.status.get("animated") == values:
+                continue
+            st = {**item.status, "animated": values}
+            if k in self.status:
+                self.status[k] = st
+            item.set_status(st)
+            item.update()
 
     def _set_status(self, status: dict[str, dict]) -> None:
         prev, self.status = self.status, dict(status)
@@ -1592,8 +1636,10 @@ class NodeView(QGraphicsView):
             if not item.preview or item.stale:  # off screen: asked for when it scrolls into view (_lay_out)
                 continue
             key = (k, item.status.get("key"))
-            img = self._previews.get(key)
-            item.look.preview_image = img
+            if key in self._previews or not item.status.get("time_dependent"):  # (else the last frame's stays until this one's is drawn)
+                item.look.preview_image = self._previews.get(key)
+            if any(j[0] == k for j in self._preview_jobs):  # one at a time per node: a playing scene would pile them up
+                continue
             # a failed preview (None kept) shows "no preview" until the node's content changes, not drawn again
             if key not in self._previews and key not in self._preview_jobs and key[1] is not None:
                 self._preview_jobs.add(key)
@@ -1617,6 +1663,8 @@ class NodeView(QGraphicsView):
             item.look.preview_image = img
             item.look.preview_pending = False
             item.update()
+        elif item is not None:  # its content changed while this one was drawn
+            self._request_previews()
 
     # -- cooking ----------------------------------------------------------------------------------------
     def set_cooking(self, node_ids) -> None:
@@ -1842,6 +1890,12 @@ class NodeView(QGraphicsView):
         1366 the Graph clipped node cards with no scroll cue). Middle-drag pans, Home frames all."""
         self._draw_edges(p)
         self._draw_layer(p)
+        if not self.items_by_id:
+            p.save()
+            p.resetTransform()
+            p.setPen(QColor(TOKENS["text.faint"]))
+            p.drawText(QRectF(self.viewport().rect()), Qt.AlignmentFlag.AlignCenter, "Press Tab to add a node")
+            p.restore()
         if self._info is not None and self._info[0] in self.items_by_id:  # the card goes over the edge fades
             item = self.items_by_id[self._info[0]]
             p.save()
@@ -1866,7 +1920,7 @@ class NodeView(QGraphicsView):
             title = next((n.get("title", disp) for n in (self._graph or {}).get("nodes", []) if n["id"] == disp), "")
             w, h = min(NN.INSET_W, vr.width() * 0.4), min(NN.INSET_H, vr.height() * 0.4)
             NN.paint_inset(p, QRectF(8, vr.height() - h - 8, w, h), title, self._inset_img, t,
-                           "" if disp is None else "Its result has nothing to draw here (objects show in the shot)")
+                           "" if disp is None else "Nothing to draw: its input is empty, or it makes objects, which show in the view")
         self._help_hits = []
         if self._help is not None:
             item = self.items_by_id.get(self._help.get("node", ""))
@@ -1943,12 +1997,14 @@ class NodeView(QGraphicsView):
         track = False
         if e.button() == Qt.MouseButton.LeftButton and self.asset_look is None:
             sp = self.mapToScene(e.position().toPoint())
-            covered = False  # a grown, selected near node on top hides the fields of the node under it
+            covered = False  # the card on top hides the fields and the dots of the one under it
             for item in self._nodes_at(sp):
-                prm = item.param_at(item.mapFromScene(sp)) if not covered else None
-                covered = covered or item.sceneBoundingRect().contains(sp)
+                if covered:
+                    break
+                prm = item.param_at(item.mapFromScene(sp))
+                covered = QRectF(0, 0, item.w, item.h).contains(sp - item.pos())
                 if prm is not None:
-                    v = float(item.look.scrub.get(prm, item.node["params"].get(prm, 0.0)))
+                    v = item.param_now(prm)
                     self._scrub = {"item": item, "param": prm, "x": e.position().x(), "start": v, "drag": False}
                     return
                 hit = item.port_row_at(sp, inputs=False) or item.socket_at(sp)  # an output's words, any dot
@@ -1959,13 +2015,12 @@ class NodeView(QGraphicsView):
                         return
                 if hit:
                     name, is_input = hit
-                    if is_input:
-                        self.message.emit("Drag from an output (right side) to an input. To remove a wire, "
-                                          "select it and press X")
-                        return
                     tmp = QGraphicsPathItem()
                     tmp.setPen(QPen(QColor(SOCKET_COLOUR.get(item.socket_type(name), TOKENS["socket.other"])), 2, Qt.PenStyle.DashLine))
                     self.scene().addItem(tmp)
+                    if is_input:  # drawn backwards: to the output that feeds it, or to an empty place for a new node
+                        self._pull = (item, name, tmp, at)
+                        return
                     self._wire = (item, name, tmp)
                     self._show_wire_targets(item.socket_type(name))
                     return
@@ -2007,6 +2062,10 @@ class NodeView(QGraphicsView):
             self.horizontalScrollBar().setValue(self.horizontalScrollBar().value() - int(d.x()))
             self.verticalScrollBar().setValue(self.verticalScrollBar().value() - int(d.y()))
             return
+        if self._pull is not None:
+            item, name, tmp, _at = self._pull
+            tmp.setPath(wire(self.mapToScene(e.position().toPoint()), item.socket_pos(name, True)))
+            return
         if self._wire is not None:
             item, name, tmp = self._wire
             sp = self.mapToScene(e.position().toPoint())
@@ -2039,6 +2098,9 @@ class NodeView(QGraphicsView):
             self._pan = None
             self.unsetCursor()
             return
+        if self._pull is not None:
+            self._pulled(e.position())
+            return
         if self._wire is not None:
             item, name, tmp = self._wire
             self._wire = None
@@ -2058,18 +2120,18 @@ class NodeView(QGraphicsView):
                     return
                 # refused: say why, every time (judges 12-13: a refused wire just vanished)
                 if target is not None:
-                    why = f"{target.capitalize()} takes {WIRE_HELP.get(other.socket_type(target), '?')}"
+                    why = f"{L.socket_label(other.node, target)} takes {WIRE_HELP.get(other.socket_type(target), '?')}"
                 else:
                     takes = sorted({WIRE_HELP.get(other.socket_type(n), "?") for n in other.node["inputs"]})
                     why = (f"{other.node['title']} takes {' or '.join(takes)}" if takes
                            else f"{other.node['title']} has no inputs")
-                self.message.emit(f"Not connected: {name.capitalize()} carries {WIRE_HELP.get(kind, kind)}; {why}")
+                self.message.emit(f"Not connected: {L.socket_label(item.node, name)} carries {WIRE_HELP.get(kind, kind)}; {why}")
                 self.flash_node(other.node["id"])  # ring the node that said no
                 return
             # on empty space: the add menu, showing only nodes that take this wire (Blender, Houdini)
             pos = [round(v) for v in to_graph(sp)]
             m = self.add_menu(sp, kind=kind, place=False, pick=lambda k: self.request(
-                "create_wired_node", {"type": k, "pos": pos, "source": item.node["id"], "output": name}))
+                "create_wired_node", {"type": k, "pos": pos, "source": item.node["id"], "output": name, "show": True}))
             m.popup(self.mapToGlobal(self.mapFromScene(sp)))
             self._wire_menu = m
             return
@@ -2113,7 +2175,11 @@ class NodeView(QGraphicsView):
     def _link(self, a: NodeItem, out: str, b: NodeItem, inp: str) -> None:
         """A wire drawn between two items at this level: the real sockets behind a subnet's or a rail's."""
         if b.node["id"] == N.OUT:
-            self.message.emit("That wire would leave the subnet: go up (U) and wire the subnet to a node outside")
+            src = a.node.get("ports", {}).get(out) or [a.node["id"], out]
+            if a.node["id"] == N.IN:
+                self.message.emit("That wire would go straight through the subnet: put a node between")
+            else:
+                self.request("set_subnet_output", {"net": self.current_net, "output": inp, "source": src[0], "socket": src[1]})
             return
         src = a.node.get("ports", {}).get(out) or [a.node["id"], out]
         dst = b.node.get("ports", {}).get(inp) or [b.node["id"], inp]
@@ -2141,6 +2207,36 @@ class NodeView(QGraphicsView):
             none = m.addAction(f"Nothing inside takes {WIRE_HELP.get(kind, kind)}")
             none.setEnabled(False)
         return m
+
+    def _pulled(self, at: QPointF) -> None:
+        """A wire drawn from an input is let go: on the node that feeds it, or on empty space, which asks for a new node that can."""
+        if self._pull is None:
+            return
+        item, name, tmp, pressed = self._pull
+        self._pull = None
+        self.scene().removeItem(tmp)
+        if (at - pressed).manhattanLength() < QApplication.startDragDistance():
+            self.message.emit("Drag from here to an output, or to an empty place to add a node. To remove a wire, select it and press X")
+            return
+        sp, kind = self.mapToScene(at.toPoint()), item.socket_type(name)
+        takes = WIRE_HELP.get(kind, kind)
+        for other in self._nodes_at(sp):
+            if other is item or not QRectF(0, 0, other.w, other.h).adjusted(-SOCKET_R * 2.4, 0, SOCKET_R * 2.4, 0).contains(sp - other.pos()):
+                continue
+            hit = other.port_row_at(sp, inputs=False)
+            outs = [hit[0]] if hit else list(other.lay.outputs)
+            fits = next((o for o in outs if other.socket_type(o) == kind), None)
+            if fits is not None:
+                self._link(other, fits, item, name)
+                return
+            self.message.emit(f"Not connected: {L.socket_label(item.node, name)} takes {takes}, which {other.node['title']} does not give")
+            self.flash_node(other.node["id"])
+            return
+        dst = item.node.get("ports", {}).get(name) or [item.node["id"], name]
+        pos = [round(v) for v in to_graph(sp)]
+        self._wire_menu = self.add_menu(sp, gives=kind, place=False, pick=lambda k: self.request(
+            "create_wired_node", {"type": k, "pos": pos, "target": dst[0], "input": dst[1]}))
+        self._wire_menu.popup(self.mapToGlobal(at.toPoint()))
 
     def _drop_at(self, sp: QPointF, source: NodeItem, kind: str) -> tuple[NodeItem, str | None, bool] | None:
         """The node a wire from ``source`` would land on at a point: (node, input, fits), or None off every node."""
@@ -2305,7 +2401,7 @@ class NodeView(QGraphicsView):
                                             "boxes": {box.id: D.to_graph_rect(box.base)}})
 
     def rename_box(self, box: D.BoxItem) -> QLineEdit:
-        """Type a box's name over its tab. Return keeps it, Esc does not."""
+        """Type a box's name over its tab. Return, or a click elsewhere, keeps it; Esc does not."""
         self._end_typing(commit=False)
         r = self.mapFromScene(box.mapToScene(box.tab_rect())).boundingRect()
         ed = QLineEdit(self.viewport())
@@ -2318,7 +2414,7 @@ class NodeView(QGraphicsView):
         ed.selectAll()
         ed.setProperty("box", box.id)
         ed.returnPressed.connect(lambda: self._end_typing(commit=True))
-        ed.editingFinished.connect(lambda: self._end_typing(commit=False))
+        ed.editingFinished.connect(lambda: self._end_typing(commit=True))
         ed.installEventFilter(self)
         self._typing = ed
         ed.show()
@@ -2512,7 +2608,7 @@ class NodeView(QGraphicsView):
         return done
 
     def start_typing(self, item: NodeItem, param: str) -> QLineEdit:
-        """Type a value into a near node's scrub field (a click without a drag). Return keeps it, Esc does not."""
+        """Type a value into a near node's scrub field (a click without a drag). Return, or a click elsewhere, keeps it; Esc does not."""
         self._end_typing(commit=False)
         fr = next(f for n, _l, _r, f in item.lay.params if n == param)
         r = self.mapFromScene(item.mapToScene(fr)).boundingRect()
@@ -2524,24 +2620,39 @@ class NodeView(QGraphicsView):
         ed.setFont(L.font(_tokens(), max(12.0, L.SIZES["field"] * self.transform().m11()), mono=True))
         ed.setStyleSheet(f"background: {TOKENS.get('bg.panel', L.NODE_TOKENS['nodecard.body'])}; color: {L.NODE_TOKENS['nodecard.value']};")
         ed.setGeometry(r.adjusted(1, 1, -1, -1))
-        ed.setText(L.param_text(float(item.node["params"].get(param, 0.0)), spec))
+        ed.setText(L.param_text(item.param_now(param), spec))
         ed.selectAll()
         ed.setProperty("node", item.node["id"])
         ed.setProperty("param", param)
+        ed.setProperty("was", ed.text().replace(",", "."))
         ed.returnPressed.connect(lambda: self._end_typing(commit=True))
-        ed.editingFinished.connect(lambda: self._end_typing(commit=False))
+        ed.editingFinished.connect(lambda: self._end_typing(commit=True))  # a click elsewhere keeps it, as in Blender
         ed.installEventFilter(self)
         self._typing = ed
         ed.show()
         ed.setFocus(Qt.FocusReason.OtherFocusReason)
         return ed
 
+    def _next_field(self, step: int) -> None:
+        """Tab in a node's field: keep the value and type in the node's next field (Shift+Tab: the one before)."""
+        ed = self._typing
+        if ed is None:
+            return
+        node, param = ed.property("node"), ed.property("param")
+        self._end_typing(commit=True)
+        item = self.items_by_id.get(node)
+        if item is None:
+            return
+        names = [f[0] for f in item.lay.params if isinstance(item.param_now(f[0]), (int, float)) and not isinstance(item.param_now(f[0]), bool)] if item is not None else []
+        if param in names and len(names) > 1:
+            self.start_typing(item, names[(names.index(param) + step) % len(names)])
+
     def _end_typing(self, commit: bool) -> None:
         ed, self._typing = self._typing, None
         if ed is None:
             return
         node, param = ed.property("node"), ed.property("param")
-        text = ed.text().replace(",", ".")
+        text, was = ed.text().replace(",", "."), ed.property("was")
         ed.blockSignals(True)
         ed.hide()
         ed.deleteLater()
@@ -2552,14 +2663,14 @@ class NodeView(QGraphicsView):
                 self.request("set_network_box", {"box": box, "title": ed.text().strip()})
             return
         item = self.items_by_id.get(node)
-        if not commit or item is None:
+        if not commit or item is None or text == was:  # (what it shows is rounded: untouched, it is not a new value)
             return
         try:
             v = scrub_value(float(text), item.lay.specs.get(param, {}))
         except ValueError:
             self.message.emit(f"{text!r} is not a number")
             return
-        if v != item.node["params"].get(param):
+        if v != item.param_now(param):
             item.look.scrub[param] = v
             item.update()
             self.paramChanged.emit(node, param, v)
@@ -2567,6 +2678,9 @@ class NodeView(QGraphicsView):
     def eventFilter(self, obj, e) -> bool:
         if obj is self._typing and e.type() == QEvent.Type.KeyPress and e.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):
             self._end_typing(commit=e.key() != Qt.Key.Key_Escape)  # taken here: passed on, Return would also open the node
+            return True
+        if obj is self._typing and e.type() == QEvent.Type.KeyPress and e.key() in (Qt.Key.Key_Tab, Qt.Key.Key_Backtab) and obj.property("box") is None:
+            self._next_field(1 if e.key() == Qt.Key.Key_Tab else -1)
             return True
         if obj is self._typing and e.type() == QEvent.Type.MouseButtonDblClick:  # the click before it opened the box: the whole number, not
             obj.selectAll()  # the digits after its point (Qt's word)
@@ -2754,17 +2868,34 @@ class NodeView(QGraphicsView):
             p = QPointF(p.x(), min(hits, key=lambda h: h[0])[1].bottom() + 1)
         return p
 
-    def add_menu(self, at: QPointF | None = None, *, kind: str | None = None, pick=None, place: bool = True,
+    def _takes_from(self, node: str) -> set[str]:
+        """The node types that take something the node makes."""
+        types = self.node_types or {}
+        makes = {o["type"] for o in types.get(self.items_by_id[node].node["type"], {}).get("outputs", ())} if node in self.items_by_id else set()
+        return {k for k, t in types.items() if any(i.get("type") in makes for i in t.get("inputs", ()))}
+
+    def _cant_take(self, node: str) -> dict[str, str]:
+        """The node types that can't work on the selected field, because they work on points, curves or polygons: {type: why}."""
+        types = self.node_types or {}
+        if node not in self.items_by_id or [o["type"] for o in types.get(self.items_by_id[node].node["type"], {}).get("outputs", ())] != ["field"]:
+            return {}
+        fits = self._takes_from(node)
+        return {k: "needs a mesh or a terrain" if any(i.get("type") == "terrain" for i in t.get("inputs", ())) else "needs a mesh"
+                for k, t in types.items() if k not in fits and any(i.get("type") == "geometry" for i in t.get("inputs", ()))}
+
+    def add_menu(self, at: QPointF | None = None, *, kind: str | None = None, gives: str | None = None, pick=None, place: bool = True,
                  title: str | None = None) -> QMenu:
         """Every node type, grouped by what it does. The new node lands at ``at`` (editor coordinates).
-        ``kind``: only nodes with an input of that type (a wire dropped on empty space). ``pick``: what choosing a
+        ``kind``: only nodes with an input of that type (a wire dropped on empty space); ``gives``: with an output of it. ``pick``: what choosing a
         type does instead of adding it (swap). ``place`` False keeps ``at`` as it is."""
+        asked = at
         if at is None:
             at = self.mapToScene(self.viewport().rect().center())
         sel = self.selected_nodes() if pick is None else []
-        if place and len(sel) == 1 and sel[0] in self.items_by_id:  # Houdini: the new node goes under the selected one
-            r = self.items_by_id[sel[0]].sceneBoundingRect()
-            at = QPointF(r.left(), r.bottom() + 40)
+        on = self.items_by_id.get(sel[0]) if len(sel) == 1 else None
+        if place and on is not None and (asked is None or on.sceneBoundingRect().contains(asked)):  # after the selected one, the way its wires run
+            r = on.sceneBoundingRect()
+            at = QPointF(r.right() + 60, r.top())
         if place:
             at = self.free_spot(at)
         pos = [round(v) for v in to_graph(at)]
@@ -2775,11 +2906,17 @@ class NodeView(QGraphicsView):
         if kind is not None:  # a wire dropped on empty space: only nodes that take it
             m.addAction(f"Nodes that take {WIRE_HELP.get(kind, kind)}").setEnabled(False)
             types = {k: t for k, t in types.items() if any(i.get("type") == kind for i in t.get("inputs", ()))}
+        if gives is not None:  # a wire pulled out of an input: only nodes that can feed it
+            m.addAction(f"Nodes that give {WIRE_HELP.get(gives, gives)}").setEnabled(False)
+            types = {k: t for k, t in types.items() if any(o.get("type") == gives for o in t.get("outputs", ()))}
+        cant = self._cant_take(sel[0]) if place and kind is None and len(sel) == 1 else {}
+        fits = self._takes_from(sel[0]) if cant else set()
+        on_mesh = on is not None and "geometry" in {on.socket_type(n) for n in on.node["outputs"]}  # its plain nodes come before the field ones
         chosen = pick if pick is not None else (lambda k: self.addRequested.emit(k, pos))
         # Houdini's Tab menu: type to filter every node at once; otherwise browse a submenu per category
-        from PySide6.QtWidgets import QLineEdit, QWidgetAction
+        from PySide6.QtWidgets import QWidgetAction
 
-        search = QLineEdit(m)
+        search = _MenuSearch(m)
         search.setPlaceholderText("Type to find a node…")
         search.setClearButtonEnabled(True)
         search.setObjectName("nodeSearch")
@@ -2787,11 +2924,19 @@ class NodeView(QGraphicsView):
         wa.setDefaultWidget(search)
         m.addAction(wa)
         m.search = search
-        groups, hits = [], []
+        groups, hits, fit_hits, gray_hits, mesh_hits = [], [], set(), set(), set()  # (a hidden QAction says it is disabled: gray ones are kept here)
         if pick is None:  # an empty subnet to build in (N3); Shift+C makes one from a selection
             types = {**types, "__subnet__": {"label": "Subnet", "help": "An empty network of its own: Enter goes in, U comes back up"}}
+        if kind is None and pick is None:  # the wind, turbulence ... every simulation feels, as in the Add menu: not the particles' own
+            from ..coupling.force_presets import FORCE_PRESETS
+
+            types = {**types, **{f"__force_{k}__": {"label": pre.label, "help": pre.help} for k, pre in FORCE_PRESETS.items()}}
+            # cloth is an object, not a node: whoever looks for it here gets it too
+            types = {**types, "__add_garment__": {"label": "Cloth Sheet", "help": "A square of cloth that falls and drapes. It is an object of the scene "
+                                                                                   "like any other, with its settings in Properties: it has no node"}}
         if kind is None and pick is None:  # a zone is its start and end added together (N4)
             types = {**types, **{f"__zone_{z}__": {"label": f"{label} Zone", "help": ZONE_HELP[z]} for z, (_b, _e, label) in Z.KINDS.items()}}
+        beside = {node_menu.menu_of(self.items_by_id[k].node["type"])[0] for k in self.selected_nodes() if k in self.items_by_id}  # working in that craft now
         at_menu: dict[tuple[str, str], list[str]] = {}
         halves = {k for begin, end, _label in Z.KINDS.values() for k in (begin, end)}  # a zone is added whole
         for k in types:
@@ -2802,12 +2947,20 @@ class NodeView(QGraphicsView):
             order = {k: i for i, k in enumerate(node_menu.PLACES)}
             for k in sorted(keys, key=lambda k: order.get(k, len(order))):  # as the table lists them
                 t = types[k]
-                menu.addAction(t["label"], lambda k=k: chosen(k)).setToolTip(t.get("help", ""))
-                hit = QAction(f"{t['label']}   ·  {name}", m)
+                row = menu.addAction(t["label"], lambda k=k: chosen(k))
+                hit = QAction(f"{t['label']}   ·  {cant.get(k) or name}", m)
                 hit.triggered.connect(lambda _=False, k=k: chosen(k))
-                hit.setToolTip(t.get("help", ""))
                 hit.setVisible(False)
-                hits.append((hit, node_menu.words(k, t["label"]), t["label"].lower(), node_menu.ALIASES.get(k, "")))
+                for a in (row, hit):
+                    a.setToolTip(CANT_HELP if k in cant else t.get("help", ""))
+                    a.setEnabled(k not in cant)
+                if k in fits:
+                    fit_hits.add(hit)
+                if k in cant:
+                    gray_hits.add(hit)
+                if any(s.get("type") == "geometry" for s in (*t.get("inputs", ()), *t.get("outputs", ()))):
+                    mesh_hits.add(hit)
+                hits.append((hit, node_menu.words(k, t["label"]), t["label"].lower(), node_menu.ALIASES.get(k, ""), name in node_menu.CRAFTS and name not in beside))
 
         for name, subs in node_menu.MENU:
             if name == node_menu.LINE:
@@ -2831,53 +2984,104 @@ class NodeView(QGraphicsView):
         none = m.addAction("")  # typed but nothing matched: say so, so an empty list never looks like loading
         none.setEnabled(False)
         none.setVisible(False)
+        more = m.addAction("")
+        more.setEnabled(False)
+        more.setVisible(False)
+        listed: list[QAction] = []
+        taken = [0]
+
+        def mark(i: int) -> None:
+            """Return takes this row: it is marked, the search keeps the keys."""
+            taken[0] = min(max(i, 0), max(sum(h not in gray_hits for h in listed) - 1, 0))
+            for k, h in enumerate(listed):
+                h.setText(h.text().removesuffix("   ↵") + ("   ↵" if k == taken[0] else ""))
+                f = h.font()
+                f.setBold(k == taken[0])
+                h.setFont(f)
 
         def filter_(text: str) -> None:
             words = text.lower().split()
             for g in groups:
                 g.setVisible(not words)
             typed = " ".join(words)
-            shown = [h for h, key, *_ in hits if words and all(wd in key for wd in words)]
-            for h, *_ in hits:
-                h.setVisible(h in shown)
-            # the name that is what was typed comes first, then names (Blender's or Houdini's too) that start with it, then names that hold it
-            rank = {h: (label != typed, not (label.startswith(typed) or other.startswith(typed)), typed not in label) for h, _, label, other in hits}
-            shown.sort(key=lambda h: rank[h])
+            # the menus for one craft (hair, terrain, paint ...) come after the ones everybody uses; then the name that is what was typed,
+            # names (Blender's or Houdini's too) that start with it, and names that hold it
+            # (nodes that take what is selected before the others, nodes that can't take it last)
+            common = any(not h[4] and typed in h[2].split() for h in hits if h[0] not in gray_hits)
+            # (a field node that Blender calls by the typed word too: "cube" is the Cube, "hole" the Boolean)
+            solid = {h[0] for h in hits if " field_" in f" {h[1]}"}  # the nodes that make or change a shape
+
+            def named(h) -> int:
+                if h[2] == typed:
+                    return 0 if (h[0] in solid) != on_mesh else 1
+                return 1 if not on_mesh and h[0] in solid and typed in h[3].split() else 2
+
+            fit = sorted((h for h in hits if words and all(wd in h[1] for wd in words)),
+                         key=lambda h: (h[0] in gray_hits, h[4] and (common or h[2] != typed), on_mesh and (h[0] in solid or h[0] not in mesh_hits),
+                                        named(h), h[0] not in fit_hits,
+                                        not (h[2].startswith(typed) or h[3].startswith(typed)), typed not in h[2], (h[0] in solid) == on_mesh))  # fmt: skip
+            shown = [h for h, *_ in fit[:MOST_HITS]]
+            for h in listed:
+                h.setVisible(False)
+                h.setText(h.text().removesuffix("   ↵"))
             for h in shown:
                 m.removeAction(h)
                 m.insertAction(none, h)
+                h.setVisible(True)
+            listed[:] = shown
+            mark(0)
+            more.setText(f"{len(fit) - len(shown)} more: keep typing")
+            more.setVisible(len(fit) > len(shown))
             none.setText(f"No node matches “{text.strip()}”")
             none.setVisible(bool(words) and not shown)
             m.adjustSize()
             if m.isVisible():  # the long menu was pushed up to fit the screen: the short list goes back to the mouse
                 room = m.screen().availableGeometry()
                 m.move(max(room.left(), min(opened[0].x(), room.right() - m.width())), max(room.top(), min(opened[0].y(), room.bottom() - m.height())))
-            for h, *_ in hits:  # Return takes the first row: it is marked, the search keeps the keys
-                f = h.font()
-                f.setBold(bool(shown) and h is shown[0])
-                h.setFont(f)
-                h.setText(h.text().removesuffix("   ↵") + ("   ↵" if shown and h is shown[0] else ""))
 
         def pick_first() -> None:
-            first = next((h for h in m.actions() if h.isVisible() and h in found), None)
-            if first is not None:
+            first = listed[taken[0]] if listed else None
+            if first is not None and first.isEnabled():
                 m.close()
                 first.trigger()
 
-        found = {h for h, *_ in hits}
         opened = [QCursor.pos()]
         search.textChanged.connect(filter_)
         search.returnPressed.connect(pick_first)
+        search.stepped.connect(lambda by: mark(taken[0] + by))
         m.aboutToShow.connect(lambda: (opened.__setitem__(0, QCursor.pos()), QTimer.singleShot(0, search, search.setFocus)))
         m.setToolTipsVisible(True)
         return m
+
+
+class _MenuSearch(QLineEdit):
+    """The search at the top of a menu: Up and Down go through what it found, and letters typed before it has the keys reach it."""
+
+    stepped = Signal(int)
+
+    def __init__(self, menu: QMenu):
+        super().__init__(menu)
+        menu.installEventFilter(self)
+
+    def keyPressEvent(self, e) -> None:
+        if e.key() in (Qt.Key.Key_Down, Qt.Key.Key_Up) and self.text().strip():
+            self.stepped.emit(1 if e.key() == Qt.Key.Key_Down else -1)
+            return
+        super().keyPressEvent(e)
+
+    def eventFilter(self, _menu, e) -> bool:
+        if e.type() == QEvent.Type.KeyPress and not self.hasFocus() and e.text().isprintable() and e.text().strip():
+            self.setFocus()
+            self.insert(e.text())
+            return True
+        return False
 
 
 def _canvas_colour():
     """node.canvas as a QColor."""
     from .stage.paint import colour
 
-    return colour(TOKENS["node.canvas"])
+    return colour(str(TOKENS["node.canvas"]))
 
 
 def _grid_brush():

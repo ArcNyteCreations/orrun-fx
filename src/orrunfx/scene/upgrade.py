@@ -33,6 +33,7 @@ class Step:
 
 STEPS: dict[int, Step] = {
     67: Step(),  # 68 adds the render option glass_samples
+    68: Step(),  # 69 adds the frame range: settings.frame_start and settings.frame_end, 0 until they are set
 }
 
 

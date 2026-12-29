@@ -19,7 +19,7 @@ A path is a stroke whose dabs are laid along a curve through a few points: ``"pa
 Strokes are resolution free, seam free across facings and bricks (they live in 3D) and move with the shape
 (``anchors``), which is what paint that follows edits and poses needs (docs/plans/field-painter.md, P4).
 
-Layer JSON (the Field Paint node's stack): ``{"kind": "paint", "name", "opacity", "enabled", "blend", "masks",
+Layer JSON (the Paint Surface node's stack): ``{"kind": "paint", "name", "opacity", "enabled", "blend", "masks",
 "frames" (a body's rest frames, or absent), "strokes": [stroke, ...]}``; a stroke is ``{"dabs": [[...6]] or "d64":
 base64 float32 rows of 6, "channels": {channel: value}, "erase", "tip", "seed", "mirror": "x"/"xz"/..., "origin",
 "radial": {"count", "axis"} (copies turned about the origin), "anchor": {"shape", "m", "s"}}``.
@@ -221,7 +221,7 @@ def rasterise(samples, strokes: list, dab_map=None, below=None, start=None) -> t
             continue
         if s.get("op"):
             if below is None:
-                raise ValueError(f"a {s['op']} stroke needs the paint under it (a Field Paint node)")
+                raise ValueError(f"a {s['op']} stroke needs the paint under it (a Paint Surface node)")
             under = below()
             look = pickup.looks(painted, alpha, under, s.get("touch", pickup.TOUCH))
             made = [pickup.play(samples, s["op"], d, src, float(s.get("strength", 1.0)), look) for d, src in sets]

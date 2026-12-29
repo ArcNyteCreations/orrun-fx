@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Curves: Bezier, poly and NURBS splines with per-point radius and tilt, and the edits Curve mode makes on them.
 
-A curve is plain JSON (the Field Curve node's ``points`` parameter), a list of control points::
+A curve is plain JSON (the Curve to Tube node's ``points`` parameter), a list of control points::
 
     {"co": [x, y, z], "left": [x, y, z], "right": [x, y, z], "handle": "auto", "radius": 1.0, "tilt": 0.0}
 

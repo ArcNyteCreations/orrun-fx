@@ -42,8 +42,8 @@ ROLLING = ("off", "top_bottom", "bottom_top", "left_right", "right_left")
 FITS = ("auto", "horizontal", "vertical")
 
 
-def n(label, unit="", lo=-BIG, hi=BIG, soft=(0.0, 1.0), step=0.01, dec=3, help="") -> ParamSpec:
-    return ParamSpec(label, unit, lo, hi, soft[0], soft[1], step, dec, help=help)
+def n(label, unit="", lo=-BIG, hi=BIG, soft=(0.0, 1.0), step=0.01, dec=3, help="", zero="") -> ParamSpec:
+    return ParamSpec(label, unit, lo, hi, soft[0], soft[1], step, dec, help=help, zero=zero)
 
 
 def yes(label, help="") -> ParamSpec:
@@ -67,7 +67,7 @@ BODY = {
     "shift_x": (n("Shift X", "", -10.0, 10.0, (-1.0, 1.0), 0.01, 3, "Slides the picture without turning the camera, in picture widths"), 0.0),
     "shift_y": (n("Shift Y", "", -10.0, 10.0, (-1.0, 1.0), 0.01, 3, "Keeps tall buildings straight, in picture widths"), 0.0),
     "near": (n("Clip Start", "m", 0.0, BIG, (0.0, 1.0), 0.01, 3, "Nothing closer is seen"), 0.0),
-    "far": (n("Clip End", "m", 0.0, BIG, (0.0, 1000.0), 1.0, 2, "Nothing farther is seen; 0 is no limit"), 0.0),
+    "far": (n("Clip End", "m", 0.0, BIG, (0.0, 1000.0), 1.0, 2, "Nothing farther is seen; 0 is no limit", "None"), 0.0),
     "exposure": (n("Exposure", "stops", -32.0, 32.0, (-5.0, 5.0), 0.1, 2, "This camera alone, on top of the scene's exposure"), 0.0),
     "own_shutter": (yes("Override Shutter", "Use the shutter settings below in place of the render settings'"), False),
     "shutter_angle": (n("Shutter Angle", "°", 0.1, 720.0, (11.25, 360.0), 1.0, 1, "180 is the film look: open for half the frame. 360 smears, 45 is crisp and nervous"), 180.0),
@@ -110,18 +110,18 @@ LENS = {
     "code": (words("Camera Script", "Projection Custom: a Slang struct named Mine with CamRay ray(CamIn c) (docs/CAMERAS.md)", 20000), ""),
 }  # fmt: skip
 FOCUS = {
-    "fstop": (n("F-Stop", "", 0.0, 256.0, (0.7, 22.0), 0.1, 2, "0 keeps everything sharp; 1.4 blurs a lot, 11 little"), 0.0),
-    "focus": (n("Focus Distance", "m", 0.0, BIG, (0.1, 100.0), 0.05, 3, "0 is the distance of the point the camera looks at"), 0.0),
-    "blades": (ParamSpec("Aperture Blades", "", 0, 32, 0, 12, 1, 0, integer=True, help="Under 3 the blur is round"), 0),
-    "blade_rotation": (n("Aperture Rotation", "°", -360.0, 360.0, (-180.0, 180.0), 1.0, 1), 0.0),
+    "fstop": (n("F-Stop", "", 0.0, 256.0, (0.7, 22.0), 0.1, 2, "0 keeps everything sharp; 1.4 blurs a lot, 11 little", "All Sharp"), 0.0),
+    "focus": (n("Focus Distance", "m", 0.0, BIG, (0.1, 100.0), 0.05, 3, "0 is the distance of the point the camera looks at", "Auto"), 0.0),
+    "blades": (ParamSpec("Blades", "", 0, 32, 0, 12, 1, 0, integer=True, help="Under 3 the blur is round"), 0),
+    "blade_rotation": (n("Rotation", "°", -360.0, 360.0, (-180.0, 180.0), 1.0, 1), 0.0),
     "blade_curvature": (n("Blade Curvature", "", 0.0, 1.0, (0.0, 1.0), 0.05, 2, "0 is a straight-sided shape, 1 a circle"), 0.0),
-    "blur_ratio": (n("Aperture Ratio", "", 0.1, 10.0, (1.0, 2.0), 0.05, 2, "The blur's height over its width, on top of the lens's squeeze"), 1.0),
+    "blur_ratio": (n("Ratio", "", 0.1, 10.0, (1.0, 2.0), 0.05, 2, "The blur's height over its width, on top of the lens's squeeze"), 1.0),
     "bokeh": (words("Bokeh Image", "A picture of the blur's shape: hearts, dust, onion rings", 4096), ""),
 }  # fmt: skip
 STEREO = {
     "stereo": (pick("Stereo Mode", ("off", "off_axis", "parallel", "toe_in"), "Off-axis shifts the sensors so both eyes meet at the depth point without keystone"), "off"),
     "eye_distance": (n("Interocular Distance", "mm", 0.0, BIG, (0.0, 100.0), 1.0, 1, "People's eyes are about 65 apart"), 65.0),
-    "converge": (n("Convergence Distance", "m", 0.001, BIG, (0.5, 50.0), 0.1, 2, "What sits here appears at the screen; nearer things come out of it"), 1.95),
+    "converge": (n("Convergence Plane Distance", "m", 0.001, BIG, (0.5, 50.0), 0.1, 2, "What sits here appears at the screen; nearer things come out of it"), 1.95),
     "pivot": (pick("Pivot Axis", ("left", "right", "centre")), "centre"),
     "spherical": (yes("Spherical Stereo", "Panoramas: every direction gets its own eye spacing"), False),
     "pole_merge": (yes("Pole Merge", "Closes the spacing looking straight up or down"), False),

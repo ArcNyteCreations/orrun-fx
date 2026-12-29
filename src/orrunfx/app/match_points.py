@@ -29,7 +29,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
-    QSpinBox,
     QSizePolicy,
     QVBoxLayout,
     QWidget,
@@ -38,6 +37,7 @@ from PySide6.QtWidgets import (
 from ..character.match import points as PT
 from .theme import TOKENS
 from .ui_results import UiResults
+from .widgets import RealSpinBox, WholeSpinBox
 
 SIDE_NAMES = {"a": "Target Body", "b": "Source Body"}
 CLICK_SLOP = 4  # px a press may move and still be a click
@@ -369,7 +369,7 @@ class MatchPoints(QWidget):
                 b.clicked.connect(lambda _c=False, v=v, name=name: v.set_view(name))
                 self.view_buttons[side, name] = b
                 head.addWidget(b)
-            h = QDoubleSpinBox()
+            h = RealSpinBox()
             h.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
             h.setRange(0.05, 100.0)
             h.setDecimals(3)
@@ -408,7 +408,7 @@ class MatchPoints(QWidget):
         self.part.addItem("Nipples Only", "nipples")
         self.part.setAccessibleName("Affect")
         self.part.setToolTip("Nipples only moves 4 cm of skin round each one; the body keeps its own breasts")
-        self.nipple_size = QSpinBox()
+        self.nipple_size = WholeSpinBox()
         self.nipple_size.setRange(40, 125)
         self.nipple_size.setValue(100)
         self.nipple_size.setSingleStep(5)
@@ -668,6 +668,12 @@ class MatchPoints(QWidget):
         head = (f"Check passed: the fold is at most {answer['worst_mm']:.1f} mm off" if answer["passed"] else
                 f"Check failed: the fold is up to {answer['worst_mm']:.1f} mm off")
         return f"{head} (limit {answer['limit_mm']:g} mm). {rows}."
+
+    def keyPressEvent(self, e):  # noqa: N802
+        if e.key() == Qt.Key.Key_Escape:
+            self.close()
+            return
+        super().keyPressEvent(e)
 
     def closeEvent(self, e):
         super().closeEvent(e)

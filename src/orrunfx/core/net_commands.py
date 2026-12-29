@@ -19,7 +19,7 @@ from . import nodegraph as G
 NET_COMMANDS = (
     "create_subnet", "explode_subnet", "set_subnet", "move_to_subnet", "promote_param", "set_promoted",
     "unpromote_param", "describe_subnet", "look_inside_asset", "edit_asset", "finish_asset_edit", "node_help",
-    "add_node_example",
+    "add_node_example", "set_subnet_output",
 )  # fmt: skip
 NET_READS = ("describe_subnet", "look_inside_asset", "node_help")
 
@@ -95,6 +95,27 @@ class NetCommands:
     _edit: Any
 
     # -- subnets ------------------------------------------------------------------------------------------
+    def set_subnet_output(self, net: str, output: str, source: str, socket: str) -> dict:
+        """Let an output of a subnet come from another node in it: ``output`` is "node.socket" as the Subnet Outputs show it, and
+        everything outside the subnet that took it takes ``source``'s ``socket`` instead. One undo step."""
+        data = _graph(self)
+        _net(data, net)
+        held = N.inside(data, net)
+        was, _, out = output.rpartition(".")
+        onward = [dict(e) for e in data["links"] if e["from"] == was and e["out"] == out and e["to"] not in held]
+        if was not in held or not onward:
+            raise _err()(f"{output!r} is not an output of this subnet that something outside takes")
+        if source not in held:
+            raise _err()(f"{source!r} is not in this subnet")
+
+        def change(g):
+            for e in onward:
+                g.disconnect(e["from"], e["out"], e["to"], e["in"])
+                g.connect(source, socket, e["to"], e["in"], e.get("mode"))
+
+        self._edit(f"wire {source} to the subnet's output", change)
+        return {"net": net, "wires": len(onward)}
+
     def create_subnet(self, nodes: list | None = None, label: str = "Subnet", pos: list | None = None,
                       net: str | None = None) -> dict:
         """Put nodes (and subnets) in a new subnet, a network of their own inside the one graph. They must

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Field Outline version 2: a whole cutter in one node, against closed forms (docs/plans/live-cutter.md gates 5, 6)."""
+"""Outline version 2: a whole cutter in one node, against closed forms (docs/plans/live-cutter.md gates 5, 6)."""
 
 import numpy as np
 import pytest

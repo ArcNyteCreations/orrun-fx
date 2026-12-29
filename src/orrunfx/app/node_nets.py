@@ -169,7 +169,7 @@ def help_rows(c: dict, t: dict, inner: float) -> list[tuple]:
                 v = f"{v:g}"
             rows.append(("row", prm["label"], f"{v}{(' ' + prm['unit']) if prm.get('unit') else ''}" or "—"))
         if len(params) > 7:
-            rows.append(("row", f"+{len(params) - 7} more in the Lens", ""))
+            rows.append(("row", f"+{len(params) - 7} more in Properties", ""))
     ex = c.get("example") or {}
     if ex.get("reads"):
         rows.append(("head", "EXAMPLE"))
@@ -269,7 +269,7 @@ def paint_inset(p: QPainter, r: QRectF, title: str, img, t: dict, note: str = ""
         p.setFont(L.font(t, 13))
         p.setPen(L.colour(t, "nodecard.tertiary"))
         p.drawText(pic.adjusted(8, 0, -8, 0), Qt.AlignmentFlag.AlignCenter | Qt.TextFlag.TextWordWrap,
-                   note or "Press R on a node to show its result here")
+                   note or "No node is displayed. Press R on one to display its result")
     p.restore()
 
 

@@ -159,7 +159,7 @@ belly, held breaths and sighs are there too. Breathing gives way to speech: in b
 
 ## Creatures of your own
 
-Object > Rig > "Create Rig…" (or right-click a shape) turns any mesh into something with bones to pose: a shape in the scene, an animal from the
+Add > "Create Rig…" (or right-click a shape) turns any mesh into something with bones to pose: a shape in the scene, an animal from the
 Library, or an OBJ, glTF, FBX, USD or Alembic file (`make_creature`).
 
 1. Pick the mesh and a ready skeleton: a person, four legs, horse, cat, wolf, bird, fish, tail, tentacle, six legs, serpent, a winged

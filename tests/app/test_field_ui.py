@@ -62,7 +62,7 @@ def test_field_nodes_show_in_the_viewport(app, window):
     wait(app, lambda: w.viewport.overlay_field is not None)
     assert w.viewport.overlay_display is None and len(w.viewport.overlay_field.store.levels[0]) > 20
     w.viewport.grab()  # the software view draws the bricks' surface cells
-    w.toggle_flag("hull_mesh", "display")  # Field to Mesh: an export mesh, shown as one
+    w.toggle_flag("hull_mesh", "display")  # Shape to Mesh: an export mesh, shown as one
     wait(app, lambda: not w.busy)
     assert w.engine.scene.graph.get("display") == "hull_mesh"
     wait(app, lambda: w.viewport.overlay_display is not None and w.viewport.overlay_field is None)
@@ -253,7 +253,7 @@ def test_the_tool_column_holds_the_field_tools(app, window):
 
 def test_the_lens_lists_a_field_nodes_shapes_with_hide_solo_and_reorder(app, window):
     """The Lens's Shapes section: rows named by node, Hide/Solo toggles that change only the view, and a drag
-    that reorders the cutters wired into a Field Boolean's B input (one undo step)."""
+    that reorders the cutters wired into a Boolean's B input (one undo step)."""
     from PySide6.QtWidgets import QToolButton
 
     window.engine.create_node("field_sphere", "dimple", {"radius": 0.1, "center": [0.4, 0, 0.7]})

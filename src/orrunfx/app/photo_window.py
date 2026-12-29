@@ -38,6 +38,7 @@ from ..photo import models
 from .theme import TOKENS
 from .ui_results import UiResults
 from .widgets import box_up, section_head
+from .widgets import RealSpinBox, WholeSpinBox
 
 PHOTOS = "Pictures (*.jpg *.jpeg *.png *.tif *.tiff *.webp *.bmp)"
 SLOP = 4  # px a press may move and still be a click
@@ -257,7 +258,7 @@ def _path(rings) -> QPainterPath:
 
 
 def _spin(name: str, lo: float, hi: float, value: float, tip: str, suffix: str = "", places: int = 1, step: float = 1.0) -> QDoubleSpinBox:
-    s = QDoubleSpinBox()
+    s = RealSpinBox()
     s.setObjectName(name)
     s.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)  # as everywhere: the theme leaves no room for them
     s.setRange(lo, hi)
@@ -461,7 +462,7 @@ class PhotoWindow(QWidget):
         self.reach = _spin("photoReach", 0.02, 0.5, 0.12, "How unlike the clicked places the color may be", "", 2, 0.01)
         self.reach.setPrefix("Range ")
         self.reach.valueChanged.connect(lambda _v: self.trace_again())
-        self.smallest = QSpinBox()
+        self.smallest = WholeSpinBox()
         self.smallest.setObjectName("photoSmallest")
         self.smallest.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
         self.smallest.setRange(0, 1_000_000)

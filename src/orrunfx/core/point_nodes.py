@@ -92,7 +92,7 @@ _HOW = ("add", "multiply", "set")
               "seed": _SEED, "group": _GROUP},
       defaults={"attribute": "P", "kind": "vector", "how": "add", "strength": 0.1, "size": 0.5, "speed": 0.0, "octaves": 2,
                 "seed": 0, "group": ""},
-      time_dependent=True, summary="{how} {kind} noise, {size} wide, on {attribute}")  # fmt: skip
+      timed=lambda p: float(p.get("speed") or 0.0) > 0.0, summary="{how} {kind} noise, {size} wide, on {attribute}")  # fmt: skip
 def _point_noise(ctx, inputs, p):
     """Smooth random variation over space and time for any attribute: ripples on positions, uneven colours and sizes,
     wandering speeds."""
@@ -163,7 +163,7 @@ def _point_remap(ctx, inputs, p):
     return {"geometry": run(ctx, g, code, p["group"], **{k: p[k] for k in ("low", "high", "first", "middle", "last", "strength")})}
 
 
-@node("force_turbulence", "Turbulence", "particles", "geometry", inputs=[GEO_IN], outputs=[GEO_OUT],
+@node("force_turbulence", "Particle Turbulence", "particles", "geometry", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={"strength": ParamSpec("Strength", "m/s", 0.0, 1e6, 0.0, 10.0, 0.05, 2, help="Speed of the swirls"),
               "size": ParamSpec("Size", "m", 1e-6, 1e6, 0.05, 5.0, 0.01, 3, help="Size of the largest swirls"),
               "grip": ParamSpec("Air Resistance", "1/s", 0.0, 1e4, 0.0, 30.0, 0.1, 2, help="How fast particles take the swirls' speed"),

@@ -17,7 +17,7 @@ from pathlib import Path
 from . import upgrade
 
 FORMAT_NAME = "orrun-scene"
-FORMAT_VERSION = 68
+FORMAT_VERSION = 69
 
 
 class FormatError(ValueError):

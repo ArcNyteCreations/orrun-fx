@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""One cutter as one node (Field Outline version 2): the drawn outline with its corners, floor bevel, wall, copies and
+"""One cutter as one node (Outline version 2): the drawn outline with its corners, floor bevel, wall, copies and
 mirror, all exact shapes, so the live cutter changes one number at a time and can be opened again later.
 
 Everything is built from an endless prism along the drawing plane's normal (exact 2D distances), cut to length by two

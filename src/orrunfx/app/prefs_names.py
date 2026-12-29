@@ -124,7 +124,7 @@ NAMES: dict[str, str] = {
     "setting.anim.sync": "Sync",
     "setting.anim.play_audio": "Play Audio",
     "setting.anim.audio_scrub": "Audio Scrubbing",
-    "setting.anim.auto_cook": "Auto-cook After Edits",
+    "setting.anim.auto_cook": "Auto Update After Edits",
     "setting.anim.interpolation": "Key Interpolation",
     "choice.anim.interpolation.constant": "Constant",
     "choice.anim.interpolation.linear": "Linear",

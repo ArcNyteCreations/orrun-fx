@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterator
 from PySide6.QtCore import QEvent, QObject, QPoint, Qt
 from PySide6.QtGui import QAction, QCursor
 from PySide6.QtWidgets import QMenu
+from shiboken6 import isValid
 
 from . import keymap as KM
 from .palette import Entry
@@ -23,7 +24,7 @@ def tip_key(a: QAction) -> str:
     """The key a row's tip ends with, "(Shift+D)", when the keymap knows it and Qt does not show it already."""
     if not a.shortcut().isEmpty():
         return ""
-    m = _TIP_KEY.search(a.toolTip().strip())
+    m = _TIP_KEY.search((a.property("plainTip") or a.toolTip()).strip())
     if m is None or m.group(1).replace("Numpad ", "Num+") not in _KEYS:
         return ""
     return OWN_KEYS.get(m.group(1), m.group(1))
@@ -65,7 +66,14 @@ class QuickMenu(QObject):
             return
         self._watched.add(menu)
         menu.installEventFilter(self)
-        menu.aboutToShow.connect(lambda: [self._watch(m) for a in menu.actions() if isinstance(m := a.menu(), QMenu)])
+        # (a menu filled anew each time it opens leaves its old submenus deleted)
+        menu.aboutToShow.connect(lambda: self._watch_under(menu))
+
+    def _watch_under(self, menu: QMenu) -> None:
+        if isValid(self):  # its own menu may be gone while one it watched lives on
+            for a in menu.actions():
+                if isinstance(m := a.menu(), QMenu) and isValid(m):
+                    self._watch(m)
 
     def _show_keys(self) -> None:
         self._hide_keys()
@@ -82,7 +90,8 @@ class QuickMenu(QObject):
     def open_search(self, text: str = "") -> None:
         at = self.menu.pos() if self.menu.isVisible() else QCursor.pos()
         for m in self._watched:
-            m.close()
+            if isValid(m):
+                m.close()
         self.search(entries(self.menu), f"Search {self.menu.title()}…", text, at)
 
     def eventFilter(self, obj, e) -> bool:  # noqa: N802

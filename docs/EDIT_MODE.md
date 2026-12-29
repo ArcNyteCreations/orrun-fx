@@ -1,7 +1,7 @@
 # Edit mode on fields (M1, M2 knife and opt-in poly cage)
 
 Hands-on modelling without the agent: pick faces, edges, corners and parts of a field model and edit them with
-Blender's keys. Every edit lands as one op in a **Field Edit** node, aimed at a named feature
+Blender's keys. Every edit lands as one op in a **Edit Shape** node, aimed at a named feature
 (docs/FIELD_MODELING.md, "Feature names"), so it re-applies whenever anything upstream changes. Plan and mockups:
 the hands-on modelling design doc (decisions section) and `judges/2026-12-14/hands-on-modeling/` in the project
 files.
@@ -53,7 +53,7 @@ ticks, parts corner brackets.
 | Dissolve | Ctrl+X, or X on a cage element | corners, edges, faces | the cage stays closed: X dissolves instead of deleting |
 | Spin | Alt+E, 2; typed degrees, wheel steps, X / Y / Z axis | one cage face | turns about the face's side nearest the cursor |
 | Convert to Cage | Alt+E, 3 | parts | box, cylinder, cone, sphere, capsule, torus |
-| Rip, Grid Fill, Delete | V, F, X / Del | seams, cutter holes, parts | |
+| Rip, Fill Hole, Delete | V, F, X / Del | seams, cutter holes, parts | |
 | Snap pie | Shift+S | | increment, vertex, edge, face; Ctrl flips snapping while dragging, Shift fine |
 
 Typed lengths are metres, as in the sidebar; 5mm and 5cm work too. Angles are degrees. Esc or right-click cancels; Enter,
@@ -90,19 +90,19 @@ exact to the smoothed surface, box-modelled as in Blender.
 - **Convert to Cage** on a field with no primitive in it (palette or agent `field_to_cage`): F6 remeshes it to
   quads and fits a cage to it. **Import Cage (OBJ)** (`field_cage_import`) brings a low-poly mesh in as a cage; OBJ groups name
   its faces.
-- **Export Textured Mesh** (File > Export > Textured Mesh, or agent `field_export`) writes the displayed field as
+- **Export Textured Mesh** (File > Export > Selected Object, Textured, or agent `field_export`) writes the displayed field as
   clean quads with UVs (the F6 remesher) and its surface tiles baked to maps: base colour + opacity, ORM, a
   tangent-space normal map, emission, coat weight and a 16-bit height map, as one glTF 2.0 (KHR_materials_*), a
   USD file (UsdPreviewSurface plus the OpenPBR shader) and an OpenPBR MaterialX file side by side
   (`unified/texture_export.py`). A field without tiles exports its shape and the material's constants.
-- **Import Textured Prop** (File menu, palette or agent `field_import`) brings a glTF, GLB, USD, FBX or Alembic prop in as a **Field Import**
+- **Import Textured Prop** (File menu, palette or agent `field_import`) brings a glTF, GLB, USD, FBX or Alembic prop in as a **Import Model**
   node: its shape is the exact distance to its triangles, its base colour, roughness + metal, occlusion and normal
   maps become surface tiles that Rendered shades with (also when the prop is moved or joined to other imports; a cut
   or blend shows the display colour for now). The first import of a file bakes it, later ones open the cache.
   Pieces with **no inside of their own** are read so that they have one (`unified/mesh_repair.py`), or their field grows stalks and
   sheets past their open edges: open caps only a few cells across (bolt heads) are closed, inside-out pieces turned, and
   single sheets read as plates about 2 bake cells thick behind their face. The import says what it repaired; the file isn't changed. Closed meshes stay solid.
-- The **Field Cage** node takes a cage as JSON or from mesh geometry (crease edges in the point group
+- The **Cage** node takes a cage as JSON or from mesh geometry (crease edges in the point group
   `crease`).
 
 ## Pen
@@ -121,7 +121,7 @@ text never drops under 12 px at any UI scale.
 - **The op list**: every op with its state as a glyph and a word: ✓ ok, ↷ moved, ✕ red, ⊘ blocked, – off,
   ↶ rolled back. Right-click a row to repair it (rebind to the nearest feature, disable, move, roll back from
   here, insert the next op here, remove).
-- **Expand** splits the op list into one Field Edit node per op; **Collapse** joins a chain back into one.
+- **Split Into Nodes** splits the op list into one Edit Shape node per op; **Collapse** joins a chain back into one.
 
 ## For agents
 

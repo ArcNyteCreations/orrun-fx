@@ -810,7 +810,7 @@ def last_frame(scene, data: dict, name: str) -> int:
                     last = max(last, end)
                 elif g.time_dependent(n) and (g.nodes[n].get("expr") or not g.nodes[n].get("anim")):
                     last = max(last, 1000.0)  # an expression says no end
-                last = max([last, *(float(key[0]) for keys in g.nodes[n].get("anim", {}).values() for key in keys)])
+                last = max([last, *(float(key["f"] if isinstance(key, dict) else key[0]) for keys in g.nodes[n].get("anim", {}).values() for key in keys)])
                 last = max([last, *(e for c, v in g.nodes[n].get("curves", {}).items() for e in _ends({"keys": g.nodes[n].get("anim", {}).get(c, []), **v}))])
         for c in getattr(scene, "characters", ()) or ():
             if c.name == k:

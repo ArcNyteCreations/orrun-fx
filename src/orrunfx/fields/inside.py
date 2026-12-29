@@ -12,7 +12,7 @@ Two kinds of inside:
   parts (own material), and Field to Physical joins each bar to the concrete with the bond strength of
   ribbed bars, so broken concrete hangs on its rebar.
 
-Specs are kept in the frame of the Field Inside node's input (``at``): transforms wired after it move the
+Specs are kept in the frame of the Interior node's input (``at``): transforms wired after it move the
 pattern with the part (``frame_of``).
 """
 
@@ -111,7 +111,7 @@ def _path(nodes: dict, root: str, target: str) -> list[str] | None:
 
 def frame_of(f: FieldModel, nid: str) -> tuple[np.ndarray, np.ndarray, float]:
     """(R, t, s) taking points in ``nid``'s input frame to the field's world: the transforms of every
-    operation above it (a Field Transform after it moves the pattern with the part). Copies (array, mirror,
+    operation above it (a Transform Shape after it moves the pattern with the part). Copies (array, mirror,
     radial) carry the pattern of their first copy."""
     from .core import sdf
 
@@ -256,10 +256,10 @@ def apply(f: FieldModel, nid: str, kind: str, *, axis=(0.0, 0.0, 0.0), spacing: 
     if kind in PATTERNS:
         mine = [q for q, t in tags.items() if t["root"] in f.subtree(f.root) and "bar" not in t]
         if not mine:
-            raise FieldError("rings and layers belong to a part: wire a Field Material node in first")
+            raise FieldError("rings and layers belong to a part: wire a Physical Material node in first")
         spec = check_spec({"kind": kind, "origin": list(centre), "axis": list(a), "spacing": spacing})
         for q in mine:
-            if not tags[q].get("inside"):  # an inner Field Inside keeps its own
+            if not tags[q].get("inside"):  # an inner Interior keeps its own
                 tags[q]["inside"] = {**spec, "at": f.root}
         return FieldModel(nodes, f.root, tags)
 

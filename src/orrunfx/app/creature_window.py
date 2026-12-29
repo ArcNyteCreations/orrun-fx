@@ -9,7 +9,7 @@ from typing import Any
 
 import numpy as np
 from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QSpinBox, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QCheckBox, QDoubleSpinBox, QFileDialog, QGridLayout, QHBoxLayout, QLabel, QScrollArea, QVBoxLayout, QWidget
 
 from ..character.creature_commands import KINDS, LIBRARY, NODE
 from ..core import character_view as CV
@@ -17,6 +17,7 @@ from . import handles_view as HV
 from .pose_page import _button, _combo, _faint
 from .stage import dialogs as DLG
 from .widgets import box_up, section_head
+from .widgets import RealSpinBox, WholeSpinBox
 
 OWN = "own"
 FILE = "file"
@@ -152,7 +153,11 @@ class CreatureWindow(DLG.StageDialog):
         self._new()
         self.v.addStretch(1)
         box_up(self.v)
+        old = self.scroller.takeWidget()  # (setWidget would delete it at once, under the field that called this)
         self.scroller.setWidget(page)
+        if old is not None:
+            old.hide()
+            old.deleteLater()
         self.scroller.verticalScrollBar().setValue(at)
         self.setWindowTitle(f"{self.name}: Rig" if self.made or self.motions else "Create Rig")
         if self.moving:
@@ -213,7 +218,7 @@ class CreatureWindow(DLG.StageDialog):
         turn.activated.connect(lambda i: setattr(self, "turn", turn.itemData(i)))
         g.addWidget(QLabel("Front View Shows"), 3, 0)
         g.addWidget(turn, 3, 1, 1, 2)
-        tall = QDoubleSpinBox()
+        tall = RealSpinBox()
         tall.setObjectName("creature_height")
         tall.setRange(0.0, 200.0)
         tall.setDecimals(3)
@@ -272,7 +277,7 @@ class CreatureWindow(DLG.StageDialog):
     # -- a rigged file's own motions ----------------------------------------------------------------------------------------
     def _own_motions(self) -> None:
         self.v.addWidget(section_head("Actions"))
-        times = QSpinBox()
+        times = WholeSpinBox()
         times.setObjectName("creature_repeat")
         times.setRange(1, 200)
         times.setSuffix(" times")
@@ -310,7 +315,7 @@ class CreatureWindow(DLG.StageDialog):
         row = QHBoxLayout()
         self.xyz = []
         for k, axis in enumerate("XYZ"):
-            s = QDoubleSpinBox()
+            s = RealSpinBox()
             s.setObjectName(f"creature_{axis.lower()}")
             s.setRange(-1e4, 1e4)
             s.setDecimals(4)

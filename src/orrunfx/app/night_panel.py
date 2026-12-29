@@ -20,7 +20,6 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
-    QScrollArea,
     QTimeEdit,
     QToolButton,
     QVBoxLayout,
@@ -118,8 +117,8 @@ def _form(parent: QWidget | None = None) -> QFormLayout:
     return form
 
 
-class NightTab(QWidget):
-    """The Night tab of ``panel`` (a LightingPanel)."""
+class NightSky(QWidget):
+    """The night's boxes on the World page of ``panel`` (a LightingPanel): the switch, and moons, stars and place while it is on."""
 
     def __init__(self, panel):
         super().__init__()
@@ -129,23 +128,22 @@ class NightTab(QWidget):
         self.swatches: dict[tuple[str, str], Swatch] = {}
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
-        holder = QWidget()
-        v = QVBoxLayout(holder)
-        v.setContentsMargins(0, 4, 0, 4)
-        self.on_box = QCheckBox("Night Sky")
+        outer.setSpacing(4)
+        sky = PropPanel("Night Sky")
+        outer.addWidget(sky)
+        self.more = QWidget()
+        v = QVBoxLayout(self.more)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(4)
+        self.on_box = QCheckBox("Stars and Moons")
         self.on_box.setObjectName("nightOn")
         self.on_box.setToolTip("Stars, a milky band and moons, drawn behind everything on top of the world")
         self.on_box.toggled.connect(lambda on: self._night(enabled=bool(on)))
-        v.addWidget(self.on_box)
+        sky.body_layout.addWidget(self.on_box)
         v.addWidget(self._moons())
         v.addWidget(self._stars())
         v.addWidget(self._place())
-        v.addStretch(1)
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-        scroll.setWidget(holder)
-        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        outer.addWidget(scroll)
+        outer.addWidget(self.more)
 
     # -- building ----------------------------------------------------------------------------------------------------
     def _rows(self, form: QFormLayout, what: str, rows, limits: dict, send) -> None:
@@ -211,8 +209,8 @@ class NightTab(QWidget):
         self.surface.activated.connect(lambda _i: self._moon(surface=self.surface.currentData()))
         form.addRow("Surface", self.surface)
         self._colour(form, "moon", "color", "Color", "The color of its face", self._moon)
-        self._colour(form, "moon", "color2", "Second color", "Its darker plains, bands, cracks or lava (not on our Moon)", self._moon)
-        self._colour(form, "moon", "light_color", "Light color", "The color of the light it throws on the scene", self._moon)
+        self._colour(form, "moon", "color2", "Second Color", "Its darker plains, bands, cracks or lava (not on our Moon)", self._moon)
+        self._colour(form, "moon", "light_color", "Light Color", "The color of the light it throws on the scene", self._moon)
         self._rows(form, "moon", MOON_FIELDS, MOON_LIMITS, self._moon)
         p.body_layout.addWidget(self.moon_box)
         return p
@@ -324,6 +322,7 @@ class NightTab(QWidget):
 
         n = self.night()
         self.on_box.setChecked(bool(n and n.get("enabled", True)))
+        self.more.setVisible(self.on_box.isChecked())
         plain = Night()
         value = lambda k: (n or {}).get(k, getattr(plain, k))  # noqa: E731
         moons = (n or {}).get("moons", [])
@@ -373,4 +372,4 @@ class NightTab(QWidget):
         self.boxes[("moon", "seed")].setEnabled(m["surface"] != "moon")
 
 
-__all__ = ["NightTab"]
+__all__ = ["NightSky"]

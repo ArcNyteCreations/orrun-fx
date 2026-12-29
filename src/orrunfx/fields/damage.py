@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Lasting damage on fields (docs/FIELD_MODELING.md, FS1).
 
-Damage is a list of small timed edits kept on a Field Damage node: a few numbers each, so a thousand bullet
+Damage is a list of small timed edits kept on a Damage node: a few numbers each, so a thousand bullet
 holes cost about a hundred kilobytes and stay exact at any resolution.
 
 - ``cut``: a round-ended tube along ``points`` taken away (bullet holes, gouges, blade, chisel and carving

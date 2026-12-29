@@ -408,19 +408,23 @@ class Link:
 
 
 def _key_actions(window) -> dict:
-    """keymap row id -> the QAction that carries that shortcut (matched by action text and factory key)."""
+    """keymap row id -> the QAction that carries that shortcut (matched by action text and factory key, or by a key only one has)."""
     from PySide6.QtGui import QKeySequence
 
     from . import keymap as KM
 
-    by = {}
+    by, on = {}, {}
     for a in window.actions():
         for seq in a.shortcuts():
             by[(a.text(), seq.toString())] = a
+            on.setdefault(seq.toString(), []).append(a)
     out = {}
     for k in KM.KEYMAP:
         if k.context == "window" and KM.rebindable(k):
-            a = by.get((k.action, QKeySequence(k.keys).toString()))
+            keys = QKeySequence(k.keys).toString()
+            a = by.get((k.action, keys))
+            if a is None and len(on.get(keys, ())) == 1:  # the menu says it shorter ("None", in Select)
+                a = on[keys][0]
             if a is not None:
                 out[KM.row_id(k)] = a
     return out

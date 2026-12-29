@@ -9,6 +9,7 @@ nodegraph.py, so cooking stays cached, repeatable and driveable by an agent.
 from __future__ import annotations
 
 import math
+from typing import Any
 
 import numpy as np
 
@@ -25,7 +26,7 @@ MAX_COPIES = 20_000  # rigid boxes one Copy to Points may make
 MAX_SCATTER = 5_000_000  # Scatter version 1
 SCATTER_BLOCK = 1 << 16  # Scatter version 2: points per random stream (seed, block number); never change it
 
-_V = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
+_V: dict[str, Any] = dict(unit="m", soft_min=-2.0, soft_max=2.0, step=0.01, vector=True)
 _ELEM = ParamSpec("Domain", choices=("point", "prim"), help="Points or primitives (faces and lines)")
 _ELEM_ALL = ParamSpec("Domain", choices=CLASSES, help="Which elements get the attribute: point, vertex, "
                                                        "prim (faces and lines) or detail (one value for all)")
@@ -84,7 +85,7 @@ def _grid(ctx, inputs, p):
     return {"geometry": g}
 
 
-@node("box_mesh", "Box", "geometry", "geometry", outputs=[GEO_OUT],
+@node("box_mesh", "Mesh Cube", "geometry", "geometry", outputs=[GEO_OUT],
       params={"size": ParamSpec("Size", "m", 0.001, 10_000.0, 0.01, 10.0, 0.01, vector=True, help="Full width, depth, height"),
               "center": ParamSpec("Center", **_V, help="Middle of the box")},
       defaults={"size": (1.0, 1.0, 1.0), "center": (0.0, 0.0, 0.0)},
@@ -108,7 +109,7 @@ def _empty(ctx, inputs, p):
     return {"geometry": Geometry()}
 
 
-@node("sphere_mesh", "Sphere", "geometry", "geometry", outputs=[GEO_OUT],
+@node("sphere_mesh", "Mesh UV Sphere", "geometry", "geometry", outputs=[GEO_OUT],
       params={"radius": ParamSpec("Radius", "m", 0.001, 10_000.0, 0.05, 5.0, 0.01),
               "rows": ParamSpec("Rings", "", 3, 1000, 3, 64, 1, 0, integer=True, help="Rings from pole to pole"),
               "columns": ParamSpec("Segments", "", 3, 2000, 3, 128, 1, 0, integer=True, help="Segments around"),
@@ -139,7 +140,7 @@ def _sphere_mesh(ctx, inputs, p):
     return {"geometry": g}
 
 
-@node("line", "Line", "geometry", "geometry", outputs=[GEO_OUT],
+@node("line", "Curve Line", "geometry", "geometry", outputs=[GEO_OUT],
       params={"origin": ParamSpec("Origin", **_V),
               "direction": ParamSpec("Direction", **_V, help="Which way the line runs (any length)"),
               "length": ParamSpec("Length", "m", 0.0, 10_000.0, 0.0, 10.0, 0.01),
@@ -307,9 +308,9 @@ _PROMOTE_METHODS = ("average", "min", "max", "sum", "first")
 
 @node("attribute_promote", "Attribute Promote", "attribute", "attribute", inputs=[GEO_IN], outputs=[GEO_OUT],
       params={"name": _NAME,
-              "from": ParamSpec("From", choices=("point", "prim", "detail")),
-              "to": ParamSpec("To", choices=("point", "prim", "detail")),
-              "method": ParamSpec("Method", choices=_PROMOTE_METHODS, help="How many values become one"),
+              "from": ParamSpec("Original Domain", choices=("point", "prim", "detail")),
+              "to": ParamSpec("New Domain", choices=("point", "prim", "detail")),
+              "method": ParamSpec("Promotion Method", choices=_PROMOTE_METHODS, help="How many values become one"),
               "keep": ParamSpec("Keep Original", toggle=True, help="Keep the attribute on its old element too")},
       defaults={"name": "density", "from": "point", "to": "detail", "method": "average", "keep": False},
       summary="Moves {name} from {from} to {to} ({method})")  # fmt: skip
@@ -622,8 +623,8 @@ def _merge_geometry(ctx, inputs, p):
       summary="{count} points scattered over the surface[, only on group {group}]")
 def _scatter(ctx, inputs, p):
     """Random points on the faces, evenly spread by area. Each point records the face it came from
-    (sourceprim) and the face's normal (N). Makes billions of points across threads; an output bigger than
-    RAM goes to disk. The points depend only on the seed and the faces, never on the thread count."""
+    (sourceprim) and the face's normal (N). The same seed and faces always give the
+    same points, however many there are."""
     g = _need(inputs, ctx)
     tris, owner = g.triangles()
     keep = g.select("prim", p["group"])[owner] if len(owner) else np.zeros(0, dtype=bool)
@@ -677,7 +678,7 @@ def _scatter(ctx, inputs, p):
 
 
 # -- back to objects ------------------------------------------------------------------------------------
-@node("copy_to_points", "Copy to Points", "attribute", "geometry", inputs=[GEO_IN], outputs=[Socket("objects", "objects")],
+@node("copy_to_points", "Instance Rigid Boxes on Points", "attribute", "geometry", inputs=[GEO_IN], outputs=[Socket("objects", "objects")],
       params={"half_extents": ParamSpec("Half Size", "m", 0.005, 50.0, 0.01, 0.5, 0.005, vector=True,
                                         help="Size of each box before pscale and scale"),
               "density": P.SPECS["rigid_box"]["density"],

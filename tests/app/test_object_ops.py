@@ -290,3 +290,21 @@ def test_the_first_shape_is_brought_into_view_whole(app, w):
     w.add_shape("field_sphere")
     settle(app, w)
     assert v.camera.distance == d, "a second one leaves the view alone"
+
+
+def test_next_object_goes_on_to_the_camera(app, w):
+    """It did nothing, without a word, with one object and a camera (testers, round ten)."""
+    key = add(app, w, "field_box")
+    said = []
+    w.notice = lambda text, *a: said.append(text)
+    w.select_step(1)
+    assert said and w.ops.current()[0] == key
+    w.engine.create_camera(eye=[4.0, -4.0, 2.0], target=[0.0, 0.0, 0.5])
+    w._refresh_scene()
+    settle(app, w)
+    w.ops.set_picked([key])
+    w.select_step(1)
+    cam = next(iter(w.loose.cameras()))
+    assert w.loose.picked() == cam
+    w.select_step(1)
+    assert w.ops.current()[0] == key

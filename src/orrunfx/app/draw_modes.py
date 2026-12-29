@@ -2,15 +2,15 @@
 """Curve mode and Retopo mode: two drawing modes on the mode row beside Edit and Sculpt (docs/CURVES.md,
 docs/UV_RETOPO.md).
 
-Curve mode draws and edits a Field Spline: click to add points (on a field's surface, or on the plane facing the
+Curve mode draws and edits a Spline: click to add points (on a field's surface, or on the plane facing the
 view through the last point), drag a point or a handle to move it, E extrudes from the picked end, S subdivides,
 X deletes, C closes, V cycles the handle type, R reverses, T switches Bezier / poly / NURBS, W makes a NURBS point
-pull harder (Shift+W softer). On a Field NURBS Surface it edits the control net: drag points, W, and S for one more
+pull harder (Shift+W softer). On a NURBS Surface it edits the control net: drag points, W, and S for one more
 row (Shift+S the other way).
 
 Retopo mode draws a quad cage on the shown field: four clicks on the surface make a quad (corners within a few
 pixels of a cage vertex reuse it), drag a vertex to move it, X deletes the face under the cursor, R relaxes, M
-mirrors across X, O repeats it round an axis (Shift+O picks the axis), U opens the UV layout of the Field Quad Remesh in the scene.
+mirrors across X, O repeats it round an axis (Shift+O picks the axis), U opens the UV layout of the Quad Remesh in the scene.
 
 Both send commands only (curve_* / retopo_* / uv_report), so an agent sees and undoes the same edits. Their boxes
 are panels on the Stage's right edge, as in Sculpt mode (UI bible: Sculpt and Model are pure Stage).
@@ -295,7 +295,7 @@ def _turn(rotation) -> np.ndarray:
 
 # -- Curve mode -------------------------------------------------------------------------------------------------
 class CurveMode(DrawMode):
-    """Curve mode's state: the Field Spline being edited, the picked points; MainWindow owns one."""
+    """Curve mode's state: the Spline being edited, the picked points; MainWindow owns one."""
 
     KIND = "curve"
     NOTE = CURVE_NOTE
@@ -304,7 +304,7 @@ class CurveMode(DrawMode):
 
     def __init__(self, win):
         super().__init__(win)
-        self.curve: str | None = None  # the Field Spline or Field NURBS Surface being edited
+        self.curve: str | None = None  # the Spline or NURBS Surface being edited
         self.target: str | None = None  # the field clicks land on (the one shown when the mode was entered)
         self.data: dict[str, Any] = _no_curve()
         self.picked: list[int] = []
@@ -593,7 +593,7 @@ def _no_cage() -> dict:
 
 # -- Retopo mode -------------------------------------------------------------------------------------------------
 class RetopoMode(DrawMode):
-    """Retopo mode's state: the Field Retopo node, its source field, the corners clicked so far."""
+    """Retopo mode's state: the Retopo node, its source field, the corners clicked so far."""
 
     KIND = "retopo"
     NOTE = RETOPO_NOTE
@@ -602,7 +602,7 @@ class RetopoMode(DrawMode):
 
     def __init__(self, win):
         super().__init__(win)
-        self.node: str | None = None  # the Field Retopo
+        self.node: str | None = None  # the Retopo
         self.source: str | None = None  # its field (kept shown: the cage is drawn over it)
         self.cage: dict = _no_cage()
         self.clicks: list[list[float]] = []
@@ -743,7 +743,7 @@ class RetopoMode(DrawMode):
         self.refresh()
 
     def remesh_node(self) -> str | None:
-        """The Field Quad Remesh whose UVs the UV box shows: the shown node if it is one, else the first one fed by
+        """The Quad Remesh whose UVs the UV box shows: the shown node if it is one, else the first one fed by
         the source field."""
         g = self.engine.scene.graph
         nodes = g.get("nodes", {})
@@ -952,13 +952,13 @@ def retopo_panel(viewport, mode: RetopoMode, stage=None) -> DrawPanel:
         ),
         ("clear", "Clear", "Remove every quad", lambda: mode.send("clear")),
         ("export", "Export OBJ", "Write the cage (quads kept) as OBJ in your home folder", export),
-        ("uv", "UV Layout", "Show the UV layout and its checks for the Field Quad Remesh  (U)", mode.toggle_uv),
+        ("uv", "UV Layout", "Show the UV layout and its checks for the Quad Remesh  (U)", mode.toggle_uv),
     )
     return DrawPanel(viewport, mode, stage, buttons)
 
 
 class UVPanel(_Box):
-    """The UV layout box: the charts of a Field Quad Remesh drawn in the unit square, and uv_report's checks
+    """The UV layout box: the charts of a Quad Remesh drawn in the unit square, and uv_report's checks
     (stretch, chart count, fill, overlap), in words."""
 
     SIDE = 220
@@ -985,13 +985,13 @@ class UVPanel(_Box):
         self.node = node
         self.report, self.uv, self.faces = None, np.zeros((0, 4, 2)), np.zeros((0, 4), np.int64)
         if node is None:
-            self.words.setText("No Field Quad Remesh in the scene: add one with UVs on to see its layout")
+            self.words.setText("No Quad Remesh in the scene: add one with UVs on to see its layout")
         else:
             try:
                 g = self.mode.engine.geometry(node)
                 qm = UV.from_geometry(g) if g is not None else None
                 if qm is None:
-                    raise ValueError("no UVs: turn UVs on in the Field Quad Remesh")
+                    raise ValueError("no UVs: turn UVs on in the Quad Remesh")
                 self.uv, self.faces = np.asarray(qm.uv, float), np.asarray(qm.F)
                 self.report = r = self.mode.engine.uv_report(node)
                 self.words.setText(

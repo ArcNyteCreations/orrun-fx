@@ -154,8 +154,8 @@ class FleshPanel(QWidget):
         row = QHBoxLayout()
         row.setSpacing(4)
         self.draft_btn, self.final_btn = QPushButton("Preview"), QPushButton("Final")
-        for b, q, tip in ((self.final_btn, "final", "For the shot, and to judge how a body bends"),
-                          (self.draft_btn, "draft", "About four times quicker and coarser: joints fold less cleanly")):
+        for b, q, tip in ((self.draft_btn, "draft", "About four times quicker and coarser: joints fold less cleanly"),
+                          (self.final_btn, "final", "For the shot, and to judge how a body bends")):
             b.setCheckable(True)
             b.setAutoExclusive(True)
             b.setToolTip(tip)
@@ -350,7 +350,7 @@ class FleshPanel(QWidget):
         idle = not self.busy
         found = {m: r.get("findings", []) for m, r in d.get("tests", {}).items()}
         wrong = [m for m, f in found.items() if f]
-        self.who.setText(self.name or "Nothing selected")
+        self.who.setText(self.name or "No character selected")
         if self.busy:
             text = self.busy
         elif self.name is None:

@@ -9,7 +9,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
+
+from orrunfx.rig import solve as K
 
 pytest.importorskip("PySide6")
 
@@ -36,5 +39,8 @@ def test_bones_by_clicks_and_keys():
     assert r["ik"]["after"] != pytest.approx(r["ik"]["before"], abs=1e-3) and r["ik"]["state"] == "ok"
     assert r["fk"]["mode"] == "fk", "F switched the chain to FK"
     assert r["fk_turn"][1] != pytest.approx(r["fk_turn"][0], abs=1e-3), "dragging the forearm turned it"
+    turn = [K.euler(v) if isinstance(v, list) else K.rot([1, 0, 0], v) for v in r["typed_turn"]]
+    assert np.degrees(np.arccos((np.trace(turn[0].T @ turn[1]) - 1) / 2)) == pytest.approx(45, abs=0.01), "R 45 Return"
+    assert r["typed_turn"][1] == pytest.approx(r["typed_preview"]) and r["dropped_turn"] == r["typed_turn"][1], "Esc puts it back"
     assert r["bound"]["bot_hand_L"] == "bot_upper_arm.L.2" and r["bound"]["bot_upper_arm_R"] == "bot_upper_arm.R.1"
     assert r["unbound"] and r["rebound"] == "bot_chest" and r["undone"] and r["left"]

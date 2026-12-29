@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""An assembly as data: the panels, bolts and ribs a Field Parts node holds, checked and written as JSON.
+"""An assembly as data: the panels, bolts and ribs a Hull Parts node holds, checked and written as JSON.
 
 A panel is an outline of corners on the hull, seen from outside counter-clockwise, with a thickness. A bolt is a place on
 the hull; what it holds is read from where it is (``build.held``), so moving it moves its holes. A rib runs from one point

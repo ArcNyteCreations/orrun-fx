@@ -7,7 +7,7 @@ named by that key, so the next session, the ``orrunfx-graph`` command or another
 cooking again.
 
 * **Only the right nodes.** A node goes to disk when every output is geometry and its type is pure (the geometry
-  nodes, Field to Mesh, or ``disk_cacheable(name)``): same key, same answer, no files or clocks read. Nodes that
+  nodes, Shape to Mesh, or ``disk_cacheable(name)``): same key, same answer, no files or clocks read. Nodes that
   took less than ``min_seconds`` are not written (reading them back would cost about as much).
 * **Never stale after a code change.** File names hash the node key together with a fingerprint of the code
   (every source file of orrunfx, the compiled core, the numpy version): an update or a local edit

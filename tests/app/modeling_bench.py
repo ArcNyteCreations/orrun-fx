@@ -3,9 +3,9 @@
 Run by tests/app/test_modeling_modes.py in its own process; prints one JSON line.
 
 1. Sculpt mode on a plain field: the Shape group tab, a Blob drag, a Box Mask gesture, Grow Mask, a Lasso Trim.
-2. Curve mode: two clicks start a Field Spline, two more extend it, E extrudes at the cursor, C closes it.
+2. Curve mode: two clicks start a Spline, two more extend it, E extrudes at the cursor, C closes it.
 3. Retopo mode on a sphere: eight clicks make two quads, R relaxes, M mirrors; U shows the UV layout and checks
-   of a Field Quad Remesh.
+   of a Quad Remesh.
 4. (Shots only) object-mode views of the new field tools: groove and pipe seams, a fillet filter, a weld bead
    with heat tint, a twist deform.
 

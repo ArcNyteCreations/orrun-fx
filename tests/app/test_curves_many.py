@@ -33,6 +33,7 @@ def ed(app):
     w = CurveEditor()
     w.resize(700, 320)
     w.show()
+    w.set_normalize(True)  # each channel scaled to fit
     w.set_channels("n", three(), (0, 30))
     w.sent = []
     w.manyEdited.connect(lambda _n, new: w.sent.append(new))

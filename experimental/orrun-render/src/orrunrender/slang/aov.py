@@ -77,7 +77,9 @@ def _first_hit(r: FilmRenderer, spp: int, seed: int, ao_distance: float, chunk: 
     npix = w * h
     dev = r.dev
 
-    tri_obj = np.concatenate([np.full(len(m.triangles), i, np.int32) for i, m in enumerate(scene.meshes)]) \
+    given = getattr(r, "_src", scene)  # what the names are of: the renderer's own scene has its lamps as meshes too, after these
+    n_obj, n_mat = len(given.meshes), len(given.materials)
+    tri_obj = np.concatenate([np.full(len(m.triangles), i if i < n_obj else -1, np.int32) for i, m in enumerate(scene.meshes)]) \
         if scene.meshes else np.zeros(0, np.int32)
     tri_obj = np.concatenate([tri_obj, np.zeros(max(1, len(r._tri[1]) - len(tri_obj) + 1), np.int32)])
     to_prev, to_next = field_motion(scene)
@@ -103,7 +105,7 @@ def _first_hit(r: FilmRenderer, spp: int, seed: int, ao_distance: float, chunk: 
         frame = {"cam_pos": spy.float4(*pos, tan_half), "cam_right": spy.float4(*right, float(ao_distance)),
                  "cam_up": spy.float4(*up, float(lens_r)), "cam_fwd": spy.float4(*fwd, float(focus)),
                  "width": w, "height": h, "whole": r._whole(),
-                 "sample0": s0, "n_samples": n, "seed": int(seed), "n_mesh_obj": len(scene.meshes),
+                 "sample0": s0, "n_samples": n, "seed": int(seed), "n_mesh_obj": n_obj,
                  "has_vol": int(bool(scene.volumes)), "pix0": p0, "pix_n": m, "row_stride": r.row_stride() if p0 or m < npix else 1, "has_glow": int(getattr(r, "has_glow", False)), "has_vis": int(getattr(r, "has_vis", False)), "has_portal": int(getattr(r, "has_portals", False))}
         with enc.begin_compute_pass() as pe:
             cur = spy.ShaderCursor(pe.bind_pipeline(kernel.pipeline))
@@ -115,7 +117,8 @@ def _first_hit(r: FilmRenderer, spp: int, seed: int, ao_distance: float, chunk: 
 
     def crypto(_s0: int, n: int) -> None:
         crypto_obj.add(ids["obj_ids"].to_numpy().view(np.int32).reshape(chunk, npix)[:n])
-        crypto_mat.add(ids["mat_ids"].to_numpy().view(np.int32).reshape(chunk, npix)[:n])
+        mats = ids["mat_ids"].to_numpy().view(np.int32).reshape(chunk, npix)[:n]
+        crypto_mat.add(np.where(mats < n_mat, mats, -1))
 
     if getattr(r, "slice_s", 0.0) > 0.0:  # Windows: slices of the frame, one submission each (GPU timeout, TDR)
         r._sliced("aov", spp, chunk, record, after_pass=crypto if crypto_ids else None)

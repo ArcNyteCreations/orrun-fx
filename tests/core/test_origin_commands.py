@@ -194,3 +194,101 @@ def test_the_center_of_mass_of_a_mesh_is_that_of_its_volume():
     g = e.geometry(key)
     e.set_origins([key], "mass")
     np.testing.assert_allclose(world(e, key)[:3, 3], 0.5 * (g.P.min(0) + g.P.max(0)), atol=1e-5)
+
+
+@pytest.mark.parametrize("what", ["location", "scale", "all"])
+def test_a_shape_that_was_never_moved(what):
+    """A new cube stands on the ground, not in the middle of its own space: Apply and Set Origin sank it by half (testers, round ten)."""
+    pts = np.random.default_rng(1).uniform(-1.5, 1.5, (2000, 3))
+    for do in (lambda e, k: e.apply_transforms([k], what), lambda e, k: e.set_origins([k], "geometry"), lambda e, k: e.set_origins([k], "world")):
+        e = Engine()
+        key = e.add_shape("field_box", params={"center": [0.0, 0.0, 0.5]})["id"]
+        was = e.field(key).distance(pts)
+        do(e, key)
+        assert np.allclose(e.field(e.scene.graph["display"]).distance(pts), was, atol=1e-6)
+
+
+@pytest.mark.parametrize(("kind", "param", "want"), [("field_box", "size", [2.0, 2.0, 2.0]), ("field_sphere", "radius", 1.0), ("field_cylinder", "height", 2.0)])
+def test_an_applied_scale_is_in_the_shapes_own_size(kind, param, want):
+    e = Engine()
+    key = e.add_shape(kind, params={"center": [0.0, 0.0, 0.5]})["id"]
+    e.place_object(key, location=[1.0, 0.0, 0.0], rotation=[0.0, 30.0, 0.0], scale=2.0)
+    was = e.field(e.scene.graph["display"]).distance(PTS)
+    e.apply_transforms([key], "all")
+    assert e.scene.graph["nodes"][key]["params"][param] == want
+    assert np.allclose(e.field(e.scene.graph["display"]).distance(PTS), was, atol=1e-6)
+
+
+def test_a_cylinder_grows_across_without_getting_taller():
+    e = Engine()
+    key = e.add_shape("field_cylinder")["id"]
+    assert e.stretch_axes(key, 0) == [0, 1] and e.stretch_axes(key, 2) == [2] and e.stretch_axes(e.add_shape("field_sphere")["id"], 0) == [0, 1, 2]
+    e.transform_object(key, scale=[2.0, 2.0, 1.0])
+    p = e.scene.graph["nodes"][key]["params"]
+    assert (p["radius"], p["height"]) == (0.5, 1.0)
+
+
+@pytest.mark.parametrize("what", ["location", "rotation", "scale", ["rotation", "scale"], "all", "geometry", "world", "mass"])
+def test_a_crate_turned_before_a_hole_was_cut_in_it_stays_where_it_is(what):
+    e = Engine()
+    key, tool = e.add_shape("field_box")["id"], e.add_shape("field_cylinder")["id"]
+    e.place_object(key, location=L, rotation=[0.0, 0.0, 30.0], scale=2.0)
+    e.place_object(tool, location=[1.2, -2.0, 1.0], rotation=[10.0, 0.0, 0.0], scale=0.5)
+    e.combine_objects(key, tool)
+    e.place_object(key, rotation=[5.0, 0.0, 40.0])
+    was, read = shape(e, key), e.object_place(key)
+    if what in ("geometry", "world", "mass"):
+        e.set_origins([key], what)
+        np.testing.assert_allclose(e.object_place(key)["rotation"], read["rotation"], atol=1e-6)
+        np.testing.assert_allclose(e.object_place(key)["scale"], read["scale"], atol=1e-6)
+    else:
+        e.apply_transforms([key], what)
+        p, all_ = e.object_place(key), what == "all"
+        np.testing.assert_allclose(p["rotation"], [0, 0, 0] if all_ or "rotation" in what else read["rotation"], atol=1e-6)
+        np.testing.assert_allclose(p["scale"], [1, 1, 1] if all_ or "scale" in what else read["scale"], atol=1e-6)
+    np.testing.assert_allclose(shape(e, key), was, atol=1e-6)
+
+
+def test_applying_a_scale_leaves_another_object_that_uses_the_shape_alone():
+    e = Engine()
+    key = e.add_shape("field_box")["id"]
+    other = e.create_node("field_offset", "Other")
+    other = other["name"] if isinstance(other, dict) and "name" in other else "Other"
+    e.connect(key, "field", other, "field")
+    e.place_object(key, scale=2.0)
+    was = e.field(other).distance(PTS)
+    e.apply_transforms([key], "scale")
+    np.testing.assert_allclose(e.field(other).distance(PTS), was, atol=1e-9)
+
+
+@pytest.mark.parametrize("what", [[{}], [[]], {}, [], [None], "sideways", 3])
+def test_apply_says_what_it_takes(what):
+    e = Engine()
+    key = e.add_shape("field_box")["id"]
+    with pytest.raises(CommandError, match="what (is location|must be)"):
+        e.apply_transforms([key], what=what)
+
+
+def test_a_solver_is_no_object_to_apply_key_or_duplicate():
+    e = Engine()
+    e.new_scene("fluid_tank_gate", spacing=0.1)
+    solver = e.create_node("rigid_solver")
+    name = solver if isinstance(solver, str) else solver["id"]
+    with pytest.raises(CommandError, match="has no transform of its own"):
+        e.apply_transforms([name])
+    with pytest.raises(CommandError, match="can't be keyed as a whole"):
+        e.key_object(name, 1.0)
+    with pytest.raises(CommandError, match="can't be duplicated"):
+        e.duplicate_object(name)
+    with pytest.raises(CommandError, match="has no place of its own"):
+        e.place_object(name, location=[1.0, 0.0, 0.0])
+
+
+def test_a_light_or_feathers_given_the_wrong_kind_of_value_say_so():
+    e = Engine()
+    key = e.add_shape("field_sphere")["id"]
+    for place in ({"target": [1, 2]}, {"position": [1.0]}):
+        with pytest.raises(CommandError, match=r"is \[x, y, z\]"):
+            e.add_light("area", **place)
+    with pytest.raises(CommandError, match="kinds is a list"):
+        e.add_feathers(key, kinds=[{"a": 1}])

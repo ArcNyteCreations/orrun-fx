@@ -109,6 +109,7 @@ def test_hair_export_needs_a_hair_node_and_reports_failure(app, tmp_path):
     w = MainWindow(end_frame=4)
     w.send("create_node", type="groom_fibres", name="groom1")
     wait(app, lambda: not w.busy)
+    w.selected_node = None  # (a new node is picked at once)
     assert EX.why_not(w, "hair") == "select a hair node"
     w.selected_node = "groom1"
     assert EX.fibre_node(w) == "groom1" and EX.why_not(w, "hair") == ""
@@ -132,8 +133,8 @@ def test_a_solver_node_lens_shows_what_it_simulates_and_the_shot_settings(app):
     lay = w.params_layout
     panels = [lay.itemAt(i).widget() for i in range(lay.count())]
     panels = [p for p in panels if isinstance(p, PropPanel)]
-    assert [p.toggle.text() for p in panels][-2:] == ["Simulation Objects", "Scene Simulation"]
-    rows = [b for b in panels[-2].findChildren(QPushButton) if b.text().startswith("box1")]
+    assert [p.toggle.text() for p in panels][-3:] == ["Simulation Objects", "Scene Simulation", "Cache"]
+    rows = [b for b in panels[-3].findChildren(QPushButton) if b.text() == "Box"]
     assert len(rows) == 1
     rows[0].click()
     assert w.selected == "box1"

@@ -204,13 +204,11 @@ def main() -> dict:
     key(vp, Qt.Key_N, label="N")
     key(vp, Qt.Key_4, label="4")
     panel = w.sculpt_panel
-    for _ in range(6):
-        if sm.driver == "lowerarm01.L":
-            break
-        panel.driver_btn.click()
-        inputs.append("panel: Driver")
-        app.processEvents()
-    assert sm.driver == "lowerarm01.L", (sm.driver, sm.info.get("joints"), panel.driver_btn.isEnabled())
+    panel.driver.setCurrentIndex(panel.driver.findData("lowerarm01.L"))
+    panel.driver.activated.emit(panel.driver.currentIndex())
+    inputs.append("panel: Driver")
+    app.processEvents()
+    assert sm.driver == "lowerarm01.L", (sm.driver, sm.info.get("joints"), panel.driver.isEnabled())
     panel.bend.set_value(120.0)
     panel._bend(120.0)
     inputs.append("panel: Bend 120")

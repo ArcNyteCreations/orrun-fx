@@ -1,7 +1,7 @@
 # Rocks
 
 Boulders, slabs, pebbles, spires, stacks, arches, outcrops, cliffs, basalt columns and rubble piles, as solid field models: they
-break, collide, take paint, moss and snow, and join other fields with booleans. Polygons only on export (Field to Mesh).
+break, collide, take paint, moss and snow, and join other fields with booleans. Polygons only on export (Shape to Mesh).
 
 Plan and checks: `docs/plans/rocks-and-ground.md`. Blender's settings beside ours: [TERRAIN_ROCK_PARITY.md](TERRAIN_ROCK_PARITY.md).
 

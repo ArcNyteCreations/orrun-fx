@@ -43,7 +43,7 @@ def story(rig: dict, rows: list[dict] | None = None) -> str:
             continue
         c[j["kind"]] = c.get(j["kind"], 0) + 1
     if not c and not bones:
-        return "No joints yet: pick parts in Rig mode and add a hinge, slider or piston"
+        return "Not rigged yet: pick parts in Rig mode and add a hinge, slider or piston"
     order = [k for k in S.KINDS if k in c]
     parts = [f"{len(bones)} bone{'' if len(bones) == 1 else 's'}"] if bones else []
     for k in order:
@@ -135,11 +135,17 @@ class RigCommands:
 
     # -- building ---------------------------------------------------------------------------------------------
     def rig_add(self, node: str) -> dict:
-        """Put a Rig node and a Pose node after field node ``node`` (or answer the ones already there). The Pose
-        node is shown; Rig mode works on it."""
+        """Put a Rig node and a Pose node after field node ``node`` (or answer the ones already there). They go before the steps that say
+        where the object is, so its bones go where it goes. What is shown is the posed object, in its place."""
+        from ..core.object_commands import is_place
+
         g = self.scene.graph
         if node not in g["nodes"]:
             raise _err(f"no node {node!r}")
+        end = node
+        while is_place(g["nodes"][node]) and (up := next((lk["from"] for lk in g["links"] if lk["to"] == node), None)):
+            node = up
+        placed = end if end != node else None  # the object's last step, when it is moved after what is rigged
         if g["nodes"][node]["type"] not in ("rig", "rig_pose"):
             # a field already rigged downstream: answer that rig instead of stacking an empty one before it
             down = next((lk["to"] for lk in g["links"] if lk["from"] == node and g["nodes"][lk["to"]]["type"] == "rig"),
@@ -156,9 +162,9 @@ class RigCommands:
 
                     p = gr.add_node("rig_pose", gr.unique_id(f"{r}_pose", numbered=False), {})
                     _insert_after(gr, r, p, "field")
-                gr.data["display"] = p
+                gr.data["display"] = placed or p
 
-            if made or g.get("display") != p:
+            if made or g.get("display") != (placed or p):
                 self._edit(f"rig {r}", show)
             return {"rig": r, "pose": p, "made": made}
         if self.field(node) is None:
@@ -172,7 +178,7 @@ class RigCommands:
             _insert_after(gr, node, r, "field")
             p = gr.add_node("rig_pose", gr.unique_id(f"{node}_pose", numbered=False), {})
             _insert_after(gr, r, p, "field")
-            gr.data["display"] = p
+            gr.data["display"] = placed or p
             out.update(rig=r, pose=p, made=True)
 
         self._edit(f"rig {node}", change)

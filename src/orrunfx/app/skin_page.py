@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QCheckBox, QComboBox, QGridLayout, QHBoxLayout, QL
 
 from .slider_field import NumberBox
 from .widgets import PropPanel, colour_dialog
+from .widgets import WholeSpinBox
 
 GROUPS = ("Skin", "Marks", "Hair and eyes", "Pigment", "Advanced")
 CLOSED = ("Pigment", "Advanced")
@@ -100,7 +101,7 @@ class SkinRow:
             self.button.clicked.connect(self._pick)
             grid.addWidget(self.button, row, 1, 1, 2)
         elif self.id.endswith("_seed"):  # any number at all, which a slider can't hold
-            self.number = QSpinBox()
+            self.number = WholeSpinBox()
             self.number.setRange(0, 2**31 - 1)
             self.number.setToolTip(spec["help"] or text)
             self.number.setAccessibleName(text)
@@ -217,7 +218,7 @@ class SkinPage(QWidget):
         grid.setVerticalSpacing(4)
         grid.setColumnStretch(1, 1)
         self.people = [QComboBox(), QComboBox(), QComboBox()]
-        self.weights = [QSpinBox(), QSpinBox(), QSpinBox()]
+        self.weights = [WholeSpinBox(), WholeSpinBox(), WholeSpinBox()]
         for i, (c, w) in enumerate(zip(self.people, self.weights, strict=True)):
             c.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
             c.setMinimumContentsLength(8)
@@ -232,7 +233,7 @@ class SkinPage(QWidget):
             grid.addWidget(self._field(text), i, 0)
             grid.addWidget(c, i, 1)
             grid.addWidget(w, i, 2)
-        self.seed = QSpinBox()
+        self.seed = WholeSpinBox()
         self.seed.setRange(0, 1_000_000)
         self.seed.setToolTip("Each number is another person; the same number is always the same one")
         self.seed.setAccessibleName("Person")

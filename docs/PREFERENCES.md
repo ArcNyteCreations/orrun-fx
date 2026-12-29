@@ -99,7 +99,7 @@ A recovered scene opens as `Recovered <date>.orrun` through File > Open.
 | Animation | Sync | `anim.sync` | audio | every_frame, drop, audio | live |
 | Animation | Play Audio | `anim.play_audio` | True |  | live |
 | Animation | Audio Scrubbing | `anim.audio_scrub` | True |  | live |
-| Animation | Auto-cook After Edits | `anim.auto_cook` | True |  | live |
+| Animation | Auto Update After Edits | `anim.auto_cook` | True |  | live |
 | Animation | Key Interpolation | `anim.interpolation` | smooth | constant, linear, smooth, ease | live |
 | Animation | Default Key Channels | `anim.key_channels` | all | all, location, rotation, scale | live |
 | Keymap | Changed Keys | `keymap.overrides` | {} |  | live |

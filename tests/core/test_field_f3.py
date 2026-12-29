@@ -148,11 +148,16 @@ def test_field_to_physical_command_adds_parts_and_joints():
     assert not names & set(e.scene.object_names())
 
 
-def test_untagged_field_is_refused_with_the_reason():
+def test_a_plain_shape_becomes_one_solid_and_is_hidden_itself():
     e = Engine()
-    e.create_node("field_sphere", "s", {})
-    with pytest.raises(CommandError, match="Field Material"):
-        e.field_to_physical("s")
+    made = e.add_shape("field_sphere", "Ball", {"radius": 0.3, "center": [0.0, 0.0, 2.0]})
+    out = e.field_to_physical(made["node"])
+    assert [p["material"] for p in out["parts"]] == ["steel"]
+    assert out["parts"][0]["name"] in e.scene.object_names()
+    ball = next(o for o in e.list_objects()["objects"] if o["id"] == made["id"])
+    assert (ball["view"], ball["render"]) == (False, False)
+    e.undo()
+    assert not e.scene.object_names() and next(o for o in e.list_objects()["objects"] if o["id"] == made["id"])["view"]
 
 
 def test_shell_parts_become_sheets_and_non_metal_shells_are_skipped():

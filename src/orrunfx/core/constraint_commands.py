@@ -44,7 +44,8 @@ class ConstraintCommands:
         """Make objects aim at, travel along or trail behind something; keyed moves of what they follow are followed on every frame.
         ``type``: track_to (aims an axis at the target, stays upright), damped_track (the shortest turn to it), locked_track (turns only
         about one axis, as a turret), follow_path (along the curve that ``target`` is made from, in ``frames`` frames from ``frame``
-        on), lag (follows its own keys, parent or path late and softly), spring (swings past them and settles) or joint (joint_objects sets
+        on), copy_location and copy_rotation (the target's, on the axes picked), copy_scale, copy_transforms (all three), limit_distance (from the target), floor (stays on one side of the
+        target), limit_location, limit_rotation and limit_scale (between least and most, no target), lag (follows its own keys, parent or path late and softly), spring (swings past them and settles) or joint (joint_objects sets
         one up). ``target`` is any
         object or character; ``part`` one joint of a character ("c_head"; none: its chest), or 1 or 3 points of a mesh. ``values`` are more
         settings (object_constraints lists them). Lamps and cameras aim along their view; other things along -Y, their front.
@@ -158,6 +159,7 @@ class ConstraintCommands:
             given["target"], given["part"] = self._aim(c["type"], to, given.get("part", c.get("part", "") if "target" not in given else ""))
             if "part" not in CN.FIELDS[c["type"]]:
                 given.pop("part")
+        given = CN.trade(c["type"], {k: CN.of(c, k) for k in CN.AXES.get(c["type"], ())}, given)
         now = self._checked({**c, **given})
         rows = [*have]
         rows[i] = c if frame is not None else now
@@ -232,7 +234,7 @@ class ConstraintCommands:
 
         if "target" not in CN.FIELDS[type]:
             if target or part:
-                raise CommandError(f"{type} takes no target: it " + ("moves the object on what it is attached to; joint_objects does both" if type == "joint"
+                raise CommandError(f"{type} takes no target: it " + ("keeps the object between the limits in values" if type in CN.LIMITS else "moves the object on what it is attached to; joint_objects does both" if type == "joint"
                                                                           else "trails the object's own keys, parent and earlier constraints"))
             return "", ""
         if not isinstance(target, str) or not target:
