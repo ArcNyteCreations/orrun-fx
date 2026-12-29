@@ -1002,7 +1002,8 @@ def test_exact_skin_shows_its_surface_colour(live):
                            bsdf=Principled(roughness=0.55, ior=1.0, specular_ior_level=0.0))  # fmt: skip
         s.add_mesh("ball", v, t, m, normals=v / np.linalg.norm(v, axis=1, keepdims=True))
         s.camera = Camera(position=(0, -3, 0), target=(0, 0, 0), up=(0, 0, 1), fov_deg=4.0, width=16, height=16)
-        r = (SlangRenderer if live else FilmRenderer)(s)
+        # still: the live view's program without what the scene has none of; all of it took 8 to 15 minutes to compile here
+        r = SlangRenderer(s, still=True) if live else FilmRenderer(s)
         got = np.asarray(r.render(256), float)[..., :3].mean((0, 1))
         r.close()
         print("live" if live else "film", got, want)
