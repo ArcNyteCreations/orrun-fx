@@ -13,6 +13,7 @@ number of Hypothesis examples (nightly uses 100).
 
 from __future__ import annotations
 
+import contextlib
 import os
 
 import pytest
@@ -47,12 +48,13 @@ if settings is not None:
 
 
 @pytest.fixture(scope="session")
-def vulkan():
+def vulkan(request):
     """The sims' Vulkan device, or a skip where there is none (a failure where the job installed lavapipe). It is the
     process's one device (sim_device): each device made keeps about 175 MB until the process ends (issue 680)."""
     pytest.importorskip("slangpy")
     from orrunfx.simkit import device
 
+    _HOLD_THE_DEVICE.append(request)
     try:
         return device.sim_device()
     except Exception as e:  # no Vulkan driver at all
@@ -68,7 +70,8 @@ def gas_runner(vulkan):
 
     r = Runner(vulkan)
     yield r
-    r.close()
+    if all(vulkan is not lost for lost, _ in _LOST):
+        r.close()
 
 
 def pytest_addoption(parser):
@@ -95,6 +98,31 @@ def pytest_configure(config):
     os.environ.setdefault("ORRUNFX_RAM_RESERVE_GB", "0")
     if _on(config, "--nightly", "ORRUNFX_NIGHTLY"):
         os.environ["ORRUNFX_STRICT_TIMING"] = "1"  # speed limits fail only nightly (orrunfx_testing.check_speed)
+
+
+_HOLD_THE_DEVICE: list = []  # the request that made the `vulkan` fixture
+_LOST: list = []  # devices a driver reset took, kept: freeing what is on them can crash
+
+
+def new_device_after_a_reset():
+    """Forget the process's Vulkan device, so that the failed test's rerun and the tests after it open a new one."""
+    from orrunfx.simkit import device, vkreplay
+
+    _LOST.append((device._DEVICE, dict(vkreplay._PIPELINES)))
+    device._DEVICE = None
+    vkreplay._PIPELINES.clear()
+    for request in _HOLD_THE_DEVICE:
+        with contextlib.suppress(Exception):  # what closes on a lost device may fail
+            request._fixturedef.finish(request)  # and every fixture made from it
+    _HOLD_THE_DEVICE.clear()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    # 2026-12-29: one reset of the 4090's driver failed every later test of the two processes it hit, 79 in all
+    yield
+    if call.excinfo is not None and "DEVICE_LOST" in str(call.excinfo.value):
+        new_device_after_a_reset()
 
 
 # Quarantine: CI passes the ids of tests with an open `flaky` issue (orrunfx.cloud.ci_doctor). They are skipped
