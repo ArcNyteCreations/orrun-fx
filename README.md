@@ -4,7 +4,7 @@
 
 An original, open-source, node-based simulation and VFX engine for film work, with its own Slang/Vulkan renderer. Its simulations run on Slang compute too.
 
-> **Status: phase 1 in progress.** The coupling framework, rigid-body and placeholder fluid solvers, command API and MCP server work, and the phase-1 gate passes on CPU. The first app window runs (see below).
+> **Status: getting ready for the first release candidate, 0.1.0-rc.1** (Windows, not code-signed). Start with [Getting started](docs/GETTING_STARTED.md). Downloads are on the [Releases page](https://github.com/ArcNyteCreations/orrun-fx/releases).
 
 ## What it is
 
@@ -33,10 +33,10 @@ Better than Houdini for simulation and better than Marvelous Designer for garmen
 
 Orrastra is an original work. It is built from published papers, public documentation and permissively or GPL-compatibly licensed open-source code. **No Houdini code, binaries, decompiled or reverse-engineered material** may be used or referenced in this repository.
 
-![Orrastra app, first window](docs/screenshots/app-blender-look.png)
-
 ## Documents
 
+- [Getting started](docs/GETTING_STARTED.md): install, a first scene, a first render
+- [Try it](docs/TRY_IT.md): three short exercises and how to report problems
 - [Field playbook](src/orrunfx/agent/playbook.md): how to use Unified Fields in any film scene, with an alcove built from first curve to damage
 - [Architecture](docs/ARCHITECTURE.md): layers, coupling framework, command and MCP API
 - [Roadmap](docs/ROADMAP.md): phases and the test shot that gates each one
@@ -45,7 +45,7 @@ Orrastra is an original work. It is built from published papers, public document
 - [UI design](docs/UI_DESIGN.md): goals and standards for the interface
 - [Cloth engine](docs/CLOTH.md): garments from sewing patterns, straps, hardware and the phase-2 cloth gate
 - [Characters](docs/characters/orrun-fx-merge-plan.md): inside-out anatomical characters (`src/orrunfx/character/core`), one core
-- [Sim-ready modeling](docs/SIM_READY_MODELING.md): modeling houses, mechanisms and props in Blender with physical materials, thickness and joints for destruction
+- [Sim-ready modeling](docs/SIM_READY_MODELING.md): modeling houses, mechanisms and props with physical materials, thickness and joints for destruction
 
 ## Layout
 
@@ -60,7 +60,7 @@ src/orrunfx/
 tests/        unit tests and coupling regression shots
 ```
 
-## Quick start
+## Running from source
 
 ```
 python -m venv .venv
@@ -70,7 +70,7 @@ python -m orrunfx.gate --seconds 10 --usd gate.usda   # runs the phase-1 gate
 python -m orrunfx.cloth.gate                         # runs the phase-2 cloth gate
 python -m pytest                                      # add -m "not slow" to skip simulations
 python -m orrunfx.mcp                                 # MCP server on stdio
-python -m orrunfx.app                                 # the app (first window)
+python -m orrunfx.app                                 # the app
 ```
 
 `gate.usda` opens in Blender (File > Import > Universal Scene Description).
@@ -83,7 +83,6 @@ Every PR runs unit, UI and fast extreme tests (fuzzing, property tests, physics 
 
 - Windows 10/11 x64, Python 3.11+ (tested with 3.13)
 - NVIDIA RTX GPU with a recent driver (CPU-only works, slower)
-- Blender 4.x for final renders
 
 ## Credits
 

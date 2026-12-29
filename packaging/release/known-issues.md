@@ -1,14 +1,21 @@
 # Known limitations for the next release (packaging/release/notes.py reads this; docs/RELEASES.md)
 #
 # One line each: "- [#<issue> [fixed-by #<PR>]:] what users should know". Lines starting with # are notes.
-# The list mirrors docs/handoff/PRE_RELEASE.md section 5; keep the two in step.
+# This is the only list: docs/handoff/PRE_RELEASE.md points here.
 # An entry whose fixed-by PR is among the PRs merged for the release is left out of the notes on its own,
 # so a fix that lands before the tag needs no edit here. Delete entries once a release ships their fix.
 
-- #365 fixed-by #369: Hair: a hood (or other cloth) laid over hair can let hair fibres poke through when it runs on a graphics card.
-- Windows with an NVIDIA RTX GPU is the supported setup; without one the app runs on the CPU, which is slow for big simulations.
-- Some solvers keep their simulation cache in memory only.
-- Metal sheets don't tear through a plate or collide with each other.
+- Windows with an NVIDIA RTX card is the supported setup. Without a graphics card the app runs, but simulations and renders are slow.
+- The installer is not code-signed, so Windows asks once before running it (More info > Run anyway).
+- Coming from a test build: install this release by hand. Test builds have the same version number, so Check for Updates does not offer it.
+- The first simulation, and the first Rendered view, prepare the graphics card and can take a few minutes.
+- Metal sheets tear only with Tear above 0, and they don't hit each other or themselves.
+- Debris chunks meet only the ground. Shards meet the pieces and each other too.
+- Cloth meets the pieces that were there at the start, not parts that break off later.
+- Small, very fast bodies can pass through thin parts.
+- Outfits hold one of each garment. Open jackets, cuffs, pockets and pleats aren't there yet.
+- Glass Samples (a render setting, off by default) doesn't reach glass that is built as a node look, such as the village windows.
+- #684: Hair under a hood can come out slightly different each time it is simulated on a graphics card.
+- #554: Skin looks a little darker in the moving Rendered view than in the finished render.
+- Rig: bending a knee far (past about 95 degrees) may twist the back of the thigh and the calf.
 - Gaussian splats are for import and export only.
-- Rig: bending a knee past about 95 degrees can flip the hamstring and calf; skin contact on heavy bodies is still being tuned.
-- Hair: many Smooth brush strokes make cooking slow (they are not cached yet).
