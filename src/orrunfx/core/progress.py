@@ -12,8 +12,9 @@ once the ``stop`` test given to :func:`reporting` says so.
 
 from __future__ import annotations
 
+import logging
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 
 Reporter = Callable[[int, int, str], None]
@@ -29,6 +30,89 @@ def check() -> None:
     stop = getattr(_local, "stop", None)
     if stop is not None and stop():
         raise Stopped("stopped")
+
+
+def stopped() -> bool:
+    """Whether the caller no longer wants the work: for a loop that has to tidy up before it calls :func:`check`."""
+    stop = getattr(_local, "stop", None)
+    return stop is not None and stop()
+
+
+@contextmanager
+def all_or_nothing() -> Generator[None]:
+    """When the block fails or is stopped, what it put on the disk goes again (:func:`take_back`), the last thing first."""
+    outer, made = getattr(_local, "made", None), []
+    _local.made = made
+    try:
+        yield
+    except BaseException:
+        for undo in reversed(made):
+            try:
+                undo()
+            except Exception:  # noqa: BLE001 - why the work ended is what counts
+                logging.getLogger(__name__).warning("a stopped or failed command left files behind", exc_info=True)
+        raise
+    finally:
+        _local.made = outer
+
+
+def take_back(undo: Callable[[], None]) -> None:
+    """Something is on the disk now that nobody wants if the command under way comes to nothing: ``undo`` removes it."""
+    made = getattr(_local, "made", None)
+    if made is not None:
+        made.append(undo)
+
+
+class Steps:
+    """The steps of a job, by name. ``next()`` begins each: it stops there when the work is not wanted any more, and says which
+    of how many it is. Work inside a step may report what it counts; :func:`where` tells the listener the step."""
+
+    def __init__(self, names: list[str]):
+        self.names, self.k = names, 0
+
+    def next(self) -> None:
+        check()
+        self.k += 1
+        at_step(self.k, len(self.names), self.names[self.k - 1])
+
+    def __enter__(self) -> Steps:
+        """A job inside another's step: that step is back when the block ends."""
+        self.outer = where()
+        return self
+
+    def __exit__(self, *_exc) -> None:
+        _local.step = self.outer
+
+
+def at_step(k: int, n: int, name: str) -> None:
+    """The work of this thread is at step ``k`` of ``n``."""
+    if current() is None:
+        return  # nobody listens, so nobody would put the step away again
+    _local.step = (k, n, name)
+    report(k - 1, n, name)
+
+
+@contextmanager
+def node_steps(n: int) -> Generator[Callable[[str], None]]:
+    """For a cook of ``n`` nodes: call what this gives with each node's name as it begins."""
+    k, tell = 0, getattr(_local, "nodes", False) and where() is None
+
+    def begin(name: str) -> None:
+        nonlocal k
+        k += 1
+        if tell:
+            at_step(k, n, name)
+
+    try:
+        yield begin
+    finally:
+        if tell:
+            _local.step = None
+
+
+def where() -> tuple[int, int, str] | None:
+    """The step this thread's work is at: which, of how many, its name."""
+    return getattr(_local, "step", None)
 
 
 def carried(fn: Callable) -> Callable:
@@ -62,13 +146,16 @@ def step(name: str, done: int = 0, total: int = 1) -> None:
 
 
 @contextmanager
-def reporting(fn: Reporter | None, stop: Callable[[], bool] | None = None) -> Iterator[None]:
+def reporting(fn: Reporter | None, stop: Callable[[], bool] | None = None, nodes: bool = False) -> Generator[None]:
     """Send this thread's reports to fn (None: to nobody) until the block ends. ``stop``: true once the work is not wanted any
-    more (without one, whatever stopped it before still does)."""
-    prev, was = current(), getattr(_local, "stop", None)
+    more (without one, whatever stopped it before still does). ``nodes``: the nodes a scene cooks are steps too, when the
+    work names none of its own."""
+    prev, was, step, had = current(), getattr(_local, "stop", None), where(), getattr(_local, "nodes", False)
+    _local.nodes = nodes
     _local.fn = fn
+    _local.step = None
     _local.stop = stop or was
     try:
         yield
     finally:
-        _local.fn, _local.stop = prev, was
+        _local.fn, _local.stop, _local.step, _local.nodes = prev, was, step, had

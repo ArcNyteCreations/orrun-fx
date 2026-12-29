@@ -51,7 +51,8 @@ FOCUS = (("fx", "Effects", "Layout", None),
 MAX_RECENT = 6
 PLACE_SIZE = (84, 56)  # a place's picture, pixels
 DOCS = "https://github.com/ArcNyteCreations/orrun-fx/blob/main/docs/"
-LEARN = (("Quick Start", DOCS + "../README.md"), ("AI Agents (Optional)", DOCS + "AGENTS.md"),
+LESSON = "Lesson: Build an Alcove"
+LEARN = (("Quick Start", DOCS + "../README.md"), (LESSON, DOCS + "../src/orrunfx/agent/playbook.md"), ("AI Agents (Optional)", DOCS + "AGENTS.md"),
          ("Interface and Shortcuts", DOCS + "UI_DESIGN.md"))  # fmt: skip
 
 
@@ -252,6 +253,7 @@ class StartScreen(QWidget):
     recentPicked = Signal(str)
     importCharacter = Signal()
     focusPicked = Signal(str)  # a FOCUS key
+    lesson = Signal()  # the lesson that builds an alcove, in the app too
     quickStart = Signal()  # the in-app Quick start (the other Learn links open the browser)
     closed = Signal()
 
@@ -404,6 +406,9 @@ class StartScreen(QWidget):
             if text == "Quick Start":  # stays in the app
                 a.setToolTip("First steps and keys, here in the app")
                 a.clicked.connect(lambda _=False: self.quickStart.emit())
+            elif text == LESSON:
+                a.setToolTip("Model with Unified Fields, from the first curve to damage: read it, or build it step by step")
+                a.clicked.connect(lambda _=False: self.lesson.emit())
             else:
                 a.setToolTip(f"Opens in your browser: {url}")
                 a.clicked.connect(lambda _=False, u=url: QDesktopServices.openUrl(QUrl(u)))

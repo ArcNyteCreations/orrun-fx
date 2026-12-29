@@ -214,19 +214,22 @@ class JointLimits:
         K = max((len(p) for _, p in items), default=2)
         C = len(items)
         joints = np.zeros((C, K), np.int64)
-        offs = np.zeros((C, K, 4))
+        offs = np.ones((C, K, 4))
         npts = np.zeros(C, np.int64)
         span = []
+        number = {j: i for i, j in enumerate(sk.joints)}
+        spans: dict[tuple[int, int], set[int]] = {}  # many paths cross the same few joints
         for c, (_, pts) in enumerate(items):
-            npts[c] = len(pts)
-            idx = [sk.index(j) for j, _ in pts]
-            for k in range(K):
-                j, o = pts[min(k, len(pts) - 1)]
-                joints[c, k] = sk.index(j)
-                offs[c, k] = np.r_[np.asarray(o, np.float64), 1.0]
+            npts[c] = n = len(pts)
+            idx = [number[j] for j, _ in pts]
+            joints[c, :n], joints[c, n:] = idx, idx[-1]
+            offs[c, :n, :3] = [o for _, o in pts]
+            offs[c, n:, :3] = pts[-1][1]
             s: set[int] = set()
-            for i0, i1 in zip(idx[:-1], idx[1:], strict=True):
-                s |= self._span(i0, i1)
+            for ab in set(zip(idx[:-1], idx[1:], strict=True)):
+                if ab not in spans:
+                    spans[ab] = self._span(*ab)
+                s |= spans[ab]
             span.append(s)
         z = np.zeros(C)
         return _Paths([n for n, _ in items], joints, offs, npts, z.copy(), z.copy(), z.copy(), z.copy(), z.copy(), span)

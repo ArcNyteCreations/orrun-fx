@@ -1,0 +1,137 @@
+name: slangpy-wheel
+
+# Orrastra's own SlangPy build (packaging/slangpy/README.md): upstream at a pinned commit plus our two patches, as wheels
+# for Windows and Linux in the release packaging/slangpy/version.py names. A version already published is not built again.
+on:
+  push:
+    paths:
+      - packaging/slangpy/*.patch
+      - packaging/slangpy/version.py
+      - .github/workflows/slangpy-wheel.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read  # only the publish job writes (the release)
+
+concurrency:
+  group: slangpy-wheel-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      tag: ${{ steps.v.outputs.tag }}
+      commit: ${{ steps.v.outputs.commit }}
+      exists: ${{ steps.v.outputs.exists }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 packaging/slangpy/version.py | tee -a "$GITHUB_OUTPUT"
+          tag=$(python3 packaging/slangpy/version.py | sed -n 's/^tag=//p')
+          if gh release view "$tag" >/dev/null 2>&1; then echo "exists=true"; else echo "exists=false"; fi | tee -a "$GITHUB_OUTPUT"
+
+  build:
+    needs: version
+    if: needs.version.outputs.exists != 'true'
+    name: ${{ matrix.os }} ${{ matrix.python }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ["3.12", "3.13"]
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          path: orrun
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - name: Fetch SlangPy and apply our patch
+        env:
+          COMMIT: ${{ needs.version.outputs.commit }}
+        run: |
+          set -euo pipefail
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git init -q slangpy
+          git -C slangpy fetch -q --depth 1 https://github.com/shader-slang/slangpy.git "$COMMIT"
+          git -C slangpy checkout -q FETCH_HEAD
+          # vcpkg picks its packages' versions out of its own history
+          git -C slangpy submodule update -q --init --recursive
+          git -C slangpy apply --ignore-whitespace ../orrun/packaging/slangpy/release-lock.patch
+          git -C slangpy/external/slang-rhi apply --ignore-whitespace ../../../orrun/packaging/slangpy/slang-rhi.patch
+      - name: Build the wheel
+        env:
+          PY: ${{ matrix.python }}
+          CIBW_ARCHS: auto64
+          CIBW_SKIP: "*-musllinux*"
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_34
+          CIBW_BEFORE_ALL_LINUX: yum install -y zip wayland-devel libxkbcommon-devel libXcursor-devel libXi-devel libXinerama-devel libXrandr-devel ninja-build perl-IPC-Cmd kernel-headers perl-FindBin perl-Time-Piece perl-lib clang
+          CIBW_ENVIRONMENT: BUILD_RELEASE_WHEEL=1 SLANGPY_VERSION_OVERRIDE=${{ needs.version.outputs.version }}
+          CIBW_TEST_COMMAND: python -c "import slangpy; print(slangpy.__file__)"
+          CIBW_BUILD_VERBOSITY: 1
+          CL: -wd4864  # (Windows; Git Bash takes a / for a path) newer compilers warn about nanobind's headers, and SlangPy's build takes warnings as errors
+        run: |
+          set -euo pipefail
+          python -m pip install -q cibuildwheel==3.4.1
+          CIBW_BUILD="cp${PY//./}-*" python -m cibuildwheel --output-dir "$GITHUB_WORKSPACE/wheels" slangpy
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: slangpy-${{ matrix.os }}-${{ matrix.python }}
+          path: wheels/*.whl
+          if-no-files-found: error
+
+  stress:
+    # two threads in one Slang session crash within seconds when a call misses the device's lock
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.13"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          name: slangpy-ubuntu-latest-3.13
+          path: wheels
+      - run: |
+          set -euo pipefail
+          sudo apt-get update -q -o Acquire::Retries=3 && sudo apt-get install -yq -o Acquire::Retries=3 mesa-vulkan-drivers libvulkan1
+          python -m pip install -q wheels/*.whl
+          python packaging/slangpy/stress.py 60
+
+  publish:
+    needs: [version, build, stress]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write  # the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
+        with:
+          path: wheels
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.version.outputs.tag }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          (cd wheels && sha256sum *.whl | tee sha256.txt)
+          gh release create "$TAG" --prerelease --target "$GITHUB_SHA" --title "SlangPy $VERSION" \
+            --notes "SlangPy (Apache-2.0, shader-slang/slangpy) with packaging/slangpy/release-lock.patch: long calls let go of Python's lock, and every device has its own." \
+            wheels/*

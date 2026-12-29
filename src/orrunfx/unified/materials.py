@@ -586,6 +586,7 @@ def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: i
     ``repairs`` (:func:`import_repairs`) reads each mesh by its pieces instead of as one surface.
     ``edges`` (degrees, None for off) stores sharp-edge planes. Normals are stored in ``normal_frame``
     (:func:`facing_normals`; "normal-axis" by default, which a renderer reads without the surface normal)."""
+    from ..core import progress
     from . import bricks as B
 
     parts = maps["colour"]
@@ -593,6 +594,8 @@ def import_parts(maps: dict[str, list[C.Part]], step: float = 0.75, per_texel: i
     cell = import_cell(maps, step, r)
     assembly = B.BrickStore(np.zeros(3), cell, dense_top=False, name="assembly")
     for j, part in enumerate(parts):
+        progress.report(j, len(parts), f"part {j + 1} of {len(parts)}" if len(parts) > 1 else "")
+        progress.check()
         st = part_store(part, cell, name=part.name or f"part{j}", seed=j, edges=edges, repaired=repairs[j] if repairs else None)
         origin = st.origin
         for name, codec, enc, pick in (("colour", "bc7", "srgb", None), ("roughmetal", "bc5", "linear", (1, 2)),

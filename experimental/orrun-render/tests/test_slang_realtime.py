@@ -622,13 +622,49 @@ def test_a_view_made_a_little_at_a_time_draws_the_same_picture(view_dev, monkeyp
     assert off.max() <= 2 and (off > 0).mean() < 0.01  # (two views made the same way differ as much: the cache adds in any order)
 
 
-def test_a_view_let_go_before_it_is_ready_gives_back_what_it_has(view_dev):
+def test_two_views_made_at_once_share_every_program(view_dev):
+    from orrunrender.slang.renderer import shared_kernel
     from orrunrender.slang.viewport import SlangViewport
 
+    views = [SlangViewport(_scene(16), device=view_dev, later=True) for _ in range(2)]
+    while not all([v.advance(0.002) for v in views]):
+        pass
+    a, b = (v.rf.kernels() for v in views)
+    assert len(a) > 3 and all(x is y for x, y in zip(a, b, strict=True))
+    assert shared_kernel(view_dev, "rt_update.slang", ["cache_update"], views[0].r.ntc_mode)[1] is views[0].rf.k_update
+    for v in views:
+        v.release()
+
+
+def test_a_view_gives_back_the_one_it_replaces_on_its_own_thread(view_dev, monkeypatch):
+    """A painted person's memory took the window 0.75 s to give back (Kestrel, changing the light in Rendered)."""
+    import threading
+
+    from orrunrender.slang import viewport as V
+
+    on, release = [], V.SlangViewport.release
+    monkeypatch.setattr(V.SlangViewport, "release", lambda self: (on.append((self, threading.current_thread())), release(self))[1])
+    old = V.SlangViewport(_scene(16), device=view_dev, warm=1)
+    new = V.SlangViewport(_scene(16), device=view_dev, later=True, instead_of=old)
+    while not new.advance(0.01):
+        pass
+    assert [v is old for v, _ in on] == [True] and on[0][1] is not threading.main_thread() and not vars(old).get("r")
+    dropped = V.SlangViewport(_scene(16), device=view_dev, later=True, instead_of=new)
+    dropped.advance(0.0)
+    release(dropped)
+    V.let_go()
+    assert not vars(new).get("r") and not vars(dropped).get("r")
+
+
+def test_a_view_let_go_before_it_is_ready_gives_back_what_it_has(view_dev):
+    from orrunrender.slang import viewport as V
+
     for goes in (0, 3, 30):
-        view = SlangViewport(_scene(16), device=view_dev, later=True)
+        view = V.SlangViewport(_scene(16), device=view_dev, later=True)
         for _ in range(goes):
-            if view.advance(0.0):
+            if view.advance(0.002):
                 break
-        view.release()
+        view.release()  # (doesn't wait for the step it is at)
         assert view.film is None
+        V.let_go()
+        assert not vars(view).get("r")

@@ -183,6 +183,9 @@ or `!name` for everything else.
 
 ### Hard-surface parts from fields: a hull with a filleted bore
 
+**Before modeling a set, a prop or a machine, read the field playbook** (`orrunfx://playbook`, `api_docs(["playbook"])`, or
+`playbook.md` beside this file): six rules, the traps, and an alcove built from first curve to damage.
+
 Field nodes model solid parts with exact shapes and seams that cannot fail: `seam` is sharp, round (a fillet of
 `radius`), chamfer or smooth. Field to Mesh turns the field into closed polygons; each face's `shape` attribute
 names the field node that made it (a bore's faces belong to the cutter). Keep the thinnest wall at least two or

@@ -35,6 +35,10 @@ Setup for Claude Desktop, Claude Code and Hermes: [CONNECT_AI.md](CONNECT_AI.md)
 `orrunfx-mcp.exe` (a console twin of the windowed `orrunfx.exe`) for this. Plan and benchmark:
 docs/plans/ai-code-mode.md; the bench runs with the `agent-bench` workflow (classic vs code mode).
 
+Before modeling, an agent reads the **field playbook** (`src/orrunfx/agent/playbook.md`): `orrunfx://playbook`, `api_docs(["playbook"])`,
+`orrunfx-skill playbook`, or `playbook.md` beside the installed skill. Its scripts run in `tests/agent/test_playbook.py`.
+`scene_image` shows every shown model: `detail` for bevels and gaps, `focus` for one part, `frame`, `camera`, and `paint` for real colors.
+
 ## Agents work on the scene you have open
 
 When the Orrastra app is open, `orrunfx-mcp` does not make a scene of its own: every tool runs **inside the

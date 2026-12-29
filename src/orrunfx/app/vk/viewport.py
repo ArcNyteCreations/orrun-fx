@@ -36,6 +36,7 @@ from .. import view_modes as VM
 from ..stage.selection import sel_colour
 from ..stage.paint import colour
 from ..theme import TOKENS
+from ..ready import Ready
 from ..ui_results import UiResults
 from ...solvers.weather import owner
 from ...weather.falling import view_cone
@@ -88,6 +89,8 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         super().__init__(parent)
         self.textures, self.texture_budget = "auto", 2048 << 20  # Preferences > Viewport > Surface Textures
         self.film_preview = True  # Preferences > Viewport > Film Preview When Still
+        self._picture = False  # drawing a picture that was asked for: all of it is worked out before it is drawn
+        self.slow = Ready(self, self.update)
         self._bake_results = UiResults(self, "texture-bakes")  # background neural bakes report through it
         self.setMinimumSize(320, 240)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
@@ -100,6 +103,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self.ready = True  # the device is made with the first frame; a failure there falls back (make_viewport)
         self.error: str | None = None
         self.film = True  # Lit: the film pass (film.py), made with the first Lit frame
+        self._drawn_look = "solid"  # the last view mode that had all its programs
         self._film_pass = None
         self._sheet_fine = None  # windows' own finer picture (_draw_light_sheets)
         self._gas_vol_pass = None
@@ -176,7 +180,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         self._targets = None
         self._overlay_tex = None
         self._text = None
-        self._fx_tmp = self._fx_kernel = self._camera_fx_pass = self._mask = None
+        self._fx_tmp = self._camera_fx_pass = self._mask = None
 
     # -- the frame -----------------------------------------------------------------------------------------------
     @property
@@ -245,6 +249,18 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self.camera = main
 
     def _paint_pane(self, enc, x0: int, w: int, h: int) -> None:
+        """A view mode whose programs are still being made waits for them, and Lit for its sky's light: until then the pane keeps
+        the look it had."""
+        want = self.shading
+        if self.raster.programs.ready(want) and (want != "lit" or self._drawn_look == "lit" or self._sky_light() is not None):
+            self._drawn_look = want
+        self.shading = self._drawn_look
+        try:
+            self._paint_look(enc, x0, w, h)
+        finally:
+            self.shading = want
+
+    def _paint_look(self, enc, x0: int, w: int, h: int) -> None:
         self.raster.set_viewport(x0, w, self.pane_y, h)
         if self.shading == "lit":
             self._paint_lit(enc, x0, w, h)
@@ -304,10 +320,12 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         ended, the frame run through the pass, and begun again loading what is there."""
         import slangpy as spy
 
-        from .raster import SHADERS
 
         R = self.raster
         col, nrm, dep = self.targets
+        kernel = R.programs.get(("compute", "solid_fx.slang", "solid_fx"))
+        if kernel is None:
+            return
         R.end()
         tmp = getattr(self, "_fx_tmp", None)
         if tmp is None or (tmp.width, tmp.height) != (col.width, col.height):
@@ -315,10 +333,6 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             tmp = self._fx_tmp = self.device.create_texture(
                 format=col.format, width=col.width, height=col.height,
                 usage=U.unordered_access | U.shader_resource | U.copy_source | U.copy_destination | U.render_target)
-        kernel = getattr(self, "_fx_kernel", None)
-        if kernel is None:
-            prog = self.device.load_program(str(SHADERS / "solid_fx.slang"), ["solid_fx"])
-            kernel = self._fx_kernel = (self.device.create_compute_kernel(prog), prog)
         enc.blit(tmp, col)
         cam = self.camera
         near, far, flat = max(cam.distance * 0.01, 1e-3), cam.distance * 50, 0.0
@@ -326,7 +340,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             near, far = (v - cam.back() for v in self._camera(w, h)[3:])
             flat = float(cam.distance)
         with enc.begin_compute_pass() as cp:
-            cur = spy.ShaderCursor(cp.bind_pipeline(kernel[0].pipeline))
+            cur = spy.ShaderCursor(cp.bind_pipeline(kernel.pipeline))
             x = cur["X"]
             for k, v in {"color": col, "normal": nrm, "depth": dep, "dst": tmp, "view": spy.int4(x0, self.pane_y, w, h),
                          "outline_color": spy.float4(*_rgb("vp.outline"), 0.85),
@@ -657,11 +671,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
         bodies = self.snapshot.bodies if self.snapshot is not None else None
         again = getattr(self.snapshot, "cuts", None)
-        try:
-            tree = cuts.tree_of(self.scene)
-        except (ValueError, KeyError):
-            return
-        if tree is None:
+        scene = self.scene
+        made_from = (sum(b.solver == "rigid" for b in scene.rigid_boxes), *[tuple(vars(b).values()) for b in scene.breakables])
+        tree = self.slow.get("pieces", made_from, lambda: cuts.tree_of(scene), now=self._picture)
+        if tree is None or len(tree.solids) != sum(b.solver == "rigid" for b in scene.breakables):  # (still the one before)
             return
         now = [] if again is None else cuts.from_array(again)
         outside, inside = _rgb("solver.rigid"), _rgb("text.dim")
@@ -765,14 +778,18 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             look = c.get("look")
             if look is not None and self._own_colours("character", name):  # its file's colours, solid parts only
                 tris = look.live(tris)
-                own = {"rgb": look.rgb, "tint": (*_rgb("active"), 0.25 if name == self.selected and c.get("source") != "pose" else 0.0)}  # posed: as it is
+                rgb = self.slow.get("skin:" + name, look.made_from(), lambda look=look: look.rgb, now=self._picture) if hasattr(look, "made_from") else look.rgb
+                if why := self.slow.failed.get("skin:" + name):  # drawn plain, and the skin page says why
+                    c["look_error"] = why
+                if rgb is not None and len(rgb) == len(pts):  # a skin's colours take seconds the first time: plain until then
+                    own = {"rgb": rgb, "tint": (*_rgb("active"), 0.25 if name == self.selected and c.get("source") != "pose" else 0.0)}  # posed: as it is
             hide = c.get("hide")
             if hide is not None and hide.marbled and self._own_colours("character", name):
                 own = {"rgb": hide.skin_rgb(own.get("rgb"), getattr(look, "skin_points", None) if own else None), "tint": (*_rgb("active"), 0.25 if name == self.selected and c.get("source") != "pose" else 0.0)}
             if m.get("rgb") is not None:  # skin weights being painted
                 own = {"rgb": m["rgb"]}
-            self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris)), thermal=("character:" + name, pts),
-                       **own, **self._film_material("clay"), base=self._colour(base, "character", name, selected=name == self.selected))
+            self._mesh(pts, nrm, tris, keep=("char:" + name, (pts, tris, own.get("rgb"))),
+                       thermal=("character:" + name, pts), **own, **self._film_material("clay"), base=self._colour(base, "character", name, selected=name == self.selected))
             if hide is not None and hide.stones is not None:
                 pts, tris, rgb = hide.tops(pts, c.get("hidden"))
                 if len(tris):
@@ -930,9 +947,9 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
             self._trace(self.parts_core, CORE_RGB, kind)
 
     def mpm_lives(self) -> list:
-        """[(LiveField, colour)] of each shown MPM body's surface (sand, snow, mud as bricks), packed once per frame."""
+        """[(LiveField, colour)] of each shown MPM body's surface (sand, snow, mud as bricks), packed with the frame (app/ready.py)."""
         from ...solvers.liquid import body_of
-        from ..field_store import LiveField, NoSurface, TooBig, pack
+        from ..ready import lives
 
         snap = self.snapshot
         surf = dict(getattr(snap, "mpm_surfaces", None) or {}) if snap is not None else {}
@@ -940,20 +957,11 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         surf.update(water)  # water traced the same way, in its own look (_mpm_look)
         if not surf:
             return []
-        kept = getattr(self, "_mpm_lives", {})
-        out, now = [], {}
-        for name, store in surf.items():
-            if name in self.undrawn or (name in water and body_of(name) in self.undrawn) or owner(name) in self.undrawn:
+        packed, out = lives(snap), []
+        for name in surf:
+            if name in self.undrawn or (name in water and body_of(name) in self.undrawn) or owner(name) in self.undrawn or name not in packed:
                 continue
-            live = kept.get(name)
-            if live is None or live.store is not store:
-                try:
-                    live = LiveField(name, None, store, pack(store), True)
-                except (NoSurface, TooBig):
-                    continue
-            now[name] = live
-            out.append((live, self._mpm_look(name)))
-        self._mpm_lives = now
+            out.append((packed[name], self._mpm_look(name)))
         return out
 
     def _mpm_look(self, name: str) -> tuple:
@@ -1053,7 +1061,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         lit = self._film is not None
         basis = (-view[2, :3], view[0, :3], view[1, :3])
         if O.refresh_copies(m, eye, basis, self.camera.fov if self.camera.ortho else 2.0 * np.arctan(1.0 / abs(proj[1, 1])), w / h, h, outside=0.1 if lit else 0.0,
-                            wait=getattr(self, "_picture", False)):
+                            wait=self._picture):
             self.update()  # (a better choice for this camera is on its way)
         display = _rgb("geo.display")
         c = self._colour(display, "geo", m.label)
@@ -1228,15 +1236,14 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if self.plain:
             return
         self.follow_handles()
+        k, sets = self._frame_scale, []
         for g in self.handles:
             if g.node in self.unseen:
                 continue
             for sh in g.shapes(self.camera, self.view_height()):
                 rgba = (*_rgb(sh.token), sh.alpha)
-                if len(sh.lines):
-                    self._thick(sh.lines, rgba, sh.width, depth=False)
-                if len(sh.dots):
-                    self._thick(np.repeat(sh.dots, 2, axis=0), rgba, sh.dot, depth=False)
+                sets += [(sh.lines, rgba, sh.width * k), (np.repeat(sh.dots, 2, axis=0), rgba, sh.dot * k)]
+        self.raster.line_sets(sets)
 
     def _draw_tank(self):
         if self.scene is None or self.scene.tank is None:
@@ -1258,7 +1265,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if self._mask is None or (self._mask[0].width, self._mask[0].height) != size:
             self._mask = make_targets(self.device, *size)
         enc, view = R.enc, R._viewport
-        mode, film, lives, state = self.shading, self._film, getattr(self, "_mpm_lives", {}), self._mesh_state
+        mode, film, state = self.shading, self._film, self._mesh_state
         R.end()
         R.begin(enc, *self._mask)
         R._viewport = view
@@ -1294,7 +1301,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
                 if R.draws == before:
                     bare |= alone
         finally:
-            self._alone, self.shading, self._film, self._mpm_lives, self._mesh_state = None, mode, film, lives, state
+            self._alone, self.shading, self._film, self._mesh_state = None, mode, film, state
             R.end()
             R.begin(enc, col, nrm, dep, load=True)
             R._viewport = view
@@ -1340,6 +1347,11 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         if self._film_pass is not None:
             self._film_pass.look = self.render_look()
         self.update()
+
+    def rendered_progress(self) -> tuple[int, int, tuple[int, int, str]] | None:
+        """How far Rendered's first picture is (RenderedView.progress), None when none is being made."""
+        r = self._rendered
+        return r.progress() if r is not None and self.shading == "rendered" else None
 
     def cancel_rendered(self) -> bool:
         """Esc while Rendered prepares its scene: back to Solid (the window's buttons follow); the job is dropped."""
@@ -1396,7 +1408,7 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         R = self.raster
         col, nrm, dep = self.targets
         R.end()
-        tex = self._rendered.encode(enc, self, width, height, sync=getattr(self, "_picture", False) and self.settle_pictures)
+        tex = self._rendered.encode(enc, self, width, height, sync=self._picture and self.settle_pictures)
         if tex is None:
             R.begin(enc, col, nrm, dep, load=True)
             return False
@@ -1478,13 +1490,24 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         finally:
             self._film = None
 
+    def _sky_light(self) -> tuple | None:
+        """What the look's sky shines with (FilmPass.sky_light): while a new sky's is worked out the one before, None without one."""
+        from .film import NO_SKY, sky_light_of
+
+        of = sky_light_of(self.render_look().world)
+        if of is None:
+            return NO_SKY
+        got = self.slow.get("sky", *of, now=self._picture)
+        return NO_SKY if got is None and "sky" in self.slow.failed else got
+
     def _paint_lit(self, enc, x0: int, w: int, h: int) -> None:
         """Lit (film.py), then the thin overlays drawn over the film frame."""
-        from .film import FilmPass
+        from .film import NO_SKY, FilmPass
 
         if self._film_pass is None:
             self._film_pass = FilmPass(self.raster)
         self._film_pass.look = self.render_look()
+        self._film_pass.sky_light = self._sky_light() or NO_SKY
         self._film_pass.render(enc, self, x0, w, h)
         self._camera_fx(enc, x0, w, h)
         R = self.raster

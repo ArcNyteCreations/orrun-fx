@@ -40,7 +40,7 @@ def w(app, tmp_path, monkeypatch):
 
 
 def settle(w):
-    wait_until(lambda: not w.busy, 90, pump=QApplication.processEvents)
+    wait_until(lambda: not (w.busy or w._windows_timer.isActive()), 90, pump=QApplication.processEvents)
     QApplication.processEvents()
 
 

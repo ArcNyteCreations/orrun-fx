@@ -9,6 +9,7 @@ same headless and in the app (where ``capture_view`` also grabs the artist's own
 
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any
 
 VISION_COMMANDS = ("scene_image", "contact_sheet", "compare_images", "graph_image", "capture_view", "dump_ui")
@@ -17,26 +18,42 @@ VISION_COMMANDS = ("scene_image", "contact_sheet", "compare_images", "graph_imag
 class VisionCommands:
     """Mixed into Engine. Reads only: no command here changes the scene or the undo history."""
 
+    body_hook = None  # set likewise: an import's body, as soon as it has its skeleton (points, triangles)
     frame_hook = None  # set by the app's worker so frames stepped by contact_sheet play in the viewport
 
     if TYPE_CHECKING:
         scene: Any
 
     def scene_image(self, view: str = "persp", width: int = 1024, path: str | None = None,
-                    labels: bool = True) -> dict:
+                    labels: bool = True, detail: int = 0, focus: str = "", frame: float | None = None,
+                    camera: str = "", paint: bool = False) -> dict:
         """Look at the scene now: a picture of the current frame (simulated state once built), with every object
         named next to it. view: persp, front, side or top. width: pixels on the long edge (at most 1568).
+        detail: cells across each field model, 96 to 768 (0: a quick 96, which rounds off bevels and hides thin
+        gaps; 400 shows them). focus: the name of a shown model to fill the picture with.
+        frame: field models as they are at that frame (default: now); simulated objects stay as they are.
+        camera: look through this camera (its node or name) in place of view and focus. paint: every model in its real colour,
+        paint layers included (baking them takes a while the first time); no picture here shows lights: render_final does.
         path: where to save the PNG (default: a temp file). Returns {image, width, height, caption, frame}."""
         from ..render import preview
+        from . import scene_objects as SO
+        from . import validate as V
+        from .commands import CommandError
 
+        if frame is not None and (isinstance(frame, bool) or not isinstance(frame, (int, float)) or not math.isfinite(frame)):
+            raise CommandError("frame is a number")
+        if detail:
+            try:
+                V.check_int(detail, "detail", 96, 768)
+            except ValueError as e:
+                raise CommandError(str(e)) from None
         if self.scene.object_names():  # a scene of only field models and brick objects has no simulation
             self._ensure_sim()
-        elif not (self.scene.bricks or (self.scene.graph or {}).get("display")):
-            from .commands import CommandError
-
+        elif not (self.scene.bricks or (self.scene.graph or {}).get("display") or SO.shown(self.scene.graph or {"nodes": {}})):
             raise CommandError("scene is empty: nothing to look at (add objects, or set_node_flag display on a "
                                "field node to see it)")
-        return preview.render_scene(self, view=view, width=width, path=path, labels=labels)
+        return preview.render_scene(self, view=view, width=width, path=path, labels=labels, detail=detail, focus=focus,
+                                    frame=frame, camera=camera, paint=paint)
 
     def contact_sheet(self, frames: int = 24, shots: int = 6, view: str = "persp", width: int = 1536,
                       path: str | None = None) -> dict:

@@ -37,6 +37,7 @@ Orrastra is an original work. It is built from published papers, public document
 
 ## Documents
 
+- [Field playbook](src/orrunfx/agent/playbook.md): how to use Unified Fields in any film scene, with an alcove built from first curve to damage
 - [Architecture](docs/ARCHITECTURE.md): layers, coupling framework, command and MCP API
 - [Roadmap](docs/ROADMAP.md): phases and the test shot that gates each one
 - [Phase 1 spec](docs/PHASE1_SPEC.md): the multi-solver coupling framework

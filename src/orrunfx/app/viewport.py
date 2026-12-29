@@ -791,9 +791,16 @@ class ViewportControls(ViewPanes):
         x, _y, w, _h = self.view_rect()
         return x, w
 
+    drew = False  # it has drawn a picture (the start picture goes then)
+    coming: dict[str, dict] = {}  # name -> a body an import has shaped so far (MainWindow._on_body_shaped)
+
     def characters(self) -> dict:
         snap = self.snapshot
         chars = snap.characters if snap is not None and getattr(snap, "characters", None) else {}
+        if self.coming:  # a body being imported: plain until its character is in the scene
+            if self.coming.keys() <= chars.keys():
+                self.coming = {}
+            chars = {**self.coming, **chars}
         live = getattr(self, "live_characters", None)  # the Pose tool's live skin replaces the cooked frame
         if live:
             chars = {**chars, **{n: {"look": c.get("look"), **chars.get(n, {}), "mesh": c["mesh"], "source": c["source"]}
@@ -2158,6 +2165,7 @@ class ViewportControls(ViewPanes):
         cast(Any, super()).leaveEvent(e)  # the Qt widget class this mixes into
 
     def painted(self) -> None:
+        self.drew = True
         if self.on_painted is not None:
             self.on_painted()
 

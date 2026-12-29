@@ -100,8 +100,8 @@ def _kernels() -> set[str]:
     return set(re.findall(r"^(?:def|class) (\w+)", stub, re.MULTILINE))
 
 
-# Sculpt, the FBX reader and the joint limits: tests/sculpt, tests/interchange/test_fbx.py, tests/anatomy/test_rig_limits.py
-OWN_TESTS = {"PoseLimits", "cone_fold", "SculptStroke", "sculpt_changed", "sculpt_correction", "sculpt_correction_stats", "sculpt_layer_distance", "fbx_scene",
+# Sculpt, the FBX reader, the joint limits and normals: tests/sculpt, tests/interchange/test_fbx.py, tests/anatomy/test_rig_limits.py, tests/core/test_native.py
+OWN_TESTS = {"vertex_normals", "PoseLimits", "cone_fold", "SculptStroke", "sculpt_changed", "sculpt_correction", "sculpt_correction_stats", "sculpt_layer_distance", "fbx_scene",
              "ring_modes", "ring_bubbles", "water_folding"}  # fmt: skip
 
 

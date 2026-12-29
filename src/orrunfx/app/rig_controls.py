@@ -418,6 +418,11 @@ class RigControls:
         if self.tweening and sel != self.name:  # another body was picked with the slider still held
             self.tweening = False
         if not (self.dragging or self.tweening):
+            if not self.w.limits_ready(obj["package"]):
+                self.positions = {}
+                if sel != self.name:  # Key, Reset and the rest must never reach the body posed before
+                    self.name, self.lim, self.q = None, None, None
+                return []
             try:
                 self.load(sel, obj)
             except Exception as e:  # noqa: BLE001 - a package without a rig: say so, draw nothing

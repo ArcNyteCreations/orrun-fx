@@ -112,6 +112,19 @@ def run(fn: Callable[[int, int], None], n: int, span: int | None = None) -> None
         raise first
 
 
+def each(a: np.ndarray, n: int) -> np.ndarray:
+    """``np.repeat(a, n, 0)``, which holds Python's lock from beginning to end: with several threads at it the app's window
+    waits for all of them. This copies without it."""
+    a = np.asarray(a)
+    return np.broadcast_to(a[:, None], (len(a), n, *a.shape[1:])).reshape(-1, *a.shape[1:])
+
+
+def distinct(a: np.ndarray) -> np.ndarray:
+    """``np.unique(a)`` of whole numbers, also without Python's lock (numpy keeps it for its hash table)."""
+    a = np.sort(a, axis=None)
+    return a[np.concatenate([[True], a[1:] != a[:-1]])] if len(a) else a
+
+
 def compress(a: np.ndarray, keep: np.ndarray, offsets: np.ndarray | None = None) -> np.ndarray:
     """``a[keep]`` for a boolean ``keep``, filled span by span. ``offsets`` (from ``keep_offsets``) can be
     shared by many arrays with the same ``keep``."""

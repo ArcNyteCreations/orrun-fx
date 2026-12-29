@@ -78,7 +78,25 @@ fn dot(a: &[f32], b: &[f32], r2: usize) -> [f64; 3] {
     s
 }
 
-fn solve(sys: &Sys<'_>, c: &[f32], x: &mut [f32], iters: usize) {
+/// The median of the texels' own weights, those without a sample left out (0 when none has one).
+fn median_of_used(diag: &[f64]) -> f32 {
+    let mut used: Vec<f32> = diag
+        .iter()
+        .map(|&d| d as f32)
+        .filter(|&d| d > 0.0)
+        .collect();
+    if used.is_empty() {
+        return 0.0;
+    }
+    let (half, odd) = (used.len() / 2, used.len() % 2 == 1);
+    let (below, &mut mid, _) = used.select_nth_unstable_by(half, f32::total_cmp);
+    if odd {
+        return mid;
+    }
+    (below.iter().copied().fold(f32::MIN, f32::max) + mid) / 2.0
+}
+
+fn solve(sys: &mut Sys<'_>, lam_rel: f64, c: &[f32], x: &mut [f32], iters: usize) {
     let m3 = x.len();
     let r2 = sys.r2;
     let n = c.len() / 3;
@@ -90,6 +108,8 @@ fn solve(sys: &Sys<'_>, c: &[f32], x: &mut [f32], iters: usize) {
             diag[sys.idx[s * 4 + k] as usize] += (wk * wk) as f64;
         }
     }
+    sys.lam = (lam_rel * median_of_used(&diag) as f64) as f32;
+    let sys = &*sys;
     let pre: Vec<f32> = diag
         .iter()
         .map(|&d| 1.0f32 / (d as f32 + sys.lam))
@@ -148,7 +168,7 @@ fn solve(sys: &Sys<'_>, c: &[f32], x: &mut [f32], iters: usize) {
 
 /// The tile bake's least squares (colour_quality._lsq): samples' 4 texel indices (n, 4) int32 and bilinear
 /// weights (n, 4) float32, their values (n, 3) float32, start texels x0 (m, 3) float32 (m a multiple of
-/// r*r, every sample's 4 texels in one r*r tile), `iters` CG steps, damping `lam`. Returns x (m, 3) float32.
+/// r*r, every sample's 4 texels in one r*r tile), `iters` CG steps, damping `lam_rel` times the median of A^T A's diagonal. Returns x (m, 3) float32.
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
 pub fn tile_lsq<'py>(
@@ -159,7 +179,7 @@ pub fn tile_lsq<'py>(
     x0: PyReadonlyArray2<'py, f32>,
     r2: usize,
     iters: usize,
-    lam: f32,
+    lam_rel: f64,
 ) -> PyResult<Bound<'py, PyArray2<f32>>> {
     guard("tile_lsq", || {
         let (ia, wa, ca, xa) = (idx.as_array(), w.as_array(), c.as_array(), x0.as_array());
@@ -184,9 +204,9 @@ pub fn tile_lsq<'py>(
                 "tile_lsq: m must be a multiple of r*r",
             ));
         }
-        if !(lam.is_finite() && lam >= 0.0) {
+        if !(lam_rel.is_finite() && lam_rel >= 0.0) {
             return Err(PyValueError::new_err(
-                "tile_lsq: lam must be finite and >= 0",
+                "tile_lsq: lam_rel must be finite and >= 0",
             ));
         }
         let slice = |e| PyValueError::new_err(format!("tile_lsq: {e} must be contiguous"));
@@ -199,8 +219,8 @@ pub fn tile_lsq<'py>(
         let mut x: Vec<f32> = Vec::new();
         x.try_reserve_exact(count(&[m, 3], "tile_lsq")?)
             .map_err(|_| PyValueError::new_err("tile_lsq: out of memory"))?;
-        x.extend(xa.iter().copied());
         let res = py.detach(|| -> Result<(), String> {
+            x.extend(xa.iter().copied());
             // group samples by tile (counting sort), checking every texel lies in the sample's tile
             let mut cnt = vec![0usize; tiles + 1];
             let mut tile = Vec::new();
@@ -232,15 +252,15 @@ pub fn tile_lsq<'py>(
                 fill[t as usize] += 1;
             }
             drop(tile);
-            let sys = Sys {
+            let mut sys = Sys {
                 idx: iv,
                 w: wv,
                 order,
                 start,
                 r2,
-                lam,
+                lam: 0.0,
             };
-            solve(&sys, cv, &mut x, iters);
+            solve(&mut sys, lam_rel, cv, &mut x, iters);
             Ok(())
         });
         res.map_err(PyValueError::new_err)?;

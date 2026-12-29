@@ -30,6 +30,8 @@ from PySide6.QtCore import QRect, Qt, QTimer
 from PySide6.QtGui import QImage, QPainter
 from PySide6.QtWidgets import QWidget
 
+from . import programs
+
 PACE_MS = 4  # while the last frame's GPU work is unfinished, the next frame waits this long and asks again
 BEHIND_S = 0.3  # a picture out of date for less than this is on its way, not late
 
@@ -194,6 +196,9 @@ class VkSurfaceWidget(QWidget):
     def device(self):
         if self._dev is None:
             self._api, self._dev = render_device()
+            made = programs.of(self._dev)
+            made.watch(self)
+            made.start_ahead()
         return self._dev
 
     def encode_frame(self, enc, width: int, height: int):  # pragma: no cover - subclasses
@@ -455,9 +460,10 @@ class VkSurfaceWidget(QWidget):
             try:
                 dev = self.device
                 enc = dev.create_command_encoder()
-                tex = self.encode_frame(enc, w, h)
-                if chrome and (w, h) == self.device_size():
-                    tex = self._compose_chrome(enc, tex)
+                with programs.of(dev).waiting():
+                    tex = self.encode_frame(enc, w, h)
+                    if chrome and (w, h) == self.device_size():
+                        tex = self._compose_chrome(enc, tex)
                 dev.submit_command_buffer(enc.finish())
                 dev.wait()
                 img = image_from_rgba(tex.to_numpy().reshape(h, w, 4))

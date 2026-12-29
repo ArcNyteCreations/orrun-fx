@@ -89,6 +89,11 @@ def unit_rows(a: np.ndarray, mask=None) -> np.ndarray:
     return a
 
 
+def vertex_normals(points, triangles) -> np.ndarray:
+    """(n, 3) float32 area-weighted unit normals at a triangle mesh's points; zeros where no triangle is."""
+    return core("vertex_normals").vertex_normals(_f64x3(points), np.ascontiguousarray(triangles, np.int64).reshape(-1, 3))
+
+
 # -- primitive checks -----------------------------------------------------------------------------
 def any_out_of_range(verts, n_points: int) -> bool:
     """True when any vertex refers to a point outside ``0..n_points``."""

@@ -23,6 +23,7 @@ from typing import Any
 
 import numpy as np
 
+from ..core import progress
 from .look_read import FileLook, Material, _Images, _orm, _scaled, _to_linear, _to_srgb, solid_of
 
 ROWS = 256  # picture rows worked on at a time
@@ -382,6 +383,7 @@ def _eye(m: Material, s: Settings, images: _Images) -> list[str]:
 def _finish(m: Material, s: Settings, images: _Images, bump: float, micro_bump: float,
             sure_up: bool, usual: bool) -> tuple[list[str], list[str]]:  # fmt: skip
     """One material in place: (what was used, notes)."""
+    progress.check()
     used, notes = [], []
     v = s.values
 
@@ -579,7 +581,8 @@ def finish(look: FileLook, source: str | Path, bump: float = 1.0, micro_bump: fl
     says = [] if sure_up else [green_up(m.normal) for m in look.materials if m.normal is not None]
     usual = says.count(False) <= says.count(True)  # for a map too plain to say: as the file's others
     got: dict[str, list[str]] = {}
-    for m in look.materials:
+    for i, m in enumerate(look.materials):
+        progress.step("Combining its pictures", i, len(look.materials))
         s = said.get(_key(m.name)) or said.get(_key(re.sub(r"[._]\d{3}$", "", m.name))) or Settings()
         creases, more = _creases(m, s, source.parent, lambda m, s, images: _finish(m, s, images, bump, micro_bump, sure_up, usual)) if s.wrinkle else (None, [])
         used, notes = _finish(m, s, images, bump, micro_bump, sure_up, usual)

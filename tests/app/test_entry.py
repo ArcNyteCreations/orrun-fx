@@ -82,6 +82,74 @@ def test_open_a_scene_file(tmp_path):
     w.close()
 
 
+def test_a_scene_an_agent_opens_is_drawn_and_saved_to_its_own_file(tmp_path):
+    """An agent's load_scene left the last scene's frames, and the new one undrawn until Play (Obelisk, 2026-12-28)."""
+    from concurrent.futures import Future
+
+    from PySide6.QtWidgets import QApplication
+
+    from orrunfx.app.main_window import MainWindow
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.new_scene(preset="dam_break", spacing=0.1)
+    paths = [tmp_path / "first.orrun", tmp_path / "second.orrun"]
+    for p in paths:
+        e.save_scene(str(p))
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    w.open_path(str(paths[0]))
+    wait_until(lambda: not (w.pending or w.busy) and 0 in w.frames, 120, pump=app.processEvents)
+    old = w.frames[0]
+    w.agentCommand.emit("load_scene", {"path": str(paths[1])}, Future())
+    wait_until(lambda: w.scene_path == str(paths[1]), 120, pump=app.processEvents, what="the window never followed the agent")
+    wait_until(lambda: not (w.pending or w.busy) and w.frames.get(0) is not None and w.frames[0] is not old, 120, pump=app.processEvents,
+               what="the opened scene was never drawn")
+    w.close()
+
+
+def test_a_cancelled_opening_leaves_the_name_of_the_scene_that_stays(tmp_path):
+    """Cancel while B opens: the window holds A again, and Ctrl+S must write A's file and not B's."""
+    from PySide6.QtWidgets import QApplication
+
+    from orrunfx.app.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    w.scene_path = a = str(tmp_path / "a.orrun")
+    bad = tmp_path / "b.orrun"
+    bad.write_text("not a scene")
+    w.open_path(str(bad))
+    assert w.scene_path == str(bad)
+    wait_until(lambda: not (w.pending or w.busy), 120, pump=app.processEvents)
+    assert w.scene_path == a and not w._opened_from
+    w.open_path(str(bad))  # and one opened before the first has failed
+    w.new_scene()
+    wait_until(lambda: not (w.pending or w.busy), 120, pump=app.processEvents)
+    assert w.scene_path is None and not w._opened_from
+    w.close()
+
+
+def test_an_agents_opening_does_not_name_the_scene_the_artist_opens_after_it(tmp_path):
+    """The artist opens B while an agent's opening of C runs: Ctrl+S must write B over B, and C over C when B can't be opened."""
+    from PySide6.QtWidgets import QApplication
+
+    from orrunfx.app.main_window import MainWindow
+
+    app = QApplication.instance() or QApplication([])
+    w = MainWindow()
+    good, bad, agents = (str(tmp_path / f"{n}.orrun") for n in ("good", "bad", "agents"))
+    w.engine.save_scene(good)
+    (tmp_path / "bad.orrun").write_text("not a scene")
+    for path, at_end in ((good, good), (bad, agents)):
+        w.open_path(path)
+        w._on_agent_opened(agents)
+        assert w.scene_path == path
+        wait_until(lambda: not (w.pending or w.busy), 120, pump=app.processEvents)
+        assert w.scene_path == at_end and not w._opened_from
+    w.close()
+
+
 def test_windowed_exe_without_streams_logs_to_a_file(tmp_path, monkeypatch):
     """A windowed orrunfx.exe has no stdout or stderr; libraries write to them while they start."""
     import sys

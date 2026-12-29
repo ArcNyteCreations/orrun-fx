@@ -24,6 +24,7 @@ into that output; no stack there means the process was idle and the time went el
 restarted the process, seconds each on a shared runner, until edits loaded the new scene into the running one).
 
 The sessions and bursts in `test_ui_monkey.py` (rapid undo/redo, 60 nodes, keys hammered while cooking) run on every merge to main and nightly, not on PRs (the PR tier, below); `test_monkey_coverage.py` runs on every PR. `ui-stress.yml` runs 24 fresh seeds of 300 actions on Windows and Linux nightly, three to a machine and one at a time.
+`ui-freezes.yml` runs the real window through what people do nightly and fails when it stopped answering for over a second, with what it was doing (packaging/freezes/README.md; on a PC with a graphics card run `fz.py` by hand: nothing there should pass a quarter of a second).
 
 Bugs it found when it was added: a property field for an object that a queued undo had removed, a stale selection after a node edit, fast repeated adds picking the same name, the viewport drawing a scene the worker was changing, and `create_object` changing the graph and then reporting failure when the solver was cut off from the Output.
 

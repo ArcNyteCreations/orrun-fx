@@ -144,7 +144,9 @@ class ScriptCommands:
     def api_docs(self, names: list[str]) -> dict:
         """Full Python stubs (signature, types, docstring, whether it changes the scene) for the named commands,
         to read before calling them in run_script. Unknown names come back with the closest real ones. The name
-        "make_things_appear" returns the guide to making things visible (shapes, meshes, display flag), first."""
+        "make_things_appear" returns the guide to making things visible (shapes, meshes, display flag), first;
+        "playbook" the one to read before modeling a set, a prop or a machine: six rules, the traps, and an alcove built
+        in six scripts from first curve to damage."""
         from ..agent import codemode
         from .commands import CommandError
 
