@@ -24,7 +24,7 @@ on:
         type: boolean
         default: false
       only:
-        description: "bench.py sections (comma list; fr7 = the FR7 hero and finger gates, not in the default list)"
+        description: "bench.py sections (comma list; fr7 = the FR7 hero gate, not in the default list)"
         default: "flip,film,speed,compile,qt,host,app,ntc"
       device_loss:
         description: "Also hang a shader past the Windows GPU timeout (driver reset; owner-approved one-offs only)"
@@ -66,7 +66,7 @@ concurrency:
 
 env:
   RUNNER_LABEL: runpod-${{ github.run_id }}-${{ github.run_attempt }}
-  # only=fr7: the FR7 gate alone on Obelisk, Cycles + Mitsuba references, ~1 h. Its weekly run is off (owner Dec 20)
+  # only=fr7: the FR7 gate alone on Obelisk, Cycles references, ~1 h. Its weekly run is off (owner Dec 20)
   FR7: ${{ contains(inputs.only, 'fr7') }}
   APP: ${{ inputs.app == true }}  # cmd runs: the whole app installed too
 
@@ -215,8 +215,8 @@ jobs:
           "$VPY" -m pip install -q -e "experimental/orrun-render[dev]" flip-evaluator pillow  # pillow: the ntc gate reads PNG maps
           if [ "$RUNNER_OS" = "Windows" ]; then "$VPY" -m pip install -q "PySide6-Essentials>=6.8" "pyinstaller>=6.10"; fi
           if [ "$APP" = "true" ]; then "$VPY" -m pip install -q -e .; fi  # real-app scripts
-          # FR7: Cycles (bpy, needs Python 3.13) and Mitsuba 3 references; the U1 prop import reads textures with Qt
-          if [ "$FR7" = "true" ]; then "$VPY" -m pip install -q bpy mitsuba "PySide6-Essentials>=6.8"; fi
+          # FR7: Cycles (bpy, needs Python 3.13) references; the U1 prop import reads textures with Qt
+          if [ "$FR7" = "true" ]; then "$VPY" -m pip install -q bpy "PySide6-Essentials>=6.8"; fi
           # FR7: the film denoiser (OIDN)
           if [ "$FR7" = "true" ]; then
             PYTHONPATH="$PWD/src" "$VPY" -m orrunfx.components.cli install --missing oidn || echo "oidn install failed (raw shots)"
@@ -249,7 +249,7 @@ jobs:
         run: '"$VPY" "$CMD"'
       - name: Measure (FLIP, samples/s, compile, Qt, host overhead, app checks)
         if: ${{ inputs.cmd == '' }}
-        timeout-minutes: ${{ env.FR7 == 'true' && 135 || 120 }}  # FR7: parts run under their own budgets (fr7.BUDGET_S, ~115 min in all)
+        timeout-minutes: ${{ env.FR7 == 'true' && 90 || 120 }}  # FR7: parts run under their own budgets (fr7.BUDGET_S, 70 min in all)
         working-directory: experimental/orrun-render/tools/slang
         env:
           ONLY: ${{ inputs.only || 'flip,film,speed,compile,qt,host,app,ntc' }}  # typed values reach scripts as env only
@@ -257,7 +257,7 @@ jobs:
           # (512 B by default); whichever loads second fails ("cannot allocate memory in static TLS block" or
           # "Failed to create Vulkan instance"). Ignored on Windows.
           GLIBC_TUNABLES: glibc.rtld.optional_static_tls=16384
-          # FR7's Cycles and Mitsuba references, rendered once and read back while their scene, settings, renderer
+          # FR7's Cycles references, rendered once and read back while their scene, settings, renderer
           # version and adapter code stay the same (orrunrender.bench.ref_cache; one 4090, owner 2026-12-17)
           ORRUN_REF_CACHE: ${{ runner.tool_cache }}/orrun-fr7-refs
         run: |
@@ -297,7 +297,7 @@ jobs:
       - name: FR1 + FR6 film + neural texture gates (Vulkan)
         if: ${{ (!inputs.only || inputs.nightly) && inputs.cmd == '' }}
         run: '"$VPY" experimental/orrun-render/tools/slang/gate.py "$GITHUB_WORKSPACE/slang-out/report.json"'
-      - name: FR7 hero + finger gates (orrunrender.bench.fr7)
+      - name: FR7 hero gate (orrunrender.bench.fr7)
         if: ${{ env.FR7 == 'true' && inputs.cmd == '' }}
         run: '"$VPY" experimental/orrun-render/tools/slang/gate.py "$GITHUB_WORKSPACE/slang-out/report.json"'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -353,8 +353,7 @@ jobs:
           F=slang-out/fr7
           [ -d "$F" ] || { echo "no FR7 output"; exit 0; }
           mkdir -p stills
-          for f in "$F"/finger_skin/*-orrun.png "$F"/finger_skin/*-mitsuba.png "$F"/finger_hair/orrun.png "$F"/finger_hair/cycles.png \
-                   "$F"/hero/*/*-orrun.png "$F"/hero/*/*-cycles.png; do
+          for f in "$F"/hero/*/*-orrun.png "$F"/hero/*/*-cycles.png; do
             [ -e "$f" ] && cp "$f" "stills/fr7-$RUN-$(echo "${f#$F/}" | tr '/' '_')"
           done
           python -m pip install -q pillow numpy
@@ -367,7 +366,7 @@ jobs:
           gh release upload look-tests -R "$REPO" --clobber stills/*
           args=$(cd stills && for f in *.png; do [ -e "$f" ] && printf -- '--asset %s ' "$f"; done; true)
           python -m orrunfx.cloud.look_judge post --repo "$REPO" --name fr7 --sha "${{ github.sha }}" --run "$RUN" \
-            --note "Orrastra Render (orrun) beside its reference of the same shot (cycles / mitsuba): skin, vellus hair, props. The numbers are in the run's report; the owner's blind A/B page is the release asset fr7-$RUN-blind-ab.html" $args
+            --note "Orrastra Render (orrun) beside its reference of the same shot (cycles): props. The numbers are in the run's report; the owner's blind A/B page is the release asset fr7-$RUN-blind-ab.html" $args
 
   cleanup:
     needs: [start, measure]

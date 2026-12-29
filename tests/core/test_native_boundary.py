@@ -36,6 +36,14 @@ def test_no_vec_macro_sized_by_a_caller_in_the_kernels_entry_points():
 HOSTILE = r"""
 import numpy as np, orrunfx_core as c
 owner = np.zeros(4, np.int64)
+
+
+def _splat(w=4, h=4, **other):
+    two = np.ones(2)
+    a = dict(xy=np.ones((2, 2)), z=two, size=two, reach=np.ones(2, np.int64), lean=np.zeros((2, 2)), squash=two, cell=two, shade=np.ones((2, 3)))
+    return c.splat_cells(*(a | other).values(), w, h)
+
+
 calls = {
     "segment_first huge n_out": lambda: c.segment_first(owner, 2**62),
     "segment_reduce n_out*k overflows": lambda: c.segment_reduce(np.zeros((4, 8)), owner, 2**62, "sum"),
@@ -108,6 +116,11 @@ calls = {
     "ground_heights square": lambda: c.ground_heights(*[np.zeros((2, 3), np.float32)] * 2, 0.0, np.zeros(2), np.zeros(2), 0),
     "phasor_sums lengths": lambda: c.phasor_sums(np.zeros(2), np.zeros(1), np.zeros(2), np.zeros(2), 1.0, 1.0, 0),
     "phasor_sums radius": lambda: c.phasor_sums(*(np.zeros(2) for _ in range(4)), 1.0, 0.0, 0),
+    "splat_cells rows": lambda: _splat(z=np.ones(3)),
+    "splat_cells columns": lambda: _splat(xy=np.zeros((2, 3))),
+    "splat_cells reach": lambda: _splat(reach=np.array([1, 1 << 40], np.int64)),
+    "splat_cells no picture": lambda: _splat(w=0),
+    "splat_cells picture too large": lambda: _splat(w=1 << 40, h=1 << 40),
     "feather_beside shapes": lambda: c.feather_beside(*[np.zeros((2, 4, 3))] * 3, np.zeros((2, 5, 3)), np.zeros((2, 2, 4)),
                                                       np.ones(2), np.ones(2), np.array([0], np.int64), np.zeros((1, 3))),
     "feather_beside sheet number": lambda: c.feather_beside(*[np.zeros((2, 4, 3))] * 4, np.zeros((2, 2, 4)), np.ones(2),
@@ -143,7 +156,7 @@ def test_hostile_sizes_raise_value_error_not_panic_or_abort():
     r = subprocess.run([sys.executable, "-c", HOSTILE], capture_output=True, text=True, timeout=120, check=False)
     assert r.returncode == 0, f"the core aborted or panicked (rc {r.returncode}):\n{r.stdout}\n{r.stderr[-2000:]}"
     lines = r.stdout.strip().splitlines()
-    assert len(lines) == 52, r.stdout
+    assert len(lines) == 57, r.stdout
     for line in lines:
         assert line.endswith("-> ValueError"), line
 

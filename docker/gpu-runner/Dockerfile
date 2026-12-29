@@ -29,9 +29,11 @@ RUN apt-get -o Acquire::Retries=5 update -qq && apt-get -o Acquire::Retries=5 in
       libglib2.0-0t64 libxcb-cursor0 libxi6 libxrender1 libxxf86vm1 libxfixes3 libsm6 libice6 libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
-# GitHub Actions runner (latest at build time; the images are rebuilt weekly to stay current).
+# GitHub Actions runner (latest at build time; the images are rebuilt weekly to stay current). The version comes from
+# where the "latest" page leads: api.github.com refuses nameless requests from busy addresses (403, rate limit).
 WORKDIR /actions-runner
-RUN ver=$(curl -fsSL --retry 5 https://api.github.com/repos/actions/runner/releases/latest | jq -r .tag_name | sed 's/^v//') \
+RUN ver=$(curl -fsSLI --retry 5 -o /dev/null -w '%{url_effective}' https://github.com/actions/runner/releases/latest | sed -n 's|.*/tag/v||p') \
+    && { [ -n "$ver" ] || { echo "no version in the latest runner release's address" >&2; exit 1; }; } \
     && curl -fsSL --retry 5 "https://github.com/actions/runner/releases/download/v${ver}/actions-runner-linux-x64-${ver}.tar.gz" | tar xz \
     && ./bin/installdependencies.sh >/dev/null \
     && rm -rf /var/lib/apt/lists/*

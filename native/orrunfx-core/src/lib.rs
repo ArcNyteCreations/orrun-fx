@@ -46,6 +46,7 @@ mod simplify;
 mod skin;
 mod solidmesh;
 mod sound;
+mod splat;
 mod tiles;
 mod warp;
 
@@ -491,6 +492,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sound::ring_modes, m)?)?;
     m.add_function(wrap_pyfunction!(sound::ring_bubbles, m)?)?;
     m.add_function(wrap_pyfunction!(sound::water_folding, m)?)?;
+    m.add_function(wrap_pyfunction!(splat::splat_cells, m)?)?;
     m.add_class::<rig::PoseLimits>()?;
     m.add_class::<cache::CacheWriter>()?;
     m.add_class::<cache::CacheReader>()?;

@@ -14,6 +14,8 @@ from __future__ import annotations
 import copy
 import math
 import time
+import weakref
+from collections import OrderedDict
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, cast
 
@@ -2170,6 +2172,28 @@ class ViewportControls(ViewPanes):
             self.on_painted()
 
 
+class FieldPictures:
+    """The software view's drawn fields: (left, top, picture) by all that decides the look, the last used kept."""
+
+    MOST = 128 << 20  # bytes of pictures
+
+    def __init__(self):
+        self.made: OrderedDict = OrderedDict()
+
+    def get(self, key):
+        got = self.made.get(key)
+        if got is None or any(ref() is None for ref in got[1]):  # (another shape may have a gone one's id)
+            return None
+        self.made.move_to_end(key)
+        return got[0]
+
+    def keep(self, key, made: tuple, stores: list) -> None:
+        """``stores``: the shapes the key names by id."""
+        self.made[key] = (made, [weakref.ref(s) for s in stores])
+        while len(self.made) > 1 and sum(m[2].sizeInBytes() for m, _ in self.made.values() if m[2] is not None) > self.MOST:
+            self.made.popitem(last=False)
+
+
 class Viewport(ViewportControls, QWidget):
     fallback = ""  # why the renderer's own view isn't here instead ("": this one was asked for)
 
@@ -2183,6 +2207,7 @@ class Viewport(ViewportControls, QWidget):
         self.selected: str | None = None
         self._init_controls()
         self._drag = None
+        self._field_pictures = FieldPictures()
 
     # -- data -----------------------------------------------------------------------
     def set_scene(self, scene) -> None:
@@ -2264,9 +2289,8 @@ class Viewport(ViewportControls, QWidget):
 
     def _draw_field(self, p, w, h, live, colour: QColor) -> None:
         """A field in the software view: the surface cells of its bricks (U2's surface view) splatted into a closed,
-        shaded surface (soft_field.py). The GPU view traces the same bricks; neither meshes the field."""
-        from ..unified.views import surface
-        from . import soft_field as SF
+        shaded surface (soft_field.py). The GPU view traces the same bricks; neither meshes the field. Its picture is
+        kept until its shape, its look or the camera changes."""
         from .field_store import CORE_RGB, shown_parts
 
         rgb = (colour.redF(), colour.greenF(), colour.blueF())
@@ -2275,7 +2299,27 @@ class Viewport(ViewportControls, QWidget):
             solids = shown_parts(live, self.parts_look)
             if self.parts_core is not None and self.parts_core.node == live.node:
                 solids.append((self.parts_core, CORE_RGB, [np.eye(4)]))
-        shown = [(one.field.cached(("soft_view", id(one.store)), lambda one=one: surface(one.store)), c, at) for one, c, at in solids]
+        if w < 1 or h < 1:
+            return
+        cam = self.camera
+        key = (w, h, cam.ortho, cam.fov, cam.eye().tobytes(), np.stack(cam.basis()).tobytes(), colour.alphaF(),
+               self.shading, self.solid_light, self.matcap, tuple((id(one.store), tuple(c), np.stack(at).tobytes()) for one, c, at in solids))
+        made = self._field_pictures.get(key)
+        if made is None:
+            made = self._field_picture(w, h, solids, colour.alphaF())
+            self._field_pictures.keep(key, made, [one.store for one, _, _ in solids])
+        if made[2] is not None:
+            p.drawImage(*made)
+
+    def _field_picture(self, w, h, solids, alpha: float) -> tuple:
+        """(left, top, picture) of ``solids`` (LiveField, colour, places) in this view, no larger than what they cover."""
+        from . import soft_field as SF
+
+        # about how wide the cells may be (a brick has some 64 of the surface's), then the cells of a level that fine
+        wide = SF.even_width([(64 * one.field.cached(("soft_bricks", id(one.store)), lambda one=one: SF.crossed(one.store)) * len(at),
+                               one.store.cell) for one, _, at in solids if one.store.levels])
+        shown = [(one.field.cached(("soft_view", id(one.store), lv), lambda one=one, lv=lv: SF.cells(one.store, lv)), c, at)
+                 for one, c, at in solids if one.store.levels for lv in [SF.level_for(one.store, wide)]]
         shown = [(s, c, at) for s, c, at in shown if len(s.P)]
         width = SF.even_width([(len(s.P) * len(at), s.cell) for s, _, at in shown])
         P, N, cell, tint = [], [], [], []
@@ -2286,15 +2330,20 @@ class Viewport(ViewportControls, QWidget):
                 N.append(s.N[some].astype(float) @ M[:3, :3].T)
                 cell.append(np.full(len(some), wide))
                 tint.append(np.tile(np.asarray(c, float), (len(some), 1)))
-        if not P or w < 1 or h < 1:
-            return
+        if not P:
+            return 0, 0, None
         P, N, cell, tint = (np.concatenate(v) for v in (P, N, cell, tint))
         lit = 0.35 + 0.65 * np.clip(self.solid_shade(N, 0.35, 1.0), 0.0, 1.0)
         lit, on = SF.splat(self.camera, P, N, lit[:, None] * tint, cell, w, h)
-        rgba = np.zeros((h, w, 4), np.uint8)
-        rgba[..., :3] = np.round(lit * 255)
-        rgba[..., 3] = np.where(on, round(colour.alphaF() * 255), 0)
-        p.drawImage(0, 0, QImage(rgba.data, w, h, 4 * w, QImage.Format.Format_RGBA8888))
+        ys, xs = np.flatnonzero(on.any(1)), np.flatnonzero(on.any(0))
+        if not len(ys):
+            return 0, 0, None
+        x0, y0 = int(xs[0]), int(ys[0])
+        part = np.s_[y0:ys[-1] + 1, x0:xs[-1] + 1]
+        rgba = np.zeros((*on[part].shape, 4), np.uint8)
+        rgba[..., :3] = np.round(lit[part] * 255)
+        rgba[..., 3] = np.where(on[part], round(alpha * 255), 0)
+        return x0, y0, QImage(rgba.data, rgba.shape[1], rgba.shape[0], 4 * rgba.shape[1], QImage.Format.Format_RGBA8888).copy()
 
     def _draw_overlay(self, p, w, h) -> None:
         from . import geo_overlay as O

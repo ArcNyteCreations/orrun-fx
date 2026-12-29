@@ -13,7 +13,7 @@ Rust brick core, Slang/Vulkan renderer "Orrun Render" (`experimental/orrun-rende
 Blender is used only for compositing.
 
 Bars the owner judges by:
-- A photoreal human finger close-up with vellus hair (no owner finger photos; use `orrun-fx/characters/reference-photos.md` in the shared folder).
+- People that look real. (The finger close-up was dropped as a test: owner, Dec 29.)
 - A next-gen modeller; the best renderer, beyond parity.
 - Future-proof for a huge "living town" scene (~10B elements) with crash safety (autosave, crash isolation, out-of-core).
 - Bold over familiar; cutting-edge tech (neural shading, Slang/Vulkan) when evidence supports it. Mojo: keep in mind, not now.
@@ -35,7 +35,7 @@ Bars the owner judges by:
 ## 3. Owner rules
 
 Process
-- **The owner runs no tests by hand, ever.** All gates are automated (4090 CI/nightly, or judge rounds for look checks). Only exception: owner's blind A/B for the finger gate (FR7).
+- **The owner runs no tests by hand, ever.** All gates are automated (4090 CI/nightly, or judge rounds for look checks).
 - **Fast iteration; plan in agent hours/days, never human weeks.** Judge options on merit, not effort.
 - **Don't reinvent the wheel**: before any physics/look feature, research the best published models/data/code up front, brief the owner on the pick, then build. Take the math and validation data, reimplement on our stack.
 - **Every phase starts with a short PLAN file in `docs/plans/`** (goal, scope, out-of-scope, acceptance checks) before code, and ends with a separate verify step (fresh subagent review against the plan), reported in the PR.

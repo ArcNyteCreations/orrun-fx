@@ -14,8 +14,8 @@ branch with a track's title before starting the same work (one writer per area).
 - **Splats are import/export only.** No splat viewport, fallback, storage, LOD or look work. **Hair = strands.**
 - Priority: **1 renderer, 2 node networks, 3 hands-on modelling and rigging, 4 characters on bricks**;
   alongside: unified field U1-U3 and the 0.1.0-rc.1 pre-release.
-- **rc.1 includes the renderer and the field, all the way to the finger gate** (owner, Dec 14, 10:20 AM): U1 + U2
-  in the app, Orrun Render FR3-FR9 promoted into the app, characters on bricks C1-C6, FR7 hero and finger gates
+- **rc.1 includes the renderer and the field** (owner, Dec 14, 10:20 AM; the finger gate was dropped Dec 29): U1 + U2
+  in the app, Orrun Render FR3-FR9 promoted into the app, characters on bricks C1-C5
   before the tag. See PRE_RELEASE.md 2.7.
 - Check new work against "Held and dropped" below before starting a thread.
 
@@ -41,7 +41,7 @@ branch with a track's title before starting the same work (one writer per area).
   reference (PR 348), FR1 GPU field hits (PR 351), FR2 tile materials (PR 355), **FR3** U1 reader + edge data
   (active), FR4 brick-glued caches + denoiser + motion vectors, FR5 viewport from bricks (no splat fallback),
   FR6 film mode (biophysical skin channels, hit-time detail displacement, SSS, volumes, EXR), FR8 strand hair,
-  FR9 posed bodies via shell maps, FR7 = hero gate + finger macro gate (last).
+  FR9 posed bodies via shell maps, FR7 = hero gate (by hand).
 - Benches: `renderer-bench` label on a PR runs on the 4090 (or a pod). Phase PRs auto-merge on green.
 - Dropped: S2b and every splat-only feature, splat hair. Queued with the owner's go only: Open4DGS importer
   (import only, check MIT vs AGPL parts), `UsdVol.ParticleField` splat import/export. No NVIDIA ovrtx.
@@ -71,7 +71,7 @@ branch with a track's title before starting the same work (one writer per area).
 
 ### Characters on bricks (priority 4) - plan https://claude.ai/artifact/2HPx6Gji7bPRBf5MeNPWx4
 - C0 PR 307 merged -> C1 stores + skin channels (melanin stored, Lab derived; BC6H tiles, dE < 0.5) -> C2 detail
-  recipe + baked finger -> C3 shell posing (FR9) -> C4 strand hair (FR8) -> C5 live blood -> C6 finger gate (FR7).
+  recipe + baked finger -> C3 shell posing (FR9) -> C4 strand hair (FR8) -> C5 live blood.
 - Code today: `src/orrunfx/character/core`, `docs/characters/`. Splat S3/S4 and Poly
   P2-P4 are dropped; characters ship mesh output in rc.1, then move to bricks.
 

@@ -137,6 +137,7 @@ cd native/orrunfx-core && cargo +nightly-2026-12-13 fuzz run cache_scan fuzz/see
 | `tiff_lzw` (a 128 px tile of heights) | `terrain.geotiff` (survey files) | 0.2 ms |
 | `Erosion` (1M cells, 5 steps) | `terrain.erosion`, `heightmap`, `metrics` (rivers cut, carry and lay down; slopes slide; lakes fill) | 1012 ms |
 | `PoseLimits` (a centaur's 2,000 poses; one pose) | `character.core.rig.limits` (ligaments, muscles at full stretch, bone on bone) | 5.6 vs 24 ms before; 0.008 vs 0.13 ms |
+| `splat_cells` (60k cells, 1280 x 720) | `soft_field.splat` (shapes in the view without a graphics card) | 0.36 vs 9.4 s |
 | `cone_fold` (200k points, a centaur's 2,230 cones) | `character.core.rig.field_eval` (a creature's skin grown from its bones) | 303 vs 1144 ms before |
 | `ring_modes` (64 modes, 4 s, 300 strikes and a drive) | `audio.modal.synth` (struck and scraped things) | 34 vs 39 ms before |
 | `ring_bubbles` (60k bubbles, 4 s) | `audio.modal.bubbles` (water) | 139 vs 342 ms before |

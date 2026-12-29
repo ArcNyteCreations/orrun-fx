@@ -410,6 +410,29 @@ def _phasor_sums():
     return [*phasor.phasor(x, y, wx, wy, 24.0, 7, 7001), *phasor.phasor(x.reshape(-1, 2), y.reshape(-1, 2), 1.0, 0.0, 8.0, 7)]
 
 
+def _splat_cells():
+    from orrunfx.app import soft_field
+
+    class Eye:
+        """Looks along +y from 3 m away."""
+
+        fov = 0.9
+
+        def basis(self):
+            return np.eye(3)[1], np.eye(3)[0], np.eye(3)[2]
+
+        def project(self, p, w, h):
+            z, s = p[:, 1] + 3.0, 0.5 * h / np.tan(0.45)
+            return np.stack([w / 2 + p[:, 0] / z * s, h / 2 - p[:, 2] / z * s], 1), z
+
+    N = P64 / np.linalg.norm(P64, axis=1)[:, None]
+    cell = np.where(OWNER < 3, 0.1, 0.25)
+    cell[:5] = 2.0  # wider than the widest drawn
+    out = [soft_field.splat(Eye(), N * (1.0 + 0.01 * OWNER[:, None]), N, VALS, cell, 90, 70),
+           soft_field.splat(Eye(), P64, N, VALS[:, 0], 0.05, 90, 70)]
+    return [a for pair in out for a in pair]
+
+
 def _feather_beside():
     from orrunfx.hair import feather_layers as FL
 
@@ -487,6 +510,7 @@ CALLS = {
     "winding_inside": lambda t: _winding_inside(),
     "voxel_fill": lambda t: _voxel_fill(),
     "rock_waves": lambda t: _rock_waves(),
+    "splat_cells": lambda t: _splat_cells(),
     "feather_beside": lambda t: _feather_beside(),
     "ground_heights": lambda t: _ground_heights(),
     "phasor_sums": lambda t: _phasor_sums(),
