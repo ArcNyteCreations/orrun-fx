@@ -175,7 +175,8 @@ def describe_scene() -> dict:
 
 def save_scene(path: str) -> dict:
     """
-    Save the scene as JSON. The write is atomic: a crash mid-save keeps the old file.
+    Save the scene as JSON. The write is atomic: a crash mid-save keeps the old file. The first save over a scene
+    of an earlier build keeps that file beside it, named by its format (scene.orrun67).
 
     [group: scene; reads only]
     """

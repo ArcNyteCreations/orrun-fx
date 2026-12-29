@@ -28,7 +28,7 @@ from typing import Any
 KEY = "net"
 IN, OUT = "__in__", "__out__"  # the two rails inside a subnet (view only, never in the graph)
 MAX_DEPTH = 32
-_ID = re.compile(r"[A-Za-z_][A-Za-z0-9_.\-]{0,63}")
+_ID = re.compile(r"(?:[^:]{1,64}:)*[A-Za-z_][A-Za-z0-9_.\-]{0,63}")  # one of a referenced scene is "<reference>:<id>" (scene/compose.py)
 
 
 class NetError(ValueError):

@@ -17,12 +17,13 @@ from pathlib import Path
 
 import numpy as np
 
+from ..scene import fileformat, upgrade
 from ..scene.scene import Garment, Scene, atomic_write_text, garment_from_dict
 
 FORMAT = "orrunfx outfit"
 VERSION = 1
 SUFFIX = ".outfit.json"
-OWN = ("format", "version", "outfit", "garments", "edited", "removed", "settings", "body")
+OWN = ("format", "version", "scene_format", "outfit", "garments", "edited", "removed", "settings", "body")
 SET = ("resolution", "sew_time", "shrink_weft", "shrink_warp", "tear", "interfacing")  # kept where they were changed by hand
 SAME = 0.004  # [m] bodies whose measures differ less are the same size
 MEASURES = ("height", "chest", "waist", "hips")
@@ -63,7 +64,7 @@ def outfit_data(scene: Scene, r: dict) -> dict:
                 for n, g in as_data.items() if n in fresh}
     gone = [n for n in drafted["pieces"] if n not in drafted["joined"] and n not in scene.object_names()]  # taken away by hand
     spec = {k: v for k, v in r["spec"].items() if k not in ("character", "name")}
-    return {"format": FORMAT, "version": VERSION, "outfit": spec, "body": {k: spec["body"][k] for k in MEASURES},
+    return {"format": FORMAT, "version": VERSION, "scene_format": fileformat.FORMAT_VERSION, "outfit": spec, "body": {k: spec["body"][k] for k in MEASURES},
             "garments": {n.removeprefix(f"{r['name']}_"): g for n, g in as_data.items()},
             "edited": sorted(n.removeprefix(f"{r['name']}_") for n in edited),
             "settings": {n: d for n, d in settings.items() if d},
@@ -96,7 +97,12 @@ def read(path: Path) -> dict:
         raise ValueError(f"{path.name} was saved by a newer Orrastra; update to open it")
     if not isinstance(d.get("garments", {}), dict) or not isinstance(d.get("edited", []), list) or not isinstance(d.get("removed", []), list) or not isinstance(d.get("settings", {}), dict):
         raise ValueError(f"{path.name} is damaged: its garments cannot be read")
-    return d
+    try:  # its garments are a part of a scene, saved by some build
+        was = fileformat.check_piece(d.get("scene_format", upgrade.OLDEST))
+    except ValueError as e:
+        raise ValueError(f"{path.name}: {e}") from None
+    worn = upgrade.run({"garments": list(d.get("garments", {}).values())}, was, fileformat.FORMAT_VERSION)["garments"]
+    return {**d, "garments": dict(zip(d.get("garments", {}), worn, strict=True)), "scene_format": fileformat.FORMAT_VERSION}
 
 
 def _dress_like(g: Garment, saved: Garment) -> None:

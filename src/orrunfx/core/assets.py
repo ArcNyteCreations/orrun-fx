@@ -27,6 +27,8 @@ from pathlib import Path
 from typing import Any
 
 from ..folders import app_dir
+from ..scene import fileformat as SF
+from ..scene import upgrade as UP
 from . import nodegraph as G
 
 PREFIX = "asset."
@@ -341,7 +343,7 @@ def save_file(defn: dict, path: Path | None = None) -> Path:
     check(defn)
     path = Path(path) if path is not None else library_dir() / file_name(defn)
     path.parent.mkdir(parents=True, exist_ok=True)
-    atomic_write_text(path, json.dumps(defn, indent=1, ensure_ascii=False, allow_nan=False))
+    atomic_write_text(path, json.dumps({**defn, "scene_format": SF.FORMAT_VERSION}, indent=1, ensure_ascii=False, allow_nan=False))
     return path
 
 
@@ -355,6 +357,13 @@ def load_file(path: Path) -> dict:
         raise AssetError(f"could not read {path}: {e.strerror or e}") from None
     except (ValueError, RecursionError) as e:
         raise AssetError(f"{path.name} is not an asset file: {str(e)[:200]}") from None
+    if isinstance(data, dict):  # its nodes are a part of a scene, saved by some build
+        was = data.pop("scene_format", UP.OLDEST)
+        try:
+            shown = {(t, v): set(nt.params) for t, vs in G.NODE_VERSIONS.items() if is_asset(t) for v, nt in vs.items()}
+            data = UP.piece("asset", data, SF.check_piece(was), SF.FORMAT_VERSION, shown)
+        except ValueError as e:
+            raise AssetError(f"{path.name}: {e}") from None
     return check(data)
 
 

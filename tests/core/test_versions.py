@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Scene format versions (docs/SCENE_FORMAT.md): a file says which version wrote it, and only this build's are opened.
+"""Scene format versions (docs/SCENE_FORMAT.md): a file says which version wrote it (scenes of earlier
+formats: tests/scene/test_saved_scenes.py).
 Versions of the nodes a person makes (assets): one keeps the behaviour it was made with until it is upgraded."""
 
 import json
@@ -10,6 +11,7 @@ from orrunfx.core import nodegraph as G
 from orrunfx.core.commands import COMMANDS, CommandError, Engine
 from orrunfx.core.params import ParamSpec
 from orrunfx.scene import fileformat as F
+from orrunfx.scene import upgrade as U
 
 
 # -- the scene file format ---------------------------------------------------------------------------
@@ -29,7 +31,7 @@ def test_files_of_other_builds_and_foreign_ones_are_refused_clearly(tmp_path):
     (tmp_path / "n.orrun").write_text(json.dumps(newer))
     with pytest.raises(CommandError, match="Update Orrastra"):
         e.load_scene(str(tmp_path / "n.orrun"))
-    (tmp_path / "o.orrun").write_text(json.dumps({"format": {"name": "orrun-scene", "version": F.FORMAT_VERSION - 1}}))
+    (tmp_path / "o.orrun").write_text(json.dumps({"format": {"name": "orrun-scene", "version": U.OLDEST - 1}}))
     with pytest.raises(CommandError, match="earlier build"):
         e.load_scene(str(tmp_path / "o.orrun"))
     (tmp_path / "x.orrun").write_text(json.dumps({"format": {"name": "something-else", "version": 1}}))

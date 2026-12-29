@@ -744,6 +744,7 @@ def _bake_cook(run: G._Run, k: str, value_of) -> dict:
 
 def write_frame(folder: str, bake_id: str, frame: int, out: dict) -> int:
     """One baked frame: the geometry in the node cache format, the objects as JSON. Returns bytes written."""
+    from ..scene import fileformat
     from ..scene.scene import _plain, atomic_write_text
     from .nodecache import write_file
 
@@ -751,12 +752,13 @@ def write_frame(folder: str, bake_id: str, frame: int, out: dict) -> int:
     geo.parent.mkdir(parents=True, exist_ok=True)
     n = write_file(geo, {"geometry": out.get("geometry") or Geometry()})
     b = out.get("objects") or Bundle()
-    text = json.dumps({f: [_plain(x) for x in getattr(b, f)] for f in G._BUNDLE_FIELDS}, allow_nan=False)
+    text = json.dumps({"scene_format": fileformat.FORMAT_VERSION, **{f: [_plain(x) for x in getattr(b, f)] for f in G._BUNDLE_FIELDS}}, allow_nan=False)
     atomic_write_text(js, text)
     return n + len(text)
 
 
 def read_frame(folder: str, bake_id: str, frame: int, node_id: str = "bake") -> dict:
+    from ..scene import fileformat, upgrade
     from ..scene.scene import GasDomain, GasSource, HairObject, RigidBox, Scene, Tank
     from .nodecache import BadFile, read_file
 
@@ -764,6 +766,7 @@ def read_frame(folder: str, bake_id: str, frame: int, node_id: str = "bake") -> 
     try:
         g = read_file(geo)["geometry"]
         d = json.loads(js.read_text(encoding="utf-8"))
+        d = upgrade.run(d, fileformat.check_piece(d.pop("scene_format", upgrade.OLDEST)), fileformat.FORMAT_VERSION)
     except (OSError, BadFile, KeyError, ValueError) as e:
         raise GraphError(f"node {node_id!r}: frame {frame} of its bake is not on disk any more ({e}); "
                          f"bake again or delete the bake") from None

@@ -157,7 +157,8 @@ def _read(path: Path) -> dict:
 
 def normalize(data: dict, where: str = "scene") -> tuple[dict, dict | None]:
     """A scene dict as (its composed parts, its ``compose`` block). A layer without
-    a node graph gets the graph that cooks to its objects, so every layer composes on the graph."""
+    a node graph gets the graph that cooks to its objects, so every layer composes on the graph. The parts of a layer
+    with arcs stay in the format they were saved in (``layer`` upgrades them)."""
     from . import fileformat
     from .scene import Scene
 
@@ -296,6 +297,9 @@ def _namespace(parts: dict, ref: str) -> dict:
     def rn(nid):
         return nid if nid in shared or nid is None else f"{ref}{SEP}{nid}"
 
+    def shown(target):  # node.setting
+        return target if any(target.startswith(f"{nid}.") for nid in shared) else rn(target)
+
     new_nodes = {}
     for nid, n in nodes.items():
         n = copy.deepcopy(n)
@@ -321,8 +325,11 @@ def _namespace(parts: dict, ref: str) -> dict:
              "links": [{**e, "from": rn(e["from"]), "to": rn(e["to"])} for e in g.get("links", [])]}
     if nets:
         out_g["nets"] = {f"{ref}{SEP}{k}": {**copy.deepcopy(v), **({"net": f"{ref}{SEP}{v['net']}"}
-                                                                   if v.get("net") is not None else {})}
+                                                                   if v.get("net") is not None else {}),
+                                               **({"params": [{**p, "target": shown(p["target"])} for p in v["params"]]} if v.get("params") else {})}
                          for k, v in nets.items()}
+    if g.get("assets"):  # what its asset nodes are made of
+        out_g["assets"] = copy.deepcopy(g["assets"])
     for key in ("boxes", "notes"):
         if g.get(key):
             out_g[key] = [{**copy.deepcopy(b), "id": f"{ref}{SEP}{b['id']}",
@@ -401,6 +408,8 @@ class Composition:
     flat: dict = field(default_factory=dict)
     orphans: dict = field(default_factory=dict)
     store_folders: dict = field(default_factory=dict)
+    rest: dict = field(default_factory=dict)
+    whole: bool = False  # also the payloads that are switched off
     layers: list = field(default_factory=list)  # every file read, strongest first, for describe_composition
 
 
@@ -422,12 +431,43 @@ def _empty() -> dict:
     return {"graph": {"nodes": {}, "links": []}, "bricks": []}
 
 
+def layer(data: dict, path: Path) -> tuple[dict, dict | None]:
+    """``normalize``, with the parts of a layer an earlier build saved brought up to this build's format."""
+    from . import fileformat
+
+    parts, block = normalize(data, str(path))
+    if block is not None and not block.get("flat") and fileformat.version_of(data) != fileformat.FORMAT_VERSION:
+        block = check_block(block)
+        parts = _upgraded(parts, data, _under(data, block, path.parent, (path,), None))
+    return parts, block
+
+
+def _upgraded(parts: dict, data: dict, under: dict) -> dict:
+    from . import fileformat
+
+    return {k: v for k, v in fileformat.upgraded({**parts, "format": data.get("format")}, under).items() if k != "format"}
+
+
+def _under(data: dict, block: dict, base: Path | None, stack: tuple, weak: dict | None) -> dict:
+    """What a layer's changes are changes to, for the steps that convert them: ``weak``, or in a file of an earlier format
+    also the payloads that are switched off (where one can't be read, its changes wait: upgrade.SAVED)."""
+    from . import fileformat
+
+    if weak is not None and fileformat.version_of(data) == fileformat.FORMAT_VERSION:
+        return weak
+    try:
+        return _compose_arcs(block, base, stack, Composition(block={}, base=None, weak={}, whole=True))
+    except ComposeError:
+        return weak if weak is not None else _compose_arcs(block, base, stack, Composition(block={}, base=None, weak={}))
+
+
 def _compose_file(path: Path, stack: tuple, comp: Composition) -> dict:
     if path in stack:
         raise ComposeError(f"layers loop: {' -> '.join(p.name for p in (*stack, path))}")
     if len(stack) >= MAX_DEPTH:
         raise ComposeError(f"layers are nested more than {MAX_DEPTH} deep")
-    parts, block = normalize(_read(path), str(path))
+    data = _read(path)
+    parts, block = normalize(data, str(path))
     comp.layers.append(str(path))
     folder = path.with_name(path.name + ".bricks")
     for h in _brick_hashes(parts):
@@ -438,7 +478,7 @@ def _compose_file(path: Path, stack: tuple, comp: Composition) -> dict:
     weak = _compose_arcs(block, path.parent, (*stack, path), comp)
     if block.get("flat"):
         return parts
-    flat, _orph = over(weak, parts)
+    flat, _orph = over(weak, _upgraded(parts, data, _under(data, block, path.parent, (*stack, path), weak)))
     return flat
 
 
@@ -449,7 +489,7 @@ def _compose_arcs(block: dict, base: Path | None, stack: tuple, comp: Compositio
     refs = block.get("references", [])
     for want_payload in (True, False):
         for r in refs:
-            if r.get("payload", False) != want_payload or (want_payload and not r.get("loaded", True)):
+            if r.get("payload", False) != want_payload or (want_payload and not r.get("loaded", True) and not comp.whole):
                 continue
             parts = _compose_file(_resolve(r["asset"], base), stack, comp)
             out = merge(out, _place(_namespace(parts, r["name"]), r))
@@ -483,9 +523,21 @@ def _dangling_deletes(own: dict, weak: dict) -> dict:
 
 def over(weak: dict, own: dict) -> tuple[dict, dict]:
     """``own``'s opinions over ``weak``: the flat result and the orphans (opinions with nothing under them)."""
+    from . import fileformat, upgrade
+
+    own = upgrade.run(own, fileformat.FORMAT_VERSION, fileformat.FORMAT_VERSION, weak)  # what waited for something that is back
     flat, orphans = split_orphans(merge(weak, own))
     dangling = _dangling_deletes(own, weak)
     return flat, _union(orphans, dangling) if dangling else orphans
+
+
+def _with(orphans: dict, own: dict) -> dict:
+    """``own`` over the changes that wait for something gone; one of those is dropped where ``own`` has a whole node by that name."""
+    nodes = (own.get("graph") or {}).get("nodes") or {}
+    if any(_complete_node(nodes.get(k)) for k in (orphans.get("graph") or {}).get("nodes") or {}):
+        g = orphans["graph"]
+        orphans = {**orphans, "graph": {**g, "nodes": {k: n for k, n in g["nodes"].items() if not _complete_node(nodes.get(k))}}}
+    return merge(orphans, own)
 
 
 def _union(a: dict, b: dict) -> dict:
@@ -531,14 +583,21 @@ def split_orphans(merged: dict) -> tuple[dict, dict]:
 def compose(scene_dict: dict, path: str | Path | None) -> Composition:
     """Compose a scene whose ``compose`` block names its arcs: ``flat`` is what the app works on. A layer file
     holds only its opinions over its arcs; a scene dict marked ``"flat": true`` (the app's own copy: undo steps,
-    the autosave, ``describe_scene``) already holds the composed result and is taken as it is."""
+    the autosave, ``describe_scene``) already holds the composed result and is taken as it is. ``rest`` is what else the
+    scene dict holds (its cloth, characters...), in this build's format like all of the result."""
+    from . import fileformat
+
     block = check_block(scene_dict.get("compose") or {})
     base = Path(path).parent if path is not None else None
     comp = Composition(block=block, base=base, weak={})
-    comp.weak = _compose_arcs(block, base, (Path(path),) if path is not None else (), comp)
+    stack = (Path(path),) if path is not None else ()
+    comp.weak = _compose_arcs(block, base, stack, comp)
+    scene_dict = fileformat.upgraded(scene_dict, _under(scene_dict, block, base, stack, comp.weak))
+    comp.rest = {k: v for k, v in scene_dict.items() if k not in COMPOSED and k != "compose"}
     own = {k: _plain(scene_dict[k]) for k in COMPOSED if k in scene_dict}
     if block.get("flat"):
         comp.flat = own
+        comp.orphans = block.get("orphans") or {}
     else:
         comp.flat, comp.orphans = over(comp.weak, own)
     return comp
@@ -562,7 +621,7 @@ def rebase(flat: dict, old: Composition | None, new: Composition) -> dict:
                     own[k] = d
     orphans = (old.block.get("orphans") or old.orphans) if old else None
     if orphans:
-        own = merge(orphans, own)
+        own = _with(orphans, own)
     new.flat, new.orphans = over(new.weak, own)
     return new.flat
 
@@ -573,7 +632,7 @@ def sparse(flat: dict, comp: Composition, to: str | Path) -> dict:
     own = diff(parts, comp.weak) or {}
     orphans = comp.block.get("orphans") or comp.orphans
     if orphans:
-        own = merge(orphans, own)
+        own = _with(orphans, own)
     return {**own, "compose": relative_block(comp.block, Path(to).parent)}
 
 

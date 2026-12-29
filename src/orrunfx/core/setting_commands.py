@@ -15,6 +15,7 @@ from dataclasses import MISSING, fields
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..scene import fileformat, upgrade
 from . import nodegraph as G
 
 SETTING_COMMANDS = ("reset_params", "list_setting_presets", "save_setting_preset", "apply_setting_preset", "delete_setting_preset")
@@ -83,6 +84,14 @@ def same(a: Any, b: Any) -> bool:
     return a == b
 
 
+def _of_this_build(settings: dict, kind: str, was: int) -> dict:
+    """A preset's settings, saved in scene format ``was``, as this build has them."""
+    now = fileformat.FORMAT_VERSION
+    if kind == LIGHTING:
+        return upgrade.piece("lighting", settings, was, now)
+    return upgrade.piece("preset", {upgrade.type_at(kind, was, now): settings}, was, now)[kind]
+
+
 def _slug(name: str) -> str:
     return re.sub(r"\s+", " ", name).strip()
 
@@ -146,9 +155,11 @@ class SettingCommands:
     def list_setting_presets(self, kind: str = "") -> dict:
         """The user's saved presets: name and kind ("lighting", or a node type such as "field_box"). ``kind``: only those."""
         rows = []
+        now = {old: k for k in G.NODE_TYPES for old in upgrade.names_of(k)[1:]}  # a folder from before a node type got a new name
         for d in sorted(presets_dir().glob("*")) if presets_dir().is_dir() else ():
-            if d.is_dir() and (not kind or d.name == kind.replace(":", "-")):
-                rows += [{"name": f.stem, "kind": d.name} for f in sorted(d.glob("*.json"), key=lambda f: f.stem.lower())]
+            called = now.get(d.name, d.name)
+            if d.is_dir() and (not kind or called == kind.replace(":", "-")):
+                rows += [r for f in sorted(d.glob("*.json"), key=lambda f: f.stem.lower()) if (r := {"name": f.stem, "kind": called}) not in rows]
         return {"presets": rows}
 
     @staticmethod
@@ -160,7 +171,8 @@ class SettingCommands:
             raise CommandError("a preset's name is letters, digits, spaces and - . ( ) ' & +, 64 at most, starting with a letter or digit")
         if not re.fullmatch(r"[A-Za-z][\w.:-]{0,99}", kind):
             raise CommandError(f"{kind!r} is not a kind of preset")
-        return presets_dir() / kind.replace(":", "-") / f"{name}.json"
+        files = [presets_dir() / k.replace(":", "-") / f"{name}.json" for k in upgrade.names_of(kind)]
+        return next((f for f in files if f.exists()), files[0])
 
     def save_setting_preset(self, name: str, source: str = LIGHTING, overwrite: bool = False) -> dict:
         """Keep settings under ``name`` for use in any scene: those of node or object ``source``, or the shot's whole
@@ -182,7 +194,7 @@ class SettingCommands:
             raise CommandError(f"there is a preset {f.stem!r} already: use overwrite to replace it")
         f.parent.mkdir(parents=True, exist_ok=True)
         part = f.with_suffix(".part")
-        part.write_text(json.dumps({"format": PRESET_FORMAT, "kind": kind, "name": f.stem, "settings": body}, indent=1), encoding="utf-8")
+        part.write_text(json.dumps({"format": PRESET_FORMAT, "scene_format": fileformat.FORMAT_VERSION, "kind": kind, "name": f.stem, "settings": body}, indent=1), encoding="utf-8")
         part.replace(f)  # a full disk or a crash never leaves half a preset
         return {"name": f.stem, "kind": kind, "settings": len(body)}
 
@@ -198,7 +210,7 @@ class SettingCommands:
                 raise CommandError(f"preset {name!r} was saved by a newer Orrastra: update to use it")
             if not isinstance(d["settings"], dict):
                 raise TypeError("settings")
-            return d["settings"]
+            return _of_this_build(d["settings"], kind, fileformat.check_piece(d.get("scene_format", upgrade.OLDEST)))
         except CommandError:
             raise
         except (OSError, ValueError, KeyError, TypeError) as e:

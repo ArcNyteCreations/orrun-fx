@@ -244,7 +244,7 @@ def node(name: str, label: str, category: str, cls: str, *, inputs=(), outputs=(
     """Register a node type. The function is ``cook(ctx, inputs, params) -> {output name: value}``.
 
     ``inputs[name]`` is the upstream value, ``None`` when nothing is wired in, or a list for a multi input.
-    Change a node in place: there is one of each until the first release (docs/SCENE_FORMAT.md). ``version`` and
+    Change a node in place, with a step that converts saved scenes (docs/SCENE_FORMAT.md): there is one of each. ``version`` and
     ``upgrade(params) -> params`` (from the previous version) are for the assets a person makes, which may change.
     ``summary`` is the sentence the node shows, written from its settings (template rules in core/node_story.py);
     a new version keeps the previous version's sentence unless it gives its own.
