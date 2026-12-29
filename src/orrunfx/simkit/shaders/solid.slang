@@ -130,6 +130,10 @@ struct Solid
     float* co_z;
     float* co_c;       // the coarse matrix, column by column (nt_co_many)
     float* co_ap;      // A P for some of its columns (nt_co_rows)
+    int* st_of;        // which stitched-together set a vertex is in, STITCH * set + place, or -1
+    int* st_v;         // the vertices of each set (-1: none)
+    float* st_h;       // each one's own 3x3 block (nt_grad)
+    float* st_inv;     // the inverse of the set's whole block
     uint* go;          // group counts of the dispatches a round (GO rows of 3) and a trial (GO rows) takes, 0 once they are done; then the full counts
     int n;             // vertices
     int n_tri;
@@ -147,6 +151,7 @@ struct Solid
     int planes;        // 1 = what is near is kept apart by planes, so it may slide (free_way); 0 = by OGC's ball
     int n_rpt;         // their riders, sorted by piece
     int n_coarse;      // nodes of the coarse level (0: none)
+    int n_stitch;      // sets of stitched vertices solved together (0: none)
     float gx;          // gravity
     float gy;
     float gz;
@@ -2509,6 +2514,8 @@ void nt_grad(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid: 
             for (int a = 0; a < 3; a++)
                 for (int b = 0; b < 3; b++) s.body_h[9 * v + 3 * a + b] = g_hd[a][b];
             float det = determinant(H);
+            if (s.n_stitch > 0 && s.st_of[v] >= 0)
+                for (int a = 0; a < 3; a++) st(s.st_h + 9 * s.st_of[v], a, H[a]);
             Mi = held(s, v) ? H : (abs(det) > 1e-30 ? inverse3(H, det) : eye3(0.0));  // held: its piece takes H
         }
         else if (s.n_ride > 0)  // cloth held in the world still carries the piece that lies on it
@@ -2724,6 +2731,96 @@ void nt_co_solve(uint3 tid: SV_DispatchThreadID)
     s.co_z[i] = t;
 }
 
+// Stitched points. A stitch is far stiffer than the cloth: with a 3x3 block for each point alone, moving one asks for the other to
+// follow in the next round, and the seams alone took twice the rounds. So points that are stitched together (up to four, where seams
+// meet) are solved together, by the inverse of their whole block. Nothing but the stitches ties them here; a preconditioner only.
+static const int STITCH = 4;  // (core.STITCH)
+
+bool st_on(Solid* s, int v) { return v >= 0 && is_free(s, v) && !held(s, v); }
+
+[shader("compute")][numthreads(16, 1, 1)]
+void nt_stitch(uint3 tid: SV_DispatchThreadID)
+{
+    int g = int(tid.x);
+    if (g >= pc.count) return;
+    Solid* s = pc.s;
+    static const int N = 3 * STITCH;
+    float A[N][N];
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++) A[i][j] = i == j ? 1.0 : 0.0;
+    for (int i = 0; i < STITCH; i++)
+    {
+        int v = s.st_v[STITCH * g + i];
+        if (!st_on(s, v)) continue;
+        for (int a = 0; a < 3; a++)
+            for (int b = 0; b < 3; b++) A[3 * i + a][3 * i + b] = s.st_h[9 * (STITCH * g + i) + 3 * a + b];
+        for (int k = s.vadj_ptr[v]; k < s.vadj_ptr[v + 1]; k++)
+        {
+            if ((s.vadj_kind[k] >> 2) != K_SPRING || (s.vadj_kind[k] & 3) != 0) continue;  // each once, from its first end
+            int e = s.vadj[k], w = s.spring[2 * e + 1], o = s.st_of[w];
+            if (o < 0 || o / STITCH != g || !st_on(s, w)) continue;
+            float* sp = s.spring_p + 4 * e;
+            float3 d = ld(s.x, v) - ld(s.x, w);
+            float L = max(length(d), 1e-9);
+            float3 u = d / L;
+            float stiff = sp[3] > 0.5 ? s.spring_d[2 * e + 1] : sp[1];
+            float fn = stiff * (L - sp[0]) + (sp[3] > 0.5 ? s.spring_d[2 * e] : 0.0);
+            float3x3 K = (stiff + sp[2] / pc.h) * outer(u, u) + max(fn, 0.0) / L * (eye3(1.0) - outer(u, u));
+            for (int a = 0; a < 3; a++)
+                for (int b = 0; b < 3; b++)
+                {
+                    A[3 * i + a][3 * (o % STITCH) + b] -= K[a][b];
+                    A[3 * (o % STITCH) + b][3 * i + a] -= K[a][b];
+                }
+        }
+    }
+    // the inverse by Gauss-Jordan in place: fine without swapping rows while it is positive, and else each point stands alone
+    bool good = true;
+    for (int k = 0; k < N && good; k++)
+    {
+        float piv = A[k][k];
+        good = piv > 1e-20;
+        if (!good) break;
+        A[k][k] = 1.0;
+        for (int j = 0; j < N; j++) A[k][j] /= piv;
+        for (int i = 0; i < N; i++)
+        {
+            if (i == k) continue;
+            float f = A[i][k];
+            A[i][k] = 0.0;
+            for (int j = 0; j < N; j++) A[i][j] -= f * A[k][j];
+        }
+    }
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < N; j++)
+        {
+            float a = 0.5 * (A[i][j] + A[j][i]);
+            if (!good)
+            {
+                int v = s.st_v[STITCH * g + i / 3];
+                a = i / 3 == j / 3 && v >= 0 ? s.minv[9 * v + 3 * (i % 3) + j % 3] : 0.0;
+            }
+            s.st_inv[N * N * g + N * i + j] = a;
+        }
+}
+
+// M^-1 r at v
+float3 st_solve(Solid* s, int v)
+{
+    int o = s.n_stitch > 0 ? s.st_of[v] : -1;
+    if (o < 0 || !st_on(s, v)) return ld(s.nz, v);
+    int g = o / STITCH, i = o % STITCH;
+    float3 z = 0.0;
+    for (int j = 0; j < STITCH; j++)
+    {
+        int w = s.st_v[STITCH * g + j];
+        if (!st_on(s, w)) continue;
+        float3 r = ld(s.nr, w);
+        for (int a = 0; a < 3; a++) z[a] += dot(ld(s.st_inv + 3 * STITCH * (3 * STITCH * g + 3 * i + a), j), r);
+    }
+    return z;
+}
+
 // z += P co_z and the partial r.z again. iter 0: at the start, where p = z; 1: in the loop
 [shader("compute")][numthreads(64, 1, 1)]
 void nt_co_add(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid: SV_GroupID)
@@ -2733,7 +2830,7 @@ void nt_co_add(uint3 tid: SV_DispatchThreadID, uint gi: SV_GroupIndex, uint3 gid
     float val = 0.0;
     if (v < pc.count)
     {
-        float3 z = ld(s.nz, v);
+        float3 z = st_solve(s, v);
         if (co_on(s, v))
             for (int q = 0; q < 4; q++)
                 if (s.co_vi[4 * v + q] >= 0) z += s.co_vw[4 * v + q] * ld(s.co_z, s.co_vi[4 * v + q]);

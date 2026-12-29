@@ -2,9 +2,9 @@
 """Does the card run at full clock while cloth is simulated, and what keeps it there: for the ``cmd`` input of slang-render.yml.
 
 The cloth solver gives the card thousands of tiny jobs with waits between them. An NVIDIA driver takes that for an idle card and leaves
-it at a sixth of its clock (seen 12-28 on the RTX 4080: 450 of 3105 MHz, a tunic at 3.5 s a frame, 0.3 s at full clock). While a CUDA
-context is open the driver keeps the clock up; Warp's used to be open all the time. The driver brings CUDA along, so opening one needs
-nothing installed. A line per way: milliseconds a frame, and the clock while it ran."""
+it at a sixth of its clock (seen 12-28 on the RTX 4080: 450 of 3105 MHz, a tunic at 3.5 s a frame). An open CUDA context alone changes
+nothing (measured). Here: a little steady work beside the simulation, through CUDA (the driver brings it along, nothing to install) or
+through a second Vulkan queue owner, a few per cent of the card's time. A line per way: milliseconds a frame, and the clock while it ran."""
 
 from __future__ import annotations
 
@@ -25,8 +25,12 @@ from kernel_times import fitted  # noqa: E402  (beside this script)
 
 from orrunfx.core.commands import Engine  # noqa: E402
 
-FRAMES = int(os.environ.get("FRAMES", "24"))
-CASES = [tuple(c.split("/")) for c in os.environ.get("CASES", "tunic/woman,layers/man").split(",")]
+FRAMES = int(os.environ.get("FRAMES", "12"))
+CASES = [tuple(c.split("/")) for c in os.environ.get("CASES", "tunic/woman").split(",")]
+
+# what runs beside the simulation: through what, ms of work, ms of rest
+WAYS = {"nothing": None, "CUDA 1 in 10": ("CUDA", 1, 9), "CUDA 1 in 3": ("CUDA", 1, 2), "CUDA all the time": ("CUDA", 1, 0),
+        "Vulkan 1 in 10": ("Vulkan", 1, 9), "Vulkan 1 in 3": ("Vulkan", 1, 2), "Vulkan all the time": ("Vulkan", 1, 0), "nothing, again": None}  # fmt: skip
 
 
 class Cuda:
@@ -41,6 +45,53 @@ class Cuda:
 
     def close(self):
         self.api.cuCtxDestroy_v2(self.ctx)
+
+
+class Beside(threading.Thread):
+    """Steady work beside the simulation: ``busy`` ms of it, then ``rest`` ms of nothing, over and over."""
+
+    def __init__(self, kind: str, busy: float, rest: float):
+        super().__init__(daemon=True)
+        self.kind, self.busy, self.rest, self.on = kind, busy, rest, True
+
+    def run(self):
+        work = self._cuda() if self.kind == "CUDA" else self._vulkan()
+        while self.on:
+            t = time.perf_counter()
+            while 1e3 * (time.perf_counter() - t) < self.busy and self.on:
+                work()
+            if self.rest:
+                time.sleep(1e-3 * self.rest)
+
+    def _cuda(self):
+        c = Cuda()
+        at, size = ctypes.c_uint64(), 64 << 20
+        assert c.api.cuMemAlloc_v2(ctypes.byref(at), ctypes.c_size_t(size)) == 0
+
+        def work():
+            c.api.cuMemsetD8_v2(at, ctypes.c_ubyte(1), ctypes.c_size_t(size))
+            c.api.cuCtxSynchronize()
+
+        return work
+
+    def _vulkan(self):
+        import slangpy as spy
+
+        dev = spy.create_device(type=spy.DeviceType.vulkan)
+        n = 1 << 20
+        buf = dev.create_buffer(size=4 * n, usage=spy.BufferUsage.unordered_access | spy.BufferUsage.shader_resource)
+        src = "[shader(\"compute\")][numthreads(64, 1, 1)] void main(uint3 t: SV_DispatchThreadID, RWStructuredBuffer<float> b) { float x = b[t.x]; for (int i = 0; i < 64; i++) x = sin(x + i); b[t.x] = x; }"
+        kernel = dev.create_compute_kernel(dev.link_program([m := dev.load_module_from_source("beside", src)], [m.entry_point("main")]))
+
+        def work():
+            kernel.dispatch(thread_count=[n, 1, 1], b=buf)
+            dev.wait_for_idle()
+
+        return work
+
+    def close(self):
+        self.on = False
+        self.join()
 
 
 class Clock(threading.Thread):
@@ -68,10 +119,13 @@ class Clock(threading.Thread):
 
 
 def play(case, way: str) -> None:
-    cuda = Cuda() if way == "CUDA open" else None
+    beside = Beside(*WAYS[way]) if WAYS[way] else None
     e = Engine()
     e.load_scene(fitted(*case))
     e.step(2)
+    if beside is not None:
+        beside.start()
+        time.sleep(2.0)
     clock, times = Clock(), []
     clock.start()
     for _ in range(FRAMES):
@@ -82,12 +136,12 @@ def play(case, way: str) -> None:
     print(f"CLOCK {'/'.join(case)} | {way}: {np.median(times):.0f} ms a frame (quickest {min(times):.0f}, slowest {max(times):.0f}), {clock.close()}, "
           f"{rounds:.1f} rounds a Newton step", flush=True)  # fmt: skip
     e.sim.close()
-    if cuda is not None:
-        cuda.close()
+    if beside is not None:
+        beside.close()
 
 
 if __name__ == "__main__":
     for case in CASES:
-        for way in ("nothing", "CUDA open", "nothing, again"):
+        for way in WAYS:
             play(case, way)
     print("END", flush=True)

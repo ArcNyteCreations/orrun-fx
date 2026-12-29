@@ -30,7 +30,8 @@ ENTRIES = ("sd_air", "sd_begin", "sd_part", "sd_recentre", "sd_reset_lists", "sd
            "sd_duals", "sd_duals_begin", "sd_end", "sd_react", "nt_grad", "nt_sum", "nt_matvec", "nt_update", "nt_dir", "nt_left",
            "nt_trial", "nt_energy", "nt_tri", "sd_advance", "sd_body_on")
 METAL_ENTRIES = ("sd_yield",)
-COARSE_ENTRIES = ("nt_co_sum", "nt_co_solve", "nt_co_add", "nt_co_rows", "nt_co_many")
+COARSE_ENTRIES = ("nt_co_sum", "nt_co_solve", "nt_co_add", "nt_co_rows", "nt_co_many", "nt_stitch")
+STITCH = 4  # points of a seam solved together at most (solid.slang)
 COARSE_ROWS = 4_000_000  # rows of A P worked out in one go (12 bytes each)
 RIDE_ENTRIES = ("nt_ride_points", "nt_ride_grad", "nt_ride_spread", "nt_ride_matvec", "nt_ride_update", "nt_ride_move",
                 "nt_ride_place", "nt_ride_energy", "nt_ride_shapes")  # built only for cloth that carries rigid pieces
@@ -49,10 +50,10 @@ FIELDS = (
     ("cmesh_imp", "p"), ("stat", "p"), ("rad", "p"), ("drag", "p"), ("air", "p"), ("nr", "p"), ("nz", "p"), ("np", "p"),
     ("nap", "p"), ("ndx", "p"), ("minv", "p"), ("partial", "p"), ("scal", "p"), ("nx0", "p"), ("tri_h", "p"),
     ("react_v", "p"), ("part", "p"), ("bricks", "p"), ("ride", "p"), ("rb", "p"),
-    ("co_vi", "p"), ("co_vw", "p"), ("co_ptr", "p"), ("co_list", "p"), ("co_inv", "p"), ("co_r", "p"), ("co_z", "p"), ("co_c", "p"), ("co_ap", "p"), ("go", "p"),
+    ("co_vi", "p"), ("co_vw", "p"), ("co_ptr", "p"), ("co_list", "p"), ("co_inv", "p"), ("co_r", "p"), ("co_z", "p"), ("co_c", "p"), ("co_ap", "p"), ("st_of", "p"), ("st_v", "p"), ("st_h", "p"), ("st_inv", "p"), ("go", "p"),
     ("n", "i"), ("n_tri", "i"), ("n_edge", "i"), ("n_shape", "i"), ("n_cmesh", "i"), ("self_contact", "i"),
     ("gdx", "i"), ("gdy", "i"), ("gdz", "i"), ("n_part", "i"), ("carry", "i"), ("lists", "i"),
-    ("n_ride", "i"), ("planes", "i"), ("n_rpt", "i"), ("n_coarse", "i"),
+    ("n_ride", "i"), ("planes", "i"), ("n_rpt", "i"), ("n_coarse", "i"), ("n_stitch", "i"),
     ("gx", "f"), ("gy", "f"), ("gz", "f"), ("h", "f"), ("ox", "f"), ("oy", "f"), ("oz", "f"), ("grid_dx", "f"),
     ("radius", "f"), ("query", "f"), ("contact_k", "f"), ("contact_kd", "f"), ("mu", "f"), ("eps_u", "f"),
     ("gamma", "f"), ("grid_drag", "f"), ("avbd_beta", "f"), ("avbd_alpha", "f"),
@@ -117,6 +118,33 @@ def mates(n: int, sewn) -> np.ndarray:
     return out
 
 
+def stitched(m: SolidModel) -> tuple[np.ndarray, np.ndarray]:
+    """The points ``m.sewn`` ties together, in sets of up to STITCH: per vertex STITCH * set + place (-1: in none), and the sets (-1: no more)."""
+    root = np.arange(m.n)
+    size = np.ones(m.n, int)
+
+    def top(v):
+        while root[v] != v:
+            v = root[v]
+        return v
+
+    for a, b in np.asarray(m.sewn if m.sewn is not None else np.zeros((0, 2)), np.int64).reshape(-1, 2):
+        a, b = top(a), top(b)
+        if a != b and size[a] + size[b] <= STITCH:
+            root[b] = a
+            size[a] += size[b]
+    of = np.full(m.n, -1, np.int32)
+    tops = [v for v in range(m.n) if root[v] == v and size[v] > 1]
+    sets = np.full((len(tops), STITCH), -1, np.int32)
+    place = {v: g for g, v in enumerate(tops)}
+    for v in range(m.n):
+        g = place.get(top(v), -1)
+        if g >= 0:
+            i = int((sets[g] >= 0).sum())
+            sets[g, i], of[v] = v, STITCH * g + i
+    return of, sets
+
+
 class SolidCore:
     COARSE_EVERY = 0.03  # s: how old the coarse matrix may get
     COARSE_LEFT = 1.0e-5  # m: how far off a solve may leave the cloth (r.m.s.) before the coarse matrix is made again at once
@@ -165,7 +193,7 @@ class SolidCore:
         self.slide = False  # keep near things apart by planes, not by a ball round each vertex: layers and bodies slide freely
         self.advance = 2  # with planes: times the first guess is carried on past its bound (sd_advance)
         self.coarse = 0  # at most this many nodes of a coarse level that moves whole areas at once (nt_co_*); 0 = none
-        self.n_coarse = 0
+        self.n_coarse = self.n_stitch = 0
         self.near = 0.0  # [m] the linear solve stops once it is about this near (r.m.s.); 0: once nothing is left to gain
         self.coarse_every = self.COARSE_EVERY  # 0: made again on every call, for cloth whose stiffness changes fast (seams closing)
         self._coarse_age = 1.0e9  # seconds since the coarse matrix was made, and the substep it was made for
@@ -280,9 +308,9 @@ class SolidCore:
         self.n_ride = self.n_rpt = 0
         self.n_cmesh_pts = 0
         self.grid: dict[str, Any] | None = None
-        for k in ("co_vi", "co_vw", "co_ptr", "co_list", "co_inv", "co_r", "co_z", "co_c", "co_ap"):
+        for k in ("co_vi", "co_vw", "co_ptr", "co_list", "co_inv", "co_r", "co_z", "co_c", "co_ap", "st_of", "st_v", "st_h", "st_inv"):
             self._buf(k, np.zeros(4), np.float32)
-        self.n_coarse = 0
+        self.n_coarse = self.n_stitch = 0
         self.info = buffer(self.dev, 12 * 128)
 
     def _metal(self) -> np.ndarray:
@@ -313,6 +341,10 @@ class SolidCore:
         for name, size in (("co_inv", 9 * k * k), ("co_c", 9 * k * k), ("co_r", 3 * k), ("co_z", 3 * k), ("co_ap", 3 * self.m.n * self._coarse_columns())):
             self._buf(name, np.zeros(size), np.float32)
         self._coarse_lists(ids, w)
+        of, sets = stitched(self.m)
+        self.n_stitch = len(sets)
+        for name, a, t in (("st_of", of, np.int32), ("st_v", sets, np.int32), ("st_h", np.zeros(9 * sets.size), np.float32), ("st_inv", np.zeros(9 * STITCH * sets.size), np.float32)):
+            self._buf(name, a, t)
 
     def _coarse_lists(self, ids: np.ndarray, w: np.ndarray) -> None:
         k = self.n_coarse
@@ -456,7 +488,7 @@ class SolidCore:
                 "n": m.n, "n_tri": len(m.tri), "n_edge": len(self.edges), "n_shape": len(self.shapes),
                 "n_cmesh": self.n_cmesh, "self_contact": int(self.smesh is not None),
                 "gdx": g["dims"][0] if g else 0, "gdy": g["dims"][1] if g else 0, "gdz": g["dims"][2] if g else 0,
-                "n_part": self.n_part, "carry": int(self.carry), "lists": self.lists, "n_ride": self.n_ride, "planes": int(self.planes), "n_rpt": self.n_rpt, "n_coarse": self.n_coarse, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
+                "n_part": self.n_part, "carry": int(self.carry), "lists": self.lists, "n_ride": self.n_ride, "planes": int(self.planes), "n_rpt": self.n_rpt, "n_coarse": self.n_coarse, "n_stitch": self.n_stitch, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
                 "ox": g["origin"][0] if g else 0.0, "oy": g["origin"][1] if g else 0.0,
                 "oz": g["origin"][2] if g else 0.0, "grid_dx": g["dx"] if g else 0.0, "radius": m.radius,
                 "query": self.query, "contact_k": self.contact_k, "contact_kd": self.contact_kd, "mu": m.mu,
@@ -690,10 +722,10 @@ class SolidCore:
 
     def after_restore(self) -> None:
         """Write the checkpoint's buffers back (a new buffer where the size changed) and rebuild what points at them."""
-        level = self.n_coarse, self._coarse_h, self._coarse_age
+        level = self.n_coarse, self.n_stitch, self._coarse_h, self._coarse_age
         if self.tears:  # the model's triangles are the checkpoint's now
             self._topology()
-        self.n_coarse, self._coarse_h, self._coarse_age = level  # its nodes and matrix are among the buffers below
+        self.n_coarse, self.n_stitch, self._coarse_h, self._coarse_age = level  # its nodes and matrix are among the buffers below
         if self.n_coarse:
             Kernels.get(self.rp, "solid.slang", COARSE_ENTRIES)
             self._buf("co_ap", np.zeros(3 * self.m.n * self._coarse_columns()), np.float32)
@@ -881,6 +913,8 @@ class SolidCore:
         if len(self.m.tri):
             rec.dispatch(k["nt_tri"], len(self.m.tri), self._push(h, s, 0, len(self.m.tri)))
         nc = self.n_coarse
+        if nc and self.n_stitch:
+            do("nt_stitch", self.n_stitch, self.n_stitch)
 
         def coarse(it):
             if nc:
