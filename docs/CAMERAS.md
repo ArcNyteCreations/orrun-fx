@@ -207,6 +207,7 @@ these existed.
 | Sampling: Denoiser quality | `denoise_quality` | high, balanced, fast | high | Quality |
 | Sampling: Denoiser sees | `denoise_guides` | What else it looks at to keep edges and textures. colour and normals, colour, nothing | colour and normals | Passes |
 | Sampling: Denoise Prefilter | `denoise_prefilter` | Accurate cleans what it looks at first, by itself; fast along with the picture; none trusts it as it is. accurate, fast, none | accurate | Prefilter |
+| Sampling: Glass Samples | `glass_samples` | Pixels that show glass go on to this many samples in a final render. Off, or no more than Max Samples: they stop with the rest. 0–65536 | Off | (none: Blender has no such setting) |
 | Sampling: Viewport samples | `view_samples` | How far a still view goes on; 0: 1,024 | 0 | Viewport Max Samples |
 | Sampling: Denoise the viewport | `view_denoise` | As it says | on | Viewport Denoise |
 | Light paths: Matte bounces | `bounces_diffuse` | -1: only the total counts | -1 | Diffuse |
