@@ -27,7 +27,8 @@ if TYPE_CHECKING:
     from ..solid.core import SolidCore
 
 SUBSTEPS = 24
-NEAR = 2.0e-7  # [m] how near the linear solve has to come. At 1e-6 what is left over pushes a strap and its buckle about by 3 thousandths of their weight
+NEAR = 2.0e-8  # [m] how near the linear solve has to come. At 1e-6 what is left over pushes a strap and its buckle about by 3 thousandths of their weight,
+# and at 2e-7 heavy mail hung up to 2 % longer than with all its rounds (how_near.py)
 FLESH = 2.0e5  # [Pa/m] how hard soft flesh pushes back on clothes: about 8 kPa stiff and 4 cm deep
 EASED = (0.3, 3.0)  # start sizes a garment is eased from (against its cut)
 TEAR_SUBSTEPS = 4  # cloth steps between two looks at what has torn

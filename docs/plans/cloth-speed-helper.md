@@ -10,6 +10,8 @@
 - The card dozed through it: 450 of 3,105 MHz, since the driver takes many tiny dispatches for idling.
 - With layers and a belt the coarse matrix is made again up to 20 times a frame, and its inverse took 100 ms each: numpy's OpenBLAS ran on
   24 threads that mostly wait for each other (490 ms by itself, 11 ms on 4 threads).
+- Stopping rounds 0.2 um from solved saved no time on dressed people and let heavy mail stretch 4.7 to 6.3 % where it was 4.2 to 4.6 % (3.7 %
+  with far more of everything), so they stop at 0.02 um.
 - How far one run is from another after a few frames says little: leaving out one round of 30 moves a drape by as much as stopping at half.
   Judge by stretch, crossings, seams, momentum and the costume checks.
 
@@ -18,7 +20,7 @@
 | | What | Gain |
 | --- | --- | --- |
 | 1 | The coarse matrix in two dispatches for all its columns (`nt_co_rows`, `nt_co_many`) instead of three each | same matrix to 1e-7 |
-| 2 | Rounds and line search trials end once they are done (`go`, `SolidCore.near`) | 6 to 19 rounds where it was 30 (drapes) |
+| 2 | Rounds and line search trials end once they are done (`go`, `SolidCore.near`) | drapes only: dressed people use all 30 |
 | 3 | The card is kept at its clock while a sim runs (`simkit/awake.py`) | tunic 3.46 s to 0.73 s a frame by itself |
 | 4 | Points stitched together are solved together (`nt_stitch`) | 20 to 23 rounds as near as 30 before |
 | 5 | One table of numbers a substep, a body's way between two frames worked out once | about 0.3 s a tunic frame |
