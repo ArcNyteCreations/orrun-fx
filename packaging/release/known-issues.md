@@ -9,6 +9,13 @@
 - The installer is not code-signed, so Windows asks once before running it (More info > Run anyway).
 - Coming from a test build: install this release by hand. Test builds have the same version number, so Check for Updates does not offer it.
 - The first simulation, and the first Rendered view, prepare the graphics card and can take a few minutes.
+- Changing the settings of a baked simulation drops the bake without asking. The scene is safe; bake again.
+- Cancel can't stop the very first build of a simulation.
+- "Ready" can show while work is still waiting.
+- Open doesn't go back to the frame and view the scene was saved with.
+- The default wind (6 m/s) blows a small fire away. Lower its speed.
+- Not there yet: Clear Bake, an Active or Passive choice for rigid bodies, Fracture for plain objects, a self collision switch for cloth, and Invert and loops in Edit Mode's Select menu.
+- Node editor: new nodes can land on top of old ones, and a subnet loses its preview when it is animated.
 - Metal sheets tear only with Tear above 0, and they don't hit each other or themselves.
 - Debris chunks meet only the ground. Shards meet the pieces and each other too.
 - Cloth meets the pieces that were there at the start, not parts that break off later.

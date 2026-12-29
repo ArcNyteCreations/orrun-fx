@@ -3189,16 +3189,18 @@ void st3p(float* p, float3 v) { p[0] = v.x; p[1] = v.y; p[2] = v.z; }
 float4 qmul(float4 a, float4 b) { return float4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz)); }
 float4 qexp(float3 w)
 {
-    float a2 = dot(w, w);
+    float a2 = dot(w, w);  // small angles by their series: a card's sin and atan2 are too coarse for a substep's turn (rigid.slang)
+    if (a2 < 0.04) return normalize(float4(w * (0.5 - a2 * (1.0 / 48.0 - a2 / 3840.0)), 1.0 - a2 * (0.125 - a2 * (1.0 / 384.0 - a2 / 46080.0))));
     float a = sqrt(a2);
-    float k = a < 1e-3 ? 0.5 - a2 / 48.0 : sin(0.5 * a) / a;
-    return normalize(float4(k * w, a < 1e-3 ? 1.0 - a2 / 8.0 : cos(0.5 * a)));
+    return normalize(float4(w * (sin(0.5 * a) / a), cos(0.5 * a)));
 }
 float3 qlog(float4 q)  // the short way round
 {
     if (q.w < 0.0) q = -q;
-    float l = length(q.xyz);
-    return l < 1e-4 ? 2.0 * q.xyz : q.xyz * (2.0 * atan2(l, q.w) / l);
+    float l2 = dot(q.xyz, q.xyz), t2 = l2 / (q.w * q.w);
+    if (t2 < 0.01) return q.xyz * (2.0 / q.w * (1.0 - t2 * (1.0 / 3.0 - t2 * (0.2 - t2 / 7.0))));
+    float l = sqrt(l2);
+    return q.xyz * (2.0 * atan2(l, q.w) / l);
 }
 float3 turn(float4 to, float4 from) { return qlog(qmul(to, float4(-from.xyz, from.w))); }
 float3 rb_iw(float* b, float3 w)
