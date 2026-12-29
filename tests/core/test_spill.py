@@ -80,9 +80,11 @@ def test_ram_arrays_not_yet_written_count_as_used(monkeypatch):
     del a
 
 
-def test_default_spill_folder_is_not_tmp(monkeypatch):
+def test_default_spill_folder_is_not_tmp(tmp_path, monkeypatch):
     monkeypatch.delenv("ORRUNFX_SPILL_DIR", raising=False)
-    assert spill.spill_dir().parts[-2:] == (app_dir(".").name, "spill")  # the user's cache folder, like the node cache
+    for name in ("LOCALAPPDATA", "XDG_CACHE_HOME"):  # a PC that had the app under its old name keeps the old folder
+        monkeypatch.setenv(name, str(tmp_path))
+    assert spill.spill_dir().parts[-2:] == (app_dir(tmp_path).name, "spill")  # the user's cache folder, like the node cache
 
 
 def test_full_spill_disk_is_a_clear_error(forced, monkeypatch):

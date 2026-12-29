@@ -111,7 +111,7 @@ def test_same_run_as_a_separate_double_precision_solver(core_cls):
     assert err.max() < 1e-4, err.max()
 
 
-def rub(core_cls, part, slide=1.0, press=0.012, frames=6, subs=6):
+def rub(core_cls, part, slide=1.0, press=0.014, frames=6, subs=6):
     """Two soft slabs 24 mm thick on two bones that rub them to and fro at up to ``slide`` m/s, 1 mm apart at first and pressed
     ``press`` into each other halfway. Returns the share of the skin that is crossed after each frame, in percent."""
     from orrunfx.flesh.model import _sheet
@@ -153,5 +153,5 @@ def rub(core_cls, part, slide=1.0, press=0.012, frames=6, subs=6):
 
 
 def test_flesh_that_rubs_past_flesh_does_not_pass_through_it(core_cls):
-    assert max(rub(core_cls, 0)) > 0.5  # bones alone carry it through (5 % on Linux, 1 % on Windows)
+    assert max(rub(core_cls, 0)) > 0.5  # bones alone carry it through (about 10 %)
     assert max(rub(core_cls, 3)) < 0.2

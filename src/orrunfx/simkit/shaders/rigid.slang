@@ -149,17 +149,22 @@ float4 at4(float* p) { return float4(p[0], p[1], p[2], p[3]); }
 float4 qmul(float4 a, float4 b) { return float4(a.w * b.xyz + b.w * a.xyz + cross(a.xyz, b.xyz), a.w * b.w - dot(a.xyz, b.xyz)); }
 float4 qinv(float4 q) { return float4(-q.xyz, q.w); }
 float3 qrot(float4 q, float3 v) { float3 t = 2.0 * cross(q.xyz, v); return v + q.w * t + cross(q.xyz, t); }
+// A substep turns a body by about a thousandth of a radian. Graphics cards are allowed a fixed error in sin and atan2, which is
+// large beside so small an angle: every substep took a little of the spin (a 4090 lost a fifth in half a second). Small
+// angles use the series, exact to a float's last digit.
 float4 qexp(float3 w)
 {
-    float a = length(w);
-    if (a < 1.0e-6) return normalize(float4(0.5 * w, 1.0));
+    float a2 = dot(w, w);
+    if (a2 < 0.04) return float4(w * (0.5 - a2 * (1.0 / 48.0 - a2 / 3840.0)), 1.0 - a2 * (0.125 - a2 * (1.0 / 384.0 - a2 / 46080.0)));
+    float a = sqrt(a2);
     return float4(w * (sin(0.5 * a) / a), cos(0.5 * a));
 }
 float3 qlog(float4 q)
 {
     if (q.w < 0.0) q = -q;
-    float s = length(q.xyz);
-    if (s < 1.0e-6) return 2.0 * q.xyz;
+    float s2 = dot(q.xyz, q.xyz), t2 = s2 / (q.w * q.w);
+    if (t2 < 0.01) return q.xyz * (2.0 / q.w * (1.0 - t2 * (1.0 / 3.0 - t2 * (0.2 - t2 / 7.0))));
+    float s = sqrt(s2);
     return q.xyz * (2.0 * atan2(s, q.w) / s);
 }
 float3x3 rotm(float4 q)
