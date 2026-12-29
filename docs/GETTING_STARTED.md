@@ -21,7 +21,7 @@ still runs, slowly.
 ## 2. The window
 
 - **Top:** the ☰ menu (File, Edit, Window, Help), the workspaces (Layout, Modeling, Parts, Sculpting, Texturing, Rigging,
-  Animation, Simulation, World, Rendering) and the search.
+  Animation, Simulation, Terrain, Rendering) and the search.
 - **Top left of the view:** the mode (Object Mode, Edit Mode, Sculpt Mode and so on).
 - **Right:** the Outliner lists what is in the scene. Under it are the settings of what you picked.
 - **Bottom:** the Library, Node Editor, Scene Map and Timeline open from here.
@@ -54,14 +54,14 @@ if it was closed by a crash.
 ## 5. Render
 
 1. Press **Z** and pick **Rendered** to see the light and materials while you work.
-2. Set the size, samples and output file on the **Render** page of the sidebar.
+2. Set the samples on the sidebar's **Render** page, and the size, frame range and output file on its **Output** page.
 3. **F12** renders the frame you are on. **Ctrl+F12** renders the animation. **F11** shows the last render.
 
 An `.exr` output keeps every layer for compositing and saves a PNG beside it.
 
 ## 6. Take it to another program
 
-**☰ > File > Export** writes the shot (USD, Alembic, glTF, FBX), the simulation (USD), smoke and fire (VDB), hair and textured
+**☰ > File > Export** writes the scene (USD, Alembic, glTF, FBX), the simulation (USD), smoke and fire (VDB), hair and textured
 meshes. What each format can carry is in [INTERCHANGE.md](INTERCHANGE.md).
 
 ## Where next
