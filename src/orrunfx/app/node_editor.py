@@ -872,8 +872,9 @@ class NodeView(QGraphicsView):
         had_items = bool(self.items_by_id) and self.viewport().width() > 1
         shown = self.mapToScene(self.viewport().rect()).boundingRect()
         self._syncing = True
+        spots: list[QPointF] | None = None  # where nodes came, went or moved; None: every item is new
         if self.items_by_id and level == self._level_built and self._types_built is self.node_types:
-            self._update_items(graph)
+            spots = self._update_items(graph)
         else:
             self._build_items(graph)
         self._level_built, self._types_built = level, self.node_types
@@ -906,7 +907,11 @@ class NodeView(QGraphicsView):
                 self.ensureVisible(items, 40, 40)
             else:
                 self.frame_all()
-        self._fit_all()
+        if spots is None or len(spots) > self.CHUNK:
+            self._fit_all()
+        else:  # an edit: the changed cards, and those whose room below it can change
+            self._nodes_moved(spots)
+            self._refit_selection()
         self._request_previews()
         self._request_inset()
 
@@ -931,10 +936,11 @@ class NodeView(QGraphicsView):
         D.build(self, graph)  # network boxes, sticky notes, reroute dots
         self._decor_src = (graph.get("boxes"), graph.get("notes"))
 
-    def _update_items(self, graph: dict) -> None:
+    def _update_items(self, graph: dict) -> list[QPointF]:
         """Bring the items in line with ``graph`` on the level they already show, touching only what changed:
         each record is compared with the one its item was made from, so an edit to one node touches one item.
-        When the nodes come in the same order (most edits) they are compared in runs of CHUNK, in C."""
+        When the nodes come in the same order (most edits) they are compared in runs of CHUNK, in C.
+        Returns where the touched nodes were and are."""
         items = self.items_by_id
         nodes = graph["nodes"]
         new = self._shown_by_id if graph is self._graph and len(self._shown_by_id) == len(nodes) else {
@@ -942,18 +948,20 @@ class NodeView(QGraphicsView):
         fresh: set[str] = set()  # made or made again: their wires are made again too
         touched = False
         moved_or_gone = False
+        spots: list[QPointF] = []
         pairs = self._changed_in_place(nodes, self._node_list)
         if pairs is None:  # nodes came or went, or the order changed: by id
             src = self._node_src
             for k in [k for k in src if k not in new]:
                 moved_or_gone |= self._on_bounds_edge(items[k])
+                spots.append(items[k].pos())
                 self._remove_node(items.pop(k))
                 touched = True
             pairs = []
             for k, n in new.items():
                 o = src.get(k)
                 if o is None:
-                    self._add_node(n, 0, False)
+                    spots.append(self._add_node(n, 0, False).pos())
                     fresh.add(k)
                     touched = True
                 elif o is not n and o != n:
@@ -962,14 +970,17 @@ class NodeView(QGraphicsView):
             touched = True
             k = n["id"]
             it = items[k]
+            spots.append(it.pos())
             if n.get("type") != o.get("type") or bool(n.get("subnet")) != bool(o.get("subnet")):
                 sel = it.isSelected()
                 self._remove_node(items.pop(k))
-                self._add_node(n, 0, sel)
+                it = self._add_node(n, 0, sel)
                 fresh.add(k)
                 moved_or_gone = True
             else:
                 moved_or_gone |= self._refresh_node(it, n)
+            if it.pos() != spots[-1]:
+                spots.append(it.pos())
         if fresh:  # the dict keeps graph order for those who walk it (new ones were added at the end)
             self.items_by_id = items = {k: items[k] for k in new}
         self._node_src, self._node_list = new, nodes
@@ -987,6 +998,7 @@ class NodeView(QGraphicsView):
             self._rebuild_decor(graph)
         if moved_or_gone:
             self._items_rect = None  # measured again when next asked (a node on the edge moved in, or went)
+        return spots
 
     CHUNK = 256
 

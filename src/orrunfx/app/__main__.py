@@ -372,6 +372,13 @@ def main(argv: list[str] | None = None) -> int:
 
         activate()
         return rendered.warm_main(raw[1:])
+    if raw[:1] == ["--warmview"]:  # ... and the view modes' own (vk/programs.py)
+        from ..components import activate
+
+        activate()
+        from .vk import programs
+
+        return programs.helper_main()
     if raw[:1] == ["--voicefx"]:  # ... and voice FX in a process of its own: pedalboard/Praat are GPL-only (docs/LICENSING.md)
         from ..audio.voice import fxworker
 
@@ -391,12 +398,15 @@ def main(argv: list[str] | None = None) -> int:
 
     from PySide6.QtWidgets import QApplication
 
-    from .main_window import MainWindow
-
     app = QApplication.instance() or QApplication(sys.argv[:1])
     app.setApplicationName("Orrastra")
     if not compiled_core_works():
         return 1
+    from . import start_picture
+
+    picture = None if args.components else start_picture.show(__version__)
+    from .main_window import MainWindow
+
     preload_native_libraries()
     if args.components:
         from ..components.store import write_settings
@@ -434,7 +444,10 @@ def main(argv: list[str] | None = None) -> int:
             print(f"agent link not started: {e}", file=sys.stderr)
     if args.shading:
         apply_shading(w, args.shading)
+    start_picture.say("Drawing the first picture")
     w.show()
+    if picture is not None:
+        picture.finish(w, lambda: w.viewport.drew)
     from PySide6.QtCore import QTimer
 
     if prefs.get("save.recover_prompt"):  # Preferences > Save & Load > Offer Recovery After a Crash

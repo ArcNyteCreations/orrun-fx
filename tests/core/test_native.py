@@ -117,6 +117,22 @@ def test_unit_rows_have_length_one(masked):
         native.unit_rows(a[:, :2].copy())
 
 
+def test_vertex_normals_weigh_the_faces_by_area():
+    rng = np.random.default_rng(6)
+    p = rng.normal(size=(3000, 3)).astype(np.float32)
+    t = rng.integers(0, 2990, (9000, 3)).astype(np.uint32)
+    face = np.cross(p[t[:, 1]].astype(float) - p[t[:, 0]], p[t[:, 2]].astype(float) - p[t[:, 0]])
+    want = np.zeros((3000, 3))
+    np.add.at(want, t.ravel(), np.repeat(face, 3, axis=0))
+    want /= np.maximum(np.linalg.norm(want, axis=1, keepdims=True), 1e-12)
+    got = native.vertex_normals(p, t)
+    assert got.dtype == np.float32
+    np.testing.assert_allclose(got, want, atol=1e-6)
+    assert not got[2990:].any()  # no triangle there
+    with pytest.raises(ValueError, match="isn't there"):
+        native.vertex_normals(p, np.array([[0, 1, 3000]]))
+
+
 @pytest.mark.serial
 def test_copy_on_write_gate_big_node_chain():
     """Phase 2 gate (docs/NATIVE_CORE.md): with copy-on-write geometry the 20-node chain copies only what a

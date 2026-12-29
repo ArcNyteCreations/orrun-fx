@@ -12,6 +12,8 @@ from pathlib import Path
 
 import numpy as np
 
+from . import programs
+
 SHADER = Path(__file__).with_name("shaders") / "pictures.slang"
 PICTURE_TILE = 32  # pictures are drawn as runs of inked 32 px tiles (an L's picture is mostly empty box)
 
@@ -36,16 +38,10 @@ class PictureCompositor:
         self.last: dict = {}  # what the last compose drew (tests, diagnostics)
 
     def _pipeline(self, fmt):
+        """None while it is being made."""
         pipe = self._pipes.get(fmt)
         if pipe is None:
-            spy = self.spy
-            over = {"src_factor": spy.BlendFactor.one, "dst_factor": spy.BlendFactor.inv_src_alpha}
-            pipe = self._pipes[fmt] = self.dev.create_render_pipeline(
-                program=self.dev.load_program(str(SHADER), ["picture_vs", "picture_fs"]),
-                input_layout=self.dev.create_input_layout(input_elements=[], vertex_streams=[]),
-                primitive_topology=spy.PrimitiveTopology.triangle_list,
-                targets=[{"format": fmt, "enable_blend": True, "color": over, "alpha": over}],
-                rasterizer={"cull_mode": spy.CullMode.none})
+            pipe = self._pipes[fmt] = programs.of(self.dev).get(("quads", SHADER.name, "picture_vs", "picture_fs", fmt.name))
         return pipe
 
     def compose(self, enc, target, pictures: list[Picture]) -> None:
@@ -54,7 +50,8 @@ class PictureCompositor:
         self._keep.clear()
         w, h = target.width, target.height
         self.last = {"pictures": len(pictures), "picture_px": 0}
-        if not pictures:
+        pipe = self._pipeline(target.format)
+        if not pictures or pipe is None:
             return
         rp = enc.begin_render_pass({"color_attachments": [{"view": target.create_view({}), "load_op": spy.LoadOp.load,
                                                            "store_op": spy.StoreOp.store}]})
@@ -72,7 +69,7 @@ class PictureCompositor:
                                          usage=spy.BufferUsage.shader_resource)
             self._keep.append(buf)
             self.last["picture_px"] += int(np.sum((t[:, 2] - t[:, 0]) * (t[:, 3] - t[:, 1])))
-            b = spy.ShaderCursor(rp.bind_pipeline(self._pipeline(target.format)))["L"]
+            b = spy.ShaderCursor(rp.bind_pipeline(pipe))["L"]
             b["img"] = pic.texture
             b["rect"] = spy.float4(x0, y0, x1, y1)
             b["frame"] = spy.float2(w, h)

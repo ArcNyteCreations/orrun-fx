@@ -26,6 +26,7 @@ import dataclasses
 import logging
 import math
 import sys
+import threading
 import time
 
 import numpy as np
@@ -35,8 +36,8 @@ from ...render.orrun import brickset_from_store, tile_channels, volume_grids  # 
 
 FILM_SETTLE_S = 0.3  # a changed shot (frame, visibility, Look) waits this long before the film preview's rebuild
 STILL_FRAMES = 256  # frames a still view keeps converging before the viewport stops asking for more
-RISE_S = 0.02  # of each frame goes to putting a coming renderer on the GPU ...
-FIRST_RISE_S = 0.25  # ... and so long at first: a small scene is up at once, without a word
+RISE_S = 0.004  # a frame waits so long for a coming renderer, which a thread of its own puts on the GPU ...
+FIRST_RISE_S = 0.05  # ... and so long at first: a small change is up at once, without a word
 GAS_SETTLE_S = 0.4  # new gas frames this close together (playback) keep the traced scene; it takes the gas once still
 
 
@@ -281,7 +282,6 @@ class NtcBaker:
 
     def __init__(self):
         import atexit
-        import threading
 
         self._lock = threading.Lock()
         self._queue: list[tuple[str, dict | None, list]] = []
@@ -296,7 +296,6 @@ class NtcBaker:
         """Queue the stores not queued before (with these settings); returns how many bakes are pending."""
         import dataclasses
         import json
-        import threading
 
         cfg = dataclasses.asdict(settings) if settings is not None else None
         with self._lock:
@@ -422,8 +421,6 @@ class _WarmRun:
     """One helper's run: ``done`` is set when it ended, ``error`` says why it failed (None: compiled)."""
 
     def __init__(self):
-        import threading
-
         self.done = threading.Event()
         self.error: str | None = None
 
@@ -437,12 +434,12 @@ class ProgramWarmer:
 
     def __init__(self):
         import atexit
-        import threading
 
         self._lock = threading.Lock()
         self._runs: dict[tuple, _WarmRun] = {}
         self._procs: list = []
         self.started = 0  # helper processes started (tests)
+        self.made: dict[tuple, tuple[int, int]] = {}  # programs compiled so far, of how many
         atexit.register(self.stop)  # a compile never outlives the app
 
     def ready(self, key: tuple) -> bool:
@@ -478,24 +475,34 @@ class ProgramWarmer:
 
         from orrunrender.slang.renderer import worker_env
 
-        p = subprocess.Popen(warm_command(*key), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        p = subprocess.Popen(warm_command(*key), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
                              env=worker_env(), encoding="utf-8", errors="replace",
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         with self._lock:
             self.started += 1
             self._procs.append(p)
+        late = threading.Timer(WARM_TIMEOUT_S, p.kill)
+        late.daemon = True
+        late.start()
+        t0, last = time.monotonic(), ""
+        assert p.stdout is not None
         try:
-            _out, err = p.communicate(timeout=WARM_TIMEOUT_S)
-        except subprocess.TimeoutExpired:
-            p.kill()
-            p.communicate()
-            return f"not done after {WARM_TIMEOUT_S / 60:.0f} minutes"
+            for line in p.stdout:
+                word = line.split()
+                if word[:1] == ["AT"] and len(word) == 3:
+                    self.made[key] = (int(word[1]), int(word[2]))
+                elif word:
+                    last = line.strip()
+            p.wait()
         finally:
+            late.cancel()
             with self._lock:
                 self._procs.remove(p)
         if p.returncode == 0:
             return None
-        return (err.strip().splitlines() or [f"exit code {p.returncode}"])[-1]
+        if time.monotonic() - t0 >= WARM_TIMEOUT_S:
+            return f"not done after {WARM_TIMEOUT_S / 60:.0f} minutes"
+        return last or f"exit code {p.returncode}"
 
     def stop(self) -> None:
         with self._lock:
@@ -620,6 +627,8 @@ class RenderedView:
         self._last: tuple | None = None  # (texture, camera): the picture that was up before it
         self.shows_last = False  # the view shows that picture
         self._film_kw: dict | None = None  # the texture settings the film preview's worker was started with
+        self._at = (1, "Building the scene")  # the step of a first picture under way
+        self._warming: tuple = ()  # the programs being compiled for it (ProgramWarmer's key)
         self.rest_until = 0.0  # (time.monotonic) no more frames of the still view until then
         self.retiled = 0  # scenes the renderer that was up took in place: only painted tiles changed
         self.prepared = 0  # scenes prepared off the window's thread (tests)
@@ -651,6 +660,15 @@ class RenderedView:
     @property
     def preparing(self) -> bool:
         return self._prep is not None or self._rising is not None
+
+    def progress(self) -> tuple[int, int, tuple[int, int, str]] | None:
+        """While a first picture is made: what the step counts (done, of how many; 0, 0 when nothing) and the step (which, of
+        how many, its name). None otherwise."""
+        if self.sv is not None or not (self.preparing or self._ready is not None):
+            return None
+        k, name = self._at
+        done, total = shared_warmer().made.get(self._warming, (0, 0)) if k == 2 else (0, 0)
+        return done, total, (k, 3, name)
 
     @property
     def behind(self) -> bool:
@@ -861,8 +879,6 @@ class RenderedView:
                fits: bool = False) -> None:
         """Prepare ``key``'s scene on a worker thread. A shot that changed while a renderer is up waits ``settle``
         s of holding still first (playback, a scrub or a drag in the outliner never start a job a frame)."""
-        import threading
-
         now = time.monotonic()
         if (self.sv is not None or self._rising is not None) and settle > 0:
             w = self._wait
@@ -884,6 +900,7 @@ class RenderedView:
         self._prep = {"job": job, "key": key, "t0": now}
         if self.sv is None:
             self.status = "Preparing Rendered view: building the scene (Esc cancels)"
+            self._at = (1, "Building the scene")
 
         up = self.sv if fits else None
         dev, kw = self.dev, self._renderer_kw(key)
@@ -920,6 +937,7 @@ class RenderedView:
         key = (kind_of(sc, self.textures, self.texture_budget, self.ntc_settings), *colour_key(*colour))
         if not warmer.ready(key):
             assert self.results is not None
+            self._warming = key
             self.results.post(self._say, "Preparing Rendered view: compiling for this graphics card, a minute or two the "
                               "first time. You can keep working; Esc cancels", kind=PREP_KIND, job=job)
         why = warmer.run(key)
@@ -929,6 +947,7 @@ class RenderedView:
         """A running scene job's status line (GUI thread, through UiResults)."""
         if self._prep is not None and self.sv is None:
             self._prep["compiling"] = True
+            self._at = (2, "Getting its programs ready for this graphics card, a minute or two the first time")
             self.status = text
             if self.on_baked is not None:  # the viewport's update(): a frame to show it
                 self.on_baked()
@@ -966,22 +985,25 @@ class RenderedView:
         if self.sv is not None:
             if whole and kw == self._film_kw:
                 film = self.sv.take_film() or film
-            if packed is not None and self.info is not None:
+            if self.info is not None:
                 self._last = (self.sv.image_texture, self.sv.drawn_camera)
-            self.sv.release()
-        self.sv = None  # the old renderer's GPU memory goes before the new one's
+            self.sv.close()
+        old, self.sv = self.sv, None
         self._new_model = False
         self._film_kw = kw
         try:
             sv = SlangViewport(sc, device=self.dev, warm=4, exposure=exposure, view=self._want_colour[0], display=self._want_colour[1],
-                               renderer_kw=kw, film_preview=film, wait=False, packed=packed, later=True)
+                               renderer_kw=kw, film_preview=film, wait=False, packed=packed, later=True, instead_of=old)
         except Exception as e:  # noqa: BLE001 - out of GPU memory, a lost device: say so, don't crash
+            if old is not None:
+                old.release()
             self._fail(key, f"Rendered could not start the renderer: {type(e).__name__}: {e}")
             return
         self.key, self.failed, self.notes, self.info = key, None, notes, None
         self.status = "Preparing Rendered view: putting the shot on the graphics card (Esc cancels)"
+        self._at = (3, "Putting the shot on the graphics card")
         self._rising = (sv, key, notes)
-        self._rise(FIRST_RISE_S if packed is not None else 3600.0)
+        self._rise(FIRST_RISE_S)
 
     def _retiled(self, sc, exposure: float, plan=None, film: bool = True) -> bool:
         """The renderer that is up took ``sc``'s painted tiles (only the fields' surface tiles changed: a brush stroke,
@@ -1056,6 +1078,26 @@ class SlangRendered:
 
 
 _REGISTERED = SlangRendered()
+
+
+def read_ahead(dev) -> threading.Thread | None:
+    """Read Rendered's shader files while the app starts: the window can't draw meanwhile, and there is none to draw yet. Only for
+    a graphics card: on a processor Rendered is not what the app starts with."""
+    from orrunrender.slang import backend
+    from orrunrender.slang.renderer import load_view_files
+
+    if backend.pick().kind != "vulkan":
+        return None
+
+    def run() -> None:
+        try:
+            load_view_files(dev)
+        except Exception:  # Rendered says so itself when it is asked for
+            logging.getLogger(__name__).warning("Rendered's files were not read ahead", exc_info=True)
+
+    thread = threading.Thread(target=run, name="rendered-ahead")  # (no daemon: the device must not close under it)
+    thread.start()
+    return thread
 
 
 def register() -> bool:

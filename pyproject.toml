@@ -27,7 +27,13 @@ dependencies = [
   "OpenEXR>=3.4", # EXR files in every compression (render/picture.py; BSD-3)
   "onnxruntime>=1.20",  # runs the lip sync network on the processor (audio/voice/lipsync.py; MIT)
   "psutil>=5.9",  # how much memory is free and in use (core/memguard.py; BSD-3)
-  "slangpy==0.43.1",  # Slang on Vulkan: the renderer, the sims' GPU kit and mesh queries (unified/meshquery.py)
+  # Slang on Vulkan: the renderer, the sims' GPU kit and mesh queries. Our build of 0.43.1 (packaging/slangpy/README.md) lets the
+  # window run while the graphics card works; other systems get the stock one.
+  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.pb0189c61/slangpy-0.43.1%2Borrastra.pb0189c61-cp312-cp312-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64' and python_version == '3.12'",
+  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.pb0189c61/slangpy-0.43.1%2Borrastra.pb0189c61-cp312-cp312-manylinux_2_34_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.12'",
+  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.pb0189c61/slangpy-0.43.1%2Borrastra.pb0189c61-cp313-cp313-win_amd64.whl ; sys_platform == 'win32' and platform_machine == 'AMD64' and python_version == '3.13'",
+  "slangpy @ https://github.com/arcnytecreations/orrun-fx/releases/download/slangpy-0.43.1-orrastra.pb0189c61/slangpy-0.43.1%2Borrastra.pb0189c61-cp313-cp313-manylinux_2_34_x86_64.whl ; sys_platform == 'linux' and platform_machine == 'x86_64' and python_version == '3.13'",
+  "slangpy==0.43.1 ; (python_version != '3.12' and python_version != '3.13') or (sys_platform != 'win32' and sys_platform != 'linux') or (platform_machine != 'AMD64' and platform_machine != 'x86_64')",
 ]
 
 [project.optional-dependencies]
@@ -49,6 +55,9 @@ orrunfx-shot = "orrunfx.interchange.cli:main"
 
 [project.gui-scripts]
 orrunfx = "orrunfx.app.__main__:main"
+
+[tool.hatch.metadata]
+allow-direct-references = true  # our slangpy build
 
 [tool.hatch.version]
 path = "src/orrunfx/__init__.py"

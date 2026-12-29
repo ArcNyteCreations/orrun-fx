@@ -261,9 +261,10 @@ def _bilinear(tex, x, y):
     return (tex[y0, x0] * (1 - ax) + tex[y0, x1] * ax) * (1 - ay) + (tex[y1, x0] * (1 - ax) + tex[y1, x1] * ax) * ay
 
 
-def sky_map(s: SkySettings, width: int = 1024) -> np.ndarray:
+def sky_map(s: SkySettings, width: int = 1024, texture: int = 0) -> np.ndarray:
     """The sky without its sun disc as an equirect map (width x width/2, Rec.709 linear, row 0 at the top) in the
-    film renderer's convention (Cycles'): u = atan2(-y, x) / 2pi + 0.5, v = atan2(z, hypot(x, y)) / pi + 0.5."""
+    film renderer's convention (Cycles'): u = atan2(-y, x) / 2pi + 0.5, v = atan2(z, hypot(x, y)) / pi + 0.5.
+    ``texture``: bake only so many texels a side (0: Blender's size)."""
     h = width // 2
     u = (np.arange(width) + 0.5) / width
     v = 1.0 - (np.arange(h) + 0.5) / h
@@ -271,7 +272,7 @@ def sky_map(s: SkySettings, width: int = 1024) -> np.ndarray:
     el = (v - 0.5) * math.pi
     ph, ee = np.meshgrid(phi, el)
     d = np.stack([np.cos(ee) * np.cos(ph), -np.cos(ee) * np.sin(ph), np.sin(ee)], -1).reshape(-1, 3)
-    return radiance(s, d, sky_texture(s), disc=False).reshape(h, width, 3).astype(np.float32)
+    return radiance(s, d, sky_texture(s, texture or SKY_W, texture or SKY_H), disc=False).reshape(h, width, 3).astype(np.float32)
 
 
 @functools.lru_cache(maxsize=8)

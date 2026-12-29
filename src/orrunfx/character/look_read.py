@@ -14,6 +14,8 @@ from typing import Any
 
 import numpy as np
 
+from ..core import progress
+
 IMAGE_MB = 2048  # Qt refuses images over 256 MB by default (a 16K map is 1 GB)
 MTL_OPTIONS = {"-bm": 1, "-clamp": 1, "-blendu": 1, "-blendv": 1, "-imfchan": 1, "-boost": 1, "-texres": 1, "-type": 1,
                "-cc": 1, "-mm": 2}  # fmt: skip
@@ -187,6 +189,7 @@ class _Images:
 
     def get(self, key, load) -> np.ndarray | None:
         if key not in self._got:
+            progress.check()
             try:
                 self._got[key] = load()
             except (OSError, ValueError, KeyError, IndexError) as e:

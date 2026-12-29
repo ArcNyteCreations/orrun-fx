@@ -105,6 +105,8 @@ class DriverWindow(DLG.StageDialog):
         self.c = next((c for c in self.win.engine.scene.characters if c.name == self.name), None)
         if self.c is None:
             return "Pick a person to add shapes and drivers."
+        if not self.win.limits_ready(self.c.package):  # (seconds for a new body; the window reloads this when they are in)
+            return "Working out how far the joints reach..."
         try:
             self.shapes = self.win.engine.skin_shapes(self.name, self._frame())["shapes"]
             self.drivers = self.win.engine.list_drivers(self.name, self._frame())["drivers"]

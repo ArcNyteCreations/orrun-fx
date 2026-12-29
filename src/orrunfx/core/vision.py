@@ -17,6 +17,7 @@ VISION_COMMANDS = ("scene_image", "contact_sheet", "compare_images", "graph_imag
 class VisionCommands:
     """Mixed into Engine. Reads only: no command here changes the scene or the undo history."""
 
+    body_hook = None  # set likewise: an import's body, as soon as it has its skeleton (points, triangles)
     frame_hook = None  # set by the app's worker so frames stepped by contact_sheet play in the viewport
 
     if TYPE_CHECKING:

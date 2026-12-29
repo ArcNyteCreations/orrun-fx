@@ -9,6 +9,7 @@ import math
 import numpy as np
 
 from ..shot_view import SHARP
+from . import programs
 
 
 def picture_map(g: dict, picture: tuple[int, int], frame: tuple[float, float]) -> tuple[tuple[float, ...], tuple[float, float]]:
@@ -30,14 +31,15 @@ def picture_map(g: dict, picture: tuple[int, int], frame: tuple[float, float]) -
 
 
 class CameraFx:
+    @property
+    def kernel(self):
+        """The pass's program; None while it is being made."""
+        return programs.of(self.dev).get(("compute", "camera_fx.slang", "camera_fx"))
+
     def __init__(self, device):
         import slangpy as spy
 
-        from .raster import SHADERS
-
         self.spy, self.dev = spy, device
-        self.prog = device.load_program(str(SHADERS / "camera_fx.slang"), ["camera_fx"])
-        self.kernel = device.create_compute_kernel(self.prog)
         self.smp = device.create_sampler(min_filter=spy.TextureFilteringMode.linear, mag_filter=spy.TextureFilteringMode.linear)
         self._tmp = None
         self._picture: tuple = (None, None)
@@ -67,10 +69,12 @@ class CameraFx:
 
     def both_eyes(self, enc, col, left, rect) -> None:
         """Red from the left eye's picture, green and blue from the right one's: for red cyan glasses."""
-        spy, tmp = self.spy, self._spare(col)
+        spy, kernel, tmp = self.spy, self.kernel, self._spare(col)
+        if kernel is None:
+            return
         enc.blit(tmp, col)
         with enc.begin_compute_pass() as cp:
-            cur = spy.ShaderCursor(cp.bind_pipeline(self.kernel.pipeline))["X"]
+            cur = spy.ShaderCursor(cp.bind_pipeline(kernel.pipeline))["X"]
             for k, v in {"color": col, "depth": self._no_depth(), "dst": tmp, "picture": left, "smp": self.smp, "view": spy.int4(*map(int, rect)),
                          "frame": spy.float4(0.0, 0.0, 1.0, 1.0), "to_uv": spy.float4(1.0, 0.0, 0.0, 1.0), "place": spy.float4(0.0, 0.0, 0.0, 0.0),
                          "tint": spy.float4(0.0, 0.0, 0.0, 0.0), "near": 0.1, "far": 1.0, "focus": 1.0, "apex": 0.0, "apex_out": 0.0, "sharp_px": 0.0,
@@ -87,7 +91,9 @@ class CameraFx:
 
     def draw(self, enc, cam, col, depth, rect, near: float, far: float, picture=None) -> None:
         """``picture``: (h, w, 4) uint8 sRGB, or None."""
-        spy, g = self.spy, cam.view
+        spy, kernel, g = self.spy, self.kernel, cam.view
+        if kernel is None:
+            return
         x0, y0, w, h = map(int, rect)
         self._spare(col)
         enc.blit(self._tmp, col)
@@ -96,7 +102,7 @@ class CameraFx:
         m, at = picture_map(g, (picture.shape[1], picture.shape[0]), frame[2:]) if picture is not None else ((1.0, 0.0, 0.0, 1.0), (0.0, 0.0))
         mode = {"off": 0, "highlight": 1, "blur": 2}[g["sharp"]]
         with enc.begin_compute_pass() as cp:
-            cur = spy.ShaderCursor(cp.bind_pipeline(self.kernel.pipeline))["X"]
+            cur = spy.ShaderCursor(cp.bind_pipeline(kernel.pipeline))["X"]
             for k, v in {"color": col, "depth": depth, "dst": self._tmp, "picture": self._texture(picture), "smp": self.smp,
                          "view": spy.int4(x0, y0, w, h), "frame": spy.float4(*frame), "to_uv": spy.float4(*m),
                          "place": spy.float4(*at, float(g["picture_strength"]), 0.0 if picture is None else 2.0 if g["picture_front"] else 1.0),

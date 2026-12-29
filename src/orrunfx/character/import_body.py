@@ -8,10 +8,12 @@ package holds its points, in metres with Z up."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
 
+from ..core import progress
 from ..skeleton import AttachedBody, BodyMesh, attach_to_body, from_character
 
 UPS = ("auto", "z", "y")
@@ -123,20 +125,30 @@ def on_the_bones(r, log=None):
                                                                        "forearm_turn_deg": [lies[k][1] for k in ("left", "right")]})  # fmt: skip
 
 
-def rig_body(points: np.ndarray, faces: np.ndarray, template=None, log=None) -> tuple[AttachedBody, dict]:
+def rig_body(points: np.ndarray, faces: np.ndarray, template=None, log=None, go=progress.check) -> tuple[AttachedBody, dict]:
     """Our skeleton (with every attachment) and weights on a body in metres, Z up, facing -Y; ``points`` is held, not
-    copied. ``template``: a schema skeleton of our anatomical body (made when None)."""
+    copied. ``template``: a schema skeleton of our anatomical body (made when None). ``go`` is called once the joints are
+    fitted, before the bones are placed."""
     from .core.bodyrig import rig_mesh
 
     if template is None:
         from .core.full_body import zanatomy_body
 
         template = from_character(zanatomy_body(ligaments=False))
-    r = on_the_bones(rig_mesh(points, faces, log=log), log)
+
+    def each_round(words: str) -> None:
+        progress.check()  # the fit takes seconds: Cancel answers within a round of it
+        if log is not None:
+            log(words)
+
+    fitted = rig_mesh(points, faces, log=each_round)
+    go()
+    r = on_the_bones(fitted, log)
     body = BodyMesh(points, faces, r.joint_indices, r.joint_weights, list(r.joints))
     sizes = {n: float(k) for n, k in zip(r.joints, r.sizes, strict=True)}
     best: tuple | None = None
     for k in np.arange(1.0, 0.84, -0.03):  # a rib cage deeper than this chest shrinks as a whole until it is inside
+        progress.check()
         trial = {n: v * k if n in TRUNK else v for n, v in sizes.items()}
         att = attach_to_body(template, body, {n: r.bind[i, :3, 3] for i, n in enumerate(r.joints)},
                              joint_frames={n: r.bind[i, :3, :3] for i, n in enumerate(r.joints)}, joint_sizes=trial)
@@ -163,8 +175,11 @@ def bones_inside(att: AttachedBody, skin: np.ndarray, faces: np.ndarray, joints=
     return float((away <= 0).mean())
 
 
-def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
-    """(the character core's ``Character``, report) of an upright body mesh."""
+def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None, steps: progress.Steps | None = None,
+                    fitted: Callable[[], None] | None = None):
+    """(the character core's ``Character``, report) of an upright body mesh. ``steps``: the import's, whose next four are made here.
+    ``fitted`` is called once the skeleton is in."""
+    go = steps.next if steps is not None else progress.check
     import dataclasses
 
     from .core.full_body import zanatomy_body
@@ -173,8 +188,11 @@ def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
     from .core.rig.biarticular import fit_two_joint_for, free_fists, reaches
     from .core.rig.collar import SHARE
 
+    go()
     ch = zanatomy_body(name=name, ligaments=False)
-    att, report = rig_body(points, faces, from_character(ch), log=log)
+    att, report = rig_body(points, faces, from_character(ch), log=log, go=go)
+    if fitted is not None:
+        fitted()
     sk, by = att.skeleton, {a.name: a for a in att.skeleton.attachments}
     ch.skeleton = type(ch.skeleton)(list(sk.names), [j.parent for j in sk.joints], sk.bind.copy())
     for s in ch.joint_specs:
@@ -199,7 +217,9 @@ def build_character(name: str, points: np.ndarray, faces: np.ndarray, log=None):
                    joint_weights=att.joint_weights)  # fmt: skip
     ch.measurements = {"height_cm": 100.0 * float(np.ptp(np.asarray(points)[np.unique(faces), 2]))}
     ch.source = "Imported body mesh (its own license applies); " + ch.source
+    go()
     ch.ligaments = grow_ligaments_for(ch, whole_range=True)
+    go()
     lim = reaches(ch)
     fit_two_joint_for(ch, lim)
     free_fists(ch, lim)
@@ -247,11 +267,17 @@ def read_body(path: str | Path) -> tuple[np.ndarray, np.ndarray]:
 
 def import_package(path: str | Path, name: str, out_root: Path, up: str = "auto", height_m: float = 0.0,
                    look: bool = True, skin_mm: float = 0.0, bump: float = 1.0, micro_bump: float = 1.0,
-                   skin_roughness: float = 0.0) -> tuple[str, dict]:  # fmt: skip
-    """:func:`_import_package` for every kind of file: an FBX or Alembic body goes through USD on the way."""
-    rest = (name, out_root, up, height_m, look, skin_mm, bump, micro_bump, skin_roughness)
-    if Path(path).suffix.lower() not in (".fbx", ".abc"):
-        return _import_package(path, path, *rest)
+                   skin_roughness: float = 0.0, shaped: Callable[[np.ndarray, np.ndarray], None] | None = None) -> tuple[str, dict]:  # fmt: skip
+    """:func:`_import_package` for every kind of file: an FBX or Alembic body goes through USD on the way. ``shaped`` gets
+    the body's points and triangles as soon as its skeleton is in, minutes before its textures are."""
+    rest = (name, out_root, up, height_m, look, skin_mm, bump, micro_bump, skin_roughness, shaped)
+    posed = Path(path).suffix.lower() in (".fbx", ".abc")
+    steps = progress.Steps([f"Reading {Path(path).name}", "Fitting the skeleton", "Placing bones and muscles", "Growing the ligaments",
+                            "Measuring how far the joints reach", "Saving the body",
+                            *(["Bringing its skin, eyes, hair and clothes"] if look else []), *(["Bringing its face shapes"] if posed else [])])
+    steps.next()
+    if not posed:
+        return _import_package(path, path, *rest, steps)
     import tempfile
 
     from ..interchange.props import body_scene, body_usd
@@ -259,8 +285,9 @@ def import_package(path: str | Path, name: str, out_root: Path, up: str = "auto"
 
     scene = body_scene(path)
     with tempfile.TemporaryDirectory(prefix="orrunfx-body-") as tmp:
-        package, report = _import_package(body_usd(path, tmp, scene), path, *rest)
+        package, report = _import_package(body_usd(path, tmp, scene), path, *rest, steps)
     try:
+        steps.next()
         report["face"] = import_face.bring(scene, package)
     except Exception as e:  # noqa: BLE001 - the body itself is in; an odd face shape must not lose it
         report["face"] = {"shapes": 0, "notes": [f"its face shapes were not brought in: {e or type(e).__name__}"]}
@@ -268,7 +295,8 @@ def import_package(path: str | Path, name: str, out_root: Path, up: str = "auto"
 
 
 def _import_package(path: str | Path, source: str | Path, name: str, out_root: Path, up: str, height_m: float, look: bool,
-                    skin_mm: float, bump: float, micro_bump: float, skin_roughness: float) -> tuple[str, dict]:  # fmt: skip
+                    skin_mm: float, bump: float, micro_bump: float, skin_roughness: float,
+                    shaped: Callable[[np.ndarray, np.ndarray], None] | None, steps: progress.Steps) -> tuple[str, dict]:  # fmt: skip
     """Read a mesh file, rig it and publish it as a character package: (root layer, report). ``look`` also brings its
     textures and materials (``body_look``); a file whose look can't be read still imports, and the report says why.
     ``source``: the file the user picked, which ``path`` may be a converted copy of."""
@@ -282,7 +310,8 @@ def _import_package(path: str | Path, source: str | Path, name: str, out_root: P
     flip = inside_out(p, f)
     if flip:
         f, done["faces_flipped"] = f[:, ::-1], True
-    ch, report = build_character(name, p, f)
+    ch, report = build_character(name, p, f, steps=steps, fitted=None if shaped is None else lambda: shaped(p, f))
+    steps.next()
     pub = publish(ch, out_root, note=f"imported body {Path(path).name}")
     report = {**report, **done}
     if look:
@@ -290,12 +319,14 @@ def _import_package(path: str | Path, source: str | Path, name: str, out_root: P
         from .look_read import read_look
 
         try:
+            steps.next()
             got = read_look(path)
             if flip:
                 got.uv = got.uv[:, ::-1]
             finish(got, source, bump, micro_bump)
             got.skin_roughness = float(skin_roughness)
             report["look"] = body_look.bake(pub.path, p, f, got, skin_mm)
+            progress.check()
         except Exception as e:  # noqa: BLE001 - the body itself is in; an odd texture must not lose it
             report["look"] = {"parts": [], "notes": [f"its textures were not brought in: {e or type(e).__name__}"]}
     return str(pub.path), report

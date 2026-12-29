@@ -396,15 +396,16 @@ def _guarded(mutates: bool):
             state = (self.scene, self.sim, self.recorder, list(self._undo), list(self._redo), self._report)
             self.last_broken = None
             try:
-                result = method(self, *args, **kwargs)
-                self._refresh_follow()
-                V.validate_scene(self.scene, self._valid)
+                with progress.all_or_nothing():
+                    result = method(self, *args, **kwargs)
+                    self._refresh_follow()
+                    V.validate_scene(self.scene, self._valid)
                 self._after_change()
                 broken = getattr(self, "last_broken", None)  # set by _edit/_adopt inside the call
                 if broken and isinstance(result, dict):  # kept, but a node no longer cooks: say which
                     result = {**result, "broken": dict(broken)}
                 return result
-            except Exception as e:
+            except (Exception, progress.Stopped) as e:
                 scene, self.sim, self.recorder, self._undo, self._redo, self._report = state
                 if getattr(self.sim, "closed", False):  # the command stopped it before it failed: it is built again when needed
                     self.sim = None
@@ -412,7 +413,7 @@ def _guarded(mutates: bool):
                 self.scene = _unfreeze(before)
                 if self.sim is not None:
                     self.sim.scene = self.scene
-                if isinstance(e, CommandError):
+                if isinstance(e, (CommandError, progress.Stopped)):
                     raise
                 if isinstance(e, ValueError):  # a limit caught by the final scene check
                     raise CommandError(str(e)) from None
@@ -593,6 +594,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         self._valid: set = set()  # objects already validated (see validate.validate_scene)
         self._autosave_had_bricks = False
         self._gens: dict = {}  # content hash -> brick generation the live scene or an undo step uses
+        self.opened = 0  # scenes opened or begun so far: a caller sees whether its command (a script's too) changed scene
         self.scene_path: Path | None = None  # the file last loaded or saved: relative layer paths start there
         self.autosave_path: Path | None = None
         self.saved_step: object | None = None  # undo_top() when the scene was last written
@@ -938,11 +940,12 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         if preset is None:  # (a scene that says nothing has the floor)
             scene.render = replace(scene.render, options={"floor": False})
         _check(V.validate_scene, scene)
-        if self.before_open is not None:
-            self.before_open()
         self._adopt(scene)
+        if self.before_open is not None:  # (puts this scene's baked frames away: only once nothing can stop the opening)
+            self.before_open()
         self._checkpoint(f"new scene ({preset})" if preset else "new scene")
         self.scene = scene
+        self.opened += 1
         self.scene_path = None  # unsaved: relative layer paths are refused until it is saved
         self._forget_comps()
         self._invalidate()
@@ -3451,11 +3454,12 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             data, comp = self._compose_file(data, p)
         scene = _check(scene_from_data, data)
         gens = self._load_bricks(scene, p, comp.store_folders if comp else None)
-        if self.before_open is not None:
-            self.before_open()
         self._adopt(scene)
+        if self.before_open is not None:  # (puts this scene's baked frames away: only once nothing can stop the opening)
+            self.before_open()
         self._checkpoint(f"load {p.name}")
         self.scene = scene
+        self.opened += 1
         self.scene_path = p
         self._forget_comps()
         if comp is not None:

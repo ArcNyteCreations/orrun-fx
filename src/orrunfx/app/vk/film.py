@@ -47,6 +47,23 @@ def software_device(device) -> bool:
     return any(k in name for k in ("llvmpipe", "lavapipe", "swiftshader", "software"))
 
 
+NO_SKY = (1.0, (1.0, 1.0, 1.0))  # what a sky that can't be worked out shines with
+
+
+def sky_light_of(world) -> tuple | None:
+    """(what a physical sky's or an HDRI's own light depends on, how to work it out: tenths of a second), else None."""
+    from dataclasses import replace
+
+    from ...look import lighting as LG
+
+    if world.kind == "hdri":
+        return ("hdri", world.hdri), lambda: (LG.hdri_mean(world.hdri), NO_SKY[1])
+    if world.kind == "sky":
+        s = replace(LG.sky_settings(world), strength=1.0)
+        return s, lambda: LG.sky_light(s)
+    return None
+
+
 class FilmPass:
     """The Lit pass's targets and state on one device (made on first use, resized with the view)."""
 
@@ -56,6 +73,7 @@ class FilmPass:
         self.R = raster
         self.dev = raster.dev
         self.look = studio_look()
+        self.sky_light = NO_SKY  # (mean brightness, mean colour) of a physical sky or an HDRI at strength 1: the view sets it
         self.key_point = (0.0, 0.0, 1.0)  # where the key is judged: the lit stage's centre, set each frame
         self.lamps = LampShadows(raster)
         self.software = software_device(self.dev)
@@ -120,10 +138,7 @@ class FilmPass:
         if w.kind == "gradient":
             cols = (w.zenith, w.horizon, w.ground)
         elif w.kind in ("hdri", "sky"):  # their mean brightness, as a grey sky (Rendered draws the real one)
-            from ...look import lighting as LG
-
-            m = LG.hdri_mean(w.hdri) if w.kind == "hdri" else LG._sky_mean(LG.sky_settings(w)) / max(k, 1e-9)
-            cols = ((m, m, m),) * 3
+            cols = ((self.sky_light[0],) * 3,) * 3
         else:
             cols = (w.color, w.color, w.color)
         return tuple(tuple(k * c for c in col) for col in cols)
@@ -139,9 +154,8 @@ class FilmPass:
         """The sky's light on clouds: in its own blue, which makes up for the warmth of the sun on them."""
         w = self.look.world
         if w.kind == "sky":
-            from ...look import lighting as LG
-
-            return LG.sky_colour(LG.sky_settings(w))
+            r, g, b = self.sky_light[1]
+            return r * w.strength, g * w.strength, b * w.strength
         zen, hor, _ = self.sky()
         return ((zen[0] + hor[0]) / 2, (zen[1] + hor[1]) / 2, (zen[2] + hor[2]) / 2)
 

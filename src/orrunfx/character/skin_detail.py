@@ -18,7 +18,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from ..core import native, progress
+from ..core import native, progress, rows
 from ..core.memguard import system_memory
 from . import scan_skin as SS
 from . import skin_optics as SO
@@ -31,6 +31,7 @@ MOST_TEXELS = 160e6  # surface texels of a whole skin: about 1.3 GB of normals a
 FILL = 1.6  # stored texels for each one on the skin: tiles overhang the surface and turn corners twice
 CHUNK = 2_000_000  # samples a thread works on at a time
 THREAD_GB, CREASED_GB = 0.75, 1.5  # of memory a thread takes at that, and with three wrinkle skins beside the resting one
+WORKERS = 8  # more are hardly faster (32 processor threads: 30 s with 8, 26 with 16, 30 with 32) and hold up the app's window
 LEAVE_GB = 4.0  # for the rest of the import and the computer
 PIECE = 1.05  # parts whose tiles come within this of each other's share a store
 HAIRY = 0.05  # hair cover from which a texel's colour is hair, not skin
@@ -39,9 +40,9 @@ CREASE = ("wrinkle1", "wrinkle2", "wrinkle3")  # orrunrender.field_tiles.WRINKLE
 
 
 def _threads(each: float = THREAD_GB) -> int:
-    """How many chunks are worked on at once: one a processor thread, fewer where the memory is short."""
+    """How many chunks are worked on at once: fewer where the memory is short. The compiled steps in them use every processor."""
     free = system_memory()[1] / 2**30
-    return int(np.clip((free - LEAVE_GB) / each, 1, os.cpu_count() or 1))
+    return int(np.clip((free - LEAVE_GB) / each, 1, min(WORKERS, os.cpu_count() or 1)))
 
 
 @dataclass
@@ -189,21 +190,21 @@ def _texel_points(tiles, p, d, side: float) -> tuple[np.ndarray, np.ndarray]:
     n = len(tiles.keys) * r * r
     cnt = np.bincount(at, minlength=n)
     f = (tiles.keys & 1023).astype(np.int64)
-    axis = np.repeat(f // 2, r * r)
+    axis = rows.each(f // 2, r * r)
     deep = np.bincount(at, p[np.arange(len(p)), axis[at]], n) / np.maximum(cnt, 1)
-    deep = C._dilate(np.repeat(deep.astype(np.float32).reshape(-1, r, r, 1), 3, 3), (cnt > 0).reshape(-1, r, r))[
+    deep = C._dilate(np.stack([deep.astype(np.float32).reshape(-1, r, r)] * 3, -1), (cnt > 0).reshape(-1, r, r))[
         ..., 0
     ].ravel()
     bp = tiles.keys >> 10
     b = np.stack([bp >> 34, (bp >> 17) & ((1 << 17) - 1), bp & ((1 << 17) - 1)], 1)
-    out = np.repeat(b * side, r * r, 0).astype(np.float64)
+    out = rows.each(b * side, r * r).astype(np.float64)
     u, v = np.tile((np.arange(r) + 0.5) / r, r), np.repeat((np.arange(r) + 0.5) / r, r)
     plane = np.array([[1, 2], [0, 2], [0, 1]])[axis]
-    rows = np.arange(n)
-    out[rows, plane[:, 0]] += np.tile(u, len(b)) * side
-    out[rows, plane[:, 1]] += np.tile(v, len(b)) * side
-    out[rows, axis] = deep
-    return out, np.repeat(f, r * r)
+    at = np.arange(n)
+    out[at, plane[:, 0]] += np.broadcast_to(u, (len(b), r * r)).ravel() * side
+    out[at, plane[:, 1]] += np.broadcast_to(v, (len(b), r * r)).ravel() * side
+    out[at, axis] = deep
+    return out, rows.each(f, r * r)
 
 
 def _skin_values(st, cover, pts: np.ndarray, f: np.ndarray, rgb: np.ndarray, r: int) -> tuple[np.ndarray, np.ndarray]:
@@ -279,6 +280,7 @@ def refine(
     mids = [cKDTree(pts[tris[np.isin(material, q.materials)]].mean(1)) for q in pieces]
     home = None if hair is None else np.argmin([m.query(hair[0], workers=-1)[0] for m in mids], 0)
     L0 = st.levels[0]
+    lost = [None if s is None else np.stack([255 - s] * 3, -1) for s in shine or [None] * len(parts)]  # as a picture
     out = []
     for g, q in enumerate(pieces):
         progress.step(DETAIL, 100 * g, 100 * len(pieces))
@@ -311,7 +313,7 @@ def refine(
             progress.check()
             some = mine[a : a + step]
             i0, i1 = np.searchsorted(bb, [some[0], some[-1] + 1])
-            use = np.unique(tt[i0:i1])
+            use = rows.distinct(tt[i0:i1])
             P, D, V = [], [], {"normal": [], "orm": [], "colour": []}
             bent: list[list] = [[], [], []]  # each wrinkle skin's change of bump and roughness
             tint: list[list] = [[], [], []]  # ... and of colour
@@ -337,8 +339,7 @@ def refine(
                     o = st._own_sample("roughmetal", p[in_].astype(np.float64) + st.origin, x, 0)
                     V["orm"].append(np.stack([o[:, 0], np.zeros(len(o)), np.zeros(len(o))], 1).astype(np.float32))
                 if shine is not None and shine[j] is not None:
-                    lost = np.repeat(255 - shine[j][..., None], 3, -1)
-                    V["orm"][-1][:, 1] = raster([replace(cut, texture=lost)], spacing, st.origin)[2][in_][:, 0]
+                    V["orm"][-1][:, 1] = raster([replace(cut, texture=lost[j])], spacing, st.origin)[2][in_][:, 0]
                 for k in range(3) if mine_creased else ():
                     skin = None if creases is None or creases[j] is None else creases[j].skins[k]
                     if skin is None:

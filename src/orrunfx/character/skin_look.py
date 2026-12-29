@@ -27,11 +27,20 @@ class SkinLook:
         self.package, self.on = str(package), on
         self.world: np.ndarray | None = None  # this frame's joints (J, 4, 4), for the eyes
 
+    def made_from(self) -> tuple:
+        """What ``rgb`` depends on."""
+        return self.package, os.stat(self.package).st_mtime_ns, self._key()
+
+    @property
+    def points(self) -> int:
+        """How many points the body has that ``rgb`` colours."""
+        return _wearable(self.package, os.stat(self.package).st_mtime_ns)
+
     @property
     def rgb(self) -> np.ndarray:
         # one colour a vertex is too coarse for what Definition adds: it would only be speckle
         skin = replace(self.on.skin, surface={**self.on.skin.surface, "definition": 0.0})
-        return _colours(self.package, os.stat(self.package).st_mtime_ns, self._key(), skin)
+        return _colours(*self.made_from(), skin)
 
     def _key(self) -> str:
         s = {**R.SURFACE, **self.on.skin.surface}
@@ -94,17 +103,18 @@ def _kept(file: str, _stamp: int) -> R.Skin:
 
 
 @lru_cache(maxsize=64)
-def _wearable(package: str, _stamp: int) -> bool:
-    from .core.package import read_character
+def _wearable(package: str, _stamp: int) -> int:
+    from .core.package import held_character
 
     from .skin_body import is_creator_body
 
-    return is_creator_body(read_character(package))
+    ch = held_character(package)
+    return len(ch.body.points) if is_creator_body(ch) else 0
 
 
 def wearable(package: str | Path) -> bool:
     """Whether skin nodes can dress this body."""
-    return _wearable(str(package), os.stat(package).st_mtime_ns)
+    return _wearable(str(package), os.stat(package).st_mtime_ns) > 0
 
 
 class NotOurs(ValueError):

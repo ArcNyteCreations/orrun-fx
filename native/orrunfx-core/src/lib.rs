@@ -36,6 +36,7 @@ mod lodsel;
 mod mesh;
 mod meshq;
 mod noise;
+mod normals;
 mod phasor;
 mod quadfield;
 mod rig;
@@ -428,6 +429,7 @@ fn orrunfx_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(transform_points, m)?)?;
     m.add_function(wrap_pyfunction!(any_out_of_range, m)?)?;
     m.add_function(wrap_pyfunction!(unit_rows, m)?)?;
+    m.add_function(wrap_pyfunction!(normals::vertex_normals, m)?)?;
     m.add_function(wrap_pyfunction!(segment_first, m)?)?;
     m.add_function(wrap_pyfunction!(segment_reduce, m)?)?;
     m.add_function(wrap_pyfunction!(segment_reduce_into, m)?)?;

@@ -177,12 +177,12 @@ def _lsq(idx: np.ndarray, w: np.ndarray, c: np.ndarray, x0: np.ndarray, iters: i
     preconditioned conjugate gradients, the three channels at once. With ``r2`` (texels a tile, every row's 4
     texels in one tile) the compiled core solves it tile by tile (``tile_lsq``, same iteration)."""
     n, m = len(idx), len(x0)
-    diag = np.bincount(idx.ravel(), (w * w).ravel(), minlength=m).astype(np.float32)
-    lam = np.float32(lam_rel * float(np.median(diag[diag > 0]))) if (diag > 0).any() else np.float32(0)
     if r2:
         return native.core("tile_lsq").tile_lsq(np.ascontiguousarray(idx, np.int32), np.ascontiguousarray(w, np.float32),
                              np.ascontiguousarray(c, np.float32), np.ascontiguousarray(x0, np.float32), int(r2),
-                             int(iters), float(lam))
+                             int(iters), float(lam_rel))
+    diag = np.bincount(idx.ravel(), (w * w).ravel(), minlength=m).astype(np.float32)
+    lam = np.float32(lam_rel * float(np.median(diag[diag > 0]))) if (diag > 0).any() else np.float32(0)
     A = sp.csr_matrix((w.ravel(), idx.ravel(), np.arange(0, 4 * n + 1, 4)), shape=(n, m))
     At = A.T  # a transposed view, no copy
     pre = (1.0 / (diag + lam))[:, None].astype(np.float32)

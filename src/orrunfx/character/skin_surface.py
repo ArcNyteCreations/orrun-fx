@@ -16,6 +16,7 @@ Everything a vertex carries (skin weights, the species' face-region masks) rides
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
 
 import numpy as np
@@ -32,13 +33,15 @@ def _edges(faces: np.ndarray):
     f = np.asarray(faces, np.int64)
     he = np.stack([f[:, [0, 1]], f[:, [1, 2]], f[:, [2, 0]]], 1).reshape(-1, 2)
     opp = f[:, [2, 0, 1]].reshape(-1)
-    key = np.sort(he, 1)
-    uniq, inv, cnt = np.unique(key, axis=0, return_inverse=True, return_counts=True)
-    if (cnt != 2).any():
+    n = int(np.max(f, initial=0)) + 1
+    key = he.min(1) * n + he.max(1)  # one number an edge: numpy sorts those without Python's lock, pairs not
+    order = np.argsort(key, kind="stable")
+    key = key[order]
+    if len(key) % 2 or (key[0::2] != key[1::2]).any() or (key[2::2] == key[1:-1:2]).any():
         raise ValueError("the skin mesh must be closed and manifold (every edge in exactly two triangles)")
-    order = np.argsort(inv, kind="stable")
-    o = opp[order].reshape(-1, 2)
-    return uniq, inv.reshape(-1, 3), o
+    inv = np.empty(len(key), np.int64)
+    inv[order] = np.arange(len(key)) // 2
+    return np.stack(np.divmod(key[0::2], n), 1), inv.reshape(-1, 3), opp[order].reshape(-1, 2)
 
 
 def _beta(n: np.ndarray) -> np.ndarray:
@@ -91,6 +94,23 @@ def loop_limit(nv: int, faces: np.ndarray):
     return (sparse.diags(1.0 - val * chi) + sparse.diags(chi) @ adj).tocsr()
 
 
+@lru_cache(maxsize=4)
+def _stencils(faces: bytes, nv: int, levels: int):
+    """(control, stencil, subdivided triangles) of a topology. Every body made in the app has the same one, so only the
+    first waits for them."""
+    from scipy import sparse
+    from scipy.sparse.linalg import splu
+
+    tris, n = np.frombuffer(faces, np.int64).reshape(-1, 3), nv
+    lu = splu(loop_limit(nv, tris).tocsc())
+    m = sparse.identity(nv, format="csr")
+    for _ in range(levels):
+        s, tris = loop_step(n, tris)
+        m = (s @ m).tocsr()
+        n = s.shape[0]
+    return lu, (loop_limit(n, tris) @ m).tocsr(), tris
+
+
 @dataclass
 class SkinSurface:
     """The smooth skin: ``points``/``faces`` (the subdivided limit surface); ``stencil``, the sparse subdivision
@@ -106,20 +126,9 @@ class SkinSurface:
     @classmethod
     def from_mesh(cls, points: np.ndarray, faces: np.ndarray, levels: int = 3) -> SkinSurface:
         """The interpolating Loop surface of a closed triangle mesh, ``levels`` subdivisions deep."""
-        from scipy import sparse
-        from scipy.sparse.linalg import splu
-
-        f = np.asarray(faces, np.int64)
-        nv = len(points)
-        lu = splu(loop_limit(nv, f).tocsc())
-        m = sparse.identity(nv, format="csr")
-        tris, n = f, nv
-        for _ in range(levels):
-            s, tris = loop_step(n, tris)
-            m = (s @ m).tocsr()
-            n = s.shape[0]
-        m = (loop_limit(n, tris) @ m).tocsr()
-        out = cls(np.zeros((n, 3)), tris, m, lu, f)
+        f = np.ascontiguousarray(faces, np.int64)
+        lu, m, tris = _stencils(f.tobytes(), len(points), levels)
+        out = cls(np.zeros((m.shape[0], 3)), tris, m, lu, f)
         out.points = out.moved(points)
         return out
 

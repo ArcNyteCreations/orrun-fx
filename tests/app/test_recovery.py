@@ -272,6 +272,26 @@ def test_a_scene_that_cannot_be_opened_leaves_the_open_one_its_bake(app, tmp_pat
 
 
 @pytest.mark.usefixtures("vulkan")
+def test_an_opening_cancelled_while_its_nodes_cook_leaves_the_open_scene_its_bake(app, tmp_path):
+    from orrunfx.core import progress
+    from orrunfx.core.commands import Engine
+
+    auto, scene, other = tmp_path / "autosave", tmp_path / "shot.orrun", tmp_path / "other.orrun"
+    e = Engine()
+    for k in range(3):
+        e.create_object(kind="rigid_box", name=f"crate{k}", position=[float(k), 0.0, 1.0])
+    e.save_scene(str(other))
+    w = _baked_and_saved(auto, scene, app)
+    cooking = []
+    with progress.reporting(lambda *_: cooking.append(progress.where()), lambda: any(cooking), nodes=True), pytest.raises(progress.Stopped):
+        w.engine.load_scene(str(other))
+    assert w.engine.scene_path == scene and w.engine.scene.object_names() == ["box1"]
+    assert len(w.engine.recorder.frames) == 5 and w.engine.recorder.path.exists()
+    assert w.engine.export_cache(str(tmp_path / "out.usda"))
+    w.close()
+
+
+@pytest.mark.usefixtures("vulkan")
 def test_kept_bakes_go_with_their_scene_file(app, tmp_path):
     auto, scene = tmp_path / "autosave", tmp_path / "shot.orrun"
     _baked_and_saved(auto, scene, app).close()

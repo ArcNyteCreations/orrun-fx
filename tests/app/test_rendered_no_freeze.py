@@ -408,11 +408,12 @@ def _no_renderer(monkeypatch, made: list):
     """The renderer's construction, noted and refused: lavapipe would take half a minute to compile it."""
     from orrunrender.slang import viewport as SV
 
-    def make(*a, **k):
-        made.append(time.perf_counter())
-        raise _Started("made")
+    class Refused(SV.SlangViewport):  # packs a scene like the real one
+        def __init__(self, *a, **k):
+            made.append(time.perf_counter())
+            raise _Started("made")
 
-    monkeypatch.setattr(SV, "SlangViewport", make)
+    monkeypatch.setattr(SV, "SlangViewport", Refused)
 
 
 def test_the_first_compile_never_runs_on_the_window(vk_app, monkeypatch, tmp_path):
@@ -472,10 +473,15 @@ def _rising(monkeypatch, steps: int):
     made = []
 
     class Slow:
-        def __init__(self, sc, packed=None, **_kw):
+        def __init__(self, sc, packed=None, instead_of=None, **_kw):
             self.name, self.left, self.film, self.gone, self.packed = sc, steps, None, False, packed
             self.image_texture, self.drawn_camera = f"picture of {sc}", None
             made.append(self)
+            if instead_of is not None:
+                instead_of.release()
+
+        def close(self):
+            pass
 
         def advance(self, seconds):
             self.left = 0 if seconds > 60 else self.left - 1

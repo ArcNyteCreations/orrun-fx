@@ -20,6 +20,8 @@ import numpy as np
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontInfo, QGlyphRun, QImage, QPainter, QPen, QRawFont, QTextLayout, QTextOption
 
+from . import programs
+
 SHADER = Path(__file__).with_name("shaders") / "text.slang"
 QUAD_DTYPE = np.dtype([("origin_uv", "<f4", 4), ("axes", "<f4", 4), ("color", "<f4", 4), ("uv_size", "<f4", 2),
                        ("mode", "<i4"), ("sdf_scale", "<f4")])
@@ -362,17 +364,10 @@ class GpuText:
         return tex
 
     def _pipeline(self, fmt):
+        """None while it is being made."""
         pipe = self._pipes.get(fmt)
         if pipe is None:
-            spy = self.spy
-            blend = {"enable_blend": True, "color": {"src_factor": spy.BlendFactor.one,
-                                                     "dst_factor": spy.BlendFactor.inv_src_alpha},
-                     "alpha": {"src_factor": spy.BlendFactor.one, "dst_factor": spy.BlendFactor.inv_src_alpha}}
-            pipe = self._pipes[fmt] = self.dev.create_render_pipeline(
-                program=self.dev.load_program(str(SHADER), ["text_vs", "text_fs"]),
-                input_layout=self.dev.create_input_layout(input_elements=[], vertex_streams=[]),
-                primitive_topology=spy.PrimitiveTopology.triangle_list, targets=[{"format": fmt, **blend}],
-                rasterizer={"cull_mode": spy.CullMode.none})
+            pipe = self._pipes[fmt] = programs.of(self.dev).get(("quads", SHADER.name, "text_vs", "text_fs", fmt.name))
         return pipe
 
     def draw(self, enc, target, painter: TextPainter) -> int:
@@ -380,7 +375,8 @@ class GpuText:
         spy = self.spy
         self._keep.clear()
         q = self.quads(painter.items)
-        if len(q) == 0:
+        pipe = self._pipeline(target.format)
+        if len(q) == 0 or pipe is None:
             return 0
         buf = self.dev.create_buffer(element_count=len(q), struct_size=QUAD_DTYPE.itemsize, data=q.view(np.uint8),
                                      usage=spy.BufferUsage.shader_resource)
@@ -388,7 +384,7 @@ class GpuText:
         w, h = target.width, target.height
         rp = enc.begin_render_pass({"color_attachments": [{"view": target.create_view({}), "load_op": spy.LoadOp.load,
                                                            "store_op": spy.StoreOp.store}]})
-        cur = spy.ShaderCursor(rp.bind_pipeline(self._pipeline(target.format)))
+        cur = spy.ShaderCursor(rp.bind_pipeline(pipe))
         t = cur["T"]
         t["quads"] = buf
         t["bitmaps"] = self._texture("bitmaps", self.bitmaps)

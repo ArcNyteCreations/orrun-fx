@@ -12,9 +12,11 @@ brick page table of docs/BRICK_LAYOUT.md, built by ``orrunfx.unified.layout.buil
 from __future__ import annotations
 
 import dataclasses
+import functools
 import math
 import os
 import sys
+import threading
 import time
 import weakref
 from dataclasses import dataclass
@@ -143,11 +145,25 @@ def ntc_constants(dev, ntc_mode: int):
                                        + ("export static const bool FIELD_GROUND = true;\n" if ntc_mode & GROUND else ""))
 
 
+_ONE_MAKER = threading.RLock()
+
+
+def _one_maker(make):
+    """Two views can be made at once, each on a thread of its own (``SlangViewport.advance``): the second waits for the program
+    the first is making. Made twice, one of the two would be dropped (see device_kernels)."""
+    @functools.wraps(make)
+    def one(*args, **kw):
+        with _ONE_MAKER:
+            return make(*args, **kw)
+    return one
+
+
 def link_program(dev, modules: list, entries: list, ntc_mode: int = 0):
     c = ntc_constants(dev, ntc_mode)
     return kept_program(dev, list(modules) + ([c] if c is not None else []), entries)
 
 
+@_one_maker
 def kept_program(dev, modules: list, entries: list):
     """The linked program of ``modules`` (entry points named in the first), one a device and kept until it closes (see
     device_kernels). A device refuses two modules of one name with different code, so the names tell programs apart."""
@@ -173,6 +189,7 @@ def kept_pipeline(dev, prog, kind: str, make):
     return pipe
 
 
+@_one_maker
 def load_program(dev, file: str, entries: list, ntc_mode: int = 0):
     """A program that reads tiles, with the neural tier's mode linked in (the renderer and warm.py: the same
     program, so the caches hold for both)."""
@@ -192,6 +209,7 @@ VIEW_FILES = ("rt.slang", "rt_update.slang", "pt.slang", "post.slang")
 _KERNELS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()  # device -> {what: (program, kernel)}
 
 
+@_one_maker
 def device_kernels(dev) -> dict:
     """The programs and compute kernels kept for ``dev`` until it closes. Never drop a program earlier: SlangPy 0.43.1
     can crash in a later ``create_shader_object`` once one was freed on a device that lives on (access violation in
@@ -204,14 +222,23 @@ def device_kernels(dev) -> dict:
     return made
 
 
+@_one_maker
+def load_view_files(dev) -> None:
+    """Read the real-time view's files, once a device. Half a second in which nothing else can use the device: an app does it on
+    a thread while it starts, before it has a window to draw."""
+    made = device_kernels(dev)
+    if VIEW_FILES not in made:
+        made[VIEW_FILES] = [dev.load_module(f) for f in VIEW_FILES]
+
+
+@_one_maker
 def shared_kernel(dev, file: str, entries: list, ntc_mode: int = 0, switches: dict[str, bool] | None = None):
     """(program, compute kernel) of ``load_program``, made once a device: a second renderer on it (a changed light or
     shot in the app's Rendered view) binds the pipeline the first one made. A kernel of its own would have the driver
     compile it again, a minute for the path tracer, with the window stopped. ``switches``: pt.slang's link-time
     switches (``SlangRenderer.still_switches``); each set of them is a program of its own."""
+    load_view_files(dev)
     made = device_kernels(dev)
-    if VIEW_FILES not in made:
-        made[VIEW_FILES] = [dev.load_module(f) for f in VIEW_FILES]
     key = (file, tuple(entries), int(ntc_mode)) + ((tuple(switches.items()),) if switches else ())
     if key not in made:
         if switches:
@@ -242,19 +269,17 @@ def ground_textures(dev, ca: list, nr: list) -> tuple:
     return (*out, dev.create_sampler(min_filter=f, mag_filter=f, mip_filter=f, address_u=w, address_v=w))
 
 
-def drain(steps):
-    """Runs work that comes in steps (``SlangViewport.advance``) to its end, here and now, and gives what it returns. A step is
-    None (a place to stop and let a window answer) or a function to run, on any thread, whose result goes back in."""
-    got = None
-    while True:
-        try:
-            job = steps.send(got)
-        except StopIteration as e:
-            return e.value
-        got = job() if job is not None else None
+def drain(steps, stop=lambda: False):
+    """Runs work that comes in steps (``SlangViewport.advance``) to its end, and gives what it returns. Between two steps it can
+    end early: when ``stop()`` says so."""
+    try:
+        while not stop():
+            next(steps)
+    except StopIteration as e:
+        return e.value
 
 
-UPLOAD = 64 << 20  # bytes sent to the GPU in one step
+UPLOAD = 16 << 20  # bytes sent to the GPU in one step: whatever draws waits that long for the device
 
 
 def upload_steps(dev, a: np.ndarray):
@@ -1513,9 +1538,10 @@ class SlangRenderer:
         kept = device_kernels(self.dev)  # a changed shot makes a new renderer: the same materials stay on the card
         key = "ground textures"
         want = (tuple(names), res, str(GD.folder()))
-        if key not in kept or kept[key][0] != want:
-            kept[key] = (want, ground_textures(self.dev, *GD.texture_mips(names, res)))
-        self.gd_tex = kept[key][1]
+        got = kept.get(key)
+        if got is None or got[0] != want:
+            got = kept[key] = (want, ground_textures(self.dev, *GD.texture_mips(names, res)))
+        self.gd_tex = got[1]
 
     def _fill(self, cur) -> None:
         cur["g_tlas"] = self.tlas
