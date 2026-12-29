@@ -52,7 +52,7 @@ class FeatherCommands:
         overlapping feathers apart. The feathers become a part of the shape, so they move with it. The answer names every node made:
         change a type on its Feather Shape, and paint where each grows with groom_stroke on ``paint``. One undo step."""
         kinds = ["contour"] if kinds is None else kinds
-        if not isinstance(kinds, list) or not kinds or len(set(map(str, kinds))) != len(kinds) or any(k not in KIND for k in kinds):
+        if not isinstance(kinds, list) or not kinds or len(set(map(str, kinds))) != len(kinds) or any(not isinstance(k, str) or k not in KIND for k in kinds):
             raise _err(f"kinds is a list of different ones of {', '.join(KIND)}")
         count, seed = _whole(count, "count", 0, 1_000_000), _whole(seed, "seed", 0, 2**31 - 1)
         length = _number(length, "length", 0.0, 10.0)

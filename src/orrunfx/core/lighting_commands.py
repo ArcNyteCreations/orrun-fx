@@ -497,6 +497,7 @@ class LightingCommands:
         and any other light settings (get_lighting lists them). Returns the lighting. One undo step."""
         from ..look import LIGHT_KINDS, Light, _rgb, studio_look
         from .commands import CommandError
+        from .object_commands import _vec
 
         if kind not in LIGHT_KINDS:
             raise CommandError(f"kind is one of {', '.join(LIGHT_KINDS)}")
@@ -511,8 +512,8 @@ class LightingCommands:
             raise CommandError(f"there is already a light named {name!r}")
         lo, hi, _ = self._subject()
         c = [0.0, 0.0, 1.0] if lo is None else [(a + b) / 2 for a, b in zip(lo, hi, strict=True)]
-        tgt = list(map(float, target)) if target is not None else c
-        pos = list(map(float, position)) if position is not None else [tgt[0] - 1.2, tgt[1] - 1.6, tgt[2] + 1.2]
+        tgt = _vec(target, "target").tolist() if target is not None else c
+        pos = _vec(position, "position").tolist() if position is not None else [tgt[0] - 1.2, tgt[1] - 1.6, tgt[2] + 1.2]
         d = [a - b for a, b in zip(tgt, pos, strict=True)]
         n = math.sqrt(sum(x * x for x in d))
         if n < 1e-9:

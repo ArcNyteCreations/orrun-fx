@@ -114,7 +114,7 @@ class ObjectCommands:
 
     @staticmethod
     def _kind_of(data: dict, node: str) -> str:
-        return next((s.type for s in G.type_for(data["nodes"][node]).outputs if s.type in SO.SHOWN), "geometry")
+        return next((s.type for s in G.type_for(data["nodes"][node]).outputs if s.type in SO.SHOWN), "")
 
     def _shape(self, name: str) -> tuple[str, str]:
         """(object, its end node) of a shape; a lone displayed node is one too."""
@@ -983,6 +983,8 @@ class ObjectCommands:
             nodes = sorted(SO.upstream(self.scene.graph, end) | {end})
         label = SO.label(self.scene.graph, self._any(object))
         apart = {"solver", "output"}
+        if G.type_for(self.scene.graph["nodes"][end]).category in apart:
+            raise CommandError(f"{label} is not an object, so it can't be duplicated here. Copy its node in the Node Editor instead")
         free = self._freed_cables(None)
 
         def change(g: G.Graph) -> tuple[str, str]:

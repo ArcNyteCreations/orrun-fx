@@ -259,3 +259,36 @@ def test_applying_a_scale_leaves_another_object_that_uses_the_shape_alone():
     was = e.field(other).distance(PTS)
     e.apply_transforms([key], "scale")
     np.testing.assert_allclose(e.field(other).distance(PTS), was, atol=1e-9)
+
+
+@pytest.mark.parametrize("what", [[{}], [[]], {}, [], [None], "sideways", 3])
+def test_apply_says_what_it_takes(what):
+    e = Engine()
+    key = e.add_shape("field_box")["id"]
+    with pytest.raises(CommandError, match="what (is location|must be)"):
+        e.apply_transforms([key], what=what)
+
+
+def test_a_solver_is_no_object_to_apply_key_or_duplicate():
+    e = Engine()
+    e.new_scene("fluid_tank_gate", spacing=0.1)
+    solver = e.create_node("rigid_solver")
+    name = solver if isinstance(solver, str) else solver["id"]
+    with pytest.raises(CommandError, match="has no transform of its own"):
+        e.apply_transforms([name])
+    with pytest.raises(CommandError, match="can't be keyed as a whole"):
+        e.key_object(name, 1.0)
+    with pytest.raises(CommandError, match="can't be duplicated"):
+        e.duplicate_object(name)
+    with pytest.raises(CommandError, match="has no place of its own"):
+        e.place_object(name, location=[1.0, 0.0, 0.0])
+
+
+def test_a_light_or_feathers_given_the_wrong_kind_of_value_say_so():
+    e = Engine()
+    key = e.add_shape("field_sphere")["id"]
+    for place in ({"target": [1, 2]}, {"position": [1.0]}):
+        with pytest.raises(CommandError, match=r"is \[x, y, z\]"):
+            e.add_light("area", **place)
+    with pytest.raises(CommandError, match="kinds is a list"):
+        e.add_feathers(key, kinds=[{"a": 1}])

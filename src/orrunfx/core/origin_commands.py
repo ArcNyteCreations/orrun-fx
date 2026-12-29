@@ -160,9 +160,10 @@ class OriginCommands:
         from .commands import CommandError
         from .object_commands import _matrix
 
-        which = set(APPLY if what == "all" else [what] if isinstance(what, str) else what if isinstance(what, (list, tuple)) else ["?"])
-        if not which or not which <= set(APPLY):
+        asked = APPLY if isinstance(what, str) and what == "all" else [what] if isinstance(what, str) else what
+        if not isinstance(asked, (list, tuple)) or not asked or not all(isinstance(w, str) and w in APPLY for w in asked):
             raise CommandError("what is location, rotation, scale, a list of them, or all")
+        which = set(asked)
         at, keys = 0.0 if frame is None else float(frame), self._several(objects)
         todo = [self._own_step(k, at) for k in keys]
         for key, _node, _kind in todo:
