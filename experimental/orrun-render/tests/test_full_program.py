@@ -24,6 +24,7 @@ def _stack() -> None:
     resource.setrlimit(resource.RLIMIT_STACK, (want if hard == resource.RLIM_INFINITY else min(want, hard), hard))
 
 
+@pytest.mark.timeout(1600)  # 190 to 480 s on GitHub's other machines, over 850 s on an AMD EPYC 7763 (2026-12-29)
 def test_the_full_program_draws_what_the_smaller_ones_draw():
     pytest.importorskip("slangpy")
     from test_slang import _vulkan_ok
@@ -31,7 +32,7 @@ def test_the_full_program_draws_what_the_smaller_ones_draw():
     if not _vulkan_ok():
         pytest.skip("no Vulkan device (install mesa-vulkan-drivers)")
     out = subprocess.run([sys.executable, __file__], env={**os.environ, "GALLIVM_PERF": "nopt"}, capture_output=True,
-                         text=True, timeout=850, preexec_fn=_stack if sys.platform == "linux" else None)
+                         text=True, timeout=1500, preexec_fn=_stack if sys.platform == "linux" else None)
     assert out.returncode == 0 and "all the same" in out.stdout, (out.returncode, out.stdout[-2000:], out.stderr[-4000:])
 
 
