@@ -297,7 +297,9 @@ jobs:
         # backlog B37/B38/B41; runs before torch goes in so ty sees the same packages as the baseline did
         if: needs.where.outputs.code == 'true' && matrix.python == '3.13'
         run: |
-          uv lock --check  # uv.lock matches pyproject.toml (re-lock with `uv lock`)
+          # uv.lock matches pyproject.toml (re-lock with `uv lock`). It fetches a wheel's metadata from GitHub, which refused
+          # one request and took a PR out of the merge queue (2026-12-29): try again
+          for i in 1 2 3; do uv lock --check && break; [ "$i" = 3 ] && exit 1; sleep 15; done
           python packaging/ci/pin_actions.py --check  # every `uses:` is a full commit SHA
           python -m pip install -q "ruff==0.17.7" "ty==1.4.0"
           ruff check src tests packaging --output-format github
