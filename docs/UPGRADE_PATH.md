@@ -17,11 +17,11 @@ How Orrastra keeps up as the technology under it changes, without breaking artis
 
 ## Promises to artists
 
-**These start with the first release.** Until then nobody uses the app, so nothing is held for old saves: nodes and the scene format change in place, and older scenes are refused ([SCENE_FORMAT.md](SCENE_FORMAT.md), owner 2026-12-26).
+**These start with the first release, except the first one:** scenes saved since December 29, 2026 already keep opening ([SCENE_FORMAT.md](SCENE_FORMAT.md), owner 2026-12-29). Until the release, nodes change in place and scenes are converted to them.
 
 These are the rules that let people trust a 1.0.
 
-1. **Old scenes always open.** Every `.orrun` scene, character package and cache carries a format version. Each release ships migration steps from every earlier version. Not tested in CI (owner 2026-12-25). Done: `.orrun` files carry a format version with migrations ([SCENE_FORMAT.md](SCENE_FORMAT.md)).
+1. **Old scenes always open.** Every `.orrun` scene, character package and cache carries a format version. Each release ships migration steps from every earlier version. Tested with scenes earlier builds saved. Done: `.orrun` files carry a format version with migrations ([SCENE_FORMAT.md](SCENE_FORMAT.md)).
 2. **Nodes are versioned, not changed.** When a node's behaviour must change, a new version of the node type is added (the way Houdini ships "Voronoi Fracture 2.0") and old scenes keep the old version until the artist upgrades it with one click. Done: every node stores its type version; older versions keep cooking until upgraded with one click ([SCENE_FORMAT.md](SCENE_FORMAT.md)).
 3. **Tools and commands are stable.** MCP tools and commands keep their names and arguments within a major version. A tool to be removed is marked deprecated for at least two minor releases, and the agent skill says what replaces it.
 4. **Results stay the same on purpose.** A sim's result changes between releases only when the release notes say so. Golden tests catch accidental changes.

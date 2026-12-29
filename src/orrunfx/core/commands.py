@@ -229,6 +229,18 @@ def _rotate_versions(p: Path, keep: int) -> None:
     shutil.copy2(p, p.with_name(f"{p.name}1"))
 
 
+def _keep_original(p: Path) -> None:
+    """Before a scene an earlier build saved is saved over: keep it as ``scene.orrun<its format>``. That build still opens it,
+    and like the older versions above it shares the scene's brick stores (Engine._save_bricks)."""
+    from ..scene import fileformat
+
+    was = fileformat.version_in(p)
+    if was is not None and was < fileformat.FORMAT_VERSION:
+        old = p.with_name(f"{p.name}{was}")
+        if not old.exists():
+            shutil.copy2(p, old)
+
+
 class CommandError(ValueError):
     pass
 
@@ -3415,11 +3427,13 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
 
     @_guarded(mutates=False)
     def save_scene(self, path: str) -> dict:
-        """Save the scene as JSON. The write is atomic: a crash mid-save keeps the old file."""
+        """Save the scene as JSON. The write is atomic: a crash mid-save keeps the old file. The first save over a scene
+        of an earlier build keeps that file beside it, named by its format (scene.orrun67)."""
         p = _path(path)
         try:
             if self.save_versions > 0 and p.exists():
                 _rotate_versions(p, self.save_versions)
+            _keep_original(p)
             keep = self._save_bricks(p)
             if self.scene.compose:
                 self._save_layer(p)
@@ -3494,8 +3508,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         block.pop("orphans", None)
         if comp.orphans:
             block["orphans"] = comp.orphans
-        flat = {k: v for k, v in data.items() if k not in C.COMPOSED and k != "compose"}
-        return {**flat, **comp.flat, "compose": block}, comp
+        return {**comp.rest, **comp.flat, "compose": block}, comp
 
     def _scene_held(self, d: dict) -> dict:
         """The parts of scene dict ``d`` its graph does not make (garments, straps, modeled breakables, their
@@ -4281,8 +4294,8 @@ def _path(path: Any) -> Path:
 
 
 def scene_from_data(data: Any) -> Scene:
-    """Build a Scene from untrusted JSON data (a file, an agent). Raises ValueError with the reason, also for a scene of
-    another format (scene/fileformat.py)."""
+    """Build a Scene from untrusted JSON data (a file, an agent). Raises ValueError with the reason. A scene of an
+    earlier format is brought up to this one (scene/fileformat.py)."""
     from ..scene import fileformat
 
     data = fileformat.check(data)

@@ -194,7 +194,7 @@ def export_stack(own: dict, block: dict | None, root_src: Path, out_dir: str | P
         if str(src) in done:
             continue
         done.add(str(src))
-        parts, blk = C.normalize(C._read(src), str(src))
+        parts, blk = C.layer(C._read(src), src)
         blk = C.check_block(blk) if blk else None
         jobs.append((parts, blk, src))
         _arcs_of(blk, src, names, todo)

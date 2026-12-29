@@ -1,8 +1,7 @@
 # Scene format and node versions
 
-Until the first release there is one scene format and one of each node: the current ones (owner 2026-12-26: nobody uses
-the app yet, so nothing is held for old saves). A scene from another build is refused, and nothing in the code
-converts or replays older ones.
+A scene saved since format 67 (the build of December 29, 2026) opens in every later build (owner 2026-12-29). There is
+still one of each node, the current one: what replaces something takes its place at once, and scenes are converted to it.
 
 ## Scene files
 
@@ -12,10 +11,37 @@ Every `.orrun` file starts with its format:
 {"format": {"name": "orrun-scene", "version": 56, "app": "0.4.0"}, "settings": {...}, "graph": {...}}
 ```
 
-- `scene/fileformat.py` checks it. A file from an earlier or a newer build is refused with a message that says so, never
+- `scene/fileformat.py` checks it. A file of an earlier format is brought up to this one as it is read, step by step
+  (`scene/upgrade.py`). One from before format 67, or from a newer build, is refused with a message that says so, never
   half read. A file without the header is read as the current format: scenes written by hand or by an agent.
-- **Changing the format:** change it, bump `FORMAT_VERSION` and add a row below. Write no migration, and update the
-  scenes in `tests/data/scenes/` (they carry no header) when they no longer fit.
+- Opening changes nothing on disk. The first save over a scene of an earlier format keeps the old file beside it, named by
+  its format: `shot.orrun67`. The build that saved it still opens it, once it has a name that ends in `.orrun` again and the
+  `.bricks` folder beside it is copied under that name.
+
+### Scenes keep opening
+
+**Changing the format:** change it, bump `FORMAT_VERSION`, add a row below, and add `STEPS[<the version before>]` to
+`scene/upgrade.py`. Steps run one after another, so each converts one version to the next and is never changed later.
+
+- Only additions: `Step()`. If a new setting's default changes how an older scene looks or plays, `change` writes the value
+  that keeps it as it was.
+- `settings={"field_box": {"extent": "size", "shine": None}}` renames or drops a node's settings, with their keys, expressions,
+  what other expressions read with `ch()`, and what subnets and node assets show of them.
+- `sockets={"field_box": {"shape": "field"}}` and `types={"field_ball": "field_sphere"}` rename inputs, outputs and nodes.
+- `change=function` does the rest on the scene's dict: move a value to its new place, turn a removed node into what replaced
+  it. It may be given a part of a scene (a layer, a library item), so it touches only what is there, and it imports nothing of the app.
+- Layers, autosaves, the scene kept with a bake, node assets, library items and setting presets go through the same steps.
+  A preset lies in a folder named after its node type: when a type is renamed, `presets_dir` needs a look too.
+
+**The check.** `tests/data/scenes/saved/shape.jsonl` lists what a scene can hold. `tests/scene/test_saved_scenes.py` fails when
+the code no longer matches it. After adding something, run `python tests/orrunfx_saved.py` to write it down. It refuses
+when something was taken away without a new format; with one, it notes what went in `gone.jsonl`, and the test then converts
+scenes that hold it. `67.zip` holds scenes that build saved, and every later build opens them. The check can't see everything:
+the text inside a setting (parts, rigs, terrain layers), lists of names (outfits, plants) and what a setting does are up to
+whoever changes them.
+
+**Files beside a scene** have versions of their own: brick stores, characters, faces, stone patterns, outfits, stories. A new
+version of one keeps reading those of December 29, 2026 (the `files` row of `shape.jsonl`).
 
 The table says when each part came in. A later row may take away what an earlier one added.
 

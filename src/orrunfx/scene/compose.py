@@ -157,7 +157,8 @@ def _read(path: Path) -> dict:
 
 def normalize(data: dict, where: str = "scene") -> tuple[dict, dict | None]:
     """A scene dict as (its composed parts, its ``compose`` block). A layer without
-    a node graph gets the graph that cooks to its objects, so every layer composes on the graph."""
+    a node graph gets the graph that cooks to its objects, so every layer composes on the graph. The parts of a layer
+    with arcs stay in the format they were saved in (``layer`` upgrades them)."""
     from . import fileformat
     from .scene import Scene
 
@@ -321,8 +322,11 @@ def _namespace(parts: dict, ref: str) -> dict:
              "links": [{**e, "from": rn(e["from"]), "to": rn(e["to"])} for e in g.get("links", [])]}
     if nets:
         out_g["nets"] = {f"{ref}{SEP}{k}": {**copy.deepcopy(v), **({"net": f"{ref}{SEP}{v['net']}"}
-                                                                   if v.get("net") is not None else {})}
+                                                                   if v.get("net") is not None else {}),
+                                               **({"params": [{**p, "target": rn(p["target"])} for p in v["params"]]} if v.get("params") else {})}
                          for k, v in nets.items()}
+    if g.get("assets"):  # what its asset nodes are made of
+        out_g["assets"] = copy.deepcopy(g["assets"])
     for key in ("boxes", "notes"):
         if g.get(key):
             out_g[key] = [{**copy.deepcopy(b), "id": f"{ref}{SEP}{b['id']}",
@@ -401,6 +405,7 @@ class Composition:
     flat: dict = field(default_factory=dict)
     orphans: dict = field(default_factory=dict)
     store_folders: dict = field(default_factory=dict)
+    rest: dict = field(default_factory=dict)
     layers: list = field(default_factory=list)  # every file read, strongest first, for describe_composition
 
 
@@ -422,12 +427,30 @@ def _empty() -> dict:
     return {"graph": {"nodes": {}, "links": []}, "bricks": []}
 
 
+def layer(data: dict, path: Path) -> tuple[dict, dict | None]:
+    """``normalize``, with the parts of a layer an earlier build saved brought up to this build's format."""
+    from . import fileformat
+
+    parts, block = normalize(data, str(path))
+    if block is not None and not block.get("flat") and fileformat.version_of(data) != fileformat.FORMAT_VERSION:
+        weak = _compose_arcs(check_block(block), path.parent, (path,), Composition(block={}, base=None, weak={}))
+        parts = _upgraded(parts, data, weak)
+    return parts, block
+
+
+def _upgraded(parts: dict, data: dict, weak: dict) -> dict:
+    from . import fileformat
+
+    return {k: v for k, v in fileformat.upgraded({**parts, "format": data.get("format")}, weak).items() if k != "format"}
+
+
 def _compose_file(path: Path, stack: tuple, comp: Composition) -> dict:
     if path in stack:
         raise ComposeError(f"layers loop: {' -> '.join(p.name for p in (*stack, path))}")
     if len(stack) >= MAX_DEPTH:
         raise ComposeError(f"layers are nested more than {MAX_DEPTH} deep")
-    parts, block = normalize(_read(path), str(path))
+    data = _read(path)
+    parts, block = normalize(data, str(path))
     comp.layers.append(str(path))
     folder = path.with_name(path.name + ".bricks")
     for h in _brick_hashes(parts):
@@ -438,7 +461,7 @@ def _compose_file(path: Path, stack: tuple, comp: Composition) -> dict:
     weak = _compose_arcs(block, path.parent, (*stack, path), comp)
     if block.get("flat"):
         return parts
-    flat, _orph = over(weak, parts)
+    flat, _orph = over(weak, _upgraded(parts, data, weak))
     return flat
 
 
@@ -531,11 +554,16 @@ def split_orphans(merged: dict) -> tuple[dict, dict]:
 def compose(scene_dict: dict, path: str | Path | None) -> Composition:
     """Compose a scene whose ``compose`` block names its arcs: ``flat`` is what the app works on. A layer file
     holds only its opinions over its arcs; a scene dict marked ``"flat": true`` (the app's own copy: undo steps,
-    the autosave, ``describe_scene``) already holds the composed result and is taken as it is."""
+    the autosave, ``describe_scene``) already holds the composed result and is taken as it is. ``rest`` is what else the
+    scene dict holds (its cloth, characters...), in this build's format like all of the result."""
+    from . import fileformat
+
     block = check_block(scene_dict.get("compose") or {})
     base = Path(path).parent if path is not None else None
     comp = Composition(block=block, base=base, weak={})
     comp.weak = _compose_arcs(block, base, (Path(path),) if path is not None else (), comp)
+    scene_dict = fileformat.upgraded(scene_dict, comp.weak)
+    comp.rest = {k: v for k, v in scene_dict.items() if k not in COMPOSED and k != "compose"}
     own = {k: _plain(scene_dict[k]) for k in COMPOSED if k in scene_dict}
     if block.get("flat"):
         comp.flat = own

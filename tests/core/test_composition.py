@@ -372,3 +372,26 @@ def test_new_scene_forgets_the_old_path_and_edits_reach_the_first_frame(tmp_path
     e.brick_edit("rock", {"kind": "sphere", "centre": [0.3, 0.0, 0.0], "radius": 0.1}, op="union")
     after = e.brick_gen_at("rock", 0).hash()
     assert after != before and after == e.scene.bricks[0]["store"] == e.scene.bricks[0]["frames"][0][1]
+
+
+def test_a_reference_brings_its_subnets_and_node_assets(tmp_path):
+    from orrunfx.core import nodegraph as G
+
+    prop = Engine()
+    prop.new_scene()
+    prop.create_effect("portal")
+    prop.create_node("grid", "floor")
+    made = prop.create_asset(["floor"], "Referenced floor", save=False)["node"]
+    prop.save_scene(str(tmp_path / "prop.orrun"))
+    shot = Engine()
+    shot.new_scene()
+    shot.add_reference("p", str(tmp_path / "prop.orrun"))
+    shot.save_scene(str(tmp_path / "shot.orrun"))
+    kind = prop.scene.graph["nodes"][made]["type"]
+    del G.NODE_TYPES[kind], G.NODE_VERSIONS[kind]  # as after a restart
+    e = Engine()
+    e.load_scene(str(tmp_path / "shot.orrun"))
+    g = e.scene.graph
+    assert g["nodes"][f"p:{made}"]["type"] == kind and kind in g["assets"]
+    for k, net in prop.scene.graph["nets"].items():
+        assert [p["target"] for p in g["nets"][f"p:{k}"]["params"]] == [f"p:{p['target']}" for p in net["params"]] != []

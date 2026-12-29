@@ -32,6 +32,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 
 from ..folders import app_dir
+from ..scene import fileformat, upgrade
 from . import files as F
 
 FORMAT = "orrun-library-asset"
@@ -316,6 +317,14 @@ def payload(a: dict, v: int | None = None) -> dict:
         raise LibraryError(f"{a['name']} v{version_of(a, v)['v']} could not be read: {e}") from None
     if not isinstance(p, dict):
         raise LibraryError(f"{a['name']} is damaged")
+    was = p.pop("scene_format", upgrade.OLDEST)
+    try:
+        if p.get("kind") == "lighting":
+            p["lighting"] = upgrade.piece("lighting", p.get("lighting"), fileformat.check_piece(was), fileformat.FORMAT_VERSION)
+        elif p.get("kind") == "object":
+            p = upgrade.piece("object", p, fileformat.check_piece(was), fileformat.FORMAT_VERSION)
+    except ValueError as e:
+        raise LibraryError(f"{a['name']}: {e}") from None
     return F.resolve(p, d)
 
 
@@ -374,7 +383,7 @@ def save(name: str, kind: str, fill: Callable[[Path], tuple[dict, list[str]]], *
     tmp = Path(tempfile.mkdtemp(prefix=".new-", dir=root))
     try:
         data, missing = fill(tmp)
-        _write(tmp / "payload.json", data)
+        _write(tmp / "payload.json", {**data, "scene_format": fileformat.FORMAT_VERSION})
         pic = _picture_into(picture, tmp)
         listed = _files_of(tmp)
         _write(tmp / "version.json", {"files": listed})

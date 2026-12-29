@@ -2,9 +2,10 @@
 
 Used by `/code-review` and by review agents. Flag only real breaks of these rules or real bugs; no style nits.
 
-1. **No code is kept for old saves or as a stand-in** until the release candidate (docs/SCENE_FORMAT.md): no format
-   migrations, no second versions of the app's nodes, no replaced code left beside what replaced it. A changed file
-   format bumps `FORMAT_VERSION`.
+1. **Saved scenes keep opening, and nothing is kept as a stand-in** (docs/SCENE_FORMAT.md). A change to what a scene can
+   hold bumps `FORMAT_VERSION` and has a `Step` in `scene/upgrade.py` that loses nothing the artist made; a new setting whose
+   default changes how older scenes look or play needs one too. No second versions of the app's nodes, no replaced code left
+   beside what replaced it.
 2. **Outside tools and models are listed.** Anything the change downloads, installs or depends on outside this
    repo has an entry in `src/orrunfx/components/components.toml` and a row in `docs/COMPONENTS.md`, with a
    free licence; `bundle = true` only when redistribution is allowed.

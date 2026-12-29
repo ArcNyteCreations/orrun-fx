@@ -18,9 +18,12 @@
   time assert. **One owner per shared failure:** if a failure isn't from your change, check the open
   `ci-broken` and `flaky` issues before fixing it. If one is assigned, wait or rebase; if none, open one, assign
   yourself, and fix it in its own small PR, so parallel PRs don't fix the same bug three times.
-- **Hold nothing for old saves until the release candidate (owner 2026-12-26).** Change nodes and the scene format in
-  place and bump `FORMAT_VERSION`; write no migrations, no second node versions and no tests for older scenes
-  (docs/SCENE_FORMAT.md). When something replaces code, the old code and its tests go in the same PR: no stand-ins.
+- **Scenes keep opening (owner 2026-12-29).** A scene saved since scene format 67 opens in every later build. A change
+  that renames, removes or narrows a node, setting, socket, choice, scene field or render option bumps `FORMAT_VERSION`
+  and adds the `Step` that converts scenes of the version before (`scene/upgrade.py`, docs/SCENE_FORMAT.md). After adding
+  one, run `python tests/orrunfx_saved.py`. Formats before 67 stay unsupported.
+- **Everything else replaced goes at once (owner 2026-12-26).** When something replaces code, the old code and its tests go
+  in the same PR: no stand-ins, no second node versions. The step moves scenes to what replaced it.
 - **Tests run on the compiled core only** (docs/NATIVE_CORE.md). Write none for the numpy fallback (owner 2026-12-25).
 - **Don't merge main into your branch just to catch up.** Main doesn't require branches to be up to date, so a
   catch-up merge only re-runs the whole suite on main's changes (2026-12-12 audit: 29% of PR test time).
