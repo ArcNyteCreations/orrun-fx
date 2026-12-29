@@ -109,6 +109,13 @@ def started_by_nightly(run: dict) -> bool:
             and run.get("name") in BY_NAME and (run.get("actor") or {}).get("login") == BOT)
 
 
+def planned_minutes(run: dict) -> float:
+    """The usual time of a nightly suite someone started by hand on main (a release's full run), else 0. Its green
+    runs may be too few to tell, and the watchdog would take a long suite for a stuck one."""
+    by_hand = run.get("event") == "workflow_dispatch" and run.get("head_branch") == "main"
+    return BY_NAME[run["name"]].minutes if by_hand and run.get("name") in BY_NAME else 0.0
+
+
 def may_rerun(run: dict, now: _dt.datetime) -> bool:
     """False for a nightly run that would not finish inside the window when started again now."""
     if not started_by_nightly(run):

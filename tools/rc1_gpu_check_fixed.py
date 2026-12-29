@@ -7,7 +7,7 @@ subprocess.run(["powershell", "-NoProfile", "-Command",
                 "Where-Object { $_.ProviderName -match 'nvlddmkm|Display|dxgkrnl' } | Select-Object -First 15 TimeCreated,Id,ProviderName,Message | Format-List"], check=False)
 subprocess.run(["nvidia-smi"], check=False)
 subprocess.run([sys.executable, "-m", "pip", "install", "-q", "-e", ".[dev]"], check=True)
-TESTS = ["tests/rigid/test_solid_settings.py", "tests/rigid/test_rigid_core.py", "tests/solid/test_flesh_tets.py", "tests/destruction/test_destruction_gate.py", "tests/cloth/test_layers.py"]
+TESTS = ["tests/gas/test_gas_nodes.py", "tests/solid/test_flesh_tets.py", "tests/cloth/test_layers.py", "tests/core/test_spill.py", "tests/components/test_app_entry.py"]
 for t in TESTS:
     print("=====", t, flush=True)
     try:

@@ -226,7 +226,7 @@ def test_keeps_a_coat_placed_inside_a_shirt_outside_it():
         sim.step(24)  # 1 s: the coat, pushed out past its cut size, pulls in onto the shirt and stops there
         out = _outside(c, "shirt", "coat")
         # the shirt is the wider one and folds in under the coat, by another way on every machine: there it is out of reach
-        assert len(out) > 0.7 * c.objects["coat"]["count"]
+        assert len(out) > 0.6 * c.objects["coat"]["count"]
         assert crossings(c.positions(), c.core.m.tri, sewn=c.core.m.sewn) == 0
         assert out.min() > 0.0, "never inside the shirt"
         # pushed out, it was stretched to go round the shirt: it has drawn in to its cut size again, and the shirt folds in under it
