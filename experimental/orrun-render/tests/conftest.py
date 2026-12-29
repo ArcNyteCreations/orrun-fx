@@ -40,8 +40,9 @@ def view_dev():
     return shared_device("vulkan")[1]
 
 
-# The live view's tests. pytest-xdist (--dist loadgroup) keeps those on view_dev, and modules whose module-wide fixture
-# is slow to make, on one worker
+# The live view's tests, a CI part of their own (.github/workflows/renderer-tests.yml). pytest-xdist (--dist loadgroup)
+# keeps each of these modules, and those whose module-wide fixture is slow to make, on one worker: what one test compiled,
+# the next one has. All of them on one worker took 40 to 50 minutes in a row
 _VIEW = {"test_night_live", "test_ntc", "test_retile", "test_slang_ground", "test_slang_realtime", "test_slang_rt_lights"}
 _ONE_WORKER = {"test_ntc", "test_field_shell", "test_moving_wrinkles"}
 
@@ -77,7 +78,5 @@ def pytest_collection_modifyitems(config, items):
         return
     for it in items:
         name = it.module.__name__
-        if name in _ONE_WORKER:
+        if name in _ONE_WORKER | _VIEW:
             it.add_marker(pytest.mark.xdist_group(name))
-        elif name in _VIEW:
-            it.add_marker(pytest.mark.xdist_group("view"))
