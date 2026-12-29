@@ -267,6 +267,14 @@ def _solid_cases(scale: float) -> dict:
     from orrunfx.terrain import fmath as land_maths
     from orrunfx.terrain import noise as land
 
+    from orrunfx.app import soft_field
+    from orrunfx.app.viewport import OrbitCamera
+
+    dots = np.random.default_rng(5).normal(size=(max(int(60_000 * scale), 50), 3))
+    dots /= 2.0 * np.linalg.norm(dots, axis=1)[:, None]
+    eye = OrbitCamera()
+    eye.frame(np.full(3, -0.5), np.full(3, 0.5))
+
     side = max(int(1024 * scale**0.5), 16)
     lx, ly = np.meshgrid(np.arange(side) * 10.0, np.arange(side) * 10.0)
     hills, one = 500.0 * land.fbm(lx, ly, 1, 3000.0), np.ones((side, side))
@@ -297,6 +305,7 @@ def _solid_cases(scale: float) -> dict:
         "quad_positions (20k vertices, 10 sweeps)": sweeps,
         "rock_waves (1M points, 4 octaves)": lambda: noise._waves(rock, waves),
         "ground_heights (1M points, 2048 and 1024 px levels)": lambda: laid._laid(*levels, 0.4, rx / 5, ry / 5, 3),
+        "splat_cells (60k cells, 1280 x 720)": lambda: soft_field.splat(eye, dots, 2.0 * dots, np.abs(dots), 0.03, 1280, 720),
         "phasor_sums (1M points)": lambda: phasor._sums(rx, ry, 0.6, 0.8, 0.1, 120.0, 1, 7000),
         "cliff_cut (200k points near a wall)": cliff,
         "triplanar_read (1M texels, a 2048 px image)": lambda: _triplanar(tex, places, mix),

@@ -1,26 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""FR7: the hero gate and the finger macro gate, the renderer's last gates before rc.1 (PRE_RELEASE 2.7).
+"""FR7: the hero gate, a check of film mode on textured props, run by hand (the finger parts were dropped,
+owner 2026-12-29).
 
-Every part is checked against an independent renderer running the same physics (owner's pick, 2026-12-17), so a
-gap is a renderer bug, not a model choice:
+It is checked against an independent renderer running the same physics (owner's pick, 2026-12-17), so a gap is a
+renderer bug, not a model choice:
 
 - **hero** (``hero``): textured props from the Khronos glTF sample set (test inputs, never shipped) imported as U1
   brick stores and rendered in film mode, against Cycles rendering the source mesh and textures in the same studio
   (``field_reference``): FLIP over the frame and over the edge mask, each against Cycles' own noise floor (Cycles
   with another seed), plus the FR2 edge-speck check. Then every prop in one scene: the GPU memory it takes must leave
   8 GB of a 24 GB card free (design target) and the scene must render.
-- **finger skin** (``finger_skin``): the finger macro's skin (a capsule 16 mm across at the 0.25 mm hero cell,
-  biophysical skin, index-matched boundary) in spectral film mode against Mitsuba 3's volumetric path tracer on the
-  same coefficients with the epidermis as a real 60 um layer (an offset mesh), not our thin-layer approximation:
-  FLIP and the CIEDE2000 of each region's mean colour (lit, terminator, shadow, silhouette), so a curved-skin bias shows where it lives.
-- **finger hair** (``finger_hair``): the vellus hairs on the finger against Cycles' Principled Hair with the Huang
-  model (the model our strands use; Mitsuba's hair is Chiang's), same curves, same melanin, a plain diffuse finger.
-  Film mode when it takes strands, else the FR1 core (``report["finger_hair"]["renderer"]`` says which).
-
 Each run also writes the blind A/B pairs (``ab/``: our film render and the reference of the same shot, as PNGs) that
 ``orrunrender.bench.fr7_ab`` turns into the owner's blind A/B page.
 
-    python -m orrunrender.bench.fr7 OUT [--parts hero,finger_skin,finger_hair] [--quick]
+    python -m orrunrender.bench.fr7 OUT [--quick]
 
 ``--quick`` renders tiny frames at few samples (a lavapipe smoke test; the numbers mean nothing). Gates on the
 report: ``gate(report)`` (tools/slang/gate.py's ``fr7`` section).
@@ -31,12 +24,10 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import math
 import os
 import shutil
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import urllib.request
@@ -44,20 +35,16 @@ from pathlib import Path
 
 import numpy as np
 
-from .. import metrics as M
 
-# -- the bars (design page targets: FLIP <= 0.03 vs reference, spectral dE <= 1, hero scene fits 24 GB with 8 spare)
+# -- the bars (design page targets: FLIP <= 0.03 vs reference, hero scene fits 24 GB with 8 spare)
 HERO_FLIP_OVER_NOISE = 0.03  # a view's FLIP may exceed Cycles' own noise floor by this much (frame and edges)
-SKIN_FLIP = 0.03  # finger skin vs Mitsuba, each region's mean FLIP
-SKIN_DE = 1.0  # finger skin vs Mitsuba, each region's mean CIEDE2000
-HAIR_FLIP_OVER_NOISE = 0.03  # vellus vs Cycles Huang, over the hair mask, above Cycles' noise floor
 HERO_VRAM_GB = 16.0  # 24 GB card with 8 GB spare
 # The importer picks its cell from the texture texel (1000-3000 cells an axis for these props: the first 4090 run
 # spent its whole 200 min importing one). The gate caps a prop's longest axis at this many cells.
 PROP_CELLS = int(os.environ.get("FR7_PROP_CELLS", "512"))
 # Each part runs in its own process and is killed (traceback dumped first) past its budget, so a slow part costs
 # its budget and the rest still report. Seconds; hero is per prop, plus the side-by-side scene.
-BUDGET_S = {"hero_prop": 15 * 60, "hero_scene": 10 * 60, "finger_skin": 25 * 60, "finger_hair": 15 * 60}
+BUDGET_S = {"hero_prop": 15 * 60, "hero_scene": 10 * 60}
 
 ASSETS = "https://raw.githubusercontent.com/KhronosGroup/glTF-Sample-Assets/main/Models/{m}/glTF/"
 # Khronos glTF sample props with base colour, metal-roughness, normal (and mostly occlusion) maps and no emission
@@ -268,267 +255,6 @@ def hero_scene(res: int, spp: int, quick: bool, log=print) -> dict:
     return row
 
 
-# -- finger: skin vs Mitsuba ----------------------------------------------------------------------------------------
-FINGER_R, FINGER_HALF = 8e-3, 22e-3
-
-
-def finger_camera(width: int, height: int):
-    from ..scene import Camera  # noqa: PLC0415
-
-    return Camera(position=(0.002, -0.016, 0.031), target=(0.0, 0.0, 0.006), fov_deg=40, width=width, height=height)
-
-
-KEY_QUAD = ((-0.04, -0.03, 0.05), (0.0, 0.02, 0.0), (0.02, 0.0, 0.01))
-KEY_RADIANCE = (40.0, 38.0, 35.0)
-ENV = (0.02, 0.02, 0.025)
-
-
-def finger_skin_scene(width: int, height: int, params=None, cell: float = 0.25e-3):
-    """The finger macro's skin alone: a field capsule with biophysical skin, index-matched (ior 1, smooth) so the
-    reference can be the same media with null boundaries, under the finger macro's key and sky."""
-    from ..scene import Scene, quad  # noqa: PLC0415
-    from ..skin import PRESETS  # noqa: PLC0415
-    from . import scenes as S  # noqa: PLC0415
-
-    s = Scene(camera=finger_camera(width, height), environment=ENV, max_bounces=64)
-    s.unit_scale = 1.0
-    skin = s.add_material((0.8, 0.6, 0.5), subsurface=1.0, subsurface_ior=1.0, subsurface_roughness=0.0,
-                          skin=params or PRESETS["fair"], name="skin")
-    key = s.add_material(emission=KEY_RADIANCE, name="key")
-    s.add_field("finger", S.field_capsule(FINGER_HALF, FINGER_R, cell), skin)
-    s.add_mesh("key", *quad(*KEY_QUAD), key)
-    return s
-
-
-def mitsuba_finger_skin(scene, params, spp: int, variant: str | None = None) -> np.ndarray:
-    """Mitsuba 3 (volpathmis, spectral) on the same finger: the capsule as a fine mesh with an epidermis layer (a
-    second capsule ``epidermis_mm`` inside it) over the dermis, null (index-matched) boundaries, the same key quad
-    (two-sided) and sky. Built in millimetres (Mitsuba's ray epsilon swallows a 60 um layer in metres)."""
-    from .. import skin as SK  # noqa: PLC0415
-    from . import mitsuba as MB  # noqa: PLC0415
-    from . import scenes as S  # noqa: PLC0415
-
-    mi = MB._mi(variant)
-    lam, _, _ = MB.sp.tables()
-    c = SK.coefficients(params, lam, unit_scale=1e-3)
-    e = float(c["epidermis"])
-    mm = 1000.0
-    cam = scene.camera
-    with tempfile.TemporaryDirectory() as tmp:
-        outer = os.path.join(tmp, "outer.obj")
-        inner = os.path.join(tmp, "inner.obj")
-        v, t = S.capsule_mesh(FINGER_HALF * mm, FINGER_R * mm, segments=512, body_rings=256, cap_rings=128)
-        MB._write_obj(outer, v, t)
-        v, t = S.capsule_mesh(FINGER_HALF * mm, FINGER_R * mm - e, segments=512, body_rings=256, cap_rings=128)
-        MB._write_obj(inner, v, t)
-        kv, kt = _quad_np(KEY_QUAD)
-        key = os.path.join(tmp, "key.obj")
-        MB._write_obj(key, kv * mm, kt)
-        mua_e = c["mua_epi"]
-        st_d = c["mua_derm"] + c["musp_derm"]
-        epi = {"type": "homogeneous", "sigma_t": MB._regular(mua_e + c.get("musp_epi", 0.0 * mua_e)),
-               "albedo": MB._regular(c["musp_epi"] / (mua_e + c["musp_epi"])) if "musp_epi" in c else 0.0,
-               "phase": {"type": "isotropic"}}
-        derm = {"type": "homogeneous", "sigma_t": MB._regular(st_d), "albedo": MB._regular(c["musp_derm"] / st_d),
-                "phase": {"type": "isotropic"}}
-        d = {
-            "type": "scene",
-            "integrator": {"type": "volpathmis", "max_depth": -1, "rr_depth": 200},
-            "sensor": {"type": "perspective", "fov": float(cam.fov_deg), "fov_axis": "x", "near_clip": 0.1,
-                       "far_clip": 1e5, "to_world": MB._look_at(np.multiply(cam.position, mm), np.multiply(cam.target, mm),
-                                                              cam.up),
-                       "film": {"type": "hdrfilm", "width": int(cam.width), "height": int(cam.height),
-                                "rfilter": {"type": "box"}, "pixel_format": "rgb", "component_format": "float32"},
-                       "sampler": {"type": "independent", "sample_count": int(spp)}},
-            "env": {"type": "constant", "radiance": {"type": "rgb", "value": list(ENV)}},
-            "epi": epi, "derm": derm,
-            "outer": {"type": "obj", "filename": outer, "bsdf": {"type": "null"}, "interior": {"type": "ref", "id": "epi"}},
-            "inner": {"type": "obj", "filename": inner, "bsdf": {"type": "null"},
-                      "interior": {"type": "ref", "id": "derm"}, "exterior": {"type": "ref", "id": "epi"}},
-            "key": {"type": "obj", "filename": key, "face_normals": True,
-                    "bsdf": {"type": "twosided", "material": {"type": "diffuse", "reflectance": {"type": "rgb", "value": [0.0] * 3}}},
-                    "emitter": {"type": "area", "radiance": {"type": "rgb", "value": list(KEY_RADIANCE)}}},
-            "key_back": {"type": "obj", "filename": key, "face_normals": True, "flip_normals": True,
-                         "bsdf": {"type": "null"},
-                         "emitter": {"type": "area", "radiance": {"type": "rgb", "value": list(KEY_RADIANCE)}}},
-        }
-        img = np.array(mi.render(mi.load_dict(d), spp=int(spp)), dtype=np.float32)
-    return img[..., :3]
-
-
-def _quad_np(q):
-    from ..scene import quad  # noqa: PLC0415
-
-    v, t = quad(*q)
-    return np.asarray(v, np.float64), np.asarray(t, np.int64)
-
-
-def camera_rays(cam) -> tuple[np.ndarray, np.ndarray]:
-    """Pixel-centre rays (origin, unit direction), row 0 at the top, horizontal field of view (the renderers' camera)."""
-    pos, right, up, fwd = cam.basis()
-    w, h = cam.width, cam.height
-    tx = math.tan(math.radians(cam.fov_deg) / 2)
-    ys, xs = np.mgrid[0:h, 0:w]
-    u = ((xs + 0.5) / w * 2 - 1) * tx
-    v = (1 - (ys + 0.5) / h * 2) * tx * h / w
-    d = fwd[None, None] + u[..., None] * right + v[..., None] * up
-    d /= np.linalg.norm(d, axis=-1, keepdims=True)
-    return np.broadcast_to(pos, d.shape), d
-
-
-def capsule_hit(o, d, half: float, r: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Ray-march an exact capsule SDF (along x): hit mask, unit normal and hit point per ray."""
-    o = np.asarray(o, np.float64).reshape(-1, 3)
-    d = np.asarray(d, np.float64).reshape(-1, 3)
-    t = np.zeros(len(o))
-    hit = np.zeros(len(o), bool)
-    for _ in range(256):
-        p = o + d * t[:, None]
-        q = p.copy()
-        q[:, 0] = np.clip(p[:, 0], -half, half)
-        q[:, 1:] = 0
-        dist = np.linalg.norm(p - q, axis=1) - r
-        hit |= dist < 1e-7
-        t = np.where(hit, t, t + np.maximum(dist, 1e-7))
-        if (hit | (t > 1.0)).all():
-            break
-    p = o + d * t[:, None]
-    q = p.copy()
-    q[:, 0] = np.clip(p[:, 0], -half, half)
-    q[:, 1:] = 0
-    n = p - q
-    n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-30)
-    return hit, n, p
-
-
-def skin_regions(cam) -> dict[str, np.ndarray]:
-    """Where on the finger a pixel lies: lit (key n.l > 0.35), terminator (|n.l| <= 0.35), shadow (n.l < -0.35),
-    silhouette (n.v < 0.25, a 2-pixel rim of the finger)."""
-    o, d = camera_rays(cam)
-    hit, n, p = capsule_hit(o, d, FINGER_HALF, FINGER_R)
-    kv, _ = _quad_np(KEY_QUAD)
-    lvec = kv.mean(0)[None] - p  # to the key's centre from each hit point
-    lvec /= np.linalg.norm(lvec, axis=1, keepdims=True)
-    nl = (n * lvec).sum(1)
-    nv = -(n * d.reshape(-1, 3)).sum(1)
-    h, w = cam.height, cam.width
-    sil = hit & (nv < 0.25)
-    out = {"finger": hit, "lit": hit & ~sil & (nl > 0.35), "terminator": hit & ~sil & (np.abs(nl) <= 0.35),
-           "shadow": hit & ~sil & (nl < -0.35), "silhouette": sil}
-    return {k: v.reshape(h, w) for k, v in out.items()}
-
-
-def finger_skin(out: Path, res: int, spp: int, ref_spp: int, quick: bool, log=print) -> dict:
-    from .. import skin as SK  # noqa: PLC0415
-    from ..skin import PRESETS  # noqa: PLC0415
-    from ..slang.film import FilmRenderer  # noqa: PLC0415
-    from . import mitsuba as MB  # noqa: PLC0415
-    from . import ref_cache as RC  # noqa: PLC0415
-    from . import scenes as S  # noqa: PLC0415
-
-    w, h = res, res * 2 // 3
-    rows = {}
-    for name in (("fair",) if quick else ("fair", "dark")):
-        params = PRESETS[name]
-        s = finger_skin_scene(w, h, params)
-        t0 = time.perf_counter()
-        r = FilmRenderer(s, spectral=True)
-        ours = r.render(spp, seed=1)
-        r.close()
-        t_or = time.perf_counter() - t0
-        t0 = time.perf_counter()
-        # Mitsuba's finger doesn't change between nights: rendered once, then read back (bench.ref_cache)
-        k = RC.key("mitsuba", s, params, int(ref_spp), RC.version("mitsuba"),
-                   RC.source(mitsuba_finger_skin, MB, SK, S.capsule_mesh))
-        ref = RC.cached("mitsuba", k, lambda: mitsuba_finger_skin(s, params, ref_spp), log)
-        t_mi = time.perf_counter() - t0
-        regions = skin_regions(s.camera)
-        err = _flip_map(ours, ref)
-        # colour at one adaptation: white = twice the reference finger's mean luminance (L* ~ 76 there), so dE
-        # measures colour, not where the exposure puts L* (scene-linear 1 is not white here)
-        white = 2.0 * max(float(_lum(ref)[regions["finger"]].mean()), 1e-9)
-        row = {"spp": spp, "mitsuba_spp": ref_spp, "seconds_orrun": round(t_or, 1), "seconds_mitsuba": round(t_mi, 1),
-               "regions": {}}
-        for k, m in regions.items():
-            if m.sum() < 4:
-                continue
-            mo, mr = ours[m].mean(0), ref[m].mean(0)  # colour: the region's mean (per-pixel dE is sample noise)
-            de = float(M.delta_e2000(M.srgb_to_lab(mo[None], white), M.srgb_to_lab(mr[None], white))[0])
-            row["regions"][k] = {"pixels": int(m.sum()), "flip": float(err[m].mean()), "de": de,
-                                 "brightness": float(ours[m].mean() / max(ref[m].mean(), 1e-12))}
-        rows[name] = row
-        d = out / "finger_skin"
-        d.mkdir(parents=True, exist_ok=True)
-        _png(d / f"{name}-orrun.png", _display(ours))
-        _png(d / f"{name}-mitsuba.png", _display(ref))
-        _png(d / f"{name}-flip.png", err)
-        np.save(d / f"{name}-orrun.npy", ours.astype(np.float32))
-        np.save(d / f"{name}-mitsuba.npy", ref.astype(np.float32))
-        _ab(out, f"finger_skin_{name}", d / f"{name}-orrun.png", d / f"{name}-mitsuba.png")
-        log(f"finger skin {name}: {json.dumps(row)}")
-    return rows
-
-
-# -- finger: vellus vs Cycles Huang ---------------------------------------------------------------------------------
-def finger_hair(out: Path, res: int, spp: int, cycles_spp: int, quick: bool, log=print) -> dict:
-    from . import cycles  # noqa: PLC0415
-    from . import scenes as S  # noqa: PLC0415
-
-    import copy  # noqa: PLC0415
-
-    from . import slang_scenes as SS  # noqa: PLC0415
-
-    w, h = res, res * 2 // 3
-    n = 600 if quick else 3000
-    which = "film"
-    try:
-        from ..slang.film import FilmRenderer  # noqa: PLC0415
-
-        s = S.finger_macro(width=w, height=h, vellus=n)  # the key quad, as the finger gate is meant to be lit
-        r = FilmRenderer(s)
-    except ValueError:  # film mode without strands yet: the FR1 core (same Huang BSDF and strand tracer), sun-lit
-        from ..slang.renderer import SlangRenderer  # noqa: PLC0415
-
-        which = "fr1_core"
-        s = SS.vellus_macro(width=w, height=h, vellus=n)
-        r = SlangRenderer(s)
-    # Cycles can't read bricks: its finger is the same capsule as a fine mesh, carrying the same strands
-    ref_s = copy.deepcopy(s)
-    mat = ref_s.fields[0].material
-    ref_s.fields.clear()
-    ref_s.add_mesh("finger", *S.capsule_mesh(FINGER_HALF, FINGER_R, 256, 128, 64), mat)
-    bare = copy.deepcopy(ref_s)
-    bare.strands.clear()
-    t0 = time.perf_counter()
-    ours = r.render(spp, seed=1)
-    r.close()
-    t_or = time.perf_counter() - t0
-    dev = os.environ.get("FR7_CYCLES_DEVICE", "GPU")
-    t0 = time.perf_counter()
-    ref = cycles.render_cached(ref_s, cycles_spp, dev, seed=1).image  # read back when unchanged (bench.ref_cache)
-    noise = cycles.render_cached(ref_s, cycles_spp, dev, seed=2).image
-    t_cy = time.perf_counter() - t0
-    base = cycles.render_cached(bare, cycles_spp, dev, seed=1).image  # same samples as ref: the difference is the hairs
-    hair = np.abs(_lum(ref) - _lum(base)) > 0.02 * max(float(_lum(base).max()), 1e-6)  # where the hairs show
-    err = _flip_map(ours, ref)
-    nerr = _flip_map(noise, ref)
-    row = {"renderer": which, "spp": spp, "cycles_spp": cycles_spp, "hair_pixels": int(hair.sum()),
-           "flip_mean": float(err.mean()), "noise_flip_mean": float(nerr.mean()),
-           "flip_hair": float(err[hair].mean()) if hair.any() else None,
-           "noise_flip_hair": float(nerr[hair].mean()) if hair.any() else None,
-           "seconds_orrun": round(t_or, 1), "seconds_cycles": round(t_cy, 1)}
-    d = out / "finger_hair"
-    d.mkdir(parents=True, exist_ok=True)
-    _png(d / "orrun.png", _display(ours))
-    _png(d / "cycles.png", _display(ref))
-    _png(d / "flip.png", err)
-    _png(d / "hair_mask.png", hair.astype(float))
-    np.save(d / "orrun.npy", ours.astype(np.float32))
-    _ab(out, "finger_hair", d / "orrun.png", d / "cycles.png")
-    log(f"finger hair: {json.dumps(row)}")
-    return row
-
-
 # -- helpers ------------------------------------------------------------------------------------------------------
 def _lum(img: np.ndarray) -> np.ndarray:
     a = np.asarray(img, np.float64)
@@ -568,7 +294,7 @@ def _ab(out: Path, shot: str, ours: Path, ref: Path) -> None:
 
 # -- the gate -----------------------------------------------------------------------------------------------------
 def gate(report: dict) -> list[str]:
-    """What breaks the FR7 bars in a report (empty: pass). Missing parts break it: rc.1 needs every part green."""
+    """What breaks the FR7 bars in a report (empty: pass). A missing part breaks it."""
     bad = []
     h = report.get("hero")
     if not isinstance(h, dict) or h.get("error"):
@@ -592,28 +318,10 @@ def gate(report: dict) -> list[str]:
             bad.append(f"hero scene: {sc['error']}")
         elif sc.get("vram_gb") is None or sc["vram_gb"] > HERO_VRAM_GB:
             bad.append(f"hero scene: {sc.get('vram_gb')} GB of GPU memory (budget {HERO_VRAM_GB} GB: 8 GB spare on 24)")
-    fs = report.get("finger_skin")
-    if not isinstance(fs, dict) or not fs or fs.get("error"):
-        bad.append(f"finger skin: {fs.get('error') if isinstance(fs, dict) else 'no result'}")
-    else:
-        for name, row in fs.items():
-            for reg, v in (row.get("regions") or {}).items():
-                if v["flip"] > SKIN_FLIP or v["de"] > SKIN_DE:
-                    bad.append(f"finger skin {name} {reg}: FLIP {v['flip']:.4f} (<= {SKIN_FLIP}), dE {v['de']:.2f} "
-                               f"(<= {SKIN_DE}) vs Mitsuba")
-    fh = report.get("finger_hair")
-    if not isinstance(fh, dict) or fh.get("error"):
-        bad.append(f"finger hair: {fh.get('error') if isinstance(fh, dict) else 'no result'}")
-    else:
-        f, n = fh.get("flip_hair"), fh.get("noise_flip_hair")
-        if f is None or n is None or f > n + HAIR_FLIP_OVER_NOISE:
-            bad.append(f"finger hair: FLIP over the hairs {f} vs Cycles noise floor {n} (+{HAIR_FLIP_OVER_NOISE})")
-        if fh.get("renderer") != "film":
-            bad.append("finger hair: film mode can't render strands yet (checked on the FR1 core)")
     return bad
 
 
-PARTS = ("hero", "finger_skin", "finger_hair")
+PARTS = ("hero",)
 
 
 def _settings(quick: bool):
@@ -630,10 +338,6 @@ def run_part(out: Path, part: str, quick: bool, log=print):
         return hero(out, res, spp, ref_spp, quick, log, models=[what], scene=False)["props"][what]
     if part == "hero":
         return hero(out, res, spp, ref_spp, quick, log)
-    if part == "finger_skin":
-        return finger_skin(out, res, spp, ref_spp * 4, quick, log)
-    if part == "finger_hair":
-        return finger_hair(out, res, spp, ref_spp, quick, log)
     raise ValueError(f"unknown part {part}")
 
 

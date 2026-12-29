@@ -82,8 +82,10 @@ if [ ! -x /actions-runner/config.sh ]; then
     libegl1 libgl1 libopengl0 libxkbcommon0 libfontconfig1 libfreetype6 libdbus-1-3 \
     libglib2.0-0t64 libxcb-cursor0 >/dev/null
   mkdir -p /actions-runner && cd /actions-runner
-  ver=$(curl -fsSL https://api.github.com/repos/actions/runner/releases/latest \
-    | python3 -c 'import json,sys; print(json.load(sys.stdin)["tag_name"].lstrip("v"))')
+  # where the "latest" page leads: api.github.com refuses nameless requests from busy addresses (403, rate limit)
+  ver=$(curl -fsSLI --retry 5 -o /dev/null -w '%{url_effective}' https://github.com/actions/runner/releases/latest \
+    | sed -n 's|.*/tag/v||p')
+  [ -n "$ver" ] || { echo "no version in the latest runner release's address" >&2; exit 1; }
   curl -fsSL -o runner.tgz \
     "https://github.com/actions/runner/releases/download/v${ver}/actions-runner-linux-x64-${ver}.tar.gz"
   tar xzf runner.tgz && rm runner.tgz

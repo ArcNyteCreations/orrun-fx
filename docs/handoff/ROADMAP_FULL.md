@@ -27,7 +27,7 @@ Live state always wins over this file:
   or look work. Splat-only renderer features are dropped.
 - **Hair is real strands** (renderer FR8 strand primitive). No splat hair.
 - **Characters become photoreal humans on bricks** (biophysical skin from traits, shell posing, strand hair).
-  Bar: a finger at extreme close-up with vellus hair visible.
+  (The finger close-up was dropped as the bar: owner, Dec 29.)
 - **Quads go out for Blender export** (U2 views). Blender stays for compositing only.
 - **No temporary tech:** don't build a stopgap that the locked-in direction would replace.
 
@@ -136,7 +136,7 @@ tagged), Blender/Nuke pass names, Cryptomatte, light groups; no deep EXR.
 | FR6 | Film mode: biophysical skin as per-surface channels (bake + read), fine relief from detail-recipe channels as hit-time displacement, SSS by distance sign, volumes by delta tracking, EXR passes | Done (PRs 411, 432) |
 | FR8 | Strand hair primitive (Huang near-field BSDF with melanin, vellus) | Done (PRs 406, 454) |
 | FR9 | Posed and simulated bodies: rest-space store traced through a posed prism-tet shell (shell maps), blended deformation-gradient normals, rest-space SSS and caches, shell motion vectors | Done (PRs 418, 454) |
-| FR7 | = R8 hero gate + finger macro gate (photoreal finger close-up with vellus hair vs photo and Mitsuba 3), owner's blind A/B decides promotion | Not an rc.1 blocker (owner, Dec 18); weekly regression check |
+| FR7 | = R8 hero gate, run by hand (the finger macro gate was dropped, owner, Dec 29) | Not an rc.1 blocker (owner, Dec 18) |
 
 **Built before the field (still the base the FR phases reuse):** bench harness and hybrid core (R0-R1, PR 69);
 spectral with 4 hero wavelengths and Mitsuba 3 as reference (R2, PR 84); random-walk SSS (R3, PR 93); biophysical
@@ -241,7 +241,7 @@ traits, creation backend) and the anatomical rig (`docs/characters/`).
 | C3 | Posing via shell (FR9): fist clench, pores fixed in rest space, knuckle wrinkles | |
 | C4 | Strand hair (FR8): vellus on the back of the finger | |
 | C5 | Live blood: grip whitens a fingertip, flush reddens cheeks | |
-| C6 | Finger gate (= FR7): FLIP per region + the owner's blind A/B (owner shoots a polarised macro reference) | |
+| C6 | Finger gate | Dropped (owner, Dec 29) |
 
 **Dropped:** splatchar Splat S3/S4 (Cycles tracing splat surfaces), splats as a character look, Poly P2-P4 as a
 separate mesh path (characters ship mesh output in 0.1.0-rc.1, then move to bricks). Workspaces W4-W6 are re-planned
@@ -421,8 +421,7 @@ renderer speed work is closed (Dec 21).
 
 ## 4. Open decisions (owner's call)
 
-1. FR7 hero and finger gates: weekly regression check since Dec 18 (owner), not an rc.1 blocker; the finger gate
-   and head-skin judges are the look bar.
+1. FR7 hero gate: not an rc.1 blocker (owner, Dec 18); the finger gate was dropped (owner, Dec 29).
 2. U3, U5, U6 go.
 3. Vael's "no manual save, history ribbon" as app-wide work.
 4. Which AI painter route wins the bake-off; sound tinfoil pick; merge queue ("maybe").

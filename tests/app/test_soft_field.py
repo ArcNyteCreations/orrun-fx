@@ -98,3 +98,71 @@ def test_a_coarse_solid_just_behind_a_fine_one_stays_behind():
     cell = np.concatenate([np.full(len(fine), 0.004), np.full(len(coarse), 0.02)])
     out, on = SF.splat(cam, P, np.repeat(-f[None], len(P), 0), colour, cell, 300, 300)
     assert on[130:170, 130:170].all() and np.allclose(out[130:170, 130:170], [1.0, 0.5, 0.0])
+
+
+def test_a_field_is_drawn_again_only_when_its_look_changes(monkeypatch):
+    """Repainting a window full of fields took a second each time (issue 807): each field's picture is kept."""
+    from PySide6.QtGui import QColor, QImage, QPainter
+    from PySide6.QtWidgets import QApplication
+
+    from orrunfx.app.field_store import live_field
+    from orrunfx.app.viewport import Viewport
+
+    app = QApplication.instance() or QApplication([])
+    e = Engine()
+    box = e.create_node("field_box", params={"size": [0.3, 0.2, 0.25]})["id"]
+    live = live_field(box, e.field(box), fine=False)
+    vp = Viewport()
+    vp.camera.frame(np.full(3, -0.2), np.full(3, 0.2))
+    drawn, splat = [], SF.splat
+    monkeypatch.setattr(SF, "splat", lambda *a: drawn.append(1) or splat(*a))
+
+    def picture(colour="#ff8800"):
+        img = QImage(320, 240, QImage.Format.Format_RGBA8888)
+        img.fill(0)
+        p = QPainter(img)
+        vp._draw_field(p, 320, 240, live, QColor(colour))
+        p.end()
+        return np.frombuffer(img.constBits(), np.uint8).reshape(240, 320, 4).copy()
+
+    first = picture()
+    assert np.array_equal(picture(), first) and len(drawn) == 1
+    assert not np.array_equal(picture("#0088ff"), first) and len(drawn) == 2
+    vp.camera.yaw += 0.3
+    turned = picture()
+    assert not np.array_equal(turned, first) and len(drawn) == 3
+    vp.camera.yaw -= 0.3
+    vp._field_pictures.made.clear()
+    # all of it is there, where the whole picture has it
+    assert np.array_equal(picture(), first) and first[..., 3].any(0).sum() > 20
+    monkeypatch.setattr(type(vp._field_pictures), "MOST", 1)
+    picture("#00ff00")
+    assert len(vp._field_pictures.made) == 1
+    vp.deleteLater()
+    app.processEvents()
+
+
+def test_a_thin_sheet_is_not_lost_when_a_big_shape_is_drawn_coarsely():
+    """Big shapes are read from coarser bricks (a tenth of the time), unless a part is thinner than those can hold."""
+    from scipy.spatial import KDTree
+
+    e = Engine()
+
+    def bricks(size, **more):
+        return B.build(e.field(e.create_node("field_box", params={"size": size, **more})["id"]), 0.002)
+
+    solid = bricks([0.4, 0.3, 0.3])
+    got = SF.cells(solid, 2)
+    assert got.cell == solid.cell_at(2) and len(got.P) * got.cell**2 == pytest.approx(0.66, rel=0.05)
+    for tilt in (0.0, 8.0, 20.0):  # tilted, wide cells catch it only here and there
+        sheet = bricks([0.4, 0.4, 0.003], rotation=[0.0, tilt, 0.0])
+        for lv in (1, 2, 3):
+            s = SF.cells(sheet, lv)
+            assert KDTree(s.P).query(surface(sheet).P)[0].max() <= 1.1 * s.cell
+    a = e.create_node("field_box", params={"size": [0.3, 0.3, 0.3]})["id"]
+    fin = e.create_node("field_box", params={"size": [0.8, 0.2, 0.003]})["id"]
+    both = e.create_node("field_boolean", params={"mode": "union"})["id"]
+    e.connect(a, "field", both, "a")
+    e.connect(fin, "field", both, "b")
+    s = SF.cells(B.build(e.field(both), 0.002), 3)
+    assert np.ptp(s.P[:, 0]) == pytest.approx(0.8, abs=0.02)  # the fin beside the block too

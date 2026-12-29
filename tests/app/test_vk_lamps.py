@@ -266,3 +266,37 @@ def test_the_moon_shines_once(room):
     finally:
         film.lamp_set = was
     assert seen and all(not len(x.rows) for x in seen)  # it is the key light, and no lamp as well
+
+
+def test_fields_count_as_heavy_and_those_out_of_sight_are_left_out(room, monkeypatch):
+    """Thousands of fields: the shadow views share the work over frames, and no picture draws what it can't see."""
+    from orrunfx.app.field_store import live_field
+    from orrunfx.app.vk import lamps as L
+    from orrunfx.app.vk.raster import FIELD_COST, Raster
+    from orrunfx.core.commands import Engine
+
+    e = Engine()
+    e.new_scene()
+    at = {"near": (0.0, 1.0, 0.5), "side": (0.9, 1.0, 0.5), "behind": (0.0, -30.0, 0.5), "far_left": (-40.0, 0.0, 0.5)}
+    lives = []
+    for k, p in at.items():
+        e.create_node("field_box", k, {"size": [0.4, 0.4, 0.4], "center": list(p)})
+        lives.append(live_field(k, e.field(k), False))
+    room.overlay_object_fields = tuple(lives)
+    lamp = Light("p", "point", power=100.0, position=(0.0, 1.7, 2.5), size=0.02)
+    drawn, draw = [], Raster.field
+    monkeypatch.setattr(Raster, "field", lambda self, live, **k: (drawn.append((live.node, self.cull is None and self.note is None)), draw(self, live, **k))[1])
+    _light(room, lamp)  # (the first picture of a scene has a few pixels of its own)
+    got = _light(room, lamp)
+    seen = {n for n, camera in drawn if camera}
+    assert {"near", "side"} <= seen and not {"behind", "far_left"} & seen
+    left_out = {"field:%x" % id(lives[i].packed) for i in (2, 3)}
+    assert left_out <= room.raster._kept.keys(), "their bricks stay on the card for when the camera turns"
+    monkeypatch.setattr(Raster, "unseen", lambda self, lo, hi: np.zeros(len(lo), bool))
+    assert np.array_equal(got, _light(room, lamp))
+    monkeypatch.setattr(L, "FRAME_TRIANGLES", FIELD_COST)
+    s = room._film_pass.lamps
+    enc = s.R.dev.create_command_encoder()
+    s.update(enc, L.lamp_set([lamp], None, (0.0, 0.0, 0.0), 5.0), [((), ("moved",))],
+             lambda along, pixel: draw(s.R, lives[0], base=(1, 1, 1), pixel=pixel, mode=4, ortho_dir=along), whole=False, fine=False)
+    assert s.drawn == 1 and s.waiting
