@@ -472,6 +472,20 @@ class SolidCore:
         b = self.b
         dummy = b["stat"].device_address
         vals = []
+        g = self.grid
+        plain = {
+            "n": m.n, "n_tri": len(m.tri), "n_edge": len(self.edges), "n_shape": len(self.shapes),
+            "n_cmesh": self.n_cmesh, "self_contact": int(self.smesh is not None),
+            "gdx": g["dims"][0] if g else 0, "gdy": g["dims"][1] if g else 0, "gdz": g["dims"][2] if g else 0,
+            "n_part": self.n_part, "carry": int(self.carry), "lists": self.lists, "n_ride": self.n_ride, "planes": int(self.planes), "n_rpt": self.n_rpt, "n_coarse": self.n_coarse, "n_stitch": self.n_stitch, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
+            "ox": g["origin"][0] if g else 0.0, "oy": g["origin"][1] if g else 0.0,
+            "oz": g["origin"][2] if g else 0.0, "grid_dx": g["dx"] if g else 0.0, "radius": m.radius,
+            "query": self.query, "contact_k": self.contact_k, "contact_kd": self.contact_kd, "mu": m.mu,
+            "eps_u": self.eps_u, "gamma": self.gamma, "grid_drag": self.grid_drag if g else 0.0,
+            "avbd_beta": self.avbd_beta, "avbd_alpha": self.avbd_alpha,
+            "avbd_gamma": self.avbd_gamma, "rho_max": self.rho_max, "fx_scale": FX_SCALE, "gx_scale": GX_SCALE,
+            "rest_min": self.rest_min, "cmesh_mu": self.cmesh_mu, "cmesh_glides": int(self.cmesh_glides), "cmesh_fast": self.cmesh_fast, "done": self._done(), "rest_flat": float(self.rest_flat),
+        }
         for name, t in FIELDS:
             if t == "p":
                 if name == "smesh":
@@ -483,20 +497,7 @@ class SolidCore:
                 else:
                     vals.append(b[name].device_address)
                 continue
-            g = self.grid
-            vals.append({
-                "n": m.n, "n_tri": len(m.tri), "n_edge": len(self.edges), "n_shape": len(self.shapes),
-                "n_cmesh": self.n_cmesh, "self_contact": int(self.smesh is not None),
-                "gdx": g["dims"][0] if g else 0, "gdy": g["dims"][1] if g else 0, "gdz": g["dims"][2] if g else 0,
-                "n_part": self.n_part, "carry": int(self.carry), "lists": self.lists, "n_ride": self.n_ride, "planes": int(self.planes), "n_rpt": self.n_rpt, "n_coarse": self.n_coarse, "n_stitch": self.n_stitch, "gx": m.gravity[0], "gy": m.gravity[1], "gz": m.gravity[2], "h": 0.0,
-                "ox": g["origin"][0] if g else 0.0, "oy": g["origin"][1] if g else 0.0,
-                "oz": g["origin"][2] if g else 0.0, "grid_dx": g["dx"] if g else 0.0, "radius": m.radius,
-                "query": self.query, "contact_k": self.contact_k, "contact_kd": self.contact_kd, "mu": m.mu,
-                "eps_u": self.eps_u, "gamma": self.gamma, "grid_drag": self.grid_drag if g else 0.0,
-                "avbd_beta": self.avbd_beta, "avbd_alpha": self.avbd_alpha,
-                "avbd_gamma": self.avbd_gamma, "rho_max": self.rho_max, "fx_scale": FX_SCALE, "gx_scale": GX_SCALE,
-                "rest_min": self.rest_min, "cmesh_mu": self.cmesh_mu, "cmesh_glides": int(self.cmesh_glides), "cmesh_fast": self.cmesh_fast, "done": self._done(), "rest_flat": float(self.rest_flat),
-            }[name])
+            vals.append(plain[name])
         raw = struct.pack(_FMT, *vals)
         self.info.copy_from_numpy(np.frombuffer(raw, np.uint8).copy())
 

@@ -15,6 +15,7 @@ class Walker:
         self.frames = np.asarray(frames, float)
         self.triangles = np.asarray(triangles, np.int64).reshape(-1, 3)
         self.friction = float(friction)
+        self._way: tuple | None = None  # (frame, the whole body's way to the next one, its speed): the same for every substep between them
 
     def moves(self, t: float, dt: float) -> bool:
         return t < self.times[-1] and t + dt > self.times[0]
@@ -26,8 +27,15 @@ class Walker:
             return x.copy(), np.zeros_like(x)
         k = int(np.searchsorted(self.times, t, side="right")) - 1
         span = self.times[k + 1] - self.times[k]
-        a, b = self.frames[k][ids], self.frames[k + 1][ids]
-        return a + (t - self.times[k]) / span * (b - a), (b - a) / span
+        if not (isinstance(ids, slice) and ids == slice(None)):
+            a, b = self.frames[k][ids], self.frames[k + 1][ids]
+            return a + (t - self.times[k]) / span * (b - a), (b - a) / span
+        if self._way is None or self._way[0] != k:
+            way = self.frames[k + 1] - self.frames[k]
+            self._way = k, way, way / span
+        x = (t - self.times[k]) / span * self._way[1]
+        x += self.frames[k]
+        return x, self._way[2].copy()
 
 
 def _frames(p: np.ndarray) -> np.ndarray:

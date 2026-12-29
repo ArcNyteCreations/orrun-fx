@@ -36,9 +36,9 @@ FRAMES = int(os.environ.get("FRAMES", "16"))
 CASES = [tuple(c.split("/")) for c in os.environ.get("CASES", "tunic/woman,layers/man").split(",")]
 # solver steps a frame, Newton steps, rounds of the linear solve
 WAYS = {"truth": (24, 6, 90), "as it is": (24, 2, 30), "20 rounds": (24, 2, 20), "15 rounds": (24, 2, 15), "8 rounds": (24, 2, 8),
-        "one Newton step": (24, 1, 30), "12 steps": (12, 2, 30), "as it is, at the end": (24, 2, 30)}  # fmt: skip
+        "as it is, at the end": (24, 2, 30)}  # fmt: skip
 
-spent = {"card": 0.0, "core": 0.0, "submits": 0, "matrix": 0.0}
+spent = {"card": 0.0, "core": 0.0, "submits": 0, "matrix": 0.0, "matrices": 0, "inverse": 0.0}
 
 
 def card() -> str:
@@ -65,11 +65,13 @@ def _count_the_time() -> None:
                 return fn(self, *a, **k)
             finally:
                 spent[what] += 1e3 * (time.perf_counter() - t)
+                spent["matrices"] += what == "matrix"
 
         return run
 
     vkreplay.Recording.submit = submitted
     SolidCore.step, SolidCore._coarse_matrix = timed("core", step), timed("matrix", matrix)
+    SolidCore._coarse_invert = timed("inverse", SolidCore._coarse_invert)
 
 
 def play(scene: str, steps: int, newton: int, rounds: int) -> tuple[dict, list]:
@@ -102,6 +104,11 @@ def play(scene: str, steps: int, newton: int, rounds: int) -> tuple[dict, list]:
 
 if __name__ == "__main__":
     print("CARD before:", card(), flush=True)
+    a = np.eye(432) + 1e-3 * np.random.default_rng(1).random((432, 432))
+    for _ in range(3):
+        t = time.perf_counter()
+        np.linalg.inv(a)
+        print(f"INVERSE alone: {1e3 * (time.perf_counter() - t):.1f} ms", flush=True)
     scenes = {c: fitted(*c) for c in CASES}
     _count_the_time()
     for (costume, who), scene in scenes.items():
