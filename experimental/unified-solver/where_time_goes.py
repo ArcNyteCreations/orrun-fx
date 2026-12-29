@@ -17,10 +17,12 @@ import sys
 import time
 from pathlib import Path
 
-import numpy as np
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
+
+import orrunfx  # noqa: E402, F401  (before numpy: it sets how many threads that uses)
+
+import numpy as np  # noqa: E402  # isort: skip
 
 from kernel_times import fitted  # noqa: E402  (beside this script)
 

@@ -16,6 +16,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "src"))
 
+import orrunfx  # noqa: E402, F401  (before numpy: it sets how many threads that uses)
+
 from orrunfx.cloth import costume_gate  # noqa: E402
 from orrunfx.core.commands import Engine  # noqa: E402
 from orrunfx.simkit import vkreplay  # noqa: E402

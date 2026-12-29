@@ -16,6 +16,11 @@ walking person went from 3.5 s to 0.7 s a frame on an RTX 4080. It starts after 
 last, needs nothing but the driver, and does nothing on other makers' cards. It takes about 45 W more while it runs, and some of the
 card's memory until ten seconds after. `ORRUNFX_CARD_AWAKE=0` turns it off.
 
+## Matrix maths on few threads
+
+numpy's OpenBLAS starts a thread per processor, and on many of them they mostly wait for each other: inverting the cloth solver's 432 x 432
+coarse matrix took 490 ms on 24 threads and 11 ms on 4. `orrunfx/__init__.py` sets it to 4 at most (`OPENBLAS_NUM_THREADS` set outside wins).
+
 ## Geometry cooks and the compiled core
 
 Big geometry cooks were slow because of Python habits, not because of Python itself. Transform Geometry
