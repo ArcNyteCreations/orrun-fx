@@ -6,8 +6,8 @@ lets it doze: an RTX 4080 simulated a dressed person at 480 of its 3,105 MHz, 3.
 experimental/unified-solver/card_clock.py). What wakes it is a little steady CUDA work beside the simulation. The driver brings CUDA
 along: nothing is installed, and without it, or on another maker's card, nothing happens here.
 
-``working()`` is called with every submit (vkreplay). After half a second of steady work a thread clears a small piece of the card's
-memory a hundred times a second; it rests a second after the last submit and gives everything back ten seconds later.
+vkreplay says when a job goes to the card (``begun``) and when it is done (``over``). After half a second of steady work a thread clears a
+small piece of the card's memory a hundred times a second; it rests a second after the last job and gives everything back ten seconds later.
 ``ORRUNFX_CARD_AWAKE=0`` turns it off."""
 
 from __future__ import annotations
@@ -19,41 +19,56 @@ import threading
 import time
 
 STEADY = 0.5  # s of work without a longer gap than this before the card is woken: a brush stroke is over sooner
-REST, LEAVE = 1.0, 10.0  # s after the last submit: the work beside stops; everything is given back
+REST, LEAVE = 1.0, 10.0  # s after the last job: the work beside stops; everything is given back
+LOST = 60.0  # s after which a job nobody waited for counts as done
 BUSY, GAP = 0.001, 0.009  # s of work, then of nothing
 SIZE = 64 << 20  # bytes cleared at a time
 
-_since = _last = 0.0
+_since = _last = 0.0  # when this stretch of work began, and when a job last began or ended
+_jobs = 0  # on the card now
 _beside: threading.Thread | None = None
 _off = os.environ.get("ORRUNFX_CARD_AWAKE", "1") == "0"
 _lock = threading.Lock()
 
 
-def working(adapter: str) -> None:
-    """The card named ``adapter`` is given simulation work now."""
-    global _since, _last, _beside
+def begun(card: tuple[str, bytes]) -> None:
+    """The card with this name and Vulkan device UUID is given a job now."""
+    _seen(card, 1)
+
+
+def over(card: tuple[str, bytes]) -> None:
+    """One of its jobs is done (or lost)."""
+    _seen(card, -1)
+
+
+def _seen(card: tuple[str, bytes], more: int) -> None:
+    global _since, _last, _jobs, _beside
     if _off:
         return
-    now = time.monotonic()
-    if now - _last > STEADY:
-        _since = now
-    _last = now
-    if _beside is None and now - _since > STEADY:
-        with _lock:
-            if _beside is None:
-                _beside = threading.Thread(target=_run, args=(adapter,), name="card-awake", daemon=True)
-                _beside.start()
+    with _lock:
+        now = time.monotonic()
+        if _idle(now) > STEADY:
+            _since = now
+        _last, _jobs = now, max(_jobs + more, 0)
+        if _beside is None and now - _since > STEADY:
+            _beside = threading.Thread(target=_run, args=(card,), name="card-awake", daemon=True)
+            _beside.start()
 
 
-def _run(adapter: str) -> None:
+def _idle(now: float) -> float:
+    """How long the card has had nothing to do."""
+    return 0.0 if _jobs and now - _last < LOST else now - _last
+
+
+def _run(which: tuple[str, bytes]) -> None:
     global _beside, _off
     try:
-        card = Card(adapter)
+        card = Card(*which)
     except (OSError, AttributeError):  # no NVIDIA driver, no memory left, a driver without these calls: the card dozes as before
         _off, _beside = True, None
         return
     try:
-        while (idle := time.monotonic() - _last) < LEAVE:
+        while (idle := _idle(time.monotonic())) < LEAVE:
             if idle < REST:
                 end = time.monotonic() + BUSY
                 while time.monotonic() < end:
@@ -69,16 +84,16 @@ def _run(adapter: str) -> None:
 
 
 class Card:
-    """A CUDA context on the card of that name, with a piece of memory to clear."""
+    """A CUDA context on that card, with a piece of memory to clear."""
 
-    def __init__(self, adapter: str):
+    def __init__(self, adapter: str, uuid: bytes):
         if "nvidia" not in adapter.lower():
             raise OSError(f"{adapter} is no NVIDIA card")
         self.api = ctypes.WinDLL("nvcuda.dll") if sys.platform == "win32" else ctypes.CDLL("libcuda.so.1")
         self.ctx, self.at = ctypes.c_void_p(), ctypes.c_uint64()
         self._do("cuInit", 0)
         blocking = 4  # CU_CTX_SCHED_BLOCKING_SYNC: waits without keeping a processor core busy
-        self._do("cuCtxCreate_v2", ctypes.byref(self.ctx), blocking, self._named(adapter))
+        self._do("cuCtxCreate_v2", ctypes.byref(self.ctx), blocking, self._find(uuid))
         try:
             self._do("cuMemAlloc_v2", ctypes.byref(self.at), ctypes.c_size_t(SIZE))
         except OSError:
@@ -89,15 +104,16 @@ class Card:
         if got := getattr(self.api, call)(*args):
             raise OSError(f"{call}: CUDA error {got}")
 
-    def _named(self, adapter: str) -> ctypes.c_int:
-        count, dev, name = ctypes.c_int(), ctypes.c_int(), ctypes.create_string_buffer(256)
+    def _find(self, uuid: bytes) -> ctypes.c_int:
+        """CUDA's number for the card: names don't do, a PC can hold two of a kind."""
+        count, dev, its = ctypes.c_int(), ctypes.c_int(), (ctypes.c_uint8 * 16)()
         self._do("cuDeviceGetCount", ctypes.byref(count))
         for i in range(count.value):
             self._do("cuDeviceGet", ctypes.byref(dev), i)
-            self._do("cuDeviceGetName", name, len(name), dev)
-            if name.value.decode(errors="replace").lower() in adapter.lower():
+            self._do("cuDeviceGetUuid", its, dev)
+            if bytes(its) == uuid:
                 return dev
-        raise OSError(f"CUDA knows no {adapter}")
+        raise OSError("CUDA doesn't know this card")
 
     def work(self) -> None:
         self._do("cuMemsetD8_v2", self.at, ctypes.c_ubyte(0), ctypes.c_size_t(SIZE))

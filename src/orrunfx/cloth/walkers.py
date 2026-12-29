@@ -7,6 +7,16 @@ from __future__ import annotations
 import numpy as np
 
 
+class _Way:
+    """The whole body's way from frame ``k`` to the next and its speed, the same for every substep between them. Slots keep it out of
+    checkpoints (core/checkpoint.py walks what has a ``__dict__``): it follows from the frames."""
+
+    __slots__ = ("k", "speed", "way")
+
+    def __init__(self, k: int, way: np.ndarray, speed: np.ndarray):
+        self.k, self.way, self.speed = k, way, speed
+
+
 class Walker:
     """The body's points at any time, straight between its frames and still before the first and after the last."""
 
@@ -15,7 +25,7 @@ class Walker:
         self.frames = np.asarray(frames, float)
         self.triangles = np.asarray(triangles, np.int64).reshape(-1, 3)
         self.friction = float(friction)
-        self._way: tuple | None = None  # (frame, the whole body's way to the next one, its speed): the same for every substep between them
+        self._way: _Way | None = None
 
     def moves(self, t: float, dt: float) -> bool:
         return t < self.times[-1] and t + dt > self.times[0]
@@ -30,12 +40,12 @@ class Walker:
         if not (isinstance(ids, slice) and ids == slice(None)):
             a, b = self.frames[k][ids], self.frames[k + 1][ids]
             return a + (t - self.times[k]) / span * (b - a), (b - a) / span
-        if self._way is None or self._way[0] != k:
+        if self._way is None or self._way.k != k:
             way = self.frames[k + 1] - self.frames[k]
-            self._way = k, way, way / span
-        x = (t - self.times[k]) / span * self._way[1]
+            self._way = _Way(k, way, way / span)
+        x = (t - self.times[k]) / span * self._way.way
         x += self.frames[k]
-        return x, self._way[2].copy()
+        return x, self._way.speed.copy()
 
 
 def _frames(p: np.ndarray) -> np.ndarray:

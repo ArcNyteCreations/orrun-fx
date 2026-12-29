@@ -194,6 +194,7 @@ class SolidCore:
         self.advance = 2  # with planes: times the first guess is carried on past its bound (sd_advance)
         self.coarse = 0  # at most this many nodes of a coarse level that moves whole areas at once (nt_co_*); 0 = none
         self.n_coarse = self.n_stitch = 0
+        self.asleep = np.zeros(model.n, bool)  # the points hold() keeps still
         self.near = 0.0  # [m] the linear solve stops once it is about this near (r.m.s.); 0: once nothing is left to gain
         self.coarse_every = self.COARSE_EVERY  # 0: made again on every call, for cloth whose stiffness changes fast (seams closing)
         self._coarse_age = 1.0e9  # seconds since the coarse matrix was made, and the substep it was made for
@@ -402,7 +403,13 @@ class SolidCore:
         s = 1.0 / np.sqrt(d)
         C = C * s[:, None] * s
         C[np.diag_indices_from(C)] += 1e-5  # areas that hang on nothing
-        self.b["co_inv"].copy_from_numpy((np.linalg.inv(C) * s[:, None] * s).astype(np.float32).ravel())
+        try:
+            np.linalg.cholesky(C)
+            inv = np.linalg.inv(C)
+        except np.linalg.LinAlgError:  # rounding left it bent the wrong way somewhere: as it is, it would push cloth uphill
+            e, V = np.linalg.eigh(C)
+            inv = V / np.maximum(e, 1e-5) @ V.T
+        self.b["co_inv"].copy_from_numpy((inv * s[:, None] * s).astype(np.float32).ravel())
         self._coarse_h, self._coarse_age = h, 0.0
 
     def _coarse_columns(self) -> int:
@@ -580,6 +587,7 @@ class SolidCore:
         x = self.positions()
         self.set_kinematic(x, x)
         self.b["mass"].copy_from_numpy(np.where(points, 0.0, self.m.mass).astype(np.float32))
+        self.asleep, self._dirty = points.copy(), True  # (_done)
         self.write_state(None, v)
         self.coarse_again()
 
@@ -879,7 +887,7 @@ class SolidCore:
     def _done(self) -> float:
         """``near`` as the bound on h^2 r.z the shader checks. r.z is about the error's energy, and no less than its mass part, m e^2 / h^2.
         Counted with a light vertex's mass, or thin cloth in a pile of heavy would stop far off."""
-        free = self.m.mass[self.m.mass > 0]
+        free = self.m.mass[(self.m.mass > 0) & ~self.asleep] if len(self.asleep) == self.m.n else self.m.mass[self.m.mass > 0]
         return float(self.near**2 * len(free) * np.percentile(free, 10)) if len(free) else 0.0
 
     def _go(self, k, threads: int) -> int:

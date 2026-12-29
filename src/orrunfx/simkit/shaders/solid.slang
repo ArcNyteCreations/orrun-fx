@@ -2553,8 +2553,8 @@ void nt_sum(uint3 tid: SV_DispatchThreadID)
     int groups = (s.n + 63) / 64;
     float t = 0.0;
     for (int g = 0; g < groups; g++) t += s.partial[g];
-    for (int b = 0; b < s.n_ride; b++) t += s.rb[RB * b + RB_DOT];
     int op = pc.iter;
+    if (op != 5) for (int b = 0; b < s.n_ride; b++) t += s.rb[RB * b + RB_DOT];  // (nt_left looks at the cloth alone)
     if (op == 0)                                                            // r.z at the start, CG running
     {
         s.scal[0] = t; s.scal[5] = t; s.scal[10] = 0.0;
