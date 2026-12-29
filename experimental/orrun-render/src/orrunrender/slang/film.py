@@ -106,13 +106,13 @@ def _f4(a, w=0.0) -> np.ndarray:
 
 def _tree_depth(parent: np.ndarray) -> int:
     """Most edges from any node up to the root (parent -1)."""
-    depth = np.zeros(len(parent), np.int64)
-    for k in range(len(parent)):  # nodes are few (2 x lights); a plain walk is fine
-        d, q = 0, int(parent[k])
-        while q >= 0:
-            d, q = d + 1, int(parent[q])
-        depth[k] = d
-    return int(depth.max()) if len(depth) else 0
+    up = np.asarray(parent, np.int64)
+    up, d = up[up >= 0], 0  # one step up at a time for all nodes at once, until none has further to go
+    while len(up):
+        d += 1
+        up = np.asarray(parent, np.int64)[up]
+        up = up[up >= 0]
+    return d
 
 
 def _tri_blas(device, verts: np.ndarray, tris: np.ndarray, opaque: bool = True):
@@ -1381,7 +1381,7 @@ class FilmRenderer(SlangRenderer):
     def state(self) -> dict[str, np.ndarray]:
         """Everything the samples so far add up to: ``resume`` with it goes on as if the render had never stopped."""
         out = {k: b.to_numpy().view(np.float32).copy() for k, b in self._sums().items()}
-        out["count"] = np.array([self.samples, int(self._adapted)], np.int64)
+        out["count"] = np.array([self.samples, int(self._adapted), self.glass_done], np.int64)
         return out
 
     def resume(self, state) -> bool:
@@ -1392,6 +1392,8 @@ class FilmRenderer(SlangRenderer):
         for k, b in sums.items():
             b.copy_from_numpy(np.ascontiguousarray(state[k]))
         self.samples, self._adapted = int(state["count"][0]), bool(state["count"][1])
+        self.glass_done = int(state["count"][2])
+        self._glass_n = None
         return True
 
     def _motion_frame(self) -> dict:
@@ -1410,6 +1412,7 @@ class FilmRenderer(SlangRenderer):
         cur["g_film"] = frame
 
     def render(self, spp: int, seed: int = 0, chunk: int = 16, _image: bool = True):
+        self._glass_n = None  # more of the frame may show more glass
         cam = self.scene.camera
         px = 2.0 * math.tan(math.radians(cam.fov_deg) / 2) / whole_width(cam)
         if px != self.flags["g_px_angle"]:  # FR6: the relief's footprint fade follows the camera
@@ -1460,6 +1463,7 @@ class FilmRenderer(SlangRenderer):
         return (err < self.adaptive_threshold).reshape(h, w)
 
     def _render_adaptive(self, spp: int, seed: int, chunk: int) -> None:
+        self._glass_n = None  # g_active is this's now
         if self.film_stats:  # FILM_STATS writes its counts into g_half, the odd-sample half adaptive sampling reads
             raise ValueError("film_stats (profiling) and adaptive sampling share g_half: use one at a time")
         h, w = self.height, self.width
@@ -1490,6 +1494,52 @@ class FilmRenderer(SlangRenderer):
                 self._render_sliced(n, seed, chunk, sample0=self.samples + done)
             done += n
         self.adaptive_samples = done  # the most any pixel took this call
+
+    # Render settings: Glass Samples. Noise sits where the camera looks into glass, so those pixels alone go on past
+    # the frame's samples. The film marks them as it goes (film.slang glass_seen).
+    glass_done = 0  # the extra samples the glass pixels have
+    _glass_n: int | None = None  # how many of them g_active lists; None: not listed (or written over) yet
+
+    def glass_mask(self, grow: int = 2) -> np.ndarray:
+        """(h, w) bool: the pixels in which a camera sample saw glass, widened by ``grow`` pixels so the denoiser
+        meets no step in the noise right at the glass's edge."""
+        h, w = self.height, self.width
+        mark = self.bufs["g_half"].to_numpy().view(np.float32).reshape(h, w, 4)[..., 3]
+        if self.glass_done:  # held as the first glass pass had it, so every pixel in it gets the same count
+            return mark == 2.0
+        seen = mark > 0.0
+        for _ in range(grow):
+            b = np.pad(seen, 1)
+            rows = b[:-2] | b[1:-1] | b[2:]
+            seen = rows[:, :-2] | rows[:, 1:-1] | rows[:, 2:]
+        return seen
+
+    def render_glass(self, spp: int, seed: int = 0, chunk: int = 16, first: int | None = None) -> int:
+        """``spp`` more samples for the glass pixels alone, on top of the frame's, whose sample numbers end before
+        ``first`` (default: the samples so far). Returns how many pixels got them
+        (0: the picture shows no glass, or it has a shadow catcher, whose two halves can't be topped up)."""
+        if self.has_catcher or self.samples <= 0 or spp <= 0:
+            return 0
+        if self._glass_n is None:  # once a render: the mask is a whole-frame read, too slow to make every step
+            mask = self.glass_mask()
+            act = np.flatnonzero(mask.reshape(-1))
+            if act.size and not self.glass_done:  # hold it (in g_half.w, which a kept render carries): 2 in, 0 out
+                half = self.bufs["g_half"].to_numpy().view(np.float32).reshape(self.height, self.width, 4).copy()
+                half[..., 3] = np.where(mask, 2.0, 0.0)
+                self.bufs["g_half"].copy_from_numpy(half.reshape(-1))
+            if act.size:
+                buf = np.zeros(self.width * self.height, np.int32)
+                buf[: act.size] = np.random.default_rng(12345).permutation(act)  # slices mix the glass's costs
+                self.bufs["g_active"].copy_from_numpy(buf)
+            self._glass_n = int(act.size)
+        if not self._glass_n:
+            return 0
+        t0 = time.perf_counter()
+        self._adapted = True
+        self._render_sliced(spp, seed, chunk, active=self._glass_n, sample0=(self.samples if first is None else first) + self.glass_done)
+        self.glass_done += spp
+        self.seconds += time.perf_counter() - t0
+        return self._glass_n
 
     def sample_counts(self) -> np.ndarray:
         """(h, w) float64: samples each pixel has (equal to ``samples`` unless adaptive sampling stopped some)."""
@@ -1649,6 +1699,8 @@ class FilmRenderer(SlangRenderer):
             b = self.bufs["g_half"]
             b.copy_from_numpy(np.zeros(b.size // 4, np.float32))
         self._adapted = False
+        self.glass_done = 0
+        self._glass_n = None
 
     def reset(self) -> None:
         self.clear()

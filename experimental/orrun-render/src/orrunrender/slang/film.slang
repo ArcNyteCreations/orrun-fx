@@ -645,7 +645,7 @@ float3 mat_sigma(Hit h)
 // what a look made of nodes lets straight through
 Col mg_through(Hit h, float3 o, float3 d, float came, MgPath path, float4 lam)
 {
-    return mg_col(mg_cover(mg_in(h, o, d, came, path), 0.0).through, lam);
+    return mg_col(mg_pass_of(mg_in(h, o, d, came, path)), lam);
 }
 #if !FEAT_SPEC && FEAT_MAT && MG_MANY > 1
 #define MG_TOGETHER 1
@@ -863,6 +863,13 @@ float4 hair_pigment4(float4 lam, float a, float k) { return a * pow(lam / 560.0,
 #ifndef FILM_STATS
 #define FILM_STATS 0  // 1: count rays into R.g_half (x walk steps, y path rays, z shadow rays, w walks); 2: GPU clock
 #endif                // time instead (x walk loops, y path rays, z shadow rays, w the whole pixel; realtime clock)
+// Glass Samples (film.py glass_mask): this pixel's camera saw glass. g_half.w is free beside the odd-sample half
+// (profiling counts there instead: FILM_STATS).
+void glass_seen(int pix)
+{
+    if (FILM_STATS == 0 && R.g_half[pix].w == 0.0) R.g_half[pix].w = 1.0;
+}
+
 #ifndef FILM_SER
 #define FILM_SER 0
 #endif
@@ -1377,6 +1384,7 @@ void film_body(uint3 tid)
                 // seen by the camera, clear film (a cornea, a nail) reflects a few percent: with that few rays a lamp's
                 // highlight on it is speckled, so at least a quarter of them stop for it (the weights keep the mean)
                 if (bounce == 0 && op == 1.0 && colmax(tg) > 0.0) pp = min(pp, 0.75);
+                if (bounce == 0 && colmax(tg) > 0.0) glass_seen(pix);
                 if (pp > 0.0 && randf(rng) < pp)
                 {
                     beta = beta * tp * (1.0 / pp);
@@ -2258,6 +2266,7 @@ void film_body(uint3 tid)
                         }
 #endif
                         cl.thin = thin_hit;
+                        if (bounce == 0 && pm.transmission > 0.0) glass_seen(pix);
                         n_pick = pm.transmission > 0.0 ? float3(0.0) : n;
 #if FEAT_GRAPH
                         if (mg_on)

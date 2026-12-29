@@ -81,6 +81,7 @@ The table says when each part came in. A later row may take away what an earlier
 | 65 | `settings.length_unit` (Scene > Units); a Transform node's `applied` and `origin` (Object > Apply and Set Origin) |
 | 66 | Bolts and nails hold metal sheets ([DESTRUCTION.md](DESTRUCTION.md)): `joints[].diameter` |
 | 67 | `settings.device` is gone: it chose where NVIDIA Warp ran, and nothing uses Warp any more |
+| 68 | Extra samples for glass alone: render option `glass_samples` (0: off) |
 
 ## Node versions
 

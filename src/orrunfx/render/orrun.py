@@ -1748,8 +1748,10 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
         from .. import __version__
 
         progress_kept = T.Progress(T.folder_for(first), lambda: T.content_key(
-            __version__, scene, T.files_of(scene), layers_wanted, spectral, clamp, (tw, th), whole, settings.clamp_direct, settings.seed, settings.noise_threshold, settings.min_samples))
+            __version__, scene, T.files_of(scene), layers_wanted, spectral, clamp, (tw, th), whole, settings.clamp_direct, settings.seed, settings.noise_threshold, settings.min_samples,
+            g["glass_samples"], int(settings.spp) if g["glass_samples"] else 0))  # the glass goes on from there
     spp, times = int(settings.spp), []
+    total = max(spp, int(g["glass_samples"]))  # what a progress bar counts to: the glass pixels go on past spp
 
     def sample(r, i: int) -> None:
         """All the samples of tile ``i``, on top of what is kept of it."""
@@ -1761,6 +1763,9 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
         if had is not None and int(had[0]["count"][0]) <= spp and r.resume(had[0]):
             done, before = r.samples, had[1]
             notes.append(f"went on from {done} of {spp} samples" + (f" (tile {i + 1} of {len(tiles)})" if len(tiles) > 1 else ""))
+        if r.glass_done:  # it stopped in the glass: the frame's own samples are over, converged early or not
+            done = spp
+        late = False
         t_render = time.perf_counter()
         spent = lambda: before + time.perf_counter() - t_render  # noqa: E731
 
@@ -1776,17 +1781,38 @@ def render_scene(scene, settings: Settings, exr: str | Path | None = None, png: 
             if settings.time_limit > 0.0 and done > 0 and spent() >= most:
                 notes.append(f"time limit: stopped at {done} of {spp} samples")
                 out["spp"] = min(out["spp"], done)
+                late = True
                 break
             n = min(8, spp - done)
             r.render(n, seed=int(settings.seed), _image=False)
             done += n
             if progress is not None:
-                progress((i * spp + done) // len(tiles), spp)
+                progress((i * total + done) // len(tiles), total)
             if r.adaptive_threshold > 0.0 and getattr(r, "adaptive_samples", n) == 0:  # every pixel converged
                 notes.append(f"adaptive sampling: every pixel under the noise threshold by {done - n} samples")
                 break
             if progress_kept is not None and done < spp and progress_kept.due():
                 keep()
+        # Glass Samples: the pixels that show glass go on, from where the frame stopped
+        more = int(g["glass_samples"]) - spp
+        step = 8 if more <= 64 else 32  # few pixels, so a longer step: by the count alone, so a resume steps the same
+        while more > r.glass_done and not late:
+            if cancelled is not None and cancelled():
+                keep()
+                raise Cancelled(f"stopped {r.glass_done} of {more} samples into the glass")
+            if settings.time_limit > 0.0 and spent() >= most:
+                notes.append(f"time limit: the glass stopped {r.glass_done} of {more} extra samples in")
+                break
+            if not r.render_glass(min(step, more - r.glass_done), seed=int(settings.seed), first=spp):
+                if progress is not None:  # no glass here: this tile is finished
+                    progress((i + 1) * total // len(tiles), total)
+                break
+            if progress is not None:
+                progress((i * total + spp + r.glass_done) // len(tiles), total)
+            if progress_kept is not None and r.glass_done < more and progress_kept.due():
+                keep()
+        if r.glass_done:
+            notes.append(f"glass samples: the glass went on to {spp + r.glass_done} samples" + (f" (tile {i + 1} of {len(tiles)})" if len(tiles) > 1 else ""))
         if (part_stays or i + 1 < len(tiles)) and spent() > KEEP_FROM:  # this one is done, the picture is not
             keep()
         times.append(spent())

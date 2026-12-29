@@ -683,6 +683,10 @@ class SlangRenderer:
     """``api``: "vulkan" or "d3d12". Accepts scenes of field instances, materials (Lambert or Principled, no
     emission or subsurface), one optional sun and the constant environment."""
 
+    # past this many level-0 bricks the 9^3 float corners BrickSet.apron works out are dropped once they are packed
+    # (about 1.5 GB of them at this count); under it they stay, so the next renderer of the same shapes starts sooner
+    KEEP_APRONS = 150_000
+
     def __init__(self, scene, api: str = "vulkan", device=None, field_normals: str = "smooth",
                  field_seam: float | None = None, field_ao: bool = False, field_filter: str | None = None,
                  field_lod: bool = False, field_lod_px: float = 1.0, textures: str = "full",
@@ -749,6 +753,8 @@ class SlangRenderer:
         st_r, st_t0, st_boxes = {}, {}, []
         st_levels: list[int] = []
         rows = top_n = child_rows = slots = n_edges = 0
+        every = {id(i.bricks): i.bricks for i in scene.fields}.values()
+        many = sum(len(b.levels[0]) for b in every) > self.KEEP_APRONS
         for inst in scene.fields:
             bs = inst.bricks
             if id(bs) in stores:
@@ -764,6 +770,9 @@ class SlangRenderer:
             blo = bs.origin + lv.coord * (F.BRICK * c)
             a = bs.apron(0)
             apr_all.append((np.ascontiguousarray(a.transpose(0, 3, 2, 1)).reshape(n, -1) / c).astype(np.float16))
+            a = None
+            if many:  # 6 KB a brick: a scene of hundreds of shapes held gigabytes of them until it was closed
+                bs._aprons.clear()
             lo4 = np.zeros((n, 4), np.float32)
             lo4[:, :3] = blo
             lo_all.append(lo4)

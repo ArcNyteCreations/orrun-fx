@@ -69,6 +69,8 @@ def program(scene) -> tuple[str, str, list[int]]:
     lobes = [n for _, n in all_.values()]
     cover = "".join(f"        case {k}: return mg_cover_{k}(s, u);\n" for k in range(len(seen)))
     lobe = "".join(f"        case {k}: mg_lobe_{k}(s, pick, l); break;\n" for k in range(len(seen)))
+    passing = {seen[g.key] for g in gs if g is not None and g.passes}
+    through = "".join(f"        case {k}: return mg_cover_{k}(s, 0.0).through;\n" for k in sorted(passing))
     text = "\n".join(code) + f"""
 MgCover mg_cover(MgIn s, float u)
 {{
@@ -79,6 +81,14 @@ MgCover mg_cover(MgIn s, float u)
     MgCover c = {{}};
     c.pick = -1;
     return c;
+}}
+float3 mg_pass_of(MgIn s)  // what goes straight through: only looks that let light through stand here
+{{
+    switch (R.g_mg_m[s.m].x)
+    {{
+{through}        default: break;
+    }}
+    return float3(0.0);
 }}
 void mg_lobe(MgIn s, int pick, inout MgLobe l)
 {{
