@@ -110,8 +110,8 @@ def cell(a):
 def make(tol):
     S=(8 if name in('rock','scan','bust') else 16)*h; n=int(np.ceil(2*B/S)); g=-B+S*(np.arange(n)+.5); todo=np.stack(np.meshgrid(g,g,g,indexing='ij'),-1).reshape(-1,3); todo=todo[np.abs(D(todo))<S*1.3]; L=[]; nodes=len(todo)
     with Pool(W_) as po:
-        for lv in range(7):
-            R=po.map(cell,[(c,S,tol,i+lv*10**6,lv==6) for i,c in enumerate(todo)],chunksize=16)
+        for lv in range(6):
+            R=po.map(cell,[(c,S,tol,i+lv*10**6,lv==5) for i,c in enumerate(todo)],chunksize=16)
             L+=[r[1:] for r in R if r[0]=='leaf']; sp=np.array([c for c,r in zip(todo,R) if r[0]=='split']).reshape(-1,3)
             print(f'   level {lv} cell {S*1e3:.1f}mm: {len(todo)} tried, {sum(r[0]=="leaf" for r in R)} kept, {len(sp)} split, {sum(r[0]=="hole" for r in R)} holes',flush=True)
             if not len(sp): break
@@ -123,7 +123,7 @@ q=(rng.random((150000 if name in('rock','scan','bust') else 400000,3))-.5)*2*B; 
 lo=np.full(len(s),-2*h); hi=-lo
 for _ in range(18):
     m=(lo+hi)/2; r=st.sample_sdf(s+ns*m[:,None]); o=np.asarray(r[0] if isinstance(r,tuple) else r)>0; hi=np.where(o,m,hi); lo=np.where(o,lo,m)
-eA=np.abs(lo+hi)/2; tol=float(np.quantile(eA,.99)); L0=st0.levels[0]
+eA=np.abs(lo+hi)/2; tol=float(np.quantile(eA,.99))*(.4 if name=='scan' else 1); L0=st0.levels[0]
 print(f'{name} {res}: cell {h*1e3:.2f}mm bricks {len(L0)} err um mean {eA.mean()*1e6:.1f} p99 {tol*1e6:.1f}, {time.time()-t0:.0f}s',flush=True)
 t0=time.time(); L,nodes=make(tol); n=np.array([len(l[2]) for l in L]); first=np.concatenate([[0],np.cumsum(n)[:-1]]); PP=[p for l in L for p in l[2]]
 by=int(n.sum()*24+8*len(L)+2*nodes)
