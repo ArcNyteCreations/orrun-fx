@@ -410,3 +410,21 @@ def test_many_objects_asked_for_in_one_pass_look_through_the_graph_once(monkeypa
     assert np.array_equal(alone, together)
     e.field(ks[0], 1.0)  # after it, and at another frame, each looks for itself again
     assert len(looks) == 2
+
+
+def test_one_pass_goes_on_when_a_place_can_not_be_worked_out(monkeypatch):
+    from orrunfx.core import nodegraph as G
+    from orrunfx.core import scene_view
+
+    e = Engine()
+    k = e.add_shape("field_box", "B")["node"]
+    was = scene_view.for_picture
+
+    def broken(*a, **kw):
+        raise G.GraphError("division by zero")
+
+    monkeypatch.setattr(scene_view, "for_picture", broken)
+    with e.one_pass(e.scene.graph, 0.0):
+        assert e.field(k) is None
+        monkeypatch.setattr(scene_view, "for_picture", was)
+        assert e.field(k) is not None

@@ -393,7 +393,7 @@ def test_a_click_takes_the_nearest_mesh_whichever_object_is_displayed(app):
 
     def at(displayed, other, near=None, locked=()):
         v = SimpleNamespace(overlay_display=displayed, overlay_effects=(other,), overlay_field=None,
-                            _node_locked=lambda node, skip: node in skip)
+                            _node_locks=lambda skip: lambda node: node in skip)
         return ViewportControls._mesh_at(v, o, down, near, locked)
 
     low, high = sheet(0.0, "hull_mesh", ["hull"]), sheet(2.0, "cube")

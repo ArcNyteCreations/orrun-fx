@@ -3238,8 +3238,11 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     def one_pass(self, graph: dict, frame: float):
         """While open, on this thread: what is asked of ``graph`` at ``frame`` (field, geometry) shares the look through
         the whole graph that comes before any cook, so all the objects of a big scene cost about the sum of theirs."""
-        shown = scene_view.for_picture(graph, self.scene, frame, self.motion, self.own_space)
-        self._geo_pass.now = (graph, frame, G.Graph(shown).settled())
+        try:
+            shown = scene_view.for_picture(graph, self.scene, frame, self.motion, self.own_space)
+            self._geo_pass.now = (graph, frame, G.Graph(shown).settled())
+        except G.GraphError:  # what broke is told for each node that asks
+            self._geo_pass.now = None
         try:
             yield
         finally:

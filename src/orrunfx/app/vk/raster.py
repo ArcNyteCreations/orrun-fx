@@ -72,6 +72,7 @@ PROGRAMS = {
 FILM_PROGRAMS = frozenset({"sky", "ground", "lit", "depth", "glass", "sphere_shadow", "tonemap",
                            "field", "sphere_lit", "falling", "haze"})
 FIELD_COST = 40_000  # what tracing one field weighs against triangles, where a frame draws only so many (lamps.FRAME_TRIANGLES)
+HOLD_NEW = 16  # fields out of sight whose bricks go to the card in one frame
 EYE = np.eye(4)
 OPAQUE = State()
 OVERLAY = State(blend=True, depth_write=False, normals=False)
@@ -591,6 +592,16 @@ class Raster:
             return (t_idx, t_at, t_rg, t_rc, t_rs)
 
         return self.kept("field:%x" % id(packed), (packed,), make)
+
+    def hold(self, lives) -> None:
+        """Keep the bricks of fields that this frame leaves out (``unseen``) on the card, and take a few new ones there: a turn
+        of the camera must not wait for all of them at once."""
+        new = 0
+        for lv in lives:
+            there = "field:%x" % id(lv.packed) in self._kept
+            if there or new < HOLD_NEW:
+                new += not there
+                self._field_textures(lv.packed)
 
     def _paint_buffers(self, pack) -> tuple:
         """The buffers of a paint_view.Pack. After a brush stroke only the texels it changed go up."""

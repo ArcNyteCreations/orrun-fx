@@ -290,11 +290,13 @@ def test_fields_count_as_heavy_and_those_out_of_sight_are_left_out(room, monkeyp
     got = _light(room, lamp)
     seen = {n for n, camera in drawn if camera}
     assert {"near", "side"} <= seen and not {"behind", "far_left"} & seen
+    left_out = {"field:%x" % id(lives[i].packed) for i in (2, 3)}
+    assert left_out <= room.raster._kept.keys(), "their bricks stay on the card for when the camera turns"
     monkeypatch.setattr(Raster, "unseen", lambda self, lo, hi: np.zeros(len(lo), bool))
     assert np.array_equal(got, _light(room, lamp))
     monkeypatch.setattr(L, "FRAME_TRIANGLES", FIELD_COST)
     s = room._film_pass.lamps
     enc = s.R.dev.create_command_encoder()
     s.update(enc, L.lamp_set([lamp], None, (0.0, 0.0, 0.0), 5.0), [((), ("moved",))],
-             lambda along, pixel: draw(s.R, lives[0], base=(1, 1, 1), shadow=True), whole=False, fine=False)
+             lambda along, pixel: draw(s.R, lives[0], base=(1, 1, 1), pixel=pixel, mode=4, ortho_dir=along), whole=False, fine=False)
     assert s.drawn == 1 and s.waiting

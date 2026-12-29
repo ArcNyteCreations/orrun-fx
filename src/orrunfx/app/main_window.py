@@ -7563,11 +7563,12 @@ class MainWindow(QMainWindow):
         g.setForeground(0, QColor(TOKENS["text.dim"]))
         g.setFlags(Qt.ItemFlag.ItemIsEnabled)
         self.outliner.addTopLevelItem(g)
-        items, start = {}, AT.starts(scene.graph, {o["node"] for o in rows})
+        items, start = {}, AT.starts(scene.graph, {o["node"] for o in rows} & scene.graph["nodes"].keys())  # (an edit may land meanwhile)
         for o in rows:
             it = items[o["id"]] = QTreeWidgetItem([o["name"], "", ""])
             it.setData(0, SHAPE_ROW, o["id"])
-            art = "empty_axis" if start[o["node"]] == "empty" else "shading_texture" if start[o["node"]] == PICTURE else "mesh_cube" if o["kind"] == "field" else "outliner_ob_mesh"
+            first = start.get(o["node"])
+            art = "empty_axis" if first == "empty" else "shading_texture" if first == PICTURE else "mesh_cube" if o["kind"] == "field" else "outliner_ob_mesh"
             it.setIcon(0, icon("mod_mask" if o["inside"] else art, "tint.cut" if o["inside"] else "tint.shape"))
             it.setToolTip(0, "Click selects it, a double click renames it" + (f". Used by {SO.label(scene.graph, o['inside'])}" if o["inside"] else ""))
             self._set_eye(it, o["view"])

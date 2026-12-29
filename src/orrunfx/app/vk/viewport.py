@@ -896,7 +896,10 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         lives = [lv for lv in (live, *self.overlay_object_fields) if lv is not None]
         if len(lives) > 1 and self.raster.note is None:  # (a note is of all there is, seen or not)
             out = self.raster.unseen(np.array([lv.lo for lv in lives]), np.array([lv.hi for lv in lives]))
-            lives = [lv for lv, off in zip(lives, out, strict=True) if lv.pieces or not off]
+            off = [lv for lv, o in zip(lives, out, strict=True) if o and not lv.pieces]
+            if off:
+                self.raster.hold(off)
+                lives = [lv for lv, o in zip(lives, out, strict=True) if lv.pieces or not o]
         for lv in lives:
             self._trace(lv, self.object_rgb(lv.node, _rgb("geo.display")), "geo")
         return live is not None
