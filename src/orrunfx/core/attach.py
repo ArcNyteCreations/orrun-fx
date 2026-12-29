@@ -188,17 +188,26 @@ def _movers(data: dict, steps: list[str]) -> list[str]:
     return [k for k in steps if data["nodes"][k]["type"] in movers and not data["nodes"][k].get("flags", {}).get("bypass")]
 
 
-def chain(data: dict, node: str) -> list[str]:
-    """``node`` and the steps before it, back along each step's first input to the shape it starts from."""
+def starts(data: dict, nodes) -> dict[str, str]:
+    """{node: the type of the shape its chain starts from} of many nodes: the wires are gone through once."""
+    into: dict[str, list[dict]] = {}
+    for e in data["links"]:
+        into.setdefault(e["to"], []).append(e)
+    return {n: data["nodes"][chain(data, n, into)[-1]]["type"] for n in nodes}
+
+
+def chain(data: dict, node: str, into: dict[str, list[dict]] | None = None) -> list[str]:
+    """``node`` and the steps before it, back along each step's first input to the shape it starts from. ``into``: the wires by
+    the node they go to, for who asks about many."""
     from . import nodegraph as G
 
-    links, seen, out = data["links"], {node}, [node]
+    seen, out = {node}, [node]
     while True:
         t = G.type_for(data["nodes"][node])
         if t.name == SO.HANG:  # it is placed as itself; the cable it reads is another object
             return out
         order = {s.name: i for i, s in enumerate(t.inputs)}
-        wires = sorted((order.get(e["in"], 99), e["from"]) for e in links if e["to"] == node)
+        wires = sorted((order.get(e["in"], 99), e["from"]) for e in (data["links"] if into is None else into.get(node, ())) if e["to"] == node)
         if not wires or wires[0][1] in seen:
             return out
         node = wires[0][1]

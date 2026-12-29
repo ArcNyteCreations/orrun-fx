@@ -193,6 +193,18 @@ def test_hidden_view_lays_everything_out(app, tpl):
     assert not any(it.stale for it in v.items_by_id.values())
 
 
+def test_a_big_hidden_view_is_laid_out_when_shown(app, tpl):
+    g, st = B.build(NE.NodeView.LAY_ALL + 300, tpl)
+    v = make_view(tpl, g, st, show=False)
+    assert sum(it.stale for it in v.items_by_id.values()) > 200, "a big graph waits for the view to be shown"
+    v.show()
+    v.viewport().repaint()
+    QApplication.processEvents()
+    r = v.mapToScene(v.viewport().rect()).boundingRect()
+    assert not any(it.stale for it in v.items_by_id.values() if it.sceneBoundingRect().intersects(r))
+    v.close()
+
+
 def _mouse(v, kind, pos, button, buttons):
     B.mouse(v, kind, pos, button, buttons)
 
