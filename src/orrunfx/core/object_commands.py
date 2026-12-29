@@ -94,12 +94,12 @@ class ObjectCommands:
         from ..render.object_settings import gone
 
         data = self.scene.graph or G.empty()
-        rec, inside = SO.records(data), SO.parents(data)
+        rec, inside, owners = SO.records(data), SO.parents(data), SO.Owners(data)
         out = []
         for k, r in rec.items():
             n = SO.end_of(data, k)
             if n is not None:
-                out.append({"id": k, "name": SO.shown_name(data, k), "node": n, "kind": self._kind_of(data, n), "view": r.get("view", True),
+                out.append({"id": k, "name": SO.shown_name(data, k, owners), "node": n, "kind": self._kind_of(data, n), "view": r.get("view", True),
                             "render": r.get("render", True), "inside": inside.get(k)})  # fmt: skip
         lone = data.get("display")
         if lone and lone in data["nodes"] and SO.of_node(data, lone) is None:
@@ -496,7 +496,7 @@ class ObjectCommands:
     def shape_boxes(self, frame: float = 0.0) -> dict[str, tuple[np.ndarray, np.ndarray]]:
         """{object: (low corner, high corner)} of every shape that shows and has an end, at a frame."""
         g = self.scene.graph or G.empty()
-        out = {}
+        out, owners = {}, SO.Owners(g)
         for node in dict.fromkeys(([g["display"]] if g.get("display") in g["nodes"] and SO.display_shown(g) else []) + SO.shown(g)):
             try:
                 f = self.field(node, frame)
@@ -504,7 +504,7 @@ class ObjectCommands:
             except Exception:  # noqa: BLE001 - a node that can't cook has no place; its own message says why
                 continue
             if box is not None and np.all(np.abs(np.asarray(box, float)) < 1e5):
-                out[SO.of_node(g, node) or node] = (np.asarray(box[0], float), np.asarray(box[1], float))
+                out[owners.of(node) or node] = (np.asarray(box[0], float), np.asarray(box[1], float))
         return out
 
     def _middle(self, node: str, frame: float) -> np.ndarray:

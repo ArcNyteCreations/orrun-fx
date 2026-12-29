@@ -8,7 +8,7 @@
 - ntc: the neural texture tier on the helmet-map store (bench.py ntc; NTC_GATE, from run 49743631358 with headroom):
   quality over half-resolution tiles and absolute floors, bytes a texel, FLIP against full tiles (FR1 and film),
   1080p speed against full tiles, the plain-loop decoder renders, the bake's time
-- fr7 (when the report has it): orrunrender.bench.fr7.gate, the FR7 hero and finger macro bars"""
+- fr7 (when the report has it): orrunrender.bench.fr7.gate, the FR7 hero bars"""
 from __future__ import annotations
 
 import json
@@ -86,7 +86,7 @@ def main() -> int:
         bad.append(f"compile: cold {cold} s (>= 60)")
     if "ntc" in rep:
         bad += ntc_gate(rep["ntc"])
-    if "fr7" in rep:  # orrunrender.bench.fr7: hero props + scene memory, finger skin and vellus (PRE_RELEASE 2.7)
+    if "fr7" in rep:  # orrunrender.bench.fr7: hero props + scene memory
         from orrunrender.bench.fr7 import gate as fr7_gate
 
         fr7 = rep["fr7"]

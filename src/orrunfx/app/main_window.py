@@ -99,6 +99,7 @@ from ..core.modifier_commands import MODIFIER_COMMANDS
 from ..core.origin_commands import ORIGIN_COMMANDS
 from ..core.constraint_commands import CONSTRAINT_COMMANDS
 from ..core.placing_commands import PLACING_COMMANDS
+from ..core.placing_nodes import PICTURE
 from ..core.terrain_commands import TERRAIN_COMMANDS, TERRAIN_READS
 from ..core.object_commands import OBJECT_COMMANDS
 from ..core.plant_commands import PLANT_COMMANDS, PLANT_READS
@@ -7826,7 +7827,7 @@ class MainWindow(QMainWindow):
         self._refresh_empties()
         if len(self.node_view.node_types) != len(G.NODE_TYPES):  # an asset was made or loaded
             self.node_view.node_types = self.engine.describe_node_types()
-        self.node_view.set_graph(self.engine.describe_graph())
+        self.node_view.set_graph(self.engine.graph_shown())
         self.node_view.select_object(self.selected)
         if self.selected_node in self.engine.scene.graph["nodes"]:
             self.node_view.select_node(self.selected_node)  # keep a selected node selected, so Q/W/R toggle back
@@ -7936,11 +7937,12 @@ class MainWindow(QMainWindow):
         g.setForeground(0, QColor(TOKENS["text.dim"]))
         g.setFlags(Qt.ItemFlag.ItemIsEnabled)
         self.outliner.addTopLevelItem(g)
-        items = {}
+        items, start = {}, AT.starts(scene.graph, {o["node"] for o in rows} & scene.graph["nodes"].keys())  # (an edit may land meanwhile)
         for o in rows:
             it = items[o["id"]] = QTreeWidgetItem([o["name"], "", ""])
             it.setData(0, SHAPE_ROW, o["id"])
-            art = "empty_axis" if self.ops.is_empty(o["id"]) else "shading_texture" if self.ops.is_picture(o["id"]) else self.shape_icon(o["id"]) if o["kind"] == "field" else "outliner_ob_mesh"
+            first = start.get(o["node"])
+            art = "empty_axis" if first == "empty" else "shading_texture" if first == PICTURE else self.shape_icon(o["id"]) if o["kind"] == "field" else "outliner_ob_mesh"
             it.setIcon(0, icon("mod_mask" if o["inside"] else art, "tint.cut" if o["inside"] else "tint.shape"))
             it.setToolTip(0, "Click selects it, a double click renames it" + (f". Used by {SO.label(scene.graph, o['inside'])}" if o["inside"] else ""))
             self._set_eye(it, o["view"])
@@ -7954,7 +7956,8 @@ class MainWindow(QMainWindow):
 
     def _node_rows(self, scene) -> None:
         """What Effect Output nodes draw in the scene and no object holds: copies, looks, effects."""
-        rows = [k for k in self.engine.effect_outputs() if SO.of_node(scene.graph, k) is None]
+        owners = SO.Owners(scene.graph)
+        rows = [k for k in self.engine.effect_outputs() if owners.of(k) is None]
         if not rows:
             return
         g = QTreeWidgetItem(["From Nodes", ""])
@@ -9937,13 +9940,18 @@ class MainWindow(QMainWindow):
                 live, err, is_field = self._live_field_of(engine, node, frame, g, view)
                 return (mesh(node) if mesh_fields or not is_field else None), live, err
 
+            with engine.one_pass(g, frame):
+                return drawn(rough, status, mesh, shown)
+
+        def drawn(rough, status, mesh, shown):
             disp = status["display"]
             seen = disp is not None and SO.display_shown(g) and (SO.of_node(g, disp) or disp) not in away
             display, live, err = shown(disp, field_view) if seen else (None, None, None)
             land = land_only.get("display")
             if held and disp is None and land is not None and (SO.of_node(land_only, land) or land) not in away:
                 live = rough
-            others = [shown(k, {}) for k in SO.shown(g) if SO.of_node(g, k) not in away]  # the scene's other objects
+            owners = SO.Owners(g)
+            others = [shown(k, {}) for k in SO.shown(g) if owners.of(k) not in away]  # the scene's other objects
             templates, template_fields = [], []
             for k, n in g["nodes"].items():
                 if n.get("flags", {}).get("template") and k != disp:

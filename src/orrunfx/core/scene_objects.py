@@ -133,11 +133,12 @@ def node_name(data: dict | None, node: str) -> str:
     return type_for(n).label.removeprefix("Field ").removeprefix("Mesh ") + number
 
 
-def shown_name(data: dict | None, key: str) -> str:
-    """What to call an object, or a node of one, on screen: the object's name, and the step when it is one inside it."""
+def shown_name(data: dict | None, key: str, owners: Owners | None = None) -> str:
+    """What to call an object, or a node of one, on screen: the object's name, and the step when it is one inside it. ``owners``
+    when many names of one graph are asked for."""
     if data is None or key not in (data.get("nodes") or {}):
         return label(data, key)
-    owner = of_node(data, key)
+    owner = (owners or Owners(data)).of(key)
     if owner is None:
         return node_name(data, key)
     whole = records(data)[owner].get("label") or node_name(data, owner)
@@ -173,14 +174,14 @@ def in_words(data: dict | None, text: str) -> str:
     return re.sub(rf"(\w(?:\.\d+)?)\.({_SIDE})(?![\w|])", lambda m: f"{m[1]}'s {SIDES[m[2]]} face", text)
 
 
-def look(data: dict | None, name: str | None) -> dict:
-    """The look of the object that ``name`` is or ends ({} when it was given none)."""
+def look(data: dict | None, name: str | None, owners: Owners | None = None) -> dict:
+    """The look of the object that ``name`` is or ends ({} when it was given none). ``owners`` when many are asked for."""
     rec = records(data)
     if name in rec and rec[name].get("look"):
         return rec[name]["look"]
     if name is None or not any(r.get("look") for r in rec.values()):
         return {}
-    key = of_node(data, name) if data else None
+    key = (owners or Owners(data)).of(name) if data else None
     return rec.get(key, {}).get("look") or {}
 
 
@@ -264,25 +265,39 @@ def parents(data: dict) -> dict[str, str]:
         return {}
     into = _feeds(data)
     held = {k: upstream(data, n, into) for n, k in ends.items()}
-    out = {}
-    for n, k in ends.items():
-        over = [o for o, up in held.items() if n in up]
-        if over:  # the nearest one: it is itself inside all the others
-            out[k] = min(over, key=lambda o: len(held[o]))
-    return out
+    over: dict[str, str] = {}  # end: the nearest object that uses it, which is itself inside all the others
+    for o, up in held.items():
+        for n in up & ends.keys():
+            if n not in over or len(up) < len(held[over[n]]):
+                over[n] = o
+    return {k: over[n] for n, k in ends.items() if n in over}
+
+
+class Owners:
+    """Which object each node of one graph belongs to (``of_node``), for whoever asks about many of its nodes: the wires are read once."""
+
+    def __init__(self, data: dict) -> None:
+        self.data = data
+        self._ends: dict[str, str] = {}  # end node: its object
+        for k, r in records(data).items():
+            if r.get("node") in data["nodes"]:
+                self._ends.setdefault(r["node"], k)
+        self._up: dict[str, set[str]] | None = None
+
+    def of(self, node: str | None) -> str | None:
+        if node is None or node not in self.data["nodes"]:
+            return None
+        if node in self._ends:
+            return self._ends[node]
+        if self._up is None:
+            into = _feeds(self.data)
+            self._up = {k: upstream(self.data, n, into) for n, k in self._ends.items()}
+        return min(((len(up), k) for k, up in self._up.items() if node in up), default=(0, None))[1]
 
 
 def of_node(data: dict, node: str | None) -> str | None:
     """The object a node belongs to: the one it ends, else the one it is a step of."""
-    if node is None or node not in data["nodes"]:
-        return None
-    rec = {k: r["node"] for k, r in records(data).items() if r.get("node") in data["nodes"]}
-    for k, n in rec.items():
-        if n == node:
-            return k
-    into = _feeds(data)
-    over = [(len(up), k) for k, n in rec.items() if node in (up := upstream(data, n, into))]
-    return min(over)[1] if over else None
+    return Owners(data).of(node)
 
 
 def end_of(data: dict, key: str) -> str | None:

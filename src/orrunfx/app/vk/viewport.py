@@ -236,11 +236,12 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
         R.begin(enc, col, nrm, dep)
         self._frame_scale = width / max(1, self.width())  # device pixels per logical pixel in this frame
         k = self._frame_scale
+        self.frame_look = self._look_now()
         try:
             for v in self.each_view():
                 self._paint_view(enc, k, height, whole=v.rect is None)
         finally:
-            self.pane_y = 0
+            self.pane_y, self.frame_look = 0, None
         R.set_viewport(0, width)
         R.end()
         self._paint_2d(enc, col, width)
@@ -920,9 +921,15 @@ class VulkanViewport(ViewportControls, VkSurfaceWidget):
 
     def _draw_field(self) -> bool:
         live = self.traced_field()
-        for lv in (live, *self.overlay_object_fields):
-            if lv is not None:
-                self._trace(lv, self.object_rgb(lv.node, _rgb("geo.display")), "geo")
+        lives = [lv for lv in (live, *self.overlay_object_fields) if lv is not None]
+        if len(lives) > 1 and self.raster.note is None:  # (a note is of all there is, seen or not)
+            out = self.raster.unseen(np.array([lv.lo for lv in lives]), np.array([lv.hi for lv in lives]))
+            off = [lv for lv, o in zip(lives, out, strict=True) if o and not lv.pieces]
+            if off:
+                self.raster.hold(off)
+                lives = [lv for lv, o in zip(lives, out, strict=True) if lv.pieces or not o]
+        for lv in lives:
+            self._trace(lv, self.object_rgb(lv.node, _rgb("geo.display")), "geo")
         return live is not None
 
     _places: Any = None  # where the store being traced stands, for the parts of an assembly

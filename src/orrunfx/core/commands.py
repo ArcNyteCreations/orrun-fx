@@ -8,6 +8,7 @@ data, so the MCP server can expose them one-to-one.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import functools
 import inspect
@@ -605,6 +606,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         self._undo: list[tuple[str, _Snap]] = []  # (label, frozen scene before the change)
         self._redo: list[tuple[str, _Snap]] = []
         self._before: _Snap | None = None
+        self._told: dict[str, tuple] = {}  # each node's record in graph_shown, with what it was made from
         self._forked: dict | None = None  # the graph the last edit published (it shares nodes with undo steps)  # frozen scene at the start of the running command
         self._valid: set = set()  # objects already validated (see validate.validate_scene)
         self._autosave_had_bricks = False
@@ -623,6 +625,7 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         self.actor = ""
         self._geo_cache: dict = {}  # cooks for inspecting nodes (spreadsheet, display flag), apart from the scene's
         self._geo_lock = threading.Lock()
+        self._geo_pass = threading.local()  # .now: (graph, frame, the graph to cook) while one_pass runs on that thread
 
     # -- undo -----------------------------------------------------------------------
     def _snap(self) -> _Snap:
@@ -2643,7 +2646,15 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
     def describe_graph(self) -> dict:
         """The node graph the scene is cooked from: nodes (type, sockets, parameters, position) and wires.
         Also lists which object each node made and any warnings from the last cook."""
-        d = G.Graph(self.scene.graph).describe()
+        return self._describe_graph(None)
+
+    def graph_shown(self) -> dict:
+        """describe_graph for the app's own window, which only reads it: nodes an edit left alone share their record
+        with the last call, so it costs about what changed."""
+        return self._describe_graph(self._told)
+
+    def _describe_graph(self, told: dict | None) -> dict:
+        d = G.Graph(self.scene.graph).describe(told)
         if d["nodes"]:
             d["makers"] = dict(self._report["makers"])
             d["warnings"] = list(self._report["warnings"])
@@ -3256,6 +3267,20 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
         return {"node": node, "values": values, "keyed": keyed}
 
     # -- geometry (attributes, groups, spreadsheet) ------------------------------------------------
+    @contextlib.contextmanager
+    def one_pass(self, graph: dict, frame: float):
+        """While open, on this thread: what is asked of ``graph`` at ``frame`` (field, geometry) shares the look through
+        the whole graph that comes before any cook, so all the objects of a big scene cost about the sum of theirs."""
+        try:
+            shown = scene_view.for_picture(graph, self.scene, frame, self.motion, self.own_space)
+            self._geo_pass.now = (graph, frame, G.Graph(shown).settled())
+        except G.GraphError:  # what broke is told for each node that asks
+            self._geo_pass.now = None
+        try:
+            yield
+        finally:
+            self._geo_pass.now = None
+
     def _geo_evaluate(self, g: G.Graph, node: str, frame: float, graph: dict) -> dict:
         """Cook ``node`` for inspection on a private copy of the inspection cache, holding the lock only to copy
         and to merge back: a heavy node cooking for a preview must not stall the UI's node_status."""
@@ -3263,8 +3288,13 @@ class Engine(LibraryCommands, CreatorCommands, ActingCommands, PerformCommands, 
             if len(self._geo_cache) > max(256, 4 * len(graph["nodes"])):
                 self._geo_cache.clear()
             cache = dict(self._geo_cache)
-        shown = scene_view.for_picture(g.data, self.scene, frame, self.motion, self.own_space)
-        value = (g if shown is g.data else G.Graph(shown)).evaluate(node, cache, frame, self.scene.settings.fps, disk=_node_disk())
+        now = getattr(self._geo_pass, "now", None)
+        if now is not None and now[0] is g.data and now[1] == frame:
+            g = now[2]
+        else:
+            shown = scene_view.for_picture(g.data, self.scene, frame, self.motion, self.own_space)
+            g = g if shown is g.data else G.Graph(shown)
+        value = g.evaluate(node, cache, frame, self.scene.settings.fps, disk=_node_disk())
         with self._geo_lock:
             self._geo_cache.update(cache)
         return value

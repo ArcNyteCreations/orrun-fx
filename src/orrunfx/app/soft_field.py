@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..core import native
+from ..unified.bricks import BRICK
+
 MOST = 60_000  # cells drawn, about: past this fewer, each as much wider
 MOST_PX = 32  # the widest a cell is drawn, in pixels each way from its middle
 
@@ -20,7 +23,7 @@ def splat(camera, P: np.ndarray, N: np.ndarray, shade: np.ndarray, cell, w: int,
     f, right, up = (np.asarray(v, float) for v in camera.basis())
     xy, z = camera.project(P, w, h)
     size = cell * 0.5 * h / np.tan(0.5 * camera.fov) / np.maximum(z, 1e-4)  # a cell in pixels
-    reach = np.minimum(np.ceil(0.75 * size), MOST_PX).astype(int)  # just over half its diagonal
+    reach = np.minimum(np.ceil(0.75 * size), MOST_PX).astype(np.int64)  # just over half its diagonal
     ok = (z > 0.01) & (N @ f < 0.2) & (xy[:, 0] > -reach) & (xy[:, 0] < w + reach)
     ok &= (xy[:, 1] > -reach) & (xy[:, 1] < h + reach)
     if not ok.any():
@@ -29,36 +32,50 @@ def splat(camera, P: np.ndarray, N: np.ndarray, shade: np.ndarray, cell, w: int,
     lean = np.stack([N @ right, -(N @ up)], 1)  # a cell turned away is as much narrower across its lean
     lean /= np.maximum(np.linalg.norm(lean, axis=1), 1e-9)[:, None]
     squash = 1.0 / np.maximum(np.abs(N @ f), 0.3) ** 2 - 1.0
-    at = np.floor(xy).astype(int)
-    pix, dep, who, wgt = [], [], [], []
-    for r in np.unique(reach):  # cells of one size on screen at a time
-        sel = np.flatnonzero(reach == r)
-        d = np.arange(-r, r + 1)
-        dx, dy = (v.ravel() for v in np.meshgrid(d, d))
-        x, y = at[sel, None, 0] + dx, at[sel, None, 1] + dy
-        ex, ey = x + 0.5 - xy[sel, None, 0], y + 0.5 - xy[sel, None, 1]
-        off = ex * ex + ey * ey + squash[sel, None] * (ex * lean[sel, None, 0] + ey * lean[sel, None, 1]) ** 2
-        rad = np.maximum(0.75 * size[sel], 0.75)[:, None]
-        m = (x >= 0) & (x < w) & (y >= 0) & (y < h) & (off <= rad * rad)
-        pix.append((y * w + x)[m])
-        i = np.broadcast_to(sel[:, None], m.shape)[m]
-        who.append(i)
-        dep.append(z[i])
-        wgt.append(np.exp(-2.0 * (off / (rad * rad))[m]))
-    px, i, d, g = (np.concatenate(v) for v in (pix, who, dep, wgt))
-    near = np.full(w * h, np.inf)
-    np.minimum.at(near, px, d)
-    first = d == near[px]
-    layer = np.full(w * h, np.inf)  # as thick as the nearest cell: a coarse solid just behind a fine one stays behind
-    np.minimum.at(layer, px[first], cell[i[first]])
-    front = d <= near[px] + 1.5 * layer[px]  # one layer of the surface, not the one behind it
-    px, i, g = px[front], i[front], g[front]
-    sums = np.bincount(px, g, w * h)
-    hit = sums > 0
-    for k, col in enumerate(shade.reshape(len(shade), -1).T):
-        out.reshape(w * h, -1)[hit, k] = np.bincount(px, g * col[i], w * h)[hit] / sums[hit]
-    covered.reshape(-1)[hit] = True
-    return out, covered
+    got, hit = native.core("splat_cells").splat_cells(xy, z, size, reach, lean, squash, cell, shade.reshape(len(shade), -1), w, h)
+    return got.reshape(out.shape), hit.reshape(h, w)
+
+
+def crossed(store) -> int:
+    """How many of the finest bricks the surface runs through."""
+    fine = store.levels[0]
+    if fine.sdf is None or not len(fine):
+        return 0
+    q = np.asarray(fine.sdf).reshape(len(fine), -1)
+    return int(((q.min(1) < 128) & (q.max(1) >= 128)).sum())
+
+
+def level_for(store, width: float) -> int:
+    """The coarsest level of ``store`` whose cells are no wider than ``width``."""
+    return max((i for i in range(len(store.levels)) if store.cell_at(i) <= width), default=0)
+
+
+def cells(store, lv: int):
+    """The surface cells (views.surface) of level ``lv``, or of the first finer one without holes: a thin sheet falls
+    through wide cells, here and there or all of it. A whole surface has a cell within a cell's width of each of its places."""
+    from scipy.spatial import KDTree
+
+    from ..unified.views import surface
+
+    there = _places(store) if lv else None
+    while lv:
+        got = surface(store, lv)
+        if len(got.P) and KDTree(got.P).query(there, workers=-1)[0].max(initial=0.0) <= got.cell:
+            return got
+        lv -= 1
+    return surface(store)
+
+
+def _places(store) -> np.ndarray:
+    """Places on the surface, half a finest cell off at most each way: a third of the cells it runs through."""
+    fine = store.levels[0]
+    inside = np.asarray(fine.sdf).reshape(-1, BRICK, BRICK, BRICK) < 128  # brick, z, y, x
+    hit = np.zeros_like(inside)
+    hit[:, :-1] |= inside[:, :-1] != inside[:, 1:]
+    hit[:, :, :-1] |= inside[:, :, :-1] != inside[:, :, 1:]
+    hit[..., :-1] |= inside[..., :-1] != inside[..., 1:]
+    b, z, y, x = (v[::3] for v in np.nonzero(hit))
+    return store.origin + (np.asarray(fine.coord, np.int64)[b] * BRICK + np.stack([x, y, z], 1) + 0.5) * store.cell
 
 
 def even_width(sizes) -> float:

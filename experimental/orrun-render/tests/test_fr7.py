@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""FR7 gate harness (orrunrender.bench.fr7) and the blind A/B page (fr7_ab), without a GPU: the bars, the regions,
-the texture numbers and the page. The renders themselves run on the 4090 (slang-render only=fr7, nightly)."""
+"""FR7 gate harness (orrunrender.bench.fr7) and the blind A/B page (fr7_ab), without a GPU: the bars and
+the page. The renders themselves run on the 4090 (slang-render only=fr7, by hand)."""
 
 import json
 import time
@@ -18,8 +18,6 @@ def _good() -> dict:
             "specks_pass": True}
     return {
         "hero": {"props": {"SciFiHelmet": {"views": {"wide": dict(view)}}}, "scene": {"vram_gb": 3.2}},
-        "finger_skin": {"fair": {"regions": {"lit": {"flip": 0.02, "de": 0.4}, "silhouette": {"flip": 0.025, "de": 0.9}}}},
-        "finger_hair": {"renderer": "film", "flip_hair": 0.05, "noise_flip_hair": 0.04},
     }
 
 
@@ -32,10 +30,7 @@ def test_gate_passes_a_good_report():
     (lambda r: r["hero"]["props"]["SciFiHelmet"]["views"]["wide"].update(specks_pass=False), "edge specks"),
     (lambda r: r["hero"]["scene"].update(vram_gb=17.5), "GPU memory"),
     (lambda r: r["hero"]["scene"].update(vram_gb=None), "GPU memory"),  # no measurement is no pass
-    (lambda r: r["finger_skin"]["fair"]["regions"]["silhouette"].update(de=1.4), "finger skin fair silhouette"),
-    (lambda r: r["finger_hair"].update(flip_hair=0.2), "finger hair"),
-    (lambda r: r["finger_hair"].update(renderer="fr1_core"), "film mode can't render strands"),
-    (lambda r: r.pop("finger_skin"), "finger skin: no result"),
+    (lambda r: r.pop("hero"), "hero: no result"),
     (lambda r: r["hero"]["props"].update(Corset={"error": "boom"}), "hero Corset: boom"),
 ])
 def test_gate_names_what_broke(break_it, says):
@@ -43,25 +38,6 @@ def test_gate_names_what_broke(break_it, says):
     break_it(r)
     bad = fr7.gate(r)
     assert bad and any(says in b for b in bad), bad
-
-
-def test_skin_regions_split_the_finger():
-    cam = fr7.finger_camera(96, 64)
-    reg = fr7.skin_regions(cam)
-    finger = reg["finger"]
-    assert finger.mean() > 0.5  # the macro frame is mostly finger
-    parts = reg["lit"].astype(int) + reg["terminator"] + reg["shadow"] + reg["silhouette"]
-    assert (parts[finger] == 1).all() and (parts[~finger] == 0).all()  # every finger pixel in exactly one region
-    assert reg["silhouette"].any() and reg["lit"].any()
-
-
-def test_capsule_hit_is_exact():
-    o = np.array([[0.0, -1.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.5]])
-    d = np.array([[0.0, 1.0, 0.0], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0]])
-    hit, n, p = fr7.capsule_hit(o, d, 0.02, 0.008)
-    assert hit.tolist() == [True, True, False]
-    assert np.allclose(n[0], [0, -1, 0], atol=1e-5) and np.allclose(n[1], [0, 0, 1], atol=1e-5)
-    assert np.allclose(p[0], [0, -0.008, 0], atol=1e-6)
 
 
 def _fake_run(tmp_path, shots=3):
@@ -130,5 +106,5 @@ def test_child_part_failure_is_a_row(tmp_path):
 
 def test_child_over_budget_is_killed(tmp_path):
     t0 = time.perf_counter()
-    row = fr7.run_child(tmp_path, "finger_hair", quick=True, budget=0.05, log=lambda s: None)
+    row = fr7.run_child(tmp_path, "hero", quick=True, budget=0.05, log=lambda s: None)
     assert row["error"].startswith("timeout") and time.perf_counter() - t0 < 30

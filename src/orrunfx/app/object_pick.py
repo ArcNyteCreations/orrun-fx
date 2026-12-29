@@ -546,7 +546,9 @@ class Picks:
         at = float(self.win.slider.value()) if frame is None else frame
         rec = SO.records(g)
         rows = [(k, n) for k in {**dict.fromkeys(rec), **({g["display"]: None} if g.get("display") in g["nodes"] and SO.of_node(g, g["display"]) is None else {})}
-                if (n := SO.end_of(g, k) or (k if k in g["nodes"] else None)) and g["nodes"][AT.base_of(g, n)]["type"] in ("empty", PICTURE)]
+                if (n := SO.end_of(g, k) or (k if k in g["nodes"] else None))]
+        start = AT.starts(g, {n for _k, n in rows})
+        rows = [(k, n) for k, n in rows if start[n] in ("empty", PICTURE)]
         if not rows:
             return []
         off = self.win.viewport.unseen
