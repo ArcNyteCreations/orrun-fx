@@ -131,7 +131,7 @@ class Recipe:
     root: str | None = None
     history: list[dict[str, Any]] = field(default_factory=list)
     material: dict[str, Any] = field(default_factory=dict)
-    _cache: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
+    _cache: dict[Any, Any] = field(default_factory=dict, repr=False, compare=False)
 
     # ---------------------------------------------------------------- io
 

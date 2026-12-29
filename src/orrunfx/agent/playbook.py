@@ -49,9 +49,17 @@ def section(title: str) -> str:
     return next(b for t, b in _sections() if t == title).strip()
 
 
+def _find(pattern: re.Pattern, text: str) -> str:
+    """What ``pattern`` names in ``text``; every step has one of each."""
+    m = pattern.search(text)
+    if m is None:
+        raise ValueError(f"the playbook has no {pattern.pattern!r} in: {text[:80]!r}")
+    return m[1]
+
+
 def helpers() -> str:
     """The small functions the steps share. Each script starts fresh, so they go at the top of every one."""
-    return _CODE.search(section("The helpers") + "\n")[1]
+    return _find(_CODE, section("The helpers") + "\n")
 
 
 def _text(body: str) -> str:
@@ -63,8 +71,7 @@ def steps() -> list[Step]:
     out = []
     for title, body in _sections():
         if m := re.match(r"Step \d+: (.+)", title):
-            code = _CODE.search(body)
-            out.append(Step(m[1], _text(body), _PICTURE.search(body)[1], _MAKES.search(body)[1], code[1]))
+            out.append(Step(m[1], _text(body), _find(_PICTURE, body), _find(_MAKES, body), _find(_CODE, body)))
     return out
 
 

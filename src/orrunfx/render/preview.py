@@ -400,7 +400,7 @@ def _draw_models(p, cam, models, shading: str, w: int, h: int) -> np.ndarray | N
     rgba = np.zeros((h * w, 4), np.uint8)
     rgba[hit, :3] = (rgb[hit] * 255).astype(np.uint8)
     rgba[hit, 3] = 255
-    img = QImage(rgba.tobytes(), w, h, 4 * w, QImage.Format_RGBA8888)
+    img = QImage(rgba.tobytes(), w, h, 4 * w, QImage.Format.Format_RGBA8888)
     p.drawImage(0, 0, img)
     return zbuf.reshape(h, w)
 
@@ -411,7 +411,7 @@ def _in_front(p, cam, under, zbuf, items, w: int, h: int) -> None:
     from PySide6.QtCore import QPointF
     from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPolygonF
 
-    ids = QImage(w, h, QImage.Format_RGB32)
+    ids = QImage(w, h, QImage.Format.Format_RGB32)
     ids.fill(0)
     q = QPainter(ids)
     for i, (_d, geo, *_rest) in enumerate(items, 1):
@@ -439,10 +439,10 @@ def _in_front(p, cam, under, zbuf, items, w: int, h: int) -> None:
     near = zbuf[y, x] * inv < 0.999  # nearer than the item
     keep = np.zeros((h, w), np.uint8)
     keep[y[near], x[near]] = 255
-    top = under.convertToFormat(QImage.Format_RGBA8888)
+    top = under.convertToFormat(QImage.Format.Format_RGBA8888)
     px = np.frombuffer(top.constBits(), np.uint8).reshape(h, w, 4).copy()
     px[..., 3] = keep
-    p.drawImage(0, 0, QImage(px.tobytes(), w, h, 4 * w, QImage.Format_RGBA8888))
+    p.drawImage(0, 0, QImage(px.tobytes(), w, h, 4 * w, QImage.Format.Format_RGBA8888))
 
 
 def _bounds(scene, g) -> tuple[np.ndarray, np.ndarray]:
@@ -541,9 +541,9 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
         cam, view = _Cam.through(pose, w, h), "camera"
         if (kind := (pose.get("lens") or {}).get("kind", "perspective")) != "perspective":
             g["warnings"].append(f"this camera's lens is {kind}; the picture shows a plain perspective view from the same place")
-    img = QImage(w, h, QImage.Format_ARGB32_Premultiplied)
+    img = QImage(w, h, QImage.Format.Format_ARGB32_Premultiplied)
     p = QPainter(img)
-    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing)
     grad = QLinearGradient(0, 0, 0, h)
     grad.setColorAt(0, QColor(BG_TOP))
     grad.setColorAt(1, QColor(BG_BOTTOM))
@@ -639,7 +639,7 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
     under = img.copy() if depth_of is not None and items else None
     for _d, geo, fill, edge, *_z in items:
         p.setBrush(fill)
-        p.setPen(QPen(edge, 1.0) if edge is not None else Qt.NoPen)
+        p.setPen(QPen(edge, 1.0) if edge is not None else Qt.PenStyle.NoPen)
         if isinstance(geo, tuple):
             p.drawEllipse(QPointF(*geo[0]), geo[1], geo[1])
         else:
@@ -681,11 +681,11 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
                     break
                 r.translate(0, -th - 1)
             placed.append(r)
-            p.setPen(Qt.NoPen)
+            p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(QColor(0, 0, 0, 150))
             p.drawRoundedRect(r, 3, 3)
             p.setPen(QColor(TEXT))
-            p.drawText(r, Qt.AlignCenter, name)
+            p.drawText(r, Qt.AlignmentFlag.AlignCenter, name)
 
     # orientation gizmo
     o = QPointF(34, h - 34)
@@ -723,11 +723,11 @@ def render_scene(engine, view: str = "persp", width: int = 1024, height: int | N
         counts.append(f"{len(shown)} model{'s' if len(shown) > 1 else ''} ({', '.join(shown[:4])})")
     head = (title + " · " if title else "") + f"frame {frame} · {t:.2f} s · {view} view" + (f" · simulated objects at frame {now}" if sim is not None and now != frame else "")
     caption = head + (" · " + ", ".join(counts) if counts else "") + f" · grid {step:g} m"
-    p.setPen(Qt.NoPen)
+    p.setPen(Qt.PenStyle.NoPen)
     p.setBrush(QColor(0, 0, 0, 140))
     p.drawRect(QRectF(0, 0, w, fm.height() + 10))
     p.setPen(QColor(TEXT))
-    p.drawText(QRectF(8, 0, w - 16, fm.height() + 10), Qt.AlignVCenter | Qt.AlignLeft, caption)
+    p.drawText(QRectF(8, 0, w - 16, fm.height() + 10), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, caption)
     p.end()
     return save(img, out_path(path, f"scene-{view}"), caption, frame=frame, view=view, warnings=g["warnings"],
                 labelled=[n for n, _ in named])
@@ -758,10 +758,10 @@ def tile(paths: list[str], labels: list[str], cols: int, width: int, path=None, 
         s = MAX_EDGE / H
         cw, ch = int(cw * s), int(ch * s)
         W, H = cols * cw + 4 * (cols + 1), rows * ch + 4 * (rows + 1)
-    out = QImage(W, H, QImage.Format_ARGB32_Premultiplied)
+    out = QImage(W, H, QImage.Format.Format_ARGB32_Premultiplied)
     out.fill(QColor("#1d1d1d"))
     p = QPainter(out)
-    p.setRenderHint(QPainter.SmoothPixmapTransform)
+    p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
     font = QFont()
     font.setPixelSize(max(12, ch // 12))
     font.setBold(True)
@@ -771,11 +771,11 @@ def tile(paths: list[str], labels: list[str], cols: int, width: int, path=None, 
         p.drawImage(QRectF(x, y, cw, ch), im)
         lw = p.fontMetrics().horizontalAdvance(label) + 12  # bottom right: clear of the axis gizmo
         r = QRectF(x + cw - lw - 4, y + ch - p.fontMetrics().height() - 8, lw, p.fontMetrics().height() + 4)
-        p.setPen(Qt.NoPen)
+        p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(0, 0, 0, 170))
         p.drawRoundedRect(r, 3, 3)
         p.setPen(QColor(ACTIVE))
-        p.drawText(r, Qt.AlignCenter, label)
+        p.drawText(r, Qt.AlignmentFlag.AlignCenter, label)
     p.end()
     return save(out, out_path(path, stem), caption or " | ".join(labels), tiles=labels)
 
@@ -791,8 +791,8 @@ def compare(before: str, after: str, labels: tuple[str, str] = ("before", "after
         from ..core.commands import CommandError
 
         raise CommandError(f"cannot read {before if a.isNull() else after} as an image")
-    b = b.scaled(a.width(), a.height()).convertToFormat(QImage.Format_RGB32)
-    a = a.convertToFormat(QImage.Format_RGB32)
+    b = b.scaled(a.width(), a.height()).convertToFormat(QImage.Format.Format_RGB32)
+    a = a.convertToFormat(QImage.Format.Format_RGB32)
     pa, pb = _pixels(a), _pixels(b)
     diff = np.abs(pa.astype(np.int16) - pb.astype(np.int16)).max(2)
     changed = diff > 24
@@ -827,7 +827,7 @@ def _image(bgr: np.ndarray):
 
     h, w, _ = bgr.shape
     rgba = np.concatenate([bgr, np.full((h, w, 1), 255, np.uint8)], 2).copy()
-    return QImage(rgba.data, w, h, w * 4, QImage.Format_RGB32).copy()
+    return QImage(rgba.data, w, h, w * 4, QImage.Format.Format_RGB32).copy()
 
 
 # -- the node graph -----------------------------------------------------------------------------------------
@@ -906,7 +906,7 @@ def render_graph(graph: dict, width: int = 1536, path=None, status: dict | None 
     p.setPen(QColor(tokens["nodecard.key"]))
     caption = f"node graph: {len(nodes)} nodes, {len(links)} wires" + (
         f"; {len(issues)} with problems (red): " + "; ".join(f"{k}: {v}" for k, v in issues.items()) if issues else "")
-    p.drawText(QRectF(8, 4, w - 16, 24), Qt.AlignVCenter | Qt.AlignLeft, caption[:200])
+    p.drawText(QRectF(8, 4, w - 16, 24), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft, caption[:200])
     p.end()
     return save(img, out_path(path, "graph"), caption, problems=issues)
 
